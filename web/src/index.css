@@ -2256,3 +2256,53 @@ th {
     grid-column: 1 / -1;
   }
 }
+
+.binding-section {
+  container-type: inline-size;
+}
+.binding-summary {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.binding-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+}
+.binding-stat + .binding-stat {
+  border-left: 1px solid var(--border-quiet);
+}
+.binding-stat strong {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.binding-stat-bound > svg {
+  color: var(--success);
+}
+.binding-stat-missing > svg {
+  color: var(--muted);
+}
+.binding-stat-missing[data-active="true"] > svg {
+  color: var(--warning);
+}
+.binding-stat-missing[data-active="true"] strong {
+  color: var(--warning);
+}
+.binding-stat.binding-stat-total > svg {
+  color: var(--muted);
+}
+@container (max-width: 34rem) {
+  .binding-stat-label {
+    display: none;
+  }
+}

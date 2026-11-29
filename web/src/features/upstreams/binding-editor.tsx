@@ -1,4 +1,4 @@
-import { RefreshCw, Trash2 } from "lucide-react";
+import { Boxes, CheckCircle2, CircleMinus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { MultiSelect } from "../../components/multi-select";
 import { Alert, Button, EmptyState, StatusBadge, Switch } from "../../components/primitives";
@@ -141,6 +141,13 @@ export function BindingEditor({
   const boundFetched = success
     ? success.models.filter((name) => value.some((row) => row.upstream_model_id === name)).length
     : 0;
+  // "上游缺少" is a local binding the upstream no longer reports, not an
+  // unbound fetched model; the three segments answer different questions.
+  const missingUpstream = success
+    ? value.filter(
+        (row) => row.upstream_model_id !== "" && !success.models.includes(row.upstream_model_id),
+      ).length
+    : 0;
 
   // A new fetch result replaces the staged choices; removing bindings below
   // does not touch a staged selection. The timestamp is the reset key.
@@ -200,16 +207,40 @@ export function BindingEditor({
   const addTargets = selected.length > 0 ? selected : manual ? [manual] : allFetchedUnbound;
   return (
     <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-3" aria-label="上游模型绑定" aria-busy={fetching}>
+      <section
+        className="binding-section flex flex-col gap-3"
+        aria-label="上游模型绑定"
+        aria-busy={fetching}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h3>上游模型绑定</h3>
             {success && (
-              <StatusBadge
-                tone={fetchedCount > 0 && boundFetched === fetchedCount ? "success" : "neutral"}
+              <div
+                className="binding-summary"
+                role="status"
+                aria-live="polite"
+                aria-label={`已绑定 ${boundFetched}，上游缺少 ${missingUpstream}，上游总数 ${fetchedCount}`}
               >
-                已绑定 {boundFetched}/{fetchedCount}
-              </StatusBadge>
+                <span className="binding-stat binding-stat-bound">
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                  <span className="binding-stat-label">已绑定</span>
+                  <strong>{boundFetched}</strong>
+                </span>
+                <span
+                  className="binding-stat binding-stat-missing"
+                  data-active={missingUpstream > 0}
+                >
+                  <CircleMinus size={13} aria-hidden="true" />
+                  <span className="binding-stat-label">上游缺少</span>
+                  <strong>{missingUpstream}</strong>
+                </span>
+                <span className="binding-stat binding-stat-total">
+                  <Boxes size={13} aria-hidden="true" />
+                  <span className="binding-stat-label">上游总数</span>
+                  <strong>{fetchedCount}</strong>
+                </span>
+              </div>
             )}
           </div>
           <Button variant="secondary" disabled={fetching} aria-busy={fetching} onClick={onFetch}>
@@ -258,15 +289,6 @@ export function BindingEditor({
           <Alert title="未获取到模型" tone="warning">
             上游返回了 0 个模型。请检查 Base URL、密钥或上游的 /v1/models。
           </Alert>
-        )}
-        {success && success.models.length > 0 && (
-          <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-[var(--border-quiet)] pt-3">
-            <p role="status" className="text-sm">
-              已获取 <strong>{success.models.length}</strong> 个模型 ·{" "}
-              {new Date(success.at).toLocaleTimeString("zh-CN", { hour12: false })}
-            </p>
-            <span className="muted text-xs">在「上游模型 ID」下拉中选择，可连续多选</span>
-          </div>
         )}
         {value.length === 0 ? (
           <EmptyState compact title="还没有绑定上游模型">
