@@ -512,8 +512,7 @@ kbd {
 .page-actions {
   flex-shrink: 0;
 }
-.surface-card,
-.morph-panel {
+.surface-card {
   border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
   background: var(--card-bg);
   border-radius: var(--radius-card);
@@ -621,8 +620,7 @@ kbd {
   color: var(--primary);
   opacity: 0.7;
 }
-.activity-empty p,
-.list-empty p {
+.activity-empty p {
   font-size: 13px;
   color: var(--muted);
   line-height: 1.8;
@@ -680,46 +678,6 @@ kbd {
 }
 .badge-success {
   color: var(--success);
-}
-.panel-icon {
-  color: var(--muted);
-}
-.list-columns {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr 20px;
-  gap: 12px;
-  padding: 12px 24px;
-  border-block: 1px solid var(--border-quiet);
-  background: color-mix(in srgb, var(--surface-raised) 45%, transparent);
-  color: var(--muted);
-  font-size: 12px;
-}
-.list-empty {
-  display: flex;
-  min-height: 240px;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 10px;
-  text-align: center;
-  padding: 28px 20px;
-}
-.empty-icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  background: var(--surface-raised);
-  border: 1px solid var(--border-quiet);
-  border-radius: 14px;
-  color: var(--muted);
-  margin-bottom: 5px;
-}
-.panel-footnote {
-  border-top: 1px solid var(--border-quiet);
-  color: var(--muted);
-  padding: 12px 24px;
-  font-size: 12px;
 }
 .system-footer {
   width: 100%;
@@ -1065,13 +1023,6 @@ kbd {
 .cores-card-focus {
   animation: cores-card-focus-glow 2600ms cubic-bezier(0.45, 0, 0.25, 1) 1;
 }
-@media (prefers-reduced-motion: reduce) {
-  .cores-card-focus,
-  .mobile-drawer,
-  .mobile-navigation-overlay {
-    animation: none;
-  }
-}
 @keyframes mobile-nav-fade-in {
   from {
     opacity: 0;
@@ -1235,41 +1186,6 @@ kbd {
   background: var(--primary-soft);
   color: var(--primary);
   font-weight: 600;
-}
-.morph-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.morph-trigger {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  width: 100%;
-  padding: 20px;
-  text-align: left;
-  border: none;
-  background: transparent;
-  color: var(--fg);
-}
-.morph-title {
-  font-weight: 600;
-}
-.morph-summary {
-  color: var(--muted);
-}
-.morph-action {
-  margin-left: auto;
-  color: var(--primary);
-}
-.morph-detail {
-  display: none;
-}
-.morph-panel.is-expanded > .morph-detail {
-  display: block;
-  padding: 0 20px 20px;
-  color: var(--muted);
-  line-height: 1.8;
 }
 .empty-state,
 .error-state {
@@ -1458,7 +1374,6 @@ th {
    sits inside a card or a drawer separates itself with a hairline or a quiet
    fill instead of a second card. */
 .surface-card .surface-card,
-.morph-panel .surface-card,
 .dialog-content .surface-card {
   border: 0;
   border-radius: 0;
@@ -1474,7 +1389,6 @@ th {
    descendant rule would also restyle standalone tables such as the overview
    trend data, which is not a card and keeps its own frame. */
 .surface-card .table-scroll-card,
-.morph-panel .table-scroll-card,
 .dialog-content .table-scroll-card {
   border: 0;
   border-radius: 0;
@@ -1502,6 +1416,9 @@ th {
     display: inline-flex;
   }
   .system-tree {
+    display: none;
+  }
+  .system-sidebar {
     display: none;
   }
 }
@@ -1588,12 +1505,6 @@ th {
     padding: 16px 12px;
     border: none;
   }
-  .list-columns {
-    grid-template-columns: 2fr 1fr;
-  }
-  .list-columns > :nth-child(n + 3) {
-    display: none;
-  }
   .system-footer {
     padding: 16px;
     gap: 10px;
@@ -1670,9 +1581,10 @@ th {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
+  .cores-card-focus,
+  .mobile-drawer[data-state],
+  .mobile-navigation-overlay[data-state],
+  .spinner,
   .skeleton-bar {
     animation: none;
   }
@@ -1789,12 +1701,6 @@ th {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   margin-right: 0.1rem;
-}
-.tier-prices {
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.8125rem;
-  color: var(--fg);
 }
 
 .price-list {
@@ -1929,30 +1835,37 @@ th {
   color: var(--muted);
   font-size: 0.75rem;
 }
-.price-tiers {
-  display: grid;
-  gap: 0.3rem;
-  padding-top: 0.45rem;
-  border-top: 1px solid var(--border-quiet);
-}
-.price-tiers-label {
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 650;
-}
-.price-tier-lines {
-  display: grid;
-  gap: 0.25rem;
-}
-.price-tier-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.6rem;
-  font-size: 0.75rem;
-}
 .tier-items {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
+}
+
+.price-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+.price-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.price-filter-panel {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0 1.25rem 1.25rem;
+}
+.price-filter-body {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.price-filter-toggle {
+  display: none;
+  justify-self: start;
 }
 @media (max-width: 760px) {
   .price-row-meta {
@@ -1991,21 +1904,6 @@ th {
     color: var(--border);
     margin: 0 0.35rem;
   }
-}
-
-.price-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.75rem;
-}
-.price-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-}
-@media (max-width: 760px) {
   .price-controls {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2026,23 +1924,6 @@ th {
   .price-actions > .muted {
     grid-column: 1 / -1;
   }
-}
-
-.price-filter-panel {
-  display: grid;
-  gap: 0.75rem;
-  padding: 0 1.25rem 1.25rem;
-}
-.price-filter-body {
-  display: grid;
-  gap: 0.75rem;
-  min-width: 0;
-}
-.price-filter-toggle {
-  display: none;
-  justify-self: start;
-}
-@media (max-width: 760px) {
   .price-filter-panel {
     padding: 0 0.9rem 0.9rem;
   }
@@ -2050,11 +1931,6 @@ th {
     display: inline-flex;
   }
   .price-filter-body:not(.is-open) {
-    display: none;
-  }
-}
-@media (max-width: 1279px) {
-  .system-sidebar {
     display: none;
   }
 }

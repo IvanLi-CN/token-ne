@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createMemoryRouter, type RouteObject, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "../components/confirm-dialog";
-import { MorphGroup, MorphPanel } from "../components/morph-panel";
 import { Button } from "../components/primitives";
 import { apiRequest, onUnauthorized } from "../lib/api";
 import { safeReturnPath } from "../lib/guards";
@@ -449,25 +448,6 @@ describe("shared boundaries", () => {
     const settingsDrawer = screen.getByRole("dialog", { name: "token-ne" });
     fireEvent.click(within(settingsDrawer).getByRole("link", { name: "设置" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/system/settings"));
-  });
-  it("expands one morph panel at a time and restores focus on Escape", () => {
-    render(
-      <MorphGroup>
-        <MorphPanel title="用量" summary="等待数据" detail="用量说明" />
-        <MorphPanel title="请求" summary="尚无记录" detail="请求说明" />
-      </MorphGroup>,
-    );
-    const first = screen.getByRole("button", { name: /用量/ });
-    fireEvent.click(first);
-    expect(first.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("用量说明")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /请求/ }));
-    expect(first.getAttribute("aria-expanded")).toBe("false");
-    const second = screen.getByRole("button", { name: /请求/ });
-    expect(second.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(second.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(second);
   });
   it("opens an accessible confirmation and requires explicit action", async () => {
     const confirm = vi.fn();
