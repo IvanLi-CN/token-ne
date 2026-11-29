@@ -22,7 +22,7 @@ function Combo({
 }: {
   label: string;
   value: string;
-  options: { value: string; note?: string }[];
+  options: { value: string; note?: string; badge?: string }[];
   placeholder: string;
   onChange: (next: string) => void;
   hideLabel?: boolean;
@@ -90,6 +90,7 @@ function Combo({
               }}
             >
               <code className="break-all">{option.value}</code>
+              {option.badge && <StatusBadge tone="neutral">{option.badge}</StatusBadge>}
               {option.note && <small className="muted">{option.note}</small>}
             </button>
           ))}
@@ -174,7 +175,10 @@ export function BindingEditor({
       const preset = models.find((model) => model.model_id === upstreamId);
       additions.push({
         upstream_model_id: upstreamId,
-        model_id: preset?.model_id ?? "",
+        // Default to the system model with the same ID; if it does not exist
+        // yet, the same-name option is offered with a "将新建" chip and the
+        // save creates it disabled.
+        model_id: preset?.model_id ?? upstreamId,
         enabled: true,
       });
     }
@@ -325,17 +329,46 @@ export function BindingEditor({
                       hideLabel
                       value={row.model_id}
                       placeholder="选择系统模型 ID"
-                      options={models.map((model) => ({
-                        value: model.model_id,
-                        note: [
-                          model.enabled ? null : "已停用",
-                          boundModelIds.includes(model.model_id) && model.model_id !== row.model_id
-                            ? "已被其他项使用"
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · "),
-                      }))}
+                      options={[
+                        ...(models.some((model) => model.model_id === row.upstream_model_id)
+                          ? [
+                              {
+                                value: row.upstream_model_id,
+                                note: (() => {
+                                  const same = models.find(
+                                    (model) => model.model_id === row.upstream_model_id,
+                                  );
+                                  if (!same) return "";
+                                  return [
+                                    same.enabled ? null : "已停用",
+                                    boundModelIds.includes(same.model_id) &&
+                                    same.model_id !== row.model_id
+                                      ? "已被其他项使用"
+                                      : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ");
+                                })(),
+                              },
+                            ]
+                          : row.upstream_model_id
+                            ? [{ value: row.upstream_model_id, badge: "将新建" }]
+                            : []),
+                        ...models
+                          .filter((model) => model.model_id !== row.upstream_model_id)
+                          .map((model) => ({
+                            value: model.model_id,
+                            note: [
+                              model.enabled ? null : "已停用",
+                              boundModelIds.includes(model.model_id) &&
+                              model.model_id !== row.model_id
+                                ? "已被其他项使用"
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · "),
+                          })),
+                      ]}
                       onChange={(next) => change(index, { model_id: next })}
                     />
                   </div>

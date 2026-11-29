@@ -674,14 +674,20 @@ describe("upstreams management", () => {
       "true",
     );
     expect(within(item).getByText("不可用")).toBeTruthy();
-    // The binding is chosen inside the item, not in a separate view only.
+    // The system model defaults to the same ID; because it does not exist yet,
+    // it is offered with a "将新建" chip and created at save time.
+    expect(
+      (within(item).getByRole("combobox", { name: "系统模型 ID" }) as HTMLInputElement).value,
+    ).toBe("only-upstream");
     const binding = within(item).getByRole("combobox", { name: "系统模型 ID" });
+    fireEvent.focus(binding);
+    const virtual = within(item)
+      .getAllByRole("option")
+      .find((option) => option.querySelector("code")?.textContent === "only-upstream");
+    expect(virtual?.textContent).toContain("将新建");
     fireEvent.change(binding, { target: { value: "" } });
     fireEvent.focus(binding);
     const options = within(item).getAllByRole("option");
-    expect(
-      options.every((option) => option.querySelector("code")?.textContent !== "only-upstream"),
-    ).toBe(true);
     const preset = options.find((option) => option.textContent?.includes("example"));
     expect(preset).toBeTruthy();
     fireEvent.mouseDown(preset as HTMLElement);
@@ -736,9 +742,52 @@ describe("upstreams management", () => {
     const { search } = await openUpstreamPicker(region);
     fireEvent.change(search, { target: { value: "unmapped" } });
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
+    // Same-name default is filled; clear it to exercise the half-filled guard.
+    fireEvent.change(within(region).getByRole("combobox", { name: "系统模型 ID" }), {
+      target: { value: "" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     expect((await screen.findByRole("alert")).textContent).toContain("还没有选系统模型");
   });
+  it("adds an unknown upstream model with a same-name system model and creates it on save", async () => {
+    const created: unknown[] = [];
+    const posted: unknown[] = [];
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/models" && init.method === "POST") {
+        created.push(JSON.parse(String(init.body)));
+        return response({ ...model, model_id: "brand-new", enabled: false }, 201);
+      }
+      if (url === "/api/upstreams" && init.method === "POST") {
+        posted.push(JSON.parse(String(init.body)));
+        return response(upstream, 201);
+      }
+      return response({ data: url === "/api/models" ? [model] : [] });
+    });
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await screen.findByText("还没有绑定上游模型");
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "New upstream" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://new.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
+    const region = screen.getByRole("region", { name: "上游模型绑定" });
+    const { search } = await openUpstreamPicker(region);
+    fireEvent.change(search, { target: { value: "brand-new" } });
+    fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
+    expect(
+      (within(region).getByRole("combobox", { name: "系统模型 ID" }) as HTMLInputElement).value,
+    ).toBe("brand-new");
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0]).toMatchObject({ model_id: "brand-new", enabled: false });
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({
+      models: [{ upstream_model_id: "brand-new", model_id: "brand-new" }],
+    });
+  });
+
   it("defaults the system model to the same name and only creates it at save time", async () => {
     const created: unknown[] = [];
     const { fetch } = stub();
