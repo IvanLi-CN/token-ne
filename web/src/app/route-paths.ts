@@ -12,6 +12,8 @@ export const deployedRoutePaths = [
   "/requests",
   "/models",
   "/upstreams",
+  "/upstreams/new",
+  "/upstreams/:upstream_id/edit",
   "/prices",
   "/price-sync",
   "/keys",

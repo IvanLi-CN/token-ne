@@ -111,9 +111,15 @@ function base(second = true): Handler {
 function mount(Page: ComponentType = ModelsPage) {
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
-  const router = createMemoryRouter([{ path: "/", Component: Page }], {
-    initialEntries: ["/"],
-  });
+  const router = createMemoryRouter(
+    [
+      { path: "/", Component: Page },
+      { path: "/upstreams", Component: Page },
+      { path: "/upstreams/new", Component: Page },
+      { path: "/upstreams/:upstream_id/edit", Component: Page },
+    ],
+    { initialEntries: ["/"] },
+  );
   render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />

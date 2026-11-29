@@ -1,5 +1,6 @@
 import type { EgressProxyInput } from "../../features/upstreams/api";
 import type { AdminError, AuthSettingsInput, LoginRequest } from "../../lib/api";
+import { presetFor } from "../scenes";
 import { config, login, logout, me } from "./auth";
 import {
   applyAuthSettings,
@@ -329,6 +330,19 @@ const routes: Route[] = [
     method: "POST",
     pattern: /^\/upstreams\/([^/]+)\/test$/,
     handler: () => json({ ok: true, status: 200, duration_ms: 42, error: null }),
+  },
+  {
+    method: "POST",
+    pattern: /^\/upstreams\/models\/fetch$/,
+    // A plain Response skips the Inspector's mutation log: this probe writes nothing.
+    handler: (state) => {
+      const behavior = presetFor(state.scene, state.preset).modelFetch;
+      if (behavior === "error")
+        return failure(502, "upstream_unavailable", "could not read the upstream model list", [
+          { path: "base_url", reason: "upstream returned HTTP 401 for /v1/models" },
+        ]);
+      return json({ data: behavior === "empty" ? [] : (behavior ?? []) });
+    },
   },
   {
     method: "GET",

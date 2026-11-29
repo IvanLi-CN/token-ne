@@ -116,9 +116,33 @@ function mount(Page: typeof ModelsPage) {
   const router = createMemoryRouter(
     [
       { path: "/", Component: Page },
+      { path: "/upstreams", Component: Page },
+      { path: "/upstreams/new", Component: Page },
+      { path: "/upstreams/:upstream_id/edit", Component: Page },
       { path: "/other", element: <h1>Other</h1> },
     ],
     { initialEntries: ["/"] },
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { client, router };
+}
+function mountUpstreams(path = "/upstreams", state?: unknown) {
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
+  // The list and the create/edit drawers are separate routes; the page derives
+  // its open editor from the matched path.
+  const router = createMemoryRouter(
+    [
+      { path: "/upstreams", Component: UpstreamsPage },
+      { path: "/upstreams/new", Component: UpstreamsPage },
+      { path: "/upstreams/:upstream_id/edit", Component: UpstreamsPage },
+      { path: "/other", element: <h1>Other</h1> },
+    ],
+    { initialEntries: [{ pathname: path, state }] },
   );
   render(
     <QueryClientProvider client={client}>
@@ -377,7 +401,7 @@ describe("upstreams management", () => {
         ? response({ data: url === "/api/models" ? [model] : [] })
         : undefined;
     });
-    mount(UpstreamsPage);
+    mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     await screen.findByText("还没有绑定，此上游不会收到任何请求。");
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "New upstream" } });
@@ -392,11 +416,12 @@ describe("upstreams management", () => {
     const upstreamRegion = screen.getByRole("region", { name: "上游模型绑定" });
     fireEvent.focus(within(upstreamRegion).getByRole("combobox", { name: "上游模型 ID" }));
     fireEvent.mouseDown(await within(upstreamRegion).findByRole("option", { name: /fresh-model/ }));
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
-    // The binding is typed into the list item itself.
-    const item = within(screen.getByRole("region", { name: "上游模型绑定" })).getAllByRole(
-      "listitem",
-    )[0];
+    fireEvent.click(screen.getByRole("button", { name: "添加 1 个" }));
+    // The dropdown option adds the binding immediately; the row is edited below.
+    const bindingList = within(upstreamRegion).getByRole("list", {
+      name: "已绑定的上游模型",
+    });
+    const item = within(bindingList).getAllByRole("listitem")[0];
     fireEvent.change(within(item).getByRole("combobox", { name: "系统模型 ID" }), {
       target: { value: "typed-model" },
     });
@@ -432,16 +457,191 @@ describe("upstreams management", () => {
     finish(response(upstream, 201));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+  it("puts fetched models in the multi-select dropdown and counts bound models", async () => {
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstreams/models/fetch" && init.method === "POST")
+        return response({ data: ["fresh-model", "example"] });
+      return response({
+        data: url === "/api/models" ? [model] : url === "/api/upstreams" ? [upstream] : [],
+      });
+    });
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://fetch.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    const region = screen.getByRole("region", { name: "上游模型绑定" });
+    expect(await within(region).findByText(/已绑定 0\/2/)).toBeTruthy();
+    expect(await screen.findByText("获取成功，共 2 个模型")).toBeTruthy();
+    expect(within(region).getByRole("status").textContent).toContain("2");
+    // The result is not a separately rendered list; it lives in the dropdown.
+    expect(within(region).queryByRole("list", { name: "上游返回的模型" })).toBeNull();
+    const box = within(region).getByRole("combobox", { name: "上游模型 ID" });
+    fireEvent.focus(box);
+    expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
+    fireEvent.mouseDown(await within(region).findByRole("option", { name: /fresh-model/ }));
+    expect(within(region).getByRole("button", { name: "添加 1 个" })).toBeTruthy();
+    expect(box.getAttribute("aria-expanded")).toBe("true");
+    expect(within(region).getByText(/已绑定 0\/2/)).toBeTruthy();
+    fireEvent.mouseDown(await within(region).findByRole("option", { name: /example/ }));
+    const addBoth = within(region).getByRole("button", { name: "添加 2 个" });
+    fireEvent.click(addBoth);
+    await waitFor(() => expect(within(region).getByText(/已绑定 2\/2/)).toBeTruthy());
+    const bindingList = within(region).getByRole("list", { name: "已绑定的上游模型" });
+    expect(within(bindingList).getAllByRole("listitem")).toHaveLength(2);
+    // The result belongs to the address that produced it.
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://other.test/v1" },
+    });
+    expect(within(region).queryByText(/已获取/)).toBeNull();
+    expect(within(region).queryByText(/已绑定 \d+\/\d+/)).toBeNull();
+  });
+  it("shows loading feedback and a global success toast", async () => {
+    let finish: (value: Response) => void = () => {};
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstreams/models/fetch" && init.method === "POST")
+        return new Promise<Response>((resolve) => {
+          finish = resolve;
+        });
+      return response({ data: url === "/api/models" ? [model] : [] });
+    });
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://slow.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    expect(await screen.findByText("正在获取模型列表…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "获取中…" })).toHaveProperty("disabled", true);
+    finish(response({ data: ["fresh-model"] }));
+    expect(await screen.findByText("获取成功，共 1 个模型")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "重新获取" })).toBeTruthy();
+  });
+
+  it("keeps the bulk add button width and summarizes more than nine selections", async () => {
+    const names = Array.from({ length: 10 }, (_, index) => `model-${index + 1}`);
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstreams/models/fetch" && init.method === "POST")
+        return response({ data: names });
+      return response({ data: url === "/api/models" ? [model] : [] });
+    });
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://many.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    const region = screen.getByRole("region", { name: "上游模型绑定" });
+    expect(await within(region).findByText(/已绑定 0\/10/)).toBeTruthy();
+    const box = within(region).getByRole("combobox", { name: "上游模型 ID" });
+    for (const name of names) {
+      fireEvent.focus(box);
+      const option = within(region)
+        .getAllByRole("option")
+        .find((candidate) => candidate.querySelector("code")?.textContent === name);
+      if (!option) throw new Error(`missing option ${name}`);
+      fireEvent.mouseDown(option);
+    }
+    const addMany = within(region).getByRole("button", { name: "添加多个" });
+    expect(addMany.className).toContain("w-[6.5rem]");
+    fireEvent.click(addMany);
+    await waitFor(() => expect(within(region).getByText(/已绑定 10\/10/)).toBeTruthy());
+  });
+
+  it("renders an explicit empty state when the upstream returns no models", async () => {
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstreams/models/fetch" && init.method === "POST")
+        return response({ data: [] });
+      return response({ data: url === "/api/models" ? [model] : [] });
+    });
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://empty.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    expect(await screen.findByText("未获取到模型")).toBeTruthy();
+    expect(await screen.findByText(/上游返回了 0 个模型/)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "上游返回的模型" })).toBeNull();
+  });
+
+  it("seeds the fetch area from a demo preview state", async () => {
+    modelFetch();
+    mountUpstreams("/upstreams/new", {
+      initialFetchState: { status: "success", models: ["preview-model"], at: Date.now() },
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    expect(await within(region).findByText(/已绑定 0\/1/)).toBeTruthy();
+    expect(within(region).getByRole("button", { name: "重新获取" })).toBeTruthy();
+    expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
+    fireEvent.focus(within(region).getByRole("combobox", { name: "上游模型 ID" }));
+    fireEvent.mouseDown(await within(region).findByRole("option", { name: /preview-model/ }));
+    fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
+    await waitFor(() => expect(within(region).getByText(/已绑定 1\/1/)).toBeTruthy());
+    expect(
+      within(within(region).getByRole("list", { name: "已绑定的上游模型" })).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(1);
+  });
+  it("shows an explicit empty list state before fetching", async () => {
+    modelFetch();
+    mountUpstreams("/upstreams/new", { initialFetchState: { status: "idle" } });
+    expect(await screen.findByText("还没有获取模型列表")).toBeTruthy();
+  });
+
+  it("reports a missing Base URL and a failed fetch", async () => {
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstreams/models/fetch" && init.method === "POST")
+        return response(
+          {
+            error: {
+              code: "upstream_unavailable",
+              message: "could not read the upstream model list",
+              request_id: "request-1",
+              details: [{ path: "base_url", reason: "upstream returned HTTP 401 for /v1/models" }],
+            },
+          },
+          502,
+        );
+      return response({ data: url === "/api/models" ? [model] : [] });
+    });
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("请先填写 Base URL");
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://fail.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("HTTP 401");
+  });
   it("binds a system model on the list item and marks the item until it is bound", async () => {
     modelFetch();
-    mount(UpstreamsPage);
+    mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     await screen.findByRole("heading", { name: "上游模型绑定" });
     const list = screen.getByRole("region", { name: "上游模型绑定" });
     fireEvent.change(within(list).getByRole("combobox", { name: "上游模型 ID" }), {
       target: { value: "only-upstream" },
     });
-    fireEvent.click(within(list).getByRole("button", { name: "添加" }));
+    fireEvent.click(within(list).getByRole("button", { name: "添加 1 个" }));
     const item = within(list).getAllByRole("listitem")[0];
     expect(within(item).getByText("only-upstream")).toBeTruthy();
     expect((within(item).getByRole("switch") as HTMLElement).getAttribute("aria-checked")).toBe(
@@ -464,7 +664,7 @@ describe("upstreams management", () => {
   });
   it("autocompletes upstream model IDs before anything is fetched", async () => {
     modelFetch();
-    mount(UpstreamsPage);
+    mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
     const box = within(region).getByRole("combobox", { name: "上游模型 ID" });
@@ -475,20 +675,20 @@ describe("upstreams management", () => {
     expect(within(region).getAllByRole("option")[0].textContent).toContain("example");
     // Typing a bare ID that no source holds still adds it, marked unavailable.
     fireEvent.change(box, { target: { value: "only-upstream" } });
-    fireEvent.click(within(region).getByRole("button", { name: "添加" }));
+    fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     const item = within(region).getAllByRole("listitem")[0];
     expect(within(item).getByText("only-upstream")).toBeTruthy();
     expect(within(item).getByText("不可用")).toBeTruthy();
   });
   it("autocompletes the binding by the same-name system model first", async () => {
     modelFetch();
-    mount(UpstreamsPage);
+    mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
     fireEvent.change(within(region).getByRole("combobox", { name: "上游模型 ID" }), {
       target: { value: "example" },
     });
-    fireEvent.click(within(region).getByRole("button", { name: "添加" }));
+    fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     const item = within(region).getAllByRole("listitem")[0];
     // The preset with the same ID is chosen, so the row is usable right away.
     expect(
@@ -498,7 +698,7 @@ describe("upstreams management", () => {
   });
   it("refuses to save while an upstream model has no system model", async () => {
     modelFetch();
-    mount(UpstreamsPage);
+    mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Half" } });
     fireEvent.change(screen.getByLabelText("Base URL"), {
@@ -510,7 +710,7 @@ describe("upstreams management", () => {
     fireEvent.change(within(region).getByRole("combobox", { name: "上游模型 ID" }), {
       target: { value: "unmapped" },
     });
-    fireEvent.click(within(region).getByRole("button", { name: "添加" }));
+    fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     expect((await screen.findByRole("alert")).textContent).toContain("还没有选系统模型");
   });
@@ -527,7 +727,7 @@ describe("upstreams management", () => {
         data: url === "/api/models" ? [model] : url === "/api/upstreams" ? [upstream] : [],
       });
     });
-    mount(UpstreamsPage);
+    mountUpstreams();
     await screen.findByText("Primary");
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
     await screen.findByRole("heading", { name: "上游模型绑定" });
@@ -545,7 +745,7 @@ describe("upstreams management", () => {
         data: url === "/api/models" ? [model] : url === "/api/upstreams" ? [upstream] : [],
       });
     });
-    mount(UpstreamsPage);
+    mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
     await screen.findByRole("heading", { name: "上游模型绑定" });
     // The key field stays blank: it is write-only, so the request must name the row instead.
@@ -581,7 +781,7 @@ describe("upstreams management", () => {
           ? response(current)
           : undefined,
     );
-    mount(UpstreamsPage);
+    mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "禁用" }));
     expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "确认" }));
@@ -612,7 +812,7 @@ describe("upstreams management", () => {
                     : [],
           }),
     );
-    const { client } = mount(UpstreamsPage);
+    const { client } = mountUpstreams();
     await screen.findByText("Primary");
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
     await screen.findByRole("switch", { name: "example 启用" });
@@ -645,11 +845,31 @@ describe("upstreams management", () => {
         ? response({ ok: false, status: 401, duration_ms: 37, error: "认证失败" })
         : response({ data: url === "/api/upstreams" ? [upstream] : [] }),
     );
-    mount(UpstreamsPage);
+    mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "测试连接" }));
     await screen.findByText("测试失败");
     expect(screen.getByText("HTTP 401 · 37 ms")).toBeTruthy();
     expect(screen.getByText("认证失败")).toBeTruthy();
+  });
+  it("opens create and edit drawers from their routes, even on a fresh mount", async () => {
+    stub();
+    mountUpstreams("/upstreams/new", {
+      upstreamDraft: {
+        name: "Preset draft",
+        base_url: "https://preset.test/v1",
+        api_key: "sk-preset",
+      },
+    });
+    expect(await screen.findByRole("heading", { name: "创建上游" })).toBeTruthy();
+    expect((screen.getByLabelText("名称") as HTMLInputElement).value).toBe("Preset draft");
+    expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
+      "https://preset.test/v1",
+    );
+    cleanup();
+    modelFetch();
+    mountUpstreams("/upstreams/upstream-1/edit");
+    expect(await screen.findByRole("heading", { name: "编辑上游" })).toBeTruthy();
+    expect(await screen.findByDisplayValue("Primary")).toBeTruthy();
   });
   it("warns before leaving dirty bindings and keeps fields after a server error", async () => {
     stub().fetch.mockImplementation(async (url: string, init: RequestInit = {}) =>
@@ -666,7 +886,7 @@ describe("upstreams management", () => {
           )
         : response({ data: url === "/api/upstreams" ? [upstream] : [] }),
     );
-    const { router } = mount(UpstreamsPage);
+    const { router } = mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
     await screen.findByRole("switch", { name: "example 启用" });
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Changed" } });
@@ -678,7 +898,7 @@ describe("upstreams management", () => {
     void router.navigate("/other");
     await screen.findByRole("heading", { name: "放弃未保存修改？" });
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    expect(router.state.location.pathname).toBe("/");
+    expect(router.state.location.pathname).toBe("/upstreams/upstream-1/edit");
   });
 });
 

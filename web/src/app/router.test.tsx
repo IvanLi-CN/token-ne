@@ -195,6 +195,22 @@ describe("application router", () => {
     fireEvent.click(screen.getByRole("button", { name: "浅色" }));
     expect(localStorage.getItem("token-ne.theme")).toBe("light");
   });
+  it("opens the create-upstream drawer from its route and names the section", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url === "/api/upstreams" || url === "/api/models" || url === "/api/egress-proxies"
+            ? response({ data: [] })
+            : response(admin),
+        ),
+      ),
+    );
+    const router = mount("/upstreams/new");
+    await screen.findByRole("dialog", { name: "创建上游" });
+    expect(router.state.location.pathname).toBe("/upstreams/new");
+    expect(document.title).toBe("Upstreams · token-ne");
+  });
   it("renders the system settings subpage inside the system layout", async () => {
     vi.stubGlobal(
       "fetch",

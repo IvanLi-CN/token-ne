@@ -132,6 +132,13 @@
 - Outputs: acceptance is the model's own `enabled` value, changed on the Models surface and never written by the catalog; deleting an unreferenced model removes it and leaves every sync mark stored as-is, so the matching catalog row renders off because the model is absent. A later catalog refresh does not recreate a model from a mark; turning the switch on again is the only path that restores it. Deleting a model that upstream bindings still reference fails without changing the model or any catalog row, and the failure names the blocking upstream models.
 - covers: `../../prd.md#fr-17-模型导入与能力管理`
 
+### REQ-MUM-015
+
+- The Upstreams form MUST make a model-list fetch observable and actionable, with the returned IDs selectable in a multi-select dropdown rather than rendered as a separate result list.
+- Inputs: the current `base_url`, `auth_style`, typed or saved credential, and the `POST /api/upstreams/models/fetch` response.
+- Outputs: on success, the returned IDs become options of the `上游模型 ID` multi-select dropdown and the title chip shows `已绑定/总数`; already-bound IDs are excluded from the options and included in the chip's bound count. The Add button adds the staged selection (or all fetched-unbound IDs when nothing is selected) and displays `添加全部`, `添加 N 个` for 1–9 selections, or `添加多个` for more than nine, with width reserved for `添加 9 个`; manual typed IDs still create a binding row. A zero-length result renders the shared `Alert` component's warning variant (`未获取到模型`) and the pre-fetch idle state renders its own explicit empty state. A failure renders a block-level alert below the selector row with the server message; success and loading use a global toast, and the fetch button is icon+text and enters a disabled loading state while fetching. Changing the base URL or credential invalidates the result; an empty `base_url` produces a field error instead of a silent no-op.
+- covers: `../../prd.md#fr-7-上游管理-api`
+
 ## Verification
 
 ### VER-MUM-001
@@ -180,7 +187,13 @@
 
 - Method: store and HTTP tests over acceptance and deletion, plus Web tests for both switches.
 - covers: `REQ-MUM-014`
-- Pass condition: toggling acceptance changes only `Model.enabled` and leaves catalog marks and displayed switches unchanged; deleting an unreferenced model makes the matching catalog row render off without writing the mark; a catalog refresh does not recreate the deleted model; deleting a model that upstream bindings reference returns the conflict naming the blocking upstream models and changes neither the model nor the catalog row.
+- Pass condition: toggling acceptance changes only `Model.enabled` and leaves catalog marks and displayed switches unchanged; deleting an unreferenced model makes the catalog row render off without writing the mark; a catalog refresh does not recreate the deleted model; deleting a model that upstream bindings reference returns the conflict naming the blocking upstream models and changes neither the model nor the catalog row.
+
+### VER-MUM-009
+
+- Method: Web component tests over the upstream editor plus the `upstreams-new`/`upstreams-edit` demo scenes and their `model-fetch`/`list-empty`/`fetch-empty`/`fetch-error` presets.
+- covers: `REQ-MUM-015`
+- Pass condition: after a successful fetch of two names, the chip reads `已绑定 0/2`, both names are selectable in the multi-select dropdown, and no separate returned-model list exists; selecting one changes the Add button to `添加 1 个`, selecting both changes it to `添加 2 个`, and more than nine selections show `添加多个` with reserved width; adding creates the binding rows and updates the chip; an already-bound ID is excluded; the idle result area renders an explicit `还没有获取模型列表` state; a zero-length response renders the shared warning `Alert` with title `未获取到模型` and the `上游返回了 0 个模型` explanation; a 502 renders a block-level alert below the selector row; success and loading show a global toast, and the fetch button shows a disabled loading state; changing the base URL hides the previous result; clicking fetch with an empty base URL renders a field error. The demo scene is route-addressable at `/upstreams/new`; its `model-fetch` preset opens the prefilled create form with the seeded chip and dropdown, and the mock route records no simulated mutation. The `fetch-empty` preset seeds the empty `未获取到模型` state, while the `list-empty` preset seeds the idle `还没有获取模型列表` state; switching between them immediately rewrites the drawer's fetch area without changing the edit scene's saved upstreams.
 
 ## Related ADRs
 
@@ -191,7 +204,15 @@
 
 ## Visual Evidence
 
-- None
+![创建上游抽屉：标题 chip 显示已绑定/总数，返回模型位于多选下拉并可多选，右侧添加按钮按选择数量显示](./assets/upstream-model-fetch.png)
+
+![获取模型空结果：创建上游抽屉显示 warning 变体的共享 Alert（三角图标、`未获取到模型`、`上游返回了 0 个模型`），Inspector 预设为 `获取模型空结果`](./assets/upstream-model-fetch-empty.png)
+
+![列表空结果：创建上游抽屉显示 `还没有获取模型列表` 空态，Inspector 预设为 `列表空结果`](./assets/upstream-model-list-empty.png)
+
+![获取模型失败：下拉选择器行下方显示块级 alert，包含“获取模型列表失败”和服务器错误摘要](./assets/upstream-model-fetch-error.png)
+
+![多选与计数按钮：多选下拉勾选两个后，右侧按钮显示“添加 2 个”，标题 chip 显示已绑定/总数](./assets/upstream-model-multiselect.png)
 
 ## References
 

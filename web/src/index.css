@@ -1980,3 +1980,67 @@ th {
     min-height: 11.7rem;
   }
 }
+
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.alert-error {
+  border-color: color-mix(in srgb, var(--error) 30%, var(--border));
+  background: color-mix(in srgb, var(--error) 5%, var(--surface));
+}
+.alert-warning {
+  border-color: color-mix(in srgb, var(--warning) 30%, var(--border));
+  background: color-mix(in srgb, var(--warning) 5%, var(--surface));
+}
+.alert-success {
+  border-color: color-mix(in srgb, var(--success) 30%, var(--border));
+  background: color-mix(in srgb, var(--success) 5%, var(--surface));
+}
+.alert-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.alert-error .alert-icon {
+  color: var(--error);
+}
+.alert-warning .alert-icon {
+  color: var(--warning);
+}
+.alert-success .alert-icon {
+  color: var(--success);
+}
+.alert-content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.alert .alert-title {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+.alert .alert-body {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.alert .alert-body p {
+  margin: 0;
+  color: inherit;
+  line-height: inherit;
+}

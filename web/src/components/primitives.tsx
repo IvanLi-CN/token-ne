@@ -1,3 +1,4 @@
+import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import {
   type ButtonHTMLAttributes,
   forwardRef,
@@ -62,6 +63,27 @@ export function StatusBadge({
   tone?: "success" | "warning" | "error" | "neutral";
 }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
+}
+/** Inline form feedback that is a library surface, not one-off markup. */
+export function Alert({
+  title,
+  tone = "error",
+  children,
+}: {
+  title: string;
+  tone?: "error" | "warning" | "success";
+  children: ReactNode;
+}) {
+  const Icon = tone === "success" ? CircleCheck : tone === "warning" ? TriangleAlert : CircleAlert;
+  return (
+    <div className={`alert alert-${tone}`} role="alert" aria-atomic="true">
+      <Icon className="alert-icon" size={16} aria-hidden="true" />
+      <div className="alert-content">
+        <p className="alert-title">{title}</p>
+        <div className="alert-body">{children}</div>
+      </div>
+    </div>
+  );
 }
 export function Spinner({ label = "加载中" }: { label?: string }) {
   return (

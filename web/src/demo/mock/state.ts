@@ -18,7 +18,7 @@ import type {
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
-import type { SceneId } from "../scenes";
+import { defaultPreset, type SceneId } from "../scenes";
 import { defaultShareState, type PersonaId, type ShareState } from "../share-state";
 
 /**
@@ -49,6 +49,7 @@ export interface CoresSnapshot {
 
 export interface DemoState {
   scene: SceneId;
+  preset: string;
   share: ShareState;
   /** Session gate: only the `session-expired` scene boots closed. */
   authenticated: boolean;
@@ -443,9 +444,10 @@ function buildVersion(now: number): RuntimeVersion {
 }
 
 function buildFixtures(now: number, scene: SceneId, share: ShareState) {
-  const upstreams = buildUpstreams(now, share.data);
+  const upstreams = scene === "upstreams-new" ? [] : buildUpstreams(now, share.data);
   const cores = buildCores(now, scene);
   return {
+    authenticated: scene !== "session-expired",
     version: buildVersion(now),
     authConfig: {
       local_login_enabled: true,
@@ -465,12 +467,16 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState) {
   };
 }
 
-export function createDemoState(scene: SceneId, share: ShareState = defaultShareState): DemoState {
+export function createDemoState(
+  scene: SceneId,
+  preset: string = defaultPreset(scene),
+  share: ShareState = defaultShareState,
+): DemoState {
   const bootAt = Date.now();
   return {
     scene,
+    preset,
     share: { ...share },
-    authenticated: scene !== "session-expired",
     admin: adminUser(share.persona),
     mutations: [],
     bootAt,

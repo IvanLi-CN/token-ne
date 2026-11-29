@@ -1,15 +1,19 @@
+import { matchPath } from "react-router";
+import type { UpstreamDraft } from "../../features/upstreams/api";
 import { demoRoutePath } from "../base-path";
 
 /**
- * Scene registry for the mock-only runtime. Scene ids are the unprefixed
- * `?demo=` values; every fixture identifier built from `fixtureId()` carries the
- * `demo-scene-` prefix instead.
+ * Scene registry. A scene is a final sub-page the production router can locate;
+ * everything that only changes data or mock behavior inside that page is a
+ * preset (see `presets`), not another scene.
  */
 export const sceneIds = [
   "overview",
   "requests",
   "models",
   "upstreams",
+  "upstreams-new",
+  "upstreams-edit",
   "keys",
   "cores",
   "settings",
@@ -18,18 +22,36 @@ export const sceneIds = [
 
 export type SceneId = (typeof sceneIds)[number];
 
+export const defaultScene: SceneId = "overview";
+
+export function isSceneId(value: string | null | undefined): value is SceneId {
+  return sceneIds.some((id) => id === value);
+}
+
 export interface SceneDefinition {
   label: string;
-  /** Route the production router mounts for this scene. */
+  /** Concrete production route used when the Inspector enters this scene. */
   path: string;
+  /** Route family (with parameters) that also belongs to this scene. */
+  match?: string;
   summary: string;
 }
+
+/** Matches `fixtureId("upstream", 0)`; the edit scene needs a concrete URL. */
+export const demoUpstreamId = "demo-scene-upstream-1";
 
 export const scenes: Record<SceneId, SceneDefinition> = {
   overview: { label: "总览", path: "/", summary: "用量、趋势与核心状态" },
   requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
   models: { label: "Models", path: "/models", summary: "模型目录与启停" },
-  upstreams: { label: "Upstreams", path: "/upstreams", summary: "上游连接与连通性测试" },
+  upstreams: { label: "Upstreams", path: "/upstreams", summary: "上游列表与连通性测试" },
+  "upstreams-new": { label: "创建上游", path: "/upstreams/new", summary: "创建上游抽屉" },
+  "upstreams-edit": {
+    label: "编辑上游",
+    path: `/upstreams/${demoUpstreamId}/edit`,
+    match: "/upstreams/:upstream_id/edit",
+    summary: "编辑上游抽屉；默认打开 Atlas 演示上游",
+  },
   keys: { label: "Downstream Keys", path: "/keys", summary: "下游访问凭据" },
   cores: { label: "Cores", path: "/system/cores", summary: "部署进度与核心实例" },
   settings: { label: "设置", path: "/system/settings", summary: "认证与 OIDC 配置" },
@@ -40,17 +62,116 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   },
 };
 
-export const defaultScene: SceneId = "overview";
+/**
+ * A preset belongs to one scene: it changes default values or mock hijacks
+ * without moving the route. The first preset is the scene's default.
+ */
+export interface PresetDefinition {
+  id: string;
+  label: string;
+  summary: string;
+  /** Seed for the create-upstream form. */
+  upstreamDraft?: UpstreamDraft;
+  /** How the mock `/v1/models` probe answers on this scene + preset. */
+  modelFetch?: readonly string[] | "empty" | "error";
+  /** Initial fetch display; a later click still calls the mock above. */
+  fetchPreview?: "models" | "empty" | "error" | "idle";
+}
 
-export function isSceneId(value: string | null | undefined): value is SceneId {
-  return sceneIds.some((id) => id === value);
+/** Names the model-fetch presets serve from their mock `/v1/models`. */
+export const demoFetchedModelIds = [
+  "atlas-1",
+  "atlas-mini-1",
+  "atlas-embed-3",
+  "atlas-vision-2",
+  "demo-scene-atlas",
+] as const;
+
+const draft: UpstreamDraft = {
+  name: "模型拉取演示",
+  base_url: "https://fetch-demo-scene.invalid/v1",
+  api_key: "sk-demo-scene-fetch",
+};
+
+const modelFetch: PresetDefinition = {
+  id: "model-fetch",
+  label: "获取模型列表",
+  summary: "初始展示 5 个模型；点击重新获取仍返回 5 个",
+  upstreamDraft: draft,
+  modelFetch: demoFetchedModelIds,
+  fetchPreview: "models",
+};
+
+const fetchEmpty: PresetDefinition = {
+  id: "fetch-empty",
+  label: "获取模型空结果",
+  summary: "mock /v1/models 返回空数组（获取结果为空）",
+  upstreamDraft: draft,
+  modelFetch: "empty",
+  fetchPreview: "empty",
+};
+
+const fetchError: PresetDefinition = {
+  id: "fetch-error",
+  label: "获取模型失败",
+  summary: "mock /v1/models 返回 502",
+  upstreamDraft: draft,
+  modelFetch: "error",
+  fetchPreview: "error",
+};
+
+const listEmpty: PresetDefinition = {
+  id: "list-empty",
+  label: "列表空结果",
+  summary: "模型列表尚未获取（空列表）；点击获取仍返回 5 个模型",
+  upstreamDraft: draft,
+  modelFetch: demoFetchedModelIds,
+  fetchPreview: "idle",
+};
+
+const plain: PresetDefinition = {
+  id: "default",
+  label: "默认",
+  summary: "场景的默认数据与 mock 行为",
+};
+
+export const presets: Record<SceneId, readonly PresetDefinition[]> = {
+  overview: [plain],
+  requests: [plain],
+  models: [plain],
+  upstreams: [plain],
+  "upstreams-new": [modelFetch, listEmpty, fetchEmpty, fetchError],
+  "upstreams-edit": [modelFetch, listEmpty, fetchEmpty, fetchError],
+  keys: [plain],
+  cores: [plain],
+  settings: [plain],
+  "session-expired": [plain],
+};
+
+export function presetsFor(scene: SceneId): readonly PresetDefinition[] {
+  return presets[scene];
+}
+
+export function defaultPreset(scene: SceneId): string {
+  return presets[scene][0].id;
+}
+
+export function isPresetId(scene: SceneId, value: string | null | undefined): boolean {
+  return presets[scene].some((preset) => preset.id === value);
+}
+
+export function presetFor(scene: SceneId, id: string): PresetDefinition {
+  return presets[scene].find((preset) => preset.id === id) ?? presets[scene][0];
 }
 
 /**
  * Scene owning a demo sub-path, so a deep link without `?demo=` still lands on
  * the page it names instead of snapping back to the default scene.
  */
+export function scenePathMatches(scene: SceneId, pathname: string): boolean {
+  return Boolean(matchPath(scenes[scene].match ?? scenes[scene].path, demoRoutePath(pathname)));
+}
+
 export function sceneForPath(pathname: string): SceneId | undefined {
-  const relative = demoRoutePath(pathname).replace(/\/+$/, "") || "/";
-  return sceneIds.find((id) => scenes[id].path === relative);
+  return sceneIds.find((id) => scenePathMatches(id, pathname));
 }

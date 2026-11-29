@@ -126,7 +126,7 @@ export async function apiRequest<T>(path: `/${string}`, options: RequestOptions 
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    const payload: AdminError | null = await response.json().catch(() => null);
+    const payload = (await response.json().catch(() => null)) as AdminError | null;
     const error = payload?.error;
     if (response.status === 401 && redirectOnUnauthorized) unauthorizedHandler?.();
     throw new ApiError(

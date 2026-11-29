@@ -35,7 +35,9 @@ describe("demo entry boot", () => {
     await screen.findByRole("heading", { name: "活动概览" }, { timeout: 5000 });
     const shell = new URLSearchParams(window.location.search);
     expect(window.location.pathname).toBe("/");
-    expect(shell.get("demo")).toBe("session-expired");
+    // After login the URL names the final sub-page, not the login-flow scene.
+    expect(shell.get("demo")).toBe("overview");
+    expect(shell.get("demo_preset")).toBe("default");
     expect(shell.get("d_persona")).toBe("operator");
     expect(shell.get("returnTo")).toBeNull();
   });

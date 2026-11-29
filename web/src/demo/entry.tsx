@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter } from "react-router";
 import App from "../App";
 import { routes } from "../app/router";
+import type { ModelFetchState } from "../features/upstreams/binding-editor";
 import { onUnauthorized } from "../lib/api";
 import { loginPath } from "../lib/guards";
 import { queryClient } from "../lib/query-client";
@@ -12,7 +13,14 @@ import { demoBasename, demoRoutePath } from "./base-path";
 import { InspectorPanel } from "./inspector/panel";
 import { installMockTransport } from "./mock/transport";
 import { createDemoRuntime, type DemoRuntime } from "./runtime";
-import { type SceneId, scenes } from "./scenes";
+import {
+  demoFetchedModelIds,
+  presetFor,
+  type SceneId,
+  sceneForPath,
+  scenePathMatches,
+  scenes,
+} from "./scenes";
 import { mergeUrlState, mirrorUrlState, readUrlState, seedForeignParams } from "./share-state";
 
 /**
@@ -25,40 +33,94 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   // Seeded before the router starts so navigations keep the viewer's own query
   // keys while router parameters such as login `returnTo` stay behind.
   seedForeignParams(window.location.href);
-  const runtime = createDemoRuntime(bootState.scene, bootState.share);
+  const runtime = createDemoRuntime(bootState.scene, bootState.preset, bootState.share);
   installMockTransport(runtime.state, () => runtime.notify());
   queryClient.clear();
 
   // Production `routes` on a real browser router seeded from the build's base
   // keeps the address bar, so refresh, Back/Forward and copied links work.
   const router = createBrowserRouter(routes, { basename: demoBasename });
-  const landing = scenes[runtime.state.scene].path;
-  // Router pathnames carry the basename; scene paths are production routes.
-  if (
-    bootState.scene !== "session-expired" &&
-    demoRoutePath(router.state.location.pathname) !== landing
-  )
-    void router.navigate(landing, { replace: true });
+  // Presets are review states, not just future mock responses: seed the
+  // editor's fetch view so switching a preset visibly changes the drawer.
+  const fetchPreview = (scene: SceneId, preset: string): ModelFetchState | undefined => {
+    switch (presetFor(scene, preset).fetchPreview) {
+      case "models":
+        return { status: "success", models: [...demoFetchedModelIds], at: Date.now() };
+      case "empty":
+        return { status: "success", models: [], at: Date.now() };
+      case "error":
+        return {
+          status: "error",
+          message: "上游返回 HTTP 401；请检查 Base URL、密钥或上游的 /v1/models。",
+        };
+      case "idle":
+        return { status: "idle" };
+      default:
+        return undefined;
+    }
+  };
+  // The scene owns the route; the preset only seeds page-local defaults. This
+  // state is not a demo-only route: a production page reads generic values.
+  const presetState = (scene: SceneId, preset: string) => {
+    const definition = presetFor(scene, preset);
+    const initialFetchState = fetchPreview(scene, preset);
+    return {
+      demoScene: scene,
+      demoPreset: preset,
+      ...(definition.upstreamDraft ? { upstreamDraft: definition.upstreamDraft } : {}),
+      ...(initialFetchState ? { initialFetchState } : {}),
+    };
+  };
+  // Router pathnames carry the basename; a requested path inside the scene
+  // family (e.g. editing the second upstream) outranks the scene default.
+  const bootPath = router.state.location.pathname;
+  const landing = scenePathMatches(bootState.scene, bootPath)
+    ? demoRoutePath(bootPath)
+    : scenes[bootState.scene].path;
+  if (bootState.scene !== "session-expired")
+    void router.navigate(landing, {
+      replace: true,
+      state: presetState(bootState.scene, bootState.preset),
+    });
 
-  // Production Links carry only `to`; rewrite `demo`/`d_*` after every
-  // navigation, preserving other query keys and the hash.
+  // Production `Link`s carry only `to`; rewrite `demo`/`demo_preset`/`d_*` after
+  // every navigation, preserving other query keys and the hash. The path is the
+  // scene authority: a page-initiated navigation updates the runtime too.
   router.subscribe(({ location }) => {
+    const pathScene = sceneForPath(demoRoutePath(location.pathname));
+    if (pathScene && pathScene !== runtime.state.scene) runtime.setScene(pathScene);
     mirrorUrlState(
-      { scene: runtime.state.scene, share: runtime.state.share },
+      {
+        scene: runtime.state.scene,
+        preset: runtime.state.preset,
+        share: runtime.state.share,
+      },
       `${location.pathname}${location.search}${location.hash}`,
     );
   });
 
   let lastScene: SceneId = runtime.state.scene;
+  let lastPreset = runtime.state.preset;
   runtime.subscribe(() => {
-    const { scene, share } = runtime.state;
-    if (scene !== lastScene) {
+    const { scene, preset, share } = runtime.state;
+    if (scene !== lastScene || preset !== lastPreset) {
       lastScene = scene;
-      mirrorUrlState({ scene, share });
-      const path = scenes[scene].path;
-      if (demoRoutePath(router.state.location.pathname) !== path) void router.navigate(path);
+      lastPreset = preset;
+      mirrorUrlState({ scene, preset, share });
+      // Keep a concrete route in the scene family (e.g. editing another
+      // upstream); only fall back to the scene's default path from elsewhere.
+      const currentPath = router.state.location.pathname;
+      const path = scenePathMatches(scene, currentPath)
+        ? demoRoutePath(currentPath)
+        : scenes[scene].path;
+      // Replace even when the path is unchanged: a preset switch on the same
+      // scene must still reseed page-local state.
+      void router.navigate(path, {
+        replace: true,
+        state: presetState(scene, preset),
+      });
     } else {
-      mirrorUrlState({ scene, share });
+      mirrorUrlState({ scene, preset, share });
     }
     void queryClient.invalidateQueries();
   });
@@ -76,7 +138,11 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   window.history.replaceState(
     window.history.state,
     "",
-    mergeUrlState(window.location.href, { scene: runtime.state.scene, share: runtime.state.share }),
+    mergeUrlState(window.location.href, {
+      scene: runtime.state.scene,
+      preset: runtime.state.preset,
+      share: runtime.state.share,
+    }),
   );
 
   const root = createRoot(rootElement);

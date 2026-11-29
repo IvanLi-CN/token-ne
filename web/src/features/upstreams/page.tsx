@@ -1,5 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { CheckCircle2, Loader2 } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useLocation, useMatch, useNavigate } from "react-router";
 import { usePhaseFeatures } from "../../app/phase";
 import type { Column } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
@@ -31,10 +34,11 @@ import {
   egressApi,
   type TestResult,
   type Upstream,
+  type UpstreamDraft,
   type UpstreamUpdate,
   upstreamsApi,
 } from "./api";
-import { BindingEditor } from "./binding-editor";
+import { BindingEditor, type ModelFetchState } from "./binding-editor";
 import { UpstreamCatalogDialog } from "./catalog";
 import { EgressProxySection, egressAvailable, upstreamEgressLabel } from "./egress";
 
@@ -58,13 +62,18 @@ function editable(upstream: Upstream): UpstreamUpdate {
     ),
   };
 }
+
 function UpstreamEditor({
   upstream,
+  draft,
+  initialFetch,
   secondPhase,
   onClose,
   onSaved,
 }: {
   upstream: Upstream | null;
+  draft?: UpstreamDraft;
+  initialFetch?: ModelFetchState;
   secondPhase: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -86,16 +95,47 @@ function UpstreamEditor({
   const [revision, setRevision] = useState(upstream?.capabilities_revision);
   const [state, setState] = useState({ enabled: upstream?.enabled ?? true });
   const [reloadNote, setReloadNote] = useState("");
+  const [leaving, setLeaving] = useState(false);
+  // Clear dirty before the route change so the Editor's blocker does not ask a
+  // second time after its own discard confirmation.
+  useEffect(() => {
+    if (leaving) onClose();
+  }, [leaving, onClose]);
+  function closeEditor() {
+    setDirty(false);
+    setLeaving(true);
+  }
   // The upstream's own `GET /v1/models` result, held only for this dialog.
-  const [upstreamModels, setUpstreamModels] = useState<string[] | null>(null);
-  const [fetching, setFetching] = useState(false);
-  const [fetchError, setFetchError] = useState<string>();
+  const [fetchState, setFetchState] = useState<ModelFetchState>(initialFetch ?? { status: "idle" });
+  const [toast, setToast] = useState<{ tone: "loading" | "success"; message: string } | null>(null);
+  useEffect(() => {
+    if (!toast || toast.tone === "loading") return;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  // The draft is the only form this handler may read; never search the document
+  // for a form, or a future sibling form silently swallows the request.
+  const formRef = useRef<HTMLFormElement>(null);
+  // Bumping this on every input edit makes an in-flight answer stale, so a
+  // response for the old address cannot populate the new one.
+  const fetchRequest = useRef(0);
+  function invalidateFetch() {
+    fetchRequest.current += 1;
+    setFetchState({ status: "idle" });
+    setToast(null);
+  }
   async function fetchUpstreamModels(form: HTMLFormElement) {
     const data = new FormData(form);
-    const base = String(data.get("base_url") ?? "");
-    if (!base || fetching) return;
-    setFetching(true);
-    setFetchError(undefined);
+    const base = String(data.get("base_url") ?? "").trim();
+    if (!base) {
+      setFetchState({ status: "error", message: "请先填写 Base URL，再获取模型列表。" });
+      setToast(null);
+      (form.elements.namedItem("base_url") as HTMLInputElement | null)?.focus();
+      return;
+    }
+    const request = ++fetchRequest.current;
+    setFetchState({ status: "loading" });
+    setToast({ tone: "loading", message: "正在获取模型列表…" });
     try {
       const result = await upstreamsApi.fetchModels({
         base_url: base,
@@ -104,12 +144,16 @@ function UpstreamEditor({
         // 密钥只写不读，编辑态的输入框恒为空；带上 upstream_id 让服务端复用已保存的密钥。
         ...(upstream ? { upstream_id: upstream.id } : {}),
       });
-      setUpstreamModels(result.data);
-      if (result.data.length === 0) setFetchError("上游没有返回任何模型。");
+      if (request !== fetchRequest.current) return;
+      setFetchState({ status: "success", models: result.data, at: Date.now() });
+      setToast({ tone: "success", message: `获取成功，共 ${result.data.length} 个模型` });
     } catch (failure) {
-      setFetchError(errorMessage(failure) ?? "获取模型列表失败。");
-    } finally {
-      setFetching(false);
+      if (request !== fetchRequest.current) return;
+      setFetchState({
+        status: "error",
+        message: errorMessage(failure) ?? "获取模型列表失败。",
+      });
+      setToast(null);
     }
   }
   async function reloadCapabilities() {
@@ -213,7 +257,7 @@ function UpstreamEditor({
       await request();
       setDirty(false);
       await onSaved();
-      onClose();
+      closeEditor();
     } catch (failure) {
       setError(failure);
     } finally {
@@ -221,212 +265,237 @@ function UpstreamEditor({
     }
   }
   return (
-    <Editor
-      drawer
-      title={upstream ? "编辑上游" : "创建上游"}
-      description="API Key 只写不读；保存时整体替换下面的列表。"
-      onClose={onClose}
-      pending={pending}
-      dirty={dirty}
-    >
-      <form onSubmit={submit} onChange={() => setDirty(true)} className="flex flex-col gap-6">
-        <fieldset disabled={pending} className="flex flex-col gap-6">
-          <section className="grid gap-5 sm:grid-cols-2">
-            <Field label="名称">
-              <input
-                className="input rounded-xl"
-                name="name"
-                required
-                maxLength={128}
-                defaultValue={upstream?.name}
-              />
-            </Field>
-            <Field label="类型">
-              <input className="input rounded-xl" value="api_key" readOnly />
-            </Field>
-            <Field label="Base URL">
-              <input
-                className="input rounded-xl"
-                type="url"
-                name="base_url"
-                required
-                defaultValue={upstream?.base_url}
-                placeholder="https://api.example.com"
-              />
-            </Field>
-            <input
-              type="hidden"
-              name="auth_style"
-              value={upstream?.auth_style ?? "bearer"}
-              readOnly
-            />
-            <Field
-              label={upstream ? "替换 API Key" : "API Key"}
-              hint={
-                upstream
-                  ? "留空保留现有密钥；请求发出即清空输入。"
-                  : "请求发出即清空输入；失败时需要重新输入。"
-              }
-            >
-              <input
-                className="input rounded-xl"
-                type="password"
-                name="api_key"
-                autoComplete="new-password"
-                required={!upstream}
-              />
-            </Field>
-            {upstream && (
-              <Field label="现有密钥掩码">
+    <>
+      <Editor
+        drawer
+        title={upstream ? "编辑上游" : "创建上游"}
+        description="API Key 只写不读；保存时整体替换下面的列表。"
+        onClose={closeEditor}
+        pending={pending}
+        dirty={dirty}
+      >
+        <form
+          ref={formRef}
+          onSubmit={submit}
+          onChange={() => setDirty(true)}
+          className="flex flex-col gap-6"
+        >
+          <fieldset disabled={pending} className="flex flex-col gap-6">
+            <section className="grid gap-5 sm:grid-cols-2">
+              <Field label="名称">
                 <input
                   className="input rounded-xl"
-                  readOnly
-                  value={upstream.api_key_hint ?? "未返回掩码"}
+                  name="name"
+                  required
+                  maxLength={128}
+                  defaultValue={upstream?.name ?? draft?.name}
                 />
               </Field>
-            )}
-            <div className="field">
-              <span>启用上游</span>
-              <input type="hidden" name="enabled" value={state.enabled ? "on" : ""} readOnly />
-              <Switch
-                checked={state.enabled}
-                label="启用上游"
-                onChange={(next: boolean) => setState({ enabled: next })}
-              />
-            </div>
-          </section>
-          <section className="grid gap-4 sm:grid-cols-3">
-            {timeouts.map(([key, label, max, fallback]) => (
-              <Field key={key} label={label}>
+              <Field label="类型">
+                <input className="input rounded-xl" value="api_key" readOnly />
+              </Field>
+              <Field label="Base URL">
                 <input
                   className="input rounded-xl"
-                  type="number"
-                  name={key}
-                  min={100}
-                  max={max}
-                  step={1}
-                  defaultValue={upstream?.[key] ?? ""}
-                  placeholder={String(fallback)}
+                  type="url"
+                  name="base_url"
+                  required
+                  defaultValue={upstream?.base_url ?? draft?.base_url}
+                  placeholder="https://api.example.com"
+                  onChange={invalidateFetch}
                 />
               </Field>
-            ))}
-          </section>
-          <section className="grid gap-3" aria-label="出站代理选择">
-            <div>
-              <h3>出站代理</h3>
-              <p className="muted">
-                直连是默认值。选择档案后，该上游的请求、目录同步与测试都经它出站；代理不可用时上游没有候选，不会回退直连。
-              </p>
-            </div>
-            {egressProxies.isPending ? (
-              <Spinner label="正在加载出站代理档案" />
-            ) : egressProxies.isError ? (
-              <ErrorState
-                message={errorMessage(egressProxies.error) ?? "出站代理档案加载失败"}
-                onRetry={() => void egressProxies.refetch()}
+              <input
+                type="hidden"
+                name="auth_style"
+                value={upstream?.auth_style ?? "bearer"}
+                readOnly
               />
-            ) : (
-              <>
-                <Field label="出站方式" hint="保存到不可用档案是允许的；该上游会保持无候选。">
-                  <Select
-                    name="egress_proxy_id"
-                    label="出站方式"
-                    value={egressProxyId}
-                    options={[
-                      { value: "", label: "直连（不经过出站代理）" },
-                      ...(egressProxies.data ?? []).map((proxy) => ({
-                        value: proxy.id,
-                        label: `${proxy.name} · ${proxy.protocol} · ${egressAvailable(proxy) ? "可用" : "不可用"}`,
-                      })),
-                    ]}
-                    onValueChange={(next) => {
-                      setEgressProxyId(next);
-                      setDirty(true);
-                    }}
+              <Field
+                label={upstream ? "替换 API Key" : "API Key"}
+                hint={
+                  upstream
+                    ? "留空保留现有密钥；请求发出即清空输入。"
+                    : "请求发出即清空输入；失败时需要重新输入。"
+                }
+              >
+                <input
+                  className="input rounded-xl"
+                  type="password"
+                  name="api_key"
+                  autoComplete="new-password"
+                  required={!upstream}
+                  defaultValue={upstream ? undefined : draft?.api_key}
+                  onChange={invalidateFetch}
+                />
+              </Field>
+              {upstream && (
+                <Field label="现有密钥掩码">
+                  <input
+                    className="input rounded-xl"
+                    readOnly
+                    value={upstream.api_key_hint ?? "未返回掩码"}
                   />
                 </Field>
-                {(() => {
-                  const selected = egressProxyId
-                    ? egressProxies.data?.find((proxy) => proxy.id === egressProxyId)
-                    : undefined;
-                  if (!selected || egressAvailable(selected)) return null;
-                  const state = selected.enabled ? selected.runtime_state : "已停用";
-                  return (
-                    <p role="status" className="text-sm text-[var(--warning)]">
-                      {`所选档案「${selected.name}」当前不可用（${state}）。保存仍然允许，但该上游保持无候选，不会回退直连。`}
-                    </p>
-                  );
-                })()}
-              </>
+              )}
+              <div className="field">
+                <span>启用上游</span>
+                <input type="hidden" name="enabled" value={state.enabled ? "on" : ""} readOnly />
+                <Switch
+                  checked={state.enabled}
+                  label="启用上游"
+                  onChange={(next: boolean) => setState({ enabled: next })}
+                />
+              </div>
+            </section>
+            <section className="grid gap-4 sm:grid-cols-3">
+              {timeouts.map(([key, label, max, fallback]) => (
+                <Field key={key} label={label}>
+                  <input
+                    className="input rounded-xl"
+                    type="number"
+                    name={key}
+                    min={100}
+                    max={max}
+                    step={1}
+                    defaultValue={upstream?.[key] ?? ""}
+                    placeholder={String(fallback)}
+                  />
+                </Field>
+              ))}
+            </section>
+            <section className="grid gap-3" aria-label="出站代理选择">
+              <div>
+                <h3>出站代理</h3>
+                <p className="muted">
+                  直连是默认值。选择档案后，该上游的请求、目录同步与测试都经它出站；代理不可用时上游没有候选，不会回退直连。
+                </p>
+              </div>
+              {egressProxies.isPending ? (
+                <Spinner label="正在加载出站代理档案" />
+              ) : egressProxies.isError ? (
+                <ErrorState
+                  message={errorMessage(egressProxies.error) ?? "出站代理档案加载失败"}
+                  onRetry={() => void egressProxies.refetch()}
+                />
+              ) : (
+                <>
+                  <Field label="出站方式" hint="保存到不可用档案是允许的；该上游会保持无候选。">
+                    <Select
+                      name="egress_proxy_id"
+                      label="出站方式"
+                      value={egressProxyId}
+                      options={[
+                        { value: "", label: "直连（不经过出站代理）" },
+                        ...(egressProxies.data ?? []).map((proxy) => ({
+                          value: proxy.id,
+                          label: `${proxy.name} · ${proxy.protocol} · ${egressAvailable(proxy) ? "可用" : "不可用"}`,
+                        })),
+                      ]}
+                      onValueChange={(next) => {
+                        setEgressProxyId(next);
+                        setDirty(true);
+                      }}
+                    />
+                  </Field>
+                  {(() => {
+                    const selected = egressProxyId
+                      ? egressProxies.data?.find((proxy) => proxy.id === egressProxyId)
+                      : undefined;
+                    if (!selected || egressAvailable(selected)) return null;
+                    const state = selected.enabled ? selected.runtime_state : "已停用";
+                    return (
+                      <p role="status" className="text-sm text-[var(--warning)]">
+                        {`所选档案「${selected.name}」当前不可用（${state}）。保存仍然允许，但该上游保持无候选，不会回退直连。`}
+                      </p>
+                    );
+                  })()}
+                </>
+              )}
+            </section>
+            {models.isPending ? (
+              <Spinner label="正在加载模型选项" />
+            ) : models.isError ? (
+              <ErrorState
+                message={errorMessage(models.error) ?? "模型加载失败"}
+                onRetry={() => void models.refetch()}
+              />
+            ) : (
+              <BindingEditor
+                models={models.data}
+                fetchState={fetchState}
+                onFetch={() => {
+                  if (formRef.current) void fetchUpstreamModels(formRef.current);
+                }}
+                value={capabilities}
+                onChange={(next) => {
+                  setCapabilities(next);
+                  setDirty(true);
+                }}
+              />
             )}
-          </section>
-          {models.isPending ? (
-            <Spinner label="正在加载模型选项" />
-          ) : models.isError ? (
-            <ErrorState
-              message={errorMessage(models.error) ?? "模型加载失败"}
-              onRetry={() => void models.refetch()}
-            />
-          ) : (
-            <BindingEditor
+            <p className="muted">
+              先把上游提供的模型加进列表，再在下方为它们选系统模型；系统模型还不存在时，保存会新建一个停用的系统模型。
+            </p>
+          </fieldset>
+          <FormError error={error} />
+          {error instanceof ApiError && error.status === 409 && upstream && (
+            <div className="grid justify-items-start gap-2">
+              <p className="muted">能力版本已过期；重新加载服务器当前内容后再合并草稿。</p>
+              <Button variant="secondary" onClick={() => void reloadCapabilities()}>
+                重新加载最新能力
+              </Button>
+            </div>
+          )}
+          {reloadNote && (
+            <p role="status" className="text-sm text-[var(--warning)]">
+              {reloadNote}
+            </p>
+          )}
+          {secondPhase && upstream && (
+            <ModelRouteScopePanel
+              caption={`模型路由（${upstream.name}）`}
+              title="模型路由"
+              description={`只列出属于 ${upstream.name} 的规则，按列表顺序逐条尝试，第一条命中即生效；未命中时回退全局路由。`}
+              scopeUpstreamId={upstream.id}
               models={models.data}
-              upstreamModels={upstreamModels}
-              fetching={fetching}
-              fetchError={fetchError}
-              onFetch={() => {
-                const form = document.querySelector<HTMLFormElement>("form");
-                if (form) void fetchUpstreamModels(form);
-              }}
-              value={capabilities}
-              onChange={(next) => {
-                setCapabilities(next);
-                setDirty(true);
-              }}
+              upstreams={[upstream]}
+              embedded
+              showPreview
             />
           )}
-          <p className="muted">
-            先把上游提供的模型加进列表，再在下方为它们选系统模型；系统模型还不存在时，保存会新建一个停用的系统模型。
-          </p>
-        </fieldset>
-        <FormError error={error} />
-        {error instanceof ApiError && error.status === 409 && upstream && (
-          <div className="grid justify-items-start gap-2">
-            <p className="muted">能力版本已过期；重新加载服务器当前内容后再合并草稿。</p>
-            <Button variant="secondary" onClick={() => void reloadCapabilities()}>
-              重新加载最新能力
+          <div className="dialog-actions">
+            <Button
+              className="rounded-xl"
+              type="submit"
+              disabled={
+                pending ||
+                !models.isSuccess ||
+                (secondPhase && upstream != null && revision == null)
+              }
+            >
+              {pending ? "保存中…" : "保存上游"}
             </Button>
           </div>
-        )}
-        {reloadNote && (
-          <p role="status" className="text-sm text-[var(--warning)]">
-            {reloadNote}
-          </p>
-        )}
-        {secondPhase && upstream && (
-          <ModelRouteScopePanel
-            caption={`模型路由（${upstream.name}）`}
-            title="模型路由"
-            description={`只列出属于 ${upstream.name} 的规则，按列表顺序逐条尝试，第一条命中即生效；未命中时回退全局路由。`}
-            scopeUpstreamId={upstream.id}
-            models={models.data}
-            upstreams={[upstream]}
-            embedded
-            showPreview
-          />
-        )}
-        <div className="dialog-actions">
-          <Button
-            className="rounded-xl"
-            type="submit"
-            disabled={
-              pending || !models.isSuccess || (secondPhase && upstream != null && revision == null)
-            }
+        </form>
+      </Editor>
+      {toast &&
+        createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed left-1/2 top-6 z-[200] flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm shadow-lg"
           >
-            {pending ? "保存中…" : "保存上游"}
-          </Button>
-        </div>
-      </form>
-    </Editor>
+            {toast.tone === "loading" ? (
+              <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 size={16} className="text-[var(--success)]" aria-hidden="true" />
+            )}
+            <span>{toast.message}</span>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
 function TestAction({ upstream }: { upstream: Upstream }) {
@@ -470,6 +539,16 @@ function TestAction({ upstream }: { upstream: Upstream }) {
 }
 export default function UpstreamsPage() {
   const client = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const createMatch = useMatch("/upstreams/new");
+  const editMatch = useMatch("/upstreams/:upstream_id/edit");
+  const locationState = location.state as {
+    upstreamDraft?: UpstreamDraft;
+    initialFetchState?: ModelFetchState;
+  } | null;
+  const draft = locationState?.upstreamDraft;
+  const initialFetchState = locationState?.initialFetchState;
   const { secondPhase } = usePhaseFeatures();
   const upstreams = useQuery({
     queryKey: queryKeys.upstreams,
@@ -479,7 +558,15 @@ export default function UpstreamsPage() {
     queryKey: queryKeys.egressProxies,
     queryFn: ({ signal }) => egressApi.list(signal),
   });
-  const [editor, setEditor] = useState<Upstream | null | undefined>();
+  const editing = editMatch
+    ? upstreams.data?.find((upstream) => upstream.id === editMatch.params.upstream_id)
+    : undefined;
+  const editorOpen = Boolean(createMatch || editing);
+  // A stale or unknown edit link returns to the list once the list has loaded.
+  useEffect(() => {
+    if (!editMatch || !upstreams.isSuccess || editing) return;
+    void navigate("/upstreams", { replace: true });
+  }, [editMatch, upstreams.isSuccess, editing, navigate]);
   const [catalog, setCatalog] = useState<Upstream>();
   const [batch, setBatch] = useState<CatalogSyncBatchItem[]>();
   const [batchError, setBatchError] = useState<unknown>();
@@ -533,7 +620,7 @@ export default function UpstreamsPage() {
                 {batchPending ? "同步中…" : "同步全部目录"}
               </Button>
             )}
-            <Button className="rounded-xl" onClick={() => setEditor(null)}>
+            <Button className="rounded-xl" onClick={() => void navigate("/upstreams/new")}>
               创建上游
             </Button>
           </div>
@@ -566,7 +653,7 @@ export default function UpstreamsPage() {
             emptyTitle="暂无上游"
             emptyDescription="创建上游并添加上游模型与对应的系统模型后，才可能接流量。"
             emptyAction={
-              <Button variant="secondary" onClick={() => setEditor(null)}>
+              <Button variant="secondary" onClick={() => void navigate("/upstreams/new")}>
                 添加第一个上游
               </Button>
             }
@@ -636,7 +723,12 @@ export default function UpstreamsPage() {
                 header: "操作",
                 cell: (upstream) => (
                   <ActionGroup>
-                    <Button variant="secondary" onClick={() => setEditor(upstream)}>
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        void navigate(`/upstreams/${encodeURIComponent(upstream.id)}/edit`)
+                      }
+                    >
                       编辑
                     </Button>
                     {secondPhase && (
@@ -677,11 +769,14 @@ export default function UpstreamsPage() {
           />
         </div>
       </section>
-      {editor !== undefined && (
+      {editorOpen && (
         <UpstreamEditor
-          upstream={editor}
+          key={location.key}
+          upstream={createMatch ? null : (editing ?? null)}
+          draft={createMatch ? draft : undefined}
+          initialFetch={initialFetchState}
           secondPhase={secondPhase}
-          onClose={() => setEditor(undefined)}
+          onClose={() => void navigate("/upstreams")}
           onSaved={refresh}
         />
       )}

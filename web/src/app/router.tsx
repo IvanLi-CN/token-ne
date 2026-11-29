@@ -77,6 +77,8 @@ export const routes: RouteObject[] = [
       { path: "requests", Component: RequestsPage },
       { path: "models", Component: ModelsPage },
       { path: "upstreams", Component: UpstreamsPage },
+      { path: "upstreams/new", Component: UpstreamsPage },
+      { path: "upstreams/:upstream_id/edit", Component: UpstreamsPage },
       { path: "prices", Component: PricesPage },
       { path: "price-sync", element: <Navigate to="/prices" replace /> },
       { path: "keys", Component: KeysPage },

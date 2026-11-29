@@ -1,7 +1,8 @@
 import { useState, useSyncExternalStore } from "react";
 import { Button, StatusBadge } from "../../components/primitives";
+import { Select } from "../../components/select";
 import type { DemoRuntime } from "../runtime";
-import { type SceneId, sceneIds, scenes } from "../scenes";
+import { presetFor, presets, type SceneId, sceneIds, scenes } from "../scenes";
 import {
   datasetVariants,
   demoQuery,
@@ -28,7 +29,11 @@ const layoutCopy: Record<PanelLayout, string> = {
 
 function shareUrl(runtime: DemoRuntime): string {
   return new URL(
-    mergeUrlState(window.location.href, { scene: runtime.state.scene, share: runtime.state.share }),
+    mergeUrlState(window.location.href, {
+      scene: runtime.state.scene,
+      preset: runtime.state.preset,
+      share: runtime.state.share,
+    }),
     window.location.origin,
   ).toString();
 }
@@ -94,20 +99,38 @@ export function InspectorPanel({ runtime }: { runtime: DemoRuntime }) {
 
       <fieldset className="demo-group">
         <legend>场景</legend>
-        <div className="demo-grid">
-          {sceneIds.map((id: SceneId) => (
-            <button
-              key={id}
-              type="button"
-              className={state.scene === id ? "demo-chip is-selected" : "demo-chip"}
-              aria-pressed={state.scene === id}
-              onClick={() => runtime.setScene(id)}
-            >
-              <strong>{scenes[id].label}</strong>
-              <small>{scenes[id].summary}</small>
-            </button>
-          ))}
+        <div className="demo-select">
+          <span>最终子页面</span>
+          <Select
+            label="最终子页面"
+            value={state.scene}
+            onValueChange={(value) => runtime.setScene(value as SceneId)}
+            options={sceneIds.map((id: SceneId) => ({
+              value: id,
+              label: `${scenes[id].label} · ${scenes[id].match ?? scenes[id].path}`,
+            }))}
+            contentClassName="demo-inspector-select"
+          />
         </div>
+        <p className="muted demo-hint">{scenes[state.scene].summary}</p>
+      </fieldset>
+
+      <fieldset className="demo-group">
+        <legend>预设</legend>
+        <div className="demo-select">
+          <span>{`${scenes[state.scene].label} 的数据与 mock 预设`}</span>
+          <Select
+            label={`${scenes[state.scene].label} 的数据与 mock 预设`}
+            value={state.preset}
+            onValueChange={runtime.setPreset}
+            options={presets[state.scene].map((preset) => ({
+              value: preset.id,
+              label: preset.label,
+            }))}
+            contentClassName="demo-inspector-select"
+          />
+        </div>
+        <p className="muted demo-hint">{presetFor(state.scene, state.preset).summary}</p>
       </fieldset>
 
       <fieldset className="demo-group">
@@ -206,8 +229,9 @@ export function InspectorPanel({ runtime }: { runtime: DemoRuntime }) {
       <section className="demo-group" aria-labelledby="demo-share">
         <h3 id="demo-share">分享</h3>
         <p className="muted demo-hint break-all">
-          {demoQuery.scene}={state.scene} · {demoQuery.persona}={state.share.persona} ·{" "}
-          {demoQuery.network}={state.share.network} · {demoQuery.data}={state.share.data}
+          {demoQuery.scene}={state.scene} · {demoQuery.preset}={state.preset} · {demoQuery.persona}=
+          {state.share.persona} · {demoQuery.network}={state.share.network} · {demoQuery.data}=
+          {state.share.data}
         </p>
         <div className="demo-row">
           <Button
@@ -232,6 +256,7 @@ export function InspectorPanel({ runtime }: { runtime: DemoRuntime }) {
             {JSON.stringify(
               {
                 scene: state.scene,
+                preset: state.preset,
                 share: state.share satisfies ShareState,
                 authenticated: state.authenticated,
                 counts: {

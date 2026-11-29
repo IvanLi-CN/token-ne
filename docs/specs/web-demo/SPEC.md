@@ -14,13 +14,14 @@
 - `Demo build`：`web` 的独立 Vite 构建目标，由 `--mode demo` 选中的入口替换 `web/index.html` 中的唯一入口脚本，产物 `web/dist-demo` 的入口文档仍为 `index.html`，不进入 API 镜像；`base` 由构建参数决定，仓库不固定取值。
 - `Demo base`：该次构建的站点路径前缀，经 `vite build --base=<prefix>` 传入；未传时取配置默认值。`base` 是部署参数，不是源码常量。
 - `Demo site`：由自己的静态站点提供的 demo 部署，站点前缀即 `Demo base`；不与生产 SPA 共用路径空间。
-- `Scene`：一组可复现的演示数据与初始状态（`overview`、`requests`、`models`、`upstreams`、`keys`、`cores`、`settings`，以及用于登录跳转演练的 `session-expired`）。
+- `Scene`：可由正式路由定位的最终子页面；`path` 是它在生产 `routes` 中的路径。现有场景为 `overview`、`requests`、`models`、`upstreams`、`upstreams-new`（`/upstreams/new`）、`upstreams-edit`（`/upstreams/<upstream_id>/edit` 的演示实例）、`keys`、`cores`、`settings`，以及登录跳转演练 `session-expired`。
+- `Preset`：属于一个场景的数据与 mock 预设（默认填充值、mock 劫持行为等），以 `presets[scene]` 定义；不占用独立路由，是场景的子项。场景切换时预设回到该场景的默认项。
 - `Persona`：演示用的管理员身份；只影响 UI 可见文案与权限提示，不产生真实会话。
-- `Share state`：写入 URL query 的可分享状态（persona、network、data 开关），前缀 `d_`；scene 单独使用 `demo=<scene-id>`，不进入 `d_` 组。
+- `Share state`：写入 URL query 的可分享状态（persona、network、data 开关），前缀 `d_`；scene 使用 `demo=<scene-id>`，preset 使用 `demo_preset=<preset-id>`，二者不进入 `d_` 组。
 - `Panel layout`：Inspector 的展示形态（pinned rail / floating / drawer / collapsed bubble），**只**存 `localStorage`（沿用 `token-ne.` 前缀，例如 `token-ne.demo.panel`），不进入分享 URL。
 - `Simulated mutation`：只修改内存模型的写操作，必须在 Inspector 中标注并保留近期记录。
 - Interfaces: 正式 `web/src/lib/api.ts` 的 `apiRequest`（唯一 fetch 边界）、正式 `web/src/app/router.tsx` 的 `routes`、demo 入口 `web/src/demo/`、`web/src/demo/base-path.ts` 的前缀派生、`Demo base` 与站点内任意子路径。
-- `Demo router`：以构建的 `BASE_URL` 派生出的 basename 启动的正式 `routes`，读写 `window.location` 与 history；不能用只存在于内存的 router，否则 `demo`/`d_*` 无法跨刷新保持。
+- `Demo router`：以构建的 `BASE_URL` 派生出的 basename 启动的正式 `routes`，读写 `window.location` 与 history；不能用只存在于内存的 router，否则 `demo`/`demo_preset`/`d_*` 无法跨刷新保持。
 
 ## Requirements
 
@@ -63,11 +64,11 @@
 
 ### REQ-DEMO-006
 
-- Scene selection and shareable state MUST be URL-encoded and MUST survive reload.
-- Inputs: `?demo=<scene-id>` and `d_*` query keys.
-- Outputs: the demo starts in the named scene with the named persona/network/data toggles; changing scene or share state MUST use client-side navigation via the demo router's history API and MUST NOT trigger a full document reload. Reading `demo`/`d_*` at boot and writing them on change are both required: a memory-only router that never touches `window.location` does not satisfy this requirement.
-- Outputs: because production `Link`/`NavLink` carry only `to`, the demo runtime MUST keep the current `demo` and `d_*` values in runtime state seeded from the boot URL, treat that state rather than the post-navigation URL as authoritative, and on each location change write them back with `history.replaceState` (or the router's `replace`), merging into the existing search string and preserving every non-demo query key and the hash. Refresh, Back/Forward and copied links must therefore keep the scene and share state on every page rather than only on the entry page.
-- Compatibility: demo query keys MUST NOT collide with production query keys; production code MUST NOT read `demo` or `d_*`.
+- Scene, preset and shareable state MUST be URL-encoded and MUST survive reload.
+- Inputs: `?demo=<scene-id>`, `?demo_preset=<preset-id>` and `d_*` query keys.
+- Outputs: the demo starts in the named scene and preset with the named persona/network/data toggles; changing scene, preset or share state MUST use client-side navigation via the demo router's history API and MUST NOT trigger a full document reload. Reading `demo`/`demo_preset`/`d_*` at boot and writing them on change are both required: a memory-only router that never touches `window.location` does not satisfy this requirement. An unknown scene falls back to the default scene; a preset that does not belong to the current scene falls back to that scene's default preset.
+- Outputs: because production `Link`/`NavLink` carry only `to`, the demo runtime MUST keep the current `demo`, `demo_preset` and `d_*` values in runtime state seeded from the boot URL, treat that state rather than the post-navigation URL as authoritative, and on each location change write them back with `history.replaceState` (or the router's `replace`), merging into the existing search string and preserving every non-demo query key and the hash. Refresh, Back/Forward and copied links must therefore keep the scene, preset and share state on every page rather than only on the entry page.
+- Compatibility: demo query keys MUST NOT collide with production query keys; production code MUST NOT read `demo`, `demo_preset` or `d_*`.
 
 ### REQ-DEMO-007
 
@@ -79,7 +80,7 @@
 
 - The demo site MUST provide deep-link recovery for every route of the production router.
 - Inputs: a request for `/` and for `/<any-known-route>`, including after reload.
-- Outputs: the demo entry document, byte-identical at every known route, served with a `200`. The demo build MUST emit one document per route the production router answers, generated from `web/src/app/route-paths.ts`, plus `404.html` for everything else; the route list is asserted against the router by `web/src/app/router.test.tsx`, so it cannot drift into a second source of truth. Rewriting is not required from the host and MUST NOT be assumed: a host that can rewrite may serve the same documents. Any request under the asset directory that does not match an emitted asset MUST return `404`.
+- Outputs: the demo entry document, byte-identical at every known route, served with a `200`. The demo build MUST emit one document per static route the production router answers and per concrete scene path (`scenes[].path`), including `/upstreams/new` and the demo edit route, plus `404.html` for everything else. Dynamic route patterns such as `/upstreams/:upstream_id/edit` are not enumerable and fall back to `404.html`; concrete scene paths must still get their own document. The static route list is generated from `web/src/app/route-paths.ts` and asserted against the router by `web/src/app/router.test.tsx`, so it cannot drift into a second source of truth. Rewriting is not required from the host and MUST NOT be assumed: a host that can rewrite may serve the same documents. Any request under the asset directory that does not match an emitted asset MUST return `404`.
 - Compatibility: `server/internal/web/static.go` falls back to the production `index.html` for every path that is not an embedded file. That fallback MUST NOT be treated as demo hosting, and the demo requirement MUST NOT add a demo branch to it; the demo is reached only through its own static host.
 - Compatibility: `safeReturnPath` normalizes a trailing slash, because a host without rewrite rules may answer a directory path by redirecting to the slash form; losing the destination there would break post-login return.
 
@@ -93,8 +94,16 @@
 ### REQ-DEMO-010
 
 - Demo data MUST be synthetic.
-- Inputs: scene definitions.
+- Inputs: scene definitions and presets.
 - Outputs: fixtures MUST NOT contain real credentials, real upstream hostnames, real proxy endpoints, real admin identities, or production usage data.
+
+### REQ-DEMO-011
+
+- The Inspector MUST present scene and preset as two separate selectors; scenes are final sub-pages addressable by production route, and presets are their child data/mock states. Both selectors MUST use the console's shared `Select` component (Radix UI based); native `<select>` elements and ad-hoc dropdowns are forbidden.
+- Inputs: `sceneIds`, `scenes[].path`, `presets[scene]`, the current router location, and the `demo`/`demo_preset` URL state.
+- Outputs: the scene selector lists final sub-pages together with their paths; the preset selector lists only the current scene's presets. Selecting a scene navigates to its path and resets the preset to that scene's default; selecting a preset keeps the scene path and reseeds its data/mock state. Create-upstream (`/upstreams/new`) and edit-upstream (`/upstreams/<upstream_id>/edit`) MUST be URL-addressable: a reload reopens the same route and drawer, while unsaved form content MAY be lost. A preset MUST NOT own a route, and a data variant MUST NOT be presented as a scene. Presets MUST distinguish an empty `/v1/models` fetch from an empty editor model list: the fetch-empty preset seeds a successful empty fetch and the binding editor shows an explicit `未获取到模型` state, while the list-empty preset seeds the editor's idle state and the binding editor shows `还没有获取模型列表`. Switching presets MUST immediately reseed the visible fetch area, not only the next mock response. The two MUST NOT share one “空结果” preset or message. While a production dialog or drawer is open, the Inspector MUST remain visible and interactive above the modal overlay; right-side layouts move left so they do not cover the dialog, the shared `Select` menu MUST open above that overlay and accept selection, and the collapsed bubble stays reachable.
+- Compatibility: the edit scene has a concrete demo path plus a route family (`/upstreams/:upstream_id/edit`); opening any concrete edit path keeps that path and its upstream, while selecting the scene from elsewhere falls back to the demo default. Dynamic route patterns remain covered by `404.html`, while the concrete scene path is emitted as its own document.
+- covers: `../../prd.md#fr-26-纯前端-web-demo`
 
 ## Verification
 
@@ -142,9 +151,9 @@
 
 ### VER-DEMO-008
 
-- Method: request `/`, every route in `web/src/app/route-paths.ts` with and without a trailing slash, an unknown sub-path and a missing asset against the demo static host; `web/src/app/router.test.tsx` asserts the route list matches the router and that a trailing slash keeps its return destination.
+- Method: request `/`, every static route in `web/src/app/route-paths.ts`, every concrete scene path, with and without a trailing slash, an unknown sub-path and a missing asset against the demo static host; `web/src/app/router.test.tsx` asserts the route list matches the router and that a trailing slash keeps its return destination.
 - covers: `REQ-DEMO-008`
-- Pass condition: every known route answers `200` with a document byte-identical to the entry document, directly or after the host's trailing-slash redirect, and the pathname stays on that route; an unknown sub-path answer stays out of the spec, and a missing asset answers `404`; no demo route or asset is served by the API image.
+- Pass condition: every emitted static route and concrete scene path answers `200` with a document byte-identical to the entry document, directly or after the host's trailing-slash redirect, and the pathname stays on that route; a dynamic route pattern such as `/upstreams/:upstream_id/edit` is served through `404.html`; an unknown sub-path answer stays out of the spec, and a missing asset answers `404`; no demo route or asset is served by the API image.
 
 ### VER-DEMO-009
 
@@ -154,9 +163,19 @@
 
 ### VER-DEMO-010
 
-- Method: inspection of every scene fixture and mock response.
+- Method: inspection of every scene fixture, preset and mock response.
 - covers: `REQ-DEMO-010`
 - Pass condition: no real credential, upstream hostname, proxy endpoint, admin identity or production usage value is present; identifiers carry the `demo-scene-` prefix.
+
+### VER-DEMO-011
+
+- Method: Inspector component tests; scene/preset URL round-trip tests; route-list assertions; deep-link refresh smoke on the demo.
+- covers: `REQ-DEMO-011`
+- Pass condition: the Inspector renders exactly two shared `Select` triggers (Radix UI) and no native `<select>` or ad-hoc dropdown, not a mixed scene/preset list; the scene selector lists `/upstreams/new` and the concrete edit route; selecting `upstreams-new` resets the preset to `model-fetch`; selecting `fetch-error` keeps the scene path and writes `demo_preset=fetch-error`; loading `/upstreams/new?demo=upstreams-new&demo_preset=model-fetch` after reload opens the prefilled create drawer; loading the edit route after reload opens the edit drawer; a preset invalid for the scene falls back to its default; the `fetch-empty` preset shows the explicit `未获取到模型` state; the `list-empty` preset shows the explicit `还没有获取模型列表` state while the edit scene's saved upstreams remain populated; switching between these presets changes the drawer's fetch area without clicking fetch; opening a drawer leaves the Inspector visible above the overlay, its floating/drawer layout moves to the left instead of being covered, and the shared `Select` menu opens above the overlay and accepts selection.
+
+## Visual Evidence
+
+![创建抽屉打开时 Inspector 仍可见：场景为创建上游 · /upstreams/new，预设为获取模型列表，菜单同时列出列表空结果、获取模型空结果与获取模型失败；场景与预设两个独立选择器均使用共享 Select，右侧抽屉显示获取结果](./assets/inspector-scene-preset.png)
 
 ## Related ADRs
 

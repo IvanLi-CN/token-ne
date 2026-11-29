@@ -9,6 +9,12 @@ export interface Capability {
 export interface UpstreamModelFetch {
   data: string[];
 }
+/** Default values a demo preset may seed into the create form. */
+export interface UpstreamDraft {
+  name?: string;
+  base_url?: string;
+  api_key?: string;
+}
 export interface UpstreamInput {
   name: string;
   kind: "api_key";

@@ -1,17 +1,19 @@
 import { createDemoState, type DemoState, rebuildDemoData } from "./mock/state";
-import { type SceneId, scenes } from "./scenes";
+import { defaultPreset, isPresetId, type SceneId } from "./scenes";
 import { defaultShareState, type ShareState } from "./share-state";
 
 /**
- * Runtime state for the demo. `scene` and `share` are authoritative copies of
- * the URL (`demo`, `d_*`); the visible URL is a projection written back on each
- * router location change, because production `Link`s carry only `to`.
+ * Runtime state for the demo. `scene`, `preset` and `share` are authoritative
+ * copies of the URL (`demo`, `demo_preset`, `d_*`); the visible URL is a
+ * projection written back on each router location change, because production
+ * `Link`s carry only `to`.
  */
 export interface DemoRuntime {
   readonly state: DemoState;
   subscribe(listener: () => void): () => void;
   snapshot(): number;
   setScene(scene: SceneId): void;
+  setPreset(preset: string): void;
   setShare(patch: Partial<ShareState>): void;
   resetData(): void;
   /** Announce an out-of-band change (a simulated mutation) to subscribers. */
@@ -25,9 +27,10 @@ export interface DemoRuntime {
 
 export function createDemoRuntime(
   scene: SceneId,
+  preset: string = defaultPreset(scene),
   share: ShareState = defaultShareState,
 ): DemoRuntime {
-  const state = createDemoState(scene, share);
+  const state = createDemoState(scene, preset, share);
   const listeners = new Set<() => void>();
   let version = 0;
   const emit = () => {
@@ -44,6 +47,14 @@ export function createDemoRuntime(
     setScene(next) {
       if (state.scene === next) return;
       state.scene = next;
+      // A preset belongs to one scene; entering a scene starts at its default.
+      state.preset = defaultPreset(next);
+      rebuildDemoData(state);
+      emit();
+    },
+    setPreset(next) {
+      if (state.preset === next || !isPresetId(state.scene, next)) return;
+      state.preset = next;
       rebuildDemoData(state);
       emit();
     },
@@ -66,8 +77,4 @@ export function createDemoRuntime(
     },
     notify: emit,
   };
-}
-
-export function scenePath(scene: SceneId): string {
-  return scenes[scene].path;
 }

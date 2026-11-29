@@ -142,6 +142,85 @@ describe("demo mock transport", () => {
     });
   });
 
+  it("serves the upstream model fetch preset as a non-mutating read", async () => {
+    const { state, restore } = install(createDemoState("upstreams-new", "model-fetch"));
+    const response = await fetch("/api/upstreams/models/fetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: "https://fetch-demo-scene.invalid/v1",
+        auth_style: "bearer",
+        api_key: null,
+      }),
+    });
+    const payload = await response.json();
+    restore();
+    // The scene is the create form, so there is no saved upstream to edit.
+    expect(state.upstreams).toEqual([]);
+    expect(payload.data).toEqual([
+      "atlas-1",
+      "atlas-mini-1",
+      "atlas-embed-3",
+      "atlas-vision-2",
+      "demo-scene-atlas",
+    ]);
+    // The probe is a POST read: the Inspector's simulated-mutation list stays empty.
+    expect(state.mutations).toEqual([]);
+  });
+  it("serves the fetch-error preset as a structured 502", async () => {
+    const { state, restore } = install(createDemoState("upstreams-new", "fetch-error"));
+    const response = await fetch("/api/upstreams/models/fetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: "https://fetch-demo-scene.invalid/v1",
+        auth_style: "bearer",
+        api_key: null,
+      }),
+    });
+    const payload = await response.json();
+    restore();
+    expect(response.status).toBe(502);
+    expect(payload.error.code).toBe("upstream_unavailable");
+    expect(state.mutations).toEqual([]);
+  });
+
+  it("keeps the list-empty mock separate from the fetch-empty mock", async () => {
+    const listEmpty = createDemoState("upstreams-new", "list-empty");
+    expect(listEmpty.upstreams).toEqual([]);
+
+    const { restore } = install(listEmpty);
+    const listEmptyFetch = await (
+      await fetch("/api/upstreams/models/fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          base_url: "https://fetch-demo-scene.invalid/v1",
+          auth_style: "bearer",
+          api_key: null,
+        }),
+      })
+    ).json();
+    restore();
+    expect(listEmptyFetch.data).toHaveLength(5);
+
+    const fetchEmpty = createDemoState("upstreams-edit", "fetch-empty");
+    expect(fetchEmpty.upstreams.length).toBeGreaterThan(0);
+    const fetchEmptyInstall = install(fetchEmpty);
+    const fetchEmptyResponse = await (
+      await fetch("/api/upstreams/models/fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          base_url: "https://fetch-demo-scene.invalid/v1",
+          auth_style: "bearer",
+          api_key: null,
+        }),
+      })
+    ).json();
+    fetchEmptyInstall.restore();
+    expect(fetchEmptyResponse.data).toEqual([]);
+  });
   it("never echoes a typed upstream secret", async () => {
     const { restore } = install(createDemoState("upstreams"));
     const secret = "sk-live-should-never-come-back";
