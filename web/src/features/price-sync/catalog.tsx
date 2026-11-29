@@ -4,6 +4,7 @@ import { FieldFailure } from "../../components/field-errors";
 import { formatMoney, Money } from "../../components/price";
 import { Button, EmptyState, ErrorState, Input, Spinner } from "../../components/primitives";
 import { Select } from "../../components/select";
+import { Tooltip } from "../../components/tooltip";
 import {
   type PriceSourceInstall,
   priceSourceCatalogApi,
@@ -253,8 +254,10 @@ export function PriceSourceCatalogSection() {
                 <ul className="mt-2 list-disc pl-5">
                   {conflicts.map((row) => (
                     <li key={row.source_model_id}>
-                      <code title={row.source_model_id}>{row.source_model_id}</code>：
-                      {row.reason ?? "当前数据集里没有这一行"}
+                      <Tooltip content={row.source_model_id}>
+                        <code>{row.source_model_id}</code>
+                      </Tooltip>
+                      ：{row.reason ?? "当前数据集里没有这一行"}
                     </li>
                   ))}
                 </ul>
@@ -294,15 +297,10 @@ export function PriceSourceCatalogSection() {
               <li className="price-row" key={row.source_model_id}>
                 <div className="price-identity">
                   <div className="price-row-head">
-                    <code className="price-row-id" title={row.source_model_id}>
-                      {row.source_model_id}
-                    </code>
-                    <span
-                      className="price-row-meta"
-                      title={`${row.vendor || "未知供应商"} · ${
-                        row.released_at ? formatTime(row.released_at) : "发布日期未提供"
-                      }${row.deprecated_at ? ` · 弃用 ${formatTime(row.deprecated_at)}` : ""}`}
-                    >
+                    <Tooltip content={row.source_model_id}>
+                      <code className="price-row-id">{row.source_model_id}</code>
+                    </Tooltip>
+                    <span className="price-row-meta">
                       {row.vendor || "未知供应商"} ·{" "}
                       {row.released_at ? formatTime(row.released_at) : "发布日期未提供"}
                       {row.deprecated_at ? ` · 弃用 ${formatTime(row.deprecated_at)}` : ""}
@@ -327,10 +325,12 @@ export function PriceSourceCatalogSection() {
                     <dd>
                       <span>缓存写</span>
                       {row.cache_write_1h_usd_per_mtok != null ? (
-                        <span className="price-num" title="5 分钟 / 1 小时">
-                          {formatMoney(row.billing.cache_write_usd_per_mtok) ?? "—"} /{" "}
-                          {formatMoney(row.cache_write_1h_usd_per_mtok)}
-                        </span>
+                        <Tooltip content="5 分钟 / 1 小时">
+                          <span className="price-num">
+                            {formatMoney(row.billing.cache_write_usd_per_mtok) ?? "—"} /{" "}
+                            {formatMoney(row.cache_write_1h_usd_per_mtok)}
+                          </span>
+                        </Tooltip>
                       ) : (
                         <Money value={row.billing.cache_write_usd_per_mtok} label="缓存写入价格" />
                       )}

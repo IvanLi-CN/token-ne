@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { DataTable } from "./data-table";
+
+afterEach(cleanup);
+
+const columns = [
+  { key: "name", header: "名称", cell: (row: { id: string; name: string }) => row.name },
+];
+const rows = [{ id: "a", name: "Alpha" }];
+
+describe("DataTable states", () => {
+  it("keeps the table frame and shows skeleton rows while loading", () => {
+    render(
+      <DataTable caption="示例表" columns={columns} rows={[]} rowKey={(row) => row.id} loading />,
+    );
+    expect(screen.getByRole("table", { name: "正在加载示例表" })).toBeTruthy();
+    expect(screen.getByRole("region").getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("keeps existing rows visible when a refresh fails", () => {
+    render(
+      <DataTable
+        caption="示例表"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        error="刷新失败"
+        onRetry={() => {}}
+      />,
+    );
+    expect(screen.getByText("Alpha")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("数据可能已过期");
+  });
+
+  it("offers a next step in the empty state", () => {
+    render(
+      <DataTable
+        caption="示例表"
+        columns={columns}
+        rows={[]}
+        rowKey={(row) => row.id}
+        emptyTitle="还没有记录"
+        emptyAction={<button type="button">创建记录</button>}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "还没有记录" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "创建记录" })).toBeTruthy();
+  });
+});

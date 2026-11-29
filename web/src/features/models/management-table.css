@@ -3,6 +3,12 @@
   min-width: 0;
   gap: 16px;
 }
+.management-records > h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
 .management-record {
   margin: 0;
   min-width: 0;
@@ -43,4 +49,33 @@
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.management-records-dense .management-record {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0 16px;
+}
+.management-records-dense .management-record-field {
+  min-width: 0;
+  padding-block: 10px;
+}
+.management-records-dense .management-record-field + .management-record-field {
+  border-top: 0;
+}
+.management-records-dense .management-record-field:nth-child(n + 3) {
+  border-top: 1px solid var(--border-quiet);
+}
+.management-records-dense .management-record-field:nth-child(2n) {
+  padding-left: 14px;
+  border-left: 1px solid var(--border-quiet);
+}
+.management-records-dense .management-record-field:nth-child(2n + 1) {
+  padding-right: 14px;
+}
+.management-records-dense .management-record dt {
+  font-size: 11px;
+}
+.management-records-dense .management-record dd {
+  font-size: 13px;
 }

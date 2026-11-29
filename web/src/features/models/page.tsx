@@ -6,6 +6,7 @@ import { ConfirmDialog } from "../../components/confirm-dialog";
 import type { Column } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, PageTitle, StatusBadge, Switch } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import {
   ApiError,
   type PriceRevisionState,
@@ -161,18 +162,25 @@ function ModelName({ value }: { value: string }) {
   };
   return (
     <span className="model-name-wrap">
-      <span ref={name} className="model-name" title={value}>
-        {display}
-      </span>
-      <button
-        type="button"
-        className="copy-model"
-        aria-label={`复制 ${value}`}
-        title="复制模型名"
-        onClick={() => void copy()}
-      >
-        {copyState === "copied" ? <Check aria-hidden size={13} /> : <Copy aria-hidden size={13} />}
-      </button>
+      <Tooltip content={value}>
+        <span ref={name} className="model-name">
+          {display}
+        </span>
+      </Tooltip>
+      <Tooltip content="复制模型名">
+        <button
+          type="button"
+          className="copy-model"
+          aria-label={`复制 ${value}`}
+          onClick={() => void copy()}
+        >
+          {copyState === "copied" ? (
+            <Check aria-hidden size={13} />
+          ) : (
+            <Copy aria-hidden size={13} />
+          )}
+        </button>
+      </Tooltip>
       {copyState !== "idle" && (
         <span role="status" className="copy-hint">
           {copyState === "copied" ? "已复制" : "复制失败"}
@@ -534,6 +542,11 @@ export default function ModelsPage() {
             onRetry={() => void models.refetch()}
             emptyTitle="暂无模型"
             emptyDescription="创建模型，或调整当前状态筛选。"
+            emptyAction={
+              <Button variant="secondary" onClick={() => setEditor(null)}>
+                创建第一个模型
+              </Button>
+            }
             columns={[
               {
                 key: "id",
@@ -564,9 +577,11 @@ export default function ModelsPage() {
                 cell: (model) => {
                   const badge = routeBadge(model);
                   return (
-                    <span title={badge.title}>
-                      <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-                    </span>
+                    <Tooltip content={badge.title}>
+                      <span>
+                        <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                      </span>
+                    </Tooltip>
                   );
                 },
               },
@@ -589,26 +604,28 @@ export default function ModelsPage() {
                     <Button variant="secondary" onClick={() => setEditor(model)}>
                       编辑
                     </Button>
-                    <span
-                      title={
+                    <Tooltip
+                      content={
                         !upstreams.isSuccess
                           ? "上游模型尚未加载，无法安全删除"
                           : references(model.model_id).length
                             ? `仍有 ${references(model.model_id).length} 个上游模型在使用，请先移除`
-                            : undefined
+                            : "删除模型"
                       }
                     >
-                      <DangerAction
-                        label="删除"
-                        title={`删除 ${model.model_id}？`}
-                        description="当前没有上游模型在使用这个模型；若刚好有人添加，服务器会拒绝删除并返回冲突。"
-                        disabled={!upstreams.isSuccess || references(model.model_id).length > 0}
-                        action={async () => {
-                          await modelsApi.remove(model.model_id);
-                          await refresh();
-                        }}
-                      />
-                    </span>
+                      <span>
+                        <DangerAction
+                          label="删除"
+                          title={`删除 ${model.model_id}？`}
+                          description="当前没有上游模型在使用这个模型；若刚好有人添加，服务器会拒绝删除并返回冲突。"
+                          disabled={!upstreams.isSuccess || references(model.model_id).length > 0}
+                          action={async () => {
+                            await modelsApi.remove(model.model_id);
+                            await refresh();
+                          }}
+                        />
+                      </span>
+                    </Tooltip>
                     {upstreams.isSuccess && references(model.model_id).length > 0 && (
                       <small className="muted">
                         {references(model.model_id).length} 个上游模型在用，禁止删除

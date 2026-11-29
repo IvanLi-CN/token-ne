@@ -28,7 +28,7 @@ export interface SceneDefinition {
 export const scenes: Record<SceneId, SceneDefinition> = {
   overview: { label: "总览", path: "/", summary: "用量、趋势与核心状态" },
   requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
-  models: { label: "Models", path: "/system/models", summary: "模型目录与启停" },
+  models: { label: "Models", path: "/models", summary: "模型目录与启停" },
   upstreams: { label: "Upstreams", path: "/upstreams", summary: "上游连接与连通性测试" },
   keys: { label: "Downstream Keys", path: "/keys", summary: "下游访问凭据" },
   cores: { label: "Cores", path: "/system/cores", summary: "部署进度与核心实例" },

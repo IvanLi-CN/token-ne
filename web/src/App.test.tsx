@@ -7,6 +7,6 @@ import App from "./App";
 describe("App", () => {
   it("renders the phase 1 shell", () => {
     render(<App />);
-    expect(screen.getByRole("heading", { name: /phase 1/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "控制面" })).toBeTruthy();
   });
 });

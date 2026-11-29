@@ -8,25 +8,12 @@ import {
   useState,
 } from "react";
 
-export interface NavigationDestination {
-  path: string;
-  label: string;
-  /** 仅由部署阶段开关控制；未启用时不暴露入口。 */
-  phaseTwo?: boolean;
-}
+import { type NavigationDestination, navigationDestinations } from "./system-nav";
 
-export const destinations: readonly NavigationDestination[] = [
-  { path: "/", label: "总览" },
-  { path: "/stats", label: "统计" },
-  { path: "/requests", label: "请求" },
-  { path: "/system/models", label: "Models" },
-  { path: "/upstreams", label: "Upstreams" },
-  { path: "/system/prices", label: "Prices", phaseTwo: true },
-  { path: "/keys", label: "Downstream Keys" },
-  { path: "/system", label: "系统" },
-  { path: "/system/cores", label: "系统 / Cores" },
-  { path: "/system/settings", label: "系统 / 设置" },
-] as const;
+export type { NavigationDestination };
+
+export const destinations = navigationDestinations;
+
 type AdaptiveState = {
   pinned: string[];
   recent: string[];

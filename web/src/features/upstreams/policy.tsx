@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { DataTable } from "../../components/data-table";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
 import { Button, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
+import { Select } from "../../components/select";
 import {
   type CatalogRouteDecision,
   type UpstreamPolicyInput,
@@ -85,19 +86,19 @@ function PolicyForm({
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="默认动作">
-          <select
-            className="input rounded-xl"
+          <Select
             name="default_action"
+            label="默认动作"
             value={defaultAction}
-            onChange={(event) => {
-              setDefaultAction(event.target.value === "deny" ? "deny" : "allow");
+            options={[
+              { value: "allow", label: "allow · 未命中时放行" },
+              { value: "deny", label: "deny · 未命中时拒绝" },
+            ]}
+            onValueChange={(next) => {
+              setDefaultAction(next === "deny" ? "deny" : "allow");
               changeDirty();
             }}
-            aria-invalid={fieldInvalid(error, "default_action")}
-          >
-            <option value="allow">allow · 未命中时放行</option>
-            <option value="deny">deny · 未命中时拒绝</option>
-          </select>
+          />
         </Field>
         <div className="field">
           <span>当前范围</span>

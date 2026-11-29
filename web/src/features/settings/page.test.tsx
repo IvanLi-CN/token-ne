@@ -99,7 +99,8 @@ describe("system settings", () => {
     );
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
-    fireEvent.click(screen.getByLabelText("允许本地用户名/密码登录"));
+    const localToggle = screen.getByRole("switch", { name: "允许本地用户名/密码登录" });
+    fireEvent.click(localToggle);
     expect(screen.queryByLabelText("当前密码")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "保存认证设置" }));
@@ -158,7 +159,8 @@ describe("system settings", () => {
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
     fireEvent.change(screen.getByLabelText("会话 TTL（天）"), { target: { value: "45" } });
-    fireEvent.click(screen.getByLabelText("允许本地用户名/密码登录"));
+    const localToggle = screen.getByRole("switch", { name: "允许本地用户名/密码登录" });
+    fireEvent.click(localToggle);
     fireEvent.click(screen.getByRole("button", { name: "保存认证设置" }));
     const dialog = await screen.findByRole("dialog", { name: "关闭本地登录？" });
     const password = within(dialog).getByLabelText("当前密码") as HTMLInputElement;
@@ -173,9 +175,7 @@ describe("system settings", () => {
     expect(password.getAttribute("aria-invalid")).toBe("true");
     expect(password.value).toBe("");
     expect(screen.getByDisplayValue("45")).toBeTruthy();
-    expect((screen.getByLabelText("允许本地用户名/密码登录") as HTMLInputElement).checked).toBe(
-      false,
-    );
+    expect(localToggle.getAttribute("aria-checked")).toBe("false");
 
     fireEvent.change(password, { target: { value: "correct-password" } });
     fireEvent.keyDown(password, { key: "Enter", code: "Enter" });

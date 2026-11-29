@@ -2,7 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ConfirmDialog } from "../../components/confirm-dialog";
-import { Button, ErrorState, PageTitle, Spinner, StatusBadge } from "../../components/primitives";
+import {
+  Button,
+  ErrorState,
+  PageTitle,
+  Spinner,
+  StatusBadge,
+  Switch,
+} from "../../components/primitives";
 import {
   ApiError,
   type AuthSettings,
@@ -13,15 +20,6 @@ import {
 import { queryKeys } from "../../lib/query-client";
 import { errorMessage, Field, FormError } from "../models/management";
 
-const sourceLabels: Record<string, string> = {
-  oidc_enabled: "OIDC 启用",
-  issuer_url: "Issuer",
-  client_id: "Client ID",
-  client_secret: "Client secret",
-  scopes: "Scopes",
-  local_login_enabled: "本地登录",
-  session_ttl_hours: "会话 TTL",
-};
 const sourceNames: Record<string, string> = {
   database: "数据库",
   environment: "环境变量",
@@ -41,6 +39,7 @@ export default function SettingsPage() {
   const currentPasswordRef = useRef<HTMLInputElement>(null);
   const secretRef = useRef<HTMLInputElement>(null);
   const submittedChangeRef = useRef(false);
+  const [oidcEnabled, setOidcEnabled] = useState(true);
   const [localLoginEnabled, setLocalLoginEnabled] = useState(true);
   const [clearSecret, setClearSecret] = useState(false);
   const [pendingSave, setPendingSave] = useState<AuthSettingsInput>();
@@ -103,6 +102,7 @@ export default function SettingsPage() {
   });
   useEffect(() => {
     if (settings.data) {
+      setOidcEnabled(settings.data.oidc_enabled);
       setLocalLoginEnabled(settings.data.local_login_enabled);
       setClearSecret(false);
     }
@@ -203,7 +203,7 @@ export default function SettingsPage() {
   const canBind = value.oidc_enabled && value.issuer_url && value.client_id;
   return (
     <>
-      <PageTitle title="系统设置" />
+      <PageTitle title="设置" />
       {params.get("oidc") === "bound" && (
         <p className="px-1 py-2 text-sm text-[var(--success)]" role="status">
           OIDC 身份绑定成功。
@@ -253,13 +253,6 @@ export default function SettingsPage() {
             <p className="tabular-nums">{Math.round(value.session_ttl_hours / 24)} 天</p>
           </div>
         </div>
-        <div className="grid gap-3 border-t border-[var(--border-quiet)] px-6 py-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          {Object.entries(sourceLabels).map(([field, label]) => (
-            <span key={field} className="muted">
-              {label}: {sourceText(value, field)}
-            </span>
-          ))}
-        </div>
         <form key={value.revision} ref={formRef} onSubmit={submit} className="flex flex-col">
           <section
             className="border-t border-[var(--border-quiet)]"
@@ -274,19 +267,20 @@ export default function SettingsPage() {
               </div>
             </div>
             <div className="grid gap-5 px-6 pb-6 sm:grid-cols-2">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" name="oidc_enabled" defaultChecked={value.oidc_enabled} />
-                启用 OIDC 登录
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  name="local_login_enabled"
+              <div className="flex items-center justify-between gap-3">
+                <span>启用 OIDC 登录</span>
+                <Switch checked={oidcEnabled} label="启用 OIDC 登录" onChange={setOidcEnabled} />
+                {oidcEnabled && <input type="hidden" name="oidc_enabled" value="on" />}
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span>允许本地用户名/密码登录</span>
+                <Switch
                   checked={localLoginEnabled}
-                  onChange={(event) => setLocalLoginEnabled(event.target.checked)}
+                  label="允许本地用户名/密码登录"
+                  onChange={setLocalLoginEnabled}
                 />
-                允许本地用户名/密码登录
-              </label>
+                {localLoginEnabled && <input type="hidden" name="local_login_enabled" value="on" />}
+              </div>
               {providerLocked && (
                 <>
                   <input type="hidden" name="issuer_url" value={value.issuer_url ?? ""} />
@@ -330,18 +324,18 @@ export default function SettingsPage() {
                 />
               </Field>
               {value.client_secret_configured && (
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
+                <div className="flex items-center justify-between gap-3">
+                  <span>清除已配置的 client secret</span>
+                  <Switch
                     checked={clearSecret}
+                    label="清除已配置的 client secret"
                     disabled={providerLocked}
-                    onChange={(event) => {
-                      setClearSecret(event.target.checked);
-                      if (event.target.checked && secretRef.current) secretRef.current.value = "";
+                    onChange={(next) => {
+                      setClearSecret(next);
+                      if (next && secretRef.current) secretRef.current.value = "";
                     }}
                   />
-                  清除已配置的 client secret
-                </label>
+                </div>
               )}
               <Field label="Scopes" hint="空白分隔；必须包含 openid。">
                 <input

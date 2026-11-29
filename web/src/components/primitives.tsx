@@ -25,19 +25,18 @@ export const Button = forwardRef<
   );
 });
 /** The one toggle control of the console: a switch, never a checkbox. */
-export function Switch({
-  checked,
-  onChange,
-  label,
-  disabled,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-  disabled?: boolean;
-}) {
+export const Switch = forwardRef<
+  HTMLButtonElement,
+  {
+    checked: boolean;
+    onChange: (next: boolean) => void;
+    label: string;
+    disabled?: boolean;
+  }
+>(function Switch({ checked, onChange, label, disabled }, ref) {
   return (
     <button
+      ref={ref}
       type="button"
       role="switch"
       aria-checked={checked}
@@ -49,7 +48,7 @@ export function Switch({
       <span className="switch-thumb" aria-hidden="true" />
     </button>
   );
-}
+});
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
   function Input({ className = "", ...props }, ref) {
     return <input ref={ref} className={`input ${className}`} {...props} />;
@@ -72,6 +71,70 @@ export function Spinner({ label = "加载中" }: { label?: string }) {
     </span>
   );
 }
+function EmptyArtwork() {
+  return (
+    <svg className="empty-art" viewBox="0 0 280 170" aria-hidden="true" focusable="false">
+      <rect
+        x="40"
+        y="20"
+        width="200"
+        height="112"
+        rx="16"
+        fill="var(--surface-raised)"
+        stroke="var(--border-quiet)"
+      />
+      <circle cx="60" cy="38" r="3.5" fill="var(--border)" />
+      <circle cx="72" cy="38" r="3.5" fill="var(--border)" opacity="0.7" />
+      <line
+        x1="86"
+        y1="38"
+        x2="140"
+        y2="38"
+        stroke="var(--border)"
+        strokeWidth="3"
+        strokeLinecap="round"
+        opacity="0.6"
+      />
+      <line x1="60" y1="58" x2="220" y2="58" stroke="var(--border-quiet)" strokeWidth="2" />
+      <line x1="60" y1="72" x2="200" y2="72" stroke="var(--border-quiet)" strokeWidth="2" />
+      <line x1="60" y1="86" x2="208" y2="86" stroke="var(--border-quiet)" strokeWidth="2" />
+      <path
+        d="M86 96 L194 96 L206 106 L74 106 Z"
+        fill="var(--surface)"
+        stroke="var(--primary)"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M74 106 L206 106 L194 142 Q192 146 188 146 L92 146 Q88 146 86 142 Z"
+        fill="var(--primary-soft)"
+        stroke="var(--primary)"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M108 123 H172"
+        stroke="var(--primary)"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        opacity="0.55"
+      />
+      <circle cx="98" cy="82" r="3" fill="var(--accent)" opacity="0.7" />
+      <circle cx="112" cy="70" r="2" fill="var(--accent)" opacity="0.5" />
+      <circle cx="226" cy="62" r="15" fill="var(--primary)" />
+      <path
+        d="M226 55 V69 M219 62 H233"
+        stroke="var(--on-primary)"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <circle cx="48" cy="122" r="3" fill="var(--accent)" />
+      <circle cx="58" cy="114" r="2" fill="var(--accent)" opacity="0.55" />
+      <circle cx="246" cy="118" r="3" fill="var(--border)" />
+      <ellipse cx="140" cy="153" rx="76" ry="6" fill="var(--border-quiet)" opacity="0.55" />
+    </svg>
+  );
+}
 export function EmptyState({
   title,
   children,
@@ -83,8 +146,9 @@ export function EmptyState({
 }) {
   return (
     <div className="empty-state">
+      <EmptyArtwork />
       <h2>{title}</h2>
-      <p>{children}</p>
+      {children ? <p>{children}</p> : null}
       {action}
     </div>
   );

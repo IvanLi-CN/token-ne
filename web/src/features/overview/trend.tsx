@@ -112,7 +112,6 @@ export default function UsageTrend({
       ) : (
         <p className="muted py-8 text-center">当前时段未返回{metrics[metric]}。</p>
       )}
-      <p className="muted text-xs">当前接口未提供分时错误率。</p>
       <details className="text-xs">
         <summary className="muted cursor-pointer">查看趋势数据</summary>
         <div className="table-scroll mt-2 max-h-64 overflow-y-auto">

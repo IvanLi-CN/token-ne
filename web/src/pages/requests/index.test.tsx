@@ -19,11 +19,30 @@ afterEach(() => {
 });
 
 it("submits a valid upstream UUID in canonical lowercase", async () => {
-  const fetch = vi.fn((url: string) =>
-    Promise.resolve(
-      url.startsWith("/api/requests") ? response({ data: [], next_cursor: null }) : response({}),
-    ),
-  );
+  const fetch = vi.fn((url: string) => {
+    if (url.startsWith("/api/requests"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url === "/api/upstreams")
+      return Promise.resolve(
+        response({
+          data: [
+            {
+              id: upstream,
+              name: "Primary",
+              kind: "api_key",
+              base_url: "https://primary.test/v1",
+              auth_style: "bearer",
+              enabled: true,
+              models: [],
+              created_at: "2026-11-22T00:00:00Z",
+              updated_at: "2026-11-22T00:00:00Z",
+            },
+          ],
+        }),
+      );
+    if (url === "/api/models") return Promise.resolve(response({ data: [] }));
+    return Promise.resolve(response({}));
+  });
   vi.stubGlobal("fetch", fetch);
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false } });
@@ -35,7 +54,9 @@ it("submits a valid upstream UUID in canonical lowercase", async () => {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  fireEvent.change(await screen.findByLabelText("上游"), { target: { value: upstream } });
+  const upstreamSelect = await screen.findByRole("combobox", { name: "上游" });
+  fireEvent.click(upstreamSelect);
+  fireEvent.click(await screen.findByRole("option", { name: "Primary" }));
   fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
   await waitFor(() =>
     expect(

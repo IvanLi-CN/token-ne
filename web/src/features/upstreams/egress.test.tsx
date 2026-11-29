@@ -8,6 +8,11 @@ import type { EgressProxy } from "./api";
 import UpstreamsPage from "./page";
 
 const timestamp = "2026-11-22T00:00:00Z";
+
+function choose(label: string, option: RegExp | string) {
+  fireEvent.click(screen.getByRole("combobox", { name: label }));
+  fireEvent.click(screen.getByRole("option", { name: option }));
+}
 const model = {
   model_id: "example",
   enabled: true,
@@ -187,21 +192,21 @@ describe("upstreams egress region", () => {
     expect(screen.queryByLabelText("REALITY Public Key")).toBeNull();
     expect(screen.queryByLabelText("Host / Authority")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("传输网络"), { target: { value: "grpc" } });
+    choose("传输网络", "gRPC");
     expect(await screen.findByLabelText("gRPC Service Name")).toBeTruthy();
     expect(screen.getByLabelText("Host / Authority")).toBeTruthy();
     expect(screen.queryByLabelText("Path")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("传输网络"), { target: { value: "ws" } });
+    choose("传输网络", "WebSocket");
     expect(await screen.findByLabelText("Path")).toBeTruthy();
     expect(screen.queryByLabelText("gRPC Service Name")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("TLS 模式"), { target: { value: "tls" } });
+    choose("TLS 模式", "TLS");
     expect(await screen.findByLabelText("Server Name（SNI）")).toBeTruthy();
     expect(screen.getByLabelText("ALPN")).toBeTruthy();
     expect(screen.queryByLabelText("REALITY Public Key")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("TLS 模式"), { target: { value: "reality" } });
+    choose("TLS 模式", "REALITY");
     expect(await screen.findByLabelText("REALITY Public Key")).toBeTruthy();
     expect(screen.getByLabelText("REALITY Short ID")).toBeTruthy();
     expect(screen.getByLabelText("REALITY SpiderX")).toBeTruthy();
@@ -251,7 +256,9 @@ describe("upstreams egress region", () => {
       .find((item) => item.textContent?.includes("Created"));
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }));
     await screen.findByRole("dialog", { name: "编辑出站代理档案" });
-    expect((screen.getByLabelText("凭据操作") as HTMLSelectElement).value).toBe("keep");
+    expect(screen.getByRole("combobox", { name: "凭据操作" }).textContent).toContain(
+      "保留现有凭据",
+    );
     expect(screen.queryByLabelText("密码")).toBeNull();
   });
 
@@ -277,7 +284,8 @@ describe("upstreams egress region", () => {
     fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "Bad" } });
     fireEvent.change(within(dialog).getByLabelText("服务器"), { target: { value: "bad.test" } });
     fireEvent.change(within(dialog).getByLabelText("端口"), { target: { value: "443" } });
-    fireEvent.change(within(dialog).getByLabelText("TLS 模式"), { target: { value: "reality" } });
+    fireEvent.click(within(dialog).getByRole("combobox", { name: "TLS 模式" }));
+    fireEvent.click(screen.getByRole("option", { name: "REALITY" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "保存档案" }));
     const alert = await within(dialog).findByRole("alert");
     expect(alert.textContent).toContain("tls.public_key");
@@ -343,7 +351,7 @@ describe("upstreams egress region", () => {
     expect(JSON.parse(String((call?.[1] as RequestInit)?.body))).not.toHaveProperty("credentials");
   });
 
-  it("renders the 409 on delete of a referenced profile without a confirm dialog", async () => {
+  it("renders the 409 on delete of a referenced profile in the confirm dialog", async () => {
     mock((url, init) =>
       url === "/api/egress-proxies/egress-2" && init.method === "DELETE"
         ? response(
@@ -367,9 +375,9 @@ describe("upstreams egress region", () => {
     mount();
     const row = await egressRow("Edge VLESS");
     fireEvent.click(within(row).getByRole("button", { name: "删除" }));
-    // 没有确认对话框
-    expect(screen.queryByRole("dialog")).toBeNull();
-    const alert = await within(row).findByRole("alert");
+    const dialog = await screen.findByRole("dialog", { name: /删除 Edge VLESS/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
+    const alert = await within(dialog).findByRole("alert");
     expect(alert.textContent).toContain("egress_proxy_id");
     expect(alert.textContent).toContain("still binds this profile");
   });
@@ -386,9 +394,10 @@ describe("upstreams egress region", () => {
     mount();
     fireEvent.click((await screen.findAllByRole("button", { name: "编辑" }))[0]);
     const dialog = await screen.findByRole("dialog", { name: "编辑上游" });
-    const select = within(dialog).getByLabelText("出站方式") as HTMLSelectElement;
-    expect(select.value).toBe("");
-    fireEvent.change(select, { target: { value: "egress-2" } });
+    const select = within(dialog).getByRole("combobox", { name: "出站方式" });
+    expect(select.textContent).toContain("直连");
+    fireEvent.click(select);
+    fireEvent.click(screen.getByRole("option", { name: /Edge VLESS/ }));
     expect(
       await within(dialog).findByText(/所选档案「Edge VLESS」当前不可用（degraded）/),
     ).toBeTruthy();
