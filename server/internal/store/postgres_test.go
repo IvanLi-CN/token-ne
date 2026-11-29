@@ -175,7 +175,7 @@ func (t *usageTxFake) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
 	case strings.Contains(q, "exists(select 1 from core_instances"):
 		return usageRow{values: []any{true}}
 	case strings.Contains(q, "jsonb_object_agg(model_id"):
-		return usageRow{values: []any{[]byte(`{"gpt-5":{"Input":"0","Cached":"0","Output":"0"}}`)}}
+		return usageRow{values: []any{[]byte(`{"gpt-5":{"Input":"0","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"0"}}`)}}
 	case strings.Contains(q, "array(select event_id"):
 		ids := []string{}
 		if t.existing {
@@ -260,12 +260,12 @@ type usagePoolFake struct{ tx *usageTxFake }
 func (p usagePoolFake) Begin(context.Context) (pgx.Tx, error) { return p.tx, nil }
 func validUsageBatch() usage.Batch {
 	input, cached, output, total, duration := int64(1), int64(0), int64(1), int64(2), 1
-	model := "gpt-5"
-	return usage.Batch{Instance: "0193f0c2-7b1a-7c3e-9f00-000000000002", Events: []usage.Event{{
-		EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", CoreVersion: "0.2.0",
-		CoreInstance: "0193f0c2-7b1a-7c3e-9f00-000000000002", Endpoint: "/v1/chat/completions",
+	model, version, instance, endpoint := "gpt-5", "0.2.0", "0193f0c2-7b1a-7c3e-9f00-000000000002", "/v1/chat/completions"
+	return usage.Batch{Instance: instance, Events: []usage.Event{{
+		EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", CoreVersion: &version,
+		CoreInstance: &instance, Endpoint: &endpoint,
 		RequestedModel: &model, Outcome: "success", AttemptCount: 1, InputTokens: &input, CachedInputTokens: &cached,
-		OutputTokens: &output, TotalTokens: &total, Duration: &duration,
+		TextInputTokens: &input, TextOutputTokens: &output, OutputTokens: &output, TotalTokens: &total, Duration: &duration,
 	}}}
 }
 
@@ -314,23 +314,6 @@ func TestUsageAcceptsKnownModelWithoutTokenCounts(t *testing.T) {
 				t.Fatalf("unknown token counts must keep cost unknown, got %q", *result.Inserted[0].Cost)
 			}
 		})
-	}
-}
-
-// A provider may report cache tokens outside input_tokens (Anthropic-shaped
-// metadata). That is billable input, not a reason to reject the whole batch.
-func TestUsageTreatsCacheDetailsAboveInputAsSeparateCounters(t *testing.T) {
-	batch := validUsageBatch()
-	input, cached := int64(1), int64(2)
-	batch.Events[0].InputTokens = &input
-	batch.Events[0].CachedInputTokens = &cached
-	tx := &usageTxFake{}
-	result, err := NewUsageInserter(usagePoolFake{tx}).IngestUsage(context.Background(), batch)
-	if err != nil || !tx.committed || tx.rolled || len(result.Inserted) != 1 {
-		t.Fatalf("result=%+v err=%v committed=%v rolled=%v", result, err, tx.committed, tx.rolled)
-	}
-	if result.Inserted[0].Cost == nil || *result.Inserted[0].Cost != "0.000000" {
-		t.Fatalf("cost = %v, want a billable zero-cost event", result.Inserted[0].Cost)
 	}
 }
 

@@ -19,6 +19,7 @@ export interface SystemSection {
 
 export const mainSections: readonly MainSection[] = [
   { to: "/", label: "总览" },
+  { to: "/stats", label: "统计" },
   { to: "/requests", label: "请求" },
   { to: "/upstreams", label: "Upstreams" },
   { to: "/keys", label: "Downstream Keys" },

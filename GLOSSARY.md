@@ -136,6 +136,42 @@ _Avoid_: Target weights, planned weights
 用量时间序列中按固定时间窗口聚合的请求数、token 数与费用。
 _Avoid_: Sample, data point, rollup row
 
+**Input tokens**:
+一次请求的输入总量，**包含**缓存命中与缓存写入的部分；它不等于未被缓存处理的输入。
+_Avoid_: Prompt tokens, uncached input
+
+**Text input tokens**:
+一次请求中没有命中缓存、也没有写入缓存的文本输入；它与**Input tokens**的关系是部分与总量，不是同义词。
+_Avoid_: Input tokens, non-cached input, fresh input
+
+**Cached input tokens**:
+一次请求中由上游缓存直接提供、不计入**Text input tokens**的输入部分。
+_Avoid_: Cache hit, cached prompt
+
+**Cache write tokens**:
+一次请求中写入上游缓存、不计入**Text input tokens**的输入部分。
+_Avoid_: Cache creation, cache store
+
+**Output tokens**:
+一次请求的输出总量，**包含**推理与音频输出；它不是纯文本输出的长度。
+_Avoid_: Completion tokens, text output
+
+**Text output tokens**:
+一次请求中不属于推理、也不属于音频的文本输出；它与**Output tokens**的关系是部分与总量。
+_Avoid_: Output tokens, plain output
+
+**Token dimension**:
+参与计费的一个独立 token 计数；每个**Token dimension**都独立持久化，不用总量减其他维度得到。
+_Avoid_: Token breakdown, token split
+
+**TTFT**:
+从请求进入网关到下游收到首个语义增量的耗时；它是端到端口径，包含排队、选路与建连，只在流式请求上存在。
+_Avoid_: First byte, upstream latency, TTFB
+
+**Upstream TTFB**:
+从单次上游尝试开始到收到上游首字节的耗时；它与 **TTFT** 的差别是起点，不是方向，两者都测上游。
+_Avoid_: TTFT, downstream latency
+
 **Force drain**:
 常规排水等待超限后强制停止实例的操作；会中断在途流，只作为例外使用并留下审计记录。
 _Avoid_: Kill, hard stop

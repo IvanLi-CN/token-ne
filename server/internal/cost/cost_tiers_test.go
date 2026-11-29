@@ -11,7 +11,7 @@ func TestCalculateUsesHighestTierRegardlessOfOrder(t *testing.T) {
 		{ThresholdTokens: 200000, Input: &tier200},
 		{ThresholdTokens: 32000, Input: &tier32},
 	}
-	cost, ok := Calculate(Prices{Input: &base, Output: &base}, tiers, Usage{Input: &input, Output: &output})
+	cost, ok := Calculate(Prices{Input: &base, Output: &base}, tiers, Usage{TextInput: &input, TextOutput: &output, Input: &input, Output: &output})
 	if !ok || cost == nil {
 		t.Fatalf("priced usage: %v %v", cost, ok)
 	}

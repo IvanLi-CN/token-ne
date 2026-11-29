@@ -18,6 +18,7 @@
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
+- [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
 - [管理员 OIDC 登录 Runbook](./runbooks/admin-oidc.md)：Authelia client、首次绑定、私有 CA、强制下线和 break-glass。
 - [核心升级与回滚 Runbook](./runbooks/upgrade.md)：多版本切换、状态码策略和配置紧急恢复的操作步骤。
@@ -41,3 +42,6 @@
 - [ADR 0014：目录、路由、策略与价格作用域分离](./adr/0014-model-upstream-management-boundaries.md)
 - [ADR 0015：目录同步标记与模型接受、删除分离](./adr/0015-catalog-sync-mark-vs-model-acceptance.md)
 - [ADR 0016：Web demo 采用独立构建目标与 mock 运行时](./adr/0016-web-demo-runtime.md)
+- [ADR 0017：上游模型绑定与目录、路由、策略分离](./adr/0017-upstream-model-bindings.md)
+- [ADR 0018：模型名称路由按作用域与顺序解析](./adr/0018-scoped-route-order.md)
+- [ADR 0019：Token 维度独立存储，成本不再依赖减法](./adr/0019-token-dimensions-stored-not-derived.md)

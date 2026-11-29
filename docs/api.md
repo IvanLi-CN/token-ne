@@ -34,7 +34,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/downstream-keys`：下游 Key；明文只在创建和轮换响应出现一次。
 - `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
 - `/api/egress-proxies`：出站代理档案；创建、编辑、启用、停用、测试和删除。凭据创建和更新时接收一次明文，之后只写不读。
-- `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询。
+- `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
 - `/api/audit`：审计查询。
 - `/api/data-plane-settings`：数据面开关；目前只有 `stream_usage_injection`（默认 `true`），修改写入 `system_state` 并记录审计，下一轮配置快照生效。
 
@@ -105,7 +105,27 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 第二期用量事实同时保留 `requested_model`、`resolved_model`、`upstream_model`、`upstream_id`、`price_revision_id`，以及产生终态那一次尝试的 `egress_mode` 和 `egress_proxy_id`。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 缺失或已不在当前配置中时，费用模型归属回退 `requested_model` 并告警；不得因此丢弃事件。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。
+- `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
 - 价格修改只影响后续事件；历史 `cost_usd` 不重算。
+
+## 用量聚合
+
+- `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比直接用 `cached_input_tokens / input_tokens` 计算。
+- `cost_usd` 只累加成本已知的请求；成本覆盖率用 `cost_known_requests` 与 `cost_unknown_requests` 给出，二者之和为 `requests`。成功率同理：`success_requests` 与 `failure_requests` 覆盖全部请求，总览的 `success_rate` 由二者之比得出。
+- `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
+- 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。
+- 空结果统一返回 `{"data": []}`。
+
+## 历史用量导入
+
+`api import usage --format codex-monitor --path <sqlite> [--source-prefix codex-monitor] [--batch 5000] [--dry-run]` 把外部 SQLite 历史写入 `usage_events`，只连 `DATABASE_URL` 指向的 PostgreSQL。
+
+- 目标 `source` 为 `<source-prefix>-<源 source>`；`external_id` 为 `<invoke_id>|<occurred_at>`（`invoke_id` 为空时用源 `id`）；`request_id` 取 `invoke_id`（为空时 `import-<id>`）。
+- `occurred_at` 无时区，按来源约定的时区解释后存为 `timestamptz`。
+- `event_id` 由 `(source, external_id)` 确定性派生，写入使用 `on conflict (event_id) do nothing`，重跑不产生重复行。
+- 每批一个事务，按源 `id` 升序游标推进。台账 `usage_import_batches` 从 `running` 开始，结束时写 `completed` 或 `failed`，满足 `read_count = inserted_count + duplicate_count + rejected_count`。
+- 拒绝行（时间不可解析、token 为负、`source` 字符集非法）只计入 `rejected_count` 并按源 `id` 输出，不中断其余行。退出码：无拒绝 0，有拒绝 1，致命错误 2。
+- `--dry-run` 只读取与转换，不连数据库、不写台账。
 
 ## 分页与幂等
 

@@ -22,9 +22,11 @@ func TestUsageCostUsesDimensionsAndTiersIntegration(t *testing.T) {
 	}
 	testModel(t, ctx, s, modelID, tiered)
 
-	// Below the tier: 1000 input (200 cached, 100 cache writes, 50 audio) and
-	// 200 output (50 audio).
+	// Below the tier: 900 input (200 cached, 100 cache writes, 50 audio) and
+	// 200 output (50 audio); the text dimensions are what the caller reports.
 	event := testEvent(instance, version, modelID, nil, 900, 200, 200)
+	event.TextInputTokens = int64p(550)
+	event.TextOutputTokens = int64p(150)
 	event.CacheWriteTokens = int64p(100)
 	event.AudioInputTokens = int64p(50)
 	event.AudioOutputTokens = int64p(50)
@@ -40,6 +42,7 @@ func TestUsageCostUsesDimensionsAndTiersIntegration(t *testing.T) {
 	// Above the tier: the tier replaces input and output rates while cache and
 	// audio dimensions keep the base rates.
 	big := testEvent(instance, version, modelID, nil, 2000, 0, 1000)
+	big.TextInputTokens = int64p(2000)
 	ingestOne(t, ctx, s, instance, big)
 	got, _, _, _ = storedEvent(t, ctx, s, big.EventID)
 	if got == nil || *got != "0.060000" {

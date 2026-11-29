@@ -49,10 +49,11 @@ func TestUsageEgressPairRoundTripsIntegration(t *testing.T) {
 	mode, direct := "proxy", "direct"
 	proxyID := uuid.NewString()
 	now := time.Now().UTC().Truncate(time.Millisecond)
+	endpoint := "/v1/chat/completions"
 	makeEvent := func(egressMode, egressProxy *string) usage.Event {
 		return usage.Event{
 			EventID: uuid.NewString(), RequestID: uuid.NewString(), OccurredAt: now,
-			CoreVersion: version, CoreInstance: instance, Endpoint: "/v1/chat/completions",
+			CoreVersion: &version, CoreInstance: &instance, Endpoint: &endpoint,
 			Outcome: "success", AttemptCount: 1, EgressMode: egressMode, EgressProxyID: egressProxy,
 		}
 	}

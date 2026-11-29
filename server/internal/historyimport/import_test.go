@@ -1,0 +1,294 @@
+package historyimport
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	_ "modernc.org/sqlite"
+)
+
+// insert renders one codex_invocations row with the columns the importer reads.
+func insert(id int, invoke, occurredAt, source, status string, input, cache, output, reasoning int) string {
+	return fmt.Sprintf(`insert into codex_invocations(id,invoke_id,occurred_at,source,model,
+ input_tokens,cache_input_tokens,output_tokens,reasoning_tokens,cost,status,t_total_ms,t_upstream_ttfb_ms)
+ values(%d,%s,%s,%s,'model',%d,%d,%d,%d,0.5,%s,12.4,3.6)`,
+		id, literal(invoke), literal(occurredAt), literal(source),
+		input, cache, output, reasoning, literal(status))
+}
+
+func literal(s string) string {
+	if s == "" {
+		return "null"
+	}
+	return "'" + s + "'"
+}
+
+// fixture creates a codex_invocations table with the columns the importer
+// reads and inserts the given rows.
+func fixture(t *testing.T, rows ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "source.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`create table codex_invocations (
+ id integer primary key, invoke_id text, occurred_at text, source text, model text,
+ input_tokens integer, cache_input_tokens integer, output_tokens integer, reasoning_tokens integer,
+ total_tokens integer, cost real, status text, error_message text,
+ t_total_ms real, t_upstream_ttfb_ms real)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if _, err = db.Exec(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+func convert(t *testing.T, row Row, prefix string) Event {
+	t.Helper()
+	event, rejection := Convert(row, prefix)
+	if rejection != nil {
+		t.Fatalf("unexpected rejection: %s", rejection.Reason)
+	}
+	return event
+}
+
+func TestConvertParsesShanghaiTimestamps(t *testing.T) {
+	path := fixture(t, insert(1, "inv-1", "2026-10-01 12:00:00", "xy", "success", 1, 2, 3, 4))
+	stats, err := Run(context.Background(), Options{Path: path, SourcePrefix: "codex-monitor", Batch: 100, DryRun: true}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 10, 1, 4, 0, 0, 0, time.UTC)
+	if stats.Read != 1 || stats.Inserted != 1 || stats.First == nil || !stats.First.Equal(want) {
+		t.Fatalf("read=%d inserted=%d first=%v", stats.Read, stats.Inserted, stats.First)
+	}
+}
+
+func TestConvertTokenTotals(t *testing.T) {
+	row := Row{
+		ID: 7, OccurredAt: nullString("2026-10-01 12:00:00"), Source: nullString("xy"),
+		InputTokens:      nullInt(100),
+		CacheInputTokens: nullInt(900),
+		OutputTokens:     nullInt(50),
+		ReasoningTokens:  nullInt(10),
+		Status:           nullString("success"),
+		TotalMS:          nullFloat(12.4),
+		UpstreamTTFB:     nullFloat(3.6),
+	}
+	event := convert(t, row, "codex-monitor")
+	for _, c := range []struct {
+		name string
+		got  *int64
+		want int64
+	}{
+		{"text_input_tokens", event.TextInputTokens, 100},
+		{"cached_input_tokens", event.CachedInputTokens, 900},
+		{"input_tokens", event.InputTokens, 1000},
+		{"text_output_tokens", event.TextOutputTokens, 50},
+		{"reasoning_tokens", event.ReasoningTokens, 10},
+		{"output_tokens", event.OutputTokens, 60},
+		{"total_tokens", event.TotalTokens, 1060},
+	} {
+		if c.got == nil || *c.got != c.want {
+			t.Fatalf("%s = %v, want %d", c.name, c.got, c.want)
+		}
+	}
+	if event.Source != "codex-monitor-xy" || event.Outcome != "success" {
+		t.Fatalf("source=%q outcome=%q", event.Source, event.Outcome)
+	}
+	if again := convert(t, row, "codex-monitor"); again.EventID != event.EventID {
+		t.Fatalf("event_id is not deterministic: %s vs %s", again.EventID, event.EventID)
+	}
+	if event.DurationMS == nil || *event.DurationMS != 12 || event.UpstreamTTFB == nil || *event.UpstreamTTFB != 4 {
+		t.Fatalf("duration=%v ttfb=%v", event.DurationMS, event.UpstreamTTFB)
+	}
+}
+
+func TestOutcomeMapping(t *testing.T) {
+	for status, want := range map[string]string{
+		"success":  "success",
+		"failed":   "upstream_error",
+		"http_401": "local_error",
+		"":         "aborted",
+	} {
+		if got := Outcome(status); got != want {
+			t.Fatalf("status %q: %s, want %s", status, got, want)
+		}
+	}
+}
+
+func TestConvertFallsBackToIDWithoutInvokeID(t *testing.T) {
+	event := convert(t, Row{
+		ID: 42, OccurredAt: nullString("2026-10-01 12:00:00"), Source: nullString("proxy"),
+	}, "codex-monitor")
+	if event.ExternalID != "42|2026-10-01 12:00:00" || event.RequestID != "import-42" {
+		t.Fatalf("external_id=%q request_id=%q", event.ExternalID, event.RequestID)
+	}
+}
+
+func TestBadTimestampsAreRejectedWithoutAborting(t *testing.T) {
+	path := fixture(t,
+		insert(1, "inv-bad", "not-a-time", "xy", "success", 1, 2, 3, 4),
+		insert(2, "inv-good", "2026-10-01 12:00:00", "xy", "success", 1, 2, 3, 4),
+	)
+	var rejections []Rejection
+	stats, err := Run(context.Background(), Options{Path: path, SourcePrefix: "codex-monitor", Batch: 100, DryRun: true}, nil,
+		func(r Rejection) { rejections = append(rejections, r) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Read != 2 || stats.Rejected != 1 || stats.Inserted != 1 {
+		t.Fatalf("read=%d rejected=%d inserted=%d", stats.Read, stats.Rejected, stats.Inserted)
+	}
+	if len(rejections) != 1 || rejections[0].ID != 1 {
+		t.Fatalf("rejections=%+v", rejections)
+	}
+}
+
+func TestNegativeTokensAndBadSourceAreRejected(t *testing.T) {
+	path := fixture(t,
+		insert(1, "inv-neg", "2026-10-01 12:00:00", "xy", "failed", -1, 0, 0, 0),
+		insert(2, "inv-src", "2026-10-01 12:00:00", "XY", "failed", 0, 0, 0, 0),
+	)
+	stats, err := Run(context.Background(), Options{Path: path, SourcePrefix: "codex-monitor", Batch: 1, DryRun: true}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Read != 2 || stats.Rejected != 2 || stats.Inserted != 0 {
+		t.Fatalf("read=%d rejected=%d inserted=%d", stats.Read, stats.Rejected, stats.Inserted)
+	}
+	if stats.Duplicates != 0 {
+		t.Fatalf("dry run must not report duplicates: %d", stats.Duplicates)
+	}
+}
+
+func TestValidSource(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		want  bool
+	}{
+		{"codex-monitor-xy", true},
+		{"gateway", true},
+		{"a_b.c", true},
+		{"", false},
+		{"A", false},
+		{"a b", false},
+	} {
+		if got := ValidSource(tc.label); got != tc.want {
+			t.Fatalf("ValidSource(%q) = %v, want %v", tc.label, got, tc.want)
+		}
+	}
+}
+
+func TestLongSourceIsRejected(t *testing.T) {
+	if ValidSource("a" + strings.Repeat("b", 64)) {
+		t.Fatal("labels longer than 64 bytes must be rejected")
+	}
+}
+
+func nullString(v string) sql.NullString { return sql.NullString{String: v, Valid: true} }
+func nullInt(v int64) sql.NullInt64      { return sql.NullInt64{Int64: v, Valid: true} }
+func nullFloat(v float64) sql.NullFloat64 {
+	return sql.NullFloat64{Float64: v, Valid: true}
+}
+
+// fakeTarget stands in for PostgreSQL: it keeps the event_id set so a rerun
+// exercises the real duplicate arithmetic, and it records the ledger row.
+type fakeTarget struct {
+	seen     map[string]bool
+	batchID  string
+	started  bool
+	finished string
+	ledger   Stats
+	batches  int
+}
+
+func (f *fakeTarget) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if len(args) == 4 && sql == startLedgerSQL {
+		f.batchID, f.started = args[0].(string), true
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}
+	if !f.started || args[0].(string) != f.batchID {
+		return pgconn.CommandTag{}, fmt.Errorf("unexpected ledger statement")
+	}
+	f.finished = args[1].(string)
+	f.ledger = Stats{Read: args[2].(int64), Inserted: args[3].(int64),
+		Duplicates: args[4].(int64), Rejected: args[5].(int64)}
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func (f *fakeTarget) Begin(context.Context) (pgx.Tx, error) {
+	if f.seen == nil {
+		f.seen = map[string]bool{}
+	}
+	f.batches++
+	return &fakeTx{parent: f}, nil
+}
+
+type fakeTx struct {
+	pgx.Tx
+	parent *fakeTarget
+	rows   []batchRow
+}
+
+func (t *fakeTx) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
+	if err := json.Unmarshal(args[0].([]byte), &t.rows); err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	added := 0
+	for _, row := range t.rows {
+		if !t.parent.seen[row.EventID] {
+			t.parent.seen[row.EventID] = true
+			added++
+		}
+	}
+	return pgconn.NewCommandTag(fmt.Sprintf("INSERT 0 %d", added)), nil
+}
+
+func (t *fakeTx) Commit(context.Context) error   { return nil }
+func (t *fakeTx) Rollback(context.Context) error { return nil }
+
+func TestRunIsIdempotentAndLedgerBalances(t *testing.T) {
+	path := fixture(t,
+		insert(1, "a", "2026-10-01 12:00:00", "xy", "success", 1, 0, 1, 0),
+		insert(2, "b", "2026-10-01 13:00:00", "xy", "failed", 1, 0, 1, 0),
+		insert(3, "c", "2026-10-01 14:00:00", "xy", "http_401", 1, 0, 1, 0),
+	)
+	target := &fakeTarget{}
+	opts := Options{Path: path, SourcePrefix: "codex-monitor", Batch: 2}
+	first, err := Run(context.Background(), opts, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Read != 3 || first.Inserted != 3 || first.Duplicates != 0 || first.Rejected != 0 {
+		t.Fatalf("first run: %+v", first)
+	}
+	if target.batches != 2 || target.finished != "completed" {
+		t.Fatalf("batches=%d status=%q", target.batches, target.finished)
+	}
+	second, err := Run(context.Background(), opts, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Inserted != 0 || second.Duplicates != 3 {
+		t.Fatalf("rerun must insert nothing: %+v", second)
+	}
+	for _, s := range []Stats{first, second, target.ledger} {
+		if s.Read != s.Inserted+s.Duplicates+s.Rejected {
+			t.Fatalf("ledger does not balance: %+v", s)
+		}
+	}
+}

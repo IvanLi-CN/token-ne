@@ -1,36 +1,116 @@
-import type { UsageGroup, UsagePoint } from "../../features/overview/usage";
+import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
 import type { RequestSummary } from "../../features/requests/api";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
 export type DemoInterval = keyof typeof intervalMs;
 
-export interface Totals {
+interface Totals {
   requests: number;
   total_tokens: number;
-  cost_usd: number;
+  cost_usd: number | null;
+  cost_known_requests: number;
+  cost_unknown_requests: number;
+  success_requests: number;
+  failure_requests: number;
+  input_tokens: number;
+  text_input_tokens: number;
+  cached_input_tokens: number;
+  cache_write_tokens: number;
+  audio_input_tokens: number;
+  output_tokens: number;
+  text_output_tokens: number;
+  reasoning_tokens: number;
+  audio_output_tokens: number;
 }
 
-function within(rows: RequestSummary[], from: string, to: string): RequestSummary[] {
+/**
+ * The fixture rows carry only a total, so the split is a deterministic shape
+ * (60% input of which half is cached, 40% output) rather than a real measurement.
+ */
+function tokenSplit(row: RequestSummary) {
+  const total = row.total_tokens ?? 0;
+  const input = Math.round(total * 0.6);
+  const cached = Math.round(input * 0.5);
+  return {
+    input,
+    cached,
+    output: total - input,
+  };
+}
+
+function emptyTotals(): Totals {
+  return {
+    requests: 0,
+    total_tokens: 0,
+    cost_usd: null,
+    cost_known_requests: 0,
+    cost_unknown_requests: 0,
+    success_requests: 0,
+    failure_requests: 0,
+    input_tokens: 0,
+    text_input_tokens: 0,
+    cached_input_tokens: 0,
+    cache_write_tokens: 0,
+    audio_input_tokens: 0,
+    output_tokens: 0,
+    text_output_tokens: 0,
+    reasoning_tokens: 0,
+    audio_output_tokens: 0,
+  };
+}
+
+function addRow(sum: Totals, row: RequestSummary): Totals {
+  const split = tokenSplit(row);
+  const succeeded = row.outcome === "success";
+  const known = row.cost_usd != null;
+  return {
+    requests: sum.requests + 1,
+    total_tokens: sum.total_tokens + (row.total_tokens ?? 0),
+    cost_usd: known ? (sum.cost_usd ?? 0) + (row.cost_usd ?? 0) : sum.cost_usd,
+    cost_known_requests: sum.cost_known_requests + (known ? 1 : 0),
+    cost_unknown_requests: sum.cost_unknown_requests + (known ? 0 : 1),
+    success_requests: sum.success_requests + (succeeded ? 1 : 0),
+    failure_requests: sum.failure_requests + (succeeded ? 0 : 1),
+    input_tokens: sum.input_tokens + split.input,
+    text_input_tokens: sum.text_input_tokens + split.input,
+    cached_input_tokens: sum.cached_input_tokens + split.cached,
+    cache_write_tokens: sum.cache_write_tokens,
+    audio_input_tokens: sum.audio_input_tokens,
+    output_tokens: sum.output_tokens + split.output,
+    text_output_tokens: sum.text_output_tokens + split.output,
+    reasoning_tokens: sum.reasoning_tokens,
+    audio_output_tokens: sum.audio_output_tokens,
+  };
+}
+
+/** The fixture has no source column, so usage is attributed to the emitting core instance. */
+function sourceOf(row: RequestSummary): string {
+  const upstream = row.upstream_id ?? "";
+  return upstream.endsWith("-2") ? "demo-scene-core-1-3" : "demo-scene-core-1-2";
+}
+
+function within(
+  rows: RequestSummary[],
+  from: string,
+  to: string,
+  source?: string | null,
+): RequestSummary[] {
   const start = Date.parse(from);
   const end = Date.parse(to);
   return rows.filter((row) => {
     const at = Date.parse(row.occurred_at);
-    return (Number.isNaN(start) || at >= start) && (Number.isNaN(end) || at <= end);
+    return (
+      (Number.isNaN(start) || at >= start) &&
+      (Number.isNaN(end) || at <= end) &&
+      (!source || sourceOf(row) === source)
+    );
   });
 }
 
 function totals(rows: RequestSummary[]): Totals {
-  return rows.reduce<Totals>(
-    (sum, row) => ({
-      requests: sum.requests + 1,
-      total_tokens: sum.total_tokens + (row.total_tokens ?? 0),
-      cost_usd: sum.cost_usd + (row.cost_usd ?? 0),
-    }),
-    { requests: 0, total_tokens: 0, cost_usd: 0 },
-  );
+  return rows.reduce(addRow, emptyTotals());
 }
 
-/** Nearest-rank p95 over the successful samples the window contains. */
 function percentile(values: number[], ratio: number): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((left, right) => left - right);
@@ -38,22 +118,30 @@ function percentile(values: number[], ratio: number): number | null {
   return sorted[Math.max(index, 0)];
 }
 
-export function summarize(rows: RequestSummary[], from: string, to: string) {
-  const windowRows = within(rows, from, to);
+export function summarize(
+  rows: RequestSummary[],
+  from: string,
+  to: string,
+  source?: string | null,
+) {
+  const windowRows = within(rows, from, to, source);
   const sum = totals(windowRows);
   const succeeded = windowRows.filter((row) => row.outcome === "success");
+  const latencies = succeeded
+    .map((row) => row.duration_ms)
+    .filter((value): value is number => value != null);
+  const ttfts = succeeded
+    .map((row) => row.ttft_ms)
+    .filter((value): value is number => value != null);
   return {
     ...sum,
     success_rate: windowRows.length ? succeeded.length / windowRows.length : 0,
-    p95_latency_ms:
-      percentile(
-        succeeded.map((row) => row.duration_ms).filter((value): value is number => value != null),
-        0.95,
-      ) ?? null,
-    p95_ttft_ms: percentile(
-      succeeded.map((row) => row.ttft_ms).filter((value): value is number => value != null),
-      0.95,
-    ),
+    p50_latency_ms: percentile(latencies, 0.5),
+    p95_latency_ms: percentile(latencies, 0.95),
+    latency_samples: latencies.length,
+    p50_ttft_ms: percentile(ttfts, 0.5),
+    p95_ttft_ms: percentile(ttfts, 0.95),
+    ttft_samples: ttfts.length,
   };
 }
 
@@ -62,19 +150,15 @@ export function timeseries(
   from: string,
   to: string,
   interval: DemoInterval,
+  source?: string | null,
 ): UsagePoint[] {
   const stride = intervalMs[interval];
   const start = Date.parse(from);
   const end = Date.parse(to);
   const buckets = new Map<number, Totals>();
-  for (const row of within(rows, from, to)) {
+  for (const row of within(rows, from, to, source)) {
     const key = Math.floor(Date.parse(row.occurred_at) / stride) * stride;
-    const current = buckets.get(key) ?? { requests: 0, total_tokens: 0, cost_usd: 0 };
-    buckets.set(key, {
-      requests: current.requests + 1,
-      total_tokens: current.total_tokens + (row.total_tokens ?? 0),
-      cost_usd: current.cost_usd + (row.cost_usd ?? 0),
-    });
+    buckets.set(key, addRow(buckets.get(key) ?? emptyTotals(), row));
   }
   return [...buckets.entries()]
     .filter(
@@ -90,20 +174,44 @@ export function breakdown(
   from: string,
   to: string,
   group: "model" | "upstream",
+  source?: string | null,
 ): UsageGroup[] {
   const groups = new Map<string, Totals>();
-  for (const row of within(rows, from, to)) {
+  for (const row of within(rows, from, to, source)) {
     const key = (group === "model" ? row.requested_model : row.upstream_id) ?? "未归属";
-    const current = groups.get(key) ?? { requests: 0, total_tokens: 0, cost_usd: 0 };
-    groups.set(key, {
-      requests: current.requests + 1,
-      total_tokens: current.total_tokens + (row.total_tokens ?? 0),
-      cost_usd: current.cost_usd + (row.cost_usd ?? 0),
-    });
+    groups.set(key, addRow(groups.get(key) ?? emptyTotals(), row));
   }
   return [...groups.entries()]
-    .map(([key, sum]) => ({ key, ...sum }))
+    .map(([key, sum]) => ({
+      key,
+      ...sum,
+      cost_per_million_tokens:
+        sum.cost_usd == null || sum.total_tokens === 0
+          ? null
+          : (sum.cost_usd / sum.total_tokens) * 1_000_000,
+    }))
     .sort((left, right) => right.requests - left.requests);
+}
+
+export function sources(rows: RequestSummary[]): UsageSource[] {
+  const groups = new Map<string, UsageSource>();
+  for (const row of rows) {
+    const key = sourceOf(row);
+    const existing = groups.get(key);
+    groups.set(key, {
+      source: key,
+      requests: (existing?.requests ?? 0) + 1,
+      first_occurred_at:
+        existing && existing.first_occurred_at < row.occurred_at
+          ? existing.first_occurred_at
+          : row.occurred_at,
+      last_occurred_at:
+        existing && existing.last_occurred_at > row.occurred_at
+          ? existing.last_occurred_at
+          : row.occurred_at,
+    });
+  }
+  return [...groups.values()].sort((left, right) => right.requests - left.requests);
 }
 
 export function requestDetail(row: RequestSummary) {
