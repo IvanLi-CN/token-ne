@@ -43,7 +43,11 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   // Presets are review states, not just future mock responses: seed the
   // editor's fetch view so switching a preset visibly changes the drawer.
   const fetchPreview = (scene: SceneId, preset: string): ModelFetchState | undefined => {
-    switch (presetFor(scene, preset).fetchPreview) {
+    const definition = presetFor(scene, preset);
+    if (definition.fetchPreviewModels) {
+      return { status: "success", models: [...definition.fetchPreviewModels], at: Date.now() };
+    }
+    switch (definition.fetchPreview) {
       case "models":
         return { status: "success", models: [...demoFetchedModelIds], at: Date.now() };
       case "empty":

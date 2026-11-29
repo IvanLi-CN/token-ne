@@ -37,6 +37,7 @@ token-ne 的 Web 管理面只能对着真实控制面运行：`sessionLoader` �
 - 场景只表示可由正式路由定位的最终子页面；预设表示场景内可复现的数据与 mock 状态。早期把 `upstream-model-fetch` 当作场景，实际它只是 `/upstreams` 上的一个数据变体，Inspector 因此把两类东西混在一起。
 - 现在 `scenes[]` 只持有 `label/path/summary`，`presets[scene]` 持有场景内的 `upstreamDraft`、`modelFetch` 等预设；Inspector 用两个控制台共享的 `Select`（Radix UI）分别选择；页面有模态时 Inspector 与选择器菜单保持在遮罩之上。URL 使用 `demo` 与 `demo_preset` 两个键。
 - 预设继续区分「获取模型空结果」（`fetch-empty`：`/v1/models` 返回空数组，绑定区显示 `未获取到模型`）与「列表空结果」（`list-empty`：编辑器模型列表尚未获取，绑定区显示 `还没有获取模型列表`，点击获取仍返回 5 个模型），不再共用一个含糊的「空结果」。预设的 `fetchPreview` 会映射成编辑器的初始获取状态，切换预设立即反映在抽屉里。
+- 新增 `missing-upstream` 演示预设：上游返回集合不再包含本地已绑定的 `atlas-1`，用于展示三段状态中的“上游缺少”和绑定行的 warning badge。
 - 创建/编辑上游改为正式路由 `/upstreams/new` 与 `/upstreams/<id>/edit`，因此可刷新、可分享；未保存表单丢失属于预期。demo 编辑场景使用具体的 `demo-scene-upstream-1` 路径；动态路由模式仍由 `404.html` 兜底。
 - demo 构建为静态路由和具体场景路径各发一份文档；`deploy-demo.yml` 同时检查新增的 `/upstreams/new` 与演示编辑路径。
 

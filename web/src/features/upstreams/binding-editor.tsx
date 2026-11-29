@@ -302,6 +302,13 @@ export function BindingEditor({
                 <li key={row.upstream_model_id || `pending-${index}`} className="binding-row">
                   <div className="binding-upstream">
                     <code className="break-all">{row.upstream_model_id || "未填上游模型 ID"}</code>
+                    {success && !success.models.includes(row.upstream_model_id) && (
+                      <Tooltip content="本次 /v1/models 未返回该模型；保存后该绑定不出现在上游返回集合中">
+                        <span>
+                          <StatusBadge tone="warning">上游缺少</StatusBadge>
+                        </span>
+                      </Tooltip>
+                    )}
                     {reasons.length > 0 && (
                       <Tooltip content={reasons.join("；")}>
                         <span>

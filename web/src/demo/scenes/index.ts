@@ -76,6 +76,8 @@ export interface PresetDefinition {
   modelFetch?: readonly string[] | "empty" | "error";
   /** Initial fetch display; a later click still calls the mock above. */
   fetchPreview?: "models" | "empty" | "error" | "idle";
+  /** Explicit seeded list, used when a preview must omit an existing binding. */
+  fetchPreviewModels?: readonly string[];
 }
 
 /** Names the model-fetch presets serve from their mock `/v1/models`. */
@@ -120,6 +122,17 @@ const fetchError: PresetDefinition = {
   fetchPreview: "error",
 };
 
+const missingUpstreamModels = ["atlas-mini-1", "atlas-embed-3"] as const;
+
+const missingUpstream: PresetDefinition = {
+  id: "missing-upstream",
+  label: "上游缺少已绑定模型",
+  summary: "本地仍绑定 atlas-1，但本次 /v1/models 不再返回它",
+  modelFetch: missingUpstreamModels,
+  fetchPreview: "models",
+  fetchPreviewModels: missingUpstreamModels,
+};
+
 const listEmpty: PresetDefinition = {
   id: "list-empty",
   label: "列表空结果",
@@ -141,7 +154,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   models: [plain],
   upstreams: [plain],
   "upstreams-new": [modelFetch, listEmpty, fetchEmpty, fetchError],
-  "upstreams-edit": [modelFetch, listEmpty, fetchEmpty, fetchError],
+  "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   keys: [plain],
   cores: [plain],
   settings: [plain],
