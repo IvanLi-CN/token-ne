@@ -48,6 +48,7 @@ export const systemSections: readonly SystemSection[] = [
 
 const pageTitles: Record<string, string> = {
   "/": "总览",
+  "/stats": "统计",
   "/requests": "请求",
   "/models": "Models",
   "/upstreams": "Upstreams",

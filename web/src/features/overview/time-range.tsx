@@ -18,7 +18,7 @@ export type Window = { from: string; to: string };
 export type TimeRange = { preset: Exclude<Preset, "自定义"> } | ({ preset: "自定义" } & Window);
 const day = 86_400_000;
 
-/** Rolling presets measure back from now; `全部历史` relies on the backend's own window clamp. */
+/** Rolling presets measure back from now; `全部历史` sends exactly the backend's 1825-day maximum. */
 const rollingDays = {
   "近 24 小时": 1,
   "近 7 天": 7,
