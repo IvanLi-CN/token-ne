@@ -95,6 +95,7 @@ type Row struct {
 	CacheInputTokens sql.NullInt64
 	OutputTokens     sql.NullInt64
 	ReasoningTokens  sql.NullInt64
+	TotalTokens      sql.NullInt64
 	Cost             sql.NullFloat64
 	Status           sql.NullString
 	ErrorMessage     sql.NullString
@@ -103,7 +104,7 @@ type Row struct {
 }
 
 const sourceSelect = `select id,invoke_id,occurred_at,source,model,input_tokens,cache_input_tokens,
- output_tokens,reasoning_tokens,cost,status,error_message,t_total_ms,t_upstream_ttfb_ms
+ output_tokens,reasoning_tokens,total_tokens,cost,status,error_message,t_total_ms,t_upstream_ttfb_ms
  from codex_invocations where id > ? order by id limit ?`
 
 // Convert maps one source row. It returns a rejection instead of an error so a
@@ -147,16 +148,20 @@ func Convert(row Row, prefix string) (Event, *Rejection) {
 		requestID = "import-" + strconv.FormatInt(row.ID, 10)
 	}
 
-	textInput := int64Ptr(row.InputTokens)
+	// The source reports the OpenAI shape: input_tokens includes cache reads and
+	// output_tokens includes reasoning. The stored contract needs the exclusive
+	// text dimensions, so subtract instead of adding the details back — adding
+	// them would count every cached token twice.
 	cached := int64Ptr(row.CacheInputTokens)
-	textOutput := int64Ptr(row.OutputTokens)
 	reasoning := int64Ptr(row.ReasoningTokens)
+	input := int64Ptr(row.InputTokens)
+	output := int64Ptr(row.OutputTokens)
+	textInput := subNullable(input, cached)
+	textOutput := subNullable(output, reasoning)
 	// A dimension the source never recorded stays empty. Writing 0 would make
 	// "unknown" indistinguishable from a measured zero, which REQ-STAT-009
-	// forbids; the totals are only derivable when a part is known.
-	input := sumNullable(textInput, cached)
-	output := sumNullable(textOutput, reasoning)
-	total := sumNullable(input, output)
+	// forbids.
+	total := int64Ptr(row.TotalTokens)
 
 	return Event{
 		EventID:           uuid.NewSHA1(uuidNamespace, []byte(source+"\x00"+external)).String(),
@@ -244,6 +249,24 @@ func sumNullable(values ...*int64) *int64 {
 		return nil
 	}
 	return &out
+}
+
+// subNullable subtracts a detail counter from an inclusive total. A missing
+// total or a detail that exceeds it leaves the dimension unknown rather than
+// clamping, because a negative remainder means the source's two columns
+// disagree and no safe value exists.
+func subNullable(total, detail *int64) *int64 {
+	if total == nil {
+		return nil
+	}
+	left := *total
+	if detail != nil {
+		left -= *detail
+	}
+	if left < 0 {
+		return nil
+	}
+	return &left
 }
 
 // batchRow is the JSON row shape the insert reads. Fields the source cannot
@@ -428,7 +451,7 @@ func readBatch(ctx context.Context, db *sql.DB, cursor int64, limit int) ([]Row,
 	for rows.Next() {
 		var r Row
 		if err := rows.Scan(&r.ID, &r.InvokeID, &r.OccurredAt, &r.Source, &r.Model, &r.InputTokens,
-			&r.CacheInputTokens, &r.OutputTokens, &r.ReasoningTokens, &r.Cost, &r.Status,
+			&r.CacheInputTokens, &r.OutputTokens, &r.ReasoningTokens, &r.TotalTokens, &r.Cost, &r.Status,
 			&r.ErrorMessage, &r.TotalMS, &r.UpstreamTTFB); err != nil {
 			return nil, cursor, err
 		}

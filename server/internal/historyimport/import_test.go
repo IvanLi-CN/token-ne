@@ -80,10 +80,13 @@ func TestConvertParsesShanghaiTimestamps(t *testing.T) {
 func TestConvertTokenTotals(t *testing.T) {
 	row := Row{
 		ID: 7, OccurredAt: nullString("2026-10-01 12:00:00"), Source: nullString("xy"),
-		InputTokens:      nullInt(100),
+		// The source is inclusive: 1000 input of which 900 cached, 50 output of
+		// which 10 reasoning. This is the shape production actually stores.
+		InputTokens:      nullInt(1000),
 		CacheInputTokens: nullInt(900),
 		OutputTokens:     nullInt(50),
 		ReasoningTokens:  nullInt(10),
+		TotalTokens:      nullInt(1050),
 		Status:           nullString("success"),
 		TotalMS:          nullFloat(12.4),
 		UpstreamTTFB:     nullFloat(3.6),
@@ -97,10 +100,10 @@ func TestConvertTokenTotals(t *testing.T) {
 		{"text_input_tokens", event.TextInputTokens, 100},
 		{"cached_input_tokens", event.CachedInputTokens, 900},
 		{"input_tokens", event.InputTokens, 1000},
-		{"text_output_tokens", event.TextOutputTokens, 50},
+		{"text_output_tokens", event.TextOutputTokens, 40},
 		{"reasoning_tokens", event.ReasoningTokens, 10},
-		{"output_tokens", event.OutputTokens, 60},
-		{"total_tokens", event.TotalTokens, 1060},
+		{"output_tokens", event.OutputTokens, 50},
+		{"total_tokens", event.TotalTokens, 1050},
 	} {
 		if c.got == nil || *c.got != c.want {
 			t.Fatalf("%s = %v, want %d", c.name, c.got, c.want)
@@ -141,6 +144,24 @@ func TestConvertFallsBackToIDWithoutInvokeID(t *testing.T) {
 	// instead of becoming a measured zero (REQ-STAT-009).
 	if event.TextInputTokens != nil || event.InputTokens != nil || event.OutputTokens != nil || event.TotalTokens != nil {
 		t.Fatalf("missing dimensions became values: %+v", event)
+	}
+}
+
+// A cache counter larger than the inclusive input means the source columns
+// disagree; the text dimension must stay unknown instead of going negative.
+func TestConvertLeavesTextInputUnknownWhenCacheExceedsInput(t *testing.T) {
+	event := convert(t, Row{
+		ID: 8, OccurredAt: nullString("2026-10-01 12:00:00"), Source: nullString("xy"),
+		InputTokens:      nullInt(100),
+		CacheInputTokens: nullInt(900),
+		OutputTokens:     nullInt(10),
+		Status:           nullString("success"),
+	}, "codex-monitor")
+	if event.TextInputTokens != nil {
+		t.Fatalf("text_input_tokens = %d, want unknown", *event.TextInputTokens)
+	}
+	if event.InputTokens == nil || *event.InputTokens != 100 {
+		t.Fatalf("input_tokens = %v, want the reported total 100", event.InputTokens)
 	}
 }
 
