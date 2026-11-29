@@ -325,23 +325,17 @@ export function BindingEditor({
                       hideLabel
                       value={row.model_id}
                       placeholder="选择系统模型 ID"
-                      options={[
-                        { value: row.upstream_model_id },
-                        ...models
-                          .filter((model) => model.model_id !== row.upstream_model_id)
-                          .map((model) => ({
-                            value: model.model_id,
-                            note: [
-                              model.enabled ? null : "已停用",
-                              boundModelIds.includes(model.model_id) &&
-                              model.model_id !== row.model_id
-                                ? "已被其他项使用"
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                          })),
-                      ]}
+                      options={models.map((model) => ({
+                        value: model.model_id,
+                        note: [
+                          model.enabled ? null : "已停用",
+                          boundModelIds.includes(model.model_id) && model.model_id !== row.model_id
+                            ? "已被其他项使用"
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · "),
+                      }))}
                       onChange={(next) => change(index, { model_id: next })}
                     />
                   </div>

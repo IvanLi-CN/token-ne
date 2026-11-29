@@ -679,7 +679,9 @@ describe("upstreams management", () => {
     fireEvent.change(binding, { target: { value: "" } });
     fireEvent.focus(binding);
     const options = within(item).getAllByRole("option");
-    expect(options[0].querySelector("code")?.textContent).toBe("only-upstream");
+    expect(
+      options.every((option) => option.querySelector("code")?.textContent !== "only-upstream"),
+    ).toBe(true);
     const preset = options.find((option) => option.textContent?.includes("example"));
     expect(preset).toBeTruthy();
     fireEvent.mouseDown(preset as HTMLElement);
