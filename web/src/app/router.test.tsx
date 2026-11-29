@@ -151,6 +151,8 @@ describe("application router", () => {
     await screen.findByRole("heading", { name: "系统" });
     expect(router.state.location.pathname).toBe("/system/cores");
     expect(screen.getByRole("link", { name: "Cores" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    expect(screen.getByRole("menuitem", { name: "退出登录" })).toBeTruthy();
     expect(screen.getByText("operator")).toBeTruthy();
   });
   it("navigates all stable route targets and switches theme", async () => {
@@ -247,7 +249,8 @@ describe("application router", () => {
     vi.stubGlobal("fetch", fetchMock);
     const router = mount("/");
     await screen.findByRole("heading", { name: "总览" });
-    fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
     await screen.findByRole("alert");
     expect(router.state.location.pathname).toBe("/");
     fetchMock.mockImplementation((url: string) =>
@@ -255,7 +258,8 @@ describe("application router", () => {
         url.endsWith("logout") ? new Response(null, { status: 204 }) : response(admin),
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
     await screen.findByRole("heading", { name: "管理员登录" });
     expect(router.state.location.pathname).toBe("/login");
   });

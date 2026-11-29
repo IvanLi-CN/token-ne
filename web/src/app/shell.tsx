@@ -11,6 +11,7 @@ import {
   useNavigate,
   useNavigation,
 } from "react-router";
+import { AccountMenu } from "../components/account-menu";
 import { CommandPanel } from "../components/command-panel";
 import { Button, Spinner } from "../components/primitives";
 import { Tooltip } from "../components/tooltip";
@@ -163,7 +164,6 @@ export function AppShell() {
                     </ul>
                   </div>
                 </nav>
-                <p className="drawer-account muted">当前管理员：{user.username}</p>
               </Dialog.Content>
             </Dialog.Portal>
           </Dialog.Root>
@@ -203,6 +203,11 @@ export function AppShell() {
                 </Tooltip>
               ))}
             </fieldset>
+            <AccountMenu
+              username={user.username}
+              pending={logout.isPending}
+              onLogout={() => logout.mutate()}
+            />
           </div>
         </div>
       </header>
@@ -223,10 +228,6 @@ export function AppShell() {
       <footer className="system-footer">
         <span>token-ne · 控制面</span>
         <VersionBadge />
-        <span className="admin-name">{user.username}</span>
-        <Button variant="secondary" onClick={() => logout.mutate()} disabled={logout.isPending}>
-          {logout.isPending ? "退出中…" : "退出登录"}
-        </Button>
       </footer>
     </div>
   );

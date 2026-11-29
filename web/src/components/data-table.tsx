@@ -51,6 +51,33 @@ function TableSkeleton({
   );
 }
 
+export function TablePagination({
+  nextCursor,
+  onNext,
+  onPrevious,
+}: {
+  nextCursor?: string | null;
+  onNext?: (cursor: string) => void;
+  onPrevious?: () => void;
+}) {
+  return (
+    <nav className="pagination" aria-label="表格分页">
+      <Button variant="secondary" disabled={!onPrevious} onClick={onPrevious}>
+        上一页
+      </Button>
+      <Button
+        variant="secondary"
+        disabled={!nextCursor || !onNext}
+        onClick={() => {
+          if (nextCursor) onNext?.(nextCursor);
+        }}
+      >
+        下一页
+      </Button>
+    </nav>
+  );
+}
+
 export function DataTable<T>({
   caption,
   captionHidden = false,
@@ -155,20 +182,7 @@ export function DataTable<T>({
         </table>
       </section>
       {(onNext || onPrevious) && (
-        <nav className="pagination" aria-label="表格分页">
-          <Button variant="secondary" disabled={!onPrevious} onClick={onPrevious}>
-            上一页
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={!nextCursor || !onNext}
-            onClick={() => {
-              if (nextCursor) onNext?.(nextCursor);
-            }}
-          >
-            下一页
-          </Button>
-        </nav>
+        <TablePagination nextCursor={nextCursor} onNext={onNext} onPrevious={onPrevious} />
       )}
     </>
   );

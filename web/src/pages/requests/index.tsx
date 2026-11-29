@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
-import { DataTable } from "../../components/data-table";
 import { Button, Input, PageTitle } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { modelsApi } from "../../features/models/api";
+import { ManagementTable } from "../../features/models/management-table";
 import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
 import { displayNumber } from "../../features/overview/usage";
 import { type RequestFilters, requestsApi } from "../../features/requests/api";
@@ -153,8 +153,10 @@ export default function RequestsPage() {
               清空筛选
             </Button>
           </form>
-          <DataTable
+          <ManagementTable
             caption={`请求列表 · 第 ${cursors.length} 页`}
+            rowLabel={(row) => `请求 ${row.request_id}`}
+            dense
             stickyLastColumn
             columns={[
               ...requestColumns,

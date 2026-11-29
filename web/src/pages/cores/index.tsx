@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "react-router";
-import { type Column, DataTable } from "../../components/data-table";
+import type { Column } from "../../components/data-table";
 import { Button, ErrorState, PageTitle, Spinner, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { type Action, CoreActionDialog, coreError } from "../../features/cores/actions";
@@ -15,6 +15,7 @@ import {
   type Version,
 } from "../../features/cores/api";
 import { DataPlaneSettingsCard } from "../../features/cores/data-plane-settings";
+import { ManagementTable } from "../../features/models/management-table";
 import { displayNumber, displayTime } from "../../features/overview/usage";
 import { queryKeys } from "../../lib/query-client";
 
@@ -32,22 +33,26 @@ function BlockedButton({
   onClick: React.MouseEventHandler<HTMLButtonElement>;
 }) {
   const id = useId();
+  const button = (
+    <Button
+      variant="secondary"
+      disabled={!!reason}
+      aria-describedby={reason ? id : undefined}
+      onClick={onClick}
+    >
+      {label}
+    </Button>
+  );
+  if (!reason) return button;
   return (
-    <div className="grid justify-items-start gap-1">
-      <Button
-        variant="secondary"
-        disabled={!!reason}
-        aria-describedby={reason ? id : undefined}
-        onClick={onClick}
-      >
-        {label}
-      </Button>
-      {reason && (
-        <small id={id} className="muted max-w-48 whitespace-normal">
+    <Tooltip content={reason}>
+      <span className="blocked-action">
+        {button}
+        <span id={id} className="visually-hidden">
           {reason}
-        </small>
-      )}
-    </div>
+        </span>
+      </span>
+    </Tooltip>
   );
 }
 
@@ -465,12 +470,13 @@ export default function CoresPage() {
                 </StatusBadge>
               </div>
               <div className="px-4 pb-6 sm:px-6">
-                <DataTable
+                <ManagementTable
                   caption="部署记录"
                   captionHidden
                   rows={data.deployments}
                   columns={deployments}
                   rowKey={(row) => row.id}
+                  rowLabel={(row) => `部署 ${row.to_version ?? row.id}`}
                   emptyTitle="暂无部署记录"
                   emptyDescription="登记版本后可开始部署。"
                   emptyAction={
@@ -502,12 +508,13 @@ export default function CoresPage() {
                     </Button>
                   </div>
                 )}
-                <DataTable
+                <ManagementTable
                   caption="实例运行状态"
                   captionHidden
                   rows={data.instances}
                   columns={instances}
                   rowKey={(row) => row.id}
+                  rowLabel={(row) => `实例 ${row.container_name}`}
                   emptyTitle="暂无核心实例"
                   emptyDescription="可从已登记版本开始部署。"
                   emptyAction={
@@ -527,12 +534,13 @@ export default function CoresPage() {
                 <Button onClick={(event) => open({ kind: "register" }, event)}>登记版本</Button>
               </div>
               <div className="px-4 pb-6 sm:px-6">
-                <DataTable
+                <ManagementTable
                   caption="版本登记表"
                   captionHidden
                   rows={data.versions}
                   columns={versions}
                   rowKey={(row) => row.id}
+                  rowLabel={(row) => `版本 ${row.version}`}
                   emptyTitle="暂无核心版本"
                   emptyDescription="登记镜像、协议和配置 Schema 范围后开始部署。"
                   emptyAction={

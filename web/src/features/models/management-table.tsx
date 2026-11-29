@@ -1,10 +1,12 @@
 import { type ComponentProps, type ReactNode, useId, useSyncExternalStore } from "react";
-import { DataTable } from "../../components/data-table";
+import { DataTable, TablePagination } from "../../components/data-table";
 import "./management-table.css";
 
 type ManagementTableProps<T> = ComponentProps<typeof DataTable<T>> & {
   /** Record identifier announced by the mobile card's group name. */
   rowLabel?: (row: T) => ReactNode;
+  /** Two-column field grid for dense, many-column records such as requests. */
+  dense?: boolean;
 };
 
 const narrowQuery = "(max-width: 719px)";
@@ -17,14 +19,17 @@ const isNarrow = () => window.matchMedia?.(narrowQuery).matches ?? false;
 const serverSnapshot = () => false;
 
 // Render a single set of controls so dialogs, pending actions and tab order stay unambiguous.
-export function ManagementTable<T>({ rowLabel, ...props }: ManagementTableProps<T>) {
+export function ManagementTable<T>({ rowLabel, dense = false, ...props }: ManagementTableProps<T>) {
   const narrow = useSyncExternalStore(subscribe, isNarrow, serverSnapshot);
   const id = useId();
   if (!narrow || props.loading || props.error || !props.rows.length)
     return <DataTable {...props} />;
   return (
-    <section className="management-records" aria-label={props.caption}>
-      <h3>{props.caption}</h3>
+    <section
+      className={`management-records${dense ? " management-records-dense" : ""}`}
+      aria-label={props.caption}
+    >
+      {!props.captionHidden && <h3>{props.caption}</h3>}
       {props.rows.map((row, index) => {
         const label = rowLabel?.(row);
         const labelId =
@@ -47,6 +52,13 @@ export function ManagementTable<T>({ rowLabel, ...props }: ManagementTableProps<
           </fieldset>
         );
       })}
+      {(props.onNext || props.onPrevious) && (
+        <TablePagination
+          nextCursor={props.nextCursor}
+          onNext={props.onNext}
+          onPrevious={props.onPrevious}
+        />
+      )}
     </section>
   );
 }
