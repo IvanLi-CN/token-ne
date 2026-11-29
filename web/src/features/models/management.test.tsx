@@ -486,6 +486,7 @@ describe("upstreams management", () => {
     // The result is not a separately rendered list; it lives in the dropdown.
     expect(within(region).queryByRole("list", { name: "上游返回的模型" })).toBeNull();
     const { trigger } = await openUpstreamPicker(region);
+    expect(screen.queryByRole("option", { name: /demo-scene-atlas系统支持/ })).toBeNull();
     expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("option", { name: /fresh-model/ }));
     expect(within(region).getByRole("button", { name: "添加 1 个" })).toBeTruthy();
@@ -594,6 +595,9 @@ describe("upstreams management", () => {
     expect(within(region).getByRole("button", { name: "重新获取" })).toBeTruthy();
     expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
     await openUpstreamPicker(region);
+    // After a fetch the choices must match the fetched set; unrelated system
+    // presets are not part of "上游总数".
+    expect(screen.queryByRole("option", { name: /example系统支持/ })).toBeNull();
     fireEvent.click(await screen.findByRole("option", { name: /preview-model/ }));
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     await waitFor(() =>

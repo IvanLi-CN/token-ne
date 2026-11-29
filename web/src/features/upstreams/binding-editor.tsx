@@ -136,7 +136,6 @@ export function BindingEditor({
   const [selected, setSelected] = useState<string[]>([]);
   const fetching = fetchState.status === "loading";
   const success = fetchState.status === "success" ? fetchState : null;
-  const fetched = success?.models ?? null;
   const fetchedCount = success?.models.length ?? 0;
   const boundFetched = success
     ? success.models.filter((name) => value.some((row) => row.upstream_model_id === name)).length
@@ -191,14 +190,17 @@ export function BindingEditor({
   }
 
   const boundModelIds = value.map((row) => row.model_id).filter(Boolean);
-  // Autocomplete has to work before anything is fetched, so it offers both real
-  // sources: the system presets, and whatever the upstream reported so far.
-  const candidates = [...new Set([...models.map((model) => model.model_id), ...(fetched ?? [])])]
-    .filter((name) => !value.some((row) => row.upstream_model_id === name))
-    .map((name) => ({
-      value: name,
-      note: models.some((model) => model.model_id === name) ? "系统支持" : "上游已上报",
-    }));
+  // Before a fetch, system presets are the only known IDs and may be typed or
+  // picked. After a fetch, the list must match the "上游总数" segment: only the
+  // upstream-reported IDs, never unrelated system presets. A missing ID can
+  // still be entered manually.
+  const candidates = success
+    ? success.models
+        .filter((name) => !value.some((row) => row.upstream_model_id === name))
+        .map((name) => ({ value: name, note: "上游已上报" }))
+    : models
+        .filter((model) => !value.some((row) => row.upstream_model_id === model.model_id))
+        .map((model) => ({ value: model.model_id, note: "系统支持" }));
   const manual = draft.trim();
   const allFetchedUnbound =
     success?.models.filter((name) => !value.some((row) => row.upstream_model_id === name)) ?? [];
