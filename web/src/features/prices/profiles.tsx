@@ -4,7 +4,7 @@ import { ConfirmDialog } from "../../components/confirm-dialog";
 import { DataTable } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
 import { AudioMoney, Money, TierPrices } from "../../components/price";
-import { Button, StatusBadge } from "../../components/primitives";
+import { Button, StatusBadge, Switch } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { type Billing, type PriceProfile, type PriceProfileInput, pricesApi } from "../../lib/api";
 import { formatTime } from "../../lib/format";
@@ -210,17 +210,17 @@ function PriceProfileEditor({
               />
             </Field>
           ))}
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+          <div className="flex items-center justify-between gap-3">
+            <span>锁定该上游价格</span>
+            <Switch
               checked={locked}
-              onChange={(event) => {
-                setLocked(event.target.checked);
+              label="锁定该上游价格"
+              onChange={(next) => {
+                setLocked(next);
                 setDirty(true);
               }}
             />
-            锁定该上游价格
-          </label>
+          </div>
           {profile && (
             <div className="sm:col-span-2">
               <p className="muted text-xs">
@@ -320,6 +320,7 @@ export function PriceProfilesSection({
           <DataTable
             caption="价格档案"
             captionHidden
+            stickyLastColumn
             rows={rows}
             rowKey={(row) =>
               row.kind === "global"
@@ -331,6 +332,15 @@ export function PriceProfilesSection({
             onRetry={onRetry}
             emptyTitle="暂无价格档案"
             emptyDescription="创建全局模型后会出现全局默认价格；上游覆盖需要显式添加。"
+            emptyAction={
+              <Button
+                variant="secondary"
+                disabled={!models?.length || !upstreams?.length}
+                onClick={() => setEditor(null)}
+              >
+                添加第一个覆盖
+              </Button>
+            }
             columns={[
               {
                 key: "scope",
@@ -482,7 +492,7 @@ export function PriceProfilesSection({
                 header: "操作",
                 cell: (row) =>
                   row.kind === "global" ? (
-                    <Link to="/system/models">在 Models 中编辑</Link>
+                    <Link to="/models">在 Models 中编辑</Link>
                   ) : (
                     <ActionGroup>
                       <Button variant="secondary" onClick={() => setEditor(row.profile)}>

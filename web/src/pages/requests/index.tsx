@@ -20,6 +20,7 @@ export default function RequestsPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [filterError, setFilterError] = useState("");
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const cursor = cursors[cursors.length - 1];
   const list = useQuery({
     queryKey: queryKeys.requests({ ...filters, cursor }),
@@ -48,6 +49,12 @@ export default function RequestsPage() {
       ...(status && { status }),
     });
   }
+  function resetFilters() {
+    formRef.current?.reset();
+    setFilterError("");
+    applyFilters(range, {});
+  }
+
   return (
     <>
       <PageTitle title="请求" />
@@ -87,6 +94,7 @@ export default function RequestsPage() {
         </div>
         <div className="space-y-4 px-4 pb-6 sm:px-6">
           <form
+            ref={formRef}
             className="flex flex-wrap items-end gap-3 border-b border-[var(--border-quiet)] pb-4"
             onSubmit={submit}
             onReset={() => {
@@ -131,6 +139,7 @@ export default function RequestsPage() {
           </form>
           <DataTable
             caption={`请求列表 · 第 ${cursors.length} 页`}
+            stickyLastColumn
             columns={[
               ...requestColumns,
               {
@@ -156,6 +165,12 @@ export default function RequestsPage() {
             error={list.error?.message}
             onRetry={() => void list.refetch()}
             emptyTitle="当前筛选没有请求"
+            emptyDescription="调整时间范围或筛选条件后重试。"
+            emptyAction={
+              <Button variant="secondary" onClick={resetFilters}>
+                清除筛选
+              </Button>
+            }
             nextCursor={list.data?.next_cursor}
             onNext={(next) => setCursors((pages) => [...pages, next])}
             onPrevious={

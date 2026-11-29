@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
-import { Button, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
+import { Button, ErrorState, PageTitle, Spinner, StatusBadge } from "../../components/primitives";
 import { type Action, CoreActionDialog, coreError } from "../../features/cores/actions";
 import {
   coresApi,
@@ -434,6 +434,7 @@ export default function CoresPage() {
 
   return (
     <>
+      <PageTitle title="Cores" />
       {receipt && (
         <p role="status" className="break-all text-sm text-[var(--muted)]">
           {receipt}
@@ -465,6 +466,14 @@ export default function CoresPage() {
                   rowKey={(row) => row.id}
                   emptyTitle="暂无部署记录"
                   emptyDescription="登记版本后可开始部署。"
+                  emptyAction={
+                    <Button
+                      variant="secondary"
+                      onClick={(event) => open({ kind: "register" }, event)}
+                    >
+                      登记第一个版本
+                    </Button>
+                  }
                 />
               </div>
             </section>
@@ -494,6 +503,14 @@ export default function CoresPage() {
                   rowKey={(row) => row.id}
                   emptyTitle="暂无核心实例"
                   emptyDescription="可从已登记版本开始部署。"
+                  emptyAction={
+                    <Button
+                      variant="secondary"
+                      onClick={() => document.getElementById("core-versions")?.scrollIntoView()}
+                    >
+                      查看核心版本
+                    </Button>
+                  }
                 />
               </div>
             </section>
@@ -511,6 +528,14 @@ export default function CoresPage() {
                   rowKey={(row) => row.id}
                   emptyTitle="暂无核心版本"
                   emptyDescription="登记镜像、协议和配置 Schema 范围后开始部署。"
+                  emptyAction={
+                    <Button
+                      variant="secondary"
+                      onClick={(event) => open({ kind: "register" }, event)}
+                    >
+                      登记版本
+                    </Button>
+                  }
                 />
               </div>
             </section>

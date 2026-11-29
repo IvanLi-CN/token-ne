@@ -534,6 +534,11 @@ export default function ModelsPage() {
             onRetry={() => void models.refetch()}
             emptyTitle="暂无模型"
             emptyDescription="创建模型，或调整当前状态筛选。"
+            emptyAction={
+              <Button variant="secondary" onClick={() => setEditor(null)}>
+                创建第一个模型
+              </Button>
+            }
             columns={[
               {
                 key: "id",

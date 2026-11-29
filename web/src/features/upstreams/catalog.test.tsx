@@ -174,7 +174,9 @@ describe("upstream model catalog", () => {
     mock(base());
     const dialog = await openCatalog();
     const section = await within(dialog).findByRole("region", { name: "承接策略" });
-    expect((within(section).getByLabelText("默认动作") as HTMLSelectElement).value).toBe("allow");
+    expect(section.querySelector('input[name="default_action"]')?.getAttribute("value")).toBe(
+      "allow",
+    );
     expect((within(section).getByLabelText("Glob 白名单") as HTMLTextAreaElement).value).toBe("");
     expect((within(section).getByLabelText("Glob 黑名单") as HTMLTextAreaElement).value).toBe("");
     expect(section.textContent).toContain("无策略行时以 allow + 空列表展示");

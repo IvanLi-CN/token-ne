@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { usePhaseFeatures } from "../../app/phase";
 import type { Column } from "../../components/data-table";
-import { FieldFailure, fieldInvalid } from "../../components/field-errors";
+import { FieldFailure } from "../../components/field-errors";
 import {
   Button,
   ErrorState,
@@ -11,7 +11,9 @@ import {
   StatusBadge,
   Switch,
 } from "../../components/primitives";
+import { Select } from "../../components/select";
 import { ApiError, type CatalogSyncBatchItem, catalogApi } from "../../lib/api";
+import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
 import { modelsApi } from "../models/api";
 import {
@@ -325,23 +327,22 @@ function UpstreamEditor({
             ) : (
               <>
                 <Field label="出站方式" hint="保存到不可用档案是允许的；该上游会保持无候选。">
-                  <select
-                    className="input rounded-xl"
+                  <Select
                     name="egress_proxy_id"
+                    label="出站方式"
                     value={egressProxyId}
-                    aria-invalid={fieldInvalid(error, "egress_proxy_id")}
-                    onChange={(event) => {
-                      setEgressProxyId(event.target.value);
+                    options={[
+                      { value: "", label: "直连（不经过出站代理）" },
+                      ...(egressProxies.data ?? []).map((proxy) => ({
+                        value: proxy.id,
+                        label: `${proxy.name} · ${proxy.protocol} · ${egressAvailable(proxy) ? "可用" : "不可用"}`,
+                      })),
+                    ]}
+                    onValueChange={(next) => {
+                      setEgressProxyId(next);
                       setDirty(true);
                     }}
-                  >
-                    <option value="">直连（不经过出站代理）</option>
-                    {(egressProxies.data ?? []).map((proxy) => (
-                      <option key={proxy.id} value={proxy.id}>
-                        {`${proxy.name} · ${proxy.protocol} · ${egressAvailable(proxy) ? "可用" : "不可用"}`}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </Field>
                 {(() => {
                   const selected = egressProxyId
@@ -562,6 +563,11 @@ export default function UpstreamsPage() {
             onRetry={() => void upstreams.refetch()}
             emptyTitle="暂无上游"
             emptyDescription="创建上游并添加上游模型与对应的系统模型后，才可能接流量。"
+            emptyAction={
+              <Button variant="secondary" onClick={() => setEditor(null)}>
+                添加第一个上游
+              </Button>
+            }
             columns={[
               {
                 key: "name",
@@ -596,9 +602,12 @@ export default function UpstreamsPage() {
                 key: "enabled",
                 header: "状态",
                 cell: (upstream) => (
-                  <StatusBadge tone={upstream.enabled ? "neutral" : "warning"}>
-                    {upstream.enabled ? "启用" : "禁用"}
-                  </StatusBadge>
+                  <div>
+                    <StatusBadge tone={upstream.enabled ? "neutral" : "warning"}>
+                      {upstream.enabled ? "启用" : "禁用"}
+                    </StatusBadge>
+                    <p className="muted text-xs">更新于 {formatTime(upstream.updated_at)}</p>
+                  </div>
                 ),
               },
               {

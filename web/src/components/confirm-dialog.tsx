@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Button } from "./primitives";
 
 export function ConfirmDialog({
@@ -15,8 +15,9 @@ export function ConfirmDialog({
   confirmLabel = "确认",
   open,
   onOpenChange,
+  restoreFocusTo,
 }: {
-  trigger: ReactNode;
+  trigger?: ReactNode;
   title: string;
   description: string;
   children?: ReactNode;
@@ -28,6 +29,8 @@ export function ConfirmDialog({
   confirmLabel?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** A controlled dialog has no trigger; return focus to the control that opened it. */
+  restoreFocusTo?: RefObject<HTMLElement | null>;
 }) {
   return (
     <Dialog.Root
@@ -36,7 +39,7 @@ export function ConfirmDialog({
         if (!pending) onOpenChange?.(next);
       }}
     >
-      <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
+      {trigger ? <Dialog.Trigger asChild>{trigger}</Dialog.Trigger> : null}
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
@@ -46,6 +49,12 @@ export function ConfirmDialog({
           }}
           onPointerDownOutside={(event) => {
             if (pending) event.preventDefault();
+          }}
+          onCloseAutoFocus={(event) => {
+            if (!trigger && restoreFocusTo?.current) {
+              event.preventDefault();
+              restoreFocusTo.current.focus();
+            }
           }}
         >
           <Dialog.Title>{title}</Dialog.Title>

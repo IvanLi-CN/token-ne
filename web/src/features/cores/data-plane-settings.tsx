@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
-import { Button, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
+import { ErrorState, Spinner, StatusBadge, Switch } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
 import { coreError } from "./actions";
 import { coresApi, coresPolling } from "./api";
@@ -12,6 +12,7 @@ import { coresApi, coresPolling } from "./api";
 export function DataPlaneSettingsCard() {
   const [confirming, setConfirming] = useState(false);
   const [receipt, setReceipt] = useState("");
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const queryClient = useQueryClient();
   const settingsKey = [...queryKeys.cores, "data-plane"] as const;
   const settings = useQuery({
@@ -56,20 +57,20 @@ export function DataPlaneSettingsCard() {
                 token 与费用。关闭后该字段不再由网关添加。
               </p>
             </div>
-            <Button
-              variant={enabled ? "secondary" : "primary"}
-              role="switch"
-              aria-label="流式 usage 注入"
-              aria-checked={enabled ?? false}
-              disabled={update.isPending}
-              onClick={() => {
-                setReceipt("");
-                if (enabled) setConfirming(true);
-                else update.mutate(true);
-              }}
-            >
-              {enabled ? "已开启 · 关闭" : "已关闭 · 开启"}
-            </Button>
+            <div className="flex items-center gap-3">
+              <span className="muted text-sm">{enabled ? "已开启" : "已关闭"}</span>
+              <Switch
+                ref={toggleRef}
+                checked={enabled ?? false}
+                disabled={update.isPending}
+                label="流式 usage 注入"
+                onChange={(next) => {
+                  setReceipt("");
+                  if (next) update.mutate(true);
+                  else setConfirming(true);
+                }}
+              />
+            </div>
           </div>
         )}
         {update.isError && (
@@ -80,12 +81,8 @@ export function DataPlaneSettingsCard() {
         {receipt && <p className="muted text-xs">{receipt}</p>}
       </div>
       <ConfirmDialog
-        trigger={
-          <button type="button" tabIndex={-1} className="visually-hidden">
-            关闭流式 usage 注入
-          </button>
-        }
         open={confirming}
+        restoreFocusTo={toggleRef}
         onOpenChange={(next) => {
           setConfirming(next);
           if (!next) update.reset();

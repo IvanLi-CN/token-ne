@@ -68,25 +68,25 @@ export const routes: RouteObject[] = [
     ErrorBoundary: RouteError,
     HydrateFallback: () => (
       <main className="main-content">
-        <h1>Phase 1 control plane</h1>
+        <h1 className="visually-hidden">控制面</h1>
         <Spinner label="正在验证会话" />
       </main>
     ),
     children: [
       { index: true, Component: OverviewPage },
       { path: "requests", Component: RequestsPage },
-      { path: "models", element: <Navigate to="/system/models" replace /> },
+      { path: "models", Component: ModelsPage },
       { path: "upstreams", Component: UpstreamsPage },
-      { path: "prices", element: <Navigate to="/system/prices" replace /> },
-      { path: "price-sync", element: <Navigate to="/system/prices" replace /> },
+      { path: "prices", Component: PricesPage },
+      { path: "price-sync", element: <Navigate to="/prices" replace /> },
       { path: "keys", Component: KeysPage },
+      { path: "system/models", element: <Navigate to="/models" replace /> },
+      { path: "system/prices", element: <Navigate to="/prices" replace /> },
       {
         path: "system",
         Component: SystemLayout,
         children: [
           { index: true, Component: () => <Navigate to="cores" replace /> },
-          { path: "models", Component: ModelsPage },
-          { path: "prices", Component: PricesPage },
           { path: "cores", Component: CoresPage },
           { path: "settings", Component: SettingsPage },
         ],

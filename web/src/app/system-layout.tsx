@@ -1,13 +1,18 @@
-import { Link, NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { usePhaseFeatures } from "./phase";
 import { systemSections } from "./system-nav";
 
 export function SystemLayout() {
   const { secondPhase } = usePhaseFeatures();
+  const { pathname, hash } = useLocation();
+  const childActive = (href: string) => {
+    const [path, target = ""] = href.split("#");
+    return pathname === path && (target ? hash === `#${target}` : hash === "");
+  };
   return (
     <div className="grid items-start gap-6 xl:grid-cols-[220px_minmax(0,1fr)]">
       <div className="system-sidebar">
-        <h1 className="system-nav-title">系统</h1>
+        <h2 className="system-nav-title">系统</h2>
         <nav className="system-tree" aria-label="系统子导航">
           <ul className="system-tree-list">
             {systemSections.map((section) => (
@@ -24,7 +29,11 @@ export function SystemLayout() {
                       .filter((child) => !child.phaseTwo || secondPhase)
                       .map((child) => (
                         <li key={child.href}>
-                          <Link className="system-tree-child-link" to={child.href}>
+                          <Link
+                            className={`system-tree-child-link${childActive(child.href) ? " active" : ""}`}
+                            to={child.href}
+                            aria-current={childActive(child.href) ? "location" : undefined}
+                          >
                             {child.label}
                           </Link>
                         </li>

@@ -18,7 +18,7 @@ import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
 import { useAdaptiveState } from "./adaptive-state";
 import { usePhaseFeatures } from "./phase";
-import { mainSections, systemSections } from "./system-nav";
+import { mainSections, pageTitleFor, systemSections } from "./system-nav";
 import { useTheme } from "./theme";
 
 const themeModes = [
@@ -49,14 +49,7 @@ export function AppShell() {
     visit(location.pathname);
   }, [location.pathname, visit]);
   useEffect(() => {
-    const title =
-      mainSections.find((section) => section.to === location.pathname)?.label ??
-      systemSections
-        .flatMap((section) => section.children)
-        .find((child) => child.href === location.pathname)?.label ??
-      systemSections.find((section) => section.to === location.pathname)?.label ??
-      "页面未找到";
-    document.title = `${title} · token-ne`;
+    document.title = `${pageTitleFor(location.pathname)} · token-ne`;
     document.getElementById("page-title")?.focus();
   }, [location.pathname]);
   return (
@@ -141,7 +134,22 @@ export function AppShell() {
                                   <li key={child.href}>
                                     <Link
                                       to={child.href}
-                                      className="mobile-sub-sublink"
+                                      className={`mobile-sub-sublink${
+                                        location.pathname === child.href.split("#")[0] &&
+                                        (
+                                          !child.href.includes("#") ||
+                                            location.hash === `#${child.href.split("#")[1]}`
+                                        )
+                                          ? " active"
+                                          : ""
+                                      }`}
+                                      aria-current={
+                                        location.pathname === child.href.split("#")[0] &&
+                                        (!child.href.includes("#") ||
+                                          location.hash === `#${child.href.split("#")[1]}`)
+                                          ? "location"
+                                          : undefined
+                                      }
                                       onClick={() => setMobileOpen(false)}
                                     >
                                       {child.label}
@@ -170,7 +178,7 @@ export function AppShell() {
               <NavLink
                 key={section.to}
                 to={section.to}
-                end={section.to === "/" || section.to === "/system"}
+                end={section.to === "/"}
                 className={({ isActive }) => (isActive ? "command-link active" : "command-link")}
               >
                 <span>{section.label}</span>

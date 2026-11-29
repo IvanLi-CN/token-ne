@@ -17,23 +17,22 @@ export interface SystemSection {
   children: readonly SystemChild[];
 }
 
+/**
+ * Navigation truth for the shell, the command panel and the document title.
+ * Models and Prices live at the top level; the system tree only owns Cores and
+ * settings, so a page never has two names or two active destinations.
+ */
 export const mainSections: readonly MainSection[] = [
   { to: "/", label: "总览" },
   { to: "/requests", label: "请求" },
+  { to: "/models", label: "Models" },
   { to: "/upstreams", label: "Upstreams" },
+  { to: "/prices", label: "Prices", phaseTwo: true },
   { to: "/keys", label: "Downstream Keys" },
   { to: "/system", label: "系统" },
 ];
 
 export const systemSections: readonly SystemSection[] = [
-  {
-    to: "/system/models",
-    label: "模型",
-    children: [
-      { href: "/system/models", label: "预设" },
-      { href: "/system/prices", label: "价格", phaseTwo: true },
-    ],
-  },
   {
     to: "/system/cores",
     label: "Cores",
@@ -44,4 +43,38 @@ export const systemSections: readonly SystemSection[] = [
     ],
   },
   { to: "/system/settings", label: "设置", children: [] },
+];
+
+const pageTitles: Record<string, string> = {
+  "/": "总览",
+  "/requests": "请求",
+  "/models": "Models",
+  "/upstreams": "Upstreams",
+  "/prices": "Prices",
+  "/keys": "Downstream Keys",
+  "/system": "系统",
+  "/system/cores": "Cores",
+  "/system/settings": "设置",
+};
+
+export function pageTitleFor(pathname: string): string {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  return pageTitles[normalized] ?? "页面未找到";
+}
+
+export interface NavigationDestination {
+  path: string;
+  label: string;
+  phaseTwo?: boolean;
+}
+
+/** Flat page list used by the command panel and the adaptive pin/recent state. */
+export const navigationDestinations: readonly NavigationDestination[] = [
+  ...mainSections.map(({ to, label, phaseTwo }) => ({ path: to, label, phaseTwo })),
+  ...systemSections.flatMap((section) => [
+    { path: section.to, label: `系统 / ${section.label}` },
+    ...section.children
+      .filter((child) => !child.href.includes("#"))
+      .map((child) => ({ path: child.href, label: child.label })),
+  ]),
 ];

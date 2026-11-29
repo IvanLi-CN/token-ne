@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
-import { Button, Input } from "../../components/primitives";
+import { Button, Input, Switch } from "../../components/primitives";
 import { ApiError } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { type Command, coresApi, type Deployment, type Instance, type Version } from "./api";
@@ -130,6 +130,7 @@ export function CoreActionDialog({
   const client = useQueryClient();
   const [validation, setValidation] = useState("");
   const [review, setReview] = useState<Command | null>(null);
+  const [autoAdvance, setAutoAdvance] = useState(true);
   const mutation = useMutation({
     mutationFn: coresApi.command,
     onSuccess: (receipt) => {
@@ -216,10 +217,11 @@ export function CoreActionDialog({
               {action.kind === "deploy" && (
                 <>
                   <NumberField label="副本数" name="replicas" value={1} min={1} max={10} />
-                  <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" name="auto_advance" defaultChecked />
-                    自动推进权重
-                  </label>
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span>自动推进权重</span>
+                    <Switch checked={autoAdvance} label="自动推进权重" onChange={setAutoAdvance} />
+                    {autoAdvance && <input type="hidden" name="auto_advance" value="on" />}
+                  </div>
                 </>
               )}
               {action.kind === "shift" &&

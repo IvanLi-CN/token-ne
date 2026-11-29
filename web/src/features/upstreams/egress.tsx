@@ -2,7 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import type { Column } from "../../components/data-table";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
-import { Button, StatusBadge } from "../../components/primitives";
+import { Button, StatusBadge, Switch } from "../../components/primitives";
+import { Select } from "../../components/select";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
 import { ActionGroup, DangerAction, Editor, Field, FormError } from "../models/management";
@@ -139,38 +140,6 @@ function TestEgressAction({ proxy }: { proxy: EgressProxy }) {
 /**
  * 删除被引用档案时 API 返回 409；契约要求不弹确认对话框，直接呈现字段路径。
  */
-function DeleteEgressAction({
-  proxy,
-  onDeleted,
-}: {
-  proxy: EgressProxy;
-  onDeleted: () => Promise<void>;
-}) {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<unknown>();
-  return (
-    <div className="flex flex-col items-start gap-2">
-      <Button
-        variant="danger"
-        disabled={pending}
-        onClick={() => {
-          if (pending) return;
-          setPending(true);
-          setError(undefined);
-          void egressApi
-            .remove(proxy.id)
-            .then(onDeleted)
-            .catch(setError)
-            .finally(() => setPending(false));
-        }}
-      >
-        {pending ? "删除中…" : "删除"}
-      </Button>
-      <FieldFailure error={error} />
-    </div>
-  );
-}
-
 /** 停用请求保留其余字段，且不携带凭据：省略 credentials 表示保留。 */
 function togglePayload(proxy: EgressProxy, enabled: boolean) {
   return {
@@ -210,6 +179,7 @@ export function EgressProxyEditor({
     proxy ? "keep" : "replace",
   );
   const [hasCredentials, setHasCredentials] = useState(proxy?.has_credentials ?? false);
+  const [enabled, setEnabled] = useState(proxy?.enabled ?? false);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -324,22 +294,16 @@ export function EgressProxyEditor({
               />
             </Field>
             <Field label="协议" hint="只接受枚举协议；未知协议返回 422，不做降级猜测。">
-              <select
-                className="input rounded-xl"
+              <Select
                 name="protocol"
+                label="协议"
                 value={protocol}
-                aria-invalid={fieldInvalid(error, "protocol")}
-                onChange={(event) => {
-                  setProtocol(event.target.value as EgressProtocol);
+                options={egressProtocols}
+                onValueChange={(next) => {
+                  setProtocol(next as EgressProtocol);
                   setDirty(true);
                 }}
-              >
-                {egressProtocols.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
             <Field label="服务器" hint="代理服务器地址，可位于受控私网；只由管理员配置。">
               <input
@@ -364,15 +328,18 @@ export function EgressProxyEditor({
                 aria-invalid={fieldInvalid(error, "port")}
               />
             </Field>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                name="enabled"
-                defaultChecked={proxy?.enabled ?? false}
-                aria-invalid={fieldInvalid(error, "enabled")}
+            <div className="flex items-center justify-between gap-3">
+              <span>启用档案</span>
+              <Switch
+                checked={enabled}
+                label="启用档案"
+                onChange={(next) => {
+                  setEnabled(next);
+                  setDirty(true);
+                }}
               />
-              启用档案
-            </label>
+              {enabled && <input type="hidden" name="enabled" value="on" />}
+            </div>
             {proxy && (
               <Field label="当前运行态">
                 <input className="input rounded-xl" readOnly value={egressStateLabel(proxy)} />
@@ -388,22 +355,16 @@ export function EgressProxyEditor({
               </p>
             </div>
             <Field label="传输网络">
-              <select
-                className="input rounded-xl"
+              <Select
                 name="transport_network"
+                label="传输网络"
                 value={network}
-                aria-invalid={fieldInvalid(error, "transport.network")}
-                onChange={(event) => {
-                  setNetwork(event.target.value as EgressTransportNetwork);
+                options={egressNetworks}
+                onValueChange={(next) => {
+                  setNetwork(next as EgressTransportNetwork);
                   setDirty(true);
                 }}
-              >
-                {egressNetworks.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
             {hostApplicable && (
               <Field label="Host / Authority" hint="WS/HTTPUpgrade 的 Host，或 gRPC 的 authority。">
@@ -448,22 +409,16 @@ export function EgressProxyEditor({
               </p>
             </div>
             <Field label="TLS 模式">
-              <select
-                className="input rounded-xl"
+              <Select
                 name="tls_mode"
+                label="TLS 模式"
                 value={tlsMode}
-                aria-invalid={fieldInvalid(error, "tls.mode")}
-                onChange={(event) => {
-                  setTLSMode(event.target.value as EgressTLSMode);
+                options={egressTLSModes}
+                onValueChange={(next) => {
+                  setTLSMode(next as EgressTLSMode);
                   setDirty(true);
                 }}
-              >
-                {egressTLSModes.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
             {tlsApplicable && (
               <Field label="Server Name（SNI）">
@@ -546,20 +501,20 @@ export function EgressProxyEditor({
             </div>
             {proxy && (
               <Field label="凭据操作" hint="保留现有凭据时不会发送 credentials 字段。">
-                <select
-                  className="input rounded-xl"
+                <Select
                   name="credential_action"
+                  label="凭据操作"
                   value={credentialAction}
-                  aria-invalid={fieldInvalid(error, "credentials")}
-                  onChange={(event) => {
-                    setCredentialAction(event.target.value as "keep" | "clear" | "replace");
+                  options={[
+                    { value: "keep", label: "保留现有凭据" },
+                    { value: "clear", label: "清除凭据" },
+                    { value: "replace", label: "替换凭据" },
+                  ]}
+                  onValueChange={(next) => {
+                    setCredentialAction(next as "keep" | "clear" | "replace");
                     setDirty(true);
                   }}
-                >
-                  <option value="keep">保留现有凭据</option>
-                  <option value="clear">清除凭据</option>
-                  <option value="replace">替换凭据</option>
-                </select>
+                />
               </Field>
             )}
             {credentialAction === "replace" && (
@@ -588,18 +543,16 @@ export function EgressProxyEditor({
                 {protocol === "shadowsocks" && (
                   <>
                     <Field label="加密方式">
-                      <select
-                        className="input rounded-xl"
+                      <Select
                         name="credential_cipher"
+                        label="加密方式"
                         defaultValue="aes-256-gcm"
-                        aria-invalid={fieldInvalid(error, "credentials.cipher")}
-                      >
-                        {shadowCiphers.map((cipher) => (
-                          <option key={cipher} value={cipher}>
-                            {cipher}
-                          </option>
-                        ))}
-                      </select>
+                        options={shadowCiphers.map((cipher) => ({
+                          value: cipher,
+                          label: cipher,
+                        }))}
+                        onValueChange={() => setDirty(true)}
+                      />
                     </Field>
                     <Field label="密码">
                       <input
@@ -627,16 +580,17 @@ export function EgressProxyEditor({
                     </Field>
                     {protocol === "vless" && (
                       <Field label="Flow" hint="xtls-rprx-vision 需要 TLS 或 REALITY。">
-                        <select
-                          className="input rounded-xl"
+                        <Select
                           name="credential_flow"
+                          label="Flow"
                           defaultValue=""
-                          aria-invalid={fieldInvalid(error, "credentials.flow")}
-                        >
-                          <option value="">不使用 flow</option>
-                          <option value="xtls-rprx-vision">xtls-rprx-vision</option>
-                          <option value="xtls-rprx-vision-udp443">xtls-rprx-vision-udp443</option>
-                        </select>
+                          options={[
+                            { value: "", label: "不使用 flow" },
+                            { value: "xtls-rprx-vision", label: "xtls-rprx-vision" },
+                            { value: "xtls-rprx-vision-udp443", label: "xtls-rprx-vision-udp443" },
+                          ]}
+                          onValueChange={() => setDirty(true)}
+                        />
                       </Field>
                     )}
                   </>
@@ -700,8 +654,9 @@ export function EgressProxySection({
     {
       key: "server",
       header: "服务器",
+      minWidth: "200px",
       cell: (proxy) => (
-        <code className="block max-w-60 break-all whitespace-normal">
+        <code className="block max-w-60 truncate" title={`${proxy.server}:${proxy.port}`}>
           {proxy.server}:{proxy.port}
         </code>
       ),
@@ -710,9 +665,12 @@ export function EgressProxySection({
       key: "enabled",
       header: "启用",
       cell: (proxy) => (
-        <StatusBadge tone={proxy.enabled ? "neutral" : "warning"}>
-          {proxy.enabled ? "已启用" : "已停用"}
-        </StatusBadge>
+        <div>
+          <StatusBadge tone={proxy.enabled ? "neutral" : "warning"}>
+            {proxy.enabled ? "已启用" : "已停用"}
+          </StatusBadge>
+          <p className="muted text-xs">更新于 {formatTime(proxy.updated_at)}</p>
+        </div>
       ),
     },
     {
@@ -757,6 +715,8 @@ export function EgressProxySection({
     {
       key: "actions",
       header: "操作",
+      width: "210px",
+      minWidth: "210px",
       cell: (proxy) => {
         const affected = bound(proxy);
         return (
@@ -789,8 +749,15 @@ export function EgressProxySection({
                 }}
               />
             )}
-            <DeleteEgressAction proxy={proxy} onDeleted={refresh} />
-            <span className="muted text-xs">更新于 {formatTime(proxy.updated_at)}</span>
+            <DangerAction
+              label="删除"
+              title={`删除 ${proxy.name}？`}
+              description="删除后该档案的出站与入站被移除；仍被上游引用时由 API 返回 409。此操作不可撤销。"
+              action={async () => {
+                await egressApi.remove(proxy.id);
+                await refresh();
+              }}
+            />
           </ActionGroup>
         );
       },
@@ -815,12 +782,18 @@ export function EgressProxySection({
       <div className="px-5 pb-5">
         <ManagementTable
           caption="出站代理档案"
+          stickyLastColumn
           rows={proxies ?? []}
           rowKey={(proxy) => proxy.id}
           rowLabel={(proxy) => proxy.name}
           loading={proxies === undefined}
           emptyTitle="暂无出站代理档案"
           emptyDescription="创建档案后才能把上游的出站从直连切换到第三方代理；未绑定时上游保持直连。"
+          emptyAction={
+            <Button variant="secondary" onClick={() => setEditor(null)}>
+              创建第一个档案
+            </Button>
+          }
           columns={columns}
         />
       </div>

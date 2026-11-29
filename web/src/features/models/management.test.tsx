@@ -278,9 +278,7 @@ describe("models management", () => {
           : undefined,
     );
     mount(ModelsPage);
-    fireEvent.click(
-      within(await screen.findByRole("table")).getByRole("switch", { name: /启用 example/ }),
-    );
+    fireEvent.click(await screen.findByRole("switch", { name: /启用 example/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(
       JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)),
