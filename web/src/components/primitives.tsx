@@ -161,13 +161,16 @@ export function EmptyState({
   title,
   children,
   action,
+  compact = false,
 }: {
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  /** Smaller placeholder for drawers and embedded sections. */
+  compact?: boolean;
 }) {
   return (
-    <div className="empty-state">
+    <div className={`empty-state${compact ? " empty-state-compact" : ""}`}>
       <EmptyArtwork />
       <h2>{title}</h2>
       {children ? <p>{children}</p> : null}

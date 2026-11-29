@@ -1,6 +1,6 @@
 import { Check, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import { Alert, Button, StatusBadge, Switch } from "../../components/primitives";
+import { Alert, Button, EmptyState, StatusBadge, Switch } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import type { Model } from "../models/api";
 import type { Capability } from "./api";
@@ -266,13 +266,9 @@ export function BindingEditor({
           <Alert title="获取模型列表失败">{fetchState.message}</Alert>
         )}
         {fetchState.status === "idle" && (
-          <div
-            role="status"
-            className="rounded-xl border border-dashed border-[var(--border)] px-3 py-3"
-          >
-            <p className="text-sm font-medium">还没有获取模型列表</p>
-            <p className="muted mt-1 text-sm">点击「获取模型列表」查看上游返回的模型。</p>
-          </div>
+          <p role="status" className="muted text-sm">
+            还没有获取模型列表。点击「获取模型列表」查看上游返回的模型。
+          </p>
         )}
         {success && success.models.length === 0 && (
           <Alert title="未获取到模型" tone="warning">
@@ -289,7 +285,9 @@ export function BindingEditor({
           </div>
         )}
         {value.length === 0 ? (
-          <p className="muted">还没有绑定，此上游不会收到任何请求。</p>
+          <EmptyState compact title="还没有绑定上游模型">
+            从上方下拉选择模型并添加；没有绑定的上游不会收到任何请求。
+          </EmptyState>
         ) : (
           <ul aria-label="已绑定的上游模型" className="flex flex-col gap-2">
             {value.map((row, index) => {

@@ -403,7 +403,7 @@ describe("upstreams management", () => {
     });
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
-    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    await screen.findByText("还没有绑定上游模型");
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "New upstream" } });
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://new.example.test/v1" },
@@ -468,7 +468,7 @@ describe("upstreams management", () => {
     });
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
-    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    await screen.findByText("还没有绑定上游模型");
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://fetch.test/v1" },
     });
@@ -512,7 +512,7 @@ describe("upstreams management", () => {
     });
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
-    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    await screen.findByText("还没有绑定上游模型");
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://slow.test/v1" },
     });
@@ -535,7 +535,7 @@ describe("upstreams management", () => {
     });
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
-    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    await screen.findByText("还没有绑定上游模型");
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://many.test/v1" },
     });
@@ -567,7 +567,7 @@ describe("upstreams management", () => {
     });
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
-    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    await screen.findByText("还没有绑定上游模型");
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://empty.test/v1" },
     });
@@ -597,10 +597,13 @@ describe("upstreams management", () => {
       ),
     ).toHaveLength(1);
   });
-  it("shows an explicit empty list state before fetching", async () => {
+  it("uses a large placeholder for an empty bound list", async () => {
     modelFetch();
     mountUpstreams("/upstreams/new", { initialFetchState: { status: "idle" } });
-    expect(await screen.findByText("还没有获取模型列表")).toBeTruthy();
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    expect(await within(region).findByText("还没有绑定上游模型")).toBeTruthy();
+    expect(region.querySelector(".empty-state .empty-art")).toBeTruthy();
+    expect(within(region).getByText(/还没有获取模型列表/)).toBeTruthy();
   });
 
   it("reports a missing Base URL and a failed fetch", async () => {
@@ -622,7 +625,7 @@ describe("upstreams management", () => {
     });
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
-    await screen.findByText("还没有绑定，此上游不会收到任何请求。");
+    await screen.findByText("还没有绑定上游模型");
     fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
     expect((await screen.findByRole("alert")).textContent).toContain("请先填写 Base URL");
     fireEvent.change(screen.getByLabelText("Base URL"), {
@@ -660,7 +663,7 @@ describe("upstreams management", () => {
     await waitFor(() => expect(within(item).queryByText("不可用")).toBeNull());
 
     fireEvent.click(within(item).getByRole("button", { name: "移除 only-upstream" }));
-    expect(screen.getByText("还没有绑定，此上游不会收到任何请求。")).toBeTruthy();
+    expect(screen.getByText("还没有绑定上游模型")).toBeTruthy();
   });
   it("autocompletes upstream model IDs before anything is fetched", async () => {
     modelFetch();

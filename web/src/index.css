@@ -1224,6 +1224,22 @@ kbd {
 .empty-state .table-empty-action {
   margin-top: 8px;
 }
+.empty-state-compact {
+  min-height: 260px;
+  padding: 28px 20px 32px;
+}
+.empty-state-compact .empty-art {
+  width: min(300px, 76%);
+  margin-bottom: 6px;
+}
+.empty-state-compact h2 {
+  font-size: 18px;
+}
+.empty-state-compact p {
+  margin-block: 8px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
 .table-scroll {
   overflow-x: auto;
   border: 1px solid var(--border);
