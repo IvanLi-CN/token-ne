@@ -12,6 +12,7 @@ import {
   Switch,
 } from "../../components/primitives";
 import { Select } from "../../components/select";
+import { Tooltip } from "../../components/tooltip";
 import { ApiError, type CatalogSyncBatchItem, catalogApi } from "../../lib/api";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
@@ -584,9 +585,9 @@ export default function UpstreamsPage() {
                 key: "url",
                 header: "Base URL",
                 cell: (upstream) => (
-                  <span className="block max-w-40 truncate" title={upstream.base_url}>
-                    {upstream.base_url}
-                  </span>
+                  <Tooltip content={upstream.base_url}>
+                    <span className="block max-w-40 truncate">{upstream.base_url}</span>
+                  </Tooltip>
                 ),
               },
               {

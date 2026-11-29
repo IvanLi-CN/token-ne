@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, ErrorState, PageTitle, Spinner, StatusBadge } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import { type Action, CoreActionDialog, coreError } from "../../features/cores/actions";
 import {
   coresApi,
@@ -170,12 +171,14 @@ export default function CoresPage() {
       header: "镜像",
       cell: (row) => (
         <div className="max-w-96">
-          <code className="block truncate" title={row.image_ref}>
-            {row.image_ref}
-          </code>
-          <code className="muted block truncate text-xs" title={row.image_digest ?? undefined}>
-            {row.image_digest ?? "未登记 digest"}
-          </code>
+          <Tooltip content={row.image_ref}>
+            <code className="block truncate">{row.image_ref}</code>
+          </Tooltip>
+          <Tooltip content={row.image_digest ?? "未登记 digest"}>
+            <code className="muted block truncate text-xs">
+              {row.image_digest ?? "未登记 digest"}
+            </code>
+          </Tooltip>
         </div>
       ),
     },
@@ -337,9 +340,13 @@ export default function CoresPage() {
           <ul className="space-y-1 text-xs">
             {targets.map((target) => (
               <li key={target}>
-                <code title={target}>
-                  {instancesById.get(target)?.container_name ?? versionsById.get(target) ?? target}
-                </code>{" "}
+                <Tooltip content={target}>
+                  <code>
+                    {instancesById.get(target)?.container_name ??
+                      versionsById.get(target) ??
+                      target}
+                  </code>
+                </Tooltip>{" "}
                 ·{" "}
                 <span className="tabular-nums">
                   {displayNumber(row.target_weights[target])} → {displayNumber(next[target])}

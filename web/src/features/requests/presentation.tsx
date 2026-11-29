@@ -1,5 +1,6 @@
 import type { Column } from "../../components/data-table";
 import { StatusBadge } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { outcomeLabel, outcomeTone, type RequestSummary } from "./api";
 
@@ -39,9 +40,9 @@ export const requestColumns: Column<RequestSummary>[] = [
     header: "上游",
     cell: (row) =>
       row.upstream_id ? (
-        <code className="block max-w-40 truncate" title={row.upstream_id}>
-          {row.upstream_id}
-        </code>
+        <Tooltip content={row.upstream_id}>
+          <code className="block max-w-40 truncate">{row.upstream_id}</code>
+        </Tooltip>
       ) : (
         "—"
       ),

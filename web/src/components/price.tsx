@@ -1,18 +1,16 @@
 import type { Billing, PriceTier } from "../lib/api";
 import { formatMoney } from "../lib/format";
+import { Tooltip } from "./tooltip";
 
 export { formatMoney };
 
 export function MissingPrice({ label }: { label: string }) {
   return (
-    <span
-      className="price-missing"
-      role="img"
-      aria-label={`${label}未提供`}
-      title={`${label}未提供`}
-    >
-      —
-    </span>
+    <Tooltip content={`${label}未提供`}>
+      <span className="price-missing" role="img" aria-label={`${label}未提供`}>
+        —
+      </span>
+    </Tooltip>
   );
 }
 

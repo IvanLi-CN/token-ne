@@ -4,6 +4,7 @@ import type { Column } from "../../components/data-table";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
 import { Button, StatusBadge, Switch } from "../../components/primitives";
 import { Select } from "../../components/select";
+import { Tooltip } from "../../components/tooltip";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
 import { ActionGroup, DangerAction, Editor, Field, FormError } from "../models/management";
@@ -656,9 +657,11 @@ export function EgressProxySection({
       header: "服务器",
       minWidth: "200px",
       cell: (proxy) => (
-        <code className="block max-w-60 truncate" title={`${proxy.server}:${proxy.port}`}>
-          {proxy.server}:{proxy.port}
-        </code>
+        <Tooltip content={`${proxy.server}:${proxy.port}`}>
+          <code className="block max-w-60 truncate">
+            {proxy.server}:{proxy.port}
+          </code>
+        </Tooltip>
       ),
     },
     {

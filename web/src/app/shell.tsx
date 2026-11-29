@@ -13,6 +13,7 @@ import {
 } from "react-router";
 import { CommandPanel } from "../components/command-panel";
 import { Button, Spinner } from "../components/primitives";
+import { Tooltip } from "../components/tooltip";
 import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
 import { useAdaptiveState } from "./adaptive-state";
@@ -189,16 +190,17 @@ export function AppShell() {
             <fieldset className="segmented-control theme-control">
               <legend className="visually-hidden">主题</legend>
               {themeModes.map(({ value, label, Icon }) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-label={label}
-                  aria-pressed={mode === value}
-                  onClick={() => setMode(value)}
-                >
-                  <Icon size={15} aria-hidden="true" />
-                  <span className="theme-control-label">{label}</span>
-                </button>
+                <Tooltip key={value} content={label} side="bottom">
+                  <button
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={mode === value}
+                    onClick={() => setMode(value)}
+                  >
+                    <Icon size={15} aria-hidden="true" />
+                    <span className="theme-control-label">{label}</span>
+                  </button>
+                </Tooltip>
               ))}
             </fieldset>
           </div>

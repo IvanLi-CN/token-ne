@@ -258,14 +258,16 @@ h3 {
   background: var(--primary-soft);
 }
 .theme-control {
-  height: 40px;
+  height: 44px;
   padding: 3px;
 }
 .theme-control button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  min-width: 36px;
+  height: 36px;
+  max-width: 148px;
   padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -352,6 +354,21 @@ tr[aria-grabbed="true"] {
   color: var(--fg);
   padding: 0 12px;
   white-space: nowrap;
+}
+.tooltip-content {
+  z-index: 120;
+  max-width: 280px;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent);
+  border-radius: 8px;
+  background: var(--fg);
+  color: var(--surface);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 8px 24px #0b152a33;
+}
+.tooltip-arrow {
+  fill: var(--fg);
 }
 kbd {
   font: 10px var(--mono);
@@ -453,9 +470,21 @@ kbd {
   gap: 6px;
 }
 .range-control button {
-  padding: 7px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  max-width: 128px;
+  padding: 0 14px;
   font-size: 12px;
-  min-width: 0;
+  border-radius: var(--radius-pill);
+}
+.range-control .segmented-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .summary-body {
   display: grid;
@@ -803,7 +832,7 @@ kbd {
   color: var(--muted);
   font-size: 12px;
 }
-.command-footer .button {
+.command-footer .button.button {
   min-height: 32px;
   padding: 4px 10px;
   font-size: 12px;
@@ -1411,6 +1440,19 @@ th {
   .theme-control-label {
     display: none;
   }
+  .theme-control {
+    height: 44px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .theme-control button {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
   .main-content {
     padding: 24px 16px 32px;
   }
@@ -1486,11 +1528,12 @@ th {
     height: 44px;
   }
   .theme-control button {
-    height: 36px;
-    padding-inline: 6px;
+    height: 40px;
+    padding-inline: 0;
   }
   .range-control button {
-    min-height: 38px;
+    flex: 0 0 auto;
+    min-height: 40px;
   }
 }
 @media (max-width: 600px) {
@@ -1530,7 +1573,7 @@ th {
     gap: 8px;
   }
   .range-control button {
-    flex: 1;
+    flex: 0 0 auto;
     padding-inline: 7px;
   }
   .login-panel {
