@@ -22,7 +22,7 @@ function Combo({
 }: {
   label: string;
   value: string;
-  options: { value: string; note?: string; badge?: string }[];
+  options: { value: string; note?: string }[];
   placeholder: string;
   onChange: (next: string) => void;
   hideLabel?: boolean;
@@ -90,7 +90,6 @@ function Combo({
               }}
             >
               <code className="break-all">{option.value}</code>
-              {option.badge && <StatusBadge tone="neutral">{option.badge}</StatusBadge>}
               {option.note && <small className="muted">{option.note}</small>}
             </button>
           ))}
@@ -176,8 +175,7 @@ export function BindingEditor({
       additions.push({
         upstream_model_id: upstreamId,
         // Default to the system model with the same ID; if it does not exist
-        // yet, the same-name option is offered with a "将新建" chip and the
-        // save creates it disabled.
+        // yet, the same-name option is offered and the save creates it disabled.
         model_id: preset?.model_id ?? upstreamId,
         enabled: true,
       });
@@ -352,7 +350,7 @@ export function BindingEditor({
                               },
                             ]
                           : row.upstream_model_id
-                            ? [{ value: row.upstream_model_id, badge: "将新建" }]
+                            ? [{ value: row.upstream_model_id, note: "将新建" }]
                             : []),
                         ...models
                           .filter((model) => model.model_id !== row.upstream_model_id)

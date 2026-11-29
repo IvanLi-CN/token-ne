@@ -675,7 +675,7 @@ describe("upstreams management", () => {
     );
     expect(within(item).getByText("不可用")).toBeTruthy();
     // The system model defaults to the same ID; because it does not exist yet,
-    // it is offered with a "将新建" chip and created at save time.
+    // it is offered with a plain "将新建" note and created at save time.
     expect(
       (within(item).getByRole("combobox", { name: "系统模型 ID" }) as HTMLInputElement).value,
     ).toBe("only-upstream");

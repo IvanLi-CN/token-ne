@@ -44,7 +44,7 @@
 - The system MUST require an explicit owner action to import a catalog item as a new global model or bind it to an existing global model.
 - Inputs: a selected catalog item and an explicit target model ID.
 - Outputs: a unique catalog-to-binding relation within the upstream. A new model and a new binding begin disabled, and the binding carries the raw catalog ID as its upstream model. Binding an existing binding preserves its upstream model ID and enablement. An update whose `capabilities_revision` is outdated fails with `409` and can be reconciled against the latest collection.
-- The upstream form binds the two sides directly: an upstream model (from the fetched list or typed) and a system model (from the system-model list or typed). A new binding defaults its system model to the system model whose ID equals the upstream model ID. When no such system model exists, the selector MUST offer that same-name ID with a `将新建` chip, and saving creates it disabled exactly like a typed unknown system model. The selector otherwise lists configured system models only. Either side empty blocks the save. Typing an unknown system model creates it disabled at save time; a name taken by a route rule fails as a field error without creating anything.
+- The upstream form binds the two sides directly: an upstream model (from the fetched list or typed) and a system model (from the system-model list or typed). A new binding defaults its system model to the system model whose ID equals the upstream model ID. When no such system model exists, the selector MUST offer that same-name ID carrying a plain `将新建` note, and saving creates it disabled exactly like a typed unknown system model. The selector otherwise lists configured system models only. Either side empty blocks the save. Typing an unknown system model creates it disabled at save time; a name taken by a route rule fails as a field error without creating anything.
 - Compatibility: the shared OpenAPI schema accepts phase-one upstream payloads without `capabilities_revision`. Phase-two upstream responses provide the current revision, and a phase-two update request must supply it.
 - covers: `../../prd.md#fr-17-模型导入与能力管理`
 
@@ -218,7 +218,7 @@
 
 ![上游总数 2 时，下拉只有本次返回的两个候选，不混入系统模型预设](./assets/upstream-model-options-match-total.png)
 
-![新绑定默认使用同名系统模型；不存在时提供带“将新建”chip 的同名选项，保存时创建停用系统模型](./assets/upstream-model-system-options.png)
+![新绑定默认使用同名系统模型；不存在时下拉给出标注“将新建”的同名选项，保存时创建停用系统模型](./assets/upstream-model-system-options.png)
 
 ![窄容器下三段状态 chip 仅保留图标+值](./assets/upstream-model-binding-summary-narrow.png)
 
