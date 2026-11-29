@@ -555,6 +555,7 @@ export default function UpstreamsPage() {
           <ManagementTable
             caption="上游列表"
             captionHidden
+            stickyLastColumn
             rows={upstreams.data ?? []}
             rowKey={(upstream) => upstream.id}
             rowLabel={(upstream) => upstream.name}
@@ -583,7 +584,7 @@ export default function UpstreamsPage() {
                 key: "url",
                 header: "Base URL",
                 cell: (upstream) => (
-                  <span className="block max-w-80 break-all whitespace-normal">
+                  <span className="block max-w-40 truncate" title={upstream.base_url}>
                     {upstream.base_url}
                   </span>
                 ),

@@ -20,15 +20,6 @@ import {
 import { queryKeys } from "../../lib/query-client";
 import { errorMessage, Field, FormError } from "../models/management";
 
-const sourceLabels: Record<string, string> = {
-  oidc_enabled: "OIDC 启用",
-  issuer_url: "Issuer",
-  client_id: "Client ID",
-  client_secret: "Client secret",
-  scopes: "Scopes",
-  local_login_enabled: "本地登录",
-  session_ttl_hours: "会话 TTL",
-};
 const sourceNames: Record<string, string> = {
   database: "数据库",
   environment: "环境变量",
@@ -261,13 +252,6 @@ export default function SettingsPage() {
             <span className="section-label">会话 TTL</span>
             <p className="tabular-nums">{Math.round(value.session_ttl_hours / 24)} 天</p>
           </div>
-        </div>
-        <div className="grid gap-3 border-t border-[var(--border-quiet)] px-6 py-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          {Object.entries(sourceLabels).map(([field, label]) => (
-            <span key={field} className="muted">
-              {label}: {sourceText(value, field)}
-            </span>
-          ))}
         </div>
         <form key={value.revision} ref={formRef} onSubmit={submit} className="flex flex-col">
           <section

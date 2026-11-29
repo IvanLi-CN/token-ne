@@ -2,15 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { DataTable } from "../../components/data-table";
 import { Button, Input, PageTitle } from "../../components/primitives";
+import { Select } from "../../components/select";
+import { modelsApi } from "../../features/models/api";
 import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
 import { displayNumber } from "../../features/overview/usage";
 import { type RequestFilters, requestsApi } from "../../features/requests/api";
 import { RequestDrawer } from "../../features/requests/detail-drawer";
 import { requestColumns } from "../../features/requests/presentation";
+import { upstreamsApi } from "../../features/upstreams/api";
 import { queryKeys } from "../../lib/query-client";
 
 const defaultRange: TimeRange = { preset: "近 24 小时" };
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type Criteria = Omit<RequestFilters, "from" | "to">;
 
 export default function RequestsPage() {
@@ -18,10 +20,18 @@ export default function RequestsPage() {
   const [filters, setFilters] = useState<RequestFilters>(() => rangeWindow(defaultRange));
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [filterError, setFilterError] = useState("");
+  const [upstreamFilter, setUpstreamFilter] = useState("");
   const trigger = useRef<HTMLButtonElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
   const cursor = cursors[cursors.length - 1];
+  const upstreams = useQuery({
+    queryKey: queryKeys.upstreams,
+    queryFn: ({ signal }) => upstreamsApi.list(signal),
+  });
+  const models = useQuery({
+    queryKey: queryKeys.models,
+    queryFn: ({ signal }) => modelsApi.list(signal),
+  });
   const list = useQuery({
     queryKey: queryKeys.requests({ ...filters, cursor }),
     queryFn: ({ signal }) => requestsApi.list(filters, cursor, signal),
@@ -38,11 +48,6 @@ export default function RequestsPage() {
     const model = String(form.get("model")).trim();
     const upstream = String(form.get("upstream")).trim().toLowerCase();
     const status = String(form.get("status")).trim();
-    if (upstream && !uuid.test(upstream)) {
-      setFilterError("上游标识必须是 UUID。");
-      return;
-    }
-    setFilterError("");
     applyFilters(range, {
       ...(model && { model }),
       ...(upstream && { upstream }),
@@ -51,8 +56,7 @@ export default function RequestsPage() {
   }
   function resetFilters() {
     formRef.current?.reset();
-    setFilterError("");
-    applyFilters(range, {});
+    setUpstreamFilter("");
   }
 
   return (
@@ -61,8 +65,8 @@ export default function RequestsPage() {
       <section className="surface-card" aria-labelledby="request-summary">
         <div className="panel-heading">
           <div>
-            <h2 id="request-summary">请求摘要</h2>
-            <p className="muted">仅统计当前页。</p>
+            <h2 id="request-summary">本页统计</h2>
+            <p className="muted">随当前页与筛选条件变化。</p>
           </div>
         </div>
         <dl className="stats-strip">
@@ -98,24 +102,41 @@ export default function RequestsPage() {
             className="flex flex-wrap items-end gap-3 border-b border-[var(--border-quiet)] pb-4"
             onSubmit={submit}
             onReset={() => {
-              setFilterError("");
+              setUpstreamFilter("");
               applyFilters(range, {});
             }}
           >
             <label className="grid min-w-0 gap-1 text-xs" htmlFor="request-model">
               模型
-              <Input id="request-model" name="model" placeholder="模型 ID" />
-            </label>
-            <label className="grid min-w-0 gap-1 text-xs" htmlFor="request-upstream">
-              上游
               <Input
-                id="request-upstream"
-                name="upstream"
-                placeholder="上游 UUID"
-                aria-invalid={!!filterError}
-                aria-describedby={filterError ? "upstream-filter-error" : undefined}
+                id="request-model"
+                name="model"
+                placeholder="模型 ID"
+                list="request-model-options"
               />
+              <datalist id="request-model-options">
+                {(models.data ?? []).map((model) => (
+                  <option key={model.model_id} value={model.model_id} />
+                ))}
+              </datalist>
             </label>
+            <div className="grid min-w-0 gap-1 text-xs">
+              <span>上游</span>
+              <Select
+                name="upstream"
+                label="上游"
+                value={upstreamFilter}
+                placeholder="全部上游"
+                options={[
+                  { value: "", label: "全部上游" },
+                  ...(upstreams.data ?? []).map((upstream) => ({
+                    value: upstream.id,
+                    label: upstream.name,
+                  })),
+                ]}
+                onValueChange={setUpstreamFilter}
+              />
+            </div>
             <label className="grid w-28 gap-1 text-xs" htmlFor="request-status">
               HTTP 状态
               <Input
@@ -131,11 +152,6 @@ export default function RequestsPage() {
             <Button type="reset" variant="secondary">
               清空筛选
             </Button>
-            {filterError && (
-              <p role="alert" id="upstream-filter-error" className="field-error basis-full">
-                {filterError}
-              </p>
-            )}
           </form>
           <DataTable
             caption={`请求列表 · 第 ${cursors.length} 页`}

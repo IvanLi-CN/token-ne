@@ -362,7 +362,7 @@ describe("shared boundaries", () => {
     mount("/");
     await screen.findByRole("heading", { name: "总览" });
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
-    const search = await screen.findByRole("textbox", { name: "搜索页面" });
+    const search = await screen.findByRole("combobox", { name: "搜索页面" });
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "Models" } });
     const panel = screen.getByRole("region", { name: "命令面板" });
@@ -373,6 +373,18 @@ describe("shared boundaries", () => {
     expect(localStorage.getItem("token-ne.navigation.v1")).toContain('"pinned":[]');
     fireEvent.click(screen.getByRole("button", { name: "关闭命令面板" }));
     expect(screen.getByRole("link", { name: "总览" })).toBeTruthy();
+  });
+  it("navigates the first command result with Enter", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/");
+    await screen.findByRole("heading", { name: "总览" });
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    const search = await screen.findByRole("combobox", { name: "搜索页面" });
+    fireEvent.change(search, { target: { value: "请求" } });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await screen.findByRole("heading", { name: "请求" });
+    expect(router.state.location.pathname).toBe("/requests");
   });
   it("opens mobile navigation and closes it after choosing a route", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));

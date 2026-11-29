@@ -683,6 +683,9 @@ export function EgressProxySection({
           </StatusBadge>
           <p className="muted">{egressStateLabel(proxy)}</p>
           {proxy.last_error && <p className="field-error">{proxy.last_error}</p>}
+          <div className="mt-2">
+            <TestEgressAction key={proxy.updated_at} proxy={proxy} />
+          </div>
         </div>
       ),
     },
@@ -708,15 +711,10 @@ export function EgressProxySection({
       },
     },
     {
-      key: "test",
-      header: "最近测试（本次会话）",
-      cell: (proxy) => <TestEgressAction key={proxy.updated_at} proxy={proxy} />,
-    },
-    {
       key: "actions",
       header: "操作",
-      width: "210px",
-      minWidth: "210px",
+      width: "200px",
+      minWidth: "200px",
       cell: (proxy) => {
         const affected = bound(proxy);
         return (
