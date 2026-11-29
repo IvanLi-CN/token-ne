@@ -35,4 +35,4 @@
 |model-upstream-management|active|两期均已实现；第二期由 `SECOND_PHASE_MODEL_MANAGEMENT` 开启|`model-upstream-management/SPEC.md`|-|上游模型发现、显式绑定、Glob 路由、白名单/黑名单和价格同步|
 |web-demo|active|已实现 mock 运行时、独立站点构建与 Inspector；静态托管与 Playwright 配置仍缺|`web-demo/SPEC.md`|-|正式 App/路由的 mock-only 运行时、独立站点构建与 Inspector|
 |egress-proxy|active|已实现控制面、core、Xray 对账与用量归属；Compose 通道待 Docker 宿主验证|`egress-proxy/SPEC.md`|-|Xray 单例出站转换、档案对账与核心能力门禁|
-|usage-analytics|active|规格与 ADR 已落盘；实现待开始|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与独立分析页|
+|usage-analytics|active|已实现迁移、成本去减法、历史导入与 /stats 分析页；真实数据库回填待验证|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与独立分析页|

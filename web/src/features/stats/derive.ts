@@ -70,10 +70,19 @@ export function tokenComposition(totals: UsageTotals) {
   }));
 }
 
-/** The 30-day window ending at the newest recorded event, for the empty state's jump button. */
-export function latestWindow(sources: UsageSource[], days = 30): TimeRange | null {
+/**
+ * The 30-day window ending just after the newest recorded event, for the empty
+ * state's jump button. `source` keeps the jump inside the active filter: jumping
+ * to another source's newest window would land on an equally empty range.
+ */
+export function latestWindow(
+  sources: UsageSource[],
+  source?: string | null,
+  days = 30,
+): TimeRange | null {
   let latest: string | null = null;
   for (const row of sources) {
+    if (source && row.source !== source) continue;
     if (Number.isNaN(Date.parse(row.last_occurred_at))) continue;
     if (!latest || Date.parse(row.last_occurred_at) > Date.parse(latest))
       latest = row.last_occurred_at;
@@ -83,6 +92,8 @@ export function latestWindow(sources: UsageSource[], days = 30): TimeRange | nul
   return {
     preset: "自定义",
     from: new Date(end - days * day).toISOString(),
-    to: new Date(end).toISOString(),
+    // Aggregates are half-open (`occurred_at < to`), so an event exactly at
+    // `to` would fall outside the window the button promises.
+    to: new Date(end + 1).toISOString(),
   };
 }

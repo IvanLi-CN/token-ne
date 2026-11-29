@@ -88,7 +88,9 @@ type RequestSummary struct {
 	EventID         string    `json:"event_id"`
 	RequestID       string    `json:"request_id"`
 	OccurredAt      time.Time `json:"occurred_at"`
-	Endpoint        string    `json:"endpoint"`
+	// Endpoint and Stream are properties of a gateway attempt. Imported history
+	// never observes them, so both stay empty instead of inventing a value.
+	Endpoint        *string   `json:"endpoint"`
 	RequestedModel  *string   `json:"requested_model"`
 	ResolvedModel   *string   `json:"resolved_model"`
 	PriceRevisionID *string   `json:"price_revision_id"`
@@ -98,7 +100,7 @@ type RequestSummary struct {
 	// absent for a phase-one event or an event with no upstream attempt.
 	EgressMode    *string `json:"egress_mode"`
 	EgressProxyID *string `json:"egress_proxy_id"`
-	Stream        bool    `json:"stream"`
+	Stream        *bool   `json:"stream"`
 	HTTPStatus    *int    `json:"http_status"`
 	Outcome       string  `json:"outcome"`
 	AttemptCount  int     `json:"attempt_count"`
@@ -318,9 +320,13 @@ func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, err
 
 // PruneUsage and PruneAudit delete one bounded batch. Scheduling belongs to
 // callers; the API does not execute either hook on startup or in the background.
+// Pruning only touches gateway rows: imported history is a permanent record of
+// facts the gateway never saw, so the gateway retention window must not
+// silently delete it.
 func (s *Store) PruneUsage(ctx context.Context, now time.Time, limit int) (int64, error) {
 	return s.prune(ctx, now.Add(-30*24*time.Hour), limit, `delete from usage_events where event_id in (
- select event_id from usage_events where occurred_at < $1 order by occurred_at,event_id limit $2 for update skip locked)`)
+		select event_id from usage_events where occurred_at < $1 and source = 'gateway'
+		order by occurred_at,event_id limit $2 for update skip locked)`)
 }
 
 func (s *Store) PruneAudit(ctx context.Context, now time.Time, limit int) (int64, error) {

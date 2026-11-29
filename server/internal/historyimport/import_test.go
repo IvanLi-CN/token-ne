@@ -134,8 +134,13 @@ func TestConvertFallsBackToIDWithoutInvokeID(t *testing.T) {
 	event := convert(t, Row{
 		ID: 42, OccurredAt: nullString("2026-10-01 12:00:00"), Source: nullString("proxy"),
 	}, "codex-monitor")
-	if event.ExternalID != "42|2026-10-01 12:00:00" || event.RequestID != "import-42" {
+	if event.ExternalID != "id:42|2026-10-01 12:00:00" || event.RequestID != "import-42" {
 		t.Fatalf("external_id=%q request_id=%q", event.ExternalID, event.RequestID)
+	}
+	// The source recorded nothing for this row, so every count stays unknown
+	// instead of becoming a measured zero (REQ-STAT-009).
+	if event.TextInputTokens != nil || event.InputTokens != nil || event.OutputTokens != nil || event.TotalTokens != nil {
+		t.Fatalf("missing dimensions became values: %+v", event)
 	}
 }
 

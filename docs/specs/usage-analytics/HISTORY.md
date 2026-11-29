@@ -6,8 +6,8 @@
 
 - 主题以本次任务引入，当前生命周期为 `active`。
 - 迁移是增量的：新增两列可空，不需要重写既有行；回填只补历史行，不改列定义之外的结构。
-- 与既有来源维度兼容：`source` 早已存在（见 `docs/specs/usage-history-import/` 在历史中的设计），本次不重新定义，只使用。
-- 线协议保持 `protocol_version=1`；`/internal/v1/usage/batch` 新增两个可选字段，旧 core 不发送时行为不变。
+- `source` 由迁移 `00016` 引入：网关行沿用默认值 `gateway`，导入行写来源名。
+- 线协议保持 `protocol_version=1`；`/internal/v1/usage/batch` 新增两个可选字段。core 与迁移必须协同升级：旧 core 不发送这两个维度时，成本按未知处理，不再用减法回退。
 
 ## Replacements / Background
 

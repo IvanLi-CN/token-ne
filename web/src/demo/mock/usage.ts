@@ -33,6 +33,9 @@ function tokenSplit(row: RequestSummary) {
   const cached = Math.round(input * 0.5);
   return {
     input,
+    // `input` is inclusive: the text dimension is what is left after the
+    // cached part, matching ADR 0019 and the importer.
+    textInput: input - cached,
     cached,
     output: total - input,
   };
@@ -72,11 +75,12 @@ function addRow(sum: Totals, row: RequestSummary): Totals {
     success_requests: sum.success_requests + (succeeded ? 1 : 0),
     failure_requests: sum.failure_requests + (succeeded ? 0 : 1),
     input_tokens: sum.input_tokens + split.input,
-    text_input_tokens: sum.text_input_tokens + split.input,
+    text_input_tokens: sum.text_input_tokens + split.textInput,
     cached_input_tokens: sum.cached_input_tokens + split.cached,
     cache_write_tokens: sum.cache_write_tokens,
     audio_input_tokens: sum.audio_input_tokens,
     output_tokens: sum.output_tokens + split.output,
+    // The fixture shape carries no reasoning, so text output is the whole output.
     text_output_tokens: sum.text_output_tokens + split.output,
     reasoning_tokens: sum.reasoning_tokens,
     audio_output_tokens: sum.audio_output_tokens,
@@ -173,20 +177,27 @@ export function breakdown(
   rows: RequestSummary[],
   from: string,
   to: string,
-  group: "model" | "upstream",
+  group: "model" | "upstream" | "source",
   source?: string | null,
 ): UsageGroup[] {
   const groups = new Map<string, Totals>();
   for (const row of within(rows, from, to, source)) {
-    const key = (group === "model" ? row.requested_model : row.upstream_id) ?? "未归属";
+    const key =
+      group === "model"
+        ? (row.requested_model ?? "未归属")
+        : group === "upstream"
+          ? (row.upstream_id ?? "未归属")
+          : sourceOf(row);
     groups.set(key, addRow(groups.get(key) ?? emptyTotals(), row));
   }
   return [...groups.entries()]
     .map(([key, sum]) => ({
       key,
       ...sum,
+      // Any unknown-cost request makes `cost_usd` a lower bound, so the unit
+      // cost is unknowable, matching UsageGroup.normalize on the server.
       cost_per_million_tokens:
-        sum.cost_usd == null || sum.total_tokens === 0
+        sum.cost_usd == null || sum.total_tokens === 0 || sum.cost_unknown_requests > 0
           ? null
           : (sum.cost_usd / sum.total_tokens) * 1_000_000,
     }))

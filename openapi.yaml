@@ -4397,7 +4397,7 @@ components:
           format: date-time
     RequestSummary:
       type: object
-      required: [event_id, request_id, occurred_at, endpoint, outcome, attempt_count]
+      required: [event_id, request_id, occurred_at, outcome, attempt_count]
       properties:
         event_id:
           type: string
@@ -4408,7 +4408,8 @@ components:
           type: string
           format: date-time
         endpoint:
-          type: string
+          type: [string, "null"]
+          description: 网关请求的端点；导入的历史事实从未观察到此属性，故为空。
         requested_model:
           type: [string, "null"]
         resolved_model:
@@ -4430,7 +4431,8 @@ components:
           format: uuid
           description: 代理出站时的档案 ID；历史归因，不要求档案当前仍存在。
         stream:
-          type: boolean
+          type: [boolean, "null"]
+          description: 是否流式；导入的历史事实从未观察到此属性，故为空。
         http_status:
           type: [integer, "null"]
         outcome:

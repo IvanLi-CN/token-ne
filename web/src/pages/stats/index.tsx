@@ -60,7 +60,7 @@ export default function StatsPage() {
   });
 
   const sourceRows = sources.data ?? [];
-  const jump = latestWindow(sourceRows);
+  const jump = latestWindow(sourceRows, source);
 
   return (
     <>

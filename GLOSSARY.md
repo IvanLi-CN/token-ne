@@ -212,6 +212,18 @@ _Avoid_: Runtime state, admin enabled flag
 出站变更的固定阶段序列 `staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`；对账据此续跑，而不是重建整个档案。
 _Avoid_: Rolling update step, migration state
 
+**Usage source**:
+写入一条用量事实的生产者。网关行固定为 `gateway`，导入行使用来源名；来源是筛选与聚合的独立维度，不由上游或 Key 推导。
+_Avoid_: Tenant, origin, channel
+
+**Imported usage**:
+由 `import usage` 从外部历史写入的用量事实，与网关流量同表、同聚合口径，但缺少 `endpoint`、`stream` 与 core 身份这类网关专属属性。
+_Avoid_: Foreign usage, external tenant data
+
+**Usage import batch**:
+一次导入运行的身份与台账，记录来源、格式、状态和读取/写入/重复/拒绝计数；只用于追溯一次运行，不参与用量聚合。
+_Avoid_: Sync job, migration run
+
 **Zero proof**:
 排水完成后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例正常停止；自动销毁与手工 prune 共用这一判据。
 _Avoid_: Last heartbeat, assumed empty spool

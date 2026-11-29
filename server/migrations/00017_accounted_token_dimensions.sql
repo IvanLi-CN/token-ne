@@ -17,13 +17,15 @@ update usage_events
    and output_tokens - coalesce(reasoning_tokens,0)
                      - coalesce(audio_output_tokens,0) >= 0;
 
+-- The count has to be a warning: notice sits below the default
+-- log_min_messages, so it would never reach the migration log.
 -- +goose StatementBegin
 do $$
 declare n bigint;
 begin
   select count(*) into n from usage_events
    where text_input_tokens is null or text_output_tokens is null;
-  raise notice 'token dimension backfill left % rows empty', n;
+  raise warning 'token dimension backfill left % rows empty', n;
 end $$;
 -- +goose StatementEnd
 

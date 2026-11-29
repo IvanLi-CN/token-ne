@@ -137,7 +137,9 @@ func Convert(row Row, prefix string) (Event, *Rejection) {
 	}
 	external := invoke
 	if external == "" {
-		external = strconv.FormatInt(row.ID, 10)
+		// The "id:" prefix keeps a bare rowid from colliding with a source
+		// invoke_id that happens to be the same decimal digits.
+		external = "id:" + strconv.FormatInt(row.ID, 10)
 	}
 	external += "|" + row.OccurredAt.String
 	requestID := invoke
@@ -149,9 +151,12 @@ func Convert(row Row, prefix string) (Event, *Rejection) {
 	cached := int64Ptr(row.CacheInputTokens)
 	textOutput := int64Ptr(row.OutputTokens)
 	reasoning := int64Ptr(row.ReasoningTokens)
-	input := sum(textInput, cached)
-	output := sum(textOutput, reasoning)
-	total := sum(&input, &output)
+	// A dimension the source never recorded stays empty. Writing 0 would make
+	// "unknown" indistinguishable from a measured zero, which REQ-STAT-009
+	// forbids; the totals are only derivable when a part is known.
+	input := sumNullable(textInput, cached)
+	output := sumNullable(textOutput, reasoning)
+	total := sumNullable(input, output)
 
 	return Event{
 		EventID:           uuid.NewSHA1(uuidNamespace, []byte(source+"\x00"+external)).String(),
@@ -164,9 +169,9 @@ func Convert(row Row, prefix string) (Event, *Rejection) {
 		CachedInputTokens: cached,
 		TextOutputTokens:  textOutput,
 		ReasoningTokens:   reasoning,
-		InputTokens:       &input,
-		OutputTokens:      &output,
-		TotalTokens:       &total,
+		InputTokens:       input,
+		OutputTokens:      output,
+		TotalTokens:       total,
 		CostUSD:           floatPtr(row.Cost),
 		DurationMS:        intPtr(row.TotalMS),
 		UpstreamTTFB:      intPtr(row.UpstreamTTFB),
@@ -223,16 +228,22 @@ func floatPtr(v sql.NullFloat64) *float64 {
 	return &f
 }
 
-// sum adds the non-nil parts; an all-nil set is 0, matching the derived-total
-// rule that empty counts as zero.
-func sum(values ...*int64) int64 {
+// sumNullable adds the known parts and returns nil when the source recorded
+// none of them. Storing a derived 0 for an unrecorded dimension would lose the
+// difference between "zero" and "unknown".
+func sumNullable(values ...*int64) *int64 {
 	var out int64
+	known := false
 	for _, v := range values {
 		if v != nil {
 			out += *v
+			known = true
 		}
 	}
-	return out
+	if !known {
+		return nil
+	}
+	return &out
 }
 
 // batchRow is the JSON row shape the insert reads. Fields the source cannot
@@ -462,7 +473,10 @@ func endLedger(ctx context.Context, target Target, batchID string, stats Stats, 
 	if cause != nil {
 		status, detail = "failed", cause.Error()
 	}
-	_, err := target.Exec(ctx, endLedgerSQL, batchID, status, stats.Read, stats.Inserted,
+	// The run context is usually already canceled when a failure reaches here
+	// (Ctrl-C, CLI deadline). Finalizing on a detached context is what stops
+	// the ledger from staying 'running' forever.
+	_, err := target.Exec(context.WithoutCancel(ctx), endLedgerSQL, batchID, status, stats.Read, stats.Inserted,
 		stats.Duplicates, stats.Rejected, stats.First, stats.Last, detail)
 	if err == nil && cause != nil {
 		return cause

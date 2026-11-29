@@ -212,7 +212,8 @@ const routes: Route[] = [
     pattern: /^\/usage\/breakdown$/,
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);
-      const group = call.url.searchParams.get("group_by") === "upstream" ? "upstream" : "model";
+      const requested = call.url.searchParams.get("group_by");
+      const group = requested === "upstream" || requested === "source" ? requested : "model";
       const source = call.url.searchParams.get("source");
       return json({ data: breakdown(state.requests, from, to, group, source) });
     },

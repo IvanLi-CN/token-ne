@@ -17,6 +17,7 @@ export interface NavigationDestination {
 
 export const destinations: readonly NavigationDestination[] = [
   { path: "/", label: "总览" },
+  { path: "/stats", label: "统计" },
   { path: "/requests", label: "请求" },
   { path: "/system/models", label: "Models" },
   { path: "/upstreams", label: "Upstreams" },
