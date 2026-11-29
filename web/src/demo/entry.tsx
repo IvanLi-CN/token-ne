@@ -72,6 +72,7 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
       demoScene: scene,
       demoPreset: preset,
       ...(definition.upstreamDraft ? { upstreamDraft: definition.upstreamDraft } : {}),
+      ...(definition.upstreamModels ? { initialCapabilities: definition.upstreamModels } : {}),
       ...(initialFetchState ? { initialFetchState } : {}),
     };
   };

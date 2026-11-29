@@ -31,6 +31,7 @@ import {
 import { ManagementTable } from "../models/management-table";
 import { ModelRouteScopePanel } from "../models/routes";
 import {
+  type Capability,
   egressApi,
   type TestResult,
   type Upstream,
@@ -66,6 +67,7 @@ function editable(upstream: Upstream): UpstreamUpdate {
 function UpstreamEditor({
   upstream,
   draft,
+  initialCapabilities,
   initialFetch,
   secondPhase,
   onClose,
@@ -73,6 +75,7 @@ function UpstreamEditor({
 }: {
   upstream: Upstream | null;
   draft?: UpstreamDraft;
+  initialCapabilities?: readonly Capability[];
   initialFetch?: ModelFetchState;
   secondPhase: boolean;
   onClose: () => void;
@@ -88,7 +91,9 @@ function UpstreamEditor({
     queryKey: queryKeys.egressProxies,
     queryFn: ({ signal }) => egressApi.list(signal),
   });
-  const [capabilities, setCapabilities] = useState(upstream?.models ?? []);
+  const [capabilities, setCapabilities] = useState<Capability[]>(() => [
+    ...(upstream?.models ?? initialCapabilities ?? []),
+  ]);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -545,9 +550,11 @@ export default function UpstreamsPage() {
   const editMatch = useMatch("/upstreams/:upstream_id/edit");
   const locationState = location.state as {
     upstreamDraft?: UpstreamDraft;
+    initialCapabilities?: readonly Capability[];
     initialFetchState?: ModelFetchState;
   } | null;
   const draft = locationState?.upstreamDraft;
+  const initialCapabilities = locationState?.initialCapabilities;
   const initialFetchState = locationState?.initialFetchState;
   const { secondPhase } = usePhaseFeatures();
   const upstreams = useQuery({
@@ -774,6 +781,7 @@ export default function UpstreamsPage() {
           key={location.key}
           upstream={createMatch ? null : (editing ?? null)}
           draft={createMatch ? draft : undefined}
+          initialCapabilities={createMatch ? initialCapabilities : undefined}
           initialFetch={initialFetchState}
           secondPhase={secondPhase}
           onClose={() => void navigate("/upstreams")}

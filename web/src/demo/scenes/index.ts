@@ -1,5 +1,5 @@
 import { matchPath } from "react-router";
-import type { UpstreamDraft } from "../../features/upstreams/api";
+import type { Capability, UpstreamDraft } from "../../features/upstreams/api";
 import { demoRoutePath } from "../base-path";
 
 /**
@@ -78,6 +78,8 @@ export interface PresetDefinition {
   fetchPreview?: "models" | "empty" | "error" | "idle";
   /** Explicit seeded list, used when a preview must omit an existing binding. */
   fetchPreviewModels?: readonly string[];
+  /** Seed local bindings for the create drawer so missing-upstream is visible. */
+  upstreamModels?: readonly Capability[];
 }
 
 /** Names the model-fetch presets serve from their mock `/v1/models`. */
@@ -128,6 +130,8 @@ const missingUpstream: PresetDefinition = {
   id: "missing-upstream",
   label: "上游缺少已绑定模型",
   summary: "本地仍绑定 atlas-1，但本次 /v1/models 不再返回它",
+  upstreamDraft: draft,
+  upstreamModels: [{ upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", enabled: true }],
   modelFetch: missingUpstreamModels,
   fetchPreview: "models",
   fetchPreviewModels: missingUpstreamModels,
@@ -153,7 +157,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   requests: [plain],
   models: [plain],
   upstreams: [plain],
-  "upstreams-new": [modelFetch, listEmpty, fetchEmpty, fetchError],
+  "upstreams-new": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   keys: [plain],
   cores: [plain],

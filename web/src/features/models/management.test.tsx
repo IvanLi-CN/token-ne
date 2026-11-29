@@ -607,7 +607,10 @@ describe("upstreams management", () => {
   });
   it("counts local bindings missing from the upstream separately", async () => {
     modelFetch();
-    mountUpstreams("/upstreams/upstream-1/edit", {
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", enabled: true },
+      ],
       initialFetchState: { status: "success", models: ["fresh-model"], at: Date.now() },
     });
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
