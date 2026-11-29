@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { DataTable } from "../../components/data-table";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
 import { Button, StatusBadge } from "../../components/primitives";
+import { Select } from "../../components/select";
 import {
   ApiError,
   type CatalogImportResult,
@@ -162,20 +163,16 @@ function ImportDialog({
           </Field>
         ) : (
           <Field label="已有全局模型" hint="只列出当前可用的全局模型。">
-            <select
-              className="input rounded-xl"
+            <Select
               name="target_model_id"
-              required
+              label="已有全局模型"
               value={bindModelId}
-              onChange={(event) => setBindModelId(event.target.value)}
-              aria-invalid={fieldInvalid(error, "model_id")}
-            >
-              {models.map((model) => (
-                <option key={model.model_id} value={model.model_id}>
-                  {model.model_id}
-                </option>
-              ))}
-            </select>
+              options={models.map((model) => ({
+                value: model.model_id,
+                label: model.model_id,
+              }))}
+              onValueChange={setBindModelId}
+            />
           </Field>
         )}
         {mode === "bind_existing" && models.length === 0 && (

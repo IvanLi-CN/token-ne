@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Globe, Menu, Monitor, Moon, Sun, X } from "lucide-react";
+import { Menu, Monitor, Moon, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -11,14 +11,15 @@ import {
   useNavigate,
   useNavigation,
 } from "react-router";
+import { AccountMenu } from "../components/account-menu";
 import { CommandPanel } from "../components/command-panel";
 import { Button, Spinner } from "../components/primitives";
-import { Select } from "../components/select";
+import { Tooltip } from "../components/tooltip";
 import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
 import { useAdaptiveState } from "./adaptive-state";
 import { usePhaseFeatures } from "./phase";
-import { mainSections, systemSections } from "./system-nav";
+import { mainSections, pageTitleFor, systemSections } from "./system-nav";
 import { useTheme } from "./theme";
 
 const themeModes = [
@@ -30,7 +31,7 @@ export function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const user = useLoaderData() as AdminUser;
   const { mode, setMode } = useTheme();
-  const { visit, pinned, reset } = useAdaptiveState();
+  const { visit } = useAdaptiveState();
   const client = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -49,14 +50,7 @@ export function AppShell() {
     visit(location.pathname);
   }, [location.pathname, visit]);
   useEffect(() => {
-    const title =
-      mainSections.find((section) => section.to === location.pathname)?.label ??
-      systemSections
-        .flatMap((section) => section.children)
-        .find((child) => child.href === location.pathname)?.label ??
-      systemSections.find((section) => section.to === location.pathname)?.label ??
-      "页面未找到";
-    document.title = `${title} · token-ne`;
+    document.title = `${pageTitleFor(location.pathname)} · token-ne`;
     document.getElementById("page-title")?.focus();
   }, [location.pathname]);
   return (
@@ -141,7 +135,22 @@ export function AppShell() {
                                   <li key={child.href}>
                                     <Link
                                       to={child.href}
-                                      className="mobile-sub-sublink"
+                                      className={`mobile-sub-sublink${
+                                        location.pathname === child.href.split("#")[0] &&
+                                        (
+                                          !child.href.includes("#") ||
+                                            location.hash === `#${child.href.split("#")[1]}`
+                                        )
+                                          ? " active"
+                                          : ""
+                                      }`}
+                                      aria-current={
+                                        location.pathname === child.href.split("#")[0] &&
+                                        (!child.href.includes("#") ||
+                                          location.hash === `#${child.href.split("#")[1]}`)
+                                          ? "location"
+                                          : undefined
+                                      }
                                       onClick={() => setMobileOpen(false)}
                                     >
                                       {child.label}
@@ -155,7 +164,6 @@ export function AppShell() {
                     </ul>
                   </div>
                 </nav>
-                <p className="drawer-account muted">当前管理员：{user.username}</p>
               </Dialog.Content>
             </Dialog.Portal>
           </Dialog.Root>
@@ -170,7 +178,7 @@ export function AppShell() {
               <NavLink
                 key={section.to}
                 to={section.to}
-                end={section.to === "/" || section.to === "/system"}
+                end={section.to === "/"}
                 className={({ isActive }) => (isActive ? "command-link active" : "command-link")}
               >
                 <span>{section.label}</span>
@@ -182,32 +190,24 @@ export function AppShell() {
             <fieldset className="segmented-control theme-control">
               <legend className="visually-hidden">主题</legend>
               {themeModes.map(({ value, label, Icon }) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-label={label}
-                  aria-pressed={mode === value}
-                  onClick={() => setMode(value)}
-                >
-                  <Icon size={15} aria-hidden="true" />
-                  <span className="theme-control-label">{label}</span>
-                </button>
+                <Tooltip key={value} content={label} side="bottom">
+                  <button
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={mode === value}
+                    onClick={() => setMode(value)}
+                  >
+                    <Icon size={15} aria-hidden="true" />
+                    <span className="theme-control-label">{label}</span>
+                  </button>
+                </Tooltip>
               ))}
             </fieldset>
-            <div className="control-pill language-control">
-              <Globe size={18} aria-hidden="true" />
-              <span className="visually-hidden">界面语言</span>
-              <Select
-                label="界面语言"
-                value="zh"
-                onValueChange={() => {}}
-                options={[
-                  { value: "zh", label: "简体中文" },
-                  { value: "en", label: "English · 待支持", disabled: true },
-                ]}
-                className="border-0 bg-transparent"
-              />
-            </div>
+            <AccountMenu
+              username={user.username}
+              pending={logout.isPending}
+              onLogout={() => logout.mutate()}
+            />
           </div>
         </div>
       </header>
@@ -228,14 +228,6 @@ export function AppShell() {
       <footer className="system-footer">
         <span>token-ne · 控制面</span>
         <VersionBadge />
-        <span className="admin-name">{user.username}</span>
-        <span>已固定 {pinned.length} 个页面</span>
-        <Button variant="secondary" onClick={reset}>
-          重置适配记录
-        </Button>
-        <Button variant="secondary" onClick={() => logout.mutate()} disabled={logout.isPending}>
-          {logout.isPending ? "退出中…" : "退出登录"}
-        </Button>
       </footer>
     </div>
   );

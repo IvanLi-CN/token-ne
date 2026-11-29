@@ -40,7 +40,8 @@ function PricesContent() {
   return (
     <>
       <PageHeader
-        title="价格"
+        title="Prices"
+        eyebrow="定价"
         description="先浏览受控价格源并按需加入全局模型，再获取报价、审核差异并应用；上游覆盖与锁定状态同页维护。"
       />
       <PriceSourceCatalogSection />

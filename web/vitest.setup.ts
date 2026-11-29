@@ -10,3 +10,13 @@ configure({ asyncUtilTimeout: 5000 });
 if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {};
 }
+
+// Radix tooltips measure their floating content with ResizeObserver. jsdom has
+// no layout engine, so provide a no-op that still satisfies the interface.
+if (typeof globalThis.ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}

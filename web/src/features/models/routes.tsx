@@ -5,6 +5,7 @@ import { DataTable } from "../../components/data-table";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
 import { Button, EmptyState, StatusBadge, Switch } from "../../components/primitives";
 import { Select } from "../../components/select";
+import { Tooltip } from "../../components/tooltip";
 import {
   type MatchType,
   type ModelRoute,
@@ -204,9 +205,11 @@ function RouteEditor({
                   }))}
                 />
               </div>
-              <span title="按 pattern 自动识别匹配方式" className="shrink-0">
-                <StatusBadge tone="neutral">{matchLabel[matchType]}</StatusBadge>
-              </span>
+              <Tooltip content="按 pattern 自动识别匹配方式">
+                <span className="shrink-0">
+                  <StatusBadge tone="neutral">{matchLabel[matchType]}</StatusBadge>
+                </span>
+              </Tooltip>
             </div>
           </Field>
         </div>
@@ -291,16 +294,17 @@ function DescriptionCell({
         >
           {route.description ?? "—"}
         </span>
-        <Button
-          type="button"
-          variant="secondary"
-          ghost
-          aria-label={`编辑 ${route.pattern} 的说明`}
-          title="编辑说明"
-          onClick={open}
-        >
-          <Pencil aria-hidden size={14} />
-        </Button>
+        <Tooltip content="编辑说明">
+          <Button
+            type="button"
+            variant="secondary"
+            ghost
+            aria-label={`编辑 ${route.pattern} 的说明`}
+            onClick={open}
+          >
+            <Pencil aria-hidden size={14} />
+          </Button>
+        </Tooltip>
         {error != null && (
           <span className="visually-hidden" role="alert">
             {errorMessage(error)}
@@ -727,28 +731,30 @@ export function ModelRouteScopePanel({
                         <GripVertical size={14} />
                       </span>
                       <span className="tabular-nums">{index + 1}</span>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        ghost
-                        aria-label={`上移 ${route.pattern}`}
-                        title="上移"
-                        disabled={reordering || index === 0}
-                        onClick={() => void move(route, -1)}
-                      >
-                        <ArrowUp aria-hidden size={14} />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        ghost
-                        aria-label={`下移 ${route.pattern}`}
-                        title="下移"
-                        disabled={reordering || index === ordered.length - 1}
-                        onClick={() => void move(route, 1)}
-                      >
-                        <ArrowDown aria-hidden size={14} />
-                      </Button>
+                      <Tooltip content="上移">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          ghost
+                          aria-label={`上移 ${route.pattern}`}
+                          disabled={reordering || index === 0}
+                          onClick={() => void move(route, -1)}
+                        >
+                          <ArrowUp aria-hidden size={14} />
+                        </Button>
+                      </Tooltip>
+                      <Tooltip content="下移">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          ghost
+                          aria-label={`下移 ${route.pattern}`}
+                          disabled={reordering || index === ordered.length - 1}
+                          onClick={() => void move(route, 1)}
+                        >
+                          <ArrowDown aria-hidden size={14} />
+                        </Button>
+                      </Tooltip>
                     </div>
                   );
                 },

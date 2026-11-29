@@ -161,6 +161,11 @@ export default function KeysPage() {
             onRetry={() => void keys.refetch()}
             emptyTitle="暂无 Key"
             emptyDescription="创建 Key 并分配允许模型。空权限不会允许访问任何模型。"
+            emptyAction={
+              <Button variant="secondary" onClick={() => setEditor(null)}>
+                创建第一个 Key
+              </Button>
+            }
             columns={[
               {
                 key: "name",

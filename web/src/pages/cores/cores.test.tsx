@@ -138,8 +138,8 @@ it("sends auto_advance with the deploy body and defaults the checkbox to true", 
   mount();
   fireEvent.click(await screen.findByRole("button", { name: "开始部署" }));
   let dialog = await screen.findByRole("dialog", { name: "开始部署" });
-  const auto = within(dialog).getByLabelText("自动推进权重") as HTMLInputElement;
-  expect(auto.checked).toBe(true);
+  const auto = within(dialog).getByRole("switch", { name: "自动推进权重" });
+  expect(auto.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(within(dialog).getByRole("button", { name: "确认开始部署" }));
   await waitFor(() => expect(posts(fetcher, "/api/cores/deploy")).toHaveLength(1));
   expect(JSON.parse(String(posts(fetcher, "/api/cores/deploy")[0][1]?.body))).toEqual({
@@ -151,7 +151,7 @@ it("sends auto_advance with the deploy body and defaults the checkbox to true", 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "开始部署" }));
   dialog = await screen.findByRole("dialog", { name: "开始部署" });
-  fireEvent.click(within(dialog).getByLabelText("自动推进权重"));
+  fireEvent.click(within(dialog).getByRole("switch", { name: "自动推进权重" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "确认开始部署" }));
   await waitFor(() => expect(posts(fetcher, "/api/cores/deploy")).toHaveLength(2));
   expect(JSON.parse(String(posts(fetcher, "/api/cores/deploy")[1][1]?.body))).toEqual({

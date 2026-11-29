@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "react-router";
-import { type Column, DataTable } from "../../components/data-table";
-import { Button, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
+import type { Column } from "../../components/data-table";
+import { Button, ErrorState, PageTitle, Spinner, StatusBadge } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import { type Action, CoreActionDialog, coreError } from "../../features/cores/actions";
 import {
   coresApi,
@@ -14,6 +15,7 @@ import {
   type Version,
 } from "../../features/cores/api";
 import { DataPlaneSettingsCard } from "../../features/cores/data-plane-settings";
+import { ManagementTable } from "../../features/models/management-table";
 import { displayNumber, displayTime } from "../../features/overview/usage";
 import { queryKeys } from "../../lib/query-client";
 
@@ -31,22 +33,26 @@ function BlockedButton({
   onClick: React.MouseEventHandler<HTMLButtonElement>;
 }) {
   const id = useId();
+  const button = (
+    <Button
+      variant="secondary"
+      disabled={!!reason}
+      aria-describedby={reason ? id : undefined}
+      onClick={onClick}
+    >
+      {label}
+    </Button>
+  );
+  if (!reason) return button;
   return (
-    <div className="grid justify-items-start gap-1">
-      <Button
-        variant="secondary"
-        disabled={!!reason}
-        aria-describedby={reason ? id : undefined}
-        onClick={onClick}
-      >
-        {label}
-      </Button>
-      {reason && (
-        <small id={id} className="muted max-w-48 whitespace-normal">
+    <Tooltip content={reason}>
+      <span className="blocked-action">
+        {button}
+        <span id={id} className="visually-hidden">
           {reason}
-        </small>
-      )}
-    </div>
+        </span>
+      </span>
+    </Tooltip>
   );
 }
 
@@ -170,12 +176,14 @@ export default function CoresPage() {
       header: "镜像",
       cell: (row) => (
         <div className="max-w-96">
-          <code className="block truncate" title={row.image_ref}>
-            {row.image_ref}
-          </code>
-          <code className="muted block truncate text-xs" title={row.image_digest ?? undefined}>
-            {row.image_digest ?? "未登记 digest"}
-          </code>
+          <Tooltip content={row.image_ref}>
+            <code className="block truncate">{row.image_ref}</code>
+          </Tooltip>
+          <Tooltip content={row.image_digest ?? "未登记 digest"}>
+            <code className="muted block truncate text-xs">
+              {row.image_digest ?? "未登记 digest"}
+            </code>
+          </Tooltip>
         </div>
       ),
     },
@@ -337,9 +345,13 @@ export default function CoresPage() {
           <ul className="space-y-1 text-xs">
             {targets.map((target) => (
               <li key={target}>
-                <code title={target}>
-                  {instancesById.get(target)?.container_name ?? versionsById.get(target) ?? target}
-                </code>{" "}
+                <Tooltip content={target}>
+                  <code>
+                    {instancesById.get(target)?.container_name ??
+                      versionsById.get(target) ??
+                      target}
+                  </code>
+                </Tooltip>{" "}
                 ·{" "}
                 <span className="tabular-nums">
                   {displayNumber(row.target_weights[target])} → {displayNumber(next[target])}
@@ -434,6 +446,7 @@ export default function CoresPage() {
 
   return (
     <>
+      <PageTitle title="Cores" />
       {receipt && (
         <p role="status" className="break-all text-sm text-[var(--muted)]">
           {receipt}
@@ -457,14 +470,23 @@ export default function CoresPage() {
                 </StatusBadge>
               </div>
               <div className="px-4 pb-6 sm:px-6">
-                <DataTable
+                <ManagementTable
                   caption="部署记录"
                   captionHidden
                   rows={data.deployments}
                   columns={deployments}
                   rowKey={(row) => row.id}
+                  rowLabel={(row) => `部署 ${row.to_version ?? row.id}`}
                   emptyTitle="暂无部署记录"
                   emptyDescription="登记版本后可开始部署。"
+                  emptyAction={
+                    <Button
+                      variant="secondary"
+                      onClick={(event) => open({ kind: "register" }, event)}
+                    >
+                      登记第一个版本
+                    </Button>
+                  }
                 />
               </div>
             </section>
@@ -486,14 +508,23 @@ export default function CoresPage() {
                     </Button>
                   </div>
                 )}
-                <DataTable
+                <ManagementTable
                   caption="实例运行状态"
                   captionHidden
                   rows={data.instances}
                   columns={instances}
                   rowKey={(row) => row.id}
+                  rowLabel={(row) => `实例 ${row.container_name}`}
                   emptyTitle="暂无核心实例"
                   emptyDescription="可从已登记版本开始部署。"
+                  emptyAction={
+                    <Button
+                      variant="secondary"
+                      onClick={() => document.getElementById("core-versions")?.scrollIntoView()}
+                    >
+                      查看核心版本
+                    </Button>
+                  }
                 />
               </div>
             </section>
@@ -503,14 +534,23 @@ export default function CoresPage() {
                 <Button onClick={(event) => open({ kind: "register" }, event)}>登记版本</Button>
               </div>
               <div className="px-4 pb-6 sm:px-6">
-                <DataTable
+                <ManagementTable
                   caption="版本登记表"
                   captionHidden
                   rows={data.versions}
                   columns={versions}
                   rowKey={(row) => row.id}
+                  rowLabel={(row) => `版本 ${row.version}`}
                   emptyTitle="暂无核心版本"
                   emptyDescription="登记镜像、协议和配置 Schema 范围后开始部署。"
+                  emptyAction={
+                    <Button
+                      variant="secondary"
+                      onClick={(event) => open({ kind: "register" }, event)}
+                    >
+                      登记版本
+                    </Button>
+                  }
                 />
               </div>
             </section>

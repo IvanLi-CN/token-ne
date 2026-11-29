@@ -1,6 +1,7 @@
 import { Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { Button, StatusBadge, Switch } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import type { Model } from "../models/api";
 import type { Capability } from "./api";
 
@@ -201,9 +202,11 @@ export function BindingEditor({
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="break-all">{row.upstream_model_id || "未填上游模型 ID"}</code>
                     {reasons.length > 0 && (
-                      <span title={reasons.join("；")}>
-                        <StatusBadge tone="warning">不可用</StatusBadge>
-                      </span>
+                      <Tooltip content={reasons.join("；")}>
+                        <span>
+                          <StatusBadge tone="warning">不可用</StatusBadge>
+                        </span>
+                      </Tooltip>
                     )}
                     <div className="ml-auto flex items-center gap-2">
                       <Switch

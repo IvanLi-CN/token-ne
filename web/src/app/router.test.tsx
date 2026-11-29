@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createMemoryRouter, type RouteObject, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "../components/confirm-dialog";
-import { MorphGroup, MorphPanel } from "../components/morph-panel";
 import { Button } from "../components/primitives";
 import { apiRequest, onUnauthorized } from "../lib/api";
 import { safeReturnPath } from "../lib/guards";
@@ -151,6 +150,8 @@ describe("application router", () => {
     await screen.findByRole("heading", { name: "系统" });
     expect(router.state.location.pathname).toBe("/system/cores");
     expect(screen.getByRole("link", { name: "Cores" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    expect(screen.getByRole("menuitem", { name: "退出登录" })).toBeTruthy();
     expect(screen.getByText("operator")).toBeTruthy();
   });
   it("navigates all stable route targets and switches theme", async () => {
@@ -166,11 +167,9 @@ describe("application router", () => {
       await screen.findByRole("heading", { name: title });
       expect(router.state.location.pathname).toBe(path);
     }
-    fireEvent.click(screen.getByRole("link", { name: "系统" }));
-    await screen.findByRole("heading", { name: "系统" });
-    fireEvent.click(screen.getByRole("link", { name: "预设" }));
+    fireEvent.click(screen.getByRole("link", { name: "Models" }));
     await screen.findByRole("heading", { name: "Models" });
-    expect(router.state.location.pathname).toBe("/system/models");
+    expect(router.state.location.pathname).toBe("/models");
     fireEvent.click(screen.getByRole("button", { name: "深色" }));
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
     fireEvent.click(screen.getByRole("button", { name: "浅色" }));
@@ -209,7 +208,7 @@ describe("application router", () => {
     await screen.findByRole("heading", { name: "系统" });
     expect(router.state.location.pathname).toBe("/system/settings");
     expect(document.title).toBe("设置 · token-ne");
-    expect(screen.getByRole("link", { name: "系统" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("link", { name: "系统" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "设置" }).getAttribute("aria-current")).toBe("page");
     const tree = screen.getByRole("navigation", { name: "系统子导航" });
     expect(within(tree).queryByText("系统")).toBeNull();
@@ -249,7 +248,8 @@ describe("application router", () => {
     vi.stubGlobal("fetch", fetchMock);
     const router = mount("/");
     await screen.findByRole("heading", { name: "总览" });
-    fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
     await screen.findByRole("alert");
     expect(router.state.location.pathname).toBe("/");
     fetchMock.mockImplementation((url: string) =>
@@ -257,7 +257,8 @@ describe("application router", () => {
         url.endsWith("logout") ? new Response(null, { status: 204 }) : response(admin),
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    fireEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
     await screen.findByRole("heading", { name: "管理员登录" });
     expect(router.state.location.pathname).toBe("/login");
   });
@@ -364,17 +365,29 @@ describe("shared boundaries", () => {
     mount("/");
     await screen.findByRole("heading", { name: "总览" });
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
-    const search = await screen.findByRole("textbox", { name: "搜索页面" });
+    const search = await screen.findByRole("combobox", { name: "搜索页面" });
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "Models" } });
     const panel = screen.getByRole("region", { name: "命令面板" });
-    expect(panel.querySelector('a[href="/system/models"]')).toBeTruthy();
+    expect(panel.querySelector('a[href="/models"]')).toBeTruthy();
     expect(panel.querySelector('a[href="/upstreams"]')).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "固定 Models" }));
     fireEvent.click(screen.getByRole("button", { name: "重置固定与最近" }));
     expect(localStorage.getItem("token-ne.navigation.v1")).toContain('"pinned":[]');
     fireEvent.click(screen.getByRole("button", { name: "关闭命令面板" }));
     expect(screen.getByRole("link", { name: "总览" })).toBeTruthy();
+  });
+  it("navigates the first command result with Enter", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    const router = mount("/");
+    await screen.findByRole("heading", { name: "总览" });
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    const search = await screen.findByRole("combobox", { name: "搜索页面" });
+    fireEvent.change(search, { target: { value: "请求" } });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await screen.findByRole("heading", { name: "请求" });
+    expect(router.state.location.pathname).toBe("/requests");
   });
   it("opens mobile navigation and closes it after choosing a route", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
@@ -385,9 +398,9 @@ describe("shared boundaries", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const drawer = screen.getByRole("dialog", { name: "token-ne" });
     expect(drawer.id).toBe(trigger.getAttribute("aria-controls"));
-    fireEvent.click(screen.getByRole("link", { name: "预设" }));
+    fireEvent.click(within(drawer).getByRole("link", { name: "Models" }));
     await screen.findByRole("heading", { name: "Models" });
-    expect(router.state.location.pathname).toBe("/system/models");
+    expect(router.state.location.pathname).toBe("/models");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
@@ -435,25 +448,6 @@ describe("shared boundaries", () => {
     const settingsDrawer = screen.getByRole("dialog", { name: "token-ne" });
     fireEvent.click(within(settingsDrawer).getByRole("link", { name: "设置" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/system/settings"));
-  });
-  it("expands one morph panel at a time and restores focus on Escape", () => {
-    render(
-      <MorphGroup>
-        <MorphPanel title="用量" summary="等待数据" detail="用量说明" />
-        <MorphPanel title="请求" summary="尚无记录" detail="请求说明" />
-      </MorphGroup>,
-    );
-    const first = screen.getByRole("button", { name: /用量/ });
-    fireEvent.click(first);
-    expect(first.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("用量说明")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /请求/ }));
-    expect(first.getAttribute("aria-expanded")).toBe("false");
-    const second = screen.getByRole("button", { name: /请求/ });
-    expect(second.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(second.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(second);
   });
   it("opens an accessible confirmation and requires explicit action", async () => {
     const confirm = vi.fn();

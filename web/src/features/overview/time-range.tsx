@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Input } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 
 export const presets = ["今天", "昨天", "近 24 小时", "近 7 天", "自定义"] as const;
 export type Preset = (typeof presets)[number];
@@ -41,18 +42,19 @@ export function RangeControl({
       <fieldset className="segmented-control range-control flex-wrap self-start">
         <legend className="visually-hidden">时间范围</legend>
         {presets.map((preset) => (
-          <button
-            type="button"
-            key={preset}
-            aria-pressed={custom ? preset === "自定义" : range.preset === preset}
-            onClick={() => {
-              setCustom(preset === "自定义");
-              setError("");
-              if (preset !== "自定义") onChange({ preset });
-            }}
-          >
-            {preset}
-          </button>
+          <Tooltip key={preset} content={preset}>
+            <button
+              type="button"
+              aria-pressed={custom ? preset === "自定义" : range.preset === preset}
+              onClick={() => {
+                setCustom(preset === "自定义");
+                setError("");
+                if (preset !== "自定义") onChange({ preset });
+              }}
+            >
+              <span className="segmented-label">{preset}</span>
+            </button>
+          </Tooltip>
         ))}
       </fieldset>
       {custom && (

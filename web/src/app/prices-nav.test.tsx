@@ -57,7 +57,7 @@ function install(second: boolean) {
   return fetch;
 }
 function mount() {
-  const router = createMemoryRouter(routes, { initialEntries: ["/system/models"] });
+  const router = createMemoryRouter(routes, { initialEntries: ["/models"] });
   render(
     <AppProviders client={createQueryClient()}>
       <RouterProvider router={router} />
@@ -71,21 +71,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("model navigation group", () => {
-  it("groups the model presets and prices under 系统 → 模型", async () => {
+describe("model navigation", () => {
+  it("puts Models and Prices in the main navigation", async () => {
     install(true);
     const router = mount();
     await screen.findByRole("heading", { name: "Models" });
-    expect(await screen.findByRole("link", { name: "预设" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("link", { name: "价格" }));
-    expect(await screen.findByRole("heading", { name: "价格档案" })).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/system/prices");
+    fireEvent.click(await screen.findByRole("link", { name: "Prices" }));
+    expect(await screen.findByRole("heading", { name: "Prices" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/prices");
   });
 
-  it("hides the prices child in phase one", async () => {
+  it("hides the prices entry in phase one", async () => {
     install(false);
     mount();
     await screen.findByRole("heading", { name: "Models" });
-    expect(screen.queryByRole("link", { name: "价格" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Prices" })).toBeNull();
   });
 });
