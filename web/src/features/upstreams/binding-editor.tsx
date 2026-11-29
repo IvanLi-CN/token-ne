@@ -1,5 +1,6 @@
-import { Check, RefreshCw, Trash2 } from "lucide-react";
+import { RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { MultiSelect } from "../../components/multi-select";
 import { Alert, Button, EmptyState, StatusBadge, Switch } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import type { Model } from "../models/api";
@@ -17,9 +18,6 @@ function Combo({
   options,
   placeholder,
   onChange,
-  selected,
-  onToggle,
-  multiple = false,
   hideLabel = false,
 }: {
   label: string;
@@ -27,9 +25,6 @@ function Combo({
   options: { value: string; note?: string }[];
   placeholder: string;
   onChange: (next: string) => void;
-  selected?: string[];
-  onToggle?: (next: string) => void;
-  multiple?: boolean;
   hideLabel?: boolean;
 }) {
   const id = useId();
@@ -78,7 +73,6 @@ function Combo({
         <div
           id={listId}
           role="listbox"
-          aria-multiselectable={multiple || undefined}
           className="absolute inset-x-0 top-full z-10 mt-1 max-h-56 overflow-auto rounded-xl border border-border bg-[var(--surface)] p-1 shadow"
         >
           {matches.map((option) => (
@@ -86,27 +80,17 @@ function Combo({
               key={option.value}
               type="button"
               role="option"
-              aria-selected={
-                multiple ? Boolean(selected?.includes(option.value)) : option.value === value
-              }
+              aria-selected={option.value === value}
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left"
               // Pick on mousedown so the input never blurs first.
               onMouseDown={(event) => {
                 event.preventDefault();
-                if (multiple) {
-                  onToggle?.(option.value);
-                  setOpen(true);
-                  return;
-                }
                 onChange(option.value);
                 setOpen(false);
               }}
             >
               <code className="break-all">{option.value}</code>
               {option.note && <small className="muted">{option.note}</small>}
-              {multiple && selected?.includes(option.value) && (
-                <Check size={14} className="ml-auto shrink-0" aria-hidden="true" />
-              )}
             </button>
           ))}
         </div>
@@ -238,16 +222,16 @@ export function BindingEditor({
           </Button>
         </div>
         <div className="flex items-end gap-3">
-          <Combo
+          <MultiSelect
             label="上游模型 ID"
-            hideLabel
-            multiple
-            value={draft}
             placeholder="搜索或输入上游模型 ID"
+            searchPlaceholder="搜索上游模型 ID"
             options={candidates}
-            onChange={setDraft}
             selected={selected}
             onToggle={toggleSelected}
+            query={draft}
+            onQueryChange={setDraft}
+            className="min-w-0 flex-1"
           />
           <Button
             className="w-[6.5rem] justify-center rounded-xl whitespace-nowrap"

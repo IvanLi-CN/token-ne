@@ -130,6 +130,12 @@ function mount(Page: typeof ModelsPage) {
   );
   return { client, router };
 }
+async function openUpstreamPicker(region: HTMLElement) {
+  const trigger = within(region).getByRole("combobox", { name: "上游模型 ID" });
+  fireEvent.click(trigger);
+  const search = await screen.findByRole("searchbox", { name: "搜索上游模型 ID" });
+  return { trigger, search };
+}
 function mountUpstreams(path = "/upstreams", state?: unknown) {
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
@@ -414,8 +420,8 @@ describe("upstreams management", () => {
       expect(fetch.mock.calls.some(([url]) => url === "/api/upstreams/models/fetch")).toBe(true),
     );
     const upstreamRegion = screen.getByRole("region", { name: "上游模型绑定" });
-    fireEvent.focus(within(upstreamRegion).getByRole("combobox", { name: "上游模型 ID" }));
-    fireEvent.mouseDown(await within(upstreamRegion).findByRole("option", { name: /fresh-model/ }));
+    await openUpstreamPicker(upstreamRegion);
+    fireEvent.click(await screen.findByRole("option", { name: /fresh-model/ }));
     fireEvent.click(screen.getByRole("button", { name: "添加 1 个" }));
     // The dropdown option adds the binding immediately; the row is edited below.
     const bindingList = within(upstreamRegion).getByRole("list", {
@@ -480,14 +486,13 @@ describe("upstreams management", () => {
     expect(within(region).getByRole("status").textContent).toContain("2");
     // The result is not a separately rendered list; it lives in the dropdown.
     expect(within(region).queryByRole("list", { name: "上游返回的模型" })).toBeNull();
-    const box = within(region).getByRole("combobox", { name: "上游模型 ID" });
-    fireEvent.focus(box);
+    const { trigger } = await openUpstreamPicker(region);
     expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
-    fireEvent.mouseDown(await within(region).findByRole("option", { name: /fresh-model/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /fresh-model/ }));
     expect(within(region).getByRole("button", { name: "添加 1 个" })).toBeTruthy();
-    expect(box.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(within(region).getByText(/已绑定 0\/2/)).toBeTruthy();
-    fireEvent.mouseDown(await within(region).findByRole("option", { name: /example/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /example/ }));
     const addBoth = within(region).getByRole("button", { name: "添加 2 个" });
     fireEvent.click(addBoth);
     await waitFor(() => expect(within(region).getByText(/已绑定 2\/2/)).toBeTruthy());
@@ -543,14 +548,13 @@ describe("upstreams management", () => {
     fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
     const region = screen.getByRole("region", { name: "上游模型绑定" });
     expect(await within(region).findByText(/已绑定 0\/10/)).toBeTruthy();
-    const box = within(region).getByRole("combobox", { name: "上游模型 ID" });
+    await openUpstreamPicker(region);
     for (const name of names) {
-      fireEvent.focus(box);
-      const option = within(region)
-        .getAllByRole("option")
-        .find((candidate) => candidate.querySelector("code")?.textContent === name);
+      const option = (await screen.findAllByRole("option")).find(
+        (candidate) => candidate.querySelector("code")?.textContent === name,
+      );
       if (!option) throw new Error(`missing option ${name}`);
-      fireEvent.mouseDown(option);
+      fireEvent.click(option);
     }
     const addMany = within(region).getByRole("button", { name: "添加多个" });
     expect(addMany.className).toContain("w-[6.5rem]");
@@ -587,8 +591,8 @@ describe("upstreams management", () => {
     expect(await within(region).findByText(/已绑定 0\/1/)).toBeTruthy();
     expect(within(region).getByRole("button", { name: "重新获取" })).toBeTruthy();
     expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
-    fireEvent.focus(within(region).getByRole("combobox", { name: "上游模型 ID" }));
-    fireEvent.mouseDown(await within(region).findByRole("option", { name: /preview-model/ }));
+    await openUpstreamPicker(region);
+    fireEvent.click(await screen.findByRole("option", { name: /preview-model/ }));
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     await waitFor(() => expect(within(region).getByText(/已绑定 1\/1/)).toBeTruthy());
     expect(
@@ -641,9 +645,8 @@ describe("upstreams management", () => {
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     await screen.findByRole("heading", { name: "上游模型绑定" });
     const list = screen.getByRole("region", { name: "上游模型绑定" });
-    fireEvent.change(within(list).getByRole("combobox", { name: "上游模型 ID" }), {
-      target: { value: "only-upstream" },
-    });
+    const { search } = await openUpstreamPicker(list);
+    fireEvent.change(search, { target: { value: "only-upstream" } });
     fireEvent.click(within(list).getByRole("button", { name: "添加 1 个" }));
     const item = within(list).getAllByRole("listitem")[0];
     expect(within(item).getByText("only-upstream")).toBeTruthy();
@@ -670,14 +673,13 @@ describe("upstreams management", () => {
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
-    const box = within(region).getByRole("combobox", { name: "上游模型 ID" });
+    const { search } = await openUpstreamPicker(region);
     // Nothing was fetched, yet the system presets already autocomplete.
-    fireEvent.focus(box);
-    expect(within(region).getAllByRole("option").length).toBeGreaterThan(0);
-    fireEvent.change(box, { target: { value: "exa" } });
-    expect(within(region).getAllByRole("option")[0].textContent).toContain("example");
+    expect((await screen.findAllByRole("option")).length).toBeGreaterThan(0);
+    fireEvent.change(search, { target: { value: "exa" } });
+    expect((await screen.findAllByRole("option"))[0].textContent).toContain("example");
     // Typing a bare ID that no source holds still adds it, marked unavailable.
-    fireEvent.change(box, { target: { value: "only-upstream" } });
+    fireEvent.change(search, { target: { value: "only-upstream" } });
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     const item = within(region).getAllByRole("listitem")[0];
     expect(within(item).getByText("only-upstream")).toBeTruthy();
@@ -688,9 +690,8 @@ describe("upstreams management", () => {
     mountUpstreams();
     fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
-    fireEvent.change(within(region).getByRole("combobox", { name: "上游模型 ID" }), {
-      target: { value: "example" },
-    });
+    const { search } = await openUpstreamPicker(region);
+    fireEvent.change(search, { target: { value: "example" } });
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     const item = within(region).getAllByRole("listitem")[0];
     // The preset with the same ID is chosen, so the row is usable right away.
@@ -710,9 +711,8 @@ describe("upstreams management", () => {
     fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
     await screen.findByRole("heading", { name: "上游模型绑定" });
     const region = screen.getByRole("region", { name: "上游模型绑定" });
-    fireEvent.change(within(region).getByRole("combobox", { name: "上游模型 ID" }), {
-      target: { value: "unmapped" },
-    });
+    const { search } = await openUpstreamPicker(region);
+    fireEvent.change(search, { target: { value: "unmapped" } });
     fireEvent.click(within(region).getByRole("button", { name: "添加 1 个" }));
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     expect((await screen.findByRole("alert")).textContent).toContain("还没有选系统模型");
@@ -765,9 +765,9 @@ describe("upstreams management", () => {
     });
     // The fetched names join the autocomplete, so the fetched result is usable.
     const region = screen.getByRole("region", { name: "上游模型绑定" });
-    fireEvent.focus(within(region).getByRole("combobox", { name: "上游模型 ID" }));
+    await openUpstreamPicker(region);
     expect(
-      (await within(region).findAllByRole("option")).some((option) =>
+      (await screen.findAllByRole("option")).some((option) =>
         option.textContent?.includes("reported-model"),
       ),
     ).toBe(true);
