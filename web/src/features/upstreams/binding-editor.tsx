@@ -12,6 +12,13 @@ import type { Capability } from "./api";
  * Typing an ID the list does not hold stays possible and is reported verbatim,
  * which is how an upstream-reported ID that nobody fetched gets entered.
  */
+/**
+ * A note on one combobox option. `info` marks what saving will create;
+ * `warning` marks a real constraint that applies right now. The two tones must
+ * stay visually distinct: accent orange and warning yellow read almost the same.
+ */
+type OptionNote = { text: string; tone: "info" | "warning" };
+
 function Combo({
   label,
   value,
@@ -22,7 +29,7 @@ function Combo({
 }: {
   label: string;
   value: string;
-  options: { value: string; note?: string }[];
+  options: { value: string; notes?: readonly OptionNote[] }[];
   placeholder: string;
   onChange: (next: string) => void;
   hideLabel?: boolean;
@@ -90,7 +97,16 @@ function Combo({
               }}
             >
               <code className="break-all">{option.value}</code>
-              {option.note && <small className="muted">{option.note}</small>}
+              {option.notes?.map((note) => (
+                <small
+                  key={note.text}
+                  className={
+                    note.tone === "info" ? "text-[var(--primary)]" : "text-[var(--warning)]"
+                  }
+                >
+                  {note.text}
+                </small>
+              ))}
             </button>
           ))}
         </div>
@@ -332,40 +348,43 @@ export function BindingEditor({
                           ? [
                               {
                                 value: row.upstream_model_id,
-                                note: (() => {
+                                notes: (() => {
                                   const same = models.find(
                                     (model) => model.model_id === row.upstream_model_id,
                                   );
-                                  if (!same) return "";
-                                  return [
-                                    same.enabled ? null : "已停用",
+                                  if (!same) return [];
+                                  const notes: OptionNote[] = [];
+                                  if (!same.enabled)
+                                    notes.push({ text: "已停用", tone: "warning" });
+                                  if (
                                     boundModelIds.includes(same.model_id) &&
                                     same.model_id !== row.model_id
-                                      ? "已被其他项使用"
-                                      : null,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ");
+                                  )
+                                    notes.push({ text: "已被其他项使用", tone: "warning" });
+                                  return notes;
                                 })(),
                               },
                             ]
                           : row.upstream_model_id
-                            ? [{ value: row.upstream_model_id, note: "将新建" }]
+                            ? [
+                                {
+                                  value: row.upstream_model_id,
+                                  notes: [{ text: "将新建", tone: "info" } as const],
+                                },
+                              ]
                             : []),
                         ...models
                           .filter((model) => model.model_id !== row.upstream_model_id)
-                          .map((model) => ({
-                            value: model.model_id,
-                            note: [
-                              model.enabled ? null : "已停用",
+                          .map((model) => {
+                            const notes: OptionNote[] = [];
+                            if (!model.enabled) notes.push({ text: "已停用", tone: "warning" });
+                            if (
                               boundModelIds.includes(model.model_id) &&
                               model.model_id !== row.model_id
-                                ? "已被其他项使用"
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                          })),
+                            )
+                              notes.push({ text: "已被其他项使用", tone: "warning" });
+                            return { value: model.model_id, notes };
+                          }),
                       ]}
                       onChange={(next) => change(index, { model_id: next })}
                     />
