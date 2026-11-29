@@ -216,6 +216,8 @@
 
 ![多选弹层：搜索框固定在顶部并自动聚焦，选项支持连续多选](./assets/upstream-model-multiselect-open.png)
 
+![绑定行单行布局：上游模型 ID、系统模型选择、启用开关和删除按钮在同一行](./assets/upstream-model-binding-rows.png)
+
 ## References
 
 - `./IMPLEMENTATION.md`

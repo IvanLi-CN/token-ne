@@ -277,11 +277,8 @@ export function BindingEditor({
             {value.map((row, index) => {
               const reasons = problems(row, models);
               return (
-                <li
-                  key={row.upstream_model_id || `pending-${index}`}
-                  className="flex flex-col gap-3 border-t border-[var(--border-quiet)] px-1 pt-3 first:border-t-0 first:pt-0"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
+                <li key={row.upstream_model_id || `pending-${index}`} className="binding-row">
+                  <div className="binding-upstream">
                     <code className="break-all">{row.upstream_model_id || "未填上游模型 ID"}</code>
                     {reasons.length > 0 && (
                       <Tooltip content={reasons.join("；")}>
@@ -290,45 +287,48 @@ export function BindingEditor({
                         </span>
                       </Tooltip>
                     )}
-                    <div className="ml-auto flex items-center gap-2">
-                      <Switch
-                        checked={row.enabled}
-                        label={`${row.upstream_model_id} 启用`}
-                        onChange={(next) => change(index, { enabled: next })}
-                      />
-                      <Button
-                        variant="secondary"
-                        ghost
-                        aria-label={`移除 ${row.upstream_model_id || `第 ${index + 1} 项`}`}
-                        onClick={() => remove(index)}
-                      >
-                        <Trash2 size={16} aria-hidden="true" />
-                      </Button>
-                    </div>
                   </div>
-                  <Combo
-                    label="系统模型 ID"
-                    value={row.model_id}
-                    placeholder="选择系统模型 ID"
-                    options={[
-                      { value: row.upstream_model_id, note: "与上游模型 ID 一致" },
-                      ...models
-                        .filter((model) => model.model_id !== row.upstream_model_id)
-                        .map((model) => ({
-                          value: model.model_id,
-                          note: [
-                            model.enabled ? null : "已停用",
-                            boundModelIds.includes(model.model_id) &&
-                            model.model_id !== row.model_id
-                              ? "已被其他项使用"
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · "),
-                        })),
-                    ]}
-                    onChange={(next) => change(index, { model_id: next })}
-                  />
+                  <div className="binding-system">
+                    <Combo
+                      label="系统模型 ID"
+                      hideLabel
+                      value={row.model_id}
+                      placeholder="选择系统模型 ID"
+                      options={[
+                        { value: row.upstream_model_id, note: "与上游模型 ID 一致" },
+                        ...models
+                          .filter((model) => model.model_id !== row.upstream_model_id)
+                          .map((model) => ({
+                            value: model.model_id,
+                            note: [
+                              model.enabled ? null : "已停用",
+                              boundModelIds.includes(model.model_id) &&
+                              model.model_id !== row.model_id
+                                ? "已被其他项使用"
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · "),
+                          })),
+                      ]}
+                      onChange={(next) => change(index, { model_id: next })}
+                    />
+                  </div>
+                  <div className="binding-actions">
+                    <Switch
+                      checked={row.enabled}
+                      label={`${row.upstream_model_id} 启用`}
+                      onChange={(next) => change(index, { enabled: next })}
+                    />
+                    <Button
+                      variant="secondary"
+                      ghost
+                      aria-label={`移除 ${row.upstream_model_id || `第 ${index + 1} 项`}`}
+                      onClick={() => remove(index)}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </Button>
+                  </div>
                 </li>
               );
             })}
