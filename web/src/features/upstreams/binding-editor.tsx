@@ -197,10 +197,10 @@ export function BindingEditor({
   const candidates = success
     ? success.models
         .filter((name) => !value.some((row) => row.upstream_model_id === name))
-        .map((name) => ({ value: name, note: "上游已上报" }))
+        .map((name) => ({ value: name }))
     : models
         .filter((model) => !value.some((row) => row.upstream_model_id === model.model_id))
-        .map((model) => ({ value: model.model_id, note: "系统支持" }));
+        .map((model) => ({ value: model.model_id }));
   const manual = draft.trim();
   const allFetchedUnbound =
     success?.models.filter((name) => !value.some((row) => row.upstream_model_id === name)) ?? [];
@@ -326,7 +326,7 @@ export function BindingEditor({
                       value={row.model_id}
                       placeholder="选择系统模型 ID"
                       options={[
-                        { value: row.upstream_model_id, note: "与上游模型 ID 一致" },
+                        { value: row.upstream_model_id },
                         ...models
                           .filter((model) => model.model_id !== row.upstream_model_id)
                           .map((model) => ({
