@@ -300,6 +300,11 @@ const routes: Route[] = [
   },
   {
     method: "GET",
+    pattern: /^\/model-routes$/,
+    handler: () => json({ data: [] }),
+  },
+  {
+    method: "GET",
     pattern: /^\/models$/,
     handler: (state) => json({ data: state.models }),
   },

@@ -21,7 +21,7 @@
 - `Price quote`: a normalized, source-attributed price candidate that must be reviewed before application unless an explicit safe-match policy permits batch application.
 - `Catalog sync mark`: the owner's recorded intent that one price-source catalog row keeps a global model present. It is independent of catalog discovery, global model existence, and model acceptance.
 - `Model acceptance`: `Model.enabled`; whether the system serves the model to downstream `/v1` traffic. It is never inferred from a catalog sync mark.
-- Interfaces: management API under `/api`, core configuration snapshots under `/internal/v1`, OpenAI-compatible downstream requests under `/v1`, and the Models, Upstreams, and Prices Web surfaces.
+- Interfaces: management API under `/api`, core configuration snapshots under `/internal/v1`, OpenAI-compatible downstream requests under `/v1`, and the System → 模型 list, route and price surfaces plus Upstreams.
 
 ## Requirements
 
@@ -115,7 +115,7 @@
 
 - The system MUST expose the second-phase management surfaces with observable state, not only write endpoints.
 - Inputs: catalog sync results, catalog bindings, upstream policies, route rules and previews, price profiles and quote runs.
-- Outputs: Models shows the global route list with a drag handle and preview results, renders acceptance as a switch, and offers deletion gated by binding references; Upstreams shows the latest sync state, stale items, a binding list (each item naming both an upstream model and a system model with a switch), that upstream's own route rules in a drag-reorderable list, and the effective policy; no weight control appears on that surface; Prices shows current value, proposed value, base revision, scope and lock state, and distinguishes `stale_price_quote`, `quote_review_required`, `price_profile_locked`, and `quote_not_applicable` with distinct next actions.
+- Outputs: the System → 模型 list renders acceptance as a switch, shows binding counts and deletion gated by binding references; the same page's route section shows the global route list with a drag handle and preview results; its price section shows current value, proposed value, base revision, scope and lock state, and distinguishes `stale_price_quote`, `quote_review_required`, `price_profile_locked`, and `quote_not_applicable` with distinct next actions; Upstreams shows the latest sync state, stale items, a binding list (each item naming both an upstream model and a system model with a switch), that upstream's own route rules in a drag-reorderable list, and the effective policy; no weight control appears on that surface.
 - covers: `../../prd.md#fr-22-模型管理与用量归因`
 
 ### REQ-MUM-013
@@ -129,7 +129,7 @@
 
 - The system MUST keep model acceptance and global model deletion independent from catalog sync marks.
 - Inputs: an acceptance change, a deletion request, and catalog rows whose target global model ID matches.
-- Outputs: acceptance is the model's own `enabled` value, changed on the Models surface and never written by the catalog; deleting an unreferenced model removes it and leaves every sync mark stored as-is, so the matching catalog row renders off because the model is absent. A later catalog refresh does not recreate a model from a mark; turning the switch on again is the only path that restores it. Deleting a model that upstream bindings still reference fails without changing the model or any catalog row, and the failure names the blocking upstream models.
+- Outputs: acceptance is the model's own `enabled` value, changed on the System → 模型 list surface and never written by the catalog; deleting an unreferenced model removes it and leaves every sync mark stored as-is, so the matching catalog row renders off because the model is absent. A later catalog refresh does not recreate a model from a mark; turning the switch on again is the only path that restores it. Deleting a model that upstream bindings still reference fails without changing the model or any catalog row, and the failure names the blocking upstream models.
 - covers: `../../prd.md#fr-17-模型导入与能力管理`
 
 ### REQ-MUM-015
@@ -173,7 +173,7 @@
 
 ### VER-MUM-006
 
-- Method: Web component tests plus visual evidence for the Models, Upstreams, and Prices surfaces.
+- Method: Web component tests plus visual evidence for the System → 模型 list, route and price surfaces plus Upstreams.
 - covers: `REQ-MUM-012`
 - Pass condition: every binding item renders both its upstream model and its system model; a half-filled item blocks saving, an item whose system model is missing renders unavailable, and saving creates that missing disabled preset; duplicate patterns render an advisory instead of blocking the save; a reorder submits the scope's complete id list in one request; a preview reports a system-model fallback as resolved with no matched rule and only renders 404 for a name that resolves to nothing; an upstream without a policy renders `allow` with empty lists; a catalog view renders the latest run state and stale markers; a price run renders current and proposed values with the base revision and renders each rejection code with a distinct next action; a locked profile requires the confirmation step before the mutation is sent. No surface names a model mapping or shows weight or priority.
 
@@ -233,6 +233,12 @@
 ![绑定冲突：两行复用同一个系统模型，两行都标红并可跳到对方；保存前即被阻止](./assets/upstream-model-binding-conflict.png)
 
 ![被占用的系统模型在选项里指名占用者](./assets/upstream-model-binding-conflict-option.png)
+
+![系统 → 模型 · 清单：主导航不再有 Models/Prices，系统子导航新增模型及清单/路由/价格锚点](./assets/system-models-list.png)
+
+![系统 → 模型 · 路由：锚点定位到全局模型路由卡片；上游作用域仍在上游编辑页维护](./assets/system-models-routes.png)
+
+![系统 → 模型 · 价格：同一页面的价格区，含价格同步开关、价格源、价格档案与报价入口](./assets/system-models-prices.png)
 
 ![绑定行单行布局：上游模型 ID、系统模型选择、启用开关和删除按钮在同一行](./assets/upstream-model-binding-rows.png)
 

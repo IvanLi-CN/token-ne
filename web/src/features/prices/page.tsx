@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PageHeader } from "../../components/primitives";
 import { pricesApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { modelsApi } from "../models/api";
@@ -10,7 +9,7 @@ import { PriceSyncFeatureCard } from "./feature";
 import { PriceProfilesSection } from "./profiles";
 import { PriceQuotesSection } from "./quotes";
 
-function PricesContent() {
+function PriceSections() {
   const client = useQueryClient();
   const models = useQuery({
     queryKey: queryKeys.models,
@@ -38,12 +37,15 @@ function PricesContent() {
         ? errorMessage(profiles.error)
         : undefined;
   return (
-    <>
-      <PageHeader
-        title="Prices"
-        eyebrow="定价"
-        description="先浏览受控价格源并按需加入全局模型，再获取报价、审核差异并应用；上游覆盖与锁定状态同页维护。"
-      />
+    <section id="prices" className="anchor-card flex flex-col gap-6">
+      <div className="panel-heading">
+        <div>
+          <h2>价格</h2>
+          <p className="muted">
+            全局默认价格在清单中维护；这里维护上游覆盖、价格源、报价差异与应用。
+          </p>
+        </div>
+      </div>
       <PriceSyncFeatureCard>
         <PriceSourceCatalogSection />
         <PriceQuotesSection models={models.data} upstreams={upstreams.data} onApplied={refresh} />
@@ -61,10 +63,10 @@ function PricesContent() {
         }}
         onChanged={refresh}
       />
-    </>
+    </section>
   );
 }
 
-export default function PricesPage() {
-  return <PricesContent />;
+export default function PriceSection() {
+  return <PriceSections />;
 }

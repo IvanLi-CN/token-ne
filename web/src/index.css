@@ -1014,10 +1014,10 @@ kbd {
   flex-direction: column;
   gap: 24px;
 }
-.cores-card-anchor {
+.anchor-card {
   scroll-margin-top: 90px;
 }
-@keyframes cores-card-focus-glow {
+@keyframes anchor-card-focus-glow {
   0%,
   100% {
     box-shadow: 0 10px 24px #18294309;
@@ -1029,8 +1029,8 @@ kbd {
       0 0 52px 10px color-mix(in srgb, var(--primary) 18%, transparent);
   }
 }
-.cores-card-focus {
-  animation: cores-card-focus-glow 2600ms cubic-bezier(0.45, 0, 0.25, 1) 1;
+.anchor-card-focus {
+  animation: anchor-card-focus-glow 2600ms cubic-bezier(0.45, 0, 0.25, 1) 1;
 }
 @keyframes mobile-nav-fade-in {
   from {
@@ -1606,7 +1606,7 @@ th {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cores-card-focus,
+  .anchor-card-focus,
   .mobile-drawer[data-state],
   .mobile-navigation-overlay[data-state],
   .spinner,

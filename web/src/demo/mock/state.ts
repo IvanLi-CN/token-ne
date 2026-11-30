@@ -462,7 +462,7 @@ function buildFeatures(): Feature[] {
       source: "database",
       revision: 1,
       default_enabled: false,
-      local_surface: "/prices",
+      local_surface: "/system/models#prices",
     },
   ];
 }

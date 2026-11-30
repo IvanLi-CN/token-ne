@@ -39,7 +39,7 @@
   - `TEST_DATABASE_URL='postgres://tokenne:tokenne@127.0.0.1:5432/tokenne?sslmode=disable' bash tests/e2e/closure.sh`
   - `bun --no-install <skills>/bin/spec_contract_check.ts --path docs/specs/model-upstream-management/SPEC.md`
 - Test database: 未设置 `TEST_DATABASE_URL` 时真库用例自动 `t.Skip`，Go 测试仍会通过，因此这些命令必须显式带上该变量才算覆盖迁移、目录、路由、策略与价格事实。
-- Harness: `tests/e2e/closure.sh` 在真实 PostgreSQL 上重置 schema，拉起控制面、core 与 mock upstream，走完登录、目录同步、导入/绑定、策略、路由预览、价格修订、报价应用、一次真实对话与 `/api/requests` 归因，并校验二期审计事实。`tests/e2e/visual-evidence.sh` 用构建产物与真实控制面数据截取 Models、Upstreams、Prices 的二期状态。
+- Harness: `tests/e2e/closure.sh` 在真实 PostgreSQL 上重置 schema，拉起控制面、core 与 mock upstream，走完登录、目录同步、导入/绑定、策略、路由预览、价格修订、报价应用、一次真实对话与 `/api/requests` 归因，并校验二期审计事实。`tests/e2e/visual-evidence.sh` 用构建产物与真实控制面数据截取系统 → 模型（清单、路由、价格）与 Upstreams 的二期状态。
 
 ## Coverage / rollout summary
 

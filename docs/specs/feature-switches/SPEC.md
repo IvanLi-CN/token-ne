@@ -5,7 +5,7 @@
 ## Context and Scope
 
 - Context: token-ne needs product features that an administrator can enable or disable at runtime, with one state visible both in a central feature surface and in the module that owns the feature.
-- In scope: the system feature configuration center, a code-defined feature registry with dot-separated keys, the persisted feature state and its audit, the `prices.sync` feature, the stable local switch in Prices, removal of the development-stage contract switch, and migration of existing price-sync data.
+- In scope: the system feature configuration center, a code-defined feature registry with dot-separated keys, the persisted feature state and its audit, the `prices.sync` feature, the stable local switch in the System → 模型 price section, removal of the development-stage contract switch, and migration of existing price-sync data.
 - Out of scope: global control of data-plane switches, authentication settings, arbitrary feature creation from the UI, feature dependency graphs, per-tenant flags, and feature-driven visibility of navigation entries, routes, or settings surfaces.
 
 ## Terms and Interfaces
@@ -18,7 +18,7 @@
 - **Effective state** (有效状态): the stored value, or the feature's default when no value has been stored, together with its source (`database` or `default`).
 - **Price sync** (价格同步): the controlled price-source catalog plus quote generation, diff review, and application workflow. It is toggled by the `prices.sync` feature.
 - **Development-stage switch** (开发阶段开关): a switch that changes API contracts or Web surfaces according to a release phase. This topic forbids it.
-- Interfaces: `GET /api/features`, `PUT /api/features/{key}`, the System → 功能 page, and the stable 价格同步 card under Prices.
+- Interfaces: `GET /api/features`, `PUT /api/features/{key}`, the System → 功能 page, and the stable 价格同步 card in the System → 模型 price section.
 
 ## Requirements
 
@@ -37,7 +37,7 @@
 - The system MUST define feature metadata in code, not in the database or an administrator-editable registry.
 - A feature record MUST carry a stable key, display label, description, default state, and optional local-surface declaration. The key MUST follow the dot-separated feature-key convention.
 - The database MUST store only feature state, revision, update time, and actor; it MUST NOT store feature metadata.
-- The first registered feature MUST be `prices.sync`, labeled 价格同步, defaulting to disabled, with a local surface under Prices.
+- The first registered feature MUST be `prices.sync`, labeled 价格同步, defaulting to disabled, with a local surface in the System → 模型 price section.
 - Inputs: compiled feature registry and persisted state.
 - Outputs: every listed feature has a code implementation; no administrator can create a feature that has no behavior.
 - covers: `../../prd.md#fr-27-系统功能配置中心`
@@ -56,7 +56,7 @@
 
 - A feature switch MUST NOT change the existence of navigation entries, routes, settings cards, or the switch control itself.
 - The System → 功能 page MUST remain reachable regardless of every feature's state.
-- The Prices page and its 价格同步 card MUST remain reachable regardless of `prices.sync`.
+- The System → 模型 price section and its 价格同步 card MUST remain reachable regardless of `prices.sync`.
 - A disabled feature MAY hide or replace the feature's own content, but MUST leave a stable entry that explains the disabled state and offers the switch.
 - Inputs: any feature state.
 - Outputs: users can always find and change the switch from both the center and the declared local surface.
@@ -73,7 +73,7 @@
 
 ### REQ-FEAT-006 — 价格同步本地开关
 
-- The Prices page MUST render a stable 价格同步 card whose switch reads and writes the same state as the center.
+- The System → 模型 price section MUST render a stable 价格同步 card whose switch reads and writes the same state as the center.
 - When enabled, the card MUST expose the controlled price-source catalog and the quote generation, diff review, and application workflow.
 - When disabled, the card MUST replace those controls with an explanation of the disabled state and MUST keep the switch available.
 - The local switch MUST NOT introduce a second-level state; enabling in one surface MUST be visible in the other without a reload-triggered divergence.
@@ -132,9 +132,9 @@
 
 ### VER-FEAT-003
 
-- Method: Web tests for the center and the Prices card.
+- Method: Web tests for the center and the price-section card.
 - covers: `REQ-FEAT-004`, `REQ-FEAT-005`, `REQ-FEAT-006`
-- Pass condition: the System → 功能 entry, the Prices page, the 价格同步 card, and its switch remain present in both enabled and disabled states; changing either switch updates the other; disabling replaces only the feature content.
+- Pass condition: the System → 功能 entry, the System → 模型 page, the 价格同步 card, and its switch remain present in both enabled and disabled states; changing either switch updates the other; disabling replaces only the feature content.
 
 ### VER-FEAT-004
 
@@ -168,8 +168,8 @@
 
 - `./assets/feature-center.png`: 系统 → 功能，`prices.sync` 开启。
 - `./assets/feature-center-off.png`: 系统 → 功能，关闭后入口与开关仍存在。
-- `./assets/prices-sync.png`: Prices 页稳定“价格同步”卡片，开启时显示价格源与报价区域。
-- `./assets/prices-sync-off.png`: Prices 页关闭后保留同一入口，手工价格档案仍可用。
+- `./assets/prices-sync.png`: 系统 → 模型的价格区稳定“价格同步”卡片，开启时显示价格源与报价区域。
+- `./assets/prices-sync-off.png`: 系统 → 模型的价格区关闭后保留同一入口，手工价格档案仍可用。
 
 ## References
 

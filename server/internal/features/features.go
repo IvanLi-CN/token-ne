@@ -23,7 +23,7 @@ var registry = []Definition{
 		Name:           "价格同步",
 		Description:    "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
 		DefaultEnabled: false,
-		LocalSurface:   "/prices",
+		LocalSurface:   "/system/models#prices",
 	},
 }
 

@@ -27,9 +27,7 @@ export const mainSections: readonly MainSection[] = [
   { to: "/", label: "总览" },
   { to: "/stats", label: "统计" },
   { to: "/requests", label: "请求" },
-  { to: "/models", label: "Models" },
   { to: "/upstreams", label: "Upstreams" },
-  { to: "/prices", label: "Prices" },
   { to: "/keys", label: "Downstream Keys" },
   { to: "/system", label: "系统" },
 ];
@@ -45,6 +43,15 @@ export const systemSections: readonly SystemSection[] = [
     ],
   },
   { to: "/system/features", label: "功能", children: [] },
+  {
+    to: "/system/models",
+    label: "模型",
+    children: [
+      { href: "/system/models#models", label: "清单" },
+      { href: "/system/models#routes", label: "路由" },
+      { href: "/system/models#prices", label: "价格" },
+    ],
+  },
   { to: "/system/settings", label: "设置", children: [] },
 ];
 
@@ -52,11 +59,10 @@ const pageTitles: Record<string, string> = {
   "/": "总览",
   "/stats": "统计",
   "/requests": "请求",
-  "/models": "Models",
   "/upstreams": "Upstreams",
-  "/prices": "Prices",
   "/keys": "Downstream Keys",
   "/system": "系统",
+  "/system/models": "模型",
   "/system/cores": "Cores",
   "/system/features": "功能",
   "/system/settings": "设置",

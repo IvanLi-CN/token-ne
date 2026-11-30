@@ -16,12 +16,11 @@ import CoresPage from "../pages/cores";
 import FeaturesPage from "../pages/features";
 import KeysPage from "../pages/keys";
 import LoginPage from "../pages/login";
-import ModelsPage from "../pages/models";
 import OverviewPage from "../pages/overview";
-import PricesPage from "../pages/prices";
 import RequestsPage from "../pages/requests";
 import SettingsPage from "../pages/settings";
 import StatsPage from "../pages/stats";
+import SystemModelsPage from "../pages/system-models";
 import UpstreamsPage from "../pages/upstreams";
 import { AppShell } from "./shell";
 import { SystemLayout } from "./system-layout";
@@ -78,15 +77,14 @@ export const routes: RouteObject[] = [
       { index: true, Component: OverviewPage },
       { path: "stats", Component: StatsPage },
       { path: "requests", Component: RequestsPage },
-      { path: "models", Component: ModelsPage },
+      { path: "models", element: <Navigate to="/system/models" replace /> },
       { path: "upstreams", Component: UpstreamsPage },
       { path: "upstreams/new", Component: UpstreamsPage },
       { path: "upstreams/:upstream_id/edit", Component: UpstreamsPage },
-      { path: "prices", Component: PricesPage },
-      { path: "price-sync", element: <Navigate to="/prices" replace /> },
+      { path: "prices", element: <Navigate to="/system/models#prices" replace /> },
+      { path: "price-sync", element: <Navigate to="/system/models#prices" replace /> },
       { path: "keys", Component: KeysPage },
-      { path: "system/models", element: <Navigate to="/models" replace /> },
-      { path: "system/prices", element: <Navigate to="/prices" replace /> },
+      { path: "system/prices", element: <Navigate to="/system/models#prices" replace /> },
       {
         path: "system",
         Component: SystemLayout,
@@ -94,6 +92,7 @@ export const routes: RouteObject[] = [
           { index: true, Component: () => <Navigate to="cores" replace /> },
           { path: "cores", Component: CoresPage },
           { path: "features", Component: FeaturesPage },
+          { path: "models", Component: SystemModelsPage },
           { path: "settings", Component: SettingsPage },
         ],
       },

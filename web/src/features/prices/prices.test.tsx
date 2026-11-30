@@ -222,7 +222,7 @@ describe("prices surface", () => {
     expect(screen.getAllByText("手工")).toHaveLength(2);
     expect(screen.getByText("rev-glob")).toBeTruthy();
     expect(screen.getByText("rev-upst")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "在 Models 中编辑" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "在清单中编辑" })).toBeTruthy();
   });
 
   it("renders a quote run with current and proposed values, match method and base revision", async () => {
@@ -405,7 +405,7 @@ describe("prices surface", () => {
     ).toBe(true);
   });
 
-  it("renders a single page heading and surfaces upstream failures with a retry", async () => {
+  it("stays an embedded section and surfaces upstream failures with a retry", async () => {
     mock((url, init) =>
       url === "/api/upstreams"
         ? response(
@@ -423,7 +423,7 @@ describe("prices surface", () => {
     );
     mount();
     await screen.findAllByText("内置价目表");
-    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
     expect(await screen.findByText(/上游加载失败/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "重试" }).length).toBeGreaterThan(0);
   });

@@ -26,9 +26,12 @@ export function demoRouteDocuments(): Plugin {
       // Dynamic patterns (`:id`) cannot be emitted as directories; concrete
       // scene paths cover the demo's editable deep links.
       const paths = new Set(
-        [...deployedRoutePaths, ...Object.values(scenes).map((scene) => scene.path)].filter(
-          (path) => path === "/" || !path.includes(":"),
-        ),
+        [
+          ...deployedRoutePaths,
+          // A scene may name an anchor inside a page (`/path#section`); the host
+          // only ever serves the document at `/path`, so the fragment is dropped.
+          ...Object.values(scenes).map((scene) => scene.path.split("#")[0]),
+        ].filter((path) => path === "/" || !path.includes(":")),
       );
       for (const path of paths) {
         if (path === "/") continue;

@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import type { Column } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
-import { Button, PageTitle, StatusBadge, Switch } from "../../components/primitives";
+import { Button, StatusBadge, Switch } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import {
   ApiError,
@@ -366,7 +366,7 @@ function ModelEditor({
     </Editor>
   );
 }
-export default function ModelsPage() {
+export default function SystemModelList() {
   const client = useQueryClient();
   const models = useQuery({
     queryKey: queryKeys.models,
@@ -488,13 +488,12 @@ export default function ModelsPage() {
   ];
   return (
     <>
-      <PageTitle title="Models" />
-      <section className="surface-card">
+      <section id="models" className="surface-card anchor-card">
         <div className="panel-heading">
           <div>
             <h2>系统模型</h2>
             <p className="muted">
-              价格在「价格」页维护；这里调整系统模型是否被接受，以及它当前是否可路由。
+              价格在下方「价格」区维护；这里调整系统模型是否被接受，以及它当前是否可路由。
             </p>
           </div>
           <div className="panel-controls">
@@ -639,7 +638,7 @@ export default function ModelsPage() {
           )}
         </div>
       </section>
-      <ModelRoutesSection models={models.data} upstreams={upstreams.data} />
+      <ModelRoutesSection anchorId="routes" models={models.data} upstreams={upstreams.data} />
       {editor !== undefined && (
         <ModelEditor model={editor} onClose={() => setEditor(undefined)} onSaved={refresh} />
       )}
