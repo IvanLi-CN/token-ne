@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
@@ -34,9 +35,9 @@ func registerPriceCatalog(m *http.ServeMux, a *API) {
 		return
 	}
 	p := priceCatalogAPI{repo: repo}
-	m.HandleFunc("GET /api/price-sources/{source_id}/models", a.protect(p.list))
-	m.HandleFunc("POST /api/price-sources/{source_id}/models/install", a.protect(p.install))
-	m.HandleFunc("POST /api/price-sources/{source_id}/models/unsync", a.protect(p.unsync))
+	m.HandleFunc("GET /api/price-sources/{source_id}/models", a.protect(a.requireFeature(features.PriceSync, p.list)))
+	m.HandleFunc("POST /api/price-sources/{source_id}/models/install", a.protect(a.requireFeature(features.PriceSync, p.install)))
+	m.HandleFunc("POST /api/price-sources/{source_id}/models/unsync", a.protect(a.requireFeature(features.PriceSync, p.unsync)))
 }
 
 // list serves the source catalog with the filtering and ordering the owner page

@@ -11,12 +11,9 @@ import (
 )
 
 type versionPayload struct {
-	Version  string `json:"version"`
-	Commit   string `json:"commit"`
-	BuiltAt  string `json:"built_at"`
-	Features struct {
-		SecondPhaseModelManagement bool `json:"second_phase_model_management"`
-	} `json:"features"`
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	BuiltAt string `json:"built_at"`
 }
 
 func getVersion(t *testing.T, router http.Handler) (versionPayload, *httptest.ResponseRecorder) {
@@ -39,23 +36,13 @@ func TestVersionEndpoint(t *testing.T) {
 	t.Cleanup(func() {
 		version.Version, version.Commit, version.BuiltAt = oldVersion, oldCommit, oldBuiltAt
 	})
-	router, repo, cfg, _ := testAPI(t)
+	router, _, _, _ := testAPI(t)
 	payload, recorder := getVersion(t, router)
 	if payload.Version != "1.2.3" || payload.Commit != "abc1234" || payload.BuiltAt != "2026-11-22T10:00:00Z" {
 		t.Fatalf("payload = %#v", payload)
 	}
-	if payload.Features.SecondPhaseModelManagement {
-		t.Fatal("second_phase_model_management must default to false")
-	}
-	if !strings.Contains(recorder.Body.String(), `"second_phase_model_management":false`) {
-		t.Fatalf("features.second_phase_model_management missing from %s", recorder.Body.String())
-	}
-	contract(t, "/api/version", http.MethodGet, recorder)
-
-	cfg.SecondPhaseModelManagement = true
-	payload, recorder = getVersion(t, NewRouter(cfg, repo))
-	if !payload.Features.SecondPhaseModelManagement {
-		t.Fatalf("enabled deployment switch not published: %s", recorder.Body.String())
+	if strings.Contains(recorder.Body.String(), `"features"`) {
+		t.Fatalf("version payload must not expose features: %s", recorder.Body.String())
 	}
 	contract(t, "/api/version", http.MethodGet, recorder)
 }

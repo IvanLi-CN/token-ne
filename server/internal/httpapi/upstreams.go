@@ -60,13 +60,13 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		required = append(required, "api_key")
 	} else if !validUUID(w, r, "upstream_id") {
 		return
-	} else if a.cfg.SecondPhaseModelManagement {
+	} else {
 		required = append(required, "capabilities_revision")
 	}
 	if !decode(w, r, &body, required...) {
 		return
 	}
-	if !create && a.cfg.SecondPhaseModelManagement && (body.CapabilitiesRevision == nil || *body.CapabilitiesRevision < 1) {
+	if !create && (body.CapabilitiesRevision == nil || *body.CapabilitiesRevision < 1) {
 		fail(w, r, 422, "validation_failed", "capabilities revision is invalid", detail("capabilities_revision", "must be at least 1"))
 		return
 	}
@@ -138,8 +138,8 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	audi := auditFor(r, action, "upstream", u.ID)
 	audi.Payload, _ = json.Marshal(u)
-	if !create && a.cfg.SecondPhaseModelManagement {
-		saver, ok := a.repo.(phaseTwoUpstreamRepository)
+	if !create {
+		saver, ok := a.repo.(upstreamRevisionRepository)
 		if !ok {
 			fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
 			return

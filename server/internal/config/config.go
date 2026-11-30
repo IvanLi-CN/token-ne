@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -53,11 +54,6 @@ type Config struct {
 
 	AuthEnv              AuthEnvSet
 	StreamUsageInjection bool
-	// SecondPhaseModelManagement is the single deployment switch for the
-	// phase-two management contract; it is published as
-	// features.second_phase_model_management by GET /api/version and defaults
-	// to false.
-	SecondPhaseModelManagement bool
 }
 
 func Load() (Config, error) {
@@ -154,11 +150,8 @@ func Load() (Config, error) {
 			return c, errors.New("STREAM_USAGE_INJECTION must be boolean")
 		}
 	}
-	if s := os.Getenv("SECOND_PHASE_MODEL_MANAGEMENT"); s != "" {
-		c.SecondPhaseModelManagement, e = strconv.ParseBool(s)
-		if e != nil {
-			return c, errors.New("SECOND_PHASE_MODEL_MANAGEMENT must be boolean")
-		}
+	if v := strings.TrimSpace(os.Getenv("SECOND_PHASE_MODEL_MANAGEMENT")); v != "" {
+		slog.Warn("SECOND_PHASE_MODEL_MANAGEMENT is obsolete and ignored; the management API always uses the current contract", "value", v)
 	}
 	return c, c.Validate()
 }

@@ -43,6 +43,7 @@ type fakeRepo struct {
 	requests          []store.RequestSummary
 	queryErr          error
 	injection         *bool
+	featureStates     map[string]store.FeatureState
 }
 
 func (f *fakeRepo) Ping(context.Context) error { return f.pingErr }
@@ -58,6 +59,35 @@ func (f *fakeRepo) SetStreamUsageInjection(_ context.Context, enabled bool, a st
 	a.Created = time.Now().UTC()
 	f.audits = append(f.audits, a)
 	return nil
+}
+
+func (f *fakeRepo) FeatureStates(context.Context) (map[string]store.FeatureState, error) {
+	out := make(map[string]store.FeatureState, len(f.featureStates))
+	for key, state := range f.featureStates {
+		out[key] = state
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) SetFeatureState(_ context.Context, key string, enabled bool, expected int64, updatedBy string, a store.Audit) (store.FeatureState, error) {
+	current, ok := f.featureStates[key]
+	if expected != current.Revision {
+		return store.FeatureState{}, store.ErrConflict
+	}
+	if !ok {
+		current = store.FeatureState{Key: key, Revision: 0}
+	}
+	current.Enabled = enabled
+	current.Revision++
+	current.UpdatedAt = time.Now().UTC()
+	current.UpdatedBy = &updatedBy
+	if f.featureStates == nil {
+		f.featureStates = map[string]store.FeatureState{}
+	}
+	f.featureStates[key] = current
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return current, nil
 }
 func (f *fakeRepo) IngestUsage(ctx context.Context, b usage.Batch) (usage.Result, error) {
 	if f.ingestFn != nil {
@@ -160,6 +190,19 @@ func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool
 	f.upstreams[u.ID] = u
 	f.audits = append(f.audits, a)
 	return u, nil
+}
+
+func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _ int64, a store.Audit) (store.Upstream, int64, error) {
+	v, err := f.SaveUpstream(ctx, u, false, a)
+	return v, 1, err
+}
+
+func (f *fakeRepo) CapabilitiesRevisions(_ context.Context, ids []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(ids))
+	for _, id := range ids {
+		out[id] = 1
+	}
+	return out, nil
 }
 func (f *fakeRepo) Keys(context.Context) ([]store.Key, error) {
 	out := []store.Key{}
