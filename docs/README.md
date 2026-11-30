@@ -22,6 +22,7 @@
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
 - [管理员 OIDC 登录 Runbook](./runbooks/admin-oidc.md)：Authelia client、首次绑定、私有 CA、强制下线和 break-glass。
 - [核心升级与回滚 Runbook](./runbooks/upgrade.md)：多版本切换、状态码策略和配置紧急恢复的操作步骤。
+- [历史用量导入 Runbook](./runbooks/usage-import.md)：三种数据源的覆盖边界、可叠加去重、占位前端与 PUBLIC_ORIGIN 两个构建/部署坑、token 口径与校验不变量。
 - [状态码改写策略示例](./examples/status-rewrite.yaml)：第一版 YAML 规则文件示例。
 
 ## 架构决策记录
