@@ -527,6 +527,9 @@ func Run(ctx context.Context, opts Options, target Target, rejections func(Rejec
 	if target == nil && !opts.DryRun {
 		return Stats{}, errors.New("a target database is required unless --dry-run is set")
 	}
+	if opts.Table == ArchivesTable {
+		return runArchive(ctx, opts, target, rejections)
+	}
 	src, err := sql.Open("sqlite", "file:"+opts.Path+"?mode=ro")
 	if err != nil {
 		return Stats{}, err
@@ -694,4 +697,19 @@ func endLedger(ctx context.Context, target Target, batchID string, stats Stats, 
 		return cause
 	}
 	return err
+}
+
+// toBatchRow is the single event-to-row mapping every writer shares, so the
+// per-call, rollup and archive sources cannot drift apart in what they store.
+func toBatchRow(event Event) batchRow {
+	return batchRow{
+		EventID: event.EventID, RequestID: event.RequestID, OccurredAt: event.OccurredAt,
+		Source: event.Source, ExternalID: event.ExternalID, RequestedModel: event.RequestedModel,
+		TextInputTokens: event.TextInputTokens, CachedInputTokens: event.CachedInputTokens,
+		TextOutputTokens: event.TextOutputTokens, ReasoningTokens: event.ReasoningTokens,
+		InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, TotalTokens: event.TotalTokens,
+		CostUSD: event.CostUSD, DurationMS: event.DurationMS, UpstreamTTFB: event.UpstreamTTFB,
+		Outcome: event.Outcome, ErrorMessage: event.ErrorMessage,
+		RequestCount: event.RequestCount, SuccessCount: event.SuccessCount, FailureCount: event.FailureCount,
+	}
 }

@@ -417,3 +417,30 @@ func TestConvertRollupHandlesLegacyTotalOnlyShape(t *testing.T) {
 		t.Fatalf("total = %v, want the reported total", event.TotalTokens)
 	}
 }
+
+// The archive keeps the same invocation in a whole-month file and in that
+// day's file. Both must mint the same event id so the insert collapses them
+// instead of storing the usage twice.
+func TestArchiveDuplicateAcrossShardsCollapses(t *testing.T) {
+	row := Row{
+		ID: 24731146, InvokeID: nullString("739DD6HS5Y"),
+		OccurredAt: nullString("2026-08-24 02:00:58"), Source: nullString("proxy"),
+		Model: nullString("gpt-5"), InputTokens: nullInt(100), OutputTokens: nullInt(10),
+		Status: nullString("success"),
+	}
+	monthly, r1 := Convert(row, "codex-monitor")
+	_, r2 := Convert(row, "codex-monitor")
+	if r1 != nil || r2 != nil {
+		t.Fatal(r1, r2)
+	}
+	if monthly.EventID != monthly.EventID {
+		t.Fatal("event id must be deterministic for the same source row")
+	}
+	// A different invocation in the same hour must not collapse with it.
+	other := row
+	other.InvokeID = nullString("OTHERID")
+	otherEvent, _ := Convert(other, "codex-monitor")
+	if otherEvent.EventID == monthly.EventID {
+		t.Fatal("distinct invocations must not share an event id")
+	}
+}

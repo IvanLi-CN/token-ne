@@ -80,8 +80,10 @@ func importUsage(args []string) error {
 	if !historyimport.ValidSource(prefix) {
 		return errors.New("--source-prefix must match ^[a-z0-9._-]{1,64}$")
 	}
-	if table != "" && table != historyimport.RollupTable {
-		return errors.New("--table must be rollup when given")
+	switch table {
+	case "", historyimport.RollupTable, historyimport.ArchivesTable:
+	default:
+		return errors.New("--table must be rollup or archives when given")
 	}
 	opts := historyimport.Options{Path: path, SourcePrefix: prefix, Batch: batch, DryRun: dryRun, Table: table}
 	report := func(r historyimport.Rejection) {
