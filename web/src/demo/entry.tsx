@@ -79,8 +79,9 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   // Router pathnames carry the basename; a requested path inside the scene
   // family (e.g. editing the second upstream) outranks the scene default.
   const bootPath = router.state.location.pathname;
-  const landing = scenePathMatches(bootState.scene, bootPath)
-    ? demoRoutePath(bootPath)
+  const bootHash = router.state.location.hash;
+  const landing = scenePathMatches(bootState.scene, bootPath, bootHash)
+    ? `${demoRoutePath(bootPath)}${bootHash}`
     : scenes[bootState.scene].path;
   if (bootState.scene !== "session-expired")
     void router.navigate(landing, {
@@ -94,7 +95,7 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   let lastScene: SceneId = runtime.state.scene;
   let lastPreset = runtime.state.preset;
   router.subscribe(({ location }) => {
-    const pathScene = sceneForPath(demoRoutePath(location.pathname));
+    const pathScene = sceneForPath(demoRoutePath(location.pathname), location.hash);
     if (pathScene && pathScene !== runtime.state.scene) {
       // Route-driven scene changes keep the in-memory mutations; resetting data
       // here would erase the save a viewer just made in a drawer scene.
@@ -121,8 +122,9 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
       // Keep a concrete route in the scene family (e.g. editing another
       // upstream); only fall back to the scene's default path from elsewhere.
       const currentPath = router.state.location.pathname;
-      const path = scenePathMatches(scene, currentPath)
-        ? demoRoutePath(currentPath)
+      const currentHash = router.state.location.hash;
+      const path = scenePathMatches(scene, currentPath, currentHash)
+        ? `${demoRoutePath(currentPath)}${currentHash}`
         : scenes[scene].path;
       // Replace even when the path is unchanged: a preset switch on the same
       // scene must still reseed page-local state.

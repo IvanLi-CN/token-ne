@@ -45,7 +45,7 @@ export const demoUpstreamId = "demo-scene-upstream-1";
 export const scenes: Record<SceneId, SceneDefinition> = {
   overview: { label: "总览", path: "/", summary: "用量、趋势与核心状态" },
   requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
-  models: { label: "Models", path: "/models", summary: "模型目录与启停" },
+  models: { label: "模型", path: "/system/models", summary: "系统模型清单与启停" },
   upstreams: { label: "Upstreams", path: "/upstreams", summary: "上游列表与连通性测试" },
   "upstreams-new": { label: "创建上游", path: "/upstreams/new", summary: "创建上游抽屉" },
   "upstreams-edit": {
@@ -57,7 +57,7 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   keys: { label: "Downstream Keys", path: "/keys", summary: "下游访问凭据" },
   cores: { label: "Cores", path: "/system/cores", summary: "部署进度与核心实例" },
   features: { label: "功能", path: "/system/features", summary: "产品功能开关" },
-  prices: { label: "Prices", path: "/prices", summary: "价格档案与价格同步" },
+  prices: { label: "价格", path: "/system/models#prices", summary: "价格档案与价格同步" },
   settings: { label: "设置", path: "/system/settings", summary: "认证与 OIDC 配置" },
   "session-expired": {
     label: "会话过期",
@@ -211,10 +211,22 @@ export function presetFor(scene: SceneId, id: string): PresetDefinition {
  * Scene owning a demo sub-path, so a deep link without `?demo=` still lands on
  * the page it names instead of snapping back to the default scene.
  */
-export function scenePathMatches(scene: SceneId, pathname: string): boolean {
-  return Boolean(matchPath(scenes[scene].match ?? scenes[scene].path, demoRoutePath(pathname)));
+function sceneTarget(scene: SceneId): { pattern: string; hash?: string } {
+  const [pattern, hash] = (scenes[scene].match ?? scenes[scene].path).split("#");
+  return { pattern, hash };
 }
 
-export function sceneForPath(pathname: string): SceneId | undefined {
-  return sceneIds.find((id) => scenePathMatches(id, pathname));
+export function scenePathMatches(scene: SceneId, pathname: string, hash = ""): boolean {
+  const target = sceneTarget(scene);
+  if (!matchPath(target.pattern, demoRoutePath(pathname))) return false;
+  return target.hash ? hash === `#${target.hash}` : true;
+}
+
+export function sceneForPath(pathname: string, hash = ""): SceneId | undefined {
+  // Hash-scoped scenes (e.g. the price section of System → 模型) share a pathname
+  // with their host page, so they must win before a generic scene claims it.
+  const scoped = sceneIds.find(
+    (id) => sceneTarget(id).hash && scenePathMatches(id, pathname, hash),
+  );
+  return scoped ?? sceneIds.find((id) => scenePathMatches(id, pathname, hash));
 }

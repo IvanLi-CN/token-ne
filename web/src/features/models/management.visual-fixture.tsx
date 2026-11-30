@@ -625,8 +625,8 @@ const initial =
     : page === "keys"
       ? "/keys"
       : page === "prices"
-        ? "/prices"
-        : "/models";
+        ? "/system/models#prices"
+        : "/system/models";
 const router = createMemoryRouter(routes, { initialEntries: [initial] });
 const root = document.getElementById("root");
 if (root)

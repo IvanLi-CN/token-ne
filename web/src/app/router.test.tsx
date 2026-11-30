@@ -168,9 +168,6 @@ describe("application router", () => {
       await screen.findByRole("heading", { name: title });
       expect(router.state.location.pathname).toBe(path);
     }
-    fireEvent.click(screen.getByRole("link", { name: "Models" }));
-    await screen.findByRole("heading", { name: "Models" });
-    expect(router.state.location.pathname).toBe("/models");
     fireEvent.click(screen.getByRole("button", { name: "深色" }));
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
     fireEvent.click(screen.getByRole("button", { name: "浅色" }));
@@ -230,7 +227,11 @@ describe("application router", () => {
     const tree = screen.getByRole("navigation", { name: "系统子导航" });
     expect(within(tree).queryByText("系统")).toBeNull();
     expect(within(tree).getByRole("link", { name: "Cores" })).toBeTruthy();
+    expect(within(tree).getByRole("link", { name: "模型" })).toBeTruthy();
     expect(within(tree).getByRole("link", { name: "设置" })).toBeTruthy();
+    expect(within(tree).getByRole("link", { name: "清单" }).getAttribute("href")).toBe(
+      "/system/models#models",
+    );
     expect(within(tree).getByRole("link", { name: "部署进度" }).getAttribute("href")).toBe(
       "/system/cores#core-deployments",
     );
@@ -302,7 +303,7 @@ describe("application router", () => {
     mount("/models");
     await screen.findByRole("heading", { name: "暂时无法打开页面" });
     expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Models" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "模型" })).toBeNull();
   });
 });
 
@@ -322,6 +323,7 @@ describe("shared boundaries", () => {
     expect(pageTitleFor("/upstreams/9b39c7da/edit")).toBe("Upstreams");
     expect(pageTitleFor("/upstreams/9b39c7da")).toBe("页面未找到");
     expect(pageTitleFor("/system/cores/deployments")).toBe("页面未找到");
+    expect(pageTitleFor("/system/models")).toBe("模型");
   });
   it("keeps the deployed path list aligned with the route table", () => {
     expect([...deployedRoutePaths].sort()).toEqual(collectRoutePaths(routes).sort());
@@ -394,11 +396,11 @@ describe("shared boundaries", () => {
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
     const search = await screen.findByRole("combobox", { name: "搜索页面" });
     expect(document.activeElement).toBe(search);
-    fireEvent.change(search, { target: { value: "Models" } });
+    fireEvent.change(search, { target: { value: "模型" } });
     const panel = screen.getByRole("region", { name: "命令面板" });
-    expect(panel.querySelector('a[href="/models"]')).toBeTruthy();
+    expect(panel.querySelector('a[href="/system/models"]')).toBeTruthy();
     expect(panel.querySelector('a[href="/upstreams"]')).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "固定 Models" }));
+    fireEvent.click(screen.getByRole("button", { name: "固定 系统 / 模型" }));
     fireEvent.click(screen.getByRole("button", { name: "重置固定与最近" }));
     expect(localStorage.getItem("token-ne.navigation.v1")).toContain('"pinned":[]');
     fireEvent.click(screen.getByRole("button", { name: "关闭命令面板" }));
@@ -417,7 +419,31 @@ describe("shared boundaries", () => {
     expect(router.state.location.pathname).toBe("/requests");
   });
   it("opens mobile navigation and closes it after choosing a route", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(admin)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url === "/api/auth/me") return Promise.resolve(response(admin));
+        if (
+          url === "/api/models" ||
+          url === "/api/upstreams" ||
+          url === "/api/model-routes" ||
+          url === "/api/prices" ||
+          url === "/api/features" ||
+          url === "/api/price-sources"
+        )
+          return Promise.resolve(response({ data: [] }));
+        if (url.startsWith("/api/price-sources/"))
+          return Promise.resolve(
+            response({
+              source_id: "builtin",
+              fetched_at: "2026-11-22T00:00:00Z",
+              vendors: [],
+              data: [],
+            }),
+          );
+        return Promise.resolve(response({}));
+      }),
+    );
     const router = mount("/");
     await screen.findByRole("heading", { name: "总览" });
     const trigger = screen.getByRole("button", { name: "打开导航菜单" });
@@ -425,9 +451,9 @@ describe("shared boundaries", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const drawer = screen.getByRole("dialog", { name: "token-ne" });
     expect(drawer.id).toBe(trigger.getAttribute("aria-controls"));
-    fireEvent.click(within(drawer).getByRole("link", { name: "Models" }));
-    await screen.findByRole("heading", { name: "Models" });
-    expect(router.state.location.pathname).toBe("/models");
+    fireEvent.click(within(drawer).getByRole("link", { name: "模型" }));
+    await screen.findByRole("heading", { name: "模型" });
+    expect(router.state.location.pathname).toBe("/system/models");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
@@ -454,6 +480,10 @@ describe("shared boundaries", () => {
     expect(within(drawer).getByRole("link", { name: "系统" })).toBeTruthy();
     expect(within(drawer).getByRole("link", { name: "Cores" }).getAttribute("aria-current")).toBe(
       "page",
+    );
+    expect(within(drawer).getByRole("link", { name: "模型" })).toBeTruthy();
+    expect(within(drawer).getByRole("link", { name: "清单" }).getAttribute("href")).toBe(
+      "/system/models#models",
     );
     expect(within(drawer).getByRole("link", { name: "部署进度" }).getAttribute("href")).toBe(
       "/system/cores#core-deployments",

@@ -202,10 +202,10 @@ export function ErrorState({
 const sectionLabels: Record<string, string> = {
   总览: "总览",
   请求: "请求",
-  Models: "Models",
   Upstreams: "Upstreams",
   "Downstream Keys": "Downstream Keys",
   Cores: "Cores",
+  模型: "系统",
   系统设置: "系统设置",
 };
 export function PageTitle({ title }: { title: string }) {

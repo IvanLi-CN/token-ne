@@ -44,6 +44,10 @@ _Avoid_: Settings page, general config center, feature marketplace
 小写、用 `.` 分隔的稳定名称，形如 `module.capability`；例如价格同步为 `prices.sync`。
 _Avoid_: Feature ID, route path, underscored key
 
+**Model configuration page** (系统 → 模型):
+承载**System model** 清单、全局模型路由与价格的单一页面；三者是页内连续锚点区域，不是独立页面。
+_Avoid_: Models page, Prices page, model catalog page
+
 **Price sync** (价格同步):
 受控价格源目录、报价生成、差异审核与应用流程；由 `prices.sync` 功能开关控制。
 _Avoid_: Price import, automatic price update

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../lib/query-client";
@@ -53,7 +53,7 @@ function install() {
               source: "database",
               revision: 1,
               default_enabled: false,
-              local_surface: "/prices",
+              local_surface: "/system/models#prices",
             },
           ],
         }),
@@ -73,7 +73,7 @@ function install() {
   return fetch;
 }
 function mount() {
-  const router = createMemoryRouter(routes, { initialEntries: ["/models"] });
+  const router = createMemoryRouter(routes, { initialEntries: ["/system/models"] });
   render(
     <AppProviders client={createQueryClient()}>
       <RouterProvider router={router} />
@@ -81,6 +81,10 @@ function mount() {
   );
   return router;
 }
+Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+  configurable: true,
+  value: vi.fn(),
+});
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -88,19 +92,39 @@ afterEach(() => {
 });
 
 describe("model navigation", () => {
-  it("puts Models and Prices in the main navigation", async () => {
+  it("keeps model configuration under the system tree", async () => {
     install();
     const router = mount();
-    await screen.findByRole("heading", { name: "Models" });
-    fireEvent.click(await screen.findByRole("link", { name: "Prices" }));
-    expect(await screen.findByRole("heading", { name: "Prices" })).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/prices");
+    await screen.findByRole("heading", { name: "模型" });
+    const main = screen.getByRole("navigation", { name: "主导航" });
+    expect(within(main).queryByRole("link", { name: "Models" })).toBeNull();
+    expect(within(main).queryByRole("link", { name: "Prices" })).toBeNull();
+    const tree = screen.getByRole("navigation", { name: "系统子导航" });
+    expect(within(tree).getByRole("link", { name: "模型" })).toBeTruthy();
+    fireEvent.click(within(tree).getByRole("link", { name: "价格" }));
+    await waitFor(() => expect(router.state.location.hash).toBe("#prices"));
+    expect(router.state.location.pathname).toBe("/system/models");
   });
 
-  it("keeps the Prices entry available without a deployment switch", async () => {
+  it("keeps the price section available without a deployment switch", async () => {
     install();
     mount();
-    await screen.findByRole("heading", { name: "Models" });
-    expect(screen.getByRole("link", { name: "Prices" })).toBeTruthy();
+    await screen.findByRole("heading", { name: "模型" });
+    expect(await screen.findByRole("heading", { name: "价格同步" })).toBeTruthy();
+  });
+
+  it("redirects the old model and price paths into the system page", async () => {
+    install();
+    const router = createMemoryRouter(routes, { initialEntries: ["/models"] });
+    render(
+      <AppProviders client={createQueryClient()}>
+        <RouterProvider router={router} />
+      </AppProviders>,
+    );
+    await screen.findByRole("heading", { name: "模型" });
+    expect(router.state.location.pathname).toBe("/system/models");
+    await router.navigate("/prices");
+    await waitFor(() => expect(router.state.location.hash).toBe("#prices"));
+    expect(router.state.location.pathname).toBe("/system/models");
   });
 });

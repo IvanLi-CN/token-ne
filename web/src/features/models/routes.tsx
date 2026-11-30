@@ -552,6 +552,7 @@ export function ModelRouteScopePanel({
   scopeUpstreamId,
   models,
   upstreams,
+  anchorId,
   showPreview = false,
   embedded = false,
 }: {
@@ -561,6 +562,7 @@ export function ModelRouteScopePanel({
   scopeUpstreamId: string | null;
   models: Model[] | undefined;
   upstreams?: Upstream[] | undefined;
+  anchorId?: string;
   showPreview?: boolean;
   /** Inside a drawer or another card: no second card, no card padding. */
   embedded?: boolean;
@@ -639,7 +641,11 @@ export function ModelRouteScopePanel({
 
   return (
     <>
-      <section className={embedded ? undefined : "surface-card"} aria-label={caption}>
+      <section
+        id={anchorId}
+        className={`${embedded ? "" : "surface-card"}${anchorId ? " anchor-card" : ""}`}
+        aria-label={caption}
+      >
         <div
           className={
             embedded
@@ -853,9 +859,11 @@ export function ModelRouteScopePanel({
 export function ModelRoutesSection({
   models,
   upstreams,
+  anchorId,
 }: {
   models: Model[] | undefined;
   upstreams: Upstream[] | undefined;
+  anchorId?: string;
 }) {
   return (
     <ModelRouteScopePanel
@@ -865,6 +873,7 @@ export function ModelRoutesSection({
       scopeUpstreamId={null}
       models={models}
       upstreams={upstreams}
+      anchorId={anchorId}
       showPreview
     />
   );
