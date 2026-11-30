@@ -168,19 +168,28 @@ export function bindingConflicts(value: Capability[]): BindingConflict[] {
       const other = seenModel.get(modelId);
       if (other === undefined) seenModel.set(modelId, index);
       else {
-        mark(index, other, `系统模型 ${modelId} 与「{other}」重复`);
-        mark(other, index, `系统模型 ${modelId} 与「{other}」重复`);
+        mark(index, other, "系统模型与「{other}」重复");
+        mark(other, index, "系统模型与「{other}」重复");
       }
     }
   });
   return conflicts;
 }
 
-/** Scroll a conflicting row into view; the drawer owns the scroll container. */
-export function scrollToBindingRow(index: number) {
-  document
-    .getElementById(`binding-row-${index}`)
-    ?.scrollIntoView({ block: "center", behavior: "smooth" });
+/**
+ * Bring a row into view and pulse it, so a clicked conflict always lands on a
+ * record the owner can see rather than an off-screen one.
+ */
+export function flashBindingRow(index: number) {
+  const row = document.getElementById(`binding-row-${index}`);
+  if (!row) return;
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  // Re-trigger the animation when the same row is clicked twice.
+  row.removeAttribute("data-flash");
+  requestAnimationFrame(() => {
+    row.setAttribute("data-flash", "true");
+    window.setTimeout(() => row.removeAttribute("data-flash"), 1200);
+  });
 }
 
 /** Why one upstream model cannot take traffic; empty means it can. */
@@ -418,8 +427,8 @@ export function BindingEditor({
                         <button
                           type="button"
                           className="binding-conflict-jump"
-                          aria-label={`绑定冲突：${rowConflicts[0].message}；跳到这一行`}
-                          onClick={() => scrollToBindingRow(rowConflicts[0].otherIndex)}
+                          aria-label={`绑定冲突：${rowConflicts[0].message}；跳到并高亮这一行`}
+                          onClick={() => flashBindingRow(rowConflicts[0].otherIndex)}
                         >
                           <StatusBadge tone="error">绑定冲突</StatusBadge>
                         </button>
@@ -439,9 +448,19 @@ export function BindingEditor({
                         </span>
                       </Tooltip>
                     )}
-                    {messages.length > 0 && (
-                      <small className="binding-error-text">{messages.join("；")}</small>
-                    )}
+                    {messages.length > 0 &&
+                      (rowConflicts.length > 0 ? (
+                        <button
+                          type="button"
+                          className="binding-error-text"
+                          aria-label={`${messages.join("；")}；跳到并高亮冲突行`}
+                          onClick={() => flashBindingRow(rowConflicts[0].otherIndex)}
+                        >
+                          {messages.join("；")}
+                        </button>
+                      ) : (
+                        <small className="binding-error-text">{messages.join("；")}</small>
+                      ))}
                   </div>
                   <div className="binding-system">
                     <Combo

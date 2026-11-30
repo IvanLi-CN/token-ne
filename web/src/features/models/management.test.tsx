@@ -1085,7 +1085,7 @@ describe("upstreams management", () => {
     });
     fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("必须各自唯一");
+    expect((await screen.findByRole("alert")).textContent).toContain("绑定冲突：");
     expect(
       fetch.mock.calls.some(([, init]) => init?.method === "PUT" || init?.method === "POST"),
     ).toBe(false);
@@ -1094,6 +1094,12 @@ describe("upstreams management", () => {
         .getAllByRole("combobox", { name: "系统模型 ID" })
         .every((node) => node.getAttribute("aria-invalid") === "true"),
     ).toBe(true);
+    // A clicked conflict lands on the counterpart row and pulses it.
+    const rows = within(region).getAllByRole("listitem");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: /绑定冲突/ }));
+    await waitFor(() => expect(rows[1].getAttribute("data-flash")).toBe("true"));
+    fireEvent.click(within(rows[0]).getByRole("button", { name: /跳到并高亮冲突行/ }));
+    await waitFor(() => expect(rows[1].getAttribute("data-flash")).toBe("true"));
   });
   it("renders a server binding error on the row its path names", async () => {
     const second = { ...model, model_id: "beta-model" };
@@ -1128,7 +1134,7 @@ describe("upstreams management", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("models[1].model_id");
     const rows = within(region).getAllByRole("listitem");
-    expect(rows[1].textContent).toContain("系统模型 ID：同一上游内必须唯一");
+    expect(rows[1].textContent).toContain("系统模型 ID：重复");
     expect(
       within(rows[1]).getByRole("combobox", { name: "系统模型 ID" }).getAttribute("aria-invalid"),
     ).toBe("true");

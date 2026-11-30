@@ -43,8 +43,8 @@ import {
 import {
   BindingEditor,
   bindingConflicts,
+  flashBindingRow,
   type ModelFetchState,
-  scrollToBindingRow,
 } from "./binding-editor";
 import { UpstreamCatalogDialog } from "./catalog";
 import { EgressProxySection, egressAvailable, upstreamEgressLabel } from "./egress";
@@ -209,7 +209,7 @@ function UpstreamEditor({
       if (!match) continue;
       const index = Number(match[1]);
       const field = match[2] === "model_id" ? "系统模型 ID" : "上游模型 ID";
-      const reason = /unique/i.test(item.reason) ? "同一上游内必须唯一" : item.reason;
+      const reason = /unique/i.test(item.reason) ? "重复" : item.reason;
       located.set(index, `${field}：${reason}`);
     }
     return located;
@@ -239,8 +239,8 @@ function UpstreamEditor({
     // keeps the error next to the rows instead of returning from the server.
     const conflicts = bindingConflicts(capabilities);
     if (conflicts.length > 0) {
-      setError(new Error("同一上游内，系统模型与上游模型 ID 必须各自唯一；请先修正标红的绑定行。"));
-      scrollToBindingRow(conflicts[0].index);
+      setError(new Error("绑定冲突：同一上游内系统模型与上游模型 ID 不能重复。"));
+      flashBindingRow(conflicts[0].index);
       return;
     }
     const form = event.currentTarget;
@@ -322,7 +322,7 @@ function UpstreamEditor({
         const located = rowErrorsFrom(failure);
         setRowErrors(located);
         const first = [...located.keys()][0];
-        if (first !== undefined) scrollToBindingRow(first);
+        if (first !== undefined) flashBindingRow(first);
         throw failure;
       }
       setDirty(false);

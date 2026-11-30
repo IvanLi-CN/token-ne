@@ -199,7 +199,7 @@
 
 - Method: Web component tests over the upstream editor with duplicate bindings, a `422` naming `models[i].*`, a failed system-model creation, and a rejected upstream write after creation.
 - covers: `REQ-MUM-003`、`REQ-MUM-015`
-- Pass condition: two rows bound to the same system model render `绑定冲突` on both rows with the other row's upstream model ID, mark both selectors `aria-invalid`, and a save issues no request and shows `必须各自唯一`; an option already used by another row names its holder; a `422` with `models[1].model_id` renders on row 2 and the block-level list still shows `models[1].model_id` and the request ID; a failed system-model creation shows the server message instead of a client-invented one and states that the upstream was not saved; a rejected upstream write after creating a model names that model under `上游未保存`, refreshes the model list, and a second save creates nothing new.
+- Pass condition: two rows bound to the same system model render `绑定冲突` on both rows with the other row's upstream model ID, mark both selectors `aria-invalid`, and a save issues no request and shows `绑定冲突`; an option already used by another row names its holder; a `422` with `models[1].model_id` renders on row 2 and the block-level list still shows `models[1].model_id` and the request ID; a failed system-model creation shows the server message instead of a client-invented one and states that the upstream was not saved; a rejected upstream write after creating a model names that model under `上游未保存`, refreshes the model list, and a second save creates nothing new.
 
 ## Related ADRs
 

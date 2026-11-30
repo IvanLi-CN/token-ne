@@ -2253,6 +2253,37 @@ th {
   font-size: 11px;
   line-height: 1.4;
 }
+.binding-error-text[type="button"] {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.binding-row[data-flash="true"] {
+  animation: binding-row-flash 1.2s ease-out;
+}
+@keyframes binding-row-flash {
+  0% {
+    outline: 2px solid color-mix(in srgb, var(--warning) 80%, transparent);
+    outline-offset: 0;
+  }
+  60% {
+    outline: 2px solid color-mix(in srgb, var(--warning) 40%, transparent);
+    outline-offset: 3px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .binding-row[data-flash="true"] {
+    outline: 2px solid var(--warning);
+    outline-offset: 2px;
+    animation: none;
+  }
+}
 .binding-upstream {
   display: flex;
   flex-wrap: wrap;
