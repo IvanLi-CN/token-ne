@@ -41,6 +41,11 @@ type fakeRepo struct {
 	saveModelErr      error
 	ingestFn          func(context.Context, usage.Batch) (usage.Result, error)
 	requests          []store.RequestSummary
+	overview          store.UsageOverview
+	points            []store.UsagePoint
+	groups            []store.UsageGroup
+	sources           []store.UsageSource
+	breakdownGroup    string
 	queryErr          error
 	injection         *bool
 }
@@ -66,13 +71,17 @@ func (f *fakeRepo) IngestUsage(ctx context.Context, b usage.Batch) (usage.Result
 	return usage.Result{}, nil
 }
 func (f *fakeRepo) UsageOverview(context.Context, store.UsageRange) (store.UsageOverview, error) {
-	return store.UsageOverview{}, f.queryErr
+	return f.overview, f.queryErr
 }
 func (f *fakeRepo) UsageTimeseries(context.Context, store.UsageRange, string) ([]store.UsagePoint, error) {
-	return []store.UsagePoint{}, f.queryErr
+	return append([]store.UsagePoint{}, f.points...), f.queryErr
 }
-func (f *fakeRepo) UsageBreakdown(context.Context, store.UsageRange, string) ([]store.UsageGroup, error) {
-	return []store.UsageGroup{}, f.queryErr
+func (f *fakeRepo) UsageBreakdown(_ context.Context, _ store.UsageRange, group string) ([]store.UsageGroup, error) {
+	f.breakdownGroup = group
+	return append([]store.UsageGroup{}, f.groups...), f.queryErr
+}
+func (f *fakeRepo) UsageSources(context.Context) ([]store.UsageSource, error) {
+	return append([]store.UsageSource{}, f.sources...), f.queryErr
 }
 func (f *fakeRepo) UsageRequests(_ context.Context, q store.RequestFilter) ([]store.RequestSummary, error) {
 	if f.queryErr != nil {
@@ -411,28 +420,66 @@ func TestUsageRequestCursorPagination(t *testing.T) {
 func TestUsageQueryResponseShapes(t *testing.T) {
 	_, repo, cfg, cookie := testAPI(t)
 	h := NewRouterWithUsage(cfg, repo, metrics.New())
-	for _, tc := range []struct{ path, want string }{
-		{"/api/overview", `"requests"`},
-		{"/api/usage/timeseries", `"data":[]`},
-		{"/api/usage/breakdown?group_by=model", `"data":[]`},
-		{"/api/requests/missing-request", `"code":"not_found"`},
+	at := time.Now().UTC().Truncate(time.Second)
+	totals := store.UsageTotals{Requests: 4, TotalTokens: json.Number("1500"), CostUSD: new(0.25),
+		CostKnownRequests: 3, SuccessRequests: 3, InputTokens: 900, TextInputTokens: 700, CachedInputTokens: 400,
+		CacheWriteTokens: 50, AudioInputTokens: 20, OutputTokens: 600, TextOutputTokens: 500, ReasoningTokens: 80,
+		AudioOutputTokens: 10}
+	repo.overview = store.UsageOverview{UsageTotals: totals, SuccessRate: 0.75, P95Latency: new(900),
+		P95TTFT: new(300), P50Latency: new(500), LatencySamples: 4, P50TTFT: new(120), TTFTSamples: 3}
+	repo.points = []store.UsagePoint{{Bucket: at, UsageTotals: totals}}
+	repo.groups = []store.UsageGroup{{Key: "model-a", UsageTotals: totals, CostPerMillionTokens: new(166.67)}}
+	repo.sources = []store.UsageSource{{Source: "core", Requests: 4, FirstOccurredAt: at, LastOccurredAt: at}}
+	dims := []string{"cost_known_requests", "cost_unknown_requests", "success_requests", "failure_requests",
+		"input_tokens", "text_input_tokens", "cached_input_tokens", "cache_write_tokens", "audio_input_tokens",
+		"output_tokens", "text_output_tokens", "reasoning_tokens", "audio_output_tokens"}
+	dimsWith := func(extra ...string) []string {
+		return append(append([]string{}, dims...), extra...)
+	}
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/api/overview", dimsWith("success_rate", "p95_latency_ms", "p95_ttft_ms", "p50_latency_ms", "latency_samples", "p50_ttft_ms", "ttft_samples")},
+		{"/api/usage/timeseries", dimsWith("bucket")},
+		{"/api/usage/breakdown?group_by=model", dimsWith("key", "cost_per_million_tokens")},
+		{"/api/usage/breakdown?group_by=source", dimsWith("key", "cost_per_million_tokens")},
+		{"/api/usage/sources", []string{"source", "requests", "first_occurred_at", "last_occurred_at"}},
 	} {
 		w := request(h, cfg, cookie, "GET", tc.path, "")
-		if tc.path == "/api/requests/missing-request" {
-			if w.Code != 404 {
-				t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
-			}
-		} else if w.Code != 200 {
+		if w.Code != 200 {
 			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
 		}
-		if !strings.Contains(w.Body.String(), tc.want) {
-			t.Fatalf("%s response shape: %s", tc.path, w.Body.String())
+		for _, want := range tc.want {
+			if !strings.Contains(w.Body.String(), `"`+want+`"`) {
+				t.Fatalf("%s missing %q: %s", tc.path, want, w.Body.String())
+			}
 		}
 		if strings.Contains(w.Body.String(), "messages") || strings.Contains(w.Body.String(), "request_body") {
 			t.Fatal("usage query exposed message content")
 		}
+		contract(t, strings.Split(tc.path, "?")[0], "GET", w)
+		if tc.path == "/api/usage/breakdown?group_by=source" && repo.breakdownGroup != "source" {
+			t.Fatalf("breakdown group not forwarded: %q", repo.breakdownGroup)
+		}
+	}
+
+	repo.groups, repo.points, repo.sources = nil, nil, nil
+	repo.overview = store.UsageOverview{}
+	for _, path := range []string{"/api/overview", "/api/usage/timeseries", "/api/usage/breakdown?group_by=source", "/api/usage/sources"} {
+		w := request(h, cfg, cookie, "GET", path, "")
+		if w.Code != 200 || path != "/api/overview" && !strings.Contains(w.Body.String(), `"data":[]`) {
+			t.Fatalf("%s empty result must be an array: %d %s", path, w.Code, w.Body.String())
+		}
+		contract(t, strings.Split(path, "?")[0], "GET", w)
+	}
+
+	w := request(h, cfg, cookie, "GET", "/api/requests/missing-request", "")
+	if w.Code != 404 || !strings.Contains(w.Body.String(), `"code":"not_found"`) {
+		t.Fatalf("missing request: %d %s", w.Code, w.Body.String())
 	}
 }
+
 func request(h http.Handler, cfg config.Config, cookie *http.Cookie, method, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.RemoteAddr = "192.0.2.5:1234"

@@ -4,83 +4,69 @@ import (
 	"context"
 	"testing"
 
-	"github.com/IvanLi-CN/token-ne/server/internal/cost"
 	"github.com/IvanLi-CN/token-ne/server/internal/usage"
 )
 
-func TestTokenUsageReconcilesDetailShapes(t *testing.T) {
+// Detail counters above the reported totals no longer reject the event or grow
+// the total: the text dimensions arrive explicitly, so the counter shape a
+// provider uses stops mattering to the cost.
+func TestUsageBillsExplicitTextDimensions(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		event  usage.Event
-		input  *int64
-		output *int64
+		mutate func(*usage.Event)
 	}{
-		{
-			name:  "openai subsets stay inside the reported totals",
-			event: usage.Event{InputTokens: int64p(1000), CachedInputTokens: int64p(800), OutputTokens: int64p(50), ReasoningTokens: int64p(20)},
-			input: int64p(1000), output: int64p(50),
-		},
-		{
-			name:  "cache creation reported outside input_tokens is added",
-			event: usage.Event{InputTokens: int64p(100), CachedInputTokens: int64p(50), CacheWriteTokens: int64p(100)},
-			input: int64p(250),
-		},
-		{
-			name:  "audio and reasoning reported outside output_tokens are added",
-			event: usage.Event{InputTokens: int64p(10), OutputTokens: int64p(10), AudioOutputTokens: int64p(5), ReasoningTokens: int64p(15)},
-			input: int64p(10), output: int64p(30),
-		},
-		{
-			name:  "equal detail sum is still the subset shape",
-			event: usage.Event{InputTokens: int64p(800), CachedInputTokens: int64p(800)},
-			input: int64p(800),
-		},
-		{
-			name:  "missing totals stay unknown",
-			event: usage.Event{CachedInputTokens: int64p(800)},
-		},
+		{"subset shape", func(e *usage.Event) {
+			input, text, cached, output, textOut := int64(1000), int64(800), int64(200), int64(500), int64(300)
+			e.InputTokens, e.TextInputTokens, e.CachedInputTokens = &input, &text, &cached
+			e.OutputTokens, e.TextOutputTokens = &output, &textOut
+		}},
+		{"details above the total", func(e *usage.Event) {
+			input, text, write, output, textOut := int64(100), int64(250), int64(100), int64(50), int64(50)
+			e.InputTokens, e.TextInputTokens, e.CacheWriteTokens = &input, &text, &write
+			e.OutputTokens, e.TextOutputTokens = &output, &textOut
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tokenUsage(context.Background(), tc.event)
-			if !sameInt64(got.Input, tc.input) || !sameInt64(got.Output, tc.output) {
-				t.Fatalf("input=%v output=%v, want input=%v output=%v", value(got.Input), value(got.Output), value(tc.input), value(tc.output))
+			batch := validUsageBatch()
+			tc.mutate(&batch.Events[0])
+			result := ingestFixture(t, batch)
+			// The fixture profile prices every dimension at zero, so a priced
+			// event is exactly a zero cost: nil would mean the text dimension was
+			// still derived and rejected.
+			if result.Inserted[0].Cost == nil || *result.Inserted[0].Cost != "0.000000" {
+				t.Fatalf("cost = %v, want a priced event", result.Inserted[0].Cost)
 			}
 		})
 	}
 }
 
-// A provider that reports cache creation outside prompt_tokens must still be
-// billable; before the reconciliation the negative text input rejected the
-// whole usage batch. Cache reads above input_tokens stay a subset violation
-// that Decode rejects, so the reconciled shape uses cache writes.
-func TestTokenUsageKeepsCacheWriteOutsideInputBillable(t *testing.T) {
-	event := usage.Event{
-		EventID:     "0193f0c2-7b1a-7c3e-9f00-000000000001",
-		InputTokens: int64p(100), CachedInputTokens: int64p(50), CacheWriteTokens: int64p(100),
-		OutputTokens: int64p(50),
-	}
-	u := tokenUsage(context.Background(), event)
-	price := "1"
-	got, fits := cost.Calculate(cost.Prices{Input: &price, Cached: &price, CacheWrite: &price, Output: &price}, nil, u)
-	if !fits || got == nil {
-		t.Fatalf("cost = %v fits=%v", got, fits)
-	}
-	// (100 text + 50 cached + 100 cache write + 50 output) / 1e6 USD at $1/Mtok.
-	if *got != "0.000300" {
-		t.Fatalf("cost = %s, want 0.000300", *got)
+// A usage row without an explicit text dimension is still stored, but its cost
+// stays unknown: the control plane never guesses the dimension by subtraction.
+func TestUsageWithoutTextDimensionsStoresUnknownCost(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*usage.Event)
+	}{
+		{"missing text input", func(e *usage.Event) { e.TextInputTokens = nil }},
+		{"missing text output", func(e *usage.Event) { e.TextOutputTokens = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			batch := validUsageBatch()
+			tc.mutate(&batch.Events[0])
+			result := ingestFixture(t, batch)
+			if result.Inserted[0].Cost != nil {
+				t.Fatalf("cost = %q, want unknown", *result.Inserted[0].Cost)
+			}
+		})
 	}
 }
 
-func sameInt64(a, b *int64) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
+func ingestFixture(t *testing.T, batch usage.Batch) usage.Result {
+	t.Helper()
+	tx := &usageTxFake{}
+	result, err := NewUsageInserter(usagePoolFake{tx}).IngestUsage(context.Background(), batch)
+	if err != nil || !tx.committed || tx.rolled || len(result.Inserted) != 1 {
+		t.Fatalf("result=%+v err=%v committed=%v rolled=%v", result, err, tx.committed, tx.rolled)
 	}
-	return *a == *b
-}
-
-func value(v *int64) any {
-	if v == nil {
-		return nil
-	}
-	return *v
+	return result
 }

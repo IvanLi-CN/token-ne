@@ -25,20 +25,33 @@ type Tier struct {
 
 // Usage is the token accounting of one request. Input includes cached and cache
 // write tokens; Output includes audio and reasoning tokens, mirroring the
-// OpenAI-compatible usage object.
+// OpenAI-compatible usage object. TextInput and TextOutput are the tokens that
+// bill at the text rates, and the caller must report them: providers disagree
+// on whether the detail counters are subsets of the totals, so deriving the
+// text dimensions by subtraction goes negative for the separate-counter shape.
 type Usage struct {
+	TextInput, TextOutput                                           *int64
 	Input, Cached, CacheWrite, AudioIn, AudioOut, Reasoning, Output *int64
 }
 
 // Calculate returns decimal USD rounded to the nearest microdollar.
 // Missing prices matter only for token categories with nonzero usage.
 // Missing input or output counts leave the cost unknown but are not an error.
+// Missing text dimensions leave the usage unpriceable: no safe subtraction
+// exists for the separate-counter shape, so refusing beats guessing.
 // The applicable tier is the highest threshold at or below the prompt size.
+// The boolean reports whether the usage was priceable. With both totals and
+// both text dimensions present it only turns false for a negative counter or a
+// cost beyond the numeric(14,6) range.
 func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 	if u.Input == nil || u.Output == nil {
 		return nil, true
 	}
-	input, cached, write, audioIn, audioOut, reasoning, output := *u.Input, int64(0), int64(0), int64(0), int64(0), int64(0), *u.Output
+	if u.TextInput == nil || u.TextOutput == nil {
+		return nil, false
+	}
+	input, textInput, textOutput, output := *u.Input, *u.TextInput, *u.TextOutput, *u.Output
+	cached, write, audioIn, audioOut, reasoning := int64(0), int64(0), int64(0), int64(0), int64(0)
 	if u.Cached != nil {
 		cached = *u.Cached
 	}
@@ -54,12 +67,7 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 	if u.Reasoning != nil {
 		reasoning = *u.Reasoning
 	}
-	if cached < 0 || write < 0 || audioIn < 0 || audioOut < 0 || reasoning < 0 || output < 0 {
-		return nil, false
-	}
-	textInput := input - cached - write - audioIn
-	textOutput := output - audioOut - reasoning
-	if textInput < 0 || textOutput < 0 {
+	if textInput < 0 || textOutput < 0 || cached < 0 || write < 0 || audioIn < 0 || audioOut < 0 || reasoning < 0 || output < 0 {
 		return nil, false
 	}
 

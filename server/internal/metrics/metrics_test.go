@@ -13,10 +13,11 @@ import (
 func TestMetricsLabelsAreBoundedAndOmitIdentities(t *testing.T) {
 	r := New()
 	d := 100
+	stream, endpoint := true, "/v1/chat/completions"
 	result := usage.Result{Inserted: []usage.AcceptedEvent{{Event: usage.Event{
 		EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "private-request",
-		CoreVersion: "0.2.0", CoreInstance: "0193f0c2-7b1a-7c3e-9f00-000000000002",
-		RequestedModel: strPtr("gpt-5"), Endpoint: "/v1/chat/completions", Stream: true, Outcome: "success",
+		CoreVersion: strPtr("0.2.0"), CoreInstance: strPtr("0193f0c2-7b1a-7c3e-9f00-000000000002"),
+		RequestedModel: strPtr("gpt-5"), Endpoint: &endpoint, Stream: &stream, Outcome: "success",
 		AttemptCount: 2, Duration: &d,
 	}, ModelLabel: "gpt-5", VersionLabel: "0.2.0", UpstreamLabel: "primary"}}}
 	r.Committed(result, time.Millisecond, time.Now())

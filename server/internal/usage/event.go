@@ -20,11 +20,14 @@ type Event struct {
 	EventID         string    `json:"event_id"`
 	RequestID       string    `json:"request_id"`
 	OccurredAt      time.Time `json:"occurred_at"`
-	CoreVersion     string    `json:"core_version"`
-	CoreInstance    string    `json:"core_instance"`
+	// CoreVersion, CoreInstance, Endpoint and Stream describe the gateway
+	// attempt that produced the event; imported history has no gateway and
+	// leaves them empty, so they are optional on the wire.
+	CoreVersion     *string   `json:"core_version"`
+	CoreInstance    *string   `json:"core_instance"`
 	DownstreamKeyID *string   `json:"downstream_key_id"`
 	UpstreamID      *string   `json:"upstream_id"`
-	Endpoint        string    `json:"endpoint"`
+	Endpoint        *string   `json:"endpoint"`
 	RequestedModel  *string   `json:"requested_model"`
 	ResolvedModel   *string   `json:"resolved_model"`
 	UpstreamModel   *string   `json:"upstream_model"`
@@ -34,7 +37,7 @@ type Event struct {
 	// no upstream attempt omit both.
 	EgressMode          *string `json:"egress_mode"`
 	EgressProxyID       *string `json:"egress_proxy_id"`
-	Stream              bool    `json:"stream"`
+	Stream              *bool   `json:"stream"`
 	HTTPStatus          *int    `json:"http_status"`
 	StatusRewrittenFrom *int    `json:"status_rewritten_from"`
 	Outcome             string  `json:"outcome"`
@@ -42,6 +45,8 @@ type Event struct {
 	ErrorCode           *string `json:"error_code"`
 	ErrorMessage        *string `json:"error_message"`
 	AttemptCount        int     `json:"attempt_count"`
+	TextInputTokens     *int64  `json:"text_input_tokens"`
+	TextOutputTokens    *int64  `json:"text_output_tokens"`
 	InputTokens         *int64  `json:"input_tokens"`
 	CachedInputTokens   *int64  `json:"cached_input_tokens"`
 	CacheWriteTokens    *int64  `json:"cache_write_tokens"`
@@ -126,7 +131,7 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 		if err := json.Unmarshal(raw, e); err != nil {
 			return bad("invalid usage event field type")
 		}
-		for _, name := range []string{"event_id", "request_id", "occurred_at", "core_version", "core_instance", "endpoint", "stream", "outcome", "attempt_count"} {
+		for _, name := range []string{"event_id", "request_id", "occurred_at", "outcome", "attempt_count"} {
 			if val := fields[name]; val == nil || string(val) == "null" {
 				return Batch{}, EventProblem(i, name, "is required and cannot be null")
 			}
@@ -147,7 +152,7 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if !CanonicalUUID(e.EventID, true) {
 		return "event_id", "must be a canonical UUIDv7"
 	}
-	if e.CoreInstance != instance {
+	if e.CoreInstance != nil && *e.CoreInstance != instance {
 		return "core_instance", "must match the batch instance"
 	}
 	if !utc(e.OccurredAt) || e.OccurredAt.After(now.Add(5*time.Minute)) {
@@ -166,7 +171,7 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 		value    *string
 		min, max int
 	}{
-		{"request_id", &e.RequestID, 1, 128}, {"core_version", &e.CoreVersion, 1, 128}, {"endpoint", &e.Endpoint, 1, 256},
+		{"request_id", &e.RequestID, 1, 128}, {"core_version", e.CoreVersion, 1, 128}, {"endpoint", e.Endpoint, 1, 256},
 		{"requested_model", e.RequestedModel, 0, 256}, {"resolved_model", e.ResolvedModel, 1, 256}, {"upstream_model", e.UpstreamModel, 0, 256},
 		{"error_code", e.ErrorCode, 0, 128}, {"error_message", e.ErrorMessage, 0, 1024},
 	} {
@@ -242,13 +247,14 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 			return v.name, "must be between 0 and 86400000"
 		}
 	}
-	if !e.Stream && e.TTFT != nil {
+	if e.Stream != nil && !*e.Stream && e.TTFT != nil {
 		return "ttft_ms", "must be null for a non-streaming request"
 	}
 	for _, v := range []struct {
 		name  string
 		value *int64
 	}{
+		{"text_input_tokens", e.TextInputTokens}, {"text_output_tokens", e.TextOutputTokens},
 		{"input_tokens", e.InputTokens}, {"cached_input_tokens", e.CachedInputTokens},
 		{"cache_write_tokens", e.CacheWriteTokens}, {"audio_input_tokens", e.AudioInputTokens},
 		{"audio_output_tokens", e.AudioOutputTokens}, {"output_tokens", e.OutputTokens},

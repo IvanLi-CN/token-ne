@@ -25,6 +25,20 @@ pub struct UsageTokens {
     pub output: Option<u64>,
     pub reasoning: Option<u64>,
     pub total: Option<u64>,
+    pub text_input: Option<u64>,
+    pub text_output: Option<u64>,
+}
+
+/// The tokens that bill at the plain text rates: the inclusive total minus every
+/// detail counter that has its own rate. A negative result means the provider's
+/// details exceed its own total, so the dimension is unknown rather than zero —
+/// the control plane stores it empty instead of guessing.
+fn text_part(total: Option<u64>, details: &[Option<u64>]) -> Option<u64> {
+    total.and_then(|total| {
+        details
+            .iter()
+            .try_fold(total, |left, detail| left.checked_sub(detail.unwrap_or(0)))
+    })
 }
 
 impl UsageTokens {
@@ -57,20 +71,25 @@ impl UsageTokens {
         } else {
             usage["total_tokens"].as_u64()
         };
+        let audio_input = usage["input_tokens_details"]["audio_tokens"]
+            .as_u64()
+            .or_else(|| usage["prompt_tokens_details"]["audio_tokens"].as_u64());
+        let audio_output = usage["output_tokens_details"]["audio_tokens"]
+            .as_u64()
+            .or_else(|| usage["completion_tokens_details"]["audio_tokens"].as_u64());
+        let reasoning = usage["output_tokens_details"]["reasoning_tokens"]
+            .as_u64()
+            .or_else(|| usage["completion_tokens_details"]["reasoning_tokens"].as_u64());
         let tokens = Self {
+            text_input: text_part(input, &[cached_input, cache_write, audio_input]),
+            text_output: text_part(output, &[audio_output, reasoning]),
             input,
             cached_input,
             output,
             cache_write,
-            audio_input: usage["input_tokens_details"]["audio_tokens"]
-                .as_u64()
-                .or_else(|| usage["prompt_tokens_details"]["audio_tokens"].as_u64()),
-            audio_output: usage["output_tokens_details"]["audio_tokens"]
-                .as_u64()
-                .or_else(|| usage["completion_tokens_details"]["audio_tokens"].as_u64()),
-            reasoning: usage["output_tokens_details"]["reasoning_tokens"]
-                .as_u64()
-                .or_else(|| usage["completion_tokens_details"]["reasoning_tokens"].as_u64()),
+            audio_input,
+            audio_output,
+            reasoning,
             total,
         };
         (tokens != Self::default()).then_some(tokens)
@@ -526,6 +545,9 @@ mod tests {
         assert_eq!(tokens.cache_write, Some(200));
         assert_eq!(tokens.output, Some(50));
         assert_eq!(tokens.total, Some(1550));
+        // 1500 input - 300 cached - 200 write; 50 output - 0 reasoning.
+        assert_eq!(tokens.text_input, Some(1000));
+        assert_eq!(tokens.text_output, Some(50));
     }
 
     #[test]
@@ -540,5 +562,23 @@ mod tests {
         assert_eq!(tokens.input, Some(1000));
         assert_eq!(tokens.cached_input, Some(200));
         assert_eq!(tokens.total, Some(1050));
+        assert_eq!(tokens.text_input, Some(800));
+        assert_eq!(tokens.text_output, Some(50));
+    }
+
+    #[test]
+    fn details_above_the_total_leave_the_text_dimension_unknown() {
+        // Anthropic-shaped counters reported outside the total are the shape
+        // that used to make the subtraction go negative.
+        let tokens = UsageTokens::from_json(&json!({
+            "prompt_tokens": 100,
+            "prompt_tokens_details": {"cached_tokens": 900},
+            "completion_tokens": 10,
+            "total_tokens": 110
+        }))
+        .unwrap();
+        assert_eq!(tokens.input, Some(100));
+        assert_eq!(tokens.text_input, None);
+        assert_eq!(tokens.text_output, Some(10));
     }
 }

@@ -33,7 +33,14 @@ import {
   updateUpstream,
   type VersionInput,
 } from "./state";
-import { breakdown, type DemoInterval, requestDetail, summarize, timeseries } from "./usage";
+import {
+  breakdown,
+  type DemoInterval,
+  requestDetail,
+  sources,
+  summarize,
+  timeseries,
+} from "./usage";
 
 const requestId = "demo-scene-request";
 
@@ -188,7 +195,7 @@ const routes: Route[] = [
     pattern: /^\/overview$/,
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);
-      return json(summarize(state.requests, from, to));
+      return json(summarize(state.requests, from, to, call.url.searchParams.get("source")));
     },
   },
   {
@@ -197,7 +204,8 @@ const routes: Route[] = [
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);
       const interval = (call.url.searchParams.get("interval") ?? "1h") as DemoInterval;
-      return json({ data: timeseries(state.requests, from, to, interval) });
+      const source = call.url.searchParams.get("source");
+      return json({ data: timeseries(state.requests, from, to, interval, source) });
     },
   },
   {
@@ -205,9 +213,16 @@ const routes: Route[] = [
     pattern: /^\/usage\/breakdown$/,
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);
-      const group = call.url.searchParams.get("group_by") === "upstream" ? "upstream" : "model";
-      return json({ data: breakdown(state.requests, from, to, group) });
+      const requested = call.url.searchParams.get("group_by");
+      const group = requested === "upstream" || requested === "source" ? requested : "model";
+      const source = call.url.searchParams.get("source");
+      return json({ data: breakdown(state.requests, from, to, group, source) });
     },
+  },
+  {
+    method: "GET",
+    pattern: /^\/usage\/sources$/,
+    handler: (state) => json({ data: sources(state.requests) }),
   },
   {
     method: "GET",

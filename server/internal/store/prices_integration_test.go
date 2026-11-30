@@ -101,11 +101,14 @@ func testModel(t *testing.T, ctx context.Context, s *Store, id string, b Billing
 }
 
 func testEvent(instance, version, model string, upstream *string, input, cached, output int64) usage.Event {
+	textInput := input - cached
+	stream, endpoint := false, "/v1/chat/completions"
 	return usage.Event{
 		EventID: uuid.NewString(), RequestID: "req-" + uuid.NewString(), OccurredAt: time.Now().UTC(),
-		CoreVersion: version, CoreInstance: instance, UpstreamID: upstream,
-		Endpoint: "/v1/chat/completions", RequestedModel: &model, ResolvedModel: &model, Stream: false,
+		CoreVersion: &version, CoreInstance: &instance, UpstreamID: upstream,
+		Endpoint: &endpoint, RequestedModel: &model, ResolvedModel: &model, Stream: &stream,
 		Outcome: "success", AttemptCount: 1,
+		TextInputTokens: int64p(textInput), TextOutputTokens: int64p(output),
 		InputTokens: int64p(input), CachedInputTokens: int64p(cached), OutputTokens: int64p(output),
 	}
 }

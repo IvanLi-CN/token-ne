@@ -2,11 +2,31 @@ import { useState } from "react";
 import { Button, Input } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 
-export const presets = ["今天", "昨天", "近 24 小时", "近 7 天", "自定义"] as const;
+export const presets = [
+  "今天",
+  "昨天",
+  "近 24 小时",
+  "近 7 天",
+  "近 30 天",
+  "近 90 天",
+  "近 1 年",
+  "全部历史",
+  "自定义",
+] as const;
 export type Preset = (typeof presets)[number];
 export type Window = { from: string; to: string };
 export type TimeRange = { preset: Exclude<Preset, "自定义"> } | ({ preset: "自定义" } & Window);
 const day = 86_400_000;
+
+/** Rolling presets measure back from now; `全部历史` sends exactly the backend's 1825-day maximum. */
+const rollingDays = {
+  "近 24 小时": 1,
+  "近 7 天": 7,
+  "近 30 天": 30,
+  "近 90 天": 90,
+  "近 1 年": 365,
+  全部历史: 1825,
+} as const;
 
 export function rangeWindow(range: TimeRange, now = new Date()): Window {
   if (range.preset === "自定义") return { from: range.from, to: range.to };
@@ -21,10 +41,8 @@ export function rangeWindow(range: TimeRange, now = new Date()): Window {
       to: midnight.toISOString(),
     };
   }
-  const from =
-    range.preset === "今天"
-      ? midnight
-      : new Date(+now - day * (range.preset === "近 7 天" ? 7 : 1));
+  if (range.preset === "今天") return { from: midnight.toISOString(), to: now.toISOString() };
+  const from = new Date(+now - day * rollingDays[range.preset]);
   return { from: from.toISOString(), to: now.toISOString() };
 }
 
@@ -65,8 +83,8 @@ export function RangeControl({
             const form = new FormData(event.currentTarget);
             const from = new Date(String(form.get("from")));
             const to = new Date(String(form.get("to")));
-            if (!(+from < +to && +to <= Date.now() && +to - +from <= 30 * day)) {
-              setError("请选择过去 30 天以内的有效时段，结束时间不得晚于现在。");
+            if (!(+from < +to && +to <= Date.now() && +to - +from <= 1825 * day)) {
+              setError("请选择过去 1825 天以内的有效时段，结束时间不得晚于现在。");
               return;
             }
             setError("");

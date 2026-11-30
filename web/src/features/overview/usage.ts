@@ -1,14 +1,53 @@
 import { ApiError, apiRequest } from "../../lib/api";
 import type { Window } from "./time-range";
 
-export type Totals = { requests?: number; total_tokens?: number; cost_usd?: number | null };
-type Overview = Totals & {
-  success_rate?: number;
-  p95_latency_ms?: number;
-  p95_ttft_ms?: number | null;
+/**
+ * Aggregate usage shape shared by overview, timeseries and breakdown rows.
+ *
+ * Fields stay optional on read: demo fixtures and older payloads legitimately
+ * omit the token dimension, and the stats page distinguishes "absent" from
+ * "zero" where it matters (cost).
+ */
+export type UsageTotals = {
+  requests?: number;
+  total_tokens?: number;
+  cost_usd?: number | null;
+  cost_known_requests?: number;
+  cost_unknown_requests?: number;
+  success_requests?: number;
+  failure_requests?: number;
+  input_tokens?: number;
+  text_input_tokens?: number;
+  cached_input_tokens?: number;
+  /** Cached counter restricted to rows that also recorded input_tokens. */
+  cached_input_tokens_paired?: number;
+  cache_write_tokens?: number;
+  audio_input_tokens?: number;
+  output_tokens?: number;
+  text_output_tokens?: number;
+  reasoning_tokens?: number;
+  audio_output_tokens?: number;
 };
-export type UsagePoint = Totals & { bucket: string };
-export type UsageGroup = Totals & { key: string };
+export type Overview = UsageTotals & {
+  success_rate?: number;
+  p50_latency_ms?: number | null;
+  p95_latency_ms?: number | null;
+  latency_samples?: number;
+  p50_ttft_ms?: number | null;
+  p95_ttft_ms?: number | null;
+  ttft_samples?: number;
+};
+export type UsagePoint = UsageTotals & { bucket: string };
+export type UsageGroup = UsageTotals & {
+  key: string;
+  cost_per_million_tokens?: number | null;
+};
+export type UsageSource = {
+  source: string;
+  requests: number;
+  first_occurred_at: string;
+  last_occurred_at: string;
+};
 
 export function requireRows<T>(result: { data: T[] }) {
   if (!Array.isArray(result?.data))
@@ -31,23 +70,40 @@ export const displayMs = (value: number | null | undefined) =>
 export const displayTime = (value: string | null | undefined) =>
   value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
 
+function rangeParams(range: Window, source?: string | null) {
+  const params = new URLSearchParams(range);
+  if (source) params.set("source", source);
+  return params;
+}
+
 export const usageApi = {
-  overview: async (range: Window, signal: AbortSignal) => {
-    const result = await apiRequest<Overview>(`/overview?${new URLSearchParams(range)}`, {
+  overview: async (range: Window, signal: AbortSignal, source?: string | null) => {
+    const result = await apiRequest<Overview>(`/overview?${rangeParams(range, source)}`, {
       signal,
     });
     if (typeof result?.requests !== "number")
       throw new ApiError(502, "invalid_response", "总览接口未返回请求数。");
     return result;
   },
-  series: (range: Window, interval: string, signal: AbortSignal) =>
-    apiRequest<{ data: UsagePoint[] }>(
-      `/usage/timeseries?${new URLSearchParams({ ...range, interval })}`,
-      { signal },
-    ).then(requireRows),
-  breakdown: (range: Window, group_by: "model" | "upstream", signal: AbortSignal) =>
-    apiRequest<{ data: UsageGroup[] }>(
-      `/usage/breakdown?${new URLSearchParams({ ...range, group_by })}`,
-      { signal },
-    ).then(requireRows),
+  series: (range: Window, interval: string, signal: AbortSignal, source?: string | null) => {
+    const params = rangeParams(range, source);
+    params.set("interval", interval);
+    return apiRequest<{ data: UsagePoint[] }>(`/usage/timeseries?${params}`, { signal }).then(
+      requireRows,
+    );
+  },
+  breakdown: (
+    range: Window,
+    group_by: "model" | "upstream",
+    signal: AbortSignal,
+    source?: string | null,
+  ) => {
+    const params = rangeParams(range, source);
+    params.set("group_by", group_by);
+    return apiRequest<{ data: UsageGroup[] }>(`/usage/breakdown?${params}`, { signal }).then(
+      requireRows,
+    );
+  },
+  sources: (signal: AbortSignal) =>
+    apiRequest<{ data: UsageSource[] }>("/usage/sources", { signal }).then(requireRows),
 };

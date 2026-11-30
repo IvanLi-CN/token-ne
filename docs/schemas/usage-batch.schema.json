@@ -43,17 +43,7 @@
     },
     "event": {
       "type": "object",
-      "required": [
-        "event_id",
-        "request_id",
-        "occurred_at",
-        "core_version",
-        "core_instance",
-        "endpoint",
-        "stream",
-        "outcome",
-        "attempt_count"
-      ],
+      "required": ["event_id", "request_id", "occurred_at", "outcome", "attempt_count"],
       "additionalProperties": true,
       "properties": {
         "event_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
@@ -136,6 +126,8 @@
         "attempt_count": { "type": "integer", "minimum": 0, "maximum": 10 },
         "request_bytes": { "$ref": "#/$defs/nullableInteger" },
         "response_bytes": { "$ref": "#/$defs/nullableInteger" },
+        "text_input_tokens": { "$ref": "#/$defs/nullableInteger" },
+        "text_output_tokens": { "$ref": "#/$defs/nullableInteger" },
         "input_tokens": { "$ref": "#/$defs/nullableInteger" },
         "cached_input_tokens": { "$ref": "#/$defs/nullableInteger" },
         "cache_write_tokens": { "$ref": "#/$defs/nullableInteger" },

@@ -31,6 +31,10 @@ pub struct UsageEvent {
     pub attempt_count: u32,
     pub request_bytes: u64,
     pub response_bytes: u64,
+    /// 未缓存文本输入；provider 明细超过总量时省略。
+    pub text_input_tokens: Option<u64>,
+    /// 非推理非音频文本输出；同上。
+    pub text_output_tokens: Option<u64>,
     pub input_tokens: Option<u64>,
     pub cached_input_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
@@ -104,6 +108,8 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         attempt_count: f.attempts,
         request_bytes: f.request_bytes as u64,
         response_bytes: f.response_bytes,
+        text_input_tokens: tokens.text_input,
+        text_output_tokens: tokens.text_output,
         input_tokens: tokens.input,
         cached_input_tokens: tokens.cached_input,
         cache_write_tokens: tokens.cache_write,

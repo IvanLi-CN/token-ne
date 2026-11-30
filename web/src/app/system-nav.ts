@@ -27,6 +27,7 @@ export interface SystemSection {
  */
 export const mainSections: readonly MainSection[] = [
   { to: "/", label: "总览" },
+  { to: "/stats", label: "统计" },
   { to: "/requests", label: "请求" },
   { to: "/models", label: "Models" },
   { to: "/upstreams", label: "Upstreams" },
@@ -50,6 +51,7 @@ export const systemSections: readonly SystemSection[] = [
 
 const pageTitles: Record<string, string> = {
   "/": "总览",
+  "/stats": "统计",
   "/requests": "请求",
   "/models": "Models",
   "/upstreams": "Upstreams",
