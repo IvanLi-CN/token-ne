@@ -12,10 +12,10 @@
 
 - Requirement coverage:
   - `REQ-FEAT-001`：`server/internal/config/config.go`、`server/internal/httpapi/{models,upstreams,catalog,version}.go`、`ops/compose.yaml`。
-  - `REQ-FEAT-002`/`003`/`010`：`server/internal/features`、`server/internal/store/{features.go,types.go}`、`server/migrations/00016_feature_states.sql`、`server/internal/httpapi/features.go`。
+  - `REQ-FEAT-002`/`003`/`010`：`server/internal/features`、`server/internal/store/{features.go,types.go}`、`server/migrations/00019_feature_states.sql`、`server/internal/httpapi/features.go`。
   - `REQ-FEAT-004`/`005`/`006`：`web/src/features/features/*`、`web/src/features/prices/{page,feature}.tsx`、`web/src/app/{system-nav,system-layout,shell}.tsx`。
   - `REQ-FEAT-007`：`server/internal/httpapi/{price_sync,price_catalog}.go`。
-  - `REQ-FEAT-008`：`server/migrations/00016_feature_states.sql`。
+  - `REQ-FEAT-008`：`server/migrations/00019_feature_states.sql`。
   - `REQ-FEAT-009`：`web/src/features/cores/data-plane-settings.tsx` 保持本地开关，功能中心不注册该 key。
 - Verification commands:
   - `cd server && go test ./internal/httpapi ./internal/config ./internal/store ./migrations`

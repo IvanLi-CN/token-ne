@@ -17,7 +17,7 @@
 
 ## Related Changes
 
-- 实现：`server/migrations/00016_feature_states.sql`，`server/internal/features`，`server/internal/httpapi/features.go`，`web/src/features/features/*`，`web/src/features/prices/feature.tsx`。
+- 实现：`server/migrations/00019_feature_states.sql`，`server/internal/features`，`server/internal/httpapi/features.go`，`web/src/features/features/*`，`web/src/features/prices/feature.tsx`。
 - 兼容性：删除 `SECOND_PHASE_MODEL_MANAGEMENT`，管理 API 始终使用当前契约；这是破坏性变更，需要主版本提升。
 
 ## References
