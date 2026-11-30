@@ -18,6 +18,10 @@
   --error: #bd3c36;
   --success: #227a45;
   --on-primary: #ffffff;
+  /* Tooltips stay dark in both themes: a light bubble reads as a stray panel. */
+  --tooltip-bg: oklch(30% 0.02 260);
+  --tooltip-fg: #f4f7fd;
+  --tooltip-border: oklch(38% 0.02 260);
   --mono: "SFMono-Regular", Consolas, monospace;
   --radius-control: 10px;
   --radius-card: 14px;
@@ -47,6 +51,9 @@
   --error: #ff9990;
   --success: #57c184;
   --on-primary: #192541;
+  --tooltip-bg: #2b3548;
+  --tooltip-fg: #e7ecf6;
+  --tooltip-border: #3d4a63;
 }
 @theme inline {
   --color-surface: var(--surface);
@@ -447,16 +454,18 @@ tr[aria-grabbed="true"] {
   z-index: 120;
   max-width: 280px;
   padding: 6px 9px;
-  border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent);
+  border: 1px solid var(--tooltip-border);
   border-radius: 8px;
-  background: var(--fg);
-  color: var(--surface);
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
   font-size: 12px;
   line-height: 1.5;
-  box-shadow: 0 8px 24px #0b152a33;
+  box-shadow: 0 8px 24px color-mix(in srgb, #0b152a 35%, transparent);
 }
 .tooltip-arrow {
-  fill: var(--fg);
+  fill: var(--tooltip-bg);
+  stroke: var(--tooltip-border);
+  stroke-width: 1;
 }
 kbd {
   font: 10px var(--mono);
