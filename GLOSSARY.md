@@ -68,6 +68,10 @@ _Avoid_: Upstream model name, catalog entry, route
 一条上下游模型之间的转换关系：把系统模型转换为该上游实际认得的模型 ID，含启用开关。它解决上游命名不统一的问题，是候选与发往上游名称的唯一依据；同一上游内，一条上游模型与一条系统模型各自至多出现一次。
 _Avoid_: Capability, capability relation, model mapping
 
+**Binding conflict**:
+同一上游内两条绑定复用同一个系统模型或同一个上游模型 ID 的状态；它违反绑定的唯一性，不能保存，只能改绑或删除其中一条。
+_Avoid_: Duplicate row, duplicate model
+
 **Upstream model catalog**:
 某个上游最近一次成功同步得到的模型发现结果；同步和刷新目录不会创建系统模型或绑定，只有显式保存才会。
 _Avoid_: Upstream model binding, model route, public model list
