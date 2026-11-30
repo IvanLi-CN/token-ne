@@ -95,6 +95,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("GET /api/settings/auth", a.protect(a.getAuthSettings))
 	m.HandleFunc("PUT /api/settings/auth", a.protect(a.updateAuthSettings))
 	m.HandleFunc("POST /api/settings/auth/test", a.protect(a.testAuthSettings))
+	registerFeatures(m, a)
 	m.HandleFunc("GET /api/models", a.protect(a.listModels))
 	m.HandleFunc("POST /api/models", a.protect(a.saveModel))
 	m.HandleFunc("GET /api/models/{model_id}", a.protect(a.getModel))
@@ -266,7 +267,7 @@ func decodeStrict(w http.ResponseWriter, r *http.Request, dst any, forbidden []s
 	return decodeObject(w, r, obj, b, dst, required, nil)
 }
 
-// registerUnavailable keeps a phase-two surface addressable when the configured
+// registerUnavailable keeps a management surface addressable when the configured
 // repository does not implement it. A silent 404 would look like a client bug
 // instead of a server capability gap.
 func registerUnavailable(m *http.ServeMux, a *API, patterns ...string) {

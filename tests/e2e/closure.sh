@@ -115,7 +115,6 @@ MASTER_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" \
 METRICS_TOKEN="closure-metrics-token" \
 CORE_CONTROL_TOKEN="$CONTROL_TOKEN" \
 ALLOW_PRIVATE_UPSTREAMS=true \
-SECOND_PHASE_MODEL_MANAGEMENT=true \
 CONTROL_PLANE_URL="$ORIGIN" \
 CORE_SPOOL_DIR="$TMP/core-state/spool" \
 CORE_IMAGE_REPOSITORY="localhost:5000/token-ne-core-e2e" \
@@ -159,6 +158,9 @@ expect_code() { # got want label file
 echo "closure: admin login"
 expect_code "$(call POST /api/auth/login "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASSWORD\"}" "$TMP/login.json")" 200 "login" "$TMP/login.json"
 jq -e '.username == "'"$ADMIN_USER"'"' "$TMP/login.json" >/dev/null || fail "unexpected login payload"
+echo "closure: enabling price sync"
+expect_code "$(call PUT /api/features/prices.sync "{\"enabled\":true,\"expected_revision\":0}" "$TMP/feature.json")" 200 "enable price sync" "$TMP/feature.json"
+jq -e '.key == "prices.sync" and .enabled == true' "$TMP/feature.json" >/dev/null || fail "feature switch: $(cat "$TMP/feature.json")"
 
 echo "closure: registering the core version and instance"
 CORE_VERSION="$(cd "$ROOT/core" && cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"

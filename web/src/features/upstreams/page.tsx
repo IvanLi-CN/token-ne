@@ -3,7 +3,6 @@ import { CheckCircle2, Loader2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useMatch, useNavigate } from "react-router";
-import { usePhaseFeatures } from "../../app/phase";
 import type { Column } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
 import {
@@ -75,7 +74,6 @@ function UpstreamEditor({
   draft,
   initialCapabilities,
   initialFetch,
-  secondPhase,
   onClose,
   onSaved,
 }: {
@@ -83,7 +81,6 @@ function UpstreamEditor({
   draft?: UpstreamDraft;
   initialCapabilities?: readonly Capability[];
   initialFetch?: ModelFetchState;
-  secondPhase: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -255,7 +252,7 @@ function UpstreamEditor({
       enabled: state.enabled,
       egress_proxy_id: egressProxyId || null,
       models: capabilities,
-      ...(secondPhase ? { capabilities_revision: revision } : {}),
+      capabilities_revision: revision,
       ...Object.fromEntries(
         timeouts
           .filter(([key]) => data.get(key) !== "")
@@ -536,7 +533,7 @@ function UpstreamEditor({
               {reloadNote}
             </p>
           )}
-          {secondPhase && upstream && (
+          {upstream && (
             <ModelRouteScopePanel
               caption={`模型路由（${upstream.name}）`}
               title="模型路由"
@@ -552,11 +549,7 @@ function UpstreamEditor({
             <Button
               className="rounded-xl"
               type="submit"
-              disabled={
-                pending ||
-                !models.isSuccess ||
-                (secondPhase && upstream != null && revision == null)
-              }
+              disabled={pending || !models.isSuccess || (upstream != null && revision == null)}
             >
               {pending ? "保存中…" : "保存上游"}
             </Button>
@@ -635,7 +628,6 @@ export default function UpstreamsPage() {
   const draft = locationState?.upstreamDraft;
   const initialCapabilities = locationState?.initialCapabilities;
   const initialFetchState = locationState?.initialFetchState;
-  const { secondPhase } = usePhaseFeatures();
   const upstreams = useQuery({
     queryKey: queryKeys.upstreams,
     queryFn: ({ signal }) => upstreamsApi.list(signal),
@@ -681,20 +673,13 @@ export default function UpstreamsPage() {
       setBatchPending(false);
     }
   }
-  const phaseColumns: Column<Upstream>[] = secondPhase
-    ? [
-        {
-          key: "capabilities_revision",
-          header: "能力版本",
-          cell: (upstream) =>
-            upstream.capabilities_revision == null ? (
-              <span className="muted">未返回</span>
-            ) : (
-              <span className="tabular-nums">{upstream.capabilities_revision}</span>
-            ),
-        },
-      ]
-    : [];
+  const revisionColumns: Column<Upstream>[] = [
+    {
+      key: "capabilities_revision",
+      header: "能力版本",
+      cell: (upstream) => <span className="tabular-nums">{upstream.capabilities_revision}</span>,
+    },
+  ];
   const catalogUpstream = catalog
     ? (upstreams.data?.find((upstream) => upstream.id === catalog.id) ?? catalog)
     : undefined;
@@ -708,11 +693,9 @@ export default function UpstreamsPage() {
             <p className="muted">候选按上游稳定升序尝试；测试不会自动改变启用状态。</p>
           </div>
           <div className="panel-controls">
-            {secondPhase && (
-              <Button variant="secondary" disabled={batchPending} onClick={() => void syncAll()}>
-                {batchPending ? "同步中…" : "同步全部目录"}
-              </Button>
-            )}
+            <Button variant="secondary" disabled={batchPending} onClick={() => void syncAll()}>
+              {batchPending ? "同步中…" : "同步全部目录"}
+            </Button>
             <Button className="rounded-xl" onClick={() => void navigate("/upstreams/new")}>
               创建上游
             </Button>
@@ -810,7 +793,7 @@ export default function UpstreamsPage() {
                 header: "上游模型数",
                 cell: (upstream) => upstream.models?.length ?? 0,
               },
-              ...phaseColumns,
+              ...revisionColumns,
               {
                 key: "test",
                 header: "最近测试（本次会话）",
@@ -829,11 +812,9 @@ export default function UpstreamsPage() {
                     >
                       编辑
                     </Button>
-                    {secondPhase && (
-                      <Button variant="secondary" onClick={() => setCatalog(upstream)}>
-                        目录与策略
-                      </Button>
-                    )}
+                    <Button variant="secondary" onClick={() => setCatalog(upstream)}>
+                      目录与策略
+                    </Button>
                     <DangerAction
                       label={upstream.enabled ? "禁用" : "启用"}
                       title={`${upstream.enabled ? "禁用" : "启用"} ${upstream.name}？`}
@@ -874,7 +855,6 @@ export default function UpstreamsPage() {
           draft={createMatch ? draft : undefined}
           initialCapabilities={createMatch ? initialCapabilities : undefined}
           initialFetch={initialFetchState}
-          secondPhase={secondPhase}
           onClose={() => void navigate("/upstreams", { replace: true })}
           onSaved={refresh}
         />

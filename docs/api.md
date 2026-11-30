@@ -1,6 +1,6 @@
 # API 契约说明
 
-机器可读契约是根目录 [`openapi.yaml`](../openapi.yaml)。模型目录、承接策略、名称路由、上游价格覆盖、报价同步和出站代理档案属于第二期接口设计。两期共用接口兼容一期载荷，二期新增字段的必填条件见字段说明与下文。
+机器可读契约是根目录 [`openapi.yaml`](../openapi.yaml)。模型目录、承接策略、名称路由、上游价格覆盖、报价同步和出站代理档案属于当前管理 API 契约。管理 API 不再按开发阶段切换响应形状；新增字段的必填条件见字段说明与下文。
 
 ## 下游接口
 
@@ -24,7 +24,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 - `/api/auth/*`：本地登录、OIDC 登录与绑定、退出、强制下线、当前管理员和公开登录能力。
 - `/api/settings/auth`：管理员认证设置；`PUT` 使用 `revision` 前置条件，client secret 只写不读。OIDC 配置首次保存后以数据库为准，环境变量仅在该部署从未保存时生效。
-- `/api/version`：公开的 API 运行时版本、commit、构建时间和 `features.second_phase_model_management`；Web 页脚消费版本值，二期界面用它判定部署阶段。
+- `/api/version`：公开的 API 运行时版本、commit 和构建时间；不承载产品功能状态。Web 页脚消费版本值。
+- `/api/features`：认证后读取已注册产品功能及有效状态、来源与 revision；`PUT /api/features/{key}` 接收 `enabled` 和 `expected_revision`，冲突返回 `409`，未知 key 返回 `404`，写审计。`prices.sync` 关闭时，价格源目录、报价批次和应用端点返回 `403 feature_disabled`。
 - `/api/models`：系统模型；`model_id` 是公开名，实体包含启用、计费和 `shutdown_date`，不含任何上游命名或映射字段。
 - `/api/model-routes`：模型名称路由规则；每条规则归属一个作用域（全局，或某个上游）并带作用域内顺序，规则解析到系统模型，支持精确和 Glob。另提供 `/api/model-routes/reorder` 一次性提交某作用域的新顺序。
 - `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
@@ -57,7 +58,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 - `POST /api/upstreams/{upstream_id}/models/sync` 同步单个上游。`POST /api/upstreams/models/sync` 批量同步启用的上游，为每个启用上游返回 `started` 或 `skipped`；已有运行中同步的上游以 `skipped`、`reason=catalog_sync_running` 返回且不新建 run，个别上游忙碌不会让整批失败。各 run ID 可通过 `GET /api/upstreams/{upstream_id}/model-sync-runs/{run_id}` 查询。目录 GET 的 `latest_run` 是最近一次尝试，`data` 来自最近一次成功同步及其 stale 项。
 - `POST /api/upstreams/{upstream_id}/models/import` 必须带目录项和目标 `model_id`。`create_model` 要求目标 ID 尚不存在，`bind_existing` 要求目标 Model 已存在。导入返回 `model_id`、是否新建绑定和更新后的 `capabilities_revision`。
-- 共用 OpenAPI 的 `UpstreamUpdateInput` 是两期载荷的联合契约；`UpstreamUpdateInputPhaseOne` 用于一期，`UpstreamUpdateInputPhaseTwo` 强制要求 `capabilities_revision`。二期服务和客户端在启用目录导入前必须选择严格契约，缺失版本返回 `422`、过期返回 `409`，不能通过一期分支绕过版本检查。阶段由部署能力决定，不由请求内容决定：`GET /api/version` 的 `features.second_phase_model_management` 是唯一开关，缺省为 `false`，同时控制严格 `capabilities_revision` 校验与 `billing_state` 返回。全量替换保留留存绑定的目录绑定，客户端重取后显示差异供管理员合并。
+- `UpstreamUpdateInput` 强制要求 `capabilities_revision`：缺失返回 `422`、过期返回 `409`，不存在一期兼容分支。全量替换保留留存绑定的目录绑定，客户端重取后显示差异供管理员合并。
 - `GET/PUT /api/upstreams/{upstream_id}/model-policy` 读取或原子替换 `default_action`、`allow_patterns` 和 `deny_patterns`。保存前校验 Glob、重复规则和影响范围。没有策略行的上游返回 `default_action=allow` 和两个空列表，不是 `404`；该响应同时作为编辑表单的初始值。
 - 目录的 `bound_model_id` 为单个全局 ID 或 `null`。目录项或绑定已指向其他目标时返回 `409`。
 - 绑定、路由规则或当前上游价格覆盖阻塞删除 Model；`details[].reason` 指出仍阻塞的上游模型 ID；路由限制或当前价格覆盖阻塞删除 Upstream。阻塞时返回 `409 conflict`，`details[].path` 按 `capabilities[i]`、`route_rules[i]`、`price_overrides[i]` 列出每个引用。删除 Upstream 时级联清理其绑定、目录、策略和同步记录。历史价格修订及用量继续可查。
@@ -73,11 +74,11 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 价格 API
 
-- 全局默认价格通过原有模型 API 读取和更新。开启二期开关时模型响应必须返回 `billing_state`，且 `price_revision_id` 不为空：迁移为一期既有 Model 回填一条 `scope=global`、`source=manual` 的初始修订，新建 Model 与目录导入在同一事务内创建；开关关闭时省略 `billing_state`，保持一期响应形状。`PUT /api/models/{model_id}` 通过 `billing` 和 `billing_locked` 修改全局价格和锁定状态；已锁定价格的改动或解锁还需 `confirm_locked=true`，否则返回 `409 price_profile_locked`。
+- 全局默认价格通过原有模型 API 读取和更新。模型响应始终返回 `billing_state`，且 `price_revision_id` 不为空：迁移为既有 Model 回填一条 `scope=global`、`source=manual` 的初始修订，新建 Model 与目录导入在同一事务内创建。`PUT /api/models/{model_id}` 通过 `billing` 和 `billing_locked` 修改全局价格和锁定状态；已锁定价格的改动或解锁还需 `confirm_locked=true`，否则返回 `409 price_profile_locked`。
 - 价格档案覆盖七个 token 维度：`input_usd_per_mtok`、`cached_input_usd_per_mtok`、`cache_write_usd_per_mtok`、`audio_input_usd_per_mtok`、`audio_output_usd_per_mtok`、`reasoning_usd_per_mtok`、`output_usd_per_mtok`，另有 `tiers` 数组表达上下文阶梯（prompt 达到 `threshold_tokens` 后整份替换基础价，未给出或为 `null` 的阶梯维度沿用基础价）。`null` 表示未知，`0` 表示免费。
 - `GET /api/prices` 返回上游级覆盖。`PUT /api/upstreams/{upstream_id}/models/{model_id}/price` 设置覆盖与锁定状态。`DELETE` 移除上游级覆盖；已锁定档案必须在查询参数里传 `confirm_locked=true`，否则返回 `409 price_profile_locked`。修改或解锁已锁定的档案时 `PUT` 载荷需显式传入同一个字段。
 - 改价或改变锁定状态时追加不可变修订。用量摄入选择整份上游级覆盖或全局默认价格，并引用当时的修订 ID。`null` 表示未知，`0` 表示免费。
-- `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集，运行时不联网）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。
+- `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集，运行时不联网）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。
 - `GET /api/price-sync-runs/{run_id}` 返回当前值、建议值、来源、匹配方式和冲突。报价的 `upstream_id` 为 `null` 时指向全局默认价格，否则指向该上游的覆盖。
 - 报价保存生成时的目标当前价格修订和目标档案更新时间；`base_price_revision_id` 为 `null` 表示生成时目标覆盖尚不存在，应用前必须仍不存在。应用事务锁定批次行和全部目标行后重检基线；若任一目标已变化，返回 `409 stale_price_quote` 并整批回滚，要求重新同步。
 - `POST /api/price-sync-runs/{run_id}/apply` 应用显式选择且目标已确定的报价，在一个事务内追加全部新修订 ID 到批次，不覆盖此前的应用结果；批次同时记录 `applied_quote_ids`，刷新页面后这些行保持不可选。`reviewed_quote_ids` 必须是 `quote_ids` 的子集，并列出所有已选非安全报价。锁定档案仍需以 `force_locked=true` 单独确认；此确认不代替逐项审核。拒绝码：`409 stale_price_quote`、`409 quote_review_required`、`409 price_profile_locked`、`409 price_run_not_ready`、`422 quote_not_applicable`；任一拒绝都不修改价格。

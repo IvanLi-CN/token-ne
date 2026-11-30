@@ -3,7 +3,6 @@ import { Command as CommandIcon, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { destinations, type NavigationDestination, useAdaptiveState } from "../app/adaptive-state";
-import { usePhaseFeatures } from "../app/phase";
 import { Button, Input } from "./primitives";
 
 export function CommandPanel() {
@@ -22,11 +21,6 @@ export function CommandPanel() {
     [],
   );
   const { pinned, recent, togglePin, reset, visit } = useAdaptiveState();
-  const { secondPhase } = usePhaseFeatures();
-  const available = useMemo(
-    () => destinations.filter((destination) => !destination.phaseTwo || secondPhase),
-    [secondPhase],
-  );
   useEffect(() => {
     if (open) searchRef.current?.focus();
     else setSearch("");
@@ -48,12 +42,12 @@ export function CommandPanel() {
   }, [open]);
   const filtered = useMemo(
     () =>
-      available.filter((destination) =>
+      destinations.filter((destination) =>
         destination.label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
       ),
-    [available, search],
+    [search],
   );
-  const byPath = (path: string) => available.find((destination) => destination.path === path);
+  const byPath = (path: string) => destinations.find((destination) => destination.path === path);
   const current = byPath(location.pathname);
   const pinnedRoutes = pinned
     .map(byPath)

@@ -59,7 +59,7 @@ func priceSyncTestAPI(t *testing.T) (http.Handler, *priceSyncFake, config.Config
 	t.Helper()
 	cfg := config.Config{
 		PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32),
-		LocalLoginEnabled: true, SessionTTLHours: 720, SecondPhaseModelManagement: true,
+		LocalLoginEnabled: true, SessionTTLHours: 720,
 	}
 	hash, err := auth.HashPassword("password")
 	if err != nil {
@@ -68,6 +68,9 @@ func priceSyncTestAPI(t *testing.T) (http.Handler, *priceSyncFake, config.Config
 	base := &fakeRepo{
 		admin:  store.Admin{ID: uuid.NewString(), Username: "admin", PasswordHash: hash, SessionVersion: 1},
 		models: map[string]store.Model{}, upstreams: map[string]store.Upstream{}, keys: map[string]store.Key{},
+		featureStates: map[string]store.FeatureState{
+			"prices.sync": {Key: "prices.sync", Enabled: true, Revision: 1},
+		},
 	}
 	f := &priceSyncFake{fakeRepo: base}
 	token, err := auth.EncodeSession([]byte(cfg.SessionSecret), auth.Session{AdminID: base.admin.ID, Expires: time.Now().Add(time.Hour).Unix(), Version: 1})

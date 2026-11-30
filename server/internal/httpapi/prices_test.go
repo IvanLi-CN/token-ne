@@ -50,11 +50,11 @@ func (f *priceFake) DeleteUpstreamPrice(_ context.Context, _, _ string, confirm 
 	return f.deleteErr
 }
 
-func priceTestAPI(t *testing.T, secondPhase bool) (http.Handler, *priceFake, config.Config, *http.Cookie) {
+func priceTestAPI(t *testing.T) (http.Handler, *priceFake, config.Config, *http.Cookie) {
 	t.Helper()
 	cfg := config.Config{
 		PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32),
-		LocalLoginEnabled: true, SessionTTLHours: 720, SecondPhaseModelManagement: secondPhase,
+		LocalLoginEnabled: true, SessionTTLHours: 720,
 	}
 	hash, err := auth.HashPassword("password")
 	if err != nil {
@@ -86,66 +86,50 @@ func modelWithBillingState(id string) store.Model {
 	}
 }
 
-func TestModelBillingStateFlag(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		secondPhase bool
-		wantState   bool
-	}{
-		{"phase one response", false, false},
-		{"phase two response", true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, repo, cfg, cookie := priceTestAPI(t, tc.secondPhase)
-			repo.models["model-a"] = modelWithBillingState("model-a")
+func TestModelBillingStateAlwaysPresent(t *testing.T) {
+	h, repo, cfg, cookie := priceTestAPI(t)
+	repo.models["model-a"] = modelWithBillingState("model-a")
 
-			w := request(h, cfg, cookie, "GET", "/api/models/model-a", "")
-			if w.Code != 200 {
-				t.Fatalf("get model: %d %s", w.Code, w.Body.String())
-			}
-			contract(t, "/api/models/{model_id}", "GET", w)
-			if strings.Contains(w.Body.String(), "billing_state") != tc.wantState {
-				t.Fatalf("billing_state presence: %s", w.Body.String())
-			}
-			if tc.wantState {
-				var got store.Model
-				if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-					t.Fatal(err)
-				}
-				if got.BillingState == nil || got.BillingState.PriceRevisionID == "" || got.BillingState.RevisionCreatedAt.IsZero() || got.BillingState.UpdatedAt.IsZero() {
-					t.Fatalf("incomplete billing_state: %+v", got.BillingState)
-				}
-			}
+	w := request(h, cfg, cookie, "GET", "/api/models/model-a", "")
+	if w.Code != 200 {
+		t.Fatalf("get model: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/models/{model_id}", "GET", w)
+	if !strings.Contains(w.Body.String(), "billing_state") {
+		t.Fatalf("billing_state missing: %s", w.Body.String())
+	}
+	var got store.Model
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.BillingState == nil || got.BillingState.PriceRevisionID == "" || got.BillingState.RevisionCreatedAt.IsZero() || got.BillingState.UpdatedAt.IsZero() {
+		t.Fatalf("incomplete billing_state: %+v", got.BillingState)
+	}
 
-			w = request(h, cfg, cookie, "GET", "/api/models", "")
-			if w.Code != 200 {
-				t.Fatalf("list models: %d %s", w.Code, w.Body.String())
-			}
-			contract(t, "/api/models", "GET", w)
-			if strings.Contains(w.Body.String(), "billing_state") != tc.wantState {
-				t.Fatalf("list billing_state presence: %s", w.Body.String())
-			}
+	w = request(h, cfg, cookie, "GET", "/api/models", "")
+	if w.Code != 200 {
+		t.Fatalf("list models: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/models", "GET", w)
+	if !strings.Contains(w.Body.String(), "billing_state") {
+		t.Fatalf("list billing_state missing: %s", w.Body.String())
+	}
 
-			w = request(h, cfg, cookie, "PUT", "/api/models/model-a", `{"enabled":true,"billing":{"input_usd_per_mtok":2,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":3},"billing_locked":true}`)
-			if w.Code != 200 {
-				t.Fatalf("update model: %d %s", w.Code, w.Body.String())
-			}
-			contract(t, "/api/models/{model_id}", "PUT", w)
-			if strings.Contains(w.Body.String(), "billing_state") != tc.wantState {
-				t.Fatalf("update billing_state presence: %s", w.Body.String())
-			}
-			if strings.Contains(w.Body.String(), "billing_locked") || strings.Contains(w.Body.String(), "confirm_locked") {
-				t.Fatalf("request-only fields leaked: %s", w.Body.String())
-			}
-			if !tc.secondPhase && !strings.Contains(w.Body.String(), `"billing":{"input_usd_per_mtok":2`) {
-				t.Fatalf("billing input was not applied: %s", w.Body.String())
-			}
-		})
+	w = request(h, cfg, cookie, "PUT", "/api/models/model-a", `{"enabled":true,"billing":{"input_usd_per_mtok":2,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":3},"billing_locked":true}`)
+	if w.Code != 200 {
+		t.Fatalf("update model: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/models/{model_id}", "PUT", w)
+	if !strings.Contains(w.Body.String(), "billing_state") {
+		t.Fatalf("update billing_state missing: %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "billing_locked") || strings.Contains(w.Body.String(), "confirm_locked") {
+		t.Fatalf("request-only fields leaked: %s", w.Body.String())
 	}
 }
 
 func TestPriceEndpointContracts(t *testing.T) {
-	h, repo, cfg, cookie := priceTestAPI(t, true)
+	h, repo, cfg, cookie := priceTestAPI(t)
 	upstreamID := uuid.NewString()
 	now := time.Now().UTC().Add(-time.Minute)
 	repo.profiles = []store.PriceProfile{{

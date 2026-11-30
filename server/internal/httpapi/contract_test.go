@@ -48,6 +48,7 @@ type fakeRepo struct {
 	breakdownGroup    string
 	queryErr          error
 	injection         *bool
+	featureStates     map[string]store.FeatureState
 }
 
 func (f *fakeRepo) Ping(context.Context) error { return f.pingErr }
@@ -63,6 +64,35 @@ func (f *fakeRepo) SetStreamUsageInjection(_ context.Context, enabled bool, a st
 	a.Created = time.Now().UTC()
 	f.audits = append(f.audits, a)
 	return nil
+}
+
+func (f *fakeRepo) FeatureStates(context.Context) (map[string]store.FeatureState, error) {
+	out := make(map[string]store.FeatureState, len(f.featureStates))
+	for key, state := range f.featureStates {
+		out[key] = state
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) SetFeatureState(_ context.Context, key string, enabled bool, expected int64, updatedBy string, a store.Audit) (store.FeatureState, error) {
+	current, ok := f.featureStates[key]
+	if expected != current.Revision {
+		return store.FeatureState{}, store.ErrConflict
+	}
+	if !ok {
+		current = store.FeatureState{Key: key, Revision: 0}
+	}
+	current.Enabled = enabled
+	current.Revision++
+	current.UpdatedAt = time.Now().UTC()
+	current.UpdatedBy = &updatedBy
+	if f.featureStates == nil {
+		f.featureStates = map[string]store.FeatureState{}
+	}
+	f.featureStates[key] = current
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return current, nil
 }
 func (f *fakeRepo) IngestUsage(ctx context.Context, b usage.Batch) (usage.Result, error) {
 	if f.ingestFn != nil {
@@ -145,6 +175,12 @@ func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a st
 	}
 	m.Created = time.Now().UTC()
 	m.Updated = m.Created
+	if m.BillingState == nil {
+		m.BillingState = &store.PriceRevisionState{
+			Source: "manual", PriceRevisionID: uuid.NewString(),
+			RevisionCreatedAt: m.Created, UpdatedAt: m.Created,
+		}
+	}
 	f.models[m.ID] = m
 	f.audits = append(f.audits, a)
 	return m, nil
@@ -169,6 +205,19 @@ func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool
 	f.upstreams[u.ID] = u
 	f.audits = append(f.audits, a)
 	return u, nil
+}
+
+func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _ int64, a store.Audit) (store.Upstream, int64, error) {
+	v, err := f.SaveUpstream(ctx, u, false, a)
+	return v, 1, err
+}
+
+func (f *fakeRepo) CapabilitiesRevisions(_ context.Context, ids []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(ids))
+	for _, id := range ids {
+		out[id] = 1
+	}
+	return out, nil
 }
 func (f *fakeRepo) Keys(context.Context) ([]store.Key, error) {
 	out := []store.Key{}
@@ -575,7 +624,7 @@ func TestConfigSchemaRestrictsGlobRoutes(t *testing.T) {
 	}
 }
 
-func TestUpstreamUpdateInputPhaseSchemas(t *testing.T) {
+func TestUpstreamUpdateInputSchema(t *testing.T) {
 	b, e := os.ReadFile("../../../openapi.yaml")
 	if e != nil {
 		t.Fatal(e)
@@ -585,23 +634,18 @@ func TestUpstreamUpdateInputPhaseSchemas(t *testing.T) {
 		t.Fatal(e)
 	}
 	components := spec["components"].(map[string]any)
-	phaseOne := map[string]any{"$ref": "#/components/schemas/UpstreamUpdateInputPhaseOne"}
-	phaseTwo := map[string]any{"$ref": "#/components/schemas/UpstreamUpdateInputPhaseTwo"}
+	schema := map[string]any{"$ref": "#/components/schemas/UpstreamUpdateInput"}
 	base := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[]}`
 	withRevision := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":3}`
-	cases := []struct {
-		name   string
-		schema map[string]any
-		raw    string
-		valid  bool
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		valid bool
 	}{
-		{"phase one payload, phase one schema", phaseOne, base, true},
-		{"phase one payload, phase two schema", phaseTwo, base, false},
-		{"phase two payload, phase two schema", phaseTwo, withRevision, true},
-		{"phase two payload, phase one schema", phaseOne, withRevision, false},
-	}
-	for _, tc := range cases {
-		doc := map[string]any{"components": components, "allOf": []any{tc.schema}}
+		{"missing revision", base, false},
+		{"with revision", withRevision, true},
+	} {
+		doc := map[string]any{"components": components, "allOf": []any{schema}}
 		c := jsonschema.NewCompiler()
 		if e = c.AddResource("https://contract.test/upstream-update.json", doc); e != nil {
 			t.Fatal(e)
@@ -619,6 +663,7 @@ func TestUpstreamUpdateInputPhaseSchemas(t *testing.T) {
 		}
 	}
 }
+
 func TestAdminOpenAPIContracts(t *testing.T) {
 	h, f, cfg, cookie := testAPI(t)
 	run := func(method, path, contractPath, body string, status int) *httptest.ResponseRecorder {
@@ -646,7 +691,7 @@ func TestAdminOpenAPIContracts(t *testing.T) {
 	}
 	run("GET", "/api/upstreams", "/api/upstreams", "", 200)
 	run("GET", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", "", 200)
-	run("PUT", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[]}`, 200)
+	run("PUT", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":1}`, 200)
 	if len(f.upstreams[u.ID].Models) != 0 {
 		t.Fatal("capabilities not replaced")
 	}

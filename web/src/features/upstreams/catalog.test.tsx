@@ -88,12 +88,11 @@ function response(body: unknown, status = 200) {
         headers: { "Content-Type": "application/json" },
       });
 }
-function phase(second = true) {
+function version() {
   return {
     version: "9.9.9",
     commit: "abcdef1234567",
     built_at: timestamp,
-    features: { second_phase_model_management: second },
   };
 }
 type Handler = (url: string, init: RequestInit) => Response | undefined;
@@ -119,7 +118,7 @@ function mock(handler: Handler) {
 }
 function base(overrides: { catalog?: CatalogView; policy?: UpstreamPolicy } = {}): Handler {
   return (url) => {
-    if (url === "/api/version") return response(phase());
+    if (url === "/api/version") return response(version());
     if (url === "/api/models") return response({ data: [model] });
     if (url === "/api/upstreams") return response({ data: [upstream, secondary] });
     if (url === "/api/model-routes") return response({ data: [] });

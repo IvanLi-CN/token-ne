@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// catalogRepository is the narrow phase-two storage surface for directory
+// catalogRepository is the narrow storage surface for directory
 // sync, catalog reads and explicit import. NewRouter keeps accepting
 // store.Repository so existing fakes stay valid; a repository without this
 // surface answers storage_unavailable instead of silently degrading.
@@ -32,16 +32,22 @@ type catalogRepository interface {
 	CapabilitiesRevisions(context.Context, []string) (map[string]int64, error)
 }
 
-// phaseTwoUpstreamRepository replaces the capability set with the revision
-// check and the catalog-binding preservation the phase-two contract requires.
-type phaseTwoUpstreamRepository interface {
+// upstreamRevisionRepository replaces the capability set with the revision
+// check and catalog-binding preservation required by the current contract.
+type upstreamRevisionRepository interface {
 	SaveUpstreamPhaseTwo(context.Context, store.Upstream, int64, store.Audit) (store.Upstream, int64, error)
 }
 
-// errPhaseTwoStorage marks a repository that cannot serve the phase-two
+// capabilitiesRevisionRepository is the narrow read the list/detail decorators
+// need; fakes for unrelated surfaces do not have to implement catalog sync.
+type capabilitiesRevisionRepository interface {
+	CapabilitiesRevisions(context.Context, []string) (map[string]int64, error)
+}
+
+// errUpstreamStorage marks a repository that cannot serve the management
 // surface at all, which is a server configuration error (500) rather than a
 // transient database failure (503).
-var errPhaseTwoStorage = errors.New("phase-two storage unavailable")
+var errUpstreamStorage = errors.New("management storage unavailable")
 
 func (a *API) catalogRepo(w http.ResponseWriter, r *http.Request) (catalogRepository, bool) {
 	repo, ok := a.repo.(catalogRepository)
@@ -53,10 +59,10 @@ func (a *API) catalogRepo(w http.ResponseWriter, r *http.Request) (catalogReposi
 }
 
 // upstreamView adds the capability collection version without changing the
-// frozen store.Upstream type. Phase one omits the field entirely.
+// frozen store.Upstream type.
 type upstreamView struct {
 	store.Upstream
-	CapabilitiesRevision *int64 `json:"capabilities_revision,omitempty"`
+	CapabilitiesRevision *int64 `json:"capabilities_revision"`
 }
 
 func (a *API) decorateUpstreams(ctx context.Context, list []store.Upstream) ([]upstreamView, error) {
@@ -64,12 +70,9 @@ func (a *API) decorateUpstreams(ctx context.Context, list []store.Upstream) ([]u
 	for i := range list {
 		views[i].Upstream = list[i]
 	}
-	if !a.cfg.SecondPhaseModelManagement {
-		return views, nil
-	}
-	repo, ok := a.repo.(catalogRepository)
+	repo, ok := a.repo.(capabilitiesRevisionRepository)
 	if !ok {
-		return nil, errPhaseTwoStorage
+		return nil, errUpstreamStorage
 	}
 	ids := make([]string, len(list))
 	for i := range list {
@@ -95,10 +98,10 @@ func (a *API) decorateUpstream(ctx context.Context, u store.Upstream) (upstreamV
 	return views[0], nil
 }
 
-// writeUpstreamError separates a missing phase-two storage implementation from
+// writeUpstreamError separates a missing management storage implementation from
 // ordinary storage failures.
 func writeUpstreamError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, errPhaseTwoStorage) {
+	if errors.Is(err, errUpstreamStorage) {
 		fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
 		return
 	}
@@ -274,7 +277,7 @@ func (a *API) importUpstreamModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
-// catalogError maps phase-two storage errors to the codes and field paths the
+// catalogError maps management storage errors to the codes and field paths the
 // management clients key on.
 func catalogError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

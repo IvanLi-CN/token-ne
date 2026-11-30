@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
@@ -34,10 +35,10 @@ func registerPriceSync(m *http.ServeMux, a *API) {
 		return
 	}
 	p := priceSyncAPI{repo: repo}
-	m.HandleFunc("GET /api/price-sources", a.protect(p.listSources))
-	m.HandleFunc("POST /api/price-sources/{source_id}/sync", a.protect(p.sync))
-	m.HandleFunc("GET /api/price-sync-runs/{run_id}", a.protect(p.getRun))
-	m.HandleFunc("POST /api/price-sync-runs/{run_id}/apply", a.protect(p.apply))
+	m.HandleFunc("GET /api/price-sources", a.protect(a.requireFeature(features.PriceSync, p.listSources)))
+	m.HandleFunc("POST /api/price-sources/{source_id}/sync", a.protect(a.requireFeature(features.PriceSync, p.sync)))
+	m.HandleFunc("GET /api/price-sync-runs/{run_id}", a.protect(a.requireFeature(features.PriceSync, p.getRun)))
+	m.HandleFunc("POST /api/price-sync-runs/{run_id}/apply", a.protect(a.requireFeature(features.PriceSync, p.apply)))
 }
 
 func (p priceSyncAPI) listSources(w http.ResponseWriter, r *http.Request) {

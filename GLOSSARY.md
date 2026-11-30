@@ -28,6 +28,26 @@ _Avoid_: Account mapping, user sync
 由管理员在控制面 Web 中修改、持久化并立即生效的运行时配置；与环境变量提供的部署默认值相区分。
 _Avoid_: Environment config, config file
 
+**Feature** (功能):
+一个有代码实现和稳定 key 的产品能力；不是开发阶段、部署阶段或 API 兼容模式。
+_Avoid_: Phase switch, release gate, migration flag
+
+**Feature switch** (功能开关):
+持久化的布尔状态，用于启用或停用一个具体功能；不改变该功能的导航入口、路由、设置卡片或开关本身是否存在。
+_Avoid_: Phase-two switch, deployment-stage switch, global toggle
+
+**Feature configuration center** (功能配置中心):
+系统 → 功能页面，列出所有已注册功能及其有效状态；与各模块内的本地开关共享同一状态。
+_Avoid_: Settings page, general config center, feature marketplace
+
+**Feature key**:
+小写、用 `.` 分隔的稳定名称，形如 `module.capability`；例如价格同步为 `prices.sync`。
+_Avoid_: Feature ID, route path, underscored key
+
+**Price sync** (价格同步):
+受控价格源目录、报价生成、差异审核与应用流程；由 `prices.sync` 功能开关控制。
+_Avoid_: Price import, automatic price update
+
 **Core image repository**:
 存放全部核心版本镜像的单一仓库；每个版本的镜像由该仓库加版本标签或 digest 组成，控制面不按版本使用不同仓库，也不构建镜像。
 _Avoid_: Registry mirror, per-version image prefix

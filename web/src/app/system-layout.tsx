@@ -1,9 +1,7 @@
 import { Link, NavLink, Outlet, useLocation } from "react-router";
-import { usePhaseFeatures } from "./phase";
 import { systemSections } from "./system-nav";
 
 export function SystemLayout() {
-  const { secondPhase } = usePhaseFeatures();
   const { pathname, hash } = useLocation();
   const childActive = (href: string) => {
     const [path, target = ""] = href.split("#");
@@ -25,19 +23,17 @@ export function SystemLayout() {
                 </NavLink>
                 {section.children && (
                   <ul className="system-tree-children">
-                    {section.children
-                      .filter((child) => !child.phaseTwo || secondPhase)
-                      .map((child) => (
-                        <li key={child.href}>
-                          <Link
-                            className={`system-tree-child-link${childActive(child.href) ? " active" : ""}`}
-                            to={child.href}
-                            aria-current={childActive(child.href) ? "location" : undefined}
-                          >
-                            {child.label}
-                          </Link>
-                        </li>
-                      ))}
+                    {section.children.map((child) => (
+                      <li key={child.href}>
+                        <Link
+                          className={`system-tree-child-link${childActive(child.href) ? " active" : ""}`}
+                          to={child.href}
+                          aria-current={childActive(child.href) ? "location" : undefined}
+                        >
+                          {child.label}
+                        </Link>
+                      </li>
+                    ))}
                   </ul>
                 )}
               </li>

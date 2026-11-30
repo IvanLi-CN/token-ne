@@ -16,6 +16,8 @@ export const sceneIds = [
   "upstreams-edit",
   "keys",
   "cores",
+  "features",
+  "prices",
   "settings",
   "session-expired",
 ] as const;
@@ -54,6 +56,8 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   },
   keys: { label: "Downstream Keys", path: "/keys", summary: "下游访问凭据" },
   cores: { label: "Cores", path: "/system/cores", summary: "部署进度与核心实例" },
+  features: { label: "功能", path: "/system/features", summary: "产品功能开关" },
+  prices: { label: "Prices", path: "/prices", summary: "价格档案与价格同步" },
   settings: { label: "设置", path: "/system/settings", summary: "认证与 OIDC 配置" },
   "session-expired": {
     label: "会话过期",
@@ -181,6 +185,8 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   keys: [plain],
   cores: [plain],
+  features: [plain],
+  prices: [plain],
   settings: [plain],
   "session-expired": [plain],
 };

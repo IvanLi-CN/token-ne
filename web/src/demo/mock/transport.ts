@@ -24,6 +24,7 @@ import {
   removeUpstream,
   rollbackDeployment,
   rotateKey,
+  setFeature,
   shiftDeployment,
   testEgressProxy,
   updateEgressProxy,
@@ -164,6 +165,25 @@ const routes: Route[] = [
     },
   },
   {
+    method: "GET",
+    pattern: /^\/features$/,
+    handler: (state) => json({ data: state.features }),
+  },
+  {
+    method: "PUT",
+    pattern: /^\/features\/([^/]+)$/,
+    handler: (state, call) => {
+      const key = decodeURIComponent(call.path.split("/")[2]);
+      const body = (call.body ?? {}) as { enabled?: boolean; expected_revision?: number };
+      if (typeof body.enabled !== "boolean" || typeof body.expected_revision !== "number")
+        return failure(422, "validation_failed", "功能开关请求无效。");
+      const result = setFeature(state, key, body.enabled, body.expected_revision);
+      if (result.conflict || !result.feature)
+        return failure(409, "conflict", "功能 revision 已变化，请刷新后重试。");
+      return { response: json(result.feature), label: "切换功能开关" };
+    },
+  },
+  {
     method: "POST",
     pattern: /^\/settings\/auth\/test$/,
     handler: (state) =>
@@ -260,6 +280,23 @@ const routes: Route[] = [
       const row = state.requests.find((item) => item.request_id === id);
       return row ? json(requestDetail(row)) : notFound("请求记录");
     },
+  },
+  {
+    method: "GET",
+    pattern: /^\/prices$/,
+    handler: () => json({ data: [] }),
+  },
+  {
+    method: "GET",
+    pattern: /^\/price-sources$/,
+    handler: () =>
+      json({ data: [{ id: "builtin", name: "内置价目表", enabled: true, last_synced_at: null }] }),
+  },
+  {
+    method: "GET",
+    pattern: /^\/price-sources\/builtin\/models$/,
+    handler: () =>
+      json({ source_id: "builtin", fetched_at: new Date().toISOString(), vendors: [], data: [] }),
   },
   {
     method: "GET",

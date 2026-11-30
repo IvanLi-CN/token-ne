@@ -15,6 +15,7 @@ import type {
   AuthConfig,
   AuthSettings,
   Billing,
+  Feature,
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
@@ -57,6 +58,7 @@ export interface DemoState {
   version: RuntimeVersion;
   authConfig: AuthConfig;
   authSettings: AuthSettings;
+  features: Feature[];
   dataPlane: { stream_usage_injection: boolean };
   models: Model[];
   upstreams: Upstream[];
@@ -102,6 +104,14 @@ function buildModels(now: number, variant: ShareState["data"]): Model[] {
     default_upstream_model: upstreamModel === modelId ? null : upstreamModel,
     shutdown_date: null,
     billing: prices,
+    billing_state: {
+      source: "manual",
+      source_id: null,
+      locked: false,
+      price_revision_id: `${fixturePrefix}-price-revision-${modelId}`,
+      revision_created_at: iso(now - 72 * HOUR),
+      updated_at: iso(now - 3 * HOUR),
+    },
     created_at: iso(now - 72 * HOUR),
     updated_at: iso(now - 3 * HOUR),
   }));
@@ -439,8 +449,22 @@ function buildVersion(now: number): RuntimeVersion {
     version: "0.0.0-demo",
     commit: `${fixturePrefix}-build`,
     built_at: iso(now),
-    features: { second_phase_model_management: false },
   };
+}
+
+function buildFeatures(): Feature[] {
+  return [
+    {
+      key: "prices.sync",
+      name: "价格同步",
+      description: "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
+      enabled: true,
+      source: "database",
+      revision: 1,
+      default_enabled: false,
+      local_surface: "/prices",
+    },
+  ];
 }
 
 function buildFixtures(now: number, scene: SceneId, share: ShareState) {
@@ -454,6 +478,7 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState) {
       oidc_login_available: false,
     } satisfies AuthConfig,
     authSettings: buildAuthSettings(now),
+    features: buildFeatures(),
     dataPlane: { stream_usage_injection: true },
     models: buildModels(now, share.data),
     upstreams,
@@ -508,6 +533,19 @@ function secrets(): string {
   const value = new Uint8Array(12);
   crypto.getRandomValues(value);
   return Array.from(value, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function setFeature(
+  state: DemoState,
+  key: string,
+  enabled: boolean,
+  expectedRevision: number,
+): { feature?: Feature; conflict: boolean } {
+  const current = state.features.find((feature) => feature.key === key);
+  if (!current || current.revision !== expectedRevision) return { conflict: true };
+  const next: Feature = { ...current, enabled, source: "database", revision: current.revision + 1 };
+  state.features = state.features.map((feature) => (feature.key === key ? next : feature));
+  return { feature: next, conflict: false };
 }
 
 function mergeBilling(current: Billing, patch?: Partial<Billing>): Billing {

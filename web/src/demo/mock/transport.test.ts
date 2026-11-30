@@ -58,6 +58,7 @@ describe("demo mock transport", () => {
     const admin = await (await get("/auth/me")).json();
     const config = await (await get("/auth/config")).json();
     const version = await (await get("/version")).json();
+    const features = await (await get("/features")).json();
     const query = "from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z";
     const models = await (await get("/models")).json();
     const upstreams = await (await get("/upstreams")).json();
@@ -85,7 +86,8 @@ describe("demo mock transport", () => {
       oidc_enabled: false,
       oidc_login_available: false,
     });
-    expect(version.features.second_phase_model_management).toBe(false);
+    expect(version.features).toBeUndefined();
+    expect(features.data[0]).toMatchObject({ key: "prices.sync", enabled: true });
     expect(models.data.length).toBeGreaterThan(0);
     expect(upstreams.data.length).toBeGreaterThan(0);
     expect(keys.data.length).toBeGreaterThan(0);

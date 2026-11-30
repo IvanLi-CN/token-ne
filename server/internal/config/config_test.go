@@ -42,18 +42,7 @@ func TestLoad(t *testing.T) {
 		t.Fatal("STREAM_USAGE_INJECTION=false was ignored")
 	}
 	t.Setenv("STREAM_USAGE_INJECTION", "")
-	if c, _ := Load(); c.SecondPhaseModelManagement {
-		t.Fatal("SECOND_PHASE_MODEL_MANAGEMENT must default to false")
-	}
-	t.Setenv("SECOND_PHASE_MODEL_MANAGEMENT", "true")
-	if c, _ := Load(); !c.SecondPhaseModelManagement {
-		t.Fatal("SECOND_PHASE_MODEL_MANAGEMENT=true was ignored")
-	}
-	t.Setenv("SECOND_PHASE_MODEL_MANAGEMENT", "false")
-	if c, _ := Load(); c.SecondPhaseModelManagement {
-		t.Fatal("SECOND_PHASE_MODEL_MANAGEMENT=false was ignored")
-	}
-	for _, tc := range []struct{ k, v string }{{"MASTER_KEY", "bad"}, {"PUBLIC_ORIGIN", "https://example.com/path"}, {"DATABASE_URL", "file:///tmp/db"}, {"SESSION_SECRET", "short"}, {"METRICS_TOKEN", ""}, {"CORE_CONTROL_TOKEN", "short"}, {"ALLOW_PRIVATE_UPSTREAMS", "maybe"}, {"HTTP_LISTEN", "bad"}, {"STREAM_USAGE_INJECTION", "maybe"}, {"SECOND_PHASE_MODEL_MANAGEMENT", "maybe"}, {"XRAY_PROXY_PORT_MIN", "1023"}, {"XRAY_PROXY_PORT_MAX", "70000"}, {"XRAY_PROXY_PORT_MIN", "none"}, {"XRAY_API_URL", "no-port"}, {"XRAY_API_URL", "xray:70000"}, {"XRAY_RECONCILE_INTERVAL_SECONDS", "1"}, {"XRAY_RECONCILE_INTERVAL_SECONDS", "3601"}, {"XRAY_RECONCILE_INTERVAL_SECONDS", "none"}} {
+	for _, tc := range []struct{ k, v string }{{"MASTER_KEY", "bad"}, {"PUBLIC_ORIGIN", "https://example.com/path"}, {"DATABASE_URL", "file:///tmp/db"}, {"SESSION_SECRET", "short"}, {"METRICS_TOKEN", ""}, {"CORE_CONTROL_TOKEN", "short"}, {"ALLOW_PRIVATE_UPSTREAMS", "maybe"}, {"HTTP_LISTEN", "bad"}, {"STREAM_USAGE_INJECTION", "maybe"}, {"XRAY_PROXY_PORT_MIN", "1023"}, {"XRAY_PROXY_PORT_MAX", "70000"}, {"XRAY_PROXY_PORT_MIN", "none"}, {"XRAY_API_URL", "no-port"}, {"XRAY_API_URL", "xray:70000"}, {"XRAY_RECONCILE_INTERVAL_SECONDS", "1"}, {"XRAY_RECONCILE_INTERVAL_SECONDS", "3601"}, {"XRAY_RECONCILE_INTERVAL_SECONDS", "none"}} {
 		t.Run(tc.k, func(t *testing.T) {
 			t.Setenv(tc.k, tc.v)
 			if _, e := Load(); e == nil {

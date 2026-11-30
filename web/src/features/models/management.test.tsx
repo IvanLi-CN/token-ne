@@ -40,6 +40,7 @@ const upstream = {
   auth_style: "bearer",
   api_key_hint: "****1234",
   enabled: true,
+  capabilities_revision: 1,
   models: [{ upstream_model_id: model.model_id, model_id: model.model_id, enabled: true }],
   created_at: model.created_at,
   updated_at: model.updated_at,
@@ -382,7 +383,7 @@ describe("models management", () => {
     expect((await screen.findAllByRole("alert"))[0].textContent).toContain(
       "billing.input_usd_per_mtok",
     );
-    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "重试" }).length).toBeGreaterThan(0);
   });
 });
 

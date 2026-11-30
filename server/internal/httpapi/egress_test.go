@@ -416,7 +416,7 @@ func TestUpstreamEgressBinding(t *testing.T) {
 		t.Fatalf("profile create: %d %s", w.Code, w.Body.String())
 	}
 	proxyID := e.repo.order[0]
-	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":"`+proxyID+`"}`)
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":"`+proxyID+`","capabilities_revision":1}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_id":"`+proxyID+`"`) {
 		t.Fatalf("bind profile: %d %s", w.Code, w.Body.String())
 	}
@@ -429,13 +429,13 @@ func TestUpstreamEgressBinding(t *testing.T) {
 	contract(t, "/api/upstreams/{upstream_id}", "GET", w)
 
 	// null unbinds.
-	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":null}`)
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":null,"capabilities_revision":1}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"egress_proxy_id":null`) {
 		t.Fatalf("unbind: %d %s", w.Code, w.Body.String())
 	}
 
 	// A non-UUID value is a validation failure, not a storage error.
-	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":"not-a-uuid"}`)
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/upstreams/"+upstreamID, `{"name":"u"`+base+`,"egress_proxy_id":"not-a-uuid","capabilities_revision":1}`)
 	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_id"`) {
 		t.Fatalf("invalid uuid: %d %s", w.Code, w.Body.String())
 	}

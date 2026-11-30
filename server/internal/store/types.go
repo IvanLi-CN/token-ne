@@ -132,6 +132,16 @@ type AuthSettings struct {
 	UpdatedAt              time.Time
 	UpdatedBy              *string
 }
+
+// FeatureState is the persisted half of one product feature. Metadata lives in
+// the compiled registry; revision drives optimistic writes.
+type FeatureState struct {
+	Key       string     `json:"key"`
+	Enabled   bool       `json:"enabled"`
+	Revision  int64      `json:"revision"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	UpdatedBy *string    `json:"updated_by"`
+}
 type OIDCBinding struct {
 	Issuer  string    `json:"issuer"`
 	Subject string    `json:"subject"`
@@ -233,6 +243,8 @@ type Repository interface {
 	RecordAudit(context.Context, Audit) error
 	StreamUsageInjection(context.Context) (bool, error)
 	SetStreamUsageInjection(context.Context, bool, Audit) error
+	FeatureStates(context.Context) (map[string]FeatureState, error)
+	SetFeatureState(context.Context, string, bool, int64, string, Audit) (FeatureState, error)
 	EgressProxies(context.Context) ([]EgressProxy, error)
 	EgressProxy(context.Context, string) (EgressProxy, error)
 	SaveEgressProxy(context.Context, EgressProxy, bool, PortRange, Audit) (EgressProxy, error)

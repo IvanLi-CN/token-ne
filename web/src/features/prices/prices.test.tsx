@@ -121,12 +121,27 @@ function response(body: unknown, status = 200) {
         headers: { "Content-Type": "application/json" },
       });
 }
-function phase(second = true) {
+function version() {
   return {
     version: "9.9.9",
     commit: "abcdef1234567",
     built_at: timestamp,
-    features: { second_phase_model_management: second },
+  };
+}
+function features(enabled = true) {
+  return {
+    data: [
+      {
+        key: "prices.sync",
+        name: "价格同步",
+        description: "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
+        enabled,
+        source: "database",
+        revision: 1,
+        default_enabled: false,
+        local_surface: "/prices",
+      },
+    ],
   };
 }
 type Handler = (url: string, init: RequestInit) => Response | undefined;
@@ -152,7 +167,8 @@ function mock(handler: Handler) {
 }
 function base(): Handler {
   return (url) => {
-    if (url === "/api/version") return response(phase());
+    if (url === "/api/version") return response(version());
+    if (url === "/api/features") return response(features());
     if (url === "/api/models") return response({ data: [model] });
     if (url === "/api/upstreams") return response({ data: [upstream] });
     if (url === "/api/prices") return response({ data: [profile] });
@@ -412,11 +428,14 @@ describe("prices surface", () => {
     expect(screen.getAllByRole("button", { name: "重试" }).length).toBeGreaterThan(0);
   });
 
-  it("keeps the surface closed when the deployment feature is off", async () => {
-    const fetchMock = mock((url) => (url === "/api/version" ? response(phase(false)) : undefined));
+  it("keeps the stable entry and manual profiles when price sync is off", async () => {
+    const fetchMock = mock((url, init) =>
+      url === "/api/features" ? response(features(false)) : base()(url, init),
+    );
     mount();
-    expect(await screen.findByRole("heading", { name: "第二期管理未启用" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "价格档案" })).toBeNull();
-    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/prices")).toBe(false);
+    expect(await screen.findByRole("heading", { name: "价格同步" })).toBeTruthy();
+    expect(await screen.findByText(/价格同步已关闭/)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "价格档案" })).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/price-sources")).toBe(false);
   });
 });

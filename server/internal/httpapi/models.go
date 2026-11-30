@@ -28,13 +28,9 @@ func (a *API) getModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, a.modelView(v))
 }
 
-// modelView keeps phase-one responses byte-compatible: billing_state only
-// exists when the deployment switch is on, and request-only confirmation
-// fields never leak into responses.
+// modelView strips request-only confirmation fields; the current revision state
+// is always part of a model response.
 func (a *API) modelView(m store.Model) store.Model {
-	if !a.cfg.SecondPhaseModelManagement {
-		m.BillingState = nil
-	}
 	m.BillingLocked, m.ConfirmLocked = nil, nil
 	return m
 }

@@ -809,6 +809,8 @@ server/
 | POST | `/api/auth/oidc/bind/start` | 发起当前管理员的 OIDC 身份绑定 |
 | GET/PUT | `/api/settings/auth` | 读取/更新认证设置 |
 | POST | `/api/settings/auth/test` | 测试 OIDC discovery |
+| GET | `/api/features` | 列出已注册产品功能及有效状态 |
+| PUT | `/api/features/{key}` | 启用/停用一个产品功能；校验 revision 并写审计 |
 | GET | `/api/overview` | 总览卡片与趋势 |
 | GET | `/api/usage/timeseries` | 时间序列 |
 | GET | `/api/usage/breakdown` | 按模型/上游/Key 分布 |
@@ -1626,7 +1628,6 @@ services:
       CORE_IMAGE_REPOSITORY: ${CORE_IMAGE_REPOSITORY:-ghcr.io/ivanli-cn/token-ne-core}
       ALLOW_PRIVATE_UPSTREAMS: ${CORE_ALLOW_PRIVATE_UPSTREAMS:-false}
       STREAM_USAGE_INJECTION: ${STREAM_USAGE_INJECTION:-true}
-      SECOND_PHASE_MODEL_MANAGEMENT: ${SECOND_PHASE_MODEL_MANAGEMENT:-false}
       STATUS_REWRITE_CONFIG: /etc/token-ne/status-rewrite.yaml
       MASTER_KEY: ${MASTER_KEY}
       ADMIN_USERNAME: ${ADMIN_USERNAME}
@@ -1774,7 +1775,6 @@ networks:
 | `CORE_METRICS_LISTEN` | 核心内部 Prometheus 监听，默认 `0.0.0.0:9091`，不发布宿主端口 | 否 |
 | `STATUS_REWRITE_CONFIG` | 控制面读取的状态码改写 YAML/JSON 路径，默认 `/etc/token-ne/status-rewrite.yaml` | 否 |
 | `STREAM_USAGE_INJECTION` | 数据面开关的部署默认值，默认 `true`；Cores 页或 `PUT /api/data-plane-settings` 保存的选择优先于它。关闭后核心不再注入 `stream_options.include_usage`，流式用量依赖上游返回 | 否 |
-| `SECOND_PHASE_MODEL_MANAGEMENT` | 第二期管理契约的唯一部署开关，默认 `false`，由 `GET /api/version` 的 `features.second_phase_model_management` 公开。开启后上游更新强制 `capabilities_revision`、上游与模型响应分别带 `capabilities_revision` 和 `billing_state`，Web 渲染二期区域；关闭时保持一期载荷与响应形状 | 否 |
 | `METRICS_PORT` | 宿主机 loopback 上的 Prometheus 抓取端口，默认 9090 | 否 |
 | `METRICS_TOKEN` | Prometheus 抓取 Token | 是 |
 | `COMPOSE_PROJECT_NAME` | Compose 项目名，用于网络名 | 是 |
@@ -2056,7 +2056,7 @@ token-ne/
 
 ## 阶段边界
 
-第一期能力与第二期模型管理能力都已实现。`SECOND_PHASE_MODEL_MANAGEMENT` 控制严格的 `capabilities_revision` 校验、`billing_state`/`capabilities_revision` 响应字段和 Web 入口，不隐藏已注册的第二期端点；路由、策略和报价接口在开关关闭时仍可调用。以下能力在 schema 和接口上预留扩展点，但不实现：
+第一期能力与第二期模型管理能力都已实现。管理 API 始终输出当前契约：模型响应包含 `billing_state`，上游响应包含 `capabilities_revision`，上游更新必须携带当前 `capabilities_revision`。产品功能状态由认证后的 `GET /api/features` 提供，系统 → 功能页与模块内本地开关共享同一状态；禁止用开发阶段或部署阶段开关切换 API 契约。以下能力在 schema 和接口上预留扩展点，但不实现：
 
 - 上游 `kind` 从 `api_key` 扩展到 `oauth_account`；上游能力关系仍指向 `model_id`。
 - 核心能力协商和配置 schema 版本已经存在，可支持不同版本并行。
