@@ -26,6 +26,7 @@ function Combo({
   placeholder,
   onChange,
   hideLabel = false,
+  invalid = false,
 }: {
   label: string;
   value: string;
@@ -33,6 +34,8 @@ function Combo({
   placeholder: string;
   onChange: (next: string) => void;
   hideLabel?: boolean;
+  /** The server rejected this row, or two rows claim the same model. */
+  invalid?: boolean;
 }) {
   const id = useId();
   const listId = `${id}-list`;
@@ -56,6 +59,7 @@ function Combo({
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={open}
+        aria-invalid={invalid || undefined}
         aria-controls={open ? listId : undefined}
         autoComplete="off"
         value={value}
@@ -125,6 +129,60 @@ export type ModelFetchState =
   | { status: "success"; models: string[]; at: number }
   | { status: "error"; message: string };
 
+/**
+ * One row involved in a duplicate the store rejects: inside one upstream, an
+ * upstream model ID and a system model ID may each appear at most once. Both
+ * rows of a pair carry an entry so neither side looks innocent.
+ */
+export interface BindingConflict {
+  index: number;
+  otherIndex: number;
+  message: string;
+}
+
+/** Every duplicate binding, one entry per involved row. */
+export function bindingConflicts(value: Capability[]): BindingConflict[] {
+  const conflicts: BindingConflict[] = [];
+  const nameOf = (index: number) => value[index].upstream_model_id || `第 ${index + 1} 项`;
+  const mark = (index: number, otherIndex: number, template: string) => {
+    conflicts.push({
+      index,
+      otherIndex,
+      message: template.replace("{other}", nameOf(otherIndex)),
+    });
+  };
+  const seenUpstream = new Map<string, number>();
+  const seenModel = new Map<string, number>();
+  value.forEach((row, index) => {
+    const upstreamId = row.upstream_model_id.trim();
+    const modelId = row.model_id.trim();
+    if (upstreamId) {
+      const other = seenUpstream.get(upstreamId);
+      if (other === undefined) seenUpstream.set(upstreamId, index);
+      else {
+        mark(index, other, "上游模型 ID 与「{other}」重复");
+        mark(other, index, "上游模型 ID 与「{other}」重复");
+      }
+    }
+    if (modelId) {
+      const other = seenModel.get(modelId);
+      if (other === undefined) seenModel.set(modelId, index);
+      else {
+        mark(index, other, `系统模型 ${modelId} 与「{other}」重复`);
+        mark(other, index, `系统模型 ${modelId} 与「{other}」重复`);
+      }
+    }
+  });
+  return conflicts;
+}
+
+/** Scroll a conflicting row into view; the drawer owns the scroll container. */
+export function scrollToBindingRow(index: number) {
+  document
+    .getElementById(`binding-row-${index}`)
+    ?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
 /** Why one upstream model cannot take traffic; empty means it can. */
 function problems(row: Capability, models: Model[]): string[] {
   if (row.model_id === "") return ["还没有选定系统模型 ID"];
@@ -141,12 +199,15 @@ export function BindingEditor({
   onFetch,
   value,
   onChange,
+  rowErrors,
 }: {
   models: Model[];
   fetchState: ModelFetchState;
   onFetch: () => void;
   value: Capability[];
   onChange: (next: Capability[]) => void;
+  /** Field errors the save returned, keyed by binding row index. */
+  rowErrors?: ReadonlyMap<number, string>;
 }) {
   const [draft, setDraft] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
@@ -221,7 +282,6 @@ export function BindingEditor({
     );
   }
 
-  const boundModelIds = value.map((row) => row.model_id).filter(Boolean);
   // Before a fetch, system presets are the only known IDs and may be typed or
   // picked. After a fetch, the list must match the "上游总数" segment: only the
   // upstream-reported IDs, never unrelated system presets. A missing ID can
@@ -239,6 +299,12 @@ export function BindingEditor({
   const addCount = selected.length > 0 ? selected.length : manual ? 1 : 0;
   const addLabel = addCount === 0 ? "添加全部" : addCount > 9 ? "添加多个" : `添加 ${addCount} 个`;
   const addTargets = selected.length > 0 ? selected : manual ? [manual] : allFetchedUnbound;
+  const conflictsByRow = new Map<number, BindingConflict[]>();
+  for (const conflict of bindingConflicts(value)) {
+    const list = conflictsByRow.get(conflict.index) ?? [];
+    list.push(conflict);
+    conflictsByRow.set(conflict.index, list);
+  }
   return (
     <div className="flex flex-col gap-6">
       <section
@@ -332,10 +398,33 @@ export function BindingEditor({
           <ul aria-label="已绑定的上游模型" className="flex flex-col gap-2">
             {value.map((row, index) => {
               const reasons = problems(row, models);
+              const rowConflicts = conflictsByRow.get(index) ?? [];
+              const serverError = rowErrors?.get(index);
+              const messages = [
+                ...rowConflicts.map((item) => item.message),
+                ...(serverError ? [serverError] : []),
+              ];
               return (
-                <li key={row.upstream_model_id || `pending-${index}`} className="binding-row">
+                <li
+                  key={row.upstream_model_id || `pending-${index}`}
+                  id={`binding-row-${index}`}
+                  className="binding-row"
+                  data-conflict={messages.length > 0 || undefined}
+                >
                   <div className="binding-upstream">
                     <code className="break-all">{row.upstream_model_id || "未填上游模型 ID"}</code>
+                    {rowConflicts.length > 0 && (
+                      <Tooltip content={rowConflicts.map((item) => item.message).join("；")}>
+                        <button
+                          type="button"
+                          className="binding-conflict-jump"
+                          aria-label={`绑定冲突：${rowConflicts[0].message}；跳到这一行`}
+                          onClick={() => scrollToBindingRow(rowConflicts[0].otherIndex)}
+                        >
+                          <StatusBadge tone="error">绑定冲突</StatusBadge>
+                        </button>
+                      </Tooltip>
+                    )}
                     {shown && !shown.models.includes(row.upstream_model_id) && (
                       <Tooltip content="本次 /v1/models 未返回该模型；保存后该绑定不出现在上游返回集合中">
                         <span>
@@ -350,6 +439,9 @@ export function BindingEditor({
                         </span>
                       </Tooltip>
                     )}
+                    {messages.length > 0 && (
+                      <small className="binding-error-text">{messages.join("；")}</small>
+                    )}
                   </div>
                   <div className="binding-system">
                     <Combo
@@ -357,6 +449,7 @@ export function BindingEditor({
                       hideLabel
                       value={row.model_id}
                       placeholder="选择系统模型 ID"
+                      invalid={messages.length > 0}
                       options={[
                         ...(models.some((model) => model.model_id === row.upstream_model_id)
                           ? [
@@ -370,11 +463,15 @@ export function BindingEditor({
                                   const notes: OptionNote[] = [];
                                   if (!same.enabled)
                                     notes.push({ text: "已停用", tone: "warning" });
-                                  if (
-                                    boundModelIds.includes(same.model_id) &&
-                                    same.model_id !== row.model_id
-                                  )
-                                    notes.push({ text: "已被其他项使用", tone: "warning" });
+                                  const occupier = value.find(
+                                    (other, position) =>
+                                      position !== index && other.model_id === same.model_id,
+                                  );
+                                  if (occupier)
+                                    notes.push({
+                                      text: `已被「${occupier.upstream_model_id || "另一项"}」使用`,
+                                      tone: "warning",
+                                    });
                                   return notes;
                                 })(),
                               },
@@ -392,11 +489,15 @@ export function BindingEditor({
                           .map((model) => {
                             const notes: OptionNote[] = [];
                             if (!model.enabled) notes.push({ text: "已停用", tone: "warning" });
-                            if (
-                              boundModelIds.includes(model.model_id) &&
-                              model.model_id !== row.model_id
-                            )
-                              notes.push({ text: "已被其他项使用", tone: "warning" });
+                            const occupier = value.find(
+                              (other, position) =>
+                                position !== index && other.model_id === model.model_id,
+                            );
+                            if (occupier)
+                              notes.push({
+                                text: `已被「${occupier.upstream_model_id || "另一项"}」使用`,
+                                tone: "warning",
+                              });
                             return { value: model.model_id, notes };
                           }),
                       ]}

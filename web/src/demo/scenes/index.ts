@@ -137,6 +137,19 @@ const missingUpstream: PresetDefinition = {
   fetchPreviewModels: missingUpstreamModels,
 };
 
+const bindingConflict: PresetDefinition = {
+  id: "binding-conflict",
+  label: "绑定冲突",
+  summary: "两行复用同一个系统模型；保存前即被阻止",
+  upstreamDraft: draft,
+  upstreamModels: [
+    { upstream_model_id: "demo-scene-atlas", model_id: "demo-scene-atlas", enabled: true },
+    { upstream_model_id: "demo-scene-atlas-mini", model_id: "demo-scene-atlas", enabled: true },
+  ],
+  modelFetch: demoFetchedModelIds,
+  fetchPreview: "models",
+};
+
 const listEmpty: PresetDefinition = {
   id: "list-empty",
   label: "列表空结果",
@@ -157,8 +170,22 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   requests: [plain],
   models: [plain],
   upstreams: [plain],
-  "upstreams-new": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
-  "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
+  "upstreams-new": [
+    modelFetch,
+    bindingConflict,
+    missingUpstream,
+    listEmpty,
+    fetchEmpty,
+    fetchError,
+  ],
+  "upstreams-edit": [
+    modelFetch,
+    bindingConflict,
+    missingUpstream,
+    listEmpty,
+    fetchEmpty,
+    fetchError,
+  ],
   keys: [plain],
   cores: [plain],
   settings: [plain],

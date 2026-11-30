@@ -39,7 +39,13 @@ import {
   type UpstreamUpdate,
   upstreamsApi,
 } from "./api";
-import { BindingEditor, type ModelFetchState } from "./binding-editor";
+
+import {
+  BindingEditor,
+  bindingConflicts,
+  type ModelFetchState,
+  scrollToBindingRow,
+} from "./binding-editor";
 import { UpstreamCatalogDialog } from "./catalog";
 import { EgressProxySection, egressAvailable, upstreamEgressLabel } from "./egress";
 
@@ -112,6 +118,10 @@ function UpstreamEditor({
   }
   // The upstream's own `GET /v1/models` result, held only for this dialog.
   const [fetchState, setFetchState] = useState<ModelFetchState>(initialFetch ?? { status: "idle" });
+  // Field errors the save returned, keyed by binding row index.
+  const [rowErrors, setRowErrors] = useState<ReadonlyMap<number, string>>(new Map());
+  // What the failed save already changed, so a half-applied save is never silent.
+  const [saveFailure, setSaveFailure] = useState<{ note: string; created: string[] } | null>(null);
   const [toast, setToast] = useState<{ tone: "loading" | "success"; message: string } | null>(null);
   useEffect(() => {
     if (!toast || toast.tone === "loading") return;
@@ -187,6 +197,23 @@ function UpstreamEditor({
       ? `「${broken.upstream_model_id}」还没有选系统模型，请先在上面的绑定里补上。`
       : undefined;
   }
+  /**
+   * The store reports binding failures as `models[i].field`; the drawer renders
+   * them on row i so the rejection points at the row the owner can fix.
+   */
+  function rowErrorsFrom(failure: unknown): Map<number, string> {
+    const located = new Map<number, string>();
+    if (!(failure instanceof ApiError)) return located;
+    for (const item of failure.details) {
+      const match = /^models\[(\d+)\]\.(model_id|upstream_model_id)$/.exec(item.path);
+      if (!match) continue;
+      const index = Number(match[1]);
+      const field = match[2] === "model_id" ? "系统模型 ID" : "上游模型 ID";
+      const reason = /unique/i.test(item.reason) ? "同一上游内必须唯一" : item.reason;
+      located.set(index, `${field}：${reason}`);
+    }
+    return located;
+  }
   /** System models typed into the form that the preset list does not hold yet. */
   function newSystemModels(): string[] {
     const known = new Set(models.data?.map((model) => model.model_id));
@@ -201,9 +228,19 @@ function UpstreamEditor({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    setRowErrors(new Map());
+    setSaveFailure(null);
     const incomplete = incompleteRow();
     if (incomplete) {
       setError(new Error(incomplete));
+      return;
+    }
+    // The store allows each of the two names once per upstream; catching it here
+    // keeps the error next to the rows instead of returning from the server.
+    const conflicts = bindingConflicts(capabilities);
+    if (conflicts.length > 0) {
+      setError(new Error("同一上游内，系统模型与上游模型 ID 必须各自唯一；请先修正标红的绑定行。"));
+      scrollToBindingRow(conflicts[0].index);
       return;
     }
     const form = event.currentTarget;
@@ -240,27 +277,56 @@ function UpstreamEditor({
       const unknown = newSystemModels().filter(
         (modelId) => !(models.data ?? []).some((model) => model.model_id === modelId),
       );
+      const created: string[] = [];
       try {
         for (const modelId of unknown) {
-          await modelsApi.create({
-            model_id: modelId,
-            enabled: false,
-            shutdown_date: null,
-            billing: {
-              input_usd_per_mtok: null,
-              cached_input_usd_per_mtok: null,
-              output_usd_per_mtok: null,
-            },
-          });
+          try {
+            await modelsApi.create({
+              model_id: modelId,
+              enabled: false,
+              shutdown_date: null,
+              billing: {
+                input_usd_per_mtok: null,
+                cached_input_usd_per_mtok: null,
+                output_usd_per_mtok: null,
+              },
+            });
+            created.push(modelId);
+          } catch (failure) {
+            // A concurrent or earlier attempt already created it: present, not
+            // a failure, and the retry must not collide on the primary key.
+            if (failure instanceof ApiError && failure.status === 409) continue;
+            throw failure;
+          }
         }
-      } catch {
-        // Presets created before the failure exist already; keep them out of the
-        // next attempt instead of colliding on the retry.
+      } catch (failure) {
+        // Refresh so a retry only creates the remainder, then surface the real
+        // server error instead of a self-invented message.
         await models.refetch();
-        throw new Error("新建系统模型失败，上游未保存；重新保存只补建剩余系统模型。");
+        setSaveFailure({ note: "系统模型创建失败，上游未保存。", created });
+        throw failure;
       }
-      await request();
+      try {
+        await request();
+      } catch (failure) {
+        // The models above exist even though the upstream was rejected; keep the
+        // client list in sync so the retry does not create them again.
+        if (created.length > 0) await models.refetch();
+        setSaveFailure({
+          note:
+            created.length > 0
+              ? "上游未保存；下列停用系统模型已创建，可在 Models 里启用或删除："
+              : "上游未保存。",
+          created,
+        });
+        const located = rowErrorsFrom(failure);
+        setRowErrors(located);
+        const first = [...located.keys()][0];
+        if (first !== undefined) scrollToBindingRow(first);
+        throw failure;
+      }
       setDirty(false);
+      setSaveFailure(null);
       await onSaved();
       closeEditor();
     } catch (failure) {
@@ -436,14 +502,25 @@ function UpstreamEditor({
                 onChange={(next) => {
                   setCapabilities(next);
                   setDirty(true);
+                  // The owner is editing the row the server rejected; keep the
+                  // stale field error from outliving its content.
+                  setRowErrors(new Map());
                 }}
+                rowErrors={rowErrors}
               />
             )}
             <p className="muted">
               先把上游提供的模型加进列表，再在下方为它们选系统模型；系统模型还不存在时，保存会新建一个停用的系统模型。
             </p>
           </fieldset>
-          <FormError error={error} />
+          <FieldFailure error={error} />
+          {saveFailure && (
+            <p role="status" className="text-sm text-[var(--warning)]">
+              {saveFailure.note}
+              {saveFailure.created.length > 0 &&
+                ` ${saveFailure.created.map((modelId) => `「${modelId}」`).join("、")}`}
+            </p>
+          )}
           {error instanceof ApiError && error.status === 409 && upstream && (
             <div className="grid justify-items-start gap-2">
               <p className="muted">能力版本已过期；重新加载服务器当前内容后再合并草稿。</p>

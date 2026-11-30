@@ -2235,6 +2235,24 @@ th {
   border-top: 0;
   padding-top: 0;
 }
+.binding-row[data-conflict="true"] {
+  padding-inline: 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--error) 6%, transparent);
+  box-shadow: inset 2px 0 0 var(--error);
+}
+.binding-conflict-jump {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.binding-error-text {
+  flex-basis: 100%;
+  color: var(--error);
+  font-size: 11px;
+  line-height: 1.4;
+}
 .binding-upstream {
   display: flex;
   flex-wrap: wrap;
