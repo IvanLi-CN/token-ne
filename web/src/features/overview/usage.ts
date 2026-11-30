@@ -19,6 +19,8 @@ export type UsageTotals = {
   input_tokens?: number;
   text_input_tokens?: number;
   cached_input_tokens?: number;
+  /** Cached counter restricted to rows that also recorded input_tokens. */
+  cached_input_tokens_paired?: number;
   cache_write_tokens?: number;
   audio_input_tokens?: number;
   output_tokens?: number;

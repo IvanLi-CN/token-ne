@@ -39,6 +39,9 @@ type UsageTotals struct {
 	InputTokens         int64       `json:"input_tokens"`
 	TextInputTokens     int64       `json:"text_input_tokens"`
 	CachedInputTokens   int64       `json:"cached_input_tokens"`
+	// CachedInputTokensPaired restricts the cached counter to rows that also
+	// recorded input_tokens, so a cache rate divides two identical row sets.
+	CachedInputTokensPaired int64   `json:"cached_input_tokens_paired"`
 	CacheWriteTokens    int64       `json:"cache_write_tokens"`
 	AudioInputTokens    int64       `json:"audio_input_tokens"`
 	OutputTokens        int64       `json:"output_tokens"`
@@ -146,6 +149,11 @@ const usageTotals = `coalesce(sum(request_count),0),
  coalesce(sum(failure_count),0),
  coalesce(sum(input_tokens),0),
  coalesce(sum(text_input_tokens),0),
+ -- The cache rate needs both sides over the same rows. Imported history that
+ -- predates the dimension columns records a cached counter with no input total,
+ -- so a plain sum(cached) over every row would sit above sum(input) and yield a
+ -- rate above 100%. This sum covers only rows that also recorded the input.
+ coalesce(sum(cached_input_tokens) filter (where input_tokens is not null),0),
  coalesce(sum(cached_input_tokens),0),
  coalesce(sum(cache_write_tokens),0),
  coalesce(sum(audio_input_tokens),0),
@@ -157,7 +165,8 @@ const usageTotals = `coalesce(sum(request_count),0),
 // fields lists the scan targets matching usageTotals column by column.
 func (t *UsageTotals) fields() []any {
 	return []any{&t.Requests, &t.TotalTokens, &t.CostUSD, &t.CostKnownRequests, &t.SuccessRequests,
-		&t.FailureRequests, &t.InputTokens, &t.TextInputTokens, &t.CachedInputTokens, &t.CacheWriteTokens, &t.AudioInputTokens,
+		&t.FailureRequests, &t.InputTokens, &t.TextInputTokens, &t.CachedInputTokensPaired, &t.CachedInputTokens,
+		&t.CacheWriteTokens, &t.AudioInputTokens,
 		&t.OutputTokens, &t.TextOutputTokens, &t.ReasoningTokens, &t.AudioOutputTokens}
 }
 

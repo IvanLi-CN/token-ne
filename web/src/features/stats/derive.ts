@@ -4,16 +4,17 @@ import type { UsageSource, UsageTotals } from "../overview/usage";
 const day = 86_400_000;
 
 /**
- * `cached_input_tokens / input_tokens`. Imported rollup buckets that predate the
- * dimension columns report a cached counter but no input total, so the cached
- * part can exceed the input that was actually recorded. The rate is only
- * meaningful when both sides cover the same rows, so a numerator larger than
- * the denominator reports unknown instead of a value above 100%.
+ * `cached_input / input`, both over the same rows.
+ *
+ * Imported history before the dimension columns has a cached counter but no
+ * input total. The server therefore sends `cached_input_tokens_paired`, which
+ * sums the cache only for rows that recorded input, and this divides it by the
+ * matching input total. A window where no row recorded input has no rate at all.
  */
 export function cacheHitRate(totals: UsageTotals): number | null {
   const input = totals.input_tokens ?? 0;
-  const cached = totals.cached_input_tokens ?? 0;
-  if (input === 0 || cached > input) return null;
+  const cached = totals.cached_input_tokens_paired ?? 0;
+  if (input === 0) return null;
   return cached / input;
 }
 

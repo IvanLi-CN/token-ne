@@ -15,6 +15,7 @@ interface Totals {
   input_tokens: number;
   text_input_tokens: number;
   cached_input_tokens: number;
+  cached_input_tokens_paired: number;
   cache_write_tokens: number;
   audio_input_tokens: number;
   output_tokens: number;
@@ -53,6 +54,7 @@ function emptyTotals(): Totals {
     input_tokens: 0,
     text_input_tokens: 0,
     cached_input_tokens: 0,
+    cached_input_tokens_paired: 0,
     cache_write_tokens: 0,
     audio_input_tokens: 0,
     output_tokens: 0,
@@ -77,6 +79,7 @@ function addRow(sum: Totals, row: RequestSummary): Totals {
     input_tokens: sum.input_tokens + split.input,
     text_input_tokens: sum.text_input_tokens + split.textInput,
     cached_input_tokens: sum.cached_input_tokens + split.cached,
+    cached_input_tokens_paired: sum.cached_input_tokens_paired + split.cached,
     cache_write_tokens: sum.cache_write_tokens,
     audio_input_tokens: sum.audio_input_tokens,
     output_tokens: sum.output_tokens + split.output,
