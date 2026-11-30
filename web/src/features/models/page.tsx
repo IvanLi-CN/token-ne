@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { usePhaseFeatures } from "../../app/phase";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import type { Column } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
@@ -191,12 +190,10 @@ function ModelName({ value }: { value: string }) {
 }
 function ModelEditor({
   model,
-  secondPhase,
   onClose,
   onSaved,
 }: {
   model: Model | null;
-  secondPhase: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -267,9 +264,8 @@ function ModelEditor({
       billing: body.billing,
     };
     const pricesChanged = prices.some(([key]) => model.billing[key] !== billing[key]);
-    const lockChanged =
-      secondPhase && model.billing_state != null && lock !== model.billing_state.locked;
-    if (secondPhase && model.billing_state) update.billing_locked = lock;
+    const lockChanged = model.billing_state != null && lock !== model.billing_state.locked;
+    if (model.billing_state) update.billing_locked = lock;
     if (model.billing_state?.locked && (pricesChanged || lockChanged)) {
       setConfirmation({ ...update, confirm_locked: true });
       return;
@@ -317,12 +313,12 @@ function ModelEditor({
               />
             </Field>
           ))}
-          {secondPhase && model?.billing_state && (
+          {model?.billing_state && (
             <div className="sm:col-span-2">
               <BillingState state={model.billing_state} />
             </div>
           )}
-          {secondPhase && model?.billing_state && (
+          {model?.billing_state && (
             <Field label="锁定全局默认价格">
               <Switch
                 checked={lock}
@@ -372,7 +368,6 @@ function ModelEditor({
 }
 export default function ModelsPage() {
   const client = useQueryClient();
-  const { secondPhase } = usePhaseFeatures();
   const models = useQuery({
     queryKey: queryKeys.models,
     queryFn: ({ signal }) => modelsApi.list(signal),
@@ -484,15 +479,13 @@ export default function ModelsPage() {
     upstreams.data?.flatMap((upstream) =>
       upstream.models.filter((capability) => capability.model_id === id),
     ) ?? [];
-  const billingColumns: Column<Model>[] = secondPhase
-    ? [
-        {
-          key: "billing_state",
-          header: "价格修订 / 锁定",
-          cell: (model) => <BillingState state={model.billing_state} />,
-        },
-      ]
-    : [];
+  const billingColumns: Column<Model>[] = [
+    {
+      key: "billing_state",
+      header: "价格修订 / 锁定",
+      cell: (model) => <BillingState state={model.billing_state} />,
+    },
+  ];
   return (
     <>
       <PageTitle title="Models" />
@@ -646,14 +639,9 @@ export default function ModelsPage() {
           )}
         </div>
       </section>
-      {secondPhase && <ModelRoutesSection models={models.data} upstreams={upstreams.data} />}
+      <ModelRoutesSection models={models.data} upstreams={upstreams.data} />
       {editor !== undefined && (
-        <ModelEditor
-          model={editor}
-          secondPhase={secondPhase}
-          onClose={() => setEditor(undefined)}
-          onSaved={refresh}
-        />
+        <ModelEditor model={editor} onClose={() => setEditor(undefined)} onSaved={refresh} />
       )}
     </>
   );

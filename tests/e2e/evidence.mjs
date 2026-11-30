@@ -60,6 +60,10 @@ async function login() {
 }
 
 async function seed() {
+  await expectOk("PUT", "/api/features/prices.sync", {
+    enabled: true,
+    expected_revision: 0,
+  });
   await mockCatalog(["mock-model", "mock-retired"]);
   const upstream = await expectOk("POST", "/api/upstreams", {
     name: "mock",

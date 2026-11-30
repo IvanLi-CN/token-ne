@@ -13,6 +13,7 @@ import { ApiError, authApi, onUnauthorized } from "../lib/api";
 import { loginPath } from "../lib/guards";
 import { queryClient } from "../lib/query-client";
 import CoresPage from "../pages/cores";
+import FeaturesPage from "../pages/features";
 import KeysPage from "../pages/keys";
 import LoginPage from "../pages/login";
 import ModelsPage from "../pages/models";
@@ -90,6 +91,7 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, Component: () => <Navigate to="cores" replace /> },
           { path: "cores", Component: CoresPage },
+          { path: "features", Component: FeaturesPage },
           { path: "settings", Component: SettingsPage },
         ],
       },

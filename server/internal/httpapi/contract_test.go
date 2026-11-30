@@ -166,6 +166,12 @@ func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a st
 	}
 	m.Created = time.Now().UTC()
 	m.Updated = m.Created
+	if m.BillingState == nil {
+		m.BillingState = &store.PriceRevisionState{
+			Source: "manual", PriceRevisionID: uuid.NewString(),
+			RevisionCreatedAt: m.Created, UpdatedAt: m.Created,
+		}
+	}
 	f.models[m.ID] = m
 	f.audits = append(f.audits, a)
 	return m, nil
@@ -571,7 +577,7 @@ func TestConfigSchemaRestrictsGlobRoutes(t *testing.T) {
 	}
 }
 
-func TestUpstreamUpdateInputPhaseSchemas(t *testing.T) {
+func TestUpstreamUpdateInputSchema(t *testing.T) {
 	b, e := os.ReadFile("../../../openapi.yaml")
 	if e != nil {
 		t.Fatal(e)
@@ -581,23 +587,18 @@ func TestUpstreamUpdateInputPhaseSchemas(t *testing.T) {
 		t.Fatal(e)
 	}
 	components := spec["components"].(map[string]any)
-	phaseOne := map[string]any{"$ref": "#/components/schemas/UpstreamUpdateInputPhaseOne"}
-	phaseTwo := map[string]any{"$ref": "#/components/schemas/UpstreamUpdateInputPhaseTwo"}
+	schema := map[string]any{"$ref": "#/components/schemas/UpstreamUpdateInput"}
 	base := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[]}`
 	withRevision := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":3}`
-	cases := []struct {
-		name   string
-		schema map[string]any
-		raw    string
-		valid  bool
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		valid bool
 	}{
-		{"phase one payload, phase one schema", phaseOne, base, true},
-		{"phase one payload, phase two schema", phaseTwo, base, false},
-		{"phase two payload, phase two schema", phaseTwo, withRevision, true},
-		{"phase two payload, phase one schema", phaseOne, withRevision, false},
-	}
-	for _, tc := range cases {
-		doc := map[string]any{"components": components, "allOf": []any{tc.schema}}
+		{"missing revision", base, false},
+		{"with revision", withRevision, true},
+	} {
+		doc := map[string]any{"components": components, "allOf": []any{schema}}
 		c := jsonschema.NewCompiler()
 		if e = c.AddResource("https://contract.test/upstream-update.json", doc); e != nil {
 			t.Fatal(e)
@@ -615,6 +616,7 @@ func TestUpstreamUpdateInputPhaseSchemas(t *testing.T) {
 		}
 	}
 }
+
 func TestAdminOpenAPIContracts(t *testing.T) {
 	h, f, cfg, cookie := testAPI(t)
 	run := func(method, path, contractPath, body string, status int) *httptest.ResponseRecorder {
@@ -642,7 +644,7 @@ func TestAdminOpenAPIContracts(t *testing.T) {
 	}
 	run("GET", "/api/upstreams", "/api/upstreams", "", 200)
 	run("GET", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", "", 200)
-	run("PUT", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[]}`, 200)
+	run("PUT", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":1}`, 200)
 	if len(f.upstreams[u.ID].Models) != 0 {
 		t.Fatal("capabilities not replaced")
 	}

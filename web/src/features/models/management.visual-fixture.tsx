@@ -329,12 +329,10 @@ const keys = [
   },
 ];
 const search = new URLSearchParams(location.search);
-const phaseOne = search.get("phase") === "one";
 const version = {
   version: "0.2.0-fixture",
   commit: "fixture0cafe",
   built_at: timestamp,
-  features: { second_phase_model_management: !phaseOne },
 };
 function json(body: unknown, status = 200) {
   return Response.json(body, { status });

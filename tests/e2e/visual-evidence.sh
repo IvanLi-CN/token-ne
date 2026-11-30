@@ -93,7 +93,6 @@ MASTER_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" \
 METRICS_TOKEN="closure-metrics-token" \
 CORE_CONTROL_TOKEN="closure-control-token-$(printf 'c%.0s' $(seq 1 32))" \
 ALLOW_PRIVATE_UPSTREAMS=true \
-SECOND_PHASE_MODEL_MANAGEMENT=true \
 STATUS_REWRITE_CONFIG="$ROOT/config/status-rewrite.yaml" \
 "$TMP/api" >"$TMP/server.log" 2>&1 &
 SERVER_PID=$!

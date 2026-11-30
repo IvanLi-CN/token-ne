@@ -70,12 +70,11 @@ function response(body: unknown, status = 200) {
         headers: { "Content-Type": "application/json" },
       });
 }
-function phase(second: boolean) {
+function version() {
   return {
     version: "9.9.9",
     commit: "abcdef1234567",
     built_at: timestamp,
-    features: { second_phase_model_management: second },
   };
 }
 type Handler = (url: string, init: RequestInit) => Response | undefined;
@@ -99,9 +98,9 @@ function mock(handler: Handler) {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
-function base(second = true): Handler {
+function base(): Handler {
   return (url) => {
-    if (url === "/api/version") return response(phase(second));
+    if (url === "/api/version") return response(version());
     if (url === "/api/models") return response({ data: [model] });
     if (url === "/api/upstreams") return response({ data: [upstream] });
     if (url === "/api/model-routes") return response({ data: [route, scopedRoute] });
@@ -508,22 +507,21 @@ describe("models route rules", () => {
     expect(within(panel).getByText(/未命中时回退全局路由/)).toBeTruthy();
   });
 
-  it("keeps the phase-one Models shape when the feature is off", async () => {
-    const fetch = mock(base(false));
+  it("always exposes routes and the billing revision without a deployment switch", async () => {
+    const fetch = mock(base());
     mount();
     await screen.findAllByText("example");
-    expect(screen.queryByRole("heading", { name: "模型路由（全局）" })).toBeNull();
-    expect(screen.queryByText("价格修订 / 锁定")).toBeNull();
-    expect(fetch.mock.calls.some(([url]) => String(url) === "/api/model-routes")).toBe(false);
+    expect(screen.getByRole("heading", { name: "模型路由（全局）" })).toBeTruthy();
+    expect(screen.getByText("价格修订 / 锁定")).toBeTruthy();
     await waitFor(() =>
-      expect(fetch.mock.calls.some(([url]) => String(url) === "/api/version")).toBe(true),
+      expect(fetch.mock.calls.some(([url]) => String(url) === "/api/model-routes")).toBe(true),
     );
   });
 
   it("falls back to the lock confirmation when the server rejects a stale unlocked snapshot", async () => {
     let putCount = 0;
     const fetch = mock((url, init) => {
-      if (url === "/api/version") return response(phase(true));
+      if (url === "/api/version") return response(version());
       if (url === `/api/models/${model.model_id}` && init.method === "PUT") {
         putCount += 1;
         if (putCount === 1)
@@ -540,11 +538,15 @@ describe("models route rules", () => {
           );
         return response({ ...model, billing: { ...model.billing, input_usd_per_mtok: 9 } });
       }
-      return base(true)(url, init);
+      return base()(url, init);
     });
     mount();
     await screen.findAllByText("example");
-    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "系统模型" })).getByRole("button", {
+        name: "编辑",
+      }),
+    );
     fireEvent.change(await screen.findByLabelText("输入价格"), { target: { value: "9" } });
     fireEvent.click(screen.getByRole("button", { name: "保存模型" }));
     const dialog = await screen.findByRole("dialog", { name: "修改已锁定的全局价格？" });
@@ -564,7 +566,7 @@ describe("models route rules", () => {
       billing_state: { ...model.billing_state, locked: true },
     };
     const fetch = mock((url, init) => {
-      if (url === "/api/version") return response(phase(true));
+      if (url === "/api/version") return response(version());
       if (url === "/api/models" && init.method === "PUT") return response(locked);
       if (url === "/api/models") return response({ data: [locked] });
       if (url === "/api/upstreams") return response({ data: [upstream] });
@@ -574,7 +576,11 @@ describe("models route rules", () => {
     mount();
     expect(await screen.findByTitle(/rev-global-0001/)).toBeTruthy();
     expect(screen.getAllByText("已锁定").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "系统模型" })).getByRole("button", {
+        name: "编辑",
+      }),
+    );
     const lock = await screen.findByRole("switch", { name: "锁定全局默认价格" });
     expect(lock.getAttribute("aria-checked")).toBe("true");
     fireEvent.change(screen.getByLabelText("输入价格"), { target: { value: "9" } });

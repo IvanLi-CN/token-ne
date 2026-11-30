@@ -14,12 +14,11 @@ function response(body: unknown, status = 200) {
     headers: { "Content-Type": "application/json" },
   });
 }
-function version(second: boolean) {
+function version() {
   return {
     version: "9.9.9",
     commit: "abcdef1234567",
     built_at: timestamp,
-    features: { second_phase_model_management: second },
   };
 }
 const model = {
@@ -38,10 +37,27 @@ const model = {
   created_at: timestamp,
   updated_at: timestamp,
 };
-function install(second: boolean) {
+function install() {
   const fetch = vi.fn((url: string) => {
     if (url === "/api/auth/me") return Promise.resolve(response(admin));
-    if (url === "/api/version") return Promise.resolve(response(version(second)));
+    if (url === "/api/version") return Promise.resolve(response(version()));
+    if (url === "/api/features")
+      return Promise.resolve(
+        response({
+          data: [
+            {
+              key: "prices.sync",
+              name: "价格同步",
+              description: "价格同步",
+              enabled: true,
+              source: "database",
+              revision: 1,
+              default_enabled: false,
+              local_surface: "/prices",
+            },
+          ],
+        }),
+      );
     if (url === "/api/models") return Promise.resolve(response({ data: [model] }));
     if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
     if (url === "/api/prices") return Promise.resolve(response({ data: [] }));
@@ -73,7 +89,7 @@ afterEach(() => {
 
 describe("model navigation", () => {
   it("puts Models and Prices in the main navigation", async () => {
-    install(true);
+    install();
     const router = mount();
     await screen.findByRole("heading", { name: "Models" });
     fireEvent.click(await screen.findByRole("link", { name: "Prices" }));
@@ -81,10 +97,10 @@ describe("model navigation", () => {
     expect(router.state.location.pathname).toBe("/prices");
   });
 
-  it("hides the prices entry in phase one", async () => {
-    install(false);
+  it("keeps the Prices entry available without a deployment switch", async () => {
+    install();
     mount();
     await screen.findByRole("heading", { name: "Models" });
-    expect(screen.queryByRole("link", { name: "Prices" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Prices" })).toBeTruthy();
   });
 });

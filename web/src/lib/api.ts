@@ -13,11 +13,20 @@ export interface RuntimeVersion {
   version: string;
   commit: string;
   built_at: string;
-  features?: PhaseFeatures;
 }
-export interface PhaseFeatures {
-  /** 唯一部署阶段开关；缺省按第一期处理。 */
-  second_phase_model_management?: boolean;
+export interface Feature {
+  key: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  source: "database" | "default";
+  revision: number;
+  default_enabled: boolean;
+  local_surface?: string;
+}
+export interface FeatureUpdateInput {
+  enabled: boolean;
+  expected_revision: number;
 }
 export interface LoginRequest {
   username: string;
@@ -183,6 +192,11 @@ export const settingsApi = {
   test: (body: { issuer_url: string; client_id?: string | null }) =>
     apiRequest<AuthTestResult>("/settings/auth/test", { method: "POST", body }),
   bindStart: () => apiRequest<OIDCBindStart>("/auth/oidc/bind/start", { method: "POST" }),
+};
+export const featuresApi = {
+  list: (signal?: AbortSignal) => readList<Feature>("/features", signal),
+  update: (key: string, body: FeatureUpdateInput) =>
+    apiRequest<Feature>(`/features/${encodeURIComponent(key)}`, { method: "PUT", body }),
 };
 
 // ---------------------------------------------------------------------------

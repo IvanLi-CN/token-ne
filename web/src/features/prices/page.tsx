@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { SecondPhaseSurface } from "../../app/phase";
 import { PageHeader } from "../../components/primitives";
 import { pricesApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
@@ -7,6 +6,7 @@ import { modelsApi } from "../models/api";
 import { errorMessage } from "../models/management";
 import { PriceSourceCatalogSection } from "../price-sync/catalog";
 import { upstreamsApi } from "../upstreams/api";
+import { PriceSyncFeatureCard } from "./feature";
 import { PriceProfilesSection } from "./profiles";
 import { PriceQuotesSection } from "./quotes";
 
@@ -44,7 +44,10 @@ function PricesContent() {
         eyebrow="定价"
         description="先浏览受控价格源并按需加入全局模型，再获取报价、审核差异并应用；上游覆盖与锁定状态同页维护。"
       />
-      <PriceSourceCatalogSection />
+      <PriceSyncFeatureCard>
+        <PriceSourceCatalogSection />
+        <PriceQuotesSection models={models.data} upstreams={upstreams.data} onApplied={refresh} />
+      </PriceSyncFeatureCard>
       <PriceProfilesSection
         models={models.data}
         profiles={profiles.data}
@@ -58,15 +61,10 @@ function PricesContent() {
         }}
         onChanged={refresh}
       />
-      <PriceQuotesSection models={models.data} upstreams={upstreams.data} onApplied={refresh} />
     </>
   );
 }
 
 export default function PricesPage() {
-  return (
-    <SecondPhaseSurface>
-      <PricesContent />
-    </SecondPhaseSurface>
-  );
+  return <PricesContent />;
 }

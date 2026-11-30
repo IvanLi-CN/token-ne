@@ -4,14 +4,11 @@ import { deployedRoutePaths } from "./route-paths";
 export interface MainSection {
   to: string;
   label: string;
-  /** 仅由部署阶段开关控制；未启用时不暴露入口。 */
-  phaseTwo?: boolean;
 }
 
 export interface SystemChild {
   href: string;
   label: string;
-  phaseTwo?: boolean;
 }
 
 export interface SystemSection {
@@ -22,15 +19,16 @@ export interface SystemSection {
 
 /**
  * Navigation truth for the shell, the command panel and the document title.
- * Models and Prices live at the top level; the system tree only owns Cores and
- * settings, so a page never has two names or two active destinations.
+ * Models and Prices live at the top level; the system tree owns Cores, the
+ * feature center, and settings, so a page never has two names or two active
+ * destinations.
  */
 export const mainSections: readonly MainSection[] = [
   { to: "/", label: "总览" },
   { to: "/requests", label: "请求" },
   { to: "/models", label: "Models" },
   { to: "/upstreams", label: "Upstreams" },
-  { to: "/prices", label: "Prices", phaseTwo: true },
+  { to: "/prices", label: "Prices" },
   { to: "/keys", label: "Downstream Keys" },
   { to: "/system", label: "系统" },
 ];
@@ -45,6 +43,7 @@ export const systemSections: readonly SystemSection[] = [
       { href: "/system/cores#core-versions", label: "核心版本" },
     ],
   },
+  { to: "/system/features", label: "功能", children: [] },
   { to: "/system/settings", label: "设置", children: [] },
 ];
 
@@ -57,6 +56,7 @@ const pageTitles: Record<string, string> = {
   "/keys": "Downstream Keys",
   "/system": "系统",
   "/system/cores": "Cores",
+  "/system/features": "功能",
   "/system/settings": "设置",
 };
 
@@ -78,12 +78,11 @@ export function pageTitleFor(pathname: string): string {
 export interface NavigationDestination {
   path: string;
   label: string;
-  phaseTwo?: boolean;
 }
 
 /** Flat page list used by the command panel and the adaptive pin/recent state. */
 export const navigationDestinations: readonly NavigationDestination[] = [
-  ...mainSections.map(({ to, label, phaseTwo }) => ({ path: to, label, phaseTwo })),
+  ...mainSections.map(({ to, label }) => ({ path: to, label })),
   ...systemSections.flatMap((section) => [
     { path: section.to, label: `系统 / ${section.label}` },
     ...section.children

@@ -12,7 +12,7 @@ import (
 )
 
 // routeRepository is the narrow read/write surface these handlers need; the
-// shared store.Repository stays phase-one compatible.
+// shared store.Repository keeps the handler independent of a concrete store.
 type routeRepository interface {
 	Routes(context.Context) ([]store.ModelRoute, error)
 	SaveRoute(context.Context, store.ModelRoute, bool, store.Audit) (store.ModelRoute, error)

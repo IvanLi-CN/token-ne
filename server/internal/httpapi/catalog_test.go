@@ -28,7 +28,7 @@ type catalogHTTPEnv struct {
 	patterns []string
 }
 
-func newCatalogHTTPEnv(t *testing.T, secondPhase bool) *catalogHTTPEnv {
+func newCatalogHTTPEnv(t *testing.T) *catalogHTTPEnv {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -44,7 +44,6 @@ func newCatalogHTTPEnv(t *testing.T, secondPhase bool) *catalogHTTPEnv {
 	cfg := config.Config{
 		PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32),
 		AllowPrivateUpstreams: true, LocalLoginEnabled: true, SessionTTLHours: 720,
-		SecondPhaseModelManagement: secondPhase,
 	}
 	adminID := uuid.NewString()
 	username := "p4-admin-" + uuid.NewString()[:8]
@@ -168,7 +167,7 @@ func catalogFailure(t *testing.T, w *httptest.ResponseRecorder) adminError {
 }
 
 func TestUpstreamCatalogHTTP(t *testing.T) {
-	env := newCatalogHTTPEnv(t, true)
+	env := newCatalogHTTPEnv(t)
 	env.cleanup(t)
 	provider := &providerStub{status: 200, body: catalogProviderBody("provider-a", "provider-b")}
 	server := httptest.NewServer(provider)
@@ -250,7 +249,7 @@ func TestUpstreamCatalogHTTP(t *testing.T) {
 }
 
 func TestUpstreamCatalogImportHTTP(t *testing.T) {
-	env := newCatalogHTTPEnv(t, true)
+	env := newCatalogHTTPEnv(t)
 	suffix := uuid.NewString()[:8]
 	target := "p4-http-model-" + suffix
 	other := "p4-http-other-" + suffix
@@ -390,8 +389,8 @@ insert into model_route_rules(id,pattern,match_type,target_model_id,position)
 	}
 }
 
-func TestUpstreamPhaseTwoRevisionHTTP(t *testing.T) {
-	env := newCatalogHTTPEnv(t, true)
+func TestUpstreamRevisionHTTP(t *testing.T) {
+	env := newCatalogHTTPEnv(t)
 	suffix := uuid.NewString()[:8]
 	target := "p4-http-caps-" + suffix
 	env.models = append(env.models, target)
@@ -468,29 +467,29 @@ func TestUpstreamPhaseTwoRevisionHTTP(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatal("upstream missing from phase-two list")
+		t.Fatal("upstream missing from upstream list")
 	}
 }
 
-func TestUpstreamPhaseOneOmitsCapabilitiesRevisionHTTP(t *testing.T) {
-	env := newCatalogHTTPEnv(t, false)
+func TestUpstreamAlwaysReturnsCapabilitiesRevisionHTTP(t *testing.T) {
+	env := newCatalogHTTPEnv(t)
 	env.cleanup(t)
 	provider := &providerStub{status: 200, body: catalogProviderBody("caps-raw")}
 	server := httptest.NewServer(provider)
 	t.Cleanup(server.Close)
-	upstreamID := env.addUpstream(t, "p4-http-one-"+uuid.NewString()[:8], server.URL)
+	upstreamID := env.addUpstream(t, "p4-http-caps-"+uuid.NewString()[:8], server.URL)
 	w := request(env.router, env.cfg, env.cookie, "GET", "/api/upstreams/"+upstreamID, "")
-	if w.Code != 200 || strings.Contains(w.Body.String(), "capabilities_revision") {
-		t.Fatalf("phase-one get: %d %s", w.Code, w.Body.String())
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "capabilities_revision") {
+		t.Fatalf("get without revision: %d %s", w.Code, w.Body.String())
 	}
 	w = request(env.router, env.cfg, env.cookie, "GET", "/api/upstreams", "")
-	if w.Code != 200 || strings.Contains(w.Body.String(), "capabilities_revision") {
-		t.Fatalf("phase-one list: %d %s", w.Code, w.Body.String())
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "capabilities_revision") {
+		t.Fatalf("list without revision: %d %s", w.Code, w.Body.String())
 	}
-	body := `{"name":"p4-http-one-` + uuid.NewString()[:8] + `","kind":"api_key","base_url":"` + server.URL + `","auth_style":"bearer","api_key":null,"enabled":true,"models":[]}`
+	body := `{"name":"p4-http-caps-` + uuid.NewString()[:8] + `","kind":"api_key","base_url":"` + server.URL + `","auth_style":"bearer","api_key":null,"enabled":true,"models":[]}`
 	w = request(env.router, env.cfg, env.cookie, "PUT", "/api/upstreams/"+upstreamID, body)
-	if w.Code != 200 || strings.Contains(w.Body.String(), "capabilities_revision") {
-		t.Fatalf("phase-one put: %d %s", w.Code, w.Body.String())
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "capabilities_revision") {
+		t.Fatalf("update without revision: %d %s", w.Code, w.Body.String())
 	}
 }
 

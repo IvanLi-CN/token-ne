@@ -1,16 +1,15 @@
 openapi: 3.1.0
 info:
   title: token-ne API
-  version: 1.0.0
+  version: 2.0.0
   license:
     name: MIT
     identifier: MIT
   description: |
     token-ne 的对外 OpenAI 兼容接口与管理 API 契约。
-    下游 `/v1/*` 只承诺第一期定义的 OpenAI 风格端点；管理 API 使用会话 Cookie、
-    同源校验和统一错误信封。内部核心控制协议见 `docs/protocol.md`.
-    上游模型目录与承接策略、模型名称路由、上游价格覆盖、报价同步和出站代理档案属于第二期接口设计。
-    共用接口兼容第一期载荷。新增字段的说明列出第二期启用后的约束。
+    下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
+    内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
+    产品功能状态由 `GET /api/features` 管理。
 servers:
   - url: http://127.0.0.1:8080
     description: 本地或外部 TLS 代理后的入口
@@ -331,6 +330,70 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/features:
+    get:
+      tags: [settings]
+      summary: 列出产品功能及其有效状态
+      operationId: listFeatures
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 已注册功能；未保存的功能使用编译默认值
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeatureList"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/features/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+          description: 点分层功能 key，例如 prices.sync
+    put:
+      tags: [settings]
+      summary: 启用或停用一个产品功能
+      operationId: updateFeature
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeatureUpdateInput"
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Feature"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/models:
     get:
       tags: [models]
@@ -572,9 +635,7 @@ paths:
       tags: [upstreams]
       summary: 更新上游并原子替换模型能力集合
       operationId: updateUpstream
-      x-phase-two-request-schema:
-        $ref: "#/components/schemas/UpstreamUpdateInputPhaseTwo"
-      description: 适用两期的请求契约见 requestBody 的 UpstreamUpdateInput：一期从其一期分支读取，二期从 phase-two 严格分支读取。二期缺失 revision 返回 422、过期 revision 返回 409；服务按已启用阶段校验，禁止请求通过兼容分支绕过。
+      description: 必须携带 capabilities_revision；缺失返回 422，过期返回 409。
       security:
         - cookieAuth: []
       requestBody:
@@ -2607,7 +2668,7 @@ paths:
           $ref: "#/components/responses/OpenAIUnavailable"
 
 components:
-  x-phase-two-semantic-validation:
+  x-management-semantic-validation:
     description: Before configuration publication and core application, validate upstream policy uniqueness by upstream_id, references, Glob syntax, and feature-to-array consistency. Do not silently ignore misspelled routing or policy fields.
   securitySchemes:
     cookieAuth:
@@ -3082,12 +3143,47 @@ components:
         built_at:
           type: string
           description: RFC3339 构建时间；非发布构建为 unknown
-        features:
-          type: object
-          properties:
-            second_phase_model_management:
-              type: boolean
-              description: 唯一部署阶段开关。为 true 时管理 API 进入第二期严格模式：PUT /api/upstreams/{upstream_id} 必须按 UpstreamUpdateInputPhaseTwo 提交（缺失返回 422、过期返回 409），模型响应返回 billing_state。为 false 或缺失时接受第一期载荷并省略 billing_state。默认 false，只在 Web 客户端已发布严格载荷后才允许启用。
+    FeatureList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Feature"
+    Feature:
+      type: object
+      required: [key, name, description, enabled, source, revision, default_enabled]
+      properties:
+        key:
+          type: string
+          description: 点分层功能 key
+        name:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        source:
+          type: string
+          enum: [database, default]
+        revision:
+          type: integer
+          minimum: 0
+        default_enabled:
+          type: boolean
+        local_surface:
+          type: string
+    FeatureUpdateInput:
+      type: object
+      required: [enabled, expected_revision]
+      properties:
+        enabled:
+          type: boolean
+        expected_revision:
+          type: integer
+          minimum: 0
+          description: 当前读取的 revision；过期返回 409
     Billing:
       type: object
       required: [input_usd_per_mtok, cached_input_usd_per_mtok, output_usd_per_mtok]
@@ -3143,7 +3239,7 @@ components:
           type: [number, "null"]
     ModelAdmin:
       type: object
-      required: [model_id, enabled, created_at, updated_at, billing]
+      required: [model_id, enabled, created_at, updated_at, billing, billing_state]
       properties:
         model_id:
           type: string
@@ -3157,7 +3253,7 @@ components:
           $ref: "#/components/schemas/Billing"
         billing_state:
           $ref: "#/components/schemas/PriceRevisionState"
-          description: 第二期启用价格修订管理时必须返回的全局默认价格锁定状态和修订信息；第一期响应省略此字段。
+          description: 全局默认价格的锁定状态和当前修订。
         created_at:
           type: string
           format: date-time
@@ -3722,7 +3818,7 @@ components:
           type: string
     Upstream:
       type: object
-      required: [id, name, kind, base_url, auth_style, enabled, models, created_at, updated_at]
+      required: [id, name, kind, base_url, auth_style, enabled, capabilities_revision, models, created_at, updated_at]
       properties:
         id:
           type: string
@@ -3759,11 +3855,11 @@ components:
         egress_proxy_id:
           type: [string, "null"]
           format: uuid
-          description: 绑定的出站代理档案；空表示直连。第二期字段，一期响应省略或为 null。
+          description: 绑定的出站代理档案；空表示直连。
         capabilities_revision:
           type: integer
           minimum: 1
-          description: 第二期启用目录绑定时必须返回的能力集合版本；第一期响应省略此字段。
+          description: 当前能力集合版本；更新和导入必须携带它。
         models:
           type: array
           items:
@@ -3812,25 +3908,12 @@ components:
         egress_proxy_id:
           type: [string, "null"]
           format: uuid
-          description: 绑定的出站代理档案；null 或省略表示直连。第二期服务校验引用存在性与核心能力。
+          description: 绑定的出站代理档案；null 或省略表示直连。
         models:
           type: array
           items:
             $ref: "#/components/schemas/UpstreamCapability"
     UpstreamUpdateInput:
-      description: 两期共用接口接受两种载荷；二期服务必须按 UpstreamUpdateInputPhaseTwo 校验，不能回退到一期分支。阶段由部署能力决定，不由请求是否携带 revision 决定。
-      anyOf:
-        - $ref: "#/components/schemas/UpstreamUpdateInputPhaseOne"
-        - $ref: "#/components/schemas/UpstreamUpdateInputPhaseTwo"
-    UpstreamUpdateInputPhaseOne:
-      allOf:
-        - $ref: "#/components/schemas/UpstreamInput"
-        - type: object
-          not:
-            required: [capabilities_revision]
-            properties:
-              capabilities_revision: {}
-    UpstreamUpdateInputPhaseTwo:
       allOf:
         - $ref: "#/components/schemas/UpstreamInput"
         - type: object

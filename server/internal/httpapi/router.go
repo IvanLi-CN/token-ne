@@ -267,7 +267,7 @@ func decodeStrict(w http.ResponseWriter, r *http.Request, dst any, forbidden []s
 	return decodeObject(w, r, obj, b, dst, required, nil)
 }
 
-// registerUnavailable keeps a phase-two surface addressable when the configured
+// registerUnavailable keeps a management surface addressable when the configured
 // repository does not implement it. A silent 404 would look like a client bug
 // instead of a server capability gap.
 func registerUnavailable(m *http.ServeMux, a *API, patterns ...string) {

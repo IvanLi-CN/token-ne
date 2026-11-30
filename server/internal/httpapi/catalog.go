@@ -38,6 +38,12 @@ type upstreamRevisionRepository interface {
 	SaveUpstreamPhaseTwo(context.Context, store.Upstream, int64, store.Audit) (store.Upstream, int64, error)
 }
 
+// capabilitiesRevisionRepository is the narrow read the list/detail decorators
+// need; fakes for unrelated surfaces do not have to implement catalog sync.
+type capabilitiesRevisionRepository interface {
+	CapabilitiesRevisions(context.Context, []string) (map[string]int64, error)
+}
+
 // errUpstreamStorage marks a repository that cannot serve the management
 // surface at all, which is a server configuration error (500) rather than a
 // transient database failure (503).
@@ -64,7 +70,7 @@ func (a *API) decorateUpstreams(ctx context.Context, list []store.Upstream) ([]u
 	for i := range list {
 		views[i].Upstream = list[i]
 	}
-	repo, ok := a.repo.(catalogRepository)
+	repo, ok := a.repo.(capabilitiesRevisionRepository)
 	if !ok {
 		return nil, errUpstreamStorage
 	}
@@ -271,7 +277,7 @@ func (a *API) importUpstreamModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
-// catalogError maps phase-two storage errors to the codes and field paths the
+// catalogError maps management storage errors to the codes and field paths the
 // management clients key on.
 func catalogError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

@@ -18,7 +18,6 @@ import { Tooltip } from "../components/tooltip";
 import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
 import { useAdaptiveState } from "./adaptive-state";
-import { usePhaseFeatures } from "./phase";
 import { mainSections, pageTitleFor, systemSections } from "./system-nav";
 import { useTheme } from "./theme";
 
@@ -36,8 +35,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationState = useNavigation();
-  const { secondPhase } = usePhaseFeatures();
-  const sections = mainSections.filter((section) => !section.phaseTwo || secondPhase);
+  const sections = mainSections;
   const primarySections = sections.filter((section) => section.to !== "/system");
   const logout = useMutation({
     mutationFn: authApi.logout,
@@ -129,34 +127,32 @@ export function AppShell() {
                           </NavLink>
                           {section.children && (
                             <ul className="mobile-nav-subtree">
-                              {section.children
-                                .filter((child) => !child.phaseTwo || secondPhase)
-                                .map((child) => (
-                                  <li key={child.href}>
-                                    <Link
-                                      to={child.href}
-                                      className={`mobile-sub-sublink${
-                                        location.pathname === child.href.split("#")[0] &&
-                                        (
-                                          !child.href.includes("#") ||
-                                            location.hash === `#${child.href.split("#")[1]}`
-                                        )
-                                          ? " active"
-                                          : ""
-                                      }`}
-                                      aria-current={
-                                        location.pathname === child.href.split("#")[0] &&
-                                        (!child.href.includes("#") ||
-                                          location.hash === `#${child.href.split("#")[1]}`)
-                                          ? "location"
-                                          : undefined
-                                      }
-                                      onClick={() => setMobileOpen(false)}
-                                    >
-                                      {child.label}
-                                    </Link>
-                                  </li>
-                                ))}
+                              {section.children.map((child) => (
+                                <li key={child.href}>
+                                  <Link
+                                    to={child.href}
+                                    className={`mobile-sub-sublink${
+                                      location.pathname === child.href.split("#")[0] &&
+                                      (
+                                        !child.href.includes("#") ||
+                                          location.hash === `#${child.href.split("#")[1]}`
+                                      )
+                                        ? " active"
+                                        : ""
+                                    }`}
+                                    aria-current={
+                                      location.pathname === child.href.split("#")[0] &&
+                                      (!child.href.includes("#") ||
+                                        location.hash === `#${child.href.split("#")[1]}`)
+                                        ? "location"
+                                        : undefined
+                                    }
+                                    onClick={() => setMobileOpen(false)}
+                                  >
+                                    {child.label}
+                                  </Link>
+                                </li>
+                              ))}
                             </ul>
                           )}
                         </li>
