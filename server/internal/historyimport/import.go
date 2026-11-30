@@ -43,7 +43,15 @@ type Options struct {
 	SourcePrefix string
 	Batch        int
 	DryRun       bool
+	// Table selects the source shape. Empty means the per-call table, which
+	// carries a model, a status and one row per invocation. "rollup" reads the
+	// hourly aggregate instead: that is the only source that covers the full
+	// history, because the per-call table keeps a few days and archives the rest.
+	Table string
 }
+
+// RollupTable is the hourly aggregate table name.
+const RollupTable = "rollup"
 
 // Stats is the ledger arithmetic for one run. Read equals Inserted plus
 // Duplicates plus Rejected on every completed run.
@@ -82,6 +90,11 @@ type Event struct {
 	UpstreamTTFB      *int
 	Outcome           string
 	ErrorMessage      *string
+	// RequestCount is how many real requests this row stands for. A per-call
+	// row is one; a rollup bucket is the whole hour.
+	RequestCount int64
+	SuccessCount int64
+	FailureCount int64
 }
 
 // Row is one source record with its raw SQLite values.
@@ -182,7 +195,18 @@ func Convert(row Row, prefix string) (Event, *Rejection) {
 		UpstreamTTFB:      intPtr(row.UpstreamTTFB),
 		Outcome:           Outcome(row.Status.String),
 		ErrorMessage:      stringPtr(row.ErrorMessage),
+		RequestCount:      1,
+		SuccessCount:      boolCount(Outcome(row.Status.String) == "success"),
+		FailureCount:      boolCount(Outcome(row.Status.String) != "success"),
 	}, nil
+}
+
+// boolCount turns a predicate into the 0/1 counter the columns store.
+func boolCount(ok bool) int64 {
+	if ok {
+		return 1
+	}
+	return 0
 }
 
 // Outcome maps codex-monitor status onto the usage_events outcome vocabulary.
@@ -269,6 +293,163 @@ func subNullable(total, detail *int64) *int64 {
 	return &left
 }
 
+// convertedRow is one source row after conversion, carrying either the event or
+// the reason it was rejected.
+type convertedRow struct {
+	event     Event
+	rejection *Rejection
+}
+
+// nextBatch reads and converts one batch from whichever source shape the run
+// selected, so the loop body stays the same for both.
+func nextBatch(ctx context.Context, db *sql.DB, cursor int64, opts Options) ([]convertedRow, int64, int64, error) {
+	if opts.Table == RollupTable {
+		rows, last, err := readRollupBatch(ctx, db, cursor, opts.Batch)
+		if err != nil {
+			return nil, cursor, 0, err
+		}
+		out := make([]convertedRow, 0, len(rows))
+		for _, row := range rows {
+			event, rejection := ConvertRollup(row, opts.SourcePrefix)
+			out = append(out, convertedRow{event: event, rejection: rejection})
+		}
+		return out, last, int64(len(rows)), nil
+	}
+	rows, last, err := readBatch(ctx, db, cursor, opts.Batch)
+	if err != nil {
+		return nil, cursor, 0, err
+	}
+	out := make([]convertedRow, 0, len(rows))
+	for _, row := range rows {
+		event, rejection := Convert(row, opts.SourcePrefix)
+		out = append(out, convertedRow{event: event, rejection: rejection})
+	}
+	return out, last, int64(len(rows)), nil
+}
+
+// RollupRow is one hourly aggregate bucket for one source.
+// RollupRow is one hourly aggregate bucket for one source.
+type RollupRow struct {
+	BucketEpoch int64
+	Source      string
+	TotalCount  int64
+	Success     int64
+	Failure     int64
+	TotalTokens int64
+	TotalCost   float64
+	Input       int64
+	Output      int64
+	Reasoning   int64
+	Cached      int64
+}
+
+// readRollupBatch walks invocation_rollup_hourly by (bucket, source). The hour
+// bucket is the cursor because the table has no surrogate key.
+func readRollupBatch(ctx context.Context, db *sql.DB, cursor int64, limit int) ([]RollupRow, int64, error) {
+	rows, err := db.QueryContext(ctx, `select bucket_start_epoch,source,total_count,success_count,failure_count,
+ total_tokens,total_cost,coalesce(input_tokens,0),coalesce(output_tokens,0),
+ coalesce(reasoning_tokens,0),coalesce(cache_input_tokens,0)
+ from invocation_rollup_hourly where bucket_start_epoch > ?
+ order by bucket_start_epoch limit ?`, cursor, limit)
+	if err != nil {
+		return nil, cursor, err
+	}
+	defer rows.Close()
+	var out []RollupRow
+	last := cursor
+	for rows.Next() {
+		var r RollupRow
+		if err := rows.Scan(&r.BucketEpoch, &r.Source, &r.TotalCount, &r.Success, &r.Failure,
+			&r.TotalTokens, &r.TotalCost, &r.Input, &r.Output, &r.Reasoning, &r.Cached); err != nil {
+			return nil, cursor, err
+		}
+		out = append(out, r)
+		last = r.BucketEpoch
+	}
+	return out, last, rows.Err()
+}
+
+// ConvertRollup turns one hourly bucket into one usage event. The bucket is a
+// real usage fact but not a single request: RequestID names the bucket so the
+// row cannot be confused with a per-call record, and AttemptCount is 0 because
+// no attempt was observed. The hour bucket always lands on the hour boundary,
+// so the source stamp has no minutes to preserve.
+func ConvertRollup(row RollupRow, prefix string) (Event, *Rejection) {
+	source := prefix + "-" + row.Source
+	if row.Source == "" || !ValidSource(source) {
+		return Event{}, &Rejection{row.BucketEpoch, "source " + strconv.Quote(source) + " violates ^[a-z0-9._-]{1,64}$"}
+	}
+	if row.TotalCount <= 0 {
+		return Event{}, &Rejection{row.BucketEpoch, "bucket has no requests"}
+	}
+	if row.Input < 0 || row.Output < 0 || row.Reasoning < 0 || row.Cached < 0 || row.TotalTokens < 0 {
+		return Event{}, &Rejection{row.BucketEpoch, "negative counter"}
+	}
+	at := time.Unix(row.BucketEpoch, 0).UTC()
+	external := fmt.Sprintf("rollup:%d", row.BucketEpoch)
+	// Two shapes exist in the source. Buckets written after the dimension
+	// columns were added carry input/output, where input already includes cache
+	// and output already includes reasoning. Older buckets left both at zero and
+	// only filled the inclusive total, so the total is the whole request and
+	// `total - cache` is the non-cached input. Treating the old shape as the new
+	// one would subtract cache from zero and lose the entire input.
+	var input, output, textInput, textOutput *int64
+	if row.Input > 0 || row.Output > 0 {
+		i, o := row.Input, row.Output
+		input, output = &i, &o
+		textInput = subNullable(input, &row.Cached)
+		textOutput = subNullable(output, &row.Reasoning)
+	} else {
+		// Old shape: only the inclusive total and the cached counter were kept.
+		// How that total splits between non-cached input and output was never
+		// recorded, and neither was reasoning. Those stay unknown rather than
+		// being derived, because any split here would be an invention: the cached
+		// counter and the total are the only facts the bucket holds.
+		if row.Cached > row.TotalTokens {
+			return Event{}, &Rejection{row.BucketEpoch, "cached tokens exceed the bucket total"}
+		}
+		input, output, textInput, textOutput = nil, nil, nil, nil
+	}
+	cached := row.Cached
+	reasoning := row.Reasoning
+	total := row.TotalTokens
+	cost := row.TotalCost
+	return Event{
+		EventID:           uuid.NewSHA1(uuidNamespace, []byte(source+"\x00"+external)).String(),
+		RequestID:         external,
+		OccurredAt:        at,
+		Source:            source,
+		ExternalID:        external,
+		TextInputTokens:   textInput,
+		CachedInputTokens: &cached,
+		TextOutputTokens:  textOutput,
+		ReasoningTokens:   &reasoning,
+		InputTokens:       input,
+		OutputTokens:      output,
+		TotalTokens:       &total,
+		CostUSD:           &cost,
+		Outcome:           rollupOutcome(row.Success, row.Failure, row.TotalCount),
+		RequestCount:      row.TotalCount,
+		SuccessCount:      row.Success,
+		FailureCount:      row.Failure,
+	}, nil
+}
+
+// rollupOutcome labels a bucket by its dominant terminal result. A bucket that
+// mixes successes and failures cannot be one outcome, so failures win: the
+// panel reports success and failure counts from the totals, and marking a
+// partially failed bucket as success would hide that.
+func rollupOutcome(success, failure, total int64) string {
+	if failure == 0 {
+		return "success"
+	}
+	if success == 0 {
+		return "upstream_error"
+	}
+	return "aborted"
+}
+
+// batchRow is the JSON row shape the insert reads. Fields the source cannot
 // batchRow is the JSON row shape the insert reads. Fields the source cannot
 // supply are absent, so PostgreSQL stores NULL and column defaults apply.
 type batchRow struct {
@@ -290,6 +471,9 @@ type batchRow struct {
 	UpstreamTTFB      *int      `json:"upstream_ttfb_ms"`
 	Outcome           string    `json:"outcome"`
 	ErrorMessage      *string   `json:"error_message"`
+	RequestCount      int64     `json:"request_count"`
+	SuccessCount      int64     `json:"success_count"`
+	FailureCount      int64     `json:"failure_count"`
 }
 
 const insertSQL = `
@@ -297,18 +481,21 @@ insert into usage_events (
  event_id, request_id, occurred_at, source, external_id, requested_model, attempt_count,
  text_input_tokens, cached_input_tokens, text_output_tokens, reasoning_tokens,
  input_tokens, output_tokens, total_tokens, cost_usd,
- duration_ms, upstream_ttfb_ms, outcome, error_message, import_batch_id
+ duration_ms, upstream_ttfb_ms, outcome, error_message, import_batch_id,
+ request_count, success_count, failure_count
 )
 select e.event_id, e.request_id, e.occurred_at, e.source, e.external_id, e.requested_model, 1,
  e.text_input_tokens, e.cached_input_tokens, e.text_output_tokens, e.reasoning_tokens,
  e.input_tokens, e.output_tokens, e.total_tokens, e.cost_usd,
- e.duration_ms, e.upstream_ttfb_ms, e.outcome, e.error_message, $2::uuid
+ e.duration_ms, e.upstream_ttfb_ms, e.outcome, e.error_message, $2::uuid,
+ e.request_count, e.success_count, e.failure_count
  from jsonb_to_recordset($1::jsonb) as e (
  event_id uuid, request_id text, occurred_at timestamptz, source text, external_id text,
  requested_model text, text_input_tokens bigint, cached_input_tokens bigint,
  text_output_tokens bigint, reasoning_tokens bigint, input_tokens bigint,
  output_tokens bigint, total_tokens bigint, cost_usd numeric(14,6),
- duration_ms int, upstream_ttfb_ms int, outcome text, error_message text
+ duration_ms int, upstream_ttfb_ms int, outcome text, error_message text,
+ request_count bigint, success_count bigint, failure_count bigint
 )
 order by e.event_id
 on conflict (event_id) do nothing
@@ -357,20 +544,20 @@ func Run(ctx context.Context, opts Options, target Target, rejections func(Rejec
 	cursor := int64(0)
 	var failure error
 	for {
-		rows, last, err := readBatch(ctx, src, cursor, opts.Batch)
+		converted, last, read, err := nextBatch(ctx, src, cursor, opts)
 		if err != nil {
 			failure = err
 			break
 		}
-		if len(rows) == 0 {
+		if read == 0 {
 			break
 		}
 		cursor = last
 
-		events := make([]batchRow, 0, len(rows))
-		batch := Stats{Read: int64(len(rows))}
-		for _, row := range rows {
-			event, rejection := Convert(row, opts.SourcePrefix)
+		events := make([]batchRow, 0, len(converted))
+		batch := Stats{Read: read}
+		for _, c := range converted {
+			event, rejection := c.event, c.rejection
 			if rejection != nil {
 				batch.Rejected++
 				if rejections != nil {
@@ -387,6 +574,8 @@ func Run(ctx context.Context, opts Options, target Target, rejections func(Rejec
 				InputTokens: event.InputTokens, OutputTokens: event.OutputTokens, TotalTokens: event.TotalTokens,
 				CostUSD: event.CostUSD, DurationMS: event.DurationMS, UpstreamTTFB: event.UpstreamTTFB,
 				Outcome: event.Outcome, ErrorMessage: event.ErrorMessage,
+				RequestCount: event.RequestCount, SuccessCount: event.SuccessCount,
+				FailureCount: event.FailureCount,
 			})
 		}
 		if opts.DryRun {
@@ -401,7 +590,7 @@ func Run(ctx context.Context, opts Options, target Target, rejections func(Rejec
 			batch.Duplicates = int64(len(events)) - inserted
 		}
 		addStats(&run, batch)
-		if len(rows) < opts.Batch {
+		if read < int64(opts.Batch) {
 			break
 		}
 	}

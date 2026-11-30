@@ -134,11 +134,14 @@ type RequestDetail struct {
 // usageTotals is the single column list every usage aggregate selects, in the
 // order UsageTotals.fields scans. Adding a dimension here keeps the overview,
 // the timeseries and the breakdown from drifting apart.
-const usageTotals = `count(*),
+// The request counters are summed rather than counted: one row may stand for a
+// whole rollup bucket, so `count(*)` would report buckets as requests.
+const usageTotals = `coalesce(sum(request_count),0),
  coalesce(sum(total_tokens),0)::text,
  sum(cost_usd)::float8,
  count(cost_usd),
- count(*) filter (where outcome = 'success'),
+ coalesce(sum(success_count),0),
+ coalesce(sum(failure_count),0),
  coalesce(sum(input_tokens),0),
  coalesce(sum(text_input_tokens),0),
  coalesce(sum(cached_input_tokens),0),
@@ -152,14 +155,15 @@ const usageTotals = `count(*),
 // fields lists the scan targets matching usageTotals column by column.
 func (t *UsageTotals) fields() []any {
 	return []any{&t.Requests, &t.TotalTokens, &t.CostUSD, &t.CostKnownRequests, &t.SuccessRequests,
-		&t.InputTokens, &t.TextInputTokens, &t.CachedInputTokens, &t.CacheWriteTokens, &t.AudioInputTokens,
+		&t.FailureRequests, &t.InputTokens, &t.TextInputTokens, &t.CachedInputTokens, &t.CacheWriteTokens, &t.AudioInputTokens,
 		&t.OutputTokens, &t.TextOutputTokens, &t.ReasoningTokens, &t.AudioOutputTokens}
 }
 
 // normalize derives the counter pairs the column list does not select directly.
 func (t *UsageTotals) normalize() {
 	t.CostUnknownRequests = t.Requests - t.CostKnownRequests
-	t.FailureRequests = t.Requests - t.SuccessRequests
+	// FailureRequests is summed, not derived: a rollup bucket can hold more
+	// requests than success+failure when it also covers aborted attempts.
 }
 
 // normalize fills the totals and the derived cost-per-token rate. The rate is

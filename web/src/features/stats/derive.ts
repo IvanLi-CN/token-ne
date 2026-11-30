@@ -3,10 +3,18 @@ import type { UsageSource, UsageTotals } from "../overview/usage";
 
 const day = 86_400_000;
 
-/** `cached_input_tokens / input_tokens`; a zero-token window has no cache rate at all. */
+/**
+ * `cached_input_tokens / input_tokens`. Imported rollup buckets that predate the
+ * dimension columns report a cached counter but no input total, so the cached
+ * part can exceed the input that was actually recorded. The rate is only
+ * meaningful when both sides cover the same rows, so a numerator larger than
+ * the denominator reports unknown instead of a value above 100%.
+ */
 export function cacheHitRate(totals: UsageTotals): number | null {
   const input = totals.input_tokens ?? 0;
-  return input === 0 ? null : (totals.cached_input_tokens ?? 0) / input;
+  const cached = totals.cached_input_tokens ?? 0;
+  if (input === 0 || cached > input) return null;
+  return cached / input;
 }
 
 /** Share of requests that carried a known cost; unknown rows make `cost_usd` a lower bound. */

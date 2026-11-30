@@ -318,3 +318,102 @@ func TestRunIsIdempotentAndLedgerBalances(t *testing.T) {
 		}
 	}
 }
+
+// The rollup keeps the same inclusive totals the query surface reports, so the
+// text dimensions are the remainder after each detail counter, and the totals
+// are the bucket's own numbers rather than a recomputation.
+func TestConvertRollupDerivesTextDimensions(t *testing.T) {
+	event, rejection := ConvertRollup(RollupRow{
+		BucketEpoch: 1793462400, // 2026-11-01T00:00:00Z
+		Source:      "proxy",
+		TotalCount:  120,
+		Success:     100,
+		Failure:     20,
+		TotalTokens: 1_000_000,
+		TotalCost:   12.5,
+		Input:       800_000,
+		Output:      200_000,
+		Reasoning:   50_000,
+		Cached:      600_000,
+	}, "codex-monitor")
+	if rejection != nil {
+		t.Fatal(rejection.Reason)
+	}
+	for _, c := range []struct {
+		name string
+		got  *int64
+		want int64
+	}{
+		{"text_input_tokens", event.TextInputTokens, 200_000},
+		{"cached_input_tokens", event.CachedInputTokens, 600_000},
+		{"input_tokens", event.InputTokens, 800_000},
+		{"text_output_tokens", event.TextOutputTokens, 150_000},
+		{"reasoning_tokens", event.ReasoningTokens, 50_000},
+		{"output_tokens", event.OutputTokens, 200_000},
+		{"total_tokens", event.TotalTokens, 1_000_000},
+	} {
+		if c.got == nil || *c.got != c.want {
+			t.Fatalf("%s = %v, want %d", c.name, c.got, c.want)
+		}
+	}
+	if event.CostUSD == nil || *event.CostUSD != 12.5 {
+		t.Fatalf("cost = %v", event.CostUSD)
+	}
+	if event.Source != "codex-monitor-proxy" || event.Outcome != "aborted" {
+		t.Fatalf("source=%q outcome=%q", event.Source, event.Outcome)
+	}
+	if event.RequestID != "rollup:1793462400" {
+		t.Fatalf("request id = %q, must name the bucket", event.RequestID)
+	}
+}
+
+// A bucket whose detail exceeds its total leaves the text dimension unknown.
+func TestConvertRollupRejectsNegativeRemainder(t *testing.T) {
+	event, rejection := ConvertRollup(RollupRow{
+		BucketEpoch: 1793462400, Source: "proxy", TotalCount: 1,
+		Success: 1, TotalTokens: 100, TotalCost: 0.01,
+		Input: 100, Output: 0, Reasoning: 0, Cached: 500,
+	}, "codex-monitor")
+	if rejection != nil {
+		t.Fatal(rejection.Reason)
+	}
+	if event.TextInputTokens != nil {
+		t.Fatalf("text_input = %d, want unknown", *event.TextInputTokens)
+	}
+}
+
+// A bucket with no requests carries no usage fact.
+func TestConvertRollupRejectsEmptyBucket(t *testing.T) {
+	if _, rejection := ConvertRollup(RollupRow{
+		BucketEpoch: 1793462400, Source: "proxy", TotalCount: 0,
+	}, "codex-monitor"); rejection == nil {
+		t.Fatal("an empty bucket must be rejected")
+	}
+}
+
+// Buckets written before the dimension columns existed leave input and output
+// at zero and only fill the inclusive total. The total then covers the whole
+// request, so cache is the input total and the remainder is the text input.
+func TestConvertRollupHandlesLegacyTotalOnlyShape(t *testing.T) {
+	event, rejection := ConvertRollup(RollupRow{
+		BucketEpoch: 1793462400, Source: "proxy", TotalCount: 309,
+		Success: 309, TotalTokens: 16_555_960, TotalCost: 1.0,
+		Input: 0, Output: 0, Reasoning: 0, Cached: 16_172_384,
+	}, "codex-monitor")
+	if rejection != nil {
+		t.Fatal(rejection.Reason)
+	}
+	// The bucket never recorded the input/output split, so neither is invented.
+	if event.InputTokens != nil || event.OutputTokens != nil {
+		t.Fatalf("input=%v output=%v, want both unknown", event.InputTokens, event.OutputTokens)
+	}
+	if event.TextInputTokens != nil || event.TextOutputTokens != nil {
+		t.Fatalf("text dimensions must stay unknown too")
+	}
+	if event.CachedInputTokens == nil || *event.CachedInputTokens != 16_172_384 {
+		t.Fatalf("cached = %v, want the recorded counter", event.CachedInputTokens)
+	}
+	if event.TotalTokens == nil || *event.TotalTokens != 16_555_960 {
+		t.Fatalf("total = %v, want the reported total", event.TotalTokens)
+	}
+}

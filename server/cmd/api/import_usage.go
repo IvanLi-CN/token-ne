@@ -19,9 +19,10 @@ var errRejected = errors.New("source rows were rejected")
 
 func importUsage(args []string) error {
 	if len(args) < 1 || args[0] != "usage" {
-		return errors.New("expected import usage --format codex-monitor --path <sqlite> [--source-prefix codex-monitor] [--batch 5000] [--dry-run]")
+		return errors.New("expected import usage --format codex-monitor --path <sqlite> [--table rollup] [--source-prefix codex-monitor] [--batch 5000] [--dry-run]")
 	}
 	var format, path, prefix string
+	table := ""
 	batch := 5000
 	dryRun := false
 	args = args[1:]
@@ -55,6 +56,12 @@ func importUsage(args []string) error {
 				return errors.New("--batch must be between 1 and 50000")
 			}
 			batch = n
+		case "--table":
+			i++
+			if i >= len(args) {
+				return errors.New("--table requires a value")
+			}
+			table = args[i]
 		case "--dry-run":
 			dryRun = true
 		default:
@@ -73,7 +80,10 @@ func importUsage(args []string) error {
 	if !historyimport.ValidSource(prefix) {
 		return errors.New("--source-prefix must match ^[a-z0-9._-]{1,64}$")
 	}
-	opts := historyimport.Options{Path: path, SourcePrefix: prefix, Batch: batch, DryRun: dryRun}
+	if table != "" && table != historyimport.RollupTable {
+		return errors.New("--table must be rollup when given")
+	}
+	opts := historyimport.Options{Path: path, SourcePrefix: prefix, Batch: batch, DryRun: dryRun, Table: table}
 	report := func(r historyimport.Rejection) {
 		fmt.Fprintf(os.Stderr, "rejected source id=%d: %s\n", r.ID, r.Reason)
 	}
