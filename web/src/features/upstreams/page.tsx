@@ -119,7 +119,9 @@ function UpstreamEditor({
   // The upstream's own `GET /v1/models` result, held only for this dialog.
   const [fetchState, setFetchState] = useState<ModelFetchState>(initialFetch ?? { status: "idle" });
   // Field errors the save returned, keyed by binding row index.
-  const [rowErrors, setRowErrors] = useState<ReadonlyMap<number, string>>(new Map());
+  const [rowErrors, setRowErrors] = useState<
+    ReadonlyMap<number, { short: string; detail: string }>
+  >(new Map());
   // What the failed save already changed, so a half-applied save is never silent.
   const [saveFailure, setSaveFailure] = useState<{ note: string; created: string[] } | null>(null);
   const [toast, setToast] = useState<{ tone: "loading" | "success"; message: string } | null>(null);
@@ -201,8 +203,8 @@ function UpstreamEditor({
    * The store reports binding failures as `models[i].field`; the drawer renders
    * them on row i so the rejection points at the row the owner can fix.
    */
-  function rowErrorsFrom(failure: unknown): Map<number, string> {
-    const located = new Map<number, string>();
+  function rowErrorsFrom(failure: unknown): Map<number, { short: string; detail: string }> {
+    const located = new Map<number, { short: string; detail: string }>();
     if (!(failure instanceof ApiError)) return located;
     for (const item of failure.details) {
       const match = /^models\[(\d+)\]\.(model_id|upstream_model_id)$/.exec(item.path);
@@ -210,7 +212,7 @@ function UpstreamEditor({
       const index = Number(match[1]);
       const field = match[2] === "model_id" ? "系统模型 ID" : "上游模型 ID";
       const reason = /unique/i.test(item.reason) ? "重复" : item.reason;
-      located.set(index, `${field}：${reason}`);
+      located.set(index, { short: `${field} ${reason}`, detail: `${item.path}：${item.reason}` });
     }
     return located;
   }
@@ -239,7 +241,7 @@ function UpstreamEditor({
     // keeps the error next to the rows instead of returning from the server.
     const conflicts = bindingConflicts(capabilities);
     if (conflicts.length > 0) {
-      setError(new Error("绑定冲突：同一上游内系统模型与上游模型 ID 不能重复。"));
+      setError(new Error("绑定冲突：请先修正标红行。"));
       flashBindingRow(conflicts[0].index);
       return;
     }

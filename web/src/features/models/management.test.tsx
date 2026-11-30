@@ -1078,7 +1078,7 @@ describe("upstreams management", () => {
     });
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
     expect(within(region).getAllByText("绑定冲突")).toHaveLength(2);
-    expect(within(region).getAllByText(/与「.*」重复/)).toHaveLength(2);
+    expect(within(region).getAllByText("系统模型重复")).toHaveLength(2);
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Dup" } });
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://dup.test/v1" },
@@ -1098,7 +1098,7 @@ describe("upstreams management", () => {
     const rows = within(region).getAllByRole("listitem");
     fireEvent.click(within(rows[0]).getByRole("button", { name: /绑定冲突/ }));
     await waitFor(() => expect(rows[1].getAttribute("data-flash")).toBe("true"));
-    fireEvent.click(within(rows[0]).getByRole("button", { name: /跳到并高亮冲突行/ }));
+    fireEvent.click(within(rows[0]).getByRole("button", { name: /点击定位到冲突行/ }));
     await waitFor(() => expect(rows[1].getAttribute("data-flash")).toBe("true"));
   });
   it("renders a server binding error on the row its path names", async () => {
@@ -1134,7 +1134,7 @@ describe("upstreams management", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("models[1].model_id");
     const rows = within(region).getAllByRole("listitem");
-    expect(rows[1].textContent).toContain("系统模型 ID：重复");
+    expect(rows[1].textContent).toContain("系统模型 ID 重复");
     expect(
       within(rows[1]).getByRole("combobox", { name: "系统模型 ID" }).getAttribute("aria-invalid"),
     ).toBe("true");

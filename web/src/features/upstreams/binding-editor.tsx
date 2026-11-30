@@ -137,19 +137,17 @@ export type ModelFetchState =
 export interface BindingConflict {
   index: number;
   otherIndex: number;
-  message: string;
+  /** One-line label; never repeats the ID, so five duplicates stay one line. */
+  short: string;
+  /** Why the duplicate is rejected, without naming the shared model. */
+  detail: string;
 }
 
 /** Every duplicate binding, one entry per involved row. */
 export function bindingConflicts(value: Capability[]): BindingConflict[] {
   const conflicts: BindingConflict[] = [];
-  const nameOf = (index: number) => value[index].upstream_model_id || `第 ${index + 1} 项`;
-  const mark = (index: number, otherIndex: number, template: string) => {
-    conflicts.push({
-      index,
-      otherIndex,
-      message: template.replace("{other}", nameOf(otherIndex)),
-    });
+  const mark = (index: number, otherIndex: number, short: string, detail: string) => {
+    conflicts.push({ index, otherIndex, short, detail });
   };
   const seenUpstream = new Map<string, number>();
   const seenModel = new Map<string, number>();
@@ -160,16 +158,16 @@ export function bindingConflicts(value: Capability[]): BindingConflict[] {
       const other = seenUpstream.get(upstreamId);
       if (other === undefined) seenUpstream.set(upstreamId, index);
       else {
-        mark(index, other, "上游模型 ID 与「{other}」重复");
-        mark(other, index, "上游模型 ID 与「{other}」重复");
+        mark(index, other, "上游模型 ID 重复", "同一上游内只能有一个绑定使用该上游模型 ID");
+        mark(other, index, "上游模型 ID 重复", "同一上游内只能有一个绑定使用该上游模型 ID");
       }
     }
     if (modelId) {
       const other = seenModel.get(modelId);
       if (other === undefined) seenModel.set(modelId, index);
       else {
-        mark(index, other, "系统模型与「{other}」重复");
-        mark(other, index, "系统模型与「{other}」重复");
+        mark(index, other, "系统模型重复", "同一上游内只能有一个绑定使用该系统模型");
+        mark(other, index, "系统模型重复", "同一上游内只能有一个绑定使用该系统模型");
       }
     }
   });
@@ -216,7 +214,7 @@ export function BindingEditor({
   value: Capability[];
   onChange: (next: Capability[]) => void;
   /** Field errors the save returned, keyed by binding row index. */
-  rowErrors?: ReadonlyMap<number, string>;
+  rowErrors?: ReadonlyMap<number, { short: string; detail: string }>;
 }) {
   const [draft, setDraft] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
@@ -409,25 +407,34 @@ export function BindingEditor({
               const reasons = problems(row, models);
               const rowConflicts = conflictsByRow.get(index) ?? [];
               const serverError = rowErrors?.get(index);
-              const messages = [
-                ...rowConflicts.map((item) => item.message),
-                ...(serverError ? [serverError] : []),
+              const shorts = [
+                ...new Set([
+                  ...rowConflicts.map((item) => item.short),
+                  ...(serverError ? [serverError.short] : []),
+                ]),
               ];
+              const details = [
+                ...new Set([
+                  ...rowConflicts.map((item) => item.detail),
+                  ...(serverError ? [serverError.detail] : []),
+                ]),
+              ];
+              const invalid = shorts.length > 0;
               return (
                 <li
                   key={row.upstream_model_id || `pending-${index}`}
                   id={`binding-row-${index}`}
                   className="binding-row"
-                  data-conflict={messages.length > 0 || undefined}
+                  data-conflict={invalid || undefined}
                 >
                   <div className="binding-upstream">
                     <code className="break-all">{row.upstream_model_id || "未填上游模型 ID"}</code>
                     {rowConflicts.length > 0 && (
-                      <Tooltip content={rowConflicts.map((item) => item.message).join("；")}>
+                      <Tooltip content={`${rowConflicts[0].detail}；点击定位另一行`}>
                         <button
                           type="button"
                           className="binding-conflict-jump"
-                          aria-label={`绑定冲突：${rowConflicts[0].message}；跳到并高亮这一行`}
+                          aria-label={`绑定冲突：${rowConflicts[0].detail}；点击定位另一行`}
                           onClick={() => flashBindingRow(rowConflicts[0].otherIndex)}
                         >
                           <StatusBadge tone="error">绑定冲突</StatusBadge>
@@ -448,18 +455,22 @@ export function BindingEditor({
                         </span>
                       </Tooltip>
                     )}
-                    {messages.length > 0 &&
+                    {invalid &&
                       (rowConflicts.length > 0 ? (
-                        <button
-                          type="button"
-                          className="binding-error-text"
-                          aria-label={`${messages.join("；")}；跳到并高亮冲突行`}
-                          onClick={() => flashBindingRow(rowConflicts[0].otherIndex)}
-                        >
-                          {messages.join("；")}
-                        </button>
+                        <Tooltip content={`${details.join("；")}；点击定位到冲突行`}>
+                          <button
+                            type="button"
+                            className="binding-error-text"
+                            aria-label={`${details.join("；")}；点击定位到冲突行`}
+                            onClick={() => flashBindingRow(rowConflicts[0].otherIndex)}
+                          >
+                            {shorts.join("；")}
+                          </button>
+                        </Tooltip>
                       ) : (
-                        <small className="binding-error-text">{messages.join("；")}</small>
+                        <Tooltip content={details.join("；")}>
+                          <small className="binding-error-text">{shorts.join("；")}</small>
+                        </Tooltip>
                       ))}
                   </div>
                   <div className="binding-system">
@@ -468,7 +479,7 @@ export function BindingEditor({
                       hideLabel
                       value={row.model_id}
                       placeholder="选择系统模型 ID"
-                      invalid={messages.length > 0}
+                      invalid={invalid}
                       options={[
                         ...(models.some((model) => model.model_id === row.upstream_model_id)
                           ? [
