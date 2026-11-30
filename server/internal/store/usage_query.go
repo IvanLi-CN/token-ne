@@ -139,7 +139,9 @@ type RequestDetail struct {
 const usageTotals = `coalesce(sum(request_count),0),
  coalesce(sum(total_tokens),0)::text,
  sum(cost_usd)::float8,
- count(cost_usd),
+ -- Both sides must count requests, not rows: a bucket with a known cost stands
+ -- for its whole request_count, exactly like the request total next to it.
+ coalesce(sum(request_count) filter (where cost_usd is not null),0),
  coalesce(sum(success_count),0),
  coalesce(sum(failure_count),0),
  coalesce(sum(input_tokens),0),
