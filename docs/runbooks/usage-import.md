@@ -29,6 +29,43 @@ api import usage --format codex-monitor --table archives --path /path/archives/c
 
 先 `--dry-run` 看 `read/would_insert/rejected`，再实际导入。
 
+## 生产环境导入
+
+生产镜像是 distroless，只有 `/app/api` 一个可执行文件，没有 shell，也**没有挂载任何 SQLite 源目录**。因此导入必须用一次性容器把源目录映射进去，不能用 `exec`：
+
+```bash
+cd /srv/token-ne/ops
+
+# 先 dry-run
+docker compose --env-file .env run --rm --no-deps \
+  -v /srv/import/cvm:/import:ro \
+  api import usage --format codex-monitor \
+      --table archives --path /import/archives/codex_invocations --dry-run
+```
+
+确认 `read / would_insert / rejected` 后再去掉 `--dry-run` 执行。三种源各跑一次，顺序无关：
+
+```bash
+# 归档分片：保留模型与 token 细分，最慢
+docker compose --env-file .env run --rm --no-deps -v /srv/import/cvm:/import:ro \
+  api import usage --format codex-monitor --table archives --path /import/archives/codex_invocations
+
+# 小时汇总：补齐归档之前的总量级指标
+docker compose --env-file .env run --rm --no-deps -v /srv/import/cvm:/import:ro \
+  api import usage --format codex-monitor --table rollup --path /import/codex_vibe_monitor.db
+
+# 逐条表：补最近几天
+docker compose --env-file .env run --rm --no-deps -v /srv/import/cvm:/import:ro \
+  api import usage --format codex-monitor --path /import/codex_vibe_monitor.db
+```
+
+要点：
+
+- `--path` 是**容器内**路径；上面把宿主 `/srv/import/cvm` 映射为容器 `/import`。
+- `run --rm --no-deps` 不启停现有服务，导入与 API 并行。
+- 不要在 `ops/compose.yaml` 里加常驻源挂载：导入是一次性操作，常驻挂载会让生产容器长期持有数据副本。
+- 容器以非 root 运行，源文件与目录需对容器用户（uid 65532）可读。
+
 ## 三种来源可以叠加
 
 同一个调用可能同时出现在主库、月分片和日分片里。这是正常现象，不需要手工去重：`event_id` 由来源名与 `invoke_id + occurred_at` 派生，三处取值相同，因此 `on conflict (event_id) do nothing` 会自动折叠。重跑只会把已有行计为 `duplicates`。
