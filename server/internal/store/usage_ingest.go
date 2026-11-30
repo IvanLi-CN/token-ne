@@ -69,7 +69,22 @@ insert into usage_events (
  request_bytes, response_bytes, egress_mode, egress_proxy_id,
  request_count, success_count, failure_count
 )
-select e.* from jsonb_to_recordset($1::jsonb) as e (
+select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
+ e.downstream_key_id, e.upstream_id, e.endpoint, e.requested_model, e.resolved_model,
+ e.upstream_model, e.stream, e.http_status, e.status_rewritten_from, e.outcome,
+ e.error_class, e.error_code, e.error_message, e.attempt_count,
+ e.text_input_tokens, e.text_output_tokens, e.input_tokens, e.cached_input_tokens,
+ e.cache_write_tokens, e.audio_input_tokens, e.audio_output_tokens, e.output_tokens,
+ e.reasoning_tokens, e.total_tokens, e.cost_usd, e.price_revision_id,
+ e.ttft_ms, e.upstream_ttfb_ms, e.duration_ms, e.upstream_duration_ms,
+ e.request_bytes, e.response_bytes, e.egress_mode, e.egress_proxy_id,
+ -- The gateway always reports one request per event and never sends these
+ -- counters, so a missing key must fall back to the per-call shape instead of
+ -- overriding the column defaults with NULL through jsonb_to_recordset.
+ coalesce(e.request_count, 1),
+ coalesce(e.success_count, case when e.outcome = 'success' then 1 else 0 end),
+ coalesce(e.failure_count, case when e.outcome = 'success' then 0 else 1 end)
+ from jsonb_to_recordset($1::jsonb) as e (
  event_id uuid, request_id text, occurred_at timestamptz, core_version text, core_instance text,
  downstream_key_id uuid, upstream_id uuid, endpoint text, requested_model text, resolved_model text, upstream_model text,
  stream boolean, http_status int, status_rewritten_from int, outcome text, error_class text,
