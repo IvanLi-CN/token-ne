@@ -54,10 +54,12 @@ export function MultiSelect({
           tabIndex={0}
           aria-label={label}
           aria-expanded={open}
-          aria-haspopup="listbox"
-          aria-controls={open ? listId : undefined}
+          aria-controls={open && matches.length > 0 ? listId : undefined}
           className={`multi-select-trigger ${className}`.trim()}
           onKeyDown={(event) => {
+            // Chip remove buttons live inside this trigger; let their own
+            // Enter/Space activate removal instead of opening the popover.
+            if (event.target !== event.currentTarget) return;
             if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown") {
               event.preventDefault();
               setOpen(true);
@@ -94,6 +96,7 @@ export function MultiSelect({
           align="start"
           sideOffset={4}
           className="multi-select-content"
+          aria-label={label}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             searchRef.current?.focus();

@@ -91,9 +91,20 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   // Production `Link`s carry only `to`; rewrite `demo`/`demo_preset`/`d_*` after
   // every navigation, preserving other query keys and the hash. The path is the
   // scene authority: a page-initiated navigation updates the runtime too.
+  let lastScene: SceneId = runtime.state.scene;
+  let lastPreset = runtime.state.preset;
   router.subscribe(({ location }) => {
     const pathScene = sceneForPath(demoRoutePath(location.pathname));
-    if (pathScene && pathScene !== runtime.state.scene) runtime.setScene(pathScene);
+    if (pathScene && pathScene !== runtime.state.scene) {
+      // Route-driven scene changes keep the in-memory mutations; resetting data
+      // here would erase the save a viewer just made in a drawer scene.
+      runtime.syncScene(pathScene);
+      // `syncScene` emits, which navigates to the new scene path; mirror only
+      // after that navigation lands so a blocked navigation cannot drift the URL.
+      return;
+    }
+    lastScene = runtime.state.scene;
+    lastPreset = runtime.state.preset;
     mirrorUrlState(
       {
         scene: runtime.state.scene,
@@ -104,14 +115,9 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
     );
   });
 
-  let lastScene: SceneId = runtime.state.scene;
-  let lastPreset = runtime.state.preset;
   runtime.subscribe(() => {
     const { scene, preset, share } = runtime.state;
     if (scene !== lastScene || preset !== lastPreset) {
-      lastScene = scene;
-      lastPreset = preset;
-      mirrorUrlState({ scene, preset, share });
       // Keep a concrete route in the scene family (e.g. editing another
       // upstream); only fall back to the scene's default path from elsewhere.
       const currentPath = router.state.location.pathname;
@@ -120,6 +126,8 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
         : scenes[scene].path;
       // Replace even when the path is unchanged: a preset switch on the same
       // scene must still reseed page-local state.
+      // The baseline advances in the router subscription, after the location
+      // actually changes; a blocked navigation leaves both URL and baseline alone.
       void router.navigate(path, {
         replace: true,
         state: presetState(scene, preset),

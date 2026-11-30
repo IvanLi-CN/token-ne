@@ -152,24 +152,38 @@ export function BindingEditor({
   const [selected, setSelected] = useState<string[]>([]);
   const fetching = fetchState.status === "loading";
   const success = fetchState.status === "success" ? fetchState : null;
-  const fetchedCount = success?.models.length ?? 0;
-  const boundFetched = success
-    ? success.models.filter((name) => value.some((row) => row.upstream_model_id === name)).length
+  // Keep the last result visible while a refetch runs or fails: dropping it
+  // would mix system-model presets back into a list the owner already fetched.
+  // Only an idle state (changed Base URL or credential) invalidates it.
+  const [retained, setRetained] = useState<Extract<ModelFetchState, { status: "success" }> | null>(
+    null,
+  );
+  const shown = success ?? retained;
+  const fetchedCount = shown?.models.length ?? 0;
+  const boundFetched = shown
+    ? shown.models.filter((name) => value.some((row) => row.upstream_model_id === name)).length
     : 0;
   // "上游缺少" is a local binding the upstream no longer reports, not an
   // unbound fetched model; the three segments answer different questions.
-  const missingUpstream = success
+  const missingUpstream = shown
     ? value.filter(
-        (row) => row.upstream_model_id !== "" && !success.models.includes(row.upstream_model_id),
+        (row) => row.upstream_model_id !== "" && !shown.models.includes(row.upstream_model_id),
       ).length
     : 0;
 
-  // A new fetch result replaces the staged choices; removing bindings below
-  // does not touch a staged selection. The timestamp is the reset key.
   useEffect(() => {
-    setSelected([]);
-    void success?.at;
-  }, [success?.at]);
+    if (fetchState.status === "success") {
+      setRetained(fetchState);
+      // A new fetch result replaces the staged choices; removing a binding does
+      // not touch a staged selection.
+      setSelected([]);
+    } else if (fetchState.status === "idle") {
+      // A changed Base URL or credential invalidates both the result and any
+      // staged choices taken from the old one.
+      setRetained(null);
+      setSelected([]);
+    }
+  }, [fetchState]);
 
   function change(index: number, patch: Partial<Capability>) {
     onChange(value.map((row, position) => (position === index ? { ...row, ...patch } : row)));
@@ -212,8 +226,8 @@ export function BindingEditor({
   // picked. After a fetch, the list must match the "上游总数" segment: only the
   // upstream-reported IDs, never unrelated system presets. A missing ID can
   // still be entered manually.
-  const candidates = success
-    ? success.models
+  const candidates = shown
+    ? shown.models
         .filter((name) => !value.some((row) => row.upstream_model_id === name))
         .map((name) => ({ value: name }))
     : models
@@ -221,7 +235,7 @@ export function BindingEditor({
         .map((model) => ({ value: model.model_id }));
   const manual = draft.trim();
   const allFetchedUnbound =
-    success?.models.filter((name) => !value.some((row) => row.upstream_model_id === name)) ?? [];
+    shown?.models.filter((name) => !value.some((row) => row.upstream_model_id === name)) ?? [];
   const addCount = selected.length > 0 ? selected.length : manual ? 1 : 0;
   const addLabel = addCount === 0 ? "添加全部" : addCount > 9 ? "添加多个" : `添加 ${addCount} 个`;
   const addTargets = selected.length > 0 ? selected : manual ? [manual] : allFetchedUnbound;
@@ -235,7 +249,7 @@ export function BindingEditor({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h3>上游模型绑定</h3>
-            {success && (
+            {shown && (
               <div
                 className="binding-summary"
                 role="status"
@@ -322,7 +336,7 @@ export function BindingEditor({
                 <li key={row.upstream_model_id || `pending-${index}`} className="binding-row">
                   <div className="binding-upstream">
                     <code className="break-all">{row.upstream_model_id || "未填上游模型 ID"}</code>
-                    {success && !success.models.includes(row.upstream_model_id) && (
+                    {shown && !shown.models.includes(row.upstream_model_id) && (
                       <Tooltip content="本次 /v1/models 未返回该模型；保存后该绑定不出现在上游返回集合中">
                         <span>
                           <StatusBadge tone="warning">上游缺少</StatusBadge>

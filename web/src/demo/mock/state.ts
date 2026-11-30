@@ -447,7 +447,6 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState) {
   const upstreams = scene === "upstreams-new" ? [] : buildUpstreams(now, share.data);
   const cores = buildCores(now, scene);
   return {
-    authenticated: scene !== "session-expired",
     version: buildVersion(now),
     authConfig: {
       local_login_enabled: true,
@@ -477,6 +476,9 @@ export function createDemoState(
     scene,
     preset,
     share: { ...share },
+    // Session state belongs to the runtime, not to the fixture rebuild; a
+    // rebuild after logout must not silently sign the demo back in.
+    authenticated: scene !== "session-expired",
     admin: adminUser(share.persona),
     mutations: [],
     bootAt,

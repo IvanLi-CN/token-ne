@@ -2123,6 +2123,7 @@ th {
   transition: opacity 120ms ease;
 }
 .multi-select-chip:hover .multi-select-chip-remove,
+.multi-select-chip:focus-within .multi-select-chip-remove,
 .multi-select-chip-remove:focus-visible {
   opacity: 1;
 }
@@ -2213,6 +2214,12 @@ th {
 @media (prefers-reduced-motion: reduce) {
   .multi-select-chip-remove {
     transition: none;
+  }
+}
+@media (hover: none) {
+  /* Touch has no hover: the remove control must be visible to be findable. */
+  .multi-select-chip-remove {
+    opacity: 1;
   }
 }
 

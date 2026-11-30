@@ -9,6 +9,7 @@ import {
   mergeUrlState,
   networks,
   personas,
+  readUrlState,
   type ShareState,
 } from "../share-state";
 import {
@@ -28,10 +29,14 @@ const layoutCopy: Record<PanelLayout, string> = {
 };
 
 function shareUrl(runtime: DemoRuntime): string {
+  // The visible page is the authority. If a blocked navigation left the route
+  // untouched, copying the runtime's pending scene would hand out a link that
+  // opens a different drawer than the one on screen.
+  const current = readUrlState(window.location.href);
   return new URL(
     mergeUrlState(window.location.href, {
-      scene: runtime.state.scene,
-      preset: runtime.state.preset,
+      scene: current.scene,
+      preset: current.preset,
       share: runtime.state.share,
     }),
     window.location.origin,

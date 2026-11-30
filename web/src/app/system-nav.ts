@@ -1,3 +1,6 @@
+import { matchPath } from "react-router";
+import { deployedRoutePaths } from "./route-paths";
+
 export interface MainSection {
   to: string;
   label: string;
@@ -61,8 +64,11 @@ export function pageTitleFor(pathname: string): string {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   const exact = pageTitles[normalized];
   if (exact) return exact;
-  // A subroute still belongs to its section: /upstreams/new and the edit route
-  // must name Upstreams instead of falling through to "页面未找到".
+  // A known subroute still belongs to its section: /upstreams/new and the edit
+  // route must name Upstreams. Unknown paths stay "页面未找到" so the title never
+  // claims a page the router renders as not found.
+  const known = deployedRoutePaths.some((path) => matchPath(path, normalized));
+  if (!known) return "页面未找到";
   const parent = mainSections.find(
     (section) => section.to !== "/" && normalized.startsWith(`${section.to}/`),
   );

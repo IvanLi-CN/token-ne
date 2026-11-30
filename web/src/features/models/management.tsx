@@ -101,7 +101,7 @@ export function Editor({
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
-          className="dialog-content"
+          className={drawer ? "dialog-content dialog-drawer" : "dialog-content"}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (trigger.current instanceof HTMLElement) trigger.current.focus();

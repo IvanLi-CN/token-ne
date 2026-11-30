@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
@@ -484,7 +493,7 @@ describe("upstreams management", () => {
     expect(await within(region).findByLabelText("已绑定 0，上游缺少 0，上游总数 2")).toBeTruthy();
     expect(await screen.findByText("获取成功，共 2 个模型")).toBeTruthy();
     // The result is not a separately rendered list; it lives in the dropdown.
-    expect(within(region).queryByRole("list", { name: "上游返回的模型" })).toBeNull();
+    expect(within(region).queryByText("fresh-model")).toBeNull();
     const { trigger } = await openUpstreamPicker(region);
     expect(await screen.findAllByRole("option")).toHaveLength(2);
     expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
@@ -505,6 +514,70 @@ describe("upstreams management", () => {
       target: { value: "https://other.test/v1" },
     });
     expect(within(region).queryByLabelText(/^已绑定 /)).toBeNull();
+  });
+  it("keeps the last fetched list while a refetch fails", async () => {
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstreams/models/fetch" && init.method === "POST")
+        return response({ error: { code: "upstream_unavailable", message: "boom" } }, 502);
+      return response({
+        data: url === "/api/models" ? [model] : url === "/api/upstreams" ? [upstream] : [],
+      });
+    });
+    mountUpstreams("/upstreams/new", {
+      initialFetchState: { status: "success", models: ["preview-model"], at: Date.now() },
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    fireEvent.click(screen.getByRole("button", { name: "重新获取" }));
+    expect(await within(region).findByText("获取模型列表失败")).toBeTruthy();
+    expect(within(region).getByLabelText("已绑定 0，上游缺少 0，上游总数 1")).toBeTruthy();
+    await openUpstreamPicker(region);
+    expect(await screen.findByRole("option", { name: /preview-model/ })).toBeTruthy();
+  });
+  it("adds every fetched-unbound model when nothing is staged", async () => {
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstreams/models/fetch" && init.method === "POST")
+        return response({ data: ["fresh-model", "example"] });
+      return response({
+        data: url === "/api/models" ? [model] : url === "/api/upstreams" ? [upstream] : [],
+      });
+    });
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await screen.findByText("还没有绑定上游模型");
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://fetch.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "sk-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    const region = screen.getByRole("region", { name: "上游模型绑定" });
+    await within(region).findByLabelText("已绑定 0，上游缺少 0，上游总数 2");
+    fireEvent.click(within(region).getByRole("button", { name: "添加全部" }));
+    await waitFor(() =>
+      expect(within(region).getByLabelText("已绑定 2，上游缺少 0，上游总数 2")).toBeTruthy(),
+    );
+    expect(
+      within(within(region).getByRole("list", { name: "已绑定的上游模型" })).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(2);
+  });
+  it("keeps chip removal on Enter instead of opening the picker", async () => {
+    modelFetch();
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    await openUpstreamPicker(region);
+    fireEvent.click(await screen.findByRole("option", { name: /example/ }));
+    const remove = within(region).getByRole("button", { name: "移除 example" });
+    // The trigger's keydown must not swallow the chip button's activation.
+    const event = createEvent.keyDown(remove, { key: "Enter" });
+    fireEvent(remove, event);
+    expect(event.defaultPrevented).toBe(false);
+    fireEvent.click(remove);
+    expect(within(region).queryByRole("button", { name: "移除 example" })).toBeNull();
+    expect(within(region).getByRole("button", { name: "添加全部" })).toBeTruthy();
   });
   it("shows loading feedback and a global success toast", async () => {
     let finish: (value: Response) => void = () => {};
@@ -582,7 +655,9 @@ describe("upstreams management", () => {
     fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
     expect(await screen.findByText("未获取到模型")).toBeTruthy();
     expect(await screen.findByText(/上游返回了 0 个模型/)).toBeTruthy();
-    expect(screen.queryByRole("list", { name: "上游返回的模型" })).toBeNull();
+    const region = screen.getByRole("region", { name: "上游模型绑定" });
+    await openUpstreamPicker(region);
+    expect(await screen.findByText("没有匹配的选项")).toBeTruthy();
   });
 
   it("seeds the fetch area from a demo preview state", async () => {
@@ -615,10 +690,18 @@ describe("upstreams management", () => {
       initialCapabilities: [
         { upstream_model_id: "atlas-1", model_id: "demo-scene-atlas", enabled: true },
       ],
-      initialFetchState: { status: "success", models: ["fresh-model"], at: Date.now() },
+      // Two fetched names with one local binding separates the real formula
+      // (bound-but-absent = 1) from the forbidden total-minus-bound (2).
+      initialFetchState: {
+        status: "success",
+        models: ["fresh-model", "example"],
+        at: Date.now(),
+      },
     });
     const region = await screen.findByRole("region", { name: "上游模型绑定" });
-    expect(await within(region).findByLabelText("已绑定 0，上游缺少 1，上游总数 1")).toBeTruthy();
+    expect(await within(region).findByLabelText("已绑定 0，上游缺少 1，上游总数 2")).toBeTruthy();
+    const item = within(region).getAllByRole("listitem")[0];
+    expect(within(item).getByText("上游缺少")).toBeTruthy();
   });
 
   it("uses a large placeholder for an empty bound list", async () => {

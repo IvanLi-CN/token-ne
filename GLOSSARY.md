@@ -184,6 +184,14 @@ _Avoid_: Last heartbeat, assumed empty spool
 用正式 App 树、正式路由与正式组件运行在 mock 运行时上的可体验管理面；不连接控制面、数据库、Docker、Caddy 或 Xray。
 _Avoid_: Demo page, mock site, static preview
 
+**Scene**:
+Web demo 中可由正式路由定位的最终子页面；scene 决定路径与页面，不承载页面内的数据变体。
+_Avoid_: Data variant, preset
+
+**Preset**:
+属于某个 scene 的数据与 mock 状态（默认填充值、mock 响应、初始获取态）；不占用独立路由，切换 scene 时回到该 scene 的默认 preset。
+_Avoid_: Scene, sub-page
+
 **Demo runtime**:
 在首次渲染前安装 `/api/*` 拦截、提供演示身份并启动正式路由的运行时；`session-expired` 场景在演示登录前返回未认证，未覆盖的接口失败而不是回退真实网络。
 _Avoid_: Demo mode flag, mock backend service

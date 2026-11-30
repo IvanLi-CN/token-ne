@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createDemoState, fixturePrefix } from "../mock/state";
 import { installMockTransport } from "../mock/transport";
+import { createDemoRuntime } from "../runtime";
 
 const install = (state = createDemoState("overview")) => {
   const restore = installMockTransport(state);
@@ -221,6 +222,45 @@ describe("demo mock transport", () => {
     fetchEmptyInstall.restore();
     expect(fetchEmptyResponse.data).toEqual([]);
   });
+  it("keeps the demo signed out across fixture rebuilds", async () => {
+    const runtime = createDemoRuntime("overview");
+    const restore = installMockTransport(runtime.state);
+    expect(runtime.state.authenticated).toBe(true);
+    await fetch("/api/auth/logout", { method: "POST" });
+    expect(runtime.state.authenticated).toBe(false);
+    // Rebuilding happens on every Inspector change; it must not restore the gate.
+    runtime.setShare({ persona: "reviewer" });
+    expect(runtime.state.authenticated).toBe(false);
+    runtime.setScene("upstreams");
+    expect(runtime.state.authenticated).toBe(false);
+    restore();
+  });
+
+  it("keeps a saved upstream when the route changes scene", async () => {
+    const runtime = createDemoRuntime("upstreams");
+    const restore = installMockTransport(runtime.state);
+    const before = runtime.state.upstreams.length;
+    await fetch("/api/upstreams", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "新上游",
+        base_url: "https://new.invalid/v1",
+        auth_style: "bearer",
+        api_key: "sk-demo",
+        enabled: true,
+      }),
+    });
+    expect(runtime.state.upstreams).toHaveLength(before + 1);
+    // Route-driven scene changes keep mutations…
+    runtime.syncScene("upstreams-new");
+    expect(runtime.state.upstreams.some((upstream) => upstream.name === "新上游")).toBe(true);
+    // …while an explicit Inspector scene choice still reseeds the fixtures.
+    runtime.setScene("upstreams");
+    expect(runtime.state.upstreams.some((upstream) => upstream.name === "新上游")).toBe(false);
+    restore();
+  });
+
   it("never echoes a typed upstream secret", async () => {
     const { restore } = install(createDemoState("upstreams"));
     const secret = "sk-live-should-never-come-back";

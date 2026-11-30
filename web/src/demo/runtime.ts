@@ -13,6 +13,12 @@ export interface DemoRuntime {
   subscribe(listener: () => void): () => void;
   snapshot(): number;
   setScene(scene: SceneId): void;
+  /**
+   * Follow a route-driven scene change without discarding demo mutations.
+   * Used when the page navigates (e.g. opening a drawer route), where resetting
+   * the mock data would erase the save the viewer just made.
+   */
+  syncScene(scene: SceneId): void;
   setPreset(preset: string): void;
   setShare(patch: Partial<ShareState>): void;
   resetData(): void;
@@ -50,6 +56,12 @@ export function createDemoRuntime(
       // A preset belongs to one scene; entering a scene starts at its default.
       state.preset = defaultPreset(next);
       rebuildDemoData(state);
+      emit();
+    },
+    syncScene(next) {
+      if (state.scene === next) return;
+      state.scene = next;
+      state.preset = defaultPreset(next);
       emit();
     },
     setPreset(next) {

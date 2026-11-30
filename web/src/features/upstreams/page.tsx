@@ -784,9 +784,28 @@ export default function UpstreamsPage() {
           initialCapabilities={createMatch ? initialCapabilities : undefined}
           initialFetch={initialFetchState}
           secondPhase={secondPhase}
-          onClose={() => void navigate("/upstreams")}
+          onClose={() => void navigate("/upstreams", { replace: true })}
           onSaved={refresh}
         />
+      )}
+      {editMatch && !editorOpen && !upstreams.isSuccess && (
+        <Editor
+          drawer
+          title="编辑上游"
+          description={
+            upstreams.isError ? "上游列表加载失败，暂时无法打开编辑抽屉。" : "正在加载上游信息…"
+          }
+          onClose={() => void navigate("/upstreams", { replace: true })}
+        >
+          {upstreams.isError ? (
+            <ErrorState
+              message={errorMessage(upstreams.error) ?? "上游列表加载失败"}
+              onRetry={() => void upstreams.refetch()}
+            />
+          ) : (
+            <Spinner label="正在加载上游信息" />
+          )}
+        </Editor>
       )}
       {catalogUpstream && (
         <UpstreamCatalogDialog

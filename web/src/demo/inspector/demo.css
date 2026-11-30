@@ -289,6 +289,26 @@ body:has([role="dialog"]) .demo-inspector-drawer {
   border-width: 0 1px 0 0;
 }
 
+/* The Inspector keeps the left column. `Editor` sizes itself inline, so the
+   demo clears room with !important rather than letting the dialog slide under
+   the panel on mid-size screens. */
+@media (min-width: 641px) {
+  body:has(.demo-inspector):has([role="dialog"]) .dialog-drawer {
+    /* biome-ignore lint/complexity/noImportantStyles: Editor sizes itself inline. */
+    width: min(900px, calc(100vw - 360px)) !important;
+  }
+  body:has(.demo-inspector):has([role="dialog"]) .dialog-content:not(.dialog-drawer) {
+    /* biome-ignore lint/complexity/noImportantStyles: Editor positions itself inline. */
+    left: 360px !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Editor positions itself inline. */
+    right: auto !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Editor positions itself inline. */
+    transform: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Editor sizes itself inline. */
+    width: min(680px, calc(100vw - 380px)) !important;
+  }
+}
+
 body:has([role="dialog"]) .demo-bubble {
   right: auto;
   left: 20px;
