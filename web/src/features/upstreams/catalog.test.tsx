@@ -134,9 +134,15 @@ function base(overrides: { catalog?: CatalogView; policy?: UpstreamPolicy } = {}
 function mount() {
   const client = createQueryClient();
   client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
-  const router = createMemoryRouter([{ path: "/", Component: UpstreamsPage }], {
-    initialEntries: ["/"],
-  });
+  const router = createMemoryRouter(
+    [
+      { path: "/", Component: UpstreamsPage },
+      { path: "/upstreams", Component: UpstreamsPage },
+      { path: "/upstreams/new", Component: UpstreamsPage },
+      { path: "/upstreams/:upstream_id/edit", Component: UpstreamsPage },
+    ],
+    { initialEntries: ["/"] },
+  );
   render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />

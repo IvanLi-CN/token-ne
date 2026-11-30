@@ -30,7 +30,17 @@ token-ne 的 Web 管理面只能对着真实控制面运行：`sessionLoader` �
 
 `demoRoutePath()` 是场景识别与登录守卫剥离 basename 的唯一入口；`entry.tsx` 里不再有拿原始 `router.state.location.pathname` 直接和场景路径比较的地方。不同 `base` 的构建在代码层面保留了前缀能力，但当前没有任何自动化测试或部署验证覆盖它（Vitest 的 `BASE_URL` 恒为 `/`，不受 `vite.config` 的 `base` 影响），因此该能力属于未验证状态。
 
-同一轮变更更新了 `docs/prd.md` FR-26、`docs/adr/0016-web-demo-runtime.md`、`docs/architecture.md`、`DESIGN.md`、`GLOSSARY.md` 与两处索引。
+同一轮变更更新了 `docs/prd.md` FR-26、`docs/adr/0016-web-demo-runtime.md`、`docs/architecture.md`、`DESIGN.md`、`GLOSSARY.md` 与两处索引。`Scene` 与 `Preset` 已加入 `GLOSSARY.md`。
+
+## 场景与预设分离
+
+- 场景只表示可由正式路由定位的最终子页面；预设表示场景内可复现的数据与 mock 状态。早期把 `upstream-model-fetch` 当作场景，实际它只是 `/upstreams` 上的一个数据变体，Inspector 因此把两类东西混在一起。
+- 现在 `scenes[]` 持有 `label/path/match/summary`（`match` 为可选路由族），`presets[scene]` 持有场景内的 `upstreamDraft`、`modelFetch` 等预设；Inspector 用两个控制台共享的 `Select`（Radix UI）分别选择；页面有模态时 Inspector 与选择器菜单保持在遮罩之上。URL 使用 `demo` 与 `demo_preset` 两个键。
+- 预设继续区分「获取模型空结果」（`fetch-empty`：`/v1/models` 返回空数组，绑定区显示 `未获取到模型`）与「列表空结果」（`list-empty`：编辑器模型列表尚未获取，绑定区显示 `还没有获取模型列表`，点击获取仍返回 5 个模型），不再共用一个含糊的「空结果」。预设的 `fetchPreview` 会映射成编辑器的初始获取状态，切换预设立即反映在抽屉里。
+- 新增 `missing-upstream` 演示预设：上游返回集合不再包含本地已绑定的 `atlas-1`，用于展示三段状态中的“上游缺少”和绑定行的 warning badge。
+- 创建/编辑上游改为正式路由 `/upstreams/new` 与 `/upstreams/<id>/edit`，因此可刷新、可分享；未保存表单丢失属于预期。demo 编辑场景使用具体的 `demo-scene-upstream-1` 路径；动态路由模式仍由 `404.html` 兜底。
+- demo 构建为静态路由和具体场景路径各发一份文档；`deploy-demo.yml` 同时检查新增的 `/upstreams/new` 与演示编辑路径。
+- 路由驱动的场景切换保留内存中的写操作（关闭抽屉不会丢掉刚保存的上游），只有 Inspector 显式选择场景才重建 fixture；fixture 重建不再覆盖登录门禁。
 
 ## 未采纳
 

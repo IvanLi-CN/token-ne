@@ -21,6 +21,8 @@ export interface SelectProps {
   label: string;
   disabled?: boolean;
   className?: string;
+  /** Extra classes for the portaled popup (layer, width, theme hooks). */
+  contentClassName?: string;
   id?: string;
   name?: string;
   "aria-describedby"?: string;
@@ -41,6 +43,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     label,
     disabled,
     className = "",
+    contentClassName = "",
     id,
     name,
     "aria-describedby": describedBy,
@@ -76,7 +79,11 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           </SelectPrimitive.Icon>
         </SelectPrimitive.Trigger>
         <SelectPrimitive.Portal>
-          <SelectPrimitive.Content position="popper" sideOffset={4} className="select-content">
+          <SelectPrimitive.Content
+            position="popper"
+            sideOffset={4}
+            className={`select-content ${contentClassName}`.trim()}
+          >
             <SelectPrimitive.Viewport>
               {options.map((option) => (
                 <SelectPrimitive.Item

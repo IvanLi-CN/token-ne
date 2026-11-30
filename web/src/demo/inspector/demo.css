@@ -109,6 +109,29 @@ body:has(.demo-inspector-rail) .login-layout {
   background: var(--panel);
 }
 
+.demo-select {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.demo-select > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.demo-select .select-trigger {
+  min-height: 34px;
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+
+/* The Inspector sits above a modal; its portaled menu must do the same. */
+.demo-inspector-select {
+  z-index: 110;
+  pointer-events: auto;
+}
+
 .demo-group legend,
 .demo-group h3 {
   margin: 0 0 8px;
@@ -245,4 +268,50 @@ body:has(.demo-inspector-rail) .login-layout {
   .demo-bubble {
     transition: opacity 120ms ease;
   }
+}
+
+/* A production dialog dims the page and can cover a right-side panel. Keep
+   the demo controls above the overlay, and move right-side layouts left so
+   they never sit on the dialog drawer itself. */
+body:has([role="dialog"]) .demo-inspector {
+  z-index: 100;
+  /* Radix sets pointer-events:none on body while a modal is open. */
+  pointer-events: auto;
+}
+
+body:has([role="dialog"]) .demo-inspector-floating {
+  right: auto;
+  left: 20px;
+}
+
+body:has([role="dialog"]) .demo-inspector-drawer {
+  inset: 0 auto 0 0;
+  border-width: 0 1px 0 0;
+}
+
+/* The Inspector keeps the left column. `Editor` sizes itself inline, so the
+   demo clears room with !important rather than letting the dialog slide under
+   the panel on mid-size screens. */
+@media (min-width: 641px) {
+  body:has(.demo-inspector):has([role="dialog"]) .dialog-drawer {
+    /* biome-ignore lint/complexity/noImportantStyles: Editor sizes itself inline. */
+    width: min(900px, calc(100vw - 360px)) !important;
+  }
+  body:has(.demo-inspector):has([role="dialog"]) .dialog-content:not(.dialog-drawer) {
+    /* biome-ignore lint/complexity/noImportantStyles: Editor positions itself inline. */
+    left: 360px !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Editor positions itself inline. */
+    right: auto !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Editor positions itself inline. */
+    transform: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Editor sizes itself inline. */
+    width: min(680px, calc(100vw - 380px)) !important;
+  }
+}
+
+body:has([role="dialog"]) .demo-bubble {
+  right: auto;
+  left: 20px;
+  z-index: 100;
+  pointer-events: auto;
 }

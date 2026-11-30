@@ -44,7 +44,7 @@
 - The system MUST require an explicit owner action to import a catalog item as a new global model or bind it to an existing global model.
 - Inputs: a selected catalog item and an explicit target model ID.
 - Outputs: a unique catalog-to-binding relation within the upstream. A new model and a new binding begin disabled, and the binding carries the raw catalog ID as its upstream model. Binding an existing binding preserves its upstream model ID and enablement. An update whose `capabilities_revision` is outdated fails with `409` and can be reconciled against the latest collection.
-- The upstream form binds the two sides directly: an upstream model (from the fetched list or typed) and a system model (from the presets or typed). Either side empty blocks the save. Typing an unknown system model creates it disabled at save time; a name taken by a route rule fails as a field error without creating anything.
+- The upstream form binds the two sides directly: an upstream model (from the fetched list or typed) and a system model (from the system-model list or typed). A new binding defaults its system model to the system model whose ID equals the upstream model ID. When no such system model exists, the selector MUST offer that same-name ID carrying a `将新建` note colored as an informational hint, visually distinct from the warning color used for real constraints, and saving creates it disabled exactly like a typed unknown system model. The selector otherwise lists configured system models only. Either side empty blocks the save. Typing an unknown system model creates it disabled at save time; a name taken by a route rule fails as a field error without creating anything.
 - Compatibility: the shared OpenAPI schema accepts phase-one upstream payloads without `capabilities_revision`. Phase-two upstream responses provide the current revision, and a phase-two update request must supply it.
 - covers: `../../prd.md#fr-17-模型导入与能力管理`
 
@@ -132,6 +132,13 @@
 - Outputs: acceptance is the model's own `enabled` value, changed on the Models surface and never written by the catalog; deleting an unreferenced model removes it and leaves every sync mark stored as-is, so the matching catalog row renders off because the model is absent. A later catalog refresh does not recreate a model from a mark; turning the switch on again is the only path that restores it. Deleting a model that upstream bindings still reference fails without changing the model or any catalog row, and the failure names the blocking upstream models.
 - covers: `../../prd.md#fr-17-模型导入与能力管理`
 
+### REQ-MUM-015
+
+- The Upstreams form MUST make a model-list fetch observable and actionable, with the returned IDs selectable in a multi-select dropdown rather than rendered as a separate result list.
+- Inputs: the current `base_url`, `auth_style`, typed or saved credential, and the `POST /api/upstreams/models/fetch` response.
+- Outputs: on success, the returned IDs become options of the `上游模型 ID` multi-select dropdown and the title shows three status segments: bound, missing-from-upstream (local bindings the upstream no longer reports), and upstream total; each segment renders icon + label + value when space allows, collapsing to icon + value in a narrow container. Already-bound IDs are excluded from the options and included in the bound count; after a fetch, the options MUST be exactly the unbound IDs from that fetched response and MUST NOT include unrelated system-model presets, so available options plus the bound count equal the upstream total. Fetched options carry no redundant provenance note; real constraints (disabled, already used) get a warning-colored note, and a same-name system model that saving would create gets a distinct informational note. The trigger renders the staged selection as removable chips; hovering a chip reveals its remove icon. The popover places an auto-focused search field at its top and keeps focus there across consecutive choices. The Add button adds the staged selection (or all fetched-unbound IDs when nothing is selected) and displays `添加全部`, `添加 N 个` for 1–9 selections, or `添加多个` for more than nine, with width reserved for `添加 9 个`; manual typed IDs still create a binding row. A zero-length result renders the shared `Alert` component's warning variant (`未获取到模型`), the pre-fetch idle state keeps a concise inline prompt, and an empty binding list renders the shared compact `EmptyState` with its large illustration and a next-step sentence. A failure renders a block-level alert below the selector row with the server message; success and loading use a global toast, and the fetch button is icon+text and enters a disabled loading state while fetching. Changing the base URL or credential invalidates the result; a refetch in flight or a failed refetch keeps the last successful list instead of falling back to system presets. An empty `base_url` renders a visible error alert and focuses the field instead of a silent no-op.
+- covers: `../../prd.md#fr-7-上游管理-api`
+
 ## Verification
 
 ### VER-MUM-001
@@ -180,7 +187,13 @@
 
 - Method: store and HTTP tests over acceptance and deletion, plus Web tests for both switches.
 - covers: `REQ-MUM-014`
-- Pass condition: toggling acceptance changes only `Model.enabled` and leaves catalog marks and displayed switches unchanged; deleting an unreferenced model makes the matching catalog row render off without writing the mark; a catalog refresh does not recreate the deleted model; deleting a model that upstream bindings reference returns the conflict naming the blocking upstream models and changes neither the model nor the catalog row.
+- Pass condition: toggling acceptance changes only `Model.enabled` and leaves catalog marks and displayed switches unchanged; deleting an unreferenced model makes the catalog row render off without writing the mark; a catalog refresh does not recreate the deleted model; deleting a model that upstream bindings reference returns the conflict naming the blocking upstream models and changes neither the model nor the catalog row.
+
+### VER-MUM-009
+
+- Method: Web component tests over the upstream editor plus the `upstreams-new`/`upstreams-edit` demo scenes and their `model-fetch`/`list-empty`/`fetch-empty`/`fetch-error` presets.
+- covers: `REQ-MUM-015`
+- Pass condition: after a successful fetch of two names, the status segments read `已绑定 0` / `上游缺少 0` / `上游总数 2`, and the picker exposes exactly the two fetched IDs with no system-only presets, both names are selectable in the multi-select popover, which starts with a focused search field; and no separate returned-model list exists; selecting one changes the Add button to `添加 1 个`, selecting both changes it to `添加 2 个`, and more than nine selections show `添加多个` with reserved width; adding creates the binding rows and updates the bound segment; a local binding absent from the fetched list increments `上游缺少`; an already-bound ID is excluded; the idle result area renders the concise `还没有获取模型列表` prompt; an empty bound list renders the shared compact `EmptyState` with `empty-art` and `还没有绑定上游模型`; a zero-length response renders the shared warning `Alert` with title `未获取到模型` and the `上游返回了 0 个模型` explanation; a 502 renders a block-level alert below the selector row; success and loading show a global toast, and the fetch button shows a disabled loading state; changing the base URL hides the previous result; clicking fetch with an empty base URL renders a field error. The demo scene is route-addressable at `/upstreams/new`; its `model-fetch` preset opens the prefilled create form with the seeded chip and dropdown, and the mock route records no simulated mutation. The `fetch-empty` preset seeds the empty `未获取到模型` state, while the `list-empty` preset seeds the idle `还没有获取模型列表` state; switching between them immediately rewrites the drawer's fetch area without changing the edit scene's saved upstreams.
 
 ## Related ADRs
 
@@ -191,7 +204,27 @@
 
 ## Visual Evidence
 
-- None
+![创建上游抽屉：标题三段状态显示已绑定、上游缺少、上游总数，返回模型位于多选下拉并可多选，右侧添加按钮按选择数量显示](./assets/upstream-model-fetch.png)
+
+![获取模型空结果：创建上游抽屉显示 warning 变体的共享 Alert（三角图标、`未获取到模型`、`上游返回了 0 个模型`），Inspector 预设为 `获取模型空结果`](./assets/upstream-model-fetch-empty.png)
+
+![列表空结果：创建上游抽屉的绑定列表使用带大图的 compact EmptyState（`还没有绑定上游模型`），上方保留 `还没有获取模型列表` 的简短提示](./assets/upstream-model-list-empty.png)
+
+![获取模型失败：下拉选择器行下方显示块级 alert，包含“获取模型列表失败”和服务器错误摘要](./assets/upstream-model-fetch-error.png)
+
+![多选 chip 与计数按钮：选择两个后选择器本体显示可移除 chip，右侧按钮显示“添加 2 个”](./assets/upstream-model-multiselect.png)
+
+![三段状态 chip：宽度足够时显示图标+文字+值](./assets/upstream-model-binding-summary.png)
+
+![上游总数 2 时，下拉只有本次返回的两个候选，不混入系统模型预设](./assets/upstream-model-options-match-total.png)
+
+![系统模型选项按语义着色：“将新建”为蓝色提示，“已被其他项使用”“已停用”为警告色](./assets/upstream-model-system-options.png)
+
+![窄容器下三段状态 chip 仅保留图标+值](./assets/upstream-model-binding-summary-narrow.png)
+
+![多选弹层：搜索框固定在顶部并自动聚焦，选项支持连续多选](./assets/upstream-model-multiselect-open.png)
+
+![绑定行单行布局：上游模型 ID、系统模型选择、启用开关和删除按钮在同一行](./assets/upstream-model-binding-rows.png)
 
 ## References
 

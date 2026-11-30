@@ -8,6 +8,7 @@ import { createQueryClient } from "../lib/query-client";
 import { demoBasename, demoRoutePath } from "./base-path";
 import { installMockTransport } from "./mock/transport";
 import { createDemoRuntime, type DemoRuntime } from "./runtime";
+import { presetFor } from "./scenes";
 import { mergeUrlState, mirrorUrlState, readUrlState, seedForeignParams } from "./share-state";
 
 let runtime: DemoRuntime | undefined;
@@ -81,6 +82,7 @@ describe("demo share state", () => {
       "https://demo.invalid/requests?demo=requests&d_persona=reviewer&d_network=slow&d_data=sparse&keep=1#log",
     );
     expect(state.scene).toBe("requests");
+    expect(state.preset).toBe("default");
     expect(state.share).toEqual({ persona: "reviewer", network: "slow", data: "sparse" });
     expect(readUrlState("https://demo.invalid/?demo=unknown").scene).toBe("overview");
     // A deep link without ?demo= still names its scene.
@@ -88,17 +90,45 @@ describe("demo share state", () => {
     expect(readUrlState("https://demo.invalid/keys").scene).toBe("keys");
     expect(readUrlState("https://demo.invalid/requests?demo=cores").scene).toBe("cores");
     expect(readUrlState("https://demo.invalid/?d_persona=nope").share.persona).toBe("operator");
+    // Scenes are routes; presets are their child data/mock selections.
+    expect(readUrlState("https://demo.invalid/upstreams/new").scene).toBe("upstreams-new");
+    expect(readUrlState("https://demo.invalid/upstreams/new").preset).toBe("model-fetch");
+    expect(readUrlState("https://demo.invalid/upstreams/demo-scene-upstream-1/edit").scene).toBe(
+      "upstreams-edit",
+    );
+    expect(readUrlState("https://demo.invalid/upstreams/new?demo_preset=fetch-error").preset).toBe(
+      "fetch-error",
+    );
+    expect(readUrlState("https://demo.invalid/upstreams/new?demo_preset=list-empty").preset).toBe(
+      "list-empty",
+    );
+    // A preset must belong to its scene; otherwise the scene default wins.
+    expect(readUrlState("https://demo.invalid/requests?demo_preset=model-fetch").preset).toBe(
+      "default",
+    );
+  });
+
+  it("exposes a distinct initial fetch preview for each editor preset", () => {
+    expect(presetFor("upstreams-new", "model-fetch").fetchPreview).toBe("models");
+    expect(presetFor("upstreams-new", "list-empty").fetchPreview).toBe("idle");
+    expect(presetFor("upstreams-new", "fetch-empty").fetchPreview).toBe("empty");
+    expect(presetFor("upstreams-new", "fetch-error").fetchPreview).toBe("error");
   });
 
   it("merges demo state into the current search and keeps other keys and the hash", () => {
     const merged = mergeUrlState(
       "https://demo.invalid/system/models?keep=a%20b&demo=keys#section",
-      { scene: "models", share: { persona: "reviewer", network: "instant", data: "full" } },
+      {
+        scene: "models",
+        preset: "default",
+        share: { persona: "reviewer", network: "instant", data: "full" },
+      },
     );
     expect(merged.startsWith("/system/models?")).toBe(true);
     const params = new URLSearchParams(merged.split("#")[0].split("?")[1]);
     expect(params.get("keep")).toBe("a b");
     expect(params.get("demo")).toBe("models");
+    expect(params.get("demo_preset")).toBe("default");
     expect(params.get("d_persona")).toBe("reviewer");
     expect(merged.endsWith("#section")).toBe(true);
   });
@@ -119,12 +149,14 @@ describe("demo share state", () => {
     window.history.replaceState(null, "", "/system/cores");
     mirrorUrlState({
       scene: "cores",
+      preset: "default",
       share: { persona: "reviewer", network: "instant", data: "full" },
     });
     const params = new URLSearchParams(window.location.search);
     expect(window.location.pathname).toBe("/system/cores");
     expect(params.get("keep")).toBe("abc");
     expect(params.get("demo")).toBe("cores");
+    expect(params.get("demo_preset")).toBe("default");
     expect(params.get("d_persona")).toBe("reviewer");
   });
 
@@ -133,12 +165,14 @@ describe("demo share state", () => {
     const before = window.location.href;
     mirrorUrlState({
       scene: "upstreams",
+      preset: "default",
       share: { persona: "operator", network: "slow", data: "sparse" },
     });
     const params = new URLSearchParams(window.location.search);
     expect(window.location.pathname).toBe("/upstreams");
     expect(params.get("keep")).toBe("1");
     expect(params.get("demo")).toBe("upstreams");
+    expect(params.get("demo_preset")).toBe("default");
     expect(params.get("d_network")).toBe("slow");
     // replaceState keeps the same document: the sticky "before" marker survives.
     expect(window.location.href.startsWith("http")).toBe(true);

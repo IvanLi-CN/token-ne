@@ -1,6 +1,7 @@
-import { Trash2 } from "lucide-react";
-import { useId, useState } from "react";
-import { Button, StatusBadge, Switch } from "../../components/primitives";
+import { Boxes, CheckCircle2, CircleMinus, RefreshCw, Trash2 } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { MultiSelect } from "../../components/multi-select";
+import { Alert, Button, EmptyState, StatusBadge, Switch } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import type { Model } from "../models/api";
 import type { Capability } from "./api";
@@ -11,6 +12,13 @@ import type { Capability } from "./api";
  * Typing an ID the list does not hold stays possible and is reported verbatim,
  * which is how an upstream-reported ID that nobody fetched gets entered.
  */
+/**
+ * A note on one combobox option. `info` marks what saving will create;
+ * `warning` marks a real constraint that applies right now. The two tones must
+ * stay visually distinct: accent orange and warning yellow read almost the same.
+ */
+type OptionNote = { text: string; tone: "info" | "warning" };
+
 function Combo({
   label,
   value,
@@ -21,7 +29,7 @@ function Combo({
 }: {
   label: string;
   value: string;
-  options: { value: string; note?: string }[];
+  options: { value: string; notes?: readonly OptionNote[] }[];
   placeholder: string;
   onChange: (next: string) => void;
   hideLabel?: boolean;
@@ -46,6 +54,7 @@ function Combo({
         aria-label={label}
         className="input rounded-xl"
         role="combobox"
+        aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         autoComplete="off"
@@ -88,7 +97,16 @@ function Combo({
               }}
             >
               <code className="break-all">{option.value}</code>
-              {option.note && <small className="muted">{option.note}</small>}
+              {option.notes?.map((note) => (
+                <small
+                  key={note.text}
+                  className={
+                    note.tone === "info" ? "text-[var(--primary)]" : "text-[var(--warning)]"
+                  }
+                >
+                  {note.text}
+                </small>
+              ))}
             </button>
           ))}
         </div>
@@ -96,6 +114,16 @@ function Combo({
     </div>
   );
 }
+
+/**
+ * State of the editor's one-shot `/v1/models` probe. `success` carries the names
+ * and the moment they arrived; an empty success is a normal outcome, not an error.
+ */
+export type ModelFetchState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "success"; models: string[]; at: number }
+  | { status: "error"; message: string };
 
 /** Why one upstream model cannot take traffic; empty means it can. */
 function problems(row: Capability, models: Model[]): string[] {
@@ -109,22 +137,53 @@ function problems(row: Capability, models: Model[]): string[] {
 
 export function BindingEditor({
   models,
-  upstreamModels,
-  fetching,
-  fetchError,
+  fetchState,
   onFetch,
   value,
   onChange,
 }: {
   models: Model[];
-  upstreamModels: string[] | null;
-  fetching: boolean;
-  fetchError?: string;
+  fetchState: ModelFetchState;
   onFetch: () => void;
   value: Capability[];
   onChange: (next: Capability[]) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const fetching = fetchState.status === "loading";
+  const success = fetchState.status === "success" ? fetchState : null;
+  // Keep the last result visible while a refetch runs or fails: dropping it
+  // would mix system-model presets back into a list the owner already fetched.
+  // Only an idle state (changed Base URL or credential) invalidates it.
+  const [retained, setRetained] = useState<Extract<ModelFetchState, { status: "success" }> | null>(
+    null,
+  );
+  const shown = success ?? retained;
+  const fetchedCount = shown?.models.length ?? 0;
+  const boundFetched = shown
+    ? shown.models.filter((name) => value.some((row) => row.upstream_model_id === name)).length
+    : 0;
+  // "上游缺少" is a local binding the upstream no longer reports, not an
+  // unbound fetched model; the three segments answer different questions.
+  const missingUpstream = shown
+    ? value.filter(
+        (row) => row.upstream_model_id !== "" && !shown.models.includes(row.upstream_model_id),
+      ).length
+    : 0;
+
+  useEffect(() => {
+    if (fetchState.status === "success") {
+      setRetained(fetchState);
+      // A new fetch result replaces the staged choices; removing a binding does
+      // not touch a staged selection.
+      setSelected([]);
+    } else if (fetchState.status === "idle") {
+      // A changed Base URL or credential invalidates both the result and any
+      // staged choices taken from the old one.
+      setRetained(null);
+      setSelected([]);
+    }
+  }, [fetchState]);
 
   function change(index: number, patch: Partial<Capability>) {
     onChange(value.map((row, position) => (position === index ? { ...row, ...patch } : row)));
@@ -133,74 +192,157 @@ export function BindingEditor({
     onChange(value.filter((_, position) => position !== index));
   }
 
-  /** Adding an upstream model adds its binding row; the system model ID comes next. */
-  function addUpstreamModel() {
-    const upstreamId = draft.trim();
-    if (!upstreamId || value.some((row) => row.upstream_model_id === upstreamId)) return;
-    // A system model with the very same ID is the common binding, so it leads.
-    const preset = models.find((model) => model.model_id === upstreamId);
-    onChange([
-      ...value,
-      { upstream_model_id: upstreamId, model_id: preset?.model_id ?? "", enabled: true },
-    ]);
+  /** Add every staged/manual ID once; the system model is chosen on its row. */
+  function addUpstreamModels(rawNames: string[]) {
+    const existing = new Set(value.map((row) => row.upstream_model_id));
+    const additions: Capability[] = [];
+    for (const raw of rawNames) {
+      const upstreamId = raw.trim();
+      if (!upstreamId || existing.has(upstreamId)) continue;
+      existing.add(upstreamId);
+      // A system model with the very same ID is the common binding, so it leads.
+      const preset = models.find((model) => model.model_id === upstreamId);
+      additions.push({
+        upstream_model_id: upstreamId,
+        // Default to the system model with the same ID; if it does not exist
+        // yet, the same-name option is offered and the save creates it disabled.
+        model_id: preset?.model_id ?? upstreamId,
+        enabled: true,
+      });
+    }
+    if (additions.length > 0) onChange([...value, ...additions]);
+    setSelected([]);
     setDraft("");
   }
 
+  function toggleSelected(name: string) {
+    setSelected((current) =>
+      current.includes(name) ? current.filter((item) => item !== name) : [...current, name],
+    );
+  }
+
   const boundModelIds = value.map((row) => row.model_id).filter(Boolean);
-  // Autocomplete has to work before anything is fetched, so it offers both real
-  // sources: the system presets, and whatever the upstream reported so far.
-  const candidates = [
-    ...new Set([...models.map((model) => model.model_id), ...(upstreamModels ?? [])]),
-  ]
-    .filter((name) => !value.some((row) => row.upstream_model_id === name))
-    .map((name) => ({
-      value: name,
-      note: models.some((model) => model.model_id === name) ? "系统支持" : "上游已上报",
-    }));
+  // Before a fetch, system presets are the only known IDs and may be typed or
+  // picked. After a fetch, the list must match the "上游总数" segment: only the
+  // upstream-reported IDs, never unrelated system presets. A missing ID can
+  // still be entered manually.
+  const candidates = shown
+    ? shown.models
+        .filter((name) => !value.some((row) => row.upstream_model_id === name))
+        .map((name) => ({ value: name }))
+    : models
+        .filter((model) => !value.some((row) => row.upstream_model_id === model.model_id))
+        .map((model) => ({ value: model.model_id }));
+  const manual = draft.trim();
+  const allFetchedUnbound =
+    shown?.models.filter((name) => !value.some((row) => row.upstream_model_id === name)) ?? [];
+  const addCount = selected.length > 0 ? selected.length : manual ? 1 : 0;
+  const addLabel = addCount === 0 ? "添加全部" : addCount > 9 ? "添加多个" : `添加 ${addCount} 个`;
+  const addTargets = selected.length > 0 ? selected : manual ? [manual] : allFetchedUnbound;
   return (
     <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-3" aria-label="上游模型绑定">
+      <section
+        className="binding-section flex flex-col gap-3"
+        aria-label="上游模型绑定"
+        aria-busy={fetching}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3>上游模型绑定</h3>
-          <Button variant="secondary" disabled={fetching} onClick={onFetch}>
-            {fetching ? "获取中…" : "获取模型列表"}
+          <div className="flex flex-wrap items-center gap-2">
+            <h3>上游模型绑定</h3>
+            {shown && (
+              <div
+                className="binding-summary"
+                role="status"
+                aria-live="polite"
+                aria-label={`已绑定 ${boundFetched}，上游缺少 ${missingUpstream}，上游总数 ${fetchedCount}`}
+              >
+                <span className="binding-stat binding-stat-bound">
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                  <span className="binding-stat-label">已绑定</span>
+                  <strong>{boundFetched}</strong>
+                </span>
+                <span
+                  className="binding-stat binding-stat-missing"
+                  data-active={missingUpstream > 0}
+                >
+                  <CircleMinus size={13} aria-hidden="true" />
+                  <span className="binding-stat-label">上游缺少</span>
+                  <strong>{missingUpstream}</strong>
+                </span>
+                <span className="binding-stat binding-stat-total">
+                  <Boxes size={13} aria-hidden="true" />
+                  <span className="binding-stat-label">上游总数</span>
+                  <strong>{fetchedCount}</strong>
+                </span>
+              </div>
+            )}
+          </div>
+          <Button variant="secondary" disabled={fetching} aria-busy={fetching} onClick={onFetch}>
+            <RefreshCw
+              size={16}
+              className={fetching ? "animate-spin" : undefined}
+              aria-hidden="true"
+            />
+            {fetching ? "获取中…" : fetchState.status === "success" ? "重新获取" : "获取模型列表"}
           </Button>
         </div>
         <div className="flex items-end gap-3">
-          <Combo
+          <MultiSelect
             label="上游模型 ID"
-            hideLabel
-            value={draft}
             placeholder="搜索或输入上游模型 ID"
+            searchPlaceholder="搜索上游模型 ID"
             options={candidates}
-            onChange={setDraft}
+            selected={selected}
+            onToggle={toggleSelected}
+            query={draft}
+            onQueryChange={setDraft}
+            className="min-w-0 flex-1"
           />
           <Button
-            className="rounded-xl"
-            disabled={fetching || draft.trim() === ""}
-            onClick={addUpstreamModel}
+            className="w-[6.5rem] justify-center rounded-xl whitespace-nowrap"
+            disabled={fetching || addTargets.length === 0}
+            onClick={() => addUpstreamModels(addTargets)}
           >
-            添加
+            {addLabel}
           </Button>
         </div>
-        {fetchError && (
-          <p role="alert" className="field-error">
-            {fetchError}
+        {fetchState.status === "loading" && (
+          <p role="status" className="muted text-sm">
+            正在请求上游 /v1/models…
           </p>
         )}
+        {fetchState.status === "error" && (
+          <Alert title="获取模型列表失败">{fetchState.message}</Alert>
+        )}
+        {fetchState.status === "idle" && (
+          <p role="status" className="muted text-sm">
+            还没有获取模型列表。点击「获取模型列表」查看上游返回的模型。
+          </p>
+        )}
+        {success && success.models.length === 0 && (
+          <Alert title="未获取到模型" tone="warning">
+            上游返回了 0 个模型。请检查 Base URL、密钥或上游的 /v1/models。
+          </Alert>
+        )}
         {value.length === 0 ? (
-          <p className="muted">还没有绑定，此上游不会收到任何请求。</p>
+          <EmptyState compact title="还没有绑定上游模型">
+            从上方下拉选择模型并添加；没有绑定的上游不会收到任何请求。
+          </EmptyState>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ul aria-label="已绑定的上游模型" className="flex flex-col gap-2">
             {value.map((row, index) => {
               const reasons = problems(row, models);
               return (
-                <li
-                  key={row.upstream_model_id || `pending-${index}`}
-                  className="flex flex-col gap-3 border-t border-[var(--border-quiet)] px-1 pt-3 first:border-t-0 first:pt-0"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
+                <li key={row.upstream_model_id || `pending-${index}`} className="binding-row">
+                  <div className="binding-upstream">
                     <code className="break-all">{row.upstream_model_id || "未填上游模型 ID"}</code>
+                    {shown && !shown.models.includes(row.upstream_model_id) && (
+                      <Tooltip content="本次 /v1/models 未返回该模型；保存后该绑定不出现在上游返回集合中">
+                        <span>
+                          <StatusBadge tone="warning">上游缺少</StatusBadge>
+                        </span>
+                      </Tooltip>
+                    )}
                     {reasons.length > 0 && (
                       <Tooltip content={reasons.join("；")}>
                         <span>
@@ -208,45 +350,74 @@ export function BindingEditor({
                         </span>
                       </Tooltip>
                     )}
-                    <div className="ml-auto flex items-center gap-2">
-                      <Switch
-                        checked={row.enabled}
-                        label={`${row.upstream_model_id} 启用`}
-                        onChange={(next) => change(index, { enabled: next })}
-                      />
-                      <Button
-                        variant="secondary"
-                        ghost
-                        aria-label={`移除 ${row.upstream_model_id || `第 ${index + 1} 项`}`}
-                        onClick={() => remove(index)}
-                      >
-                        <Trash2 size={16} aria-hidden="true" />
-                      </Button>
-                    </div>
                   </div>
-                  <Combo
-                    label="系统模型 ID"
-                    value={row.model_id}
-                    placeholder="选择系统模型 ID"
-                    options={[
-                      { value: row.upstream_model_id, note: "与上游模型 ID 一致" },
-                      ...models
-                        .filter((model) => model.model_id !== row.upstream_model_id)
-                        .map((model) => ({
-                          value: model.model_id,
-                          note: [
-                            model.enabled ? null : "已停用",
-                            boundModelIds.includes(model.model_id) &&
-                            model.model_id !== row.model_id
-                              ? "已被其他项使用"
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · "),
-                        })),
-                    ]}
-                    onChange={(next) => change(index, { model_id: next })}
-                  />
+                  <div className="binding-system">
+                    <Combo
+                      label="系统模型 ID"
+                      hideLabel
+                      value={row.model_id}
+                      placeholder="选择系统模型 ID"
+                      options={[
+                        ...(models.some((model) => model.model_id === row.upstream_model_id)
+                          ? [
+                              {
+                                value: row.upstream_model_id,
+                                notes: (() => {
+                                  const same = models.find(
+                                    (model) => model.model_id === row.upstream_model_id,
+                                  );
+                                  if (!same) return [];
+                                  const notes: OptionNote[] = [];
+                                  if (!same.enabled)
+                                    notes.push({ text: "已停用", tone: "warning" });
+                                  if (
+                                    boundModelIds.includes(same.model_id) &&
+                                    same.model_id !== row.model_id
+                                  )
+                                    notes.push({ text: "已被其他项使用", tone: "warning" });
+                                  return notes;
+                                })(),
+                              },
+                            ]
+                          : row.upstream_model_id
+                            ? [
+                                {
+                                  value: row.upstream_model_id,
+                                  notes: [{ text: "将新建", tone: "info" } as const],
+                                },
+                              ]
+                            : []),
+                        ...models
+                          .filter((model) => model.model_id !== row.upstream_model_id)
+                          .map((model) => {
+                            const notes: OptionNote[] = [];
+                            if (!model.enabled) notes.push({ text: "已停用", tone: "warning" });
+                            if (
+                              boundModelIds.includes(model.model_id) &&
+                              model.model_id !== row.model_id
+                            )
+                              notes.push({ text: "已被其他项使用", tone: "warning" });
+                            return { value: model.model_id, notes };
+                          }),
+                      ]}
+                      onChange={(next) => change(index, { model_id: next })}
+                    />
+                  </div>
+                  <div className="binding-actions">
+                    <Switch
+                      checked={row.enabled}
+                      label={`${row.upstream_model_id} 启用`}
+                      onChange={(next) => change(index, { enabled: next })}
+                    />
+                    <Button
+                      variant="secondary"
+                      ghost
+                      aria-label={`移除 ${row.upstream_model_id || `第 ${index + 1} 项`}`}
+                      onClick={() => remove(index)}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </Button>
+                  </div>
                 </li>
               );
             })}

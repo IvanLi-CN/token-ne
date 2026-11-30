@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
 import { deployedRoutePaths } from "../src/app/route-paths";
+import { scenes } from "../src/demo/scenes/index";
 
 /**
  * Static hosts serve one document per path. GitHub Pages has no rewrite rule,
@@ -22,7 +23,14 @@ export function demoRouteDocuments(): Plugin {
     },
     closeBundle() {
       const document = readFileSync(join(outDir, "index.html"));
-      for (const path of deployedRoutePaths) {
+      // Dynamic patterns (`:id`) cannot be emitted as directories; concrete
+      // scene paths cover the demo's editable deep links.
+      const paths = new Set(
+        [...deployedRoutePaths, ...Object.values(scenes).map((scene) => scene.path)].filter(
+          (path) => path === "/" || !path.includes(":"),
+        ),
+      );
+      for (const path of paths) {
         if (path === "/") continue;
         const directory = join(outDir, path);
         mkdirSync(directory, { recursive: true });

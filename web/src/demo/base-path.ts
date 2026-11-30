@@ -4,7 +4,8 @@
  * keeps routing under that prefix without a second hard-coded constant that
  * could drift away from the emitted asset URLs.
  */
-export const demoBasename = import.meta.env.BASE_URL.replace(/\/+$/, "") || "/";
+const env = (import.meta as unknown as { env?: { BASE_URL?: string } }).env;
+export const demoBasename = (env?.BASE_URL ?? "/").replace(/\/+$/, "") || "/";
 
 /**
  * Strip the demo basename so a router pathname (`/demo/system/models`) compares

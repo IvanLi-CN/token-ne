@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createDemoState, fixturePrefix } from "../mock/state";
 import { installMockTransport } from "../mock/transport";
+import { createDemoRuntime } from "../runtime";
 
 const install = (state = createDemoState("overview")) => {
   const restore = installMockTransport(state);
@@ -140,6 +141,124 @@ describe("demo mock transport", () => {
       path: "/api/models/demo-scene-atlas",
       label: "更新模型 demo-scene-atlas",
     });
+  });
+
+  it("serves the upstream model fetch preset as a non-mutating read", async () => {
+    const { state, restore } = install(createDemoState("upstreams-new", "model-fetch"));
+    const response = await fetch("/api/upstreams/models/fetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: "https://fetch-demo-scene.invalid/v1",
+        auth_style: "bearer",
+        api_key: null,
+      }),
+    });
+    const payload = await response.json();
+    restore();
+    // The scene is the create form, so there is no saved upstream to edit.
+    expect(state.upstreams).toEqual([]);
+    expect(payload.data).toEqual([
+      "atlas-1",
+      "atlas-mini-1",
+      "atlas-embed-3",
+      "atlas-vision-2",
+      "demo-scene-atlas",
+    ]);
+    // The probe is a POST read: the Inspector's simulated-mutation list stays empty.
+    expect(state.mutations).toEqual([]);
+  });
+  it("serves the fetch-error preset as a structured 502", async () => {
+    const { state, restore } = install(createDemoState("upstreams-new", "fetch-error"));
+    const response = await fetch("/api/upstreams/models/fetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: "https://fetch-demo-scene.invalid/v1",
+        auth_style: "bearer",
+        api_key: null,
+      }),
+    });
+    const payload = await response.json();
+    restore();
+    expect(response.status).toBe(502);
+    expect(payload.error.code).toBe("upstream_unavailable");
+    expect(state.mutations).toEqual([]);
+  });
+
+  it("keeps the list-empty mock separate from the fetch-empty mock", async () => {
+    const listEmpty = createDemoState("upstreams-new", "list-empty");
+    expect(listEmpty.upstreams).toEqual([]);
+
+    const { restore } = install(listEmpty);
+    const listEmptyFetch = await (
+      await fetch("/api/upstreams/models/fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          base_url: "https://fetch-demo-scene.invalid/v1",
+          auth_style: "bearer",
+          api_key: null,
+        }),
+      })
+    ).json();
+    restore();
+    expect(listEmptyFetch.data).toHaveLength(5);
+
+    const fetchEmpty = createDemoState("upstreams-edit", "fetch-empty");
+    expect(fetchEmpty.upstreams.length).toBeGreaterThan(0);
+    const fetchEmptyInstall = install(fetchEmpty);
+    const fetchEmptyResponse = await (
+      await fetch("/api/upstreams/models/fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          base_url: "https://fetch-demo-scene.invalid/v1",
+          auth_style: "bearer",
+          api_key: null,
+        }),
+      })
+    ).json();
+    fetchEmptyInstall.restore();
+    expect(fetchEmptyResponse.data).toEqual([]);
+  });
+  it("keeps the demo signed out across fixture rebuilds", async () => {
+    const runtime = createDemoRuntime("overview");
+    const restore = installMockTransport(runtime.state);
+    expect(runtime.state.authenticated).toBe(true);
+    await fetch("/api/auth/logout", { method: "POST" });
+    expect(runtime.state.authenticated).toBe(false);
+    // Rebuilding happens on every Inspector change; it must not restore the gate.
+    runtime.setShare({ persona: "reviewer" });
+    expect(runtime.state.authenticated).toBe(false);
+    runtime.setScene("upstreams");
+    expect(runtime.state.authenticated).toBe(false);
+    restore();
+  });
+
+  it("keeps a saved upstream when the route changes scene", async () => {
+    const runtime = createDemoRuntime("upstreams");
+    const restore = installMockTransport(runtime.state);
+    const before = runtime.state.upstreams.length;
+    await fetch("/api/upstreams", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "新上游",
+        base_url: "https://new.invalid/v1",
+        auth_style: "bearer",
+        api_key: "sk-demo",
+        enabled: true,
+      }),
+    });
+    expect(runtime.state.upstreams).toHaveLength(before + 1);
+    // Route-driven scene changes keep mutations…
+    runtime.syncScene("upstreams-new");
+    expect(runtime.state.upstreams.some((upstream) => upstream.name === "新上游")).toBe(true);
+    // …while an explicit Inspector scene choice still reseeds the fixtures.
+    runtime.setScene("upstreams");
+    expect(runtime.state.upstreams.some((upstream) => upstream.name === "新上游")).toBe(false);
+    restore();
   });
 
   it("never echoes a typed upstream secret", async () => {

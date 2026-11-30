@@ -1,9 +1,16 @@
-import { defaultScene, isSceneId, type SceneId, sceneForPath } from "./scenes";
+import {
+  defaultPreset,
+  defaultScene,
+  isPresetId,
+  isSceneId,
+  type SceneId,
+  sceneForPath,
+} from "./scenes";
 
 /**
- * Shareable demo state lives in the URL under `demo` (scene) and the `d_*`
- * group (persona/network/data). Panel layout is deliberately absent: it is
- * local-only (see inspector/layout.ts).
+ * Shareable demo state lives in the URL under `demo` (scene), `demo_preset`
+ * (the scene's data preset) and the `d_*` group (persona/network/data). Panel
+ * layout is deliberately absent: it is local-only (see inspector/layout.ts).
  */
 export const personas = ["operator", "reviewer"] as const;
 export type PersonaId = (typeof personas)[number];
@@ -28,6 +35,7 @@ export const defaultShareState: ShareState = {
 
 export const demoQuery = {
   scene: "demo",
+  preset: "demo_preset",
   persona: "d_persona",
   network: "d_network",
   data: "d_data",
@@ -43,6 +51,7 @@ function pick<T extends string>(
 
 export interface UrlState {
   scene: SceneId;
+  preset: string;
   share: ShareState;
 }
 
@@ -52,10 +61,14 @@ export interface UrlState {
  */
 export function readUrlState(href: string): UrlState {
   const url = new URL(href, "https://demo.invalid");
-  const scene = url.searchParams.get(demoQuery.scene);
   const params = url.searchParams;
+  const sceneParam = params.get(demoQuery.scene);
+  const scene = isSceneId(sceneParam) ? sceneParam : (sceneForPath(url.pathname) ?? defaultScene);
+  const presetParam = params.get(demoQuery.preset);
+  const preset = isPresetId(scene, presetParam) && presetParam ? presetParam : defaultPreset(scene);
   return {
-    scene: isSceneId(scene) ? scene : (sceneForPath(url.pathname) ?? defaultScene),
+    scene,
+    preset,
     share: {
       persona: pick(params.get(demoQuery.persona), personas, defaultShareState.persona),
       network: pick(params.get(demoQuery.network), networks, defaultShareState.network),
@@ -73,6 +86,7 @@ export function mergeUrlState(href: string, state: UrlState): string {
   // Accepts absolute URLs and bare router paths alike.
   const url = new URL(href, "https://demo.invalid");
   url.searchParams.set(demoQuery.scene, state.scene);
+  url.searchParams.set(demoQuery.preset, state.preset);
   url.searchParams.set(demoQuery.persona, state.share.persona);
   url.searchParams.set(demoQuery.network, state.share.network);
   url.searchParams.set(demoQuery.data, state.share.data);
@@ -94,7 +108,7 @@ export function seedForeignParams(href: string): void {
 function foreignParams(href: string): Array<[string, string]> {
   const url = new URL(href, "https://demo.invalid");
   return [...url.searchParams.entries()].filter(
-    ([key]) => key !== demoQuery.scene && !key.startsWith("d_"),
+    ([key]) => key !== demoQuery.scene && key !== demoQuery.preset && !key.startsWith("d_"),
   );
 }
 

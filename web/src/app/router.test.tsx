@@ -10,6 +10,7 @@ import { createQueryClient } from "../lib/query-client";
 import { AppProviders } from "./providers";
 import { deployedRoutePaths } from "./route-paths";
 import { routes } from "./router";
+import { pageTitleFor } from "./system-nav";
 
 const admin = { id: "9b39c7da-619b-4108-b7fa-8f9c5fc1b9e8", username: "operator" };
 const authConfig = { local_login_enabled: true, oidc_enabled: false, oidc_login_available: false };
@@ -195,6 +196,22 @@ describe("application router", () => {
     fireEvent.click(screen.getByRole("button", { name: "浅色" }));
     expect(localStorage.getItem("token-ne.theme")).toBe("light");
   });
+  it("opens the create-upstream drawer from its route and names the section", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url === "/api/upstreams" || url === "/api/models" || url === "/api/egress-proxies"
+            ? response({ data: [] })
+            : response(admin),
+        ),
+      ),
+    );
+    const router = mount("/upstreams/new");
+    await screen.findByRole("dialog", { name: "创建上游" });
+    expect(router.state.location.pathname).toBe("/upstreams/new");
+    expect(document.title).toBe("Upstreams · token-ne");
+  });
   it("renders the system settings subpage inside the system layout", async () => {
     vi.stubGlobal(
       "fetch",
@@ -300,12 +317,22 @@ describe("shared boundaries", () => {
       return [...self, ...collectRoutePaths(route.children ?? [], absolute)];
     });
   }
+  it("only inherits a section title for known routes", () => {
+    expect(pageTitleFor("/upstreams/new")).toBe("Upstreams");
+    expect(pageTitleFor("/upstreams/9b39c7da/edit")).toBe("Upstreams");
+    expect(pageTitleFor("/upstreams/9b39c7da")).toBe("页面未找到");
+    expect(pageTitleFor("/system/cores/deployments")).toBe("页面未找到");
+  });
   it("keeps the deployed path list aligned with the route table", () => {
     expect([...deployedRoutePaths].sort()).toEqual(collectRoutePaths(routes).sort());
   });
   it("normalizes a trailing slash before accepting a return destination", () => {
     expect(safeReturnPath("/system/models/")).toBe("/system/models");
     expect(safeReturnPath("/requests/?model=abc")).toBe("/requests?model=abc");
+    expect(safeReturnPath("/upstreams/9b39c7da/edit")).toBe("/upstreams/9b39c7da/edit");
+    expect(safeReturnPath("/upstreams/9b39c7da/edit?tab=models")).toBe(
+      "/upstreams/9b39c7da/edit?tab=models",
+    );
     expect(safeReturnPath("/system/cores/deployments/")).toBe("/");
   });
   it("keeps return destinations aligned with the route table", () => {
