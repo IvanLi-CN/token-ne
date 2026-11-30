@@ -29,3 +29,16 @@ __pycache__/
 # Local runtime state
 /ops/state/
 *.log
+
+# Production data exports: never commit a real database or its sidecar files.
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.db-journal
+_dbexport/
+
+# Fixtures that legitimately need a database file must be added explicitly:
+!docs/fixtures/**
+!tests/fixtures/**

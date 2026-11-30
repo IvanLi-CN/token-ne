@@ -4,24 +4,61 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-type UsageRange struct{ From, To time.Time }
+// UsageRange is the occurred_at window shared by every usage query. Source,
+// when set, additionally restricts the window to one source label such as
+// "gateway" or an imported source name.
+type UsageRange struct {
+	From, To time.Time
+	Source   *string
+}
+
+// window renders the window predicate starting at placeholder n, plus the
+// source predicate when set. n is never user input.
+func (r UsageRange) window(n int) (string, []any) {
+	if r.Source != nil {
+		return fmt.Sprintf("occurred_at >= $%d and occurred_at < $%d and source = $%d", n, n+1, n+2),
+			[]any{r.From, r.To, *r.Source}
+	}
+	return fmt.Sprintf("occurred_at >= $%d and occurred_at < $%d", n, n+1), []any{r.From, r.To}
+}
 
 type UsageTotals struct {
-	Requests    int64       `json:"requests"`
-	TotalTokens json.Number `json:"total_tokens"`
-	CostUSD     *float64    `json:"cost_usd"`
+	Requests            int64       `json:"requests"`
+	TotalTokens         json.Number `json:"total_tokens"`
+	CostUSD             *float64    `json:"cost_usd"`
+	CostKnownRequests   int64       `json:"cost_known_requests"`
+	CostUnknownRequests int64       `json:"cost_unknown_requests"`
+	SuccessRequests     int64       `json:"success_requests"`
+	FailureRequests     int64       `json:"failure_requests"`
+	InputTokens         int64       `json:"input_tokens"`
+	TextInputTokens     int64       `json:"text_input_tokens"`
+	CachedInputTokens   int64       `json:"cached_input_tokens"`
+	// CachedInputTokensPaired restricts the cached counter to rows that also
+	// recorded input_tokens, so a cache rate divides two identical row sets.
+	CachedInputTokensPaired int64   `json:"cached_input_tokens_paired"`
+	CacheWriteTokens    int64       `json:"cache_write_tokens"`
+	AudioInputTokens    int64       `json:"audio_input_tokens"`
+	OutputTokens        int64       `json:"output_tokens"`
+	TextOutputTokens    int64       `json:"text_output_tokens"`
+	ReasoningTokens     int64       `json:"reasoning_tokens"`
+	AudioOutputTokens   int64       `json:"audio_output_tokens"`
 }
 
 type UsageOverview struct {
 	UsageTotals
-	SuccessRate float64 `json:"success_rate"`
-	P95Latency  int     `json:"p95_latency_ms"`
-	P95TTFT     *int    `json:"p95_ttft_ms"`
+	SuccessRate    float64 `json:"success_rate"`
+	P95Latency     *int    `json:"p95_latency_ms"`
+	P95TTFT        *int    `json:"p95_ttft_ms"`
+	P50Latency     *int    `json:"p50_latency_ms"`
+	LatencySamples int64   `json:"latency_samples"`
+	P50TTFT        *int    `json:"p50_ttft_ms"`
+	TTFTSamples    int64   `json:"ttft_samples"`
 }
 
 type UsagePoint struct {
@@ -32,6 +69,14 @@ type UsagePoint struct {
 type UsageGroup struct {
 	Key string `json:"key"`
 	UsageTotals
+	CostPerMillionTokens *float64 `json:"cost_per_million_tokens"`
+}
+
+type UsageSource struct {
+	Source          string    `json:"source"`
+	Requests        int64     `json:"requests"`
+	FirstOccurredAt time.Time `json:"first_occurred_at"`
+	LastOccurredAt  time.Time `json:"last_occurred_at"`
 }
 
 type RequestFilter struct {
@@ -46,7 +91,9 @@ type RequestSummary struct {
 	EventID         string    `json:"event_id"`
 	RequestID       string    `json:"request_id"`
 	OccurredAt      time.Time `json:"occurred_at"`
-	Endpoint        string    `json:"endpoint"`
+	// Endpoint and Stream are properties of a gateway attempt. Imported history
+	// never observes them, so both stay empty instead of inventing a value.
+	Endpoint        *string   `json:"endpoint"`
 	RequestedModel  *string   `json:"requested_model"`
 	ResolvedModel   *string   `json:"resolved_model"`
 	PriceRevisionID *string   `json:"price_revision_id"`
@@ -56,7 +103,7 @@ type RequestSummary struct {
 	// absent for a phase-one event or an event with no upstream attempt.
 	EgressMode    *string `json:"egress_mode"`
 	EgressProxyID *string `json:"egress_proxy_id"`
-	Stream        bool    `json:"stream"`
+	Stream        *bool   `json:"stream"`
 	HTTPStatus    *int    `json:"http_status"`
 	Outcome       string  `json:"outcome"`
 	AttemptCount  int     `json:"attempt_count"`
@@ -87,17 +134,79 @@ type RequestDetail struct {
 	PriceSourceID       *string  `json:"price_source_id"`
 }
 
-const usageTotals = `count(*), coalesce(sum(total_tokens),0)::text, sum(cost_usd)::float8`
-const usageWindow = `occurred_at >= $1 and occurred_at < $2`
+// usageTotals is the single column list every usage aggregate selects, in the
+// order UsageTotals.fields scans. Adding a dimension here keeps the overview,
+// the timeseries and the breakdown from drifting apart.
+// The request counters are summed rather than counted: one row may stand for a
+// whole rollup bucket, so `count(*)` would report buckets as requests.
+const usageTotals = `coalesce(sum(request_count),0),
+ coalesce(sum(total_tokens),0)::text,
+ sum(cost_usd)::float8,
+ -- Both sides must count requests, not rows: a bucket with a known cost stands
+ -- for its whole request_count, exactly like the request total next to it.
+ coalesce(sum(request_count) filter (where cost_usd is not null),0),
+ coalesce(sum(success_count),0),
+ coalesce(sum(failure_count),0),
+ coalesce(sum(input_tokens),0),
+ coalesce(sum(text_input_tokens),0),
+ -- The cache rate needs both sides over the same rows. Imported history that
+ -- predates the dimension columns records a cached counter with no input total,
+ -- so a plain sum(cached) over every row would sit above sum(input) and yield a
+ -- rate above 100%. This sum covers only rows that also recorded the input.
+ coalesce(sum(cached_input_tokens) filter (where input_tokens is not null),0),
+ coalesce(sum(cached_input_tokens),0),
+ coalesce(sum(cache_write_tokens),0),
+ coalesce(sum(audio_input_tokens),0),
+ coalesce(sum(output_tokens),0),
+ coalesce(sum(text_output_tokens),0),
+ coalesce(sum(reasoning_tokens),0),
+ coalesce(sum(audio_output_tokens),0)`
+
+// fields lists the scan targets matching usageTotals column by column.
+func (t *UsageTotals) fields() []any {
+	return []any{&t.Requests, &t.TotalTokens, &t.CostUSD, &t.CostKnownRequests, &t.SuccessRequests,
+		&t.FailureRequests, &t.InputTokens, &t.TextInputTokens, &t.CachedInputTokensPaired, &t.CachedInputTokens,
+		&t.CacheWriteTokens, &t.AudioInputTokens,
+		&t.OutputTokens, &t.TextOutputTokens, &t.ReasoningTokens, &t.AudioOutputTokens}
+}
+
+// normalize derives the counter pairs the column list does not select directly.
+func (t *UsageTotals) normalize() {
+	t.CostUnknownRequests = t.Requests - t.CostKnownRequests
+	// FailureRequests is summed, not derived: a rollup bucket can hold more
+	// requests than success+failure when it also covers aborted attempts.
+}
+
+// normalize fills the totals and the derived cost-per-token rate. The rate is
+// only meaningful when both cost and token counts are fully known.
+func (g *UsageGroup) normalize() {
+	g.UsageTotals.normalize()
+	tokens, err := g.TotalTokens.Int64()
+	if g.CostUSD == nil || err != nil || tokens <= 0 || g.CostUnknownRequests != 0 {
+		return
+	}
+	v := *g.CostUSD * 1e6 / float64(tokens)
+	g.CostPerMillionTokens = &v
+}
 
 func (s *Store) UsageOverview(ctx context.Context, r UsageRange) (UsageOverview, error) {
 	var v UsageOverview
+	where, args := r.window(1)
 	err := s.Pool.QueryRow(ctx, `select `+usageTotals+`,
- coalesce(count(*) filter (where outcome='success')::float8/nullif(count(*),0),0),
- coalesce(percentile_disc(0.95) within group (order by duration_ms),0),
- percentile_disc(0.95) within group (order by ttft_ms)
- from usage_events where `+usageWindow, r.From, r.To).Scan(
-		&v.Requests, &v.TotalTokens, &v.CostUSD, &v.SuccessRate, &v.P95Latency, &v.P95TTFT)
+ percentile_disc(0.95) within group (order by duration_ms),
+ percentile_disc(0.95) within group (order by ttft_ms),
+ percentile_disc(0.5) within group (order by duration_ms),
+ count(duration_ms),
+ percentile_disc(0.5) within group (order by ttft_ms),
+ count(ttft_ms)
+ from usage_events where `+where, args...).Scan(
+		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples)...)
+	if err == nil {
+		v.normalize()
+		if v.Requests > 0 {
+			v.SuccessRate = float64(v.SuccessRequests) / float64(v.Requests)
+		}
+	}
 	return v, err
 }
 
@@ -113,14 +222,18 @@ func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval stri
 	default:
 		return nil, errors.New("unsupported interval")
 	}
-	rows, err := s.Pool.Query(ctx, `select date_bin($3::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
- `+usageTotals+` from usage_events where `+usageWindow+` group by bucket order by bucket`, r.From, r.To, stride)
+	where, args := r.window(1)
+	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`select date_bin($%d::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
+ `, len(args)+1)+usageTotals+` from usage_events where `+where+` group by bucket order by bucket`, append(args, stride)...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsagePoint, error) {
 		var p UsagePoint
-		err := row.Scan(&p.Bucket, &p.Requests, &p.TotalTokens, &p.CostUSD)
+		err := row.Scan(append([]any{&p.Bucket}, p.fields()...)...)
+		if err == nil {
+			p.normalize()
+		}
 		p.Bucket = p.Bucket.UTC()
 		return p, err
 	})
@@ -135,18 +248,40 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 		column = "upstream_id::text"
 	case "downstream_key":
 		column = "downstream_key_id::text"
+	case "source":
+		column = "source"
 	default:
 		return nil, errors.New("unsupported group")
 	}
+	where, args := r.window(1)
 	rows, err := s.Pool.Query(ctx, `select coalesce(`+column+`,'unknown') as key,`+usageTotals+
-		` from usage_events where `+usageWindow+` group by 1 order by count(*) desc,key`, r.From, r.To)
+		` from usage_events where `+where+` group by 1 order by count(*) desc,key`, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsageGroup, error) {
 		var g UsageGroup
-		err := row.Scan(&g.Key, &g.Requests, &g.TotalTokens, &g.CostUSD)
+		err := row.Scan(append([]any{&g.Key}, g.fields()...)...)
+		if err == nil {
+			g.normalize()
+		}
 		return g, err
+	})
+}
+
+// UsageSources lists every source that has reported usage, with its coverage.
+func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
+	rows, err := s.Pool.Query(ctx, `select source, count(*), min(occurred_at), max(occurred_at)
+ from usage_events group by 1 order by 1`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsageSource, error) {
+		var v UsageSource
+		err := row.Scan(&v.Source, &v.Requests, &v.FirstOccurredAt, &v.LastOccurredAt)
+		v.FirstOccurredAt = v.FirstOccurredAt.UTC()
+		v.LastOccurredAt = v.LastOccurredAt.UTC()
+		return v, err
 	})
 }
 
@@ -164,13 +299,16 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
 	if f.Cursor != nil {
 		before, id = &f.Cursor.Time, &f.Cursor.ID
 	}
-	rows, err := s.Pool.Query(ctx, `select `+requestColumns+` from usage_events u where `+usageWindow+`
+	// The window keeps $1/$2 and the source is appended as $10 so the
+	// pre-existing placeholders stay stable.
+	rows, err := s.Pool.Query(ctx, `select `+requestColumns+` from usage_events u where occurred_at >= $1 and occurred_at < $2
  and ($3::text is null or requested_model=$3)
-	 and ($9::text is null or resolved_model=$9)
+ and ($9::text is null or resolved_model=$9)
  and ($4::uuid is null or upstream_id=$4)
  and ($5::int is null or http_status=$5)
  and ($6::timestamptz is null or (occurred_at,event_id)<($6,$7::uuid))
-	 order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Model, f.Upstream, f.Status, before, id, f.Limit, f.ResolvedModel)
+ and ($10::text is null or u.source=$10)
+ order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Model, f.Upstream, f.Status, before, id, f.Limit, f.ResolvedModel, f.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -197,9 +335,13 @@ func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, err
 
 // PruneUsage and PruneAudit delete one bounded batch. Scheduling belongs to
 // callers; the API does not execute either hook on startup or in the background.
+// Pruning only touches gateway rows: imported history is a permanent record of
+// facts the gateway never saw, so the gateway retention window must not
+// silently delete it.
 func (s *Store) PruneUsage(ctx context.Context, now time.Time, limit int) (int64, error) {
 	return s.prune(ctx, now.Add(-30*24*time.Hour), limit, `delete from usage_events where event_id in (
- select event_id from usage_events where occurred_at < $1 order by occurred_at,event_id limit $2 for update skip locked)`)
+		select event_id from usage_events where occurred_at < $1 and source = 'gateway'
+		order by occurred_at,event_id limit $2 for update skip locked)`)
 }
 
 func (s *Store) PruneAudit(ctx context.Context, now time.Time, limit int) (int64, error) {

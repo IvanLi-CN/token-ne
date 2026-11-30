@@ -6,13 +6,13 @@ export type RequestSummary = {
   event_id: string;
   request_id: string;
   occurred_at: string;
-  endpoint: string;
+  endpoint?: string | null;
   requested_model?: string | null;
   upstream_model?: string | null;
   upstream_id?: string | null;
   egress_mode?: "direct" | "proxy" | null;
   egress_proxy_id?: string | null;
-  stream?: boolean;
+  stream?: boolean | null;
   http_status?: number | null;
   outcome: string;
   attempt_count: number;

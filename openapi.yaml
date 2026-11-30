@@ -2216,6 +2216,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/Source"
       responses:
         "200":
           description: 总览
@@ -2246,6 +2247,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/Source"
         - name: interval
           in: query
           schema:
@@ -2275,19 +2277,20 @@ paths:
   /api/usage/breakdown:
     get:
       tags: [usage]
-      summary: 按模型、上游或 Key 分布
+      summary: 按模型、上游、Key 或来源分布
       operationId: getUsageBreakdown
       security:
         - cookieAuth: []
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/Source"
         - name: group_by
           in: query
           required: true
           schema:
             type: string
-            enum: [model, upstream, downstream_key]
+            enum: [model, upstream, downstream_key, source]
       responses:
         "200":
           description: 分布
@@ -2308,6 +2311,29 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/usage/sources:
+    get:
+      tags: [usage]
+      summary: 用量来源清单
+      operationId: listUsageSources
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 已上报用量的来源及时间覆盖
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageSources"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/requests:
     get:
       tags: [usage]
@@ -2318,6 +2344,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/Source"
         - name: model
           in: query
           description: 按原始请求模型名匹配
@@ -2765,6 +2792,15 @@ components:
       schema:
         type: string
         format: date-time
+
+    Source:
+      name: source
+      in: query
+      required: false
+      description: 按来源过滤，例如 gateway 或导入命令写入的 codex-monitor-xy
+      schema:
+        type: string
+        pattern: "^[a-z0-9._-]{1,64}$"
 
   headers:
     RetryAfter:
@@ -4329,20 +4365,28 @@ components:
           default: false
           description: 第二期可选。只删除已停止实例的容器并保留状态目录；缺少排水后的清零证明时，默认 prune 返回 409 spool_not_drained。
     Overview:
-      type: object
-      properties:
-        requests:
-          type: integer
-        success_rate:
-          type: number
-        total_tokens:
-          type: integer
-        cost_usd:
-          type: [number, "null"]
-        p95_latency_ms:
-          type: integer
-        p95_ttft_ms:
-          type: [integer, "null"]
+      allOf:
+        - $ref: "#/components/schemas/UsageTotals"
+        - type: object
+          required: [success_rate, p95_latency_ms, p95_ttft_ms, p50_latency_ms, latency_samples, p50_ttft_ms, ttft_samples]
+          properties:
+            success_rate:
+              type: number
+            p95_latency_ms:
+              type: [integer, "null"]
+              description: 无时长样本时为 null，不补 0。
+            p95_ttft_ms:
+              type: [integer, "null"]
+            p50_latency_ms:
+              type: [integer, "null"]
+            latency_samples:
+              type: integer
+              description: 带 duration_ms 的事件数。
+            p50_ttft_ms:
+              type: [integer, "null"]
+            ttft_samples:
+              type: integer
+              description: 带 ttft_ms 的事件数。
     UsageTimeseries:
       type: object
       required: [data]
@@ -4350,17 +4394,14 @@ components:
         data:
           type: array
           items:
-            type: object
-            properties:
-              bucket:
-                type: string
-                format: date-time
-              requests:
-                type: integer
-              total_tokens:
-                type: integer
-              cost_usd:
-                type: [number, "null"]
+            allOf:
+              - $ref: "#/components/schemas/UsageTotals"
+              - type: object
+                required: [bucket]
+                properties:
+                  bucket:
+                    type: string
+                    format: date-time
     UsageBreakdown:
       type: object
       required: [data]
@@ -4368,19 +4409,81 @@ components:
         data:
           type: array
           items:
-            type: object
-            properties:
-              key:
-                type: string
-              requests:
-                type: integer
-              total_tokens:
-                type: integer
-              cost_usd:
-                type: [number, "null"]
+            allOf:
+              - $ref: "#/components/schemas/UsageTotals"
+              - type: object
+                required: [key, cost_per_million_tokens]
+                properties:
+                  key:
+                    type: string
+                  cost_per_million_tokens:
+                    type: [number, "null"]
+                    description: 成本或 token 未知，或组内存在成本未知请求时为 null。
+    UsageTotals:
+      type: object
+      required: [requests, total_tokens, cost_usd, cost_known_requests, cost_unknown_requests, success_requests, failure_requests, input_tokens, text_input_tokens, cached_input_tokens, cached_input_tokens_paired, cache_write_tokens, audio_input_tokens, output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens]
+      properties:
+        requests:
+          type: integer
+        total_tokens:
+          type: integer
+        cost_usd:
+          type: [number, "null"]
+          description: 只累加成本已知的请求。
+        cost_known_requests:
+          type: integer
+        cost_unknown_requests:
+          type: integer
+        success_requests:
+          type: integer
+        failure_requests:
+          type: integer
+        input_tokens:
+          type: integer
+        text_input_tokens:
+          type: integer
+        cached_input_tokens:
+          type: integer
+        cached_input_tokens_paired:
+          type: integer
+          description: 仅统计同时记录了 input_tokens 的行的缓存输入合计；缓存命中率用它作为分子，与 input_tokens 同口径。
+        cache_write_tokens:
+          type: integer
+        audio_input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        text_output_tokens:
+          type: integer
+        reasoning_tokens:
+          type: integer
+        audio_output_tokens:
+          type: integer
+    UsageSources:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/UsageSource"
+    UsageSource:
+      type: object
+      required: [source, requests, first_occurred_at, last_occurred_at]
+      properties:
+        source:
+          type: string
+        requests:
+          type: integer
+        first_occurred_at:
+          type: string
+          format: date-time
+        last_occurred_at:
+          type: string
+          format: date-time
     RequestSummary:
       type: object
-      required: [event_id, request_id, occurred_at, endpoint, outcome, attempt_count]
+      required: [event_id, request_id, occurred_at, outcome, attempt_count]
       properties:
         event_id:
           type: string
@@ -4391,7 +4494,8 @@ components:
           type: string
           format: date-time
         endpoint:
-          type: string
+          type: [string, "null"]
+          description: 网关请求的端点；导入的历史事实从未观察到此属性，故为空。
         requested_model:
           type: [string, "null"]
         resolved_model:
@@ -4413,7 +4517,8 @@ components:
           format: uuid
           description: 代理出站时的档案 ID；历史归因，不要求档案当前仍存在。
         stream:
-          type: boolean
+          type: [boolean, "null"]
+          description: 是否流式；导入的历史事实从未观察到此属性，故为空。
         http_status:
           type: [integer, "null"]
         outcome:

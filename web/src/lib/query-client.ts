@@ -8,6 +8,8 @@ export const queryKeys = {
   features: ["features"] as const,
   version: ["system", "version"] as const,
   overview: (filters: object = {}) => ["overview", filters] as const,
+  stats: (filters: object = {}) => ["stats", filters] as const,
+  usageSources: ["usage", "sources"] as const,
   requests: (filters: object = {}) => ["requests", filters] as const,
   request: (id: string) => ["requests", "detail", id] as const,
   models: ["models"] as const,

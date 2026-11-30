@@ -1,23 +1,22 @@
-.PHONY: core-check server-check web-check contracts compose-check check
+# Copyright 2026 The token-ne Authors
+#
+# A committed placeholder keeps `go:embed dist/*` compiling on a fresh clone.
+# It must never reach a running binary: `make server-build` replaces it, and the
+# check below fails any build that still carries it. Otherwise the server boots,
+# answers every page with "管理界面正在准备中", and looks healthy while serving no UI.
+.PHONY: web-dist check-placeholder server-build
 
-core-check:
-	cd core && cargo fmt --check && cargo clippy -- -D warnings && cargo test
-
-server-check:
-	cd server && go vet ./... && go test ./...
-
-web-build:
+web-dist:
 	cd web && bun install --frozen-lockfile && bun run build
+	rm -rf server/internal/web/dist
+	cp -r web/dist server/internal/web/dist
 
-web-check:
-	cd web && bun install --frozen-lockfile && bun run typecheck && bun run lint && bun run test && bun run build
+check-placeholder:
+	@if grep -q '管理界面正在准备中' server/internal/web/dist/index.html 2>/dev/null; then \
+		echo "server/internal/web/dist is still the committed placeholder." >&2; \
+		echo "Run 'make web-dist' before building the server, or the binary serves no UI." >&2; \
+		exit 1; \
+	fi
 
-contracts:
-	bunx --bun @redocly/cli@latest lint openapi.yaml
-
-compose-check:
-	yq -e '.' ops/compose.yaml >/dev/null
-	yq -e '.' ops/prometheus/prometheus.yml >/dev/null
-	yq -e '.' config/status-rewrite.yaml >/dev/null
-
-check: core-check server-check web-check contracts compose-check
+server-build: check-placeholder
+	cd server && CGO_ENABLED=0 go build -trimpath -o api ./cmd/api

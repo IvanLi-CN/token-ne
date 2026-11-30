@@ -171,7 +171,12 @@ func (r *Registry) Committed(result usage.Result, elapsed time.Duration, now tim
 	r.mutate("usage_events_ingested_total", labels("result", "duplicate"), float64(result.Duplicates), false)
 	for _, e := range result.Inserted {
 		base := []string{"core_version", e.VersionLabel, "model", e.ModelLabel, "upstream", e.UpstreamLabel}
-		stream := strconv.FormatBool(e.Stream)
+		// Imported history carries no stream flag; an empty label would read as
+		// a value, so it stays unknown like the other unattributable labels.
+		stream := "unknown"
+		if e.Stream != nil {
+			stream = strconv.FormatBool(*e.Stream)
+		}
 		status := httpStatus(e.HTTPStatus)
 		r.mutate("proxy_requests_total", labels(append(base, "status", status, "stream", stream)...), 1, false)
 		if e.Outcome == "success" {

@@ -49,10 +49,11 @@ func TestUsageEgressPairRoundTripsIntegration(t *testing.T) {
 	mode, direct := "proxy", "direct"
 	proxyID := uuid.NewString()
 	now := time.Now().UTC().Truncate(time.Millisecond)
+	endpoint := "/v1/chat/completions"
 	makeEvent := func(egressMode, egressProxy *string) usage.Event {
 		return usage.Event{
 			EventID: uuid.NewString(), RequestID: uuid.NewString(), OccurredAt: now,
-			CoreVersion: version, CoreInstance: instance, Endpoint: "/v1/chat/completions",
+			CoreVersion: &version, CoreInstance: &instance, Endpoint: &endpoint,
 			Outcome: "success", AttemptCount: 1, EgressMode: egressMode, EgressProxyID: egressProxy,
 		}
 	}
@@ -104,6 +105,54 @@ func TestUsageEgressPairRoundTripsIntegration(t *testing.T) {
 	}
 	if _, err = repo.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: now.Add(-time.Minute), To: now.Add(time.Minute)}, Limit: 100}); err != nil {
 		t.Fatalf("list query must tolerate the new columns: %v", err)
+	}
+}
+
+// Imported history has no endpoint and no stream flag, so the request queries
+// must return it instead of failing the whole page on a NULL scan.
+func TestUsageRequestsTolerateImportRowsIntegration(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	repo, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	source := "codex-monitor-test-" + uuid.NewString()[:8]
+	eventID, requestID := uuid.NewString(), "import-" + uuid.NewString()[:8]
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if _, err = repo.Pool.Exec(ctx, `insert into usage_events
+ (event_id,request_id,occurred_at,source,external_id,outcome,attempt_count,input_tokens,total_tokens)
+ values($1,$2,$3,$4,$5,'success',0,1000,1060)`, eventID, requestID, now, source, "ext-"+eventID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		_, _ = repo.Pool.Exec(cleanup, `delete from usage_events where event_id=$1`, eventID)
+	})
+
+	rows, err := repo.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: now.Add(-time.Minute), To: now.Add(time.Minute), Source: &source}, Limit: 10})
+	if err != nil {
+		t.Fatalf("imported row broke the list query: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	if rows[0].Endpoint != nil || rows[0].Stream != nil {
+		t.Fatalf("imported row invented gateway facts: endpoint=%v stream=%v", rows[0].Endpoint, rows[0].Stream)
+	}
+	detail, err := repo.UsageRequest(ctx, requestID)
+	if err != nil {
+		t.Fatalf("imported row broke the detail query: %v", err)
+	}
+	if detail.Endpoint != nil || detail.Stream != nil {
+		t.Fatalf("detail invented gateway facts: endpoint=%v stream=%v", detail.Endpoint, detail.Stream)
 	}
 }
 

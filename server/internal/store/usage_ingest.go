@@ -63,20 +63,38 @@ const usageInsert = `
 insert into usage_events (
  event_id, request_id, occurred_at, core_version, core_instance, downstream_key_id, upstream_id,
  endpoint, requested_model, resolved_model, upstream_model, stream, http_status, status_rewritten_from, outcome,
- error_class, error_code, error_message, attempt_count, input_tokens, cached_input_tokens,
+ error_class, error_code, error_message, attempt_count, text_input_tokens, text_output_tokens, input_tokens, cached_input_tokens,
  cache_write_tokens, audio_input_tokens, audio_output_tokens, output_tokens,
  reasoning_tokens, total_tokens, cost_usd, price_revision_id, ttft_ms, upstream_ttfb_ms, duration_ms, upstream_duration_ms,
- request_bytes, response_bytes, egress_mode, egress_proxy_id
+ request_bytes, response_bytes, egress_mode, egress_proxy_id,
+ request_count, success_count, failure_count
 )
-select e.* from jsonb_to_recordset($1::jsonb) as e (
+select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
+ e.downstream_key_id, e.upstream_id, e.endpoint, e.requested_model, e.resolved_model,
+ e.upstream_model, e.stream, e.http_status, e.status_rewritten_from, e.outcome,
+ e.error_class, e.error_code, e.error_message, e.attempt_count,
+ e.text_input_tokens, e.text_output_tokens, e.input_tokens, e.cached_input_tokens,
+ e.cache_write_tokens, e.audio_input_tokens, e.audio_output_tokens, e.output_tokens,
+ e.reasoning_tokens, e.total_tokens, e.cost_usd, e.price_revision_id,
+ e.ttft_ms, e.upstream_ttfb_ms, e.duration_ms, e.upstream_duration_ms,
+ e.request_bytes, e.response_bytes, e.egress_mode, e.egress_proxy_id,
+ -- The gateway always reports one request per event and never sends these
+ -- counters, so a missing key must fall back to the per-call shape instead of
+ -- overriding the column defaults with NULL through jsonb_to_recordset.
+ coalesce(e.request_count, 1),
+ coalesce(e.success_count, case when e.outcome = 'success' then 1 else 0 end),
+ coalesce(e.failure_count, case when e.outcome = 'success' then 0 else 1 end)
+ from jsonb_to_recordset($1::jsonb) as e (
  event_id uuid, request_id text, occurred_at timestamptz, core_version text, core_instance text,
  downstream_key_id uuid, upstream_id uuid, endpoint text, requested_model text, resolved_model text, upstream_model text,
  stream boolean, http_status int, status_rewritten_from int, outcome text, error_class text,
- error_code text, error_message text, attempt_count int, input_tokens bigint, cached_input_tokens bigint,
+ error_code text, error_message text, attempt_count int, text_input_tokens bigint, text_output_tokens bigint,
+ input_tokens bigint, cached_input_tokens bigint,
  cache_write_tokens bigint, audio_input_tokens bigint, audio_output_tokens bigint,
  output_tokens bigint, reasoning_tokens bigint, total_tokens bigint, cost_usd numeric(14,6), price_revision_id uuid,
  ttft_ms int, upstream_ttfb_ms int, duration_ms int, upstream_duration_ms int, request_bytes bigint,
- response_bytes bigint, egress_mode text, egress_proxy_id uuid
+ response_bytes bigint, egress_mode text, egress_proxy_id uuid,
+ request_count bigint, success_count bigint, failure_count bigint
 )
 order by e.event_id
 on conflict (event_id) do nothing
@@ -153,7 +171,9 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 	}
 	for _, e := range batch.Events {
 		eventIDs = append(eventIDs, e.EventID)
-		versions = append(versions, e.CoreVersion)
+		if e.CoreVersion != nil {
+			versions = append(versions, *e.CoreVersion)
+		}
 		if e.DownstreamKeyID != nil {
 			keyIDs = append(keyIDs, *e.DownstreamKeyID)
 		}
@@ -201,8 +221,8 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 			}
 			obs.UpstreamLabel = name
 		}
-		if slices.Contains(knownVersions, e.CoreVersion) {
-			obs.VersionLabel = e.CoreVersion
+		if e.CoreVersion != nil && slices.Contains(knownVersions, *e.CoreVersion) {
+			obs.VersionLabel = *e.CoreVersion
 		}
 		modelID := e.RequestedModel
 		if e.ResolvedModel != nil {
@@ -222,11 +242,21 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 					}
 				}
 				obs.ModelLabel = *modelID
-				var fits bool
-				obs.Cost, fits = cost.Calculate(effective.Prices(), effective.Tiers, tokenUsage(ctx, e))
-				if !fits {
+				u := cost.Usage{
+					TextInput: e.TextInputTokens, TextOutput: e.TextOutputTokens,
+					Input: e.InputTokens, Cached: e.CachedInputTokens, CacheWrite: e.CacheWriteTokens,
+					AudioIn: e.AudioInputTokens, AudioOut: e.AudioOutputTokens,
+					Reasoning: e.ReasoningTokens, Output: e.OutputTokens,
+				}
+				priced, ok := cost.Calculate(effective.Prices(), effective.Tiers, u)
+				if !ok && u.TextInput != nil && u.TextOutput != nil {
+					// Both text dimensions are reported, so the only remaining
+					// failure is an unrepresentable cost; the row cannot be stored.
 					return usage.Result{}, usage.EventProblem(i, "input_tokens", "calculated cost exceeds storage range")
 				}
+				// A missing text dimension instead leaves the cost empty: the usage
+				// row is still a fact, only its price is unknown.
+				obs.Cost = priced
 				revisionID = effective.RevisionID
 			} else {
 				slog.WarnContext(ctx, "usage event has no matching price profile", "event_id", e.EventID, "model", *modelID)
@@ -268,43 +298,3 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 	return result, nil
 }
 
-// tokenUsage reconciles the two shapes providers use for detail counters.
-// OpenAI reports cache/audio/reasoning tokens as subsets of input_tokens and
-// output_tokens, which is what cost.Calculate subtracts. Anthropic-shaped
-// payloads (cache_creation_input_tokens) and some audio providers report them
-// as separate counters, so the detail sum exceeds the reported total; charging
-// the sum keeps the event billable instead of rejecting the whole batch.
-func tokenUsage(ctx context.Context, e usage.Event) cost.Usage {
-	u := cost.Usage{
-		Input: e.InputTokens, Cached: e.CachedInputTokens, CacheWrite: e.CacheWriteTokens,
-		AudioIn: e.AudioInputTokens, AudioOut: e.AudioOutputTokens,
-		Reasoning: e.ReasoningTokens, Output: e.OutputTokens,
-	}
-	if e.InputTokens != nil {
-		if details := sumTokens(e.CachedInputTokens, e.CacheWriteTokens, e.AudioInputTokens); details > *e.InputTokens {
-			total := *e.InputTokens + details
-			slog.WarnContext(ctx, "usage input details exceed input_tokens; treating details as separate counters",
-				"event_id", e.EventID, "input_tokens", *e.InputTokens, "detail_tokens", details)
-			u.Input = &total
-		}
-	}
-	if e.OutputTokens != nil {
-		if details := sumTokens(e.AudioOutputTokens, e.ReasoningTokens); details > *e.OutputTokens {
-			total := *e.OutputTokens + details
-			slog.WarnContext(ctx, "usage output details exceed output_tokens; treating details as separate counters",
-				"event_id", e.EventID, "output_tokens", *e.OutputTokens, "detail_tokens", details)
-			u.Output = &total
-		}
-	}
-	return u
-}
-
-func sumTokens(values ...*int64) int64 {
-	var sum int64
-	for _, value := range values {
-		if value != nil && *value > 0 {
-			sum += *value
-		}
-	}
-	return sum
-}

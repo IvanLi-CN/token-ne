@@ -24,6 +24,7 @@ type usageRepository interface {
 	UsageOverview(context.Context, store.UsageRange) (store.UsageOverview, error)
 	UsageTimeseries(context.Context, store.UsageRange, string) ([]store.UsagePoint, error)
 	UsageBreakdown(context.Context, store.UsageRange, string) ([]store.UsageGroup, error)
+	UsageSources(context.Context) ([]store.UsageSource, error)
 	UsageRequests(context.Context, store.RequestFilter) ([]store.RequestSummary, error)
 	UsageRequest(context.Context, string) (store.RequestDetail, error)
 }
@@ -45,6 +46,7 @@ func registerUsage(m *http.ServeMux, a *API, registry *metrics.Registry) {
 	m.HandleFunc("GET /api/overview", withUsageRequestID(a.protect(u.overview)))
 	m.HandleFunc("GET /api/usage/timeseries", withUsageRequestID(a.protect(u.timeseries)))
 	m.HandleFunc("GET /api/usage/breakdown", withUsageRequestID(a.protect(u.breakdown)))
+	m.HandleFunc("GET /api/usage/sources", withUsageRequestID(a.protect(u.sources)))
 	m.HandleFunc("GET /api/requests", withUsageRequestID(a.protect(u.requests)))
 	m.HandleFunc("GET /api/requests/{request_id}", withUsageRequestID(a.protect(u.request)))
 }
@@ -153,10 +155,35 @@ func usageRange(v url.Values, now time.Time) (store.UsageRange, error) {
 	if !result.From.Before(result.To) {
 		return result, errors.New("from must precede to")
 	}
-	if result.To.Sub(result.From) > 30*24*time.Hour || result.To.After(now.Add(5*time.Minute)) {
-		return result, errors.New("usage range must not exceed 30 days or end in the future")
+	// The console offers an all-history preset and imported spans can be years
+	// long, so the read window is bounded by five years rather than the gateway's
+	// own retention.
+	if result.To.Sub(result.From) > 1825*24*time.Hour || result.To.After(now.Add(5*time.Minute)) {
+		return result, errors.New("usage range must not exceed 1825 days or end in the future")
+	}
+	if s := v.Get("source"); s != "" {
+		if !validSource(s) {
+			return result, errors.New("source must match ^[a-z0-9._-]{1,64}$")
+		}
+		result.Source = &s
 	}
 	return result, nil
+}
+
+// validSource keeps source labels in the same alphabet the importer writes, so a
+// query can never target a label the importer could not produce.
+func validSource(s string) bool {
+	if len(s) < 1 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func parseUsageRange(w http.ResponseWriter, r *http.Request) (store.UsageRange, bool) {
@@ -217,13 +244,18 @@ func (a usageAPI) breakdown(w http.ResponseWriter, r *http.Request) {
 	}
 	group := r.URL.Query().Get("group_by")
 	switch group {
-	case "model", "upstream", "downstream_key":
+	case "model", "upstream", "downstream_key", "source":
 	default:
-		usageBadQuery(w, r, "group_by must be model, upstream or downstream_key")
+		usageBadQuery(w, r, "group_by must be model, upstream, downstream_key or source")
 		return
 	}
 	out, err := a.repo.UsageBreakdown(r.Context(), v, group)
 	usageJSON(w, r, usageData[store.UsageGroup]{emptySlice(out)}, err)
+}
+
+func (a usageAPI) sources(w http.ResponseWriter, r *http.Request) {
+	out, err := a.repo.UsageSources(r.Context())
+	usageJSON(w, r, usageData[store.UsageSource]{emptySlice(out)}, err)
 }
 
 func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
@@ -244,8 +276,8 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 	}
 	if cursor != nil && q.Get("to") == "" {
 		v.To = cursor.Time.Add(time.Microsecond)
-		if v.To.Sub(v.From) > 30*24*time.Hour {
-			v.From = v.To.Add(-30 * 24 * time.Hour)
+		if v.To.Sub(v.From) > 1825*24*time.Hour {
+			v.From = v.To.Add(-1825 * 24 * time.Hour)
 		}
 	}
 	f := store.RequestFilter{UsageRange: v, Limit: limit + 1, Cursor: cursor}
@@ -277,6 +309,13 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.Status = &n
+	}
+	if s := q.Get("source"); s != "" {
+		if !validSource(s) {
+			usageBadQuery(w, r, "source must match ^[a-z0-9._-]{1,64}$")
+			return
+		}
+		f.Source = &s
 	}
 	rows, err := a.repo.UsageRequests(r.Context(), f)
 	if err != nil {

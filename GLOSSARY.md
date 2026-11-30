@@ -88,6 +88,10 @@ _Avoid_: Upstream model name, catalog entry, route
 一条上下游模型之间的转换关系：把系统模型转换为该上游实际认得的模型 ID，含启用开关。它解决上游命名不统一的问题，是候选与发往上游名称的唯一依据；同一上游内，一条上游模型与一条系统模型各自至多出现一次。
 _Avoid_: Capability, capability relation, model mapping
 
+**Binding conflict**:
+同一上游内两条绑定复用同一个系统模型或同一个上游模型 ID 的状态；它违反绑定的唯一性，不能保存，只能改绑或删除其中一条。
+_Avoid_: Duplicate row, duplicate model
+
 **Upstream model catalog**:
 某个上游最近一次成功同步得到的模型发现结果；同步和刷新目录不会创建系统模型或绑定，只有显式保存才会。
 _Avoid_: Upstream model binding, model route, public model list
@@ -156,6 +160,42 @@ _Avoid_: Target weights, planned weights
 用量时间序列中按固定时间窗口聚合的请求数、token 数与费用。
 _Avoid_: Sample, data point, rollup row
 
+**Input tokens**:
+一次请求的输入总量，**包含**缓存命中与缓存写入的部分；它不等于未被缓存处理的输入。
+_Avoid_: Prompt tokens, uncached input
+
+**Text input tokens**:
+一次请求中没有命中缓存、也没有写入缓存的文本输入；它与**Input tokens**的关系是部分与总量，不是同义词。
+_Avoid_: Input tokens, non-cached input, fresh input
+
+**Cached input tokens**:
+一次请求中由上游缓存直接提供、不计入**Text input tokens**的输入部分。
+_Avoid_: Cache hit, cached prompt
+
+**Cache write tokens**:
+一次请求中写入上游缓存、不计入**Text input tokens**的输入部分。
+_Avoid_: Cache creation, cache store
+
+**Output tokens**:
+一次请求的输出总量，**包含**推理与音频输出；它不是纯文本输出的长度。
+_Avoid_: Completion tokens, text output
+
+**Text output tokens**:
+一次请求中不属于推理、也不属于音频的文本输出；它与**Output tokens**的关系是部分与总量。
+_Avoid_: Output tokens, plain output
+
+**Token dimension**:
+参与计费的一个独立 token 计数；每个**Token dimension**都独立持久化，不用总量减其他维度得到。
+_Avoid_: Token breakdown, token split
+
+**TTFT**:
+从请求进入网关到下游收到首个语义增量的耗时；它是端到端口径，包含排队、选路与建连，只在流式请求上存在。
+_Avoid_: First byte, upstream latency, TTFB
+
+**Upstream TTFB**:
+从单次上游尝试开始到收到上游首字节的耗时；它与 **TTFT** 的差别是起点，不是方向，两者都测上游。
+_Avoid_: TTFT, downstream latency
+
 **Force drain**:
 常规排水等待超限后强制停止实例的操作；会中断在途流，只作为例外使用并留下审计记录。
 _Avoid_: Kill, hard stop
@@ -195,6 +235,18 @@ _Avoid_: Runtime state, admin enabled flag
 **Swap phase**:
 出站变更的固定阶段序列 `staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`；对账据此续跑，而不是重建整个档案。
 _Avoid_: Rolling update step, migration state
+
+**Usage source**:
+写入一条用量事实的生产者。网关行固定为 `gateway`，导入行使用来源名；来源是筛选与聚合的独立维度，不由上游或 Key 推导。
+_Avoid_: Tenant, origin, channel
+
+**Imported usage**:
+由 `import usage` 从外部历史写入的用量事实，与网关流量同表、同聚合口径，但缺少 `endpoint`、`stream` 与 core 身份这类网关专属属性。
+_Avoid_: Foreign usage, external tenant data
+
+**Usage import batch**:
+一次导入运行的身份与台账，记录来源、格式、状态和读取/写入/重复/拒绝计数；只用于追溯一次运行，不参与用量聚合。
+_Avoid_: Sync job, migration run
 
 **Zero proof**:
 排水完成后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例正常停止；自动销毁与手工 prune 共用这一判据。

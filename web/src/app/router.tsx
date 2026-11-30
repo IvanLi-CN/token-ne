@@ -21,6 +21,7 @@ import OverviewPage from "../pages/overview";
 import PricesPage from "../pages/prices";
 import RequestsPage from "../pages/requests";
 import SettingsPage from "../pages/settings";
+import StatsPage from "../pages/stats";
 import UpstreamsPage from "../pages/upstreams";
 import { AppShell } from "./shell";
 import { SystemLayout } from "./system-layout";
@@ -75,6 +76,7 @@ export const routes: RouteObject[] = [
     ),
     children: [
       { index: true, Component: OverviewPage },
+      { path: "stats", Component: StatsPage },
       { path: "requests", Component: RequestsPage },
       { path: "models", Component: ModelsPage },
       { path: "upstreams", Component: UpstreamsPage },

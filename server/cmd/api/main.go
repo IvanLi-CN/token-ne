@@ -47,6 +47,18 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "import" {
+		if err := importUsage(os.Args[2:]); err != nil {
+			slog.Error("usage import failed", "error", err)
+			// Exit 1 means the run finished but skipped source rows; every
+			// other failure is exit 2 so automation can tell them apart.
+			if errors.Is(err, errRejected) {
+				os.Exit(1)
+			}
+			os.Exit(2)
+		}
+		return
+	}
 
 	cfg, err := config.Load()
 	if err != nil {

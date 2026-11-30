@@ -1064,6 +1064,153 @@ describe("upstreams management", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(router.state.location.pathname).toBe("/upstreams/upstream-1/edit");
   });
+  it("blocks a duplicate system model before saving and marks both rows", async () => {
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) =>
+      init.method === "GET" || !init.method
+        ? response({ data: url === "/api/models" ? [model] : [] })
+        : response(upstream, 200),
+    );
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "alpha", model_id: "example", enabled: true },
+        { upstream_model_id: "beta", model_id: "example", enabled: true },
+      ],
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    expect(within(region).getAllByText("绑定冲突")).toHaveLength(2);
+    expect(within(region).getAllByText("系统模型重复")).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Dup" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://dup.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("绑定冲突：");
+    expect(
+      fetch.mock.calls.some(([, init]) => init?.method === "PUT" || init?.method === "POST"),
+    ).toBe(false);
+    expect(
+      within(region)
+        .getAllByRole("combobox", { name: "系统模型 ID" })
+        .every((node) => node.getAttribute("aria-invalid") === "true"),
+    ).toBe(true);
+    // A clicked conflict lands on the counterpart row and pulses it.
+    const rows = within(region).getAllByRole("listitem");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: /绑定冲突/ }));
+    await waitFor(() => expect(rows[1].getAttribute("data-flash")).toBe("true"));
+    fireEvent.click(within(rows[0]).getByRole("button", { name: /点击定位到冲突行/ }));
+    await waitFor(() => expect(rows[1].getAttribute("data-flash")).toBe("true"));
+  });
+  it("renders a server binding error on the row its path names", async () => {
+    const second = { ...model, model_id: "beta-model" };
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (init.method === "POST")
+        return response(
+          {
+            error: {
+              code: "validation_failed",
+              message: "invalid upstream",
+              details: [{ path: "models[1].model_id", reason: "must be a unique model ID" }],
+            },
+          },
+          422,
+        );
+      return response({ data: url === "/api/models" ? [model, second] : [] });
+    });
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "alpha", model_id: "example", enabled: true },
+        { upstream_model_id: "beta", model_id: "beta-model", enabled: true },
+      ],
+    });
+    const region = await screen.findByRole("region", { name: "上游模型绑定" });
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Rows" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://rows.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("models[1].model_id");
+    const rows = within(region).getAllByRole("listitem");
+    expect(rows[1].textContent).toContain("系统模型 ID 重复");
+    expect(
+      within(rows[1]).getByRole("combobox", { name: "系统模型 ID" }).getAttribute("aria-invalid"),
+    ).toBe("true");
+  });
+  it("keeps the server error when a new system model cannot be created", async () => {
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/models" && init.method === "POST")
+        return response(
+          {
+            error: {
+              code: "storage_unavailable",
+              message: "storage operation unavailable",
+              details: [],
+            },
+          },
+          503,
+        );
+      return response({ data: url === "/api/models" ? [model] : [] });
+    });
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "new-model", model_id: "new-model", enabled: true },
+      ],
+    });
+    fireEvent.change(await screen.findByLabelText("名称"), { target: { value: "Fresh" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://fresh.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("storage operation unavailable");
+    expect(alert.textContent).not.toContain("新建系统模型失败");
+    expect(await screen.findByText(/系统模型创建失败，上游未保存/)).toBeTruthy();
+  });
+  it("refreshes models after a rejected upstream so a retry only adds the remainder", async () => {
+    const created: string[] = [];
+    const list = [model];
+    const { fetch } = stub();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/models" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { model_id: string };
+        created.push(body.model_id);
+        list.push({ ...model, model_id: body.model_id, enabled: false });
+        return response({ ...model, model_id: body.model_id, enabled: false }, 201);
+      }
+      if (init.method === "POST" || init.method === "PUT")
+        return response(
+          {
+            error: {
+              code: "validation_failed",
+              message: "invalid upstream",
+              details: [{ path: "models[0].model_id", reason: "must be a unique model ID" }],
+            },
+          },
+          422,
+        );
+      return response({ data: url === "/api/models" ? list : [] });
+    });
+    mountUpstreams("/upstreams/new", {
+      initialCapabilities: [
+        { upstream_model_id: "new-model", model_id: "new-model", enabled: true },
+      ],
+    });
+    fireEvent.change(await screen.findByLabelText("名称"), { target: { value: "Retry" } });
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://retry.test/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    expect(await screen.findByText(/「new-model」/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    await waitFor(() => expect(created).toEqual(["new-model"]));
+  });
 });
 
 describe("downstream keys", () => {
