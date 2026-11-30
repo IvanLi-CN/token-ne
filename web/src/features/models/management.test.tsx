@@ -832,6 +832,12 @@ describe("upstreams management", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     expect((await screen.findByRole("alert")).textContent).toContain("还没有选系统模型");
   });
+  it("returns to the list with a notice when an edit link names a missing upstream", async () => {
+    modelFetch();
+    mountUpstreams("/upstreams/missing-upstream/edit");
+    expect(await screen.findByText(/该上游不存在或已被删除/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "上游连接" })).toBeTruthy());
+  });
   it("adds an unknown upstream model with a same-name system model and creates it on save", async () => {
     const created: unknown[] = [];
     const posted: unknown[] = [];

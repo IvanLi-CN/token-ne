@@ -569,11 +569,18 @@ export default function UpstreamsPage() {
     ? upstreams.data?.find((upstream) => upstream.id === editMatch.params.upstream_id)
     : undefined;
   const editorOpen = Boolean(createMatch || editing);
+  const [missingNotice, setMissingNotice] = useState(false);
   // A stale or unknown edit link returns to the list once the list has loaded.
   useEffect(() => {
     if (!editMatch || !upstreams.isSuccess || editing) return;
+    setMissingNotice(true);
     void navigate("/upstreams", { replace: true });
   }, [editMatch, upstreams.isSuccess, editing, navigate]);
+  useEffect(() => {
+    if (!missingNotice) return;
+    const timer = setTimeout(() => setMissingNotice(false), 5000);
+    return () => clearTimeout(timer);
+  }, [missingNotice]);
   const [catalog, setCatalog] = useState<Upstream>();
   const [batch, setBatch] = useState<CatalogSyncBatchItem[]>();
   const [batchError, setBatchError] = useState<unknown>();
@@ -632,6 +639,11 @@ export default function UpstreamsPage() {
             </Button>
           </div>
         </div>
+        {missingNotice && (
+          <p role="status" className="px-5 pb-4 text-sm text-[var(--warning)]">
+            该上游不存在或已被删除，已返回上游列表。
+          </p>
+        )}
         {batch || batchError ? (
           <div className="grid gap-2 px-5 pb-5">
             {batch?.map((item) => (
