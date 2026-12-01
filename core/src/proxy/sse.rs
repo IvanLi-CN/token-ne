@@ -5,6 +5,7 @@ use serde_json::Value;
 pub(super) const LINE_LIMIT: usize = 64 * 1024;
 pub(super) const PRECOMMIT_LIMIT: usize = 256 * 1024;
 /// 图像事件携带 base64 分块图像，completed 事件的 usage 会超过通用行/事件上限。
+#[cfg(test)]
 pub(super) const IMAGE_LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +41,7 @@ pub(super) struct Scanner {
 }
 
 impl Scanner {
+    #[cfg(test)]
     pub(super) fn new(mode: Mode) -> Self {
         Self::new_with_limit(mode, IMAGE_LIMIT)
     }
