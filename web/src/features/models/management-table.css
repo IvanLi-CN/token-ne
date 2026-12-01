@@ -50,6 +50,11 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.management-record .copy-model {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+}
 
 .management-records-dense .management-record {
   display: grid;
