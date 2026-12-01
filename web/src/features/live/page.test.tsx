@@ -296,6 +296,7 @@ function mockTransport(
 }
 
 function renderLivePage(transport: ReturnType<typeof mockTransport>) {
+  window.history.replaceState(null, "", "/");
   setLiveTransport(transport.open);
   vi.stubGlobal(
     "fetch",
@@ -334,24 +335,19 @@ describe("live navigation", () => {
 });
 
 describe("live page", () => {
-  it("renders every section from the injected transport without a page spinner", async () => {
+  it("keeps the primary view short and exposes secondary views", async () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
     expect(await screen.findByText("1,840")).toBeTruthy();
-    for (const title of [
-      "数据新鲜度",
-      "今日 KPI",
-      "活动图与在途时间线",
-      "热图",
-      "模型性能",
-      "工作集",
-      "实时记录",
-      "错误原因",
-      "路由与尝试",
-      "出站代理运行态",
-      "核心状态",
-    ])
+    for (const title of ["今日 KPI", "活动图与在途时间线", "工作集", "实时记录"])
       expect(screen.getByRole("heading", { name: title })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "模型性能" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    for (const title of ["模型性能", "错误原因", "热图"])
+      expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    for (const title of ["数据新鲜度", "路由与尝试", "出站代理运行态", "核心状态"])
+      expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
     expect(screen.queryByText("加载中")).toBeNull();
     expect(screen.getAllByText("实时").length).toBeGreaterThan(0);
   });
@@ -360,6 +356,7 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
     await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
     fireEvent.click(screen.getByRole("button", { name: "暂停" }));
     act(() => {
       transport.push({
@@ -379,6 +376,7 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
     await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
     fireEvent.change(screen.getByLabelText("模型"), { target: { value: "atlas-1" } });
     fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
     await waitFor(() => expect(transport.calls.length).toBeGreaterThan(1));
@@ -425,25 +423,30 @@ describe("live page", () => {
     ).toBeTruthy();
     expect(screen.getByText("当前筛选没有实时记录")).toBeTruthy();
     expect(screen.getByText("当前没有实时会话")).toBeTruthy();
-    expect(screen.getByText("尚无出站代理档案")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    expect(await screen.findByText("尚无出站代理档案")).toBeTruthy();
   });
 
   it("keeps other regions updating when one topic is unavailable", async () => {
     const transport = mockTransport(basePayloads(), ["live.errors"]);
     renderLivePage(transport);
     expect(await screen.findByText("1,840")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "今日 KPI" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
     expect(await screen.findByText("该数据区域暂不可用")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "重试该区域" }).length).toBeGreaterThan(0);
-    expect(screen.getByRole("heading", { name: "今日 KPI" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "模型性能" })).toBeTruthy();
   });
 
   it("renders routing candidates, lanes and upstream usage aggregates", async () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
     await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
     expect(await screen.findByText(/demo-upstream-1 · 可用/)).toBeTruthy();
     expect(screen.getByText(/代理不可用/)).toBeTruthy();
     expect(screen.getByText(/决策 1 · 成功 1 · 失败 0/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
     fireEvent.click(screen.getByRole("button", { name: "上游" }));
     expect(await screen.findByText("演示上游")).toBeTruthy();
     expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();

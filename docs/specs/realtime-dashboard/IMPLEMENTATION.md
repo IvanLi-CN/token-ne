@@ -12,7 +12,7 @@
 
 | 需求 | 状态 | 实现与证据 |
 | --- | --- | --- |
-| REQ-LIVE-001 | 已实现 | `/live` 路由、主导航顺序“总览 → 实时 → 统计”、`page.test.tsx` 导航断言。 |
+| REQ-LIVE-001 | 已实现 | `/live` 路由、主导航顺序“总览 → 实时 → 统计”、概览/会话/记录/分析/运行态五个二级视图（`view` 查询参数）；概览只保留 KPI/活动与工作集/记录预览；`page.test.tsx` 覆盖默认视图、切换与完整列表。 |
 | REQ-LIVE-002 | 已实现 | `server/internal/live/hub.go` 单一 SSE、`parseStream` topic/resume、15s 心跳、topic 级 `unavailable`；服务端帧顺序与客户端解析均有测试。 |
 | REQ-LIVE-003 | 已实现 | 每 topic 60s/512 帧/1MB replay 环、游标回放与缺口回 snapshot；2s→30s 退避、10 分钟停止、10s stale、2 分钟 offline、缓存快照由 `engine.test.ts` 覆盖。 |
 | REQ-LIVE-004 | 已实现 | `core/src/live.rs` 200 条有界快照、溢出计数、guard 终态移除；控制面按 `request_id` 去重并在 5s 宽限后移除未知记录。 |

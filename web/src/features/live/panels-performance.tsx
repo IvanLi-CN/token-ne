@@ -296,59 +296,81 @@ export function WorkingSetSection({
   limit,
   onLimit,
   onFilterUpstream,
+  preview = false,
+  onOpenFull,
 }: {
   sort: SortKey;
   onSort: (next: SortKey) => void;
   limit: number;
   onLimit: (next: number) => void;
   onFilterUpstream: (upstreamId: string) => void;
+  preview?: boolean;
+  onOpenFull?: () => void;
 }) {
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
   const liveUpstreams = useLiveTopic("live.upstreams");
   const [view, setView] = useState<"conversations" | "upstreams">("conversations");
+  const activeView = preview ? "conversations" : view;
 
-  const conversationCount = conversations.payload?.conversations.length ?? 0;
+  const allConversations = conversations.payload?.conversations ?? [];
+  const shownConversations = preview ? allConversations.slice(0, 4) : allConversations;
+  const conversationCount = allConversations.length;
   return (
     <LiveSection
       id="live-working-set"
       title="工作集"
-      description="只覆盖在途请求与最近 5 分钟完成事件；离开窗口的会话会从这里移除，不作为历史列表保留。"
+      description={
+        preview
+          ? "最近 5 分钟的在途与完成会话；完整列表在“会话”。"
+          : "只覆盖在途请求与最近 5 分钟完成事件；离开窗口的会话会从这里移除，不作为历史列表保留。"
+      }
       controls={
-        <div className="flex flex-wrap items-center gap-2">
-          <fieldset className="segmented-control range-control">
-            <legend className="visually-hidden">工作集视图</legend>
-            <button
-              type="button"
-              aria-pressed={view === "conversations"}
-              onClick={() => setView("conversations")}
-            >
-              会话
-            </button>
-            <button
-              type="button"
-              aria-pressed={view === "upstreams"}
-              onClick={() => setView("upstreams")}
-            >
-              上游
-            </button>
-          </fieldset>
-          {view === "conversations" && (
-            <div className="flex items-center gap-2">
-              <span className="muted text-xs">排序</span>
-              <Select
-                label="会话排序"
-                value={sort}
-                options={sortOptions}
-                onValueChange={(value) => onSort(value as SortKey)}
-              />
-              <CachedSnapshotNote view={conversations} state={state} />
-            </div>
-          )}
-        </div>
+        preview ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <CachedSnapshotNote view={conversations} state={state} />
+            {onOpenFull && (
+              <Button variant="secondary" onClick={onOpenFull}>
+                查看全部会话
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <fieldset className="segmented-control range-control">
+              <legend className="visually-hidden">工作集视图</legend>
+              <button
+                type="button"
+                aria-pressed={view === "conversations"}
+                onClick={() => setView("conversations")}
+              >
+                会话
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === "upstreams"}
+                onClick={() => setView("upstreams")}
+              >
+                上游
+              </button>
+            </fieldset>
+            {view === "conversations" && (
+              <div className="flex items-center gap-2">
+                <span className="muted text-xs">排序</span>
+                <Select
+                  label="会话排序"
+                  value={sort}
+                  options={sortOptions}
+                  onValueChange={(value) => onSort(value as SortKey)}
+                />
+                <CachedSnapshotNote view={conversations} state={state} />
+              </div>
+            )}
+          </div>
+        )
       }
     >
-      {view === "conversations" ? (
+      {activeView === "conversations" ? (
         <TopicGate view={conversations} label="正在等待会话数据">
           {conversationCount === 0 ? (
             <EmptyState title="当前没有实时会话" compact>
@@ -357,20 +379,22 @@ export function WorkingSetSection({
           ) : (
             <div className="space-y-4">
               <div className="live-conversation-grid">
-                {(conversations.payload?.conversations ?? []).map((conversation) => (
+                {shownConversations.map((conversation) => (
                   <ConversationCard key={conversation.key} conversation={conversation} />
                 ))}
               </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  variant="secondary"
-                  disabled={!conversations.payload?.has_more || limit >= 100}
-                  onClick={() => onLimit(Math.min(100, limit + 20))}
-                >
-                  加载更多（{limit}/100）
-                </Button>
-                {limit >= 100 && <span className="muted text-xs">已达 100 条上限</span>}
-              </div>
+              {!preview && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    variant="secondary"
+                    disabled={!conversations.payload?.has_more || limit >= 100}
+                    onClick={() => onLimit(Math.min(100, limit + 20))}
+                  >
+                    加载更多（{limit}/100）
+                  </Button>
+                  {limit >= 100 && <span className="muted text-xs">已达 100 条上限</span>}
+                </div>
+              )}
             </div>
           )}
         </TopicGate>
@@ -751,6 +775,98 @@ export function RecordsSection({
             />
           </TopicGate>
         </div>
+      </LiveSection>
+      {selected && (
+        <LiveRecordDrawer
+          record={selected}
+          onClose={() => setSelected(null)}
+          onRestoreFocus={() => trigger.current?.focus()}
+        />
+      )}
+    </>
+  );
+}
+
+/** Short record preview for 概览; filters, pause and the full table live on 记录. */
+export function RecordsPreview({ onOpenFull }: { onOpenFull: () => void }) {
+  const topic = useLiveTopic("live.records");
+  const state = useLive();
+  const [selected, setSelected] = useState<LiveRecord | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const rows = (topic.payload?.records ?? []).slice(0, 5);
+  const columns: Column<LiveRecord>[] = [
+    {
+      key: "time",
+      header: "时间",
+      cell: (row) => (
+        <time dateTime={row.occurred_at} className="tabular-nums">
+          {displayTime(row.occurred_at)}
+        </time>
+      ),
+    },
+    { key: "model", header: "模型", cell: (row) => row.requested_model ?? "—" },
+    { key: "upstream", header: "上游", cell: (row) => row.upstream_id ?? "—" },
+    {
+      key: "status",
+      header: "状态",
+      cell: (row) => (
+        <StatusBadge tone={outcomeTone(row.outcome)}>
+          {row.http_status != null ? `${row.http_status} · ` : ""}
+          {outcomeLabels[row.outcome] ?? "未知状态"}
+        </StatusBadge>
+      ),
+    },
+    { key: "tokens", header: "Token", cell: (row) => displayNumber(row.total_tokens) },
+    {
+      key: "detail",
+      header: "详情",
+      cell: (row) => (
+        <Button
+          variant="secondary"
+          aria-label={`查看实时记录 ${row.request_id}`}
+          onClick={(event) => {
+            trigger.current = event.currentTarget;
+            setSelected(row);
+          }}
+        >
+          查看
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <LiveSection
+        id="live-records-preview"
+        title="实时记录"
+        description="最新 5 条终态记录；完整列表、筛选与暂停在“记录”。"
+        controls={
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone="neutral">{rows.length} 条</StatusBadge>
+            <CachedSnapshotNote view={topic} state={state} />
+            <Button variant="secondary" onClick={onOpenFull}>
+              查看全部记录
+            </Button>
+          </div>
+        }
+      >
+        <TopicGate view={topic} label="正在等待实时记录">
+          <DataTable
+            caption="最新实时记录"
+            captionHidden
+            columns={columns}
+            rows={rows}
+            rowKey={(row) => row.event_id}
+            emptyTitle="当前筛选没有实时记录"
+            emptyDescription="调整筛选条件，或等待新的终态事件。实时记录不显示请求正文或请求头。"
+            stickyLastColumn
+            rowAttrs={(row) => ({
+              onClick: () => setSelected(row),
+              style: { cursor: "pointer" },
+            })}
+          />
+        </TopicGate>
       </LiveSection>
       {selected && (
         <LiveRecordDrawer

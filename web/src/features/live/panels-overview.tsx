@@ -153,6 +153,54 @@ export function ConnectionBanner() {
   );
 }
 
+/** Compact trust strip for the primary live view; full diagnostics live on 运行态. */
+export function LiveStatusStrip({ onOpenOperations }: { onOpenOperations: () => void }) {
+  const state = useLive();
+  const system = useLiveTopic("live.system");
+  const payload = system.payload;
+  return (
+    <section className="surface-card live-status-strip" aria-label="实时状态">
+      <div className="live-status-main">
+        <ConnectionBadge status={state.status} />
+        <span className="muted text-xs">
+          {state.lastMessageAt === null
+            ? "尚无消息"
+            : `最后消息 ${displayAge(state.now - state.lastMessageAt)}`}
+        </span>
+        {payload ? (
+          <dl className="live-status-facts">
+            <div>
+              <dt>最后事件</dt>
+              <dd>{payload.last_event_at ? displayTime(payload.last_event_at) : "未知"}</dd>
+            </div>
+            <div>
+              <dt>摄入</dt>
+              <dd>{payload.ingest_lag_ms == null ? "未知" : displayAge(payload.ingest_lag_ms)}</dd>
+            </div>
+            <div>
+              <dt>spool</dt>
+              <dd>
+                {payload.spool
+                  ? `${displayNumber(payload.spool.unacked_events)} 条 · ${displayBytes(payload.spool.bytes)}`
+                  : "未知"}
+              </dd>
+            </div>
+            <div>
+              <dt>溢出</dt>
+              <dd>{displayNumber(payload.active_overflow)}</dd>
+            </div>
+          </dl>
+        ) : (
+          <span className="muted text-xs">正在加载新鲜度…</span>
+        )}
+      </div>
+      <Button variant="secondary" onClick={onOpenOperations}>
+        运行态详情
+      </Button>
+    </section>
+  );
+}
+
 function Fact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div>
