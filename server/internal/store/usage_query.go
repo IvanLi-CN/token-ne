@@ -41,13 +41,13 @@ type UsageTotals struct {
 	CachedInputTokens   int64       `json:"cached_input_tokens"`
 	// CachedInputTokensPaired restricts the cached counter to rows that also
 	// recorded input_tokens, so a cache rate divides two identical row sets.
-	CachedInputTokensPaired int64   `json:"cached_input_tokens_paired"`
-	CacheWriteTokens    int64       `json:"cache_write_tokens"`
-	AudioInputTokens    int64       `json:"audio_input_tokens"`
-	OutputTokens        int64       `json:"output_tokens"`
-	TextOutputTokens    int64       `json:"text_output_tokens"`
-	ReasoningTokens     int64       `json:"reasoning_tokens"`
-	AudioOutputTokens   int64       `json:"audio_output_tokens"`
+	CachedInputTokensPaired int64 `json:"cached_input_tokens_paired"`
+	CacheWriteTokens        int64 `json:"cache_write_tokens"`
+	AudioInputTokens        int64 `json:"audio_input_tokens"`
+	OutputTokens            int64 `json:"output_tokens"`
+	TextOutputTokens        int64 `json:"text_output_tokens"`
+	ReasoningTokens         int64 `json:"reasoning_tokens"`
+	AudioOutputTokens       int64 `json:"audio_output_tokens"`
 }
 
 type UsageOverview struct {
@@ -59,6 +59,10 @@ type UsageOverview struct {
 	LatencySamples int64   `json:"latency_samples"`
 	P50TTFT        *int    `json:"p50_ttft_ms"`
 	TTFTSamples    int64   `json:"ttft_samples"`
+	// AvgTTFT and AvgAttempts feed the live KPI averages; both stay nil when
+	// the window holds no sample instead of collapsing to zero.
+	AvgTTFT     *float64 `json:"avg_ttft_ms"`
+	AvgAttempts *float64 `json:"avg_attempts"`
 }
 
 type UsagePoint struct {
@@ -82,23 +86,30 @@ type UsageSource struct {
 type RequestFilter struct {
 	UsageRange
 	Model, ResolvedModel, Upstream *string
+	DownstreamKey                  *string
 	Status                         *int
-	Cursor                         *Cursor
-	Limit                          int
+	// Outcome filters the terminal result (success, upstream_error, ...);
+	// Status keeps filtering HTTP status for the historical request list.
+	Outcome *string
+	Cursor  *Cursor
+	Limit   int
 }
 
 type RequestSummary struct {
-	EventID         string    `json:"event_id"`
-	RequestID       string    `json:"request_id"`
-	OccurredAt      time.Time `json:"occurred_at"`
+	EventID    string    `json:"event_id"`
+	RequestID  string    `json:"request_id"`
+	OccurredAt time.Time `json:"occurred_at"`
+	// PromptCacheKey is optional metadata shared with live conversation
+	// grouping. It is normalized by ingest and never carries a body.
+	PromptCacheKey *string `json:"prompt_cache_key"`
 	// Endpoint and Stream are properties of a gateway attempt. Imported history
 	// never observes them, so both stay empty instead of inventing a value.
-	Endpoint        *string   `json:"endpoint"`
-	RequestedModel  *string   `json:"requested_model"`
-	ResolvedModel   *string   `json:"resolved_model"`
-	PriceRevisionID *string   `json:"price_revision_id"`
-	UpstreamModel   *string   `json:"upstream_model"`
-	UpstreamID      *string   `json:"upstream_id"`
+	Endpoint        *string `json:"endpoint"`
+	RequestedModel  *string `json:"requested_model"`
+	ResolvedModel   *string `json:"resolved_model"`
+	PriceRevisionID *string `json:"price_revision_id"`
+	UpstreamModel   *string `json:"upstream_model"`
+	UpstreamID      *string `json:"upstream_id"`
 	// EgressMode and EgressProxyID are the terminal attempt's egress; both are
 	// absent for a phase-one event or an event with no upstream attempt.
 	EgressMode    *string `json:"egress_mode"`
@@ -198,9 +209,12 @@ func (s *Store) UsageOverview(ctx context.Context, r UsageRange) (UsageOverview,
  percentile_disc(0.5) within group (order by duration_ms),
  count(duration_ms),
  percentile_disc(0.5) within group (order by ttft_ms),
- count(ttft_ms)
+ count(ttft_ms),
+ avg(ttft_ms)::float8,
+ avg(attempt_count)::float8
  from usage_events where `+where, args...).Scan(
-		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples)...)
+		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples,
+			&v.AvgTTFT, &v.AvgAttempts)...)
 	if err == nil {
 		v.normalize()
 		if v.Requests > 0 {
@@ -286,11 +300,11 @@ func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
 }
 
 const requestColumns = `u.event_id::text,u.request_id,u.occurred_at,u.endpoint,u.requested_model,u.resolved_model,
-u.price_revision_id,u.upstream_model,u.upstream_id::text,u.egress_mode,u.egress_proxy_id::text,u.stream,u.http_status,u.outcome,u.attempt_count,u.ttft_ms,u.duration_ms`
+u.price_revision_id,u.upstream_model,u.upstream_id::text,u.egress_mode,u.egress_proxy_id::text,u.stream,u.http_status,u.outcome,u.attempt_count,u.ttft_ms,u.duration_ms,u.prompt_cache_key`
 
 func (v *RequestSummary) fields() []any {
 	return []any{&v.EventID, &v.RequestID, &v.OccurredAt, &v.Endpoint, &v.RequestedModel, &v.ResolvedModel,
-		&v.PriceRevisionID, &v.UpstreamModel, &v.UpstreamID, &v.EgressMode, &v.EgressProxyID, &v.Stream, &v.HTTPStatus, &v.Outcome, &v.AttemptCount, &v.TTFT, &v.Duration}
+		&v.PriceRevisionID, &v.UpstreamModel, &v.UpstreamID, &v.EgressMode, &v.EgressProxyID, &v.Stream, &v.HTTPStatus, &v.Outcome, &v.AttemptCount, &v.TTFT, &v.Duration, &v.PromptCacheKey}
 }
 
 func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSummary, error) {
@@ -308,7 +322,10 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
  and ($5::int is null or http_status=$5)
  and ($6::timestamptz is null or (occurred_at,event_id)<($6,$7::uuid))
  and ($10::text is null or u.source=$10)
- order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Model, f.Upstream, f.Status, before, id, f.Limit, f.ResolvedModel, f.Source)
+	and ($11::uuid is null or downstream_key_id=$11)
+	and ($12::text is null or u.outcome=$12)
+	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Model, f.Upstream, f.Status, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKey, f.Outcome)
+
 	if err != nil {
 		return nil, err
 	}

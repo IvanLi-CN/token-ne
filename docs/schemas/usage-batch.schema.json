@@ -52,6 +52,11 @@
         "core_version": { "type": "string", "minLength": 1, "maxLength": 128 },
         "core_instance": { "type": "string", "format": "uuid" },
         "downstream_key_id": { "$ref": "#/$defs/nullableUuid" },
+        "prompt_cache_key": {
+          "type": ["string", "null"],
+          "maxLength": 256,
+          "description": "Optional downstream cache key used only to aggregate live conversations; it is metadata, never request or response content. Core and ingest MUST normalize an empty string to null and truncate to 256 before schema validation; ingest MUST NOT reject an event solely for this field."
+        },
         "upstream_id": { "$ref": "#/$defs/nullableUuid" },
         "egress_mode": {
           "type": "string",

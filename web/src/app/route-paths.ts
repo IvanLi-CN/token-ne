@@ -9,6 +9,7 @@
 export const deployedRoutePaths = [
   "/",
   "/login",
+  "/live",
   "/stats",
   "/requests",
   "/models",

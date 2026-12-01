@@ -38,3 +38,4 @@
 |feature-switches|active|已实现|`feature-switches/SPEC.md`|-|功能配置中心、点分层功能 key、价格同步开关与开发阶段开关删除|
 |usage-analytics|active|已实现迁移、成本去减法、历史导入与 /stats 分析页；真实数据库回填待验证|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与独立分析页|
 |hub-companion|active|未实现；方案锁定 userscript-only，PRD/需求/设计已完成，Spike 待验证|`hub-companion/SPEC.md`|-|可选 userscript 浏览器伴生客户端：HUB 市场检索、Key 生命周期、上游快捷创建；System API Key 与上游 source|
+|realtime-dashboard|active|未开始；需求契约已落|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界|

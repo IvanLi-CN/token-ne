@@ -69,6 +69,7 @@ pub fn router(state: ServerState) -> Router {
         )
         .route("/internal/v1/config", put(apply_config))
         .route("/internal/v1/status", get(status))
+        .route("/internal/v1/live", get(live))
         .route_layer(middleware::from_fn_with_state(state.clone(), control_auth));
     let public = Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -184,6 +185,9 @@ async fn metrics(State(s): State<ServerState>) -> impl IntoResponse {
 }
 async fn status(State(s): State<ServerState>) -> Json<Value> {
     Json(s.core.status())
+}
+async fn live(State(s): State<ServerState>) -> Json<crate::live::LiveSnapshot> {
+    Json(s.core.live_snapshot())
 }
 const MAX_CONFIG_BODY: usize = 8 << 20;
 
@@ -528,6 +532,25 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     }
     let candidates =
         routing::candidates(config, &resolution.model.model_id, resolution.upstream_id);
+    // Registration happens once auth and routing have selected a key and model,
+    // so a rejected request never appears as in flight. The guard removes the
+    // record on every terminal path.
+    let prompt_cache_key = body.prompt_cache_key();
+    let request_id = parts
+        .headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let live = state.core.live.register(crate::live::ActiveRequest {
+        request_id,
+        downstream_key_id: Some(config.downstream_keys[auth.key_index].id.clone()),
+        prompt_cache_key: prompt_cache_key.clone(),
+        requested_model: Some(body.model.clone()),
+        resolved_model: Some(resolution.model.model_id.clone()),
+        request_bytes: body.original.len() as u64,
+        started_at: chrono::Utc::now(),
+    });
     retry::forward(ForwardRequest {
         parts,
         body,
@@ -538,6 +561,8 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         candidates,
         started: auth.started,
         observer: state.forwarding_observer,
+        prompt_cache_key,
+        live,
     })
     .await
 }

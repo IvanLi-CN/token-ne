@@ -1,0 +1,744 @@
+package live
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/cores"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+type fakeQueries struct {
+	mu            sync.Mutex
+	overview      store.UsageOverview
+	requests      []store.RequestSummary
+	instances     []store.LiveInstance
+	events        []store.LiveEvent
+	freshness     store.LiveFreshness
+	egress        []store.LiveEgressStat
+	trend         []store.LiveEgressBucket
+	proxies       []store.EgressProxy
+	upstreams     []store.Upstream
+	series        []store.LiveSeriesPoint
+	upstreamStats []store.LiveUpstreamStat
+	candidates    map[string][]store.LiveCandidate
+	filter        store.RequestFilter
+	err           error
+}
+
+func (f *fakeQueries) UsageOverview(context.Context, store.UsageRange) (store.UsageOverview, error) {
+	return f.overview, f.err
+}
+func (f *fakeQueries) UsageTimeseries(context.Context, store.UsageRange, string) ([]store.UsagePoint, error) {
+	return nil, f.err
+}
+func (f *fakeQueries) UsageRequests(_ context.Context, filter store.RequestFilter) ([]store.RequestSummary, error) {
+	f.mu.Lock()
+	f.filter = filter
+	f.mu.Unlock()
+	return append([]store.RequestSummary{}, f.requests...), f.err
+}
+func (f *fakeQueries) LiveInstances(context.Context) ([]store.LiveInstance, error) {
+	return append([]store.LiveInstance{}, f.instances...), f.err
+}
+func (f *fakeQueries) LiveEvents(context.Context, time.Time, time.Time, int) ([]store.LiveEvent, error) {
+	return append([]store.LiveEvent{}, f.events...), f.err
+}
+func (f *fakeQueries) LiveFreshness(context.Context, time.Time) (store.LiveFreshness, error) {
+	return f.freshness, f.err
+}
+func (f *fakeQueries) LiveEgressCounts(context.Context, time.Time) ([]store.LiveEgressStat, error) {
+	return append([]store.LiveEgressStat{}, f.egress...), f.err
+}
+func (f *fakeQueries) LiveEgressTrend(context.Context, time.Time, time.Time) ([]store.LiveEgressBucket, error) {
+	return append([]store.LiveEgressBucket{}, f.trend...), f.err
+}
+func (f *fakeQueries) LiveTimeseries(context.Context, store.UsageRange, string) ([]store.LiveSeriesPoint, error) {
+	return append([]store.LiveSeriesPoint{}, f.series...), f.err
+}
+func (f *fakeQueries) LiveUpstreamStats(context.Context, time.Time) ([]store.LiveUpstreamStat, error) {
+	return append([]store.LiveUpstreamStat{}, f.upstreamStats...), f.err
+}
+func (f *fakeQueries) LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error) {
+	return f.candidates, f.err
+}
+func (f *fakeQueries) EgressProxies(context.Context) ([]store.EgressProxy, error) {
+	return append([]store.EgressProxy{}, f.proxies...), f.err
+}
+func (f *fakeQueries) Upstreams(context.Context) ([]store.Upstream, error) {
+	return append([]store.Upstream{}, f.upstreams...), f.err
+}
+
+type fakePeer struct {
+	mu   sync.Mutex
+	snap map[string]cores.LiveActive
+	err  map[string]error
+}
+
+func (p *fakePeer) Active(_ context.Context, _, instance string) (cores.LiveActive, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.err[instance]; err != nil {
+		return cores.LiveActive{}, err
+	}
+	return p.snap[instance], nil
+}
+
+func (p *fakePeer) set(instance string, snap cores.LiveActive) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.snap == nil {
+		p.snap = map[string]cores.LiveActive{}
+	}
+	p.snap[instance] = snap
+}
+
+func (p *fakePeer) fail(instance string, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err == nil {
+		p.err = map[string]error{}
+	}
+	p.err[instance] = err
+}
+
+func encodeTopics(t *testing.T, topics string) string {
+	t.Helper()
+	return base64.RawURLEncoding.EncodeToString([]byte(topics))
+}
+
+func getStream(t *testing.T, server *httptest.Server, topics string, resume string) (*http.Response, context.CancelFunc) {
+	t.Helper()
+	q := url.Values{"topics": {encodeTopics(t, topics)}}
+	if resume != "" {
+		q.Set("resume", resume)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"?"+q.Encode(), nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	return resp, cancel
+}
+
+func readEnvelopes(t *testing.T, br *bufio.Reader, count int) []Envelope {
+	t.Helper()
+	out := make([]Envelope, 0, count)
+	for len(out) < count {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read frame %d: %v", len(out), err)
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var env Envelope
+		if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data: "))), &env); err != nil {
+			t.Fatalf("invalid frame %q: %v", line, err)
+		}
+		out = append(out, env)
+	}
+	return out
+}
+
+func readLine(t *testing.T, br *bufio.Reader) string {
+	t.Helper()
+	line, err := br.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
+}
+
+func waitNoConns(t *testing.T, h *Hub) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		h.mu.Lock()
+		n := len(h.conns)
+		h.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("connection was not removed")
+}
+
+func TestStreamFrameOrderAndTopicIsolation(t *testing.T) {
+	key := "cache-key"
+	f := &fakeQueries{requests: []store.RequestSummary{{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: time.Now().UTC(), PromptCacheKey: &key}}}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return time.Now().UTC() }, Heartbeat: 20 * time.Millisecond})
+	server := httptest.NewServer(h)
+	defer server.Close()
+
+	resp, cancel := getStream(t, server, `[{"name":"live.records","params":{}},{"name":"live.unknown","params":{}}]`, "")
+	defer cancel()
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("status=%d type=%q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if resp.Header.Get("X-Accel-Buffering") != "no" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("SSE headers must disable buffering and caching")
+	}
+	br := bufio.NewReader(resp.Body)
+	frames := readEnvelopes(t, br, 2)
+	if frames[0].Type != "snapshot" || frames[0].Topic != "live.records" || frames[0].Cursor == "" {
+		t.Fatalf("first frame = %+v", frames[0])
+	}
+	if frames[1].Type != "unavailable" || frames[1].Topic != "live.unknown" || frames[1].ErrorCode == "" {
+		t.Fatalf("unknown topic frame = %+v", frames[1])
+	}
+	if string(frames[1].Payload) != "{}" {
+		t.Fatalf("unavailable frame must carry an empty payload, got %s", frames[1].Payload)
+	}
+	// The heartbeat is a comment-only frame and the connection stays open.
+	seen := false
+	for i := 0; i < 20 && !seen; i++ {
+		switch line := readLine(t, br); line {
+		case ":\n":
+			seen = true
+		case "\n":
+		default:
+			t.Fatalf("unexpected line between frames: %q", line)
+		}
+	}
+	if !seen {
+		t.Fatal("missing heartbeat comment")
+	}
+}
+
+func TestResumeReplayAndGapFallback(t *testing.T) {
+	now := time.Now().UTC()
+	f := &fakeQueries{}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }, Heartbeat: time.Hour, Tick: time.Hour})
+	server := httptest.NewServer(h)
+	defer server.Close()
+	topics := `[{"name":"live.records","params":{}}]`
+
+	resp, cancel := getStream(t, server, topics, "")
+	frames := readEnvelopes(t, bufio.NewReader(resp.Body), 1)
+	resp.Body.Close()
+	cancel()
+	waitNoConns(t, h)
+	cursor := frames[0].Cursor
+	if frames[0].Type != "snapshot" {
+		t.Fatalf("initial frame = %+v", frames[0])
+	}
+
+	key := parseSpec("live.records", json.RawMessage("{}")).key()
+	h.mu.Lock()
+	st := h.topics[key]
+	h.publish(st, json.RawMessage(`{"records":[{"event_id":"1"}]}`), nil, now)
+	h.publish(st, json.RawMessage(`{"records":[{"event_id":"2"}]}`), nil, now)
+	h.mu.Unlock()
+
+	// A cursor the ring still covers replays only the gap, never a snapshot.
+	resp, cancel = getStream(t, server, topics, cursor)
+	replay := readEnvelopes(t, bufio.NewReader(resp.Body), 2)
+	if replay[0].Type != "replay" || replay[1].Type != "replay" {
+		t.Fatalf("resume must replay the gap: %+v", replay)
+	}
+	if string(replay[0].Payload) != `{"records":[{"event_id":"1"}]}` {
+		t.Fatalf("first replayed payload = %s", replay[0].Payload)
+	}
+	resp.Body.Close()
+	cancel()
+	waitNoConns(t, h)
+
+	// A cursor ahead of this server (a control-plane restart) falls back.
+	ahead := encodeCursor(key, 9999)
+	resp, cancel = getStream(t, server, topics, ahead)
+	if got := readEnvelopes(t, bufio.NewReader(resp.Body), 1); got[0].Type != "snapshot" {
+		t.Fatalf("future cursor must snapshot: %+v", got[0])
+	}
+	resp.Body.Close()
+	cancel()
+	waitNoConns(t, h)
+
+	// A trimmed ring is a gap even when the sequence is plausible.
+	trimmed := NewHub(Options{Queries: f, Now: func() time.Time { return now }, Heartbeat: time.Hour, Tick: time.Hour, RingFrames: 1})
+	trimmedServer := httptest.NewServer(trimmed)
+	defer trimmedServer.Close()
+	resp, cancel = getStream(t, trimmedServer, topics, "")
+	first := readEnvelopes(t, bufio.NewReader(resp.Body), 1)
+	resp.Body.Close()
+	cancel()
+	waitNoConns(t, trimmed)
+	trimmed.mu.Lock()
+	tst := trimmed.topics[key]
+	trimmed.publish(tst, json.RawMessage(`{"v":1}`), nil, now)
+	trimmed.publish(tst, json.RawMessage(`{"v":2}`), nil, now)
+	trimmed.mu.Unlock()
+	resp, cancel = getStream(t, trimmedServer, topics, first[0].Cursor)
+	if got := readEnvelopes(t, bufio.NewReader(resp.Body), 1); got[0].Type != "snapshot" {
+		t.Fatalf("trimmed ring must snapshot: %+v", got[0])
+	}
+	resp.Body.Close()
+	cancel()
+}
+
+func TestPollDeduplicatesAndDropsUnknown(t *testing.T) {
+	now := time.Now().UTC()
+	a, b := "0193f0c2-7b1a-7c3e-9f00-00000000000a", "0193f0c2-7b1a-7c3e-9f00-00000000000b"
+	shared := cores.ActiveRecord{RequestID: "req_shared", InstanceID: a, Phase: "responding", StartedAt: now.Add(-time.Second)}
+	onlyA := cores.ActiveRecord{RequestID: "req_a", InstanceID: a, Phase: "queued", StartedAt: now.Add(-2 * time.Second)}
+	onlyB := cores.ActiveRecord{RequestID: "req_b", InstanceID: b, Phase: "requesting", StartedAt: now.Add(-3 * time.Second)}
+	q := &fakeQueries{instances: []store.LiveInstance{
+		{ID: a, Address: "a:1", State: "running", LiveSupported: true, Weight: 100},
+		{ID: b, Address: "b:1", State: "running", LiveSupported: true, Weight: 100},
+	}}
+	peer := &fakePeer{}
+	peer.set(a, cores.LiveActive{InstanceID: a, CapturedAt: now, Overflow: 2, Active: []cores.ActiveRecord{shared, onlyA}})
+	peer.set(b, cores.LiveActive{InstanceID: b, CapturedAt: now, Active: []cores.ActiveRecord{shared, onlyB}})
+	h := NewHub(Options{Queries: q, Peer: peer, Now: func() time.Time { return now }})
+
+	h.poll(context.Background())
+	active := h.Active()
+	if len(active.Records) != 3 {
+		t.Fatalf("records = %+v, want 3 after dedupe", active.Records)
+	}
+	if active.Overflow != 2 {
+		t.Fatalf("overflow = %d, want the core overflow", active.Overflow)
+	}
+	for _, inst := range active.Instances {
+		if inst.InstanceID == a && inst.Inflight != 2 || inst.InstanceID == b && inst.Inflight != 1 {
+			t.Fatalf("instance inflight = %+v", active.Instances)
+		}
+	}
+
+	// The record disappears without a terminal event: it stays visible but is
+	// marked unknown for the five-second grace window.
+	peer.set(a, cores.LiveActive{InstanceID: a, CapturedAt: now, Active: []cores.ActiveRecord{shared}})
+	h.poll(context.Background())
+	unknownSeen := false
+	for _, r := range h.Active().Records {
+		if r.RequestID == "req_a" {
+			unknownSeen = r.Unknown
+		}
+	}
+	if !unknownSeen {
+		t.Fatal("disappeared record must be shown as unknown for the grace window")
+	}
+	h.mu.Lock()
+	_, tracked := h.missing["req_a"]
+	h.mu.Unlock()
+	if !tracked {
+		t.Fatal("disappeared record must be tracked as unknown")
+	}
+
+	// An unreachable instance contributes no records and reports unknown.
+	peer.fail(b, context.DeadlineExceeded)
+	h.poll(context.Background())
+	active = h.Active()
+	for _, r := range active.Records {
+		if r.RequestID == "req_b" {
+			t.Fatalf("unreachable instance leaked records: %+v", active.Records)
+		}
+	}
+	for _, inst := range active.Instances {
+		if inst.InstanceID == b && inst.State != "unknown" {
+			t.Fatalf("unreachable state = %+v", inst)
+		}
+		if inst.InstanceID == a && inst.Inflight != 1 {
+			t.Fatalf("unknown record must not count as inflight: %+v", inst)
+		}
+	}
+}
+
+// Every contract topic renders a payload with the current fixtures; a missing
+// implementation would surface as an unavailable frame.
+func TestAllTopicsBuild(t *testing.T) {
+	now := time.Now().UTC()
+	model := "gpt-5"
+	key := "cache"
+	cost := 0.5
+	tokens := int64(100)
+	f := &fakeQueries{
+		overview: store.UsageOverview{UsageTotals: store.UsageTotals{Requests: 2, TotalTokens: json.Number("100"), CostKnownRequests: 2}},
+		requests: []store.RequestSummary{{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: now, PromptCacheKey: &key, ResolvedModel: &model}},
+		events: []store.LiveEvent{{
+			RequestSummary:  store.RequestSummary{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: now, Outcome: "success", AttemptCount: 1, PromptCacheKey: &key, ResolvedModel: &model, Duration: intPtr(100), TTFT: intPtr(20)},
+			DownstreamKeyID: new(string), InputTokens: &tokens, TotalTokens: &tokens, CostUSD: &cost,
+		}},
+		freshness: store.LiveFreshness{LastEventAt: &now, IngestLagMS: floatPtr(12)},
+		egress:    []store.LiveEgressStat{{Mode: "proxy", M5: 1}},
+		trend:     []store.LiveEgressBucket{{Mode: "proxy", Bucket: now, Requests: 1}},
+		proxies:   []store.EgressProxy{{ID: "0193f0c2-7b1a-7c3e-9f00-000000000009", Name: "p", RuntimeState: "ready", Effective: true}},
+		series:    []store.LiveSeriesPoint{{Bucket: now, UsageTotals: store.UsageTotals{Requests: 1}, UploadBytes: 10, DownloadBytes: 20}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	active := ActivePayload{CapturedAt: now, Instances: []ActiveInstance{}, Records: []cores.ActiveRecord{}}
+	for name := range topicNames {
+		s := parseSpec(name, json.RawMessage("{}"))
+		payload, uerr := h.build(context.Background(), s, active)
+		if uerr != nil {
+			t.Fatalf("%s: unavailable %+v", name, uerr)
+		}
+		var any map[string]any
+		if err := json.Unmarshal(payload, &any); err != nil || len(any) == 0 {
+			t.Fatalf("%s: invalid payload %s (%v)", name, payload, err)
+		}
+	}
+}
+
+// The KPI strip reads percentiles and averages from the summary payload, and
+// the comparison values are relative changes against the previous equal
+// window, not absolute baselines.
+func TestSummaryCarriesKPIReadoutsAndRelativeComparisons(t *testing.T) {
+	now := time.Now().UTC()
+	current := store.UsageOverview{
+		UsageTotals: store.UsageTotals{Requests: 150, SuccessRequests: 150, TotalTokens: json.Number("300"), CostUSD: new(1.5), CostKnownRequests: 150, CachedInputTokens: 40, CacheWriteTokens: 10},
+		SuccessRate: 0.9, P50TTFT: new(100), P95TTFT: new(200), P50Latency: new(300), P95Latency: new(400),
+		AvgTTFT: new(float64(120)), AvgAttempts: new(float64(1.1)), TTFTSamples: 10, LatencySamples: 10,
+	}
+	previous := store.UsageOverview{
+		UsageTotals: store.UsageTotals{Requests: 100, SuccessRequests: 100, TotalTokens: json.Number("200"), CostUSD: new(1.0), CostKnownRequests: 100, CachedInputTokens: 20, CacheWriteTokens: 5},
+		SuccessRate: 0.8, P50TTFT: new(50), P95TTFT: new(100), P50Latency: new(150), P95Latency: new(200),
+		AvgTTFT: new(float64(80)), AvgAttempts: new(float64(1.2)), TTFTSamples: 8, LatencySamples: 8,
+	}
+	recent := store.UsageOverview{UsageTotals: store.UsageTotals{Requests: 10, TotalTokens: json.Number("100"), CostUSD: new(0.5), CostKnownRequests: 10}}
+	previousRecent := store.UsageOverview{UsageTotals: store.UsageTotals{Requests: 5, TotalTokens: json.Number("50"), CostUSD: new(0.25), CostKnownRequests: 5}}
+	q := &summaryQueries{fakeQueries: &fakeQueries{}, current: current, previous: previous, recent: recent, previousRecent: previousRecent}
+	h := NewHub(Options{Queries: q, Now: func() time.Time { return now }})
+	payload, uerr := h.build(context.Background(), parseSpec("live.summary", json.RawMessage(`{"range":"today"}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("summary unavailable: %+v", uerr)
+	}
+	var out SummaryPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Totals.P95TTFT == nil || *out.Totals.P95TTFT != 200 || out.Totals.P50Latency == nil || *out.Totals.P50Latency != 300 {
+		t.Fatalf("percentiles missing from summary: %+v", out.Totals)
+	}
+	if out.Totals.AvgTTFT == nil || *out.Totals.AvgTTFT != 120 || out.Totals.AvgAttempts == nil || *out.Totals.AvgAttempts != 1.1 {
+		t.Fatalf("averages missing from summary: %+v", out.Totals)
+	}
+	for name, got := range map[string]*float64{
+		"requests": out.Comparisons.Requests, "tokens": out.Comparisons.TotalTokens,
+		"cost": out.Comparisons.CostUSD,
+	} {
+		if got == nil || *got != 0.5 {
+			t.Fatalf("%s comparison = %v, want 0.5", name, got)
+		}
+	}
+	for name, got := range map[string]*float64{
+		"p95_ttft": out.Comparisons.P95TTFT, "p95_latency": out.Comparisons.P95Latency,
+		"p50_latency": out.Comparisons.P50Latency, "cached": out.Comparisons.CachedInputTokens,
+	} {
+		if got == nil || *got != 1.0 {
+			t.Fatalf("%s comparison = %v, want 1.0", name, got)
+		}
+	}
+	for name, got := range map[string]*float64{
+		"tpm": out.Comparisons.TPM, "spend_per_min": out.Comparisons.SpendPerMin,
+	} {
+		if got == nil || *got != 1.0 {
+			t.Fatalf("%s comparison = %v, want 1.0", name, got)
+		}
+	}
+	if got := out.Comparisons.SuccessRate; got == nil || math.Abs(*got-0.125) > 1e-9 {
+		t.Fatalf("success_rate comparison = %v, want 0.125", got)
+	}
+	if got := out.Comparisons.SuccessRequests; got == nil || *got != 0.5 {
+		t.Fatalf("success_requests comparison = %v, want 0.5", got)
+	}
+	for name, got := range map[string]*float64{
+		"avg_attempts": out.Comparisons.AvgAttempts, "avg_ttft": out.Comparisons.AvgTTFT,
+	} {
+		if got == nil || *got == 0 {
+			t.Fatalf("%s comparison = %v, want non-zero", name, got)
+		}
+	}
+	if out.Comparisons.FailureRequests != nil || out.Comparisons.Inflight != nil || out.Comparisons.Queued != nil || out.Comparisons.ParallelConversations != nil {
+		t.Fatalf("zero/missing baselines must stay null: %+v", out.Comparisons)
+	}
+}
+
+// Blank form filters mean "no filter"; status filters the terminal outcome,
+// not the HTTP status of the historical request list.
+func TestRecordsFiltersNormalizeAndMapOutcome(t *testing.T) {
+	s := parseSpec("live.records", json.RawMessage(`{"limit":50,"filters":{"model":"","resolved_model":"","upstream":"","status":"success","downstream_key":"","source":""}}`))
+	if s.paramErr != nil {
+		t.Fatalf("blank filters rejected: %+v", s.paramErr)
+	}
+	p := s.value.(RecordsParams)
+	if p.Filters.Model != nil || p.Filters.Upstream != nil || p.Filters.Source != nil {
+		t.Fatalf("blank filters were not normalized: %+v", p.Filters)
+	}
+	if p.Filters.Status == nil || *p.Filters.Status != "success" {
+		t.Fatalf("status filter lost: %+v", p.Filters.Status)
+	}
+	f := &fakeQueries{}
+	h := NewHub(Options{Queries: f})
+	if _, err := h.buildRecords(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	if f.filter.Outcome == nil || *f.filter.Outcome != "success" || f.filter.Status != nil {
+		t.Fatalf("outcome filter not applied: %+v", f.filter)
+	}
+}
+
+func TestRoutingPayloadIncludesCandidatesAndLanes(t *testing.T) {
+	now := time.Now().UTC()
+	model := "gpt-5"
+	up1, up2, proxy := "0193f0c2-7b1a-7c3e-9f00-000000000011", "0193f0c2-7b1a-7c3e-9f00-000000000012", "0193f0c2-7b1a-7c3e-9f00-000000000013"
+	events := []store.LiveEvent{
+		{RequestSummary: store.RequestSummary{RequestID: "req-1", OccurredAt: now, ResolvedModel: &model, UpstreamID: &up1, UpstreamModel: &model, AttemptCount: 1, Outcome: "success"}},
+		{RequestSummary: store.RequestSummary{RequestID: "req-2", OccurredAt: now.Add(-time.Minute), ResolvedModel: &model, UpstreamID: &up1, UpstreamModel: &model, AttemptCount: 2, Outcome: "upstream_error"}},
+	}
+	f := &fakeQueries{
+		events: events,
+		candidates: map[string][]store.LiveCandidate{model: {
+			{ModelID: model, UpstreamID: up1, UpstreamModelID: "up-a", BindingEnabled: true, UpstreamEnabled: true, PolicyAllowed: true},
+			{ModelID: model, UpstreamID: up2, UpstreamModelID: "up-b", BindingEnabled: true, UpstreamEnabled: true, ProxyID: &proxy, ProxyEnabled: true, ProxyRuntime: "degraded"},
+			{ModelID: model, UpstreamID: "0193f0c2-7b1a-7c3e-9f00-000000000014", UpstreamModelID: "up-c", BindingEnabled: false, UpstreamEnabled: true, PolicyAllowed: true},
+		}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, uerr := h.build(context.Background(), parseSpec("live.routing", json.RawMessage(`{"window":"1h","limit":100}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("routing unavailable: %+v", uerr)
+	}
+	var out RoutingPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Decisions) != 2 || len(out.Decisions[0].Candidates) != 3 {
+		t.Fatalf("routing payload = %+v", out)
+	}
+	if !out.Decisions[0].Candidates[0].Selected || out.Decisions[0].Candidates[0].State != "available" {
+		t.Fatalf("selected candidate = %+v", out.Decisions[0].Candidates[0])
+	}
+	if out.Decisions[0].Candidates[1].State != "proxy_unavailable" || out.Decisions[0].Candidates[2].State != "disabled" {
+		t.Fatalf("candidate states = %+v", out.Decisions[0].Candidates)
+	}
+	if len(out.Lanes) != 1 || out.Lanes[0].Decisions != 2 || out.Lanes[0].Successes != 1 || out.Lanes[0].Failures != 1 {
+		t.Fatalf("lanes = %+v", out.Lanes)
+	}
+}
+
+func TestEgressProbeAndAffectedUpstreams(t *testing.T) {
+	now := time.Now().UTC()
+	profile := "0193f0c2-7b1a-7c3e-9f00-000000000021"
+	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000022"
+	f := &fakeQueries{
+		proxies:   []store.EgressProxy{{ID: profile, Name: "proxy-a", RuntimeState: "degraded", Effective: false}},
+		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", EgressProxyID: &profile, Models: []store.Capability{{Enabled: true}}}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	class := "connect_error"
+	h.RecordProbe("egress", profile, false, now, &class)
+	payload, uerr := h.build(context.Background(), parseSpec("live.egress", json.RawMessage(`{}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("egress unavailable: %+v", uerr)
+	}
+	var out EgressPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Profiles) != 1 || out.Profiles[0].LastTest == nil || out.Profiles[0].LastTest.OK {
+		t.Fatalf("probe missing: %+v", out.Profiles)
+	}
+	if len(out.Profiles[0].AffectedUpstreams) != 1 || out.Profiles[0].AffectedUpstreams[0].Name != "up-a" {
+		t.Fatalf("affected upstreams = %+v", out.Profiles[0].AffectedUpstreams)
+	}
+}
+
+func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
+	now := time.Now().UTC()
+	upstream := "0193f0c2-7b1a-7c3e-9f00-000000000031"
+	f := &fakeQueries{
+		upstreams: []store.Upstream{{ID: upstream, Name: "up-a", Enabled: true, Models: []store.Capability{{Enabled: true}, {Enabled: false}}}},
+		upstreamStats: []store.LiveUpstreamStat{{
+			UpstreamID: upstream, M5Requests: 12, M5Success: 11, M5Failure: 1,
+			H1Requests: 140, H1Success: 131, H1Failure: 9, LastError: new("upstream_http_error"),
+		}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	h.RecordProbe("upstream", upstream, true, now, nil)
+	payload, uerr := h.buildUpstreams(context.Background())
+	if uerr != nil {
+		t.Fatal(uerr)
+	}
+	out := payload.(UpstreamsPayload)
+	if len(out.Upstreams) != 1 || out.Upstreams[0].Windows.M5.Requests != 12 || out.Upstreams[0].Windows.H1.Failure != 9 {
+		t.Fatalf("upstream windows = %+v", out.Upstreams)
+	}
+	if out.Upstreams[0].BoundModels != 1 || out.Upstreams[0].LastTest == nil || !out.Upstreams[0].LastTest.OK {
+		t.Fatalf("upstream card = %+v", out.Upstreams[0])
+	}
+}
+
+func TestRefreshIntervalsFollowContract(t *testing.T) {
+	for name, want := range map[string]time.Duration{
+		"live.active": 250 * time.Millisecond, "live.timeseries": time.Second,
+		"live.summary": 5 * time.Second, "live.records": 5 * time.Second,
+		"live.routing": 5 * time.Second, "live.upstreams": 5 * time.Second,
+	} {
+		if got := refreshInterval(name); got != want {
+			t.Fatalf("%s refresh = %s, want %s", name, got, want)
+		}
+	}
+}
+
+func TestFreshnessP95FromCoreStartsToSnapshot(t *testing.T) {
+	now := time.Now().UTC()
+	instance := "0193f0c2-7b1a-7c3e-9f00-000000000042"
+	records := make([]cores.ActiveRecord, 20)
+	for i := range records {
+		records[i] = cores.ActiveRecord{RequestID: "req-" + string(rune('a'+i)), InstanceID: instance, Phase: "requesting", StartedAt: now.Add(-time.Duration(i) * time.Millisecond)}
+	}
+	peer := &fakePeer{}
+	peer.set(instance, cores.LiveActive{InstanceID: instance, CapturedAt: now, Active: records})
+	f := &fakeQueries{instances: []store.LiveInstance{{ID: instance, Address: "core:8080", State: "running", LiveSupported: true}}}
+	h := NewHub(Options{Queries: f, Peer: peer, Now: func() time.Time { return now }})
+	h.poll(context.Background())
+	active := h.Active()
+	ages := make([]time.Duration, 0, len(active.Records))
+	for _, record := range active.Records {
+		ages = append(ages, active.CapturedAt.Sub(record.StartedAt))
+	}
+	sort.Slice(ages, func(i, j int) bool { return ages[i] < ages[j] })
+	p95 := ages[(len(ages)*95)/100-1]
+	if p95 > time.Second {
+		t.Fatalf("core start to snapshot p95 = %s", p95)
+	}
+}
+
+func TestTerminalEventFreshnessBound(t *testing.T) {
+	now := time.Now().UTC()
+	eventAt := now.Add(-400 * time.Millisecond)
+	f := &fakeQueries{freshness: store.LiveFreshness{LastEventAt: &eventAt, IngestLagMS: new(float64(120))}}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, uerr := h.buildSystem(context.Background(), ActivePayload{})
+	if uerr != nil {
+		t.Fatal(uerr)
+	}
+	out := payload.(SystemPayload)
+	if out.LastEventAt == nil || now.Sub(*out.LastEventAt) > 5*time.Second {
+		t.Fatalf("terminal event freshness = %v", out.LastEventAt)
+	}
+}
+
+func TestFreshnessChainFromCoreSnapshotToFrame(t *testing.T) {
+	now := time.Now().UTC()
+	instance := "0193f0c2-7b1a-7c3e-9f00-000000000041"
+	started := now.Add(-20 * time.Millisecond)
+	peer := &fakePeer{}
+	peer.set(instance, cores.LiveActive{InstanceID: instance, CapturedAt: now, Active: []cores.ActiveRecord{{
+		RequestID: "req-live", InstanceID: instance, Phase: "requesting", StartedAt: started,
+	}}})
+	f := &fakeQueries{instances: []store.LiveInstance{{ID: instance, Address: "core:8080", State: "running", LiveSupported: true}}}
+	h := NewHub(Options{Queries: f, Peer: peer, Now: func() time.Time { return now }})
+	h.poll(context.Background())
+	active := h.Active()
+	if len(active.Records) != 1 {
+		t.Fatalf("active records = %+v", active)
+	}
+	if age := active.CapturedAt.Sub(started); age < 0 || age > time.Second {
+		t.Fatalf("core start to snapshot age = %s", age)
+	}
+	payload, uerr := h.build(context.Background(), parseSpec("live.active", json.RawMessage(`{}`)), active)
+	if uerr != nil {
+		t.Fatal(uerr)
+	}
+	var frame map[string]any
+	if err := json.Unmarshal(payload, &frame); err != nil {
+		t.Fatal(err)
+	}
+	if frame["captured_at"] == nil {
+		t.Fatalf("frame lacks captured_at: %s", payload)
+	}
+}
+
+type summaryQueries struct {
+	*fakeQueries
+	calls          int
+	current        store.UsageOverview
+	recent         store.UsageOverview
+	previous       store.UsageOverview
+	previousRecent store.UsageOverview
+}
+
+func (q *summaryQueries) UsageOverview(context.Context, store.UsageRange) (store.UsageOverview, error) {
+	q.calls++
+	switch q.calls {
+	case 2:
+		return q.recent, nil
+	case 3:
+		return q.previous, nil
+	case 4:
+		return q.previousRecent, nil
+	default:
+		return q.current, nil
+	}
+}
+
+func intPtr(v int) *int           { return &v }
+func floatPtr(v float64) *float64 { return &v }
+
+func TestStreamLimits(t *testing.T) {
+	h := NewHub(Options{Queries: &fakeQueries{}, Heartbeat: time.Hour, Tick: time.Hour, MaxConnections: 1, MaxTopics: 2})
+	server := httptest.NewServer(h)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "?topics=%%%")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 400 {
+		t.Fatalf("malformed topics: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	tooMany := `[{"name":"live.active"},{"name":"live.active"},{"name":"live.active"}]`
+	resp, err = http.Get(server.URL + "?topics=" + encodeTopics(t, tooMany))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 429 {
+		t.Fatalf("topic limit: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	first, cancel := getStream(t, server, `[{"name":"live.active"}]`, "")
+	defer cancel()
+	defer first.Body.Close()
+	readEnvelopes(t, bufio.NewReader(first.Body), 1)
+	for i := 0; i < 50; i++ {
+		h.mu.Lock()
+		n := len(h.conns)
+		h.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	second, err := http.Get(server.URL + "?topics=" + encodeTopics(t, `[{"name":"live.active"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Body.Close()
+	if second.StatusCode != 429 {
+		t.Fatalf("connection limit: %d", second.StatusCode)
+	}
+}

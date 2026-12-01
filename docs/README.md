@@ -1,6 +1,6 @@
 # 文档索引
 
-- [术语表](../GLOSSARY.md)：Core、控制面、下游、上游、上游模型目录、目录绑定、映射、模型名称路由、上游承接策略、价格档案、出站代理档案和 Web demo 的规范用语。
+- [术语表](../GLOSSARY.md)：Core、控制面、下游、上游、上游模型目录、目录绑定、映射、模型名称路由、上游承接策略、价格档案、出站代理档案、实时视图和 Web demo 的规范用语。
 - [产品需求文档](./prd.md)：第一期与第二期范围、功能需求、非功能需求和验收标准。
 - [技术可行性分析](./feasibility.md)：关键机制验证、容量估算、方案取舍和风险。
 - [开发与部署架构](./architecture.md)：组件边界、请求流程、核心设计、控制面、Caddy HTTP 入口、配置签名、核心私有 spool、退役实例自动销毁、出站代理、数据模型、部署和升级。
@@ -22,6 +22,7 @@
 - [HUB Companion PRD](./specs/hub-companion/PRD.md)：可选 userscript 浏览器伴生客户端的定位、场景、范围、成功指标与风险。
 - [HUB Companion Spec](./specs/hub-companion/SPEC.md)：HUB 市场检索、Key 生命周期、上游快捷创建、System API Key、上游来源与安全边界。
 - [HUB Companion 设计](./specs/hub-companion/DESIGN.md)：userscript 伴生客户端架构、HUB GraphQL/REST 用法、token-ne 集成 API、威胁模型与失败恢复。
+- [实时管理界面 Spec](./specs/realtime-dashboard/SPEC.md)：单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
 - [管理员 OIDC 登录 Runbook](./runbooks/admin-oidc.md)：Authelia client、首次绑定、私有 CA、强制下线和 break-glass。
 - [核心升级与回滚 Runbook](./runbooks/upgrade.md)：多版本切换、状态码策略和配置紧急恢复的操作步骤。
@@ -50,4 +51,7 @@
 - [ADR 0018：模型名称路由按作用域与顺序解析](./adr/0018-scoped-route-order.md)
 - [ADR 0019：Token 维度独立存储，成本不再依赖减法](./adr/0019-token-dimensions-stored-not-derived.md)
 - [ADR 0020：系统 → 模型承载清单、路由与价格](./adr/0020-model-config-under-system.md)
-- [ADR 0021：HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](./adr/0021-hub-companion-browser-boundary.md)
+- [ADR 0021：功能开关只表达产品能力，不表达开发阶段](./adr/0021-feature-switches-are-product-capabilities.md)
+- [ADR 0022：实时管理面采用单 SSE 通道，核心以活跃快照供数](./adr/0022-live-sse-with-core-active-snapshot.md)
+- [ADR 0023：实时会话只采集 prompt_cache_key，不保留请求正文](./adr/0023-live-conversation-metadata-only.md)
+- [ADR 0024：HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](./adr/0024-hub-companion-browser-boundary.md)

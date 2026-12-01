@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { LiveFrame, LiveTopicSpec } from "../../features/live/contract";
+import { createDemoRuntime } from "../runtime";
+import { presetsFor, scenes } from "../scenes";
+import { readUrlState } from "../share-state";
+import { createDemoLiveTransport } from "./live";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function collect(runtime: ReturnType<typeof createDemoRuntime>, topics: LiveTopicSpec[]) {
+  const frames: LiveFrame[] = [];
+  const transport = createDemoLiveTransport(runtime);
+  const handle = transport({
+    topics,
+    onFrame: (frame) => frames.push(frame),
+    onError: () => {},
+  });
+  return { frames, handle };
+}
+
+describe("demo live channel", () => {
+  it("registers a /live scene with the eight required presets", () => {
+    expect(scenes.live.path).toBe("/live");
+    expect(presetsFor("live").map((preset) => preset.id)).toEqual([
+      "active",
+      "empty",
+      "stale",
+      "offline",
+      "topic-unavailable",
+      "many-conversations",
+      "core-unreachable",
+      "egress-degraded",
+    ]);
+    expect(readUrlState("https://demo.invalid/live").scene).toBe("live");
+  });
+
+  it("emits synthetic snapshots for every subscribed topic", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "active");
+    const { frames, handle } = collect(runtime, [
+      { name: "live.summary" },
+      { name: "live.records", params: { limit: 50 } },
+    ]);
+    vi.advanceTimersByTime(50);
+    expect(frames.map((frame) => frame.type)).toEqual(["snapshot", "snapshot"]);
+    expect(frames.map((frame) => frame.topic)).toEqual(["live.summary", "live.records"]);
+    const records = frames[1].payload as { records: unknown[] };
+    expect(records.records.length).toBeGreaterThan(0);
+    handle.close();
+  });
+
+  it("fails closed for topics the preset does not cover", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "topic-unavailable");
+    const { frames, handle } = collect(runtime, [
+      { name: "live.summary" },
+      { name: "live.errors" },
+    ]);
+    vi.advanceTimersByTime(50);
+    const summary = frames.find((frame) => frame.topic === "live.summary");
+    const errors = frames.find((frame) => frame.topic === "live.errors");
+    expect(summary?.type).toBe("snapshot");
+    expect(errors?.type).toBe("unavailable");
+    expect(errors?.error_code).toBe("demo_topic_unavailable");
+    handle.close();
+  });
+
+  it("fails closed for an unknown topic instead of falling back to the network", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "active");
+    const unknown = { name: "live.unknown" } as unknown as LiveTopicSpec;
+    const { frames, handle } = collect(runtime, [unknown]);
+    vi.advanceTimersByTime(50);
+    expect(frames[0]?.type).toBe("unavailable");
+    expect(frames[0]?.error_code).toBe("demo_topic_unavailable");
+    handle.close();
+  });
+
+  it("returns no time series points when the scene has no requests", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "empty");
+    const { frames, handle } = collect(runtime, [{ name: "live.timeseries" }]);
+    vi.advanceTimersByTime(50);
+    const payload = frames[0]?.payload as { points: unknown[] };
+    expect(payload.points).toEqual([]);
+    handle.close();
+  });
+});

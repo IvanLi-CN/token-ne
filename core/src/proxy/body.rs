@@ -59,6 +59,16 @@ impl RequestBody {
         snapshot.rewrite_for_attempt(model, inject_usage)
     }
 
+    /// Optional correlation key for realtime conversations. Missing, non-string
+    /// and empty values are absent; over-long values keep the first 256
+    /// characters. It is metadata and never affects routing, cost or retries.
+    pub fn prompt_cache_key(&self) -> Option<String> {
+        self.value
+            .get("prompt_cache_key")
+            .and_then(Value::as_str)
+            .and_then(normalize_prompt_cache_key)
+    }
+
     /// Update the parsed snapshot in place, then serialize once for this candidate.
     pub(super) fn rewrite_for_attempt(
         &mut self,
@@ -77,5 +87,50 @@ impl RequestBody {
         serde_json::to_vec(&self.value)
             .map(Bytes::from)
             .map_err(|_| BodyError::Invalid)
+    }
+}
+
+pub fn normalize_prompt_cache_key(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.chars().take(256).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RequestBody, normalize_prompt_cache_key};
+    use axum::body::Bytes;
+
+    fn parse(value: serde_json::Value) -> RequestBody {
+        RequestBody::parse(Bytes::from(serde_json::to_vec(&value).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn prompt_cache_key_is_optional_normalized_and_bounded() {
+        assert_eq!(
+            parse(serde_json::json!({"model":"gpt-5","prompt_cache_key":"conv-1"}))
+                .prompt_cache_key(),
+            Some("conv-1".into())
+        );
+        assert_eq!(
+            parse(serde_json::json!({"model":"gpt-5"})).prompt_cache_key(),
+            None
+        );
+        assert_eq!(
+            parse(serde_json::json!({"model":"gpt-5","prompt_cache_key":""})).prompt_cache_key(),
+            None
+        );
+        assert_eq!(
+            parse(serde_json::json!({"model":"gpt-5","prompt_cache_key":42})).prompt_cache_key(),
+            None
+        );
+        assert_eq!(normalize_prompt_cache_key(""), None);
+        let long = "é".repeat(300);
+        let bounded = normalize_prompt_cache_key(&long).unwrap();
+        assert_eq!(bounded.chars().count(), 256);
+        assert_eq!(long.chars().take(256).collect::<String>(), bounded);
+        // The key is metadata and does not change the request model.
+        assert_eq!(
+            normalize_prompt_cache_key("conv-1").as_deref(),
+            Some("conv-1")
+        );
     }
 }
