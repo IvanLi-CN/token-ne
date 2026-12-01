@@ -13,6 +13,7 @@ import {
 import { Button, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveEngine, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveTimeseriesPoint } from "./contract";
 import {
@@ -31,7 +32,6 @@ import {
   displayAge,
   displayBytes,
   displayPercent,
-  displayRate,
   liveStatusMeta,
   metricLabel,
   phaseMeta,
@@ -399,17 +399,17 @@ export function KpiSection({
             <dl className="readout-grid">
               <Readout
                 label="请求数"
-                value={displayNumber(totals.requests)}
+                value={<AdaptiveValue value={totals.requests} />}
                 comparison={comparisons.requests}
               />
               <Readout
                 label="成功"
-                value={displayNumber(totals.success_requests)}
+                value={<AdaptiveValue value={totals.success_requests} />}
                 comparison={comparisons.success_requests}
               />
               <Readout
                 label="失败"
-                value={displayNumber(totals.failure_requests)}
+                value={<AdaptiveValue value={totals.failure_requests} />}
                 comparison={comparisons.failure_requests}
               />
               <Readout
@@ -421,7 +421,9 @@ export function KpiSection({
                 label="总 Token"
                 value={
                   <Tooltip content={<TokenComposition totals={totals} />}>
-                    <span>{displayNumber(totals.total_tokens)}</span>
+                    <span>
+                      <AdaptiveValue value={totals.total_tokens} />
+                    </span>
                   </Tooltip>
                 }
                 comparison={comparisons.total_tokens}
@@ -447,7 +449,7 @@ export function KpiSection({
               />
               <Readout
                 label="TPM（60s）"
-                value={displayRate(payload.rates?.tpm)}
+                value={<AdaptiveValue value={payload.rates?.tpm} />}
                 comparison={comparisons.tpm}
               />
               <Readout
@@ -457,57 +459,57 @@ export function KpiSection({
               />
               <Readout
                 label="在途"
-                value={displayNumber(payload.active?.inflight)}
+                value={<AdaptiveValue value={payload.active?.inflight} />}
                 comparison={comparisons.inflight}
               />
               <Readout
                 label="排队"
-                value={displayNumber(payload.active?.queued)}
+                value={<AdaptiveValue value={payload.active?.queued} />}
                 comparison={comparisons.queued}
               />
               <Readout
                 label="并行会话"
-                value={displayNumber(payload.active?.parallel_conversations)}
+                value={<AdaptiveValue value={payload.active?.parallel_conversations} />}
                 comparison={comparisons.parallel_conversations}
               />
               <Readout
                 label="平均 TTFT"
-                value={displayMs(totals.avg_ttft_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.avg_ttft_ms} />}
                 comparison={comparisons.avg_ttft_ms}
               />
               <Readout
                 label="P50 TTFT"
-                value={displayMs(totals.p50_ttft_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.p50_ttft_ms} />}
                 comparison={comparisons.p50_ttft_ms}
               />
               <Readout
                 label="P95 TTFT"
-                value={displayMs(totals.p95_ttft_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.p95_ttft_ms} />}
                 comparison={comparisons.p95_ttft_ms}
               />
               <Readout
                 label="P50 延迟"
-                value={displayMs(totals.p50_latency_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.p50_latency_ms} />}
                 comparison={comparisons.p50_latency_ms}
               />
               <Readout
                 label="P95 延迟"
-                value={displayMs(totals.p95_latency_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.p95_latency_ms} />}
                 comparison={comparisons.p95_latency_ms}
               />
               <Readout
                 label="平均尝试"
-                value={displayNumber(totals.avg_attempts)}
+                value={<AdaptiveValue value={totals.avg_attempts} />}
                 comparison={comparisons.avg_attempts}
               />
               <Readout
                 label="缓存读"
-                value={displayNumber(totals.cached_input_tokens)}
+                value={<AdaptiveValue value={totals.cached_input_tokens} />}
                 comparison={comparisons.cached_input_tokens}
               />
               <Readout
                 label="缓存写"
-                value={displayNumber(totals.cache_write_tokens)}
+                value={<AdaptiveValue value={totals.cache_write_tokens} />}
                 comparison={comparisons.cache_write_tokens}
               />
             </dl>
@@ -520,7 +522,7 @@ export function KpiSection({
                 ["音频输出", totals.audio_output_tokens],
               ].map(([label, value]) => (
                 <span key={String(label)} className="badge">
-                  {label} {displayNumber(value as number | null | undefined)}
+                  {label} <AdaptiveValue value={value as number | null | undefined} />
                 </span>
               ))}
             </div>

@@ -230,6 +230,8 @@ Idempotency-Key: <batch_id>
         "reasoning_tokens": 120,
         "total_tokens": 1550,
         "ttft_ms": 420,
+        "attempt_ttfb_ms": 380,
+        "attempt_duration_ms": 5000,
         "upstream_ttfb_ms": 380,
         "duration_ms": 5300,
         "upstream_duration_ms": 5000,
@@ -452,6 +454,8 @@ Idempotency-Key: <batch_id>
 - `input_tokens + output_tokens` 与 `total_tokens` 不一致时，以明细为准并记录告警。
 - `cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens` 是输入明细：包含在 `input_tokens` 内时按子集计费；三者之和大于 `input_tokens` 时视为独立计数（部分 OpenAI 兼容网关按上游原语义上报），控制面按总和计费并记录告警，不因此拒绝事件。核心必须先把 Anthropic 形状的 `input_tokens`（不含 `cache_read_input_tokens`/`cache_creation_input_tokens`）归一化为包含这些明细的总量，再上报。`audio_output_tokens`、`reasoning_tokens` 与 `output_tokens` 同理。
 - `ttft_ms` 由核心保证：`stream=false` 时必须为空；`stream=true` 时可为空（未观测到语义增量）。控制面只校验此可观察约束。
+- `duration_ms`、`ttft_ms`、`attempt_ttfb_ms`、`attempt_duration_ms` 是两组测量区间，不是“上游/下游”两侧的对应物：无前缀字段从请求进入网关起算，带 `attempt_` 前缀的两个延迟字段从产生终态的那次上游尝试起算。`ttft_ms` 止于下游收到首个语义增量，`attempt_ttfb_ms` 止于上游首字节。`attempt_ttfb_ms` 为空表示终态尝试在收到上游响应头前失败（连接、DNS、TLS、首字节超时或请求整体 deadline 中止），或事件根本没有发起上游尝试（`attempt_count=0`）；非流式请求也可以有值。
+- `upstream_ttfb_ms` 与 `upstream_duration_ms` 是 `attempt_ttfb_ms` 与 `attempt_duration_ms` 的兼容别名。核心在同一事件中双写两套字段且值相等；控制面优先 `attempt_*`，只收到旧字段时按旧字段摄入，两者同时存在且不相等返回 `422`。旧字段在主版本提升时删除。
 - `status_rewritten_from` 只在确实发生状态码改写且存在真实上游 HTTP 状态时非空；非空时 `http_status` 必须与它不同且在 100 到 599 之间。连接/DNS/TLS/超时等无上游响应的情况必须为 `null`；控制面不重新执行改写策略。
 
 ## 兼容规则

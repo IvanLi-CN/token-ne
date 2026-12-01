@@ -145,9 +145,19 @@
         "reasoning_tokens": { "$ref": "#/$defs/nullableInteger" },
         "total_tokens": { "$ref": "#/$defs/nullableInteger" },
         "ttft_ms": { "$ref": "#/$defs/nullableDuration" },
-        "upstream_ttfb_ms": { "$ref": "#/$defs/nullableDuration" },
+        "attempt_ttfb_ms": { "$ref": "#/$defs/nullableDuration" },
+        "attempt_duration_ms": { "$ref": "#/$defs/nullableDuration" },
+        "upstream_ttfb_ms": {
+          "$ref": "#/$defs/nullableDuration",
+          "deprecated": true,
+          "description": "Deprecated alias of attempt_ttfb_ms; when both are present they must be equal."
+        },
         "duration_ms": { "$ref": "#/$defs/nullableDuration" },
-        "upstream_duration_ms": { "$ref": "#/$defs/nullableDuration" }
+        "upstream_duration_ms": {
+          "$ref": "#/$defs/nullableDuration",
+          "deprecated": true,
+          "description": "Deprecated alias of attempt_duration_ms; when both are present they must be equal."
+        }
       },
       "allOf": [
         {

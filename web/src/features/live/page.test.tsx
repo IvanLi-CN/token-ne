@@ -20,6 +20,7 @@ function record(index: number): LiveRecord {
     resolved_model: "atlas-1",
     upstream_model: "atlas-1",
     upstream_id: "demo-upstream-1",
+    upstream_name: "演示上游",
     downstream_key_id: "demo-key-1",
     prompt_cache_key: `demo-cache-${index}`,
     source: "demo-core-1",
@@ -141,6 +142,7 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           request_id: "demo-record-0",
           model: "atlas-1",
           upstream_id: "demo-upstream-1",
+          upstream_name: "演示上游",
           upstream_model: "atlas-1",
           attempt: 1,
           retry_reason: null,
@@ -150,6 +152,7 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           candidates: [
             {
               upstream_id: "demo-upstream-1",
+              upstream_name: "演示上游",
               upstream_model: "atlas-1",
               state: "available",
               selected: true,
@@ -169,6 +172,7 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
         {
           model: "atlas-1",
           upstream_id: "demo-upstream-1",
+          upstream_name: "演示上游",
           upstream_model: "atlas-1",
           decisions: 1,
           successes: 1,
@@ -443,10 +447,11 @@ describe("live page", () => {
     renderLivePage(transport);
     await screen.findByText("1,840");
     fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
-    expect(await screen.findByText(/demo-upstream-1 · 可用/)).toBeTruthy();
+    expect(await screen.findByText(/演示上游 · 可用/)).toBeTruthy();
     expect(screen.getByText(/代理不可用/)).toBeTruthy();
     expect(screen.getByText(/决策 1 · 成功 1 · 失败 0/)).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect(await screen.findByText("demo-cache-0")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "上游" }));
     expect(await screen.findByText("演示上游")).toBeTruthy();
     expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();

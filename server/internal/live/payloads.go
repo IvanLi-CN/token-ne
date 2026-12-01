@@ -667,6 +667,7 @@ type RoutingDecision struct {
 	RequestID           string             `json:"request_id"`
 	Model               *string            `json:"model"`
 	UpstreamID          *string            `json:"upstream_id"`
+	UpstreamName        *string            `json:"upstream_name"`
 	UpstreamModel       *string            `json:"upstream_model"`
 	Attempt             int                `json:"attempt"`
 	RetryReason         *string            `json:"retry_reason"`
@@ -678,6 +679,7 @@ type RoutingDecision struct {
 
 type RoutingCandidate struct {
 	UpstreamID    string  `json:"upstream_id"`
+	UpstreamName  *string `json:"upstream_name"`
 	UpstreamModel string  `json:"upstream_model"`
 	State         string  `json:"state"`
 	Selected      bool    `json:"selected"`
@@ -687,6 +689,7 @@ type RoutingCandidate struct {
 type RoutingLane struct {
 	Model         string    `json:"model"`
 	UpstreamID    string    `json:"upstream_id"`
+	UpstreamName  *string   `json:"upstream_name"`
 	UpstreamModel *string   `json:"upstream_model"`
 	Decisions     int       `json:"decisions"`
 	Successes     int       `json:"successes"`
@@ -719,6 +722,23 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	upstreams, err := h.q.Upstreams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(upstreams))
+	for _, u := range upstreams {
+		names[u.ID] = u.Name
+	}
+	nameOf := func(id *string) *string {
+		if id == nil {
+			return nil
+		}
+		if n, ok := names[*id]; ok && n != "" {
+			return &n
+		}
+		return nil
+	}
 	out := RoutingPayload{Decisions: make([]RoutingDecision, 0, len(events)), Lanes: []RoutingLane{}}
 	for _, e := range events {
 		var reason *string
@@ -730,13 +750,15 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 			for _, c := range candidates[*e.ResolvedModel] {
 				state, detail := routingCandidateState(c)
 				candidatesFor = append(candidatesFor, RoutingCandidate{
-					UpstreamID: c.UpstreamID, UpstreamModel: c.UpstreamModelID, State: state,
+					UpstreamID: c.UpstreamID, UpstreamName: nameOf(&c.UpstreamID),
+					UpstreamModel: c.UpstreamModelID, State: state,
 					Selected: e.UpstreamID != nil && *e.UpstreamID == c.UpstreamID, Reason: detail,
 				})
 			}
 		}
 		out.Decisions = append(out.Decisions, RoutingDecision{
 			At: e.OccurredAt, RequestID: e.RequestID, Model: e.ResolvedModel, UpstreamID: e.UpstreamID,
+			UpstreamName:  nameOf(e.UpstreamID),
 			UpstreamModel: e.UpstreamModel, Attempt: e.AttemptCount, RetryReason: reason,
 			StatusRewrittenFrom: e.StatusRewrittenFrom, EgressMode: e.EgressMode, Result: e.Outcome,
 			Candidates: candidatesFor,
@@ -772,7 +794,7 @@ func buildRoutingLanes(decisions []RoutingDecision) []RoutingLane {
 		if !ok {
 			i = len(lanes)
 			index[key] = i
-			lanes = append(lanes, RoutingLane{Model: *d.Model, UpstreamID: *d.UpstreamID, UpstreamModel: d.UpstreamModel, FirstAt: d.At, LastAt: d.At})
+			lanes = append(lanes, RoutingLane{Model: *d.Model, UpstreamID: *d.UpstreamID, UpstreamName: d.UpstreamName, UpstreamModel: d.UpstreamModel, FirstAt: d.At, LastAt: d.At})
 		}
 		lane := &lanes[i]
 		lane.Decisions++

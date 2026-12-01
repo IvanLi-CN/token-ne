@@ -341,7 +341,11 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
       return () => listeners.delete(listener);
     },
     start() {
-      if (started || disposed) return;
+      if (started) return;
+      // React StrictMode probes effects with a cleanup + re-run; the provider
+      // reuses the same engine instance, so dispose followed by start must
+      // reconnect instead of staying permanently disposed.
+      disposed = false;
       started = true;
       startedAt = clock();
       connect();
@@ -351,8 +355,15 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
       if (topicsKey(next) === topicsKey(specs)) return;
       specs = [...next];
       specByName = new Map(specs.map((spec) => [spec.name, spec]));
+      const previous = topics;
       topics = {};
-      for (const spec of specs) topics[spec.name] = initialTopic();
+      for (const spec of specs) {
+        const existing = previous[spec.name];
+        // Keep the last payload visible while the new subscription fetches.
+        // Without it a parameter change (limit, range) blanks the region and a
+        // scrolled list snaps back to the top before the replacement arrives.
+        topics[spec.name] = existing ? { ...existing, unavailable: null } : initialTopic();
+      }
       lastFrameAt = null;
       attempts = 0;
       disconnectedSince = null;
@@ -386,6 +397,7 @@ export function createLiveEngine(options: LiveEngineOptions): LiveEngine {
     },
     dispose() {
       disposed = true;
+      started = false;
       clearRetry();
       if (tickTimer !== null) {
         clearInterval(tickTimer);

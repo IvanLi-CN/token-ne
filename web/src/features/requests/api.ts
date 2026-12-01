@@ -31,6 +31,9 @@ export type RequestDetail = RequestSummary & {
   cached_input_tokens?: number | null;
   output_tokens?: number | null;
   reasoning_tokens?: number | null;
+  attempt_ttfb_ms?: number | null;
+  attempt_duration_ms?: number | null;
+  /** Deprecated aliases kept for older control planes. */
   upstream_ttfb_ms?: number | null;
   upstream_duration_ms?: number | null;
   request_bytes?: number | null;

@@ -52,3 +52,4 @@
 - [ADR 0021：功能开关只表达产品能力，不表达开发阶段](./adr/0021-feature-switches-are-product-capabilities.md)
 - [ADR 0022：实时管理面采用单 SSE 通道，核心以活跃快照供数](./adr/0022-live-sse-with-core-active-snapshot.md)
 - [ADR 0023：实时会话只采集 prompt_cache_key，不保留请求正文](./adr/0023-live-conversation-metadata-only.md)
+- [ADR 0024：延迟字段按测量作用域命名](./adr/0024-latency-field-scope.md)

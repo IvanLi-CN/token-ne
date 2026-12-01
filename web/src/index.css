@@ -2728,16 +2728,37 @@ th {
 }
 .live-conversation-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 14px;
 }
 .live-conversation {
   display: grid;
   gap: 10px;
+  min-width: 0;
   border: 1px solid var(--border-quiet);
   border-radius: 14px;
   padding: 14px;
   background: color-mix(in srgb, var(--surface-raised) 22%, transparent);
+}
+.live-conversation > * {
+  min-width: 0;
+}
+.live-conversation-virtual {
+  position: relative;
+  width: 100%;
+}
+.live-conversation-row {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: grid;
+  gap: 14px;
+  padding-bottom: 14px;
+}
+.adaptive-value {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
 }
 .live-conversation h3 {
   font-size: 14px;
