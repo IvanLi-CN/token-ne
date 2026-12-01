@@ -20,7 +20,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 管理 API
 
-管理 API 使用会话 Cookie，所有写请求校验 `Origin` 与 `Sec-Fetch-Site`。路径和操作：
+管理 API 默认使用会话 Cookie，所有写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块还规划了 scoped `System API Key`：脚本或自动化以 Bearer 调用指定的管理端点；系统 API Key 管理端点仍只接受管理员会话 Cookie。以下系统 API Key 与 HUB Companion 端点尚未实现，`openapi.yaml` 以 `x-token-ne-status: planned` 标记。路径和操作：
 
 - `/api/auth/*`：本地登录、OIDC 登录与绑定、退出、强制下线、当前管理员和公开登录能力。
 - `/api/settings/auth`：管理员认证设置；`PUT` 使用 `revision` 前置条件，client secret 只写不读。OIDC 配置首次保存后以数据库为准，环境变量仅在该部署从未保存时生效。
@@ -38,8 +38,19 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
 - `/api/audit`：审计查询。
 - `/api/data-plane-settings`：数据面开关；目前只有 `stream_usage_injection`（默认 `true`），修改写入 `system_state` 并记录审计，下一轮配置快照生效。
+- `/api/system-api-keys`：规划中的系统 API Key；管理员会话创建、列出和撤销，明文只在创建响应出现一次，服务端只保存 SHA-256 哈希。
+- `/api/integrations/hub/*`：规划中的 HUB Companion 映射；Bearer 使用带 `hub_links:read`/`hub_links:write` scope 的 System API Key，记录 HUB LLM Key 与上游的关联；不保存 HUB 凭据。
 
 - 不提供把目录项直接暴露为下游模型的隐式 API，也不提供任意 URL 价格源。模型是全局实体；上游绑定、目录、路由和价格档案分别拥有独立边界。
+
+## 系统 API Key 与 HUB Companion（规划）
+
+- `GET/POST /api/system-api-keys`：管理员会话列出或创建 scoped System API Key；`DELETE /api/system-api-keys/{key_id}` 撤销。创建响应包含一次 `key` 明文，列表和后续响应不回显。
+- scopes 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`、`hub_links:write`、`hub_links:read`；不得授予设置、认证、用户管理、核心控制或下游 Key 权限。
+- `GET/POST /api/integrations/hub/links` 与 `DELETE /api/integrations/hub/links/{link_id}` 使用 System API Key Bearer，管理 `active`/`orphaned`/`revoked` 映射；同一 `hub_key_id` 最多对应一个有效 upstream。
+- `POST /api/upstreams`、`GET /api/upstreams` 和 `POST /api/upstreams/models/fetch` 接受管理员 Cookie 或具有相应 scope 的 System API Key；Bearer 请求跳过同源校验，但仍要求 JSON 内容类型、限流和审计。
+- Bearer 审计主体为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload；现有上游创建 handler 合并 HUB Key 名称/ID、project、listing 和 `imported` 元数据。
+- 不提供配对码或 token 兑换端点；System API Key 直接在 `系统 → 系统 API Key` 创建和撤销。HUB 市场、Key 创建/profile 固定和 HUB 账号凭据仍只在 userscript 中处理。
 
 ## 模型与上游绑定
 

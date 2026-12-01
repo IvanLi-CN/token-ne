@@ -10,6 +10,7 @@ info:
     下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
     内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
     产品功能状态由 `GET /api/features` 管理。
+    系统 API Key 与 HUB Companion 端点标记为 `x-token-ne-status: planned`，当前尚未实现。
 servers:
   - url: http://127.0.0.1:8080
     description: 本地或外部 TLS 代理后的入口
@@ -37,6 +38,10 @@ tags:
     description: 总览、时间序列、分布和请求事实
   - name: audit
     description: 管理操作审计
+  - name: system-api-keys
+    description: 系统 API Key（管理 API 的 scoped Bearer 凭据；规划中）
+  - name: hub-companion
+    description: HUB Companion 映射（规划中，未实现）
   - name: downstream
     description: OpenAI 兼容下游接口
 
@@ -550,6 +555,7 @@ paths:
       operationId: listUpstreams
       security:
         - cookieAuth: []
+        - systemApiKeyAuth: []
       responses:
         "200":
           description: 上游列表
@@ -577,6 +583,7 @@ paths:
       operationId: createUpstream
       security:
         - cookieAuth: []
+        - systemApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -962,6 +969,7 @@ paths:
       description: 供尚未保存或编辑中的上游在保存前拿到候选。不写库：`api_key` 只用于本次请求，不存储、不回显。`api_key` 为空或省略时，若给出 `upstream_id`，则复用该上游已保存的密钥、超时与出站代理绑定；提供了 `api_key` 时以它为准。校验规则与保存上游时相同（含私网地址限制）。
       security:
         - cookieAuth: []
+        - systemApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -1003,6 +1011,194 @@ paths:
           $ref: "#/components/responses/AdminInternal"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/system-api-keys:
+    x-token-ne-status: planned
+    get:
+      tags: [system-api-keys]
+      summary: 列出系统 API Key
+      operationId: listSystemAPIKeys
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 系统 API Key 列表，不含明文
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SystemAPIKey"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    post:
+      tags: [system-api-keys]
+      summary: 创建系统 API Key
+      operationId: createSystemAPIKey
+      description: 明文只在创建响应返回一次；服务端只保存 SHA-256 哈希。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SystemAPIKeyCreateRequest"
+      responses:
+        "201":
+          description: 已创建；`key` 只在此响应出现
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemAPIKeyCreated"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/system-api-keys/{key_id}:
+    x-token-ne-status: planned
+    parameters:
+      - $ref: "#/components/parameters/KeyId"
+    delete:
+      tags: [system-api-keys]
+      summary: 撤销系统 API Key
+      operationId: revokeSystemAPIKey
+      description: 撤销立即生效；撤销后 Bearer 请求返回 401。
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: 已撤销
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/integrations/hub/links:
+    x-token-ne-status: planned
+    get:
+      tags: [hub-companion]
+      summary: 列出 HUB 映射
+      operationId: listHubLinks
+      security:
+        - systemApiKeyAuth: []
+      responses:
+        "200":
+          description: HUB 映射列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/HubLink"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    post:
+      tags: [hub-companion]
+      summary: 创建或重新关联 HUB 映射
+      operationId: createHubLink
+      description: 同一 hub_key_id 与 upstream_id 的 active 行幂等返回 200；同一 key 指向不同 upstream 返回 409；orphaned 行转回 active。
+      security:
+        - systemApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HubLinkCreateRequest"
+      responses:
+        "200":
+          description: 幂等命中现有 active 映射
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HubLink"
+        "201":
+          description: 已创建或重新关联
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HubLink"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/integrations/hub/links/{link_id}:
+    x-token-ne-status: planned
+    parameters:
+      - $ref: "#/components/parameters/HubLinkId"
+    delete:
+      tags: [hub-companion]
+      summary: 撤销或清理 HUB 映射
+      operationId: deleteHubLink
+      description: active 转为 revoked 并清空 upstream_id；orphaned/revoked 行需用户显式确认后删除。
+      security:
+        - systemApiKeyAuth: []
+      responses:
+        "204":
+          description: 已撤销或删除
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/upstreams/{upstream_id}/models/catalog:
     parameters:
       - $ref: "#/components/parameters/UpstreamId"
@@ -2705,6 +2901,10 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
+    systemApiKeyAuth:
+      type: http
+      scheme: bearer
+      description: 系统模块创建的 scoped System API Key；用于指定的管理 API 端点，不获得管理员会话权限。
 
   parameters:
     ModelId:
@@ -2745,6 +2945,13 @@ components:
         format: uuid
     KeyId:
       name: key_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    HubLinkId:
+      name: link_id
       in: path
       required: true
       schema:
@@ -4616,6 +4823,127 @@ components:
             $ref: "#/components/schemas/AuditEvent"
         next_cursor:
           type: [string, "null"]
+    SystemAPIKeyScope:
+      type: string
+      enum:
+        - upstreams:write
+        - upstreams:read
+        - models:fetch
+        - hub_links:write
+        - hub_links:read
+    SystemAPIKey:
+      type: object
+      required: [id, name, scopes, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SystemAPIKeyScope"
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, "null"]
+          format: date-time
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+    SystemAPIKeyCreateRequest:
+      type: object
+      required: [name, scopes]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/SystemAPIKeyScope"
+    SystemAPIKeyCreated:
+      type: object
+      required: [id, name, scopes, key, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SystemAPIKeyScope"
+        key:
+          type: string
+          description: 只在此响应返回一次；服务端只保存 SHA-256 哈希。
+        created_at:
+          type: string
+          format: date-time
+    HubLink:
+      type: object
+      required: [id, hub_key_id, hub_key_name, hub_project_id, hub_channel_ids, hub_model_ids, state, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        upstream_id:
+          type: [string, "null"]
+          format: uuid
+        hub_key_id:
+          type: string
+        hub_key_name:
+          type: string
+        hub_project_id:
+          type: string
+        hub_listing_id:
+          type: [string, "null"]
+        hub_channel_ids:
+          type: array
+          items:
+            type: string
+        hub_model_ids:
+          type: array
+          items:
+            type: string
+        state:
+          type: string
+          enum: [active, orphaned, revoked]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    HubLinkCreateRequest:
+      type: object
+      required: [upstream_id, hub_key_id, hub_key_name, hub_project_id]
+      properties:
+        upstream_id:
+          type: string
+          format: uuid
+        hub_key_id:
+          type: string
+        hub_key_name:
+          type: string
+        hub_project_id:
+          type: string
+        hub_listing_id:
+          type: [string, "null"]
+        hub_channel_ids:
+          type: array
+          items:
+            type: string
+        hub_model_ids:
+          type: array
+          items:
+            type: string
     OpenAIModel:
       type: object
       required: [id, object, created, owned_by]

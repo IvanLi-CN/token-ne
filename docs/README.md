@@ -20,7 +20,7 @@
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
 - [HUB Companion PRD](./specs/hub-companion/PRD.md)：可选 userscript-first 浏览器伴生客户端的定位、场景、范围、成功指标与风险。
-- [HUB Companion Spec](./specs/hub-companion/SPEC.md)：HUB 市场检索、Key 生命周期、上游快捷创建、配对凭据与安全边界。
+- [HUB Companion Spec](./specs/hub-companion/SPEC.md)：HUB 市场检索、Key 生命周期、上游快捷创建、System API Key 与安全边界。
 - [HUB Companion 设计](./specs/hub-companion/DESIGN.md)：userscript-first 伴生客户端架构、HUB GraphQL/REST 用法、token-ne 集成 API、威胁模型与失败恢复。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
 - [管理员 OIDC 登录 Runbook](./runbooks/admin-oidc.md)：Authelia client、首次绑定、私有 CA、强制下线和 break-glass。

@@ -298,9 +298,9 @@ _Avoid_: HUB Key, upstream key
 HUB 资源市场中的渠道条目，包含模型、价格、成功率和客户端限制。
 _Avoid_: marketplace channel, market item
 
-**Companion token**:
-token-ne 签发给 **HUB Companion** 安装的 scoped Bearer 凭据，可撤销、可审计。
-_Avoid_: Extension token, plugin token, API token
+**System API Key**:
+管理员在 token-ne 系统模块创建的 scoped Bearer 凭据，用于脚本或自动化调用管理 API；与**下游 API Key**区分，可撤销、可查看最后使用时间。
+_Avoid_: Companion token, pairing token, user API key, admin token, downstream key
 
 **Managed upstream**:
 由 **HUB Companion** 创建并通过 **HUB link** 关联的 token-ne **Upstream**。
@@ -309,7 +309,3 @@ _Avoid_: HUB upstream, auto upstream
 **HUB link**:
 **Managed upstream** 与 **HUB LLM Key** 的持久关联，记录归属与 orphaned 状态；不包含 HUB 凭据。
 _Avoid_: mapping row, hub_links record
-
-**Pairing code**:
-管理员在 token-ne 生成的一次性短生命周期代码，用于把 **HUB Companion** 安装绑定到当前管理员。
-_Avoid_: setup code, linking code

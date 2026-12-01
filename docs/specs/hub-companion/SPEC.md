@@ -5,7 +5,7 @@
 ## Context and Scope
 
 - Context: token-ne 的上游可以指向 hub.linux.do；HUB 的市场检索、API Key 生命周期和渠道配置只对已登录的浏览器 JWT 开放。服务端保存 HUB 密码或长期会话不可接受，因此互操作由一个可选的浏览器伴生客户端承担。
-- In scope: userscript 首发（Tampermonkey/Violentmonkey）、可选 MV3 打包、HUB 市场检索、HUB LLM Key 创建/导入/固定/禁用/归档、token-ne 上游快捷创建、token-ne 配对凭据、`hub_links` 映射、失败恢复与安全边界。
+- In scope: userscript 首发（Tampermonkey/Violentmonkey）、可选 MV3 打包、HUB 市场检索、HUB LLM Key 创建/导入/固定/禁用/归档、token-ne 上游快捷创建、token-ne 系统 API Key、`hub_links` 映射、失败恢复与安全边界。
 - Out of scope: token-ne 核心数据面与控制面协议变更、HUB 账号密码或 Cookie 的服务端保存、HUB 购买/结算/挂单、无浏览器自动化、移动端、Safari、多 HUB 账号切换、企业统一分发。
 
 ## Terms and Interfaces
@@ -15,12 +15,11 @@
 - `HUB LLM Key`: HUB 项目内用于 `/v1/*` 的 API Key；创建后只返回一次明文。
 - `HUB listing`: HUB 资源市场中的公开渠道条目，包含渠道、模型、价格、成功率和客户端限制等元数据。
 - `HUB key profile`: HUB API Key 的 profile，可通过 `channelIDs` 或 `modelIDs` 限制该 Key 可用的渠道或模型。
-- `Companion token`: token-ne 签发给某个脚本安装的 scoped Bearer 凭据，可撤销、可审计。
-- `Pairing code`: 管理员在 token-ne 生成的一次性短生命周期代码，用于把脚本安装绑定到当前管理员。
+- `System API Key`: 管理员在系统模块创建的 scoped Bearer 凭据，用于脚本或自动化调用 token-ne 管理 API；与下游 API Key 区分，可撤销、可审计。
 - `Managed upstream`: 由脚本创建并与 `hub_links` 关联的 token-ne 上游。
 - `HUB link`: `Managed upstream` 与 `HUB LLM Key` 的持久关联，记录归属与 orphaned 状态；不包含 HUB 凭据。
 - `Tab bridge`: 脚本通过已登录的 token-ne 标签页发起同源请求的兼容路径；只允许用于 Spike，不作为发布实现。
-- Interface: HUB `/admin/marketplace/channels`、HUB `/admin/graphql`、HUB `/v1/models`；token-ne `/api/upstreams`、`/api/upstreams/models/fetch`、`/api/integrations/hub/*`；userscript 面板、`GM_*` 与可选 MV3 扩展。
+- Interface: HUB `/admin/marketplace/channels`、HUB `/admin/graphql`、HUB `/v1/models`；token-ne `/api/system-api-keys`、`/api/upstreams`、`/api/upstreams/models/fetch`、`/api/integrations/hub/*`；userscript 面板、`GM_*` 与可选 MV3 扩展。
 
 ## Requirements
 
@@ -79,7 +78,7 @@
 - 脚本创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为脚本创建或导入的 HUB LLM Key。
 - 脚本 MUST 先调用模型发现接口读取该 Key 的 `/v1/models`，再让用户选择要绑定的系统模型；MUST NOT 自动把所有上游模型开放给下游。
 - 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 按名称预检查，创建返回名称冲突时 MUST 接管已有上游，MUST NOT 创建重复上游。
-- 上游创建 MUST 写入审计，至少包含来源 `companion`、HUB LLM Key 名称、HUB LLM Key ID（若可用）、listing 标识和操作者（Bearer 路径 MUST 为 `companion:<install_id>`，管理员 Cookie 路径可为管理员）；导入路径无 listing，MUST 用 `imported=true` 与 `hub_project_id` 标识来源。
+- 上游创建 MUST 写入审计，至少包含来源 `companion`、HUB LLM Key 名称、HUB LLM Key ID（若可用）、listing 标识和操作者（Bearer 路径 MUST 为 `system_api_key:<key_id>`，管理员 Cookie 路径可为管理员）；导入路径无 listing，MUST 用 `imported=true` 与 `hub_project_id` 标识来源。
 - 上游名称 MUST 可读且可归属；默认使用 listing 名称加短后缀，冲突时由 token-ne 返回可处理的错误，脚本 MUST NOT 静默改名。
 - 脚本 MUST NOT 把 HUB LLM Key 放在 URL、查询参数、前端日志或分析事件中；创建成功后 token-ne MUST 以既有主密钥体系加密保存该 Key。
 - Inputs: HUB LLM Key、listing、模型候选、用户确认。
@@ -87,15 +86,14 @@
 
 ### REQ-HUB-007
 
-- 发布版脚本 MUST 使用 token-ne 签发的 scoped `Companion token` 调用管理 API；MUST NOT 使用 token-ne 管理员 Cookie 或要求用户粘贴管理员会话。
-- 配对 MUST 由已登录管理员在 token-ne 发起：服务端生成一次性 `Pairing code`，TTL MUST 不超过 10 分钟，消费一次后失效。
-- 脚本 MUST 用 `Pairing code`、安装 ID 和脚本版本换取 `Companion token`；`POST /api/integrations/hub/token` MUST 仅由 pairing code 认证，MUST 在现有 `/api/*` Origin/`Sec-Fetch-Site` 校验之前被识别并豁免，MUST NOT 依赖 Cookie 或 `Companion token`；仍 MUST 要求 JSON 内容类型、一次性消费、TTL 和限流。服务端 MUST 返回一次明文，并只保存哈希。
-- `Companion token` MUST 绑定到配对时的管理员，MUST 具有最小 scopes：至少 `upstreams:write`、`upstreams:read`、`models:fetch`、`hub_links:write`、`hub_links:read`；MUST NOT 获得设置、认证、用户管理或核心控制权限。
-- `Companion token` MUST 可撤销、可查看最后使用时间；撤销 MUST 立即生效；过期或撤销后 API MUST 返回 `401`，脚本 MUST 要求重新配对。
-- `Companion token` 请求 MUST 使用 `Authorization: Bearer`；token-ne MUST 在现有 `/api/*` Origin/`Sec-Fetch-Site` 校验之前识别有效 `Companion token` 并豁免，豁免 MUST 覆盖 `/api/integrations/hub/*`、`/api/upstreams` 和 `/api/upstreams/models/fetch`；Cookie 管理端点 MUST 保持现有同源校验。Bearer 写请求 MUST 要求 JSON 内容类型。
+- 发布版脚本 MUST 使用 token-ne 管理员在系统模块创建的 scoped `System API Key` 调用管理 API；MUST NOT 使用 token-ne 管理员 Cookie 或要求用户粘贴管理员会话。
+- `System API Key` MUST 由已登录管理员在 `系统 → 系统 API Key` 创建，输入名称和 scopes；服务端 MUST 只返回一次明文，只保存 SHA-256 哈希，MUST NOT 保存明文。
+- `System API Key` MUST 绑定创建时的管理员，MUST 具有最小 scopes：至少 `upstreams:write`、`upstreams:read`、`models:fetch`、`hub_links:write`、`hub_links:read`；MUST NOT 获得设置、认证、用户管理或核心控制权限。
+- `System API Key` MUST 可撤销、可查看最后使用时间；撤销 MUST 立即生效；撤销后 API MUST 返回 `401`，脚本 MUST 提示用户创建新 Key。
+- `System API Key` 请求 MUST 使用 `Authorization: Bearer`；token-ne MUST 在现有 `/api/*` Origin/`Sec-Fetch-Site` 校验之前识别有效 Key 并豁免，豁免 MUST 覆盖 `/api/integrations/hub/*`、`/api/upstreams` 和 `/api/upstreams/models/fetch`；Cookie 管理端点 MUST 保持现有同源校验。Bearer 写请求 MUST 要求 JSON 内容类型。
 - Spike 可以使用 `Tab bridge` 验证流程，但发布实现 MUST NOT 以“保持一个 token-ne 标签页打开”作为前置条件。
-- Inputs: 管理员会话、配对代码、安装 ID、脚本版本。
-- Outputs: scoped `Companion token`、撤销状态、审计记录。
+- Inputs: 管理员会话、Key 名称、scopes、脚本版本。
+- Outputs: scoped `System API Key` 明文一次、撤销状态、审计记录。
 
 ### REQ-HUB-008
 
@@ -115,11 +113,11 @@
 - 首发 userscript MUST 遵守最小权限：`@match` 只包含 `https://hub.linux.do/*`；`@connect` 只指向构建时注入的 token-ne origin，运行时 Settings 修改 origin 不改变 `@connect`，必须重新构建/安装；MUST NOT 申请 `GM_cookie`、`GM_download`、全历史或远程代码执行。
 - 脚本 MUST NOT 加载远程脚本、远程配置或 `eval`；依赖 MUST 锁定并在构建时可复现。
 - 脚本 MUST 对 HUB 返回的所有文本做转义或纯文本渲染；MUST NOT 把 listing 字段拼接到 HTML、模板或 GraphQL 查询文本中。
-- 首发 userscript 的 `Companion token` MUST 保存在 `GM_setValue`，MUST NOT 与 HUB session token 共用存储；MUST 提供清除与重新配对。HUB session token MUST NOT 写入 `GM_setValue`。
+- 首发 userscript 的 `System API Key` MUST 保存在 `GM_setValue`，MUST NOT 与 HUB session token 共用存储；MUST 提供清除与替换 Key。HUB session token MUST NOT 写入 `GM_setValue`。
 - 脚本 MUST 使用 Shadow DOM 或隔离样式承载面板；MUST NOT 依赖 HUB 页面可变的全局 CSS 或组件。
 - 脚本 MUST NOT 默认启用遥测；任何诊断上报 MUST 显式选择加入，且 MUST NOT 包含 Key、HUB session token、URL 查询参数或上游响应正文。
 - 脚本的构建、发布和权限说明 MUST 可供安全审查；发布包 MUST NOT 包含开发密钥、测试账号或真实 HUB 数据。
-- 可选 MV3 打包 MUST 使用 `host_permissions` 限定 `https://hub.linux.do/*`、optional host permission 请求 token-ne origin，并使用 `storage.local` 保存 `Companion token`；MUST NOT 申请 `cookies`、`history` 或 `<all_urls>`。
+- 可选 MV3 打包 MUST 使用 `host_permissions` 限定 `https://hub.linux.do/*`、optional host permission 请求 token-ne origin，并使用 `storage.local` 保存 `System API Key`；MUST NOT 申请 `cookies`、`history` 或 `<all_urls>`。
 - Inputs: 脚本元数据、权限声明、用户操作。
 - Outputs: 可审查的最小权限脚本、无敏感数据的诊断。
 
@@ -201,13 +199,13 @@
 
 - Method: token-ne API 契约测试覆盖上游创建、模型发现、重试预检查、名称冲突接管、审计和 Key 加密。
 - covers: `REQ-HUB-006`
-- Pass condition: 上游字段正确；重试用同一名称接管已有上游并只创建一个；审计含来源 `companion`、Key 名称/ID、listing 与操作者 `companion:<install_id>`；Key 不明文落日志。
+- Pass condition: 上游字段正确；重试用同一名称接管已有上游并只创建一个；审计含来源 `companion`、Key 名称/ID、listing 与操作者 `system_api_key:<key_id>`；Key 不明文落日志。
 
 ### VER-HUB-007
 
-- Method: 配对流程集成测试覆盖 code TTL、一次性、token 哈希、scope 限制、撤销、过期和 Bearer 鉴权。
+- Method: 系统 API Key 集成测试覆盖创建、哈希、scope 限制、撤销、最后使用时间和 Bearer 鉴权。
 - covers: `REQ-HUB-007`
-- Pass condition: code 只能消费一次；token 只返回一次；scope 最小；撤销立即生效；从 `https://hub.linux.do` 发起的无 Cookie、cross-site 的 token 兑换在 code 有效时成功；Cookie 管理端点在相同条件下返回 403；Bearer 写路由和 `GET /api/upstreams` 预检查在 Origin 校验前完成鉴权，且 `Sec-Fetch-Site: cross-site` 下成功。
+- Pass condition: Key 明文只返回一次，列表不回显明文；scope 最小；撤销立即生效；最后使用时间可查；从 `https://hub.linux.do` 发起的无 Cookie、cross-site Bearer 请求成功；Cookie 管理端点在相同条件下返回 403；Bearer 写路由和 `GET /api/upstreams` 预检查在 Origin 校验前完成鉴权，且 `Sec-Fetch-Site: cross-site` 下成功。
 
 ### VER-HUB-008
 
