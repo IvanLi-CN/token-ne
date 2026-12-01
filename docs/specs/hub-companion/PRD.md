@@ -19,7 +19,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，仅以 Tampermonkey/Vio
 ## 目标
 
 - 在 HUB 市场页面内直接搜索、筛选和比较渠道，不离开当前会话。
-- 从选中的市场渠道一键创建 HUB LLM Key，并把 Key 的 profile 固定到该渠道或模型。
+- 从选中的市场渠道一键创建 HUB LLM Key，并把 Key 的 profile 固定到所选模型；listing 与项目 channel 映射确认时再同时固定渠道。
 - 先拉取 `/v1/models` 并让用户选择模型绑定，再通过 token-ne 的受控 API 创建上游。
 - 在 HUB Companion 面板内查看由它创建或关联的 HUB LLM Key，执行禁用、归档和与上游的对照。
 - 把 HUB 的 JWT 与 token-ne 的管理员会话隔离；任何一方的凭据都不进入另一方。
@@ -55,7 +55,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，仅以 Tampermonkey/Vio
 
 - Tampermonkey/Violentmonkey userscript，HUB 市场注入式面板。
 - 市场分页、搜索、按模型/免费/价格/成功率筛选。
-- 选中渠道后创建 HUB LLM Key，并立即 `updateAPIKeyProfiles` 固定 `channelIDs` 或 `modelIDs`。
+- 选中渠道后创建 HUB LLM Key，并立即 `updateAPIKeyProfiles` 固定所选 `modelIDs`；listing 与项目 `channelIDs` 映射已确认时同时固定 `channelIDs`。
 - 先拉取模型候选，选择绑定后调用 token-ne 创建上游，使用 `base_url=https://hub.linux.do`、`auth_style=bearer`。
 - 脚本管理的 Key 列表（包含由 `token-ne/` 前缀创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key）、禁用、归档、上游对照。
 - 导入已有 HUB LLM Key：不重新创建、不改名、不改 profile，校验 Key 后先拉取模型候选并选择绑定，再创建 Managed upstream。

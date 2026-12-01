@@ -77,8 +77,8 @@
 
 - 脚本创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为脚本创建或导入的 HUB LLM Key。
 - 脚本 MUST 先调用模型发现接口读取该 Key 的 `/v1/models`，再让用户选择要绑定的系统模型；MUST NOT 自动把所有上游模型开放给下游。
-- 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 按名称预检查，创建返回名称冲突时 MUST 接管已有上游，MUST NOT 创建重复上游。
-- 上游创建 MUST 写入审计，至少包含 `source.type=hub_companion`、HUB LLM Key 名称、HUB LLM Key ID（若可用）、listing 标识和操作者（Bearer 路径 MUST 为 `system_api_key:<key_id>`，管理员 Cookie 路径可为管理员）；导入路径无 listing，MUST 用 `imported=true` 与 `hub_project_id` 标识来源。
+- 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 按名称预检查；仅当同名上游的 `source.type=hub_companion` 且 `source.hub_key_id` 等于当前 HUB LLM Key ID 时才 MUST 接管，否则 MUST 停止并提示冲突；MUST NOT 创建重复上游。
+- 上游创建 MUST 写入审计，至少包含 `source.type=hub_companion`、HUB LLM Key 名称、HUB LLM Key ID、listing 标识和操作者（Bearer 路径 MUST 为 `system_api_key:<key_id>`，管理员 Cookie 路径可为管理员）；导入路径无 listing，MUST 用 `imported=true` 与 `hub_project_id` 标识来源。
 - 上游名称 MUST 可读且可归属；默认使用 listing 名称加短后缀，冲突时由 token-ne 返回可处理的错误，脚本 MUST NOT 静默改名。
 - 脚本 MUST NOT 把 HUB LLM Key 放在 URL、查询参数、前端日志或分析事件中；创建成功后 token-ne MUST 以既有主密钥体系加密保存该 Key。
 - Inputs: HUB LLM Key、listing、模型候选、用户确认。
@@ -98,9 +98,9 @@
 ### REQ-HUB-008
 
 - token-ne MUST 在 `upstreams` 上持久化 `source` JSONB；`source` MUST 包含 `type`，取值为 `manual`、`hub_companion` 或 `system_api_key`；既有上游迁移后 MUST 默认为 `{"type":"manual"}`。
-- `source.type=hub_companion` MUST 可携带 `hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids` 和 `imported`；导入路径的 `hub_listing_id` MAY 为 NULL。
+- `source.type=hub_companion` MUST 包含 `hub_key_id` 和 `hub_key_name`，并 MAY 包含 `hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids` 和 `imported`；导入路径的 `hub_listing_id` MAY 为 NULL。
 - `source` MUST NOT 保存 HUB 密码、HUB session token、HUB Cookie 或 HUB LLM Key 明文；LLM Key 仍只保存在上游凭据字段。
-- 管理员 Cookie 创建的上游 MUST 记为 `manual`；System API Key 创建的上游 MUST 由服务端写入 `system_api_key_id` 和 `system_api_key_name`，MUST NOT 信任客户端伪造的这两个字段。
+- 服务端 MUST 根据认证路径与 HUB 元数据派生 `source.type`，并 MUST 忽略客户端传入的 `type`：管理员 Cookie 创建 → `manual`；System API Key 且带 HUB Key/listing 元数据 → `hub_companion`；System API Key 且无 HUB 元数据 → `system_api_key`。System API Key 创建的上游 MUST 由服务端写入 `system_api_key_id` 和 `system_api_key_name`，MUST NOT 信任客户端伪造的这两个字段。
 - `source.type=hub_companion` 的 `hub_key_id` MUST 在有效上游中唯一，保证一个 HUB LLM Key 最多支撑一个 Managed upstream；重复创建 MUST 返回可处理的冲突。
 - `source` MUST 在创建时确定，后续 `PUT /api/upstreams/{id}` MUST NOT 修改；上游删除时来源元数据随上游删除，脚本 MUST 通过比较 HUB Key 列表与 `GET /api/upstreams` 的 `source` 识别未关联 Key，MUST NOT 假设存在独立的 HUB link 资源。
 - `GET /api/upstreams` MUST 返回 `source`，并 MUST 支持可选的 `source` 过滤值 `manual`、`hub_companion`、`system_api_key`；不得再提供 `/api/integrations/hub/*` 映射端点。
@@ -126,6 +126,7 @@
 - 脚本 MUST 使用显式阶段状态机：`selected`、`key_created`、`key_imported`、`profile_pinned`、`models_selected`、`upstream_created`、`failed`、`archived`、`needs_cleanup`。
 - HUB LLM Key 创建成功但 profile 固定失败时，MUST 归档 Key 并进入 `archived`；归档失败时 MUST 进入 `needs_cleanup` 并保留 Key ID 显示人工处理。
 - 导入路径 MUST 从 `key_imported` 进入 `models_selected`，再进入 `upstream_created`；MUST NOT 经过 `key_created` 或 `profile_pinned`。
+- Key 的 profile 已固定或导入 Key 已选定绑定模型后，模型发现失败时 MUST 保留 Key ID、Key 明文和已选 listing/profile 直到当前会话结束，提供重试；用户放弃时按创建/导入路径归档或丢弃。
 - Key 的 profile 已固定，或导入 Key 已选定绑定模型，但 token-ne 上游创建失败时，MUST 保留 Key ID、Key 明文和模型绑定直到当前会话结束，提供重试；用户放弃时 MUST 归档脚本创建的 Key，导入 Key MUST NOT 归档。
 - token-ne 上游创建成功时 MUST 结束流程并显示上游 ID；MUST NOT 再写独立的映射资源。
 - 脚本 MUST 检测 HUB 接口形态变化：必需字段、GraphQL 字段或认证方式缺失时 MUST 失败并显示“需要更新脚本”，MUST NOT 静默降级到不安全的路径。
@@ -199,19 +200,19 @@
 
 - Method: token-ne API 契约测试覆盖上游创建、模型发现、重试预检查、名称冲突接管、审计和 Key 加密。
 - covers: `REQ-HUB-006`
-- Pass condition: 上游字段正确；重试用同一名称接管已有上游并只创建一个；审计含 `source.type=hub_companion`、Key 名称/ID、listing 与操作者 `system_api_key:<key_id>`；Key 不明文落日志。
+- Pass condition: 上游字段正确；重试用同一名称接管已有上游并只创建一个；仅接管同名且同 `hub_key_id` 的 `hub_companion` 上游，其他同名冲突中止；审计含 `source.type=hub_companion`、Key 名称/ID、listing 与操作者 `system_api_key:<key_id>`；Key 不明文落日志。
 
 ### VER-HUB-007
 
 - Method: 系统 API Key 集成测试覆盖创建、哈希、scope 限制、撤销、最后使用时间和 Bearer 鉴权。
 - covers: `REQ-HUB-007`
-- Pass condition: Key 明文只返回一次，列表不回显明文；scope 最小；撤销立即生效；最后使用时间可查；从 `https://hub.linux.do` 发起的无 Cookie、cross-site Bearer 请求成功；Cookie 管理端点在相同条件下返回 403；`POST /api/upstreams`、`POST /api/upstreams/models/fetch` 和 `GET /api/upstreams` 预检查在 Origin 校验前完成鉴权，且 `Sec-Fetch-Site: cross-site` 下成功。
+- Pass condition: Key 明文只返回一次，列表不回显明文；scope 最小；撤销立即生效；最后使用时间可查；从 `https://hub.linux.do` 发起的无 Cookie、cross-site Bearer 请求成功；Cookie 管理端点在相同条件下返回 403；`POST /api/upstreams`、`POST /api/upstreams/models/fetch` 和 `GET /api/upstreams` 预检查在 Origin 校验前完成鉴权，且 `Sec-Fetch-Site: cross-site` 下成功；Bearer 写请求使用非 JSON content-type 时返回 400/415 且不创建上游。
 
 ### VER-HUB-008
 
 - Method: 迁移与存储测试覆盖 `upstreams.source` 默认值、创建来源、唯一约束、不可变性和 API 查询。
 - covers: `REQ-HUB-008`
-- Pass condition: 既有上游迁移为 `manual`；Cookie 创建为 `manual`；System API Key 创建的服务端字段正确；`source.type=hub_companion` 可保存 HUB Key/listing/project 元数据；同一 `hub_key_id` 的第二个有效上游返回冲突；`PUT /api/upstreams/{id}` 不能改 `source`；`GET /api/upstreams?source=hub_companion` 只返回对应来源；不保存 HUB 凭据；不提供 `/api/integrations/hub/*` 映射端点。
+- Pass condition: 既有上游迁移为 `manual`；Cookie 创建为 `manual`；System API Key 创建的服务端字段正确且客户端 `type` 被忽略；`source.type=hub_companion` 必须含 HUB Key ID/名称并可保存 listing/project 元数据；同一 `hub_key_id` 的第二个有效上游返回冲突；`PUT /api/upstreams/{id}` 不能改 `source`；`GET /api/upstreams?source=hub_companion`/`manual`/`system_api_key` 只返回对应来源；不保存 HUB 凭据；不提供 `/api/integrations/hub/*` 映射端点。
 
 ### VER-HUB-009
 

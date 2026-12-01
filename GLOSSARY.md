@@ -335,7 +335,7 @@ _Avoid_: marketplace channel, market item
 _Avoid_: Companion token, pairing token, user API key, admin token, downstream key
 
 **Upstream source**:
-上游的创建来源元数据；`type` 为 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 **HUB LLM Key**、listing 与项目元数据。
+上游的创建来源元数据；`type` 为 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 **HUB LLM Key** 元数据（Key ID/名称）、listing 与项目元数据。
 _Avoid_: upstream owner, upstream tag, hub link
 
 **Managed upstream**:

@@ -37,7 +37,7 @@ flowchart LR
 - HUB session token 由 HUB 页面自身持久化；脚本只在闭包内存持有副本，不进入 token-ne、日志或页面 DOM。
 - token-ne 管理员会话 Cookie 只属于 token-ne；脚本不读取、不转发、不持久化。
 - 脚本与 token-ne 之间使用管理员创建、可撤销的 scoped `System API Key`。
-- HUB LLM Key 是唯一跨边界的凭据；它只作为上游 `api_key` 加密保存，并只随 core 配置下发；不进入日志、URL、审计或脚本长期存储。
+- HUB LLM Key 是唯一从 HUB 进入 token-ne 的凭据；它只作为上游 `api_key` 加密保存，并只随 core 配置下发；不进入日志、URL、审计或脚本长期存储。
 
 ## Observed HUB Surface
 
@@ -224,11 +224,13 @@ stateDiagram-v2
   upstream_created --> [*]
   key_created --> failed: profile pin failed
   key_imported --> failed: invalid key
+  key_imported --> failed: model discovery failed
+  profile_pinned --> failed: model discovery failed
   failed --> archived: archive created key
   failed --> needs_cleanup: archive failed
   models_selected --> failed: upstream create failed
   failed --> key_imported: retry import
-  failed --> models_selected: retry upstream
+  failed --> models_selected: retry model discovery/upstream
   archived --> [*]
   needs_cleanup --> [*]: manual cleanup
 ```
@@ -241,11 +243,11 @@ stateDiagram-v2
 | `profile_pinned` | Key 明文、Key ID、profile | 发现模型并选择绑定 |
 | `models_selected` | Key 明文、Key ID、模型绑定 | 创建上游 |
 | `upstream_created` | 上游 ID、Key ID | 完成 |
-| `failed` | 失败阶段、Key ID、上游 ID、可重试请求；仅 `models_selected` 阶段的重试保留 Key 明文至当前会话结束 | 导入/上游按阶段重试；pin 失败只归档，仅脚本创建的 Key 可归档 |
+| `failed` | 失败阶段、Key ID、上游 ID、可重试请求；仅模型发现或上游创建重试保留 Key 明文至当前会话结束 | 导入/模型发现/上游按阶段重试；pin 失败只归档，仅脚本创建的 Key 可归档 |
 | `archived` | Key ID、名称 | 结束 |
 | `needs_cleanup` | Key ID、名称、人工链接 | 显示 HUB 管理入口 |
 
-脚本创建的 Key 明文在 `key_created` 到 `upstream_created` 之间、导入 Key 明文在 `key_imported` 到 `upstream_created` 之间存在于脚本闭包内存；上游创建成功且凭据加密入库后立即清除；仅 `models_selected` 阶段的重试可按 `REQ-HUB-010` 保留至当前会话结束。用户放弃时，只有脚本创建的 Key 可以归档；导入 Key MUST NOT 被创建、改名、固定 profile 或归档，只能丢弃本地引用。归档失败时 MUST 显示 Key ID 与名称，不得静默丢弃。
+脚本创建的 Key 明文在 `key_created` 到 `upstream_created` 之间、导入 Key 明文在 `key_imported` 到 `upstream_created` 之间存在于脚本闭包内存；上游创建成功且凭据加密入库后立即清除；仅模型发现或上游创建重试可按 `REQ-HUB-010` 保留至当前会话结束。用户放弃时，只有脚本创建的 Key 可以归档；导入 Key MUST NOT 被创建、改名、固定 profile 或归档，只能丢弃本地引用。归档失败时 MUST 显示 Key ID 与名称，不得静默丢弃。
 
 ### Marketplace UI
 
@@ -253,7 +255,7 @@ stateDiagram-v2
 
 - **Market**：搜索框、模型筛选、免费/价格/客户端限制筛选、listing 卡片、分页。
 - **Managed Keys**：由 `token-ne/` 创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。
-- **Settings**：token-ne origin（仅请求目标；`@connect` 由构建时固定）、System API Key 状态、撤销、HUB 登录状态、诊断开关。
+- **Settings**：token-ne origin（仅请求目标；`@connect` 由构建时固定）、System API Key 配置状态（仅本地；服务端状态与撤销通过“在 token-ne 中管理”链接完成）、HUB 登录状态、诊断开关。
 
 Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、成功率、客户端限制、listing ID。缺失字段显示“未知”。所有字段按纯文本渲染。
 
@@ -292,9 +294,9 @@ Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`。不
 
 实现上，有效 `System API Key` 的 Bearer 请求必须在 Origin 校验之前识别，豁免 MUST 覆盖 `/api/upstreams` 和 `/api/upstreams/models/fetch`。系统 API Key 管理端点继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让系统 API Key 获得管理员会话的全部权限。
 
-Bearer 中间件 MUST 把 Key 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。上游创建 MUST 把请求中的 `source` 元数据写入 `upstreams.source`，并合并到审计 payload；服务端 MUST 用已认证 Key 的 ID/name 覆盖 `source.system_api_key_id`/`source.system_api_key_name`，不得信任客户端伪造值。
+Bearer 中间件 MUST 把 Key 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。上游创建 MUST 把请求中的 `source` 元数据写入 `upstreams.source`，并合并到审计 payload；服务端 MUST 根据认证路径与 HUB 元数据派生 `source.type`（Cookie → `manual`，System API Key 且带 HUB 元数据 → `hub_companion`，否则 → `system_api_key`），并用已认证 Key 的 ID/name 覆盖 `source.system_api_key_id`/`source.system_api_key_name`，不得信任客户端伪造值。
 
-上游重试不使用当前 API 不存在的幂等头：脚本 MUST 使用确定性的 upstream 名称，创建前通过 `GET /api/upstreams` 按名称预检查；创建返回名称冲突时接管已有 upstream，MUST NOT 创建第二个。
+上游重试不使用当前 API 不存在的幂等头：脚本 MUST 使用确定性的 upstream 名称，创建前通过 `GET /api/upstreams` 按名称预检查；仅当同名上游的 `source.type=hub_companion` 且 `source.hub_key_id` 等于当前 HUB LLM Key ID 时才 MUST 接管，否则 MUST 返回冲突并停止；创建返回 `hub_key_id` 唯一约束冲突时 MUST 同样中止并提示“已关联”，MUST NOT 创建第二个。
 
 `Tab bridge` 只用于 Spike：脚本通过已登录的 token-ne 标签页发起同源请求。发布版不得把“保持标签页打开”作为前置条件。
 

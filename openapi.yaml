@@ -559,6 +559,7 @@ paths:
           in: query
           required: false
           description: 按上游创建来源过滤。
+          x-token-ne-status: planned
           schema:
             type: string
             enum: [manual, hub_companion, system_api_key]
@@ -2852,7 +2853,7 @@ components:
     systemApiKeyAuth:
       type: http
       scheme: bearer
-      description: 系统模块创建的 scoped System API Key；用于指定的管理 API 端点，不获得管理员会话权限。
+      description: planned；系统模块创建的 scoped System API Key，用于指定的管理 API 端点，不获得管理员会话权限。
 
   parameters:
     ModelId:
@@ -4122,6 +4123,7 @@ components:
               minLength: 1
             source:
               $ref: "#/components/schemas/UpstreamSource"
+              description: planned；当前实现忽略该字段，保存后不落库。
     UpstreamTestResult:
       type: object
       required: [ok, status, duration_ms]
@@ -4848,6 +4850,7 @@ components:
         type:
           type: string
           enum: [manual, hub_companion, system_api_key]
+          description: 服务端根据认证路径与 HUB 元数据派生；客户端值被忽略。
         system_api_key_id:
           type: [string, "null"]
           format: uuid
