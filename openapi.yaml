@@ -2206,6 +2206,47 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/events:
+    get:
+      tags: [usage]
+      summary: 实时事件流
+      description: 单连接多 topic 的 SSE；先 snapshot，再 replay 与 live；单 topic 失败以 unavailable 帧降级。事件信封至少含 type、topic、cursor 与 payload，不含请求/响应正文。
+      operationId: streamEvents
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: topics
+          in: query
+          required: true
+          description: base64url 编码的 topic JSON 数组
+          schema:
+            type: string
+        - name: resume
+          in: query
+          description: 上次收到的游标；缺口过大时服务端回退 snapshot
+          schema:
+            type: string
+      responses:
+        "200":
+          description: SSE 事件流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: 每帧为 data JSON，另含 15 秒注释心跳。
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "429":
+          description: topic 或连接数超过上限
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminError"
+
   /api/overview:
     get:
       tags: [usage]
@@ -4508,6 +4549,9 @@ components:
         upstream_id:
           type: [string, "null"]
           format: uuid
+        prompt_cache_key:
+          type: [string, "null"]
+          description: 下游请求携带的缓存提示键，仅用于实时会话聚合；不是正文。
         egress_mode:
           type: [string, "null"]
           enum: [direct, proxy, null]
