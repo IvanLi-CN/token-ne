@@ -162,7 +162,7 @@
 
 ## Related ADRs
 
-- [`../../adr/0019-feature-switches-are-product-capabilities.md`](../../adr/0019-feature-switches-are-product-capabilities.md)
+- [`../../adr/0022-feature-switches-are-product-capabilities.md`](../../adr/0022-feature-switches-are-product-capabilities.md)
 
 ## Visual Evidence
 
