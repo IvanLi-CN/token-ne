@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -300,6 +301,7 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.opts.BuildLimit)
 	defer cancel()
+	start := time.Now()
 	var (
 		v   any
 		err error
@@ -336,6 +338,7 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 		return nil, unavailable("invalid_params", "unsupported live topic params")
 	}
 	if err != nil {
+		slog.Warn("live topic snapshot failed", "topic", s.Name, "elapsed", time.Since(start).Round(time.Millisecond), "error", err)
 		return nil, unavailableJSON(err)
 	}
 	b, err := json.Marshal(v)

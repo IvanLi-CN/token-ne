@@ -6,14 +6,18 @@ import { Link } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState, Input, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
+import { Tooltip } from "../../components/tooltip";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { outcomeLabel, outcomeTone, requestsApi } from "../requests/api";
+import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveConversation, LiveModelMetric, LiveRecord } from "./contract";
+import { ConversationList } from "./conversation-list";
 import { recordsTrend } from "./derive";
 import { egressStateMeta, outcomeLabels } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
+import { UpstreamLabel } from "./upstream-label";
 
 type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
 const sortOptions: Array<{ value: SortKey; label: string }> = [
@@ -200,7 +204,31 @@ function Sparkline({ points }: { points: Array<{ bucket: string; requests: numbe
   );
 }
 
-function ConversationCard({ conversation }: { conversation: LiveConversation }) {
+function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
+  const rows: Array<[string, number | null | undefined]> = [
+    ["总 Token", conversation.total_tokens],
+    ["输入", conversation.input_tokens],
+    ["缓存读", conversation.cached_input_tokens],
+    ["缓存写", conversation.cache_write_tokens],
+    ["输出", conversation.output_tokens],
+    ["推理", conversation.reasoning_tokens],
+  ];
+  return (
+    <div className="live-composition">
+      <p className="font-medium">Token 构成</p>
+      <dl>
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{displayNumber(value)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+export function ConversationCard({ conversation }: { conversation: LiveConversation }) {
   const [expanded, setExpanded] = useState(false);
   const recent = conversation.recent ?? [];
   return (
@@ -232,14 +260,11 @@ function ConversationCard({ conversation }: { conversation: LiveConversation }) 
         <div>
           <dt>Token</dt>
           <dd>
-            {displayNumber(conversation.total_tokens)}
-            <span className="muted text-xs">
-              （输入 {displayNumber(conversation.input_tokens)} · 缓存读{" "}
-              {displayNumber(conversation.cached_input_tokens)} · 缓存写{" "}
-              {displayNumber(conversation.cache_write_tokens)} · 输出{" "}
-              {displayNumber(conversation.output_tokens)} · 推理{" "}
-              {displayNumber(conversation.reasoning_tokens)}）
-            </span>
+            <Tooltip content={<TokenBreakdown conversation={conversation} />}>
+              <span>
+                <AdaptiveValue value={conversation.total_tokens} />
+              </span>
+            </Tooltip>
           </dd>
         </div>
         <div>
@@ -378,22 +403,19 @@ export function WorkingSetSection({
             </EmptyState>
           ) : (
             <div className="space-y-4">
-              <div className="live-conversation-grid">
-                {shownConversations.map((conversation) => (
-                  <ConversationCard key={conversation.key} conversation={conversation} />
-                ))}
-              </div>
-              {!preview && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    variant="secondary"
-                    disabled={!conversations.payload?.has_more || limit >= 100}
-                    onClick={() => onLimit(Math.min(100, limit + 20))}
-                  >
-                    加载更多（{limit}/100）
-                  </Button>
-                  {limit >= 100 && <span className="muted text-xs">已达 100 条上限</span>}
+              {preview ? (
+                <div className="live-conversation-grid">
+                  {shownConversations.map((conversation) => (
+                    <ConversationCard key={conversation.key} conversation={conversation} />
+                  ))}
                 </div>
+              ) : (
+                <ConversationList
+                  conversations={shownConversations}
+                  hasMore={conversations.payload?.has_more ?? false}
+                  limit={limit}
+                  onLoadMore={() => onLimit(Math.min(100, limit + 20))}
+                />
               )}
             </div>
           )}
@@ -579,7 +601,11 @@ export function RecordsSection({
     },
     { key: "model", header: "模型", cell: (row) => row.requested_model ?? "—" },
     { key: "resolved", header: "解析后", cell: (row) => row.resolved_model ?? "—" },
-    { key: "upstream", header: "上游", cell: (row) => row.upstream_id ?? "—" },
+    {
+      key: "upstream",
+      header: "上游",
+      cell: (row) => <UpstreamLabel id={row.upstream_id} name={row.upstream_name} />,
+    },
     {
       key: "status",
       header: "状态",
@@ -814,7 +840,11 @@ export function RecordsPreview({ onOpenFull }: { onOpenFull: () => void }) {
       ),
     },
     { key: "model", header: "模型", cell: (row) => row.requested_model ?? "—" },
-    { key: "upstream", header: "上游", cell: (row) => row.upstream_id ?? "—" },
+    {
+      key: "upstream",
+      header: "上游",
+      cell: (row) => <UpstreamLabel id={row.upstream_id} name={row.upstream_name} />,
+    },
     {
       key: "status",
       header: "状态",
@@ -960,7 +990,14 @@ export function LiveRecordDrawer({
                 ["请求模型", record.requested_model ?? "—"],
                 ["解析后模型", record.resolved_model ?? "—"],
                 ["上游模型", record.upstream_model ?? "—"],
-                ["上游", record.upstream_id ?? "—"],
+                [
+                  "上游",
+                  <UpstreamLabel
+                    key="upstream"
+                    id={record.upstream_id}
+                    name={record.upstream_name}
+                  />,
+                ],
                 ["尝试次数", displayNumber(record.attempt_count)],
                 [
                   "状态",

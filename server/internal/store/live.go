@@ -83,7 +83,7 @@ func (s *Store) LiveEvents(ctx context.Context, from, to time.Time, limit int) (
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+`,
  u.downstream_key_id::text,u.error_class,u.error_code,u.status_rewritten_from,u.input_tokens,u.cached_input_tokens,
  u.cache_write_tokens,u.output_tokens,u.reasoning_tokens,u.total_tokens,u.cost_usd::float8
- from usage_events u where occurred_at >= $1 and occurred_at < $2
+ `+requestFrom+` where occurred_at >= $1 and occurred_at < $2
  order by occurred_at desc,event_id desc limit $3`, from, to, limit)
 	if err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func (s *Store) LiveFreshness(ctx context.Context, now time.Time) (LiveFreshness
 	var v LiveFreshness
 	err := s.Pool.QueryRow(ctx, `select max(occurred_at),
  avg(extract(epoch from (received_at-occurred_at))*1000)::float8
- from usage_events where received_at >= $1 - interval '15 minutes'`, now).Scan(&v.LastEventAt, &v.IngestLagMS)
+ from usage_events where received_at >= $1::timestamptz - interval '15 minutes'`, now).Scan(&v.LastEventAt, &v.IngestLagMS)
 	if v.LastEventAt != nil {
 		u := v.LastEventAt.UTC()
 		v.LastEventAt = &u
@@ -132,11 +132,11 @@ type LiveEgressStat struct {
 
 func (s *Store) LiveEgressCounts(ctx context.Context, now time.Time) ([]LiveEgressStat, error) {
 	rows, err := s.Pool.Query(ctx, `select coalesce(egress_proxy_id::text,''),coalesce(egress_mode,''),
- count(*) filter (where occurred_at >= $1 - interval '5 minutes'),
- count(*) filter (where occurred_at >= $1 - interval '1 hour'),
- count(*) filter (where occurred_at >= $1 - interval '24 hours'),
- count(*) filter (where occurred_at >= $1 - interval '7 days')
- from usage_events where occurred_at >= $1 - interval '7 days' and egress_mode is not null
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '5 minutes'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '1 hour'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '24 hours'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '7 days')
+ from usage_events where occurred_at >= $1::timestamptz - interval '7 days' and egress_mode is not null
  group by 1,2 order by 1,2`, now)
 	if err != nil {
 		return nil, err
@@ -229,15 +229,15 @@ type LiveUpstreamStat struct {
 
 func (s *Store) LiveUpstreamStats(ctx context.Context, now time.Time) ([]LiveUpstreamStat, error) {
 	rows, err := s.Pool.Query(ctx, `select upstream_id::text,
- count(*) filter (where occurred_at >= $1 - interval '5 minutes'),
- count(*) filter (where occurred_at >= $1 - interval '5 minutes' and outcome='success'),
- count(*) filter (where occurred_at >= $1 - interval '5 minutes' and outcome<>'success'),
- count(*) filter (where occurred_at >= $1 - interval '1 hour'),
- count(*) filter (where occurred_at >= $1 - interval '1 hour' and outcome='success'),
- count(*) filter (where occurred_at >= $1 - interval '1 hour' and outcome<>'success'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '5 minutes'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '5 minutes' and outcome='success'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '5 minutes' and outcome<>'success'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '1 hour'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '1 hour' and outcome='success'),
+ count(*) filter (where occurred_at >= $1::timestamptz - interval '1 hour' and outcome<>'success'),
  (array_agg(coalesce(error_code,error_class,outcome) order by occurred_at desc)
-  filter (where occurred_at >= $1 - interval '1 hour' and outcome<>'success'))[1]
- from usage_events where occurred_at >= $1 - interval '1 hour' and upstream_id is not null
+  filter (where occurred_at >= $1::timestamptz - interval '1 hour' and outcome<>'success'))[1]
+ from usage_events where occurred_at >= $1::timestamptz - interval '1 hour' and upstream_id is not null
  group by upstream_id order by upstream_id`, now)
 	if err != nil {
 		return nil, err
@@ -272,7 +272,8 @@ func (s *Store) LiveRoutingCandidates(ctx context.Context, models []string) (map
 		return out, nil
 	}
 	rows, err := s.Pool.Query(ctx, `select m.model_id,m.upstream_id::text,m.upstream_model_id,m.enabled,u.enabled,
- u.egress_proxy_id::text,coalesce(ep.enabled,true),coalesce(ep.effective_enabled,true),coalesce(ep.runtime_state,'')
+ u.egress_proxy_id::text,coalesce(ep.enabled,true),
+ coalesce(ep.enabled and ep.runtime_state in ('ready','swapping'),true),coalesce(ep.runtime_state,'')
  from upstream_models m join upstreams u on u.id=m.upstream_id
  left join egress_proxies ep on ep.id=u.egress_proxy_id
  where m.model_id = any($1::text[])

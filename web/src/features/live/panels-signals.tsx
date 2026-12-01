@@ -16,6 +16,7 @@ import {
   outcomeLabels,
 } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
+import { UpstreamLabel, upstreamLabel } from "./upstream-label";
 
 export type ErrorScope = "service" | "client" | "abort" | "all";
 
@@ -163,7 +164,8 @@ function CandidateList({ decision }: { decision: RoutingDecision }) {
       {decision.candidates.map((candidate) => (
         <span key={`${candidate.upstream_id}-${candidate.attempt ?? 1}`} className="badge">
           {candidate.selected ? "★ " : ""}
-          {candidate.upstream_id} · {candidateLabel[candidate.state]}
+          {upstreamLabel(candidate.upstream_id, candidate.upstream_name)} ·{" "}
+          {candidateLabel[candidate.state]}
         </span>
       ))}
     </span>
@@ -206,7 +208,10 @@ function RoutingLanes({
           return (
             <div key={`${lane.model}-${lane.upstream_id}`} className="live-lane">
               <span className="live-lane-label" title={`${lane.model} · ${lane.upstream_id}`}>
-                {lane.model} · {lane.upstream_id.slice(0, 8)}
+                {lane.model} ·{" "}
+                {lane.upstream_name && lane.upstream_name !== ""
+                  ? lane.upstream_name
+                  : lane.upstream_id.slice(0, 8)}
               </span>
               <div className="live-lane-track">
                 {rows.map((row) => {
@@ -253,7 +258,7 @@ export function RoutingSection({
     {
       key: "upstream",
       header: "选中上游",
-      cell: (row) => <span className="live-mono">{row.upstream_id ?? "—"}</span>,
+      cell: (row) => <UpstreamLabel id={row.upstream_id} name={row.upstream_name} />,
     },
     { key: "candidates", header: "候选", cell: (row) => <CandidateList decision={row} /> },
     { key: "attempt", header: "尝试", cell: (row) => displayNumber(row.attempt) },
@@ -367,7 +372,9 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
             </div>
             <div>
               <dt>选中上游</dt>
-              <dd>{decision.upstream_id ?? "—"}</dd>
+              <dd>
+                <UpstreamLabel id={decision.upstream_id} name={decision.upstream_name} />
+              </dd>
             </div>
             <div>
               <dt>尝试序号</dt>
@@ -408,7 +415,7 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
               <ul className="live-candidate-list">
                 {(decision.candidates ?? []).map((candidate) => (
                   <li key={`${candidate.upstream_id}-${candidate.attempt ?? 1}`}>
-                    <span className="live-mono">{candidate.upstream_id}</span>
+                    <UpstreamLabel id={candidate.upstream_id} name={candidate.upstream_name} />
                     <StatusBadge tone={candidateTone[candidate.state]}>
                       {candidateLabel[candidate.state]}
                     </StatusBadge>

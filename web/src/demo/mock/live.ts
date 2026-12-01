@@ -94,6 +94,7 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       resolved_model: model,
       upstream_model: model,
       upstream_id: upstream?.id ?? null,
+      upstream_name: upstream?.name ?? null,
       downstream_key_id: key?.id ?? null,
       prompt_cache_key: index % 4 === 0 ? null : `demo-scene-cache-${index % 9}`,
       source: instance?.id ?? fixtureId("core", 0),
@@ -295,6 +296,7 @@ function makeRouting(records: LiveRecord[], state: DemoState, preset: string): R
       request_id: record.request_id,
       model: record.resolved_model,
       upstream_id: upstream?.id ?? null,
+      upstream_name: upstream?.name ?? null,
       upstream_model: record.upstream_model,
       attempt: index === 3 ? 2 : 1,
       retry_reason: index === 3 ? "status_rewritten_429" : null,
@@ -303,6 +305,7 @@ function makeRouting(records: LiveRecord[], state: DemoState, preset: string): R
       result: record.outcome,
       candidates: upstreams.slice(0, 3).map((candidate, candidateIndex) => ({
         upstream_id: candidate.id,
+        upstream_name: candidate.name,
         upstream_model: candidate.models[0]?.upstream_model_id ?? null,
         state:
           preset === "egress-degraded" && candidateIndex === 0
@@ -327,6 +330,7 @@ function makeLanes(decisions: RoutingDecision[]): RoutingLane[] {
     const lane = lanes.get(key) ?? {
       model: decision.model,
       upstream_id: decision.upstream_id,
+      upstream_name: decision.upstream_name ?? null,
       upstream_model: decision.upstream_model ?? null,
       decisions: 0,
       successes: 0,

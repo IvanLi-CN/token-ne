@@ -4555,6 +4555,9 @@ components:
         upstream_id:
           type: [string, "null"]
           format: uuid
+        upstream_name:
+          type: [string, "null"]
+          description: 上游目录中的显示名称；导入历史或已删除的上游不返回。
         prompt_cache_key:
           type: [string, "null"]
           description: 下游请求携带的缓存提示键，仅用于实时会话聚合；不是正文。
