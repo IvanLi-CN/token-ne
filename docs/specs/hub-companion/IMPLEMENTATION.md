@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: 未实现；方案已锁定为 userscript-first，仅完成 PRD、需求与设计文档
+- Implementation: 未实现；方案已锁定为 userscript-only，仅完成 PRD、需求与设计文档
 - Lifecycle: active
 - Catalog note: 需要先用真实 HUB 测试账号完成 Spike，验证市场分页、Key 创建、profile 固定、模型发现和上游创建；验证前不进入产品实现
 
@@ -38,10 +38,9 @@
 - `/api/*` 写请求的 Bearer Origin 豁免、`protect` 绕过与审计操作者注入。
 - `upstreams.source` 迁移、创建来源、唯一约束与过滤。
 - userscript 骨架、注入式面板、状态机与 `@match`/`@connect`/`GM_*` 权限清单。
-- 可选 MV3 打包、side panel 与 optional host permissions。
 - 失败恢复：Key 归档、上游重试与人工兜底。
 - 兼容矩阵：HUB 版本、脚本版本、token-ne API 版本。
-- userscript 自动更新与可选的浏览器商店/侧载分发。
+- userscript 自动更新与脚本管理器分发。
 
 ## Related Changes
 

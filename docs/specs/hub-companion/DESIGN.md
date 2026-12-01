@@ -8,16 +8,13 @@ HUB 互操作采用**浏览器伴生客户端**，默认以 userscript 交付，
 
 ## Delivery Form
 
-HUB Companion 默认以 Tampermonkey/Violentmonkey userscript 交付，MV3 扩展是可选打包。直接约束是部署者没有 Chrome Web Store 开发者账号，且目标用户是已安装脚本管理器的自托管技术用户；不把商店分发作为首发前提。
+HUB Companion 只以 Tampermonkey/Violentmonkey userscript 交付；目标是已安装脚本管理器的自托管技术用户，不规划浏览器扩展或商店分发。
 
-| 维度 | userscript（默认） | MV3 扩展（可选） |
-| --- | --- | --- |
-| 安装/更新 | 脚本管理器安装，`@updateURL` 自动更新 | 未打包侧载或商店 |
-| 权限 | `@match` / `@connect` / `@grant` | `host_permissions` / optional permissions |
-| UI | Shadow DOM 注入式面板 | side panel |
-| 凭据 | HUB session token 内存副本；System API Key 存 `GM_setValue` | HUB session token 内存副本；System API Key 存 `storage.local` |
-| 网络 | HUB 同源 `fetch`；token-ne 用 `GM_xmlhttpRequest` | HUB/token-ne 由 service worker `fetch` |
-| 适合 | 默认、自托管、小圈子 | 商店分发、side panel、更强隔离 |
+- 安装/更新：脚本管理器安装，`@updateURL` 自动更新。
+- 权限：`@match` / `@connect` / `@grant`。
+- UI：Shadow DOM 注入式面板。
+- 凭据：HUB session token 内存副本；System API Key 存 `GM_setValue`。
+- 网络：HUB 同源 `fetch`；token-ne 用 `GM_xmlhttpRequest`。
 
 ## Context
 
@@ -140,9 +137,8 @@ mutation ArchiveHUBKeys($ids: [ID!]!) {
 
 ### Delivery Profiles
 
-- 默认 userscript：Tampermonkey/Violentmonkey；`@match https://hub.linux.do/*`，`@connect` token-ne origin；Shadow DOM 面板；`GM_xmlhttpRequest` 访问 token-ne。
-- 可选 MV3：WXT 打包；service worker、side panel、host permissions；只在需要商店分发、side panel 或更强隔离时构建。
-- 两种形态共用 `src/core`；HUB 同源请求、GraphQL 文档、状态机、Zod 校验和错误映射只有一份。
+- userscript：Tampermonkey/Violentmonkey；`@match https://hub.linux.do/*`，`@connect` token-ne origin；Shadow DOM 面板；`GM_xmlhttpRequest` 访问 token-ne。
+- `src/core` 只实现一份：HUB 同源请求、GraphQL 文档、状态机、Zod 校验和错误映射。
 
 ### Source Layout
 
@@ -161,27 +157,21 @@ extensions/hub-companion/
       index.ts            # 主交付；import ../core
       meta.ts             # @match/@grant/@connect/@updateURL
       ui/panel.tsx
-    extension/            # 可选 MV3；WXT
-      entrypoints/
-        background.ts
-        hub.content.ts
-        sidepanel/
   scripts/
     build-userscript.ts
   dist/                   # gitignore
 ```
 
 - `src/core` MUST NOT import `chrome.*`、`GM_*` 或 DOM；浏览器能力由 `ports.ts` 注入。
-- userscript 是首发构建目标；`build:userscript` 输出 `dist/hub-companion.user.js`。
-- `build:extension` 输出可选 MV3 zip；不进入 server 镜像或 `web/dist`。
+- `build:userscript` 输出唯一构建产物 `dist/hub-companion.user.js`；不进入 server 镜像或 `web/dist`。
 
 ### Toolchain
 
-- TypeScript + Vite 构建 userscript；可选 MV3 用 WXT（Vite 基座）。
+- TypeScript + Vite 构建 userscript。
 - React 19 + Tailwind 4 复用 `web` 的版本和设计 token；不共享 `web` 的页面组件、路由或会话代码。
 - Zod 做 HUB/token-ne 响应运行时校验；不使用 GraphQL codegen，手写最小查询 + 字段断言。
 - 状态机用 discriminated union + 纯 reducer；不引入 XState。
-- Vitest 测 core；Playwright + 未打包 MV3 或本地页面注入测 UI；Biome 负责 lint/format。
+- Vitest 测 core；Playwright + 本地页面注入测 UI；Biome 负责 lint/format。
 - 脚本元数据由 `scripts/build-userscript.ts` 从 `meta.ts` 注入；版本留在 `package.json`。
 
 ### Userscript Package
@@ -210,39 +200,15 @@ extensions/hub-companion/
 | 读取 HUB 会话 | `unsafeWindow.localStorage.axonhub_access_token`；TM/VM 沙箱均提供 `unsafeWindow` | 达标 |
 | HUB 市场与 GraphQL | 页面上下文 `fetch` + `Authorization: Bearer` | 达标 |
 | token-ne 跨域 API | `GM_xmlhttpRequest` + `@connect`；支持自定义 `Authorization` 头 | 达标；依赖 token-ne 对 System API Key Bearer 跳过同源校验 |
-| System API Key 存储 | `GM_setValue`，与 HUB session token 分离 | 达标；隔离弱于 `storage.local`，按可信用户模型接受 |
+| System API Key 存储 | `GM_setValue`，与 HUB session token 分离 | 达标；按可信用户模型接受 |
 | 注入式 UI | Shadow DOM + shadow root 内 `<style>`/`adoptedStyleSheets`；CSP 阻止时降级无自定义样式 | 达标 |
 | SPA 路由变化 | Tampermonkey `window.onurlchange` v5.3+；Violentmonkey 用 history 包装兜底 | 达标，需兼容分支 |
-| 自动更新 | `@updateURL` / `@downloadURL` 指向发布产物 | 达标；无商店账号要求 |
+| 自动更新 | `@updateURL` / `@downloadURL` 指向发布产物 | 达标；无需商店审核 |
 | 浏览器覆盖 | Tampermonkey（Chrome/Edge/Firefox）、Violentmonkey（Chrome/Edge/Firefox）；Safari 未验证 | 达标；首发按 TM/VM 验证 |
 | 构建与测试 | Vite/TS 打包；Vitest 测 core；Playwright/本地页面注入测 UI | 达标 |
 | HUB 私有契约 | 市场字段、`createAPIKey`、`updateAPIKeyProfiles`、项目 ID | 非 userscript 能力缺口；需真实账号 Spike |
 
 结论：userscript 能覆盖首发所需的全部数据流；剩余风险是 token-ne 的 Bearer 同源豁免、`@connect` 的发版配置和 HUB 私有契约验证，不是脚本运行时能力不足。
-
-### Optional MV3 Permissions
-
-```json
-{
-  "manifest_version": 3,
-  "permissions": ["storage", "sidePanel", "scripting"],
-  "host_permissions": ["https://hub.linux.do/*"],
-  "optional_host_permissions": ["https://*/*", "http://localhost/*"],
-  "background": { "service_worker": "background.js" },
-  "content_scripts": [
-    {
-      "matches": ["https://hub.linux.do/*"],
-      "js": ["hub-session.js"],
-      "run_at": "document_idle"
-    }
-  ],
-  "side_panel": { "default_path": "sidepanel.html" }
-}
-```
-
-- `optional_host_permissions` 只用于用户首次配置时填写的 token-ne origin；MV3 打包 MUST 在运行时请求精确 origin，不得默认启用全部 HTTPS。
-- 不申请 `cookies`、`history`、`tabs` 全量读取、`webRequest` 或 `<all_urls>`。
-- `hub-session.js` 在隔离世界读取 `localStorage.axonhub_access_token`，只通过 `chrome.runtime.sendMessage` 传给 service worker；不得写入 DOM 或页面可读变量。
 
 ### State Machine
 
@@ -283,7 +249,7 @@ stateDiagram-v2
 
 ### Marketplace UI
 
-注入式面板（默认）或 side panel（可选 MV3）包含三个视图：
+注入式面板包含三个视图：
 
 - **Market**：搜索框、模型筛选、免费/价格/客户端限制筛选、listing 卡片、分页。
 - **Managed Keys**：由 `token-ne/` 创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。
@@ -389,13 +355,13 @@ sequenceDiagram
 
 | 威胁 | 处理 |
 | --- | --- |
-| HUB session token 被页面脚本读取 | userscript 用 `unsafeWindow.localStorage` 读取，只放闭包内存；可选 MV3 用 content script + service worker；不写 DOM、`window`、GM 存储或发往 token-ne |
-| HUB session token 被脚本日志/存储泄露 | 只在内存；日志过滤器禁止 token；不写 `GM_setValue`/`chrome.storage` |
+| HUB session token 被页面脚本读取 | userscript 用 `unsafeWindow.localStorage` 读取，只放闭包内存；不写 DOM、`window`、GM 存储或发往 token-ne |
+| HUB session token 被脚本日志/存储泄露 | 只在内存；日志过滤器禁止 token；不写 `GM_setValue` 或页面存储 |
 | token-ne 管理员 Cookie 被脚本读取 | 脚本不申请 `GM_cookie`，不读取 token-ne Cookie；使用独立 scoped `System API Key` |
-| System API Key 被盗 | 哈希存储、最小 scope、可撤销、最后使用时间；userscript 存 `GM_setValue`，可选 MV3 存 `storage.local`，不使用 sync |
+| System API Key 被盗 | 哈希存储、最小 scope、可撤销、最后使用时间；userscript 存 `GM_setValue`，不使用 sync |
 | CSRF | Bearer token，不依赖 Cookie；写请求要求 JSON 内容类型；不需要跨站 Cookie |
 | 恶意 listing 注入 | 纯文本渲染；禁止 `innerHTML`；GraphQL 变量不使用字符串拼接 |
-| 供应链 | 锁定依赖、无远程代码、可复现构建、发布哈希；userscript 依赖脚本管理器信任，MV3 另做商店签名 |
+| 供应链 | 锁定依赖、无远程代码、可复现构建、发布哈希；userscript 依赖脚本管理器信任 |
 | Key 泄露 | 明文只在内存；上游创建成功且加密入库后即清除；不写日志/URL/分析；剪贴板操作需用户显式点击 |
 | 未关联 Key | 创建后立即固定；失败时仅脚本创建的 Key 归档；导入 Key 不归档；归档失败显示 Key ID；上游 `source` 记录关联，删除上游后脚本通过列表比较标记未关联 |
 | 重复上游 | 确定性名称；重试前按名称预检查，名称冲突时接管已有上游 |
@@ -406,7 +372,7 @@ sequenceDiagram
 - 启动时读取 `/health` 版本；未知版本只允许只读市场浏览，阻止创建/固定/归档。
 - 每个支持的 HUB 版本固定最小 GraphQL 文档和字段断言；字段缺失时 fail closed，不猜测。
 - 脚本版本与 token-ne API 版本独立；破坏性变更提升主版本并保留兼容窗口。
-- userscript 首发支持 Tampermonkey/Violentmonkey on Chrome/Edge/Firefox；可选 MV3 的 side panel 与 optional host permissions 单独验证。
+- userscript 支持 Tampermonkey/Violentmonkey on Chrome/Edge/Firefox。
 
 ## UX
 
@@ -434,7 +400,7 @@ sequenceDiagram
 
 - 单元测试：GraphQL 变量与响应解析、状态机、名称生成、错误映射、权限清单。
 - 契约测试：System API Key 创建、Bearer scope、上游创建、`source` 写入与过滤、模型发现、撤销与最后使用时间。
-- E2E：userscript 注入本地 HUB 页面，mock HUB 与 token-ne；可选 MV3 用未打包扩展另跑一套，覆盖成功、profile 失败、上游失败、来源写入失败、HUB 版本不支持。
+- E2E：userscript 注入本地 HUB 页面，mock HUB 与 token-ne；覆盖成功、profile 失败、上游失败、来源写入失败、HUB 版本不支持。
 - 安全：敏感字符串扫描、依赖锁定、CSP、权限差异审查。
 
 ## Rejected Alternatives
@@ -442,7 +408,6 @@ sequenceDiagram
 - **服务端保存 HUB 邮箱/密码或长期 JWT**：把第三方账号完全交给 token-ne，泄露影响面和合规成本不可接受。
 - **只用 service-account Key**：v0.9.32 的 `/openapi/v1/graphql` 只能创建 Key，不能检索市场、不能固定 profile、不能管理生命周期；无法满足目标。
 - **服务端 headless 浏览器**：需要保存 HUB 凭据、处理 Cloudflare/邮箱验证和 ToS，故障面与运维成本高于脚本。
-- **MV3 扩展作为唯一形态**：没有 Chrome Web Store 开发者账号时分发困难，未打包侧载对非技术用户不可用；商店审核与签名成本不适合首发。
 - **等待 HUB 官方 API**：当前没有公开 API；脚本保留 adapter seam，HUB 提供官方 API 后可替换传输层。
 
 ## Open Questions

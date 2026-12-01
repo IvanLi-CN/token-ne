@@ -283,7 +283,7 @@ _Avoid_: Fake write, dry-run request
 ### HUB Companion
 
 **HUB Companion**:
-可选的浏览器伴生客户端；默认用 userscript 交付，可选 MV3 扩展。复用用户的 **HUB session token**，把 **HUB listing** 转换为 token-ne **Upstream**；不是核心网关组件。
+可选的 userscript 浏览器伴生客户端。复用用户的 **HUB session token**，把 **HUB listing** 转换为 token-ne **Upstream**；不是核心网关组件。
 _Avoid_: HUB plugin, HUB extension, marketplace extension
 
 **HUB session token**:

@@ -5,12 +5,12 @@
 ## Context and Scope
 
 - Context: token-ne 的上游可以指向 hub.linux.do；HUB 的市场检索、API Key 生命周期和渠道配置只对已登录的浏览器 JWT 开放。服务端保存 HUB 密码或长期会话不可接受，因此互操作由一个可选的浏览器伴生客户端承担。
-- In scope: userscript 首发（Tampermonkey/Violentmonkey）、可选 MV3 打包、HUB 市场检索、HUB LLM Key 创建/导入/固定/禁用/归档、token-ne 上游快捷创建、token-ne 系统 API Key、上游来源字段、失败恢复与安全边界。
+- In scope: userscript（Tampermonkey/Violentmonkey）、HUB 市场检索、HUB LLM Key 创建/导入/固定/禁用/归档、token-ne 上游快捷创建、token-ne 系统 API Key、上游来源字段、失败恢复与安全边界。
 - Out of scope: token-ne 核心数据面与控制面协议变更、HUB 账号密码或 Cookie 的服务端保存、HUB 购买/结算/挂单、无浏览器自动化、移动端、Safari、多 HUB 账号切换、企业统一分发。
 
 ## Terms and Interfaces
 
-- `HUB Companion`: 可选的 token-ne 浏览器伴生客户端；默认 userscript，可选 MV3 扩展，复用用户已登录的 HUB 会话完成市场与 Key 操作。
+- `HUB Companion`: 可选的 token-ne userscript 浏览器伴生客户端，复用用户已登录的 HUB 会话完成市场与 Key 操作。
 - `HUB session token`: HUB SPA 保存在浏览器存储中的用户 JWT，只用于脚本对 HUB 的调用。
 - `HUB LLM Key`: HUB 项目内用于 `/v1/*` 的 API Key；创建后只返回一次明文。
 - `HUB listing`: HUB 资源市场中的公开渠道条目，包含渠道、模型、价格、成功率和客户端限制等元数据。
@@ -19,7 +19,7 @@
 - `Upstream source`: 上游的创建来源元数据；`type` 为 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 HUB Key/listing/project 元数据和创建它的 System API Key ID/name。
 - `Managed upstream`: `source.type=hub_companion` 的 token-ne 上游。
 - `Tab bridge`: 脚本通过已登录的 token-ne 标签页发起同源请求的兼容路径；只允许用于 Spike，不作为发布实现。
-- Interface: HUB `/admin/marketplace/channels`、HUB `/admin/graphql`、HUB `/v1/models`；token-ne `/api/system-api-keys`、`/api/upstreams`、`/api/upstreams/models/fetch`；userscript 面板、`GM_*` 与可选 MV3 扩展。
+- Interface: HUB `/admin/marketplace/channels`、HUB `/admin/graphql`、HUB `/v1/models`；token-ne `/api/system-api-keys`、`/api/upstreams`、`/api/upstreams/models/fetch`；userscript 面板与 `GM_*`。
 
 ## Requirements
 
@@ -118,7 +118,6 @@
 - 脚本 MUST 使用 Shadow DOM 或隔离样式承载面板；MUST NOT 依赖 HUB 页面可变的全局 CSS 或组件。
 - 脚本 MUST NOT 默认启用遥测；任何诊断上报 MUST 显式选择加入，且 MUST NOT 包含 Key、HUB session token、URL 查询参数或上游响应正文。
 - 脚本的构建、发布和权限说明 MUST 可供安全审查；发布包 MUST NOT 包含开发密钥、测试账号或真实 HUB 数据。
-- 可选 MV3 打包 MUST 使用 `host_permissions` 限定 `https://hub.linux.do/*`、optional host permission 请求 token-ne origin，并使用 `storage.local` 保存 `System API Key`；MUST NOT 申请 `cookies`、`history` 或 `<all_urls>`。
 - Inputs: 脚本元数据、权限声明、用户操作。
 - Outputs: 可审查的最小权限脚本、无敏感数据的诊断。
 
@@ -136,7 +135,7 @@
 
 ### REQ-HUB-011
 
-- 脚本 MUST 在 HUB 市场页面提供不遮挡核心内容的注入式面板；可选 MV3 打包可以提供 side panel。MUST 支持键盘导航和可见焦点。
+- 脚本 MUST 在 HUB 市场页面提供不遮挡核心内容的注入式面板。MUST 支持键盘导航和可见焦点。
 - 市场列表 MUST 显示渠道名称、模型、价格摘要、免费状态、成功率和客户端限制；缺失字段 MUST 显示“未知”。
 - 创建流程 MUST 显示当前阶段、已完成步骤和下一步；失败 MUST 显示失败阶段、原因类别和恢复动作。
 - 成功页 MUST 显示 token-ne 上游名称、HUB LLM Key 名称、模型绑定结果和“在 token-ne 中打开”链接。
@@ -146,7 +145,7 @@
 
 ### REQ-HUB-012
 
-- HUB Companion 第一期 MUST 以 Tampermonkey/Violentmonkey userscript 交付，支持 Chrome/Edge/Firefox；MV3 扩展为可选打包，MUST NOT 作为首发或商店分发的前置条件。
+- HUB Companion MUST 以 Tampermonkey/Violentmonkey userscript 交付，支持 Chrome/Edge/Firefox；不规划浏览器扩展或商店分发。
 - 脚本 MUST 在运行时读取 HUB 版本或能力标记，并与内置兼容矩阵比较；不支持的 HUB 版本 MUST 只允许只读或阻止写入。
 - 脚本 MUST 使用明确的脚本版本和 token-ne API 版本；破坏性变更 MUST 提升主版本并记录兼容窗口。
 - HUB 私有接口 MUST 被视为可漂移依赖；脚本 MUST 为每个支持的 HUB 版本保留最小 GraphQL 文档和字段断言。
@@ -216,7 +215,7 @@
 
 ### VER-HUB-009
 
-- Method: userscript 元数据审查、依赖锁定检查、构建复现、Shadow DOM/CSP 检查和敏感数据扫描；可选 MV3 包单独审查权限。
+- Method: userscript 元数据审查、依赖锁定检查、构建复现、Shadow DOM/CSP 检查和敏感数据扫描。
 - covers: `REQ-HUB-009`
 - Pass condition: 无 `GM_cookie`/远程代码；`@match`/`@connect` 最小；依赖锁定；无真实密钥；Shadow DOM 隔离生效。
 
@@ -236,7 +235,7 @@
 
 - Method: 兼容矩阵测试覆盖 Tampermonkey/Violentmonkey、已支持的 HUB 版本、脚本版本和 token-ne API 版本；未知版本只读或阻止写入。
 - covers: `REQ-HUB-012`
-- Pass condition: userscript 可运行；可选 MV3 构建通过；支持版本可写入；未知版本明确失败；升级路径可执行。
+- Pass condition: userscript 可运行；支持版本可写入；未知版本明确失败；升级路径可执行。
 
 ### VER-HUB-013
 

@@ -10,7 +10,7 @@ HUB 的资源市场和完整的 API Key 生命周期只对已登录的浏览器 
 
 ## Decision
 
-HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默认以 userscript 交付，MV3 扩展为可选打包；边界如下：
+HUB 互操作由可选的 **HUB Companion** userscript 浏览器伴生客户端承担，仅以 Tampermonkey/Violentmonkey 交付；边界如下：
 
 - **HUB session token** 由 HUB 页面自身持久化；脚本只在闭包内存持有副本，不进入 token-ne、日志、GM 存储或页面 DOM。
 - token-ne 只接收脚本创建或用户导入的 **HUB LLM Key** 和必要的非敏感元数据；LLM Key 继续用既有主密钥体系加密保存为上游凭据。
@@ -30,7 +30,7 @@ HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默
 
 负面：
 
-- 多一个客户端需要维护；userscript 无商店审核，MV3 打包、签名和商店审核是可选成本。
+- 多一个客户端需要维护；userscript 依赖脚本管理器安装与更新。
 - 依赖 HUB 私有接口；HUB 升级可能导致脚本失效，需要兼容矩阵和显式失败。
 - 只能覆盖桌面浏览器，无法提供无头、多用户或服务端批量 provisioning。
 - 需要新增 System API Key 与上游 source 字段；这是可选集成支撑，但仍需迁移、审计和撤销测试。
@@ -41,7 +41,6 @@ HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默
 - **服务端保存 HUB 邮箱/密码或长期 JWT**：第三方账号完全交给 token-ne，泄露与合规成本不可接受。
 - **只用 service-account Key**：当前只能创建 Key，不能检索市场、固定 profile 或管理生命周期。
 - **服务端 headless 浏览器**：需要保存 HUB 凭据，并处理 Cloudflare、邮箱验证和 ToS；故障面与运维成本高于脚本。
-- **只做 MV3 扩展**：没有 Chrome Web Store 开发者账号时分发困难，未打包侧载对非技术用户不可用；商店审核与签名成本不适合首发。
 - **等待 HUB 官方 API**：当前没有公开 API；脚本保留 adapter seam，官方 API 出现后可替换传输层。
 
 ## Related

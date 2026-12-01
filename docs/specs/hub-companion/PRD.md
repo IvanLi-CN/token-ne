@@ -8,7 +8,7 @@ token-ne 的上游可以指向 hub.linux.do。HUB 是 AxonHub 的定制部署，
 
 ## 产品定位
 
-HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/Violentmonkey userscript 交付，面向已安装脚本管理器的 Chrome/Edge/Firefox；MV3 扩展作为可选打包，后期再决定是否进入商店。它解决三件事：检索 HUB 资源市场、管理 HUB API Key、把选中的 HUB 渠道快速创建为 token-ne 上游。它不是 token-ne 的第二管理面，不替代现有的手动上游配置，也不承担 HUB 的购买、结算或账号管理。
+HUB Companion 是 token-ne 的浏览器伴生客户端，仅以 Tampermonkey/Violentmonkey userscript 交付，面向已安装脚本管理器的 Chrome/Edge/Firefox。它解决三件事：检索 HUB 资源市场、管理 HUB API Key、把选中的 HUB 渠道快速创建为 token-ne 上游。它不是 token-ne 的第二管理面，不替代现有的手动上游配置，也不承担 HUB 的购买、结算或账号管理。
 
 ## 目标用户
 
@@ -30,7 +30,6 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 - 不替代 token-ne 的核心上游管理、模型绑定、路由和价格功能。
 - 不实现 HUB 的充值、购买、挂单、结算或卖家管理。
 - 不提供无浏览器、无人值守的 HUB 自动化；服务端批量和多用户 provisioning 不在范围内。
-- 不要求浏览器商店分发；MV3 扩展不是首发形态，只有未来需要商店、side panel 或更强隔离时才打包。
 - 不在第一期支持移动端、Safari 原生扩展、多账号 HUB 切换或企业统一分发。
 - 不保证 HUB 私有接口的稳定性；HUB 变更时脚本必须显式失败并要求升级。
 
@@ -44,7 +43,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 ## 产品原则
 
 - **凭据不跨边界**：HUB session token 由 HUB 页面自身持久化；脚本只在闭包内存持有副本。token-ne 只接收脚本创建或导入的 LLM Key，并在服务端加密保存。
-- **最小权限**：userscript 只 `@match https://hub.linux.do/*`，`@connect` 只指向构建时注入的 token-ne origin；Settings 里的运行时 origin 只用于请求目标，修改后需重新构建/安装。不申请 `GM_cookie`、`GM_download` 或浏览历史。MV3 打包另按 host permissions 约束。
+- **最小权限**：userscript 只 `@match https://hub.linux.do/*`，`@connect` 只指向构建时注入的 token-ne origin；Settings 里的运行时 origin 只用于请求目标，修改后需重新构建/安装。不申请 `GM_cookie`、`GM_download` 或浏览历史。
 - **显式失败**：HUB 接口不可用、JWT 过期、profile 固定失败或 token-ne 创建失败时，脚本必须显示具体阶段和恢复动作，不做静默降级。
 - **可撤销**：脚本使用的 `System API Key` 可在 token-ne 系统模块撤销、可审计；创建的 HUB LLM Key 有明确归属和清理路径。
 - **开源可审**：脚本源代码、构建脚本和依赖锁定公开；不加载远程代码，不依赖隐藏的遥测。
@@ -65,7 +64,6 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 
 ### 后续
 
-- 可选 MV3 扩展打包、Chrome Web Store/Edge Add-ons/Firefox AMO 分发。
 - 多 HUB 账号/多项目切换。
 - 市场渠道的收藏、比较和价格提醒。
 - 上游删除时自动吊销 HUB LLM Key（依赖 HUB 提供稳定接口）。
@@ -84,8 +82,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 - HUB 是 AxonHub v0.9.32 的定制部署；市场接口是私有扩展，可能随版本变化。
 - HUB 的 `createAPIKey` 返回 Key 明文一次，之后不可读取；脚本必须处理“Key 已创建但上游未落库”的窗口。
 - 市场 listing 与项目 channel ID 的映射尚未验证；首版优先使用 `modelIDs` 固定，`channelIDs` 作为增强。
-- 脚本管理器权限模型弱于 MV3 扩展：`System API Key` 存 `GM_setValue`，脚本只在内存持有 HUB session token 副本；按“可信自托管用户”威胁模型接受。
-- 浏览器商店审核、权限说明和签名分发是独立成本；企业内部分发需要未列出扩展或策略安装。
+- 脚本管理器权限模型按“可信自托管用户”威胁模型接受：`System API Key` 存 `GM_setValue`，脚本只在内存持有 HUB session token 副本。
 - HUB 的服务条款、速率限制和自动化容忍度需要在使用前确认。
 
 ## 与主项目的关系
