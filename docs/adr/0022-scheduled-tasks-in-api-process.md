@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by [ADR 0023](./0024-scheduled-task-cron.md) for the trigger expression; lease and run-history decisions remain in force.
+Superseded by [ADR 0024](./0024-scheduled-task-cron.md) for the scheduling model: per-subscription task granularity, interval-only triggers, and the editable per-subscription frequency. ADR 0024 replaces them with one global subscription-update task, five-field UTC cron, and a shared frequency edited from both the subscription page and the task page. The database lease, 30-second in-process ticker, backoff and run-history decisions in this ADR remain in force.
 
 ## Context
 

@@ -104,6 +104,19 @@ export interface NavigationDestination {
   label: string;
 }
 
+/**
+ * 系统子导航的 active 规则：锚点同时接受正常 hash 匹配和订阅编辑路由前缀，
+ * 桌面树与移动树共用同一事实来源。
+ */
+export function systemChildActive(href: string, pathname: string, hash: string): boolean {
+  const [path, target = ""] = href.split("#");
+  const hashMatch = pathname === path && (target ? hash === `#${target}` : hash === "");
+  if (path === "/system/proxy" && target === "subscriptions") {
+    return pathname.startsWith("/system/proxy/subscriptions/") || hashMatch;
+  }
+  return hashMatch;
+}
+
 /** Flat page list used by the command panel and the adaptive pin/recent state. */
 export const navigationDestinations: readonly NavigationDestination[] = [
   ...mainSections.map(({ to, label }) => ({ path: to, label })),

@@ -2,14 +2,57 @@ package proxyimport
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
-// yamlMapping reports whether text is a parseable YAML mapping, which is how
-// XP's Clash documents are recognized even when proxies is spelled later.
+// clashRootKeys are the top-level keys that identify a Clash document. Any
+// YAML mapping is not enough: a raw share link whose name contains ": " parses
+// as a one-key mapping, and treating that as Clash would lose the whole
+// document. The list covers the structural keys Clash and Mihomo emit even
+// when the document carries no proxies array.
+var clashRootKeys = map[string]struct{}{
+	"proxies":                   {},
+	"proxy-groups":              {},
+	"proxy-providers":           {},
+	"rules":                     {},
+	"rule-providers":            {},
+	"mixed-port":                {},
+	"port":                      {},
+	"socks-port":                {},
+	"redir-port":                {},
+	"tproxy-port":               {},
+	"allow-lan":                 {},
+	"bind-address":              {},
+	"mode":                      {},
+	"log-level":                 {},
+	"external-controller":       {},
+	"external-ui":               {},
+	"secret":                    {},
+	"dns":                       {},
+	"tun":                       {},
+	"hosts":                     {},
+	"profile":                   {},
+	"sniffer":                   {},
+	"experimental":              {},
+	"ipv6":                      {},
+	"unified-delay":             {},
+	"tcp-concurrent":            {},
+	"find-process-mode":         {},
+	"global-client-fingerprint": {},
+	"geodata-mode":              {},
+	"geox-url":                  {},
+	"interface-name":            {},
+	"routing-mark":              {},
+	"keep-alive-interval":       {},
+}
+
+// yamlMapping reports whether text is a YAML mapping that carries a Clash
+// top-level key. XP's Clash documents are recognized even when proxies is
+// spelled later; other YAML mappings fall through to the share-link sniffers.
 func yamlMapping(text string) (*yaml.Node, bool) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
@@ -19,7 +62,12 @@ func yamlMapping(text string) (*yaml.Node, bool) {
 	if root == nil || root.Kind != yaml.MappingNode || len(root.Content) == 0 {
 		return nil, false
 	}
-	return &doc, true
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if _, ok := clashRootKeys[root.Content[i].Value]; ok {
+			return &doc, true
+		}
+	}
+	return nil, false
 }
 
 func yamlRoot(doc *yaml.Node) *yaml.Node {
@@ -66,6 +114,9 @@ func parseClash(doc *yaml.Node) ([]Node, []Issue) {
 	if len(proxies.Content) == 0 {
 		return nil, []Issue{{Code: CodeEmpty, Message: "Clash document has an empty proxies list"}}
 	}
+	if len(proxies.Content) > maxEntries {
+		return nil, []Issue{{Code: CodeTooMany, Message: fmt.Sprintf("content exceeds %d entries", maxEntries)}}
+	}
 	nodes := make([]Node, 0, len(proxies.Content))
 	var issues []Issue
 	for _, item := range proxies.Content {
@@ -82,7 +133,10 @@ func parseClash(doc *yaml.Node) ([]Node, []Issue) {
 		node, issue := parseClashEntry(raw)
 		if issue != nil {
 			if issue.Name == "" {
-				issue.Name = NormalizeName(scalarString(raw["name"]), "", "", 0)
+				name := NormalizeName(scalarString(raw["name"]), "", "", 0)
+				if validImportName(name) {
+					issue.Name = name
+				}
 			}
 			issue.Line = line
 			issues = append(issues, *issue)

@@ -143,7 +143,9 @@ func (a *API) runScheduledTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
 		return
 	}
-	result, err := service.RefreshAll(r.Context(), auditFor(r, "proxy_subscription.refresh", "scheduled_task", key))
+	ctx, cancel := context.WithTimeout(r.Context(), manualRefreshTimeout)
+	defer cancel()
+	result, err := service.RefreshAll(ctx, auditFor(r, "proxy_subscription.refresh", "scheduled_task", key))
 	if err != nil && result.Run.ID == "" {
 		a.writeRefreshError(w, r, err)
 		return

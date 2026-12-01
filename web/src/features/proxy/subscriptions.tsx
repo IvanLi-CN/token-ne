@@ -50,6 +50,12 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>();
   const closeTimer = useRef<number | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const openRef = useRef(false);
+  // 指针悬停打开时不抢焦点；键盘聚焦打开时让内容接管焦点。
+  const pointerOpen = useRef(false);
+  // Radix 关闭后会把焦点还给 trigger；用一次性标记避免 onFocus 重新打开。
+  const suppressFocusOpen = useRef(false);
 
   function cancelClose() {
     if (closeTimer.current !== null) {
@@ -59,7 +65,7 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
   }
   function scheduleClose() {
     cancelClose();
-    closeTimer.current = window.setTimeout(() => setOpen(false), 150);
+    closeTimer.current = window.setTimeout(() => closePanel(), 150);
   }
   useEffect(
     () => () => {
@@ -85,10 +91,24 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
     }
   }
 
-  function openPanel() {
+  function openPanel(byPointer: boolean) {
     cancelClose();
+    if (openRef.current) return;
+    openRef.current = true;
+    pointerOpen.current = byPointer;
+    suppressFocusOpen.current = false;
     setOpen(true);
     void ensureFull().catch(() => undefined);
+  }
+
+  function closePanel() {
+    cancelClose();
+    // Radix restores focus to the trigger on close; skip that focus event so a
+    // hover/Escape close cannot immediately reopen the panel.
+    suppressFocusOpen.current = true;
+    openRef.current = false;
+    pointerOpen.current = false;
+    setOpen(false);
   }
 
   async function copy() {
@@ -104,21 +124,35 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
   }
 
   return (
-    <Popover.Root open={open} onOpenChange={(next) => (next ? openPanel() : setOpen(false))}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next) openPanel(pointerOpen.current);
+        else closePanel();
+      }}
+    >
       <Popover.Trigger asChild>
         <button
           type="button"
           className="url-trigger"
           aria-label={`查看 ${subscription.name} 的完整订阅 URL`}
-          onPointerEnter={openPanel}
+          onPointerEnter={() => openPanel(true)}
           onPointerLeave={scheduleClose}
-          onFocus={openPanel}
+          onFocus={() => {
+            if (suppressFocusOpen.current) {
+              suppressFocusOpen.current = false;
+              return;
+            }
+            if (pointerOpen.current) return;
+            openPanel(false);
+          }}
         >
           <code>{subscription.url}</code>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          ref={contentRef}
           className="url-popover"
           side="bottom"
           align="start"
@@ -126,7 +160,9 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
           aria-label={`${subscription.name} 的完整订阅 URL`}
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}
-          onOpenAutoFocus={(event) => event.preventDefault()}
+          onOpenAutoFocus={(event) => {
+            if (pointerOpen.current) event.preventDefault();
+          }}
         >
           <div className="url-popover-row">
             <input
@@ -177,6 +213,7 @@ export function SubscriptionSection() {
       // 刷新会新增/更新出站代理，出站代理区与上游绑定一起刷新。
       client.invalidateQueries({ queryKey: queryKeys.egressProxies }),
       client.invalidateQueries({ queryKey: queryKeys.scheduledTasks }),
+      client.invalidateQueries({ queryKey: queryKeys.scheduledTaskRunsAll }),
       client.invalidateQueries({ queryKey: queryKeys.upstreams }),
     ]);
   };
@@ -197,6 +234,9 @@ export function SubscriptionSection() {
         setFeedback({
           tone: "success",
           text: `刷新完成：新增 ${added} · 更新 ${updated} · 缺失 ${missing}`,
+        });
+        await client.invalidateQueries({
+          queryKey: queryKeys.scheduledTaskRuns(result.run.task_key),
         });
       } else {
         await proxySubscriptionsApi.update(id, {

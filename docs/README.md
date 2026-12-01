@@ -50,6 +50,6 @@
 - [ADR 0019：Token 维度独立存储，成本不再依赖减法](./adr/0019-token-dimensions-stored-not-derived.md)
 - [ADR 0020：模型配置统一到系统 → 模型](./adr/0020-model-config-under-system.md)
 - [ADR 0021：代理订阅库存复用出站代理并延迟分配端口](./adr/0021-proxy-subscription-inventory-reuses-egress-profiles.md)
-- [ADR 0022：计划任务在 API 进程内用数据库租约调度](./adr/0022-scheduled-tasks-in-api-process.md)
-- [ADR 0024：计划任务使用 UTC cron 与双入口频率](./adr/0024-scheduled-task-cron.md)
+- [ADR 0022：计划任务在 API 进程内用数据库租约调度](./adr/0022-scheduled-tasks-in-api-process.md)（任务粒度与触发表达式由 ADR 0024 取代）
 - [ADR 0023：功能开关是产品能力，不是阶段或契约开关](./adr/0023-feature-switches-are-product-capabilities.md)
+- [ADR 0024：计划任务使用 UTC cron 与双入口频率](./adr/0024-scheduled-task-cron.md)

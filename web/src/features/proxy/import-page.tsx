@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, EmptyState, PageHeader, StatusBadge } from "../../components/primitives";
@@ -85,6 +85,7 @@ export function ProxyImportPage() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const [tab, setTab] = useState<"input" | "preview">("input");
+  const previewSequence = useRef(0);
 
   const validCount = preview?.entries.filter((entry) => entry.status === "valid").length ?? 0;
   const skippedCount = preview?.entries.filter((entry) => entry.status === "duplicate").length ?? 0;
@@ -96,18 +97,24 @@ export function ProxyImportPage() {
       setError(new Error("请先粘贴代理节点内容。"));
       return;
     }
+    const sequence = ++previewSequence.current;
+    const submitted = content;
     setPending(true);
     setError(undefined);
     setPreview(undefined);
     setResult(undefined);
     try {
-      setPreview(await proxyImportsApi.preview(content));
+      const result = await proxyImportsApi.preview(submitted);
+      // 内容在请求期间被修改时，旧预览不能成为当前内容的提交依据。
+      if (sequence !== previewSequence.current) return;
+      setPreview(result);
       setPhase("preview");
       setTab("preview");
     } catch (failure) {
+      if (sequence !== previewSequence.current) return;
       setError(failure);
     } finally {
-      setPending(false);
+      if (sequence === previewSequence.current) setPending(false);
     }
   }
 
@@ -168,6 +175,9 @@ export function ProxyImportPage() {
               rows={11}
               value={content}
               onChange={(event) => {
+                // 失效在途预览：允许立即重新发起，旧响应按序号丢弃。
+                previewSequence.current += 1;
+                setPending(false);
                 setContent(event.target.value);
                 setPreview(undefined);
                 setResult(undefined);

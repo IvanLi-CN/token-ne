@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	proxyman "github.com/xtls/xray-core/app/proxyman"
@@ -254,6 +255,78 @@ func TestRenderXHTTPRejectsUnknownOptions(t *testing.T) {
 			assertValidationPath(t, err, tc.wantPath)
 		})
 	}
+}
+
+// TestRenderXHTTPRejectsBuildInvalidExtra covers the semantic rules
+// conf.SplitHTTPConfig.Build applies after decoding; the type schema alone
+// accepts these values.
+func TestRenderXHTTPRejectsBuildInvalidExtra(t *testing.T) {
+	cases := []struct {
+		name     string
+		mode     string
+		extra    string
+		wantPath string
+	}{
+		{"GET outside packet-up", "stream-one", `{"uplinkHTTPMethod":"GET"}`, "transport.extra.uplinkHTTPMethod"},
+		{"uplink data cookie outside packet-up", "auto", `{"uplinkDataPlacement":"cookie"}`, "transport.extra.uplinkDataPlacement"},
+		{"bad padding placement", "auto", `{"xPaddingPlacement":"body"}`, "transport.extra.xPaddingPlacement"},
+		{"bad padding method", "auto", `{"xPaddingMethod":"rot13"}`, "transport.extra.xPaddingMethod"},
+		{"padding bytes disabled", "auto", `{"xPaddingBytes":"0-100"}`, "transport.extra.xPaddingBytes"},
+		{"xmux mutual exclusion", "auto", `{"xmux":{"maxConnections":4,"maxConcurrency":8}}`, "transport.extra.xmux"},
+		{"negative header limit", "auto", `{"serverMaxHeaderBytes":-1}`, "transport.extra.serverMaxHeaderBytes"},
+		{"bad session placement", "auto", `{"sessionPlacement":"body"}`, "transport.extra.sessionPlacement"},
+		{"bad seq placement", "auto", `{"seqPlacement":"body"}`, "transport.extra.seqPlacement"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := `{"network":"xhttp","mode":"` + tc.mode + `","extra":` + tc.extra + `}`
+			_, err := Render(xhttpDesired(transport, `{"mode":"none"}`, vlessCredentials()))
+			assertValidationPath(t, err, tc.wantPath)
+		})
+	}
+
+	// The packet-up mode makes the same options valid.
+	transport := `{"network":"xhttp","mode":"packet-up","extra":{"uplinkHTTPMethod":"GET","uplinkDataPlacement":"cookie"}}`
+	if _, err := Render(xhttpDesired(transport, `{"mode":"none"}`, vlessCredentials())); err != nil {
+		t.Fatalf("packet-up options rejected: %v", err)
+	}
+}
+
+func TestRenderShadowsocks2022Ciphers(t *testing.T) {
+	cases := []struct {
+		cipher string
+		keyLen int
+	}{
+		{"2022-blake3-aes-128-gcm", 16},
+		{"2022-blake3-aes-256-gcm", 32},
+		{"2022-blake3-chacha20-poly1305", 32},
+	}
+	for _, tc := range cases {
+		t.Run(tc.cipher, func(t *testing.T) {
+			d := Desired{
+				Profile: Profile{ID: testProfileID, Protocol: ProtocolShadowsocks, Server: "ss.example.test", Port: 8388,
+					Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`), InboundPort: 15001, Enabled: true},
+				Credentials: Credentials{Cipher: tc.cipher, Password: base64.StdEncoding.EncodeToString(make([]byte, tc.keyLen))},
+			}
+			objects, err := Render(d)
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			if got := objects.Outbound.GetProxySettings().GetType(); !strings.Contains(got, "shadowsocks_2022") {
+				t.Fatalf("outbound settings type = %q, want the 2022 client config", got)
+			}
+		})
+	}
+	if !IsSupportedShadowsocksCipher("2022-blake3-aes-128-gcm") || IsSupportedShadowsocksCipher("rc4-md5") {
+		t.Fatal("the cipher predicate does not match the renderer allowlist")
+	}
+	d := Desired{
+		Profile: Profile{ID: testProfileID, Protocol: ProtocolShadowsocks, Server: "ss.example.test", Port: 8388,
+			Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`), InboundPort: 15001, Enabled: true},
+		Credentials: Credentials{Cipher: "rc4-md5", Password: "secret"},
+	}
+	_, err := Render(d)
+	assertValidationPath(t, err, "credentials.cipher")
 }
 
 func TestRenderExistingTransportsUnchanged(t *testing.T) {

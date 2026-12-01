@@ -16,6 +16,7 @@ export const queryKeys = {
   upstreams: ["upstreams"] as const,
   egressProxies: ["egress-proxies"] as const,
   proxySubscriptions: ["proxy-subscriptions"] as const,
+  proxySubscriptionURL: (id: string) => ["proxy-subscription-url", id] as const,
   planTasks: ["plan-tasks"] as const,
   scheduledTasks: ["scheduled-tasks"] as const,
   scheduledTaskRuns: (key: string) => ["scheduled-tasks", key, "runs"] as const,

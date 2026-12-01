@@ -24,6 +24,7 @@ type refreshFakeStore struct {
 	subs         []store.ProxySubscription
 	runStarts    int
 	taskFinishes int
+	auditIDs     []string
 }
 
 func (f *refreshFakeStore) ProxySubscription(context.Context, string) (store.ProxySubscription, error) {
@@ -38,18 +39,24 @@ func (f *refreshFakeStore) ProxySubscriptions(context.Context) ([]store.ProxySub
 	}
 	return []store.ProxySubscription{f.sub}, nil
 }
-func (f *refreshFakeStore) ApplyProxySubscriptionRefresh(context.Context, string, []proxyimport.Node, int, []byte, store.Audit) (store.ProxySubscriptionRefreshResult, error) {
+func (f *refreshFakeStore) ApplyProxySubscriptionRefresh(_ context.Context, _ string, _ []proxyimport.Node, _ int, _ []byte, a store.Audit) (store.ProxySubscriptionRefreshResult, error) {
+	f.auditIDs = append(f.auditIDs, a.ID)
 	f.applied = true
 	f.appliedCount++
 	return store.ProxySubscriptionRefreshResult{Discovered: 1, Added: 1}, nil
 }
-func (f *refreshFakeStore) RecordProxySubscriptionRefresh(_ context.Context, _ string, success bool, _ *string, _ store.Audit) error {
+func (f *refreshFakeStore) RecordProxySubscriptionRefresh(_ context.Context, _ string, success bool, _ *string, a store.Audit) error {
+	f.auditIDs = append(f.auditIDs, a.ID)
 	f.updated, f.success = true, success
 	return nil
 }
-func (f *refreshFakeStore) FinishScheduledTask(_ context.Context, _ string, _ bool, _ *string, next *time.Time, _ store.Audit) error {
+func (f *refreshFakeStore) FinishScheduledTask(_ context.Context, _ string, _ bool, _ *string, next *time.Time, _ *time.Time, a store.Audit) error {
+	f.auditIDs = append(f.auditIDs, a.ID)
 	f.nextRunAt = next
 	f.taskFinishes++
+	return nil
+}
+func (f *refreshFakeStore) RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error {
 	return nil
 }
 func (f *refreshFakeStore) ClaimScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error) {
@@ -91,7 +98,7 @@ func TestRefreshAppliesAndSchedules(t *testing.T) {
 	}
 }
 
-func TestRefreshFailureKeepsBackoff(t *testing.T) {
+func TestManualRefreshFailureKeepsSchedule(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -104,6 +111,31 @@ func TestRefreshFailureKeepsBackoff(t *testing.T) {
 	}
 	if repo.applied || !repo.updated || repo.success || repo.finished != "failed" || repo.nextRunAt == nil {
 		t.Fatalf("failure did not record: %+v", repo)
+	}
+	for _, id := range repo.auditIDs {
+		if id != "" {
+			t.Fatalf("refresh reused pre-generated audit ID %q", id)
+		}
+	}
+}
+
+func TestScheduledFailureUsesBackoff(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	now := time.Now()
+	task := store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), IntervalSeconds: 3600, CronExpression: "0 * * * *", Enabled: true, ConsecutiveFailures: 1, LastStartedAt: &now}
+	repo := &refreshFakeStore{sub: store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 3600, Enabled: true}, rawURL: server.URL}
+	service := &Service{Store: repo, AllowPrivate: true}
+	if _, err := service.refresh(context.Background(), "sub-1", "scheduled", store.Audit{}, true, task); err == nil {
+		t.Fatal("expected refresh failure")
+	}
+	if repo.nextRunAt == nil {
+		t.Fatal("missing next run")
+	}
+	if d := time.Until(*repo.nextRunAt); d < 90*time.Second || d > 3*time.Minute {
+		t.Fatalf("scheduled backoff = %s", d)
 	}
 }
 

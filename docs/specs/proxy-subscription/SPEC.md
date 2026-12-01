@@ -14,7 +14,7 @@
 ## Terms and Interfaces
 
 - **Proxy subscription**（代理订阅）：管理员保存的一条订阅 URL，它按 UTC cron 计划被控制面抓取并解析成**Subscription node**；URL 本身是凭据。
-- **Subscription node**（订阅节点）：订阅响应中的一个节点。它被物化为一条 **Egress proxy profile**，来源为 `subscription`；连接字段只由刷新写入，不提供逐条编辑。
+- **Subscription node**（订阅节点）：订阅响应中的一个节点。它被物化为一条 **Egress proxy**，来源为 `subscription`；连接字段只由刷新写入，不提供逐条编辑。
 - **Manual proxy node**（手工节点）：管理员粘贴导入或逐条创建的节点，来源为 `manual`；连接字段可编辑。
 - **Node identity**（节点身份）：订阅节点的身份是 `subscription_id + 规范化显示名`；手工节点的身份是规范化端点与凭据哈希（协议、服务器、端口、传输/TLS、凭据）。身份用于刷新时原地更新，不足以用显示名稳定识别的手工节点不会被错误合并。
 - **Source state**（来源状态）：订阅节点在最近一次成功刷新中的状态，`active` 表示仍出现在订阅中，`missing` 表示已消失但出站代理行和上游绑定仍保留。手工节点恒为 `active`。
@@ -29,10 +29,11 @@
 
 - 订阅节点和手工节点 MUST 都物化为 `egress_proxies` 行，MUST NOT 引入第二套节点表或第二套上游绑定路径。
 - `egress_proxies` MUST 增加 `source`（`manual`/`subscription`）、`subscription_id`、`node_key`、`source_name`、`source_state`、`last_seen_at`。`source_name` 是订阅中的原始显示名；`name` 是控制面显示名，订阅节点默认使用 `<subscription.name> / <source_name>`。
-- `source = subscription` 时 `subscription_id` MUST 非空；`source = manual` 时 `subscription_id` MUST 为空。`(subscription_id, node_key)` 在订阅节点范围内 MUST 唯一。
+- `source = subscription` 时 `subscription_id` MUST 非空；`source = manual` 时 `subscription_id` MUST 为空。`(subscription_id, node_key)` 在订阅节点范围内 MUST 唯一；历史 `node_key` 为空的旧行由部分唯一索引排除。
 - 导入和刷新新增的出站代理 MUST 默认停用。管理员显式启用的订阅节点才进入 Xray 运行态。
 - 订阅节点的连接字段（协议、服务器、端口、凭据、传输/TLS）MUST 只由刷新写入；管理员 MAY 修改本地显示名、启用状态，MAY 测试，MUST NOT 单条删除。修改连接字段 MUST 返回 `422 egress_profile_read_only`，单条删除 MUST 返回 `409 egress_profile_managed`，`source_state=missing` 时启用 MUST 返回 `409 egress_profile_missing`。手工节点保持现有完整 CRUD。
-- `node_key` MUST 非空。订阅节点的 `node_key` 是规范化显示名；手工节点的 `node_key` 是协议、服务器、端口、传输/TLS 与凭据的规范化哈希。手工 CRUD 命中同一 `node_key` MUST 返回 `409 egress_profile_duplicate`；批量导入内命中同一身份 MUST 标记 `duplicate` 并跳过。
+- 新写入行的 `node_key` MUST 非空。订阅节点的 `node_key` 是规范化显示名；手工节点的 `node_key` 是协议、服务器、端口、传输/TLS 与凭据的规范化哈希，空凭据对象与缺失凭据 MUST 规范化为同一形式。手工 CRUD 命中同一 `node_key` MUST 返回 `409 egress_profile_duplicate`；批量导入内命中同一身份 MUST 标记 `duplicate` 并跳过。
+- `node_key` 的迁移 MUST NOT 要求既有行在迁移时立即非空：迁移保留可空列和 `node_key is not null` 的部分唯一索引，应用启动时 best-effort 解密凭据并回填既有手工行。回填成功后才参与唯一性约束；解密失败或身份冲突 MUST 记录告警并保留 NULL，由应用层继续拒绝新的重复身份，不得伪造 `node_key`；其他数据库错误仍 MUST 使启动失败。行为不得依赖迁移时回填。
 - 出站代理被删除时 MUST 释放其端口；订阅节点只能随订阅删除而被删除，且删除订阅前 MUST 保证其没有节点被上游绑定。
 - Inputs: 批量导入结果、订阅刷新结果、管理员编辑请求。
 - Outputs: 来源可解释、绑定路径唯一、刷新可原地更新的一条出站代理。
@@ -52,12 +53,13 @@
 ### REQ-PRX-003 — 手工批量导入
 
 - 系统 MUST 接受一次粘贴的 Raw URI 多行、Base64 整段和 Clash YAML；单条节点就是只有一行的批量导入。
-- 解析 MUST 支持现有协议：HTTP CONNECT、SOCKS5（含 `socks5h` 别名）、Shadowsocks、VMess、VLESS、Trojan；Clash YAML MUST 只读取 `proxies` 数组，MUST 忽略 `proxy-groups`、`rules`、`proxy-providers`、`smux`、`dialer-proxy` 和其他顶层键。
+- 解析 MUST 支持现有协议：HTTP CONNECT、SOCKS5（含 `socks5h` 别名）、Shadowsocks（AEAD 与 `2022-blake3-*`）、VMess、VLESS、Trojan；Clash YAML MUST 只读取 `proxies` 数组，MUST 忽略 `proxy-groups`、`rules`、`proxy-providers`、`smux`、`dialer-proxy` 和其他顶层键。
 - 导入 MUST 先预览，再提交：预览返回每个条目的行号、显示名、协议、服务器、端口、传输/TLS 摘要、`has_credentials`、`valid`/`error`；MUST NOT 返回密码、UUID、完整分享链接或完整订阅 URL。
-- 提交 MUST 采用部分成功：有效条目创建为来源 `manual`、默认停用的出站代理；无效条目返回逐条错误；重复身份跳过并标记 `duplicate`。没有有效条目时 MUST 返回 `422 proxy_import_empty`，且不写入任何行。
+- 提交 MUST 采用部分成功：有效条目创建为来源 `manual`、默认停用的出站代理；无效条目返回逐条错误；重复身份跳过并标记 `duplicate`；名称与既有代理冲突的条目逐条标记 `conflict`，MUST NOT 整体报成存储不可用。没有有效条目时 MUST 返回 `422 proxy_import_empty`，且不写入任何行。
 - 手工节点身份 MUST 使用规范化端点与凭据哈希（协议、小写主机、端口、传输/TLS 规范 JSON、凭据）；同一身份重复粘贴 MUST 去重，不同凭据视为不同节点。
 - 网络连通性 MUST NOT 作为导入门槛；测试是独立操作，MUST 并发上限 5，单节点测试复用现有 `POST /api/egress-proxies/{id}/test` 语义。
-- 单次导入 MUST 限制 500 条、请求体 2 MiB；超过条数 MUST 返回 `422 proxy_import_too_many`，超过体积 MUST 返回 `413 payload_too_large`，不得截断后静默导入。
+- 导入条目与手工创建 MUST 使用同一字段上限：显示名 1–128 字符，服务器 1–255 字符且不含空白或控制字符；超限条目 MUST 逐条拒绝，不得截断或写入。
+- 预览和提交 MUST 都限制解析条目总数为 500（有效节点加逐条问题）、请求体 2 MiB；超过条目数 MUST 返回 `422 proxy_import_too_many` 且不返回超大逐条结果，超过体积 MUST 返回 `413 payload_too_large`；不得截断后静默导入。
 - Inputs: 粘贴文本、格式自动识别、预览/提交请求。
 - Outputs: 逐条结果、部分成功、不会泄露凭据。
 
@@ -68,9 +70,9 @@
 - 同一 URL 指纹在活动订阅中 MUST 唯一；重复创建返回 `409 proxy_subscription_url_exists`。
 - 刷新频率 MUST 使用五段 crontab 表达式并按 UTC 解释；默认 `0 * * * *`（每小时），预设覆盖 5/15/30 分钟、每小时、每 6 小时和每天 03:00。创建、更新和刷新 MUST 计算下一次计划时间并写入计划任务。
 - 旧客户端的 `interval_seconds` MUST 只作为兼容输入：仅接受能无损映射为 cron 的整分钟间隔（如 300、900、3600、21600、86400），否则返回 `422`；响应中的 `interval_seconds` 是 cron 的兼容投影（下限 300 秒、上限 7 天），不是第二套可编辑频率。
-- 订阅页和计划任务页编辑的是同一个全局 `cron_expression`；任一入口保存后 MUST 同步任务、全部订阅的兼容投影和 `next_run_at`。
+- 订阅页和计划任务页编辑的是同一个全局 `cron_expression`；任一入口保存后 MUST 同步任务、全部订阅的兼容投影和 `next_run_at`。订阅响应的 `next_run_at` MUST 在该订阅停用时为 `null`；启用时返回全局任务的下一次计划时间。
 - 停用订阅 MUST 停止计划刷新并保留全部节点和绑定；手动刷新仍可用。删除订阅时若其任一节点被上游绑定 MUST 返回 `409 proxy_subscription_bound`；无绑定时 MUST 删除订阅和其节点，但 MUST NOT 删除全局订阅更新任务。
-- 手动刷新 MUST 通过 `POST /api/proxy-subscriptions/{id}/refresh` 执行，整体预算 60 秒；已有刷新在途时 MUST 返回 `409 proxy_subscription_running`。手动刷新与计划刷新共用同一租约。
+- 手动刷新 MUST 通过 `POST /api/proxy-subscriptions/{id}/refresh` 执行；handler MUST 使用 60 秒执行预算（抓取本身仍受 10 秒超时约束），超预算按超时失败。已有刷新在途时 MUST 返回 `409 proxy_subscription_running`；租约是全局订阅更新任务租约，因此任一订阅或全局任务在途都视为冲突。手动刷新与计划刷新共用同一租约。
 - 订阅行的手动刷新 MUST 作为全局订阅更新任务的一次 `manual` 执行记录，MUST NOT 创建按订阅拆分的任务；未到期时 MUST NOT 改变全局下一次 cron 时间，消费已到期槽位时推进到下一个匹配时间。
 - Inputs: 订阅 CRUD、URL、cron 频率、启停、手动刷新。
 - Outputs: 可计划、可脱敏展示、不会泄漏订阅凭据的订阅记录。
@@ -79,10 +81,10 @@
 
 - 抓取 MUST 只接受 `http`/`https`；默认只允许 `https`，仅当 `ALLOW_PRIVATE_UPSTREAMS=true` 时允许 `http`、loopback 和私网地址。
 - 抓取 MUST 使用 10 秒超时、最多 3 次重定向、2 MiB 响应体上限、仅接受 2xx；每次重定向后的目标 MUST 重新满足协议和地址策略；MUST NOT 转发自定义 Header。
-- 格式识别顺序 MUST 为：出现 `proxies:` 或可解析的 YAML mapping 时按 Clash；出现 `://` 行时按 Raw；否则按 Base64 解码后再按 Raw。Base64 MUST 支持标准/URL-safe 和有无 padding。
+- 格式识别顺序 MUST 为：出现 Clash 顶层结构键（至少 `proxies`，以及 `proxy-groups`、`proxy-providers`、`rules` 等）时按 Clash；否则出现含 `://` 的行时按 Raw；否则按 Base64 解码后再按 Raw。Base64 MUST 支持标准/URL-safe 和有无 padding。任意可解析的 YAML mapping 本身不构成 Clash，显示名中的 `: ` 也不得使 Raw 链接被误判。旧式 `ss://<base64>` 的载荷 MUST 按原样解码；末尾 `/` 属于 Base64 字符，MUST NOT 在解码前裁剪。
 - 订阅响应中没有任何可解析节点时 MUST 视为刷新失败，保留上一次成功快照，不把“空订阅”解释为删除全部节点。单次解析结果超过 1000 个节点时 MUST 整次失败并保留上次快照，返回 `422 proxy_subscription_too_many_nodes`，不得截断后应用前 1000 条。
 - 解析 MUST 保留 XP 当前默认传输：VLESS `type=xhttp`/`net=xhttp`、`path`、`host`、`mode` 和 `extra`（含 `xmux`）；Raw URI 的 `extra` MUST 只 percent-decode 一次；Clash 的 `xhttp-opts` MUST 映射到同一传输字段。`alpn` MUST 保留用于身份和 TLS/XHTTP 映射。
-- SS2022 Clash 条目中的 `smux` MUST 被解析并忽略；它是 Mihomo 客户端策略，不是 Xray 客户端字段，MUST NOT 写入出站代理，也 MUST NOT 导致条目被拒绝。
+- SS2022 Clash 条目中的 `smux` MUST 被解析并忽略；它是 Mihomo 客户端策略，不是 Xray 客户端字段，MUST NOT 写入出站代理，也 MUST NOT 导致条目被拒绝。Raw 或 Clash gRPC 条目中的 `mode`（例如 `gun`、`multi`）同样不是 Xray 客户端字段，MUST 被忽略而不是拒绝；`grpc-opts` 的服务名映射到 `service_name`。
 - 显示名 MUST 取自 Raw URI 的 `#name` 或 Clash 的 `name`；空名 MUST 使用 `protocol://server:port` 作为回退。同一订阅内规范化显示名重复的节点 MUST 逐条拒绝并标记 `duplicate_name`，不得静默加后缀。
 - Inputs: 订阅 URL 或粘贴文本。
 - Outputs: 规范化节点列表、逐条安全错误、可重放的刷新结果。
@@ -102,7 +104,7 @@
 
 ### REQ-PRX-007 — XHTTP/XMUX 传输
 
-- `transport.network` MUST 增加 `xhttp`；`transport` MUST 增加 `mode` 和 `extra`。`mode` 取值 MUST 限于 `auto`、`packet-up`、`stream-up`、`stream-one`，缺省为 `auto`。
+- `transport.network` MUST 增加 `xhttp`；`transport` MUST 增加 `mode` 和 `extra`。`mode` 取值 MUST 限于 `auto`、`packet-up`、`stream-up`、`stream-one`，缺省为 `auto`。`mode` 和 `extra` MUST 只出现在 `network=xhttp`；其他传输携带它们 MUST 返回 `422`，不得静默忽略后保存。
 - `xhttp` MUST 只对 VLESS 开放；其他协议使用 `xhttp` MUST 返回 `422 transport.network`。
 - XHTTP MUST 支持 `host`、`path` 和 `extra`；`extra` MUST 是 JSON object，只接受 XP 会输出的字段集，至少包括 `xmux` 及其 `max-connections`、`max-concurrency`、`c-max-reuse-times`、`h-max-request-times`、`h-max-reusable-secs`、`h-keep-alive-period`；未知字段 MUST 返回 `422`，不得透传后静默忽略。
 - XHTTP+REALITY MUST 被允许，并 MUST 允许携带 `alpn`；Xray 的 REALITY 配置没有 ALPN 字段时，`alpn` MUST 保留在规范化节点/身份中，但 MUST NOT 被塞入不支持的 `realitySettings` 字段。非 XHTTP 的 REALITY 仍按现有契约拒绝 `alpn`。传输行为 MUST 由 `xhttpSettings` 和现有 TLS/REALITY 映射决定。
@@ -132,10 +134,10 @@
 ### REQ-PRX-009 — 管理界面与入口
 
 - 主导航的系统子导航 MUST 增加一级项 `代理`，路径 `/system/proxy`；页面 MUST 包含连续的「订阅」「添加的代理」「全部代理」三个锚点区域。
-- `代理` 页 MUST 提供订阅列表（名称、脱敏 URL、全局更新频率、启停、最近/下次刷新、最近结果、节点数、立即刷新、删除）和订阅创建/编辑抽屉。脱敏 URL MUST 保留完整域名和端口；行内 MUST 提供显式「显示」与「复制」动作，完整 URL 由单独回显端点读取。编辑时留空表示保留原 URL；编辑时频率使用预设 + 自定义 cron，与计划任务页共享同一计划；创建时沿用当前全局频率。
+- `代理` 页 MUST 提供订阅列表（名称、脱敏 URL、全局更新频率、启停、最近/下次刷新、最近结果、节点数、立即刷新、删除）。订阅创建/编辑 MUST 使用独立页面 `/system/proxy/subscriptions/new` 与 `/system/proxy/subscriptions/:subscription_id/edit`，不得使用抽屉；页面上方编辑名称、URL、启停和验证预览，下方显示当前节点预览，移动端用「编辑 / 节点预览」分段切换。脱敏 URL MUST 保留完整域名和端口；行内 MUST 提供显式「显示」与「复制」动作，完整 URL 由单独回显端点读取。编辑时留空表示保留原 URL；编辑已有订阅时频率使用预设 + 自定义 cron，与计划任务页共享同一计划；创建时沿用当前全局频率。
 - 「添加的代理」MUST 只列出手工创建或批量导入的 `manual` 代理，并提供创建手工出站代理、批量导入、测试、启用/停用、编辑和删除。
 - 「全部代理」MUST 汇总 `manual` 与 `subscription` 来源的全部代理，并支持关键字、来源（手工添加 + 每个订阅）、协议和状态筛选；列表显示来源、名称、协议、服务器、启用状态、有效启用、来源状态、运行态、端口、绑定上游和最近测试。订阅节点 MUST 显示 `subscription` 来源和只读连接字段，并保留别名、启停和测试操作。
-- 批量导入 MUST 使用两阶段对话框：粘贴/预览/提交；预览逐条显示有效性和安全摘要，提交显示新增、跳过、拒绝计数。MUST NOT 显示密码、UUID 或完整链接。
+- 批量导入 MUST 使用独立页面 `/system/proxy/import` 的两阶段流程：粘贴/预览/提交；预览逐条显示有效性和安全摘要，提交显示新增、跳过、拒绝计数。MUST NOT 使用抽屉或对话框承载该多字段流程，MUST NOT 显示密码、UUID 或完整链接。
 - 上游编辑页 MUST 保留 `egress_proxy_id` 绑定选择器，列出所有出站代理；订阅节点不可用时 MUST 显示「不可用」和原因，MUST NOT 显示为直连。Upstreams 页 MUST NOT 再承载完整代理列表，只提供绑定和跳转到 `/system/proxy` 的链接。
 - `系统 -> 代理` 入口 MUST 始终存在，不受功能开关影响；功能开关 MUST NOT 隐藏导航、路由或页面。Xray overlay 未部署时页面仍可用，但启用出站代理 MUST 因网络门禁失败并返回结构化错误。
 - Web demo MUST 覆盖新页面、订阅列表、添加的代理/全部代理筛选、导入预览和只读订阅节点状态，使用合成数据；不得出现真实订阅 URL、token、节点凭据或代理地址。
@@ -157,7 +159,7 @@
 
 - Method: 用 Raw、Base64、Clash 三种 fixture 和 XP 当前 VLESS XHTTP/SS2022 形态执行预览与提交；覆盖重复身份、空名、重名、无效协议、超限输入，以及既有手工出站代理的 `node_key` 回填。
 - covers: `REQ-PRX-001`, `REQ-PRX-003`, `REQ-PRX-005`, `REQ-PRX-007`
-- Pass condition: 三种格式都能解析；有效条目被创建为停用出站代理；无效条目逐条报告；重复身份不重复创建，不同凭据视为不同节点；既有手工行回填后可被唯一索引约束；响应、日志和事件中没有密码、UUID 或完整链接。
+- Pass condition: 三种格式都能解析；有效条目被创建为停用出站代理；无效条目逐条报告；重复身份不重复创建，不同凭据视为不同节点；既有手工行成功回填后可被部分唯一索引约束，解密失败或冲突行保留 NULL 并产生告警；响应、日志和事件中没有密码、UUID 或完整链接。
 
 ### VER-PRX-002
 
@@ -185,9 +187,9 @@
 
 ### VER-PRX-006
 
-- Method: Web 组件与路由测试覆盖 `/system/proxy`、订阅抽屉、导入预览/提交、只读订阅节点、缺失节点徽标、Upstreams 绑定与旧区域移除；demo mock 覆盖新 API。
+- Method: Web 组件与路由测试覆盖 `/system/proxy`、订阅独立创建/编辑页、独立导入页的预览/提交、只读订阅节点、缺失节点徽标、Upstreams 绑定与旧区域移除；demo mock 覆盖新 API。
 - covers: `REQ-PRX-001`, `REQ-PRX-009`
-- Pass condition: 系统子导航只有一个“代理”入口；页面可完成订阅和导入流程；订阅节点连接字段不可编辑；上游绑定不可用时显示不可用；demo 无真实 URL/凭据且未覆盖的 API fail-closed。
+- Pass condition: 系统子导航包含“代理”和“计划任务”入口；页面可完成订阅和导入流程；订阅编辑器与导入器是独立页面而非抽屉/对话框；订阅节点连接字段不可编辑；上游绑定不可用时显示不可用；demo 无真实 URL/凭据且未覆盖的 API fail-closed。
 
 ### VER-PRX-007
 
@@ -203,10 +205,4 @@
 
 ## Visual Evidence
 
-![系统 → 代理：订阅、添加的代理与全部代理](./assets/system-proxy.png)
-
-![新增代理订阅抽屉](./assets/subscription-drawer.png)
-
-![批量导入代理节点](./assets/import-dialog.png)
-
-![系统 → 计划任务](./assets/scheduled-tasks.png)
+![系统 → 计划任务：任务列表与聚合执行记录](./assets/scheduled-tasks.png)

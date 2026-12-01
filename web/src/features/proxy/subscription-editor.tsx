@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleHelp } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
 import {
@@ -25,8 +25,17 @@ function ValidationPreview({ result }: { result: ProxyImportView }) {
   return (
     <div role="status" aria-label="订阅验证结果" className="grid gap-2">
       <p>
-        <StatusBadge tone={valid.length > 0 ? "success" : "warning"}>验证通过</StatusBadge>
-        {` 格式 ${result.format} · 可解析节点 ${valid.length} 条`}
+        {valid.length > 0 ? (
+          <>
+            <StatusBadge tone="success">验证通过</StatusBadge>
+            {` 格式 ${result.format} · 可解析节点 ${valid.length} 条`}
+          </>
+        ) : (
+          <>
+            <StatusBadge tone="warning">未解析到有效节点</StatusBadge>
+            {` 格式 ${result.format}`}
+          </>
+        )}
       </p>
       {valid.slice(0, 5).map((entry, index) => (
         <p key={`${entry.line ?? index}-${entry.name ?? index}`} className="muted text-sm">
@@ -166,7 +175,21 @@ function SubscriptionForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const [tab, setTab] = useState<"edit" | "preview">("edit");
+  const [dirty, setDirty] = useState(false);
+  // URL 由 loader 异步读取；只在用户尚未编辑时跟随新读取结果。
+  const [urlDirty, setUrlDirty] = useState(false);
+  const validateSequence = useRef(0);
   const editing = Boolean(subscription);
+
+  useEffect(() => {
+    if (!urlDirty) setUrl(initialURL);
+  }, [initialURL, urlDirty]);
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
 
   const nodes = useQuery({
     queryKey: queryKeys.egressProxies,
@@ -176,18 +199,31 @@ function SubscriptionForm({
   const subscriptionNodes =
     nodes.data?.filter((node) => node.subscription_id === subscription?.id) ?? [];
 
+  function invalidateValidation() {
+    validateSequence.current += 1;
+    setValidation(undefined);
+    setValidating(false);
+  }
+
   async function validate() {
     if (validating) return;
+    const target = url.trim();
+    if (!target) return;
+    const sequence = ++validateSequence.current;
     setValidating(true);
     setError(undefined);
     setValidation(undefined);
     try {
-      setValidation(await proxySubscriptionsApi.validate(url.trim()));
+      const result = await proxySubscriptionsApi.validate(target);
+      // URL 在请求期间被修改时，旧结果不能覆盖当前表单状态。
+      if (sequence !== validateSequence.current) return;
+      setValidation(result);
       setTab("preview");
     } catch (failure) {
+      if (sequence !== validateSequence.current) return;
       setError(failure);
     } finally {
-      setValidating(false);
+      if (sequence === validateSequence.current) setValidating(false);
     }
   }
 
@@ -217,7 +253,15 @@ function SubscriptionForm({
         client.invalidateQueries({ queryKey: queryKeys.egressProxies }),
         client.invalidateQueries({ queryKey: queryKeys.scheduledTasks }),
         client.invalidateQueries({ queryKey: queryKeys.upstreams }),
+        ...(subscription
+          ? [
+              client.invalidateQueries({
+                queryKey: queryKeys.proxySubscriptionURL(subscription.id),
+              }),
+            ]
+          : []),
       ]);
+      setDirty(false);
       void navigate("/system/proxy#subscriptions", { replace: true });
     } catch (failure) {
       setError(failure);
@@ -266,7 +310,10 @@ function SubscriptionForm({
                     required
                     maxLength={100}
                     value={name}
-                    onChange={(event) => setName(event.target.value)}
+                    onChange={(event) => {
+                      setName(event.target.value);
+                      setDirty(true);
+                    }}
                     aria-invalid={fieldInvalid(error, "name")}
                   />
                 </Field>
@@ -290,7 +337,9 @@ function SubscriptionForm({
                       onBlur={() => setUrlFocused(false)}
                       onChange={(event) => {
                         setUrl(event.target.value);
-                        setValidation(undefined);
+                        setUrlDirty(true);
+                        setDirty(true);
+                        invalidateValidation();
                       }}
                       aria-invalid={fieldInvalid(error, "url")}
                     />
@@ -300,7 +349,14 @@ function SubscriptionForm({
               <div className="grid gap-4 sm:grid-cols-3 sm:items-start">
                 <div className="flex min-h-10 items-center gap-3">
                   <span className="field-label">启用计划刷新</span>
-                  <Switch checked={enabled} label="启用计划刷新" onChange={setEnabled} />
+                  <Switch
+                    checked={enabled}
+                    label="启用计划刷新"
+                    onChange={(next) => {
+                      setEnabled(next);
+                      setDirty(true);
+                    }}
+                  />
                 </div>
                 {subscription && (
                   <>
@@ -409,8 +465,11 @@ function SubscriptionForm({
 
 function SubscriptionEditorLoader({ subscription }: { subscription: ProxySubscription }) {
   const fullURL = useQuery({
-    queryKey: ["proxy-subscription-url", subscription.id],
+    queryKey: queryKeys.proxySubscriptionURL(subscription.id),
     queryFn: () => proxySubscriptionsApi.revealURL(subscription.id),
+    // URL 是凭据：编辑页每次进入都重新读取，避免保存后重开仍显示旧 URL。
+    staleTime: 0,
+    gcTime: 0,
   });
   if (fullURL.isPending) {
     return (

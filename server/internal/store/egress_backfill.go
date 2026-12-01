@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
@@ -46,15 +47,17 @@ from egress_proxies where source='manual' and node_key is null`)
 		if len(item.ciphertext) > 0 {
 			plain, err := auth.Decrypt(master, item.ciphertext, item.nonce)
 			if err != nil {
-				return err
+				slog.Warn("egress profile credentials cannot be decrypted; leaving node_key unset", "id", item.id, "error", err)
+				continue
 			}
 			item.node.Credentials = json.RawMessage(plain)
 			item.node.HasCredentials = true
 		}
-		if _, err := s.Pool.Exec(ctx, "update egress_proxies set node_key=$2 where id=$1", item.id, proxyimport.Identity(item.node)); err != nil {
-			// A legacy duplicate must not prevent startup; leave it NULL so the
-			// next import can still be checked by the application layer.
+		if _, err := s.Pool.Exec(ctx, "update egress_proxies set node_key=$2 where id=$1 and node_key is null", item.id, proxyimport.Identity(item.node)); err != nil {
+			// A legacy duplicate must not prevent startup; leave it NULL and make
+			// the collision visible to operators for manual reconciliation.
 			if normalized := normalize(err); normalized == ErrConflict || normalized == ErrEgressProfileDuplicate {
+				slog.Warn("egress profile has a duplicate node identity; leaving node_key unset", "id", item.id)
 				continue
 			}
 			return err

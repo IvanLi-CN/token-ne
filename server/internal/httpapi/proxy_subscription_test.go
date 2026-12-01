@@ -4,25 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
+	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
 type subscriptionRepo struct {
 	*egressRepo
-	subs  map[string]store.ProxySubscription
-	tasks map[string]store.ScheduledTask
-	runs  map[string][]store.ScheduledTaskRun
+	subs   map[string]store.ProxySubscription
+	tasks  map[string]store.ScheduledTask
+	runs   map[string][]store.ScheduledTaskRun
+	rawURL string
+	audits map[string]bool
 }
 
 func newSubscriptionRepo() *subscriptionRepo {
-	return &subscriptionRepo{egressRepo: newEgressRepo(), subs: map[string]store.ProxySubscription{}, tasks: map[string]store.ScheduledTask{}, runs: map[string][]store.ScheduledTaskRun{}}
+	return &subscriptionRepo{egressRepo: newEgressRepo(), subs: map[string]store.ProxySubscription{}, tasks: map[string]store.ScheduledTask{}, runs: map[string][]store.ScheduledTaskRun{}, audits: map[string]bool{}}
 }
 
 func (r *subscriptionRepo) ProxySubscriptions(context.Context) ([]store.ProxySubscription, error) {
@@ -50,7 +55,7 @@ func (r *subscriptionRepo) ProxySubscriptionByFingerprint(_ context.Context, fin
 	return store.ProxySubscription{}, store.ErrNotFound
 }
 
-func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.ProxySubscription, create bool, _ store.Audit) (store.ProxySubscription, error) {
+func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.ProxySubscription, create bool, cron string, _ store.Audit) (store.ProxySubscription, error) {
 	if create {
 		p.Created = time.Now().UTC()
 	} else {
@@ -63,7 +68,7 @@ func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.Prox
 	p.Updated = time.Now().UTC()
 	r.subs[p.ID] = p
 	task := store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), Kind: "proxy.subscription.refresh",
-		IntervalSeconds: p.IntervalSeconds, CronExpression: "0 * * * *", Enabled: p.Enabled}
+		IntervalSeconds: p.IntervalSeconds, CronExpression: cron, Enabled: true}
 	if p.Enabled {
 		next := time.Now().Add(time.Duration(p.IntervalSeconds) * time.Second)
 		task.NextRunAt = &next
@@ -147,9 +152,126 @@ func (r *subscriptionRepo) ProxySubscriptionNodeCount(context.Context, string) (
 	return 0, nil
 }
 
+func (r *subscriptionRepo) ProxySubscriptionNodeCounts(_ context.Context, ids []string) (map[string]int, error) {
+	out := make(map[string]int, len(ids))
+	for _, id := range ids {
+		out[id] = 0
+	}
+	return out, nil
+}
+
 func (r *subscriptionRepo) ProxySubscriptionURL(context.Context, string, []byte) (string, error) {
+	if r.rawURL != "" {
+		return r.rawURL, nil
+	}
 	return "https://example.com/api/sub/token", nil
 }
+
+func (r *subscriptionRepo) checkAudit(a store.Audit) error {
+	if a.ID == "" {
+		return nil
+	}
+	if r.audits[a.ID] {
+		return store.ErrConflict
+	}
+	r.audits[a.ID] = true
+	return nil
+}
+
+func (r *subscriptionRepo) ApplyProxySubscriptionRefresh(_ context.Context, _ string, _ []proxyimport.Node, _ int, _ []byte, a store.Audit) (store.ProxySubscriptionRefreshResult, error) {
+	if err := r.checkAudit(a); err != nil {
+		return store.ProxySubscriptionRefreshResult{}, err
+	}
+	return store.ProxySubscriptionRefreshResult{Discovered: 1, Added: 1}, nil
+}
+
+func (r *subscriptionRepo) RecordProxySubscriptionRefresh(_ context.Context, id string, success bool, lastError *string, a store.Audit) error {
+	if err := r.checkAudit(a); err != nil {
+		return err
+	}
+	p := r.subs[id]
+	p.LastRefreshAt = timePtr(time.Now().UTC())
+	if success {
+		p.LastSuccessAt = timePtr(time.Now().UTC())
+		p.LastError = nil
+		p.ConsecutiveFailures = 0
+	} else {
+		p.LastError = lastError
+		p.ConsecutiveFailures++
+	}
+	r.subs[id] = p
+	return nil
+}
+
+func (r *subscriptionRepo) FinishScheduledTask(_ context.Context, key string, success bool, lastError *string, next *time.Time, token *time.Time, a store.Audit) error {
+	if err := r.checkAudit(a); err != nil {
+		return err
+	}
+	task, ok := r.tasks[key]
+	if !ok || token == nil || task.LastStartedAt == nil || !task.LastStartedAt.Equal(*token) {
+		return store.ErrLeaseLost
+	}
+	if success {
+		task.LastStatus = stringPtr("succeeded")
+		task.ConsecutiveFailures = 0
+	} else {
+		task.LastStatus = stringPtr("failed")
+		task.LastError = lastError
+		task.ConsecutiveFailures++
+	}
+	task.NextRunAt = next
+	task.LeaseUntil = nil
+	r.tasks[key] = task
+	return nil
+}
+
+func (r *subscriptionRepo) RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error {
+	return nil
+}
+
+func (r *subscriptionRepo) ClaimScheduledTask(_ context.Context, key string, lease time.Duration) (store.ScheduledTask, bool, error) {
+	task, ok := r.tasks[key]
+	if !ok || (task.LeaseUntil != nil && task.LeaseUntil.After(time.Now())) {
+		return store.ScheduledTask{}, false, nil
+	}
+	now := time.Now().UTC()
+	task.LastStartedAt = &now
+	task.LeaseUntil = timePtr(now.Add(lease))
+	task.LastStatus = stringPtr("running")
+	r.tasks[key] = task
+	return task, true, nil
+}
+
+func (r *subscriptionRepo) ClaimDueScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error) {
+	return store.ScheduledTask{}, false, nil
+}
+
+func (r *subscriptionRepo) StartScheduledTaskRun(_ context.Context, key, trigger string) (store.ScheduledTaskRun, error) {
+	run := store.ScheduledTaskRun{ID: "run-" + strconv.Itoa(len(r.runs[key])+1), TaskKey: key, Trigger: trigger, Status: "running", StartedAt: time.Now().UTC(), Summary: json.RawMessage("{}")}
+	r.runs[key] = append(r.runs[key], run)
+	return run, nil
+}
+
+func (r *subscriptionRepo) FinishScheduledTaskRun(_ context.Context, runID, status string, summary any, errMessage *string) error {
+	for key, rows := range r.runs {
+		for i := range rows {
+			if rows[i].ID == runID {
+				rows[i].Status = status
+				rows[i].Error = errMessage
+				raw, _ := json.Marshal(summary)
+				rows[i].Summary = raw
+				r.runs[key] = rows
+				return nil
+			}
+		}
+	}
+	return store.ErrNotFound
+}
+
+func (r *subscriptionRepo) CleanupScheduledTaskRuns(context.Context, time.Time) error { return nil }
+
+func timePtr(value time.Time) *time.Time { return &value }
+func stringPtr(value string) *string     { return &value }
 
 func newSubscriptionHarness(t *testing.T) (http.Handler, config.Config, *http.Cookie, *subscriptionRepo) {
 	t.Helper()
@@ -212,11 +334,35 @@ func TestProxySubscriptionCRUD(t *testing.T) {
 		t.Fatalf("invalid task schedule: %d %s", w.Code, w.Body.String())
 	}
 
+	if w = request(h, cfg, cookie, "PUT", "/api/proxy-subscriptions/"+id, `{"name":"XP","url":"","enabled":false}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"next_run_at":null`) {
+		t.Fatalf("disabled subscription shape: %d %s", w.Code, w.Body.String())
+	}
+	if w = request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"Bad","url":"ftp://example.com/sub","enabled":true}`); w.Code != 422 || !strings.Contains(w.Body.String(), "proxy_subscription_url_invalid") {
+		t.Fatalf("invalid URL code: %d %s", w.Code, w.Body.String())
+	}
 	if w = request(h, cfg, cookie, "GET", "/api/proxy-subscriptions/"+id+"/url", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"url":"https://example.com/api/sub/token"`) {
 		t.Fatalf("reveal: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/proxy-subscriptions/{subscription_id}/url", "GET", w)
 	if w = request(h, cfg, cookie, "DELETE", "/api/proxy-subscriptions/"+id, ""); w.Code != 204 {
 		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProxySubscriptionRefreshApplies(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("vless://11111111-1111-4111-8111-111111111111@proxy.example.com:443?encryption=none&security=tls&type=tcp#Test\n"))
+	}))
+	defer server.Close()
+	h, cfg, cookie, repo := newSubscriptionHarness(t)
+	w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"XP","url":"https://example.com/sub","cron_expression":"*/5 * * * *","enabled":true}`)
+	if w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	id := strings.Split(strings.Split(w.Body.String(), `"id":"`)[1], `"`)[0]
+	repo.rawURL = server.URL
+	w = request(h, cfg, cookie, "POST", "/api/proxy-subscriptions/"+id+"/refresh", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"succeeded"`) {
+		t.Fatalf("refresh: %d %s", w.Code, w.Body.String())
 	}
 }

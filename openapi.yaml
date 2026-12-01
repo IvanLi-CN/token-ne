@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: token-ne API
-  version: 2.0.0
+  version: 3.0.0
   license:
     name: MIT
     identifier: MIT
@@ -10,6 +10,7 @@ info:
     下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
     内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
     产品功能状态由 `GET /api/features` 管理。
+    3.0.0 将出站代理 `inbound_port` 改为可空，并新增来源、来源状态、有效启用与运行态字段；这是不兼容的响应形状变更。
 servers:
   - url: http://127.0.0.1:8080
     description: 本地或外部 TLS 代理后的入口
@@ -1812,16 +1813,18 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "502":
-          description: 订阅抓取失败
+          $ref: "#/components/responses/AdminProxyFetchFailed"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
         "504":
-          description: 订阅抓取超时
+          $ref: "#/components/responses/AdminProxyFetchTimeout"
   /api/proxy-subscriptions/{subscription_id}:
     parameters:
       - $ref: "#/components/parameters/SubscriptionId"
@@ -1955,14 +1958,18 @@ paths:
           $ref: "#/components/responses/AdminNotFound"
         "409":
           $ref: "#/components/responses/AdminConflict"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "502":
-          description: 订阅抓取失败
+          $ref: "#/components/responses/AdminProxyFetchFailed"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
         "504":
-          description: 订阅抓取超时
+          $ref: "#/components/responses/AdminProxyFetchTimeout"
   /api/plan-tasks:
     get:
       tags: [egress]
@@ -2135,7 +2142,7 @@ paths:
         - cookieAuth: []
       responses:
         "200":
-          description: 本次运行与更新后的任务
+          description: 任务已领取并执行；聚合运行失败仍返回 200，run.status=failed，只有并发冲突、认证或请求前置错误使用错误响应
           content:
             application/json:
               schema:
@@ -2148,16 +2155,18 @@ paths:
           $ref: "#/components/responses/AdminNotFound"
         "409":
           $ref: "#/components/responses/AdminConflict"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "502":
-          description: 任务抓取失败
+          $ref: "#/components/responses/AdminProxyFetchFailed"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
         "504":
-          description: 任务抓取超时
+          $ref: "#/components/responses/AdminProxyFetchTimeout"
   /api/proxy-imports/preview:
     post:
       tags: [egress]
@@ -2178,7 +2187,7 @@ paths:
                   maxLength: 2097152
       responses:
         "200":
-          description: 逐条预览
+          description: 逐条预览；解析条目（有效节点加逐条问题）超过 500 时返回 422，不返回截断后的超大列表
           content:
             application/json:
               schema:
@@ -2211,7 +2220,7 @@ paths:
                   maxLength: 2097152
       responses:
         "200":
-          description: 导入结果
+          description: 导入结果；解析条目（有效节点加逐条问题）超过 500 时返回 422，不写入任何行
           content:
             application/json:
               schema:
@@ -3396,6 +3405,18 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AdminError"
+    AdminProxyFetchFailed:
+      description: 订阅抓取或读取失败；code 区分连接/TLS/非 2xx、重定向超限或存储的 URL 不可用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AdminError"
+    AdminProxyFetchTimeout:
+      description: 订阅抓取或刷新执行超时
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AdminError"
     OpenAIUnauthorized:
       description: 下游 API Key 无效
       content:
@@ -3469,6 +3490,7 @@ components:
               type: string
             details:
               type: array
+              description: 字段级校验错误使用字段路径；抓取、刷新或验证失败使用 path=url，reason 为不含 URL、token 或凭据的安全分类；无字段路径的冲突为空数组。
               items:
                 type: object
                 required: [path, reason]
@@ -4539,7 +4561,7 @@ components:
         transport:
           type: object
           additionalProperties: true
-          description: 非秘密传输选项；JSON 不枚举协议专属字段，控制面按 `protocol` 做封闭语义校验，未知传输或未知字段返回 422。
+          description: 非秘密传输选项；JSON 不枚举协议专属字段，控制面按 `protocol` 做封闭语义校验，未知传输或未知字段返回 422。`mode` 与 `extra` 只允许出现在 `network=xhttp` 时，其他传输携带返回 422。
         tls:
           type: object
           additionalProperties: true
@@ -4596,7 +4618,7 @@ components:
         transport:
           type: object
           additionalProperties: true
-          description: 非秘密传输选项；JSON 不枚举协议专属字段，控制面按 `protocol` 做封闭语义校验，未知传输或未知字段返回 422。
+          description: 非秘密传输选项；JSON 不枚举协议专属字段，控制面按 `protocol` 做封闭语义校验，未知传输或未知字段返回 422。`mode` 与 `extra` 只允许出现在 `network=xhttp` 时，其他传输携带返回 422。
         tls:
           type: object
           additionalProperties: true
@@ -4607,6 +4629,7 @@ components:
           description: 明文凭据只在创建或更新请求出现。省略表示保留现有凭据，null 表示清除，对象表示替换。
         enabled:
           type: boolean
+          description: 管理员期望的启用状态；首次启用时分配端口。
     EgressProxyTestResult:
       type: object
       required: [ok, duration_ms]
@@ -4650,6 +4673,7 @@ components:
           description: 五段 cron，按 UTC 执行；与计划任务共享同一计划。
         enabled:
           type: boolean
+          description: 仅控制该订阅是否参与计划批量刷新；停用后该订阅响应的 `next_run_at` 为 null，全局任务仍保留。
         last_refresh_at:
           type: [string, "null"]
           format: date-time
@@ -4665,6 +4689,7 @@ components:
         next_run_at:
           type: [string, "null"]
           format: date-time
+          description: 该订阅下一次参与计划刷新的时间；订阅停用、全局任务停用或没有下一次计划时为 null。
         node_count:
           type: integer
           minimum: 0
@@ -4684,7 +4709,7 @@ components:
           maxLength: 100
         url:
           type: string
-          description: 创建必填；更新时留空表示保留原 URL。
+          description: 创建必填；更新时留空表示保留原 URL。创建/更新只校验语法与 http(s) scheme，地址策略由 validate 或刷新抓取时检查。
         cron_expression:
           type: string
           description: 五段 cron，按 UTC 执行；推荐的新客户端字段。
@@ -4695,6 +4720,7 @@ components:
           description: 兼容字段；仅接受可映射为 cron 的整分钟间隔。省略时保留原计划或默认每小时。
         enabled:
           type: boolean
+          description: 仅控制该订阅是否参与计划批量刷新；停用后该订阅响应的 `next_run_at` 为 null，全局任务仍保留。
     ProxySubscriptionURL:
       type: object
       required: [url]
@@ -4728,6 +4754,7 @@ components:
           additionalProperties: true
         error:
           type: [string, "null"]
+          description: 不含 URL、token 或凭据的安全错误消息。
     PlanTaskType:
       type: object
       required: [task_type, label, group_key, group_label, lane, triggerable, trigger_params]
@@ -4770,9 +4797,11 @@ components:
           description: 五段 cron，按 UTC 执行；订阅与计划任务共享同一计划。
         enabled:
           type: boolean
+          description: 全局任务当前默认启用，不提供卡片启停；停用时下一次运行时间为 null。
         next_run_at:
           type: [string, "null"]
           format: date-time
+          description: 启用时由 cron 计算；任务停用或没有下一次计划时为 null。
         lease_until:
           type: [string, "null"]
           format: date-time
@@ -4819,8 +4848,10 @@ components:
         summary:
           type: object
           additionalProperties: true
+          description: 单订阅手动刷新为本次差异计数；全局执行汇总 subscriptions、succeeded、failed、discovered、added、updated、missing 和 rejected。
         error:
           type: [string, "null"]
+          description: 不含 URL、token 或凭据的安全错误消息。
     ScheduledTaskScheduleInput:
       type: object
       required: [cron_expression]

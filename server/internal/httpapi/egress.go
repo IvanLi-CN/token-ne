@@ -22,6 +22,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/xray"
 	"github.com/google/uuid"
 )
 
@@ -204,14 +205,32 @@ func validateEgressInput(in egressInput) (egressTransport, egressTLS, []Detail) 
 			if in.Protocol != "vless" {
 				details = append(details, Detail{Path: "transport.network", Reason: "xhttp is only supported for vless"})
 			}
-			switch transport.Mode {
-			case "", "auto", "packet-up", "stream-up", "stream-one":
-			default:
-				details = append(details, Detail{Path: "transport.mode", Reason: "must be one of auto, packet-up, stream-up, stream-one"})
+			// SplitHTTPConfig.Build runs these checks after the renderer decodes
+			// the stored object; accepting a value here would persist a profile
+			// that can never be reconciled.
+			if _, err := xray.NormalizeXHTTPExtra(transport.Mode, transport.Extra); err != nil {
+				var validation *xray.ValidationError
+				if errors.As(err, &validation) {
+					details = append(details, Detail{Path: validation.Path, Reason: validation.Reason})
+				} else {
+					details = append(details, Detail{Path: "transport.extra", Reason: "is invalid"})
+				}
 			}
-			if len(transport.Extra) > 0 && (string(transport.Extra) == "null" || transport.Extra[0] != '{') {
-				details = append(details, Detail{Path: "transport.extra", Reason: "must be an object"})
+		} else {
+			if transport.Mode != "" {
+				details = append(details, Detail{Path: "transport.mode", Reason: `is only supported for "xhttp"`})
 			}
+			if len(bytes.TrimSpace(transport.Extra)) > 0 && !bytes.Equal(bytes.TrimSpace(transport.Extra), []byte("null")) {
+				details = append(details, Detail{Path: "transport.extra", Reason: `is only supported for "xhttp"`})
+			}
+		}
+	}
+	if in.Protocol == "vless" && transport.Network == "xhttp" && in.Credentials.present && len(in.Credentials.raw) > 0 && string(in.Credentials.raw) != "null" {
+		var credentials struct {
+			Flow string `json:"flow"`
+		}
+		if err := json.Unmarshal(in.Credentials.raw, &credentials); err == nil && credentials.Flow != "" {
+			details = append(details, Detail{Path: "credentials.flow", Reason: `must be empty for "xhttp"`})
 		}
 	}
 	if in.TLS.present {

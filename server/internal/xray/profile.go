@@ -241,7 +241,7 @@ func decodeOptions(p Profile) (TransportOption, TLSOption, error) {
 		default:
 			return tr, tls, invalid("transport.mode", `must be one of "auto", "packet-up", "stream-up", "stream-one"`)
 		}
-		extra, err := normalizeXHTTPExtra(tr.Extra)
+		extra, err := normalizeXHTTPExtra(tr.Mode, tr.Extra)
 		if err != nil {
 			return tr, tls, err
 		}
@@ -336,11 +336,21 @@ func decodeOptions(p Profile) (TransportOption, TLSOption, error) {
 }
 
 var shadowCiphers = map[string]bool{
-	"aes-128-gcm":             true,
-	"aes-256-gcm":             true,
-	"chacha20-ietf-poly1305":  true,
-	"chacha20-poly1305":       true,
-	"xchacha20-ietf-poly1305": true,
+	"aes-128-gcm":                   true,
+	"aes-256-gcm":                   true,
+	"chacha20-ietf-poly1305":        true,
+	"chacha20-poly1305":             true,
+	"xchacha20-ietf-poly1305":       true,
+	"2022-blake3-aes-128-gcm":       true,
+	"2022-blake3-aes-256-gcm":       true,
+	"2022-blake3-chacha20-poly1305": true,
+}
+
+// IsSupportedShadowsocksCipher reports whether the renderer accepts method as
+// a Shadowsocks cipher. The import validator uses it so a pasted subscription
+// cannot create a profile the renderer would reject.
+func IsSupportedShadowsocksCipher(method string) bool {
+	return shadowCiphers[strings.ToLower(method)]
 }
 
 func validateCredentials(p Protocol, tr TransportOption, tls TLSOption, c Credentials) error {
@@ -378,7 +388,7 @@ func validateCredentials(p Protocol, tr TransportOption, tls TLSOption, c Creden
 			return invalid("credentials.cipher", "is required for shadowsocks")
 		}
 		if !shadowCiphers[strings.ToLower(c.Cipher)] {
-			return invalid("credentials.cipher", "must be a supported AEAD method (aes-128-gcm, aes-256-gcm, chacha20-poly1305, xchacha20-poly1305)")
+			return invalid("credentials.cipher", "must be a supported method (aes-128-gcm, aes-256-gcm, chacha20-poly1305, xchacha20-poly1305 or 2022-blake3-*)")
 		}
 		if c.Password == "" {
 			return invalid("credentials.password", "is required for shadowsocks")
@@ -571,10 +581,26 @@ var xmuxKeys = map[string]string{
 	"h-keep-alive-period": "hKeepAlivePeriod",
 }
 
+// NormalizeXHTTPExtra validates an XHTTP mode and extra pair with the same
+// rules the renderer applies, so the API and the import parser can reject a
+// value that conf.SplitHTTPConfig.Build would reject instead of persisting a
+// profile that can never be reconciled.
+func NormalizeXHTTPExtra(mode string, raw json.RawMessage) (json.RawMessage, error) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "":
+		mode = "auto"
+	case "auto", "packet-up", "stream-up", "stream-one":
+	default:
+		return nil, invalid("transport.mode", `must be one of "auto", "packet-up", "stream-up", "stream-one"`)
+	}
+	return normalizeXHTTPExtra(mode, raw)
+}
+
 // normalizeXHTTPExtra validates transport.extra against the closed SplitHTTP
 // option set and returns it with XMUX keys in Xray's camelCase spelling. A
 // missing or null value means no extra settings.
-func normalizeXHTTPExtra(raw json.RawMessage) (json.RawMessage, error) {
+func normalizeXHTTPExtra(mode string, raw json.RawMessage) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
@@ -604,10 +630,66 @@ func normalizeXHTTPExtra(raw json.RawMessage) (json.RawMessage, error) {
 	}
 	// Xray's own schema validates the value types, so the renderer cannot accept
 	// an option that conf.SplitHTTPConfig.Build would reject later.
-	if err := decodeStrict(normalized, "transport.extra", &conf.SplitHTTPConfig{}); err != nil {
+	var splitHTTP conf.SplitHTTPConfig
+	if err := decodeStrict(normalized, "transport.extra", &splitHTTP); err != nil {
 		return nil, err
 	}
+	if err := validateSplitHTTPExtra(mode, &splitHTTP); err != nil {
+		return nil, err
+	}
+	if _, err := (&conf.SplitHTTPConfig{Mode: mode, Extra: normalized}).Build(); err != nil {
+		return nil, invalid("transport.extra", err.Error())
+	}
 	return normalized, nil
+}
+
+// validateSplitHTTPExtra mirrors the semantic checks conf.SplitHTTPConfig.Build
+// runs after decoding the option object. Without these the renderer accepts a
+// stored profile and only Build rejects it, which permanently degrades the
+// profile instead of answering 422 at write time.
+func validateSplitHTTPExtra(mode string, c *conf.SplitHTTPConfig) error {
+	if c.XPaddingBytes != (conf.Int32Range{}) && (c.XPaddingBytes.From <= 0 || c.XPaddingBytes.To <= 0) {
+		return invalid("transport.extra.xPaddingBytes", "cannot be disabled")
+	}
+	switch c.XPaddingPlacement {
+	case "", "cookie", "header", "query", "queryInHeader":
+	default:
+		return invalid("transport.extra.xPaddingPlacement", `must be one of "cookie", "header", "query", "queryInHeader"`)
+	}
+	switch c.XPaddingMethod {
+	case "", "repeat-x", "tokenish":
+	default:
+		return invalid("transport.extra.xPaddingMethod", `must be one of "repeat-x", "tokenish"`)
+	}
+	switch c.UplinkDataPlacement {
+	case "", "auto", "body":
+	case "cookie", "header":
+		if mode != "packet-up" {
+			return invalid("transport.extra.uplinkDataPlacement", `can be "cookie" or "header" only in "packet-up" mode`)
+		}
+	default:
+		return invalid("transport.extra.uplinkDataPlacement", `must be one of "auto", "body", "cookie", "header"`)
+	}
+	if strings.EqualFold(c.UplinkHTTPMethod, "get") && mode != "packet-up" {
+		return invalid("transport.extra.uplinkHTTPMethod", `can be "GET" only in "packet-up" mode`)
+	}
+	switch c.SessionPlacement {
+	case "", "path", "cookie", "header", "query":
+	default:
+		return invalid("transport.extra.sessionPlacement", `must be one of "path", "cookie", "header", "query"`)
+	}
+	switch c.SeqPlacement {
+	case "", "path", "cookie", "header", "query":
+	default:
+		return invalid("transport.extra.seqPlacement", `must be one of "path", "cookie", "header", "query"`)
+	}
+	if c.ServerMaxHeaderBytes < 0 {
+		return invalid("transport.extra.serverMaxHeaderBytes", "must not be negative")
+	}
+	if c.Xmux.MaxConnections.To > 0 && c.Xmux.MaxConcurrency.To > 0 {
+		return invalid("transport.extra.xmux", "maxConnections cannot be specified together with maxConcurrency")
+	}
+	return nil
 }
 
 // normalizeXMUX validates one XMUX object and rewrites its keys to the spelling

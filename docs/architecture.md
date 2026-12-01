@@ -918,7 +918,7 @@ api config export --instance <instance_id> > "$CORE_STATE_HOST_DIR/<instance_id>
 - 订阅和手工节点都写入 `egress_proxies`。订阅节点来源为 `subscription`，身份是订阅与规范化显示名；手工节点来源为 `manual`，身份是协议、服务器、端口、传输/TLS 与凭据的规范化哈希。新增节点默认停用，连接字段只由刷新写入。
 - 新增节点创建为停用出站代理；已有节点原地更新服务器、端口、凭据、传输和 TLS，已启用出站代理走 staged swap；消失节点标记 `missing`、停用并移出 Xray，保留出站代理行和上游绑定；`missing` 状态禁止启用，重新出现的节点保持停用。被绑定节点缺失时上游没有候选，不回退直连。
 - 订阅 URL 使用 `MASTER_KEY` 加密，列表/详情只返回保留域名和端口的脱敏值；完整 URL 仅由显式回显端点返回并写审计。抓取默认只允许 `https`，仅 `ALLOW_PRIVATE_UPSTREAMS=true` 时允许 `http` 和私网；使用 10 秒超时、最多 3 次重定向、2 MiB 响应体和并发上限。
-- 计划任务在 API 进程内运行 30 秒 ticker，通过 PostgreSQL 行锁/租约领取到期任务；首个版本只有一条全局 `proxy.subscription.refresh` 任务，`subject_id` 为空。频率由 `scheduled_tasks.cron_expression` 的五段 UTC cron 决定；订阅页和任务页写同一行，`interval_seconds` 只保留为兼容/退避投影。一次执行刷新全部启用订阅，并在一条运行记录中汇总计数；成功后取 cron 的下一次匹配时间，失败按 30 秒 → 2 分钟 → 10 分钟退避并封顶兼容间隔；手动运行未到期时不改变计划。运行记录保留 30 天。
+- 计划任务在 API 进程内运行 30 秒 ticker，通过 PostgreSQL 行锁/租约领取到期任务；首个版本只有一条全局 `proxy.subscription.refresh` 任务，`subject_id` 为空。频率由 `scheduled_tasks.cron_expression` 的五段 UTC cron 决定；订阅页和任务页写同一行，`interval_seconds` 只保留为兼容/退避投影。计划触发和计划任务页的全局手动运行都刷新全部启用订阅，并在一条运行记录中汇总计数；订阅行立即刷新领取同一租约但只刷新该订阅，也记录为该全局任务的 `manual` 运行，两种手动入口互斥。成功后取 cron 的下一次匹配时间，失败按 30 秒 → 2 分钟 → 10 分钟退避并封顶兼容间隔；手动运行未到期时不改变计划。运行记录保留 30 天。
 - XHTTP/XMUX 作为出站代理传输字段进入 Xray `xhttpSettings`；XHTTP 仅对 VLESS 开放，REALITY+XHTTP 必须可用。SS2022 Clash 的 `smux` 属于 Mihomo 客户端策略，解析后忽略，不写入出站代理。
 - `系统 -> 代理` 是订阅和代理列表的唯一管理入口，包含「添加的代理」与可筛选的「全部代理」；`系统 -> 计划任务` 只展示一条全局“订阅更新”任务、聚合执行记录、频率编辑和手动运行入口；Upstreams 只保留 `egress_proxy_id` 绑定选择器和跳转链接。
 
@@ -2273,7 +2273,7 @@ create table egress_proxies (
   name text not null unique,
   source text not null default 'manual' check (source in ('manual', 'subscription')),
   subscription_id uuid references proxy_subscriptions(id) on delete restrict,
-  node_key text not null,
+  node_key text,
   source_name text,
   source_state text not null default 'active' check (source_state in ('active', 'missing')),
   last_seen_at timestamptz,
@@ -2302,9 +2302,11 @@ create table egress_proxies (
 );
 
 create unique index egress_proxies_subscription_node
-  on egress_proxies (subscription_id, node_key) where source = 'subscription';
+  on egress_proxies (subscription_id, node_key)
+  where source = 'subscription' and node_key is not null;
 create unique index egress_proxies_manual_node
-  on egress_proxies (node_key) where source = 'manual';
+  on egress_proxies (node_key)
+  where source = 'manual' and node_key is not null;
 
 create table scheduled_tasks (
   key text primary key,
@@ -2359,7 +2361,7 @@ create index usage_events_egress_proxy_time
 ```
 
 - 目录同步只写 `upstream_model_catalog` 和 `upstream_model_sync_runs`。每个上游同一时间最多运行一个同步。同步失败保留目录，成功时在同一事务内写入快照和终态。代理订阅刷新只写 `proxy_subscriptions`、`egress_proxies`、`scheduled_tasks` 和 `scheduled_task_runs`，不直接触碰 Xray 配置文件；刷新事务成功后由现有 Xray 对账推进运行态。
-- 迁移 `egress_proxies` 时 MUST 先为既有手工行回填 `node_key`（协议、服务器、端口、传输/TLS 与解密后的凭据哈希），再设置 `NOT NULL` 与手工唯一索引；无法回填的行 MUST 阻断迁移并报告，不得留空绕过唯一性。
+- 迁移 `egress_proxies` 时 MUST NOT 要求既有行立即满足 `node_key` 非空：迁移增加可空列，并建立带 `node_key is not null` 过滤的部分唯一索引。应用启动后 best-effort 为既有手工行解密凭据并回填 `node_key`（协议、服务器、端口、传输/TLS 与凭据哈希）；回填成功的行才参与唯一性约束。解密失败或历史行与同身份冲突时 MUST 记录操作者可见的告警并保留 NULL，由应用层继续拒绝新的重复身份，不得伪造键，也不得因此阻断启动；其他数据库错误仍 MUST 使控制面启动失败。新写入行 MUST 非空。
 - 导入和能力全量编辑先锁定同一上游行，在事务内提交能力变更与递增 `capabilities_revision`。全量编辑先比对 revision，保留仍在集合内的能力对应的 `catalog_model_id`。目录绑定身份属于控制面，配置快照只导出实际路由所需字段。
 - 全局当前价格保存在 `models` 的 billing 字段，上游当前覆盖保存在 `model_prices`。每条历史修订分别标明 `scope=global|upstream`，且保存 `model_id` 和可空的 `upstream_id`。全局当前修订通过 billing revision 外键限制为同模型的 global scope；上游覆盖含 `scope=upstream` 并通过复合外键限制为同模型、同上游的 upstream scope。历史修订不以模型/上游外键限制生命周期删除。报价应用事务先锁定批次行和全部目标行（`select ... for update`），再重检 `base_price_revision_id`：非空时必须等于目标当前修订，为 `null` 时目标必须仍不存在。成功后追加本批 `price_revision_ids` 并更新 `applied_at`，不覆盖此前批次结果；批次 `state` 为 `failed` 或仍为 `running` 时拒绝。基线过期以 `409 stale_price_quote` 回滚整批。
 - 批次 `state` 在首次成功应用后为 `applied`，且仍可继续应用剩余报价；`applied_at` 表示最近一次成功应用时间，不是终结标记。

@@ -52,6 +52,26 @@ func (a *API) subscriptionService() (*proxysub.Service, bool) {
 }
 
 func (a *API) proxySubscriptionView(r *http.Request, p store.ProxySubscription) proxySubscriptionView {
+	var task *store.ScheduledTask
+	if repo, ok := a.repo.(interface {
+		ScheduledTask(context.Context, string) (store.ScheduledTask, error)
+	}); ok {
+		if value, err := repo.ScheduledTask(r.Context(), store.ProxySubscriptionTaskKey()); err == nil {
+			task = &value
+		}
+	}
+	var count *int
+	if repo, ok := a.repo.(interface {
+		ProxySubscriptionNodeCount(context.Context, string) (int, error)
+	}); ok {
+		if value, err := repo.ProxySubscriptionNodeCount(r.Context(), p.ID); err == nil {
+			count = &value
+		}
+	}
+	return a.proxySubscriptionViewBase(r, p, task, count)
+}
+
+func (a *API) proxySubscriptionViewBase(r *http.Request, p store.ProxySubscription, task *store.ScheduledTask, count *int) proxySubscriptionView {
 	view := proxySubscriptionView{ID: p.ID, Name: p.Name, URL: "••••••", HasURL: len(p.URLCiphertext) > 0,
 		IntervalSeconds: p.IntervalSeconds, Enabled: p.Enabled, LastRefreshAt: p.LastRefreshAt, LastSuccessAt: p.LastSuccessAt,
 		LastError: p.LastError, ConsecutiveFailures: p.ConsecutiveFailures, Created: p.Created, Updated: p.Updated}
@@ -62,21 +82,15 @@ func (a *API) proxySubscriptionView(r *http.Request, p store.ProxySubscription) 
 			view.URL = maskSubscriptionURL(raw)
 		}
 	}
-	if repo, ok := a.repo.(interface {
-		ProxySubscriptionNodeCount(context.Context, string) (int, error)
-	}); ok {
-		if count, err := repo.ProxySubscriptionNodeCount(r.Context(), p.ID); err == nil {
-			view.NodeCount = count
-		}
+	if count != nil {
+		view.NodeCount = *count
 	}
-	if repo, ok := a.repo.(interface {
-		ScheduledTask(context.Context, string) (store.ScheduledTask, error)
-	}); ok {
-		if task, err := repo.ScheduledTask(r.Context(), store.ProxySubscriptionTaskKey()); err == nil {
+	if task != nil {
+		if p.Enabled && task.Enabled {
 			view.NextRunAt = task.NextRunAt
-			view.CronExpression = task.CronExpression
-			view.IntervalSeconds = task.IntervalSeconds
 		}
+		view.CronExpression = task.CronExpression
+		view.IntervalSeconds = task.IntervalSeconds
 	}
 	return view
 }
@@ -84,6 +98,8 @@ func (a *API) proxySubscriptionView(r *http.Request, p store.ProxySubscription) 
 func (a *API) listProxySubscriptions(w http.ResponseWriter, r *http.Request) {
 	repo, ok := a.repo.(interface {
 		ProxySubscriptions(context.Context) ([]store.ProxySubscription, error)
+		ScheduledTask(context.Context, string) (store.ScheduledTask, error)
+		ProxySubscriptionNodeCounts(context.Context, []string) (map[string]int, error)
 	})
 	if !ok {
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
@@ -94,9 +110,22 @@ func (a *API) listProxySubscriptions(w http.ResponseWriter, r *http.Request) {
 		a.egressError(w, r, err)
 		return
 	}
+	ids := make([]string, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+	}
+	var task *store.ScheduledTask
+	if value, err := repo.ScheduledTask(r.Context(), store.ProxySubscriptionTaskKey()); err == nil {
+		task = &value
+	}
+	counts, _ := repo.ProxySubscriptionNodeCounts(r.Context(), ids)
 	out := make([]proxySubscriptionView, len(rows))
 	for i := range rows {
-		out[i] = a.proxySubscriptionView(r, rows[i])
+		var count *int
+		if value, ok := counts[rows[i].ID]; ok {
+			count = &value
+		}
+		out[i] = a.proxySubscriptionViewBase(r, rows[i], task, count)
 	}
 	writeJSON(w, 200, map[string]any{"data": out})
 }
@@ -133,8 +162,7 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 		ProxySubscription(context.Context, string) (store.ProxySubscription, error)
 		ProxySubscriptionByFingerprint(context.Context, []byte) (store.ProxySubscription, error)
 		ScheduledTask(context.Context, string) (store.ScheduledTask, error)
-		UpdateScheduledTaskSchedule(context.Context, string, string, store.Audit) (store.ScheduledTask, error)
-		SaveProxySubscription(context.Context, store.ProxySubscription, bool, store.Audit) (store.ProxySubscription, error)
+		SaveProxySubscription(context.Context, store.ProxySubscription, bool, string, store.Audit) (store.ProxySubscription, error)
 	})
 	if !ok {
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
@@ -157,7 +185,14 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(details) > 0 {
-		fail(w, r, 422, "validation_failed", "invalid proxy subscription", details)
+		code := "validation_failed"
+		for _, d := range details {
+			if d.Path == "url" {
+				code = "proxy_subscription_url_invalid"
+				break
+			}
+		}
+		fail(w, r, 422, code, "invalid proxy subscription", details)
 		return
 	}
 	p := store.ProxySubscription{Name: in.Name, Enabled: in.Enabled, IntervalSeconds: 3600}
@@ -214,24 +249,10 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	audi := auditFor(r, action, "proxy_subscription", p.ID)
 	audi.Payload, _ = json.Marshal(map[string]any{"name": p.Name, "enabled": p.Enabled, "interval_seconds": p.IntervalSeconds, "cron_expression": cron})
-	saved, err := repo.SaveProxySubscription(r.Context(), p, create, audi)
+	saved, err := repo.SaveProxySubscription(r.Context(), p, create, cron, audi)
 	if err != nil {
 		a.egressError(w, r, err)
 		return
-	}
-	if cron != "" {
-		current, err := repo.ScheduledTask(r.Context(), store.ProxySubscriptionTaskKey())
-		if err != nil {
-			a.egressError(w, r, err)
-			return
-		}
-		if current.CronExpression != cron {
-			if _, err := repo.UpdateScheduledTaskSchedule(r.Context(), store.ProxySubscriptionTaskKey(), cron,
-				auditFor(r, "scheduled_task.schedule", "scheduled_task", store.ProxySubscriptionTaskKey())); err != nil {
-				a.egressError(w, r, err)
-				return
-			}
-		}
 	}
 	writeJSON(w, status, a.proxySubscriptionView(r, saved))
 }
@@ -289,7 +310,9 @@ func (a *API) validateProxySubscription(w http.ResponseWriter, r *http.Request) 
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
 		return
 	}
-	format, nodes, issues, err := service.Validate(r.Context(), strings.TrimSpace(in.URL))
+	ctx, cancel := context.WithTimeout(r.Context(), manualRefreshTimeout)
+	defer cancel()
+	format, nodes, issues, err := service.Validate(ctx, strings.TrimSpace(in.URL))
 	if err != nil {
 		a.writeRefreshError(w, r, err)
 		return
@@ -307,14 +330,16 @@ func (a *API) refreshProxySubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("subscription_id")
-	result, err := service.Refresh(r.Context(), id, auditFor(r, "proxy_subscription.refresh", "proxy_subscription", id))
+	ctx, cancel := context.WithTimeout(r.Context(), manualRefreshTimeout)
+	defer cancel()
+	result, err := service.Refresh(ctx, id, auditFor(r, "proxy_subscription.refresh", "proxy_subscription", id))
 	if err != nil {
 		a.writeRefreshError(w, r, err)
 		return
 	}
 	p, err := a.repo.(interface {
 		ProxySubscription(context.Context, string) (store.ProxySubscription, error)
-	}).ProxySubscription(r.Context(), id)
+	}).ProxySubscription(ctx, id)
 	if err != nil {
 		a.egressError(w, r, err)
 		return
@@ -322,9 +347,15 @@ func (a *API) refreshProxySubscription(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"run": result.Run, "subscription": a.proxySubscriptionView(r, p)})
 }
 
+const manualRefreshTimeout = 60 * time.Second
+
 func (a *API) writeRefreshError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrNotFound) {
 		fail(w, r, 404, "not_found", "subscription not found", nil)
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		fail(w, r, 504, "proxy_subscription_fetch_timeout", "subscription request timed out", detail("url", "timed out"))
 		return
 	}
 	code := proxysub.Code(err)
@@ -347,7 +378,12 @@ func (a *API) writeRefreshError(w http.ResponseWriter, r *http.Request, err erro
 	case "proxy_subscription_url_invalid", "proxy_subscription_parse_failed", "proxy_subscription_empty", "proxy_subscription_too_many_nodes":
 		status = 422
 	}
-	fail(w, r, status, code, proxysub.SafeMessage(err), nil)
+	var details []Detail
+	switch code {
+	case "proxy_subscription_fetch_failed", "proxy_subscription_fetch_timeout", "proxy_subscription_redirect_limit", "payload_too_large":
+		details = []Detail{{Path: "url", Reason: proxysub.SafeMessage(err)}}
+	}
+	fail(w, r, status, code, proxysub.SafeMessage(err), details)
 }
 
 // revealProxySubscriptionURL returns the stored URL only on an explicit admin

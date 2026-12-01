@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Supersedes the interval-only scheduling decision in ADR 0022; the lease, ticker and run-history decisions there remain in force.
+Accepted. Supersedes [ADR 0022](./0022-scheduled-tasks-in-api-process.md) for task granularity (one global subscription-update task instead of one row per subscription) and the scheduling model (five-field UTC cron instead of an editable interval-only trigger). ADR 0024 also makes the single shared frequency editable from both the subscription page and the task page. The lease, 30-second in-process ticker, backoff and run-history decisions in ADR 0022 remain in force.
 
 ## Context
 
@@ -13,7 +13,7 @@ Accepted. Supersedes the interval-only scheduling decision in ADR 0022; the leas
 - 计划触发使用五段 crontab 表达式，统一按 UTC 解释；不支持秒级 cron、时区字段或 DST 特例。`scheduled_tasks.cron_expression` 是唯一事实。
 - `interval_seconds` 保留为兼容投影和退避上限，不再作为独立管理输入。旧 API 的整分钟间隔仅在能无损映射为 cron 时接受。
 - 订阅页和计划任务页编辑同一全局 `cron_expression`；任一入口保存都更新唯一任务、全部订阅兼容投影和下一次运行时间。订阅更新 MUST 只有一条全局任务，不为每个订阅创建任务行。
-- 手动触发和计划触发共用租约并分别记录 `manual` / `scheduled`。一次执行刷新全部启用订阅，并只写一条聚合运行记录；手动运行未到期时不移动下一次 cron，消费已到期槽位时推进到下一个匹配时间。
+- 手动触发和计划触发共用同一全局租约并分别记录 `manual` / `scheduled`。计划任务页的“立即运行”是**全局手动运行**：刷新全部启用订阅并只写一条聚合运行记录。订阅行的“立即刷新”是**按订阅手动运行**：领取同一全局租约，只刷新该订阅，也记录为该全局任务的一条 `manual` 运行；两种入口互斥，不得并发。手动运行未到期时不移动下一次 cron，消费已到期槽位时推进到下一个匹配时间。
 - 计划任务页左侧只有一条全局“订阅更新”任务，频率设置入口位于任务卡片；右侧执行记录默认展示全部任务，选中后才过滤，记录通过 `GET /api/scheduled-task-runs` 读取。
 - 频率配置界面使用常用预设加自定义 cron；预设是 UI 糖，API 仍接收标准 cron。
 

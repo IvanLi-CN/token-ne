@@ -153,4 +153,23 @@ describe("model navigation", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/system/proxy"));
     expect(await screen.findByRole("heading", { name: "代理" })).toBeTruthy();
   });
+
+  it("marks the subscription tree item active for the anchor and editor routes", async () => {
+    install();
+    const router = mount();
+    await screen.findByRole("heading", { name: "模型" });
+    const tree = screen.getByRole("navigation", { name: "系统子导航" });
+    const subscriptionLink = within(tree).getByRole("link", { name: "订阅" });
+    await router.navigate("/system/proxy#subscriptions");
+    await screen.findByRole("heading", { name: "代理" });
+    await waitFor(() => expect(subscriptionLink.getAttribute("aria-current")).toBe("location"));
+    await router.navigate("/system/proxy/subscriptions/new");
+    await screen.findByRole("heading", { name: "新增代理订阅" });
+    await waitFor(() => expect(subscriptionLink.getAttribute("aria-current")).toBe("location"));
+    fireEvent.click(screen.getByRole("button", { name: "打开导航菜单" }));
+    const drawer = await screen.findByRole("dialog", { name: "token-ne" });
+    expect(within(drawer).getByRole("link", { name: "订阅" }).getAttribute("aria-current")).toBe(
+      "location",
+    );
+  });
 });

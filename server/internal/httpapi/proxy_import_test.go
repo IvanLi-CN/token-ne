@@ -57,3 +57,69 @@ func TestProxyImportSkipsDuplicateIdentity(t *testing.T) {
 		t.Fatalf("duplicate created %d profiles", len(e.repo.order))
 	}
 }
+
+func TestProxyImportAcceptsSS2022(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	content := "ss://2022-blake3-aes-256-gcm:ZmFrZS1wYXNz@ss.example.com:8388#SS2022\n"
+	body, _ := json.Marshal(map[string]string{"content": content})
+
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports/preview", string(body))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"valid"`) || !strings.Contains(w.Body.String(), `"protocol":"shadowsocks"`) {
+		t.Fatalf("ss2022 preview: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "ZmFrZS1wYXNz") {
+		t.Fatalf("preview leaked the SS2022 key: %s", w.Body.String())
+	}
+	if len(e.repo.order) != 0 {
+		t.Fatal("preview wrote profiles")
+	}
+
+	w = request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(body))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"imported":1`) {
+		t.Fatalf("ss2022 commit: %d %s", w.Code, w.Body.String())
+	}
+	if len(e.repo.order) != 1 {
+		t.Fatalf("imported profiles: %d", len(e.repo.order))
+	}
+	p := e.repo.proxies[e.repo.order[0]]
+	if p.Protocol != "shadowsocks" || len(p.Ciphertext) == 0 {
+		t.Fatalf("stored profile: %+v", p)
+	}
+}
+
+func TestProxyImportRejectsTooManyEntries(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	content := strings.Repeat("x://y\n", 501)
+	body, _ := json.Marshal(map[string]string{"content": content})
+	for _, path := range []string{"/api/proxy-imports/preview", "/api/proxy-imports"} {
+		w := request(e.h, e.cfg, e.cookie, "POST", path, string(body))
+		if w.Code != 422 || !strings.Contains(w.Body.String(), "proxy_import_too_many") {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	if len(e.repo.order) != 0 {
+		t.Fatalf("an over-limit import wrote %d profiles", len(e.repo.order))
+	}
+}
+
+func TestProxyImportNameConflictIsFieldScoped(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
+		t.Fatalf("create existing profile: %d %s", w.Code, w.Body.String())
+	}
+	content := strings.Replace(importVLESS, "#Tokyo%20A", "#office-egress", 1)
+	body, _ := json.Marshal(map[string]string{"content": content})
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(body))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"imported":0`) || !strings.Contains(w.Body.String(), `"rejected":1`) {
+		t.Fatalf("name conflict: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":"conflict"`) || !strings.Contains(w.Body.String(), "name: an egress proxy with this name already exists") {
+		t.Fatalf("name conflict is not field-scoped: %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "storage_unavailable") {
+		t.Fatalf("name conflict was reported as a storage outage: %s", w.Body.String())
+	}
+	if len(e.repo.order) != 1 {
+		t.Fatalf("conflicting import wrote profiles: %d", len(e.repo.order))
+	}
+}

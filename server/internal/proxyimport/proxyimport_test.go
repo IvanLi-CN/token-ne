@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -149,6 +151,8 @@ func TestParseShadowsocks(t *testing.T) {
 	}{
 		{"sip002", sip002, "SS Node", "ss.example.com", 8388, "aes-256-gcm", "fake-ss-pass"},
 		{"ss2022 literal", "ss://2022-blake3-aes-128-gcm:ZmFrZS1wYXNz@ss2022.example.com:8388#SS2022", "SS2022", "ss2022.example.com", 8388, "2022-blake3-aes-128-gcm", "ZmFrZS1wYXNz"},
+		{"ss2022 aes-256", "ss://2022-blake3-aes-256-gcm:ZmFrZS1wYXNz@ss2022.example.com:8388#SS2022-256", "SS2022-256", "ss2022.example.com", 8388, "2022-blake3-aes-256-gcm", "ZmFrZS1wYXNz"},
+		{"ss2022 chacha20", "ss://2022-blake3-chacha20-poly1305:ZmFrZS1wYXNz@ss2022.example.com:8388#SS2022-ChaCha", "SS2022-ChaCha", "ss2022.example.com", 8388, "2022-blake3-chacha20-poly1305", "ZmFrZS1wYXNz"},
 		{"legacy", legacy, "Legacy", "legacy.example.com", 8389, "chacha20-ietf-poly1305", "legacy-pass"},
 	}
 	for _, tc := range cases {
@@ -231,6 +235,7 @@ func TestParseMalformed(t *testing.T) {
 		{"port out of range", fmt.Sprintf("vless://%s@a.example.com:70000#P", testUUID1), CodeInvalidPort},
 		{"bad uuid", "vless://not-a-uuid@a.example.com:443?security=tls&sni=a#U", CodeInvalidCredentials},
 		{"unsupported scheme", "hysteria2://fake@a.example.com:443#H", CodeUnsupportedScheme},
+		{"unsupported cipher", "ss://rc4-md5:fake-pass@ss.example.com:8388#BadCipher", CodeInvalidCredentials},
 		{"http username without password", "http://user@a.example.com:8080#H", CodeInvalidCredentials},
 		{"xhttp on trojan", "trojan://fake-pass@a.example.com:443?type=xhttp&security=tls&sni=a#T", CodeInvalidTransport},
 		{"flow with xhttp", fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&security=tls&sni=a&flow=xtls-rprx-vision#X", testUUID1), CodeInvalidTransport},
@@ -240,6 +245,7 @@ func TestParseMalformed(t *testing.T) {
 		{"unknown xmux key", fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&extra=%s#E", testUUID1, url.QueryEscape(`{"xmux":{"bogus":1}}`)), CodeInvalidTransport},
 		{"unknown transport", fmt.Sprintf("vless://%s@a.example.com:443?type=quic&security=tls&sni=a#Q", testUUID1), CodeInvalidTransport},
 		{"empty flow with xhttp mode", fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&mode=ladder#M", testUUID1), CodeInvalidTransport},
+		{"xhttp GET outside packet-up", fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&mode=stream-one&extra=%s#G", testUUID1, url.QueryEscape(`{"uplinkHTTPMethod":"GET"}`)), CodeInvalidTransport},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -329,7 +335,6 @@ proxies:
       extra:
         xmux:
           max-connections: 16
-          max-concurrency: 8
           h-keep-alive-period: 30
     smux:
       enabled: true
@@ -403,7 +408,6 @@ rules:
 		"extra": map[string]any{
 			"xmux": map[string]any{
 				"max-connections":     float64(16),
-				"max-concurrency":     float64(8),
 				"h-keep-alive-period": float64(30),
 			},
 		},
@@ -602,5 +606,195 @@ func TestNormalizeName(t *testing.T) {
 	}
 	if got := NormalizeName("", "vless", "::1", 443); got != "vless://[::1]:443" {
 		t.Fatalf("fallback name = %q", got)
+	}
+}
+
+func xhttpExtraLink(mode, extra string) string {
+	return fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&mode=%s&extra=%s#X", testUUID1, mode, url.QueryEscape(extra))
+}
+
+// TestParseXHTTPExtraMatchesRendererRules pins the import parser to the
+// semantic checks conf.SplitHTTPConfig.Build applies after decoding.
+func TestParseXHTTPExtraMatchesRendererRules(t *testing.T) {
+	cases := []struct {
+		name  string
+		mode  string
+		extra string
+		code  string
+	}{
+		{"GET in packet-up", "packet-up", `{"uplinkHTTPMethod":"GET"}`, ""},
+		{"GET outside packet-up", "stream-one", `{"uplinkHTTPMethod":"GET"}`, CodeInvalidTransport},
+		{"uplink cookie in packet-up", "packet-up", `{"uplinkDataPlacement":"cookie"}`, ""},
+		{"uplink cookie outside packet-up", "auto", `{"uplinkDataPlacement":"cookie"}`, CodeInvalidTransport},
+		{"padding enums", "auto", `{"xPaddingPlacement":"header","xPaddingMethod":"tokenish"}`, ""},
+		{"bad padding placement", "auto", `{"xPaddingPlacement":"body"}`, CodeInvalidTransport},
+		{"bad padding method", "auto", `{"xPaddingMethod":"rot13"}`, CodeInvalidTransport},
+		{"padding bytes enabled", "auto", `{"xPaddingBytes":"100-200"}`, ""},
+		{"padding bytes disabled", "auto", `{"xPaddingBytes":"0-100"}`, CodeInvalidTransport},
+		{"xmux single dimension", "auto", `{"xmux":{"maxConnections":4}}`, ""},
+		{"xmux mutual exclusion", "auto", `{"xmux":{"maxConnections":4,"maxConcurrency":8}}`, CodeInvalidTransport},
+		{"negative header limit", "auto", `{"serverMaxHeaderBytes":-1}`, CodeInvalidTransport},
+		{"session placements", "auto", `{"sessionPlacement":"cookie","seqPlacement":"header"}`, ""},
+		{"bad session placement", "auto", `{"sessionPlacement":"body"}`, CodeInvalidTransport},
+		{"bad seq placement", "auto", `{"seqPlacement":"body"}`, CodeInvalidTransport},
+		{"bad range", "auto", `{"uplinkChunkSize":"many"}`, CodeInvalidTransport},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes, issues := Parse(xhttpExtraLink(tc.mode, tc.extra))
+			if tc.code == "" {
+				if len(issues) != 0 || len(nodes) != 1 {
+					t.Fatalf("nodes = %d issues = %#v", len(nodes), issues)
+				}
+				return
+			}
+			if len(nodes) != 0 {
+				t.Fatalf("nodes = %d, want 0", len(nodes))
+			}
+			wantIssue(t, issues, tc.code)
+		})
+	}
+}
+
+func TestParseEnforcesProfileLimits(t *testing.T) {
+	longName := strings.Repeat("n", 129)
+	nodes, issues := Parse(fmt.Sprintf("vless://%s@a.example.com:443?security=tls&sni=a#%s", testUUID1, longName))
+	if len(nodes) != 0 {
+		t.Fatalf("nodes = %d, want 0", len(nodes))
+	}
+	wantIssue(t, issues, CodeInvalidName)
+	if issues[0].Name != "" {
+		t.Fatalf("an over-limit name was echoed into the issue: %q", issues[0].Name)
+	}
+
+	if nodes, issues = Parse(fmt.Sprintf("vless://%s@a.example.com:443?security=tls&sni=a#%s", testUUID1, strings.Repeat("n", 128))); len(issues) != 0 || len(nodes) != 1 {
+		t.Fatalf("128-rune name: nodes = %d issues = %#v", len(nodes), issues)
+	}
+
+	if nodes, issues = Parse(fmt.Sprintf("vless://%s@a.example.com:443?security=tls&sni=a#bad%%00name", testUUID1)); len(nodes) != 0 {
+		t.Fatalf("control-character name produced %d nodes", len(nodes))
+	} else {
+		wantIssue(t, issues, CodeInvalidName)
+	}
+
+	longServer := strings.Repeat("a", 256)
+	if nodes, issues = Parse(fmt.Sprintf("vless://%s@%s:443?security=tls&sni=a#S", testUUID1, longServer)); len(nodes) != 0 {
+		t.Fatalf("over-limit server produced %d nodes", len(nodes))
+	} else {
+		wantIssue(t, issues, CodeInvalidServer)
+	}
+}
+
+func TestParseBoundsEntries(t *testing.T) {
+	content := strings.Repeat("x://y\n", maxEntries+1)
+	nodes, issues := Parse(content)
+	if len(nodes) != 0 {
+		t.Fatalf("nodes = %d, want 0", len(nodes))
+	}
+	wantIssue(t, issues, CodeTooMany)
+}
+
+func TestRawLinksWithColonInNameStayRaw(t *testing.T) {
+	content := fmt.Sprintf(
+		"vless://%s@a.example.com:443?security=tls&sni=a#Tokyo: Edge\nvless://%s@b.example.com:443?security=tls&sni=b#Osaka: Edge",
+		testUUID1, testUUID2,
+	)
+	// The fixture must be a parseable YAML mapping, otherwise the old sniffing
+	// bug would not reproduce.
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
+		t.Fatalf("fixture is not YAML-parseable: %v", err)
+	}
+	if root := yamlRoot(&doc); root == nil || root.Kind != yaml.MappingNode {
+		t.Fatalf("fixture is not a YAML mapping: %#v", root)
+	}
+
+	format, nodes, issues := ParseFormat(content)
+	if format != FormatRaw {
+		t.Fatalf("format = %q, want %q", format, FormatRaw)
+	}
+	if len(issues) != 0 || len(nodes) != 2 {
+		t.Fatalf("nodes = %d issues = %#v", len(nodes), issues)
+	}
+	if nodes[0].Name != "Tokyo: Edge" || nodes[1].Name != "Osaka: Edge" {
+		t.Fatalf("names = %q, %q", nodes[0].Name, nodes[1].Name)
+	}
+}
+
+func TestParseGRPCModeIsIgnored(t *testing.T) {
+	for _, mode := range []string{"gun", "multi"} {
+		link := fmt.Sprintf("vless://%s@a.example.com:443?type=grpc&serviceName=svc&security=tls&sni=a&mode=%s#G", testUUID1, mode)
+		nodes, issues := Parse(link)
+		if len(issues) != 0 || len(nodes) != 1 {
+			t.Fatalf("mode=%s: nodes = %d issues = %#v", mode, len(nodes), issues)
+		}
+		wantObject(t, nodes[0].Transport, map[string]any{"network": "grpc", "service_name": "svc"})
+	}
+	if _, issues := Parse(fmt.Sprintf("vless://%s@a.example.com:443?type=tcp&mode=gun#T", testUUID1)); len(issues) != 1 || issues[0].Code != CodeInvalidTransport {
+		t.Fatalf("mode on tcp: issues = %#v", issues)
+	}
+}
+
+func TestLegacyShadowsocksBase64TrailingSlash(t *testing.T) {
+	payload := "aes-256-gcm:fake-pas@legacy.example.com:8388?"
+	encoded := base64.StdEncoding.EncodeToString([]byte(payload))
+	if !strings.HasSuffix(encoded, "/") {
+		t.Fatalf("fixture does not end with a Base64 slash: %q", encoded)
+	}
+	nodes, issues := Parse("ss://" + encoded)
+	if len(nodes) != 0 {
+		t.Fatalf("the payload was trimmed before decoding and accepted: %#v", nodes)
+	}
+	wantIssue(t, issues, CodeInvalidPort)
+}
+
+func TestIdentityNormalizesDefaults(t *testing.T) {
+	base := Node{Protocol: "http", Server: "proxy.example.com", Port: 8080}
+	want := Identity(base)
+	variants := []Node{
+		base,
+		{Protocol: "http", Server: "proxy.example.com", Port: 8080, Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`)},
+		{Protocol: "http", Server: "proxy.example.com", Port: 8080, Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`), Credentials: json.RawMessage(`{}`)},
+		{Protocol: "http", Server: "proxy.example.com", Port: 8080, Transport: json.RawMessage(`{"network":"TCP","host":""}`), TLS: json.RawMessage(`{"mode":"none"}`)},
+	}
+	for i, variant := range variants {
+		if got := Identity(variant); got != want {
+			t.Fatalf("variant %d identity = %s, want %s", i, got, want)
+		}
+	}
+
+	// A parsed no-auth node and a manually created one must collide.
+	parsed, issues := Parse("http://proxy.example.com:8080#NoAuth")
+	if len(issues) != 0 || len(parsed) != 1 {
+		t.Fatalf("nodes = %d issues = %#v", len(parsed), issues)
+	}
+	manual := Node{Protocol: parsed[0].Protocol, Server: parsed[0].Server, Port: parsed[0].Port, Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`)}
+	if Identity(parsed[0]) != Identity(manual) {
+		t.Fatalf("imported identity %s != manual identity %s", Identity(parsed[0]), Identity(manual))
+	}
+	kept, duplicates := Deduplicate([]Node{parsed[0], manual})
+	if len(kept) != 1 || len(duplicates) != 1 || duplicates[0].Code != CodeDuplicate {
+		t.Fatalf("kept = %d duplicates = %#v", len(kept), duplicates)
+	}
+
+	xhttpBase := Node{Protocol: "vless", Server: "a.example.com", Port: 443, HasCredentials: true,
+		Credentials: json.RawMessage(`{"uuid":"` + testUUID1 + `"}`)}
+	xhttpDefault := xhttpBase
+	xhttpDefault.Transport = json.RawMessage(`{"network":"xhttp"}`)
+	xhttpDefault.TLS = json.RawMessage(`{"mode":"none"}`)
+	xhttpExplicit := xhttpBase
+	xhttpExplicit.Transport = json.RawMessage(`{"network":"xhttp","mode":"auto","extra":{}}`)
+	xhttpExplicit.TLS = json.RawMessage(`{"mode":"none"}`)
+	if Identity(xhttpDefault) != Identity(xhttpExplicit) {
+		t.Fatalf("xhttp defaults differ: %s vs %s", Identity(xhttpDefault), Identity(xhttpExplicit))
+	}
+
+	withCredentials := xhttpBase
+	withCredentials.Transport = xhttpDefault.Transport
+	withCredentials.TLS = xhttpDefault.TLS
+	noCredentials := withCredentials
+	noCredentials.HasCredentials = false
+	if Identity(withCredentials) == Identity(noCredentials) {
+		t.Fatal("credentials must be part of the identity")
 	}
 }

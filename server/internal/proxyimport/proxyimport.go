@@ -63,12 +63,24 @@ const (
 	CodeInvalidTransport = "invalid_transport"
 	// CodeInvalidTLS means the TLS/REALITY option set is unsupported.
 	CodeInvalidTLS = "invalid_tls"
+	// CodeInvalidName means the normalized display name exceeds the profile
+	// name limit or contains control characters.
+	CodeInvalidName = "invalid_name"
 	// CodeDuplicateName means the normalized display name occurred more than
 	// once; every entry sharing it is rejected.
 	CodeDuplicateName = "duplicate_name"
 	// CodeDuplicate means a manual import would collide on node identity.
 	CodeDuplicate = "duplicate"
+	// CodeTooMany means the document holds more entries than the parser
+	// accepts, so it is rejected before building an unbounded result slice.
+	CodeTooMany = "too_many"
 )
+
+// maxEntries is a hard safety bound applied while parsing. It sits above the
+// API's 500-entry import limit and the subscription service's 1000-node limit:
+// both reject oversized documents with their own stable code, while a
+// pathological 2 MiB document cannot allocate an entry slice per line.
+const maxEntries = 10000
 
 // Node is one normalized proxy node. Transport, TLS and Credentials are
 // canonical JSON objects using the same keys as xray.TransportOption,
@@ -186,10 +198,84 @@ func Identity(n Node) string {
 	writePart(n.Protocol)
 	writePart(strings.ToLower(n.Server))
 	writePart(strconv.Itoa(n.Port))
-	writePart(canonicalJSON(n.Transport))
-	writePart(canonicalJSON(n.TLS))
-	writePart(canonicalJSON(n.Credentials))
+	writePart(canonicalTransport(n.Transport))
+	writePart(canonicalTLS(n.TLS))
+	if n.HasCredentials {
+		writePart(canonicalJSON(n.Credentials))
+	} else {
+		// assemble always marshals a credentials object, while a manually
+		// created no-auth profile has none; both mean "no credentials".
+		writePart("")
+	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// canonicalTransport normalizes omitted defaults before hashing so an empty
+// object, an explicit default and a fully normalized import produce the same
+// identity. It also drops an empty extra object, which means no XHTTP options.
+func canonicalTransport(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return `{"network":"tcp"}`
+	}
+	var tr transport
+	if err := json.Unmarshal(trimmed, &tr); err != nil {
+		return canonicalJSON(raw)
+	}
+	tr.Network = strings.ToLower(strings.TrimSpace(tr.Network))
+	if tr.Network == "" {
+		tr.Network = "tcp"
+	}
+	if tr.Network == "xhttp" {
+		tr.Mode = strings.ToLower(strings.TrimSpace(tr.Mode))
+		if tr.Mode == "" {
+			tr.Mode = "auto"
+		}
+	}
+	extra := ""
+	if len(bytes.TrimSpace(tr.Extra)) > 0 {
+		extra = canonicalJSON(tr.Extra)
+		if extra == "{}" || extra == "null" {
+			extra = ""
+		}
+	}
+	tr.Extra = nil
+	encoded, err := json.Marshal(tr)
+	if err != nil {
+		return canonicalJSON(raw)
+	}
+	if extra != "" {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(encoded, &obj); err == nil {
+			obj["extra"] = json.RawMessage(extra)
+			if merged, err := json.Marshal(obj); err == nil {
+				encoded = merged
+			}
+		}
+	}
+	return string(encoded)
+}
+
+// canonicalTLS normalizes omitted defaults the same way canonicalTransport
+// does: `{}`, an explicit `{"mode":"none"}` and a nil object hash alike.
+func canonicalTLS(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return `{"mode":"none"}`
+	}
+	var t tlsConfig
+	if err := json.Unmarshal(trimmed, &t); err != nil {
+		return canonicalJSON(raw)
+	}
+	t.Mode = strings.ToLower(strings.TrimSpace(t.Mode))
+	if t.Mode == "" {
+		t.Mode = "none"
+	}
+	encoded, err := json.Marshal(t)
+	if err != nil {
+		return canonicalJSON(raw)
+	}
+	return string(encoded)
 }
 
 // Deduplicate keeps the first node of every identity and returns an issue for

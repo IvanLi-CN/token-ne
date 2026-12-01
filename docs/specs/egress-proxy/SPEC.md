@@ -34,8 +34,8 @@
 
 ### REQ-EGR-002
 
-- 支持的第三方协议 MUST 限于 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD）、VMess、VLESS、Trojan；到代理服务器的 TLS 由出站代理的 TLS 选项表达，不作为独立协议值。
-- 传输网络 MUST 限于 `tcp`、`ws`、`grpc`、`httpupgrade`、`xhttp`；TLS 模式 MUST 限于 `none`、`tls`、`reality`。`xhttp` 的 `mode`/`extra`/XMUX 契约见 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md) 的 `REQ-PRX-007`。
+- 支持的第三方协议 MUST 限于 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD 与 `2022-blake3-*`）、VMess、VLESS、Trojan；到代理服务器的 TLS 由出站代理的 TLS 选项表达，不作为独立协议值。
+- 传输网络 MUST 限于 `tcp`、`ws`、`grpc`、`httpupgrade`、`xhttp`；TLS 模式 MUST 限于 `none`、`tls`、`reality`。`xhttp` 的 `mode`/`extra`/XMUX 契约见 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md) 的 `REQ-PRX-007`；`mode`/`extra` 出现在非 `xhttp` 传输上 MUST 被拒绝。
 - 未知协议、未知传输、未知 TLS 模式、或 `transport`/`tls` 对象中的未知字段 MUST 返回 `422` 并带字段路径；MUST NOT 做降级猜测。
 - 出站代理凭据 MUST 用 `MASTER_KEY` 做 AES-256-GCM 加密，创建/更新时接收一次明文，之后只写不读；API 响应、日志、审计和 core 快照 MUST NOT 出现明文或密文。
 - Inputs: 出站代理创建/更新载荷。

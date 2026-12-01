@@ -10,6 +10,7 @@ import (
 var (
 	ErrNotFound               = errors.New("not found")
 	ErrConflict               = errors.New("conflict")
+	ErrLeaseLost              = errors.New("scheduled task lease lost")
 	ErrEgressProfileDuplicate = errors.New("egress profile identity already exists")
 	ErrReference              = errors.New("invalid reference")
 	ErrPriceProfileLocked     = errors.New("price profile locked")

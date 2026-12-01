@@ -30,11 +30,12 @@ const (
 // egressRows describes the fake database world for one bound upstream. A nil
 // proxy binds nothing; proxyState is the stored runtime_state with enabled.
 type egressWorld struct {
-	proxyID    string
-	proxyState string
-	enabled    bool
-	inbound    int
-	bound      bool
+	proxyID     string
+	proxyState  string
+	enabled     bool
+	inbound     int
+	inboundNull bool
+	bound       bool
 }
 
 // egressDB serves both the routing/policy queries and the egress projection.
@@ -54,11 +55,23 @@ func egressDB(world egressWorld, declared []string) *fakeDB {
 	baseRows := db.rows
 	db.rows = func(q string, args []any) [][]any {
 		if strings.Contains(q, "from egress_proxies") {
-			return [][]any{{world.proxyID, world.enabled, world.proxyState, world.inbound}}
+			var port any = world.inbound
+			if world.inboundNull {
+				port = nil
+			}
+			return [][]any{{world.proxyID, world.enabled, world.proxyState, port}}
 		}
 		return baseRows(q, args)
 	}
 	return db
+}
+
+func TestEgressSnapshotRejectsBoundProfileWithoutPort(t *testing.T) {
+	db := egressDB(egressWorld{proxyID: egressProfileID, proxyState: "ready", enabled: true, inboundNull: true, bound: true}, []string{"egress_proxy"})
+	s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080"}
+	if _, err := s.Build(context.Background(), uuid.NewString(), false); err == nil || !strings.Contains(err.Error(), "has no inbound port") {
+		t.Fatalf("bound profile without port built a snapshot: %v", err)
+	}
 }
 
 func egressSnapshotRows(world egressWorld) (keys, models, entries, capabilities json.RawMessage) {

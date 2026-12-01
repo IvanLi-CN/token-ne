@@ -24,11 +24,17 @@ func parseRaw(content string) ([]Node, []Issue) {
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
 			continue
 		}
+		if len(nodes)+len(issues) >= maxEntries {
+			return nil, []Issue{{Code: CodeTooMany, Message: fmt.Sprintf("content exceeds %d entries", maxEntries)}}
+		}
 		node, issue := parseURI(line)
 		if issue != nil {
 			if issue.Name == "" {
 				if _, fragment, ok := strings.Cut(line, "#"); ok {
-					issue.Name = NormalizeName(decodeName(fragment), "", "", 0)
+					name := NormalizeName(decodeName(fragment), "", "", 0)
+					if validImportName(name) {
+						issue.Name = name
+					}
 				}
 			}
 			issue.Line = lineNo
@@ -238,10 +244,14 @@ func parseShadowsocks(link string) (Node, *Issue) {
 	if i := strings.IndexByte(rest, '?'); i >= 0 {
 		rest = rest[:i]
 	}
-	rest = strings.TrimRight(strings.TrimSpace(rest), "/")
+	rest = strings.TrimSpace(rest)
 
 	var method, password, hostport string
 	if at := strings.LastIndex(rest, "@"); at >= 0 {
+		// Only the userinfo form spells the host as a URL path, so a trailing
+		// slash there is a separator.
+		rest = strings.TrimRight(rest, "/")
+		at = strings.LastIndex(rest, "@")
 		m, p, issue := splitSSCredential(rest[:at])
 		if issue != nil {
 			return Node{}, issue
@@ -249,6 +259,9 @@ func parseShadowsocks(link string) (Node, *Issue) {
 		method, password = m, p
 		hostport = rest[at+1:]
 	} else {
+		// The legacy form is one Base64 blob. "/" is part of the Base64
+		// alphabet and may be its last character, so it must reach the decoder
+		// untouched; trimming it first corrupts an otherwise valid payload.
 		decoded, ok := decodeBase64Text(rest)
 		if !ok {
 			return Node{}, issuef(CodeInvalidURI, "shadowsocks payload is not valid base64")
@@ -375,8 +388,13 @@ func queryValues(u *url.URL) (url.Values, *Issue) {
 func transportFromQuery(q url.Values) (transport, *Issue) {
 	kind := strings.ToLower(firstNonEmpty(q.Get("type"), q.Get("net")))
 	if kind != "xhttp" && kind != "splithttp" && kind != "split-http" {
-		if q.Get("mode") != "" || q.Get("extra") != "" {
+		// gRPC share links carry mode=gun or mode=multi; Xray has no such
+		// option and the value is ignored instead of rejecting the node.
+		if q.Get("mode") != "" && kind != "grpc" {
 			return transport{}, issuef(CodeInvalidTransport, `"mode" and "extra" are only supported for "xhttp"`)
+		}
+		if q.Get("extra") != "" {
+			return transport{}, issuef(CodeInvalidTransport, `"extra" is only supported for "xhttp"`)
 		}
 	}
 	tr := transport{}

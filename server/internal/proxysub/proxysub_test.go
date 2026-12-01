@@ -2,6 +2,7 @@ package proxysub
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,7 +31,7 @@ func TestValidateFetchAndParse(t *testing.T) {
 
 func TestValidateRejectsPrivateWhenNotAllowed(t *testing.T) {
 	service := &Service{}
-	_, _, _, err := service.Validate(context.Background(), "http://127.0.0.1:1234/sub")
+	_, _, _, err := service.Validate(context.Background(), "https://127.0.0.1:1234/sub")
 	if Code(err) != "proxy_subscription_url_invalid" {
 		t.Fatalf("code = %q, err = %v", Code(err), err)
 	}
@@ -45,6 +46,21 @@ func TestValidateBodyLimit(t *testing.T) {
 	_, _, _, err := service.Validate(context.Background(), server.URL)
 	if Code(err) != "payload_too_large" {
 		t.Fatalf("code = %q, err = %v", Code(err), err)
+	}
+}
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+func TestFetchTimeoutClassification(t *testing.T) {
+	if !isFetchTimeout(context.DeadlineExceeded) || !isFetchTimeout(timeoutError{}) {
+		t.Fatal("timeout errors were not classified as timeouts")
+	}
+	if isFetchTimeout(errors.New("connection refused")) {
+		t.Fatal("non-timeout classified as timeout")
 	}
 }
 

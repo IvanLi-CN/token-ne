@@ -445,9 +445,15 @@ const routes: Route[] = [
       const body = call.body as EgressProxyInput;
       const current = state.egressProxies.find((proxy) => proxy.id === id);
       if (!current) return notFound("出站代理");
+      const serverChanged = body.server !== undefined && body.server.trim() !== current.server;
       if (
         current.source === "subscription" &&
-        (body.transport !== undefined || body.tls !== undefined || body.credentials !== undefined)
+        ((body.protocol !== undefined && body.protocol !== current.protocol) ||
+          serverChanged ||
+          (body.port !== undefined && body.port !== current.port) ||
+          body.transport !== undefined ||
+          body.tls !== undefined ||
+          body.credentials !== undefined)
       )
         return failure(422, "egress_profile_read_only", "订阅节点的连接字段只读", [
           { path: "protocol", reason: "only name and enabled may change" },

@@ -6,7 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/xray"
 	"github.com/google/uuid"
 )
 
@@ -92,6 +95,9 @@ func assemble(protocol, name, server string, port int, tr transport, tls tlsConf
 	}
 	name = NormalizeName(name, protocol, server, port)
 	node := Node{Name: name, Protocol: protocol, Server: server, Port: port}
+	if !validImportName(name) {
+		return node, &Issue{Code: CodeInvalidName, Message: "name must be at most 128 characters without control characters"}
+	}
 
 	if tr.Network == "" {
 		tr.Network = "tcp"
@@ -131,9 +137,18 @@ func assemble(protocol, name, server string, port int, tr transport, tls tlsConf
 	return node, nil
 }
 
+// validImportName applies the same display-name contract as the profile API:
+// at most 128 runes and no control characters.
+func validImportName(name string) bool {
+	return utf8.RuneCountInString(name) <= 128 && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
 func validate(protocol, server string, port int, tr transport, tls tlsConfig, cred credentials) (string, string) {
 	if server == "" {
 		return CodeInvalidServer, "server is required"
+	}
+	if utf8.RuneCountInString(server) > 255 || strings.ContainsFunc(server, unicode.IsControl) {
+		return CodeInvalidServer, "server must be at most 255 characters without control characters"
 	}
 	if strings.ContainsAny(server, " \t\r\n/@?#") {
 		return CodeInvalidServer, "server is not a valid host"
@@ -163,6 +178,14 @@ func validate(protocol, server string, port int, tr transport, tls tlsConfig, cr
 		case "auto", "packet-up", "stream-up", "stream-one":
 		default:
 			return CodeInvalidTransport, `transport mode must be one of "auto", "packet-up", "stream-up", "stream-one"`
+		}
+		if len(tr.Extra) > 0 {
+			// The renderer runs conf.SplitHTTPConfig.Build after decoding; these
+			// are the same semantic checks, so an accepted import can always be
+			// rendered instead of degrading after the first reconcile.
+			if _, err := xray.NormalizeXHTTPExtra(tr.Mode, tr.Extra); err != nil {
+				return CodeInvalidTransport, err.Error()
+			}
 		}
 	} else {
 		if tr.Mode != "" {
@@ -275,6 +298,9 @@ func validateCredentials(protocol string, tls tlsConfig, c credentials) (string,
 	case "shadowsocks":
 		if c.Cipher == "" {
 			return CodeInvalidCredentials, `"cipher" is required for shadowsocks`
+		}
+		if !xray.IsSupportedShadowsocksCipher(c.Cipher) {
+			return CodeInvalidCredentials, `"cipher" must be a supported Shadowsocks method`
 		}
 		if c.Password == "" {
 			return CodeInvalidCredentials, `"password" is required for shadowsocks`

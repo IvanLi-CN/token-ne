@@ -116,6 +116,12 @@ values($1,$2,'manual',nullif($3,''),$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12)
 				p.ID, p.Name, p.NodeKey, p.Protocol, p.Server, p.Port, string(transport), string(tlsOptions), p.Ciphertext, p.Nonce, p.Enabled, nullablePort(p)))
 			return err
 		}
+		// Keep the same advisory-then-row lock order as EnsureEgressPort. Holding
+		// the row lock through the port read prevents a concurrent allocation from
+		// being overwritten with NULL by this update.
+		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock($1)", egressAllocationLock); err != nil {
+			return err
+		}
 		// Xray cannot alter an outbound in place, so a change to anything that goes
 		// into the outbound must go through the staged swap. Marking the row here
 		// is what makes the next reconcile pass enter it: reconcile only runs the
@@ -128,7 +134,7 @@ values($1,$2,'manual',nullif($3,''),$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12)
 select protocol is distinct from $2 or server is distinct from $3 or port is distinct from $4
     or transport is distinct from $5::jsonb or tls is distinct from $6::jsonb
     or credentials_ciphertext is distinct from $7 or credentials_nonce is distinct from $8
-from egress_proxies where id=$1`,
+from egress_proxies where id=$1 for update`,
 			p.ID, p.Protocol, p.Server, p.Port, string(transport), string(tlsOptions), p.Ciphertext, p.Nonce).Scan(&swap)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound

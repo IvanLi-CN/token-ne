@@ -401,6 +401,62 @@ func TestEgressProxyConflicts(t *testing.T) {
 	contract(t, "/api/egress-proxies", "POST", w)
 }
 
+// xhttpEgressBody wraps a transport object in a VLESS profile, because XHTTP is
+// a VLESS-only transport.
+func xhttpEgressBody(transport string) string {
+	return `{"name":"x","protocol":"vless","server":"p.example","port":443,"enabled":false,"transport":` + transport + `}`
+}
+
+// TestEgressProxyXHTTPOptionParity keeps the write path from persisting a
+// transport/TLS combination the renderer's SplitHTTPConfig.Build rejects.
+func TestEgressProxyXHTTPOptionParity(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		path string
+	}{
+		{"mode on ws", egressBody(`,"transport":{"network":"ws","path":"/p","mode":"auto"}`), "transport.mode"},
+		{"extra on ws", egressBody(`,"transport":{"network":"ws","path":"/p","extra":{"xmux":{"maxConnections":4}}}`), "transport.extra"},
+		{"mode on default tcp", egressBody(`,"transport":{"mode":"auto"}`), "transport.mode"},
+		{"extra on default tcp", egressBody(`,"transport":{"extra":{"xmux":{"maxConnections":4}}}`), "transport.extra"},
+		{"xhttp non-vless", `{"name":"p","protocol":"socks5","server":"h","port":1080,"enabled":false,"transport":{"network":"xhttp"}}`, "transport.network"},
+		{"xhttp GET outside packet-up", xhttpEgressBody(`{"network":"xhttp","mode":"stream-one","extra":{"uplinkHTTPMethod":"GET"}}`), "transport.extra.uplinkHTTPMethod"},
+		{"xhttp uplink cookie outside packet-up", xhttpEgressBody(`{"network":"xhttp","extra":{"uplinkDataPlacement":"cookie"}}`), "transport.extra.uplinkDataPlacement"},
+		{"xhttp xmux exclusion", xhttpEgressBody(`{"network":"xhttp","extra":{"xmux":{"maxConnections":4,"maxConcurrency":8}}}`), "transport.extra.xmux"},
+		{"xhttp padding enum", xhttpEgressBody(`{"network":"xhttp","extra":{"xPaddingPlacement":"body"}}`), "transport.extra.xPaddingPlacement"},
+		{"xhttp negative header limit", xhttpEgressBody(`{"network":"xhttp","extra":{"serverMaxHeaderBytes":-1}}`), "transport.extra.serverMaxHeaderBytes"},
+		{"xhttp unknown extra key", xhttpEgressBody(`{"network":"xhttp","extra":{"bogus":true}}`), "transport.extra.bogus"},
+		{"vless xhttp flow", `{"name":"p","protocol":"vless","server":"h","port":443,"enabled":false,"transport":{"network":"xhttp"},"credentials":{"uuid":"11111111-1111-4111-8111-111111111111","flow":"xtls-rprx-vision"}}`, "credentials.flow"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEgressHarness(t, EgressOptions{})
+			w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", tc.body)
+			if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"`+tc.path+`"`) {
+				t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
+			}
+			if len(e.repo.proxies) != 0 {
+				t.Fatalf("invalid input created profiles: %+v", e.repo.proxies)
+			}
+		})
+	}
+
+	// The same options are accepted in packet-up mode and render cleanly.
+	e := newEgressHarness(t, EgressOptions{})
+	body := `{"name":"x","protocol":"vless","server":"p.example","port":443,"enabled":true,"transport":{"network":"xhttp","host":"p.example","path":"/x","mode":"packet-up","extra":{"uplinkHTTPMethod":"GET","uplinkDataPlacement":"cookie","xmux":{"maxConnections":4}}},"tls":{"mode":"tls","server_name":"p.example"},"credentials":{"uuid":"11111111-1111-4111-8111-111111111111"}}`
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", body); w.Code != 201 {
+		t.Fatalf("valid xhttp: %d %s", w.Code, w.Body.String())
+	}
+	p := e.repo.proxies[e.repo.order[0]]
+	if _, err := xray.Render(xray.Desired{
+		Profile: xray.Profile{ID: p.ID, Protocol: xray.Protocol(p.Protocol), Server: p.Server, Port: p.Port,
+			Transport: p.Transport, TLS: p.TLS, InboundPort: p.InboundPort, Enabled: true},
+		Credentials: credentialsFor(t, p.Protocol),
+	}); err != nil {
+		t.Fatalf("the renderer rejects a stored xhttp profile: %v", err)
+	}
+}
+
 func TestEgressProxyEnableRequiresNetwork(t *testing.T) {
 	networkErr := errors.New("CORE_NETWORKS does not include token_ne_egress")
 	e := newEgressHarness(t, EgressOptions{NetworkReady: func(context.Context) error { return networkErr }})
@@ -660,6 +716,10 @@ func TestStoredEgressOptionsAreAcceptedByTheRenderer(t *testing.T) {
 			"transport":{"network":"grpc","service_name":"svc"},"tls":{"mode":"reality","server_name":"p.example","public_key":"` + base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + `","short_id":"ab12","spider_x":"/"}}`},
 		{"trojan httpupgrade", `{"name":"d","protocol":"trojan","server":"p.example","port":443,"enabled":true,
 			"transport":{"network":"httpupgrade","host":"p.example","path":"/u"},"tls":{"mode":"tls"}}`},
+		{"vless xhttp packet-up", `{"name":"e","protocol":"vless","server":"p.example","port":443,"enabled":true,
+			"transport":{"network":"xhttp","host":"p.example","path":"/x","mode":"packet-up",
+				"extra":{"uplinkHTTPMethod":"GET","xmux":{"maxConnections":"2-4"}}},
+			"tls":{"mode":"tls","server_name":"p.example"}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

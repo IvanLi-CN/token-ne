@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { presetsFor } from "../scenes";
-import { createDemoState } from "./state";
+import {
+  commitProxyImport,
+  createDemoState,
+  createEgressProxy,
+  createProxySubscription,
+  previewProxyImport,
+  removeEgressProxy,
+  updateDemoScheduledTaskSchedule,
+  updateEgressProxy,
+  updateProxySubscription,
+  updateUpstream,
+} from "./state";
 
 const share = { persona: "operator", network: "instant", data: "full" } as const;
 
@@ -51,5 +62,201 @@ describe("proxy scene presets", () => {
     expect(disabled.egressProxies.every((row) => !row.enabled && !row.effective_enabled)).toBe(
       true,
     );
+  });
+});
+
+describe("proxy subscription scheduling", () => {
+  it("projects one global cadence across every subscription row", () => {
+    const state = createDemoState("proxy", "default", share);
+    const task = state.scheduledTasks[0];
+    expect(task.cron_expression).toBe("0 * * * *");
+    expect(task.interval_seconds).toBe(3600);
+    expect(
+      state.proxySubscriptions.every(
+        (row) =>
+          row.cron_expression === task.cron_expression &&
+          row.interval_seconds === task.interval_seconds,
+      ),
+    ).toBe(true);
+  });
+
+  it("inherits the current global task when cron is omitted", () => {
+    const state = createDemoState("proxy", "default", share);
+    const key = state.scheduledTasks[0].key;
+    expect(updateDemoScheduledTaskSchedule(state, key, "*/5 * * * *")).toMatchObject({
+      cron_expression: "*/5 * * * *",
+      interval_seconds: 300,
+    });
+
+    const created = createProxySubscription(state, {
+      name: "demo-scene-new-subscription",
+      url: "https://new-subscription.demo-scene.invalid/api/subscribe",
+      enabled: true,
+    });
+    expect(created).toMatchObject({ cron_expression: "*/5 * * * *", interval_seconds: 300 });
+    expect(state.scheduledTasks[0].cron_expression).toBe("*/5 * * * *");
+
+    const updated = updateProxySubscription(state, created.id, {
+      name: "demo-scene-renamed-subscription",
+      enabled: false,
+    });
+    expect(updated).toMatchObject({ cron_expression: "*/5 * * * *", interval_seconds: 300 });
+    expect(
+      state.proxySubscriptions.every(
+        (row) => row.cron_expression === "*/5 * * * *" && row.interval_seconds === 300,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("proxy scheduled task projection", () => {
+  it("ignores stale failures from disabled subscriptions", () => {
+    const state = createDemoState("proxy", "default", share);
+    expect(state.proxySubscriptions.some((row) => !row.enabled && row.last_error)).toBe(true);
+    expect(state.scheduledTasks[0]).toMatchObject({
+      last_status: "succeeded",
+      last_error: null,
+      consecutive_failures: 0,
+    });
+  });
+
+  it("clears the projection when every subscription is disabled", () => {
+    const state = createDemoState("proxy", "all-disabled", share);
+    expect(state.scheduledTasks[0]).toMatchObject({
+      last_status: null,
+      last_error: null,
+      consecutive_failures: 0,
+      next_run_at: null,
+    });
+  });
+
+  it("derives failure from the enabled subscription", () => {
+    const state = createDemoState("proxy", "failures", share);
+    expect(state.scheduledTasks[0]).toMatchObject({
+      last_status: "failed",
+      last_error: "proxy_subscription_fetch_timeout",
+      consecutive_failures: 4,
+    });
+  });
+
+  it("keeps the failure preset run history consistent with last_success_at", () => {
+    const state = createDemoState("proxy", "failures", share);
+    for (const subscription of state.proxySubscriptions) {
+      const runs = state.proxyRuns[subscription.id] ?? [];
+      expect(runs.some((run) => run.status === "succeeded")).toBe(
+        subscription.last_success_at !== null,
+      );
+    }
+  });
+});
+
+describe("egress profile lifecycle", () => {
+  const profile = {
+    name: "demo-scene-lazy-port",
+    protocol: "http" as const,
+    server: "lazy.demo-scene.invalid",
+    port: 8080,
+    enabled: false,
+  };
+
+  it("allocates an inbound port on first enable and keeps it afterwards", () => {
+    const state = createDemoState("proxy", "manual-only", share);
+    const created = createEgressProxy(state, profile);
+    expect(created.inbound_port).toBeNull();
+
+    const enabled = updateEgressProxy(state, created.id, { ...profile, enabled: true });
+    expect(enabled?.inbound_port).toEqual(expect.any(Number));
+
+    const disabled = updateEgressProxy(state, created.id, profile);
+    expect(disabled?.inbound_port).toBe(enabled?.inbound_port);
+
+    const reenabled = updateEgressProxy(state, created.id, { ...profile, enabled: true });
+    expect(reenabled?.inbound_port).toBe(enabled?.inbound_port);
+  });
+
+  it("allocates a port when an upstream binds a never-enabled profile", () => {
+    const state = createDemoState("proxy", "manual-only", share);
+    const spare = state.egressProxies.find((row) => row.inbound_port === null);
+    const upstream = state.upstreams[0];
+    if (!spare || !upstream) throw new Error("fixture missing a spare profile or upstream");
+
+    const updated = updateUpstream(state, upstream.id, {
+      name: upstream.name,
+      kind: upstream.kind,
+      base_url: upstream.base_url,
+      auth_style: upstream.auth_style,
+      enabled: upstream.enabled,
+      egress_proxy_id: spare.id,
+      models: upstream.models,
+    });
+    expect(updated?.egress_proxy_id).toBe(spare.id);
+    expect(state.egressProxies.find((row) => row.id === spare.id)?.inbound_port).toEqual(
+      expect.any(Number),
+    );
+  });
+
+  it("never reuses a fixture id after a delete", () => {
+    const state = createDemoState("proxy", "empty", share);
+    const first = createEgressProxy(state, profile);
+    const second = createEgressProxy(state, { ...profile, name: "demo-scene-second-port" });
+    expect(removeEgressProxy(state, first.id)).toBe(true);
+    const third = createEgressProxy(state, { ...profile, name: "demo-scene-third-port" });
+    expect(new Set([first.id, second.id, third.id]).size).toBe(3);
+    expect(third.id).not.toBe(second.id);
+  });
+});
+
+describe("proxy import identity", () => {
+  it("deduplicates by node identity instead of display name", () => {
+    const state = createDemoState("proxy", "empty", share);
+    const content = [
+      "vless://demo-scene@one.demo-scene.invalid:443?type=ws&path=%2Fray#demo-scene-node",
+      "vless://demo-scene@one.demo-scene.invalid:443?type=ws&path=%2Fray#demo-scene-alias",
+    ].join("\n");
+    expect(previewProxyImport(content).entries.every((entry) => entry.status === "valid")).toBe(
+      true,
+    );
+
+    const first = commitProxyImport(state, content);
+    expect(first).toMatchObject({ imported: 1, skipped: 1, rejected: 0 });
+    expect(first.entries.filter((entry) => entry.status === "duplicate")).toHaveLength(1);
+
+    const second = commitProxyImport(state, content);
+    expect(second).toMatchObject({ imported: 0, skipped: 2, rejected: 0 });
+  });
+
+  it("does not treat the same display name as the same node", () => {
+    const state = createDemoState("proxy", "empty", share);
+    commitProxyImport(state, "vless://demo-scene@one.demo-scene.invalid:443#demo-scene-shared");
+    const result = commitProxyImport(
+      state,
+      "vless://demo-scene@two.demo-scene.invalid:443#demo-scene-shared",
+    );
+    expect(result).toMatchObject({ imported: 1, skipped: 0 });
+  });
+
+  it("separates nodes by transport options", () => {
+    const state = createDemoState("proxy", "empty", share);
+    const result = commitProxyImport(
+      state,
+      [
+        "vless://demo-scene@one.demo-scene.invalid:443?type=ws&path=%2Fa#demo-scene-a",
+        "vless://demo-scene@one.demo-scene.invalid:443?type=grpc&serviceName=svc#demo-scene-b",
+      ].join("\n"),
+    );
+    expect(result).toMatchObject({ imported: 2, skipped: 0 });
+  });
+
+  it("treats rotated credentials as a distinct node", () => {
+    const state = createDemoState("proxy", "empty", share);
+    commitProxyImport(
+      state,
+      "vless://demo-scene:first-secret@one.demo-scene.invalid:443#demo-scene-first",
+    );
+    const result = commitProxyImport(
+      state,
+      "vless://demo-scene:second-secret@one.demo-scene.invalid:443#demo-scene-second",
+    );
+    expect(result).toMatchObject({ imported: 1, skipped: 0 });
   });
 });

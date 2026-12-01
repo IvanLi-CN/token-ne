@@ -54,6 +54,12 @@ const run = {
   summary: { Discovered: 3, Added: 1, Updated: 2, Missing: 0, Rejected: 0 },
   error: null,
 };
+const manyRuns = Array.from({ length: 15 }, (_, index) => ({
+  ...run,
+  id: `run-${index}`,
+  started_at: `2026-11-22T00:${String(index).padStart(2, "0")}:00Z`,
+  finished_at: `2026-11-22T00:${String(index).padStart(2, "0")}:01Z`,
+}));
 
 function response(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), {
@@ -110,6 +116,9 @@ describe("scheduled tasks page", () => {
     vi.stubGlobal("fetch", fetch);
     mount();
     expect((await screen.findAllByText("全部订阅")).length).toBeGreaterThan(0);
+    const allRunsCalls = () =>
+      fetch.mock.calls.filter(([url]) => String(url).startsWith("/api/scheduled-task-runs")).length;
+    const runsBefore = allRunsCalls();
     fireEvent.click(screen.getAllByRole("button", { name: "立即运行 订阅更新" })[0]);
     expect(await screen.findByRole("menuitem", { name: "立即运行" })).toBeTruthy();
     expect(fetch).not.toHaveBeenCalledWith(
@@ -126,6 +135,31 @@ describe("scheduled tasks page", () => {
     );
     expect(await screen.findByText("手动")).toBeTruthy();
     expect(await screen.findByText(/发现 3/)).toBeTruthy();
+    // 手动运行后执行记录必须失效重取，不能停留在旧历史。
+    await waitFor(() => expect(allRunsCalls()).toBeGreaterThan(runsBefore));
+  });
+
+  it("resets the run pager when a task is selected", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
+        if (url === "/api/proxy-subscriptions")
+          return Promise.resolve(response({ data: [subscription] }));
+        if (url.startsWith("/api/scheduled-task-runs"))
+          return Promise.resolve(response({ data: manyRuns }));
+        return Promise.resolve(
+          response({ error: { code: "not_found", message: "no fixture" } }, 404),
+        );
+      }),
+    );
+    mount();
+    expect(await screen.findByText("共 15 条 · 第 1/2 页")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("共 15 条 · 第 2/2 页")).toBeTruthy();
+    const [taskList] = screen.getAllByRole("list", { name: "计划任务列表" });
+    fireEvent.click(within(taskList).getByRole("button", { name: /全部订阅/ }));
+    expect(await screen.findByText("共 15 条 · 第 1/2 页")).toBeTruthy();
   });
 
   it("edits a task cron from the task page", async () => {

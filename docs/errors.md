@@ -81,7 +81,7 @@
 | 500 | `internal_error` | 未预期错误 |
 | 503 | `storage_unavailable` | PostgreSQL 或依赖不可用 |
 
-管理 API 的 `details[].path` 必须定位到具体字段；没有字段路径的冲突使用 `details: []`。
+管理 API 的 `details[].path` 必须定位到具体字段；抓取/刷新失败的稳定分类使用 `path=url`，`reason` 为不含 URL、token 或凭据的安全消息；没有字段路径的冲突使用 `details: []`。
 
 代理订阅与批量导入使用以下稳定 code；它们仍符合上面的管理错误信封：
 
@@ -89,24 +89,25 @@
 | --- | --- | --- |
 | 409 | `proxy_subscription_url_exists` | 同一 URL 指纹已有活动订阅 |
 | 409 | `proxy_subscription_bound` | 删除订阅时其任一节点仍被上游绑定 |
-| 409 | `proxy_subscription_running` | 该订阅已有计划或手动刷新在途 |
+| 409 | `proxy_subscription_running` | 全局订阅更新租约已被计划、全局手动或任一订阅刷新占用 |
 | 409 | `egress_profile_managed` | 删除订阅导入的出站代理 |
 | 409 | `egress_profile_missing` | 试图启用 `source_state=missing` 的订阅节点 |
 | 409 | `egress_profile_duplicate` | 手工出站代理的规范化端点与凭据身份已存在 |
 | 409 | `egress_port_exhausted` | 首次启用或绑定时端口范围耗尽 |
 | 422 | `egress_profile_read_only` | 修改订阅导入出站代理的连接字段 |
 | 422 | `proxy_import_empty` | 请求中没有可导入的有效条目 |
-| 422 | `proxy_import_too_many` | 单次导入超过 500 条 |
-| 422 | `proxy_subscription_url_invalid` | 订阅 URL 缺失、非 http(s) 或被地址策略拒绝 |
+| 422 | `proxy_import_too_many` | 预览或提交的解析条目（有效节点加逐条问题）超过 500 条 |
+| 422 | `proxy_subscription_url_invalid` | 创建/更新、`validate` 或抓取路径发现订阅 URL 非 http(s) 或被地址策略拒绝 |
 | 422 | `proxy_subscription_parse_failed` | 响应无法识别为 Raw、Base64 或 Clash |
 | 422 | `proxy_subscription_empty` | 订阅解析结果为零个可用节点 |
 | 422 | `proxy_subscription_too_many_nodes` | 单订阅解析结果超过 1000 个节点 |
+| 422 | `unsupported_task_kind` | 对非订阅刷新任务调用手动运行 |
 | 500 | `proxy_subscription_apply_failed` | 刷新结果无法在数据库事务中应用 |
-| 502 | `proxy_subscription_fetch_failed` | 连接失败、TLS 失败或非 2xx 响应 |
+| 502 | `proxy_subscription_fetch_failed` | 连接失败、TLS 失败、非 2xx 响应或存储的订阅 URL 无法读取 |
 | 502 | `proxy_subscription_redirect_limit` | 重定向超过 3 次或跳到不允许的目标 |
 | 504 | `proxy_subscription_fetch_timeout` | 抓取或读取响应超时 |
 
-抓取失败、非 2xx、超时、重定向过多和响应过大必须在 `details[].reason` 中区分，不得把订阅 URL、token 或节点凭据写入错误正文。部分节点解析失败不是错误码：只要有至少一个可用节点，刷新继续并在运行摘要中报告拒绝数量；零个可用节点才使用 `proxy_subscription_empty`，格式完全无法识别时使用 `proxy_subscription_parse_failed`。
+抓取失败、非 2xx、超时、重定向过多和响应过大必须使用稳定 code，并在 `details: [{path: "url", reason: <安全分类>}]` 中区分；`reason` 不得包含订阅 URL、token 或节点凭据。部分节点解析失败不是错误码：只要有至少一个可用节点，刷新继续并在运行摘要中报告拒绝数量；零个可用节点才使用 `proxy_subscription_empty`，格式完全无法识别时使用 `proxy_subscription_parse_failed`。
 
 ## OIDC 测试与登录错误
 

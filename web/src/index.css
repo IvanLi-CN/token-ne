@@ -2522,3 +2522,9 @@ th {
   font: 11px var(--mono);
   outline: none;
 }
+
+.url-popover-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}

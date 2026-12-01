@@ -18,7 +18,7 @@ import { Tooltip } from "../components/tooltip";
 import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
 import { useAdaptiveState } from "./adaptive-state";
-import { mainSections, pageTitleFor, systemSections } from "./system-nav";
+import { mainSections, pageTitleFor, systemChildActive, systemSections } from "./system-nav";
 import { useTheme } from "./theme";
 
 const themeModes = [
@@ -126,32 +126,25 @@ export function AppShell() {
                           </NavLink>
                           {section.children && (
                             <ul className="mobile-nav-subtree">
-                              {section.children.map((child) => (
-                                <li key={child.href}>
-                                  <Link
-                                    to={child.href}
-                                    className={`mobile-sub-sublink${
-                                      location.pathname === child.href.split("#")[0] &&
-                                      (
-                                        !child.href.includes("#") ||
-                                          location.hash === `#${child.href.split("#")[1]}`
-                                      )
-                                        ? " active"
-                                        : ""
-                                    }`}
-                                    aria-current={
-                                      location.pathname === child.href.split("#")[0] &&
-                                      (!child.href.includes("#") ||
-                                        location.hash === `#${child.href.split("#")[1]}`)
-                                        ? "location"
-                                        : undefined
-                                    }
-                                    onClick={() => setMobileOpen(false)}
-                                  >
-                                    {child.label}
-                                  </Link>
-                                </li>
-                              ))}
+                              {section.children.map((child) => {
+                                const active = systemChildActive(
+                                  child.href,
+                                  location.pathname,
+                                  location.hash,
+                                );
+                                return (
+                                  <li key={child.href}>
+                                    <Link
+                                      to={child.href}
+                                      className={`mobile-sub-sublink${active ? " active" : ""}`}
+                                      aria-current={active ? "location" : undefined}
+                                      onClick={() => setMobileOpen(false)}
+                                    >
+                                      {child.label}
+                                    </Link>
+                                  </li>
+                                );
+                              })}
                             </ul>
                           )}
                         </li>

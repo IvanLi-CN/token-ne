@@ -24,7 +24,7 @@ func scanScheduledTask(row pgx.Row) (ScheduledTask, error) {
 // a manual refresh.
 func (s *Store) ClaimScheduledTask(ctx context.Context, key string, lease time.Duration) (ScheduledTask, bool, error) {
 	row := s.Pool.QueryRow(ctx, `
-update scheduled_tasks set lease_until=now()+$2, last_started_at=now(), last_status='running', updated_at=now()
+update scheduled_tasks set lease_until=now()+$2::bigint*interval '1 millisecond', last_started_at=now(), last_status='running', updated_at=now()
 where key=$1 and (lease_until is null or lease_until<now())
 returning `+scheduledTaskColumns, key, lease.Milliseconds())
 	t, err := scanScheduledTask(row)
@@ -42,7 +42,7 @@ with due as (
   where enabled and kind=$1 and next_run_at<=now() and (lease_until is null or lease_until<now())
   order by next_run_at, key limit 1 for update skip locked
 )
-update scheduled_tasks t set lease_until=now()+$2, last_started_at=now(), last_status='running', updated_at=now()
+update scheduled_tasks t set lease_until=now()+$2::bigint*interval '1 millisecond', last_started_at=now(), last_status='running', updated_at=now()
 from due where t.key=due.key
 returning `+scheduledTaskColumns, kind, lease.Milliseconds())
 	t, err := scanScheduledTask(row)
@@ -50,6 +50,19 @@ returning `+scheduledTaskColumns, kind, lease.Milliseconds())
 		return ScheduledTask{}, false, nil
 	}
 	return t, err == nil, err
+}
+
+// RenewScheduledTaskLease extends a lease only while the caller still owns it.
+// last_started_at is the fencing token captured by ClaimScheduledTask; a stale
+// run cannot renew or later finish the new owner's attempt.
+func (s *Store) RenewScheduledTaskLease(ctx context.Context, key string, lease time.Duration, token time.Time) error {
+	tag, err := s.Pool.Exec(ctx, `
+update scheduled_tasks set lease_until=now()+$3::bigint*interval '1 millisecond'
+where key=$1 and last_started_at=$2 and lease_until is not null`, key, token, lease.Milliseconds())
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrLeaseLost
+	}
+	return normalize(err)
 }
 
 func (s *Store) StartScheduledTaskRun(ctx context.Context, taskKey, trigger string) (ScheduledTaskRun, error) {

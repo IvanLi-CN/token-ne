@@ -12,6 +12,7 @@ import type { EgressProxy } from "../upstreams/api";
 import type { ProxyImportView, ProxySubscription, ProxySubscriptionRun } from "./api";
 
 const timestamp = "2026-11-22T00:00:00Z";
+const fullURL = "https://xp.example.test/api/sub?token=secret";
 
 function subscription(overrides: Partial<ProxySubscription> = {}): ProxySubscription {
   return {
@@ -151,7 +152,18 @@ function response(body: unknown, status = 200) {
       });
 }
 
-type Handler = (url: string, init: RequestInit) => Response | undefined;
+type Handler = (
+  url: string,
+  init: RequestInit,
+) => Response | undefined | Promise<Response | undefined>;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
+  return { promise, resolve };
+}
 
 function base(
   overrides: { subscriptions?: ProxySubscription[]; proxies?: EgressProxy[] } = {},
@@ -159,8 +171,7 @@ function base(
   return (url) => {
     if (url === "/api/proxy-subscriptions")
       return response({ data: overrides.subscriptions ?? [subscription()] });
-    if (url === "/api/proxy-subscriptions/subscription-1/url")
-      return response({ url: "https://xp.example.test/api/sub?token=secret" });
+    if (url === "/api/proxy-subscriptions/subscription-1/url") return response({ url: fullURL });
     if (url === "/api/egress-proxies")
       return response({
         data: overrides.proxies ?? [manualProxy, subscriptionProxy, missingProxy],
@@ -277,11 +288,52 @@ describe("system proxy page", () => {
     expect(within(row).getByText("https://xp.example.test/••••••")).toBeTruthy();
     fireEvent.click(within(row).getByRole("button", { name: "查看 XP 主订阅 的完整订阅 URL" }));
     const input = (await screen.findByLabelText("完整订阅 URL")) as HTMLInputElement;
-    await waitFor(() => expect(input.value).toBe("https://xp.example.test/api/sub?token=secret"));
+    await waitFor(() => expect(input.value).toBe(fullURL));
     fireEvent.click(screen.getByRole("button", { name: "复制 XP 主订阅 的订阅 URL" }));
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith("https://xp.example.test/api/sub?token=secret"),
-    );
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(fullURL));
+  });
+
+  it("reveals the full URL on hover without moving focus", async () => {
+    mock();
+    mount();
+    const row = await subscriptionRow("XP 主订阅");
+    const trigger = within(row).getByRole("button", {
+      name: "查看 XP 主订阅 的完整订阅 URL",
+    });
+    fireEvent.pointerOver(trigger);
+    const input = (await screen.findByLabelText("完整订阅 URL")) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe(fullURL));
+    // 悬停展开只显示内容，不抢走页面焦点。
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("closes the URL panel on pointer leave and can reopen it on hover", async () => {
+    mock();
+    mount();
+    const row = await subscriptionRow("XP 主订阅");
+    const trigger = within(row).getByRole("button", { name: "查看 XP 主订阅 的完整订阅 URL" });
+    fireEvent.pointerOver(trigger);
+    expect(await screen.findByLabelText("完整订阅 URL")).toBeTruthy();
+    fireEvent.pointerOut(trigger);
+    await waitFor(() => expect(screen.queryByLabelText("完整订阅 URL")).toBeNull());
+    fireEvent.pointerOver(trigger);
+    expect(await screen.findByLabelText("完整订阅 URL")).toBeTruthy();
+  });
+
+  it("closes the URL panel with Escape without reopening on focus restore", async () => {
+    mock();
+    mount();
+    const row = await subscriptionRow("XP 主订阅");
+    const trigger = within(row).getByRole("button", {
+      name: "查看 XP 主订阅 的完整订阅 URL",
+    });
+    trigger.focus();
+    const input = (await screen.findByLabelText("完整订阅 URL")) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    await waitFor(() => expect(input.value).toBe(fullURL));
+    fireEvent.keyDown(input, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByLabelText("完整订阅 URL")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   it("filters the all-proxy inventory by source and keyword", async () => {
@@ -302,8 +354,9 @@ describe("system proxy page", () => {
     ).toBeTruthy();
   });
 
-  it("creates a subscription and keeps the stored URL on edit when left blank", async () => {
+  it("creates a subscription and sends an explicitly cleared URL on edit", async () => {
     const bodies: Record<string, unknown>[] = [];
+    let revealCount = 0;
     mock((url, init) => {
       if (url === "/api/proxy-subscriptions" && init.method === "POST") {
         const body = JSON.parse(String(init.body));
@@ -315,9 +368,15 @@ describe("system proxy page", () => {
         bodies.push(body);
         return response(subscription({ ...body }));
       }
+      if (url === "/api/proxy-subscriptions/subscription-1/url") {
+        revealCount += 1;
+        return response({
+          url: revealCount === 1 ? fullURL : "https://refetched.example.test/sub?token=rotated",
+        });
+      }
       return base()(url, init);
     });
-    const { router } = mount();
+    const { client, router } = mount();
     fireEvent.click(await screen.findByRole("button", { name: "新增订阅" }));
     await screen.findByRole("heading", { name: "新增代理订阅" });
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "XP 新订阅" } });
@@ -337,12 +396,15 @@ describe("system proxy page", () => {
     fireEvent.click(within(row).getByRole("button", { name: "编辑" }));
     await screen.findByRole("heading", { name: "编辑代理订阅" });
     const urlInput = (await screen.findByLabelText("订阅 URL")) as HTMLInputElement;
-    await waitFor(() =>
-      expect(urlInput.value).toBe("https://xp.example.test/api/sub?token=secret"),
-    );
+    await waitFor(() => expect(urlInput.value).toBe(fullURL));
     expect(urlInput.type).toBe("password");
     fireEvent.focus(urlInput);
     expect(urlInput.type).toBe("text");
+    fireEvent.change(urlInput, { target: { value: "" } });
+    await waitFor(() => expect(urlInput.value).toBe(""));
+    // 主动清空后重读 URL 不能覆盖用户输入。
+    await client.invalidateQueries({ queryKey: ["proxy-subscription-url", "subscription-1"] });
+    await waitFor(() => expect(urlInput.value).toBe(""));
     const nodes = await screen.findByRole("table", { name: "订阅节点" });
     expect(within(nodes).getByText("东京 01")).toBeTruthy();
     expect(within(nodes).getByText("大阪 03")).toBeTruthy();
@@ -350,9 +412,51 @@ describe("system proxy page", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/system/proxy"));
     expect(bodies[1]).toMatchObject({
       name: "XP 主订阅",
-      url: "https://xp.example.test/api/sub?token=secret",
+      url: "",
     });
     expect(bodies[1]).not.toHaveProperty("cron_expression");
+  });
+
+  it("refetches the full URL after saving so reopening shows the new URL", async () => {
+    const newURL = "https://new.example.test/api/sub?token=rotated";
+    let stored = fullURL;
+    const bodies: Record<string, unknown>[] = [];
+    mock((url, init) => {
+      if (url === "/api/proxy-subscriptions/subscription-1/url") return response({ url: stored });
+      if (url === "/api/proxy-subscriptions/subscription-1" && init.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        bodies.push(body);
+        stored = String(body.url);
+        return response(subscription());
+      }
+      return base()(url, init);
+    });
+    const { router } = mount();
+    let row = await subscriptionRow("XP 主订阅");
+    fireEvent.click(within(row).getByRole("button", { name: "编辑" }));
+    await screen.findByRole("heading", { name: "编辑代理订阅" });
+    let urlInput = (await screen.findByLabelText("订阅 URL")) as HTMLInputElement;
+    await waitFor(() => expect(urlInput.value).toBe(fullURL));
+    fireEvent.focus(urlInput);
+    fireEvent.change(urlInput, { target: { value: newURL } });
+    fireEvent.click(screen.getByRole("button", { name: "保存订阅" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/system/proxy"));
+    expect(bodies[0]).toMatchObject({ url: newURL });
+    row = await subscriptionRow("XP 主订阅");
+    fireEvent.click(within(row).getByRole("button", { name: "编辑" }));
+    urlInput = (await screen.findByLabelText("订阅 URL")) as HTMLInputElement;
+    await waitFor(() => expect(urlInput.value).toBe(newURL));
+  });
+
+  it("guards unsaved subscription edits on unload", async () => {
+    mock();
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "新增订阅" }));
+    await screen.findByRole("heading", { name: "新增代理订阅" });
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "未保存的订阅" } });
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it("validates a subscription URL and previews safe node summaries", async () => {
@@ -374,6 +478,59 @@ describe("system proxy page", () => {
     expect(await screen.findByText(/格式 raw · 可解析节点 1 条/)).toBeTruthy();
     expect(validated).toEqual({ url: "https://example.test/sub?token=secret" });
     expect(screen.queryByText(/token=secret/)).toBeNull();
+  });
+
+  it("ignores a validation response after the URL changes", async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    mock((url, init) => {
+      if (url === "/api/proxy-subscriptions/validate" && init.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { url: string };
+        return body.url.includes("first") ? first.promise : second.promise;
+      }
+      return base()(url, init);
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "新增订阅" }));
+    await screen.findByRole("heading", { name: "新增代理订阅" });
+    const urlInput = screen.getByLabelText("订阅 URL");
+    fireEvent.change(urlInput, { target: { value: "https://first.example.test/sub" } });
+    fireEvent.click(screen.getByRole("button", { name: "验证并预览" }));
+    expect(await screen.findByRole("button", { name: "验证中…" })).toBeTruthy();
+    fireEvent.change(urlInput, { target: { value: "https://second.example.test/sub" } });
+    fireEvent.click(await screen.findByRole("button", { name: "验证并预览" }));
+    first.resolve(
+      response({
+        format: "raw",
+        entries: [{ line: 1, name: "stale-first-node", status: "valid" }],
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText(/stale-first-node/)).toBeNull());
+    second.resolve(response(previewView()));
+    expect(await screen.findByText(/demo-node/)).toBeTruthy();
+    expect(screen.queryByText(/stale-first-node/)).toBeNull();
+  });
+
+  it("reports a validation result with no valid nodes", async () => {
+    mock((url, init) => {
+      if (url === "/api/proxy-subscriptions/validate" && init.method === "POST") {
+        return response({
+          format: "clash",
+          entries: [
+            { line: 1, status: "invalid", code: "proxy_import_invalid_node", message: "无法解析" },
+          ],
+        });
+      }
+      return base()(url, init);
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "新增订阅" }));
+    await screen.findByRole("heading", { name: "新增代理订阅" });
+    fireEvent.change(screen.getByLabelText("订阅 URL"), {
+      target: { value: "https://example.test/empty" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "验证并预览" }));
+    expect(await screen.findByText("未解析到有效节点")).toBeTruthy();
   });
 
   it("refreshes a subscription now and reports the applied counts", async () => {
@@ -477,6 +634,47 @@ describe("system proxy page", () => {
     expect(router.state.location.pathname).toBe("/system/proxy/import");
   });
 
+  it("ignores a preview response after the pasted content changes", async () => {
+    const first = deferred<Response>();
+    let previewCalls = 0;
+    const fetch = mock((url, init) => {
+      if (url === "/api/proxy-imports/preview" && init.method === "POST") {
+        previewCalls += 1;
+        if (previewCalls === 1) return first.promise;
+        return response(previewView());
+      }
+      if (url === "/api/proxy-imports" && init.method === "POST")
+        return response({ ...previewView(), imported: 1, skipped: 0, rejected: 1 });
+      return base()(url, init);
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "粘贴导入节点" }));
+    await screen.findByRole("heading", { name: "粘贴导入节点" });
+    const textarea = screen.getByLabelText("粘贴代理节点内容");
+    fireEvent.change(textarea, { target: { value: "first content" } });
+    fireEvent.click(screen.getByRole("button", { name: "预览解析" }));
+    fireEvent.change(textarea, { target: { value: "second content" } });
+    first.resolve(
+      response({
+        format: "raw",
+        entries: [{ line: 1, name: "stale-node", status: "valid" }],
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("table", { name: "导入预览" })).toBeNull());
+    expect(screen.queryByText("stale-node")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "预览解析" }));
+    const preview = await screen.findByRole("table", { name: "导入预览" });
+    expect(within(preview).getByText("demo-node")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "提交导入" }));
+    const committed = fetch.mock.calls.find(
+      ([url, init]) => url === "/api/proxy-imports" && (init as RequestInit)?.method === "POST",
+    );
+    if (!committed) throw new Error("import commit was not sent");
+    expect(JSON.parse(String((committed[1] as RequestInit).body))).toEqual({
+      content: "second content",
+    });
+  });
+
   it("sends XHTTP mode and extra when creating a manual profile", async () => {
     let body: Record<string, unknown> | undefined;
     mock((url, init) => {
@@ -498,6 +696,9 @@ describe("system proxy page", () => {
     fireEvent.change(screen.getByLabelText("XHTTP Extra（JSON）"), {
       target: { value: '{"xmux":{"max-connections":0}}' },
     });
+    choose("TLS 模式", "REALITY");
+    // XHTTP+REALITY 不能同时渲染 ALPN 组与 REALITY 组的 fingerprint 输入。
+    expect(screen.getAllByLabelText("uTLS Fingerprint")).toHaveLength(1);
     fireEvent.change(screen.getByLabelText("服务器"), {
       target: { value: "xhttp.example.test" },
     });

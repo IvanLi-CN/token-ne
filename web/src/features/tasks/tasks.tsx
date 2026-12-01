@@ -407,14 +407,14 @@ function ExecutionRecords({
             <Button
               variant="secondary"
               disabled={currentPage <= 1}
-              onClick={() => setPage((value) => Math.max(1, value - 1))}
+              onClick={() => setPage(Math.max(1, currentPage - 1))}
             >
               上一页
             </Button>
             <Button
               variant="secondary"
               disabled={currentPage >= pages}
-              onClick={() => setPage((value) => Math.min(pages, value + 1))}
+              onClick={() => setPage(Math.min(pages, currentPage + 1))}
             >
               下一页
             </Button>
@@ -516,13 +516,18 @@ export function ScheduledTasksSection() {
   const rows = tasks.data ?? [];
   const selected = selectedKey ? rows.find((task) => task.key === selectedKey) : undefined;
   const activeKey = selected?.key;
-  async function refreshQueries() {
-    await Promise.all([
+  async function refreshQueries(taskKey?: string) {
+    const invalidations = [
       client.invalidateQueries({ queryKey: queryKeys.scheduledTasks }),
       client.invalidateQueries({ queryKey: queryKeys.scheduledTaskRunsAll }),
       client.invalidateQueries({ queryKey: queryKeys.proxySubscriptions }),
       client.invalidateQueries({ queryKey: queryKeys.egressProxies }),
-    ]);
+    ];
+    if (taskKey)
+      invalidations.push(
+        client.invalidateQueries({ queryKey: queryKeys.scheduledTaskRuns(taskKey) }),
+      );
+    await Promise.all(invalidations);
   }
   async function run(task: ScheduledTask) {
     if (busy) return;
@@ -530,14 +535,14 @@ export function ScheduledTasksSection() {
     setFeedback(undefined);
     try {
       const result = await scheduledTasksApi.run(task.key);
-      await refreshQueries();
+      await refreshQueries(task.key);
       setFeedback(
         result.run.status === "failed"
           ? `手动运行失败：${result.run.error ?? "请查看执行记录。"}`
           : `手动运行完成：${subjectName(task)}。`,
       );
     } catch (failure) {
-      await refreshQueries();
+      await refreshQueries(task.key);
       setFeedback(errorMessage(failure) ?? "运行失败，请重试。");
     } finally {
       setBusy(undefined);
@@ -577,6 +582,7 @@ export function ScheduledTasksSection() {
           </section>
         ) : (
           <ExecutionRecords
+            key={activeKey ?? "all"}
             tasks={rows}
             selectedKey={activeKey}
             subjectName={subjectName}
@@ -612,7 +618,7 @@ export function ScheduledTasksSection() {
           subject={subjectName(editing)}
           onClose={() => setEditing(undefined)}
           onSaved={async () => {
-            await refreshQueries();
+            await refreshQueries(editing.key);
             setFeedback(`已更新 ${subjectName(editing)} 的执行频率。`);
           }}
         />

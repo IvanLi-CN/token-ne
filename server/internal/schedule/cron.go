@@ -267,6 +267,9 @@ func parseField(input string, min, max int, names map[string]int) (field, error)
 		if start < min || end > max || start > end {
 			return field{}, fmt.Errorf("range %s outside %d-%d", part, min, max)
 		}
+		if base == "*" && step == 1 {
+			out.any = true
+		}
 		for i := start; i <= end; i += step {
 			out.bits |= 1 << uint(i)
 		}

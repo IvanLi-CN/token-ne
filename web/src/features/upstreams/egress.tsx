@@ -508,37 +508,28 @@ export function EgressProxyEditor({
                 </Field>
               )}
               {(tlsMode === "tls" || (xhttpApplicable && realityApplicable)) && (
-                <>
-                  <Field label="ALPN" hint="逗号分隔，例如 h2,http/1.1。">
-                    <input
-                      className="input rounded-xl"
-                      name="tls_alpn"
-                      defaultValue={(proxy?.tls?.alpn ?? []).join(",")}
-                      aria-invalid={fieldInvalid(error, "tls.alpn")}
-                    />
-                  </Field>
-                  <Field label="uTLS Fingerprint">
-                    <input
-                      className="input rounded-xl"
-                      name="tls_fingerprint"
-                      maxLength={64}
-                      defaultValue={proxy?.tls?.fingerprint}
-                      aria-invalid={fieldInvalid(error, "tls.fingerprint")}
-                    />
-                  </Field>
-                </>
+                <Field label="ALPN" hint="逗号分隔，例如 h2,http/1.1。">
+                  <input
+                    className="input rounded-xl"
+                    name="tls_alpn"
+                    defaultValue={(proxy?.tls?.alpn ?? []).join(",")}
+                    aria-invalid={fieldInvalid(error, "tls.alpn")}
+                  />
+                </Field>
+              )}
+              {(tlsMode === "tls" || realityApplicable) && (
+                <Field label="uTLS Fingerprint">
+                  <input
+                    className="input rounded-xl"
+                    name="tls_fingerprint"
+                    maxLength={64}
+                    defaultValue={proxy?.tls?.fingerprint}
+                    aria-invalid={fieldInvalid(error, "tls.fingerprint")}
+                  />
+                </Field>
               )}
               {realityApplicable && (
                 <>
-                  <Field label="uTLS Fingerprint">
-                    <input
-                      className="input rounded-xl"
-                      name="tls_fingerprint"
-                      maxLength={64}
-                      defaultValue={proxy?.tls?.fingerprint}
-                      aria-invalid={fieldInvalid(error, "tls.fingerprint")}
-                    />
-                  </Field>
                   <Field label="REALITY Public Key" hint="base64url，无 padding，32 字节。">
                     <input
                       className="input rounded-xl"

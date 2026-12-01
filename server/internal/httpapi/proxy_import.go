@@ -14,7 +14,7 @@ import (
 )
 
 const proxyImportLimit = 2 << 20
-const proxyImportMaxNodes = 500
+const proxyImportMaxEntries = 500
 
 type proxyImportRequest struct {
 	Content string `json:"content"`
@@ -70,6 +70,10 @@ func (a *API) previewProxyImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	format, nodes, issues := proxyimport.ParseFormat(in.Content)
+	if proxyImportTooMany(nodes, issues) {
+		fail(w, r, 422, "proxy_import_too_many", "proxy import exceeds 500 entries", detail("content", "split the import"))
+		return
+	}
 	writeJSON(w, 200, proxyImportView{Format: string(format), Entries: proxyImportEntries(nodes, issues)})
 }
 
@@ -79,8 +83,8 @@ func (a *API) importProxyNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	format, nodes, issues := proxyimport.ParseFormat(in.Content)
-	if len(nodes) > proxyImportMaxNodes {
-		fail(w, r, 422, "proxy_import_too_many", "proxy import exceeds 500 nodes", detail("content", "split the import"))
+	if proxyImportTooMany(nodes, issues) {
+		fail(w, r, 422, "proxy_import_too_many", "proxy import exceeds 500 entries", detail("content", "split the import"))
 		return
 	}
 	nodes, duplicateIssues := proxyimport.Deduplicate(nodes)
@@ -133,13 +137,42 @@ func (a *API) importProxyNodes(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			view.Rejected++
 			view.Entries[index].Status = "invalid"
-			view.Entries[index].Code = "storage_unavailable"
-			view.Entries[index].Message = "profile could not be created"
+			view.Entries[index].Code, view.Entries[index].Message = importSaveError(err)
 			continue
 		}
 		view.Imported++
 	}
 	writeJSON(w, 200, view)
+}
+
+// proxyImportTooMany rejects a document before its per-entry response is
+// built. The parser reports CodeTooMany for a hard safety bound that sits
+// above this API limit, so both shapes map to the same error.
+func proxyImportTooMany(nodes []proxyimport.Node, issues []proxyimport.Issue) bool {
+	if len(nodes)+len(issues) > proxyImportMaxEntries {
+		return true
+	}
+	return len(issues) == 1 && issues[0].Code == proxyimport.CodeTooMany
+}
+
+// importSaveError maps the store's field-scoped conflicts onto the same code
+// vocabulary the manual egress endpoints use instead of reporting every failed
+// row as a storage outage. A name collision is a deterministic conflict with
+// an existing profile and is shown as such on that entry.
+func importSaveError(err error) (string, string) {
+	var field *store.FieldError
+	switch {
+	case errors.As(err, &field) && errors.Is(field, store.ErrConflict):
+		return "conflict", field.Path + ": " + field.Reason
+	case errors.As(err, &field):
+		return "validation_failed", field.Path + ": " + field.Reason
+	case errors.Is(err, store.ErrConflict):
+		return "conflict", "an egress proxy with this name already exists"
+	case errors.Is(err, store.ErrReference), errors.Is(err, store.ErrNotFound):
+		return "validation_failed", "egress proxy reference is invalid"
+	default:
+		return "storage_unavailable", "profile could not be created"
+	}
 }
 
 func proxyImportEntries(nodes []proxyimport.Node, issues []proxyimport.Issue) []proxyImportEntryView {

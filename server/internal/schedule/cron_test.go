@@ -16,6 +16,7 @@ func TestNextFiveField(t *testing.T) {
 		{"0 3 * * *", time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)},
 		{"0 0 1 * *", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
 		{"0 0 * * MON", time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)},
+		{"0 0 */1 * MON", time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)},
 		{"0 0 1 JAN *", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
 		{"@hourly", time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)},
 	}
