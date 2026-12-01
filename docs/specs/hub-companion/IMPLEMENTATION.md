@@ -26,7 +26,7 @@
 | `docs/specs/hub-companion/PRD.md` | 产品定位、场景、范围、成功指标与风险 |
 | `docs/specs/hub-companion/SPEC.md` | 需求契约与验证条目 |
 | `docs/specs/hub-companion/DESIGN.md` | 架构、HUB 接口、token-ne API、数据模型、安全与失败恢复 |
-| `docs/adr/0021-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
+| `docs/adr/0024-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
 | `docs/api.md` | System API Key 与 HUB Companion 管理 API 说明（planned） |
 | `openapi.yaml` | System API Key、上游 source 与 planned 路径 |
 

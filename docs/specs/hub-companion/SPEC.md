@@ -245,7 +245,7 @@
 
 ## Related ADRs
 
-- [ADR 0021: HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](../../adr/0021-hub-companion-browser-boundary.md)
+- [ADR 0024: HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](../../adr/0024-hub-companion-browser-boundary.md)
 
 ## Visual Evidence
 

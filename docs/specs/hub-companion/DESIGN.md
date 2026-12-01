@@ -423,6 +423,6 @@ sequenceDiagram
 
 - [`./PRD.md`](./PRD.md)
 - [`./SPEC.md`](./SPEC.md)
-- [`../../adr/0021-hub-companion-browser-boundary.md`](../../adr/0021-hub-companion-browser-boundary.md)
+- [`../../adr/0024-hub-companion-browser-boundary.md`](../../adr/0024-hub-companion-browser-boundary.md)
 - [`../../prd.md`](../../prd.md)
 - [`../../api.md`](../../api.md)
