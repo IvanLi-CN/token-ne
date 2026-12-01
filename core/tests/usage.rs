@@ -63,6 +63,7 @@ fn facts() -> ForwardingFacts {
         upstream_id: None,
         egress_proxy_id: None,
         upstream_model: None,
+        prompt_cache_key: None,
         stream: true,
         attempts: 1,
         status: Some(200),
