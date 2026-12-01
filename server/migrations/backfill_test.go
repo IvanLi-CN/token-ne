@@ -336,10 +336,12 @@ func TestCorePruneProofBackfill(t *testing.T) {
 			t.Fatalf("insert deployment: %v", execErr)
 		}
 	}
-	insertDep("completed", now.Add(-6*time.Hour), now.Add(-6*time.Hour))
+	if _, e = db.ExecContext(ctx, `insert into core_deployments(id,from_version_id,to_version_id,state,target_weights,progress,created_at,updated_at) values($1,null,$2,'completed','{}','{}'::jsonb,$3,$3)`, own, version, now.Add(-6*time.Hour)); e != nil {
+		t.Fatalf("insert owner deployment: %v", e)
+	}
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), retired)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour+time.Second), replayed)
-	insertDep("completed", now.Add(-4*time.Hour), now.Add(-time.Hour), nonzero, running, proven)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), nonzero, running, proven)
 	insertDep("draining", now.Add(-4*time.Hour), now.Add(-time.Hour), pending)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-90*time.Minute), late)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour), early)
