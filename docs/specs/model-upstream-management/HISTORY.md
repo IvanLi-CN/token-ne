@@ -7,7 +7,7 @@
 - 主题由第一期的全局模型、名称映射和上游能力边界扩展而来，当前生命周期为 `active`。
 - 第二期保持 `/internal/v1` 线协议路径与配置 schema 版本；路由和承接策略通过可选核心能力 `model_name_routing`、`upstream_model_policy` 协商，只有快照实际携带对应数组时才要求核心声明。
 - 全局核心能力集合未变；未声明二期能力的核心仍可通过 `GET /internal/v1/config` 拉取一期快照，但包含路由或策略内容的快照不会被发布给它。
-- 管理 API 的开发阶段开关已被删除（ADR 0019）。API 始终要求 `capabilities_revision` 并返回 `capabilities_revision`/`billing_state`；价格同步改由 `prices.sync` 功能开关控制，见 `docs/specs/feature-switches/`。
+- 管理 API 的开发阶段开关已被删除（ADR 0023）。API 始终要求 `capabilities_revision` 并返回 `capabilities_revision`/`billing_state`；价格同步改由 `prices.sync` 功能开关控制，见 `docs/specs/feature-switches/`。
 - 迁移是增量的：`00006` 建表并为既有 Model 回填初始 global 价格修订，`00007` 为回填遗漏的 Model 补建修订后把 `models.billing_revision_id` 收紧为 `NOT NULL`。两期共用同一 `/v1` 与 `/api` 路径，不引入并行版本。
 
 ## Replacements / Background

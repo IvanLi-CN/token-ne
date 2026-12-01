@@ -17,6 +17,8 @@
 - [产品版本发布 Spec](./specs/product-version-release/SPEC.md)：target-only 手动发布、统一版本、不可变身份、latest 部署通道、同版本 core 自动部署和恢复边界。
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
+- [上游出站代理 Spec](./specs/egress-proxy/SPEC.md)：Xray 单例、内部 SOCKS5 端点、staged 交换、核心能力门禁与用量归属。
+- [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、独立间隔刷新、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
@@ -46,3 +48,7 @@
 - [ADR 0017：上游模型绑定与目录、路由、策略分离](./adr/0017-upstream-model-bindings.md)
 - [ADR 0018：模型名称路由按作用域与顺序解析](./adr/0018-scoped-route-order.md)
 - [ADR 0019：Token 维度独立存储，成本不再依赖减法](./adr/0019-token-dimensions-stored-not-derived.md)
+- [ADR 0020：模型配置统一到系统 → 模型](./adr/0020-model-config-under-system.md)
+- [ADR 0021：代理订阅库存复用出站代理档案并延迟分配端口](./adr/0021-proxy-subscription-inventory-reuses-egress-profiles.md)
+- [ADR 0022：计划任务在 API 进程内用数据库租约调度](./adr/0022-scheduled-tasks-in-api-process.md)
+- [ADR 0023：功能开关是产品能力，不是阶段或契约开关](./adr/0023-feature-switches-are-product-capabilities.md)

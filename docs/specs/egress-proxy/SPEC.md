@@ -2,21 +2,23 @@
 
 > This file is the durable topic requirements contract. Current implementation facts belong in `IMPLEMENTATION.md`; lifecycle and change references belong in `HISTORY.md`.
 
+> 代理订阅、批量导入、延迟端口分配和 `系统 -> 代理` 入口由 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md) 修订；本文其余档案/Xray 运行态条款仍为权威。
+
 ## Context and Scope
 
 - Context: token-ne 的第三方上游可能需要经代理访问。若把代理协议、服务器地址与凭据下发给每个 core，凭据会散布到全部实例，且每个 core 都要实现多种代理协议；若代理不可用时静默回退直连，会造成真实流量从预期之外的出口离开。
-- In scope: 单例 Xray 出站转换器、代理档案的持久化与管理 API、内部 SOCKS5 入站端口分配、控制面到 Xray 的 gRPC 对账与档案交换、核心配置中的出站能力协商、core 的 `socks5h` 出站与候选门控、用量归属、管理界面区域。
-- Out of scope: 订阅链接导入、自动测速与选路、多代理负载均衡与故障转移、代理链、UDP 中继、按请求切换代理、把 Xray 用作下游入口或通用协议网关、多租户代理授权。
+- In scope: 单例 Xray 出站转换器、代理档案的持久化与管理 API、内部 SOCKS5 入站端口分配、控制面到 Xray 的 gRPC 对账与档案交换、核心配置中的出站能力协商、core 的 `socks5h` 出站与候选门控、用量归属、`系统 -> 代理` 管理界面区域。
+- Out of scope: 自动测速与选路、多代理负载均衡与故障转移、代理链、UDP 中继、按请求切换代理、把 Xray 用作下游入口或通用协议网关、多租户代理授权。代理订阅、批量导入与计划刷新见 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md)。
 
 ## Terms and Interfaces
 
-- `Egress profile`（代理档案）：管理员创建的一条出站定义，包含名称、协议、服务器、端口、传输/TLS 选项、加密凭据和管理员期望的启用状态。
-- `Effective enablement`（有效启用）：计算后的路由资格，等于「管理员启用」且运行态为 `ready`，或运行态为 `swapping` 且路由指向已存在的出站。其余情况一律为不可用。
+- `Egress profile`（代理档案）：管理员创建或订阅导入的一条出站定义，包含名称、来源、协议、服务器、端口、传输/TLS 选项、加密凭据和管理员期望的启用状态。
+- `Effective enablement`（有效启用）：计算后的路由资格，等于「管理员启用」「来源状态为 active」且运行态为 `ready`，或运行态为 `swapping` 且路由指向已存在的出站。其余情况一律为不可用。
 - `Runtime state`：`pending`、`swapping`、`ready`、`degraded`、`disabled`，由对账结果写入，不从 Xray 配置文件推断。
 - `Swap phase`：`staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`，记录交换已完成的最后一步。
-- `Inbound port`：控制面从配置范围分配并持久化的内部 SOCKS5 入站端口；档案启用/停用不重新分配，只在删除后回收。
+- `Inbound port`：控制面从配置范围分配并持久化的内部 SOCKS5 入站端口；档案首次被启用或被上游绑定时分配，此后启用/停用不重新分配，只在删除后回收。从未分配过端口的档案没有端口；端口一旦分配，停用或解绑后仍保留，只有删除才释放。
 - `Tag`：Xray 对象身份。入站 `egress:<profile_id>:in`、出站 `egress:<profile_id>:out`、交换期临时出站 `egress:<profile_id>:out:staged`、路由规则 `egress:<profile_id>:route`。
-- Interfaces: `GET/POST /api/egress-proxies`、`GET/PUT/DELETE /api/egress-proxies/{id}`、`POST /api/egress-proxies/{id}/test`、上游写入的 `egress_proxy_id`、core 快照的 `features.egress_proxy`/`egress_proxies[]`/`upstreams[].egress_proxy_id`、用量事实的 `egress_mode`/`egress_proxy_id`、Upstreams 页面的出站代理区域。
+- Interfaces: `GET/POST /api/egress-proxies`、`GET/PUT/DELETE /api/egress-proxies/{id}`、`POST /api/egress-proxies/{id}/test`、上游写入的 `egress_proxy_id`、core 快照的 `features.egress_proxy`/`egress_proxies[]`/`upstreams[].egress_proxy_id`、用量事实的 `egress_mode`/`egress_proxy_id`、`/system/proxy` 页面、`proxy_subscriptions` 与 `scheduled_tasks` 表。
 
 ## Requirements
 
@@ -33,7 +35,7 @@
 ### REQ-EGR-002
 
 - 支持的第三方协议 MUST 限于 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD）、VMess、VLESS、Trojan；到代理服务器的 TLS 由档案的 TLS 选项表达，不作为独立协议值。
-- 传输网络 MUST 限于 `tcp`、`ws`、`grpc`、`httpupgrade`；TLS 模式 MUST 限于 `none`、`tls`、`reality`。
+- 传输网络 MUST 限于 `tcp`、`ws`、`grpc`、`httpupgrade`、`xhttp`；TLS 模式 MUST 限于 `none`、`tls`、`reality`。`xhttp` 的 `mode`/`extra`/XMUX 契约见 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md) 的 `REQ-PRX-007`。
 - 未知协议、未知传输、未知 TLS 模式、或 `transport`/`tls` 对象中的未知字段 MUST 返回 `422` 并带字段路径；MUST NOT 做降级猜测。
 - 档案凭据 MUST 用 `MASTER_KEY` 做 AES-256-GCM 加密，创建/更新时接收一次明文，之后只写不读；API 响应、日志、审计和 core 快照 MUST NOT 出现明文或密文。
 - Inputs: 档案创建/更新载荷。
@@ -42,12 +44,12 @@
 
 ### REQ-EGR-003
 
-- 每个档案 MUST 分配一个来自 `XRAY_PROXY_PORT_MIN`–`XRAY_PROXY_PORT_MAX` 的稳定入站端口，持久化并在删除后回收；范围耗尽时创建失败并返回 `409`。
-- 分配 MUST 串行化，两个并发创建 MUST NOT 取得同一端口。
-- 启用或停用 MUST NOT 重新分配端口。
+- 每个档案 MUST 在首次被启用或被上游绑定时分配一个来自 `XRAY_PROXY_PORT_MIN`–`XRAY_PROXY_PORT_MAX` 的稳定入站端口，持久化并在删除后回收；从未被启用或绑定、因而从未分配端口的档案 MUST NOT 占用端口；端口一旦分配，停用或解绑后仍保留，只有删除才释放；范围耗尽时请求失败并返回 `409 egress_port_exhausted`，且不得留下半启用档案。
+- 分配 MUST 串行化，两个并发请求 MUST NOT 取得同一端口。
+- 首次分配后，启用、停用、重新启用和订阅刷新 MUST NOT 重新分配端口；删除才释放。
 - 启用档案前 MUST 同时确认 `CORE_NETWORKS` 包含 `token_ne_egress` 且运行中的 core 容器实际已加入该网络；仅网络对象存在不构成通过。未满足时 MUST 返回 `409` 并拒绝启用。
 - 档案被上游引用时删除 MUST 返回 `409`；禁用 MUST NOT 自动清空绑定。
-- Inputs: 创建/启用/删除请求、`CORE_NETWORKS`、容器网络列表。
+- Inputs: 创建/启用/绑定/删除请求、`CORE_NETWORKS`、容器网络列表。
 - Outputs: 稳定端口、可解释的 `409`。
 - covers: `../../prd.md#fr-25-上游出站代理xray-单例`
 
@@ -65,7 +67,7 @@
 
 ### REQ-EGR-005
 
-- core 快照 MUST 只携带 `egress_proxies[].id`、`endpoint`（`socks5h://<xray-host>:<inbound_port>`）与计算后的 `enabled`；MUST NOT 携带第三方协议、服务器地址或凭据。
+- core 快照 MUST 只携带 `egress_proxies[].id`、`endpoint`（`socks5h://<xray-host>:<inbound_port>`）与计算后的 `enabled`；MUST NOT 携带第三方协议、服务器地址或凭据。被上游绑定的档案 MUST 在绑定时已经取得端口，因此快照中的已绑定档案端点 MUST 非空。
 - `egress_proxies` MUST 是快照的完整函数：仅包含至少被一个上游绑定的档案，仍被绑定的不可用档案 MUST 保留但 `enabled=false`；MUST NOT 沿用上一份快照中的条目。
 - `upstreams[].egress_proxy_id` 非空时 MUST 引用同一快照中的档案。
 - 快照的 `features.egress_proxy` 与上述字段 MUST 一致；不一致时 core 返回 `422` 并指向 `egress_proxies` 或 `upstreams[<index>].egress_proxy_id`。
@@ -98,7 +100,7 @@
 
 ### REQ-EGR-008
 
-- Upstreams 页面 MUST 提供出站代理区域：列表（协议、服务器、启用状态、有效启用、运行态、交换阶段、入站端口、绑定上游）与新增、编辑、测试、启用、停用、删除操作。
+- `系统 -> 代理` 页面 MUST 提供出站代理区域：列表（来源、协议、服务器、启用状态、有效启用、来源状态、运行态、交换阶段、入站端口、绑定上游）与创建手工档案、批量导入、测试、启用、停用、编辑本地别名、删除非订阅档案操作。Upstreams 页 MUST 只保留绑定选择器和跳转链接，不再承载完整档案管理。
 - 档案编辑器 MUST 只接受枚举化的协议、传输与 TLS 选项，并按所选组合显示相关字段；密钥输入 MUST 只写不读，提交后立即清空且不进入客户端状态。
 - 上游 MUST 可选绑定一个档案；绑定到禁用或 `degraded` 档案时 MUST 显示不可用并保持绑定，MUST NOT 呈现为直连。
 - 停用仍被引用的档案前 MUST 显示受影响上游并确认；删除被引用档案 MUST 直接呈现 `409`，不弹确认框。
@@ -140,7 +142,7 @@
 
 - Method: `server/internal/httpapi` 与 `server/internal/store` 测试，以及真库往返。
 - covers: `REQ-EGR-002`、`REQ-EGR-003`
-- Pass condition: 封闭字段集的 `422` 带字段路径；重复名称 `409`；删除被引用档案 `409`；未加入 `egress` 网络时启用 `409`；端口只分配一次并跨停用/启用复用；范围耗尽 `409`；响应不含凭据；`/test` 只返回状态、耗时与错误分类。
+- Pass condition: 封闭字段集的 `422` 带字段路径；重复名称或手工身份 `409`；删除被引用档案 `409`；未加入 `egress` 网络时启用 `409`；端口在首次启用或绑定时分配一次并跨停用/启用复用；范围耗尽 `409`；响应不含凭据；`/test` 只返回状态、耗时与错误分类。
 
 ### VER-EGR-005
 
@@ -151,6 +153,7 @@
 ## Related ADRs
 
 - [ADR 0013：运行时管理的核心生命周期](../../adr/0013-runtime-managed-core-lifecycle.md)
+- [ADR 0021：代理订阅库存复用出站代理档案并延迟分配端口](../../adr/0021-proxy-subscription-inventory-reuses-egress-profiles.md)
 
 ## Visual Evidence
 

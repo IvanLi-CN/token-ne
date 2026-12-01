@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: 契约（PRD、architecture、protocol、schema、openapi）与实现已落地：数据库、代理档案管理 API、Xray gRPC 对账、core 的 `socks5h` 出站与候选门控、用量归属、指标与 Grafana 面板。
+- Implementation: 契约（PRD、architecture、protocol、schema、openapi）与实现已落地：数据库、代理档案管理 API、Xray gRPC 对账、core 的 `socks5h` 出站与候选门控、用量归属、指标与 Grafana 面板。代理订阅、批量导入、延迟端口分配和 XHTTP/XMUX 由 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md) 约定，尚未实现。
 - Lifecycle: active
 - Feature switch: 无单独开关。一期部署不声明 `xray` 服务、`egress`/`xray-control` 网络与 `XRAY_*` 变量；二期通过 `ops/compose.egress.yaml` 叠加启用。快照侧由核心能力 `egress_proxy` 协商，未声明的核心不会收到代理绑定。
 
@@ -42,3 +42,4 @@
 - Docker 与 Compose 在本机不可用：`ops/compose.egress.yaml` 与 `ops/xray/bootstrap.json` 只做了静态与配置装载校验，未在真实 Compose 栈上启动过 Xray。
 - 端到端验收（mock 代理观察真实连接、Xray 停机无直连回退、重启后对账恢复）的 compose 通道已写入测试脚本，但尚未在有 Docker 的宿主上执行；已执行的 docker-free 通道见 `tests/e2e/README.md`。
 - 管理界面的出站代理区域与 demo 场景的视觉证据依赖浏览器快照，见 `docs/specs/egress-proxy` 相关提交说明。
+- 代理订阅扩展尚未实现：`inbound_port` 仍为非空、传输枚举不含 XHTTP、管理界面仍在 Upstreams 页、没有计划任务表。实现时应以 `../proxy-subscription/SPEC.md` 为准，并同步改写端口分配与 UI 路由测试。

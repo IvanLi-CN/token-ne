@@ -1,6 +1,6 @@
 # API 契约说明
 
-机器可读契约是根目录 [`openapi.yaml`](../openapi.yaml)。模型目录、承接策略、名称路由、上游价格覆盖、报价同步和出站代理档案属于当前管理 API 契约。管理 API 不再按开发阶段切换响应形状；新增字段的必填条件见字段说明与下文。
+机器可读契约是根目录 [`openapi.yaml`](../openapi.yaml)。模型目录、承接策略、名称路由、上游价格覆盖、报价同步、出站代理档案和代理订阅属于当前管理 API 契约。管理 API 不再按开发阶段切换响应形状；新增字段的必填条件见字段说明与下文。
 
 ## 下游接口
 
@@ -34,7 +34,9 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/prices`、`/api/price-sources` 和 `/api/price-sync-runs` 提供上游价格覆盖查询、受控价格源和报价批次管理。
 - `/api/downstream-keys`：下游 Key；明文只在创建和轮换响应出现一次。
 - `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
-- `/api/egress-proxies`：出站代理档案；创建、编辑、启用、停用、测试和删除。凭据创建和更新时接收一次明文，之后只写不读。
+- `/api/egress-proxies`：出站代理档案；创建、编辑、启用、停用、测试和删除。档案可以是手工创建或由订阅导入；手工档案按规范化端点与凭据身份去重，重复创建返回 `409 egress_profile_duplicate`；凭据创建和更新时接收一次明文，之后只写不读。
+- `/api/proxy-subscriptions`：代理订阅；URL 只写不读，按间隔抓取并刷新来源为 `subscription` 的档案。
+- `/api/proxy-imports`：手工粘贴的 Raw/Base64/Clash 批量导入；预览不写库，提交允许部分成功。
 - `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
 - `/api/audit`：审计查询。
 - `/api/data-plane-settings`：数据面开关；目前只有 `stream_usage_injection`（默认 `true`），修改写入 `system_state` 并记录审计，下一轮配置快照生效。
@@ -94,12 +96,25 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 ## 出站代理 API
 
 - `GET/POST /api/egress-proxies` 列出或创建档案；`GET/PUT/DELETE /api/egress-proxies/{id}` 读取、更新或删除档案；`POST /api/egress-proxies/{id}/test` 通过该档案访问受控探测目标，返回状态、耗时和错误分类，不返回凭据。
-- 档案字段为名称、协议、服务器、端口、凭据、传输/TLS 选项和管理员期望的启用状态；响应另含 `runtime_state`、`swap_phase`、`inbound_port`、计算后的 `effective_enabled` 和 `has_credentials`。协议限定 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD）、VMess、VLESS 和 Trojan；未知协议、未知传输或未知字段返回 `422`，不做降级猜测。
+- 档案字段为名称、来源、协议、服务器、端口、凭据、传输/TLS 选项和管理员期望的启用状态；响应另含 `subscription_id`、`source_name`、`source_state`、`last_seen_at`、`runtime_state`、`swap_phase`、可空的 `inbound_port`、计算后的 `effective_enabled` 和 `has_credentials`。协议限定 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD）、VMess、VLESS 和 Trojan；传输限定 TCP、WebSocket、gRPC、HTTPUpgrade 和 XHTTP；未知协议、未知传输或未知字段返回 `422`，不做降级猜测。
 - 凭据创建和更新时接收一次明文，之后只写不读；API 响应、日志、审计和 core 配置都不出现代理凭据（明文或密文）。core 配置只包含 `socks5h` 端点、档案 ID 和有效启用状态。
+- 来源为 `subscription` 的档案，`PUT` 只接受本地显示名和 `enabled`；提交连接字段返回 `422 egress_profile_read_only`，单条删除返回 `409 egress_profile_managed`。`source_state=missing` 时启用返回 `409 egress_profile_missing`；连接字段由订阅刷新写入。
 - 上游写入接受可选 `egress_proxy_id`，为空表示直连。绑定上游的请求、目录同步和测试都经该档案出站；代理不可用时上游没有候选，禁止回退直连或其他档案。
 - 仍被上游引用的档案不能删除，返回 `409`；禁用档案不解除绑定，但绑定上游没有候选。删除档案不重写历史用量中的 `egress_proxy_id`。
-- 创建或改名时名称重复、端口范围耗尽返回 `409`；传入未知传输、未知 TLS 模式或未知字段返回 `422`，不做降级猜测。
+- 创建或改名时名称重复返回 `409`；手工档案的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用档案。从未启用或绑定过、从未分配端口的档案 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有删除才释放。这是 `inbound_port` 由必填整数变为可空的破坏性 API/OpenAPI 变更，必须提升主版本。
 - 启用档案前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。档案运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一写入者。
+
+## 代理订阅与批量导入 API
+
+- `GET/POST /api/proxy-subscriptions` 列出或创建订阅；`GET/PUT/DELETE /api/proxy-subscriptions/{id}` 读取、更新或删除；`POST /api/proxy-subscriptions/{id}/refresh` 立即刷新；`GET /api/proxy-subscriptions/{id}/runs?limit=20` 返回最近刷新记录（默认 20，最多 100）；`POST /api/proxy-subscriptions/validate` 抓取并解析候选 URL，返回脱敏预览，不写库。
+- 订阅响应包含 `name`、脱敏 URL、`has_url`、`interval_seconds`、`enabled`、`last_refresh_at`、`last_success_at`、`last_error`、`consecutive_failures`、`next_run_at`、节点计数和最近运行。`next_run_at` 在订阅或任务停用时为 `null`，启用时由计划任务计算。URL 创建或替换时接收一次明文，之后只写不读。
+- 手动刷新响应返回 `{run, subscription}`：`run` 含 `id`、`trigger=manual`、`status`、开始/结束时间、发现/新增/更新/消失/拒绝计数和错误分类；`subscription` 是更新后的脱敏订阅。已有刷新在途时返回 `409 proxy_subscription_running`。
+- `GET /api/proxy-subscriptions/{id}/runs` 返回按开始时间倒序的运行数组，每项含 `id`、`trigger`、`status`、`started_at`、`finished_at`、节点计数摘要和 `error`；运行记录保留 30 天。
+- 同一 URL 指纹重复创建返回 `409 proxy_subscription_url_exists`；任一点被上游绑定时删除返回 `409 proxy_subscription_bound`；已有刷新在途时手动刷新返回 `409 proxy_subscription_running`。URL 非法或被地址策略拒绝返回 `422 proxy_subscription_url_invalid`。
+- `POST /api/proxy-imports/preview` 接收 `content`，自动识别 Raw、Base64 或 Clash YAML，返回逐行安全摘要；`POST /api/proxy-imports` 提交有效行并返回新增、跳过和拒绝计数。预览和错误不返回密码、UUID、完整分享链接或 URL。
+- 导入限制 500 条和 2 MiB；超过条数返回 `422 proxy_import_too_many`，超过体积沿用 `413 payload_too_large`。单订阅最多解析 1000 个节点；超过时整次刷新失败并保留上次快照，返回 `422 proxy_subscription_too_many_nodes`，不得截断。无有效条目返回 `422 proxy_import_empty`。手工节点按协议、服务器、端口、传输/TLS 和凭据的规范化身份去重；重复行标记 `duplicate` 并跳过，普通手工创建重复身份返回 `409 egress_profile_duplicate`。
+- 刷新成功时新增节点为停用档案、已有节点原地更新、消失节点标记 `missing` 并停用；失败保留上一次成功快照。刷新结果不包含节点凭据。部分节点解析失败在运行摘要中报告；只要至少一个节点可用，刷新继续；零个可用节点返回 `422 proxy_subscription_empty`，格式完全无法识别返回 `422 proxy_subscription_parse_failed`。数据库应用失败返回 `500 proxy_subscription_apply_failed`。
+- 订阅抓取默认只允许 `https`；仅 `ALLOW_PRIVATE_UPSTREAMS=true` 时允许 `http` 和私网/loopback。超时为 10 秒，最多 3 次重定向，响应体上限为 2 MiB。连接/TLS/非 2xx 返回 `502 proxy_subscription_fetch_failed`，超时返回 `504 proxy_subscription_fetch_timeout`，重定向超限或跳到不允许目标返回 `502 proxy_subscription_redirect_limit`，响应体超限返回 `413 payload_too_large`。
 
 ## 模型与用量归因
 

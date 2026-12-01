@@ -19,3 +19,4 @@
 ## Related Changes
 
 - [PR #34](https://github.com/IvanLi-CN/token-ne/pull/34) 冻结了 PRD、architecture、protocol、JSON Schema 与 OpenAPI 的这一层约定，包括能力门禁、`IS TRUE` 约束写法与 staged 交换顺序。
+- 2026-12-01：新增 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md)，把订阅节点复用为来源为 `subscription` 的档案，并把端口分配改为首次启用或绑定时分配；XHTTP/XMUX 纳入传输枚举，`系统 -> 代理` 取代 Upstreams 页内的完整档案管理区域。该扩展尚未实现，当前实现事实仍见 `./IMPLEMENTATION.md`。
