@@ -128,7 +128,7 @@
 - 脚本 MUST 使用显式阶段状态机：`selected`、`key_created`、`key_imported`、`profile_pinned`、`models_selected`、`upstream_created`、`linked`、`failed`、`archived`、`needs_cleanup`。
 - HUB LLM Key 创建成功但 profile 固定失败时，MUST 归档 Key 并进入 `archived`；归档失败时 MUST 进入 `needs_cleanup` 并保留 Key ID 显示人工处理。
 - 导入路径 MUST 从 `key_imported` 进入 `models_selected`，再进入 `upstream_created`；MUST NOT 经过 `key_created` 或 `profile_pinned`。
-- profile 固定成功但 token-ne 上游创建失败时，MUST 保留 Key ID、Key 明文和模型绑定直到当前会话结束，提供重试；用户放弃时 MUST 归档脚本创建的 Key，导入 Key MUST NOT 归档。
+- Key 的 profile 已固定，或导入 Key 已选定绑定模型，但 token-ne 上游创建失败时，MUST 保留 Key ID、Key 明文和模型绑定直到当前会话结束，提供重试；用户放弃时 MUST 归档脚本创建的 Key，导入 Key MUST NOT 归档。
 - token-ne 上游创建成功但映射写入失败时，MUST 显示上游 ID 和重试入口；MUST NOT 重复创建上游。
 - 脚本 MUST 检测 HUB 接口形态变化：必需字段、GraphQL 字段或认证方式缺失时 MUST 失败并显示“需要更新脚本”，MUST NOT 静默降级到不安全的路径。
 - 脚本 MUST 在 HUB 版本、脚本版本或 token-ne API 版本不兼容时阻止写入，并给出可执行的升级步骤。
@@ -189,7 +189,7 @@
 
 - Method: mock HUB GraphQL 覆盖创建成功、profile 固定成功/失败、归档成功/失败、Key 缺字段和名称冲突。
 - covers: `REQ-HUB-004`
-- Pass condition: 未固定 Key 不离开脚本；失败时归档或显示 Key ID；Key 明文不持久化。
+- Pass condition: 创建响应缺少 Key 明文/ID/名称时判定失败且不创建上游；未固定 Key 不离开脚本；失败时归档或显示 Key ID；上游创建成功且凭据加密入库后立即清除 Key 明文；上游创建失败重试期间保留至会话结束；Key 明文不持久化。
 
 ### VER-HUB-005
 
@@ -213,7 +213,7 @@
 
 - Method: 迁移与存储测试覆盖 `hub_links` 唯一性、orphaned/revoked 状态、无敏感字段和 API 查询。
 - covers: `REQ-HUB-008`
-- Pass condition: `upstream_id` 有效期内唯一，删除上游后清空；`hub_key_id` 非空时唯一；删除上游标记 `orphaned` 并保留 Key 元数据；`DELETE /links/{link_id}` 将 `active` 转为 `revoked`；`orphaned` 行可被同一 key 重新激活；不保存 HUB 凭据；映射查询准确。
+- Pass condition: `upstream_id` 有效期内唯一，删除上游后清空；`hub_key_id` 非空时唯一；删除上游标记 `orphaned` 并保留 Key 元数据；同一 key+upstream 的 `active` POST 幂等返回既有 link；同一 key 指向不同 upstream 返回冲突；`orphaned` 行可被同一 key 重新激活；`revoked` 行删除前不可重新关联；导入路径 `hub_listing_id` 为 NULL；`DELETE /links/{link_id}` 将 `active` 转为 `revoked`；不保存 HUB 凭据；映射查询准确。
 
 ### VER-HUB-009
 

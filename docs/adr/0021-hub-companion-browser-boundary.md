@@ -23,7 +23,7 @@ HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默
 
 正面：
 
-- HUB 账号凭据（邮箱/密码、session token、Cookie）不进入 token-ne 服务端；HUB LLM Key 只在创建或导入时以明文进入一次，并以主密钥加密保存为上游凭据。
+- HUB 账号凭据（邮箱/密码、session token、Cookie）不进入 token-ne 服务端；HUB LLM Key 只在创建或导入流程中以明文随请求进入 token-ne（模型发现与上游创建），只在保存上游时以主密钥加密落库，不保存明文。
 - 可以完成 service-account 方案做不到的市场检索、profile 固定和 Key 生命周期。
 - 脚本通过 token-ne 既有管理 API 创建上游，复用现有校验、加密、审计和模型发现。
 - 未安装脚本时零行为变化，不增加核心部署复杂度。

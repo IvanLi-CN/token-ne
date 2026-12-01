@@ -278,13 +278,13 @@ stateDiagram-v2
 | `key_imported` | 导入 Key 明文、HUB Key ID/名称/project、目标模型 | 校验 `/v1/models`，不创建/固定/归档 |
 | `profile_pinned` | Key 明文、Key ID、profile | 发现模型并选择绑定 |
 | `models_selected` | Key 明文、Key ID、模型绑定 | 创建上游 |
-| `upstream_created` | 上游 ID、Key ID、Key 明文 | 写 `hub_links` |
-| `linked` | 上游 ID、链接 ID | 完成并清除明文 |
-| `failed` | 失败阶段、Key ID、上游 ID、Key 明文、可重试请求 | 导入/上游/链接按阶段重试；pin 失败只归档，仅脚本创建的 Key 可归档 |
+| `upstream_created` | 上游 ID、Key ID | 写 `hub_links` |
+| `linked` | 上游 ID、链接 ID | 完成 |
+| `failed` | 失败阶段、Key ID、上游 ID、可重试请求；仅 `models_selected` 阶段的重试保留 Key 明文至当前会话结束 | 导入/上游/链接按阶段重试；pin 失败只归档，仅脚本创建的 Key 可归档 |
 | `archived` | Key ID、名称 | 结束 |
 | `needs_cleanup` | Key ID、名称、人工链接 | 显示 HUB 管理入口 |
 
-脚本创建的 Key 明文在 `key_created` 到 `linked` 之间、导入 Key 明文在 `key_imported` 到 `linked` 之间存在于脚本闭包内存；成功链接后立即清除。用户放弃时，只有脚本创建的 Key 可以归档；导入 Key MUST NOT 被创建、改名、固定 profile 或归档，只能丢弃本地引用。归档失败时 MUST 显示 Key ID 与名称，不得静默丢弃。
+脚本创建的 Key 明文在 `key_created` 到 `upstream_created` 之间、导入 Key 明文在 `key_imported` 到 `upstream_created` 之间存在于脚本闭包内存；上游创建成功且凭据加密入库后立即清除；仅 `models_selected` 阶段的重试可按 `REQ-HUB-010` 保留至当前会话结束。用户放弃时，只有脚本创建的 Key 可以归档；导入 Key MUST NOT 被创建、改名、固定 profile 或归档，只能丢弃本地引用。归档失败时 MUST 显示 Key ID 与名称，不得静默丢弃。
 
 ### Marketplace UI
 
@@ -323,11 +323,11 @@ Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、
 3. 服务端只保存 token 的 SHA-256；返回 `scopes`、创建时间、撤销入口。
 4. `Companion token` 绑定管理员、安装 ID 和名称；最后使用时间可查；撤销立即生效。
 
-Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`、`hub_links:write`、`hub_links:read`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验，但仍要求 JSON 内容类型、CSRF 无关的显式头、速率限制和审计。
+Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`、`hub_links:write`、`hub_links:read`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验；Bearer 写请求仍要求 JSON 内容类型、CSRF 无关的显式头、速率限制与审计。
 
 实现上，`POST /api/integrations/hub/token` 只由 pairing code 认证，并在现有 `/api/*` 同源 `Origin` 校验之前被识别；有效 `Companion token` 的 Bearer 请求也必须在 Origin 校验之前识别，豁免 MUST 覆盖 `/api/integrations/hub/*`、`/api/upstreams` 和 `/api/upstreams/models/fetch`。其余管理端点（配对码签发、token 列表/撤销）继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让扩展 token 获得管理员会话的全部权限。
 
-Bearer 中间件 MUST 把 token 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `companion:<install_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。Bearer 创建上游 MUST 通过请求上下文携带 `hub_key_name`、`hub_key_id`、`listing`、`imported` 等 companion 审计元数据，上游 handler MUST 将其合并到审计 payload，而不是只记录 upstream 行。
+Bearer 中间件 MUST 把 token 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `companion:<install_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。Bearer 创建上游 MUST 通过请求上下文携带 `hub_key_name`、`hub_key_id`、`hub_project_id`、`listing`、`imported` 等 companion 审计元数据（导入路径 `listing` 为空、`imported=true`），上游 handler MUST 将其合并到审计 payload，而不是只记录 upstream 行。
 
 上游重试不使用当前 API 不存在的幂等头：脚本 MUST 使用确定性的 upstream 名称，创建前通过 `GET /api/upstreams` 按名称预检查；创建返回名称冲突时接管已有 upstream，MUST NOT 创建第二个。
 
@@ -412,7 +412,7 @@ sequenceDiagram
 | CSRF | Bearer token，不依赖 Cookie；写请求要求 JSON 内容类型；不需要跨站 Cookie |
 | 恶意 listing 注入 | 纯文本渲染；禁止 `innerHTML`；GraphQL 变量不使用字符串拼接 |
 | 供应链 | 锁定依赖、无远程代码、可复现构建、发布哈希；userscript 依赖脚本管理器信任，MV3 另做商店签名 |
-| Key 泄露 | 明文只在内存；成功即清除；不写日志/URL/分析；剪贴板操作需用户显式点击 |
+| Key 泄露 | 明文只在内存；上游创建成功且加密入库后即清除；不写日志/URL/分析；剪贴板操作需用户显式点击 |
 | 孤儿 Key | 创建后立即固定；失败时仅脚本创建的 Key 归档；导入 Key 不归档；归档失败显示 Key ID；映射记录 orphaned |
 | 重复上游 | 确定性名称；重试前按名称预检查，名称冲突时接管已有上游 |
 

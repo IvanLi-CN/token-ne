@@ -37,7 +37,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 ## 核心场景
 
 1. **从市场到上游**：用户在 HUB 市场筛选“支持某模型、免费或低价、成功率高”的渠道，选中一个渠道，点击“创建 token-ne 上游”。脚本创建并固定 HUB LLM Key，拉取模型候选，用户确认绑定后再调用 token-ne 创建上游并关联映射。
-2. **继续使用已有 Key**：用户已经在 HUB 创建了 Key，只想快速接入 token-ne。脚本提供“导入已有 Key”流程，不重新创建 Key，只把 Key 和 base URL 交给 token-ne。
+2. **继续使用已有 Key**：用户已经在 HUB 创建了 Key，只想快速接入 token-ne。脚本提供“导入已有 Key”流程，不重新创建 Key，不改名，也不改 profile：先从 HUB Key 列表选定目标 Key 的 id/name/project，再粘贴 Key 明文并校验 `/v1/models`，选择绑定模型后创建 token-ne 上游与 HUB link。
 3. **Key 生命周期**：用户在脚本面板中按 `token-ne/` 前缀筛出自己创建的 Key，查看它对应的上游，禁用或归档不再使用的 Key；删除上游时提示吊销对应 Key。
 4. **手动兜底**：脚本不可用或 HUB 接口变更时，用户仍可在 HUB 控制台复制 Key，并在 token-ne 上游表单中手动粘贴；该路径不依赖脚本。
 
@@ -59,7 +59,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 - 选中渠道后创建 HUB LLM Key，并立即 `updateAPIKeyProfiles` 固定 `channelIDs` 或 `modelIDs`。
 - 先拉取模型候选，选择绑定后调用 token-ne 创建上游，使用 `base_url=https://hub.linux.do`、`auth_style=bearer`。
 - 脚本管理的 Key 列表（包含由 `token-ne/` 前缀创建的和通过 HUB link 关联的导入 Key）、禁用、归档、上游对照。
-- 导入已有 HUB LLM Key：不重新创建、不改名、不改 profile，直接校验并创建 Managed upstream。
+- 导入已有 HUB LLM Key：不重新创建、不改名、不改 profile，校验 Key 后先拉取模型候选并选择绑定，再创建 Managed upstream。
 - token-ne 配对签发的 `Companion token`；不读取管理员 Cookie。
 - 失败时的归档/重试/手动复制路径。
 
