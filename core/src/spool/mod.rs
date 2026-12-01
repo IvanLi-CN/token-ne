@@ -278,7 +278,10 @@ impl Spool {
                 if let Ok(r) = serde_json::from_str::<Record>(&line)
                     && r.seq > s.ack.processed_seq
                 {
-                    out.push((r.seq, r.event));
+                    let seq = r.seq;
+                    let mut event = r.event;
+                    event.sync_latency_aliases();
+                    out.push((seq, event));
                     if out.len() >= limit {
                         return Ok(out);
                     }

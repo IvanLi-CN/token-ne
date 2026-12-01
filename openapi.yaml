@@ -4622,10 +4622,20 @@ components:
               type: [integer, "null"]
             cost_usd:
               type: [number, "null"]
+            attempt_ttfb_ms:
+              type: [integer, "null"]
+              description: 产生终态的那次上游尝试从开始到收到上游首字节的耗时。
+            attempt_duration_ms:
+              type: [integer, "null"]
+              description: 产生终态的那次上游尝试从开始到上游响应结束的耗时。
             upstream_ttfb_ms:
               type: [integer, "null"]
+              deprecated: true
+              description: 兼容别名，等于 attempt_ttfb_ms。
             upstream_duration_ms:
               type: [integer, "null"]
+              deprecated: true
+              description: 兼容别名，等于 attempt_duration_ms。
             request_bytes:
               type: [integer, "null"]
             response_bytes:

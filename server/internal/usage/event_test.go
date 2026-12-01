@@ -54,6 +54,52 @@ func TestDecodeLimitsAndBatchDuplicateIDs(t *testing.T) {
 	}
 }
 
+func TestDecodeLatencyAliases(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	decode := func(mutate func(map[string]any)) (Batch, *Problem) {
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(eventFixture), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		event := envelope["payload"].(map[string]any)["events"].([]any)[0].(map[string]any)
+		mutate(event)
+		body, _ := json.Marshal(envelope)
+		return Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	}
+	batch, p := decode(func(e map[string]any) {
+		e["upstream_ttfb_ms"] = 7
+		e["upstream_duration_ms"] = 8
+	})
+	if p != nil || batch.Events[0].AttemptTTFB == nil || *batch.Events[0].AttemptTTFB != 7 ||
+		batch.Events[0].AttemptDuration == nil || *batch.Events[0].AttemptDuration != 8 {
+		t.Fatalf("legacy aliases must fill attempt fields: batch=%#v problem=%#v", batch, p)
+	}
+	_, p = decode(func(e map[string]any) {
+		e["upstream_ttfb_ms"] = 7
+		e["attempt_ttfb_ms"] = 9
+	})
+	if p == nil || p.Status != 422 || p.Path != "events[0].attempt_ttfb_ms" {
+		t.Fatalf("conflicting latency aliases must be rejected: %#v", p)
+	}
+	batch, p = decode(func(e map[string]any) {
+		e["attempt_ttfb_ms"] = 7
+		e["upstream_ttfb_ms"] = 7
+		e["attempt_duration_ms"] = 8
+		e["upstream_duration_ms"] = 8
+	})
+	if p != nil || batch.Events[0].AttemptTTFB == nil || *batch.Events[0].AttemptTTFB != 7 ||
+		batch.Events[0].AttemptDuration == nil || *batch.Events[0].AttemptDuration != 8 {
+		t.Fatalf("equal latency aliases must be accepted: batch=%#v problem=%#v", batch, p)
+	}
+	_, p = decode(func(e map[string]any) {
+		e["upstream_duration_ms"] = 8
+		e["attempt_duration_ms"] = 9
+	})
+	if p == nil || p.Status != 422 || p.Path != "events[0].attempt_duration_ms" {
+		t.Fatalf("conflicting duration aliases must be rejected: %#v", p)
+	}
+}
+
 // The prompt cache key is metadata: empty and NUL-bearing values become absent,
 // an overlong value is truncated, and none of those cases reject the event.
 func TestDecodeNormalizesPromptCacheKey(t *testing.T) {

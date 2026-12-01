@@ -1330,10 +1330,10 @@ create table usage_events (
   reasoning_tokens bigint,
   total_tokens bigint,
   cost_usd numeric(14,6),
-  ttft_ms int,
-  upstream_ttfb_ms int,
-  duration_ms int,
-  upstream_duration_ms int,
+  ttft_ms int, -- 请求进入网关 → 首个语义增量，仅流式
+  attempt_ttfb_ms int, -- 终态尝试开始 → 上游首字节
+  duration_ms int, -- 请求进入网关 → 响应结束
+  attempt_duration_ms int, -- 终态尝试开始 → 上游结束
   request_bytes bigint,
   response_bytes bigint
 );
@@ -1449,6 +1449,8 @@ Idempotency-Key: 0193f0c2-7b1a-7c3e-9f00-000000000007
       "reasoning_tokens": 120,
       "total_tokens": 1550,
       "ttft_ms": 420,
+      "attempt_ttfb_ms": 380,
+      "attempt_duration_ms": 5000,
       "upstream_ttfb_ms": 380,
       "duration_ms": 5300,
       "upstream_duration_ms": 5000,
