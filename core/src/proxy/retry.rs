@@ -67,8 +67,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             status_rewritten_from: None,
             request_bytes: body.original.len(),
             response_bytes: 0,
-            upstream_ttfb: None,
-            upstream_duration: None,
+            attempt_ttfb: None,
+            attempt_duration: None,
             ttft: None,
             duration: Duration::ZERO,
             usage: None,
@@ -126,8 +126,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         let probe = egress::binding(config, candidate.upstream);
         observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
         observation.facts.upstream_model = Some(mapped.to_owned());
-        observation.facts.upstream_ttfb = None;
-        observation.facts.upstream_duration = None;
+        observation.facts.attempt_ttfb = None;
+        observation.facts.attempt_duration = None;
         let attempt_started = Instant::now();
         observation.attempt_started = Some(attempt_started);
         let mut upstream = None;
@@ -146,7 +146,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         .await
         {
             Ok(received) => {
-                observation.facts.upstream_ttfb = Some(attempt_started.elapsed());
+                observation.facts.attempt_ttfb = Some(attempt_started.elapsed());
                 let classification = classify_response(&received, &config.retry);
                 upstream = Some(received);
                 classification
@@ -241,7 +241,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
     };
 
     observation.facts.status = Some(response.status().as_u16());
-    observation.upstream_finished();
+    observation.attempt_finished();
     add_headers(
         &mut response,
         observation.facts.attempts,

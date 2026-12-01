@@ -57,7 +57,7 @@
 | `total_tokens` | `input + output` |
 | `cost_usd` | `cost`，空值保留 |
 | `duration_ms` | `t_total_ms` 四舍五入 |
-| `upstream_ttfb_ms` | `t_upstream_ttfb_ms` 四舍五入（尝试级） |
+| `attempt_ttfb_ms` | `t_upstream_ttfb_ms` 四舍五入（终态尝试级） |
 | `ttft_ms` | 空（源只有尝试级首字节，没有请求级首个语义增量观测） |
 | `outcome` | `success` / `upstream_error` / `local_error` / `aborted` |
 | `core_version`、`core_instance`、`endpoint`、`stream`、`egress_mode`、`egress_proxy_id`、`error_class` | 空 |

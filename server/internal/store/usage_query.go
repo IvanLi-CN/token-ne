@@ -41,13 +41,13 @@ type UsageTotals struct {
 	CachedInputTokens   int64       `json:"cached_input_tokens"`
 	// CachedInputTokensPaired restricts the cached counter to rows that also
 	// recorded input_tokens, so a cache rate divides two identical row sets.
-	CachedInputTokensPaired int64   `json:"cached_input_tokens_paired"`
-	CacheWriteTokens    int64       `json:"cache_write_tokens"`
-	AudioInputTokens    int64       `json:"audio_input_tokens"`
-	OutputTokens        int64       `json:"output_tokens"`
-	TextOutputTokens    int64       `json:"text_output_tokens"`
-	ReasoningTokens     int64       `json:"reasoning_tokens"`
-	AudioOutputTokens   int64       `json:"audio_output_tokens"`
+	CachedInputTokensPaired int64 `json:"cached_input_tokens_paired"`
+	CacheWriteTokens        int64 `json:"cache_write_tokens"`
+	AudioInputTokens        int64 `json:"audio_input_tokens"`
+	OutputTokens            int64 `json:"output_tokens"`
+	TextOutputTokens        int64 `json:"text_output_tokens"`
+	ReasoningTokens         int64 `json:"reasoning_tokens"`
+	AudioOutputTokens       int64 `json:"audio_output_tokens"`
 }
 
 type UsageOverview struct {
@@ -88,17 +88,17 @@ type RequestFilter struct {
 }
 
 type RequestSummary struct {
-	EventID         string    `json:"event_id"`
-	RequestID       string    `json:"request_id"`
-	OccurredAt      time.Time `json:"occurred_at"`
+	EventID    string    `json:"event_id"`
+	RequestID  string    `json:"request_id"`
+	OccurredAt time.Time `json:"occurred_at"`
 	// Endpoint and Stream are properties of a gateway attempt. Imported history
 	// never observes them, so both stay empty instead of inventing a value.
-	Endpoint        *string   `json:"endpoint"`
-	RequestedModel  *string   `json:"requested_model"`
-	ResolvedModel   *string   `json:"resolved_model"`
-	PriceRevisionID *string   `json:"price_revision_id"`
-	UpstreamModel   *string   `json:"upstream_model"`
-	UpstreamID      *string   `json:"upstream_id"`
+	Endpoint        *string `json:"endpoint"`
+	RequestedModel  *string `json:"requested_model"`
+	ResolvedModel   *string `json:"resolved_model"`
+	PriceRevisionID *string `json:"price_revision_id"`
+	UpstreamModel   *string `json:"upstream_model"`
+	UpstreamID      *string `json:"upstream_id"`
 	// EgressMode and EgressProxyID are the terminal attempt's egress; both are
 	// absent for a phase-one event or an event with no upstream attempt.
 	EgressMode    *string `json:"egress_mode"`
@@ -113,25 +113,28 @@ type RequestSummary struct {
 
 type RequestDetail struct {
 	RequestSummary
-	ErrorClass          *string  `json:"error_class"`
-	ErrorCode           *string  `json:"error_code"`
-	ErrorMessage        *string  `json:"error_message"`
-	InputTokens         *int64   `json:"input_tokens"`
-	CachedInputTokens   *int64   `json:"cached_input_tokens"`
-	CacheWriteTokens    *int64   `json:"cache_write_tokens"`
-	AudioInputTokens    *int64   `json:"audio_input_tokens"`
-	AudioOutputTokens   *int64   `json:"audio_output_tokens"`
-	OutputTokens        *int64   `json:"output_tokens"`
-	ReasoningTokens     *int64   `json:"reasoning_tokens"`
-	TotalTokens         *int64   `json:"total_tokens"`
-	CostUSD             *float64 `json:"cost_usd"`
-	UpstreamTTFB        *int     `json:"upstream_ttfb_ms"`
-	UpstreamDuration    *int     `json:"upstream_duration_ms"`
-	RequestBytes        *int64   `json:"request_bytes"`
-	ResponseBytes       *int64   `json:"response_bytes"`
-	StatusRewrittenFrom *int     `json:"status_rewritten_from"`
-	PriceSource         *string  `json:"price_source"`
-	PriceSourceID       *string  `json:"price_source_id"`
+	ErrorClass        *string  `json:"error_class"`
+	ErrorCode         *string  `json:"error_code"`
+	ErrorMessage      *string  `json:"error_message"`
+	InputTokens       *int64   `json:"input_tokens"`
+	CachedInputTokens *int64   `json:"cached_input_tokens"`
+	CacheWriteTokens  *int64   `json:"cache_write_tokens"`
+	AudioInputTokens  *int64   `json:"audio_input_tokens"`
+	AudioOutputTokens *int64   `json:"audio_output_tokens"`
+	OutputTokens      *int64   `json:"output_tokens"`
+	ReasoningTokens   *int64   `json:"reasoning_tokens"`
+	TotalTokens       *int64   `json:"total_tokens"`
+	CostUSD           *float64 `json:"cost_usd"`
+	AttemptTTFB       *int     `json:"attempt_ttfb_ms"`
+	AttemptDuration   *int     `json:"attempt_duration_ms"`
+	// Deprecated v1 aliases, always equal to the attempt_* fields.
+	UpstreamTTFB        *int    `json:"upstream_ttfb_ms"`
+	UpstreamDuration    *int    `json:"upstream_duration_ms"`
+	RequestBytes        *int64  `json:"request_bytes"`
+	ResponseBytes       *int64  `json:"response_bytes"`
+	StatusRewrittenFrom *int    `json:"status_rewritten_from"`
+	PriceSource         *string `json:"price_source"`
+	PriceSourceID       *string `json:"price_source_id"`
 }
 
 // usageTotals is the single column list every usage aggregate selects, in the
@@ -324,13 +327,18 @@ func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, err
 	var v RequestDetail
 	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,input_tokens,cached_input_tokens,
  cache_write_tokens,audio_input_tokens,audio_output_tokens,
- output_tokens,reasoning_tokens,total_tokens,cost_usd::float8,upstream_ttfb_ms,upstream_duration_ms,
+ output_tokens,reasoning_tokens,total_tokens,cost_usd::float8,attempt_ttfb_ms,attempt_duration_ms,
  request_bytes,response_bytes,status_rewritten_from from usage_events u left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
  order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.InputTokens, &v.CachedInputTokens,
-		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens, &v.OutputTokens, &v.ReasoningTokens, &v.TotalTokens, &v.CostUSD, &v.UpstreamTTFB, &v.UpstreamDuration,
+		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens, &v.OutputTokens, &v.ReasoningTokens, &v.TotalTokens, &v.CostUSD, &v.AttemptTTFB, &v.AttemptDuration,
 		&v.RequestBytes, &v.ResponseBytes, &v.StatusRewrittenFrom)...)
 	v.OccurredAt = v.OccurredAt.UTC()
-	return v, normalize(err)
+	if err != nil {
+		return v, normalize(err)
+	}
+	v.UpstreamTTFB = v.AttemptTTFB
+	v.UpstreamDuration = v.AttemptDuration
+	return v, nil
 }
 
 // PruneUsage and PruneAudit delete one bounded batch. Scheduling belongs to

@@ -17,20 +17,20 @@ const (
 )
 
 type Event struct {
-	EventID         string    `json:"event_id"`
-	RequestID       string    `json:"request_id"`
-	OccurredAt      time.Time `json:"occurred_at"`
+	EventID    string    `json:"event_id"`
+	RequestID  string    `json:"request_id"`
+	OccurredAt time.Time `json:"occurred_at"`
 	// CoreVersion, CoreInstance, Endpoint and Stream describe the gateway
 	// attempt that produced the event; imported history has no gateway and
 	// leaves them empty, so they are optional on the wire.
-	CoreVersion     *string   `json:"core_version"`
-	CoreInstance    *string   `json:"core_instance"`
-	DownstreamKeyID *string   `json:"downstream_key_id"`
-	UpstreamID      *string   `json:"upstream_id"`
-	Endpoint        *string   `json:"endpoint"`
-	RequestedModel  *string   `json:"requested_model"`
-	ResolvedModel   *string   `json:"resolved_model"`
-	UpstreamModel   *string   `json:"upstream_model"`
+	CoreVersion     *string `json:"core_version"`
+	CoreInstance    *string `json:"core_instance"`
+	DownstreamKeyID *string `json:"downstream_key_id"`
+	UpstreamID      *string `json:"upstream_id"`
+	Endpoint        *string `json:"endpoint"`
+	RequestedModel  *string `json:"requested_model"`
+	ResolvedModel   *string `json:"resolved_model"`
+	UpstreamModel   *string `json:"upstream_model"`
 	// EgressMode and EgressProxyID record the egress of the attempt that
 	// produced the terminal state; a request that retried across direct and
 	// proxied candidates carries only the terminal attempt's value. Events with
@@ -56,11 +56,15 @@ type Event struct {
 	ReasoningTokens     *int64  `json:"reasoning_tokens"`
 	TotalTokens         *int64  `json:"total_tokens"`
 	TTFT                *int    `json:"ttft_ms"`
-	UpstreamTTFB        *int    `json:"upstream_ttfb_ms"`
+	AttemptTTFB         *int    `json:"attempt_ttfb_ms"`
 	Duration            *int    `json:"duration_ms"`
-	UpstreamDuration    *int    `json:"upstream_duration_ms"`
-	RequestBytes        *int64  `json:"request_bytes"`
-	ResponseBytes       *int64  `json:"response_bytes"`
+	AttemptDuration     *int    `json:"attempt_duration_ms"`
+	// UpstreamTTFB and UpstreamDuration are deprecated v1 aliases. The core
+	// dual-writes them with the attempt_* fields; ingest prefers attempt_*.
+	UpstreamTTFB     *int   `json:"upstream_ttfb_ms"`
+	UpstreamDuration *int   `json:"upstream_duration_ms"`
+	RequestBytes     *int64 `json:"request_bytes"`
+	ResponseBytes    *int64 `json:"response_bytes"`
 }
 
 type Batch struct {
@@ -140,6 +144,7 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 		if field != "" {
 			return Batch{}, EventProblem(i, field, reason)
 		}
+		e.normalizeLatency()
 		if seen[e.EventID] {
 			return Batch{}, EventProblem(i, "event_id", "duplicate event ID in batch")
 		}
@@ -237,11 +242,18 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 			}
 		}
 	}
+	if e.AttemptTTFB != nil && e.UpstreamTTFB != nil && *e.AttemptTTFB != *e.UpstreamTTFB {
+		return "attempt_ttfb_ms", "must equal upstream_ttfb_ms when both are present"
+	}
+	if e.AttemptDuration != nil && e.UpstreamDuration != nil && *e.AttemptDuration != *e.UpstreamDuration {
+		return "attempt_duration_ms", "must equal upstream_duration_ms when both are present"
+	}
 	for _, v := range []struct {
 		name  string
 		value *int
 	}{
-		{"ttft_ms", e.TTFT}, {"upstream_ttfb_ms", e.UpstreamTTFB}, {"duration_ms", e.Duration}, {"upstream_duration_ms", e.UpstreamDuration},
+		{"ttft_ms", e.TTFT}, {"attempt_ttfb_ms", e.AttemptTTFB}, {"upstream_ttfb_ms", e.UpstreamTTFB},
+		{"duration_ms", e.Duration}, {"attempt_duration_ms", e.AttemptDuration}, {"upstream_duration_ms", e.UpstreamDuration},
 	} {
 		if v.value != nil && (*v.value < 0 || *v.value > 86400000) {
 			return v.name, "must be between 0 and 86400000"
@@ -269,6 +281,18 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 		return "cached_input_tokens", "cannot exceed input_tokens"
 	}
 	return "", ""
+}
+
+// normalizeLatency fills the canonical attempt_* fields from their deprecated
+// v1 aliases. A present attempt_* value always wins; Decode rejects conflicts
+// before this runs.
+func (e *Event) normalizeLatency() {
+	if e.AttemptTTFB == nil {
+		e.AttemptTTFB = e.UpstreamTTFB
+	}
+	if e.AttemptDuration == nil {
+		e.AttemptDuration = e.UpstreamDuration
+	}
 }
 
 func (e *Event) NormalizeTotal() bool {

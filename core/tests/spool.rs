@@ -1,3 +1,4 @@
+use std::{fs::OpenOptions, io::Write};
 use token_ne_core::{proxy::usage::UsageEvent, spool::Spool};
 
 fn event() -> UsageEvent {
@@ -28,6 +29,37 @@ fn append_survives_reopen_and_never_stores_bodies() {
     )
     .unwrap_or_default();
     assert!(!text.contains("prompt"));
+}
+
+#[test]
+fn legacy_record_replay_restores_attempt_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let spool = Spool::open(dir.path(), 1024 * 1024, 4096).unwrap();
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../docs/fixtures/usage-batch.v1.json")).unwrap();
+    let mut legacy = fixture["payload"]["events"][0].clone();
+    let fields = legacy.as_object_mut().unwrap();
+    fields.remove("attempt_ttfb_ms");
+    fields.remove("attempt_duration_ms");
+    let segment = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("seg-"))
+        })
+        .unwrap();
+    let mut file = OpenOptions::new().append(true).open(segment).unwrap();
+    writeln!(file, "{}", serde_json::json!({"seq": 1, "event": legacy})).unwrap();
+    let pending = spool.pending(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    let event = &pending[0].1;
+    assert_eq!(event.attempt_ttfb_ms, Some(380));
+    assert_eq!(event.attempt_duration_ms, Some(5000));
+    assert_eq!(event.upstream_ttfb_ms, Some(380));
+    assert_eq!(event.upstream_duration_ms, Some(5000));
 }
 
 #[test]

@@ -60,6 +60,8 @@ function requestDetail(row: RequestSummary): RequestDetail {
     output_tokens: failed ? null : 416,
     total_tokens: failed ? null : 672,
     cost_usd: failed ? null : 0.0035,
+    attempt_ttfb_ms: failed ? null : 85,
+    attempt_duration_ms: failed ? null : 648,
     upstream_ttfb_ms: failed ? null : 85,
     upstream_duration_ms: failed ? null : 648,
     status_rewritten_from: failed ? 429 : null,

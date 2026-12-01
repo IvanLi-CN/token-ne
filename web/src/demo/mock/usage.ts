@@ -236,6 +236,8 @@ export function requestDetail(row: RequestSummary) {
     cached_input_tokens: succeeded ? 176 : null,
     output_tokens: succeeded ? 416 : null,
     reasoning_tokens: null,
+    attempt_ttfb_ms: succeeded ? 85 : null,
+    attempt_duration_ms: succeeded ? 648 : null,
     upstream_ttfb_ms: succeeded ? 85 : null,
     upstream_duration_ms: succeeded ? 648 : null,
     request_bytes: 2048,

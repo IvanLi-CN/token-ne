@@ -44,10 +44,26 @@ pub struct UsageEvent {
     pub reasoning_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
     pub ttft_ms: Option<u64>,
-    pub upstream_ttfb_ms: Option<u64>,
+    pub attempt_ttfb_ms: Option<u64>,
     pub duration_ms: u64,
+    pub attempt_duration_ms: Option<u64>,
+    /// Deprecated v1 aliases; equal to the attempt_* values. The control plane
+    /// prefers the attempt_* fields and removes these at the next major.
+    pub upstream_ttfb_ms: Option<u64>,
     pub upstream_duration_ms: Option<u64>,
     pub status_rewritten_from: Option<u16>,
+}
+
+impl UsageEvent {
+    /// Fills the canonical fields from the deprecated aliases for records
+    /// written before the rename. The spool replays records from older cores,
+    /// so the dual-write invariant must be restored before they are sent.
+    pub fn sync_latency_aliases(&mut self) {
+        self.attempt_ttfb_ms = self.attempt_ttfb_ms.or(self.upstream_ttfb_ms);
+        self.attempt_duration_ms = self.attempt_duration_ms.or(self.upstream_duration_ms);
+        self.upstream_ttfb_ms = self.upstream_ttfb_ms.or(self.attempt_ttfb_ms);
+        self.upstream_duration_ms = self.upstream_duration_ms.or(self.attempt_duration_ms);
+    }
 }
 
 pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
@@ -123,9 +139,11 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         } else {
             None
         },
-        upstream_ttfb_ms: f.upstream_ttfb.map(|d| d.as_millis() as u64),
+        attempt_ttfb_ms: f.attempt_ttfb.map(|d| d.as_millis() as u64),
         duration_ms: f.duration.as_millis() as u64,
-        upstream_duration_ms: f.upstream_duration.map(|d| d.as_millis() as u64),
+        attempt_duration_ms: f.attempt_duration.map(|d| d.as_millis() as u64),
+        upstream_ttfb_ms: f.attempt_ttfb.map(|d| d.as_millis() as u64),
+        upstream_duration_ms: f.attempt_duration.map(|d| d.as_millis() as u64),
         status_rewritten_from: f.status_rewritten_from,
     }
 }
