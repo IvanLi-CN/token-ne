@@ -127,8 +127,8 @@ pub struct ForwardingFacts {
     pub status_rewritten_from: Option<u16>,
     pub request_bytes: usize,
     pub response_bytes: u64,
-    pub upstream_ttfb: Option<Duration>,
-    pub upstream_duration: Option<Duration>,
+    pub attempt_ttfb: Option<Duration>,
+    pub attempt_duration: Option<Duration>,
     pub ttft: Option<Duration>,
     pub duration: Duration,
     pub usage: Option<UsageTokens>,
@@ -169,8 +169,8 @@ impl Observation {
         });
     }
 
-    pub fn upstream_finished(&mut self) {
-        self.facts.upstream_duration = self.attempt_started.map(|t| t.elapsed());
+    pub fn attempt_finished(&mut self) {
+        self.facts.attempt_duration = self.attempt_started.map(|t| t.elapsed());
     }
 
     pub fn fail(&mut self, class: ErrorClass) {
@@ -212,7 +212,7 @@ impl Drop for Observation {
         if self.facts.status.is_none() && self.facts.outcome == Outcome::Success {
             self.facts.outcome = Outcome::ClientDisconnected;
             self.facts.error_class = Some(ErrorClass::ClientDisconnected);
-            self.upstream_finished();
+            self.attempt_finished();
         }
         if let Some(observer) = &self.observer {
             observer(&self.facts);
@@ -322,7 +322,7 @@ struct ResponseObservation {
     observation: Observation,
     scanner: Option<(Scanner, bool)>,
     finished: bool,
-    upstream_finished: bool,
+    attempt_finished: bool,
 }
 
 impl Drop for ResponseObservation {
@@ -331,8 +331,8 @@ impl Drop for ResponseObservation {
             self.observation.facts.outcome = Outcome::ClientDisconnected;
             self.observation.facts.error_class = Some(ErrorClass::ClientDisconnected);
         }
-        if !self.upstream_finished {
-            self.observation.upstream_finished();
+        if !self.attempt_finished {
+            self.observation.attempt_finished();
         }
     }
 }
@@ -341,13 +341,13 @@ fn observed_body(
     body: Body,
     observation: Observation,
     scanner: Option<(Scanner, bool)>,
-    upstream_finished: bool,
+    attempt_finished: bool,
 ) -> Body {
     let state = ResponseObservation {
         observation,
         scanner,
         finished: false,
-        upstream_finished,
+        attempt_finished,
     };
     Body::from_stream(stream::unfold(
         (body.into_data_stream(), state),
@@ -470,7 +470,7 @@ pub(super) async fn gate(
     }
 
     if finished {
-        observation.upstream_finished();
+        observation.attempt_finished();
     }
     Gate::Ready(Box::new(Committed {
         status: upstream.status,

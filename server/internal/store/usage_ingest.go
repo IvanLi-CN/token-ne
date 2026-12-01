@@ -65,7 +65,7 @@ insert into usage_events (
  endpoint, requested_model, resolved_model, upstream_model, stream, http_status, status_rewritten_from, outcome,
  error_class, error_code, error_message, attempt_count, text_input_tokens, text_output_tokens, input_tokens, cached_input_tokens,
  cache_write_tokens, audio_input_tokens, audio_output_tokens, output_tokens,
- reasoning_tokens, total_tokens, cost_usd, price_revision_id, ttft_ms, upstream_ttfb_ms, duration_ms, upstream_duration_ms,
+ reasoning_tokens, total_tokens, cost_usd, price_revision_id, ttft_ms, attempt_ttfb_ms, duration_ms, attempt_duration_ms,
  request_bytes, response_bytes, egress_mode, egress_proxy_id,
  prompt_cache_key, request_count, success_count, failure_count
 )
@@ -76,7 +76,7 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  e.text_input_tokens, e.text_output_tokens, e.input_tokens, e.cached_input_tokens,
  e.cache_write_tokens, e.audio_input_tokens, e.audio_output_tokens, e.output_tokens,
  e.reasoning_tokens, e.total_tokens, e.cost_usd, e.price_revision_id,
- e.ttft_ms, e.upstream_ttfb_ms, e.duration_ms, e.upstream_duration_ms,
+ e.ttft_ms, e.attempt_ttfb_ms, e.duration_ms, e.attempt_duration_ms,
  e.request_bytes, e.response_bytes, e.egress_mode, e.egress_proxy_id,
  e.prompt_cache_key,
  -- The gateway always reports one request per event and never sends these
@@ -93,7 +93,7 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  input_tokens bigint, cached_input_tokens bigint,
  cache_write_tokens bigint, audio_input_tokens bigint, audio_output_tokens bigint,
  output_tokens bigint, reasoning_tokens bigint, total_tokens bigint, cost_usd numeric(14,6), price_revision_id uuid,
- ttft_ms int, upstream_ttfb_ms int, duration_ms int, upstream_duration_ms int, request_bytes bigint,
+ ttft_ms int, attempt_ttfb_ms int, duration_ms int, attempt_duration_ms int, request_bytes bigint,
  response_bytes bigint, egress_mode text, egress_proxy_id uuid,
  prompt_cache_key text,
  request_count bigint, success_count bigint, failure_count bigint
