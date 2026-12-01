@@ -422,6 +422,7 @@ export function PriceSourceCatalogSection() {
                 >
                   <span className="switch-thumb" aria-hidden="true" />
                 </button>
+                {row.price_note && <p className="price-row-note">{row.price_note}</p>}
               </li>
             ))}
           </ul>
