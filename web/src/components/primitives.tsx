@@ -145,10 +145,10 @@ function EmptyArtwork() {
       />
       <circle cx="98" cy="82" r="3" fill="var(--accent)" opacity="0.7" />
       <circle cx="112" cy="70" r="2" fill="var(--accent)" opacity="0.5" />
-      <circle cx="226" cy="62" r="15" fill="var(--primary)" />
+      <circle cx="226" cy="62" r="15" fill="var(--fill)" />
       <path
         d="M226 55 V69 M219 62 H233"
-        stroke="var(--on-primary)"
+        stroke="var(--on-fill)"
         strokeWidth="2.4"
         strokeLinecap="round"
       />
