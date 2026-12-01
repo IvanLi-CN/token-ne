@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, useRef, useState } from "react";
 import { Button, Input, PageTitle } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { modelsApi } from "../../features/models/api";
@@ -69,13 +69,13 @@ export default function RequestsPage() {
             <p className="muted">随当前页与筛选条件变化。</p>
           </div>
         </div>
-        <dl className="stats-strip">
+        <dl className="stats-strip stats-strip-tinted">
           {[
-            ["当前页请求", rows.length],
-            ["成功", success],
-            ["其他结果", rows.length - success],
-          ].map(([label, value]) => (
-            <div key={label}>
+            ["当前页请求", rows.length, "var(--series-1)"],
+            ["成功", success, "var(--success)"],
+            ["其他结果", rows.length - success, "var(--series-4)"],
+          ].map(([label, value, color]) => (
+            <div key={String(label)} style={{ "--stat-color": color } as CSSProperties}>
               <dt>{label}</dt>
               <dd className="tabular-nums">
                 {list.isSuccess ? displayNumber(Number(value)) : "—"}

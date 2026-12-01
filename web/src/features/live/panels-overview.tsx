@@ -535,11 +535,11 @@ export function KpiSection({
   );
 }
 
-const activityMetrics: Array<{ value: ActivityMetric; label: string }> = [
-  { value: "requests", label: "请求量" },
-  { value: "tokens", label: "Token" },
-  { value: "cost", label: "费用" },
-  { value: "network", label: "网络" },
+const activityMetrics: Array<{ value: ActivityMetric; label: string; hue: string }> = [
+  { value: "requests", label: "请求量", hue: "var(--series-1, var(--primary))" },
+  { value: "tokens", label: "Token", hue: "var(--series-2, var(--primary))" },
+  { value: "cost", label: "费用", hue: "var(--series-3, var(--accent))" },
+  { value: "network", label: "网络", hue: "var(--series-4, var(--accent))" },
 ];
 
 function ActivityChart({
@@ -653,7 +653,7 @@ function ActivityChart({
                 <Line
                   dataKey="upload_bytes"
                   name="上传字节"
-                  stroke="var(--primary)"
+                  stroke="var(--series-1, var(--primary))"
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -661,7 +661,7 @@ function ActivityChart({
                 <Line
                   dataKey="download_bytes"
                   name="下载字节"
-                  stroke="var(--accent)"
+                  stroke="var(--series-4, var(--accent))"
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -673,7 +673,13 @@ function ActivityChart({
                   metric === "cost" ? "cost_usd" : metric === "tokens" ? "total_tokens" : "requests"
                 }
                 name={metricLabel(metric)}
-                stroke={metric === "cost" ? "var(--accent)" : "var(--primary)"}
+                stroke={
+                  metric === "cost"
+                    ? "var(--series-3, var(--accent))"
+                    : metric === "tokens"
+                      ? "var(--series-2, var(--primary))"
+                      : "var(--series-1, var(--primary))"
+                }
                 strokeWidth={2}
                 dot={{ r: 2 }}
                 isAnimationActive={false}
@@ -916,6 +922,7 @@ export function ActivitySection({
                 aria-pressed={metric === entry.value}
                 onClick={() => onMetric(entry.value)}
               >
+                <span className="series-dot" style={{ background: entry.hue }} aria-hidden="true" />
                 {entry.label}
               </button>
             ))}
@@ -988,6 +995,18 @@ export function HeatmapSection({
               aria-pressed={metric === entry}
               onClick={() => onMetric(entry)}
             >
+              <span
+                className="series-dot"
+                style={{
+                  background:
+                    entry === "requests"
+                      ? "var(--series-1, var(--primary))"
+                      : entry === "tokens"
+                        ? "var(--series-2, var(--primary))"
+                        : "var(--series-3, var(--accent))",
+                }}
+                aria-hidden="true"
+              />
               {entry === "requests" ? "请求量" : entry === "tokens" ? "Token" : "费用"}
             </button>
           ))}

@@ -2,29 +2,35 @@
 
 :root {
   color-scheme: light;
-  --surface: oklch(98.7% 0.006 255);
-  --surface-raised: oklch(95.2% 0.01 255);
-  --panel: oklch(98% 0.007 255);
-  --fg: oklch(27.2% 0.02 260);
-  --muted: #5b6577;
-  --border: oklch(90.1% 0.015 257);
-  --border-quiet: #e7ebf2;
-  --control-border: #8590a3;
+  --surface: #eaf2f8;
+  --surface-raised: #ddeaf4;
+  --panel: #f8fbfd;
+  --fg: #10202c;
+  --muted: #55697a;
+  --border: #c8dbe9;
+  --border-quiet: #dbe8f2;
+  --control-border: #8098a9;
   --card-bg: color-mix(in srgb, var(--surface) 88%, var(--surface-raised));
-  --primary: #1466d8;
-  --primary-soft: #e7efff;
-  --accent: #c67927;
-  --warning: #8a5f0d;
-  --error: #bd3c36;
-  --success: #227a45;
+  --primary: #0b5a84;
+  --primary-soft: #d6eaf8;
+  --accent: #c24e2c;
+  --warning: #88620a;
+  --error: #b02a2a;
+  --success: #17705e;
   --on-primary: #ffffff;
+  /* Five data hues: metric families and categories, never prose. */
+  --series-1: #0b5a84;
+  --series-2: #0f7a63;
+  --series-3: #a06f00;
+  --series-4: #c24e2c;
+  --series-5: #3a5fa8;
   /* Tooltips stay dark in both themes: a light bubble reads as a stray panel. */
-  --tooltip-bg: oklch(30% 0.02 260);
-  --tooltip-fg: #f4f7fd;
-  --tooltip-border: oklch(38% 0.02 260);
+  --tooltip-bg: #10202c;
+  --tooltip-fg: #f2f8fd;
+  --tooltip-border: #2c4457;
   --mono: "SFMono-Regular", Consolas, monospace;
-  --radius-control: 10px;
-  --radius-card: 14px;
+  --radius-control: 12px;
+  --radius-card: 20px;
   --radius-pill: 999px;
   font-family: Inter, "Noto Sans SC", system-ui, -apple-system, sans-serif;
   font-size: 16px;
@@ -35,25 +41,30 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #151b28;
-  --surface-raised: #1c2433;
-  --panel: #1e2737;
-  --fg: #e7ecf6;
-  --muted: #a2aec2;
-  --border: #344057;
-  --border-quiet: #2b3548;
-  --control-border: #5a6a88;
+  --surface: #0a1520;
+  --surface-raised: #142231;
+  --panel: #0f1c28;
+  --fg: #e4eff8;
+  --muted: #9fb2c4;
+  --border: #2a4053;
+  --border-quiet: #213545;
+  --control-border: #5b7791;
   --card-bg: color-mix(in srgb, var(--surface) 88%, var(--surface-raised));
-  --primary: #8aafff;
-  --primary-soft: #253756;
-  --accent: #e8ab65;
-  --warning: #eac16a;
-  --error: #ff9990;
-  --success: #57c184;
-  --on-primary: #192541;
-  --tooltip-bg: #2b3548;
-  --tooltip-fg: #e7ecf6;
-  --tooltip-border: #3d4a63;
+  --primary: #78c6ff;
+  --primary-soft: #16344a;
+  --accent: #ff9f7e;
+  --warning: #e8c477;
+  --error: #ff9d97;
+  --success: #6fd3b6;
+  --on-primary: #06131d;
+  --series-1: #78c6ff;
+  --series-2: #6fd3b6;
+  --series-3: #e8c477;
+  --series-4: #ff9f7e;
+  --series-5: #9db8ff;
+  --tooltip-bg: #16283a;
+  --tooltip-fg: #e4eff8;
+  --tooltip-border: #2f4b62;
 }
 @theme inline {
   --color-surface: var(--surface);
@@ -165,7 +176,12 @@ h3 {
       color-mix(in srgb, var(--primary) 5%, transparent),
       transparent 45%
     ),
-    radial-gradient(ellipse at 95% 20%, #f08b7510, transparent 40%), var(--surface);
+    radial-gradient(
+      ellipse at 95% 20%,
+      color-mix(in srgb, var(--accent) 7%, transparent),
+      transparent 40%
+    ),
+    var(--surface);
 }
 .app-shell {
   display: flex;
@@ -667,6 +683,40 @@ kbd {
   margin-left: 8px;
   white-space: nowrap;
 }
+/* Data colour roles: a hue marks a metric family or a category; prose stays
+   ink. Status still carries text, so colour is never the only signal. */
+.series-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.stats-strip-tinted {
+  gap: 8px;
+  padding: 12px;
+  border-top: 0;
+}
+.stats-strip-tinted > div {
+  border-right: 0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--stat-color, var(--primary)) 9%, transparent);
+}
+.stats-strip-tinted > div::before {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 3px;
+  margin-bottom: 10px;
+  border-radius: 2px;
+  background: var(--stat-color, var(--primary));
+}
+:root[data-theme="dark"] .stats-strip-tinted > div {
+  background: color-mix(in srgb, var(--stat-color, var(--primary)) 15%, transparent);
+}
 .badge {
   display: inline-flex;
   align-items: center;
@@ -1082,6 +1132,62 @@ kbd {
 .mobile-drawer[data-state="closed"] {
   animation: mobile-nav-slide-out 120ms cubic-bezier(0.4, 0, 1, 1);
 }
+/* ------------------------------------------------------------------ Ice
+   Pale ice ground, ocean-blue primary, coral signal, five data hues. Surfaces
+   float on soft shadows; the active nav chip and key figures carry the primary. */
+.shell-header {
+  border-bottom-color: transparent;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.command-nav {
+  background: color-mix(in srgb, var(--surface) 55%, var(--panel));
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-quiet);
+}
+.command-link.active {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--on-primary);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 26%, transparent);
+}
+.command-link:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.command-link.active:hover {
+  background: color-mix(in srgb, var(--primary) 86%, var(--fg));
+  color: var(--on-primary);
+}
+.brand-mark {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--on-primary);
+  border-radius: 14px;
+}
+.surface-card {
+  border-color: transparent;
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.panel-heading {
+  background: color-mix(in srgb, var(--primary) 4%, transparent);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+.stats-strip {
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+.summary-value {
+  color: var(--primary);
+  font-weight: 600;
+}
+.button-primary {
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+.range-control button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--metric-hue, var(--primary)) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--metric-hue, var(--primary)) 40%, transparent);
+  color: var(--fg);
+}
+
 @media (min-width: 1280px) {
   .system-sidebar {
     position: sticky;
