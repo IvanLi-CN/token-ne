@@ -1,0 +1,51 @@
+# HUB Companion 实现状态
+
+> 当前有效规范仍以 `./SPEC.md` 为准；这里记录实现覆盖、交付进度与 rollout 相关事实，避免这些细节散落到 PR / Git 历史里。
+
+## Current Status
+
+- Implementation: 未实现；仅完成 PRD、需求与设计文档
+- Lifecycle: active
+- Catalog note: 需要先用真实 HUB 测试账号完成 Spike，验证市场分页、Key 创建、profile 固定、模型发现和上游创建；验证前不进入产品实现
+
+## Implementation Coverage
+
+- Requirement coverage:
+  - 暂无。`REQ-HUB-001` 至 `REQ-HUB-012` 均未实现。
+- Verification commands:
+  - 暂无自动化验证；实现后按 `./SPEC.md` 的 `VER-HUB-*` 补齐。
+- Rollout facts:
+  - 插件为可选安装项，未安装时不改变现有部署。
+  - token-ne 的配对端点、`extension_tokens`、`extension_pairing_codes` 与 `hub_links` 尚未设计落地。
+  - HUB 市场接口为私有扩展，必须先完成兼容性验证。
+
+## Implemented Files
+
+| Path | Change |
+| --- | --- |
+| `docs/specs/hub-companion/PRD.md` | 产品定位、场景、范围、成功指标与风险 |
+| `docs/specs/hub-companion/SPEC.md` | 需求契约与验证条目 |
+| `docs/specs/hub-companion/DESIGN.md` | 架构、HUB 接口、token-ne API、数据模型、安全与失败恢复 |
+| `docs/adr/0020-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
+
+## Remaining Gaps
+
+- 真实 HUB 账号 Spike：市场分页、`createAPIKey`、`updateAPIKeyProfiles`、`/v1/models`、token-ne 上游创建与归档。
+- 市场 listing 与项目 `channelID` 的映射验证。
+- token-ne 配对凭据、scope、撤销、审计与迁移。
+- `hub_links` 数据模型与上游删除时的 orphaned 语义。
+- Chrome/Edge MV3 扩展骨架、side panel、状态机与权限清单。
+- 失败恢复：Key 归档、上游重试、映射重试与人工兜底。
+- 兼容矩阵：HUB 版本、插件版本、token-ne API 版本。
+- 浏览器商店审核、权限说明和分发方式。
+
+## Related Changes
+
+- None
+
+## References
+
+- `./PRD.md`
+- `./SPEC.md`
+- `./DESIGN.md`
+- `./HISTORY.md`

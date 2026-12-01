@@ -279,3 +279,37 @@ _Avoid_: Production demo switch, embedded demo bundle
 **Simulated mutation**:
 demo 中只修改内存模型、立即在正式 UI 回显并在 Inspector 标记为模拟的写操作。
 _Avoid_: Fake write, dry-run request
+
+### HUB Companion
+
+**HUB Companion**:
+可选的浏览器伴生插件，复用用户的 **HUB session token**，把 **HUB listing** 转换为 token-ne **Upstream**；不是核心网关组件。
+_Avoid_: HUB 插件, marketplace extension
+
+**HUB session token**:
+HUB SPA 保存在浏览器存储中的用户 JWT；插件只从 HUB 页面读取并在内存中使用，不写入扩展存储，也不进入 token-ne。
+_Avoid_: HUB token, HUB API key
+
+**HUB LLM Key**:
+HUB 项目内用于 `/v1/*` 的 API Key，作为 token-ne **Upstream** 的凭据；创建后只返回一次明文。
+_Avoid_: HUB Key, upstream key
+
+**HUB listing**:
+HUB 资源市场中的渠道条目，包含模型、价格、成功率和客户端限制。
+_Avoid_: marketplace channel, market item
+
+**Extension token**:
+token-ne 签发给 **HUB Companion** 安装的 scoped Bearer 凭据，可撤销、可审计。
+_Avoid_: plugin token, API token
+
+**Managed upstream**:
+由 **HUB Companion** 创建并通过 **HUB link** 关联的 token-ne **Upstream**。
+_Avoid_: HUB upstream, auto upstream
+
+**HUB link**:
+**Managed upstream** 与 **HUB LLM Key** 的持久关联，记录归属与 orphaned 状态；不包含 HUB 凭据。
+_Avoid_: mapping row, hub_links record
+
+**Pairing code**:
+管理员在 token-ne 生成的一次性短生命周期代码，用于把 **HUB Companion** 安装绑定到当前管理员。
+_Avoid_: setup code, linking code
