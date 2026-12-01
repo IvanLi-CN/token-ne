@@ -19,9 +19,9 @@
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
-- [HUB Companion PRD](./specs/hub-companion/PRD.md)：可选浏览器伴生插件的定位、场景、范围、成功指标与风险。
+- [HUB Companion PRD](./specs/hub-companion/PRD.md)：可选 userscript-first 浏览器伴生客户端的定位、场景、范围、成功指标与风险。
 - [HUB Companion Spec](./specs/hub-companion/SPEC.md)：HUB 市场检索、Key 生命周期、上游快捷创建、配对凭据与安全边界。
-- [HUB Companion 设计](./specs/hub-companion/DESIGN.md)：插件架构、HUB GraphQL/REST 用法、token-ne 扩展 API、威胁模型与失败恢复。
+- [HUB Companion 设计](./specs/hub-companion/DESIGN.md)：userscript-first 伴生客户端架构、HUB GraphQL/REST 用法、token-ne 集成 API、威胁模型与失败恢复。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
 - [管理员 OIDC 登录 Runbook](./runbooks/admin-oidc.md)：Authelia client、首次绑定、私有 CA、强制下线和 break-glass。
 - [核心升级与回滚 Runbook](./runbooks/upgrade.md)：多版本切换、状态码策略和配置紧急恢复的操作步骤。
@@ -49,4 +49,4 @@
 - [ADR 0017：上游模型绑定与目录、路由、策略分离](./adr/0017-upstream-model-bindings.md)
 - [ADR 0018：模型名称路由按作用域与顺序解析](./adr/0018-scoped-route-order.md)
 - [ADR 0019：Token 维度独立存储，成本不再依赖减法](./adr/0019-token-dimensions-stored-not-derived.md)
-- [ADR 0020：HUB 互操作采用 HUB Companion 浏览器插件边界](./adr/0020-hub-companion-browser-boundary.md)
+- [ADR 0020：HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](./adr/0020-hub-companion-browser-boundary.md)

@@ -283,11 +283,11 @@ _Avoid_: Fake write, dry-run request
 ### HUB Companion
 
 **HUB Companion**:
-可选的浏览器伴生插件，复用用户的 **HUB session token**，把 **HUB listing** 转换为 token-ne **Upstream**；不是核心网关组件。
-_Avoid_: HUB 插件, marketplace extension
+可选的浏览器伴生客户端；默认用 userscript 交付，可选 MV3 扩展。复用用户的 **HUB session token**，把 **HUB listing** 转换为 token-ne **Upstream**；不是核心网关组件。
+_Avoid_: HUB 插件, HUB 扩展, marketplace extension
 
 **HUB session token**:
-HUB SPA 保存在浏览器存储中的用户 JWT；插件只从 HUB 页面读取并在内存中使用，不写入扩展存储，也不进入 token-ne。
+HUB SPA 保存在浏览器存储中的用户 JWT；脚本只从 HUB 页面读取并在闭包内存中使用，不写入 GM 存储，也不进入 token-ne。
 _Avoid_: HUB token, HUB API key
 
 **HUB LLM Key**:
@@ -298,9 +298,9 @@ _Avoid_: HUB Key, upstream key
 HUB 资源市场中的渠道条目，包含模型、价格、成功率和客户端限制。
 _Avoid_: marketplace channel, market item
 
-**Extension token**:
+**Companion token**:
 token-ne 签发给 **HUB Companion** 安装的 scoped Bearer 凭据，可撤销、可审计。
-_Avoid_: plugin token, API token
+_Avoid_: Extension token, plugin token, API token
 
 **Managed upstream**:
 由 **HUB Companion** 创建并通过 **HUB link** 关联的 token-ne **Upstream**。

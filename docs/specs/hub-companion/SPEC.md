@@ -4,163 +4,165 @@
 
 ## Context and Scope
 
-- Context: token-ne 的上游可以指向 hub.linux.do；HUB 的市场检索、API Key 生命周期和渠道配置只对已登录的浏览器 JWT 开放。服务端保存 HUB 密码或长期会话不可接受，因此互操作由一个可选的浏览器伴生插件承担。
-- In scope: Chrome/Edge MV3 插件、HUB 市场检索、HUB LLM Key 创建/固定/禁用/归档、token-ne 上游快捷创建、token-ne 配对凭据、`hub_links` 映射、失败恢复与安全边界。
+- Context: token-ne 的上游可以指向 hub.linux.do；HUB 的市场检索、API Key 生命周期和渠道配置只对已登录的浏览器 JWT 开放。服务端保存 HUB 密码或长期会话不可接受，因此互操作由一个可选的浏览器伴生客户端承担。
+- In scope: userscript 首发（Tampermonkey/Violentmonkey）、可选 MV3 打包、HUB 市场检索、HUB LLM Key 创建/固定/禁用/归档、token-ne 上游快捷创建、token-ne 配对凭据、`hub_links` 映射、失败恢复与安全边界。
 - Out of scope: token-ne 核心数据面与控制面协议变更、HUB 账号密码或 Cookie 的服务端保存、HUB 购买/结算/挂单、无浏览器自动化、移动端、Safari、多 HUB 账号切换、企业统一分发。
 
 ## Terms and Interfaces
 
-- `HUB Companion`: 可选的 token-ne 浏览器扩展，复用用户已登录的 HUB 会话完成市场与 Key 操作。
-- `HUB session token`: HUB SPA 保存在浏览器存储中的用户 JWT，只用于插件对 HUB 的调用。
+- `HUB Companion`: 可选的 token-ne 浏览器伴生客户端；默认 userscript，可选 MV3 扩展，复用用户已登录的 HUB 会话完成市场与 Key 操作。
+- `HUB session token`: HUB SPA 保存在浏览器存储中的用户 JWT，只用于脚本对 HUB 的调用。
 - `HUB LLM Key`: HUB 项目内用于 `/v1/*` 的 API Key；创建后只返回一次明文。
 - `HUB listing`: HUB 资源市场中的公开渠道条目，包含渠道、模型、价格、成功率和客户端限制等元数据。
 - `HUB key profile`: HUB API Key 的 profile，可通过 `channelIDs` 或 `modelIDs` 限制该 Key 可用的渠道或模型。
-- `Extension token`: token-ne 签发给某个插件安装的 scoped Bearer 凭据，可撤销、可审计。
-- `Pairing code`: 管理员在 token-ne 生成的一次性短生命周期代码，用于把插件安装绑定到当前管理员。
-- `Managed upstream`: 由插件创建并与 `hub_links` 关联的 token-ne 上游。
+- `Companion token`: token-ne 签发给某个脚本安装的 scoped Bearer 凭据，可撤销、可审计。
+- `Pairing code`: 管理员在 token-ne 生成的一次性短生命周期代码，用于把脚本安装绑定到当前管理员。
+- `Managed upstream`: 由脚本创建并与 `hub_links` 关联的 token-ne 上游。
 - `HUB link`: `Managed upstream` 与 `HUB LLM Key` 的持久关联，记录归属与 orphaned 状态；不包含 HUB 凭据。
-- `Tab bridge`: 插件通过已登录的 token-ne 标签页发起同源请求的兼容路径；只允许用于 Spike，不作为发布实现。
-- Interface: HUB `/admin/marketplace/channels`、HUB `/admin/graphql`、HUB `/v1/models`；token-ne `/api/upstreams`、`/api/upstreams/models/fetch`、`/api/integrations/hub/*`；插件 side panel 与 `chrome.storage`。
+- `Tab bridge`: 脚本通过已登录的 token-ne 标签页发起同源请求的兼容路径；只允许用于 Spike，不作为发布实现。
+- Interface: HUB `/admin/marketplace/channels`、HUB `/admin/graphql`、HUB `/v1/models`；token-ne `/api/upstreams`、`/api/upstreams/models/fetch`、`/api/integrations/hub/*`；userscript 面板、`GM_*` 与可选 MV3 扩展。
 
 ## Requirements
 
 ### REQ-HUB-001
 
-- HUB Companion MUST 是可选安装项；未安装插件的部署 MUST NOT 出现行为变化、额外网络请求或新的必需配置。
-- 插件 MUST NOT 改变 token-ne 的核心数据面、控制面协议、上游模型语义或价格语义。
-- token-ne MUST 继续保留手动上游配置路径；用户 MUST 能在不安装插件的情况下粘贴 HUB Key 并创建上游。
-- 插件、token-ne 服务端和 HUB 之间的信任边界 MUST 遵守：HUB 凭据留在浏览器，token-ne 只接收 HUB LLM Key 和必要的非敏感元数据。
-- Inputs: 部署配置、是否安装插件、用户选择。
+- HUB Companion MUST 是可选安装项；未安装脚本的部署 MUST NOT 出现行为变化、额外网络请求或新的必需配置。
+- 脚本 MUST NOT 改变 token-ne 的核心数据面、控制面协议、上游模型语义或价格语义。
+- token-ne MUST 继续保留手动上游配置路径；用户 MUST 能在不安装脚本的情况下粘贴 HUB LLM Key 并创建上游。
+- 脚本、token-ne 服务端和 HUB 之间的信任边界 MUST 遵守：HUB 凭据留在浏览器，token-ne 只接收 HUB LLM Key 和必要的非敏感元数据。
+- Inputs: 部署配置、是否安装脚本、用户选择。
 - Outputs: 未安装时零变化；安装后仅通过显式 API 产生上游与映射。
 
 ### REQ-HUB-002
 
-- 插件 MUST 只从 HUB 页面当前会话获取 HUB session token；MUST NOT 申请 `cookies` 权限，MUST NOT 读取 token-ne 的会话 Cookie。
-- HUB session token MUST 只保存在插件内存中；MUST NOT 写入 `chrome.storage`、URL、日志、审计、错误消息或任何发往 token-ne 的请求。
-- 插件 MUST 在每次 HUB 调用前检查 token 是否存在且未过期；缺失或过期时 MUST 提示用户在 hub.linux.do 重新登录，MUST NOT 尝试自动登录或保存 HUB 密码。
-- 插件 MUST 使用 HUB SPA 自身使用的 Bearer 方式调用 HUB API；MUST NOT 依赖未文档化的 Cookie 认证。
-- 插件 MUST 对 HUB 页面注入的内容保持最小化；MUST NOT 把 HUB session token 暴露到页面 DOM、`window.postMessage` 或任何页面可读属性。
+- 脚本 MUST 只从 HUB 页面当前会话获取 HUB session token，优先使用 `unsafeWindow.localStorage` 或等价的页面会话读取；MUST NOT 使用 `GM_cookie`，MUST NOT 读取 token-ne 的会话 Cookie。
+- 脚本 MUST 只在闭包内存中持有 HUB session token 的副本；MUST NOT 写入 `GM_setValue`、URL、日志、审计、错误消息或任何发往 token-ne 的请求。
+- 脚本 MUST 在每次 HUB 调用前检查 token 是否存在且未过期；缺失或过期时 MUST 提示用户在 hub.linux.do 重新登录，MUST NOT 尝试自动登录或保存 HUB 密码。
+- 脚本 MUST 使用 HUB SPA 自身使用的 Bearer 方式调用 HUB API；MUST NOT 依赖未文档化的 Cookie 认证。
+- 脚本 MUST 对 HUB 页面注入的内容保持最小化；MUST NOT 把 HUB session token 暴露到页面 DOM、`window.postMessage` 或任何页面可读属性。
 - Inputs: HUB 页面会话、用户操作。
 - Outputs: 已认证的 HUB API 请求，或明确的重新登录提示。
 
 ### REQ-HUB-003
 
-- 插件 MUST 通过 HUB 市场接口分页检索 listing，支持搜索词、页码和至少按模型、免费状态、价格、客户端限制筛选。
-- 插件 MUST 只展示 HUB 实际返回的字段；MUST NOT 推断成功率、价格或模型能力；字段缺失时 MUST 显示“未知”，不得填默认值。
-- 插件 MUST 对市场请求设置超时、有限重试和客户端缓存；缓存 MUST 有 TTL，MUST NOT 在高频刷新时重复抓取全量市场。
-- 插件 MUST NOT 在未认证或接口返回非 2xx 时伪造空市场；MUST 显示具体错误、HTTP 状态和重试操作。
-- 插件 MUST 对 listing 内容做纯文本渲染；MUST NOT 使用未清洗的 HTML、脚本或远程图片作为信任边界。
+- 脚本 MUST 通过 HUB 市场接口分页检索 listing，支持搜索词、页码和至少按模型、免费状态、价格、客户端限制筛选。
+- 脚本 MUST 只展示 HUB 实际返回的字段；MUST NOT 推断成功率、价格或模型能力；字段缺失时 MUST 显示“未知”，不得填默认值。
+- 脚本 MUST 对市场请求设置超时、有限重试和客户端缓存；缓存 MUST 有 TTL，MUST NOT 在高频刷新时重复抓取全量市场。
+- 脚本 MUST NOT 在未认证或接口返回非 2xx 时伪造空市场；MUST 显示具体错误、HTTP 状态和重试操作。
+- 脚本 MUST 对 listing 内容做纯文本渲染；MUST NOT 使用未清洗的 HTML、脚本或远程图片作为信任边界。
 - Inputs: 搜索词、筛选条件、页码、HUB 会话。
 - Outputs: 规范化的 listing 列表、分页状态、可重试错误。
 
 ### REQ-HUB-004
 
-- 插件 MUST 使用 HUB 管理面创建 LLM Key，并在创建后立即固定 Key profile；MUST NOT 在 profile 固定完成前把 Key 交给 token-ne 或用于任何请求。
+- 脚本 MUST 使用 HUB 管理面创建 LLM Key，并在创建后立即固定 Key profile；MUST NOT 在 profile 固定完成前把 Key 交给 token-ne 或用于任何请求。
 - Key 名称 MUST 使用 `token-ne/` 前缀加可读 slug 和短随机后缀，便于在 HUB 中筛选和人工清理；名称冲突时 MUST 生成新后缀，MUST NOT 覆盖已有 Key。
 - profile MUST 至少固定到选中的 `modelIDs`；当 listing 与项目 `channelIDs` 的映射已确认时，MUST 同时固定 `channelIDs`。
 - 创建 Key 的响应 MUST 被立即校验：必须包含 Key 明文、Key ID 和名称；任一缺失时 MUST 视为失败，MUST NOT 继续创建上游。
-- profile 固定失败时，插件 MUST 使用 Key ID 归档该 Key；归档失败时 MUST 显示 Key ID、名称和人工处理链接，MUST NOT 把未固定 Key 交给 token-ne。
-- Key 明文 MUST 只在当前操作的会话内存中存在；成功交给 token-ne 后 MUST 立即清除；MUST NOT 持久化到插件存储。
+- profile 固定失败时，脚本 MUST 使用 Key ID 归档该 Key；归档失败时 MUST 显示 Key ID、名称和人工处理链接，MUST NOT 把未固定 Key 交给 token-ne。
+- Key 明文 MUST 只在当前操作的会话内存中存在；成功交给 token-ne 后 MUST 立即清除；MUST NOT 持久化到脚本存储。
 - Inputs: 选中的 listing、project ID、Key 名称、profile 固定目标。
 - Outputs: 已固定的 HUB LLM Key、Key ID、profile 状态，或已归档/待人工处理的失败状态。
 
 ### REQ-HUB-005
 
-- 插件 MUST 提供按 `token-ne/` 前缀筛选的 Key 列表，显示名称、状态、profile、创建时间和关联的 token-ne 上游。
-- 插件 MUST 支持禁用 Key；在 HUB 提供归档接口时 MUST 支持归档，MUST NOT 假设存在删除接口。
-- 插件 MUST 在禁用或归档前显示影响确认，说明关联上游会失去凭据；MUST NOT 自动删除 token-ne 上游。
+- 脚本 MUST 提供按 `token-ne/` 前缀筛选的 Key 列表，显示名称、状态、profile、创建时间和关联的 token-ne 上游。
+- 脚本 MUST 支持禁用 Key；在 HUB 提供归档接口时 MUST 支持归档，MUST NOT 假设存在删除接口。
+- 脚本 MUST 在禁用或归档前显示影响确认，说明关联上游会失去凭据；MUST NOT 自动删除 token-ne 上游。
 - Key 列表查询失败时 MUST 显示错误和重试；MUST NOT 把本地缓存当作当前 HUB 状态。
-- 插件 MUST 提供跳转到 HUB Key 管理页的人工处理入口；当 HUB 接口变更导致操作不可用时，MUST 降级为只读列表和外部链接。
+- 脚本 MUST 提供跳转到 HUB LLM Key 管理页的人工处理入口；当 HUB 接口变更导致操作不可用时，MUST 降级为只读列表和外部链接。
 - Inputs: 筛选条件、用户操作、HUB 会话。
 - Outputs: Key 列表、禁用/归档结果、关联上游状态。
 
 ### REQ-HUB-006
 
-- 插件创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为新建的 HUB LLM Key。
-- 插件 MUST 先调用模型发现接口读取该 Key 的 `/v1/models`，再让用户选择要绑定的系统模型；MUST NOT 自动把所有上游模型开放给下游。
-- 上游创建请求 MUST 携带幂等键；同一插件操作重试时 MUST NOT 创建重复上游。
-- 上游创建 MUST 写入审计，至少包含来源 `extension`、HUB Key 名称、HUB Key ID（若可用）、listing 标识和操作者。
-- 上游名称 MUST 可读且可归属；默认使用 listing 名称加短后缀，冲突时由 token-ne 返回可处理的错误，插件 MUST NOT 静默改名。
-- 插件 MUST NOT 把 HUB Key 放在 URL、查询参数、前端日志或分析事件中；创建成功后 token-ne MUST 以既有主密钥体系加密保存该 Key。
+- 脚本创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为新建的 HUB LLM Key。
+- 脚本 MUST 先调用模型发现接口读取该 Key 的 `/v1/models`，再让用户选择要绑定的系统模型；MUST NOT 自动把所有上游模型开放给下游。
+- 上游创建请求 MUST 携带幂等键；同一脚本操作重试时 MUST NOT 创建重复上游。
+- 上游创建 MUST 写入审计，至少包含来源 `companion`、HUB LLM Key 名称、HUB LLM Key ID（若可用）、listing 标识和操作者。
+- 上游名称 MUST 可读且可归属；默认使用 listing 名称加短后缀，冲突时由 token-ne 返回可处理的错误，脚本 MUST NOT 静默改名。
+- 脚本 MUST NOT 把 HUB LLM Key 放在 URL、查询参数、前端日志或分析事件中；创建成功后 token-ne MUST 以既有主密钥体系加密保存该 Key。
 - Inputs: HUB LLM Key、listing、模型候选、用户确认。
 - Outputs: token-ne 上游 ID、模型绑定候选、审计记录。
 
 ### REQ-HUB-007
 
-- 发布版插件 MUST 使用 token-ne 签发的 scoped `Extension token` 调用管理 API；MUST NOT 使用 token-ne 管理员 Cookie 或要求用户粘贴管理员会话。
+- 发布版脚本 MUST 使用 token-ne 签发的 scoped `Companion token` 调用管理 API；MUST NOT 使用 token-ne 管理员 Cookie 或要求用户粘贴管理员会话。
 - 配对 MUST 由已登录管理员在 token-ne 发起：服务端生成一次性 `Pairing code`，TTL MUST 不超过 10 分钟，消费一次后失效。
-- 插件 MUST 用 `Pairing code`、安装 ID 和插件版本换取 `Extension token`；服务端 MUST 返回一次明文，并只保存哈希。
-- `Extension token` MUST 绑定到配对时的管理员，MUST 具有最小 scopes：至少 `upstreams:write`、`models:fetch`、`hub_links:write`；MUST NOT 获得设置、认证、用户管理或核心控制权限。
-- `Extension token` MUST 可撤销、可查看最后使用时间；撤销 MUST 立即生效；过期或撤销后 API MUST 返回 `401`，插件 MUST 要求重新配对。
-- `Extension token` 请求 MUST 使用 `Authorization: Bearer`；写请求 MUST 要求 JSON 内容类型，MUST NOT 依赖 Cookie 或同源 `Origin` 校验。
+- 脚本 MUST 用 `Pairing code`、安装 ID 和脚本版本换取 `Companion token`；服务端 MUST 返回一次明文，并只保存哈希。
+- `Companion token` MUST 绑定到配对时的管理员，MUST 具有最小 scopes：至少 `upstreams:write`、`models:fetch`、`hub_links:write`；MUST NOT 获得设置、认证、用户管理或核心控制权限。
+- `Companion token` MUST 可撤销、可查看最后使用时间；撤销 MUST 立即生效；过期或撤销后 API MUST 返回 `401`，脚本 MUST 要求重新配对。
+- `Companion token` 请求 MUST 使用 `Authorization: Bearer`；写请求 MUST 要求 JSON 内容类型，MUST NOT 依赖 Cookie 或同源 `Origin` 校验。
 - Spike 可以使用 `Tab bridge` 验证流程，但发布实现 MUST NOT 以“保持一个 token-ne 标签页打开”作为前置条件。
-- Inputs: 管理员会话、配对代码、安装 ID、插件版本。
-- Outputs: scoped `Extension token`、撤销状态、审计记录。
+- Inputs: 管理员会话、配对代码、安装 ID、脚本版本。
+- Outputs: scoped `Companion token`、撤销状态、审计记录。
 
 ### REQ-HUB-008
 
 - token-ne MUST 持久化 `HUB link`（`hub_links`），至少包含映射自身 `id`、`upstream_id`、`hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids`、`state`、`created_at`、`updated_at`。
 - `hub_links` MUST NOT 保存 HUB 密码、HUB session token、HUB Cookie 或 HUB LLM Key 明文；LLM Key 仍只保存在上游凭据字段。
-- `upstream_id` MUST 在映射有效时唯一；删除上游时 MUST 将映射标记为 `orphaned` 并保留 HUB Key 元数据，MUST NOT 直接级联删除映射而丢失归属，MUST NOT 静默删除 HUB Key。
-- 插件 MUST 能读取映射并把 HUB Key 与 token-ne 上游对照；映射缺失时 MUST 显示“未关联”，MUST NOT 猜测。
+- `upstream_id` MUST 在映射有效时唯一；删除上游时 MUST 将映射标记为 `orphaned` 并保留 HUB LLM Key 元数据，MUST NOT 直接级联删除映射而丢失归属，MUST NOT 静默删除 HUB LLM Key。
+- 脚本 MUST 能读取映射并把 HUB LLM Key 与 token-ne 上游对照；映射缺失时 MUST 显示“未关联”，MUST NOT 猜测。
 - 上游删除、Key 禁用/归档和 HUB 侧人工变更 MUST 通过显式状态表达；MUST NOT 自动重建 Key 或上游。
-- Inputs: 上游 ID、HUB Key 元数据、listing 元数据、用户操作。
+- Inputs: 上游 ID、HUB LLM Key 元数据、listing 元数据、用户操作。
 - Outputs: 可查询的映射、孤儿状态、人工清理入口。
 
 ### REQ-HUB-009
 
-- 插件 MUST 遵守最小权限：`host_permissions` 只包含 `https://hub.linux.do/*`；token-ne origin MUST 通过可选权限在配对时请求；MUST NOT 申请 `<all_urls>`、`cookies`、`history`、`tabs` 全量读取或远程代码执行。
-- 插件 MUST 使用 MV3 CSP；MUST NOT 加载远程脚本、远程配置或 `eval`；依赖 MUST 锁定并在构建时可复现。
-- 插件 MUST 对 HUB 返回的所有文本做转义或纯文本渲染；MUST NOT 把 listing 字段拼接到 HTML、模板或 GraphQL 查询文本中。
-- `Extension token` MUST 保存在 `chrome.storage.local`，MUST NOT 使用 `storage.sync`；MUST 提供清除与重新配对。
-- 插件 MUST NOT 默认启用遥测；任何诊断上报 MUST 显式选择加入，且 MUST NOT 包含 Key、JWT、URL 查询参数或上游响应正文。
-- 插件的构建、发布和权限说明 MUST 可供安全审查；发布包 MUST NOT 包含开发密钥、测试账号或真实 HUB 数据。
-- Inputs: 扩展包、权限声明、用户操作。
-- Outputs: 可审查的最小权限插件、无敏感数据的诊断。
+- 首发 userscript MUST 遵守最小权限：`@match` 只包含 `https://hub.linux.do/*`；`@connect` 只指向用户配置的 token-ne origin；MUST NOT 申请 `GM_cookie`、`GM_download`、全历史或远程代码执行。
+- 脚本 MUST NOT 加载远程脚本、远程配置或 `eval`；依赖 MUST 锁定并在构建时可复现。
+- 脚本 MUST 对 HUB 返回的所有文本做转义或纯文本渲染；MUST NOT 把 listing 字段拼接到 HTML、模板或 GraphQL 查询文本中。
+- 首发 userscript 的 `Companion token` MUST 保存在 `GM_setValue`，MUST NOT 与 HUB session token 共用存储；MUST 提供清除与重新配对。HUB session token MUST NOT 写入 `GM_setValue`。
+- 脚本 MUST 使用 Shadow DOM 或隔离样式承载面板；MUST NOT 依赖 HUB 页面可变的全局 CSS 或组件。
+- 脚本 MUST NOT 默认启用遥测；任何诊断上报 MUST 显式选择加入，且 MUST NOT 包含 Key、JWT、URL 查询参数或上游响应正文。
+- 脚本的构建、发布和权限说明 MUST 可供安全审查；发布包 MUST NOT 包含开发密钥、测试账号或真实 HUB 数据。
+- 可选 MV3 打包 MUST 使用 `host_permissions` 限定 `https://hub.linux.do/*`、optional host permission 请求 token-ne origin，并使用 `storage.local` 保存 `Companion token`；MUST NOT 申请 `cookies`、`history` 或 `<all_urls>`。
+- Inputs: 脚本元数据、权限声明、用户操作。
+- Outputs: 可审查的最小权限脚本、无敏感数据的诊断。
 
 ### REQ-HUB-010
 
-- 插件 MUST 使用显式阶段状态机：`selected`、`key_created`、`profile_pinned`、`upstream_created`、`linked`、`failed`、`orphaned`。
-- HUB Key 创建成功但 profile 固定失败时，MUST 归档 Key 并回到 `failed`；归档失败时 MUST 保留 Key ID 并显示人工处理。
+- 脚本 MUST 使用显式阶段状态机：`selected`、`key_created`、`profile_pinned`、`upstream_created`、`linked`、`failed`、`orphaned`。
+- HUB LLM Key 创建成功但 profile 固定失败时，MUST 归档 Key 并回到 `failed`；归档失败时 MUST 保留 Key ID 并显示人工处理。
 - profile 固定成功但 token-ne 上游创建失败时，MUST 保留 Key ID 和 Key 明文直到当前会话结束，提供重试；用户放弃时 MUST 归档 Key。
 - token-ne 上游创建成功但映射写入失败时，MUST 显示上游 ID 和重试入口；MUST NOT 重复创建上游。
-- 插件 MUST 检测 HUB 接口形态变化：必需字段、GraphQL 字段或认证方式缺失时 MUST 失败并显示“需要更新插件”，MUST NOT 静默降级到不安全的路径。
-- 插件 MUST 在 HUB 版本、插件版本或 token-ne API 版本不兼容时阻止写入，并给出可执行的升级步骤。
+- 脚本 MUST 检测 HUB 接口形态变化：必需字段、GraphQL 字段或认证方式缺失时 MUST 失败并显示“需要更新脚本”，MUST NOT 静默降级到不安全的路径。
+- 脚本 MUST 在 HUB 版本、脚本版本或 token-ne API 版本不兼容时阻止写入，并给出可执行的升级步骤。
 - Inputs: 各阶段响应、网络错误、版本信息。
 - Outputs: 可恢复的状态、明确的错误、无孤儿 Key 或重复上游。
 
 ### REQ-HUB-011
 
-- 插件 MUST 在 HUB 市场页面提供不遮挡核心内容的 side panel 或等价入口；MUST 支持键盘导航和可见焦点。
+- 脚本 MUST 在 HUB 市场页面提供不遮挡核心内容的注入式面板；可选 MV3 打包可以提供 side panel。MUST 支持键盘导航和可见焦点。
 - 市场列表 MUST 显示渠道名称、模型、价格摘要、免费状态、成功率和客户端限制；缺失字段 MUST 显示“未知”。
 - 创建流程 MUST 显示当前阶段、已完成步骤和下一步；失败 MUST 显示失败阶段、原因类别和恢复动作。
-- 成功页 MUST 显示 token-ne 上游名称、HUB Key 名称、模型绑定结果和“在 token-ne 中打开”链接。
-- 插件 MUST 遵循 `prefers-reduced-motion`；状态 MUST NOT 只靠颜色表达。
+- 成功页 MUST 显示 token-ne 上游名称、HUB LLM Key 名称、模型绑定结果和“在 token-ne 中打开”链接。
+- 脚本 MUST 遵循 `prefers-reduced-motion`；状态 MUST NOT 只靠颜色表达。
 - Inputs: 用户操作、API 结果。
 - Outputs: 可操作、可恢复、可访问的界面状态。
 
 ### REQ-HUB-012
 
-- 插件第一期 MUST 支持 Chrome/Edge 的 MV3；Firefox MUST 在后续版本单独验证，MUST NOT 声称与 Chrome 完全一致。
-- 插件 MUST 在运行时读取 HUB 版本或能力标记，并与内置兼容矩阵比较；不支持的 HUB 版本 MUST 只允许只读或阻止写入。
-- 插件 MUST 使用明确的插件版本和 token-ne API 版本；破坏性变更 MUST 提升主版本并记录兼容窗口。
-- HUB 私有接口 MUST 被视为可漂移依赖；插件 MUST 为每个支持的 HUB 版本保留最小 GraphQL 文档和字段断言。
-- Inputs: HUB 版本、插件版本、token-ne API 版本。
+- HUB Companion 第一期 MUST 以 Tampermonkey/Violentmonkey userscript 交付，支持 Chrome/Edge/Firefox；MV3 扩展为可选打包，MUST NOT 作为首发或商店分发的前置条件。
+- 脚本 MUST 在运行时读取 HUB 版本或能力标记，并与内置兼容矩阵比较；不支持的 HUB 版本 MUST 只允许只读或阻止写入。
+- 脚本 MUST 使用明确的脚本版本和 token-ne API 版本；破坏性变更 MUST 提升主版本并记录兼容窗口。
+- HUB 私有接口 MUST 被视为可漂移依赖；脚本 MUST 为每个支持的 HUB 版本保留最小 GraphQL 文档和字段断言。
+- Inputs: HUB 版本、脚本版本、token-ne API 版本。
 - Outputs: 兼容状态、阻止写入的明确原因、升级路径。
 
 ## Verification
 
 ### VER-HUB-001
 
-- Method: 部署未安装插件的实例，检查网络请求、数据库、API 与核心快照；对照安装前后的行为。
+- Method: 部署未安装脚本的实例，检查网络请求、数据库、API 与核心快照；对照安装前后的行为。
 - covers: `REQ-HUB-001`
 - Pass condition: 未安装时零新增请求与配置；手动上游路径仍可用；核心协议无变化。
 
 ### VER-HUB-002
 
-- Method: 扩展测试覆盖 token 读取、过期、缺失、日志/存储扫描和 DOM 暴露检查。
+- Method: 脚本测试覆盖 token 读取、过期、缺失、GM 存储/日志扫描和 DOM 暴露检查。
 - covers: `REQ-HUB-002`
-- Pass condition: token 只在内存；不写存储/日志/URL；缺失时提示重新登录；无页面可读泄露。
+- Pass condition: 脚本只在闭包内存持有 token 副本；不写 GM 存储/日志/URL；缺失时提示重新登录；无页面可读泄露。
 
 ### VER-HUB-003
 
@@ -172,7 +174,7 @@
 
 - Method: mock HUB GraphQL 覆盖创建成功、profile 固定成功/失败、归档成功/失败、Key 缺字段和名称冲突。
 - covers: `REQ-HUB-004`
-- Pass condition: 未固定 Key 不离开插件；失败时归档或显示 Key ID；Key 明文不持久化。
+- Pass condition: 未固定 Key 不离开脚本；失败时归档或显示 Key ID；Key 明文不持久化。
 
 ### VER-HUB-005
 
@@ -200,9 +202,9 @@
 
 ### VER-HUB-009
 
-- Method: 权限清单审查、依赖锁定检查、构建复现、CSP 扫描和敏感数据扫描。
+- Method: userscript 元数据审查、依赖锁定检查、构建复现、Shadow DOM/CSP 检查和敏感数据扫描；可选 MV3 包单独审查权限。
 - covers: `REQ-HUB-009`
-- Pass condition: 无 `<all_urls>`/`cookies`/远程代码；依赖锁定；无真实密钥；CSP 生效。
+- Pass condition: 无 `GM_cookie`/远程代码；`@match`/`@connect` 最小；依赖锁定；无真实密钥；Shadow DOM 隔离生效。
 
 ### VER-HUB-010
 
@@ -212,23 +214,23 @@
 
 ### VER-HUB-011
 
-- Method: 组件测试与浏览器检查覆盖 side panel、键盘、焦点、减少动态效果、错误状态和成功页。
+- Method: 组件测试与浏览器检查覆盖注入式面板、键盘、焦点、减少动态效果、错误状态和成功页。
 - covers: `REQ-HUB-011`
 - Pass condition: 流程可完成；状态不只靠颜色；失败可恢复；链接正确。
 
 ### VER-HUB-012
 
-- Method: 兼容矩阵测试覆盖已支持的 HUB 版本、插件版本和 token-ne API 版本；未知版本只读或阻止写入。
+- Method: 兼容矩阵测试覆盖 Tampermonkey/Violentmonkey、已支持的 HUB 版本、脚本版本和 token-ne API 版本；未知版本只读或阻止写入。
 - covers: `REQ-HUB-012`
-- Pass condition: 支持版本可写入；未知版本明确失败；升级路径可执行。
+- Pass condition: userscript 可运行；可选 MV3 构建通过；支持版本可写入；未知版本明确失败；升级路径可执行。
 
 ## Related ADRs
 
-- [ADR 0020: HUB 互操作采用 HUB Companion 浏览器插件边界](../../adr/0020-hub-companion-browser-boundary.md)
+- [ADR 0020: HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](../../adr/0020-hub-companion-browser-boundary.md)
 
 ## Visual Evidence
 
-None. 插件尚未实现；实现后按 `ui-visual-evidence` 补充 side panel、创建流程、Key 列表和错误状态截图。
+None. 脚本尚未实现；实现后按 `ui-visual-evidence` 补充注入式面板、创建流程、Key 列表和错误状态截图。
 
 ## References
 

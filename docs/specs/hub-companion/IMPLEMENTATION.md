@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: 未实现；仅完成 PRD、需求与设计文档
+- Implementation: 未实现；方案已锁定为 userscript-first，仅完成 PRD、需求与设计文档
 - Lifecycle: active
 - Catalog note: 需要先用真实 HUB 测试账号完成 Spike，验证市场分页、Key 创建、profile 固定、模型发现和上游创建；验证前不进入产品实现
 
@@ -15,8 +15,8 @@
 - Verification commands:
   - 暂无自动化验证；实现后按 `./SPEC.md` 的 `VER-HUB-*` 补齐。
 - Rollout facts:
-  - 插件为可选安装项，未安装时不改变现有部署。
-  - token-ne 的配对端点、`extension_tokens`、`extension_pairing_codes` 与 `hub_links` 尚未设计落地。
+  - HUB Companion 为可选安装项，未安装脚本时不改变现有部署。
+  - token-ne 的配对端点、`companion_tokens`、`companion_pairing_codes` 与 `hub_links` 尚未落地。
   - HUB 市场接口为私有扩展，必须先完成兼容性验证。
 
 ## Implemented Files
@@ -34,10 +34,11 @@
 - 市场 listing 与项目 `channelID` 的映射验证。
 - token-ne 配对凭据、scope、撤销、审计与迁移。
 - `hub_links` 数据模型与上游删除时的 orphaned 语义。
-- Chrome/Edge MV3 扩展骨架、side panel、状态机与权限清单。
+- userscript 骨架、注入式面板、状态机与 `@match`/`@connect`/`GM_*` 权限清单。
+- 可选 MV3 打包、side panel 与 optional host permissions。
 - 失败恢复：Key 归档、上游重试、映射重试与人工兜底。
-- 兼容矩阵：HUB 版本、插件版本、token-ne API 版本。
-- 浏览器商店审核、权限说明和分发方式。
+- 兼容矩阵：HUB 版本、脚本版本、token-ne API 版本。
+- userscript 自动更新与可选的浏览器商店/侧载分发。
 
 ## Related Changes
 
