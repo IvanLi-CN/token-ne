@@ -53,3 +53,26 @@ func TestDecodeLimitsAndBatchDuplicateIDs(t *testing.T) {
 		t.Fatalf("expected event limit 413, got %#v", p)
 	}
 }
+
+// The prompt cache key is metadata: empty and NUL-bearing values become absent,
+// an overlong value is truncated, and none of those cases reject the event.
+func TestDecodeNormalizesPromptCacheKey(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	decode := func(value string) (Batch, *Problem) {
+		body := strings.Replace(eventFixture, `"duration_ms":1`, `"duration_ms":1,"prompt_cache_key":`+value, 1)
+		return Decode([]byte(body), "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	}
+	batch, p := decode(`""`)
+	if p != nil || batch.Events[0].PromptCacheKey != nil {
+		t.Fatalf("empty key must normalize to null: %#v", p)
+	}
+	batch, p = decode(`"\u0000abc"`)
+	if p != nil || batch.Events[0].PromptCacheKey != nil {
+		t.Fatalf("NUL key must not reject or survive: %#v", p)
+	}
+	long := strings.Repeat("界", 300)
+	batch, p = decode(`"` + long + `"`)
+	if p != nil || batch.Events[0].PromptCacheKey == nil || len([]rune(*batch.Events[0].PromptCacheKey)) != PromptCacheKeyMaxRunes {
+		t.Fatalf("overlong key must truncate to %d runes: %#v", PromptCacheKeyMaxRunes, p)
+	}
+}

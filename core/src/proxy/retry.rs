@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     config::{Config, ErrorClass, Model, Retry, RewriteResponse, StatusRewrite, ValidationOptions},
+    live::{ActiveGuard, Phase},
     server::api_error,
 };
 use axum::{
@@ -31,6 +32,9 @@ pub(crate) struct ForwardRequest<'a> {
     pub candidates: Vec<Candidate<'a>>,
     pub started: Instant,
     pub observer: Option<ForwardingObserver>,
+    pub prompt_cache_key: Option<String>,
+    /// Live registry guard; dropping the observation removes the record.
+    pub live: ActiveGuard,
 }
 
 pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
@@ -44,6 +48,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         candidates,
         started,
         observer,
+        prompt_cache_key,
+        live,
     } = request;
     let request_id = parts
         .headers
@@ -55,6 +61,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         facts: ForwardingFacts {
             request_id: request_id.to_owned(),
             downstream_key_id: key_id.to_owned(),
+            prompt_cache_key,
             endpoint: path.to_owned(),
             requested_model: body.model.clone(),
             resolved_model: Some(model.model_id.clone()),
@@ -80,6 +87,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         started,
         attempt_started: None,
         observer,
+        live: Some(live),
     };
     let deadline = started + Duration::from_millis(config.limits.request_max_duration_ms);
     let inject_usage = path == "/v1/chat/completions" && config.features.stream_usage_injection;
@@ -128,6 +136,28 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         observation.facts.upstream_model = Some(mapped.to_owned());
         observation.facts.upstream_ttfb = None;
         observation.facts.upstream_duration = None;
+        let live_state = (
+            observation.facts.attempts,
+            observation.facts.upstream_id.clone(),
+            observation.facts.upstream_model.clone(),
+            observation.facts.egress_proxy_id.clone(),
+        );
+        observation.live_update(move |record| {
+            record.phase = Phase::Requesting;
+            record.attempt_count = live_state.0;
+            record.upstream_id = live_state.1;
+            record.upstream_model = live_state.2;
+            record.egress_mode = Some(
+                if live_state.3.is_some() {
+                    "proxy"
+                } else {
+                    "direct"
+                }
+                .into(),
+            );
+            record.egress_proxy_id = live_state.3;
+            record.error_class = None;
+        });
         let attempt_started = Instant::now();
         observation.attempt_started = Some(attempt_started);
         let mut upstream = None;
@@ -206,6 +236,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         {
             Gate::Ready(ready) => {
                 observation.facts.status = Some(status.as_u16());
+                observation.live_update(|record| record.phase = Phase::Responding);
                 let count = observation.facts.attempts;
                 let id = observation.facts.upstream_id.clone();
                 let mut response = (*ready).into_response(observation);

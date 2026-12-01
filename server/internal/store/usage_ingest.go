@@ -67,7 +67,7 @@ insert into usage_events (
  cache_write_tokens, audio_input_tokens, audio_output_tokens, output_tokens,
  reasoning_tokens, total_tokens, cost_usd, price_revision_id, ttft_ms, upstream_ttfb_ms, duration_ms, upstream_duration_ms,
  request_bytes, response_bytes, egress_mode, egress_proxy_id,
- request_count, success_count, failure_count
+ prompt_cache_key, request_count, success_count, failure_count
 )
 select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  e.downstream_key_id, e.upstream_id, e.endpoint, e.requested_model, e.resolved_model,
@@ -78,6 +78,7 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  e.reasoning_tokens, e.total_tokens, e.cost_usd, e.price_revision_id,
  e.ttft_ms, e.upstream_ttfb_ms, e.duration_ms, e.upstream_duration_ms,
  e.request_bytes, e.response_bytes, e.egress_mode, e.egress_proxy_id,
+ e.prompt_cache_key,
  -- The gateway always reports one request per event and never sends these
  -- counters, so a missing key must fall back to the per-call shape instead of
  -- overriding the column defaults with NULL through jsonb_to_recordset.
@@ -94,6 +95,7 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  output_tokens bigint, reasoning_tokens bigint, total_tokens bigint, cost_usd numeric(14,6), price_revision_id uuid,
  ttft_ms int, upstream_ttfb_ms int, duration_ms int, upstream_duration_ms int, request_bytes bigint,
  response_bytes bigint, egress_mode text, egress_proxy_id uuid,
+ prompt_cache_key text,
  request_count bigint, success_count bigint, failure_count bigint
 )
 order by e.event_id
@@ -297,4 +299,3 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 	}
 	return result, nil
 }
-

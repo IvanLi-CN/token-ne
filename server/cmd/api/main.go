@@ -20,6 +20,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/cores"
 	"github.com/IvanLi-CN/token-ne/server/internal/httpapi"
+	"github.com/IvanLi-CN/token-ne/server/internal/live"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/IvanLi-CN/token-ne/server/internal/version"
@@ -147,13 +148,21 @@ func main() {
 	serviceCtx, stopService := context.WithCancel(context.Background())
 	defer stopService()
 	go runtime.Run(serviceCtx)
+	// The live hub owns all realtime state in memory: the core active snapshot,
+	// topic replay rings and SSE connections. Nothing is persisted here.
+	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer})
+	go liveHub.Run(serviceCtx)
 
 	// NewRouterWithUsage registers the management API, the usage ingestion routes
 	// and the egress proxy routes (newRouter always mounts them), so the egress
 	// endpoints stay reachable; the usage variant is the one this binary needs.
 	api := &http.Server{
-		Addr:              cfg.HTTPListen,
-		Handler:           httpapi.NewRouterWithUsage(cfg, repo, registry, cores.Registrar(coreHTTP)),
+		Addr: cfg.HTTPListen,
+		Handler: httpapi.NewRouterWithUsageAndEgress(cfg, repo, registry, httpapi.EgressOptions{
+			ProbeSink: func(kind, id string, ok bool, at time.Time, detail *string) {
+				liveHub.RecordProbe(kind, id, ok, at, detail)
+			},
+		}, cores.Registrar(coreHTTP), httpapi.LiveRegistrar(liveHub)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

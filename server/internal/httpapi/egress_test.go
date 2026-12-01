@@ -482,7 +482,13 @@ func TestEgressProxyTestClassification(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEgressHarness(t, EgressOptions{ProbeURL: tc.target, Transport: tc.transport})
+			var probeKind, probeID string
+			var probeOK bool
+			var probeDetail *string
+			e := newEgressHarness(t, EgressOptions{ProbeURL: tc.target, Transport: tc.transport,
+				ProbeSink: func(kind, id string, ok bool, _ time.Time, detail *string) {
+					probeKind, probeID, probeOK, probeDetail = kind, id, ok, detail
+				}})
 			if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
 				t.Fatalf("create: %d %s", w.Code, w.Body.String())
 			}
@@ -511,6 +517,12 @@ func TestEgressProxyTestClassification(t *testing.T) {
 			}
 			if !tested {
 				t.Fatalf("missing test audit: %+v", e.repo.audits)
+			}
+			if probeKind != "egress" || probeID != id || probeOK != tc.wantOK {
+				t.Fatalf("probe sink = %s/%s/%v", probeKind, probeID, probeOK)
+			}
+			if !tc.wantOK && (probeDetail == nil || *probeDetail != tc.wantClass) {
+				t.Fatalf("probe detail = %v", probeDetail)
 			}
 		})
 	}

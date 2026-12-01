@@ -1,4 +1,5 @@
 use crate::config::{Config, ConfigCache, ConfigError, ValidationOptions};
+use crate::live::{LiveRegistry, LiveSnapshot};
 use crate::spool::{Spool, SpoolStats};
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
@@ -57,6 +58,8 @@ pub struct AppliedConfig {
 pub struct CoreState {
     pub instance_id: String,
     pub options: StateOptions,
+    /// In-flight requests for `GET /internal/v1/live`; metadata only.
+    pub live: Arc<LiveRegistry>,
     current: RwLock<Option<Arc<AppliedConfig>>>,
     pub draining: AtomicBool,
     pub inflight: AtomicU64,
@@ -78,9 +81,11 @@ pub struct CoreState {
 }
 impl CoreState {
     pub fn new(instance_id: String, options: StateOptions) -> Arc<Self> {
+        let live = Arc::new(LiveRegistry::new(instance_id.clone()));
         Arc::new(Self {
             instance_id,
             options,
+            live,
             current: RwLock::new(None),
             draining: AtomicBool::new(false),
             inflight: AtomicU64::new(0),
@@ -95,6 +100,9 @@ impl CoreState {
     }
     pub fn snapshot(&self) -> Option<Arc<AppliedConfig>> {
         self.current.read().expect("config lock poisoned").clone()
+    }
+    pub fn live_snapshot(&self) -> LiveSnapshot {
+        self.live.snapshot()
     }
     pub fn attach_spool(&self, spool: Arc<Spool>) {
         *self.spool.lock().expect("spool lock poisoned") = Some(spool);

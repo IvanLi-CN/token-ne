@@ -65,6 +65,9 @@ type EgressOptions struct {
 	// Transport builds the round tripper the probe uses. Nil routes through the
 	// profile's internal SOCKS5 inbound port on the Xray singleton.
 	Transport func(store.EgressProxy) (http.RoundTripper, error)
+	// ProbeSink records the last admin-triggered egress or upstream test in the
+	// live hub's memory. Nil keeps the live panels at "unknown".
+	ProbeSink func(kind, id string, ok bool, at time.Time, detail *string)
 }
 
 type optionalObject struct {
@@ -454,6 +457,9 @@ func (a *API) testEgressProxy(w http.ResponseWriter, r *http.Request) {
 	} else {
 		class := classifyEgressError(e)
 		errorClass = &class
+	}
+	if a.egress.ProbeSink != nil {
+		a.egress.ProbeSink("egress", p.ID, ok, time.Now().UTC(), errorClass)
 	}
 	if e = a.repo.RecordAudit(r.Context(), auditFor(r, "egress_proxy.test", "egress_proxy", p.ID)); e != nil {
 		a.egressError(w, r, e)

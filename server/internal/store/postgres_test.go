@@ -168,6 +168,7 @@ type usageTxFake struct {
 	commitErr         error
 	committed, rolled bool
 	existing          bool
+	lastInsert        []byte
 }
 
 func (t *usageTxFake) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
@@ -189,6 +190,9 @@ func (t *usageTxFake) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
 func (t *usageTxFake) Query(_ context.Context, q string, args ...any) (pgx.Rows, error) {
 	if !strings.Contains(q, "on conflict (event_id) do nothing") {
 		return nil, errors.New("usage insert is not idempotent")
+	}
+	if len(args) == 1 {
+		t.lastInsert, _ = args[0].([]byte)
 	}
 	ids := []string{}
 	if !t.existing {
