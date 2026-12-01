@@ -103,8 +103,16 @@ func TestEgressProxyCRUDIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if created.InboundPort != f.ports.Min || created.RuntimeState != "pending" || !created.HasCredentials {
+	if created.HasInboundPort || created.InboundPort != 0 || created.RuntimeState != "pending" || !created.HasCredentials {
 		t.Fatalf("created profile: %+v", created)
+	}
+	// Disabled inventory does not consume a port. Enabling allocates one.
+	created.Enabled = true
+	if created, e = f.store.SaveEgressProxy(f.ctx, created, false, f.ports, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	if !created.HasInboundPort || created.InboundPort != f.ports.Min {
+		t.Fatalf("enabled profile did not allocate the first port: %+v", created)
 	}
 	// jsonb normalises formatting, so compare the decoded objects.
 	for name, pair := range map[string][2]string{"transport": {string(created.Transport), `{"network":"ws"}`}, "tls": {string(created.TLS), `{"security":"tls"}`}} {
@@ -255,11 +263,21 @@ func TestEgressProxyPortAllocationIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if first.HasInboundPort || second.HasInboundPort {
+		t.Fatalf("disabled profiles must not consume ports: %+v %+v", first, second)
+	}
+	first.Enabled, second.Enabled = true, true
+	if first, e = f.store.SaveEgressProxy(f.ctx, first, false, f.ports, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	if second, e = f.store.SaveEgressProxy(f.ctx, second, false, f.ports, f.audit); e != nil {
+		t.Fatal(e)
+	}
 	if first.InboundPort != f.ports.Min || second.InboundPort != f.ports.Min+1 {
 		t.Fatalf("allocation: %d then %d", first.InboundPort, second.InboundPort)
 	}
 
-	// The port survives disable/enable because the update path never allocates.
+	// Disabled profiles keep their port. Enabling again preserves it.
 	for _, enabled := range []bool{true, false, true} {
 		p := first
 		p.Enabled = enabled
@@ -271,16 +289,25 @@ func TestEgressProxyPortAllocationIntegration(t *testing.T) {
 		}
 	}
 
-	// A third create takes the last port; a fourth exhausts the range.
+	// A third enable takes the last port; a fourth exhausts the range.
 	third, e := f.store.SaveEgressProxy(f.ctx, f.profile("egress-port-c-"+uuid.NewString()[:8], nil), true, f.ports, f.audit)
 	if e != nil {
+		t.Fatal(e)
+	}
+	third.Enabled = true
+	if third, e = f.store.SaveEgressProxy(f.ctx, third, false, f.ports, f.audit); e != nil {
 		t.Fatal(e)
 	}
 	if third.InboundPort != f.ports.Max {
 		t.Fatalf("third port = %d, want %d", third.InboundPort, f.ports.Max)
 	}
 	over := f.profile("egress-port-d-"+uuid.NewString()[:8], nil)
-	if _, e = f.store.SaveEgressProxy(f.ctx, over, true, f.ports, f.audit); !errors.Is(e, ErrEgressPortExhausted) {
+	over, e = f.store.SaveEgressProxy(f.ctx, over, true, f.ports, f.audit)
+	if e != nil {
+		t.Fatal(e)
+	}
+	over.Enabled = true
+	if _, e = f.store.SaveEgressProxy(f.ctx, over, false, f.ports, f.audit); !errors.Is(e, ErrEgressPortExhausted) {
 		t.Fatalf("exhaustion = %v, want ErrEgressPortExhausted", e)
 	}
 
@@ -288,25 +315,59 @@ func TestEgressProxyPortAllocationIntegration(t *testing.T) {
 	if e = f.store.DeleteEgressProxy(f.ctx, second.ID, f.audit); e != nil {
 		t.Fatal(e)
 	}
-	reused, e := f.store.SaveEgressProxy(f.ctx, over, true, f.ports, f.audit)
+	over.Enabled = true
+	reused, e := f.store.SaveEgressProxy(f.ctx, over, false, f.ports, f.audit)
 	if e != nil || reused.InboundPort != second.InboundPort {
 		t.Fatalf("port reuse: %+v %v", reused, e)
 	}
 }
 
+func TestEgressNodeKeyBackfillIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	legacy := f.profile("egress-legacy-"+uuid.NewString()[:8], json.RawMessage(`{"username":"u","password":"p"}`))
+	created, e := f.store.SaveEgressProxy(f.ctx, legacy, true, f.ports, f.audit)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if created.NodeKey != "" {
+		t.Fatalf("the legacy fixture already had a key: %s", created.NodeKey)
+	}
+	if e = f.store.BackfillEgressNodeKeys(f.ctx, f.master); e != nil {
+		t.Fatal(e)
+	}
+	backfilled, e := f.store.EgressProxy(f.ctx, created.ID)
+	if e != nil || backfilled.NodeKey == "" {
+		t.Fatalf("backfill: %+v %v", backfilled, e)
+	}
+	duplicate := f.profile("egress-legacy-dup-"+uuid.NewString()[:8], json.RawMessage(`{"username":"u","password":"p"}`))
+	duplicate.NodeKey = backfilled.NodeKey
+	if _, e = f.store.SaveEgressProxy(f.ctx, duplicate, true, f.ports, f.audit); !errors.Is(e, ErrEgressProfileDuplicate) {
+		t.Fatalf("duplicate identity = %v, want ErrEgressProfileDuplicate", e)
+	}
+}
+
 func TestEgressProxyPortAllocationSerializedIntegration(t *testing.T) {
 	f := newEgressFixture(t)
-	// Two concurrent creates must not take the same port: the advisory lock
-	// serialises allocation inside the insert transaction.
+	// Concurrent enables must not take the same port: the advisory lock
+	// serialises allocation inside the update transaction.
 	const workers = 3
 	results := make(chan EgressProxy, workers)
 	errs := make(chan error, workers)
+	profiles := make([]EgressProxy, 0, workers)
 	for range workers {
-		go func() {
-			p, e := f.store.SaveEgressProxy(f.ctx, f.profile("egress-race-"+uuid.NewString(), nil), true, f.ports, f.audit)
+		p, e := f.store.SaveEgressProxy(f.ctx, f.profile("egress-race-"+uuid.NewString(), nil), true, f.ports, f.audit)
+		if e != nil {
+			t.Fatal(e)
+		}
+		profiles = append(profiles, p)
+	}
+	for _, created := range profiles {
+		go func(p EgressProxy) {
+			p.Enabled = true
+			p, e := f.store.SaveEgressProxy(f.ctx, p, false, f.ports, f.audit)
 			results <- p
 			errs <- e
-		}()
+		}(created)
 	}
 	seen := map[int]bool{}
 	for range workers {
@@ -385,6 +446,7 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 	if saved.EgressProxyID == nil || *saved.EgressProxyID != created.ID {
 		t.Fatalf("saved binding: %+v", saved)
 	}
+
 	if read, e := f.store.Upstream(f.ctx, saved.ID); e != nil || read.EgressProxyID == nil || *read.EgressProxyID != created.ID {
 		t.Fatalf("read binding: %+v %v", read, e)
 	}

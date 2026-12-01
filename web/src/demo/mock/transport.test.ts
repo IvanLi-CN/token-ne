@@ -391,4 +391,85 @@ describe("demo mock transport", () => {
       last_error: degraded.last_error,
     });
   });
+  it("serves subscriptions, task runs, import previews and read-only subscription nodes", async () => {
+    const { state, restore } = install(createDemoState("proxy"));
+    const managed = state.egressProxies.find((proxy) => proxy.source === "subscription");
+    const missing = state.egressProxies.find((proxy) => proxy.source_state === "missing");
+    if (!managed || !missing) throw new Error("fixture missing subscription nodes");
+    const subscriptions = await (await fetch("/api/proxy-subscriptions")).json();
+    const subscription = state.proxySubscriptions[0];
+    const missingEnable = await fetch(`/api/egress-proxies/${missing.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: missing.name,
+        protocol: missing.protocol,
+        server: missing.server,
+        port: missing.port,
+        enabled: true,
+      }),
+    });
+    const refreshed = await (
+      await fetch(`/api/proxy-subscriptions/${subscription.id}/refresh`, { method: "POST" })
+    ).json();
+    const validated = await (
+      await fetch("/api/proxy-subscriptions/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://subscription.demo-scene.invalid/sub" }),
+      })
+    ).json();
+    const content = "vless://demo-scene@demo.invalid:443#demo-node\nnot a node";
+    const preview = await (
+      await fetch("/api/proxy-imports/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      })
+    ).json();
+    const committed = await (
+      await fetch("/api/proxy-imports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      })
+    ).json();
+    const readOnly = await fetch(`/api/egress-proxies/${managed.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: managed.name,
+        protocol: managed.protocol,
+        server: managed.server,
+        port: managed.port,
+        transport: { network: "tcp" },
+        enabled: false,
+      }),
+    });
+    const managedDelete = await fetch(`/api/egress-proxies/${managed.id}`, { method: "DELETE" });
+    const revealed = await (
+      await fetch(`/api/proxy-subscriptions/${subscriptions.data[0].id}/url`)
+    ).json();
+    restore();
+    expect(subscriptions.data.length).toBeGreaterThan(0);
+    for (const row of subscriptions.data) {
+      expect(row.id).toContain(fixturePrefix);
+      expect(row.url).toContain("https://");
+      expect(row.url).toContain("••••••");
+      expect(row.url).not.toContain("/api/");
+    }
+    expect(revealed.url).toContain("/api/subscribe?token=demo-scene");
+    expect(refreshed).toMatchObject({ run: { trigger: "manual", status: "succeeded" } });
+    expect(validated.format).toBe("raw");
+    expect(validated.entries[0]).toMatchObject({ status: "valid" });
+    expect(preview.entries[0]).toMatchObject({ name: "demo-node", status: "valid" });
+    expect(preview.entries[1]).toMatchObject({ status: "invalid" });
+    expect(committed).toMatchObject({ imported: 1, rejected: 1 });
+    expect(readOnly.status).toBe(422);
+    expect((await readOnly.json()).error.code).toBe("egress_profile_read_only");
+    expect(missingEnable.status).toBe(409);
+    expect((await missingEnable.json()).error.code).toBe("egress_profile_missing");
+    expect(managedDelete.status).toBe(409);
+    expect((await managedDelete.json()).error.code).toBe("egress_profile_managed");
+  });
 });

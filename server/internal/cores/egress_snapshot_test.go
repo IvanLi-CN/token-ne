@@ -478,8 +478,21 @@ func (d *egressStoreDB) Query(_ context.Context, q string, _ ...any) (pgx.Rows, 
 	data := make([][]any, 0, len(d.profiles))
 	for _, p := range d.profiles {
 		var swapPhase *string
-		data = append(data, []any{p.ID, p.Name, p.Protocol, p.Server, p.Port, string(p.Transport), string(p.TLS),
-			p.Enabled, p.RuntimeState, swapPhase, p.InboundPort, p.LastError, p.Created, p.Updated, p.Ciphertext, p.Nonce})
+		var inboundPort *int
+		if p.HasInboundPort || p.InboundPort > 0 {
+			port := p.InboundPort
+			inboundPort = &port
+		}
+		source, state := p.Source, p.SourceState
+		if source == "" {
+			source = "manual"
+		}
+		if state == "" {
+			state = "active"
+		}
+		data = append(data, []any{p.ID, p.Name, source, p.SubscriptionID, p.NodeKey, p.SourceName, state, p.LastSeenAt,
+			p.Protocol, p.Server, p.Port, string(p.Transport), string(p.TLS),
+			p.Enabled, p.RuntimeState, swapPhase, inboundPort, p.LastError, p.Created, p.Updated, p.Ciphertext, p.Nonce})
 	}
 	return &fakeRows{data: data}, nil
 }

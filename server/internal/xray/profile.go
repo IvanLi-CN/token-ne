@@ -35,9 +35,9 @@ const ListenAddress = "0.0.0.0"
 
 // TransportOption is the closed transport option set. The JSON keys are the
 // control-plane spelling stored in egress_proxies.transport; any other key is a
-// caller error. Network is tcp|ws|grpc|httpupgrade.
+// caller error. Network is tcp|ws|grpc|httpupgrade|xhttp.
 type TransportOption struct {
-	// Network is tcp, ws, grpc or httpupgrade. Empty means tcp.
+	// Network is tcp, ws, grpc, httpupgrade or xhttp. Empty means tcp.
 	Network string `json:"network"`
 	// Host is the WebSocket/HTTPUpgrade Host header, or the gRPC authority.
 	Host string `json:"host"`
@@ -47,6 +47,12 @@ type TransportOption struct {
 	ServiceName string `json:"service_name"`
 	// Headers are extra WebSocket handshake headers.
 	Headers map[string]string `json:"headers"`
+	// Mode is the XHTTP mode: auto, packet-up, stream-up or stream-one. Empty
+	// means auto. Only valid for network "xhttp".
+	Mode string `json:"mode"`
+	// Extra is the closed XHTTP extra JSON object (XMUX and the other SplitHTTP
+	// client options); nil means none. Only valid for network "xhttp".
+	Extra json.RawMessage `json:"extra"`
 }
 
 // TLSOption is the closed TLS option set. Mode is none|tls|reality.
@@ -56,7 +62,9 @@ type TLSOption struct {
 	// ServerName is the SNI sent to the proxy server, and the REALITY server
 	// name.
 	ServerName string `json:"server_name"`
-	// ALPN lists the ALPN protocols. "tls" only.
+	// ALPN lists the ALPN protocols. Allowed for "tls", and for "reality" only
+	// over "xhttp", where it stays an identity/negotiation hint because Xray's
+	// REALITY settings have no ALPN field.
 	ALPN []string `json:"alpn"`
 	// Fingerprint is the uTLS client hello fingerprint (tls and reality).
 	Fingerprint string `json:"fingerprint"`
@@ -144,11 +152,11 @@ func Render(d Desired) (Objects, error) {
 	if p.Port < 1 || p.Port > 65535 {
 		return Objects{}, invalid("port", "must be between 1 and 65535")
 	}
-	_, tls, err := decodeOptions(p)
+	tr, tls, err := decodeOptions(p)
 	if err != nil {
 		return Objects{}, err
 	}
-	if err := validateCredentials(p.Protocol, tls, d.Credentials); err != nil {
+	if err := validateCredentials(p.Protocol, tr, tls, d.Credentials); err != nil {
 		return Objects{}, err
 	}
 	in, err := buildInbound(p)
@@ -216,25 +224,50 @@ func decodeOptions(p Profile) (TransportOption, TLSOption, error) {
 		return tr, tls, invalid("protocol", `must be one of "http", "socks5", "shadowsocks", "vmess", "vless", "trojan"`)
 	}
 	switch tr.Network {
-	case "tcp", "ws", "grpc", "httpupgrade":
+	case "tcp", "ws", "grpc", "httpupgrade", "xhttp":
 	default:
-		return tr, tls, invalid("transport.network", `must be one of "tcp", "ws", "grpc", "httpupgrade"`)
+		return tr, tls, invalid("transport.network", `must be one of "tcp", "ws", "grpc", "httpupgrade", "xhttp"`)
+	}
+	if tr.Network == "xhttp" {
+		// XHTTP is an Xray VLESS transport only.
+		if p.Protocol != ProtocolVLESS {
+			return tr, tls, invalid("transport.network", `"xhttp" is only supported for "vless"`)
+		}
+		tr.Mode = strings.ToLower(tr.Mode)
+		switch tr.Mode {
+		case "":
+			tr.Mode = "auto"
+		case "auto", "packet-up", "stream-up", "stream-one":
+		default:
+			return tr, tls, invalid("transport.mode", `must be one of "auto", "packet-up", "stream-up", "stream-one"`)
+		}
+		extra, err := normalizeXHTTPExtra(tr.Extra)
+		if err != nil {
+			return tr, tls, err
+		}
+		tr.Extra = extra
+	} else {
+		if tr.Mode != "" {
+			return tr, tls, invalid("transport.mode", `is only supported for "xhttp"`)
+		}
+		if len(bytes.TrimSpace(tr.Extra)) > 0 && !bytes.Equal(bytes.TrimSpace(tr.Extra), []byte("null")) {
+			return tr, tls, invalid("transport.extra", `is only supported for "xhttp"`)
+		}
+		tr.Extra = nil
 	}
 	switch tls.Mode {
 	case "none", "tls", "reality":
 	default:
 		return tr, tls, invalid("tls.mode", `must be one of "none", "tls", "reality"`)
 	}
-	if tr.Network != "ws" && tr.Network != "httpupgrade" {
-		if tr.Path != "" {
-			return tr, tls, invalid("transport.path", `is only supported for "ws" and "httpupgrade"`)
-		}
-		if len(tr.Headers) > 0 {
-			return tr, tls, invalid("transport.headers", `is only supported for "ws"`)
-		}
+	if tr.Network != "ws" && tr.Network != "httpupgrade" && tr.Network != "xhttp" && tr.Path != "" {
+		return tr, tls, invalid("transport.path", `is only supported for "ws", "httpupgrade" and "xhttp"`)
+	}
+	if tr.Network != "ws" && len(tr.Headers) > 0 {
+		return tr, tls, invalid("transport.headers", `is only supported for "ws"`)
 	}
 	if tr.Network == "tcp" && tr.Host != "" {
-		return tr, tls, invalid("transport.host", `is only supported for "ws", "httpupgrade" and "grpc"`)
+		return tr, tls, invalid("transport.host", `is only supported for "ws", "httpupgrade", "grpc" and "xhttp"`)
 	}
 	if tr.Network != "grpc" && tr.ServiceName != "" {
 		return tr, tls, invalid("transport.service_name", `is only supported for "grpc"`)
@@ -270,11 +303,14 @@ func decodeOptions(p Profile) (TransportOption, TLSOption, error) {
 			return tr, tls, invalid("tls.spider_x", `requires "reality"`)
 		}
 	case "reality":
-		// Xray only supports REALITY over RAW/TCP and gRPC.
-		if tr.Network != "tcp" && tr.Network != "grpc" {
-			return tr, tls, invalid("transport.network", `"reality" requires network "tcp" or "grpc"`)
+		// Xray only supports REALITY over RAW/TCP, gRPC and XHTTP.
+		if tr.Network != "tcp" && tr.Network != "grpc" && tr.Network != "xhttp" {
+			return tr, tls, invalid("transport.network", `"reality" requires network "tcp", "grpc" or "xhttp"`)
 		}
-		if len(tls.ALPN) > 0 {
+		// Xray's REALITY settings have no ALPN field. The hint is part of the
+		// profile identity for XHTTP and is negotiated by the XHTTP transport, so
+		// it is accepted there and only there.
+		if len(tls.ALPN) > 0 && tr.Network != "xhttp" {
 			return tr, tls, invalid("tls.alpn", `is not supported by "reality"`)
 		}
 		if tls.ServerName == "" {
@@ -307,10 +343,15 @@ var shadowCiphers = map[string]bool{
 	"xchacha20-ietf-poly1305": true,
 }
 
-func validateCredentials(p Protocol, tls TLSOption, c Credentials) error {
+func validateCredentials(p Protocol, tr TransportOption, tls TLSOption, c Credentials) error {
 	if c.Flow != "" {
 		if p != ProtocolVLESS {
 			return invalid("credentials.flow", `is only supported for "vless"`)
+		}
+		// XHTTP has no Vision flow; the combination must be rejected instead of
+		// degraded to RAW/TCP.
+		if tr.Network == "xhttp" {
+			return invalid("credentials.flow", `must be empty for "xhttp"`)
 		}
 		switch c.Flow {
 		case "xtls-rprx-vision", "xtls-rprx-vision-udp443":
@@ -440,6 +481,11 @@ func outboundSettings(p Profile, c Credentials) (json.RawMessage, string, error)
 
 func streamSettings(tr TransportOption, tls TLSOption) (*conf.StreamConfig, error) {
 	network := conf.TransportProtocol(tr.Network)
+	if tr.Network == "xhttp" {
+		// Xray's internal TransportProtocol name for XHTTP is "splithttp"; this
+		// is also the name its StreamConfig.Build emits.
+		network = conf.TransportProtocol("splithttp")
+	}
 	stream := &conf.StreamConfig{Network: &network, Security: tls.Mode}
 	switch tr.Network {
 	case "ws":
@@ -448,6 +494,12 @@ func streamSettings(tr TransportOption, tls TLSOption) (*conf.StreamConfig, erro
 		stream.HTTPUPGRADESettings = &conf.HttpUpgradeConfig{Host: tr.Host, Path: tr.Path, Headers: tr.Headers}
 	case "grpc":
 		stream.GRPCSettings = &conf.GRPCConfig{Authority: tr.Host, ServiceName: tr.ServiceName}
+	case "xhttp":
+		mode := tr.Mode
+		if mode == "" {
+			mode = "auto"
+		}
+		stream.XHTTPSettings = &conf.SplitHTTPConfig{Host: tr.Host, Path: tr.Path, Mode: mode, Extra: tr.Extra}
 	}
 	switch tls.Mode {
 	case "tls":
@@ -470,6 +522,128 @@ func streamSettings(tr TransportOption, tls TLSOption) (*conf.StreamConfig, erro
 		}
 	}
 	return stream, nil
+}
+
+// xhttpExtraKeys is the closed set of top-level SplitHTTP client options the
+// control plane accepts in transport.extra. host, path and mode live at the
+// transport level because Xray always overrides them from there, and headers,
+// downloadSettings and a nested extra are outside the contract.
+var xhttpExtraKeys = map[string]bool{
+	"xPaddingBytes":        true,
+	"xPaddingObfsMode":     true,
+	"xPaddingKey":          true,
+	"xPaddingHeader":       true,
+	"xPaddingPlacement":    true,
+	"xPaddingMethod":       true,
+	"uplinkHTTPMethod":     true,
+	"sessionPlacement":     true,
+	"sessionKey":           true,
+	"seqPlacement":         true,
+	"seqKey":               true,
+	"uplinkDataPlacement":  true,
+	"uplinkDataKey":        true,
+	"uplinkChunkSize":      true,
+	"noGRPCHeader":         true,
+	"noSSEHeader":          true,
+	"scMaxEachPostBytes":   true,
+	"scMinPostsIntervalMs": true,
+	"scMaxBufferedPosts":   true,
+	"scStreamUpServerSecs": true,
+	"serverMaxHeaderBytes": true,
+	"xmux":                 true,
+}
+
+// xmuxKeys maps every accepted XMUX spelling to Xray's canonical camelCase
+// key. Xray's config JSON is camelCase while XP and Mihomo-style exports use
+// kebab-case, so both are accepted and normalised before Xray sees them.
+var xmuxKeys = map[string]string{
+	"maxConcurrency":      "maxConcurrency",
+	"max-connections":     "maxConnections",
+	"maxConnections":      "maxConnections",
+	"max-concurrency":     "maxConcurrency",
+	"cMaxReuseTimes":      "cMaxReuseTimes",
+	"c-max-reuse-times":   "cMaxReuseTimes",
+	"hMaxRequestTimes":    "hMaxRequestTimes",
+	"h-max-request-times": "hMaxRequestTimes",
+	"hMaxReusableSecs":    "hMaxReusableSecs",
+	"h-max-reusable-secs": "hMaxReusableSecs",
+	"hKeepAlivePeriod":    "hKeepAlivePeriod",
+	"h-keep-alive-period": "hKeepAlivePeriod",
+}
+
+// normalizeXHTTPExtra validates transport.extra against the closed SplitHTTP
+// option set and returns it with XMUX keys in Xray's camelCase spelling. A
+// missing or null value means no extra settings.
+func normalizeXHTTPExtra(raw json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &fields); err != nil || fields == nil {
+		return nil, invalid("transport.extra", "must be a JSON object")
+	}
+	out := make(map[string]json.RawMessage, len(fields))
+	for key, value := range fields {
+		if !xhttpExtraKeys[key] {
+			return nil, invalid("transport.extra."+key, "is not a supported option")
+		}
+		if key == "xmux" {
+			xmux, err := normalizeXMUX(value)
+			if err != nil {
+				return nil, err
+			}
+			out[key] = xmux
+			continue
+		}
+		out[key] = value
+	}
+	normalized, err := json.Marshal(out)
+	if err != nil {
+		return nil, invalid("transport.extra", "is not valid JSON")
+	}
+	// Xray's own schema validates the value types, so the renderer cannot accept
+	// an option that conf.SplitHTTPConfig.Build would reject later.
+	if err := decodeStrict(normalized, "transport.extra", &conf.SplitHTTPConfig{}); err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
+// normalizeXMUX validates one XMUX object and rewrites its keys to the spelling
+// Xray's xhttpSettings parser expects.
+func normalizeXMUX(raw json.RawMessage) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, invalid("transport.extra.xmux", "must be a JSON object")
+	}
+	out := make(map[string]json.RawMessage, len(fields))
+	for key, value := range fields {
+		canonical, ok := xmuxKeys[key]
+		if !ok {
+			return nil, invalid("transport.extra.xmux."+key, "is not a supported option")
+		}
+		if _, duplicate := out[canonical]; duplicate {
+			return nil, invalid("transport.extra.xmux."+key, "duplicates "+canonical)
+		}
+		if canonical == "hKeepAlivePeriod" {
+			var period int64
+			if err := json.Unmarshal(value, &period); err != nil {
+				return nil, invalid("transport.extra.xmux."+key, "must be an integer")
+			}
+		} else {
+			var span conf.Int32Range
+			if err := json.Unmarshal(value, &span); err != nil {
+				return nil, invalid("transport.extra.xmux."+key, `must be an integer or "from-to" range`)
+			}
+		}
+		out[canonical] = value
+	}
+	normalized, err := json.Marshal(out)
+	if err != nil {
+		return nil, invalid("transport.extra.xmux", "is not valid JSON")
+	}
+	return normalized, nil
 }
 
 // decodeStrict decodes one JSON option object, rejecting unknown keys and

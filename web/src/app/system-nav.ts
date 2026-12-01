@@ -42,6 +42,16 @@ export const systemSections: readonly SystemSection[] = [
       { href: "/system/cores#core-versions", label: "核心版本" },
     ],
   },
+  {
+    to: "/system/proxy",
+    label: "代理",
+    children: [
+      { href: "/system/proxy#subscriptions", label: "订阅" },
+      { href: "/system/proxy#profiles", label: "添加的代理" },
+      { href: "/system/proxy#inventory", label: "全部代理" },
+    ],
+  },
+  { to: "/system/tasks", label: "计划任务", children: [] },
   { to: "/system/features", label: "功能", children: [] },
   {
     to: "/system/models",
@@ -64,6 +74,8 @@ const pageTitles: Record<string, string> = {
   "/system": "系统",
   "/system/models": "模型",
   "/system/cores": "Cores",
+  "/system/proxy": "代理",
+  "/system/tasks": "计划任务",
   "/system/features": "功能",
   "/system/settings": "设置",
 };
@@ -77,6 +89,10 @@ export function pageTitleFor(pathname: string): string {
   // claims a page the router renders as not found.
   const known = deployedRoutePaths.some((path) => matchPath(path, normalized));
   if (!known) return "页面未找到";
+  const systemParent = systemSections.find(
+    (section) => section.to !== "/system" && normalized.startsWith(`${section.to}/`),
+  );
+  if (systemParent) return systemParent.label;
   const parent = mainSections.find(
     (section) => section.to !== "/" && normalized.startsWith(`${section.to}/`),
   );

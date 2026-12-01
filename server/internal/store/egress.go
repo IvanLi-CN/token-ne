@@ -19,14 +19,14 @@ const egressAllocationLock = 4927816044
 // held by a live profile. The API answers it with 409.
 var ErrEgressPortExhausted = errors.New("egress proxy port range is exhausted")
 
-const egressColumns = "id::text,name,protocol,server,port,transport::text,tls::text,enabled,runtime_state,swap_phase,inbound_port,last_error,created_at,updated_at,credentials_ciphertext,credentials_nonce"
+const egressColumns = "id::text,name,source,subscription_id::text,node_key,source_name,source_state,last_seen_at,protocol,server,port,transport::text,tls::text,enabled,runtime_state,swap_phase,inbound_port,last_error,created_at,updated_at,credentials_ciphertext,credentials_nonce"
 
 // egressEffective is the computed routing eligibility: the admin enabled the
 // profile and its runtime state still has a live routed outbound. During a swap
 // the route always points at an outbound that exists, so swapping stays
 // eligible; pending, degraded and disabled do not.
-func egressEffective(enabled bool, runtimeState string) bool {
-	return enabled && (runtimeState == "ready" || runtimeState == "swapping")
+func egressEffective(enabled bool, sourceState, runtimeState string) bool {
+	return enabled && sourceState == "active" && (runtimeState == "ready" || runtimeState == "swapping")
 }
 
 // jsonObject turns a stored jsonb text into an object; NULL or an unexpected
@@ -41,14 +41,24 @@ func jsonObject(text string) json.RawMessage {
 func scanEgressProxy(row pgx.Row) (EgressProxy, error) {
 	var p EgressProxy
 	var transport, tlsOptions string
-	e := row.Scan(&p.ID, &p.Name, &p.Protocol, &p.Server, &p.Port, &transport, &tlsOptions,
-		&p.Enabled, &p.RuntimeState, &p.SwapPhase, &p.InboundPort, &p.LastError, &p.Created, &p.Updated,
+	var inboundPort *int
+	var nodeKey *string
+	e := row.Scan(&p.ID, &p.Name, &p.Source, &p.SubscriptionID, &nodeKey, &p.SourceName, &p.SourceState, &p.LastSeenAt,
+		&p.Protocol, &p.Server, &p.Port, &transport, &tlsOptions,
+		&p.Enabled, &p.RuntimeState, &p.SwapPhase, &inboundPort, &p.LastError, &p.Created, &p.Updated,
 		&p.Ciphertext, &p.Nonce)
 	if e == nil {
+		if nodeKey != nil {
+			p.NodeKey = *nodeKey
+		}
 		p.Transport = jsonObject(transport)
 		p.TLS = jsonObject(tlsOptions)
+		if inboundPort != nil {
+			p.InboundPort = *inboundPort
+			p.HasInboundPort = true
+		}
 		p.HasCredentials = len(p.Ciphertext) > 0
-		p.Effective = egressEffective(p.Enabled, p.RuntimeState)
+		p.Effective = egressEffective(p.Enabled, p.SourceState, p.RuntimeState)
 	}
 	return p, normalize(e)
 }
@@ -94,24 +104,16 @@ func (s *Store) SaveEgressProxy(ctx context.Context, p EgressProxy, create bool,
 		}
 		var err error
 		if create {
-			if _, err = tx.Exec(ctx, "select pg_advisory_xact_lock($1)", egressAllocationLock); err != nil {
-				return err
-			}
-			// g.port is qualified: an unqualified `port` inside the subquery
-			// would bind to egress_proxies.port and re-pick an allocated port.
-			if err = tx.QueryRow(ctx, `
-select g.port from generate_series($1::int,$2::int) as g(port)
-where not exists (select 1 from egress_proxies p where p.inbound_port=g.port)
-order by g.port limit 1`, ports.Min, ports.Max).Scan(&p.InboundPort); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return ErrEgressPortExhausted
+			if p.Enabled {
+				p.InboundPort, p.HasInboundPort, err = allocateEgressPort(ctx, tx, ports)
+				if err != nil {
+					return err
 				}
-				return err
 			}
 			p, err = scanEgressProxy(tx.QueryRow(ctx, `
-insert into egress_proxies(id,name,protocol,server,port,transport,tls,credentials_ciphertext,credentials_nonce,enabled,inbound_port)
-values($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11) returning `+egressColumns,
-				p.ID, p.Name, p.Protocol, p.Server, p.Port, string(transport), string(tlsOptions), p.Ciphertext, p.Nonce, p.Enabled, p.InboundPort))
+insert into egress_proxies(id,name,source,node_key,protocol,server,port,transport,tls,credentials_ciphertext,credentials_nonce,enabled,inbound_port)
+values($1,$2,'manual',nullif($3,''),$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12) returning `+egressColumns,
+				p.ID, p.Name, p.NodeKey, p.Protocol, p.Server, p.Port, string(transport), string(tlsOptions), p.Ciphertext, p.Nonce, p.Enabled, nullablePort(p)))
 			return err
 		}
 		// Xray cannot alter an outbound in place, so a change to anything that goes
@@ -134,16 +136,58 @@ from egress_proxies where id=$1`,
 		if err != nil {
 			return err
 		}
+		var currentPort *int
+		if err = tx.QueryRow(ctx, `select inbound_port from egress_proxies where id=$1`, p.ID).Scan(&currentPort); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if p.Enabled && currentPort == nil {
+			p.InboundPort, p.HasInboundPort, err = allocateEgressPort(ctx, tx, ports)
+			if err != nil {
+				return err
+			}
+		} else if currentPort != nil {
+			p.InboundPort, p.HasInboundPort = *currentPort, true
+		}
 		p, err = scanEgressProxy(tx.QueryRow(ctx, `
 update egress_proxies set name=$2,protocol=$3,server=$4,port=$5,transport=$6::jsonb,tls=$7::jsonb,
-  credentials_ciphertext=$8,credentials_nonce=$9,enabled=$10,updated_at=now(),
+  credentials_ciphertext=$8,credentials_nonce=$9,enabled=$10,inbound_port=$12,updated_at=now(),
+	 node_key=case when $13 <> '' then $13 else node_key end,
   runtime_state=case when $11 then 'swapping' else runtime_state end,
   swap_phase=case when $11 then null else swap_phase end
 where id=$1 returning `+egressColumns,
-			p.ID, p.Name, p.Protocol, p.Server, p.Port, string(transport), string(tlsOptions), p.Ciphertext, p.Nonce, p.Enabled, swap))
+			p.ID, p.Name, p.Protocol, p.Server, p.Port, string(transport), string(tlsOptions), p.Ciphertext, p.Nonce, p.Enabled, swap, nullablePort(p), p.NodeKey))
 		return err
 	})
 	return p, e
+}
+
+func nullablePort(p EgressProxy) *int {
+	if !p.HasInboundPort && p.InboundPort == 0 {
+		return nil
+	}
+	port := p.InboundPort
+	return &port
+}
+
+func allocateEgressPort(ctx context.Context, tx pgx.Tx, ports PortRange) (int, bool, error) {
+	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock($1)", egressAllocationLock); err != nil {
+		return 0, false, err
+	}
+	var port int
+	err := tx.QueryRow(ctx, `
+select g.port from generate_series($1::int,$2::int) as g(port)
+where not exists (select 1 from egress_proxies p where p.inbound_port=g.port)
+order by g.port limit 1`, ports.Min, ports.Max).Scan(&port)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, ErrEgressPortExhausted
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return port, true, nil
 }
 
 // DeleteEgressProxy refuses to delete a profile that an upstream still binds.
@@ -214,4 +258,28 @@ func (s *Store) EgressProxyCredential(ctx context.Context, id string, master []b
 		return nil, e
 	}
 	return json.RawMessage(plain), nil
+}
+
+// EnsureEgressPort allocates the profile's inbound port when an upstream is
+// bound before the profile was ever enabled. It is idempotent: a profile that
+// already owns a port is left untouched.
+func (s *Store) EnsureEgressPort(ctx context.Context, id string, ports PortRange, a Audit) error {
+	return s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock($1)", egressAllocationLock); err != nil {
+			return err
+		}
+		var current *int
+		if err := tx.QueryRow(ctx, "select inbound_port from egress_proxies where id=$1 for update", id).Scan(&current); err != nil {
+			return normalize(err)
+		}
+		if current != nil {
+			return nil
+		}
+		port, _, err := allocateEgressPort(ctx, tx, ports)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "update egress_proxies set inbound_port=$2,updated_at=now() where id=$1", id, port)
+		return err
+	})
 }

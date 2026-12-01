@@ -324,6 +324,13 @@ describe("shared boundaries", () => {
     expect(pageTitleFor("/upstreams/9b39c7da")).toBe("页面未找到");
     expect(pageTitleFor("/system/cores/deployments")).toBe("页面未找到");
     expect(pageTitleFor("/system/models")).toBe("模型");
+    expect(pageTitleFor("/system/proxy")).toBe("代理");
+    expect(pageTitleFor("/system/proxy/subscriptions/new")).toBe("代理");
+    expect(pageTitleFor("/system/proxy/subscriptions/abc/edit")).toBe("代理");
+    expect(pageTitleFor("/system/proxy/egress/new")).toBe("代理");
+    expect(pageTitleFor("/system/proxy/egress/abc/edit")).toBe("代理");
+    expect(pageTitleFor("/system/proxy/import")).toBe("代理");
+    expect(pageTitleFor("/system/tasks")).toBe("计划任务");
   });
   it("keeps the deployed path list aligned with the route table", () => {
     expect([...deployedRoutePaths].sort()).toEqual(collectRoutePaths(routes).sort());

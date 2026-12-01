@@ -1,0 +1,157 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
+	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+type scheduledTaskRepository interface {
+	ScheduledTasks(context.Context) ([]store.ScheduledTask, error)
+	ScheduledTask(context.Context, string) (store.ScheduledTask, error)
+	ScheduledTaskRuns(context.Context, string, int) ([]store.ScheduledTaskRun, error)
+}
+
+type scheduledTaskScheduleRepository interface {
+	ScheduledTask(context.Context, string) (store.ScheduledTask, error)
+	UpdateScheduledTaskSchedule(context.Context, string, string, store.Audit) (store.ScheduledTask, error)
+}
+
+type scheduledTaskRunsRepository interface {
+	ScheduledTaskRunsAll(context.Context, int) ([]store.ScheduledTaskRun, error)
+}
+
+func (a *API) listScheduledTasks(w http.ResponseWriter, r *http.Request) {
+	repo, ok := a.repo.(scheduledTaskRepository)
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "scheduled tasks are unavailable", nil)
+		return
+	}
+	tasks, err := repo.ScheduledTasks(r.Context())
+	if err != nil {
+		a.egressError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": tasks})
+}
+
+func (a *API) scheduledTaskRuns(w http.ResponseWriter, r *http.Request) {
+	repo, ok := a.repo.(scheduledTaskRepository)
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "scheduled tasks are unavailable", nil)
+		return
+	}
+	key := r.PathValue("task_key")
+	limit := 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			if parsed > 100 {
+				parsed = 100
+			}
+			limit = parsed
+		}
+	}
+	runs, err := repo.ScheduledTaskRuns(r.Context(), key, limit)
+	if err != nil {
+		a.egressError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": runs})
+}
+
+func (a *API) listScheduledTaskRuns(w http.ResponseWriter, r *http.Request) {
+	repo, ok := a.repo.(scheduledTaskRunsRepository)
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "scheduled tasks are unavailable", nil)
+		return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			if parsed > 500 {
+				parsed = 500
+			}
+			limit = parsed
+		}
+	}
+	runs, err := repo.ScheduledTaskRunsAll(r.Context(), limit)
+	if err != nil {
+		a.egressError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": runs})
+}
+
+type scheduledTaskScheduleInput struct {
+	CronExpression string `json:"cron_expression"`
+}
+
+func (a *API) updateScheduledTaskSchedule(w http.ResponseWriter, r *http.Request) {
+	repo, ok := a.repo.(scheduledTaskScheduleRepository)
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "scheduled tasks are unavailable", nil)
+		return
+	}
+	var in scheduledTaskScheduleInput
+	if !decode(w, r, &in, "cron_expression") {
+		return
+	}
+	cron := strings.TrimSpace(in.CronExpression)
+	if err := schedule.Validate(cron); err != nil {
+		fail(w, r, 422, "validation_failed", "invalid scheduled task", detail("cron_expression", "must be a valid five-field cron expression"))
+		return
+	}
+	key := r.PathValue("task_key")
+	if _, err := repo.ScheduledTask(r.Context(), key); err != nil {
+		a.egressError(w, r, err)
+		return
+	}
+	task, err := repo.UpdateScheduledTaskSchedule(r.Context(), key, cron, auditFor(r, "scheduled_task.schedule", "scheduled_task", key))
+	if err != nil {
+		a.egressError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, task)
+}
+
+// runScheduledTask is intentionally limited to the only task kind in this
+// release. The task row owns the lease; the subscription refresh service takes
+// that same lease so a scheduled and a manual run cannot overlap.
+func (a *API) runScheduledTask(w http.ResponseWriter, r *http.Request) {
+	repo, ok := a.repo.(scheduledTaskRepository)
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "scheduled tasks are unavailable", nil)
+		return
+	}
+	key := r.PathValue("task_key")
+	task, err := repo.ScheduledTask(r.Context(), key)
+	if err != nil {
+		a.egressError(w, r, err)
+		return
+	}
+	if task.Kind != proxysub.TaskKind {
+		fail(w, r, 422, "unsupported_task_kind", "this task kind cannot be triggered manually", nil)
+		return
+	}
+	service, ok := a.subscriptionService()
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
+		return
+	}
+	result, err := service.RefreshAll(r.Context(), auditFor(r, "proxy_subscription.refresh", "scheduled_task", key))
+	if err != nil && result.Run.ID == "" {
+		a.writeRefreshError(w, r, err)
+		return
+	}
+	updated, err := repo.ScheduledTask(r.Context(), key)
+	if err != nil {
+		a.egressError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"run": result.Run, "task": updated})
+}

@@ -8,7 +8,7 @@
 - **配置是快照，不是数据库连接**：核心拿到一份完整、可校验、可缓存的配置快照；控制面不可用时继续用快照服务。
 - **单一事实来源**：PostgreSQL 保存业务事实和控制面管理的期望状态；第一期状态码改写文件是显式外部输入，必须随部署备份；Caddy 和 Docker 是执行器；Prometheus 只保存指标，不保存计费事实。
 - **可恢复的编排**：所有部署、权重、实例状态写入数据库；控制面重启后按期望状态对账，而不是依赖内存。
-- **出站代理是控制面安全设施**：第三方代理协议、服务器地址和凭据只存在于控制面和 Xray 单例；核心只拿到内部 SOCKS5 端点、代理档案 ID 和启用状态。代理不可用时请求失败，不回退直连或改用其他档案。
+- **出站代理是控制面安全设施**：第三方代理协议、服务器地址和凭据只存在于控制面和 Xray 单例；核心只拿到内部 SOCKS5 端点、出站代理 ID 和启用状态。代理不可用时请求失败，不回退直连或改用其他出站代理。
 - **默认自动回收**：已确认部署中的退役核心在停止且 spool 清零后由控制面自动销毁，容器与状态目录不依赖常规手工 prune；异常、观测缺失或 spool 未清零的实例保留并告警。
 
 ## 命名约定
@@ -56,9 +56,9 @@ Caddy 只负责项目内 HTTP 路由和加权转发；TLS 终止、证书和公�
 | --- | --- | --- | --- |
 | Caddy | `caddy:2.11.9-alpine` | 项目内 HTTP 入口、`/v1/*` 加权转发、健康检查、SSE 刷新、管理 API 被 Go 调用 | 不终止 TLS（默认）、不解析请求体、不做模型改写、不做内容重试 |
 | Rust 核心 | 自建镜像 | 下游认证、模型映射、上游候选选择、出站代理选择、提交前重试、SSE 解析、用量提取、透传、排水、核心私有 usage spool、内部运行指标 | 不直连数据库、不管理容器、不读取控制面状态目录；内部 `/metrics` 仅供调试，不作为外部抓取合同 |
-| Go 控制面 | 自建镜像 | 管理 API、Web 静态站点、用量摄入、PostgreSQL、Caddy 协调、Docker 编排、出站代理档案、代理订阅抓取/解析/刷新、计划任务与 Xray 对账、Prometheus 指标 | 不转发 `/v1/*` 请求，不读取或重放核心 spool，不终止上游 TLS |
-| Xray | `ghcr.io/xtls/xray-core` 固定版本或 digest | 单例出站代理转换器；通过 gRPC API 接收代理档案，提供内部 SOCKS5 入站，按 `inboundTag -> outboundTag` 路由到第三方代理协议 | 不处理下游请求、不终止上游 TLS、不解析或注入上游 API Key、不保存代理档案事实、不发布宿主端口 |
-| PostgreSQL | `postgres:19.0-alpine` | 全局模型、上游绑定、出站代理档案、代理订阅、计划任务、下游 Key、核心版本/实例/部署、用量事实、审计 | 不作为代理热路径依赖 |
+| Go 控制面 | 自建镜像 | 管理 API、Web 静态站点、用量摄入、PostgreSQL、Caddy 协调、Docker 编排、出站代理、代理订阅抓取/解析/刷新、计划任务与 Xray 对账、Prometheus 指标 | 不转发 `/v1/*` 请求，不读取或重放核心 spool，不终止上游 TLS |
+| Xray | `ghcr.io/xtls/xray-core` 固定版本或 digest | 单例出站代理转换器；通过 gRPC API 接收出站代理，提供内部 SOCKS5 入站，按 `inboundTag -> outboundTag` 路由到第三方代理协议 | 不处理下游请求、不终止上游 TLS、不解析或注入上游 API Key、不保存出站代理事实、不发布宿主端口 |
+| PostgreSQL | `postgres:19.0-alpine` | 全局模型、上游绑定、出站代理、代理订阅、计划任务、下游 Key、核心版本/实例/部署、用量事实、审计 | 不作为代理热路径依赖 |
 | Prometheus | 外部 | 抓取 Go `/metrics`、存储指标 | 不作为计费或请求事实来源 |
 | Grafana | 外部 | 展示指标 | 不直连 PostgreSQL |
 | Docker Engine | 宿主机 | 运行 Compose 服务与动态核心容器 | 不参与请求路由决策 |
@@ -205,7 +205,7 @@ core/src/
   proxy/
     body.rs         有界请求体读取、一次性快照、模型改写
     routing.rs      名称路由（作用域 + 顺序）、系统模型查找、上游候选稳定排序
-    egress.rs       出站代理绑定、每档案 SOCKS5h 客户端、连接失败分类
+    egress.rs       出站代理绑定、每出站代理 SOCKS5h 客户端、连接失败分类
     upstream.rs     reqwest 客户端、URL/头构造、超时
     attempt.rs      单次尝试、状态分类、响应头处理
     retry.rs        重试判定、预算、退避
@@ -238,7 +238,7 @@ core/src/
 3. **语义提取**：解析 JSON，读取 `model`、`stream`、`stream_options`；非 JSON 端点跳过模型改写。
 4. **模型、Key 权限与候选**：按公开 `model_id` 查找全局模型；模型不存在或禁用返回 404。模型存在后检查 Key 的 `allowed_models`：空数组拒绝所有模型，`["*"]` 允许全部，其他按 `model_id` 精确匹配；不允许返回 403 `model_not_allowed`。候选来自启用的 `upstream_models` 绑定，要求上游启用，绑定代理时还要求对应 `egress_proxies[]` 启用且可用；按 `upstream_id`、`upstream_model_id` 升序逐个尝试；没有启用候选返回 503 `no_upstream_available`，不猜测其他上游。
 5. **改写**：发往上游的模型 ID = 绑定的 `upstream_model_id`（唯一的命名转换层）；替换 `model`，更新 `Content-Length`，保留其他字段；流式 `chat.completions` 默认注入 `include_usage`，客户端已设置同一字段或数据面开关 `stream_usage_injection` 为 `false` 时跳过。
-6. **尝试**：构造上游 URL、认证头、透传头；未绑定代理时直连，绑定代理时使用该档案的 SOCKS5h 客户端经 Xray 发送。绑定代理时 `connect_timeout_ms` 覆盖 SOCKS5 握手和经隧道完成的上游 TLS 握手；等待响应头；分类状态。
+6. **尝试**：构造上游 URL、认证头、透传头；未绑定代理时直连，绑定代理时使用该出站代理的 SOCKS5h 客户端经 Xray 发送。绑定代理时 `connect_timeout_ms` 覆盖 SOCKS5 握手和经隧道完成的上游 TLS 握手；等待响应头；分类状态。
 7. **提交闸门**：
    - 非流式：在 1 MiB 内缓冲并检查；通过后提交状态、头和缓冲；剩余体继续透传。
    - 流式：增量解析 SSE；在首个语义增量前不提交；错误事件触发重试；增量到达后提交并原样透传。
@@ -454,7 +454,7 @@ core/src/
 
 `usage.token` 必须等于控制面的 `CORE_CONTROL_TOKEN`；core 只把这个值用于 `/internal/v1/usage/batch`，不得用于任何其他接口。
 
-`egress_proxies[].endpoint` 必须是本项目 Xray 单例的 SOCKS5 入站；第三方代理协议、服务器地址、凭据和 Xray API 地址不进入 core 快照。`egress_proxies[].enabled` 是控制面计算后的有效路由资格：管理员启用、来源状态为 `active` 且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面保留仍被上游引用的不可用档案项，避免悬空引用；恢复后通过新 revision 将 `enabled` 置回 `true`。`upstreams[].egress_proxy_id` 为空或缺失表示直连；非空时必须引用同一快照中的代理档案。绑定档案 `enabled=false` 的上游不进入候选，core 不回退直连或改用其他档案。
+`egress_proxies[].endpoint` 必须是本项目 Xray 单例的 SOCKS5 入站；第三方代理协议、服务器地址、凭据和 Xray API 地址不进入 core 快照。`egress_proxies[].enabled` 是控制面计算后的有效路由资格：管理员启用、来源状态为 `active` 且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面保留仍被上游引用的不可用出站代理项，避免悬空引用；恢复后通过新 revision 将 `enabled` 置回 `true`。`upstreams[].egress_proxy_id` 为空或缺失表示直连；非空时必须引用同一快照中的出站代理。绑定出站代理 `enabled=false` 的上游不进入候选，core 不回退直连或改用其他出站代理。
 
 ```mermaid
 sequenceDiagram
@@ -787,7 +787,7 @@ server/
     cost/            价格匹配与费用计算
     modelglob/       受限 Glob 匹配、重叠判定与名称 advisory 键
     pricesource/     受控报价源适配、名称归一化与内嵌版本化数据集
-    egress/          出站代理档案、延迟端口分配、来源状态、Xray 期望状态（第二期）
+    egress/          出站代理、延迟端口分配、来源状态、Xray 期望状态（第二期）
     proxyimport/     Raw URI/Base64/Clash 解析、节点规范化与计划刷新差异
     scheduler/       计划任务领取、租约、退避与运行记录
     xray/            Xray gRPC 客户端、入站/出站/路由与 XHTTP/XMUX 对账（第二期）
@@ -834,16 +834,22 @@ server/
 | GET/PUT | `/api/upstreams/{id}/model-policy` | 查看/替换上游模型白名单和黑名单 |
 | POST | `/api/upstreams/{id}/test` | 测试上游 |
 | PUT/DELETE | `/api/upstreams/{id}/models/{model_id}/price` | 编辑或移除上游价格覆盖 |
-| GET/POST | `/api/egress-proxies` | 出站代理档案列表/新增 |
+| GET/POST | `/api/egress-proxies` | 出站代理列表/新增 |
 | GET/PUT/DELETE | `/api/egress-proxies/{id}` | 出站代理详情/编辑/删除；被上游引用时删除返回 `409` |
 | POST | `/api/egress-proxies/{id}/test` | 通过该代理测试受控目标 |
-| GET/POST | `/api/proxy-subscriptions` | 代理订阅列表/新增；URL 只写不读 |
+| GET/POST | `/api/proxy-subscriptions` | 代理订阅列表/新增；列表只返回域名脱敏 URL |
 | GET/PUT/DELETE | `/api/proxy-subscriptions/{id}` | 订阅详情/编辑/删除；任一点被上游绑定时删除返回 `409` |
 | POST | `/api/proxy-subscriptions/{id}/refresh` | 立即刷新一个订阅；与计划任务共用租约 |
-| GET | `/api/proxy-subscriptions/{id}/runs` | 最近刷新记录；默认 20 条，最多 100 条 |
+| GET | `/api/proxy-subscriptions/{id}/url` | 显式回显完整 URL；不可缓存并写审计 |
+| GET | `/api/plan-tasks` | 服务端计划任务类型目录；前端按目录渲染标签、分组和触发能力 |
+| GET | `/api/scheduled-tasks` | 全局订阅更新任务、cron 频率与状态 |
+| GET | `/api/scheduled-task-runs` | 全局任务聚合执行记录；默认 100 条，最多 500 条 |
+| GET | `/api/scheduled-tasks/{key}/runs` | 指定任务执行记录 |
+| PATCH | `/api/scheduled-tasks/{key}` | 更新全局 cron 频率并同步全部订阅兼容投影 |
+| POST | `/api/scheduled-tasks/{key}/run` | 手动运行代理订阅刷新任务 |
 | POST | `/api/proxy-subscriptions/validate` | 抓取并解析候选订阅，返回脱敏预览，不写库 |
 | POST | `/api/proxy-imports/preview` | 预览手工粘贴的 Raw/Base64/Clash 节点 |
-| POST | `/api/proxy-imports` | 提交批量导入，有效行创建为停用档案，允许部分成功 |
+| POST | `/api/proxy-imports` | 提交批量导入，有效行创建为停用出站代理，允许部分成功 |
 | GET | `/api/prices` | 查看当前上游价格覆盖 |
 | GET | `/api/price-sources` | 查看受控价格源 |
 | POST | `/api/price-sources/{source_id}/sync` | 获取价格报价批次 |
@@ -895,26 +901,26 @@ api config export --instance <instance_id> > "$CORE_STATE_HOST_DIR/<instance_id>
 
 ### Xray 出站代理对账
 
-- 出站代理档案保存在 PostgreSQL；控制面是 Xray 的唯一写入者，管理员 API 和浏览器不直接连接 Xray。
+- 出站代理保存在 PostgreSQL；控制面是 Xray 的唯一写入者，管理员 API 和浏览器不直接连接 Xray。
 - Xray 是 Compose 声明服务，控制面不创建、删除或重启其容器。启动配置只包含 gRPC API、默认 blackhole、`stats` app、`policy.system` 统计开关和日志/路由骨架；不存在默认直连 outbound。
-- 每个档案首次被启用或被上游绑定时分配稳定的内部 SOCKS5 入站端口（来自 `XRAY_PROXY_PORT_MIN`–`XRAY_PROXY_PORT_MAX`，持久化并在删除后回收），使用稳定 tag，例如 `egress:<profile_id>:in` 和 `egress:<profile_id>:out`。从未启用或绑定过的库存不占端口；端口一旦分配，停用或解绑后仍保留，只有删除才释放；被绑定档案在绑定时取得端口，保证核心快照端点非空。
-- 控制面通过 `HandlerService` 增加/删除 SOCKS5 入站和协议出站，通过 `RoutingService` 维护 `inboundTag -> outboundTag` 规则（每次发布完整替换规则集，不追加）。`StatsService` 只在 `stats` app 与 `policy.system.statsInboundUplink/statsOutboundUplink` 开启时才有可读计数；否则 `GetStats` 返回 `NotFound`，档案状态一律以对账结果为准，不使用统计推断可用性。
-- 控制面启动、Xray 重启和档案变更后读取 Xray 的 inbound/outbound 列表，补齐缺失项、移除不属于期望状态的 `egress:` 标签，验证路由后才把档案标记为 `ready`。`swapping` 期间被路由引用的 `:staged` 属于期望状态，不作为孤儿清理。数据库是期望状态，Xray 运行态可重建。
-- 交换序列之外的增加、删除和对账失败，或配置无法应用到 Xray 时，档案进入 `degraded` 并告警、递增 revision；绑定它的上游不再进入候选，已建立连接继续使用，新请求返回 `503 no_upstream_available`。从对账失败到核心应用降低 `enabled` 的 revision 之间，新请求仍可能选中该上游并按 `connect_error` 重试。不得自动重启 Xray 作为常规配置手段，也不得切换到直连或其他档案。
-- 档案的服务器、凭据、传输或 TLS 变更通过 Xray API 应用到同一入站端点，不要求 core 重新加载配置。`swapping` 期间有效资格保持为启用，因此不递增 revision；只有当快照中该档案的有效 `enabled` 值或端点发生变化时才递增配置 revision，以便发布有效的 `enabled` 值。触发条件按计算值判定：`enabled` 从 false 变为 true（管理员启用、来源状态为 `active` 且运行态为 `ready`，或进入 `ready`/`swapping` 且管理员启用）、从 true 变为 false（管理员停用、来源状态变为 `missing`，或离开 `ready`/`swapping`）、以及端点变化都触发发布；`ready` ↔ `swapping` 期间 `enabled` 保持 true，因此不递增。
-- Xray 没有可用的同 tag 原地 `AlterOutbound` 实现，也不能重复添加同 tag 出站；变更按固定顺序执行：新增 `egress:<id>:out:staged` → 把 `inboundTag -> outboundTag` 路由切到 `:staged` → 删除旧 `egress:<id>:out` → 以稳定 tag `egress:<id>:out` 新增新出站 → 路由切回 `egress:<id>:out` → 删除 `:staged`。路由规则以完整规则集替换发布（单次调用、不追加），按 `inboundTag` 与该档案的 `egress:<id>:out` tag 匹配；替换后读取 `ListRule` 确认指向预期出站才推进交换阶段，不得先删后加，避免入站落入默认 `blackhole`。交换进行中的档案在数据库中标记为 `swapping` 并记录交换阶段 `swap_phase`（`staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`）。对账按 `swap_phase` 推进：`:staged` 存在且阶段早于 `route_stable` 时必须继续推进，不作为孤儿清理。只有 `swap_phase = route_stable`、`egress:<id>:out` 已存在且路由已指向它时才允许删除 `:staged` 并把档案标记为 `ready`。任何一步失败或崩溃后，被路由引用的出站都不被删除；档案保持 `swapping`，下次对账从已记录的 `swap_phase` 继续推进，已存在请求继续由路由当前指向的出站承载。只有连续多次对账仍无法推进、或发现路由指向不存在的出站时才标记 `degraded` 并递增 revision；承载流量的 tag 从不先删后加，因此不存在无出站可用的空窗期。
-- 档案被上游引用时删除返回 `409`；禁用后其 Xray 入站/出站被移除，绑定上游没有候选；启用后由对账恢复。历史用量保留原 `egress_proxy_id`，删除档案不重写历史。
+- 每个出站代理首次被启用或被上游绑定时分配稳定的内部 SOCKS5 入站端口（来自 `XRAY_PROXY_PORT_MIN`–`XRAY_PROXY_PORT_MAX`，持久化并在删除后回收），使用稳定 tag，例如 `egress:<profile_id>:in` 和 `egress:<profile_id>:out`。从未启用或绑定过的库存不占端口；端口一旦分配，停用或解绑后仍保留，只有删除才释放；被绑定出站代理在绑定时取得端口，保证核心快照端点非空。
+- 控制面通过 `HandlerService` 增加/删除 SOCKS5 入站和协议出站，通过 `RoutingService` 维护 `inboundTag -> outboundTag` 规则（每次发布完整替换规则集，不追加）。`StatsService` 只在 `stats` app 与 `policy.system.statsInboundUplink/statsOutboundUplink` 开启时才有可读计数；否则 `GetStats` 返回 `NotFound`，出站代理状态一律以对账结果为准，不使用统计推断可用性。
+- 控制面启动、Xray 重启和出站代理变更后读取 Xray 的 inbound/outbound 列表，补齐缺失项、移除不属于期望状态的 `egress:` 标签，验证路由后才把出站代理标记为 `ready`。`swapping` 期间被路由引用的 `:staged` 属于期望状态，不作为孤儿清理。数据库是期望状态，Xray 运行态可重建。
+- 交换序列之外的增加、删除和对账失败，或配置无法应用到 Xray 时，出站代理进入 `degraded` 并告警、递增 revision；绑定它的上游不再进入候选，已建立连接继续使用，新请求返回 `503 no_upstream_available`。从对账失败到核心应用降低 `enabled` 的 revision 之间，新请求仍可能选中该上游并按 `connect_error` 重试。不得自动重启 Xray 作为常规配置手段，也不得切换到直连或其他出站代理。
+- 出站代理的服务器、凭据、传输或 TLS 变更通过 Xray API 应用到同一入站端点，不要求 core 重新加载配置。`swapping` 期间有效资格保持为启用，因此不递增 revision；只有当快照中该出站代理的有效 `enabled` 值或端点发生变化时才递增配置 revision，以便发布有效的 `enabled` 值。触发条件按计算值判定：`enabled` 从 false 变为 true（管理员启用、来源状态为 `active` 且运行态为 `ready`，或进入 `ready`/`swapping` 且管理员启用）、从 true 变为 false（管理员停用、来源状态变为 `missing`，或离开 `ready`/`swapping`）、以及端点变化都触发发布；`ready` ↔ `swapping` 期间 `enabled` 保持 true，因此不递增。
+- Xray 没有可用的同 tag 原地 `AlterOutbound` 实现，也不能重复添加同 tag 出站；变更按固定顺序执行：新增 `egress:<id>:out:staged` → 把 `inboundTag -> outboundTag` 路由切到 `:staged` → 删除旧 `egress:<id>:out` → 以稳定 tag `egress:<id>:out` 新增新出站 → 路由切回 `egress:<id>:out` → 删除 `:staged`。路由规则以完整规则集替换发布（单次调用、不追加），按 `inboundTag` 与该出站代理的 `egress:<id>:out` tag 匹配；替换后读取 `ListRule` 确认指向预期出站才推进交换阶段，不得先删后加，避免入站落入默认 `blackhole`。交换进行中的出站代理在数据库中标记为 `swapping` 并记录交换阶段 `swap_phase`（`staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`）。对账按 `swap_phase` 推进：`:staged` 存在且阶段早于 `route_stable` 时必须继续推进，不作为孤儿清理。只有 `swap_phase = route_stable`、`egress:<id>:out` 已存在且路由已指向它时才允许删除 `:staged` 并把出站代理标记为 `ready`。任何一步失败或崩溃后，被路由引用的出站都不被删除；出站代理保持 `swapping`，下次对账从已记录的 `swap_phase` 继续推进，已存在请求继续由路由当前指向的出站承载。只有连续多次对账仍无法推进、或发现路由指向不存在的出站时才标记 `degraded` 并递增 revision；承载流量的 tag 从不先删后加，因此不存在无出站可用的空窗期。
+- 出站代理被上游引用时删除返回 `409`；禁用后其 Xray 入站/出站被移除，绑定上游没有候选；启用后由对账恢复。历史用量保留原 `egress_proxy_id`，删除出站代理不重写历史。
 - Xray API 不提供认证，安全依赖 `xray-control` 网络隔离和只绑定该网络地址；核心不加入该网络。
 
 ### 代理订阅与计划刷新
 
 - XP 的订阅可以返回 Raw URI、Base64 和 Clash YAML。控制面抓取后统一解析、规范化并去重，再与上一次成功快照做差异；一次刷新在一个事务内应用，失败保留上一次成功结果。
 - 订阅和手工节点都写入 `egress_proxies`。订阅节点来源为 `subscription`，身份是订阅与规范化显示名；手工节点来源为 `manual`，身份是协议、服务器、端口、传输/TLS 与凭据的规范化哈希。新增节点默认停用，连接字段只由刷新写入。
-- 新增节点创建为停用档案；已有节点原地更新服务器、端口、凭据、传输和 TLS，已启用档案走 staged swap；消失节点标记 `missing`、停用并移出 Xray，保留档案行和上游绑定；`missing` 状态禁止启用，重新出现的节点保持停用。被绑定节点缺失时上游没有候选，不回退直连。
-- 订阅 URL 使用 `MASTER_KEY` 加密，API 只返回脱敏值。抓取默认只允许 `https`，仅 `ALLOW_PRIVATE_UPSTREAMS=true` 时允许 `http` 和私网；使用 10 秒超时、最多 3 次重定向、2 MiB 响应体和并发上限。
-- 计划任务在 API 进程内运行 30 秒 ticker，通过 PostgreSQL 行锁/租约领取到期任务；首个版本每个订阅对应一条 `proxy.subscription.refresh`。成功后按订阅间隔加 0–10% 抖动，失败按 30 秒 → 2 分钟 → 10 分钟退避并封顶订阅间隔；运行记录保留 30 天。
-- XHTTP/XMUX 作为档案传输字段进入 Xray `xhttpSettings`；XHTTP 仅对 VLESS 开放，REALITY+XHTTP 必须可用。SS2022 Clash 的 `smux` 属于 Mihomo 客户端策略，解析后忽略，不写入档案。
-- `系统 -> 代理` 是订阅和档案的唯一管理入口；Upstreams 只保留 `egress_proxy_id` 绑定选择器和跳转链接。
+- 新增节点创建为停用出站代理；已有节点原地更新服务器、端口、凭据、传输和 TLS，已启用出站代理走 staged swap；消失节点标记 `missing`、停用并移出 Xray，保留出站代理行和上游绑定；`missing` 状态禁止启用，重新出现的节点保持停用。被绑定节点缺失时上游没有候选，不回退直连。
+- 订阅 URL 使用 `MASTER_KEY` 加密，列表/详情只返回保留域名和端口的脱敏值；完整 URL 仅由显式回显端点返回并写审计。抓取默认只允许 `https`，仅 `ALLOW_PRIVATE_UPSTREAMS=true` 时允许 `http` 和私网；使用 10 秒超时、最多 3 次重定向、2 MiB 响应体和并发上限。
+- 计划任务在 API 进程内运行 30 秒 ticker，通过 PostgreSQL 行锁/租约领取到期任务；首个版本只有一条全局 `proxy.subscription.refresh` 任务，`subject_id` 为空。频率由 `scheduled_tasks.cron_expression` 的五段 UTC cron 决定；订阅页和任务页写同一行，`interval_seconds` 只保留为兼容/退避投影。一次执行刷新全部启用订阅，并在一条运行记录中汇总计数；成功后取 cron 的下一次匹配时间，失败按 30 秒 → 2 分钟 → 10 分钟退避并封顶兼容间隔；手动运行未到期时不改变计划。运行记录保留 30 天。
+- XHTTP/XMUX 作为出站代理传输字段进入 Xray `xhttpSettings`；XHTTP 仅对 VLESS 开放，REALITY+XHTTP 必须可用。SS2022 Clash 的 `smux` 属于 Mihomo 客户端策略，解析后忽略，不写入出站代理。
+- `系统 -> 代理` 是订阅和代理列表的唯一管理入口，包含「添加的代理」与可筛选的「全部代理」；`系统 -> 计划任务` 只展示一条全局“订阅更新”任务、聚合执行记录、频率编辑和手动运行入口；Upstreams 只保留 `egress_proxy_id` 绑定选择器和跳转链接。
 
 ### 用量摄入
 
@@ -939,8 +945,8 @@ flowchart LR
 - 在单个 PostgreSQL 事务中执行多行 `INSERT ... ON CONFLICT (event_id) DO NOTHING`，提交成功后才返回 `202`；数据库不可用返回 `503`，核心保留 spool 重试。
 - `422` 必须带 `events[<index>].<field>` 路径；核心隔离/丢弃单条无效事件，重新组批发送剩余事件，推进处理位点并增加 `usage_send_total{result="dropped"}`；无法定位单条事件时返回 `400`，核心不得推进位点。
 - 费用在写入前按模型当前计费计算；未知价格写 `NULL`。
-- 第二期按 `coalesce(resolved_model, requested_model)` 和 `upstream_id` 选择价格档案：存在该 `(model_id, upstream_id)` 的整份上游覆盖时使用覆盖，否则用全局默认档案。`resolved_model` 缺失或不在当前配置中时回退 `requested_model`；仍无匹配则 `cost_usd` 为 `NULL` 并告警。应用时的 `price_revision_id` 写入用量事实；改价不重算历史。
-- 第二期事件保存 `egress_mode` 和 `egress_proxy_id`；代理 ID 是历史归因，不要求当前仍是有效档案。删除代理档案、禁用或改绑不重写历史费用和归因。
+- 第二期按 `coalesce(resolved_model, requested_model)` 和 `upstream_id` 选择价格档案：存在该 `(model_id, upstream_id)` 的整份上游覆盖时使用覆盖，否则用全局默认价格档案。`resolved_model` 缺失或不在当前配置中时回退 `requested_model`；仍无匹配则 `cost_usd` 为 `NULL` 并告警。应用时的 `price_revision_id` 写入用量事实；改价不重算历史。
+- 第二期事件保存 `egress_mode` 和 `egress_proxy_id`；代理 ID 是历史归因，不要求当前仍是有效出站代理。删除出站代理、禁用或改绑不重写历史费用和归因。
 - Prometheus 指标在事务提交后更新；数据库失败另有失败计数。
 
 ### Caddy 协调
@@ -1742,7 +1748,7 @@ networks:
 
 - `socket-proxy` 是推荐的收敛方式；`CONTAINERS=1` 配合 `POST=1` 覆盖创建与删除接口，`ALLOW_START`、`ALLOW_STOP`、`ALLOW_RESTARTS` 控制容器状态操作。如果暂时直接挂载 socket，风险更高，必须保证 API 不暴露公网。
 - `xray` 是 Compose 声明的单例，使用固定镜像或 digest；不发布宿主端口，不加入 `edge` 或 `data`。`bootstrap.json` 只包含 gRPC API、默认 blackhole、`stats` app 和日志/路由骨架；API 绑定 `xray-control` 静态地址 `10.42.0.10:10085`，且 `api.services` 必须列出 `HandlerService`、`RoutingService` 和 `StatsService`，否则运行时增删或统计会返回未实现。SOCKS5 入站由控制面通过 API 动态创建。
-- `xray`、`egress`、`xray-control`、`XRAY_*` 变量、`api` 的 `xray` 依赖和 `CORE_NETWORKS` 中的 `token_ne_egress` 都属于第二期；一期 compose 不声明它们，也不需要 `XRAY_IMAGE`。第二期部署必须把 `CORE_NETWORKS` 显式设为包含 `token_ne_egress`；控制面在启用出站代理前必须验证目标实例实际已加入 `egress` 网络（`CORE_NETWORKS` 包含 `token_ne_egress` 且容器网络列表含该网络），仅验证网络对象存在不算通过。未满足时拒绝启用档案，且不把绑定代理的上游及其 `upstream_models` 关系写入该实例的快照，也不给该实例正权重。
+- `xray`、`egress`、`xray-control`、`XRAY_*` 变量、`api` 的 `xray` 依赖和 `CORE_NETWORKS` 中的 `token_ne_egress` 都属于第二期；一期 compose 不声明它们，也不需要 `XRAY_IMAGE`。第二期部署必须把 `CORE_NETWORKS` 显式设为包含 `token_ne_egress`；控制面在启用出站代理前必须验证目标实例实际已加入 `egress` 网络（`CORE_NETWORKS` 包含 `token_ne_egress` 且容器网络列表含该网络），仅验证网络对象存在不算通过。未满足时拒绝启用出站代理，且不把绑定代理的上游及其 `upstream_models` 关系写入该实例的快照，也不给该实例正权重。
 - Compose 负责控制面、数据库、Caddy、Xray 单例、网络和持久卷，不声明 core service；启动时控制面登记自身产品版本，并自动通过 Docker Engine API 部署精确同版本的 core。
 - Go 创建的容器不发布端口，加入 `CORE_NETWORKS` 指定的网络（一期为 `edge`、`core-control`，第二期追加 `egress`），使用容器名作为 Caddy 上游 `dial`；容器同时带 `com.docker.compose.project`、`com.docker.compose.service`、`com.docker.compose.oneoff` 等标签，因此属于 Compose 项目成员，但不是 Compose 文件声明的 service。`docker compose down --remove-orphans` 会停止整个项目，不是单实例清理入口；`docker compose up` 不会重建它们。
 - Caddy 启动脚本在有 `/config/caddy/autosave.json` 时使用 `--resume`，否则加载 `bootstrap.json`：管理 API 使用 Unix socket，`/internal/*` 返回 404，空核心池的 `/v1/*` fail-closed 返回 503；Go 启动后装载完整受控配置并对账。
@@ -1804,7 +1810,7 @@ networks:
 
 1. 外部 TLS 反向代理已运行，并把 HTTP 请求转发到宿主 loopback 的 Caddy 端口。
 2. `postgres` 健康。
-3. （仅第二期）`xray` 启动，gRPC API 在 `xray-control` 可达；控制面启动后对账已有代理档案。Xray 不可用不阻断直连上游和管理 API；一期清单不含此步。
+3. （仅第二期）`xray` 启动，gRPC API 在 `xray-control` 可达；控制面启动后对账已有出站代理。Xray 不可用不阻断直连上游和管理 API；一期清单不含此步。
 4. `api` 迁移数据库、引导管理员、启动 HTTP 和指标端口、启动协调器。
 5. `caddy` 启动（默认 HTTP），初始 `/v1/*` 返回 503；Go 装载完整配置。
 6. 控制面自动登记自身产品版本，并按该精确版本创建动态 core；core 拉取配置后，控制面确认成功控制才将它加入 Caddy 上游。没有成功控制记录的实例不得接流量；手动 override 只用于已登记实例的紧急恢复。
@@ -1883,8 +1889,8 @@ networks:
 | 上游不可用 | 核心按候选重试；重试耗尽后按策略改写成 503，原始状态记录在请求事实中 | 指标和请求记录可见 | 修复上游或调整候选 |
 | Docker API 不可用 | 现有核心继续运行 | 无法部署/排水 | 恢复 socket proxy；对账 |
 | Xray 不可用或重启 | 绑定代理的上游请求按连接失败重试，耗尽后返回 503；直连上游不受影响 | 出错、对账失败 | 恢复 Xray；控制面重新对账；不回退直连 |
-| Xray API 应用失败 | 交换序列内的单步失败保持 `swapping` 并按 `swap_phase` 重试；连续多次对账仍无法推进或发现路由指向不存在的出站时 `degraded`，绑定上游没有候选 | 档案状态和告警可见 | 修复 API/配置后重试对账；不得改用其他档案或直连 |
-| 出站代理凭据错误或代理拒绝连接 | 只用该档案的上游失败，按连接错误处理 | 测试和对账状态可见 | 更新档案凭据；更新成功后无需重启 core |
+| Xray API 应用失败 | 交换序列内的单步失败保持 `swapping` 并按 `swap_phase` 重试；连续多次对账仍无法推进或发现路由指向不存在的出站时 `degraded`，绑定上游没有候选 | 出站代理状态和告警可见 | 修复 API/配置后重试对账；不得改用其他出站代理或直连 |
+| 出站代理凭据错误或代理拒绝连接 | 只用该出站代理的上游失败，按连接错误处理 | 测试和对账状态可见 | 更新出站代理凭据；更新成功后无需重启 core |
 | 自动销毁失败 | 容器和状态目录保留，不影响数据面 | 指标/审计标记失败 | 检查 Docker/权限；退避重试或手工 prune |
 | 配置推送失败 | 核心用旧配置；新请求可能路由到旧模型 | 部署阻塞 | 修复网络/Token；重试推送 |
 | 用量 spool 满 | 代理不受影响 | 控制面可见 `spool_dropped_total` 和最早未确认时间 | 提高容量、恢复控制面、降低请求量；评估是否引入外部队列 |
@@ -1958,6 +1964,12 @@ networks:
 | `token_ne_xray_api_apply_total` | counter | result |
 | `token_ne_xray_reconcile_total` | counter | result |
 | `token_ne_egress_proxy_requests_total` | counter | core_version, proxy, status |
+| `token_ne_proxy_subscription_refresh_total` | counter | result, trigger |
+| `token_ne_proxy_subscription_refresh_duration_seconds` | histogram | result, trigger |
+| `token_ne_proxy_subscription_refresh_nodes_total` | counter | change |
+| `token_ne_proxy_subscription_fetch_errors_total` | counter | class |
+| `token_ne_scheduled_task_lease_conflicts_total` | counter | kind |
+| `token_ne_egress_port_allocation_failures_total` | counter | - |
 | `token_ne_caddy_apply_total` | counter | result |
 | `token_ne_db_pool_connections` | gauge | state |
 
@@ -2013,7 +2025,7 @@ networks:
 - 控制面停机，继续产生用量；恢复后由 core 重放且不重复。
 - `/v1/models` 和 `/v1/models/{model}` 通过官方 schema 校验。
 - 控制面重启后对账。
-- 创建代理档案并绑定上游，mock 正向代理观察到连接；停止 Xray 后请求失败且没有直连回退，恢复后对账恢复。
+- 创建出站代理并绑定上游，mock 正向代理观察到连接；停止 Xray 后请求失败且没有直连回退，恢复后对账恢复。
 - Prometheus 抓取和 Grafana 数据源冒烟（可选）。
 
 ### CI 门禁
@@ -2085,7 +2097,7 @@ token-ne/
 - Caddy 配置使用稳定 `@id`，可增加更多路由和策略。
 - Docker 编排已经抽象为实例生命周期，可替换为独立控制器。
 - 出站代理在第二期实现：单例 Xray、控制面 gRPC 对账、上游绑定和 `egress_proxy` 能力协商。
-- 代理订阅、批量导入、延迟端口分配、XHTTP/XMUX 和通用计划任务是下一层扩展，契约见 [`specs/proxy-subscription/SPEC.md`](./specs/proxy-subscription/SPEC.md)；当前实现尚未包含这些能力。
+- 代理订阅、批量导入、延迟端口分配、XHTTP/XMUX 和通用计划任务已按 [`specs/proxy-subscription/SPEC.md`](./specs/proxy-subscription/SPEC.md) 实现；真实 XP 订阅与 Compose 全栈验证仍待部署环境执行。
 
 ### 第二期模型路由
 
@@ -2095,17 +2107,17 @@ token-ne/
 
 ### 第二期出站代理
 
-控制面保存出站代理档案，Xray 单例在 Compose 中运行。控制面是 Xray 的唯一写入者，通过 gRPC `HandlerService`、`RoutingService` 和 `StatsService` 增加/删除 SOCKS5 入站、协议出站和路由规则，并在启动、Xray 重启和变更后对账。数据库是期望状态，Xray 运行态可重建。
+控制面保存出站代理，Xray 单例在 Compose 中运行。控制面是 Xray 的唯一写入者，通过 gRPC `HandlerService`、`RoutingService` 和 `StatsService` 增加/删除 SOCKS5 入站、协议出站和路由规则，并在启动、Xray 重启和变更后对账。数据库是期望状态，Xray 运行态可重建。
 
-出站代理协议支持 HTTP CONNECT、SOCKS5、Shadowsocks、VMess、VLESS 和 Trojan；到代理服务器的 TLS 由档案的 TLS 选项表达，不单独作为协议值；传输和 TLS 选项按协议枚举。第三方代理服务器地址、协议细节和凭据只存在于控制面和 Xray outbound，不进入 core 快照。核心只拿到内部 `socks5h://<xray>:<port>` 端点、代理档案 ID 和启用状态。
+出站代理协议支持 HTTP CONNECT、SOCKS5、Shadowsocks、VMess、VLESS 和 Trojan；到代理服务器的 TLS 由出站代理的 TLS 选项表达，不单独作为协议值；传输和 TLS 选项按协议枚举。第三方代理服务器地址、协议细节和凭据只存在于控制面和 Xray outbound，不进入 core 快照。核心只拿到内部 `socks5h://<xray>:<port>` 端点、出站代理 ID 和启用状态。
 
-`egress_proxies` 是配置快照的完整函数；被禁用、对账失败或不可用的代理绑定的上游不进入候选。核心不得回退直连或改用其他代理档案。Xray 启动配置只有 API、blackhole 和路由骨架，未匹配流量不能直连。
+`egress_proxies` 是配置快照的完整函数；被禁用、对账失败或不可用的代理绑定的上游不进入候选。核心不得回退直连或改用其他出站代理。Xray 启动配置只有 API、blackhole 和路由骨架，未匹配流量不能直连。
 
-旧核心未声明 `egress_proxy` 时，快照必须省略绑定代理的上游及其 `upstream_models` 关系，不得把 `egress_proxy_id` 置空后保留该上游；部署中存在绑定代理的上游时，旧核心不能获得正权重。代理档案删除、禁用、对账失败和 Xray 不可用都不重写历史用量中的 `egress_proxy_id`。
+旧核心未声明 `egress_proxy` 时，快照必须省略绑定代理的上游及其 `upstream_models` 关系，不得把 `egress_proxy_id` 置空后保留该上游；部署中存在绑定代理的上游时，旧核心不能获得正权重。出站代理删除、禁用、对账失败和 Xray 不可用都不重写历史用量中的 `egress_proxy_id`。
 
 ### 第二期模型、价格与出站代理数据扩展
 
-第二期新增事实仍由控制面和 PostgreSQL 持有；目录、报价和出站代理档案不进入 core 请求热路径，只有已审核的路由、策略、能力信息和内部代理端点进入配置快照，价格修订由控制面在用量摄入时选择。以下表结构表达数据边界，实际迁移时必须保持同一主键、唯一性和原子应用语义。
+第二期新增事实仍由控制面和 PostgreSQL 持有；目录、报价和出站代理不进入 core 请求热路径，只有已审核的路由、策略、能力信息和内部代理端点进入配置快照，价格修订由控制面在用量摄入时选择。以下表结构表达数据边界，实际迁移时必须保持同一主键、唯一性和原子应用语义。
 
 ```sql
 create table upstream_model_catalog (
@@ -2299,6 +2311,7 @@ create table scheduled_tasks (
   kind text not null,
   subject_id uuid,
   interval_seconds int not null check (interval_seconds between 30 and 604800),
+  cron_expression text not null default '0 * * * *',
   enabled boolean not null default true,
   next_run_at timestamptz,
   lease_until timestamptz,
@@ -2354,6 +2367,6 @@ create index usage_events_egress_proxy_time
 - 第二期迁移为 `usage_events` 增加可空的 `resolved_model`、`price_revision_id`、`egress_mode` 和 `egress_proxy_id`，并为 `resolved_model`、`egress_proxy_id` 建查询索引。成功路由并选中上游的第二期事件必须带请求模型名、解析模型、实际上游模型名、上游 ID，以及 `egress_mode`（`proxy` 时还必须带 `egress_proxy_id`）；第一期与未完成路由的本地错误事件可以省略。摄入不因 `resolved_model` 或 `egress_proxy_id` 不在当前配置中而丢弃事件：按当前配置解析失败时只告警并回退 `requested_model` 选价。首次摄入在同一事件事务中计算 `cost_usd` 并保存实际价格修订。旧事件继续使用原有归因，按 `event_id` 重复投递保留已写入的费用和修订。
 - 路由规则和当前上游覆盖会阻塞删除其目标。删除 Model 还需先移除能力。删除 Upstream 时其能力、目录、策略和目录同步记录随之清理。`price_revisions` 的模型和上游标识是历史快照，删除实体后继续保留。
 - 出站代理凭据使用 `MASTER_KEY` 做 AES-256-GCM 加密，创建和更新时接收一次明文、之后只写不读；API 响应、日志、审计和 core 快照不出现代理凭据。`server`、`port`、`transport` 和 `tls` 只用于控制面生成 Xray outbound，不进入 core 快照；`transport` 和 `tls` 只保存非秘密选项，私钥、密码和 token 必须进入 `credentials_ciphertext`。
-- `egress_proxies.inbound_port` 由控制面在首次启用或被上游绑定时分配，此后在配置范围内持久化；端口只在该档案的 Xray 运行态清理完成后回收。`runtime_state` 是对账观测，不是期望状态；管理员期望启用状态以数据库 `enabled` 为准，`source_state` 记录订阅来源是否仍出现；core 快照中的 `egress_proxies[].enabled` 是管理员状态、`source_state` 与 `runtime_state` 计算后的有效资格：管理员启用、`source_state = active` 且（`runtime_state = ready`，或 `runtime_state = swapping` 且路由指向已存在的出站）时为 `true`，其余状态为 `false`。`swapping` 期间有效资格保持为启用但不进入 `ready`，这类状态变化不发布新 revision；只有 `runtime_state = swapping` 时 `swap_phase` 有值，进入 `ready`、`degraded` 或 `disabled` 时清空。管理员禁用档案或对账确认其入站/出站已被移除时 `runtime_state = disabled`；重新启用后回到 `pending`，由对账推进到 `ready`。
-- `upstreams.egress_proxy_id` 使用 `on delete restrict`，删除仍被上游引用的档案由 API 返回 `409`；禁用档案不解除绑定，但绑定上游没有候选。
-- `usage_events.egress_proxy_id` 是历史归因，不设外键；删除代理档案或改绑不重写历史。`egress_mode` 可空，表示一期或未记录事件；`proxy` 时 `egress_proxy_id` 必填，`direct` 时必须为空，两者由 `usage_events_egress_pair` 约束保证。
+- `egress_proxies.inbound_port` 由控制面在首次启用或被上游绑定时分配，此后在配置范围内持久化；端口只在该出站代理的 Xray 运行态清理完成后回收。`runtime_state` 是对账观测，不是期望状态；管理员期望启用状态以数据库 `enabled` 为准，`source_state` 记录订阅来源是否仍出现；core 快照中的 `egress_proxies[].enabled` 是管理员状态、`source_state` 与 `runtime_state` 计算后的有效资格：管理员启用、`source_state = active` 且（`runtime_state = ready`，或 `runtime_state = swapping` 且路由指向已存在的出站）时为 `true`，其余状态为 `false`。`swapping` 期间有效资格保持为启用但不进入 `ready`，这类状态变化不发布新 revision；只有 `runtime_state = swapping` 时 `swap_phase` 有值，进入 `ready`、`degraded` 或 `disabled` 时清空。管理员禁用出站代理或对账确认其入站/出站已被移除时 `runtime_state = disabled`；重新启用后回到 `pending`，由对账推进到 `ready`。
+- `upstreams.egress_proxy_id` 使用 `on delete restrict`，删除仍被上游引用的出站代理由 API 返回 `409`；禁用出站代理不解除绑定，但绑定上游没有候选。
+- `usage_events.egress_proxy_id` 是历史归因，不设外键；删除出站代理或改绑不重写历史。`egress_mode` 可空，表示一期或未记录事件；`proxy` 时 `egress_proxy_id` 必填，`direct` 时必须为空，两者由 `usage_events_egress_pair` 约束保证。

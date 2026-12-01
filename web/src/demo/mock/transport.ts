@@ -1,12 +1,16 @@
+import type { ProxySubscriptionInput } from "../../features/proxy/api";
 import type { EgressProxyInput } from "../../features/upstreams/api";
 import type { AdminError, AuthSettingsInput, LoginRequest } from "../../lib/api";
 import { presetFor } from "../scenes";
 import { config, login, logout, me } from "./auth";
 import {
+  allScheduledTaskRuns,
   applyAuthSettings,
+  commitProxyImport,
   createEgressProxy,
   createKey,
   createModel,
+  createProxySubscription,
   createUpstream,
   type DemoState,
   type DeployInput,
@@ -14,23 +18,30 @@ import {
   drainInstance,
   egressReferences,
   fixtureId,
+  previewProxyImport,
+  proxySubscriptionBound,
   pruneInstances,
   pullVersion,
   recordMutation,
+  refreshProxySubscription,
+  refreshSubscriptionTask,
   registerVersion,
   removeEgressProxy,
   removeKey,
   removeModel,
+  removeProxySubscription,
   removeUpstream,
   rollbackDeployment,
   rotateKey,
   setFeature,
   shiftDeployment,
   testEgressProxy,
+  updateDemoScheduledTaskSchedule,
   updateEgressProxy,
   updateKey,
   updateModel,
   updatePolicy,
+  updateProxySubscription,
   updateUpstream,
   type VersionInput,
 } from "./state";
@@ -423,7 +434,7 @@ const routes: Route[] = [
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
       const proxy = state.egressProxies.find((row) => row.id === id);
-      return proxy ? json(proxy) : notFound("出站代理档案");
+      return proxy ? json(proxy) : notFound("出站代理");
     },
   },
   {
@@ -431,10 +442,24 @@ const routes: Route[] = [
     pattern: /^\/egress-proxies\/([^/]+)$/,
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
-      const updated = updateEgressProxy(state, id, call.body as EgressProxyInput);
+      const body = call.body as EgressProxyInput;
+      const current = state.egressProxies.find((proxy) => proxy.id === id);
+      if (!current) return notFound("出站代理");
+      if (
+        current.source === "subscription" &&
+        (body.transport !== undefined || body.tls !== undefined || body.credentials !== undefined)
+      )
+        return failure(422, "egress_profile_read_only", "订阅节点的连接字段只读", [
+          { path: "protocol", reason: "only name and enabled may change" },
+        ]);
+      if (current.source_state === "missing" && body.enabled)
+        return failure(409, "egress_profile_missing", "缺失的订阅节点不能启用", [
+          { path: "enabled", reason: "wait for the node to reappear" },
+        ]);
+      const updated = updateEgressProxy(state, id, body);
       return updated
         ? { response: json(updated), label: `更新出站代理 ${updated.name}` }
-        : notFound("出站代理档案");
+        : notFound("出站代理");
     },
   },
   {
@@ -442,10 +467,13 @@ const routes: Route[] = [
     pattern: /^\/egress-proxies\/([^/]+)$/,
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
+      const proxy = state.egressProxies.find((row) => row.id === id);
+      if (proxy?.source === "subscription")
+        return failure(409, "egress_profile_managed", "订阅节点不能单独删除");
       // 被上游引用的档案与真实 API 一致：409 + egress_proxy_id 字段路径。
       const bound = egressReferences(state, id);
       if (bound.length > 0)
-        return failure(409, "conflict", "出站代理档案与现有状态冲突", [
+        return failure(409, "conflict", "出站代理与现有状态冲突", [
           {
             path: "egress_proxy_id",
             reason: `upstream ${bound[0].id} still binds this profile`,
@@ -453,7 +481,7 @@ const routes: Route[] = [
         ]);
       return removeEgressProxy(state, id)
         ? { response: new Response(null, { status: 204 }), label: `删除出站代理 ${id}` }
-        : notFound("出站代理档案");
+        : notFound("出站代理");
     },
   },
   {
@@ -464,7 +492,168 @@ const routes: Route[] = [
       const result = testEgressProxy(state, id);
       return result
         ? { response: json(result), label: `测试出站代理 ${id}` }
-        : notFound("出站代理档案");
+        : notFound("出站代理");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/proxy-imports\/preview$/,
+    handler: (_state, call) => json(previewProxyImport(bodyString(call.body, "content"))),
+  },
+  {
+    method: "POST",
+    pattern: /^\/proxy-imports$/,
+    handler: (state, call) => {
+      const result = commitProxyImport(state, bodyString(call.body, "content"));
+      return { response: json(result), label: `批量导入代理节点（新增 ${result.imported ?? 0}）` };
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/scheduled-task-runs$/,
+    handler: (state) => json({ data: allScheduledTaskRuns(state) }),
+  },
+  {
+    method: "PATCH",
+    pattern: /^\/scheduled-tasks\/([^/]+)$/,
+    handler: (state, call) => {
+      const key = decodeURIComponent(call.path.split("/")[2]);
+      const updated = updateDemoScheduledTaskSchedule(
+        state,
+        key,
+        bodyString(call.body, "cron_expression"),
+      );
+      return updated
+        ? { response: json(updated), label: "更新计划任务频率" }
+        : notFound("计划任务");
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/plan-tasks$/,
+    handler: () =>
+      json({
+        items: [
+          {
+            task_type: "proxy.subscription.refresh",
+            label: "订阅更新",
+            group_key: "proxy",
+            group_label: "代理",
+            lane: "scheduled",
+            triggerable: true,
+            trigger_params: [],
+          },
+        ],
+      }),
+  },
+  {
+    method: "GET",
+    pattern: /^\/scheduled-tasks$/,
+    handler: (state) => json({ data: state.scheduledTasks }),
+  },
+  {
+    method: "GET",
+    pattern: /^\/scheduled-tasks\/([^/]+)\/runs$/,
+    handler: (state, call) => {
+      const key = decodeURIComponent(call.path.split("/")[2]);
+      const task = state.scheduledTasks.find((row) => row.key === key);
+      return task ? json({ data: allScheduledTaskRuns(state) }) : notFound("计划任务");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/scheduled-tasks\/([^/]+)\/run$/,
+    handler: (state, call) => {
+      const key = decodeURIComponent(call.path.split("/")[2]);
+      const task = state.scheduledTasks.find((row) => row.key === key);
+      if (!task) return notFound("计划任务");
+      const result = refreshSubscriptionTask(state);
+      return result ? { response: json(result), label: "运行计划任务" } : notFound("计划任务");
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/proxy-subscriptions$/,
+    handler: (state) => json({ data: state.proxySubscriptions }),
+  },
+  {
+    method: "POST",
+    pattern: /^\/proxy-subscriptions\/validate$/,
+    handler: (_state, call) => {
+      const url = bodyString(call.body, "url").trim();
+      if (!url)
+        return failure(422, "proxy_subscription_url_invalid", "subscription URL is invalid");
+      return json(
+        previewProxyImport(
+          `vless://demo-scene@validated-${fixtureId("node")}.invalid:443#demo-scene-validated`,
+        ),
+      );
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/proxy-subscriptions$/,
+    handler: (state, call) => {
+      const body = call.body as ProxySubscriptionInput;
+      return {
+        response: json(createProxySubscription(state, body), 201),
+        label: `创建代理订阅 ${body.name}`,
+      };
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/proxy-subscriptions\/([^/]+)\/url$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      if (!state.proxySubscriptions.some((row) => row.id === id)) return notFound("代理订阅");
+      const url = state.proxySubscriptionURLs[id];
+      return url ? json({ url }) : notFound("代理订阅 URL");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/proxy-subscriptions\/([^/]+)\/refresh$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const result = refreshProxySubscription(state, id);
+      return result
+        ? { response: json(result), label: `刷新代理订阅 ${result.subscription.name}` }
+        : notFound("代理订阅");
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/proxy-subscriptions\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const subscription = state.proxySubscriptions.find((row) => row.id === id);
+      return subscription ? json(subscription) : notFound("代理订阅");
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/proxy-subscriptions\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const updated = updateProxySubscription(state, id, call.body as ProxySubscriptionInput);
+      return updated
+        ? { response: json(updated), label: `更新代理订阅 ${updated.name}` }
+        : notFound("代理订阅");
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/proxy-subscriptions\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      if (proxySubscriptionBound(state, id))
+        return failure(409, "proxy_subscription_bound", "订阅仍有节点被上游绑定", [
+          { path: "subscription_id", reason: "an imported profile is still bound by an upstream" },
+        ]);
+      return removeProxySubscription(state, id)
+        ? { response: new Response(null, { status: 204 }), label: `删除代理订阅 ${id}` }
+        : notFound("代理订阅");
     },
   },
   {
@@ -646,6 +835,13 @@ function parseBody(init: RequestInit | undefined): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** Bodies are parsed JSON, not typed input; read one string without trusting a shape. */
+function bodyString(body: unknown, key: string): string {
+  if (!body || typeof body !== "object") return "";
+  const value = Reflect.get(body, key);
+  return typeof value === "string" ? value : "";
 }
 
 /**

@@ -78,7 +78,11 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 		if r.exhaust {
 			return store.EgressProxy{}, store.ErrEgressPortExhausted
 		}
-		p.InboundPort = r.freePort()
+		p.Source = "manual"
+		p.SourceState = "active"
+		if p.Enabled {
+			p.InboundPort, p.HasInboundPort = r.freePort(), true
+		}
 		p.RuntimeState = "pending"
 		p.Created = time.Now().UTC()
 		r.order = append(r.order, p.ID)
@@ -87,11 +91,16 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 		if !ok {
 			return store.EgressProxy{}, store.ErrNotFound
 		}
-		p.InboundPort, p.RuntimeState, p.Created = old.InboundPort, old.RuntimeState, old.Created
+		p.Source, p.SourceState = old.Source, old.SourceState
+		p.InboundPort, p.HasInboundPort = old.InboundPort, old.HasInboundPort
+		if p.Enabled && !p.HasInboundPort {
+			p.InboundPort, p.HasInboundPort = r.freePort(), true
+		}
+		p.RuntimeState, p.Created = old.RuntimeState, old.Created
 	}
 	p.Updated = time.Now().UTC()
 	p.HasCredentials = len(p.Ciphertext) > 0
-	p.Effective = p.Enabled && (p.RuntimeState == "ready" || p.RuntimeState == "swapping")
+	p.Effective = p.Enabled && p.SourceState == "active" && (p.RuntimeState == "ready" || p.RuntimeState == "swapping")
 	r.proxies[p.ID] = p
 	return p, nil
 }
@@ -99,7 +108,9 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 func (r *egressRepo) freePort() int {
 	used := map[int]bool{}
 	for _, p := range r.proxies {
-		used[p.InboundPort] = true
+		if p.HasInboundPort {
+			used[p.InboundPort] = true
+		}
 	}
 	for port := r.ports.Min; port <= r.ports.Max; port++ {
 		if !used[port] {
@@ -161,6 +172,35 @@ func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create 
 		}
 	}
 	return r.fakeRepo.SaveUpstream(ctx, u, create, a)
+}
+
+func (r *egressRepo) EnsureEgressPort(_ context.Context, id string, ports store.PortRange, a store.Audit) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.proxies[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if p.HasInboundPort {
+		return nil
+	}
+	for port := ports.Min; port <= ports.Max; port++ {
+		used := false
+		for _, other := range r.proxies {
+			if other.HasInboundPort && other.InboundPort == port {
+				used = true
+				break
+			}
+		}
+		if used {
+			continue
+		}
+		p.InboundPort, p.HasInboundPort = port, true
+		r.proxies[id] = p
+		r.lastAudit = a
+		return nil
+	}
+	return store.ErrEgressPortExhausted
 }
 
 // Delete handles the egress kind so the shared delete path stays in one place.
@@ -225,7 +265,7 @@ func TestEgressProxyCRUD(t *testing.T) {
 			t.Fatalf("create echoed credentials (%s): %s", forbidden, body)
 		}
 	}
-	if !strings.Contains(body, `"has_credentials":true`) || !strings.Contains(body, `"inbound_port":15000`) || !strings.Contains(body, `"runtime_state":"pending"`) {
+	if !strings.Contains(body, `"has_credentials":true`) || !strings.Contains(body, `"source":"manual"`) || !strings.Contains(body, `"inbound_port":null`) || !strings.Contains(body, `"runtime_state":"pending"`) {
 		t.Fatalf("create shape: %s", body)
 	}
 	if e.repo.lastAudit.Action != "egress_proxy.create" || e.repo.lastAudit.TargetType != "egress_proxy" {
@@ -276,6 +316,26 @@ func TestEgressProxyCRUD(t *testing.T) {
 	}
 	if w = request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+id, ""); w.Code != 404 {
 		t.Fatalf("delete twice: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestBindingReservesEgressPort(t *testing.T) {
+	repo := newEgressRepo()
+	profile := store.EgressProxy{ID: uuid.NewString(), Name: "bound", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "manual", SourceState: "active"}
+	repo.proxies[profile.ID] = profile
+	api := newAPI(config.Config{MasterKey: make([]byte, 32), XrayProxyPortMin: 15000, XrayProxyPortMax: 15999}, repo)
+	r := httptest.NewRequest("POST", "/api/upstreams", nil)
+	r = r.WithContext(context.WithValue(r.Context(), adminKey, repo.admin))
+	w := httptest.NewRecorder()
+	if !api.ensureBindingPort(w, r, profile.ID) {
+		t.Fatalf("ensure port failed: %d %s", w.Code, w.Body.String())
+	}
+	if got := repo.proxies[profile.ID]; !got.HasInboundPort || got.InboundPort == 0 {
+		t.Fatalf("binding did not reserve a port: %+v", got)
+	}
+	if repo.lastAudit.Action != "egress_proxy.bind_port" {
+		t.Fatalf("bind audit = %+v", repo.lastAudit)
 	}
 }
 
@@ -370,9 +430,18 @@ func TestEgressProxyPortStableAcrossToggle(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
 	id := e.repo.order[0]
+	if e.repo.proxies[id].HasInboundPort {
+		t.Fatal("disabled create allocated a port")
+	}
+	if w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+id, `{"name":"office-egress","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":true}`); w.Code != 200 {
+		t.Fatalf("first enable: %d %s", w.Code, w.Body.String())
+	}
 	created := e.repo.proxies[id].InboundPort
+	if created == 0 {
+		t.Fatal("first enable did not allocate a port")
+	}
 
-	for _, enabled := range []string{"true", "false", "true"} {
+	for _, enabled := range []string{"false", "true", "false"} {
 		body := `{"name":"office-egress","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":` + enabled + `}`
 		w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+id, body)
 		if w.Code != 200 {
@@ -385,6 +454,10 @@ func TestEgressProxyPortStableAcrossToggle(t *testing.T) {
 	// A second profile takes the next port; the first profile still holds its.
 	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second"`)); w.Code != 201 {
 		t.Fatalf("second create: %d %s", w.Code, w.Body.String())
+	}
+	secondID := e.repo.order[1]
+	if w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":true}`); w.Code != 200 {
+		t.Fatalf("second enable: %d %s", w.Code, w.Body.String())
 	}
 	second := e.repo.proxies[e.repo.order[1]].InboundPort
 	if second == created || second != created+1 {

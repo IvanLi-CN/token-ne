@@ -24,7 +24,7 @@ export interface UpstreamInput {
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;
-  /** 绑定的出站代理档案；null 或省略表示直连。 */
+  /** 绑定的出站代理；null 或省略表示直连。 */
   egress_proxy_id?: string | null;
   models: Capability[];
 }
@@ -67,12 +67,15 @@ export const upstreamsApi = {
 };
 
 // ---------------------------------------------------------------------------
-// 出站代理档案（FR-25）。凭据只写不读：响应只有 has_credentials。
+// 出站代理（FR-25）。凭据只写不读：响应只有 has_credentials。
 // ---------------------------------------------------------------------------
 
 export type EgressProtocol = "http" | "socks5" | "shadowsocks" | "vmess" | "vless" | "trojan";
-export type EgressTransportNetwork = "tcp" | "ws" | "grpc" | "httpupgrade";
+export type EgressTransportNetwork = "tcp" | "ws" | "grpc" | "httpupgrade" | "xhttp";
+export type EgressXHTTPMode = "auto" | "packet-up" | "stream-up" | "stream-one";
 export type EgressTLSMode = "none" | "tls" | "reality";
+export type EgressSource = "manual" | "subscription";
+export type EgressSourceState = "active" | "missing";
 export type EgressRuntimeState = "pending" | "swapping" | "ready" | "degraded" | "disabled";
 export type EgressSwapPhase =
   | "staged_added"
@@ -87,6 +90,10 @@ export interface EgressTransportOptions {
   host?: string;
   path?: string;
   service_name?: string;
+  /** 仅 xhttp：auto（默认）、packet-up、stream-up、stream-one。 */
+  mode?: EgressXHTTPMode;
+  /** 仅 xhttp：Xray SplitHTTP 的 extra，例如 xmux 连接复用参数。 */
+  extra?: Record<string, unknown>;
 }
 
 /** TLS 选项同样是封闭集合；reality 另要求 server_name、public_key 与 short_id。 */
@@ -105,6 +112,12 @@ export interface EgressTLSOptions {
 export interface EgressProxy {
   id: string;
   name: string;
+  source: EgressSource;
+  subscription_id?: string | null;
+  /** 订阅中的原始显示名；管理员只在 `name` 上编辑本地别名。 */
+  source_name?: string | null;
+  source_state: EgressSourceState;
+  last_seen_at?: string | null;
   protocol: EgressProtocol;
   server: string;
   port: number;
@@ -116,7 +129,8 @@ export interface EgressProxy {
   effective_enabled: boolean;
   runtime_state: EgressRuntimeState;
   swap_phase?: EgressSwapPhase | null;
-  inbound_port: number;
+  /** 从未启用或绑定、尚未分配端口时为 null。 */
+  inbound_port: number | null;
   last_error?: string | null;
   has_credentials: boolean;
   created_at: string;

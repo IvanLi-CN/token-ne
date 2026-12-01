@@ -127,4 +127,30 @@ describe("model navigation", () => {
     await waitFor(() => expect(router.state.location.hash).toBe("#prices"));
     expect(router.state.location.pathname).toBe("/system/models");
   });
+
+  it("places 代理 between Cores and 功能 and routes to the proxy page", async () => {
+    install();
+    const router = mount();
+    await screen.findByRole("heading", { name: "模型" });
+    const tree = screen.getByRole("navigation", { name: "系统子导航" });
+    const labels = within(tree)
+      .getAllByRole("link")
+      .map((link) => link.textContent);
+    const proxyIndex = labels.indexOf("代理");
+    expect(labels.indexOf("Cores")).toBeLessThan(proxyIndex);
+    expect(proxyIndex).toBeLessThan(labels.indexOf("计划任务"));
+    expect(labels.indexOf("计划任务")).toBeLessThan(labels.indexOf("功能"));
+    expect(within(tree).getByRole("link", { name: "订阅" }).getAttribute("href")).toBe(
+      "/system/proxy#subscriptions",
+    );
+    expect(within(tree).getByRole("link", { name: "添加的代理" }).getAttribute("href")).toBe(
+      "/system/proxy#profiles",
+    );
+    expect(within(tree).getByRole("link", { name: "全部代理" }).getAttribute("href")).toBe(
+      "/system/proxy#inventory",
+    );
+    fireEvent.click(within(tree).getByRole("link", { name: "代理" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/system/proxy"));
+    expect(await screen.findByRole("heading", { name: "代理" })).toBeTruthy();
+  });
 });

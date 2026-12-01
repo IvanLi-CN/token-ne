@@ -1,0 +1,96 @@
+import { useState } from "react";
+
+export const customCron = "custom";
+
+export const cronPresets: { value: string; label: string; short: string; cron: string }[] = [
+  { value: "5m", label: "每 5 分钟", short: "5 分", cron: "*/5 * * * *" },
+  { value: "15m", label: "每 15 分钟", short: "15 分", cron: "*/15 * * * *" },
+  { value: "30m", label: "每 30 分钟", short: "30 分", cron: "*/30 * * * *" },
+  { value: "hourly", label: "每小时", short: "每小时", cron: "0 * * * *" },
+  { value: "6h", label: "每 6 小时", short: "6 小时", cron: "0 */6 * * *" },
+  { value: "daily", label: "每天 03:00（UTC）", short: "03:00", cron: "0 3 * * *" },
+];
+
+/** Human label for a stored cron; unknown expressions stay visible verbatim. */
+export function cronLabel(expression: string | null | undefined): string {
+  const preset = cronPresets.find((item) => item.cron === expression);
+  return preset?.label ?? (expression || "未配置");
+}
+
+/** Demo-only approximation for a cron cadence; the real API parses cron. */
+export function cronApproxSeconds(expression: string | undefined): number {
+  const match: Record<string, number> = {
+    "*/5 * * * *": 300,
+    "*/15 * * * *": 900,
+    "*/30 * * * *": 1800,
+    "0 * * * *": 3600,
+    "0 */6 * * *": 21600,
+    "0 3 * * *": 86400,
+  };
+  return match[expression ?? ""] ?? 3600;
+}
+
+/**
+ * One friendly schedule control shared by the subscription editor and the
+ * task frequency drawer. Presets cover common administrator choices; the cron
+ * input remains the canonical value sent to the API.
+ */
+export function ScheduleControl({
+  value,
+  onChange,
+  disabled = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const preset = cronPresets.find((item) => item.cron === value);
+  const [mode, setMode] = useState(preset?.value ?? customCron);
+  return (
+    <div className="flex flex-col gap-2">
+      <fieldset className="segmented-control range-control schedule-presets">
+        <legend className="visually-hidden">执行频率预设</legend>
+        {cronPresets.map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            aria-label={item.label}
+            title={item.label}
+            aria-pressed={value === item.cron}
+            onClick={() => {
+              setMode(item.value);
+              onChange(item.cron);
+            }}
+            disabled={disabled}
+          >
+            {item.short}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-pressed={mode === customCron}
+          onClick={() => setMode(customCron)}
+          disabled={disabled}
+        >
+          自定义
+        </button>
+      </fieldset>
+      {mode === customCron && (
+        <input
+          className="input rounded-xl font-mono"
+          aria-label="自定义 cron 表达式"
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="*/5 * * * *"
+          spellCheck={false}
+        />
+      )}
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="muted text-xs">{cronLabel(value)}</span>
+        <code className="muted font-mono text-[11px]">{value}</code>
+      </div>
+      <small className="muted">按 UTC 执行；订阅页与计划任务页共享同一频率。</small>
+    </div>
+  );
+}

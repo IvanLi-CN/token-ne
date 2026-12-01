@@ -1,6 +1,6 @@
 # 文档索引
 
-- [术语表](../GLOSSARY.md)：Core、控制面、下游、上游、上游模型目录、目录绑定、映射、模型名称路由、上游承接策略、价格档案、出站代理档案和 Web demo 的规范用语。
+- [术语表](../GLOSSARY.md)：Core、控制面、下游、上游、上游模型目录、目录绑定、映射、模型名称路由、上游承接策略、价格档案、出站代理和 Web demo 的规范用语。
 - [产品需求文档](./prd.md)：第一期与第二期范围、功能需求、非功能需求和验收标准。
 - [技术可行性分析](./feasibility.md)：关键机制验证、容量估算、方案取舍和风险。
 - [开发与部署架构](./architecture.md)：组件边界、请求流程、核心设计、控制面、Caddy HTTP 入口、配置签名、核心私有 spool、退役实例自动销毁、出站代理、数据模型、部署和升级。
@@ -18,7 +18,7 @@
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
 - [上游出站代理 Spec](./specs/egress-proxy/SPEC.md)：Xray 单例、内部 SOCKS5 端点、staged 交换、核心能力门禁与用量归属。
-- [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、独立间隔刷新、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
+- [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、UTC cron 刷新、双入口频率、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
@@ -49,6 +49,7 @@
 - [ADR 0018：模型名称路由按作用域与顺序解析](./adr/0018-scoped-route-order.md)
 - [ADR 0019：Token 维度独立存储，成本不再依赖减法](./adr/0019-token-dimensions-stored-not-derived.md)
 - [ADR 0020：模型配置统一到系统 → 模型](./adr/0020-model-config-under-system.md)
-- [ADR 0021：代理订阅库存复用出站代理档案并延迟分配端口](./adr/0021-proxy-subscription-inventory-reuses-egress-profiles.md)
+- [ADR 0021：代理订阅库存复用出站代理并延迟分配端口](./adr/0021-proxy-subscription-inventory-reuses-egress-profiles.md)
 - [ADR 0022：计划任务在 API 进程内用数据库租约调度](./adr/0022-scheduled-tasks-in-api-process.md)
+- [ADR 0024：计划任务使用 UTC cron 与双入口频率](./adr/0024-scheduled-task-cron.md)
 - [ADR 0023：功能开关是产品能力，不是阶段或契约开关](./adr/0023-feature-switches-are-product-capabilities.md)

@@ -138,6 +138,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	audi := auditFor(r, action, "upstream", u.ID)
 	audi.Payload, _ = json.Marshal(u)
+	if u.EgressProxyID != nil && !a.ensureBindingPort(w, r, *u.EgressProxyID) {
+		return
+	}
 	if !create {
 		saver, ok := a.repo.(upstreamRevisionRepository)
 		if !ok {
@@ -146,6 +149,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		}
 		v, revision, e := saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi)
 		if e != nil {
+			if a.writePortAllocationError(w, r, e) {
+				return
+			}
 			var field *store.FieldError
 			if errors.As(e, &field) {
 				writeFieldFailure(w, r, e)
@@ -163,6 +169,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	v, e := a.repo.SaveUpstream(r.Context(), u, create, audi)
 	if e != nil {
+		if a.writePortAllocationError(w, r, e) {
+			return
+		}
 		var field *store.FieldError
 		if errors.As(e, &field) {
 			writeFieldFailure(w, r, e)

@@ -1,7 +1,15 @@
 import type { Deployment, Instance, Spool, Version } from "../../features/cores/api";
 import type { CreatedKey, DownstreamKey, KeyInput } from "../../features/keys/api";
 import type { Model, ModelInput, ModelUpdateInput } from "../../features/models/api";
+import type {
+  ProxyImportView,
+  ProxySubscription,
+  ProxySubscriptionInput,
+  ProxySubscriptionRun,
+} from "../../features/proxy/api";
 import type { RequestSummary } from "../../features/requests/api";
+import { cronApproxSeconds } from "../../features/schedule/cron";
+import type { ScheduledTask } from "../../features/tasks/api";
 import type {
   EgressProxy,
   EgressProxyInput,
@@ -19,7 +27,7 @@ import type {
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
-import { defaultPreset, type SceneId } from "../scenes";
+import { defaultPreset, type ProxyPresetData, presetFor, type SceneId } from "../scenes";
 import { defaultShareState, type PersonaId, type ShareState } from "../share-state";
 
 /**
@@ -63,6 +71,12 @@ export interface DemoState {
   models: Model[];
   upstreams: Upstream[];
   egressProxies: EgressProxy[];
+  proxySubscriptions: ProxySubscription[];
+  /** Full URLs stay in memory; the list projection is domain-masked. */
+  proxySubscriptionURLs: Record<string, string>;
+  proxyRuns: Record<string, ProxySubscriptionRun[]>;
+  scheduledTasks: ScheduledTask[];
+  scheduledTaskRuns: ProxySubscriptionRun[];
   policies: UpstreamPolicy[];
   keys: DownstreamKey[];
   cores: CoresSnapshot;
@@ -185,12 +199,203 @@ function buildPolicies(upstreams: Upstream[], now: number): UpstreamPolicy[] {
   }));
 }
 
-// 每条 fixture 覆盖一种可审阅的运行态：就绪、降级（绑定但不可用）、停用。
-function buildEgressProxies(now: number, variant: ShareState["data"]): EgressProxy[] {
-  const rows: EgressProxy[] = [
+function buildProxySubscriptions(
+  now: number,
+  variant: ShareState["data"],
+  preset: ProxyPresetData,
+): ProxySubscription[] {
+  let rows: ProxySubscription[] = [
+    {
+      id: fixtureId("subscription", 0),
+      name: "demo-scene-xp-main",
+      url: "https://xp-demo-scene.invalid/••••••",
+      has_url: true,
+      interval_seconds: 3600,
+      cron_expression: "0 * * * *",
+      enabled: true,
+      last_refresh_at: iso(now - 10 * MINUTE),
+      last_success_at: iso(now - 10 * MINUTE),
+      last_error: null,
+      consecutive_failures: 0,
+      next_run_at: iso(now + 50 * MINUTE),
+      node_count: 3,
+      created_at: iso(now - 60 * HOUR),
+      updated_at: iso(now - 10 * MINUTE),
+    },
+    {
+      id: fixtureId("subscription", 1),
+      name: "demo-scene-xp-backup",
+      url: "https://backup-demo-scene.invalid/••••••",
+      has_url: true,
+      interval_seconds: 21600,
+      cron_expression: "0 */6 * * *",
+      enabled: false,
+      last_refresh_at: iso(now - 2 * HOUR),
+      last_success_at: null,
+      last_error: "proxy_subscription_fetch_timeout",
+      consecutive_failures: 3,
+      next_run_at: null,
+      node_count: 0,
+      created_at: iso(now - 30 * HOUR),
+      updated_at: iso(now - 2 * HOUR),
+    },
+  ];
+  switch (preset) {
+    case "empty":
+    case "manual-only":
+      rows = [];
+      break;
+    case "subscriptions-only":
+      rows = rows.map((row) => ({
+        ...row,
+        last_refresh_at: null,
+        last_success_at: null,
+        last_error: null,
+        consecutive_failures: 0,
+        node_count: 0,
+      }));
+      break;
+    case "failures":
+      rows = rows.map((row, index) => ({
+        ...row,
+        last_success_at: index === 0 ? null : row.last_success_at,
+        last_error: "proxy_subscription_fetch_timeout",
+        consecutive_failures: index === 0 ? 4 : 3,
+        next_run_at: row.enabled ? iso(now + 20 * MINUTE) : null,
+      }));
+      break;
+    case "all-disabled":
+      rows = rows.map((row) => ({ ...row, enabled: false, next_run_at: null }));
+      break;
+    default:
+      break;
+  }
+  return variant === "sparse" ? rows.slice(0, 1) : rows;
+}
+
+function buildProxyRuns(
+  now: number,
+  preset: ProxyPresetData,
+): Record<string, ProxySubscriptionRun[]> {
+  if (preset === "empty" || preset === "manual-only" || preset === "subscriptions-only") return {};
+  const taskKey = () => "proxy.subscription.refresh";
+  return {
+    [fixtureId("subscription", 0)]: [
+      {
+        id: fixtureId("run", 0),
+        task_key: taskKey(),
+        trigger: "scheduled",
+        status: "succeeded",
+        started_at: iso(now - 10 * MINUTE),
+        finished_at: iso(now - 10 * MINUTE + 1300),
+        summary: { Discovered: 3, Added: 0, Updated: 1, Missing: 0, Rejected: 0 },
+        error: null,
+      },
+      {
+        id: fixtureId("run", 1),
+        task_key: taskKey(),
+        trigger: "manual",
+        status: "failed",
+        started_at: iso(now - 70 * MINUTE),
+        finished_at: iso(now - 70 * MINUTE + 10000),
+        summary: {},
+        error: "proxy_subscription_fetch_timeout",
+      },
+      {
+        id: fixtureId("run", 2),
+        task_key: taskKey(),
+        trigger: "scheduled",
+        status: "succeeded",
+        started_at: iso(now - 2 * HOUR),
+        finished_at: iso(now - 2 * HOUR + 900),
+        summary: { Discovered: 4, Added: 1, Updated: 2, Missing: 1, Rejected: 0 },
+        error: null,
+      },
+    ],
+    [fixtureId("subscription", 1)]: [
+      {
+        id: fixtureId("run", 3),
+        task_key: taskKey(),
+        trigger: "scheduled",
+        status: "failed",
+        started_at: iso(now - 2 * HOUR),
+        finished_at: iso(now - 2 * HOUR + 10000),
+        summary: {},
+        error: "proxy_subscription_fetch_timeout",
+      },
+    ],
+  };
+}
+
+function buildTaskRuns(
+  bySubscription: Record<string, ProxySubscriptionRun[]>,
+): ProxySubscriptionRun[] {
+  return Object.values(bySubscription)
+    .flat()
+    .map((run) => ({ ...run, task_key: "proxy.subscription.refresh" }))
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
+function buildScheduledTasks(subscriptions: ProxySubscription[]): ScheduledTask[] {
+  const primary = subscriptions[0];
+  const latest = [...subscriptions].sort((a, b) =>
+    (a.updated_at ?? "").localeCompare(b.updated_at ?? ""),
+  )[subscriptions.length - 1];
+  const firstError = subscriptions.find((subscription) => subscription.last_error)?.last_error;
+  const consecutive = Math.max(
+    0,
+    ...subscriptions.map((subscription) => subscription.consecutive_failures),
+  );
+  return [
+    {
+      key: "proxy.subscription.refresh",
+      kind: "proxy.subscription.refresh",
+      subject_id: null,
+      interval_seconds: primary?.interval_seconds ?? 3600,
+      cron_expression: primary?.cron_expression ?? "0 * * * *",
+      enabled: true,
+      next_run_at: primary?.next_run_at ?? null,
+      lease_until: null,
+      last_started_at: latest?.last_refresh_at ?? null,
+      last_finished_at: latest?.last_refresh_at ?? null,
+      last_status: firstError ? "failed" : latest?.last_success_at ? "succeeded" : null,
+      last_error: firstError ?? null,
+      consecutive_failures: consecutive,
+      created_at: subscriptions[0]?.created_at ?? new Date().toISOString(),
+      updated_at: latest?.updated_at ?? new Date().toISOString(),
+    },
+  ];
+}
+
+function syncScheduledTasks(state: DemoState): void {
+  state.scheduledTasks = buildScheduledTasks(state.proxySubscriptions);
+}
+
+function buildProxySubscriptionURLs(): Record<string, string> {
+  return {
+    [fixtureId("subscription", 0)]:
+      "https://xp-demo-scene.invalid/api/subscribe?token=demo-scene-main",
+    [fixtureId("subscription", 1)]:
+      "https://backup-demo-scene.invalid/api/subscribe?token=demo-scene-backup",
+  };
+}
+
+// 每条 fixture 覆盖一种可审阅的运行态：就绪、降级（绑定但不可用）、停用、
+// 订阅节点（只读连接字段）与 missing 节点。
+function buildEgressProxies(
+  now: number,
+  variant: ShareState["data"],
+  preset: ProxyPresetData,
+): EgressProxy[] {
+  let rows: EgressProxy[] = [
     {
       id: fixtureId("egress", 0),
       name: "demo-scene-office-proxy",
+      source: "manual",
+      subscription_id: null,
+      source_name: null,
+      source_state: "active",
+      last_seen_at: null,
       protocol: "socks5",
       server: `proxy-${fixturePrefix}.invalid`,
       port: 1080,
@@ -209,6 +414,11 @@ function buildEgressProxies(now: number, variant: ShareState["data"]): EgressPro
     {
       id: fixtureId("egress", 1),
       name: "demo-scene-vless-proxy",
+      source: "manual",
+      subscription_id: null,
+      source_name: null,
+      source_state: "active",
+      last_seen_at: null,
       protocol: "vless",
       server: `edge-${fixturePrefix}.invalid`,
       port: 443,
@@ -227,6 +437,11 @@ function buildEgressProxies(now: number, variant: ShareState["data"]): EgressPro
     {
       id: fixtureId("egress", 2),
       name: "demo-scene-spare-proxy",
+      source: "manual",
+      subscription_id: null,
+      source_name: null,
+      source_state: "active",
+      last_seen_at: null,
       protocol: "http",
       server: `spare-${fixturePrefix}.invalid`,
       port: 3128,
@@ -236,14 +451,120 @@ function buildEgressProxies(now: number, variant: ShareState["data"]): EgressPro
       effective_enabled: false,
       runtime_state: "disabled",
       swap_phase: null,
-      inbound_port: 15003,
+      inbound_port: null,
       last_error: null,
       has_credentials: false,
       created_at: iso(now - 20 * HOUR),
       updated_at: iso(now - 90 * MINUTE),
     },
+    {
+      id: fixtureId("egress", 3),
+      name: "demo-scene-xp-main / demo-scene-tokyo",
+      source: "subscription",
+      subscription_id: fixtureId("subscription", 0),
+      source_name: "demo-scene-tokyo",
+      source_state: "active",
+      last_seen_at: iso(now - 10 * MINUTE),
+      protocol: "vless",
+      server: `xp-${fixturePrefix}.invalid`,
+      port: 443,
+      transport: {
+        network: "xhttp",
+        path: "/xhttp",
+        mode: "auto",
+        extra: { xmux: { "max-connections": 0 } },
+      },
+      tls: {
+        mode: "reality",
+        server_name: `xp-${fixturePrefix}.invalid`,
+        public_key: "demo-scene-public-key",
+        short_id: "demo",
+        alpn: ["h2"],
+      },
+      enabled: false,
+      effective_enabled: false,
+      runtime_state: "disabled",
+      swap_phase: null,
+      inbound_port: null,
+      last_error: null,
+      has_credentials: true,
+      created_at: iso(now - 60 * HOUR),
+      updated_at: iso(now - 10 * MINUTE),
+    },
+    {
+      id: fixtureId("egress", 4),
+      name: "demo-scene-xp-main / demo-scene-hongkong",
+      source: "subscription",
+      subscription_id: fixtureId("subscription", 0),
+      source_name: "demo-scene-hongkong",
+      source_state: "active",
+      last_seen_at: iso(now - 10 * MINUTE),
+      protocol: "vless",
+      server: `xp-hk-${fixturePrefix}.invalid`,
+      port: 443,
+      transport: { network: "ws", path: "/ray" },
+      tls: { mode: "tls", server_name: `xp-hk-${fixturePrefix}.invalid` },
+      enabled: true,
+      effective_enabled: true,
+      runtime_state: "ready",
+      swap_phase: null,
+      inbound_port: 15004,
+      last_error: null,
+      has_credentials: true,
+      created_at: iso(now - 60 * HOUR),
+      updated_at: iso(now - 10 * MINUTE),
+    },
+    {
+      id: fixtureId("egress", 5),
+      name: "demo-scene-xp-main / demo-scene-osaka",
+      source: "subscription",
+      subscription_id: fixtureId("subscription", 0),
+      source_name: "demo-scene-osaka",
+      source_state: "missing",
+      last_seen_at: iso(now - 2 * HOUR),
+      protocol: "vless",
+      server: `xp-osaka-${fixturePrefix}.invalid`,
+      port: 443,
+      transport: { network: "tcp" },
+      tls: { mode: "none" },
+      enabled: false,
+      effective_enabled: false,
+      runtime_state: "disabled",
+      swap_phase: null,
+      inbound_port: null,
+      last_error: null,
+      has_credentials: false,
+      created_at: iso(now - 60 * HOUR),
+      updated_at: iso(now - 2 * HOUR),
+    },
   ];
-  return variant === "sparse" ? rows.slice(0, 1) : rows;
+  switch (preset) {
+    case "empty":
+    case "subscriptions-only":
+      rows = [];
+      break;
+    case "manual-only":
+      rows = rows.filter((row) => row.source === "manual");
+      break;
+    case "failures":
+      rows = rows.filter(
+        (row) =>
+          row.runtime_state === "degraded" || row.source_state === "missing" || row.last_error,
+      );
+      break;
+    case "all-disabled":
+      rows = rows.map((row) => ({
+        ...row,
+        enabled: false,
+        effective_enabled: false,
+        runtime_state: "disabled",
+        swap_phase: null,
+      }));
+      break;
+    default:
+      break;
+  }
+  return variant === "sparse" ? rows.slice(0, 3) : rows;
 }
 
 function buildKeys(now: number, variant: ShareState["data"]): DownstreamKey[] {
@@ -467,9 +788,11 @@ function buildFeatures(): Feature[] {
   ];
 }
 
-function buildFixtures(now: number, scene: SceneId, share: ShareState) {
+function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: string) {
   const upstreams = scene === "upstreams-new" ? [] : buildUpstreams(now, share.data);
   const cores = buildCores(now, scene);
+  const proxyData = presetFor(scene, preset).proxyData ?? "full";
+  const proxySubscriptions = buildProxySubscriptions(now, share.data, proxyData);
   return {
     version: buildVersion(now),
     authConfig: {
@@ -482,7 +805,12 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState) {
     dataPlane: { stream_usage_injection: true },
     models: buildModels(now, share.data),
     upstreams,
-    egressProxies: buildEgressProxies(now, share.data),
+    egressProxies: buildEgressProxies(now, share.data, proxyData),
+    proxySubscriptions,
+    scheduledTasks: buildScheduledTasks(proxySubscriptions),
+    proxySubscriptionURLs: buildProxySubscriptionURLs(),
+    proxyRuns: buildProxyRuns(now, proxyData),
+    scheduledTaskRuns: buildTaskRuns(buildProxyRuns(now, proxyData)),
     policies: buildPolicies(upstreams, now),
     keys: buildKeys(now, share.data),
     cores,
@@ -507,13 +835,13 @@ export function createDemoState(
     admin: adminUser(share.persona),
     mutations: [],
     bootAt,
-    ...buildFixtures(bootAt, scene, share),
+    ...buildFixtures(bootAt, scene, share, preset),
   };
 }
 
 /** Regenerate fixture data in place, keeping the scene, session and mutation list. */
 export function rebuildDemoData(state: DemoState): void {
-  Object.assign(state, buildFixtures(Date.now(), state.scene, state.share));
+  Object.assign(state, buildFixtures(Date.now(), state.scene, state.share, state.preset));
   state.admin = adminUser(state.share.persona);
 }
 
@@ -659,16 +987,26 @@ function egressView(state: DemoState, id: string, input: EgressProxyInput): Egre
   return {
     id,
     name: input.name,
+    source: current?.source ?? "manual",
+    subscription_id: current?.subscription_id ?? null,
+    source_name: current?.source_name ?? null,
+    source_state: current?.source_state ?? "active",
+    last_seen_at: current?.last_seen_at ?? null,
     protocol: input.protocol,
     server: input.server,
     port: input.port,
-    transport: input.transport ?? {},
-    tls: input.tls ?? {},
+    transport: input.transport ?? current?.transport ?? {},
+    tls: input.tls ?? current?.tls ?? {},
     enabled: input.enabled,
     effective_enabled: input.enabled && runtime === "ready",
     runtime_state: runtime,
     swap_phase: runtime === "swapping" ? (current?.swap_phase ?? null) : null,
-    inbound_port: current?.inbound_port ?? 15000 + state.egressProxies.length + 1,
+    inbound_port:
+      current === undefined
+        ? input.enabled
+          ? 15000 + state.egressProxies.length + 1
+          : null
+        : current.inbound_port,
     last_error: runtime === "ready" ? null : (current?.last_error ?? null),
     // 只看是否提交过对象；模拟写入从不保存明文。
     has_credentials:
@@ -717,6 +1055,333 @@ export function testEgressProxy(state: DemoState, id: string): EgressProxyTestRe
     status: available ? 204 : null,
     duration_ms: available ? 38 : 10000,
     error_class: available ? null : "proxy_handshake",
+  };
+}
+
+function maskDemoURL(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    return `${parsed.protocol}//${parsed.host}/••••••`;
+  } catch {
+    return "••••••";
+  }
+}
+
+export function createProxySubscription(
+  state: DemoState,
+  input: ProxySubscriptionInput,
+): ProxySubscription {
+  const now = new Date().toISOString();
+  const id = fixtureId("subscription", state.proxySubscriptions.length + 2);
+  const raw = input.url?.trim() ?? "";
+  const cron = input.cron_expression ?? state.proxySubscriptions[0]?.cron_expression ?? "0 * * * *";
+  const subscription: ProxySubscription = {
+    id,
+    name: input.name,
+    url: raw ? maskDemoURL(raw) : "••••••",
+    has_url: Boolean(raw),
+    interval_seconds: cronApproxSeconds(cron),
+    cron_expression: cron,
+    enabled: input.enabled,
+    last_refresh_at: null,
+    last_success_at: null,
+    last_error: null,
+    consecutive_failures: 0,
+    next_run_at: input.enabled
+      ? new Date(Date.now() + cronApproxSeconds(cron) * 1000).toISOString()
+      : null,
+    node_count: 0,
+    created_at: now,
+    updated_at: now,
+  };
+  state.proxySubscriptions = [
+    ...state.proxySubscriptions.map((row) => ({
+      ...row,
+      cron_expression: cron,
+      interval_seconds: cronApproxSeconds(cron),
+      next_run_at: row.enabled
+        ? new Date(Date.now() + cronApproxSeconds(cron) * 1000).toISOString()
+        : null,
+    })),
+    subscription,
+  ];
+  if (raw) state.proxySubscriptionURLs[id] = raw;
+  state.proxyRuns[subscription.id] = [];
+  syncScheduledTasks(state);
+  return subscription;
+}
+
+export function updateProxySubscription(
+  state: DemoState,
+  id: string,
+  input: ProxySubscriptionInput,
+): ProxySubscription | undefined {
+  const current = state.proxySubscriptions.find((row) => row.id === id);
+  if (!current) return undefined;
+  const raw = input.url?.trim() ?? "";
+  const cron =
+    input.cron_expression ??
+    state.proxySubscriptions[0]?.cron_expression ??
+    current.cron_expression;
+  if (raw) state.proxySubscriptionURLs[id] = raw;
+  const next: ProxySubscription = {
+    ...current,
+    name: input.name,
+    url: raw ? maskDemoURL(raw) : current.url,
+    // 空 URL 表示保留原 URL。
+    has_url: raw ? true : current.has_url,
+    interval_seconds: cronApproxSeconds(cron),
+    cron_expression: cron,
+    enabled: input.enabled,
+    next_run_at: input.enabled
+      ? new Date(Date.now() + cronApproxSeconds(cron) * 1000).toISOString()
+      : null,
+    updated_at: new Date().toISOString(),
+  };
+  state.proxySubscriptions = state.proxySubscriptions.map((row) =>
+    row.id === id
+      ? next
+      : {
+          ...row,
+          cron_expression: cron,
+          interval_seconds: cronApproxSeconds(cron),
+          next_run_at: row.enabled
+            ? new Date(Date.now() + cronApproxSeconds(cron) * 1000).toISOString()
+            : null,
+        },
+  );
+  syncScheduledTasks(state);
+  return next;
+}
+
+export function updateDemoScheduledTaskSchedule(
+  state: DemoState,
+  key: string,
+  cron: string,
+): ScheduledTask | undefined {
+  const task = state.scheduledTasks.find((row) => row.key === key);
+  if (!task) return undefined;
+  const interval = cronApproxSeconds(cron);
+  const now = Date.now();
+  state.proxySubscriptions = state.proxySubscriptions.map((row) => ({
+    ...row,
+    interval_seconds: interval,
+    cron_expression: cron,
+    next_run_at: row.enabled ? new Date(now + interval * 1000).toISOString() : null,
+    updated_at: new Date(now).toISOString(),
+  }));
+  syncScheduledTasks(state);
+  const updated = state.scheduledTasks.find((row) => row.key === key);
+  if (updated) {
+    updated.cron_expression = cron;
+    updated.interval_seconds = interval;
+    updated.next_run_at =
+      state.proxySubscriptions.some((row) => row.enabled) && updated.enabled
+        ? new Date(now + interval * 1000).toISOString()
+        : null;
+  }
+  return updated;
+}
+
+/** The execution-record page reads the global task run history. */
+export function allScheduledTaskRuns(state: DemoState): ProxySubscriptionRun[] {
+  return [...state.scheduledTaskRuns].sort((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
+/** 有订阅节点被上游绑定时删除失败，与真实 API 的 409 一致。 */
+export function proxySubscriptionBound(state: DemoState, id: string): boolean {
+  return state.egressProxies.some(
+    (proxy) => proxy.subscription_id === id && egressReferences(state, proxy.id).length > 0,
+  );
+}
+
+export function removeProxySubscription(state: DemoState, id: string): boolean {
+  if (!state.proxySubscriptions.some((row) => row.id === id)) return false;
+  state.proxySubscriptions = state.proxySubscriptions.filter((row) => row.id !== id);
+  state.egressProxies = state.egressProxies.filter((proxy) => proxy.subscription_id !== id);
+  delete state.proxyRuns[id];
+  delete state.proxySubscriptionURLs[id];
+  syncScheduledTasks(state);
+  return true;
+}
+
+export function refreshProxySubscription(
+  state: DemoState,
+  id: string,
+): { run: ProxySubscriptionRun; subscription: ProxySubscription } | undefined {
+  const current = state.proxySubscriptions.find((row) => row.id === id);
+  if (!current) return undefined;
+  const now = new Date();
+  const reappeared = state.egressProxies.filter(
+    (proxy) => proxy.subscription_id === id && proxy.source_state === "missing",
+  );
+  state.egressProxies = state.egressProxies.map((proxy) =>
+    reappeared.some((row) => row.id === proxy.id)
+      ? { ...proxy, source_state: "active", last_seen_at: now.toISOString() }
+      : proxy,
+  );
+  const run: ProxySubscriptionRun = {
+    id: `${fixtureId("run")}-${now.getTime()}`,
+    task_key: "proxy.subscription.refresh",
+    trigger: "manual",
+    status: "succeeded",
+    started_at: now.toISOString(),
+    finished_at: new Date(now.getTime() + 1200).toISOString(),
+    summary: {
+      Discovered: current.node_count,
+      Added: 0,
+      Updated: 0,
+      Missing: 0,
+      Rejected: 0,
+    },
+    error: null,
+  };
+  const subscription: ProxySubscription = {
+    ...current,
+    last_refresh_at: run.started_at,
+    last_success_at: run.started_at,
+    last_error: null,
+    consecutive_failures: 0,
+    next_run_at: current.next_run_at ?? null,
+    updated_at: run.started_at,
+  };
+  state.proxySubscriptions = state.proxySubscriptions.map((row) =>
+    row.id === id ? subscription : row,
+  );
+  state.proxyRuns[id] = [run, ...(state.proxyRuns[id] ?? [])].slice(0, 20);
+  state.scheduledTaskRuns = [run, ...state.scheduledTaskRuns].slice(0, 100);
+  syncScheduledTasks(state);
+  return { run, subscription };
+}
+
+export function refreshSubscriptionTask(
+  state: DemoState,
+): { run: ProxySubscriptionRun; task: ScheduledTask } | undefined {
+  const enabled = state.proxySubscriptions.filter((row) => row.enabled);
+  const now = new Date();
+  let discovered = 0;
+  enabled.forEach((row) => {
+    discovered += row.node_count;
+  });
+  state.proxySubscriptions = state.proxySubscriptions.map((row) =>
+    row.enabled
+      ? {
+          ...row,
+          last_refresh_at: now.toISOString(),
+          last_success_at: now.toISOString(),
+          last_error: null,
+          consecutive_failures: 0,
+          updated_at: now.toISOString(),
+        }
+      : row,
+  );
+  const run: ProxySubscriptionRun = {
+    id: `${fixtureId("run")}-${now.getTime()}`,
+    task_key: "proxy.subscription.refresh",
+    trigger: "manual",
+    status: "succeeded",
+    started_at: now.toISOString(),
+    finished_at: new Date(now.getTime() + 1200).toISOString(),
+    summary: {
+      subscriptions: enabled.length,
+      succeeded: enabled.length,
+      failed: 0,
+      Discovered: discovered,
+      Added: 0,
+      Updated: 0,
+      Missing: 0,
+      Rejected: 0,
+    },
+    error: null,
+  };
+  state.scheduledTaskRuns = [run, ...state.scheduledTaskRuns].slice(0, 100);
+  syncScheduledTasks(state);
+  const task = state.scheduledTasks[0];
+  return task ? { run, task } : undefined;
+}
+
+const demoImportProtocols: Record<string, true> = {
+  http: true,
+  socks5: true,
+  socks5h: true,
+  shadowsocks: true,
+  ss: true,
+  vmess: true,
+  vless: true,
+  trojan: true,
+};
+
+function demoImportEntry(line: string, index: number) {
+  const trimmed = line.trim();
+  try {
+    const url = new URL(trimmed);
+    const protocol = url.protocol.replace(":", "");
+    if (!demoImportProtocols[protocol]) throw new Error("unsupported protocol");
+    const name = decodeURIComponent(url.hash.replace(/^#/, ""));
+    return {
+      line: index + 1,
+      name: name || `${protocol}://${url.hostname}`,
+      protocol: protocol === "socks5h" ? "socks5" : protocol === "ss" ? "shadowsocks" : protocol,
+      server: url.hostname,
+      port: Number(url.port) || (protocol === "http" ? 80 : 443),
+      has_credentials: Boolean(url.username || url.password),
+      status: "valid" as const,
+    };
+  } catch {
+    return {
+      line: index + 1,
+      status: "invalid" as const,
+      code: "proxy_import_invalid_node",
+      message: "无法识别的代理节点",
+    };
+  }
+}
+
+export function previewProxyImport(content: string): ProxyImportView {
+  const raw = content.trim();
+  const format = /^proxies:/m.test(raw) ? "clash" : raw.includes("://") ? "raw" : "base64";
+  const lines = raw.split(/\r?\n/).filter((line) => line.trim());
+  const entries = raw.includes("://")
+    ? lines.map(demoImportEntry)
+    : [
+        {
+          line: 1,
+          status: "invalid" as const,
+          code: "proxy_subscription_parse_failed",
+          message: "demo 只模拟 Raw URI 与 Clash 的可见预览",
+        },
+      ];
+  return { format, entries };
+}
+
+export function commitProxyImport(state: DemoState, content: string): ProxyImportView {
+  const preview = previewProxyImport(content);
+  const entries = preview.entries.map((entry) => {
+    if (entry.status !== "valid") return entry;
+    const duplicate = state.egressProxies.some(
+      (proxy) => proxy.source === "manual" && proxy.name === entry.name,
+    );
+    return duplicate ? { ...entry, status: "duplicate" as const } : entry;
+  });
+  const valid = entries.filter((entry) => entry.status === "valid");
+  let imported = 0;
+  for (const entry of valid) {
+    const proxy = egressView(state, fixtureId("egress", state.egressProxies.length), {
+      name: entry.name ?? "demo-scene-imported-node",
+      protocol: (entry.protocol ?? "socks5") as EgressProxyInput["protocol"],
+      server: entry.server ?? `imported-${fixturePrefix}.invalid`,
+      port: entry.port ?? 1080,
+      enabled: false,
+    });
+    state.egressProxies = [...state.egressProxies, proxy];
+    imported += 1;
+  }
+  return {
+    format: preview.format,
+    entries,
+    imported,
+    skipped: entries.filter((entry) => entry.status === "duplicate").length,
+    rejected: entries.filter((entry) => entry.status === "invalid").length,
   };
 }
 

@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Menu, Monitor, Moon, Sun, X } from "lucide-react";
+import { Menu, Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -13,7 +13,7 @@ import {
 } from "react-router";
 import { AccountMenu } from "../components/account-menu";
 import { CommandPanel } from "../components/command-panel";
-import { Button, Spinner } from "../components/primitives";
+import { Button, CloseButton, Spinner } from "../components/primitives";
 import { Tooltip } from "../components/tooltip";
 import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
@@ -81,14 +81,7 @@ export function AppShell() {
                 <div className="drawer-heading">
                   <Dialog.Title>token-ne</Dialog.Title>
                   <Dialog.Close asChild>
-                    <Button
-                      variant="secondary"
-                      icon
-                      className="control-pill"
-                      aria-label="关闭导航菜单"
-                    >
-                      <X size={18} aria-hidden="true" />
-                    </Button>
+                    <CloseButton label="关闭导航菜单" />
                   </Dialog.Close>
                 </div>
                 <Dialog.Description id="mobile-navigation-description" className="muted">

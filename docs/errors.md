@@ -74,7 +74,7 @@
 | 401 | `unauthorized` | 未登录或会话失效 |
 | 403 | `forbidden` | 同源/CSRF 校验失败 |
 | 404 | `not_found` | 对象不存在 |
-| 409 | `conflict` | 引用未清理、版本冲突、部署进行中、档案名称重复或目标实例未加入代理网络 |
+| 409 | `conflict` | 引用未清理、版本冲突、部署进行中、出站代理名称重复或目标实例未加入代理网络 |
 | 409 | `spool_not_drained` | prune 时实例未取得排水后的 spool 清零证明 |
 | 413 | `payload_too_large` | 请求体、批量导入内容或订阅响应过大 |
 | 422 | `validation_failed` | 字段、范围、引用或重复 ID 错误 |
@@ -90,11 +90,11 @@
 | 409 | `proxy_subscription_url_exists` | 同一 URL 指纹已有活动订阅 |
 | 409 | `proxy_subscription_bound` | 删除订阅时其任一节点仍被上游绑定 |
 | 409 | `proxy_subscription_running` | 该订阅已有计划或手动刷新在途 |
-| 409 | `egress_profile_managed` | 删除订阅导入的档案 |
+| 409 | `egress_profile_managed` | 删除订阅导入的出站代理 |
 | 409 | `egress_profile_missing` | 试图启用 `source_state=missing` 的订阅节点 |
-| 409 | `egress_profile_duplicate` | 手工档案的规范化端点与凭据身份已存在 |
+| 409 | `egress_profile_duplicate` | 手工出站代理的规范化端点与凭据身份已存在 |
 | 409 | `egress_port_exhausted` | 首次启用或绑定时端口范围耗尽 |
-| 422 | `egress_profile_read_only` | 修改订阅导入档案的连接字段 |
+| 422 | `egress_profile_read_only` | 修改订阅导入出站代理的连接字段 |
 | 422 | `proxy_import_empty` | 请求中没有可导入的有效条目 |
 | 422 | `proxy_import_too_many` | 单次导入超过 500 条 |
 | 422 | `proxy_subscription_url_invalid` | 订阅 URL 缺失、非 http(s) 或被地址策略拒绝 |

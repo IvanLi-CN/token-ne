@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted.
+Superseded by [ADR 0023](./0024-scheduled-task-cron.md) for the trigger expression; lease and run-history decisions remain in force.
 
 ## Context
 

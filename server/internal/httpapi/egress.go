@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
+	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
 )
@@ -101,6 +102,8 @@ type egressTransport struct {
 	Path        string            `json:"path,omitempty"`
 	ServiceName string            `json:"service_name,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
+	Mode        string            `json:"mode,omitempty"`
+	Extra       json.RawMessage   `json:"extra,omitempty"`
 }
 
 // egressTLS is the closed, non-secret TLS option set. The field names are the
@@ -120,7 +123,7 @@ type egressTLS struct {
 
 var (
 	egressProtocols  = map[string]bool{"http": true, "socks5": true, "shadowsocks": true, "vmess": true, "vless": true, "trojan": true}
-	egressTransports = map[string]bool{"tcp": true, "ws": true, "grpc": true, "httpupgrade": true}
+	egressTransports = map[string]bool{"tcp": true, "ws": true, "grpc": true, "httpupgrade": true, "xhttp": true}
 	egressTLSModes   = map[string]bool{"none": true, "tls": true, "reality": true}
 )
 
@@ -196,7 +199,19 @@ func validateEgressInput(in egressInput) (egressTransport, egressTLS, []Detail) 
 		if d := decodeOptions("transport", in.Transport.raw, &transport); len(d) > 0 {
 			details = append(details, d...)
 		} else if transport.Network != "" && !egressTransports[transport.Network] {
-			details = append(details, Detail{Path: "transport.network", Reason: "must be one of tcp, ws, grpc, httpupgrade"})
+			details = append(details, Detail{Path: "transport.network", Reason: "must be one of tcp, ws, grpc, httpupgrade, xhttp"})
+		} else if transport.Network == "xhttp" {
+			if in.Protocol != "vless" {
+				details = append(details, Detail{Path: "transport.network", Reason: "xhttp is only supported for vless"})
+			}
+			switch transport.Mode {
+			case "", "auto", "packet-up", "stream-up", "stream-one":
+			default:
+				details = append(details, Detail{Path: "transport.mode", Reason: "must be one of auto, packet-up, stream-up, stream-one"})
+			}
+			if len(transport.Extra) > 0 && (string(transport.Extra) == "null" || transport.Extra[0] != '{') {
+				details = append(details, Detail{Path: "transport.extra", Reason: "must be an object"})
+			}
 		}
 	}
 	if in.TLS.present {
@@ -250,6 +265,11 @@ func validateEgressCredentials(raw json.RawMessage) []Detail {
 type egressView struct {
 	ID             string          `json:"id"`
 	Name           string          `json:"name"`
+	Source         string          `json:"source"`
+	SubscriptionID *string         `json:"subscription_id,omitempty"`
+	SourceName     *string         `json:"source_name,omitempty"`
+	SourceState    string          `json:"source_state"`
+	LastSeenAt     *time.Time      `json:"last_seen_at,omitempty"`
 	Protocol       string          `json:"protocol"`
 	Server         string          `json:"server"`
 	Port           int             `json:"port"`
@@ -259,7 +279,7 @@ type egressView struct {
 	Effective      bool            `json:"effective_enabled"`
 	RuntimeState   string          `json:"runtime_state"`
 	SwapPhase      *string         `json:"swap_phase"`
-	InboundPort    int             `json:"inbound_port"`
+	InboundPort    *int            `json:"inbound_port"`
 	LastError      *string         `json:"last_error"`
 	HasCredentials bool            `json:"has_credentials"`
 	Created        time.Time       `json:"created_at"`
@@ -267,9 +287,15 @@ type egressView struct {
 }
 
 func egressProxyView(p store.EgressProxy) egressView {
-	return egressView{ID: p.ID, Name: p.Name, Protocol: p.Protocol, Server: p.Server, Port: p.Port,
+	var port *int
+	if p.HasInboundPort {
+		value := p.InboundPort
+		port = &value
+	}
+	return egressView{ID: p.ID, Name: p.Name, Source: p.Source, SubscriptionID: p.SubscriptionID, SourceName: p.SourceName,
+		SourceState: p.SourceState, LastSeenAt: p.LastSeenAt, Protocol: p.Protocol, Server: p.Server, Port: p.Port,
 		Transport: objectOrEmpty(p.Transport), TLS: objectOrEmpty(p.TLS), Enabled: p.Enabled, Effective: p.Effective,
-		RuntimeState: p.RuntimeState, SwapPhase: p.SwapPhase, InboundPort: p.InboundPort, LastError: p.LastError,
+		RuntimeState: p.RuntimeState, SwapPhase: p.SwapPhase, InboundPort: port, LastError: p.LastError,
 		HasCredentials: p.HasCredentials, Created: p.Created, Updated: p.Updated}
 }
 
@@ -342,6 +368,14 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		previous = old
 		p.ID = id
+		if old.Source == "subscription" && (in.Protocol != old.Protocol || trimmedEgressServer(in.Server) != old.Server || in.Port != old.Port || in.Transport.present || in.TLS.present || in.Credentials.present) {
+			fail(w, r, 422, "egress_profile_read_only", "subscription-managed connection fields are read-only", detail("protocol", "only name and enabled may change"))
+			return
+		}
+		if old.SourceState == "missing" && p.Enabled {
+			fail(w, r, 409, "egress_profile_missing", "a missing subscription node cannot be enabled", detail("enabled", "wait for the node to reappear"))
+			return
+		}
 		// Omitted transport/TLS keep the stored options; an explicit object
 		// replaces them.
 		if !in.Transport.present {
@@ -360,6 +394,14 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Ciphertext, p.Nonce = ciphertext, nonce
+	}
+	if create || previous.Source == "manual" {
+		key, e := a.manualNodeKey(p, in, previous)
+		if e != nil {
+			fail(w, r, 500, "internal_error", "credential decryption failed", nil)
+			return
+		}
+		p.NodeKey = key
 	}
 	// Enabling requires the core instances on the egress network. Re-validating
 	// an already enabled profile would block edits during a Docker hiccup, so
@@ -387,6 +429,26 @@ func jsonObjectDefault(raw []byte, present bool) json.RawMessage {
 	return json.RawMessage(raw)
 }
 
+// manualNodeKey is the subscription-independent identity of a manually managed
+// profile. Imported manual nodes carry the same hash, so a pasted node and a
+// form-created duplicate collide on the store's unique index.
+func (a *API) manualNodeKey(p store.EgressProxy, in egressInput, previous store.EgressProxy) (string, error) {
+	node := proxyimport.Node{Protocol: p.Protocol, Server: p.Server, Port: p.Port, Transport: p.Transport, TLS: p.TLS,
+		HasCredentials: len(p.Ciphertext) > 0}
+	if in.Credentials.present {
+		if string(in.Credentials.raw) != "null" {
+			node.Credentials = in.Credentials.raw
+		}
+	} else if node.HasCredentials {
+		plain, err := auth.Decrypt(a.cfg.MasterKey, previous.Ciphertext, previous.Nonce)
+		if err != nil {
+			return "", err
+		}
+		node.Credentials = json.RawMessage(plain)
+	}
+	return proxyimport.Identity(node), nil
+}
+
 // egressAuditPayload records the profile shape without credentials: neither the
 // plaintext nor the ciphertext may reach audit_events.
 func egressAuditPayload(p store.EgressProxy) json.RawMessage {
@@ -401,6 +463,13 @@ func (a *API) deleteEgressProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("proxy_id")
+	if p, e := a.repo.EgressProxy(r.Context(), id); e != nil {
+		a.egressError(w, r, e)
+		return
+	} else if p.Source == "subscription" {
+		fail(w, r, 409, "egress_profile_managed", "a subscription-managed profile cannot be deleted individually", nil)
+		return
+	}
 	if e := a.repo.DeleteEgressProxy(r.Context(), id, auditFor(r, "egress_proxy.delete", "egress_proxy", id)); e != nil {
 		a.egressError(w, r, e)
 		return
@@ -687,6 +756,9 @@ func runningCoreNetworks(ctx context.Context, dockerHost string) ([]map[string]b
 // (duplicate name, live binding, exhausted port range), 422 invalid reference,
 // 503 storage unavailable.
 func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
+	if a.writePortAllocationError(w, r, e) {
+		return
+	}
 	var field *store.FieldError
 	switch {
 	case errors.As(e, &field):
@@ -695,8 +767,8 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 			return
 		}
 		fail(w, r, 422, "validation_failed", "invalid egress proxy field", detail(field.Path, field.Reason))
-	case errors.Is(e, store.ErrEgressPortExhausted):
-		fail(w, r, 409, "conflict", "egress proxy port range is exhausted", detail("inbound_port", "no free port in the configured range"))
+	case errors.Is(e, store.ErrEgressProfileDuplicate):
+		fail(w, r, 409, "egress_profile_duplicate", "an egress profile with this identity already exists", detail("server", "protocol, server, port, transport, TLS and credentials match an existing profile"))
 	case errors.Is(e, store.ErrNotFound):
 		fail(w, r, 404, "not_found", "resource not found", nil)
 	case errors.Is(e, store.ErrConflict):
@@ -706,4 +778,38 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 	default:
 		fail(w, r, 503, "storage_unavailable", "storage operation unavailable", nil)
 	}
+}
+
+// writePortAllocationError handles the one egress failure the upstream save
+// path shares with profile save, so binding exhaustion has the same stable code.
+func (a *API) writePortAllocationError(w http.ResponseWriter, r *http.Request, e error) bool {
+	if !errors.Is(e, store.ErrEgressPortExhausted) {
+		return false
+	}
+	if a.metrics != nil {
+		a.metrics.EgressPortAllocationFailure()
+	}
+	fail(w, r, 409, "egress_port_exhausted", "egress proxy port range is exhausted", detail("inbound_port", "no free port in the configured range"))
+	return true
+}
+
+// ensureBindingPort reserves the profile's internal SOCKS5 port before an
+// upstream records the binding. A missing profile falls through so
+// SaveUpstream can return the usual field-scoped 422 reference error.
+func (a *API) ensureBindingPort(w http.ResponseWriter, r *http.Request, profileID string) bool {
+	repo, ok := a.repo.(interface {
+		EnsureEgressPort(context.Context, string, store.PortRange, store.Audit) error
+	})
+	if !ok {
+		return true
+	}
+	err := repo.EnsureEgressPort(r.Context(), profileID, a.egressPorts(), auditFor(r, "egress_proxy.bind_port", "egress_proxy", profileID))
+	if err == nil || errors.Is(err, store.ErrNotFound) {
+		return true
+	}
+	if a.writePortAllocationError(w, r, err) {
+		return false
+	}
+	a.egressError(w, r, err)
+	return false
 }

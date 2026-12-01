@@ -225,8 +225,8 @@ _Avoid_: Build number, image tag only
 _Avoid_: Release version, immutable tag, core instance identity
 
 **Egress proxy profile**:
-上游访问外网时使用的第三方正向代理配置，可由管理员手工创建或由**Proxy subscription** 导入；第三方协议、服务器地址和凭据只由控制面持有并下发给 Xray，core 只拿到内部 SOCKS5 端点、代理档案 ID 和计算后的有效启用状态。
-_Avoid_: Proxy node, subscription entry, upstream URL
+上游访问外网时使用的第三方正向代理配置，可由管理员手工创建或由**Proxy subscription** 导入；第三方协议、服务器地址和凭据只由控制面持有并下发给 Xray，core 只拿到内部 SOCKS5 端点、出站代理 ID 和计算后的有效启用状态。
+_Avoid_: 代理档案, Proxy node, subscription entry, upstream URL
 
 **Egress endpoint**:
 Xray 为单个档案提供的无认证 SOCKS5 入站；core 以 `socks5h` 语义使用它，域名解析发生在第三方代理侧。
@@ -237,7 +237,7 @@ _Avoid_: Proxy URL, direct upstream
 _Avoid_: Runtime state, admin enabled flag
 
 **Proxy subscription** (代理订阅):
-管理员保存的一条订阅 URL，按间隔抓取并解析成**Subscription node**；URL 本身是凭据。
+管理员保存的一条订阅 URL，按 UTC cron 抓取并解析成**Subscription node**；URL 本身是凭据。
 _Avoid_: Subscription file, proxy list
 
 **Subscription node** (订阅节点):
@@ -261,7 +261,7 @@ _Avoid_: Port reservation, eager allocation
 _Avoid_: Sync job, import run
 
 **Scheduled task** (计划任务):
-持久化的按间隔重复执行的任务定义与运行状态；首个版本只注册代理订阅刷新。
+唯一的全局订阅更新任务；按 UTC cron 重复执行，一次执行覆盖全部启用订阅并记录聚合执行历史。
 _Avoid_: Cron job, background thread
 
 **Swap phase**:

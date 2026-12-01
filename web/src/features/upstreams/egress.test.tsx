@@ -9,10 +9,6 @@ import UpstreamsPage from "./page";
 
 const timestamp = "2026-11-22T00:00:00Z";
 
-function choose(label: string, option: RegExp | string) {
-  fireEvent.click(screen.getByRole("combobox", { name: label }));
-  fireEvent.click(screen.getByRole("option", { name: option }));
-}
 const model = {
   model_id: "example",
   enabled: true,
@@ -25,6 +21,11 @@ const model = {
 const readyProxy: EgressProxy = {
   id: "egress-1",
   name: "Office SOCKS5",
+  source: "manual",
+  subscription_id: null,
+  source_name: null,
+  source_state: "active",
+  last_seen_at: null,
   protocol: "socks5",
   server: "proxy.example.test",
   port: 1080,
@@ -140,15 +141,7 @@ function mount() {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { client };
-}
-async function egressRow(name: string) {
-  const table = await screen.findByRole("table", { name: "出站代理档案" });
-  const row = within(table)
-    .getAllByRole("row")
-    .find((item) => item.textContent?.includes(name));
-  if (!row) throw new Error(`egress row ${name} missing`);
-  return row;
+  return { client, router };
 }
 afterEach(() => {
   cleanup();
@@ -156,235 +149,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("upstreams egress region", () => {
-  it("lists profiles with protocol, endpoint, enable state, runtime state and bindings", async () => {
-    mock(base());
-    mount();
-    const table = await screen.findByRole("table", { name: "出站代理档案" });
-    expect(within(table).getByText("Office SOCKS5")).toBeTruthy();
-    expect(within(table).getByText("socks5")).toBeTruthy();
-    expect(within(table).getByText("proxy.example.test:1080")).toBeTruthy();
-    expect(within(table).getByText("15001")).toBeTruthy();
-    // ready 且启用 → 有效
-    expect(within(table).getByText("有效")).toBeTruthy();
-    // degraded 且启用 → 不可用，运行态留在旁边
-    expect(within(table).getByText("不可用")).toBeTruthy();
-    expect(within(table).getByText("运行异常")).toBeTruthy();
-    expect(within(table).getByText("对账未修复")).toBeTruthy();
-    // 绑定上游反查
-    expect(within(table).getByText("Bound")).toBeTruthy();
-  });
-
-  it("renders a bound-but-unavailable profile as unavailable on the upstreams list", async () => {
+describe("upstreams egress binding", () => {
+  it("renders direct and unavailable bindings instead of falling back to direct", async () => {
     mock(base());
     mount();
     const list = await screen.findByRole("table", { name: "上游列表" });
     expect(within(list).getByText("直连")).toBeTruthy();
     expect(within(list).getByText("经 Edge VLESS · 不可用")).toBeTruthy();
-    expect(within(list).queryByText("经 Edge VLESS · 不可用")).toBeTruthy();
-    // 不可用的绑定不显示为直连
-    expect(within(list).queryByText(/经 Edge VLESS$/)).toBeNull();
+    expect(within(list).queryByText(/^经 Edge VLESS$/)).toBeNull();
   });
 
-  it("renders only the fields valid for the selected protocol, transport and TLS mode", async () => {
+  it("keeps only the binding selector and links to the system proxy page", async () => {
     mock(base());
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: "创建出站代理档案" }));
-    await screen.findByRole("dialog", { name: "创建出站代理档案" });
-    // 默认 socks5 + tcp + none：无 path / service_name / REALITY 字段
-    expect(screen.queryByLabelText("Path")).toBeNull();
-    expect(screen.queryByLabelText("gRPC Service Name")).toBeNull();
-    expect(screen.queryByLabelText("REALITY Public Key")).toBeNull();
-    expect(screen.queryByLabelText("Host / Authority")).toBeNull();
-
-    choose("传输网络", "gRPC");
-    expect(await screen.findByLabelText("gRPC Service Name")).toBeTruthy();
-    expect(screen.getByLabelText("Host / Authority")).toBeTruthy();
-    expect(screen.queryByLabelText("Path")).toBeNull();
-
-    choose("传输网络", "WebSocket");
-    expect(await screen.findByLabelText("Path")).toBeTruthy();
-    expect(screen.queryByLabelText("gRPC Service Name")).toBeNull();
-
-    choose("TLS 模式", "TLS");
-    expect(await screen.findByLabelText("Server Name（SNI）")).toBeTruthy();
-    expect(screen.getByLabelText("ALPN")).toBeTruthy();
-    expect(screen.queryByLabelText("REALITY Public Key")).toBeNull();
-
-    choose("TLS 模式", "REALITY");
-    expect(await screen.findByLabelText("REALITY Public Key")).toBeTruthy();
-    expect(screen.getByLabelText("REALITY Short ID")).toBeTruthy();
-    expect(screen.getByLabelText("REALITY SpiderX")).toBeTruthy();
-    expect(screen.queryByLabelText("ALPN")).toBeNull();
-  });
-
-  it("omits credentials from the request and never stores them in the draft", async () => {
-    let body: Record<string, unknown> | undefined;
-    let listed = [readyProxy, degradedProxy];
-    mock((url, init) => {
-      if (url === "/api/egress-proxies" && init.method === "POST") {
-        body = JSON.parse(String(init.body));
-        const created = {
-          ...readyProxy,
-          id: "egress-created",
-          name: "Created",
-          has_credentials: true,
-        };
-        listed = [...listed, created];
-        return response(created, 201);
-      }
-      if (url === "/api/egress-proxies") return response({ data: listed });
-      return base()(url, init);
-    });
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "创建出站代理档案" }));
-    await screen.findByRole("dialog", { name: "创建出站代理档案" });
-    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Created" } });
-    fireEvent.change(screen.getByLabelText("服务器"), { target: { value: "new.example.test" } });
-    fireEvent.change(screen.getByLabelText("端口"), { target: { value: "1080" } });
-    fireEvent.change(screen.getByLabelText("用户名"), { target: { value: "u" } });
-    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "p" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存档案" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    expect(body).toMatchObject({
-      name: "Created",
-      protocol: "socks5",
-      transport: { network: "tcp" },
-      tls: { mode: "none" },
-      credentials: { username: "u", password: "p" },
-    });
-    // 保存完成后重新打开新建的档案，密码输入不会回填。
-    const table = await screen.findByRole("table", { name: "出站代理档案" });
-    const row = within(table)
-      .getAllByRole("row")
-      .find((item) => item.textContent?.includes("Created"));
-    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }));
-    await screen.findByRole("dialog", { name: "编辑出站代理档案" });
-    expect(screen.getByRole("combobox", { name: "凭据操作" }).textContent).toContain(
-      "保留现有凭据",
+    await screen.findByRole("table", { name: "上游列表" });
+    // 完整出站代理管理区域已离开 Upstreams。
+    expect(screen.queryByRole("table", { name: "出站代理" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "创建出站代理" })).toBeNull();
+    expect(screen.getByRole("link", { name: "出站代理" }).getAttribute("href")).toBe(
+      "/system/proxy",
     );
-    expect(screen.queryByLabelText("密码")).toBeNull();
-  });
-
-  it("renders a 422 field path next to the matching control", async () => {
-    mock((url, init) =>
-      url === "/api/egress-proxies" && init.method === "POST"
-        ? response(
-            {
-              error: {
-                code: "validation_failed",
-                message: "invalid egress proxy field",
-                request_id: "req-422",
-                details: [{ path: "tls.public_key", reason: "is required for reality" }],
-              },
-            },
-            422,
-          )
-        : base()(url, init),
-    );
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "创建出站代理档案" }));
-    const dialog = await screen.findByRole("dialog", { name: "创建出站代理档案" });
-    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "Bad" } });
-    fireEvent.change(within(dialog).getByLabelText("服务器"), { target: { value: "bad.test" } });
-    fireEvent.change(within(dialog).getByLabelText("端口"), { target: { value: "443" } });
-    fireEvent.click(within(dialog).getByRole("combobox", { name: "TLS 模式" }));
-    fireEvent.click(screen.getByRole("option", { name: "REALITY" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存档案" }));
-    const alert = await within(dialog).findByRole("alert");
-    expect(alert.textContent).toContain("tls.public_key");
-    expect(alert.textContent).toContain("is required for reality");
-    expect(
-      (within(dialog).getByLabelText("REALITY Public Key") as HTMLInputElement).getAttribute(
-        "aria-invalid",
-      ),
-    ).toBe("true");
-  });
-
-  it("disables with the affected upstreams listed, and deletes an unreferenced profile", async () => {
-    const fetch = mock((url, init) => {
-      if (url === "/api/egress-proxies/egress-1" && init.method === "PUT")
-        return response({ ...readyProxy, enabled: false, effective_enabled: false });
-      if (url === "/api/egress-proxies/egress-1" && init.method === "DELETE")
-        return response(null, 204);
-      return base()(url, init);
-    });
-    mount();
-    const readyRow = await egressRow("Office SOCKS5");
-    fireEvent.click(within(readyRow).getByRole("button", { name: "停用" }));
-    const dialog = await screen.findByRole("dialog", { name: "停用 Office SOCKS5？" });
-    expect(dialog.textContent).toContain("当前没有上游绑定该档案");
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
-    await waitFor(() =>
-      expect(
-        fetch.mock.calls.some(
-          ([url, init]) =>
-            url === "/api/egress-proxies/egress-1" && (init as RequestInit)?.method === "PUT",
-        ),
-      ).toBe(true),
-    );
-  });
-
-  it("shows the referencing upstreams before confirming a disable and omits credentials", async () => {
-    const boundToDegraded = {
-      ...upstream,
-      id: "upstream-2",
-      name: "Bound",
-      egress_proxy_id: "egress-2",
-    };
-    const fetch = mock((url, init) => {
-      if (url === "/api/egress-proxies/egress-2" && init.method === "PUT")
-        return response({ ...degradedProxy, enabled: false });
-      return base({ upstreams: [boundToDegraded] })(url, init);
-    });
-    mount();
-    const row = await egressRow("Edge VLESS");
-    fireEvent.click(within(row).getByRole("button", { name: "停用" }));
-    const dialog = await screen.findByRole("dialog", { name: "停用 Edge VLESS？" });
-    expect(dialog.textContent).toContain("受影响上游：Bound");
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
-    await waitFor(() =>
-      expect(fetch.mock.calls.some(([, init]) => (init as RequestInit)?.method === "PUT")).toBe(
-        true,
-      ),
-    );
-    const call = fetch.mock.calls.find(
-      ([url, init]) =>
-        url === "/api/egress-proxies/egress-2" && (init as RequestInit)?.method === "PUT",
-    );
-    expect(JSON.parse(String((call?.[1] as RequestInit)?.body))).not.toHaveProperty("credentials");
-  });
-
-  it("renders the 409 on delete of a referenced profile in the confirm dialog", async () => {
-    mock((url, init) =>
-      url === "/api/egress-proxies/egress-2" && init.method === "DELETE"
-        ? response(
-            {
-              error: {
-                code: "conflict",
-                message: "egress proxy conflicts with existing state",
-                request_id: "req-409",
-                details: [
-                  {
-                    path: "egress_proxy_id",
-                    reason: "upstream upstream-2 still binds this profile",
-                  },
-                ],
-              },
-            },
-            409,
-          )
-        : base()(url, init),
-    );
-    mount();
-    const row = await egressRow("Edge VLESS");
-    fireEvent.click(within(row).getByRole("button", { name: "删除" }));
-    const dialog = await screen.findByRole("dialog", { name: /删除 Edge VLESS/ });
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
-    const alert = await within(dialog).findByRole("alert");
-    expect(alert.textContent).toContain("egress_proxy_id");
-    expect(alert.textContent).toContain("still binds this profile");
+    const [edit] = await screen.findAllByRole("button", { name: "编辑" });
+    fireEvent.click(edit);
+    const dialog = await screen.findByRole("dialog", { name: "编辑上游" });
+    expect(within(dialog).getByRole("combobox", { name: "出站方式" })).toBeTruthy();
+    const link = within(dialog).getByRole("link", { name: "系统 → 代理" });
+    expect(link.getAttribute("href")).toBe("/system/proxy");
   });
 
   it("saves a selected unavailable profile and says so", async () => {
@@ -404,7 +194,7 @@ describe("upstreams egress region", () => {
     fireEvent.click(select);
     fireEvent.click(screen.getByRole("option", { name: /Edge VLESS/ }));
     expect(
-      await within(dialog).findByText(/所选档案「Edge VLESS」当前不可用（degraded）/),
+      await within(dialog).findByText(/所选出站代理「Edge VLESS」当前不可用（运行异常）/),
     ).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

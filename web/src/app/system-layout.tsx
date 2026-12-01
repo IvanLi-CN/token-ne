@@ -5,6 +5,9 @@ export function SystemLayout() {
   const { pathname, hash } = useLocation();
   const childActive = (href: string) => {
     const [path, target = ""] = href.split("#");
+    if (path === "/system/proxy" && target === "subscriptions") {
+      return pathname.startsWith("/system/proxy/subscriptions/");
+    }
     return pathname === path && (target ? hash === `#${target}` : hash === "");
   };
   return (

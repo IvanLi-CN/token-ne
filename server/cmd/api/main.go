@@ -21,6 +21,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/cores"
 	"github.com/IvanLi-CN/token-ne/server/internal/httpapi"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
+	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/IvanLi-CN/token-ne/server/internal/version"
 	"github.com/IvanLi-CN/token-ne/server/internal/xray"
@@ -75,6 +76,10 @@ func main() {
 	defer repo.Close()
 	if err := repo.Bootstrap(startup, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		slog.Error("admin bootstrap failed")
+		os.Exit(1)
+	}
+	if err := repo.BackfillEgressNodeKeys(startup, cfg.MasterKey); err != nil {
+		slog.Error("egress node key backfill failed", "error", err)
 		os.Exit(1)
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -147,6 +152,8 @@ func main() {
 	serviceCtx, stopService := context.WithCancel(context.Background())
 	defer stopService()
 	go runtime.Run(serviceCtx)
+	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry}
+	go subscriptionService.RunScheduler(serviceCtx, 30*time.Second)
 
 	// NewRouterWithUsage registers the management API, the usage ingestion routes
 	// and the egress proxy routes (newRouter always mounts them), so the egress

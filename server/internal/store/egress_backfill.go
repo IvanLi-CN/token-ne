@@ -1,0 +1,64 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/auth"
+	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
+)
+
+// BackfillEgressNodeKeys gives legacy manual profiles the same identity hash as
+// newly imported manual nodes. It is idempotent and only touches rows whose
+// node_key is still NULL.
+func (s *Store) BackfillEgressNodeKeys(ctx context.Context, master []byte) error {
+	rows, err := s.Pool.Query(ctx, `
+select id::text,protocol,server,port,transport::text,tls::text,credentials_ciphertext,credentials_nonce
+from egress_proxies where source='manual' and node_key is null`)
+	if err != nil {
+		return normalize(err)
+	}
+	type row struct {
+		id         string
+		node       proxyimport.Node
+		ciphertext []byte
+		nonce      []byte
+	}
+	var pending []row
+	for rows.Next() {
+		var item row
+		var transport, tlsOptions string
+		if err := rows.Scan(&item.id, &item.node.Protocol, &item.node.Server, &item.node.Port, &transport, &tlsOptions,
+			&item.ciphertext, &item.nonce); err != nil {
+			rows.Close()
+			return err
+		}
+		item.node.Transport = json.RawMessage(transport)
+		item.node.TLS = json.RawMessage(tlsOptions)
+		pending = append(pending, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range pending {
+		if len(item.ciphertext) > 0 {
+			plain, err := auth.Decrypt(master, item.ciphertext, item.nonce)
+			if err != nil {
+				return err
+			}
+			item.node.Credentials = json.RawMessage(plain)
+			item.node.HasCredentials = true
+		}
+		if _, err := s.Pool.Exec(ctx, "update egress_proxies set node_key=$2 where id=$1", item.id, proxyimport.Identity(item.node)); err != nil {
+			// A legacy duplicate must not prevent startup; leave it NULL so the
+			// next import can still be checked by the application layer.
+			if normalized := normalize(err); normalized == ErrConflict || normalized == ErrEgressProfileDuplicate {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
+}
