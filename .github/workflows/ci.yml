@@ -145,6 +145,22 @@ jobs:
       - run: bun run build:demo
         working-directory: web
 
+  userscript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+        working-directory: extensions/hub-companion
+      - run: bun run typecheck
+        working-directory: extensions/hub-companion
+      - run: bun run test
+        working-directory: extensions/hub-companion
+      - run: bun run build
+        working-directory: extensions/hub-companion
+
   contracts:
     runs-on: ubuntu-latest
     steps:
