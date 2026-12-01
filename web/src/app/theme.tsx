@@ -39,18 +39,21 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const reduced =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced) {
+      // Cleanup removed the class in this same flush; make the style system
+      // observe that removal so the next blur starts a fresh animation.
+      void root.offsetWidth;
+    }
     root.dataset.theme = theme;
     if (reduced) return;
     // Every surface token interpolates (see index.css @property). Descendants
     // lose their own colour transitions for the same window so no card can
     // finish before another.
     root.classList.add("theme-switching");
-    const duration = Number.parseFloat(
-      getComputedStyle(root).getPropertyValue("--theme-switch-duration"),
-    );
+    const seconds = Number.parseFloat(getComputedStyle(root).transitionDuration);
     const timer = window.setTimeout(
       () => root.classList.remove("theme-switching"),
-      (Number.isFinite(duration) ? duration : 260) + 60,
+      (Number.isFinite(seconds) ? seconds * 1000 : 520) + 60,
     );
     return () => {
       window.clearTimeout(timer);

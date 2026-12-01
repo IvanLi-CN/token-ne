@@ -117,6 +117,11 @@
   inherits: true;
   initial-value: #3a5fa8;
 }
+@property --stat-tint {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 9%;
+}
 
 :root {
   color-scheme: light;
@@ -134,7 +139,7 @@
   --accent: #c24e2c;
   --warning: #88620a;
   --error: #b02a2a;
-  --success: #17705e;
+  --success: #256b2b;
   --on-primary: #ffffff;
   /* Five data hues: metric families and categories, never prose. */
   --series-1: #0b5a84;
@@ -150,13 +155,14 @@
   --radius-control: 12px;
   --radius-card: 20px;
   --radius-pill: 999px;
+  --stat-tint: 9%;
   --theme-switch-duration: 520ms;
   --theme-switch-ease: cubic-bezier(0.45, 0, 0.55, 1);
   transition-property:
     --surface, --surface-raised, --panel, --fg, --muted, --border,
     --border-quiet, --control-border, --primary, --primary-soft, --accent, --warning,
     --error, --success, --on-primary, --tooltip-bg, --tooltip-fg, --tooltip-border,
-    --series-1, --series-2, --series-3, --series-4, --series-5;
+    --series-1, --series-2, --series-3, --series-4, --series-5, --stat-tint;
   transition-duration: var(--theme-switch-duration);
   transition-timing-function: var(--theme-switch-ease);
   font-family: Inter, "Noto Sans SC", system-ui, -apple-system, sans-serif;
@@ -182,13 +188,14 @@
   --accent: #ff9f7e;
   --warning: #e8c477;
   --error: #ff9d97;
-  --success: #6fd3b6;
+  --success: #84d98f;
   --on-primary: #06131d;
   --series-1: #78c6ff;
   --series-2: #6fd3b6;
   --series-3: #e8c477;
   --series-4: #ff9f7e;
   --series-5: #9db8ff;
+  --stat-tint: 15%;
   --tooltip-bg: #16283a;
   --tooltip-fg: #e4eff8;
   --tooltip-border: #2f4b62;
@@ -815,7 +822,7 @@ kbd {
   border-top: 1px solid var(--border-quiet);
   padding: 20px 12px;
   background: color-mix(in srgb, var(--surface-raised) 30%, transparent);
-  border-radius: 0 0 14px 14px;
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
 }
 .stats-strip > div {
   flex: 1;
@@ -850,16 +857,16 @@ kbd {
   border-radius: 50%;
   vertical-align: middle;
 }
-.stats-strip-tinted {
+.stats-strip.stats-strip-tinted {
   gap: 8px;
   padding: 12px;
   border-top: 0;
 }
-.stats-strip-tinted > div {
+.stats-strip.stats-strip-tinted > div {
   border-right: 0;
   border-radius: 10px;
   padding: 12px 14px;
-  background: color-mix(in srgb, var(--stat-color, var(--primary)) 9%, transparent);
+  background: color-mix(in srgb, var(--stat-color, var(--primary)) var(--stat-tint), transparent);
 }
 .stats-strip-tinted > div::before {
   content: "";
@@ -870,8 +877,9 @@ kbd {
   border-radius: 2px;
   background: var(--stat-color, var(--primary));
 }
-:root[data-theme="dark"] .stats-strip-tinted > div {
-  background: color-mix(in srgb, var(--stat-color, var(--primary)) 15%, transparent);
+/* 12px labels on a tinted cell: strengthen the ink to stay above AA. */
+.stats-strip-tinted dt {
+  color: color-mix(in srgb, var(--fg) 25%, var(--muted));
 }
 .badge {
   display: inline-flex;
@@ -1228,7 +1236,7 @@ kbd {
 @keyframes anchor-card-focus-glow {
   0%,
   100% {
-    box-shadow: 0 10px 24px #18294309;
+    box-shadow: 0 14px 36px color-mix(in srgb, var(--primary) 9%, transparent);
   }
   40% {
     box-shadow:

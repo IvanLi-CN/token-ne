@@ -38,6 +38,11 @@ export default function RequestsPage() {
   });
   const rows = list.isSuccess ? list.data.data : [];
   const success = rows.filter((row) => row.outcome === "success").length;
+  const stats: Array<[label: string, value: number, color: string]> = [
+    ["当前页请求", rows.length, "var(--series-1, var(--primary))"],
+    ["成功", success, "var(--success)"],
+    ["其他结果", rows.length - success, "var(--series-5, var(--primary))"],
+  ];
   function applyFilters(nextRange: TimeRange, criteria: Criteria) {
     setFilters({ ...rangeWindow(nextRange), ...criteria });
     setCursors([null]);
@@ -70,16 +75,10 @@ export default function RequestsPage() {
           </div>
         </div>
         <dl className="stats-strip stats-strip-tinted">
-          {[
-            ["当前页请求", rows.length, "var(--series-1)"],
-            ["成功", success, "var(--success)"],
-            ["其他结果", rows.length - success, "var(--series-4)"],
-          ].map(([label, value, color]) => (
-            <div key={String(label)} style={{ "--stat-color": color } as CSSProperties}>
+          {stats.map(([label, value, color]) => (
+            <div key={label} style={{ "--stat-color": color } as CSSProperties}>
               <dt>{label}</dt>
-              <dd className="tabular-nums">
-                {list.isSuccess ? displayNumber(Number(value)) : "—"}
-              </dd>
+              <dd className="tabular-nums">{list.isSuccess ? displayNumber(value) : "—"}</dd>
             </div>
           ))}
         </dl>

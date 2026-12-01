@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
-import { type CSSProperties, lazy, Suspense, useState } from "react";
+import { type CSSProperties, lazy, Suspense, useRef, useState } from "react";
 import { Link } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import {
@@ -41,15 +41,22 @@ function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstr
     ...polling,
   });
   const title = group === "model" ? "按模型" : "按上游";
+  const hueByKey = useRef(new Map<string, number>());
   const rows = query.data ?? [];
-  // A stable hue per category: five data roles cycle in table order.
+  // Hues stick to a category key for the session; a new key takes the next
+  // role, so a poll that reorders the table cannot repaint existing rows.
   const columns = groupColumns.map((column) =>
     column.key !== "key"
       ? column
       : {
           ...column,
           cell: (row: UsageGroup) => {
-            const series = (rows.findIndex((entry) => entry.key === row.key) % 5) + 1;
+            let index = hueByKey.current.get(row.key);
+            if (index === undefined) {
+              index = hueByKey.current.size % 5;
+              hueByKey.current.set(row.key, index);
+            }
+            const series = index + 1;
             return (
               <>
                 <span
