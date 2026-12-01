@@ -36,8 +36,8 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 
 ## 核心场景
 
-1. **从市场到上游**：用户在 HUB 市场筛选“支持某模型、免费或低价、成功率高”的渠道，选中一个渠道，点击“创建 token-ne 上游”。脚本创建并固定 HUB LLM Key，拉取模型候选，用户确认绑定后再调用 token-ne 创建上游并关联映射。
-2. **继续使用已有 Key**：用户已经在 HUB 创建了 Key，只想快速接入 token-ne。脚本提供“导入已有 Key”流程，不重新创建 Key，不改名，也不改 profile：先从 HUB Key 列表选定目标 Key 的 id/name/project，再粘贴 Key 明文并校验 `/v1/models`，选择绑定模型后创建 token-ne 上游与 HUB link。
+1. **从市场到上游**：用户在 HUB 市场筛选“支持某模型、免费或低价、成功率高”的渠道，选中一个渠道，点击“创建 token-ne 上游”。脚本创建并固定 HUB LLM Key，拉取模型候选，用户确认绑定后再调用 token-ne 创建带 `source.type=hub_companion` 的上游。
+2. **继续使用已有 Key**：用户已经在 HUB 创建了 Key，只想快速接入 token-ne。脚本提供“导入已有 Key”流程，不重新创建 Key，不改名，也不改 profile：先从 HUB Key 列表选定目标 Key 的 id/name/project，再粘贴 Key 明文并校验 `/v1/models`，选择绑定模型后创建带 `source.type=hub_companion` 的上游。
 3. **Key 生命周期**：用户在脚本面板中按 `token-ne/` 前缀筛出自己创建的 Key，查看它对应的上游，禁用或归档不再使用的 Key；删除上游时提示吊销对应 Key。
 4. **手动兜底**：脚本不可用或 HUB 接口变更时，用户仍可在 HUB 控制台复制 Key，并在 token-ne 上游表单中手动粘贴；该路径不依赖脚本。
 
@@ -58,7 +58,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 - 市场分页、搜索、按模型/免费/价格/成功率筛选。
 - 选中渠道后创建 HUB LLM Key，并立即 `updateAPIKeyProfiles` 固定 `channelIDs` 或 `modelIDs`。
 - 先拉取模型候选，选择绑定后调用 token-ne 创建上游，使用 `base_url=https://hub.linux.do`、`auth_style=bearer`。
-- 脚本管理的 Key 列表（包含由 `token-ne/` 前缀创建的和通过 HUB link 关联的导入 Key）、禁用、归档、上游对照。
+- 脚本管理的 Key 列表（包含由 `token-ne/` 前缀创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key）、禁用、归档、上游对照。
 - 导入已有 HUB LLM Key：不重新创建、不改名、不改 profile，校验 Key 后先拉取模型候选并选择绑定，再创建 Managed upstream。
 - token-ne 系统模块创建的 `System API Key`；不读取管理员 Cookie。
 - 失败时的归档/重试/手动复制路径。
@@ -75,7 +75,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 
 - 从选中市场渠道到 token-ne 上游可用，人工步骤不超过 3 次确认。
 - 成功创建的 Key 100% 带有可归属的 `token-ne/` 名称和 profile；无未归档的孤儿 Key。
-- 每个 Managed upstream 都能通过 HUB link 找到对应的 HUB LLM Key 名称。
+- 每个 Managed upstream 都能通过上游 `source` 找到对应的 HUB LLM Key 名称。
 - HUB session token、token-ne 管理员会话和 HUB LLM Key 不出现在日志、URL、错误消息或第三方请求中。
 - HUB 接口变更时，脚本在 1 个版本内给出可执行的错误提示，而不是静默写错数据。
 
@@ -90,4 +90,4 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 
 ## 与主项目的关系
 
-HUB Companion 不改变 token-ne 的核心数据面、控制面协议或上游模型语义。它只通过 token-ne 已有的管理 API 创建上游、拉取模型和写入审计；服务端新增的 `System API Key` 与 `hub_links` 映射是可选的集成支撑，不对未安装脚本的部署产生行为变化。
+HUB Companion 不改变 token-ne 的核心数据面、控制面协议或上游模型语义。它只通过 token-ne 已有的管理 API 创建上游、拉取模型和写入审计；服务端新增的 `System API Key` 与上游 `source` 字段是可选的集成支撑，不对未安装脚本的部署产生行为变化。

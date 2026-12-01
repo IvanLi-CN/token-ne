@@ -30,8 +30,7 @@ flowchart LR
     HUB <-->|HUB session token / GraphQL / marketplace| EXT
     EXT <-->|scoped Bearer| TN
   end
-  TN -->|加密保存| UP[(upstreams)]
-  TN -->|映射| LINK[(hub_links)]
+  TN -->|加密保存 + source| UP[(upstreams)]
   UP --> CORE[core]
   CORE -->|Bearer HUB LLM Key| HUB
 ```
@@ -256,17 +255,14 @@ stateDiagram-v2
   key_imported --> models_selected: fetch models + choose
   profile_pinned --> models_selected: fetch models + choose
   models_selected --> upstream_created: POST /api/upstreams
-  upstream_created --> linked: POST /api/integrations/hub/links
-  linked --> [*]
+  upstream_created --> [*]
   key_created --> failed: profile pin failed
   key_imported --> failed: invalid key
   failed --> archived: archive created key
   failed --> needs_cleanup: archive failed
   models_selected --> failed: upstream create failed
-  upstream_created --> failed: link write failed
   failed --> key_imported: retry import
   failed --> models_selected: retry upstream
-  failed --> upstream_created: retry link
   archived --> [*]
   needs_cleanup --> [*]: manual cleanup
 ```
@@ -278,9 +274,8 @@ stateDiagram-v2
 | `key_imported` | 导入 Key 明文、HUB Key ID/名称/project、目标模型 | 校验 `/v1/models`，不创建/固定/归档 |
 | `profile_pinned` | Key 明文、Key ID、profile | 发现模型并选择绑定 |
 | `models_selected` | Key 明文、Key ID、模型绑定 | 创建上游 |
-| `upstream_created` | 上游 ID、Key ID | 写 `hub_links` |
-| `linked` | 上游 ID、链接 ID | 完成 |
-| `failed` | 失败阶段、Key ID、上游 ID、可重试请求；仅 `models_selected` 阶段的重试保留 Key 明文至当前会话结束 | 导入/上游/链接按阶段重试；pin 失败只归档，仅脚本创建的 Key 可归档 |
+| `upstream_created` | 上游 ID、Key ID | 完成 |
+| `failed` | 失败阶段、Key ID、上游 ID、可重试请求；仅 `models_selected` 阶段的重试保留 Key 明文至当前会话结束 | 导入/上游按阶段重试；pin 失败只归档，仅脚本创建的 Key 可归档 |
 | `archived` | Key ID、名称 | 结束 |
 | `needs_cleanup` | Key ID、名称、人工链接 | 显示 HUB 管理入口 |
 
@@ -291,36 +286,33 @@ stateDiagram-v2
 注入式面板（默认）或 side panel（可选 MV3）包含三个视图：
 
 - **Market**：搜索框、模型筛选、免费/价格/客户端限制筛选、listing 卡片、分页。
-- **Managed Keys**：由 `token-ne/` 创建和通过 `HUB link` 关联的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。
+- **Managed Keys**：由 `token-ne/` 创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。
 - **Settings**：token-ne origin（仅请求目标；`@connect` 由构建时固定）、System API Key 状态、撤销、HUB 登录状态、诊断开关。
 
 Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、成功率、客户端限制、listing ID。缺失字段显示“未知”。所有字段按纯文本渲染。
 
-创建流程使用五步进度：`创建/导入 Key` → `固定 profile（仅创建）` → `发现并选择模型` → `创建 token-ne 上游` → `关联映射`。模型发现必须在创建上游之前完成，创建时带入选定的模型绑定；每一步显示失败阶段和恢复动作，不显示“成功”直到对应步骤返回成功。
+创建流程使用四步进度：`创建/导入 Key` → `固定 profile（仅创建）` → `发现并选择模型` → `创建 token-ne 上游`。模型发现必须在创建上游之前完成；上游创建请求携带 `source.type=hub_companion` 与 HUB Key/listing 元数据，不写独立的映射资源。每一步显示失败阶段和恢复动作，不显示“成功”直到对应步骤返回成功。
 
 ### token-ne 系统模块
 
-`系统 → 系统 API Key` 子页面负责管理 API 凭据与 HUB 关联：
+`系统 → 系统 API Key` 子页面负责管理 API 凭据：
 
 - **API Keys**：创建、列出、撤销；创建时输入名称和 scopes，明文只显示一次；列表显示最后使用时间与撤销状态。
-- **HUB 关联**：列出 `active`/`orphaned`/`revoked` 映射、HUB Key 名称/project/listing 和关联上游；`orphaned`/`revoked` 的清理需用户显式确认。
+- **上游来源**：上游列表支持按 `source` 过滤并显示来源徽标；HUB 来源的上游展示 HUB Key 名称/ID 与 listing，不提供独立的 HUB 映射资源。
 
 `System API Key` 是管理 API 的通用 scoped 凭据，不绑定脚本安装；HUB Companion 只是第一个消费者。
 
 ### token-ne API
 
-复用现有上游 API，新增系统 API Key 与映射端点。系统 API Key 的创建、列表和撤销使用管理员会话 Cookie；脚本的日常调用使用 `System API Key` Bearer。
+复用现有上游 API，新增系统 API Key 端点。系统 API Key 的创建、列表和撤销使用管理员会话 Cookie；脚本的日常调用使用 `System API Key` Bearer，直接调用上游管理 API。
 
 | 方法 | 路径 | 认证 | 用途 |
 | --- | --- | --- | --- |
 | `GET` | `/api/system-api-keys` | 管理员会话 | 列出 System API Key、scopes、最后使用时间与撤销状态 |
 | `POST` | `/api/system-api-keys` | 管理员会话 | 创建 scoped System API Key，明文只返回一次 |
 | `DELETE` | `/api/system-api-keys/{key_id}` | 管理员会话 | 撤销指定 System API Key |
-| `GET` | `/api/integrations/hub/links` | Bearer（`hub_links:read`） | 列出映射 |
-| `POST` | `/api/integrations/hub/links` | Bearer（`hub_links:write`） | 写入上游与 HUB LLM Key 映射 |
-| `DELETE` | `/api/integrations/hub/links/{link_id}` | Bearer（`hub_links:write`） | 手动撤销/清理映射 |
 | `POST` | `/api/upstreams` | Bearer（`upstreams:write`） | 复用现有上游创建 |
-| `GET` | `/api/upstreams` | Bearer（`upstreams:read`） | 重试前按名称预检查已有上游 |
+| `GET` | `/api/upstreams?source=hub_companion` | Bearer（`upstreams:read`） | 按名称预检查、按来源查询 |
 | `POST` | `/api/upstreams/models/fetch` | Bearer（`models:fetch`） | 复用现有模型发现 |
 
 System API Key：
@@ -330,11 +322,11 @@ System API Key：
 3. Key 绑定创建时的管理员；列表显示名称、scopes、创建时间、最后使用时间与撤销状态。
 4. 撤销立即生效；撤销后 Bearer 返回 `401`。
 
-Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`、`hub_links:write`、`hub_links:read`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验；Bearer 写请求仍要求 JSON 内容类型、CSRF 无关的显式头、速率限制与审计。
+Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验；Bearer 写请求仍要求 JSON 内容类型、CSRF 无关的显式头、速率限制与审计。
 
-实现上，有效 `System API Key` 的 Bearer 请求必须在 Origin 校验之前识别，豁免 MUST 覆盖 `/api/integrations/hub/*`、`/api/upstreams` 和 `/api/upstreams/models/fetch`。系统 API Key 管理端点继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让系统 API Key 获得管理员会话的全部权限。
+实现上，有效 `System API Key` 的 Bearer 请求必须在 Origin 校验之前识别，豁免 MUST 覆盖 `/api/upstreams` 和 `/api/upstreams/models/fetch`。系统 API Key 管理端点继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让系统 API Key 获得管理员会话的全部权限。
 
-Bearer 中间件 MUST 把 Key 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。Bearer 创建上游 MUST 通过请求上下文携带 `hub_key_name`、`hub_key_id`、`hub_project_id`、`listing`、`imported` 等 companion 审计元数据（导入路径 `listing` 为空、`imported=true`），上游 handler MUST 将其合并到审计 payload，而不是只记录 upstream 行。
+Bearer 中间件 MUST 把 Key 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。上游创建 MUST 把请求中的 `source` 元数据写入 `upstreams.source`，并合并到审计 payload；服务端 MUST 用已认证 Key 的 ID/name 覆盖 `source.system_api_key_id`/`source.system_api_key_name`，不得信任客户端伪造值。
 
 上游重试不使用当前 API 不存在的幂等头：脚本 MUST 使用确定性的 upstream 名称，创建前通过 `GET /api/upstreams` 按名称预检查；创建返回名称冲突时接管已有 upstream，MUST NOT 创建第二个。
 
@@ -343,19 +335,14 @@ Bearer 中间件 MUST 把 Key 解析为绑定管理员，并在调用现有上�
 ### Data Model
 
 ```sql
-create table hub_links (
-  id uuid primary key,
-  upstream_id uuid unique references upstreams(id) on delete set null,
-  hub_key_id text unique,
-  hub_key_name text not null,
-  hub_project_id text not null,
-  hub_listing_id text,
-  hub_channel_ids text[] not null default '{}',
-  hub_model_ids text[] not null default '{}',
-  state text not null check (state in ('active', 'orphaned', 'revoked')),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
+alter table upstreams
+  add column source jsonb not null default '{"type":"manual"}';
+
+create index upstreams_source_type_idx on upstreams ((source->>'type'));
+create unique index upstreams_hub_key_id_idx
+  on upstreams ((source->>'hub_key_id'))
+  where source->>'type' = 'hub_companion'
+    and source->>'hub_key_id' is not null;
 
 create table system_api_keys (
   id uuid primary key,
@@ -369,11 +356,11 @@ create table system_api_keys (
 );
 ```
 
-`upstream_id` 在映射有效时唯一；上游删除时由控制面在同一事务中把映射标记为 `orphaned` 并清空 `upstream_id`，保留 HUB LLM Key 元数据供人工清理。`hub_key_id` 非空时唯一，保证一个 HUB LLM Key 最多支撑一个 **Managed upstream**。
+`source` 在创建时确定，后续更新不可修改。`type=manual` 只用于管理员 Cookie 创建；`type=system_api_key` 与 `type=hub_companion` 由 System API Key Bearer 创建，服务端写入 `system_api_key_id` 和 `system_api_key_name`，不得信任客户端伪造值。
 
-`DELETE /api/integrations/hub/links/{link_id}` 对 `active` 映射标记为 `revoked` 并清空 `upstream_id`；`orphaned`/`revoked` 行只有在用户显式确认后才删除。同一 `hub_key_id` 的 `orphaned` 行重新关联时 MUST 转回 `active` 并写入新 `upstream_id`，不得插入第二行；同一 `hub_key_id` + `upstream_id` 的 `active` 行 MUST 作为幂等成功返回；同一 key 指向不同 upstream MUST 返回冲突；`revoked` 行必须先删除才能重新关联。导入路径 `hub_listing_id` MAY 为 NULL。`hub_channel_ids` 暂按 `text[]` 保存，待真实 HUB 账号确认 ID 类型后再收紧。
+`source.type=hub_companion` 可携带 `hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids` 和 `imported`；`hub_key_id` 在有效上游中唯一，保证一个 HUB LLM Key 最多支撑一个 **Managed upstream**。上游删除时 `source` 随行删除；脚本通过比较 HUB Key 列表与 `GET /api/upstreams?source=hub_companion` 识别未关联 Key。
 
-`system_api_keys` 只保存 Key 的 SHA-256、名称、scopes、最后使用时间和撤销状态，不保存明文。`hub_links` 不保存 HUB 密码、session token、Cookie 或 HUB LLM Key 明文。HUB LLM Key 仍只存在于 `upstreams.api_key_ciphertext` 与 `api_key_nonce`。
+`source` 不保存 HUB 密码、session token、Cookie 或 HUB LLM Key 明文；HUB LLM Key 仍只存在于 `upstreams.api_key_ciphertext` 与 `api_key_nonce`。`system_api_keys` 只保存 Key 的 SHA-256、名称、scopes、最后使用时间和撤销状态，不保存明文。
 
 ### Sequence
 
@@ -395,8 +382,6 @@ sequenceDiagram
   E->>U: 选择模型绑定
   E->>T: POST /api/upstreams (System API Key + HUB key + models)
   T-->>E: upstream_id
-  E->>T: POST /api/integrations/hub/links
-  T-->>E: link
   E-->>U: 完成与打开上游
 ```
 
@@ -412,7 +397,7 @@ sequenceDiagram
 | 恶意 listing 注入 | 纯文本渲染；禁止 `innerHTML`；GraphQL 变量不使用字符串拼接 |
 | 供应链 | 锁定依赖、无远程代码、可复现构建、发布哈希；userscript 依赖脚本管理器信任，MV3 另做商店签名 |
 | Key 泄露 | 明文只在内存；上游创建成功且加密入库后即清除；不写日志/URL/分析；剪贴板操作需用户显式点击 |
-| 孤儿 Key | 创建后立即固定；失败时仅脚本创建的 Key 归档；导入 Key 不归档；归档失败显示 Key ID；映射记录 orphaned |
+| 未关联 Key | 创建后立即固定；失败时仅脚本创建的 Key 归档；导入 Key 不归档；归档失败显示 Key ID；上游 `source` 记录关联，删除上游后脚本通过列表比较标记未关联 |
 | 重复上游 | 确定性名称；重试前按名称预检查，名称冲突时接管已有上游 |
 
 ## Compatibility and Versioning
@@ -428,7 +413,7 @@ sequenceDiagram
 - 注入式面板不遮挡 HUB 主内容；键盘可打开、可关闭、焦点可见。
 - 创建流程显示阶段和当前操作，失败显示“哪一步、为什么、下一步”。
 - 成功页提供“在 token-ne 中打开上游”和“在 HUB 中管理 Key”两个链接。
-- Key 列表显示关联上游；删除上游后显示 orphaned，并提供归档 Key 的入口。
+- Key 列表显示关联上游；删除上游后显示“未关联”，并提供归档 Key 的入口。
 - 手动导入路径与自动创建路径共用同一上游表单校验；手动路径不依赖脚本。
 - 状态不只靠颜色；遵循 `prefers-reduced-motion`；窄屏面板保持可读。
 
@@ -448,8 +433,8 @@ sequenceDiagram
 ### Automated
 
 - 单元测试：GraphQL 变量与响应解析、状态机、名称生成、错误映射、权限清单。
-- 契约测试：System API Key 创建、Bearer scope、上游创建、模型发现、`hub_links`、撤销与最后使用时间。
-- E2E：userscript 注入本地 HUB 页面，mock HUB 与 token-ne；可选 MV3 用未打包扩展另跑一套，覆盖成功、profile 失败、上游失败、链接失败、HUB 版本不支持。
+- 契约测试：System API Key 创建、Bearer scope、上游创建、`source` 写入与过滤、模型发现、撤销与最后使用时间。
+- E2E：userscript 注入本地 HUB 页面，mock HUB 与 token-ne；可选 MV3 用未打包扩展另跑一套，覆盖成功、profile 失败、上游失败、来源写入失败、HUB 版本不支持。
 - 安全：敏感字符串扫描、依赖锁定、CSP、权限差异审查。
 
 ## Rejected Alternatives

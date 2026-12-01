@@ -15,7 +15,7 @@ HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默
 - **HUB session token** 由 HUB 页面自身持久化；脚本只在闭包内存持有副本，不进入 token-ne、日志、GM 存储或页面 DOM。
 - token-ne 只接收脚本创建或用户导入的 **HUB LLM Key** 和必要的非敏感元数据；LLM Key 继续用既有主密钥体系加密保存为上游凭据。
 - 脚本与 token-ne 之间使用管理员在系统模块创建的独立、可撤销的 **System API Key**，不复用管理员 Cookie。
-- token-ne 持久化 **HUB link**，记录 **Managed upstream** 与 **HUB LLM Key** / **HUB listing** 的关联；不保存 HUB 密码、session token、Cookie 或 LLM Key 明文。
+- token-ne 在上游持久化 **source**，记录创建来源与 **HUB LLM Key** / **HUB listing** 元数据；不保存 HUB 密码、session token、Cookie 或 LLM Key 明文。
 - 未安装脚本时部署行为不变；手动粘贴 HUB LLM Key 的路径继续可用。
 - HUB Companion 不是核心功能，不改变核心数据面、控制面协议、上游模型语义或价格语义。
 
@@ -33,7 +33,7 @@ HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默
 - 多一个客户端需要维护；userscript 无商店审核，MV3 打包、签名和商店审核是可选成本。
 - 依赖 HUB 私有接口；HUB 升级可能导致脚本失效，需要兼容矩阵和显式失败。
 - 只能覆盖桌面浏览器，无法提供无头、多用户或服务端批量 provisioning。
-- 需要新增 System API Key 与 HUB link 数据模型；这是可选集成支撑，但仍需迁移、审计和撤销测试。
+- 需要新增 System API Key 与上游 source 字段；这是可选集成支撑，但仍需迁移、审计和撤销测试。
 - HUB 的服务条款、速率限制和自动化容忍度仍需使用者确认。
 
 ## Rejected alternatives

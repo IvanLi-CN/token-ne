@@ -302,10 +302,10 @@ _Avoid_: marketplace channel, market item
 管理员在 token-ne 系统模块创建的 scoped Bearer 凭据，用于脚本或自动化调用管理 API；与**下游 API Key**区分，可撤销、可查看最后使用时间。
 _Avoid_: Companion token, pairing token, user API key, admin token, downstream key
 
-**Managed upstream**:
-由 **HUB Companion** 创建并通过 **HUB link** 关联的 token-ne **Upstream**。
-_Avoid_: HUB upstream, auto upstream
+**Upstream source**:
+上游的创建来源元数据；`type` 为 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 **HUB LLM Key**、listing 与项目元数据。
+_Avoid_: upstream owner, upstream tag, hub link
 
-**HUB link**:
-**Managed upstream** 与 **HUB LLM Key** 的持久关联，记录归属与 orphaned 状态；不包含 HUB 凭据。
-_Avoid_: mapping row, hub_links record
+**Managed upstream**:
+`source.type=hub_companion` 的 token-ne **Upstream**。
+_Avoid_: HUB upstream, auto upstream

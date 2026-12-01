@@ -37,4 +37,4 @@
 |egress-proxy|active|已实现控制面、core、Xray 对账与用量归属；Compose 通道待 Docker 宿主验证|`egress-proxy/SPEC.md`|-|Xray 单例出站转换、档案对账与核心能力门禁|
 |feature-switches|active|已实现|`feature-switches/SPEC.md`|-|功能配置中心、点分层功能 key、价格同步开关与开发阶段开关删除|
 |usage-analytics|active|已实现迁移、成本去减法、历史导入与 /stats 分析页；真实数据库回填待验证|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与独立分析页|
-|hub-companion|active|未实现；方案锁定 userscript-first，PRD/需求/设计已完成，Spike 待验证|`hub-companion/SPEC.md`|-|可选浏览器伴生客户端：HUB 市场检索、Key 生命周期与上游快捷创建；System API Key、MV3 可选|
+|hub-companion|active|未实现；方案锁定 userscript-first，PRD/需求/设计已完成，Spike 待验证|`hub-companion/SPEC.md`|-|可选浏览器伴生客户端：HUB 市场检索、Key 生命周期、上游快捷创建；System API Key 与上游 source、MV3 可选|
