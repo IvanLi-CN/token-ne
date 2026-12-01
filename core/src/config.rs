@@ -354,6 +354,24 @@ pub enum ErrorClass {
     Aborted,
     Unknown,
 }
+impl ErrorClass {
+    /// Wire name shared by usage events and the live snapshot.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ErrorClass::ConnectError => "connect_error",
+            ErrorClass::DnsError => "dns_error",
+            ErrorClass::TlsError => "tls_error",
+            ErrorClass::FirstByteTimeout => "first_byte_timeout",
+            ErrorClass::IdleTimeout => "idle_timeout",
+            ErrorClass::UpstreamHttpError => "upstream_http_error",
+            ErrorClass::UpstreamStreamError => "upstream_stream_error",
+            ErrorClass::LocalValidationError => "local_validation_error",
+            ErrorClass::ClientDisconnected => "client_disconnected",
+            ErrorClass::Aborted => "aborted",
+            ErrorClass::Unknown => "unknown",
+        }
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RewriteResponse {
     pub status: u16,

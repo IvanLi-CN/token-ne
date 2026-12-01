@@ -4428,6 +4428,12 @@ components:
             ttft_samples:
               type: integer
               description: 带 ttft_ms 的事件数。
+            avg_ttft_ms:
+              type: [number, "null"]
+              description: 平均 TTFT；窗口无样本时为 null。
+            avg_attempts:
+              type: [number, "null"]
+              description: 平均尝试次数；窗口无事件时为 null。
     UsageTimeseries:
       type: object
       required: [data]

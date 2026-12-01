@@ -70,6 +70,8 @@ func (c *Client) request(ctx context.Context, address, method, path, instance st
 	}
 }
 
+const maxResponse = 1 << 20
+
 var errRetry = errors.New("core temporarily unavailable")
 
 func (c *Client) send(req *http.Request, dst any) error {
@@ -101,8 +103,11 @@ func (c *Client) send(req *http.Request, dst any) error {
 	if dst == nil {
 		return nil
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, 65537))
-	if err != nil || len(b) > 65536 || json.Unmarshal(b, dst) != nil {
+	// The live active snapshot is bounded by 200 records and can legitimately
+	// exceed the old 64 KiB cap; one megabyte keeps every control response
+	// bounded while accepting a full live payload.
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxResponse+1))
+	if err != nil || len(b) > maxResponse || json.Unmarshal(b, dst) != nil {
 		return errors.New("invalid core response")
 	}
 	return nil
@@ -117,6 +122,23 @@ func (c *Client) Meta(ctx context.Context, address string) (m Meta, e error) {
 }
 func (c *Client) Live(ctx context.Context, address string) bool {
 	return c.request(ctx, address, http.MethodGet, "/healthz", "", Snapshot{}, nil) == nil
+}
+
+// Active reads the bounded `/internal/v1/live` snapshot. The control plane
+// only asks instances that declared the live_snapshot capability, and the
+// response is validated before it can enter the live view.
+func (c *Client) Active(ctx context.Context, address, instance string) (LiveActive, error) {
+	var a LiveActive
+	if err := c.request(ctx, address, http.MethodGet, "/internal/v1/live", instance, Snapshot{}, &a); err != nil {
+		return LiveActive{}, err
+	}
+	if a.InstanceID != instance {
+		return LiveActive{}, ErrInvalid
+	}
+	if err := a.Validate(time.Now()); err != nil {
+		return LiveActive{}, err
+	}
+	return a, nil
 }
 func (c *Client) Ready(ctx context.Context, address string) bool {
 	return c.request(ctx, address, http.MethodGet, "/readyz", "", Snapshot{}, nil) == nil

@@ -3,6 +3,7 @@ use super::{
     sse::{PRECOMMIT_LIMIT, Scanner},
 };
 use crate::config::{ErrorClass, Limits};
+use crate::live::{ActiveGuard, Phase};
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -109,6 +110,8 @@ pub enum Outcome {
 pub struct ForwardingFacts {
     pub request_id: String,
     pub downstream_key_id: String,
+    /// Optional realtime conversation key; metadata only.
+    pub prompt_cache_key: Option<String>,
     pub endpoint: String,
     pub requested_model: String,
     /// 名称路由后的全局 Model ID；路由在转发前已完成，因此与 attempt 数无关。
@@ -143,13 +146,27 @@ pub(super) struct Observation {
     pub started: Instant,
     pub attempt_started: Option<Instant>,
     pub observer: Option<ForwardingObserver>,
+    /// Removal on drop is the terminal hook for the live registry.
+    pub live: Option<ActiveGuard>,
 }
 
 impl Observation {
+    pub fn live_update(&self, update: impl FnOnce(&mut crate::live::ActiveRecord)) {
+        if let Some(live) = &self.live {
+            live.update(update);
+        }
+    }
+
     pub fn semantic(&mut self) {
-        self.facts
+        let ttft = *self
+            .facts
             .ttft
             .get_or_insert_with(|| self.started.elapsed());
+        let ttft_ms = ttft.as_millis() as u64;
+        self.live_update(move |record| {
+            record.phase = Phase::Responding;
+            record.ttft_ms = Some(ttft_ms);
+        });
     }
 
     pub fn upstream_finished(&mut self) {
@@ -163,22 +180,13 @@ impl Observation {
             _ => Outcome::UpstreamError,
         };
         self.facts.error_class = Some(class);
-        self.facts.error_code = self.facts.error_class.as_ref().map(|e| {
-            match e {
-                ErrorClass::ConnectError => "connect_error",
-                ErrorClass::DnsError => "dns_error",
-                ErrorClass::TlsError => "tls_error",
-                ErrorClass::FirstByteTimeout => "first_byte_timeout",
-                ErrorClass::IdleTimeout => "idle_timeout",
-                ErrorClass::UpstreamHttpError => "upstream_http_error",
-                ErrorClass::UpstreamStreamError => "upstream_stream_error",
-                ErrorClass::LocalValidationError => "local_validation_error",
-                ErrorClass::ClientDisconnected => "client_disconnected",
-                ErrorClass::Aborted => "aborted",
-                ErrorClass::Unknown => "unknown",
-            }
-            .into()
-        });
+        self.facts.error_code = self.facts.error_class.as_ref().map(|e| e.as_str().into());
+        let error_class = self
+            .facts
+            .error_class
+            .as_ref()
+            .map(|e| e.as_str().to_owned());
+        self.live_update(move |record| record.error_class = error_class);
         self.facts.error_message = Some(
             match self.facts.error_class.as_ref().unwrap() {
                 ErrorClass::ConnectError => "upstream connection failed",
@@ -348,6 +356,10 @@ fn observed_body(
             match &result {
                 Some(Ok(bytes)) => {
                     state.observation.facts.response_bytes += bytes.len() as u64;
+                    let response_bytes = state.observation.facts.response_bytes;
+                    state
+                        .observation
+                        .live_update(move |record| record.response_bytes = response_bytes);
                     if let Some((scanner, responses)) = &mut state.scanner {
                         let scan = scanner.scan(bytes, false, *responses);
                         if scan.semantic {

@@ -17,20 +17,24 @@ const (
 )
 
 type Event struct {
-	EventID         string    `json:"event_id"`
-	RequestID       string    `json:"request_id"`
-	OccurredAt      time.Time `json:"occurred_at"`
+	EventID    string    `json:"event_id"`
+	RequestID  string    `json:"request_id"`
+	OccurredAt time.Time `json:"occurred_at"`
 	// CoreVersion, CoreInstance, Endpoint and Stream describe the gateway
 	// attempt that produced the event; imported history has no gateway and
 	// leaves them empty, so they are optional on the wire.
-	CoreVersion     *string   `json:"core_version"`
-	CoreInstance    *string   `json:"core_instance"`
-	DownstreamKeyID *string   `json:"downstream_key_id"`
-	UpstreamID      *string   `json:"upstream_id"`
-	Endpoint        *string   `json:"endpoint"`
-	RequestedModel  *string   `json:"requested_model"`
-	ResolvedModel   *string   `json:"resolved_model"`
-	UpstreamModel   *string   `json:"upstream_model"`
+	CoreVersion     *string `json:"core_version"`
+	CoreInstance    *string `json:"core_instance"`
+	DownstreamKeyID *string `json:"downstream_key_id"`
+	// PromptCacheKey is optional metadata for live conversation grouping. It is
+	// never a body, never affects cost or authorization, and ingest normalizes it
+	// before validation instead of rejecting the event.
+	PromptCacheKey *string `json:"prompt_cache_key"`
+	UpstreamID     *string `json:"upstream_id"`
+	Endpoint       *string `json:"endpoint"`
+	RequestedModel *string `json:"requested_model"`
+	ResolvedModel  *string `json:"resolved_model"`
+	UpstreamModel  *string `json:"upstream_model"`
 	// EgressMode and EgressProxyID record the egress of the attempt that
 	// produced the terminal state; a request that retried across direct and
 	// proxied candidates carries only the terminal attempt's value. Events with
@@ -79,6 +83,25 @@ var ErrUnknownInstance = errors.New("core instance is not registered")
 
 func EventProblem(index int, field, reason string) *Problem {
 	return &Problem{422, fmt.Sprintf("events[%d].%s", index, field), field, reason}
+}
+
+// PromptCacheKeyMaxRunes bounds the metadata column. Values longer than this
+// are truncated by rune, not byte, so the stored value is still valid UTF-8.
+const PromptCacheKeyMaxRunes = 256
+
+// normalizePromptCacheKey turns the optional metadata into what the schema
+// accepts. The event is never rejected over this field: an empty or NUL-bearing
+// value becomes absent, and an overlong value keeps its first 256 runes.
+func normalizePromptCacheKey(v *string) *string {
+	if v == nil || *v == "" || strings.ContainsRune(*v, 0) {
+		return nil
+	}
+	runes := []rune(*v)
+	if len(runes) <= PromptCacheKeyMaxRunes {
+		return v
+	}
+	truncated := string(runes[:PromptCacheKeyMaxRunes])
+	return &truncated
 }
 
 func CanonicalUUID(s string, v7 bool) bool {
@@ -131,6 +154,10 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 		if err := json.Unmarshal(raw, e); err != nil {
 			return bad("invalid usage event field type")
 		}
+		// Normalization happens before validation so this optional metadata can
+		// never reject a usage fact: empty and NUL-bearing values become absent,
+		// and an overlong value is truncated rather than refused.
+		e.PromptCacheKey = normalizePromptCacheKey(e.PromptCacheKey)
 		for _, name := range []string{"event_id", "request_id", "occurred_at", "outcome", "attempt_count"} {
 			if val := fields[name]; val == nil || string(val) == "null" {
 				return Batch{}, EventProblem(i, name, "is required and cannot be null")

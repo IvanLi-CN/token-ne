@@ -220,6 +220,70 @@ type Status struct {
 	Features     []string      `json:"features"`
 }
 
+// ActiveRecord is one in-flight request in a core's bounded active snapshot.
+// The field set is the `/internal/v1/live` contract; nothing here carries a
+// body, header or credential.
+type ActiveRecord struct {
+	RequestID       string    `json:"request_id"`
+	InstanceID      string    `json:"instance_id"`
+	DownstreamKeyID *string   `json:"downstream_key_id"`
+	PromptCacheKey  *string   `json:"prompt_cache_key"`
+	RequestedModel  *string   `json:"requested_model"`
+	ResolvedModel   *string   `json:"resolved_model"`
+	UpstreamID      *string   `json:"upstream_id"`
+	UpstreamModel   *string   `json:"upstream_model"`
+	Phase           string    `json:"phase"`
+	StartedAt       time.Time `json:"started_at"`
+	TTFTMS          *int      `json:"ttft_ms"`
+	AttemptCount    int       `json:"attempt_count"`
+	RequestBytes    int64     `json:"request_bytes"`
+	ResponseBytes   int64     `json:"response_bytes"`
+	EgressMode      *string   `json:"egress_mode"`
+	EgressProxyID   *string   `json:"egress_proxy_id"`
+	ErrorClass      *string   `json:"error_class"`
+	// Unknown is set only by the control plane when a record vanished from a
+	// reachable core's snapshot and has not reached a terminal event yet. A core
+	// never sends it.
+	Unknown bool `json:"unknown,omitempty"`
+}
+
+// LiveActive is the bounded in-flight snapshot a core exposes at
+// `/internal/v1/live`. It is a read-only observation and never persisted.
+type LiveActive struct {
+	InstanceID string         `json:"instance_id"`
+	CapturedAt time.Time      `json:"captured_at"`
+	Overflow   int            `json:"overflow"`
+	Active     []ActiveRecord `json:"active"`
+}
+
+// Validate enforces the `/internal/v1/live` contract so a misbehaving core
+// cannot inject an unbounded or malformed payload into the live view.
+func (a LiveActive) Validate(now time.Time) error {
+	if !UUID(a.InstanceID, false) || a.Overflow < 0 || len(a.Active) > 200 || !utcReading(a.CapturedAt, now) {
+		return ErrInvalid
+	}
+	for _, r := range a.Active {
+		if r.RequestID == "" || len(r.RequestID) > 128 || r.InstanceID != a.InstanceID ||
+			!UUID(r.InstanceID, false) || !utcReading(r.StartedAt, now) ||
+			r.AttemptCount < 0 || r.AttemptCount > 10 || r.TTFTMS != nil && *r.TTFTMS < 0 || r.RequestBytes < 0 || r.ResponseBytes < 0 {
+			return ErrInvalid
+		}
+		switch r.Phase {
+		case "queued", "requesting", "responding":
+		default:
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+// utcReading bounds an observation timestamp from a core: it must be UTC and
+// may not sit far in the future.
+func utcReading(t time.Time, now time.Time) bool {
+	_, offset := t.Zone()
+	return !t.IsZero() && offset == 0 && !t.After(now.Add(5*time.Minute))
+}
+
 func (s Status) Validate(now time.Time) error {
 	if !UUID(s.Instance, false) || s.Version == "" || len(s.Version) > 128 || s.Draining == nil ||
 		s.StartedAt.IsZero() || s.StartedAt.After(now.Add(5*time.Minute)) || s.Features == nil ||

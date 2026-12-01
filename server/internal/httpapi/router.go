@@ -73,6 +73,14 @@ func NewRouterWithUsage(cfg config.Config, repo store.Repository, registry *metr
 	return newRouter(cfg, repo, a, registry, append([]RouteRegistrar{func(m *http.ServeMux) { registerUsage(m, a, registry) }}, registrars...)...)
 }
 
+// NewRouterWithUsageAndEgress is NewRouterWithUsage with the egress probe sink
+// that keeps the live egress/upstream panels on the last observed test result.
+func NewRouterWithUsageAndEgress(cfg config.Config, repo store.Repository, registry *metrics.Registry, egress EgressOptions, registrars ...RouteRegistrar) http.Handler {
+	a := newAPI(cfg, repo)
+	a.egress = egress
+	return newRouter(cfg, repo, a, registry, append([]RouteRegistrar{func(m *http.ServeMux) { registerUsage(m, a, registry) }}, registrars...)...)
+}
+
 func newAPI(cfg config.Config, repo store.Repository) *API {
 	return &API{cfg: cfg, repo: repo, oidc: auth.NewOIDC(auth.OIDCOptions{CAFile: cfg.OIDCCaFile}), attempts: map[string]loginWindow{}, loginSlots: make(chan struct{}, 4)}
 }
