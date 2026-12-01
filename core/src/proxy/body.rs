@@ -124,6 +124,21 @@ mod tests {
             Some("conv-1")
         );
     }
+
+    #[test]
+    fn quoted_disposition_parameters_do_not_redirect_model_rewrite() {
+        let body = b"--b\r\nContent-Disposition: form-data; filename=\"x;name=other;y\"; name=\"model\"\r\n\r\nclient-model\r\n--b\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\nedit\r\n--b\r\nContent-Disposition: form-data; name=\"image\"; filename=\"a;name=model;b.png\"\r\nContent-Type: image/png\r\n\r\nimage-bytes\r\n--b--\r\n";
+        let parsed =
+            MultipartBody::parse("multipart/form-data; boundary=b", Bytes::from_static(body))
+                .unwrap();
+        assert_eq!(parsed.model, "client-model");
+        let rewritten = parsed.rewrite("upstream-model").unwrap();
+        let text = String::from_utf8_lossy(&rewritten);
+        assert!(text.contains("upstream-model"));
+        assert!(!text.contains("client-model"));
+        assert!(text.contains("filename=\"a;name=model;b.png\""));
+        assert!(text.contains("image-bytes"));
+    }
 }
 /// 读取原始请求体：唯一的上限来源，避免调用方为不同端点各自复制一份。
 pub async fn read_raw(body: Body, limit: usize) -> Result<Bytes, BodyError> {
