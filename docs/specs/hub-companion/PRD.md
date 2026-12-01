@@ -20,7 +20,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 
 - 在 HUB 市场页面内直接搜索、筛选和比较渠道，不离开当前会话。
 - 从选中的市场渠道一键创建 HUB LLM Key，并把 Key 的 profile 固定到该渠道或模型。
-- 把新建的 Key 通过 token-ne 的受控 API 创建为上游，自动拉取 `/v1/models`，并引导完成模型绑定。
+- 先拉取 `/v1/models` 并让用户选择模型绑定，再通过 token-ne 的受控 API 创建上游。
 - 在 HUB Companion 面板内查看由它创建或关联的 HUB LLM Key，执行禁用、归档和与上游的对照。
 - 把 HUB 的 JWT 与 token-ne 的管理员会话隔离；任何一方的凭据都不进入另一方。
 
@@ -36,7 +36,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 
 ## 核心场景
 
-1. **从市场到上游**：用户在 HUB 市场筛选“支持某模型、免费或低价、成功率高”的渠道，选中一个渠道，点击“创建 token-ne 上游”。脚本创建并固定 HUB LLM Key，调用 token-ne 创建上游，拉取模型目录，用户确认绑定后完成。
+1. **从市场到上游**：用户在 HUB 市场筛选“支持某模型、免费或低价、成功率高”的渠道，选中一个渠道，点击“创建 token-ne 上游”。脚本创建并固定 HUB LLM Key，拉取模型候选，用户确认绑定后再调用 token-ne 创建上游并关联映射。
 2. **继续使用已有 Key**：用户已经在 HUB 创建了 Key，只想快速接入 token-ne。脚本提供“导入已有 Key”流程，不重新创建 Key，只把 Key 和 base URL 交给 token-ne。
 3. **Key 生命周期**：用户在脚本面板中按 `token-ne/` 前缀筛出自己创建的 Key，查看它对应的上游，禁用或归档不再使用的 Key；删除上游时提示吊销对应 Key。
 4. **手动兜底**：脚本不可用或 HUB 接口变更时，用户仍可在 HUB 控制台复制 Key，并在 token-ne 上游表单中手动粘贴；该路径不依赖脚本。

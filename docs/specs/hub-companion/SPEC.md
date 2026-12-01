@@ -60,7 +60,7 @@
 - profile MUST 至少固定到选中的 `modelIDs`；当 listing 与项目 `channelIDs` 的映射已确认时，MUST 同时固定 `channelIDs`。
 - 创建 Key 的响应 MUST 被立即校验：必须包含 Key 明文、Key ID 和名称；任一缺失时 MUST 视为失败，MUST NOT 继续创建上游。
 - profile 固定失败时，脚本 MUST 使用 Key ID 归档该 Key；归档失败时 MUST 显示 Key ID、名称和人工处理链接，MUST NOT 把未固定 Key 交给 token-ne。
-- Key 明文 MUST 只在当前操作的会话内存中存在；成功交给 token-ne 后 MUST 立即清除；MUST NOT 持久化到脚本存储。
+- Key 明文 MUST 只在当前操作的会话内存中存在；上游创建成功且凭据加密入库后 MUST 立即清除；失败重试期间可按 `REQ-HUB-010` 保留至当前会话结束；MUST NOT 持久化到脚本存储。
 - Inputs: 选中的 listing、project ID、Key 名称、profile 固定目标。
 - Outputs: 已固定的 HUB LLM Key、Key ID、profile 状态，或已归档/待人工处理的失败状态。
 
@@ -79,7 +79,7 @@
 - 脚本创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为脚本创建或导入的 HUB LLM Key。
 - 脚本 MUST 先调用模型发现接口读取该 Key 的 `/v1/models`，再让用户选择要绑定的系统模型；MUST NOT 自动把所有上游模型开放给下游。
 - 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 按名称预检查，创建返回名称冲突时 MUST 接管已有上游，MUST NOT 创建重复上游。
-- 上游创建 MUST 写入审计，至少包含来源 `companion`、HUB LLM Key 名称、HUB LLM Key ID（若可用）、listing 标识和操作者（管理员或 `companion:<install_id>`）。
+- 上游创建 MUST 写入审计，至少包含来源 `companion`、HUB LLM Key 名称、HUB LLM Key ID（若可用）、listing 标识和操作者（Bearer 路径 MUST 为 `companion:<install_id>`，管理员 Cookie 路径可为管理员）；导入路径无 listing，MUST 用 `imported=true` 与 `hub_project_id` 标识来源。
 - 上游名称 MUST 可读且可归属；默认使用 listing 名称加短后缀，冲突时由 token-ne 返回可处理的错误，脚本 MUST NOT 静默改名。
 - 脚本 MUST NOT 把 HUB LLM Key 放在 URL、查询参数、前端日志或分析事件中；创建成功后 token-ne MUST 以既有主密钥体系加密保存该 Key。
 - Inputs: HUB LLM Key、listing、模型候选、用户确认。
@@ -102,7 +102,8 @@
 - token-ne MUST 持久化 `HUB link`（`hub_links`），至少包含映射自身 `id`、`upstream_id`、`hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids`、`state`、`created_at`、`updated_at`。
 - `hub_links` MUST NOT 保存 HUB 密码、HUB session token、HUB Cookie 或 HUB LLM Key 明文；LLM Key 仍只保存在上游凭据字段。
 - `upstream_id` MUST 在映射有效时唯一；`hub_key_id` 非空时 MUST 唯一，保证一个 HUB LLM Key 最多支撑一个 Managed upstream。删除上游时 MUST 将映射标记为 `orphaned` 并保留 HUB LLM Key 元数据，MUST NOT 直接级联删除映射而丢失归属，MUST NOT 静默删除 HUB LLM Key。
-- `POST /api/integrations/hub/links` 遇到同一 `hub_key_id` 的 `orphaned` 行 MUST 将其转回 `active` 并更新 `upstream_id`，MUST NOT 插入第二行；`revoked` 行 MUST 先经用户显式确认删除后才可重新关联。
+- `POST /api/integrations/hub/links` 遇到同一 `hub_key_id` 的 `orphaned` 行 MUST 将其转回 `active` 并更新 `upstream_id`，MUST NOT 插入第二行；遇到同一 `hub_key_id` 和 `upstream_id` 的 `active` 行 MUST 返回现有 link 作为成功；同一 key 指向不同 upstream MUST 返回可处理的冲突；`revoked` 行 MUST 先经用户显式确认删除后才可重新关联。
+- 导入路径的 `hub_listing_id` MAY 为 NULL，MUST 以 `imported=true`、`hub_project_id` 和 HUB LLM Key 名称/ID 标识来源。
 - `DELETE /api/integrations/hub/links/{link_id}` MUST 按 `link_id` 操作；`active` 映射 MUST 转为 `revoked`，`orphaned`/`revoked` 行 MUST 在用户显式确认后删除。`state` 只允许 `active`、`orphaned`、`revoked`。
 - 脚本 MUST 能读取映射并把 HUB LLM Key 与 token-ne 上游对照；映射缺失时 MUST 显示“未关联”，MUST NOT 猜测。
 - 上游删除、Key 禁用/归档和 HUB 侧人工变更 MUST 通过显式状态表达；MUST NOT 自动重建 Key 或上游。
@@ -206,7 +207,7 @@
 
 - Method: 配对流程集成测试覆盖 code TTL、一次性、token 哈希、scope 限制、撤销、过期和 Bearer 鉴权。
 - covers: `REQ-HUB-007`
-- Pass condition: code 只能消费一次；token 只返回一次；scope 最小；撤销立即生效；从 `https://hub.linux.do` 发起的无 Cookie、cross-site 的 token 兑换在 code 有效时成功；Cookie 管理端点在相同条件下返回 403；Bearer 写路由在 Origin 校验前完成鉴权。
+- Pass condition: code 只能消费一次；token 只返回一次；scope 最小；撤销立即生效；从 `https://hub.linux.do` 发起的无 Cookie、cross-site 的 token 兑换在 code 有效时成功；Cookie 管理端点在相同条件下返回 403；Bearer 写路由和 `GET /api/upstreams` 预检查在 Origin 校验前完成鉴权，且 `Sec-Fetch-Site: cross-site` 下成功。
 
 ### VER-HUB-008
 

@@ -94,6 +94,7 @@ query ListHUBKeys($first: Int, $after: Cursor, $where: APIKeyWhereInput) {
       node {
         id
         name
+        projectID
         status
         profiles {
           activeProfile
@@ -131,7 +132,7 @@ mutation ArchiveHUBKeys($ids: [ID!]!) {
 约束：
 
 - `createAPIKey` 只接受 `name`、`type`、`scopes`、`projectID`，不携带 profile；创建与固定 profile 必须是两步。
-- 创建响应必须包含 `id` 与 `key`；缺少任一字段即视为失败。
+- 创建响应必须包含 `id`、`key` 与 `name`；缺少任一字段即视为失败。
 - `updateAPIKeyProfiles` 必须立即调用；固定完成前 Key 不得交给 token-ne。
 - `apiKeys` 的过滤语法、分页字段和 `APIKeyWhereInput` 必须以实际 HUB 版本为准；不确定时先取回一页在客户端按 `token-ne/` 前缀过滤。
 - `bulkArchiveAPIKeys` 与 `updateAPIKeyStatus` 的可用性按版本探测；不可用时只提供 HUB 页面跳转。
@@ -263,7 +264,6 @@ stateDiagram-v2
   failed --> needs_cleanup: archive failed
   models_selected --> failed: upstream create failed
   upstream_created --> failed: link write failed
-  failed --> profile_pinned: retry pin
   failed --> key_imported: retry import
   failed --> models_selected: retry upstream
   failed --> upstream_created: retry link
@@ -280,7 +280,7 @@ stateDiagram-v2
 | `models_selected` | Key 明文、Key ID、模型绑定 | 创建上游 |
 | `upstream_created` | 上游 ID、Key ID、Key 明文 | 写 `hub_links` |
 | `linked` | 上游 ID、链接 ID | 完成并清除明文 |
-| `failed` | 失败阶段、Key ID、上游 ID、Key 明文、可重试请求 | 按阶段重试；仅脚本创建的 Key 可归档 |
+| `failed` | 失败阶段、Key ID、上游 ID、Key 明文、可重试请求 | 导入/上游/链接按阶段重试；pin 失败只归档，仅脚本创建的 Key 可归档 |
 | `archived` | Key ID、名称 | 结束 |
 | `needs_cleanup` | Key ID、名称、人工链接 | 显示 HUB 管理入口 |
 
@@ -327,7 +327,7 @@ Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`、`hu
 
 实现上，`POST /api/integrations/hub/token` 只由 pairing code 认证，并在现有 `/api/*` 同源 `Origin` 校验之前被识别；有效 `Companion token` 的 Bearer 请求也必须在 Origin 校验之前识别，豁免 MUST 覆盖 `/api/integrations/hub/*`、`/api/upstreams` 和 `/api/upstreams/models/fetch`。其余管理端点（配对码签发、token 列表/撤销）继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让扩展 token 获得管理员会话的全部权限。
 
-Bearer 中间件 MUST 把 token 解析为绑定的管理员或 `companion:<install_id>` 主体，并在调用现有上游 handler 前注入同一请求上下文，使 `auditFor` 能记录操作者而不是 panic；审计主体不得伪造管理员会话。
+Bearer 中间件 MUST 把 token 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `companion:<install_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。Bearer 创建上游 MUST 通过请求上下文携带 `hub_key_name`、`hub_key_id`、`listing`、`imported` 等 companion 审计元数据，上游 handler MUST 将其合并到审计 payload，而不是只记录 upstream 行。
 
 上游重试不使用当前 API 不存在的幂等头：脚本 MUST 使用确定性的 upstream 名称，创建前通过 `GET /api/upstreams` 按名称预检查；创建返回名称冲突时接管已有 upstream，MUST NOT 创建第二个。
 
@@ -372,7 +372,7 @@ create table companion_pairing_codes (
 
 `upstream_id` 在映射有效时唯一；上游删除时由控制面在同一事务中把映射标记为 `orphaned` 并清空 `upstream_id`，保留 HUB LLM Key 元数据供人工清理。`hub_key_id` 非空时唯一，保证一个 HUB LLM Key 最多支撑一个 **Managed upstream**。
 
-`DELETE /api/integrations/hub/links/{link_id}` 对 `active` 映射标记为 `revoked` 并清空 `upstream_id`；`orphaned`/`revoked` 行只有在用户显式确认后才删除。同一 `hub_key_id` 的 `orphaned` 行重新关联时 MUST 转回 `active` 并写入新 `upstream_id`，不得插入第二行；`revoked` 行必须先删除才能重新关联。`hub_channel_ids` 暂按 `text[]` 保存，待真实 HUB 账号确认 ID 类型后再收紧。
+`DELETE /api/integrations/hub/links/{link_id}` 对 `active` 映射标记为 `revoked` 并清空 `upstream_id`；`orphaned`/`revoked` 行只有在用户显式确认后才删除。同一 `hub_key_id` 的 `orphaned` 行重新关联时 MUST 转回 `active` 并写入新 `upstream_id`，不得插入第二行；同一 `hub_key_id` + `upstream_id` 的 `active` 行 MUST 作为幂等成功返回；同一 key 指向不同 upstream MUST 返回冲突；`revoked` 行必须先删除才能重新关联。导入路径 `hub_listing_id` MAY 为 NULL。`hub_channel_ids` 暂按 `text[]` 保存，待真实 HUB 账号确认 ID 类型后再收紧。
 
 `hub_links` 不保存 HUB 密码、session token、Cookie 或 HUB LLM Key 明文。HUB LLM Key 仍只存在于 `upstreams.api_key_ciphertext` 与 `api_key_nonce`。
 
@@ -440,7 +440,7 @@ sequenceDiagram
 使用真实 HUB 测试账号验证，不提交任何凭据：
 
 1. 读取 HUB session token，调用市场分页与搜索。
-2. 在测试项目创建 `token-ne/spike-*` Key，确认返回 `id` 与 `key`。
+2. 在测试项目创建 `token-ne/spike-*` Key，确认返回 `id`、`key` 与 `name`。
 3. 调 `updateAPIKeyProfiles` 固定 `modelIDs`，确认 profile 回读一致。
 4. 用 Key 调 `/v1/models`，确认模型目录可用。
 5. 调 token-ne 创建测试上游，确认加密保存、审计和模型发现。
@@ -464,7 +464,7 @@ sequenceDiagram
 ## Open Questions
 
 - 市场 listing 的 `id` 是否等于用户项目内的 `channelID`；首版用 `modelIDs` 固定，`channelIDs` 需真实账号验证。
-- HUB 当前项目 ID 的稳定获取方式；不得硬编码 `1`。
+- `ListHUBKeys` MUST 返回 `projectID`；若 HUB 版本不返回，导入 MUST 要求用户选择项目而不是猜测或硬编码 `1`。
 - `apiKeys` 的 `APIKeyWhereInput` 是否支持名称前缀过滤；不支持时客户端过滤。
 - HUB 对市场/GraphQL 的速率限制与自动化条款。
 - Tampermonkey 与 Violentmonkey 在 `unsafeWindow`、`@connect`、`window.onurlchange` 上的差异。
