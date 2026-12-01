@@ -522,13 +522,15 @@ export function RecordsSection({
 }) {
   const state = useLive();
   const topic = useLiveTopic("live.records");
+  const { cachedAt } = topic;
   const [draft, setDraft] = useState(filters);
   const [paused, setPaused] = useState(false);
   const [frozen, setFrozen] = useState<LiveRecord[] | null>(null);
   const [selected, setSelected] = useState<LiveRecord | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [trendMetric, setTrendMetric] = useState<"requests" | "tokens" | "cost">("requests");
-  const announced = useRef(0);
+  const announced = useRef<number | null>(null);
+  const initialized = useRef(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const allRows = topic.payload?.records ?? [];
   const visible = paused && frozen ? frozen : allRows;
@@ -538,10 +540,17 @@ export function RecordsSection({
   const trend = recordsTrend(allRows, trendMetric, state.now, 10);
   const maxTrend = Math.max(1, ...trend.map((bucket) => bucket.value));
   useEffect(() => {
-    const added = allRows.length - announced.current;
+    if (!initialized.current) {
+      if (cachedAt !== null) {
+        initialized.current = true;
+        announced.current = allRows.length;
+      }
+      return;
+    }
+    const added = allRows.length - (announced.current ?? allRows.length);
     announced.current = allRows.length;
     if (added > 0) setAnnouncement(`新增 ${added} 条实时记录`);
-  }, [allRows.length]);
+  }, [allRows.length, cachedAt]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

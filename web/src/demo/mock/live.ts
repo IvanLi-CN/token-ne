@@ -69,7 +69,7 @@ const outcomes = [
   "aborted",
 ] as const;
 
-function makeRecords(state: DemoState, now: number, count: number): LiveRecord[] {
+function makeRecords(state: DemoState, now: number, count: number, startId = 0): LiveRecord[] {
   const models = state.models.length
     ? state.models.map((model) => model.model_id)
     : ["demo-scene-model-1"];
@@ -77,6 +77,7 @@ function makeRecords(state: DemoState, now: number, count: number): LiveRecord[]
   const keys = state.keys;
   const instance = state.cores.instances[0];
   return Array.from({ length: count }, (_, index) => {
+    const recordId = startId + index;
     const outcome = outcomes[index % outcomes.length];
     const model = models[index % models.length];
     const upstream = upstreams[index % Math.max(1, upstreams.length)];
@@ -85,8 +86,8 @@ function makeRecords(state: DemoState, now: number, count: number): LiveRecord[]
     const tokens = success ? 320 + ((index * 97) % 2_100) : null;
     const cost = tokens === null ? null : tokens * 0.0000021;
     return {
-      event_id: fixtureId("live-event", index),
-      request_id: fixtureId("live-request", index),
+      event_id: fixtureId("live-event", recordId),
+      request_id: fixtureId("live-request", recordId),
       occurred_at: iso(now - index * 6_000),
       endpoint: "/v1/chat/completions",
       requested_model: model,
@@ -676,6 +677,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
     const preset = runtime.state.preset;
     const now = Date.now();
     const fixture = buildFixture(runtime.state, preset, now);
+    let recordSequence = fixture.records.length;
     const frame = (
       topic: LiveTopicName,
       type: "snapshot" | "replay" | "live",
@@ -741,7 +743,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       // New in-flight and completed events keep the working set and records live.
       const tick = () => {
         const at = Date.now();
-        const latest = makeRecords(runtime.state, at, 1)[0];
+        const latest = makeRecords(runtime.state, at, 1, recordSequence++)[0];
         fixture.records = [latest, ...fixture.records].slice(0, 200);
         frame("live.active", "live", makeActive(fixture.records, at, preset === "empty"));
         frame("live.system", "live", makeSystem(runtime.state, at, preset));
@@ -751,7 +753,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       const recordsTick = () => {
         const at = Date.now();
         frame("live.records", "live", {
-          records: preset === "empty" ? [] : makeRecords(runtime.state, at, 1),
+          records: preset === "empty" ? [] : makeRecords(runtime.state, at, 1, recordSequence++),
           next_cursor: fixtureId("live-cursor", 1),
         } satisfies LiveRecordsPayload);
         schedule(recordsTick, 3_000);
