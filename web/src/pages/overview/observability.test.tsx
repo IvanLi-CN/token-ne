@@ -281,6 +281,49 @@ it("confirms core actions, preserves errors, and displays only a server receipt"
   expect(JSON.parse(String(posts()[0][1]?.body))).toEqual({ instance_ids: [blocked.id] });
 });
 
+it("shows one alert when a rejected prune refreshes to an unproven instance", async () => {
+  let refreshed = false;
+  const fetcher = mock((url, options) => {
+    if (url.pathname === "/api/cores")
+      return json({
+        ...emptyCores,
+        instances: [
+          {
+            ...blocked,
+            spool: { instance_id: blocked.id, unacked_events: 0, bytes: 0, dropped_total: 0 },
+            draining_started_at: "2026-11-20T12:00:00Z",
+            ...(refreshed ? {} : { spool_zero_at: "2026-11-20T12:05:00Z" }),
+          },
+        ],
+      });
+    if (url.pathname === "/api/cores/prune" && options?.method === "POST") {
+      refreshed = true;
+      return json(
+        {
+          error: {
+            code: "spool_not_drained",
+            message: "spool zero not confirmed after drain",
+            details: [{ path: "instance_ids", reason: "spool_not_drained" }],
+          },
+        },
+        409,
+      );
+    }
+  });
+  mount("/system/cores");
+  fireEvent.click(await screen.findByRole("button", { name: "清理" }));
+  fireEvent.click(await screen.findByRole("button", { name: "确认清理实例" }));
+  expect(await screen.findByText("缺少排水后的 spool 清零证明")).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.filter(
+        ([url]) => new URL(String(url), "http://test.local").pathname === "/api/cores",
+      ).length,
+    ).toBeGreaterThanOrEqual(2),
+  );
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+});
+
 it("redirects a page query 401 after session validation and preserves the page path", async () => {
   mock((url) =>
     url.pathname === "/api/requests"

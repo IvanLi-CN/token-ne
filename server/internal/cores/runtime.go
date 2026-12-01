@@ -889,6 +889,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 	if e = rows.Err(); e != nil {
 		return e
 	}
+	legacyRetirements := []legacyRetirement{}
 	for _, row := range existingRows {
 		id, version, name, state, containerID := row.id, row.version, row.name, row.state, row.containerID
 		c, exists := byInstance[id]
@@ -950,38 +951,14 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 				slog.Warn("legacy Compose core retirement deferred because traffic weight is nonzero", "instance", id, "container", c.Name, "weight", row.weight)
 				continue
 			}
-			// Keep legacy core state until an authenticated status confirms it is safe to stop.
-			var status *Status
 			if c.State == "running" {
-				legacyName := strings.TrimPrefix(c.Name, "/")
-				if len(c.Names) > 0 {
-					legacyName = strings.TrimPrefix(c.Names[0], "/")
-				}
-				statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				observed, statusErr := r.Peer.Status(statusCtx, legacyName+":8080", id)
-				cancel()
-				if statusErr != nil || observed.Validate(time.Now()) != nil || observed.Instance != id || *observed.Inflight != 0 || observed.Spool.Unacked == nil || *observed.Spool.Unacked != 0 {
-					slog.Warn("legacy Compose core retirement deferred until status confirms zero inflight and spool", "instance", id, "container", legacyName, "error", statusErr)
-					continue
-				}
-				status = &observed
-				if e = r.Docker.Stop(ctx, c.ID, 30*time.Second); e != nil {
-					slog.Warn("legacy Compose core retirement stop failed", "instance", id, "container", legacyName, "error", e)
-					continue
-				}
+				// Verify and stop after this pass commits: an unrelated reconcile
+				// failure must not roll back the proof while the container is already
+				// stopped, which would leave the row without a zero proof forever.
+				legacyRetirements = append(legacyRetirements, legacyRetirement{instance: id, container: c})
+				continue
 			}
-			if status != nil {
-				statusRaw, marshalErr := json.Marshal(status)
-				if marshalErr != nil {
-					return marshalErr
-				}
-				// The pre-stop status is the only zero proof a legacy core can have:
-				// no deployment drains it, so the retirement verification is recorded
-				// as the proof and the prune gate can later delete it automatically.
-				_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$6,observed_at=now(),draining_started_at=coalesce(draining_started_at,now()),spool_zero_at=now(),lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c), *status.Inflight, *status.Spool.Unacked, statusRaw)
-			} else {
-				_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c))
-			}
+			_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c))
 			if e != nil {
 				return e
 			}
@@ -1085,7 +1062,58 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			}
 		}
 	}
-	return tx.Commit(ctx)
+	if e = tx.Commit(ctx); e != nil {
+		return e
+	}
+	var retirementErrs []error
+	for _, retirement := range legacyRetirements {
+		if e := r.retireLegacyCore(ctx, retirement); e != nil {
+			retirementErrs = append(retirementErrs, e)
+		}
+	}
+	return errors.Join(retirementErrs...)
+}
+
+type legacyRetirement struct {
+	instance  string
+	container Container
+}
+
+// retireLegacyCore verifies and stops one legacy Compose core after the main
+// reconcile transaction committed. Keeping it out of that transaction means a
+// later row's failure can no longer roll back the proof after Docker.Stop has
+// already made the container non-running.
+func (r *Runtime) retireLegacyCore(ctx context.Context, retirement legacyRetirement) error {
+	name := strings.TrimPrefix(retirement.container.Name, "/")
+	if len(retirement.container.Names) > 0 {
+		name = strings.TrimPrefix(retirement.container.Names[0], "/")
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	observed, statusErr := r.Peer.Status(statusCtx, name+":8080", retirement.instance)
+	cancel()
+	if statusErr != nil || observed.Validate(time.Now()) != nil || observed.Instance != retirement.instance || *observed.Inflight != 0 || observed.Spool.Unacked == nil || *observed.Spool.Unacked != 0 {
+		slog.Warn("legacy Compose core retirement deferred until status confirms zero inflight and spool", "instance", retirement.instance, "container", name, "error", statusErr)
+		return nil
+	}
+	if e := r.Docker.Stop(ctx, retirement.container.ID, 30*time.Second); e != nil {
+		slog.Warn("legacy Compose core retirement stop failed", "instance", retirement.instance, "container", name, "error", e)
+		return nil
+	}
+	statusRaw, e := json.Marshal(observed)
+	if e != nil {
+		return e
+	}
+	// The pre-stop status is the only zero proof a legacy core can have: no
+	// deployment drains it, so the retirement verification is recorded as the
+	// proof and the prune gate can later delete it automatically.
+	tag, e := r.database().Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$6,observed_at=now(),draining_started_at=coalesce(draining_started_at,now()),spool_zero_at=now(),lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1 and deployment_id is null and state='running'`, retirement.instance, retirement.container.ID, containerName(retirement.container), *observed.Inflight, *observed.Spool.Unacked, statusRaw)
+	if e != nil {
+		return e
+	}
+	if tag.RowsAffected() == 0 {
+		slog.Warn("legacy Compose core retirement did not apply", "instance", retirement.instance, "container", name)
+	}
+	return nil
 }
 
 func (r *Runtime) Export(ctx context.Context, id string) ([]byte, error) {

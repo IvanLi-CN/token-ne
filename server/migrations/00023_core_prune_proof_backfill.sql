@@ -4,9 +4,10 @@
 -- never open for them. Reconstruct the proof only from facts already recorded:
 -- the instance is stopped at weight zero, its last status reported no inflight
 -- requests and an empty spool, and the deployment that retired it reached
--- `completed` immediately after that observation. A deployment completes only
--- after every retiring instance passed the drain gate, so this restores what the
--- old schema failed to persist instead of widening the gate.
+-- `completed` immediately after that observation. The drain gate stops an
+-- instance and the same pass completes the deployment, so a completion more than
+-- five minutes later is not evidence of a drain. A force drain is the only stop
+-- that bypasses the gate inside that window; its audit excludes the row.
 --
 -- A replay clears and re-anchors draining_started_at; for a stopped row the
 -- recorded drain observation is the earliest anchor the proof may use.
@@ -36,6 +37,12 @@ with retired as (
     and d.state = 'completed'
     and d.created_at <= i.observed_at
     and d.updated_at >= i.observed_at
+    and d.updated_at <= i.observed_at + interval '5 minutes'
+    and not exists (
+      select 1 from audit_events a
+      where a.action = 'core.instance.force_drain'
+        and a.target_id = i.id::text
+    )
 )
 update core_instances i
 set spool_zero_at = r.observed_at,
@@ -47,10 +54,14 @@ where i.id::text = r.id;
 
 -- A legacy Compose core has no deployment. Its retirement verified the same
 -- zero condition while the core was still online and stopped it immediately, so
--- that observation is the retirement proof.
+-- that observation is the retirement proof. Heartbeats write observed_at and
+-- last_heartbeat_at in one statement, so only the retirement verification leaves
+-- observed_at strictly after the last heartbeat; the other paths that write the
+-- same lifecycle marker never verified a status.
 update core_instances
 set spool_zero_at = observed_at,
-    draining_started_at = least(coalesce(draining_started_at, observed_at), observed_at),
+    draining_started_at = coalesce(draining_started_at, observed_at),
+    cleanup_blocked_at = null,
     updated_at = now()
 where deployment_id is null
   and state = 'stopped'
@@ -61,7 +72,9 @@ where deployment_id is null
   and spool_unacked = 0
   and lifecycle_error = 'legacy Compose core retired'
   and control_status->>'inflight' = '0'
-  and control_status->'spool'->>'unacked_events' = '0';
+  and control_status->'spool'->>'unacked_events' = '0'
+  and (draining_started_at is null or draining_started_at <= observed_at)
+  and (last_heartbeat_at is null or observed_at > last_heartbeat_at);
 
 -- +goose Down
 -- The proof records a drain that already finished; dropping it would recreate

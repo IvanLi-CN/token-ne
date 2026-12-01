@@ -1203,3 +1203,31 @@ func TestShiftScopesWeightsToDeploymentInstances(t *testing.T) {
 		t.Fatalf("scoped weights: old=%d new=%d other=%d", old.Weight, fresh.Weight, other.Weight)
 	}
 }
+
+// The legacy stop is deferred until the reconcile transaction commits, so a
+// later row's failure cannot leave a stopped container with no proof.
+func TestLegacyRetirementStopWaitsForTheReconcileCommit(t *testing.T) {
+	legacyID, managedID := uuid.NewString(), uuid.NewString()
+	docker := &fakeDocker{containers: []Container{
+		{ID: "legacy", Name: "/token-ne-core", State: "running", Labels: map[string]string{RoleLabel: "core", InstanceLabel: legacyID, VersionLabel: "0.0.3", "com.docker.compose.project": "test"}},
+		{ID: "managed", Name: "/managed", State: "running", Labels: map[string]string{RoleLabel: "core", InstanceLabel: managedID, VersionLabel: "0.0.6", DeploymentLabel: uuid.NewString(), "com.docker.compose.project": "test"}},
+	}}
+	db := &fakeDB{rows: func(string, []any) [][]any {
+		return [][]any{
+			{legacyID, uuid.NewString(), "0.0.1", ptr("legacy"), "token-ne-core", "running", 0, nil, false},
+			{managedID, uuid.NewString(), "0.0.5", ptr("managed"), "managed", "running", 0, ptr("deployment"), false},
+		}
+	}}
+	status := validStatus()
+	status.Instance, status.Version = legacyID, "0.0.3"
+	r := Runtime{Pool: db, Docker: docker, Peer: &fakePeer{status: status}, Project: "test"}
+	if e := r.reconcile(context.Background()); !errors.Is(e, ErrConflict) {
+		t.Fatalf("reconcile = %v, want the later row's conflict", e)
+	}
+	if docker.stops != 0 {
+		t.Fatalf("legacy container stopped before the reconcile committed: stops=%d", docker.stops)
+	}
+	if strings.Contains(strings.Join(db.writes, "\n"), "spool_zero_at=now()") {
+		t.Fatalf("legacy proof landed in the rolled-back transaction: %v", db.writes)
+	}
+}

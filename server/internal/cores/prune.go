@@ -24,7 +24,8 @@ const (
 
 // pruneReplayMinWindow is the least max-age headroom a replay needs. A drain
 // needs three zero samples inside the 30s freshness window, and a replay that
-// starts with less headroom is stopped by the max-age bound in the same pass.
+// starts with less headroom is stopped at the max-age bound before it can
+// observe zero.
 const pruneReplayMinWindow = 5 * time.Minute
 
 // ErrSpoolNotDrained marks a manual prune whose instance has no post-drain spool
@@ -333,6 +334,11 @@ func (r *Runtime) autoPrune(ctx context.Context) error {
 		// instance whose spool never reaches zero must not stay in drain forever.
 		if c.State == "draining" {
 			if c.StoppedAt != nil && now.Sub(*c.StoppedAt) < cfg.maxAge && c.BlockedAt == nil {
+				if now.Add(pruneReplayMinWindow).After(c.StoppedAt.Add(cfg.maxAge)) {
+					// The max-age bound stops this replay before it can observe zero;
+					// restarting the container would only churn it.
+					continue
+				}
 				// A replay core that died before proving zero is restarted, so a
 				// crash cannot stall the instance until the cleanup max age.
 				if container, ok := byInstance[c.ID]; ok && container.State != "running" {

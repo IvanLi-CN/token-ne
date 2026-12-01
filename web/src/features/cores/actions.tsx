@@ -263,7 +263,7 @@ export function CoreActionDialog({
             {review?.kind === "drain" && (
               <p className="break-words">强制排水原因：{review.body.reason}</p>
             )}
-            {message && (
+            {message && !failure && (
               <p role="alert" className="field-error">
                 {message}
               </p>
