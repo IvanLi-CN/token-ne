@@ -71,6 +71,8 @@ pub(super) async fn send(
     request_id: &str,
     bytes: Bytes,
     deadline: Instant,
+    first_byte: Duration,
+    idle: Duration,
 ) -> Result<UpstreamResponse, Failure> {
     let Route {
         upstream: target,
@@ -105,7 +107,7 @@ pub(super) async fn send(
             Ok::<_, std::convert::Infallible>(bytes)
         }));
         let response = timeout(
-            Duration::from_millis(target.first_byte_timeout_ms.unwrap_or(90_000)),
+            first_byte,
             client.post(url).headers(headers).body(body).send(),
         )
         .await
@@ -114,11 +116,7 @@ pub(super) async fn send(
 
         let status = response.status();
         let headers = response.headers().clone();
-        let body = UpstreamBody::new(
-            response,
-            Duration::from_millis(target.idle_timeout_ms.unwrap_or(300_000)),
-            deadline,
-        );
+        let body = UpstreamBody::new(response, idle, deadline);
         Ok(UpstreamResponse {
             status,
             headers,

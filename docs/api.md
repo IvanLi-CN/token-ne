@@ -9,6 +9,8 @@
 - `POST /v1/embeddings`
 - `GET /v1/models`
 - `GET /v1/models/{model}`
+- `POST /v1/images/generations`
+- `POST /v1/images/edits`
 
 `/v1/models` 严格使用 OpenAI `ListModelsResponse`：`object="list"` + `Model` 数组；`Model` 必填 `id`、`object="model"`、`created`、`owned_by`，可选 `shutdown_date`。`created` 取模型 `created_at` 的 Unix 秒，`owned_by` 固定为 `token-ne`。
 
@@ -17,6 +19,8 @@
 `/v1/models/{model}` 返回同一个 `Model` 字段集合；不可见模型返回 `404`。两个模型接口都不访问上游。
 
 Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`；其他字段按原语义透传。错误形状和状态码见 [`errors.md`](./errors.md)。
+
+生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点只执行一次上游尝试，并使用独立配置的请求体上限、首字节超时和空闲超时。详细语义见 [`prd.md#fr-28-生图能力`](./prd.md#fr-28-生图能力)。
 
 ## 管理 API
 
@@ -76,7 +80,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 ## 价格 API
 
 - 全局默认价格通过原有模型 API 读取和更新。模型响应始终返回 `billing_state`，且 `price_revision_id` 不为空：迁移为既有 Model 回填一条 `scope=global`、`source=manual` 的初始修订，新建 Model 与目录导入在同一事务内创建。`PUT /api/models/{model_id}` 通过 `billing` 和 `billing_locked` 修改全局价格和锁定状态；已锁定价格的改动或解锁还需 `confirm_locked=true`，否则返回 `409 price_profile_locked`。
-- 价格档案覆盖七个 token 维度：`input_usd_per_mtok`、`cached_input_usd_per_mtok`、`cache_write_usd_per_mtok`、`audio_input_usd_per_mtok`、`audio_output_usd_per_mtok`、`reasoning_usd_per_mtok`、`output_usd_per_mtok`，另有 `tiers` 数组表达上下文阶梯（prompt 达到 `threshold_tokens` 后整份替换基础价，未给出或为 `null` 的阶梯维度沿用基础价）。`null` 表示未知，`0` 表示免费。
+- 价格档案覆盖十个 token 维度：`input_usd_per_mtok`、`cached_input_usd_per_mtok`、`cache_write_usd_per_mtok`、`image_input_usd_per_mtok`、`cached_image_input_usd_per_mtok`、`image_output_usd_per_mtok`、`audio_input_usd_per_mtok`、`audio_output_usd_per_mtok`、`reasoning_usd_per_mtok`、`output_usd_per_mtok`，另有 `tiers` 数组表达上下文阶梯（prompt 达到 `threshold_tokens` 后整份替换基础价，未给出或为 `null` 的阶梯维度沿用基础价）。`null` 表示未知，`0` 表示免费。
+- 图像 token 只能使用图像费率；非零图像维度缺少对应费率时费用为 `null`，不得用文本费率或 `0` 代替。
 - `GET /api/prices` 返回上游级覆盖。`PUT /api/upstreams/{upstream_id}/models/{model_id}/price` 设置覆盖与锁定状态。`DELETE` 移除上游级覆盖；已锁定档案必须在查询参数里传 `confirm_locked=true`，否则返回 `409 price_profile_locked`。修改或解锁已锁定的档案时 `PUT` 载荷需显式传入同一个字段。
 - 改价或改变锁定状态时追加不可变修订。用量摄入选择整份上游级覆盖或全局默认价格，并引用当时的修订 ID。`null` 表示未知，`0` 表示免费。
 - `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集，运行时不联网）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。

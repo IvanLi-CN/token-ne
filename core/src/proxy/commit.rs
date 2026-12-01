@@ -1,6 +1,6 @@
 use super::{
     attempt::{Failure, UpstreamResponse},
-    sse::{PRECOMMIT_LIMIT, Scanner},
+    sse::{IMAGE_LIMIT, Mode, PRECOMMIT_LIMIT, Scanner},
 };
 use crate::config::{ErrorClass, Limits};
 use crate::live::{ActiveGuard, Phase};
@@ -28,6 +28,12 @@ pub struct UsageTokens {
     pub total: Option<u64>,
     pub text_input: Option<u64>,
     pub text_output: Option<u64>,
+    /// 图像输入（不含缓存图像输入）。
+    pub image_input: Option<u64>,
+    /// 图像输出；流式 `ImagesUsage` 的顶层 `output_tokens` 就是它。
+    pub image_output: Option<u64>,
+    /// 缓存图像输入；provider 不报告该分区时保持 null。
+    pub cached_image_input: Option<u64>,
 }
 
 /// The tokens that bill at the plain text rates: the inclusive total minus every
@@ -42,6 +48,11 @@ fn text_part(total: Option<u64>, details: &[Option<u64>]) -> Option<u64> {
     })
 }
 
+/// 图像输入维度不包含缓存图像；provider 的明细超出自身总量时保持未知。
+fn exclusive(total: Option<u64>, cached: Option<u64>) -> Option<u64> {
+    total.and_then(|total| total.checked_sub(cached.unwrap_or(0)))
+}
+
 impl UsageTokens {
     pub(super) fn from_json(usage: &Value) -> Option<Self> {
         // Anthropic reports input_tokens without the cache read/write counters,
@@ -49,7 +60,10 @@ impl UsageTokens {
         // Normalize the Anthropic shape into the inclusive shape the control
         // plane's subset arithmetic expects; otherwise a 1000-token prompt with
         // 200 cache-write tokens is billed as 800 input + 200 write.
-        let anthropic = usage.get("input_tokens").is_some();
+        // Anthropic 的 input_tokens 不含缓存计数且没有 total_tokens；OpenAI 的
+        // chat/responses/images usage 都带 total_tokens，input_tokens 本身已是
+        // 包含缓存的完整输入，不能再加一次缓存计数。
+        let anthropic = usage.get("input_tokens").is_some() && usage.get("total_tokens").is_none();
         let mut input = usage["input_tokens"]
             .as_u64()
             .or_else(|| usage["prompt_tokens"].as_u64());
@@ -81,9 +95,36 @@ impl UsageTokens {
         let reasoning = usage["output_tokens_details"]["reasoning_tokens"]
             .as_u64()
             .or_else(|| usage["completion_tokens_details"]["reasoning_tokens"].as_u64());
+        // 图像维度只取 provider 显式报告的分区；没有任何图像明细时保持 null。
+        let cached_image_input =
+            usage["input_tokens_details"]["cached_tokens_details"]["cached_image_tokens"]
+                .as_u64()
+                .or_else(|| usage["input_tokens_details"]["cached_image_tokens"].as_u64())
+                .or_else(|| usage["prompt_tokens_details"]["cached_image_tokens"].as_u64())
+                .or_else(|| usage["cached_tokens_details"]["cached_image_tokens"].as_u64());
+        let image_input_total = usage["input_tokens_details"]["image_tokens"]
+            .as_u64()
+            .or_else(|| usage["prompt_tokens_details"]["image_tokens"].as_u64());
+        let image_input = exclusive(image_input_total, cached_image_input);
+        let image_output = usage["output_tokens_details"]["image_tokens"]
+            .as_u64()
+            .or_else(|| usage["completion_tokens_details"]["image_tokens"].as_u64());
+        // 文本维度显式优先；provider 不报告 text_tokens 时沿用总量减明细。
+        // 减去的是图像输入的非缓存部分：缓存图像已随 cached_input 扣除。
+        let text_input = usage["input_tokens_details"]["text_tokens"]
+            .as_u64()
+            .or_else(|| {
+                text_part(
+                    input,
+                    &[cached_input, cache_write, audio_input, image_input],
+                )
+            });
+        let text_output = usage["output_tokens_details"]["text_tokens"]
+            .as_u64()
+            .or_else(|| text_part(output, &[audio_output, reasoning, image_output]));
         let tokens = Self {
-            text_input: text_part(input, &[cached_input, cache_write, audio_input]),
-            text_output: text_part(output, &[audio_output, reasoning]),
+            text_input,
+            text_output,
             input,
             cached_input,
             output,
@@ -92,9 +133,91 @@ impl UsageTokens {
             audio_output,
             reasoning,
             total,
+            image_input,
+            image_output,
+            cached_image_input,
         };
         (tokens != Self::default()).then_some(tokens)
     }
+
+    /// Images API 的 usage：顶层 `output_tokens` 是图像输出。
+    /// `output_tokens_details` 缺失时文本输出为 0，不从总量里相减。
+    pub(super) fn from_image_usage(usage: &Value) -> Option<Self> {
+        let mut tokens = Self::from_json(usage)?;
+        let has_details = usage.get("output_tokens_details").is_some_and(|details| {
+            details.is_object()
+                && (details.get("text_tokens").is_some() || details.get("image_tokens").is_some())
+        });
+        if !has_details && let Some(output) = tokens.output {
+            tokens.image_output = Some(output);
+            tokens.text_output = Some(0);
+        }
+        Some(tokens)
+    }
+
+    /// Responses 图像工具明细：只覆盖图像维度，不借用基础模型的 token。
+    fn merge_image_tool(&mut self, tool: &Value) {
+        fn add(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+            match (left, right) {
+                (Some(left), Some(right)) => left.checked_add(right),
+                (None, right) => right,
+                (left, None) => left,
+            }
+        }
+        let cached = tool["cached_tokens_details"]["cached_image_tokens"]
+            .as_u64()
+            .or_else(|| tool["input_tokens_details"]["cached_image_tokens"].as_u64())
+            .or_else(|| tool["cached_image_tokens"].as_u64());
+        if let Some(cached) = cached {
+            self.cached_image_input = Some(cached);
+        }
+        let image_input = tool["input_tokens_details"]["image_tokens"]
+            .as_u64()
+            .or_else(|| tool["image_tokens"].as_u64());
+        if let Some(image_input) = image_input {
+            self.image_input = exclusive(Some(image_input), cached);
+        }
+        // Tool usage is separate from the base model usage. Its text partition
+        // still bills at text rates, so merge it instead of dropping it.
+        let text_input = tool["input_tokens_details"]["text_tokens"].as_u64();
+        let text_output = tool["output_tokens_details"]["text_tokens"].as_u64();
+        let cached_text = tool["cached_tokens_details"]["cached_text_tokens"]
+            .as_u64()
+            .or_else(|| tool["input_tokens_details"]["cached_text_tokens"].as_u64());
+        self.text_input = add(self.text_input, text_input);
+        self.text_output = add(self.text_output, text_output);
+        self.cached_input = add(self.cached_input, cached_text);
+        self.input = add(self.input, tool["input_tokens"].as_u64());
+        self.output = add(self.output, tool["output_tokens"].as_u64());
+        self.total = add(self.total, tool["total_tokens"].as_u64());
+        let has_details = tool.get("output_tokens_details").is_some_and(|details| {
+            details.is_object()
+                && (details.get("text_tokens").is_some() || details.get("image_tokens").is_some())
+        });
+        if has_details {
+            if let Some(image) = tool["output_tokens_details"]["image_tokens"].as_u64() {
+                self.image_output = Some(image);
+            }
+        } else if let Some(output) = tool["output_tokens"].as_u64() {
+            self.image_output = Some(output);
+        }
+    }
+}
+
+/// Responses 的 `response.completed` 带基础 usage，图像工具明细在 `tool_usage.image_gen`。
+/// 缺少 `tool_usage` 时图像维度保持 null，不能复用基础模型 token。
+pub(super) fn response_usage(value: &Value) -> Option<UsageTokens> {
+    let response = value.get("response").unwrap_or(value);
+    let mut usage = UsageTokens::from_json(&response["usage"]);
+    if let Some(tool) = response
+        .get("tool_usage")
+        .and_then(|tool| tool.get("image_gen"))
+    {
+        let mut merged = usage.take().unwrap_or_default();
+        merged.merge_image_tool(tool);
+        usage = (merged != UsageTokens::default()).then_some(merged);
+    }
+    usage
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +227,26 @@ pub enum Outcome {
     UpstreamError,
     ClientDisconnected,
     Aborted,
+}
+
+/// 请求端点类别：决定 SSE 扫描模式、检查上限和 usage 解析方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Chat,
+    Responses,
+    Embeddings,
+    Images,
+}
+
+impl Kind {
+    pub(super) fn of(path: &str) -> Self {
+        match path {
+            "/v1/responses" => Self::Responses,
+            "/v1/embeddings" => Self::Embeddings,
+            "/v1/images/generations" | "/v1/images/edits" => Self::Images,
+            _ => Self::Chat,
+        }
+    }
 }
 
 /// Facts are delivered once, when the response body completes or is dropped.
@@ -271,7 +414,6 @@ pub(super) struct Committed {
     tail: Option<Bytes>,
     body: Option<UpstreamBody>,
     scanner: Option<Scanner>,
-    responses: bool,
 }
 
 impl Committed {
@@ -299,7 +441,7 @@ impl Committed {
                 },
             )),
             observation,
-            self.scanner.map(|s| (s, self.responses)),
+            self.scanner,
             body_finished,
         ));
         *response.status_mut() = status;
@@ -320,7 +462,7 @@ impl std::fmt::Debug for StreamFailure {
 
 struct ResponseObservation {
     observation: Observation,
-    scanner: Option<(Scanner, bool)>,
+    scanner: Option<Scanner>,
     finished: bool,
     upstream_finished: bool,
 }
@@ -340,7 +482,7 @@ impl Drop for ResponseObservation {
 fn observed_body(
     body: Body,
     observation: Observation,
-    scanner: Option<(Scanner, bool)>,
+    scanner: Option<Scanner>,
     upstream_finished: bool,
 ) -> Body {
     let state = ResponseObservation {
@@ -360,8 +502,8 @@ fn observed_body(
                     state
                         .observation
                         .live_update(move |record| record.response_bytes = response_bytes);
-                    if let Some((scanner, responses)) = &mut state.scanner {
-                        let scan = scanner.scan(bytes, false, *responses);
+                    if let Some(scanner) = &mut state.scanner {
+                        let scan = scanner.scan(bytes, false);
                         if scan.semantic {
                             state.observation.semantic();
                         }
@@ -399,13 +541,20 @@ pub(super) async fn gate(
     limits: &Limits,
     scan_stream: bool,
     normalize_error: bool,
+    kind: Kind,
 ) -> Gate {
-    let responses = observation.facts.endpoint == "/v1/responses";
-    let mut scanner = scan_stream.then(Scanner::default);
-    let limit = if scan_stream {
-        (limits.precommit_buffer_bytes as usize).min(PRECOMMIT_LIMIT)
-    } else {
-        (limits.nonstream_inspect_bytes as usize).min(NONSTREAM_LIMIT)
+    let mode = match kind {
+        Kind::Responses => Mode::Responses,
+        Kind::Images => Mode::Images,
+        Kind::Chat | Kind::Embeddings => Mode::Chat,
+    };
+    let mut scanner = scan_stream.then(|| Scanner::new(mode));
+    // 生图响应的 base64/事件体远超通用上限：流式用图像事件上限，非流式用生图检查上限。
+    let limit = match (scan_stream, kind) {
+        (true, Kind::Images) => IMAGE_LIMIT,
+        (true, _) => (limits.precommit_buffer_bytes as usize).min(PRECOMMIT_LIMIT),
+        (false, Kind::Images) => limits.image_nonstream_inspect_bytes as usize,
+        (false, _) => (limits.nonstream_inspect_bytes as usize).min(NONSTREAM_LIMIT),
     };
     let mut prefix = Vec::new();
     let mut tail = None;
@@ -418,7 +567,7 @@ pub(super) async fn gate(
         let available = limit - prefix.len();
         let within = bytes.len().min(available);
         if let Some(scanner) = scanner.as_mut() {
-            let scan = scanner.scan(&bytes[..within], true, responses);
+            let scan = scanner.scan(&bytes[..within], true);
             if scan.semantic {
                 observation.semantic();
             }
@@ -460,7 +609,11 @@ pub(super) async fn gate(
             if upstream.status == StatusCode::OK && transient_json_error(value) {
                 return Gate::Failed(Failure::transport(ErrorClass::UpstreamHttpError));
             }
-            observation.facts.usage = UsageTokens::from_json(&value["usage"]);
+            observation.facts.usage = match kind {
+                Kind::Images => UsageTokens::from_image_usage(&value["usage"]),
+                Kind::Responses => response_usage(value),
+                Kind::Chat | Kind::Embeddings => UsageTokens::from_json(&value["usage"]),
+            };
         }
     } else if normalize_error {
         return Gate::Failed(Failure::fixed(
@@ -479,7 +632,6 @@ pub(super) async fn gate(
         tail,
         body: (!finished).then_some(upstream.body),
         scanner,
-        responses,
     }))
 }
 
@@ -540,7 +692,7 @@ pub(super) fn response_headers(incoming: &HeaderMap) -> HeaderMap {
 
 #[cfg(test)]
 mod tests {
-    use super::UsageTokens;
+    use super::{UsageTokens, response_usage};
     use serde_json::json;
 
     #[test]
@@ -592,5 +744,92 @@ mod tests {
         assert_eq!(tokens.input, Some(100));
         assert_eq!(tokens.text_input, None);
         assert_eq!(tokens.text_output, Some(10));
+    }
+
+    #[test]
+    fn streaming_images_usage_maps_top_level_output_to_image_output() {
+        // 流式 ImagesUsage 没有 output_tokens_details：顶层 output_tokens 是图像输出。
+        let tokens = UsageTokens::from_image_usage(&json!({
+            "input_tokens": 100,
+            "input_tokens_details": {"text_tokens": 40, "image_tokens": 60},
+            "output_tokens": 500,
+            "total_tokens": 600
+        }))
+        .unwrap();
+        assert_eq!(tokens.text_input, Some(40));
+        assert_eq!(tokens.image_input, Some(60));
+        assert_eq!(tokens.image_output, Some(500));
+        assert_eq!(tokens.text_output, Some(0));
+    }
+
+    #[test]
+    fn non_stream_image_usage_prefers_explicit_output_partition() {
+        let tokens = UsageTokens::from_image_usage(&json!({
+            "input_tokens": 100,
+            "input_tokens_details": {"text_tokens": 40, "image_tokens": 60},
+            "output_tokens": 500,
+            "output_tokens_details": {"text_tokens": 0, "image_tokens": 500},
+            "total_tokens": 600
+        }))
+        .unwrap();
+        assert_eq!(tokens.image_output, Some(500));
+        assert_eq!(tokens.text_output, Some(0));
+        assert_eq!(tokens.image_input, Some(60));
+    }
+
+    #[test]
+    fn cached_image_input_is_stored_separately_and_excluded_from_image_input() {
+        let tokens = UsageTokens::from_json(&json!({
+            "input_tokens": 100,
+            "input_tokens_details": {
+                "image_tokens": 60,
+                "cached_tokens": 20,
+                "cached_tokens_details": {"cached_image_tokens": 10}
+            },
+            "output_tokens": 5,
+            "total_tokens": 105
+        }))
+        .unwrap();
+        assert_eq!(tokens.cached_image_input, Some(10));
+        assert_eq!(tokens.image_input, Some(50));
+        // 100 - 缓存 20 - 非缓存图像 50；文本输入不含任何图像 token。
+        assert_eq!(tokens.text_input, Some(30));
+        assert_eq!(tokens.text_output, Some(5));
+    }
+
+    #[test]
+    fn responses_tool_usage_is_merged_without_reusing_base_counts() {
+        let tokens = response_usage(&json!({
+            "type": "response.completed",
+            "response": {
+                "usage": {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+                "tool_usage": {"image_gen": {
+                    "input_tokens": 80,
+                    "input_tokens_details": {"image_tokens": 80},
+                    "output_tokens": 300,
+                    "cached_tokens_details": {"cached_image_tokens": 16}
+                }}
+            }
+        }))
+        .unwrap();
+        // Tool usage is separate from base usage: 100 base + 80 tool input.
+        assert_eq!(tokens.input, Some(180));
+        assert_eq!(tokens.text_output, Some(20));
+        assert_eq!(tokens.image_input, Some(64));
+        assert_eq!(tokens.cached_image_input, Some(16));
+        assert_eq!(tokens.image_output, Some(300));
+    }
+
+    #[test]
+    fn omitted_tool_usage_leaves_image_dimensions_null() {
+        let tokens = response_usage(&json!({
+            "type": "response.completed",
+            "response": {"usage": {"input_tokens": 100, "output_tokens": 20}}
+        }))
+        .unwrap();
+        assert_eq!(tokens.image_input, None);
+        assert_eq!(tokens.image_output, None);
+        assert_eq!(tokens.cached_image_input, None);
+        assert_eq!(tokens.text_output, Some(20));
     }
 }

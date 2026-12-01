@@ -17,6 +17,9 @@ func TestLoad(t *testing.T) {
 	if c, _ := Load(); !c.StreamUsageInjection {
 		t.Fatal("stream usage injection must default to enabled")
 	}
+	if c, _ := Load(); c.ImageGeneration {
+		t.Fatal("image generation must default to disabled")
+	}
 	if c, _ := Load(); c.XrayProxyPortMin != 15000 || c.XrayProxyPortMax != 15999 {
 		t.Fatalf("xray proxy port defaults: %d-%d", c.XrayProxyPortMin, c.XrayProxyPortMax)
 	}
@@ -49,6 +52,33 @@ func TestLoad(t *testing.T) {
 				t.Fatal("invalid configuration accepted")
 			}
 		})
+	}
+}
+
+func TestLoadImageGeneration(t *testing.T) {
+	for k, v := range map[string]string{
+		"MASTER_KEY":         base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"PUBLIC_ORIGIN":      "https://example.com",
+		"DATABASE_URL":       "postgres://user:password@db/token_ne",
+		"ADMIN_USERNAME":     "admin",
+		"ADMIN_PASSWORD":     "secret",
+		"SESSION_SECRET":     strings.Repeat("s", 32),
+		"METRICS_TOKEN":      "metrics",
+		"CORE_CONTROL_TOKEN": strings.Repeat("c", 32),
+	} {
+		t.Setenv(k, v)
+	}
+	t.Setenv("IMAGE_GENERATION_ENABLED", "")
+	if c, e := Load(); e != nil || c.ImageGeneration {
+		t.Fatalf("default image generation: %+v %v", c, e)
+	}
+	t.Setenv("IMAGE_GENERATION_ENABLED", "true")
+	if c, e := Load(); e != nil || !c.ImageGeneration {
+		t.Fatalf("IMAGE_GENERATION_ENABLED=true was ignored: %v", e)
+	}
+	t.Setenv("IMAGE_GENERATION_ENABLED", "maybe")
+	if _, e := Load(); e == nil {
+		t.Fatal("IMAGE_GENERATION_ENABLED=maybe was accepted")
 	}
 }
 

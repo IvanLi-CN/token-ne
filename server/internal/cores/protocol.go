@@ -55,6 +55,7 @@ const (
 	FeatureModelNameRouting    = "model_name_routing"
 	FeatureUpstreamModelPolicy = "upstream_model_policy"
 	FeatureEgressProxy         = "egress_proxy"
+	FeatureImages              = "images"
 )
 
 func UUID(id string, v7 bool) bool {
@@ -122,13 +123,15 @@ func RequireFeatures(got []string) error {
 // SnapshotFeatures reports which optional capabilities a snapshot body
 // activates through its content: a non-empty model_routes array requires
 // model_name_routing and a non-empty upstream_policies array requires
-// upstream_model_policy. An empty or absent array requires nothing, so a
-// phase-one snapshot never constrains the target core.
+// upstream_model_policy; a bound upstream requires egress_proxy and
+// features.images=true requires images. An empty or absent array requires
+// nothing, so a phase-one snapshot never constrains the target core.
 func SnapshotFeatures(body []byte) ([]string, error) {
 	var probe struct {
-		ModelRoutes      []json.RawMessage `json:"model_routes"`
-		UpstreamPolicies []json.RawMessage `json:"upstream_policies"`
-		EgressProxies    []json.RawMessage `json:"egress_proxies"`
+		Features         map[string]json.RawMessage `json:"features"`
+		ModelRoutes      []json.RawMessage          `json:"model_routes"`
+		UpstreamPolicies []json.RawMessage          `json:"upstream_policies"`
+		EgressProxies    []json.RawMessage          `json:"egress_proxies"`
 		Upstreams        []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
 		} `json:"upstreams"`
@@ -153,6 +156,12 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	}
 	if bound {
 		required = append(required, FeatureEgressProxy)
+	}
+	// The image flag is a deployment decision rather than content, so it is the
+	// only requirement read from features itself: a body that activates images
+	// must not reach a core that would ignore the endpoints.
+	if enabled, ok := featureTrue(probe.Features, FeatureImages); ok && enabled {
+		required = append(required, FeatureImages)
 	}
 	return required, nil
 }
@@ -355,6 +364,10 @@ type Snapshot struct {
 	// this snapshot was built. A core that cannot enforce the binding must not
 	// keep a positive weight in that case.
 	ProxyBound bool
+	// ImagesEnabled reports whether the deployment enables image generation. A
+	// core that does not declare the images capability must not keep a positive
+	// weight in that case, even though its snapshot carries features.images=false.
+	ImagesEnabled bool
 }
 
 func (s Snapshot) Matches(status Status) bool {

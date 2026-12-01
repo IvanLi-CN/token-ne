@@ -190,6 +190,9 @@ pub struct Features {
     pub upstream_model_policy: bool,
     #[serde(default)]
     pub egress_proxy: bool,
+    /// 生图端点能力开关；控制面只为声明 `images` 的核心发布 true。
+    #[serde(default)]
+    pub images: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {
@@ -407,6 +410,27 @@ pub struct Limits {
     pub shutdown_grace_ms: u64,
     pub precommit_buffer_bytes: u64,
     pub nonstream_inspect_bytes: u64,
+    /// 生图端点独占的限额：请求体、上游首字节、上游空闲与用量检查缓冲。
+    #[serde(default = "default_image_max_request_body_bytes")]
+    pub image_max_request_body_bytes: u64,
+    #[serde(default = "default_image_first_byte_timeout_ms")]
+    pub image_first_byte_timeout_ms: u64,
+    #[serde(default = "default_image_idle_timeout_ms")]
+    pub image_idle_timeout_ms: u64,
+    #[serde(default = "default_image_nonstream_inspect_bytes")]
+    pub image_nonstream_inspect_bytes: u64,
+}
+fn default_image_max_request_body_bytes() -> u64 {
+    128 * 1024 * 1024
+}
+fn default_image_first_byte_timeout_ms() -> u64 {
+    300_000
+}
+fn default_image_idle_timeout_ms() -> u64 {
+    300_000
+}
+fn default_image_nonstream_inspect_bytes() -> u64 {
+    64 * 1024 * 1024
 }
 #[derive(Clone, Default)]
 pub struct ValidationOptions {
@@ -702,6 +726,26 @@ impl Config {
                 l.nonstream_inspect_bytes,
                 1 << 30,
                 "limits.nonstream_inspect_bytes",
+            ),
+            (
+                l.image_max_request_body_bytes,
+                1 << 30,
+                "limits.image_max_request_body_bytes",
+            ),
+            (
+                l.image_nonstream_inspect_bytes,
+                1 << 30,
+                "limits.image_nonstream_inspect_bytes",
+            ),
+            (
+                l.image_first_byte_timeout_ms,
+                DAY_MS,
+                "limits.image_first_byte_timeout_ms",
+            ),
+            (
+                l.image_idle_timeout_ms,
+                DAY_MS,
+                "limits.image_idle_timeout_ms",
             ),
         ] {
             range(n, 1, max, p)?;

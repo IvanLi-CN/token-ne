@@ -33,8 +33,11 @@ type Snapshots struct {
 	// StreamUsageInjection mirrors the deployment switch for
 	// stream_options.include_usage injection; nil means enabled.
 	StreamUsageInjection *bool
-	warnMu               sync.Mutex
-	warnHash             string
+	// ImageGeneration is the deployment switch for the Images API. The snapshot
+	// only sets features.images for a core that also declares the capability.
+	ImageGeneration bool
+	warnMu          sync.Mutex
+	warnHash        string
 }
 
 func (s *Snapshots) spoolDir() string {
@@ -185,6 +188,16 @@ type generation struct {
 	IssuedAt time.Time
 	Policy   policy
 }
+
+// Image endpoint limits (docs/specs/image-generation/SPEC.md REQ-IMG-012).
+// They are independent of the text limits: a base64 image body is far larger
+// than a chat body, and an image generation legitimately takes minutes.
+const (
+	imageMaxRequestBodyBytes   = 134217728
+	imageFirstByteTimeoutMS    = 300000
+	imageIdleTimeoutMS         = 300000
+	imageNonstreamInspectBytes = 67108864
+)
 
 // modelRoutes reads the enabled rules in the same order the core resolves them:
 // upstream scopes first by ascending id, then the global scope, and position
@@ -440,13 +453,27 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		return Snapshot{}, e
 	}
 	c := configBody{Protocol: Protocol, Schema: schema, Features: map[string]bool{}, Upstreams: []boundUpstream{}, Policy: p,
-		Retry:  json.RawMessage(`{"max_attempts":3,"retry_statuses":[408,429,500,502,503,504],"backoff_ms":[100,300],"respect_retry_after":true,"retry_after_max_ms":2000}`),
-		Limits: json.RawMessage(`{"max_request_body_bytes":33554432,"max_inflight":512,"per_key_max_inflight":64,"request_max_duration_ms":1800000,"shutdown_grace_ms":1800000,"precommit_buffer_bytes":262144,"nonstream_inspect_bytes":1048576}`),
+		Retry: json.RawMessage(`{"max_attempts":3,"retry_statuses":[408,429,500,502,503,504],"backoff_ms":[100,300],"respect_retry_after":true,"retry_after_max_ms":2000}`),
+		Limits: json.RawMessage(fmt.Sprintf(`{"max_request_body_bytes":33554432,"max_inflight":512,"per_key_max_inflight":64,"request_max_duration_ms":1800000,"shutdown_grace_ms":1800000,"precommit_buffer_bytes":262144,"nonstream_inspect_bytes":1048576,"image_max_request_body_bytes":%d,"image_first_byte_timeout_ms":%d,"image_idle_timeout_ms":%d,"image_nonstream_inspect_bytes":%d}`,
+			imageMaxRequestBodyBytes, imageFirstByteTimeoutMS, imageIdleTimeoutMS, imageNonstreamInspectBytes)),
 		Usage: map[string]any{"endpoint": strings.TrimRight(s.BaseURL, "/") + "/internal/v1/usage/batch", "token": s.Token, "batch_max_events": 500, "queue_max_events": 10000,
 			"spool": map[string]any{"dir": s.spoolDir(), "max_bytes": int64(8589934592), "min_free_bytes": 1073741824, "max_age_hours": 24, "segment_bytes": 67108864, "fsync_interval_ms": 1000}},
 	}
 	for _, f := range features {
 		c.Features[f] = featuresEnabled(f, injection, *p.Enabled)
+	}
+	// Image generation is optional on both sides: the deployment switch decides
+	// whether it is offered and the target core must declare the capability. A
+	// non-declaring core keeps features.images=false so its snapshot stays
+	// publishable, while the admission gate holds it at weight zero whenever the
+	// deployment offers images it cannot serve.
+	c.Features[FeatureImages] = false
+	if s.ImageGeneration {
+		declared, e := declaredFeatures(ctx, tx, instance)
+		if e != nil {
+			return Snapshot{}, e
+		}
+		c.Features[FeatureImages] = containsFeature(declared, FeatureImages)
 	}
 	if c.ModelRoutes, e = s.modelRoutes(ctx, tx); e != nil {
 		return Snapshot{}, e
@@ -561,7 +588,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if len(raw) > MaxSnapshot {
 		return Snapshot{}, fmt.Errorf("%w: snapshot exceeds 8 MiB", ErrInvalid)
 	}
-	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound}
+	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound, ImagesEnabled: s.ImageGeneration}
 	if override {
 		return result, nil
 	}

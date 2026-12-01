@@ -1,5 +1,7 @@
 use axum::body::{Body, Bytes, to_bytes};
+use memchr::memmem;
 use serde_json::Value;
+use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BodyError {
@@ -19,18 +21,7 @@ pub struct RequestBody {
 }
 impl RequestBody {
     pub async fn read(body: Body, limit: usize) -> Result<Self, BodyError> {
-        let bytes = to_bytes(body, limit).await.map_err(|e| {
-            use std::error::Error;
-            let mut source: Option<&(dyn Error + 'static)> = Some(&e);
-            while let Some(error) = source {
-                if error.is::<http_body_util::LengthLimitError>() {
-                    return BodyError::TooLarge;
-                }
-                source = error.source();
-            }
-            BodyError::Read
-        })?;
-        Self::parse(bytes)
+        Self::parse(read_raw(body, limit).await?)
     }
     pub fn parse(original: Bytes) -> Result<Self, BodyError> {
         let value: Value = serde_json::from_slice(&original).map_err(|_| BodyError::Invalid)?;
@@ -133,4 +124,271 @@ mod tests {
             Some("conv-1")
         );
     }
+}
+/// 读取原始请求体：唯一的上限来源，避免调用方为不同端点各自复制一份。
+pub async fn read_raw(body: Body, limit: usize) -> Result<Bytes, BodyError> {
+    to_bytes(body, limit).await.map_err(|e| {
+        use std::error::Error;
+        let mut source: Option<&(dyn Error + 'static)> = Some(&e);
+        while let Some(error) = source {
+            if error.is::<http_body_util::LengthLimitError>() {
+                return BodyError::TooLarge;
+            }
+            source = error.source();
+        }
+        BodyError::Read
+    })
+}
+
+/// 转发体：生图 edits 可以是 multipart 或 JSON，chat 类端点只有 JSON。
+pub enum ProxyBody {
+    Json(RequestBody),
+    Multipart(MultipartBody),
+}
+
+impl ProxyBody {
+    pub fn model(&self) -> &str {
+        match self {
+            Self::Json(body) => &body.model,
+            Self::Multipart(body) => &body.model,
+        }
+    }
+    pub fn stream(&self) -> bool {
+        match self {
+            Self::Json(body) => body.stream,
+            Self::Multipart(body) => body.stream,
+        }
+    }
+    pub fn prompt_cache_key(&self) -> Option<String> {
+        match self {
+            Self::Json(body) => body.prompt_cache_key(),
+            Self::Multipart(_) => None,
+        }
+    }
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Json(body) => body.original.len(),
+            Self::Multipart(body) => body.original_len,
+        }
+    }
+    pub(super) fn rewrite_for_attempt(
+        &mut self,
+        model: &str,
+        inject_usage: bool,
+    ) -> Result<Bytes, BodyError> {
+        match self {
+            Self::Json(body) => body.rewrite_for_attempt(model, inject_usage),
+            Self::Multipart(body) => body.rewrite(model),
+        }
+    }
+}
+
+impl From<RequestBody> for ProxyBody {
+    fn from(body: RequestBody) -> Self {
+        Self::Json(body)
+    }
+}
+
+/// multipart/form-data 请求：解析一次，按需只改写 `model` 字段的内容。
+/// 除 model 内容外，每个 part 的头部（含 filename）和正文字节都原样保留。
+#[derive(Clone)]
+pub struct MultipartBody {
+    /// 重新生成的合法 boundary；调用方必须用它同步重写 Content-Type。
+    pub boundary: String,
+    pub model: String,
+    pub stream: bool,
+    original_len: usize,
+    parts: Vec<MultipartPart>,
+}
+
+#[derive(Clone)]
+struct MultipartPart {
+    headers: Bytes,
+    name: Option<String>,
+    content: Bytes,
+}
+
+const BOUNDARY_MAX: usize = 70;
+
+impl MultipartBody {
+    pub fn parse(content_type: &str, body: Bytes) -> Result<Self, BodyError> {
+        let source = boundary_param(content_type).ok_or(BodyError::Invalid)?;
+        let marker = format!("--{source}");
+        let marker = marker.as_bytes();
+        let mut cursor = memmem::find(&body, marker).ok_or(BodyError::Invalid)?;
+        if cursor != 0 && (cursor < 2 || &body[cursor - 2..cursor] != b"\r\n") {
+            return Err(BodyError::Invalid);
+        }
+        let terminator = format!("\r\n--{source}");
+        let mut parts = Vec::new();
+        let mut model = None;
+        let mut prompt = false;
+        let mut image = false;
+        let mut stream = false;
+        loop {
+            let after = cursor + marker.len();
+            if body.get(after..after + 2) == Some(b"--") {
+                break;
+            }
+            if body.get(after..after + 2) != Some(b"\r\n") {
+                return Err(BodyError::Invalid);
+            }
+            let headers_start = after + 2;
+            let header_len =
+                memmem::find(&body[headers_start..], b"\r\n\r\n").ok_or(BodyError::Invalid)?;
+            let headers = body.slice(headers_start..headers_start + header_len);
+            let content_start = headers_start + header_len + 4;
+            // 内容里可能出现形似 boundary 的字节，只有后接 CRLF 或结束标记才是真分隔符。
+            let mut search = content_start;
+            let content_end = loop {
+                let offset = memmem::find(&body[search..], terminator.as_bytes())
+                    .ok_or(BodyError::Invalid)?;
+                let absolute = search + offset;
+                let after_marker = absolute + terminator.len();
+                if body.get(after_marker..after_marker + 2) == Some(b"\r\n")
+                    || body.get(after_marker..after_marker + 2) == Some(b"--")
+                {
+                    break absolute;
+                }
+                search = absolute + 1;
+            };
+            let content = body.slice(content_start..content_end);
+            let name = part_name(&headers);
+            match name.as_deref() {
+                Some("prompt") => {
+                    if !content.iter().any(|b| !b.is_ascii_whitespace()) {
+                        return Err(BodyError::Invalid);
+                    }
+                    prompt = true;
+                }
+                Some("model") => {
+                    if model.is_some() {
+                        return Err(BodyError::Invalid);
+                    }
+                    let value = std::str::from_utf8(&content).map_err(|_| BodyError::Invalid)?;
+                    let value = value.trim();
+                    if value.is_empty() {
+                        return Err(BodyError::Invalid);
+                    }
+                    model = Some(value.to_owned());
+                }
+                Some("stream") => {
+                    stream = std::str::from_utf8(&content)
+                        .is_ok_and(|value| matches!(value.trim(), "true" | "1"));
+                }
+                Some("image" | "image[]") => image = true,
+                _ => {}
+            }
+            parts.push(MultipartPart {
+                headers,
+                name,
+                content,
+            });
+            cursor = content_end + 2;
+            if memmem::find(&body[cursor..], marker) != Some(0) {
+                return Err(BodyError::Invalid);
+            }
+        }
+        if !prompt || !image {
+            return Err(BodyError::Invalid);
+        }
+        Ok(Self {
+            boundary: fresh_boundary(&body),
+            model: model.ok_or(BodyError::Invalid)?,
+            stream,
+            original_len: body.len(),
+            parts,
+        })
+    }
+
+    /// 只替换 `model` 字段内容，其余 part 头部与正文逐字节保留。
+    pub fn rewrite(&self, model: &str) -> Result<Bytes, BodyError> {
+        let mut out = Vec::with_capacity(self.original_len + model.len() + 64);
+        for part in &self.parts {
+            out.extend_from_slice(b"--");
+            out.extend_from_slice(self.boundary.as_bytes());
+            out.extend_from_slice(b"\r\n");
+            out.extend_from_slice(&part.headers);
+            out.extend_from_slice(b"\r\n\r\n");
+            if part.name.as_deref() == Some("model") {
+                out.extend_from_slice(model.as_bytes());
+            } else {
+                out.extend_from_slice(&part.content);
+            }
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"--");
+        out.extend_from_slice(self.boundary.as_bytes());
+        out.extend_from_slice(b"--\r\n");
+        Ok(Bytes::from(out))
+    }
+
+    /// 用新 boundary 重写 Content-Type；其他参数（如有）不保留，避免重复 boundary。
+    pub fn content_type(&self) -> String {
+        format!("multipart/form-data; boundary={}", self.boundary)
+    }
+}
+
+fn boundary_param(content_type: &str) -> Option<String> {
+    for param in content_type.split(';').skip(1) {
+        let Some((key, value)) = param.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("boundary") {
+            continue;
+        }
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(value);
+        if value.is_empty() || value.len() > BOUNDARY_MAX {
+            return None;
+        }
+        if value
+            .bytes()
+            .any(|b| !(b.is_ascii_alphanumeric() || b"'-_.+".contains(&b)))
+        {
+            return None;
+        }
+        return Some(value.to_owned());
+    }
+    None
+}
+
+fn part_name(headers: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(headers).ok()?;
+    for line in text.split("\r\n") {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("content-disposition") {
+            continue;
+        }
+        for param in value.split(';').skip(1) {
+            let Some((key, value)) = param.split_once('=') else {
+                continue;
+            };
+            if !key.trim().eq_ignore_ascii_case("name") {
+                continue;
+            }
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(value);
+            return Some(value.to_owned());
+        }
+    }
+    None
+}
+
+fn fresh_boundary(body: &[u8]) -> String {
+    for _ in 0..4 {
+        let candidate = format!("token-ne-{}", Uuid::now_v7().simple());
+        if memmem::find(body, candidate.as_bytes()).is_none() {
+            return candidate;
+        }
+    }
+    format!("token-ne-{}", Uuid::now_v7().simple())
 }

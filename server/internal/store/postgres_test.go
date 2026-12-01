@@ -169,6 +169,8 @@ type usageTxFake struct {
 	committed, rolled bool
 	existing          bool
 	lastInsert        []byte
+	priceJSON         []byte
+	insertArgs        []any
 }
 
 func (t *usageTxFake) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
@@ -176,7 +178,11 @@ func (t *usageTxFake) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
 	case strings.Contains(q, "exists(select 1 from core_instances"):
 		return usageRow{values: []any{true}}
 	case strings.Contains(q, "jsonb_object_agg(model_id"):
-		return usageRow{values: []any{[]byte(`{"gpt-5":{"Input":"0","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"0"}}`)}}
+		data := t.priceJSON
+		if data == nil {
+			data = []byte(`{"gpt-5":{"Input":"0","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"0"}}`)
+		}
+		return usageRow{values: []any{data}}
 	case strings.Contains(q, "array(select event_id"):
 		ids := []string{}
 		if t.existing {
@@ -194,6 +200,7 @@ func (t *usageTxFake) Query(_ context.Context, q string, args ...any) (pgx.Rows,
 	if len(args) == 1 {
 		t.lastInsert, _ = args[0].([]byte)
 	}
+	t.insertArgs = args
 	ids := []string{}
 	if !t.existing {
 		ids = []string{"0193f0c2-7b1a-7c3e-9f00-000000000001"}

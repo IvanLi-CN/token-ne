@@ -9,8 +9,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"unicode"
 	"time"
+	"unicode"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/xray"
 )
@@ -54,6 +54,9 @@ type Config struct {
 
 	AuthEnv              AuthEnvSet
 	StreamUsageInjection bool
+	// ImageGeneration enables the Images API. Cores that do not declare the
+	// images capability are kept out of traffic while this is on.
+	ImageGeneration bool
 }
 
 func Load() (Config, error) {
@@ -148,6 +151,12 @@ func Load() (Config, error) {
 		c.StreamUsageInjection, e = strconv.ParseBool(s)
 		if e != nil {
 			return c, errors.New("STREAM_USAGE_INJECTION must be boolean")
+		}
+	}
+	if s := os.Getenv("IMAGE_GENERATION_ENABLED"); s != "" {
+		c.ImageGeneration, e = strconv.ParseBool(s)
+		if e != nil {
+			return c, errors.New("IMAGE_GENERATION_ENABLED must be boolean")
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("SECOND_PHASE_MODEL_MANAGEMENT")); v != "" {

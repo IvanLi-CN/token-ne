@@ -31,7 +31,7 @@
 ### REQ-IMG-002 — 图像功能门禁
 
 - The configuration snapshot MUST carry a boolean `features.images`, default false. A core MUST declare `images` in its `/internal/v1/meta` feature list; the control plane MUST publish `features.images=true` only to declaring, schema-compatible cores and MUST keep non-declaring cores at weight zero when the deployment enables images.
-- The control plane MUST bump the configuration schema version for the new feature and MUST keep the capability gate in sync with the core's declared `images` feature.
+- The control plane MUST keep the capability gate in sync with the core's declared `images` feature. Additive image feature and limit fields MUST remain backward-compatible with older cores; any future breaking shape change MUST bump the configuration schema version.
 - When the effective flag is false, both image endpoints MUST return `400 invalid_request` before body parsing and MUST NOT contact an upstream.
 - Inputs: configuration snapshot, downstream request.
 - Outputs: gated `400` or normal processing.

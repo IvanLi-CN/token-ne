@@ -15,6 +15,7 @@
   "features": {
     "chat_completions": true,
     "embeddings": true,
+    "images": false,
     "model_name_routing": true,
     "responses": true,
     "status_rewrite": true,
@@ -24,6 +25,10 @@
   "instance_id": "0193f0c2-7b1a-7c3e-9f00-0000000000b1",
   "issued_at": "2026-11-24T04:39:44.565329Z",
   "limits": {
+    "image_first_byte_timeout_ms": 300000,
+    "image_idle_timeout_ms": 300000,
+    "image_max_request_body_bytes": 134217728,
+    "image_nonstream_inspect_bytes": 67108864,
     "max_inflight": 512,
     "max_request_body_bytes": 33554432,
     "nonstream_inspect_bytes": 1048576,

@@ -2735,6 +2735,146 @@ paths:
         "503":
           $ref: "#/components/responses/OpenAIUnavailable"
 
+  /v1/images/generations:
+    post:
+      tags: [downstream]
+      summary: Images generations 代理
+      operationId: createImage
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImageGenerationRequest"
+      responses:
+        "200":
+          description: OpenAI Images JSON 或 SSE；核心只改写 model，其余字节透传
+          headers:
+            x-request-id:
+              $ref: "#/components/headers/RequestId"
+            x-token-ne-attempts:
+              $ref: "#/components/headers/Attempts"
+            x-token-ne-upstream:
+              $ref: "#/components/headers/UpstreamName"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImagesResponse"
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/OpenAIBadRequest"
+        "401":
+          $ref: "#/components/responses/OpenAIUnauthorized"
+        "403":
+          $ref: "#/components/responses/OpenAIPermissionDenied"
+        "404":
+          $ref: "#/components/responses/OpenAINotFound"
+        "413":
+          $ref: "#/components/responses/OpenAIPayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/OpenAIRateLimited"
+        "502":
+          $ref: "#/components/responses/OpenAIBadGateway"
+        "503":
+          $ref: "#/components/responses/OpenAIUnavailable"
+
+  /v1/images/edits:
+    post:
+      tags: [downstream]
+      summary: Images edits 代理
+      operationId: createImageEdit
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [model, prompt]
+              properties:
+                model:
+                  type: string
+                prompt:
+                  type: string
+                image:
+                  type: string
+                  format: binary
+                mask:
+                  type: string
+                  format: binary
+                stream:
+                  type: boolean
+                partial_images:
+                  type: integer
+                size:
+                  type: string
+                quality:
+                  type: string
+                output_format:
+                  type: string
+                output_compression:
+                  type: integer
+                background:
+                  type: string
+                input_fidelity:
+                  type: string
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImageEditRequest"
+      responses:
+        "200":
+          description: OpenAI Images JSON 或 SSE；核心只改写 model，其余字节透传
+          headers:
+            x-request-id:
+              $ref: "#/components/headers/RequestId"
+            x-token-ne-attempts:
+              $ref: "#/components/headers/Attempts"
+            x-token-ne-upstream:
+              $ref: "#/components/headers/UpstreamName"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImagesResponse"
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/OpenAIBadRequest"
+        "401":
+          $ref: "#/components/responses/OpenAIUnauthorized"
+        "403":
+          $ref: "#/components/responses/OpenAIPermissionDenied"
+        "404":
+          $ref: "#/components/responses/OpenAINotFound"
+        "413":
+          $ref: "#/components/responses/OpenAIPayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/OpenAIRateLimited"
+        "502":
+          $ref: "#/components/responses/OpenAIBadGateway"
+        "503":
+          $ref: "#/components/responses/OpenAIUnavailable"
+
+  /v1/images/variations:
+    post:
+      tags: [downstream]
+      summary: 已退役的 Images variations 端点
+      operationId: createImageVariation
+      security:
+        - bearerAuth: []
+      responses:
+        "410":
+          description: 端点已按 OpenAI 契约退役
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenAIErrorResponse"
+
 components:
   x-management-semantic-validation:
     description: Before configuration publication and core application, validate upstream policy uniqueness by upstream_id, references, Glob syntax, and feature-to-array consistency. Do not silently ignore misspelled routing or policy fields.
@@ -3288,6 +3428,18 @@ components:
         output_usd_per_mtok:
           type: [number, "null"]
           minimum: 0
+        image_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+          description: 图像输入 token 单价；未提供时为 null，非零图像输入不会回退到文本输入价。
+        cached_image_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+          description: 缓存图像输入 token 单价；未提供时为 null。
+        image_output_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+          description: 图像输出 token 单价；未提供时为 null，非零图像输出不会回退到文本输出价。
         tiers:
           type: array
           description: 上下文阶梯；prompt 达到 threshold_tokens 时整份替换基础价，未给出的维度沿用基础价。
@@ -3313,6 +3465,12 @@ components:
         reasoning_usd_per_mtok:
           type: [number, "null"]
         output_usd_per_mtok:
+          type: [number, "null"]
+        image_input_usd_per_mtok:
+          type: [number, "null"]
+        cached_image_input_usd_per_mtok:
+          type: [number, "null"]
+        image_output_usd_per_mtok:
           type: [number, "null"]
     ModelAdmin:
       type: object
@@ -4468,7 +4626,7 @@ components:
                     description: 成本或 token 未知，或组内存在成本未知请求时为 null。
     UsageTotals:
       type: object
-      required: [requests, total_tokens, cost_usd, cost_known_requests, cost_unknown_requests, success_requests, failure_requests, input_tokens, text_input_tokens, cached_input_tokens, cached_input_tokens_paired, cache_write_tokens, audio_input_tokens, output_tokens, text_output_tokens, reasoning_tokens, audio_output_tokens]
+      required: [requests, total_tokens, cost_usd, cost_known_requests, cost_unknown_requests, success_requests, failure_requests, input_tokens, text_input_tokens, image_input_tokens, cached_input_tokens, cached_image_input_tokens, cached_input_tokens_paired, cache_write_tokens, audio_input_tokens, output_tokens, text_output_tokens, image_output_tokens, reasoning_tokens, audio_output_tokens]
       properties:
         requests:
           type: integer
@@ -4489,7 +4647,11 @@ components:
           type: integer
         text_input_tokens:
           type: integer
+        image_input_tokens:
+          type: integer
         cached_input_tokens:
+          type: integer
+        cached_image_input_tokens:
           type: integer
         cached_input_tokens_paired:
           type: integer
@@ -4501,6 +4663,8 @@ components:
         output_tokens:
           type: integer
         text_output_tokens:
+          type: integer
+        image_output_tokens:
           type: integer
         reasoning_tokens:
           type: integer
@@ -4603,7 +4767,11 @@ components:
               type: [string, "null"]
             input_tokens:
               type: [integer, "null"]
+            image_input_tokens:
+              type: [integer, "null"]
             cached_input_tokens:
+              type: [integer, "null"]
+            cached_image_input_tokens:
               type: [integer, "null"]
             cache_write_tokens:
               type: [integer, "null"]
@@ -4612,6 +4780,8 @@ components:
             audio_output_tokens:
               type: [integer, "null"]
             output_tokens:
+              type: [integer, "null"]
+            image_output_tokens:
               type: [integer, "null"]
             reasoning_tokens:
               type: [integer, "null"]
@@ -4742,3 +4912,165 @@ components:
     EmbeddingsResponse:
       type: object
       additionalProperties: true
+    ImageGenerationRequest:
+      type: object
+      required: [model, prompt]
+      properties:
+        model:
+          type: string
+          minLength: 1
+        prompt:
+          type: string
+        n:
+          type: integer
+          minimum: 1
+        size:
+          type: string
+        quality:
+          type: string
+        output_format:
+          type: string
+        output_compression:
+          type: integer
+          minimum: 0
+          maximum: 100
+        background:
+          type: string
+        moderation:
+          type: string
+        stream:
+          type: boolean
+        partial_images:
+          type: integer
+          minimum: 0
+          maximum: 3
+        user:
+          type: string
+      additionalProperties: true
+    ImageEditRequest:
+      type: object
+      required: [model, prompt, images]
+      properties:
+        model:
+          type: string
+          minLength: 1
+        prompt:
+          type: string
+        images:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            type: object
+            oneOf:
+              - required: [image_url]
+                properties:
+                  image_url:
+                    type: string
+              - required: [file_id]
+                properties:
+                  file_id:
+                    type: string
+        mask:
+          type: object
+          oneOf:
+            - required: [image_url]
+              properties:
+                image_url:
+                  type: string
+            - required: [file_id]
+              properties:
+                file_id:
+                  type: string
+        markup:
+          type: object
+          oneOf:
+            - required: [image_url]
+              properties:
+                image_url:
+                  type: string
+            - required: [file_id]
+              properties:
+                file_id:
+                  type: string
+        stream:
+          type: boolean
+        partial_images:
+          type: integer
+          minimum: 0
+          maximum: 3
+        size:
+          type: string
+        quality:
+          type: string
+        output_format:
+          type: string
+        output_compression:
+          type: integer
+          minimum: 0
+          maximum: 100
+        background:
+          type: string
+        input_fidelity:
+          type: string
+      additionalProperties: true
+    ImagesResponse:
+      type: object
+      required: [created, data]
+      properties:
+        created:
+          type: integer
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              b64_json:
+                type: string
+              url:
+                type: string
+              revised_prompt:
+                type: [string, "null"]
+        background:
+          type: string
+        output_format:
+          type: string
+        quality:
+          type: string
+        size:
+          type: string
+        usage:
+          $ref: "#/components/schemas/ImagesUsage"
+    ImagesUsage:
+      type: object
+      required: [total_tokens, input_tokens, output_tokens, input_tokens_details]
+      properties:
+        total_tokens:
+          type: integer
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+          description: 流式 ImagesUsage 中即图像输出 token；非流式可配合 output_tokens_details 拆分。
+        input_tokens_details:
+          type: object
+          required: [text_tokens, image_tokens]
+          properties:
+            text_tokens:
+              type: integer
+            image_tokens:
+              type: integer
+        output_tokens_details:
+          type: object
+          properties:
+            text_tokens:
+              type: integer
+            image_tokens:
+              type: integer
+        cached_tokens_details:
+          type: object
+          properties:
+            cached_text_tokens:
+              type: integer
+            cached_image_tokens:
+              type: integer

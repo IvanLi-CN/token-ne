@@ -1,9 +1,39 @@
-use super::commit::UsageTokens;
+use super::commit::{UsageTokens, response_usage};
 use memchr::memchr;
 use serde_json::Value;
 
 pub(super) const LINE_LIMIT: usize = 64 * 1024;
 pub(super) const PRECOMMIT_LIMIT: usize = 256 * 1024;
+/// 图像事件携带 base64 分块图像，completed 事件的 usage 会超过通用行/事件上限。
+pub(super) const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Mode {
+    /// chat/completions 语义增量。
+    #[default]
+    Chat,
+    /// Responses 事件；`response.completed` 携带基础 usage 与图像工具 usage。
+    Responses,
+    /// Images API：partial/completed 事件与更宽的扫描上限。
+    Images,
+}
+
+impl Mode {
+    fn line_limit(self) -> usize {
+        if self == Self::Images {
+            IMAGE_LIMIT
+        } else {
+            LINE_LIMIT
+        }
+    }
+    fn event_limit(self) -> usize {
+        if self == Self::Images {
+            IMAGE_LIMIT
+        } else {
+            PRECOMMIT_LIMIT
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Scan {
@@ -14,6 +44,7 @@ pub(super) struct Scan {
 
 #[derive(Default)]
 pub(super) struct Scanner {
+    mode: Mode,
     line: Vec<u8>,
     data: Vec<u8>,
     has_data: bool,
@@ -25,14 +56,21 @@ pub(super) struct Scanner {
 }
 
 impl Scanner {
+    pub(super) fn new(mode: Mode) -> Self {
+        Self {
+            mode,
+            ..Self::default()
+        }
+    }
+
     /// Incrementally scan line/event structure without changing the raw passthrough bytes.
-    pub(super) fn scan(&mut self, mut bytes: &[u8], _precommit: bool, responses: bool) -> Scan {
+    pub(super) fn scan(&mut self, mut bytes: &[u8], _precommit: bool) -> Scan {
         let mut result = Scan::default();
         while !bytes.is_empty() {
             let newline = memchr(b'\n', bytes);
             let (fragment, remaining) = bytes.split_at(newline.unwrap_or(bytes.len()));
             if !self.skip_line {
-                if fragment.len() > LINE_LIMIT - self.line.len() {
+                if fragment.len() > self.mode.line_limit() - self.line.len() {
                     result.overflow = true;
                     self.skip_line = newline.is_none();
                     self.skip_event = true;
@@ -50,13 +88,13 @@ impl Scanner {
                 self.skip_line = false;
                 continue;
             }
-            self.finish_line(&mut result, responses);
+            self.finish_line(&mut result);
             self.line.clear();
         }
         result
     }
 
-    fn finish_line(&mut self, result: &mut Scan, responses: bool) {
+    fn finish_line(&mut self, result: &mut Scan) {
         let mut line = self.line.strip_suffix(b"\r").unwrap_or(&self.line);
         if !self.bom_checked {
             self.bom_checked = true;
@@ -64,7 +102,7 @@ impl Scanner {
         }
         if line.is_empty() {
             if !self.skip_event {
-                self.finish_event(result, responses);
+                self.finish_event(result);
             }
             self.data.clear();
             self.has_data = false;
@@ -80,7 +118,7 @@ impl Scanner {
                 b"event" => self.error_event = matches!(value, b"error" | b"response.failed"),
                 b"data" => {
                     let separator = usize::from(self.has_data);
-                    if self.data.len() + separator + value.len() > PRECOMMIT_LIMIT {
+                    if self.data.len() + separator + value.len() > self.mode.event_limit() {
                         result.overflow = true;
                         self.skip_event = true;
                         self.data.clear();
@@ -97,7 +135,7 @@ impl Scanner {
         }
     }
 
-    fn finish_event(&mut self, result: &mut Scan, responses: bool) {
+    fn finish_event(&mut self, result: &mut Scan) {
         let value = serde_json::from_slice::<Value>(&self.data).ok();
         let kind = value
             .as_ref()
@@ -114,32 +152,48 @@ impl Scanner {
         let Some(value) = value.as_ref() else {
             return;
         };
-        if responses {
-            if kind == Some("response.completed") {
-                self.usage = UsageTokens::from_json(&value["response"]["usage"]).or(self.usage);
+        match self.mode {
+            Mode::Responses => {
+                if kind == Some("response.completed") {
+                    self.usage = response_usage(value).or(self.usage);
+                }
+                result.semantic |= (matches!(
+                    kind,
+                    Some(
+                        "response.output_text.delta"
+                            | "response.reasoning_summary_text.delta"
+                            | "response.function_call_arguments.delta"
+                    )
+                ) && nonempty(&value["delta"]))
+                    || kind.is_some_and(|kind| kind.starts_with("response.image_generation_call."));
             }
-            result.semantic |= matches!(
-                kind,
-                Some(
-                    "response.output_text.delta"
-                        | "response.reasoning_summary_text.delta"
-                        | "response.function_call_arguments.delta"
-                )
-            ) && nonempty(&value["delta"]);
-        } else {
-            self.usage = UsageTokens::from_json(&value["usage"]).or(self.usage);
-            result.semantic |= value["choices"].as_array().is_some_and(|choices| {
-                choices.iter().any(|choice| {
-                    let delta = &choice["delta"];
-                    nonempty(&delta["content"])
-                        || nonempty(&delta["reasoning_content"])
-                        || delta["tool_calls"].as_array().is_some_and(|calls| {
-                            calls
-                                .iter()
-                                .any(|call| nonempty(&call["function"]["arguments"]))
-                        })
-                })
-            });
+            Mode::Images => match kind {
+                Some("image_generation.completed" | "image_edit.completed") => {
+                    self.usage = UsageTokens::from_image_usage(&value["usage"]).or(self.usage);
+                    result.semantic = true;
+                }
+                Some("image_generation.partial_image" | "image_edit.partial_image") => {
+                    result.semantic = true;
+                }
+                // 图像端点的错误事件不能被当作正常完成；类型以 .error 结尾时同样失败。
+                Some(kind) if kind.ends_with(".error") => result.error = true,
+                _ => {}
+            },
+            Mode::Chat => {
+                self.usage = UsageTokens::from_json(&value["usage"]).or(self.usage);
+                result.semantic |= value["choices"].as_array().is_some_and(|choices| {
+                    choices.iter().any(|choice| {
+                        let delta = &choice["delta"];
+                        nonempty(&delta["content"])
+                            || nonempty(&delta["reasoning_content"])
+                            || delta["tool_calls"].as_array().is_some_and(|calls| {
+                                calls
+                                    .iter()
+                                    .any(|call| nonempty(&call["function"]["arguments"]))
+                            })
+                    })
+                });
+            }
         }
     }
 }
@@ -154,19 +208,17 @@ mod tests {
 
     #[test]
     fn parses_semantic_events_across_chunks_and_lines() {
-        let mut scanner = Scanner::default();
+        let mut scanner = Scanner::new(Mode::Chat);
         let first = scanner.scan(
             b": keepalive\r\nevent: message\r\ndata: {\"choices\":[{\"delta\":{\"con",
             true,
-            false,
         );
         assert!(!first.semantic);
-        let second = scanner.scan(b"tent\":\"hello\"}}]}\r\n\r\n", true, false);
+        let second = scanner.scan(b"tent\":\"hello\"}}]}\r\n\r\n", true);
         assert!(second.semantic);
-        let mut scanner = Scanner::default();
+        let mut scanner = Scanner::new(Mode::Responses);
         let error = scanner.scan(
             b"event: response.failed\ndata: {\"type\":\"response.failed\"}\n\n",
-            true,
             true,
         );
         assert!(error.error);
@@ -174,13 +226,17 @@ mod tests {
 
     #[test]
     fn long_lines_and_events_are_bounded() {
-        let mut scanner = Scanner::default();
-        let result = scanner.scan(&vec![b'a'; LINE_LIMIT + 2], true, false);
+        let mut scanner = Scanner::new(Mode::Chat);
+        let result = scanner.scan(&vec![b'a'; LINE_LIMIT + 2], true);
         assert!(result.overflow);
         assert!(scanner.line.len() <= LINE_LIMIT);
-        let mut scanner = Scanner::default();
-        let result = scanner.scan(&[b'd'; PRECOMMIT_LIMIT + 20], true, false);
+        let mut scanner = Scanner::new(Mode::Chat);
+        let result = scanner.scan(&[b'd'; PRECOMMIT_LIMIT + 20], true);
         assert!(result.overflow);
         assert!(scanner.data.len() <= PRECOMMIT_LIMIT);
+        // 图像模式允许更大的单行/单事件，通用上限仍然不适用。
+        let mut scanner = Scanner::new(Mode::Images);
+        let result = scanner.scan(&vec![b'a'; PRECOMMIT_LIMIT + 2], true);
+        assert!(!result.overflow);
     }
 }
