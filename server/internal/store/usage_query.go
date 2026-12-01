@@ -48,6 +48,9 @@ type UsageTotals struct {
 	TextOutputTokens        int64 `json:"text_output_tokens"`
 	ReasoningTokens         int64 `json:"reasoning_tokens"`
 	AudioOutputTokens       int64 `json:"audio_output_tokens"`
+	ImageInputTokens        int64 `json:"image_input_tokens"`
+	CachedImageInputTokens  int64 `json:"cached_image_input_tokens"`
+	ImageOutputTokens       int64 `json:"image_output_tokens"`
 }
 
 type UsageOverview struct {
@@ -127,20 +130,23 @@ type RequestSummary struct {
 
 type RequestDetail struct {
 	RequestSummary
-	ErrorClass        *string  `json:"error_class"`
-	ErrorCode         *string  `json:"error_code"`
-	ErrorMessage      *string  `json:"error_message"`
-	InputTokens       *int64   `json:"input_tokens"`
-	CachedInputTokens *int64   `json:"cached_input_tokens"`
-	CacheWriteTokens  *int64   `json:"cache_write_tokens"`
-	AudioInputTokens  *int64   `json:"audio_input_tokens"`
-	AudioOutputTokens *int64   `json:"audio_output_tokens"`
-	OutputTokens      *int64   `json:"output_tokens"`
-	ReasoningTokens   *int64   `json:"reasoning_tokens"`
-	TotalTokens       *int64   `json:"total_tokens"`
-	CostUSD           *float64 `json:"cost_usd"`
-	AttemptTTFB       *int     `json:"attempt_ttfb_ms"`
-	AttemptDuration   *int     `json:"attempt_duration_ms"`
+	ErrorClass             *string  `json:"error_class"`
+	ErrorCode              *string  `json:"error_code"`
+	ErrorMessage           *string  `json:"error_message"`
+	InputTokens            *int64   `json:"input_tokens"`
+	CachedInputTokens      *int64   `json:"cached_input_tokens"`
+	CacheWriteTokens       *int64   `json:"cache_write_tokens"`
+	AudioInputTokens       *int64   `json:"audio_input_tokens"`
+	AudioOutputTokens      *int64   `json:"audio_output_tokens"`
+	ImageInputTokens       *int64   `json:"image_input_tokens"`
+	CachedImageInputTokens *int64   `json:"cached_image_input_tokens"`
+	ImageOutputTokens      *int64   `json:"image_output_tokens"`
+	OutputTokens           *int64   `json:"output_tokens"`
+	ReasoningTokens        *int64   `json:"reasoning_tokens"`
+	TotalTokens            *int64   `json:"total_tokens"`
+	CostUSD                *float64 `json:"cost_usd"`
+	AttemptTTFB            *int     `json:"attempt_ttfb_ms"`
+	AttemptDuration        *int     `json:"attempt_duration_ms"`
 	// Deprecated v1 aliases, always equal to the attempt_* fields.
 	UpstreamTTFB        *int    `json:"upstream_ttfb_ms"`
 	UpstreamDuration    *int    `json:"upstream_duration_ms"`
@@ -177,14 +183,18 @@ const usageTotals = `coalesce(sum(request_count),0),
  coalesce(sum(output_tokens),0),
  coalesce(sum(text_output_tokens),0),
  coalesce(sum(reasoning_tokens),0),
- coalesce(sum(audio_output_tokens),0)`
+ coalesce(sum(audio_output_tokens),0),
+ coalesce(sum(image_input_tokens),0),
+ coalesce(sum(cached_image_input_tokens),0),
+ coalesce(sum(image_output_tokens),0)`
 
 // fields lists the scan targets matching usageTotals column by column.
 func (t *UsageTotals) fields() []any {
 	return []any{&t.Requests, &t.TotalTokens, &t.CostUSD, &t.CostKnownRequests, &t.SuccessRequests,
 		&t.FailureRequests, &t.InputTokens, &t.TextInputTokens, &t.CachedInputTokensPaired, &t.CachedInputTokens,
 		&t.CacheWriteTokens, &t.AudioInputTokens,
-		&t.OutputTokens, &t.TextOutputTokens, &t.ReasoningTokens, &t.AudioOutputTokens}
+		&t.OutputTokens, &t.TextOutputTokens, &t.ReasoningTokens, &t.AudioOutputTokens,
+		&t.ImageInputTokens, &t.CachedImageInputTokens, &t.ImageOutputTokens}
 }
 
 // normalize derives the counter pairs the column list does not select directly.
@@ -352,10 +362,13 @@ func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, err
 	var v RequestDetail
 	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,input_tokens,cached_input_tokens,
  cache_write_tokens,audio_input_tokens,audio_output_tokens,
+ image_input_tokens,cached_image_input_tokens,image_output_tokens,
  output_tokens,reasoning_tokens,total_tokens,cost_usd::float8,attempt_ttfb_ms,attempt_duration_ms,
  request_bytes,response_bytes,status_rewritten_from from usage_events u left join price_revisions pr on pr.id=u.price_revision_id left join upstreams up on up.id=u.upstream_id where request_id=$1
  order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.InputTokens, &v.CachedInputTokens,
-		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens, &v.OutputTokens, &v.ReasoningTokens, &v.TotalTokens, &v.CostUSD, &v.AttemptTTFB, &v.AttemptDuration,
+		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens,
+		&v.ImageInputTokens, &v.CachedImageInputTokens, &v.ImageOutputTokens,
+		&v.OutputTokens, &v.ReasoningTokens, &v.TotalTokens, &v.CostUSD, &v.AttemptTTFB, &v.AttemptDuration,
 		&v.RequestBytes, &v.ResponseBytes, &v.StatusRewrittenFrom)...)
 	v.OccurredAt = v.OccurredAt.UTC()
 	if err != nil {

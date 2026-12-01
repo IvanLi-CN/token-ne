@@ -17,6 +17,9 @@ func TestLoad(t *testing.T) {
 	if c, _ := Load(); !c.StreamUsageInjection {
 		t.Fatal("stream usage injection must default to enabled")
 	}
+	if c, _ := Load(); c.ImageGeneration {
+		t.Fatal("image generation must default to disabled")
+	}
 	if c, _ := Load(); c.XrayProxyPortMin != 15000 || c.XrayProxyPortMax != 15999 {
 		t.Fatalf("xray proxy port defaults: %d-%d", c.XrayProxyPortMin, c.XrayProxyPortMax)
 	}
@@ -49,6 +52,49 @@ func TestLoad(t *testing.T) {
 				t.Fatal("invalid configuration accepted")
 			}
 		})
+	}
+}
+
+func TestLoadImageGeneration(t *testing.T) {
+	for k, v := range map[string]string{
+		"MASTER_KEY":         base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"PUBLIC_ORIGIN":      "https://example.com",
+		"DATABASE_URL":       "postgres://user:password@db/token_ne",
+		"ADMIN_USERNAME":     "admin",
+		"ADMIN_PASSWORD":     "secret",
+		"SESSION_SECRET":     strings.Repeat("s", 32),
+		"METRICS_TOKEN":      "metrics",
+		"CORE_CONTROL_TOKEN": strings.Repeat("c", 32),
+	} {
+		t.Setenv(k, v)
+	}
+	t.Setenv("IMAGE_GENERATION_ENABLED", "")
+	if c, e := Load(); e != nil || c.ImageGeneration {
+		t.Fatalf("default image generation: %+v %v", c, e)
+	}
+	if c, e := Load(); e != nil || c.ImageMaxRequestBodyBytes != 134217728 || c.ImageFirstByteTimeoutMS != 300000 || c.ImageIdleTimeoutMS != 300000 || c.ImageNonstreamInspectBytes != 67108864 || c.ImageSSEEventBytes != 67108864 {
+		t.Fatalf("default image limits: %+v %v", c, e)
+	}
+	t.Setenv("IMAGE_GENERATION_ENABLED", "true")
+	if c, e := Load(); e != nil || !c.ImageGeneration {
+		t.Fatalf("IMAGE_GENERATION_ENABLED=true was ignored: %v", e)
+	}
+	t.Setenv("IMAGE_GENERATION_ENABLED", "maybe")
+	if _, e := Load(); e == nil {
+		t.Fatal("IMAGE_GENERATION_ENABLED=maybe was accepted")
+	}
+	t.Setenv("IMAGE_GENERATION_ENABLED", "true")
+	t.Setenv("IMAGE_MAX_REQUEST_BODY_BYTES", "1024")
+	t.Setenv("IMAGE_FIRST_BYTE_TIMEOUT_MS", "2000")
+	t.Setenv("IMAGE_IDLE_TIMEOUT_MS", "3000")
+	t.Setenv("IMAGE_NONSTREAM_INSPECT_BYTES", "4096")
+	t.Setenv("IMAGE_SSE_EVENT_BYTES", "8192")
+	if c, e := Load(); e != nil || c.ImageMaxRequestBodyBytes != 1024 || c.ImageFirstByteTimeoutMS != 2000 || c.ImageIdleTimeoutMS != 3000 || c.ImageNonstreamInspectBytes != 4096 || c.ImageSSEEventBytes != 8192 {
+		t.Fatalf("image limit env: %+v %v", c, e)
+	}
+	t.Setenv("IMAGE_SSE_EVENT_BYTES", "0")
+	if _, e := Load(); e == nil {
+		t.Fatal("IMAGE_SSE_EVENT_BYTES=0 was accepted")
 	}
 }
 

@@ -578,7 +578,8 @@ fn telemetry_declares_phase_two_features() {
             "model_name_routing",
             "upstream_model_policy",
             "egress_proxy",
-            "live_snapshot"
+            "live_snapshot",
+            "images"
         ]
     );
 }

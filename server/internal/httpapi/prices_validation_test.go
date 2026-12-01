@@ -19,6 +19,9 @@ func TestValidateBillingCoversEveryDimensionAndTier(t *testing.T) {
 		{"audio in", store.Billing{AudioIn: &negative}, "audio_input_usd_per_mtok"},
 		{"audio out", store.Billing{AudioOut: &tooLarge}, "audio_output_usd_per_mtok"},
 		{"reasoning", store.Billing{Reasoning: &negative}, "reasoning_usd_per_mtok"},
+		{"image in", store.Billing{ImageIn: &negative}, "image_input_usd_per_mtok"},
+		{"cached image in", store.Billing{CachedImageIn: &tooLarge}, "cached_image_input_usd_per_mtok"},
+		{"image out", store.Billing{ImageOut: &negative}, "image_output_usd_per_mtok"},
 		{"tier threshold", store.Billing{Tiers: []store.PriceTier{{ThresholdTokens: 0}}}, "tiers[0].threshold_tokens"},
 		{
 			"descending tiers",
@@ -30,8 +33,13 @@ func TestValidateBillingCoversEveryDimensionAndTier(t *testing.T) {
 		},
 		{
 			"tier price",
-			store.Billing{Tiers: []store.PriceTier{{ThresholdTokens: 1000, Input: &zero, Output: &negative}}},
+			store.Billing{Tiers: []store.PriceTier{{ThresholdTokens: 1000, Input: &zero, Output: &negative, ImageOut: &negative}}},
 			"tiers[0].output_usd_per_mtok",
+		},
+		{
+			"tier image price",
+			store.Billing{Tiers: []store.PriceTier{{ThresholdTokens: 1000, ImageIn: &negative}}},
+			"tiers[0].image_input_usd_per_mtok",
 		},
 	}
 	for _, tc := range cases {

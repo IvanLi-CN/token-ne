@@ -3,9 +3,12 @@ package cost
 import "math/big"
 
 // Prices are PostgreSQL numeric(14,6) values in USD per million tokens. AudioIn
-// and AudioOut price audio tokens; CacheWrite prices cache creation.
+// and AudioOut price audio tokens; CacheWrite prices cache creation. ImageIn,
+// CachedImageIn and ImageOut price image tokens and never fall back to the text
+// or audio rates.
 type Prices struct {
 	Input, Cached, CacheWrite, AudioIn, AudioOut, Reasoning, Output *string
+	ImageIn, CachedImageIn, ImageOut                                *string
 }
 
 // Tier is a whole price set that replaces the base rates once the prompt
@@ -21,6 +24,9 @@ type Tier struct {
 	AudioOut        *string `json:"audio_output_usd_per_mtok"`
 	Reasoning       *string `json:"reasoning_usd_per_mtok"`
 	Output          *string `json:"output_usd_per_mtok"`
+	ImageIn         *string `json:"image_input_usd_per_mtok"`
+	CachedImageIn   *string `json:"cached_image_input_usd_per_mtok"`
+	ImageOut        *string `json:"image_output_usd_per_mtok"`
 }
 
 // Usage is the token accounting of one request. Input includes cached and cache
@@ -32,6 +38,10 @@ type Tier struct {
 type Usage struct {
 	TextInput, TextOutput                                           *int64
 	Input, Cached, CacheWrite, AudioIn, AudioOut, Reasoning, Output *int64
+	// Image dimensions are stored independently of the text dimensions: the
+	// caller reports image input tokens exclusive of cached image input tokens
+	// and never folds image tokens into TextInput or TextOutput.
+	ImageIn, CachedImageIn, ImageOut *int64
 }
 
 // Calculate returns decimal USD rounded to the nearest microdollar.
@@ -52,6 +62,7 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 	}
 	input, textInput, textOutput, output := *u.Input, *u.TextInput, *u.TextOutput, *u.Output
 	cached, write, audioIn, audioOut, reasoning := int64(0), int64(0), int64(0), int64(0), int64(0)
+	imageIn, cachedImageIn, imageOut := int64(0), int64(0), int64(0)
 	if u.Cached != nil {
 		cached = *u.Cached
 	}
@@ -67,7 +78,17 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 	if u.Reasoning != nil {
 		reasoning = *u.Reasoning
 	}
-	if textInput < 0 || textOutput < 0 || cached < 0 || write < 0 || audioIn < 0 || audioOut < 0 || reasoning < 0 || output < 0 {
+	if u.ImageIn != nil {
+		imageIn = *u.ImageIn
+	}
+	if u.CachedImageIn != nil {
+		cachedImageIn = *u.CachedImageIn
+	}
+	if u.ImageOut != nil {
+		imageOut = *u.ImageOut
+	}
+	if textInput < 0 || textOutput < 0 || cached < 0 || write < 0 || audioIn < 0 || audioOut < 0 || reasoning < 0 || output < 0 ||
+		imageIn < 0 || cachedImageIn < 0 || imageOut < 0 {
 		return nil, false
 	}
 
@@ -86,6 +107,7 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 			Input: tier.Input, Cached: tier.Cached, CacheWrite: tier.CacheWrite,
 			AudioIn: tier.AudioIn, AudioOut: tier.AudioOut,
 			Reasoning: tier.Reasoning, Output: tier.Output,
+			ImageIn: tier.ImageIn, CachedImageIn: tier.CachedImageIn, ImageOut: tier.ImageOut,
 		})
 	}
 
@@ -95,17 +117,36 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 		reasoningPrice = prices.Output
 	}
 	var sum big.Rat
+	// cached_input_tokens is the inclusive cached total; cached image input is
+	// its image partition. Bill only the non-image cached remainder at the text
+	// cached rate, otherwise the same tokens are charged twice (and an
+	// image-only price profile would report unknown cost). If tool usage reports
+	// more cached image tokens than the base total, charge none of the base
+	// cached input as text rather than double-billing that image partition.
+	cachedText := cached
+	if cachedImageIn > 0 {
+		cachedText = cached - cachedImageIn
+		if cachedText < 0 {
+			cachedText = 0
+		}
+	}
 	for _, part := range []struct {
 		tokens int64
 		price  *string
 	}{
 		{textInput, prices.Input},
-		{cached, prices.Cached},
+		{cachedText, prices.Cached},
 		{write, prices.CacheWrite},
 		{audioIn, prices.AudioIn},
 		{textOutput, prices.Output},
 		{audioOut, prices.AudioOut},
 		{reasoning, reasoningPrice},
+		// Image tokens only ever bill at image rates. A nonzero image dimension
+		// without its own rate leaves the cost unknown instead of falling back to
+		// a text rate or charging zero.
+		{imageIn, prices.ImageIn},
+		{cachedImageIn, prices.CachedImageIn},
+		{imageOut, prices.ImageOut},
 	} {
 		if part.tokens == 0 {
 			continue
@@ -141,12 +182,15 @@ func overlay(base, tier Prices) Prices {
 		return fallback
 	}
 	return Prices{
-		Input:      pick(tier.Input, base.Input),
-		Cached:     pick(tier.Cached, base.Cached),
-		CacheWrite: pick(tier.CacheWrite, base.CacheWrite),
-		AudioIn:    pick(tier.AudioIn, base.AudioIn),
-		AudioOut:   pick(tier.AudioOut, base.AudioOut),
-		Reasoning:  pick(tier.Reasoning, base.Reasoning),
-		Output:     pick(tier.Output, base.Output),
+		Input:         pick(tier.Input, base.Input),
+		Cached:        pick(tier.Cached, base.Cached),
+		CacheWrite:    pick(tier.CacheWrite, base.CacheWrite),
+		AudioIn:       pick(tier.AudioIn, base.AudioIn),
+		AudioOut:      pick(tier.AudioOut, base.AudioOut),
+		Reasoning:     pick(tier.Reasoning, base.Reasoning),
+		Output:        pick(tier.Output, base.Output),
+		ImageIn:       pick(tier.ImageIn, base.ImageIn),
+		CachedImageIn: pick(tier.CachedImageIn, base.CachedImageIn),
+		ImageOut:      pick(tier.ImageOut, base.ImageOut),
 	}
 }

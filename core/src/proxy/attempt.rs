@@ -63,15 +63,30 @@ pub(super) struct UpstreamResponse {
     pub body: UpstreamBody,
 }
 
-pub(super) async fn send(
-    route: Route<'_>,
-    options: &ValidationOptions,
-    uri: &axum::http::Uri,
-    incoming: &HeaderMap,
-    request_id: &str,
-    bytes: Bytes,
-    deadline: Instant,
-) -> Result<UpstreamResponse, Failure> {
+pub(super) struct SendRequest<'a> {
+    pub route: Route<'a>,
+    pub options: &'a ValidationOptions,
+    pub uri: &'a axum::http::Uri,
+    pub incoming: &'a HeaderMap,
+    pub request_id: &'a str,
+    pub bytes: Bytes,
+    pub deadline: Instant,
+    pub first_byte: Duration,
+    pub idle: Duration,
+}
+
+pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, Failure> {
+    let SendRequest {
+        route,
+        options,
+        uri,
+        incoming,
+        request_id,
+        bytes,
+        deadline,
+        first_byte,
+        idle,
+    } = request;
     let Route {
         upstream: target,
         proxy,
@@ -105,7 +120,7 @@ pub(super) async fn send(
             Ok::<_, std::convert::Infallible>(bytes)
         }));
         let response = timeout(
-            Duration::from_millis(target.first_byte_timeout_ms.unwrap_or(90_000)),
+            first_byte,
             client.post(url).headers(headers).body(body).send(),
         )
         .await
@@ -114,11 +129,7 @@ pub(super) async fn send(
 
         let status = response.status();
         let headers = response.headers().clone();
-        let body = UpstreamBody::new(
-            response,
-            Duration::from_millis(target.idle_timeout_ms.unwrap_or(300_000)),
-            deadline,
-        );
+        let body = UpstreamBody::new(response, idle, deadline);
         Ok(UpstreamResponse {
             status,
             headers,

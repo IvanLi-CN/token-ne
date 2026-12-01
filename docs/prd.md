@@ -4,11 +4,12 @@
 
 token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需要统一观测和控制模型调用的单实例 owner-operator。
 
-它由三个能力面组成：
+它由四个能力面组成：
 
 1. **用量观测**：记录每次调用的模型、上游、token、延迟、状态和费用，提供趋势、分布和请求明细查询。
 2. **模型与上游路由**：维护系统模型预设和上游模型绑定，按稳定顺序选择上游候选，并在提交响应前做有限重试。
 3. **官方渠道号池**：第一期不实现 OAuth 账号池，但提供 API 形式的上游管理，使后续号池可以接入同一候选模型面。
+4. **生图兼容**：转发 OpenAI Images API 与 Responses `image_generation` tool，按文本与图像 token 分别计量和计价。
 
 第一阶段交付最小闭环：**一个下游 API Key、一个或多个 API Key 上游、全局模型目录、名称映射、内容感知重试、用量写入 PostgreSQL、Prometheus 指标、Caddy 稳定入口、Go 控制多版本 Rust 核心的平滑升级**。
 
@@ -80,11 +81,30 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 任意 URL 的自定义价格抓取源；首版只使用受控内置价格源。
 - 正则表达式、相似度或语义匹配；名称路由的模糊匹配只使用完整字符串 Glob。价格报价的“标准化名称建议”只做 FR-21 列出的固定归一化步骤，不引入其它变体、不含相似度或编辑距离。
 - 自动根据目录或价格源启用绑定、覆盖人工锁定价格、删除 stale 绑定或把未知价格改为 0。
-- 价格历史浏览、历史费用重算、分区域/阶梯/批处理/图片音频等非标准三项价格。
+- 价格历史浏览、历史费用重算，以及分区域、阶梯、批处理或按张图片等非标准计价；图像 token 的独立价格维度不属于此项。
 - 账号池健康评分、配额窗口、自动轮换和非 OpenAI 协议。
 - 出站代理的订阅链接导入、自动节点测速/选择、负载均衡、故障转移、代理链、UDP 中继和按请求切换节点。
 - Xray 多实例、跨主机代理高可用或按上游拆分多个 Xray 进程；首版固定单例。
 - 把 Xray 用作下游入口、反向代理或通用协议网关；Xray 只服务上游出站。
+
+## 生图能力范围
+
+### 包含
+
+- OpenAI Images API 的 generations（JSON）与 edits（multipart 或 JSON），支持普通与 SSE 响应。
+- Responses API 的 `image_generation` tool 兼容。
+- 文本与图像 token 的独立计量；图像输入、缓存图像输入和图像输出的独立价格维度。
+- 生图请求复用模型解析、别名、下游 Key 权限、上游承接策略、绑定改名、候选顺序和出站代理绑定。
+- 生图端点的单次尝试语义、独立请求体上限与超时、指标以及日志脱敏。
+- 生图能力是独立能力范围，默认关闭；部署显式开启且目标 core 在 `/internal/v1/meta` 声明 `images` 能力后才分配生图流量，未声明能力的旧 core 保持权重 0。
+
+### 不包含
+
+- `/v1/images/variations`；该端点已退役，按 OpenAI 契约返回 `410`。
+- 非 OpenAI 兼容的图像协议、厂商原生生成接口和跨协议转换。
+- 图像资产存储、CDN、管理 Web 的图像生成页或图库。
+- 无 usage 上报端点的按张计价。
+- 模型目录的模态标记、按模态筛选或图像模型专用榜单。
 
 ## 术语
 
@@ -116,10 +136,13 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 | 解析模型 | 请求模型名经过上游作用域路由、再回落全局作用域路由后得到的系统模型 ID；Key 权限、计费和候选选择都使用它。 |
 | 模型名称路由规则 | 把下游请求模型名按精确或 Glob 模式解析到系统模型的规则，分全局与上游两个作用域；按作用域内顺序逐条尝试。 |
 | 上游承接策略 | 作用于全局模型 ID 的白名单/黑名单过滤；黑名单命中优先，不创建绑定。 |
-| 价格档案 | 全局默认或上游作用域的输入、缓存输入和输出价格集合；`null` 表示未知，`0` 表示免费。 |
+| 价格档案 | 全局默认或上游作用域的文本、图像与音频 token 维度价格集合；`null` 表示未知，`0` 表示免费。 |
 | 价格报价 | 由受控第三方源标准化得到、带来源和匹配方式的候选价格；应用前需要审核。 |
 | 价格修订 | 一次原子应用的价格变更身份；用量事件引用它，改价不重算历史费用。 |
 | 用量 spool | 核心私有的有界分段追加日志，只保存用量元数据；控制面只观察状态，不读取文件。 |
+| 生图端点 | `POST /v1/images/generations` 与 `POST /v1/images/edits`；转发 OpenAI Images API，并与文本请求共用模型路由、Key 权限和上游绑定。 |
+| 图像 token | provider 在 usage 明细中按图像报告的输入或输出 token；与文本 token 分开存储和计价。 |
+| 部分图像 | 流式生图响应中的 `image_generation.partial_image` 或 `image_edit.partial_image` 事件；在完成事件之前逐步返回。 |
 
 ## 功能需求
 
@@ -151,13 +174,15 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-3 OpenAI 兼容端点
 
-第一期支持：
+数据面支持：
 
 - `POST /v1/chat/completions`
 - `POST /v1/responses`
 - `GET /v1/models`
 - `GET /v1/models/{model}`
 - `POST /v1/embeddings`
+- `POST /v1/images/generations`
+- `POST /v1/images/edits`
 
 `/v1/models` 严格使用 OpenAI `ListModelsResponse`：
 
@@ -168,15 +193,17 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 `/v1/models` 只返回全局启用且至少有一个启用候选的模型；候选必须同时满足 `upstream.enabled` 与 `upstream_models.enabled`，第二期还必须通过上游承接策略，并在上游绑定出站代理时要求该档案有效资格为启用。按 Key 的 `allowed_models` 过滤；空结果返回 `200` + 空 `data`。`/v1/models/{model}` 返回同一个 `Model` 字段集合；不可见模型返回 404。两个模型接口都不访问上游，也不返回目录项或路由别名。
 
+`/v1/images/variations` 已按 OpenAI 契约退役，返回 `410`；生图请求的字段、流式、用量与计费语义见 FR-29。
+
 其他 `/v1/*` 返回 404 和明确错误码，不做隐式透传。
 
-**验收**：五类端点可用；未知端点返回结构化错误；`/v1/models` 在无上游时仍可返回可用模型；响应字段通过 OpenAPI/schema 校验。
+**验收**：七类端点可用；`/v1/images/variations` 返回 `410`；未知端点返回结构化错误；`/v1/models` 在无上游时仍可返回可用模型；响应字段通过 OpenAPI/schema 校验。
 
 ### FR-4 全局模型管理
 
 - 模型是全局实体，不绑定上游。
 - 字段：`model_id`（唯一）、`enabled`、`shutdown_date`（可空）、计费。系统模型不携带任何上游命名或映射字段。
-- 计费字段：`input_usd_per_mtok`、`cached_input_usd_per_mtok`、`output_usd_per_mtok`；`null` 表示未知，`0` 表示免费。
+- 计费字段：价格档案中 FR-20 列出的全部 token 维度，包含文本、图像、音频、缓存写入与推理；`null` 表示未知，`0` 表示免费。
 - `Model.billing` 保存当前全局默认价格。第二期通过现有模型更新 API 修改全局默认价格，并在同一事务中记录价格修订。
 - 费用在用量摄入时计算。历史费用保留摄入时的计算结果。
 - 模型 `enabled=false` 时 `/v1/models` 隐藏，请求返回 404。
@@ -226,6 +253,8 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-8 提交前拦截与重试
 
+除生图端点外，以下重试规则适用于 chat、responses 与 embeddings 请求；生图端点只执行一次上游尝试。
+
 - 连接失败、连接超时、首字节超时、DNS/TLS 失败：允许重试。
 - HTTP 状态 `408`、`429`、`500`、`502`、`503`、`504`：在未提交时允许重试。
 - 其他 4xx（如 400、401、403、404、422）：不重试，按错误契约返回或映射。
@@ -244,6 +273,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 配置文件变更每 5 秒检查；有效变更自动发布，无效变更保留上一份有效策略并告警；上一份有效策略持久化到 `system_state`，控制面重启后复用。
 - 文件缺失或无效时优先复用已持久化的有效策略；仅在从未加载过有效策略时使用内置安全默认，不阻止网关启动。
 - 规则按顺序匹配，`never_rewrite` 和 `after_commit` 是硬保护。
+- 生图端点只执行一次上游尝试：连接失败、首字节超时或可重试状态都不得切换到其他候选；状态码改写不得把失败的生成结果改写成成功。
 
 **验收**：mock 上游首次返回 503、第二次返回 200 时，下游只看到一次 200；重试耗尽后的上游 429/503 对下游呈现为 503 且带 `Retry-After`；上游 400/404 保持原状态；已提交 SSE 不被改写；修改 YAML/JSON 后无需重启核心即可生效；无效文件保留上一份有效策略并告警。
 
@@ -254,7 +284,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 请求标识、时间、核心版本与实例、下游 Key、上游。
 - 端点、请求模型、上游模型、是否流式、HTTP 状态、结果分类。
 - 尝试次数、错误分类、错误码、截断后的错误消息。
-- 输入 token、缓存输入 token、输出 token、reasoning token、总 token。
+- 文本输入、缓存文本输入、缓存写入、图像输入、缓存图像输入、文本输出、图像输出、音频输入、音频输出、reasoning 与总 token；每个参与计费的维度独立存储，不用总量相减得到。
 - TTFT、上游首字节、总耗时、上游耗时、请求/响应字节数。
 - 状态码改写前的原始上游状态（如果有）。
 - 费用（按模型当前计费计算；未知为 `null`）。
@@ -269,7 +299,9 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 流式 `chat.completions` 默认注入 `stream_options.include_usage=true`，除非客户端已设置或配置关闭。`responses` 从完成事件提取 usage。
 
-**验收**：流式请求记录 token 与 TTFT；非流式请求记录 token 且 `ttft_ms = null`；数据库中的 token 总量与上游返回的 usage 一致；未知价格时费用为 `null` 而不是 0；绑定代理的请求记录 `egress_mode=proxy` 和代理档案 ID，直连请求记录 `direct`；跨直连与代理候选重试的请求只记录终态尝试的出口。
+图像端点从流式 `completed` 事件或非流式响应顶层的 `usage` 提取 token。流式 `completed` 的 `usage` 没有 `output_tokens_details`，只有 `input_tokens_details`；顶层 `output_tokens` 即图像输出 token、文本输出为 0。非流式优先读 `output_tokens_details`，缺失时以顶层 `output_tokens` 作为图像输出。Responses 图像工具的基础 token 来自 `response.completed.response.usage`，图像 token 来自 `response.completed.response.tool_usage.image_gen`；工具图像 token 累加到基础图像维度，文本维度保持不变，`output_tokens_details` 缺失时同样以 `output_tokens` 作为图像输出，`tool_usage` 缺失时图像维度保持 `null`。图像 base64 大小不得导致 usage 丢失，缺失 usage 时费用保持 `null`。
+
+**验收**：流式请求记录 token 与 TTFT；非流式请求记录 token 且 `ttft_ms = null`；数据库中的 token 总量与上游返回的 usage 一致；未知价格时费用为 `null` 而不是 0；绑定代理的请求记录 `egress_mode=proxy` 和代理档案 ID，直连请求记录 `direct`；跨直连与代理候选重试的请求只记录终态尝试的出口；图文混合请求的文本与图像 token 分别入库，并按各自的费率计算费用。
 
 ### FR-10 用量上报与核心私有 spool
 
@@ -351,6 +383,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - Go 在独立端口暴露 `/metrics`，通过宿主机 loopback 或受控私网/VPN 提供给外部 Prometheus，使用 Bearer Token 保护，是外部 Prometheus 的唯一抓取目标。
 - 核心在内部端口暴露 `/metrics` 供排障，不发布宿主端口、不经过 Caddy，也不作为外部抓取合同。
 - Go 指标至少覆盖：请求数、成功率、延迟直方图、TTFT 直方图、token、费用、重试、上游错误、核心实例状态/权重/在途数、核心自动销毁结果、核心配置来源/签名告警/override、OIDC 登录/discovery 结果、用量摄入在途请求与提交延迟、Caddy 应用结果、出站代理可用性/Xray API 应用与对账结果、数据库连接池。
+- 生图请求数、图像 token 与图像费用必须进入指标；core 请求指标使用 `images` 端点标签。
 - 不把 `request_id`、`api_key`、`upstream_key`、OIDC `subject` 或邮箱放入标签。
 - 提供 Grafana 仪表盘 JSON 和 Prometheus 抓取示例。
 - Grafana 和 Prometheus 是外部服务，不放入 Compose。
@@ -443,13 +476,13 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-20 价格管理
 
-- 计费对象是解析出的系统模型：支持全局默认价格和 `(model_id, upstream_id)` 上游级价格，其中 `model_id` 是系统模型 ID，与上游模型 ID 无关；字段为输入、缓存输入、缓存写入、音频输入、音频输出、推理和输出 USD / 一百万 tokens，并支持上下文阶梯（prompt 达到阈值后整份替换基础价，未给出的维度沿用基础价）。
+- 计费对象是解析出的系统模型：支持全局默认价格和 `(model_id, upstream_id)` 上游级价格，其中 `model_id` 是系统模型 ID，与上游模型 ID 无关；字段为输入、缓存输入、缓存写入、图像输入、缓存图像输入、图像输出、音频输入、音频输出、推理和输出 USD / 一百万 tokens，并支持上下文阶梯（prompt 达到阈值后整份替换基础价，未给出的维度沿用基础价）。
 - 存在上游级覆盖时选择整份覆盖档案，否则选择全局默认档案。`null` 表示未知，`0` 表示免费。移除已解锁的上游覆盖后，后续用量使用全局默认价格。
 - 人工锁定价格不能被普通价格同步覆盖；手工解锁或明确替换才可以改变锁定状态。
 - 价格修改只影响后续用量；已有 `usage_events` 的 `cost_usd` 不重算。
-- 非标准的区域、阶梯、批处理、图片或音频价格在第二期不自动转换为三项标准价格。
+- 非标准的区域、批处理或按张图片价格不自动转换；图像输入、缓存图像输入和图像输出按独立 token 维度配置。
 
-**验收**：同一全局 Model 在不同上游可以使用不同价格；上游级价格优先；缺少输入或输出价格时费用为 `null`；修改价格不改变历史费用。
+**验收**：同一全局 Model 在不同上游可以使用不同价格；上游级价格优先；缺少输入或输出价格时费用为 `null`；图文混合用量按文本与图像各自的费率计算，缺少图像费率时费用为 `null`；修改价格不改变历史费用。
 
 ### FR-21 第三方价格获取与快捷同步
 
@@ -484,8 +517,10 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 不支持第二期路由或策略语义的 core 不能接收依赖这些语义的流量；不得静默忽略路由或黑名单字段。
 - Core 执行路由和策略并上报解析后的全局 Model。控制面维护目录、报价、价格修订和审计事实，在用量摄入时关联价格修订。
 - 出站代理属于 core 必须执行的安全语义。不支持 `egress_proxy` 的 core 不能接收绑定代理的上游配置：快照必须省略绑定代理的上游及其 `upstream_models` 关系，不得把 `egress_proxy_id` 置空后保留该上游。当部署中存在绑定代理的上游时，它不能获得正权重。控制面不得把 `egress_proxy_id` 降级为直连或静默忽略。
+- 生图能力默认关闭；core 在 `/internal/v1/meta` 的 `features` 中声明 `images`，配置快照使用同名布尔键。控制面只向声明该能力且 schema 兼容的 core 发布 `features.images=true`；部署包含生图时，未声明能力的旧 core 保持权重 0。新增的 feature 与限额字段保持附加兼容，破坏性形状变更才提升配置 schema 版本。
+- 生图端点拥有独立、可配置的请求体上限、首字节超时和空闲超时；默认为 128 MiB、300 秒和 300 秒，发布前校验并写入快照。
 
-**验收**：旧 core 在包含第二期路由、策略或代理绑定的部署中保持权重 0；兼容 core 应用同一 revision 后才接收流量；控制面和 core 对路由、策略、代理字段校验失败时返回带路径的错误；不支持代理的 core 不会收到绑定代理的上游并直连。
+**验收**：旧 core 在包含第二期路由、策略、代理绑定或生图能力的部署中保持权重 0；兼容 core 应用同一 revision 后才接收流量；控制面和 core 对路由、策略、代理字段校验失败时返回带路径的错误；不支持代理的 core 不会收到绑定代理的上游并直连；不支持生图能力的 core 不会收到生图流量。
 
 ### FR-24 价格源模型目录
 
@@ -574,6 +609,24 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 **验收**：新请求在 1 秒内出现在实时页，断线后按游标补发、缺口回 snapshot；在途时间线、工作集、模型性能、错误原因、路由尝试、出站代理与新鲜度条都有可读数据；旧 core 在滚动升级中继续服务且实时页显示不支持；SSE、详情与 demo 载荷中搜索不到正文、密钥或真实地址；未认证连接返回 401 并停止重连；实时 demo 场景可复现且 fail-closed。
 
+### FR-29 生图能力
+
+- 数据面支持 `POST /v1/images/generations`（`application/json`）与 `POST /v1/images/edits`（`multipart/form-data` 或 `application/json`）；两者都支持 `stream=true` 的 SSE 响应，`/v1/images/variations` 返回 `410`。
+- 生图请求与文本请求共用模型解析、别名、Key 白名单、上游承接策略、候选顺序和出站代理绑定；未知或未启用模型返回 `404`，越权返回 `403`，无可用候选返回 `503`。
+- generations 必须携带非空字符串 `model` 与 `prompt`；除 `model` 外按原语义透传（`n`、`size`、`quality`、`output_format`、`output_compression`、`background`、`moderation`、`stream`、`partial_images`、`user` 等），每次尝试只把 `model` 改写为绑定的上游模型 ID。
+- edits 接受 `multipart/form-data` 或 `application/json`；multipart 必须携带唯一的 `model` 表单字段、非空 `prompt` 和至少一个 `image`/`image[]`，JSON 必须携带字符串 `model`、字符串 `prompt` 和非空 `images` 数组。网关只改写 `model`，`image`/`image[]`（最多 16 个）、`images`（`image_url` 或 `file_id`）、`mask`、`markup`、`prompt` 及所有文件字节、文件名和对象原样转发。缺失或重复 `model`、缺失 `prompt`/图片、无效 multipart boundary、无效 JSON 返回 `400`；请求体超过配置上限返回 `413`。
+- 流式响应识别 `image_generation.partial_image`、`image_generation.completed`、`image_edit.partial_image` 与 `image_edit.completed`；部分图像在首个文本语义增量之前也必须可提交；usage 从 `completed` 事件顶层 `usage` 提取，不受通用 64 KiB 行或 256 KiB 事件上限影响。
+- 非流式图像响应从顶层 `usage` 提取，不得因为 `data[].b64_json` 超过通用检查上限而丢失 usage；不得为缺失 usage 编造数值。
+- 图像 usage 按 `input_tokens_details.{text_tokens,image_tokens}` 与 `output_tokens_details.{text_tokens,image_tokens}` 分开解析，图像输入、缓存图像输入和图像输出独立存储；流式 `completed` 事件没有 `output_tokens_details` 时，顶层 `output_tokens` 作为图像输出 token、文本输出为 0；非流式缺少明细时同样回退到顶层 `output_tokens`。文本维度不包含图像 token，任何维度不得用总量相减得到。
+- 价格档案支持 `image_input_usd_per_mtok`、`cached_image_input_usd_per_mtok` 和 `image_output_usd_per_mtok`；成本按每个维度自己的费率计算；非零图像维度缺价时费用为 `null` 并计入未知成本，不得回退到文本费率或 0。价格值通过现有价格修订、上游覆盖和价格源同步配置。
+- `/v1/responses` 的 `image_generation` tool 保持透明；基础 usage 从 `response.completed.response.usage` 提取，图像工具 token 从 `response.completed.response.tool_usage.image_gen` 提取（`input_tokens_details`、`output_tokens_details`、`cached_tokens_details.cached_image_tokens`）；`output_tokens_details` 缺失时以 `output_tokens` 作为图像输出，`tool_usage` 缺失时图像维度保持 `null`，图像事件不得被误判为上游错误。
+- 生图端点只执行一次上游尝试，不得在同一请求内切换到其他候选；失败按现有错误契约返回，状态码改写不得把失败生成改写为成功。
+- 配置快照新增 `features.images`，默认关闭；关闭时两个生图端点在解析请求体前返回 `400`，且不访问上游。生图端点拥有独立的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限，默认 128 MiB、300 秒、300 秒、64 MiB 和 64 MiB。
+- 核心指标使用 `images` 端点标签；日志、审计和指标不得记录 prompt、图像字节、base64、文件名或 mask 内容。
+- `openapi.yaml` 与下游文档必须定义 generations、edits、SSE 响应、错误形状和 variations 的 `410`；成功的生图响应保持字节透传。
+
+**验收**：generations 与 edits 的 multipart/JSON、流式/非流式请求都能到达绑定上游且只改写 `model`；多图、JSON `images`、mask 与文件名保持不变；variations 返回 `410`；图像与文本 token 分别入库并按各自价格计费，缺图像价格时费用为 `null`；Responses image tool 的基础 usage 与 `tool_usage.image_gen` 均被正确记录；生图失败只尝试一次；prompt、图像和 base64 不出现在日志。
+
 ## 非功能需求
 
 ### 性能
@@ -652,6 +705,10 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - [ ] 默认 Caddy 只监听 HTTP，经外部 TLS 代理访问；未启用 TLS 时 443 不监听。
 - [ ] 创建下游 Key，调用 `/v1/chat/completions` 流式和非流式成功。
 - [ ] `/v1/models` 和 `/v1/models/{model}` 通过官方 schema 校验；只列可调用模型。
+- [ ] `/v1/images/generations` 与 `/v1/images/edits` 的流式和非流式请求成功；上游按绑定的上游模型 ID 收到 `model`。
+- [ ] 多图与 JSON edits 的图片、mask 与文件名不变，仅 `model` 被改写；`/v1/images/variations` 返回 `410`。
+- [ ] 图文混合用量的图像 token 独立入库并按图像费率计费；缺图像费率时费用为 `null`。
+- [ ] Responses `image_generation` tool 的 usage 被正确记录；生图失败只尝试一次上游。
 - [ ] 上游按绑定的上游模型 ID 原样收到 `model`；系统模型未启用时返回 404。
 - [ ] 上游首次 503、重试成功；提交后断开不重试。
 - [ ] 请求页能看到 token、TTFT、总耗时、上游和尝试次数。

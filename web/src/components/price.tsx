@@ -30,6 +30,20 @@ export function AudioMoney({ billing }: { billing: Billing }) {
   );
 }
 
+export function ImageMoney({ billing }: { billing: Billing }) {
+  const input = formatMoney(billing.image_input_usd_per_mtok);
+  const cached = formatMoney(billing.cached_image_input_usd_per_mtok);
+  const output = formatMoney(billing.image_output_usd_per_mtok);
+  if (input === null && cached === null && output === null)
+    return <MissingPrice label="图像价格" />;
+  return (
+    <span className="price-num price-secondary">
+      {input ?? "—"} <span className="price-sep">/</span> {cached ?? "—"}{" "}
+      <span className="price-sep">/</span> {output ?? "—"}
+    </span>
+  );
+}
+
 export function TierPrices({ tiers }: { tiers: PriceTier[] | undefined }) {
   if (!tiers || tiers.length === 0) return <MissingPrice label="阶梯价格" />;
   return (

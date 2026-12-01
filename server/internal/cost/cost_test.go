@@ -148,3 +148,122 @@ func TestCalculateReasoningRate(t *testing.T) {
 		t.Fatalf("reasoning-as-output cost = %v %v", got, ok)
 	}
 }
+
+// TestCalculateImageDimensions pins the image rates as independent dimensions:
+// they never fall back to a text rate, and a nonzero image dimension without
+// its own rate leaves the cost unknown instead of zero.
+func TestCalculateImageDimensions(t *testing.T) {
+	textIn, textOut := int64(100), int64(50)
+	imageIn, cachedImageIn, imageOut := int64(1000), int64(200), int64(300)
+	input, output := int64(1300), int64(350)
+	in, out := "1", "2"
+	imageRate, cachedImageRate, imageOutRate := "10", "2", "40"
+	prices := Prices{Input: &in, Output: &out, ImageIn: &imageRate, CachedImageIn: &cachedImageRate, ImageOut: &imageOutRate}
+	usage := Usage{
+		TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output,
+		ImageIn: &imageIn, CachedImageIn: &cachedImageIn, ImageOut: &imageOut,
+	}
+	// 100*1 + 50*2 + 1000*10 + 200*2 + 300*40 = 22600 microdollars.
+	got, ok := Calculate(prices, nil, usage)
+	if !ok || got == nil || *got != "0.022600" {
+		t.Fatalf("image cost = %v %v", got, ok)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		prices Prices
+	}{
+		{"missing image input rate", Prices{Input: &in, Output: &out, CachedImageIn: &cachedImageRate, ImageOut: &imageOutRate}},
+		{"missing cached image rate", Prices{Input: &in, Output: &out, ImageIn: &imageRate, ImageOut: &imageOutRate}},
+		{"missing image output rate", Prices{Input: &in, Output: &out, ImageIn: &imageRate, CachedImageIn: &cachedImageRate}},
+		{"no image rates at all", Prices{Input: &in, Output: &out}},
+	} {
+		cost, ok := Calculate(tc.prices, nil, usage)
+		if !ok || cost != nil {
+			t.Fatalf("%s: cost = %v %v, want unknown cost and priceable usage", tc.name, cost, ok)
+		}
+	}
+
+	// Zero image usage never needs an image rate.
+	zero := int64(0)
+	cost, ok := Calculate(Prices{Input: &in, Output: &out}, nil,
+		Usage{TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output,
+			ImageIn: &zero, CachedImageIn: &zero, ImageOut: &zero})
+	if !ok || cost == nil || *cost != "0.000200" {
+		t.Fatalf("zero image usage: %v %v", cost, ok)
+	}
+
+	// A negative image counter is a caller bug, not a priceable usage.
+	negative := int64(-1)
+	if cost, ok := Calculate(prices, nil,
+		Usage{TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output, ImageIn: &negative}); ok || cost != nil {
+		t.Fatalf("negative image input must be unpriceable: %v %v", cost, ok)
+	}
+}
+
+// Cached image tokens are a partition of the inclusive cached input. They must
+// bill once at the cached image rate, not again at the text cached rate.
+func TestCalculateCachedImageIsNotChargedTwice(t *testing.T) {
+	textIn, textOut := int64(30), int64(0)
+	input, output := int64(100), int64(0)
+	cached, cachedImage, imageIn := int64(20), int64(10), int64(50)
+	in, cachedRate, cachedImageRate := "1", "3", "2"
+	imageRate := "10"
+	out := "2"
+	got, ok := Calculate(Prices{
+		Input: &in, Cached: &cachedRate, Output: &out,
+		ImageIn: &imageRate, CachedImageIn: &cachedImageRate,
+	}, nil, Usage{
+		TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output,
+		Cached: &cached, CachedImageIn: &cachedImage, ImageIn: &imageIn,
+	})
+	// 30*1 + 10*3 + 50*10 + 10*2 = 580 microdollars.
+	if !ok || got == nil || *got != "0.000580" {
+		t.Fatalf("cached image cost = %v %v", got, ok)
+	}
+}
+
+func TestCalculateCachedImageBeyondCachedTotalStaysImageOnly(t *testing.T) {
+	textIn, textOut := int64(30), int64(0)
+	input, output := int64(100), int64(0)
+	cached, cachedImage, imageIn := int64(20), int64(26), int64(50)
+	in, cachedRate, cachedImageRate := "1", "3", "2"
+	imageRate := "10"
+	out := "2"
+	got, ok := Calculate(Prices{
+		Input: &in, Cached: &cachedRate, Output: &out,
+		ImageIn: &imageRate, CachedImageIn: &cachedImageRate,
+	}, nil, Usage{
+		TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output,
+		Cached: &cached, CachedImageIn: &cachedImage, ImageIn: &imageIn,
+	})
+	// 30*1 + 50*10 + 26*2 = 582 microdollars; no base cached input is billed as text.
+	if !ok || got == nil || *got != "0.000582" {
+		t.Fatalf("overflowing cached image cost = %v %v", got, ok)
+	}
+}
+
+// TestCalculateImageTierOverlay covers tiers that only override some image
+// rates: the unset dimensions keep the base image rates.
+func TestCalculateImageTierOverlay(t *testing.T) {
+	textIn, textOut := int64(0), int64(0)
+	imageIn, cachedImageIn, imageOut := int64(1000), int64(100), int64(200)
+	input, output := int64(1100), int64(200)
+	base, out := "1", "2"
+	imageRate, cachedImageRate, imageOutRate := "10", "2", "40"
+	tierImageRate := "20"
+	got, ok := Calculate(Prices{
+		Input: &base, Output: &out,
+		ImageIn: &imageRate, CachedImageIn: &cachedImageRate, ImageOut: &imageOutRate,
+	}, []Tier{{ThresholdTokens: 1000, ImageIn: &tierImageRate}}, Usage{
+		TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output,
+		ImageIn: &imageIn, CachedImageIn: &cachedImageIn, ImageOut: &imageOut,
+	})
+	if !ok || got == nil {
+		t.Fatalf("image tier cost: %v %v", got, ok)
+	}
+	// 1000*20 + 100*2 + 200*40 = 28200 microdollars.
+	if *got != "0.028200" {
+		t.Fatalf("image tier cost = %s", *got)
+	}
+}
