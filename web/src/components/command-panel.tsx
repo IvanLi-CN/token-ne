@@ -127,7 +127,12 @@ export function CommandPanel() {
                   }
                 }}
               />
-              <Button variant="secondary" aria-label="关闭命令面板" onClick={() => setOpen(false)}>
+              <Button
+                variant="secondary"
+                icon
+                aria-label="关闭命令面板"
+                onClick={() => setOpen(false)}
+              >
                 <X size={16} aria-hidden="true" />
               </Button>
             </div>

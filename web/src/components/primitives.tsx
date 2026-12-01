@@ -11,16 +11,18 @@ export const Button = forwardRef<
     variant?: "primary" | "secondary" | "danger";
     /** Icon-only action: no padding box, hover ring only. */
     ghost?: boolean;
+    /** Icon-only control: circular 40px hit target (44px below 768px). */
+    icon?: boolean;
   }
 >(function Button(
-  { variant = "primary", ghost = false, className = "", type = "button", ...props },
+  { variant = "primary", ghost = false, icon = false, className = "", type = "button", ...props },
   ref,
 ) {
   return (
     <button
       ref={ref}
       type={type}
-      className={`button button-${variant}${ghost ? " button-ghost" : ""} ${className}`}
+      className={`button button-${variant}${ghost ? " button-ghost" : ""}${icon ? " button-icon" : ""} ${className}`}
       {...props}
     />
   );

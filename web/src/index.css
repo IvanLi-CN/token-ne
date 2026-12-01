@@ -298,13 +298,6 @@ h3 {
   position: relative;
   display: inline-flex;
 }
-.account-trigger {
-  width: 40px;
-  min-width: 40px;
-  padding: 0;
-  border-radius: 50%;
-  justify-content: center;
-}
 .account-popover {
   position: absolute;
   z-index: 130;
@@ -411,6 +404,7 @@ h3 {
   padding: 0;
   width: 2rem;
   height: 2rem;
+  border-radius: 50%;
   border-color: transparent;
   background: transparent;
   color: var(--muted);
@@ -423,6 +417,14 @@ h3 {
 .button-ghost:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+.button.button-icon {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 50%;
 }
 .drag-handle {
   display: inline-flex;
@@ -1294,6 +1296,7 @@ th {
 .table-scroll .button-ghost.button-ghost {
   min-height: 28px;
   padding: 0;
+  border-radius: 50%;
 }
 .table-stale {
   display: flex;
@@ -1358,6 +1361,7 @@ th {
   margin-top: 1px;
   margin-left: 0.3rem;
   padding: 4px;
+  border-radius: 50%;
   vertical-align: top;
   border: none;
   background: transparent;
@@ -1368,7 +1372,7 @@ th {
   color: var(--fg);
 }
 .copy-model:focus-visible {
-  border-radius: 4px;
+  border-radius: 50%;
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -1540,6 +1544,12 @@ th {
     min-height: 44px;
     height: 44px;
   }
+  .button.button-icon {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
   .theme-control button {
     height: 40px;
     padding-inline: 0;
@@ -1573,6 +1583,11 @@ th {
   .control-pill,
   .command-open {
     padding-inline: 11px;
+  }
+  .command-open {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
   }
   .page-header {
     align-items: flex-start;

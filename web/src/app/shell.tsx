@@ -62,6 +62,7 @@ export function AppShell() {
             <Dialog.Trigger asChild>
               <Button
                 variant="secondary"
+                icon
                 className="control-pill mobile-menu-toggle"
                 aria-label="打开导航菜单"
                 aria-expanded={mobileOpen}
@@ -80,7 +81,12 @@ export function AppShell() {
                 <div className="drawer-heading">
                   <Dialog.Title>token-ne</Dialog.Title>
                   <Dialog.Close asChild>
-                    <Button variant="secondary" className="control-pill" aria-label="关闭导航菜单">
+                    <Button
+                      variant="secondary"
+                      icon
+                      className="control-pill"
+                      aria-label="关闭导航菜单"
+                    >
                       <X size={18} aria-hidden="true" />
                     </Button>
                   </Dialog.Close>

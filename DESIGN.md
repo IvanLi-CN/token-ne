@@ -163,6 +163,7 @@
 - 状态色只用于辅助，且必须同时有文字或形状：成功 `--success`、警告 `--warning`、错误 `--error`。
 - 字号参考参考项目：品牌字约 18–20px semibold，页面标题 24–32px semibold，正文 14px，辅助 12px；指标数字使用 tabular-nums。普通标签使用 sans，等宽只用于技术值/数字。
 - 圆角参考参考项目：surface-card / 面板约 12–16px，按钮/输入约 10–12px，状态和导航使用 pill；使用柔和 border、轻量 shadow，不使用硬虚线框或厚重全宽分隔线。
+- 纯图标按钮一律使用正圆：顶栏、抽屉等常规控件为 40px（窄屏 44px），表格内 ghost 图标按钮为 32px，行内复制/移除等小图标操作为 16–24px；移动卡片放大触控命中区时宽高必须同步。不套用普通按钮的 10–12px 圆角，也不保留带水平内边距的横向 pill。
 - 主内容使用约 1660px 的 `app-shell-boundary`，顶部 sticky header 带半透明背景与 backdrop blur；页面为纵向 section 流，不使用六等分指标卡网格。
 - 间距使用 4/8/12/16/24/32 的比例。
 - 表格行高紧凑，支持高密度扫描；图表不堆叠过多系列。
@@ -171,6 +172,7 @@
 ## 组件
 
 - AppShell：顶部 command bar、内容区、状态 footer；主导航顺序稳定。
+- Button：`icon` 变体只用于无文字按钮，必须同时提供 `aria-label`，外形为正圆；`ghost` 只用于表格或行内的紧凑图标操作。
 - MorphPanel：摘要态与展开态共用语义和焦点；支持键盘展开/关闭、`aria-expanded`/`aria-controls`。
 - CommandPalette：从命令入口 morph 成可搜索面板；Escape 关闭并把焦点还给触发元素。
 - AdaptiveMetric：指标摘要可展开为图表或说明，不伪造数据。

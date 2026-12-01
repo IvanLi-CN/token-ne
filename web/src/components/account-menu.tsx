@@ -43,6 +43,7 @@ export function AccountMenu({
         <Button
           ref={trigger}
           variant="secondary"
+          icon
           className="account-trigger"
           aria-label="账户菜单"
           aria-haspopup="menu"
