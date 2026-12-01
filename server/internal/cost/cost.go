@@ -117,12 +117,25 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 		reasoningPrice = prices.Output
 	}
 	var sum big.Rat
+	// cached_input_tokens is the inclusive cached total; cached image input is
+	// its image partition. Bill only the non-image cached remainder at the text
+	// cached rate, otherwise the same tokens are charged twice (and an
+	// image-only price profile would report unknown cost). If tool usage reports
+	// more cached image tokens than the base total, charge none of the base
+	// cached input as text rather than double-billing that image partition.
+	cachedText := cached
+	if cachedImageIn > 0 {
+		cachedText = cached - cachedImageIn
+		if cachedText < 0 {
+			cachedText = 0
+		}
+	}
 	for _, part := range []struct {
 		tokens int64
 		price  *string
 	}{
 		{textInput, prices.Input},
-		{cached, prices.Cached},
+		{cachedText, prices.Cached},
 		{write, prices.CacheWrite},
 		{audioIn, prices.AudioIn},
 		{textOutput, prices.Output},

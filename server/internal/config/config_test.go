@@ -72,6 +72,9 @@ func TestLoadImageGeneration(t *testing.T) {
 	if c, e := Load(); e != nil || c.ImageGeneration {
 		t.Fatalf("default image generation: %+v %v", c, e)
 	}
+	if c, e := Load(); e != nil || c.ImageMaxRequestBodyBytes != 134217728 || c.ImageFirstByteTimeoutMS != 300000 || c.ImageIdleTimeoutMS != 300000 || c.ImageNonstreamInspectBytes != 67108864 || c.ImageSSEEventBytes != 67108864 {
+		t.Fatalf("default image limits: %+v %v", c, e)
+	}
 	t.Setenv("IMAGE_GENERATION_ENABLED", "true")
 	if c, e := Load(); e != nil || !c.ImageGeneration {
 		t.Fatalf("IMAGE_GENERATION_ENABLED=true was ignored: %v", e)
@@ -79,6 +82,19 @@ func TestLoadImageGeneration(t *testing.T) {
 	t.Setenv("IMAGE_GENERATION_ENABLED", "maybe")
 	if _, e := Load(); e == nil {
 		t.Fatal("IMAGE_GENERATION_ENABLED=maybe was accepted")
+	}
+	t.Setenv("IMAGE_GENERATION_ENABLED", "true")
+	t.Setenv("IMAGE_MAX_REQUEST_BODY_BYTES", "1024")
+	t.Setenv("IMAGE_FIRST_BYTE_TIMEOUT_MS", "2000")
+	t.Setenv("IMAGE_IDLE_TIMEOUT_MS", "3000")
+	t.Setenv("IMAGE_NONSTREAM_INSPECT_BYTES", "4096")
+	t.Setenv("IMAGE_SSE_EVENT_BYTES", "8192")
+	if c, e := Load(); e != nil || c.ImageMaxRequestBodyBytes != 1024 || c.ImageFirstByteTimeoutMS != 2000 || c.ImageIdleTimeoutMS != 3000 || c.ImageNonstreamInspectBytes != 4096 || c.ImageSSEEventBytes != 8192 {
+		t.Fatalf("image limit env: %+v %v", c, e)
+	}
+	t.Setenv("IMAGE_SSE_EVENT_BYTES", "0")
+	if _, e := Load(); e == nil {
+		t.Fatal("IMAGE_SSE_EVENT_BYTES=0 was accepted")
 	}
 }
 

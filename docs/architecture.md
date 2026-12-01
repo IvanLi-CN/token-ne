@@ -306,9 +306,10 @@ core/src/
 | `image_first_byte_timeout_ms` | 300 000 | 生图上游首字节超时 |
 | `image_idle_timeout_ms` | 300 000 | 生图上游 chunk 空闲超时 |
 | `image_nonstream_inspect_bytes` | 64 MiB | 生图非流式用量检查上限 |
+| `image_sse_event_bytes` | 64 MiB | 生图 SSE 单行/单事件上限 |
 | `shutdown_grace_ms` | 1 800 000 | SIGTERM 后等待在途归零 |
 
-超时值可以按上游覆盖；控制面推送配置时做范围校验。
+文本超时值可以按上游覆盖；生图首字节/空闲超时只读快照内 image 限额。控制面推送配置时做范围校验。
 
 连接出站代理的 TCP/TLS 握手使用 `connect_timeout_ms`；首字节超时从上游请求写出后开始计。代理自身不可用不改变这些超时语义。
 

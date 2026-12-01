@@ -193,7 +193,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 `/v1/models` 只返回全局启用且至少有一个启用候选的模型；候选必须同时满足 `upstream.enabled` 与 `upstream_models.enabled`，第二期还必须通过上游承接策略，并在上游绑定出站代理时要求该档案有效资格为启用。按 Key 的 `allowed_models` 过滤；空结果返回 `200` + 空 `data`。`/v1/models/{model}` 返回同一个 `Model` 字段集合；不可见模型返回 404。两个模型接口都不访问上游，也不返回目录项或路由别名。
 
-`/v1/images/variations` 已按 OpenAI 契约退役，返回 `410`；生图请求的字段、流式、用量与计费语义见 FR-28。
+`/v1/images/variations` 已按 OpenAI 契约退役，返回 `410`；生图请求的字段、流式、用量与计费语义见 FR-29。
 
 其他 `/v1/*` 返回 404 和明确错误码，不做隐式透传。
 
@@ -299,7 +299,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 流式 `chat.completions` 默认注入 `stream_options.include_usage=true`，除非客户端已设置或配置关闭。`responses` 从完成事件提取 usage。
 
-图像端点从流式 `completed` 事件或非流式响应顶层的 `usage` 提取 token。流式 `completed` 的 `usage` 没有 `output_tokens_details`，只有 `input_tokens_details`；顶层 `output_tokens` 即图像输出 token、文本输出为 0。非流式优先读 `output_tokens_details`，缺失时以顶层 `output_tokens` 作为图像输出。Responses 图像工具的基础 token 来自 `response.completed.response.usage`，图像 token 来自 `response.completed.response.tool_usage.image_gen`；其 `output_tokens_details` 缺失时同样以 `output_tokens` 作为图像输出，`tool_usage` 缺失时图像维度保持 `null`。图像 base64 大小不得导致 usage 丢失，缺失 usage 时费用保持 `null`。
+图像端点从流式 `completed` 事件或非流式响应顶层的 `usage` 提取 token。流式 `completed` 的 `usage` 没有 `output_tokens_details`，只有 `input_tokens_details`；顶层 `output_tokens` 即图像输出 token、文本输出为 0。非流式优先读 `output_tokens_details`，缺失时以顶层 `output_tokens` 作为图像输出。Responses 图像工具的基础 token 来自 `response.completed.response.usage`，图像 token 来自 `response.completed.response.tool_usage.image_gen`；工具图像 token 累加到基础图像维度，文本维度保持不变，`output_tokens_details` 缺失时同样以 `output_tokens` 作为图像输出，`tool_usage` 缺失时图像维度保持 `null`。图像 base64 大小不得导致 usage 丢失，缺失 usage 时费用保持 `null`。
 
 **验收**：流式请求记录 token 与 TTFT；非流式请求记录 token 且 `ttft_ms = null`；数据库中的 token 总量与上游返回的 usage 一致；未知价格时费用为 `null` 而不是 0；绑定代理的请求记录 `egress_mode=proxy` 和代理档案 ID，直连请求记录 `direct`；跨直连与代理候选重试的请求只记录终态尝试的出口；图文混合请求的文本与图像 token 分别入库，并按各自的费率计算费用。
 
@@ -621,9 +621,9 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 价格档案支持 `image_input_usd_per_mtok`、`cached_image_input_usd_per_mtok` 和 `image_output_usd_per_mtok`；成本按每个维度自己的费率计算；非零图像维度缺价时费用为 `null` 并计入未知成本，不得回退到文本费率或 0。价格值通过现有价格修订、上游覆盖和价格源同步配置。
 - `/v1/responses` 的 `image_generation` tool 保持透明；基础 usage 从 `response.completed.response.usage` 提取，图像工具 token 从 `response.completed.response.tool_usage.image_gen` 提取（`input_tokens_details`、`output_tokens_details`、`cached_tokens_details.cached_image_tokens`）；`output_tokens_details` 缺失时以 `output_tokens` 作为图像输出，`tool_usage` 缺失时图像维度保持 `null`，图像事件不得被误判为上游错误。
 - 生图端点只执行一次上游尝试，不得在同一请求内切换到其他候选；失败按现有错误契约返回，状态码改写不得把失败生成改写为成功。
-- 配置快照新增 `features.images`，默认关闭；关闭时两个生图端点在解析请求体前返回 `400`，且不访问上游。生图端点拥有独立的请求体上限、首字节超时和空闲超时，默认 128 MiB、300 秒和 300 秒。
+- 配置快照新增 `features.images`，默认关闭；关闭时两个生图端点在解析请求体前返回 `400`，且不访问上游。生图端点拥有独立的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限，默认 128 MiB、300 秒、300 秒、64 MiB 和 64 MiB。
 - 核心指标使用 `images` 端点标签；日志、审计和指标不得记录 prompt、图像字节、base64、文件名或 mask 内容。
-- `openapi.yaml` 与下游文档必须定义 generations、edits、SSE 事件、错误形状和 variations 的 `410`；成功的生图响应保持字节透传。
+- `openapi.yaml` 与下游文档必须定义 generations、edits、SSE 响应、错误形状和 variations 的 `410`；成功的生图响应保持字节透传。
 
 **验收**：generations 与 edits 的 multipart/JSON、流式/非流式请求都能到达绑定上游且只改写 `model`；多图、JSON `images`、mask 与文件名保持不变；variations 返回 `410`；图像与文本 token 分别入库并按各自价格计费，缺图像价格时费用为 `null`；Responses image tool 的基础 usage 与 `tool_usage.image_gen` 均被正确记录；生图失败只尝试一次；prompt、图像和 base64 不出现在日志。
 

@@ -5,7 +5,7 @@ use serde_json::Value;
 pub(super) const LINE_LIMIT: usize = 64 * 1024;
 pub(super) const PRECOMMIT_LIMIT: usize = 256 * 1024;
 /// 图像事件携带 base64 分块图像，completed 事件的 usage 会超过通用行/事件上限。
-pub(super) const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
+pub(super) const IMAGE_LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -18,23 +18,6 @@ pub(super) enum Mode {
     Images,
 }
 
-impl Mode {
-    fn line_limit(self) -> usize {
-        if self == Self::Images {
-            IMAGE_LIMIT
-        } else {
-            LINE_LIMIT
-        }
-    }
-    fn event_limit(self) -> usize {
-        if self == Self::Images {
-            IMAGE_LIMIT
-        } else {
-            PRECOMMIT_LIMIT
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Scan {
     pub semantic: bool,
@@ -45,6 +28,7 @@ pub(super) struct Scan {
 #[derive(Default)]
 pub(super) struct Scanner {
     mode: Mode,
+    image_limit: usize,
     line: Vec<u8>,
     data: Vec<u8>,
     has_data: bool,
@@ -57,8 +41,12 @@ pub(super) struct Scanner {
 
 impl Scanner {
     pub(super) fn new(mode: Mode) -> Self {
+        Self::new_with_limit(mode, IMAGE_LIMIT)
+    }
+    pub(super) fn new_with_limit(mode: Mode, image_limit: usize) -> Self {
         Self {
             mode,
+            image_limit: image_limit.max(1),
             ..Self::default()
         }
     }
@@ -70,7 +58,12 @@ impl Scanner {
             let newline = memchr(b'\n', bytes);
             let (fragment, remaining) = bytes.split_at(newline.unwrap_or(bytes.len()));
             if !self.skip_line {
-                if fragment.len() > self.mode.line_limit() - self.line.len() {
+                let line_limit = if self.mode == Mode::Images {
+                    self.image_limit
+                } else {
+                    LINE_LIMIT
+                };
+                if fragment.len() > line_limit - self.line.len() {
                     result.overflow = true;
                     self.skip_line = newline.is_none();
                     self.skip_event = true;
@@ -118,7 +111,12 @@ impl Scanner {
                 b"event" => self.error_event = matches!(value, b"error" | b"response.failed"),
                 b"data" => {
                     let separator = usize::from(self.has_data);
-                    if self.data.len() + separator + value.len() > self.mode.event_limit() {
+                    let event_limit = if self.mode == Mode::Images {
+                        self.image_limit
+                    } else {
+                        PRECOMMIT_LIMIT
+                    };
+                    if self.data.len() + separator + value.len() > event_limit {
                         result.overflow = true;
                         self.skip_event = true;
                         self.data.clear();

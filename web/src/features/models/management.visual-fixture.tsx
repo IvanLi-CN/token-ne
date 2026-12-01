@@ -256,7 +256,14 @@ const priceRun = {
       locked: false,
       base_price_revision_id: "5f2c9a31-4444-4d5e-8f60-000000000004",
       base_updated_at: timestamp,
-      current: { input_usd_per_mtok: 2.5, cached_input_usd_per_mtok: 0.5, output_usd_per_mtok: 10 },
+      current: {
+        input_usd_per_mtok: 2.5,
+        cached_input_usd_per_mtok: 0.5,
+        output_usd_per_mtok: 10,
+        image_input_usd_per_mtok: 4,
+        cached_image_input_usd_per_mtok: 1,
+        image_output_usd_per_mtok: 30,
+      },
       proposed: {
         input_usd_per_mtok: 2.8,
         cached_input_usd_per_mtok: 0.6,

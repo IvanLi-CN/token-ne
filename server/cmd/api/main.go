@@ -133,7 +133,9 @@ func main() {
 	snapshots := &cores.Snapshots{DB: repo.Pool, Master: cfg.MasterKey, Token: controlToken,
 		SigningKey: os.Getenv("CORE_CONFIG_SIGNING_KEY"), SignatureMode: os.Getenv("CORE_CONFIG_SIGNATURE_MODE"),
 		BaseURL: controlURL, PolicyPath: policyPath, SpoolDir: spoolDir, StreamUsageInjection: &cfg.StreamUsageInjection,
-		ImageGeneration: cfg.ImageGeneration}
+		ImageGeneration: cfg.ImageGeneration, ImageMaxRequestBodyBytes: cfg.ImageMaxRequestBodyBytes,
+		ImageFirstByteTimeoutMS: cfg.ImageFirstByteTimeoutMS, ImageIdleTimeoutMS: cfg.ImageIdleTimeoutMS,
+		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes}
 	runtime := &cores.Runtime{DB: repo, Config: snapshots, Peer: peer, Docker: docker, Caddy: proxy, Metrics: registry,
 		Project: os.Getenv("COMPOSE_PROJECT_NAME"), Networks: splitNetworks(os.Getenv("CORE_NETWORKS")),
 		StateHostDir: os.Getenv("CORE_STATE_HOST_DIR"), CoreURL: controlURL, CoreImage: coreImage, Token: controlToken,

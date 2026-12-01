@@ -35,9 +35,14 @@ type Snapshots struct {
 	StreamUsageInjection *bool
 	// ImageGeneration is the deployment switch for the Images API. The snapshot
 	// only sets features.images for a core that also declares the capability.
-	ImageGeneration bool
-	warnMu          sync.Mutex
-	warnHash        string
+	ImageGeneration            bool
+	ImageMaxRequestBodyBytes   int64
+	ImageFirstByteTimeoutMS    int64
+	ImageIdleTimeoutMS         int64
+	ImageNonstreamInspectBytes int64
+	ImageSSEEventBytes         int64
+	warnMu                     sync.Mutex
+	warnHash                   string
 }
 
 func (s *Snapshots) spoolDir() string {
@@ -197,7 +202,22 @@ const (
 	imageFirstByteTimeoutMS    = 300000
 	imageIdleTimeoutMS         = 300000
 	imageNonstreamInspectBytes = 67108864
+	imageSSEEventBytes         = 67108864
 )
+
+func (s *Snapshots) imageLimits() (int64, int64, int64, int64, int64) {
+	limit := func(value, fallback int64) int64 {
+		if value > 0 {
+			return value
+		}
+		return fallback
+	}
+	return limit(s.ImageMaxRequestBodyBytes, imageMaxRequestBodyBytes),
+		limit(s.ImageFirstByteTimeoutMS, imageFirstByteTimeoutMS),
+		limit(s.ImageIdleTimeoutMS, imageIdleTimeoutMS),
+		limit(s.ImageNonstreamInspectBytes, imageNonstreamInspectBytes),
+		limit(s.ImageSSEEventBytes, imageSSEEventBytes)
+}
 
 // modelRoutes reads the enabled rules in the same order the core resolves them:
 // upstream scopes first by ascending id, then the global scope, and position
@@ -452,10 +472,11 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
+	imageBody, imageFirst, imageIdle, imageInspect, imageSSE := s.imageLimits()
 	c := configBody{Protocol: Protocol, Schema: schema, Features: map[string]bool{}, Upstreams: []boundUpstream{}, Policy: p,
 		Retry: json.RawMessage(`{"max_attempts":3,"retry_statuses":[408,429,500,502,503,504],"backoff_ms":[100,300],"respect_retry_after":true,"retry_after_max_ms":2000}`),
-		Limits: json.RawMessage(fmt.Sprintf(`{"max_request_body_bytes":33554432,"max_inflight":512,"per_key_max_inflight":64,"request_max_duration_ms":1800000,"shutdown_grace_ms":1800000,"precommit_buffer_bytes":262144,"nonstream_inspect_bytes":1048576,"image_max_request_body_bytes":%d,"image_first_byte_timeout_ms":%d,"image_idle_timeout_ms":%d,"image_nonstream_inspect_bytes":%d}`,
-			imageMaxRequestBodyBytes, imageFirstByteTimeoutMS, imageIdleTimeoutMS, imageNonstreamInspectBytes)),
+		Limits: json.RawMessage(fmt.Sprintf(`{"max_request_body_bytes":33554432,"max_inflight":512,"per_key_max_inflight":64,"request_max_duration_ms":1800000,"shutdown_grace_ms":1800000,"precommit_buffer_bytes":262144,"nonstream_inspect_bytes":1048576,"image_max_request_body_bytes":%d,"image_first_byte_timeout_ms":%d,"image_idle_timeout_ms":%d,"image_nonstream_inspect_bytes":%d,"image_sse_event_bytes":%d}`,
+			imageBody, imageFirst, imageIdle, imageInspect, imageSSE)),
 		Usage: map[string]any{"endpoint": strings.TrimRight(s.BaseURL, "/") + "/internal/v1/usage/batch", "token": s.Token, "batch_max_events": 500, "queue_max_events": 10000,
 			"spool": map[string]any{"dir": s.spoolDir(), "max_bytes": int64(8589934592), "min_free_bytes": 1073741824, "max_age_hours": 24, "segment_bytes": 67108864, "fsync_interval_ms": 1000}},
 	}

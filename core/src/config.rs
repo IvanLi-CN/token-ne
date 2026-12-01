@@ -419,6 +419,8 @@ pub struct Limits {
     pub image_idle_timeout_ms: u64,
     #[serde(default = "default_image_nonstream_inspect_bytes")]
     pub image_nonstream_inspect_bytes: u64,
+    #[serde(default = "default_image_sse_event_bytes")]
+    pub image_sse_event_bytes: u64,
 }
 fn default_image_max_request_body_bytes() -> u64 {
     128 * 1024 * 1024
@@ -430,6 +432,9 @@ fn default_image_idle_timeout_ms() -> u64 {
     300_000
 }
 fn default_image_nonstream_inspect_bytes() -> u64 {
+    64 * 1024 * 1024
+}
+fn default_image_sse_event_bytes() -> u64 {
     64 * 1024 * 1024
 }
 #[derive(Clone, Default)]
@@ -736,6 +741,11 @@ impl Config {
                 l.image_nonstream_inspect_bytes,
                 1 << 30,
                 "limits.image_nonstream_inspect_bytes",
+            ),
+            (
+                l.image_sse_event_bytes,
+                1 << 30,
+                "limits.image_sse_event_bytes",
             ),
             (
                 l.image_first_byte_timeout_ms,

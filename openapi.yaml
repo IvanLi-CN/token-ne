@@ -2796,6 +2796,9 @@ paths:
             schema:
               type: object
               required: [model, prompt]
+              anyOf:
+                - required: [image]
+                - required: ["image[]"]
               properties:
                 model:
                   type: string
@@ -2804,6 +2807,12 @@ paths:
                 image:
                   type: string
                   format: binary
+                "image[]":
+                  type: array
+                  maxItems: 16
+                  items:
+                    type: string
+                    format: binary
                 mask:
                   type: string
                   format: binary
@@ -4984,15 +4993,7 @@ components:
                   type: string
         markup:
           type: object
-          oneOf:
-            - required: [image_url]
-              properties:
-                image_url:
-                  type: string
-            - required: [file_id]
-              properties:
-                file_id:
-                  type: string
+          additionalProperties: true
         stream:
           type: boolean
         partial_images:
@@ -5054,7 +5055,6 @@ components:
           description: 流式 ImagesUsage 中即图像输出 token；非流式可配合 output_tokens_details 拆分。
         input_tokens_details:
           type: object
-          required: [text_tokens, image_tokens]
           properties:
             text_tokens:
               type: integer

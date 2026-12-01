@@ -86,6 +86,7 @@ func TestSnapshotImageFeatureGate(t *testing.T) {
 					ImageFirstByteTimeoutMS  int64 `json:"image_first_byte_timeout_ms"`
 					ImageIdleTimeoutMS       int64 `json:"image_idle_timeout_ms"`
 					ImageNonstreamInspect    int64 `json:"image_nonstream_inspect_bytes"`
+					ImageSSEEventBytes       int64 `json:"image_sse_event_bytes"`
 				} `json:"limits"`
 			}
 			if err = json.Unmarshal(snapshot.Body, &body); err != nil {
@@ -100,7 +101,7 @@ func TestSnapshotImageFeatureGate(t *testing.T) {
 			// The text limits are unchanged and the image limits are independent.
 			if body.Limits.MaxRequestBodyBytes != 33554432 || body.Limits.ImageMaxRequestBodyBytes != 134217728 ||
 				body.Limits.ImageFirstByteTimeoutMS != 300000 || body.Limits.ImageIdleTimeoutMS != 300000 ||
-				body.Limits.ImageNonstreamInspect != 67108864 {
+				body.Limits.ImageNonstreamInspect != 67108864 || body.Limits.ImageSSEEventBytes != 67108864 {
 				t.Fatalf("limits = %+v", body.Limits)
 			}
 			if err = ValidateSnapshot(snapshot.Body); err != nil {

@@ -54,7 +54,9 @@ func exportConfig(args []string) error {
 	snapshots := &cores.Snapshots{DB: repo.Pool, Master: cfg.MasterKey, Token: token,
 		SigningKey: os.Getenv("CORE_CONFIG_SIGNING_KEY"), SignatureMode: os.Getenv("CORE_CONFIG_SIGNATURE_MODE"),
 		BaseURL: "http://api:8080", PolicyPath: os.Getenv("STATUS_REWRITE_CONFIG"), StreamUsageInjection: &cfg.StreamUsageInjection,
-		ImageGeneration: cfg.ImageGeneration}
+		ImageGeneration: cfg.ImageGeneration, ImageMaxRequestBodyBytes: cfg.ImageMaxRequestBodyBytes,
+		ImageFirstByteTimeoutMS: cfg.ImageFirstByteTimeoutMS, ImageIdleTimeoutMS: cfg.ImageIdleTimeoutMS,
+		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes}
 	snapshot, err := snapshots.Build(ctx, instance, true)
 	if err != nil {
 		return err

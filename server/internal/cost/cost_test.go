@@ -201,6 +201,48 @@ func TestCalculateImageDimensions(t *testing.T) {
 	}
 }
 
+// Cached image tokens are a partition of the inclusive cached input. They must
+// bill once at the cached image rate, not again at the text cached rate.
+func TestCalculateCachedImageIsNotChargedTwice(t *testing.T) {
+	textIn, textOut := int64(30), int64(0)
+	input, output := int64(100), int64(0)
+	cached, cachedImage, imageIn := int64(20), int64(10), int64(50)
+	in, cachedRate, cachedImageRate := "1", "3", "2"
+	imageRate := "10"
+	out := "2"
+	got, ok := Calculate(Prices{
+		Input: &in, Cached: &cachedRate, Output: &out,
+		ImageIn: &imageRate, CachedImageIn: &cachedImageRate,
+	}, nil, Usage{
+		TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output,
+		Cached: &cached, CachedImageIn: &cachedImage, ImageIn: &imageIn,
+	})
+	// 30*1 + 10*3 + 50*10 + 10*2 = 580 microdollars.
+	if !ok || got == nil || *got != "0.000580" {
+		t.Fatalf("cached image cost = %v %v", got, ok)
+	}
+}
+
+func TestCalculateCachedImageBeyondCachedTotalStaysImageOnly(t *testing.T) {
+	textIn, textOut := int64(30), int64(0)
+	input, output := int64(100), int64(0)
+	cached, cachedImage, imageIn := int64(20), int64(26), int64(50)
+	in, cachedRate, cachedImageRate := "1", "3", "2"
+	imageRate := "10"
+	out := "2"
+	got, ok := Calculate(Prices{
+		Input: &in, Cached: &cachedRate, Output: &out,
+		ImageIn: &imageRate, CachedImageIn: &cachedImageRate,
+	}, nil, Usage{
+		TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output,
+		Cached: &cached, CachedImageIn: &cachedImage, ImageIn: &imageIn,
+	})
+	// 30*1 + 50*10 + 26*2 = 582 microdollars; no base cached input is billed as text.
+	if !ok || got == nil || *got != "0.000582" {
+		t.Fatalf("overflowing cached image cost = %v %v", got, ok)
+	}
+}
+
 // TestCalculateImageTierOverlay covers tiers that only override some image
 // rates: the unset dimensions keep the base image rates.
 func TestCalculateImageTierOverlay(t *testing.T) {

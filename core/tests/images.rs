@@ -136,6 +136,7 @@ fn feature_defaults_off_and_limits_use_published_defaults() {
     assert_eq!(parsed.limits.image_first_byte_timeout_ms, 300_000);
     assert_eq!(parsed.limits.image_idle_timeout_ms, 300_000);
     assert_eq!(parsed.limits.image_nonstream_inspect_bytes, 67_108_864);
+    assert_eq!(parsed.limits.image_sse_event_bytes, 67_108_864);
 }
 
 #[tokio::test]
@@ -155,10 +156,23 @@ async fn image_gate_retired_variations_and_unknown_paths() {
     let app = core_router(ServerState::new(apply(&f), "control".into()));
 
     // 能力关闭：两个生图端点在解析请求体前返回 400，且不访问上游。
-    for path in ["/v1/images/generations", "/v1/images/edits"] {
+    for (path, payload) in [
+        (
+            "/v1/images/generations",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        ),
+        (
+            "/v1/images/edits",
+            json_body(&json!({
+                "model": "gpt-image-1",
+                "prompt": "draw",
+                "images": [{"file_id": "file-1"}]
+            })),
+        ),
+    ] {
         let response = app
             .clone()
-            .oneshot(request(path, "application/json", Body::from("{")))
+            .oneshot(request(path, "application/json", payload))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -468,34 +482,50 @@ async fn invalid_edit_bodies_are_rejected_without_contacting_the_upstream() {
         r#"Content-Disposition: form-data; name="prompt""#.to_owned(),
         b"draw".to_vec(),
     );
+    let image_part = (
+        "Content-Disposition: form-data; name=\"image\"; filename=\"a.png\"\r\nContent-Type: image/png"
+            .to_owned(),
+        b"\x89PNG\r\n\x1a\nimage-bytes".to_vec(),
+    );
     let cases: Vec<(&str, String, Vec<u8>)> = vec![
         (
             "missing model",
             "multipart/form-data; boundary=b1".to_owned(),
-            multipart(&[prompt_part.clone()], "b1"),
+            multipart(&[image_part.clone(), prompt_part.clone()], "b1"),
         ),
         (
             "duplicate model",
             "multipart/form-data; boundary=b2".to_owned(),
             multipart(
-                &[model_part.clone(), model_part.clone(), prompt_part.clone()],
+                &[
+                    image_part.clone(),
+                    model_part.clone(),
+                    model_part.clone(),
+                    prompt_part.clone(),
+                ],
                 "b2",
             ),
         ),
         (
             "unknown boundary",
             "multipart/form-data; boundary=b3".to_owned(),
-            multipart(&[model_part.clone(), prompt_part.clone()], "other"),
+            multipart(
+                &[image_part.clone(), model_part.clone(), prompt_part.clone()],
+                "other",
+            ),
         ),
         (
             "missing boundary",
             "multipart/form-data".to_owned(),
-            multipart(&[model_part.clone(), prompt_part.clone()], "b4"),
+            multipart(
+                &[image_part.clone(), model_part.clone(), prompt_part.clone()],
+                "b4",
+            ),
         ),
         (
             "missing prompt",
             "multipart/form-data; boundary=b5".to_owned(),
-            multipart(&[model_part.clone()], "b5"),
+            multipart(&[image_part.clone(), model_part.clone()], "b5"),
         ),
     ];
     for (name, content_type, body) in cases {
@@ -517,6 +547,16 @@ async fn invalid_edit_bodies_are_rejected_without_contacting_the_upstream() {
             "/v1/images/edits",
             "application/json",
             Body::from("{not json"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/v1/images/edits",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
         ))
         .await
         .unwrap();
@@ -641,6 +681,137 @@ async fn streaming_image_usage_is_extracted_from_an_oversized_completed_event() 
     assert_eq!(event.image_output_tokens, Some(800));
     assert_eq!(event.text_input_tokens, Some(10));
     assert_eq!(event.text_output_tokens, Some(0));
+}
+
+#[tokio::test]
+async fn streaming_image_edit_usage_is_extracted() {
+    let sse = format!(
+        "data: {}\n\ndata: {}\n\n",
+        json!({"type": "image_edit.partial_image", "b64_json": "AAAA"}),
+        json!({
+            "type": "image_edit.completed",
+            "b64_json": "BBBB",
+            "usage": {
+                "input_tokens": 100,
+                "input_tokens_details": {"text_tokens": 20, "image_tokens": 80},
+                "output_tokens": 400,
+                "total_tokens": 500
+            }
+        })
+    )
+    .into_bytes();
+    let returned = sse.clone();
+    let target = serve(Router::new().route(
+        "/v1/images/edits",
+        post(move || {
+            let returned = returned.clone();
+            async move {
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "text/event-stream")],
+                    returned,
+                )
+            }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    let (app, events) = observed(apply(&f));
+    let response = app
+        .oneshot(request(
+            "/v1/images/edits",
+            "application/json",
+            json_body(&json!({
+                "model": "gpt-image-1",
+                "prompt": "edit",
+                "images": [{"file_id": "file-1"}],
+                "stream": true
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 4 << 20).await.unwrap();
+    assert_eq!(&bytes[..], &sse[..]);
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].endpoint, "/v1/images/edits");
+    assert_eq!(events[0].image_input_tokens, Some(80));
+    assert_eq!(events[0].image_output_tokens, Some(400));
+    assert_eq!(events[0].text_input_tokens, Some(20));
+    assert_eq!(events[0].text_output_tokens, Some(0));
+}
+
+#[tokio::test]
+async fn image_error_event_is_not_recorded_as_success() {
+    let sse = b"data: {\"type\":\"image_generation.error\",\"error\":{\"message\":\"failed\"}}\n\n"
+        .to_vec();
+    let returned = sse.clone();
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            let returned = returned.clone();
+            async move {
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "text/event-stream")],
+                    returned,
+                )
+            }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    let (app, events) = observed(apply(&f));
+    let response = app
+        .oneshot(request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw", "stream": true})),
+        ))
+        .await
+        .unwrap();
+    let _ = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_ne!(events[0].outcome, "success");
+}
+
+#[tokio::test]
+async fn image_first_byte_timeout_is_a_single_attempt_failure() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            async {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    "{}",
+                )
+            }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    f["limits"]["image_first_byte_timeout_ms"] = 20.into();
+    let app = core_router(ServerState::new(apply(&f), "control".into()));
+    let response = app
+        .oneshot(request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        ))
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

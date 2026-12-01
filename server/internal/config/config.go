@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
@@ -56,7 +57,12 @@ type Config struct {
 	StreamUsageInjection bool
 	// ImageGeneration enables the Images API. Cores that do not declare the
 	// images capability are kept out of traffic while this is on.
-	ImageGeneration bool
+	ImageGeneration            bool
+	ImageMaxRequestBodyBytes   int64
+	ImageFirstByteTimeoutMS    int64
+	ImageIdleTimeoutMS         int64
+	ImageNonstreamInspectBytes int64
+	ImageSSEEventBytes         int64
 }
 
 func Load() (Config, error) {
@@ -157,6 +163,30 @@ func Load() (Config, error) {
 		c.ImageGeneration, e = strconv.ParseBool(s)
 		if e != nil {
 			return c, errors.New("IMAGE_GENERATION_ENABLED must be boolean")
+		}
+	}
+	c.ImageMaxRequestBodyBytes = 134217728
+	c.ImageFirstByteTimeoutMS = 300000
+	c.ImageIdleTimeoutMS = 300000
+	c.ImageNonstreamInspectBytes = 67108864
+	c.ImageSSEEventBytes = 67108864
+	for _, limit := range []struct {
+		name   string
+		target *int64
+		max    int64
+	}{
+		{"IMAGE_MAX_REQUEST_BODY_BYTES", &c.ImageMaxRequestBodyBytes, 1 << 30},
+		{"IMAGE_FIRST_BYTE_TIMEOUT_MS", &c.ImageFirstByteTimeoutMS, 86400000},
+		{"IMAGE_IDLE_TIMEOUT_MS", &c.ImageIdleTimeoutMS, 86400000},
+		{"IMAGE_NONSTREAM_INSPECT_BYTES", &c.ImageNonstreamInspectBytes, 1 << 30},
+		{"IMAGE_SSE_EVENT_BYTES", &c.ImageSSEEventBytes, 1 << 30},
+	} {
+		if s := os.Getenv(limit.name); s != "" {
+			v, err := strconv.ParseInt(s, 10, 64)
+			if err != nil || v < 1 || v > limit.max {
+				return c, fmt.Errorf("%s must be an integer in [1,%d]", limit.name, limit.max)
+			}
+			*limit.target = v
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("SECOND_PHASE_MODEL_MANAGEMENT")); v != "" {

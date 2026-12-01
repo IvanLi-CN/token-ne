@@ -463,7 +463,8 @@
         "image_max_request_body_bytes": { "type": "integer", "minimum": 1 },
         "image_first_byte_timeout_ms": { "type": "integer", "minimum": 1 },
         "image_idle_timeout_ms": { "type": "integer", "minimum": 1 },
-        "image_nonstream_inspect_bytes": { "type": "integer", "minimum": 1 }
+        "image_nonstream_inspect_bytes": { "type": "integer", "minimum": 1 },
+        "image_sse_event_bytes": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": true
     }

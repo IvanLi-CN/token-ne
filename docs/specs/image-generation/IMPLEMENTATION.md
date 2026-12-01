@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: 核心、控制面与 Web 已实现；真实 PostgreSQL 迁移与 Docker/e2e 通道待验证
+- Implementation: 核心、控制面与 Web 已实现；PostgreSQL 迁移与 Docker/e2e 通道已通过 CI
 - Lifecycle: active
 - Catalog note: 按 OpenAI Images API 与 Responses `image_generation` tool 补齐生图；`/v1/images/variations` 按协议返回 `410`。
 
@@ -16,11 +16,11 @@
 
 ## Coverage / rollout summary
 
-- 核心与 Web 单元测试通过；PostgreSQL 迁移与 Docker/e2e 尚未在真实数据库上执行。
+- 核心、控制面与 Web 测试通过；PostgreSQL 迁移与 Docker/e2e 已在 CI 执行。
 
 ## Remaining Gaps
 
-- 真实 PostgreSQL 迁移、Docker/e2e 闭环、价格源图像费率填充与历史导入的图像 token 字段仍待验证；Web 请求/用量页仍只展示文本/音频维度。
+- 价格源图像费率填充、历史导入的图像 token 字段与真实上游生图仍待验证；Web 请求/用量页仍只展示文本/音频维度。
 
 ## Related Changes
 

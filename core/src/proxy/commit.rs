@@ -1,6 +1,6 @@
 use super::{
     attempt::{Failure, UpstreamResponse},
-    sse::{IMAGE_LIMIT, Mode, PRECOMMIT_LIMIT, Scanner},
+    sse::{Mode, PRECOMMIT_LIMIT, Scanner},
 };
 use crate::config::{ErrorClass, Limits};
 use crate::live::{ActiveGuard, Phase};
@@ -169,13 +169,13 @@ impl UsageTokens {
             .or_else(|| tool["input_tokens_details"]["cached_image_tokens"].as_u64())
             .or_else(|| tool["cached_image_tokens"].as_u64());
         if let Some(cached) = cached {
-            self.cached_image_input = Some(cached);
+            self.cached_image_input = add(self.cached_image_input, Some(cached));
         }
         let image_input = tool["input_tokens_details"]["image_tokens"]
             .as_u64()
             .or_else(|| tool["image_tokens"].as_u64());
         if let Some(image_input) = image_input {
-            self.image_input = exclusive(Some(image_input), cached);
+            self.image_input = add(self.image_input, exclusive(Some(image_input), cached));
         }
         // Tool usage is separate from the base model usage. Its text partition
         // still bills at text rates, so merge it instead of dropping it.
@@ -196,10 +196,10 @@ impl UsageTokens {
         });
         if has_details {
             if let Some(image) = tool["output_tokens_details"]["image_tokens"].as_u64() {
-                self.image_output = Some(image);
+                self.image_output = add(self.image_output, Some(image));
             }
         } else if let Some(output) = tool["output_tokens"].as_u64() {
-            self.image_output = Some(output);
+            self.image_output = add(self.image_output, Some(output));
         }
     }
 }
@@ -548,14 +548,14 @@ pub(super) async fn gate(
         Kind::Images => Mode::Images,
         Kind::Chat | Kind::Embeddings => Mode::Chat,
     };
-    let mut scanner = scan_stream.then(|| Scanner::new(mode));
     // 生图响应的 base64/事件体远超通用上限：流式用图像事件上限，非流式用生图检查上限。
     let limit = match (scan_stream, kind) {
-        (true, Kind::Images) => IMAGE_LIMIT,
+        (true, Kind::Images) => limits.image_sse_event_bytes as usize,
         (true, _) => (limits.precommit_buffer_bytes as usize).min(PRECOMMIT_LIMIT),
         (false, Kind::Images) => limits.image_nonstream_inspect_bytes as usize,
         (false, _) => (limits.nonstream_inspect_bytes as usize).min(NONSTREAM_LIMIT),
     };
+    let mut scanner = scan_stream.then(|| Scanner::new_with_limit(mode, limit));
     let mut prefix = Vec::new();
     let mut tail = None;
     let finished = loop {
@@ -818,6 +818,41 @@ mod tests {
         assert_eq!(tokens.image_input, Some(64));
         assert_eq!(tokens.cached_image_input, Some(16));
         assert_eq!(tokens.image_output, Some(300));
+    }
+
+    #[test]
+    fn responses_tool_image_dimensions_accumulate_with_base_usage() {
+        let tokens = response_usage(&json!({
+            "type": "response.completed",
+            "response": {
+                "usage": {
+                    "input_tokens": 100,
+                    "input_tokens_details": {
+                        "text_tokens": 40,
+                        "image_tokens": 60,
+                        "cached_tokens": 20,
+                        "cached_tokens_details": {"cached_image_tokens": 10}
+                    },
+                    "output_tokens": 50,
+                    "output_tokens_details": {"text_tokens": 5, "image_tokens": 45},
+                    "total_tokens": 150
+                },
+                "tool_usage": {"image_gen": {
+                    "input_tokens": 80,
+                    "input_tokens_details": {"image_tokens": 80},
+                    "output_tokens": 300,
+                    "cached_tokens_details": {"cached_image_tokens": 16}
+                }}
+            }
+        }))
+        .unwrap();
+        assert_eq!(tokens.image_input, Some(114));
+        assert_eq!(tokens.cached_image_input, Some(26));
+        assert_eq!(tokens.image_output, Some(345));
+        assert_eq!(tokens.text_input, Some(40));
+        assert_eq!(tokens.text_output, Some(5));
+        assert_eq!(tokens.input, Some(180));
+        assert_eq!(tokens.output, Some(350));
     }
 
     #[test]

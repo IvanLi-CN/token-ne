@@ -29,6 +29,7 @@
     "image_idle_timeout_ms": 300000,
     "image_max_request_body_bytes": 134217728,
     "image_nonstream_inspect_bytes": 67108864,
+    "image_sse_event_bytes": 67108864,
     "max_inflight": 512,
     "max_request_body_bytes": 33554432,
     "nonstream_inspect_bytes": 1048576,

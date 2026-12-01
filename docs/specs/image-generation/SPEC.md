@@ -71,7 +71,7 @@
 ### REQ-IMG-006 — 非流式图像响应用量
 
 - The system MUST extract top-level `usage` from a non-stream image response even when `data[].b64_json` makes the response larger than the generic non-stream inspection limit.
-- The system MUST NOT buffer an entire image response solely to read usage when an incremental extraction can produce the same result.
+- The system MUST extend non-stream inspection to the configured `image_nonstream_inspect_bytes` (default 64 MiB); the generic 1 MiB limit MUST NOT truncate image usage. Buffering up to that configured bound is allowed.
 - The system MUST prefer `output_tokens_details` for the text and image output split and MUST fall back to the top-level `output_tokens` as image output tokens when the partition is absent.
 - The system MUST NOT fabricate usage when the upstream omits it; such a request keeps an absent usage fact and an unknown cost.
 - Inputs: non-stream JSON response.
@@ -81,7 +81,7 @@
 ### REQ-IMG-007 — Responses 图像工具兼容
 
 - The system MUST keep `/v1/responses` transparent when the request declares a `tools[]` entry of type `image_generation`; it MUST NOT validate, rewrite or synthesize tool fields.
-- The system MUST extract base usage from `response.completed.response.usage` and image-tool usage from `response.completed.response.tool_usage.image_gen`, including `input_tokens_details`, `output_tokens_details` and `cached_tokens_details.cached_image_tokens`; when `output_tokens_details` is absent, it MUST use `image_gen.output_tokens` as the image output tokens.
+- The system MUST extract base usage from `response.completed.response.usage` and image-tool usage from `response.completed.response.tool_usage.image_gen`, including `input_tokens_details`, `output_tokens_details` and `cached_tokens_details.cached_image_tokens`; when `output_tokens_details` is absent, it MUST use `image_gen.output_tokens` as the image output tokens. Image-tool counters MUST be added to the base image dimensions while base text dimensions remain unchanged.
 - The system MUST tolerate an omitted `tool_usage` by leaving the image dimensions null instead of fabricating or reusing base-model token counts.
 - The system MUST NOT classify image generation or image edit events as upstream protocol errors when the response envelope is otherwise valid.
 - Inputs: Responses API request and response.
@@ -127,9 +127,9 @@
 
 ### REQ-IMG-012 — 生图限额与超时
 
-- The system MUST expose per-image-endpoint configuration for maximum request body bytes, first-byte timeout, idle timeout and total duration.
-- The published defaults MUST be 128 MiB for the request body, 300 seconds for the first byte, and 300 seconds for the idle interval; the existing total request deadline remains the upper bound.
-- The control plane MUST validate these values at configuration publication and MUST reject unsupported combinations.
+- The system MUST expose per-image-endpoint configuration for maximum request body bytes, first-byte timeout, idle timeout, non-stream inspection bytes and SSE event bytes.
+- The published defaults MUST be 128 MiB for the request body, 300 seconds for the first byte, 300 seconds for the idle interval, 64 MiB for non-stream inspection and 64 MiB for SSE events; the shared `request_max_duration_ms` remains the total-duration upper bound.
+- The control plane MUST validate these values while loading its configuration and MUST reject values outside the core's accepted ranges.
 - A body above the configured limit MUST return `413 payload_too_large` before any upstream attempt.
 - Inputs: configuration snapshot and request size.
 - Outputs: enforced limits with structured errors.
@@ -137,7 +137,7 @@
 
 ### REQ-IMG-013 — 生图可观测性
 
-- The core MUST expose an `images` endpoint label in its request metrics and MUST count image requests by status and candidate outcome.
+- The core MUST expose an `images` endpoint label in its request metrics; status and candidate outcome remain in usage facts and control-plane metrics.
 - Usage events for image endpoints MUST record the actual endpoint path, resolved model, upstream model, status, attempt count, request bytes and response bytes.
 - Logs MUST NOT contain prompt text, image bytes, base64 payloads, filenames or mask content; they MAY contain identifiers, sizes, statuses and token counts.
 - Inputs: image request and response metadata.
@@ -146,7 +146,7 @@
 
 ### REQ-IMG-014 — 下游契约
 
-- `openapi.yaml` MUST define `/v1/images/generations` and `/v1/images/edits`, including JSON and multipart request bodies, JSON and SSE responses, and OpenAI-shaped error responses.
+- `openapi.yaml` MUST define `/v1/images/generations` and `/v1/images/edits`, including JSON and multipart request bodies, JSON and SSE responses, and OpenAI-shaped error responses. SSE event payloads are documented by the streaming contract rather than individual OpenAPI event schemas.
 - `openapi.yaml` MUST define the retired `/v1/images/variations` response with status `410`.
 - The downstream documentation MUST state which fields are forwarded, which gateway limits apply, and that `/v1/images/variations` is not proxied.
 - Inputs: public OpenAPI and documentation sources.
@@ -198,13 +198,13 @@
 
 - Method: Non-stream response fixture with a base64 image larger than the generic inspection limit and a usage object after the image data, plus a fixture without usage.
 - covers: `REQ-IMG-006`
-- Pass condition: usage is extracted from the large response without buffering the whole body; an absent `output_tokens_details` falls back to top-level `output_tokens` as image output; the no-usage fixture records absent usage and unknown cost.
+- Pass condition: usage is extracted from a response above the generic 1 MiB limit but within `image_nonstream_inspect_bytes`; an absent `output_tokens_details` falls back to top-level `output_tokens` as image output; the no-usage fixture records absent usage and unknown cost.
 
 ### VER-IMG-007
 
 - Method: Responses API fixture declaring the `image_generation` tool with base usage in `response.completed.response.usage` and image-tool details in `response.completed.response.tool_usage.image_gen`, plus a fixture omitting `tool_usage`.
 - covers: `REQ-IMG-007`
-- Pass condition: the request and stream are unchanged, base and image-tool details are persisted separately, an omitted `tool_usage` leaves image dimensions null, and no image event is normalized as a protocol error.
+- Pass condition: the request and stream are unchanged, image-tool counters accumulate into the base image dimensions, an omitted `tool_usage` leaves image dimensions null, and no image event is normalized as a protocol error.
 
 ### VER-IMG-008
 
@@ -240,7 +240,7 @@
 
 - Method: Metrics scraping and log inspection after image requests with prompts, images and base64 payloads.
 - covers: `REQ-IMG-013`
-- Pass condition: the `images` label counts the requests by status, usage facts carry the expected metadata, and no prompt, image or base64 content appears in logs.
+- Pass condition: the `images` endpoint label counts the requests, usage facts carry the expected metadata, and no prompt, image or base64 content appears in logs.
 
 ### VER-IMG-014
 
