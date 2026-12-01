@@ -15,7 +15,7 @@ HUB Companion 默认以 Tampermonkey/Violentmonkey userscript 交付，MV3 扩�
 | 安装/更新 | 脚本管理器安装，`@updateURL` 自动更新 | 未打包侧载或商店 |
 | 权限 | `@match` / `@connect` / `@grant` | `host_permissions` / optional permissions |
 | UI | Shadow DOM 注入式面板 | side panel |
-| 凭据 | HUB JWT 闭包内存；Companion token 存 `GM_setValue` | HUB JWT 内存；Companion token 存 `storage.local` |
+| 凭据 | HUB session token 内存副本；Companion token 存 `GM_setValue` | HUB session token 内存副本；Companion token 存 `storage.local` |
 | 网络 | HUB 同源 `fetch`；token-ne 用 `GM_xmlhttpRequest` | HUB/token-ne 由 service worker `fetch` |
 | 适合 | 默认、自托管、小圈子 | 商店分发、side panel、更强隔离 |
 
@@ -27,7 +27,7 @@ flowchart LR
     HUB[hub.linux.do<br/>已登录的 HUB SPA]
     EXT[HUB Companion<br/>userscript panel]
     TN[token-ne 管理页<br/>配对与状态]
-    HUB <-->|HUB JWT / GraphQL / marketplace| EXT
+    HUB <-->|HUB session token / GraphQL / marketplace| EXT
     EXT <-->|scoped Bearer| TN
   end
   TN -->|加密保存| UP[(upstreams)]
@@ -38,7 +38,7 @@ flowchart LR
 
 信任边界：
 
-- HUB JWT 只存在于浏览器扩展内存；不进入 token-ne，不进入日志，不进入页面 DOM。
+- HUB session token 由 HUB 页面自身持久化；脚本只在闭包内存持有副本，不进入 token-ne、日志或页面 DOM。
 - token-ne 管理员会话 Cookie 只属于 token-ne；脚本不读取、不转发、不持久化。
 - 脚本与 token-ne 之间使用独立、可撤销的 scoped Bearer token。
 - HUB LLM Key 是唯一跨边界的凭据；它只作为上游 `api_key` 加密保存，并只随 core 配置下发；不进入日志、URL、审计或脚本长期存储。
@@ -191,17 +191,16 @@ extensions/hub-companion/
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
-// @grant        GM_addStyle
 // @grant        GM_addElement
 // @connect      <token-ne-host>
 // @run-at       document-idle
 // @noframes
 ```
 
-- `@connect` MUST 指向部署者配置的 token-ne origin；通用发布使用 `@connect *` 时必须在安装页明确说明权限范围。
+- `@connect` MUST 指向构建时注入的 token-ne origin；通用发布使用 `@connect *` 时必须在安装页明确说明权限范围。Settings 里的运行时 origin 只用于请求目标，不改变 `@connect`；修改 origin 必须重新构建/安装。
 - 不申请 `GM_cookie`、`GM_download`、`GM_webRequest`。
-- HUB JWT 用 `unsafeWindow.localStorage` 读取，只放闭包内存；Companion token 用 `GM_setValue`，两者不得共用存储。
-- UI 用 Shadow DOM，并在 shadow root 内注入样式；若 HUB CSP 阻止内联样式，使用 `GM_addElement` 或 `GM_addStyle` 的兼容路径，不修改 HUB 全局样式。
+- HUB session token 用 `unsafeWindow.localStorage` 读取，只放闭包内存；Companion token 用 `GM_setValue`，两者不得共用存储。
+- UI 用 Shadow DOM，并在 shadow root 内注入 `<style>` 或 `adoptedStyleSheets`；若 HUB CSP 阻止内联样式，降级为无自定义样式，不使用 `GM_addStyle` 注入页面。
 - 更新通过 `@updateURL`/`@downloadURL` 指向发布产物；版本提升必须同时更新 `@version`。
 
 ### Capability Check
@@ -210,12 +209,12 @@ extensions/hub-companion/
 | --- | --- | --- |
 | 读取 HUB 会话 | `unsafeWindow.localStorage.axonhub_access_token`；TM/VM 沙箱均提供 `unsafeWindow` | 达标 |
 | HUB 市场与 GraphQL | 页面上下文 `fetch` + `Authorization: Bearer` | 达标 |
-| token-ne 跨域 API | `GM_xmlhttpRequest` + `@connect`；支持自定义 `Authorization` 头 | 达标；依赖 token-ne 对 Bearer 跳过同源校验 |
-| Companion token 存储 | `GM_setValue`，与 HUB JWT 分离 | 达标；隔离弱于 `storage.local`，按可信用户模型接受 |
-| 注入式 UI | Shadow DOM + shadow root 内样式；CSP 兜底 `GM_addElement`/`GM_addStyle` | 达标 |
+| token-ne 跨域 API | `GM_xmlhttpRequest` + `@connect`；支持自定义 `Authorization` 头 | 达标；依赖 token-ne 对 Bearer 和配对兑换跳过同源校验 |
+| Companion token 存储 | `GM_setValue`，与 HUB session token 分离 | 达标；隔离弱于 `storage.local`，按可信用户模型接受 |
+| 注入式 UI | Shadow DOM + shadow root 内 `<style>`/`adoptedStyleSheets`；CSP 阻止时降级无自定义样式 | 达标 |
 | SPA 路由变化 | Tampermonkey `window.onurlchange` v5.3+；Violentmonkey 用 history 包装兜底 | 达标，需兼容分支 |
 | 自动更新 | `@updateURL` / `@downloadURL` 指向发布产物 | 达标；无商店账号要求 |
-| 浏览器覆盖 | Tampermonkey（Chrome/Edge/Firefox/Safari）、Violentmonkey（Chrome/Edge/Firefox） | 达标；首发按 TM/VM 验证 |
+| 浏览器覆盖 | Tampermonkey（Chrome/Edge/Firefox）、Violentmonkey（Chrome/Edge/Firefox）；Safari 未验证 | 达标；首发按 TM/VM 验证 |
 | 构建与测试 | Vite/TS 打包；Vitest 测 core；Playwright/本地页面注入测 UI | 达标 |
 | HUB 私有契约 | 市场字段、`createAPIKey`、`updateAPIKeyProfiles`、项目 ID | 非 userscript 能力缺口；需真实账号 Spike |
 
@@ -251,15 +250,20 @@ extensions/hub-companion/
 stateDiagram-v2
   [*] --> selected
   selected --> key_created: createAPIKey
+  selected --> key_imported: existing HUB LLM Key
   key_created --> profile_pinned: updateAPIKeyProfiles
+  key_imported --> upstream_created: create upstream
   profile_pinned --> upstream_created: token-ne POST /api/upstreams
   upstream_created --> linked: POST /api/integrations/hub/links
   linked --> [*]
   key_created --> failed: profile pin failed
+  key_imported --> failed: invalid key
+  failed --> archived: archive succeeded
   failed --> orphaned: archive failed
   profile_pinned --> failed: upstream create failed
   upstream_created --> failed: link write failed
   failed --> key_created: retry with held key
+  archived --> [*]
   orphaned --> [*]: manual cleanup
 ```
 
@@ -267,21 +271,23 @@ stateDiagram-v2
 | --- | --- | --- |
 | `selected` | listing、目标模型 | 返回市场 |
 | `key_created` | Key 明文、Key ID、名称 | 立即固定 profile |
+| `key_imported` | 导入 Key、目标模型 | 校验 `/v1/models` 后创建上游 |
 | `profile_pinned` | Key 明文、Key ID、profile | 调 token-ne 创建上游 |
 | `upstream_created` | 上游 ID、Key ID | 写 `hub_links` |
 | `linked` | 上游 ID、链接 ID | 完成 |
 | `failed` | 失败阶段、Key ID、可重试请求 | 重试或归档 |
+| `archived` | Key ID、名称 | 结束 |
 | `orphaned` | Key ID、名称、人工链接 | 显示 HUB 管理入口 |
 
-Key 明文只在 `key_created` 到 `linked` 之间存在于脚本闭包内存；成功链接后立即清除。用户放弃时，脚本 MUST 用 Key ID 归档；归档失败时 MUST 显示 Key ID 与名称，不得静默丢弃。
+脚本创建或导入的 Key 明文只在 `key_created`/`key_imported` 到 `linked` 之间存在于脚本闭包内存；成功链接后立即清除。用户放弃时，脚本 MUST 用 Key ID 归档；归档失败时 MUST 显示 Key ID 与名称，不得静默丢弃。
 
 ### Marketplace UI
 
 注入式面板（默认）或 side panel（可选 MV3）包含三个视图：
 
 - **Market**：搜索框、模型筛选、免费/价格/客户端限制筛选、listing 卡片、分页。
-- **Managed Keys**：按 `token-ne/` 前缀筛选的 Key 列表、状态、profile、关联上游、禁用/归档。
-- **Settings**：token-ne origin、配对状态、撤销、HUB 登录状态、诊断开关。
+- **Managed Keys**：由 `token-ne/` 创建和通过 `HUB link` 关联的导入 Key 列表、状态、profile、关联上游、禁用/归档。
+- **Settings**：token-ne origin（仅请求目标；`@connect` 由构建时固定）、配对状态、撤销、HUB 登录状态、诊断开关。
 
 Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、成功率、客户端限制、listing ID。缺失字段显示“未知”。所有字段按纯文本渲染。
 
@@ -289,19 +295,20 @@ Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、
 
 ### token-ne API
 
-复用现有上游 API，新增配对与映射端点。所有扩展端点使用 `Authorization: Bearer`；不依赖 Cookie。
+复用现有上游 API，新增配对与映射端点。管理员的配对码签发与 token 管理使用管理员会话 Cookie；脚本的日常调用使用 `Companion token` Bearer；配对兑换只使用 pairing code。
 
 | 方法 | 路径 | 认证 | 用途 |
 | --- | --- | --- | --- |
 | `POST` | `/api/integrations/hub/pairing-codes` | 管理员会话 | 生成一次性配对码，TTL ≤ 10 分钟 |
-| `POST` | `/api/integrations/hub/token` | 配对码 | 换取 scoped Companion token，明文只返回一次 |
+| `POST` | `/api/integrations/hub/token` | 配对码（豁免 Origin） | 换取 scoped Companion token，明文只返回一次 |
 | `DELETE` | `/api/integrations/hub/token` | Bearer | 撤销当前 Companion token |
 | `GET` | `/api/integrations/hub/tokens` | 管理员会话 | 列出 Companion token、最后使用时间与撤销状态 |
 | `DELETE` | `/api/integrations/hub/tokens/{token_id}` | 管理员会话 | 撤销指定 Companion token |
-| `GET` | `/api/integrations/hub/links` | Bearer | 列出映射 |
-| `POST` | `/api/integrations/hub/links` | Bearer | 写入上游与 HUB LLM Key 映射 |
-| `DELETE` | `/api/integrations/hub/links/{upstream_id}` | Bearer | 标记映射为 orphaned |
+| `GET` | `/api/integrations/hub/links` | Bearer（`hub_links:read`） | 列出映射 |
+| `POST` | `/api/integrations/hub/links` | Bearer（`hub_links:write`） | 写入上游与 HUB LLM Key 映射 |
+| `DELETE` | `/api/integrations/hub/links/{link_id}` | Bearer（`hub_links:write`） | 手动撤销/清理映射 |
 | `POST` | `/api/upstreams` | Bearer（`upstreams:write`） | 复用现有上游创建 |
+| `GET` | `/api/upstreams` | Bearer（`upstreams:read`） | 重试前按名称预检查已有上游 |
 | `POST` | `/api/upstreams/models/fetch` | Bearer（`models:fetch`） | 复用现有模型发现 |
 
 配对：
@@ -311,9 +318,13 @@ Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、
 3. 服务端只保存 token 的 SHA-256；返回 `scopes`、创建时间、撤销入口。
 4. `Companion token` 绑定管理员、安装 ID 和名称；最后使用时间可查；撤销立即生效。
 
-Scope 最小集合：`upstreams:write`、`models:fetch`、`hub_links:write`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验，但仍要求 JSON 内容类型、CSRF 无关的显式头、速率限制和审计。
+Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`、`hub_links:write`、`hub_links:read`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验，但仍要求 JSON 内容类型、CSRF 无关的显式头、速率限制和审计。
 
-实现上，`/api/integrations/hub/*` 的 Bearer 写请求 MUST 在现有 `/api/*` 同源 `Origin` 校验之前被识别，或在校验中显式豁免 Bearer；Cookie 请求 MUST 继续执行同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让扩展 token 获得管理员会话的全部权限。
+实现上，`POST /api/integrations/hub/token` 必须只由 pairing code 认证，并和 Bearer 写请求一样在现有 `/api/*` 同源 `Origin` 校验之前被识别；它不得依赖 Cookie 或 `Companion token`，仍需 JSON 内容类型、一次性消费、TTL 和限流。其余管理端点（配对码签发、token 列表/撤销）继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让扩展 token 获得管理员会话的全部权限。
+
+Bearer 中间件 MUST 把 token 解析为绑定的管理员或 `companion:<install_id>` 主体，并在调用现有上游 handler 前注入同一请求上下文，使 `auditFor` 能记录操作者而不是 panic；审计主体不得伪造管理员会话。
+
+上游重试不使用当前 API 不存在的幂等头：脚本 MUST 使用稳定的 operation ID 与确定性 upstream 名称，创建前通过 `GET /api/upstreams` 按名称预检查；创建返回名称冲突时接管已有 upstream，MUST NOT 创建第二个。
 
 `Tab bridge` 只用于 Spike：脚本通过已登录的 token-ne 标签页发起同源请求。发布版不得把“保持标签页打开”作为前置条件。
 
@@ -323,13 +334,13 @@ Scope 最小集合：`upstreams:write`、`models:fetch`、`hub_links:write`。�
 create table hub_links (
   id uuid primary key,
   upstream_id uuid unique references upstreams(id) on delete set null,
-  hub_key_id text,
+  hub_key_id text unique,
   hub_key_name text not null,
   hub_project_id text not null,
   hub_listing_id text,
-  hub_channel_ids integer[] not null default '{}',
+  hub_channel_ids text[] not null default '{}',
   hub_model_ids text[] not null default '{}',
-  state text not null check (state in ('active', 'orphaned', 'revoked', 'unknown')),
+  state text not null check (state in ('active', 'orphaned', 'revoked')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -354,7 +365,9 @@ create table companion_pairing_codes (
 );
 ```
 
-`upstream_id` 在映射有效时唯一；上游删除时由控制面在同一事务中把映射标记为 `orphaned` 并清空 `upstream_id`，保留 HUB LLM Key 元数据供人工清理。
+`upstream_id` 在映射有效时唯一；上游删除时由控制面在同一事务中把映射标记为 `orphaned` 并清空 `upstream_id`，保留 HUB LLM Key 元数据供人工清理。`hub_key_id` 非空时唯一，保证一个 HUB LLM Key 最多支撑一个 **Managed upstream**。
+
+`DELETE /api/integrations/hub/links/{link_id}` 对 `active` 映射标记为 `revoked`；`orphaned`/`revoked` 行只有在用户显式确认后才删除。`hub_channel_ids` 暂按 `text[]` 保存，待真实 HUB 账号确认 ID 类型后再收紧。
 
 `hub_links` 不保存 HUB 密码、session token、Cookie 或 HUB LLM Key 明文。HUB LLM Key 仍只存在于 `upstreams.api_key_ciphertext` 与 `api_key_nonce`。
 
@@ -386,8 +399,8 @@ sequenceDiagram
 
 | 威胁 | 处理 |
 | --- | --- |
-| HUB JWT 被页面脚本读取 | userscript 用 `unsafeWindow.localStorage` 读取，只放闭包内存；可选 MV3 用 content script + service worker；不写 DOM、`window`、GM 存储或发往 token-ne |
-| HUB JWT 被脚本日志/存储泄露 | 只在内存；日志过滤器禁止 token；不写 `GM_setValue`/`chrome.storage` |
+| HUB session token 被页面脚本读取 | userscript 用 `unsafeWindow.localStorage` 读取，只放闭包内存；可选 MV3 用 content script + service worker；不写 DOM、`window`、GM 存储或发往 token-ne |
+| HUB session token 被脚本日志/存储泄露 | 只在内存；日志过滤器禁止 token；不写 `GM_setValue`/`chrome.storage` |
 | token-ne 管理员 Cookie 被脚本读取 | 脚本不申请 `GM_cookie`，不读取 token-ne Cookie；使用独立 scoped Bearer |
 | Companion token 被盗 | 哈希存储、最小 scope、可撤销、最后使用时间；userscript 存 `GM_setValue`，可选 MV3 存 `storage.local`，不使用 sync |
 | CSRF | Bearer token，不依赖 Cookie；写请求要求 JSON 内容类型；不需要跨站 Cookie |
@@ -395,11 +408,11 @@ sequenceDiagram
 | 供应链 | 锁定依赖、无远程代码、可复现构建、发布哈希；userscript 依赖脚本管理器信任，MV3 另做商店签名 |
 | Key 泄露 | 明文只在内存；成功即清除；不写日志/URL/分析；剪贴板操作需用户显式点击 |
 | 孤儿 Key | 创建后立即固定；失败即归档；归档失败显示 Key ID；映射记录 orphaned |
-| 重复上游 | 幂等键 + 上游名称冲突显式错误；重试不重复创建 |
+| 重复上游 | 稳定 operation ID + 确定性名称；重试前按名称预检查，名称冲突时接管已有上游 |
 
 ## Compatibility and Versioning
 
-- HUB 是私有定制部署；脚本维护“支持的 HUB 版本/能力矩阵”，至少覆盖 v0.9.32 的 marketplace、GraphQL 和 JWT 存储事实。
+- HUB 是私有定制部署；脚本维护“支持的 HUB 版本/能力矩阵”，至少覆盖 v0.9.32 的 marketplace、GraphQL 和 HUB session token 存储事实。
 - 启动时读取 `/health` 版本；未知版本只允许只读市场浏览，阻止创建/固定/归档。
 - 每个支持的 HUB 版本固定最小 GraphQL 文档和字段断言；字段缺失时 fail closed，不猜测。
 - 脚本版本与 token-ne API 版本独立；破坏性变更提升主版本并保留兼容窗口。
@@ -420,7 +433,7 @@ sequenceDiagram
 
 使用真实 HUB 测试账号验证，不提交任何凭据：
 
-1. 读取 HUB JWT，调用市场分页与搜索。
+1. 读取 HUB session token，调用市场分页与搜索。
 2. 在测试项目创建 `token-ne/spike-*` Key，确认返回 `id` 与 `key`。
 3. 调 `updateAPIKeyProfiles` 固定 `modelIDs`，确认 profile 回读一致。
 4. 用 Key 调 `/v1/models`，确认模型目录可用。
@@ -455,6 +468,6 @@ sequenceDiagram
 
 - [`./PRD.md`](./PRD.md)
 - [`./SPEC.md`](./SPEC.md)
-- [`../../adr/0020-hub-companion-browser-boundary.md`](../../adr/0020-hub-companion-browser-boundary.md)
+- [`../../adr/0021-hub-companion-browser-boundary.md`](../../adr/0021-hub-companion-browser-boundary.md)
 - [`../../prd.md`](../../prd.md)
 - [`../../api.md`](../../api.md)

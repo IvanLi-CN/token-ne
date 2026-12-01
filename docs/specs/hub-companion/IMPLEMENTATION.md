@@ -11,7 +11,7 @@
 ## Implementation Coverage
 
 - Requirement coverage:
-  - 暂无。`REQ-HUB-001` 至 `REQ-HUB-012` 均未实现。
+  - 暂无。`REQ-HUB-001` 至 `REQ-HUB-013` 均未实现。
 - Verification commands:
   - 暂无自动化验证；实现后按 `./SPEC.md` 的 `VER-HUB-*` 补齐。
 - Rollout facts:
@@ -26,13 +26,14 @@
 | `docs/specs/hub-companion/PRD.md` | 产品定位、场景、范围、成功指标与风险 |
 | `docs/specs/hub-companion/SPEC.md` | 需求契约与验证条目 |
 | `docs/specs/hub-companion/DESIGN.md` | 架构、HUB 接口、token-ne API、数据模型、安全与失败恢复 |
-| `docs/adr/0020-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
+| `docs/adr/0021-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
 
 ## Remaining Gaps
 
-- 真实 HUB 账号 Spike：市场分页、`createAPIKey`、`updateAPIKeyProfiles`、`/v1/models`、token-ne 上游创建与归档。
+- 真实 HUB 账号 Spike：市场分页、`createAPIKey`、`updateAPIKeyProfiles`、导入已有 Key、`/v1/models`、token-ne 上游创建与归档。
 - 市场 listing 与项目 `channelID` 的映射验证。
 - token-ne 配对凭据、scope、撤销、审计与迁移。
+- `/api/*` 写请求的 Bearer/配对码 Origin 豁免、`protect` 绕过与审计操作者注入。
 - `hub_links` 数据模型与上游删除时的 orphaned 语义。
 - userscript 骨架、注入式面板、状态机与 `@match`/`@connect`/`GM_*` 权限清单。
 - 可选 MV3 打包、side panel 与 optional host permissions。

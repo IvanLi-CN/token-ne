@@ -4,7 +4,7 @@
 
 token-ne 的上游可以指向 hub.linux.do。HUB 是 AxonHub 的定制部署，资源市场、API Key 生命周期和渠道配置只对已登录的浏览器会话开放；HUB 的 `/admin/graphql` 与 `/admin/marketplace/channels` 只接受用户 JWT，不提供服务端可用的长期凭据。把这段能力放进 token-ne 控制面，就必须保存 HUB 密码、长期会话或依赖未公开的 service-account 扩展，安全与稳定性都不可接受。
 
-因此，HUB 互操作作为一个**可选的浏览器伴生客户端**交付，而不是核心网关功能。它默认以 userscript 交付，在用户浏览器内复用已登录的 HUB 会话，把用户选中的市场渠道转换为 token-ne 上游；token-ne 只接收新建的 HUB LLM Key，不接收 HUB 账号凭据。
+因此，HUB 互操作作为一个**可选的浏览器伴生客户端**交付，而不是核心网关功能。它默认以 userscript 交付，在用户浏览器内复用已登录的 HUB 会话，把用户选中的市场渠道转换为 token-ne 上游；token-ne 只接收脚本创建或导入的 HUB LLM Key，不接收 HUB 账号凭据。
 
 ## 产品定位
 
@@ -43,8 +43,8 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 
 ## 产品原则
 
-- **凭据不跨边界**：HUB JWT 只存在于浏览器内存；token-ne 只接收新建的 LLM Key，并在服务端加密保存。
-- **最小权限**：userscript 只 `@match https://hub.linux.do/*`，`@connect` 只指向用户配置的 token-ne origin；不申请 `GM_cookie`、`GM_download` 或浏览历史。MV3 打包另按 host permissions 约束。
+- **凭据不跨边界**：HUB session token 由 HUB 页面自身持久化；脚本只在闭包内存持有副本。token-ne 只接收脚本创建或导入的 LLM Key，并在服务端加密保存。
+- **最小权限**：userscript 只 `@match https://hub.linux.do/*`，`@connect` 只指向构建时注入的 token-ne origin；Settings 里的运行时 origin 只用于请求目标，修改后需重新构建/安装。不申请 `GM_cookie`、`GM_download` 或浏览历史。MV3 打包另按 host permissions 约束。
 - **显式失败**：HUB 接口不可用、JWT 过期、profile 固定失败或 token-ne 创建失败时，脚本必须显示具体阶段和恢复动作，不做静默降级。
 - **可撤销**：脚本与 token-ne 的配对凭据可撤销、可审计；创建的 HUB LLM Key 有明确归属和清理路径。
 - **开源可审**：脚本源代码、构建脚本和依赖锁定公开；不加载远程代码，不依赖隐藏的遥测。
@@ -58,8 +58,9 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 - 市场分页、搜索、按模型/免费/价格/成功率筛选。
 - 选中渠道后创建 HUB LLM Key，并立即 `updateAPIKeyProfiles` 固定 `channelIDs` 或 `modelIDs`。
 - 调用 token-ne 创建上游，使用 `base_url=https://hub.linux.do`、`auth_style=bearer`，拉取模型候选并引导绑定。
-- 脚本管理的 Key 列表、禁用、归档、上游对照。
-- token-ne 配对签发的 `Companion token` 或等价安全桥接；不读取管理员 Cookie。
+- 脚本管理的 Key 列表（包含由 `token-ne/` 前缀创建的和通过 HUB link 关联的导入 Key）、禁用、归档、上游对照。
+- 导入已有 HUB LLM Key：不重新创建、不改名、不改 profile，直接校验并创建 Managed upstream。
+- token-ne 配对签发的 `Companion token`；不读取管理员 Cookie。
 - 失败时的归档/重试/手动复制路径。
 
 ### 后续
@@ -75,7 +76,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 - 从选中市场渠道到 token-ne 上游可用，人工步骤不超过 3 次确认。
 - 成功创建的 Key 100% 带有可归属的 `token-ne/` 名称和 profile；无未归档的孤儿 Key。
 - 脚本创建的 Key 的 HUB 侧用量可以按上游在 token-ne 中对账。
-- HUB JWT、token-ne 管理员会话和 HUB LLM Key 不出现在日志、URL、错误消息或第三方请求中。
+- HUB session token、token-ne 管理员会话和 HUB LLM Key 不出现在日志、URL、错误消息或第三方请求中。
 - HUB 接口变更时，脚本在 1 个版本内给出可执行的错误提示，而不是静默写错数据。
 
 ## 依赖与风险
@@ -83,7 +84,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 - HUB 是 AxonHub v0.9.32 的定制部署；市场接口是私有扩展，可能随版本变化。
 - HUB 的 `createAPIKey` 返回 Key 明文一次，之后不可读取；脚本必须处理“Key 已创建但上游未落库”的窗口。
 - 市场 listing 与项目 channel ID 的映射尚未验证；首版优先使用 `modelIDs` 固定，`channelIDs` 作为增强。
-- 脚本管理器权限模型弱于 MV3 扩展：配对凭据存 `GM_setValue`，HUB JWT 只放内存；按“可信自托管用户”威胁模型接受。
+- 脚本管理器权限模型弱于 MV3 扩展：配对凭据存 `GM_setValue`，脚本只在内存持有 HUB session token 副本；按“可信自托管用户”威胁模型接受。
 - 浏览器商店审核、权限说明和签名分发是独立成本；企业内部分发需要未列出扩展或策略安装。
 - HUB 的服务条款、速率限制和自动化容忍度需要在使用前确认。
 

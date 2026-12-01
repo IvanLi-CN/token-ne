@@ -284,11 +284,11 @@ _Avoid_: Fake write, dry-run request
 
 **HUB Companion**:
 可选的浏览器伴生客户端；默认用 userscript 交付，可选 MV3 扩展。复用用户的 **HUB session token**，把 **HUB listing** 转换为 token-ne **Upstream**；不是核心网关组件。
-_Avoid_: HUB 插件, HUB 扩展, marketplace extension
+_Avoid_: HUB plugin, HUB extension, marketplace extension
 
 **HUB session token**:
 HUB SPA 保存在浏览器存储中的用户 JWT；脚本只从 HUB 页面读取并在闭包内存中使用，不写入 GM 存储，也不进入 token-ne。
-_Avoid_: HUB token, HUB API key
+_Avoid_: HUB token, HUB JWT, HUB API key
 
 **HUB LLM Key**:
 HUB 项目内用于 `/v1/*` 的 API Key，作为 token-ne **Upstream** 的凭据；创建后只返回一次明文。

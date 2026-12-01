@@ -1,4 +1,4 @@
-# ADR 0020: HUB 互操作采用 HUB Companion 浏览器伴生客户端边界
+# ADR 0021: HUB 互操作采用 HUB Companion 浏览器伴生客户端边界
 
 ## Status
 
@@ -13,7 +13,7 @@ HUB 的资源市场和完整的 API Key 生命周期只对已登录的浏览器 
 HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默认以 userscript 交付，MV3 扩展为可选打包；边界如下：
 
 - **HUB session token** 只存在于脚本闭包内存，不进入 token-ne、日志或 GM 存储。
-- token-ne 只接收新建的 **HUB LLM Key** 和必要的非敏感元数据；LLM Key 继续用既有主密钥体系加密保存为上游凭据。
+- token-ne 只接收脚本创建或用户导入的 **HUB LLM Key** 和必要的非敏感元数据；LLM Key 继续用既有主密钥体系加密保存为上游凭据。
 - 脚本与 token-ne 之间使用独立、可撤销的 **Companion token**，不复用管理员 Cookie。
 - token-ne 持久化 **HUB link**，记录 **Managed upstream** 与 **HUB LLM Key** / **HUB listing** 的关联；不保存 HUB 密码、session token、Cookie 或 LLM Key 明文。
 - 未安装脚本时部署行为不变；手动粘贴 HUB LLM Key 的路径继续可用。
@@ -23,7 +23,7 @@ HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默
 
 正面：
 
-- HUB 凭据不进入 token-ne 服务端，泄露影响面被限制在用户浏览器会话。
+- HUB 账号凭据（邮箱/密码、session token、Cookie）不进入 token-ne 服务端；HUB LLM Key 只在创建或导入时以明文进入一次，并以主密钥加密保存为上游凭据。
 - 可以完成 service-account 方案做不到的市场检索、profile 固定和 Key 生命周期。
 - 脚本通过 token-ne 既有管理 API 创建上游，复用现有校验、加密、审计和模型发现。
 - 未安装脚本时零行为变化，不增加核心部署复杂度。
