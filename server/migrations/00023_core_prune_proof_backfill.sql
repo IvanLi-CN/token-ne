@@ -17,7 +17,7 @@ with retired as (
          d.updated_at as completed_at
   from core_instances i
   join lateral (
-    select d.id, d.state, d.updated_at
+    select d.id, d.state, d.updated_at, d.created_at
     from core_deployments d
     where d.id is distinct from i.deployment_id
       and (d.progress->'from_weights') ? (i.id::text)
