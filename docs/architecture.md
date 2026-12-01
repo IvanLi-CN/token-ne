@@ -1326,10 +1326,10 @@ create table usage_events (
   reasoning_tokens bigint,
   total_tokens bigint,
   cost_usd numeric(14,6),
-  ttft_ms int,
-  upstream_ttfb_ms int,
-  duration_ms int,
-  upstream_duration_ms int,
+  ttft_ms int, -- 请求进入网关 → 首个语义增量，仅流式
+  upstream_ttfb_ms int, -- 终态尝试开始 → 上游首字节
+  duration_ms int, -- 请求进入网关 → 响应结束
+  upstream_duration_ms int, -- 终态尝试开始 → 上游结束
   request_bytes bigint,
   response_bytes bigint
 );

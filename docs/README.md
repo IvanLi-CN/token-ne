@@ -48,3 +48,4 @@
 - [ADR 0019：Token 维度独立存储，成本不再依赖减法](./adr/0019-token-dimensions-stored-not-derived.md)
 - [ADR 0020：系统 → 模型承载清单、路由与价格](./adr/0020-model-config-under-system.md)
 - [ADR 0021：功能开关只表达产品能力，不表达开发阶段](./adr/0021-feature-switches-are-product-capabilities.md)
+- [ADR 0022：延迟字段按测量作用域命名](./adr/0022-latency-field-scope.md)

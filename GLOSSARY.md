@@ -193,12 +193,12 @@ _Avoid_: Output tokens, plain output
 _Avoid_: Token breakdown, token split
 
 **TTFT**:
-从请求进入网关到下游收到首个语义增量的耗时；它是端到端口径，包含排队、选路与建连，只在流式请求上存在。
+从请求进入网关到下游收到首个语义增量的耗时；它是请求级口径，包含排队、选路、建连与重试，只在流式请求上存在。
 _Avoid_: First byte, upstream latency, TTFB
 
 **Upstream TTFB**:
-从单次上游尝试开始到收到上游首字节的耗时；它与 **TTFT** 的差别是起点，不是方向，两者都测上游。
-_Avoid_: TTFT, downstream latency
+从产生终态的那次上游尝试开始到收到该尝试上游首字节的耗时；它是尝试级口径，与 **TTFT** 的差别是起点和终点，不是方向。
+_Avoid_: TTFT, downstream latency, request TTFB
 
 **Force drain**:
 常规排水等待超限后强制停止实例的操作；会中断在途流，只作为例外使用并留下审计记录。
