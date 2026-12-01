@@ -5,3 +5,9 @@ export const metrics = {
 } as const;
 export type Metric = keyof typeof metrics;
 export const metricKeys = Object.keys(metrics) as Metric[];
+/** Fixed data hue per metric; the same role is used on every page. */
+export const metricColor: Record<Metric, string> = {
+  requests: "var(--series-1, var(--primary))",
+  total_tokens: "var(--series-2, var(--primary))",
+  cost_usd: "var(--series-3, var(--accent))",
+};
