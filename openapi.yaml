@@ -4003,7 +4003,7 @@ components:
           type: string
     Upstream:
       type: object
-      required: [id, name, kind, base_url, auth_style, enabled, capabilities_revision, models, source, created_at, updated_at]
+      required: [id, name, kind, base_url, auth_style, enabled, capabilities_revision, models, created_at, updated_at]
       properties:
         id:
           type: string
@@ -4051,6 +4051,7 @@ components:
             $ref: "#/components/schemas/UpstreamCapability"
         source:
           $ref: "#/components/schemas/UpstreamSource"
+          description: planned；当前实现尚未返回该字段。
         created_at:
           type: string
           format: date-time
