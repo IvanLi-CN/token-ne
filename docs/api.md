@@ -9,6 +9,8 @@
 - `POST /v1/embeddings`
 - `GET /v1/models`
 - `GET /v1/models/{model}`
+- `POST /v1/images/generations`
+- `POST /v1/images/edits`
 
 `/v1/models` 严格使用 OpenAI `ListModelsResponse`：`object="list"` + `Model` 数组；`Model` 必填 `id`、`object="model"`、`created`、`owned_by`，可选 `shutdown_date`。`created` 取模型 `created_at` 的 Unix 秒，`owned_by` 固定为 `token-ne`。
 
@@ -17,6 +19,8 @@
 `/v1/models/{model}` 返回同一个 `Model` 字段集合；不可见模型返回 `404`。两个模型接口都不访问上游。
 
 Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`；其他字段按原语义透传。错误形状和状态码见 [`errors.md`](./errors.md)。
+
+生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点只执行一次上游尝试，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
 
 ## 管理 API
 
@@ -38,6 +42,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/proxy-subscriptions`：代理订阅；列表/详情返回保留域名与端口的脱敏 URL，完整 URL 通过显式回显端点读取，按 UTC cron 抓取并刷新来源为 `subscription` 的出站代理。
 - `/api/proxy-imports`：手工粘贴的 Raw/Base64/Clash 批量导入；预览不写库，提交允许部分成功。
 - `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
+- `/api/events`：认证 SSE 通道；按 topic 下发 snapshot、replay 与 live，见下文“实时接口”。
 - `/api/audit`：审计查询。
 - `/api/data-plane-settings`：数据面开关；目前只有 `stream_usage_injection`（默认 `true`），修改写入 `system_state` 并记录审计，下一轮配置快照生效。
 
@@ -77,8 +82,9 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 ## 价格 API
 
 - 全局默认价格通过原有模型 API 读取和更新。模型响应始终返回 `billing_state`，且 `price_revision_id` 不为空：迁移为既有 Model 回填一条 `scope=global`、`source=manual` 的初始修订，新建 Model 与目录导入在同一事务内创建。`PUT /api/models/{model_id}` 通过 `billing` 和 `billing_locked` 修改全局价格和锁定状态；已锁定价格的改动或解锁还需 `confirm_locked=true`，否则返回 `409 price_profile_locked`。
-- 价格档案覆盖七个 token 维度：`input_usd_per_mtok`、`cached_input_usd_per_mtok`、`cache_write_usd_per_mtok`、`audio_input_usd_per_mtok`、`audio_output_usd_per_mtok`、`reasoning_usd_per_mtok`、`output_usd_per_mtok`，另有 `tiers` 数组表达上下文阶梯（prompt 达到 `threshold_tokens` 后整份替换基础价，未给出或为 `null` 的阶梯维度沿用基础价）。`null` 表示未知，`0` 表示免费。
-- `GET /api/prices` 返回上游级覆盖。`PUT /api/upstreams/{upstream_id}/models/{model_id}/price` 设置覆盖与锁定状态。`DELETE` 移除上游级覆盖；已锁定价格档案必须在查询参数里传 `confirm_locked=true`，否则返回 `409 price_profile_locked`。修改或解锁已锁定价格档案时 `PUT` 载荷需显式传入同一个字段。
+- 价格档案覆盖十个 token 维度：`input_usd_per_mtok`、`cached_input_usd_per_mtok`、`cache_write_usd_per_mtok`、`image_input_usd_per_mtok`、`cached_image_input_usd_per_mtok`、`image_output_usd_per_mtok`、`audio_input_usd_per_mtok`、`audio_output_usd_per_mtok`、`reasoning_usd_per_mtok`、`output_usd_per_mtok`，另有 `tiers` 数组表达上下文阶梯（prompt 达到 `threshold_tokens` 后整份替换基础价，未给出或为 `null` 的阶梯维度沿用基础价）。`null` 表示未知，`0` 表示免费。
+- 图像 token 只能使用图像费率；非零图像维度缺少对应费率时费用为 `null`，不得用文本费率或 `0` 代替。`cached_input_tokens` 中的图像部分只按缓存图像费率计费一次，其余缓存输入按文本缓存费率计费。
+- `GET /api/prices` 返回上游级覆盖。`PUT /api/upstreams/{upstream_id}/models/{model_id}/price` 设置覆盖与锁定状态。`DELETE` 移除上游级覆盖；已锁定档案必须在查询参数里传 `confirm_locked=true`，否则返回 `409 price_profile_locked`。修改或解锁已锁定的档案时 `PUT` 载荷需显式传入同一个字段。
 - 改价或改变锁定状态时追加不可变修订。用量摄入选择整份上游级覆盖或全局默认价格，并引用当时的修订 ID。`null` 表示未知，`0` 表示免费。
 - `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集，运行时不联网）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。
 - `GET /api/price-sync-runs/{run_id}` 返回当前值、建议值、来源、匹配方式和冲突。报价的 `upstream_id` 为 `null` 时指向全局默认价格，否则指向该上游的覆盖。
@@ -119,9 +125,18 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 刷新成功时新增节点为停用出站代理、已有节点原地更新、消失节点标记 `missing` 并停用；失败保留上一次成功快照。刷新结果不包含节点凭据。部分节点解析失败在运行摘要中报告；只要至少一个节点可用，刷新继续；零个可用节点返回 `422 proxy_subscription_empty`，格式完全无法识别返回 `422 proxy_subscription_parse_failed`。数据库应用失败返回 `500 proxy_subscription_apply_failed`。抓取/刷新失败的稳定错误在 `details[]` 中带 `path=url` 与不含 URL、token 或凭据的安全 `reason`；字段校验错误带字段路径。
 - 订阅抓取默认只允许 `https`；仅 `ALLOW_PRIVATE_UPSTREAMS=true` 时允许 `http` 和私网/loopback。超时为 10 秒，最多 3 次重定向，响应体上限为 2 MiB。连接/TLS/非 2xx 或存储的订阅 URL 无法读取返回 `502 proxy_subscription_fetch_failed`，超时返回 `504 proxy_subscription_fetch_timeout`，重定向超限或跳到不允许目标返回 `502 proxy_subscription_redirect_limit`，响应体超限返回 `413 payload_too_large`。
 
+## 实时接口
+
+- `GET /api/events` 是唯一的管理面 SSE 通道，使用管理员会话 Cookie；查询参数为 base64url 编码的 `topics` JSON 数组和可选 `resume` 游标。订阅先发 `snapshot`，再发 `replay` 与 `live`；每帧至少含 `type`、`topic`、`cursor` 与 `payload`。单 topic 失败发 `unavailable`，不关闭连接；服务端每 15 秒发送注释心跳。
+- 每个 topic 保留 60 秒、最多 512 条、最多 1MB 的 replay 环；游标缺口或解析失败回退完整 snapshot。客户端按 2s→30s 退避重连；10 秒无帧为 stale，2 分钟为 offline。
+- `GET /internal/v1/live` 是 core 的活跃快照端点，使用控制面 Token 认证，不暴露公网。返回最多 200 条在途记录与溢出计数，字段含 `request_id`、`instance_id`、`downstream_key_id`、可选 `prompt_cache_key`、`requested_model`、`resolved_model`、`upstream_id`、`upstream_model`、`phase`、`started_at`、`ttft_ms`、`attempt_count`、`request_bytes`、`response_bytes`、`egress_mode`、`egress_proxy_id` 与 `error_class`；不写 spool、不持久化。
+- 控制面每 500ms 拉取每个声明 `live_snapshot` 能力的实例并按 `request_id` 差量广播；旧 core 未声明能力时只失去在途视图。SSE 与快照不得包含正文、请求头、凭据或真实上游地址。
+- 实时页的 token 与费用口径与 `/api/overview`、`/api/usage/*`、`/api/requests` 一致；TPM、每分钟花费、并行会话与在途计数由实时窗口计算，不是历史聚合的一部分。
+
 ## 模型与用量归因
 
 - 第二期用量事实同时保留 `requested_model`、`resolved_model`、`upstream_model`、`upstream_id`、`price_revision_id`，以及产生终态那一次尝试的 `egress_mode` 和 `egress_proxy_id`。
+- 用量事实同时保留可选 `prompt_cache_key`，只用于实时会话聚合；空串归一化为 `null`，超长截断到 256 字符；它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 缺失或已不在当前配置中时，费用模型归属回退 `requested_model` 并告警；不得因此丢弃事件。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
@@ -132,7 +147,9 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比直接用 `cached_input_tokens / input_tokens` 计算。
 - `cost_usd` 只累加成本已知的请求；成本覆盖率用 `cost_known_requests` 与 `cost_unknown_requests` 给出，二者之和为 `requests`。成功率同理：`success_requests` 与 `failure_requests` 覆盖全部请求，总览的 `success_rate` 由二者之比得出。
 - `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
-- 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。
+- 延迟字段分两个作用域：`duration_ms` 与 `ttft_ms` 从请求进入网关起算，`attempt_ttfb_ms` 与 `attempt_duration_ms` 从产生终态的那次上游尝试起算。`ttft_ms` 只在流式请求上存在。请求详情同时返回 `upstream_ttfb_ms` 与 `upstream_duration_ms` 兼容别名，数值与 `attempt_*` 相同。
+- `p50_ttft_ms`、`p95_ttft_ms` 只统计 `ttft_ms` 非空的事件（`ttft_samples`），其中包含已产生首增量但最终失败的流式请求；它不是全部请求的端到端分位数。
+- 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。`avg_ttft_ms` 与 `avg_attempts` 同样在无样本时为 `null`，实时页与总览共用这两个读数。
 - 空结果统一返回 `{"data": []}`。
 
 ## 历史用量导入

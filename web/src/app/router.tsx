@@ -15,6 +15,7 @@ import { queryClient } from "../lib/query-client";
 import CoresPage from "../pages/cores";
 import FeaturesPage from "../pages/features";
 import KeysPage from "../pages/keys";
+import LivePage from "../pages/live";
 import LoginPage from "../pages/login";
 import OverviewPage from "../pages/overview";
 import RequestsPage from "../pages/requests";
@@ -80,6 +81,7 @@ export const routes: RouteObject[] = [
     ),
     children: [
       { index: true, Component: OverviewPage },
+      { path: "live", Component: LivePage },
       { path: "stats", Component: StatsPage },
       { path: "requests", Component: RequestsPage },
       { path: "models", element: <Navigate to="/system/models" replace /> },

@@ -23,10 +23,16 @@ pub fn target_url(
     let base = validate_upstream_url(&upstream.base_url, options)?;
     if !matches!(
         path,
-        "/v1/chat/completions" | "/v1/responses" | "/v1/embeddings"
+        "/v1/chat/completions"
+            | "/v1/responses"
+            | "/v1/embeddings"
+            | "/v1/images/generations"
+            | "/v1/images/edits"
     ) {
         return Err(ConfigError("request.path".into()));
     }
+    // `/v1/images/variations` 是退役端点，路由层直接返回 410；这里也不授予可转发资格，
+    // 保证任何路径上都不会把它发往上游。
     // Stored base URLs may still end in the implicit version segment.
     let mut base = base;
     let has_trailing_v1 = base

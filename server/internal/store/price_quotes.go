@@ -437,14 +437,17 @@ func mergePreservingBilling(current Billing, proposed Billing) Billing {
 		return cur
 	}
 	out := Billing{
-		Input:      pick(proposed.Input, current.Input),
-		Cached:     pick(proposed.Cached, current.Cached),
-		CacheWrite: pick(proposed.CacheWrite, current.CacheWrite),
-		AudioIn:    pick(proposed.AudioIn, current.AudioIn),
-		AudioOut:   pick(proposed.AudioOut, current.AudioOut),
-		Reasoning:  pick(proposed.Reasoning, current.Reasoning),
-		Output:     pick(proposed.Output, current.Output),
-		Tiers:      proposed.Tiers,
+		Input:         pick(proposed.Input, current.Input),
+		Cached:        pick(proposed.Cached, current.Cached),
+		CacheWrite:    pick(proposed.CacheWrite, current.CacheWrite),
+		AudioIn:       pick(proposed.AudioIn, current.AudioIn),
+		AudioOut:      pick(proposed.AudioOut, current.AudioOut),
+		Reasoning:     pick(proposed.Reasoning, current.Reasoning),
+		Output:        pick(proposed.Output, current.Output),
+		ImageIn:       pick(proposed.ImageIn, current.ImageIn),
+		CachedImageIn: pick(proposed.CachedImageIn, current.CachedImageIn),
+		ImageOut:      pick(proposed.ImageOut, current.ImageOut),
+		Tiers:         proposed.Tiers,
 	}
 	if len(out.Tiers) == 0 && len(current.Tiers) > 0 {
 		out.Tiers = current.Tiers
@@ -479,10 +482,13 @@ func readTargetRevision(ctx context.Context, tx pgx.Tx, modelID string, upstream
 select r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,
        r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,
        r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,
-       r.output_usd_per_mtok::float8,r.tiers::text,m.billing_revision_id::text,r.locked
+       r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,
+       r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,
+       r.tiers::text,m.billing_revision_id::text,r.locked
 from models m join price_revisions r on r.id=m.billing_revision_id
 where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.billing.CacheWrite,
 			&c.billing.AudioIn, &c.billing.AudioOut, &c.billing.Reasoning, &c.billing.Output,
+			&c.billing.ImageIn, &c.billing.CachedImageIn, &c.billing.ImageOut,
 			&tiers, &c.revision, &c.locked)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c, ErrQuoteNotApplicable
@@ -502,9 +508,11 @@ where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.bill
 	err = tx.QueryRow(ctx, `
 select input_usd_per_mtok::float8,cached_input_usd_per_mtok::float8,cache_write_usd_per_mtok::float8,
        audio_input_usd_per_mtok::float8,audio_output_usd_per_mtok::float8,reasoning_usd_per_mtok::float8,
-       output_usd_per_mtok::float8,tiers::text,price_revision_id::text,locked from model_prices
+       output_usd_per_mtok::float8,image_input_usd_per_mtok::float8,cached_image_input_usd_per_mtok::float8,
+       image_output_usd_per_mtok::float8,tiers::text,price_revision_id::text,locked from model_prices
 where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&c.billing.Input, &c.billing.Cached,
 		&c.billing.CacheWrite, &c.billing.AudioIn, &c.billing.AudioOut, &c.billing.Reasoning, &c.billing.Output,
+		&c.billing.ImageIn, &c.billing.CachedImageIn, &c.billing.ImageOut,
 		&tiers, &c.revision, &c.locked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, nil
@@ -546,9 +554,11 @@ where model_id=$1`, q.ModelID, v.input, v.cached, v.output, revision)
 	var returned string
 	err = tx.QueryRow(ctx, `
 insert into price_revisions(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,
-  audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,tiers,source,source_id,locked,scope)
-values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'price_source',$12,$13,'upstream') returning id::text`,
-		revision, q.ModelID, *q.UpstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output, tiers, sourceID, c.locked).Scan(&returned)
+  audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
+  image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,source_id,locked,scope)
+values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'price_source',$15,$16,'upstream') returning id::text`,
+		revision, q.ModelID, *q.UpstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
+		v.imageIn, v.cachedImageIn, v.imageOut, tiers, sourceID, c.locked).Scan(&returned)
 	if err != nil {
 		return "", normalize(err)
 	}
@@ -558,9 +568,11 @@ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'price_source',$12,$13,'upstream') ret
 		tag, err := tx.Exec(ctx, `
 update model_prices set input_usd_per_mtok=$3,cached_input_usd_per_mtok=$4,cache_write_usd_per_mtok=$5,
   audio_input_usd_per_mtok=$6,audio_output_usd_per_mtok=$7,reasoning_usd_per_mtok=$8,output_usd_per_mtok=$9,
-  tiers=$10::jsonb,source='price_source',locked=$11,price_revision_id=$12,updated_at=now()
-where model_id=$1 and upstream_id=$2 and price_revision_id=$13::uuid`,
-			q.ModelID, *q.UpstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output, tiers, c.locked, returned, c.revision)
+  image_input_usd_per_mtok=$10,cached_image_input_usd_per_mtok=$11,image_output_usd_per_mtok=$12,
+  tiers=$13::jsonb,source='price_source',locked=$14,price_revision_id=$15,updated_at=now()
+where model_id=$1 and upstream_id=$2 and price_revision_id=$16::uuid`,
+			q.ModelID, *q.UpstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
+			v.imageIn, v.cachedImageIn, v.imageOut, tiers, c.locked, returned, c.revision)
 		if err != nil {
 			return "", normalize(err)
 		}
@@ -571,10 +583,12 @@ where model_id=$1 and upstream_id=$2 and price_revision_id=$13::uuid`,
 	}
 	tag, err := tx.Exec(ctx, `
 insert into model_prices(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,
-  audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,tiers,source,locked,price_revision_id)
-values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,'price_source',$12,$13)
+  audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
+  image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,locked,price_revision_id)
+values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,'price_source',$15,$16)
 on conflict (model_id,upstream_id) do nothing`,
-		uuid.NewString(), q.ModelID, *q.UpstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output, tiers, c.locked, returned)
+		uuid.NewString(), q.ModelID, *q.UpstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
+		v.imageIn, v.cachedImageIn, v.imageOut, tiers, c.locked, returned)
 	if err != nil {
 		return "", normalize(err)
 	}
@@ -589,7 +603,9 @@ func loadPriceTargets(ctx context.Context, tx pgx.Tx) ([]pricesource.Target, err
 	rows, err := tx.Query(ctx, `
 select m.model_id,r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,
        r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,
-       r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.tiers::text,
+       r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,
+       r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,
+       r.tiers::text,
        m.billing_revision_id::text,m.updated_at,r.locked
 from models m join price_revisions r on r.id=m.billing_revision_id
 order by m.model_id`)
@@ -598,10 +614,11 @@ order by m.model_id`)
 	}
 	for rows.Next() {
 		var modelID, revision, tiers string
-		var input, cached, write, audioIn, audioOut, reasoning, output *float64
+		var input, cached, write, audioIn, audioOut, reasoning, output, imageIn, cachedImageIn, imageOut *float64
 		var updated time.Time
 		var locked bool
-		if err = rows.Scan(&modelID, &input, &cached, &write, &audioIn, &audioOut, &reasoning, &output, &tiers, &revision, &updated, &locked); err != nil {
+		if err = rows.Scan(&modelID, &input, &cached, &write, &audioIn, &audioOut, &reasoning, &output,
+			&imageIn, &cachedImageIn, &imageOut, &tiers, &revision, &updated, &locked); err != nil {
 			rows.Close()
 			return nil, normalize(err)
 		}
@@ -610,6 +627,7 @@ order by m.model_id`)
 			Current: &pricesource.Billing{
 				Input: input, Cached: cached, CacheWrite: write,
 				AudioIn: audioIn, AudioOut: audioOut, Reasoning: reasoning, Output: output,
+				ImageIn: imageIn, CachedImageIn: cachedImageIn, ImageOut: imageOut,
 				Tiers: sourceTiers(tiers),
 			},
 			Names: []string{modelID},
@@ -625,7 +643,9 @@ order by m.model_id`)
 select um.model_id,um.upstream_id::text,um.upstream_model_id,um.catalog_model_id,
        mp.price_revision_id::text,mp.input_usd_per_mtok::float8,mp.cached_input_usd_per_mtok::float8,
        mp.cache_write_usd_per_mtok::float8,mp.audio_input_usd_per_mtok::float8,mp.audio_output_usd_per_mtok::float8,
-       mp.reasoning_usd_per_mtok::float8,mp.output_usd_per_mtok::float8,mp.tiers::text,coalesce(mp.locked,false),mp.updated_at
+       mp.reasoning_usd_per_mtok::float8,mp.output_usd_per_mtok::float8,
+       mp.image_input_usd_per_mtok::float8,mp.cached_image_input_usd_per_mtok::float8,mp.image_output_usd_per_mtok::float8,
+       mp.tiers::text,coalesce(mp.locked,false),mp.updated_at
 from upstream_models um
 left join model_prices mp on mp.model_id=um.model_id and mp.upstream_id=um.upstream_id
 order by um.model_id,um.upstream_id`)
@@ -635,11 +655,12 @@ order by um.model_id,um.upstream_id`)
 	for rows.Next() {
 		var modelID, upstreamID string
 		var upstreamModel, catalogID, revision, tiers *string
-		var input, cached, write, audioIn, audioOut, reasoning, output *float64
+		var input, cached, write, audioIn, audioOut, reasoning, output, imageIn, cachedImageIn, imageOut *float64
 		var locked bool
 		var updated *time.Time
 		if err = rows.Scan(&modelID, &upstreamID, &upstreamModel, &catalogID, &revision,
-			&input, &cached, &write, &audioIn, &audioOut, &reasoning, &output, &tiers, &locked, &updated); err != nil {
+			&input, &cached, &write, &audioIn, &audioOut, &reasoning, &output,
+			&imageIn, &cachedImageIn, &imageOut, &tiers, &locked, &updated); err != nil {
 			rows.Close()
 			return nil, normalize(err)
 		}
@@ -660,6 +681,7 @@ order by um.model_id,um.upstream_id`)
 			target.Current = &pricesource.Billing{
 				Input: input, Cached: cached, CacheWrite: write,
 				AudioIn: audioIn, AudioOut: audioOut, Reasoning: reasoning, Output: output,
+				ImageIn: imageIn, CachedImageIn: cachedImageIn, ImageOut: imageOut,
 			}
 			if tiers != nil {
 				target.Current.Tiers = sourceTiers(*tiers)
@@ -677,7 +699,9 @@ order by um.model_id,um.upstream_id`)
 select mp.model_id,mp.upstream_id::text,mp.price_revision_id::text,mp.input_usd_per_mtok::float8,
        mp.cached_input_usd_per_mtok::float8,mp.cache_write_usd_per_mtok::float8,
        mp.audio_input_usd_per_mtok::float8,mp.audio_output_usd_per_mtok::float8,
-       mp.reasoning_usd_per_mtok::float8,mp.output_usd_per_mtok::float8,mp.tiers::text,mp.locked,mp.updated_at
+       mp.reasoning_usd_per_mtok::float8,mp.output_usd_per_mtok::float8,
+       mp.image_input_usd_per_mtok::float8,mp.cached_image_input_usd_per_mtok::float8,mp.image_output_usd_per_mtok::float8,
+       mp.tiers::text,mp.locked,mp.updated_at
 from model_prices mp
 where not exists (
   select 1 from upstream_models um where um.model_id=mp.model_id and um.upstream_id=mp.upstream_id
@@ -689,16 +713,18 @@ order by mp.model_id,mp.upstream_id`)
 	for rows.Next() {
 		var modelID, upstreamID string
 		var revision, tiers *string
-		var input, cached, write, audioIn, audioOut, reasoning, output *float64
+		var input, cached, write, audioIn, audioOut, reasoning, output, imageIn, cachedImageIn, imageOut *float64
 		var locked bool
 		var updated *time.Time
-		if err = rows.Scan(&modelID, &upstreamID, &revision, &input, &cached, &write, &audioIn, &audioOut, &reasoning, &output, &tiers, &locked, &updated); err != nil {
+		if err = rows.Scan(&modelID, &upstreamID, &revision, &input, &cached, &write, &audioIn, &audioOut, &reasoning, &output,
+			&imageIn, &cachedImageIn, &imageOut, &tiers, &locked, &updated); err != nil {
 			rows.Close()
 			return nil, normalize(err)
 		}
 		current := &pricesource.Billing{
 			Input: input, Cached: cached, CacheWrite: write,
 			AudioIn: audioIn, AudioOut: audioOut, Reasoning: reasoning, Output: output,
+			ImageIn: imageIn, CachedImageIn: cachedImageIn, ImageOut: imageOut,
 		}
 		if tiers != nil {
 			current.Tiers = sourceTiers(*tiers)
@@ -754,6 +780,7 @@ func quotedBilling(b *pricesource.Billing) *Billing {
 	out := &Billing{
 		Input: b.Input, Cached: b.Cached, CacheWrite: b.CacheWrite,
 		AudioIn: b.AudioIn, AudioOut: b.AudioOut, Reasoning: b.Reasoning, Output: b.Output,
+		ImageIn: b.ImageIn, CachedImageIn: b.CachedImageIn, ImageOut: b.ImageOut,
 	}
 	if len(b.Tiers) > 0 {
 		out.Tiers = make([]PriceTier, len(b.Tiers))
@@ -763,6 +790,7 @@ func quotedBilling(b *pricesource.Billing) *Billing {
 				Input:           tier.Input, Cached: tier.Cached, CacheWrite: tier.CacheWrite,
 				AudioIn: tier.AudioIn, AudioOut: tier.AudioOut,
 				Reasoning: tier.Reasoning, Output: tier.Output,
+				ImageIn: tier.ImageIn, CachedImageIn: tier.CachedImageIn, ImageOut: tier.ImageOut,
 			}
 		}
 	}
@@ -824,6 +852,9 @@ func validateQuoteBilling(b Billing) string {
 		{"audio_output_usd_per_mtok", b.AudioOut},
 		{"reasoning_usd_per_mtok", b.Reasoning},
 		{"output_usd_per_mtok", b.Output},
+		{"image_input_usd_per_mtok", b.ImageIn},
+		{"cached_image_input_usd_per_mtok", b.CachedImageIn},
+		{"image_output_usd_per_mtok", b.ImageOut},
 	} {
 		if f.v != nil && (*f.v < 0 || *f.v >= 1e8 || math.IsNaN(*f.v) || math.IsInf(*f.v, 0)) {
 			return f.name
@@ -847,6 +878,9 @@ func validateQuoteBilling(b Billing) string {
 			{"audio_output_usd_per_mtok", tier.AudioOut},
 			{"reasoning_usd_per_mtok", tier.Reasoning},
 			{"output_usd_per_mtok", tier.Output},
+			{"image_input_usd_per_mtok", tier.ImageIn},
+			{"cached_image_input_usd_per_mtok", tier.CachedImageIn},
+			{"image_output_usd_per_mtok", tier.ImageOut},
 		} {
 			if f.v != nil && (*f.v < 0 || *f.v >= 1e8 || math.IsNaN(*f.v) || math.IsInf(*f.v, 0)) {
 				return fmt.Sprintf("tiers[%d].%s", i, f.name)

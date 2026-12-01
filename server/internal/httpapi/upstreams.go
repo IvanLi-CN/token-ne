@@ -285,6 +285,9 @@ func (a *API) testUpstream(w http.ResponseWriter, r *http.Request) {
 		s := "upstream connection or response timeout failure"
 		summary = &s
 	}
+	if a.egress.ProbeSink != nil {
+		a.egress.ProbeSink("upstream", u.ID, ok, time.Now().UTC(), summary)
+	}
 	if e = a.repo.RecordAudit(r.Context(), auditFor(r, "upstream.test", "upstream", u.ID)); e != nil {
 		storageError(w, r, e, "")
 		return

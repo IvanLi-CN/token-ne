@@ -12,6 +12,9 @@ pub struct UsageEvent {
     pub core_version: String,
     pub core_instance: String,
     pub downstream_key_id: String,
+    /// Optional realtime conversation key; never request or response content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_key: Option<String>,
     pub upstream_id: Option<String>,
     /// 终态尝试的出口；`attempt_count == 0` 的本地错误两者都省略。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,6 +40,15 @@ pub struct UsageEvent {
     pub text_output_tokens: Option<u64>,
     pub input_tokens: Option<u64>,
     pub cached_input_tokens: Option<u64>,
+    /// 图像输入（不含缓存图像输入）。
+    #[serde(default)]
+    pub image_input_tokens: Option<u64>,
+    /// 缓存图像输入；provider 不报告该分区时为空。
+    #[serde(default)]
+    pub cached_image_input_tokens: Option<u64>,
+    /// 图像输出；流式生图顶层 `output_tokens` 计入这里。
+    #[serde(default)]
+    pub image_output_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
     pub audio_input_tokens: Option<u64>,
     pub audio_output_tokens: Option<u64>,
@@ -44,10 +56,26 @@ pub struct UsageEvent {
     pub reasoning_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
     pub ttft_ms: Option<u64>,
-    pub upstream_ttfb_ms: Option<u64>,
+    pub attempt_ttfb_ms: Option<u64>,
     pub duration_ms: u64,
+    pub attempt_duration_ms: Option<u64>,
+    /// Deprecated v1 aliases; equal to the attempt_* values. The control plane
+    /// prefers the attempt_* fields and removes these at the next major.
+    pub upstream_ttfb_ms: Option<u64>,
     pub upstream_duration_ms: Option<u64>,
     pub status_rewritten_from: Option<u16>,
+}
+
+impl UsageEvent {
+    /// Fills the canonical fields from the deprecated aliases for records
+    /// written before the rename. The spool replays records from older cores,
+    /// so the dual-write invariant must be restored before they are sent.
+    pub fn sync_latency_aliases(&mut self) {
+        self.attempt_ttfb_ms = self.attempt_ttfb_ms.or(self.upstream_ttfb_ms);
+        self.attempt_duration_ms = self.attempt_duration_ms.or(self.upstream_duration_ms);
+        self.upstream_ttfb_ms = self.upstream_ttfb_ms.or(self.attempt_ttfb_ms);
+        self.upstream_duration_ms = self.upstream_duration_ms.or(self.attempt_duration_ms);
+    }
 }
 
 pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
@@ -70,6 +98,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         core_version: crate::version::VERSION.into(),
         core_instance: instance.into(),
         downstream_key_id: f.downstream_key_id.clone(),
+        prompt_cache_key: f.prompt_cache_key.clone(),
         upstream_id: f.upstream_id.clone(),
         egress_mode: egress.as_ref().map(|(mode, _)| (*mode).to_owned()),
         egress_proxy_id: egress.and_then(|(_, id)| id),
@@ -87,22 +116,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
             Outcome::Aborted => "aborted",
         }
         .into(),
-        error_class: f.error_class.as_ref().map(|e| {
-            match e {
-                crate::config::ErrorClass::ConnectError => "connect_error",
-                crate::config::ErrorClass::DnsError => "dns_error",
-                crate::config::ErrorClass::TlsError => "tls_error",
-                crate::config::ErrorClass::FirstByteTimeout => "first_byte_timeout",
-                crate::config::ErrorClass::IdleTimeout => "idle_timeout",
-                crate::config::ErrorClass::UpstreamHttpError => "upstream_http_error",
-                crate::config::ErrorClass::UpstreamStreamError => "upstream_stream_error",
-                crate::config::ErrorClass::LocalValidationError => "local_validation_error",
-                crate::config::ErrorClass::ClientDisconnected => "client_disconnected",
-                crate::config::ErrorClass::Aborted => "aborted",
-                crate::config::ErrorClass::Unknown => "unknown",
-            }
-            .into()
-        }),
+        error_class: f.error_class.as_ref().map(|e| e.as_str().into()),
         error_code: f.error_code.as_deref().map(|s| bounded(s, 128)),
         error_message: f.error_message.as_deref().map(|s| bounded(s, 1024)),
         attempt_count: f.attempts,
@@ -112,6 +126,9 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         text_output_tokens: tokens.text_output,
         input_tokens: tokens.input,
         cached_input_tokens: tokens.cached_input,
+        image_input_tokens: tokens.image_input,
+        cached_image_input_tokens: tokens.cached_image_input,
+        image_output_tokens: tokens.image_output,
         cache_write_tokens: tokens.cache_write,
         audio_input_tokens: tokens.audio_input,
         audio_output_tokens: tokens.audio_output,
@@ -123,9 +140,11 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         } else {
             None
         },
-        upstream_ttfb_ms: f.upstream_ttfb.map(|d| d.as_millis() as u64),
+        attempt_ttfb_ms: f.attempt_ttfb.map(|d| d.as_millis() as u64),
         duration_ms: f.duration.as_millis() as u64,
-        upstream_duration_ms: f.upstream_duration.map(|d| d.as_millis() as u64),
+        attempt_duration_ms: f.attempt_duration.map(|d| d.as_millis() as u64),
+        upstream_ttfb_ms: f.attempt_ttfb.map(|d| d.as_millis() as u64),
+        upstream_duration_ms: f.attempt_duration.map(|d| d.as_millis() as u64),
         status_rewritten_from: f.status_rewritten_from,
     }
 }

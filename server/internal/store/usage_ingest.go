@@ -21,6 +21,7 @@ type pricedUsage struct {
 // upstream UUID; the global row carries no upstream override.
 type priceProfile struct {
 	Input, Cached, CacheWrite, AudioIn, AudioOut, Reasoning, Output *string
+	ImageIn, CachedImageIn, ImageOut                                *string
 	RevisionID                                                      *string
 	Tiers                                                           []cost.Tier
 	Overrides                                                       map[string]priceProfile
@@ -30,6 +31,7 @@ func (p priceProfile) Prices() cost.Prices {
 	return cost.Prices{
 		Input: p.Input, Cached: p.Cached, CacheWrite: p.CacheWrite,
 		AudioIn: p.AudioIn, AudioOut: p.AudioOut, Reasoning: p.Reasoning, Output: p.Output,
+		ImageIn: p.ImageIn, CachedImageIn: p.CachedImageIn, ImageOut: p.ImageOut,
 	}
 }
 
@@ -65,9 +67,10 @@ insert into usage_events (
  endpoint, requested_model, resolved_model, upstream_model, stream, http_status, status_rewritten_from, outcome,
  error_class, error_code, error_message, attempt_count, text_input_tokens, text_output_tokens, input_tokens, cached_input_tokens,
  cache_write_tokens, audio_input_tokens, audio_output_tokens, output_tokens,
- reasoning_tokens, total_tokens, cost_usd, price_revision_id, ttft_ms, upstream_ttfb_ms, duration_ms, upstream_duration_ms,
+ image_input_tokens, cached_image_input_tokens, image_output_tokens,
+ reasoning_tokens, total_tokens, cost_usd, price_revision_id, ttft_ms, attempt_ttfb_ms, duration_ms, attempt_duration_ms,
  request_bytes, response_bytes, egress_mode, egress_proxy_id,
- request_count, success_count, failure_count
+ prompt_cache_key, request_count, success_count, failure_count
 )
 select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  e.downstream_key_id, e.upstream_id, e.endpoint, e.requested_model, e.resolved_model,
@@ -75,9 +78,11 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  e.error_class, e.error_code, e.error_message, e.attempt_count,
  e.text_input_tokens, e.text_output_tokens, e.input_tokens, e.cached_input_tokens,
  e.cache_write_tokens, e.audio_input_tokens, e.audio_output_tokens, e.output_tokens,
+ e.image_input_tokens, e.cached_image_input_tokens, e.image_output_tokens,
  e.reasoning_tokens, e.total_tokens, e.cost_usd, e.price_revision_id,
- e.ttft_ms, e.upstream_ttfb_ms, e.duration_ms, e.upstream_duration_ms,
+ e.ttft_ms, e.attempt_ttfb_ms, e.duration_ms, e.attempt_duration_ms,
  e.request_bytes, e.response_bytes, e.egress_mode, e.egress_proxy_id,
+ e.prompt_cache_key,
  -- The gateway always reports one request per event and never sends these
  -- counters, so a missing key must fall back to the per-call shape instead of
  -- overriding the column defaults with NULL through jsonb_to_recordset.
@@ -91,9 +96,11 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  error_code text, error_message text, attempt_count int, text_input_tokens bigint, text_output_tokens bigint,
  input_tokens bigint, cached_input_tokens bigint,
  cache_write_tokens bigint, audio_input_tokens bigint, audio_output_tokens bigint,
+ image_input_tokens bigint, cached_image_input_tokens bigint, image_output_tokens bigint,
  output_tokens bigint, reasoning_tokens bigint, total_tokens bigint, cost_usd numeric(14,6), price_revision_id uuid,
- ttft_ms int, upstream_ttfb_ms int, duration_ms int, upstream_duration_ms int, request_bytes bigint,
+ ttft_ms int, attempt_ttfb_ms int, duration_ms int, attempt_duration_ms int, request_bytes bigint,
  response_bytes bigint, egress_mode text, egress_proxy_id uuid,
+ prompt_cache_key text,
  request_count bigint, success_count bigint, failure_count bigint
 )
 order by e.event_id
@@ -104,6 +111,8 @@ const usagePriceQuery = `select coalesce((select jsonb_object_agg(model_id,jsonb
  'Input',input_usd_per_mtok::text,'Cached',cached_input_usd_per_mtok::text,
  'CacheWrite',cache_write_usd_per_mtok::text,'AudioIn',audio_input_usd_per_mtok::text,
  'AudioOut',audio_output_usd_per_mtok::text,'Reasoning',reasoning_usd_per_mtok::text,'Output',output_usd_per_mtok::text,
+ 'ImageIn',image_input_usd_per_mtok::text,'CachedImageIn',cached_image_input_usd_per_mtok::text,
+ 'ImageOut',image_output_usd_per_mtok::text,
  'Tiers',coalesce((select jsonb_agg(jsonb_build_object(
    'threshold_tokens',(t->>'threshold_tokens')::bigint,
    'input_usd_per_mtok',t->>'input_usd_per_mtok',
@@ -112,15 +121,21 @@ const usagePriceQuery = `select coalesce((select jsonb_object_agg(model_id,jsonb
    'audio_input_usd_per_mtok',t->>'audio_input_usd_per_mtok',
    'audio_output_usd_per_mtok',t->>'audio_output_usd_per_mtok',
    'reasoning_usd_per_mtok',t->>'reasoning_usd_per_mtok',
-   'output_usd_per_mtok',t->>'output_usd_per_mtok'))
+   'output_usd_per_mtok',t->>'output_usd_per_mtok',
+   'image_input_usd_per_mtok',t->>'image_input_usd_per_mtok',
+   'cached_image_input_usd_per_mtok',t->>'cached_image_input_usd_per_mtok',
+   'image_output_usd_per_mtok',t->>'image_output_usd_per_mtok'))
   from jsonb_array_elements(tiers) t), '[]'::jsonb),
  'RevisionID',billing_revision_id::text,'Overrides',coalesce(overrides,'{}'::jsonb)))
  from (select m.model_id,r.input_usd_per_mtok,r.cached_input_usd_per_mtok,r.cache_write_usd_per_mtok,
    r.audio_input_usd_per_mtok,r.audio_output_usd_per_mtok,r.reasoning_usd_per_mtok,r.output_usd_per_mtok,r.tiers,m.billing_revision_id,
+   r.image_input_usd_per_mtok,r.cached_image_input_usd_per_mtok,r.image_output_usd_per_mtok,
   (select jsonb_object_agg(mp.upstream_id::text,jsonb_build_object(
     'Input',mp.input_usd_per_mtok::text,'Cached',mp.cached_input_usd_per_mtok::text,
     'CacheWrite',mp.cache_write_usd_per_mtok::text,'AudioIn',mp.audio_input_usd_per_mtok::text,
     'AudioOut',mp.audio_output_usd_per_mtok::text,'Reasoning',mp.reasoning_usd_per_mtok::text,'Output',mp.output_usd_per_mtok::text,
+    'ImageIn',mp.image_input_usd_per_mtok::text,'CachedImageIn',mp.cached_image_input_usd_per_mtok::text,
+    'ImageOut',mp.image_output_usd_per_mtok::text,
     'Tiers',coalesce((select jsonb_agg(jsonb_build_object(
       'threshold_tokens',(t->>'threshold_tokens')::bigint,
       'input_usd_per_mtok',t->>'input_usd_per_mtok',
@@ -129,7 +144,10 @@ const usagePriceQuery = `select coalesce((select jsonb_object_agg(model_id,jsonb
       'audio_input_usd_per_mtok',t->>'audio_input_usd_per_mtok',
       'audio_output_usd_per_mtok',t->>'audio_output_usd_per_mtok',
       'reasoning_usd_per_mtok',t->>'reasoning_usd_per_mtok',
-      'output_usd_per_mtok',t->>'output_usd_per_mtok'))
+      'output_usd_per_mtok',t->>'output_usd_per_mtok',
+      'image_input_usd_per_mtok',t->>'image_input_usd_per_mtok',
+      'cached_image_input_usd_per_mtok',t->>'cached_image_input_usd_per_mtok',
+      'image_output_usd_per_mtok',t->>'image_output_usd_per_mtok'))
      from jsonb_array_elements(mp.tiers) t), '[]'::jsonb),
     'RevisionID',mp.price_revision_id::text))
    from model_prices mp where mp.model_id=m.model_id) as overrides
@@ -247,6 +265,7 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 					Input: e.InputTokens, Cached: e.CachedInputTokens, CacheWrite: e.CacheWriteTokens,
 					AudioIn: e.AudioInputTokens, AudioOut: e.AudioOutputTokens,
 					Reasoning: e.ReasoningTokens, Output: e.OutputTokens,
+					ImageIn: e.ImageInputTokens, CachedImageIn: e.CachedImageInputTokens, ImageOut: e.ImageOutputTokens,
 				}
 				priced, ok := cost.Calculate(effective.Prices(), effective.Tiers, u)
 				if !ok && u.TextInput != nil && u.TextOutput != nil {
@@ -297,4 +316,3 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 	}
 	return result, nil
 }
-

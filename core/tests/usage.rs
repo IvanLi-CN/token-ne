@@ -1,4 +1,7 @@
+use std::time::Duration;
+use token_ne_core::proxy::commit::{ForwardingFacts, Outcome};
 use token_ne_core::proxy::usage::UsageEvent;
+use token_ne_core::proxy::usage::assemble;
 
 fn event() -> UsageEvent {
     let fixture: serde_json::Value =
@@ -17,7 +20,15 @@ fn fixture_usage_event_is_body_free_and_compatible() {
         serde_json::from_value(fixture["payload"]["events"][0].clone()).unwrap();
     assert_eq!(event.input_tokens, Some(1200));
     assert_eq!(event.ttft_ms, Some(420));
+    assert_eq!(event.attempt_ttfb_ms, Some(380));
+    assert_eq!(event.attempt_duration_ms, Some(5000));
+    assert_eq!(event.upstream_ttfb_ms, Some(380));
+    assert_eq!(event.upstream_duration_ms, Some(5000));
     let encoded = serde_json::to_string(&event).unwrap();
+    assert!(encoded.contains("\"attempt_ttfb_ms\""));
+    assert!(encoded.contains("\"attempt_duration_ms\""));
+    assert!(encoded.contains("\"upstream_ttfb_ms\""));
+    assert!(encoded.contains("\"upstream_duration_ms\""));
     assert!(!encoded.contains("prompt"));
     assert!(!encoded.contains("headers"));
 }
@@ -35,9 +46,73 @@ fn preserves_event_fidelity_and_bounds_safe_error_fields() {
     assert_eq!(event.cached_input_tokens, Some(800));
     assert_eq!(event.reasoning_tokens, Some(120));
     assert_eq!(event.upstream_ttfb_ms, Some(380));
+    assert_eq!(event.attempt_ttfb_ms, Some(380));
     assert_eq!(event.duration_ms, 5300);
     assert_eq!(event.upstream_duration_ms, Some(5000));
+    assert_eq!(event.attempt_duration_ms, Some(5000));
     assert!(event.error_message.as_ref().unwrap().len() > 1024);
+}
+
+fn facts() -> ForwardingFacts {
+    ForwardingFacts {
+        request_id: "req".into(),
+        downstream_key_id: "key".into(),
+        endpoint: "/v1/chat/completions".into(),
+        requested_model: "model".into(),
+        resolved_model: None,
+        upstream_id: None,
+        egress_proxy_id: None,
+        upstream_model: None,
+        prompt_cache_key: None,
+        stream: true,
+        attempts: 1,
+        status: Some(200),
+        status_rewritten_from: None,
+        request_bytes: 0,
+        response_bytes: 0,
+        attempt_ttfb: Some(Duration::from_millis(12)),
+        attempt_duration: Some(Duration::from_millis(34)),
+        ttft: Some(Duration::from_millis(5)),
+        duration: Duration::from_millis(56),
+        usage: None,
+        outcome: Outcome::Success,
+        error_class: None,
+        error_code: None,
+        error_message: None,
+    }
+}
+
+#[test]
+fn assemble_dual_writes_latency_scopes() {
+    let event = assemble(&facts(), "instance");
+    assert_eq!(event.attempt_ttfb_ms, Some(12));
+    assert_eq!(event.attempt_ttfb_ms, event.upstream_ttfb_ms);
+    assert_eq!(event.attempt_duration_ms, Some(34));
+    assert_eq!(event.attempt_duration_ms, event.upstream_duration_ms);
+    let value = serde_json::to_value(&event).unwrap();
+    for key in [
+        "attempt_ttfb_ms",
+        "attempt_duration_ms",
+        "upstream_ttfb_ms",
+        "upstream_duration_ms",
+    ] {
+        assert!(value.get(key).is_some(), "missing {key}");
+    }
+
+    let mut nonstream = facts();
+    nonstream.stream = false;
+    let event = assemble(&nonstream, "instance");
+    assert_eq!(event.ttft_ms, None);
+    assert_eq!(event.attempt_ttfb_ms, Some(12));
+
+    let mut without_first_byte = facts();
+    without_first_byte.attempt_ttfb = None;
+    without_first_byte.outcome = Outcome::UpstreamError;
+    let event = assemble(&without_first_byte, "instance");
+    assert_eq!(event.attempt_ttfb_ms, None);
+    assert_eq!(event.upstream_ttfb_ms, None);
+    assert_eq!(event.attempt_duration_ms, Some(34));
+    assert_eq!(event.upstream_duration_ms, Some(34));
 }
 
 #[tokio::test]
@@ -136,4 +211,16 @@ async fn mock_control_plane_202_ack_503_retry_and_422_isolation() {
     assert_eq!(keys[0], keys[1]);
     assert_ne!(keys[1], keys[2]);
     server.abort();
+}
+
+#[test]
+fn usage_event_serializes_prompt_cache_key_only_when_present() {
+    let mut event = event();
+    event.prompt_cache_key = Some("conv-42".into());
+    let value = serde_json::to_value(&event).unwrap();
+    assert_eq!(value["prompt_cache_key"], serde_json::json!("conv-42"));
+
+    event.prompt_cache_key = None;
+    let value = serde_json::to_value(&event).unwrap();
+    assert!(value.get("prompt_cache_key").is_none());
 }

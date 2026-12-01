@@ -340,6 +340,17 @@ func (r *Runtime) Admit(ctx context.Context, instances []instanceRow) ([]caddy.B
 			errorsSeen = append(errorsSeen, fmt.Errorf("%w: %s binds egress proxies but the core does not declare %s", ErrFeature, i.ID, FeatureEgressProxy))
 			continue
 		}
+		// The same rule covers image generation: a deployment that offers images
+		// must not keep a core that cannot serve them in the pool, because the
+		// deployment cannot honour its own contract without it.
+		imagesGated := snapshot.ImagesEnabled && !declaresFeature(status.Features, FeatureImages)
+		if imagesGated && i.Weight > 0 {
+			if err := r.recordImageDenial(ctx, i.ID); err != nil {
+				errorsSeen = append(errorsSeen, err)
+			}
+			errorsSeen = append(errorsSeen, fmt.Errorf("%w: %s enables image generation but the core does not declare %s", ErrFeature, i.ID, FeatureImages))
+			continue
+		}
 		if e = r.applySnapshot(ctx, i, snapshot, status); e != nil {
 			errorsSeen = append(errorsSeen, e)
 			continue
@@ -381,6 +392,13 @@ func declaresFeature(declared []string, name string) bool {
 // carries a proxy endpoint or credential.
 func (r *Runtime) recordEgressDenial(ctx context.Context, instance string) error {
 	_, e := r.database().Exec(ctx, `update core_instances set lifecycle_error='egress proxy bindings require the egress_proxy capability',updated_at=now() where id=$1`, instance)
+	return e
+}
+
+// recordImageDenial persists why a core keeps no positive weight while the
+// deployment offers image generation it cannot serve.
+func (r *Runtime) recordImageDenial(ctx context.Context, instance string) error {
+	_, e := r.database().Exec(ctx, `update core_instances set lifecycle_error='image generation requires the images capability',updated_at=now() where id=$1`, instance)
 	return e
 }
 

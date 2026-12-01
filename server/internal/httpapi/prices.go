@@ -67,6 +67,9 @@ func validateBillingFields(prefix string, b store.Billing) []Detail {
 		{"audio_output_usd_per_mtok", b.AudioOut},
 		{"reasoning_usd_per_mtok", b.Reasoning},
 		{"output_usd_per_mtok", b.Output},
+		{"image_input_usd_per_mtok", b.ImageIn},
+		{"cached_image_input_usd_per_mtok", b.CachedImageIn},
+		{"image_output_usd_per_mtok", b.ImageOut},
 	} {
 		if f.v != nil && (*f.v < 0 || *f.v >= 100000000 || math.IsNaN(*f.v) || math.IsInf(*f.v, 0)) {
 			return detail(prefix+f.name, "must be a nonnegative numeric(14,6) value")
@@ -91,6 +94,9 @@ func validateBillingFields(prefix string, b store.Billing) []Detail {
 			{"audio_output_usd_per_mtok", tier.AudioOut},
 			{"reasoning_usd_per_mtok", tier.Reasoning},
 			{"output_usd_per_mtok", tier.Output},
+			{"image_input_usd_per_mtok", tier.ImageIn},
+			{"cached_image_input_usd_per_mtok", tier.CachedImageIn},
+			{"image_output_usd_per_mtok", tier.ImageOut},
 		} {
 			if f.v != nil && (*f.v < 0 || *f.v >= 100000000 || math.IsNaN(*f.v) || math.IsInf(*f.v, 0)) {
 				return detail(path+"."+f.name, "must be a nonnegative numeric(14,6) value")

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, useRef, useState } from "react";
 import { Button, Input, PageTitle } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { modelsApi } from "../../features/models/api";
@@ -38,6 +38,11 @@ export default function RequestsPage() {
   });
   const rows = list.isSuccess ? list.data.data : [];
   const success = rows.filter((row) => row.outcome === "success").length;
+  const stats: Array<[label: string, value: number, color: string]> = [
+    ["当前页请求", rows.length, "var(--series-1, var(--primary))"],
+    ["成功", success, "var(--success)"],
+    ["其他结果", rows.length - success, "var(--series-5, var(--primary))"],
+  ];
   function applyFilters(nextRange: TimeRange, criteria: Criteria) {
     setFilters({ ...rangeWindow(nextRange), ...criteria });
     setCursors([null]);
@@ -69,17 +74,11 @@ export default function RequestsPage() {
             <p className="muted">随当前页与筛选条件变化。</p>
           </div>
         </div>
-        <dl className="stats-strip">
-          {[
-            ["当前页请求", rows.length],
-            ["成功", success],
-            ["其他结果", rows.length - success],
-          ].map(([label, value]) => (
-            <div key={label}>
+        <dl className="stats-strip stats-strip-tinted">
+          {stats.map(([label, value, color]) => (
+            <div key={label} style={{ "--stat-color": color } as CSSProperties}>
               <dt>{label}</dt>
-              <dd className="tabular-nums">
-                {list.isSuccess ? displayNumber(Number(value)) : "—"}
-              </dd>
+              <dd className="tabular-nums">{list.isSuccess ? displayNumber(value) : "—"}</dd>
             </div>
           ))}
         </dl>

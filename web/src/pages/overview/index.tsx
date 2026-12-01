@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { type CSSProperties, lazy, Suspense, useRef, useState } from "react";
 import { Link } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import {
@@ -41,11 +41,40 @@ function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstr
     ...polling,
   });
   const title = group === "model" ? "按模型" : "按上游";
+  const hueByKey = useRef(new Map<string, number>());
+  const rows = query.data ?? [];
+  // Hues stick to a category key for the session; a new key takes the next
+  // role, so a poll that reorders the table cannot repaint existing rows.
+  const columns = groupColumns.map((column) =>
+    column.key !== "key"
+      ? column
+      : {
+          ...column,
+          cell: (row: UsageGroup) => {
+            let index = hueByKey.current.get(row.key);
+            if (index === undefined) {
+              index = hueByKey.current.size % 5;
+              hueByKey.current.set(row.key, index);
+            }
+            const series = index + 1;
+            return (
+              <>
+                <span
+                  className="series-dot"
+                  style={{ background: `var(--series-${series}, var(--primary))` }}
+                  aria-hidden="true"
+                />
+                {row.key}
+              </>
+            );
+          },
+        },
+  );
   return (
     <DataTable
       caption={title}
-      columns={groupColumns}
-      rows={query.data ?? []}
+      columns={columns}
+      rows={rows}
       rowKey={(row) => row.key}
       loading={query.isPending}
       error={query.error?.message}
@@ -83,12 +112,16 @@ export default function OverviewPage() {
     ...polling,
   });
   const data = summary.isSuccess && summary.data.requests ? summary.data : undefined;
-  const stats = [
-    ["成功率", data?.success_rate == null ? "—" : `${displayNumber(data.success_rate * 100)}%`],
-    ["Token 用量", displayNumber(data?.total_tokens)],
-    ["费用", displayMoney(data?.cost_usd)],
-    ["P95 延迟", displayMs(data?.p95_latency_ms)],
-    ["P95 TTFT", displayMs(data?.p95_ttft_ms)],
+  const stats: Array<[string, string, string]> = [
+    [
+      "成功率",
+      data?.success_rate == null ? "—" : `${displayNumber(data.success_rate * 100)}%`,
+      "var(--success)",
+    ],
+    ["Token 用量", displayNumber(data?.total_tokens), "var(--series-2, var(--primary))"],
+    ["费用", displayMoney(data?.cost_usd), "var(--series-3, var(--accent))"],
+    ["P95 延迟", displayMs(data?.p95_latency_ms), "var(--series-4, var(--primary))"],
+    ["P95 TTFT", displayMs(data?.p95_ttft_ms), "var(--series-5, var(--primary))"],
   ];
   return (
     <>
@@ -148,9 +181,9 @@ export default function OverviewPage() {
             )}
           </div>
         )}
-        <dl className="stats-strip gap-y-3">
-          {stats.map(([label, value]) => (
-            <div key={label}>
+        <dl className="stats-strip stats-strip-tinted gap-y-3">
+          {stats.map(([label, value, color]) => (
+            <div key={label} style={{ "--stat-color": color } as CSSProperties}>
               <dt>{label}</dt>
               <dd className="whitespace-nowrap tabular-nums">{value}</dd>
             </div>

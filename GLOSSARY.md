@@ -193,12 +193,12 @@ _Avoid_: Output tokens, plain output
 _Avoid_: Token breakdown, token split
 
 **TTFT**:
-从请求进入网关到下游收到首个语义增量的耗时；它是端到端口径，包含排队、选路与建连，只在流式请求上存在。
+从请求进入网关到下游收到首个语义增量的耗时；它是请求级口径，包含排队、选路、建连与重试，只在流式请求上存在。
 _Avoid_: First byte, upstream latency, TTFB
 
 **Upstream TTFB**:
-从单次上游尝试开始到收到上游首字节的耗时；它与 **TTFT** 的差别是起点，不是方向，两者都测上游。
-_Avoid_: TTFT, downstream latency
+从产生终态的那次上游尝试开始到收到该尝试上游首字节的耗时；它是尝试级口径，与 **TTFT** 的差别是起点和终点，不是方向。
+_Avoid_: TTFT, downstream latency, request TTFB
 
 **Force drain**:
 常规排水等待超限后强制停止实例的操作；会中断在途流，只作为例外使用并留下审计记录。
@@ -283,6 +283,38 @@ _Avoid_: Sync job, migration run
 **Zero proof**:
 排水完成后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例正常停止；自动销毁与手工 prune 共用这一判据。
 _Avoid_: Last heartbeat, assumed empty spool
+
+**Live view** (实时视图):
+展示在途请求、近期完成事件与运行态的实时管理页面；不承担历史区间分析。
+_Avoid_: Dashboard, real-time report
+
+**Live channel** (实时通道):
+已认证的单一 SSE 连接，按 topic 下发 snapshot、SSE replay 帧与 live 更新；SSE replay 复用有界内存环，不是**Replay**。
+_Avoid_: WebSocket, polling stream, spool replay
+
+**In-flight request** (在途请求):
+已进入**Core**、尚未到达终态的下游请求。
+_Avoid_: Active call, running request
+
+**Active snapshot** (活跃快照):
+某个**Core**当前在途请求的有界只读列表；属于瞬时观测，不持久化。
+_Avoid_: Live table, dump
+
+**Working set** (工作集):
+**Live view**默认展示的在途请求与最近 5 分钟完成事件集合。
+_Avoid_: Cache, retention window
+
+**Live conversation** (实时会话):
+共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体。缺失 `prompt_cache_key` 时每个请求各自成为一个**Live conversation**。
+_Avoid_: Session, chat history
+
+**Prompt cache key**:
+下游请求携带的缓存提示键，仅作为**Live conversation**的聚合标识，不含正文。
+_Avoid_: Conversation ID, session ID
+
+**Data freshness** (数据新鲜度):
+事件发生到出现在**Live view**之间的时效；以最后事件时间、摄入延迟和连接状态表达。
+_Avoid_: Latency, freshness score
 
 **Web demo**:
 用正式 App 树、正式路由与正式组件运行在 mock 运行时上的可体验管理面；不连接控制面、数据库、Docker、Caddy 或 Xray。

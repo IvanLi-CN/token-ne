@@ -104,10 +104,16 @@ export function RequestDrawer({
                   <Details
                     title="延迟"
                     rows={[
-                      ["TTFT", displayMs(row.ttft_ms)],
+                      ["TTFT（请求级）", displayMs(row.ttft_ms)],
                       ["总耗时", displayMs(row.duration_ms)],
-                      ["上游 TTFB", displayMs(row.upstream_ttfb_ms)],
-                      ["上游总耗时", displayMs(row.upstream_duration_ms)],
+                      [
+                        "首字节（终态尝试）",
+                        displayMs(row.attempt_ttfb_ms ?? row.upstream_ttfb_ms),
+                      ],
+                      [
+                        "上游耗时（终态尝试）",
+                        displayMs(row.attempt_duration_ms ?? row.upstream_duration_ms),
+                      ],
                     ]}
                   />
                   <Details

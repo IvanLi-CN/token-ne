@@ -1,4 +1,5 @@
 use crate::config::{Config, ConfigCache, ConfigError, ValidationOptions};
+use crate::live::{LiveRegistry, LiveSnapshot};
 use crate::spool::{Spool, SpoolStats};
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
@@ -57,12 +58,16 @@ pub struct AppliedConfig {
 pub struct CoreState {
     pub instance_id: String,
     pub options: StateOptions,
+    /// In-flight requests for `GET /internal/v1/live`; metadata only.
+    pub live: Arc<LiveRegistry>,
     current: RwLock<Option<Arc<AppliedConfig>>>,
     pub draining: AtomicBool,
     pub inflight: AtomicU64,
     keys: Mutex<HashMap<String, u64>>,
     pub signature_invalid_total: AtomicU64,
     pub requests_total: AtomicU64,
+    /// 按端点标签分类的请求计数；顺序与 `telemetry::ENDPOINTS` 一致。
+    pub endpoint_requests: [AtomicU64; crate::telemetry::ENDPOINTS.len()],
     /// Requests whose name matched neither a route rule nor a system model.
     /// Distinct from `model_not_allowed`, which means the name resolved but the
     /// key may not use it.
@@ -78,15 +83,18 @@ pub struct CoreState {
 }
 impl CoreState {
     pub fn new(instance_id: String, options: StateOptions) -> Arc<Self> {
+        let live = Arc::new(LiveRegistry::new(instance_id.clone()));
         Arc::new(Self {
             instance_id,
             options,
+            live,
             current: RwLock::new(None),
             draining: AtomicBool::new(false),
             inflight: AtomicU64::new(0),
             keys: Mutex::new(HashMap::new()),
             signature_invalid_total: AtomicU64::new(0),
             requests_total: AtomicU64::new(0),
+            endpoint_requests: std::array::from_fn(|_| AtomicU64::new(0)),
             model_not_found_total: AtomicU64::new(0),
             route_table_absent_total: AtomicU64::new(0),
             spool: Mutex::new(None),
@@ -95,6 +103,16 @@ impl CoreState {
     }
     pub fn snapshot(&self) -> Option<Arc<AppliedConfig>> {
         self.current.read().expect("config lock poisoned").clone()
+    }
+    pub fn live_snapshot(&self) -> LiveSnapshot {
+        self.live.snapshot()
+    }
+    /// 认证通过即计一次数据面请求，并按端点标签分开累计。
+    pub fn count_request(&self, path: &str) {
+        self.requests_total.fetch_add(1, Ordering::Relaxed);
+        if let Some(index) = crate::telemetry::endpoint_index(path) {
+            self.endpoint_requests[index].fetch_add(1, Ordering::Relaxed);
+        }
     }
     pub fn attach_spool(&self, spool: Arc<Spool>) {
         *self.spool.lock().expect("spool lock poisoned") = Some(spool);

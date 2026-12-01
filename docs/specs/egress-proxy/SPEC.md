@@ -153,7 +153,7 @@
 ## Related ADRs
 
 - [ADR 0013：运行时管理的核心生命周期](../../adr/0013-runtime-managed-core-lifecycle.md)
-- [ADR 0021：代理订阅库存复用出站代理并延迟分配端口](../../adr/0021-proxy-subscription-inventory-reuses-egress-profiles.md)
+- [ADR 0025：代理订阅库存复用出站代理并延迟分配端口](../../adr/0025-proxy-subscription-inventory-reuses-egress-profiles.md)
 
 ## Visual Evidence
 

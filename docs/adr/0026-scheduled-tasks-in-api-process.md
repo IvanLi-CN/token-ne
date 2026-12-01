@@ -1,8 +1,8 @@
-# ADR 0022: 计划任务在 API 进程内用数据库租约调度
+# ADR 0026: 计划任务在 API 进程内用数据库租约调度
 
 ## Status
 
-Superseded by [ADR 0024](./0024-scheduled-task-cron.md) for the scheduling model: per-subscription task granularity, interval-only triggers, and the editable per-subscription frequency. ADR 0024 replaces them with one global subscription-update task, five-field UTC cron, and a shared frequency edited from both the subscription page and the task page. The database lease, 30-second in-process ticker, backoff and run-history decisions in this ADR remain in force.
+Superseded by [ADR 0027](./0027-scheduled-task-cron.md) for the scheduling model: per-subscription task granularity, interval-only triggers, and the editable per-subscription frequency. ADR 0027 replaces them with one global subscription-update task, five-field UTC cron, and a shared frequency edited from both the subscription page and the task page. The database lease, 30-second in-process ticker, backoff and run-history decisions in this ADR remain in force.
 
 ## Context
 

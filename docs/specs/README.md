@@ -38,3 +38,5 @@
 |feature-switches|active|已实现|`feature-switches/SPEC.md`|-|功能配置中心、点分层功能 key、价格同步开关与开发阶段开关删除|
 |usage-analytics|active|已实现迁移、成本去减法、历史导入与 /stats 分析页；真实数据库回填待验证|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与独立分析页|
 |proxy-subscription|active|已实现控制面、三种格式导入、订阅刷新、全局计划任务与 UI；真实 XP/Xray/Compose 端到端验证待部署环境|`proxy-subscription/SPEC.md`|-|XP 三种格式导入、订阅计划刷新、延迟端口分配、XHTTP/XMUX 与系统 → 代理|
+|realtime-dashboard|active|未开始；需求契约已落|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界|
+|image-generation|active|核心、控制面与 Web 已实现；迁移与 e2e 已通过 CI，真实上游生图待实机验证|`image-generation/SPEC.md`|-|OpenAI Images API 与 Responses image tool、图像 token 维度与价格列|

@@ -28,7 +28,8 @@
 核心还声明：
 
 - `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`。
-  第二期新增 `model_name_routing`、`upstream_model_policy` 和 `egress_proxy`；未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+  第二期新增 `model_name_routing`、`upstream_model_policy` 和 `egress_proxy`；生图能力使用可选能力 `images`。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+  实时能力新增 `live_snapshot`；未声明的旧核心继续服务，但控制面不请求其活跃快照。
 - `build`：版本、commit、构建时间。
 - `config_schema_min` / `config_schema_max`：支持的配置 schema 范围。
 
@@ -107,7 +108,7 @@
   "protocol_version": 1,
   "config_schema_min": 2,
   "config_schema_max": 2,
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy"],
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy", "live_snapshot", "images"],
   "version": "0.2.0",
   "build": {
     "commit": "abc123",
@@ -229,6 +230,8 @@ Idempotency-Key: <batch_id>
         "reasoning_tokens": 120,
         "total_tokens": 1550,
         "ttft_ms": 420,
+        "attempt_ttfb_ms": 380,
+        "attempt_duration_ms": 5000,
         "upstream_ttfb_ms": 380,
         "duration_ms": 5300,
         "upstream_duration_ms": 5000,
@@ -248,6 +251,7 @@ Idempotency-Key: <batch_id>
 - `413 payload_too_large`：超过请求体上限或 1000 条事件上限。
 - `422 validation_failed`：语义、范围、引用或重复 ID 错误；`details[].path` 必须定位到 `events[<index>].<field>`。核心必须隔离/丢弃单条无效事件，重新组批发送剩余事件，推进连续确认位点，并增加 `usage_send_total{result="dropped"}` 和告警；不得让一个永久失败的批次阻塞 spool。无法定位到单条事件时返回 `400`，核心不得推进位点。
 - `429` / `503`：背压或存储不可用，带 `Retry-After`；核心保留 spool 并重试。
+- `prompt_cache_key` 是可选元数据。核心与控制面 MUST 在 schema 校验前把空串归一化为 `null`、把超过 256 字符的值截断到 256 字符；控制面 MUST NOT 仅因该字段拒绝整条事件，也 MUST NOT 让它参与费用或权限计算。
 
 ### `PUT /internal/v1/cores/{instance_id}/heartbeat`
 
@@ -284,7 +288,7 @@ Idempotency-Key: <batch_id>
     },
     "draining": false,
     "started_at": "2026-11-21T09:00:00Z",
-    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy"]
+    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy", "live_snapshot"]
   }
 }
 ```
@@ -294,6 +298,41 @@ Idempotency-Key: <batch_id>
 ### `GET /internal/v1/status`
 
 核心提供给控制面的状态接口，返回与心跳 payload 完全相同的字段集合。控制面排水时轮询 `inflight` 和 `spool.unacked_events`。
+
+### `GET /internal/v1/live`
+
+核心提供给控制面的只读活跃快照，使用控制面 Token 认证。响应包含最多 200 条在途记录（`active`）、溢出计数（`overflow`）与采集时间（`captured_at`）；每条记录至少含 `request_id`、`instance_id`、`downstream_key_id`、可选 `prompt_cache_key`、`requested_model`、`resolved_model`、`upstream_id`、`upstream_model`、`phase`、`started_at`、`ttft_ms`、`attempt_count`、`request_bytes`、`response_bytes`、`egress_mode`、`egress_proxy_id` 与 `error_class`。`phase` 只允许 `queued`、`requesting`、`responding`；`request_bytes`/`response_bytes` 是当前观测值，可能继续增长。
+
+```json
+{
+  "instance_id": "0193f0c2-7b1a-7c3e-9f00-000000000002",
+  "captured_at": "2026-11-21T10:00:00Z",
+  "overflow": 0,
+  "active": [
+    {
+      "request_id": "req_0193f0c2-7b1a-7c3e-9f00-000000000005",
+      "instance_id": "0193f0c2-7b1a-7c3e-9f00-000000000002",
+      "downstream_key_id": "0193f0c2-7b1a-7c3e-9f00-000000000003",
+      "prompt_cache_key": null,
+      "requested_model": "gpt-5",
+      "resolved_model": "gpt-5",
+      "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+      "upstream_model": "gpt-5-2026-xx",
+      "phase": "responding",
+      "started_at": "2026-11-21T09:59:59Z",
+      "ttft_ms": 420,
+      "attempt_count": 1,
+      "request_bytes": 2048,
+      "response_bytes": 0,
+      "egress_mode": "direct",
+      "egress_proxy_id": null,
+      "error_class": null
+    }
+  ]
+}
+```
+
+该端点不写 spool、不持久化、不改变配置 revision 或用量终态合同；超出上限时保留最近 200 条并递增 `overflow`。控制面每 500ms 拉取每个声明 `live_snapshot` 的实例，按 `request_id` 做差量后广播；快照中消失且没有终态事件的记录标记为未知并在 5 秒后移除。
 
 ### 无版本健康检查
 
@@ -315,7 +354,8 @@ Idempotency-Key: <batch_id>
     "embeddings": true,
     "status_rewrite": true,
     "stream_usage_injection": true,
-    "egress_proxy": false
+    "egress_proxy": false,
+    "images": false
   },
   "downstream_keys": [],
   "models": [],
@@ -368,7 +408,7 @@ Idempotency-Key: <batch_id>
 - `message_id`、`event_id` 必须是 UUIDv7；`request_id` 是 1 到 128 字符的关联字符串，允许客户端复用；`instance_id`、`downstream_key_id`、`upstream_id` 必须是配置中的规范 UUID。不得使用 `key_...`/`up_...` 等展示前缀作为线上 ID。
 - 同一标识在路径、请求头和请求体中出现时，必须逐字节一致：`instance_id`（路径/`X-Token-Ne-Instance-Id`/body）、`revision`（`X-Token-Ne-Config-Revision`/body）、`batch_id`（`Idempotency-Key`/payload）。不一致返回 `400`，不得应用配置或去重。
 - `sent_at`、`occurred_at` 必须是 UTC RFC3339；未来时间超过 5 分钟拒绝。
-- 字符串长度：模型名 256、端点 256、错误消息 1024、名称 128。
+- 字符串长度：模型名 256、端点 256、错误消息 1024、名称 128、`prompt_cache_key` 256（由生产方归一化/截断）。
 - 数值：token 非负且不超过 `i64`；耗时非负且不超过 24 小时；权重 0 到 10000。
 - 重复 ID：同一批次内重复 `event_id` 拒绝；配置内重复 Key/上游 UUID/`model_id`/能力关系拒绝。
 
@@ -377,10 +417,11 @@ Idempotency-Key: <batch_id>
 - `instance_id` 必须与路径、`X-Token-Ne-Instance-Id` 和请求体中的值逐字节一致。
 - `revision` 必须大于已应用 revision；相同且请求体字节与已应用版本完全一致返回 `200`（幂等重放），相同但内容不同返回 `409 stale_revision`，更低返回 `409 stale_revision`。比较不依赖可选签名；核心保留已应用 revision 的原始字节或 SHA-256。
 - `config_schema_version` 必须在核心声明的范围内。
-- `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy` 和 `egress_proxy` 与配置字段绑定对应关系，见下三条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。控制面不得向未声明能力的核心发送依赖该能力的配置。
+- `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `images` 与配置字段或核心能力绑定对应关系，见下几条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。控制面不得向未声明能力的核心发送依赖该能力的配置。
 - 第二期配置用 `features.model_name_routing` 标记 `model_routes`，用 `features.upstream_model_policy` 标记 `upstream_policies`。对应数组非空时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须缺失或为空。标记和配置不符返回 `422`。JSON Schema 之后的语义校验还必须检查 policy 的 `upstream_id` 唯一性、全部引用存在性，以及路由 `glob` 模式和 policy 两个列表的受限 Glob 语法；Glob 仅允许 `*` 与 `?` 作为通配符，区分大小写，拒绝方括号、花括号、反斜线和控制字符。路由与策略对象拒绝未知字段。
 - 第二期配置用 `features.egress_proxy` 标记 `egress_proxies` 和 `upstreams[].egress_proxy_id`。`egress_proxies` 非空或任一上游绑定非空代理时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须为空且绑定必须缺失或为 `null`。快照内部 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `egress_proxies` 或 `upstreams[<index>].egress_proxy_id`。
 - 控制面不得向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游必须连同其 `upstream_models` 关系从该实例的快照中省略，不能把 `egress_proxy_id` 置空后保留该上游。只要部署中存在绑定代理的上游，该核心就不能获得正权重并记录原因。控制面在发布前断言未声明 `egress_proxy` 的实例快照中 `egress_proxies` 为空且所有 `upstreams[].egress_proxy_id` 为空，违反时以 `409 unsupported_feature` 拒绝发布；旧核心不认识该字段，不能依赖它自行拒绝或回退直连。
+- `features.images=true` 表示该实例提供生图端点，只有部署开启 `IMAGE_GENERATION_ENABLED` 且实例在 `/meta` 声明 `images` 时才允许为 `true`；否则必须为 `false`。当部署开启生图时，未声明 `images` 的实例不得获得正权重。快照中的 `image_max_request_body_bytes`、`image_first_byte_timeout_ms`、`image_idle_timeout_ms`、`image_nonstream_inspect_bytes` 和 `image_sse_event_bytes` 是附加限额，旧核心会忽略未知字段。
 - `egress_proxies[].id` 必须唯一，且 schema 与语义校验都要求规范小写 UUID（`format` 在此仅作注解，因此必须带 pattern）；`endpoint` 只允许 `socks5h://<host>:<port>`，主机部分为 DNS 名或带方括号的 IP 字面量，不能包含用户名、密码、路径、查询或片段；对象拒绝未知字段。出站代理总数只由控制面分配的入站端口范围约束，schema 不设固定上限。核心必须以远端 DNS 语义连接该 SOCKS5 端点，不能预先解析上游域名。`enabled` 是控制面计算后的有效路由资格：管理员启用且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded` 或禁用时为 `false`。控制面应保留仍被上游引用的不可用出站代理项，避免悬空引用；运行态恢复后通过新 revision 将 `enabled` 置回 `true`。
 - `upstreams[].egress_proxy_id` 非空时必须引用同一快照中的 `egress_proxies[]`，否则返回 `422`。被禁用代理绑定的上游可以留在配置中，但不得进入候选；core 不得把缺失、禁用或不可用的代理降级为直连，也不得改用其他出站代理。`egress_proxies` 是快照的完整函数，省略某项表示当前没有上游绑定该代理，不能沿用上一份快照；仍被绑定的不可用出站代理必须保留并设置 `enabled=false`。
 - `upstreams[]` 继续允许未知字段以保持前向兼容，因此 `egressProxyId` 之类的拼写错误不会被 JSON Schema 拒绝，而会被当作直连语义。控制面在生成快照前必须按封闭字段集校验上游对象并拒绝这类键；core 只承认 `egress_proxy_id`。
@@ -413,6 +454,8 @@ Idempotency-Key: <batch_id>
 - `input_tokens + output_tokens` 与 `total_tokens` 不一致时，以明细为准并记录告警。
 - `cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens` 是输入明细：包含在 `input_tokens` 内时按子集计费；三者之和大于 `input_tokens` 时视为独立计数（部分 OpenAI 兼容网关按上游原语义上报），控制面按总和计费并记录告警，不因此拒绝事件。核心必须先把 Anthropic 形状的 `input_tokens`（不含 `cache_read_input_tokens`/`cache_creation_input_tokens`）归一化为包含这些明细的总量，再上报。`audio_output_tokens`、`reasoning_tokens` 与 `output_tokens` 同理。
 - `ttft_ms` 由核心保证：`stream=false` 时必须为空；`stream=true` 时可为空（未观测到语义增量）。控制面只校验此可观察约束。
+- `duration_ms`、`ttft_ms`、`attempt_ttfb_ms`、`attempt_duration_ms` 是两组测量区间，不是“上游/下游”两侧的对应物：无前缀字段从请求进入网关起算，带 `attempt_` 前缀的两个延迟字段从产生终态的那次上游尝试起算。`ttft_ms` 止于下游收到首个语义增量，`attempt_ttfb_ms` 止于上游首字节。`attempt_ttfb_ms` 为空表示终态尝试在收到上游响应头前失败（连接、DNS、TLS、首字节超时或请求整体 deadline 中止），或事件根本没有发起上游尝试（`attempt_count=0`）；非流式请求也可以有值。
+- `upstream_ttfb_ms` 与 `upstream_duration_ms` 是 `attempt_ttfb_ms` 与 `attempt_duration_ms` 的兼容别名。核心在同一事件中双写两套字段且值相等；控制面优先 `attempt_*`，只收到旧字段时按旧字段摄入，两者同时存在且不相等返回 `422`。旧字段在主版本提升时删除。
 - `status_rewritten_from` 只在确实发生状态码改写且存在真实上游 HTTP 状态时非空；非空时 `http_status` 必须与它不同且在 100 到 599 之间。连接/DNS/TLS/超时等无上游响应的情况必须为 `null`；控制面不重新执行改写策略。
 
 ## 兼容规则

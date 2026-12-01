@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter } from "react-router";
 import App from "../App";
 import { routes } from "../app/router";
+import { setLiveTransport } from "../features/live/transport";
 import type { ModelFetchState } from "../features/upstreams/binding-editor";
 import { onUnauthorized } from "../lib/api";
 import { loginPath } from "../lib/guards";
@@ -11,6 +12,7 @@ import "../index.css";
 import "./inspector/demo.css";
 import { demoBasename, demoRoutePath } from "./base-path";
 import { InspectorPanel } from "./inspector/panel";
+import { createDemoLiveTransport } from "./mock/live";
 import { installMockTransport } from "./mock/transport";
 import { createDemoRuntime, type DemoRuntime } from "./runtime";
 import {
@@ -35,6 +37,9 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   seedForeignParams(window.location.href);
   const runtime = createDemoRuntime(bootState.scene, bootState.preset, bootState.share);
   installMockTransport(runtime.state, () => runtime.notify());
+  // The live channel cannot be mocked through `window.fetch`; install the
+  // synthetic factory before the first render so `/live` never reaches the network.
+  setLiveTransport(createDemoLiveTransport(runtime));
   queryClient.clear();
 
   // Production `routes` on a real browser router seeded from the build's base

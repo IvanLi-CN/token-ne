@@ -95,7 +95,8 @@
         "status_rewrite": { "type": "boolean" },
         "model_name_routing": { "type": "boolean" },
         "upstream_model_policy": { "type": "boolean" },
-        "egress_proxy": { "type": "boolean" }
+        "egress_proxy": { "type": "boolean" },
+        "images": { "type": "boolean" }
       },
       "additionalProperties": true
     },
@@ -458,7 +459,12 @@
         "request_max_duration_ms": { "type": "integer", "minimum": 1000 },
         "shutdown_grace_ms": { "type": "integer", "minimum": 1000 },
         "precommit_buffer_bytes": { "type": "integer", "minimum": 1 },
-        "nonstream_inspect_bytes": { "type": "integer", "minimum": 1 }
+        "nonstream_inspect_bytes": { "type": "integer", "minimum": 1 },
+        "image_max_request_body_bytes": { "type": "integer", "minimum": 1 },
+        "image_first_byte_timeout_ms": { "type": "integer", "minimum": 1 },
+        "image_idle_timeout_ms": { "type": "integer", "minimum": 1 },
+        "image_nonstream_inspect_bytes": { "type": "integer", "minimum": 1 },
+        "image_sse_event_bytes": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": true
     }

@@ -57,8 +57,8 @@
 | `total_tokens` | `input + output` |
 | `cost_usd` | `cost`，空值保留 |
 | `duration_ms` | `t_total_ms` 四舍五入 |
-| `upstream_ttfb_ms` | `t_upstream_ttfb_ms` 四舍五入 |
-| `ttft_ms` | 空（源只记录上游侧首字节） |
+| `attempt_ttfb_ms` | `t_upstream_ttfb_ms` 四舍五入（终态尝试级） |
+| `ttft_ms` | 空（源只有尝试级首字节，没有请求级首个语义增量观测） |
 | `outcome` | `success` / `upstream_error` / `local_error` / `aborted` |
 | `core_version`、`core_instance`、`endpoint`、`stream`、`egress_mode`、`egress_proxy_id`、`error_class` | 空 |
 
@@ -81,4 +81,3 @@
 - 真实 PostgreSQL 上的迁移与回填尚未验证。
 - 迁移后数据存在日期空洞；具体规模随源部署而异，实施前实测。
 - 无约束兜底，需要一条常规审计查询发现内部不一致行。
-- 延迟字段命名问题另立 issue #52。

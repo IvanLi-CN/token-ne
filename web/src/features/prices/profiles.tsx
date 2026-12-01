@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { DataTable } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
-import { AudioMoney, Money, TierPrices } from "../../components/price";
+import { AudioMoney, ImageMoney, Money, TierPrices } from "../../components/price";
 import { Button, StatusBadge, Switch } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { type Billing, type PriceProfile, type PriceProfileInput, pricesApi } from "../../lib/api";
@@ -20,6 +20,9 @@ const prices = [
   ["audio_input_usd_per_mtok", "音频输入价格"],
   ["audio_output_usd_per_mtok", "音频输出价格"],
   ["reasoning_usd_per_mtok", "推理价格"],
+  ["image_input_usd_per_mtok", "图像输入价格"],
+  ["cached_image_input_usd_per_mtok", "缓存图像输入价格"],
+  ["image_output_usd_per_mtok", "图像输出价格"],
   ["output_usd_per_mtok", "输出价格"],
 ] as const;
 const sourceLabels = { manual: "手工", price_source: "报价源" } as const;
@@ -430,6 +433,13 @@ export function PriceProfilesSection({
                 header: "音频 入/出",
                 cell: (row) => (
                   <AudioMoney billing={row.kind === "global" ? row.model.billing : row.profile} />
+                ),
+              },
+              {
+                key: "image",
+                header: "图像 入/缓存/出",
+                cell: (row) => (
+                  <ImageMoney billing={row.kind === "global" ? row.model.billing : row.profile} />
                 ),
               },
               {

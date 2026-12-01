@@ -11,7 +11,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const FEATURES: [&str; 8] = [
+pub const FEATURES: [&str; 10] = [
     "chat_completions",
     "responses",
     "embeddings",
@@ -20,9 +20,23 @@ pub const FEATURES: [&str; 8] = [
     "model_name_routing",
     "upstream_model_policy",
     "egress_proxy",
+    "live_snapshot",
+    "images",
 ];
 pub fn meta() -> Value {
     json!({"protocol_version":1,"config_schema_min":2,"config_schema_max":2,"features":FEATURES,"version":crate::version::VERSION,"build":{"commit":option_env!("GIT_COMMIT").unwrap_or("unknown"),"built_at":option_env!("BUILD_TIMESTAMP").unwrap_or("unknown")}})
+}
+/// 数据面请求指标按端点归类；生图两个路径共用一个 `images` 标签。
+pub const ENDPOINTS: [&str; 4] = ["chat_completions", "responses", "embeddings", "images"];
+
+pub(crate) fn endpoint_index(path: &str) -> Option<usize> {
+    match path {
+        "/v1/chat/completions" => Some(0),
+        "/v1/responses" => Some(1),
+        "/v1/embeddings" => Some(2),
+        "/v1/images/generations" | "/v1/images/edits" => Some(3),
+        _ => None,
+    }
 }
 pub fn metrics(state: &CoreState) -> String {
     let snapshot = state.snapshot();
@@ -44,17 +58,28 @@ pub fn metrics(state: &CoreState) -> String {
         state.requests_total.load(Ordering::Relaxed),
         state.model_not_found_total.load(Ordering::Relaxed),
         state.route_table_absent_total.load(Ordering::Relaxed)
-    ) + &format!(
-        "# TYPE token_ne_core_spool_bytes gauge\ntoken_ne_core_spool_bytes {}\n# TYPE token_ne_core_spool_unacked_events gauge\ntoken_ne_core_spool_unacked_events {}\n# TYPE token_ne_core_spool_oldest_unacked_seconds gauge\ntoken_ne_core_spool_oldest_unacked_seconds {}\n# TYPE token_ne_core_spool_dropped_total counter\ntoken_ne_core_spool_dropped_total {}\n# TYPE token_ne_core_usage_send_total counter\ntoken_ne_core_usage_send_total{{result=\"accepted\"}} {}\ntoken_ne_core_usage_send_total{{result=\"retry\"}} {}\ntoken_ne_core_usage_send_total{{result=\"rejected\"}} {}\n# TYPE token_ne_core_usage_replayed_total counter\ntoken_ne_core_usage_replayed_total {}\n",
-        spool.bytes,
-        spool.unacked_events,
-        spool.oldest_unacked_seconds.unwrap_or(0),
-        spool.dropped_total,
-        spool.send_accepted,
-        spool.send_retry,
-        spool.send_rejected,
-        spool.replayed
-    )
+    ) + &endpoint_metrics(state)
+        + &format!(
+            "# TYPE token_ne_core_spool_bytes gauge\ntoken_ne_core_spool_bytes {}\n# TYPE token_ne_core_spool_unacked_events gauge\ntoken_ne_core_spool_unacked_events {}\n# TYPE token_ne_core_spool_oldest_unacked_seconds gauge\ntoken_ne_core_spool_oldest_unacked_seconds {}\n# TYPE token_ne_core_spool_dropped_total counter\ntoken_ne_core_spool_dropped_total {}\n# TYPE token_ne_core_usage_send_total counter\ntoken_ne_core_usage_send_total{{result=\"accepted\"}} {}\ntoken_ne_core_usage_send_total{{result=\"retry\"}} {}\ntoken_ne_core_usage_send_total{{result=\"rejected\"}} {}\n# TYPE token_ne_core_usage_replayed_total counter\ntoken_ne_core_usage_replayed_total {}\n",
+            spool.bytes,
+            spool.unacked_events,
+            spool.oldest_unacked_seconds.unwrap_or(0),
+            spool.dropped_total,
+            spool.send_accepted,
+            spool.send_retry,
+            spool.send_rejected,
+            spool.replayed
+        )
+}
+fn endpoint_metrics(state: &CoreState) -> String {
+    let mut out = String::from("# TYPE token_ne_core_endpoint_requests_total counter\n");
+    for (label, count) in ENDPOINTS.iter().zip(state.endpoint_requests.iter()) {
+        out.push_str(&format!(
+            "token_ne_core_endpoint_requests_total{{endpoint=\"{label}\"}} {}\n",
+            count.load(Ordering::Relaxed)
+        ));
+    }
+    out
 }
 #[derive(Clone)]
 pub struct ControlPlane {

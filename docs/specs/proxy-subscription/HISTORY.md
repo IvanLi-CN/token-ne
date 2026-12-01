@@ -22,4 +22,4 @@
 ## Related Changes
 
 - 设计讨论：2026-12-01，三轮设计树确认数据模型、刷新语义、导入边界、安全边界、计划任务和 XHTTP 范围。
-- 相关 ADR：[0021](../../adr/0021-proxy-subscription-inventory-reuses-egress-profiles.md)、[0022](../../adr/0022-scheduled-tasks-in-api-process.md)、[0024](../../adr/0024-scheduled-task-cron.md)。
+- 相关 ADR：[0025](../../adr/0025-proxy-subscription-inventory-reuses-egress-profiles.md)、[0026](../../adr/0026-scheduled-tasks-in-api-process.md)、[0027](../../adr/0027-scheduled-task-cron.md)。

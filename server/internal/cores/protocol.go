@@ -55,6 +55,7 @@ const (
 	FeatureModelNameRouting    = "model_name_routing"
 	FeatureUpstreamModelPolicy = "upstream_model_policy"
 	FeatureEgressProxy         = "egress_proxy"
+	FeatureImages              = "images"
 )
 
 func UUID(id string, v7 bool) bool {
@@ -122,13 +123,15 @@ func RequireFeatures(got []string) error {
 // SnapshotFeatures reports which optional capabilities a snapshot body
 // activates through its content: a non-empty model_routes array requires
 // model_name_routing and a non-empty upstream_policies array requires
-// upstream_model_policy. An empty or absent array requires nothing, so a
-// phase-one snapshot never constrains the target core.
+// upstream_model_policy; a bound upstream requires egress_proxy and
+// features.images=true requires images. An empty or absent array requires
+// nothing, so a phase-one snapshot never constrains the target core.
 func SnapshotFeatures(body []byte) ([]string, error) {
 	var probe struct {
-		ModelRoutes      []json.RawMessage `json:"model_routes"`
-		UpstreamPolicies []json.RawMessage `json:"upstream_policies"`
-		EgressProxies    []json.RawMessage `json:"egress_proxies"`
+		Features         map[string]json.RawMessage `json:"features"`
+		ModelRoutes      []json.RawMessage          `json:"model_routes"`
+		UpstreamPolicies []json.RawMessage          `json:"upstream_policies"`
+		EgressProxies    []json.RawMessage          `json:"egress_proxies"`
 		Upstreams        []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
 		} `json:"upstreams"`
@@ -153,6 +156,12 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	}
 	if bound {
 		required = append(required, FeatureEgressProxy)
+	}
+	// The image flag is a deployment decision rather than content, so it is the
+	// only requirement read from features itself: a body that activates images
+	// must not reach a core that would ignore the endpoints.
+	if enabled, ok := featureTrue(probe.Features, FeatureImages); ok && enabled {
+		required = append(required, FeatureImages)
 	}
 	return required, nil
 }
@@ -218,6 +227,70 @@ type Status struct {
 	Draining     *bool         `json:"draining"`
 	StartedAt    time.Time     `json:"started_at"`
 	Features     []string      `json:"features"`
+}
+
+// ActiveRecord is one in-flight request in a core's bounded active snapshot.
+// The field set is the `/internal/v1/live` contract; nothing here carries a
+// body, header or credential.
+type ActiveRecord struct {
+	RequestID       string    `json:"request_id"`
+	InstanceID      string    `json:"instance_id"`
+	DownstreamKeyID *string   `json:"downstream_key_id"`
+	PromptCacheKey  *string   `json:"prompt_cache_key"`
+	RequestedModel  *string   `json:"requested_model"`
+	ResolvedModel   *string   `json:"resolved_model"`
+	UpstreamID      *string   `json:"upstream_id"`
+	UpstreamModel   *string   `json:"upstream_model"`
+	Phase           string    `json:"phase"`
+	StartedAt       time.Time `json:"started_at"`
+	TTFTMS          *int      `json:"ttft_ms"`
+	AttemptCount    int       `json:"attempt_count"`
+	RequestBytes    int64     `json:"request_bytes"`
+	ResponseBytes   int64     `json:"response_bytes"`
+	EgressMode      *string   `json:"egress_mode"`
+	EgressProxyID   *string   `json:"egress_proxy_id"`
+	ErrorClass      *string   `json:"error_class"`
+	// Unknown is set only by the control plane when a record vanished from a
+	// reachable core's snapshot and has not reached a terminal event yet. A core
+	// never sends it.
+	Unknown bool `json:"unknown,omitempty"`
+}
+
+// LiveActive is the bounded in-flight snapshot a core exposes at
+// `/internal/v1/live`. It is a read-only observation and never persisted.
+type LiveActive struct {
+	InstanceID string         `json:"instance_id"`
+	CapturedAt time.Time      `json:"captured_at"`
+	Overflow   int            `json:"overflow"`
+	Active     []ActiveRecord `json:"active"`
+}
+
+// Validate enforces the `/internal/v1/live` contract so a misbehaving core
+// cannot inject an unbounded or malformed payload into the live view.
+func (a LiveActive) Validate(now time.Time) error {
+	if !UUID(a.InstanceID, false) || a.Overflow < 0 || len(a.Active) > 200 || !utcReading(a.CapturedAt, now) {
+		return ErrInvalid
+	}
+	for _, r := range a.Active {
+		if r.RequestID == "" || len(r.RequestID) > 128 || r.InstanceID != a.InstanceID ||
+			!UUID(r.InstanceID, false) || !utcReading(r.StartedAt, now) ||
+			r.AttemptCount < 0 || r.AttemptCount > 10 || r.TTFTMS != nil && *r.TTFTMS < 0 || r.RequestBytes < 0 || r.ResponseBytes < 0 {
+			return ErrInvalid
+		}
+		switch r.Phase {
+		case "queued", "requesting", "responding":
+		default:
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+// utcReading bounds an observation timestamp from a core: it must be UTC and
+// may not sit far in the future.
+func utcReading(t time.Time, now time.Time) bool {
+	_, offset := t.Zone()
+	return !t.IsZero() && offset == 0 && !t.After(now.Add(5*time.Minute))
 }
 
 func (s Status) Validate(now time.Time) error {
@@ -291,6 +364,10 @@ type Snapshot struct {
 	// this snapshot was built. A core that cannot enforce the binding must not
 	// keep a positive weight in that case.
 	ProxyBound bool
+	// ImagesEnabled reports whether the deployment enables image generation. A
+	// core that does not declare the images capability must not keep a positive
+	// weight in that case, even though its snapshot carries features.images=false.
+	ImagesEnabled bool
 }
 
 func (s Snapshot) Matches(status Status) bool {

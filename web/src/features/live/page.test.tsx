@@ -1,0 +1,473 @@
+// @vitest-environment jsdom
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mainSections, pageTitleFor } from "../../app/system-nav";
+import { createQueryClient } from "../../lib/query-client";
+import type { LiveFrame, LiveRecord, LiveTopicName } from "./contract";
+import LivePage from "./page";
+import type { LiveStreamOptions, OpenLiveStream } from "./transport";
+import { resetLiveTransport, setLiveTransport } from "./transport";
+
+function record(index: number): LiveRecord {
+  return {
+    event_id: `demo-event-${index}`,
+    request_id: `demo-record-${index}`,
+    occurred_at: new Date(Date.now() - index * 5_000).toISOString(),
+    endpoint: "/v1/chat/completions",
+    requested_model: "atlas-1",
+    resolved_model: "atlas-1",
+    upstream_model: "atlas-1",
+    upstream_id: "demo-upstream-1",
+    upstream_name: "演示上游",
+    downstream_key_id: "demo-key-1",
+    prompt_cache_key: `demo-cache-${index}`,
+    source: "demo-core-1",
+    egress_mode: "direct",
+    http_status: 200,
+    outcome: "success",
+    attempt_count: 1,
+    ttft_ms: 180,
+    duration_ms: 1_200,
+    upstream_ttfb_ms: 90,
+    total_tokens: 420,
+    input_tokens: 240,
+    cached_input_tokens: 100,
+    output_tokens: 180,
+    cost_usd: 0.0009,
+    request_bytes: 2_048,
+    response_bytes: 81_920,
+  };
+}
+
+function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
+  return {
+    "live.summary": {
+      range: "today",
+      totals: {
+        requests: 1840,
+        success_requests: 1760,
+        failure_requests: 80,
+        success_rate: 0.956,
+        total_tokens: 240_000,
+        input_tokens: 140_000,
+        cached_input_tokens: 60_000,
+        output_tokens: 100_000,
+        cost_usd: 0.92,
+        cost_known_requests: 1700,
+        cost_unknown_requests: 140,
+        p50_ttft_ms: 210,
+        p95_ttft_ms: 950,
+        p50_latency_ms: 1_400,
+        p95_latency_ms: 5_200,
+        avg_attempts: 1.06,
+      },
+      rates: { tpm: 8_400, spend_per_min: 0.4 },
+      active: { inflight: 2, queued: 0, parallel_conversations: 2 },
+      comparisons: {
+        requests: 0.04,
+        total_tokens: null,
+        cost_usd: 0.02,
+        p95_ttft_ms: null,
+        p95_latency_ms: 0.08,
+      },
+    },
+    "live.active": {
+      captured_at: new Date().toISOString(),
+      overflow: 0,
+      records: [
+        {
+          request_id: "demo-active-1",
+          instance_id: "demo-core-1",
+          resolved_model: "atlas-1",
+          phase: "responding",
+          started_at: new Date(Date.now() - 12_000).toISOString(),
+          ttft_ms: 180,
+          attempt_count: 1,
+        },
+      ],
+    },
+    "live.records": { records: [record(0), record(1)], next_cursor: null },
+    "live.conversations": {
+      conversations: [
+        {
+          key: "demo-key-1|demo-cache-0",
+          downstream_key_id: "demo-key-1",
+          prompt_cache_key: "demo-cache-0",
+          models: ["atlas-1"],
+          requests: 2,
+          success_requests: 2,
+          failure_requests: 0,
+          total_tokens: 840,
+          cost_usd: 0.0018,
+          first_at: new Date(Date.now() - 60_000).toISOString(),
+          last_at: new Date().toISOString(),
+          recent: [record(0)],
+          sparkline: [{ bucket: new Date().toISOString(), requests: 2 }],
+        },
+      ],
+      has_more: false,
+    },
+    "live.models": {
+      models: [
+        {
+          model: "atlas-1",
+          requests: 120,
+          tpm: 8_400,
+          streaming_requests: 90,
+          avg_response_ms: 1_200,
+          avg_ttft_ms: 210,
+          wall_clock_ms: 60_000,
+          cumulative_ms: 144_000,
+          parallelism: 3,
+        },
+      ],
+    },
+    "live.errors": {
+      scope: "service",
+      total_failures: 80,
+      actionable_failure_rate: 0.75,
+      attempt_count: 92,
+      rewritten_count: 12,
+      top: [
+        { reason: "upstream_http_error", count: 60 },
+        { reason: "upstream_timeout", count: 20 },
+      ],
+    },
+    "live.routing": {
+      decisions: [
+        {
+          at: new Date().toISOString(),
+          request_id: "demo-record-0",
+          model: "atlas-1",
+          upstream_id: "demo-upstream-1",
+          upstream_name: "演示上游",
+          upstream_model: "atlas-1",
+          attempt: 1,
+          retry_reason: null,
+          status_rewritten_from: null,
+          egress_mode: "direct",
+          result: "success",
+          candidates: [
+            {
+              upstream_id: "demo-upstream-1",
+              upstream_name: "演示上游",
+              upstream_model: "atlas-1",
+              state: "available",
+              selected: true,
+              reason: null,
+            },
+            {
+              upstream_id: "demo-upstream-2",
+              upstream_model: "atlas-1",
+              state: "proxy_unavailable",
+              selected: false,
+              reason: "proxy_unavailable",
+            },
+          ],
+        },
+      ],
+      lanes: [
+        {
+          model: "atlas-1",
+          upstream_id: "demo-upstream-1",
+          upstream_name: "演示上游",
+          upstream_model: "atlas-1",
+          decisions: 1,
+          successes: 1,
+          failures: 0,
+          first_at: new Date().toISOString(),
+          last_at: new Date().toISOString(),
+        },
+      ],
+    },
+    "live.egress": {
+      profiles: [
+        {
+          id: "demo-proxy-1",
+          name: "演示代理",
+          runtime_state: "ready",
+          effective_enabled: true,
+          bound_upstreams: 1,
+          last_test: { ok: true, at: new Date().toISOString() },
+          last_error: null,
+          affected_upstreams: [],
+          windows: {
+            m5: { direct: 1, proxy: 12 },
+            h1: { direct: 3, proxy: 140 },
+            h24: { direct: 9, proxy: 2_600 },
+          },
+          trend: [],
+        },
+      ],
+    },
+    "live.system": {
+      last_event_at: new Date().toISOString(),
+      ingest_lag_ms: 240,
+      spool: {
+        unacked_events: 3,
+        bytes: 2_048,
+        oldest_unacked_at: new Date(Date.now() - 20_000).toISOString(),
+      },
+      instances: [
+        {
+          instance_id: "demo-core-1",
+          state: "running",
+          weight: 100,
+          inflight: 2,
+          config_revision: 12,
+          heartbeat_age_ms: 1_500,
+          live_supported: true,
+        },
+      ],
+      connection: { status: "live", last_message_at: new Date().toISOString(), skipped: 0 },
+      active_overflow: 0,
+    },
+    "live.upstreams": {
+      upstreams: [
+        {
+          id: "demo-upstream-1",
+          name: "演示上游",
+          enabled: true,
+          egress_proxy_id: "demo-proxy-1",
+          runtime_state: "ready",
+          bound_models: 2,
+          windows: {
+            m5: { requests: 12, success: 11, failure: 1 },
+            h1: { requests: 140, success: 131, failure: 9 },
+          },
+          last_error: "upstream_http_error",
+          last_test: { ok: true, at: new Date().toISOString(), error_class: null },
+        },
+      ],
+    },
+    "live.timeseries": {
+      metric: "requests",
+      points: Array.from({ length: 24 * 6 }, (_, index) => ({
+        bucket: new Date(Date.now() - (24 * 6 - index) * 10 * 60_000).toISOString(),
+        requests: 10 + (index % 7),
+        total_tokens: 4_200 + index,
+        cost_usd: 0.01,
+        upload_bytes: 20_480,
+        download_bytes: 819_200,
+      })),
+    },
+  };
+}
+
+function mockTransport(
+  payloads: Partial<Record<LiveTopicName, unknown>>,
+  unavailable: string[] = [],
+) {
+  const calls: LiveStreamOptions[] = [];
+  let current: LiveStreamOptions | null = null;
+  const open: OpenLiveStream = (options) => {
+    calls.push(options);
+    current = options;
+    queueMicrotask(() => {
+      options.onOpen?.();
+      for (const spec of options.topics) {
+        if (unavailable.includes(spec.name)) {
+          options.onFrame({
+            type: "unavailable",
+            topic: spec.name,
+            cursor: `${spec.name}:0`,
+            payload: {},
+            error_code: "unavailable",
+            message: "该 topic 不可用",
+          });
+          continue;
+        }
+        if (spec.name in payloads)
+          options.onFrame({
+            type: "snapshot",
+            topic: spec.name,
+            cursor: `${spec.name}:1`,
+            payload: payloads[spec.name],
+          });
+      }
+    });
+    return { close() {} };
+  };
+  return {
+    open,
+    calls,
+    push(frame: LiveFrame) {
+      current?.onFrame(frame);
+    },
+  };
+}
+
+function renderLivePage(transport: ReturnType<typeof mockTransport>) {
+  window.history.replaceState(null, "", "/");
+  setLiveTransport(transport.open);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/upstreams") || url.includes("/api/egress-proxies"))
+        return Response.json({ data: [] });
+      return Response.json({ data: [] });
+    }),
+  );
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={createQueryClient()}>
+        <LivePage />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  resetLiveTransport();
+  vi.unstubAllGlobals();
+});
+
+describe("live navigation", () => {
+  it("places 实时 after 总览 and titles the page", () => {
+    expect(mainSections.slice(0, 3).map((section) => section.label)).toEqual([
+      "总览",
+      "实时",
+      "统计",
+    ]);
+    expect(mainSections.find((section) => section.label === "实时")?.to).toBe("/live");
+    expect(pageTitleFor("/live")).toBe("实时");
+  });
+});
+
+describe("live page", () => {
+  it("keeps the primary view short and exposes secondary views", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport);
+    expect(await screen.findByText("1,840")).toBeTruthy();
+    for (const title of ["今日 KPI", "活动图与在途时间线", "工作集", "实时记录"])
+      expect(screen.getByRole("heading", { name: title })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "模型性能" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    for (const title of ["模型性能", "错误原因", "热图"])
+      expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    for (const title of ["数据新鲜度", "路由与尝试", "出站代理运行态", "核心状态"])
+      expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
+    expect(screen.queryByText("加载中")).toBeNull();
+    expect(screen.getAllByText("实时").length).toBeGreaterThan(0);
+  });
+
+  it("freezes the list on pause, counts new records and keeps them after resume", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    fireEvent.click(screen.getByRole("button", { name: "暂停" }));
+    act(() => {
+      transport.push({
+        type: "live",
+        topic: "live.records",
+        cursor: "records:2",
+        payload: { records: [record(2), record(3)] },
+      });
+    });
+    expect(await screen.findByText("已暂停 · 新增 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-record-2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看实时记录 demo-record-3" })).toBeTruthy();
+  });
+
+  it("resubscribes with record filters", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    fireEvent.change(screen.getByLabelText("模型"), { target: { value: "atlas-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+    await waitFor(() => expect(transport.calls.length).toBeGreaterThan(1));
+    const latest = transport.calls[transport.calls.length - 1];
+    const records = latest.topics.find((topic) => topic.name === "live.records");
+    expect(records?.params).toEqual(
+      expect.objectContaining({
+        limit: 50,
+        filters: expect.objectContaining({ model: "atlas-1" }),
+      }),
+    );
+  });
+
+  it("shows empty states instead of fabricated charts", async () => {
+    const payloads = basePayloads();
+    payloads["live.summary"] = {
+      totals: {
+        requests: 0,
+        success_requests: 0,
+        failure_requests: 0,
+        cost_usd: 0,
+        total_tokens: 0,
+      },
+      rates: { tpm: 0, spend_per_min: 0 },
+      active: { inflight: 0, queued: 0, parallel_conversations: 0 },
+    };
+    payloads["live.records"] = { records: [], next_cursor: null };
+    payloads["live.conversations"] = { conversations: [], has_more: false };
+    payloads["live.models"] = { models: [] };
+    payloads["live.errors"] = {
+      scope: "service",
+      total_failures: 0,
+      actionable_failure_rate: null,
+      top: [],
+    };
+    payloads["live.routing"] = { decisions: [] };
+    payloads["live.egress"] = { profiles: [] };
+    payloads["live.active"] = { records: [] };
+    payloads["live.timeseries"] = { points: [] };
+    const transport = mockTransport(payloads);
+    renderLivePage(transport);
+    expect(
+      await screen.findByText("当前范围没有请求；新的终态事件到达后会绘制活动图。"),
+    ).toBeTruthy();
+    expect(screen.getByText("当前筛选没有实时记录")).toBeTruthy();
+    expect(screen.getByText("当前没有实时会话")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    expect(await screen.findByText("尚无出站代理档案")).toBeTruthy();
+  });
+
+  it("keeps other regions updating when one topic is unavailable", async () => {
+    const transport = mockTransport(basePayloads(), ["live.errors"]);
+    renderLivePage(transport);
+    expect(await screen.findByText("1,840")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "今日 KPI" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    expect(await screen.findByText("该数据区域暂不可用")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "重试该区域" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "模型性能" })).toBeTruthy();
+  });
+
+  it("renders routing candidates, lanes and upstream usage aggregates", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    expect(await screen.findByText(/演示上游 · 可用/)).toBeTruthy();
+    expect(screen.getByText(/代理不可用/)).toBeTruthy();
+    expect(screen.getByText(/决策 1 · 成功 1 · 失败 0/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect(await screen.findByText("demo-cache-0")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "上游" }));
+    expect(await screen.findByText("演示上游")).toBeTruthy();
+    expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();
+    expect(screen.getByText(/140 次 · 成功 131 · 失败 9/)).toBeTruthy();
+    expect(screen.getAllByText(/通过/).length).toBeGreaterThan(0);
+  });
+
+  it("opens a metadata-only record drawer", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("button", { name: "查看实时记录 demo-record-0" }));
+    expect(await screen.findByRole("heading", { name: "实时记录详情" })).toBeTruthy();
+    expect(screen.getByText("端点")).toBeTruthy();
+    expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
+    expect(document.querySelector("pre")).toBeNull();
+    expect(document.querySelector("textarea")).toBeNull();
+  });
+});

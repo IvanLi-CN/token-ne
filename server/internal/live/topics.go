@@ -1,0 +1,349 @@
+package live
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// topicNames is the closed topic registry. Anything else is answered with an
+// unavailable frame instead of closing the connection.
+var topicNames = map[string]bool{
+	"live.summary":       true,
+	"live.active":        true,
+	"live.records":       true,
+	"live.conversations": true,
+	"live.models":        true,
+	"live.errors":        true,
+	"live.routing":       true,
+	"live.egress":        true,
+	"live.system":        true,
+	"live.upstreams":     true,
+	"live.timeseries":    true,
+}
+
+type SummaryParams struct {
+	Range string `json:"range"`
+}
+
+type RecordFilters struct {
+	Model         *string `json:"model"`
+	ResolvedModel *string `json:"resolved_model"`
+	Upstream      *string `json:"upstream"`
+	Status        *string `json:"status"`
+	DownstreamKey *string `json:"downstream_key"`
+	Source        *string `json:"source"`
+}
+
+type RecordsParams struct {
+	Limit   int           `json:"limit"`
+	Filters RecordFilters `json:"filters"`
+}
+
+type ConversationsParams struct {
+	Limit int    `json:"limit"`
+	Sort  string `json:"sort"`
+}
+
+type ErrorsParams struct {
+	Scope string `json:"scope"`
+}
+
+type RoutingParams struct {
+	Window string `json:"window"`
+	Limit  int    `json:"limit"`
+}
+
+type TimeseriesParams struct {
+	Metric   string     `json:"metric"`
+	Interval string     `json:"interval"`
+	From     *time.Time `json:"from,omitempty"`
+	To       *time.Time `json:"to,omitempty"`
+}
+
+type emptyParams struct{}
+
+func parseSpec(name string, raw json.RawMessage) spec {
+	s := spec{Subscription: Subscription{Name: name, Params: raw}}
+	if !topicNames[name] {
+		s.unknown = true
+		s.canonical = []byte("{}")
+		return s
+	}
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		raw = json.RawMessage("{}")
+	}
+	value, canonical, uerr := parseParams(name, raw)
+	s.value, s.canonical, s.paramErr = value, canonical, uerr
+	if s.paramErr != nil {
+		compact := bytes.Buffer{}
+		if json.Compact(&compact, raw) == nil {
+			s.canonical = compact.Bytes()
+		} else {
+			s.canonical = append([]byte(nil), raw...)
+		}
+	}
+	return s
+}
+
+func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
+	invalid := func(message string) (any, []byte, *Unavailable) {
+		return nil, nil, unavailable("invalid_params", message)
+	}
+	v := any(nil)
+	switch name {
+	case "live.summary":
+		p := SummaryParams{Range: "today"}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.summary params")
+		}
+		switch p.Range {
+		case "today", "yesterday", "24h":
+		default:
+			return invalid("range must be today, yesterday or 24h")
+		}
+		v = p
+	case "live.records":
+		p := RecordsParams{Limit: 50}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.records params")
+		}
+		if p.Limit != 20 && p.Limit != 50 && p.Limit != 100 {
+			return invalid("limit must be 20, 50 or 100")
+		}
+		// Empty form fields mean "no filter"; they must not fail the topic.
+		p.Filters.Model = omitEmpty(p.Filters.Model)
+		p.Filters.ResolvedModel = omitEmpty(p.Filters.ResolvedModel)
+		p.Filters.Upstream = omitEmpty(p.Filters.Upstream)
+		p.Filters.Status = omitEmpty(p.Filters.Status)
+		p.Filters.DownstreamKey = omitEmpty(p.Filters.DownstreamKey)
+		p.Filters.Source = omitEmpty(p.Filters.Source)
+		if p.Filters.Status != nil {
+			switch *p.Filters.Status {
+			case "success", "upstream_error", "local_error", "client_disconnected", "aborted":
+			default:
+				return invalid("filters.status must be a terminal outcome")
+			}
+		}
+		for _, name := range []*string{p.Filters.Model, p.Filters.ResolvedModel} {
+			if name != nil && !validFilterName(*name) {
+				return invalid("filters.model and filters.resolved_model must contain 1 to 256 characters")
+			}
+		}
+		for _, id := range []*string{p.Filters.Upstream, p.Filters.DownstreamKey} {
+			if id != nil && !validUUID(*id) {
+				return invalid("filters.upstream and filters.downstream_key must be canonical UUIDs")
+			}
+		}
+		if p.Filters.Source != nil && !validSource(*p.Filters.Source) {
+			return invalid("filters.source must match ^[a-z0-9._-]{1,64}$")
+		}
+		v = p
+	case "live.conversations":
+		p := ConversationsParams{Limit: 20, Sort: "last_invocation"}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.conversations params")
+		}
+		if p.Limit < 1 || p.Limit > 100 {
+			return invalid("limit must be between 1 and 100")
+		}
+		switch p.Sort {
+		case "last_invocation", "cost", "tokens", "created_at":
+		default:
+			return invalid("sort must be last_invocation, cost, tokens or created_at")
+		}
+		v = p
+	case "live.errors":
+		p := ErrorsParams{Scope: "all"}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.errors params")
+		}
+		switch p.Scope {
+		case "service", "client", "abort", "all":
+		default:
+			return invalid("scope must be service, client, abort or all")
+		}
+		v = p
+	case "live.routing":
+		p := RoutingParams{Window: "15m", Limit: 100}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.routing params")
+		}
+		switch p.Window {
+		case "15m", "1h", "6h", "24h":
+		default:
+			return invalid("window must be 15m, 1h, 6h or 24h")
+		}
+		if p.Limit < 1 || p.Limit > 100 {
+			return invalid("limit must be between 1 and 100")
+		}
+		v = p
+	case "live.timeseries":
+		p := TimeseriesParams{Metric: "requests", Interval: "5m"}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.timeseries params")
+		}
+		switch p.Metric {
+		case "requests", "tokens", "cost", "network":
+		default:
+			return invalid("metric must be requests, tokens, cost or network")
+		}
+		switch p.Interval {
+		case "5m", "1h", "1d":
+		default:
+			return invalid("interval must be 5m, 1h or 1d")
+		}
+		if p.From != nil && p.To != nil && !p.From.Before(*p.To) {
+			return invalid("from must precede to")
+		}
+		if p.From != nil && p.To != nil && p.To.Sub(*p.From) > 31*24*time.Hour {
+			return invalid("timeseries window must not exceed 31 days")
+		}
+		v = p
+	default:
+		p := emptyParams{}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("topic does not accept params")
+		}
+		v = p
+	}
+	canonical, err := json.Marshal(v)
+	if err != nil {
+		return invalid("params are not serializable")
+	}
+	return v, canonical, nil
+}
+
+// omitEmpty turns a blank form value into "no filter" so an untouched field
+// never invalidates the whole topic.
+func omitEmpty(v *string) *string {
+	if v == nil || *v == "" {
+		return nil
+	}
+	return v
+}
+
+func validFilterName(s string) bool {
+	if len(s) < 1 || len(s) > 256 {
+		return false
+	}
+	for _, r := range s {
+		if r == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func validUUID(s string) bool {
+	u, err := uuid.Parse(s)
+	return err == nil && u.String() == s
+}
+
+func validSource(s string) bool {
+	if len(s) < 1 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func decodeParams(raw json.RawMessage, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected trailing params")
+	}
+	return nil
+}
+
+func refreshInterval(name string) time.Duration {
+	switch name {
+	case "live.active":
+		return 250 * time.Millisecond
+	case "live.timeseries":
+		return time.Second
+	default:
+		// Terminal totals are merged on the five-second window: summary,
+		// records, conversations, models, errors, routing, egress, upstreams
+		// and the system strip all read persisted or polled terminal state.
+		return 5 * time.Second
+	}
+}
+
+// build renders one topic snapshot. Errors become a topic-local unavailable
+// frame; they never close the stream or stop other topics.
+func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.RawMessage, *Unavailable) {
+	if s.unknown {
+		return nil, unavailable("unknown_topic", "unknown live topic")
+	}
+	if s.paramErr != nil {
+		return nil, s.paramErr
+	}
+	if h.q == nil {
+		return nil, unavailable("storage_unavailable", "live queries are unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, h.opts.BuildLimit)
+	defer cancel()
+	start := time.Now()
+	var (
+		v   any
+		err error
+	)
+	switch p := s.value.(type) {
+	case SummaryParams:
+		v, err = h.buildSummary(ctx, p, active)
+	case RecordsParams:
+		v, err = h.buildRecords(ctx, p)
+	case ConversationsParams:
+		v, err = h.buildConversations(ctx, p, active)
+	case ErrorsParams:
+		v, err = h.buildErrors(ctx, p)
+	case RoutingParams:
+		v, err = h.buildRouting(ctx, p)
+	case TimeseriesParams:
+		v, err = h.buildTimeseries(ctx, p)
+	case emptyParams:
+		switch s.Name {
+		case "live.active":
+			v = active
+		case "live.models":
+			v, err = h.buildModels(ctx)
+		case "live.egress":
+			v, err = h.buildEgress(ctx)
+		case "live.system":
+			v, err = h.buildSystem(ctx, active)
+		case "live.upstreams":
+			v, err = h.buildUpstreams(ctx)
+		default:
+			return nil, unavailable("unknown_topic", "unknown live topic")
+		}
+	default:
+		return nil, unavailable("invalid_params", "unsupported live topic params")
+	}
+	if err != nil {
+		slog.Warn("live topic snapshot failed", "topic", s.Name, "elapsed", time.Since(start).Round(time.Millisecond), "error", err)
+		return nil, unavailableJSON(err)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, unavailable("unavailable", "topic snapshot cannot be encoded")
+	}
+	return b, nil
+}

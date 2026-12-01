@@ -20,6 +20,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/cores"
 	"github.com/IvanLi-CN/token-ne/server/internal/httpapi"
+	"github.com/IvanLi-CN/token-ne/server/internal/live"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -136,7 +137,10 @@ func main() {
 	spoolDir := strings.TrimSpace(os.Getenv("CORE_SPOOL_DIR"))
 	snapshots := &cores.Snapshots{DB: repo.Pool, Master: cfg.MasterKey, Token: controlToken,
 		SigningKey: os.Getenv("CORE_CONFIG_SIGNING_KEY"), SignatureMode: os.Getenv("CORE_CONFIG_SIGNATURE_MODE"),
-		BaseURL: controlURL, PolicyPath: policyPath, SpoolDir: spoolDir, StreamUsageInjection: &cfg.StreamUsageInjection}
+		BaseURL: controlURL, PolicyPath: policyPath, SpoolDir: spoolDir, StreamUsageInjection: &cfg.StreamUsageInjection,
+		ImageGeneration: cfg.ImageGeneration, ImageMaxRequestBodyBytes: cfg.ImageMaxRequestBodyBytes,
+		ImageFirstByteTimeoutMS: cfg.ImageFirstByteTimeoutMS, ImageIdleTimeoutMS: cfg.ImageIdleTimeoutMS,
+		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes}
 	runtime := &cores.Runtime{DB: repo, Config: snapshots, Peer: peer, Docker: docker, Caddy: proxy, Metrics: registry,
 		Project: os.Getenv("COMPOSE_PROJECT_NAME"), Networks: splitNetworks(os.Getenv("CORE_NETWORKS")),
 		StateHostDir: os.Getenv("CORE_STATE_HOST_DIR"), CoreURL: controlURL, CoreImage: coreImage, Token: controlToken,
@@ -154,13 +158,21 @@ func main() {
 	go runtime.Run(serviceCtx)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry}
 	go subscriptionService.RunScheduler(serviceCtx, 30*time.Second)
+	// The live hub owns all realtime state in memory: the core active snapshot,
+	// topic replay rings and SSE connections. Nothing is persisted here.
+	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer})
+	go liveHub.Run(serviceCtx)
 
 	// NewRouterWithUsage registers the management API, the usage ingestion routes
 	// and the egress proxy routes (newRouter always mounts them), so the egress
 	// endpoints stay reachable; the usage variant is the one this binary needs.
 	api := &http.Server{
-		Addr:              cfg.HTTPListen,
-		Handler:           httpapi.NewRouterWithUsage(cfg, repo, registry, cores.Registrar(coreHTTP)),
+		Addr: cfg.HTTPListen,
+		Handler: httpapi.NewRouterWithUsageAndEgress(cfg, repo, registry, httpapi.EgressOptions{
+			ProbeSink: func(kind, id string, ok bool, at time.Time, detail *string) {
+				liveHub.RecordProbe(kind, id, ok, at, detail)
+			},
+		}, cores.Registrar(coreHTTP), httpapi.LiveRegistrar(liveHub)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

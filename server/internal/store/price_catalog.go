@@ -111,6 +111,7 @@ func (s *Store) PriceSourceCatalog(ctx context.Context, sourceID string) (PriceS
 				Input: entry.Input, Cached: entry.Cached, CacheWrite: entry.CacheWrite,
 				AudioIn: entry.AudioIn, AudioOut: entry.AudioOut,
 				Reasoning: entry.Reasoning, Output: entry.Output,
+				ImageIn: entry.ImageIn, CachedImageIn: entry.CachedImageIn, ImageOut: entry.ImageOut,
 				Tiers: catalogTiers(entry.Tiers),
 			},
 			ModelID:      target,
@@ -189,6 +190,7 @@ func ensureSourceModel(ctx context.Context, tx pgx.Tx, sourceID string, entry pr
 		Input: entry.Input, Cached: entry.Cached, CacheWrite: entry.CacheWrite,
 		AudioIn: entry.AudioIn, AudioOut: entry.AudioOut,
 		Reasoning: entry.Reasoning, Output: entry.Output,
+		ImageIn: entry.ImageIn, CachedImageIn: entry.CachedImageIn, ImageOut: entry.ImageOut,
 		Tiers: catalogTiers(entry.Tiers),
 	}
 	revision, err := AppendGlobalRevision(ctx, tx, target, billing, "price_source", &sourceID, false)
@@ -242,6 +244,7 @@ func catalogTiers(tiers []pricesource.Tier) []PriceTier {
 			ThresholdTokens: tier.ThresholdTokens,
 			Input:           tier.Input, Cached: tier.Cached, CacheWrite: tier.CacheWrite,
 			AudioIn: tier.AudioIn, AudioOut: tier.AudioOut, Reasoning: tier.Reasoning, Output: tier.Output,
+			ImageIn: tier.ImageIn, CachedImageIn: tier.CachedImageIn, ImageOut: tier.ImageOut,
 		})
 	}
 	return out

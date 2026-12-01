@@ -1,0 +1,442 @@
+# 实时管理界面
+
+> 本文件是主题的长期需求契约。实现覆盖、交付进度写在 `IMPLEMENTATION.md`；生命周期与变更背景写在 `HISTORY.md`。
+
+## Context and Scope
+
+- Context: 控制面已有个请求终态落库的用量事实，但总览与统计都以 60 秒轮询读取聚合结果，且核心只暴露 `inflight` 计数。owner 需要一套 cvm 级完整的实时界面：看见正在发生的请求、当前消费速率、模型与上游表现、工作集、错误原因和系统新鲜度，并以 SSE 保证浏览器侧时效。
+- In scope: 新增 `/live` 页面；单一认证 SSE 通道；core 在途请求活跃快照；控制面 500ms 差量聚合；可选 `prompt_cache_key` 元数据；Dashboard + Live 的全部可迁移能力（KPI、趋势、在途时间线、热图、模型性能、工作集、实时记录、错误原因、路由尝试、出站代理运行态、数据新鲜度）；断线恢复、陈旧与离线状态；限流与容量边界；demo 与测试证据。
+- Out of scope: 请求/响应正文留证与正文面板、Prompt 内容检索、会话回放、账号池管理、Xray 节点管理、cvm 专有的账号池与代理解析实体页、长期历史统计（仍在“统计”页）、告警与通知、多租户与 RBAC、PWA 与移动端原生安装。
+- Out of scope（续）: cvm 的开发者性能诊断浮层、账号池分组/配额/健康评分、PWA 离线壳；这些不属于 token-ne 的产品能力。
+
+## Terms and Interfaces
+
+- `Live view`（实时视图）：`/live` 页面，展示在途请求、近期完成事件与运行态；不承担历史区间分析。
+- `In-flight request`（在途请求）：已进入 **Core**、尚未到达终态的下游请求。
+- `Active snapshot`（活跃快照）：某个 **Core** 当前在途请求的有界只读列表；属于瞬时观测，不持久化。
+- `Working set`（工作集）：在途请求与最近 5 分钟完成事件的集合。
+- `Live conversation`（实时会话）：共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体。
+- `Data freshness`（数据新鲜度）：事件发生到出现在 **Live view** 之间的时效；以最后事件时间、摄入延迟和连接状态表达。
+- `Live channel`（实时通道）：已认证的单一 SSE 连接，按 topic 下发 snapshot、replay 与 live 更新。
+- Interfaces: `GET /api/events`（SSE）、`GET /internal/v1/live`（core 活跃快照）、`usage_events.prompt_cache_key`、`/live` 前端路由、demo runtime 的 `/api/events` mock。
+
+## Requirements
+
+### REQ-LIVE-001
+
+- 主导航 MUST 在“总览”之后新增“实时”，路径 `/live`；页面 MUST 使用视觉隐藏的 h1。
+- 实时页 MUST 分为“概览/会话/记录/分析/运行态”五个二级视图，切换写入 `view` 查询参数；概览只保留当前 KPI、活动/在途与工作集/实时记录的 4/5 条预览，会话与记录承载完整列表，分析放模型性能/错误原因/热图，运行态放完整数据链、路由、出站代理与核心。概览/会话/记录/分析顶部 MUST 只显示一行新鲜度摘要，完整详情在运行态。
+- “总览”与“统计” MUST 保持现有历史职责与轮询节奏；实时能力 MUST NOT 替换或隐藏二者。
+- 窄屏 MUST 通过全局抽屉进入该页；主导航顺序 MUST 稳定，不因实时状态自动重排。
+- Inputs: 主导航、路由表、视口宽度。
+- Outputs: 可达的 `/live` 页面、五个二级视图与稳定的导航。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-002
+
+- 浏览器 MUST 只通过单一 `GET /api/events` 建立 **Live channel**；请求 MUST 携带 `topics`（base64url 编码的 JSON 数组）与可选 `resume` 游标，MUST 使用当前管理员会话 Cookie 认证。
+- 连接 MUST 返回 `text/event-stream`，并在订阅时先发送 snapshot，再发送 replay 与 live；delta 帧 MUST 携带可恢复的 `cursor`。每帧 MUST 至少包含 `type`（`snapshot|replay|live|unavailable`）、`topic`、`cursor` 与 `payload`。
+- 服务端 MUST 每 15 秒发送注释心跳；MUST NOT 让反向代理缓冲事件流。
+- 单个 topic 失败 MUST 以 `unavailable` 帧表达，MUST NOT 关闭整条连接或让其他 topic 停止更新。
+- 事件与快照 MUST NOT 包含请求/响应正文、Authorization、上游密钥或下游 Key 明文。
+- Inputs: 已认证会话、topic 列表、resume 游标。
+- Outputs: 可解析的 SSE 流与按 topic 独立的错误帧。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-003
+
+- 每个 topic MUST 保留 60 秒、最多 512 条事件、最多 1MB 的内存 replay 环；服务端 MUST 对每个 topic 维护单调游标。
+- `resume` 命中 replay 时 MUST 只补发缺口；游标过期、缺口超过 1MB 或解析失败时 MUST 回退为完整 snapshot，MUST NOT 静默丢帧后继续增量。
+- 客户端 MUST 以 2s→30s 指数退避重连；连续断线 10 分钟后 MUST 停止自动重连并提供手动重连入口。
+- 超过 10 秒没有收到该 topic 的帧 MUST 标记为 stale；超过 2 分钟 MUST 显示 offline 横幅与断线时长。恢复后 MUST 先应用 snapshot，再恢复 live。
+- 最后一次成功 snapshot MUST 可带缓存时间展示；MUST 明确标记为“上次快照/离线”，MUST NOT 冒充实时数据。
+- offline 横幅 MUST 显示尝试次数、断线原因、订阅 topic、resume 游标、最后消息年龄与当前结果，并提供手动重连与自动重连倒计时。
+- Inputs: replay 环、游标、网络状态、心跳。
+- Outputs: 可核验的补发、快照回退与 stale/offline 状态。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-004
+
+- 每个 **Core** MUST 维护有界**Active snapshot**，最多 200 条；超出时 MUST 计数溢出并保留最近 200 条，MUST NOT 阻塞请求处理。
+- 每条在途记录 MUST 至少含：`request_id`、`instance_id`、`downstream_key_id`、可选 `prompt_cache_key`、`requested_model`、`resolved_model`、`upstream_id`、`upstream_model`、`phase`（`queued|requesting|responding`）、`started_at`、`ttft_ms`、`attempt_count`、请求/响应字节数、`egress_mode`、`egress_proxy_id`、最近错误分类。
+- Core MUST 暴露 `GET /internal/v1/live` 返回该快照与溢出计数，使用现有控制面 Token 认证；MUST NOT 写 spool、MUST NOT 持久化。
+- 控制面 MUST 每 500ms 拉取每个可达实例，按 `request_id` 差量生成 live 更新；快照中消失且没有终态事件的记录 MUST 标记“状态未知”5 秒后移除。
+- 控制面 MUST NOT 读取 spool 文件来补齐在途状态。
+- Inputs: core 活跃登记表、控制面轮询、用量终态事件。
+- Outputs: 去重后的在途列表、阶段变化与溢出计数。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-005
+
+- 时效 MUST 满足：新请求出现在 **Live view** 的 p95 ≤1 秒；阶段与 TTFT 变化 p95 ≤1 秒；终态记录进入列表的 p95 ≤5 秒。
+- 页面 MUST 展示最后事件时间、控制面摄入延迟、core 心跳年龄与当前连接状态；任一指标超出阈值 MUST 显示 stale。
+- 无法证明时效时 MUST 显示“未知”，MUST NOT 用本地时钟伪造更新时间。
+- Inputs: 请求开始/阶段/终态事件、心跳、摄入延迟。
+- Outputs: 可度量的时效读数与 stale 判定。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-006
+
+- Core MUST 从请求中采集可选 `prompt_cache_key`，使用量事实一并落库；该字段 MUST 只作为元数据，MUST NOT 携带或推导正文。
+- Core MUST 把空字符串归一化为 `null`，并把超过 256 字符的值截断到 256 字符；控制面 MUST NOT 仅因该字段拒绝整条用量事件，也 MUST NOT 让它参与费用或权限计算。
+- **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；缺失或归一化为空的 key 的请求 MUST 各自成为单请求会话，MUST NOT 被合并。
+- **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；实时页 MUST NOT 提供独立会话历史页。
+- 会话聚合 MUST NOT 跨越下游 Key，MUST NOT 把不同 `prompt_cache_key` 合并。
+- Inputs: 请求字段、用量事件、`downstream_key_id`。
+- Outputs: 实时会话卡片与单请求会话。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-007
+
+- 首屏 MUST 显示今日 KPI：请求数、成功数、失败数、成功率、总 Token、各 token 维度、费用、已知/未知成本计数、TPM（最近 60 秒）、每分钟花费（最近 60 秒）、在途数、排队数、并行会话数、平均 TTFT、P50/P95 TTFT、P50/P95 延迟、平均尝试次数。
+- 每个 KPI MUST 提供与昨日同时段、前一等长窗口或近 7 日均值的比较；基线无数据时 MUST 显示占位符，MUST NOT 显示 0% 或伪造增长。
+- 未知成本 MUST 显示为“—”并附未知请求计数，MUST NOT 折算为 0；未知延迟或 TTFT 同理。
+- 时间范围 MUST 支持今日、昨日、滚动 24 小时；切换范围 MUST 同步所有 KPI 与活动图。
+- 费用与 Token KPI MUST 提供构成 tooltip：缓存读、缓存写、文本输入、文本输出、推理、音频与按模型构成；tooltip 的未知值 MUST 与主读数一致。
+- Inputs: `/api/overview` 口径的聚合、60 秒滚动窗口、基线窗口。
+- Outputs: 可核对的首屏 KPI 与比较值。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-008
+
+- 活动图 MUST 支持请求量、Token、费用、网络上传/下载五类指标；网络 MUST 以字节速率展示并给出累计字节。
+- 请求量指标 MUST 提供在途时间线：按模型或会话分泳道，横轴为时间，显示并发调用数、TTFT 与 `queued|requesting|responding|success|failed|interrupted` 状态；MUST 支持缩短/延长窗口与前后平移。
+- 页面 MUST 提供 24 小时 × 10 分钟与 7 天 × 1 小时两张热图，指标可切换请求量/Token/费用。
+- 图表 MUST 提供文字摘要或表格替代；颜色 MUST NOT 是唯一状态来源。
+- Inputs: 时间序列 topic、活跃快照、历史终态事件。
+- Outputs: 趋势图、在途时间线、热图与可访问的替代读数。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-009
+
+- 实时记录 MUST 支持 20/50/100 条三档，默认 50；新记录 MUST 追加并显示新增计数，MUST 提供暂停/继续，暂停期间 MUST NOT 丢失计数。
+- 列表 MUST 支持模型、解析后模型、上游、状态、下游 Key、来源筛选；筛选变化 MUST 立即重新订阅或重新查询。
+- 点击记录 MUST 打开详情抽屉，显示端点、请求/解析/上游模型、上游、尝试次数、TTFT、总耗时、上游 TTFB、token 维度、费用、结果分类、错误分类/码、状态码改写、字节数与出站方式。
+- 详情 MUST NOT 显示请求/响应正文或请求头；MUST 提供跳转到“请求”页的入口。
+- 实时记录区 MUST 提供记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致。
+- Inputs: 用量终态事件、请求明细接口、筛选条件。
+- Outputs: 可暂停的实时列表与元数据详情。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-010
+
+- **Working set** MUST 以卡片展示：会话键、下游 Key、涉及模型、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用。
+- 卡片 MUST 可展开/收起最近调用；MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100。
+- 无会话时 MUST 说明原因；统计尚未就绪时 MUST 显示 pending，MUST NOT 显示空卡片或零值。
+- 会话 MUST 只来自 **Working set**；离开窗口后 MUST 从实时视图移除，MUST NOT 保留为历史列表。
+- Inputs: 活跃快照、最近完成事件、`prompt_cache_key`。
+- Outputs: 可排序、可展开的实时会话卡片。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-011
+
+- 模型性能 MUST 按解析后模型分组，只统计成功且 token 用量可用的请求；MUST NOT 输出无法解释的零值。
+- 每个模型 MUST 显示 TPM、流式占比、平均响应耗时、平均 TTFT、墙钟总时长、累计时长与并行度；墙钟为全局活跃时间并集，跨模型重叠时各行之和 MAY 超过全局值，界面 MUST 说明。
+- MUST 支持简单/详细两种模式与按指标排序；无样本时 MUST 显示不可用，MUST NOT 伪造性能。
+- Inputs: 终态事件、活跃快照、模型分组。
+- Outputs: 模型性能表与口径说明。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-012
+
+- 错误面板 MUST 显示 Top8 错误原因与其他合计，并支持 service/client/abort/all 四种范围。
+- 范围 MUST 由 `outcome`、`error_class` 与是否提交前失败推导；MUST NOT 把客户端断开计为服务错误。
+- MUST 显示可操作失败率：服务侧失败数除以全部失败数；分母为零时显示“—”。
+- MUST 显示尝试次数与状态码改写计数；错误消息 MUST 保持截断，MUST NOT 展示正文。
+- Inputs: 终态事件、错误分类、尝试次数。
+- Outputs: 可切换范围的错误分布与可操作失败率。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-013
+
+- 路由视图 MUST 按解析后模型展示候选上游、实际选中上游、尝试序号、重试原因、状态码改写与出站方式。
+- MUST 提供 15m/1h/6h/24h 窗口与最多 100 条决策记录；MUST 显示候选可用、禁用、代理不可用三种状态。
+- 路由视图 MUST NOT 引入账号池、权重或健康评分语义；候选顺序 MUST 与 FR-6 的稳定升序一致。
+- 点击决策 MUST 打开对应请求的元数据详情。
+- Inputs: 活跃快照的尝试状态、终态事件的尝试字段、上游与代理资格。
+- Outputs: 模型/上游泳道时间线与决策记录列表。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-014
+
+- 出站代理运行态 MUST 显示每个出站代理的运行态（`pending|swapping|ready|degraded|disabled`）、有效启用状态、绑定上游数、最近测试结果、最近错误与 5m/1h/24h 直连/代理请求数。
+- 出站代理不可用时 MUST 明确显示受影响上游没有候选；MUST NOT 显示为直连或隐藏绑定。
+- 面板 MUST NOT 提供 Xray 节点管理、订阅导入或测速操作；管理入口仍属于 Upstreams。
+- 每个出站代理 MUST 提供 5m/1h/24h/7d 直连/代理请求趋势；无数据时 MUST 显示空态，MUST NOT 绘制零值趋势。
+- Inputs: 出站代理与运行态、用量归属、测试结果。
+- Outputs: 可定位退化出站代理的运行态面板。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-015
+
+- 页面 MUST 提供数据新鲜度条：最后事件时间、摄入延迟、spool 未确认事件数/字节/最早未确认时间、各 core 心跳年龄、配置 revision 与在途计数、SSE 连接状态、跳过帧与活跃快照溢出计数。
+- 任一实例不可达或字段缺失 MUST 显示“未知”并附年龄，MUST NOT 用旧值冒充当前值。
+- 新鲜度条 MUST 链接到 Cores 与请求页，便于继续排障。
+- Inputs: `/api/cores`、spool 摘要、摄入指标、Live channel 状态。
+- Outputs: 可解释的数据新鲜度与系统运行态。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-016
+
+- 每个数据区域 MUST 具备加载、空、错误与重试状态；MUST NOT 用整页 spinner 覆盖已可用区域。
+- 空态 MUST 说明“当前范围没有请求”或“尚未收到事件”，并提供下一步；MUST NOT 绘制伪造的零值图。
+- 部分 topic 不可用 MUST 只影响对应区域，并显示错误摘要与重试；其他区域继续更新。
+- 会话失效 MUST 显示登录失效说明；MUST NOT 静默重试到无限。
+- Inputs: topic 状态、查询错误、认证状态。
+- Outputs: 分区的可恢复状态。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-017
+
+- 控制面 MUST 对 live 更新做合并：活跃快照 250ms、网络速率 1s、终态总量 5s；同一 topic 的帧 MUST 有界，单帧载荷 MUST 不超过 256KB。
+- MUST 限制每条连接的 topic 数与并发连接数；超限 MUST 返回结构化错误或 `unavailable`，MUST NOT 拖垮控制面。
+- 每个 topic MUST 记录丢弃/跳过帧计数并在新鲜度条可见；MUST NOT 静默丢弃。
+- 记录、会话、时间线与决策列表 MUST 使用硬上限；MUST NOT 返回无界数组。
+- Inputs: 合并窗口、连接数、topic 载荷、列表请求。
+- Outputs: 有界内存、可观测丢弃与稳定的连接。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-018
+
+- 所有交互 MUST 可键盘完成；焦点 MUST 可见；暂停、重连、排序、筛选与抽屉 MUST 有可读标签。
+- 连接状态与新增记录 MUST 通过 `aria-live` 播报；图表 MUST 有文字摘要或表格替代。
+- `prefers-reduced-motion: reduce` MUST 停用非必要动画与自动滚动；MUST NOT 依赖 hover 表达状态。
+- 状态 MUST 同时使用文字或形状，MUST NOT 只用颜色。
+- Inputs: 键盘、读屏、减少动态效果偏好。
+- Outputs: 可访问的实时页与连接反馈。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-019
+
+- **Live channel** MUST 只接受当前管理员会话；MUST NOT 在 URL、查询参数或日志中出现 API Key、上游密钥或会话令牌。
+- 事件、快照、缓存与 demo 数据 MUST NOT 包含正文、请求头、凭据或真实上游地址。
+- 未认证或会话过期时 MUST 返回 401，前端 MUST 显示登录失效并停止自动重连。
+- 实时视图 MUST NOT 改变管理面既有鉴权、审计或 CSRF 边界。
+- Inputs: 会话 Cookie、SSE 请求、demo 身份。
+- Outputs: 仅授权可见的实时数据。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-020
+
+- Web demo MUST 提供实时页场景与预设：默认活跃、无请求、stale、offline、topic 不可用、多会话、core 不可达、代理退化。
+- mock MUST 在首次渲染前安装 `/api/events` 拦截，未覆盖的 topic MUST fail-closed，MUST NOT 回退真实网络。
+- MUST 覆盖连接/重连、暂停、筛选、空/陈旧/离线、会话展开与抽屉；MUST 产出真实页面快照证据。
+- demo 数据 MUST 为合成数据，MUST NOT 含真实凭据、上游、管理员或用量。
+- Inputs: demo runtime、场景/预设、URL 状态。
+- Outputs: 可审阅的实时页证据与稳定的 mock。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-021
+
+- 在途状态、replay 环与 SSE 广播 MUST 只存在于控制面内存；MUST NOT 为实时视图新增长期表或写入 spool。
+- 控制面重启后 MUST 从各 core 活跃快照与已落库终态事件重建首屏；重启期间丢失的瞬时状态 MUST 显示为未知，MUST NOT 伪造。
+- 除 `usage_events.prompt_cache_key` 外，本主题 MUST NOT 新增持久化字段；该字段为可空且不影响既有聚合。
+- Inputs: 控制面进程、core 快照、数据库。
+- Outputs: 无长期实时表、可重建的实时视图。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-022
+
+- 多 core 时，控制面 MUST 合并所有实例的在途记录，按 `request_id` 去重，并保留 `instance_id`。
+- 不可达实例 MUST 显示“未知”与其最后心跳年龄；MUST NOT 把其历史在途记录继续计为活跃。
+- 在途、排队与并行会话 MUST 分别计数，MUST NOT 把同一请求重复计入多个实例。
+- Inputs: 每实例活跃快照、心跳、实例列表。
+- Outputs: 去重的全局在途视图与实例维度。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-023
+
+- Core MUST 在 `/internal/v1/meta` 声明实时快照能力与版本；控制面 MUST 只向声明该能力的实例请求 `/internal/v1/live`。
+- 未声明能力的旧 core MUST 继续服务既有流量与用量上报；实时页 MUST 对该实例显示“不支持在途快照”，MUST NOT 阻止升级或改变权重。
+- 新 core 的实时快照 MUST NOT 改变配置 revision、spool 语义或终态用量合同。
+- Inputs: core 能力声明、滚动升级。
+- Outputs: 兼容旧 core 的实时视图与安全升级。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-024
+
+- 本主题 MUST NOT 采集、存储或展示请求/响应正文与请求头；详情抽屉只能展示元数据。
+- 正文留证 MUST 作为独立主题与 ADR 处理，MUST NOT 夹带进实时页验收。
+- `usage_events`、spool、`/api/requests/{id}` 与 SSE MUST 保持正文缺席。
+- Inputs: 请求处理路径、用量事件、前端详情。
+- Outputs: 无正文的实时排障面与明确边界。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-025
+
+- **Working set** MUST 支持“会话”与“上游”两种视图切换；上游视图 MUST 按上游展示启用状态、出站代理运行态、已启用绑定模型数、最近 5m/1h 请求数、成功/失败数、最后错误与最近测试状态/时间。
+- 点击上游卡片 MUST 把实时记录筛选到该上游；不可用字段 MUST 显示“未知”并附年龄，MUST NOT 显示为零或直连。
+- 上游视图 MUST NOT 引入账号池、分组、配额窗口、健康评分或自动轮换字段。
+- Inputs: 上游配置、代理运行态、活跃快照、终态事件、测试结果。
+- Outputs: 可筛选的会话/上游双视图与可定位的上游状态卡片。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+## Verification
+
+### VER-LIVE-001
+
+- Method: 路由与导航测试，断言 `/live` 存在、位于“总览”之后，“总览”与“统计”仍可达且轮询配置未变。
+- covers: `REQ-LIVE-001`
+- Pass condition: 导航顺序、三页职责与概览/会话/记录/分析/运行态分配符合契约。
+
+### VER-LIVE-002
+
+- Method: 认证 SSE 集成测试，订阅两个 topic，注入一个失败 topic，断言 snapshot→replay→live 顺序、心跳、独立 `unavailable` 与 `text/event-stream`。
+- covers: `REQ-LIVE-002`
+- Pass condition: 单连接多 topic 正常，失败 topic 不影响其他 topic。
+
+### VER-LIVE-003
+
+- Method: 断开后按 cursor 重连；制造 replay 缺口与超过 10 秒无帧；推进到 2 分钟。
+- covers: `REQ-LIVE-003`
+- Pass condition: 缺口回 snapshot、退避符合 2s→30s、stale/offline 横幅出现且缓存快照带时间。
+
+### VER-LIVE-004
+
+- Method: core 快照契约测试，装入 201 条在途记录并模拟实例重启；控制面记录差量与未知超时。
+- covers: `REQ-LIVE-004`
+- Pass condition: 上限 200、溢出计数递增、消失记录 5 秒后移除、无 spool 读写。
+
+### VER-LIVE-005
+
+- Method: 注入请求开始/阶段/终态时间戳，测量浏览器渲染时刻；断开摄入延迟指标。
+- covers: `REQ-LIVE-005`
+- Pass condition: p95 满足 1s/1s/5s；不可测时显示未知而非旧时间。
+
+### VER-LIVE-006
+
+- Method: 发送带/不带 `prompt_cache_key` 的并发请求，覆盖同一 Key 的不同下游 Key。
+- covers: `REQ-LIVE-006`
+- Pass condition: 同键同 Key 聚合、跨 Key 不聚合、空串归一化为 null、超长截断、无键为单请求会话；正文缺席且事件不因该字段被拒绝。
+
+### VER-LIVE-007
+
+- Method: 固定夹具核对 KPI 与聚合端点逐项相等；构造未知成本、无基线、无 TTFT 样本。
+- covers: `REQ-LIVE-007`
+- Pass condition: 数值一致，未知显示“—”，基线缺失不显示 0%。
+
+### VER-LIVE-008
+
+- Method: 切换五类活动指标、拖动时间线窗口、切换两张热图指标，并读取图表替代表格。
+- covers: `REQ-LIVE-008`
+- Pass condition: 每个指标有可读图形与文字替代，状态不只靠颜色。
+
+### VER-LIVE-009
+
+- Method: 20/50/100 三档订阅、暂停期间产生新事件、恢复后计数、筛选与详情抽屉。
+- covers: `REQ-LIVE-009`
+- Pass condition: 档位生效、暂停不丢计数、筛选立即重订阅、详情无正文。
+
+### VER-LIVE-010
+
+- Method: 构造多会话工作集、展开最近调用、四种排序与加载更多至上限。
+- covers: `REQ-LIVE-010`
+- Pass condition: 卡片字段完整、排序正确、上限 100、离开窗口即移除。
+
+### VER-LIVE-011
+
+- Method: 构造成功/失败/未知 token 的模型样本，切换简单/详细与排序。
+- covers: `REQ-LIVE-011`
+- Pass condition: 只统计成功且用量可用的请求；无样本显示不可用；墙钟说明可见。
+
+### VER-LIVE-012
+
+- Method: 构造 service/client/abort 三类失败，切换四种范围并核对 Top8 与可操作失败率。
+- covers: `REQ-LIVE-012`
+- Pass condition: 分类与分母正确，客户端断开不计服务错误。
+
+### VER-LIVE-013
+
+- Method: 构造多候选、重试、状态码改写与代理不可用的决策，切换四档窗口。
+- covers: `REQ-LIVE-013`
+- Pass condition: 泳道与记录顺序符合 FR-6，状态与尝试正确，无账号池字段。
+
+### VER-LIVE-014
+
+- Method: 将一个出站代理置为 `degraded` 并重载面板；核对绑定上游与直连/代理计数。
+- covers: `REQ-LIVE-014`
+- Pass condition: 显示不可用与受影响上游，拒绝直连回退，无节点管理操作。
+
+### VER-LIVE-015
+
+- Method: 模拟核心心跳缺失、spool 非零、摄入延迟与连接断开。
+- covers: `REQ-LIVE-015`
+- Pass condition: 每项有明确读数或未知+年龄，链接可达 Cores 与请求页。
+
+### VER-LIVE-016
+
+- Method: 逐区域注入 loading/empty/error/unavailable/401，验证其他区域继续更新。
+- covers: `REQ-LIVE-016`
+- Pass condition: 无整页 spinner、无伪造零值、错误可重试、会话失效停止重连。
+
+### VER-LIVE-017
+
+- Method: 高频产生事件与连接，断言合并窗口、单帧上限、topic/连接上限与丢弃计数。
+- covers: `REQ-LIVE-017`
+- Pass condition: 有界内存与载荷，超限有结构化反馈，丢弃计数可见。
+
+### VER-LIVE-018
+
+- Method: 键盘走查、读屏断言、`prefers-reduced-motion` 与颜色对比检查。
+- covers: `REQ-LIVE-018`
+- Pass condition: 全流程键盘可达，状态有文字/形状，减少动态效果生效。
+
+### VER-LIVE-019
+
+- Method: 未认证/过期会话请求 SSE；搜索事件、缓存与 demo 载荷中的敏感字段。
+- covers: `REQ-LIVE-019`
+- Pass condition: 401 并停止重连；无正文、密钥或真实地址。
+
+### VER-LIVE-020
+
+- Method: 在 demo 中依次切换八个实时场景/预设，刷新带状态的 URL，运行 Playwright 主路径。
+- covers: `REQ-LIVE-020`
+- Pass condition: 场景可复现、fail-closed、证据快照与实际页面一致。
+
+### VER-LIVE-021
+
+- Method: 重启控制面，核对首屏从 core 快照与数据库重建；检查迁移只新增可空列。
+- covers: `REQ-LIVE-021`
+- Pass condition: 无实时表、瞬时状态显示未知、既有聚合不受影响。
+
+### VER-LIVE-022
+
+- Method: 两个 core 实例上报重叠与不重叠的 `request_id`，停掉其中一个。
+- covers: `REQ-LIVE-022`
+- Pass condition: 去重、实例标签、未知年龄正确，计数不重复。
+
+### VER-LIVE-023
+
+- Method: 混合新旧 core 的滚动升级，旧 core 无实时能力。
+- covers: `REQ-LIVE-023`
+- Pass condition: 旧 core 继续服务与上报；实时页显示不支持；权重与 revision 不变。
+
+### VER-LIVE-024
+
+- Method: 检查 SSE 载荷、详情抽屉、`usage_events`、spool 与请求详情接口。
+- covers: `REQ-LIVE-024`
+- Pass condition: 正文与请求头在所有路径缺席；正文留证未被夹带。
+
+### VER-LIVE-025
+
+- Method: 在会话/上游视图间切换；构造启用、禁用与代理退化的上游；点击卡片筛选记录。
+- covers: `REQ-LIVE-025`
+- Pass condition: 卡片字段完整、筛选生效、未知不显示为零，且无账号池字段。
+
+## Related ADRs
+
+- [ADR 0022](../../adr/0022-live-sse-with-core-active-snapshot.md)
+- [ADR 0023](../../adr/0023-live-conversation-metadata-only.md)
+
+## Visual Evidence
+
+- None
+
+## References
+
+- `../../prd.md`
+- `../../api.md`
+- `../../protocol.md`
+- `../../DESIGN.md`
+- `./IMPLEMENTATION.md`
+- `./HISTORY.md`

@@ -12,7 +12,14 @@ const model = {
   model_id: "example",
   enabled: true,
   shutdown_date: null,
-  billing: { input_usd_per_mtok: 1, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 2 },
+  billing: {
+    input_usd_per_mtok: 1,
+    cached_input_usd_per_mtok: 0,
+    output_usd_per_mtok: 2,
+    image_input_usd_per_mtok: 3,
+    cached_image_input_usd_per_mtok: 1.5,
+    image_output_usd_per_mtok: 8,
+  },
   billing_state: {
     source: "manual",
     source_id: null,
@@ -43,6 +50,9 @@ const profile = {
   input_usd_per_mtok: 3,
   cached_input_usd_per_mtok: 0,
   output_usd_per_mtok: 6,
+  image_input_usd_per_mtok: 4,
+  cached_image_input_usd_per_mtok: 2,
+  image_output_usd_per_mtok: 10,
   source: "manual" as const,
   source_id: null,
   locked: true,
@@ -222,6 +232,9 @@ describe("prices surface", () => {
     expect(screen.getAllByText("手工")).toHaveLength(2);
     expect(screen.getByText("rev-glob")).toBeTruthy();
     expect(screen.getByText("rev-upst")).toBeTruthy();
+    expect(screen.getByText("图像 入/缓存/出")).toBeTruthy();
+    expect(screen.getAllByText(/\$8\.00/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/\$10\.00/).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: "在清单中编辑" })).toBeTruthy();
   });
 
@@ -294,6 +307,9 @@ describe("prices surface", () => {
       input_usd_per_mtok: 9,
       cached_input_usd_per_mtok: 0,
       output_usd_per_mtok: 6,
+      image_input_usd_per_mtok: 4,
+      cached_image_input_usd_per_mtok: 2,
+      image_output_usd_per_mtok: 10,
       locked: true,
       confirm_locked: true,
     });

@@ -1,12 +1,13 @@
 use super::{
     attempt::{self, Failure, PROTOCOL_ERROR, Route, UpstreamResponse},
-    body::RequestBody,
-    commit::{self, ForwardingFacts, ForwardingObserver, Gate, Observation, Outcome},
+    body::ProxyBody,
+    commit::{self, ForwardingFacts, ForwardingObserver, Gate, Kind, Observation, Outcome},
     egress,
     routing::{self, Candidate},
 };
 use crate::{
     config::{Config, ErrorClass, Model, Retry, RewriteResponse, StatusRewrite, ValidationOptions},
+    live::{ActiveGuard, Phase},
     server::api_error,
 };
 use axum::{
@@ -23,7 +24,7 @@ use tokio::time::{Instant, sleep_until};
 
 pub(crate) struct ForwardRequest<'a> {
     pub parts: Parts,
-    pub body: RequestBody,
+    pub body: ProxyBody,
     pub config: &'a Config,
     pub options: &'a ValidationOptions,
     pub model: &'a Model,
@@ -31,6 +32,11 @@ pub(crate) struct ForwardRequest<'a> {
     pub candidates: Vec<Candidate<'a>>,
     pub started: Instant,
     pub observer: Option<ForwardingObserver>,
+    pub prompt_cache_key: Option<String>,
+    /// Live registry guard; dropping the observation removes the record.
+    pub live: ActiveGuard,
+    /// 生图端点：单次尝试、图像超时、图像扫描与用量语义。
+    pub image: bool,
 }
 
 pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
@@ -44,6 +50,9 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         candidates,
         started,
         observer,
+        prompt_cache_key,
+        live,
+        image,
     } = request;
     let request_id = parts
         .headers
@@ -55,20 +64,21 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         facts: ForwardingFacts {
             request_id: request_id.to_owned(),
             downstream_key_id: key_id.to_owned(),
+            prompt_cache_key,
             endpoint: path.to_owned(),
-            requested_model: body.model.clone(),
+            requested_model: body.model().to_owned(),
             resolved_model: Some(model.model_id.clone()),
             upstream_id: None,
             egress_proxy_id: None,
             upstream_model: None,
-            stream: body.stream,
+            stream: body.stream(),
             attempts: 0,
             status: None,
             status_rewritten_from: None,
-            request_bytes: body.original.len(),
+            request_bytes: body.len(),
             response_bytes: 0,
-            upstream_ttfb: None,
-            upstream_duration: None,
+            attempt_ttfb: None,
+            attempt_duration: None,
             ttft: None,
             duration: Duration::ZERO,
             usage: None,
@@ -80,14 +90,22 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         started,
         attempt_started: None,
         observer,
+        live: Some(live),
     };
     let deadline = started + Duration::from_millis(config.limits.request_max_duration_ms);
-    let inject_usage = path == "/v1/chat/completions" && config.features.stream_usage_injection;
+    let inject_usage =
+        !image && path == "/v1/chat/completions" && config.features.stream_usage_injection;
     let opt_out = parts
         .headers
         .get("x-token-ne-no-status-rewrite")
         .is_some_and(|v| v == "1");
     let mut seen_upstreams: Vec<&str> = Vec::new();
+    // 生图请求只允许一次上游尝试：写入请求体或收到响应字节后不能换候选重试。
+    let attempts = if image {
+        1
+    } else {
+        config.retry.max_attempts.min(3) as usize
+    };
     let candidates = candidates
         .into_iter()
         .filter(|candidate: &Candidate<'_>| {
@@ -98,7 +116,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
                 true
             }
         })
-        .take(config.retry.max_attempts.min(3) as usize)
+        .take(attempts)
         .collect::<Vec<_>>();
     let mut candidates = candidates.into_iter().peekable();
 
@@ -126,27 +144,63 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         let probe = egress::binding(config, candidate.upstream);
         observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
         observation.facts.upstream_model = Some(mapped.to_owned());
-        observation.facts.upstream_ttfb = None;
-        observation.facts.upstream_duration = None;
+        observation.facts.attempt_ttfb = None;
+        observation.facts.attempt_duration = None;
+        let live_state = (
+            observation.facts.attempts,
+            observation.facts.upstream_id.clone(),
+            observation.facts.upstream_model.clone(),
+            observation.facts.egress_proxy_id.clone(),
+        );
+        observation.live_update(move |record| {
+            record.phase = Phase::Requesting;
+            record.attempt_count = live_state.0;
+            record.upstream_id = live_state.1;
+            record.upstream_model = live_state.2;
+            record.egress_mode = Some(
+                if live_state.3.is_some() {
+                    "proxy"
+                } else {
+                    "direct"
+                }
+                .into(),
+            );
+            record.egress_proxy_id = live_state.3;
+            record.error_class = None;
+        });
         let attempt_started = Instant::now();
         observation.attempt_started = Some(attempt_started);
+        // 生图端点使用配置的生图超时，其余端点沿用上游自己的超时。
+        let (first_byte, idle) = if image {
+            (
+                Duration::from_millis(config.limits.image_first_byte_timeout_ms),
+                Duration::from_millis(config.limits.image_idle_timeout_ms),
+            )
+        } else {
+            (
+                Duration::from_millis(candidate.upstream.first_byte_timeout_ms.unwrap_or(90_000)),
+                Duration::from_millis(candidate.upstream.idle_timeout_ms.unwrap_or(300_000)),
+            )
+        };
         let mut upstream = None;
-        let failure = match attempt::send(
-            Route {
+        let failure = match attempt::send(attempt::SendRequest {
+            route: Route {
                 upstream: candidate.upstream,
                 proxy: probe,
             },
             options,
-            &parts.uri,
-            &parts.headers,
+            uri: &parts.uri,
+            incoming: &parts.headers,
             request_id,
             bytes,
             deadline,
-        )
+            first_byte,
+            idle,
+        })
         .await
         {
             Ok(received) => {
-                observation.facts.upstream_ttfb = Some(attempt_started.elapsed());
+                observation.facts.attempt_ttfb = Some(attempt_started.elapsed());
                 let classification = classify_response(&received, &config.retry);
                 upstream = Some(received);
                 classification
@@ -159,7 +213,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
                 .as_ref()
                 .and_then(|r| r.headers.get(axum::http::header::RETRY_AFTER))
                 .cloned();
-            if failure.retry
+            if !image
+                && failure.retry
                 && candidates.peek().is_some()
                 && let Some(at) = retry_at(
                     &config.retry,
@@ -191,7 +246,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             .get(axum::http::header::RETRY_AFTER)
             .cloned();
         let normalize = status.is_client_error();
-        let scan_stream = body.stream && status.is_success() && path != "/v1/embeddings";
+        let kind = Kind::of(path);
+        let scan_stream = body.stream() && status.is_success() && kind != Kind::Embeddings;
         if !status.is_success() {
             observation.fail(ErrorClass::UpstreamHttpError);
         }
@@ -201,11 +257,13 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             &config.limits,
             scan_stream,
             normalize,
+            kind,
         )
         .await
         {
             Gate::Ready(ready) => {
                 observation.facts.status = Some(status.as_u16());
+                observation.live_update(|record| record.phase = Phase::Responding);
                 let count = observation.facts.attempts;
                 let id = observation.facts.upstream_id.clone();
                 let mut response = (*ready).into_response(observation);
@@ -214,7 +272,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             }
             Gate::Failed(failure) => {
                 // The HTTP status already consumed the retry decision for a non-2xx attempt.
-                if status.is_success()
+                if !image
+                    && status.is_success()
                     && failure.retry
                     && candidates.peek().is_some()
                     && let Some(at) = retry_at(
@@ -241,7 +300,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
     };
 
     observation.facts.status = Some(response.status().as_u16());
-    observation.upstream_finished();
+    observation.attempt_finished();
     add_headers(
         &mut response,
         observation.facts.attempts,
