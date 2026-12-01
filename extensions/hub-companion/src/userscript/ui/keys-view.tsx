@@ -1,0 +1,323 @@
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { toCompanionError } from "../../core/errors";
+import { KEY_NAME_PREFIX, HUB_ORIGIN } from "../metadata";
+import type { ManagedKeyRow } from "../../core/managed-keys";
+import type { HubKey } from "../../core/schemas";
+import type { CompanionRuntime } from "../app";
+import { ErrorNotice, formatDate, Loading, statusLabel, useManagedKeys } from "./common";
+
+function describe(error: unknown, source: "hub" | "tokenne" | "flow") {
+  const mapped = toCompanionError(error, source);
+  return { message: mapped.message, recovery: mapped.recovery };
+}
+
+export function KeysView({
+  runtime,
+  onFlowStarted,
+}: {
+  runtime: CompanionRuntime;
+  onFlowStarted: () => void;
+}) {
+  const { data, loading, error, reload } = useManagedKeys(runtime);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  const rows = data?.rows ?? [];
+  const hasErrors = Boolean(data?.hubError || data?.tokenneError || error);
+
+  return (
+    <div className="tnx-section">
+      <div className="tnx-actions">
+        <button className="tnx-button" type="button" disabled={loading} onClick={reload}>
+          刷新 Key 列表
+        </button>
+        <a className="tnx-link" href={HUB_ORIGIN} target="_blank" rel="noreferrer noopener">
+          在 HUB 中管理 Key
+        </a>
+        <a
+          className="tnx-link"
+          href={runtime.openInTokenNe("/system/api-keys")}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          管理 System API Key
+        </a>
+      </div>
+
+      {error ? <ErrorNotice message={error} recovery="检查 HUB 登录与 token-ne 配置后重试。" /> : null}
+      {data?.hubError ? (
+        <ErrorNotice message={`HUB Key 列表读取失败：${data.hubError}`} recovery="在 hub.linux.do 重新登录后刷新。" />
+      ) : null}
+      {data?.tokenneError ? (
+        <ErrorNotice
+          message={`token-ne 上游列表读取失败：${data.tokenneError}`}
+          recovery="在 Settings 中检查 System API Key、scope 与 origin。"
+        />
+      ) : null}
+      {actionMessage ? (
+        <div className="tnx-notice tnx-success" role="status">
+          {actionMessage}
+        </div>
+      ) : null}
+      {loading && !data ? <Loading label="正在读取 HUB Key 与 token-ne 上游…" /> : null}
+      {!loading && !hasErrors && rows.length === 0 ? (
+        <div className="tnx-empty">
+          没有以 {KEY_NAME_PREFIX} 开头的 Key，也没有被 Managed upstream 引用的导入 Key。
+        </div>
+      ) : null}
+
+      <div className="tnx-section">
+        {rows.map((row, index) => (
+          <KeyRow
+            key={row.hubKey?.id ?? row.upstream?.id ?? `row-${index}`}
+            runtime={runtime}
+            row={row}
+            associationKnown={!data?.tokenneError}
+            onChanged={(message) => {
+              setActionMessage(message);
+              reload();
+            }}
+          />
+        ))}
+      </div>
+
+      <ImportForm runtime={runtime} keys={data?.keys ?? []} onFlowStarted={onFlowStarted} />
+    </div>
+  );
+}
+
+function KeyRow({
+  runtime,
+  row,
+  associationKnown,
+  onChanged,
+}: {
+  runtime: CompanionRuntime;
+  row: ManagedKeyRow;
+  associationKnown: boolean;
+  onChanged: (message: string) => void;
+}) {
+  const key = row.hubKey;
+  const upstream = row.upstream;
+  const [confirm, setConfirm] = useState<"disable" | "archive" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string; recovery: string } | null>(null);
+
+  const act = async (action: "disable" | "archive") => {
+    if (!key) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (action === "disable") {
+        const status = await runtime.disableHubKey(key.id);
+        onChanged(`已请求禁用 ${key.name}，HUB 返回状态：${statusLabel(status)}。`);
+      } else {
+        await runtime.archiveHubKey(key.id);
+        onChanged(`已归档 HUB LLM Key ${key.name}。`);
+      }
+      setConfirm(null);
+    } catch (failure) {
+      setError(describe(failure, "hub"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <article className="tnx-card">
+      <div className="tnx-row">
+        <div>
+          <div className="tnx-title-sm">{key?.name ?? "（Key 不在当前 HUB 列表）"}</div>
+          <div className="tnx-meta tnx-mono">{key?.id ?? upstream?.source?.hub_key_id ?? "未知 Key ID"}</div>
+        </div>
+        <div className="tnx-actions">
+          {row.prefixManaged ? <span className="tnx-badge">{KEY_NAME_PREFIX} 前缀</span> : null}
+          {upstream?.source?.imported ? <span className="tnx-badge">导入 Key</span> : null}
+          <span className="tnx-badge">状态：{statusLabel(key?.status ?? null)}</span>
+        </div>
+      </div>
+      <div className="tnx-meta">
+        profile：{key?.profile.activeProfile ?? "未知"}
+        {key?.profile.profiles.length
+          ? `（${key.profile.profiles.length} 个 profile，激活 profile 含 ${
+              key.profile.profiles.find((profile) => profile.name === key.profile.activeProfile)?.modelIds
+                ?.length ?? 0
+            } 个模型）`
+          : ""}
+      </div>
+      <div className="tnx-meta">创建时间：{formatDate(key?.createdAt ?? null)}</div>
+      <div className="tnx-meta">
+        关联上游：{" "}
+        {upstream ? (
+          <a
+            className="tnx-link"
+            href={runtime.openInTokenNe(`/upstreams/${upstream.id}/edit`)}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            {upstream.name}（{upstream.id}）
+          </a>
+        ) : associationKnown ? (
+          "未关联"
+        ) : (
+          "未知（上游列表读取失败）"
+        )}
+      </div>
+
+      {error ? <ErrorNotice message={error.message} recovery={error.recovery} /> : null}
+      {confirm ? (
+        <div className="tnx-notice tnx-warning" role="alert">
+          <div>
+            {confirm === "disable"
+              ? `确认禁用 ${key?.name ?? ""}？关联上游将失去凭据，但不会删除 token-ne 上游。`
+              : `确认归档 ${key?.name ?? ""}？归档不可恢复，关联上游将失去凭据，但不会删除 token-ne 上游。`}
+          </div>
+          <div className="tnx-actions">
+            <button
+              className="tnx-button tnx-button--danger"
+              type="button"
+              disabled={busy}
+              onClick={() => void act(confirm)}
+            >
+              {busy ? "提交中…" : "确认"}
+            </button>
+            <button
+              className="tnx-button tnx-button--ghost"
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirm(null)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="tnx-actions">
+          <button
+            className="tnx-button"
+            type="button"
+            disabled={!key || busy || key?.status?.toLowerCase() === "disabled"}
+            onClick={() => setConfirm("disable")}
+          >
+            禁用
+          </button>
+          <button
+            className="tnx-button tnx-button--danger"
+            type="button"
+            disabled={!key || busy}
+            onClick={() => setConfirm("archive")}
+          >
+            归档
+          </button>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function ImportForm({
+  runtime,
+  keys,
+  onFlowStarted,
+}: {
+  runtime: CompanionRuntime;
+  keys: HubKey[];
+  onFlowStarted: () => void;
+}) {
+  const [keyId, setKeyId] = useState("");
+  const [plaintext, setPlaintext] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string; recovery: string } | null>(null);
+
+  const selected = useMemo(() => keys.find((key) => key.id === keyId) ?? null, [keys, keyId]);
+
+  useEffect(() => {
+    if (selected) setProjectId(selected.projectId ?? "");
+  }, [selected]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await runtime.companion.importKey({
+        keyId,
+        keyName: selected?.name ?? "",
+        projectId,
+        plaintext,
+        listing: null,
+      });
+      onFlowStarted();
+    } catch (failure) {
+      setError(describe(failure, "flow"));
+      if (runtime.companion.getState() !== null) onFlowStarted();
+    } finally {
+      setPlaintext("");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="tnx-card tnx-card--muted tnx-section" onSubmit={submit}>
+      <div className="tnx-title-sm">导入已有 HUB LLM Key</div>
+      <div className="tnx-meta">
+        不会创建、改名或归档 Key，也不会修改 profile；校验 /v1/models 后创建 Managed upstream。
+      </div>
+      <div className="tnx-field">
+        <label className="tnx-label" htmlFor="tnx-import-key">
+          目标 HUB LLM Key
+        </label>
+        <select
+          id="tnx-import-key"
+          className="tnx-select"
+          value={keyId}
+          onChange={(event) => setKeyId(event.target.value)}
+        >
+          <option value="">选择 HUB Key</option>
+          {keys.map((key) => (
+            <option key={key.id} value={key.id}>
+              {key.name}（{key.id}）
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="tnx-field">
+        <label className="tnx-label" htmlFor="tnx-import-project">
+          HUB 项目 ID
+        </label>
+        <input
+          id="tnx-import-project"
+          className="tnx-input"
+          value={projectId}
+          placeholder="HUB 未返回 projectID 时手动填写"
+          onChange={(event) => setProjectId(event.target.value)}
+        />
+      </div>
+      <div className="tnx-field">
+        <label className="tnx-label" htmlFor="tnx-import-secret">
+          HUB LLM Key 明文
+        </label>
+        <input
+          id="tnx-import-secret"
+          className="tnx-input tnx-mono"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={plaintext}
+          placeholder="只在当前操作内存中使用，不写入存储"
+          onChange={(event) => setPlaintext(event.target.value)}
+        />
+      </div>
+      {error ? <ErrorNotice message={error.message} recovery={error.recovery} /> : null}
+      <div className="tnx-actions">
+        <button
+          className="tnx-button tnx-button--primary"
+          type="submit"
+          disabled={busy || !keyId || !plaintext.trim() || !projectId.trim()}
+        >
+          {busy ? "校验中…" : "校验 Key 并开始导入"}
+        </button>
+      </div>
+    </form>
+  );
+}

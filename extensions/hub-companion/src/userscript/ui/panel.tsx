@@ -1,0 +1,154 @@
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import type { CompanionRuntime } from "../app";
+import { SCRIPT_VERSION } from "../meta";
+import { useFlow, useHubStatus } from "./common";
+import { FlowView } from "./flow-view";
+import { KeysView } from "./keys-view";
+import { MarketView } from "./market-view";
+import { SettingsView } from "./settings-view";
+
+type Tab = "market" | "keys" | "flow" | "settings";
+
+const TAB_LABEL: Record<Tab, string> = {
+  market: "市场",
+  keys: "Managed Keys",
+  flow: "创建流程",
+  settings: "Settings",
+};
+
+export function Panel({ runtime }: { runtime: CompanionRuntime }) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<Tab>("market");
+  const flow = useFlow(runtime);
+  const status = useHubStatus(runtime);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const hadFlow = useRef(flow !== null);
+
+  useEffect(() => {
+    if (open) closeRef.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    const hasFlow = flow !== null;
+    if (hasFlow && !hadFlow.current) setTab("flow");
+    if (!hasFlow && hadFlow.current) {
+      setTab((current) => (current === "flow" ? "market" : current));
+    }
+    hadFlow.current = hasFlow;
+  }, [flow !== null]);
+
+  const tabs: Tab[] = flow
+    ? ["market", "keys", "flow", "settings"]
+    : ["market", "keys", "settings"];
+
+  const moveTabFocus = (event: KeyboardEvent<HTMLElement>) => {
+    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(event.key) || !navRef.current) return;
+    const buttons = Array.from(
+      navRef.current.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    );
+    if (buttons.length === 0) return;
+    event.preventDefault();
+    const current = buttons.findIndex((button) => button.id === `tnx-tab-${tab}`);
+    let next = current;
+    if (event.key === "ArrowRight") next = (current + 1) % buttons.length;
+    if (event.key === "ArrowLeft") next = (current - 1 + buttons.length) % buttons.length;
+    if (event.key === "Home") next = 0;
+    if (event.key === "End") next = buttons.length - 1;
+    const target = buttons[next];
+    if (!target) return;
+    target.focus();
+    setTab(tabs[next] ?? "market");
+  };
+
+  if (!open) {
+    return (
+      <button
+        className="tnx-launcher"
+        type="button"
+        aria-expanded={false}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        HUB Companion
+      </button>
+    );
+  }
+
+  return (
+    <section
+      className="tnx-panel"
+      role="dialog"
+      aria-modal="false"
+      aria-label="HUB Companion"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      <header className="tnx-header">
+        <div className="tnx-title">
+          <span>HUB Companion</span>
+          <span className="tnx-version">v{SCRIPT_VERSION}</span>
+        </div>
+        <button
+          ref={closeRef}
+          className="tnx-icon"
+          type="button"
+          aria-label="关闭 HUB Companion"
+          onClick={() => setOpen(false)}
+        >
+          ×
+        </button>
+      </header>
+
+      <nav
+        ref={navRef}
+        className="tnx-tabs"
+        role="tablist"
+        aria-label="HUB Companion 视图"
+        onKeyDown={moveTabFocus}
+      >
+        {tabs.map((entry) => (
+          <button
+            key={entry}
+            id={`tnx-tab-${entry}`}
+            className="tnx-tab"
+            type="button"
+            role="tab"
+            aria-selected={tab === entry}
+            aria-controls={`tnx-panel-${entry}`}
+            onClick={() => setTab(entry)}
+          >
+            {TAB_LABEL[entry]}
+          </button>
+        ))}
+      </nav>
+
+      {status.compatibility.reason ? (
+        <div className="tnx-notice tnx-warning tnx-panel-banner" role="status">
+          {status.compatibility.reason}
+        </div>
+      ) : null}
+
+      <div
+        className="tnx-body"
+        id={`tnx-panel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`tnx-tab-${tab}`}
+      >
+        {tab === "market" ? (
+          <MarketView runtime={runtime} onFlowStarted={() => setTab("flow")} />
+        ) : null}
+        {tab === "keys" ? (
+          <KeysView runtime={runtime} onFlowStarted={() => setTab("flow")} />
+        ) : null}
+        {tab === "flow" ? <FlowView runtime={runtime} /> : null}
+        {tab === "settings" ? <SettingsView runtime={runtime} /> : null}
+      </div>
+    </section>
+  );
+}

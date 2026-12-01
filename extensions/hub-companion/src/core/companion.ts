@@ -1,0 +1,370 @@
+/**
+ * Create/import orchestration. Enforces the ordering the spec depends on:
+ * Key creation → profile pin → model discovery → token-ne upstream write.
+ * Plaintext never leaves this object except in the token-ne JSON body.
+ */
+import { CompanionError, toCompanionError } from "./errors";
+import {
+  currentKey,
+  FlowStore,
+  FlowTransitionError,
+  retainsPlaintext,
+  type FlowEvent,
+  type FlowKey,
+  type FlowState,
+  type ModelBinding,
+} from "./flow";
+import type { HubClient } from "./hub-client";
+import type { TokenNeClient } from "./tokenne-client";
+import { hubKeyName, upstreamName } from "./names";
+import { UPSTREAM_BASE_URL } from "../userscript/metadata";
+import type { HubListing } from "./market";
+import type { DiagnosticsSink } from "./ports";
+import type { CreatedHubKey, HubKey } from "./schemas";
+
+/** Profile created/pinned on a HUB LLM Key before it can reach token-ne. */
+export const PINNED_PROFILE_NAME = "hub-companion";
+
+export interface CompanionDeps {
+  hub: HubClient;
+  tokenne: TokenNeClient;
+  store: FlowStore;
+  randomSuffix: () => string;
+  /** HUB compatibility gate; writes stay blocked on unverified HUB versions. */
+  writeAllowed: () => boolean;
+  diagnostics?: DiagnosticsSink;
+}
+
+export interface ImportRequest {
+  keyId: string;
+  keyName: string;
+  projectId: string;
+  plaintext: string;
+  listing: HubListing | null;
+}
+
+function asCompanionError(error: unknown, source: "hub" | "tokenne" | "flow"): CompanionError {
+  if (error instanceof FlowTransitionError) {
+    return new CompanionError("flow", "validation", error.message);
+  }
+  return toCompanionError(error, source);
+}
+
+export class Companion {
+  /** Planned name of an in-flight create; kept across retries so a timed-out create is not duplicated. */
+  private pendingKeyName: string | null = null;
+
+  constructor(private readonly deps: CompanionDeps) {}
+
+  readonly getState = (): FlowState | null => this.deps.store.getState();
+  readonly subscribe = (listener: () => void): (() => void) => this.deps.store.subscribe(listener);
+
+  private dispatch(event: FlowEvent): void {
+    try {
+      this.deps.store.dispatch(event);
+    } catch (error) {
+      throw asCompanionError(error, "flow");
+    }
+  }
+
+  private guardWrite(action: string): void {
+    if (!this.deps.writeAllowed()) {
+      throw new CompanionError(
+        "flow",
+        "version",
+        `${action}已阻止：HUB 版本不在支持范围或尚未确认（仅支持 0.9.x）。`,
+      );
+    }
+  }
+
+  selectListing(listing: HubListing, projectId: string, modelIds: string[]): void {
+    this.dispatch({ type: "SELECT_LISTING", listing, projectId, modelIds });
+  }
+
+  /** Ends a flow that holds no unarchived script-created Key. */
+  reset(): void {
+    this.pendingKeyName = null;
+    this.dispatch({ type: "RESET" });
+  }
+
+  async createKeyAndPin(): Promise<void> {
+    this.guardWrite("创建 HUB LLM Key");
+    const state = this.deps.store.getState();
+    if (!state || state.stage !== "selected") {
+      throw new CompanionError("flow", "validation", "请先从市场选择一个 listing。");
+    }
+    const { listing, projectId, modelIds } = state;
+    let existingKeys: HubKey[];
+    try {
+      existingKeys = await this.deps.hub.listKeys();
+    } catch (error) {
+      throw asCompanionError(error, "hub");
+    }
+    const existingNames = new Set(existingKeys.map((key) => key.name));
+    if (this.pendingKeyName && existingNames.has(this.pendingKeyName)) {
+      const uncertain = new CompanionError(
+        "hub",
+        "conflict",
+        `上次创建的结果未知，且 HUB 已存在同名 Key「${this.pendingKeyName}」。请在 HUB 中核对并归档该 Key，再重新开始流程；脚本不会创建第二个同名 Key。`,
+      );
+      this.dispatch({ type: "KEY_CREATE_FAILED", error: uncertain.toInfo() });
+      throw uncertain;
+    }
+    const name =
+      this.pendingKeyName ??
+      hubKeyName(listing.name, existingNames, this.deps.randomSuffix);
+    this.pendingKeyName = name;
+
+    let created: CreatedHubKey;
+    try {
+      created = await this.deps.hub.createKey({ name, projectId });
+    } catch (error) {
+      const mapped = asCompanionError(error, "hub");
+      this.dispatch({ type: "KEY_CREATE_FAILED", error: mapped.toInfo() });
+      throw mapped;
+    }
+    if (created.name !== name) {
+      const mismatch = new CompanionError(
+        "hub",
+        "schema",
+        `HUB 返回的 Key 名称与请求不一致（请求 ${name}，返回 ${created.name}）；未继续固定 profile。`,
+      );
+      this.dispatch({ type: "KEY_CREATE_FAILED", error: mismatch.toInfo() });
+      await this.archiveWithOutcome(
+        created.id,
+        created.name,
+        "HUB 返回的名称与请求不一致，已归档新建的 HUB LLM Key。",
+      );
+      throw mismatch;
+    }
+    this.pendingKeyName = null;
+    this.deps.diagnostics?.add("info", `HUB LLM Key 已创建 name=${created.name}`);
+    this.dispatch({
+      type: "KEY_CREATED",
+      key: { id: created.id, name: created.name, projectId, plaintext: created.plaintext, imported: false },
+    });
+
+    try {
+      await this.deps.hub.pinProfile({
+        keyId: created.id,
+        profileName: PINNED_PROFILE_NAME,
+        modelIds,
+      });
+      this.dispatch({ type: "PROFILE_PINNED" });
+    } catch (error) {
+      const mapped = asCompanionError(error, "hub");
+      this.dispatch({ type: "PIN_FAILED", error: mapped.toInfo() });
+      await this.archiveWithOutcome(
+        created.id,
+        created.name,
+        "profile 固定失败，已归档新建的 HUB LLM Key。",
+      );
+      throw mapped;
+    }
+    await this.discoverModels();
+  }
+
+  async importKey(input: ImportRequest): Promise<void> {
+    this.guardWrite("导入 HUB LLM Key");
+    const state = this.deps.store.getState();
+    if (state && retainsPlaintext(state)) {
+      throw new CompanionError("flow", "validation", "当前流程仍有未清除的 Key 明文，请先结束当前流程。");
+    }
+    const key: FlowKey = {
+      id: input.keyId.trim(),
+      name: input.keyName.trim(),
+      projectId: input.projectId.trim(),
+      plaintext: input.plaintext.trim(),
+      imported: true,
+    };
+    this.dispatch({
+      type: "KEY_IMPORTED",
+      key,
+      projectId: input.projectId,
+      listing: input.listing,
+    });
+    await this.discoverModels();
+  }
+
+  async discoverModels(): Promise<string[]> {
+    const state = this.deps.store.getState();
+    const key = currentKey(state);
+    if (!state || (state.stage !== "profile_pinned" && state.stage !== "key_imported") || !key) {
+      throw new CompanionError("flow", "validation", "当前步骤不允许发现模型。");
+    }
+    if (!key.plaintext) {
+      throw new CompanionError("flow", "validation", "HUB LLM Key 明文已清除，请重新开始流程。");
+    }
+    let models: string[];
+    try {
+      models = await this.deps.tokenne.fetchModels({
+        baseUrl: UPSTREAM_BASE_URL,
+        apiKey: key.plaintext,
+      });
+    } catch (error) {
+      const mapped = asCompanionError(error, "tokenne");
+      this.dispatch({ type: "MODELS_FAILED", error: mapped.toInfo() });
+      throw mapped;
+    }
+    if (models.length === 0) {
+      const mapped = new CompanionError(
+        "tokenne",
+        "validation",
+        "HUB LLM Key 未返回任何模型；请先在 HUB 中确认该 Key 可用，再重试。",
+      );
+      this.dispatch({ type: "MODELS_FAILED", error: mapped.toInfo() });
+      throw mapped;
+    }
+    this.dispatch({ type: "CANDIDATES_LOADED", models });
+    return models;
+  }
+
+  selectModels(bindings: ModelBinding[]): void {
+    this.dispatch({ type: "MODELS_SELECTED", bindings });
+  }
+
+  async createUpstream(): Promise<void> {
+    this.guardWrite("创建 token-ne 上游");
+    const state = this.deps.store.getState();
+    if (!state || state.stage !== "models_selected") {
+      throw new CompanionError("flow", "validation", "请先选择模型绑定。");
+    }
+    const { key, bindings, listing, projectId } = state;
+    if (!key.plaintext) {
+      throw new CompanionError("flow", "validation", "HUB LLM Key 明文已清除，请重新开始流程。");
+    }
+    const name = upstreamName(listing?.name ?? key.name, key.id);
+    let plaintext: string | null = key.plaintext;
+    try {
+      const existing = await this.deps.tokenne.listUpstreams();
+      const sameName = existing.filter((upstream) => upstream.name === name);
+      if (sameName.length > 0) {
+        const adopted = sameName.find(
+          (upstream) =>
+            upstream.source?.type === "hub_companion" && upstream.source.hub_key_id === key.id,
+        );
+        if (adopted && sameName.length === 1) {
+          this.dispatch({
+            type: "UPSTREAM_CREATED",
+            upstreamId: adopted.id,
+            upstreamName: adopted.name,
+            adopted: true,
+          });
+          return;
+        }
+        const conflict = new CompanionError(
+          "tokenne",
+          "conflict",
+          `同名上游「${name}」已存在，且无法证明它属于当前 HUB LLM Key；已停止创建，未产生重复上游。`,
+        );
+        this.dispatch({ type: "UPSTREAM_FAILED", error: conflict.toInfo() });
+        throw conflict;
+      }
+      const created = await this.deps.tokenne.createUpstream({
+        name,
+        api_key: plaintext,
+        models: bindings.map((binding) => ({
+          upstream_model_id: binding.upstreamModelId,
+          model_id: binding.modelId,
+          enabled: true,
+        })),
+        source: {
+          type: "hub_companion",
+          hub_key_id: key.id,
+          hub_key_name: key.name,
+          hub_project_id: projectId,
+          hub_listing_id: listing?.id ?? null,
+          hub_model_ids: key.imported
+            ? bindings.map((binding) => binding.upstreamModelId)
+            : state.modelIds,
+          imported: key.imported,
+        },
+      });
+      this.dispatch({
+        type: "UPSTREAM_CREATED",
+        upstreamId: created.id,
+        upstreamName: created.name,
+        adopted: false,
+      });
+    } catch (error) {
+      const mapped = asCompanionError(error, "tokenne");
+      if (this.deps.store.getState()?.stage === "models_selected") {
+        this.dispatch({ type: "UPSTREAM_FAILED", error: mapped.toInfo() });
+      }
+      throw mapped;
+    } finally {
+      plaintext = null;
+    }
+  }
+
+  async retryCreate(): Promise<void> {
+    this.dispatch({ type: "RETRY_CREATE" });
+  }
+
+  async retryModels(): Promise<void> {
+    this.dispatch({ type: "RETRY_MODELS" });
+    await this.discoverModels();
+  }
+
+  async retryUpstream(): Promise<void> {
+    this.dispatch({ type: "RETRY_UPSTREAM" });
+    await this.createUpstream();
+  }
+
+  async abandon(): Promise<void> {
+    this.pendingKeyName = null;
+    const state = this.deps.store.getState();
+    const key = currentKey(state);
+    if (!key) {
+      this.dispatch({ type: "RESET" });
+      return;
+    }
+    if (key.imported) {
+      this.dispatch({ type: "RESET" });
+      return;
+    }
+    await this.archiveWithOutcome(
+      key.id,
+      key.name,
+      "已放弃流程，归档脚本创建的 HUB LLM Key。",
+    );
+  }
+
+  async retryArchive(): Promise<void> {
+    const state = this.deps.store.getState();
+    if (state?.stage === "needs_cleanup") {
+      if (!state.keyId) {
+        throw new CompanionError("flow", "validation", "当前流程没有可归档的 Key ID。");
+      }
+      await this.archiveWithOutcome(
+        state.keyId,
+        state.keyName ?? state.keyId,
+        "重试归档脚本创建的 HUB LLM Key。",
+      );
+      return;
+    }
+    if (state?.stage === "failed") {
+      const key = state.retained.key;
+      if (!key) throw new CompanionError("flow", "validation", "当前流程没有可归档的 Key。");
+      await this.archiveWithOutcome(key.id, key.name, "重试归档脚本创建的 HUB LLM Key。");
+      return;
+    }
+    throw new CompanionError("flow", "validation", "当前没有待归档的 Key。");
+  }
+
+  private async archiveWithOutcome(keyId: string, keyName: string, reason: string): Promise<void> {
+    this.pendingKeyName = null;
+    try {
+      await this.deps.hub.archiveKeys([keyId]);
+      this.dispatch({ type: "ARCHIVED", keyId, keyName, reason });
+    } catch (error) {
+      const mapped = asCompanionError(error, "hub");
+      this.dispatch({
+        type: "NEEDS_CLEANUP",
+        keyId,
+        keyName,
+        reason: `${reason} 但归档失败：${mapped.message}。请在 HUB 中人工归档该 Key。`,
+      });
+    }
+  }
+}

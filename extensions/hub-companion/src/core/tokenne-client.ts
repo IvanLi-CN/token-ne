@@ -1,0 +1,261 @@
+/**
+ * token-ne management client. Calls only the documented Bearer endpoints with a
+ * scoped System API Key loaded from GM storage per request. The HUB LLM Key is a
+ * JSON body field only; it never appears in a URL, header or diagnostic entry.
+ */
+import { z } from "zod";
+import { CompanionError } from "./errors";
+import type { DiagnosticsSink, HttpRequest, HttpResponse, HttpTransport } from "./ports";
+import {
+  modelsFetchSchema,
+  upstreamListSchema,
+  upstreamSchema,
+  type TokenNeUpstream,
+} from "./schemas";
+import { HUB_ORIGIN, normalizeOrigin } from "../userscript/metadata";
+
+const LIST_TIMEOUT_MS = 20_000;
+const FETCH_TIMEOUT_MS = 30_000;
+const WRITE_TIMEOUT_MS = 30_000;
+
+export interface TokenNeClientDeps {
+  transport: HttpTransport;
+  /** Runtime origin from Settings, defaulting to the build-time origin. */
+  origin: () => string;
+  systemApiKey: () => string | null;
+  delay?: (ms: number) => Promise<void>;
+  diagnostics?: DiagnosticsSink;
+}
+
+export interface UpstreamSourceInput {
+  type: "hub_companion";
+  hub_key_id: string;
+  hub_key_name: string;
+  hub_project_id: string | null;
+  hub_listing_id: string | null;
+  hub_model_ids: string[];
+  imported: boolean;
+}
+
+export interface CreateUpstreamInput {
+  name: string;
+  api_key: string;
+  models: Array<{ upstream_model_id: string; model_id: string; enabled: true }>;
+  source: UpstreamSourceInput;
+}
+
+const errorBodySchema = z.object({
+  error: z
+    .union([
+      z.object({ code: z.string().nullish(), message: z.string().nullish() }),
+      z.string(),
+    ])
+    .nullish(),
+  message: z.string().nullish(),
+});
+
+function tokenNeErrorBody(text: string): { message: string; code: string | null } | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = errorBodySchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const { error, message } = parsed.data;
+  if (typeof error === "string") return { message: error, code: null };
+  if (error) {
+    return { message: error.message ?? "未提供错误信息", code: error.code ?? null };
+  }
+  return message ? { message, code: null } : null;
+}
+
+export class TokenNeClient {
+  private readonly delay: (ms: number) => Promise<void>;
+
+  constructor(private readonly deps: TokenNeClientDeps) {
+    this.delay = deps.delay ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  }
+
+  private base(): string {
+    const origin = normalizeOrigin(this.deps.origin());
+    if (!origin) {
+      throw new CompanionError(
+        "tokenne",
+        "config",
+        "token-ne origin 未配置或无效，请在 Settings 中填写完整的 http(s) origin。",
+      );
+    }
+    return origin;
+  }
+
+  private authHeaders(): Record<string, string> {
+    const key = this.deps.systemApiKey()?.trim();
+    if (!key) {
+      throw new CompanionError(
+        "tokenne",
+        "config",
+        "未配置 System API Key，请在 Settings 中粘贴在 token-ne 系统模块创建的 Key。",
+      );
+    }
+    return { Authorization: `Bearer ${key}`, Accept: "application/json" };
+  }
+
+  private async send(request: HttpRequest): Promise<HttpResponse> {
+    try {
+      return await this.deps.transport(request);
+    } catch (error) {
+      const timeout =
+        error instanceof Error &&
+        (error.name === "AbortError" || error.name === "TimeoutError" || /timed? ?out/i.test(error.message));
+      throw new CompanionError(
+        "tokenne",
+        timeout ? "timeout" : "network",
+        `无法访问 token-ne（${this.base()}）：${error instanceof Error ? error.message : String(error)}。请确认 origin、GM_xmlhttpRequest @connect 与网络。`,
+      );
+    }
+  }
+
+  private mapFailure(status: number, text: string, action: string): CompanionError {
+    const body = tokenNeErrorBody(text);
+    const detail = body?.message ? `：${body.message}` : "";
+    if (status === 401) {
+      return new CompanionError(
+        "tokenne",
+        "auth",
+        `System API Key 无效或已撤销（HTTP 401）${detail}`,
+        { status },
+      );
+    }
+    if (status === 403) {
+      return new CompanionError(
+        "tokenne",
+        "forbidden",
+        `System API Key 缺少所需 scope（HTTP 403）${detail}`,
+        { status },
+      );
+    }
+    if (status === 409) {
+      return new CompanionError("tokenne", "conflict", `${action}冲突（HTTP 409）${detail}`, { status });
+    }
+    if (status === 400 || status === 415 || status === 422) {
+      return new CompanionError(
+        "tokenne",
+        "validation",
+        `${action}被拒绝（HTTP ${status}）${detail}`,
+        { status },
+      );
+    }
+    if (status === 404) {
+      return new CompanionError(
+        "tokenne",
+        "version",
+        `token-ne 未提供${action}接口（HTTP 404），请升级 token-ne。`,
+        { status },
+      );
+    }
+    if (status === 502) {
+      return new CompanionError(
+        "tokenne",
+        "server",
+        `token-ne 无法连接 HUB 上游（HTTP 502）${detail}`,
+        { status },
+      );
+    }
+    return new CompanionError("tokenne", "server", `${action}失败（HTTP ${status}）${detail}`, { status });
+  }
+
+  async listUpstreams(): Promise<TokenNeUpstream[]> {
+    const url = `${this.base()}/api/upstreams?source=hub_companion`;
+    const response = await this.send({
+      url,
+      method: "GET",
+      headers: this.authHeaders(),
+      timeoutMs: LIST_TIMEOUT_MS,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw this.mapFailure(response.status, response.text, "列出上游");
+    }
+    const parsed = upstreamListSchema.safeParse(safeJson(response.text));
+    if (!parsed.success) {
+      throw new CompanionError(
+        "tokenne",
+        "schema",
+        "token-ne 上游列表不符合 openapi 契约（缺少 data/id/name/source），请核对 token-ne 版本。",
+      );
+    }
+    return parsed.data.data;
+  }
+
+  async fetchModels(input: { baseUrl: string; apiKey: string }): Promise<string[]> {
+    const request: HttpRequest = {
+      url: `${this.base()}/api/upstreams/models/fetch`,
+      method: "POST",
+      headers: { ...this.authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: input.baseUrl,
+        auth_style: "bearer",
+        api_key: input.apiKey,
+      }),
+      timeoutMs: FETCH_TIMEOUT_MS,
+    };
+    let response = await this.send(request);
+    if (response.status === 502 || response.status === 503) {
+      await this.delay(600);
+      response = await this.send(request);
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw this.mapFailure(response.status, response.text, "发现模型");
+    }
+    const parsed = modelsFetchSchema.safeParse(safeJson(response.text));
+    if (!parsed.success) {
+      throw new CompanionError(
+        "tokenne",
+        "schema",
+        "token-ne 模型发现响应不符合 openapi 契约（data 应为字符串数组）。",
+      );
+    }
+    return parsed.data.data;
+  }
+
+  async createUpstream(input: CreateUpstreamInput): Promise<TokenNeUpstream> {
+    const response = await this.send({
+      url: `${this.base()}/api/upstreams`,
+      method: "POST",
+      headers: { ...this.authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: input.name,
+        kind: "api_key",
+        base_url: HUB_ORIGIN,
+        auth_style: "bearer",
+        api_key: input.api_key,
+        enabled: true,
+        models: input.models,
+        source: input.source,
+      }),
+      timeoutMs: WRITE_TIMEOUT_MS,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw this.mapFailure(response.status, response.text, "创建上游");
+    }
+    const parsed = upstreamSchema.safeParse(safeJson(response.text));
+    if (!parsed.success) {
+      throw new CompanionError(
+        "tokenne",
+        "schema",
+        "token-ne 创建上游的响应缺少 id/name，无法确认上游已落库，请在 token-ne 中核对。",
+      );
+    }
+    this.deps.diagnostics?.add("info", `token-ne 上游已创建 id=${parsed.data.id}`);
+    return parsed.data;
+  }
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
