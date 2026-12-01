@@ -15,7 +15,7 @@
 - 命令面板、主题切换、语言/设置控制使用药丸状 control-pill 或分段控件。
 - 指针邻近只做轻微高亮或抬升，不倾斜；`prefers-reduced-motion: reduce` 下停用。
 - 过渡约 180–240ms，优先 `transform`/`opacity`；不持续运行 JS 动画，不在滚动时移动卡片。
-- 主题切换在根上插值全部颜色 token，所有表面、文字与数据色共用 `--theme-switch-duration`（260ms）和 `--theme-switch-ease`；切换窗口内组件自身的颜色过渡归零，避免各区域先后到达。`prefers-reduced-motion: reduce` 下直接切换。
+- 主题切换在根上插值全部颜色 token，所有表面、文字与数据色共用 `--theme-switch-duration`（520ms）和 `--theme-switch-ease`（对称 ease-in-out）；切换中段整体模糊 4px 后回落，切换窗口内组件自身的颜色过渡归零，避免各区域先后到达。`prefers-reduced-motion: reduce` 下直接切换。
 
 ## 信息架构
 

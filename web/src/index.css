@@ -150,8 +150,8 @@
   --radius-control: 12px;
   --radius-card: 20px;
   --radius-pill: 999px;
-  --theme-switch-duration: 260ms;
-  --theme-switch-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --theme-switch-duration: 520ms;
+  --theme-switch-ease: cubic-bezier(0.45, 0, 0.55, 1);
   transition-property:
     --surface, --surface-raised, --panel, --fg, --muted, --border,
     --border-quiet, --control-border, --primary, --primary-soft, --accent, --warning,
@@ -210,6 +210,22 @@ html.theme-switching *::before,
 html.theme-switching *::after {
   transition-duration: 0ms !important;
   transition-delay: 0ms !important;
+}
+/* The blend also softens: blur peaks while the tokens cross, then resolves. */
+html.theme-switching .app-shell,
+html.theme-switching .login-layout {
+  animation: theme-switch-soften var(--theme-switch-duration) ease-in-out;
+}
+@keyframes theme-switch-soften {
+  0% {
+    filter: blur(0);
+  }
+  40% {
+    filter: blur(4px);
+  }
+  100% {
+    filter: blur(0);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   :root {
