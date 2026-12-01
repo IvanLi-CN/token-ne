@@ -468,7 +468,7 @@ type batchRow struct {
 	TotalTokens       *int64    `json:"total_tokens"`
 	CostUSD           *float64  `json:"cost_usd"`
 	DurationMS        *int      `json:"duration_ms"`
-	UpstreamTTFB      *int      `json:"upstream_ttfb_ms"`
+	UpstreamTTFB      *int      `json:"attempt_ttfb_ms"`
 	Outcome           string    `json:"outcome"`
 	ErrorMessage      *string   `json:"error_message"`
 	RequestCount      int64     `json:"request_count"`
@@ -481,20 +481,20 @@ insert into usage_events (
  event_id, request_id, occurred_at, source, external_id, requested_model, attempt_count,
  text_input_tokens, cached_input_tokens, text_output_tokens, reasoning_tokens,
  input_tokens, output_tokens, total_tokens, cost_usd,
- duration_ms, upstream_ttfb_ms, outcome, error_message, import_batch_id,
+ duration_ms, attempt_ttfb_ms, outcome, error_message, import_batch_id,
  request_count, success_count, failure_count
 )
 select e.event_id, e.request_id, e.occurred_at, e.source, e.external_id, e.requested_model, 1,
  e.text_input_tokens, e.cached_input_tokens, e.text_output_tokens, e.reasoning_tokens,
  e.input_tokens, e.output_tokens, e.total_tokens, e.cost_usd,
- e.duration_ms, e.upstream_ttfb_ms, e.outcome, e.error_message, $2::uuid,
+ e.duration_ms, e.attempt_ttfb_ms, e.outcome, e.error_message, $2::uuid,
  e.request_count, e.success_count, e.failure_count
  from jsonb_to_recordset($1::jsonb) as e (
  event_id uuid, request_id text, occurred_at timestamptz, source text, external_id text,
  requested_model text, text_input_tokens bigint, cached_input_tokens bigint,
  text_output_tokens bigint, reasoning_tokens bigint, input_tokens bigint,
  output_tokens bigint, total_tokens bigint, cost_usd numeric(14,6),
- duration_ms int, upstream_ttfb_ms int, outcome text, error_message text,
+ duration_ms int, attempt_ttfb_ms int, outcome text, error_message text,
  request_count bigint, success_count bigint, failure_count bigint
 )
 order by e.event_id
