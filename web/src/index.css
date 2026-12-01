@@ -1,5 +1,123 @@
 @import "tailwindcss";
 
+/* Registered so a theme switch interpolates every surface token instead of
+   snapping, and so all components share one curve. */
+@property --surface {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #eaf2f8;
+}
+@property --surface-raised {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ddeaf4;
+}
+@property --panel {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f8fbfd;
+}
+@property --fg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10202c;
+}
+@property --muted {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #55697a;
+}
+@property --border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c8dbe9;
+}
+@property --border-quiet {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #dbe8f2;
+}
+@property --control-border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #8098a9;
+}
+@property --primary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0b5a84;
+}
+@property --primary-soft {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #d6eaf8;
+}
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c24e2c;
+}
+@property --warning {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #88620a;
+}
+@property --error {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #b02a2a;
+}
+@property --success {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #17705e;
+}
+@property --on-primary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ffffff;
+}
+@property --tooltip-bg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10202c;
+}
+@property --tooltip-fg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f2f8fd;
+}
+@property --tooltip-border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #2c4457;
+}
+@property --series-1 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0b5a84;
+}
+@property --series-2 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0f7a63;
+}
+@property --series-3 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a06f00;
+}
+@property --series-4 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c24e2c;
+}
+@property --series-5 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #3a5fa8;
+}
+
 :root {
   color-scheme: light;
   --surface: #eaf2f8;
@@ -32,6 +150,15 @@
   --radius-control: 12px;
   --radius-card: 20px;
   --radius-pill: 999px;
+  --theme-switch-duration: 260ms;
+  --theme-switch-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  transition-property:
+    --surface, --surface-raised, --panel, --fg, --muted, --border,
+    --border-quiet, --control-border, --primary, --primary-soft, --accent, --warning,
+    --error, --success, --on-primary, --tooltip-bg, --tooltip-fg, --tooltip-border,
+    --series-1, --series-2, --series-3, --series-4, --series-5;
+  transition-duration: var(--theme-switch-duration);
+  transition-timing-function: var(--theme-switch-ease);
   font-family: Inter, "Noto Sans SC", system-ui, -apple-system, sans-serif;
   font-size: 16px;
   font-synthesis: none;
@@ -75,6 +202,19 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-error: var(--error);
+}
+/* A component may not run its own colour transition while the theme tokens do:
+   that is what makes one card finish before another. */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition-duration: 0ms !important;
+  transition-delay: 0ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    transition: none;
+  }
 }
 * {
   box-sizing: border-box;

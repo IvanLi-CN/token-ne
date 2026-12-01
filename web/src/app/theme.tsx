@@ -34,7 +34,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => query.removeEventListener("change", sync);
   }, []);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    const root = document.documentElement;
+    if (root.dataset.theme === theme) return;
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    root.dataset.theme = theme;
+    if (reduced) return;
+    // Every surface token interpolates (see index.css @property). Descendants
+    // lose their own colour transitions for the same window so no card can
+    // finish before another.
+    root.classList.add("theme-switching");
+    const duration = Number.parseFloat(
+      getComputedStyle(root).getPropertyValue("--theme-switch-duration"),
+    );
+    const timer = window.setTimeout(
+      () => root.classList.remove("theme-switching"),
+      (Number.isFinite(duration) ? duration : 260) + 60,
+    );
+    return () => {
+      window.clearTimeout(timer);
+      root.classList.remove("theme-switching");
+    };
   }, [theme]);
   function setMode(next: ThemeMode) {
     setStoredMode(next);
