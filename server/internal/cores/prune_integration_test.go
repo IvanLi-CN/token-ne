@@ -222,7 +222,7 @@ func TestAutoPruneIntegrationDestroysProvenLegacyCore(t *testing.T) {
 	}
 	status := `{"inflight":0,"spool":{"unacked_events":0}}`
 	now := time.Now().UTC()
-	insert := `insert into core_instances(id,version_id,container_name,address,weight,state,inflight,control_status,draining_started_at,stopped_at,spool_zero_at,deployment_id,spool_unacked) values($1,$2,$3,$4,0,'stopped',0,$5::jsonb,$6,$7,$8,null,0)`
+	insert := `insert into core_instances(id,version_id,container_name,address,weight,state,inflight,control_status,state_dir,draining_started_at,stopped_at,spool_zero_at,deployment_id,spool_unacked) values($1,$2,$3,$4,0,'stopped',0,$5::jsonb,'/srv/cores',$6,$7,$8,null,0)`
 	if _, err := r.database().Exec(ctx, insert, proven, version, "proven-"+suffix, "proven-"+suffix+":8080", status, now.Add(-3*time.Hour), now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
