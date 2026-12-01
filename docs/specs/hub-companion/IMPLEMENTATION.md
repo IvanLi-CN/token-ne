@@ -4,19 +4,23 @@
 
 ## Current Status
 
-- Implementation: 未实现；方案已锁定为 userscript-only，仅完成 PRD、需求与设计文档
+- Implementation: 已实现控制面 System API Key、上游 `source`、Web 管理页和 userscript；真实 HUB Spike 与发布验证待完成
 - Lifecycle: active
-- Catalog note: 需要先用真实 HUB 测试账号完成 Spike，验证市场分页、Key 创建、profile 固定、模型发现和上游创建；验证前不进入产品实现
+- Catalog note: 服务端、Web 与 userscript 已通过本地测试；HUB 私有接口仍须用真实账号完成 Spike，验证市场分页、Key 创建、profile 固定和导入流程
 
 ## Implementation Coverage
 
 - Requirement coverage:
-  - 暂无。`REQ-HUB-001` 至 `REQ-HUB-013` 均未实现。
+  - `REQ-HUB-001` 至 `REQ-HUB-013` 已实现；真实 HUB 账号与发布环境的验证仍待完成。
 - Verification commands:
-  - 暂无自动化验证；实现后按 `./SPEC.md` 的 `VER-HUB-*` 补齐。
+  - `cd server && go test ./...`
+  - `cd web && bun run build && bun run test && bun run lint`
+  - `cd extensions/hub-companion && bun run typecheck && bun run test && bun run build`
+  - `npx @redocly/cli lint openapi.yaml`
 - Rollout facts:
   - HUB Companion 为可选安装项，未安装脚本时不改变现有部署。
-  - token-ne 的系统 API Key 端点、`system_api_keys` 与 `upstreams.source` 尚未落地。
+  - 控制面已新增 `system_api_keys`、Bearer scope 校验和 `upstreams.source` 迁移。
+  - Web 系统模块已增加“系统 API Key”页；上游列表显示来源。
   - HUB 市场接口为私有扩展，必须先完成兼容性验证。
 
 ## Implemented Files
@@ -27,20 +31,23 @@
 | `docs/specs/hub-companion/SPEC.md` | 需求契约与验证条目 |
 | `docs/specs/hub-companion/DESIGN.md` | 架构、HUB 接口、token-ne API、数据模型、安全与失败恢复 |
 | `docs/adr/0025-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
-| `docs/api.md` | System API Key 与 HUB Companion 管理 API 说明（planned） |
-| `openapi.yaml` | System API Key、上游 source 与 planned 路径 |
+| `docs/api.md` | System API Key 与上游来源 API 说明 |
+| `openapi.yaml` | System API Key、上游 source、Bearer 认证与 scope |
+| `server/migrations/00022_hub_companion.sql` | `system_api_keys` 与 `upstreams.source` |
+| `server/internal/store/system_api_keys.go` | System API Key 持久化、哈希查询、撤销 |
+| `server/internal/httpapi/system_api_keys.go` | System API Key 管理端点 |
+| `server/internal/httpapi/system_api_keys_auth.go` | Bearer 认证、scope、审计主体与 Origin 豁免 |
+| `server/internal/httpapi/upstream_source.go` | 服务端派生 upstream source |
+| `web/src/features/system-api-keys/*` | 系统 API Key 管理页 |
+| `extensions/hub-companion/*` | userscript、核心流程与测试 |
 
 ## Remaining Gaps
 
 - 真实 HUB 账号 Spike：市场分页、`createAPIKey`、`updateAPIKeyProfiles`、导入已有 Key、`/v1/models`、token-ne 上游创建与归档。
 - 市场 listing 与项目 `channelID` 的映射验证。
-- 系统 API Key、scope、撤销、最后使用时间、审计与迁移。
-- `/api/*` 写请求的 Bearer Origin 豁免、`protect` 绕过与审计操作者注入。
-- `upstreams.source` 迁移、创建来源、唯一约束与过滤。
-- userscript 骨架、注入式面板、状态机与 `@match`/`@connect`/`GM_*` 权限清单。
-- 失败恢复：Key 归档、上游重试与人工兜底。
-- 兼容矩阵：HUB 版本、脚本版本、token-ne API 版本。
-- userscript 自动更新与脚本管理器分发。
+- HUB GraphQL 输入形状与 `projects` 查询的真实版本确认。
+- 发布构建的 `TOKENNE_ORIGIN`、`@updateURL` 和脚本分发。
+- 失败恢复：Key 归档、上游重试与人工兜底的真实 HUB 演练。
 
 ## Related Changes
 

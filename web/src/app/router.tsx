@@ -21,6 +21,7 @@ import OverviewPage from "../pages/overview";
 import RequestsPage from "../pages/requests";
 import SettingsPage from "../pages/settings";
 import StatsPage from "../pages/stats";
+import SystemAPIKeysPage from "../pages/system-api-keys";
 import SystemModelsPage from "../pages/system-models";
 import UpstreamsPage from "../pages/upstreams";
 import { AppShell } from "./shell";
@@ -93,6 +94,7 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, Component: () => <Navigate to="cores" replace /> },
           { path: "cores", Component: CoresPage },
+          { path: "api-keys", Component: SystemAPIKeysPage },
           { path: "features", Component: FeaturesPage },
           { path: "models", Component: SystemModelsPage },
           { path: "settings", Component: SettingsPage },

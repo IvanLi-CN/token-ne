@@ -75,7 +75,7 @@ func (f *fakeTx) Rollback(context.Context) error               { f.rollback = tr
 type upstreamRow struct{}
 
 func (upstreamRow) Scan(dst ...any) error {
-	values := []any{"id", "upstream", "api_key", "https://example.com/v1", "bearer", "1234", true, 10000, 90000, 300000, time.Now(), time.Now(), []byte{1}, []byte{2}}
+	values := []any{"id", "upstream", "api_key", "https://example.com/v1", "bearer", "1234", true, 10000, 90000, 300000, time.Now(), time.Now(), []byte{1}, []byte{2}, nil, `{"type":"manual"}`}
 	for i, v := range values {
 		switch p := dst[i].(type) {
 		case *string:

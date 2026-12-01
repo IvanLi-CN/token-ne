@@ -43,6 +43,7 @@ type contextKey int
 const (
 	adminKey contextKey = iota
 	requestKey
+	systemAPIKeyKey
 )
 
 type adminError struct {
@@ -112,14 +113,14 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	registerPrices(m, a)
 	registerPriceSync(m, a)
 	registerPriceCatalog(m, a)
-	m.HandleFunc("GET /api/upstreams", a.protect(a.listUpstreams))
-	m.HandleFunc("POST /api/upstreams", a.protect(a.saveUpstream))
+	m.HandleFunc("GET /api/upstreams", a.access("upstreams:read", a.listUpstreams))
+	m.HandleFunc("POST /api/upstreams", a.access("upstreams:write", a.saveUpstream))
 	m.HandleFunc("GET /api/upstreams/{upstream_id}", a.protect(a.getUpstream))
 	m.HandleFunc("PUT /api/upstreams/{upstream_id}", a.protect(a.saveUpstream))
 	m.HandleFunc("DELETE /api/upstreams/{upstream_id}", a.protect(a.deleteUpstream))
 	m.HandleFunc("POST /api/upstreams/{upstream_id}/test", a.protect(a.testUpstream))
 	m.HandleFunc("POST /api/upstreams/models/sync", a.protect(a.syncAllUpstreamCatalogs))
-	m.HandleFunc("POST /api/upstreams/models/fetch", a.protect(a.fetchModelsFromInput))
+	m.HandleFunc("POST /api/upstreams/models/fetch", a.access("models:fetch", a.fetchModelsFromInput))
 	m.HandleFunc("GET /api/upstreams/{upstream_id}/models/catalog", a.protect(a.upstreamCatalog))
 	m.HandleFunc("POST /api/upstreams/{upstream_id}/models/sync", a.protect(a.syncUpstreamCatalog))
 	m.HandleFunc("GET /api/upstreams/{upstream_id}/model-sync-runs/{run_id}", a.protect(a.upstreamCatalogRun))
@@ -138,6 +139,9 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("DELETE /api/downstream-keys/{key_id}", a.protect(a.deleteKey))
 	m.HandleFunc("POST /api/downstream-keys/{key_id}/rotate", a.protect(a.rotateKey))
 	m.HandleFunc("GET /api/audit", a.protect(a.listAudit))
+	m.HandleFunc("GET /api/system-api-keys", a.protect(a.listSystemAPIKeys))
+	m.HandleFunc("POST /api/system-api-keys", a.protect(a.createSystemAPIKey))
+	m.HandleFunc("DELETE /api/system-api-keys/{key_id}", a.protect(a.revokeSystemAPIKey))
 	m.HandleFunc("GET /api/egress-proxies", a.protect(a.egressProxies))
 	m.HandleFunc("POST /api/egress-proxies", a.protect(a.saveEgressProxy))
 	m.HandleFunc("GET /api/egress-proxies/{proxy_id}", a.protect(a.egressProxy))
@@ -161,7 +165,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 		r = r.WithContext(context.WithValue(context.WithValue(r.Context(), requestKey, id), apiContextKey{}, a))
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
-			if isWrite(r.Method) && !auth.ValidateOrigin(r, cfg.PublicOrigin) {
+			if isWrite(r.Method) && !systemAPIKeyPath(r) && !auth.ValidateOrigin(r, cfg.PublicOrigin) {
 				fail(w, r, 403, "forbidden", "same-origin request required", nil)
 				return
 			}
@@ -373,6 +377,10 @@ func decodeObject(w http.ResponseWriter, r *http.Request, obj map[string]json.Ra
 func auditFor(r *http.Request, action, kind, id string) store.Audit {
 	u := currentAdmin(r)
 	a := store.Audit{ID: uuid.NewString(), Actor: u.Username, Action: action, TargetType: kind, Payload: json.RawMessage("{}")}
+	if key, ok := systemPrincipal(r); ok {
+		a.Actor = "system_api_key:" + key.ID
+		a.Payload, _ = json.Marshal(map[string]any{"system_api_key_id": key.ID, "system_api_key_name": key.Name, "admin_id": key.AdminID})
+	}
 	if id != "" {
 		a.TargetID = &id
 	}

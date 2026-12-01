@@ -250,7 +250,7 @@
 
 ## Visual Evidence
 
-None. 脚本尚未实现；实现后按 `ui-visual-evidence` 补充注入式面板、创建流程、Key 列表和错误状态截图。
+本地 mock 页面已采集 userscript 面板、System API Key 列表和上游来源徽标的渲染证据；真实 HUB 账号下的市场、Key 创建和失败态截图仍待 Spike 补充。
 
 ## References
 

@@ -35,6 +35,7 @@ type fakeRepo struct {
 	models            map[string]store.Model
 	upstreams         map[string]store.Upstream
 	keys              map[string]store.Key
+	systemKeys        map[string]store.SystemAPIKey
 	audits            []store.Audit
 	pingErr           error
 	deleteErr         error
@@ -200,11 +201,70 @@ func (f *fakeRepo) Upstream(_ context.Context, id string) (store.Upstream, error
 	return u, nil
 }
 func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
+	if u.Source.Type == "" {
+		u.Source = store.UpstreamSource{Type: "manual"}
+	}
 	u.Created = time.Now().UTC()
 	u.Updated = u.Created
 	f.upstreams[u.ID] = u
 	f.audits = append(f.audits, a)
 	return u, nil
+}
+
+func (f *fakeRepo) SystemAPIKeys(context.Context) ([]store.SystemAPIKey, error) {
+	out := []store.SystemAPIKey{}
+	for _, k := range f.systemKeys {
+		k.Plaintext = ""
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) SystemAPIKeyByHash(_ context.Context, hash []byte) (store.SystemAPIKey, error) {
+	for _, k := range f.systemKeys {
+		if k.Revoked == nil && bytes.Equal(k.Hash, hash) {
+			k.Plaintext = ""
+			return k, nil
+		}
+	}
+	return store.SystemAPIKey{}, store.ErrNotFound
+}
+
+func (f *fakeRepo) SaveSystemAPIKey(_ context.Context, k store.SystemAPIKey, create bool, a store.Audit) (store.SystemAPIKey, error) {
+	if create {
+		k.Created = time.Now().UTC()
+	}
+	if f.systemKeys == nil {
+		f.systemKeys = map[string]store.SystemAPIKey{}
+	}
+	f.systemKeys[k.ID] = k
+	f.audits = append(f.audits, a)
+	return k, nil
+}
+
+func (f *fakeRepo) RevokeSystemAPIKey(_ context.Context, id string, a store.Audit) error {
+	k, ok := f.systemKeys[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if k.Revoked == nil {
+		now := time.Now().UTC()
+		k.Revoked = &now
+		f.systemKeys[id] = k
+	}
+	f.audits = append(f.audits, a)
+	return nil
+}
+
+func (f *fakeRepo) TouchSystemAPIKey(_ context.Context, id string) error {
+	k, ok := f.systemKeys[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	now := time.Now().UTC()
+	k.LastUsed = &now
+	f.systemKeys[id] = k
+	return nil
 }
 
 func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _ int64, a store.Audit) (store.Upstream, int64, error) {

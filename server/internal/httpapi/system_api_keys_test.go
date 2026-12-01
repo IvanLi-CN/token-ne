@@ -1,0 +1,121 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+func TestSystemAPIKeyLifecycleAndUpstreamSource(t *testing.T) {
+	h, f, cfg, cookie := testAPI(t)
+
+	w := request(h, cfg, cookie, "POST", "/api/system-api-keys", `{"name":"HUB Companion","scopes":["upstreams:write","upstreams:read","models:fetch"]}`)
+	if w.Code != 201 {
+		t.Fatalf("create system key: %d %s", w.Code, w.Body.String())
+	}
+	var created store.SystemAPIKey
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Plaintext == "" || created.Name != "HUB Companion" || len(created.Hash) != 0 {
+		t.Fatalf("bad created key: %+v", created)
+	}
+	contract(t, "/api/system-api-keys", "POST", w)
+
+	w = request(h, cfg, cookie, "GET", "/api/system-api-keys", "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), created.Plaintext) {
+		t.Fatalf("list system keys: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/system-api-keys", "GET", w)
+
+	body := `{"name":"HUB upstream","kind":"api_key","base_url":"https://api.example","auth_style":"bearer","api_key":"hub-secret","enabled":true,"models":[],"source":{"type":"hub_companion","hub_key_id":"hub-key-1","hub_key_name":"token-ne/demo","hub_project_id":"project-1","imported":true}}`
+	r := httptest.NewRequest("POST", "/api/upstreams", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 201 {
+		t.Fatalf("create upstream with bearertoken: %d %s", w.Code, w.Body.String())
+	}
+	var upstream struct {
+		store.Upstream
+		CapabilitiesRevision *int64 `json:"capabilities_revision"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &upstream); err != nil {
+		t.Fatal(err)
+	}
+	if upstream.Source.Type != "hub_companion" || upstream.Source.HubKeyID == nil || *upstream.Source.HubKeyID != "hub-key-1" {
+		t.Fatalf("source not derived: %+v", upstream.Source)
+	}
+	if upstream.Source.SystemAPIKeyID == nil || *upstream.Source.SystemAPIKeyID != created.ID {
+		t.Fatalf("system key identity missing: %+v", upstream.Source)
+	}
+	contract(t, "/api/upstreams", "POST", w)
+	foundActor := false
+	for _, a := range f.audits {
+		if a.Action == "upstream.create" {
+			if a.Actor != "system_api_key:"+created.ID || !strings.Contains(string(a.Payload), created.ID) {
+				t.Fatalf("bad system actor audit: %+v", a)
+			}
+			foundActor = true
+		}
+	}
+	if !foundActor {
+		t.Fatal("missing upstream create audit")
+	}
+
+	r = httptest.NewRequest("GET", "/api/upstreams?source=hub_companion", nil)
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "HUB upstream") {
+		t.Fatalf("list source filter: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/upstreams", "GET", w)
+
+	if w = request(h, cfg, cookie, "DELETE", "/api/system-api-keys/"+created.ID, ""); w.Code != 204 {
+		t.Fatalf("revoke: %d %s", w.Code, w.Body.String())
+	}
+	r = httptest.NewRequest("GET", "/api/upstreams", nil)
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Fatalf("revoked key accepted: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSystemAPIKeyScopeAndContentType(t *testing.T) {
+	h, f, cfg, cookie := testAPI(t)
+	w := request(h, cfg, cookie, "POST", "/api/system-api-keys", `{"name":"read only","scopes":["upstreams:read","models:fetch"]}`)
+	if w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	var key store.SystemAPIKey
+	_ = json.Unmarshal(w.Body.Bytes(), &key)
+
+	body := `{"name":"u","kind":"api_key","base_url":"https://api.example","auth_style":"bearer","api_key":"x","enabled":true,"models":[]}`
+	r := httptest.NewRequest("POST", "/api/upstreams", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatalf("scope bypassed: %d %s", w.Code, w.Body.String())
+	}
+
+	r = httptest.NewRequest("POST", "/api/upstreams/models/fetch", strings.NewReader(`{"base_url":"https://api.example","auth_style":"bearer","api_key":"x"}`))
+	r.Header.Set("Authorization", "Bearer "+key.Plaintext)
+	r.Header.Set("Content-Type", "text/plain")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 400 {
+		t.Fatalf("non-json content accepted: %d %s", w.Code, w.Body.String())
+	}
+	if len(f.upstreams) != 0 {
+		t.Fatal("failed request created upstream")
+	}
+}

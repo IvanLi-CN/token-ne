@@ -69,6 +69,29 @@ function editable(upstream: Upstream): UpstreamUpdate {
   };
 }
 
+function upstreamSource(upstream: Upstream): {
+  label: string;
+  tone: "neutral" | "success" | "warning";
+  detail?: string;
+} {
+  switch (upstream.source?.type) {
+    case "hub_companion":
+      return {
+        label: "HUB Companion",
+        tone: "success",
+        detail: upstream.source.hub_key_name ?? upstream.source.hub_key_id,
+      };
+    case "system_api_key":
+      return {
+        label: "系统 API Key",
+        tone: "warning",
+        detail: upstream.source.system_api_key_name,
+      };
+    default:
+      return { label: "手动", tone: "neutral" };
+  }
+}
+
 function UpstreamEditor({
   upstream,
   draft,
@@ -748,6 +771,19 @@ export default function UpstreamsPage() {
                     <p className="muted">{upstream.kind}</p>
                   </div>
                 ),
+              },
+              {
+                key: "source",
+                header: "来源",
+                cell: (upstream) => {
+                  const source = upstreamSource(upstream);
+                  return (
+                    <div>
+                      <StatusBadge tone={source.tone}>{source.label}</StatusBadge>
+                      {source.detail && <p className="muted text-xs">{source.detail}</p>}
+                    </div>
+                  );
+                },
               },
               {
                 key: "url",

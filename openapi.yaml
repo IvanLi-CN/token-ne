@@ -10,7 +10,6 @@ info:
     下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
     内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
     产品功能状态由 `GET /api/features` 管理。
-    系统 API Key 与上游来源能力标记为 planned；当前尚未实现。
 servers:
   - url: http://127.0.0.1:8080
     description: 本地或外部 TLS 代理后的入口
@@ -39,7 +38,7 @@ tags:
   - name: audit
     description: 管理操作审计
   - name: system-api-keys
-    description: 系统 API Key（管理 API 的 scoped Bearer 凭据；规划中）
+    description: 系统 API Key（管理 API 的 scoped Bearer 凭据）
   - name: downstream
     description: OpenAI 兼容下游接口
 
@@ -559,7 +558,6 @@ paths:
           in: query
           required: false
           description: 按上游创建来源过滤。
-          x-token-ne-status: planned
           schema:
             type: string
             enum: [manual, hub_companion, system_api_key]
@@ -1019,7 +1017,6 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
   /api/system-api-keys:
-    x-token-ne-status: planned
     get:
       tags: [system-api-keys]
       summary: 列出系统 API Key
@@ -1083,7 +1080,6 @@ paths:
           $ref: "#/components/responses/AdminStorageUnavailable"
 
   /api/system-api-keys/{key_id}:
-    x-token-ne-status: planned
     parameters:
       - $ref: "#/components/parameters/KeyId"
     delete:
@@ -2853,7 +2849,7 @@ components:
     systemApiKeyAuth:
       type: http
       scheme: bearer
-      description: planned；系统模块创建的 scoped System API Key，用于指定的管理 API 端点，不获得管理员会话权限。
+      description: 系统模块创建的 scoped System API Key，用于指定的管理 API 端点，不获得管理员会话权限。
 
   parameters:
     ModelId:
@@ -4004,7 +4000,7 @@ components:
           type: string
     Upstream:
       type: object
-      required: [id, name, kind, base_url, auth_style, enabled, capabilities_revision, models, created_at, updated_at]
+      required: [id, name, kind, base_url, auth_style, enabled, capabilities_revision, models, source, created_at, updated_at]
       properties:
         id:
           type: string
@@ -4052,7 +4048,6 @@ components:
             $ref: "#/components/schemas/UpstreamCapability"
         source:
           $ref: "#/components/schemas/UpstreamSource"
-          description: planned；当前实现尚未返回该字段。
         created_at:
           type: string
           format: date-time
@@ -4123,7 +4118,7 @@ components:
               minLength: 1
             source:
               $ref: "#/components/schemas/UpstreamSource"
-              description: planned；当前实现忽略该字段，保存后不落库。
+              description: 服务端根据认证路径与 HUB 元数据派生 type；system_api_key_id/name 由服务端覆盖。
     UpstreamTestResult:
       type: object
       required: [ok, status, duration_ms]

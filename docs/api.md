@@ -20,7 +20,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 管理 API
 
-管理 API 默认使用会话 Cookie，所有写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块还规划了 scoped `System API Key`：脚本或自动化以 Bearer 直接调用指定的管理端点；系统 API Key 管理端点仍只接受管理员会话 Cookie。以下系统 API Key 与上游来源能力尚未实现，`openapi.yaml` 以 `x-token-ne-status: planned` 标记。路径和操作：
+管理 API 默认使用会话 Cookie，所有写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块提供 scoped `System API Key`：脚本或自动化以 Bearer 直接调用指定的管理端点；系统 API Key 管理端点仍只接受管理员会话 Cookie。路径和操作：
 
 - `/api/auth/*`：本地登录、OIDC 登录与绑定、退出、强制下线、当前管理员和公开登录能力。
 - `/api/settings/auth`：管理员认证设置；`PUT` 使用 `revision` 前置条件，client secret 只写不读。OIDC 配置首次保存后以数据库为准，环境变量仅在该部署从未保存时生效。
@@ -31,7 +31,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
 - `/api/upstreams/{id}/models/*` 提供目录查询、同步和绑定。
 - `/api/upstreams/{id}/model-policy`：该上游针对系统模型的默认动作、白名单和黑名单。
-- 上游 `source`：规划中的创建来源字段，记录 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 Key/listing/project 元数据；创建后不可修改，`GET /api/upstreams` 支持按 `source` 过滤。
+- 上游 `source`：创建来源字段，记录 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 Key/listing/project 元数据；创建后不可修改，`GET /api/upstreams` 支持按 `source` 过滤。
 - `/api/prices`、`/api/price-sources` 和 `/api/price-sync-runs` 提供上游价格覆盖查询、受控价格源和报价批次管理。
 - `/api/downstream-keys`：下游 Key；明文只在创建和轮换响应出现一次。
 - `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
@@ -40,10 +40,10 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/events`：认证 SSE 通道；按 topic 下发 snapshot、replay 与 live，见下文“实时接口”。
 - `/api/audit`：审计查询。
 - `/api/data-plane-settings`：数据面开关；目前只有 `stream_usage_injection`（默认 `true`），修改写入 `system_state` 并记录审计，下一轮配置快照生效。
-- `/api/system-api-keys`：规划中的系统 API Key；管理员会话创建、列出和撤销，明文只在创建响应出现一次，服务端只保存 SHA-256 哈希。
+- `/api/system-api-keys`：系统 API Key；管理员会话创建、列出和撤销，明文只在创建响应出现一次，服务端只保存 SHA-256 哈希。
 - 不提供把目录项直接暴露为下游模型的隐式 API，也不提供任意 URL 价格源。模型是全局实体；上游绑定、目录、路由和价格档案分别拥有独立边界。
 
-## 系统 API Key 与上游来源（规划）
+## 系统 API Key 与上游来源
 
 - `GET/POST /api/system-api-keys`：管理员会话列出或创建 scoped System API Key；`DELETE /api/system-api-keys/{key_id}` 撤销。创建响应包含一次 `key` 明文，列表和后续响应不回显。
 - scopes 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`；不得授予设置、认证、用户管理、核心控制或下游 Key 权限。

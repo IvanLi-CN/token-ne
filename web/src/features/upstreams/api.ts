@@ -15,6 +15,18 @@ export interface UpstreamDraft {
   base_url?: string;
   api_key?: string;
 }
+export interface UpstreamSource {
+  type: "manual" | "hub_companion" | "system_api_key";
+  system_api_key_id?: string;
+  system_api_key_name?: string;
+  hub_key_id?: string;
+  hub_key_name?: string;
+  hub_project_id?: string;
+  hub_listing_id?: string | null;
+  hub_channel_ids?: string[];
+  hub_model_ids?: string[];
+  imported?: boolean;
+}
 export interface UpstreamInput {
   name: string;
   kind: "api_key";
@@ -27,6 +39,7 @@ export interface UpstreamInput {
   /** 绑定的出站代理档案；null 或省略表示直连。 */
   egress_proxy_id?: string | null;
   models: Capability[];
+  source?: UpstreamSource;
 }
 export interface Upstream extends UpstreamInput {
   id: string;
