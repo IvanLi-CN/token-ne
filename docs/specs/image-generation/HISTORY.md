@@ -1,0 +1,26 @@
+# 生图能力与图像计费 主题历史
+
+> 这里记录主题局部生命周期、替换、兼容性与必要背景；完整 ADR 取舍保留在 `docs/adr/`。单次任务流水账不放这里，规范正文仍以 `./SPEC.md` 为准。
+
+## Lifecycle / Compatibility
+
+- 新增主题，`Lifecycle=active`。需求来源是 `../../prd.md` 的 FR-3 数据面端点清单与 FR-29 生图能力：新增 `/v1/images/generations` 与 `/v1/images/edits`，并把 `/v1/images/variations` 明确为 `410` 退役端点。
+- `features.images` 是配置快照的新增布尔能力；缺失该字段的旧 core 不得接收图像流量。
+- 图像 token 列与 image 价格列均为可空新增维度，不重算历史用量，不改变既有文本、音频与推理维度。
+
+## Replacements / Background
+
+- 模型目录与价格快照此前已经包含图像模型（例如 `google/gemini-*-image`、`openai/gpt-image-1.5`、`nvidia/qwen-image`），但数据面没有图像端点，图像模型只能通过 chat 或 responses 的图像内容间接使用。
+- OpenAI 当前协议把图像生成与图像编辑放在 Images API，并允许 `stream` 与 `partial_images`；edits 支持 multipart 与 JSON，generations 使用 JSON；`/v1/images/variations` 已标记退役并定义 `410`。
+- Images API 与 Responses `image_generation` tool 都会被下游调用，因此本主题同时覆盖两套协议；非 OpenAI 兼容的图像协议不在本主题范围内。
+- 官方 usage 已把文本与图像 token 分开上报，官方价格表也按文本输入、图像输入、缓存图像输入、文本输出、图像输出分别定价；本主题只要求价格配置承载这些维度，不在运行时猜测价格。
+- 图像模型可能继续通过 `/v1/chat/completions` 返回图像内容；该路径沿用现有透明代理，不新增专门契约。
+
+## Related Changes
+
+- None
+
+## References
+
+- `./SPEC.md`
+- `./IMPLEMENTATION.md`

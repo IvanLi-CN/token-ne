@@ -1,0 +1,271 @@
+# 生图能力与图像计费
+
+> This file is the durable topic requirements contract. Current implementation facts belong in `IMPLEMENTATION.md`; lifecycle and change references belong in `HISTORY.md`.
+
+## Context and Scope
+
+- Context: 数据面当前只承诺 chat、responses、embeddings 与 models 五类端点，模型目录与价格快照已经包含图像模型，但任何 Images API 请求都会被 `404 unknown_endpoint` 拒绝；同时 Responses API 的 `image_generation` tool 缺少图像 token 的计量与计价维度。
+- In scope: OpenAI Images API 的 generations 与 edits（JSON 与 multipart、普通与 SSE 响应）、Responses API 的 `image_generation` tool 兼容、图像 token 的独立持久化与按维度计价、图像端点的模型路由、请求体改写、重试、限额、超时、可观测性与公开契约。
+- Out of scope: 已退役的 `/v1/images/variations`、非 OpenAI 兼容协议（Stability、Midjourney、厂商原生生成接口）、图像资产的存储或 CDN、管理 Web 的图像专用页面、模型目录的模态标记与筛选、无 usage 端点的按张计价、视频生成。
+
+## Terms and Interfaces
+
+- **Image endpoint**：`POST /v1/images/generations` 与 `POST /v1/images/edits`；两者共用模型路由、下游 Key 权限与上游绑定。
+- **Image token**：provider 在 `usage.input_tokens_details.image_tokens` 与 `usage.output_tokens_details.image_tokens` 报告的图像 token；流式 `completed` 事件的顶层 `output_tokens` 同样是图像输出 token。
+- **Text token dimension**：`text_input_tokens` 与 `text_output_tokens`；图像 token 不得计入这两个维度。
+- **Partial image**：流式响应中 `image_generation.partial_image` 与 `image_edit.partial_image` 事件携带的中间图像。
+- **Retired variation endpoint**：`/v1/images/variations`；OpenAI 契约已把该端点标记为退役并定义 `410`。
+- Interfaces: core 数据面路由、配置快照 `features.images`、`usage_events` 的图像 token 列、价格修订与价格覆盖的 image 价格列、`/api/prices` 与 `/api/upstreams` 的管理响应、`openapi.yaml` 的下游契约。
+
+## Requirements
+
+### REQ-IMG-001 — 图像端点与退役端点
+
+- The system MUST accept `POST /v1/images/generations` and `POST /v1/images/edits` on the data plane and MUST route them through the existing authentication, model resolution, candidate selection and usage pipeline.
+- The system MUST return `410` with an OpenAI-shaped error for `POST /v1/images/variations` and MUST NOT forward that path to any upstream.
+- The system MUST keep every other `/v1/*` path at `404 unknown_endpoint`, so no image-adjacent path is silently proxied.
+- Inputs: HTTP method and path.
+- Outputs: routed image request, structured `410`, or structured `404`.
+- covers: `../../prd.md#fr-29-生图能力`
+
+### REQ-IMG-002 — 图像功能门禁
+
+- The configuration snapshot MUST carry a boolean `features.images`, default false. A core MUST declare `images` in its `/internal/v1/meta` feature list; the control plane MUST publish `features.images=true` only to declaring, schema-compatible cores and MUST keep non-declaring cores at weight zero when the deployment enables images.
+- The control plane MUST bump the configuration schema version for the new feature and MUST keep the capability gate in sync with the core's declared `images` feature.
+- When the effective flag is false, both image endpoints MUST return `400 invalid_request` before body parsing and MUST NOT contact an upstream.
+- Inputs: configuration snapshot, downstream request.
+- Outputs: gated `400` or normal processing.
+- covers: `../../prd.md#fr-23-配置发布与兼容性`
+
+### REQ-IMG-003 — Generations 请求与响应
+
+- The system MUST accept `application/json` request bodies for generations with a JSON object containing a non-empty string `model` and a string `prompt`.
+- The system MUST resolve `model` through the same routing table and alias rules as chat requests, and MUST rewrite `model` once per upstream attempt to the bound upstream model ID.
+- The system MUST forward every other documented request field unchanged, including `n`, `size`, `quality`, `output_format`, `output_compression`, `background`, `moderation`, `stream`, `partial_images` and `user`.
+- The system MUST return the upstream response body unchanged except for existing OpenAI error normalization and gateway headers.
+- Inputs: JSON request body.
+- Outputs: upstream JSON or SSE response with the gateway model binding applied.
+- covers: `../../prd.md#fr-29-生图能力`
+
+### REQ-IMG-004 — Edits 请求改写
+
+- The system MUST accept `multipart/form-data` or `application/json` edits requests. Multipart requests carry repeated `image` or `image[]` parts, `mask`, `markup`, `prompt`, and one `model` form field; JSON requests carry `images` entries (`image_url` or `file_id`), optional `mask` and `markup`, `prompt`, and a string `model`.
+- The system MUST rewrite only the `model` field. Multipart parts and file bytes MUST be forwarded byte-identically; JSON fields other than `model` MUST be forwarded with unchanged values.
+- The system MUST reject a missing or duplicated `model` field, a malformed or missing multipart boundary, and invalid JSON with `400 invalid_request`.
+- The system MUST process request bodies within the configured memory bound and MUST return `413 payload_too_large` when the configured request-body limit is exceeded.
+- Inputs: multipart or JSON edit request body.
+- Outputs: a valid upstream edit request carrying the bound upstream model ID.
+- covers: `../../prd.md#fr-29-生图能力`
+
+### REQ-IMG-005 — 图像流式响应
+
+- When `stream=true`, the system MUST pass SSE bytes through without re-encoding and MUST recognize `image_generation.partial_image`, `image_generation.completed`, `image_edit.partial_image` and `image_edit.completed` events.
+- The system MUST commit partial-image events without waiting for a chat or Responses semantic delta.
+- The system MUST extract usage from the `completed` event's top-level `usage`, including when the event payload exceeds the generic 64 KiB line limit or 256 KiB event limit.
+- The system MUST treat the completed event's top-level `output_tokens` as image output tokens and MUST set text output to zero when `output_tokens_details` is absent, because the streaming `ImagesUsage` shape has no output partition.
+- The system MUST treat upstream image error events as a failed attempt without dropping or corrupting already committed bytes.
+- Inputs: SSE response from an image endpoint.
+- Outputs: unchanged SSE stream plus an assembled usage fact.
+- covers: `../../prd.md#fr-29-生图能力`
+
+### REQ-IMG-006 — 非流式图像响应用量
+
+- The system MUST extract top-level `usage` from a non-stream image response even when `data[].b64_json` makes the response larger than the generic non-stream inspection limit.
+- The system MUST NOT buffer an entire image response solely to read usage when an incremental extraction can produce the same result.
+- The system MUST prefer `output_tokens_details` for the text and image output split and MUST fall back to the top-level `output_tokens` as image output tokens when the partition is absent.
+- The system MUST NOT fabricate usage when the upstream omits it; such a request keeps an absent usage fact and an unknown cost.
+- Inputs: non-stream JSON response.
+- Outputs: usage fact with the reported token categories, or an absent usage fact.
+- covers: `../../prd.md#fr-9-用量与延迟核算`
+
+### REQ-IMG-007 — Responses 图像工具兼容
+
+- The system MUST keep `/v1/responses` transparent when the request declares a `tools[]` entry of type `image_generation`; it MUST NOT validate, rewrite or synthesize tool fields.
+- The system MUST extract base usage from `response.completed.response.usage` and image-tool usage from `response.completed.response.tool_usage.image_gen`, including `input_tokens_details`, `output_tokens_details` and `cached_tokens_details.cached_image_tokens`; when `output_tokens_details` is absent, it MUST use `image_gen.output_tokens` as the image output tokens.
+- The system MUST tolerate an omitted `tool_usage` by leaving the image dimensions null instead of fabricating or reusing base-model token counts.
+- The system MUST NOT classify image generation or image edit events as upstream protocol errors when the response envelope is otherwise valid.
+- Inputs: Responses API request and response.
+- Outputs: unchanged Responses stream or JSON plus the reported usage fact.
+- covers: `../../prd.md#fr-29-生图能力`
+
+### REQ-IMG-008 — 图像 token 维度
+
+- The data plane MUST parse `input_tokens_details.text_tokens`, `input_tokens_details.image_tokens`, `output_tokens_details.text_tokens` and `output_tokens_details.image_tokens` when the provider reports them, and MUST read Responses image-tool details from `tool_usage.image_gen`.
+- The data plane MUST use the streaming `ImagesUsage` fallback where top-level `output_tokens` is the image output count and text output is zero, and the non-stream fallback where an absent `output_tokens_details` also maps `output_tokens` to image output.
+- The system MUST persist image input and image output tokens as independent nullable columns and MUST keep the existing text token dimensions free of image tokens.
+- The system MUST NOT derive any token dimension by subtracting other dimensions from a total.
+- The system MUST store cached image input tokens in their own nullable column when the provider reports a cached image partition, and MUST leave that column null when no provider partition exists.
+- Inputs: provider usage object from an image endpoint, or the Responses `response.usage` plus `tool_usage.image_gen` pair.
+- Outputs: `usage_events` row with independent text, image and cached image dimensions.
+- covers: `../../adr/0019-token-dimensions-stored-not-derived.md`
+
+### REQ-IMG-009 — 图像价格配置与成本
+
+- Price revisions and model or upstream price overrides MUST support nullable `image_input_usd_per_mtok`, `cached_image_input_usd_per_mtok` and `image_output_usd_per_mtok` alongside the existing text and audio dimensions.
+- The system MUST compute cost from the stored token dimensions and the rate that matches each dimension; it MUST NOT price an image token with a text rate, and MUST NOT treat an image token as free.
+- When a nonzero image dimension has no configured image rate, the request MUST keep an unknown cost, MUST increment the unknown-cost count, and MUST NOT be converted to zero.
+- Price-source synchronization MAY populate the image rates when the source exposes them; absent values MUST remain null until an administrator configures them through the existing price revision or override flow.
+- Inputs: stored usage row, effective price revision.
+- Outputs: known cost, or unknown cost with a counter increment.
+- covers: `../../prd.md#fr-20-价格管理`
+
+### REQ-IMG-010 — 模型路由与权限
+
+- Image requests MUST use the same model resolution, alias handling, downstream Key allowlist, upstream capability policy, candidate ordering and egress proxy binding as chat requests.
+- An unknown or disabled model MUST return `404 model_not_found`; a model outside the Key's allowlist MUST return `403 model_not_allowed`; an enabled model with no usable candidate MUST return `503 no_upstream_available`.
+- Inputs: resolved model and key permissions.
+- Outputs: the same authorization and candidate decisions as the text data plane.
+- covers: `../../prd.md#fr-6-上游候选与路由`
+
+### REQ-IMG-011 — 生图重试语义
+
+- An image endpoint MUST perform exactly one upstream attempt and MUST NOT retry another candidate after the request body has been written or any response byte has been received.
+- A failed image attempt MUST return the existing normalized error or upstream status; status rewriting MUST NOT turn a failed generation into a synthetic success.
+- Inputs: upstream transport failure or non-success response.
+- Outputs: one attempt, one terminal response.
+- covers: `../../prd.md#fr-8-提交前拦截与重试`
+
+### REQ-IMG-012 — 生图限额与超时
+
+- The system MUST expose per-image-endpoint configuration for maximum request body bytes, first-byte timeout, idle timeout and total duration.
+- The published defaults MUST be 128 MiB for the request body, 300 seconds for the first byte, and 300 seconds for the idle interval; the existing total request deadline remains the upper bound.
+- The control plane MUST validate these values at configuration publication and MUST reject unsupported combinations.
+- A body above the configured limit MUST return `413 payload_too_large` before any upstream attempt.
+- Inputs: configuration snapshot and request size.
+- Outputs: enforced limits with structured errors.
+- covers: `../../prd.md#fr-23-配置发布与兼容性`
+
+### REQ-IMG-013 — 生图可观测性
+
+- The core MUST expose an `images` endpoint label in its request metrics and MUST count image requests by status and candidate outcome.
+- Usage events for image endpoints MUST record the actual endpoint path, resolved model, upstream model, status, attempt count, request bytes and response bytes.
+- Logs MUST NOT contain prompt text, image bytes, base64 payloads, filenames or mask content; they MAY contain identifiers, sizes, statuses and token counts.
+- Inputs: image request and response metadata.
+- Outputs: metrics, usage facts and redacted logs.
+- covers: `../../prd.md#fr-13-prometheus-与-grafana`
+
+### REQ-IMG-014 — 下游契约
+
+- `openapi.yaml` MUST define `/v1/images/generations` and `/v1/images/edits`, including JSON and multipart request bodies, JSON and SSE responses, and OpenAI-shaped error responses.
+- `openapi.yaml` MUST define the retired `/v1/images/variations` response with status `410`.
+- The downstream documentation MUST state which fields are forwarded, which gateway limits apply, and that `/v1/images/variations` is not proxied.
+- Inputs: public OpenAPI and documentation sources.
+- Outputs: schema-valid contracts that match the implemented behavior.
+- covers: `../../prd.md#fr-29-生图能力`
+
+### REQ-IMG-015 — 响应字节保真
+
+- The system MUST pass upstream response bytes through unchanged for both JSON and SSE image responses.
+- The system MUST NOT decompress, decode, re-encode or re-serialize image payloads, and MUST keep `Content-Type`, framing and body length semantics consistent with the bytes it emits.
+- The only permitted response transformations are the existing OpenAI error normalization, status mapping and gateway header injection.
+- Inputs: upstream response.
+- Outputs: byte-identical body for successful image responses.
+- covers: `../../prd.md#fr-29-生图能力`
+
+## Verification
+
+### VER-IMG-001
+
+- Method: Data-plane HTTP tests against a fake upstream for both image paths, the retired variation path, and an unrelated `/v1/*` path.
+- covers: `REQ-IMG-001`
+- Pass condition: generations and edits reach the bound upstream; variations returns `410`; the unrelated path returns `404 unknown_endpoint`.
+
+### VER-IMG-002
+
+- Method: Configuration and gateway tests with `features.images` disabled and enabled.
+- covers: `REQ-IMG-002`
+- Pass condition: the default is false; a core that does not declare `images` is kept at weight zero and receives no image traffic; a declaring, schema-compatible core gets `features.images=true`; disabled requests return `400 invalid_request` without an upstream call.
+
+### VER-IMG-003
+
+- Method: Generations fixture with all documented fields, two candidate upstreams, and an alias model name.
+- covers: `REQ-IMG-003`
+- Pass condition: only `model` changes per attempt; every other field reaches the upstream unchanged; the response body is byte-identical.
+
+### VER-IMG-004
+
+- Method: Multipart and JSON edits fixtures. The multipart case carries multiple image files, a mask, a markup and a model field; the JSON case carries `images` with `image_url`/`file_id`, `mask`/`markup` objects and a model field. Hash or compare every non-model part or object before and after the gateway rewrite.
+- covers: `REQ-IMG-004`
+- Pass condition: multipart file bytes and filenames are unchanged, JSON image objects are unchanged, only `model` differs, duplicate or missing model returns `400`, malformed JSON or boundary returns `400`, and an oversized body returns `413`.
+
+### VER-IMG-005
+
+- Method: SSE fixtures for generation and edit events whose completed payload exceeds 64 KiB and 256 KiB, plus an upstream error event.
+- covers: `REQ-IMG-005`
+- Pass condition: partial events are emitted without waiting for text semantics, completed-event usage is extracted with top-level `output_tokens` mapped to image output and text output zero, no bytes are dropped, and the error event terminates the attempt without corrupting committed output.
+
+### VER-IMG-006
+
+- Method: Non-stream response fixture with a base64 image larger than the generic inspection limit and a usage object after the image data, plus a fixture without usage.
+- covers: `REQ-IMG-006`
+- Pass condition: usage is extracted from the large response without buffering the whole body; an absent `output_tokens_details` falls back to top-level `output_tokens` as image output; the no-usage fixture records absent usage and unknown cost.
+
+### VER-IMG-007
+
+- Method: Responses API fixture declaring the `image_generation` tool with base usage in `response.completed.response.usage` and image-tool details in `response.completed.response.tool_usage.image_gen`, plus a fixture omitting `tool_usage`.
+- covers: `REQ-IMG-007`
+- Pass condition: the request and stream are unchanged, base and image-tool details are persisted separately, an omitted `tool_usage` leaves image dimensions null, and no image event is normalized as a protocol error.
+
+### VER-IMG-008
+
+- Method: Usage ingestion and database tests with text-only, image-only and mixed usage objects, streaming `ImagesUsage`, non-stream `ImageGenUsage`, and Responses `tool_usage.image_gen`, including missing detail partitions and omitted `tool_usage`.
+- covers: `REQ-IMG-008`
+- Pass condition: each reported dimension lands in its own column, streaming and non-stream `output_tokens` fallbacks map to image output with text output zero, Responses tool details come from `tool_usage.image_gen`, text columns exclude image tokens, no dimension is derived by subtraction, and absent partitions remain null.
+
+### VER-IMG-009
+
+- Method: Cost tests with separate text and image rates, a missing image rate, and a zero-usage dimension.
+- covers: `REQ-IMG-009`
+- Pass condition: each dimension uses its matching rate, a missing image rate yields unknown cost and increments the counter, and no text rate or zero substitutes for an image rate.
+
+### VER-IMG-010
+
+- Method: Routing and authorization tests for aliases, allowlists, disabled models, capability policies and an empty candidate set.
+- covers: `REQ-IMG-010`
+- Pass condition: image requests produce the same resolution and authorization outcomes as chat requests, with `404`, `403` and `503` matching the specified cases.
+
+### VER-IMG-011
+
+- Method: Fake upstream that accepts the first request and returns a retryable failure, with a second candidate configured.
+- covers: `REQ-IMG-011`
+- Pass condition: exactly one upstream call is observed and the terminal response is the normalized failure or original status.
+
+### VER-IMG-012
+
+- Method: Configuration validation and request tests for body limits, first-byte timeout and idle timeout.
+- covers: `REQ-IMG-012`
+- Pass condition: invalid configuration is rejected, an oversized body returns `413`, and a slow upstream terminates at the configured timeout with the existing error class.
+
+### VER-IMG-013
+
+- Method: Metrics scraping and log inspection after image requests with prompts, images and base64 payloads.
+- covers: `REQ-IMG-013`
+- Pass condition: the `images` label counts the requests by status, usage facts carry the expected metadata, and no prompt, image or base64 content appears in logs.
+
+### VER-IMG-014
+
+- Method: OpenAPI schema validation and contract tests for both image paths and the retired variation path.
+- covers: `REQ-IMG-014`
+- Pass condition: every documented request and response variant validates against `openapi.yaml`, the `410` response is declared, and the documented limits match the runtime configuration.
+
+### VER-IMG-015
+
+- Method: Byte comparison between the fake upstream response and the downstream response for JSON and SSE image bodies.
+- covers: `REQ-IMG-015`
+- Pass condition: bodies are byte-identical for successful responses; only gateway headers and permitted error normalization differ.
+
+## Related ADRs
+
+- [`../../adr/0003-core-config-and-usage-boundary.md`](../../adr/0003-core-config-and-usage-boundary.md)
+- [`../../adr/0009-global-models-with-upstream-capabilities.md`](../../adr/0009-global-models-with-upstream-capabilities.md)
+- [`../../adr/0017-upstream-model-bindings.md`](../../adr/0017-upstream-model-bindings.md)
+- [`../../adr/0019-token-dimensions-stored-not-derived.md`](../../adr/0019-token-dimensions-stored-not-derived.md)
+
+## Visual Evidence
+
+- None
+
+## References
+
+- `./IMPLEMENTATION.md`
+- `./HISTORY.md`
