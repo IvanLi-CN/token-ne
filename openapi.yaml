@@ -4474,6 +4474,21 @@ components:
         last_heartbeat_at:
           type: [string, "null"]
           format: date-time
+        draining_started_at:
+          type: [string, "null"]
+          format: date-time
+          description: 排水开始时间；与 `spool_zero_at` 一起构成清零证明的时间锚点。
+        spool_zero_at:
+          type: [string, "null"]
+          format: date-time
+          description: 排水后观测到 spool 清零的时间；不早于 `draining_started_at` 时手工清理才会被接受。
+        cleanup_blocked_at:
+          type: [string, "null"]
+          format: date-time
+          description: 超过清理时限仍未取得清零证明时写入的阻塞时间；新的零观测会清除它。
+        lifecycle_error:
+          type: [string, "null"]
+          description: 最近一次生命周期错误或阻塞原因。
         spool:
           $ref: "#/components/schemas/CoreSpoolState"
         created_at:

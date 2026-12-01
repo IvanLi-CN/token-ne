@@ -33,6 +33,10 @@ export type Instance = {
   spool_unacked?: number | null;
   control_status?: { config?: { source?: string }; spool?: Omit<Spool, "instance_id"> } | null;
   last_heartbeat_at?: string | null;
+  draining_started_at?: string | null;
+  spool_zero_at?: string | null;
+  cleanup_blocked_at?: string | null;
+  lifecycle_error?: string | null;
   spool?: Spool | null;
 };
 export type Deployment = {

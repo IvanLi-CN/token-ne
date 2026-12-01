@@ -252,37 +252,41 @@ func (r *Runtime) versionImage(ctx context.Context, version string) (versionImag
 }
 
 type instanceRow struct {
-	ID           string          `json:"id"`
-	Version      string          `json:"version"`
-	VersionID    string          `json:"version_id"`
-	ContainerID  *string         `json:"container_id"`
-	Name         string          `json:"container_name"`
-	Address      string          `json:"address"`
-	Weight       int             `json:"weight"`
-	State        string          `json:"state"`
-	Inflight     int64           `json:"inflight"`
-	Desired      *int64          `json:"config_revision_desired"`
-	Applied      *int64          `json:"config_revision_applied"`
-	DesiredHash  *string         `json:"config_hash_desired"`
-	Controlled   *time.Time      `json:"last_controlled_at"`
-	Heartbeat    *time.Time      `json:"last_heartbeat_at"`
-	Status       json.RawMessage `json:"control_status"`
-	Observed     *time.Time      `json:"observed_at"`
-	Spool        *int64          `json:"spool_unacked"`
-	Ack          *int64          `json:"last_ack_seq"`
-	Deployment   *string         `json:"deployment_id"`
-	ZeroSamples  int             `json:"zero_samples"`
-	DrainStarted *time.Time      `json:"draining_started_at"`
+	ID               string          `json:"id"`
+	Version          string          `json:"version"`
+	VersionID        string          `json:"version_id"`
+	ContainerID      *string         `json:"container_id"`
+	Name             string          `json:"container_name"`
+	Address          string          `json:"address"`
+	Weight           int             `json:"weight"`
+	State            string          `json:"state"`
+	Inflight         int64           `json:"inflight"`
+	Desired          *int64          `json:"config_revision_desired"`
+	Applied          *int64          `json:"config_revision_applied"`
+	DesiredHash      *string         `json:"config_hash_desired"`
+	Controlled       *time.Time      `json:"last_controlled_at"`
+	Heartbeat        *time.Time      `json:"last_heartbeat_at"`
+	Status           json.RawMessage `json:"control_status"`
+	Observed         *time.Time      `json:"observed_at"`
+	Spool            *int64          `json:"spool_unacked"`
+	Ack              *int64          `json:"last_ack_seq"`
+	Deployment       *string         `json:"deployment_id"`
+	ZeroSamples      int             `json:"zero_samples"`
+	DrainStarted     *time.Time      `json:"draining_started_at"`
+	SpoolZeroAt      *time.Time      `json:"spool_zero_at"`
+	CleanupBlockedAt *time.Time      `json:"cleanup_blocked_at"`
+	LifecycleError   *string         `json:"lifecycle_error"`
 }
 
 func scanInstance(row pgx.Row) (v instanceRow, e error) {
-	e = row.Scan(&v.ID, &v.Version, &v.VersionID, &v.ContainerID, &v.Name, &v.Address, &v.Weight, &v.State, &v.Inflight, &v.Desired, &v.Applied, &v.DesiredHash, &v.Controlled, &v.Heartbeat, &v.Status, &v.Observed, &v.Spool, &v.Ack, &v.Deployment, &v.ZeroSamples, &v.DrainStarted)
+	e = row.Scan(&v.ID, &v.Version, &v.VersionID, &v.ContainerID, &v.Name, &v.Address, &v.Weight, &v.State, &v.Inflight, &v.Desired, &v.Applied, &v.DesiredHash, &v.Controlled, &v.Heartbeat, &v.Status, &v.Observed, &v.Spool, &v.Ack, &v.Deployment, &v.ZeroSamples, &v.DrainStarted, &v.SpoolZeroAt, &v.CleanupBlockedAt, &v.LifecycleError)
 	return
 }
 
 const instanceSelect = `select i.id::text,v.version,v.id::text,i.container_id,i.container_name,i.address,i.weight,i.state,i.inflight,
  i.config_revision_desired,i.config_revision_applied,i.config_hash_desired,i.last_controlled_at,i.last_heartbeat_at,i.control_status,
- i.observed_at,i.spool_unacked,nullif(i.control_status->'spool'->>'last_ack_seq','')::bigint,i.deployment_id::text,i.zero_samples,i.draining_started_at
+ i.observed_at,i.spool_unacked,nullif(i.control_status->'spool'->>'last_ack_seq','')::bigint,i.deployment_id::text,i.zero_samples,i.draining_started_at,
+ i.spool_zero_at,i.cleanup_blocked_at,i.lifecycle_error
  from core_instances i join core_versions v on v.id=i.version_id`
 
 func (r *Runtime) instances(ctx context.Context) ([]instanceRow, error) {
@@ -971,7 +975,10 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 				if marshalErr != nil {
 					return marshalErr
 				}
-				_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$6,observed_at=now(),lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c), *status.Inflight, *status.Spool.Unacked, statusRaw)
+				// The pre-stop status is the only zero proof a legacy core can have:
+				// no deployment drains it, so the retirement verification is recorded
+				// as the proof and the prune gate can later delete it automatically.
+				_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$6,observed_at=now(),draining_started_at=coalesce(draining_started_at,now()),spool_zero_at=now(),lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c), *status.Inflight, *status.Spool.Unacked, statusRaw)
 			} else {
 				_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c))
 			}

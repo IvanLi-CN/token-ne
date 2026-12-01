@@ -253,7 +253,7 @@ _Avoid_: Foreign usage, external tenant data
 _Avoid_: Sync job, migration run
 
 **Zero proof**:
-排水完成后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例正常停止；自动销毁与手工 prune 共用这一判据。
+排水完成后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例正常停止；legacy Compose 核心以停止前的同一零观测作为退休证明。自动销毁与手工 prune 共用这一判据。
 _Avoid_: Last heartbeat, assumed empty spool
 
 **Live view** (实时视图):

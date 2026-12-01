@@ -70,6 +70,14 @@ function pruneBlock(instance: Instance, count: number | null | undefined) {
   if (count > 0) return `Spool 仍有 ${count} 条未确认事件。`;
   if (instance.state !== "stopped" || instance.weight !== 0)
     return "仅可清理已停止且权重为 0 的实例。";
+  // 与服务端的清零证明同构：只有排水后观测到的零值才算证明，最后上报的
+  // unacked 为 0 本身不能替代它。
+  const drainStarted = instance.draining_started_at
+    ? Date.parse(instance.draining_started_at)
+    : Number.NaN;
+  const zeroAt = instance.spool_zero_at ? Date.parse(instance.spool_zero_at) : Number.NaN;
+  if (!Number.isFinite(drainStarted) || !Number.isFinite(zeroAt) || zeroAt < drainStarted)
+    return "尚未取得排水后的 spool 清零证明。";
   return undefined;
 }
 

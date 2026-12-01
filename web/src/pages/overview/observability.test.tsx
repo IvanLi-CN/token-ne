@@ -152,6 +152,27 @@ it("blocks prune while spool is unconfirmed or still has events", async () => {
     expect(button.disabled).toBe(true);
 });
 
+it("blocks prune until the server holds a post-drain zero proof", async () => {
+  mock((url) =>
+    url.pathname === "/api/cores"
+      ? json({
+          ...emptyCores,
+          instances: [
+            {
+              ...blocked,
+              spool: { instance_id: blocked.id, unacked_events: 0, bytes: 0, dropped_total: 0 },
+              draining_started_at: "2026-11-20T12:00:00Z",
+            },
+          ],
+        })
+      : undefined,
+  );
+  mount("/system/cores");
+  const trigger = await screen.findByRole<HTMLButtonElement>("button", { name: "清理" });
+  expect(trigger.disabled).toBe(true);
+  expect(screen.getByText("尚未取得排水后的 spool 清零证明。")).toBeTruthy();
+});
+
 it("prefills the shift dialog with the server's next-stage weights", async () => {
   const deployment = {
     id: "dep-1",
@@ -219,6 +240,8 @@ it("confirms core actions, preserves errors, and displays only a server receipt"
           {
             ...blocked,
             spool: { instance_id: blocked.id, unacked_events: 0, bytes: 0, dropped_total: 0 },
+            draining_started_at: "2026-11-20T12:00:00Z",
+            spool_zero_at: "2026-11-20T12:05:00Z",
           },
         ],
       });
@@ -249,6 +272,7 @@ it("confirms core actions, preserves errors, and displays only a server receipt"
     "textContent",
     expect.stringContaining("instance_ids"),
   );
+  expect(screen.getByText("缺少排水后的 spool 清零证明")).toBeTruthy();
   expect(screen.queryByText(/已清理实例/)).toBeNull();
   reject = false;
   fireEvent.click(screen.getByRole("button", { name: "确认清理实例" }));

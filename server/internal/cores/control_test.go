@@ -215,7 +215,7 @@ func validStatus() Status {
 	return Status{Instance: uuid.NewString(), Version: "0.1.0", Config: &ConfigStatus{Revision: 1, Hash: Hash([]byte("one")), Schema: 2, Source: "control_plane", Signature: "off", Override: ptr(false)}, ControlledAt: &now, Inflight: ptr(int64(0)), Spool: Spool{Bytes: ptr(int64(0)), Unacked: ptr(int64(0)), AckSeq: ptr(int64(0)), Dropped: ptr(int64(0))}, Draining: ptr(false), StartedAt: now.Add(-time.Hour), Features: append([]string{}, features...)}
 }
 func instanceValues(i instanceRow) []any {
-	return []any{i.ID, i.Version, i.VersionID, i.ContainerID, i.Name, i.Address, i.Weight, i.State, i.Inflight, i.Desired, i.Applied, i.DesiredHash, i.Controlled, i.Heartbeat, i.Status, i.Observed, i.Spool, i.Ack, i.Deployment, i.ZeroSamples, i.DrainStarted}
+	return []any{i.ID, i.Version, i.VersionID, i.ContainerID, i.Name, i.Address, i.Weight, i.State, i.Inflight, i.Desired, i.Applied, i.DesiredHash, i.Controlled, i.Heartbeat, i.Status, i.Observed, i.Spool, i.Ack, i.Deployment, i.ZeroSamples, i.DrainStarted, i.SpoolZeroAt, i.CleanupBlockedAt, i.LifecycleError}
 }
 
 func TestSnapshotAdmissionGates(t *testing.T) {
@@ -364,6 +364,9 @@ func TestLegacyComposeCoreIsRetired(t *testing.T) {
 	if docker.stops != 1 || !strings.Contains(strings.Join(db.writes, "\n"), "legacy Compose core retired") {
 		t.Fatalf("legacy core was not retired: stops=%d writes=%v", docker.stops, db.writes)
 	}
+	if writes := strings.Join(db.writes, "\n"); !strings.Contains(writes, "spool_zero_at=now()") || !strings.Contains(writes, "draining_started_at=coalesce(draining_started_at,now())") {
+		t.Fatalf("legacy retirement did not record the zero proof: %v", db.writes)
+	}
 }
 
 func TestTrackedCoreWithoutDeploymentLabelIsReconciledAsManaged(t *testing.T) {
@@ -445,6 +448,9 @@ func TestLegacyComposeCoreWithPendingSpoolIsNotStopped(t *testing.T) {
 	}
 	if docker.stops != 0 || strings.Contains(strings.Join(db.writes, "\n"), "legacy Compose core retired") {
 		t.Fatalf("legacy core with pending spool was changed: stops=%d writes=%v", docker.stops, db.writes)
+	}
+	if strings.Contains(strings.Join(db.writes, "\n"), "spool_zero_at=now()") {
+		t.Fatalf("unsafe legacy retirement recorded a zero proof: %v", db.writes)
 	}
 }
 

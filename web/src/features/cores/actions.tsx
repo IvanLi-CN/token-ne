@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
-import { Button, Input, Switch } from "../../components/primitives";
+import { Alert, Button, Input, Switch } from "../../components/primitives";
 import { ApiError } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { type Command, coresApi, type Deployment, type Instance, type Version } from "./api";
@@ -30,6 +30,23 @@ export function coreError(error: Error) {
   if (!(error instanceof ApiError)) return error.message;
   return [
     error.message,
+    ...error.details.map((detail) => `${detail.path} · ${detail.reason}`),
+    error.requestId && `请求 ID ${error.requestId}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function failureTitle(error: Error) {
+  return error instanceof ApiError && error.code === "spool_not_drained"
+    ? "缺少排水后的 spool 清零证明"
+    : "服务端拒绝了这次操作";
+}
+
+function failureText(error: Error) {
+  if (!(error instanceof ApiError) || error.code !== "spool_not_drained") return coreError(error);
+  return [
+    "服务端没有找到排水后的 spool 零观测，按策略拒绝删除。",
     ...error.details.map((detail) => `${detail.path} · ${detail.reason}`),
     error.requestId && `请求 ID ${error.requestId}`,
   ]
@@ -150,7 +167,8 @@ export function CoreActionDialog({
         : "version" in action
           ? action.version.version
           : "";
-  const message = block || validation || (mutation.error ? coreError(mutation.error) : "");
+  const message = block || validation;
+  const failure = mutation.error;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (block || mutation.isPending) return;
@@ -249,6 +267,14 @@ export function CoreActionDialog({
               <p role="alert" className="field-error">
                 {message}
               </p>
+            )}
+            {failure && (
+              <Alert
+                title={failureTitle(failure)}
+                tone={failure instanceof ApiError && failure.status === 409 ? "warning" : "error"}
+              >
+                {failureText(failure)}
+              </Alert>
             )}
             <div className="dialog-actions">
               {review && (
