@@ -183,20 +183,20 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             )
         };
         let mut upstream = None;
-        let failure = match attempt::send(
-            Route {
+        let failure = match attempt::send(attempt::SendRequest {
+            route: Route {
                 upstream: candidate.upstream,
                 proxy: probe,
             },
             options,
-            &parts.uri,
-            &parts.headers,
+            uri: &parts.uri,
+            incoming: &parts.headers,
             request_id,
             bytes,
             deadline,
             first_byte,
             idle,
-        )
+        })
         .await
         {
             Ok(received) => {

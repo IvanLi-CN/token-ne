@@ -63,17 +63,30 @@ pub(super) struct UpstreamResponse {
     pub body: UpstreamBody,
 }
 
-pub(super) async fn send(
-    route: Route<'_>,
-    options: &ValidationOptions,
-    uri: &axum::http::Uri,
-    incoming: &HeaderMap,
-    request_id: &str,
-    bytes: Bytes,
-    deadline: Instant,
-    first_byte: Duration,
-    idle: Duration,
-) -> Result<UpstreamResponse, Failure> {
+pub(super) struct SendRequest<'a> {
+    pub route: Route<'a>,
+    pub options: &'a ValidationOptions,
+    pub uri: &'a axum::http::Uri,
+    pub incoming: &'a HeaderMap,
+    pub request_id: &'a str,
+    pub bytes: Bytes,
+    pub deadline: Instant,
+    pub first_byte: Duration,
+    pub idle: Duration,
+}
+
+pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, Failure> {
+    let SendRequest {
+        route,
+        options,
+        uri,
+        incoming,
+        request_id,
+        bytes,
+        deadline,
+        first_byte,
+        idle,
+    } = request;
     let Route {
         upstream: target,
         proxy,

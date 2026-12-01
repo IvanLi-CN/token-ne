@@ -171,6 +171,9 @@ impl ProxyBody {
             Self::Multipart(body) => body.original_len,
         }
     }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     pub(super) fn rewrite_for_attempt(
         &mut self,
         model: &str,
