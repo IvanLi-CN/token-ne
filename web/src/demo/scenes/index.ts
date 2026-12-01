@@ -9,6 +9,7 @@ import { demoRoutePath } from "../base-path";
  */
 export const sceneIds = [
   "overview",
+  "live",
   "requests",
   "models",
   "upstreams",
@@ -44,6 +45,7 @@ export const demoUpstreamId = "demo-scene-upstream-1";
 
 export const scenes: Record<SceneId, SceneDefinition> = {
   overview: { label: "总览", path: "/", summary: "用量、趋势与核心状态" },
+  live: { label: "实时", path: "/live", summary: "实时通道、在途请求与运行态" },
   requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
   models: { label: "模型", path: "/system/models", summary: "系统模型清单与启停" },
   upstreams: { label: "Upstreams", path: "/upstreams", summary: "上游列表与连通性测试" },
@@ -169,8 +171,68 @@ const plain: PresetDefinition = {
   summary: "场景的默认数据与 mock 行为",
 };
 
+const liveActive: PresetDefinition = {
+  id: "active",
+  label: "默认活跃",
+  summary: "持续产生在途与终态事件，所有区域实时更新",
+};
+
+const liveEmpty: PresetDefinition = {
+  id: "empty",
+  label: "无请求",
+  summary: "当前范围没有请求：空态与零值读数，不绘制伪造事件",
+};
+
+const liveStale: PresetDefinition = {
+  id: "stale",
+  label: "陈旧",
+  summary: "快照后只有心跳；超过 10 秒标记 stale，保留上次快照时间",
+};
+
+const liveOffline: PresetDefinition = {
+  id: "offline",
+  label: "离线",
+  summary: "快照后模拟断线，按退避重连并显示缓存快照",
+};
+
+const liveTopicUnavailable: PresetDefinition = {
+  id: "topic-unavailable",
+  label: "topic 不可用",
+  summary: "错误原因与出站代理两个 topic 单独失败，其他区域继续更新",
+};
+
+const liveManyConversations: PresetDefinition = {
+  id: "many-conversations",
+  label: "多会话",
+  summary: "约 60 个实时会话，验证排序、展开与加载更多上限",
+};
+
+const liveCoreUnreachable: PresetDefinition = {
+  id: "core-unreachable",
+  label: "core 不可达",
+  summary: "实例心跳缺失、在途不可读取；其他用量继续刷新",
+};
+
+const liveEgressDegraded: PresetDefinition = {
+  id: "egress-degraded",
+  label: "代理退化",
+  summary: "一个出站代理档案退化，绑定上游没有候选且不回退直连",
+};
+
+export const livePresets: readonly PresetDefinition[] = [
+  liveActive,
+  liveEmpty,
+  liveStale,
+  liveOffline,
+  liveTopicUnavailable,
+  liveManyConversations,
+  liveCoreUnreachable,
+  liveEgressDegraded,
+];
+
 export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   overview: [plain],
+  live: livePresets,
   requests: [plain],
   models: [plain],
   upstreams: [plain],

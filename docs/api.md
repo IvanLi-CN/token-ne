@@ -36,6 +36,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
 - `/api/egress-proxies`：出站代理档案；创建、编辑、启用、停用、测试和删除。凭据创建和更新时接收一次明文，之后只写不读。
 - `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
+- `/api/events`：认证 SSE 通道；按 topic 下发 snapshot、replay 与 live，见下文“实时接口”。
 - `/api/audit`：审计查询。
 - `/api/data-plane-settings`：数据面开关；目前只有 `stream_usage_injection`（默认 `true`），修改写入 `system_state` 并记录审计，下一轮配置快照生效。
 
@@ -101,9 +102,18 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 创建或改名时名称重复、端口范围耗尽返回 `409`；传入未知传输、未知 TLS 模式或未知字段返回 `422`，不做降级猜测。
 - 启用档案前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。档案运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一写入者。
 
+## 实时接口
+
+- `GET /api/events` 是唯一的管理面 SSE 通道，使用管理员会话 Cookie；查询参数为 base64url 编码的 `topics` JSON 数组和可选 `resume` 游标。订阅先发 `snapshot`，再发 `replay` 与 `live`；每帧至少含 `type`、`topic`、`cursor` 与 `payload`。单 topic 失败发 `unavailable`，不关闭连接；服务端每 15 秒发送注释心跳。
+- 每个 topic 保留 60 秒、最多 512 条、最多 1MB 的 replay 环；游标缺口或解析失败回退完整 snapshot。客户端按 2s→30s 退避重连；10 秒无帧为 stale，2 分钟为 offline。
+- `GET /internal/v1/live` 是 core 的活跃快照端点，使用控制面 Token 认证，不暴露公网。返回最多 200 条在途记录与溢出计数，字段含 `request_id`、`instance_id`、`downstream_key_id`、可选 `prompt_cache_key`、`requested_model`、`resolved_model`、`upstream_id`、`upstream_model`、`phase`、`started_at`、`ttft_ms`、`attempt_count`、`request_bytes`、`response_bytes`、`egress_mode`、`egress_proxy_id` 与 `error_class`；不写 spool、不持久化。
+- 控制面每 500ms 拉取每个声明 `live_snapshot` 能力的实例并按 `request_id` 差量广播；旧 core 未声明能力时只失去在途视图。SSE 与快照不得包含正文、请求头、凭据或真实上游地址。
+- 实时页的 token 与费用口径与 `/api/overview`、`/api/usage/*`、`/api/requests` 一致；TPM、每分钟花费、并行会话与在途计数由实时窗口计算，不是历史聚合的一部分。
+
 ## 模型与用量归因
 
 - 第二期用量事实同时保留 `requested_model`、`resolved_model`、`upstream_model`、`upstream_id`、`price_revision_id`，以及产生终态那一次尝试的 `egress_mode` 和 `egress_proxy_id`。
+- 用量事实同时保留可选 `prompt_cache_key`，只用于实时会话聚合；空串归一化为 `null`，超长截断到 256 字符；它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 缺失或已不在当前配置中时，费用模型归属回退 `requested_model` 并告警；不得因此丢弃事件。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
@@ -116,7 +126,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
 - 延迟字段分两个作用域：`duration_ms` 与 `ttft_ms` 从请求进入网关起算，`attempt_ttfb_ms` 与 `attempt_duration_ms` 从产生终态的那次上游尝试起算。`ttft_ms` 只在流式请求上存在。请求详情同时返回 `upstream_ttfb_ms` 与 `upstream_duration_ms` 兼容别名，数值与 `attempt_*` 相同。
 - `p50_ttft_ms`、`p95_ttft_ms` 只统计 `ttft_ms` 非空的事件（`ttft_samples`），其中包含已产生首增量但最终失败的流式请求；它不是全部请求的端到端分位数。
-- 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。
+- 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。`avg_ttft_ms` 与 `avg_attempts` 同样在无样本时为 `null`，实时页与总览共用这两个读数。
 - 空结果统一返回 `{"data": []}`。
 
 ## 历史用量导入

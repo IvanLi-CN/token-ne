@@ -1,0 +1,331 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/modelglob"
+	"github.com/jackc/pgx/v5"
+)
+
+// LiveInstance is one core as the live view sees it: routing weight, applied
+// revision, heartbeat, spool and whether the instance declared the
+// live_snapshot capability. Nothing here is a live-time fact about a request.
+type LiveInstance struct {
+	ID              string
+	Address         string
+	State           string
+	Weight          int
+	Revision        *int64
+	HeartbeatAt     *time.Time
+	LiveSupported   bool
+	SpoolUnacked    *int64
+	SpoolBytes      *int64
+	OldestUnackedAt *time.Time
+}
+
+// LiveInstances lists every registered core instance, including instances that
+// cannot serve a live snapshot. The caller decides reachability; this query
+// must not silently hide a rolling-upgrade instance.
+func (s *Store) LiveInstances(ctx context.Context) ([]LiveInstance, error) {
+	rows, err := s.Pool.Query(ctx, `select i.id::text,i.address,i.state,i.weight,i.config_revision_applied,i.last_heartbeat_at,
+ coalesce(i.control_status->'features' ? 'live_snapshot', false),
+ nullif(i.control_status->'spool'->>'unacked_events','')::bigint,
+ nullif(i.control_status->'spool'->>'bytes','')::bigint,
+ nullif(i.control_status->'spool'->>'oldest_unacked_at','')::timestamptz
+ from core_instances i where i.pruned_at is null order by i.id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveInstance, error) {
+		var v LiveInstance
+		err := row.Scan(&v.ID, &v.Address, &v.State, &v.Weight, &v.Revision, &v.HeartbeatAt,
+			&v.LiveSupported, &v.SpoolUnacked, &v.SpoolBytes, &v.OldestUnackedAt)
+		if v.HeartbeatAt != nil {
+			u := v.HeartbeatAt.UTC()
+			v.HeartbeatAt = &u
+		}
+		if v.OldestUnackedAt != nil {
+			u := v.OldestUnackedAt.UTC()
+			v.OldestUnackedAt = &u
+		}
+		return v, err
+	})
+}
+
+// LiveEvent is one recent terminal usage row with the extra dimensions the
+// live topics aggregate over. It extends the request-list row instead of
+// inventing a parallel shape.
+type LiveEvent struct {
+	RequestSummary
+	DownstreamKeyID     *string
+	ErrorClass          *string
+	ErrorCode           *string
+	StatusRewrittenFrom *int
+	InputTokens         *int64
+	CachedInputTokens   *int64
+	CacheWriteTokens    *int64
+	OutputTokens        *int64
+	ReasoningTokens     *int64
+	TotalTokens         *int64
+	CostUSD             *float64
+}
+
+// LiveEvents returns the bounded terminal window that feeds conversations,
+// model performance, error distribution and routing decisions. The hard limit
+// keeps a burst from turning one snapshot into an unbounded read.
+func (s *Store) LiveEvents(ctx context.Context, from, to time.Time, limit int) ([]LiveEvent, error) {
+	if limit < 1 || limit > 5000 {
+		return nil, errors.New("live event limit must be between 1 and 5000")
+	}
+	rows, err := s.Pool.Query(ctx, `select `+requestColumns+`,
+ u.downstream_key_id::text,u.error_class,u.error_code,u.status_rewritten_from,u.input_tokens,u.cached_input_tokens,
+ u.cache_write_tokens,u.output_tokens,u.reasoning_tokens,u.total_tokens,u.cost_usd::float8
+ from usage_events u where occurred_at >= $1 and occurred_at < $2
+ order by occurred_at desc,event_id desc limit $3`, from, to, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveEvent, error) {
+		var v LiveEvent
+		err := row.Scan(append(v.fields(),
+			&v.DownstreamKeyID, &v.ErrorClass, &v.ErrorCode, &v.StatusRewrittenFrom, &v.InputTokens, &v.CachedInputTokens,
+			&v.CacheWriteTokens, &v.OutputTokens, &v.ReasoningTokens, &v.TotalTokens, &v.CostUSD)...)
+		v.OccurredAt = v.OccurredAt.UTC()
+		return v, err
+	})
+}
+
+// LiveFreshness is the ingest side of data freshness. A nil LastEventAt or
+// IngestLagMS means the window held no observation; callers must render that
+// as unknown, never as zero.
+type LiveFreshness struct {
+	LastEventAt *time.Time
+	IngestLagMS *float64
+}
+
+func (s *Store) LiveFreshness(ctx context.Context, now time.Time) (LiveFreshness, error) {
+	var v LiveFreshness
+	err := s.Pool.QueryRow(ctx, `select max(occurred_at),
+ avg(extract(epoch from (received_at-occurred_at))*1000)::float8
+ from usage_events where received_at >= $1 - interval '15 minutes'`, now).Scan(&v.LastEventAt, &v.IngestLagMS)
+	if v.LastEventAt != nil {
+		u := v.LastEventAt.UTC()
+		v.LastEventAt = &u
+	}
+	return v, normalize(err)
+}
+
+// LiveEgressStat aggregates terminal usage by egress profile and mode over the
+// four windows the live egress panel shows. An absent profile id is direct
+// traffic that never used a proxy.
+type LiveEgressStat struct {
+	ProfileID string
+	Mode      string
+	M5        int64
+	H1        int64
+	H24       int64
+	D7        int64
+}
+
+func (s *Store) LiveEgressCounts(ctx context.Context, now time.Time) ([]LiveEgressStat, error) {
+	rows, err := s.Pool.Query(ctx, `select coalesce(egress_proxy_id::text,''),coalesce(egress_mode,''),
+ count(*) filter (where occurred_at >= $1 - interval '5 minutes'),
+ count(*) filter (where occurred_at >= $1 - interval '1 hour'),
+ count(*) filter (where occurred_at >= $1 - interval '24 hours'),
+ count(*) filter (where occurred_at >= $1 - interval '7 days')
+ from usage_events where occurred_at >= $1 - interval '7 days' and egress_mode is not null
+ group by 1,2 order by 1,2`, now)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveEgressStat, error) {
+		var v LiveEgressStat
+		err := row.Scan(&v.ProfileID, &v.Mode, &v.M5, &v.H1, &v.H24, &v.D7)
+		return v, err
+	})
+}
+
+// LiveEgressBucket is one hourly direct/proxy count per profile.
+type LiveEgressBucket struct {
+	ProfileID string
+	Mode      string
+	Bucket    time.Time
+	Requests  int64
+}
+
+func (s *Store) LiveEgressTrend(ctx context.Context, from, to time.Time) ([]LiveEgressBucket, error) {
+	rows, err := s.Pool.Query(ctx, `select coalesce(egress_proxy_id::text,''),coalesce(egress_mode,''),
+ date_bin('1 hour',occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,count(*)
+ from usage_events where occurred_at >= $1 and occurred_at < $2 and egress_mode is not null
+ group by 1,2,3 order by 3,1,2`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveEgressBucket, error) {
+		var v LiveEgressBucket
+		err := row.Scan(&v.ProfileID, &v.Mode, &v.Bucket, &v.Requests)
+		v.Bucket = v.Bucket.UTC()
+		return v, err
+	})
+}
+
+// LiveSeriesPoint carries the same totals as a usage series point plus the
+// network byte counters the live activity chart needs.
+type LiveSeriesPoint struct {
+	Bucket time.Time
+	UsageTotals
+	UploadBytes   int64
+	DownloadBytes int64
+}
+
+func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval string) ([]LiveSeriesPoint, error) {
+	var stride string
+	switch interval {
+	case "5m":
+		stride = "5 minutes"
+	case "1h":
+		stride = "1 hour"
+	case "1d":
+		stride = "1 day"
+	default:
+		return nil, errors.New("unsupported interval")
+	}
+	where, args := r.window(1)
+	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`select date_bin($%d::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
+ `, len(args)+1)+usageTotals+`,
+ coalesce(sum(request_bytes),0),
+ coalesce(sum(response_bytes),0)
+ from usage_events where `+where+` group by bucket order by bucket`, append(args, stride)...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveSeriesPoint, error) {
+		var p LiveSeriesPoint
+		err := row.Scan(append(append([]any{&p.Bucket}, p.fields()...), &p.UploadBytes, &p.DownloadBytes)...)
+		if err == nil {
+			p.normalize()
+		}
+		p.Bucket = p.Bucket.UTC()
+		return p, err
+	})
+}
+
+// LiveUpstreamStat is the full usage aggregate for one upstream over the
+// windows the working-set upstream view shows. Counts come from terminal
+// usage facts, never from a bounded routing-decision sample.
+type LiveUpstreamStat struct {
+	UpstreamID string
+	M5Requests int64
+	M5Success  int64
+	M5Failure  int64
+	H1Requests int64
+	H1Success  int64
+	H1Failure  int64
+	LastError  *string
+}
+
+func (s *Store) LiveUpstreamStats(ctx context.Context, now time.Time) ([]LiveUpstreamStat, error) {
+	rows, err := s.Pool.Query(ctx, `select upstream_id::text,
+ count(*) filter (where occurred_at >= $1 - interval '5 minutes'),
+ count(*) filter (where occurred_at >= $1 - interval '5 minutes' and outcome='success'),
+ count(*) filter (where occurred_at >= $1 - interval '5 minutes' and outcome<>'success'),
+ count(*) filter (where occurred_at >= $1 - interval '1 hour'),
+ count(*) filter (where occurred_at >= $1 - interval '1 hour' and outcome='success'),
+ count(*) filter (where occurred_at >= $1 - interval '1 hour' and outcome<>'success'),
+ (array_agg(coalesce(error_code,error_class,outcome) order by occurred_at desc)
+  filter (where occurred_at >= $1 - interval '1 hour' and outcome<>'success'))[1]
+ from usage_events where occurred_at >= $1 - interval '1 hour' and upstream_id is not null
+ group by upstream_id order by upstream_id`, now)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveUpstreamStat, error) {
+		var v LiveUpstreamStat
+		err := row.Scan(&v.UpstreamID, &v.M5Requests, &v.M5Success, &v.M5Failure,
+			&v.H1Requests, &v.H1Success, &v.H1Failure, &v.LastError)
+		return v, err
+	})
+}
+
+// LiveCandidate is one upstream-model binding for a resolved model with the
+// eligibility inputs the live routing view needs. Policy and proxy state are
+// applied by the live package so the candidate vocabulary stays in one place.
+type LiveCandidate struct {
+	ModelID         string
+	UpstreamID      string
+	UpstreamModelID string
+	BindingEnabled  bool
+	UpstreamEnabled bool
+	ProxyID         *string
+	ProxyEnabled    bool
+	ProxyEffective  bool
+	ProxyRuntime    string
+	PolicyAllowed   bool
+}
+
+func (s *Store) LiveRoutingCandidates(ctx context.Context, models []string) (map[string][]LiveCandidate, error) {
+	out := map[string][]LiveCandidate{}
+	if len(models) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `select m.model_id,m.upstream_id::text,m.upstream_model_id,m.enabled,u.enabled,
+ u.egress_proxy_id::text,coalesce(ep.enabled,true),coalesce(ep.effective_enabled,true),coalesce(ep.runtime_state,'')
+ from upstream_models m join upstreams u on u.id=m.upstream_id
+ left join egress_proxies ep on ep.id=u.egress_proxy_id
+ where m.model_id = any($1::text[])
+ order by m.upstream_id,m.upstream_model_id`, models)
+	if err != nil {
+		return nil, err
+	}
+	type policy struct {
+		defaultAction string
+		allow, deny   []string
+	}
+	policies := map[string]policy{}
+	prows, perr := s.Pool.Query(ctx, `select upstream_id::text,default_action,allow_patterns,deny_patterns from upstream_model_policies`)
+	if perr != nil {
+		return nil, perr
+	}
+	for prows.Next() {
+		var id string
+		var p policy
+		if e := prows.Scan(&id, &p.defaultAction, &p.allow, &p.deny); e != nil {
+			prows.Close()
+			return nil, e
+		}
+		policies[id] = p
+	}
+	if e := prows.Err(); e != nil {
+		prows.Close()
+		return nil, e
+	}
+	prows.Close()
+	for rows.Next() {
+		var c LiveCandidate
+		if e := rows.Scan(&c.ModelID, &c.UpstreamID, &c.UpstreamModelID, &c.BindingEnabled, &c.UpstreamEnabled,
+			&c.ProxyID, &c.ProxyEnabled, &c.ProxyEffective, &c.ProxyRuntime); e != nil {
+			return nil, e
+		}
+		p := policies[c.UpstreamID]
+		c.PolicyAllowed = true
+		if p.defaultAction == "deny" && !matchesAny(p.allow, c.ModelID) {
+			c.PolicyAllowed = false
+		} else if matchesAny(p.deny, c.ModelID) {
+			c.PolicyAllowed = false
+		}
+		out[c.ModelID] = append(out[c.ModelID], c)
+	}
+	return out, rows.Err()
+}
+
+func matchesAny(patterns []string, model string) bool {
+	for _, p := range patterns {
+		if modelglob.Match(p, model) {
+			return true
+		}
+	}
+	return false
+}

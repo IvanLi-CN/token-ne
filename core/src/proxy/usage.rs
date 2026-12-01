@@ -12,6 +12,9 @@ pub struct UsageEvent {
     pub core_version: String,
     pub core_instance: String,
     pub downstream_key_id: String,
+    /// Optional realtime conversation key; never request or response content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_key: Option<String>,
     pub upstream_id: Option<String>,
     /// 终态尝试的出口；`attempt_count == 0` 的本地错误两者都省略。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -86,6 +89,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         core_version: crate::version::VERSION.into(),
         core_instance: instance.into(),
         downstream_key_id: f.downstream_key_id.clone(),
+        prompt_cache_key: f.prompt_cache_key.clone(),
         upstream_id: f.upstream_id.clone(),
         egress_mode: egress.as_ref().map(|(mode, _)| (*mode).to_owned()),
         egress_proxy_id: egress.and_then(|(_, id)| id),
@@ -103,22 +107,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
             Outcome::Aborted => "aborted",
         }
         .into(),
-        error_class: f.error_class.as_ref().map(|e| {
-            match e {
-                crate::config::ErrorClass::ConnectError => "connect_error",
-                crate::config::ErrorClass::DnsError => "dns_error",
-                crate::config::ErrorClass::TlsError => "tls_error",
-                crate::config::ErrorClass::FirstByteTimeout => "first_byte_timeout",
-                crate::config::ErrorClass::IdleTimeout => "idle_timeout",
-                crate::config::ErrorClass::UpstreamHttpError => "upstream_http_error",
-                crate::config::ErrorClass::UpstreamStreamError => "upstream_stream_error",
-                crate::config::ErrorClass::LocalValidationError => "local_validation_error",
-                crate::config::ErrorClass::ClientDisconnected => "client_disconnected",
-                crate::config::ErrorClass::Aborted => "aborted",
-                crate::config::ErrorClass::Unknown => "unknown",
-            }
-            .into()
-        }),
+        error_class: f.error_class.as_ref().map(|e| e.as_str().into()),
         error_code: f.error_code.as_deref().map(|s| bounded(s, 128)),
         error_message: f.error_message.as_deref().map(|s| bounded(s, 1024)),
         attempt_count: f.attempts,

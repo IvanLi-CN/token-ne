@@ -25,4 +25,4 @@
 ## Related Changes
 
 - ADR 0019：token 维度独立存储，成本不再依赖减法。
-- ADR 0022：延迟字段按测量作用域命名；`attempt_*` 取代 `upstream_*`，v1 保留兼容别名（issue #52）。
+- ADR 0024：延迟字段按测量作用域命名；`attempt_*` 取代 `upstream_*`，v1 保留兼容别名（issue #52）。

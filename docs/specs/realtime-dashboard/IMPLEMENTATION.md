@@ -1,0 +1,79 @@
+# 实时管理界面 实现状态
+
+> 当前有效规范仍以 `./SPEC.md` 为准；共享接口以 `./contracts/live-events.md` 为准。这里记录实现覆盖、验证命令与 rollout 事实。
+
+## Current Status
+
+- Implementation: 已实现
+- Lifecycle: active
+- Catalog note: `/live`、单一认证 SSE、core 活跃快照、500ms 轮询、250ms/1s/5s 合并窗口、`prompt_cache_key` 元数据与 demo 场景均已落地。
+
+## Implementation Coverage
+
+| 需求 | 状态 | 实现与证据 |
+| --- | --- | --- |
+| REQ-LIVE-001 | 已实现 | `/live` 路由、主导航顺序“总览 → 实时 → 统计”、概览/会话/记录/分析/运行态五个二级视图（`view` 查询参数）；概览只保留 KPI/活动与工作集/记录预览；`page.test.tsx` 覆盖默认视图、切换与完整列表。 |
+| REQ-LIVE-002 | 已实现 | `server/internal/live/hub.go` 单一 SSE、`parseStream` topic/resume、15s 心跳、topic 级 `unavailable`；服务端帧顺序与客户端解析均有测试。 |
+| REQ-LIVE-003 | 已实现 | 每 topic 60s/512 帧/1MB replay 环、游标回放与缺口回 snapshot；2s→30s 退避、10 分钟停止、10s stale、2 分钟 offline、缓存快照由 `engine.test.ts` 覆盖。 |
+| REQ-LIVE-004 | 已实现 | `core/src/live.rs` 200 条有界快照、溢出计数、guard 终态移除；控制面按 `request_id` 去重并在 5s 宽限后移除未知记录。 |
+| REQ-LIVE-005 | 已实现 | `server/internal/live/live_test.go` 覆盖 core `started_at` → 控制面快照 p95 ≤1s 与终态事件 5s 边界；`web/src/features/live/freshness.test.ts` 覆盖帧应用到渲染状态的 1s/5s 边界。真实网络 p95 需要部署中的 PostgreSQL、core 与浏览器，仓库内以确定性 harness 代替。 |
+| REQ-LIVE-006 | 已实现 | `prompt_cache_key` 空串归一化、256 字符截断、迁移 `00020`、会话键 `(downstream_key_id, prompt_cache_key)`；缺失键按单请求会话聚合。 |
+| REQ-LIVE-007 | 已实现 | KPI 比较覆盖请求数、成功/失败数、成功率、Token、费用、TPM、每分钟花费、平均 TTFT、P50/P95 TTFT、P50/P95 延迟、平均尝试、缓存读/写；在途/排队/并行会话没有持久化历史基线，明确返回 `null` 而不是伪造 0%。 |
+| REQ-LIVE-008 | 已实现 | 活动图五类指标、网络速率与累计字节、在途时间线、24h×10m 与 7d×1h 热图；图表均有文字摘要或数据表。 |
+| REQ-LIVE-009 | 已实现 | 20/50/100 档、暂停/继续与新增计数、六类筛选、迷你趋势；抽屉读取 `/api/requests/{id}` 补齐 token、字节、错误字段，不显示正文。 |
+| REQ-LIVE-010 | 已实现 | 会话卡片、展开最近调用、四种排序、20 条分页至 100 上限、空态说明。 |
+| REQ-LIVE-011 | 已实现 | 按 `resolved_model` 聚合成功且 token 可用的请求；简单/详细模式、排序、墙钟并集说明。 |
+| REQ-LIVE-012 | 已实现 | Top8+其他、service/client/abort/all 范围、可操作失败率、尝试与状态码改写计数；客户端断开不计为服务错误。 |
+| REQ-LIVE-013 | 已实现 | `live.routing` 返回候选上游（`available|disabled|proxy_unavailable`，按上游 ID 与上游模型 ID 稳定升序）、实际选中上游、尝试、重试原因、改写与出站方式，并按模型/上游聚合 `lanes`；Web 渲染候选列表和模型/上游泳道时间线。候选状态由当前配置与代理运行态推导。 |
+| REQ-LIVE-014 | 已实现 | 控制面内存保留最近一次 `/api/egress-proxies/{id}/test` 结果；退化或未就绪档案返回 `affected_upstreams`，Web 列出受影响上游并显示最近测试。进程重启后测试结果回到未知，不做持久化。 |
+| REQ-LIVE-015 | 已实现 | 新鲜度条含最后事件、摄入延迟、spool、实例心跳/revision/在途、SSE 状态、跳过帧、活跃溢出，并链接 Cores 与请求页；缺失显示未知。 |
+| REQ-LIVE-016 | 已实现 | 每区域独立 loading/empty/error/retry；topic 不可用只影响该区域；401 显示会话失效并停止自动重连。 |
+| REQ-LIVE-017 | 已实现 | 合并窗口为 active 250ms、timeseries 1s、终态总量 5s；轮询仍为 500ms，刷新独立于轮询；单帧 256KB、16 topic、32 连接、丢弃计数与列表硬上限均实现。`refreshInterval` 有契约测试。 |
+| REQ-LIVE-018 | 已实现 | 键盘可达、可见焦点、`aria-live` 播报、图表文字替代、`prefers-reduced-motion` 处理；状态同时使用文字与形状。 |
+| REQ-LIVE-019 | 已实现 | `/api/events` 复用管理员会话中间件并拒绝跨源；401 停止重连；事件与 demo 数据不含正文、请求头或凭据。 |
+| REQ-LIVE-020 | 已实现 | demo `/live` 场景与八个预设；mock 在首次渲染前安装、未知 topic fail-closed；`live.test.ts` 覆盖场景、快照、不可用与空序列；视觉证据覆盖默认活跃页、路由候选/泳道与代理退化预设。 |
+| REQ-LIVE-021 | 已实现 | 实时状态只在控制面内存；除 `usage_events.prompt_cache_key` 外无新持久化字段，无实时表；重启从 core 快照与已落库终态重建。 |
+| REQ-LIVE-022 | 已实现 | 多实例按 `request_id` 去重、保留 `instance_id`；不可达实例显示 unknown 与心跳年龄且不计活跃；在途/排队/并行会话分别计数。 |
+| REQ-LIVE-023 | 已实现 | core `/internal/v1/meta` 声明 `live_snapshot`；控制面仅向声明能力的实例请求 `/internal/v1/live`，旧 core 继续服务与上报。 |
+| REQ-LIVE-024 | 已实现 | SSE、快照、详情抽屉、`usage_events`、spool 与请求详情均只含元数据；测试断言无正文。 |
+| REQ-LIVE-025 | 已实现 | `live.upstreams` 用完整 `usage_events` 聚合 5m/1h 请求、成功、失败与最后错误；卡片显示启用状态、代理运行态、绑定模型数、最近测试（控制面内存）并可点击筛选实时记录。 |
+
+- Requirement coverage: 25 / 25 已实现；0 部分实现；0 阻塞。
+- Verification commands（均在本工作树实际执行）：
+  - `cd core && cargo test` — 通过。
+  - `cd server && go test ./...` — 通过。
+  - `cd web && bun run test` — 30 个测试文件、224 个测试通过。
+  - `cd web && bun run typecheck` — 通过。
+  - `cd web && bun run build` — 通过。
+  - `git diff --check` — 通过。
+- Rollout facts:
+  - 迁移 `server/migrations/00020_usage_prompt_cache_key.sql` 仅新增可空 `usage_events.prompt_cache_key`。
+  - `/api/events` 由 `httpapi.LiveRegistrar` 挂载；`live.NewHub` 随进程启动，无独立存储。
+  - `/api/overview` 新增可空 `avg_ttft_ms` 与 `avg_attempts`，`openapi.yaml` 与 `docs/api.md` 已同步。
+  - core 元能力 `live_snapshot` 随 `telemetry::FEATURES` 发布，旧 core 无需升级即可继续服务。
+  - egress/upstream 最近测试结果通过 `httpapi.EgressOptions.ProbeSink` 写入 live hub 内存；没有新增审计表或实时表。
+
+## Coverage / rollout summary
+
+- 控制面每 500ms 轮询可达且声明能力的 core，按 `request_id` 合并；topic 刷新按 250ms/1s/5s 独立合并。
+- 实时页把事件与快照错误限制在各自区域；404/401/不可用不会清空已可用区域。
+- 演示站为独立构建产物 `web/dist-demo`，不进入 API 镜像。
+
+## Remaining Gaps
+
+- 真实网络端到端 p95 没有在仓库内自动执行：需要部署中的 PostgreSQL、core 与浏览器环境；已提供确定性 harness 覆盖链路与本地边界。
+- 路由候选状态由当前配置、绑定与代理运行态推导，不是决策发生时的历史快照；没有为实时视图新增决策历史表。
+- egress/upstream 最近测试结果按设计只存在于控制面内存，重启后显示未知。
+- 仓库内没有 Playwright 全链路栈；视觉证据来自 demo 静态构建。
+
+## Related Changes
+
+- `core/src/live.rs`、`core/src/server.rs`、`core/src/state.rs`、`core/src/proxy/*`：活跃快照与请求元数据登记。
+- `server/internal/live/*`、`server/internal/store/live.go`、`server/internal/httpapi/live.go`、`server/internal/httpapi/egress.go`：SSE topic、replay、聚合、候选、上游统计与测试结果内存。
+- `web/src/features/live/*`、`web/src/pages/live/index.tsx`、`web/src/demo/mock/live.ts`：实时页、连接状态机、路由泳道与 demo 通道。
+
+## References
+
+- `./SPEC.md`
+- `./contracts/live-events.md`
+- `./HISTORY.md`

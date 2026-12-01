@@ -29,6 +29,7 @@
 
 - `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`。
   第二期新增 `model_name_routing`、`upstream_model_policy` 和 `egress_proxy`；未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+  实时能力新增 `live_snapshot`；未声明的旧核心继续服务，但控制面不请求其活跃快照。
 - `build`：版本、commit、构建时间。
 - `config_schema_min` / `config_schema_max`：支持的配置 schema 范围。
 
@@ -107,7 +108,7 @@
   "protocol_version": 1,
   "config_schema_min": 2,
   "config_schema_max": 2,
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy"],
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy", "live_snapshot"],
   "version": "0.2.0",
   "build": {
     "commit": "abc123",
@@ -250,6 +251,7 @@ Idempotency-Key: <batch_id>
 - `413 payload_too_large`：超过请求体上限或 1000 条事件上限。
 - `422 validation_failed`：语义、范围、引用或重复 ID 错误；`details[].path` 必须定位到 `events[<index>].<field>`。核心必须隔离/丢弃单条无效事件，重新组批发送剩余事件，推进连续确认位点，并增加 `usage_send_total{result="dropped"}` 和告警；不得让一个永久失败的批次阻塞 spool。无法定位到单条事件时返回 `400`，核心不得推进位点。
 - `429` / `503`：背压或存储不可用，带 `Retry-After`；核心保留 spool 并重试。
+- `prompt_cache_key` 是可选元数据。核心与控制面 MUST 在 schema 校验前把空串归一化为 `null`、把超过 256 字符的值截断到 256 字符；控制面 MUST NOT 仅因该字段拒绝整条事件，也 MUST NOT 让它参与费用或权限计算。
 
 ### `PUT /internal/v1/cores/{instance_id}/heartbeat`
 
@@ -286,7 +288,7 @@ Idempotency-Key: <batch_id>
     },
     "draining": false,
     "started_at": "2026-11-21T09:00:00Z",
-    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy"]
+    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy", "live_snapshot"]
   }
 }
 ```
@@ -296,6 +298,41 @@ Idempotency-Key: <batch_id>
 ### `GET /internal/v1/status`
 
 核心提供给控制面的状态接口，返回与心跳 payload 完全相同的字段集合。控制面排水时轮询 `inflight` 和 `spool.unacked_events`。
+
+### `GET /internal/v1/live`
+
+核心提供给控制面的只读活跃快照，使用控制面 Token 认证。响应包含最多 200 条在途记录（`active`）、溢出计数（`overflow`）与采集时间（`captured_at`）；每条记录至少含 `request_id`、`instance_id`、`downstream_key_id`、可选 `prompt_cache_key`、`requested_model`、`resolved_model`、`upstream_id`、`upstream_model`、`phase`、`started_at`、`ttft_ms`、`attempt_count`、`request_bytes`、`response_bytes`、`egress_mode`、`egress_proxy_id` 与 `error_class`。`phase` 只允许 `queued`、`requesting`、`responding`；`request_bytes`/`response_bytes` 是当前观测值，可能继续增长。
+
+```json
+{
+  "instance_id": "0193f0c2-7b1a-7c3e-9f00-000000000002",
+  "captured_at": "2026-11-21T10:00:00Z",
+  "overflow": 0,
+  "active": [
+    {
+      "request_id": "req_0193f0c2-7b1a-7c3e-9f00-000000000005",
+      "instance_id": "0193f0c2-7b1a-7c3e-9f00-000000000002",
+      "downstream_key_id": "0193f0c2-7b1a-7c3e-9f00-000000000003",
+      "prompt_cache_key": null,
+      "requested_model": "gpt-5",
+      "resolved_model": "gpt-5",
+      "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+      "upstream_model": "gpt-5-2026-xx",
+      "phase": "responding",
+      "started_at": "2026-11-21T09:59:59Z",
+      "ttft_ms": 420,
+      "attempt_count": 1,
+      "request_bytes": 2048,
+      "response_bytes": 0,
+      "egress_mode": "direct",
+      "egress_proxy_id": null,
+      "error_class": null
+    }
+  ]
+}
+```
+
+该端点不写 spool、不持久化、不改变配置 revision 或用量终态合同；超出上限时保留最近 200 条并递增 `overflow`。控制面每 500ms 拉取每个声明 `live_snapshot` 的实例，按 `request_id` 做差量后广播；快照中消失且没有终态事件的记录标记为未知并在 5 秒后移除。
 
 ### 无版本健康检查
 
@@ -370,7 +407,7 @@ Idempotency-Key: <batch_id>
 - `message_id`、`event_id` 必须是 UUIDv7；`request_id` 是 1 到 128 字符的关联字符串，允许客户端复用；`instance_id`、`downstream_key_id`、`upstream_id` 必须是配置中的规范 UUID。不得使用 `key_...`/`up_...` 等展示前缀作为线上 ID。
 - 同一标识在路径、请求头和请求体中出现时，必须逐字节一致：`instance_id`（路径/`X-Token-Ne-Instance-Id`/body）、`revision`（`X-Token-Ne-Config-Revision`/body）、`batch_id`（`Idempotency-Key`/payload）。不一致返回 `400`，不得应用配置或去重。
 - `sent_at`、`occurred_at` 必须是 UTC RFC3339；未来时间超过 5 分钟拒绝。
-- 字符串长度：模型名 256、端点 256、错误消息 1024、名称 128。
+- 字符串长度：模型名 256、端点 256、错误消息 1024、名称 128、`prompt_cache_key` 256（由生产方归一化/截断）。
 - 数值：token 非负且不超过 `i64`；耗时非负且不超过 24 小时；权重 0 到 10000。
 - 重复 ID：同一批次内重复 `event_id` 拒绝；配置内重复 Key/上游 UUID/`model_id`/能力关系拒绝。
 

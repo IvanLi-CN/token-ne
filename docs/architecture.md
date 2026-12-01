@@ -55,8 +55,8 @@ Caddy 只负责项目内 HTTP 路由和加权转发；TLS 终止、证书和公�
 | 组件 | 语言/镜像 | 职责 | 不负责 |
 | --- | --- | --- | --- |
 | Caddy | `caddy:2.11.9-alpine` | 项目内 HTTP 入口、`/v1/*` 加权转发、健康检查、SSE 刷新、管理 API 被 Go 调用 | 不终止 TLS（默认）、不解析请求体、不做模型改写、不做内容重试 |
-| Rust 核心 | 自建镜像 | 下游认证、模型映射、上游候选选择、出站代理选择、提交前重试、SSE 解析、用量提取、透传、排水、核心私有 usage spool、内部运行指标 | 不直连数据库、不管理容器、不读取控制面状态目录；内部 `/metrics` 仅供调试，不作为外部抓取合同 |
-| Go 控制面 | 自建镜像 | 管理 API、Web 静态站点、用量摄入、PostgreSQL、Caddy 协调、Docker 编排、出站代理档案与 Xray 对账、Prometheus 指标 | 不转发 `/v1/*` 请求，不读取或重放核心 spool，不终止上游 TLS |
+| Rust 核心 | 自建镜像 | 下游认证、模型映射、上游候选选择、出站代理选择、提交前重试、SSE 解析、用量提取、透传、排水、核心私有 usage spool、活跃快照、内部运行指标 | 不直连数据库、不管理容器、不读取控制面状态目录；内部 `/metrics` 仅供调试，不作为外部抓取合同 |
+| Go 控制面 | 自建镜像 | 管理 API、Web 静态站点、用量摄入、PostgreSQL、Caddy 协调、Docker 编排、出站代理档案与 Xray 对账、实时 SSE 广播、Prometheus 指标 | 不转发 `/v1/*` 请求，不读取或重放核心 spool，不终止上游 TLS |
 | Xray | `ghcr.io/xtls/xray-core` 固定版本或 digest | 单例出站代理转换器；通过 gRPC API 接收代理档案，提供内部 SOCKS5 入站，按 `inboundTag -> outboundTag` 路由到第三方代理协议 | 不处理下游请求、不终止上游 TLS、不解析或注入上游 API Key、不保存代理档案事实、不发布宿主端口 |
 | PostgreSQL | `postgres:19.0-alpine` | 全局模型、上游绑定、出站代理档案、下游 Key、核心版本/实例/部署、用量事实、审计 | 不作为代理热路径依赖 |
 | Prometheus | 外部 | 抓取 Go `/metrics`、存储指标 | 不作为计费或请求事实来源 |
@@ -789,6 +789,7 @@ server/
     pricesource/     受控报价源适配、名称归一化与内嵌版本化数据集
     egress/          出站代理档案、端口分配、Xray 期望状态（第二期）
     xray/            Xray gRPC 客户端、入站/出站/路由对账（第二期）
+    live/            实时 topic 快照、replay 环、SSE 广播与 core 活跃快照聚合
     caddy/           管理 API 客户端、配置生成、对账
     cores/           核心注册、配置快照与语义校验、Docker 部署、健康与心跳
     metrics/         Prometheus registry 与指标定义
@@ -812,6 +813,7 @@ server/
 | GET | `/api/features` | 列出已注册产品功能及有效状态 |
 | PUT | `/api/features/{key}` | 启用/停用一个产品功能；校验 revision 并写审计 |
 | GET | `/api/overview` | 总览卡片与趋势 |
+| GET | `/api/events` | 管理面 SSE：topic 快照、replay 与 live 更新 |
 | GET | `/api/usage/timeseries` | 时间序列 |
 | GET | `/api/usage/breakdown` | 按模型/上游/Key 分布 |
 | GET | `/api/requests` | 游标分页请求列表 |
@@ -876,6 +878,7 @@ api config export --instance <instance_id> > "$CORE_STATE_HOST_DIR/<instance_id>
 | PUT | `/internal/v1/config` | 控制面 | `CORE_CONTROL_TOKEN` |
 | PUT | `/internal/v1/cores/{id}/heartbeat` | 核心 | `CORE_CONTROL_TOKEN`；上报 `inflight`、配置 revision、spool 未确认数和字节数 |
 | GET | `/internal/v1/status` | 控制面 | `CORE_CONTROL_TOKEN`；供排水和状态查询 |
+| GET | `/internal/v1/live` | 控制面 | `CORE_CONTROL_TOKEN`；有界活跃快照与溢出计数 |
 | GET | `/healthz` | Docker liveness | 无 |
 | GET | `/readyz` | Caddy 主动健康检查 / Docker readiness | 无 |
 | GET | `/metrics` | 内部排障 | 独立端口，不作为外部抓取合同 |
@@ -1308,6 +1311,7 @@ create table usage_events (
   core_version text not null,
   core_instance text not null,
   downstream_key_id uuid,
+  prompt_cache_key text,
   upstream_id uuid,
   endpoint text not null,
   requested_model text,
@@ -2265,6 +2269,7 @@ create index usage_events_egress_proxy_time
 - 批次 `state` 在首次成功应用后为 `applied`，且仍可继续应用剩余报价；`applied_at` 表示最近一次成功应用时间，不是终结标记。
 - 第二期迁移为每个既有 Model 回填一条 `scope=global`、`source=manual`、`locked=false` 的价格修订，并把 `billing_revision_id` 指向它；新建 Model、目录导入新建 Model 和首次改价都在同一事务内创建初始修订。因此二期模型响应总有非空 `billing_state.price_revision_id`。
 - 第二期迁移为 `usage_events` 增加可空的 `resolved_model`、`price_revision_id`、`egress_mode` 和 `egress_proxy_id`，并为 `resolved_model`、`egress_proxy_id` 建查询索引。成功路由并选中上游的第二期事件必须带请求模型名、解析模型、实际上游模型名、上游 ID，以及 `egress_mode`（`proxy` 时还必须带 `egress_proxy_id`）；第一期与未完成路由的本地错误事件可以省略。摄入不因 `resolved_model` 或 `egress_proxy_id` 不在当前配置中而丢弃事件：按当前配置解析失败时只告警并回退 `requested_model` 选价。首次摄入在同一事件事务中计算 `cost_usd` 并保存实际价格修订。旧事件继续使用原有归因，按 `event_id` 重复投递保留已写入的费用和修订。
+- 实时管理界面迁移为 `usage_events` 增加可空 `prompt_cache_key`，只用于实时会话聚合；不新增在途表、不保存正文。
 - 路由规则和当前上游覆盖会阻塞删除其目标。删除 Model 还需先移除能力。删除 Upstream 时其能力、目录、策略和目录同步记录随之清理。`price_revisions` 的模型和上游标识是历史快照，删除实体后继续保留。
 - 出站代理凭据使用 `MASTER_KEY` 做 AES-256-GCM 加密，创建和更新时接收一次明文、之后只写不读；API 响应、日志、审计和 core 快照不出现代理凭据。`server`、`port`、`transport` 和 `tls` 只用于控制面生成 Xray outbound，不进入 core 快照；`transport` 和 `tls` 只保存非秘密选项，私钥、密码和 token 必须进入 `credentials_ciphertext`。
 - `egress_proxies.inbound_port` 由控制面在配置范围内分配并持久化；端口只在该档案的 Xray 运行态清理完成后回收。`runtime_state` 是对账观测，不是期望状态；管理员期望启用状态以数据库 `enabled` 为准，core 快照中的 `egress_proxies[].enabled` 是管理员状态与 `runtime_state` 计算后的有效资格：管理员启用且（`runtime_state = ready`，或 `runtime_state = swapping` 且路由指向已存在的出站）时为 `true`，其余状态为 `false`。`swapping` 期间有效资格保持为启用但不进入 `ready`，这类状态变化不发布新 revision；只有 `runtime_state = swapping` 时 `swap_phase` 有值，进入 `ready`、`degraded` 或 `disabled` 时清空。管理员禁用档案或对账确认其入站/出站已被移除时 `runtime_state = disabled`；重新启用后回到 `pending`，由对账推进到 `ready`。

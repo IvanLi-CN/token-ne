@@ -211,3 +211,15 @@ async fn mock_control_plane_202_ack_503_retry_and_422_isolation() {
     assert_ne!(keys[1], keys[2]);
     server.abort();
 }
+
+#[test]
+fn usage_event_serializes_prompt_cache_key_only_when_present() {
+    let mut event = event();
+    event.prompt_cache_key = Some("conv-42".into());
+    let value = serde_json::to_value(&event).unwrap();
+    assert_eq!(value["prompt_cache_key"], serde_json::json!("conv-42"));
+
+    event.prompt_cache_key = None;
+    let value = serde_json::to_value(&event).unwrap();
+    assert!(value.get("prompt_cache_key").is_none());
+}
