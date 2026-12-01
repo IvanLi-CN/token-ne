@@ -76,9 +76,9 @@
 
 ### REQ-HUB-006
 
-- 脚本创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为新建的 HUB LLM Key。
+- 脚本创建上游 MUST 使用 token-ne 既有管理 API；`base_url` MUST 为 `https://hub.linux.do`，`auth_style` MUST 为 `bearer`，`api_key` MUST 为脚本创建或导入的 HUB LLM Key。
 - 脚本 MUST 先调用模型发现接口读取该 Key 的 `/v1/models`，再让用户选择要绑定的系统模型；MUST NOT 自动把所有上游模型开放给下游。
-- 同一脚本操作 MUST 使用稳定 operation ID 与确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 按名称预检查，创建返回名称冲突时 MUST 接管已有上游，MUST NOT 创建重复上游。
+- 同一脚本操作 MUST 使用确定性上游名称；重试前 MUST 先用 `GET /api/upstreams` 按名称预检查，创建返回名称冲突时 MUST 接管已有上游，MUST NOT 创建重复上游。
 - 上游创建 MUST 写入审计，至少包含来源 `companion`、HUB LLM Key 名称、HUB LLM Key ID（若可用）、listing 标识和操作者（管理员或 `companion:<install_id>`）。
 - 上游名称 MUST 可读且可归属；默认使用 listing 名称加短后缀，冲突时由 token-ne 返回可处理的错误，脚本 MUST NOT 静默改名。
 - 脚本 MUST NOT 把 HUB LLM Key 放在 URL、查询参数、前端日志或分析事件中；创建成功后 token-ne MUST 以既有主密钥体系加密保存该 Key。
@@ -92,7 +92,7 @@
 - 脚本 MUST 用 `Pairing code`、安装 ID 和脚本版本换取 `Companion token`；`POST /api/integrations/hub/token` MUST 仅由 pairing code 认证，MUST 在现有 `/api/*` Origin/`Sec-Fetch-Site` 校验之前被识别并豁免，MUST NOT 依赖 Cookie 或 `Companion token`；仍 MUST 要求 JSON 内容类型、一次性消费、TTL 和限流。服务端 MUST 返回一次明文，并只保存哈希。
 - `Companion token` MUST 绑定到配对时的管理员，MUST 具有最小 scopes：至少 `upstreams:write`、`upstreams:read`、`models:fetch`、`hub_links:write`、`hub_links:read`；MUST NOT 获得设置、认证、用户管理或核心控制权限。
 - `Companion token` MUST 可撤销、可查看最后使用时间；撤销 MUST 立即生效；过期或撤销后 API MUST 返回 `401`，脚本 MUST 要求重新配对。
-- `Companion token` 请求 MUST 使用 `Authorization: Bearer`；写请求 MUST 要求 JSON 内容类型，MUST NOT 依赖 Cookie 或同源 `Origin` 校验。
+- `Companion token` 请求 MUST 使用 `Authorization: Bearer`；token-ne MUST 在现有 `/api/*` Origin/`Sec-Fetch-Site` 校验之前识别有效 `Companion token` 并豁免，豁免 MUST 覆盖 `/api/integrations/hub/*`、`/api/upstreams` 和 `/api/upstreams/models/fetch`；Cookie 管理端点 MUST 保持现有同源校验。Bearer 写请求 MUST 要求 JSON 内容类型。
 - Spike 可以使用 `Tab bridge` 验证流程，但发布实现 MUST NOT 以“保持一个 token-ne 标签页打开”作为前置条件。
 - Inputs: 管理员会话、配对代码、安装 ID、脚本版本。
 - Outputs: scoped `Companion token`、撤销状态、审计记录。
@@ -102,7 +102,8 @@
 - token-ne MUST 持久化 `HUB link`（`hub_links`），至少包含映射自身 `id`、`upstream_id`、`hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids`、`state`、`created_at`、`updated_at`。
 - `hub_links` MUST NOT 保存 HUB 密码、HUB session token、HUB Cookie 或 HUB LLM Key 明文；LLM Key 仍只保存在上游凭据字段。
 - `upstream_id` MUST 在映射有效时唯一；`hub_key_id` 非空时 MUST 唯一，保证一个 HUB LLM Key 最多支撑一个 Managed upstream。删除上游时 MUST 将映射标记为 `orphaned` 并保留 HUB LLM Key 元数据，MUST NOT 直接级联删除映射而丢失归属，MUST NOT 静默删除 HUB LLM Key。
-- `DELETE /api/integrations/hub/links/{link_id}` MUST 按 `link_id` 操作；`active` 映射 MUST 转为 `revoked`，`orphaned`/`revoked` 行只有在用户显式确认后才删除。`state` 只允许 `active`、`orphaned`、`revoked`。
+- `POST /api/integrations/hub/links` 遇到同一 `hub_key_id` 的 `orphaned` 行 MUST 将其转回 `active` 并更新 `upstream_id`，MUST NOT 插入第二行；`revoked` 行 MUST 先经用户显式确认删除后才可重新关联。
+- `DELETE /api/integrations/hub/links/{link_id}` MUST 按 `link_id` 操作；`active` 映射 MUST 转为 `revoked`，`orphaned`/`revoked` 行 MUST 在用户显式确认后删除。`state` 只允许 `active`、`orphaned`、`revoked`。
 - 脚本 MUST 能读取映射并把 HUB LLM Key 与 token-ne 上游对照；映射缺失时 MUST 显示“未关联”，MUST NOT 猜测。
 - 上游删除、Key 禁用/归档和 HUB 侧人工变更 MUST 通过显式状态表达；MUST NOT 自动重建 Key 或上游。
 - Inputs: 上游 ID、HUB LLM Key 元数据、listing 元数据、用户操作。
@@ -123,10 +124,10 @@
 
 ### REQ-HUB-010
 
-- 脚本 MUST 使用显式阶段状态机：`selected`、`key_created`、`key_imported`、`profile_pinned`、`upstream_created`、`linked`、`failed`、`archived`、`orphaned`。
-- HUB LLM Key 创建成功但 profile 固定失败时，MUST 归档 Key 并进入 `archived`；归档失败时 MUST 进入 `orphaned` 并保留 Key ID 显示人工处理。
-- 导入路径 MUST 从 `key_imported` 进入 `upstream_created`，MUST NOT 经过 `key_created` 或 `profile_pinned`。
-- profile 固定成功但 token-ne 上游创建失败时，MUST 保留 Key ID 和 Key 明文直到当前会话结束，提供重试；用户放弃时 MUST 归档 Key。
+- 脚本 MUST 使用显式阶段状态机：`selected`、`key_created`、`key_imported`、`profile_pinned`、`models_selected`、`upstream_created`、`linked`、`failed`、`archived`、`needs_cleanup`。
+- HUB LLM Key 创建成功但 profile 固定失败时，MUST 归档 Key 并进入 `archived`；归档失败时 MUST 进入 `needs_cleanup` 并保留 Key ID 显示人工处理。
+- 导入路径 MUST 从 `key_imported` 进入 `models_selected`，再进入 `upstream_created`；MUST NOT 经过 `key_created` 或 `profile_pinned`。
+- profile 固定成功但 token-ne 上游创建失败时，MUST 保留 Key ID、Key 明文和模型绑定直到当前会话结束，提供重试；用户放弃时 MUST 归档脚本创建的 Key，导入 Key MUST NOT 归档。
 - token-ne 上游创建成功但映射写入失败时，MUST 显示上游 ID 和重试入口；MUST NOT 重复创建上游。
 - 脚本 MUST 检测 HUB 接口形态变化：必需字段、GraphQL 字段或认证方式缺失时 MUST 失败并显示“需要更新脚本”，MUST NOT 静默降级到不安全的路径。
 - 脚本 MUST 在 HUB 版本、脚本版本或 token-ne API 版本不兼容时阻止写入，并给出可执行的升级步骤。
@@ -155,7 +156,8 @@
 ### REQ-HUB-013
 
 - 脚本 MUST 支持导入用户已在 HUB 创建的 HUB LLM Key；导入 MUST NOT 创建、重命名或固定 Key profile，MUST NOT 修改 HUB Key 状态。
-- 导入 MUST 先校验 Key 可调用 `/v1/models`；失败时 MUST 拒绝创建上游并显示具体错误。
+- 导入 MUST 从 HUB Key 列表选择目标 Key 的 id/name/project，再粘贴 Key 明文；MUST NOT 只凭明文猜测 Key 身份。
+- 导入 MUST 先校验 Key 可调用 `/v1/models`，再发现并选择模型绑定；失败时 MUST 拒绝创建上游并显示具体错误。
 - 导入创建的 upstream MUST 使用同样的 `base_url`、`auth_style`、加密、审计和 `HUB link` 规则；审计 MUST 标记 `imported=true`。
 - 导入 Key 如果不在 `token-ne/` 前缀下，Managed Keys MUST 通过 `HUB link` 关联显示，MUST NOT 只依赖前缀过滤。
 - 导入 Key 明文 MUST 只在当前操作内存中存在；成功保存后 MUST 立即清除；MUST NOT 写入 URL、日志或 GM 存储。
@@ -198,19 +200,19 @@
 
 - Method: token-ne API 契约测试覆盖上游创建、模型发现、重试预检查、名称冲突接管、审计和 Key 加密。
 - covers: `REQ-HUB-006`
-- Pass condition: 上游字段正确；重试用同一名称接管已有上游并只创建一个；审计含来源与 Key 元数据；Key 不明文落日志。
+- Pass condition: 上游字段正确；重试用同一名称接管已有上游并只创建一个；审计含来源 `companion`、Key 名称/ID、listing 与操作者 `companion:<install_id>`；Key 不明文落日志。
 
 ### VER-HUB-007
 
 - Method: 配对流程集成测试覆盖 code TTL、一次性、token 哈希、scope 限制、撤销、过期和 Bearer 鉴权。
 - covers: `REQ-HUB-007`
-- Pass condition: code 只能消费一次；token 只返回一次；scope 最小；撤销立即生效；Cookie 路径不可用。
+- Pass condition: code 只能消费一次；token 只返回一次；scope 最小；撤销立即生效；从 `https://hub.linux.do` 发起的无 Cookie、cross-site 的 token 兑换在 code 有效时成功；Cookie 管理端点在相同条件下返回 403；Bearer 写路由在 Origin 校验前完成鉴权。
 
 ### VER-HUB-008
 
 - Method: 迁移与存储测试覆盖 `hub_links` 唯一性、orphaned/revoked 状态、无敏感字段和 API 查询。
 - covers: `REQ-HUB-008`
-- Pass condition: `upstream_id` 唯一；删除上游标记孤儿；不保存 HUB 凭据；映射查询准确。
+- Pass condition: `upstream_id` 有效期内唯一，删除上游后清空；`hub_key_id` 非空时唯一；删除上游标记 `orphaned` 并保留 Key 元数据；`DELETE /links/{link_id}` 将 `active` 转为 `revoked`；`orphaned` 行可被同一 key 重新激活；不保存 HUB 凭据；映射查询准确。
 
 ### VER-HUB-009
 

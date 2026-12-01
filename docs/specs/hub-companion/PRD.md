@@ -57,7 +57,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 - Tampermonkey/Violentmonkey userscript，HUB 市场注入式面板。
 - 市场分页、搜索、按模型/免费/价格/成功率筛选。
 - 选中渠道后创建 HUB LLM Key，并立即 `updateAPIKeyProfiles` 固定 `channelIDs` 或 `modelIDs`。
-- 调用 token-ne 创建上游，使用 `base_url=https://hub.linux.do`、`auth_style=bearer`，拉取模型候选并引导绑定。
+- 先拉取模型候选，选择绑定后调用 token-ne 创建上游，使用 `base_url=https://hub.linux.do`、`auth_style=bearer`。
 - 脚本管理的 Key 列表（包含由 `token-ne/` 前缀创建的和通过 HUB link 关联的导入 Key）、禁用、归档、上游对照。
 - 导入已有 HUB LLM Key：不重新创建、不改名、不改 profile，直接校验并创建 Managed upstream。
 - token-ne 配对签发的 `Companion token`；不读取管理员 Cookie。
@@ -75,7 +75,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，默认以 Tampermonkey/
 
 - 从选中市场渠道到 token-ne 上游可用，人工步骤不超过 3 次确认。
 - 成功创建的 Key 100% 带有可归属的 `token-ne/` 名称和 profile；无未归档的孤儿 Key。
-- 脚本创建的 Key 的 HUB 侧用量可以按上游在 token-ne 中对账。
+- 每个 Managed upstream 都能通过 HUB link 找到对应的 HUB LLM Key 名称。
 - HUB session token、token-ne 管理员会话和 HUB LLM Key 不出现在日志、URL、错误消息或第三方请求中。
 - HUB 接口变更时，脚本在 1 个版本内给出可执行的错误提示，而不是静默写错数据。
 

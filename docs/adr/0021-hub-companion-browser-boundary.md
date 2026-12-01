@@ -12,7 +12,7 @@ HUB 的资源市场和完整的 API Key 生命周期只对已登录的浏览器 
 
 HUB 互操作由可选的 **HUB Companion** 浏览器伴生客户端承担，默认以 userscript 交付，MV3 扩展为可选打包；边界如下：
 
-- **HUB session token** 只存在于脚本闭包内存，不进入 token-ne、日志或 GM 存储。
+- **HUB session token** 由 HUB 页面自身持久化；脚本只在闭包内存持有副本，不进入 token-ne、日志、GM 存储或页面 DOM。
 - token-ne 只接收脚本创建或用户导入的 **HUB LLM Key** 和必要的非敏感元数据；LLM Key 继续用既有主密钥体系加密保存为上游凭据。
 - 脚本与 token-ne 之间使用独立、可撤销的 **Companion token**，不复用管理员 Cookie。
 - token-ne 持久化 **HUB link**，记录 **Managed upstream** 与 **HUB LLM Key** / **HUB listing** 的关联；不保存 HUB 密码、session token、Cookie 或 LLM Key 明文。
