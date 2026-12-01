@@ -87,7 +87,7 @@ pub fn normalize_prompt_cache_key(value: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RequestBody, normalize_prompt_cache_key};
+    use super::{MultipartBody, RequestBody, normalize_prompt_cache_key};
     use axum::body::Bytes;
 
     fn parse(value: serde_json::Value) -> RequestBody {
@@ -368,22 +368,64 @@ fn part_name(headers: &[u8]) -> Option<String> {
         if !name.trim().eq_ignore_ascii_case("content-disposition") {
             continue;
         }
-        for param in value.split(';').skip(1) {
-            let Some((key, value)) = param.split_once('=') else {
-                continue;
-            };
-            if !key.trim().eq_ignore_ascii_case("name") {
+        let mut start = 0;
+        let mut quoted = false;
+        let mut escaped = false;
+        for (index, ch) in value.char_indices() {
+            if escaped {
+                escaped = false;
                 continue;
             }
-            let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .unwrap_or(value);
-            return Some(value.to_owned());
+            if quoted && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
+                quoted = !quoted;
+                continue;
+            }
+            if ch == ';' && !quoted {
+                if let Some(name) = disposition_name(&value[start..index]) {
+                    return Some(name);
+                }
+                start = index + 1;
+            }
+        }
+        if let Some(name) = disposition_name(&value[start..]) {
+            return Some(name);
         }
     }
     None
+}
+
+fn disposition_name(param: &str) -> Option<String> {
+    let (key, value) = param.split_once('=')?;
+    if !key.trim().eq_ignore_ascii_case("name") {
+        return None;
+    }
+    let value = value.trim();
+    let value = match value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+    {
+        Some(inner) => {
+            let mut out = String::with_capacity(inner.len());
+            let mut escaped = false;
+            for ch in inner.chars() {
+                if escaped {
+                    out.push(ch);
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else {
+                    out.push(ch);
+                }
+            }
+            out
+        }
+        None => value.to_owned(),
+    };
+    (!value.is_empty()).then_some(value)
 }
 
 fn fresh_boundary(body: &[u8]) -> String {

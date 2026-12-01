@@ -2816,6 +2816,9 @@ paths:
                 mask:
                   type: string
                   format: binary
+                markup:
+                  type: string
+                  description: JSON markup string，按 part 原样转发。
                 stream:
                   type: boolean
                 partial_images:
@@ -2877,12 +2880,18 @@ paths:
       security:
         - bearerAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/OpenAIUnauthorized"
         "410":
           description: 端点已按 OpenAI 契约退役
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OpenAIErrorResponse"
+        "429":
+          $ref: "#/components/responses/OpenAIRateLimited"
+        "503":
+          $ref: "#/components/responses/OpenAIUnavailable"
 
 components:
   x-management-semantic-validation:

@@ -1,6 +1,6 @@
 use axum::{
     Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     http::{Request, StatusCode, header},
     response::IntoResponse,
     routing::post,
@@ -676,6 +676,7 @@ async fn streaming_image_usage_is_extracted_from_an_oversized_completed_event() 
     assert_eq!(events.len(), 1);
     let event = &events[0];
     assert_eq!(event.endpoint, "/v1/images/generations");
+    assert_eq!(event.outcome, "success");
     assert_eq!(event.stream, true);
     assert_eq!(event.image_input_tokens, Some(90));
     assert_eq!(event.image_output_tokens, Some(800));
@@ -737,6 +738,7 @@ async fn streaming_image_edit_usage_is_extracted() {
     let events = events.lock().unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].endpoint, "/v1/images/edits");
+    assert_eq!(events[0].outcome, "success");
     assert_eq!(events[0].image_input_tokens, Some(80));
     assert_eq!(events[0].image_output_tokens, Some(400));
     assert_eq!(events[0].text_input_tokens, Some(20));
@@ -745,8 +747,12 @@ async fn streaming_image_edit_usage_is_extracted() {
 
 #[tokio::test]
 async fn image_error_event_is_not_recorded_as_success() {
-    let sse = b"data: {\"type\":\"image_generation.error\",\"error\":{\"message\":\"failed\"}}\n\n"
-        .to_vec();
+    let sse = format!(
+        "data: {}\n\ndata: {}\n\n",
+        json!({"type": "image_generation.partial_image", "b64_json": "AAAA"}),
+        json!({"type": "image_generation.error", "error": {"message": "failed"}})
+    )
+    .into_bytes();
     let returned = sse.clone();
     let target = serve(Router::new().route(
         "/v1/images/generations",
@@ -773,7 +779,8 @@ async fn image_error_event_is_not_recorded_as_success() {
         ))
         .await
         .unwrap();
-    let _ = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(&bytes[..], &sse[..]);
     let events = events.lock().unwrap();
     assert_eq!(events.len(), 1);
     assert_ne!(events[0].outcome, "success");
@@ -810,8 +817,44 @@ async fn image_first_byte_timeout_is_a_single_attempt_failure() {
         ))
         .await
         .unwrap();
-    assert!(!response.status().is_success());
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = body_json(response).await;
+    assert_eq!(body["error"]["code"], "upstream_unavailable");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn image_idle_timeout_uses_the_image_limit() {
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post(|| async {
+            let stream = futures_util::stream::once(async {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                Ok::<_, std::convert::Infallible>(Bytes::from_static(b"{}"))
+            });
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                Body::from_stream(stream),
+            )
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    f["limits"]["image_idle_timeout_ms"] = 20.into();
+    let app = core_router(ServerState::new(apply(&f), "control".into()));
+    let response = app
+        .oneshot(request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = body_json(response).await;
+    assert_eq!(body["error"]["code"], "upstream_unavailable");
 }
 
 #[tokio::test]

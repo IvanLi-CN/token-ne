@@ -109,14 +109,19 @@ impl UsageTokens {
         let image_output = usage["output_tokens_details"]["image_tokens"]
             .as_u64()
             .or_else(|| usage["completion_tokens_details"]["image_tokens"].as_u64());
-        // 文本维度显式优先；provider 不报告 text_tokens 时沿用总量减明细。
-        // 减去的是图像输入的非缓存部分：缓存图像已随 cached_input 扣除。
+        // text_tokens 是包含缓存文本的文本总数；缓存文本与缓存图像都要从
+        // 输入费率维度扣除。部分 ImagesUsage 只在 cached_tokens_details 里
+        // 报告缓存图像而没有 cached_tokens，此时用它作为缓存总量。
+        let cached_total = cached_input.or(cached_image_input);
+        let cached_text =
+            cached_total.map(|total| total.saturating_sub(cached_image_input.unwrap_or(0)));
         let text_input = usage["input_tokens_details"]["text_tokens"]
             .as_u64()
+            .and_then(|text| text.checked_sub(cached_text.unwrap_or(0)))
             .or_else(|| {
                 text_part(
                     input,
-                    &[cached_input, cache_write, audio_input, image_input],
+                    &[cached_total, cache_write, audio_input, image_input],
                 )
             });
         let text_output = usage["output_tokens_details"]["text_tokens"]
@@ -849,10 +854,26 @@ mod tests {
         assert_eq!(tokens.image_input, Some(114));
         assert_eq!(tokens.cached_image_input, Some(26));
         assert_eq!(tokens.image_output, Some(345));
-        assert_eq!(tokens.text_input, Some(40));
+        assert_eq!(tokens.text_input, Some(30));
         assert_eq!(tokens.text_output, Some(5));
         assert_eq!(tokens.input, Some(180));
         assert_eq!(tokens.output, Some(350));
+    }
+
+    #[test]
+    fn cached_image_without_a_cached_total_is_excluded_from_text_input() {
+        let tokens = UsageTokens::from_json(&json!({
+            "input_tokens": 100,
+            "input_tokens_details": {"image_tokens": 60},
+            "cached_tokens_details": {"cached_image_tokens": 10},
+            "output_tokens": 5,
+            "total_tokens": 105
+        }))
+        .unwrap();
+        assert_eq!(tokens.cached_image_input, Some(10));
+        assert_eq!(tokens.image_input, Some(50));
+        assert_eq!(tokens.text_input, Some(40));
+        assert_eq!(tokens.text_output, Some(5));
     }
 
     #[test]
