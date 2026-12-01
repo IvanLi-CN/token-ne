@@ -142,6 +142,7 @@ export interface LiveRecord {
   resolved_model?: string | null;
   upstream_model?: string | null;
   upstream_id?: string | null;
+  upstream_name?: string | null;
   downstream_key_id?: string | null;
   prompt_cache_key?: string | null;
   source?: string | null;
@@ -228,6 +229,7 @@ export interface LiveErrorPayload {
 
 export interface RoutingCandidate {
   upstream_id: string;
+  upstream_name?: string | null;
   upstream_model?: string | null;
   state: "available" | "disabled" | "proxy_unavailable";
   selected?: boolean;
@@ -240,6 +242,7 @@ export interface RoutingDecision {
   request_id: string;
   model?: string | null;
   upstream_id?: string | null;
+  upstream_name?: string | null;
   upstream_model?: string | null;
   attempt?: number;
   retry_reason?: string | null;
@@ -257,6 +260,7 @@ export interface LiveRoutingPayload {
 export interface RoutingLane {
   model: string;
   upstream_id: string;
+  upstream_name?: string | null;
   upstream_model?: string | null;
   decisions: number;
   successes: number;
