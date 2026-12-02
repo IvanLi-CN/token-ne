@@ -180,7 +180,9 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
             outsideClose.current = true;
           }}
           onPointerEnter={cancelClose}
-          onPointerLeave={scheduleClose}
+          onPointerLeave={() => {
+            if (pointerOpen.current) scheduleClose();
+          }}
           onOpenAutoFocus={(event) => {
             if (pointerOpen.current) event.preventDefault();
           }}

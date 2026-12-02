@@ -144,11 +144,24 @@ func IntervalSeconds(expr string, now time.Time) int {
 	if err != nil {
 		return 3600
 	}
-	following := parsed.Next(next)
-	if following.IsZero() {
+	// interval_seconds is the smallest gap between two future matches, not just
+	// the first gap: `0 0 1,4,28 * *` must not change with the save date.
+	seconds := 0
+	previous := next
+	for i := 0; i < 16; i++ {
+		following := parsed.Next(previous)
+		if following.IsZero() {
+			break
+		}
+		gap := int(following.Sub(previous) / time.Second)
+		if gap > 0 && (seconds == 0 || gap < seconds) {
+			seconds = gap
+		}
+		previous = following
+	}
+	if seconds == 0 {
 		return 3600
 	}
-	seconds := int(following.Sub(next) / time.Second)
 	if seconds < 300 {
 		return 300
 	}

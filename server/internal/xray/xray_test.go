@@ -646,3 +646,19 @@ func TestVerifyRouteRejectsARouteToANonexistentOutbound(t *testing.T) {
 		t.Fatalf("existing outbound rejected: %v", err)
 	}
 }
+
+func TestValidateFingerprintMatchesXrayTLSBuilder(t *testing.T) {
+	for _, fingerprint := range []string{"chrome", "Chrome", "unsafe", " UNSAFE "} {
+		if err := ValidateFingerprint("tls", fingerprint); err != nil {
+			t.Fatalf("tls fingerprint %q rejected: %v", fingerprint, err)
+		}
+	}
+	for _, fingerprint := range []string{"unsafe", "hellogolang"} {
+		if err := ValidateFingerprint("reality", fingerprint); err == nil {
+			t.Fatalf("reality fingerprint %q accepted", fingerprint)
+		}
+	}
+	if err := ValidateFingerprint("tls", "definitely-not-a-preset"); err == nil {
+		t.Fatal("unknown fingerprint accepted")
+	}
+}

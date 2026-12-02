@@ -149,14 +149,14 @@ func assemble(protocol, name, server string, port int, tr transport, tls tlsConf
 // validImportName applies the same display-name contract as the profile API:
 // at most 128 runes and no control characters.
 func validImportName(name string) bool {
-	return utf8.RuneCountInString(name) <= 128 && !strings.ContainsFunc(name, unicode.IsControl)
+	return utf8.ValidString(name) && utf8.RuneCountInString(name) <= 128 && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 func validate(protocol, server string, port int, tr transport, tls tlsConfig, cred credentials) (string, string) {
 	if server == "" {
 		return CodeInvalidServer, "server is required"
 	}
-	if utf8.RuneCountInString(server) > 255 || strings.ContainsFunc(server, unicode.IsControl) {
+	if !utf8.ValidString(server) || utf8.RuneCountInString(server) > 255 || strings.ContainsFunc(server, unicode.IsControl) {
 		return CodeInvalidServer, "server must be at most 255 characters without control characters"
 	}
 	if strings.ContainsAny(server, " \t\r\n/@?#") {

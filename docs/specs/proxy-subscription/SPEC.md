@@ -16,7 +16,7 @@
 - **Proxy subscription**（代理订阅）：管理员保存的一条订阅 URL，它按 UTC cron 计划被控制面抓取并解析成**Subscription node**；URL 本身是凭据。
 - **Subscription node**（订阅节点）：订阅响应中的一个节点。它被物化为一条 **Egress proxy**，来源为 `subscription`；连接字段只由刷新写入，不提供逐条编辑。
 - **Manual proxy node**（手工节点）：管理员粘贴导入或逐条创建的节点，来源为 `manual`；连接字段可编辑。
-- **Node identity**（节点身份）：订阅节点的身份是 `subscription_id + 规范化显示名`；手工节点的身份是规范化端点与凭据哈希（协议、服务器、端口、传输/TLS、凭据）。身份用于刷新时原地更新，不足以用显示名稳定识别的手工节点不会被错误合并。
+- **Node identity**（节点身份）：订阅节点的身份是 `subscription_id + 规范化显示名`；规范化定义为去除首尾空白、把连续 Unicode 空白折叠为单个空格，不改变大小写、不改变其他字符。手工节点的身份是规范化端点与凭据哈希（协议、服务器、端口、传输/TLS、凭据）。身份用于刷新时原地更新，不足以用显示名稳定识别的手工节点不会被错误合并。
 - **Source state**（来源状态）：订阅节点在最近一次成功刷新中的状态，`active` 表示仍出现在订阅中，`missing` 表示已消失但出站代理行和上游绑定仍保留。手工节点恒为 `active`。
 - **Refresh run**（刷新批次）：一次抓取、解析、差异计算和事务应用的记录，包含触发方式、结果、节点计数和错误。
 - **Scheduled task**（计划任务）：持久化的按 UTC cron 重复执行的任务定义与运行状态；首个版本只注册 `proxy.subscription.refresh`。
@@ -69,11 +69,11 @@
 - 订阅 URL MUST 使用 `MASTER_KEY` 做 AES-256-GCM 加密；列表和详情 MUST 只返回保留 scheme、host 和端口的脱敏 URL 与 `has_url`。`GET /api/proxy-subscriptions/{id}/url` MUST 只在管理员显式回显/复制时返回完整 URL，响应不可缓存并写审计；日志、审计、指标和错误消息 MUST NOT 包含 URL、token、查询串或路径中的凭据。
 - 同一 URL 指纹在活动订阅中 MUST 唯一；重复创建返回 `409 proxy_subscription_url_exists`。
 - 刷新频率 MUST 使用五段 crontab 表达式并按 UTC 解释；默认 `0 * * * *`（每小时），预设覆盖 5/15/30 分钟、每小时、每 6 小时和每天 03:00。计划任务的频率保存和刷新 MUST 计算下一次计划时间并写入全局任务。
-- 订阅创建/更新输入 MUST 只包含名称、URL 和启停状态；`cron_expression` 与 `interval_seconds` MUST NOT 出现在订阅请求中。响应中的 `interval_seconds` 是全局任务 cron 的只读兼容投影（下限 300 秒、上限 7 天），不是第二套可编辑频率。
+- 订阅创建/更新输入 MUST 只包含名称、URL 和启停状态；`cron_expression` 与 `interval_seconds` MUST NOT 出现在订阅请求中。响应中的 `interval_seconds` 是全局任务 cron 的只读兼容投影（下限 300 秒、上限 7 天），不是第二套可编辑频率；数据库列允许 30 秒下限以保留兼容写入，但 API 投影统一收窄到 300 秒。
 - 计划任务页是全局 `cron_expression` 的唯一编辑入口，订阅页展示该频率；保存后 MUST 同步任务、全部订阅的兼容投影和 `next_run_at`。订阅响应的 `next_run_at` MUST 在该订阅停用时为 `null`；启用时返回全局任务的下一次计划时间。
 - 停用订阅 MUST 停止计划刷新并保留全部节点和绑定；手动刷新仍可用。删除订阅时若其任一节点被上游绑定 MUST 返回 `409 proxy_subscription_bound`；无绑定时 MUST 删除订阅和其节点，但 MUST NOT 删除全局订阅更新任务。
 - 手动刷新 MUST 通过 `POST /api/proxy-subscriptions/{id}/refresh` 执行；handler MUST 使用 60 秒执行预算（抓取本身仍受 10 秒超时约束），超预算按超时失败。已有刷新在途时 MUST 返回 `409 proxy_subscription_running`；租约是全局订阅更新任务租约，因此任一订阅或全局任务在途都视为冲突。手动刷新与计划刷新共用同一租约。
-- 订阅行的手动刷新 MUST 作为全局订阅更新任务的一次 `manual` 执行记录，MUST NOT 创建按订阅拆分的任务；未到期时 MUST NOT 改变全局下一次 cron 时间；不得消费已到期的全局槽位，该槽位仍留给批量刷新。订阅行手动运行的摘要只包含该订阅的发现/新增/更新/缺失/拒绝计数，不包含全局 `subscriptions/succeeded/failed` 汇总。
+- 订阅行的手动刷新 MUST 作为全局订阅更新任务的一次 `manual` 执行记录，MUST NOT 创建按订阅拆分的任务；未到期时 MUST NOT 改变全局下一次 cron 时间；不得消费已到期的全局槽位，该槽位仍留给批量刷新。运行摘要 MUST 用 `mode=single|all` 区分范围；`single` 摘要只包含该订阅的发现/新增/更新/缺失/拒绝计数和 `subscription_id`，不包含全局 `subscriptions/succeeded/failed` 汇总，`all` 摘要包含这些全局计数。
 - Inputs: 订阅 CRUD、URL、cron 频率、启停、手动刷新。
 - Outputs: 可计划、可脱敏展示、不会泄漏订阅凭据的订阅记录。
 

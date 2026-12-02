@@ -91,7 +91,7 @@ func (s *Store) DeleteProxySubscription(ctx context.Context, id string, a Audit)
 		// the child rows and waits for the parent.
 		var exists int
 		if err := tx.QueryRow(ctx, "select 1 from proxy_subscriptions where id=$1 for update", id).Scan(&exists); err != nil {
-			return err
+			return normalize(err)
 		}
 		var bound int
 		if err := tx.QueryRow(ctx, `

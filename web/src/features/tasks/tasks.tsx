@@ -353,7 +353,10 @@ function ExecutionRecords({
             value={selectedKey ?? ""}
             options={[
               { value: "", label: "全部任务" },
-              ...tasks.map((task) => ({ value: task.key, label: subjectName(task) })),
+              ...tasks.map((task) => ({
+                value: task.key,
+                label: `${taskLabel(task)} · ${subjectName(task)}`,
+              })),
             ]}
             onValueChange={(key) => {
               setPage(1);

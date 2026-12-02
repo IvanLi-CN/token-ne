@@ -726,6 +726,12 @@ func TestParseEnforcesProfileLimits(t *testing.T) {
 		wantIssue(t, issues, CodeInvalidName)
 	}
 
+	if nodes, issues = Parse(fmt.Sprintf("vless://%s@a.example.com:443?security=tls&sni=a#bad%%FFname", testUUID1)); len(nodes) != 0 {
+		t.Fatalf("non-UTF-8 name produced %d nodes", len(nodes))
+	} else {
+		wantIssue(t, issues, CodeInvalidName)
+	}
+
 	longServer := strings.Repeat("a", 256)
 	if nodes, issues = Parse(fmt.Sprintf("vless://%s@%s:443?security=tls&sni=a#S", testUUID1, longServer)); len(nodes) != 0 {
 		t.Fatalf("over-limit server produced %d nodes", len(nodes))

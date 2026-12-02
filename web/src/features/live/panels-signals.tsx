@@ -480,7 +480,7 @@ export function EgressSection() {
       <TopicGate view={topic} label="正在等待出站代理状态">
         {profiles.length === 0 ? (
           <EmptyState title="尚无出站代理档案" compact>
-            上游使用直连；创建代理档案并在 Upstreams 绑定后会显示运行态。
+            上游使用直连；在「系统 → 代理」创建并启用出站代理后，这里会显示运行态。
           </EmptyState>
         ) : (
           <>

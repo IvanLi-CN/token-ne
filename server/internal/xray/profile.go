@@ -629,13 +629,16 @@ var xmuxKeys = map[string]string{
 // ValidateFingerprint mirrors xray-core's uTLS preset resolution. Empty means
 // the default fingerprint; REALITY additionally rejects unsafe/hellogolang.
 func ValidateFingerprint(mode, fingerprint string) error {
+	fingerprint = strings.ToLower(strings.TrimSpace(fingerprint))
 	if fingerprint == "" {
 		return nil
 	}
 	if mode == "reality" && (fingerprint == "unsafe" || fingerprint == "hellogolang") {
 		return invalid("tls.fingerprint", `is not supported by reality`)
 	}
-	if xtls.GetFingerprint(fingerprint) == nil {
+	// Xray accepts "unsafe" for non-REALITY TLS: its builder skips the lookup
+	// and falls back to crypto/tls. Preset names are compared lower-case.
+	if fingerprint != "unsafe" && xtls.GetFingerprint(fingerprint) == nil {
 		return invalid("tls.fingerprint", `is not a known uTLS fingerprint`)
 	}
 	return nil

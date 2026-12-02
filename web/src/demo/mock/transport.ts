@@ -92,7 +92,9 @@ function normalizeDemoCron(value: string): string | undefined {
   for (const [index, field] of fields.entries()) {
     const [min, max] = bounds[index];
     for (const part of field.split(",")) {
-      const [base, stepText] = part.split("/");
+      const trimmed = part.trim();
+      if (trimmed === "") return undefined;
+      const [base, stepText] = trimmed.split("/");
       const step = stepText === undefined ? 1 : Number(stepText);
       if (!Number.isInteger(step) || step < 1) return undefined;
       if (base === "*") continue;
@@ -606,7 +608,7 @@ const routes: Route[] = [
     pattern: /^\/proxy-imports$/,
     handler: (state, call) => {
       const result = commitProxyImport(state, bodyString(call.body, "content"));
-      if (result.imported === 0 && result.skipped === 0) {
+      if (result.parsed === 0) {
         return failure(422, "proxy_import_empty", "proxy import contains no valid nodes");
       }
       return { response: json(result), label: `批量导入代理节点（新增 ${result.imported ?? 0}）` };

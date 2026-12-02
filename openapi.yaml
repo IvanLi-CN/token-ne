@@ -2181,8 +2181,6 @@ paths:
           $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
-        "502":
-          $ref: "#/components/responses/AdminProxyFetchFailed"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
         "504":

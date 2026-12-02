@@ -127,7 +127,7 @@ func TestRefreshAppliesAndSchedules(t *testing.T) {
 	if len(repo.appliedNodes) != 1 || repo.appliedIssues != 0 {
 		t.Fatalf("apply input nodes=%d issues=%d", len(repo.appliedNodes), repo.appliedIssues)
 	}
-	if !strings.Contains(repo.runSummary, "Discovered") {
+	if !strings.Contains(repo.runSummary, `"discovered"`) || !strings.Contains(repo.runSummary, `"mode":"single"`) {
 		t.Fatalf("run summary = %s", repo.runSummary)
 	}
 	if result.Result.Added != 1 || result.Run.Status != "succeeded" {

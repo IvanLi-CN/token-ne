@@ -486,6 +486,15 @@ function buildProxySubscriptionURLs(): Record<string, string> {
   };
 }
 
+function filterProxySubscriptionURLs(
+  subscriptions: DemoState["proxySubscriptions"],
+): Record<string, string> {
+  const live = new Set(subscriptions.map((row) => row.id));
+  return Object.fromEntries(
+    Object.entries(buildProxySubscriptionURLs()).filter(([id]) => live.has(id)),
+  );
+}
+
 // 每条 fixture 覆盖一种可审阅的运行态：就绪、降级（绑定但不可用）、停用、
 // 订阅节点（只读连接字段）与 missing 节点。
 function buildEgressProxies(
@@ -932,7 +941,7 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: s
     egressCredentialTokens: {},
     proxySubscriptions,
     scheduledTasks: buildScheduledTasks(proxySubscriptions, DEFAULT_GLOBAL_CRON),
-    proxySubscriptionURLs: buildProxySubscriptionURLs(),
+    proxySubscriptionURLs: filterProxySubscriptionURLs(proxySubscriptions),
     proxyRuns: buildProxyRuns(now, proxyData),
     scheduledTaskRuns: buildTaskRuns(buildProxyRuns(now, proxyData)),
     policies: buildPolicies(upstreams, now),
@@ -1826,7 +1835,10 @@ export function previewProxyImport(content: string): ProxyImportView {
   return { format: parsed.format, entries: [...entries, ...duplicates, ...parsed.issues] };
 }
 
-export function commitProxyImport(state: DemoState, content: string): ProxyImportView {
+export function commitProxyImport(
+  state: DemoState,
+  content: string,
+): ProxyImportView & { parsed: number } {
   const parsed = parseDemoImport(content);
   const seen = new Set(
     state.egressProxies
@@ -1916,6 +1928,7 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
     imported,
     skipped: duplicates.length,
     rejected,
+    parsed: parsed.nodes.length,
   };
 }
 

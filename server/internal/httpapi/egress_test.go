@@ -71,14 +71,14 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 	}
 	r.ports = ports
 	for _, other := range r.proxies {
+		if create && other.ID != p.ID && other.Source == "manual" && p.NodeKey != "" && other.NodeKey == p.NodeKey {
+			return store.EgressProxy{}, store.ErrEgressProfileDuplicate
+		}
 		if other.ID != p.ID && other.Name == p.Name {
 			if r.bareNameConflict {
 				return store.EgressProxy{}, store.ErrConflict
 			}
 			return store.EgressProxy{}, &store.FieldError{Path: "name", Kind: store.ErrConflict, Reason: "an egress proxy with this name already exists"}
-		}
-		if other.ID != p.ID && other.Source == "manual" && p.NodeKey != "" && other.NodeKey == p.NodeKey {
-			return store.EgressProxy{}, store.ErrEgressProfileDuplicate
 		}
 	}
 	if create {
@@ -473,8 +473,8 @@ func TestEgressProxyConflicts(t *testing.T) {
 		t.Fatalf("duplicate identity: %d %s", w.Code, w.Body.String())
 	}
 	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"office-egress"`))
-	if w.Code != 409 || !strings.Contains(w.Body.String(), `"path":"name"`) {
-		t.Fatalf("duplicate name: %d %s", w.Code, w.Body.String())
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_duplicate") {
+		t.Fatalf("duplicate name and identity: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/egress-proxies", "POST", w)
 
@@ -497,6 +497,12 @@ func TestEgressProxyConflicts(t *testing.T) {
 	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"second.example.com","port":1080,"enabled":true}`)
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "port range is exhausted") {
 		t.Fatalf("port exhaustion on enable: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":"egress_port_exhausted"`) {
+		t.Fatalf("port exhaustion code: %s", w.Body.String())
+	}
+	if p := e.repo.proxies[secondID]; p.Enabled || p.HasInboundPort {
+		t.Fatalf("failed enable left half-enabled profile: %+v", p)
 	}
 	contract(t, "/api/egress-proxies/{proxy_id}", "PUT", w)
 }

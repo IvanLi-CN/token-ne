@@ -492,7 +492,7 @@ export function EgressProxyEditor({
               <div className="sm:col-span-2">
                 <h3>TLS</h3>
                 <p className="muted">
-                  REALITY 只支持 TCP 与 gRPC，并要求 server_name、public_key 与 short_id。
+                  REALITY 支持 TCP、gRPC 与 XHTTP；要求 server_name 与 public_key，short_id 可选。
                 </p>
               </div>
               <Field label="TLS 模式">

@@ -95,6 +95,17 @@ func (s *Store) SaveEgressProxy(ctx context.Context, p EgressProxy, create bool,
 	}
 	transport, tlsOptions := jsonObject(string(p.Transport)), jsonObject(string(p.TLS))
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if create && p.NodeKey != "" {
+			// Resolve node identity before display name so an idempotent re-import
+			// is classified as duplicate instead of a name conflict.
+			var duplicate bool
+			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where source='manual' and node_key=$2 and id<>$1)", p.ID, p.NodeKey).Scan(&duplicate); err != nil {
+				return err
+			}
+			if duplicate {
+				return ErrEgressProfileDuplicate
+			}
+		}
 		var nameTaken bool
 		if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where name=$2 and id<>$1)", p.ID, p.Name).Scan(&nameTaken); err != nil {
 			return err

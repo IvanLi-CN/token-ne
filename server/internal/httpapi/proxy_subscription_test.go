@@ -436,4 +436,24 @@ func TestProxySubscriptionRefreshApplies(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"succeeded"`) {
 		t.Fatalf("refresh: %d %s", w.Code, w.Body.String())
 	}
+	contract(t, "/api/proxy-subscriptions/{subscription_id}/refresh", "POST", w)
+}
+
+func TestProxySubscriptionRefreshConflictAndNotFound(t *testing.T) {
+	h, cfg, cookie, repo := newSubscriptionHarness(t)
+	w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"XP","url":"https://example.com/sub","enabled":true}`)
+	if w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	id := strings.Split(strings.Split(w.Body.String(), `"id":"`)[1], `"`)[0]
+	lease := time.Now().Add(time.Minute)
+	task := repo.tasks[store.ProxySubscriptionTaskKey()]
+	task.LeaseUntil = &lease
+	repo.tasks[task.Key] = task
+	if w = request(h, cfg, cookie, "POST", "/api/proxy-subscriptions/"+id+"/refresh", ""); w.Code != 409 || !strings.Contains(w.Body.String(), "proxy_subscription_running") {
+		t.Fatalf("refresh during lease: %d %s", w.Code, w.Body.String())
+	}
+	if w = request(h, cfg, cookie, "POST", "/api/proxy-subscriptions/00000000-0000-4000-8000-000000000000/refresh", ""); w.Code != 404 {
+		t.Fatalf("refresh unknown: %d %s", w.Code, w.Body.String())
+	}
 }

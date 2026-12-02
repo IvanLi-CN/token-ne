@@ -140,9 +140,18 @@ func (s *Service) refresh(ctx context.Context, sub store.ProxySubscription, trig
 		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
 		run.Status = "failed"
 	} else {
-		_ = s.finishRun(ctx, run.ID, "succeeded", result, nil)
+		summary := map[string]any{
+			"mode":            "single",
+			"subscription_id": sub.ID,
+			"discovered":      result.Discovered,
+			"added":           result.Added,
+			"updated":         result.Updated,
+			"missing":         result.Missing,
+			"rejected":        result.Rejected,
+		}
+		_ = s.finishRun(ctx, run.ID, "succeeded", summary, nil)
 		run.Status = "succeeded"
-		run.Summary, _ = json.Marshal(result)
+		run.Summary, _ = json.Marshal(summary)
 	}
 	_ = s.finishTask(ctx, taskKey, success, lastError, next, task.LastStartedAt, success || trigger != "scheduled", audit)
 	return RefreshResult{Run: run, Result: result, Format: format}, refreshErr
@@ -221,6 +230,7 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 	success := failed == 0 && !interrupted
 	next := s.nextRun(task, trigger, success, now)
 	summary := map[string]any{
+		"mode":          "all",
 		"subscriptions": total,
 		"succeeded":     succeeded,
 		"failed":        failed,

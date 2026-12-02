@@ -458,7 +458,7 @@ function SubscriptionForm({
               </>
             ) : (
               <EmptyState compact title="尚无已存储节点">
-                保存后立即刷新订阅，解析出的节点会出现在这里。
+                保存后由计划任务按 cron 刷新；也可在订阅列表点击「立即刷新」后再回来查看。
               </EmptyState>
             )
           ) : !validation ? (
