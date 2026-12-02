@@ -1,0 +1,183 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Companion } from "../src/core/companion";
+import type { FlowState } from "../src/core/flow";
+import { upstreamName } from "../src/core/names";
+import { HubHandoff } from "../src/userscript/hub-handoff";
+
+const listing = {
+  id: "listing-1",
+  name: "Fast Relay",
+  models: ["gpt-4o"],
+  free: true,
+  priceSummary: "免费",
+  priceValue: 0,
+  successRate: 99,
+  clientRestrictions: null,
+  channelIds: null,
+};
+
+function fakeWindow() {
+  let listener: ((event: MessageEvent) => void) | null = null;
+  const popup = {
+    closed: false,
+    focus: vi.fn(),
+    postMessage: vi.fn(),
+  };
+  const pageWindow = {
+    open: vi.fn(() => popup),
+    addEventListener: vi.fn((type: string, handler: (event: MessageEvent) => void) => {
+      if (type === "message") listener = handler;
+    }),
+    removeEventListener: vi.fn(),
+  };
+  return {
+    popup,
+    pageWindow: pageWindow as unknown as Window,
+    emit: (data: unknown, origin = "https://token.example.com") => {
+      listener?.({ origin, source: popup, data } as unknown as MessageEvent);
+    },
+  };
+}
+
+function fakeCompanion() {
+  let state: FlowState = {
+    stage: "models_selected",
+    listing,
+    projectId: "p1",
+    modelIds: ["gpt-4o"],
+    key: {
+      id: "key-1",
+      name: "token-ne/fast-relay-abcd",
+      projectId: "p1",
+      plaintext: "hub-llm-secret",
+      imported: false,
+    },
+    candidates: ["gpt-4o"],
+    bindings: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }],
+  };
+  const create = vi.fn(async () => {
+    state = {
+      stage: "upstream_created",
+      upstreamId: "up-1",
+      upstreamName: "Edited relay",
+      adopted: false,
+      keyId: "key-1",
+      keyName: "token-ne/fast-relay-abcd",
+      imported: false,
+      bindings: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }],
+    };
+  });
+  const abandon = vi.fn(async () => {
+    state = {
+      stage: "archived",
+      keyId: "key-1",
+      keyName: "token-ne/fast-relay-abcd",
+      reason: "archive",
+    };
+  });
+  return {
+    companion: {
+      getState: () => state,
+      createUpstreamFromDraft: create,
+      abandon,
+    } as unknown as Companion,
+    create,
+    abandon,
+  };
+}
+
+describe("HubHandoff", () => {
+  it("opens the token-ne page and sends prefill to the validated origin", async () => {
+    const fake = fakeWindow();
+    const companion = fakeCompanion();
+    const handoff = new HubHandoff({
+      pageWindow: fake.pageWindow,
+      companion: companion.companion,
+      origin: () => "https://token.example.com",
+    });
+    handoff.open();
+    const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    const id = new URL(url).searchParams.get("hub_handoff");
+    expect(url).toContain("https://token.example.com/upstreams/new?hub_handoff=");
+    expect(id).toBeTruthy();
+
+    fake.emit({ type: "token-ne:hub-ready", handoff: id });
+    const prefill = fake.popup.postMessage.mock.calls.at(-1);
+    expect(prefill?.[1]).toBe("https://token.example.com");
+    expect(prefill?.[0]).toMatchObject({
+      type: "hub-companion:prefill",
+      handoff: id,
+      payload: {
+        name: upstreamName("Fast Relay", "key-1"),
+        base_url: "https://hub.linux.do",
+        api_key: "hub-llm-secret",
+        capabilities: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+      },
+    });
+    await handoff.cancel();
+  });
+
+  it("submits configuration through the Companion and reports the created upstream", async () => {
+    const fake = fakeWindow();
+    const companion = fakeCompanion();
+    const handoff = new HubHandoff({
+      pageWindow: fake.pageWindow,
+      companion: companion.companion,
+      origin: () => "https://token.example.com",
+    });
+    handoff.open();
+    const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    const id = new URL(url).searchParams.get("hub_handoff");
+    fake.emit({ type: "token-ne:hub-ready", handoff: id });
+    fake.emit({
+      type: "token-ne:hub-submit",
+      handoff: id,
+      payload: {
+        name: "Edited relay",
+        base_url: "https://hub.linux.do",
+        enabled: true,
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+        egress_proxy_id: null,
+      },
+    });
+    await vi.waitFor(() => expect(companion.create).toHaveBeenCalled());
+    expect(companion.create).toHaveBeenCalledWith({
+      name: "Edited relay",
+      base_url: "https://hub.linux.do",
+      enabled: true,
+      models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }],
+      egress_proxy_id: null,
+      connect_timeout_ms: undefined,
+      first_byte_timeout_ms: undefined,
+      idle_timeout_ms: undefined,
+    });
+    expect(fake.popup.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "hub-companion:created",
+        handoff: id,
+        payload: { id: "up-1", name: "Edited relay" },
+      }),
+      "https://token.example.com",
+    );
+  });
+
+  it("archives the HUB key when the token-ne page cancels", async () => {
+    const fake = fakeWindow();
+    const companion = fakeCompanion();
+    const handoff = new HubHandoff({
+      pageWindow: fake.pageWindow,
+      companion: companion.companion,
+      origin: () => "https://token.example.com",
+    });
+    handoff.open();
+    const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    const id = new URL(url).searchParams.get("hub_handoff");
+    fake.emit({ type: "token-ne:hub-ready", handoff: id });
+    fake.emit({ type: "token-ne:hub-cancel", handoff: id });
+    await vi.waitFor(() => expect(companion.abandon).toHaveBeenCalled());
+    expect(fake.popup.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "hub-companion:canceled", handoff: id }),
+      "https://token.example.com",
+    );
+  });
+});

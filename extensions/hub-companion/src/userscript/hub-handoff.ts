@@ -161,6 +161,7 @@ export class HubHandoff {
   }
 
   async cancel(): Promise<void> {
+    if (this.settled) return;
     this.settled = true;
     try {
       await this.deps.companion.abandon();
@@ -236,6 +237,7 @@ export class HubHandoff {
       return;
     }
     if (type === "token-ne:hub-cancel") {
+      if (this.settled) return;
       this.settled = true;
       this.post("hub-companion:canceled");
       void this.deps.companion.abandon().finally(() => {
