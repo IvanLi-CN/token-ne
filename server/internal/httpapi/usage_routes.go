@@ -270,7 +270,10 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cursor, err := DecodeCursor(q.Get("cursor"))
-	if err != nil || cursor != nil && !usage.CanonicalUUID(cursor.ID, true) {
+	// Imported history rows use UUIDv5 (stable per source fact), while gateway
+	// rows use UUIDv7. The cursor only has to be a canonical UUID; requiring v7
+	// rejected the next page as soon as a page ended on an imported event.
+	if err != nil || cursor != nil && !usage.CanonicalUUID(cursor.ID, false) {
 		usageBadQuery(w, r, "invalid request cursor")
 		return
 	}
