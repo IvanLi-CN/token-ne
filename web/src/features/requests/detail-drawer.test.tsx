@@ -72,6 +72,8 @@ it("shows the transport compression facts of the terminal attempt", async () => 
   expect(screen.getAllByText("6,144").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText("91,520")).toBeTruthy();
   expect(screen.getAllByText("gzip").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("24.1% · 节省 75.9%")).toBeTruthy();
+  expect(screen.getByText("42.0% · 节省 58.0%")).toBeTruthy();
 });
 
 it("hides the section when imported history has no compression facts", async () => {

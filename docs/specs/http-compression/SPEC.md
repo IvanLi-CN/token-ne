@@ -142,6 +142,7 @@ Interfaces:
 - 导入历史或缺失数据 MUST 以 `null` 表示，不得补零。
 - 实时快照 MUST 至少暴露请求侧三个字节数、有效算法、模式与级别；响应侧字段在可知后更新。
 - 记录查询与详情 API MUST 暴露全部上述字段；保留与归档链路 MUST 持久化这些字段，MUST NOT 静默丢弃；历史导入链路 MUST 接受字段缺失并持久化为 `null`。
+- 记录详情界面 MUST 由 `*_bytes_upstream / *_bytes_decoded` 计算请求/响应压缩比；任一侧缺失时显示 `—`，不得补零。
 - Inputs: 终态尝试的压缩事实。
 - Outputs: 用量事件、实时快照、记录 API 与持久化列。
 

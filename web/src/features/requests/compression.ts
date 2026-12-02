@@ -52,6 +52,23 @@ export function hasCompressionFacts(row: CompressionFacts): boolean {
   return factKeys.some((key) => row[key] != null);
 }
 
+/** 压缩后字节 / 解码后字节；同时给出节省或增大的比例。 */
+export function compressionRatioText(
+  compressed: number | null | undefined,
+  original: number | null | undefined,
+): string {
+  if (compressed == null || original == null || original <= 0) return "—";
+  const ratio = compressed / original;
+  const percent = (ratio * 100).toFixed(1);
+  if (ratio < 0.9995) {
+    return `${percent}% · 节省 ${((1 - ratio) * 100).toFixed(1)}%`;
+  }
+  if (ratio > 1.0005) {
+    return `${percent}% · 增大 ${((ratio - 1) * 100).toFixed(1)}%`;
+  }
+  return "100.0%";
+}
+
 /** 供记录抽屉与实时记录抽屉共用的展示行；顺序为请求侧、响应侧。 */
 export function compressionRows(row: CompressionFacts): Array<[string, string]> {
   return [
@@ -64,11 +81,13 @@ export function compressionRows(row: CompressionFacts): Array<[string, string]> 
     ["下游请求字节", displayNumber(row.request_bytes_downstream)],
     ["解码后请求字节", displayNumber(row.request_bytes_decoded)],
     ["上游请求字节", displayNumber(row.request_bytes_upstream)],
+    ["请求压缩比", compressionRatioText(row.request_bytes_upstream, row.request_bytes_decoded)],
     ["上游响应编码", encodingText(row.response_content_encoding_upstream)],
     ["下游响应编码", encodingText(row.response_content_encoding_downstream)],
     ["上游响应字节", displayNumber(row.response_bytes_upstream)],
     ["解码后响应字节", displayNumber(row.response_bytes_decoded)],
     ["下游响应字节", displayNumber(row.response_bytes_downstream)],
+    ["响应压缩比", compressionRatioText(row.response_bytes_upstream, row.response_bytes_decoded)],
     ["响应压缩模式", compressionModeText(row.response_compression_mode)],
   ];
 }
