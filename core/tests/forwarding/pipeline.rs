@@ -286,7 +286,7 @@ async fn terminal_failure_preserves_upstream_bytes() {
 
 #[tokio::test]
 async fn compressed_sse_is_decoded_and_semantically_scanned() {
-    let sse = b": ping\r\nevent: message\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n".to_vec();
+    let sse = b": ping\r\nevent: message\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\r\n\r\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\r\n\r\ndata: [DONE]\r\n\r\n".to_vec();
     let encoded = encode_bytes(&sse, ContentEncoding::Gzip, RequestCompressionLevel::Fast).unwrap();
     let target = upstream(Router::new().route(
         "/v1/chat/completions",
@@ -305,17 +305,26 @@ async fn compressed_sse_is_decoded_and_semantically_scanned() {
         }),
     ))
     .await;
-    let response = respond(
-        core_router(ServerState::new(configured(target), "control".into())),
-        json!({"model":"gpt-5","stream":true}),
-    )
-    .await;
+    let captured: Arc<Mutex<Option<Option<u64>>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let app = core_router(
+        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some(facts.usage.and_then(|usage| usage.total));
+            },
+        )),
+    );
+    let response = app
+        .oneshot(downstream(json!({"model":"gpt-5","stream":true})))
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["x-token-ne-attempts"], "1");
     assert_eq!(
         to_bytes(response.into_body(), 4096).await.unwrap().as_ref(),
         &sse[..]
     );
+    assert_eq!(captured.lock().unwrap().take(), Some(Some(2)));
 }
 
 #[tokio::test]
@@ -644,6 +653,7 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
     ))
     .await;
     let state = configured_with(target, |config| {
+        config["features"]["http_compression"] = true.into();
         for upstream in config["upstreams"].as_array_mut().unwrap() {
             upstream["request_compression_algorithm"] = "gzip".into();
         }
@@ -662,6 +672,9 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
         Option<String>,
         Option<String>,
         Option<u64>,
+        u64,
+        Option<u64>,
+        Option<u64>,
     );
     let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
     let sink = captured.clone();
@@ -676,6 +689,9 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
                     facts.response_content_encoding_upstream.clone(),
                     facts.response_compression_mode.clone(),
                     facts.usage.and_then(|usage| usage.total),
+                    facts.response_bytes,
+                    facts.response_bytes_decoded,
+                    facts.response_bytes_upstream,
                 ));
             },
         )),
@@ -715,6 +731,9 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
     assert_eq!(observed.4.as_deref(), Some("gzip"));
     assert_eq!(observed.5.as_deref(), Some("passthrough"));
     assert_eq!(observed.6, Some(3));
+    assert_eq!(observed.8, Some(38));
+    assert_eq!(observed.7, observed.9.unwrap_or_default());
+    assert!(observed.9.is_some_and(|bytes| bytes > 38));
 
     let request = Request::builder()
         .method("POST")
@@ -736,6 +755,10 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
     assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
     let raw = to_bytes(response.into_body(), 1 << 20).await.unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap()["id"], "ok");
+    let observed = captured.lock().unwrap().take().unwrap();
+    assert_eq!(observed.7, 38);
+    assert_eq!(observed.8, Some(38));
+    assert!(observed.9.is_some_and(|bytes| bytes > 38));
 }
 
 #[tokio::test]
@@ -770,6 +793,7 @@ async fn retries_rewrite_the_mapped_model_on_every_attempt() {
     )
     .await;
     let state = configured_with(target, |config| {
+        config["features"]["http_compression"] = true.into();
         for upstream in config["upstreams"].as_array_mut().unwrap() {
             upstream["request_compression_algorithm"] = "gzip".into();
         }

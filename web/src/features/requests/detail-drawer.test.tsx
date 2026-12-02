@@ -79,7 +79,6 @@ it("shows the transport compression facts of the terminal attempt", async () => 
 it("hides the section when imported history has no compression facts", async () => {
   mount({
     ...detail,
-    request_bytes_downstream: null,
     request_bytes_decoded: null,
     request_bytes_upstream: null,
     request_content_encoding_downstream: null,
@@ -90,7 +89,6 @@ it("hides the section when imported history has no compression facts", async () 
     request_body_rewritten: null,
     response_bytes_upstream: null,
     response_bytes_decoded: null,
-    response_bytes_downstream: null,
     response_content_encoding_upstream: null,
     response_content_encoding_downstream: null,
     response_compression_mode: null,

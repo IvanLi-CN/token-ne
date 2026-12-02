@@ -418,10 +418,18 @@ fn classify_response(response: &UpstreamResponse, retry: &Retry) -> Option<Failu
     let failure = match status.as_u16() {
         300..=399 | 100..=199 => Failure::fixed(StatusCode::BAD_GATEWAY, PROTOCOL_ERROR),
         401 | 403 => Failure::fixed(StatusCode::BAD_GATEWAY, "upstream_auth_failed"),
-        _ if crate::compression::parse_content_encoding(&response.headers).is_err() => Failure {
-            retry: !protected(status.as_u16()),
-            ..Failure::fixed(StatusCode::BAD_GATEWAY, "upstream_encoding_error")
-        },
+        _ if response
+            .headers
+            .get_all(axum::http::header::CONTENT_ENCODING)
+            .iter()
+            .any(|value| value.to_str().is_err())
+            || crate::compression::parse_content_encoding(&response.headers).is_err() =>
+        {
+            Failure {
+                retry: !protected(status.as_u16()),
+                ..Failure::fixed(StatusCode::BAD_GATEWAY, "upstream_encoding_error")
+            }
+        }
         s @ (408 | 429 | 500 | 502 | 503 | 504) if retry.retry_statuses.contains(&s) => Failure {
             retry: true,
             rewrite: true,

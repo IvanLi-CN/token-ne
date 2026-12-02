@@ -48,8 +48,8 @@ Interfaces:
 - `deflate` MUST 兼容 zlib-wrapped 与 raw DEFLATE；MUST 通过前两个字节确定实际格式。
 - `Content-Encoding` 为编码链、`br` 或其他未知编码时 MUST 返回 400 `invalid_request`，且 MUST NOT 发起上游尝试。
 - 请求体解码失败 MUST 返回 400 `invalid_request`，且 MUST NOT 把部分解码结果发往上游。
-- 解码后大小 MUST 受 `limits.max_request_body_bytes` 约束；超过 MUST 返回 413 `payload_too_large`。
-- 下游线上大小仍受现有入口限额约束，两个限额 MUST 同时生效。
+- 解码后大小 MUST 受该端点入口限额约束（推理端点 `limits.max_request_body_bytes`，生图端点 `limits.image_max_request_body_bytes`）；超过 MUST 返回 413 `payload_too_large`。
+- 下游线上大小与解码后大小共用同一入口限额；两个检查 MUST 同时生效。
 - 空请求体、`GET`、`HEAD` MUST 不产生请求压缩，也不携带 `Content-Encoding`。
 - Inputs: 下游请求头、请求体快照、限额。
 - Outputs: 解码后的请求体或明确的本地错误。
@@ -91,7 +91,7 @@ Interfaces:
 
 - core MUST 解析下游 `Accept-Encoding` 的 q-value 与 `*` 通配符；`identity` 默认可接受，除非被显式排除。
 - 上游编码为 identity 时 MUST 以 identity 交付；下游显式拒绝 identity 时按 406 处理。
-- 上游编码属于下游可接受编码且响应不需要错误体归一化时 MUST 原样透传压缩字节，并保留 `Content-Encoding` 与上游 `Content-Length`；4xx 错误体归一化时 MUST 先解码并以 identity 交付。
+- 上游编码属于下游可接受编码、响应不需要协议转换且不需要错误体归一化时 MUST 原样透传压缩字节，并保留 `Content-Encoding` 与上游 `Content-Length`；协议转换或 4xx 错误体归一化时 MUST 先解码并以 identity 交付。
 - 上游编码不被下游接受时 MUST 解码为 identity 交付；MUST 移除 `Content-Encoding`，并按实际输出重算长度或改用 chunked。
 - 下游显式拒绝 identity，且响应无法以任何下游可接受的编码交付时 MUST 在提交前返回 406 `not_acceptable`。
 - 下游请求是 SSE 时，无论透传还是解码，语义扫描 MUST 读取解码后的字节流；透传路径 MUST 保持原始字节不变。
@@ -110,7 +110,7 @@ Interfaces:
 
 ### REQ-HC-008
 
-- 请求解码、重新编码与响应解码 MUST 以流式方式进行；MUST NOT 为压缩/解压整流缓冲请求体或响应体。
+- 响应解码、SSE 扫描与 passthrough 计数 MUST 以流式方式进行；请求体解码与重编码 MUST 复用现有整流缓冲，并同时受入口限额与解码后限额约束，MUST NOT 在限额之外继续读取数据。
 - 请求体快照的既有内存/文件阈值与语义 MUST 保持不变；压缩层 MUST NOT 绕过快照限额。
 - 字节计数 MUST 统计实际读写的字节数，MUST NOT 使用声明值或压缩比推算。
 - passthrough 路径计算 decoded bytes 时 MUST 使用独立的流式解码/计数副本，MUST NOT 改变实际转发的字节。

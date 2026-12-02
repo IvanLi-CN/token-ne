@@ -177,7 +177,9 @@ export const coresApi = {
     if (typeof result?.stream_usage_injection !== "boolean") throw invalid();
     return normalizeDataPlaneSettings(result);
   },
-  saveDataPlane: async (input: DataPlaneSettings) => {
+  saveDataPlane: async (
+    input: Pick<DataPlaneSettings, "stream_usage_injection"> & Partial<DataPlaneSettings>,
+  ) => {
     const result = await apiRequest<DataPlaneSettingsResponse>("/data-plane-settings", {
       method: "PUT",
       body: input,
@@ -186,8 +188,11 @@ export const coresApi = {
     const saved = normalizeDataPlaneSettings(result);
     if (
       saved.stream_usage_injection !== input.stream_usage_injection ||
-      saved.default_request_compression_algorithm !== input.default_request_compression_algorithm ||
-      saved.default_request_compression_level !== input.default_request_compression_level
+      (input.default_request_compression_algorithm !== undefined &&
+        saved.default_request_compression_algorithm !==
+          input.default_request_compression_algorithm) ||
+      (input.default_request_compression_level !== undefined &&
+        saved.default_request_compression_level !== input.default_request_compression_level)
     )
       throw invalid();
     return saved;

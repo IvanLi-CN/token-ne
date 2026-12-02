@@ -1448,7 +1448,7 @@ pub(super) async fn gate(
         );
         transform = Some(converter);
     }
-    let committed_decoded = if transform.is_some() {
+    let committed_decoded = if transform.is_some() || normalize_error {
         decoded_total
     } else {
         0
@@ -1464,7 +1464,7 @@ pub(super) async fn gate(
         scan_decoder: committed_scan_decoder,
         upstream_bytes,
         decoded_bytes: committed_decoded,
-        track_upstream: transform.is_none(),
+        track_upstream: transform.is_none() && !normalize_error,
         transform,
     }))
 }

@@ -126,6 +126,7 @@ pub fn downstream_accepts(headers: &HeaderMap, encoding: ContentEncoding) -> boo
 }
 
 const MAX_DECODED_CHUNK: usize = 16 * 1024 * 1024;
+const MAX_GZIP_HEADER: usize = 64 * 1024;
 const MAX_ZSTD_WINDOW_LOG: u32 = 23;
 
 fn level(encoding: ContentEncoding, preset: crate::config::RequestCompressionLevel) -> i32 {
@@ -178,7 +179,7 @@ pub fn decode_bytes(
             }
             raw.to_vec()
         }
-        ContentEncoding::Gzip => read_limited(flate2::read::GzDecoder::new(raw), limit)?,
+        ContentEncoding::Gzip => read_limited(flate2::read::MultiGzDecoder::new(raw), limit)?,
         ContentEncoding::Deflate => {
             if zlib_wrapped(raw) {
                 read_limited(flate2::read::ZlibDecoder::new(raw), limit)?
@@ -297,6 +298,9 @@ impl StreamDecoder {
             } => {
                 let body = if !*header_done {
                     header.extend_from_slice(input);
+                    if header.len() > MAX_GZIP_HEADER {
+                        return Err(EncodingError::Invalid);
+                    }
                     let Some(header_len) = gzip_header_len(header)? else {
                         return Ok(Vec::new());
                     };
@@ -581,6 +585,44 @@ mod tests {
     }
 
     #[test]
+    fn level_presets_are_locked() {
+        use RequestCompressionLevel::{Balanced, Best, Fast};
+        for (encoding, fast, balanced, best) in [
+            (ContentEncoding::Gzip, 1, 6, 9),
+            (ContentEncoding::Deflate, 1, 6, 9),
+            (ContentEncoding::Zstd, 1, 3, 9),
+        ] {
+            assert_eq!(level(encoding, Fast), fast);
+            assert_eq!(level(encoding, Balanced), balanced);
+            assert_eq!(level(encoding, Best), best);
+        }
+    }
+
+    #[test]
+    fn rejects_unbounded_gzip_headers() {
+        let mut decoder = StreamDecoder::new(ContentEncoding::Gzip).unwrap();
+        let mut header = vec![0x1f, 0x8b, 8, 0x08, 0, 0, 0, 0, 0, 3];
+        header.extend(std::iter::repeat_n(b'a', MAX_GZIP_HEADER));
+        assert!(matches!(decoder.push(&header), Err(EncodingError::Invalid)));
+    }
+
+    #[test]
+    fn decodes_all_gzip_members() {
+        let first =
+            encode_bytes(b"one", ContentEncoding::Gzip, RequestCompressionLevel::Fast).unwrap();
+        let second =
+            encode_bytes(b"two", ContentEncoding::Gzip, RequestCompressionLevel::Fast).unwrap();
+        let mut joined = first.to_vec();
+        joined.extend_from_slice(&second);
+        assert_eq!(
+            decode_bytes(&joined, ContentEncoding::Gzip, 1024)
+                .unwrap()
+                .as_ref(),
+            b"onetwo"
+        );
+    }
+
+    #[test]
     fn streaming_rejects_truncated_payloads() {
         let source = vec![b'a'; 100_000];
         for encoding in [
@@ -604,18 +646,20 @@ mod tests {
     }
 
     #[test]
-    fn streaming_rejects_oversized_single_push() {
-        let source = vec![0_u8; MAX_DECODED_CHUNK + 1];
+    fn one_shot_rejects_oversized_decoded_body() {
+        let source = vec![0_u8; MAX_DECODED_CHUNK + 64 * 1024];
         for encoding in [
             ContentEncoding::Gzip,
             ContentEncoding::Deflate,
             ContentEncoding::Zstd,
         ] {
             let encoded = encode_bytes(&source, encoding, RequestCompressionLevel::Fast).unwrap();
-            let mut decoder = StreamDecoder::new(encoding).unwrap();
             assert!(
-                matches!(decoder.push(&encoded), Err(EncodingError::TooLarge)),
-                "{encoding:?} accepted an oversized decoded chunk"
+                matches!(
+                    decode_bytes(&encoded, encoding, MAX_DECODED_CHUNK),
+                    Err(EncodingError::TooLarge)
+                ),
+                "{encoding:?} accepted an oversized decoded body"
             );
         }
     }

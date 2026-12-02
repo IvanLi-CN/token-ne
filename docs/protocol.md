@@ -27,8 +27,8 @@
 
 核心还声明：
 
-- `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`、`http_compression`。
-  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；生图能力使用可选能力 `images`。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+- `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`。
+  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；`http_compression` 与生图能力 `images` 一样是可选的，未声明的旧核心继续以 identity + balanced 服务。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
   实时能力新增 `live_snapshot`；未声明的旧核心继续服务，但控制面不请求其活跃快照。
 - `build`：版本、commit、构建时间。
 - `config_schema_min` / `config_schema_max`：支持的配置 schema 范围。

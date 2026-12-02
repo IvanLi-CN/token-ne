@@ -172,11 +172,39 @@ describe("upstream request compression", () => {
     expect(body?.request_compression_algorithm).toBe("deflate");
   });
 
+  it("clears an override back to inheritance", async () => {
+    let body: Record<string, unknown> | undefined;
+    mock((url, init) => {
+      if (url === "/api/upstreams/upstream-1" && init.method === "PUT") {
+        body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return response({ ...upstream, ...body });
+      }
+      return base()(url, init);
+    });
+    mount("/upstreams/upstream-1/edit");
+    const dialog = await editorDialog();
+    await expectPolicy(dialog, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
+    choose("请求压缩算法", "继承");
+    await expectPolicy(dialog, "当前有效策略：deflate + best · 最优（算法继承全局，级别全局）。");
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body?.request_compression_algorithm).toBeNull();
+  });
+
   it("lists the resolved policy and marks inherited overrides", async () => {
-    mock(base());
+    mock(
+      base({
+        upstreams: [
+          upstream,
+          { ...upstream, id: "upstream-2", name: "Secondary", request_compression_algorithm: null },
+        ],
+      }),
+    );
     mount("/upstreams");
     const list = await screen.findByRole("table", { name: "上游列表" });
     expect(within(list).getByText("gzip")).toBeTruthy();
     expect(within(list).getByText("best · 最优 · 算法覆盖 · 级别全局")).toBeTruthy();
+    expect(within(list).getByText("deflate")).toBeTruthy();
+    expect(within(list).getByText("best · 最优 · 算法继承 · 级别全局")).toBeTruthy();
   });
 });

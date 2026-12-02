@@ -283,8 +283,6 @@ it("confirms before disabling stream usage injection", async () => {
   const firstPut = fetcher.mock.calls.find(([, options]) => options?.method === "PUT");
   expect(JSON.parse(String(firstPut?.[1]?.body))).toEqual({
     stream_usage_injection: false,
-    default_request_compression_algorithm: "identity",
-    default_request_compression_level: "balanced",
   });
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
   expect(screen.getByText("注入已关闭")).toBeTruthy();
@@ -295,8 +293,6 @@ it("confirms before disabling stream usage injection", async () => {
   const putCalls = fetcher.mock.calls.filter(([, options]) => options?.method === "PUT");
   expect(JSON.parse(String(putCalls[1]?.[1]?.body))).toEqual({
     stream_usage_injection: true,
-    default_request_compression_algorithm: "identity",
-    default_request_compression_level: "balanced",
   });
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
   expect(screen.queryByRole("dialog")).toBeNull();

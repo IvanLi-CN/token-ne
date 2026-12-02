@@ -25,6 +25,10 @@ func compressionSnapshotDB(declared []string, algorithm *string, defaults [][]an
 	}
 	entries := []byte(`[{"id":"` + routingUpstreamID + `","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","enabled":true,"connect_timeout_ms":10000,"first_byte_timeout_ms":90000,"idle_timeout_ms":300000,"request_compression_algorithm":` + stored + `,"cipher":"` +
 		base64.StdEncoding.EncodeToString(ciphertext) + `","nonce":"` + base64.StdEncoding.EncodeToString(nonce) + `"}]`)
+	return compressionSnapshotDBEntries(declared, entries, defaults)
+}
+
+func compressionSnapshotDBEntries(declared []string, entries []byte, defaults [][]any) *fakeDB {
 	db := &fakeDB{}
 	db.row = func(q string, _ []any) fakeRow {
 		switch {
@@ -193,4 +197,33 @@ func asValidationError(err error, dst **SnapshotValidationError) bool {
 		return true
 	}
 	return false
+}
+
+func TestSnapshotResolvesCompressionPerUpstream(t *testing.T) {
+	ciphertext, nonce, err := auth.Encrypt(make([]byte, 32), "sk-mock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher := base64.StdEncoding.EncodeToString(ciphertext)
+	nonceEncoded := base64.StdEncoding.EncodeToString(nonce)
+	entries := []byte(`[
+		{"id":"` + routingUpstreamID + `","name":"overridden","base_url":"https://mock.example.com","auth_style":"bearer","enabled":true,"connect_timeout_ms":10000,"first_byte_timeout_ms":90000,"idle_timeout_ms":300000,"request_compression_algorithm":"gzip","cipher":"` + cipher + `","nonce":"` + nonceEncoded + `"},
+		{"id":"0193f0c2-7b1a-7c3e-9f00-000000000099","name":"inherited","base_url":"https://mock.example.com","auth_style":"bearer","enabled":true,"connect_timeout_ms":10000,"first_byte_timeout_ms":90000,"idle_timeout_ms":300000,"request_compression_algorithm":null,"cipher":"` + cipher + `","nonce":"` + nonceEncoded + `"}
+	]`)
+	declaring := append(append([]string{}, coreFeaturesOnly...), FeatureHTTPCompression)
+	db := compressionSnapshotDBEntries(declaring, entries, [][]any{
+		{"default_request_compression_algorithm", "deflate"},
+		{"default_request_compression_level", "best"},
+	})
+	snapshot := buildCompressionSnapshot(t, db)
+	body := decodeCompressionBody(t, snapshot)
+	if len(body.Upstreams) != 2 {
+		t.Fatalf("upstreams = %d", len(body.Upstreams))
+	}
+	if string(body.Upstreams[0]["request_compression_algorithm"]) != `"gzip"` {
+		t.Fatalf("overridden algorithm = %s", body.Upstreams[0]["request_compression_algorithm"])
+	}
+	if string(body.Upstreams[1]["request_compression_algorithm"]) != `"deflate"` {
+		t.Fatalf("inherited algorithm = %s", body.Upstreams[1]["request_compression_algorithm"])
+	}
 }

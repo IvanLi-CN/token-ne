@@ -591,7 +591,9 @@ function UpstreamEditor({
                     {`${compressionAlgorithmText(effectiveCompression.algorithm)} + ${compressionLevelText(effectiveCompression.level)}`}
                     {`（算法${effectiveCompression.algorithmInherited ? "继承全局" : "上游覆盖"}，级别全局）。`}
                     {compressionDefaults.isError &&
-                      ` 全局默认读取失败，级别按 balanced 展示${effectiveCompression.algorithmInherited ? "，算法按 identity 展示" : ""}。`}
+                      (compressionDefaults.data === undefined
+                        ? ` 全局默认读取失败，级别按 balanced 展示${effectiveCompression.algorithmInherited ? "，算法按 identity 展示" : ""}。`
+                        : " 全局默认刷新失败，以上为上次读取的值。")}
                   </>
                 )}
               </p>
@@ -930,9 +932,11 @@ export default function UpstreamsPage() {
                       {dataPlane.isPending && <p className="muted text-xs">正在读取全局默认…</p>}
                       {dataPlane.isError && (
                         <p className="muted text-xs">
-                          {policy.algorithmInherited
-                            ? "全局默认读取失败，算法与级别以上为回退值"
-                            : "全局默认读取失败，级别以上为回退值"}
+                          {dataPlane.data === undefined
+                            ? policy.algorithmInherited
+                              ? "全局默认读取失败，算法与级别以上为回退值"
+                              : "全局默认读取失败，级别以上为回退值"
+                            : "全局默认刷新失败，以上为上次读取的值"}
                         </p>
                       )}
                     </div>

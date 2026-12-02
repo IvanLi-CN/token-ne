@@ -615,6 +615,14 @@ impl Config {
             }
         }
         require(
+            self.features.http_compression
+                || (self.request_compression_level == RequestCompressionLevel::Balanced
+                    && self.upstreams.iter().all(|u| {
+                        u.request_compression_algorithm == RequestCompressionAlgorithm::Identity
+                    })),
+            "features.http_compression",
+        )?;
+        require(
             self.features.protocol_conversion
                 || self.upstreams.iter().all(|u| u.wire_protocol.is_none()),
             "features.protocol_conversion",

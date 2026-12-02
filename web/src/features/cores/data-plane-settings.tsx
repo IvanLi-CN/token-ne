@@ -87,11 +87,7 @@ export function DataPlaneSettingsCard() {
     if (!saved) return;
     setReceipt("");
     updateDefaults.reset();
-    updateSwitch.mutate({
-      stream_usage_injection: next,
-      default_request_compression_algorithm: saved.default_request_compression_algorithm,
-      default_request_compression_level: saved.default_request_compression_level,
-    });
+    updateSwitch.mutate({ stream_usage_injection: next });
   }
   function saveDefaults() {
     if (!saved || algorithm === undefined || level === undefined) return;

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
 func decodeResponse(t *testing.T, body string) map[string]any {
@@ -92,10 +90,26 @@ func TestDataPlaneCompressionSettings(t *testing.T) {
 		t.Fatalf("compression change not audited: %+v", last)
 	}
 	// A caller that only changes the stream switch keeps the stored defaults.
+	w = request(h, cfg, cookie, "PUT", "/api/data-plane-settings",
+		`{"stream_usage_injection":true,"default_request_compression_level":"fast"}`)
+	if w.Code != 200 {
+		t.Fatalf("single-field update: %d %s", w.Code, w.Body.String())
+	}
+	partial := decodeResponse(t, w.Body.String())
+	if partial["default_request_compression_algorithm"] != "zstd" || partial["default_request_compression_level"] != "fast" {
+		t.Fatalf("single-field response = %v", partial)
+	}
+	if repo.compression == nil || repo.compression.Algorithm != "zstd" || repo.compression.Level != "fast" {
+		t.Fatalf("single-field stored defaults = %+v", repo.compression)
+	}
 	if w := request(h, cfg, cookie, "PUT", "/api/data-plane-settings", `{"stream_usage_injection":false}`); w.Code != 200 {
 		t.Fatalf("switch-only update: %d %s", w.Code, w.Body.String())
 	}
-	if repo.compression.Algorithm != "zstd" || repo.compression.Level != "best" {
+	switchView := decodeResponse(t, w.Body.String())
+	if switchView["default_request_compression_algorithm"] != "zstd" || switchView["default_request_compression_level"] != "fast" {
+		t.Fatalf("switch-only response rewrote compression: %v", switchView)
+	}
+	if repo.compression.Algorithm != "zstd" || repo.compression.Level != "fast" {
 		t.Fatalf("switch-only update rewrote compression: %+v", repo.compression)
 	}
 }
@@ -135,9 +149,10 @@ func TestUpstreamCompressionValidation(t *testing.T) {
 	if view["request_compression_algorithm"] != "gzip" {
 		t.Fatalf("returned override = %v", view)
 	}
-	var stored store.Upstream
-	for _, u := range repo.upstreams {
-		stored = u
+	storedID, _ := view["id"].(string)
+	stored, ok := repo.upstreams[storedID]
+	if !ok {
+		t.Fatalf("created upstream missing from store: %s", storedID)
 	}
 	if stored.RequestCompressionAlgorithm == nil || *stored.RequestCompressionAlgorithm != "gzip" {
 		t.Fatalf("stored override = %+v", stored)
@@ -150,13 +165,12 @@ func TestUpstreamCompressionValidation(t *testing.T) {
 	}
 	inheritView := decodeResponse(t, w.Body.String())
 	inheritID, _ := inheritView["id"].(string)
-	for _, u := range repo.upstreams {
-		if u.ID != inheritID {
-			continue
-		}
-		if u.RequestCompressionAlgorithm != nil {
-			t.Fatalf("null override became a value: %+v", u)
-		}
+	inherit, ok := repo.upstreams[inheritID]
+	if !ok {
+		t.Fatalf("inherited upstream missing from store: %s", inheritID)
+	}
+	if inherit.RequestCompressionAlgorithm != nil {
+		t.Fatalf("null override became a value: %+v", inherit)
 	}
 
 	invalidUpdate := `{"name":"compressed","kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","enabled":true,"models":[],"capabilities_revision":1,"request_compression_algorithm":"lz4"}`
