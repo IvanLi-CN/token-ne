@@ -101,7 +101,7 @@ function mount(entry: string) {
 }
 
 async function editorDialog() {
-  const algorithm = await screen.findByRole("combobox", { name: "请求压缩算法" });
+  const algorithm = await screen.findByRole("group", { name: "请求压缩算法" });
   const dialog = algorithm.closest('[role="dialog"]');
   if (!(dialog instanceof HTMLElement)) throw new Error("compression editor dialog missing");
   return dialog;
@@ -118,9 +118,9 @@ async function expectPolicy(dialog: HTMLElement, expected: string) {
   return status;
 }
 
-function choose(label: string, option: RegExp | string) {
-  fireEvent.click(screen.getByRole("combobox", { name: label }));
-  fireEvent.click(screen.getByRole("option", { name: option }));
+function choose(label: string, option: string) {
+  const group = screen.getByRole("group", { name: label });
+  fireEvent.click(within(group).getByRole("button", { name: option }));
 }
 
 afterEach(() => {

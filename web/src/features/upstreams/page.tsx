@@ -13,6 +13,7 @@ import {
   StatusBadge,
   Switch,
 } from "../../components/primitives";
+import { SegmentedControl, SegmentedField } from "../../components/segmented";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import { ApiError, type CatalogSyncBatchItem, catalogApi } from "../../lib/api";
@@ -20,7 +21,6 @@ import {
   compressionAlgorithmText,
   compressionLevelText,
   effectiveRequestCompression,
-  requestCompressionAlgorithmLabels,
   requestCompressionAlgorithmOf,
   requestCompressionAlgorithms,
 } from "../../lib/compression";
@@ -56,6 +56,14 @@ import {
 } from "./binding-editor";
 import { UpstreamCatalogDialog } from "./catalog";
 import { EgressProxySection, egressAvailable, upstreamEgressLabel } from "./egress";
+
+const compressionAlgorithmChoices: Record<(typeof requestCompressionAlgorithms)[number], string> = {
+  follow: "跟随",
+  identity: "不压缩",
+  gzip: "gzip",
+  deflate: "deflate",
+  zstd: "zstd",
+};
 
 const timeouts = [
   ["connect_timeout_ms", "连接超时（ms）", 600000, 10000],
@@ -118,9 +126,6 @@ function UpstreamEditor({
     },
     compressionDefaults.data,
   );
-  const inheritedAlgorithmOption = compressionDefaults.isPending
-    ? "继承全局默认（读取中…）"
-    : `继承全局默认（${compressionAlgorithmText(compressionDefaults.data?.default_request_compression_algorithm)}）`;
   const [capabilities, setCapabilities] = useState<Capability[]>(() => [
     ...(upstream?.models ?? initialCapabilities ?? []),
   ]);
@@ -520,7 +525,7 @@ function UpstreamEditor({
                 </p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field
+                <SegmentedField
                   label="请求压缩算法"
                   hint={
                     requestCompression.algorithm
@@ -528,23 +533,22 @@ function UpstreamEditor({
                       : `继承全局默认：${compressionAlgorithmText(compressionDefaults.data?.default_request_compression_algorithm)}`
                   }
                 >
-                  <Select
-                    name="request_compression_algorithm"
+                  <SegmentedControl
                     label="请求压缩算法"
                     value={requestCompression.algorithm}
                     options={[
-                      { value: "", label: inheritedAlgorithmOption },
+                      { value: "", label: "继承" },
                       ...requestCompressionAlgorithms.map((value) => ({
                         value,
-                        label: requestCompressionAlgorithmLabels[value],
+                        label: compressionAlgorithmChoices[value],
                       })),
                     ]}
-                    onValueChange={(next) => {
+                    onChange={(next) => {
                       setRequestCompression((current) => ({ ...current, algorithm: next }));
                       setDirty(true);
                     }}
                   />
-                </Field>
+                </SegmentedField>
                 <Field
                   label="压缩级别"
                   hint={`全局默认：${compressionLevelText(compressionDefaults.data?.default_request_compression_level)}；上游不可覆盖。`}

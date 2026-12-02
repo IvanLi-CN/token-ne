@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Button, ErrorState, Spinner, StatusBadge, Switch } from "../../components/primitives";
+import { SegmentedControl, SegmentedField } from "../../components/segmented";
 import {
   compressionAlgorithmText,
   compressionLevelText,
@@ -31,42 +32,6 @@ const compressionLevelChoices: Record<
   balanced: "均衡",
   best: "最优",
 };
-
-function CompressionSegmented({
-  label,
-  hint,
-  value,
-  options,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  value: string;
-  options: readonly { value: string; label: string }[];
-  disabled?: boolean;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div className="field">
-      <span className="text-[13px] font-medium">{label}</span>
-      <fieldset className="segmented-control range-control w-fit max-w-full" aria-label={label}>
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={value === option.value}
-            disabled={disabled}
-            onClick={() => onChange(option.value)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </fieldset>
-      <small className="muted">{hint}</small>
-    </div>
-  );
-}
 
 // Data-plane switches change request handling for every core on its next
 // snapshot pull. Turning them off needs an explicit confirmation because the
@@ -187,46 +152,54 @@ export function DataPlaneSettingsCard() {
                 </p>
               </div>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                <CompressionSegmented
+                <SegmentedField
                   label="默认请求压缩算法"
                   hint="默认 identity：请求体以未压缩形式发往上游。"
-                  value={algorithm ?? ""}
-                  disabled={update.isPending}
-                  options={requestCompressionAlgorithms.map((value) => ({
-                    value,
-                    label: compressionAlgorithmChoices[value],
-                  }))}
-                  onChange={(next) => {
-                    if (!saved) return;
-                    setReceipt("");
-                    setDraft({
-                      default_request_compression_algorithm:
-                        next as DataPlaneSettings["default_request_compression_algorithm"],
-                      default_request_compression_level:
-                        level ?? saved.default_request_compression_level,
-                    });
-                  }}
-                />
-                <CompressionSegmented
+                >
+                  <SegmentedControl
+                    label="默认请求压缩算法"
+                    value={algorithm ?? ""}
+                    disabled={update.isPending}
+                    options={requestCompressionAlgorithms.map((value) => ({
+                      value,
+                      label: compressionAlgorithmChoices[value],
+                    }))}
+                    onChange={(next) => {
+                      if (!saved) return;
+                      setReceipt("");
+                      setDraft({
+                        default_request_compression_algorithm:
+                          next as DataPlaneSettings["default_request_compression_algorithm"],
+                        default_request_compression_level:
+                          level ?? saved.default_request_compression_level,
+                      });
+                    }}
+                  />
+                </SegmentedField>
+                <SegmentedField
                   label="默认压缩级别"
                   hint="只作用于重新编码；identity 与 passthrough 不使用。"
-                  value={level ?? ""}
-                  disabled={update.isPending}
-                  options={requestCompressionLevels.map((value) => ({
-                    value,
-                    label: compressionLevelChoices[value],
-                  }))}
-                  onChange={(next) => {
-                    if (!saved) return;
-                    setReceipt("");
-                    setDraft({
-                      default_request_compression_algorithm:
-                        algorithm ?? saved.default_request_compression_algorithm,
-                      default_request_compression_level:
-                        next as DataPlaneSettings["default_request_compression_level"],
-                    });
-                  }}
-                />
+                >
+                  <SegmentedControl
+                    label="默认压缩级别"
+                    value={level ?? ""}
+                    disabled={update.isPending}
+                    options={requestCompressionLevels.map((value) => ({
+                      value,
+                      label: compressionLevelChoices[value],
+                    }))}
+                    onChange={(next) => {
+                      if (!saved) return;
+                      setReceipt("");
+                      setDraft({
+                        default_request_compression_algorithm:
+                          algorithm ?? saved.default_request_compression_algorithm,
+                        default_request_compression_level:
+                          next as DataPlaneSettings["default_request_compression_level"],
+                      });
+                    }}
+                  />
+                </SegmentedField>
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <Button
