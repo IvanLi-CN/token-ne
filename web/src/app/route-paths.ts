@@ -23,6 +23,7 @@ export const deployedRoutePaths = [
   "/system/models",
   "/system/prices",
   "/system/cores",
+  "/system/api-keys",
   "/system/proxy",
   "/system/proxy/subscriptions/new",
   "/system/proxy/subscriptions/:subscription_id/edit",

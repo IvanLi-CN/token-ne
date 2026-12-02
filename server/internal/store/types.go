@@ -98,24 +98,41 @@ type Capability struct {
 	ModelID         string `json:"model_id"`
 	Enabled         bool   `json:"enabled"`
 }
+
+// UpstreamSource records who created an upstream. It is immutable after
+// creation and never contains credentials.
+type UpstreamSource struct {
+	Type             string   `json:"type"`
+	SystemAPIKeyID   *string  `json:"system_api_key_id,omitempty"`
+	SystemAPIKeyName *string  `json:"system_api_key_name,omitempty"`
+	HubKeyID         *string  `json:"hub_key_id,omitempty"`
+	HubKeyName       *string  `json:"hub_key_name,omitempty"`
+	HubProjectID     *string  `json:"hub_project_id,omitempty"`
+	HubListingID     *string  `json:"hub_listing_id,omitempty"`
+	HubChannelIDs    []string `json:"hub_channel_ids,omitempty"`
+	HubModelIDs      []string `json:"hub_model_ids,omitempty"`
+	Imported         bool     `json:"imported,omitempty"`
+}
+
 type Upstream struct {
-	ID         string       `json:"id"`
-	Name       string       `json:"name"`
-	Kind       string       `json:"kind"`
-	BaseURL    string       `json:"base_url"`
-	AuthStyle  string       `json:"auth_style"`
-	Hint       string       `json:"api_key_hint"`
-	Masked     string       `json:"api_key_masked"`
-	LastFour   string       `json:"api_key_last_four"`
-	Enabled    bool         `json:"enabled"`
-	Connect    int          `json:"connect_timeout_ms"`
-	FirstByte  int          `json:"first_byte_timeout_ms"`
-	Idle       int          `json:"idle_timeout_ms"`
-	Models     []Capability `json:"models"`
-	Created    time.Time    `json:"created_at"`
-	Updated    time.Time    `json:"updated_at"`
-	Ciphertext []byte       `json:"-"`
-	Nonce      []byte       `json:"-"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	Kind       string         `json:"kind"`
+	BaseURL    string         `json:"base_url"`
+	AuthStyle  string         `json:"auth_style"`
+	Hint       string         `json:"api_key_hint"`
+	Masked     string         `json:"api_key_masked"`
+	LastFour   string         `json:"api_key_last_four"`
+	Enabled    bool           `json:"enabled"`
+	Connect    int            `json:"connect_timeout_ms"`
+	FirstByte  int            `json:"first_byte_timeout_ms"`
+	Idle       int            `json:"idle_timeout_ms"`
+	Models     []Capability   `json:"models"`
+	Source     UpstreamSource `json:"source"`
+	Created    time.Time      `json:"created_at"`
+	Updated    time.Time      `json:"updated_at"`
+	Ciphertext []byte         `json:"-"`
+	Nonce      []byte         `json:"-"`
 	// EgressProxyID binds the upstream to one egress profile; nil is direct
 	// egress. Disabling the profile keeps the binding: the upstream simply has
 	// no candidate.
@@ -138,6 +155,17 @@ type Key struct {
 	LastUsed    *time.Time `json:"last_used_at"`
 	Hash        []byte     `json:"-"`
 	Plaintext   string     `json:"plaintext_key,omitempty"`
+}
+type SystemAPIKey struct {
+	ID        string     `json:"id"`
+	AdminID   string     `json:"-"`
+	Name      string     `json:"name"`
+	Scopes    []string   `json:"scopes"`
+	Created   time.Time  `json:"created_at"`
+	LastUsed  *time.Time `json:"last_used_at"`
+	Revoked   *time.Time `json:"revoked_at"`
+	Hash      []byte     `json:"-"`
+	Plaintext string     `json:"key,omitempty"`
 }
 type AuthSettings struct {
 	Revision               int64

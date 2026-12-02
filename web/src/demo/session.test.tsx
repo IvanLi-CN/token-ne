@@ -88,6 +88,7 @@ describe("demo share state", () => {
     // A deep link without ?demo= still names its scene.
     expect(readUrlState("https://demo.invalid/system/settings").scene).toBe("settings");
     expect(readUrlState("https://demo.invalid/keys").scene).toBe("keys");
+    expect(readUrlState("https://demo.invalid/system/api-keys").scene).toBe("system-api-keys");
     expect(readUrlState("https://demo.invalid/requests?demo=cores").scene).toBe("cores");
     expect(readUrlState("https://demo.invalid/?d_persona=nope").share.persona).toBe("operator");
     // Scenes are routes; presets are their child data/mock selections.

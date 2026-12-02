@@ -2,18 +2,25 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-const upstreamColumns = "id::text,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,created_at,updated_at,api_key_ciphertext,api_key_nonce,egress_proxy_id::text,request_compression_algorithm,wire_protocol"
+const upstreamColumns = "id::text,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,created_at,updated_at,api_key_ciphertext,api_key_nonce,egress_proxy_id::text,request_compression_algorithm,wire_protocol,source::text"
 
 func scanUpstream(row pgx.Row) (Upstream, error) {
 	var u Upstream
-	e := row.Scan(&u.ID, &u.Name, &u.Kind, &u.BaseURL, &u.AuthStyle, &u.Hint, &u.Enabled, &u.Connect, &u.FirstByte, &u.Idle, &u.Created, &u.Updated, &u.Ciphertext, &u.Nonce, &u.EgressProxyID,
-		&u.RequestCompressionAlgorithm, &u.WireProtocol)
+	var source string
+	e := row.Scan(&u.ID, &u.Name, &u.Kind, &u.BaseURL, &u.AuthStyle, &u.Hint, &u.Enabled, &u.Connect, &u.FirstByte, &u.Idle, &u.Created, &u.Updated, &u.Ciphertext, &u.Nonce, &u.EgressProxyID, &u.RequestCompressionAlgorithm, &u.WireProtocol, &source)
+	if e == nil {
+		if e = json.Unmarshal([]byte(source), &u.Source); e == nil && u.Source.Type == "" {
+			u.Source.Type = "manual"
+		}
+	}
 	u.LastFour = u.Hint
 	u.Masked = auth.Mask(u.Hint)
 	u.Models = []Capability{}
@@ -84,11 +91,14 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 	if create && u.ID == "" {
 		u.ID = uuid.NewString()
 	}
+	if create && u.Source.Type == "" {
+		u.Source.Type = "manual"
+	}
 	models := u.Models
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,api_key_ciphertext=$11,api_key_nonce=$12,egress_proxy_id=$13,request_compression_algorithm=$14,wire_protocol=$15,updated_at=now() where id=$1 returning "
 		if create {
-			q = "insert into upstreams(id,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,api_key_ciphertext,api_key_nonce,egress_proxy_id,request_compression_algorithm,wire_protocol) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning "
+			q = "insert into upstreams(id,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,api_key_ciphertext,api_key_nonce,egress_proxy_id,request_compression_algorithm,wire_protocol,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning "
 		}
 		// A dangling binding is a field error so the API can answer 422 with
 		// details[].path instead of a bare reference failure.
@@ -106,9 +116,27 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 				}
 			}
 		}
+		if create && u.Source.Type == "hub_companion" && u.Source.HubKeyID != nil {
+			// Serialize the check with concurrent creates; the partial unique index remains the backstop.
+			if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 0))", *u.Source.HubKeyID); err != nil {
+				return err
+			}
+			var existing string
+			err := tx.QueryRow(ctx, "select id::text from upstreams where source->>'type'='hub_companion' and source->>'hub_key_id'=$1", *u.Source.HubKeyID).Scan(&existing)
+			if err == nil {
+				return &FieldError{Path: "source.hub_key_id", Reason: "HUB key is already linked to another upstream", Kind: ErrConflict}
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		source, _ := json.Marshal(u.Source)
+		args := []any{u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.Ciphertext, u.Nonce, u.EgressProxyID, u.RequestCompressionAlgorithm, u.WireProtocol}
+		if create {
+			args = append(args, source)
+		}
 		var err error
-		u, err = scanUpstream(tx.QueryRow(ctx, q+upstreamColumns, u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.Ciphertext, u.Nonce, u.EgressProxyID,
-			u.RequestCompressionAlgorithm, u.WireProtocol))
+		u, err = scanUpstream(tx.QueryRow(ctx, q+upstreamColumns, args...))
 		if err != nil {
 			return err
 		}

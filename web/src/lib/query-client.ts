@@ -30,6 +30,7 @@ export const queryKeys = {
     ["price-source-catalog", sourceId, q, vendor, sort, order] as const,
   priceRun: (runId: string) => ["price-sync-runs", runId] as const,
   keys: ["downstream-keys"] as const,
+  systemAPIKeys: ["system-api-keys"] as const,
   cores: ["cores"] as const,
   dataPlane: ["cores", "data-plane"] as const,
 };

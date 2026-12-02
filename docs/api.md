@@ -24,7 +24,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 管理 API
 
-管理 API 使用会话 Cookie，所有写请求校验 `Origin` 与 `Sec-Fetch-Site`。路径和操作：
+管理 API 默认使用会话 Cookie，Cookie 写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块提供 scoped `System API Key`：脚本或自动化以 Bearer 直接调用指定的管理端点，Bearer 请求跳过同源校验；系统 API Key 管理端点仍只接受管理员会话 Cookie。路径和操作：
 
 - `/api/auth/*`：本地登录、OIDC 登录与绑定、退出、强制下线、当前管理员和公开登录能力。
 - `/api/settings/auth`：管理员认证设置；`PUT` 使用 `revision` 前置条件，client secret 只写不读。OIDC 配置首次保存后以数据库为准，环境变量仅在该部署从未保存时生效。
@@ -34,7 +34,9 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/model-routes`：模型名称路由规则；每条规则归属一个作用域（全局，或某个上游）并带作用域内顺序，规则解析到系统模型，支持精确和 Glob。另提供 `/api/model-routes/reorder` 一次性提交某作用域的新顺序。
 - `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。上游接受可选 `wire_protocol`（`openai_chat_completions` 或 `openai_responses`）；`null` 或缺失表示沿用下游端点协议。只要仍有未声明 `protocol_conversion` 的服务中 core，写入非空值返回 `409 core_feature_unavailable`。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
 - `/api/upstreams/{id}/models/*` 提供目录查询、同步和绑定。
+- `/api/upstreams/models/fetch` 与 `/api/upstreams/{id}/models/sync` 跳过上游 `GET /v1/models` 返回的空或重复模型 ID；传输错误、非 2xx、malformed JSON 或全部条目均不可用时仍整体失败，避免坏 provider 伪造 stale 目录。
 - `/api/upstreams/{id}/model-policy`：该上游针对系统模型的默认动作、白名单和黑名单。
+- 上游 `source`：创建来源字段，记录 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 Key/listing/project 元数据；创建后不可修改，`GET /api/upstreams` 支持按 `source` 过滤。
 - `/api/prices`、`/api/price-sources` 和 `/api/price-sync-runs` 提供上游价格覆盖查询、受控价格源和报价批次管理。
 - `/api/downstream-keys`：下游 Key；明文只在创建和轮换响应出现一次。
 - `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
@@ -45,8 +47,17 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/events`：认证 SSE 通道；按 topic 下发 snapshot、replay 与 live，见下文“实时接口”。
 - `/api/audit`：审计查询。
 - `/api/data-plane-settings`：数据面开关；目前只有 `stream_usage_injection`（默认 `true`），修改写入 `system_state` 并记录审计，下一轮配置快照生效。
-
+- `/api/system-api-keys`：系统 API Key；管理员会话创建、列出和撤销，明文只在创建响应出现一次，服务端只保存 SHA-256 哈希。
 - 不提供把目录项直接暴露为下游模型的隐式 API，也不提供任意 URL 价格源。模型是全局实体；上游绑定、目录、路由和价格档案分别拥有独立边界。
+
+## 系统 API Key 与上游来源
+
+- `GET/POST /api/system-api-keys`：管理员会话列出或创建 scoped System API Key；`DELETE /api/system-api-keys/{key_id}` 撤销。创建响应包含一次 `key` 明文，列表和后续响应不回显。
+- scopes 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`；不得授予设置、认证、用户管理、核心控制或下游 Key 权限。
+- 上游 `source` 是创建时确定的 JSON 对象，`type` 取 `manual`、`hub_companion` 或 `system_api_key`；服务端根据认证路径与 HUB 元数据派生并覆盖 `type`，客户端值仅作为 HUB 提示；非法值或 `hub_companion` 缺少 `hub_key_id`/`hub_key_name` 时返回 `422`。HUB 路径携带 `hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids`、`imported`；`hub_key_id` 在有效上游中唯一，一个 HUB LLM Key 最多对应一个 Managed upstream。
+- `POST /api/upstreams`、`GET /api/upstreams` 和 `POST /api/upstreams/models/fetch` 接受管理员 Cookie 或具有相应 scope 的 System API Key；Bearer 请求跳过同源校验。Bearer 写请求仍要求 JSON 内容类型；`POST /api/upstreams` 写入审计（actor 为 `system_api_key:<key_id>`），模型发现不写审计；当前管理 API 未内置限流。
+- Bearer 审计主体为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload；服务端用已认证 Key 覆盖 `source.system_api_key_id`/`source.system_api_key_name`，并合并 HUB Key/listing 元数据。
+- 不提供配对码、token 兑换或 `/api/integrations/hub/*` 端点；System API Key 直接在 `系统 → 系统 API Key` 创建和撤销。HUB 市场、Key 创建/profile 固定和 HUB 账号凭据仍只在 userscript 中处理。
 
 ## 模型与上游绑定
 
