@@ -46,6 +46,20 @@ afterEach(() => {
 });
 
 describe("live stream engine", () => {
+  it("reconnects after the provider cleans up and remounts", () => {
+    const transport = driver();
+    const engine = createLiveEngine({ topics: TOPICS, open: transport.open });
+    engine.start();
+    engine.dispose();
+    engine.start();
+    expect(transport.connections).toHaveLength(2);
+    transport.latest().onOpen?.();
+    transport.latest().onFrame(frame("live.summary", summary(1), "snapshot"));
+    expect(engine.getState().status).toBe("live");
+    expect(engine.getState().topics["live.summary"]?.payload).toEqual(summary(1));
+    engine.dispose();
+  });
+
   it("applies snapshot, replay and live in order and resumes from the last cursor", () => {
     const transport = driver();
     const engine = createLiveEngine({ topics: TOPICS, open: transport.open });
@@ -187,6 +201,7 @@ describe("live stream engine", () => {
     expect(transport.connections).toHaveLength(2);
     expect(transport.latest().topics[0].params).toEqual({ range: "yesterday" });
     expect(transport.latest().resume).toBe("c1");
+    expect(engine.getState().topics["live.summary"]?.payload).toEqual(summary(1));
     engine.dispose();
   });
 });

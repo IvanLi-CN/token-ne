@@ -43,14 +43,17 @@ var datasets embed.FS
 
 // Billing is one normalized price set. nil means unknown; 0 means free.
 type Billing struct {
-	Input      *float64 `json:"input_usd_per_mtok"`
-	Cached     *float64 `json:"cached_input_usd_per_mtok"`
-	CacheWrite *float64 `json:"cache_write_usd_per_mtok"`
-	AudioIn    *float64 `json:"audio_input_usd_per_mtok"`
-	AudioOut   *float64 `json:"audio_output_usd_per_mtok"`
-	Reasoning  *float64 `json:"reasoning_usd_per_mtok"`
-	Output     *float64 `json:"output_usd_per_mtok"`
-	Tiers      []Tier   `json:"tiers,omitempty"`
+	Input         *float64 `json:"input_usd_per_mtok"`
+	Cached        *float64 `json:"cached_input_usd_per_mtok"`
+	CacheWrite    *float64 `json:"cache_write_usd_per_mtok"`
+	AudioIn       *float64 `json:"audio_input_usd_per_mtok"`
+	AudioOut      *float64 `json:"audio_output_usd_per_mtok"`
+	Reasoning     *float64 `json:"reasoning_usd_per_mtok"`
+	Output        *float64 `json:"output_usd_per_mtok"`
+	ImageIn       *float64 `json:"image_input_usd_per_mtok"`
+	CachedImageIn *float64 `json:"cached_image_input_usd_per_mtok"`
+	ImageOut      *float64 `json:"image_output_usd_per_mtok"`
+	Tiers         []Tier   `json:"tiers,omitempty"`
 }
 
 // Tier is a long-context price set applied once the prompt reaches the
@@ -64,6 +67,9 @@ type Tier struct {
 	AudioOut        *float64 `json:"audio_output_usd_per_mtok"`
 	Reasoning       *float64 `json:"reasoning_usd_per_mtok"`
 	Output          *float64 `json:"output_usd_per_mtok"`
+	ImageIn         *float64 `json:"image_input_usd_per_mtok"`
+	CachedImageIn   *float64 `json:"cached_image_input_usd_per_mtok"`
+	ImageOut        *float64 `json:"image_output_usd_per_mtok"`
 }
 
 // Entry is one source-model row in a versioned dataset. Vendor, released and
@@ -81,16 +87,24 @@ type Entry struct {
 	AudioOut        *float64   `json:"audio_output_usd_per_mtok"`
 	Reasoning       *float64   `json:"reasoning_usd_per_mtok"`
 	Output          *float64   `json:"output_usd_per_mtok"`
+	ImageIn         *float64   `json:"image_input_usd_per_mtok"`
+	CachedImageIn   *float64   `json:"cached_image_input_usd_per_mtok"`
+	ImageOut        *float64   `json:"image_output_usd_per_mtok"`
 	WebSearch       *float64   `json:"web_search_usd_per_call,omitempty"`
 	CacheWrite1h    *float64   `json:"cache_write_1h_usd_per_mtok,omitempty"`
 	Tiers           []Tier     `json:"tiers,omitempty"`
 	ExplicitModelID *string    `json:"explicit_model_id,omitempty"`
+	// PriceNote is a source-provided explanation of how to read this row's
+	// prices (for example peak/off-peak billing). It is display-only and never
+	// reaches a quote target or billing.
+	PriceNote string `json:"price_note,omitempty"`
 }
 
 func (e Entry) billing() Billing {
 	return Billing{
 		Input: e.Input, Cached: e.Cached, CacheWrite: e.CacheWrite,
 		AudioIn: e.AudioIn, AudioOut: e.AudioOut, Reasoning: e.Reasoning, Output: e.Output,
+		ImageIn: e.ImageIn, CachedImageIn: e.CachedImageIn, ImageOut: e.ImageOut,
 		Tiers: e.Tiers,
 	}
 }
@@ -286,11 +300,16 @@ func validateDataset(d Dataset) error {
 		if m.ExplicitModelID != nil && !validText(*m.ExplicitModelID, 256) {
 			return errors.New("price source explicit_model_id must be 1 to 256 characters")
 		}
+		if m.PriceNote != "" && (strings.TrimSpace(m.PriceNote) == "" || utf8.RuneCountInString(m.PriceNote) > 1024 || strings.ContainsFunc(m.PriceNote, unicode.IsControl)) {
+			return errors.New("price source model note must be 1 to 1024 non-control characters")
+		}
 		if m.Input == nil && m.Cached == nil && m.Output == nil && m.CacheWrite == nil &&
-			m.AudioIn == nil && m.AudioOut == nil && m.Reasoning == nil {
+			m.AudioIn == nil && m.AudioOut == nil && m.Reasoning == nil &&
+			m.ImageIn == nil && m.CachedImageIn == nil && m.ImageOut == nil {
 			return errors.New("price source model has no prices: " + m.SourceModelID)
 		}
-		for _, p := range []*float64{m.Input, m.Cached, m.CacheWrite, m.AudioIn, m.AudioOut, m.Reasoning, m.Output, m.WebSearch, m.CacheWrite1h} {
+		for _, p := range []*float64{m.Input, m.Cached, m.CacheWrite, m.AudioIn, m.AudioOut, m.Reasoning, m.Output,
+			m.ImageIn, m.CachedImageIn, m.ImageOut, m.WebSearch, m.CacheWrite1h} {
 			if p != nil && (*p < 0 || *p >= 1e8 || math.IsNaN(*p) || math.IsInf(*p, 0)) {
 				return errors.New("price source prices must be nonnegative numeric(14,6) values")
 			}
@@ -302,7 +321,8 @@ func validateDataset(d Dataset) error {
 			if i > 0 && tier.ThresholdTokens <= m.Tiers[i-1].ThresholdTokens {
 				return errors.New("price source tiers must be ordered by threshold")
 			}
-			for _, p := range []*float64{tier.Input, tier.Cached, tier.CacheWrite, tier.AudioIn, tier.AudioOut, tier.Reasoning, tier.Output} {
+			for _, p := range []*float64{tier.Input, tier.Cached, tier.CacheWrite, tier.AudioIn, tier.AudioOut, tier.Reasoning, tier.Output,
+				tier.ImageIn, tier.CachedImageIn, tier.ImageOut} {
 				if p != nil && (*p < 0 || *p >= 1e8 || math.IsNaN(*p) || math.IsInf(*p, 0)) {
 					return errors.New("price source tier prices must be nonnegative numeric(14,6) values")
 				}
@@ -469,7 +489,9 @@ func sameBilling(a *Billing, b Billing) bool {
 	if !samePrice(a.Input, b.Input) || !samePrice(a.Cached, b.Cached) ||
 		!samePrice(a.CacheWrite, b.CacheWrite) || !samePrice(a.AudioIn, b.AudioIn) ||
 		!samePrice(a.AudioOut, b.AudioOut) || !samePrice(a.Reasoning, b.Reasoning) ||
-		!samePrice(a.Output, b.Output) || len(a.Tiers) != len(b.Tiers) {
+		!samePrice(a.Output, b.Output) ||
+		!samePrice(a.ImageIn, b.ImageIn) || !samePrice(a.CachedImageIn, b.CachedImageIn) ||
+		!samePrice(a.ImageOut, b.ImageOut) || len(a.Tiers) != len(b.Tiers) {
 		return false
 	}
 	for i := range a.Tiers {
@@ -480,7 +502,10 @@ func sameBilling(a *Billing, b Billing) bool {
 			!samePrice(a.Tiers[i].AudioIn, b.Tiers[i].AudioIn) ||
 			!samePrice(a.Tiers[i].AudioOut, b.Tiers[i].AudioOut) ||
 			!samePrice(a.Tiers[i].Reasoning, b.Tiers[i].Reasoning) ||
-			!samePrice(a.Tiers[i].Output, b.Tiers[i].Output) {
+			!samePrice(a.Tiers[i].Output, b.Tiers[i].Output) ||
+			!samePrice(a.Tiers[i].ImageIn, b.Tiers[i].ImageIn) ||
+			!samePrice(a.Tiers[i].CachedImageIn, b.Tiers[i].CachedImageIn) ||
+			!samePrice(a.Tiers[i].ImageOut, b.Tiers[i].ImageOut) {
 			return false
 		}
 	}
@@ -509,14 +534,17 @@ func mergeBilling(current *Billing, proposed Billing) Billing {
 		return cur
 	}
 	out := Billing{
-		Input:      pick(proposed.Input, current.Input),
-		Cached:     pick(proposed.Cached, current.Cached),
-		CacheWrite: pick(proposed.CacheWrite, current.CacheWrite),
-		AudioIn:    pick(proposed.AudioIn, current.AudioIn),
-		AudioOut:   pick(proposed.AudioOut, current.AudioOut),
-		Reasoning:  pick(proposed.Reasoning, current.Reasoning),
-		Output:     pick(proposed.Output, current.Output),
-		Tiers:      proposed.Tiers,
+		Input:         pick(proposed.Input, current.Input),
+		Cached:        pick(proposed.Cached, current.Cached),
+		CacheWrite:    pick(proposed.CacheWrite, current.CacheWrite),
+		AudioIn:       pick(proposed.AudioIn, current.AudioIn),
+		AudioOut:      pick(proposed.AudioOut, current.AudioOut),
+		Reasoning:     pick(proposed.Reasoning, current.Reasoning),
+		Output:        pick(proposed.Output, current.Output),
+		ImageIn:       pick(proposed.ImageIn, current.ImageIn),
+		CachedImageIn: pick(proposed.CachedImageIn, current.CachedImageIn),
+		ImageOut:      pick(proposed.ImageOut, current.ImageOut),
+		Tiers:         proposed.Tiers,
 	}
 	if len(out.Tiers) == 0 && len(current.Tiers) > 0 {
 		out.Tiers = current.Tiers

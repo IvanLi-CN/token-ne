@@ -1,31 +1,173 @@
 @import "tailwindcss";
 
+/* Registered so a theme switch interpolates every surface token instead of
+   snapping, and so all components share one curve. */
+@property --surface {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #eaf2f8;
+}
+@property --surface-raised {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ddeaf4;
+}
+@property --panel {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f8fbfd;
+}
+@property --fg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10202c;
+}
+@property --muted {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #55697a;
+}
+@property --border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c8dbe9;
+}
+@property --border-quiet {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #dbe8f2;
+}
+@property --control-border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #8098a9;
+}
+@property --primary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0b5a84;
+}
+@property --primary-soft {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #d6eaf8;
+}
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c24e2c;
+}
+@property --warning {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #88620a;
+}
+@property --error {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #b02a2a;
+}
+@property --success {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #17705e;
+}
+@property --fill {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0b5a84;
+}
+@property --tooltip-bg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10202c;
+}
+@property --tooltip-fg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f2f8fd;
+}
+@property --tooltip-border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #2c4457;
+}
+@property --series-1 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0b5a84;
+}
+@property --series-2 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0f7a63;
+}
+@property --series-3 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a06f00;
+}
+@property --series-4 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c24e2c;
+}
+@property --series-5 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #3a5fa8;
+}
+@property --stat-tint {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 9%;
+}
+
 :root {
   color-scheme: light;
-  --surface: oklch(98.7% 0.006 255);
-  --surface-raised: oklch(95.2% 0.01 255);
-  --panel: oklch(98% 0.007 255);
-  --fg: oklch(27.2% 0.02 260);
-  --muted: #5b6577;
-  --border: oklch(90.1% 0.015 257);
-  --border-quiet: #e7ebf2;
-  --control-border: #8590a3;
+  --surface: #eaf2f8;
+  --surface-raised: #ddeaf4;
+  --panel: #f8fbfd;
+  --fg: #10202c;
+  --muted: #55697a;
+  --border: #c8dbe9;
+  --border-quiet: #dbe8f2;
+  --control-border: #8098a9;
   --card-bg: color-mix(in srgb, var(--surface) 88%, var(--surface-raised));
-  --primary: #1466d8;
-  --primary-soft: #e7efff;
-  --accent: #c67927;
-  --warning: #8a5f0d;
-  --error: #bd3c36;
-  --success: #227a45;
-  --on-primary: #ffffff;
+  --primary: #0b5a84;
+  --primary-soft: #d6eaf8;
+  --accent: #c24e2c;
+  --warning: #88620a;
+  --error: #b02a2a;
+  --success: #256b2b;
+  --on-fill: #ffffff;
+  --fill: #0b5a84;
+  --danger-fill: #b83a33;
+  --accent-fill: #b3472a;
+  /* Five data hues: metric families and categories, never prose. */
+  --series-1: #0b5a84;
+  --series-2: #0f7a63;
+  --series-3: #a06f00;
+  --series-4: #c24e2c;
+  --series-5: #3a5fa8;
   /* Tooltips stay dark in both themes: a light bubble reads as a stray panel. */
-  --tooltip-bg: oklch(30% 0.02 260);
-  --tooltip-fg: #f4f7fd;
-  --tooltip-border: oklch(38% 0.02 260);
+  --tooltip-bg: #10202c;
+  --tooltip-fg: #f2f8fd;
+  --tooltip-border: #2c4457;
   --mono: "SFMono-Regular", Consolas, monospace;
-  --radius-control: 10px;
-  --radius-card: 14px;
+  --radius-control: 12px;
+  --radius-card: 20px;
   --radius-pill: 999px;
+  --stat-tint: 9%;
+  --theme-switch-duration: 520ms;
+  --theme-switch-ease: cubic-bezier(0.45, 0, 0.55, 1);
+  transition-property:
+    --surface, --surface-raised, --panel, --fg, --muted, --border,
+    --border-quiet, --control-border, --primary, --primary-soft, --accent, --warning,
+    --error, --success, --fill, --tooltip-bg, --tooltip-fg, --tooltip-border,
+    --series-1, --series-2, --series-3, --series-4, --series-5, --stat-tint;
+  transition-duration: var(--theme-switch-duration);
+  transition-timing-function: var(--theme-switch-ease);
   font-family: Inter, "Noto Sans SC", system-ui, -apple-system, sans-serif;
   font-size: 16px;
   font-synthesis: none;
@@ -35,25 +177,31 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface: #151b28;
-  --surface-raised: #1c2433;
-  --panel: #1e2737;
-  --fg: #e7ecf6;
-  --muted: #a2aec2;
-  --border: #344057;
-  --border-quiet: #2b3548;
-  --control-border: #5a6a88;
+  --surface: #0a1520;
+  --surface-raised: #142231;
+  --panel: #0f1c28;
+  --fg: #e4eff8;
+  --muted: #9fb2c4;
+  --border: #2a4053;
+  --border-quiet: #213545;
+  --control-border: #5b7791;
   --card-bg: color-mix(in srgb, var(--surface) 88%, var(--surface-raised));
-  --primary: #8aafff;
-  --primary-soft: #253756;
-  --accent: #e8ab65;
-  --warning: #eac16a;
-  --error: #ff9990;
-  --success: #57c184;
-  --on-primary: #192541;
-  --tooltip-bg: #2b3548;
-  --tooltip-fg: #e7ecf6;
-  --tooltip-border: #3d4a63;
+  --primary: #78c6ff;
+  --primary-soft: #16344a;
+  --accent: #ff9f7e;
+  --warning: #e8c477;
+  --error: #ff9d97;
+  --success: #84d98f;
+  --fill: #2277a8;
+  --series-1: #78c6ff;
+  --series-2: #6fd3b6;
+  --series-3: #e8c477;
+  --series-4: #ff9f7e;
+  --series-5: #9db8ff;
+  --stat-tint: 15%;
+  --tooltip-bg: #16283a;
+  --tooltip-fg: #e4eff8;
+  --tooltip-border: #2f4b62;
 }
 @theme inline {
   --color-surface: var(--surface);
@@ -64,6 +212,35 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-error: var(--error);
+}
+/* A component may not run its own colour transition while the theme tokens do:
+   that is what makes one card finish before another. */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition-duration: 0ms !important;
+  transition-delay: 0ms !important;
+}
+/* The blend also softens: blur peaks while the tokens cross, then resolves. */
+html.theme-switching .app-shell,
+html.theme-switching .login-layout {
+  animation: theme-switch-soften var(--theme-switch-duration) ease-in-out;
+}
+@keyframes theme-switch-soften {
+  0% {
+    filter: blur(0);
+  }
+  40% {
+    filter: blur(4px);
+  }
+  100% {
+    filter: blur(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    transition: none;
+  }
 }
 * {
   box-sizing: border-box;
@@ -165,7 +342,12 @@ h3 {
       color-mix(in srgb, var(--primary) 5%, transparent),
       transparent 45%
     ),
-    radial-gradient(ellipse at 95% 20%, #f08b7510, transparent 40%), var(--surface);
+    radial-gradient(
+      ellipse at 95% 20%,
+      color-mix(in srgb, var(--accent) 7%, transparent),
+      transparent 40%
+    ),
+    var(--surface);
 }
 .app-shell {
   display: flex;
@@ -384,12 +566,12 @@ h3 {
     border-color 150ms;
 }
 .button-primary {
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--fill);
+  color: var(--on-fill);
   box-shadow: 0 2px 5px #17294b14;
 }
 .button-primary:hover {
-  background: color-mix(in srgb, var(--primary) 88%, var(--fg));
+  background: color-mix(in srgb, var(--fill) 86%, #000000);
 }
 .button-secondary {
   color: var(--fg);
@@ -436,8 +618,8 @@ tr[aria-grabbed="true"] {
   opacity: 0.6;
 }
 .button-danger {
-  color: var(--surface);
-  background: var(--error);
+  color: var(--on-fill);
+  background: var(--danger-fill);
 }
 .control-pill,
 .command-open {
@@ -643,7 +825,7 @@ kbd {
   border-top: 1px solid var(--border-quiet);
   padding: 20px 12px;
   background: color-mix(in srgb, var(--surface-raised) 30%, transparent);
-  border-radius: 0 0 14px 14px;
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
 }
 .stats-strip > div {
   flex: 1;
@@ -666,6 +848,41 @@ kbd {
   color: var(--muted);
   margin-left: 8px;
   white-space: nowrap;
+}
+/* Data colour roles: a hue marks a metric family or a category; prose stays
+   ink. Status still carries text, so colour is never the only signal. */
+.series-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.stats-strip.stats-strip-tinted {
+  gap: 8px;
+  padding: 12px;
+  border-top: 0;
+}
+.stats-strip.stats-strip-tinted > div {
+  border-right: 0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--stat-color, var(--primary)) var(--stat-tint), transparent);
+}
+.stats-strip-tinted > div::before {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 3px;
+  margin-bottom: 10px;
+  border-radius: 2px;
+  background: var(--stat-color, var(--primary));
+}
+/* 12px labels on a tinted cell: strengthen the ink to stay above AA. */
+.stats-strip-tinted dt {
+  color: color-mix(in srgb, var(--fg) 25%, var(--muted));
 }
 .badge {
   display: inline-flex;
@@ -1022,7 +1239,7 @@ kbd {
 @keyframes anchor-card-focus-glow {
   0%,
   100% {
-    box-shadow: 0 10px 24px #18294309;
+    box-shadow: 0 14px 36px color-mix(in srgb, var(--primary) 9%, transparent);
   }
   40% {
     box-shadow:
@@ -1082,6 +1299,62 @@ kbd {
 .mobile-drawer[data-state="closed"] {
   animation: mobile-nav-slide-out 120ms cubic-bezier(0.4, 0, 1, 1);
 }
+/* ------------------------------------------------------------------ Ice
+   Pale ice ground, ocean-blue primary, coral signal, five data hues. Surfaces
+   float on soft shadows; the active nav chip and key figures carry the primary. */
+.shell-header {
+  border-bottom-color: transparent;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.command-nav {
+  background: color-mix(in srgb, var(--surface) 55%, var(--panel));
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-quiet);
+}
+.command-link.active {
+  background: var(--fill);
+  border-color: transparent;
+  color: var(--on-fill);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--fill) 26%, transparent);
+}
+.command-link:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.command-link.active:hover {
+  background: color-mix(in srgb, var(--fill) 86%, #000000);
+  color: var(--on-fill);
+}
+.brand-mark {
+  background: var(--fill);
+  border-color: transparent;
+  color: var(--on-fill);
+  border-radius: 14px;
+}
+.surface-card {
+  border-color: transparent;
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.panel-heading {
+  background: color-mix(in srgb, var(--primary) 4%, transparent);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+.stats-strip {
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+.summary-value {
+  color: var(--primary);
+  font-weight: 600;
+}
+.button-primary {
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+.range-control button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--metric-hue, var(--primary)) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--metric-hue, var(--primary)) 40%, transparent);
+  color: var(--fg);
+}
+
 @media (min-width: 1280px) {
   .system-sidebar {
     position: sticky;
@@ -1769,7 +2042,7 @@ th {
   justify-content: flex-start;
   width: 2.5rem;
   height: 1.5rem;
-  margin-top: 0.1rem;
+  margin-top: 0.5rem;
   padding: 0.15rem;
   border: 1px solid var(--control-border);
   border-radius: 999px;
@@ -1781,8 +2054,8 @@ th {
 }
 .switch.is-on {
   justify-content: flex-end;
-  border-color: var(--primary);
-  background: var(--primary);
+  border-color: var(--fill);
+  background: var(--fill);
 }
 .switch:disabled {
   cursor: progress;
@@ -1796,7 +2069,7 @@ th {
   width: 1.125rem;
   height: 1.125rem;
   border-radius: 50%;
-  background: var(--surface);
+  background: var(--on-fill);
   box-shadow: 0 1px 2px #00000033;
 }
 .price-identity {
@@ -1844,6 +2117,13 @@ th {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.15rem 1.4rem;
   align-items: baseline;
+}
+.price-row-note {
+  grid-column: 2 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 .price-group {
   margin: 0;
@@ -1980,10 +2260,14 @@ th {
     grid-template-columns: minmax(0, 1fr) 2.75rem;
     min-height: 5.6rem;
   }
+  .price-row-note {
+    grid-column: 1;
+  }
   .switch {
     grid-column: 2;
     grid-row: 1 / span 2;
     justify-self: end;
+    margin-top: 0.1rem;
   }
   .price-identity,
   .price-groups {
@@ -2660,8 +2944,8 @@ th {
   min-width: 18px;
   border-radius: 999px;
   font-size: 10px;
-  color: var(--on-primary);
-  background: var(--primary);
+  color: var(--on-fill);
+  background: var(--fill);
   overflow: hidden;
   white-space: nowrap;
 }
@@ -2676,11 +2960,11 @@ th {
   );
 }
 .live-lane-bar.is-requesting {
-  background: color-mix(in srgb, var(--accent) 78%, var(--surface));
-  color: var(--fg);
+  background: var(--accent-fill);
+  color: var(--on-fill);
 }
 .live-lane-bar.is-responding {
-  background: var(--primary);
+  background: var(--fill);
 }
 .live-empty-inline {
   padding: 12px 0;
@@ -2728,16 +3012,37 @@ th {
 }
 .live-conversation-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 14px;
 }
 .live-conversation {
   display: grid;
   gap: 10px;
+  min-width: 0;
   border: 1px solid var(--border-quiet);
   border-radius: 14px;
   padding: 14px;
   background: color-mix(in srgb, var(--surface-raised) 22%, transparent);
+}
+.live-conversation > * {
+  min-width: 0;
+}
+.live-conversation-virtual {
+  position: relative;
+  width: 100%;
+}
+.live-conversation-row {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: grid;
+  gap: 14px;
+  padding-bottom: 14px;
+}
+.adaptive-value {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
 }
 .live-conversation h3 {
   font-size: 14px;

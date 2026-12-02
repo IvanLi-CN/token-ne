@@ -1,6 +1,6 @@
 use crate::{
     proxy::{
-        body::{BodyError, RequestBody},
+        body::{BodyError, MultipartBody, ProxyBody, RequestBody, read_raw},
         commit::ForwardingObserver,
         retry::{self, ForwardRequest},
         routing,
@@ -59,6 +59,9 @@ pub fn router(state: ServerState) -> Router {
         .route("/v1/chat/completions", post(inference))
         .route("/v1/responses", post(inference))
         .route("/v1/embeddings", post(inference))
+        .route("/v1/images/generations", post(image))
+        .route("/v1/images/edits", post(image))
+        .route("/v1/images/variations", post(image_variations))
         .route("/v1/models", get(models))
         .route("/v1/models/{model}", get(model))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
@@ -149,7 +152,7 @@ async fn authenticate(State(state): State<ServerState>, mut req: Request, next: 
         key_index,
         started,
     });
-    state.core.requests_total.fetch_add(1, Ordering::Relaxed);
+    state.core.count_request(req.uri().path());
     let response = next.run(req).await;
     let (parts, body) = response.into_parts();
     let stream = body.into_data_stream().map(move |chunk| {
@@ -506,22 +509,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable"),
     };
     let Some(resolution) = routing::resolve(config, &body.model) else {
-        // A 404 has two very different causes and they need separating. When the
-        // config carries no routing capability this reader cannot resolve names
-        // at all — during a rolling upgrade the control plane renders that shape
-        // for cores predating `position`, so a burst here means the fleet is
-        // mid-rollout, not that callers are misspelling model names.
-        state
-            .core
-            .model_not_found_total
-            .fetch_add(1, Ordering::Relaxed);
-        if !config.features.model_name_routing {
-            state
-                .core
-                .route_table_absent_total
-                .fetch_add(1, Ordering::Relaxed);
-        }
-        return api_error(StatusCode::NOT_FOUND, "model_not_found");
+        return model_not_found(&state, config);
     };
     // 权限检查使用解析后的全局 Model ID，别名不能绕过 Key 的模型白名单。
     if !routing::allowed(
@@ -553,6 +541,136 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     });
     retry::forward(ForwardRequest {
         parts,
+        body: body.into(),
+        config,
+        options: &state.core.options.validation,
+        model: resolution.model,
+        key_id: &config.downstream_keys[auth.key_index].id,
+        candidates,
+        started: auth.started,
+        observer: state.forwarding_observer,
+        prompt_cache_key,
+        live,
+        image: false,
+    })
+    .await
+}
+
+/// 名称未命中模型目录/路由规则的 404。
+/// 关闭名称路由能力时同时计 `route_table_absent_total`：滚动升级中控制面为旧核心
+/// 渲染无规则快照，突发 404 是实例落后，而不是调用方拼错模型名。
+fn model_not_found(state: &ServerState, config: &crate::config::Config) -> Response {
+    state
+        .core
+        .model_not_found_total
+        .fetch_add(1, Ordering::Relaxed);
+    if !config.features.model_name_routing {
+        state
+            .core
+            .route_table_absent_total
+            .fetch_add(1, Ordering::Relaxed);
+    }
+    api_error(StatusCode::NOT_FOUND, "model_not_found")
+}
+
+/// 生图端点：generations 只接受 JSON，edits 接受 JSON 或 multipart。
+/// 与 chat 共用模型解析、Key 白名单、候选顺序与绑定改写，但只执行一次上游尝试。
+async fn image(State(state): State<ServerState>, req: Request) -> Response {
+    let auth = req
+        .extensions()
+        .get::<Authenticated>()
+        .expect("auth middleware")
+        .clone();
+    let config = &auth.snapshot.config;
+    // 能力关闭时必须在读取/解析请求体前拒绝，也不能进入上游选择。
+    if !config.features.images {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let generations = req.uri().path() == "/v1/images/generations";
+    let (mut parts, body) = req.into_parts();
+    let content_type = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let media = content_type
+        .split(';')
+        .next()
+        .map(str::trim)
+        .unwrap_or_default();
+    let json = media.eq_ignore_ascii_case("application/json");
+    let multipart = media.eq_ignore_ascii_case("multipart/form-data");
+    if (generations && !json) || (!generations && !json && !multipart) {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let deadline = auth.started + Duration::from_millis(config.limits.request_max_duration_ms);
+    let limit = config.limits.image_max_request_body_bytes as usize;
+    let bytes = match tokio::time::timeout_at(deadline, read_raw(body, limit)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(BodyError::TooLarge)) => {
+            return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+        }
+        Ok(Err(_)) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+        Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable"),
+    };
+    let body = if multipart {
+        let Ok(body) = MultipartBody::parse(&content_type, bytes) else {
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        };
+        // boundary 已重新生成，Content-Type 必须同步，否则上游按旧 boundary 解析失败。
+        let Ok(value) = body.content_type().parse() else {
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        };
+        parts.headers.insert(header::CONTENT_TYPE, value);
+        ProxyBody::Multipart(body)
+    } else {
+        let Ok(body) = RequestBody::parse(bytes) else {
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        };
+        if !body.value.get("prompt").is_some_and(Value::is_string) {
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
+        if !generations
+            && !body
+                .value
+                .get("images")
+                .and_then(Value::as_array)
+                .is_some_and(|images| !images.is_empty())
+        {
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
+        body.into()
+    };
+    let Some(resolution) = routing::resolve(config, body.model()) else {
+        return model_not_found(&state, config);
+    };
+    if !routing::allowed(
+        &config.downstream_keys[auth.key_index],
+        &resolution.model.model_id,
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
+    }
+    let candidates =
+        routing::candidates(config, &resolution.model.model_id, resolution.upstream_id);
+    let prompt_cache_key = body.prompt_cache_key();
+    let request_id = parts
+        .headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let live = state.core.live.register(crate::live::ActiveRequest {
+        request_id,
+        downstream_key_id: Some(config.downstream_keys[auth.key_index].id.clone()),
+        prompt_cache_key: prompt_cache_key.clone(),
+        requested_model: Some(body.model().to_owned()),
+        resolved_model: Some(resolution.model.model_id.clone()),
+        request_bytes: body.len() as u64,
+        started_at: chrono::Utc::now(),
+    });
+    retry::forward(ForwardRequest {
+        parts,
         body,
         config,
         options: &state.core.options.validation,
@@ -563,8 +681,18 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         observer: state.forwarding_observer,
         prompt_cache_key,
         live,
+        image: true,
     })
     .await
+}
+
+// OpenAI 已把 variations 标记为退役；该路径永远不转发到上游。
+async fn image_variations() -> Response {
+    api_error_with_type(
+        StatusCode::GONE,
+        "invalid_request_error",
+        "endpoint_retired",
+    )
 }
 // 未实现的 /v1 端点与错误方法必须显式拒绝，不能落入 SPA 静态路由或静默透传。
 async fn unknown_endpoint() -> Response {

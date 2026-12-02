@@ -40,6 +40,15 @@ pub struct UsageEvent {
     pub text_output_tokens: Option<u64>,
     pub input_tokens: Option<u64>,
     pub cached_input_tokens: Option<u64>,
+    /// 图像输入（不含缓存图像输入）。
+    #[serde(default)]
+    pub image_input_tokens: Option<u64>,
+    /// 缓存图像输入；provider 不报告该分区时为空。
+    #[serde(default)]
+    pub cached_image_input_tokens: Option<u64>,
+    /// 图像输出；流式生图顶层 `output_tokens` 计入这里。
+    #[serde(default)]
+    pub image_output_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
     pub audio_input_tokens: Option<u64>,
     pub audio_output_tokens: Option<u64>,
@@ -117,6 +126,9 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         text_output_tokens: tokens.text_output,
         input_tokens: tokens.input,
         cached_input_tokens: tokens.cached_input,
+        image_input_tokens: tokens.image_input,
+        cached_image_input_tokens: tokens.cached_image_input,
+        image_output_tokens: tokens.image_output,
         cache_write_tokens: tokens.cache_write,
         audio_input_tokens: tokens.audio_input,
         audio_output_tokens: tokens.audio_output,

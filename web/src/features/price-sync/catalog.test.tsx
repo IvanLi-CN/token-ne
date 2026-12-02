@@ -106,6 +106,16 @@ afterEach(() => {
 });
 
 describe("price source catalog switches", () => {
+  it("renders the source-provided price note", async () => {
+    const calls = { install: [] as string[][], unsync: [] as string[][] };
+    mock(
+      catalogHandler([sourceModel({ price_note: "官方峰谷计价：谷时价为标准价的一半。" })], calls),
+    );
+    mount();
+
+    expect(await screen.findByText("官方峰谷计价：谷时价为标准价的一半。")).toBeTruthy();
+  });
+
   it("renders a synced row off once its global model is deleted and installs on demand", async () => {
     const calls = { install: [] as string[][], unsync: [] as string[][] };
     const fetch = mock(

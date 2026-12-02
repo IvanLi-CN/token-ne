@@ -212,6 +212,9 @@ export interface PriceTier {
   audio_output_usd_per_mtok: number | null;
   reasoning_usd_per_mtok: number | null;
   output_usd_per_mtok: number | null;
+  image_input_usd_per_mtok: number | null;
+  cached_image_input_usd_per_mtok: number | null;
+  image_output_usd_per_mtok: number | null;
 }
 export interface Billing {
   input_usd_per_mtok: number | null;
@@ -220,6 +223,9 @@ export interface Billing {
   audio_input_usd_per_mtok?: number | null;
   audio_output_usd_per_mtok?: number | null;
   reasoning_usd_per_mtok?: number | null;
+  image_input_usd_per_mtok?: number | null;
+  cached_image_input_usd_per_mtok?: number | null;
+  image_output_usd_per_mtok?: number | null;
   output_usd_per_mtok: number | null;
   tiers?: PriceTier[];
 }
@@ -481,6 +487,7 @@ export interface SourceModel {
   synced: boolean;
   web_search_usd_per_call?: number | null;
   cache_write_1h_usd_per_mtok?: number | null;
+  price_note?: string;
 }
 
 export interface PriceSourceCatalog {

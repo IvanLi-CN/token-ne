@@ -49,6 +49,8 @@ Caddy 管理面仅监听 `/run/caddy/admin.sock`，通过卷与 API 共享，不
 | `CONTROL_PLANE_URL` | 可选，默认 `http://api:8080`；控制面在编排网络内对 core 暴露的地址，裸金属 core 改成实际可达地址。该值也用于已存在实例的用量上报地址，修改后需要重建 core 才与创建时环境一致 |
 | `CORE_SPOOL_DIR` | 可选；按实例覆盖 usage spool 目录，留空使用容器默认 `/var/lib/token-ne/state/spool` |
 | `STREAM_USAGE_INJECTION` | 数据面开关的默认值，默认 `true`；Cores 页保存的选择写入 `system_state` 并优先于此变量 |
+| `IMAGE_GENERATION_ENABLED` | 生图能力部署开关，默认 `false`；开启后只向 `/internal/v1/meta` 声明 `images` 能力的 core 发布 `features.images=true`，未声明能力的 core 保持权重 0 |
+| `IMAGE_MAX_REQUEST_BODY_BYTES`、`IMAGE_FIRST_BYTE_TIMEOUT_MS`、`IMAGE_IDLE_TIMEOUT_MS`、`IMAGE_NONSTREAM_INSPECT_BYTES`、`IMAGE_SSE_EVENT_BYTES` | 生图限额，默认 `134217728`、`300000`、`300000`、`67108864`、`67108864`；控制面加载时校验范围并写入快照 |
 | `CORE_AUTO_PRUNE` | 可选，默认 `true`；`false` 关闭淘汰实例的自动销毁。开关不是门禁公式的一部分：门禁是「部署 `completed`、权重 0、已排水并停止、排水后的 `status` 观测为 spool 清零、且自实例停止与 `completed` 中较晚者起经过宽限期」 |
 | `CORE_AUTO_PRUNE_GRACE_SECONDS` | 可选，默认 `300`；销毁前的宽限期。回滚窗口从淘汰部署 `completed` 起算，到实例容器与状态目录实际删除为止 |
 | `CORE_AUTO_PRUNE_MAX_AGE_SECONDS` | 可选，默认 `86400`；自实例停止起算。超时仍未清零时标记 `cleanup_blocked` 并告警，保留容器与状态目录，停止自动重启与自动重试；事后清零则清除标记并重新进入删除候选 |

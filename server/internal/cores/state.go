@@ -56,6 +56,16 @@ func drainDecision(i instanceRow, now time.Time, timeout time.Duration) string {
 	}
 	return "stop"
 }
+
+// drainObservationSQL records one drain-time status poll. The bigint/integer
+// casts are load-bearing: without them PostgreSQL infers $3 from both the
+// spool_unacked bigint column and the integer literal in $3>0, then rejects
+// the statement with SQLSTATE 42P08.
+const drainObservationSQL = `update core_instances set inflight=$2::int,spool_unacked=$3::bigint,zero_samples=$4::int,observed_at=now(),control_status=$5,
+ spool_zero_at=case when $3::bigint>0 then null when $6::timestamptz is not null then $6 else spool_zero_at end,
+ cleanup_blocked_at=case when $6::timestamptz is not null then null else cleanup_blocked_at end
+ where id=$1 and state='draining'`
+
 func (r *Runtime) observeDrains(ctx context.Context) error {
 	r.deployMu.Lock()
 	defer r.deployMu.Unlock()
@@ -88,10 +98,7 @@ func (r *Runtime) observeDrains(ctx context.Context) error {
 		// zero inflight here is a valid zero proof; a nonzero one invalidates an
 		// earlier proof and a zero lifts a cleanup block.
 		zeroAt := spoolProof(i.DrainStarted, status, now)
-		if _, e = r.database().Exec(ctx, `update core_instances set inflight=$2,spool_unacked=$3,zero_samples=$4,observed_at=now(),control_status=$5,
- spool_zero_at=case when $3>0 then null when $6::timestamptz is not null then $6 else spool_zero_at end,
- cleanup_blocked_at=case when $6::timestamptz is not null then null else cleanup_blocked_at end
- where id=$1 and state='draining'`, i.ID, i.Inflight, *i.Spool, i.ZeroSamples, raw, zeroAt); e != nil {
+		if _, e = r.database().Exec(ctx, drainObservationSQL, i.ID, i.Inflight, *i.Spool, i.ZeroSamples, raw, zeroAt); e != nil {
 			return e
 		}
 		if drainDecision(i, now, 30*time.Minute) == "stop" {

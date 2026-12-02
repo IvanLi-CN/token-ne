@@ -339,6 +339,17 @@ export function PriceSourceCatalogSection() {
                       <span>音频</span>
                       <Money value={row.billing.audio_input_usd_per_mtok} label="音频输入价格" />
                     </dd>
+                    <dd>
+                      <span>图像</span>
+                      <Money value={row.billing.image_input_usd_per_mtok} label="图像输入价格" />
+                    </dd>
+                    <dd>
+                      <span>缓存图像</span>
+                      <Money
+                        value={row.billing.cached_image_input_usd_per_mtok}
+                        label="缓存图像输入价格"
+                      />
+                    </dd>
                   </dl>
                   <dl className="price-group">
                     <dt>按量 · 输出</dt>
@@ -353,6 +364,10 @@ export function PriceSourceCatalogSection() {
                     <dd>
                       <span>音频</span>
                       <Money value={row.billing.audio_output_usd_per_mtok} label="音频输出价格" />
+                    </dd>
+                    <dd>
+                      <span>图像</span>
+                      <Money value={row.billing.image_output_usd_per_mtok} label="图像输出价格" />
                     </dd>
                   </dl>
                   <dl className="price-group">
@@ -407,6 +422,7 @@ export function PriceSourceCatalogSection() {
                 >
                   <span className="switch-thumb" aria-hidden="true" />
                 </button>
+                {row.price_note && <p className="price-row-note">{row.price_note}</p>}
               </li>
             ))}
           </ul>

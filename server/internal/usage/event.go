@@ -56,13 +56,20 @@ type Event struct {
 	CacheWriteTokens    *int64  `json:"cache_write_tokens"`
 	AudioInputTokens    *int64  `json:"audio_input_tokens"`
 	AudioOutputTokens   *int64  `json:"audio_output_tokens"`
-	OutputTokens        *int64  `json:"output_tokens"`
-	ReasoningTokens     *int64  `json:"reasoning_tokens"`
-	TotalTokens         *int64  `json:"total_tokens"`
-	TTFT                *int    `json:"ttft_ms"`
-	AttemptTTFB         *int    `json:"attempt_ttfb_ms"`
-	Duration            *int    `json:"duration_ms"`
-	AttemptDuration     *int    `json:"attempt_duration_ms"`
+	// Image token dimensions are independent of the text dimensions. Image
+	// input excludes cached image input, so each dimension bills at its own
+	// rate. cached_image_input_tokens stays null when the provider reports no
+	// cached image partition.
+	ImageInputTokens       *int64 `json:"image_input_tokens"`
+	CachedImageInputTokens *int64 `json:"cached_image_input_tokens"`
+	ImageOutputTokens      *int64 `json:"image_output_tokens"`
+	OutputTokens           *int64 `json:"output_tokens"`
+	ReasoningTokens        *int64 `json:"reasoning_tokens"`
+	TotalTokens            *int64 `json:"total_tokens"`
+	TTFT                   *int   `json:"ttft_ms"`
+	AttemptTTFB            *int   `json:"attempt_ttfb_ms"`
+	Duration               *int   `json:"duration_ms"`
+	AttemptDuration        *int   `json:"attempt_duration_ms"`
 	// UpstreamTTFB and UpstreamDuration are deprecated v1 aliases. The core
 	// dual-writes them with the attempt_* fields; ingest prefers attempt_*.
 	UpstreamTTFB     *int   `json:"upstream_ttfb_ms"`
@@ -297,6 +304,8 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 		{"input_tokens", e.InputTokens}, {"cached_input_tokens", e.CachedInputTokens},
 		{"cache_write_tokens", e.CacheWriteTokens}, {"audio_input_tokens", e.AudioInputTokens},
 		{"audio_output_tokens", e.AudioOutputTokens}, {"output_tokens", e.OutputTokens},
+		{"image_input_tokens", e.ImageInputTokens}, {"cached_image_input_tokens", e.CachedImageInputTokens},
+		{"image_output_tokens", e.ImageOutputTokens},
 		{"reasoning_tokens", e.ReasoningTokens}, {"total_tokens", e.TotalTokens},
 		{"request_bytes", e.RequestBytes}, {"response_bytes", e.ResponseBytes},
 	} {

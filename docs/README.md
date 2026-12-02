@@ -23,6 +23,7 @@
 - [HUB Companion Spec](./specs/hub-companion/SPEC.md)：HUB 市场检索、Key 生命周期、上游快捷创建、System API Key、上游来源与安全边界。
 - [HUB Companion 设计](./specs/hub-companion/DESIGN.md)：userscript 伴生客户端架构、HUB GraphQL/REST 用法、token-ne 集成 API、威胁模型与失败恢复。
 - [实时管理界面 Spec](./specs/realtime-dashboard/SPEC.md)：单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界。
+- [生图能力 Spec](./specs/image-generation/SPEC.md)：OpenAI Images API、Responses image tool、图像 token 维度与价格列。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
 - [管理员 OIDC 登录 Runbook](./runbooks/admin-oidc.md)：Authelia client、首次绑定、私有 CA、强制下线和 break-glass。
 - [核心升级与回滚 Runbook](./runbooks/upgrade.md)：多版本切换、状态码策略和配置紧急恢复的操作步骤。

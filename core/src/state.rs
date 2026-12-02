@@ -66,6 +66,8 @@ pub struct CoreState {
     keys: Mutex<HashMap<String, u64>>,
     pub signature_invalid_total: AtomicU64,
     pub requests_total: AtomicU64,
+    /// 按端点标签分类的请求计数；顺序与 `telemetry::ENDPOINTS` 一致。
+    pub endpoint_requests: [AtomicU64; crate::telemetry::ENDPOINTS.len()],
     /// Requests whose name matched neither a route rule nor a system model.
     /// Distinct from `model_not_allowed`, which means the name resolved but the
     /// key may not use it.
@@ -92,6 +94,7 @@ impl CoreState {
             keys: Mutex::new(HashMap::new()),
             signature_invalid_total: AtomicU64::new(0),
             requests_total: AtomicU64::new(0),
+            endpoint_requests: std::array::from_fn(|_| AtomicU64::new(0)),
             model_not_found_total: AtomicU64::new(0),
             route_table_absent_total: AtomicU64::new(0),
             spool: Mutex::new(None),
@@ -103,6 +106,13 @@ impl CoreState {
     }
     pub fn live_snapshot(&self) -> LiveSnapshot {
         self.live.snapshot()
+    }
+    /// 认证通过即计一次数据面请求，并按端点标签分开累计。
+    pub fn count_request(&self, path: &str) {
+        self.requests_total.fetch_add(1, Ordering::Relaxed);
+        if let Some(index) = crate::telemetry::endpoint_index(path) {
+            self.endpoint_requests[index].fetch_add(1, Ordering::Relaxed);
+        }
     }
     pub fn attach_spool(&self, spool: Arc<Spool>) {
         *self.spool.lock().expect("spool lock poisoned") = Some(spool);

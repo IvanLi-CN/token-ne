@@ -1,5 +1,5 @@
 import { Activity } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import {
   CartesianGrid,
@@ -13,6 +13,7 @@ import {
 import { Button, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveEngine, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveTimeseriesPoint } from "./contract";
 import {
@@ -31,7 +32,6 @@ import {
   displayAge,
   displayBytes,
   displayPercent,
-  displayRate,
   liveStatusMeta,
   metricLabel,
   phaseMeta,
@@ -399,17 +399,17 @@ export function KpiSection({
             <dl className="readout-grid">
               <Readout
                 label="请求数"
-                value={displayNumber(totals.requests)}
+                value={<AdaptiveValue value={totals.requests} />}
                 comparison={comparisons.requests}
               />
               <Readout
                 label="成功"
-                value={displayNumber(totals.success_requests)}
+                value={<AdaptiveValue value={totals.success_requests} />}
                 comparison={comparisons.success_requests}
               />
               <Readout
                 label="失败"
-                value={displayNumber(totals.failure_requests)}
+                value={<AdaptiveValue value={totals.failure_requests} />}
                 comparison={comparisons.failure_requests}
               />
               <Readout
@@ -421,7 +421,9 @@ export function KpiSection({
                 label="总 Token"
                 value={
                   <Tooltip content={<TokenComposition totals={totals} />}>
-                    <span>{displayNumber(totals.total_tokens)}</span>
+                    <span>
+                      <AdaptiveValue value={totals.total_tokens} />
+                    </span>
                   </Tooltip>
                 }
                 comparison={comparisons.total_tokens}
@@ -447,7 +449,7 @@ export function KpiSection({
               />
               <Readout
                 label="TPM（60s）"
-                value={displayRate(payload.rates?.tpm)}
+                value={<AdaptiveValue value={payload.rates?.tpm} />}
                 comparison={comparisons.tpm}
               />
               <Readout
@@ -457,57 +459,57 @@ export function KpiSection({
               />
               <Readout
                 label="在途"
-                value={displayNumber(payload.active?.inflight)}
+                value={<AdaptiveValue value={payload.active?.inflight} />}
                 comparison={comparisons.inflight}
               />
               <Readout
                 label="排队"
-                value={displayNumber(payload.active?.queued)}
+                value={<AdaptiveValue value={payload.active?.queued} />}
                 comparison={comparisons.queued}
               />
               <Readout
                 label="并行会话"
-                value={displayNumber(payload.active?.parallel_conversations)}
+                value={<AdaptiveValue value={payload.active?.parallel_conversations} />}
                 comparison={comparisons.parallel_conversations}
               />
               <Readout
                 label="平均 TTFT"
-                value={displayMs(totals.avg_ttft_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.avg_ttft_ms} />}
                 comparison={comparisons.avg_ttft_ms}
               />
               <Readout
                 label="P50 TTFT"
-                value={displayMs(totals.p50_ttft_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.p50_ttft_ms} />}
                 comparison={comparisons.p50_ttft_ms}
               />
               <Readout
                 label="P95 TTFT"
-                value={displayMs(totals.p95_ttft_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.p95_ttft_ms} />}
                 comparison={comparisons.p95_ttft_ms}
               />
               <Readout
                 label="P50 延迟"
-                value={displayMs(totals.p50_latency_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.p50_latency_ms} />}
                 comparison={comparisons.p50_latency_ms}
               />
               <Readout
                 label="P95 延迟"
-                value={displayMs(totals.p95_latency_ms)}
+                value={<AdaptiveValue kind="duration" value={totals.p95_latency_ms} />}
                 comparison={comparisons.p95_latency_ms}
               />
               <Readout
                 label="平均尝试"
-                value={displayNumber(totals.avg_attempts)}
+                value={<AdaptiveValue value={totals.avg_attempts} />}
                 comparison={comparisons.avg_attempts}
               />
               <Readout
                 label="缓存读"
-                value={displayNumber(totals.cached_input_tokens)}
+                value={<AdaptiveValue value={totals.cached_input_tokens} />}
                 comparison={comparisons.cached_input_tokens}
               />
               <Readout
                 label="缓存写"
-                value={displayNumber(totals.cache_write_tokens)}
+                value={<AdaptiveValue value={totals.cache_write_tokens} />}
                 comparison={comparisons.cache_write_tokens}
               />
             </dl>
@@ -520,7 +522,7 @@ export function KpiSection({
                 ["音频输出", totals.audio_output_tokens],
               ].map(([label, value]) => (
                 <span key={String(label)} className="badge">
-                  {label} {displayNumber(value as number | null | undefined)}
+                  {label} <AdaptiveValue value={value as number | null | undefined} />
                 </span>
               ))}
             </div>
@@ -533,11 +535,22 @@ export function KpiSection({
   );
 }
 
+const metricHues: Record<ActivityMetric, string> = {
+  requests: "var(--series-1, var(--primary))",
+  tokens: "var(--series-2, var(--primary))",
+  cost: "var(--series-3, var(--accent))",
+  network: "var(--series-4, var(--accent))",
+};
 const activityMetrics: Array<{ value: ActivityMetric; label: string }> = [
   { value: "requests", label: "请求量" },
   { value: "tokens", label: "Token" },
   { value: "cost", label: "费用" },
   { value: "network", label: "网络" },
+];
+const heatmapMetrics: Array<{ value: "requests" | "tokens" | "cost"; label: string }> = [
+  { value: "requests", label: "请求量" },
+  { value: "tokens", label: "Token" },
+  { value: "cost", label: "费用" },
 ];
 
 function ActivityChart({
@@ -651,7 +664,7 @@ function ActivityChart({
                 <Line
                   dataKey="upload_bytes"
                   name="上传字节"
-                  stroke="var(--primary)"
+                  stroke={metricHues.requests}
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -659,7 +672,7 @@ function ActivityChart({
                 <Line
                   dataKey="download_bytes"
                   name="下载字节"
-                  stroke="var(--accent)"
+                  stroke={metricHues.network}
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -671,7 +684,7 @@ function ActivityChart({
                   metric === "cost" ? "cost_usd" : metric === "tokens" ? "total_tokens" : "requests"
                 }
                 name={metricLabel(metric)}
-                stroke={metric === "cost" ? "var(--accent)" : "var(--primary)"}
+                stroke={metricHues[metric]}
                 strokeWidth={2}
                 dot={{ r: 2 }}
                 isAnimationActive={false}
@@ -912,8 +925,14 @@ export function ActivitySection({
                 key={entry.value}
                 type="button"
                 aria-pressed={metric === entry.value}
+                style={{ "--metric-hue": metricHues[entry.value] } as CSSProperties}
                 onClick={() => onMetric(entry.value)}
               >
+                <span
+                  className="series-dot"
+                  style={{ background: metricHues[entry.value] }}
+                  aria-hidden="true"
+                />
                 {entry.label}
               </button>
             ))}
@@ -979,14 +998,20 @@ export function HeatmapSection({
       controls={
         <fieldset className="segmented-control range-control">
           <legend className="visually-hidden">热图指标</legend>
-          {(["requests", "tokens", "cost"] as const).map((entry) => (
+          {heatmapMetrics.map((entry) => (
             <button
-              key={entry}
+              key={entry.value}
               type="button"
-              aria-pressed={metric === entry}
-              onClick={() => onMetric(entry)}
+              aria-pressed={metric === entry.value}
+              style={{ "--metric-hue": metricHues[entry.value] } as CSSProperties}
+              onClick={() => onMetric(entry.value)}
             >
-              {entry === "requests" ? "请求量" : entry === "tokens" ? "Token" : "费用"}
+              <span
+                className="series-dot"
+                style={{ background: metricHues[entry.value] }}
+                aria-hidden="true"
+              />
+              {entry.label}
             </button>
           ))}
         </fieldset>

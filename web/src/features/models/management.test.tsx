@@ -287,6 +287,9 @@ describe("models management", () => {
         input_usd_per_mtok: null,
         cached_input_usd_per_mtok: 0,
         output_usd_per_mtok: null,
+        image_input_usd_per_mtok: null,
+        cached_image_input_usd_per_mtok: null,
+        image_output_usd_per_mtok: null,
       },
     });
   });
