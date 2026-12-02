@@ -138,6 +138,22 @@ describe("TokenNeClient", () => {
     expect(requests[0]!.url).toBe("https://token.example.com/api/upstreams");
   });
 
+  it("validates a candidate System API Key without using the stored credential", async () => {
+    const { client, requests } = makeClient(() => jsonResponse(200, { data: [] }));
+    await client.validateSystemKey("candidate-key");
+    expect(requests[0]!.url).toBe("https://token.example.com/api/upstreams");
+    expect(requests[0]!.headers.Authorization).toBe("Bearer candidate-key");
+
+    const invalid = makeClient(() =>
+      jsonResponse(401, { error: { code: "unauthorized", message: "token revoked" } }),
+    );
+    await expect(invalid.client.validateSystemKey("candidate-key")).rejects.toMatchObject({
+      source: "tokenne",
+      kind: "auth",
+      status: 401,
+    });
+  });
+
   it("fails closed on contract violations and missing configuration", async () => {
     const badModels = makeClient(() => jsonResponse(200, { data: [{ id: "wrong" }] }));
     await expect(

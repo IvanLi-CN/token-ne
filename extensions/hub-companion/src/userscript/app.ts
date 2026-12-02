@@ -171,6 +171,7 @@ export interface CompanionRuntime {
   buildOrigin: string;
   session: () => HubSessionState;
   projectId: () => string | null;
+  validateSystemKey: (key: string) => Promise<void>;
   loadManagedKeys: () => Promise<ManagedKeysLoad>;
   disableHubKey: (keyId: string) => Promise<string | null>;
   archiveHubKey: (keyId: string) => Promise<void>;
@@ -217,6 +218,7 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
     buildOrigin: buildOriginValue,
     session: () => hubSessionState(pageWindow),
     projectId: () => readHubProjectId(pageWindow),
+    validateSystemKey: (key: string) => tokenne.validateSystemKey(key),
     loadManagedKeys: async () => {
       const [keysResult, upstreamsResult] = await Promise.allSettled([
         hub.listKeys(),

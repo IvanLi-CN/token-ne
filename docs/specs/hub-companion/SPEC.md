@@ -116,6 +116,7 @@
 - 脚本 MUST NOT 加载远程脚本、远程配置或 `eval`；依赖 MUST 锁定并在构建时可复现。
 - 脚本 MUST 对 HUB 返回的所有文本做转义或纯文本渲染；MUST NOT 把 listing 字段拼接到 HTML、模板或 GraphQL 查询文本中。
 - 首发 userscript 的 `System API Key` MUST 保存在 `GM_setValue`，MUST NOT 与 HUB session token 共用存储；MUST 提供清除与替换 Key。HUB session token MUST NOT 写入 `GM_setValue`。
+- 保存或替换 `System API Key` 前 MUST 先用候选 Key 调用 token-ne `GET /api/upstreams` 验证；验证失败 MUST 显示具体原因并允许用户显式选择继续保存，MUST NOT 静默覆盖已有 Key。
 - 脚本 MUST 使用 Shadow DOM 或隔离样式承载面板；MUST NOT 依赖 HUB 页面可变的全局 CSS 或组件。
 - 脚本 MUST NOT 默认启用遥测；任何诊断上报 MUST 显式选择加入，且 MUST NOT 包含 Key、HUB session token、URL 查询参数或上游响应正文。
 - 脚本的构建、发布和权限说明 MUST 可供安全审查；发布包 MUST NOT 包含开发密钥、测试账号或真实 HUB 数据。
@@ -220,9 +221,9 @@
 
 ### VER-HUB-009
 
-- Method: userscript 元数据审查、依赖锁定检查、构建复现、Shadow DOM/CSP 检查和敏感数据扫描。
+- Method: userscript 元数据审查、System API Key 候选验证与失败后显式保存、依赖锁定检查、构建复现、Shadow DOM/CSP 检查和敏感数据扫描。
 - covers: `REQ-HUB-009`
-- Pass condition: 无 `GM_cookie`/远程代码；`@match`/`@connect` 最小；依赖锁定；无真实密钥；Shadow DOM 隔离生效。
+- Pass condition: 无 `GM_cookie`/远程代码；`@match`/`@connect` 最小；保存前用候选 Key 验证，失败显示原因且仍允许显式保存；依赖锁定；无真实密钥；Shadow DOM 隔离生效。
 
 ### VER-HUB-010
 

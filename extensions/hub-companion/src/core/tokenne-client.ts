@@ -188,6 +188,31 @@ export class TokenNeClient {
     return parsed.data.data;
   }
 
+  /** Verify a candidate System API Key before it replaces the stored credential. */
+  async validateSystemKey(key: string): Promise<void> {
+    const candidate = key.trim();
+    if (!candidate) {
+      throw new CompanionError("tokenne", "config", "System API Key 不能为空。");
+    }
+    const response = await this.send({
+      url: `${this.base()}/api/upstreams`,
+      method: "GET",
+      headers: { Authorization: `Bearer ${candidate}`, Accept: "application/json" },
+      timeoutMs: LIST_TIMEOUT_MS,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw this.mapFailure(response.status, response.text, "验证 System API Key");
+    }
+    const parsed = upstreamListSchema.safeParse(safeJson(response.text));
+    if (!parsed.success) {
+      throw new CompanionError(
+        "tokenne",
+        "schema",
+        "token-ne 上游列表不符合 openapi 契约，无法确认 System API Key 可用。",
+      );
+    }
+  }
+
   async fetchModels(input: { baseUrl: string; apiKey: string }): Promise<string[]> {
     const request: HttpRequest = {
       url: `${this.base()}/api/upstreams/models/fetch`,

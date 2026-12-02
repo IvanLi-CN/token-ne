@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { toCompanionError } from "../../core/errors";
 import { HUB_ORIGIN, HUB_SUPPORTED_VERSION } from "../metadata";
 import { SCRIPT_VERSION } from "../meta";
 import type { CompanionRuntime } from "../app";
@@ -20,7 +21,9 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   const [originInput, setOriginInput] = useState(runtime.settings.getOrigin());
   const [originMessage, setOriginMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [keyInput, setKeyInput] = useState("");
-  const [keyMessage, setKeyMessage] = useState<string | null>(null);
+  const [keyMessage, setKeyMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyNeedsConfirm, setKeyNeedsConfirm] = useState(false);
   const [session, setSession] = useState(runtime.session());
   const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
@@ -47,16 +50,51 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
     }
   };
 
-  const saveKey = () => {
-    if (!keyInput.trim()) return;
-    runtime.settings.setSystemApiKey(keyInput);
+  const persistKey = (value: string, verified: boolean) => {
+    runtime.settings.setSystemApiKey(value);
     setKeyInput("");
-    setKeyMessage("System API Key 已保存到 GM 存储；HUB session token 不在此存储中。");
+    setKeyNeedsConfirm(false);
+    setKeyMessage({
+      ok: true,
+      text: verified
+        ? "System API Key 已验证并保存到 GM 存储；HUB session token 不在此存储中。"
+        : "System API Key 未通过验证，但已按要求保存到 GM 存储；请确认网络与 scopes。",
+    });
+  };
+
+  const saveKey = async () => {
+    const candidate = keyInput.trim();
+    if (!candidate) return;
+    setKeyBusy(true);
+    setKeyNeedsConfirm(false);
+    setKeyMessage(null);
+    try {
+      await runtime.validateSystemKey(candidate);
+      persistKey(candidate, true);
+    } catch (failure) {
+      const mapped = toCompanionError(failure, "tokenne");
+      setKeyMessage({
+        ok: false,
+        text: `System API Key 验证失败：${mapped.message}。可点击“仍然保存”继续保存。`,
+      });
+      setKeyNeedsConfirm(true);
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  const saveUnverifiedKey = () => {
+    const candidate = keyInput.trim();
+    if (candidate) persistKey(candidate, false);
   };
 
   const clearKey = () => {
     runtime.settings.setSystemApiKey(null);
-    setKeyMessage("已清除本地 System API Key；请同时在 token-ne 中撤销该 Key。");
+    setKeyNeedsConfirm(false);
+    setKeyMessage({
+      ok: true,
+      text: "已清除本地 System API Key；请同时在 token-ne 中撤销该 Key。",
+    });
   };
 
   const refreshStatus = async () => {
@@ -143,19 +181,32 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
           />
         </div>
         {keyMessage ? (
-          <div className="tnx-notice" role="status">
-            {keyMessage}
+          <div
+            className={`tnx-notice ${keyMessage.ok ? "tnx-success" : "tnx-error"}`}
+            role={keyMessage.ok ? "status" : "alert"}
+          >
+            {keyMessage.text}
           </div>
         ) : null}
         <div className="tnx-actions">
           <button
             className="tnx-button"
             type="button"
-            disabled={!keyInput.trim()}
-            onClick={saveKey}
+            disabled={!keyInput.trim() || keyBusy}
+            onClick={() => void saveKey()}
           >
-            保存 Key
+            {keyBusy ? "验证中…" : "验证并保存 Key"}
           </button>
+          {keyNeedsConfirm && keyInput.trim() ? (
+            <button
+              className="tnx-button tnx-button--danger"
+              type="button"
+              disabled={keyBusy}
+              onClick={saveUnverifiedKey}
+            >
+              仍然保存
+            </button>
+          ) : null}
           <button
             className="tnx-button tnx-button--danger"
             type="button"
