@@ -43,6 +43,17 @@ export interface ImportRequest {
   listing: HubListing | null;
 }
 
+export interface UpstreamHandoffDraft {
+  name: string;
+  base_url: string;
+  enabled: boolean;
+  models: ModelBinding[];
+  egress_proxy_id?: string | null;
+  connect_timeout_ms?: number;
+  first_byte_timeout_ms?: number;
+  idle_timeout_ms?: number;
+}
+
 function asCompanionError(error: unknown, source: "hub" | "tokenne" | "flow"): CompanionError {
   if (error instanceof FlowTransitionError) {
     return new CompanionError("flow", "validation", error.message);
@@ -243,11 +254,39 @@ export class Companion {
     if (!state || state.stage !== "models_selected") {
       throw new CompanionError("flow", "validation", "请先选择模型绑定。");
     }
-    const { key, bindings, listing, projectId } = state;
+    await this.publishUpstream(state, {
+      name: upstreamName(state.listing?.name ?? state.key.name, state.key.id),
+      base_url: UPSTREAM_BASE_URL,
+      enabled: true,
+      models: state.bindings,
+    });
+  }
+
+  /** Create after the owner edits the same fields on the token-ne upstream page. */
+  async createUpstreamFromDraft(draft: UpstreamHandoffDraft): Promise<void> {
+    this.guardWrite("创建 token-ne 上游");
+    const state = this.deps.store.getState();
+    if (!state || state.stage !== "models_selected") {
+      throw new CompanionError("flow", "validation", "请先选择模型绑定。");
+    }
+    const name = draft.name.trim();
+    if (!name) throw new CompanionError("flow", "validation", "上游名称不能为空。");
+    if (draft.models.length === 0) {
+      throw new CompanionError("flow", "validation", "至少选择一个模型绑定。");
+    }
+    await this.publishUpstream(state, { ...draft, name }, true);
+  }
+
+  private async publishUpstream(
+    state: Extract<FlowState, { stage: "models_selected" }>,
+    draft: UpstreamHandoffDraft,
+    keepFlowOnError = false,
+  ): Promise<void> {
+    const { key, listing, projectId } = state;
     if (!key.plaintext) {
       throw new CompanionError("flow", "validation", "HUB LLM Key 明文已清除，请重新开始流程。");
     }
-    const name = upstreamName(listing?.name ?? key.name, key.id);
+    const name = draft.name;
     let plaintext: string | null = key.plaintext;
     try {
       const existing = await this.deps.tokenne.listUpstreams();
@@ -276,12 +315,18 @@ export class Companion {
       }
       const created = await this.deps.tokenne.createUpstream({
         name,
+        base_url: draft.base_url,
+        enabled: draft.enabled,
         api_key: plaintext,
-        models: bindings.map((binding) => ({
+        models: draft.models.map((binding) => ({
           upstream_model_id: binding.upstreamModelId,
           model_id: binding.modelId,
           enabled: true,
         })),
+        egress_proxy_id: draft.egress_proxy_id,
+        connect_timeout_ms: draft.connect_timeout_ms,
+        first_byte_timeout_ms: draft.first_byte_timeout_ms,
+        idle_timeout_ms: draft.idle_timeout_ms,
         source: {
           type: "hub_companion",
           hub_key_id: key.id,
@@ -289,7 +334,7 @@ export class Companion {
           hub_project_id: projectId,
           hub_listing_id: listing?.id ?? null,
           hub_model_ids: key.imported
-            ? bindings.map((binding) => binding.upstreamModelId)
+            ? draft.models.map((binding) => binding.upstreamModelId)
             : state.modelIds,
           imported: key.imported,
         },
@@ -302,7 +347,7 @@ export class Companion {
       });
     } catch (error) {
       const mapped = asCompanionError(error, "tokenne");
-      if (this.deps.store.getState()?.stage === "models_selected") {
+      if (!keepFlowOnError && this.deps.store.getState()?.stage === "models_selected") {
         this.dispatch({ type: "UPSTREAM_FAILED", error: mapped.toInfo() });
       }
       throw mapped;

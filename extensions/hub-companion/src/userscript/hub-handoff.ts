@@ -1,0 +1,259 @@
+/**
+ * Cross-window handoff for the final upstream step. The token-ne page receives
+ * only the fields needed to render the create form; the HUB LLM Key stays in the
+ * Companion window and is written by the System API Key path.
+ */
+import type { Companion, UpstreamHandoffDraft } from "../core/companion";
+import type { ModelBinding } from "../core/flow";
+import { upstreamName } from "../core/names";
+import { HUB_ORIGIN, normalizeOrigin } from "./metadata";
+
+export type HandoffStatus = "idle" | "waiting" | "submitting" | "error";
+
+export interface HandoffState {
+  status: HandoffStatus;
+  message: string | null;
+  recovery: string | null;
+}
+
+type Rec = Record<string, unknown>;
+
+interface HandoffDeps {
+  pageWindow: Window;
+  companion: Companion;
+  origin: () => string;
+}
+
+function asRecord(value: unknown): Rec | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Rec) : null;
+}
+
+function asText(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function asModels(value: unknown): ModelBinding[] | null {
+  if (!Array.isArray(value)) return null;
+  const models: ModelBinding[] = [];
+  for (const entry of value) {
+    const record = asRecord(entry);
+    const upstreamModelId = asText(record?.upstream_model_id);
+    const modelId = asText(record?.model_id);
+    if (!upstreamModelId || !modelId) return null;
+    models.push({ upstreamModelId, modelId });
+  }
+  return models.length > 0 ? models : null;
+}
+
+function handoffId(): string {
+  const value = globalThis.crypto?.randomUUID?.();
+  if (value) return value;
+  const bytes = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export class HubHandoff {
+  private snapshot: HandoffState = { status: "idle", message: null, recovery: null };
+  private readonly listeners = new Set<() => void>();
+  private popup: Window | null = null;
+  private id: string | null = null;
+  private targetOrigin: string | null = null;
+  private settled = false;
+  private poll: ReturnType<typeof setInterval> | null = null;
+  private messageHandler: ((event: MessageEvent) => void) | null = null;
+
+  constructor(private readonly deps: HandoffDeps) {}
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  readonly get = (): HandoffState => this.snapshot;
+
+  private set(next: HandoffState): void {
+    this.snapshot = next;
+    for (const listener of this.listeners) listener();
+  }
+
+  private showProblem(message: string, recovery: string | null): void {
+    this.set({ status: "error", message, recovery });
+  }
+
+  private post(type: string, payload?: unknown): void {
+    if (!this.popup || !this.targetOrigin) return;
+    try {
+      this.popup.postMessage({ type, handoff: this.id, ...(payload === undefined ? {} : { payload }) }, this.targetOrigin);
+    } catch {
+      // The window can disappear between the ready message and the reply.
+    }
+  }
+
+  private prefill(): unknown | null {
+    const state = this.deps.companion.getState();
+    if (!state || state.stage !== "models_selected" || !state.key.plaintext) return null;
+    return {
+      name: upstreamName(state.listing?.name ?? state.key.name, state.key.id),
+      base_url: HUB_ORIGIN,
+      api_key: state.key.plaintext,
+      capabilities: state.bindings.map((binding) => ({
+        upstream_model_id: binding.upstreamModelId,
+        model_id: binding.modelId,
+        enabled: true,
+      })),
+    };
+  }
+
+  private submit(payload: unknown): void {
+    if (this.settled || this.snapshot.status === "submitting") return;
+    const state = this.deps.companion.getState();
+    if (!state || state.stage !== "models_selected") {
+      this.post("hub-companion:error", { message: "HUB Companion 流程已结束，无法保存上游。" });
+      return;
+    }
+    const record = asRecord(payload);
+    const name = asText(record?.name);
+    const baseUrl = asText(record?.base_url);
+    const models = asModels(record?.models);
+    if (!name || !baseUrl || !models) {
+      this.post("hub-companion:error", { message: "token-ne 返回的上游配置不完整。" });
+      return;
+    }
+    const egressProxyId =
+      record?.egress_proxy_id === null
+        ? null
+        : asText(record?.egress_proxy_id) ?? undefined;
+    const draft: UpstreamHandoffDraft = {
+      name,
+      base_url: baseUrl,
+      enabled: record?.enabled === true,
+      models,
+      egress_proxy_id: egressProxyId,
+      connect_timeout_ms: asNumber(record?.connect_timeout_ms),
+      first_byte_timeout_ms: asNumber(record?.first_byte_timeout_ms),
+      idle_timeout_ms: asNumber(record?.idle_timeout_ms),
+    };
+    this.settled = true;
+    this.set({ status: "submitting", message: "正在通过 token-ne 创建上游…", recovery: null });
+    void this.deps.companion
+      .createUpstreamFromDraft(draft)
+      .then((created) => {
+        const stateAfter = this.deps.companion.getState();
+        const id =
+          stateAfter?.stage === "upstream_created" ? stateAfter.upstreamId : "";
+        const upstreamNameValue =
+          stateAfter?.stage === "upstream_created" ? stateAfter.upstreamName : name;
+        this.post("hub-companion:created", { id, name: upstreamNameValue });
+        this.set({ status: "idle", message: null, recovery: null });
+        this.cleanup();
+      })
+      .catch((failure: unknown) => {
+        this.settled = false;
+        const message = failure instanceof Error ? failure.message : String(failure);
+        this.post("hub-companion:error", { message });
+        this.showProblem(`创建上游失败：${message}`, "可在 token-ne 页面重试，或关闭窗口后在流程中重试。");
+      });
+  }
+
+  async cancel(): Promise<void> {
+    this.settled = true;
+    try {
+      await this.deps.companion.abandon();
+    } finally {
+      this.post("hub-companion:canceled");
+      this.cleanup();
+    }
+  }
+
+  open(): void {
+    const state = this.deps.companion.getState();
+    if (!state || state.stage !== "models_selected") {
+      this.showProblem("当前流程不在模型绑定步骤，无法打开 token-ne 创建页。", "请先完成模型选择。");
+      return;
+    }
+    if (!state.key.plaintext) {
+      this.showProblem("HUB LLM Key 明文已清除，无法打开 token-ne 创建页。", "请重新开始创建流程。");
+      return;
+    }
+    if (this.popup && !this.popup.closed && this.id) {
+      this.popup.focus();
+      return;
+    }
+    const origin = normalizeOrigin(this.deps.origin());
+    if (!origin) {
+      this.showProblem("token-ne origin 未配置或无效。", "请在 Settings 中保存有效的 http(s) origin。");
+      return;
+    }
+    const id = handoffId();
+    const url = `${origin}/upstreams/new?hub_handoff=${encodeURIComponent(id)}`;
+    const popup = this.deps.pageWindow.open(
+      url,
+      "token-ne-hub-upstream",
+      "popup,width=1100,height=900",
+    );
+    if (!popup) {
+      this.showProblem(
+        "浏览器阻止了 token-ne 新窗口。",
+        "请允许 hub.linux.do 弹出窗口，然后点击“重新打开”。",
+      );
+      return;
+    }
+    this.cleanup();
+    this.id = id;
+    this.targetOrigin = origin;
+    this.popup = popup;
+    this.settled = false;
+    this.messageHandler = (event) => this.handleMessage(event);
+    this.deps.pageWindow.addEventListener("message", this.messageHandler);
+    this.poll = setInterval(() => {
+      if (!this.popup || this.settled) return;
+      if (!this.popup.closed) return;
+      if (this.snapshot.status === "submitting") return;
+      void this.deps.companion.abandon();
+      this.set({ status: "idle", message: null, recovery: null });
+      this.cleanup();
+    }, 1000);
+    this.set({ status: "waiting", message: "已打开 token-ne 创建上游窗口；请在那里保存。", recovery: null });
+  }
+
+  private handleMessage(event: MessageEvent): void {
+    if (!this.popup || event.source !== this.popup || event.origin !== this.targetOrigin) return;
+    const data = asRecord(event.data);
+    if (!data || data.handoff !== this.id) return;
+    const type = asText(data.type);
+    if (type === "token-ne:hub-ready") {
+      const payload = this.prefill();
+      if (payload) this.post("hub-companion:prefill", payload);
+      return;
+    }
+    if (type === "token-ne:hub-submit") {
+      this.submit(data.payload);
+      return;
+    }
+    if (type === "token-ne:hub-cancel") {
+      this.settled = true;
+      this.post("hub-companion:canceled");
+      void this.deps.companion.abandon().finally(() => {
+        this.set({ status: "idle", message: null, recovery: null });
+        this.cleanup();
+      });
+    }
+  }
+
+  private cleanup(): void {
+    if (this.poll !== null) clearInterval(this.poll);
+    this.poll = null;
+    if (this.messageHandler) {
+      this.deps.pageWindow.removeEventListener("message", this.messageHandler);
+    }
+    this.messageHandler = null;
+    this.popup = null;
+    this.id = null;
+    this.targetOrigin = null;
+  }
+}

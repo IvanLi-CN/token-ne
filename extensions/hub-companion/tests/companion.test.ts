@@ -185,6 +185,36 @@ describe("Companion create flow", () => {
     });
   });
 
+  it("creates an upstream from the web handoff draft with edited fields", async () => {
+    const { companion, store, tokenNeRequests } = setup({});
+    await runCreateToModels(companion);
+    companion.selectModels([{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }]);
+    await companion.createUpstreamFromDraft({
+      name: "Edited relay",
+      base_url: "https://hub.linux.do",
+      enabled: false,
+      models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }],
+      egress_proxy_id: "eg-1",
+      connect_timeout_ms: 1200,
+      first_byte_timeout_ms: 3000,
+      idle_timeout_ms: 4000,
+    });
+    expect(store.getState()?.stage).toBe("upstream_created");
+    const create = tokenNeRequests.find(
+      (request) => request.method === "POST" && request.url.endsWith("/api/upstreams"),
+    );
+    expect(bodyRecord(create!)).toMatchObject({
+      name: "Edited relay",
+      base_url: "https://hub.linux.do",
+      enabled: false,
+      egress_proxy_id: "eg-1",
+      connect_timeout_ms: 1200,
+      first_byte_timeout_ms: 3000,
+      idle_timeout_ms: 4000,
+      source: { type: "hub_companion", hub_key_id: "key-1" },
+    });
+  });
+
   it("rejects and archives a key whose returned name does not match the request", async () => {
     const { companion, store, order } = setup({
       hub: {

@@ -5,7 +5,7 @@ import { currentKey, type FlowStage, type FlowState, type ModelBinding } from ".
 import { upstreamName } from "../../core/names";
 import { HUB_ORIGIN } from "../metadata";
 import type { CompanionRuntime } from "../app";
-import { ErrorNotice, useAsyncAction, useFlow } from "./common";
+import { ErrorNotice, useAsyncAction, useFlow, useHandoff } from "./common";
 
 const STAGE_LABEL: Record<FlowStage, string> = {
   selected: "已选择 HUB listing",
@@ -78,6 +78,7 @@ function progressFor(state: FlowState): { steps: string[]; done: number; current
 export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
   const state = useFlow(runtime);
   const action = useAsyncAction();
+  const handoff = useHandoff(runtime);
 
   if (!state) {
     return (
@@ -180,6 +181,7 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
               onSubmit={(bindings) =>
                 run(async () => {
                   runtime.companion.selectModels(bindings);
+                  runtime.handoff.open();
                 })
               }
             />
@@ -217,23 +219,34 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
           <div className="tnx-meta">
             发布前会按名称预检查已有上游；只有同一 HUB LLM Key 的 Managed upstream 会被接管，其他同名冲突会中止。
           </div>
+          {handoff.status === "waiting" || handoff.status === "submitting" ? (
+            <div className="tnx-notice tnx-success" role="status">
+              {handoff.message ?? "已打开 token-ne 创建上游窗口。"}
+            </div>
+          ) : null}
+          {handoff.status === "error" && handoff.message ? (
+            <ErrorNotice message={handoff.message} recovery={handoff.recovery ?? undefined} />
+          ) : null}
           <div className="tnx-actions">
             <button
               className="tnx-button tnx-button--primary"
               type="button"
-              disabled={action.busy}
-              onClick={() => run(async () => runtime.companion.createUpstream())}
+              disabled={action.busy || handoff.status === "submitting"}
+              onClick={() => runtime.handoff.open()}
             >
-              {action.busy ? "正在创建上游…" : "创建 token-ne 上游"}
+              {handoff.status === "waiting" ? "聚焦 token-ne 创建页" : "打开 token-ne 创建上游"}
             </button>
             <button
               className="tnx-button tnx-button--danger"
               type="button"
-              disabled={action.busy}
-              onClick={() => run(async () => runtime.companion.abandon())}
+              disabled={action.busy || handoff.status === "submitting"}
+              onClick={() => run(async () => runtime.handoff.cancel())}
             >
-              放弃并清理
+              归档并放弃
             </button>
+          </div>
+          <div className="tnx-meta">
+            在 token-ne 页面保存后会自动完成；取消或关闭该页面会归档当前 HUB LLM Key。
           </div>
         </div>
       ) : null}

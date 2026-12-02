@@ -4,6 +4,7 @@ import { HubClient, HUB_KEY_DISABLED_STATUS } from "../core/hub-client";
 import { buildManagedKeyRows, type ManagedKeyRow } from "../core/managed-keys";
 import { FlowStore } from "../core/flow";
 import { CompanionError, toCompanionError } from "../core/errors";
+import { HubHandoff } from "./hub-handoff";
 import type { HubListing } from "../core/market";
 import type { HubKey } from "../core/schemas";
 import { TokenNeClient } from "../core/tokenne-client";
@@ -168,6 +169,7 @@ export interface CompanionRuntime {
   diagnostics: MemoryDiagnostics;
   status: HubStatusStore;
   hijack: HijackStore;
+  handoff: HubHandoff;
   buildOrigin: string;
   session: () => HubSessionState;
   projectId: () => string | null;
@@ -205,6 +207,11 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
     diagnostics,
   });
   const hijack = new HijackStore();
+  const handoff = new HubHandoff({
+    pageWindow,
+    companion,
+    origin: settings.getOrigin,
+  });
 
   void status.refresh();
 
@@ -215,6 +222,7 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
     diagnostics,
     status,
     hijack,
+    handoff,
     buildOrigin: buildOriginValue,
     session: () => hubSessionState(pageWindow),
     projectId: () => readHubProjectId(pageWindow),

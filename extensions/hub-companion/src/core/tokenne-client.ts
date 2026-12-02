@@ -42,6 +42,12 @@ export interface CreateUpstreamInput {
   api_key: string;
   models: Array<{ upstream_model_id: string; model_id: string; enabled: true }>;
   source: UpstreamSourceInput;
+  base_url?: string;
+  enabled?: boolean;
+  egress_proxy_id?: string | null;
+  connect_timeout_ms?: number;
+  first_byte_timeout_ms?: number;
+  idle_timeout_ms?: number;
 }
 
 const errorBodySchema = z.object({
@@ -245,20 +251,27 @@ export class TokenNeClient {
   }
 
   async createUpstream(input: CreateUpstreamInput): Promise<TokenNeUpstream> {
+    const body: Record<string, unknown> = {
+      name: input.name,
+      kind: "api_key",
+      base_url: input.base_url ?? HUB_ORIGIN,
+      auth_style: "bearer",
+      api_key: input.api_key,
+      enabled: input.enabled ?? true,
+      models: input.models,
+      source: input.source,
+    };
+    if (input.egress_proxy_id !== undefined) body.egress_proxy_id = input.egress_proxy_id;
+    if (input.connect_timeout_ms !== undefined) body.connect_timeout_ms = input.connect_timeout_ms;
+    if (input.first_byte_timeout_ms !== undefined) {
+      body.first_byte_timeout_ms = input.first_byte_timeout_ms;
+    }
+    if (input.idle_timeout_ms !== undefined) body.idle_timeout_ms = input.idle_timeout_ms;
     const response = await this.send({
       url: `${this.base()}/api/upstreams`,
       method: "POST",
       headers: { ...this.authHeaders(), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: input.name,
-        kind: "api_key",
-        base_url: HUB_ORIGIN,
-        auth_style: "bearer",
-        api_key: input.api_key,
-        enabled: true,
-        models: input.models,
-        source: input.source,
-      }),
+      body: JSON.stringify(body),
       timeoutMs: WRITE_TIMEOUT_MS,
     });
     if (response.status < 200 || response.status >= 300) {

@@ -169,6 +169,15 @@
 - Inputs: 用户导入的 HUB LLM Key、可选上游名称、模型选择。
 - Outputs: 带 `source.type=hub_companion` 的 Managed upstream，或带具体原因的拒绝。
 
+### REQ-HUB-014
+
+- 模型绑定确认后，HUB Companion MUST 在新窗口打开 token-ne `/upstreams/new?hub_handoff=<id>`；MUST NOT 把 HUB LLM Key 放入 URL、GM 存储或日志。
+- HUB Companion MUST 通过 `postMessage` 向 token-ne origin 发送名称、Base URL、HUB LLM Key 明文和模型绑定预填；token-ne 页面 MUST 以 cookie 会话加载管理 UI，并校验 HUB origin、`window.opener` 和 handoff ID。
+- 用户在 token-ne 页面保存时，页面 MUST 只把上游配置回传父窗口；HUB Companion MUST 用 System API Key 和 `source.type=hub_companion` 创建上游。成功后页面关闭并完成流程；用户取消或关闭页面时，HUB Companion MUST 归档本次创建的 HUB LLM Key。
+- 弹窗被阻止、父窗口不可用、消息 origin/source/ID 不匹配或创建失败时 MUST 显式报错；MUST NOT 静默创建未关联上游或遗留未归档 Key。
+- Inputs: 已确认的模型绑定、HUB Companion 内存中的 Key 明文、token-ne 页面配置。
+- Outputs: `source.type=hub_companion` 的 upstream、归档后的 Key，或可恢复错误。
+
 ## Verification
 
 ### VER-HUB-001
@@ -248,6 +257,12 @@
 - Method: 导入契约与 UI 测试覆盖成功导入、无效 Key、profile 未被修改、审计 `imported=true`、前缀外 Key 在列表中可见、Key 明文不落存储。
 - covers: `REQ-HUB-013`
 - Pass condition: 导入只创建带 `source.type=hub_companion` 的 upstream；HUB Key 不被创建/改名/profile 修改；无效 Key 被拒绝；Key 明文不持久化。
+
+### VER-HUB-014
+
+- Method: 跨窗口测试覆盖预填、父窗口缺失、弹窗阻止、保存成功、保存失败、取消、直接关闭和 origin/source/ID 不匹配。
+- covers: `REQ-HUB-014`
+- Pass condition: token-ne 页面预填完整；保存只经 HUB Companion 的 System API Key 创建 source=hub_companion 上游；取消/关闭归档 Key；失败不产生重复或未关联上游；Key 不出现在 URL/存储/日志。
 
 ## Related ADRs
 

@@ -11,7 +11,7 @@
 ## Implementation Coverage
 
 - Requirement coverage:
-  - `REQ-HUB-001` 至 `REQ-HUB-013` 已实现；真实 HUB 账号与发布环境的验证仍待完成。
+  - `REQ-HUB-001` 至 `REQ-HUB-014` 已实现；真实 HUB 账号与发布环境的验证仍待完成。
 - Verification commands:
   - `cd server && go test ./...`
   - `cd web && bun run build && bun run test && bun run lint`
@@ -24,6 +24,7 @@
   - 市场卡片“创建 API 密钥”已由 capture 阶段拦截；未配置 token-ne 时直接打开 Settings 并显示原因。
   - 单模型卡片直接进入创建流程；channel 级多模型卡片打开预填项目的模型选择准备页。
   - Settings 保存 System API Key 前用候选 Key 调用 `/api/upstreams` 验证；失败显示原因并允许显式继续保存。
+  - 模型绑定后在新窗口打开 token-ne 创建上游页；预填与保存/取消通过 postMessage 回传，取消会归档 HUB Key。
   - HUB 市场接口为私有扩展，必须先完成兼容性验证。
 
 ## Implemented Files
@@ -44,6 +45,8 @@
 | `web/src/features/system-api-keys/*` | 系统 API Key 管理页 |
 | `extensions/hub-companion/*` | userscript、核心流程与测试 |
 | `extensions/hub-companion/src/userscript/hub-hijack.ts` | HUB 市场卡片点击拦截、fiber 元数据读取与配置预检 |
+| `extensions/hub-companion/src/userscript/hub-handoff.ts` | token-ne 新窗口预填、保存回传、取消归档与弹窗生命周期 |
+| `web/src/features/upstreams/page.tsx` | `hub_handoff` 等待页、预填编辑器与仅回传配置的保存路径 |
 
 ## Remaining Gaps
 

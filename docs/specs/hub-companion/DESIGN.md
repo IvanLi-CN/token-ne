@@ -266,6 +266,8 @@ Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、
 
 HUB 市场卡片原生的「创建 API 密钥」按钮由 capture 阶段的点击监听器接管，不再交给 HUB 原生创建流程。监听器从卡片的 React fiber 读取 provider 的 `channel`、`modelID`、健康度或 channel 的 `supportedModels`，生成与市场 API 同形的 listing；项目取 HUB 的 `axonhub_selected_project_id`。provider 卡片的唯一模型直接进入创建流程；channel 卡片的多模型或未知模型进入 Market 的模型选择准备页，由用户显式选择。点击先做同步预检：HUB 会话、token-ne origin、System API Key、HUB 项目；任一缺失即打开 Companion 面板并显示具体原因，且不发起 HUB 写请求。卡片 channel/listing 元数据无法识别或已有未结束流程时 fail closed，不创建未关联 Key。
 
+模型绑定确认后，Companion 在新窗口打开 `token-ne /upstreams/new?hub_handoff=<id>`，通过 `postMessage` 向构建时 token-ne origin 发送表单预填（名称、HUB Base URL、HUB LLM Key 明文、模型绑定）。token-ne 页面校验 HUB origin、`window.opener` 与 handoff ID，用管理员 cookie 会话加载管理 UI；API Key 与 Base URL 只读。页面保存时只回传配置，由 Companion 使用 System API Key 和 `source.type=hub_companion` 创建上游。取消或关闭页面时 Companion 归档本次创建的 HUB LLM Key；弹窗被阻止、父窗口丢失、消息校验失败或创建失败时显示可恢复错误，不用 cookie 路径伪造 Managed upstream 来源。
+
 创建流程使用四步进度：`创建/导入 Key` → `固定 profile（仅创建）` → `发现并选择模型` → `创建 token-ne 上游`。模型发现必须在创建上游之前完成；上游创建请求携带 `source.type=hub_companion` 与 HUB Key/listing 元数据，不写独立的映射资源。每一步显示失败阶段和恢复动作，不显示“成功”直到对应步骤返回成功。
 
 ### token-ne 系统模块
@@ -371,6 +373,7 @@ sequenceDiagram
 | CSRF | Bearer token，不依赖 Cookie；写请求要求 JSON 内容类型；不需要跨站 Cookie |
 | 恶意 listing 注入 | 纯文本渲染；禁止 `innerHTML`；GraphQL 变量不使用字符串拼接 |
 | HUB 页面原生创建按钮绕过 Companion | capture 阶段拦截 `marketplace-channel-create-key`；配置或卡片元数据缺失时阻止原生创建，并打开面板说明原因 |
+| 跨窗口预填泄露 HUB LLM Key | 只向构建时 token-ne origin 和校验过的 `window.opener` 发送；Key 不进入 URL、GM 存储、日志；页面字段只读，保存由 Companion 的 System API Key 路径完成 |
 | 供应链 | 锁定依赖、无远程代码、可复现构建、发布哈希；userscript 依赖脚本管理器信任 |
 | Key 泄露 | 明文只在内存；上游创建成功且加密入库后即清除；不写日志/URL/分析；剪贴板操作需用户显式点击 |
 | 未关联 Key | 创建后立即固定；失败时仅脚本创建的 Key 归档；导入 Key 不归档；归档失败显示 Key ID；上游 `source` 记录关联，删除上游后脚本通过列表比较标记未关联 |

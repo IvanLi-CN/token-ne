@@ -3,6 +3,7 @@ import { toCompanionError } from "../../core/errors";
 import type { HubListing } from "../../core/market";
 import type { FlowState } from "../../core/flow";
 import type { CompanionRuntime, HijackState, HubStatusSnapshot, ManagedKeysLoad } from "../app";
+import type { HandoffState } from "../hub-handoff";
 import type { DiagnosticsEntry } from "../../core/ports";
 
 export function useFlow(runtime: CompanionRuntime): FlowState | null {
@@ -15,6 +16,10 @@ export function useHubStatus(runtime: CompanionRuntime): HubStatusSnapshot {
 
 export function useHijack(runtime: CompanionRuntime): HijackState {
   return useSyncExternalStore(runtime.hijack.subscribe, runtime.hijack.get);
+}
+
+export function useHandoff(runtime: CompanionRuntime): HandoffState {
+  return useSyncExternalStore(runtime.handoff.subscribe, runtime.handoff.get);
 }
 
 export function useDiagnostics(runtime: CompanionRuntime): DiagnosticsEntry[] {
