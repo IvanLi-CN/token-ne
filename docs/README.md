@@ -17,6 +17,7 @@
 - [产品版本发布 Spec](./specs/product-version-release/SPEC.md)：target-only 手动发布、统一版本、不可变身份、latest 部署通道、同版本 core 自动部署和恢复边界。
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
+- [价格时间轴与历史费用重算 Spec](./specs/price-timeline/SPEC.md)：每个模型与上游覆盖的价格区段、事件时点计价、异步重算批次与逐区段结果。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
 - [实时管理界面 Spec](./specs/realtime-dashboard/SPEC.md)：单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界。
@@ -55,3 +56,4 @@
 - [ADR 0023：实时会话只采集 prompt_cache_key，不保留请求正文](./adr/0023-live-conversation-metadata-only.md)
 - [ADR 0024：延迟字段按测量作用域命名](./adr/0024-latency-field-scope.md)
 - [ADR 0025：协议转换由 core 按上游线协议执行](./adr/0025-protocol-conversion-boundary.md)
+- [ADR 0026：价格重算用修订比对判定陈旧，不引入逐行价格版本](./adr/0026-price-revision-comparison.md)

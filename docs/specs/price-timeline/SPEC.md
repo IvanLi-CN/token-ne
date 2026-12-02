@@ -1,0 +1,226 @@
+# 价格时间轴与历史费用重算
+
+> 本文件是主题需求契约。当前实现事实、覆盖与 rollout 见 `IMPLEMENTATION.md`；生命周期、替换与兼容性见 `HISTORY.md`。
+
+## Context and Scope
+
+- Context: 控制面当前用“摄入时的当前价格”计算用量费用，并只在用量事实里记录 `price_revision_id`。延迟到达、回放、旧版本和上游覆盖删除后的历史事件可能命中错误价格；外部导入的小时 rollup 是 `usage_events` 的桶行，不是单请求事实，不能按本地价格逐条重算。
+- In scope: 全局默认与每个上游覆盖的价格时间轴；区段插入、移除和边界拖动；事件时点计价；异步全量历史费用重算；手动单模型、多模型和全部模型批次；每区段结果与审计；当前价格 API；报价、价格同步与锁定交互；旧 `price_revisions` 到时间轴的迁移。
+- Out of scope: 给 `usage_events` 增加逐行价格版本或计费模型列；默认重算导入历史；新增 rollup 表；修改 core 的转发或计费逻辑；段级锁定；任意远程价格源；按区域、批处理或按张图片的非标准计价。
+- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理` 与 `model-upstream-management` 中“改价不重算历史费用”的条款；价格档案内容、作用域优先级、报价审核和锁定确认仍沿用原契约。
+
+## Terms and Interfaces
+
+- **Price profile**: 一个全局默认或上游作用域的价格档案，按价格时间轴生效。
+- **Price timeline** / **Price segment**: 一个价格档案的有序生效区段；区段是左闭右开的时间区间，引用一条不可变价格修订。
+- **Unpriced gap**: 没有区段覆盖的时间；该时点的费用未知（`null`），不是 `0`。
+- **Price timeline version**: 一次有效编辑产生的不可变区段集合快照；当前版本指向最新快照。
+- **Pricing version**: 模型级单调递增计数器，用于判断重算任务是否被新编辑取代。
+- **Billing model**: 选择价格时间轴的模型；`resolved_model` 非空时只认它，否则用 `requested_model`。
+- **Cost recalculation** / **Recalculation batch** / **Recalculation job** / **Recalculation segment result**: 异步费用重写的执行单元与结果粒度。
+- Interfaces: `GET /api/models`、`GET /api/prices`、`GET|PUT /api/models/{model_id}/price-timeline`、`GET|PUT /api/upstreams/{upstream_id}/models/{model_id}/price-timeline`、`POST /api/pricing/recalc`、`GET /api/pricing/recalc/batches`、`GET /api/pricing/recalc/jobs/{job_id}`、取消与重试端点。core 的 `/internal/v1` 契约不变。
+
+## Requirements
+
+### REQ-PTL-001
+
+- The system MUST maintain one price timeline per `(model_id, upstream_id|null)` price profile.
+- A **Price segment** MUST be half-open `[valid_from, valid_to)`, reference exactly one immutable `price_revision`, and MUST NOT overlap another segment of the same timeline.
+- Segment gaps MUST be allowed and MUST mean **Unpriced gap**: usage in a gap has `cost_usd = null`, never `0`.
+- The last segment MAY have `valid_to = null`; the period before the first segment MUST NOT be extrapolated.
+- Future segments MUST be allowed and MUST NOT affect the current price until their `valid_from`.
+- `valid_from` and `valid_to` MUST be stored as UTC `timestamptz`; the UI MUST display the browser-local timezone at minute precision.
+- Inputs: profile key and ordered segments with revisions.
+- Outputs: a timeline that maps every covered instant to exactly one revision.
+- covers: `../../prd.md#fr-20-价格管理`
+
+### REQ-PTL-002
+
+- Every effective timeline edit MUST create an immutable **Price timeline version** snapshot; the timeline MUST point to its current version.
+- A write MUST carry `expected_version`; a mismatch MUST return `409` without changing segments.
+- Insert MUST split the containing segment at the chosen instant and copy the adjacent revision; drag MUST move only the shared boundary of two adjacent segments; remove MUST require choosing merge-left, merge-right, or unpriced gap.
+- Editing a segment's prices MUST append a new immutable price revision and point the segment at it.
+- Editing the segment that covers "now" MUST default to splitting at now and changing only the new right-hand segment; changing the whole existing segment MUST require an explicit retroactive confirmation.
+- A no-op save or a lock-only change MUST NOT create a timeline version or enqueue recalculation.
+- Publishing a timeline version MUST be atomic, MUST write an audit fact, and MUST enqueue the automatic recalculation batch in the same transaction.
+- Inputs: profile key, expected version, edited segment set, confirmations.
+- Outputs: new current timeline version, revision IDs, and recalculation batch ID.
+- covers: `../../prd.md#fr-20-价格管理`
+
+### REQ-PTL-003
+
+- The **Billing model** MUST be `resolved_model` when non-null; only a null `resolved_model` MAY use `requested_model`. A present resolved model MUST NOT fall back to the requested model.
+- Ingest MUST select the segment covering `occurred_at`; upstream override segments take precedence over the global timeline, and a missing segment MUST yield `cost_usd = null`.
+- Ingest MUST write the selected segment's `price_revision_id`; it MUST NOT add a per-row `priced_model` or `priced_version`.
+- Imported usage (`source <> 'gateway'`) MUST be excluded from local repricing by default.
+- `usage_events.price_revision_id` MUST remain the per-event pricing identity used to detect staleness.
+- Inputs: usage event with `occurred_at`, `resolved_model`, `requested_model`, `upstream_id`, and token dimensions.
+- Outputs: the event's cost and the exact price revision used, or an unknown cost when no segment covers the event.
+- covers: `../../prd.md#fr-20-价格管理`, `../../prd.md#fr-22-模型管理与用量归因`
+
+### REQ-PTL-004
+
+- Recalculation MUST run asynchronously from a persistent queue with one running child job globally; all other child jobs MUST queue.
+- A manual request MUST create one **Recalculation batch** with one child job per selected model. The selector MUST support one model, multiple models, and all models; `all_models` MUST snapshot the current model list at creation.
+- A child job MUST carry model, half-open time range, force flag, target **Pricing version**, status, and per-segment results.
+- Unknown model IDs MUST return `422`; a selected model with no gateway usage MUST become a `skipped` child with reason `no_gateway_usage`; a model deleted after batch creation MUST become `skipped` with `model_not_found`.
+- Automatic batches MUST be enqueued after any effective timeline change: global price save, upstream override create/update/remove, quote application, insert/remove/drag, and price edit. Lock-only changes, quote fetch, feature switches, and model creation MUST NOT enqueue.
+- A child job MUST select candidate events by `resolved_model = :model OR (resolved_model IS NULL AND requested_model = :model)`, `occurred_at` in range, and `source = 'gateway'`.
+- For each event, the job MUST compute the expected segment and revision from the target timeline snapshot. It MUST update `cost_usd` and `price_revision_id` only when the stored revision differs from the expected revision.
+- When the expected revision is null, the default MUST preserve the stored cost; `force` MUST set cost and revision to null.
+- Recalculation MUST NOT be one transaction. It MUST process effective pricing intervals as work units, further split large intervals into bounded batches with short transactions, and record status, cursor, scanned/updated/skipped/unknown counts, error, and attempts per segment.
+- A failure MUST NOT roll back completed segments; the batch MUST continue or end `partial`, and failed segments MUST be retryable.
+- A newer **Pricing version** MUST supersede a queued or running child at the next segment boundary; the remaining segments MUST be marked `superseded`.
+- Automatic child jobs for the same model and overlapping or adjacent ranges MAY be coalesced while pending; manual child jobs MUST NOT be coalesced.
+- Cancelling a batch MUST cancel pending children; a running child MUST stop at the next segment boundary.
+- Inputs: model selection, range, force flag, target pricing version.
+- Outputs: batches, child jobs, per-segment results, and updated usage costs.
+- covers: `../../prd.md#fr-20-价格管理`, `../../prd.md#fr-22-模型管理与用量归因`
+
+### REQ-PTL-005
+
+- `GET /api/models` MUST return the segment covering now as `billing`; when no segment covers now, the billing values MUST be unknown and `pricing_gap` MUST be true.
+- Model `billing_state` MUST include `pricing_version`, `effective_from`, `next_change_at`, and `segment_count` in addition to the current revision, source, lock, and timestamps.
+- `GET /api/prices` MUST return the same current-segment and next-change fields for upstream overrides.
+- The price timeline MUST be the authoritative read path for current and event-time pricing; `models.billing_revision_id` and `model_prices.price_revision_id` MUST become compatibility caches, not the source of event-time price selection.
+- Core configuration and `/internal/v1` MUST remain unchanged.
+- Inputs: model or upstream profile, current instant.
+- Outputs: current segment, next change, pricing version, gap state, and recalculation status.
+- covers: `../../prd.md#fr-20-价格管理`, `../../prd.md#fr-22-模型管理与用量归因`
+
+### REQ-PTL-006
+
+- A quote baseline MUST include the target profile's timeline version and current segment revision; either change MUST cause `409 stale_price_quote`.
+- Applying a quote MUST create or reuse a revision and append or split a segment at the application instant, preserving future segments.
+- Applying a quote whose price equals the current segment MUST NOT create a new revision or segment; it MUST record the application result.
+- Locks MUST remain profile-level. Timeline edits and quote application on a locked profile MUST require explicit confirmation; automatic sync MUST skip locked profiles.
+- Quote application MUST write an audit fact and enqueue the automatic recalculation batch.
+- Inputs: quote run, selected quote IDs, reviewed quote IDs, force-locked flag.
+- Outputs: applied timeline version, revision IDs, and recalculation batch.
+- covers: `../../prd.md#fr-21-第三方价格获取与快捷同步`
+
+### REQ-PTL-007
+
+- Migration MUST build each profile's initial timeline from existing `price_revisions.created_at`, ordered per profile; adjacent revisions with identical billing MUST be merged; the latest segment MUST be open-ended.
+- The period before the earliest revision MUST be an unpriced gap; phase-one revisions whose `created_at` is the migration time MUST NOT invent earlier history.
+- Migration MUST NOT add columns to `usage_events` or backfill a per-row pricing version or billing model; legacy rows MUST be identified by stored revision mismatch.
+- Deployment MUST NOT automatically enqueue a mass recalculation; a one-time manual "repair all history" batch MUST be available.
+- Deleting a model MUST delete its timelines and retain its `price_revisions`; deleting an upstream MUST retain that upstream's override timelines because historical usage may still need them.
+- Inputs: existing `price_revisions`, `models`, `model_prices`, `usage_events`.
+- Outputs: initial timelines, retained revisions, and a manual repair path.
+- covers: `../../prd.md#fr-20-价格管理`
+
+### REQ-PTL-008
+
+- The System → 模型 price section MUST show current price, next change, pricing version, and last recalculation status.
+- The timeline editor MUST be per model, with a global/upstream selector, horizontal segment blocks, a now marker, gaps, future segments, zoom/pan, and draggable boundaries.
+- Insert, remove, and drag MUST follow REQ-PTL-002; editing a segment's prices MUST open the existing price editor and support "from now" versus explicit retroactive edit.
+- The editor MUST use draft/publish with unsaved-change protection and optimistic `expected_version` conflicts; past or locked edits MUST require confirmation and show the affected range and estimated event count.
+- The editor MUST be keyboard-operable and MUST provide a table fallback on narrow screens.
+- The recalculation dialog MUST support single, multiple, and all models, range, and force; the batch panel MUST show queue, progress, per-segment results, cancel, and retry.
+- Saving a price change MUST show a non-blocking "已排队重算" notice.
+- Inputs: model, profile scope, segment edits, recalculation batch requests.
+- Outputs: an observable timeline editor and recalculation panel.
+- covers: `../../DESIGN.md#系统--模型清单路由价格连续长列表`
+
+### REQ-PTL-009
+
+- `GET /api/usage/sources` MUST report `requests` as `sum(request_count)`, not `count(*)`.
+- Breakdown grouping MUST order by `sum(request_count)`, not row count.
+- The request list and detail MUST expose `request_count` and either label imported bucket rows as "小时汇总桶，代表 N 次请求" or default-filter them to `source='gateway'`.
+- Attempt and latency averages MUST exclude imported rows whose `attempt_count` is a placeholder and whose latency fields are null.
+- Imported rollup rows MUST continue to represent one `(hour, source)` bucket, not one request.
+- Inputs: `usage_events` rows from gateway and imported sources.
+- Outputs: analytics and request surfaces that distinguish bucket facts from single requests.
+- covers: `../../prd.md#fr-9-用量与延迟核算`, `../../prd.md#fr-12-管理-web`
+
+### REQ-PTL-010
+
+- Every effective timeline version, timeline edit, quote application, recalculation batch/job/segment outcome, cancellation, and retry MUST write an audit fact.
+- Timeline writes MUST use optimistic concurrency; quote application MUST recheck the baseline under transaction; recalculation MUST pin a target pricing version and MUST NOT hold a table-wide lock across segments.
+- A superseded job MUST leave completed segment results intact and mark remaining work.
+- Inputs: actor, model, profile scope, timeline version, batch/job/segment identifiers, outcome.
+- Outputs: audit facts and concurrency-safe state transitions.
+- covers: `../../prd.md#fr-22-模型管理与用量归因`
+
+## Verification
+
+### VER-PTL-001
+
+- Method: store and domain tests for half-open intervals, overlap rejection, gaps, open-ended last segments, future segments, and UTC/local conversion.
+- covers: `REQ-PTL-001`
+- Pass condition: no overlapping segment can be stored; an uncovered instant returns an unknown price; a future segment does not change the current segment; the last segment can be open-ended; the first segment does not extrapolate backwards.
+
+### VER-PTL-002
+
+- Method: store and HTTP tests for timeline versions, optimistic `expected_version`, insert/drag/remove, price edits, split-at-now, retroactive confirmation, no-op saves, and atomic enqueue.
+- covers: `REQ-PTL-002`
+- Pass condition: each effective edit creates exactly one version; a stale `expected_version` returns `409` and changes nothing; split-at-now preserves the old revision before now; retroactive edits require confirmation; no-op and lock-only saves create no version or batch; publishing writes one audit fact and one queued batch.
+
+### VER-PTL-003
+
+- Method: ingest tests covering strict billing model attribution, event-time segment selection, upstream override precedence, gap behavior, revision writing, and imported exclusion.
+- covers: `REQ-PTL-003`
+- Pass condition: a non-null `resolved_model` never falls back to `requested_model`; an event outside every segment stores `cost_usd = null`; an override segment wins over the global timeline; the stored `price_revision_id` equals the selected segment's revision; an imported row is not repriced.
+
+### VER-PTL-004
+
+- Method: recalculation integration tests covering the single-worker queue, batch and child creation, single/multiple/all model selection, skipped reasons, revision comparison, gap and force behavior, per-segment results, retry, cancellation, restart, and supersession.
+- covers: `REQ-PTL-004`
+- Pass condition: only one child job runs at a time; a multi-model request creates one child per model under one batch; `all_models` snapshots the model list; unknown IDs return `422`; no-usage and deleted models are skipped with the named reason; only revision mismatches are updated; a gap preserves the stored cost unless `force`; completed segments survive failure; a newer pricing version marks remaining work `superseded`; a cancelled batch stops pending children and lets the running child finish its current segment.
+
+### VER-PTL-005
+
+- Method: HTTP contract tests for model and price responses, current segment selection, gap state, next change, pricing version, and pointer-cache behavior.
+- covers: `REQ-PTL-005`
+- Pass condition: `billing` is the segment covering now; a gap returns unknown billing with `pricing_gap=true`; `next_change_at` is the next segment start; `pricing_version` and `segment_count` are present; changing a compatibility pointer does not change event-time pricing.
+
+### VER-PTL-006
+
+- Method: price-sync tests for quote baselines, timeline-version mismatch, apply-at-now, future preservation, equal-price no-op, profile locks, and automatic batch enqueue.
+- covers: `REQ-PTL-006`
+- Pass condition: a changed timeline version or current segment returns `stale_price_quote`; applying a quote splits at the application instant and preserves future segments; an equal price creates no revision or segment; a locked profile requires confirmation; a successful apply writes one audit fact and one batch.
+
+### VER-PTL-007
+
+- Method: migration integration tests for timeline backfill from revisions, identical-revision merging, open-ended latest segment, pre-earliest gaps, no new `usage_events` columns, and deletion retention.
+- covers: `REQ-PTL-007`
+- Pass condition: each profile receives an ordered timeline; identical adjacent billing merges; the latest segment is open-ended; the period before the earliest revision is a gap; `usage_events` schema is unchanged; model deletion removes timelines while retaining revisions; upstream deletion retains override timelines.
+
+### VER-PTL-008
+
+- Method: Web component tests and visual evidence for the timeline editor, insert/drag/remove, draft/publish, optimistic conflict, recalculation dialog, batch panel, keyboard operation, and narrow-screen fallback.
+- covers: `REQ-PTL-008`
+- Pass condition: the editor renders current, next, gaps, and future segments; a drag cannot create an overlap; insert and remove follow the chosen semantics; past and locked edits show confirmation and affected counts; a stale version renders a conflict without losing the draft; the recalculation panel shows queue, progress, per-segment results, cancel, and retry; the layout remains operable with keyboard and at narrow width.
+
+### VER-PTL-009
+
+- Method: analytics store, HTTP, and Web tests for source request counts, breakdown ordering, bucket labels, gateway filtering, and attempt/latency exclusion.
+- covers: `REQ-PTL-009`
+- Pass condition: a rollup source reports `sum(request_count)`; breakdown rows are ordered by request count; the request list/detail labels a bucket with its request count or excludes it by default; attempt and latency averages exclude imported buckets.
+
+### VER-PTL-010
+
+- Method: audit and concurrency tests over timeline versions, quote application, recalculation transitions, cancellation, and retry.
+- covers: `REQ-PTL-010`
+- Pass condition: every mutation writes one audit fact with actor, target, and outcome; timeline and quote writes reject stale baselines; a running job does not hold a table-wide lock; supersession preserves completed segment results.
+
+## Related ADRs
+
+- [ADR 0026：价格重算用修订比对判定陈旧，不引入逐行价格版本](../../adr/0026-price-revision-comparison.md)
+
+## Visual Evidence
+
+- None
+
+## References
+
+- `./IMPLEMENTATION.md`
+- `./HISTORY.md`
+- `../../adr/0026-price-revision-comparison.md`
+- `../../prd.md#fr-20-价格管理`
+- `../../prd.md#fr-21-第三方价格获取与快捷同步`
+- `../../prd.md#fr-22-模型管理与用量归因`
+- `../../prd.md#fr-9-用量与延迟核算`
+- `../../prd.md#fr-12-管理-web`
+- `../../DESIGN.md#系统--模型清单路由价格连续长列表`

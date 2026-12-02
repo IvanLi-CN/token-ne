@@ -82,7 +82,7 @@
           "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 256,
-          "description": "Optional for phase-one and local-error events. For a second-phase request the producer sends the global model ID resolved from its own applied config snapshot. Ingest must not reject an unknown value: membership is checked against the producer's snapshot, and the control plane falls back to requested_model for cost attribution when the value no longer matches the current config."
+          "description": "Optional for phase-one and local-error events. For a second-phase request the producer sends the global model ID resolved from its own applied config snapshot. Ingest must not reject an unknown value: membership is checked against the producer's snapshot; a non-null resolved_model is never replaced, and the control plane stores a null cost with a warning when no price segment covers occurred_at. Only a null resolved_model uses requested_model."
         },
         "upstream_model": {
           "type": ["string", "null"],
