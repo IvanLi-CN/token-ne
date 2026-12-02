@@ -460,6 +460,10 @@ impl Committed {
         let body_finished = self.body.is_none();
         let status = self.status;
         let headers = self.headers;
+        let expected_bytes = headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok());
         let mut response = Response::new(observed_body(
             response_stream(self.prefix, self.tail, self.body, self.decoder),
             observation,
@@ -468,6 +472,7 @@ impl Committed {
             self.scan_decoder,
             self.upstream_bytes,
             self.decoded_bytes,
+            expected_bytes,
         ));
         *response.status_mut() = status;
         *response.headers_mut() = headers;
@@ -589,12 +594,19 @@ struct ResponseObservation {
     scan_decoder: Option<StreamDecoder>,
     upstream_bytes: Arc<AtomicU64>,
     decoded_bytes: u64,
+    expected_bytes: Option<u64>,
     finished: bool,
     attempt_finished: bool,
 }
 
 impl Drop for ResponseObservation {
     fn drop(&mut self) {
+        if self
+            .expected_bytes
+            .is_some_and(|expected| self.observation.facts.response_bytes >= expected)
+        {
+            self.finished = true;
+        }
         // A client closing at the end of the stream is a normal completion: the
         // terminal event already proves the upstream sent the whole answer, and
         // only framing (`[DONE]`) or the connection teardown is left. Only a
@@ -620,6 +632,7 @@ impl Drop for ResponseObservation {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn observed_body(
     body: Body,
     observation: Observation,
@@ -628,6 +641,7 @@ fn observed_body(
     scan_decoder: Option<StreamDecoder>,
     upstream_bytes: Arc<AtomicU64>,
     decoded_bytes: u64,
+    expected_bytes: Option<u64>,
 ) -> Body {
     let state = ResponseObservation {
         observation,
@@ -635,6 +649,7 @@ fn observed_body(
         scan_decoder,
         upstream_bytes,
         decoded_bytes,
+        expected_bytes,
         finished: false,
         attempt_finished,
     };
@@ -645,6 +660,12 @@ fn observed_body(
             match &result {
                 Some(Ok(bytes)) => {
                     state.observation.facts.response_bytes += bytes.len() as u64;
+                    if state
+                        .expected_bytes
+                        .is_some_and(|expected| state.observation.facts.response_bytes >= expected)
+                    {
+                        state.finished = true;
+                    }
                     state.observation.facts.response_bytes_upstream =
                         Some(state.upstream_bytes.load(Ordering::Relaxed));
                     let response_bytes = state.observation.facts.response_bytes;
@@ -707,6 +728,7 @@ pub(super) fn observe_terminal(mut response: Response, observation: Observation)
         None,
         Arc::new(AtomicU64::new(0)),
         0,
+        None,
     );
     response
 }
