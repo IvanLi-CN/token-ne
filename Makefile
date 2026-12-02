@@ -4,12 +4,20 @@
 # It must never reach a running binary: `make server-build` replaces it, and the
 # check below fails any build that still carries it. Otherwise the server boots,
 # answers every page with "管理界面正在准备中", and looks healthy while serving no UI.
-.PHONY: web-dist check-placeholder server-build
+.PHONY: web-dist hub-userscript check-placeholder server-build
 
 web-dist:
 	cd web && bun install --frozen-lockfile && bun run build
 	rm -rf server/internal/web/dist
 	cp -r web/dist server/internal/web/dist
+
+hub-userscript:
+	cd extensions/hub-companion && bun install --frozen-lockfile \
+		&& TOKENNE_ORIGIN=https://token-ne.invalid \
+		   USCRIPT_VERSION=0.0.0-placeholder \
+		   USCRIPT_UPDATE_URL=https://token-ne.invalid/hub-companion.user.js \
+		   bun run build
+	cp extensions/hub-companion/dist/hub-companion.user.js server/internal/hubuserscript/dist/hub-companion.user.js
 
 check-placeholder:
 	@if grep -q '管理界面正在准备中' server/internal/web/dist/index.html 2>/dev/null; then \
@@ -18,5 +26,5 @@ check-placeholder:
 		exit 1; \
 	fi
 
-server-build: check-placeholder
+server-build: hub-userscript check-placeholder
 	cd server && CGO_ENABLED=0 go build -trimpath -o api ./cmd/api

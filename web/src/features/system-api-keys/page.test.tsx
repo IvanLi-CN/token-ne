@@ -74,6 +74,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("SystemAPIKeysPage create editor", () => {
+  it("links to the instance-generated userscript", async () => {
+    renderPage();
+    const link = await screen.findByRole("link", { name: "安装 HUB Companion" });
+    expect(link.getAttribute("href")).toBe("/hub-companion.user.js");
+  });
+
   it("closes an untouched create form without asking to discard", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "创建 Key" }));

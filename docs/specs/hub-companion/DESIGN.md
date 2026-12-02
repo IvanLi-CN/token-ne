@@ -10,7 +10,7 @@ HUB 互操作采用**浏览器伴生客户端**，默认以 userscript 交付，
 
 HUB Companion 只以 Tampermonkey/Violentmonkey userscript 交付；目标是已安装脚本管理器的自托管技术用户，不规划浏览器扩展或商店分发。
 
-- 安装/更新：脚本管理器安装，`@updateURL` 自动更新。
+- 安装/更新：实例提供 `GET /hub-companion.user.js`，脚本管理器在线安装；服务端按实例 origin 和运行版本生成 `@connect`、`@version`、`@updateURL`，无需部署者本地构建。
 - 权限：`@match` / `@connect` / `@grant`。
 - UI：Shadow DOM 注入式面板。
 - 凭据：HUB session token 内存副本；System API Key 存 `GM_setValue`。
@@ -175,7 +175,7 @@ extensions/hub-companion/
 ```
 
 - `src/core` MUST NOT import `chrome.*`、`GM_*` 或 DOM；浏览器能力由 `ports.ts` 注入。
-- `bun run build` 输出唯一构建产物 `dist/hub-companion.user.js`；不进入 server 镜像或 `web/dist`。
+- `bun run build` 输出唯一构建产物 `dist/hub-companion.user.js`；发布构建将其作为模板放入 API 镜像，由 `GET /hub-companion.user.js` 动态注入实例 origin 与版本。
 
 ### Toolchain
 
