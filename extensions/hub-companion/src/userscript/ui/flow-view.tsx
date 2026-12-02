@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { defaultRecovery, type ErrorKind } from "../../core/errors";
 import { PINNED_PROFILE_NAME } from "../../core/companion";
 import { currentKey, type FlowStage, type FlowState, type ModelBinding } from "../../core/flow";
@@ -79,6 +79,20 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
   const state = useFlow(runtime);
   const action = useAsyncAction();
   const handoff = useHandoff(runtime);
+  const autoOpened = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!state) return;
+    if (
+      (state.stage !== "profile_pinned" && state.stage !== "key_imported") ||
+      state.candidates === null
+    ) {
+      return;
+    }
+    if (autoOpened.current === state.key.id) return;
+    autoOpened.current = state.key.id;
+    runtime.handoff.open();
+  }, [state, runtime]);
 
   if (!state) {
     return (

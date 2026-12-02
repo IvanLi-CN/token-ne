@@ -127,6 +127,13 @@ export type FlowEvent =
       upstreamName: string;
       adopted: boolean;
     }
+  | {
+      type: "HANDOFF_UPSTREAM_CREATED";
+      upstreamId: string;
+      upstreamName: string;
+      adopted: boolean;
+      bindings: ModelBinding[];
+    }
   | { type: "UPSTREAM_FAILED"; error: FlowErrorInfo }
   | { type: "RETRY_CREATE" }
   | { type: "RETRY_MODELS" }
@@ -377,6 +384,23 @@ export function flowReducer(state: FlowState | null, event: FlowEvent): FlowStat
         keyName: selected.key.name,
         imported: selected.key.imported,
         bindings: selected.bindings,
+      };
+    }
+
+    case "HANDOFF_UPSTREAM_CREATED": {
+      if (!state || (state.stage !== "profile_pinned" && state.stage !== "key_imported")) {
+        fail(`上游创建结果不能应用到 ${stageOf(state)}。`);
+      }
+      if (event.bindings.length === 0) fail("至少选择一个模型绑定。");
+      return {
+        stage: "upstream_created",
+        upstreamId: requireText(event.upstreamId, "上游 ID"),
+        upstreamName: requireText(event.upstreamName, "上游名称"),
+        adopted: event.adopted,
+        keyId: state.key.id,
+        keyName: state.key.name,
+        imported: state.key.imported,
+        bindings: event.bindings,
       };
     }
 
