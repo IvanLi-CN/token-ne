@@ -166,7 +166,7 @@ sequenceDiagram
 
 - 上游断开、空闲超时、客户端断开都只记录终态；不再尝试其他上游。
 - 客户端在上游终态事件之前断开时，取消上游请求并记录 `client_disconnected`。
-- 上游已发出终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`）后客户端再关闭，响应已完整且用量已落账，记为 `success`；此后只剩 `[DONE]` 哨兵或连接收尾，不视为断开。
+- 上游已发出终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`）后客户端再关闭，记为 `success`：`response.incomplete` 表示上游已结束但响应不完整，`[DONE]` 为终态且上游未报告 usage 时用量为空；此时只剩连接收尾，不视为断开。
 - 已提交的流不会因为 Caddy 配置重载而中断。
 - 绑定出站代理时，core 到上游的箭头实际经 Xray SOCKS5 隧道；提交前代理连接失败按可重试连接错误处理，提交后中断按 `aborted` 或 `upstream_stream_error` 记录。
 
@@ -285,7 +285,7 @@ core/src/
 - chat：`usage` 非空的最终 usage 块（`choices` 为空数组），或收到 `[DONE]` 哨兵。`finish_reason` 只表示单个 choice 结束，不作为终态：`n > 1` 时其他 choice 仍在生成，且最终 usage 块在最后一个 `finish_reason` 之后。
 - responses：`response.completed`、`response.incomplete`。
 - images：暂不判定终态。一次流可能包含多个逐图 `completed` 事件，扫描器不知道请求的 `n`，因此这类关闭仍按未完成处理。
-- 终态事件之后只剩余 `[DONE]` 哨兵或连接收尾；此时客户端关闭连接不再记为 `client_disconnected`。
+- 终态事件之后可能只剩 `[DONE]` 哨兵（当终态是 chat 的最终 usage 块时）或连接收尾；此时客户端关闭连接不再记为 `client_disconnected`。
 
 用量提取：
 

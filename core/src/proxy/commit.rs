@@ -937,25 +937,33 @@ mod tests {
         }
     }
 
-    /// Reads every chunk the mock upstream sends (the body itself never ends)
-    /// and then drops the response, like a client closing after that last chunk.
-    async fn close_after_chunks(chunks: &'static [&'static [u8]]) -> (Outcome, Option<u64>) {
-        type Seen = Arc<Mutex<Option<(Outcome, Option<u64>)>>>;
-        let seen: Seen = Arc::new(Mutex::new(None));
-        let observer: ForwardingObserver = {
-            let seen = seen.clone();
-            Arc::new(move |facts: &ForwardingFacts| {
-                *seen.lock().expect("observer lock") =
-                    Some((facts.outcome, facts.usage.and_then(|usage| usage.total)));
-            })
-        };
-        let observation = Observation {
+    type Seen = Arc<Mutex<Option<(Outcome, Option<u64>)>>>;
+
+    fn capture(seen: &Seen) -> ForwardingObserver {
+        let seen = seen.clone();
+        Arc::new(move |facts: &ForwardingFacts| {
+            *seen.lock().expect("observer lock") =
+                Some((facts.outcome, facts.usage.and_then(|usage| usage.total)));
+        })
+    }
+
+    fn observation(seen: &Seen) -> Observation {
+        Observation {
             facts: test_facts(),
             started: Instant::now(),
             attempt_started: None,
-            observer: Some(observer),
+            observer: Some(capture(seen)),
             live: None,
-        };
+        }
+    }
+
+    /// Reads every chunk the mock upstream sends (the body itself never ends)
+    /// and then drops the response, like a client closing after that last chunk.
+    async fn close_after_chunks_with(
+        mode: Mode,
+        chunks: &'static [&'static [u8]],
+    ) -> (Outcome, Option<u64>) {
+        let seen: Seen = Arc::new(Mutex::new(None));
         let upstream = Body::from_stream(
             stream::iter(
                 chunks
@@ -964,14 +972,23 @@ mod tests {
             )
             .chain(stream::pending()),
         );
-        let mut data = observed_body(upstream, observation, Some(Scanner::new(Mode::Chat)), false)
-            .into_data_stream();
+        let mut data = observed_body(
+            upstream,
+            observation(&seen),
+            Some(Scanner::new(mode)),
+            false,
+        )
+        .into_data_stream();
         for _ in 0..chunks.len() {
             let frame = data.next().await.expect("chunk").expect("body item");
             assert!(!frame.is_empty());
         }
         drop(data);
         seen.lock().expect("observer lock").expect("observer ran")
+    }
+
+    async fn close_after_chunks(chunks: &'static [&'static [u8]]) -> (Outcome, Option<u64>) {
+        close_after_chunks_with(Mode::Chat, chunks).await
     }
 
     #[tokio::test]
@@ -1019,5 +1036,34 @@ mod tests {
         ])
         .await;
         assert_eq!(outcome, Outcome::ClientDisconnected);
+    }
+
+    #[tokio::test]
+    async fn client_close_after_responses_completed_is_a_completed_request() {
+        let (outcome, total) = close_after_chunks_with(
+            Mode::Responses,
+            &[
+                b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
+                b"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":2,\"output_tokens\":1,\"total_tokens\":3}}}\n\n",
+            ],
+        )
+        .await;
+        assert_eq!(outcome, Outcome::Success);
+        assert_eq!(total, Some(3));
+    }
+
+    #[tokio::test]
+    async fn terminal_scanned_before_commit_survives_into_the_body_reader() {
+        let seen: Seen = Arc::new(Mutex::new(None));
+        let mut scanner = Scanner::new(Mode::Chat);
+        scanner.scan(
+            b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
+            true,
+        );
+        assert!(scanner.terminal);
+        let body = Body::from_stream(stream::pending::<Result<Bytes, std::io::Error>>());
+        drop(observed_body(body, observation(&seen), Some(scanner), true));
+        let (outcome, _) = seen.lock().expect("observer lock").expect("observer ran");
+        assert_eq!(outcome, Outcome::Success);
     }
 }

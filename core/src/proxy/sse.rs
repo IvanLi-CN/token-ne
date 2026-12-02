@@ -201,8 +201,13 @@ impl Scanner {
                 // `"usage": null`. `finish_reason` alone is not terminal: with
                 // `n > 1` the other choices keep streaming, and the final usage
                 // chunk arrives after the last one. `[DONE]` covers upstreams
-                // that do not report usage.
-                self.terminal |= usage.is_some();
+                // that do not report usage. Both conditions are required so an
+                // upstream that reports usage on an intermediate chunk cannot
+                // end the stream early.
+                self.terminal |= usage.is_some()
+                    && value["choices"]
+                        .as_array()
+                        .is_some_and(|choices| choices.is_empty());
                 result.semantic |= value["choices"].as_array().is_some_and(|choices| {
                     choices.iter().any(|choice| {
                         let delta = &choice["delta"];
@@ -265,6 +270,15 @@ mod tests {
             true,
         );
         assert!(chat.terminal);
+
+        // A non-compliant upstream that reports usage on an intermediate chunk
+        // must not end the stream early.
+        let mut early_usage = Scanner::new(Mode::Chat);
+        early_usage.scan(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
+            true,
+        );
+        assert!(!early_usage.terminal);
 
         let mut done = Scanner::new(Mode::Chat);
         done.scan(b"data: [DONE]\n\n", true);
