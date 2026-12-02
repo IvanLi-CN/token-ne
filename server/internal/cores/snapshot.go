@@ -114,24 +114,25 @@ func normalizeSnapshotUpstreamBaseURL(raw string) string {
 }
 
 type configBody struct {
-	Protocol         int              `json:"protocol_version"`
-	Schema           int              `json:"config_schema_version"`
-	Instance         string           `json:"instance_id"`
-	Revision         int64            `json:"revision"`
-	IssuedAt         time.Time        `json:"issued_at"`
-	Features         map[string]bool  `json:"features"`
-	Keys             json.RawMessage  `json:"downstream_keys"`
-	Models           json.RawMessage  `json:"models"`
-	Upstreams        []boundUpstream  `json:"upstreams"`
-	Capabilities     json.RawMessage  `json:"upstream_models"`
-	Retry            json.RawMessage  `json:"retry"`
-	Policy           policy           `json:"status_rewrite"`
-	Usage            map[string]any   `json:"usage"`
-	Limits           json.RawMessage  `json:"limits"`
-	AllowUnsigned    bool             `json:"allow_unsigned,omitempty"`
-	ModelRoutes      []routeRule      `json:"model_routes,omitempty"`
-	UpstreamPolicies []upstreamPolicy `json:"upstream_policies,omitempty"`
-	EgressProxies    []egressProxy    `json:"egress_proxies,omitempty"`
+	Protocol                int              `json:"protocol_version"`
+	Schema                  int              `json:"config_schema_version"`
+	Instance                string           `json:"instance_id"`
+	Revision                int64            `json:"revision"`
+	IssuedAt                time.Time        `json:"issued_at"`
+	Features                map[string]bool  `json:"features"`
+	RequestCompressionLevel string           `json:"request_compression_level,omitempty"`
+	Keys                    json.RawMessage  `json:"downstream_keys"`
+	Models                  json.RawMessage  `json:"models"`
+	Upstreams               []boundUpstream  `json:"upstreams"`
+	Capabilities            json.RawMessage  `json:"upstream_models"`
+	Retry                   json.RawMessage  `json:"retry"`
+	Policy                  policy           `json:"status_rewrite"`
+	Usage                   map[string]any   `json:"usage"`
+	Limits                  json.RawMessage  `json:"limits"`
+	AllowUnsigned           bool             `json:"allow_unsigned,omitempty"`
+	ModelRoutes             []routeRule      `json:"model_routes,omitempty"`
+	UpstreamPolicies        []upstreamPolicy `json:"upstream_policies,omitempty"`
+	EgressProxies           []egressProxy    `json:"egress_proxies,omitempty"`
 }
 
 // egressProxy is the snapshot projection of one proxy profile: the internal
@@ -190,7 +191,6 @@ type boundUpstream struct {
 	// them into the effective policy. They are omitted entirely for a core that
 	// does not declare http_compression.
 	RequestCompressionAlgorithm *string `json:"request_compression_algorithm,omitempty"`
-	RequestCompressionLevel     *string `json:"request_compression_level,omitempty"`
 }
 
 type generation struct {
@@ -416,9 +416,9 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 // httpCompressionSection is the capability gate for request compression. A core
 // that does not declare http_compression receives neither the feature flag nor
 // any per-upstream field, so it keeps the identity behaviour it was built with.
-// For a declaring core every upstream carries the resolved effective policy:
-// the upstream override wins, otherwise the stored global default. The core
-// consumes only the resolved values and never infers the inheritance itself.
+// For a declaring core every upstream carries the resolved algorithm (the
+// upstream override wins, otherwise the stored global default) and the snapshot
+// carries the single global level. The core never infers inheritance itself.
 func (s *Snapshots) httpCompressionSection(ctx context.Context, tx pgx.Tx, instance string, c *configBody) error {
 	declared, e := declaredFeatures(ctx, tx, instance)
 	if e != nil {
@@ -427,8 +427,8 @@ func (s *Snapshots) httpCompressionSection(ctx context.Context, tx pgx.Tx, insta
 	if !containsFeature(declared, FeatureHTTPCompression) {
 		for i := range c.Upstreams {
 			c.Upstreams[i].RequestCompressionAlgorithm = nil
-			c.Upstreams[i].RequestCompressionLevel = nil
 		}
+		c.RequestCompressionLevel = ""
 		return nil
 	}
 	defaults, e := store.RequestCompressionDefaultsInTx(ctx, tx)
@@ -436,16 +436,13 @@ func (s *Snapshots) httpCompressionSection(ctx context.Context, tx pgx.Tx, insta
 		return e
 	}
 	c.Features[FeatureHTTPCompression] = true
+	c.RequestCompressionLevel = defaults.Level
 	for i := range c.Upstreams {
-		algorithm, level := defaults.Algorithm, defaults.Level
+		algorithm := defaults.Algorithm
 		if override := c.Upstreams[i].RequestCompressionAlgorithm; override != nil {
 			algorithm = *override
 		}
-		if override := c.Upstreams[i].RequestCompressionLevel; override != nil {
-			level = *override
-		}
 		c.Upstreams[i].RequestCompressionAlgorithm = &algorithm
-		c.Upstreams[i].RequestCompressionLevel = &level
 	}
 	return nil
 }
@@ -565,7 +562,6 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		Nonce     string  `json:"nonce"`
 		Proxy     *string `json:"egress_proxy_id"`
 		Algorithm *string `json:"request_compression_algorithm"`
-		Level     *string `json:"request_compression_level"`
 	}
 	var entries []byte
 	e = tx.QueryRow(ctx, `select
@@ -573,7 +569,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
  (select coalesce(jsonb_agg(jsonb_build_object('model_id',model_id,'enabled',enabled,'shutdown_date',to_char(shutdown_date,'YYYY-MM-DD'),
   'created_at',extract(epoch from created_at)::bigint,
   'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models),
-	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,'request_compression_level',request_compression_level,
+	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,
   'cipher',encode(api_key_ciphertext,'base64'),'nonce',encode(api_key_nonce,'base64')) order by id),'[]') from upstreams),
  (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',upstream_id,'model_id',model_id,'upstream_model_id',upstream_model_id,'enabled',enabled) order by upstream_id,upstream_model_id),'[]') from upstream_models)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
 	if e != nil {
@@ -600,7 +596,6 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 			upstream:                    upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: v.Enabled, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle},
 			EgressProxyID:               v.Proxy,
 			RequestCompressionAlgorithm: v.Algorithm,
-			RequestCompressionLevel:     v.Level,
 		})
 	}
 	proxyBound, e := s.egressSection(ctx, tx, instance, &c)

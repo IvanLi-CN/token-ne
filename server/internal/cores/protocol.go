@@ -129,17 +129,17 @@ func RequireFeatures(got []string) error {
 // nothing, so a phase-one snapshot never constrains the target core.
 func SnapshotFeatures(body []byte) ([]string, error) {
 	var probe struct {
-		Features         map[string]json.RawMessage `json:"features"`
-		ModelRoutes      []json.RawMessage          `json:"model_routes"`
-		UpstreamPolicies []json.RawMessage          `json:"upstream_policies"`
-		EgressProxies    []json.RawMessage          `json:"egress_proxies"`
-		Upstreams        []struct {
+		Features                map[string]json.RawMessage `json:"features"`
+		ModelRoutes             []json.RawMessage          `json:"model_routes"`
+		UpstreamPolicies        []json.RawMessage          `json:"upstream_policies"`
+		EgressProxies           []json.RawMessage          `json:"egress_proxies"`
+		RequestCompressionLevel json.RawMessage            `json:"request_compression_level"`
+		Upstreams               []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
 			// Compression fields are gated the same way: a core that ignores
 			// them would keep identity behaviour while the admin believes the
 			// override applies, so any emitted field requires the capability.
 			RequestCompressionAlgorithm json.RawMessage `json:"request_compression_algorithm"`
-			RequestCompressionLevel     json.RawMessage `json:"request_compression_level"`
 		} `json:"upstreams"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
@@ -166,8 +166,11 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	if enabled, ok := featureTrue(probe.Features, FeatureHTTPCompression); ok && enabled {
 		required = append(required, FeatureHTTPCompression)
 	}
+	if nonNullJSON(probe.RequestCompressionLevel) {
+		required = append(required, FeatureHTTPCompression)
+	}
 	for _, u := range probe.Upstreams {
-		if nonNullJSON(u.RequestCompressionAlgorithm) || nonNullJSON(u.RequestCompressionLevel) {
+		if nonNullJSON(u.RequestCompressionAlgorithm) {
 			required = append(required, FeatureHTTPCompression)
 			break
 		}

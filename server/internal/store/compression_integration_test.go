@@ -66,7 +66,7 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	}
 
 	// A NULL override means inherit; a set override survives CRUD.
-	algorithm, level := RequestCompressionGzip, RequestCompressionFast
+	algorithm := RequestCompressionGzip
 	ciphertext, nonce, err := auth.Encrypt(make([]byte, 32), "sk-compression")
 	if err != nil {
 		t.Fatal(err)
@@ -77,15 +77,14 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	if _, err = repo.SaveUpstream(ctx, upstream, true, Audit{Actor: "test", Action: "upstream.create", TargetType: "upstream"}); err != nil {
 		t.Fatal(err)
 	}
-	if stored, _ := repo.Upstream(ctx, upstreamID); stored.RequestCompressionAlgorithm != nil || stored.RequestCompressionLevel != nil {
+	if stored, _ := repo.Upstream(ctx, upstreamID); stored.RequestCompressionAlgorithm != nil {
 		t.Fatalf("null overrides stored as values: %+v", stored)
 	}
-	upstream.RequestCompressionAlgorithm, upstream.RequestCompressionLevel = &algorithm, &level
+	upstream.RequestCompressionAlgorithm = &algorithm
 	if _, err = repo.SaveUpstream(ctx, upstream, false, Audit{Actor: "test", Action: "upstream.update", TargetType: "upstream"}); err != nil {
 		t.Fatal(err)
 	}
-	if stored, _ := repo.Upstream(ctx, upstreamID); stored.RequestCompressionAlgorithm == nil || *stored.RequestCompressionAlgorithm != algorithm ||
-		stored.RequestCompressionLevel == nil || *stored.RequestCompressionLevel != level {
+	if stored, _ := repo.Upstream(ctx, upstreamID); stored.RequestCompressionAlgorithm == nil || *stored.RequestCompressionAlgorithm != algorithm {
 		t.Fatalf("overrides did not round trip: %+v", stored)
 	}
 

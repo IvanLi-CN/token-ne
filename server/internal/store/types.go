@@ -112,11 +112,9 @@ type Upstream struct {
 	// egress. Disabling the profile keeps the binding: the upstream simply has
 	// no candidate.
 	EgressProxyID *string `json:"egress_proxy_id"`
-	// RequestCompressionAlgorithm and RequestCompressionLevel override the
-	// global data-plane defaults for this upstream. nil means inherit; the
-	// snapshot carries the resolved values and never the inheritance relation.
+	// RequestCompressionAlgorithm overrides the global default for this
+	// upstream. nil means inherit; the compression level is always global.
 	RequestCompressionAlgorithm *string `json:"request_compression_algorithm"`
-	RequestCompressionLevel     *string `json:"request_compression_level"`
 }
 type Key struct {
 	ID          string     `json:"id"`

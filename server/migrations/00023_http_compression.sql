@@ -2,9 +2,11 @@
 -- Request compression is configured per upstream, with the global defaults in
 -- system_state. NULL means inherit, so existing rows keep their pre-upgrade
 -- behaviour (identity + balanced) without a backfill.
+-- An upstream may override the global compression algorithm; the compression
+-- level is always the global default. NULL means inherit, so existing rows keep
+-- their pre-upgrade behaviour (identity + balanced) without a backfill.
 alter table upstreams
-  add column request_compression_algorithm text check (request_compression_algorithm is null or request_compression_algorithm in ('follow', 'identity', 'gzip', 'deflate', 'zstd')),
-  add column request_compression_level text check (request_compression_level is null or request_compression_level in ('fast', 'balanced', 'best'));
+  add column request_compression_algorithm text check (request_compression_algorithm is null or request_compression_algorithm in ('follow', 'identity', 'gzip', 'deflate', 'zstd'));
 
 -- The terminal attempt's transport facts. All columns are nullable: imported
 -- history and events from cores without the capability have no observation and
@@ -46,5 +48,4 @@ alter table usage_events
   drop column if exists request_bytes_downstream;
 
 alter table upstreams
-  drop column if exists request_compression_level,
   drop column if exists request_compression_algorithm;

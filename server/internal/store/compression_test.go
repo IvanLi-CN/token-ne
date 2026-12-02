@@ -163,36 +163,35 @@ func TestRequestCompressionDefaultsRead(t *testing.T) {
 // A NULL upstream override must scan as nil (inherit), not as an empty string
 // that the resolver would treat as an unknown algorithm.
 func TestUpstreamScanKeepsNullCompressionOverrides(t *testing.T) {
-	u, err := scanUpstream(compressionUpstreamRow{algorithm: nil, level: nil})
+	u, err := scanUpstream(compressionUpstreamRow{algorithm: nil})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.RequestCompressionAlgorithm != nil || u.RequestCompressionLevel != nil {
-		t.Fatalf("null overrides scanned as %v/%v", u.RequestCompressionAlgorithm, u.RequestCompressionLevel)
+	if u.RequestCompressionAlgorithm != nil {
+		t.Fatalf("null override scanned as %v", u.RequestCompressionAlgorithm)
 	}
-	algorithm, level := "gzip", "best"
-	u, err = scanUpstream(compressionUpstreamRow{algorithm: &algorithm, level: &level})
+	algorithm := "gzip"
+	u, err = scanUpstream(compressionUpstreamRow{algorithm: &algorithm})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.RequestCompressionAlgorithm == nil || *u.RequestCompressionAlgorithm != "gzip" ||
-		u.RequestCompressionLevel == nil || *u.RequestCompressionLevel != "best" {
-		t.Fatalf("overrides scanned as %v/%v", u.RequestCompressionAlgorithm, u.RequestCompressionLevel)
+	if u.RequestCompressionAlgorithm == nil || *u.RequestCompressionAlgorithm != "gzip" {
+		t.Fatalf("override scanned as %v", u.RequestCompressionAlgorithm)
 	}
 }
 
 type compressionUpstreamRow struct {
-	algorithm, level *string
+	algorithm *string
 }
 
 func (r compressionUpstreamRow) Scan(dst ...any) error {
-	if len(dst) != 17 {
+	if len(dst) != 16 {
 		return errors.New("wrong scan destination count")
 	}
 	now := time.Now()
 	values := []any{
 		"0193f0c2-7b1a-7c3e-9f00-000000000010", "name", "api_key", "https://example.com", "bearer", "1234", true,
-		10000, 90000, 300000, now, now, []byte{1}, []byte{2}, nil, r.algorithm, r.level,
+		10000, 90000, 300000, now, now, []byte{1}, []byte{2}, nil, r.algorithm,
 	}
 	for i, v := range values {
 		if v == nil {

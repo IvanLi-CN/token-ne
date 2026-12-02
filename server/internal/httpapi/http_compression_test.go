@@ -100,9 +100,9 @@ func TestDataPlaneCompressionSettings(t *testing.T) {
 	}
 }
 
-func upstreamPayload(algorithm, level any) string {
-	return fmt.Sprintf(`{"name":"compressed","kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","enabled":true,"api_key":"sk-test","models":[],"request_compression_algorithm":%s,"request_compression_level":%s}`,
-		jsonValue(algorithm), jsonValue(level))
+func upstreamPayload(algorithm any) string {
+	return fmt.Sprintf(`{"name":"compressed","kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","enabled":true,"api_key":"sk-test","models":[],"request_compression_algorithm":%s}`,
+		jsonValue(algorithm))
 }
 
 func jsonValue(v any) string {
@@ -119,8 +119,7 @@ func TestUpstreamCompressionValidation(t *testing.T) {
 		body string
 		path string
 	}{
-		{"unknown algorithm", upstreamPayload("lz4", nil), "request_compression_algorithm"},
-		{"unknown level", upstreamPayload("gzip", "max"), "request_compression_level"},
+		{"unknown algorithm", upstreamPayload("lz4"), "request_compression_algorithm"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := request(h, cfg, cookie, "POST", "/api/upstreams", tc.body)
@@ -128,37 +127,38 @@ func TestUpstreamCompressionValidation(t *testing.T) {
 		})
 	}
 
-	w := request(h, cfg, cookie, "POST", "/api/upstreams", upstreamPayload("gzip", "best"))
+	w := request(h, cfg, cookie, "POST", "/api/upstreams", upstreamPayload("gzip"))
 	if w.Code != 201 {
 		t.Fatalf("valid create: %d %s", w.Code, w.Body.String())
 	}
 	view := decodeResponse(t, w.Body.String())
-	if view["request_compression_algorithm"] != "gzip" || view["request_compression_level"] != "best" {
-		t.Fatalf("returned overrides = %v", view)
+	if view["request_compression_algorithm"] != "gzip" {
+		t.Fatalf("returned override = %v", view)
 	}
 	var stored store.Upstream
 	for _, u := range repo.upstreams {
 		stored = u
 	}
-	if stored.RequestCompressionAlgorithm == nil || *stored.RequestCompressionAlgorithm != "gzip" ||
-		stored.RequestCompressionLevel == nil || *stored.RequestCompressionLevel != "best" {
-		t.Fatalf("stored overrides = %+v", stored)
+	if stored.RequestCompressionAlgorithm == nil || *stored.RequestCompressionAlgorithm != "gzip" {
+		t.Fatalf("stored override = %+v", stored)
 	}
 
 	// null means inherit and must survive the round trip.
-	if w = request(h, cfg, cookie, "POST", "/api/upstreams", upstreamPayload(nil, nil)); w.Code != 201 {
+	if w = request(h, cfg, cookie, "POST", "/api/upstreams", upstreamPayload(nil)); w.Code != 201 {
 		t.Fatalf("inherit create: %d %s", w.Code, w.Body.String())
 	}
 	for _, u := range repo.upstreams {
 		if u.Name == "compressed" {
 			continue
 		}
-		if u.RequestCompressionAlgorithm != nil || u.RequestCompressionLevel != nil {
-			t.Fatalf("null overrides became values: %+v", u)
+		if u.RequestCompressionAlgorithm != nil {
+			t.Fatalf("null override became a value: %+v", u)
 		}
 	}
 
-	update := fmt.Sprintf(`{"name":"compressed","kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","enabled":true,"models":[],"capabilities_revision":1,"request_compression_algorithm":"deflate","request_compression_level":"max"}`)
+	update := `{"name":"compressed","kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","enabled":true,"models":[],"capabilities_revision":1,"request_compression_algorithm":"deflate"}`
 	w = request(h, cfg, cookie, "PUT", "/api/upstreams/"+stored.ID, update)
-	assertValidationPath(t, w.Body.String(), w.Code, "request_compression_level")
+	if w.Code != 200 {
+		t.Fatalf("valid update: %d %s", w.Code, w.Body.String())
+	}
 }

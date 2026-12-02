@@ -406,8 +406,8 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
     let state = configured_with(target, |config| {
         for upstream in config["upstreams"].as_array_mut().unwrap() {
             upstream["request_compression_algorithm"] = "gzip".into();
-            upstream["request_compression_level"] = "fast".into();
         }
+        config["request_compression_level"] = "fast".into();
         for capability in config["upstream_models"].as_array_mut().unwrap() {
             if capability["model_id"] == "gpt-5" {
                 capability["upstream_model_id"] = "gpt-5-2026-xx".into();

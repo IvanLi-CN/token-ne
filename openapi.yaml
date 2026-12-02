@@ -4125,10 +4125,6 @@ components:
           type: [string, "null"]
           enum: [follow, identity, gzip, deflate, zstd, null]
           description: 上游请求压缩覆盖；null 表示继承全局默认。
-        request_compression_level:
-          type: [string, "null"]
-          enum: [fast, balanced, best, null]
-          description: 上游请求压缩级别覆盖；null 表示继承全局默认。
         capabilities_revision:
           type: integer
           minimum: 1
@@ -4186,10 +4182,6 @@ components:
           type: [string, "null"]
           enum: [follow, identity, gzip, deflate, zstd, null]
           description: 上游请求压缩覆盖；null 或省略表示继承全局默认。
-        request_compression_level:
-          type: [string, "null"]
-          enum: [fast, balanced, best, null]
-          description: 上游请求压缩级别覆盖；null 或省略表示继承全局默认。
         models:
           type: array
           items:

@@ -12,7 +12,7 @@
 
 - `Request compression policy`（请求压缩策略）：core 发往上游时对请求体的编码选择，取值 `follow`、`identity`、`gzip`、`deflate`、`zstd`。
 - `Compression level preset`（压缩级别预设）：`fast`、`balanced`、`best`。只影响重新编码；`identity` 与 passthrough 不使用。
-- `Effective policy`（有效策略）：控制面按「上游覆盖值优先，否则全局默认值」解析后的策略；core 只消费解析结果，不自行推断默认值。
+- `Effective policy`（有效策略）：算法按「上游覆盖值优先，否则全局默认值」解析；级别始终取全局默认值。core 只消费解析结果，不自行推断默认值。
 - `Passthrough`（透传）：请求体或响应体保持原有编码与原始字节，不重新编码。
 - `Recompressed`（重压缩）：先解码，再按目标算法编码。
 - `Downstream wire bytes`（下游线上字节）：core 从下游实际读取的请求体字节或实际写回下游的响应体字节。
@@ -25,8 +25,8 @@
 Interfaces:
 
 - `PUT /api/data-plane-settings` 新增 `default_request_compression_algorithm`（枚举，默认 `identity`）与 `default_request_compression_level`（枚举，默认 `balanced`）。
-- `POST /api/upstreams`、`PUT /api/upstreams/{upstream_id}` 新增可空 `request_compression_algorithm` 与可空 `request_compression_level`；`null` 表示继承全局默认。
-- core 配置快照 `features.http_compression`、`upstreams[].request_compression_algorithm`、`upstreams[].request_compression_level`；快照携带的是有效策略。
+- `POST /api/upstreams`、`PUT /api/upstreams/{upstream_id}` 新增可空 `request_compression_algorithm`；`null` 表示继承全局默认。级别不可由上游覆盖。
+- core 配置快照 `features.http_compression`、顶层 `request_compression_level`、`upstreams[].request_compression_algorithm`；快照携带的是有效策略。
 - 用量事件、记录查询与实时快照新增请求/响应压缩字段；字段名与语义见 REQ-HC-009。
 - 错误码沿用 `docs/errors.md`，新增 406 `not_acceptable`。
 
@@ -35,9 +35,9 @@ Interfaces:
 ### REQ-HC-001
 
 - 全局默认策略 MUST 持久化在 data-plane settings；默认值为 `identity` + `balanced`。
-- 上游 MUST 可分别覆盖算法与级别；未覆盖时 MUST 继承全局默认。
+- 上游 MUST 只可覆盖算法；级别 MUST 始终取全局默认值。
 - 控制面 MUST 把有效策略解析进 core 配置快照；core MUST NOT 读取全局默认值或重新推断继承关系。
-- 未知算法、未知级别或非法组合 MUST 在管理 API 返回 `422 validation_failed`，`details[].path` 定位到具体字段。
+- 未知算法或级别 MUST 在管理 API 返回 `422 validation_failed`，`details[].path` 定位到具体字段。
 - 既有上游升级后 MUST 等价于 `identity` + `balanced`，行为与升级前一致。
 - Inputs: data-plane settings、上游创建/更新载荷、迁移后的上游行。
 - Outputs: 每上游有效策略、校验错误或快照字段。
@@ -148,10 +148,10 @@ Interfaces:
 ### REQ-HC-010
 
 - 控制面 MUST 为 data-plane settings 与上游 API 增加相应字段、校验、审计和迁移；迁移只增加可空列，不回填。
-- 管理界面 MUST 提供全局默认值与每上游覆盖值；未覆盖 MUST 明确显示为继承。
+- 管理界面 MUST 提供全局默认算法与级别；上游只提供算法覆盖，未覆盖 MUST 明确显示为继承，级别 MUST 显示为全局值。
 - 控制面 MUST 在 core 未声明 `http_compression` 能力时省略压缩快照字段；该 core MUST 继续以 `identity` + `balanced` 工作，不得因未知字段启动失败。
 - core MUST 在 `/internal/v1/meta` 的 features 中声明 `http_compression`，并在配置快照解析中校验有效策略。
-- 配置快照 MUST NOT 包含无法识别的算法或级别；控制面发布前 MUST 拒绝无效值。
+- 配置快照 MUST NOT 包含无法识别的算法或级别；控制面发布前 MUST 拒绝无效值，且 MUST NOT 在 snapshot 上游携带级别。
 - Inputs: 管理请求、迁移、core 能力声明。
 - Outputs: 持久化配置、快照字段、能力门禁结果。
 

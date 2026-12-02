@@ -162,6 +162,9 @@ pub struct Config {
     pub revision: u64,
     pub issued_at: String,
     pub features: Features,
+    /// 全局请求压缩级别；上游只覆盖算法。
+    #[serde(default)]
+    pub request_compression_level: RequestCompressionLevel,
     pub downstream_keys: Vec<DownstreamKey>,
     pub models: Vec<Model>,
     pub upstreams: Vec<Upstream>,
@@ -289,8 +292,6 @@ pub struct Upstream {
     pub egress_proxy_id: Option<String>,
     #[serde(default)]
     pub request_compression_algorithm: RequestCompressionAlgorithm,
-    #[serde(default)]
-    pub request_compression_level: RequestCompressionLevel,
 }
 #[derive(Clone, Serialize, Deserialize)]
 /// 出站代理绑定。冻结为封闭字段集：拼错的出站安全字段不能被静默忽略。

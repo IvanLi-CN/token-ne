@@ -63,7 +63,7 @@
 
 压缩策略与字节计数合同见 [`specs/http-compression/SPEC.md`](./specs/http-compression/SPEC.md)。
 
-- 请求压缩按上游有效策略选择 `follow`、`identity`、`gzip`、`deflate`、`zstd`，并可选 `fast`、`balanced`、`best` 级别。
+- 请求压缩算法按上游有效策略选择 `follow`、`identity`、`gzip`、`deflate`、`zstd`；级别始终取全局默认 `fast`/`balanced`/`best`，上游不可覆盖。
 - core 向上游发送 `Accept-Encoding: gzip, deflate, zstd`，接受并流式解码这些单层响应编码；编码链和 `br` 返回 502 `upstream_encoding_error`。
 - 下游可接受上游编码时透传原始压缩字节；否则解码为 identity。SSE 始终增量解码，不整流缓冲。
 - 用量事件记录请求侧的上下游线上字节、解码后字节、实际编码、算法、模式与级别，以及响应侧的上下游线上字节、实际编码与压缩模式（未解码时解码后字节为 `null`）。

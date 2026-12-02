@@ -28,7 +28,6 @@ const upstream: Upstream = {
   enabled: true,
   egress_proxy_id: null,
   request_compression_algorithm: "gzip",
-  request_compression_level: "fast",
   capabilities_revision: 4,
   models: [
     {
@@ -102,8 +101,8 @@ function mount(entry: string) {
 }
 
 async function editorDialog() {
-  const level = await screen.findByRole("combobox", { name: "压缩级别" });
-  const dialog = level.closest('[role="dialog"]');
+  const algorithm = await screen.findByRole("combobox", { name: "请求压缩算法" });
+  const dialog = algorithm.closest('[role="dialog"]');
   if (!(dialog instanceof HTMLElement)) throw new Error("compression editor dialog missing");
   return dialog;
 }
@@ -144,7 +143,7 @@ describe("upstream request compression", () => {
     const dialog = await editorDialog();
     await expectPolicy(
       dialog,
-      "当前有效策略：deflate + best · 最优（算法继承全局，级别继承全局）。",
+      "当前有效策略：deflate + best · 最优（算法继承全局，级别全局）。",
     );
     expect(screen.getByText(/继承全局默认：deflate/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Created" } });
@@ -155,7 +154,6 @@ describe("upstream request compression", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body?.request_compression_algorithm).toBeNull();
-    expect(body?.request_compression_level).toBeNull();
   });
 
   it("edits stored overrides and previews the new effective policy", async () => {
@@ -169,17 +167,15 @@ describe("upstream request compression", () => {
     });
     mount("/upstreams/upstream-1/edit");
     const dialog = await editorDialog();
-    await expectPolicy(dialog, "当前有效策略：gzip + fast · 快（算法上游覆盖，级别上游覆盖）。");
+    await expectPolicy(dialog, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
     choose("请求压缩算法", "deflate");
-    choose("压缩级别", "balanced · 均衡");
     await expectPolicy(
       dialog,
-      "当前有效策略：deflate + balanced · 均衡（算法上游覆盖，级别上游覆盖）。",
+      "当前有效策略：deflate + best · 最优（算法上游覆盖，级别全局）。",
     );
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body?.request_compression_algorithm).toBe("deflate");
-    expect(body?.request_compression_level).toBe("balanced");
   });
 
   it("lists the resolved policy and marks inherited overrides", async () => {
@@ -187,6 +183,6 @@ describe("upstream request compression", () => {
     mount("/upstreams");
     const list = await screen.findByRole("table", { name: "上游列表" });
     expect(within(list).getByText("gzip")).toBeTruthy();
-    expect(within(list).getByText("fast · 快 · 算法覆盖 · 级别覆盖")).toBeTruthy();
+    expect(within(list).getByText("best · 最优 · 算法覆盖 · 级别全局")).toBeTruthy();
   });
 });

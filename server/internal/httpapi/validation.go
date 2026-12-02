@@ -111,9 +111,6 @@ func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
 	if u.RequestCompressionAlgorithm != nil && !store.ValidRequestCompressionAlgorithm(*u.RequestCompressionAlgorithm) {
 		return detail("request_compression_algorithm", "must be follow, identity, gzip, deflate or zstd")
 	}
-	if u.RequestCompressionLevel != nil && !store.ValidRequestCompressionLevel(*u.RequestCompressionLevel) {
-		return detail("request_compression_level", "must be fast, balanced or best")
-	}
 	// One upstream model ID serves one system model inside an upstream, and one
 	// system model is likewise served by one upstream model.
 	seenUpstream := map[string]bool{}

@@ -66,37 +66,31 @@ export interface RequestCompressionDefaults {
 
 export interface RequestCompressionOverride {
   request_compression_algorithm?: RequestCompressionAlgorithm | null;
-  request_compression_level?: RequestCompressionLevel | null;
 }
 
 export interface EffectiveRequestCompression {
   algorithm: RequestCompressionAlgorithm;
   level: RequestCompressionLevel;
   algorithmInherited: boolean;
-  levelInherited: boolean;
 }
 
 /**
- * 上游覆盖优先、否则全局默认。与 core 快照的解析规则一致；core 只消费
- * 解析结果，因此这里是界面上展示“有效策略”的唯一来源。
+ * 上游只覆盖算法；级别始终来自全局默认。
  */
 export function effectiveRequestCompression(
   override: RequestCompressionOverride | null | undefined,
   defaults: RequestCompressionDefaults | null | undefined,
 ): EffectiveRequestCompression {
   const algorithm = requestCompressionAlgorithmOf(override?.request_compression_algorithm);
-  const level = requestCompressionLevelOf(override?.request_compression_level);
   return {
     algorithm:
       algorithm ??
       requestCompressionAlgorithmOf(defaults?.default_request_compression_algorithm) ??
       defaultRequestCompressionAlgorithm,
     level:
-      level ??
       requestCompressionLevelOf(defaults?.default_request_compression_level) ??
       defaultRequestCompressionLevel,
     algorithmInherited: algorithm === null,
-    levelInherited: level === null,
   };
 }
 

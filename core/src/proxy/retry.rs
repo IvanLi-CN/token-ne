@@ -148,7 +148,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             mapped,
             inject_usage,
             candidate.upstream.request_compression_algorithm,
-            candidate.upstream.request_compression_level,
+            config.request_compression_level,
         ) {
             Ok(prepared) => prepared,
             Err(_) => {
