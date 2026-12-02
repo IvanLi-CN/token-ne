@@ -18,6 +18,8 @@ import (
 type Core struct {
 	Version, Instance, State string
 	Weight, Inflight         int
+	SpoolAttached            *bool
+	RequestsTotal            *int64
 }
 
 type Source interface {
@@ -71,6 +73,10 @@ var families = []family{
 	{"core_instances", "gauge", "Registered core instances by version and state."},
 	{"core_inflight_requests", "gauge", "Requests in flight at each registered core."},
 	{"core_weight", "gauge", "Configured routing weight at each registered core."},
+	{"core_spool_attached", "gauge", "Usage spool attachment reported by each core."},
+	{"core_requests_total", "counter", "Data-plane requests served by each core since it started."},
+	{"serving_cores_unattached", "gauge", "Serving cores that report no usage spool."},
+	{"usage_last_accepted_timestamp_seconds", "gauge", "Unix time of the last durably accepted usage batch."},
 	{"core_config_source", "gauge", "Active source of a core configuration."},
 	{"core_config_signature_invalid_total", "counter", "Invalid core signature reports."},
 	{"core_config_override_active", "gauge", "Whether a core configuration override is active."},
@@ -170,6 +176,9 @@ func (r *Registry) Committed(result usage.Result, elapsed time.Duration, now tim
 	r.mutate("usage_ingest_commit_duration_seconds", "", elapsed.Seconds(), true)
 	r.mutate("usage_events_ingested_total", labels("result", "accepted"), float64(len(result.Inserted)), false)
 	r.mutate("usage_events_ingested_total", labels("result", "duplicate"), float64(result.Duplicates), false)
+	if len(result.Inserted)+result.Duplicates > 0 {
+		r.setGauge("usage_last_accepted_timestamp_seconds", "", float64(now.Unix()))
+	}
 	for _, e := range result.Inserted {
 		base := []string{"core_version", e.VersionLabel, "model", e.ModelLabel, "upstream", e.UpstreamLabel}
 		// Imported history carries no stream flag; an empty label would read as
@@ -355,11 +364,25 @@ func (r *Registry) render(cores []Core, pool map[string]int32) []byte {
 		gauges[name][key] += value
 	}
 	put("api_up", "", 1)
+	unattached := 0
 	for _, core := range cores {
 		byInstance := labels("version", core.Version, "instance", core.Instance)
 		put("core_instances", labels("version", core.Version, "state", core.State), 1)
 		put("core_inflight_requests", byInstance, float64(core.Inflight))
 		put("core_weight", byInstance, float64(core.Weight))
+		if core.SpoolAttached != nil {
+			value := 0.0
+			if *core.SpoolAttached {
+				value = 1
+			}
+			put("core_spool_attached", byInstance, value)
+			if core.State == "running" && core.Weight > 0 && !*core.SpoolAttached {
+				unattached++
+			}
+		}
+		if core.RequestsTotal != nil {
+			put("core_requests_total", byInstance, float64(*core.RequestsTotal))
+		}
 		if cfg, ok := r.config[core.Instance]; ok && cfg.version == core.Version {
 			put("core_config_source", byInstance+","+labels("source", cfg.source), 1)
 			value := 0.0
@@ -369,6 +392,7 @@ func (r *Registry) render(cores []Core, pool map[string]int32) []byte {
 			put("core_config_override_active", byInstance, value)
 		}
 	}
+	put("serving_cores_unattached", "", float64(unattached))
 	for k, v := range pool {
 		put("db_pool_connections", labels("state", k), float64(v))
 	}

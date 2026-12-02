@@ -9,14 +9,16 @@ import (
 )
 
 func (s *Store) UsageMetricCores(ctx context.Context) ([]metrics.Core, error) {
-	rows, err := s.Pool.Query(ctx, `select v.version,i.id::text,i.state,i.weight,i.inflight
+	rows, err := s.Pool.Query(ctx, `select v.version,i.id::text,i.state,i.weight,i.inflight,
+ (i.control_status->'spool'->>'attached')::boolean,
+ nullif(i.control_status->>'requests_total','')::bigint
  from core_instances i join core_versions v on v.id=i.version_id order by i.id limit 4096`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (metrics.Core, error) {
 		var c metrics.Core
-		err := row.Scan(&c.Version, &c.Instance, &c.State, &c.Weight, &c.Inflight)
+		err := row.Scan(&c.Version, &c.Instance, &c.State, &c.Weight, &c.Inflight, &c.SpoolAttached, &c.RequestsTotal)
 		return c, err
 	})
 }

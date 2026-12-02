@@ -84,6 +84,15 @@ func TestStatusAcceptsAnUnknownSpoolAttachmentDuringRollout(t *testing.T) {
 	}
 }
 
+func TestStatusRejectsNegativeRequestsTotal(t *testing.T) {
+	status := statusWith(SchemaCurrent)
+	negative := int64(-1)
+	status.RequestsTotal = &negative
+	if err := status.Validate(statusTime()); err == nil {
+		t.Fatal("negative requests_total was accepted")
+	}
+}
+
 // Both generations must pass the admission gate while a deployment is mixed.
 func TestBothGenerationsAreCompatible(t *testing.T) {
 	for _, tc := range []struct {

@@ -253,6 +253,8 @@ fn observer_records_usage_before_any_config_is_applied() {
     );
     state.attach_spool(spool.clone());
     assert!(state.spool_attached());
+    state.count_request("/v1/chat/completions");
+    assert_eq!(state.status()["requests_total"].as_u64(), Some(1));
     assert_eq!(state.status()["spool"]["attached"], true);
     assert!(token_ne_core::telemetry::metrics(&state).contains("token_ne_core_spool_attached 1"));
 
