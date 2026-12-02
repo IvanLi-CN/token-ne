@@ -100,6 +100,7 @@ drop index if exists egress_proxies_subscription_node;
 alter table egress_proxies drop constraint if exists egress_proxies_missing_disabled;
 alter table egress_proxies drop constraint if exists egress_proxies_manual_active;
 alter table egress_proxies drop constraint if exists egress_proxies_source_owner;
+delete from egress_proxies where inbound_port is null;
 alter table egress_proxies alter column inbound_port set not null;
 alter table egress_proxies
   drop column if exists last_seen_at,

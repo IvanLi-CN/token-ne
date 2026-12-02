@@ -116,6 +116,13 @@ export function systemChildActive(href: string, pathname: string, hash: string):
   if (path === "/system/proxy" && target === "subscriptions") {
     return pathname.startsWith("/system/proxy/subscriptions/") || hashMatch;
   }
+  if (path === "/system/proxy" && target === "profiles") {
+    return (
+      pathname.startsWith("/system/proxy/egress/") ||
+      pathname === "/system/proxy/import" ||
+      hashMatch
+    );
+  }
   return hashMatch;
 }
 

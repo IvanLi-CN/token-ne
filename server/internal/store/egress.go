@@ -143,11 +143,15 @@ from egress_proxies where id=$1 for update`,
 			return err
 		}
 		var currentPort *int
-		if err = tx.QueryRow(ctx, `select inbound_port from egress_proxies where id=$1`, p.ID).Scan(&currentPort); err != nil {
+		var sourceState string
+		if err = tx.QueryRow(ctx, `select inbound_port,source_state from egress_proxies where id=$1`, p.ID).Scan(&currentPort, &sourceState); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
 			return err
+		}
+		if p.Enabled && sourceState == "missing" {
+			return &FieldError{Path: "enabled", Reason: "a missing subscription node cannot be enabled", Kind: ErrConflict}
 		}
 		if p.Enabled && currentPort == nil {
 			p.InboundPort, p.HasInboundPort, err = allocateEgressPort(ctx, tx, ports)
@@ -158,11 +162,18 @@ from egress_proxies where id=$1 for update`,
 			p.InboundPort, p.HasInboundPort = *currentPort, true
 		}
 		p, err = scanEgressProxy(tx.QueryRow(ctx, `
-update egress_proxies set name=$2,protocol=$3,server=$4,port=$5,transport=$6::jsonb,tls=$7::jsonb,
-  credentials_ciphertext=$8,credentials_nonce=$9,enabled=$10,inbound_port=$12,updated_at=now(),
-	 node_key=case when $13 <> '' then $13 else node_key end,
-  runtime_state=case when $11 then 'swapping' else runtime_state end,
-  swap_phase=case when $11 then null else swap_phase end
+update egress_proxies set name=$2,
+  protocol=case when source='manual' then $3 else protocol end,
+  server=case when source='manual' then $4 else server end,
+  port=case when source='manual' then $5 else port end,
+  transport=case when source='manual' then $6::jsonb else transport end,
+  tls=case when source='manual' then $7::jsonb else tls end,
+  credentials_ciphertext=case when source='manual' then $8 else credentials_ciphertext end,
+  credentials_nonce=case when source='manual' then $9 else credentials_nonce end,
+  enabled=$10,inbound_port=$12,updated_at=now(),
+  node_key=case when source='manual' and $13 <> '' then $13 else node_key end,
+  runtime_state=case when $11 and source='manual' then 'swapping' else runtime_state end,
+  swap_phase=case when $11 and source='manual' then null else swap_phase end
 where id=$1 returning `+egressColumns,
 			p.ID, p.Name, p.Protocol, p.Server, p.Port, string(transport), string(tlsOptions), p.Ciphertext, p.Nonce, p.Enabled, swap, nullablePort(p), p.NodeKey))
 		return err

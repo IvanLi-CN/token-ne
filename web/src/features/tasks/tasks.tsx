@@ -290,6 +290,8 @@ function ExecutionRecords({
   const runs = useQuery({
     queryKey: queryKeys.scheduledTaskRunsAll,
     queryFn: ({ signal }) => scheduledTasksApi.allRuns(100, signal),
+    refetchInterval: (query) =>
+      query.state.data?.some((run) => run.status === "running") ? 5_000 : false,
   });
   const taskByKey = new Map(tasks.map((task) => [task.key, task]));
   const selected = selectedKey ? taskByKey.get(selectedKey) : undefined;
@@ -495,6 +497,8 @@ export function ScheduledTasksSection() {
   const tasks = useQuery({
     queryKey: queryKeys.scheduledTasks,
     queryFn: ({ signal }) => scheduledTasksApi.list(signal),
+    refetchInterval: (query) =>
+      query.state.data?.some((task) => task.last_status === "running") ? 5_000 : false,
   });
   const subscriptions = useQuery({
     queryKey: queryKeys.proxySubscriptions,

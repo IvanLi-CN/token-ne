@@ -206,6 +206,40 @@ describe("egress profile lifecycle", () => {
   });
 });
 
+describe("proxy import formats", () => {
+  it("parses Clash proxies and https share links", () => {
+    const clash = previewProxyImport(
+      "proxies:\n  - name: clash-one\n    type: vless\n    server: clash.demo-scene.invalid\n    port: 443\n",
+    );
+    expect(clash.format).toBe("clash");
+    expect(clash.entries).toHaveLength(1);
+    expect(clash.entries[0]).toMatchObject({
+      status: "valid",
+      protocol: "vless",
+      server: "clash.demo-scene.invalid",
+    });
+
+    const secure = previewProxyImport("https://user:pass@proxy.demo-scene.invalid:8443#Secure");
+    expect(secure.entries[0]).toMatchObject({ status: "valid", protocol: "http", port: 8443 });
+    expect(JSON.parse(secure.entries[0].tls ?? "{}")).toMatchObject({ mode: "tls" });
+  });
+
+  it("normalizes omitted transport/TLS defaults in identity", () => {
+    const state = createDemoState("proxy");
+    const first = commitProxyImport(
+      state,
+      "vless://demo-scene@identity.demo-scene.invalid:443#one",
+    );
+    expect(first.imported).toBe(1);
+    const second = commitProxyImport(
+      state,
+      "vless://demo-scene@identity.demo-scene.invalid:443?type=tcp&security=none#two",
+    );
+    expect(second.imported).toBe(0);
+    expect(second.skipped).toBe(1);
+  });
+});
+
 describe("proxy import identity", () => {
   it("deduplicates by node identity instead of display name", () => {
     const state = createDemoState("proxy", "empty", share);

@@ -305,6 +305,9 @@ func validateCredentials(protocol string, tls tlsConfig, c credentials) (string,
 		if c.Password == "" {
 			return CodeInvalidCredentials, `"password" is required for shadowsocks`
 		}
+		if !xray.IsValidShadowsocksPassword(c.Cipher, c.Password) {
+			return CodeInvalidCredentials, `"password" is not a valid base64 PSK for this method`
+		}
 		if c.UUID != "" {
 			return CodeInvalidCredentials, `"uuid" does not apply to shadowsocks`
 		}

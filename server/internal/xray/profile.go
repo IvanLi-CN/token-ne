@@ -233,7 +233,7 @@ func decodeOptions(p Profile) (TransportOption, TLSOption, error) {
 		if p.Protocol != ProtocolVLESS {
 			return tr, tls, invalid("transport.network", `"xhttp" is only supported for "vless"`)
 		}
-		tr.Mode = strings.ToLower(tr.Mode)
+		tr.Mode = strings.ToLower(strings.TrimSpace(tr.Mode))
 		switch tr.Mode {
 		case "":
 			tr.Mode = "auto"
@@ -353,6 +353,45 @@ func IsSupportedShadowsocksCipher(method string) bool {
 	return shadowCiphers[strings.ToLower(method)]
 }
 
+// IsValidShadowsocksPassword checks the key shape the Xray renderer will
+// accept. SS2022 uses colon-separated standard-base64 PSKs; each segment must
+// decode to at least the method key length (sing-shadowsocks truncates longer
+// keys and rejects shorter ones).
+func IsValidShadowsocksPassword(method, password string) bool {
+	method = strings.ToLower(method)
+	if !strings.HasPrefix(method, "2022-blake3-") {
+		return password != ""
+	}
+	keyLen := 32
+	if method == "2022-blake3-aes-128-gcm" {
+		keyLen = 16
+	}
+	parts := strings.Split(password, ":")
+	if method == "2022-blake3-chacha20-poly1305" && len(parts) > 1 {
+		return false
+	}
+	for _, part := range parts {
+		decoded, err := base64.StdEncoding.DecodeString(part)
+		if err != nil || len(decoded) < keyLen {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidateFlow applies the flow/network restriction independently of the
+// credential source. The API uses it after merging stored transport and
+// credentials, where the request alone does not carry both values.
+func ValidateFlow(network, flow string) error {
+	if flow == "" {
+		return nil
+	}
+	if network == "xhttp" {
+		return invalid("credentials.flow", `must be empty for "xhttp"`)
+	}
+	return nil
+}
+
 func validateCredentials(p Protocol, tr TransportOption, tls TLSOption, c Credentials) error {
 	if c.Flow != "" {
 		if p != ProtocolVLESS {
@@ -392,6 +431,9 @@ func validateCredentials(p Protocol, tr TransportOption, tls TLSOption, c Creden
 		}
 		if c.Password == "" {
 			return invalid("credentials.password", "is required for shadowsocks")
+		}
+		if !IsValidShadowsocksPassword(c.Cipher, c.Password) {
+			return invalid("credentials.password", "is not a valid base64 PSK for this method")
 		}
 		if c.UUID != "" {
 			return invalid("credentials.uuid", "does not apply to shadowsocks")

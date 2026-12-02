@@ -70,7 +70,7 @@
 - 同一 URL 指纹在活动订阅中 MUST 唯一；重复创建返回 `409 proxy_subscription_url_exists`。
 - 刷新频率 MUST 使用五段 crontab 表达式并按 UTC 解释；默认 `0 * * * *`（每小时），预设覆盖 5/15/30 分钟、每小时、每 6 小时和每天 03:00。创建、更新和刷新 MUST 计算下一次计划时间并写入计划任务。
 - 旧客户端的 `interval_seconds` MUST 只作为兼容输入：仅接受能无损映射为 cron 的整分钟间隔（如 300、900、3600、21600、86400），否则返回 `422`；响应中的 `interval_seconds` 是 cron 的兼容投影（下限 300 秒、上限 7 天），不是第二套可编辑频率。
-- 订阅页和计划任务页编辑的是同一个全局 `cron_expression`；任一入口保存后 MUST 同步任务、全部订阅的兼容投影和 `next_run_at`。订阅响应的 `next_run_at` MUST 在该订阅停用时为 `null`；启用时返回全局任务的下一次计划时间。
+- 计划任务页是全局 `cron_expression` 的唯一编辑入口，订阅页展示该频率；保存后 MUST 同步任务、全部订阅的兼容投影和 `next_run_at`。订阅响应的 `next_run_at` MUST 在该订阅停用时为 `null`；启用时返回全局任务的下一次计划时间。
 - 停用订阅 MUST 停止计划刷新并保留全部节点和绑定；手动刷新仍可用。删除订阅时若其任一节点被上游绑定 MUST 返回 `409 proxy_subscription_bound`；无绑定时 MUST 删除订阅和其节点，但 MUST NOT 删除全局订阅更新任务。
 - 手动刷新 MUST 通过 `POST /api/proxy-subscriptions/{id}/refresh` 执行；handler MUST 使用 60 秒执行预算（抓取本身仍受 10 秒超时约束），超预算按超时失败。已有刷新在途时 MUST 返回 `409 proxy_subscription_running`；租约是全局订阅更新任务租约，因此任一订阅或全局任务在途都视为冲突。手动刷新与计划刷新共用同一租约。
 - 订阅行的手动刷新 MUST 作为全局订阅更新任务的一次 `manual` 执行记录，MUST NOT 创建按订阅拆分的任务；未到期时 MUST NOT 改变全局下一次 cron 时间，消费已到期槽位时推进到下一个匹配时间。
@@ -201,8 +201,9 @@
 
 - [ADR 0025：代理订阅库存复用出站代理并延迟分配端口](../../adr/0025-proxy-subscription-inventory-reuses-egress-profiles.md)
 - [ADR 0026：计划任务在 API 进程内用数据库租约调度](../../adr/0026-scheduled-tasks-in-api-process.md)
-- [ADR 0027：计划任务使用 UTC cron 与双入口频率](../../adr/0027-scheduled-task-cron.md)
+- [ADR 0027：计划任务使用 UTC cron 与单一频率入口](../../adr/0027-scheduled-task-cron.md)
 
 ## Visual Evidence
 
+![系统 → 代理：订阅、添加的代理与全部代理](./assets/system-proxy.png)
 ![系统 → 计划任务：任务列表与聚合执行记录](./assets/scheduled-tasks.png)

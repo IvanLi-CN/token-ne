@@ -75,11 +75,9 @@ func (a *API) proxySubscriptionViewBase(r *http.Request, p store.ProxySubscripti
 	view := proxySubscriptionView{ID: p.ID, Name: p.Name, URL: "••••••", HasURL: len(p.URLCiphertext) > 0,
 		IntervalSeconds: p.IntervalSeconds, Enabled: p.Enabled, LastRefreshAt: p.LastRefreshAt, LastSuccessAt: p.LastSuccessAt,
 		LastError: p.LastError, ConsecutiveFailures: p.ConsecutiveFailures, Created: p.Created, Updated: p.Updated}
-	if repo, ok := a.repo.(interface {
-		ProxySubscriptionURL(context.Context, string, []byte) (string, error)
-	}); ok {
-		if raw, err := repo.ProxySubscriptionURL(r.Context(), p.ID, a.cfg.MasterKey); err == nil {
-			view.URL = maskSubscriptionURL(raw)
+	if len(p.URLCiphertext) > 0 {
+		if raw, err := auth.Decrypt(a.cfg.MasterKey, p.URLCiphertext, p.URLNonce); err == nil {
+			view.URL = maskSubscriptionURL(string(raw))
 		}
 	}
 	if count != nil {
@@ -310,7 +308,7 @@ func (a *API) validateProxySubscription(w http.ResponseWriter, r *http.Request) 
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), manualRefreshTimeout)
+	ctx, cancel := manualRefreshContext(w, r)
 	defer cancel()
 	format, nodes, issues, err := service.Validate(ctx, strings.TrimSpace(in.URL))
 	if err != nil {
@@ -330,7 +328,7 @@ func (a *API) refreshProxySubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("subscription_id")
-	ctx, cancel := context.WithTimeout(r.Context(), manualRefreshTimeout)
+	ctx, cancel := manualRefreshContext(w, r)
 	defer cancel()
 	result, err := service.Refresh(ctx, id, auditFor(r, "proxy_subscription.refresh", "proxy_subscription", id))
 	if err != nil {
@@ -344,10 +342,21 @@ func (a *API) refreshProxySubscription(w http.ResponseWriter, r *http.Request) {
 		a.egressError(w, r, err)
 		return
 	}
+	if result.Run.FinishedAt == nil {
+		finished := time.Now().UTC()
+		result.Run.FinishedAt = &finished
+	}
 	writeJSON(w, 200, map[string]any{"run": result.Run, "subscription": a.proxySubscriptionView(r, p)})
 }
 
 const manualRefreshTimeout = 60 * time.Second
+
+// manualRefreshContext keeps the documented 60s budget usable under the API
+// server's 30s WriteTimeout by extending only this response's write deadline.
+func manualRefreshContext(w http.ResponseWriter, r *http.Request) (context.Context, context.CancelFunc) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(manualRefreshTimeout + 30*time.Second))
+	return context.WithTimeout(r.Context(), manualRefreshTimeout)
+}
 
 func (a *API) writeRefreshError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrNotFound) {
@@ -378,11 +387,7 @@ func (a *API) writeRefreshError(w http.ResponseWriter, r *http.Request, err erro
 	case "proxy_subscription_url_invalid", "proxy_subscription_parse_failed", "proxy_subscription_empty", "proxy_subscription_too_many_nodes":
 		status = 422
 	}
-	var details []Detail
-	switch code {
-	case "proxy_subscription_fetch_failed", "proxy_subscription_fetch_timeout", "proxy_subscription_redirect_limit", "payload_too_large":
-		details = []Detail{{Path: "url", Reason: proxysub.SafeMessage(err)}}
-	}
+	details := []Detail{{Path: "url", Reason: proxysub.SafeMessage(err)}}
 	fail(w, r, status, code, proxysub.SafeMessage(err), details)
 }
 

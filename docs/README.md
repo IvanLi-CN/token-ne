@@ -18,7 +18,7 @@
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
 - [上游出站代理 Spec](./specs/egress-proxy/SPEC.md)：Xray 单例、内部 SOCKS5 端点、staged 交换、核心能力门禁与用量归属。
-- [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、UTC cron 刷新、双入口频率、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
+- [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、UTC cron 刷新、单一频率入口、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
 - [实时管理界面 Spec](./specs/realtime-dashboard/SPEC.md)：单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界。
@@ -57,4 +57,4 @@
 - [ADR 0024：延迟字段按测量作用域命名](./adr/0024-latency-field-scope.md)
 - [ADR 0025：代理订阅库存复用出站代理并延迟分配端口](./adr/0025-proxy-subscription-inventory-reuses-egress-profiles.md)
 - [ADR 0026：计划任务在 API 进程内用数据库租约调度](./adr/0026-scheduled-tasks-in-api-process.md)（任务粒度与触发表达式由 ADR 0027 取代）
-- [ADR 0027：计划任务使用 UTC cron 与双入口频率](./adr/0027-scheduled-task-cron.md)
+- [ADR 0027：计划任务使用 UTC cron 与单一频率入口](./adr/0027-scheduled-task-cron.md)

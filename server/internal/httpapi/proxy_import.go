@@ -74,6 +74,8 @@ func (a *API) previewProxyImport(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "proxy_import_too_many", "proxy import exceeds 500 entries", detail("content", "split the import"))
 		return
 	}
+	nodes, duplicateIssues := proxyimport.Deduplicate(nodes)
+	issues = append(issues, duplicateIssues...)
 	writeJSON(w, 200, proxyImportView{Format: string(format), Entries: proxyImportEntries(nodes, issues)})
 }
 

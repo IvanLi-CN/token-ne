@@ -605,8 +605,16 @@ describe("system proxy page", () => {
     const fetch = mock((url, init) => {
       if (url === "/api/proxy-imports/preview" && init.method === "POST")
         return response(previewView());
-      if (url === "/api/proxy-imports" && init.method === "POST")
-        return response({ ...previewView(), imported: 1, skipped: 0, rejected: 1 });
+      if (url === "/api/proxy-imports" && init.method === "POST") {
+        const committed = previewView();
+        committed.entries[0] = {
+          ...committed.entries[0],
+          status: "invalid",
+          code: "conflict",
+          message: "name: an egress proxy with this name already exists",
+        };
+        return response({ ...committed, imported: 0, skipped: 0, rejected: 2 });
+      }
       return base()(url, init);
     });
     const { router } = mount();
@@ -625,7 +633,12 @@ describe("system proxy page", () => {
     // 预览与结果永不回显 UUID 或完整链接。
     expect(within(preview).queryByText(new RegExp(secret))).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "提交导入" }));
-    expect(await screen.findByText(/新增 1 · 跳过 0 · 拒绝 1/)).toBeTruthy();
+    expect(await screen.findByText(/新增 0 · 跳过 0 · 拒绝 2/)).toBeTruthy();
+    expect(
+      within(screen.getByRole("table", { name: "导入预览" })).getByText(
+        /name: an egress proxy with this name already exists/,
+      ),
+    ).toBeTruthy();
     const committed = fetch.mock.calls.find(
       ([url, init]) => url === "/api/proxy-imports" && (init as RequestInit)?.method === "POST",
     );

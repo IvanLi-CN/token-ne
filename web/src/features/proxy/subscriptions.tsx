@@ -56,6 +56,7 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
   const pointerOpen = useRef(false);
   // Radix 关闭后会把焦点还给 trigger；用一次性标记避免 onFocus 重新打开。
   const suppressFocusOpen = useRef(false);
+  const pointerClose = useRef(false);
 
   function cancelClose() {
     if (closeTimer.current !== null) {
@@ -65,6 +66,7 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
   }
   function scheduleClose() {
     cancelClose();
+    pointerClose.current = true;
     closeTimer.current = window.setTimeout(() => closePanel(), 150);
   }
   useEffect(
@@ -93,6 +95,7 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
 
   function openPanel(byPointer: boolean) {
     cancelClose();
+    pointerClose.current = false;
     if (openRef.current) return;
     openRef.current = true;
     pointerOpen.current = byPointer;
@@ -162,6 +165,13 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
           onPointerLeave={scheduleClose}
           onOpenAutoFocus={(event) => {
             if (pointerOpen.current) event.preventDefault();
+          }}
+          onCloseAutoFocus={(event) => {
+            if (pointerClose.current) {
+              event.preventDefault();
+              suppressFocusOpen.current = true;
+              pointerClose.current = false;
+            }
           }}
         >
           <div className="url-popover-row">
@@ -242,13 +252,13 @@ export function SubscriptionSection() {
         await proxySubscriptionsApi.update(id, {
           name: subscription.name,
           url: "",
-          cron_expression: subscription.cron_expression,
           enabled: !subscription.enabled,
         });
       }
       await refresh();
     } catch (failure) {
       setFeedback({ tone: "error", text: errorMessage(failure) ?? "操作失败，请重试。" });
+      await refresh();
     } finally {
       setBusy(undefined);
     }

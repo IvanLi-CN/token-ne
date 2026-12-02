@@ -1359,6 +1359,7 @@ export function refreshSubscriptionTask(
 
 const demoImportProtocols: Record<string, true> = {
   http: true,
+  https: true,
   socks5: true,
   socks5h: true,
   shadowsocks: true,
@@ -1407,13 +1408,25 @@ function demoImportIdentity(
   tls: unknown,
   credentials: unknown,
 ): string {
+  const transportValue =
+    transport && typeof transport === "object" && !Array.isArray(transport)
+      ? { network: "tcp", ...(transport as Record<string, unknown>) }
+      : { network: "tcp" };
+  const tlsValue =
+    tls && typeof tls === "object" && !Array.isArray(tls)
+      ? { mode: protocol === "trojan" ? "tls" : "none", ...(tls as Record<string, unknown>) }
+      : { mode: protocol === "trojan" ? "tls" : "none" };
+  const credentialValue =
+    credentials && typeof credentials === "object" && Object.keys(credentials).length === 0
+      ? null
+      : credentials;
   return JSON.stringify([
     protocol ?? "",
     (server ?? "").toLowerCase(),
     port ?? 0,
-    canonicalValue(transport ?? {}),
-    canonicalValue(tls ?? {}),
-    canonicalValue(credentials ?? null),
+    canonicalValue(transportValue),
+    canonicalValue(tlsValue),
+    canonicalValue(credentialValue ?? null),
   ]);
 }
 
@@ -1470,13 +1483,20 @@ function demoImportNode(
     const rawProtocol = url.protocol.replace(":", "");
     if (!demoImportProtocols[rawProtocol]) throw new Error("unsupported protocol");
     const protocol =
-      rawProtocol === "socks5h" ? "socks5" : rawProtocol === "ss" ? "shadowsocks" : rawProtocol;
+      rawProtocol === "socks5h"
+        ? "socks5"
+        : rawProtocol === "ss"
+          ? "shadowsocks"
+          : rawProtocol === "https"
+            ? "http"
+            : rawProtocol;
     const port = Number(url.port) || (rawProtocol === "http" ? 80 : 443);
     const name = decodeURIComponent(url.hash.replace(/^#/, ""));
     const hasCredentials = Boolean(url.username || url.password);
     const credentials = hasCredentials ? { username: url.username, password: url.password } : null;
     const transport = demoImportTransport(url);
     const tls = demoImportTLS(url);
+    if (rawProtocol === "https" && tls.mode === undefined) tls.mode = "tls";
     return {
       node: {
         entry: {
@@ -1508,7 +1528,99 @@ function demoImportNode(
   }
 }
 
+function demoClashNode(
+  fields: Record<string, string>,
+  index: number,
+): { node: DemoImportNode } | { issue: ProxyImportEntry } {
+  const rawProtocol = (fields.type ?? "").toLowerCase();
+  const protocol =
+    rawProtocol === "ss"
+      ? "shadowsocks"
+      : rawProtocol === "https"
+        ? "http"
+        : rawProtocol === "socks5h"
+          ? "socks5"
+          : rawProtocol;
+  const server = (fields.server ?? "").replace(/^["']|["']$/g, "");
+  const port = Number(fields.port);
+  if (
+    !demoImportProtocols[rawProtocol] ||
+    !server ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    return {
+      issue: {
+        line: index + 1,
+        status: "invalid",
+        code: "proxy_import_invalid_node",
+        message: "Clash 节点缺少受支持的 type/server/port",
+      },
+    };
+  }
+  const transport: EgressTransportOptions = {};
+  const tls: EgressTLSOptions = rawProtocol === "https" ? { mode: "tls" } : {};
+  const credentials =
+    fields.password || fields.cipher ? { password: fields.password, cipher: fields.cipher } : null;
+  const name = (fields.name ?? "").replace(/^["']|["']$/g, "") || `${protocol}://${server}`;
+  return {
+    node: {
+      entry: {
+        line: index + 1,
+        name,
+        protocol,
+        server,
+        port,
+        transport: JSON.stringify(transport),
+        tls: JSON.stringify(tls),
+        has_credentials: Boolean(credentials),
+        status: "valid",
+      },
+      transport,
+      tls,
+      credentials,
+      identity: demoImportIdentity(protocol, server, port, transport, tls, credentials),
+    },
+  };
+}
+
+function parseDemoClash(content: string): DemoImportParse {
+  const fieldsList: Record<string, string>[] = [];
+  let current: Record<string, string> | undefined;
+  let inProxies = false;
+  for (const line of content.split(/\r?\n/)) {
+    if (/^proxies:\s*$/.test(line)) {
+      inProxies = true;
+      continue;
+    }
+    if (!inProxies) continue;
+    if (/^\S/.test(line)) break;
+    const start = /^\s*-\s*/.exec(line);
+    if (start) {
+      if (current) fieldsList.push(current);
+      current = {};
+      const rest = line.slice(start[0].length);
+      const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(rest);
+      if (match) current[match[1]] = match[2].trim();
+      continue;
+    }
+    const match = /^\s+([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (match && current) current[match[1]] = match[2].trim();
+  }
+  if (current) fieldsList.push(current);
+  const nodes: DemoImportNode[] = [];
+  const issues: ProxyImportEntry[] = [];
+  fieldsList.forEach((fields, index) => {
+    const parsed = demoClashNode(fields, index);
+    if ("node" in parsed) nodes.push(parsed.node);
+    else issues.push(parsed.issue);
+  });
+  return { format: "clash", nodes, issues };
+}
+
 function parseDemoImport(content: string): DemoImportParse {
+  if (/^proxies:\s*$/m.test(content)) return parseDemoClash(content);
   const raw = content.trim();
   const format = /^proxies:/m.test(raw) ? "clash" : raw.includes("://") ? "raw" : "base64";
   const lines = raw.split(/\r?\n/).filter((line) => line.trim());
@@ -1547,20 +1659,22 @@ export function previewProxyImport(content: string): ProxyImportView {
 export function commitProxyImport(state: DemoState, content: string): ProxyImportView {
   const parsed = parseDemoImport(content);
   const seen = new Set(
-    state.egressProxies.map((proxy) =>
-      demoImportIdentity(
-        proxy.protocol,
-        proxy.server,
-        proxy.port,
-        proxy.transport,
-        proxy.tls,
-        Object.hasOwn(state.egressCredentialTokens, proxy.id)
-          ? state.egressCredentialTokens[proxy.id]
-          : proxy.has_credentials
-            ? "present"
-            : null,
+    state.egressProxies
+      .filter((proxy) => proxy.source === "manual")
+      .map((proxy) =>
+        demoImportIdentity(
+          proxy.protocol,
+          proxy.server,
+          proxy.port,
+          proxy.transport,
+          proxy.tls,
+          Object.hasOwn(state.egressCredentialTokens, proxy.id)
+            ? state.egressCredentialTokens[proxy.id]
+            : proxy.has_credentials
+              ? "present"
+              : null,
+        ),
       ),
-    ),
   );
   const importedEntries: ProxyImportEntry[] = [];
   const duplicates: ProxyImportEntry[] = [];

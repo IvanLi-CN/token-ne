@@ -3406,3 +3406,7 @@ button.live-upstream-card:hover {
   outline-offset: 2px;
   border-radius: 4px;
 }
+.url-popover .tooltip-arrow {
+  fill: var(--surface);
+  stroke: var(--border);
+}

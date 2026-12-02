@@ -35,6 +35,18 @@ type existingSubscriptionProfile struct {
 	SourceState string
 }
 
+func canonicalJSONText(raw string) string {
+	var value any
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		return raw
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return raw
+	}
+	return string(encoded)
+}
+
 // ApplyProxySubscriptionRefresh applies one successfully parsed subscription
 // snapshot. New nodes are created disabled; existing nodes are updated in place;
 // nodes absent from the snapshot are marked missing and disabled, never deleted.
@@ -110,7 +122,8 @@ values($1,$2,'subscription',$3,$4,$5,'active',now(),$6,$7,$8,$9::jsonb,$10::json
 				ciphertext, nonce = old.Ciphertext, old.Nonce
 			}
 			changed := old.Protocol != node.Protocol || old.Server != node.Server || old.Port != node.Port ||
-				old.Transport != transport || old.TLS != tlsOptions || credentialsChanged
+				canonicalJSONText(old.Transport) != canonicalJSONText(transport) ||
+				canonicalJSONText(old.TLS) != canonicalJSONText(tlsOptions) || credentialsChanged
 			_, err = tx.Exec(ctx, `
 update egress_proxies set
   source_state='active',last_seen_at=now(),

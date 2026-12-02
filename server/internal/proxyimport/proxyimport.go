@@ -201,7 +201,11 @@ func Identity(n Node) string {
 	writePart(canonicalTransport(n.Transport))
 	writePart(canonicalTLS(n.TLS))
 	if n.HasCredentials {
-		writePart(canonicalJSON(n.Credentials))
+		creds := canonicalJSON(n.Credentials)
+		if creds == "" || creds == "{}" || creds == "null" {
+			creds = ""
+		}
+		writePart(creds)
 	} else {
 		// assemble always marshals a credentials object, while a manually
 		// created no-auth profile has none; both mean "no credentials".

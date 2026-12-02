@@ -109,23 +109,21 @@ func (s *Service) refresh(ctx context.Context, subscriptionID, trigger string, a
 	if err != nil {
 		return RefreshResult{}, err
 	}
-	finishCtx, cancel := bookkeepingContext(ctx)
-	defer cancel()
 	taskKey := store.ProxySubscriptionTaskKey()
 	audit.Payload, _ = json.Marshal(map[string]string{"trigger": trigger})
 	run, err := s.Store.StartScheduledTaskRun(ctx, taskKey, trigger)
 	if err != nil {
 		next := s.nextRun(task, trigger, false, time.Now())
 		message := "scheduled task run could not be started"
-		_ = s.Store.FinishScheduledTask(finishCtx, taskKey, false, &message, next, task.LastStartedAt, audit)
+		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, audit)
 		return RefreshResult{}, err
 	}
 	sub, err := s.Store.ProxySubscription(ctx, subscriptionID)
 	if err != nil {
 		message := "subscription not found"
-		_ = s.Store.FinishScheduledTaskRun(finishCtx, run.ID, "failed", map[string]any{}, &message)
+		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
 		next := s.nextRun(task, trigger, false, time.Now())
-		_ = s.Store.FinishScheduledTask(finishCtx, taskKey, false, &message, next, task.LastStartedAt, audit)
+		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, audit)
 		return RefreshResult{Run: run}, err
 	}
 	result, format, refreshErr := s.refreshOne(ctx, sub, trigger, audit)
@@ -136,14 +134,14 @@ func (s *Service) refresh(ctx context.Context, subscriptionID, trigger string, a
 	if refreshErr != nil {
 		message := refreshErr.Error()
 		lastError = &message
-		_ = s.Store.FinishScheduledTaskRun(finishCtx, run.ID, "failed", map[string]any{}, &message)
+		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
 		run.Status = "failed"
 	} else {
-		_ = s.Store.FinishScheduledTaskRun(finishCtx, run.ID, "succeeded", result, nil)
+		_ = s.finishRun(ctx, run.ID, "succeeded", result, nil)
 		run.Status = "succeeded"
 		run.Summary, _ = json.Marshal(result)
 	}
-	_ = s.Store.FinishScheduledTask(finishCtx, taskKey, success, lastError, next, task.LastStartedAt, audit)
+	_ = s.finishTask(ctx, taskKey, success, lastError, next, task.LastStartedAt, audit)
 	return RefreshResult{Run: run, Result: result, Format: format}, refreshErr
 }
 
@@ -153,21 +151,21 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 	if err != nil {
 		return RefreshResult{}, err
 	}
-	finishCtx, cancel := bookkeepingContext(ctx)
-	defer cancel()
 	taskKey := store.ProxySubscriptionTaskKey()
 	run, err := s.Store.StartScheduledTaskRun(ctx, taskKey, trigger)
 	if err != nil {
 		next := s.nextRun(task, trigger, false, time.Now())
 		message := "scheduled task run could not be started"
-		_ = s.Store.FinishScheduledTask(finishCtx, taskKey, false, &message, next, task.LastStartedAt, audit)
+		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, audit)
 		return RefreshResult{}, err
 	}
 	subs, err := s.Store.ProxySubscriptions(ctx)
 	if err != nil {
 		message := "subscriptions are unavailable"
-		_ = s.Store.FinishScheduledTaskRun(finishCtx, run.ID, "failed", map[string]any{}, &message)
-		_ = s.Store.FinishScheduledTask(finishCtx, taskKey, false, &message, s.nextRun(task, trigger, false, time.Now()), task.LastStartedAt, audit)
+		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
+		_ = s.finishTask(ctx, taskKey, false, &message, s.nextRun(task, trigger, false, time.Now()), task.LastStartedAt, audit)
+		run.Status = "failed"
+		run.Error = &message
 		return RefreshResult{Run: run}, err
 	}
 	aggregate := store.ProxySubscriptionRefreshResult{}
@@ -177,10 +175,20 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 		if !sub.Enabled {
 			continue
 		}
-		if task.LastStartedAt != nil {
-			if err := s.Store.RenewScheduledTaskLease(ctx, taskKey, RefreshLease, *task.LastStartedAt); err != nil {
-				message := "subscription refresh lease was lost"
+		if err := ctx.Err(); err != nil {
+			if firstError == nil {
+				message := "subscription refresh was interrupted"
 				firstError = &message
+			}
+			failed++
+			break
+		}
+		if task.LastStartedAt != nil {
+			if err := s.renewLease(ctx, taskKey, RefreshLease, *task.LastStartedAt); err != nil {
+				if firstError == nil {
+					message := "subscription refresh lease was lost"
+					firstError = &message
+				}
 				failed++
 				break
 			}
@@ -218,8 +226,8 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 		"missing":       aggregate.Missing,
 		"rejected":      aggregate.Rejected,
 	}
-	_ = s.Store.FinishScheduledTaskRun(finishCtx, run.ID, map[bool]string{true: "succeeded", false: "failed"}[success], summary, firstError)
-	_ = s.Store.FinishScheduledTask(finishCtx, taskKey, success, firstError, next, task.LastStartedAt, audit)
+	_ = s.finishRun(ctx, run.ID, map[bool]string{true: "succeeded", false: "failed"}[success], summary, firstError)
+	_ = s.finishTask(ctx, taskKey, success, firstError, next, task.LastStartedAt, audit)
 	run.Status = map[bool]string{true: "succeeded", false: "failed"}[success]
 	run.Summary, _ = json.Marshal(summary)
 	if firstError != nil {
@@ -284,11 +292,9 @@ func (s *Service) refreshOne(ctx context.Context, sub store.ProxySubscription, t
 		}
 	}()
 	audit.Payload, _ = json.Marshal(map[string]string{"trigger": trigger})
-	recordCtx, cancel := bookkeepingContext(ctx)
-	defer cancel()
 	fail := func(cause error) (store.ProxySubscriptionRefreshResult, proxyimport.Format, error) {
 		message := cause.Error()
-		_ = s.Store.RecordProxySubscriptionRefresh(recordCtx, sub.ID, false, &message, audit)
+		_ = s.recordRefresh(ctx, sub.ID, false, &message, audit)
 		return store.ProxySubscriptionRefreshResult{}, "", cause
 	}
 	rawURL, err := s.Store.ProxySubscriptionURL(ctx, sub.ID, s.MasterKey)
@@ -303,7 +309,7 @@ func (s *Service) refreshOne(ctx context.Context, sub store.ProxySubscription, t
 	if err != nil {
 		return fail(errf("proxy_subscription_apply_failed", "subscription refresh could not be applied"))
 	}
-	if err := s.Store.RecordProxySubscriptionRefresh(recordCtx, sub.ID, true, nil, audit); err != nil {
+	if err := s.recordRefresh(ctx, sub.ID, true, nil, audit); err != nil {
 		return fail(errf("proxy_subscription_apply_failed", "subscription schedule could not be updated"))
 	}
 	return out, format, nil
@@ -313,6 +319,30 @@ func (s *Service) refreshOne(ctx context.Context, sub store.ProxySubscription, t
 // a timed-out manual refresh does not leave its global lease stuck for 10 minutes.
 func bookkeepingContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
+func (s *Service) recordRefresh(ctx context.Context, id string, success bool, lastError *string, audit store.Audit) error {
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	return s.Store.RecordProxySubscriptionRefresh(writeCtx, id, success, lastError, audit)
+}
+
+func (s *Service) finishRun(ctx context.Context, runID, status string, summary any, errMessage *string) error {
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	return s.Store.FinishScheduledTaskRun(writeCtx, runID, status, summary, errMessage)
+}
+
+func (s *Service) finishTask(ctx context.Context, key string, success bool, lastError *string, next *time.Time, token *time.Time, audit store.Audit) error {
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	return s.Store.FinishScheduledTask(writeCtx, key, success, lastError, next, token, audit)
+}
+
+func (s *Service) renewLease(ctx context.Context, key string, lease time.Duration, token time.Time) error {
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	return s.Store.RenewScheduledTaskLease(writeCtx, key, lease, token)
 }
 
 func (s *Service) fetch(ctx context.Context, rawURL string) (proxyimport.Format, []proxyimport.Node, []proxyimport.Issue, error) {
@@ -338,7 +368,7 @@ func (s *Service) fetch(ctx context.Context, rawURL string) (proxyimport.Format,
 		Timeout:   FetchTimeout,
 		Transport: s.transport(),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
+			if len(via) > 3 {
 				return errf("proxy_subscription_redirect_limit", "subscription redirected too many times")
 			}
 			if !s.AllowPrivate && req.URL.Scheme != "https" {
@@ -383,6 +413,9 @@ func (s *Service) fetch(ctx context.Context, rawURL string) (proxyimport.Format,
 	}
 	format, nodes, issues := proxyimport.ParseFormat(string(body))
 	if len(nodes) == 0 {
+		if len(issues) > 0 && issues[0].Code == proxyimport.CodeTooMany {
+			return "", nil, nil, errf("proxy_subscription_too_many_nodes", "subscription exceeds %d entries", MaxNodes)
+		}
 		if len(issues) > 0 && issues[0].Code == proxyimport.CodeInvalidContent {
 			return "", nil, nil, errf("proxy_subscription_parse_failed", "subscription format was not recognized")
 		}

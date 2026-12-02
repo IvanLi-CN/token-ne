@@ -469,3 +469,58 @@ func TestUpstreamEgressBindingIntegration(t *testing.T) {
 		t.Fatalf("failed write changed the binding: %+v %v", read, e)
 	}
 }
+
+func TestEnsureEgressPortIsIdempotentIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	p := f.profile("egress-ensure-"+uuid.NewString()[:8], nil)
+	p.Server = "ensure-" + uuid.NewString() + ".example.com"
+	created, e := f.store.SaveEgressProxy(f.ctx, p, true, f.ports, f.audit)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if created.HasInboundPort {
+		t.Fatalf("disabled create allocated a port: %+v", created)
+	}
+	if e = f.store.EnsureEgressPort(f.ctx, created.ID, f.ports, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	first, e := f.store.EgressProxy(f.ctx, created.ID)
+	if e != nil || !first.HasInboundPort {
+		t.Fatalf("first ensure: %+v %v", first, e)
+	}
+	if e = f.store.EnsureEgressPort(f.ctx, created.ID, f.ports, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	second, e := f.store.EgressProxy(f.ctx, created.ID)
+	if e != nil || second.InboundPort != first.InboundPort {
+		t.Fatalf("ensure changed port: %d then %d (%v)", first.InboundPort, second.InboundPort, e)
+	}
+}
+
+func TestBackfillLeavesDuplicateLegacyIdentityUnsetIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	suffix := uuid.NewString()[:8]
+	first := f.profile("egress-backfill-a-"+suffix, nil)
+	first.Server = "backfill-" + suffix + ".example.com"
+	first.NodeKey = ""
+	second := f.profile("egress-backfill-b-"+suffix, nil)
+	second.Server = first.Server
+	second.Protocol, second.Port, second.Transport, second.TLS = first.Protocol, first.Port, first.Transport, first.TLS
+	second.NodeKey = ""
+	if _, e := f.store.SaveEgressProxy(f.ctx, first, true, f.ports, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.SaveEgressProxy(f.ctx, second, true, f.ports, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.store.BackfillEgressNodeKeys(f.ctx, f.master); e != nil {
+		t.Fatal(e)
+	}
+	var withKey, withoutKey int
+	if e := f.store.Pool.QueryRow(f.ctx, `select count(*) filter (where node_key is not null), count(*) filter (where node_key is null) from egress_proxies where id = any($1::uuid[])`, []string{first.ID, second.ID}).Scan(&withKey, &withoutKey); e != nil {
+		t.Fatal(e)
+	}
+	if withKey != 1 || withoutKey != 1 {
+		t.Fatalf("backfill duplicate outcome: with_key=%d without_key=%d", withKey, withoutKey)
+	}
+}

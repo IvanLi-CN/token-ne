@@ -2070,7 +2070,7 @@ token-ne/
     internal/
       egress/
       proxyimport/
-      scheduler/
+      schedule/
       xray/
     migrations/
     Dockerfile

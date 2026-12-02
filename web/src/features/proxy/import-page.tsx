@@ -103,6 +103,7 @@ export function ProxyImportPage() {
     setError(undefined);
     setPreview(undefined);
     setResult(undefined);
+    setPhase("input");
     try {
       const result = await proxyImportsApi.preview(submitted);
       // 内容在请求期间被修改时，旧预览不能成为当前内容的提交依据。
@@ -243,8 +244,8 @@ export function ProxyImportPage() {
               {` 有效 ${validCount} · 重复 ${skippedCount} · 拒绝 ${rejectedCount}`}
             </p>
           )}
-          {preview ? (
-            <PreviewEntries result={preview} />
+          {result || preview ? (
+            <PreviewEntries result={result ?? preview!} />
           ) : (
             <EmptyState compact title="尚未解析">
               在「粘贴内容」中放入 Raw URI、Base64 或 Clash YAML，然后点击预览解析。

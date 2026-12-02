@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
 	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
@@ -143,17 +144,26 @@ func (a *API) runScheduledTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), manualRefreshTimeout)
+	ctx, cancel := manualRefreshContext(w, r)
 	defer cancel()
 	result, err := service.RefreshAll(ctx, auditFor(r, "proxy_subscription.refresh", "scheduled_task", key))
 	if err != nil && result.Run.ID == "" {
 		a.writeRefreshError(w, r, err)
 		return
 	}
-	updated, err := repo.ScheduledTask(r.Context(), key)
-	if err != nil {
-		a.egressError(w, r, err)
+	serviceErr := err
+	updated, queryErr := repo.ScheduledTask(r.Context(), key)
+	if queryErr != nil {
+		a.egressError(w, r, queryErr)
 		return
+	}
+	if serviceErr != nil && result.Run.ID != "" && result.Run.Error == nil {
+		message := proxysub.SafeMessage(serviceErr)
+		result.Run.Error = &message
+	}
+	if result.Run.FinishedAt == nil {
+		finished := time.Now().UTC()
+		result.Run.FinishedAt = &finished
 	}
 	writeJSON(w, 200, map[string]any{"run": result.Run, "task": updated})
 }

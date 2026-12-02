@@ -208,6 +208,12 @@ func validateEgressInput(in egressInput) (egressTransport, egressTLS, []Detail) 
 			if in.Protocol != "vless" {
 				details = append(details, Detail{Path: "transport.network", Reason: "xhttp is only supported for vless"})
 			}
+			if len(transport.Headers) > 0 {
+				details = append(details, Detail{Path: "transport.headers", Reason: `is only supported for "ws"`})
+			}
+			if transport.ServiceName != "" {
+				details = append(details, Detail{Path: "transport.service_name", Reason: `is only supported for "grpc"`})
+			}
 			// SplitHTTPConfig.Build runs these checks after the renderer decodes
 			// the stored object; accepting a value here would persist a profile
 			// that can never be reconciled.
@@ -417,6 +423,15 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Ciphertext, p.Nonce = ciphertext, nonce
 	}
+	if e := a.validateEffectiveEgressFlow(p); e != nil {
+		var validation *xray.ValidationError
+		if errors.As(e, &validation) {
+			fail(w, r, 422, "validation_failed", "invalid egress proxy", []Detail{{Path: validation.Path, Reason: validation.Reason}})
+		} else {
+			fail(w, r, 422, "validation_failed", "invalid egress proxy", detail("credentials.flow", "must be empty for xhttp"))
+		}
+		return
+	}
 	if create || previous.Source == "manual" {
 		key, e := a.manualNodeKey(p, in, previous)
 		if e != nil {
@@ -451,6 +466,29 @@ func jsonObjectDefault(raw []byte, present bool) json.RawMessage {
 	return json.RawMessage(raw)
 }
 
+func (a *API) validateEffectiveEgressFlow(p store.EgressProxy) error {
+	if p.Protocol != "vless" {
+		return nil
+	}
+	var tr struct {
+		Network string `json:"network"`
+	}
+	if err := json.Unmarshal(p.Transport, &tr); err != nil || tr.Network != "xhttp" || len(p.Ciphertext) == 0 {
+		return nil
+	}
+	plain, err := auth.Decrypt(a.cfg.MasterKey, p.Ciphertext, p.Nonce)
+	if err != nil {
+		return err
+	}
+	var creds struct {
+		Flow string `json:"flow"`
+	}
+	if err := json.Unmarshal([]byte(plain), &creds); err != nil || creds.Flow == "" {
+		return nil
+	}
+	return xray.ValidateFlow("xhttp", creds.Flow)
+}
+
 // manualNodeKey is the subscription-independent identity of a manually managed
 // profile. Imported manual nodes carry the same hash, so a pasted node and a
 // form-created duplicate collide on the store's unique index.
@@ -467,6 +505,12 @@ func (a *API) manualNodeKey(p store.EgressProxy, in egressInput, previous store.
 			return "", err
 		}
 		node.Credentials = json.RawMessage(plain)
+	}
+	if node.HasCredentials {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(node.Credentials, &fields); err == nil && len(fields) == 0 {
+			node.HasCredentials, node.Credentials = false, nil
+		}
 	}
 	return proxyimport.Identity(node), nil
 }

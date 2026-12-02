@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -111,5 +112,27 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("aggregate runs did not include %s", key)
+	}
+}
+
+func TestScheduledTaskDueClaimAndFencingIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	key := ProxySubscriptionTaskKey()
+	if _, e := f.store.Pool.Exec(f.ctx, `update scheduled_tasks set next_run_at=now()-interval '1 minute', lease_until=null where key=$1`, key); e != nil {
+		t.Fatal(e)
+	}
+	claimed, ok, e := f.store.ClaimDueScheduledTask(f.ctx, "proxy.subscription.refresh", time.Minute)
+	if e != nil || !ok || claimed.LastStartedAt == nil {
+		t.Fatalf("due claim: %+v ok=%v err=%v", claimed, ok, e)
+	}
+	stale := claimed.LastStartedAt.Add(-time.Second)
+	if e := f.store.RenewScheduledTaskLease(f.ctx, key, time.Minute, stale); !errors.Is(e, ErrLeaseLost) {
+		t.Fatalf("stale renew = %v, want ErrLeaseLost", e)
+	}
+	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, nil, &stale, f.audit); !errors.Is(e, ErrLeaseLost) {
+		t.Fatalf("stale finish = %v, want ErrLeaseLost", e)
+	}
+	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, nil, claimed.LastStartedAt, f.audit); e != nil {
+		t.Fatalf("owner finish: %v", e)
 	}
 }

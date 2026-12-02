@@ -60,14 +60,14 @@ func TestProxyImportSkipsDuplicateIdentity(t *testing.T) {
 
 func TestProxyImportAcceptsSS2022(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
-	content := "ss://2022-blake3-aes-256-gcm:ZmFrZS1wYXNz@ss.example.com:8388#SS2022\n"
+	content := "ss://2022-blake3-aes-256-gcm:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=@ss.example.com:8388#SS2022\n"
 	body, _ := json.Marshal(map[string]string{"content": content})
 
 	w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports/preview", string(body))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"valid"`) || !strings.Contains(w.Body.String(), `"protocol":"shadowsocks"`) {
 		t.Fatalf("ss2022 preview: %d %s", w.Code, w.Body.String())
 	}
-	if strings.Contains(w.Body.String(), "ZmFrZS1wYXNz") {
+	if strings.Contains(w.Body.String(), "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=") {
 		t.Fatalf("preview leaked the SS2022 key: %s", w.Body.String())
 	}
 	if len(e.repo.order) != 0 {

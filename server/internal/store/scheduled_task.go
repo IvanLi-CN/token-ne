@@ -38,12 +38,12 @@ returning `+scheduledTaskColumns, key, lease.Milliseconds())
 func (s *Store) ClaimDueScheduledTask(ctx context.Context, kind string, lease time.Duration) (ScheduledTask, bool, error) {
 	row := s.Pool.QueryRow(ctx, `
 with due as (
-  select key from scheduled_tasks
+  select key as task_key from scheduled_tasks
   where enabled and kind=$1 and next_run_at<=now() and (lease_until is null or lease_until<now())
   order by next_run_at, key limit 1 for update skip locked
 )
 update scheduled_tasks t set lease_until=now()+$2::bigint*interval '1 millisecond', last_started_at=now(), last_status='running', updated_at=now()
-from due where t.key=due.key
+from due where t.key=due.task_key
 returning `+scheduledTaskColumns, kind, lease.Milliseconds())
 	t, err := scanScheduledTask(row)
 	if err == ErrNotFound {

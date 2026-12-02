@@ -157,7 +157,11 @@ func main() {
 	defer stopService()
 	go runtime.Run(serviceCtx)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry}
-	go subscriptionService.RunScheduler(serviceCtx, 30*time.Second)
+	schedulerDone := make(chan struct{})
+	go func() {
+		defer close(schedulerDone)
+		subscriptionService.RunScheduler(serviceCtx, 30*time.Second)
+	}()
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.
 	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer})
@@ -202,6 +206,15 @@ func main() {
 			slog.Error("server failed", "error", err)
 			os.Exit(1)
 		}
+	}
+
+	// Stop background work before draining HTTP so an in-flight refresh can
+	// finish its bookkeeping while the database pool is still open.
+	stopService()
+	select {
+	case <-schedulerDone:
+	case <-time.After(10 * time.Second):
+		slog.Warn("scheduler did not stop before shutdown deadline")
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

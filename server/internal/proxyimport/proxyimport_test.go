@@ -150,9 +150,9 @@ func TestParseShadowsocks(t *testing.T) {
 		password string
 	}{
 		{"sip002", sip002, "SS Node", "ss.example.com", 8388, "aes-256-gcm", "fake-ss-pass"},
-		{"ss2022 literal", "ss://2022-blake3-aes-128-gcm:ZmFrZS1wYXNz@ss2022.example.com:8388#SS2022", "SS2022", "ss2022.example.com", 8388, "2022-blake3-aes-128-gcm", "ZmFrZS1wYXNz"},
-		{"ss2022 aes-256", "ss://2022-blake3-aes-256-gcm:ZmFrZS1wYXNz@ss2022.example.com:8388#SS2022-256", "SS2022-256", "ss2022.example.com", 8388, "2022-blake3-aes-256-gcm", "ZmFrZS1wYXNz"},
-		{"ss2022 chacha20", "ss://2022-blake3-chacha20-poly1305:ZmFrZS1wYXNz@ss2022.example.com:8388#SS2022-ChaCha", "SS2022-ChaCha", "ss2022.example.com", 8388, "2022-blake3-chacha20-poly1305", "ZmFrZS1wYXNz"},
+		{"ss2022 literal", "ss://2022-blake3-aes-128-gcm:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=@ss2022.example.com:8388#SS2022", "SS2022", "ss2022.example.com", 8388, "2022-blake3-aes-128-gcm", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+		{"ss2022 aes-256", "ss://2022-blake3-aes-256-gcm:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=@ss2022.example.com:8388#SS2022-256", "SS2022-256", "ss2022.example.com", 8388, "2022-blake3-aes-256-gcm", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+		{"ss2022 chacha20", "ss://2022-blake3-chacha20-poly1305:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=@ss2022.example.com:8388#SS2022-ChaCha", "SS2022-ChaCha", "ss2022.example.com", 8388, "2022-blake3-chacha20-poly1305", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 		{"legacy", legacy, "Legacy", "legacy.example.com", 8389, "chacha20-ietf-poly1305", "legacy-pass"},
 	}
 	for _, tc := range cases {
@@ -170,6 +170,11 @@ func TestParseShadowsocks(t *testing.T) {
 			wantObject(t, node.Credentials, map[string]any{"cipher": tc.cipher, "password": tc.password})
 		})
 	}
+}
+
+func TestSS2022RejectsInvalidPSK(t *testing.T) {
+	_, issues := Parse("ss://2022-blake3-aes-128-gcm:ZmFrZS1wYXNz@ss2022.example.com:8388#bad")
+	wantIssue(t, issues, CodeInvalidCredentials)
 }
 
 func TestParseHTTPAndSOCKS(t *testing.T) {
@@ -343,7 +348,7 @@ proxies:
     server: ss.example.com
     port: 8388
     cipher: 2022-blake3-aes-128-gcm
-    password: ZmFrZS1wYXNz
+    password: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
     udp: true
     smux:
       enabled: true
@@ -422,7 +427,7 @@ rules:
 	wantObject(t, ss2022.Transport, map[string]any{"network": "tcp"})
 	wantObject(t, ss2022.Credentials, map[string]any{
 		"cipher":   "2022-blake3-aes-128-gcm",
-		"password": "ZmFrZS1wYXNz",
+		"password": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 	})
 	rendered := string(ss2022.Transport) + string(ss2022.TLS) + string(ss2022.Credentials)
 	if strings.Contains(strings.ToLower(rendered), "smux") {
@@ -755,6 +760,7 @@ func TestIdentityNormalizesDefaults(t *testing.T) {
 		base,
 		{Protocol: "http", Server: "proxy.example.com", Port: 8080, Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`)},
 		{Protocol: "http", Server: "proxy.example.com", Port: 8080, Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`), Credentials: json.RawMessage(`{}`)},
+		{Protocol: "http", Server: "proxy.example.com", Port: 8080, HasCredentials: true, Credentials: json.RawMessage(`{}`)},
 		{Protocol: "http", Server: "proxy.example.com", Port: 8080, Transport: json.RawMessage(`{"network":"TCP","host":""}`), TLS: json.RawMessage(`{"mode":"none"}`)},
 	}
 	for i, variant := range variants {

@@ -247,11 +247,11 @@ type ProxySubscription struct {
 type ScheduledTask struct {
 	Key                 string     `json:"key"`
 	Kind                string     `json:"kind"`
-	SubjectID           *string    `json:"subject_id,omitempty"`
+	SubjectID           *string    `json:"subject_id"`
 	IntervalSeconds     int        `json:"interval_seconds"`
 	CronExpression      string     `json:"cron_expression"`
 	Enabled             bool       `json:"enabled"`
-	NextRunAt           *time.Time `json:"next_run_at,omitempty"`
+	NextRunAt           *time.Time `json:"next_run_at"`
 	LeaseUntil          *time.Time `json:"lease_until,omitempty"`
 	LastStartedAt       *time.Time `json:"last_started_at,omitempty"`
 	LastFinishedAt      *time.Time `json:"last_finished_at,omitempty"`
