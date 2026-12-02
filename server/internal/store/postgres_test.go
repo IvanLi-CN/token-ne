@@ -31,13 +31,15 @@ func (b boolRow) Scan(dst ...any) error { *dst[0].(*bool) = bool(b); return nil 
 type fakeTx struct {
 	pgx.Tx
 	queries               []string
+	args                  []any
 	deleteErr, errorAudit error
 	commit, rollback      bool
 	row                   pgx.Row
 }
 
-func (f *fakeTx) Exec(_ context.Context, q string, _ ...any) (pgconn.CommandTag, error) {
+func (f *fakeTx) Exec(_ context.Context, q string, args ...any) (pgconn.CommandTag, error) {
 	f.queries = append(f.queries, q)
+	f.args = append(f.args, args...)
 	if strings.HasPrefix(q, "insert into audit_events") {
 		return pgconn.NewCommandTag("INSERT 0 1"), f.errorAudit
 	}
@@ -75,7 +77,7 @@ func (f *fakeTx) Rollback(context.Context) error               { f.rollback = tr
 type upstreamRow struct{}
 
 func (upstreamRow) Scan(dst ...any) error {
-	values := []any{"id", "upstream", "api_key", "https://example.com/v1", "bearer", "1234", true, 10000, 90000, 300000, time.Now(), time.Now(), []byte{1}, []byte{2}, nil, nil, `{"type":"manual"}`}
+	values := []any{"id", "upstream", "api_key", "https://example.com/v1", "bearer", "1234", true, 10000, 90000, 300000, time.Now(), time.Now(), []byte{1}, []byte{2}, nil, nil, nil, `{"type":"manual"}`}
 	for i, v := range values {
 		switch p := dst[i].(type) {
 		case *string:

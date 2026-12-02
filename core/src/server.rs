@@ -1,4 +1,5 @@
 use crate::{
+    compression::{ContentEncoding, decode_bytes, parse_content_encoding},
     proxy::{
         body::{BodyError, MultipartBody, ProxyBody, RequestBody, read_raw},
         commit::ForwardingObserver,
@@ -465,6 +466,34 @@ async fn model(Path(id): Path<String>, req: Request) -> Response {
     .map(|m| Json(catalog(m)).into_response())
     .unwrap_or_else(|| api_error(StatusCode::NOT_FOUND, "model_not_found"))
 }
+
+fn decode_request_body(
+    raw: &axum::body::Bytes,
+    headers: &axum::http::HeaderMap,
+    limit: usize,
+) -> Result<(axum::body::Bytes, ContentEncoding), BodyError> {
+    if raw.is_empty() {
+        return Ok((raw.clone(), ContentEncoding::Identity));
+    }
+    if headers
+        .get_all(header::CONTENT_ENCODING)
+        .iter()
+        .any(|value| value.to_str().is_err())
+    {
+        return Err(BodyError::UnsupportedEncoding);
+    }
+    let encoding = parse_content_encoding(headers).map_err(|_| BodyError::UnsupportedEncoding)?;
+    if encoding.is_identity() {
+        return Ok((raw.clone(), encoding));
+    }
+    let decoded = decode_bytes(raw, encoding, limit).map_err(|error| match error {
+        crate::compression::EncodingError::Unsupported => BodyError::UnsupportedEncoding,
+        crate::compression::EncodingError::TooLarge => BodyError::TooLarge,
+        crate::compression::EncodingError::Invalid => BodyError::Invalid,
+    })?;
+    Ok((decoded, encoding))
+}
+
 async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     let auth = req
         .extensions()
@@ -495,20 +524,28 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
     let deadline = auth.started + Duration::from_millis(config.limits.request_max_duration_ms);
-    let body = match tokio::time::timeout_at(
-        deadline,
-        RequestBody::read(body, config.limits.max_request_body_bytes as usize),
-    )
-    .await
-    {
-        Ok(Ok(body)) => body,
+    let limit = config.limits.max_request_body_bytes as usize;
+    let raw = match tokio::time::timeout_at(deadline, read_raw(body, limit)).await {
+        Ok(Ok(raw)) => raw,
         Ok(Err(BodyError::TooLarge)) => {
             return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
         }
         Ok(Err(_)) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
         Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable"),
     };
-    let Some(resolution) = routing::resolve(config, &body.model) else {
+    let (decoded, encoding) = match decode_request_body(&raw, &parts.headers, limit) {
+        Ok(value) => value,
+        Err(BodyError::TooLarge) => {
+            return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+        }
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+    };
+    let body = match RequestBody::parse(decoded) {
+        Ok(body) => body,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+    };
+    let body = ProxyBody::json(body, raw, encoding);
+    let Some(resolution) = routing::resolve(config, body.model()) else {
         return model_not_found(&state, config);
     };
     // 权限检查使用解析后的全局 Model ID，别名不能绕过 Key 的模型白名单。
@@ -545,14 +582,14 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         request_id,
         downstream_key_id: Some(config.downstream_keys[auth.key_index].id.clone()),
         prompt_cache_key: prompt_cache_key.clone(),
-        requested_model: Some(body.model.clone()),
+        requested_model: Some(body.model().to_owned()),
         resolved_model: Some(resolution.model.model_id.clone()),
-        request_bytes: body.original.len() as u64,
+        request_bytes: body.len() as u64,
         started_at: chrono::Utc::now(),
     });
     retry::forward(ForwardRequest {
         parts,
-        body: body.into(),
+        body,
         config,
         options: &state.core.options.validation,
         model: resolution.model,
@@ -598,7 +635,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
     let generations = req.uri().path() == "/v1/images/generations";
-    let (mut parts, body) = req.into_parts();
+    let (parts, body) = req.into_parts();
     let content_type = parts
         .headers
         .get(header::CONTENT_TYPE)
@@ -617,24 +654,26 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     }
     let deadline = auth.started + Duration::from_millis(config.limits.request_max_duration_ms);
     let limit = config.limits.image_max_request_body_bytes as usize;
-    let bytes = match tokio::time::timeout_at(deadline, read_raw(body, limit)).await {
-        Ok(Ok(bytes)) => bytes,
+    let raw = match tokio::time::timeout_at(deadline, read_raw(body, limit)).await {
+        Ok(Ok(raw)) => raw,
         Ok(Err(BodyError::TooLarge)) => {
             return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
         }
         Ok(Err(_)) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
         Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable"),
     };
+    let (bytes, encoding) = match decode_request_body(&raw, &parts.headers, limit) {
+        Ok(value) => value,
+        Err(BodyError::TooLarge) => {
+            return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+        }
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+    };
     let body = if multipart {
         let Ok(body) = MultipartBody::parse(&content_type, bytes) else {
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         };
-        // boundary 已重新生成，Content-Type 必须同步，否则上游按旧 boundary 解析失败。
-        let Ok(value) = body.content_type().parse() else {
-            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
-        };
-        parts.headers.insert(header::CONTENT_TYPE, value);
-        ProxyBody::Multipart(body)
+        ProxyBody::multipart(body, raw, encoding)
     } else {
         let Ok(body) = RequestBody::parse(bytes) else {
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
@@ -651,7 +690,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         {
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         }
-        body.into()
+        ProxyBody::json(body, raw, encoding)
     };
     let Some(resolution) = routing::resolve(config, body.model()) else {
         return model_not_found(&state, config);
@@ -726,7 +765,7 @@ async fn unknown_endpoint() -> Response {
 }
 pub fn api_error(status: StatusCode, code: &str) -> Response {
     let kind = match status.as_u16() {
-        400 | 413 => "invalid_request_error",
+        400 | 406 | 413 => "invalid_request_error",
         401 => "authentication_error",
         403 => "permission_error",
         404 => "not_found_error",

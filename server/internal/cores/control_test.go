@@ -80,6 +80,9 @@ func (d *fakeDB) QueryRow(_ context.Context, q string, args ...any) pgx.Row {
 	if d.row != nil {
 		return d.row(q, args)
 	}
+	if strings.Contains(q, "select weight,state,deployment_id::text") {
+		return fakeRow{values: []any{0, "running", nil}}
+	}
 	return fakeRow{err: pgx.ErrNoRows}
 }
 func (d *fakeDB) Query(_ context.Context, q string, args ...any) (pgx.Rows, error) {
@@ -119,6 +122,7 @@ func (t *fakeTx) QueryRow(c context.Context, q string, a ...any) pgx.Row {
 
 type fakeDocker struct {
 	starts, stops, removes, pulls, inspects int
+	onStart                                 func(string)
 	ensureErr, inspectErr, pullErr          error
 	inspectFailures                         int
 	image                                   Image
@@ -148,7 +152,13 @@ func (d *fakeDocker) Create(_ context.Context, s ContainerSpec) (Container, erro
 	d.created = append(d.created, s)
 	return Container{ID: "created"}, nil
 }
-func (d *fakeDocker) Start(context.Context, string) error               { d.starts++; return nil }
+func (d *fakeDocker) Start(_ context.Context, id string) error {
+	d.starts++
+	if d.onStart != nil {
+		d.onStart(id)
+	}
+	return nil
+}
 func (d *fakeDocker) Stop(context.Context, string, time.Duration) error { d.stops++; return nil }
 func (d *fakeDocker) Remove(context.Context, string, bool) error        { d.removes++; return d.removeErr }
 func (d *fakeDocker) List(context.Context) ([]Container, error)         { return d.containers, nil }
@@ -215,7 +225,7 @@ func validStatus() Status {
 	return Status{Instance: uuid.NewString(), Version: "0.1.0", Config: &ConfigStatus{Revision: 1, Hash: Hash([]byte("one")), Schema: 2, Source: "control_plane", Signature: "off", Override: ptr(false)}, ControlledAt: &now, Inflight: ptr(int64(0)), Spool: Spool{Bytes: ptr(int64(0)), Unacked: ptr(int64(0)), AckSeq: ptr(int64(0)), Dropped: ptr(int64(0))}, Draining: ptr(false), StartedAt: now.Add(-time.Hour), Features: append([]string{}, features...)}
 }
 func instanceValues(i instanceRow) []any {
-	return []any{i.ID, i.Version, i.VersionID, i.ContainerID, i.Name, i.Address, i.Weight, i.State, i.Inflight, i.Desired, i.Applied, i.DesiredHash, i.Controlled, i.Heartbeat, i.Status, i.Observed, i.Spool, i.Ack, i.Deployment, i.ZeroSamples, i.DrainStarted}
+	return []any{i.ID, i.Version, i.VersionID, i.ContainerID, i.Name, i.Address, i.Weight, i.State, i.Inflight, i.Desired, i.Applied, i.DesiredHash, i.Controlled, i.Heartbeat, i.Status, i.Observed, i.Spool, i.Ack, i.Deployment, i.ZeroSamples, i.DrainStarted, i.SpoolZeroAt, i.CleanupBlockedAt, i.LifecycleError}
 }
 
 func TestSnapshotAdmissionGates(t *testing.T) {
@@ -364,6 +374,9 @@ func TestLegacyComposeCoreIsRetired(t *testing.T) {
 	if docker.stops != 1 || !strings.Contains(strings.Join(db.writes, "\n"), "legacy Compose core retired") {
 		t.Fatalf("legacy core was not retired: stops=%d writes=%v", docker.stops, db.writes)
 	}
+	if writes := strings.Join(db.writes, "\n"); !strings.Contains(writes, "spool_zero_at=$6") || !strings.Contains(writes, "draining_started_at=least(coalesce(draining_started_at,$6),$6)") {
+		t.Fatalf("legacy retirement did not record the zero proof: %v", db.writes)
+	}
 }
 
 func TestTrackedCoreWithoutDeploymentLabelIsReconciledAsManaged(t *testing.T) {
@@ -446,6 +459,10 @@ func TestLegacyComposeCoreWithPendingSpoolIsNotStopped(t *testing.T) {
 	if docker.stops != 0 || strings.Contains(strings.Join(db.writes, "\n"), "legacy Compose core retired") {
 		t.Fatalf("legacy core with pending spool was changed: stops=%d writes=%v", docker.stops, db.writes)
 	}
+	if strings.Contains(strings.Join(db.writes, "\n"), "spool_zero_at=$6") {
+		t.Fatalf("unsafe legacy retirement recorded a zero proof: %v", db.writes)
+	}
+
 }
 
 func TestLegacyRetirementPersistsDockerListName(t *testing.T) {
@@ -692,6 +709,10 @@ func TestSnapshotGenerationStableAcrossRestart(t *testing.T) {
 			return fakeRow{values: []any{2, 2, 1}}
 		case strings.Contains(q, "jsonb_agg"):
 			return fakeRow{values: []any{json.RawMessage(`[]`), json.RawMessage(`[]`), []byte(`[]`), json.RawMessage(`[]`)}}
+		case strings.Contains(q, "control_status->'features'"):
+			// A core registered before its first heartbeat declares nothing, which
+			// keeps every optional capability off.
+			return fakeRow{values: []any{json.RawMessage(`[]`)}}
 		}
 		return fakeRow{err: pgx.ErrNoRows}
 	}
@@ -935,6 +956,8 @@ func TestSnapshotHonoursStreamUsageInjectionSwitch(t *testing.T) {
 				return fakeRow{values: []any{2, 2, 1}}
 			case strings.Contains(q, "jsonb_agg"):
 				return fakeRow{values: []any{json.RawMessage(`[]`), json.RawMessage(`[]`), []byte(`[]`), json.RawMessage(`[]`)}}
+			case strings.Contains(q, "control_status->'features'"):
+				return fakeRow{values: []any{json.RawMessage(`[]`)}}
 			case strings.Contains(q, "stream_usage_injection") && stored != nil:
 				return fakeRow{values: []any{*stored}}
 			}
@@ -1195,5 +1218,101 @@ func TestShiftScopesWeightsToDeploymentInstances(t *testing.T) {
 	}
 	if old.Weight != 90 || fresh.Weight != 10 || other.Weight != 0 {
 		t.Fatalf("scoped weights: old=%d new=%d other=%d", old.Weight, fresh.Weight, other.Weight)
+	}
+}
+
+// The legacy stop is deferred until the reconcile transaction commits, so a
+// later row's failure cannot leave a stopped container with no proof.
+func TestLegacyRetirementStopWaitsForTheReconcileCommit(t *testing.T) {
+	legacyID, managedID := uuid.NewString(), uuid.NewString()
+	docker := &fakeDocker{containers: []Container{
+		{ID: "legacy", Name: "/token-ne-core", State: "running", Labels: map[string]string{RoleLabel: "core", InstanceLabel: legacyID, VersionLabel: "0.0.3", "com.docker.compose.project": "test"}},
+		{ID: "managed", Name: "/managed", State: "running", Labels: map[string]string{RoleLabel: "core", InstanceLabel: managedID, VersionLabel: "0.0.6", DeploymentLabel: uuid.NewString(), "com.docker.compose.project": "test"}},
+	}}
+	db := &fakeDB{rows: func(string, []any) [][]any {
+		return [][]any{
+			{legacyID, uuid.NewString(), "0.0.1", ptr("legacy"), "token-ne-core", "running", 0, nil, false},
+			{managedID, uuid.NewString(), "0.0.5", ptr("managed"), "managed", "running", 0, ptr("deployment"), false},
+		}
+	}}
+	status := validStatus()
+	status.Instance, status.Version = legacyID, "0.0.3"
+	r := Runtime{Pool: db, Docker: docker, Peer: &fakePeer{status: status}, Project: "test"}
+	if e := r.reconcile(context.Background()); !errors.Is(e, ErrConflict) {
+		t.Fatalf("reconcile = %v, want the later row's conflict", e)
+	}
+	if docker.stops != 0 {
+		t.Fatalf("legacy container stopped before the reconcile committed: stops=%d", docker.stops)
+	}
+	if strings.Contains(strings.Join(db.writes, "\n"), "spool_zero_at=$6") {
+		t.Fatalf("legacy proof landed in the rolled-back transaction: %v", db.writes)
+	}
+
+}
+
+// finishDrain and the shutdown heartbeat can put the row into draining before
+// the post-commit retirement runs; the proof must still be persisted.
+func TestLegacyRetirementPersistsProofForADrainingRow(t *testing.T) {
+	id := uuid.NewString()
+	docker := &fakeDocker{containers: []Container{{ID: "legacy", Name: "/token-ne-core", State: "running", Labels: map[string]string{RoleLabel: "core", InstanceLabel: id, VersionLabel: "0.0.3", "com.docker.compose.project": "test"}}}}
+	db := &fakeDB{rows: func(string, []any) [][]any {
+		return [][]any{{id, uuid.NewString(), "0.0.1", ptr("legacy"), "token-ne-core", "draining", 0, nil, false}}
+	}}
+	db.row = func(q string, _ []any) fakeRow {
+		if strings.Contains(q, "select weight,state,deployment_id::text") {
+			return fakeRow{values: []any{0, "draining", nil}}
+		}
+		return fakeRow{err: pgx.ErrNoRows}
+	}
+	status := validStatus()
+	status.Instance, status.Version = id, "0.0.3"
+	r := Runtime{Pool: db, Docker: docker, Peer: &fakePeer{status: status}, Project: "test"}
+	if err := r.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if docker.stops != 1 {
+		t.Fatalf("stops=%d", docker.stops)
+	}
+	writes := strings.Join(db.writes, "\n")
+	if !strings.Contains(writes, "spool_zero_at=$6") {
+		t.Fatalf("draining legacy row did not persist the proof: %v", db.writes)
+	}
+	if strings.Contains(writes, "and state='running'") {
+		t.Fatal("proof write still depends on the row state")
+	}
+	observed := false
+	for _, arg := range db.args {
+		if _, ok := arg.(time.Time); ok {
+			observed = true
+		}
+	}
+	if !observed {
+		t.Fatal("proof write did not bind the observation timestamp")
+	}
+}
+
+func TestLegacyRetirementSkipsARevivedRow(t *testing.T) {
+	id := uuid.NewString()
+	docker := &fakeDocker{containers: []Container{{ID: "legacy", Name: "/token-ne-core", State: "running", Labels: map[string]string{RoleLabel: "core", InstanceLabel: id, VersionLabel: "0.0.3", "com.docker.compose.project": "test"}}}}
+	db := &fakeDB{rows: func(string, []any) [][]any {
+		return [][]any{{id, uuid.NewString(), "0.0.1", ptr("legacy"), "token-ne-core", "running", 0, nil, false}}
+	}}
+	db.row = func(q string, _ []any) fakeRow {
+		if strings.Contains(q, "select weight,state,deployment_id::text") {
+			return fakeRow{values: []any{100, "running", nil}}
+		}
+		return fakeRow{err: pgx.ErrNoRows}
+	}
+	status := validStatus()
+	status.Instance, status.Version = id, "0.0.3"
+	r := Runtime{Pool: db, Docker: docker, Peer: &fakePeer{status: status}, Project: "test"}
+	if err := r.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if docker.stops != 0 {
+		t.Fatalf("revived row was stopped: stops=%d", docker.stops)
+	}
+	if strings.Contains(strings.Join(db.writes, "\n"), "spool_zero_at=$6") {
+		t.Fatal("revived row received a proof")
 	}
 }

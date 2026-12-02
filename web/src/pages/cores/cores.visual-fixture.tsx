@@ -173,7 +173,11 @@ window.fetch = async (input, init) => {
     case "/api/cores/spool":
       return Response.json({ data: [] });
     case "/api/data-plane-settings":
-      return Response.json({ stream_usage_injection: true });
+      return Response.json({
+        stream_usage_injection: true,
+        default_request_compression_algorithm: "identity",
+        default_request_compression_level: "balanced",
+      });
     case "/api/settings/auth":
       return Response.json(authSettings);
     case "/api/auth/config":

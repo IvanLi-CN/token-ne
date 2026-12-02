@@ -52,6 +52,8 @@ export type LiveInstance = {
   config_revision?: number | null;
   heartbeat_age_ms?: number | null;
   live_supported?: boolean;
+  /** False when the core reports no usage spool; null/absent means unknown. */
+  spool_attached?: boolean | null;
 };
 
 export type LiveSummaryComparison = Record<
@@ -170,6 +172,21 @@ export interface LiveRecord {
   status_rewritten_from?: number | null;
   request_bytes?: number | null;
   response_bytes?: number | null;
+  request_bytes_downstream?: number | null;
+  request_bytes_decoded?: number | null;
+  request_bytes_upstream?: number | null;
+  request_content_encoding_downstream?: string | null;
+  request_content_encoding_upstream?: string | null;
+  request_compression_algorithm?: string | null;
+  request_compression_mode?: string | null;
+  request_compression_level?: string | null;
+  request_body_rewritten?: boolean | null;
+  response_bytes_upstream?: number | null;
+  response_bytes_decoded?: number | null;
+  response_bytes_downstream?: number | null;
+  response_content_encoding_upstream?: string | null;
+  response_content_encoding_downstream?: string | null;
+  response_compression_mode?: string | null;
 }
 
 export interface LiveRecordsPayload {
@@ -322,6 +339,8 @@ export interface LiveUpstreamsPayload {
 }
 
 export interface LiveSpool {
+  /** False when a serving core reports no usage spool; null means unknown. */
+  attached?: boolean | null;
   unacked_events?: number;
   bytes?: number;
   oldest_unacked_at?: string | null;

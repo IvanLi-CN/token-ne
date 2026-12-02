@@ -24,6 +24,7 @@ import type {
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
+import type { RequestCompressionAlgorithm, RequestCompressionLevel } from "../../lib/compression";
 import { defaultPreset, type SceneId } from "../scenes";
 import { defaultShareState, type PersonaId, type ShareState } from "../share-state";
 
@@ -64,7 +65,11 @@ export interface DemoState {
   authConfig: AuthConfig;
   authSettings: AuthSettings;
   features: Feature[];
-  dataPlane: { stream_usage_injection: boolean };
+  dataPlane: {
+    stream_usage_injection: boolean;
+    default_request_compression_algorithm: RequestCompressionAlgorithm;
+    default_request_compression_level: RequestCompressionLevel;
+  };
   models: Model[];
   upstreams: Upstream[];
   egressProxies: EgressProxy[];
@@ -132,6 +137,7 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
     auth_style: "bearer",
     enabled: true,
     egress_proxy_id: fixtureId("egress", 0),
+    request_compression_algorithm: "gzip",
     connect_timeout_ms: 5000,
     first_byte_timeout_ms: 30000,
     idle_timeout_ms: 60000,
@@ -163,6 +169,7 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
       auth_style: "api_key",
       enabled: false,
       egress_proxy_id: fixtureId("egress", 1),
+      request_compression_algorithm: null,
       connect_timeout_ms: 8000,
       first_byte_timeout_ms: 45000,
       idle_timeout_ms: 60000,
@@ -464,6 +471,7 @@ function buildCores(now: number, scene: SceneId): CoresSnapshot {
 function buildSpool(instances: Instance[]): Spool[] {
   return instances.map((instance) => ({
     instance_id: instance.id,
+    attached: true,
     unacked_events: instance.state === "stopped" ? 16 : 0,
     bytes: instance.state === "stopped" ? 8192 : 0,
     dropped_total: 0,
@@ -530,7 +538,11 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState) {
     } satisfies AuthConfig,
     authSettings: buildAuthSettings(now),
     features: buildFeatures(),
-    dataPlane: { stream_usage_injection: true },
+    dataPlane: {
+      stream_usage_injection: true,
+      default_request_compression_algorithm: "identity",
+      default_request_compression_level: "balanced",
+    } satisfies DemoState["dataPlane"],
     models: buildModels(now, share.data),
     upstreams,
     egressProxies: buildEgressProxies(now, share.data),

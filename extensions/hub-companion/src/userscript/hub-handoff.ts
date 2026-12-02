@@ -43,6 +43,16 @@ function asWireProtocol(value: unknown): "openai_chat_completions" | "openai_res
   return undefined;
 }
 
+function asCompressionAlgorithm(
+  value: unknown,
+): "follow" | "identity" | "gzip" | "deflate" | "zstd" | null | undefined {
+  if (value === undefined || value === null || value === "") return null;
+  if (value === "follow" || value === "identity" || value === "gzip" || value === "deflate" || value === "zstd") {
+    return value;
+  }
+  return undefined;
+}
+
 function asModels(value: unknown): ModelBinding[] | null {
   if (!Array.isArray(value)) return null;
   const models: ModelBinding[] = [];
@@ -131,7 +141,8 @@ export class HubHandoff {
     const baseUrl = asText(record?.base_url);
     const models = asModels(record?.models);
     const wireProtocol = asWireProtocol(record?.wire_protocol);
-    if (!name || !baseUrl || !models || wireProtocol === undefined) {
+    const compression = asCompressionAlgorithm(record?.request_compression_algorithm);
+    if (!name || !baseUrl || !models || wireProtocol === undefined || compression === undefined) {
       this.post("hub-companion:error", { message: "token-ne 返回的上游配置不完整。" });
       return;
     }
@@ -145,6 +156,7 @@ export class HubHandoff {
       enabled: record?.enabled === true,
       models,
       wire_protocol: wireProtocol,
+      request_compression_algorithm: compression,
       egress_proxy_id: egressProxyId,
       connect_timeout_ms: asNumber(record?.connect_timeout_ms),
       first_byte_timeout_ms: asNumber(record?.first_byte_timeout_ms),

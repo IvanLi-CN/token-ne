@@ -181,7 +181,9 @@ export function LiveStatusStrip({ onOpenOperations }: { onOpenOperations: () => 
               <dt>spool</dt>
               <dd>
                 {payload.spool
-                  ? `${displayNumber(payload.spool.unacked_events)} 条 · ${displayBytes(payload.spool.bytes)}`
+                  ? payload.spool.attached === false
+                    ? "未挂载"
+                    : `${displayNumber(payload.spool.unacked_events)} 条 · ${displayBytes(payload.spool.bytes)}`
                   : "未知"}
               </dd>
             </div>
@@ -247,7 +249,9 @@ export function FreshnessSection() {
                 label="spool 未确认"
                 value={
                   payload.spool
-                    ? `${displayNumber(payload.spool.unacked_events)} 条 · ${displayBytes(payload.spool.bytes)}`
+                    ? payload.spool.attached === false
+                      ? "未挂载"
+                      : `${displayNumber(payload.spool.unacked_events)} 条 · ${displayBytes(payload.spool.bytes)}`
                     : "未知"
                 }
               />

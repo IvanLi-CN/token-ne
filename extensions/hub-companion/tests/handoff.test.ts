@@ -143,6 +143,7 @@ describe("HubHandoff", () => {
         enabled: true,
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
         wire_protocol: "openai_responses",
+        request_compression_algorithm: "gzip",
         egress_proxy_id: null,
       },
     });
@@ -153,6 +154,7 @@ describe("HubHandoff", () => {
       enabled: true,
       models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }],
       wire_protocol: "openai_responses",
+      request_compression_algorithm: "gzip",
       egress_proxy_id: null,
       connect_timeout_ms: undefined,
       first_byte_timeout_ms: undefined,

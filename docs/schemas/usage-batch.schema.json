@@ -136,6 +136,45 @@
         "attempt_count": { "type": "integer", "minimum": 0, "maximum": 10 },
         "request_bytes": { "$ref": "#/$defs/nullableInteger" },
         "response_bytes": { "$ref": "#/$defs/nullableInteger" },
+        "request_bytes_downstream": { "$ref": "#/$defs/nullableInteger" },
+        "request_bytes_decoded": { "$ref": "#/$defs/nullableInteger" },
+        "request_bytes_upstream": { "$ref": "#/$defs/nullableInteger" },
+        "request_content_encoding_downstream": {
+          "type": ["string", "null"],
+          "enum": ["identity", "gzip", "deflate", "zstd", null]
+        },
+        "request_content_encoding_upstream": {
+          "type": ["string", "null"],
+          "enum": ["identity", "gzip", "deflate", "zstd", null]
+        },
+        "request_compression_algorithm": {
+          "type": ["string", "null"],
+          "enum": ["follow", "identity", "gzip", "deflate", "zstd", null]
+        },
+        "request_compression_mode": {
+          "type": ["string", "null"],
+          "enum": ["identity", "passthrough", "recompressed", null]
+        },
+        "request_compression_level": {
+          "type": ["string", "null"],
+          "enum": ["fast", "balanced", "best", null]
+        },
+        "request_body_rewritten": { "type": ["boolean", "null"] },
+        "response_bytes_upstream": { "$ref": "#/$defs/nullableInteger" },
+        "response_bytes_decoded": { "$ref": "#/$defs/nullableInteger" },
+        "response_bytes_downstream": { "$ref": "#/$defs/nullableInteger" },
+        "response_content_encoding_upstream": {
+          "type": ["string", "null"],
+          "enum": ["identity", "gzip", "deflate", "zstd", null]
+        },
+        "response_content_encoding_downstream": {
+          "type": ["string", "null"],
+          "enum": ["identity", "gzip", "deflate", "zstd", null]
+        },
+        "response_compression_mode": {
+          "type": ["string", "null"],
+          "enum": ["identity", "passthrough", "decoded", null]
+        },
         "text_input_tokens": { "$ref": "#/$defs/nullableInteger" },
         "text_output_tokens": { "$ref": "#/$defs/nullableInteger" },
         "image_input_tokens": { "$ref": "#/$defs/nullableInteger" },

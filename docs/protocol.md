@@ -28,7 +28,7 @@
 核心还声明：
 
 - `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`。
-  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；生图能力使用可选能力 `images`。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；`http_compression` 与生图能力 `images` 一样是可选的，未声明的旧核心继续以 identity + balanced 服务。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
   实时能力新增 `live_snapshot`；未声明的旧核心继续服务，但控制面不请求其活跃快照。
 - `build`：版本、commit、构建时间。
 - `config_schema_min` / `config_schema_max`：支持的配置 schema 范围。
@@ -108,7 +108,7 @@
   "protocol_version": 1,
   "config_schema_min": 2,
   "config_schema_max": 2,
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy", "live_snapshot", "images"],
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images"],
   "version": "0.2.0",
   "build": {
     "commit": "abc123",
@@ -221,6 +221,21 @@ Idempotency-Key: <batch_id>
         "attempt_count": 1,
         "request_bytes": 2048,
         "response_bytes": 4096,
+        "request_bytes_downstream": 2048,
+        "request_bytes_decoded": 6144,
+        "request_bytes_upstream": 2048,
+        "request_content_encoding_downstream": "gzip",
+        "request_content_encoding_upstream": "gzip",
+        "request_compression_algorithm": "gzip",
+        "request_compression_mode": "passthrough",
+        "request_compression_level": null,
+        "request_body_rewritten": false,
+        "response_bytes_upstream": 4096,
+        "response_bytes_decoded": 8192,
+        "response_bytes_downstream": 4096,
+        "response_content_encoding_upstream": "gzip",
+        "response_content_encoding_downstream": "gzip",
+        "response_compression_mode": "passthrough",
         "input_tokens": 1200,
         "cached_input_tokens": 800,
         "cache_write_tokens": 0,
@@ -279,7 +294,9 @@ Idempotency-Key: <batch_id>
     },
     "last_controlled_at": "2026-11-21T09:00:00Z",
     "inflight": 7,
+    "requests_total": 128,
     "spool": {
+      "attached": true,
       "bytes": 104857600,
       "unacked_events": 1200,
       "oldest_unacked_at": "2026-11-21T09:50:00Z",
@@ -288,12 +305,16 @@ Idempotency-Key: <batch_id>
     },
     "draining": false,
     "started_at": "2026-11-21T09:00:00Z",
-    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "egress_proxy", "live_snapshot"]
+    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot"]
   }
 }
 ```
 
 `GET /internal/v1/status` 返回与心跳 `payload` 完全相同的字段集合。心跳间隔为 10 秒；连续 3 次未收到心跳视为超时并告警，但不得自动删除状态目录。控制面排水时轮询 `inflight` 和 `spool.unacked_events`。
+
+`spool.attached` 表示实例已打开私有 spool 并挂载用量观察者；未挂载的实例不得接流量。滚动升级中旧 core 不发送该字段，控制面必须容忍缺失。
+
+`requests_total` 是实例启动以来处理的数据面请求数；旧 core 同样可以缺失。控制面从该字段导出逐实例请求计数，供“有流量但未入库”类告警使用。
 
 ### `GET /internal/v1/status`
 
@@ -301,7 +322,7 @@ Idempotency-Key: <batch_id>
 
 ### `GET /internal/v1/live`
 
-核心提供给控制面的只读活跃快照，使用控制面 Token 认证。响应包含最多 200 条在途记录（`active`）、溢出计数（`overflow`）与采集时间（`captured_at`）；每条记录至少含 `request_id`、`instance_id`、`downstream_key_id`、可选 `prompt_cache_key`、`requested_model`、`resolved_model`、`upstream_id`、`upstream_model`、`phase`、`started_at`、`ttft_ms`、`attempt_count`、`request_bytes`、`response_bytes`、`egress_mode`、`egress_proxy_id` 与 `error_class`。`phase` 只允许 `queued`、`requesting`、`responding`；`request_bytes`/`response_bytes` 是当前观测值，可能继续增长。
+核心提供给控制面的只读活跃快照，使用控制面 Token 认证。响应包含最多 200 条在途记录（`active`）、溢出计数（`overflow`）与采集时间（`captured_at`）；每条记录至少含 `request_id`、`instance_id`、`downstream_key_id`、可选 `prompt_cache_key`、`requested_model`、`resolved_model`、`upstream_id`、`upstream_model`、`phase`、`started_at`、`ttft_ms`、`attempt_count`、`request_bytes`、`response_bytes`、`request_bytes_downstream`、`request_bytes_decoded`、`request_bytes_upstream`、`request_content_encoding_downstream`、`request_content_encoding_upstream`、`request_compression_algorithm`、`request_compression_mode`、`request_compression_level`、`request_body_rewritten`、`response_bytes_upstream`、`response_bytes_decoded`、`response_bytes_downstream`、`response_content_encoding_upstream`、`response_content_encoding_downstream`、`response_compression_mode`、`egress_mode`、`egress_proxy_id` 与 `error_class`。`phase` 只允许 `queued`、`requesting`、`responding`；`request_bytes`/`response_bytes` 是当前观测值，可能继续增长。
 
 ```json
 {
@@ -324,6 +345,21 @@ Idempotency-Key: <batch_id>
       "attempt_count": 1,
       "request_bytes": 2048,
       "response_bytes": 0,
+      "request_bytes_downstream": 2048,
+      "request_bytes_decoded": 6144,
+      "request_bytes_upstream": 2048,
+      "request_content_encoding_downstream": "gzip",
+      "request_content_encoding_upstream": "gzip",
+      "request_compression_algorithm": "gzip",
+      "request_compression_mode": "passthrough",
+      "request_compression_level": null,
+      "request_body_rewritten": false,
+      "response_bytes_upstream": null,
+      "response_bytes_decoded": null,
+      "response_bytes_downstream": 0,
+      "response_content_encoding_upstream": null,
+      "response_content_encoding_downstream": null,
+      "response_compression_mode": null,
       "egress_mode": "direct",
       "egress_proxy_id": null,
       "error_class": null
@@ -354,6 +390,7 @@ Idempotency-Key: <batch_id>
     "embeddings": true,
     "status_rewrite": true,
     "stream_usage_injection": true,
+    "http_compression": true,
     "egress_proxy": false,
     "images": false
   },
@@ -373,6 +410,20 @@ Idempotency-Key: <batch_id>
   },
   "usage": {},
   "limits": {}
+}
+```
+
+### HTTP 压缩字段
+
+声明 `features.http_compression=true` 的核心才会收到以下字段。`request_compression_level` 是全局默认级别；`upstreams[].request_compression_algorithm` 是控制面为每个上游解析后的有效算法，缺失表示按 `identity` 处理。快照不携带下游覆盖或全局算法行。
+
+```json
+{
+  "features": { "http_compression": true },
+  "request_compression_level": "balanced",
+  "upstreams": [
+    { "id": "0193f0c2-7b1a-7c3e-9f00-000000000004", "request_compression_algorithm": "gzip" }
+  ]
 }
 ```
 
@@ -419,7 +470,7 @@ Idempotency-Key: <batch_id>
 - `instance_id` 必须与路径、`X-Token-Ne-Instance-Id` 和请求体中的值逐字节一致。
 - `revision` 必须大于已应用 revision；相同且请求体字节与已应用版本完全一致返回 `200`（幂等重放），相同但内容不同返回 `409 stale_revision`，更低返回 `409 stale_revision`。比较不依赖可选签名；核心保留已应用 revision 的原始字节或 SHA-256。
 - `config_schema_version` 必须在核心声明的范围内。
-- `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `images` 与配置字段或核心能力绑定对应关系，见下几条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。控制面不得向未声明能力的核心发送依赖该能力的配置。
+- `features.status_rewrite` 必须与 `status_rewrite.enabled` 一致，冲突时返回 `422`。其余能力标记中只有 `model_name_routing`、`upstream_model_policy`、`egress_proxy`、`images` 和 `http_compression` 与配置字段或核心能力绑定对应关系，见下几条；`chat_completions`、`responses`、`embeddings`、`stream_usage_injection` 不与配置字段绑定对应关系。`http_compression` 为 false 时快照不得携带 `request_compression_level` 或任一 `upstreams[].request_compression_algorithm`。控制面不得向未声明能力的核心发送依赖该能力的配置。
 - 第二期配置用 `features.model_name_routing` 标记 `model_routes`，用 `features.upstream_model_policy` 标记 `upstream_policies`。对应数组非空时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须缺失或为空。标记和配置不符返回 `422`。JSON Schema 之后的语义校验还必须检查 policy 的 `upstream_id` 唯一性、全部引用存在性，以及路由 `glob` 模式和 policy 两个列表的受限 Glob 语法；Glob 仅允许 `*` 与 `?` 作为通配符，区分大小写，拒绝方括号、花括号、反斜线和控制字符。路由与策略对象拒绝未知字段。
 - 第二期配置用 `features.egress_proxy` 标记 `egress_proxies` 和 `upstreams[].egress_proxy_id`。`egress_proxies` 非空或任一上游绑定非空代理时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须为空且绑定必须缺失或为 `null`。快照内部 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `egress_proxies` 或 `upstreams[<index>].egress_proxy_id`。
 - 控制面不得向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游必须连同其 `upstream_models` 关系从该实例的快照中省略，不能把 `egress_proxy_id` 置空后保留该上游。只要部署中存在绑定代理的上游，该核心就不能获得正权重并记录原因。控制面在发布前断言未声明 `egress_proxy` 的实例快照中 `egress_proxies` 为空且所有 `upstreams[].egress_proxy_id` 为空，违反时以 `409 unsupported_feature` 拒绝发布；旧核心不认识该字段，不能依赖它自行拒绝或回退直连。

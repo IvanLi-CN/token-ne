@@ -26,6 +26,7 @@ export const queryKeys = {
   keys: ["downstream-keys"] as const,
   systemAPIKeys: ["system-api-keys"] as const,
   cores: ["cores"] as const,
+  dataPlane: ["cores", "data-plane"] as const,
 };
 export function createQueryClient() {
   return new QueryClient({

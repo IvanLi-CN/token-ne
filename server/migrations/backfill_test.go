@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -259,5 +260,218 @@ func TestUpstreamModelBindingBackfillPreservesV1Resolution(t *testing.T) {
 		if gotEnabled != tc.wantEnabled {
 			t.Fatalf("%s: enabled = %v, want %v (%s)", tc.model, gotEnabled, tc.wantEnabled, tc.note)
 		}
+	}
+}
+
+// The proof columns arrived after several instances had already stopped. The
+// migration may only reconstruct a proof from facts the database already holds:
+// a stopped instance at weight zero, a zero/inflight-free last status, and a
+// completed retiring deployment written immediately after that observation.
+func TestCorePruneProofBackfill(t *testing.T) {
+	base := os.Getenv("TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	admin, e := sql.Open("pgx", base)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { admin.Close() })
+	if e = admin.PingContext(ctx); e != nil {
+		t.Fatalf("connect maintenance database: %v", e)
+	}
+	name := "prune_proof_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, e = admin.ExecContext(ctx, "create database "+pgx.Identifier{name}.Sanitize()); e != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(e, &pgErr) && pgErr.Code == "42501" {
+			t.Skipf("database user cannot create databases: %v", e)
+		}
+		t.Fatalf("create database: %v", e)
+	}
+	t.Cleanup(func() {
+		dropCtx, dropCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer dropCancel()
+		if _, dropErr := admin.ExecContext(dropCtx, "drop database if exists "+pgx.Identifier{name}.Sanitize()+" with (force)"); dropErr != nil {
+			t.Logf("drop database %s: %v", name, dropErr)
+		}
+	})
+	dsn, e := databaseDSN(base, name)
+	if e != nil {
+		t.Fatal(e)
+	}
+	db, e := sql.Open("pgx", dsn)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	provider, e := goose.NewProvider(goose.DialectPostgres, db, FS)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = provider.UpTo(ctx, 22); e != nil {
+		t.Fatalf("migrate to the proof columns: %v", e)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	version, own := uuid.NewString(), uuid.NewString()
+	if _, e = db.ExecContext(ctx, `insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,'0.0.1','ghcr.io/x/core:0.0.1',1,1,1)`, version); e != nil {
+		t.Fatalf("insert version: %v", e)
+	}
+	retired, replayed, pending, nonzero, legacy, running := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced, legacyBlocked := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	unverifiedLegacy, late, early, forced, proven, legacyInflight, legacyNonzero, nonzeroJSON, legacyNonzeroColumn := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+
+	insertDep := func(state string, created, updated time.Time, from ...string) {
+		weights := map[string]int{}
+		for _, instance := range from {
+			weights[instance] = 100
+		}
+		raw, marshalErr := json.Marshal(map[string]any{"from_weights": weights})
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if _, execErr := db.ExecContext(ctx, `insert into core_deployments(id,from_version_id,to_version_id,state,target_weights,progress,created_at,updated_at) values($1,null,$2,$3,'{}'::jsonb,$4::jsonb,$5,$6)`, uuid.NewString(), version, state, raw, created, updated); execErr != nil {
+			t.Fatalf("insert deployment: %v", execErr)
+		}
+	}
+	if _, e = db.ExecContext(ctx, `insert into core_deployments(id,from_version_id,to_version_id,state,target_weights,progress,created_at,updated_at) values($1,null,$2,'completed','{}','{}'::jsonb,$3,$3)`, own, version, now.Add(-6*time.Hour)); e != nil {
+		t.Fatalf("insert owner deployment: %v", e)
+	}
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), retired)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour+time.Second), replayed)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), nonzero, nonzeroJSON, running, proven)
+
+	insertDep("draining", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), pending)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-90*time.Minute), late)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour), early)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), forced)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), stoppedWeight, drainingOnly, inflightOnly, prunedRow)
+	insertDep("completed", now.Add(-118*time.Minute), now.Add(-117*time.Minute), createdAfter)
+	if _, e = db.ExecContext(ctx, `insert into audit_events(id,actor,action,target_type,target_id) values($1,'operator','core.instance.force_drain','core_instance',$2)`, uuid.NewString(), forced); e != nil {
+		t.Fatalf("insert force-drain audit: %v", e)
+	}
+	if _, e = db.ExecContext(ctx, `insert into audit_events(id,actor,action,target_type,target_id) values($1,'operator','core.instance.force_drain','core_instance',$2)`, uuid.NewString(), legacyForced); e != nil {
+		t.Fatalf("insert legacy force-drain audit: %v", e)
+	}
+	status := `{"inflight":0,"spool":{"unacked_events":0}}`
+	blocked := now.Add(-30 * time.Minute)
+	insert := `insert into core_instances(id,version_id,container_name,address,weight,state,inflight,control_status,observed_at,last_heartbeat_at,draining_started_at,stopped_at,cleanup_blocked_at,lifecycle_error,deployment_id,spool_unacked,spool_zero_at) values($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17)`
+	if _, e = db.ExecContext(ctx, insert, retired, version, "core-retired", "core-retired:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), nil, blocked, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, replayed, version, "core-replayed", "core-replayed:8080", 0, "stopped", 0, status, now.Add(-3*time.Hour), nil, now.Add(-time.Minute), now.Add(-2*time.Hour), blocked, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, pending, version, "core-pending", "core-pending:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+
+	if _, e = db.ExecContext(ctx, insert, nonzero, version, "core-nonzero", "core-nonzero:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(2), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, nonzeroJSON, version, "core-nonzero-json", "core-nonzero-json:8080", 0, "stopped", 0, `{"inflight":0,"spool":{"unacked_events":2}}`, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacy, version, "token-ne-core", "token-ne-core:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyInflight, version, "token-ne-core-inflight", "token-ne-core-inflight:8080", 0, "stopped", 0, `{"inflight":1,"spool":{"unacked_events":0}}`, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+
+	if _, e = db.ExecContext(ctx, insert, legacyNonzero, version, "token-ne-core-nonzero", "token-ne-core-nonzero:8080", 0, "stopped", 0, `{"inflight":0,"spool":{"unacked_events":2}}`, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyNonzeroColumn, version, "token-ne-core-nonzero-column", "token-ne-core-nonzero-column:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(2), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, running, version, "core-running", "core-running:8080", 100, "running", 0, status, now.Add(-2*time.Hour), nil, nil, nil, nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, unverifiedLegacy, version, "token-ne-core-stopped", "token-ne-core-stopped:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-2*time.Hour), nil, now.Add(-time.Hour), nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, late, version, "core-late", "core-late:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, early, version, "core-early", "core-early:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, forced, version, "core-forced", "core-forced:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, proven, version, "core-proven", "core-proven:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), now.Add(-90*time.Minute)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, stoppedWeight, version, "core-stopped-weight", "core-stopped-weight:8080", 100, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, drainingOnly, version, "core-draining", "core-draining:8080", 0, "draining", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, inflightOnly, version, "core-inflight", "core-inflight:8080", 0, "stopped", 0, `{"inflight":1,"spool":{"unacked_events":0}}`, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, prunedRow, version, "core-pruned", "core-pruned:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `update core_instances set pruned_at=now()-interval '1 hour' where id=$1`, prunedRow); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, createdAfter, version, "core-created-after", "core-created-after:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyForced, version, "token-ne-core-forced", "token-ne-core-forced:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, now.Add(-time.Hour), nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyBlocked, version, "token-ne-core-blocked", "token-ne-core-blocked:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, now.Add(-time.Hour), blocked, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+
+	if _, e = provider.Up(ctx); e != nil {
+		t.Fatalf("apply the proof backfill: %v", e)
+	}
+
+	read := func(id string) (zero, anchor, stoppedAt, blockedAt sql.NullTime) {
+		t.Helper()
+		if e := db.QueryRowContext(ctx, `select spool_zero_at, draining_started_at, stopped_at, cleanup_blocked_at from core_instances where id=$1`, id).
+			Scan(&zero, &anchor, &stoppedAt, &blockedAt); e != nil {
+			t.Fatal(e)
+		}
+		return zero, anchor, stoppedAt, blockedAt
+	}
+
+	zero, anchor, stoppedAt, blockedAt := read(retired)
+	if !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-3*time.Hour)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
+		t.Fatalf("retired proof = %v/%v/%v blocked=%v, want the recorded drain and stop", zero, anchor, stoppedAt, blockedAt)
+	}
+	zero, anchor, stoppedAt, blockedAt = read(replayed)
+	if !zero.Valid || !zero.Time.Equal(now.Add(-3*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-3*time.Hour)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
+		t.Fatalf("replay-overwritten proof = %v/%v/%v blocked=%v, want the observation anchor", zero, anchor, stoppedAt, blockedAt)
+	}
+	zero, anchor, stoppedAt, blockedAt = read(legacy)
+	if !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-2*time.Hour)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
+		t.Fatalf("legacy proof = %v/%v/%v, want the retirement verification", zero, anchor, stoppedAt)
+	}
+	for _, id := range []string{pending, nonzero, running, unverifiedLegacy, late, early, forced} {
+		if zero, _, _, _ := read(id); zero.Valid {
+			t.Fatalf("unprovable row %s received a proof", id)
+		}
+	}
+	for _, id := range []string{stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced, legacyInflight, legacyNonzero, nonzeroJSON, legacyNonzeroColumn} {
+
+		if zero, _, _, _ := read(id); zero.Valid {
+			t.Fatalf("unprovable row %s received a proof", id)
+		}
+	}
+	if zero, anchor, stoppedAt, blockedAt = read(legacyBlocked); !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-2*time.Hour)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-time.Hour)) || blockedAt.Valid {
+		t.Fatalf("blocked legacy proof = %v/%v/%v blocked=%v, want the retirement verification", zero, anchor, stoppedAt, blockedAt)
+	}
+	if zero, _, stoppedAt, _ = read(proven); !zero.Valid || !zero.Time.Equal(now.Add(-90*time.Minute)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-time.Hour)) {
+		t.Fatalf("existing proof %v/%v was rewritten", zero, stoppedAt)
 	}
 }

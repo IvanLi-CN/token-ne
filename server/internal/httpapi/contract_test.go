@@ -49,6 +49,7 @@ type fakeRepo struct {
 	breakdownGroup    string
 	queryErr          error
 	injection         *bool
+	compression       *store.RequestCompressionDefaults
 	featureStates     map[string]store.FeatureState
 	coreFeatures      map[string]bool
 }
@@ -70,6 +71,38 @@ func (f *fakeRepo) ServingCoresDeclare(_ context.Context, feature string) (bool,
 
 func (f *fakeRepo) SetStreamUsageInjection(_ context.Context, enabled bool, a store.Audit) error {
 	f.injection = &enabled
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
+func (f *fakeRepo) SetDataPlaneSettings(_ context.Context, enabled bool, algorithm, level *string, a store.Audit) error {
+	f.injection = &enabled
+	compression := store.DefaultRequestCompressionDefaults()
+	if f.compression != nil {
+		compression = *f.compression
+	}
+	if algorithm != nil {
+		compression.Algorithm = *algorithm
+	}
+	if level != nil {
+		compression.Level = *level
+	}
+	f.compression = &compression
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
+func (f *fakeRepo) RequestCompressionDefaults(context.Context) (store.RequestCompressionDefaults, error) {
+	if f.compression == nil {
+		return store.DefaultRequestCompressionDefaults(), nil
+	}
+	return *f.compression, nil
+}
+
+func (f *fakeRepo) SetRequestCompressionDefaults(_ context.Context, d store.RequestCompressionDefaults, a store.Audit) error {
+	f.compression = &d
 	a.Created = time.Now().UTC()
 	f.audits = append(f.audits, a)
 	return nil

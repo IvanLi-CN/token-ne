@@ -14,7 +14,7 @@ use token_ne_core::{
     proxy::{body::RequestBody, routing, upstream},
     server::{ServerState, metrics_router, router},
     state::{ConfigSource, CoreState, SignatureMode, StateOptions},
-    telemetry::{ControlPlane, PullResult},
+    telemetry::{ControlPlane, PullResult, StartupConfig, acquire_initial_config},
 };
 use tower::ServiceExt;
 const INSTANCE: &str = "0193f0c2-7b1a-7c3e-9f00-000000000002";
@@ -773,4 +773,59 @@ async fn a_miss_under_routing_is_not_counted_as_a_routeless_instance() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(s.model_not_found_total.load(Ordering::Relaxed), 1);
     assert_eq!(s.route_table_absent_total.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn startup_pull_failures_fall_back_to_the_cache() {
+    let app = Router::new().route(
+        "/internal/v1/config",
+        get(|| async { StatusCode::NOT_FOUND }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = ControlPlane::new(&format!("http://{addr}"), "control".into()).unwrap();
+
+    // A rejected pull with a signed cache must start from the cache instead of
+    // silently losing readiness.
+    let dir = tempfile::tempdir().unwrap();
+    let cache = ConfigCache::new(dir.path(), &STANDARD.encode([7u8; 32])).unwrap();
+    cache
+        .write(
+            &serde_json::to_vec(&json!({
+                "bytes": STANDARD.encode(bytes(&fixture())),
+                "signature": null,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let cached = CoreState::new(
+        INSTANCE.into(),
+        StateOptions {
+            cache: Some(cache),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        acquire_initial_config(&cached, Some(&client)).await,
+        StartupConfig::Cached
+    );
+    assert!(cached.ready());
+    assert!(matches!(
+        cached.snapshot().unwrap().source,
+        ConfigSource::Cache
+    ));
+
+    // Without a cache the instance stays not ready and never serves.
+    let cold = CoreState::new(INSTANCE.into(), StateOptions::default());
+    assert_eq!(
+        acquire_initial_config(&cold, Some(&client)).await,
+        StartupConfig::None
+    );
+    assert!(!cold.ready());
+    assert_eq!(
+        acquire_initial_config(&cold, None).await,
+        StartupConfig::None
+    );
+    task.abort();
 }

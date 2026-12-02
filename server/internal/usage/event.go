@@ -80,6 +80,24 @@ type Event struct {
 	UpstreamDuration *int   `json:"upstream_duration_ms"`
 	RequestBytes     *int64 `json:"request_bytes"`
 	ResponseBytes    *int64 `json:"response_bytes"`
+	// Transport compression facts of the terminal attempt. All are optional so
+	// imported history and phase-one cores persist them as NULL; request_bytes
+	// and response_bytes remain the downstream-wire aliases.
+	RequestBytesDownstream            *int64  `json:"request_bytes_downstream"`
+	RequestBytesDecoded               *int64  `json:"request_bytes_decoded"`
+	RequestBytesUpstream              *int64  `json:"request_bytes_upstream"`
+	RequestContentEncodingDownstream  *string `json:"request_content_encoding_downstream"`
+	RequestContentEncodingUpstream    *string `json:"request_content_encoding_upstream"`
+	RequestCompressionAlgorithm       *string `json:"request_compression_algorithm"`
+	RequestCompressionMode            *string `json:"request_compression_mode"`
+	RequestCompressionLevel           *string `json:"request_compression_level"`
+	RequestBodyRewritten              *bool   `json:"request_body_rewritten"`
+	ResponseBytesUpstream             *int64  `json:"response_bytes_upstream"`
+	ResponseBytesDecoded              *int64  `json:"response_bytes_decoded"`
+	ResponseBytesDownstream           *int64  `json:"response_bytes_downstream"`
+	ResponseContentEncodingUpstream   *string `json:"response_content_encoding_upstream"`
+	ResponseContentEncodingDownstream *string `json:"response_content_encoding_downstream"`
+	ResponseCompressionMode           *string `json:"response_compression_mode"`
 }
 
 type Batch struct {
@@ -183,6 +201,7 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 			return Batch{}, EventProblem(i, field, reason)
 		}
 		e.normalizeLatency()
+		e.normalizeCompression()
 		if seen[e.EventID] {
 			return Batch{}, EventProblem(i, "event_id", "duplicate event ID in batch")
 		}
@@ -319,15 +338,78 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 		{"image_output_tokens", e.ImageOutputTokens},
 		{"reasoning_tokens", e.ReasoningTokens}, {"total_tokens", e.TotalTokens},
 		{"request_bytes", e.RequestBytes}, {"response_bytes", e.ResponseBytes},
+		{"request_bytes_downstream", e.RequestBytesDownstream}, {"request_bytes_decoded", e.RequestBytesDecoded},
+		{"request_bytes_upstream", e.RequestBytesUpstream},
+		{"response_bytes_upstream", e.ResponseBytesUpstream}, {"response_bytes_decoded", e.ResponseBytesDecoded},
+		{"response_bytes_downstream", e.ResponseBytesDownstream},
 	} {
 		if v.value != nil && *v.value < 0 {
 			return v.name, "must be non-negative"
+		}
+	}
+	if e.RequestBytes != nil && e.RequestBytesDownstream != nil && *e.RequestBytes != *e.RequestBytesDownstream {
+		return "request_bytes", "must equal request_bytes_downstream when both are present"
+	}
+	if e.ResponseBytes != nil && e.ResponseBytesDownstream != nil && *e.ResponseBytes != *e.ResponseBytesDownstream {
+		return "response_bytes", "must equal response_bytes_downstream when both are present"
+	}
+	for _, v := range []struct {
+		name  string
+		value *string
+	}{
+		{"request_content_encoding_downstream", e.RequestContentEncodingDownstream},
+		{"request_content_encoding_upstream", e.RequestContentEncodingUpstream},
+		{"response_content_encoding_upstream", e.ResponseContentEncodingUpstream},
+		{"response_content_encoding_downstream", e.ResponseContentEncodingDownstream},
+	} {
+		if v.value != nil && !validContentEncoding(*v.value) {
+			return v.name, "must be identity, gzip, deflate or zstd"
+		}
+	}
+	if e.RequestCompressionAlgorithm != nil && !validRequestCompressionAlgorithm(*e.RequestCompressionAlgorithm) {
+		return "request_compression_algorithm", "must be follow, identity, gzip, deflate or zstd"
+	}
+	if e.RequestCompressionMode != nil {
+		switch *e.RequestCompressionMode {
+		case "identity", "passthrough", "recompressed":
+		default:
+			return "request_compression_mode", "must be identity, passthrough or recompressed"
+		}
+	}
+	if e.RequestCompressionLevel != nil {
+		switch *e.RequestCompressionLevel {
+		case "fast", "balanced", "best":
+		default:
+			return "request_compression_level", "must be fast, balanced or best"
+		}
+	}
+	if e.ResponseCompressionMode != nil {
+		switch *e.ResponseCompressionMode {
+		case "identity", "passthrough", "decoded":
+		default:
+			return "response_compression_mode", "must be identity, passthrough or decoded"
 		}
 	}
 	if e.CachedInputTokens != nil && e.InputTokens != nil && *e.CachedInputTokens > *e.InputTokens {
 		return "cached_input_tokens", "cannot exceed input_tokens"
 	}
 	return "", ""
+}
+
+func validContentEncoding(v string) bool {
+	switch v {
+	case "identity", "gzip", "deflate", "zstd":
+		return true
+	}
+	return false
+}
+
+func validRequestCompressionAlgorithm(v string) bool {
+	switch v {
+	case "follow", "identity", "gzip", "deflate", "zstd":
+		return true
+	}
+	return false
 }
 
 // normalizeLatency fills the canonical attempt_* fields from their deprecated
@@ -339,6 +421,22 @@ func (e *Event) normalizeLatency() {
 	}
 	if e.AttemptDuration == nil {
 		e.AttemptDuration = e.UpstreamDuration
+	}
+}
+
+// normalizeCompression fills the explicit downstream byte counters from their
+// deprecated aliases. A conflict is rejected in validate; a core that only
+// sends the old field still records both columns consistently.
+func (e *Event) normalizeCompression() {
+	if e.RequestBytesDownstream == nil {
+		e.RequestBytesDownstream = e.RequestBytes
+	} else if e.RequestBytes == nil {
+		e.RequestBytes = e.RequestBytesDownstream
+	}
+	if e.ResponseBytesDownstream == nil {
+		e.ResponseBytesDownstream = e.ResponseBytes
+	} else if e.ResponseBytes == nil {
+		e.ResponseBytes = e.ResponseBytesDownstream
 	}
 }
 

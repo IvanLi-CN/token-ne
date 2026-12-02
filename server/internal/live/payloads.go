@@ -1051,6 +1051,9 @@ func redact(v *string, server string) *string {
 }
 
 type SpoolSummary struct {
+	// Attached is false when a serving core reports no usage spool; nil means
+	// no serving core reported the field yet (rolling upgrade).
+	Attached        *bool      `json:"attached"`
 	UnackedEvents   int64      `json:"unacked_events"`
 	Bytes           int64      `json:"bytes"`
 	OldestUnackedAt *time.Time `json:"oldest_unacked_at"`
@@ -1064,6 +1067,7 @@ type SystemInstance struct {
 	ConfigRevision *int64 `json:"config_revision"`
 	Inflight       int    `json:"inflight"`
 	LiveSupported  bool   `json:"live_supported"`
+	SpoolAttached  *bool  `json:"spool_attached"`
 }
 
 type ConnectionState struct {
@@ -1102,7 +1106,17 @@ func (h *Hub) buildSystem(ctx context.Context, active ActivePayload) (any, error
 		ActiveOverflow: active.Overflow,
 	}
 	oldest := (*time.Time)(nil)
+	var spoolAttached *bool
+	attachmentKnown := true
+	attachmentMissing := false
 	for _, i := range instances {
+		if i.State == "running" && i.Weight > 0 {
+			if i.SpoolAttached == nil {
+				attachmentKnown = false
+			} else if !*i.SpoolAttached {
+				attachmentMissing = true
+			}
+		}
 		if i.SpoolUnacked != nil {
 			out.Spool.UnackedEvents += *i.SpoolUnacked
 		}
@@ -1117,9 +1131,19 @@ func (h *Hub) buildSystem(ctx context.Context, active ActivePayload) (any, error
 		out.Instances = append(out.Instances, SystemInstance{
 			InstanceID: i.ID, State: i.State, Weight: i.Weight, HeartbeatAgeMS: heartbeatAge(i.HeartbeatAt, now),
 			ConfigRevision: i.Revision, Inflight: inflight[i.ID], LiveSupported: i.LiveSupported,
+			SpoolAttached: i.SpoolAttached,
 		})
 	}
 	out.Spool.OldestUnackedAt = oldest
+	switch {
+	case attachmentMissing:
+		missing := false
+		spoolAttached = &missing
+	case attachmentKnown:
+		attached := true
+		spoolAttached = &attached
+	}
+	out.Spool.Attached = spoolAttached
 	return out, nil
 }
 

@@ -12,7 +12,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use token_ne_core::{
-    config::{Config, ValidationOptions},
+    compression::{ContentEncoding, encode_bytes},
+    config::{Config, RequestCompressionLevel, ValidationOptions},
     server::{ServerState, router as core_router},
     state::{ConfigSource, CoreState, SignatureMode, StateOptions},
 };
@@ -363,4 +364,47 @@ async fn responses_upstream_serves_chat_downstream() {
     assert_eq!(body["object"], "chat.completion");
     assert_eq!(body["choices"][0]["message"]["content"], "ok");
     assert_eq!(body["usage"]["prompt_tokens"], 10);
+}
+
+#[tokio::test]
+async fn compressed_responses_upstream_is_converted_to_chat_identity() {
+    let payload = r#"{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}"#;
+    let encoded = encode_bytes(
+        payload.as_bytes(),
+        ContentEncoding::Gzip,
+        RequestCompressionLevel::Fast,
+    )
+    .unwrap();
+    let target = upstream(Router::new().route(
+        "/v1/responses",
+        post(move || {
+            let encoded = encoded.clone();
+            async move {
+                (
+                    StatusCode::OK,
+                    [
+                        (header::CONTENT_TYPE, "application/json"),
+                        (header::CONTENT_ENCODING, "gzip"),
+                    ],
+                    encoded,
+                )
+            }
+        }),
+    ))
+    .await;
+    let response = core_router(ServerState::new(
+        configured(target, "openai_responses"),
+        "control".into(),
+    ))
+    .oneshot(downstream(
+        "/v1/chat/completions",
+        json!({"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["choices"][0]["message"]["content"], "ok");
 }

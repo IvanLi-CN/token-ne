@@ -13,11 +13,20 @@ import {
   StatusBadge,
   Switch,
 } from "../../components/primitives";
+import { SegmentedControl, SegmentedField } from "../../components/segmented";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import { ApiError, type CatalogSyncBatchItem, catalogApi } from "../../lib/api";
+import {
+  compressionAlgorithmText,
+  compressionLevelText,
+  effectiveRequestCompression,
+  requestCompressionAlgorithmOf,
+  requestCompressionAlgorithms,
+} from "../../lib/compression";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
+import { coresApi } from "../cores/api";
 import { modelsApi } from "../models/api";
 import {
   ActionGroup,
@@ -67,6 +76,7 @@ interface HubHandoffSubmit {
   enabled: boolean;
   models: Capability[];
   wire_protocol: WireProtocol | null;
+  request_compression_algorithm?: UpstreamInput["request_compression_algorithm"];
   egress_proxy_id: string | null;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
@@ -89,6 +99,14 @@ function asHandoffCapability(value: unknown): value is Capability {
   );
 }
 
+const compressionAlgorithmChoices: Record<(typeof requestCompressionAlgorithms)[number], string> = {
+  follow: "跟随",
+  identity: "不压缩",
+  gzip: "gzip",
+  deflate: "deflate",
+  zstd: "zstd",
+};
+
 const timeouts = [
   ["connect_timeout_ms", "连接超时（ms）", 600000, 10000],
   ["first_byte_timeout_ms", "首字节超时（ms）", 3600000, 90000],
@@ -103,6 +121,7 @@ function editable(upstream: Upstream): UpstreamUpdate {
     wire_protocol: upstream.wire_protocol ?? null,
     enabled: upstream.enabled,
     egress_proxy_id: upstream.egress_proxy_id ?? null,
+    request_compression_algorithm: upstream.request_compression_algorithm ?? null,
     models: upstream.models,
     capabilities_revision: upstream.capabilities_revision,
     ...Object.fromEntries(
@@ -166,6 +185,20 @@ function UpstreamEditor({
     queryKey: queryKeys.egressProxies,
     queryFn: ({ signal }) => egressApi.list(signal),
   });
+  // 空字符串表示继承；保存时映射回 null。
+  const [requestCompression, setRequestCompression] = useState(() => ({
+    algorithm: requestCompressionAlgorithmOf(upstream?.request_compression_algorithm) ?? "",
+  }));
+  const compressionDefaults = useQuery({
+    queryKey: queryKeys.dataPlane,
+    queryFn: ({ signal }) => coresApi.dataPlane(signal),
+  });
+  const effectiveCompression = effectiveRequestCompression(
+    {
+      request_compression_algorithm: requestCompressionAlgorithmOf(requestCompression.algorithm),
+    },
+    compressionDefaults.data,
+  );
   const [capabilities, setCapabilities] = useState<Capability[]>(() => [
     ...(upstream?.models ?? initialCapabilities ?? []),
   ]);
@@ -324,6 +357,7 @@ function UpstreamEditor({
       wire_protocol: wireProtocol || null,
       enabled: state.enabled,
       egress_proxy_id: egressProxyId || null,
+      request_compression_algorithm: requestCompressionAlgorithmOf(requestCompression.algorithm),
       models: capabilities,
       capabilities_revision: revision,
       ...Object.fromEntries(
@@ -582,6 +616,63 @@ function UpstreamEditor({
                   })()}
                 </>
               )}
+            </section>
+            <section className="grid gap-3" aria-label="请求压缩">
+              <div>
+                <h3>请求压缩</h3>
+                <p className="muted">
+                  控制核心发往该上游的请求体编码；保存的是覆盖值，未覆盖时继承数据面全局默认。core
+                  未声明 <code>http_compression</code> 能力时保持 identity 行为。
+                </p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SegmentedField
+                  label="请求压缩算法"
+                  hint={
+                    requestCompression.algorithm
+                      ? "覆盖全局默认；follow 按下游实际编码跟随。"
+                      : `继承全局默认：${compressionAlgorithmText(compressionDefaults.data?.default_request_compression_algorithm)}`
+                  }
+                >
+                  <SegmentedControl
+                    label="请求压缩算法"
+                    value={requestCompression.algorithm}
+                    options={[
+                      { value: "", label: "继承" },
+                      ...requestCompressionAlgorithms.map((value) => ({
+                        value,
+                        label: compressionAlgorithmChoices[value],
+                      })),
+                    ]}
+                    onChange={(next) => {
+                      setRequestCompression((current) => ({ ...current, algorithm: next }));
+                      setDirty(true);
+                    }}
+                  />
+                </SegmentedField>
+                <div className="field">
+                  <span className="text-[13px] font-medium">压缩级别</span>
+                  <p className="text-sm">{compressionLevelText(effectiveCompression.level)}</p>
+                  <small className="muted">
+                    {`全局默认：${compressionLevelText(compressionDefaults.data?.default_request_compression_level)}；上游不可覆盖。`}
+                  </small>
+                </div>
+              </div>
+              <p role="status" className="muted text-sm">
+                {compressionDefaults.isPending ? (
+                  "当前有效策略：正在读取全局默认…"
+                ) : (
+                  <>
+                    当前有效策略：
+                    {`${compressionAlgorithmText(effectiveCompression.algorithm)} + ${compressionLevelText(effectiveCompression.level)}`}
+                    {`（算法${effectiveCompression.algorithmInherited ? "继承全局" : "上游覆盖"}，级别全局）。`}
+                    {compressionDefaults.isError &&
+                      (compressionDefaults.data === undefined
+                        ? ` 全局默认读取失败，级别按 balanced 展示${effectiveCompression.algorithmInherited ? "，算法按 identity 展示" : ""}。`
+                        : " 全局默认刷新失败，以上为上次读取的值。")}
+                  </>
+                )}
+              </p>
             </section>
             {models.isPending ? (
               <Spinner label="正在加载模型选项" />
@@ -849,6 +940,10 @@ export default function UpstreamsPage() {
     queryKey: queryKeys.egressProxies,
     queryFn: ({ signal }) => egressApi.list(signal),
   });
+  const dataPlane = useQuery({
+    queryKey: queryKeys.dataPlane,
+    queryFn: ({ signal }) => coresApi.dataPlane(signal),
+  });
   const editing = editMatch
     ? upstreams.data?.find((upstream) => upstream.id === editMatch.params.upstream_id)
     : undefined;
@@ -883,6 +978,7 @@ export default function UpstreamsPage() {
       enabled: body.enabled,
       models: body.models,
       wire_protocol: body.wire_protocol ?? null,
+      request_compression_algorithm: body.request_compression_algorithm,
       egress_proxy_id: body.egress_proxy_id ?? null,
       connect_timeout_ms: body.connect_timeout_ms,
       first_byte_timeout_ms: body.first_byte_timeout_ms,
@@ -1076,6 +1172,31 @@ export default function UpstreamsPage() {
                 cell: (upstream) => {
                   const egress = upstreamEgressLabel(upstream, egressProxies.data);
                   return <StatusBadge tone={egress.tone}>{egress.label}</StatusBadge>;
+                },
+              },
+              {
+                key: "compression",
+                header: "请求压缩",
+                cell: (upstream) => {
+                  const policy = effectiveRequestCompression(upstream, dataPlane.data);
+                  return (
+                    <div>
+                      <span>{compressionAlgorithmText(policy.algorithm)}</span>
+                      <p className="muted text-xs">
+                        {`${compressionLevelText(policy.level)} · 算法${policy.algorithmInherited ? "继承" : "覆盖"} · 级别全局`}
+                      </p>
+                      {dataPlane.isPending && <p className="muted text-xs">正在读取全局默认…</p>}
+                      {dataPlane.isError && (
+                        <p className="muted text-xs">
+                          {dataPlane.data === undefined
+                            ? policy.algorithmInherited
+                              ? "全局默认读取失败，算法与级别以上为回退值"
+                              : "全局默认读取失败，级别以上为回退值"
+                            : "全局默认刷新失败，以上为上次读取的值"}
+                        </p>
+                      )}
+                    </div>
+                  );
                 },
               },
               {

@@ -151,3 +151,40 @@ func TestEgressMetricsStayBoundedAndSkipDirectEgress(t *testing.T) {
 		t.Fatalf("the state gauge accumulated across passes: %s", page.Body.String())
 	}
 }
+
+func TestSpoolAttachmentAndRequestThroughputMetrics(t *testing.T) {
+	r := New()
+	attached, detached := true, false
+	requests := int64(42)
+	cores := []Core{
+		{Version: "1.5.2", Instance: "a", State: "running", Weight: 100, SpoolAttached: &attached, RequestsTotal: &requests},
+		{Version: "1.5.2", Instance: "b", State: "running", Weight: 100, SpoolAttached: &detached},
+		{Version: "1.5.2", Instance: "c", State: "stopped", Weight: 0, SpoolAttached: &detached},
+		// An older core omits both fields during a rolling upgrade.
+		{Version: "1.5.1", Instance: "d", State: "running", Weight: 0},
+	}
+	r.Committed(usage.Result{Inserted: []usage.AcceptedEvent{{Event: usage.Event{
+		EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", Outcome: "success", AttemptCount: 1,
+	}}}}, 0, time.Now())
+	page := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	r.Handler("secret", &staticSource{cores: cores})(page, req)
+	body := page.Body.String()
+	for _, want := range []string{
+		`token_ne_serving_cores_unattached 1`,
+		`token_ne_core_spool_attached{version="1.5.2",instance="a"} 1`,
+		`token_ne_core_spool_attached{version="1.5.2",instance="b"} 0`,
+		`token_ne_core_requests_total{version="1.5.2",instance="a"} 42`,
+		"token_ne_usage_last_accepted_timestamp_seconds ",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %s in %s", want, body)
+		}
+	}
+	// A stopped core and an older core that reports nothing do not inflate the
+	// serving-unattached count.
+	if strings.Count(body, `token_ne_serving_cores_unattached 1`) != 1 {
+		t.Fatalf("serving-unattached gauge repeated: %s", body)
+	}
+}

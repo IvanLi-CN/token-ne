@@ -86,6 +86,7 @@ describe("TokenNeClient", () => {
       api_key: "hub-llm-secret",
       models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
       wire_protocol: "openai_responses",
+      request_compression_algorithm: "gzip",
       source: {
         type: "hub_companion",
         hub_key_id: "k1",
@@ -107,6 +108,7 @@ describe("TokenNeClient", () => {
       enabled: true,
       models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
       wire_protocol: "openai_responses",
+      request_compression_algorithm: "gzip",
       source: {
         type: "hub_companion",
         hub_key_id: "k1",

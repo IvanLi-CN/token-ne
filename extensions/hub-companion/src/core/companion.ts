@@ -44,6 +44,7 @@ export interface ImportRequest {
 }
 
 export type WireProtocol = "openai_chat_completions" | "openai_responses";
+export type RequestCompressionAlgorithm = "follow" | "identity" | "gzip" | "deflate" | "zstd";
 
 export interface UpstreamHandoffDraft {
   name: string;
@@ -51,6 +52,7 @@ export interface UpstreamHandoffDraft {
   enabled: boolean;
   models: ModelBinding[];
   wire_protocol?: WireProtocol | null;
+  request_compression_algorithm?: RequestCompressionAlgorithm | null;
   egress_proxy_id?: string | null;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
@@ -372,6 +374,7 @@ export class Companion {
           enabled: true,
         })),
         wire_protocol: draft.wire_protocol,
+        request_compression_algorithm: draft.request_compression_algorithm,
         egress_proxy_id: draft.egress_proxy_id,
         connect_timeout_ms: draft.connect_timeout_ms,
         first_byte_timeout_ms: draft.first_byte_timeout_ms,
