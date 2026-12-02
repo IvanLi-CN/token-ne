@@ -300,3 +300,32 @@ func (s *Store) EnsureEgressPort(ctx context.Context, id string, ports PortRange
 		return err
 	})
 }
+
+// ReleaseEgressPort rolls back a reservation made for a binding that was never
+// written. It refuses to free a port that an enabled profile or another
+// upstream still needs, so callers can safely invoke it on every failed bind
+// attempt without racing a concurrent use of the profile.
+func (s *Store) ReleaseEgressPort(ctx context.Context, id string, a Audit) error {
+	return s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock($1)", egressAllocationLock); err != nil {
+			return err
+		}
+		var port *int
+		var enabled bool
+		if err := tx.QueryRow(ctx, "select inbound_port,enabled from egress_proxies where id=$1 for update", id).Scan(&port, &enabled); err != nil {
+			return normalize(err)
+		}
+		if port == nil || enabled {
+			return nil
+		}
+		var bound bool
+		if err := tx.QueryRow(ctx, "select exists(select 1 from upstreams where egress_proxy_id=$1)", id).Scan(&bound); err != nil {
+			return normalize(err)
+		}
+		if bound {
+			return nil
+		}
+		_, err := tx.Exec(ctx, "update egress_proxies set inbound_port=null,updated_at=now() where id=$1 and inbound_port=$2", id, *port)
+		return normalize(err)
+	})
+}

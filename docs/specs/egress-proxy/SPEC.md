@@ -16,7 +16,7 @@
 - `Effective enablement`（有效启用）：计算后的路由资格，等于「管理员启用」「来源状态为 active」且运行态为 `ready`，或运行态为 `swapping` 且路由指向已存在的出站。其余情况一律为不可用。
 - `Runtime state`：`pending`、`swapping`、`ready`、`degraded`、`disabled`，由对账结果写入，不从 Xray 配置文件推断。
 - `Swap phase`：`staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`，记录交换已完成的最后一步。
-- `Inbound port`：控制面从配置范围分配并持久化的内部 SOCKS5 入站端口；出站代理首次被启用或被上游绑定时分配，此后启用/停用不重新分配，只在删除后回收。从未分配过端口的出站代理没有端口；端口一旦分配，停用或解绑后仍保留，只有删除才释放。
+- `Inbound port`：控制面从配置范围分配并持久化的内部 SOCKS5 入站端口；出站代理首次被启用或被上游绑定时分配，此后启用/停用不重新分配；只在删除或绑定写入失败的补偿释放时回收。从未分配过端口的出站代理没有端口；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放。
 - `Tag`：Xray 对象身份。入站 `egress:<profile_id>:in`、出站 `egress:<profile_id>:out`、交换期临时出站 `egress:<profile_id>:out:staged`、路由规则 `egress:<profile_id>:route`。
 - Interfaces: `GET/POST /api/egress-proxies`、`GET/PUT/DELETE /api/egress-proxies/{id}`、`POST /api/egress-proxies/{id}/test`、上游写入的 `egress_proxy_id`、core 快照的 `features.egress_proxy`/`egress_proxies[]`/`upstreams[].egress_proxy_id`、用量事实的 `egress_mode`/`egress_proxy_id`、`/system/proxy` 页面、`proxy_subscriptions` 与 `scheduled_tasks` 表。
 
@@ -44,7 +44,7 @@
 
 ### REQ-EGR-003
 
-- 每个出站代理 MUST 在首次被启用或被上游绑定时分配一个来自 `XRAY_PROXY_PORT_MIN`–`XRAY_PROXY_PORT_MAX` 的稳定入站端口，持久化并在删除后回收；从未被启用或绑定、因而从未分配端口的出站代理 MUST NOT 占用端口；端口一旦分配，停用或解绑后仍保留，只有删除才释放；范围耗尽时请求失败并返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。
+- 每个出站代理 MUST 在首次被启用或被上游绑定时分配一个来自 `XRAY_PROXY_PORT_MIN`–`XRAY_PROXY_PORT_MAX` 的稳定入站端口，持久化并在删除或绑定失败补偿释放后回收；从未被启用或绑定、因而从未分配端口的出站代理 MUST NOT 占用端口；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放；范围耗尽时请求失败并返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。
 - 分配 MUST 串行化，两个并发请求 MUST NOT 取得同一端口。
 - 首次分配后，启用、停用、重新启用和订阅刷新 MUST NOT 重新分配端口；删除才释放。
 - 启用出站代理前 MUST 同时确认 `CORE_NETWORKS` 包含 `token_ne_egress` 且运行中的 core 容器实际已加入该网络；仅网络对象存在不构成通过。未满足时 MUST 返回 `409` 并拒绝启用。

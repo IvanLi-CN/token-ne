@@ -139,8 +139,6 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
           type="button"
           className="url-trigger"
           aria-label={`查看 ${subscription.name} 的完整订阅 URL`}
-          onPointerEnter={() => openPanel(true)}
-          onPointerLeave={scheduleClose}
           onBlur={() => {
             suppressFocusOpen.current = false;
           }}

@@ -55,7 +55,7 @@ func (r *subscriptionRepo) ProxySubscriptionByFingerprint(_ context.Context, fin
 	return store.ProxySubscription{}, store.ErrNotFound
 }
 
-func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.ProxySubscription, create bool, cron string, _ store.Audit) (store.ProxySubscription, error) {
+func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.ProxySubscription, create bool, _ store.Audit) (store.ProxySubscription, error) {
 	if create {
 		p.Created = time.Now().UTC()
 	} else {
@@ -67,11 +67,16 @@ func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.Prox
 	}
 	p.Updated = time.Now().UTC()
 	r.subs[p.ID] = p
-	task := store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), Kind: "proxy.subscription.refresh",
-		IntervalSeconds: p.IntervalSeconds, CronExpression: cron, Enabled: true}
+	task, ok := r.tasks[store.ProxySubscriptionTaskKey()]
+	if !ok {
+		task = store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), Kind: "proxy.subscription.refresh",
+			IntervalSeconds: p.IntervalSeconds, CronExpression: "0 * * * *", Enabled: true}
+	}
 	if p.Enabled {
-		next := time.Now().Add(time.Duration(p.IntervalSeconds) * time.Second)
+		next := time.Now().Add(time.Duration(task.IntervalSeconds) * time.Second)
 		task.NextRunAt = &next
+	} else {
+		task.NextRunAt = nil
 	}
 	r.tasks[task.Key] = task
 	return p, nil
@@ -274,22 +279,34 @@ func timePtr(value time.Time) *time.Time { return &value }
 func stringPtr(value string) *string     { return &value }
 
 func newSubscriptionHarness(t *testing.T) (http.Handler, config.Config, *http.Cookie, *subscriptionRepo) {
+	return newSubscriptionHarnessWithPrivate(t, true)
+}
+
+func newSubscriptionHarnessWithPrivate(t *testing.T, allowPrivate bool) (http.Handler, config.Config, *http.Cookie, *subscriptionRepo) {
 	t.Helper()
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32),
-		AllowPrivateUpstreams: true, XrayProxyPortMin: 15000, XrayProxyPortMax: 15999}
+		AllowPrivateUpstreams: allowPrivate, XrayProxyPortMin: 15000, XrayProxyPortMax: 15999}
 	repo := newSubscriptionRepo()
 	token, _ := auth.EncodeSession([]byte(cfg.SessionSecret), auth.Session{AdminID: repo.admin.ID, Expires: time.Now().Add(time.Hour).Unix(), Version: 1})
 	return NewRouterWithEgress(cfg, repo, EgressOptions{NetworkReady: func(context.Context) error { return nil }}), cfg, &http.Cookie{Name: auth.CookieName, Value: token}, repo
 }
 
+func TestProxySubscriptionHTTPRequiresHTTPSByDefault(t *testing.T) {
+	h, cfg, cookie, _ := newSubscriptionHarnessWithPrivate(t, false)
+	w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"Plain","url":"http://example.com/sub","enabled":true}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "must use https") {
+		t.Fatalf("http subscription: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestProxySubscriptionCRUD(t *testing.T) {
 	h, cfg, cookie, repo := newSubscriptionHarness(t)
-	body := `{"name":"XP","url":"https://example.com/api/sub/token","cron_expression":"*/5 * * * *","enabled":true}`
+	body := `{"name":"XP","url":"https://example.com/api/sub/token","enabled":true}`
 	w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", body)
 	if w.Code != 201 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), `"has_url":true`) || strings.Contains(w.Body.String(), "api/sub/token") || !strings.Contains(w.Body.String(), `"url":"https://example.com/••••••"`) || !strings.Contains(w.Body.String(), `"cron_expression":"*/5 * * * *"`) || !strings.Contains(w.Body.String(), `"next_run_at"`) {
+	if !strings.Contains(w.Body.String(), `"has_url":true`) || strings.Contains(w.Body.String(), "api/sub/token") || !strings.Contains(w.Body.String(), `"url":"https://example.com/••••••"`) || !strings.Contains(w.Body.String(), `"cron_expression":"0 * * * *"`) || !strings.Contains(w.Body.String(), `"next_run_at"`) {
 		t.Fatalf("create shape: %s", w.Body.String())
 	}
 	contract(t, "/api/proxy-subscriptions", "POST", w)
@@ -355,7 +372,7 @@ func TestProxySubscriptionRefreshApplies(t *testing.T) {
 	}))
 	defer server.Close()
 	h, cfg, cookie, repo := newSubscriptionHarness(t)
-	w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"XP","url":"https://example.com/sub","cron_expression":"*/5 * * * *","enabled":true}`)
+	w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"XP","url":"https://example.com/sub","enabled":true}`)
 	if w.Code != 201 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}

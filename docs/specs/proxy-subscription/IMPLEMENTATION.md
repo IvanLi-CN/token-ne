@@ -15,7 +15,7 @@
 | `REQ-PRX-001` | `server/migrations/00023_proxy_subscriptions.sql`、`server/internal/store/egress.go`、`server/internal/store/egress_backfill.go`、`server/internal/httpapi/egress.go` | 来源字段、`node_key` best-effort 回填与部分唯一索引、订阅节点只读、删除/绑定约束、`missing` 禁止启用 | 已实现；迁移与 store 集成测试通过 |
 | `REQ-PRX-002` | `server/internal/store/egress.go`、`server/internal/xray/reconcile.go` | 并发分配、停用保留、删除回收、耗尽 409、绑定分配 | 已实现；并发启用与端口复用集成测试通过 |
 | `REQ-PRX-003` | `server/internal/proxyimport`、`server/internal/httpapi/proxy_import.go` | 三种格式、部分成功、重复身份、限额、脱敏 | 已实现；解析与 API 测试通过 |
-| `REQ-PRX-004` | `server/internal/store/proxy_subscription.go`、`server/internal/httpapi/proxy_subscription.go`、`server/internal/schedule` | URL 加密/脱敏、唯一指纹、cron 校验、兼容间隔映射、绑定删除 409、手动刷新冲突 | 已实现；API 与 cron 测试通过 |
+| `REQ-PRX-004` | `server/internal/store/proxy_subscription.go`、`server/internal/httpapi/proxy_subscription.go`、`server/internal/schedule` | URL 加密/脱敏、唯一指纹、只读频率投影、绑定删除 409、手动刷新冲突 | 已实现；API 与 cron 测试通过 |
 | `REQ-PRX-005` | `server/internal/proxysub/proxysub.go`、`server/internal/proxyimport` | Raw/Base64/Clash、重定向/私网策略、2 MiB、10s、零节点失败 | 已实现；fixture 与抓取策略测试通过 |
 | `REQ-PRX-006` | `server/internal/store/proxy_subscription_refresh.go`、`server/internal/store/egress.go` | 新增/轮换/缺失/重现、事务回滚、绑定保留、无直连 | 已实现；刷新编排与 store 集成测试通过 |
 | `REQ-PRX-007` | `server/internal/xray/profile.go`、`server/internal/httpapi/egress.go`、`server/internal/proxyimport` | XHTTP/XMUX schema、REALITY 装载、flow 拒绝、SMux 忽略 | 已实现；Xray 构造与解析测试通过 |

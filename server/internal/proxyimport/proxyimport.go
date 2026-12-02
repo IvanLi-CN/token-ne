@@ -91,6 +91,7 @@ const maxEntries = 10000
 // assembled the node itself.
 type Node struct {
 	Name           string          `json:"name"`
+	SourceName     string          `json:"source_name,omitempty"`
 	Protocol       string          `json:"protocol"`
 	Server         string          `json:"server"`
 	Port           int             `json:"port"`
@@ -378,9 +379,16 @@ func canonicalJSON(raw json.RawMessage) string {
 	return string(b)
 }
 
-// finish rejects duplicate normalized display names and keeps issues ordered by
-// source line for a stable preview.
+// finish deduplicates identities first, then rejects duplicate normalized
+// display names, and keeps issues ordered by source line for a stable preview.
 func finish(nodes []Node, issues []Issue) ([]Node, []Issue) {
+	// Identity duplicates are a normal subscription condition: keep the first
+	// occurrence and report the rest as duplicates before applying the stricter
+	// display-name uniqueness rule. Doing this after duplicate-name rejection
+	// would turn two identical links into two duplicate_name errors and discard
+	// the one valid node.
+	nodes, duplicateIssues := Deduplicate(nodes)
+	issues = append(issues, duplicateIssues...)
 	counts := make(map[string]int, len(nodes))
 	for _, n := range nodes {
 		counts[n.Name]++

@@ -1147,8 +1147,8 @@ export function createProxySubscription(
   const now = new Date().toISOString();
   const id = nextFixtureId(state, "subscription");
   const raw = input.url?.trim() ?? "";
-  // 省略 cron 时沿用当前全局任务；绝不回落到某一行或硬编码的小时频率。
-  const cron = (input.cron_expression ?? "").trim() || globalCron(state);
+  // 订阅输入不携带频率；读取全局任务的只读投影。
+  const cron = globalCron(state);
   const interval = cronApproxSeconds(cron);
   const nextAt = new Date(Date.now() + interval * 1000).toISOString();
   const subscription: ProxySubscription = {
@@ -1168,18 +1168,9 @@ export function createProxySubscription(
     created_at: now,
     updated_at: now,
   };
-  state.proxySubscriptions = [
-    ...state.proxySubscriptions.map((row) => ({
-      ...row,
-      cron_expression: cron,
-      interval_seconds: interval,
-      next_run_at: row.enabled ? nextAt : null,
-    })),
-    subscription,
-  ];
+  state.proxySubscriptions = [...state.proxySubscriptions, subscription];
   if (raw) state.proxySubscriptionURLs[id] = raw;
   state.proxyRuns[subscription.id] = [];
-  syncScheduledTasks(state, cron);
   return subscription;
 }
 
@@ -1191,7 +1182,7 @@ export function updateProxySubscription(
   const current = state.proxySubscriptions.find((row) => row.id === id);
   if (!current) return undefined;
   const raw = input.url?.trim() ?? "";
-  const cron = (input.cron_expression ?? "").trim() || globalCron(state);
+  const cron = globalCron(state);
   const interval = cronApproxSeconds(cron);
   const nextAt = new Date(Date.now() + interval * 1000).toISOString();
   if (raw) state.proxySubscriptionURLs[id] = raw;
@@ -1207,17 +1198,7 @@ export function updateProxySubscription(
     next_run_at: input.enabled ? nextAt : null,
     updated_at: new Date().toISOString(),
   };
-  state.proxySubscriptions = state.proxySubscriptions.map((row) =>
-    row.id === id
-      ? next
-      : {
-          ...row,
-          cron_expression: cron,
-          interval_seconds: interval,
-          next_run_at: row.enabled ? nextAt : null,
-        },
-  );
-  syncScheduledTasks(state, cron);
+  state.proxySubscriptions = state.proxySubscriptions.map((row) => (row.id === id ? next : row));
   return next;
 }
 
@@ -1639,7 +1620,14 @@ function parseDemoClash(content: string): DemoImportParse {
 function parseDemoImport(content: string): DemoImportParse {
   if (/^proxies:\s*$/m.test(content)) return parseDemoClash(content);
   const raw = content.trim();
-  const format = /^proxies:/m.test(raw) ? "clash" : raw.includes("://") ? "raw" : "base64";
+  const format = /^proxies:/.test(raw) ? "clash" : raw.includes("://") ? "raw" : "base64";
+  if (!raw.includes("://")) {
+    const decoded = decodeDemoBase64(raw);
+    if (decoded && decoded.trim() !== raw) {
+      const parsed = parseDemoImport(decoded);
+      return { format: "base64", nodes: parsed.nodes, issues: parsed.issues };
+    }
+  }
   const lines = raw.split(/\r?\n/).filter((line) => line.trim());
   if (!raw.includes("://")) {
     return {
@@ -1663,6 +1651,19 @@ function parseDemoImport(content: string): DemoImportParse {
     else issues.push(parsed.issue);
   });
   return { format, nodes, issues };
+}
+
+function decodeDemoBase64(value: string): string | undefined {
+  const compact = value.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (!compact || compact.length % 4 === 1) return undefined;
+  const padded = compact + "=".repeat((4 - (compact.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return undefined;
+  }
 }
 
 export function previewProxyImport(content: string): ProxyImportView {

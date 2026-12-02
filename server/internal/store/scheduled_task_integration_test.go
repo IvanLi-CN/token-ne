@@ -22,7 +22,7 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 	fingerprint := make([]byte, 32)
 	copy(fingerprint, id)
 	sub.URLFingerprint = fingerprint
-	saved, err := f.store.SaveProxySubscription(f.ctx, sub, true, "0 * * * *", f.audit)
+	saved, err := f.store.SaveProxySubscription(f.ctx, sub, true, f.audit)
 	if err != nil {
 		t.Fatal(err)
 	}

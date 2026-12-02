@@ -41,10 +41,10 @@
 ### REQ-PRX-002 — 延迟端口分配
 
 - `egress_proxies.inbound_port` MUST 允许为空，表示“尚未启用或绑定，未占用端口”。
-- 出站代理首次被启用或被上游绑定时 MUST 在单个事务内分配端口；分配 MUST 串行化，两个并发请求 MUST NOT 取得同一端口。端口范围耗尽 MUST 返回 `409 egress_port_exhausted`，且 MUST NOT 留下半启用出站代理。
-- 分配后的端口 MUST 在停用、重新启用和订阅刷新期间保持不变；只有删除出站代理才释放。
+- 出站代理首次被启用或被上游绑定时 MUST 分配端口；分配 MUST 串行化，两个并发请求 MUST NOT 取得同一端口。绑定写入失败 MUST 立刻补偿释放本次未使用的端口。端口范围耗尽 MUST 返回 `409 egress_port_exhausted`，且 MUST NOT 留下半启用出站代理。
+- 分配后的端口 MUST 在停用、重新启用和订阅刷新期间保持不变；只有删除出站代理或绑定失败补偿释放才释放。
 - 已存在的出站代理迁移后 MUST 保留原端口；被绑定但未启用的出站代理 MUST 已经拥有端口，保证核心快照仍能携带内部 SOCKS5 端点。
-- 订阅批量导入和刷新新增节点 MUST NOT 预占端口；从未分配过端口的节点不进入 Xray，也不消耗端口范围；端口一旦分配，停用或解绑后仍保留，只有删除才释放。
+- 订阅批量导入和刷新新增节点 MUST NOT 预占端口；从未分配过端口的节点不进入 Xray，也不消耗端口范围；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放。
 - `inbound_port` 由必填变为可空是管理 API/OpenAPI 的破坏性变更，MUST 提升主版本并更新 OpenAPI、客户端和发布说明。
 - Inputs: 启用请求、上游绑定写入、导入、刷新、删除。
 - Outputs: 端口只被运行或可绑定的出站代理占用；批量库存不会耗尽端口范围。
@@ -68,8 +68,8 @@
 - `proxy_subscriptions` MUST 持久化 `id`、`name`、加密后的 URL、URL 指纹、兼容用 `interval_seconds`、启用状态、最近刷新/成功时间、连续失败次数和最近错误；实际频率、`cron_expression` 和下一次运行时间由唯一的全局**Scheduled task** 持有，订阅响应联表返回。
 - 订阅 URL MUST 使用 `MASTER_KEY` 做 AES-256-GCM 加密；列表和详情 MUST 只返回保留 scheme、host 和端口的脱敏 URL 与 `has_url`。`GET /api/proxy-subscriptions/{id}/url` MUST 只在管理员显式回显/复制时返回完整 URL，响应不可缓存并写审计；日志、审计、指标和错误消息 MUST NOT 包含 URL、token、查询串或路径中的凭据。
 - 同一 URL 指纹在活动订阅中 MUST 唯一；重复创建返回 `409 proxy_subscription_url_exists`。
-- 刷新频率 MUST 使用五段 crontab 表达式并按 UTC 解释；默认 `0 * * * *`（每小时），预设覆盖 5/15/30 分钟、每小时、每 6 小时和每天 03:00。创建、更新和刷新 MUST 计算下一次计划时间并写入计划任务。
-- 旧客户端的 `interval_seconds` MUST 只作为兼容输入：仅接受能无损映射为 cron 的整分钟间隔（如 300、900、3600、21600、86400），否则返回 `422`；响应中的 `interval_seconds` 是 cron 的兼容投影（下限 300 秒、上限 7 天），不是第二套可编辑频率。
+- 刷新频率 MUST 使用五段 crontab 表达式并按 UTC 解释；默认 `0 * * * *`（每小时），预设覆盖 5/15/30 分钟、每小时、每 6 小时和每天 03:00。计划任务的频率保存和刷新 MUST 计算下一次计划时间并写入全局任务。
+- 订阅创建/更新输入 MUST 只包含名称、URL 和启停状态；`cron_expression` 与 `interval_seconds` MUST NOT 出现在订阅请求中。响应中的 `interval_seconds` 是全局任务 cron 的只读兼容投影（下限 300 秒、上限 7 天），不是第二套可编辑频率。
 - 计划任务页是全局 `cron_expression` 的唯一编辑入口，订阅页展示该频率；保存后 MUST 同步任务、全部订阅的兼容投影和 `next_run_at`。订阅响应的 `next_run_at` MUST 在该订阅停用时为 `null`；启用时返回全局任务的下一次计划时间。
 - 停用订阅 MUST 停止计划刷新并保留全部节点和绑定；手动刷新仍可用。删除订阅时若其任一节点被上游绑定 MUST 返回 `409 proxy_subscription_bound`；无绑定时 MUST 删除订阅和其节点，但 MUST NOT 删除全局订阅更新任务。
 - 手动刷新 MUST 通过 `POST /api/proxy-subscriptions/{id}/refresh` 执行；handler MUST 使用 60 秒执行预算（抓取本身仍受 10 秒超时约束），超预算按超时失败。已有刷新在途时 MUST 返回 `409 proxy_subscription_running`；租约是全局订阅更新任务租约，因此任一订阅或全局任务在途都视为冲突。手动刷新与计划刷新共用同一租约。
@@ -146,7 +146,7 @@
 
 ### REQ-PRX-010 — 安全、审计与可观测性
 
-- 订阅 URL、节点凭据和完整分享链接 MUST NOT 出现在 API 响应（预览除外，但预览也不含凭据）、日志、审计、指标标签或浏览器持久化状态中。
+- 订阅 URL、节点凭据和完整分享链接 MUST NOT 出现在 API 响应（预览与显式回显端点除外，但预览也不含凭据）、日志、审计、指标标签或浏览器持久化状态中。显式回显端点必须写审计、响应不可缓存，并只由用户主动点击/键盘操作触发，不得在悬停时自动请求。
 - 创建、修改、删除订阅，手动刷新，批量导入和出站代理启停 MUST 写审计；审计只记录 ID、名称、计数、结果和错误分类，不记录 URL 或凭据。
 - 指标 MUST 至少覆盖订阅刷新次数/成功/失败/耗时、发现/新增/更新/消失节点数、抓取失败分类、计划任务租约冲突和端口分配失败；标签 MUST 有界，不得使用 URL、token 或节点凭据。
 - 刷新错误 MUST 区分至少：URL 非法（`422 proxy_subscription_url_invalid`）、连接/TLS/非 2xx（`502 proxy_subscription_fetch_failed`）、超时（`504 proxy_subscription_fetch_timeout`）、重定向过多（`502 proxy_subscription_redirect_limit`）、响应过大（`413 payload_too_large`）、格式无法识别（`422 proxy_subscription_parse_failed`）、零节点（`422 proxy_subscription_empty`）、超过节点上限（`422 proxy_subscription_too_many_nodes`）、数据库应用失败（`500 proxy_subscription_apply_failed`）、租约冲突（`409 proxy_subscription_running`）。部分节点解析失败在运行摘要中报告，不单独映射错误码。

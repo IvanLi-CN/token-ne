@@ -93,8 +93,12 @@ func assemble(protocol, name, server string, port int, tr transport, tls tlsConf
 	if strings.HasPrefix(server, "[") && strings.HasSuffix(server, "]") {
 		server = server[1 : len(server)-1]
 	}
+	sourceName := strings.Join(strings.Fields(name), " ")
 	name = NormalizeName(name, protocol, server, port)
-	node := Node{Name: name, Protocol: protocol, Server: server, Port: port}
+	if sourceName == "" {
+		sourceName = name
+	}
+	node := Node{Name: name, SourceName: sourceName, Protocol: protocol, Server: server, Port: port}
 	if !validImportName(name) {
 		return node, &Issue{Code: CodeInvalidName, Message: "name must be at most 128 characters without control characters"}
 	}

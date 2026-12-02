@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
+	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
 	"github.com/google/uuid"
 )
 
@@ -339,8 +340,14 @@ func TestEgressNodeKeyBackfillIntegration(t *testing.T) {
 	if e != nil || backfilled.NodeKey == "" {
 		t.Fatalf("backfill: %+v %v", backfilled, e)
 	}
+	expected := proxyimport.Identity(proxyimport.Node{Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{"network":"ws"}`), TLS: json.RawMessage(`{"security":"tls"}`),
+		Credentials: json.RawMessage(`{"username":"u","password":"p"}`), HasCredentials: true})
+	if backfilled.NodeKey != expected {
+		t.Fatalf("backfilled identity = %s, want %s", backfilled.NodeKey, expected)
+	}
 	duplicate := f.profile("egress-legacy-dup-"+uuid.NewString()[:8], json.RawMessage(`{"username":"u","password":"p"}`))
-	duplicate.NodeKey = backfilled.NodeKey
+	duplicate.NodeKey = expected
 	if _, e = f.store.SaveEgressProxy(f.ctx, duplicate, true, f.ports, f.audit); !errors.Is(e, ErrEgressProfileDuplicate) {
 		t.Fatalf("duplicate identity = %v, want ErrEgressProfileDuplicate", e)
 	}
@@ -495,6 +502,13 @@ func TestEnsureEgressPortIsIdempotentIntegration(t *testing.T) {
 	if e != nil || second.InboundPort != first.InboundPort {
 		t.Fatalf("ensure changed port: %d then %d (%v)", first.InboundPort, second.InboundPort, e)
 	}
+	if e = f.store.ReleaseEgressPort(f.ctx, created.ID, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	released, e := f.store.EgressProxy(f.ctx, created.ID)
+	if e != nil || released.HasInboundPort {
+		t.Fatalf("failed binding reservation was not released: %+v %v", released, e)
+	}
 }
 
 func TestBackfillLeavesDuplicateLegacyIdentityUnsetIntegration(t *testing.T) {
@@ -523,4 +537,36 @@ func TestBackfillLeavesDuplicateLegacyIdentityUnsetIntegration(t *testing.T) {
 	if withKey != 1 || withoutKey != 1 {
 		t.Fatalf("backfill duplicate outcome: with_key=%d without_key=%d", withKey, withoutKey)
 	}
+}
+
+func TestApplyProxySubscriptionRefreshStoresSourceNameIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	id := uuid.NewString()
+	fingerprint := make([]byte, 32)
+	copy(fingerprint, id)
+	sub := ProxySubscription{ID: id, Name: "sub-" + id[:8], URLCiphertext: []byte("cipher"), URLNonce: make([]byte, 12),
+		URLFingerprint: fingerprint, IntervalSeconds: 3600, Enabled: true}
+	saved, err := f.store.SaveProxySubscription(f.ctx, sub, true, f.audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.store.DeleteProxySubscription(context.Background(), saved.ID, f.audit) })
+	node := proxyimport.Node{Name: "Tokyo 01", SourceName: "Tokyo 01", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`)}
+	if _, err := f.store.ApplyProxySubscriptionRefresh(f.ctx, saved.ID, []proxyimport.Node{node}, 0, f.master, f.audit); err != nil {
+		t.Fatal(err)
+	}
+	proxies, err := f.store.EgressProxies(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, proxy := range proxies {
+		if proxy.SubscriptionID != nil && *proxy.SubscriptionID == saved.ID {
+			if proxy.SourceName == nil || *proxy.SourceName != "Tokyo 01" {
+				t.Fatalf("source_name = %v, want Tokyo 01", proxy.SourceName)
+			}
+			return
+		}
+	}
+	t.Fatal("refreshed subscription node was not created")
 }

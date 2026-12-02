@@ -157,6 +157,15 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	if needsPort && !a.ensureBindingPort(w, r, *u.EgressProxyID) {
 		return
 	}
+	bindingSaved := false
+	if needsPort {
+		defer func() {
+			if bindingSaved {
+				return
+			}
+			a.releaseBindingPort(r.Context(), *u.EgressProxyID)
+		}()
+	}
 	if !create {
 		saver, ok := a.repo.(upstreamRevisionRepository)
 		if !ok {
@@ -164,6 +173,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v, revision, e := saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi)
+		if e == nil {
+			bindingSaved = true
+		}
 		if e != nil {
 			if a.writePortAllocationError(w, r, e) {
 				return
@@ -184,6 +196,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, e := a.repo.SaveUpstream(r.Context(), u, create, audi)
+	if e == nil {
+		bindingSaved = true
+	}
 	if e != nil {
 		if a.writePortAllocationError(w, r, e) {
 			return

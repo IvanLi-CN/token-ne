@@ -293,7 +293,7 @@ describe("system proxy page", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(fullURL));
   });
 
-  it("reveals the full URL on hover without moving focus", async () => {
+  it("does not reveal the full URL on hover", async () => {
     mock();
     mount();
     const row = await subscriptionRow("XP 主订阅");
@@ -301,23 +301,10 @@ describe("system proxy page", () => {
       name: "查看 XP 主订阅 的完整订阅 URL",
     });
     fireEvent.pointerOver(trigger);
+    expect(screen.queryByLabelText("完整订阅 URL")).toBeNull();
+    fireEvent.click(trigger);
     const input = (await screen.findByLabelText("完整订阅 URL")) as HTMLInputElement;
     await waitFor(() => expect(input.value).toBe(fullURL));
-    // 悬停展开只显示内容，不抢走页面焦点。
-    expect(document.activeElement).toBe(document.body);
-  });
-
-  it("closes the URL panel on pointer leave and can reopen it on hover", async () => {
-    mock();
-    mount();
-    const row = await subscriptionRow("XP 主订阅");
-    const trigger = within(row).getByRole("button", { name: "查看 XP 主订阅 的完整订阅 URL" });
-    fireEvent.pointerOver(trigger);
-    expect(await screen.findByLabelText("完整订阅 URL")).toBeTruthy();
-    fireEvent.pointerOut(trigger);
-    await waitFor(() => expect(screen.queryByLabelText("完整订阅 URL")).toBeNull());
-    fireEvent.pointerOver(trigger);
-    expect(await screen.findByLabelText("完整订阅 URL")).toBeTruthy();
   });
 
   it("closes the URL panel with Escape without reopening on focus restore", async () => {

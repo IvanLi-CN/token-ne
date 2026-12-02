@@ -165,6 +165,9 @@ func CronFromInterval(seconds int) (string, bool) {
 	if seconds < 60 || seconds%60 != 0 {
 		return "", false
 	}
+	if seconds == 7*24*60*60 {
+		return "0 0 * * 0", true
+	}
 	minutes := seconds / 60
 	if minutes < 60 {
 		if 60%minutes != 0 {

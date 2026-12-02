@@ -30,8 +30,6 @@ export interface ProxySubscriptionInput {
   name: string;
   /** 编辑时留空表示保留原 URL。 */
   url?: string;
-  /** 创建时省略，由服务端沿用当前全局频率。 */
-  cron_expression?: string;
   enabled: boolean;
 }
 

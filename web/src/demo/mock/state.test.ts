@@ -109,6 +109,18 @@ describe("proxy subscription scheduling", () => {
   });
 });
 
+describe("proxy import preview", () => {
+  it("decodes a Base64-encoded subscription body", () => {
+    const encoded = btoa(
+      "vless://11111111-1111-4111-8111-111111111111@proxy.example.com:443?security=tls#Base64%20node",
+    );
+    const preview = previewProxyImport(encoded);
+    expect(preview.format).toBe("base64");
+    expect(preview.entries).toHaveLength(1);
+    expect(preview.entries[0]).toMatchObject({ status: "valid", protocol: "vless" });
+  });
+});
+
 describe("proxy scheduled task projection", () => {
   it("ignores stale failures from disabled subscriptions", () => {
     const state = createDemoState("proxy", "default", share);

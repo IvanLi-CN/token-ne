@@ -62,7 +62,7 @@ func TestIntervalAndLegacyMapping(t *testing.T) {
 	if got := IntervalSeconds("0 3 * * *", now); got != 86400 {
 		t.Fatalf("daily interval = %d", got)
 	}
-	for seconds, want := range map[int]string{300: "*/5 * * * *", 3600: "0 * * * *", 21600: "0 */6 * * *", 86400: "0 0 * * *"} {
+	for seconds, want := range map[int]string{300: "*/5 * * * *", 3600: "0 * * * *", 21600: "0 */6 * * *", 86400: "0 0 * * *", 604800: "0 0 * * 0"} {
 		got, ok := CronFromInterval(seconds)
 		if !ok || got != want {
 			t.Fatalf("%d -> %q, %v want %q", seconds, got, ok, want)

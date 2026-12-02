@@ -885,3 +885,19 @@ func (a *API) ensureBindingPort(w http.ResponseWriter, r *http.Request, profileI
 	a.egressError(w, r, err)
 	return false
 }
+
+// releaseBindingPort rolls back a reservation when the upstream write fails
+// after EnsureEgressPort. The store only frees a port that is still disabled
+// and unbound, so a concurrent successful bind is never disturbed.
+func (a *API) releaseBindingPort(ctx context.Context, profileID string) {
+	repo, ok := a.repo.(interface {
+		ReleaseEgressPort(context.Context, string, store.Audit) error
+	})
+	if !ok {
+		return
+	}
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	target := profileID
+	_ = repo.ReleaseEgressPort(releaseCtx, profileID, store.Audit{Actor: "system", Action: "egress_proxy.release_port", TargetType: "egress_proxy", TargetID: &target})
+}

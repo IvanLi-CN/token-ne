@@ -12,17 +12,14 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
-	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
 )
 
 type proxySubscriptionInput struct {
-	Name            string  `json:"name"`
-	URL             string  `json:"url"`
-	CronExpression  *string `json:"cron_expression"`
-	IntervalSeconds *int    `json:"interval_seconds"`
-	Enabled         bool    `json:"enabled"`
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Enabled bool   `json:"enabled"`
 }
 
 type proxySubscriptionView struct {
@@ -160,28 +157,13 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 		ProxySubscription(context.Context, string) (store.ProxySubscription, error)
 		ProxySubscriptionByFingerprint(context.Context, []byte) (store.ProxySubscription, error)
 		ScheduledTask(context.Context, string) (store.ScheduledTask, error)
-		SaveProxySubscription(context.Context, store.ProxySubscription, bool, string, store.Audit) (store.ProxySubscription, error)
+		SaveProxySubscription(context.Context, store.ProxySubscription, bool, store.Audit) (store.ProxySubscription, error)
 	})
 	if !ok {
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
 		return
 	}
-	details := validateSubscriptionInput(in, create)
-	cron := ""
-	if in.CronExpression != nil {
-		cron = strings.TrimSpace(*in.CronExpression)
-		if err := schedule.Validate(cron); err != nil {
-			details = append(details, Detail{Path: "cron_expression", Reason: "must be a valid five-field cron expression"})
-		}
-	} else if in.IntervalSeconds != nil {
-		if *in.IntervalSeconds < 300 || *in.IntervalSeconds > 7*24*60*60 {
-			details = append(details, Detail{Path: "interval_seconds", Reason: "must be between 300 and 604800"})
-		} else if mapped, ok := schedule.CronFromInterval(*in.IntervalSeconds); ok {
-			cron = mapped
-		} else {
-			details = append(details, Detail{Path: "interval_seconds", Reason: "cannot be represented as cron; use cron_expression"})
-		}
-	}
+	details := validateSubscriptionInput(in, create, a.cfg.AllowPrivateUpstreams)
 	if len(details) > 0 {
 		code := "validation_failed"
 		for _, d := range details {
@@ -197,10 +179,8 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 	var previous store.ProxySubscription
 	if create {
 		p.ID = uuid.NewString()
-		if cron == "" {
-			if task, err := repo.ScheduledTask(r.Context(), store.ProxySubscriptionTaskKey()); err == nil {
-				cron = task.CronExpression
-			}
+		if task, err := repo.ScheduledTask(r.Context(), store.ProxySubscriptionTaskKey()); err == nil {
+			p.IntervalSeconds = task.IntervalSeconds
 		}
 	} else {
 		old, err := repo.ProxySubscription(r.Context(), r.PathValue("subscription_id"))
@@ -211,16 +191,7 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 		previous = old
 		p = old
 		p.Name, p.Enabled = in.Name, in.Enabled
-		if cron == "" {
-			if task, err := repo.ScheduledTask(r.Context(), store.ProxySubscriptionTaskKey()); err == nil {
-				cron = task.CronExpression
-			}
-		}
 	}
-	if cron == "" {
-		cron = schedule.DefaultCron
-	}
-	p.IntervalSeconds = schedule.IntervalSeconds(cron, time.Now())
 	rawURL := strings.TrimSpace(in.URL)
 	if rawURL == "" && !create {
 		p.URLCiphertext, p.URLNonce, p.URLFingerprint = previous.URLCiphertext, previous.URLNonce, previous.URLFingerprint
@@ -235,7 +206,12 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fingerprint := sha256.Sum256([]byte(rawURL))
-		if existing, err := repo.ProxySubscriptionByFingerprint(r.Context(), fingerprint[:]); err == nil && existing.ID != p.ID {
+		existing, err := repo.ProxySubscriptionByFingerprint(r.Context(), fingerprint[:])
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			a.egressError(w, r, err)
+			return
+		}
+		if err == nil && existing.ID != p.ID {
 			fail(w, r, 409, "proxy_subscription_url_exists", "this subscription URL already exists", nil)
 			return
 		}
@@ -246,8 +222,8 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 		action, status = "proxy_subscription.create", 201
 	}
 	audi := auditFor(r, action, "proxy_subscription", p.ID)
-	audi.Payload, _ = json.Marshal(map[string]any{"name": p.Name, "enabled": p.Enabled, "interval_seconds": p.IntervalSeconds, "cron_expression": cron})
-	saved, err := repo.SaveProxySubscription(r.Context(), p, create, cron, audi)
+	audi.Payload, _ = json.Marshal(map[string]any{"name": p.Name, "enabled": p.Enabled, "interval_seconds": p.IntervalSeconds})
+	saved, err := repo.SaveProxySubscription(r.Context(), p, create, audi)
 	if err != nil {
 		a.egressError(w, r, err)
 		return
@@ -255,7 +231,7 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, a.proxySubscriptionView(r, saved))
 }
 
-func validateSubscriptionInput(in proxySubscriptionInput, create bool) []Detail {
+func validateSubscriptionInput(in proxySubscriptionInput, create, allowPrivate bool) []Detail {
 	var details []Detail
 	if !validName(in.Name, 100) {
 		details = append(details, Detail{Path: "name", Reason: "must contain 1 to 100 characters without control characters"})
@@ -264,6 +240,8 @@ func validateSubscriptionInput(in proxySubscriptionInput, create bool) []Detail 
 		u, err := url.Parse(strings.TrimSpace(in.URL))
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			details = append(details, Detail{Path: "url", Reason: "must be an http(s) URL"})
+		} else if !allowPrivate && u.Scheme != "https" {
+			details = append(details, Detail{Path: "url", Reason: "must use https unless ALLOW_PRIVATE_UPSTREAMS is enabled"})
 		}
 	}
 	if create && strings.TrimSpace(in.URL) == "" {
@@ -351,11 +329,19 @@ func (a *API) refreshProxySubscription(w http.ResponseWriter, r *http.Request) {
 
 const manualRefreshTimeout = 60 * time.Second
 
+// A manual global task refresh walks every enabled subscription serially, so
+// its budget must not be the per-subscription 60s request budget.
+const manualBatchTimeout = 5 * time.Minute
+
 // manualRefreshContext keeps the documented 60s budget usable under the API
 // server's 30s WriteTimeout by extending only this response's write deadline.
 func manualRefreshContext(w http.ResponseWriter, r *http.Request) (context.Context, context.CancelFunc) {
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(manualRefreshTimeout + 30*time.Second))
-	return context.WithTimeout(r.Context(), manualRefreshTimeout)
+	return manualRefreshContextWithTimeout(w, r, manualRefreshTimeout)
+}
+
+func manualRefreshContextWithTimeout(w http.ResponseWriter, r *http.Request, timeout time.Duration) (context.Context, context.CancelFunc) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 30*time.Second))
+	return context.WithTimeout(r.Context(), timeout)
 }
 
 func (a *API) writeRefreshError(w http.ResponseWriter, r *http.Request, err error) {

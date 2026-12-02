@@ -4926,15 +4926,7 @@ components:
           maxLength: 100
         url:
           type: string
-          description: 创建必填；更新时留空表示保留原 URL。创建/更新只校验语法与 http(s) scheme，地址策略由 validate 或刷新抓取时检查。
-        cron_expression:
-          type: string
-          description: 五段 cron，按 UTC 执行；兼容字段；仅为兼容旧客户端保留，携带时按 UTC cron 更新共享计划。频率的唯一编辑入口是计划任务。。
-        interval_seconds:
-          type: integer
-          minimum: 300
-          maximum: 604800
-          description: 兼容字段；仅接受可映射为 cron 的整分钟间隔。省略时保留原计划或默认每小时。
+          description: 创建必填；更新时留空表示保留原 URL。创建/更新只校验语法与 scheme；默认只允许 https，启用 ALLOW_PRIVATE_UPSTREAMS 时才允许 http。
         enabled:
           type: boolean
           description: 仅控制该订阅是否参与计划批量刷新；停用后该订阅响应的 `next_run_at` 为 null，全局任务仍保留。

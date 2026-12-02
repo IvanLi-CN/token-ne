@@ -85,6 +85,10 @@ from egress_proxies where subscription_id=$1 for update`, subscriptionID)
 		seen := make(map[string]bool, len(nodes))
 		for _, node := range nodes {
 			key := proxyimport.NormalizeName(node.Name, node.Protocol, node.Server, node.Port)
+			sourceName := node.SourceName
+			if sourceName == "" {
+				sourceName = node.Name
+			}
 			seen[key] = true
 			transport := jsonString(node.Transport)
 			tlsOptions := jsonString(node.TLS)
@@ -105,7 +109,7 @@ from egress_proxies where subscription_id=$1 for update`, subscriptionID)
 insert into egress_proxies(id,name,source,subscription_id,node_key,source_name,source_state,last_seen_at,
   protocol,server,port,transport,tls,credentials_ciphertext,credentials_nonce,enabled,inbound_port)
 values($1,$2,'subscription',$3,$4,$5,'active',now(),$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,false,null)`,
-					uuid.NewString(), name, subscriptionID, key, key, node.Protocol, node.Server, node.Port,
+					uuid.NewString(), name, subscriptionID, key, sourceName, node.Protocol, node.Server, node.Port,
 					transport, tlsOptions, ciphertext, nonce)
 				if err != nil {
 					return err
@@ -126,13 +130,13 @@ values($1,$2,'subscription',$3,$4,$5,'active',now(),$6,$7,$8,$9::jsonb,$10::json
 				canonicalJSONText(old.TLS) != canonicalJSONText(tlsOptions) || credentialsChanged
 			_, err = tx.Exec(ctx, `
 update egress_proxies set
-  source_state='active',last_seen_at=now(),
+  source_state='active',last_seen_at=now(),source_name=$10,
   protocol=$2,server=$3,port=$4,transport=$5::jsonb,tls=$6::jsonb,
   credentials_ciphertext=$7,credentials_nonce=$8,
   runtime_state=case when $9 and enabled then 'swapping' else runtime_state end,
   swap_phase=case when $9 and enabled then null else swap_phase end,
   updated_at=now()
-where id=$1`, old.ID, node.Protocol, node.Server, node.Port, transport, tlsOptions, ciphertext, nonce, changed)
+where id=$1`, old.ID, node.Protocol, node.Server, node.Port, transport, tlsOptions, ciphertext, nonce, changed, sourceName)
 			if err != nil {
 				return err
 			}

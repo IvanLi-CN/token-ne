@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
-	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -50,11 +49,9 @@ func (s *Store) ProxySubscriptionByFingerprint(ctx context.Context, fingerprint 
 	return scanProxySubscription(s.Pool.QueryRow(ctx, "select "+proxySubscriptionColumns+" from proxy_subscriptions where url_fingerprint=$1", fingerprint))
 }
 
-// SaveProxySubscription stores the administrator-owned fields. When cron is
-// non-empty the global subscription-update task and every subscription's
-// compatibility interval are updated in the same transaction, so a partial
-// save cannot leave the subscription and its schedule out of sync.
-func (s *Store) SaveProxySubscription(ctx context.Context, p ProxySubscription, create bool, cron string, a Audit) (ProxySubscription, error) {
+// SaveProxySubscription stores the administrator-owned fields. The global
+// subscription-update task owns cron; this write never changes that schedule.
+func (s *Store) SaveProxySubscription(ctx context.Context, p ProxySubscription, create bool, a Audit) (ProxySubscription, error) {
 	if create && p.ID == "" {
 		p.ID = uuid.NewString()
 	}
@@ -65,37 +62,6 @@ func (s *Store) SaveProxySubscription(ctx context.Context, p ProxySubscription, 
 		}
 		if nameTaken {
 			return &FieldError{Path: "name", Reason: "a proxy subscription with this name already exists", Kind: ErrConflict}
-		}
-		var interval int
-		if cron != "" {
-			parsed, err := schedule.Parse(cron)
-			if err != nil {
-				return err
-			}
-			interval = schedule.IntervalSeconds(cron, time.Now())
-			p.IntervalSeconds = interval
-			var current string
-			if err := tx.QueryRow(ctx, "select cron_expression from scheduled_tasks where key=$1 for update", ProxySubscriptionTaskKey()).Scan(&current); err != nil {
-				return err
-			}
-			if current != cron {
-				var next *time.Time
-				var enabled bool
-				if err := tx.QueryRow(ctx, "select enabled from scheduled_tasks where key=$1", ProxySubscriptionTaskKey()).Scan(&enabled); err != nil {
-					return err
-				}
-				if enabled {
-					value := parsed.Next(time.Now())
-					if value.IsZero() {
-						return schedule.ErrInvalidCron
-					}
-					next = &value
-				}
-				if _, err := tx.Exec(ctx, `update scheduled_tasks set cron_expression=$2,interval_seconds=$3,next_run_at=$4,updated_at=now() where key=$1`,
-					ProxySubscriptionTaskKey(), cron, interval, next); err != nil {
-					return err
-				}
-			}
 		}
 		var err error
 		if create {
@@ -112,11 +78,6 @@ where id=$1 returning `+proxySubscriptionColumns,
 		}
 		if err != nil {
 			return err
-		}
-		if cron != "" {
-			if _, err := tx.Exec(ctx, `update proxy_subscriptions set interval_seconds=$1,updated_at=now() where interval_seconds<>$1`, interval); err != nil {
-				return err
-			}
 		}
 		return nil
 	})

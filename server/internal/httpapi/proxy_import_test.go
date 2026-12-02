@@ -58,6 +58,19 @@ func TestProxyImportSkipsDuplicateIdentity(t *testing.T) {
 	}
 }
 
+func TestProxyImportSkipsDuplicateIdentityWithSameName(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	body, _ := json.Marshal(map[string]string{"content": importVLESS + importVLESS})
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(body))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"imported":1`) ||
+		!strings.Contains(w.Body.String(), `"skipped":1`) || !strings.Contains(w.Body.String(), `"rejected":0`) {
+		t.Fatalf("same-name duplicate import: %d %s", w.Code, w.Body.String())
+	}
+	if len(e.repo.order) != 1 {
+		t.Fatalf("same-name duplicate created %d profiles", len(e.repo.order))
+	}
+}
+
 func TestProxyImportAcceptsSS2022(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
 	content := "ss://2022-blake3-aes-256-gcm:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=@ss.example.com:8388#SS2022\n"
