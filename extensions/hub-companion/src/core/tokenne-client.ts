@@ -53,14 +53,22 @@ export interface CreateUpstreamInput {
 const errorBodySchema = z.object({
   error: z
     .union([
-      z.object({ code: z.string().nullish(), message: z.string().nullish() }),
+      z.object({
+        code: z.string().nullish(),
+        message: z.string().nullish(),
+        details: z
+          .array(z.object({ path: z.string().nullish(), reason: z.string().nullish() }))
+          .nullish(),
+      }),
       z.string(),
     ])
     .nullish(),
   message: z.string().nullish(),
 });
 
-function tokenNeErrorBody(text: string): { message: string; code: string | null } | null {
+function tokenNeErrorBody(
+  text: string,
+): { message: string; code: string | null; details: Array<{ path: string | null; reason: string | null }> } | null {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -70,11 +78,18 @@ function tokenNeErrorBody(text: string): { message: string; code: string | null 
   const parsed = errorBodySchema.safeParse(raw);
   if (!parsed.success) return null;
   const { error, message } = parsed.data;
-  if (typeof error === "string") return { message: error, code: null };
+  if (typeof error === "string") return { message: error, code: null, details: [] };
   if (error) {
-    return { message: error.message ?? "未提供错误信息", code: error.code ?? null };
+    return {
+      message: error.message ?? "未提供错误信息",
+      code: error.code ?? null,
+      details: (error.details ?? []).map((item) => ({
+        path: item.path ?? null,
+        reason: item.reason ?? null,
+      })),
+    };
   }
-  return message ? { message, code: null } : null;
+  return message ? { message, code: null, details: [] } : null;
 }
 
 export class TokenNeClient {
@@ -125,7 +140,15 @@ export class TokenNeClient {
 
   private mapFailure(status: number, text: string, action: string): CompanionError {
     const body = tokenNeErrorBody(text);
-    const detail = body?.message ? `：${body.message}` : "";
+    const detail = body?.message
+      ? `：${body.message}${
+          body.details.length > 0
+            ? `（${body.details
+                .map((item) => `${item.path ?? "detail"}: ${item.reason ?? "unknown"}`)
+                .join("；")}）`
+            : ""
+        }`
+      : "";
     if (status === 401) {
       return new CompanionError(
         "tokenne",
