@@ -4174,6 +4174,10 @@ components:
           type: [string, "null"]
           enum: [follow, identity, gzip, deflate, zstd, null]
           description: 上游请求压缩覆盖；null 表示继承全局默认。
+        wire_protocol:
+          type: [string, "null"]
+          enum: [openai_chat_completions, openai_responses, null]
+          description: 上游固定的 OpenAI 线格式；null 或省略表示沿用下游端点协议。启用需要所有服务中 core 声明 protocol_conversion，否则管理 API 返回 409 core_feature_unavailable。
         capabilities_revision:
           type: integer
           minimum: 1
@@ -4231,6 +4235,10 @@ components:
           type: [string, "null"]
           enum: [follow, identity, gzip, deflate, zstd, null]
           description: 上游请求压缩覆盖；null 或省略表示继承全局默认。
+        wire_protocol:
+          type: [string, "null"]
+          enum: [openai_chat_completions, openai_responses, null]
+          description: 上游固定的 OpenAI 线格式；null 或省略表示沿用下游端点协议。
         models:
           type: array
           items:
@@ -4818,8 +4826,7 @@ components:
           description: 下游 Key 的显示名称；Key 已删除或导入历史不返回。
         source:
           type: string
-          enum: [gateway, import]
-          description: 用量事件来源。
+          description: 用量事件来源。`gateway` 表示网关实时上报；历史导入为 `<source-prefix>-<源标识>`（例如 `codex-monitor-proxy`）。
         prompt_cache_key:
           type: [string, "null"]
           description: 下游请求携带的缓存提示键，仅用于实时会话聚合；不是正文。

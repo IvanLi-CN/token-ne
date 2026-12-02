@@ -117,6 +117,26 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "required": ["upstreams"],
+        "properties": {
+          "upstreams": {
+            "contains": {
+              "required": ["wire_protocol"]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "features": {
+            "required": ["protocol_conversion"],
+            "properties": { "protocol_conversion": { "const": true } }
+          }
+        }
+      }
     }
   ],
   "$comment": "Publisher and core semantic validation rejects duplicate upstream_policies entries by upstream_id, duplicate egress_proxies ids, dangling upstream egress_proxy_id references, dangling model/upstream references, invalid full-string Glob patterns, and unknown modelRoute/upstreamPolicy/egressProxy fields. Only * and ? are wildcard operators; brackets, braces, backslash, and control characters are invalid. When model_name_routing, upstream_model_policy, or egress_proxy is absent or false, its corresponding fields must be absent or empty/null. Route, policy, and egress proxy object schemas reject unknown fields because silently ignoring a misspelled routing or egress-security field is unsafe. Third-party proxy protocol, server address and credentials never appear in the core snapshot.",
@@ -146,7 +166,8 @@
         "upstream_model_policy": { "type": "boolean" },
         "egress_proxy": { "type": "boolean" },
         "images": { "type": "boolean" },
-        "http_compression": { "type": "boolean" }
+        "http_compression": { "type": "boolean" },
+        "protocol_conversion": { "type": "boolean" }
       },
       "additionalProperties": true
     },
@@ -259,6 +280,7 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         "request_compression_algorithm": { "enum": ["follow", "identity", "gzip", "deflate", "zstd"] },
+        "wire_protocol": { "enum": ["openai_chat_completions", "openai_responses"] },
         "enabled": { "type": "boolean" }
       },
       "additionalProperties": true

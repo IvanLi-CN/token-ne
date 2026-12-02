@@ -55,6 +55,16 @@ func (s *Store) LiveInstances(ctx context.Context) ([]LiveInstance, error) {
 	})
 }
 
+// ServingCoresDeclare reports whether every serving core (a running instance
+// with a positive routing weight) declared feature. It returns true when no
+// core currently serves, because there is nothing to gate yet.
+func (s *Store) ServingCoresDeclare(ctx context.Context, feature string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `select coalesce(bool_and(coalesce(control_status->'features','[]'::jsonb) ? $1::text), true)
+ from core_instances where pruned_at is null and state='running' and weight>0`, feature).Scan(&ok)
+	return ok, err
+}
+
 // LiveEvent is one recent terminal usage row with the extra dimensions the
 // live topics aggregate over. It extends the request-list row instead of
 // inventing a parallel shape.

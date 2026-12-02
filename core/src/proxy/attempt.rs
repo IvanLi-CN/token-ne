@@ -63,7 +63,8 @@ pub(super) struct UpstreamResponse {
 pub(super) struct SendRequest<'a> {
     pub route: Route<'a>,
     pub options: &'a ValidationOptions,
-    pub uri: &'a axum::http::Uri,
+    pub path: &'a str,
+    pub query: Option<&'a str>,
     pub incoming: &'a HeaderMap,
     pub request_id: &'a str,
     pub body: PreparedBody,
@@ -76,7 +77,8 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, F
     let SendRequest {
         route,
         options,
-        uri,
+        path,
+        query,
         incoming,
         request_id,
         body,
@@ -89,7 +91,7 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, F
         proxy,
     } = route;
     timeout_at(deadline, async {
-        let url = upstream::target_url(target, uri.path(), uri.query(), options)
+        let url = upstream::target_url(target, path, query, options)
             .map_err(|_| Failure::fixed(StatusCode::BAD_GATEWAY, PROTOCOL_ERROR))?;
         let mut headers = upstream::request_headers(incoming, target, request_id)
             .map_err(|_| Failure::fixed(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"))?;

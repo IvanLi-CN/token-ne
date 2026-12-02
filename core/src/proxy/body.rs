@@ -1,3 +1,4 @@
+use super::conversion::{self, Direction};
 use crate::compression::{ContentEncoding, EncodingError, encode_bytes};
 use crate::config::{RequestCompressionAlgorithm, RequestCompressionLevel};
 use axum::body::{Body, Bytes, to_bytes};
@@ -15,6 +16,8 @@ pub enum BodyError {
     Invalid,
     #[error("request Content-Encoding is not supported")]
     UnsupportedEncoding,
+    #[error("request contains fields that cannot be converted at {0}")]
+    Conversion(String),
 }
 #[derive(Clone)]
 pub struct RequestBody {
@@ -173,6 +176,7 @@ enum ProxyKind {
 }
 
 pub(super) struct PreparedBody {
+    pub path: String,
     pub bytes: Bytes,
     pub encoding: ContentEncoding,
     pub decoded_len: usize,
@@ -251,10 +255,14 @@ impl ProxyBody {
             ProxyKind::Multipart(body) => body.model != model,
         }
     }
+    /// 按候选线协议转换请求，并在转换/改写后执行请求压缩。
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_for_attempt(
         &mut self,
         model: &str,
         inject_usage: bool,
+        direction: Option<Direction>,
+        downstream_path: &str,
         algorithm: RequestCompressionAlgorithm,
         preset: RequestCompressionLevel,
     ) -> Result<PreparedBody, BodyError> {
@@ -265,9 +273,10 @@ impl ProxyBody {
             RequestCompressionAlgorithm::Deflate => ContentEncoding::Deflate,
             RequestCompressionAlgorithm::Zstd => ContentEncoding::Zstd,
         };
-        let rewritten = self.needs_rewrite(model, inject_usage);
+        let rewritten = direction.is_some() || self.needs_rewrite(model, inject_usage);
         if !rewritten && target == self.encoding {
             return Ok(PreparedBody {
+                path: downstream_path.to_owned(),
                 bytes: self.raw.clone(),
                 encoding: target,
                 decoded_len: self.decoded_len(),
@@ -281,49 +290,59 @@ impl ProxyBody {
                 content_type: None,
             });
         }
-        let logical = if rewritten {
+        let logical = match (&self.kind, direction) {
+            (ProxyKind::Json(body), Some(direction)) => {
+                let mut value = conversion::request(&body.value, direction)
+                    .map_err(|error| BodyError::Conversion(error.param))?;
+                value["model"] = Value::String(model.into());
+                if body.stream && inject_usage {
+                    inject_stream_usage(&mut value)?;
+                }
+                serde_json::to_vec(&value)
+                    .map(Bytes::from)
+                    .map_err(|_| BodyError::Invalid)?
+            }
+            (ProxyKind::Multipart(_), Some(_)) => {
+                return Err(BodyError::Conversion("multipart".into()));
+            }
+            (ProxyKind::Json(body), None) if rewritten => body.rewrite(model, inject_usage)?,
+            (ProxyKind::Multipart(body), None) if rewritten => body.rewrite(model)?,
+            _ => self.logical_bytes(),
+        };
+        let path = direction
+            .map(|direction| direction.path().to_owned())
+            .unwrap_or_else(|| downstream_path.to_owned());
+        let decoded_len = logical.len();
+        let content_type = if rewritten && matches!(&self.kind, ProxyKind::Multipart(_)) {
             match &self.kind {
-                ProxyKind::Json(body) => body.rewrite(model, inject_usage)?,
-                ProxyKind::Multipart(body) => body.rewrite(model)?,
+                ProxyKind::Multipart(body) => Some(body.content_type()),
+                ProxyKind::Json(_) => None,
             }
         } else {
-            self.logical_bytes()
+            None
         };
-        let decoded_len = logical.len();
         if target.is_identity() {
             return Ok(PreparedBody {
+                path,
                 bytes: logical,
                 encoding: target,
                 decoded_len,
                 mode: "identity",
                 rewritten,
                 level: None,
-                content_type: if rewritten && matches!(&self.kind, ProxyKind::Multipart(_)) {
-                    match &self.kind {
-                        ProxyKind::Multipart(body) => Some(body.content_type()),
-                        ProxyKind::Json(_) => None,
-                    }
-                } else {
-                    None
-                },
+                content_type,
             });
         }
         let bytes = encode_bytes(&logical, target, preset).map_err(map_encoding_error)?;
         Ok(PreparedBody {
+            path,
             bytes,
             encoding: target,
             decoded_len,
             mode: "recompressed",
             rewritten,
             level: Some(preset.as_str()),
-            content_type: if rewritten {
-                match &self.kind {
-                    ProxyKind::Multipart(body) => Some(body.content_type()),
-                    ProxyKind::Json(_) => None,
-                }
-            } else {
-                None
-            },
+            content_type,
         })
     }
 }
@@ -334,6 +353,16 @@ fn map_encoding_error(error: EncodingError) -> BodyError {
         EncodingError::TooLarge => BodyError::TooLarge,
         EncodingError::Invalid => BodyError::Invalid,
     }
+}
+
+fn inject_stream_usage(value: &mut Value) -> Result<(), BodyError> {
+    let object = value.as_object_mut().ok_or(BodyError::Invalid)?;
+    let options = object
+        .entry("stream_options")
+        .or_insert_with(|| serde_json::json!({}));
+    let options = options.as_object_mut().ok_or(BodyError::Invalid)?;
+    options.entry("include_usage").or_insert(Value::Bool(true));
+    Ok(())
 }
 
 impl From<RequestBody> for ProxyBody {

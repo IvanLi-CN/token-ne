@@ -85,6 +85,9 @@ func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
 	if u.AuthStyle != "bearer" && u.AuthStyle != "api_key" {
 		return detail("auth_style", "must be bearer or api_key")
 	}
+	if u.WireProtocol != nil && *u.WireProtocol != "openai_chat_completions" && *u.WireProtocol != "openai_responses" {
+		return detail("wire_protocol", "must be openai_chat_completions or openai_responses")
+	}
 	v, e := url.Parse(u.BaseURL)
 	if e != nil || v.Hostname() == "" || v.User != nil || v.RawQuery != "" || v.Fragment != "" || (!allowPrivate && v.Scheme != "https") || (allowPrivate && v.Scheme != "http" && v.Scheme != "https") {
 		return detail("base_url", "must be an HTTPS URL without credentials, query or fragment")

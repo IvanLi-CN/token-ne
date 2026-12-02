@@ -10,6 +10,7 @@
 - `https://gateway.example.com/openai` + `/v1/embeddings` → `https://gateway.example.com/openai/v1/embeddings`
 - 只自动剥离末尾完整 `/v1` 段和尾部斜杠；中间路径中的 `v1` 不改写，也不自动插入版本段。
 - 保留下游查询字符串；不增加隐式 `api-version`。
+- 上游声明固定 `wire_protocol` 时，core 使用该协议的规范路径（`/v1/chat/completions` 或 `/v1/responses`）替换下游路径，再追加到 `base_url`；未声明时仍使用下游路径。
 - 下游 `/v1/models` 和 `/v1/models/{model}` 由控制面发布的全局 Model 配置提供，不访问上游；第二期控制面可以在管理 API 触发对上游 `/v1/models` 的独立目录同步，不能把上游响应直接透传给下游。
 
 `base_url` 必须是 `https`，不能包含用户名/密码，不能指向 loopback、link-local、私网或云元数据地址。开发模式可显式放开。未绑定出站代理时，core 在每次请求前再次校验解析后的目标地址，防止 DNS rebinding。绑定 `socks5h` 出站代理时 core 只把主机名交给 Xray，Xray 不得本地解析该域名（outbound 必须使用远端 DNS 语义），最终解析发生在第三方代理侧，因此私网和元数据地址拒绝只能在保存和发布时对上游主机名执行一次，已发布的代理上游不会被逐请求重新校验。
@@ -58,6 +59,18 @@
 - 重新序列化后重算 `Content-Length`；不使用下游原始长度。
 - 非 JSON 请求不参与模型改写；需要模型的路由直接返回 400。
 - 流式 `chat.completions` 可注入 `stream_options.include_usage=true`，除非客户端已设置或配置关闭。
+
+## 协议转换
+
+上游可通过可选 `wire_protocol` 声明固定线协议；未声明时 core 继续原样追加下游路径并透传请求体。
+
+- `openai_chat_completions`：core 将 `/v1/responses` 请求转换为 Chat Completions，并把上游 Chat 响应/SSE 转回 Responses。
+- `openai_responses`：core 将 `/v1/chat/completions` 请求转换为 Responses，并把上游 Responses 响应/SSE 转回 Chat。
+- 转换只覆盖 OpenAI Responses 与 Chat Completions；embeddings、images、audio 与 Anthropic/Gemini 协议不转换。端点与所有候选线协议不兼容时返回 `503 no_compatible_upstream`。
+- 目标协议无法表达的字段或部件返回 `400 conversion_unsupported`，`param` 指向字段路径；有状态 Responses 字段以及音频/视频/文件工具结果不静默丢弃。
+- 工具结果中的 `input_image` 外提到紧随其后的 user 消息；tool 消息保留文本或非空占位符。
+- usage 始终从上游原始响应/SSE 读取，不从转换后的下游事件反推。
+- 完整字段映射与验收见 [`specs/protocol-conversion/SPEC.md`](./specs/protocol-conversion/SPEC.md)。
 
 ## 压缩
 

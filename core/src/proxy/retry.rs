@@ -1,7 +1,8 @@
 use super::{
     attempt::{self, Failure, PROTOCOL_ERROR, Route, UpstreamResponse},
-    body::ProxyBody,
+    body::{BodyError, ProxyBody},
     commit::{self, ForwardingFacts, ForwardingObserver, Gate, Kind, Observation, Outcome},
+    conversion::{self, Direction},
     egress,
     routing::{self, Candidate},
 };
@@ -95,6 +96,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             ttft: None,
             duration: Duration::ZERO,
             usage: None,
+            conversion: None,
             outcome: Outcome::Success,
             error_class: None,
             error_code: None,
@@ -106,8 +108,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         live: Some(live),
     };
     let deadline = started + Duration::from_millis(config.limits.request_max_duration_ms);
-    let inject_usage =
-        !image && path == "/v1/chat/completions" && config.features.stream_usage_injection;
+    let endpoint = routing::Endpoint::of(path);
     let opt_out = parts
         .headers
         .get("x-token-ne-no-status-rewrite")
@@ -144,18 +145,36 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             break api_error(failure.status, failure.code);
         }
         let mapped = routing::effective_model_name(model, candidate.capability);
+        let conversion = candidate
+            .upstream
+            .wire_protocol
+            .and_then(|protocol| conversion::direction(endpoint, protocol));
+        let upstream_chat = match conversion {
+            Some(Direction::ResponsesToChat) => true,
+            Some(Direction::ChatToResponses) => false,
+            None => path == "/v1/chat/completions",
+        };
+        let inject_usage = !image && upstream_chat && config.features.stream_usage_injection;
         let prepared = match body.prepare_for_attempt(
             mapped,
             inject_usage,
+            conversion,
+            path,
             candidate.upstream.request_compression_algorithm,
             config.request_compression_level,
         ) {
             Ok(prepared) => prepared,
+            Err(BodyError::Conversion(param)) => {
+                observation.fail(ErrorClass::LocalValidationError);
+                break conversion_error(param);
+            }
             Err(_) => {
                 observation.fail(ErrorClass::LocalValidationError);
                 break api_error(StatusCode::BAD_REQUEST, "invalid_request");
             }
         };
+        let target_path = prepared.path.clone();
+        observation.facts.conversion = conversion.map(|conversion| conversion.id().to_owned());
         observation.facts.attempts += 1;
         observation.facts.request_bytes_decoded = Some(prepared.decoded_len as u64);
         observation.facts.request_bytes_upstream = Some(prepared.upstream_len() as u64);
@@ -252,7 +271,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
                 proxy: probe,
             },
             options,
-            uri: &parts.uri,
+            path: target_path.as_str(),
+            query: parts.uri.query(),
             incoming: &parts.headers,
             request_id,
             body: prepared,
@@ -309,7 +329,11 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             .get(axum::http::header::RETRY_AFTER)
             .cloned();
         let normalize = status.is_client_error();
-        let kind = Kind::of(path);
+        let kind = match conversion {
+            Some(Direction::ResponsesToChat) => Kind::Chat,
+            Some(Direction::ChatToResponses) => Kind::Responses,
+            None => Kind::of(path),
+        };
         let scan_stream = body.stream() && status.is_success() && kind != Kind::Embeddings;
         if !status.is_success() {
             observation.fail(ErrorClass::UpstreamHttpError);
@@ -322,6 +346,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             normalize,
             kind,
             &parts.headers,
+            conversion,
         )
         .await
         {
@@ -332,6 +357,12 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
                 let id = observation.facts.upstream_id.clone();
                 let mut response = (*ready).into_response(observation);
                 add_headers(&mut response, count, id.as_deref());
+                if let Some(conversion) = conversion {
+                    response.headers_mut().insert(
+                        "x-token-ne-converter",
+                        HeaderValue::from_static(conversion.id()),
+                    );
+                }
                 return response;
             }
             Gate::Failed(failure) => {
@@ -518,6 +549,21 @@ fn terminal_failure(
     } else {
         Some(api_error(failure.status, failure.code))
     }
+}
+
+fn conversion_error(param: String) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({
+            "error": {
+                "message": "request contains fields that cannot be converted",
+                "type": "invalid_request_error",
+                "param": param,
+                "code": "conversion_unsupported",
+            }
+        })),
+    )
+        .into_response()
 }
 
 fn add_headers(response: &mut Response, attempts: u32, upstream: Option<&str>) {

@@ -14,6 +14,11 @@ var (
 	ErrPriceProfileLocked = errors.New("price profile locked")
 )
 
+// FeatureProtocolConversion is the core capability that gates publishing a
+// non-null upstream wire_protocol. It lives in this leaf package so the store
+// query and the management API agree without importing the core server.
+const FeatureProtocolConversion = "protocol_conversion"
+
 type Admin struct {
 	ID             string `json:"id"`
 	Username       string `json:"username"`
@@ -115,6 +120,9 @@ type Upstream struct {
 	// RequestCompressionAlgorithm overrides the global default for this
 	// upstream. nil means inherit; the compression level is always global.
 	RequestCompressionAlgorithm *string `json:"request_compression_algorithm"`
+	// WireProtocol fixes the OpenAI wire format the upstream speaks; nil keeps
+	// the downstream endpoint's protocol and the existing pass-through path.
+	WireProtocol *string `json:"wire_protocol"`
 }
 type Key struct {
 	ID          string     `json:"id"`

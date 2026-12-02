@@ -10,7 +10,7 @@
 ## 已覆盖
 
 - core：下游请求体解码；上游 request compression policy 与级别；上游响应接受、流式解码与下游透传/解码协商；请求/响应字节与算法观测。
-- 控制面：`00023_http_compression.sql` 迁移、上游覆盖字段、全局默认设置、API 校验、快照有效策略解析与 `http_compression` 能力门禁。
+- 控制面：`00024_http_compression.sql` 迁移、上游覆盖字段、全局默认设置、API 校验、快照有效策略解析与 `http_compression` 能力门禁。
 - 用量：`usage_events` 持久化 15 个压缩/字节字段；记录与详情 API 返回；旧 `request_bytes`/`response_bytes` 口径不变。
 - 实时：live 快照携带请求侧压缩事实与可得的响应侧事实。
 - Web：上游编辑/列表、全局默认设置、调用详情“传输压缩”区域；Web Demo 与测试夹具同步。

@@ -25,6 +25,9 @@ pub struct UsageEvent {
     pub requested_model: String,
     pub resolved_model: Option<String>,
     pub upstream_model: Option<String>,
+    /// 终态尝试使用的转换器；未转换时为 `None`。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversion: Option<String>,
     pub stream: bool,
     pub http_status: Option<u16>,
     pub outcome: String,
@@ -139,6 +142,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         requested_model: f.requested_model.clone(),
         resolved_model: f.resolved_model.clone(),
         upstream_model: f.upstream_model.clone(),
+        conversion: f.conversion.clone(),
         stream: f.stream,
         http_status: f.status,
         outcome: match f.outcome {
