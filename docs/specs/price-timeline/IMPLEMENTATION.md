@@ -11,7 +11,7 @@
 ## Implementation Coverage
 
 - Requirement coverage: `REQ-PTL-001` 到 `REQ-PTL-010` 的核心路径已实现；逐项映射如下。
-- `REQ-PTL-001` / `REQ-PTL-002`: `server/migrations/00023_price_timeline.sql` 新增时间轴、版本、区段与重算表；按 `price_revisions.created_at` 回填现有修订，首段前保留空洞。
+- `REQ-PTL-001` / `REQ-PTL-002`: `server/migrations/00024_price_timeline.sql` 新增时间轴、版本、区段与重算表；按 `price_revisions.created_at` 回填现有修订，首段前保留空洞。
 - `REQ-PTL-003` / `REQ-PTL-004`: `server/internal/store/timeline.go` 提供时间轴读取、合并、版本发布、历史不可改写校验、当前区段兼容缓存同步；`SaveModel`、`SaveUpstreamPrice`、`DeleteUpstreamPrice` 与报价应用都写入时间轴。
 - `REQ-PTL-005`: `server/internal/store/usage_ingest.go` 在摄入事务内按 `occurred_at` 选择覆盖区段或全局区段；空洞保留未知费用，不丢弃事件。
 - `REQ-PTL-006` / `REQ-PTL-007`: `server/internal/store/recalc.go` 实现批次、每模型任务、每区段结果、游标恢复、取消/重试、`pricing_version` 取代判断；仅处理 `source='gateway'`。历史改写通过 `confirm_history=true` 显式放行，并强制排队重算。
