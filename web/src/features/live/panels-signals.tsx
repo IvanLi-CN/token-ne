@@ -649,8 +649,9 @@ export function CoresSection() {
                   <div>
                     <dt>spool 未确认</dt>
                     <dd>
-                      {displayNumber(payload?.spool?.unacked_events)} 条 ·{" "}
-                      {displayBytes(payload?.spool?.bytes)}
+                      {instance.spool_attached === false
+                        ? "未挂载"
+                        : `${displayNumber(payload?.spool?.unacked_events)} 条 · ${displayBytes(payload?.spool?.bytes)}`}
                     </dd>
                   </div>
                 </dl>

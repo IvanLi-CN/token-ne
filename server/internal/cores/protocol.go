@@ -234,11 +234,14 @@ type ConfigStatus struct {
 }
 
 type Spool struct {
-	Bytes   *int64     `json:"bytes"`
-	Unacked *int64     `json:"unacked_events"`
-	Oldest  *time.Time `json:"oldest_unacked_at"`
-	AckSeq  *int64     `json:"last_ack_seq"`
-	Dropped *int64     `json:"dropped_total"`
+	// Attached is false when the core runs without opening its usage spool.
+	// Older cores omit it during a rolling upgrade, so it stays optional.
+	Attached *bool      `json:"attached"`
+	Bytes    *int64     `json:"bytes"`
+	Unacked  *int64     `json:"unacked_events"`
+	Oldest   *time.Time `json:"oldest_unacked_at"`
+	AckSeq   *int64     `json:"last_ack_seq"`
+	Dropped  *int64     `json:"dropped_total"`
 }
 
 type PolicyStatus struct {

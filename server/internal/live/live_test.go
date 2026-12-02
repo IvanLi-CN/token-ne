@@ -771,3 +771,29 @@ func TestStreamLimits(t *testing.T) {
 		t.Fatalf("connection limit: %d", second.StatusCode)
 	}
 }
+
+func TestSystemSpoolAttachmentReflectsServingCores(t *testing.T) {
+	now := time.Now().UTC()
+	attached, detached := true, false
+	system := func(instances []store.LiveInstance) SystemPayload {
+		f := &fakeQueries{instances: instances}
+		h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+		payload, err := h.buildSystem(context.Background(), ActivePayload{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return payload.(SystemPayload)
+	}
+	serving := func(value *bool) []store.LiveInstance {
+		return []store.LiveInstance{{ID: "0193f0c2-7b1a-7c3e-9f00-000000000051", Address: "core:8080", State: "running", Weight: 100, SpoolAttached: value}}
+	}
+	if out := system(serving(&attached)); out.Spool.Attached == nil || !*out.Spool.Attached {
+		t.Fatalf("attached serving core reported %v", out.Spool.Attached)
+	}
+	if out := system(serving(&detached)); out.Spool.Attached == nil || *out.Spool.Attached {
+		t.Fatalf("detached serving core reported %v", out.Spool.Attached)
+	}
+	if out := system(serving(nil)); out.Spool.Attached != nil {
+		t.Fatalf("unknown attachment reported %v", out.Spool.Attached)
+	}
+}

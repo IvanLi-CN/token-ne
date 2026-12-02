@@ -1,7 +1,70 @@
-use crate::{proxy::usage::UsageEvent, spool::Spool};
+use crate::{
+    proxy::commit::ForwardingObserver, proxy::usage::UsageEvent, spool::Spool, state::CoreState,
+};
 use serde_json::json;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
+
+/// Attaches the usage observer for the whole process lifetime. It records every
+/// terminal request into the spool regardless of whether a configuration
+/// snapshot has been applied yet.
+pub fn observer(instance: String, spool: Arc<Spool>) -> ForwardingObserver {
+    Arc::new(move |facts| {
+        let event = crate::proxy::usage::assemble(facts, &instance);
+        if let Err(error) = spool.append(event) {
+            spool.record_drop(1);
+            tracing::warn!(%error, "usage spool append failed");
+        }
+    })
+}
+
+/// Waits for the first applied configuration, converges the spool limits and
+/// runs the sender. The spool is already open and recording before this task
+/// starts, so the data plane never serves without accounting.
+pub async fn run_supervisor(
+    state: Arc<CoreState>,
+    spool: Arc<Spool>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let snapshot = loop {
+        if let Some(snapshot) = state.snapshot() {
+            break snapshot;
+        }
+        if *shutdown.borrow() {
+            return;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+            _ = shutdown.changed() => {
+                if *shutdown.borrow() {
+                    return;
+                }
+            }
+        }
+    };
+    let usage = &snapshot.config.usage;
+    if let Err(error) = spool.set_limits(
+        usage.spool.max_bytes,
+        usage.spool.segment_bytes,
+        usage.spool.max_age_hours,
+        usage.spool.min_free_bytes,
+    ) {
+        tracing::warn!(%error, "usage spool limits not applied");
+    }
+    let client = match UsageClient::new(
+        &usage.endpoint,
+        usage.token.clone(),
+        state.instance_id.clone(),
+        spool,
+    ) {
+        Ok(client) => Arc::new(client),
+        Err(error) => {
+            tracing::warn!(%error, "usage sender disabled");
+            return;
+        }
+    };
+    client.run(shutdown).await;
+}
 
 pub struct UsageClient {
     client: reqwest::Client,
@@ -27,15 +90,7 @@ impl UsageClient {
             spool,
         })
     }
-    pub fn observer(self: &Arc<Self>) -> crate::proxy::commit::ForwardingObserver {
-        let me = self.clone();
-        Arc::new(move |facts| {
-            let event = crate::proxy::usage::assemble(facts, &me.instance);
-            if let Err(e) = me.spool.append(event) {
-                tracing::warn!(%e,"usage spool append failed");
-            }
-        })
-    }
+
     pub async fn run(self: Arc<Self>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
         loop {
             if *shutdown.borrow() {
