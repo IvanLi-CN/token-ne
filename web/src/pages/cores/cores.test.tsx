@@ -318,10 +318,10 @@ it("saves the request compression defaults with the current usage switch", async
   });
   mount();
   await screen.findByRole("heading", { name: "请求压缩默认值" });
-  fireEvent.click(screen.getByRole("combobox", { name: "默认请求压缩算法" }));
-  fireEvent.click(await screen.findByRole("option", { name: "zstd" }));
-  fireEvent.click(screen.getByRole("combobox", { name: "默认压缩级别" }));
-  fireEvent.click(await screen.findByRole("option", { name: "best · 最优" }));
+  const algorithmGroup = screen.getByRole("group", { name: "默认请求压缩算法" });
+  fireEvent.click(within(algorithmGroup).getByRole("button", { name: "zstd" }));
+  const levelGroup = screen.getByRole("group", { name: "默认压缩级别" });
+  fireEvent.click(within(levelGroup).getByRole("button", { name: "最优" }));
   fireEvent.click(screen.getByRole("button", { name: "保存压缩默认值" }));
   await waitFor(() => expect(saved).toBeDefined());
   expect(saved).toEqual({
