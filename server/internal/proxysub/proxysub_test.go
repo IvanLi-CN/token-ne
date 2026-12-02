@@ -3,8 +3,10 @@ package proxysub
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +47,23 @@ func TestValidateBodyLimit(t *testing.T) {
 	service := &Service{AllowPrivate: true}
 	_, _, _, err := service.Validate(context.Background(), server.URL)
 	if Code(err) != "payload_too_large" {
+		t.Fatalf("code = %q, err = %v", Code(err), err)
+	}
+}
+
+func TestValidateRejectsMoreThanMaxNodes(t *testing.T) {
+	var body strings.Builder
+	for i := 0; i < MaxNodes+1; i++ {
+		line := strings.Replace(testVLESS, ":443", fmt.Sprintf(":%d", 1000+i), 1)
+		body.WriteString(strings.Replace(line, "#Tokyo%20A", "#Node"+strconv.Itoa(i), 1))
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body.String()))
+	}))
+	defer server.Close()
+	service := &Service{AllowPrivate: true}
+	_, _, _, err := service.Validate(context.Background(), server.URL)
+	if Code(err) != "proxy_subscription_too_many_nodes" {
 		t.Fatalf("code = %q, err = %v", Code(err), err)
 	}
 }

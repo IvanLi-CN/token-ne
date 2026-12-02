@@ -2,9 +2,11 @@ package proxysub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,25 +15,31 @@ import (
 )
 
 type refreshFakeStore struct {
-	sub           store.ProxySubscription
-	rawURL        string
-	applied       bool
-	appliedCount  int
-	updated       bool
-	success       bool
-	finished      string
-	nextRunAt     *time.Time
-	task          store.ScheduledTask
-	subs          []store.ProxySubscription
-	runStarts     int
-	taskFinishes  int
-	auditIDs      []string
-	renewErr      error
-	renewCalls    int
-	renewFailAt   int
-	claimHeld     bool
-	appliedNodes  []proxyimport.Node
-	appliedIssues int
+	sub            store.ProxySubscription
+	rawURL         string
+	applied        bool
+	appliedCount   int
+	updated        bool
+	success        bool
+	finished       string
+	nextRunAt      *time.Time
+	task           store.ScheduledTask
+	subs           []store.ProxySubscription
+	runStarts      int
+	taskFinishes   int
+	auditIDs       []string
+	renewErr       error
+	renewCalls     int
+	renewFailAt    int
+	claimHeld      bool
+	appliedNodes   []proxyimport.Node
+	appliedIssues  int
+	finishSuccess  bool
+	finishPreserve bool
+	finishToken    *time.Time
+	runSummary     string
+	runError       *string
+	runTrigger     string
 }
 
 func (f *refreshFakeStore) ProxySubscription(context.Context, string) (store.ProxySubscription, error) {
@@ -60,9 +68,10 @@ func (f *refreshFakeStore) RecordProxySubscriptionRefresh(_ context.Context, _ s
 	f.updated, f.success = true, success
 	return nil
 }
-func (f *refreshFakeStore) FinishScheduledTask(_ context.Context, _ string, _ bool, _ *string, next *time.Time, _ *time.Time, _ bool, a store.Audit) error {
+func (f *refreshFakeStore) FinishScheduledTask(_ context.Context, _ string, success bool, _ *string, next *time.Time, token *time.Time, preserve bool, a store.Audit) error {
 	f.auditIDs = append(f.auditIDs, a.ID)
 	f.nextRunAt = next
+	f.finishSuccess, f.finishPreserve, f.finishToken = success, preserve, token
 	f.taskFinishes++
 	return nil
 }
@@ -88,10 +97,15 @@ func (f *refreshFakeStore) ClaimDueScheduledTask(context.Context, string, time.D
 }
 func (f *refreshFakeStore) StartScheduledTaskRun(_ context.Context, key, trigger string) (store.ScheduledTaskRun, error) {
 	f.runStarts++
+	f.runTrigger = trigger
 	return store.ScheduledTaskRun{ID: "run-1", TaskKey: key, Trigger: trigger, Status: "running"}, nil
 }
-func (f *refreshFakeStore) FinishScheduledTaskRun(_ context.Context, _ string, status string, _ any, _ *string) error {
+func (f *refreshFakeStore) FinishScheduledTaskRun(_ context.Context, _ string, status string, summary any, message *string) error {
 	f.finished = status
+	if raw, err := json.Marshal(summary); err == nil {
+		f.runSummary = string(raw)
+	}
+	f.runError = message
 	return nil
 }
 func (f *refreshFakeStore) CleanupScheduledTaskRuns(context.Context, time.Time) error { return nil }
@@ -112,6 +126,9 @@ func TestRefreshAppliesAndSchedules(t *testing.T) {
 	}
 	if len(repo.appliedNodes) != 1 || repo.appliedIssues != 0 {
 		t.Fatalf("apply input nodes=%d issues=%d", len(repo.appliedNodes), repo.appliedIssues)
+	}
+	if !strings.Contains(repo.runSummary, "Discovered") {
+		t.Fatalf("run summary = %s", repo.runSummary)
 	}
 	if result.Result.Added != 1 || result.Run.Status != "succeeded" {
 		t.Fatalf("result: %+v", result)
@@ -191,6 +208,9 @@ func TestManualRefreshPreservesSchedule(t *testing.T) {
 	}
 	if repo.nextRunAt == nil || !repo.nextRunAt.Equal(next) {
 		t.Fatalf("manual refresh moved schedule: got %v want %v", repo.nextRunAt, next)
+	}
+	if !repo.finishPreserve || (repo.task.LastStartedAt != nil && (repo.finishToken == nil || !repo.finishToken.Equal(*repo.task.LastStartedAt))) {
+		t.Fatalf("manual refresh lost edit fence: preserve=%v token=%v", repo.finishPreserve, repo.finishToken)
 	}
 }
 
