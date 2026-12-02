@@ -123,11 +123,11 @@ func scanPruneCandidate(row pgx.Row) (c pruneCandidate, e error) {
 }
 
 // pruneCandidates reads retired instances: deployment-owned rows plus legacy
-// Compose cores. A legacy core has neither a retirement state nor a replay
-// target, so it is a candidate only after its retirement recorded the zero
-// proof. A row this pass itself put back into drain is included so the replay
-// can be bounded by the cleanup max age; a normal deployment drain is never a
-// candidate.
+// Compose cores. A stopped legacy core enters the candidate set even without a
+// proof so cleanup blocking and reports can include it; only a proof that
+// post-dates its retirement observation opens the deletion gate. A row this
+// pass itself put back into drain is included so the replay can be bounded by
+// the cleanup max age; a normal deployment drain is never a candidate.
 func (r *Runtime) pruneCandidates(ctx context.Context) ([]pruneCandidate, error) {
 	rows, e := r.database().Query(ctx, pruneCandidateSelect+`
  where i.weight=0 and i.pruned_at is null

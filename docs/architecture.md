@@ -547,6 +547,8 @@ sequenceDiagram
 - 正常退役只有在排水完成（`inflight == 0`）之后取得的 `status` 观测为 `spool.unacked_events == 0` 时才能作为确认；该观测在实例停止后保持有效，不因宽限期流逝失效。观测早于排水完成，或只有过期心跳而取不到排水后观测时，必须先重启兼容 core 扫描 spool 并确认零后再销毁。崩溃、强制停止或状态缺失不得只依赖可能过期的周期心跳。
 
 - 以下情况不自动销毁：运行中或预热中、仍有正权重、淘汰该实例的部署未达 `completed`、最后一次 spool 观测非零或缺失、归属标签不完整、spool 重放中、强制排水未结束。归属标签完整指 `com.token-ne.role=core`、`com.token-ne.version`、`com.token-ne.instance`、`com.token-ne.deployment` 四者都存在，且分别等于固定值 `core`、`core_versions.version`、`core_instances.id`、`core_instances.deployment_id`；`core_instances.retired_by_deployment_id` 在该部署把实例权重归零时写入，它指向的 `core_deployments.state` 必须是 `completed`，旧实例在淘汰它的部署完成前不进入删除候选；`core_instances.deployment_id` 只用于归属标签校验。归属标签不完整时该实例不进入删除候选，也不进入 `cleanup_blocked`，控制面以 `token_ne_core_auto_prune_total{result="labels_incomplete"}` 计数并写审计。观测非零或缺失时先重启兼容 core 重放；`CORE_AUTO_PRUNE_MAX_AGE_SECONDS`（默认 24 小时）从实例停止时刻起算，超过该时限仍未清零时标记 `cleanup_blocked` 并告警，保留容器与状态目录，同时停止自动重启与自动重试，只保留观测。`cleanup_blocked` 不是终态：spool 事后清零则清除标记并重新进入删除候选；未清除时只由手工 `POST /api/cores/prune` 处置。
+- 迁移重建的 5 分钟窗口仅适用于部署归属行；legacy 分支没有该窗口，只剩 marker 与心跳时间戳。
+
 - legacy Compose 核心没有归属部署：退休路径在停止前验证零后写入同一条清零证明，归属标签只校验 role、version、instance，且 deployment 标签必须为空；上一段的四标签定义仅适用于部署归属实例。完全没有任何 retirement record 的 legacy 行不适用 `completed` 条件，宽限期从 `stopped_at` 起算；若该行仍出现在某次退役部署的 `progress.from_weights` 中，则该部署必须达到 `completed`，宽限期从 `stopped_at` 与该部署完成时间中较晚者起算。证明缺失的已停止部署归属实例由迁移重建证明：排水锚点回拨到该观测（取原锚点与观测中较早者）、退役部署在观测后 5 分钟内完成、且该实例没有 force drain 审计；legacy 实例同样要求无 force drain 审计，且观测晚于最后一次心跳。force drain 审计保留 90 天；迟到升级时该条件可能失效，5 分钟窗口是剩余护栏。历史行无法完全区分未验证 fallback，迁移按 marker + 时间戳作为最佳证据。
 
 

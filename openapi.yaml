@@ -2138,7 +2138,8 @@ paths:
     post:
       tags: [cores]
       summary: 清理已停止的核心实例
-      description: 默认要求排水后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例已正常停止，此时删除容器和状态目录；不满足时返回 409 `spool_not_drained`。第二期可用 `force=true` 只删除容器并保留状态目录。
+      description: 默认要求排水后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例已正常停止，此时删除容器和状态目录；legacy 实例以停止前的退休验证零观测作为清零证明；不满足时返回 409 `spool_not_drained`。第二期可用 `force=true` 只删除容器并保留状态目录。
+
       operationId: pruneCoreInstances
       security:
         - cookieAuth: []
