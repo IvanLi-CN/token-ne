@@ -28,8 +28,8 @@ var registry = []Definition{
 	},
 	{
 		Key:            ConversationAffinity,
-		Name:           "对话亲和",
-		Description:    "将对话与上游选择绑定，并允许在实时对话中查看和修复亲和状态。",
+		Name:           "会话亲和",
+		Description:    "将会话与上游选择绑定，并允许在实时会话中查看和修复亲和状态。",
 		DefaultEnabled: true,
 		LocalSurface:   "/live",
 	},

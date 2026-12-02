@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Unlink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Alert, Button, Spinner, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
@@ -30,6 +30,7 @@ export function ConversationAffinityDialog({
 }) {
   const [resetOpen, setResetOpen] = useState(false);
   const [bindOpen, setBindOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
   const [selected, setSelected] = useState("");
   const queryClient = useQueryClient();
   const upstreams = useLiveTopic("live.upstreams");
@@ -48,6 +49,13 @@ export function ConversationAffinityDialog({
   const queryKey = key
     ? queryKeys.conversationAffinity(key.downstream_key_id, key.prompt_cache_key)
     : null;
+  const options = useMemo(
+    () =>
+      (upstreams.payload?.upstreams ?? [])
+        .filter((upstream) => upstream.enabled)
+        .map((upstream) => ({ value: upstream.id, label: upstream.name })),
+    [upstreams.payload],
+  );
   const detail = useQuery({
     queryKey: queryKey ?? ["live", "affinity", "missing"],
     queryFn: ({ signal }) => {
@@ -66,7 +74,7 @@ export function ConversationAffinityDialog({
       }
       return detail.data.fallback?.upstream_id ?? detail.data.bindings[0]?.upstream_id ?? "";
     });
-  }, [detail.data]);
+  }, [detail.data, options]);
 
   const cache = (next: ConversationAffinityDetail) => {
     if (queryKey) queryClient.setQueryData(queryKey, next);
@@ -86,7 +94,10 @@ export function ConversationAffinityDialog({
       if (!key) throw new Error("affinity key is unavailable");
       return conversationAffinityApi.clear(key);
     },
-    onSuccess: cache,
+    onSuccess: (next) => {
+      cache(next);
+      setClearOpen(false);
+    },
   });
   const reset = useMutation({
     mutationFn: () => {
@@ -100,9 +111,7 @@ export function ConversationAffinityDialog({
   });
 
   if (!key) return null;
-  const options = (upstreams.payload?.upstreams ?? [])
-    .filter((upstream) => upstream.enabled)
-    .map((upstream) => ({ value: upstream.id, label: upstream.name }));
+  const validSelected = selected !== "" && options.some((option) => option.value === selected);
   const mutationError = bind.error ?? clear.error ?? reset.error;
   const messageOf = (error: unknown) =>
     error instanceof ApiError
@@ -124,7 +133,7 @@ export function ConversationAffinityDialog({
         <Dialog.Content className="fixed inset-y-0 right-0 z-[90] w-full max-w-[620px] overflow-y-auto border-l border-border bg-surface px-5 py-6 text-fg shadow-xl sm:px-6">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <Dialog.Title className="text-xl">对话亲和</Dialog.Title>
+              <Dialog.Title className="text-xl">会话亲和</Dialog.Title>
               <Dialog.Description className="muted mt-1 break-all font-mono text-xs">
                 {promptCacheKey}
               </Dialog.Description>
@@ -159,12 +168,21 @@ export function ConversationAffinityDialog({
                 placeholder="选择启用的上游"
                 disabled={pending || !affinityEnabled || options.length === 0}
               />
-              <Button
-                onClick={() => bind.mutate()}
-                disabled={pending || !affinityEnabled || !selected}
-              >
-                绑定到上游
-              </Button>
+              <ConfirmDialog
+                open={bindOpen}
+                onOpenChange={setBindOpen}
+                title="绑定对话到上游"
+                description="绑定会覆盖该对话所有模型的精确桶，并把 fallback 固定到所选上游。"
+                confirmLabel="绑定"
+                pending={bind.isPending}
+                onConfirm={() => bind.mutate()}
+                error={bind.error instanceof ApiError ? bind.error.message : undefined}
+                trigger={
+                  <Button disabled={pending || !affinityEnabled || !validSelected}>
+                    绑定到上游
+                  </Button>
+                }
+              />
             </div>
           ) : detail.error ? (
             <div className="mt-6">
@@ -181,10 +199,16 @@ export function ConversationAffinityDialog({
                   <dt>Fallback 归属</dt>
                   <dd>
                     {data.fallback ? (
-                      <UpstreamChip
-                        id={data.fallback.upstream_id}
-                        name={data.fallback.upstream_name}
-                      />
+                      <span className="flex flex-wrap items-center gap-2">
+                        <UpstreamChip
+                          id={data.fallback.upstream_id}
+                          name={data.fallback.upstream_name}
+                        />
+                        <StatusBadge tone="warning">人工</StatusBadge>
+                        <time className="muted text-xs" dateTime={data.fallback.updated_at}>
+                          {displayTime(data.fallback.updated_at)}
+                        </time>
+                      </span>
                     ) : (
                       "—"
                     )}
@@ -249,24 +273,36 @@ export function ConversationAffinityDialog({
                     confirmLabel="绑定"
                     pending={bind.isPending}
                     onConfirm={() => bind.mutate()}
+                    error={bind.error instanceof ApiError ? bind.error.message : undefined}
                     trigger={
-                      <Button disabled={pending || !affinityEnabled || !selected}>
+                      <Button disabled={pending || !affinityEnabled || !validSelected}>
                         绑定到上游
                       </Button>
                     }
                   />
-                  <Button
-                    variant="secondary"
-                    onClick={() => clear.mutate()}
-                    disabled={pending || !affinityEnabled || !data.fallback}
-                  >
-                    <Unlink size={14} aria-hidden="true" />
-                    清除 fallback
-                  </Button>
+                  <ConfirmDialog
+                    open={clearOpen}
+                    onOpenChange={setClearOpen}
+                    title="清除会话 fallback"
+                    description="清除 fallback 会保留现有精确桶；这些绑定会转为自动来源并继续参与保留期。"
+                    confirmLabel="清除 fallback"
+                    pending={clear.isPending}
+                    onConfirm={() => clear.mutate()}
+                    error={clear.error instanceof ApiError ? clear.error.message : undefined}
+                    trigger={
+                      <Button
+                        variant="secondary"
+                        disabled={pending || !affinityEnabled || !data.fallback}
+                      >
+                        <Unlink size={14} aria-hidden="true" />
+                        清除 fallback
+                      </Button>
+                    }
+                  />
                   <ConfirmDialog
                     open={resetOpen}
                     onOpenChange={setResetOpen}
-                    title="重置对话亲和"
+                    title="重置会话亲和"
                     description="删除 fallback 与全部模型级绑定，下一次调用从零开始。"
                     confirmLabel="重置"
                     pending={reset.isPending}

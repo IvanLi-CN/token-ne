@@ -13,20 +13,20 @@
 | 需求 | 状态 | 实现与证据 |
 | --- | --- | --- |
 | REQ-AFF-001 | 已实现 | core 依次读取根/`metadata` 的 prompt/sticky 别名与请求头；trim、空值、256 截断；仅 chat/responses 启用亲和。 |
-| REQ-AFF-002 | 已实现 | `epochs`/`fallbacks`/`bindings` 三表与 resolve 顺序；自动写入只建精确桶，fallback 只由人工写入。 |
+| REQ-AFF-002 | 已实现 | `epochs`/`fallbacks`/`bindings`/`observations` 四表与 resolve 顺序；自动写入只建精确桶，fallback 只由人工写入。 |
 | REQ-AFF-003 | 已实现 | 终态成功才 observe；`(epoch, generation)` CAS、first-success-wins、fault 替换与 manual_seed 保护。 |
 | REQ-AFF-004 | 已实现 | 绑定/清除/reset 单事务、推进 epoch、写审计；人工目标不可路由时 core 直接 503。 |
 | REQ-AFF-005 | 已实现 | SHA-256 16 字节 `Affinity rank`；精确桶优先，剩余候选按 rank，人工目标为硬约束。 |
 | REQ-AFF-006 | 已实现 | 自动精确桶不可路由时 fault failover；目标可用但尝试失败记 temporary；manual/manual_seed 不切换。 |
 | REQ-AFF-007 | 已实现 | 10,000 条/16 MiB 有界 LRU；自动条目先淘汰、pinned 最后；命中 touch、字节预算、60s 负缓存、配置 epoch 清空。 |
 | REQ-AFF-008 | 已实现 | resolve 500ms 超时、4,096 条/4 MiB 有界 observe 队列、异步 worker、correction 回写与控制面不可达降级。 |
-| REQ-AFF-009 | 已实现 | 启动/首次请求预热、10 页/5s/2s 预算、失败指数退避与预热期间 epoch 变化中止。 |
+| REQ-AFF-009 | 已实现 | 启动/首次请求预热、10 页/5s/2s 预算、失败指数退避与恢复后重试、预热期间 epoch 变化中止。 |
 | REQ-AFF-010 | 已实现 | 人工操作推进 `affinity_manual_epoch`；控制面向已知 core 推送 invalidate，2s 超时、3 次重试与失败计数；core 处理 epoch/定向失效。 |
 | REQ-AFF-011 | 已实现 | resolve 失败 fresh 继续；observe 队列满/字节超限丢弃计数；`manual_unknown`、resolve 错误、observe 拒绝与缓存指标已暴露。 |
-| REQ-AFF-012 | 已实现 | 每日清理 30 天 `automatic` 精确桶；fallback/manual_seed 不自动清理；上游删除自动桶可级联、人工引用返回 409。 |
+| REQ-AFF-012 | 已实现 | 每日分轮清理 30 天 `automatic` 精确桶与 7 天 observe 幂等账本；fallback/manual_seed 不自动清理；上游删除自动桶可级联、人工引用返回 409。 |
 | REQ-AFF-013 | 已实现 | `routing.conversation_affinity` 默认启用；core `/meta` 声明能力；快照下发 feature 与 manual epoch；关闭时保留数据。 |
-| REQ-AFF-014 | 已实现 | `usage_events` 四列、摄入校验、请求详情与 Live 记录展示；缓存命中/缺失、eviction、resolve/observe、预热与失效推送指标已覆盖。 |
-| REQ-AFF-015 | 已实现 | Live 会话卡片入口与抽屉；展示 fallback/精确桶/来源/generation/last_used；支持绑定、清除、reset，功能关闭时只读。 |
+| REQ-AFF-014 | 已实现 | `usage_events` 四列、摄入校验、请求详情与 Live 记录展示；缓存命中/负缓存/缺失、eviction、resolve 延迟、observe、预热耗时与失效推送指标已覆盖。 |
+| REQ-AFF-015 | 已实现 | Live 会话卡片入口与抽屉；展示 fallback 来源/更新时间、精确桶/来源/generation/last_used；绑定、清除、reset 均二次确认，功能关闭时只读。 |
 | REQ-AFF-016 | 已实现 | 内部端点复用控制面 Token/协议头；管理响应只返回指纹；审计与日志不含原始 key 或正文。 |
 
 - Requirement coverage: 16 / 16 已实现；0 部分实现；0 阻塞。
@@ -36,7 +36,7 @@
   - `cd server && TEST_DATABASE_URL=... go test -p 1 ./...`
   - `cd web && bun run test && bun run build && bun run lint`
 - Rollout facts:
-  - 新增迁移 `00024_conversation_affinity.sql`：三张绑定表、observe 幂等表与 `usage_events` 四个可空列。
+  - 新增迁移 `00024_conversation_affinity.sql`：epochs/fallbacks/bindings/observations 四张亲和表与 `usage_events` 四个可空列。
   - 配置快照新增 `features.conversation_affinity` 与 `affinity_manual_epoch`，不改变 `config_schema_version`。
   - core `/meta` 新增 `conversation_affinity`；未声明的实例收到 `false`。
   - 内部协议新增 resolve/observe/snapshot/invalidate 四个端点；管理 API 为 `/api/affinity-bindings/...`。

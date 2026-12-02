@@ -122,7 +122,7 @@
 - **Core** MUST 在缓存缺失时调用 `POST /internal/v1/affinity/resolve`，携带 `instance_id`、原始 `downstream_key_id`、原始 `prompt_cache_key`、`resolved_model_id` 与可选 `requested_model`；响应 MUST 返回当前 **Binding epoch**、可选 fallback、可选精确桶与各自的 generation。
 - resolve MUST 受默认 500ms 超时与请求总 deadline 约束；超时或失败按 REQ-AFF-011 降级。
 - resolve MUST 是只读操作；MUST NOT 创建绑定、MUST NOT 推进 generation、MUST NOT 更新 `last_used_at`。
-- **Core** MUST 在完整终态成功后异步调用 `POST /internal/v1/affinity/observe`，携带请求身份、`upstream_id`、观察到的 epoch 与精确桶 generation、**Affinity source**、是否完整成功与终态结果码。
+- **Core** MUST 在完整终态成功后异步调用 `POST /internal/v1/affinity/observe`，携带请求身份、`upstream_id`、观察到的 epoch 与精确桶 generation、**Affinity source** 与是否完整成功。
 - 控制面 MUST 用 `(epoch, generation)` 做 CAS：epoch 不匹配 MUST 拒绝写入并返回 `stale_epoch`；精确桶已存在而观察 generation 不匹配时 MUST 只允许 `fault_failover` 在匹配时替换，其余 MUST 拒绝；精确桶不存在而观察 generation 非空时 MUST 拒绝。
 - 控制面 MUST 在拒绝时返回当前绑定快照作为 correction；**Core** MUST 用它覆盖本地缓存项。
 - observe MUST 通过有界异步队列发送（默认 4,096 条或 4 MiB，以先到者为准），失败/溢出按 REQ-AFF-011 丢弃并计数；**Core** MUST NOT 在请求路径等待 observe 完成。
@@ -167,6 +167,7 @@
 ### REQ-AFF-012 — 保留与清理
 
 - 控制面 MUST 每天清理一次 `last_used_at` 早于 30 天的 `automatic` 精确桶；MUST NOT 自动清理 fallback 与 `manual_seed` 精确桶。
+- 控制面 MUST 定期清理早于 7 天的 observe 幂等行；该账本只用于重试去重，不是历史记录。
 - fallback 存在期间，其下 `manual_seed` 精确桶 MUST 不参与自动清理；fallback 清除后这些行 MUST 转为 `automatic` 并重新参与保留期。
 - 清理 MUST 以单事务或分批有界事务执行，MUST NOT 长时间持有阻塞管理写入的锁。
 - 系统 MUST NOT 把历史 `usage_events.prompt_cache_key` 回填为绑定，也 MUST NOT 从用量历史推断人工意图。

@@ -203,8 +203,8 @@ core/src/
   config.rs         配置 schema、校验、加密缓存、原子切换
   state.rs          进程状态、在途计数、排水中标记
   server.rs         axum 路由、认证中间件、超时、错误映射
+  affinity.rs       会话亲和键、确定性排序、内存缓存与 resolve/observe
   proxy/
-    affinity.rs     会话亲和键、确定性排序、内存缓存与 resolve/observe
     body.rs         有界请求体读取、一次性快照、模型改写
     routing.rs      名称路由（作用域 + 顺序）、系统模型查找、上游候选稳定排序
     egress.rs       出站代理绑定、每档案 SOCKS5h 客户端、连接失败分类
@@ -224,6 +224,7 @@ core/src/
 - 运行态：`token_ne_core_up`、`token_ne_core_inflight_requests`、`token_ne_core_requests_total`、`token_ne_core_config_*`、`token_ne_core_config_signature_invalid_total`。
 - 解析失败：`token_ne_core_model_not_found_total` 统计解析为 `None` 的请求（未知请求名、目标未启用、请求名超长）。`token_ne_core_route_table_absent_total` 是它的子集，只在该实例的能力快照里 `model_name_routing` 关闭时累加。滚动升级期间控制面对 schema `1` 的实例不发送 `model_routes[]`，因此这个子集的突增代表「实例尚未升级」，而不是「调用方拼错了模型名」——两者在父计数器上无法区分。
 - spool：`token_ne_core_spool_*`、`token_ne_core_usage_send_total`、`token_ne_core_usage_replayed_total`。
+- 会话亲和：`token_ne_core_affinity_cache_*`、`token_ne_core_affinity_negative_hits_total`、`token_ne_core_affinity_resolve_*`、`token_ne_core_affinity_observe_*`、`token_ne_core_affinity_prewarm_*`；控制面失效推送使用 `token_ne_affinity_invalidate_total{result}`。
 - 核心不导出 token、成本或延迟直方图；这些只由 Go 从 usage 事件生成。
 
 边界：
@@ -1398,7 +1399,7 @@ create table system_state (
 
 ### 会话亲和表
 
-`conversation_affinity_epochs` 保存每个 `(downstream_key_id, prompt_cache_key)` 的 **Binding epoch**；`conversation_affinity_fallbacks` 保存人工会话级目标；`conversation_affinity_bindings` 保存按解析后系统模型隔离的精确桶、来源与 generation。列、唯一键、CAS 规则与清理边界以 [会话亲和契约](./specs/conversation-affinity/contracts/affinity.md) 为准。自动桶 30 天未使用后清理；人工 fallback 与 `manual_seed` 桶不自动清理。
+`conversation_affinity_epochs` 保存每个 `(downstream_key_id, prompt_cache_key)` 的 **Binding epoch**；`conversation_affinity_fallbacks` 保存人工会话级目标；`conversation_affinity_bindings` 保存按解析后系统模型隔离的精确桶、来源与 generation；`conversation_affinity_observations` 保存 observe 幂等结果。列、唯一键、CAS 规则与清理边界以 [会话亲和契约](./specs/conversation-affinity/contracts/affinity.md) 为准。自动桶 30 天未使用后清理，observe 账本保留 7 天；人工 fallback 与 `manual_seed` 桶不自动清理。
 
 ### 后续状态码策略表（第一期不创建）
 
@@ -1965,6 +1966,7 @@ networks:
 | `token_ne_protocol_validation_failures_total` | counter | field |
 | `token_ne_protocol_version_skew_total` | counter | core_version, control_version |
 | `token_ne_protocol_retries_total` | counter | endpoint, reason |
+| `token_ne_affinity_invalidate_total` | counter | result |
 | `token_ne_core_config_apply_total` | counter | result |
 | `token_ne_usage_send_total` | counter | result |
 | `token_ne_core_instances` | gauge | version, state |
@@ -2316,7 +2318,7 @@ create index usage_events_egress_proxy_time
 - 批次 `state` 在首次成功应用后为 `applied`，且仍可继续应用剩余报价；`applied_at` 表示最近一次成功应用时间，不是终结标记。
 - 第二期迁移为每个既有 Model 回填一条 `scope=global`、`source=manual`、`locked=false` 的价格修订，并把 `billing_revision_id` 指向它；新建 Model、目录导入新建 Model 和首次改价都在同一事务内创建初始修订。因此二期模型响应总有非空 `billing_state.price_revision_id`。
 - 第二期迁移为 `usage_events` 增加可空的 `resolved_model`、`price_revision_id`、`egress_mode` 和 `egress_proxy_id`，并为 `resolved_model`、`egress_proxy_id` 建查询索引。成功路由并选中上游的第二期事件必须带请求模型名、解析模型、实际上游模型名、上游 ID，以及 `egress_mode`（`proxy` 时还必须带 `egress_proxy_id`）；第一期与未完成路由的本地错误事件可以省略。摄入不因 `resolved_model` 或 `egress_proxy_id` 不在当前配置中而丢弃事件：按当前配置解析失败时只告警并回退 `requested_model` 选价。首次摄入在同一事件事务中计算 `cost_usd` 并保存实际价格修订。旧事件继续使用原有归因，按 `event_id` 重复投递保留已写入的费用和修订。
-- 实时管理界面迁移为 `usage_events` 增加可空 `prompt_cache_key`；会话亲和迁移再增加 `affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id` 与亲和三表。实时主题不新增在途表、不保存正文。
+- 实时管理界面迁移为 `usage_events` 增加可空 `prompt_cache_key`；会话亲和迁移再增加 `affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id` 与亲和相关表。实时主题不新增在途表、不保存正文。
 - 路由规则和当前上游覆盖会阻塞删除其目标。删除 Model 还需先移除能力。删除 Upstream 时其能力、目录、策略和目录同步记录随之清理。`price_revisions` 的模型和上游标识是历史快照，删除实体后继续保留。
 - 出站代理凭据使用 `MASTER_KEY` 做 AES-256-GCM 加密，创建和更新时接收一次明文、之后只写不读；API 响应、日志、审计和 core 快照不出现代理凭据。`server`、`port`、`transport` 和 `tls` 只用于控制面生成 Xray outbound，不进入 core 快照；`transport` 和 `tls` 只保存非秘密选项，私钥、密码和 token 必须进入 `credentials_ciphertext`。
 - `egress_proxies.inbound_port` 由控制面在配置范围内分配并持久化；端口只在该档案的 Xray 运行态清理完成后回收。`runtime_state` 是对账观测，不是期望状态；管理员期望启用状态以数据库 `enabled` 为准，core 快照中的 `egress_proxies[].enabled` 是管理员状态与 `runtime_state` 计算后的有效资格：管理员启用且（`runtime_state = ready`，或 `runtime_state = swapping` 且路由指向已存在的出站）时为 `true`，其余状态为 `false`。`swapping` 期间有效资格保持为启用但不进入 `ready`，这类状态变化不发布新 revision；只有 `runtime_state = swapping` 时 `swap_phase` 有值，进入 `ready`、`degraded` 或 `disabled` 时清空。管理员禁用档案或对账确认其入站/出站已被移除时 `runtime_state = disabled`；重新启用后回到 `pending`，由对账推进到 `ready`。

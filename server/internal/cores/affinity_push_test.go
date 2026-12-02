@@ -30,7 +30,7 @@ func TestAffinityInvalidateClient(t *testing.T) {
 	defer srv.Close()
 	client := NewClient("control")
 	address := strings.TrimPrefix(srv.URL, "http://")
-	if err := client.AffinityInvalidate(context.Background(), address, []byte(`{"manual_epoch":2,"clear_all":false}`)); err != nil {
+	if err := client.AffinityInvalidate(context.Background(), address, "00000000-0000-0000-0000-000000000001", []byte(`{"manual_epoch":2,"clear_all":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	if body != `{"manual_epoch":2,"clear_all":false}` {
@@ -45,7 +45,7 @@ func TestAffinityInvalidateRejectsFailure(t *testing.T) {
 	defer srv.Close()
 	client := NewClient("control")
 	address := strings.TrimPrefix(srv.URL, "http://")
-	if err := client.AffinityInvalidate(context.Background(), address, []byte(`{}`)); err == nil {
+	if err := client.AffinityInvalidate(context.Background(), address, "00000000-0000-0000-0000-000000000001", []byte(`{}`)); err == nil {
 		t.Fatal("expected a non-2xx failure")
 	}
 }
@@ -63,7 +63,7 @@ func (p *affinityPeer) Status(context.Context, string, string) (Status, error) {
 	return Status{}, nil
 }
 func (p *affinityPeer) Push(context.Context, string, string, Snapshot) error { return nil }
-func (p *affinityPeer) AffinityInvalidate(_ context.Context, _ string, body []byte) error {
+func (p *affinityPeer) AffinityInvalidate(_ context.Context, _, _ string, body []byte) error {
 	p.calls++
 	p.bodies = append(p.bodies, string(body))
 	if p.failures > 0 {

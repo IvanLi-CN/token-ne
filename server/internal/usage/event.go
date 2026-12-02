@@ -115,12 +115,16 @@ const PromptCacheKeyMaxRunes = 256
 // accepts. The event is never rejected over this field: an empty or NUL-bearing
 // value becomes absent, and an overlong value keeps its first 256 runes.
 func normalizePromptCacheKey(v *string) *string {
-	if v == nil || *v == "" || strings.ContainsRune(*v, 0) {
+	if v == nil {
 		return nil
 	}
-	runes := []rune(*v)
+	trimmed := strings.TrimSpace(*v)
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return nil
+	}
+	runes := []rune(trimmed)
 	if len(runes) <= PromptCacheKeyMaxRunes {
-		return v
+		return &trimmed
 	}
 	truncated := string(runes[:PromptCacheKeyMaxRunes])
 	return &truncated
@@ -285,9 +289,7 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if e.AttemptCount == 0 && (e.EgressMode != nil || e.EgressProxyID != nil) {
 		return "egress_mode", "must be omitted when no upstream attempt was made"
 	}
-	if e.AttemptCount == 0 && (e.AffinityEpoch != nil || e.AffinityGeneration != nil || e.AffinitySource != nil || e.AffinityUpstreamID != nil) {
-		return "affinity_epoch", "must be omitted when no upstream attempt was made"
-	}
+
 	if e.ErrorMessage != nil && *e.ErrorMessage != "" && e.Outcome == "success" {
 		return "error_message", "success cannot carry an error message"
 	}

@@ -2,7 +2,7 @@
 
 Status: accepted
 
-codex-vibe-monitor 的“正在工作的对话”依赖 `prompt_cache_key`，而 token-ne 明确不持久化请求/响应正文。决定在 core 解析可选 `prompt_cache_key` 并随用量事件落库，空串归一化为 `null`、超长截断到 256；实时会话键为 `(downstream_key_id, prompt_cache_key)`，无 key 的请求各自成为单请求会话，只服务于在途与最近 5 分钟的聚合，不提供会话历史页。正文留证继续作为独立主题与后续演进。
+codex-vibe-monitor 的“正在工作的对话”依赖 `prompt_cache_key`，而 token-ne 明确不持久化请求/响应正文。决定在 core 解析可选 `prompt_cache_key` 并随用量事件落库，空串归一化为 `null`、超长截断到 256；实时会话键为 `(downstream_key_id, prompt_cache_key)`，无 key 的请求不进入会话列表，只在在途与最近 5 分钟记录中聚合，不提供会话历史页。正文留证继续作为独立主题与后续演进。
 
 ## Considered Options
 

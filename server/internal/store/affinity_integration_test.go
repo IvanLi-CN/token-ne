@@ -3,7 +3,6 @@ package store
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"testing"
 	"time"
@@ -60,7 +59,6 @@ func affinityIntegrationStore(t *testing.T) (*Store, string, string, string) {
 			statement string
 			arg       any
 		}{
-			{"delete from conversation_affinity_observations where instance_id=$1", uuid.NewString()},
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", keyID},
 			{"delete from upstreams where id=any($1::uuid[])", []string{upstreamA, upstreamB}},
 			{"delete from downstream_api_keys where id=$1", keyID},
@@ -82,6 +80,12 @@ func TestConversationAffinityIntegration(t *testing.T) {
 		t.Fatal(e)
 	}
 	instance, request := uuid.NewString(), uuid.NewString()
+	instances := []string{instance}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from conversation_affinity_observations where instance_id=any($1::uuid[])`, instances)
+	})
 	observation := AffinityObservation{
 		InstanceID: instance, RequestID: request, DownstreamKeyID: keyID,
 		PromptCacheKey: "conv", ResolvedModelID: modelID, RequestedModel: modelID,
@@ -107,6 +111,7 @@ func TestConversationAffinityIntegration(t *testing.T) {
 		t.Fatalf("manual bind: %+v %v", bound, e)
 	}
 	manualID, request2 := uuid.NewString(), uuid.NewString()
+	instances = append(instances, manualID)
 	conflict, e := s.ObserveAffinity(ctx, AffinityObservation{
 		InstanceID: manualID, RequestID: request2, DownstreamKeyID: keyID,
 		PromptCacheKey: "conv", ResolvedModelID: modelID, RequestedModel: modelID,
@@ -116,8 +121,10 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	if e != nil || conflict.Applied || conflict.Reason != "generation_conflict" {
 		t.Fatalf("manual fault failover: %+v %v", conflict, e)
 	}
+	staleInstance := uuid.NewString()
+	instances = append(instances, staleInstance)
 	stale, e := s.ObserveAffinity(ctx, AffinityObservation{
-		InstanceID: uuid.NewString(), RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		InstanceID: staleInstance, RequestID: "trace-1", DownstreamKeyID: keyID,
 		PromptCacheKey: "conv", ResolvedModelID: modelID, RequestedModel: modelID,
 		UpstreamID: upstreamA, ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
 	})
@@ -142,10 +149,15 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	if !found {
 		t.Fatalf("snapshot did not include the binding: %+v", page)
 	}
-	if _, e = s.ResetAffinity(ctx, keyID, "conv", Audit{Actor: "admin", Action: "affinity.reset", Payload: []byte(`{}`)}); e != nil {
+	reset, e := s.ResetAffinity(ctx, keyID, "conv", Audit{Actor: "admin", Action: "affinity.reset", Payload: []byte(`{}`)})
+	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.AffinityDetail(ctx, keyID, "conv"); !errors.Is(e, ErrNotFound) {
-		t.Fatalf("reset did not remove the conversation: %v", e)
+	if reset.Epoch != cleared.Epoch+1 || reset.Fallback != nil || len(reset.Bindings) != 0 {
+		t.Fatalf("reset did not clear bindings and advance epoch: %+v", reset)
+	}
+	detail, e := s.AffinityDetail(ctx, keyID, "conv")
+	if e != nil || detail.Epoch != cleared.Epoch+1 || detail.Fallback != nil || len(detail.Bindings) != 0 {
+		t.Fatalf("reset detail: %+v %v", detail, e)
 	}
 }

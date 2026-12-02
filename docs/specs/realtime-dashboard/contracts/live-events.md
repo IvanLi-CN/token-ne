@@ -143,4 +143,5 @@ Accept: text/event-stream
 
 - SSE、快照与 demo 数据不得包含请求/响应正文、请求头、凭据或真实上游地址。
 - `prompt_cache_key` 去除首尾空白、空串归一化为 `null`、超过 256 字符截断；缺失或归一化为空的请求不属于会话列表，只在在途与记录视图中出现。
+- `active.parallel_conversations` 只统计归一化 `prompt_cache_key` 非空的在途会话，不把无键单请求计入。
 - 所有时间使用 RFC3339 UTC；字节数为非负整数；费用/延迟未知用 `null`，不用 0。

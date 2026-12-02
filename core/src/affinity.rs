@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -236,7 +236,7 @@ pub fn rank(
     {
         return Selection {
             epoch: resolution.epoch,
-            source: Source::Exact,
+            source: Source::Manual,
             exact_generation: Some(binding.generation),
             target_upstream_id: Some(binding.upstream_id.clone()),
             hard: true,
@@ -342,6 +342,7 @@ struct CacheEntry {
     resolution: Resolution,
     expires: Option<Instant>,
     bytes: usize,
+    seq: u64,
 }
 
 /// Bounded cache with LRU eviction. Manual fallback and manual_seed entries are
@@ -349,7 +350,8 @@ struct CacheEntry {
 /// only when the hard capacity or byte budget leaves no alternative.
 struct LruCache {
     entries: HashMap<AffinityKey, CacheEntry>,
-    order: VecDeque<AffinityKey>,
+    order: BTreeMap<u64, AffinityKey>,
+    next_seq: u64,
     bytes: usize,
     limit: usize,
     byte_limit: usize,
@@ -361,7 +363,8 @@ impl LruCache {
     fn new(limit: usize, byte_limit: usize) -> Self {
         Self {
             entries: HashMap::new(),
-            order: VecDeque::new(),
+            order: BTreeMap::new(),
+            next_seq: 0,
             bytes: 0,
             limit,
             byte_limit,
@@ -395,7 +398,9 @@ impl LruCache {
     fn insert(&mut self, key: AffinityKey, resolution: Resolution, ttl: Option<Duration>) {
         self.remove(&key);
         let bytes = entry_bytes(&key, &resolution);
-        self.order.push_back(key.clone());
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.order.insert(seq, key.clone());
         self.bytes += bytes;
         self.entries.insert(
             key,
@@ -403,6 +408,7 @@ impl LruCache {
                 resolution,
                 expires: ttl.map(|ttl| Instant::now() + ttl),
                 bytes,
+                seq,
             },
         );
         self.evict();
@@ -411,15 +417,22 @@ impl LruCache {
     fn remove(&mut self, key: &AffinityKey) {
         if let Some(entry) = self.entries.remove(key) {
             self.bytes = self.bytes.saturating_sub(entry.bytes);
+            self.order.remove(&entry.seq);
         }
-        self.order.retain(|candidate| candidate != key);
     }
 
     fn touch(&mut self, key: &AffinityKey) {
-        if let Some(index) = self.order.iter().position(|candidate| candidate == key)
-            && let Some(key) = self.order.remove(index)
-        {
-            self.order.push_back(key);
+        let Some(entry) = self.entries.get(key) else {
+            return;
+        };
+        let previous = entry.seq;
+        if self.order.remove(&previous).is_some() {
+            let seq = self.next_seq;
+            self.next_seq = self.next_seq.wrapping_add(1);
+            self.order.insert(seq, key.clone());
+            if let Some(entry) = self.entries.get_mut(key) {
+                entry.seq = seq;
+            }
         }
     }
 
@@ -443,12 +456,13 @@ impl LruCache {
 
     fn evict(&mut self) {
         while self.entries.len() > self.limit || self.bytes > self.byte_limit {
-            let index = self
+            let key = self
                 .order
-                .iter()
-                .position(|key| !self.pinned(key))
-                .unwrap_or(0);
-            let Some(key) = self.order.get(index).cloned() else {
+                .values()
+                .find(|key| !self.pinned(key))
+                .cloned()
+                .or_else(|| self.order.values().next().cloned());
+            let Some(key) = key else {
                 return;
             };
             let pinned = self.pinned(&key);
@@ -542,13 +556,16 @@ pub struct AffinityRuntime {
     observe_rx: Mutex<Option<mpsc::Receiver<ObserveJob>>>,
     observe_bytes: AtomicU64,
     cache_hits: AtomicU64,
+    negative_hits: AtomicU64,
     cache_misses: AtomicU64,
+    resolve_micros: AtomicU64,
     resolve_errors: AtomicU64,
     manual_unknown: AtomicU64,
     observe_dropped: AtomicU64,
     observe_rejected: AtomicU64,
     prewarm_rows: AtomicU64,
     prewarm_failures: AtomicU64,
+    prewarm_micros: AtomicU64,
 }
 
 impl AffinityRuntime {
@@ -564,13 +581,16 @@ impl AffinityRuntime {
             observe_rx: Mutex::new(Some(observe_rx)),
             observe_bytes: AtomicU64::new(0),
             cache_hits: AtomicU64::new(0),
+            negative_hits: AtomicU64::new(0),
             cache_misses: AtomicU64::new(0),
+            resolve_micros: AtomicU64::new(0),
             resolve_errors: AtomicU64::new(0),
             manual_unknown: AtomicU64::new(0),
             observe_dropped: AtomicU64::new(0),
             observe_rejected: AtomicU64::new(0),
             prewarm_rows: AtomicU64::new(0),
             prewarm_failures: AtomicU64::new(0),
+            prewarm_micros: AtomicU64::new(0),
         }
     }
 
@@ -587,8 +607,14 @@ impl AffinityRuntime {
                 runtime
                     .observe_bytes
                     .fetch_sub(job.bytes as u64, Ordering::AcqRel);
-                match runtime.control.affinity_observe(job.body).await {
-                    Ok(value) => {
+                let epoch = runtime.manual_epoch.load(Ordering::Acquire);
+                match tokio::time::timeout(
+                    Duration::from_secs(2),
+                    runtime.control.affinity_observe(job.body),
+                )
+                .await
+                {
+                    Ok(Ok(value)) => {
                         if let Ok(response) = serde_json::from_value::<ObserveResponse>(value) {
                             if !response.applied
                                 && !matches!(
@@ -604,10 +630,11 @@ impl AffinityRuntime {
                                 exact: response.exact,
                             };
                             let ttl = resolution.is_empty().then_some(EMPTY_TTL);
-                            runtime.store(job.key, resolution, ttl);
+                            runtime.store(job.key, resolution, ttl, epoch);
                         }
                     }
-                    Err(error) => tracing::debug!(%error, "affinity observation deferred"),
+                    Ok(Err(error)) => tracing::debug!(%error, "affinity observation deferred"),
+                    Err(_) => tracing::debug!("affinity observation timed out"),
                 }
             }
         });
@@ -619,6 +646,16 @@ impl AffinityRuntime {
     pub fn ensure_prewarm(self: &Arc<Self>) {
         if self.prewarm_started.swap(1, Ordering::AcqRel) == 0 {
             tokio::spawn(self.clone().prewarm());
+        }
+    }
+
+    fn finish_prewarm(&self, started: Instant, failed: bool) {
+        self.prewarm_micros.store(
+            started.elapsed().as_micros().min(u64::MAX as u128) as u64,
+            Ordering::Relaxed,
+        );
+        if failed {
+            self.prewarm_started.store(0, Ordering::Release);
         }
     }
 
@@ -636,9 +673,11 @@ impl AffinityRuntime {
             })
             .unwrap_or((0, 0, 0, 0));
         format!(
-            "# TYPE token_ne_core_affinity_cache_entries gauge\ntoken_ne_core_affinity_cache_entries {size}\n# TYPE token_ne_core_affinity_cache_bytes gauge\ntoken_ne_core_affinity_cache_bytes {bytes}\n# TYPE token_ne_core_affinity_cache_evictions_total counter\ntoken_ne_core_affinity_cache_evictions_total {evictions}\n# TYPE token_ne_core_affinity_cache_pinned_evictions_total counter\ntoken_ne_core_affinity_cache_pinned_evictions_total {pinned_evictions}\n# TYPE token_ne_core_affinity_cache_hits_total counter\ntoken_ne_core_affinity_cache_hits_total {}\n# TYPE token_ne_core_affinity_cache_misses_total counter\ntoken_ne_core_affinity_cache_misses_total {}\n# TYPE token_ne_core_affinity_resolve_errors_total counter\ntoken_ne_core_affinity_resolve_errors_total {}\n# TYPE token_ne_core_affinity_manual_unknown_total counter\ntoken_ne_core_affinity_manual_unknown_total {}\n# TYPE token_ne_core_affinity_observe_dropped_total counter\ntoken_ne_core_affinity_observe_dropped_total {}\n# TYPE token_ne_core_affinity_observe_rejected_total counter\ntoken_ne_core_affinity_observe_rejected_total {}\n# TYPE token_ne_core_affinity_observe_queued_bytes gauge\ntoken_ne_core_affinity_observe_queued_bytes {}\n# TYPE token_ne_core_affinity_prewarm_rows_total counter\ntoken_ne_core_affinity_prewarm_rows_total {}\n# TYPE token_ne_core_affinity_prewarm_failures_total counter\ntoken_ne_core_affinity_prewarm_failures_total {}\n",
+            "# TYPE token_ne_core_affinity_cache_entries gauge\ntoken_ne_core_affinity_cache_entries {size}\n# TYPE token_ne_core_affinity_cache_bytes gauge\ntoken_ne_core_affinity_cache_bytes {bytes}\n# TYPE token_ne_core_affinity_cache_evictions_total counter\ntoken_ne_core_affinity_cache_evictions_total {evictions}\n# TYPE token_ne_core_affinity_cache_pinned_evictions_total counter\ntoken_ne_core_affinity_cache_pinned_evictions_total {pinned_evictions}\n# TYPE token_ne_core_affinity_cache_hits_total counter\ntoken_ne_core_affinity_cache_hits_total {}\n# TYPE token_ne_core_affinity_negative_hits_total counter\ntoken_ne_core_affinity_negative_hits_total {}\n# TYPE token_ne_core_affinity_cache_misses_total counter\ntoken_ne_core_affinity_cache_misses_total {}\n# TYPE token_ne_core_affinity_resolve_duration_seconds gauge\ntoken_ne_core_affinity_resolve_duration_seconds {}\n# TYPE token_ne_core_affinity_resolve_errors_total counter\ntoken_ne_core_affinity_resolve_errors_total {}\n# TYPE token_ne_core_affinity_manual_unknown_total counter\ntoken_ne_core_affinity_manual_unknown_total {}\n# TYPE token_ne_core_affinity_observe_dropped_total counter\ntoken_ne_core_affinity_observe_dropped_total {}\n# TYPE token_ne_core_affinity_observe_rejected_total counter\ntoken_ne_core_affinity_observe_rejected_total {}\n# TYPE token_ne_core_affinity_observe_queued_bytes gauge\ntoken_ne_core_affinity_observe_queued_bytes {}\n# TYPE token_ne_core_affinity_prewarm_rows_total counter\ntoken_ne_core_affinity_prewarm_rows_total {}\n# TYPE token_ne_core_affinity_prewarm_failures_total counter\ntoken_ne_core_affinity_prewarm_failures_total {}\n# TYPE token_ne_core_affinity_prewarm_duration_seconds gauge\ntoken_ne_core_affinity_prewarm_duration_seconds {}\n",
             self.cache_hits.load(Ordering::Relaxed),
+            self.negative_hits.load(Ordering::Relaxed),
             self.cache_misses.load(Ordering::Relaxed),
+            self.resolve_micros.load(Ordering::Relaxed) as f64 / 1_000_000.0,
             self.resolve_errors.load(Ordering::Relaxed),
             self.manual_unknown.load(Ordering::Relaxed),
             self.observe_dropped.load(Ordering::Relaxed),
@@ -646,6 +685,7 @@ impl AffinityRuntime {
             self.observe_bytes.load(Ordering::Relaxed),
             self.prewarm_rows.load(Ordering::Relaxed),
             self.prewarm_failures.load(Ordering::Relaxed),
+            self.prewarm_micros.load(Ordering::Relaxed) as f64 / 1_000_000.0,
         )
     }
 
@@ -660,9 +700,13 @@ impl AffinityRuntime {
 
     pub fn invalidate(&self, manual_epoch: u64, clear_all: bool, keys: &[(String, String)]) {
         let previous = self.manual_epoch.fetch_max(manual_epoch, Ordering::AcqRel);
+        let advanced = manual_epoch > previous;
         if let Ok(mut cache) = self.cache.lock() {
-            if clear_all || previous != manual_epoch || manual_epoch == 0 {
+            if clear_all && (advanced || (manual_epoch == 0 && previous == 0)) {
                 cache.clear();
+                return;
+            }
+            if clear_all {
                 return;
             }
             cache.retain(|key| {
@@ -677,8 +721,11 @@ impl AffinityRuntime {
         self.cache.lock().ok()?.get(key)
     }
 
-    fn store(&self, key: AffinityKey, resolution: Resolution, ttl: Option<Duration>) {
+    fn store(&self, key: AffinityKey, resolution: Resolution, ttl: Option<Duration>, epoch: u64) {
         if let Ok(mut cache) = self.cache.lock() {
+            if self.manual_epoch.load(Ordering::Acquire) != epoch {
+                return;
+            }
             cache.insert(key, resolution, ttl);
         }
     }
@@ -697,9 +744,14 @@ impl AffinityRuntime {
         };
         if let Some(cached) = self.cached(&key) {
             self.cache_hits.fetch_add(1, Ordering::Relaxed);
+            if cached.is_empty() {
+                self.negative_hits.fetch_add(1, Ordering::Relaxed);
+            }
             return cached;
         }
         self.cache_misses.fetch_add(1, Ordering::Relaxed);
+        let epoch = self.manual_epoch.load(Ordering::Acquire);
+        let started = Instant::now();
         let fetched: Option<Resolution> = tokio::time::timeout(
             Duration::from_millis(500),
             self.control.affinity_resolve(
@@ -717,7 +769,7 @@ impl AffinityRuntime {
         match fetched {
             Some(resolution) => {
                 let ttl = resolution.is_empty().then_some(EMPTY_TTL);
-                self.store(key, resolution.clone(), ttl);
+                self.store(key, resolution.clone(), ttl, epoch);
                 resolution
             }
             None => {
@@ -726,7 +778,7 @@ impl AffinityRuntime {
                     self.manual_unknown.fetch_add(1, Ordering::Relaxed);
                 }
                 let empty = Resolution::default();
-                self.store(key, empty.clone(), Some(ERROR_TTL));
+                self.store(key, empty.clone(), Some(ERROR_TTL), epoch);
                 empty
             }
         }
@@ -735,10 +787,12 @@ impl AffinityRuntime {
     /// Prewarm exact bindings from bounded snapshot pages. Fallback-only keys
     /// stay lazy because the cache is keyed by a resolved model.
     pub async fn prewarm(self: Arc<Self>) {
+        let started = Instant::now();
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut cursor = None;
         for _ in 0..10 {
             if Instant::now() >= deadline {
+                self.finish_prewarm(started, true);
                 return;
             }
             let mut page = None;
@@ -762,11 +816,13 @@ impl AffinityRuntime {
             let Some(page) = page else {
                 self.prewarm_failures.fetch_add(1, Ordering::Relaxed);
                 tracing::debug!("affinity prewarm stopped");
+                self.finish_prewarm(started, true);
                 return;
             };
             let current = self.manual_epoch.load(Ordering::Acquire);
             if current != 0 && page.manual_epoch != current {
                 self.prewarm_failures.fetch_add(1, Ordering::Relaxed);
+                self.finish_prewarm(started, true);
                 return;
             }
             self.set_epoch(page.manual_epoch);
@@ -794,6 +850,7 @@ impl AffinityRuntime {
                         },
                         resolution,
                         None,
+                        page.manual_epoch,
                     );
                     self.prewarm_rows.fetch_add(1, Ordering::Relaxed);
                 }
@@ -803,6 +860,7 @@ impl AffinityRuntime {
             }
             cursor = Some(page.next_cursor);
         }
+        self.finish_prewarm(started, false);
     }
 
     /// Terminal observations are fire-and-forget: a control-plane outage must
@@ -824,7 +882,9 @@ impl AffinityRuntime {
             && facts.status.is_some_and(|status| status < 400);
         let body = json!({
             "instance_id": self.instance,
-            "request_id": facts.request_id,
+            // The observation identity is core-owned: downstream request IDs
+            // are client-controlled and may repeat across requests.
+            "request_id": Uuid::now_v7().to_string(),
             "downstream_key_id": facts.downstream_key_id,
             "prompt_cache_key": prompt_cache_key.clone(),
             "resolved_model_id": resolved_model.clone(),
@@ -861,10 +921,14 @@ impl AffinityRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::{Binding, Fallback, LruCache, Resolution, Source, key_from, rank, rank_key};
+    use super::{
+        AffinityRuntime, Binding, Fallback, LruCache, Resolution, Source, key_from, rank, rank_key,
+    };
     use crate::config::{AuthStyle, Upstream, UpstreamModel};
     use crate::proxy::routing::Candidate;
+    use crate::telemetry::ControlPlane;
     use axum::http::HeaderMap;
+    use std::sync::atomic::Ordering;
 
     fn upstream(id: &str) -> Upstream {
         Upstream {
@@ -924,6 +988,13 @@ mod tests {
         }
     }
 
+    fn runtime() -> AffinityRuntime {
+        AffinityRuntime::new(
+            ControlPlane::new("http://127.0.0.1:1", "token".into()).unwrap(),
+            "00000000-0000-0000-0000-000000000001".into(),
+        )
+    }
+
     #[test]
     fn lru_evicts_least_recent_automatic_before_pinned() {
         let mut cache = LruCache::new(2, usize::MAX);
@@ -957,6 +1028,24 @@ mod tests {
         cache.insert(cache_key("c"), automatic("c"), None);
         assert!(cache.bytes() <= 500);
         assert!(cache.len() < 3);
+    }
+
+    #[test]
+    fn epoch_is_monotonic_and_fences_stale_cache_writes() {
+        let runtime = runtime();
+        runtime.set_epoch(5);
+        runtime.set_epoch(4);
+        assert_eq!(runtime.manual_epoch.load(Ordering::Acquire), 5);
+
+        runtime.store(cache_key("a"), manual("a"), None, 4);
+        assert!(runtime.cached(&cache_key("a")).is_none());
+        runtime.store(cache_key("a"), manual("a"), None, 5);
+        assert!(runtime.cached(&cache_key("a")).is_some());
+
+        runtime.invalidate(5, true, &[]);
+        assert!(runtime.cached(&cache_key("a")).is_some());
+        runtime.set_epoch(6);
+        assert!(runtime.cached(&cache_key("a")).is_none());
     }
 
     #[test]
@@ -1030,5 +1119,62 @@ mod tests {
         assert_eq!(selection.exact_generation, Some(7));
         assert!(!selection.hard);
         assert_eq!(candidates[0].upstream.id, upstreams[0].id);
+
+        let manual_seed = Resolution {
+            epoch: 3,
+            fallback: None,
+            exact: Some(Binding {
+                upstream_id: upstreams[1].id.clone(),
+                generation: 3,
+                source: "manual_seed".into(),
+            }),
+        };
+        let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
+        let selection = rank(
+            &mut candidates,
+            &manual_seed,
+            "downstream",
+            "prompt",
+            "model",
+        );
+        assert_eq!(selection.source, Source::Manual);
+        assert!(selection.hard);
+        assert!(!selection.blocked);
+        assert_eq!(selection.exact_generation, Some(3));
+        assert_eq!(candidates[0].upstream.id, upstreams[1].id);
+
+        let blocked_seed = Resolution {
+            exact: Some(Binding {
+                upstream_id: "00000000-0000-0000-0000-0000000000ff".into(),
+                generation: 1,
+                source: "manual_seed".into(),
+            }),
+            ..manual_seed.clone()
+        };
+        let selection = rank(
+            &mut candidates,
+            &blocked_seed,
+            "downstream",
+            "prompt",
+            "model",
+        );
+        assert!(selection.blocked);
+        assert_eq!(selection.source, Source::Manual);
+
+        let fault = Resolution {
+            epoch: 4,
+            fallback: None,
+            exact: Some(Binding {
+                upstream_id: "00000000-0000-0000-0000-0000000000ff".into(),
+                generation: 9,
+                source: "automatic".into(),
+            }),
+        };
+        let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
+        let selection = rank(&mut candidates, &fault, "downstream", "prompt", "model");
+        assert_eq!(selection.source, Source::FaultFailover);
+        assert_eq!(selection.exact_generation, Some(9));
+        assert!(!selection.hard);
+        assert_eq!(selection.target_upstream_id, None);
     }
 }

@@ -157,18 +157,14 @@ func (c *Client) Status(ctx context.Context, address, instance string) (s Status
 // AffinityInvalidate pushes the fast-path cache invalidation. The endpoint is
 // intentionally separate from config push so a manual repair does not wait for
 // the next snapshot revision.
-func (c *Client) AffinityInvalidate(ctx context.Context, address string, body []byte) error {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return err
-	}
+func (c *Client) AffinityInvalidate(ctx context.Context, address, requestID string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://"+address+"/internal/v1/affinity/invalidate", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set(ProtocolHeader, "1")
-	req.Header.Set(RequestHeader, id.String())
+	req.Header.Set(RequestHeader, requestID)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := c.HTTP.Do(req)
 	if err != nil {

@@ -102,6 +102,9 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
             f.egress_proxy_id.clone(),
         )
     });
+    // Affinity facts describe the first upstream attempt. A local error that
+    // never reached an upstream must not claim a target or generation.
+    let affinity = f.attempts > 0;
     UsageEvent {
         event_id: Uuid::now_v7().to_string(),
         request_id: f.request_id.clone(),

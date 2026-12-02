@@ -256,10 +256,16 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
   };
 }
 
+interface MockTransport {
+  open: OpenLiveStream;
+  calls: LiveStreamOptions[];
+  push: (frame: LiveFrame) => void;
+}
+
 function mockTransport(
   payloads: Partial<Record<LiveTopicName, unknown>>,
   unavailable: string[] = [],
-) {
+): MockTransport {
   const calls: LiveStreamOptions[] = [];
   let current: LiveStreamOptions | null = null;
   const open: OpenLiveStream = (options) => {
@@ -307,9 +313,12 @@ function renderLivePage(transport: ReturnType<typeof mockTransport>) {
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/api/affinity-bindings"))
-        return Response.json(
-          { error: { code: "not_found", message: "conversation affinity not found" } },
-          { status: 404 },
+        return (
+          affinity?.() ??
+          Response.json(
+            { error: { code: "not_found", message: "conversation affinity not found" } },
+            { status: 404 },
+          )
         );
       if (url.includes("/api/upstreams") || url.includes("/api/egress-proxies"))
         return Response.json({ data: [] });
@@ -474,5 +483,35 @@ describe("live page", () => {
     expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
     expect(document.querySelector("pre")).toBeNull();
     expect(document.querySelector("textarea")).toBeNull();
+  });
+
+  it("shows affinity metadata and confirms a fallback clear", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport, () =>
+      Response.json({
+        downstream_key_id: "demo-key-1",
+        prompt_cache_key_fingerprint: "fp-demo",
+        epoch: 4,
+        fallback: {
+          upstream_id: "demo-upstream-1",
+          upstream_name: "演示上游",
+          updated_at: new Date().toISOString(),
+        },
+        bindings: [],
+      }),
+    );
+    await screen.findByText("1,840");
+    const conversations = transport.calls[0]?.topics.find(
+      (topic) => topic.name === "live.conversations",
+    );
+    expect(conversations?.params?.sort).toBe("last_invocation");
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect(await screen.findByText(/下游 Key demo-key-1 · 模型 atlas-1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
+    fireEvent.click(await screen.findByRole("button", { name: /亲和/ }));
+    expect(await screen.findByRole("heading", { name: "会话亲和" })).toBeTruthy();
+    expect(screen.getByText("人工")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "清除 fallback" }));
+    expect(await screen.findByRole("heading", { name: "清除会话 fallback" })).toBeTruthy();
   });
 });

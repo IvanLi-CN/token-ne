@@ -62,7 +62,11 @@
           "enum": ["fresh", "exact", "manual", "fault_failover", "temporary_failover", "disabled", null]
         },
         "affinity_epoch": { "$ref": "#/$defs/nullableInteger" },
-        "affinity_generation": { "$ref": "#/$defs/nullableInteger" },
+        "affinity_generation": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
         "affinity_upstream_id": { "$ref": "#/$defs/nullableUuid" },
         "upstream_id": { "$ref": "#/$defs/nullableUuid" },
         "egress_mode": {

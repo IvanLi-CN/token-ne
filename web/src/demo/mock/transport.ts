@@ -130,13 +130,21 @@ interface DemoAffinityDetail {
 const affinityMemory = new WeakMap<DemoState, Map<string, DemoAffinityDetail | null>>();
 
 function affinityPrompt(path: string) {
-  return decodeURIComponent(path.split("/").at(-1) ?? "demo-conversation");
+  return decodeURIComponent(
+    affinityConversationPath(path).split("/").at(-1) ?? "demo-conversation",
+  );
+}
+
+function affinityConversationPath(path: string) {
+  return path.replace(/\/(?:fallback|reset)$/, "");
 }
 
 function affinityIdentity(path: string) {
+  const normalized = affinityConversationPath(path);
+  const downstream = normalized.split("/")[2] ?? "demo-downstream";
   return {
-    downstream_key_id: path.split("/")[2] ?? "demo-downstream",
-    prompt_cache_key_fingerprint: `fp-${affinityPrompt(path).slice(0, 8)}`,
+    downstream_key_id: downstream,
+    prompt_cache_key_fingerprint: `fp-${downstream.slice(-4)}-${affinityPrompt(normalized).slice(-8)}`,
   };
 }
 
@@ -217,8 +225,9 @@ function defaultAffinityDetail(state: DemoState, path: string): DemoAffinityDeta
 
 function affinityDetail(state: DemoState, path: string): DemoAffinityDetail | null {
   const memory = affinityMemory.get(state);
-  if (memory?.has(path)) return memory.get(path) ?? null;
-  return defaultAffinityDetail(state, path);
+  const normalized = affinityConversationPath(path);
+  if (memory?.has(normalized)) return memory.get(normalized) ?? null;
+  return defaultAffinityDetail(state, normalized);
 }
 
 function bindAffinity(state: DemoState, path: string, body: unknown) {
@@ -227,39 +236,40 @@ function bindAffinity(state: DemoState, path: string, body: unknown) {
     (candidate) => candidate.id === input.upstream_id && candidate.enabled,
   );
   if (!upstream) return failure(422, "upstream_unavailable", "目标上游不存在或已禁用。");
-  const current = affinityDetail(state, path);
-  const identity = affinityIdentity(path);
-  const models = state.models.filter((model) => model.enabled);
+  const normalized = affinityConversationPath(path);
+  const current = affinityDetail(state, normalized);
+  const identity = affinityIdentity(normalized);
   const epoch = (current?.epoch ?? 0) + 1;
   const now = new Date().toISOString();
   const detail: DemoAffinityDetail = {
     ...identity,
     epoch,
     fallback: { upstream_id: upstream.id, upstream_name: upstream.name, updated_at: now },
-    bindings: models.map((model) => {
-      const previous = current?.bindings.find(
-        (binding) => binding.resolved_model_id === model.model_id,
-      );
-      return {
-        ...affinityBinding(upstream, model, "manual_seed", (previous?.generation ?? 0) + 1, 0),
-        created_at: previous?.created_at ?? now,
-      };
-    }),
+    // Manual bind only rebinds exact buckets that already exist. A fresh
+    // conversation gets a fallback; it does not fabricate model bindings.
+    bindings: (current?.bindings ?? []).map((binding) => ({
+      ...binding,
+      upstream_id: upstream.id,
+      upstream_name: upstream.name,
+      source: "manual_seed",
+      generation: binding.generation + 1,
+      updated_at: now,
+    })),
   };
   const memory = affinityMemory.get(state) ?? new Map();
   affinityMemory.set(state, memory);
-  memory.set(path, detail);
+  memory.set(normalized, detail);
   return detail;
 }
 
 function clearAffinityFallback(state: DemoState, path: string) {
-  const current = affinityDetail(state, path);
-  if (!current) return null;
+  const normalized = affinityConversationPath(path);
+  const current = affinityDetail(state, normalized);
   const detail: DemoAffinityDetail = {
-    ...current,
-    epoch: current.epoch + 1,
+    ...(current ?? { ...affinityIdentity(normalized), epoch: 0, fallback: null, bindings: [] }),
+    epoch: (current?.epoch ?? 0) + 1,
     fallback: null,
-    bindings: current.bindings.map((binding) => ({
+    bindings: (current?.bindings ?? []).map((binding) => ({
       ...binding,
       source: "automatic",
       updated_at: new Date().toISOString(),
@@ -267,20 +277,23 @@ function clearAffinityFallback(state: DemoState, path: string) {
   };
   const memory = affinityMemory.get(state) ?? new Map();
   affinityMemory.set(state, memory);
-  memory.set(path, detail);
+  memory.set(normalized, detail);
   return detail;
 }
 
 function resetAffinity(state: DemoState, path: string) {
-  const memory = affinityMemory.get(state) ?? new Map();
-  affinityMemory.set(state, memory);
-  memory.set(path, null);
-  return {
-    ...affinityIdentity(path),
-    epoch: 0,
+  const normalized = affinityConversationPath(path);
+  const current = affinityDetail(state, normalized);
+  const detail = {
+    ...affinityIdentity(normalized),
+    epoch: (current?.epoch ?? 0) + 1,
     fallback: null,
     bindings: [],
   } satisfies DemoAffinityDetail;
+  const memory = affinityMemory.get(state) ?? new Map();
+  affinityMemory.set(state, memory);
+  memory.set(normalized, detail);
+  return detail;
 }
 
 const routes: Route[] = [

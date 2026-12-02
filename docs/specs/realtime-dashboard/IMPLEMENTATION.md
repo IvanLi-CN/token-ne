@@ -47,7 +47,7 @@
   - `cd web && bun run build` — 通过。
   - `git diff --check` — 通过。
 - Rollout facts:
-  - 迁移 `server/migrations/00020_usage_prompt_cache_key.sql` 仅新增可空 `usage_events.prompt_cache_key`；`usage_events.affinity_*` 列与亲和三表由 conversation-affinity 迁移单独引入，不属于本主题。
+  - 迁移 `server/migrations/00020_usage_prompt_cache_key.sql` 仅新增可空 `usage_events.prompt_cache_key`；`usage_events.affinity_*` 列与亲和相关表由 conversation-affinity 迁移单独引入，不属于本主题。
   - `/api/events` 由 `httpapi.LiveRegistrar` 挂载；`live.NewHub` 随进程启动，无独立存储。
   - `/api/overview` 新增可空 `avg_ttft_ms` 与 `avg_attempts`，`openapi.yaml` 与 `docs/api.md` 已同步。
   - core 元能力 `live_snapshot` 随 `telemetry::FEATURES` 发布，旧 core 无需升级即可继续服务。

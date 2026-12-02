@@ -7,7 +7,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -255,11 +257,15 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 	if _, e = uuid.Parse(o.InstanceID); e != nil {
 		return AffinityObserveResult{}, &FieldError{Path: "instance_id", Reason: "must be a UUID", Kind: ErrReference}
 	}
-	if _, e = uuid.Parse(o.RequestID); e != nil {
-		return AffinityObserveResult{}, &FieldError{Path: "request_id", Reason: "must be a UUID", Kind: ErrReference}
+	if n := utf8.RuneCountInString(o.RequestID); n < 1 || n > 128 || strings.ContainsRune(o.RequestID, 0) {
+		return AffinityObserveResult{}, &FieldError{Path: "request_id", Reason: "must contain 1 to 128 characters", Kind: ErrReference}
 	}
+	// request_id is an opaque correlation token, while the observation table
+	// needs a stable UUID key. Hashing preserves retry idempotency without
+	// forcing clients or cores to expose UUID-shaped correlation IDs.
+	observationID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(o.InstanceID+"\x00"+o.RequestID)).String()
 	var previous []byte
-	e = s.Pool.QueryRow(ctx, `select result from conversation_affinity_observations where instance_id=$1 and request_id=$2`, o.InstanceID, o.RequestID).Scan(&previous)
+	e = s.Pool.QueryRow(ctx, `select result from conversation_affinity_observations where instance_id=$1 and request_id=$2`, o.InstanceID, observationID).Scan(&previous)
 	if e == nil {
 		var result AffinityObserveResult
 		return result, json.Unmarshal(previous, &result)
@@ -280,27 +286,20 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 		return AffinityObserveResult{}, e
 	}
 	defer tx.Rollback(ctx)
-	var epoch int64
-	e = tx.QueryRow(ctx, `select epoch from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key=$2 for update`, key.DownstreamKeyID, key.PromptCacheKey).Scan(&epoch)
-	if errors.Is(e, pgx.ErrNoRows) {
-		epoch = 0
-	} else if e != nil {
-		return AffinityObserveResult{}, e
-	}
-	result := AffinityObserveResult{Epoch: epoch}
+	result := AffinityObserveResult{}
 	finish := func(reason string) (AffinityObserveResult, error) {
 		result.Reason = reason
 		if e := fillAffinityObserveResult(ctx, tx, key, o.ResolvedModelID, &result); e != nil {
 			return AffinityObserveResult{}, e
 		}
 		raw, _ := json.Marshal(result)
-		tag, e := tx.Exec(ctx, `insert into conversation_affinity_observations(instance_id,request_id,result) values($1,$2,$3::jsonb) on conflict do nothing`, o.InstanceID, o.RequestID, raw)
+		tag, e := tx.Exec(ctx, `insert into conversation_affinity_observations(instance_id,request_id,result) values($1,$2,$3::jsonb) on conflict do nothing`, o.InstanceID, observationID, raw)
 		if e != nil {
 			return AffinityObserveResult{}, e
 		}
 		if tag.RowsAffected() == 0 {
 			var first []byte
-			if e := tx.QueryRow(ctx, `select result from conversation_affinity_observations where instance_id=$1 and request_id=$2`, o.InstanceID, o.RequestID).Scan(&first); e != nil {
+			if e := tx.QueryRow(ctx, `select result from conversation_affinity_observations where instance_id=$1 and request_id=$2`, o.InstanceID, observationID).Scan(&first); e != nil {
 				return AffinityObserveResult{}, e
 			}
 			var existing AffinityObserveResult
@@ -317,6 +316,18 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 	if o.AffinitySource == "temporary_failover" {
 		return finish("temporary_failover")
 	}
+	// Serialize observers before the CAS decision, including the first one
+	// where no epoch row exists yet. Incomplete observations do not create a
+	// conversation row.
+	if _, e = tx.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key) values($1,$2) on conflict do nothing`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
+		return AffinityObserveResult{}, e
+	}
+	var epoch int64
+	e = tx.QueryRow(ctx, `select epoch from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key=$2 for update`, key.DownstreamKeyID, key.PromptCacheKey).Scan(&epoch)
+	if e != nil {
+		return AffinityObserveResult{}, e
+	}
+	result.Epoch = epoch
 	if o.ObservedEpoch != epoch {
 		return finish("stale_epoch")
 	}
@@ -376,11 +387,6 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 		source := "automatic"
 		if fallback != nil {
 			source = "manual_seed"
-		} else {
-			_, e = tx.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key) values($1,$2) on conflict do nothing`, key.DownstreamKeyID, key.PromptCacheKey)
-			if e != nil {
-				return AffinityObserveResult{}, e
-			}
 		}
 		_, e = tx.Exec(ctx, `insert into conversation_affinity_bindings(downstream_key_id,prompt_cache_key,resolved_model_id,requested_model,upstream_id,source)
  values($1,$2,$3,$4,$5,$6)`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.RequestedModel, o.UpstreamID, source)
@@ -630,7 +636,8 @@ func (s *Store) ClearAffinityFallback(ctx context.Context, downstreamID, prompt 
 	}
 	var detail AffinityDetail
 	e = s.mutate(ctx, a, func(tx pgx.Tx) error {
-		if _, e := tx.Exec(ctx, `update conversation_affinity_epochs set epoch=epoch+1,updated_at=now() where downstream_key_id=$1 and prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
+		if _, e := tx.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key,epoch) values($1,$2,1)
+ on conflict(downstream_key_id,prompt_cache_key) do update set epoch=conversation_affinity_epochs.epoch+1,updated_at=now()`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
 			return e
 		}
 		if _, e := tx.Exec(ctx, `delete from conversation_affinity_fallbacks where downstream_key_id=$1 and prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
@@ -650,20 +657,33 @@ func (s *Store) ClearAffinityFallback(ctx context.Context, downstreamID, prompt 
 	return detail, e
 }
 
-// ResetAffinity forgets the conversation entirely and invalidates stale cores
-// with a new epoch. A request with the same prompt cache key starts over.
+// ResetAffinity forgets the conversation entirely and advances its binding
+// epoch. The epoch row is retained so a pre-reset observation can never revive
+// a cleared binding. A request with the same prompt cache key starts over.
 func (s *Store) ResetAffinity(ctx context.Context, downstreamID, prompt string, a Audit) (AffinityDetail, error) {
 	key, e := affinityPair(downstreamID, prompt)
 	if e != nil {
 		return AffinityDetail{}, e
 	}
+	var detail AffinityDetail
 	e = s.mutate(ctx, a, func(tx pgx.Tx) error {
-		if _, e := tx.Exec(ctx, `delete from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
+		if _, e := tx.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key,epoch) values($1,$2,1)
+ on conflict(downstream_key_id,prompt_cache_key) do update set epoch=conversation_affinity_epochs.epoch+1,updated_at=now()`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
 			return e
 		}
-		return bumpAffinityManualEpoch(ctx, tx)
+		if _, e := tx.Exec(ctx, `delete from conversation_affinity_fallbacks where downstream_key_id=$1 and prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
+			return e
+		}
+		if _, e := tx.Exec(ctx, `delete from conversation_affinity_bindings where downstream_key_id=$1 and prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
+			return e
+		}
+		if e := bumpAffinityManualEpoch(ctx, tx); e != nil {
+			return e
+		}
+		detail, e = affinityDetailTx(ctx, tx, key)
+		return e
 	})
-	return AffinityDetail{Key: key, Bindings: []AffinityBinding{}}, e
+	return detail, e
 }
 
 // AffinityEnabled resolves the stored switch against its compiled default.
@@ -682,9 +702,21 @@ func (s *Store) PruneAffinity(ctx context.Context, now time.Time, limit int) (in
 	if limit <= 0 || limit > 10000 {
 		limit = 1000
 	}
+	// Observations are idempotency ledgers, not history. Keep enough rows to
+	// deduplicate a retried observe, then release the storage.
+	obs, e := s.Pool.Exec(ctx, `delete from conversation_affinity_observations where ctid in (
+ select ctid from conversation_affinity_observations
+ where created_at < $1
+ order by created_at limit $2 for update skip locked)`, now.Add(-7*24*time.Hour), limit)
+	if e != nil {
+		return 0, e
+	}
 	tag, e := s.Pool.Exec(ctx, `delete from conversation_affinity_bindings where ctid in (
  select ctid from conversation_affinity_bindings
  where source='automatic' and last_used_at < $1
  order by last_used_at limit $2 for update skip locked)`, now.Add(-30*24*time.Hour), limit)
-	return tag.RowsAffected(), e
+	if e != nil {
+		return 0, e
+	}
+	return obs.RowsAffected() + tag.RowsAffected(), nil
 }

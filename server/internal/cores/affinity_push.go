@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 type affinityInvalidator interface {
-	AffinityInvalidate(context.Context, string, []byte) error
+	AffinityInvalidate(context.Context, string, string, []byte) error
 }
 
 // PushAffinityInvalidation is best-effort. The manual mutation is already
@@ -70,9 +71,14 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 		wait.Add(1)
 		go func(address string) {
 			defer wait.Done()
+			requestID, err := uuid.NewV7()
+			if err != nil {
+				failed.Store(true)
+				return
+			}
 			for attempt := 0; attempt < 3; attempt++ {
 				requestCtx, requestCancel := context.WithTimeout(ctx, 2*time.Second)
-				err := client.AffinityInvalidate(requestCtx, address, body)
+				err := client.AffinityInvalidate(requestCtx, address, requestID.String(), body)
 				requestCancel()
 				if err == nil {
 					return

@@ -538,8 +538,8 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if s.ImageGeneration {
 		c.Features[FeatureImages] = containsFeature(declared, FeatureImages)
 	}
-	// 对话亲和是产品能力与核心声明的交集；关闭时核心完全跳过亲和路径。
-	if schema == SchemaCurrent && featureEnabled && containsFeature(declared, FeatureConversationAffinity) {
+	// 会话亲和是产品能力与核心声明的交集；关闭时核心完全跳过亲和路径。
+	if featureEnabled && containsFeature(declared, FeatureConversationAffinity) {
 		c.Features[FeatureConversationAffinity] = true
 		if e := tx.QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&c.AffinityManualEpoch); e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return Snapshot{}, e

@@ -52,6 +52,8 @@ create index conversation_affinity_bindings_upstream
   on conversation_affinity_bindings (upstream_id);
 create index conversation_affinity_bindings_last_used
   on conversation_affinity_bindings (last_used_at desc);
+create index conversation_affinity_observations_created
+  on conversation_affinity_observations (created_at);
 
 -- Usage keeps the binding context of the terminal attempt. affinity_upstream_id
 -- is the target of the first attempt; a later upstream switch is explained by

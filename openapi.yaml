@@ -35,6 +35,8 @@ tags:
     description: 核心版本、实例、部署、排水和 spool 摘要
   - name: usage
     description: 总览、时间序列、分布和请求事实
+  - name: live
+    description: 实时页会话亲和管理接口
   - name: audit
     description: 管理操作审计
   - name: downstream
@@ -427,6 +429,8 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -474,6 +478,8 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
         "500":
@@ -497,6 +503,10 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -533,6 +543,10 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -4909,6 +4923,20 @@ components:
         prompt_cache_key:
           type: [string, "null"]
           description: 下游请求携带的缓存提示键，仅用于实时会话聚合；不是正文。
+        affinity_source:
+          type: [string, "null"]
+          enum: [fresh, exact, manual, fault_failover, temporary_failover, disabled, null]
+          description: 首次尝试使用的亲和来源；无亲和键或旧事件为空。
+        affinity_epoch:
+          type: [integer, "null"]
+          minimum: 0
+        affinity_generation:
+          type: [integer, "null"]
+          minimum: 1
+        affinity_upstream_id:
+          type: [string, "null"]
+          format: uuid
+          description: 首次尝试的绑定目标；不是终态上游。
         egress_mode:
           type: [string, "null"]
           enum: [direct, proxy, null]

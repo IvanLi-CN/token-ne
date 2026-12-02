@@ -20,7 +20,7 @@ func (h *HTTP) affinityResolve(w http.ResponseWriter, r *http.Request) {
 		PromptCacheKey  string `json:"prompt_cache_key"`
 		ResolvedModelID string `json:"resolved_model_id"`
 	}
-	raw, e := readJSON(w, r, 1<<20)
+	raw, e := readJSON(w, r, 8<<10)
 	if e != nil || json.Unmarshal(raw, &body) != nil {
 		writeError(w, 400, "malformed_request", "invalid affinity resolve body")
 		return
@@ -40,7 +40,7 @@ func (h *HTTP) affinityObserve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body store.AffinityObservation
-	raw, e := readJSON(w, r, 1<<20)
+	raw, e := readJSON(w, r, 8<<10)
 	if e != nil || json.Unmarshal(raw, &body) != nil {
 		writeError(w, 400, "malformed_request", "invalid affinity observation body")
 		return

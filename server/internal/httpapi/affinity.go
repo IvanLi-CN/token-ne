@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
@@ -31,9 +32,9 @@ func (a *API) affinityAdmin() store.AffinityAdmin {
 
 func affinityPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	key := r.PathValue("downstream_key_id")
-	prompt := r.PathValue("prompt_cache_key")
-	if reach := len([]rune(prompt)); reach < 1 || reach > 256 {
-		fail(w, r, 422, "validation_failed", "invalid prompt cache key", detail("prompt_cache_key", "must contain 1 to 256 characters"))
+	prompt := strings.TrimSpace(r.PathValue("prompt_cache_key"))
+	if reach := len([]rune(prompt)); reach < 1 || reach > 256 || strings.ContainsRune(prompt, 0) {
+		fail(w, r, 422, "validation_failed", "invalid prompt cache key", detail("prompt_cache_key", "must contain 1 to 256 characters without NUL"))
 		return "", "", false
 	}
 	return key, prompt, true
@@ -107,7 +108,7 @@ func (a *API) clearAffinityFallback(w http.ResponseWriter, r *http.Request) {
 	before, _ := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
 	audit.Payload, _ = json.Marshal(map[string]any{
 		"epoch_before": before.Epoch, "epoch_after": before.Epoch + 1,
-		"binding_count": len(before.Bindings),
+		"upstream_id": nil, "binding_count": len(before.Bindings),
 	})
 	v, e := a.affinityAdmin().ClearAffinityFallback(r.Context(), key, prompt, audit)
 	if e != nil {
@@ -127,8 +128,8 @@ func (a *API) resetAffinity(w http.ResponseWriter, r *http.Request) {
 	audit := auditFor(r, "affinity.reset", "affinity_binding", fingerprint)
 	before, _ := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
 	audit.Payload, _ = json.Marshal(map[string]any{
-		"epoch_before": before.Epoch, "epoch_after": 0,
-		"binding_count": len(before.Bindings),
+		"epoch_before": before.Epoch, "epoch_after": before.Epoch + 1,
+		"upstream_id": nil, "binding_count": len(before.Bindings),
 	})
 	v, e := a.affinityAdmin().ResetAffinity(r.Context(), key, prompt, audit)
 	if e != nil {

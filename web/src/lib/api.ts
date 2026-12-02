@@ -573,7 +573,11 @@ export interface ConversationAffinityDetail {
 }
 
 function affinityPath(key: ConversationAffinityKey, suffix = "") {
-  return `/affinity-bindings/${encodeURIComponent(key.downstream_key_id)}/${encodeURIComponent(key.prompt_cache_key)}${suffix}` as `/${string}`;
+  // `.` and `..` survive encodeURIComponent but are collapsed by URL parsing.
+  const prompt = encodeURIComponent(key.prompt_cache_key).replace(/^\.\.?$/, (segment) =>
+    segment.replace(/\./g, "%2E"),
+  );
+  return `/affinity-bindings/${encodeURIComponent(key.downstream_key_id)}/${prompt}${suffix}` as `/${string}`;
 }
 
 export const conversationAffinityApi = {

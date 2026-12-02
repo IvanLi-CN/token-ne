@@ -286,7 +286,7 @@ fn config_error_response(error: crate::config::ConfigError, request_id: &str) ->
 /// cached bindings before serving the next request. `clear_all` is the fast
 /// path for a reset; otherwise only the listed keys are dropped.
 async fn invalidate_affinity(State(state): State<ServerState>, req: Request) -> Response {
-    let body = match axum::body::to_bytes(req.into_body(), 1 << 20).await {
+    let body = match axum::body::to_bytes(req.into_body(), 64 << 10).await {
         Ok(body) => body,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
     };
@@ -592,14 +592,17 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         {
             runtime.set_epoch(config.affinity_manual_epoch);
             runtime.ensure_prewarm();
-            let resolution = runtime
-                .resolve(
+            let resolution = tokio::time::timeout_at(
+                deadline,
+                runtime.resolve(
                     &config.downstream_keys[auth.key_index].id,
                     key,
                     &resolution.model.model_id,
                     &requested_model,
-                )
-                .await;
+                ),
+            )
+            .await
+            .unwrap_or_default();
             Some(affinity::rank(
                 &mut candidates,
                 &resolution,

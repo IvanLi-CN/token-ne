@@ -264,12 +264,14 @@ func (r *Registry) ObserveCoreConfig(core Core, source, signature string, overri
 	r.config[core.Instance] = coreConfig{core.Version, source, signature, override}
 }
 
-// ObserveCaddyApply records the result after the Caddy apply owner completes
-// validation and reload. Callers should use the bounded success classification.
 func (r *Registry) ObserveAffinityInvalidate(result string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.mutate("affinity_invalidate_total", labels("result", result), 1, false)
 }
 
+// ObserveCaddyApply records the result after the Caddy apply owner completes
+// validation and reload. Callers should use the bounded success classification.
 func (r *Registry) ObserveCaddyApply(success bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

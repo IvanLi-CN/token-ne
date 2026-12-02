@@ -385,7 +385,7 @@ _Avoid_: Live table, dump
 _Avoid_: Cache, retention window
 
 **Live conversation** (实时会话):
-共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体，也不等于 **Affinity key** 或 **Sticky binding**。缺失 `prompt_cache_key` 时每个请求各自成为一个**Live conversation**。
+共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体，也不等于 **Affinity key** 或 **Sticky binding**。缺失或归一化为空 `prompt_cache_key` 的请求不进入 **Live conversation** 列表，只在在途与记录视图中出现。
 _Avoid_: Session, chat history
 
 **Prompt cache key**:

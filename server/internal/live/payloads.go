@@ -196,6 +196,9 @@ func activeCounts(active ActivePayload) ActiveCounts {
 		if r.Phase == "queued" {
 			out.Queued++
 		}
+		if r.PromptCacheKey == nil || *r.PromptCacheKey == "" {
+			continue
+		}
 		conversations[conversationKey(r.DownstreamKeyID, r.PromptCacheKey, r.RequestID)] = struct{}{}
 	}
 	out.ParallelConversations = len(conversations)

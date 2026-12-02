@@ -230,7 +230,7 @@
 
 - 在途状态、replay 环与 SSE 广播 MUST 只存在于控制面内存；MUST NOT 为实时视图新增长期表或写入 spool。
 - 控制面重启后 MUST 从各 core 活跃快照与已落库终态事件重建首屏；重启期间丢失的瞬时状态 MUST 显示为未知，MUST NOT 伪造。
-- 本主题 MUST NOT 新增自己的持久化字段（既有 `usage_events.prompt_cache_key` 除外）；MUST NOT 为实时视图新增长期表或写入 spool。本主题 MAY 读取 conversation-affinity 拥有的 `usage_events.affinity_*` 列与亲和三表；这些字段为可空且不影响既有聚合。
+- 本主题 MUST NOT 新增自己的持久化字段（既有 `usage_events.prompt_cache_key` 除外）；MUST NOT 为实时视图新增长期表或写入 spool。本主题 MAY 读取 conversation-affinity 拥有的 `usage_events.affinity_*` 列与亲和相关表；这些字段为可空且不影响既有聚合。
 - Inputs: 控制面进程、core 快照、数据库。
 - Outputs: 无长期实时表、可重建的实时视图。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -307,7 +307,7 @@
 
 - Method: 发送带/不带 `prompt_cache_key` 的并发请求，覆盖同一 Key 的不同下游 Key。
 - covers: `REQ-LIVE-006`
-- Pass condition: 同键同 Key 聚合、跨 Key 不聚合、空串归一化为 null、超长截断、无键为单请求会话；正文缺席且事件不因该字段被拒绝。
+- Pass condition: 同键同 Key 聚合、跨 Key 不聚合、空串归一化为 null、超长截断、无键请求不进入会话列表且只在在途/记录出现；正文缺席且事件不因该字段被拒绝。
 
 ### VER-LIVE-007
 

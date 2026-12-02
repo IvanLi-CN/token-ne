@@ -10,9 +10,9 @@
 
 ```sql
 create table conversation_affinity_epochs (
-  downstream_key_id uuid not null references downstream_keys(id) on delete cascade,
+  downstream_key_id uuid not null references downstream_api_keys(id) on delete cascade,
   prompt_cache_key text not null check (char_length(prompt_cache_key) between 1 and 256),
-  epoch bigint not null,
+  epoch bigint not null default 0 check (epoch >= 0),
   updated_at timestamptz not null default now(),
   primary key (downstream_key_id, prompt_cache_key)
 );
@@ -61,16 +61,37 @@ create index conversation_affinity_bindings_retention
   where source = 'automatic';
 ```
 
+### 1.4 `conversation_affinity_observations`
+
+observe 幂等账本，每个 `(instance_id, request_id)` 一行；不是历史记录。
+
+```sql
+create table conversation_affinity_observations (
+  instance_id uuid not null,
+  request_id uuid not null,
+  result jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (instance_id, request_id)
+);
+
+create index conversation_affinity_observations_created
+  on conversation_affinity_observations (created_at);
+```
+
+控制面 MUST 定期删除早于 7 天的 observation；该窗口足以覆盖异步 observe 的重试与重复上报。
+
+输入的 `request_id` 是 1–128 字符的不透明幂等标识；存储层用 `(instance_id, request_id)` 派生 UUID 主键，因此客户端关联 ID 的形状不影响去重。
+
 `requested_model` 只供展示与审计，不参与匹配。删除上游受 `on delete restrict` 约束：管理端 MUST 在同一事务内先删除该上游的 `automatic` 精确桶；存在 fallback 或 `manual_seed` 精确桶时 MUST 返回 `409`，要求操作者先清除或改绑，不产生悬空引用。
 
-### 1.4 人工事务
+### 1.5 人工事务
 
 - 绑定：`upsert epochs`（`epoch = coalesce(epoch, 0) + 1`）→ `upsert fallback` → `update conversation_affinity_bindings set upstream_id = $target, source = 'manual_seed', generation = generation + 1, updated_at = now()` 覆盖该亲和键全部精确桶。
-- 清除 fallback：`delete fallback` → `update ... set source = 'automatic'` 覆盖该亲和键全部 `manual_seed` 行 → 推进 epoch。
-- 完整 reset：`delete fallback` → `delete bindings` → 推进 epoch。
+- 清除 fallback：先锁定并推进 epoch → `delete fallback` → `update ... set source = 'automatic'` 覆盖该亲和键全部 `manual_seed` 行。
+- 完整 reset：先锁定并推进 epoch → `delete fallback` → `delete bindings`。保留 epoch 行，旧观察不得重新创建已清除的绑定。
 - 三个操作均在一个事务内完成，并写一条管理审计。
 
-### 1.5 自动写入
+### 1.6 自动写入
 
 首次自动/`manual_seed` 精确桶写入前，若 epochs 行不存在，必须在同一事务内插入 `epoch = 0` 的 epochs 行；该写入不得推进 epoch。`fault_failover` 替换必须同时匹配当前 epoch 与观察 generation，并在同一事务内递增 generation。
 
@@ -132,7 +153,7 @@ create index conversation_affinity_bindings_retention
 ```json
 {
   "instance_id": "uuid",
-  "request_id": "uuid",
+  "request_id": "opaque 1-128 character idempotency token",
   "downstream_key_id": "uuid",
   "prompt_cache_key": "string",
   "resolved_model_id": "string",
@@ -145,14 +166,14 @@ create index conversation_affinity_bindings_retention
 }
 ```
 
-`observed_generation` 在本次未使用精确桶时为 `null`。`complete_success` 必须为 `true`；为 `false` 的调用不写库并返回 `not_complete_success`。
+`observed_generation` 是 resolve 返回的精确桶 generation；只要 resolve 时存在精确桶就必须携带，包括 fault failover；仅当 resolve 时没有精确桶才为 `null`。`complete_success` 必须为 `true`；为 `false` 的调用不写库并返回 `not_complete_success`。
 
 响应：
 
 ```json
 {
   "applied": true,
-  "reason": "created|confirmed|replaced|not_complete_success|temporary_failover|stale_epoch|generation_conflict|unknown_binding",
+  "reason": "created|confirmed|replaced|not_complete_success|temporary_failover|stale_epoch|generation_conflict|unknown_binding|fallback_mismatch",
   "epoch": 3,
   "fallback": { "upstream_id": "uuid", "updated_at": "date-time" },
   "exact": {

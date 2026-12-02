@@ -599,13 +599,13 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 浏览器只通过单一认证 SSE `GET /api/events` 订阅 topic；先发 snapshot，再发 replay 与 live；每帧带可恢复游标，15 秒心跳，单 topic 失败以 `unavailable` 帧降级，不关闭整条连接。
 - 每个 topic 保留 60 秒/512 条/1MB 的 replay 环；游标缺口回退 snapshot；客户端 2s→30s 退避，断线 10 分钟后停自动重连；10 秒无帧为 stale，2 分钟为 offline。
 - 每个 core 维护最多 200 条在途活跃快照，通过 `GET /internal/v1/live` 暴露；控制面每 500ms 拉取、按 `request_id` 差量聚合，不持久化、不写 spool。旧 core 通过 `/internal/v1/meta` 能力声明兼容，缺少能力只失去在途视图。
-- core 采集可选 `prompt_cache_key` 元数据并随用量事件落库；实时会话键为 `(downstream_key_id, prompt_cache_key)`，无 key 的请求各自成为单请求会话；不提供会话历史页。
+- core 采集可选 `prompt_cache_key` 元数据并随用量事件落库；实时会话键为 `(downstream_key_id, prompt_cache_key)`，无 key 的请求不进入会话列表，只在在途与记录视图出现；不提供会话历史页。
 - `prompt_cache_key` 是可选元数据：去除首尾空白、空串归一化为空值、超长截断到 256 字符；同一归一化值用于实时会话与亲和键，控制面摄入不得仅因该字段拒绝事件，也不影响费用与权限。
 - 实时页覆盖：数据新鲜度条、今日/昨日/24h KPI、活动趋势、在途时间线、24h×10min 与 7d×1h 热图、模型性能、工作集（会话/上游）双视图、实时记录（20/50/100、暂停、新增计数、筛选）、错误原因、路由与尝试、出站代理运行态、核心状态。
 - 时效验收：新请求出现 p95 ≤1 秒；阶段/TTFT 变化 p95 ≤1 秒；终态记录 p95 ≤5 秒；不可测时显示未知。详情抽屉只展示元数据，不展示正文或请求头。
 - 每 topic 合并窗口为活跃 250ms、网络 1s、终态总量 5s；单帧不超过 256KB；topic 数、并发连接与列表长度必须有硬上限，丢弃/跳过计数可见。
 - SSE 只接受管理员会话 Cookie；URL、日志、事件与 demo 数据不得出现 API Key、上游密钥、正文或真实上游地址；未认证返回 401 并停止自动重连。
-- 实时状态只存在于内存；控制面重启后从 core 快照与已落库终态重建，瞬时状态缺失显示未知；本主题不新增自己的持久化字段，除既有 `usage_events.prompt_cache_key` 外只读取 conversation-affinity 拥有的 `usage_events.affinity_*` 列与亲和三表。
+- 实时状态只存在于内存；控制面重启后从 core 快照与已落库终态重建，瞬时状态缺失显示未知；本主题不新增自己的持久化字段，除既有 `usage_events.prompt_cache_key` 外只读取 conversation-affinity 拥有的 `usage_events.affinity_*` 列与亲和相关表。
 - 请求/响应正文留证仍属于后续演进，不得夹带进实时页验收；`usage_events`、spool、请求详情接口和 SSE 都保持正文缺席。
 - 实时页 demo 必须提供默认活跃、无请求、stale、offline、topic 不可用、多会话、core 不可达与代理退化场景；mock `/api/events` 未覆盖 topic 必须 fail-closed。
 

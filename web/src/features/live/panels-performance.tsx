@@ -257,7 +257,9 @@ export function ConversationCard({
       if (!affinityKey) throw new Error("affinity key is unavailable");
       return conversationAffinityApi.get(affinityKey, signal);
     },
-    enabled: affinityKey !== null,
+    // A card-level fetch for every visible conversation would turn a 100-row
+    // page into 100 authenticated requests. Load it only after interaction.
+    enabled: affinityKey !== null && (moreOpen || affinityOpen),
     retry: false,
     staleTime: 30_000,
   });
@@ -267,8 +269,12 @@ export function ConversationCard({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="live-mono truncate" title={conversation.key}>
-            {conversation.prompt_cache_key ?? `单请求会话 ${conversation.key}`}
+            {conversation.prompt_cache_key ?? conversation.key}
           </h3>
+          <p className="muted mt-1 text-xs">
+            下游 Key {conversation.downstream_key_id ?? "未知"} · 模型{" "}
+            {conversation.models.length > 0 ? conversation.models.join("、") : "—"}
+          </p>
           {fallback && (
             <div className="mt-1">
               <UpstreamChip id={fallback.upstream_id} name={fallback.upstream_name} />
@@ -298,11 +304,9 @@ export function ConversationCard({
                   className="conversation-actions-content"
                   align="end"
                   sideOffset={6}
-                  role="menu"
                 >
                   <button
                     type="button"
-                    role="menuitem"
                     className="conversation-action"
                     onClick={() => {
                       setMoreOpen(false);
@@ -343,15 +347,10 @@ export function ConversationCard({
           <dd>{displayMoney(conversation.cost_usd)}</dd>
         </div>
         <div>
-          <dt>{sort === "last_invocation" ? "上次调用" : "创建时间"}</dt>
+          <dt>{sort === "last_invocation" ? "最近调用" : "首末调用"}</dt>
           <dd className="text-xs">
-            {sort === "last_invocation"
-              ? conversation.last_at
-                ? displayTime(conversation.last_at)
-                : "—"
-              : conversation.first_at
-                ? displayTime(conversation.first_at)
-                : "—"}
+            {conversation.first_at ? displayTime(conversation.first_at) : "—"} ～{" "}
+            {conversation.last_at ? displayTime(conversation.last_at) : "—"}
           </dd>
         </div>
       </dl>
