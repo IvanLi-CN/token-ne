@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useBlocker, useParams } from "react-router";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, PageHeader, Switch } from "../../components/primitives";
 import { modelsApi } from "../../features/models/api";
-import { errorMessage, Field, FormError } from "../../features/models/management";
+import { Field, FormError } from "../../features/models/management";
 import { PriceTimelineDrawer } from "../../features/prices/timeline";
 
 export default function SystemModelEditPage() {
@@ -21,17 +22,26 @@ export default function SystemModelEditPage() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
 
+  const blocker = useBlocker(dirty || pending);
+
   useEffect(() => {
-    if (!model.data) return;
+    if (!model.data || dirty) return;
     setEnabled(model.data.enabled);
-    setDirty(false);
-  }, [model.data]);
+  }, [model.data, dirty]);
+
+  useEffect(() => {
+    if (!dirty && !pending) return;
+    const handler = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty, pending]);
 
   const refresh = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: ["models"] }),
       client.invalidateQueries({ queryKey: ["model", modelId] }),
       client.invalidateQueries({ queryKey: ["prices"] }),
+      client.invalidateQueries({ queryKey: ["pricing-recalc-batches"] }),
     ]);
   };
 
@@ -42,8 +52,8 @@ export default function SystemModelEditPage() {
     setError(undefined);
     try {
       await modelsApi.update(modelId, { enabled });
-      setDirty(false);
       await refresh();
+      setDirty(false);
     } catch (failure) {
       setError(failure);
     } finally {
@@ -63,10 +73,10 @@ export default function SystemModelEditPage() {
           </Link>
         }
       />
-      {!modelId && <FieldFailure error="缺少模型 ID" />}
+      {!modelId && <FieldFailure error={new Error("缺少模型 ID")} />}
       {model.isError && (
         <div className="flex flex-col gap-2">
-          <FieldFailure error={errorMessage(model.error)} />
+          <FieldFailure error={model.error} />
           <Button variant="secondary" onClick={() => void model.refetch()}>
             重试
           </Button>
@@ -118,6 +128,18 @@ export default function SystemModelEditPage() {
           />
         </div>
       )}
+      <ConfirmDialog
+        open={blocker.state === "blocked"}
+        title="放弃未保存的模型修改？"
+        description="离开后“启用模型”的修改将丢失。"
+        confirmLabel="放弃修改"
+        onOpenChange={(open) => {
+          if (!open && blocker.state === "blocked") blocker.reset();
+        }}
+        onConfirm={() => {
+          if (blocker.state === "blocked") blocker.proceed();
+        }}
+      />
     </>
   );
 }

@@ -187,19 +187,26 @@ func (s *Store) Models(ctx context.Context) ([]Model, error) {
 	if e != nil {
 		return nil, e
 	}
-	defer rows.Close()
 	out := []Model{}
 	for rows.Next() {
 		m, e := scanModel(rows)
 		if e != nil {
-			return nil, e
-		}
-		if e := attachModelTimeline(ctx, s.Pool, &m); e != nil {
+			rows.Close()
 			return nil, e
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if e := rows.Err(); e != nil {
+		rows.Close()
+		return nil, e
+	}
+	rows.Close()
+	for i := range out {
+		if e := attachModelTimeline(ctx, s.Pool, &out[i]); e != nil {
+			return nil, e
+		}
+	}
+	return out, nil
 }
 func (s *Store) SaveModel(ctx context.Context, m Model, create bool, a Audit) (Model, error) {
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {

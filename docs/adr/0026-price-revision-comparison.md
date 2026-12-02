@@ -21,7 +21,7 @@ Accepted.
 - 时间轴 `version` 与模型级 `pricing_version` 只放在小表上：前者用于乐观锁和版本快照，后者用于重算任务判断是否被新编辑取代。它们不进入 `usage_events`，也不进入 rollup。
 - 计费模型采用严格口径：`resolved_model` 非空时只认它，只有为空才用 `requested_model`；预期区段缺失时费用为 `null`，不回退。
 - 默认只重算 `source='gateway'`；预期修订为空时保留旧成本，显式 `force` 才清空。导入历史默认排除。
-- 重算按有效计价区间拆分工作单元，使用短事务分批；每个区段记录状态、游标、计数与错误，不要求整任务原子。失败不回收已完成区段，任务可继续为 `partial`，失败区段可重试。
+- 重算按有界事件批使用短事务，并推进 job 级游标；每个时间轴区段只记录计数与状态，不要求整任务原子。失败不回收已完成批次，任务标记 `failed` 后可重试；更晚的 `pricing_version` 将任务标记 `superseded`，已完成区段结果保留。
 
 ## Considered Options
 

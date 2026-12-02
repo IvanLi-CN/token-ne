@@ -18,7 +18,7 @@
 - **Pricing version**: 模型级单调递增计数器，用于判断重算任务是否被新编辑取代。
 - **Billing model**: 选择价格时间轴的模型；`resolved_model` 非空时只认它，否则用 `requested_model`。
 - **Cost recalculation** / **Recalculation batch** / **Recalculation job** / **Recalculation segment result**: 异步费用重写的执行单元与结果粒度。
-- Interfaces: `GET /api/models`、`GET /api/prices`、`GET|PUT /api/models/{model_id}/price-timeline`、`GET|PUT /api/upstreams/{upstream_id}/models/{model_id}/price-timeline`、`POST /api/pricing/recalc`、`GET /api/pricing/recalc/batches`、`GET /api/pricing/recalc/jobs/{job_id}`、取消与重试端点。core 的 `/internal/v1` 契约不变。
+- Interfaces: `GET /api/models`、`GET /api/prices`、`GET|PUT /api/models/{model_id}/price-timeline`、`GET|PUT /api/upstreams/{upstream_id}/models/{model_id}/price-timeline`、`POST /api/pricing/recalc`、`GET /api/pricing/recalc/batches`、`GET /api/pricing/recalc/batches/{batch_id}`、取消与重试端点。core 的 `/internal/v1` 契约不变。
 
 ## Requirements
 
@@ -66,16 +66,16 @@
 - Recalculation MUST run asynchronously from a persistent queue with one running child job globally; all other child jobs MUST queue.
 - A manual request MUST create one **Recalculation batch** with one child job per selected model. The selector MUST support one model, multiple models, and all models; `all_models` MUST snapshot the current model list at creation.
 - A child job MUST carry model, half-open time range, force flag, target **Pricing version**, status, and per-segment results.
-- Unknown model IDs MUST return `422`; a selected model with no gateway usage MUST become a `skipped` child with reason `no_gateway_usage`; a model deleted after batch creation MUST become `skipped` with `model_not_found`.
+- Unknown model IDs MUST return `422`; a selected model with no gateway usage completes with zero scanned/updated counts; a model deleted after batch creation is marked `superseded`.
 - Automatic batches MUST be enqueued after any effective timeline change: global price save, upstream override create/update/remove, quote application, insert/remove/drag, and price edit. Lock-only changes, quote fetch, feature switches, and model creation MUST NOT enqueue.
 - A child job MUST select candidate events by `resolved_model = :model OR (resolved_model IS NULL AND requested_model = :model)`, `occurred_at` in range, and `source = 'gateway'`.
 - For each event, the job MUST compute the expected segment and revision from the target timeline snapshot. It MUST update `cost_usd` and `price_revision_id` only when the stored revision differs from the expected revision.
 - When the expected revision is null, the default MUST preserve the stored cost; `force` MUST set cost and revision to null.
-- Recalculation MUST NOT be one transaction. It MUST process effective pricing intervals as work units, further split large intervals into bounded batches with short transactions, and record status, cursor, scanned/updated/skipped/unknown counts, error, and attempts per segment.
-- A failure MUST NOT roll back completed segments; the batch MUST continue or end `partial`, and failed segments MUST be retryable.
-- A newer **Pricing version** MUST supersede a queued or running child at the next segment boundary; the remaining segments MUST be marked `superseded`.
+- Recalculation MUST NOT be one transaction. It MUST process bounded event batches with short transactions, advance a job-level cursor, and record scanned/updated/skipped/unknown counts on both the job and each timeline segment.
+- A failure MUST NOT roll back completed event batches; the job is marked `failed`, completed segment rows keep their counters, and retry resumes from a reset cursor.
+- A newer **Pricing version** MUST supersede a queued or running child at the next batch boundary; the job is marked `superseded` and completed segment results are preserved.
 - Automatic child jobs for the same model and overlapping or adjacent ranges MAY be coalesced while pending; manual child jobs MUST NOT be coalesced.
-- Cancelling a batch MUST cancel pending children; a running child MUST stop at the next segment boundary.
+- Cancelling a batch MUST cancel pending children; a running child MUST stop at the next event-batch boundary.
 - Inputs: model selection, range, force flag, target pricing version.
 - Outputs: batches, child jobs, per-segment results, and updated usage costs.
 - covers: `../../prd.md#fr-20-价格管理`, `../../prd.md#fr-22-模型管理与用量归因`
@@ -104,11 +104,11 @@
 
 ### REQ-PTL-007
 
-- Migration MUST build each profile's initial timeline from existing `price_revisions.created_at`, ordered per profile; adjacent revisions with identical billing MUST be merged; the latest segment MUST be open-ended.
+- Migration MUST build each profile's initial timeline from existing `price_revisions.created_at`, ordered per profile; adjacent revisions with identical billing MAY remain separate and are merged by readers; the latest segment MUST be open-ended.
 - The period before the earliest revision MUST be an unpriced gap; phase-one revisions whose `created_at` is the migration time MUST NOT invent earlier history.
 - Migration MUST NOT add columns to `usage_events` or backfill a per-row pricing version or billing model; legacy rows MUST be identified by stored revision mismatch.
 - Deployment MUST NOT automatically enqueue a mass recalculation; a one-time manual "repair all history" batch MUST be available.
-- Deleting a model MUST delete its timelines and retain its `price_revisions`; deleting an upstream MUST retain that upstream's override timelines because historical usage may still need them.
+- Deleting a model MUST retain its `price_revisions` and historical timelines; deleting an upstream MUST retain that upstream's override timelines because historical usage may still need them. Timelines intentionally do not cascade with live model/upstream rows.
 - Inputs: existing `price_revisions`, `models`, `model_prices`, `usage_events`.
 - Outputs: initial timelines, retained revisions, and a manual repair path.
 - covers: `../../prd.md#fr-20-价格管理`
@@ -141,7 +141,7 @@
 
 - Every effective timeline version, timeline edit, quote application, recalculation batch/job/segment outcome, cancellation, and retry MUST write an audit fact.
 - Timeline writes MUST use optimistic concurrency; quote application MUST recheck the baseline under transaction; recalculation MUST pin a target pricing version and MUST NOT hold a table-wide lock across segments.
-- A superseded job MUST leave completed segment results intact and mark remaining work.
+- A superseded job MUST leave completed segment results intact and stop further work.
 - Inputs: actor, model, profile scope, timeline version, batch/job/segment identifiers, outcome.
 - Outputs: audit facts and concurrency-safe state transitions.
 - covers: `../../prd.md#fr-22-模型管理与用量归因`
@@ -170,7 +170,7 @@
 
 - Method: recalculation integration tests covering the single-worker queue, batch and child creation, single/multiple/all model selection, skipped reasons, revision comparison, gap and force behavior, per-segment results, retry, cancellation, restart, and supersession.
 - covers: `REQ-PTL-004`
-- Pass condition: only one child job runs at a time; a multi-model request creates one child per model under one batch; `all_models` snapshots the model list; unknown IDs return `422`; no-usage and deleted models are skipped with the named reason; only revision mismatches are updated; a gap preserves the stored cost unless `force`; completed segments survive failure; a newer pricing version marks remaining work `superseded`; a cancelled batch stops pending children and lets the running child finish its current segment.
+- Pass condition: only one child job runs at a time; a multi-model request creates one child per model under one batch; `all_models` snapshots the model list; unknown IDs return `422`; no-usage completes with zero counts and deleted models are superseded; only revision mismatches are updated; a gap preserves the stored cost unless `force`; completed segments survive failure; a newer pricing version marks the job `superseded` while completed segment results remain; a cancelled batch stops pending children and lets the running child finish its current event batch.
 
 ### VER-PTL-005
 

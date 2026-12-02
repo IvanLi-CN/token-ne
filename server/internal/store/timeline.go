@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const timelineEditTolerance = 5 * time.Minute
@@ -34,7 +35,7 @@ var (
 type TimelineSegment struct {
 	ID              string     `json:"id,omitempty"`
 	ValidFrom       time.Time  `json:"valid_from"`
-	ValidTo         *time.Time `json:"valid_to,omitempty"`
+	ValidTo         *time.Time `json:"valid_to"`
 	PriceRevisionID string     `json:"price_revision_id"`
 	Source          string     `json:"source,omitempty"`
 	SourceID        *string    `json:"source_id,omitempty"`
@@ -48,7 +49,7 @@ type TimelineSegment struct {
 type PriceTimeline struct {
 	ID             string            `json:"id"`
 	ModelID        string            `json:"model_id"`
-	UpstreamID     *string           `json:"upstream_id,omitempty"`
+	UpstreamID     *string           `json:"upstream_id"`
 	Scope          string            `json:"scope"`
 	Version        int64             `json:"version"`
 	PricingVersion int64             `json:"pricing_version"`
@@ -71,6 +72,7 @@ type TimelineSegmentInput struct {
 type timelineQueryer interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 	Query(context.Context, string, ...any) (pgx.Rows, error)
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
 const timelineSegmentColumns = `s.id::text,s.valid_from,s.valid_to,r.id::text,
@@ -149,15 +151,16 @@ func attachModelTimeline(ctx context.Context, q timelineQueryer, m *Model) error
 		return err
 	}
 	m.TimelineVersion = t.Version
-	if m.BillingState != nil {
-		m.BillingState.PricingVersion = t.PricingVersion
-		m.BillingState.NextChangeAt = t.NextChange
-		m.BillingState.SegmentCount = len(t.Segments)
-		if t.Current != nil {
-			m.BillingState.EffectiveFrom = &t.Current.ValidFrom
-		} else {
-			m.BillingState.EffectiveFrom = nil
-		}
+	if m.BillingState == nil {
+		m.BillingState = &PriceRevisionState{}
+	}
+	m.BillingState.PricingVersion = t.PricingVersion
+	m.BillingState.NextChangeAt = t.NextChange
+	m.BillingState.SegmentCount = len(t.Segments)
+	if t.Current != nil {
+		m.BillingState.EffectiveFrom = &t.Current.ValidFrom
+	} else {
+		m.BillingState.EffectiveFrom = nil
 	}
 	m.CurrentPrice = t.Current
 	m.NextChange = t.NextChange
@@ -189,7 +192,6 @@ func attachModelTimeline(ctx context.Context, q timelineQueryer, m *Model) error
 		}
 	} else {
 		m.Billing = Billing{}
-		m.BillingState = nil
 	}
 	return nil
 }
@@ -217,8 +219,10 @@ from price_timelines t order by t.model_id,t.upstream_id nulls first`)
 		keys = append(keys, k)
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, err
 	}
+	rows.Close()
 	out := make([]PriceTimeline, 0, len(keys))
 	for _, k := range keys {
 		t, err := readTimeline(ctx, s.Pool, k.model, k.upstream)
@@ -256,8 +260,10 @@ from price_timelines where model_id=$1 order by upstream_id nulls first`, modelI
 		upstreams = append(upstreams, up)
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, err
 	}
+	rows.Close()
 	out := make([]TimelineState, 0, len(upstreams))
 	for _, up := range upstreams {
 		t, err := readTimeline(ctx, s.Pool, modelID, up)
@@ -290,6 +296,79 @@ func mergeTimelineSegments(in []TimelineSegment) []TimelineSegment {
 		out = append(out, seg)
 	}
 	return out
+}
+
+// sameTimelineInputs reports an identical timeline. A no-op publish must not
+// create a version, bump pricing_version, or enqueue a recalculation.
+func sameTimelineInputs(in []TimelineSegmentInput, cur []TimelineSegment) bool {
+	if len(in) != len(cur) {
+		return false
+	}
+	for i := range in {
+		if !in[i].ValidFrom.Equal(cur[i].ValidFrom) || !sameBilling(in[i].Billing, cur[i].Billing) || in[i].Locked != cur[i].Locked {
+			return false
+		}
+		if (in[i].ValidTo == nil) != (cur[i].ValidTo == nil) {
+			return false
+		}
+		if in[i].ValidTo != nil && !in[i].ValidTo.Equal(*cur[i].ValidTo) {
+			return false
+		}
+	}
+	return true
+}
+
+// lockOnlyTimelineInputs reports a change that only flips profile lock flags.
+// The lock is profile metadata, so it is persisted without creating a price
+// timeline version or a recalculation job.
+func lockOnlyTimelineInputs(in []TimelineSegmentInput, cur []TimelineSegment) bool {
+	if len(in) != len(cur) {
+		return false
+	}
+	changed := false
+	for i := range in {
+		if !in[i].ValidFrom.Equal(cur[i].ValidFrom) || !sameBilling(in[i].Billing, cur[i].Billing) {
+			return false
+		}
+		if (in[i].ValidTo == nil) != (cur[i].ValidTo == nil) {
+			return false
+		}
+		if in[i].ValidTo != nil && !in[i].ValidTo.Equal(*cur[i].ValidTo) {
+			return false
+		}
+		if in[i].Locked != cur[i].Locked {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// applyTimelineLockOnly writes lock flags onto the existing revision rows and
+// the compatibility pointer without publishing a new version.
+func applyTimelineLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, cur []TimelineSegment, in []TimelineSegmentInput, now time.Time) error {
+	for i := range cur {
+		if cur[i].Locked == in[i].Locked {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `update price_revisions set locked=$2 where id=$3`, cur[i].PriceRevisionID, in[i].Locked); err != nil {
+			return normalize(err)
+		}
+		cur[i].Locked = in[i].Locked
+	}
+	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, cur, now)
+}
+
+// applyCurrentLockOnly updates the revision backing the segment covering now.
+func applyCurrentLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, current *TimelineSegment, locked bool, now time.Time) error {
+	if current == nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `update price_revisions set locked=$2 where id=$3`, current.PriceRevisionID, locked); err != nil {
+		return normalize(err)
+	}
+	seg := *current
+	seg.Locked = locked
+	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, []TimelineSegment{seg}, now)
 }
 
 func deriveTimelineWindow(t *PriceTimeline, now time.Time) {
@@ -579,6 +658,12 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		if strings.TrimSpace(reason) == "" {
 			reason = "timeline published"
 		}
+		var one int
+		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", modelID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return normalize(err)
+		}
 		var timelineID, scope string
 		var current int64
 		var upstreamArg any
@@ -605,10 +690,27 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		if err != nil {
 			return err
 		}
+		cur := mergeTimelineSegments(raw)
+		if sameTimelineInputs(segs, cur) {
+			out, err = readTimeline(ctx, tx, modelID, upstreamID)
+			return err
+		}
+		if lockOnlyTimelineInputs(segs, cur) {
+			for i := range cur {
+				if cur[i].Locked && cur[i].Locked != segs[i].Locked && !confirm {
+					return ErrPriceProfileLocked
+				}
+			}
+			if err := applyTimelineLockOnly(ctx, tx, modelID, upstreamID, cur, segs, now); err != nil {
+				return err
+			}
+			out, err = readTimeline(ctx, tx, modelID, upstreamID)
+			return err
+		}
 		// Locked segments still require explicit confirmation regardless of
 		// whether history is being rewritten.
 		lockedChanged := false
-		for _, old := range raw {
+		for _, old := range cur {
 			if !old.Locked {
 				continue
 			}
@@ -631,7 +733,14 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 			// Historical segments and the part of the current segment before now
 			// cannot be rewritten. The current segment may only be truncated at or
 			// after now.
-			for _, old := range raw {
+			if len(cur) > 0 {
+				for _, next := range segs {
+					if next.ValidFrom.Before(cur[0].ValidFrom) {
+						return ErrTimelineHistory
+					}
+				}
+			}
+			for _, old := range cur {
 				if old.ValidFrom.After(now) {
 					continue
 				}

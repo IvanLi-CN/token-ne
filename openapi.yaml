@@ -1297,6 +1297,8 @@ paths:
           $ref: "#/components/responses/AdminForbidden"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -1314,6 +1316,10 @@ paths:
             schema:
               $ref: "#/components/schemas/PriceTimelineInput"
       responses:
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
         "200":
           description: 新时间轴版本
           content:
@@ -1357,6 +1363,8 @@ paths:
           $ref: "#/components/responses/AdminForbidden"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -1374,6 +1382,10 @@ paths:
             schema:
               $ref: "#/components/schemas/PriceTimelineInput"
       responses:
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
         "200":
           description: 新时间轴版本
           content:
@@ -1436,6 +1448,10 @@ paths:
             schema:
               $ref: "#/components/schemas/PricingRecalcRequest"
       responses:
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
         "202":
           description: 已排队
           content:
@@ -1446,8 +1462,6 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
-        "404":
-          $ref: "#/components/responses/AdminNotFound"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
         "500":
@@ -4358,6 +4372,7 @@ components:
                     type: boolean
     PricingRecalcRequest:
       type: object
+      description: models 与 all_models=true 互斥；非 all_models 时 models 至少一项；from_at 必须早于 to_at。
       properties:
         models:
           type: array
@@ -5375,7 +5390,7 @@ components:
           format: date-time
     RequestSummary:
       type: object
-      required: [event_id, request_id, occurred_at, outcome, attempt_count]
+      required: [event_id, request_id, occurred_at, outcome, attempt_count, request_count]
       properties:
         event_id:
           type: string
@@ -5432,6 +5447,9 @@ components:
         outcome:
           type: string
           enum: [success, upstream_error, local_error, client_disconnected, aborted]
+        request_count:
+          type: integer
+          description: 网关事件为 1；导入的小时 rollup 桶为其代表的请求数。
         attempt_count:
           type: integer
         ttft_ms:

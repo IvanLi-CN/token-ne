@@ -1008,11 +1008,12 @@ kbd {
 /* Keep short controls (notably switches) centered in the same 44px control
    row as inputs, regardless of the field's own label/hint height. */
 .field-control {
-  display: flex;
-  align-items: center;
+  display: grid;
+  align-content: center;
   min-height: 44px;
 }
 .field-control > .switch {
+  justify-self: start;
   margin-top: 0;
 }
 .login-panel form > .button {

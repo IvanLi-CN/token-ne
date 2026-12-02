@@ -121,7 +121,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 第二期用量事实同时保留 `requested_model`、`resolved_model`、`upstream_model`、`upstream_id`、`price_revision_id`，以及产生终态那一次尝试的 `egress_mode` 和 `egress_proxy_id`。
 - 用量事实同时保留可选 `prompt_cache_key`，只用于实时会话聚合；空串归一化为 `null`，超长截断到 256 字符；它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 非空时费用模型归属只认它，只有缺失时才使用 `requested_model`；没有覆盖该时刻的价格区段时费用为 `null` 并告警，不得因此丢弃事件。价格时间轴与重算见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
-- `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。
+- `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。请求列表与详情返回 `request_count`：网关事件为 1，导入的小时 rollup 桶为其代表的请求数；Web 对导入行标注“小时汇总桶”。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
 - 价格按 `occurred_at` 的时间轴区段选择；保存价格不直接改写历史费用，历史费用由异步重算任务按修订比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，接口与批次契约见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
 

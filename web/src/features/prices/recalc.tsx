@@ -2,10 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure } from "../../components/field-errors";
-import { Button, StatusBadge } from "../../components/primitives";
+import { Button, StatusBadge, Switch } from "../../components/primitives";
 import { pricesApi, type RecalcBatch } from "../../lib/api";
 import { formatTime } from "../../lib/format";
-import { errorMessage } from "../models/management";
+import { queryKeys } from "../../lib/query-client";
+import { errorMessage, Field } from "../models/management";
 
 const statusTone = {
   queued: "neutral",
@@ -35,7 +36,7 @@ function progress(batch: RecalcBatch) {
 export function RecalcPanel() {
   const client = useQueryClient();
   const batches = useQuery({
-    queryKey: ["pricing-recalc-batches"],
+    queryKey: queryKeys.recalcBatches,
     queryFn: ({ signal }) => pricesApi.recalcBatches(signal),
     refetchInterval: (query) =>
       query.state.data?.some((batch) => batch.status === "queued" || batch.status === "running")
@@ -45,18 +46,41 @@ export function RecalcPanel() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
+  const [allModels, setAllModels] = useState(true);
+  const [modelIds, setModelIds] = useState("");
+  const [fromAt, setFromAt] = useState("");
+  const [toAt, setToAt] = useState("");
+  const [force, setForce] = useState(false);
   const recent = (batches.data ?? []).slice(0, 5);
 
   async function refresh() {
-    await client.invalidateQueries({ queryKey: ["pricing-recalc-batches"] });
+    await client.invalidateQueries({ queryKey: queryKeys.recalcBatches });
   }
 
-  async function runAll() {
+  async function runBatch() {
     if (pending) return;
+    const models = modelIds
+      .split(/[,\s]+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (!allModels && models.length === 0) {
+      setError(new Error("请至少选择一个模型，或改为全部模型"));
+      return;
+    }
+    if (fromAt && toAt && new Date(fromAt) >= new Date(toAt)) {
+      setError(new Error("结束时间必须晚于开始时间"));
+      return;
+    }
     setPending(true);
     setError(undefined);
     try {
-      await pricesApi.recalc({ all_models: true });
+      await pricesApi.recalc({
+        all_models: allModels,
+        models: allModels ? undefined : models,
+        from_at: fromAt ? new Date(fromAt).toISOString() : null,
+        to_at: toAt ? new Date(toAt).toISOString() : null,
+        force,
+      });
       setConfirmOpen(false);
       await refresh();
     } catch (failure) {
@@ -104,20 +128,20 @@ export function RecalcPanel() {
           </p>
         </div>
         <Button className="rounded-xl" onClick={() => setConfirmOpen(true)} disabled={pending}>
-          全量重算
+          新建重算批次
         </Button>
       </div>
       {batches.isError && (
         <div className="flex flex-col gap-2">
-          <FieldFailure error={errorMessage(batches.error)} />
+          <FieldFailure error={batches.error} />
           <Button variant="secondary" onClick={() => void batches.refetch()}>
             重试
           </Button>
         </div>
       )}
-      <FieldFailure error={errorMessage(error)} />
+      <FieldFailure error={error} />
       <div className="mt-4 flex flex-col gap-3">
-        {recent.length === 0 && !batches.isPending && (
+        {recent.length === 0 && !batches.isPending && !batches.isError && (
           <p className="muted text-sm">暂无重算批次。修改时间轴后会自动出现，也可以全量重算。</p>
         )}
         {recent.map((batch) => {
@@ -242,13 +266,60 @@ export function RecalcPanel() {
             setError(undefined);
           }
         }}
-        title="重算全部模型的历史费用？"
-        description="会为所有模型排队重算网关来源的用量，按当前价格时间轴重新计算 cost_usd 与 price_revision_id。导入历史不在范围内。"
+        title="新建历史费用重算批次"
+        description="按当前价格时间轴重算网关来源的 cost_usd 与 price_revision_id。导入历史默认不参与；force 会清空无法定价的事件。"
         pending={pending}
         error={errorMessage(error)}
-        confirmLabel="确认全量重算"
-        onConfirm={() => void runAll()}
-      />
+        confirmLabel="创建批次"
+        onConfirm={() => void runBatch()}
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3">
+            <span>全部模型</span>
+            <Switch
+              checked={allModels}
+              label="全部模型"
+              onChange={setAllModels}
+              disabled={pending}
+            />
+          </div>
+          {!allModels && (
+            <Field label="模型 ID" hint="多个模型用逗号或空格分隔">
+              <input
+                className="input rounded-xl"
+                value={modelIds}
+                onChange={(event) => setModelIds(event.target.value)}
+                disabled={pending}
+                placeholder="model-a, model-b"
+              />
+            </Field>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="开始时间">
+              <input
+                className="input rounded-xl"
+                type="datetime-local"
+                value={fromAt}
+                onChange={(event) => setFromAt(event.target.value)}
+                disabled={pending}
+              />
+            </Field>
+            <Field label="结束时间">
+              <input
+                className="input rounded-xl"
+                type="datetime-local"
+                value={toAt}
+                onChange={(event) => setToAt(event.target.value)}
+                disabled={pending}
+              />
+            </Field>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span>强制重算（包含无法按当前区段定价的事件）</span>
+            <Switch checked={force} label="强制重算" onChange={setForce} disabled={pending} />
+          </div>
+        </div>
+      </ConfirmDialog>
     </section>
   );
 }

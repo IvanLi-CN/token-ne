@@ -2,11 +2,13 @@
 -- A timeline is the authoritative price history for one model scope. The
 -- global timeline has no upstream; each upstream override has its own timeline.
 -- Segments are immutable within a version: publishing a change creates a new
--- version and copies the untouched segments forward.
+-- version and copies the untouched segments forward. Timelines retain
+-- historical price facts after a model or upstream is deleted and intentionally
+-- do not cascade with the live entities.
 create table price_timelines (
   id uuid primary key,
-  model_id text not null references models(model_id) on delete cascade,
-  upstream_id uuid references upstreams(id) on delete cascade,
+  model_id text not null,
+  upstream_id uuid,
   scope text not null check (
     (scope = 'global' and upstream_id is null) or
     (scope = 'upstream' and upstream_id is not null)

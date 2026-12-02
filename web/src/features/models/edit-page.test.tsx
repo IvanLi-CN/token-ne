@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
@@ -54,10 +54,19 @@ function response(body: unknown) {
   });
 }
 function mount() {
+  let enabled = true;
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => {
-      if (url === "/api/models/example") return Promise.resolve(response(model));
+    vi.fn((url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (url === "/api/models/example" && init?.method === "PUT") {
+        enabled = false;
+        return Promise.resolve(response({ ...model, enabled }));
+      }
+      if (url === "/api/models/example") {
+        return Promise.resolve(response({ ...model, enabled }));
+      }
       if (url === "/api/models/example/price-timeline") return Promise.resolve(response(timeline));
       return Promise.resolve(response({ data: [] }));
     }),
@@ -73,6 +82,7 @@ function mount() {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return calls;
 }
 afterEach(() => {
   cleanup();
@@ -88,5 +98,16 @@ describe("model edit page", () => {
     expect(await screen.findByRole("button", { name: "从现在插入新价格" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByLabelText("模型 ID")).toHaveProperty("value", "example");
+  });
+
+  it("saves only the enabled metadata field", async () => {
+    const calls = mount();
+    await screen.findByRole("heading", { name: "模型元数据" });
+    fireEvent.click(screen.getByRole("switch", { name: "启用模型" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存模型元数据" }));
+    await waitFor(() => {
+      const put = calls.find((call) => call.init?.method === "PUT");
+      expect(put?.init?.body).toBe(JSON.stringify({ enabled: false }));
+    });
   });
 });

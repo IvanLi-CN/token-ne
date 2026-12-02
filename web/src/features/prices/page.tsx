@@ -27,6 +27,7 @@ function PriceSections() {
     await Promise.all([
       client.invalidateQueries({ queryKey: queryKeys.prices }),
       client.invalidateQueries({ queryKey: queryKeys.models }),
+      client.invalidateQueries({ queryKey: queryKeys.recalcBatches }),
     ]);
   };
   const error = models.isError

@@ -10,14 +10,16 @@
 
 ## Implementation Coverage
 
-- Requirement coverage: `REQ-PTL-001` 到 `REQ-PTL-010` 的核心路径已实现；逐项映射如下。
-- `REQ-PTL-001` / `REQ-PTL-002`: `server/migrations/00024_price_timeline.sql` 新增时间轴、版本、区段与重算表；按 `price_revisions.created_at` 回填现有修订，首段前保留空洞。
-- `REQ-PTL-003` / `REQ-PTL-004`: `server/internal/store/timeline.go` 提供时间轴读取、合并、版本发布、历史不可改写校验、当前区段兼容缓存同步；`SaveModel`、`SaveUpstreamPrice`、`DeleteUpstreamPrice` 与报价应用都写入时间轴。
-- `REQ-PTL-005`: `server/internal/store/usage_ingest.go` 在摄入事务内按 `occurred_at` 选择覆盖区段或全局区段；空洞保留未知费用，不丢弃事件。
-- `REQ-PTL-006` / `REQ-PTL-007`: `server/internal/store/recalc.go` 实现批次、每模型任务、每区段结果、游标恢复、取消/重试、`pricing_version` 取代判断；仅处理 `source='gateway'`。历史改写通过 `confirm_history=true` 显式放行，并强制排队重算。
-- `REQ-PTL-008`: `server/internal/httpapi/price_timeline.go`、`recalc.go` 与 `server/internal/httpapi/router.go` 提供时间轴读写、时间轴列表、重算批次创建/查询/取消/重试；`openapi.yaml` 与 `docs/api.md` 已同步。报价同时记录 `base_timeline_version`，应用前重检时间轴版本与当前修订。
-- `REQ-PTL-009`: `web/src/features/prices/timeline.tsx` 提供全局/上游时间轴抽屉，并可通过 `inline` 复用为模型编辑页内联编辑器；`web/src/pages/system-models/edit.tsx` 提供独立模型编辑页，模型清单的“编辑”入口改为页面链接；`recalc.tsx` 提供批次面板与区段结果。
-- `REQ-PTL-010`: `web/src/features/prices/profiles.tsx` 展示当前生效区段、下一次变更与空洞；`web/src/demo/mock` 提供无后端演示数据。
+- Requirement coverage: `REQ-PTL-001` 到 `REQ-PTL-010` 的实现映射如下。
+- `REQ-PTL-001` / `REQ-PTL-007`: `server/migrations/00024_price_timeline.sql` 新增时间轴、版本、区段与重算表；按 `price_revisions.created_at` 回填现有修订，首段前保留空洞；读取时合并相邻相同价格块，数据库保留原始修订边界。
+- `REQ-PTL-002`: `server/internal/store/timeline.go` 提供时间轴读取、版本发布、历史不可改写校验与当前区段兼容缓存同步；no-op 与 lock-only 保存不写版本、不 bump `pricing_version`、不排队重算。
+- `REQ-PTL-003`: `server/internal/store/usage_ingest.go` 严格以非空 `resolved_model` 作为计费模型，只有空值使用 `requested_model`；按 `occurred_at` 选择覆盖区段或全局区段，空洞保留未知费用，不丢弃事件；空 upstream 时间轴视为 tombstone，回落全局。
+- `REQ-PTL-004` / `REQ-PTL-010`: `server/internal/store/recalc.go` 实现批次、每模型任务、每区段结果、job 级游标恢复、取消/重试、租约/取消 fencing、`pricing_version` 取代判断；仅处理 `source='gateway'`。历史改写通过 `confirm_history=true` 显式放行，并强制排队重算。
+- `REQ-PTL-005`: `GET /api/models` 与 `GET /api/prices` 以时间轴为权威读路径；空洞时清零兼容价格但保留 `billing_state` 的定价版本、区段数和下一次变更。
+- `REQ-PTL-006`: `server/internal/store/price_quotes.go` 以上游时间轴版本与当前区段修订作为报价基线；删除 override 后保留的时间轴不再导致永久 stale，应用前重检版本与修订。
+- `REQ-PTL-008`: `server/internal/httpapi/price_timeline.go`、`recalc.go` 与 `server/internal/httpapi/router.go` 提供时间轴读写、时间轴列表、重算批次创建/查询/取消/重试；`web/src/features/prices/timeline.tsx` 提供抽屉与内联编辑器，`recalc.tsx` 提供单/多/全部模型、范围、force 的批次面板。
+- `REQ-PTL-009`: `/api/usage/sources` 使用 `sum(request_count)`，breakdown 按 `sum(request_count)` 排序，请求列表/详情暴露 `request_count`，尝试与延迟均值只统计 `source='gateway'`。
+
 
 - Schema compatibility: `models.billing_revision_id` 与 `model_prices.price_revision_id` 保留为当前区段兼容缓存；`price_revisions` 保持不可变。读取路径在兼容缓存比时间轴更新时短暂保留旧写路径的值，下一次时间轴写入时收敛。
 - Migration behavior: 迁移按修订创建时间生成区段；相邻相同 `Billing` 在 API 读取时合并，数据库保留原始修订边界以保留审计身份。最新段开放结束，首段之前为空洞；部署不自动全量重算。
@@ -45,7 +47,7 @@
 
 ## Related Changes
 
-- None
+- 见 `./HISTORY.md` 的 Related Changes：`docs/prd.md`、`docs/DESIGN.md`、`docs/architecture.md`、`docs/api.md`、`docs/protocol.md`、`docs/feasibility.md`、`openapi.yaml`、`docs/specs/model-upstream-management/SPEC.md`、`docs/specs/usage-analytics/HISTORY.md` 与 ADR 0026。
 
 ## References
 

@@ -68,6 +68,10 @@ func (p recalcAPI) create(w http.ResponseWriter, r *http.Request) {
 	id, e := p.repo.EnqueuePricingRecalc(r.Context(), auditFor(r, "pricing.recalc", "pricing_recalc", ""),
 		"manual", in.Models, in.AllModels, in.FromAt, in.ToAt, in.Force)
 	if e != nil {
+		if errors.Is(e, store.ErrNotFound) {
+			fail(w, r, 422, "validation_failed", "invalid recalculation request", detail("models", "one or more model IDs do not exist"))
+			return
+		}
 		recalcError(w, r, e)
 		return
 	}

@@ -346,7 +346,7 @@ func decodeObject(w http.ResponseWriter, r *http.Request, obj map[string]json.Ra
 			}
 		}
 	}
-	if models, ok := obj["models"]; ok {
+	if models, ok := obj["models"]; ok && strings.HasPrefix(r.URL.Path, "/api/upstreams") {
 		var capabilities []map[string]json.RawMessage
 		if err := json.Unmarshal(models, &capabilities); err != nil {
 			fail(w, r, 400, "malformed_request", "models must be an array of capability objects", detail("models", "invalid capability set"))

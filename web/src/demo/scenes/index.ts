@@ -12,6 +12,7 @@ export const sceneIds = [
   "live",
   "requests",
   "models",
+  "models-edit",
   "upstreams",
   "upstreams-new",
   "upstreams-edit",
@@ -48,6 +49,12 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   live: { label: "实时", path: "/live", summary: "实时通道、在途请求与运行态" },
   requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
   models: { label: "模型", path: "/system/models", summary: "系统模型清单与启停" },
+  "models-edit": {
+    label: "编辑模型",
+    path: "/system/models/demo-scene-atlas/edit",
+    match: "/system/models/:model_id/edit",
+    summary: "模型元数据与全局价格时间轴",
+  },
   upstreams: { label: "Upstreams", path: "/upstreams", summary: "上游列表与连通性测试" },
   "upstreams-new": { label: "创建上游", path: "/upstreams/new", summary: "创建上游抽屉" },
   "upstreams-edit": {
@@ -235,6 +242,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   live: livePresets,
   requests: [plain],
   models: [plain],
+  "models-edit": [plain],
   upstreams: [plain],
   "upstreams-new": [
     modelFetch,

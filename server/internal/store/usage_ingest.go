@@ -78,7 +78,9 @@ func (p priceProfile) segmentAt(at time.Time) (priceProfile, bool) {
 // global gap returns false so the event stays a fact with unknown cost.
 func (p priceProfile) effectiveAt(at time.Time, upstreamID *string) (priceProfile, bool) {
 	if upstreamID != nil {
-		if override, ok := p.Overrides[*upstreamID]; ok {
+		// An empty override is a tombstone left by deleting a future-only
+		// override. It must not mask the global timeline.
+		if override, ok := p.Overrides[*upstreamID]; ok && len(override.Segments) > 0 {
 			if effective, covered := override.segmentAt(at); covered {
 				return effective, true
 			}
@@ -354,18 +356,17 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 		if e.CoreVersion != nil && slices.Contains(knownVersions, *e.CoreVersion) {
 			obs.VersionLabel = *e.CoreVersion
 		}
+		// A non-null resolved model is the billing identity even when it no
+		// longer exists in the current configuration. Only a missing resolved
+		// model falls back to the requested alias.
 		modelID := e.RequestedModel
 		if e.ResolvedModel != nil {
-			if _, ok := prices[*e.ResolvedModel]; ok {
-				modelID = e.ResolvedModel
-			} else {
-				slog.WarnContext(ctx, "resolved model is not in current configuration; attributing cost to the requested model", "event_id", e.EventID, "resolved_model", *e.ResolvedModel)
-			}
+			modelID = e.ResolvedModel
 		}
 		var revisionID *string
 		if modelID != nil {
+			obs.ModelLabel = *modelID
 			if price, ok := prices[*modelID]; ok {
-				obs.ModelLabel = *modelID
 				if effective, covered := price.effectiveAt(e.OccurredAt, e.UpstreamID); covered {
 					u := cost.Usage{
 						TextInput: e.TextInputTokens, TextOutput: e.TextOutputTokens,

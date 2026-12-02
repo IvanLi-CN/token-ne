@@ -540,7 +540,9 @@ export function PriceProfilesSection({
                       >
                         时间轴
                       </Button>
-                      <Link to="/system/models#models">在清单中编辑</Link>
+                      <Link to={`/system/models/${encodeURIComponent(row.model.model_id)}/edit`}>
+                        编辑模型与时间轴
+                      </Link>
                     </ActionGroup>
                   ) : (
                     <ActionGroup>
@@ -556,8 +558,12 @@ export function PriceProfilesSection({
                       >
                         时间轴
                       </Button>
-                      <Button variant="secondary" onClick={() => setEditor(row.profile)}>
-                        编辑
+                      <Button
+                        variant="secondary"
+                        disabled={row.profile.pricing_gap}
+                        onClick={() => setEditor(row.profile)}
+                      >
+                        {row.profile.pricing_gap ? "用时间轴补价" : "编辑"}
                       </Button>
                       <RemoveOverride
                         profile={row.profile}

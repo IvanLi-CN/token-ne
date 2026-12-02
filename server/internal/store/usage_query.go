@@ -132,6 +132,9 @@ type RequestSummary struct {
 	DownstreamKeyName *string `json:"downstream_key_name"`
 	// Source distinguishes gateway events from imported history.
 	Source string `json:"source"`
+	// RequestCount is 1 for gateway events and N for an imported hourly rollup
+	// bucket; it is the source of the request totals.
+	RequestCount int64 `json:"request_count"`
 	// TotalTokens and CostUSD are the row's totals. The token dimensions stay on
 	// RequestDetail; the request list and the live trend need only these two.
 	TotalTokens *int64   `json:"total_tokens"`
@@ -245,14 +248,14 @@ func (s *Store) UsageOverview(ctx context.Context, r UsageRange) (UsageOverview,
 	var v UsageOverview
 	where, args := r.window(1)
 	err := s.Pool.QueryRow(ctx, `select `+usageTotals+`,
- percentile_disc(0.95) within group (order by duration_ms),
- percentile_disc(0.95) within group (order by ttft_ms),
- percentile_disc(0.5) within group (order by duration_ms),
- count(duration_ms),
- percentile_disc(0.5) within group (order by ttft_ms),
- count(ttft_ms),
- avg(ttft_ms)::float8,
- avg(attempt_count)::float8
+ percentile_disc(0.95) within group (order by duration_ms) filter (where source='gateway'),
+ percentile_disc(0.95) within group (order by ttft_ms) filter (where source='gateway'),
+ percentile_disc(0.5) within group (order by duration_ms) filter (where source='gateway'),
+ count(duration_ms) filter (where source='gateway'),
+ percentile_disc(0.5) within group (order by ttft_ms) filter (where source='gateway'),
+ count(ttft_ms) filter (where source='gateway'),
+ avg(ttft_ms)::float8 filter (where source='gateway'),
+ avg(attempt_count)::float8 filter (where source='gateway')
  from usage_events where `+where, args...).Scan(
 		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples,
 			&v.AvgTTFT, &v.AvgAttempts)...)
@@ -310,7 +313,7 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 	}
 	where, args := r.window(1)
 	rows, err := s.Pool.Query(ctx, `select coalesce(`+column+`,'unknown') as key,`+usageTotals+
-		` from usage_events where `+where+` group by 1 order by count(*) desc,key`, args...)
+		` from usage_events where `+where+` group by 1 order by sum(request_count) desc,key`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +329,7 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 
 // UsageSources lists every source that has reported usage, with its coverage.
 func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
-	rows, err := s.Pool.Query(ctx, `select source, count(*), min(occurred_at), max(occurred_at)
+	rows, err := s.Pool.Query(ctx, `select source, coalesce(sum(request_count),0), min(occurred_at), max(occurred_at)
  from usage_events group by 1 order by 1`)
 	if err != nil {
 		return nil, err
@@ -347,7 +350,7 @@ coalesce(u.request_bytes_downstream,u.request_bytes),u.request_bytes_decoded,u.r
 u.request_content_encoding_downstream,u.request_content_encoding_upstream,
 u.request_compression_algorithm,u.request_compression_mode,u.request_compression_level,u.request_body_rewritten,
 u.response_bytes_upstream,u.response_bytes_decoded,coalesce(u.response_bytes_downstream,u.response_bytes),
-u.response_content_encoding_upstream,u.response_content_encoding_downstream,u.response_compression_mode`
+u.response_content_encoding_upstream,u.response_content_encoding_downstream,u.response_compression_mode,u.request_count`
 
 // requestFrom carries the catalogue joins every request query needs for the
 // trailing `up.name` and `k.name` columns in requestColumns.
@@ -362,7 +365,7 @@ func (v *RequestSummary) fields() []any {
 		&v.RequestContentEncodingDownstream, &v.RequestContentEncodingUpstream,
 		&v.RequestCompressionAlgorithm, &v.RequestCompressionMode, &v.RequestCompressionLevel, &v.RequestBodyRewritten,
 		&v.ResponseBytesUpstream, &v.ResponseBytesDecoded, &v.ResponseBytesDownstream,
-		&v.ResponseContentEncodingUpstream, &v.ResponseContentEncodingDownstream, &v.ResponseCompressionMode}
+		&v.ResponseContentEncodingUpstream, &v.ResponseContentEncodingDownstream, &v.ResponseCompressionMode, &v.RequestCount}
 }
 
 func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSummary, error) {

@@ -199,8 +199,12 @@ values($1,$2,$3::text::date,$4,$5,$6,$7,'global')`,
 			return Model{}, err
 		}
 	} else {
-		var one int
-		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", m.ID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+		var compatRevision string
+		var compatLocked bool
+		var compatUpdated time.Time
+		if err := tx.QueryRow(ctx, `select m.billing_revision_id::text,r.locked,m.updated_at
+from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m`, m.ID).
+			Scan(&compatRevision, &compatLocked, &compatUpdated); errors.Is(err, pgx.ErrNoRows) {
 			return Model{}, ErrNotFound
 		} else if err != nil {
 			return Model{}, normalize(err)
@@ -221,11 +225,21 @@ values($1,$2,$3::text::date,$4,$5,$6,$7,'global')`,
 		if m.BillingLocked != nil {
 			desiredLocked = *m.BillingLocked
 		}
-		changed := current == nil || !sameBilling(currentBilling, m.Billing) || desiredLocked != currentLocked
-		if current != nil && current.Locked && changed && !boolean(m.ConfirmLocked) {
+		priceChanged := current == nil || !sameBilling(currentBilling, m.Billing)
+		lockChanged := desiredLocked != currentLocked
+		changed := priceChanged || lockChanged
+		gateLocked := currentLocked
+		if current != nil && compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom) {
+			gateLocked = compatLocked
+		}
+		if current != nil && gateLocked && changed && !boolean(m.ConfirmLocked) {
 			return Model{}, ErrPriceProfileLocked
 		}
-		if changed {
+		if current != nil && !priceChanged && lockChanged {
+			if err := applyCurrentLockOnly(ctx, tx, m.ID, nil, current, desiredLocked, now); err != nil {
+				return Model{}, err
+			}
+		} else if changed {
 			if err := applyImmediatePrice(ctx, tx, m.ID, nil, m.Billing, desiredLocked, boolean(m.ConfirmLocked), actor, "model price update"); err != nil {
 				return Model{}, err
 			}
@@ -313,45 +327,66 @@ order by mp.model_id,mp.upstream_id`)
 		}
 		p.Tiers = unmarshalTiers([]byte(tiers))
 		p.Scope = "upstream"
-		if t, e := readTimeline(ctx, s.Pool, p.ModelID, &p.UpstreamID); e == nil {
-			p.PricingVersion = t.PricingVersion
-			p.NextChangeAt = t.NextChange
-			p.SegmentCount = len(t.Segments)
-			if t.Current != nil {
-				p.EffectiveFrom = &t.Current.ValidFrom
-			} else {
-				p.EffectiveFrom = nil
-			}
-			p.TimelineVersion = t.Version
-			p.CurrentPrice = t.Current
-			p.NextChange = t.NextChange
-			p.PricingGap = t.PricingGap
-			if t.Current != nil {
-				if p.PriceRevisionID != "" && p.PriceRevisionID != t.Current.PriceRevisionID && p.UpdatedAt.After(t.Current.ValidFrom) {
-					// A legacy writer updated the compatibility row without a
-					// timeline version. Keep the newer row visible until the next
-					// timeline write reconciles it.
-					p.CurrentPrice = &TimelineSegment{
-						ValidFrom: p.UpdatedAt, PriceRevisionID: p.PriceRevisionID,
-						Source: p.Source, SourceID: p.SourceID, Locked: p.Locked, Billing: p.Billing,
-					}
-					p.PricingGap = false
-				} else {
-					p.Billing = t.Current.Billing
-					p.Locked = t.Current.Locked
-					p.Source, p.SourceID = t.Current.Source, t.Current.SourceID
-					p.PriceRevisionID = t.Current.PriceRevisionID
-					p.RevisionCreatedAt = t.Current.ValidFrom
-				}
-			}
-		} else if errors.Is(e, ErrNotFound) {
-			p.PricingGap = true
-		} else {
-			return nil, e
-		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if err := attachPriceProfile(ctx, s.Pool, &out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func attachPriceProfile(ctx context.Context, q timelineQueryer, p *PriceProfile) error {
+	t, err := readTimeline(ctx, q, p.ModelID, &p.UpstreamID)
+	if errors.Is(err, ErrNotFound) {
+		p.PricingGap = true
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.PricingVersion = t.PricingVersion
+	p.NextChangeAt = t.NextChange
+	p.SegmentCount = len(t.Segments)
+	if t.Current != nil {
+		p.EffectiveFrom = &t.Current.ValidFrom
+	} else {
+		p.EffectiveFrom = nil
+	}
+	p.TimelineVersion = t.Version
+	p.CurrentPrice = t.Current
+	p.NextChange = t.NextChange
+	p.PricingGap = t.PricingGap
+	if t.Current != nil {
+		if p.PriceRevisionID != "" && p.PriceRevisionID != t.Current.PriceRevisionID && p.UpdatedAt.After(t.Current.ValidFrom) {
+			// A legacy writer updated the compatibility row without a timeline
+			// version. Keep the newer row visible until the next timeline write.
+			p.CurrentPrice = &TimelineSegment{
+				ValidFrom: p.UpdatedAt, PriceRevisionID: p.PriceRevisionID,
+				Source: p.Source, SourceID: p.SourceID, Locked: p.Locked, Billing: p.Billing,
+			}
+			p.PricingGap = false
+		} else {
+			p.Billing = t.Current.Billing
+			p.Locked = t.Current.Locked
+			p.Source, p.SourceID = t.Current.Source, t.Current.SourceID
+			p.PriceRevisionID = t.Current.PriceRevisionID
+			p.RevisionCreatedAt = t.Current.ValidFrom
+		}
+	} else {
+		p.Billing = Billing{}
+		p.Locked = false
+		p.Source = ""
+		p.SourceID = nil
+		p.PriceRevisionID = ""
+	}
+	return nil
 }
 
 // SaveUpstreamPrice creates or replaces one upstream override and appends a
@@ -368,8 +403,16 @@ func (s *Store) SaveUpstreamPrice(ctx context.Context, modelID, upstreamID strin
 			return ErrNotFound
 		}
 		var one int
-		if err := tx.QueryRow(ctx, "select 1 from model_prices where model_id=$1 and upstream_id=$2 for update", modelID, upstreamID).Scan(&one); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", modelID).Scan(&one); err != nil {
 			return normalize(err)
+		}
+		var compatLocked bool
+		var compatRevision string
+		var compatUpdated time.Time
+		compatErr := tx.QueryRow(ctx, `select locked,price_revision_id::text,updated_at
+from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, upstreamID).Scan(&compatLocked, &compatRevision, &compatUpdated)
+		if compatErr != nil && !errors.Is(compatErr, pgx.ErrNoRows) {
+			return normalize(compatErr)
 		}
 		foundTimeline := true
 		if err := ensureExistingTimeline(ctx, tx, modelID, &upstreamID); err != nil {
@@ -382,6 +425,7 @@ func (s *Store) SaveUpstreamPrice(ctx context.Context, modelID, upstreamID strin
 		currentLocked := false
 		found := false
 		var currentSegs []TimelineSegment
+		var currentSeg *TimelineSegment
 		if foundTimeline {
 			t, err := readTimeline(ctx, tx, modelID, &upstreamID)
 			if err != nil {
@@ -391,17 +435,30 @@ func (s *Store) SaveUpstreamPrice(ctx context.Context, modelID, upstreamID strin
 			current := t.Current
 			if current != nil {
 				found = true
+				currentSeg = current
 				currentBilling, currentLocked = current.Billing, current.Locked
 			}
 		}
 		if found {
 			b = mergeOptionalBilling(currentBilling, b)
 		}
-		changed := !found || !sameBilling(currentBilling, b) || currentLocked != locked
-		if found && currentLocked && changed && !confirm {
+		priceChanged := !found || !sameBilling(currentBilling, b)
+		lockChanged := found && currentLocked != locked
+		changed := priceChanged || lockChanged
+		gateLocked := currentLocked
+		if compatErr == nil && found && currentSeg != nil && compatRevision != currentSeg.PriceRevisionID && compatUpdated.After(currentSeg.ValidFrom) {
+			// A legacy writer made the compatibility row newer than the timeline.
+			// Enforce the lock the read paths display, not the older segment.
+			gateLocked = compatLocked
+		}
+		if found && gateLocked && changed && !confirm {
 			return ErrPriceProfileLocked
 		}
-		if changed {
+		if found && !priceChanged && lockChanged {
+			if err := applyCurrentLockOnly(ctx, tx, modelID, &upstreamID, currentSeg, locked, time.Now().UTC()); err != nil {
+				return err
+			}
+		} else if changed {
 			if err := applyImmediatePrice(ctx, tx, modelID, &upstreamID, b, locked, confirm, a.Actor, "upstream price update"); err != nil {
 				return err
 			}
@@ -425,13 +482,12 @@ func revisionCreatedAt(ctx context.Context, tx pgx.Tx, id string) (t time.Time, 
 // DeleteUpstreamPrice removes only the current override; historical revisions
 // stay for usage attribution. A locked profile requires confirm.
 func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID string, confirm bool, a Audit) error {
-	return s.mutate(ctx, a, func(tx pgx.Tx) error {
-		var exists bool
-		if err := tx.QueryRow(ctx, "select exists(select 1 from model_prices where model_id=$1 and upstream_id=$2)", modelID, upstreamID).Scan(&exists); err != nil {
-			return normalize(err)
-		}
-		if !exists {
+	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		var one int
+		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", modelID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
+		} else if err != nil {
+			return normalize(err)
 		}
 		if err := truncateOverrideAtNow(ctx, tx, modelID, upstreamID, confirm, a.Actor); err == nil || !errors.Is(err, ErrNotFound) {
 			return err
@@ -456,6 +512,7 @@ func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID str
 		}
 		return nil
 	})
+	return err
 }
 
 func readUpstreamProfile(ctx context.Context, q timelineQueryer, modelID, upstreamID string) (PriceProfile, error) {
@@ -472,9 +529,8 @@ func readUpstreamProfile(ctx context.Context, q timelineQueryer, modelID, upstre
 	}
 	chosen := t.Current
 	if chosen == nil {
-		chosen = latestSegment(t.Segments)
-	}
-	if chosen == nil {
+		// No segment covers now: expose the gap instead of the latest future
+		// segment as the current profile.
 		return p, nil
 	}
 	p.Billing = chosen.Billing

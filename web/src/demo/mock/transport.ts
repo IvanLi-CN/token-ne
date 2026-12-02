@@ -105,7 +105,9 @@ function rangeParams(url: URL) {
   };
 }
 
-function timelineForModel(model: DemoState["models"][number]) {
+function timelineForModel(state: DemoState, model: DemoState["models"][number]) {
+  const saved = state.timelines[model.model_id];
+  if (saved) return saved;
   const current = model.current_price ?? null;
   return {
     id: `${fixturePrefix}-timeline-${model.model_id}`,
@@ -306,7 +308,7 @@ const routes: Route[] = [
   {
     method: "GET",
     pattern: /^\/pricing\/timelines$/,
-    handler: (state) => json({ data: state.models.map(timelineForModel) }),
+    handler: (state) => json({ data: state.models.map((model) => timelineForModel(state, model)) }),
   },
   {
     method: "GET",
@@ -314,7 +316,7 @@ const routes: Route[] = [
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
       const model = state.models.find((row) => row.model_id === id);
-      return model ? json(timelineForModel(model)) : notFound("模型");
+      return model ? json(timelineForModel(state, model)) : notFound("模型");
     },
   },
   {
@@ -324,24 +326,90 @@ const routes: Route[] = [
       const id = decodeURIComponent(call.path.split("/")[2]);
       const model = state.models.find((row) => row.model_id === id);
       if (!model) return notFound("模型");
-      const body = call.body as { segments?: Array<Record<string, unknown>> };
-      const timeline = timelineForModel(model);
-      const segments: Array<Record<string, unknown>> = (body.segments ?? []).map(
-        (segment, index) => ({
+      const body = call.body as {
+        segments?: Array<Record<string, unknown> & { valid_from?: string }>;
+      };
+      const timeline = timelineForModel(state, model);
+      const sorted = [...(body.segments ?? [])].sort(
+        (a, b) => Date.parse(String(a.valid_from)) - Date.parse(String(b.valid_from)),
+      );
+      const segments = sorted.map((segment, index) => {
+        const next = sorted[index + 1];
+        return {
           ...segment,
           id: `${fixturePrefix}-segment-${index}`,
+          valid_to: next?.valid_from ?? null,
           price_revision_id: `${fixturePrefix}-price-revision-${index}`,
-        }),
-      );
+        };
+      });
+      const at = Date.now();
+      const current =
+        [...segments].reverse().find((segment) => Date.parse(String(segment.valid_from)) <= at) ??
+        null;
+      const nextChange =
+        segments.find((segment) => Date.parse(String(segment.valid_from)) > at)?.valid_from ?? null;
+      const nextTimeline = {
+        ...timeline,
+        version: timeline.version + 1,
+        pricing_version: timeline.pricing_version + 1,
+        segments,
+        current,
+        next_change: nextChange ?? null,
+        pricing_gap: current === null,
+      } as typeof timeline;
+      state.timelines[id] = nextTimeline;
+      model.timeline_version = nextTimeline.version;
+      model.current_price = current as typeof model.current_price;
+      model.pricing_gap = nextTimeline.pricing_gap;
+      model.next_change = nextChange ?? null;
+      if (current) {
+        const currentFields = current as Record<string, unknown>;
+        const {
+          valid_from: _from,
+          valid_to: _to,
+          price_revision_id: _revision,
+          source,
+          source_id,
+          locked,
+          id: _id,
+          ...billing
+        } = currentFields;
+        model.billing = billing as unknown as typeof model.billing;
+        model.billing_state = {
+          source: source === "price_source" ? "price_source" : "manual",
+          source_id: (source_id as string | null | undefined) ?? null,
+          locked: Boolean(locked),
+          price_revision_id: String(currentFields.price_revision_id),
+          revision_created_at: String(currentFields.valid_from),
+          updated_at: new Date().toISOString(),
+          pricing_version: nextTimeline.pricing_version,
+          effective_from: String(currentFields.valid_from),
+          next_change_at: nextChange ?? null,
+          segment_count: segments.length,
+        };
+      } else {
+        model.billing = {
+          input_usd_per_mtok: null,
+          cached_input_usd_per_mtok: null,
+          output_usd_per_mtok: null,
+        };
+        model.billing_state = {
+          ...(model.billing_state ?? {
+            source: "manual",
+            source_id: null,
+            locked: false,
+            price_revision_id: "",
+            revision_created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          }),
+          pricing_version: nextTimeline.pricing_version,
+          effective_from: null,
+          next_change_at: nextChange ?? null,
+          segment_count: segments.length,
+        };
+      }
       return {
-        response: json({
-          ...timeline,
-          version: timeline.version + 1,
-          pricing_version: timeline.pricing_version + 1,
-          segments,
-          current: segments.find((segment) => segment.valid_to === null) ?? segments[0],
-          pricing_gap: segments.length === 0,
-        }),
+        response: json(nextTimeline),
         label: `发布时间轴 ${id}`,
       };
     },
@@ -349,7 +417,52 @@ const routes: Route[] = [
   {
     method: "GET",
     pattern: /^\/pricing\/recalc\/batches$/,
-    handler: () => json({ data: [] }),
+    handler: (state) => json({ data: state.recalcBatches }),
+  },
+  {
+    method: "POST",
+    pattern: /^\/pricing\/recalc$/,
+    handler: (state, call) => {
+      const body = call.body as {
+        models?: string[];
+        all_models?: boolean;
+        from_at?: string | null;
+        to_at?: string | null;
+        force?: boolean;
+      };
+      const now = new Date().toISOString();
+      const batch = {
+        id: `${fixturePrefix}-recalc-${state.recalcBatches.length + 1}`,
+        origin: "manual" as const,
+        actor: null,
+        requested_models: body.all_models
+          ? state.models.map((model) => model.model_id)
+          : (body.models ?? []),
+        all_models: Boolean(body.all_models),
+        from_at: body.from_at ?? null,
+        to_at: body.to_at ?? null,
+        force: Boolean(body.force),
+        status: "queued" as const,
+        created_at: now,
+        updated_at: now,
+        jobs: [],
+      };
+      state.recalcBatches = [batch, ...state.recalcBatches];
+      return { response: json(batch, 202), label: "创建重算批次" };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/pricing\/recalc\/batches\/([^/]+)\/(cancel|retry)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[4]);
+      const action = call.path.split("/")[5];
+      const batch = state.recalcBatches.find((row) => row.id === id);
+      if (!batch) return notFound("重算批次");
+      batch.status = action === "cancel" ? "cancelled" : "queued";
+      batch.updated_at = new Date().toISOString();
+      return { response: json(batch), label: `${action === "cancel" ? "取消" : "重试"}重算批次` };
+    },
   },
   {
     method: "GET",

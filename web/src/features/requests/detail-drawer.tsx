@@ -96,6 +96,12 @@ export function RequestDrawer({
                       ["时间", displayTime(row.occurred_at)],
                       ["状态", <RequestStatus key="status" row={row} />],
                       ["端点", row.endpoint],
+                      [
+                        "请求数",
+                        row.source && row.source !== "gateway"
+                          ? `${row.request_count ?? 0}（小时汇总桶）`
+                          : (row.request_count ?? 1),
+                      ],
                       ["尝试次数", row.attempt_count],
                       ["请求模型", row.requested_model],
                       ["上游模型", row.upstream_model],

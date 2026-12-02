@@ -1,5 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
-import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure } from "../../components/field-errors";
 import { Money } from "../../components/price";
@@ -7,11 +13,13 @@ import { Button, StatusBadge, Switch } from "../../components/primitives";
 import {
   ApiError,
   type Billing,
+  type PriceTimeline,
   type PriceTimelineInput,
   type PriceTimelineSegment,
   pricesApi,
 } from "../../lib/api";
 import { formatHour } from "../../lib/format";
+import { queryKeys } from "../../lib/query-client";
 import { ActionGroup, Editor, errorMessage, Field } from "../models/management";
 import { priceFields, sourceLabels } from "./profiles";
 
@@ -37,7 +45,7 @@ function defaultViewport(): { start: number; end: number } {
   return { start: shiftMonths(now, -11).getTime(), end: shiftMonths(now, 1).getTime() };
 }
 
-type DraftSegment = PriceTimelineSegment & { uid: string };
+type DraftSegment = PriceTimelineSegment & { uid: string; draft?: boolean };
 
 let segmentSeq = 0;
 
@@ -77,7 +85,7 @@ function localInput(value: string | null | undefined): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   const local = new Date(date.getTime() - date.getTimezoneOffset() * MIN);
-  return `${local.toISOString().slice(0, 13)}:00`;
+  return local.toISOString().slice(0, 16);
 }
 
 function fromLocalInput(value: string): string {
@@ -469,18 +477,23 @@ export function PriceTimelineDrawer({
   const [viewport, setViewport] = useState(defaultViewport);
   const initialized = useRef(false);
 
+  const loadTimeline = useCallback((data: PriceTimeline) => {
+    setSegments(data.segments.map(cloneSegment));
+    setVersion(data.version);
+    setSelected(
+      data.current
+        ? data.segments.findIndex((seg) => seg.valid_from === data.current?.valid_from)
+        : null,
+    );
+    setDirty(false);
+    initialized.current = true;
+  }, []);
+
   useEffect(() => {
     if (!query.data) return;
     if (initialized.current && dirty) return;
-    setSegments(query.data.segments.map(cloneSegment));
-    setVersion(query.data.version);
-    setSelected(
-      query.data.current
-        ? query.data.segments.findIndex((seg) => seg.valid_from === query.data.current?.valid_from)
-        : null,
-    );
-    initialized.current = true;
-  }, [query.data, dirty]);
+    loadTimeline(query.data);
+  }, [query.data, dirty, loadTimeline]);
 
   const now = Date.now();
   const windowStart = viewport.start;
@@ -490,17 +503,13 @@ export function PriceTimelineDrawer({
   const selectedStart = selectedSegment ? ms(selectedSegment.valid_from) : null;
   const selectedCurrent = selectedSegment ? isCurrentIndex(segments, selectedIndex, now) : false;
   const selectedFuture = selectedStart !== null && selectedStart >= now;
-  const splitCurrent =
-    selectedCurrent &&
-    selectedIndex === segments.length - 1 &&
-    selectedIndex > 0 &&
-    selectedStart !== null &&
-    selectedStart >= now - 5 * MIN;
-  const canEditBilling = historyMode || selectedFuture || splitCurrent;
+  // Only a newly inserted draft, a future segment, or an explicit history
+  // edit is writable. An existing current segment is immutable at its start.
+  const canEditBilling = historyMode || selectedFuture || selectedSegment?.draft === true;
   const canRemove =
     selectedSegment !== undefined &&
     segments.length > 1 &&
-    (historyMode || selectedFuture || splitCurrent);
+    (historyMode || selectedFuture || selectedSegment.draft === true);
 
   function mutate(next: DraftSegment[], index?: number) {
     setSegments(next);
@@ -553,6 +562,7 @@ export function PriceTimelineDrawer({
       valid_from: nowIso,
       valid_to: null,
       locked: false,
+      draft: true,
     };
     next.push(inserted);
     next.sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
@@ -610,7 +620,7 @@ export function PriceTimelineDrawer({
       confirm_history: confirmHistory,
       segments: sorted.map((seg) => ({
         ...pickBilling(seg),
-        valid_from: new Date(seg.valid_from).toISOString(),
+        valid_from: seg.valid_from,
         locked: seg.locked,
       })),
     };
@@ -638,7 +648,8 @@ export function PriceTimelineDrawer({
       } else {
         setError(failure);
         if (failure instanceof ApiError && failure.code === "price_timeline_conflict") {
-          await query.refetch();
+          const fresh = await query.refetch();
+          if (fresh.data) loadTimeline(fresh.data);
         }
       }
     } finally {
@@ -654,7 +665,7 @@ export function PriceTimelineDrawer({
         {query.isPending && <p className="muted">正在读取时间轴…</p>}
         {query.isError && (
           <div className="flex flex-col gap-2">
-            <FieldFailure error={errorMessage(query.error)} />
+            <FieldFailure error={query.error} />
             <Button variant="secondary" onClick={() => void query.refetch()}>
               重试
             </Button>
@@ -775,7 +786,7 @@ export function PriceTimelineDrawer({
                       <input
                         className="input rounded-xl"
                         type="datetime-local"
-                        step={3600}
+                        step={60}
                         value={localInput(selectedSegment.valid_from)}
                         disabled={pending || !canEditBilling}
                         onChange={(event) =>
@@ -834,7 +845,7 @@ export function PriceTimelineDrawer({
                   onChange={(event) => setReason(event.target.value)}
                 />
               </Field>
-              <FieldFailure error={errorMessage(error)} />
+              <FieldFailure error={error} />
               <ActionGroup>
                 <Button
                   className="rounded-xl"
@@ -847,7 +858,14 @@ export function PriceTimelineDrawer({
                 >
                   {pending ? "保存中…" : "发布时间轴"}
                 </Button>
-                <Button variant="secondary" onClick={() => void query.refetch()} disabled={pending}>
+                <Button
+                  variant="secondary"
+                  onClick={async () => {
+                    const fresh = await query.refetch();
+                    if (fresh.data) loadTimeline(fresh.data);
+                  }}
+                  disabled={pending}
+                >
                   重新加载
                 </Button>
                 <RecalcModelButton modelId={modelId} disabled={pending || dirty} />
@@ -918,6 +936,7 @@ export function PriceTimelineDrawer({
 }
 
 function RecalcModelButton({ modelId, disabled }: { modelId: string; disabled: boolean }) {
+  const client = useQueryClient();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | undefined>();
   return (
@@ -931,7 +950,10 @@ function RecalcModelButton({ modelId, disabled }: { modelId: string; disabled: b
           setMessage(undefined);
           void pricesApi
             .recalc({ models: [modelId] })
-            .then((batch) => setMessage(`已排队重算 ${batch.id.slice(0, 8)}`))
+            .then(async (batch) => {
+              setMessage(`已排队重算 ${batch.id.slice(0, 8)}`);
+              await client.invalidateQueries({ queryKey: queryKeys.recalcBatches });
+            })
             .catch((failure: unknown) => setMessage(errorMessage(failure)))
             .finally(() => setPending(false));
         }}

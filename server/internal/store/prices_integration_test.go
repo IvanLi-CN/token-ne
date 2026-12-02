@@ -351,15 +351,15 @@ func TestUpstreamPricesAndUsageAttributionIntegration(t *testing.T) {
 		t.Fatalf("duplicate delivery rewrote attribution: cost=%v revision=%v", cost, revision)
 	}
 
-	// Unknown resolved_model falls back to requested_model for pricing but is
-	// still stored as received.
+	// Unknown resolved_model never falls back to requested_model for pricing;
+	// the event remains a fact with unknown cost.
 	missing := "p6-missing-" + suffix
 	fallback := testEvent(instance, version, modelID, nil, 1000, 100, 500)
 	fallback.ResolvedModel = &missing
 	ingestOne(t, ctx, s, instance, fallback)
 	cost, revision, resolved, requested = storedEvent(t, ctx, s, fallback.EventID)
-	if cost == nil || *cost != "0.004450" || revision == nil || resolved == nil || *resolved != missing || requested == nil || *requested != modelID {
-		t.Fatalf("fallback attribution cost=%v revision=%v resolved=%v requested=%v", cost, revision, resolved, requested)
+	if cost != nil || revision != nil || resolved == nil || *resolved != missing || requested == nil || *requested != modelID {
+		t.Fatalf("strict attribution cost=%v revision=%v resolved=%v requested=%v", cost, revision, resolved, requested)
 	}
 
 	from, to := time.Now().Add(-time.Hour), time.Now().Add(time.Minute)
@@ -372,9 +372,23 @@ func TestUpstreamPricesAndUsageAttributionIntegration(t *testing.T) {
 			t.Fatalf("resolved_model filter returned %+v", row)
 		}
 	}
+	for _, row := range byResolved {
+		if row.EventID == fallback.EventID {
+			t.Fatalf("resolved_model filter included the strict unresolved event: %+v", row)
+		}
+	}
 	byRequest, err := s.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: from, To: to}, Model: &modelID, Limit: 200})
 	if err != nil || len(byRequest) <= len(byResolved) {
-		t.Fatalf("requested_model filter should include the fallback event: %d vs %d %v", len(byRequest), len(byResolved), err)
+		t.Fatalf("requested_model filter should include the unresolved event: %d vs %d %v", len(byRequest), len(byResolved), err)
+	}
+	found := false
+	for _, row := range byRequest {
+		if row.EventID == fallback.EventID {
+			found = row.CostUSD == nil && row.PriceRevisionID == nil
+		}
+	}
+	if !found {
+		t.Fatal("requested_model filter did not preserve the unresolved event with null cost")
 	}
 	detail, err := s.UsageRequest(ctx, duplicate.RequestID)
 	if err != nil || detail.PriceRevisionID == nil || detail.PriceSource == nil || *detail.PriceSource != "manual" {

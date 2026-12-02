@@ -16,6 +16,8 @@ import type {
   AuthSettings,
   Billing,
   Feature,
+  PriceTimeline,
+  RecalcBatch,
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
@@ -73,6 +75,8 @@ export interface DemoState {
   cores: CoresSnapshot;
   spool: Spool[];
   requests: RequestSummary[];
+  timelines: Record<string, PriceTimeline>;
+  recalcBatches: RecalcBatch[];
   mutations: MutationRecord[];
   bootAt: number;
 }
@@ -516,6 +520,8 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState) {
     cores,
     spool: buildSpool(cores.instances),
     requests: buildRequests(now, share.data),
+    timelines: {},
+    recalcBatches: [],
   };
 }
 
@@ -581,8 +587,41 @@ function mergeBilling(current: Billing, patch?: Partial<Billing>): Billing {
 }
 
 export function createModel(state: DemoState, input: ModelInput): Model {
-  const now = new Date().toISOString();
-  const model: Model = { ...input, created_at: now, updated_at: now };
+  const at = Date.now();
+  const now = new Date(at).toISOString();
+  const start = new Date(at);
+  start.setMinutes(0, 0, 0);
+  const validFrom = start.toISOString();
+  const revision = `${fixturePrefix}-price-revision-${input.model_id}`;
+  const model: Model = {
+    ...input,
+    created_at: now,
+    updated_at: now,
+    timeline_version: 1,
+    next_change: null,
+    pricing_gap: false,
+    billing_state: {
+      source: "manual",
+      source_id: null,
+      locked: false,
+      price_revision_id: revision,
+      revision_created_at: validFrom,
+      updated_at: now,
+      pricing_version: 1,
+      effective_from: validFrom,
+      next_change_at: null,
+      segment_count: 1,
+    },
+    current_price: {
+      valid_from: validFrom,
+      valid_to: null,
+      price_revision_id: revision,
+      source: "manual",
+      source_id: null,
+      locked: false,
+      ...input.billing,
+    },
+  };
   state.models = [...state.models, model];
   return model;
 }

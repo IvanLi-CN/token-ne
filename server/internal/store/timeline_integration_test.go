@@ -250,3 +250,45 @@ order by b.created_at desc limit 1`, modelID).Scan(&force); err != nil {
 		t.Fatal("confirmed history rewrite must enqueue a forced recalc batch")
 	}
 }
+
+func TestPriceTimelineNoOpAndLockOnlyDoNotPublishIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	modelID := "p6-timeline-noop-" + suffix
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	cleanPriceState(t, ctx, s, []string{modelID}, nil, instance, version)
+
+	testModel(t, ctx, s, modelID, Billing{Input: price(1), Cached: price(0.5), Output: price(2)})
+	timeline, err := s.PriceTimeline(ctx, modelID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timeline.Current == nil {
+		t.Fatal("initial timeline has no current segment")
+	}
+	input := make([]TimelineSegmentInput, 0, len(timeline.Segments))
+	for _, seg := range timeline.Segments {
+		input = append(input, TimelineSegmentInput{ValidFrom: seg.ValidFrom, Locked: seg.Locked, Billing: seg.Billing})
+	}
+	same, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "noop", false, false, priceAudit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same.Version != timeline.Version {
+		t.Fatalf("no-op published version %d, want %d", same.Version, timeline.Version)
+	}
+
+	for i := range input {
+		input[i].Locked = !input[i].Locked
+	}
+	locked, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "lock only", true, false, priceAudit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locked.Version != timeline.Version {
+		t.Fatalf("lock-only published version %d, want %d", locked.Version, timeline.Version)
+	}
+	if locked.Current == nil || locked.Current.Locked != !timeline.Current.Locked {
+		t.Fatalf("lock-only current = %+v", locked.Current)
+	}
+}

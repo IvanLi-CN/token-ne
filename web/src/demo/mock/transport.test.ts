@@ -392,3 +392,46 @@ describe("demo mock transport", () => {
     });
   });
 });
+
+describe("demo price timeline and recalculation", () => {
+  it("persists timeline publishes and manual recalc batches", async () => {
+    const { state, restore } = install(createDemoState("models"));
+    const model = state.models[0];
+    const initialVersion = model.timeline_version ?? 1;
+    const start = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const put = await fetch(`/api/models/${model.model_id}/price-timeline`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expected_version: model.timeline_version,
+        reason: "demo test",
+        segments: [
+          {
+            valid_from: start,
+            locked: false,
+            input_usd_per_mtok: 1,
+            cached_input_usd_per_mtok: 0,
+            output_usd_per_mtok: 2,
+          },
+        ],
+      }),
+    });
+    expect(put.status).toBe(200);
+    const published = await put.json();
+    expect(published.version).toBe(initialVersion + 1);
+    const read = await (await fetch(`/api/models/${model.model_id}/price-timeline`)).json();
+    expect(read.version).toBe(published.version);
+    expect(read.current?.valid_from).toBe(start);
+
+    const recalc = await fetch("/api/pricing/recalc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ models: [model.model_id], force: true }),
+    });
+    expect(recalc.status).toBe(202);
+    const batches = await (await fetch("/api/pricing/recalc/batches")).json();
+    expect(batches.data).toHaveLength(1);
+    expect(batches.data[0]).toMatchObject({ all_models: false, force: true, status: "queued" });
+    restore();
+  });
+});

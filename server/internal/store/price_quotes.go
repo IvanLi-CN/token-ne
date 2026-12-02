@@ -510,28 +510,39 @@ where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.bill
 		c.exists = true
 		return c, nil
 	}
-	// The row lock is the baseline guarantee for upstream overrides: a manual
-	// SaveUpstreamPrice blocks here and commits first, so this transaction
-	// observes the new revision and rejects the stale quote instead of
-	// overwriting the manual edit.
-	var tiers string
-	err = tx.QueryRow(ctx, `
-select input_usd_per_mtok::float8,cached_input_usd_per_mtok::float8,cache_write_usd_per_mtok::float8,
-       audio_input_usd_per_mtok::float8,audio_output_usd_per_mtok::float8,reasoning_usd_per_mtok::float8,
-       output_usd_per_mtok::float8,image_input_usd_per_mtok::float8,cached_image_input_usd_per_mtok::float8,
-       image_output_usd_per_mtok::float8,tiers::text,price_revision_id::text,locked,
-       (select current_version from price_timelines t where t.model_id=$1 and t.upstream_id=$2) from model_prices
-where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&c.billing.Input, &c.billing.Cached,
-		&c.billing.CacheWrite, &c.billing.AudioIn, &c.billing.AudioOut, &c.billing.Reasoning, &c.billing.Output,
-		&c.billing.ImageIn, &c.billing.CachedImageIn, &c.billing.ImageOut,
-		&tiers, &c.revision, &c.locked, &c.timelineVersion)
+	// Lock the compatibility row before the timeline so this path shares the
+	// model -> model_prices -> price_timelines order used by manual writes.
+	var lockedRow int
+	if err := tx.QueryRow(ctx, `select 1 from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&lockedRow); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return c, normalize(err)
+	}
+	// The timeline is the authoritative baseline for upstream overrides. The
+	// compatibility row can be deleted while the retained timeline still
+	// exists; reading model_prices here would make every regenerated quote
+	// stale after that deletion.
+	var version int64
+	err = tx.QueryRow(ctx, `select current_version from price_timelines
+where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, nil
 	}
 	if err != nil {
 		return c, normalize(err)
 	}
-	c.billing.Tiers = unmarshalTiers([]byte(tiers))
+	c.timelineVersion = &version
+	t, err := readTimeline(ctx, tx, modelID, upstreamID)
+	if errors.Is(err, ErrNotFound) {
+		return c, nil
+	}
+	if err != nil {
+		return c, normalize(err)
+	}
+	if t.Current == nil {
+		return c, nil
+	}
+	c.billing = t.Current.Billing
+	c.revision = t.Current.PriceRevisionID
+	c.locked = t.Current.Locked
 	c.exists = true
 	return c, nil
 }
