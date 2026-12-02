@@ -26,6 +26,10 @@ export function buildManagedKeyRows(keys: HubKey[], upstreams: TokenNeUpstream[]
   for (const key of keys) {
     const upstream = upstreamByKeyId.get(key.id) ?? null;
     const prefixManaged = key.name.startsWith(KEY_NAME_PREFIX);
+    const archived = key.status?.toLowerCase() === "archived";
+    // An archived key with no upstream is only history; keep associated
+    // archived keys visible so a dangling source is not hidden.
+    if (archived && !upstream) continue;
     if (!prefixManaged && !upstream) continue;
     rows.push({ hubKey: key, upstream, prefixManaged, orphan: upstream === null });
   }

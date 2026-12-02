@@ -271,11 +271,13 @@ function ImportForm({
           onChange={(event) => setKeyId(event.target.value)}
         >
           <option value="">选择 HUB Key</option>
-          {keys.map((key) => (
-            <option key={key.id} value={key.id}>
-              {key.name}（{key.id}）
-            </option>
-          ))}
+          {keys
+            .filter((key) => key.status?.toLowerCase() !== "archived")
+            .map((key) => (
+              <option key={key.id} value={key.id}>
+                {key.name}（{key.id}）
+              </option>
+            ))}
         </select>
       </div>
       <div className="tnx-field">
