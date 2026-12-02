@@ -225,15 +225,14 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	compressionChanged := false
+	var algorithmPatch, levelPatch *string
 	for _, field := range []struct {
 		name   string
-		target *string
 		valid  func(string) bool
 		reason string
 	}{
-		{"default_request_compression_algorithm", &compression.Algorithm, store.ValidRequestCompressionAlgorithm, "must be follow, identity, gzip, deflate or zstd"},
-		{"default_request_compression_level", &compression.Level, store.ValidRequestCompressionLevel, "must be fast, balanced or best"},
+		{"default_request_compression_algorithm", store.ValidRequestCompressionAlgorithm, "must be follow, identity, gzip, deflate or zstd"},
+		{"default_request_compression_level", store.ValidRequestCompressionLevel, "must be fast, balanced or best"},
 	} {
 		raw, ok := body[field.name]
 		if !ok {
@@ -252,28 +251,35 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, 422, "validation_failed", "invalid compression setting", detail(field.name, field.reason))
 			return
 		}
-		*field.target = value
-		compressionChanged = true
+		switch field.name {
+		case "default_request_compression_algorithm":
+			algorithmPatch = &value
+		case "default_request_compression_level":
+			levelPatch = &value
+		}
 	}
-	payload, _ := json.Marshal(map[string]bool{"stream_usage_injection": enabled})
+	payload := map[string]any{"stream_usage_injection": enabled}
+	if algorithmPatch != nil {
+		payload["default_request_compression_algorithm"] = *algorithmPatch
+	}
+	if levelPatch != nil {
+		payload["default_request_compression_level"] = *levelPatch
+	}
+	encoded, _ := json.Marshal(payload)
 	audit := auditFor(r, "settings.data_plane.update", "settings", "data_plane")
-	audit.Payload = payload
-	if e := a.repo.SetStreamUsageInjection(r.Context(), enabled, audit); e != nil {
+	audit.Payload = encoded
+	if e := a.repo.SetDataPlaneSettings(r.Context(), enabled, algorithmPatch, levelPatch, audit); e != nil {
+		var field *store.FieldError
+		if errors.As(e, &field) {
+			writeFieldFailure(w, r, e)
+			return
+		}
 		storageError(w, r, e, "")
 		return
 	}
-	if compressionChanged {
-		payload, _ := json.Marshal(compression)
-		audit := auditFor(r, "settings.data_plane.update", "settings", "data_plane")
-		audit.Payload = payload
-		if e := a.repo.SetRequestCompressionDefaults(r.Context(), compression, audit); e != nil {
-			var field *store.FieldError
-			if errors.As(e, &field) {
-				writeFieldFailure(w, r, e)
-				return
-			}
-			storageError(w, r, e, "")
-			return
+	if algorithmPatch != nil || levelPatch != nil {
+		if next, e := a.repo.RequestCompressionDefaults(r.Context()); e == nil {
+			compression = next
 		}
 	}
 	writeDataPlaneSettings(w, enabled, compression)

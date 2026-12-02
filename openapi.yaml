@@ -2604,6 +2604,8 @@ paths:
       operationId: createChatCompletion
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -2620,6 +2622,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -2635,6 +2639,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -2651,6 +2657,8 @@ paths:
       operationId: createResponse
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -2667,6 +2675,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -2682,6 +2692,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -2698,6 +2710,8 @@ paths:
       operationId: createEmbedding
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -2714,6 +2728,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -2726,6 +2742,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -2742,6 +2760,8 @@ paths:
       operationId: createImage
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -2758,6 +2778,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -2773,6 +2795,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -2789,6 +2813,8 @@ paths:
       operationId: createImageEdit
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -2848,6 +2874,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -2863,6 +2891,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -2906,6 +2936,14 @@ components:
       scheme: bearer
 
   parameters:
+    ContentEncoding:
+      name: Content-Encoding
+      in: header
+      required: false
+      description: 下游请求体压缩编码；仅支持单层 identity/gzip/deflate/zstd。
+      schema:
+        type: string
+        enum: [identity, gzip, deflate, zstd]
     ModelId:
       name: model_id
       in: path
@@ -3002,6 +3040,11 @@ components:
         pattern: "^[a-z0-9._-]{1,64}$"
 
   headers:
+    ContentEncoding:
+      description: 响应体编码；下游接受上游编码时原样透传，否则为 identity
+      schema:
+        type: string
+        enum: [identity, gzip, deflate, zstd]
     RetryAfter:
       description: 建议下游等待的秒数或 HTTP 日期
       schema:
@@ -3095,6 +3138,12 @@ components:
             $ref: "#/components/schemas/OpenAIErrorResponse"
     OpenAIBadRequest:
       description: 请求无效
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/OpenAIErrorResponse"
+    OpenAINotAcceptable:
+      description: 下游拒绝 identity，且响应无法以任何可接受编码交付
       content:
         application/json:
           schema:
@@ -4800,9 +4849,6 @@ components:
           type: [integer, "null"]
         cost_usd:
           type: [number, "null"]
-        request_bytes:
-          type: [integer, "null"]
-          description: 下游请求体线上字节；兼容别名。
         request_bytes_downstream:
           type: [integer, "null"]
           description: 从下游实际读取的请求体线上字节。
@@ -4829,15 +4875,12 @@ components:
           enum: [fast, balanced, best, null]
         request_body_rewritten:
           type: [boolean, "null"]
-        response_bytes:
-          type: [integer, "null"]
-          description: 写回下游的响应体线上字节；兼容别名。
         response_bytes_upstream:
           type: [integer, "null"]
           description: 从上游实际读取的响应体线上字节。
         response_bytes_decoded:
           type: [integer, "null"]
-          description: 响应实际解码时的逻辑字节；未解码的原始透传为空。
+          description: 响应实际解码或旁路计数时的逻辑字节；passthrough 由独立流式解码副本计算，无法解码时为空。
         response_bytes_downstream:
           type: [integer, "null"]
           description: 实际写回下游的响应体线上字节。
@@ -4905,6 +4948,12 @@ components:
               type: [integer, "null"]
               deprecated: true
               description: 兼容别名，等于 attempt_duration_ms。
+            request_bytes:
+              type: [integer, "null"]
+              description: 下游请求体线上字节；兼容别名，等于 request_bytes_downstream。
+            response_bytes:
+              type: [integer, "null"]
+              description: 写回下游的响应体线上字节；兼容别名，等于 response_bytes_downstream。
             status_rewritten_from:
               type: [integer, "null"]
             price_source:

@@ -132,7 +132,7 @@ Interfaces:
   - `request_body_rewritten`：请求体是否因模型映射等逻辑被改写。
 - 用量事件 MUST 记录终态尝试的以下响应字段：
   - `response_bytes_upstream`：从上游实际读取的响应体线上字节。
-  - `response_bytes_decoded`：core 实际解码时的逻辑字节；未解码的原始 passthrough 为 `null`。
+  - `response_bytes_decoded`：core 实际解码或旁路计数时的逻辑字节；passthrough 也通过独立流式解码副本计数，无法解码时为 `null`。
   - `response_bytes_downstream`：实际写回下游的响应体线上字节。
   - `response_content_encoding_upstream`：上游实际编码。
   - `response_content_encoding_downstream`：下游实际编码。

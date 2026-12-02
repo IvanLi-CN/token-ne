@@ -48,7 +48,7 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 			}
 			_, _ = repo.Pool.Exec(cleanup, `update system_state set value=to_jsonb($2::text),updated_at=now() where key=$1`, key, value)
 		}
-		_, _ = repo.Pool.Exec(cleanup, `delete from usage_events where core_instance=$1::uuid`, instance)
+		_, _ = repo.Pool.Exec(cleanup, `delete from usage_events where core_instance=$1`, instance)
 		_, _ = repo.Pool.Exec(cleanup, `delete from core_instances where id=$1`, instance)
 		_, _ = repo.Pool.Exec(cleanup, `delete from core_versions where id=$1`, versionID)
 		_, _ = repo.Pool.Exec(cleanup, `delete from upstreams where id=$1`, upstreamID)

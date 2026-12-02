@@ -186,6 +186,200 @@ async fn retries_503_then_forwards_unchanged_success_and_rewrites_request_once()
 }
 
 #[tokio::test]
+async fn retries_corrupt_compressed_response_before_commit() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = attempts.clone();
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if attempt == 0 {
+                    (
+                        StatusCode::OK,
+                        [
+                            (header::CONTENT_TYPE, "application/json"),
+                            (header::CONTENT_ENCODING, "gzip"),
+                        ],
+                        b"not-gzip".to_vec(),
+                    )
+                        .into_response()
+                } else {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        r#"{"id":"recovered"}"#,
+                    )
+                        .into_response()
+                }
+            }
+        }),
+    ))
+    .await;
+    let response = respond(
+        core_router(ServerState::new(configured(target), "control".into())),
+        json!({"model":"gpt-5"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "2");
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn bodyless_response_with_encoding_is_not_decoded() {
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            (StatusCode::NO_CONTENT, [(header::CONTENT_ENCODING, "gzip")]).into_response()
+        }),
+    ))
+    .await;
+    let response = respond(
+        core_router(ServerState::new(configured(target), "control".into())),
+        json!({"model":"gpt-5"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+}
+
+#[tokio::test]
+async fn terminal_failure_preserves_upstream_bytes() {
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            (
+                StatusCode::BAD_REQUEST,
+                [(header::CONTENT_TYPE, "text/plain")],
+                "bad-json",
+            )
+                .into_response()
+        }),
+    ))
+    .await;
+    type Observed = (Option<u64>, Option<u64>, Option<u16>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let app = core_router(
+        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some((
+                    facts.response_bytes_upstream,
+                    facts.response_bytes_decoded,
+                    facts.status,
+                ));
+            },
+        )),
+    );
+    let response = app
+        .oneshot(downstream(json!({"model":"gpt-5"})))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert_eq!(observed.0, Some(8));
+    assert_eq!(observed.1, Some(8));
+    assert_eq!(observed.2, Some(502));
+}
+
+#[tokio::test]
+async fn compressed_sse_is_decoded_and_semantically_scanned() {
+    let sse = b": ping\r\nevent: message\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n".to_vec();
+    let encoded = encode_bytes(&sse, ContentEncoding::Gzip, RequestCompressionLevel::Fast).unwrap();
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let encoded = encoded.clone();
+            async move {
+                (
+                    StatusCode::OK,
+                    [
+                        (header::CONTENT_TYPE, "text/event-stream"),
+                        (header::CONTENT_ENCODING, "gzip"),
+                    ],
+                    encoded,
+                )
+            }
+        }),
+    ))
+    .await;
+    let response = respond(
+        core_router(ServerState::new(configured(target), "control".into())),
+        json!({"model":"gpt-5","stream":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "1");
+    assert_eq!(
+        to_bytes(response.into_body(), 4096).await.unwrap().as_ref(),
+        &sse[..]
+    );
+}
+
+#[tokio::test]
+async fn rejects_when_downstream_accepts_no_available_encoding() {
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            (
+                StatusCode::OK,
+                [(header::CONTENT_ENCODING, "gzip")],
+                b"unused".to_vec(),
+            )
+                .into_response()
+        }),
+    ))
+    .await;
+    let mut request = downstream(json!({"model":"gpt-5"}));
+    request.headers_mut().insert(
+        header::ACCEPT_ENCODING,
+        "identity;q=0, gzip;q=0".parse().unwrap(),
+    );
+    let response = core_router(ServerState::new(configured(target), "control".into()))
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_ACCEPTABLE);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "not_acceptable");
+}
+
+#[tokio::test]
+async fn rejects_unsupported_encoding_chain_after_retry_exhaustion() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = attempts.clone();
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let _ = counter.fetch_add(1, Ordering::SeqCst);
+            async move {
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_ENCODING, "gzip, br")],
+                    b"unused".to_vec(),
+                )
+                    .into_response()
+            }
+        }),
+    ))
+    .await;
+    let response = respond(
+        core_router(ServerState::new(configured(target), "control".into())),
+        json!({"model":"gpt-5"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "3");
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "upstream_encoding_error");
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
 async fn raw_sse_is_identical_after_commit_and_stays_streaming() {
     let sse = b": ping\r\nevent: message\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n".to_vec();
     let returned = sse.clone();

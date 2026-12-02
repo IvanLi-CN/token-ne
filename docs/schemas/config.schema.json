@@ -69,6 +69,54 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "anyOf": [
+          { "required": ["request_compression_level"] },
+          {
+            "required": ["upstreams"],
+            "properties": {
+              "upstreams": {
+                "contains": {
+                  "required": ["request_compression_algorithm"]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "features": {
+            "required": ["http_compression"],
+            "properties": { "http_compression": { "const": true } }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "required": ["features"],
+          "properties": {
+            "features": {
+              "required": ["http_compression"],
+              "properties": { "http_compression": { "const": true } }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request_compression_level": false,
+          "upstreams": {
+            "items": {
+              "properties": { "request_compression_algorithm": false }
+            }
+          }
+        }
+      }
     }
   ],
   "$comment": "Publisher and core semantic validation rejects duplicate upstream_policies entries by upstream_id, duplicate egress_proxies ids, dangling upstream egress_proxy_id references, dangling model/upstream references, invalid full-string Glob patterns, and unknown modelRoute/upstreamPolicy/egressProxy fields. Only * and ? are wildcard operators; brackets, braces, backslash, and control characters are invalid. When model_name_routing, upstream_model_policy, or egress_proxy is absent or false, its corresponding fields must be absent or empty/null. Route, policy, and egress proxy object schemas reject unknown fields because silently ignoring a misspelled routing or egress-security field is unsafe. Third-party proxy protocol, server address and credentials never appear in the core snapshot.",
@@ -78,6 +126,7 @@
     "instance_id": { "type": "string", "format": "uuid" },
     "revision": { "type": "integer", "minimum": 1 },
     "issued_at": { "type": "string", "format": "date-time" },
+    "request_compression_level": { "enum": ["fast", "balanced", "best"] },
     "features": {
       "type": "object",
       "required": [
@@ -96,7 +145,8 @@
         "model_name_routing": { "type": "boolean" },
         "upstream_model_policy": { "type": "boolean" },
         "egress_proxy": { "type": "boolean" },
-        "images": { "type": "boolean" }
+        "images": { "type": "boolean" },
+        "http_compression": { "type": "boolean" }
       },
       "additionalProperties": true
     },
@@ -208,6 +258,7 @@
           "format": "uuid",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
+        "request_compression_algorithm": { "enum": ["follow", "identity", "gzip", "deflate", "zstd"] },
         "enabled": { "type": "boolean" }
       },
       "additionalProperties": true

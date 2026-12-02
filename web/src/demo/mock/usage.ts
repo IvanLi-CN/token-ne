@@ -245,7 +245,7 @@ export function requestDetail(row: RequestSummary) {
     request_bytes_downstream: succeeded ? 2_048 : 512,
     request_bytes_decoded: succeeded ? 6_144 : 512,
     request_bytes_upstream: succeeded ? 2_048 : 512,
-    request_content_encoding_downstream: "gzip",
+    request_content_encoding_downstream: succeeded ? "gzip" : "identity",
     request_content_encoding_upstream: succeeded ? "gzip" : "identity",
     request_compression_algorithm: succeeded ? "gzip" : "follow",
     request_compression_mode: succeeded ? "passthrough" : "identity",

@@ -67,6 +67,24 @@ func (f *fakeRepo) SetStreamUsageInjection(_ context.Context, enabled bool, a st
 	return nil
 }
 
+func (f *fakeRepo) SetDataPlaneSettings(_ context.Context, enabled bool, algorithm, level *string, a store.Audit) error {
+	f.injection = &enabled
+	compression := store.DefaultRequestCompressionDefaults()
+	if f.compression != nil {
+		compression = *f.compression
+	}
+	if algorithm != nil {
+		compression.Algorithm = *algorithm
+	}
+	if level != nil {
+		compression.Level = *level
+	}
+	f.compression = &compression
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
 func (f *fakeRepo) RequestCompressionDefaults(context.Context) (store.RequestCompressionDefaults, error) {
 	if f.compression == nil {
 		return store.DefaultRequestCompressionDefaults(), nil

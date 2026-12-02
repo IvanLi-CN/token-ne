@@ -77,12 +77,19 @@ pub fn parse_content_encoding(headers: &HeaderMap) -> Result<ContentEncoding, En
 /// Accepts an encoding when the downstream's `Accept-Encoding` allows it.
 /// `identity` is acceptable by default unless explicitly excluded.
 pub fn downstream_accepts(headers: &HeaderMap, encoding: ContentEncoding) -> bool {
-    let Some(raw) = headers.get(header::ACCEPT_ENCODING) else {
+    let mut raw = String::new();
+    for value in headers.get_all(header::ACCEPT_ENCODING).iter() {
+        let Ok(value) = value.to_str() else {
+            return encoding.is_identity();
+        };
+        if !raw.is_empty() {
+            raw.push(',');
+        }
+        raw.push_str(value);
+    }
+    if raw.is_empty() {
         return encoding.is_identity();
-    };
-    let Ok(raw) = raw.to_str() else {
-        return encoding.is_identity();
-    };
+    }
     let mut wildcard = None;
     let mut explicit = None;
     for part in raw.split(',') {
@@ -549,6 +556,14 @@ mod tests {
         assert!(downstream_accepts(&headers, ContentEncoding::Identity));
         headers.insert(header::ACCEPT_ENCODING, "gzip;Q=0".parse().unwrap());
         assert!(!downstream_accepts(&headers, ContentEncoding::Gzip));
+
+        // 多条 Accept-Encoding 字段行必须合并解析；后面的 gzip;q=0 覆盖
+        // 前面的通配符，不能因为只看了第一行而错误透传。
+        headers.clear();
+        headers.append(header::ACCEPT_ENCODING, "*;q=1".parse().unwrap());
+        headers.append(header::ACCEPT_ENCODING, "gzip;q=0".parse().unwrap());
+        assert!(!downstream_accepts(&headers, ContentEncoding::Gzip));
+        assert!(downstream_accepts(&headers, ContentEncoding::Deflate));
     }
 
     #[test]

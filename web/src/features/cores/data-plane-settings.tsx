@@ -51,26 +51,28 @@ export function DataPlaneSettingsCard() {
     ...coresPolling,
   });
   const saved = settings.data;
-  const update = useMutation({
+  const applyResult = (result: DataPlaneSettings) => {
+    setConfirming(false);
+    queryClient.setQueryData(queryKeys.dataPlane, result);
+  };
+  const updateSwitch = useMutation({
     mutationFn: coresApi.saveDataPlane,
-    onSuccess: (result, variables) => {
-      setConfirming(false);
-      const defaultsSaved =
-        variables.default_request_compression_algorithm !==
-          saved?.default_request_compression_algorithm ||
-        variables.default_request_compression_level !== saved?.default_request_compression_level;
-      // 开关保存的是已保存的默认值；有未保存草稿时不能把它清掉。
-      if (defaultsSaved) setDraft(null);
-      queryClient.setQueryData(queryKeys.dataPlane, result);
+    onSuccess: (result) => {
+      applyResult(result);
+      setReceipt(result.stream_usage_injection ? "已开启流式 usage 注入" : "已关闭流式 usage 注入");
+    },
+  });
+  const updateDefaults = useMutation({
+    mutationFn: coresApi.saveDataPlane,
+    onSuccess: (result) => {
+      applyResult(result);
+      setDraft(null);
       setReceipt(
-        defaultsSaved
-          ? `已保存请求压缩默认值：${compressionAlgorithmText(result.default_request_compression_algorithm)} + ${compressionLevelText(result.default_request_compression_level)}`
-          : variables.stream_usage_injection
-            ? "已开启流式 usage 注入"
-            : "已关闭流式 usage 注入",
+        `已保存请求压缩默认值：${compressionAlgorithmText(result.default_request_compression_algorithm)} + ${compressionLevelText(result.default_request_compression_level)}`,
       );
     },
   });
+  const busy = updateSwitch.isPending || updateDefaults.isPending;
   const algorithm =
     draft?.default_request_compression_algorithm ?? saved?.default_request_compression_algorithm;
   const level =
@@ -84,7 +86,8 @@ export function DataPlaneSettingsCard() {
   function saveSwitch(next: boolean) {
     if (!saved) return;
     setReceipt("");
-    update.mutate({
+    updateDefaults.reset();
+    updateSwitch.mutate({
       stream_usage_injection: next,
       default_request_compression_algorithm: saved.default_request_compression_algorithm,
       default_request_compression_level: saved.default_request_compression_level,
@@ -93,7 +96,8 @@ export function DataPlaneSettingsCard() {
   function saveDefaults() {
     if (!saved || algorithm === undefined || level === undefined) return;
     setReceipt("");
-    update.mutate({
+    updateSwitch.reset();
+    updateDefaults.mutate({
       stream_usage_injection: saved.stream_usage_injection,
       default_request_compression_algorithm: algorithm,
       default_request_compression_level: level,
@@ -133,12 +137,15 @@ export function DataPlaneSettingsCard() {
                 <Switch
                   ref={toggleRef}
                   checked={enabled ?? false}
-                  disabled={update.isPending}
+                  disabled={busy}
                   label="流式 usage 注入"
                   onChange={(next) => {
                     setReceipt("");
                     if (next) saveSwitch(true);
-                    else setConfirming(true);
+                    else {
+                      updateSwitch.reset();
+                      setConfirming(true);
+                    }
                   }}
                 />
               </div>
@@ -159,7 +166,7 @@ export function DataPlaneSettingsCard() {
                   <SegmentedControl
                     label="默认请求压缩算法"
                     value={algorithm ?? ""}
-                    disabled={update.isPending}
+                    disabled={busy}
                     options={requestCompressionAlgorithms.map((value) => ({
                       value,
                       label: compressionAlgorithmChoices[value],
@@ -183,7 +190,7 @@ export function DataPlaneSettingsCard() {
                   <SegmentedControl
                     label="默认压缩级别"
                     value={level ?? ""}
-                    disabled={update.isPending}
+                    disabled={busy}
                     options={requestCompressionLevels.map((value) => ({
                       value,
                       label: compressionLevelChoices[value],
@@ -205,22 +212,22 @@ export function DataPlaneSettingsCard() {
                 <Button
                   variant="secondary"
                   className="rounded-xl"
-                  disabled={!defaultsDirty || update.isPending}
+                  disabled={!defaultsDirty || updateDefaults.isPending}
                   onClick={saveDefaults}
                 >
-                  {update.isPending ? "保存中…" : "保存压缩默认值"}
+                  {updateDefaults.isPending ? "保存中…" : "保存压缩默认值"}
                 </Button>
                 <p className="muted text-xs">
                   当前生效：
-                  {`${compressionAlgorithmText(algorithm)} + ${compressionLevelText(level)}`}
+                  {`${compressionAlgorithmText(saved?.default_request_compression_algorithm)} + ${compressionLevelText(saved?.default_request_compression_level)}`}
                 </p>
               </div>
             </div>
           </>
         )}
-        {update.isError && (
+        {(updateSwitch.isError || updateDefaults.isError) && (
           <p role="alert" className="field-error">
-            {coreError(update.error)}
+            {coreError(updateDefaults.error ?? updateSwitch.error ?? new Error("保存失败"))}
           </p>
         )}
         {receipt && <p className="muted text-xs">{receipt}</p>}
@@ -230,13 +237,13 @@ export function DataPlaneSettingsCard() {
         restoreFocusTo={toggleRef}
         onOpenChange={(next) => {
           setConfirming(next);
-          if (!next) update.reset();
+          if (!next) updateSwitch.reset();
         }}
         title="关闭流式 usage 注入？"
         description="关闭后核心不再为流式 chat.completions 追加 stream_options.include_usage。客户端未主动要求时，上游通常不返回 usage，这批请求的 token 与费用将记为空值；开启状态下该字段由核心自动补齐。"
         confirmLabel="确认关闭"
-        pending={update.isPending}
-        error={update.isError ? coreError(update.error) : undefined}
+        pending={updateSwitch.isPending}
+        error={updateSwitch.isError ? coreError(updateSwitch.error) : undefined}
         onConfirm={() => saveSwitch(false)}
       />
     </section>

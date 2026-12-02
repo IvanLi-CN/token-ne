@@ -155,10 +155,10 @@ sequenceDiagram
             K->>U: 再次转发
         else 首个语义增量
             K->>K: 提交状态和响应头
-            K-->>C: 透传原始 SSE 字节
+            K-->>C: 按下游编码协商透传或解码 SSE 字节
         end
     end
-    K->>K: 继续透传并提取 usage
+    K->>K: 继续输出并提取 usage
     K->>A: 请求终态后上报用量
 ```
 
@@ -242,8 +242,8 @@ core/src/
 6. **尝试**：构造上游 URL、认证头、透传头；未绑定代理时直连，绑定代理时使用该档案的 SOCKS5h 客户端经 Xray 发送。绑定代理时 `connect_timeout_ms` 覆盖 SOCKS5 握手和经隧道完成的上游 TLS 握手；等待响应头；分类状态。
 7. **提交闸门**：
    - 非流式：文本端点在 1 MiB、图像端点在 `image_nonstream_inspect_bytes` 内缓冲并检查；通过后提交状态、头和缓冲；剩余体继续透传。
-   - 流式：增量解析 SSE；在首个语义增量前不提交；错误事件触发重试；增量到达后提交并原样透传。图像 partial/completed 事件本身即语义增量。
-8. **旁路提取**：在透传字节上做 tee，提取 usage、模型、事件类型；不阻塞写出。图像 completed 事件和 Responses `tool_usage.image_gen` 的文本/图像 token 分开记录。
+   - 流式：增量解析 SSE；在首个语义增量前不提交；错误事件触发重试；增量到达后提交，并按下游 `Accept-Encoding` 透传原始字节或解码后输出。图像 partial/completed 事件本身即语义增量。
+8. **旁路提取**：在转发的线上字节上做独立解码/计数副本，提取 usage、模型、事件类型；透传路径不改变原始字节，解码路径扫描解码后的字节。图像 completed 事件和 Responses `tool_usage.image_gen` 的文本/图像 token 分开记录。
 9. **终态**：记录状态、错误、TTFT、TTFB、耗时、字节数、`egress_mode` 和 `egress_proxy_id`；组装用量事件；进入有界上报队列。
 10. **排水**：收到排水中标记或 SIGTERM 后停止接受新请求；等待在途归零；超时后强制退出并记录。
 
@@ -267,11 +267,11 @@ core/src/
 
 ### SSE 解析
 
-- 按行增量扫描，保留原始字节；识别空行分隔事件。
+- 按行增量扫描；透传路径保留原始字节，解码路径扫描解码后的字节；识别空行分隔事件。
 - 支持 `\n` 和 `\r\n`；多行 `data:` 以 `\n` 连接；忽略注释行和 `event:`/`id:`/`retry:` 的非内容语义。
 - 文本单行缓冲上限 64 KiB；提交前事件缓冲上限 256 KiB；图像事件使用 `image_sse_event_bytes`（默认 64 MiB）的行/事件上限，超过上限视为可提交，避免无限缓冲。
-- 只对 `data:` 做 JSON 解析；解析失败不视为上游错误，按原始字节透传。
-- UTF-8 分片只在解析 JSON 时处理；透传始终使用原始字节。
+- 只对 `data:` 做 JSON 解析；解析失败不视为上游错误；输出仍遵循下游编码协商。
+- UTF-8 分片只在解析 JSON 时处理；透传路径使用原始字节，解码路径使用解码后的字节。
 
 首语义增量：
 
@@ -338,9 +338,11 @@ core/src/
     "embeddings": true,
     "stream_usage_injection": true,
     "status_rewrite": true,
+    "http_compression": true,
     "egress_proxy": true,
     "images": false
   },
+  "request_compression_level": "balanced",
   "downstream_keys": [
     {
       "id": "0193f0c2-7b1a-7c3e-9f00-000000000003",
@@ -375,6 +377,7 @@ core/src/
       "first_byte_timeout_ms": 90000,
       "idle_timeout_ms": 300000,
       "egress_proxy_id": "0193f0c2-7b1a-7c3e-9f00-000000000008",
+      "request_compression_algorithm": "gzip",
       "enabled": true
     }
   ],
@@ -873,7 +876,7 @@ server/
 | POST | `/api/cores/prune` | 清零证明满足时删除容器与状态目录；`force=true` 只删容器 |
 | GET | `/api/cores/spool` | 查看各实例 spool 摘要 |
 | GET | `/api/audit` | 审计查询 |
-| GET/PUT | `/api/data-plane-settings` | 读取/修改数据面开关（`stream_usage_injection`），写入 `system_state` 并入库审计 |
+| GET/PUT | `/api/data-plane-settings` | 读取/修改数据面开关（`stream_usage_injection`）与全局压缩默认值，写入 `system_state` 并入库审计 |
 
 分页使用游标：`cursor` + `limit`，返回 `next_cursor`，避免深分页。目录、路由、策略、出站代理和价格使用独立 API，但目录项不会隐式成为可路由模型，价格报价不会直接覆盖当前价格。上游写入接受可选 `egress_proxy_id`；绑定禁用或 `degraded` 代理时允许保存但必须显示不可用，上游不进入候选。
 
@@ -1355,7 +1358,22 @@ create table usage_events (
   duration_ms int, -- 请求进入网关 → 响应结束
   attempt_duration_ms int, -- 终态尝试开始 → 上游结束
   request_bytes bigint,
-  response_bytes bigint
+  response_bytes bigint,
+  request_bytes_downstream bigint,
+  request_bytes_decoded bigint,
+  request_bytes_upstream bigint,
+  request_content_encoding_downstream text,
+  request_content_encoding_upstream text,
+  request_compression_algorithm text,
+  request_compression_mode text,
+  request_compression_level text,
+  request_body_rewritten boolean,
+  response_bytes_upstream bigint,
+  response_bytes_decoded bigint,
+  response_bytes_downstream bigint,
+  response_content_encoding_upstream text,
+  response_content_encoding_downstream text,
+  response_compression_mode text
 );
 
 create index usage_events_occurred_at_brin on usage_events using brin (occurred_at);
@@ -1475,7 +1493,22 @@ Idempotency-Key: 0193f0c2-7b1a-7c3e-9f00-000000000007
       "duration_ms": 5300,
       "upstream_duration_ms": 5000,
       "request_bytes": 2048,
-      "response_bytes": 4096
+      "response_bytes": 4096,
+      "request_bytes_downstream": 2048,
+      "request_bytes_decoded": 6144,
+      "request_bytes_upstream": 2048,
+      "request_content_encoding_downstream": "gzip",
+      "request_content_encoding_upstream": "gzip",
+      "request_compression_algorithm": "gzip",
+      "request_compression_mode": "passthrough",
+      "request_compression_level": null,
+      "request_body_rewritten": false,
+      "response_bytes_upstream": 4096,
+      "response_bytes_decoded": 8192,
+      "response_bytes_downstream": 4096,
+      "response_content_encoding_upstream": "gzip",
+      "response_content_encoding_downstream": "gzip",
+      "response_compression_mode": "passthrough"
     }
     ]
   }
@@ -1558,7 +1591,7 @@ X-Token-Ne-Request-Id: 0193f0c2-7b1a-7c3e-9f00-000000000006
     "dropped_total": 0
   },
   "started_at": "2026-11-21T09:00:00Z",
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite"]
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression"]
 }
 ```
 

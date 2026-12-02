@@ -252,6 +252,7 @@ type Repository interface {
 	RecordAudit(context.Context, Audit) error
 	StreamUsageInjection(context.Context) (bool, error)
 	SetStreamUsageInjection(context.Context, bool, Audit) error
+	SetDataPlaneSettings(context.Context, bool, *string, *string, Audit) error
 	RequestCompressionDefaults(context.Context) (RequestCompressionDefaults, error)
 	SetRequestCompressionDefaults(context.Context, RequestCompressionDefaults, Audit) error
 	FeatureStates(context.Context) (map[string]FeatureState, error)

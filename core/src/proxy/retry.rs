@@ -202,6 +202,13 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         observation.facts.upstream_model = Some(mapped.to_owned());
         observation.facts.attempt_ttfb = None;
         observation.facts.attempt_duration = None;
+        // 终态事实只描述产生它的那次尝试；重试前清空上一尝试的响应观测。
+        observation.facts.response_bytes = 0;
+        observation.facts.response_bytes_upstream = None;
+        observation.facts.response_bytes_decoded = None;
+        observation.facts.response_content_encoding_upstream = None;
+        observation.facts.response_content_encoding_downstream = None;
+        observation.facts.response_compression_mode = None;
         let live_state = (
             observation.facts.attempts,
             observation.facts.upstream_id.clone(),

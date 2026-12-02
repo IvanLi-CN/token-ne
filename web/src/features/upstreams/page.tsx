@@ -549,19 +549,20 @@ function UpstreamEditor({
                     }}
                   />
                 </SegmentedField>
-                <Field
-                  label="压缩级别"
-                  hint={`全局默认：${compressionLevelText(compressionDefaults.data?.default_request_compression_level)}；上游不可覆盖。`}
-                >
+                <div className="field">
+                  <span className="text-[13px] font-medium">压缩级别</span>
                   <p className="text-sm">{compressionLevelText(effectiveCompression.level)}</p>
-                </Field>
+                  <small className="muted">
+                    {`全局默认：${compressionLevelText(compressionDefaults.data?.default_request_compression_level)}；上游不可覆盖。`}
+                  </small>
+                </div>
               </div>
               <p role="status" className="muted text-sm">
                 当前有效策略：
                 {`${compressionAlgorithmText(effectiveCompression.algorithm)} + ${compressionLevelText(effectiveCompression.level)}`}
                 {`（算法${effectiveCompression.algorithmInherited ? "继承全局" : "上游覆盖"}，级别全局）。`}
                 {compressionDefaults.isError &&
-                  " 全局默认读取失败，以上按 identity + balanced 展示。"}
+                  ` 全局默认读取失败，级别按 balanced 展示${effectiveCompression.algorithmInherited ? "，算法按 identity 展示" : ""}。`}
               </p>
             </section>
             {models.isPending ? (
@@ -884,6 +885,12 @@ export default function UpstreamsPage() {
                       <p className="muted text-xs">
                         {`${compressionLevelText(policy.level)} · 算法${policy.algorithmInherited ? "继承" : "覆盖"} · 级别全局`}
                       </p>
+                      {dataPlane.isPending && (
+                        <p className="muted text-xs">正在读取全局默认…</p>
+                      )}
+                      {dataPlane.isError && (
+                        <p className="muted text-xs">全局默认读取失败，以上为回退值</p>
+                      )}
                     </div>
                   );
                 },

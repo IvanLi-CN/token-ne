@@ -250,3 +250,38 @@ func (r *settingsRows) Scan(dst ...any) error {
 	}
 	return nil
 }
+
+func TestSetDataPlaneSettingsWritesOnlySuppliedCompressionFields(t *testing.T) {
+	level := RequestCompressionFast
+	tx := &fakeTx{}
+	if err := (&Store{fakeDB{tx: tx}}).SetDataPlaneSettings(context.Background(), false, nil, &level, Audit{}); err != nil {
+		t.Fatal(err)
+	}
+	if !tx.commit {
+		t.Fatal("data-plane settings did not commit")
+	}
+	values := make([]string, 0, len(tx.args))
+	for _, arg := range tx.args {
+		if value, ok := arg.(string); ok {
+			values = append(values, value)
+		}
+	}
+	persisted := strings.Join(values, "\n")
+	for _, want := range []string{streamUsageInjectionKey, requestCompressionLevelKey, RequestCompressionFast} {
+		if !strings.Contains(persisted, want) {
+			t.Fatalf("settings value %q not persisted: %v", want, tx.args)
+		}
+	}
+	if strings.Contains(persisted, requestCompressionAlgorithmKey) {
+		t.Fatalf("unsupplied algorithm field was written: %v", tx.args)
+	}
+
+	bad := &fakeTx{}
+	err := (&Store{fakeDB{tx: bad}}).SetDataPlaneSettings(context.Background(), true, nil, ptr("max"), Audit{})
+	var field *FieldError
+	if !errors.As(err, &field) || len(bad.queries) != 0 {
+		t.Fatalf("invalid level: err=%v queries=%v", err, bad.queries)
+	}
+}
+
+func ptr[T any](value T) *T { return &value }

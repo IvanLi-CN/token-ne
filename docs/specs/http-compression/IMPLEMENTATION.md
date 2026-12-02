@@ -14,7 +14,7 @@
 - 用量：`usage_events` 持久化 15 个压缩/字节字段；记录与详情 API 返回；旧 `request_bytes`/`response_bytes` 口径不变。
 - 实时：live 快照携带请求侧压缩事实与可得的响应侧事实。
 - Web：上游编辑/列表、全局默认设置、调用详情“传输压缩”区域；Web Demo 与测试夹具同步。
-- 文档：`docs/upstream-http.md`、`docs/errors.md`、`docs/architecture.md`、`openapi.yaml` 已同步。
+- 文档：`docs/upstream-http.md`、`docs/errors.md`、`docs/architecture.md`、`docs/protocol.md`、`docs/schemas/config.schema.json`、`openapi.yaml` 已同步。
 
 ## 剩余缺口
 

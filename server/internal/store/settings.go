@@ -120,6 +120,37 @@ func (s *Store) SetRequestCompressionDefaults(ctx context.Context, d RequestComp
 	})
 }
 
+// SetDataPlaneSettings persists the stream switch and any supplied compression
+// defaults in one transaction. Nil compression fields keep their stored value,
+// so concurrent partial updates cannot overwrite each other from a stale read.
+func (s *Store) SetDataPlaneSettings(ctx context.Context, enabled bool, algorithm, level *string, a Audit) error {
+	if algorithm != nil && !ValidRequestCompressionAlgorithm(*algorithm) {
+		return &FieldError{Path: "default_request_compression_algorithm", Reason: "must be follow, identity, gzip, deflate or zstd", Kind: ErrReference}
+	}
+	if level != nil && !ValidRequestCompressionLevel(*level) {
+		return &FieldError{Path: "default_request_compression_level", Reason: "must be fast, balanced or best", Kind: ErrReference}
+	}
+	return s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if _, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::boolean))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, streamUsageInjectionKey, enabled); e != nil {
+			return e
+		}
+		if algorithm != nil {
+			if _, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::text))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, requestCompressionAlgorithmKey, *algorithm); e != nil {
+				return e
+			}
+		}
+		if level != nil {
+			if _, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::text))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, requestCompressionLevelKey, *level); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
+}
+
 // StreamUsageInjection returns the stored data-plane switch. ErrNotFound means
 // the operator never changed it, so the caller applies the deployment default.
 func (s *Store) StreamUsageInjection(ctx context.Context) (bool, error) {
