@@ -282,8 +282,8 @@ impl ProxyBody {
             });
         }
         let logical = if rewritten {
-            match &mut self.kind {
-                ProxyKind::Json(body) => body.rewrite_for_attempt(model, inject_usage)?,
+            match &self.kind {
+                ProxyKind::Json(body) => body.rewrite(model, inject_usage)?,
                 ProxyKind::Multipart(body) => body.rewrite(model)?,
             }
         } else {

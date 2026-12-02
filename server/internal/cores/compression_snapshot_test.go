@@ -151,6 +151,16 @@ func TestSnapshotCompressionValidation(t *testing.T) {
 			body: `{"config_schema_version":2,"features":{},"request_compression_level":"best"}`,
 			path: "features.http_compression",
 		},
+		{
+			name: "null level",
+			body: `{"config_schema_version":2,"features":{"http_compression":true},"request_compression_level":null}`,
+			path: "request_compression_level",
+		},
+		{
+			name: "null algorithm",
+			body: `{"config_schema_version":2,"features":{"http_compression":true},"upstreams":[{"id":"` + routingUpstreamID + `","request_compression_algorithm":null}]}`,
+			path: "upstreams[0].request_compression_algorithm",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := ValidateSnapshot([]byte(tc.body))

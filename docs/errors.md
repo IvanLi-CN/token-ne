@@ -24,7 +24,7 @@
 | 403 | `permission_error` | `model_not_allowed` | Key 的 `allowed_models` 不允许该模型 |
 | 404 | `not_found_error` | `model_not_found` | 模型不存在、禁用或不可见 |
 | 404 | `invalid_request_error` | `unknown_endpoint` | 未实现的 `/v1/*` 端点或错误方法，不隐式透传 |
-| 406 | `invalid_request_error` | `not_acceptable` | 下游显式拒绝 identity，且上游返回的非 identity 编码不被接受 |
+| 406 | `invalid_request_error` | `not_acceptable` | 下游显式拒绝 identity，且响应无法以任何下游可接受的编码交付（含上游 identity 或错误体需归一化为 identity） |
 | 410 | `invalid_request_error` | `endpoint_retired` | `/v1/images/variations` 已按 OpenAI 契约退役，不转发上游 |
 | 413 | `invalid_request_error` | `payload_too_large` | 请求体超过上限 |
 | 429 | `rate_limit_error` | `rate_limit_exceeded` | 本地并发或背压限制 |

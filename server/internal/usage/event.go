@@ -419,9 +419,13 @@ func (e *Event) normalizeLatency() {
 func (e *Event) normalizeCompression() {
 	if e.RequestBytesDownstream == nil {
 		e.RequestBytesDownstream = e.RequestBytes
+	} else if e.RequestBytes == nil {
+		e.RequestBytes = e.RequestBytesDownstream
 	}
 	if e.ResponseBytesDownstream == nil {
 		e.ResponseBytesDownstream = e.ResponseBytes
+	} else if e.ResponseBytes == nil {
+		e.ResponseBytes = e.ResponseBytesDownstream
 	}
 }
 

@@ -25,7 +25,7 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+	t.Cleanup(repo.Close)
 
 	keys := []string{requestCompressionAlgorithmKey, requestCompressionLevelKey}
 	var existing []string
@@ -40,9 +40,7 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
 		defer done()
-		if len(existing) == 0 {
-			_, _ = repo.Pool.Exec(cleanup, `delete from system_state where key = any($1::text[])`, keys)
-		}
+		_, _ = repo.Pool.Exec(cleanup, `delete from system_state where key = any($1::text[]) and not (key = any($2::text[]))`, keys, existing)
 		for _, key := range existing {
 			value := original.Algorithm
 			if key == requestCompressionLevelKey {
@@ -105,6 +103,7 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	batch := usage.Batch{Instance: instance, Events: []usage.Event{{
 		EventID: uuid.NewString(), RequestID: requestID, OccurredAt: now, Outcome: "success", AttemptCount: 1,
+		CoreInstance: &instance,
 		UpstreamID:   &upstreamID,
 		RequestBytes: &read, ResponseBytes: &read,
 		RequestBytesDownstream: &read, RequestBytesDecoded: &decoded, RequestBytesUpstream: &written,

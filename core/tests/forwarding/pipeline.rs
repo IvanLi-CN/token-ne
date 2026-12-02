@@ -421,6 +421,7 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<u64>,
     );
     let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
     let sink = captured.clone();
@@ -434,6 +435,7 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
                     facts.request_compression_algorithm.clone(),
                     facts.response_content_encoding_upstream.clone(),
                     facts.response_compression_mode.clone(),
+                    facts.usage.and_then(|usage| usage.total),
                 ));
             },
         )),
@@ -472,6 +474,7 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
     assert_eq!(observed.3.as_deref(), Some("gzip"));
     assert_eq!(observed.4.as_deref(), Some("gzip"));
     assert_eq!(observed.5.as_deref(), Some("passthrough"));
+    assert_eq!(observed.6, Some(3));
 
     let request = Request::builder()
         .method("POST")
@@ -493,4 +496,56 @@ async fn compresses_upstream_request_and_decodes_compressed_response() {
     assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
     let raw = to_bytes(response.into_body(), 1 << 20).await.unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap()["id"], "ok");
+}
+
+#[tokio::test]
+async fn retries_rewrite_the_mapped_model_on_every_attempt() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = attempts.clone();
+    let target = upstream(
+        Router::new().route(
+            "/v1/chat/completions",
+            post(
+                move |State(counter): State<Arc<AtomicUsize>>, request: Request<Body>| async move {
+                    let attempt = counter.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(request.headers()[header::CONTENT_ENCODING], "gzip");
+                    let raw = to_bytes(request.into_body(), 1 << 20).await.unwrap();
+                    let decoded = decode_bytes(&raw, ContentEncoding::Gzip, 1 << 20).unwrap();
+                    let json: Value = serde_json::from_slice(&decoded).unwrap();
+                    assert_eq!(json["model"], "gpt-5-2026-xx");
+                    if attempt == 0 {
+                        (StatusCode::SERVICE_UNAVAILABLE, "retry").into_response()
+                    } else {
+                        (
+                            StatusCode::OK,
+                            [(header::CONTENT_TYPE, "application/json")],
+                            r#"{"id":"retried"}"#,
+                        )
+                            .into_response()
+                    }
+                },
+            )
+            .with_state(counter),
+        ),
+    )
+    .await;
+    let state = configured_with(target, |config| {
+        for upstream in config["upstreams"].as_array_mut().unwrap() {
+            upstream["request_compression_algorithm"] = "gzip".into();
+        }
+        config["request_compression_level"] = "fast".into();
+        for capability in config["upstream_models"].as_array_mut().unwrap() {
+            if capability["model_id"] == "gpt-5" {
+                capability["upstream_model_id"] = "gpt-5-2026-xx".into();
+            }
+        }
+    });
+    let response = respond(
+        core_router(ServerState::new(state, "control".into())),
+        json!({"model":"gpt-5"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "2");
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
 }

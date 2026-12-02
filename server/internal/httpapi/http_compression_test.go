@@ -144,11 +144,14 @@ func TestUpstreamCompressionValidation(t *testing.T) {
 	}
 
 	// null means inherit and must survive the round trip.
-	if w = request(h, cfg, cookie, "POST", "/api/upstreams", upstreamPayload(nil)); w.Code != 201 {
+	w = request(h, cfg, cookie, "POST", "/api/upstreams", upstreamPayload(nil))
+	if w.Code != 201 {
 		t.Fatalf("inherit create: %d %s", w.Code, w.Body.String())
 	}
+	inheritView := decodeResponse(t, w.Body.String())
+	inheritID, _ := inheritView["id"].(string)
 	for _, u := range repo.upstreams {
-		if u.Name == "compressed" {
+		if u.ID != inheritID {
 			continue
 		}
 		if u.RequestCompressionAlgorithm != nil {

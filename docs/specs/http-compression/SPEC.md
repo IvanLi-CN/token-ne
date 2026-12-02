@@ -90,10 +90,10 @@ Interfaces:
 ### REQ-HC-006
 
 - core MUST 解析下游 `Accept-Encoding` 的 q-value 与 `*` 通配符；`identity` 默认可接受，除非被显式排除。
-- 上游编码为 identity 时 MUST 以 identity 交付。
-- 上游编码属于下游可接受编码时 MUST 原样透传压缩字节，并保留 `Content-Encoding` 与上游 `Content-Length`。
+- 上游编码为 identity 时 MUST 以 identity 交付；下游显式拒绝 identity 时按 406 处理。
+- 上游编码属于下游可接受编码且响应不需要错误体归一化时 MUST 原样透传压缩字节，并保留 `Content-Encoding` 与上游 `Content-Length`；4xx 错误体归一化时 MUST 先解码并以 identity 交付。
 - 上游编码不被下游接受时 MUST 解码为 identity 交付；MUST 移除 `Content-Encoding`，并按实际输出重算长度或改用 chunked。
-- 下游显式拒绝 identity，且不接受上游编码时 MUST 在提交前返回 406 `not_acceptable`。
+- 下游显式拒绝 identity，且响应无法以任何下游可接受的编码交付时 MUST 在提交前返回 406 `not_acceptable`。
 - 下游请求是 SSE 时，无论透传还是解码，语义扫描 MUST 读取解码后的字节流；透传路径 MUST 保持原始字节不变。
 - core MUST NOT 把上游响应重新编码成另一种下游编码。
 - 图片等二进制响应 MUST 只做传输层解码；MUST NOT 解析、重新序列化或改写业务 payload。

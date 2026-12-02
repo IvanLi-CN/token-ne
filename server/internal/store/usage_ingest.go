@@ -302,9 +302,13 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 		// alias without its downstream column.
 		if e.RequestBytesDownstream == nil {
 			e.RequestBytesDownstream = e.RequestBytes
+		} else if e.RequestBytes == nil {
+			e.RequestBytes = e.RequestBytesDownstream
 		}
 		if e.ResponseBytesDownstream == nil {
 			e.ResponseBytesDownstream = e.ResponseBytes
+		} else if e.ResponseBytes == nil {
+			e.ResponseBytes = e.ResponseBytesDownstream
 		}
 		obs.Event = e
 		observations[e.EventID] = obs

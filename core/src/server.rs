@@ -476,6 +476,9 @@ fn decode_request_body(
         return Ok((raw.clone(), ContentEncoding::Identity));
     }
     let encoding = parse_content_encoding(headers).map_err(|_| BodyError::UnsupportedEncoding)?;
+    if encoding.is_identity() {
+        return Ok((raw.clone(), encoding));
+    }
     let decoded = decode_bytes(raw, encoding, limit).map_err(|error| match error {
         crate::compression::EncodingError::Unsupported => BodyError::UnsupportedEncoding,
         crate::compression::EncodingError::TooLarge => BodyError::TooLarge,
@@ -733,7 +736,7 @@ async fn unknown_endpoint() -> Response {
 }
 pub fn api_error(status: StatusCode, code: &str) -> Response {
     let kind = match status.as_u16() {
-        400 | 413 => "invalid_request_error",
+        400 | 406 | 413 => "invalid_request_error",
         401 => "authentication_error",
         403 => "permission_error",
         404 => "not_found_error",

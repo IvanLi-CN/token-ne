@@ -432,6 +432,10 @@ func validSocks5hEndpoint(raw string) bool {
 	return true
 }
 
+func explicitNullJSON(raw json.RawMessage) bool {
+	return strings.TrimSpace(string(raw)) == "null"
+}
+
 func isAlnum(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
@@ -442,7 +446,10 @@ func isAlnum(b byte) bool {
 // algorithm is resolved per upstream.
 func validateSnapshotCompression(envelope snapshotEnvelope) error {
 	enabled, _ := featureTrue(envelope.Features, FeatureHTTPCompression)
-	if nonNullJSON(envelope.RequestCompressionLevel) {
+	if len(envelope.RequestCompressionLevel) > 0 {
+		if explicitNullJSON(envelope.RequestCompressionLevel) {
+			return snapshotReject("request_compression_level", "must be fast, balanced or best")
+		}
 		if !enabled {
 			return snapshotReject("features."+FeatureHTTPCompression, "must be true when the snapshot carries a compression level")
 		}
@@ -453,8 +460,11 @@ func validateSnapshotCompression(envelope snapshotEnvelope) error {
 	}
 	for i, item := range envelope.Upstreams {
 		algorithm := item["request_compression_algorithm"]
-		if !nonNullJSON(algorithm) {
+		if len(algorithm) == 0 {
 			continue
+		}
+		if explicitNullJSON(algorithm) {
+			return snapshotReject(fmt.Sprintf("upstreams[%d].request_compression_algorithm", i), "must be follow, identity, gzip, deflate or zstd")
 		}
 		if !enabled {
 			return snapshotReject("features."+FeatureHTTPCompression, "must be true when an upstream carries compression settings")

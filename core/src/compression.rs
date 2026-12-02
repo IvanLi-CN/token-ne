@@ -97,8 +97,9 @@ pub fn downstream_accepts(headers: &HeaderMap, encoding: ContentEncoding) -> boo
         }
         let mut q = 1.0_f32;
         for field in fields {
-            if let Some(value) = field.trim().strip_prefix("q=")
-                && let Ok(parsed) = value.parse::<f32>()
+            if let Some((name, value)) = field.trim().split_once('=')
+                && name.trim().eq_ignore_ascii_case("q")
+                && let Ok(parsed) = value.trim().parse::<f32>()
             {
                 q = parsed.clamp(0.0, 1.0);
             }
@@ -116,6 +117,8 @@ pub fn downstream_accepts(headers: &HeaderMap, encoding: ContentEncoding) -> boo
         .unwrap_or(if encoding.is_identity() { 1.0 } else { 0.0 });
     q > 0.0
 }
+
+const MAX_DECODED_CHUNK: usize = 16 * 1024 * 1024;
 
 fn level(encoding: ContentEncoding, preset: crate::config::RequestCompressionLevel) -> i32 {
     use crate::config::RequestCompressionLevel as Level;
@@ -225,12 +228,17 @@ pub enum StreamDecoder {
         header_done: bool,
         inflate: Decompress,
         pending: Vec<u8>,
+        stream_end: bool,
     },
     Deflate {
         probe: Vec<u8>,
         inflate: Option<Decompress>,
+        stream_end: bool,
     },
-    Zstd(zstd::stream::raw::Decoder<'static>),
+    Zstd {
+        decoder: zstd::stream::raw::Decoder<'static>,
+        stream_end: bool,
+    },
 }
 
 impl StreamDecoder {
@@ -242,14 +250,17 @@ impl StreamDecoder {
                 header_done: false,
                 inflate: Decompress::new(false),
                 pending: Vec::new(),
+                stream_end: false,
             },
             ContentEncoding::Deflate => Self::Deflate {
                 probe: Vec::new(),
                 inflate: None,
+                stream_end: false,
             },
-            ContentEncoding::Zstd => {
-                Self::Zstd(zstd::stream::raw::Decoder::new().map_err(|_| EncodingError::Invalid)?)
-            }
+            ContentEncoding::Zstd => Self::Zstd {
+                decoder: zstd::stream::raw::Decoder::new().map_err(|_| EncodingError::Invalid)?,
+                stream_end: false,
+            },
         })
     }
 
@@ -261,6 +272,7 @@ impl StreamDecoder {
                 header_done,
                 inflate,
                 pending,
+                stream_end,
             } => {
                 let body = if !*header_done {
                     header.extend_from_slice(input);
@@ -272,9 +284,15 @@ impl StreamDecoder {
                 } else {
                     input.to_vec()
                 };
-                Ok(push_gzip_body(inflate, pending, &body)?)
+                let (out, ended) = push_gzip_body(inflate, pending, &body)?;
+                *stream_end |= ended;
+                Ok(out)
             }
-            Self::Deflate { probe, inflate } => {
+            Self::Deflate {
+                probe,
+                inflate,
+                stream_end,
+            } => {
                 let mut body = input.to_vec();
                 if inflate.is_none() {
                     probe.extend_from_slice(input);
@@ -289,13 +307,15 @@ impl StreamDecoder {
                         // special casing beyond creating the decoder.
                     }
                 }
-                Ok(push_inflate(
-                    inflate.as_mut().expect("initialized"),
-                    &body,
-                    false,
-                )?)
+                let (out, ended) =
+                    push_inflate(inflate.as_mut().expect("initialized"), &body, false)?;
+                *stream_end |= ended;
+                Ok(out)
             }
-            Self::Zstd(decoder) => {
+            Self::Zstd {
+                decoder,
+                stream_end,
+            } => {
                 use zstd::stream::raw::Operation;
                 let mut out = Vec::new();
                 let mut offset = 0;
@@ -305,6 +325,12 @@ impl StreamDecoder {
                         .run_on_buffers(&input[offset..], &mut chunk)
                         .map_err(|_| EncodingError::Invalid)?;
                     out.extend_from_slice(&chunk[..status.bytes_written]);
+                    if out.len() > MAX_DECODED_CHUNK {
+                        return Err(EncodingError::TooLarge);
+                    }
+                    if !input.is_empty() && status.remaining == 0 {
+                        *stream_end = true;
+                    }
                     offset += status.bytes_read;
                     if offset >= input.len() && status.bytes_written < chunk.len() {
                         break;
@@ -324,23 +350,52 @@ impl StreamDecoder {
             Self::Gzip {
                 header_done,
                 inflate,
+                stream_end,
                 ..
             } => {
                 if !*header_done {
                     return Err(EncodingError::Invalid);
                 }
-                push_inflate(inflate, &[], true)
+                if *stream_end {
+                    return Ok(Vec::new());
+                }
+                let (out, ended) = push_inflate(inflate, &[], true)?;
+                if ended {
+                    *stream_end = true;
+                    Ok(out)
+                } else {
+                    Err(EncodingError::Invalid)
+                }
             }
-            Self::Deflate { probe, inflate } => {
+            Self::Deflate {
+                probe,
+                inflate,
+                stream_end,
+            } => {
                 if probe.len() < 2 && inflate.is_none() {
                     return Err(EncodingError::Invalid);
                 }
-                match inflate.as_mut() {
-                    Some(inflate) => push_inflate(inflate, &[], true),
-                    None => Ok(Vec::new()),
+                let Some(inflate) = inflate.as_mut() else {
+                    return Ok(Vec::new());
+                };
+                if *stream_end {
+                    return Ok(Vec::new());
+                }
+                let (out, ended) = push_inflate(inflate, &[], true)?;
+                if ended {
+                    *stream_end = true;
+                    Ok(out)
+                } else {
+                    Err(EncodingError::Invalid)
                 }
             }
-            Self::Zstd(_) => Ok(Vec::new()),
+            Self::Zstd { stream_end, .. } => {
+                if *stream_end {
+                    Ok(Vec::new())
+                } else {
+                    Err(EncodingError::Invalid)
+                }
+            }
         }
     }
 }
@@ -349,7 +404,7 @@ fn push_gzip_body(
     inflate: &mut Decompress,
     pending: &mut Vec<u8>,
     input: &[u8],
-) -> Result<Vec<u8>, EncodingError> {
+) -> Result<(Vec<u8>, bool), EncodingError> {
     pending.extend_from_slice(input);
     // The gzip trailer is CRC32 + ISIZE; the raw DEFLATE decoder must not see it.
     let keep = pending.len().min(8);
@@ -364,8 +419,9 @@ fn push_inflate(
     inflate: &mut Decompress,
     input: &[u8],
     finish: bool,
-) -> Result<Vec<u8>, EncodingError> {
+) -> Result<(Vec<u8>, bool), EncodingError> {
     let mut out = Vec::new();
+    let mut ended = false;
     let mut offset = 0;
     let flush = if finish {
         FlushDecompress::Finish
@@ -382,8 +438,12 @@ fn push_inflate(
         let consumed = (inflate.total_in() - before_in) as usize;
         let produced = (inflate.total_out() - before_out) as usize;
         out.extend_from_slice(&chunk[..produced]);
+        if out.len() > MAX_DECODED_CHUNK {
+            return Err(EncodingError::TooLarge);
+        }
         offset += consumed;
         if matches!(status, flate2::Status::StreamEnd) {
+            ended = true;
             break;
         }
         if offset >= input.len() && produced < chunk.len() {
@@ -393,7 +453,7 @@ fn push_inflate(
             break;
         }
     }
-    Ok(out)
+    Ok((out, ended))
 }
 
 fn gzip_header_len(buf: &[u8]) -> Result<Option<usize>, EncodingError> {
@@ -487,5 +547,47 @@ mod tests {
         assert!(!downstream_accepts(&headers, ContentEncoding::Gzip));
         assert!(downstream_accepts(&headers, ContentEncoding::Deflate));
         assert!(downstream_accepts(&headers, ContentEncoding::Identity));
+        headers.insert(header::ACCEPT_ENCODING, "gzip;Q=0".parse().unwrap());
+        assert!(!downstream_accepts(&headers, ContentEncoding::Gzip));
+    }
+
+    #[test]
+    fn streaming_rejects_truncated_payloads() {
+        let source = vec![b'a'; 100_000];
+        for encoding in [
+            ContentEncoding::Gzip,
+            ContentEncoding::Deflate,
+            ContentEncoding::Zstd,
+        ] {
+            let encoded = encode_bytes(&source, encoding, RequestCompressionLevel::Fast).unwrap();
+            let cut = if encoding == ContentEncoding::Gzip {
+                encoded.len() - 12
+            } else {
+                encoded.len() - 4
+            };
+            let mut decoder = StreamDecoder::new(encoding).unwrap();
+            let _ = decoder.push(&encoded[..cut]).unwrap();
+            assert!(
+                decoder.finish().is_err(),
+                "{encoding:?} accepted truncation"
+            );
+        }
+    }
+
+    #[test]
+    fn streaming_rejects_oversized_single_push() {
+        let source = vec![0_u8; MAX_DECODED_CHUNK + 1];
+        for encoding in [
+            ContentEncoding::Gzip,
+            ContentEncoding::Deflate,
+            ContentEncoding::Zstd,
+        ] {
+            let encoded = encode_bytes(&source, encoding, RequestCompressionLevel::Fast).unwrap();
+            let mut decoder = StreamDecoder::new(encoding).unwrap();
+            assert!(
+                matches!(decoder.push(&encoded), Err(EncodingError::TooLarge)),
+                "{encoding:?} accepted an oversized decoded chunk"
+            );
+        }
     }
 }

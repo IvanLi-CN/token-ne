@@ -115,3 +115,16 @@ func TestDecodeCompressionRejectsUnknownVocabulary(t *testing.T) {
 		t.Fatalf("alias conflict = %#v", p)
 	}
 }
+
+func TestCompressionAliasesFillFromCanonicalCounters(t *testing.T) {
+	requestDownstream, responseDownstream := int64(11), int64(22)
+	event := Event{
+		RequestBytesDownstream:  &requestDownstream,
+		ResponseBytesDownstream: &responseDownstream,
+	}
+	event.normalizeCompression()
+	if event.RequestBytes == nil || *event.RequestBytes != requestDownstream ||
+		event.ResponseBytes == nil || *event.ResponseBytes != responseDownstream {
+		t.Fatalf("canonical counters did not fill aliases: %+v", event)
+	}
+}

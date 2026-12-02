@@ -3,7 +3,7 @@ use super::{
     sse::{Mode, PRECOMMIT_LIMIT, Scanner},
 };
 use crate::compression::{
-    ContentEncoding, StreamDecoder, downstream_accepts, parse_content_encoding,
+    ContentEncoding, StreamDecoder, decode_bytes, downstream_accepts, parse_content_encoding,
 };
 use crate::config::{ErrorClass, Limits};
 use crate::live::{ActiveGuard, Phase};
@@ -934,7 +934,13 @@ pub(super) async fn gate(
     }
 
     if finished && scanner.is_none() {
-        let value = serde_json::from_slice::<Value>(&prefix).ok();
+        let value = if forward_raw && !upstream_encoding.is_identity() {
+            decode_bytes(&prefix, upstream_encoding, limit)
+                .ok()
+                .and_then(|decoded| serde_json::from_slice::<Value>(&decoded).ok())
+        } else {
+            serde_json::from_slice::<Value>(&prefix).ok()
+        };
         if normalize_error {
             let Some(normalized) = value.as_ref().and_then(normalize_openai_error) else {
                 return Gate::Failed(Failure::fixed(
