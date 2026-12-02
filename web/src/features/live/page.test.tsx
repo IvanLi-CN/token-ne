@@ -305,7 +305,7 @@ function mockTransport(
   };
 }
 
-function renderLivePage(transport: ReturnType<typeof mockTransport>) {
+function renderLivePage(transport: MockTransport, affinity?: () => Response) {
   window.history.replaceState(null, "", "/");
   setLiveTransport(transport.open);
   vi.stubGlobal(

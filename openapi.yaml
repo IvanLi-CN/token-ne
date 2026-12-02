@@ -411,7 +411,7 @@ paths:
           type: string
           minLength: 1
           maxLength: 256
-          description: URL 编码的原始 prompt cache key；响应只返回指纹。
+          description: URL 编码的 prompt cache key；服务端去除首尾空白后校验，响应只返回指纹。
     get:
       tags: [live]
       summary: 读取会话亲和绑定

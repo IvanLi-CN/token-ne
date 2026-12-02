@@ -68,11 +68,14 @@ export function ConversationAffinityDialog({
   });
   useEffect(() => {
     if (!detail.data) return;
+    const enabled = new Set(options.map((option) => option.value));
     setSelected((current) => {
-      if (current && detail.data.bindings.some((binding) => binding.upstream_id === current)) {
+      if (current && enabled.has(current)) {
         return current;
       }
-      return detail.data.fallback?.upstream_id ?? detail.data.bindings[0]?.upstream_id ?? "";
+      const preferred =
+        detail.data.fallback?.upstream_id ?? detail.data.bindings[0]?.upstream_id ?? "";
+      return enabled.has(preferred) ? preferred : "";
     });
   }, [detail.data, options]);
 

@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 const EMPTY_TTL: Duration = Duration::from_secs(60);
 const ERROR_TTL: Duration = Duration::from_secs(5);
@@ -194,7 +195,11 @@ pub fn rank(
         }
         return Selection {
             epoch: resolution.epoch,
-            source: Source::Exact,
+            source: if manual {
+                Source::Manual
+            } else {
+                Source::Exact
+            },
             exact_generation: Some(binding.generation),
             target_upstream_id: Some(binding.upstream_id.clone()),
             hard: manual,
@@ -690,8 +695,8 @@ impl AffinityRuntime {
     }
 
     pub fn set_epoch(&self, epoch: u64) {
-        let previous = self.manual_epoch.swap(epoch, Ordering::AcqRel);
-        if previous != epoch
+        let previous = self.manual_epoch.fetch_max(epoch, Ordering::AcqRel);
+        if epoch > previous
             && let Ok(mut cache) = self.cache.lock()
         {
             cache.clear();
@@ -766,6 +771,10 @@ impl AffinityRuntime {
         .ok()
         .and_then(Result::ok)
         .and_then(|value| serde_json::from_value(value).ok());
+        self.resolve_micros.store(
+            started.elapsed().as_micros().min(u64::MAX as u128) as u64,
+            Ordering::Relaxed,
+        );
         match fetched {
             Some(resolution) => {
                 let ttl = resolution.is_empty().then_some(EMPTY_TTL);

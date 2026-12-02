@@ -113,10 +113,12 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         core_instance: instance.into(),
         downstream_key_id: f.downstream_key_id.clone(),
         prompt_cache_key: f.prompt_cache_key.clone(),
-        affinity_epoch: f.affinity_epoch,
-        affinity_generation: f.affinity_generation,
-        affinity_source: f.affinity_source.map(|source| source.as_str().to_owned()),
-        affinity_upstream_id: f.affinity_upstream_id.clone(),
+        affinity_epoch: affinity.then_some(f.affinity_epoch).flatten(),
+        affinity_generation: affinity.then_some(f.affinity_generation).flatten(),
+        affinity_source: affinity
+            .then(|| f.affinity_source.map(|source| source.as_str().to_owned()))
+            .flatten(),
+        affinity_upstream_id: affinity.then(|| f.affinity_upstream_id.clone()).flatten(),
         upstream_id: f.upstream_id.clone(),
         egress_mode: egress.as_ref().map(|(mode, _)| (*mode).to_owned()),
         egress_proxy_id: egress.and_then(|(_, id)| id),

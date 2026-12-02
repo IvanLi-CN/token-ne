@@ -224,6 +224,35 @@ describe("demo mock transport", () => {
     fetchEmptyInstall.restore();
     expect(fetchEmptyResponse.data).toEqual([]);
   });
+
+  it("persists affinity mutations across drawer reopens", async () => {
+    const { state, restore } = install();
+    const base = "/api/affinity-bindings/demo-key/demo-cache-0";
+    const before = await (await fetch(base)).json();
+    const bound = await (
+      await fetch(`${base}/fallback`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upstream_id: state.upstreams[0].id }),
+      })
+    ).json();
+    const afterBind = await (await fetch(base)).json();
+    const cleared = await (await fetch(`${base}/fallback`, { method: "DELETE" })).json();
+    const reset = await (await fetch(`${base}/reset`, { method: "POST" })).json();
+    restore();
+
+    expect(bound.epoch).toBe(before.epoch + 1);
+    expect(bound.fallback.upstream_id).toBe(state.upstreams[0].id);
+    expect(afterBind).toEqual(bound);
+    expect(afterBind.prompt_cache_key_fingerprint).not.toBe("fp-fallback");
+    expect(cleared.fallback).toBeNull();
+    expect(
+      cleared.bindings.every((binding: { source: string }) => binding.source === "automatic"),
+    ).toBe(true);
+    expect(reset.epoch).toBe(cleared.epoch + 1);
+    expect(reset.bindings).toEqual([]);
+  });
+
   it("keeps the demo signed out across fixture rebuilds", async () => {
     const runtime = createDemoRuntime("overview");
     const restore = installMockTransport(runtime.state);
