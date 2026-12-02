@@ -30,7 +30,6 @@ export interface CompressionFacts {
 }
 
 const factKeys = [
-  "request_bytes_downstream",
   "request_bytes_decoded",
   "request_bytes_upstream",
   "request_content_encoding_downstream",
@@ -41,7 +40,6 @@ const factKeys = [
   "request_body_rewritten",
   "response_bytes_upstream",
   "response_bytes_decoded",
-  "response_bytes_downstream",
   "response_content_encoding_upstream",
   "response_content_encoding_downstream",
   "response_compression_mode",

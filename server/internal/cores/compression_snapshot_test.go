@@ -99,6 +99,7 @@ func TestSnapshotResolvesRequestCompressionPolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			snapshot := buildCompressionSnapshot(t, compressionSnapshotDB(tc.declared, tc.override, tc.defaults))
 			body := decodeCompressionBody(t, snapshot)
+			validateSnapshotSchema(t, snapshot.Body)
 			enabled, present := featureTrue(body.Features, FeatureHTTPCompression)
 			if present != tc.want || enabled != tc.want {
 				t.Fatalf("features.%s = %v (present %v), want %v", FeatureHTTPCompression, enabled, present, tc.want)

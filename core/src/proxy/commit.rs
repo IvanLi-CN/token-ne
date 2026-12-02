@@ -15,6 +15,7 @@ use axum::{
 };
 use futures_util::{StreamExt, stream};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -456,6 +457,7 @@ pub(super) struct Committed {
     scan_decoder: Option<StreamDecoder>,
     upstream_bytes: Arc<AtomicU64>,
     decoded_bytes: u64,
+    track_upstream: bool,
     transform: Option<StreamConverter>,
 }
 
@@ -472,6 +474,7 @@ impl Committed {
             scan_decoder,
             upstream_bytes,
             decoded_bytes,
+            track_upstream,
             transform,
         } = self;
         let body_finished = body.is_none();
@@ -500,7 +503,7 @@ impl Committed {
                 scan_decoder,
                 upstream_bytes,
                 decoded_bytes,
-                true,
+                track_upstream,
                 expected_bytes,
             )
         };
@@ -707,9 +710,10 @@ fn observed_body(
                             Some(state.upstream_bytes.load(Ordering::Relaxed));
                     }
                     let response_bytes = state.observation.facts.response_bytes;
-                    state
-                        .observation
-                        .live_update(move |record| record.response_bytes = response_bytes);
+                    state.observation.live_update(move |record| {
+                        record.response_bytes = response_bytes;
+                        record.response_bytes_downstream = Some(response_bytes);
+                    });
                     let decoded = if let Some(decoder) = &mut state.scan_decoder {
                         match decoder.push(bytes) {
                             Ok(decoded) => decoded,
@@ -792,7 +796,10 @@ impl ConvertedState {
                 if let Some(observation) = &mut self.observation {
                     observation.facts.response_bytes += out.len() as u64;
                     let count = observation.facts.response_bytes;
-                    observation.live_update(move |record| record.response_bytes = count);
+                    observation.live_update(move |record| {
+                        record.response_bytes = count;
+                        record.response_bytes_downstream = Some(count);
+                    });
                 }
                 (!out.is_empty()).then(|| Bytes::from(out))
             }
@@ -805,6 +812,27 @@ impl ConvertedState {
                 (!out.is_empty()).then(|| Bytes::from(out))
             }
         }
+    }
+
+    fn finish_decoder(&mut self) -> Result<Option<Bytes>, ()> {
+        let Some(mut decoder) = self.decoder.take() else {
+            return Ok(None);
+        };
+        let decoded = decoder.finish().map_err(|_| ())?;
+        self.decoded_bytes += decoded.len() as u64;
+        if let Some(observation) = &mut self.observation {
+            observation.facts.response_bytes_upstream =
+                Some(self.upstream_bytes.load(Ordering::Relaxed));
+            observation.facts.response_bytes_decoded = Some(self.decoded_bytes);
+        }
+        if decoded.is_empty() {
+            return Ok(None);
+        }
+        let out = self.scan(&Bytes::from(decoded));
+        if self.failed {
+            return Err(());
+        }
+        Ok(out)
     }
 
     fn finish(&mut self) -> Option<Bytes> {
@@ -928,6 +956,18 @@ fn converted_body(
                 }
                 Some(Ok(None)) => {
                     state.body = None;
+                    match state.finish_decoder() {
+                        Ok(Some(out)) => return Some((Ok(out), state)),
+                        Ok(None) => {}
+                        Err(_) => {
+                            state.failed = true;
+                            state.finished = true;
+                            return Some((
+                                Err(StreamFailure(ErrorClass::UpstreamStreamError)),
+                                state,
+                            ));
+                        }
+                    }
                     if let Some(out) = state.finish() {
                         return Some((Ok(out), state));
                     }
@@ -940,6 +980,18 @@ fn converted_body(
                     return Some((Err(StreamFailure(failure.class)), state));
                 }
                 None => {
+                    match state.finish_decoder() {
+                        Ok(Some(out)) => return Some((Ok(out), state)),
+                        Ok(None) => {}
+                        Err(_) => {
+                            state.failed = true;
+                            state.finished = true;
+                            return Some((
+                                Err(StreamFailure(ErrorClass::UpstreamStreamError)),
+                                state,
+                            ));
+                        }
+                    }
                     if let Some(out) = state.finish() {
                         return Some((Ok(out), state));
                     }
@@ -989,7 +1041,8 @@ pub(super) async fn gate(
         (false, Kind::Images) => limits.image_nonstream_inspect_bytes as usize,
         (false, _) => (limits.nonstream_inspect_bytes as usize).min(NONSTREAM_LIMIT),
     };
-    if let Some(direction) = conversion.filter(|_| upstream.status.is_success())
+    let active_conversion = conversion.filter(|_| upstream.status.is_success());
+    if let Some(direction) = active_conversion
         && !scan_stream
     {
         let body_limit = limits.max_request_body_bytes as usize;
@@ -1118,6 +1171,7 @@ pub(super) async fn gate(
             scan_decoder: None,
             upstream_bytes,
             decoded_bytes: 0,
+            track_upstream: false,
             transform: None,
         }));
     }
@@ -1136,7 +1190,7 @@ pub(super) async fn gate(
     let identity_ok = bodyless || downstream_accepts(downstream_headers, ContentEncoding::Identity);
     let encoding_ok = downstream_accepts(downstream_headers, upstream_encoding);
     // 协议转换必须在解码后的 JSON/SSE 上进行；不能把上游压缩字节直接改写。
-    let forward_raw = conversion.is_none() && !normalize_error && encoding_ok;
+    let forward_raw = active_conversion.is_none() && !normalize_error && encoding_ok;
     if !forward_raw && !identity_ok {
         return Gate::Failed(Failure {
             class: ErrorClass::LocalValidationError,
@@ -1223,7 +1277,7 @@ pub(super) async fn gate(
         observation.facts.response_bytes_upstream = Some(upstream_bytes.load(Ordering::Relaxed));
         let decoded = match decoder.as_mut() {
             Some(decoder) => match decoder.push(&raw) {
-                Ok(decoded) => decoded,
+                Ok(decoded) => Some(decoded),
                 Err(_) => {
                     return Gate::Failed(Failure {
                         retry: true,
@@ -1231,11 +1285,11 @@ pub(super) async fn gate(
                     });
                 }
             },
-            None => raw.to_vec(),
+            None => None,
         };
-        let scan_bytes = match scan_decoder.as_mut() {
+        let scan_bytes: Cow<'_, [u8]> = match scan_decoder.as_mut() {
             Some(decoder) => match decoder.push(&raw) {
-                Ok(decoded) => decoded,
+                Ok(decoded) => Cow::Owned(decoded),
                 Err(_) => {
                     return Gate::Failed(Failure {
                         retry: true,
@@ -1243,17 +1297,17 @@ pub(super) async fn gate(
                     });
                 }
             },
-            None => decoded.clone(),
+            None => Cow::Borrowed(decoded.as_deref().unwrap_or(raw.as_ref())),
         };
         decoded_total += scan_bytes.len() as u64;
         observation.facts.response_bytes_decoded = Some(decoded_total);
         observation.facts.response_bytes_upstream = Some(upstream_bytes.load(Ordering::Relaxed));
         let available = limit.saturating_sub(prefix.len());
         let within = scan_bytes.len().min(available);
-        let forward = if forward_raw {
+        let forward: &[u8] = if forward_raw {
             raw.as_ref()
         } else {
-            decoded.as_slice()
+            decoded.as_deref().unwrap_or(raw.as_ref())
         };
         let forward_within = forward.len().min(available);
         if let Some(scanner) = scanner.as_mut() {
@@ -1270,13 +1324,22 @@ pub(super) async fn gate(
             observation.facts.usage = scanner.usage;
             if scan.semantic || scan.overflow || within == available {
                 prefix.extend_from_slice(&forward[..forward_within]);
-                tail = (forward_within < forward.len())
-                    .then(|| Bytes::copy_from_slice(&forward[forward_within..]));
+                tail = (forward_within < forward.len()).then(|| {
+                    if forward_raw {
+                        raw.slice(forward_within..)
+                    } else {
+                        Bytes::copy_from_slice(&forward[forward_within..])
+                    }
+                });
                 break false;
             }
         } else if forward_within < forward.len() {
             prefix.extend_from_slice(&forward[..forward_within]);
-            tail = Some(Bytes::copy_from_slice(&forward[forward_within..]));
+            tail = Some(if forward_raw {
+                raw.slice(forward_within..)
+            } else {
+                Bytes::copy_from_slice(&forward[forward_within..])
+            });
             break false;
         }
         prefix.extend_from_slice(forward);
@@ -1368,7 +1431,7 @@ pub(super) async fn gate(
     };
     let mut headers = response_headers(&upstream.headers, forward_raw && !bodyless);
     let mut transform = None;
-    if let Some(direction) = conversion.filter(|_| upstream.status.is_success()) {
+    if let Some(direction) = active_conversion {
         let mut converter = StreamConverter::new(direction.response());
         match converter.feed(&prefix) {
             Ok(converted) => prefix = converted,
@@ -1401,6 +1464,7 @@ pub(super) async fn gate(
         scan_decoder: committed_scan_decoder,
         upstream_bytes,
         decoded_bytes: committed_decoded,
+        track_upstream: transform.is_none(),
         transform,
     }))
 }

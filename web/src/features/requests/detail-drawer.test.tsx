@@ -14,7 +14,7 @@ const detail: RequestDetail = {
   outcome: "success",
   attempt_count: 1,
   http_status: 200,
-  request_bytes: 1_480,
+  request_bytes: 6_144,
   response_bytes: 38_400,
   request_bytes_downstream: 6_144,
   request_bytes_decoded: 6_144,

@@ -198,6 +198,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             prepared.level.map(str::to_owned),
             prepared.rewritten,
             body.encoding.as_str().to_owned(),
+            observation.facts.request_bytes as u64,
         );
         let configured = candidate
             .upstream
@@ -213,6 +214,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             record.request_compression_mode = Some(live_request.3.clone());
             record.request_compression_level = live_request.4.clone();
             record.request_body_rewritten = Some(live_request.5);
+            record.request_bytes_downstream = Some(live_request.7);
         });
         observation.facts.upstream_id = Some(candidate.upstream.id.clone());
         // 出口归因在尝试开始时确定：终态只记录产生它的那次尝试的出口。
@@ -248,6 +250,13 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
                 .into(),
             );
             record.egress_proxy_id = live_state.3;
+            record.response_bytes = 0;
+            record.response_bytes_downstream = Some(0);
+            record.response_bytes_upstream = None;
+            record.response_bytes_decoded = None;
+            record.response_content_encoding_upstream = None;
+            record.response_content_encoding_downstream = None;
+            record.response_compression_mode = None;
             record.error_class = None;
         });
         let attempt_started = Instant::now();

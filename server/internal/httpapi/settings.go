@@ -220,11 +220,6 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// The compression fields are optional so a caller may change one switch
 	// without restating the others; the stored value is kept otherwise.
-	compression, e := a.repo.RequestCompressionDefaults(r.Context())
-	if e != nil {
-		storageError(w, r, e, "")
-		return
-	}
 	var algorithmPatch, levelPatch *string
 	for _, field := range []struct {
 		name   string
@@ -258,6 +253,21 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 			levelPatch = &value
 		}
 	}
+	compression := store.DefaultRequestCompressionDefaults()
+	if algorithmPatch == nil || levelPatch == nil {
+		current, e := a.repo.RequestCompressionDefaults(r.Context())
+		if e != nil {
+			storageError(w, r, e, "")
+			return
+		}
+		compression = current
+	}
+	if algorithmPatch != nil {
+		compression.Algorithm = *algorithmPatch
+	}
+	if levelPatch != nil {
+		compression.Level = *levelPatch
+	}
 	payload := map[string]any{"stream_usage_injection": enabled}
 	if algorithmPatch != nil {
 		payload["default_request_compression_algorithm"] = *algorithmPatch
@@ -276,11 +286,6 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		storageError(w, r, e, "")
 		return
-	}
-	if algorithmPatch != nil || levelPatch != nil {
-		if next, e := a.repo.RequestCompressionDefaults(r.Context()); e == nil {
-			compression = next
-		}
 	}
 	writeDataPlaneSettings(w, enabled, compression)
 }

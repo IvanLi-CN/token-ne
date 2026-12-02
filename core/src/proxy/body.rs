@@ -250,7 +250,7 @@ impl ProxyBody {
                 body.value.get("model").and_then(Value::as_str) != Some(model)
                     || body.stream
                         && inject_usage
-                        && body.value["stream_options"]["include_usage"] != Value::Bool(true)
+                        && body.value["stream_options"].get("include_usage").is_none()
             }
             ProxyKind::Multipart(body) => body.model != model,
         }

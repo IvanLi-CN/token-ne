@@ -36,6 +36,12 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	streamBefore, streamErr := repo.StreamUsageInjection(ctx)
+	hadStream := streamErr == nil
+	streamEnabled := true
+	if hadStream {
+		streamEnabled = streamBefore
+	}
 	upstreamID, versionID, instance := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	t.Cleanup(func() {
 		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
@@ -48,19 +54,32 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 			}
 			_, _ = repo.Pool.Exec(cleanup, `update system_state set value=to_jsonb($2::text),updated_at=now() where key=$1`, key, value)
 		}
+		if hadStream {
+			_, _ = repo.Pool.Exec(cleanup, `update system_state set value=to_jsonb($2::boolean),updated_at=now() where key=$1`, streamUsageInjectionKey, streamEnabled)
+		} else {
+			_, _ = repo.Pool.Exec(cleanup, `delete from system_state where key=$1`, streamUsageInjectionKey)
+		}
 		_, _ = repo.Pool.Exec(cleanup, `delete from usage_events where core_instance=$1`, instance)
 		_, _ = repo.Pool.Exec(cleanup, `delete from core_instances where id=$1`, instance)
 		_, _ = repo.Pool.Exec(cleanup, `delete from core_versions where id=$1`, versionID)
 		_, _ = repo.Pool.Exec(cleanup, `delete from upstreams where id=$1`, upstreamID)
 	})
 
-	// Global defaults persist and read back through the same contract type.
+	// The production writer persists both settings groups atomically and only
+	// patches supplied compression fields.
 	want := RequestCompressionDefaults{Algorithm: RequestCompressionZstd, Level: RequestCompressionBest}
-	if err = repo.SetRequestCompressionDefaults(ctx, want, Audit{Actor: "test", Action: "settings.data_plane.update", TargetType: "settings"}); err != nil {
+	if err = repo.SetDataPlaneSettings(ctx, streamEnabled, &want.Algorithm, &want.Level, Audit{Actor: "test", Action: "settings.data_plane.update", TargetType: "settings"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := repo.RequestCompressionDefaults(ctx); got != want {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
+	}
+	deflate := RequestCompressionDeflate
+	if err = repo.SetDataPlaneSettings(ctx, streamEnabled, &deflate, nil, Audit{Actor: "test", Action: "settings.data_plane.update", TargetType: "settings"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repo.RequestCompressionDefaults(ctx); got.Algorithm != RequestCompressionDeflate || got.Level != want.Level {
+		t.Fatalf("partial settings write = %+v", got)
 	}
 
 	// A NULL override means inherit; a set override survives CRUD.

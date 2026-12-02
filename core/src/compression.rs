@@ -126,6 +126,7 @@ pub fn downstream_accepts(headers: &HeaderMap, encoding: ContentEncoding) -> boo
 }
 
 const MAX_DECODED_CHUNK: usize = 16 * 1024 * 1024;
+const MAX_ZSTD_WINDOW_LOG: u32 = 23;
 
 fn level(encoding: ContentEncoding, preset: crate::config::RequestCompressionLevel) -> i32 {
     use crate::config::RequestCompressionLevel as Level;
@@ -185,10 +186,14 @@ pub fn decode_bytes(
                 read_limited(flate2::read::DeflateDecoder::new(raw), limit)?
             }
         }
-        ContentEncoding::Zstd => read_limited(
-            zstd::stream::read::Decoder::new(raw).map_err(|_| EncodingError::Invalid)?,
-            limit,
-        )?,
+        ContentEncoding::Zstd => {
+            let mut decoder =
+                zstd::stream::read::Decoder::new(raw).map_err(|_| EncodingError::Invalid)?;
+            decoder
+                .window_log_max(MAX_ZSTD_WINDOW_LOG)
+                .map_err(|_| EncodingError::Invalid)?;
+            read_limited(decoder, limit)?
+        }
     };
     Ok(Bytes::from(decoded))
 }
@@ -264,10 +269,19 @@ impl StreamDecoder {
                 inflate: None,
                 stream_end: false,
             },
-            ContentEncoding::Zstd => Self::Zstd {
-                decoder: zstd::stream::raw::Decoder::new().map_err(|_| EncodingError::Invalid)?,
-                stream_end: false,
-            },
+            ContentEncoding::Zstd => {
+                let mut decoder =
+                    zstd::stream::raw::Decoder::new().map_err(|_| EncodingError::Invalid)?;
+                decoder
+                    .set_parameter(zstd::zstd_safe::DParameter::WindowLogMax(
+                        MAX_ZSTD_WINDOW_LOG,
+                    ))
+                    .map_err(|_| EncodingError::Invalid)?;
+                Self::Zstd {
+                    decoder,
+                    stream_end: false,
+                }
+            }
         })
     }
 

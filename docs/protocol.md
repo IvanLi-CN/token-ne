@@ -348,6 +348,12 @@ Idempotency-Key: <batch_id>
       "request_compression_mode": "passthrough",
       "request_compression_level": null,
       "request_body_rewritten": false,
+      "response_bytes_upstream": null,
+      "response_bytes_decoded": null,
+      "response_bytes_downstream": 0,
+      "response_content_encoding_upstream": null,
+      "response_content_encoding_downstream": null,
+      "response_compression_mode": null,
       "egress_mode": "direct",
       "egress_proxy_id": null,
       "error_class": null

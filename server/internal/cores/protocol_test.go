@@ -120,3 +120,59 @@ func TestBrokerMetaSpansTheSupportedRange(t *testing.T) {
 		t.Fatalf("broker range = %d..%d", m.SchemaMin, m.SchemaMax)
 	}
 }
+
+func TestLiveCompressionValidation(t *testing.T) {
+	now := time.Now().UTC()
+	id := "0193f0c2-7b1a-7c3e-9f00-0000000000c1"
+	base := ActiveRecord{
+		RequestID: "req-live", InstanceID: id, Phase: "requesting", StartedAt: now,
+	}
+	valid := func(r ActiveRecord) LiveActive {
+		return LiveActive{InstanceID: id, CapturedAt: now, Active: []ActiveRecord{r}}
+	}
+	if err := valid(base).Validate(now); err != nil {
+		t.Fatalf("minimal live record rejected: %v", err)
+	}
+	zero, algo, mode, level := int64(0), "follow", "recompressed", "fast"
+	enc := "gzip"
+	off := false
+	rich := base
+	rich.RequestBytesDownstream = &zero
+	rich.RequestBytesDecoded = &zero
+	rich.RequestBytesUpstream = &zero
+	rich.ResponseBytesUpstream = &zero
+	rich.ResponseBytesDecoded = &zero
+	rich.ResponseBytesDownstream = &zero
+	rich.RequestContentEncodingDownstream = &enc
+	rich.RequestContentEncodingUpstream = &enc
+	rich.ResponseContentEncodingUpstream = &enc
+	rich.ResponseContentEncodingDownstream = &enc
+	rich.RequestCompressionAlgorithm = &algo
+	rich.RequestCompressionMode = &mode
+	rich.RequestCompressionLevel = &level
+	rich.RequestBodyRewritten = &off
+	if err := valid(rich).Validate(now); err != nil {
+		t.Fatalf("valid compression facts rejected: %v", err)
+	}
+
+	neg := base
+	neg.RequestBytes = -1
+	badAlg := base
+	badAlg.RequestCompressionAlgorithm = ptr("lz4")
+	badMode := base
+	badMode.ResponseCompressionMode = ptr("bogus")
+	badEncoding := base
+	badEncoding.RequestContentEncodingUpstream = ptr("br")
+	for name, r := range map[string]ActiveRecord{
+		"negative bytes": neg,
+		"algorithm":      badAlg,
+		"mode":           badMode,
+		"encoding":       badEncoding,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := valid(r).Validate(now); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("invalid record admitted: %v", err)
+			}
+		})
+	}
+}

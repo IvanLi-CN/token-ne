@@ -380,6 +380,52 @@ async fn rejects_unsupported_encoding_chain_after_retry_exhaustion() {
 }
 
 #[tokio::test]
+async fn rejects_unsupported_downstream_request_encoding() {
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "unexpected") }),
+    ))
+    .await;
+    let mut request = downstream(json!({"model":"gpt-5"}));
+    request
+        .headers_mut()
+        .insert(header::CONTENT_ENCODING, "br".parse().unwrap());
+    let response = core_router(ServerState::new(configured(target), "control".into()))
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn rejects_oversized_decoded_request_body() {
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "unexpected") }),
+    ))
+    .await;
+    let state = configured_with(target, |config| {
+        config["limits"]["max_request_body_bytes"] = 128.into();
+    });
+    let encoded = encode_bytes(
+        &[b'a'; 200],
+        ContentEncoding::Gzip,
+        RequestCompressionLevel::Fast,
+    )
+    .unwrap();
+    let mut request = downstream(json!({"model":"gpt-5"}));
+    request
+        .headers_mut()
+        .insert(header::CONTENT_ENCODING, "gzip".parse().unwrap());
+    *request.body_mut() = Body::from(encoded);
+    let response = core_router(ServerState::new(state, "control".into()))
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
 async fn raw_sse_is_identical_after_commit_and_stays_streaming() {
     let sse = b": ping\r\nevent: message\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n".to_vec();
     let returned = sse.clone();

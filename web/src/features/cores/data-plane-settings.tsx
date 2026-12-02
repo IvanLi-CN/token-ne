@@ -212,7 +212,7 @@ export function DataPlaneSettingsCard() {
                 <Button
                   variant="secondary"
                   className="rounded-xl"
-                  disabled={!defaultsDirty || updateDefaults.isPending}
+                  disabled={!defaultsDirty || busy}
                   onClick={saveDefaults}
                 >
                   {updateDefaults.isPending ? "保存中…" : "保存压缩默认值"}

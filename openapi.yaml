@@ -2940,10 +2940,10 @@ components:
       name: Content-Encoding
       in: header
       required: false
-      description: 下游请求体压缩编码；仅支持单层 identity/gzip/deflate/zstd。
+      description: 下游请求体压缩编码；仅支持单层 identity/gzip/x-gzip/deflate/zstd。
       schema:
         type: string
-        enum: [identity, gzip, deflate, zstd]
+        enum: [identity, gzip, x-gzip, deflate, zstd]
     ModelId:
       name: model_id
       in: path
@@ -3044,7 +3044,7 @@ components:
       description: 响应体编码；下游接受上游编码时原样透传，否则为 identity
       schema:
         type: string
-        enum: [identity, gzip, deflate, zstd]
+        enum: [identity, gzip, x-gzip, deflate, zstd]
     RetryAfter:
       description: 建议下游等待的秒数或 HTTP 日期
       schema:
