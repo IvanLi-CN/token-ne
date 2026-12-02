@@ -480,9 +480,10 @@ fn entry_bytes(key: &AffinityKey, resolution: &Resolution) -> usize {
             .fallback
             .as_ref()
             .map_or(0, |fallback| fallback.upstream_id.len())
-        + resolution.exact.as_ref().map_or(0, |exact| {
-            exact.upstream_id.len() + exact.source.len()
-        })
+        + resolution
+            .exact
+            .as_ref()
+            .map_or(0, |exact| exact.upstream_id.len() + exact.source.len())
         + 128
 }
 
@@ -590,7 +591,10 @@ impl AffinityRuntime {
                     Ok(value) => {
                         if let Ok(response) = serde_json::from_value::<ObserveResponse>(value) {
                             if !response.applied
-                                && !matches!(response.reason.as_str(), "not_complete_success" | "temporary_failover")
+                                && !matches!(
+                                    response.reason.as_str(),
+                                    "not_complete_success" | "temporary_failover"
+                                )
                             {
                                 runtime.observe_rejected.fetch_add(1, Ordering::Relaxed);
                             }
@@ -654,12 +658,7 @@ impl AffinityRuntime {
         }
     }
 
-    pub fn invalidate(
-        &self,
-        manual_epoch: u64,
-        clear_all: bool,
-        keys: &[(String, String)],
-    ) {
+    pub fn invalidate(&self, manual_epoch: u64, clear_all: bool, keys: &[(String, String)]) {
         let previous = self.manual_epoch.fetch_max(manual_epoch, Ordering::AcqRel);
         if let Ok(mut cache) = self.cache.lock() {
             if clear_all || previous != manual_epoch || manual_epoch == 0 {
@@ -886,14 +885,12 @@ mod tests {
     fn candidate<'a>(upstream: &'a Upstream) -> Candidate<'a> {
         Candidate {
             upstream,
-            capability: Box::leak(
-                Box::new(UpstreamModel {
-                    upstream_id: upstream.id.clone(),
-                    model_id: "m".into(),
-                    upstream_model_id: "m".into(),
-                    enabled: true,
-                }),
-            ),
+            capability: Box::leak(Box::new(UpstreamModel {
+                upstream_id: upstream.id.clone(),
+                model_id: "m".into(),
+                upstream_model_id: "m".into(),
+                enabled: true,
+            })),
         }
     }
 
@@ -933,9 +930,18 @@ mod tests {
         cache.insert(cache_key("a"), automatic("a"), None);
         cache.insert(cache_key("b"), automatic("b"), None);
         cache.insert(cache_key("c"), manual("c"), None);
-        assert!(cache.get(&cache_key("c")).is_some(), "pinned entry was evicted");
-        assert!(cache.get(&cache_key("b")).is_some(), "recent automatic entry was evicted");
-        assert!(cache.get(&cache_key("a")).is_none(), "oldest automatic entry survived");
+        assert!(
+            cache.get(&cache_key("c")).is_some(),
+            "pinned entry was evicted"
+        );
+        assert!(
+            cache.get(&cache_key("b")).is_some(),
+            "recent automatic entry was evicted"
+        );
+        assert!(
+            cache.get(&cache_key("a")).is_none(),
+            "oldest automatic entry survived"
+        );
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.evictions, 1);
         assert_eq!(cache.pinned_evictions, 0);
@@ -973,7 +979,10 @@ mod tests {
 
     #[test]
     fn fresh_rank_is_deterministic_and_manual_is_hard() {
-        let upstreams = [upstream("00000000-0000-0000-0000-000000000001"), upstream("00000000-0000-0000-0000-000000000002")];
+        let upstreams = [
+            upstream("00000000-0000-0000-0000-000000000001"),
+            upstream("00000000-0000-0000-0000-000000000002"),
+        ];
         let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
         let selection = rank(
             &mut candidates,
@@ -987,7 +996,14 @@ mod tests {
         let expected = rank_key("downstream", "prompt", "model", &upstreams[0].id)
             .cmp(&rank_key("downstream", "prompt", "model", &upstreams[1].id))
             .then_with(|| upstreams[0].id.cmp(&upstreams[1].id));
-        assert_eq!(candidates[0].upstream.id, if expected.is_lt() { upstreams[0].id.clone() } else { upstreams[1].id.clone() });
+        assert_eq!(
+            candidates[0].upstream.id,
+            if expected.is_lt() {
+                upstreams[0].id.clone()
+            } else {
+                upstreams[1].id.clone()
+            }
+        );
 
         let manual = Resolution {
             epoch: 1,
@@ -996,13 +1012,7 @@ mod tests {
             }),
             exact: None,
         };
-        let selection = rank(
-            &mut candidates,
-            &manual,
-            "downstream",
-            "prompt",
-            "model",
-        );
+        let selection = rank(&mut candidates, &manual, "downstream", "prompt", "model");
         assert!(selection.hard);
         assert_eq!(selection.source, Source::Manual);
         assert_eq!(candidates[0].upstream.id, upstreams[1].id);
@@ -1016,13 +1026,7 @@ mod tests {
                 source: "automatic".into(),
             }),
         };
-        let selection = rank(
-            &mut candidates,
-            &exact,
-            "downstream",
-            "prompt",
-            "model",
-        );
+        let selection = rank(&mut candidates, &exact, "downstream", "prompt", "model");
         assert_eq!(selection.exact_generation, Some(7));
         assert!(!selection.hard);
         assert_eq!(candidates[0].upstream.id, upstreams[0].id);

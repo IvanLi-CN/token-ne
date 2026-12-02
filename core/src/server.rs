@@ -194,10 +194,7 @@ async fn metrics(State(s): State<ServerState>) -> impl IntoResponse {
     if let Some(affinity) = &s.affinity {
         body.push_str(&affinity.metrics());
     }
-    (
-        [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
-        body,
-    )
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body)
 }
 async fn status(State(s): State<ServerState>) -> Json<Value> {
     Json(s.core.status())
@@ -297,8 +294,14 @@ async fn invalidate_affinity(State(state): State<ServerState>, req: Request) -> 
         Ok(value) if value.is_object() => value,
         _ => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
     };
-    let manual_epoch = value.get("manual_epoch").and_then(Value::as_u64).unwrap_or(0);
-    let clear_all = value.get("clear_all").and_then(Value::as_bool).unwrap_or(false);
+    let manual_epoch = value
+        .get("manual_epoch")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let clear_all = value
+        .get("clear_all")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let keys = value
         .get("keys")
         .and_then(Value::as_array)
@@ -520,10 +523,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         .expect("auth middleware")
         .clone();
     let config = &auth.snapshot.config;
-    let affinity_eligible = matches!(
-        req.uri().path(),
-        "/v1/chat/completions" | "/v1/responses"
-    );
+    let affinity_eligible = matches!(req.uri().path(), "/v1/chat/completions" | "/v1/responses");
     let enabled = match req.uri().path() {
         "/v1/chat/completions" => config.features.chat_completions,
         "/v1/responses" => config.features.responses,
@@ -587,7 +587,9 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     let prompt_cache_key = body.affinity_key(&parts.headers);
     let requested_model = body.model.clone();
     let affinity = match (&state.affinity, prompt_cache_key.as_deref()) {
-        (Some(runtime), Some(key)) if affinity_eligible && config.features.conversation_affinity => {
+        (Some(runtime), Some(key))
+            if affinity_eligible && config.features.conversation_affinity =>
+        {
             runtime.set_epoch(config.affinity_manual_epoch);
             runtime.ensure_prewarm();
             let resolution = runtime
