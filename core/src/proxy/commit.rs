@@ -966,6 +966,7 @@ pub(super) fn observe_terminal(mut response: Response, observation: Observation)
     response
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn gate(
     mut upstream: UpstreamResponse,
     observation: &mut Observation,
