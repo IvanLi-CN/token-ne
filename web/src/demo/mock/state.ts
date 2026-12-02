@@ -1753,12 +1753,7 @@ function decodeDemoBase64(value: string): string | undefined {
 export function previewProxyImport(content: string): ProxyImportView {
   const parsed = parseDemoImport(content);
   const seen = new Set<string>();
-  const nameCounts = new Map<string, number>();
-  for (const node of parsed.nodes) {
-    const name = node.entry.name ?? "demo-scene-imported-node";
-    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-  }
-  const entries: ProxyImportEntry[] = [];
+  const kept: DemoImportNode[] = [];
   const duplicates: ProxyImportEntry[] = [];
   for (const node of parsed.nodes) {
     if (seen.has(node.identity)) {
@@ -1771,6 +1766,15 @@ export function previewProxyImport(content: string): ProxyImportView {
       continue;
     }
     seen.add(node.identity);
+    kept.push(node);
+  }
+  const nameCounts = new Map<string, number>();
+  for (const node of kept) {
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  const entries: ProxyImportEntry[] = [];
+  for (const node of kept) {
     const name = node.entry.name ?? "demo-scene-imported-node";
     if ((nameCounts.get(name) ?? 0) > 1) {
       entries.push({
@@ -1779,9 +1783,9 @@ export function previewProxyImport(content: string): ProxyImportView {
         code: "duplicate_name",
         message: "normalized display name is duplicated in this import",
       });
-      continue;
+    } else {
+      entries.push(node.entry);
     }
-    entries.push(node.entry);
   }
   return { format: parsed.format, entries: [...entries, ...duplicates, ...parsed.issues] };
 }
@@ -1808,14 +1812,7 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
   );
   const importedEntries: ProxyImportEntry[] = [];
   const duplicates: ProxyImportEntry[] = [];
-  const existingNames = new Set(state.egressProxies.map((proxy) => proxy.name));
-  const nameCounts = new Map<string, number>();
-  for (const node of parsed.nodes) {
-    const name = node.entry.name ?? "demo-scene-imported-node";
-    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-  }
-  let imported = 0;
-  let rejected = parsed.issues.length;
+  const kept: DemoImportNode[] = [];
   for (const node of parsed.nodes) {
     if (seen.has(node.identity)) {
       duplicates.push({
@@ -1828,6 +1825,17 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
       continue;
     }
     seen.add(node.identity);
+    kept.push(node);
+  }
+  const existingNames = new Set(state.egressProxies.map((proxy) => proxy.name));
+  const nameCounts = new Map<string, number>();
+  for (const node of kept) {
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  let imported = 0;
+  let rejected = parsed.issues.length;
+  for (const node of kept) {
     const name = node.entry.name ?? "demo-scene-imported-node";
     if ((nameCounts.get(name) ?? 0) > 1) {
       importedEntries.push({

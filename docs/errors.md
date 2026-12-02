@@ -93,7 +93,7 @@
 
 | HTTP | code | 场景 |
 | --- | --- | --- |
-| 409 | `proxy_subscription_url_exists` | 同一 URL 指纹已有活动订阅 |
+| 409 | `proxy_subscription_url_exists` | 同一 URL 指纹已被任一订阅占用 |
 | 409 | `proxy_subscription_bound` | 删除订阅时其任一节点仍被上游绑定 |
 | 409 | `proxy_subscription_running` | 全局订阅更新租约已被计划、全局手动或任一订阅刷新占用 |
 | 409 | `egress_profile_managed` | 删除活动的订阅导入出站代理 |

@@ -723,7 +723,7 @@ export function EgressProxyEditorPage() {
       </>
     );
   }
-  if (proxies.isError) {
+  if (!proxies.data && proxies.isError) {
     return (
       <>
         <PageHeader title="编辑出站代理" actions={<EgressBackLink />} />

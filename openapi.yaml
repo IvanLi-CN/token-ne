@@ -2202,7 +2202,7 @@ paths:
               properties:
                 content:
                   type: string
-                  maxLength: 2097152
+                  maxLength: 2090000
       responses:
         "200":
           description: 逐条预览；解析条目（有效节点加逐条问题）超过 500 时返回 422，不返回截断后的超大列表
@@ -2237,7 +2237,7 @@ paths:
               properties:
                 content:
                   type: string
-                  maxLength: 2097152
+                  maxLength: 2090000
       responses:
         "200":
           description: 导入结果；解析条目（有效节点加逐条问题）超过 500 时返回 422，不写入任何行

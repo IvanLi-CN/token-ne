@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
@@ -17,6 +18,10 @@ func (s *Store) BackfillEgressNodeKeys(ctx context.Context, master []byte) error
 select id::text,protocol,server,port,transport::text,tls::text,credentials_ciphertext,credentials_nonce
 from egress_proxies where source='manual' and node_key is null`)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			slog.Warn("egress node key backfill skipped after startup deadline")
+			return nil
+		}
 		return normalize(err)
 	}
 	type row struct {
@@ -52,6 +57,10 @@ from egress_proxies where source='manual' and node_key is null`)
 			}
 			item.node.Credentials = json.RawMessage(plain)
 			item.node.HasCredentials = true
+		}
+		if ctx.Err() != nil {
+			slog.Warn("egress node key backfill skipped after startup deadline")
+			return nil
 		}
 		if _, err := s.Pool.Exec(ctx, `update egress_proxies set node_key=$2
 			where id=$1 and node_key is null

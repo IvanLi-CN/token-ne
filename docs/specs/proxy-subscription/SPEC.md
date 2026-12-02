@@ -47,15 +47,15 @@
 - 订阅批量导入和刷新新增节点 MUST NOT 预占端口；从未分配过端口的节点不进入 Xray，也不消耗端口范围；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放。
 - `inbound_port` 由必填变为可空是管理 API/OpenAPI 的破坏性变更，MUST 提升主版本并更新 OpenAPI、客户端和发布说明。
 - Inputs: 启用请求、上游绑定写入、导入、刷新、删除。
-- Outputs: 端口只被运行或可绑定的出站代理占用；批量库存不会耗尽端口范围。
+- Outputs: 端口只在首次启用或绑定时占用，之后跨停用、解绑和刷新保留；批量库存不会预占或耗尽端口范围。
 - covers: 修订 `../egress-proxy/SPEC.md#REQ-EGR-003`。
 
 ### REQ-PRX-003 — 手工批量导入
 
 - 系统 MUST 接受一次粘贴的 Raw URI 多行、Base64 整段和 Clash YAML；单条节点就是只有一行的批量导入。
 - 解析 MUST 支持现有协议：HTTP CONNECT、SOCKS5（含 `socks5h` 别名）、Shadowsocks（AEAD 与 `2022-blake3-*`）、VMess、VLESS、Trojan；Clash YAML MUST 只读取 `proxies` 数组，MUST 忽略 `proxy-groups`、`rules`、`proxy-providers`、`smux`、`dialer-proxy` 和其他顶层键。
-- 导入 MUST 先预览，再提交：预览返回每个条目的行号、显示名、协议、服务器、端口、传输/TLS 摘要、`has_credentials`、`valid`/`error`；MUST NOT 返回密码、UUID、完整分享链接或完整订阅 URL。
-- 提交 MUST 采用部分成功：有效条目创建为来源 `manual`、默认停用的出站代理；无效条目返回逐条错误；重复身份跳过并标记 `duplicate`；名称与既有代理冲突的条目逐条标记 `conflict`，MUST NOT 整体报成存储不可用。没有有效条目时 MUST 返回 `422 proxy_import_empty`，且不写入任何行。
+- 导入 MUST 先预览，再提交：预览返回每个条目的行号、显示名、协议、服务器、端口、传输/TLS 摘要、`has_credentials`、`status`（`valid|invalid|duplicate`）、`code` 和 `message`；MUST NOT 返回密码、UUID、完整分享链接或完整订阅 URL。
+- 提交 MUST 采用部分成功：有效条目创建为来源 `manual`、默认停用的出站代理；无效条目返回逐条错误；重复身份跳过并标记 `duplicate`；名称与既有代理冲突的条目逐条标记 `status=invalid, code=conflict`，MUST NOT 整体报成存储不可用。没有有效条目时 MUST 返回 `422 proxy_import_empty`，且不写入任何行。
 - 手工节点身份 MUST 使用规范化端点与凭据哈希（协议、小写主机、端口、传输/TLS 规范 JSON、凭据）；同一身份重复粘贴 MUST 去重，不同凭据视为不同节点。
 - 网络连通性 MUST NOT 作为导入门槛；测试是独立操作，MUST 并发上限 5，单节点测试复用现有 `POST /api/egress-proxies/{id}/test` 语义。
 - 导入条目与手工创建 MUST 使用同一字段上限：显示名 1–128 字符，服务器 1–255 字符且不含空白或控制字符；超限条目 MUST 逐条拒绝，不得截断或写入。
@@ -106,7 +106,7 @@
 
 - `transport.network` MUST 增加 `xhttp`；`transport` MUST 增加 `mode` 和 `extra`。`mode` 取值 MUST 限于 `auto`、`packet-up`、`stream-up`、`stream-one`，缺省为 `auto`。`mode` 和 `extra` MUST 只出现在 `network=xhttp`；其他传输携带它们 MUST 返回 `422`，不得静默忽略后保存。
 - `xhttp` MUST 只对 VLESS 开放；其他协议使用 `xhttp` MUST 返回 `422 transport.network`。
-- XHTTP MUST 支持 `host`、`path` 和 `extra`；`extra` MUST 是 JSON object，只接受 XP 会输出的字段集，至少包括 `xmux` 及其 `max-connections`、`max-concurrency`、`c-max-reuse-times`、`h-max-request-times`、`h-max-reusable-secs`、`h-keep-alive-period`；未知字段 MUST 返回 `422`，不得透传后静默忽略。
+- XHTTP MUST 支持 `host`、`path` 和 `extra`；`extra` MUST 是 JSON object，只接受仓库 `xray.NormalizeXHTTPExtra` 定义的闭集：21 个 XP 顶层字段（`xPadding*`、`session*`、`seq*`、`uplink*`、`sc*`、`noGRPCHeader`、`noSSEHeader`）和 camelCase `xmux` 及其 `maxConnections`、`maxConcurrency`、`cMaxReuseTimes`、`hMaxRequestTimes`、`hMaxReusableSecs`、`hKeepAlivePeriod`；未知字段 MUST 返回 `422`，不得透传后静默忽略。
 - XHTTP+REALITY MUST 被允许，并 MUST 允许携带 `alpn`；Xray 的 REALITY 配置没有 ALPN 字段时，`alpn` MUST 保留在规范化节点/身份中，但 MUST NOT 被塞入不支持的 `realitySettings` 字段。非 XHTTP 的 REALITY 仍按现有契约拒绝 `alpn`。传输行为 MUST 由 `xhttpSettings` 和现有 TLS/REALITY 映射决定。
 - XHTTP 出站代理的 VLESS `flow` MUST 为空；带 `flow` 的 XHTTP 条目 MUST 返回 `422`，不得降级为 Vision/TCP。
 - Xray outbound MUST 使用 `network: "xhttp"` 与 `xhttpSettings`；`extra` 的传递与顶层字段优先级 MUST 遵循 Xray 的 SplitHTTP 语义。导入、刷新、测试和运行时 MUST 共用同一个 outbound 构造器。
@@ -120,7 +120,7 @@
 - `scheduled_tasks` MUST 至少包含任务 key、kind、`cron_expression`、兼容 `interval_seconds`、启用状态、下一次运行时间、租约、最近开始/结束时间、最近状态、最近错误和连续失败次数；`scheduled_task_runs` MUST 记录触发方式（`scheduled`/`manual`）、状态、开始/结束时间、摘要和错误。
 - API 进程 MUST 每 30 秒检查一次到期全局任务；任务 MUST 通过数据库租约或等价机制保证同一任务不会并发执行；进程崩溃后租约过期必须允许重试。
 - 计划触发 MUST 使用五段 crontab 表达式，按 UTC 解释；MUST 支持 `*`、列表、范围、步长、月份/星期英文缩写和 `@hourly`/`@daily` 等常用别名。MUST NOT 支持秒级 cron、时区字段或 DST 特例。创建和修改频率 MUST 解析表达式、计算下一次运行并同步全部订阅兼容投影。
-- 全局任务默认启用；当前不提供卡片启停入口。成功后的下一次运行 MUST 严格取 cron 的下一次匹配时间，不再叠加抖动。
+- 全局任务默认启用；当前不提供卡片启停入口。计划触发和全局手动运行成功后的下一次运行 MUST 严格取 cron 的下一次匹配时间；全局手动运行消费已到期槽位，订阅行手动刷新不消费。
 - 失败后退避 MUST 为 30 秒 → 2 分钟 → 10 分钟，并以兼容间隔为上限；连续失败次数和最近错误 MUST 可见。下一次成功 MUST 清零连续失败次数。
 - 删除订阅 MUST NOT 删除全局任务；停用订阅 MUST 只影响该订阅是否参与批量刷新，手动刷新该订阅仍可用。删除全部订阅时全局任务仍保留，批量执行刷新 0 条订阅。
 - 计划任务页 MUST 是全局频率的唯一编辑入口；订阅页只展示同一频率。任一保存 MUST 同步 `scheduled_tasks.cron_expression`、`interval_seconds`、`next_run_at` 和全部订阅兼容投影。任务页 MUST NOT 产生第二套频率或按订阅拆分任务。

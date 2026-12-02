@@ -188,6 +188,8 @@ export function ProxyImportPage() {
               className="input rounded-xl font-mono text-xs"
               rows={11}
               value={content}
+              readOnly={pending && phase === "preview"}
+              aria-busy={pending && phase === "preview"}
               onChange={(event) => {
                 if (pending && phase === "preview") return;
                 // 失效在途预览：允许立即重新发起，旧响应按序号丢弃。
@@ -195,6 +197,7 @@ export function ProxyImportPage() {
                 commitSequence.current += 1;
                 setPending(false);
                 setContent(event.target.value);
+                setError(undefined);
                 setPreview(undefined);
                 setResult(undefined);
                 setPhase("input");

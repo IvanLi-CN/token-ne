@@ -117,6 +117,13 @@ func (a *API) importProxyNodes(w http.ResponseWriter, r *http.Request) {
 			SourceState: "active",
 		}
 		if node.HasCredentials {
+			if len(node.Credentials) > 16384 {
+				view.Rejected++
+				view.Entries[index].Status = "invalid"
+				view.Entries[index].Code = "validation_failed"
+				view.Entries[index].Message = "credentials must not exceed 16384 bytes"
+				continue
+			}
 			ciphertext, nonce, err := auth.Encrypt(a.cfg.MasterKey, string(node.Credentials))
 			if err != nil {
 				view.Rejected++

@@ -141,7 +141,9 @@ where id=$1`, old.ID, node.Protocol, node.Server, node.Port, transport, tlsOptio
 			if err != nil {
 				return err
 			}
-			result.Updated++
+			if changed {
+				result.Updated++
+			}
 		}
 		// A partially parsed snapshot cannot prove that an unseen node was removed:
 		// preserve the previous inventory until a clean parse succeeds.

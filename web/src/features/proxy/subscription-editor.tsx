@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleHelp } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useBlocker, useNavigate, useParams } from "react-router";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
 import {
   Button,
@@ -181,6 +182,7 @@ function SubscriptionForm({
   const [urlDirty, setUrlDirty] = useState(false);
   const validateSequence = useRef(0);
   const editing = Boolean(subscription);
+  const blocker = useBlocker(dirty && !pending);
 
   useEffect(() => {
     if (!urlDirty) setUrl(initialURL);
@@ -400,6 +402,15 @@ function SubscriptionForm({
           </section>
         </fieldset>
       </form>
+      <ConfirmDialog
+        title="放弃未保存修改？"
+        description="离开后订阅编辑页中的修改将丢失。"
+        open={blocker.state === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        onConfirm={() => blocker.proceed?.()}
+      />
       <section
         className={`surface-card editor-tab-panel${tab === "preview" ? " is-active" : ""}`}
         aria-labelledby="subscription-preview-heading"

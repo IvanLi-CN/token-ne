@@ -80,6 +80,30 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 		t.Fatalf("subscription compatibility interval = %d", next.IntervalSeconds)
 	}
 
+	// A live lease blocks a second claim; an expired lease is reclaimable.
+	held, ok, err := f.store.ClaimScheduledTask(f.ctx, key, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("hold lease: %+v %v %v", held, ok, err)
+	}
+	if _, ok, err := f.store.ClaimScheduledTask(f.ctx, key, time.Minute); err != nil || ok {
+		t.Fatalf("live lease was claimed twice: ok=%v err=%v", ok, err)
+	}
+	if _, err := f.store.Pool.Exec(f.ctx, "update scheduled_tasks set lease_until=now()-interval '1 second' where key=$1", key); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, ok, err := f.store.ClaimScheduledTask(f.ctx, key, time.Minute)
+	if err != nil || !ok || reclaimed.LastStartedAt == nil {
+		t.Fatalf("expired lease not reclaimed: %+v %v %v", reclaimed, ok, err)
+	}
+	msg := "test failure"
+	if err := f.store.FinishScheduledTask(f.ctx, key, false, &msg, updated.NextRunAt, reclaimed.LastStartedAt, false, f.audit); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := f.store.ScheduledTask(f.ctx, key)
+	if err != nil || failed.ConsecutiveFailures != 1 || failed.LeaseUntil != nil {
+		t.Fatalf("failed finish bookkeeping: %+v %v", failed, err)
+	}
+
 	run, err := f.store.StartScheduledTaskRun(f.ctx, key, "manual")
 	if err != nil {
 		t.Fatal(err)

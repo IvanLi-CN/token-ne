@@ -175,26 +175,14 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			}); ok {
 				v, revision, e = bound.SaveUpstreamPhaseTwoWithPort(r.Context(), u, *body.CapabilitiesRevision, a.egressPorts(), audi)
 			} else {
-				hadPort := a.bindingHasPort(r.Context(), *u.EgressProxyID)
-				if !a.ensureBindingPort(w, r, *u.EgressProxyID) {
-					return
-				}
-				saved := false
-				defer func() {
-					if !saved && !hadPort {
-						a.releaseBindingPort(r.Context(), *u.EgressProxyID)
-					}
-				}()
-				v, revision, e = saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi)
-				if e == nil {
-					saved = true
-				}
+				fail(w, r, 500, "storage_unavailable", "atomic upstream binding is unavailable", nil)
+				return
 			}
 		} else {
 			v, revision, e = saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi)
 		}
 		if e != nil {
-			if a.writePortAllocationError(w, r, e) {
+			if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
 				return
 			}
 			var field *store.FieldError
@@ -220,26 +208,14 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		}); ok {
 			v, e = bound.SaveUpstreamWithPort(r.Context(), u, create, a.egressPorts(), audi)
 		} else {
-			hadPort := a.bindingHasPort(r.Context(), *u.EgressProxyID)
-			if !a.ensureBindingPort(w, r, *u.EgressProxyID) {
-				return
-			}
-			saved := false
-			defer func() {
-				if !saved && !hadPort {
-					a.releaseBindingPort(r.Context(), *u.EgressProxyID)
-				}
-			}()
-			v, e = a.repo.SaveUpstream(r.Context(), u, create, audi)
-			if e == nil {
-				saved = true
-			}
+			fail(w, r, 500, "storage_unavailable", "atomic upstream binding is unavailable", nil)
+			return
 		}
 	} else {
 		v, e = a.repo.SaveUpstream(r.Context(), u, create, audi)
 	}
 	if e != nil {
-		if a.writePortAllocationError(w, r, e) {
+		if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
 			return
 		}
 		var field *store.FieldError

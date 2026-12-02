@@ -112,10 +112,9 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
 
   function closePanel() {
     cancelClose();
-    // Only Escape restores focus to the trigger and needs one swallowed focus
-    // event. Outside/pointer dismissals do not restore focus, so arming the
-    // flag here would swallow the next deliberate keyboard focus.
-    suppressFocusOpen.current = !pointerClose.current && !outsideClose.current;
+    // Escape and pointer-leave restore focus to the trigger; outside dismissal
+    // prevents that restore entirely. Arm the one-shot flag only for the former.
+    suppressFocusOpen.current = !outsideClose.current;
     openRef.current = false;
     pointerOpen.current = false;
     setOpen(false);
@@ -186,7 +185,7 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
             if (pointerOpen.current) event.preventDefault();
           }}
           onCloseAutoFocus={(event) => {
-            if (pointerClose.current || outsideClose.current) {
+            if (outsideClose.current) {
               event.preventDefault();
             }
             pointerClose.current = false;

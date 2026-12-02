@@ -461,7 +461,7 @@ function ScheduleEditor({
   return (
     <Editor
       title="任务频率设置"
-      description={`${subject} 的 cron 频率会同步到对应代理订阅；手动运行不会改变下一次计划时间。`}
+      description={`${subject} 的 cron 频率会同步到对应代理订阅；计划槽位未到期时手动运行不会改变下一次计划时间；到期后手动运行会消费该槽位。`}
       onClose={onClose}
       pending={pending}
       dirty={cron !== (task.cron_expression || "0 * * * *")}
@@ -556,19 +556,21 @@ export function ScheduledTasksSection() {
   return (
     <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
       <div className="hidden lg:block">
-        <TaskList
-          tasks={rows}
-          selectedKey={activeKey}
-          subjectName={subjectName}
-          taskLabel={taskLabel}
-          groupLabel={groupLabel}
-          triggerable={triggerable}
-          headingId="tasks-heading-desktop"
-          onSelect={(task) => setSelectedKey(selectedKey === task.key ? undefined : task.key)}
-          onRun={(task) => void run(task)}
-          onConfigure={setEditing}
-          busy={busy}
-        />
+        {tasks.isSuccess && (
+          <TaskList
+            tasks={rows}
+            selectedKey={activeKey}
+            subjectName={subjectName}
+            taskLabel={taskLabel}
+            groupLabel={groupLabel}
+            triggerable={triggerable}
+            headingId="tasks-heading-desktop"
+            onSelect={(task) => setSelectedKey(selectedKey === task.key ? undefined : task.key)}
+            onRun={(task) => void run(task)}
+            onConfigure={setEditing}
+            busy={busy}
+          />
+        )}
       </div>
       <div className="flex flex-col gap-4">
         {tasks.isPending ? (
@@ -599,19 +601,21 @@ export function ScheduledTasksSection() {
           />
         )}
         <div className="lg:hidden">
-          <TaskList
-            tasks={rows}
-            selectedKey={activeKey}
-            subjectName={subjectName}
-            taskLabel={taskLabel}
-            groupLabel={groupLabel}
-            triggerable={triggerable}
-            headingId="tasks-heading-mobile"
-            onSelect={(task) => setSelectedKey(selectedKey === task.key ? undefined : task.key)}
-            onRun={(task) => void run(task)}
-            onConfigure={setEditing}
-            busy={busy}
-          />
+          {tasks.isSuccess && (
+            <TaskList
+              tasks={rows}
+              selectedKey={activeKey}
+              subjectName={subjectName}
+              taskLabel={taskLabel}
+              groupLabel={groupLabel}
+              triggerable={triggerable}
+              headingId="tasks-heading-mobile"
+              onSelect={(task) => setSelectedKey(selectedKey === task.key ? undefined : task.key)}
+              onRun={(task) => void run(task)}
+              onConfigure={setEditing}
+              busy={busy}
+            />
+          )}
         </div>
         {feedback && (
           <p role="status" className="text-sm">

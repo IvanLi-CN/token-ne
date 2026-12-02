@@ -155,12 +155,14 @@ func main() {
 	coreHTTP := &cores.HTTP{Runtime: runtime, Token: controlToken, PublicMeta: cores.BrokerMeta()}
 	serviceCtx, stopService := context.WithCancel(context.Background())
 	defer stopService()
+	schedulerCtx, stopScheduler := context.WithCancel(context.Background())
+	defer stopScheduler()
 	go runtime.Run(serviceCtx)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry}
 	schedulerDone := make(chan struct{})
 	go func() {
 		defer close(schedulerDone)
-		subscriptionService.RunScheduler(serviceCtx, 30*time.Second)
+		subscriptionService.RunScheduler(schedulerCtx, 30*time.Second)
 	}()
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.
@@ -211,8 +213,12 @@ func main() {
 		}
 	}
 
-	// Close HTTP listeners first: cancelling BaseContext while the server still
-	// accepts connections turns the drain window into guaranteed 503 responses.
+	// Stop claiming new scheduled work immediately; the in-flight run is
+	// cancelled here and its bookkeeping still completes via WithoutCancel.
+	stopScheduler()
+
+	// Close HTTP listeners before cancelling BaseContext; otherwise the drain
+	// window would turn every protected request into a guaranteed 503.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = api.Shutdown(shutdownCtx)

@@ -159,10 +159,10 @@
 
 ### REQ-LIVE-014
 
-- 出站代理运行态 MUST 显示每个出站代理的运行态（`pending|swapping|ready|degraded|disabled`）、有效启用状态、绑定上游数、最近测试结果、最近错误与 5m/1h/24h 直连/代理请求数。
+- 出站代理运行态 MUST 显示可操作/绑定的出站代理的运行态（`pending|swapping|ready|degraded|disabled`）、有效启用状态、绑定上游数、最近测试结果、最近错误与 5m/1h/24h 直连/代理请求数。
 - 出站代理不可用时 MUST 明确显示受影响上游没有候选；MUST NOT 显示为直连或隐藏绑定。
 - 面板 MUST NOT 提供 Xray 节点管理、订阅导入或测速操作；管理入口属于 `系统 -> 代理`，Upstreams 只保留绑定选择器与跳转链接。
-- 每个出站代理 MUST 提供 5m/1h/24h/7d 直连/代理请求趋势；无数据时 MUST 显示空态，MUST NOT 绘制零值趋势。
+- 每个展示的出站代理 MUST 提供 5m/1h/24h/7d 直连/代理请求趋势；无数据时 MUST 显示空态，MUST NOT 绘制零值趋势。面板最多展示 200 条，并按 degraded、bound、其余 profile 的顺序稳定选择；超限时 MUST 返回 `truncated` 计数。
 - Inputs: 出站代理与运行态、用量归属、测试结果。
 - Outputs: 可定位退化出站代理的运行态面板。
 - covers: `../../prd.md#fr-28-实时管理界面`

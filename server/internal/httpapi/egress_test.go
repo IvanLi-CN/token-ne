@@ -26,13 +26,14 @@ import (
 // upstream writes.
 type egressRepo struct {
 	*fakeRepo
-	mu        sync.Mutex
-	proxies   map[string]store.EgressProxy
-	order     []string
-	ports     store.PortRange
-	exhaust   bool
-	lastAudit store.Audit
-	saveErr   error
+	mu               sync.Mutex
+	proxies          map[string]store.EgressProxy
+	order            []string
+	ports            store.PortRange
+	exhaust          bool
+	lastAudit        store.Audit
+	saveErr          error
+	bareNameConflict bool
 }
 
 func newEgressRepo() *egressRepo {
@@ -71,6 +72,9 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 	r.ports = ports
 	for _, other := range r.proxies {
 		if other.ID != p.ID && other.Name == p.Name {
+			if r.bareNameConflict {
+				return store.EgressProxy{}, store.ErrConflict
+			}
 			return store.EgressProxy{}, &store.FieldError{Path: "name", Kind: store.ErrConflict, Reason: "an egress proxy with this name already exists"}
 		}
 		if other.ID != p.ID && other.Source == "manual" && p.NodeKey != "" && other.NodeKey == p.NodeKey {
@@ -98,6 +102,12 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 			return store.EgressProxy{}, store.ErrNotFound
 		}
 		p.Source, p.SourceState = old.Source, old.SourceState
+		p.NodeKey, p.SubscriptionID, p.SourceName, p.LastSeenAt = old.NodeKey, old.SubscriptionID, old.SourceName, old.LastSeenAt
+		if old.Source != "manual" {
+			p.Protocol, p.Server, p.Port = old.Protocol, old.Server, old.Port
+			p.Transport, p.TLS = old.Transport, old.TLS
+			p.Ciphertext, p.Nonce = old.Ciphertext, old.Nonce
+		}
 		p.InboundPort, p.HasInboundPort = old.InboundPort, old.HasInboundPort
 		if p.Enabled && !p.HasInboundPort {
 			if r.exhaust {
@@ -116,6 +126,8 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 	r.proxies[p.ID] = p
 	return p, nil
 }
+
+func ptr[T any](v T) *T { return &v }
 
 func (r *egressRepo) freePort() int {
 	used := map[int]bool{}
@@ -169,6 +181,32 @@ func (r *egressRepo) SetEgressProxyState(_ context.Context, id string, state sto
 
 func (r *egressRepo) EgressProxyCredential(context.Context, string, []byte) (json.RawMessage, error) {
 	return nil, store.ErrNotFound
+}
+
+func (r *egressRepo) SaveUpstreamWithPort(ctx context.Context, u store.Upstream, create bool, ports store.PortRange, a store.Audit) (store.Upstream, error) {
+	if u.EgressProxyID != nil && r.hasProxy(*u.EgressProxyID) {
+		if err := r.EnsureEgressPort(ctx, *u.EgressProxyID, ports, a); err != nil {
+			return store.Upstream{}, err
+		}
+	}
+	return r.SaveUpstream(ctx, u, create, a)
+}
+
+func (r *egressRepo) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u store.Upstream, _ int64, ports store.PortRange, a store.Audit) (store.Upstream, int64, error) {
+	if u.EgressProxyID != nil && r.hasProxy(*u.EgressProxyID) {
+		if err := r.EnsureEgressPort(ctx, *u.EgressProxyID, ports, a); err != nil {
+			return store.Upstream{}, 0, err
+		}
+	}
+	v, err := r.SaveUpstream(ctx, u, false, a)
+	return v, 1, err
+}
+
+func (r *egressRepo) hasProxy(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.proxies[id]
+	return ok
 }
 
 func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
@@ -350,6 +388,24 @@ func TestMissingSubscriptionNodeCanBeDeleted(t *testing.T) {
 	}
 }
 
+func TestEgressProxySubscriptionGuards(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	active := store.EgressProxy{ID: uuid.NewString(), Name: "sub-active", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "active", SubscriptionID: ptr("sub")}
+	missing := store.EgressProxy{ID: uuid.NewString(), Name: "sub-missing", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "missing", SubscriptionID: ptr("sub")}
+	e.repo.proxies[active.ID] = active
+	e.repo.proxies[missing.ID] = missing
+	w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+active.ID, `{"name":"sub-active","protocol":"socks5","server":"other.example.com","port":1080,"enabled":false}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "egress_profile_read_only") {
+		t.Fatalf("read-only subscription: %d %s", w.Code, w.Body.String())
+	}
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+missing.ID, `{"name":"sub-missing","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":true}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_missing") {
+		t.Fatalf("missing enable: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestBindingReservesEgressPort(t *testing.T) {
 	repo := newEgressRepo()
 	profile := store.EgressProxy{ID: uuid.NewString(), Name: "bound", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
@@ -382,6 +438,15 @@ func TestEgressProxyTestWithoutPort(t *testing.T) {
 		t.Fatalf("test without port: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/egress-proxies/{proxy_id}/test", "POST", w)
+	found := false
+	for _, audit := range e.repo.audits {
+		if audit.Action == "egress_proxy.test" && audit.TargetID != nil && *audit.TargetID == id {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("not-ready test did not audit: %+v", e.repo.audits)
+	}
 }
 
 func TestEgressProxyClosedFields(t *testing.T) {

@@ -175,11 +175,17 @@ func parseClashEntry(raw map[string]any) (Node, *Issue) {
 		return Node{}, issuef(CodeUnsupportedScheme, "unsupported Clash proxy type %q", kind)
 	}
 	if protocol == "shadowsocks" {
-		if strings.TrimSpace(scalarString(raw["plugin"])) != "" {
-			return Node{}, issuef(CodeInvalidTransport, "Shadowsocks plugins are not supported")
+		if plugin, ok := raw["plugin"]; ok && plugin != nil {
+			text, isText := plugin.(string)
+			if !isText || strings.TrimSpace(text) != "" {
+				return Node{}, issuef(CodeInvalidTransport, "Shadowsocks plugins are not supported")
+			}
 		}
-		if _, ok := raw["plugin-opts"]; ok {
-			return Node{}, issuef(CodeInvalidTransport, "Shadowsocks plugins are not supported")
+		if raw["plugin-opts"] != nil {
+			opts := mapValue(raw["plugin-opts"])
+			if opts == nil || len(opts) > 0 {
+				return Node{}, issuef(CodeInvalidTransport, "Shadowsocks plugins are not supported")
+			}
 		}
 	}
 
@@ -192,7 +198,10 @@ func parseClashEntry(raw map[string]any) (Node, *Issue) {
 	if issue != nil {
 		return Node{}, issue
 	}
-	tls := clashTLS(raw, defaultTLS)
+	tls, tlsIssue := clashTLS(raw, defaultTLS)
+	if tlsIssue != nil {
+		return Node{}, tlsIssue
+	}
 	return assemble(protocol, scalarString(raw["name"]), server, port, tr, tls, clashCredentials(protocol, raw))
 }
 
@@ -320,9 +329,12 @@ func clashTransport(raw map[string]any) (transport, *Issue) {
 	return tr, nil
 }
 
-func clashTLS(raw map[string]any, defaultMode string) tlsConfig {
+func clashTLS(raw map[string]any, defaultMode string) (tlsConfig, *Issue) {
 	mode := defaultMode
 	reality := mapValue(raw["reality-opts"])
+	if raw["reality-opts"] != nil && reality == nil {
+		return tlsConfig{}, issuef(CodeInvalidTLS, `"reality-opts" must be a mapping`)
+	}
 	tlsValue := scalarString(raw["tls"])
 	switch {
 	case reality != nil:
@@ -345,7 +357,7 @@ func clashTLS(raw map[string]any, defaultMode string) tlsConfig {
 		cfg.ShortID = firstNonEmpty(scalarString(reality["short-id"]), scalarString(reality["short_id"]))
 		cfg.SpiderX = firstNonEmpty(scalarString(reality["spider-x"]), scalarString(reality["spider_x"]))
 	}
-	return cfg
+	return cfg, nil
 }
 
 func clashALPN(value any) []string {

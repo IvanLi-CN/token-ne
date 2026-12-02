@@ -124,6 +124,30 @@ func TestProxyImportRejectsTooManyEntries(t *testing.T) {
 	}
 }
 
+func TestProxyImportNameConflictFromRealStoreShape(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	e.repo.bareNameConflict = true
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
+		t.Fatalf("create existing profile: %d %s", w.Code, w.Body.String())
+	}
+	content := strings.Replace(importVLESS, "#Tokyo%20A", "#office-egress", 1)
+	body, _ := json.Marshal(map[string]string{"content": content})
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(body))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"code":"conflict"`) || strings.Contains(w.Body.String(), "storage_unavailable") {
+		t.Fatalf("bare conflict mapping: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProxyImportRejectsOversizedCredentials(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	content := "trojan://" + strings.Repeat("a", 16385) + "@proxy.example.com:443?sni=www.example.com#Big\n"
+	body, _ := json.Marshal(map[string]string{"content": content})
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(body))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"imported":0`) || !strings.Contains(w.Body.String(), `"rejected":1`) || !strings.Contains(w.Body.String(), "16384") {
+		t.Fatalf("oversized credentials: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestProxyImportNameConflictIsFieldScoped(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
 	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {

@@ -565,6 +565,13 @@ func (a *API) testEgressProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if !p.HasInboundPort {
 		class := "not_ready"
+		if a.egress.ProbeSink != nil {
+			a.egress.ProbeSink("egress", p.ID, false, time.Now().UTC(), &class)
+		}
+		if e := a.repo.RecordAudit(r.Context(), auditFor(r, "egress_proxy.test", "egress_proxy", p.ID)); e != nil {
+			a.egressError(w, r, e)
+			return
+		}
 		writeJSON(w, 200, map[string]any{"ok": false, "status": nil, "duration_ms": 0, "error_class": &class})
 		return
 	}
@@ -838,7 +845,7 @@ func runningCoreNetworks(ctx context.Context, dockerHost string) ([]map[string]b
 // (duplicate name, live binding, exhausted port range), 422 invalid reference,
 // 503 storage unavailable.
 func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
-	if a.writePortAllocationError(w, r, e) {
+	if a.writePortAllocationError(w, r, e, "inbound_port") {
 		return
 	}
 	var field *store.FieldError
@@ -866,14 +873,14 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 
 // writePortAllocationError handles the one egress failure the upstream save
 // path shares with profile save, so binding exhaustion has the same stable code.
-func (a *API) writePortAllocationError(w http.ResponseWriter, r *http.Request, e error) bool {
+func (a *API) writePortAllocationError(w http.ResponseWriter, r *http.Request, e error, path string) bool {
 	if !errors.Is(e, store.ErrEgressPortExhausted) {
 		return false
 	}
 	if a.metrics != nil {
 		a.metrics.EgressPortAllocationFailure()
 	}
-	fail(w, r, 409, "egress_port_exhausted", "egress proxy port range is exhausted", detail("inbound_port", "no free port in the configured range"))
+	fail(w, r, 409, "egress_port_exhausted", "egress proxy port range is exhausted", detail(path, "no free port in the configured range"))
 	return true
 }
 
@@ -896,7 +903,7 @@ func (a *API) ensureBindingPort(w http.ResponseWriter, r *http.Request, profileI
 	if err == nil || errors.Is(err, store.ErrNotFound) {
 		return true
 	}
-	if a.writePortAllocationError(w, r, err) {
+	if a.writePortAllocationError(w, r, err, "egress_proxy_id") {
 		return false
 	}
 	a.egressError(w, r, err)

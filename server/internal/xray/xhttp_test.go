@@ -330,6 +330,28 @@ func TestRenderShadowsocks2022Ciphers(t *testing.T) {
 	assertValidationPath(t, err, "credentials.cipher")
 }
 
+func TestShadowsocks2022PasswordShapes(t *testing.T) {
+	key := func(n int) string { return base64.StdEncoding.EncodeToString(make([]byte, n)) }
+	cases := []struct {
+		cipher   string
+		password string
+		valid    bool
+	}{
+		{"2022-blake3-aes-128-gcm", key(16), true},
+		{"2022-blake3-aes-256-gcm", key(32), true},
+		{"2022-blake3-aes-256-gcm", key(32) + ":" + key(32), true},
+		{"2022-blake3-chacha20-poly1305", key(32) + ":" + key(32), false},
+		{"2022-blake3-aes-256-gcm", key(8), false},
+		{"2022-blake3-aes-256-gcm", key(64), true},
+		{"2022-blake3-aes-256-gcm", "not-base64", false},
+	}
+	for _, tc := range cases {
+		if got := IsValidShadowsocksPassword(tc.cipher, tc.password); got != tc.valid {
+			t.Fatalf("%s password valid=%v, want %v", tc.cipher, got, tc.valid)
+		}
+	}
+}
+
 func TestRenderExistingTransportsUnchanged(t *testing.T) {
 	cases := []struct {
 		name         string

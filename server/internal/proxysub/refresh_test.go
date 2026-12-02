@@ -118,6 +118,21 @@ func TestRefreshAppliesAndSchedules(t *testing.T) {
 	}
 }
 
+func TestRefreshForwardsRejectedEntryCount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(testVLESS + "not a link\n"))
+	}))
+	defer server.Close()
+	repo := &refreshFakeStore{sub: store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 3600, Enabled: true}, rawURL: server.URL}
+	service := &Service{Store: repo, AllowPrivate: true}
+	if _, err := service.Refresh(context.Background(), "sub-1", store.Audit{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.appliedNodes) != 1 || repo.appliedIssues != 1 {
+		t.Fatalf("apply input nodes=%d issues=%d", len(repo.appliedNodes), repo.appliedIssues)
+	}
+}
+
 func TestManualRefreshFailureKeepsSchedule(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -125,7 +140,7 @@ func TestManualRefreshFailureKeepsSchedule(t *testing.T) {
 	defer server.Close()
 	repo := &refreshFakeStore{sub: store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 3600, Enabled: true}, rawURL: server.URL}
 	service := &Service{Store: repo, AllowPrivate: true}
-	_, err := service.Refresh(context.Background(), "sub-1", store.Audit{})
+	_, err := service.Refresh(context.Background(), "sub-1", store.Audit{ID: "req-audit-1"})
 	if Code(err) != "proxy_subscription_fetch_failed" {
 		t.Fatalf("code=%q err=%v", Code(err), err)
 	}
@@ -148,8 +163,8 @@ func TestScheduledFailureUsesBackoff(t *testing.T) {
 	task := store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), IntervalSeconds: 3600, CronExpression: "0 * * * *", Enabled: true, ConsecutiveFailures: 1, LastStartedAt: &now}
 	repo := &refreshFakeStore{sub: store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 3600, Enabled: true}, rawURL: server.URL}
 	service := &Service{Store: repo, AllowPrivate: true}
-	if _, err := service.refresh(context.Background(), repo.sub, "scheduled", store.Audit{}, true, task); err == nil {
-		t.Fatal("expected refresh failure")
+	if _, err := service.refreshAll(context.Background(), "scheduled", store.Audit{}, true, task); Code(err) != "proxy_subscription_batch_failed" {
+		t.Fatalf("expected batch failure, got %v", err)
 	}
 	if repo.nextRunAt == nil {
 		t.Fatal("missing next run")
@@ -251,7 +266,7 @@ func TestScheduledRefreshUsesCron(t *testing.T) {
 		rawURL: server.URL,
 	}
 	service := &Service{Store: repo, AllowPrivate: true}
-	if _, err := service.refresh(context.Background(), repo.sub, "scheduled", store.Audit{}, true, task); err != nil {
+	if _, err := service.refreshAll(context.Background(), "scheduled", store.Audit{}, true, task); err != nil {
 		t.Fatal(err)
 	}
 	if repo.nextRunAt == nil || !repo.nextRunAt.After(time.Now()) || repo.nextRunAt.Minute()%5 != 0 {

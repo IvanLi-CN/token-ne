@@ -366,6 +366,15 @@ func TestProxySubscriptionCRUD(t *testing.T) {
 		t.Fatalf("reveal: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/proxy-subscriptions/{subscription_id}/url", "GET", w)
+	foundReveal := false
+	for _, audit := range repo.fakeRepo.audits {
+		if audit.Action == "proxy_subscription.reveal_url" && audit.TargetType == "proxy_subscription" && audit.TargetID != nil && *audit.TargetID == id {
+			foundReveal = true
+		}
+	}
+	if !foundReveal {
+		t.Fatalf("reveal audit missing: %+v", repo.fakeRepo.audits)
+	}
 	if w = request(h, cfg, cookie, "DELETE", "/api/proxy-subscriptions/"+id, ""); w.Code != 204 {
 		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
 	}

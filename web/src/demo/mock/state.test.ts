@@ -278,6 +278,16 @@ describe("proxy import identity", () => {
     expect(second).toMatchObject({ imported: 0, skipped: 2, rejected: 0 });
   });
 
+  it("deduplicates identical links before duplicate-name rejection", () => {
+    const state = createDemoState("proxy", "empty", share);
+    const link = "vless://demo-scene@one.demo-scene.invalid:443#demo-scene-identical";
+    const preview = previewProxyImport(link + "\n" + link);
+    expect(preview.entries.filter((entry) => entry.status === "valid")).toHaveLength(1);
+    expect(preview.entries.filter((entry) => entry.status === "duplicate")).toHaveLength(1);
+    const result = commitProxyImport(state, link + "\n" + link);
+    expect(result).toMatchObject({ imported: 1, skipped: 1, rejected: 0 });
+  });
+
   it("rejects a display name already used by an existing proxy", () => {
     const state = createDemoState("proxy", "empty", share);
     commitProxyImport(state, "vless://demo-scene@one.demo-scene.invalid:443#demo-scene-shared");

@@ -115,7 +115,11 @@ func (a *API) listProxySubscriptions(w http.ResponseWriter, r *http.Request) {
 	if value, err := repo.ScheduledTask(r.Context(), store.ProxySubscriptionTaskKey()); err == nil {
 		task = &value
 	}
-	counts, _ := repo.ProxySubscriptionNodeCounts(r.Context(), ids)
+	counts, err := repo.ProxySubscriptionNodeCounts(r.Context(), ids)
+	if err != nil {
+		a.egressError(w, r, err)
+		return
+	}
 	out := make([]proxySubscriptionView, len(rows))
 	for i := range rows {
 		var count *int
@@ -253,7 +257,7 @@ func validateSubscriptionInput(in proxySubscriptionInput, create, allowPrivate b
 		details = append(details, Detail{Path: "url", Reason: "must not contain the masked URL; send an empty string to keep the stored URL"})
 	} else if in.URL != "" {
 		u, err := url.Parse(strings.TrimSpace(in.URL))
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			details = append(details, Detail{Path: "url", Reason: "must be an http(s) URL"})
 		} else if !allowPrivate && u.Scheme != "https" {
 			details = append(details, Detail{Path: "url", Reason: "must use https unless ALLOW_PRIVATE_UPSTREAMS is enabled"})
