@@ -1,5 +1,15 @@
 import { ApiError, apiRequest } from "../../lib/api";
+import {
+  defaultRequestCompressionAlgorithm,
+  defaultRequestCompressionLevel,
+  type RequestCompressionAlgorithm,
+  type RequestCompressionLevel,
+  requestCompressionAlgorithmOf,
+  requestCompressionLevelOf,
+} from "../../lib/compression";
 import { requireRows } from "../overview/usage";
+
+export const postDrainProofBlock = "尚未取得排水后的 spool 清零证明。";
 
 export type Version = {
   id: string;
@@ -33,6 +43,10 @@ export type Instance = {
   spool_unacked?: number | null;
   control_status?: { config?: { source?: string }; spool?: Omit<Spool, "instance_id"> } | null;
   last_heartbeat_at?: string | null;
+  draining_started_at?: string | null;
+  spool_zero_at?: string | null;
+  cleanup_blocked_at?: string | null;
+  lifecycle_error?: string | null;
   spool?: Spool | null;
 };
 export type Deployment = {
@@ -126,6 +140,32 @@ async function command(action: Command): Promise<string> {
   }
 }
 
+export interface DataPlaneSettings {
+  stream_usage_injection: boolean;
+  default_request_compression_algorithm: RequestCompressionAlgorithm;
+  default_request_compression_level: RequestCompressionLevel;
+}
+
+// 早期控制面只返回 stream_usage_injection；缺失的压缩默认值按契约默认值
+// 展示，避免整个数据面设置卡片因一个新增字段不可用。
+type DataPlaneSettingsResponse = {
+  stream_usage_injection: boolean;
+  default_request_compression_algorithm?: unknown;
+  default_request_compression_level?: unknown;
+};
+
+function normalizeDataPlaneSettings(value: DataPlaneSettingsResponse): DataPlaneSettings {
+  return {
+    stream_usage_injection: value.stream_usage_injection,
+    default_request_compression_algorithm:
+      requestCompressionAlgorithmOf(value.default_request_compression_algorithm) ??
+      defaultRequestCompressionAlgorithm,
+    default_request_compression_level:
+      requestCompressionLevelOf(value.default_request_compression_level) ??
+      defaultRequestCompressionLevel,
+  };
+}
+
 export const coresApi = {
   list: async (signal: AbortSignal) => {
     const result = await apiRequest<CoresState>("/cores", { signal });
@@ -139,19 +179,29 @@ export const coresApi = {
     return result;
   },
   dataPlane: async (signal: AbortSignal) => {
-    const result = await apiRequest<{ stream_usage_injection: boolean }>("/data-plane-settings", {
-      signal,
+    const result = await apiRequest<DataPlaneSettingsResponse>("/data-plane-settings", { signal });
+    if (typeof result?.stream_usage_injection !== "boolean") throw invalid();
+    return normalizeDataPlaneSettings(result);
+  },
+  saveDataPlane: async (
+    input: Pick<DataPlaneSettings, "stream_usage_injection"> & Partial<DataPlaneSettings>,
+  ) => {
+    const result = await apiRequest<DataPlaneSettingsResponse>("/data-plane-settings", {
+      method: "PUT",
+      body: input,
     });
     if (typeof result?.stream_usage_injection !== "boolean") throw invalid();
-    return result;
-  },
-  setStreamUsageInjection: async (enabled: boolean) => {
-    const result = await apiRequest<{ stream_usage_injection: boolean }>("/data-plane-settings", {
-      method: "PUT",
-      body: { stream_usage_injection: enabled },
-    });
-    if (result?.stream_usage_injection !== enabled) throw invalid();
-    return result;
+    const saved = normalizeDataPlaneSettings(result);
+    if (
+      saved.stream_usage_injection !== input.stream_usage_injection ||
+      (input.default_request_compression_algorithm !== undefined &&
+        saved.default_request_compression_algorithm !==
+          input.default_request_compression_algorithm) ||
+      (input.default_request_compression_level !== undefined &&
+        saved.default_request_compression_level !== input.default_request_compression_level)
+    )
+      throw invalid();
+    return saved;
   },
   spool: (signal: AbortSignal) =>
     apiRequest<{ data: Spool[] }>("/cores/spool", { signal }).then(requireRows),

@@ -70,7 +70,12 @@ insert into usage_events (
  image_input_tokens, cached_image_input_tokens, image_output_tokens,
  reasoning_tokens, total_tokens, cost_usd, price_revision_id, ttft_ms, attempt_ttfb_ms, duration_ms, attempt_duration_ms,
  request_bytes, response_bytes, egress_mode, egress_proxy_id,
- prompt_cache_key, conversion, request_count, success_count, failure_count
+ prompt_cache_key, conversion, request_count, success_count, failure_count,
+ request_bytes_downstream, request_bytes_decoded, request_bytes_upstream,
+ request_content_encoding_downstream, request_content_encoding_upstream,
+ request_compression_algorithm, request_compression_mode, request_compression_level, request_body_rewritten,
+ response_bytes_upstream, response_bytes_decoded, response_bytes_downstream,
+ response_content_encoding_upstream, response_content_encoding_downstream, response_compression_mode
 )
 select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  e.downstream_key_id, e.upstream_id, e.endpoint, e.requested_model, e.resolved_model,
@@ -89,7 +94,12 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  -- overriding the column defaults with NULL through jsonb_to_recordset.
  coalesce(e.request_count, 1),
  coalesce(e.success_count, case when e.outcome = 'success' then 1 else 0 end),
- coalesce(e.failure_count, case when e.outcome = 'success' then 0 else 1 end)
+ coalesce(e.failure_count, case when e.outcome = 'success' then 0 else 1 end),
+ e.request_bytes_downstream, e.request_bytes_decoded, e.request_bytes_upstream,
+ e.request_content_encoding_downstream, e.request_content_encoding_upstream,
+ e.request_compression_algorithm, e.request_compression_mode, e.request_compression_level, e.request_body_rewritten,
+ e.response_bytes_upstream, e.response_bytes_decoded, e.response_bytes_downstream,
+ e.response_content_encoding_upstream, e.response_content_encoding_downstream, e.response_compression_mode
  from jsonb_to_recordset($1::jsonb) as e (
  event_id uuid, request_id text, occurred_at timestamptz, core_version text, core_instance text,
  downstream_key_id uuid, upstream_id uuid, endpoint text, requested_model text, resolved_model text, upstream_model text,
@@ -103,7 +113,12 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  response_bytes bigint, egress_mode text, egress_proxy_id uuid,
  prompt_cache_key text,
  conversion text,
- request_count bigint, success_count bigint, failure_count bigint
+ request_count bigint, success_count bigint, failure_count bigint,
+ request_bytes_downstream bigint, request_bytes_decoded bigint, request_bytes_upstream bigint,
+ request_content_encoding_downstream text, request_content_encoding_upstream text,
+ request_compression_algorithm text, request_compression_mode text, request_compression_level text, request_body_rewritten boolean,
+ response_bytes_upstream bigint, response_bytes_decoded bigint, response_bytes_downstream bigint,
+ response_content_encoding_upstream text, response_content_encoding_downstream text, response_compression_mode text
 )
 order by e.event_id
 on conflict (event_id) do nothing
@@ -284,6 +299,19 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 			}
 		}
 		inconsistent[e.EventID] = e.NormalizeTotal()
+		// Decode already fills these from the deprecated aliases; doing it again
+		// here keeps direct store callers (imports, tests) from persisting an
+		// alias without its downstream column.
+		if e.RequestBytesDownstream == nil {
+			e.RequestBytesDownstream = e.RequestBytes
+		} else if e.RequestBytes == nil {
+			e.RequestBytes = e.RequestBytesDownstream
+		}
+		if e.ResponseBytesDownstream == nil {
+			e.ResponseBytesDownstream = e.ResponseBytes
+		} else if e.ResponseBytes == nil {
+			e.ResponseBytes = e.ResponseBytesDownstream
+		}
 		obs.Event = e
 		observations[e.EventID] = obs
 		rows = append(rows, pricedUsage{Event: e, Cost: obs.Cost, PriceRevisionID: revisionID})

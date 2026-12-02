@@ -109,6 +109,11 @@ func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
 	if u.Idle < 100 || u.Idle > 3600000 {
 		return detail("idle_timeout_ms", "must be between 100 and 3600000")
 	}
+	// null means inherit the global default; a present value must be a member of
+	// the closed contract vocabulary.
+	if u.RequestCompressionAlgorithm != nil && !store.ValidRequestCompressionAlgorithm(*u.RequestCompressionAlgorithm) {
+		return detail("request_compression_algorithm", "must be follow, identity, gzip, deflate or zstd")
+	}
 	// One upstream model ID serves one system model inside an upstream, and one
 	// system model is likewise served by one upstream model.
 	seenUpstream := map[string]bool{}

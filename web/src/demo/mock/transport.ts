@@ -820,11 +820,26 @@ const routes: Route[] = [
     method: "PUT",
     pattern: /^\/data-plane-settings$/,
     handler: (state, call) => {
-      const body = call.body as { stream_usage_injection: boolean };
-      state.dataPlane = { stream_usage_injection: Boolean(body.stream_usage_injection) };
+      const body = call.body as Partial<DemoState["dataPlane"]>;
+      const before = state.dataPlane;
+      state.dataPlane = {
+        stream_usage_injection: Boolean(body.stream_usage_injection),
+        default_request_compression_algorithm:
+          body.default_request_compression_algorithm ??
+          before.default_request_compression_algorithm,
+        default_request_compression_level:
+          body.default_request_compression_level ?? before.default_request_compression_level,
+      };
+      const compressionChanged =
+        state.dataPlane.default_request_compression_algorithm !==
+          before.default_request_compression_algorithm ||
+        state.dataPlane.default_request_compression_level !==
+          before.default_request_compression_level;
       return {
         response: json(state.dataPlane),
-        label: `流式 usage 注入 ${state.dataPlane.stream_usage_injection ? "开启" : "关闭"}`,
+        label: compressionChanged
+          ? `请求压缩默认值 ${state.dataPlane.default_request_compression_algorithm} + ${state.dataPlane.default_request_compression_level}`
+          : `流式 usage 注入 ${state.dataPlane.stream_usage_injection ? "开启" : "关闭"}`,
       };
     },
   },

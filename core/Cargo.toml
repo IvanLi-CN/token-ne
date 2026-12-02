@@ -18,6 +18,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 hex = "0.4"
 futures-util = "0.3"
+flate2 = "1"
 hmac = "0.12"
 http-body-util = "0.1"
 httpdate = "1"
@@ -30,6 +31,7 @@ subtle = "2.6"
 thiserror = "2.0"
 url = "2.5"
 uuid = { version = "1.29", features = ["v5", "v7", "serde"] }
+zstd = "0.13"
 libc = "0.2"
 
 [dev-dependencies]

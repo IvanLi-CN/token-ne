@@ -10,7 +10,7 @@ values ('proxy.subscription.refresh', 'proxy.subscription.refresh', null, 3600, 
         date_trunc('hour', now()) + interval '1 hour');
 
 -- +goose Down
--- 00025 intentionally had no subscription-refresh task; removing the global
+-- 00027 intentionally had no subscription-refresh task; removing the global
 -- row restores that schema state instead of fabricating per-subscription tasks.
 drop index if exists scheduled_tasks_singleton;
 delete from scheduled_tasks where key = 'proxy.subscription.refresh';

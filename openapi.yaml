@@ -2674,7 +2674,8 @@ paths:
     post:
       tags: [cores]
       summary: 清理已停止的核心实例
-      description: 默认要求排水后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例已正常停止，此时删除容器和状态目录；不满足时返回 409 `spool_not_drained`。第二期可用 `force=true` 只删除容器并保留状态目录。
+      description: 默认要求排水后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例已正常停止，此时删除容器和状态目录；legacy 实例以停止前的退休验证零观测作为清零证明；不满足时返回 409 `spool_not_drained`。第二期可用 `force=true` 只删除容器并保留状态目录。
+
       operationId: pruneCoreInstances
       security:
         - cookieAuth: []
@@ -3140,6 +3141,8 @@ paths:
       operationId: createChatCompletion
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -3156,6 +3159,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -3171,6 +3176,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -3187,6 +3194,8 @@ paths:
       operationId: createResponse
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -3203,6 +3212,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -3218,6 +3229,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -3234,6 +3247,8 @@ paths:
       operationId: createEmbedding
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -3250,6 +3265,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -3262,6 +3279,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -3278,6 +3297,8 @@ paths:
       operationId: createImage
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -3294,6 +3315,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -3309,6 +3332,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -3325,6 +3350,8 @@ paths:
       operationId: createImageEdit
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ContentEncoding"
       requestBody:
         required: true
         content:
@@ -3384,6 +3411,8 @@ paths:
               $ref: "#/components/headers/Attempts"
             x-token-ne-upstream:
               $ref: "#/components/headers/UpstreamName"
+            Content-Encoding:
+              $ref: "#/components/headers/ContentEncoding"
           content:
             application/json:
               schema:
@@ -3399,6 +3428,8 @@ paths:
           $ref: "#/components/responses/OpenAIPermissionDenied"
         "404":
           $ref: "#/components/responses/OpenAINotFound"
+        "406":
+          $ref: "#/components/responses/OpenAINotAcceptable"
         "413":
           $ref: "#/components/responses/OpenAIPayloadTooLarge"
         "429":
@@ -3442,6 +3473,14 @@ components:
       scheme: bearer
 
   parameters:
+    ContentEncoding:
+      name: Content-Encoding
+      in: header
+      required: false
+      description: 下游请求体压缩编码；仅支持单层 identity/gzip/x-gzip/deflate/zstd。
+      schema:
+        type: string
+        enum: [identity, gzip, x-gzip, deflate, zstd]
     ModelId:
       name: model_id
       in: path
@@ -3553,6 +3592,11 @@ components:
         pattern: "^[a-z0-9._-]{1,64}$"
 
   headers:
+    ContentEncoding:
+      description: 响应体编码；下游接受上游编码时原样透传，否则为 identity
+      schema:
+        type: string
+        enum: [identity, gzip, x-gzip, deflate, zstd]
     RetryAfter:
       description: 建议下游等待的秒数或 HTTP 日期
       schema:
@@ -3658,6 +3702,12 @@ components:
             $ref: "#/components/schemas/OpenAIErrorResponse"
     OpenAIBadRequest:
       description: 请求无效
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/OpenAIErrorResponse"
+    OpenAINotAcceptable:
+      description: 下游拒绝 identity，且响应无法以任何可接受编码交付
       content:
         application/json:
           schema:
@@ -3929,6 +3979,14 @@ components:
         stream_usage_injection:
           type: boolean
           description: 是否由核心为流式 chat.completions 追加 stream_options.include_usage；默认 true
+        default_request_compression_algorithm:
+          type: string
+          enum: [follow, identity, gzip, deflate, zstd]
+          description: 上游请求压缩的全局默认算法；未覆盖的上游继承此值，默认 identity。
+        default_request_compression_level:
+          type: string
+          enum: [fast, balanced, best]
+          description: 上游请求压缩的全局默认级别，默认 balanced。
     RuntimeVersion:
       type: object
       required: [version, commit, built_at]
@@ -4677,6 +4735,10 @@ components:
           type: [string, "null"]
           format: uuid
           description: 绑定的出站代理；空表示直连。
+        request_compression_algorithm:
+          type: [string, "null"]
+          enum: [follow, identity, gzip, deflate, zstd, null]
+          description: 上游请求压缩覆盖；null 表示继承全局默认。
         wire_protocol:
           type: [string, "null"]
           enum: [openai_chat_completions, openai_responses, null]
@@ -4734,6 +4796,10 @@ components:
           type: [string, "null"]
           format: uuid
           description: 绑定的出站代理；null 或省略表示直连。
+        request_compression_algorithm:
+          type: [string, "null"]
+          enum: [follow, identity, gzip, deflate, zstd, null]
+          description: 上游请求压缩覆盖；null 或省略表示继承全局默认。
         wire_protocol:
           type: [string, "null"]
           enum: [openai_chat_completions, openai_responses, null]
@@ -5338,6 +5404,21 @@ components:
         last_heartbeat_at:
           type: [string, "null"]
           format: date-time
+        draining_started_at:
+          type: [string, "null"]
+          format: date-time
+          description: 清零证明的时间锚点；部署归属实例为排水开始时间（迁移可能回拨到更早观测），legacy 实例为停止前的退休验证观测。
+        spool_zero_at:
+          type: [string, "null"]
+          format: date-time
+          description: 建立清零证明的观测时间；部署归属实例为排水后的零观测，legacy 实例为停止前的退休验证零观测；早于 `draining_started_at` 时不接受。
+        cleanup_blocked_at:
+          type: [string, "null"]
+          format: date-time
+          description: 超过清理时限仍未取得清零证明时写入的阻塞时间；新的零观测会清除它。
+        lifecycle_error:
+          type: [string, "null"]
+          description: 最近一次生命周期错误或阻塞原因。
         spool:
           $ref: "#/components/schemas/CoreSpoolState"
         created_at:
@@ -5643,6 +5724,50 @@ components:
           type: [integer, "null"]
         cost_usd:
           type: [number, "null"]
+        request_bytes_downstream:
+          type: [integer, "null"]
+          description: 从下游实际读取的请求体线上字节。
+        request_bytes_decoded:
+          type: [integer, "null"]
+          description: 请求体解码后的逻辑字节。
+        request_bytes_upstream:
+          type: [integer, "null"]
+          description: 实际写给上游的请求体线上字节。
+        request_content_encoding_downstream:
+          type: [string, "null"]
+          enum: [identity, gzip, deflate, zstd, null]
+        request_content_encoding_upstream:
+          type: [string, "null"]
+          enum: [identity, gzip, deflate, zstd, null]
+        request_compression_algorithm:
+          type: [string, "null"]
+          enum: [follow, identity, gzip, deflate, zstd, null]
+        request_compression_mode:
+          type: [string, "null"]
+          enum: [identity, passthrough, recompressed, null]
+        request_compression_level:
+          type: [string, "null"]
+          enum: [fast, balanced, best, null]
+        request_body_rewritten:
+          type: [boolean, "null"]
+        response_bytes_upstream:
+          type: [integer, "null"]
+          description: 从上游实际读取的响应体线上字节。
+        response_bytes_decoded:
+          type: [integer, "null"]
+          description: 响应实际解码或旁路计数时的逻辑字节；passthrough 由独立流式解码副本计算，无法解码时为空。
+        response_bytes_downstream:
+          type: [integer, "null"]
+          description: 实际写回下游的响应体线上字节。
+        response_content_encoding_upstream:
+          type: [string, "null"]
+          enum: [identity, gzip, deflate, zstd, null]
+        response_content_encoding_downstream:
+          type: [string, "null"]
+          enum: [identity, gzip, deflate, zstd, null]
+        response_compression_mode:
+          type: [string, "null"]
+          enum: [identity, passthrough, decoded, null]
     RequestList:
       type: object
       required: [data]
@@ -5700,8 +5825,10 @@ components:
               description: 兼容别名，等于 attempt_duration_ms。
             request_bytes:
               type: [integer, "null"]
+              description: 下游请求体线上字节；兼容别名，等于 request_bytes_downstream。
             response_bytes:
               type: [integer, "null"]
+              description: 写回下游的响应体线上字节；兼容别名，等于 response_bytes_downstream。
             status_rewritten_from:
               type: [integer, "null"]
             price_source:

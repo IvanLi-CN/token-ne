@@ -22,6 +22,12 @@ const (
 	replayMarker       = "spool replay in progress"
 )
 
+// pruneReplayMinWindow is the least max-age headroom a replay needs. A drain
+// needs three zero samples inside the 30s freshness window, and a replay that
+// starts with less headroom is stopped at the max-age bound before it can
+// observe zero.
+const pruneReplayMinWindow = 5 * time.Minute
+
 // ErrSpoolNotDrained marks a manual prune whose instance has no post-drain spool
 // zero proof. It matches ErrConflict so generic conflict handling keeps working,
 // while the admin layer can answer 409 spool_not_drained.
@@ -116,14 +122,16 @@ func scanPruneCandidate(row pgx.Row) (c pruneCandidate, e error) {
 	return
 }
 
-// pruneCandidates reads instances the deployment machinery owns: a legacy
-// Compose core has no deployment label and never participates. A row this pass
-// itself put back into drain is included so the replay can be bounded by the
-// cleanup max age; a normal deployment drain is never a candidate.
+// pruneCandidates reads retired instances: deployment-owned rows plus legacy
+// Compose cores. A stopped legacy core enters the candidate set even without a
+// proof so cleanup blocking and reports can include it; only a proof that
+// post-dates its retirement observation opens the deletion gate. A row this
+// pass itself put back into drain is included so the replay can be bounded by
+// the cleanup max age; a normal deployment drain is never a candidate.
 func (r *Runtime) pruneCandidates(ctx context.Context) ([]pruneCandidate, error) {
 	rows, e := r.database().Query(ctx, pruneCandidateSelect+`
- where i.deployment_id is not null and i.weight=0 and i.pruned_at is null
-   and (i.state='stopped' or (i.state='draining' and i.lifecycle_error=$1))
+ where i.weight=0 and i.pruned_at is null
+   and (i.state='stopped' or (i.deployment_id is not null and i.state='draining' and i.lifecycle_error=$1))
  order by i.updated_at,i.id`, replayMarker)
 	if e != nil {
 		return nil, e
@@ -163,25 +171,31 @@ const (
 
 // ownershipLabelsMatch verifies the four ownership labels the contract makes
 // mandatory before the control plane may destroy a container it believes it
-// owns. The deployment label must agree with the recorded instance row.
+// owns. A legacy Compose core never carries a deployment label, so the retire
+// path identifies it by role, version and instance labels only.
 func ownershipLabelsMatch(labels map[string]string, c pruneCandidate) bool {
-	if labels == nil || c.Deployment == nil || *c.Deployment == "" {
+	if labels == nil || labels[RoleLabel] != "core" || labels[VersionLabel] != c.Version || labels[InstanceLabel] != c.ID {
 		return false
 	}
-	return labels[RoleLabel] == "core" && labels[VersionLabel] == c.Version &&
-		labels[InstanceLabel] == c.ID && labels[DeploymentLabel] == *c.Deployment
+	if c.Deployment == nil {
+		return labels[DeploymentLabel] == ""
+	}
+	return *c.Deployment != "" && labels[DeploymentLabel] == *c.Deployment
 }
 
-// pruneEligibility is the pure gate: the deployment that retired the instance
+// pruneEligibility is the pure gate: when a deployment retired the instance it
 // reached `completed`, the instance is stopped at weight zero, a post-drain
 // zero observation is still valid, cleanup is not blocked or backing off, the
 // ownership labels are complete, and the grace window anchored at the later of
 // the stop and the completion has elapsed.
 func pruneEligibility(c pruneCandidate, containers map[string]Container, now time.Time, cfg pruneConfig) string {
-	if c.State != "stopped" || c.Weight != 0 || c.PrunedAt != nil || c.Deployment == nil {
+	if c.State != "stopped" || c.Weight != 0 || c.PrunedAt != nil {
 		return pruneReasonState
 	}
-	if c.RetiringState == nil || *c.RetiringState != "completed" {
+	// A legacy Compose core has no owning deployment, but it can still be in a
+	// retiring deployment's from_weights. Wait for that deployment to complete;
+	// only a legacy row with no retirement record at all is exempt.
+	if (c.Deployment != nil && c.RetiringState == nil) || (c.RetiringState != nil && *c.RetiringState != "completed") {
 		return pruneReasonDeployment
 	}
 	if c.StoppedAt == nil {
@@ -321,6 +335,11 @@ func (r *Runtime) autoPrune(ctx context.Context) error {
 		// instance whose spool never reaches zero must not stay in drain forever.
 		if c.State == "draining" {
 			if c.StoppedAt != nil && now.Sub(*c.StoppedAt) < cfg.maxAge && c.BlockedAt == nil {
+				if now.Add(pruneReplayMinWindow).After(c.StoppedAt.Add(cfg.maxAge)) {
+					// The max-age bound stops this replay before it can observe zero;
+					// restarting the container would only churn it.
+					continue
+				}
 				// A replay core that died before proving zero is restarted, so a
 				// crash cannot stall the instance until the cleanup max age.
 				if container, ok := byInstance[c.ID]; ok && container.State != "running" {
@@ -374,7 +393,17 @@ func (r *Runtime) autoPrune(ctx context.Context) error {
 			// for the retirement deployment to finish: reviving an instance the
 			// deployment still tracks as retiring would make its drain step wait
 			// again.
+			if c.Deployment == nil {
+				// A legacy Compose core has no compatible core to replay against.
+				continue
+			}
 			if c.RetiringState == nil || *c.RetiringState != "completed" {
+				continue
+			}
+			// A replay is bounded by the cleanup max age. Starting one that cannot
+			// reach a zero observation inside that window only restarts a container
+			// that will be stopped and blocked moments later.
+			if c.StoppedAt != nil && now.Add(pruneReplayMinWindow).After(c.StoppedAt.Add(cfg.maxAge)) {
 				continue
 			}
 			if e := r.replayRetired(ctx, c); e != nil {

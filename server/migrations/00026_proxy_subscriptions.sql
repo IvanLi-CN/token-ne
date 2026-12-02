@@ -107,7 +107,7 @@ alter table egress_proxies drop constraint if exists egress_proxies_source_owner
 do $$
 begin
   if exists (select 1 from egress_proxies where inbound_port is null) then
-    raise exception 'cannot roll back 00024 while portless egress proxies exist; enable, bind, or delete them first';
+    raise exception 'cannot roll back 00026 while portless egress proxies exist; enable, bind, or delete them first';
   end if;
 end $$;
 -- +goose StatementEnd

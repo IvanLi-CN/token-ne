@@ -207,3 +207,70 @@ func TestManualPruneIntegrationMapsSpoolNotDrained(t *testing.T) {
 		t.Fatal("force prune kept the container reference")
 	}
 }
+
+// The candidate query must include deployment-less legacy rows once their
+// retirement recorded the zero proof, and keep unproven ones stopped. This is
+// the only test that asserts the deployment-less branch of that SQL against
+// PostgreSQL.
+func TestAutoPruneIntegrationDestroysProvenLegacyCore(t *testing.T) {
+	r, docker := pruneIntegrationRuntime(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	suffix := uuid.NewString()[:8]
+	version, proven, unproven := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	if _, err := r.database().Exec(ctx, `insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,$2,'ghcr.io/x/core:0.0.1',1,1,1)`, version, "legacy-"+suffix); err != nil {
+		t.Fatal(err)
+	}
+	status := `{"inflight":0,"spool":{"unacked_events":0}}`
+	now := time.Now().UTC()
+	insert := `insert into core_instances(id,version_id,container_name,address,weight,state,inflight,control_status,state_dir,draining_started_at,stopped_at,spool_zero_at,deployment_id,spool_unacked) values($1,$2,$3,$4,0,'stopped',0,$5::jsonb,'/srv/cores',$6,$7,$8,null,0)`
+	if _, err := r.database().Exec(ctx, insert, proven, version, "proven-"+suffix, "proven-"+suffix+":8080", status, now.Add(-3*time.Hour), now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.database().Exec(ctx, insert, unproven, version, "unproven-"+suffix, "unproven-"+suffix+":8080", status, now.Add(-3*time.Hour), now.Add(-2*time.Hour), nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		for _, step := range []string{
+			"delete from audit_events where target_id in ('" + proven + "','" + unproven + "')",
+			"delete from core_instances where id in ('" + proven + "','" + unproven + "')",
+			"delete from core_versions where id='" + version + "'",
+		} {
+			if _, execErr := r.database().Exec(cleanupCtx, step); execErr != nil {
+				t.Logf("cleanup %q: %v", step, execErr)
+			}
+		}
+	})
+	candidates, err := r.pruneCandidates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, candidate := range candidates {
+		ids[candidate.ID] = true
+	}
+	if !ids[proven] || !ids[unproven] {
+		t.Fatalf("candidate set = %v, want both legacy rows", ids)
+	}
+	if err := r.autoPrune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := r.database().QueryRow(ctx, `select state from core_instances where id=$1`, proven).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "pruned" {
+		t.Fatalf("proven legacy state = %q, want pruned", state)
+	}
+	if len(docker.removedDirs) != 1 || docker.removedDirs[0] != proven {
+		t.Fatalf("proven legacy removals = %v", docker.removedDirs)
+	}
+	if err := r.database().QueryRow(ctx, `select state from core_instances where id=$1`, unproven).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "stopped" {
+		t.Fatalf("unproven legacy state = %q, want stopped", state)
+	}
+}

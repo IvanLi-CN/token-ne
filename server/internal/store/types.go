@@ -120,6 +120,9 @@ type Upstream struct {
 	// egress. Disabling the profile keeps the binding: the upstream simply has
 	// no candidate.
 	EgressProxyID *string `json:"egress_proxy_id"`
+	// RequestCompressionAlgorithm overrides the global default for this
+	// upstream. nil means inherit; the compression level is always global.
+	RequestCompressionAlgorithm *string `json:"request_compression_algorithm"`
 	// WireProtocol fixes the OpenAI wire format the upstream speaks; nil keeps
 	// the downstream endpoint's protocol and the existing pass-through path.
 	WireProtocol *string `json:"wire_protocol"`
@@ -316,6 +319,9 @@ type Repository interface {
 	RecordAudit(context.Context, Audit) error
 	StreamUsageInjection(context.Context) (bool, error)
 	SetStreamUsageInjection(context.Context, bool, Audit) error
+	SetDataPlaneSettings(context.Context, bool, *string, *string, Audit) error
+	RequestCompressionDefaults(context.Context) (RequestCompressionDefaults, error)
+	SetRequestCompressionDefaults(context.Context, RequestCompressionDefaults, Audit) error
 	FeatureStates(context.Context) (map[string]FeatureState, error)
 	SetFeatureState(context.Context, string, bool, int64, string, Audit) (FeatureState, error)
 	EgressProxies(context.Context) ([]EgressProxy, error)

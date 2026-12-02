@@ -32,11 +32,12 @@
 
 - hop-by-hop：`Connection`、`Keep-Alive`、`Proxy-*`、`TE`、`Trailer`、`Transfer-Encoding`、`Upgrade`
 - `Host`
-- `Content-Length`（由 core 重算）
+- `Content-Length`（请求体透传时保留下游值；解码或重新编码时由 core 重算或使用 chunked）
 - `Authorization`
 - `Cookie`
 - `x-api-key`、`api-key`、`x-goog-api-key`
-- `Accept-Encoding`（core 固定发送 `identity`）
+- `Accept-Encoding`（下游值不透传；core 按压缩合同设置支持的响应编码）
+- `Content-Encoding`（下游值不透传；core 按请求压缩合同重设）
 - `x-token-ne-no-status-rewrite`、`x-token-ne-probe` 等 token-ne 控制头
 
 保留：
@@ -73,11 +74,12 @@
 
 ## 压缩
 
-第一期 core 固定向上游发送 `Accept-Encoding: identity`，并移除下游的 `Accept-Encoding`。
+压缩策略与字节计数合同见 [`specs/http-compression/SPEC.md`](./specs/http-compression/SPEC.md)。
 
-- core 不做 gzip/br 自动解压。
-- 上游响应若仍带非 identity 的 `Content-Encoding`，视为上游协议错误，返回 502 `upstream_encoding_error`，可按重试预算切换候选。
-- 这样可以保证 SSE 扫描、非流式错误检查和字节计数一致。
+- 请求压缩算法按上游有效策略选择 `follow`、`identity`、`gzip`、`deflate`、`zstd`；级别始终取全局默认 `fast`/`balanced`/`best`，上游不可覆盖。
+- core 向上游发送 `Accept-Encoding: gzip, deflate, zstd`，接受并流式解码这些单层响应编码；编码链和 `br` 返回 502 `upstream_encoding_error`。
+- 下游可接受上游编码、且无需协议转换或错误归一化时透传原始压缩字节；否则解码为 identity。若下游显式拒绝 identity 且没有可交付编码，返回 406 `not_acceptable`。SSE 始终增量扫描；透传路径不改变字节，解码路径扫描解码后的字节。
+- 用量事件记录请求侧的上下游线上字节、解码后字节、实际编码、算法、模式与级别，以及响应侧的上下游线上字节、实际编码与压缩模式（无法解码时解码后字节为 `null`）。
 
 ## 重定向与 TLS
 
@@ -100,16 +102,16 @@
 移除：
 
 - hop-by-hop 头
-- `Content-Length`（由 core 重算或使用 chunked）
+- `Content-Length`（解码时由 core 重算或使用 chunked；透传时保留上游值）
 - `Set-Cookie`
 - `Server`
 - `Location`
 - 上游 `x-request-id`
-- 上游 `Content-Encoding`（第一期只接受 identity）
 
 保留：
 
 - `Content-Type`
+- `Content-Encoding`（仅透传上游压缩时保留；解码为 identity 时移除）
 - `Retry-After`
 - `x-ratelimit-*`
 - `OpenAI-*`

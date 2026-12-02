@@ -677,7 +677,7 @@ async fn streaming_image_usage_is_extracted_from_an_oversized_completed_event() 
     let event = &events[0];
     assert_eq!(event.endpoint, "/v1/images/generations");
     assert_eq!(event.outcome, "success");
-    assert_eq!(event.stream, true);
+    assert!(event.stream);
     assert_eq!(event.image_input_tokens, Some(90));
     assert_eq!(event.image_output_tokens, Some(800));
     assert_eq!(event.text_input_tokens, Some(10));
