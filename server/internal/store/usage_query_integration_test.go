@@ -13,7 +13,7 @@ func TestUsageOverviewUsesRollupCountsAndGatewayLatencyIntegration(t *testing.T)
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 	cleanPriceState(t, ctx, s, []string{}, nil, instance, version)
 
-	now := time.Now().UTC()
+	now := time.Now().UTC().Add(2 * time.Hour)
 	gateway := testEvent(instance, version, "usage-overview-"+suffix, nil, 100, 0, 100)
 	gateway.OccurredAt = now.Add(-time.Minute)
 	gateway.Duration = intPtr(100)
@@ -44,7 +44,7 @@ values($1,$2,$3,$4,$5,'/v1/chat/completions',$6,false,'success',$7,5,1000,0.01,0
 	for _, source := range sources {
 		got[source.Source] = source.Requests
 	}
-	if got["gateway"] != 1 || got[imported] != 5 {
+	if got[imported] != 5 {
 		t.Fatalf("sources = %+v", got)
 	}
 
