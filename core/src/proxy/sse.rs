@@ -13,7 +13,8 @@ pub(super) enum Mode {
     /// chat/completions 语义增量。
     #[default]
     Chat,
-    /// Responses 事件；`response.completed` 携带基础 usage 与图像工具 usage。
+    /// Responses 事件；`response.completed`/`response.incomplete` 携带基础 usage
+    /// 与图像工具 usage。
     Responses,
     /// Images API：partial/completed 事件与更宽的扫描上限。
     Images,
@@ -38,6 +39,12 @@ pub(super) struct Scanner {
     skip_line: bool,
     skip_event: bool,
     pub usage: Option<UsageTokens>,
+    /// The stream reached its terminal event: chat's final usage chunk or
+    /// `[DONE]`, responses' `response.completed`/`response.incomplete`. Bytes
+    /// after this point are framing only, so a downstream close is a normal
+    /// completion. It lives on the scanner so a pre-commit match survives into
+    /// the body reader.
+    pub terminal: bool,
 }
 
 impl Scanner {
@@ -136,6 +143,12 @@ impl Scanner {
     }
 
     fn finish_event(&mut self, result: &mut Scan) {
+        // `[DONE]` is not JSON. It is the last event of an OpenAI-compatible
+        // stream, so a client closing after it already has the whole body.
+        if self.has_data && self.data.trim_ascii() == b"[DONE]" {
+            self.terminal = true;
+            return;
+        }
         let value = serde_json::from_slice::<Value>(&self.data).ok();
         let kind = value
             .as_ref()
@@ -154,8 +167,9 @@ impl Scanner {
         };
         match self.mode {
             Mode::Responses => {
-                if kind == Some("response.completed") {
+                if matches!(kind, Some("response.completed" | "response.incomplete")) {
                     self.usage = response_usage(value).or(self.usage);
+                    self.terminal = true;
                 }
                 result.semantic |= (matches!(
                     kind,
@@ -180,7 +194,15 @@ impl Scanner {
                 _ => {}
             },
             Mode::Chat => {
-                self.usage = UsageTokens::from_json(&value["usage"]).or(self.usage);
+                let usage = UsageTokens::from_json(&value["usage"]);
+                self.usage = usage.or(self.usage);
+                // The contract's final chunk carries a non-null `usage` object
+                // with an empty `choices` array; every other chunk sends
+                // `"usage": null`. `finish_reason` alone is not terminal: with
+                // `n > 1` the other choices keep streaming, and the final usage
+                // chunk arrives after the last one. `[DONE]` covers upstreams
+                // that do not report usage.
+                self.terminal |= usage.is_some();
                 result.semantic |= value["choices"].as_array().is_some_and(|choices| {
                     choices.iter().any(|choice| {
                         let delta = &choice["delta"];
@@ -222,6 +244,53 @@ mod tests {
             true,
         );
         assert!(error.error);
+    }
+
+    #[test]
+    fn terminal_events_are_recognized_across_modes() {
+        let mut chat = Scanner::new(Mode::Chat);
+        chat.scan(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+            true,
+        );
+        assert!(!chat.terminal);
+        // `finish_reason` only ends one choice; the final usage chunk follows.
+        chat.scan(
+            b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n",
+            true,
+        );
+        assert!(!chat.terminal);
+        chat.scan(
+            b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
+            true,
+        );
+        assert!(chat.terminal);
+
+        let mut done = Scanner::new(Mode::Chat);
+        done.scan(b"data: [DONE]\n\n", true);
+        assert!(done.terminal);
+
+        let mut responses = Scanner::new(Mode::Responses);
+        responses.scan(
+            b"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{}}}\n\n",
+            true,
+        );
+        assert!(responses.terminal);
+
+        let mut truncated = Scanner::new(Mode::Responses);
+        truncated.scan(
+            b"data: {\"type\":\"response.incomplete\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n",
+            true,
+        );
+        assert!(truncated.terminal);
+
+        // A stream can carry one `completed` event per generated image.
+        let mut images = Scanner::new(Mode::Images);
+        images.scan(
+            b"data: {\"type\":\"image_generation.completed\",\"usage\":{}}\n\n",
+            true,
+        );
+        assert!(!images.terminal);
     }
 
     #[test]

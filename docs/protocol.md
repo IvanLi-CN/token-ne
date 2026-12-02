@@ -446,6 +446,7 @@ Idempotency-Key: <batch_id>
 - `event_id` 唯一；`request_id` 只用于关联，同一 `request_id` 可以对应多个 `event_id`（客户端复用 `x-request-id` 时）。控制面不得因 `request_id` 冲突丢弃事件；`request_id` 上只建普通索引。
 - `payload.core_instance_id` 必须与每条事件的 `core_instance` 逐字节一致；不一致返回 `422` 并定位到 `events[<index>].core_instance`。
 - `outcome` 只允许 `success`、`upstream_error`、`local_error`、`client_disconnected`、`aborted`。
+- `client_disconnected` 只表示客户端在上游终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`）之前断开；终态事件之后的下游关闭按 `success` 记录。
 - `attempt_count` 0 到 10；`outcome=local_error` 且未发起任何上游尝试时允许 0，其余情况至少为 1。`error_message` 最多 1024 字符，仅错误结果非空。
 - `error_class` 只允许 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`，或空值。
 - `http_status` 100 到 599 或空。

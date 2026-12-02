@@ -474,7 +474,17 @@ struct ResponseObservation {
 
 impl Drop for ResponseObservation {
     fn drop(&mut self) {
-        if !self.finished {
+        // A client closing at the end of the stream is a normal completion: the
+        // terminal event already proves the upstream sent the whole answer, and
+        // only framing (`[DONE]`) or the connection teardown is left. Only a
+        // close before that event is a disconnect; a stream that already failed
+        // keeps the pre-existing disconnect rewrite.
+        let completed = self
+            .scanner
+            .as_ref()
+            .is_some_and(|scanner| scanner.terminal)
+            && self.observation.facts.outcome == Outcome::Success;
+        if !self.finished && !completed {
             self.observation.facts.outcome = Outcome::ClientDisconnected;
             self.observation.facts.error_class = Some(ErrorClass::ClientDisconnected);
         }
@@ -697,8 +707,17 @@ pub(super) fn response_headers(incoming: &HeaderMap) -> HeaderMap {
 
 #[cfg(test)]
 mod tests {
-    use super::{UsageTokens, response_usage};
+    use super::{
+        ForwardingFacts, ForwardingObserver, Observation, Outcome, UsageTokens, observed_body,
+        response_usage,
+    };
+    use crate::proxy::sse::{Mode, Scanner};
+    use axum::body::{Body, Bytes};
+    use futures_util::{StreamExt, stream};
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::time::Instant;
 
     #[test]
     fn anthropic_counters_become_inclusive_input() {
@@ -887,5 +906,118 @@ mod tests {
         assert_eq!(tokens.image_output, None);
         assert_eq!(tokens.cached_image_input, None);
         assert_eq!(tokens.text_output, Some(20));
+    }
+
+    fn test_facts() -> ForwardingFacts {
+        ForwardingFacts {
+            request_id: "req".into(),
+            downstream_key_id: "key".into(),
+            prompt_cache_key: None,
+            endpoint: "/v1/chat/completions".into(),
+            requested_model: "gpt-5".into(),
+            resolved_model: Some("gpt-5".into()),
+            upstream_id: Some("upstream".into()),
+            egress_proxy_id: None,
+            upstream_model: Some("gpt-5".into()),
+            stream: true,
+            attempts: 1,
+            status: Some(200),
+            status_rewritten_from: None,
+            request_bytes: 0,
+            response_bytes: 0,
+            attempt_ttfb: None,
+            attempt_duration: None,
+            ttft: None,
+            duration: Duration::ZERO,
+            usage: None,
+            outcome: Outcome::Success,
+            error_class: None,
+            error_code: None,
+            error_message: None,
+        }
+    }
+
+    /// Reads every chunk the mock upstream sends (the body itself never ends)
+    /// and then drops the response, like a client closing after that last chunk.
+    async fn close_after_chunks(chunks: &'static [&'static [u8]]) -> (Outcome, Option<u64>) {
+        type Seen = Arc<Mutex<Option<(Outcome, Option<u64>)>>>;
+        let seen: Seen = Arc::new(Mutex::new(None));
+        let observer: ForwardingObserver = {
+            let seen = seen.clone();
+            Arc::new(move |facts: &ForwardingFacts| {
+                *seen.lock().expect("observer lock") =
+                    Some((facts.outcome, facts.usage.and_then(|usage| usage.total)));
+            })
+        };
+        let observation = Observation {
+            facts: test_facts(),
+            started: Instant::now(),
+            attempt_started: None,
+            observer: Some(observer),
+            live: None,
+        };
+        let upstream = Body::from_stream(
+            stream::iter(
+                chunks
+                    .iter()
+                    .map(|chunk| Ok::<Bytes, std::io::Error>(Bytes::from_static(chunk))),
+            )
+            .chain(stream::pending()),
+        );
+        let mut data = observed_body(upstream, observation, Some(Scanner::new(Mode::Chat)), false)
+            .into_data_stream();
+        for _ in 0..chunks.len() {
+            let frame = data.next().await.expect("chunk").expect("body item");
+            assert!(!frame.is_empty());
+        }
+        drop(data);
+        seen.lock().expect("observer lock").expect("observer ran")
+    }
+
+    #[tokio::test]
+    async fn client_close_after_terminal_event_is_a_completed_request() {
+        // Real OpenAI stream shape: the final choice delta, then a separate
+        // usage chunk with an empty `choices` array, then `[DONE]`.
+        let (outcome, total) = close_after_chunks(&[
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n",
+            b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
+            b"data: [DONE]\n\n",
+        ])
+        .await;
+        assert_eq!(outcome, Outcome::Success);
+        assert_eq!(total, Some(3));
+    }
+
+    #[tokio::test]
+    async fn client_close_after_done_without_usage_is_a_completed_request() {
+        // Upstreams that do not report usage still end the stream with `[DONE]`.
+        let (outcome, total) = close_after_chunks(&[
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+            b"data: [DONE]\n\n",
+        ])
+        .await;
+        assert_eq!(outcome, Outcome::Success);
+        assert_eq!(total, None);
+    }
+
+    #[tokio::test]
+    async fn client_close_before_terminal_event_stays_a_disconnect() {
+        let (outcome, total) =
+            close_after_chunks(&[b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"])
+                .await;
+        assert_eq!(outcome, Outcome::ClientDisconnected);
+        assert_eq!(total, None);
+    }
+
+    #[tokio::test]
+    async fn one_finished_choice_does_not_end_a_multi_choice_stream() {
+        // `n > 1`: choice 0 finished while choice 1 is still streaming and no
+        // final usage chunk has arrived, so a close here is partial delivery.
+        let (outcome, _) = close_after_chunks(&[
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null},{\"index\":1,\"delta\":{\"content\":\"b\"},\"finish_reason\":null}]}\n\n",
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"},{\"index\":1,\"delta\":{\"content\":\"c\"},\"finish_reason\":null}]}\n\n",
+        ])
+        .await;
+        assert_eq!(outcome, Outcome::ClientDisconnected);
     }
 }
