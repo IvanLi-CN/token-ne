@@ -211,6 +211,15 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_bindings where downstream_key_id=$1 and prompt_cache_key='conv-2'`, keyID).Scan(&epochs); e != nil || epochs != 0 {
 		t.Fatalf("old automatic binding survived prune: %d %v", epochs, e)
 	}
+	manualInstance, manualRequest := uuid.NewString(), uuid.NewString()
+	instances = append(instances, manualInstance)
+	if _, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: manualInstance, RequestID: manualRequest, DownstreamKeyID: keyID,
+		PromptCacheKey: "conv-2", ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
+	}); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := s.BindAffinityFallback(ctx, keyID, "conv-2", upstreamB, Audit{Actor: "admin", Action: "affinity.bind", Payload: []byte(`{}`)}); e != nil {
 		t.Fatal(e)
 	}
