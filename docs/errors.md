@@ -19,16 +19,17 @@
 
 | HTTP | type | code | 场景 |
 | --- | --- | --- | --- |
-| 400 | `invalid_request_error` | `invalid_request` | JSON、必需字段或请求体错误 |
+| 400 | `invalid_request_error` | `invalid_request` | JSON、必需字段、请求体错误，或请求压缩编码不支持/解码失败 |
 | 401 | `authentication_error` | `invalid_api_key` | 缺失、错误或禁用的下游 Key |
 | 403 | `permission_error` | `model_not_allowed` | Key 的 `allowed_models` 不允许该模型 |
 | 404 | `not_found_error` | `model_not_found` | 模型不存在、禁用或不可见 |
 | 404 | `invalid_request_error` | `unknown_endpoint` | 未实现的 `/v1/*` 端点或错误方法，不隐式透传 |
+| 406 | `invalid_request_error` | `not_acceptable` | 下游显式拒绝 identity，且上游返回的非 identity 编码不被接受 |
 | 410 | `invalid_request_error` | `endpoint_retired` | `/v1/images/variations` 已按 OpenAI 契约退役，不转发上游 |
 | 413 | `invalid_request_error` | `payload_too_large` | 请求体超过上限 |
 | 429 | `rate_limit_error` | `rate_limit_exceeded` | 本地并发或背压限制 |
 | 502 | `server_error` | `upstream_auth_failed` | 上游 401/403 |
-| 502 | `server_error` | `upstream_encoding_error` | 上游返回非 identity 压缩 |
+| 502 | `server_error` | `upstream_encoding_error` | 上游返回不支持或无法解码的压缩编码 |
 | 502 | `server_error` | `upstream_protocol_error` | 上游响应无法按协议解析且不能透传 |
 | 503 | `rate_limit_error` | `upstream_rate_limited` | 重试耗尽的 429 |
 | 503 | `server_error` | `upstream_unavailable` | 重试耗尽的 5xx/网络错误 |

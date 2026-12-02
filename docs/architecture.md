@@ -146,7 +146,7 @@ sequenceDiagram
     C->>Y: POST /v1/chat/completions (stream=true)
     Y->>K: 转发（flush_interval -1）
     K->>K: 认证、改写、选择候选
-    K->>U: 转发（Accept-Encoding: identity）
+    K->>U: 转发（按策略压缩；Accept-Encoding: gzip/deflate/zstd）
     U-->>K: 200 + SSE 字节
     loop 提交前
         K->>K: 增量解析 SSE
