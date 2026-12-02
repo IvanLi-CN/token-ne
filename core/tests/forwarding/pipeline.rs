@@ -2,7 +2,7 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     extract::State,
-    http::{Request, StatusCode, header},
+    http::{HeaderValue, Request, StatusCode, header},
     response::IntoResponse,
     routing::post,
 };
@@ -399,6 +399,25 @@ async fn rejects_unsupported_downstream_request_encoding() {
     request
         .headers_mut()
         .insert(header::CONTENT_ENCODING, "br".parse().unwrap());
+    let response = core_router(ServerState::new(configured(target), "control".into()))
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn rejects_non_utf8_downstream_content_encoding() {
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "unexpected") }),
+    ))
+    .await;
+    let mut request = downstream(json!({"model":"gpt-5"}));
+    request.headers_mut().insert(
+        header::CONTENT_ENCODING,
+        HeaderValue::from_bytes(b"\xff").unwrap(),
+    );
     let response = core_router(ServerState::new(configured(target), "control".into()))
         .oneshot(request)
         .await

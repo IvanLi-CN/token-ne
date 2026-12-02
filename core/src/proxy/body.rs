@@ -257,7 +257,7 @@ impl ProxyBody {
     }
     /// 按候选线协议转换请求，并在转换/改写后执行请求压缩。
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn prepare_for_attempt(
+    pub(super) async fn prepare_for_attempt(
         &mut self,
         model: &str,
         inject_usage: bool,
@@ -333,7 +333,10 @@ impl ProxyBody {
                 content_type,
             });
         }
-        let bytes = encode_bytes(&logical, target, preset).map_err(map_encoding_error)?;
+        let bytes = tokio::task::spawn_blocking(move || encode_bytes(&logical, target, preset))
+            .await
+            .map_err(|_| BodyError::Invalid)?
+            .map_err(map_encoding_error)?;
         Ok(PreparedBody {
             path,
             bytes,

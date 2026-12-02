@@ -148,7 +148,7 @@ func TestSnapshotCompressionValidation(t *testing.T) {
 		},
 		{
 			name: "fields without the feature",
-			body: `{"config_schema_version":2,"features":{},"request_compression_level":"best","upstreams":[{"id":"` + routingUpstreamID + `","request_compression_algorithm":"gzip"}]}`,
+			body: `{"config_schema_version":2,"features":{},"upstreams":[{"id":"` + routingUpstreamID + `","request_compression_algorithm":"gzip"}]}`,
 			path: "features.http_compression",
 		},
 		{

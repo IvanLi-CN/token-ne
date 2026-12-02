@@ -155,14 +155,17 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             None => path == "/v1/chat/completions",
         };
         let inject_usage = !image && upstream_chat && config.features.stream_usage_injection;
-        let prepared = match body.prepare_for_attempt(
-            mapped,
-            inject_usage,
-            conversion,
-            path,
-            candidate.upstream.request_compression_algorithm,
-            config.request_compression_level,
-        ) {
+        let prepared = match body
+            .prepare_for_attempt(
+                mapped,
+                inject_usage,
+                conversion,
+                path,
+                candidate.upstream.request_compression_algorithm,
+                config.request_compression_level,
+            )
+            .await
+        {
             Ok(prepared) => prepared,
             Err(BodyError::Conversion(param)) => {
                 observation.fail(ErrorClass::LocalValidationError);

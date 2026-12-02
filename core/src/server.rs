@@ -475,6 +475,13 @@ fn decode_request_body(
     if raw.is_empty() {
         return Ok((raw.clone(), ContentEncoding::Identity));
     }
+    if headers
+        .get_all(header::CONTENT_ENCODING)
+        .iter()
+        .any(|value| value.to_str().is_err())
+    {
+        return Err(BodyError::UnsupportedEncoding);
+    }
     let encoding = parse_content_encoding(headers).map_err(|_| BodyError::UnsupportedEncoding)?;
     if encoding.is_identity() {
         return Ok((raw.clone(), encoding));

@@ -714,16 +714,16 @@ fn observed_body(
                         record.response_bytes = response_bytes;
                         record.response_bytes_downstream = Some(response_bytes);
                     });
-                    let decoded = if let Some(decoder) = &mut state.scan_decoder {
+                    let decoded: Cow<'_, [u8]> = if let Some(decoder) = &mut state.scan_decoder {
                         match decoder.push(bytes) {
-                            Ok(decoded) => decoded,
+                            Ok(decoded) => Cow::Owned(decoded),
                             Err(_) => {
                                 state.observation.fail(ErrorClass::UpstreamStreamError);
-                                Vec::new()
+                                Cow::Owned(Vec::new())
                             }
                         }
                     } else {
-                        bytes.to_vec()
+                        Cow::Borrowed(bytes.as_ref())
                     };
                     if state.track_upstream {
                         state.decoded_bytes += decoded.len() as u64;
@@ -736,7 +736,7 @@ fn observed_body(
                         });
                     }
                     if let Some(scanner) = &mut state.scanner {
-                        let scan = scanner.scan(&decoded, false);
+                        let scan = scanner.scan(decoded.as_ref(), false);
                         if scan.semantic {
                             state.observation.semantic();
                         }
@@ -755,7 +755,38 @@ fn observed_body(
                     state.observation.fail(class);
                     state.finished = true;
                 }
-                None => state.finished = true,
+                None => {
+                    if let Some(mut decoder) = state.scan_decoder.take() {
+                        match decoder.finish() {
+                            Ok(decoded) if !decoded.is_empty() => {
+                                if state.track_upstream {
+                                    state.decoded_bytes += decoded.len() as u64;
+                                    state.observation.facts.response_bytes_decoded =
+                                        Some(state.decoded_bytes);
+                                }
+                                if let Some(scanner) = &mut state.scanner {
+                                    let scan = scanner.scan(&decoded, false);
+                                    if scan.semantic {
+                                        state.observation.semantic();
+                                    }
+                                    if scan.error {
+                                        state.observation.fail(ErrorClass::UpstreamStreamError);
+                                    }
+                                    state.observation.facts.usage = scanner.usage;
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(_) => {
+                                if state.track_upstream {
+                                    state.decoded_bytes = 0;
+                                    state.observation.facts.response_bytes_decoded = None;
+                                }
+                                state.observation.fail(ErrorClass::UpstreamStreamError);
+                            }
+                        }
+                    }
+                    state.finished = true;
+                }
             }
             result.map(|chunk| (chunk, (body, state)))
         },
@@ -927,6 +958,10 @@ fn converted_body(
                             Ok(decoded) => decoded,
                             Err(_) => {
                                 state.failed = true;
+                                state.finished = true;
+                                if let Some(observation) = &mut state.observation {
+                                    observation.fail(ErrorClass::UpstreamStreamError);
+                                }
                                 return Some((
                                     Err(StreamFailure(ErrorClass::UpstreamStreamError)),
                                     state,
@@ -962,6 +997,9 @@ fn converted_body(
                         Err(_) => {
                             state.failed = true;
                             state.finished = true;
+                            if let Some(observation) = &mut state.observation {
+                                observation.fail(ErrorClass::UpstreamStreamError);
+                            }
                             return Some((
                                 Err(StreamFailure(ErrorClass::UpstreamStreamError)),
                                 state,
@@ -986,6 +1024,9 @@ fn converted_body(
                         Err(_) => {
                             state.failed = true;
                             state.finished = true;
+                            if let Some(observation) = &mut state.observation {
+                                observation.fail(ErrorClass::UpstreamStreamError);
+                            }
                             return Some((
                                 Err(StreamFailure(ErrorClass::UpstreamStreamError)),
                                 state,

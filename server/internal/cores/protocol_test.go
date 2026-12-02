@@ -157,17 +157,26 @@ func TestLiveCompressionValidation(t *testing.T) {
 
 	neg := base
 	neg.RequestBytes = -1
+	negCompression := base
+	negCompression.RequestBytesDownstream = ptr(int64(-1))
 	badAlg := base
 	badAlg.RequestCompressionAlgorithm = ptr("lz4")
 	badMode := base
 	badMode.ResponseCompressionMode = ptr("bogus")
+	badRequestMode := base
+	badRequestMode.RequestCompressionMode = ptr("bogus")
+	badRequestLevel := base
+	badRequestLevel.RequestCompressionLevel = ptr("max")
 	badEncoding := base
 	badEncoding.RequestContentEncodingUpstream = ptr("br")
 	for name, r := range map[string]ActiveRecord{
-		"negative bytes": neg,
-		"algorithm":      badAlg,
-		"mode":           badMode,
-		"encoding":       badEncoding,
+		"negative bytes":             neg,
+		"negative compression bytes": negCompression,
+		"algorithm":                  badAlg,
+		"mode":                       badMode,
+		"request mode":               badRequestMode,
+		"request level":              badRequestLevel,
+		"encoding":                   badEncoding,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := valid(r).Validate(now); !errors.Is(err, ErrInvalid) {

@@ -343,10 +343,10 @@ func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
 const requestColumns = `u.event_id::text,u.request_id,u.occurred_at,u.endpoint,u.requested_model,u.resolved_model,
 u.price_revision_id,u.upstream_model,u.upstream_id::text,u.egress_mode,u.egress_proxy_id::text,u.stream,u.http_status,u.outcome,u.attempt_count,u.ttft_ms,u.duration_ms,u.prompt_cache_key,up.name,
 u.downstream_key_id::text,k.name,u.source,u.total_tokens,u.cost_usd::float8,
-u.request_bytes_downstream,u.request_bytes_decoded,u.request_bytes_upstream,
+coalesce(u.request_bytes_downstream,u.request_bytes),u.request_bytes_decoded,u.request_bytes_upstream,
 u.request_content_encoding_downstream,u.request_content_encoding_upstream,
 u.request_compression_algorithm,u.request_compression_mode,u.request_compression_level,u.request_body_rewritten,
-u.response_bytes_upstream,u.response_bytes_decoded,u.response_bytes_downstream,
+u.response_bytes_upstream,u.response_bytes_decoded,coalesce(u.response_bytes_downstream,u.response_bytes),
 u.response_content_encoding_upstream,u.response_content_encoding_downstream,u.response_compression_mode`
 
 // requestFrom carries the catalogue joins every request query needs for the
