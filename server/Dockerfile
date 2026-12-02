@@ -9,7 +9,7 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY server/cmd ./cmd
 COPY server/internal ./internal
 COPY server/migrations ./migrations
-# Build web first with `cd web && bun install --frozen-lockfile && bun run build`.
+# Build web first; release userscript artifacts overwrite the embedded placeholder.
 COPY web/dist ./internal/web/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \

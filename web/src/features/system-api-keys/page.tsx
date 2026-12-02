@@ -142,9 +142,14 @@ export default function SystemAPIKeysPage() {
               userscript 或自动化工具使用这些 Key 调用上游与模型发现端点。创建后无法再次查看明文。
             </p>
           </div>
-          <Button className="rounded-xl" onClick={() => setEditor(true)}>
-            创建 Key
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a className="button button-secondary" href="/hub-companion.user.js">
+              安装 HUB Companion
+            </a>
+            <Button className="rounded-xl" onClick={() => setEditor(true)}>
+              创建 Key
+            </Button>
+          </div>
         </div>
         <div className="px-5 pb-5">
           <ManagementTable
