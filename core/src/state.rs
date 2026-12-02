@@ -125,10 +125,7 @@ impl CoreState {
             .unwrap_or_default()
     }
     pub fn spool_attached(&self) -> bool {
-        self.spool
-            .lock()
-            .map(|s| s.is_some())
-            .unwrap_or(false)
+        self.spool.lock().map(|s| s.is_some()).unwrap_or(false)
     }
     pub fn ready(&self) -> bool {
         self.snapshot().is_some() && !self.draining.load(Ordering::Acquire)

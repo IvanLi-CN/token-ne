@@ -11,7 +11,7 @@ use token_ne_core::{
     server::{self, ServerState},
     spool::Spool,
     state::{CoreState, SignatureMode, StateOptions},
-    telemetry::{acquire_initial_config, ControlPlane},
+    telemetry::{ControlPlane, acquire_initial_config},
     usage_client,
 };
 use tokio::net::TcpListener;

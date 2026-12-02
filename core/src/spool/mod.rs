@@ -272,9 +272,7 @@ impl Spool {
             }
         }
         persist_ack(&self.dir, &s.ack)?;
-        if spool_bytes(&self.dir)? > max_bytes
-            || disk_available(&self.dir)? < min_free_bytes
-        {
+        if spool_bytes(&self.dir)? > max_bytes || disk_available(&self.dir)? < min_free_bytes {
             return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
         }
         Ok(())

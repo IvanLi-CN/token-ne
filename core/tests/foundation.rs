@@ -14,7 +14,7 @@ use token_ne_core::{
     proxy::{body::RequestBody, routing, upstream},
     server::{ServerState, metrics_router, router},
     state::{ConfigSource, CoreState, SignatureMode, StateOptions},
-    telemetry::{acquire_initial_config, ControlPlane, PullResult, StartupConfig},
+    telemetry::{ControlPlane, PullResult, StartupConfig, acquire_initial_config},
 };
 use tower::ServiceExt;
 const INSTANCE: &str = "0193f0c2-7b1a-7c3e-9f00-000000000002";
@@ -777,7 +777,10 @@ async fn a_miss_under_routing_is_not_counted_as_a_routeless_instance() {
 
 #[tokio::test]
 async fn startup_pull_failures_fall_back_to_the_cache() {
-    let app = Router::new().route("/internal/v1/config", get(|| async { StatusCode::NOT_FOUND }));
+    let app = Router::new().route(
+        "/internal/v1/config",
+        get(|| async { StatusCode::NOT_FOUND }),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -808,7 +811,10 @@ async fn startup_pull_failures_fall_back_to_the_cache() {
         StartupConfig::Cached
     );
     assert!(cached.ready());
-    assert!(matches!(cached.snapshot().unwrap().source, ConfigSource::Cache));
+    assert!(matches!(
+        cached.snapshot().unwrap().source,
+        ConfigSource::Cache
+    ));
 
     // Without a cache the instance stays not ready and never serves.
     let cold = CoreState::new(INSTANCE.into(), StateOptions::default());
@@ -817,6 +823,9 @@ async fn startup_pull_failures_fall_back_to_the_cache() {
         StartupConfig::None
     );
     assert!(!cold.ready());
-    assert_eq!(acquire_initial_config(&cold, None).await, StartupConfig::None);
+    assert_eq!(
+        acquire_initial_config(&cold, None).await,
+        StartupConfig::None
+    );
     task.abort();
 }
