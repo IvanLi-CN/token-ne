@@ -185,9 +185,26 @@ describe("HubHandoff", () => {
       {
         type: "token-ne:hub-submit",
         handoff: id,
-        payload: { name: "x", base_url: "https://hub.linux.do", models: [] },
+        payload: {
+          name: "x",
+          base_url: "https://hub.linux.do",
+          models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o" }],
+        },
       },
       "https://evil.example.com",
+    );
+    fake.emit(
+      {
+        type: "token-ne:hub-submit",
+        handoff: id,
+        payload: {
+          name: "x",
+          base_url: "https://hub.linux.do",
+          models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o" }],
+        },
+      },
+      "https://token.example.com",
+      {} as MessageEventSource,
     );
     fake.emit({ type: "token-ne:hub-cancel", handoff: "other-id" });
     await new Promise((resolve) => setTimeout(resolve, 0));

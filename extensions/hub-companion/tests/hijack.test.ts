@@ -67,6 +67,8 @@ describe("HUB create-key click hijack", () => {
       },
     });
     if (!captured.listener) throw new Error("missing click listener");
+    const preventDefault = vi.fn();
+    const stopImmediatePropagation = vi.fn();
     captured.listener({
       button: 0,
       metaKey: false,
@@ -74,9 +76,11 @@ describe("HUB create-key click hijack", () => {
       shiftKey: false,
       altKey: false,
       target: button,
-      preventDefault: vi.fn(),
-      stopImmediatePropagation: vi.fn(),
+      preventDefault,
+      stopImmediatePropagation,
     } as unknown as MouseEvent);
+    expect(preventDefault).toHaveBeenCalled();
+    expect(stopImmediatePropagation).toHaveBeenCalled();
     expect(selectListing).toHaveBeenCalledWith(
       expect.objectContaining({ id: channel.id, models: ["grok-4.6"] }),
       "project-1",
