@@ -44,6 +44,35 @@ type capabilitiesRevisionRepository interface {
 	CapabilitiesRevisions(context.Context, []string) (map[string]int64, error)
 }
 
+// coreFeatureRepository reports whether every serving core declares a core
+// capability. Enabling a semantic the fleet cannot enforce has to fail on the
+// management write, before a snapshot carries it.
+type coreFeatureRepository interface {
+	ServingCoresDeclare(context.Context, string) (bool, error)
+}
+
+// requireCoreFeature writes the 409 the contract names and reports whether the
+// caller may continue. A repository without the surface is a server capability
+// gap, never a silent admission.
+func (a *API) requireCoreFeature(w http.ResponseWriter, r *http.Request, feature string) bool {
+	repo, ok := a.repo.(coreFeatureRepository)
+	if !ok {
+		fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
+		return false
+	}
+	declared, err := repo.ServingCoresDeclare(r.Context(), feature)
+	if err != nil {
+		storageError(w, r, err, "")
+		return false
+	}
+	if !declared {
+		fail(w, r, 409, "core_feature_unavailable", "a serving core does not support this feature",
+			detail("wire_protocol", "every serving core must declare "+feature))
+		return false
+	}
+	return true
+}
+
 // errUpstreamStorage marks a repository that cannot serve the management
 // surface at all, which is a server configuration error (500) rather than a
 // transient database failure (503).

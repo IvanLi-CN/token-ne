@@ -2052,7 +2052,7 @@ th {
   justify-content: flex-start;
   width: 2.5rem;
   height: 1.5rem;
-  margin-top: 0.1rem;
+  margin-top: 0.5rem;
   padding: 0.15rem;
   border: 1px solid var(--control-border);
   border-radius: 999px;
@@ -2128,6 +2128,13 @@ th {
   gap: 0.15rem 1.4rem;
   align-items: baseline;
 }
+.price-row-note {
+  grid-column: 2 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
 .price-group {
   margin: 0;
   display: flex;
@@ -2169,13 +2176,6 @@ th {
   align-items: flex-end;
   gap: 0.75rem;
 }
-.price-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-}
-
 .price-filter-panel {
   display: grid;
   gap: 0.75rem;
@@ -2239,14 +2239,6 @@ th {
   .price-controls .select-trigger {
     width: 100%;
   }
-  .price-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.5rem;
-  }
-  .price-actions > .muted {
-    grid-column: 1 / -1;
-  }
   .price-filter-panel {
     padding: 0 0.9rem 0.9rem;
   }
@@ -2263,10 +2255,14 @@ th {
     grid-template-columns: minmax(0, 1fr) 2.75rem;
     min-height: 5.6rem;
   }
+  .price-row-note {
+    grid-column: 1;
+  }
   .switch {
     grid-column: 2;
     grid-row: 1 / span 2;
     justify-self: end;
+    margin-top: 0.1rem;
   }
   .price-identity,
   .price-groups {

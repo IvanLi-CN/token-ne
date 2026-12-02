@@ -199,9 +199,9 @@
 
 ## Related ADRs
 
-- [ADR 0025：代理订阅库存复用出站代理并延迟分配端口](../../adr/0025-proxy-subscription-inventory-reuses-egress-profiles.md)
-- [ADR 0026：计划任务在 API 进程内用数据库租约调度](../../adr/0026-scheduled-tasks-in-api-process.md)
-- [ADR 0027：计划任务使用 UTC cron 与单一频率入口](../../adr/0027-scheduled-task-cron.md)
+- [ADR 0026：代理订阅库存复用出站代理并延迟分配端口](../../adr/0026-proxy-subscription-inventory-reuses-egress-profiles.md)
+- [ADR 0027：计划任务在 API 进程内用数据库租约调度](../../adr/0027-scheduled-tasks-in-api-process.md)
+- [ADR 0028：计划任务使用 UTC cron 与单一频率入口](../../adr/0028-scheduled-task-cron.md)
 
 ## Visual Evidence
 

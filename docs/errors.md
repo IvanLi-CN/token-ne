@@ -20,6 +20,7 @@
 | HTTP | type | code | 场景 |
 | --- | --- | --- | --- |
 | 400 | `invalid_request_error` | `invalid_request` | JSON、必需字段或请求体错误 |
+| 400 | `invalid_request_error` | `conversion_unsupported` | 字段或工具结果媒体无法转换为上游线协议 |
 | 401 | `authentication_error` | `invalid_api_key` | 缺失、错误或禁用的下游 Key |
 | 403 | `permission_error` | `model_not_allowed` | Key 的 `allowed_models` 不允许该模型 |
 | 404 | `not_found_error` | `model_not_found` | 模型不存在、禁用或不可见 |
@@ -33,7 +34,10 @@
 | 503 | `rate_limit_error` | `upstream_rate_limited` | 重试耗尽的 429 |
 | 503 | `server_error` | `upstream_unavailable` | 重试耗尽的 5xx/网络错误 |
 | 503 | `server_error` | `no_upstream_available` | 模型存在但没有启用候选 |
+| 503 | `server_error` | `no_compatible_upstream` | 端点与所有候选的线协议不兼容 |
 | 500 | `server_error` | `internal_error` | 核心内部错误 |
+
+已提交后的流式转换失败不改 HTTP 状态；下游收到协议原生错误事件，用量事件记 `error_code=conversion_failed`。
 
 错误优先级固定为：认证（401）→ 模型不存在/禁用（404）→ Key 模型权限（403）→ 候选选择（503）。`GET /v1/models/{model}` 对不可见模型统一返回 404；推理端点对存在但 Key 不允许的模型返回 403 `model_not_allowed`。
 
@@ -76,6 +80,7 @@
 | 403 | `forbidden` | 同源/CSRF 校验失败 |
 | 404 | `not_found` | 对象不存在 |
 | 409 | `conflict` | 引用未清理、版本冲突、部署进行中、出站代理名称重复或目标实例未加入代理网络 |
+| 409 | `core_feature_unavailable` | 服务中的 core 未声明写入配置所需的 `protocol_conversion` 能力 |
 | 409 | `spool_not_drained` | prune 时实例未取得排水后的 spool 清零证明 |
 | 413 | `payload_too_large` | 请求体、批量导入内容或订阅响应过大 |
 | 422 | `validation_failed` | 字段、范围、引用或重复 ID 错误 |

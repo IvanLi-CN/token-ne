@@ -1,5 +1,6 @@
 use super::{
     attempt::{Failure, UpstreamResponse},
+    conversion::{self, Direction, StreamConverter},
     sse::{Mode, PRECOMMIT_LIMIT, Scanner},
 };
 use crate::config::{ErrorClass, Limits};
@@ -280,6 +281,8 @@ pub struct ForwardingFacts {
     pub ttft: Option<Duration>,
     pub duration: Duration,
     pub usage: Option<UsageTokens>,
+    /// 本次请求使用的转换器；未转换时为 `None`。
+    pub conversion: Option<String>,
     pub outcome: Outcome,
     pub error_class: Option<ErrorClass>,
     pub error_code: Option<String>,
@@ -419,36 +422,50 @@ pub(super) struct Committed {
     tail: Option<Bytes>,
     body: Option<UpstreamBody>,
     scanner: Option<Scanner>,
+    transform: Option<StreamConverter>,
 }
 
 impl Committed {
     pub fn into_response(self, observation: Observation) -> Response {
-        let body_finished = self.body.is_none();
-        let status = self.status;
-        let headers = self.headers;
-        let mut response = Response::new(observed_body(
-            Body::from_stream(stream::unfold(
-                (self.prefix, self.tail, self.body),
-                |(prefix, tail, mut body)| async move {
-                    if let Some(bytes) = prefix {
-                        return Some((Ok(bytes), (None, tail, body)));
-                    }
-                    if let Some(bytes) = tail {
-                        return Some((Ok(bytes), (None, None, body)));
-                    }
-                    match body.as_mut()?.next().await {
-                        Ok(Some(bytes)) => Some((Ok(bytes), (None, None, body))),
-                        Ok(None) => None,
-                        Err(failure) => {
-                            Some((Err(StreamFailure(failure.class)), (None, None, None)))
-                        }
-                    }
-                },
-            )),
-            observation,
-            self.scanner,
-            body_finished,
-        ));
+        let Committed {
+            status,
+            headers,
+            prefix,
+            tail,
+            body,
+            scanner,
+            transform,
+        } = self;
+        let body = match transform {
+            Some(transform) => converted_body(prefix, tail, body, scanner, transform, observation),
+            None => {
+                let body_finished = body.is_none();
+                observed_body(
+                    Body::from_stream(stream::unfold(
+                        (prefix, tail, body),
+                        |(prefix, tail, mut body)| async move {
+                            if let Some(bytes) = prefix {
+                                return Some((Ok(bytes), (None, tail, body)));
+                            }
+                            if let Some(bytes) = tail {
+                                return Some((Ok(bytes), (None, None, body)));
+                            }
+                            match body.as_mut()?.next().await {
+                                Ok(Some(bytes)) => Some((Ok(bytes), (None, None, body))),
+                                Ok(None) => None,
+                                Err(failure) => {
+                                    Some((Err(StreamFailure(failure.class)), (None, None, None)))
+                                }
+                            }
+                        },
+                    )),
+                    observation,
+                    scanner,
+                    body_finished,
+                )
+            }
+        };
+        let mut response = Response::new(body);
         *response.status_mut() = status;
         *response.headers_mut() = headers;
         response
@@ -474,7 +491,17 @@ struct ResponseObservation {
 
 impl Drop for ResponseObservation {
     fn drop(&mut self) {
-        if !self.finished {
+        // A client closing at the end of the stream is a normal completion: the
+        // terminal event already proves the upstream sent the whole answer, and
+        // only framing (`[DONE]`) or the connection teardown is left. Only a
+        // close before that event is a disconnect; a stream that already failed
+        // keeps the pre-existing disconnect rewrite.
+        let completed = self
+            .scanner
+            .as_ref()
+            .is_some_and(|scanner| scanner.terminal)
+            && self.observation.facts.outcome == Outcome::Success;
+        if !self.finished && !completed {
             self.observation.facts.outcome = Outcome::ClientDisconnected;
             self.observation.facts.error_class = Some(ErrorClass::ClientDisconnected);
         }
@@ -534,6 +561,157 @@ fn observed_body(
     ))
 }
 
+struct ConvertedState {
+    prefix: Option<Bytes>,
+    tail: Option<Bytes>,
+    body: Option<UpstreamBody>,
+    scanner: Option<Scanner>,
+    transform: StreamConverter,
+    observation: Option<Observation>,
+    finished: bool,
+    attempt_finished: bool,
+    failed: bool,
+}
+
+impl ConvertedState {
+    fn scan(&mut self, bytes: &Bytes) -> Option<Bytes> {
+        if let Some(scanner) = &mut self.scanner {
+            let scan = scanner.scan(bytes, false);
+            if let Some(observation) = &mut self.observation {
+                if scan.semantic {
+                    observation.semantic();
+                }
+                if scan.error {
+                    observation.fail(ErrorClass::UpstreamStreamError);
+                }
+                observation.facts.usage = scanner.usage;
+            }
+        }
+        match self.transform.feed(bytes) {
+            Ok(out) => {
+                if let Some(observation) = &mut self.observation {
+                    observation.facts.response_bytes += out.len() as u64;
+                    let count = observation.facts.response_bytes;
+                    observation.live_update(move |record| record.response_bytes = count);
+                }
+                (!out.is_empty()).then(|| Bytes::from(out))
+            }
+            Err(_) => {
+                if let Some(observation) = &mut self.observation {
+                    observation.fail(ErrorClass::UpstreamStreamError);
+                }
+                self.failed = true;
+                let out = self.transform.failure();
+                (!out.is_empty()).then(|| Bytes::from(out))
+            }
+        }
+    }
+
+    fn finish(&mut self) -> Option<Bytes> {
+        self.finished = true;
+        if !self.attempt_finished {
+            self.attempt_finished = true;
+            if let Some(observation) = &mut self.observation {
+                observation.attempt_finished();
+            }
+        }
+        match self.transform.finish() {
+            Ok(out) => (!out.is_empty()).then(|| Bytes::from(out)),
+            Err(_) => {
+                if let Some(observation) = &mut self.observation {
+                    observation.fail(ErrorClass::UpstreamStreamError);
+                }
+                let out = self.transform.failure();
+                (!out.is_empty()).then(|| Bytes::from(out))
+            }
+        }
+    }
+}
+
+impl Drop for ConvertedState {
+    fn drop(&mut self) {
+        if let Some(observation) = &mut self.observation {
+            if !self.finished {
+                observation.facts.outcome = Outcome::ClientDisconnected;
+                observation.facts.error_class = Some(ErrorClass::ClientDisconnected);
+            }
+            if !self.attempt_finished {
+                observation.attempt_finished();
+            }
+        }
+    }
+}
+
+fn converted_body(
+    prefix: Option<Bytes>,
+    tail: Option<Bytes>,
+    body: Option<UpstreamBody>,
+    scanner: Option<Scanner>,
+    transform: StreamConverter,
+    observation: Observation,
+) -> Body {
+    let state = ConvertedState {
+        prefix,
+        tail,
+        body,
+        scanner,
+        transform,
+        observation: Some(observation),
+        finished: false,
+        attempt_finished: false,
+        failed: false,
+    };
+    Body::from_stream(stream::unfold(state, |mut state| async move {
+        loop {
+            if let Some(bytes) = state.prefix.take() {
+                return Some((Ok(bytes), state));
+            }
+            if let Some(bytes) = state.tail.take() {
+                if let Some(out) = state.scan(&bytes) {
+                    return Some((Ok(out), state));
+                }
+                continue;
+            }
+            if state.finished {
+                return None;
+            }
+            if state.failed {
+                state.finished = true;
+                return Some((Err(StreamFailure(ErrorClass::UpstreamStreamError)), state));
+            }
+            let next = match state.body.as_mut() {
+                Some(body) => Some(body.next().await),
+                None => None,
+            };
+            match next {
+                Some(Ok(Some(bytes))) => {
+                    if let Some(out) = state.scan(&bytes) {
+                        return Some((Ok(out), state));
+                    }
+                }
+                Some(Ok(None)) => {
+                    state.body = None;
+                    if let Some(out) = state.finish() {
+                        return Some((Ok(out), state));
+                    }
+                }
+                Some(Err(failure)) => {
+                    if let Some(observation) = &mut state.observation {
+                        observation.fail(failure.class.clone());
+                    }
+                    state.finished = true;
+                    return Some((Err(StreamFailure(failure.class)), state));
+                }
+                None => {
+                    if let Some(out) = state.finish() {
+                        return Some((Ok(out), state));
+                    }
+                }
+            }
+        }
+    }))
+}
+
 pub(super) fn observe_terminal(mut response: Response, observation: Observation) -> Response {
     let body = std::mem::replace(response.body_mut(), Body::empty());
     *response.body_mut() = observed_body(body, observation, None, true);
@@ -547,6 +725,7 @@ pub(super) async fn gate(
     scan_stream: bool,
     normalize_error: bool,
     kind: Kind,
+    conversion: Option<Direction>,
 ) -> Gate {
     let mode = match kind {
         Kind::Responses => Mode::Responses,
@@ -560,6 +739,65 @@ pub(super) async fn gate(
         (false, Kind::Images) => limits.image_nonstream_inspect_bytes as usize,
         (false, _) => (limits.nonstream_inspect_bytes as usize).min(NONSTREAM_LIMIT),
     };
+    if let Some(direction) = conversion.filter(|_| upstream.status.is_success())
+        && !scan_stream
+    {
+        let body_limit = limits.max_request_body_bytes as usize;
+        let mut body = Vec::new();
+        loop {
+            match upstream.body.next().await {
+                Ok(Some(bytes)) => {
+                    if body.len() + bytes.len() > body_limit {
+                        return Gate::Failed(Failure::fixed(
+                            StatusCode::BAD_GATEWAY,
+                            super::attempt::PROTOCOL_ERROR,
+                        ));
+                    }
+                    body.extend_from_slice(&bytes);
+                }
+                Ok(None) => break,
+                Err(error) => return Gate::Failed(error),
+            }
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+            return Gate::Failed(Failure::fixed(
+                StatusCode::BAD_GATEWAY,
+                super::attempt::PROTOCOL_ERROR,
+            ));
+        };
+        observation.facts.usage = match kind {
+            Kind::Responses => response_usage(&value),
+            Kind::Chat => UsageTokens::from_json(&value["usage"]),
+            Kind::Embeddings | Kind::Images => None,
+        };
+        let Ok(converted) = conversion::response(&value, direction.response()) else {
+            return Gate::Failed(Failure::fixed(
+                StatusCode::BAD_GATEWAY,
+                super::attempt::PROTOCOL_ERROR,
+            ));
+        };
+        let Ok(bytes) = serde_json::to_vec(&converted) else {
+            return Gate::Failed(Failure::fixed(
+                StatusCode::BAD_GATEWAY,
+                super::attempt::PROTOCOL_ERROR,
+            ));
+        };
+        let mut headers = response_headers(&upstream.headers);
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        observation.attempt_finished();
+        return Gate::Ready(Box::new(Committed {
+            status: upstream.status,
+            headers,
+            prefix: Some(Bytes::from(bytes)),
+            tail: None,
+            body: None,
+            scanner: None,
+            transform: None,
+        }));
+    }
     let mut scanner = scan_stream.then(|| Scanner::new_with_limit(mode, limit));
     let mut prefix = Vec::new();
     let mut tail = None;
@@ -630,13 +868,33 @@ pub(super) async fn gate(
     if finished {
         observation.attempt_finished();
     }
+    let mut headers = response_headers(&upstream.headers);
+    let mut transform = None;
+    if let Some(direction) = conversion.filter(|_| upstream.status.is_success()) {
+        let mut converter = StreamConverter::new(direction.response());
+        match converter.feed(&prefix) {
+            Ok(converted) => prefix = converted,
+            Err(_) => {
+                return Gate::Failed(Failure::fixed(
+                    StatusCode::BAD_GATEWAY,
+                    super::attempt::PROTOCOL_ERROR,
+                ));
+            }
+        }
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/event-stream"),
+        );
+        transform = Some(converter);
+    }
     Gate::Ready(Box::new(Committed {
         status: upstream.status,
-        headers: response_headers(&upstream.headers),
+        headers,
         prefix: (!prefix.is_empty()).then(|| Bytes::from(prefix)),
         tail,
         body: (!finished).then_some(upstream.body),
         scanner,
+        transform,
     }))
 }
 
@@ -697,8 +955,17 @@ pub(super) fn response_headers(incoming: &HeaderMap) -> HeaderMap {
 
 #[cfg(test)]
 mod tests {
-    use super::{UsageTokens, response_usage};
+    use super::{
+        ForwardingFacts, ForwardingObserver, Observation, Outcome, UsageTokens, observed_body,
+        response_usage,
+    };
+    use crate::proxy::sse::{Mode, Scanner};
+    use axum::body::{Body, Bytes};
+    use futures_util::{StreamExt, stream};
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::time::Instant;
 
     #[test]
     fn anthropic_counters_become_inclusive_input() {
@@ -887,5 +1154,165 @@ mod tests {
         assert_eq!(tokens.image_output, None);
         assert_eq!(tokens.cached_image_input, None);
         assert_eq!(tokens.text_output, Some(20));
+    }
+
+    fn test_facts() -> ForwardingFacts {
+        ForwardingFacts {
+            request_id: "req".into(),
+            downstream_key_id: "key".into(),
+            prompt_cache_key: None,
+            endpoint: "/v1/chat/completions".into(),
+            requested_model: "gpt-5".into(),
+            resolved_model: Some("gpt-5".into()),
+            upstream_id: Some("upstream".into()),
+            egress_proxy_id: None,
+            upstream_model: Some("gpt-5".into()),
+            stream: true,
+            attempts: 1,
+            status: Some(200),
+            status_rewritten_from: None,
+            request_bytes: 0,
+            response_bytes: 0,
+            attempt_ttfb: None,
+            attempt_duration: None,
+            ttft: None,
+            duration: Duration::ZERO,
+            usage: None,
+            conversion: None,
+            outcome: Outcome::Success,
+            error_class: None,
+            error_code: None,
+            error_message: None,
+        }
+    }
+
+    type Seen = Arc<Mutex<Option<(Outcome, Option<u64>)>>>;
+
+    fn capture(seen: &Seen) -> ForwardingObserver {
+        let seen = seen.clone();
+        Arc::new(move |facts: &ForwardingFacts| {
+            *seen.lock().expect("observer lock") =
+                Some((facts.outcome, facts.usage.and_then(|usage| usage.total)));
+        })
+    }
+
+    fn observation(seen: &Seen) -> Observation {
+        Observation {
+            facts: test_facts(),
+            started: Instant::now(),
+            attempt_started: None,
+            observer: Some(capture(seen)),
+            live: None,
+        }
+    }
+
+    /// Reads every chunk the mock upstream sends (the body itself never ends)
+    /// and then drops the response, like a client closing after that last chunk.
+    async fn close_after_chunks_with(
+        mode: Mode,
+        chunks: &'static [&'static [u8]],
+    ) -> (Outcome, Option<u64>) {
+        let seen: Seen = Arc::new(Mutex::new(None));
+        let upstream = Body::from_stream(
+            stream::iter(
+                chunks
+                    .iter()
+                    .map(|chunk| Ok::<Bytes, std::io::Error>(Bytes::from_static(chunk))),
+            )
+            .chain(stream::pending()),
+        );
+        let mut data = observed_body(
+            upstream,
+            observation(&seen),
+            Some(Scanner::new(mode)),
+            false,
+        )
+        .into_data_stream();
+        for _ in 0..chunks.len() {
+            let frame = data.next().await.expect("chunk").expect("body item");
+            assert!(!frame.is_empty());
+        }
+        drop(data);
+        seen.lock().expect("observer lock").expect("observer ran")
+    }
+
+    async fn close_after_chunks(chunks: &'static [&'static [u8]]) -> (Outcome, Option<u64>) {
+        close_after_chunks_with(Mode::Chat, chunks).await
+    }
+
+    #[tokio::test]
+    async fn client_close_after_terminal_event_is_a_completed_request() {
+        // Real OpenAI stream shape: the final choice delta, then a separate
+        // usage chunk with an empty `choices` array, then `[DONE]`.
+        let (outcome, total) = close_after_chunks(&[
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n",
+            b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
+            b"data: [DONE]\n\n",
+        ])
+        .await;
+        assert_eq!(outcome, Outcome::Success);
+        assert_eq!(total, Some(3));
+    }
+
+    #[tokio::test]
+    async fn client_close_after_done_without_usage_is_a_completed_request() {
+        // Upstreams that do not report usage still end the stream with `[DONE]`.
+        let (outcome, total) = close_after_chunks(&[
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+            b"data: [DONE]\n\n",
+        ])
+        .await;
+        assert_eq!(outcome, Outcome::Success);
+        assert_eq!(total, None);
+    }
+
+    #[tokio::test]
+    async fn client_close_before_terminal_event_stays_a_disconnect() {
+        let (outcome, total) =
+            close_after_chunks(&[b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"])
+                .await;
+        assert_eq!(outcome, Outcome::ClientDisconnected);
+        assert_eq!(total, None);
+    }
+
+    #[tokio::test]
+    async fn one_finished_choice_does_not_end_a_multi_choice_stream() {
+        // `n > 1`: choice 0 finished while choice 1 is still streaming and no
+        // final usage chunk has arrived, so a close here is partial delivery.
+        let (outcome, _) = close_after_chunks(&[
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null},{\"index\":1,\"delta\":{\"content\":\"b\"},\"finish_reason\":null}]}\n\n",
+            b"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"},{\"index\":1,\"delta\":{\"content\":\"c\"},\"finish_reason\":null}]}\n\n",
+        ])
+        .await;
+        assert_eq!(outcome, Outcome::ClientDisconnected);
+    }
+
+    #[tokio::test]
+    async fn client_close_after_responses_completed_is_a_completed_request() {
+        let (outcome, total) = close_after_chunks_with(
+            Mode::Responses,
+            &[
+                b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
+                b"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":2,\"output_tokens\":1,\"total_tokens\":3}}}\n\n",
+            ],
+        )
+        .await;
+        assert_eq!(outcome, Outcome::Success);
+        assert_eq!(total, Some(3));
+    }
+
+    #[tokio::test]
+    async fn terminal_scanned_before_commit_survives_into_the_body_reader() {
+        let seen: Seen = Arc::new(Mutex::new(None));
+        let mut scanner = Scanner::new(Mode::Chat);
+        scanner.scan(
+            b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
+            true,
+        );
+        assert!(scanner.terminal);
+        let body = Body::from_stream(stream::pending::<Result<Bytes, std::io::Error>>());
+        drop(observed_body(body, observation(&seen), Some(scanner), true));
+        let (outcome, _) = seen.lock().expect("observer lock").expect("observer ran");
+        assert_eq!(outcome, Outcome::Success);
     }
 }

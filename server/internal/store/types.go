@@ -16,6 +16,11 @@ var (
 	ErrPriceProfileLocked     = errors.New("price profile locked")
 )
 
+// FeatureProtocolConversion is the core capability that gates publishing a
+// non-null upstream wire_protocol. It lives in this leaf package so the store
+// query and the management API agree without importing the core server.
+const FeatureProtocolConversion = "protocol_conversion"
+
 type Admin struct {
 	ID             string `json:"id"`
 	Username       string `json:"username"`
@@ -114,6 +119,9 @@ type Upstream struct {
 	// egress. Disabling the profile keeps the binding: the upstream simply has
 	// no candidate.
 	EgressProxyID *string `json:"egress_proxy_id"`
+	// WireProtocol fixes the OpenAI wire format the upstream speaks; nil keeps
+	// the downstream endpoint's protocol and the existing pass-through path.
+	WireProtocol *string `json:"wire_protocol"`
 }
 type Key struct {
 	ID          string     `json:"id"`

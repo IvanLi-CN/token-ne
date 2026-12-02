@@ -126,27 +126,35 @@ type RequestSummary struct {
 	AttemptCount  int     `json:"attempt_count"`
 	TTFT          *int    `json:"ttft_ms"`
 	Duration      *int    `json:"duration_ms,omitempty"`
+	// DownstreamKeyID and DownstreamKeyName identify the key that called the
+	// gateway; the name is joined for display and is empty for a deleted key.
+	DownstreamKeyID   *string `json:"downstream_key_id"`
+	DownstreamKeyName *string `json:"downstream_key_name"`
+	// Source distinguishes gateway events from imported history.
+	Source string `json:"source"`
+	// TotalTokens and CostUSD are the row's totals. The token dimensions stay on
+	// RequestDetail; the request list and the live trend need only these two.
+	TotalTokens *int64   `json:"total_tokens"`
+	CostUSD     *float64 `json:"cost_usd"`
 }
 
 type RequestDetail struct {
 	RequestSummary
-	ErrorClass             *string  `json:"error_class"`
-	ErrorCode              *string  `json:"error_code"`
-	ErrorMessage           *string  `json:"error_message"`
-	InputTokens            *int64   `json:"input_tokens"`
-	CachedInputTokens      *int64   `json:"cached_input_tokens"`
-	CacheWriteTokens       *int64   `json:"cache_write_tokens"`
-	AudioInputTokens       *int64   `json:"audio_input_tokens"`
-	AudioOutputTokens      *int64   `json:"audio_output_tokens"`
-	ImageInputTokens       *int64   `json:"image_input_tokens"`
-	CachedImageInputTokens *int64   `json:"cached_image_input_tokens"`
-	ImageOutputTokens      *int64   `json:"image_output_tokens"`
-	OutputTokens           *int64   `json:"output_tokens"`
-	ReasoningTokens        *int64   `json:"reasoning_tokens"`
-	TotalTokens            *int64   `json:"total_tokens"`
-	CostUSD                *float64 `json:"cost_usd"`
-	AttemptTTFB            *int     `json:"attempt_ttfb_ms"`
-	AttemptDuration        *int     `json:"attempt_duration_ms"`
+	ErrorClass             *string `json:"error_class"`
+	ErrorCode              *string `json:"error_code"`
+	ErrorMessage           *string `json:"error_message"`
+	InputTokens            *int64  `json:"input_tokens"`
+	CachedInputTokens      *int64  `json:"cached_input_tokens"`
+	CacheWriteTokens       *int64  `json:"cache_write_tokens"`
+	AudioInputTokens       *int64  `json:"audio_input_tokens"`
+	AudioOutputTokens      *int64  `json:"audio_output_tokens"`
+	ImageInputTokens       *int64  `json:"image_input_tokens"`
+	CachedImageInputTokens *int64  `json:"cached_image_input_tokens"`
+	ImageOutputTokens      *int64  `json:"image_output_tokens"`
+	OutputTokens           *int64  `json:"output_tokens"`
+	ReasoningTokens        *int64  `json:"reasoning_tokens"`
+	AttemptTTFB            *int    `json:"attempt_ttfb_ms"`
+	AttemptDuration        *int    `json:"attempt_duration_ms"`
 	// Deprecated v1 aliases, always equal to the attempt_* fields.
 	UpstreamTTFB        *int    `json:"upstream_ttfb_ms"`
 	UpstreamDuration    *int    `json:"upstream_duration_ms"`
@@ -316,16 +324,18 @@ func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
 }
 
 const requestColumns = `u.event_id::text,u.request_id,u.occurred_at,u.endpoint,u.requested_model,u.resolved_model,
-u.price_revision_id,u.upstream_model,u.upstream_id::text,u.egress_mode,u.egress_proxy_id::text,u.stream,u.http_status,u.outcome,u.attempt_count,u.ttft_ms,u.duration_ms,u.prompt_cache_key,up.name`
+u.price_revision_id,u.upstream_model,u.upstream_id::text,u.egress_mode,u.egress_proxy_id::text,u.stream,u.http_status,u.outcome,u.attempt_count,u.ttft_ms,u.duration_ms,u.prompt_cache_key,up.name,
+u.downstream_key_id::text,k.name,u.source,u.total_tokens,u.cost_usd::float8`
 
-// requestFrom carries the upstream join every request query needs for the
-// trailing `up.name` column in requestColumns.
-const requestFrom = `from usage_events u left join upstreams up on up.id=u.upstream_id`
+// requestFrom carries the catalogue joins every request query needs for the
+// trailing `up.name` and `k.name` columns in requestColumns.
+const requestFrom = `from usage_events u left join upstreams up on up.id=u.upstream_id
+ left join downstream_api_keys k on k.id=u.downstream_key_id`
 
 func (v *RequestSummary) fields() []any {
 	return []any{&v.EventID, &v.RequestID, &v.OccurredAt, &v.Endpoint, &v.RequestedModel, &v.ResolvedModel,
 		&v.PriceRevisionID, &v.UpstreamModel, &v.UpstreamID, &v.EgressMode, &v.EgressProxyID, &v.Stream, &v.HTTPStatus, &v.Outcome, &v.AttemptCount, &v.TTFT, &v.Duration, &v.PromptCacheKey,
-		&v.UpstreamName}
+		&v.UpstreamName, &v.DownstreamKeyID, &v.DownstreamKeyName, &v.Source, &v.TotalTokens, &v.CostUSD}
 }
 
 func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSummary, error) {
@@ -363,12 +373,12 @@ func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, err
 	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,input_tokens,cached_input_tokens,
  cache_write_tokens,audio_input_tokens,audio_output_tokens,
  image_input_tokens,cached_image_input_tokens,image_output_tokens,
- output_tokens,reasoning_tokens,total_tokens,cost_usd::float8,attempt_ttfb_ms,attempt_duration_ms,
- request_bytes,response_bytes,status_rewritten_from from usage_events u left join price_revisions pr on pr.id=u.price_revision_id left join upstreams up on up.id=u.upstream_id where request_id=$1
+ output_tokens,reasoning_tokens,attempt_ttfb_ms,attempt_duration_ms,
+ request_bytes,response_bytes,status_rewritten_from `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
  order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.InputTokens, &v.CachedInputTokens,
 		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens,
 		&v.ImageInputTokens, &v.CachedImageInputTokens, &v.ImageOutputTokens,
-		&v.OutputTokens, &v.ReasoningTokens, &v.TotalTokens, &v.CostUSD, &v.AttemptTTFB, &v.AttemptDuration,
+		&v.OutputTokens, &v.ReasoningTokens, &v.AttemptTTFB, &v.AttemptDuration,
 		&v.RequestBytes, &v.ResponseBytes, &v.StatusRewrittenFrom)...)
 	v.OccurredAt = v.OccurredAt.UTC()
 	if err != nil {

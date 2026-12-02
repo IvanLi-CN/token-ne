@@ -60,6 +60,7 @@ var families = []family{
 	{"proxy_cost_usd_total", "counter", "Known proxy costs in USD."},
 	{"proxy_retries_total", "counter", "Additional proxy attempts by terminal classification."},
 	{"proxy_status_rewrites_total", "counter", "Proxy status rewrites."},
+	{"conversions_total", "counter", "Protocol conversions by converter and outcome."},
 	{"proxy_upstream_errors_total", "counter", "Terminal upstream errors."},
 	{"usage_events_ingested_total", "counter", "Usage ingestion events by result."},
 	{"usage_ingest_inflight_requests", "gauge", "Usage ingestion requests in flight."},
@@ -258,6 +259,9 @@ func (r *Registry) Committed(result usage.Result, elapsed time.Duration, now tim
 		}
 		if e.StatusRewrittenFrom != nil {
 			r.mutate("proxy_status_rewrites_total", labels("core_version", e.VersionLabel, "from", httpStatus(e.StatusRewrittenFrom), "to", status, "reason", class), 1, false)
+		}
+		if e.Conversion != nil {
+			r.mutate("conversions_total", labels("converter", *e.Conversion, "outcome", e.Outcome), 1, false)
 		}
 		// The contract asks for per-profile proxy request and connect-error counts.
 		// A profile id is a bounded, non-secret identity; nothing from the profile's

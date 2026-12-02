@@ -1,8 +1,8 @@
-# ADR 0027: 计划任务使用 UTC cron 与单一频率入口
+# ADR 0028: 计划任务使用 UTC cron 与单一频率入口
 
 ## Status
 
-Accepted. Supersedes [ADR 0026](./0026-scheduled-tasks-in-api-process.md) for task granularity (one global subscription-update task instead of one row per subscription) and the scheduling model (five-field UTC cron instead of an editable interval-only trigger). ADR 0027 makes the scheduled-task page the sole editor of the single shared frequency; the subscription page only displays it. The lease, 30-second in-process ticker, backoff and run-history decisions in ADR 0026 remain in force.
+Accepted. Supersedes [ADR 0027](./0027-scheduled-tasks-in-api-process.md) for task granularity (one global subscription-update task instead of one row per subscription) and the scheduling model (five-field UTC cron instead of an editable interval-only trigger). ADR 0028 makes the scheduled-task page the sole editor of the single shared frequency; the subscription page only displays it. The lease, 30-second in-process ticker, backoff and run-history decisions in ADR 0027 remain in force.
 
 ## Context
 
