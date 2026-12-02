@@ -1,6 +1,8 @@
 import { ApiError, apiRequest } from "../../lib/api";
 import { requireRows } from "../overview/usage";
 
+export const postDrainProofBlock = "尚未取得排水后的 spool 清零证明。";
+
 export type Version = {
   id: string;
   version: string;

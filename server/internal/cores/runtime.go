@@ -817,6 +817,11 @@ func currentCoreAttemptContext(parent context.Context) (context.Context, context
 }
 
 func (r *Runtime) Reconcile(ctx context.Context) error {
+	// Lock order is deployMu, then r.mu, then lifecycle. Drain/advance hold
+	// deployMu while calling ApplyTraffic, which takes r.mu; reconcile must
+	// not take deployMu after r.mu or the two paths deadlock.
+	r.deployMu.Lock()
+	defer r.deployMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.reconcile(ctx); err != nil {
@@ -826,8 +831,6 @@ func (r *Runtime) Reconcile(ctx context.Context) error {
 }
 
 func (r *Runtime) reconcile(ctx context.Context) error {
-	r.deployMu.Lock()
-	defer r.deployMu.Unlock()
 	r.lifecycle.Lock()
 	defer r.lifecycle.Unlock()
 	if r.Project == "" {
@@ -1090,28 +1093,36 @@ func (r *Runtime) retireLegacyCore(ctx context.Context, retirement legacyRetirem
 	if len(retirement.container.Names) > 0 {
 		name = strings.TrimPrefix(retirement.container.Names[0], "/")
 	}
-	// The row lock ended with the reconcile transaction; re-read it under the
-	// caller's deploy lock so a concurrent rollback cannot revive the row while
-	// Docker.Stop and the proof write are in flight.
+	// Hold the row lock across the status probe, the stop and the proof write.
+	// The reconcile transaction has already committed, so a plain re-read would
+	// let a heartbeat commit a newer nonzero observation between the probe and
+	// the proof; the proof write would then overwrite that invalidation.
+	retireCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Second)
+	defer cancel()
+	tx, e := r.database().Begin(retireCtx)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback(retireCtx)
 	var weight int
 	var state string
 	var deployment *string
-	if e := r.database().QueryRow(ctx, `select weight,state,deployment_id::text from core_instances where id=$1`, retirement.instance).Scan(&weight, &state, &deployment); e != nil {
+	if e := tx.QueryRow(retireCtx, `select weight,state,deployment_id::text from core_instances i where i.id=$1 for update of i`, retirement.instance).Scan(&weight, &state, &deployment); e != nil {
 		return e
 	}
 	if deployment != nil || weight != 0 || state == "pruned" || state == "pending" {
 		slog.Warn("legacy Compose core retirement skipped; row changed", "instance", retirement.instance, "state", state, "weight", weight)
 		return nil
 	}
-	statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	statusCtx, statusCancel := context.WithTimeout(retireCtx, 5*time.Second)
 	observed, statusErr := r.Peer.Status(statusCtx, name+":8080", retirement.instance)
-	cancel()
+	statusCancel()
 	observedAt := time.Now().UTC()
 	if statusErr != nil || observed.Validate(observedAt) != nil || observed.Instance != retirement.instance || *observed.Inflight != 0 || observed.Spool.Unacked == nil || *observed.Spool.Unacked != 0 {
 		slog.Warn("legacy Compose core retirement deferred until status confirms zero inflight and spool", "instance", retirement.instance, "container", name, "error", statusErr)
 		return nil
 	}
-	if e := r.Docker.Stop(ctx, retirement.container.ID, 30*time.Second); e != nil {
+	if e := r.Docker.Stop(retireCtx, retirement.container.ID, 30*time.Second); e != nil {
 		slog.Warn("legacy Compose core retirement stop failed", "instance", retirement.instance, "container", name, "error", e)
 		return nil
 	}
@@ -1123,18 +1134,17 @@ func (r *Runtime) retireLegacyCore(ctx context.Context, retirement legacyRetirem
 	// deployment drains it, so the retirement verification is recorded as the
 	// proof and the prune gate can later delete it automatically.
 	// The container is already stopped, so the row may be running or draining;
-	// only a pruned row must not be resurrected. The write uses a detached
-	// deadline because the reconcile context may expire during Docker.Stop.
-	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer persistCancel()
-	tag, e := r.database().Exec(persistCtx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$7,observed_at=$6,draining_started_at=least(coalesce(draining_started_at,$6),$6),stopped_at=coalesce(stopped_at,now()),spool_zero_at=$6,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1 and deployment_id is null and weight=0 and state <> 'pruned'`, retirement.instance, retirement.container.ID, containerName(retirement.container), *observed.Inflight, *observed.Spool.Unacked, observedAt, statusRaw)
+	// only a pruned row must not be resurrected. The transaction is detached
+	// because the reconcile context may expire during Docker.Stop; the row lock
+	// is held until commit so a later heartbeat cannot rewrite this proof.
+	tag, e := tx.Exec(retireCtx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$7,observed_at=$6,draining_started_at=least(coalesce(draining_started_at,$6),$6),stopped_at=coalesce(stopped_at,now()),spool_zero_at=$6,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1 and deployment_id is null and weight=0 and state <> 'pruned'`, retirement.instance, retirement.container.ID, containerName(retirement.container), *observed.Inflight, *observed.Spool.Unacked, observedAt, statusRaw)
 	if e != nil {
 		return e
 	}
 	if tag.RowsAffected() == 0 {
 		slog.Warn("legacy Compose core retirement did not apply; row changed", "instance", retirement.instance)
 	}
-	return nil
+	return tx.Commit(retireCtx)
 }
 
 func (r *Runtime) Export(ctx context.Context, id string) ([]byte, error) {

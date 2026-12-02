@@ -4,7 +4,14 @@ import { type FormEvent, useId, useState } from "react";
 import { Alert, Button, Input, Switch } from "../../components/primitives";
 import { ApiError } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
-import { type Command, coresApi, type Deployment, type Instance, type Version } from "./api";
+import {
+  type Command,
+  coresApi,
+  type Deployment,
+  type Instance,
+  postDrainProofBlock,
+  type Version,
+} from "./api";
 
 export type Action =
   | { kind: "register" }
@@ -265,11 +272,16 @@ export function CoreActionDialog({
             {review?.kind === "drain" && (
               <p className="break-words">强制排水原因：{review.body.reason}</p>
             )}
-            {message && !(failure instanceof ApiError && failure.code === "spool_not_drained") && (
-              <p role="alert" className="field-error">
-                {message}
-              </p>
-            )}
+            {message &&
+              !(
+                block === postDrainProofBlock &&
+                failure instanceof ApiError &&
+                failure.code === "spool_not_drained"
+              ) && (
+                <p role={failure ? "note" : "alert"} className="field-error">
+                  {message}
+                </p>
+              )}
             {failure && (
               <Alert
                 title={failureTitle(failure)}

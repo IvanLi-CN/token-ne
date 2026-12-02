@@ -163,14 +163,28 @@ it("blocks prune until the server holds a post-drain zero proof", async () => {
               spool: { instance_id: blocked.id, unacked_events: 0, bytes: 0, dropped_total: 0 },
               draining_started_at: "2026-11-20T12:00:00Z",
             },
+            {
+              ...blocked,
+              id: "core-2",
+              container_name: "core-out-of-order",
+              spool: {
+                instance_id: "core-2",
+                unacked_events: 0,
+                bytes: 0,
+                dropped_total: 0,
+              },
+              draining_started_at: "2026-11-20T12:00:00Z",
+              spool_zero_at: "2026-11-20T11:59:00Z",
+            },
           ],
         })
       : undefined,
   );
   mount("/system/cores");
-  const trigger = await screen.findByRole<HTMLButtonElement>("button", { name: "清理" });
-  expect(trigger.disabled).toBe(true);
-  expect(screen.getByText("尚未取得排水后的 spool 清零证明。")).toBeTruthy();
+  const triggers = await screen.findAllByRole<HTMLButtonElement>("button", { name: "清理" });
+  expect(triggers).toHaveLength(2);
+  for (const trigger of triggers) expect(trigger.disabled).toBe(true);
+  expect(screen.getAllByText("尚未取得排水后的 spool 清零证明。")).toHaveLength(2);
 });
 
 it("prefills the shift dialog with the server's next-stage weights", async () => {

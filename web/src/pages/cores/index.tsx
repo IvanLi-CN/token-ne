@@ -10,6 +10,7 @@ import {
   type Deployment,
   type Instance,
   instanceTone,
+  postDrainProofBlock,
   type Spool,
   type Version,
 } from "../../features/cores/api";
@@ -77,7 +78,7 @@ function pruneBlock(instance: Instance, count: number | null | undefined) {
     : Number.NaN;
   const zeroAt = instance.spool_zero_at ? Date.parse(instance.spool_zero_at) : Number.NaN;
   if (!Number.isFinite(drainStarted) || !Number.isFinite(zeroAt) || zeroAt < drainStarted)
-    return "尚未取得排水后的 spool 清零证明。";
+    return postDrainProofBlock;
   return undefined;
 }
 

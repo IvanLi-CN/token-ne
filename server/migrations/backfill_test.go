@@ -323,7 +323,8 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	}
 	retired, replayed, pending, nonzero, legacy, running := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced, legacyBlocked := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	unverifiedLegacy, late, early, forced, proven := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	unverifiedLegacy, late, early, forced, proven, legacyInflight, legacyNonzero := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+
 	insertDep := func(state string, created, updated time.Time, from ...string) {
 		weights := map[string]int{}
 		for _, instance := range from {
@@ -358,7 +359,7 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	status := `{"inflight":0,"spool":{"unacked_events":0}}`
 	blocked := now.Add(-30 * time.Minute)
 	insert := `insert into core_instances(id,version_id,container_name,address,weight,state,inflight,control_status,observed_at,last_heartbeat_at,draining_started_at,stopped_at,cleanup_blocked_at,lifecycle_error,deployment_id,spool_unacked,spool_zero_at) values($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17)`
-	if _, e = db.ExecContext(ctx, insert, retired, version, "core-retired", "core-retired:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), blocked, nil, own, int64(0), nil); e != nil {
+	if _, e = db.ExecContext(ctx, insert, retired, version, "core-retired", "core-retired:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), nil, blocked, nil, own, int64(0), nil); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = db.ExecContext(ctx, insert, replayed, version, "core-replayed", "core-replayed:8080", 0, "stopped", 0, status, now.Add(-3*time.Hour), nil, now.Add(-time.Minute), now.Add(-2*time.Hour), blocked, nil, own, int64(0), nil); e != nil {
@@ -370,7 +371,13 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	if _, e = db.ExecContext(ctx, insert, nonzero, version, "core-nonzero", "core-nonzero:8080", 0, "stopped", 0, `{"inflight":0,"spool":{"unacked_events":2}}`, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(2), nil); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, insert, legacy, version, "token-ne-core", "token-ne-core:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, now.Add(-time.Hour), nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+	if _, e = db.ExecContext(ctx, insert, legacy, version, "token-ne-core", "token-ne-core:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyInflight, version, "token-ne-core-inflight", "token-ne-core-inflight:8080", 0, "stopped", 0, `{"inflight":1,"spool":{"unacked_events":0}}`, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyNonzero, version, "token-ne-core-nonzero", "token-ne-core-nonzero:8080", 0, "stopped", 0, `{"inflight":0,"spool":{"unacked_events":2}}`, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(2), nil); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = db.ExecContext(ctx, insert, running, version, "core-running", "core-running:8080", 100, "running", 0, status, now.Add(-2*time.Hour), nil, nil, nil, nil, nil, own, int64(0), nil); e != nil {
@@ -420,41 +427,41 @@ func TestCorePruneProofBackfill(t *testing.T) {
 		t.Fatalf("apply the proof backfill: %v", e)
 	}
 
-	read := func(id string) (zero, anchor, blockedAt sql.NullTime) {
+	read := func(id string) (zero, anchor, stoppedAt, blockedAt sql.NullTime) {
 		t.Helper()
-		if e := db.QueryRowContext(ctx, `select spool_zero_at, draining_started_at, cleanup_blocked_at from core_instances where id=$1`, id).
-			Scan(&zero, &anchor, &blockedAt); e != nil {
+		if e := db.QueryRowContext(ctx, `select spool_zero_at, draining_started_at, stopped_at, cleanup_blocked_at from core_instances where id=$1`, id).
+			Scan(&zero, &anchor, &stoppedAt, &blockedAt); e != nil {
 			t.Fatal(e)
 		}
-		return zero, anchor, blockedAt
+		return zero, anchor, stoppedAt, blockedAt
 	}
 
-	zero, anchor, blockedAt := read(retired)
-	if !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-3*time.Hour)) || blockedAt.Valid {
-		t.Fatalf("retired proof = %v/%v blocked=%v, want the recorded drain", zero, anchor, blockedAt)
+	zero, anchor, stoppedAt, blockedAt := read(retired)
+	if !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-3*time.Hour)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
+		t.Fatalf("retired proof = %v/%v/%v blocked=%v, want the recorded drain and stop", zero, anchor, stoppedAt, blockedAt)
 	}
-	zero, anchor, blockedAt = read(replayed)
-	if !zero.Valid || !zero.Time.Equal(now.Add(-3*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-3*time.Hour)) || blockedAt.Valid {
-		t.Fatalf("replay-overwritten proof = %v/%v blocked=%v, want the observation anchor", zero, anchor, blockedAt)
+	zero, anchor, stoppedAt, blockedAt = read(replayed)
+	if !zero.Valid || !zero.Time.Equal(now.Add(-3*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-3*time.Hour)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
+		t.Fatalf("replay-overwritten proof = %v/%v/%v blocked=%v, want the observation anchor", zero, anchor, stoppedAt, blockedAt)
 	}
-	zero, anchor, blockedAt = read(legacy)
-	if !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
-		t.Fatalf("legacy proof = %v/%v, want the retirement verification", zero, anchor)
+	zero, anchor, stoppedAt, blockedAt = read(legacy)
+	if !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-2*time.Hour)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
+		t.Fatalf("legacy proof = %v/%v/%v, want the retirement verification", zero, anchor, stoppedAt)
 	}
 	for _, id := range []string{pending, nonzero, running, unverifiedLegacy, late, early, forced} {
-		if zero, _, _ := read(id); zero.Valid {
+		if zero, _, _, _ := read(id); zero.Valid {
 			t.Fatalf("unprovable row %s received a proof", id)
 		}
 	}
-	for _, id := range []string{stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced} {
-		if zero, _, _ := read(id); zero.Valid {
+	for _, id := range []string{stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced, legacyInflight, legacyNonzero} {
+		if zero, _, _, _ := read(id); zero.Valid {
 			t.Fatalf("unprovable row %s received a proof", id)
 		}
 	}
-	if zero, anchor, blockedAt = read(legacyBlocked); !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
-		t.Fatalf("blocked legacy proof = %v/%v blocked=%v, want the retirement verification", zero, anchor, blockedAt)
+	if zero, anchor, stoppedAt, blockedAt = read(legacyBlocked); !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-2*time.Hour)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-time.Hour)) || blockedAt.Valid {
+		t.Fatalf("blocked legacy proof = %v/%v/%v blocked=%v, want the retirement verification", zero, anchor, stoppedAt, blockedAt)
 	}
-	if zero, _, _ = read(proven); !zero.Valid || !zero.Time.Equal(now.Add(-90*time.Minute)) {
-		t.Fatalf("existing proof %v was rewritten", zero)
+	if zero, _, stoppedAt, _ = read(proven); !zero.Valid || !zero.Time.Equal(now.Add(-90*time.Minute)) || !stoppedAt.Valid || !stoppedAt.Time.Equal(now.Add(-time.Hour)) {
+		t.Fatalf("existing proof %v/%v was rewritten", zero, stoppedAt)
 	}
 }
