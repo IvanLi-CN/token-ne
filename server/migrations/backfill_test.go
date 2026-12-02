@@ -322,6 +322,7 @@ func TestCorePruneProofBackfill(t *testing.T) {
 		t.Fatalf("insert version: %v", e)
 	}
 	retired, replayed, pending, nonzero, legacy, running := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced, legacyBlocked := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	unverifiedLegacy, late, early, forced, proven := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	insertDep := func(state string, created, updated time.Time, from ...string) {
 		weights := map[string]int{}
@@ -346,8 +347,13 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-90*time.Minute), late)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour), early)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), forced)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), stoppedWeight, drainingOnly, inflightOnly, prunedRow)
+	insertDep("completed", now.Add(-time.Hour), now.Add(-time.Hour), createdAfter)
 	if _, e = db.ExecContext(ctx, `insert into audit_events(id,actor,action,target_type,target_id) values($1,'operator','core.instance.force_drain','core_instance',$2)`, uuid.NewString(), forced); e != nil {
 		t.Fatalf("insert force-drain audit: %v", e)
+	}
+	if _, e = db.ExecContext(ctx, `insert into audit_events(id,actor,action,target_type,target_id) values($1,'operator','core.instance.force_drain','core_instance',$2)`, uuid.NewString(), legacyForced); e != nil {
+		t.Fatalf("insert legacy force-drain audit: %v", e)
 	}
 	status := `{"inflight":0,"spool":{"unacked_events":0}}`
 	blocked := now.Add(-30 * time.Minute)
@@ -385,6 +391,30 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	if _, e = db.ExecContext(ctx, insert, proven, version, "core-proven", "core-proven:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), now.Add(-90*time.Minute)); e != nil {
 		t.Fatal(e)
 	}
+	if _, e = db.ExecContext(ctx, insert, stoppedWeight, version, "core-stopped-weight", "core-stopped-weight:8080", 100, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, drainingOnly, version, "core-draining", "core-draining:8080", 0, "draining", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, inflightOnly, version, "core-inflight", "core-inflight:8080", 0, "stopped", 0, `{"inflight":1,"spool":{"unacked_events":0}}`, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, prunedRow, version, "core-pruned", "core-pruned:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `update core_instances set pruned_at=now()-interval '1 hour' where id=$1`, prunedRow); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, createdAfter, version, "core-created-after", "core-created-after:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyForced, version, "token-ne-core-forced", "token-ne-core-forced:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, now.Add(-time.Hour), nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyBlocked, version, "token-ne-core-blocked", "token-ne-core-blocked:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, now.Add(-time.Hour), blocked, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
 
 	if _, e = provider.Up(ctx); e != nil {
 		t.Fatalf("apply the proof backfill: %v", e)
@@ -415,6 +445,14 @@ func TestCorePruneProofBackfill(t *testing.T) {
 		if zero, _, _ := read(id); zero.Valid {
 			t.Fatalf("unprovable row %s received a proof", id)
 		}
+	}
+	for _, id := range []string{stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced} {
+		if zero, _, _ := read(id); zero.Valid {
+			t.Fatalf("unprovable row %s received a proof", id)
+		}
+	}
+	if zero, anchor, blockedAt = read(legacyBlocked); !zero.Valid || !zero.Time.Equal(now.Add(-2*time.Hour)) || !anchor.Valid || !anchor.Time.Equal(now.Add(-2*time.Hour)) || blockedAt.Valid {
+		t.Fatalf("blocked legacy proof = %v/%v blocked=%v, want the retirement verification", zero, anchor, blockedAt)
 	}
 	if zero, _, _ = read(proven); !zero.Valid || !zero.Time.Equal(now.Add(-90*time.Minute)) {
 		t.Fatalf("existing proof %v was rewritten", zero)

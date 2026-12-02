@@ -312,7 +312,8 @@ it("shows one alert when a rejected prune refreshes to an unproven instance", as
   });
   mount("/system/cores");
   fireEvent.click(await screen.findByRole("button", { name: "清理" }));
-  fireEvent.click(await screen.findByRole("button", { name: "确认清理实例" }));
+  const dialog = await screen.findByRole("dialog", { name: "清理实例" });
+  fireEvent.click(await within(dialog).findByRole("button", { name: "确认清理实例" }));
   expect(await screen.findByText("缺少排水后的 spool 清零证明")).toBeTruthy();
   await waitFor(() =>
     expect(
@@ -322,7 +323,7 @@ it("shows one alert when a rejected prune refreshes to an unproven instance", as
     ).toBeGreaterThanOrEqual(2),
   );
   await screen.findByText("尚未取得排水后的 spool 清零证明。");
-  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
 });
 
 it("clears a previous server error when the next attempt fails validation", async () => {
