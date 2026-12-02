@@ -141,10 +141,7 @@ describe("upstream request compression", () => {
     });
     mount("/upstreams/new");
     const dialog = await editorDialog();
-    await expectPolicy(
-      dialog,
-      "当前有效策略：deflate + best · 最优（算法继承全局，级别全局）。",
-    );
+    await expectPolicy(dialog, "当前有效策略：deflate + best · 最优（算法继承全局，级别全局）。");
     expect(screen.getByText(/继承全局默认：deflate/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Created" } });
     fireEvent.change(screen.getByLabelText("Base URL"), {
@@ -169,10 +166,7 @@ describe("upstream request compression", () => {
     const dialog = await editorDialog();
     await expectPolicy(dialog, "当前有效策略：gzip + best · 最优（算法上游覆盖，级别全局）。");
     choose("请求压缩算法", "deflate");
-    await expectPolicy(
-      dialog,
-      "当前有效策略：deflate + best · 最优（算法上游覆盖，级别全局）。",
-    );
+    await expectPolicy(dialog, "当前有效策略：deflate + best · 最优（算法上游覆盖，级别全局）。");
     fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body?.request_compression_algorithm).toBe("deflate");

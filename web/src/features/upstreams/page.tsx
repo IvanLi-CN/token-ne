@@ -549,9 +549,7 @@ function UpstreamEditor({
                   label="压缩级别"
                   hint={`全局默认：${compressionLevelText(compressionDefaults.data?.default_request_compression_level)}；上游不可覆盖。`}
                 >
-                  <p className="text-sm">
-                    {compressionLevelText(effectiveCompression.level)}
-                  </p>
+                  <p className="text-sm">{compressionLevelText(effectiveCompression.level)}</p>
                 </Field>
               </div>
               <p role="status" className="muted text-sm">
