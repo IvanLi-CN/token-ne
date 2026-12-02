@@ -21,6 +21,9 @@
 - [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、UTC cron 刷新、单一频率入口、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
+- [HUB Companion PRD](./specs/hub-companion/PRD.md)：可选 userscript 浏览器伴生客户端的定位、场景、范围、成功指标与风险。
+- [HUB Companion Spec](./specs/hub-companion/SPEC.md)：HUB 市场检索、Key 生命周期、上游快捷创建、System API Key、上游来源与安全边界。
+- [HUB Companion 设计](./specs/hub-companion/DESIGN.md)：userscript 伴生客户端架构、HUB GraphQL/REST 用法、token-ne 集成 API、威胁模型与失败恢复。
 - [实时管理界面 Spec](./specs/realtime-dashboard/SPEC.md)：单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界。
 - [生图能力 Spec](./specs/image-generation/SPEC.md)：OpenAI Images API、Responses image tool、图像 token 维度与价格列。
 - [协议转换 Spec](./specs/protocol-conversion/SPEC.md)：上游线协议声明、OpenAI Responses 与 Chat Completions 双向转换、工具结果媒体与用量归因。
@@ -61,4 +64,5 @@
 - [ADR 0026：代理订阅库存复用出站代理并延迟分配端口](./adr/0026-proxy-subscription-inventory-reuses-egress-profiles.md)
 - [ADR 0027：计划任务在 API 进程内用数据库租约调度](./adr/0027-scheduled-tasks-in-api-process.md)（任务粒度与触发表达式由 ADR 0028 取代）
 - [ADR 0028：计划任务使用 UTC cron 与单一频率入口](./adr/0028-scheduled-task-cron.md)
-- [ADR 0029：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0029-conversation-affinity-bindings.md)
+- [ADR 0029：HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](./adr/0029-hub-companion-browser-boundary.md)
+- [ADR 0030：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0030-conversation-affinity-bindings.md)

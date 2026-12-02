@@ -19,6 +19,18 @@ export interface UpstreamDraft {
   api_key?: string;
   wire_protocol?: WireProtocol | null;
 }
+export interface UpstreamSource {
+  type: "manual" | "hub_companion" | "system_api_key";
+  system_api_key_id?: string;
+  system_api_key_name?: string;
+  hub_key_id?: string;
+  hub_key_name?: string;
+  hub_project_id?: string;
+  hub_listing_id?: string | null;
+  hub_channel_ids?: string[];
+  hub_model_ids?: string[];
+  imported?: boolean;
+}
 export interface UpstreamInput {
   name: string;
   kind: "api_key";
@@ -35,6 +47,7 @@ export interface UpstreamInput {
   /** 请求压缩策略覆盖；null 表示继承全局默认。 */
   request_compression_algorithm?: RequestCompressionAlgorithm | null;
   models: Capability[];
+  source?: UpstreamSource;
 }
 export interface Upstream extends UpstreamInput {
   id: string;

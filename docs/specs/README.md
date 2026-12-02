@@ -40,6 +40,7 @@
 |proxy-subscription|active|已实现控制面、三种格式导入、订阅刷新、全局计划任务与 UI；真实 XP/Xray/Compose 端到端验证待部署环境|`proxy-subscription/SPEC.md`|-|XP 三种格式导入、订阅计划刷新、延迟端口分配、XHTTP/XMUX 与系统 → 代理|
 |realtime-dashboard|active|未开始；需求契约已落|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界|
 |image-generation|active|核心、控制面与 Web 已实现；迁移与 e2e 已通过 CI，真实上游生图待实机验证|`image-generation/SPEC.md`|-|OpenAI Images API 与 Responses image tool、图像 token 维度与价格列|
+|hub-companion|active|已实现控制面、Web 与 userscript；真实 HUB Spike 待验证|`hub-companion/SPEC.md`|-|可选 userscript 浏览器伴生客户端：HUB 市场检索、Key 生命周期、上游快捷创建；System API Key 与上游 source|
 |http-compression|active|core、控制面与 Web 已实现；DB 集成测试待 CI|`http-compression/SPEC.md`|-|按上游请求压缩、上游响应解码、上下游字节与算法观测|
 |protocol-conversion|active|核心、控制面与 Web 已实现；实机验证待办|`protocol-conversion/SPEC.md`|-|OpenAI Responses 与 Chat Completions 双向转换、候选分组、工具结果媒体外提与用量归因|
 |conversation-affinity|active|已实现存储、core 路由/缓存、内部协议与 Live 控制；部署验证待办|`conversation-affinity/SPEC.md`|-|控制面持久化绑定、core 缓存、两级亲和、确定性排序与 Live 单会话人工控制|

@@ -1,0 +1,28 @@
+{
+  "name": "token-ne-hub-companion",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "token-ne HUB Companion userscript: HUB marketplace and HUB LLM Key to Managed upstream",
+  "scripts": {
+    "build": "vite build",
+    "dev:build": "bash scripts/dev-build.sh",
+    "dev:serve": "python3 -m http.server 8090 --bind 127.0.0.1 --directory dist",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
+  }
+}

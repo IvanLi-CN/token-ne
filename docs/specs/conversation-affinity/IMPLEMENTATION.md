@@ -36,7 +36,7 @@
   - `cd server && TEST_DATABASE_URL=... go test -p 1 ./...`
   - `cd web && bun run test && bun run build && bun run lint`
 - Rollout facts:
-  - 新增迁移 `00029_conversation_affinity.sql`：epochs/fallbacks/bindings/observations 四张亲和表与 `usage_events` 四个可空列。
+  - 新增迁移 `00030_conversation_affinity.sql`：epochs/fallbacks/bindings/observations 四张亲和表与 `usage_events` 四个可空列。
   - 配置快照新增 `features.conversation_affinity` 与 `affinity_manual_epoch`，不改变 `config_schema_version`。
   - core `/meta` 新增 `conversation_affinity`；未声明的实例收到 `false`。
   - 内部协议新增 resolve/observe/snapshot/invalidate 四个端点；管理 API 为 `/api/affinity-bindings/...`。

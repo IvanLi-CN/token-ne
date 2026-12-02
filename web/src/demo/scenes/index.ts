@@ -17,6 +17,7 @@ export const sceneIds = [
   "upstreams-edit",
   "keys",
   "cores",
+  "system-api-keys",
   "proxy",
   "proxy-new",
   "proxy-edit",
@@ -67,6 +68,11 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   },
   keys: { label: "Downstream Keys", path: "/keys", summary: "下游访问凭据" },
   cores: { label: "Cores", path: "/system/cores", summary: "部署进度与核心实例" },
+  "system-api-keys": {
+    label: "系统 API Key",
+    path: "/system/api-keys",
+    summary: "管理面 Bearer 凭据与 scopes",
+  },
   proxy: {
     label: "代理",
     path: "/system/proxy",
@@ -345,6 +351,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   keys: [plain],
   cores: [plain],
+  "system-api-keys": [plain],
   proxy: [
     proxyPlain,
     proxyEmpty,
