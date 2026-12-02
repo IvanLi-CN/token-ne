@@ -84,6 +84,10 @@ _Avoid_: WAL, queue, shared spool
 core 重新发送自己 spool 中未确认事件的过程；既发生在控制面恢复后运行中的 core，也发生在 core 重启后。控制面不解析或搬运 spool 文件。
 _Avoid_: Control-plane replay, file replay
 
+**Spool attachment** (挂载):
+core 进程在可接受数据面流量前已打开自己的 **Usage spool**，因而具备记录每个请求终态用量的状态；未挂载的实例不得接流量。
+_Avoid_: Spool ready, WAL attach
+
 **Upstream base URL**:
 上游的 scheme、host 和可选路径前缀，不含隐式版本段；未声明 **Upstream wire protocol** 时，core 将下游请求路径原样追加到它后面。
 _Avoid_: API root with /v1, endpoint template
