@@ -921,9 +921,7 @@ export default function UpstreamsPage() {
                       <p className="muted text-xs">
                         {`${compressionLevelText(policy.level)} · 算法${policy.algorithmInherited ? "继承" : "覆盖"} · 级别全局`}
                       </p>
-                      {dataPlane.isPending && (
-                        <p className="muted text-xs">正在读取全局默认…</p>
-                      )}
+                      {dataPlane.isPending && <p className="muted text-xs">正在读取全局默认…</p>}
                       {dataPlane.isError && (
                         <p className="muted text-xs">全局默认读取失败，以上为回退值</p>
                       )}
