@@ -11,8 +11,8 @@ use token_ne_core::{
     server::{self, ServerState},
     spool::Spool,
     state::{CoreState, SignatureMode, StateOptions},
-    telemetry::{ControlPlane, PullResult},
-    usage_client::UsageClient,
+    telemetry::{acquire_initial_config, ControlPlane},
+    usage_client,
 };
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -80,55 +80,27 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .map(|url| ControlPlane::new(&url, token.clone()))
         .transpose()?;
-    if core.override_active() {
-        if core.load_override().is_err() {
-            tracing::warn!("manual override invalid; readiness unavailable");
-        }
-    } else {
-        let fallback = if let Some(c) = &control {
-            matches!(c.pull(&core).await, Ok(PullResult::Unavailable))
-        } else {
-            true
-        };
-        if fallback && core.load_cache().is_err() {
-            tracing::warn!("no usable configuration cache; readiness unavailable");
-        }
-    }
+    // Every failed pull is logged with its category; the signed cache is the
+    // only fallback when the control plane has not handed us a snapshot yet.
+    let _ = acquire_initial_config(&core, control.as_ref()).await;
+    // The usage spool is process-lifetime state: open it before binding the data
+    // plane, so a core can never serve traffic without accounting.
+    let spool = Arc::new(Spool::open_default(dir.join("spool"))?);
+    core.attach_spool(spool.clone());
     let listen = std::env::var("CORE_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let metrics_listen =
         std::env::var("CORE_METRICS_LISTEN").unwrap_or_else(|_| "0.0.0.0:9091".into());
     let listener = TcpListener::bind(&listen).await?;
     let metrics_listener = TcpListener::bind(&metrics_listen).await?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let snapshot = core.snapshot();
-    let usage_sender = snapshot
-        .as_ref()
-        .map(|s| {
-            let usage = &s.config.usage;
-            let spool = Arc::new(Spool::open_with_limits(
-                dir.join("spool"),
-                usage.spool.max_bytes,
-                usage.spool.segment_bytes,
-                usage.spool.max_age_hours,
-                usage.spool.min_free_bytes,
-            )?);
-            core.attach_spool(spool.clone());
-            UsageClient::new(
-                &usage.endpoint,
-                usage.token.clone(),
-                core.instance_id.clone(),
-                spool,
-            )
-        })
-        .transpose()?
-        .map(Arc::new);
-    let state = ServerState::new(core.clone(), token);
-    let state = if let Some(sender) = &usage_sender {
-        state.with_forwarding_observer(sender.observer())
-    } else {
-        state
-    };
-    let usage_task = usage_sender.map(|s| tokio::spawn(s.run(shutdown_rx.clone())));
+    let state = ServerState::new(core.clone(), token).with_forwarding_observer(
+        usage_client::observer(core.instance_id.clone(), spool.clone()),
+    );
+    let usage_task = tokio::spawn(usage_client::run_supervisor(
+        core.clone(),
+        spool,
+        shutdown_rx.clone(),
+    ));
     let control_task = control.map(|c| tokio::spawn(c.run(core.clone(), shutdown_rx.clone())));
     let http_shutdown = shutdown_rx.clone();
     let metrics_shutdown = shutdown_rx.clone();
@@ -168,9 +140,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(task) = control_task {
         task.abort();
     }
-    if let Some(task) = usage_task {
-        let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
-    }
+    let _ = tokio::time::timeout(Duration::from_secs(5), usage_task).await;
     Ok(())
 }
 async fn wait_shutdown(mut rx: tokio::sync::watch::Receiver<bool>) {

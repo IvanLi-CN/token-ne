@@ -124,6 +124,12 @@ impl CoreState {
             .and_then(|s| s.as_ref().and_then(|sp| sp.stats().ok()))
             .unwrap_or_default()
     }
+    pub fn spool_attached(&self) -> bool {
+        self.spool
+            .lock()
+            .map(|s| s.is_some())
+            .unwrap_or(false)
+    }
     pub fn ready(&self) -> bool {
         self.snapshot().is_some() && !self.draining.load(Ordering::Acquire)
     }
@@ -314,11 +320,12 @@ impl CoreState {
         let config=snapshot.as_ref().map(|s|json!({"revision":s.config.revision,"hash":s.hash,"schema_version":s.config.config_schema_version,"source":s.source,"signature_state":s.signature_state,"override_active":self.override_active()}));
         let policy=snapshot.as_ref().map(|s|json!({"source":s.config.status_rewrite.policy_source,"schema_version":s.config.status_rewrite.schema_version,"hash":s.config.status_rewrite.policy_hash}));
         let spool = self.spool_stats();
+        let attached = self.spool_attached();
         let oldest = self.spool.lock().ok().and_then(|s| {
             s.as_ref()
                 .and_then(|sp| sp.oldest_unacked_at().ok().flatten())
         });
-        json!({"instance_id":self.instance_id,"version":crate::version::VERSION,"config":config,"status_rewrite_policy":policy,"last_controlled_at":snapshot.as_ref().and_then(|s|s.last_controlled_at),"inflight":self.inflight.load(Ordering::Acquire),"spool":{"bytes":spool.bytes,"unacked_events":spool.unacked_events,"oldest_unacked_at":oldest,"oldest_unacked_seconds":spool.oldest_unacked_seconds,"last_ack_seq":spool.last_ack_seq,"dropped_total":spool.dropped_total},"draining":self.draining.load(Ordering::Acquire),"started_at":self.started_at,"features":crate::telemetry::FEATURES})
+        json!({"instance_id":self.instance_id,"version":crate::version::VERSION,"config":config,"status_rewrite_policy":policy,"last_controlled_at":snapshot.as_ref().and_then(|s|s.last_controlled_at),"inflight":self.inflight.load(Ordering::Acquire),"spool":{"attached":attached,"bytes":spool.bytes,"unacked_events":spool.unacked_events,"oldest_unacked_at":oldest,"oldest_unacked_seconds":spool.oldest_unacked_seconds,"last_ack_seq":spool.last_ack_seq,"dropped_total":spool.dropped_total},"draining":self.draining.load(Ordering::Acquire),"started_at":self.started_at,"features":crate::telemetry::FEATURES})
     }
 }
 pub struct InflightGuard {

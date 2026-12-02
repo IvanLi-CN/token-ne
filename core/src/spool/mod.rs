@@ -24,13 +24,20 @@ struct Ack {
     last_ack_seq: u64,
     dropped: Vec<u64>,
 }
+/// Capacity defaults documented in `docs/spool.md`.
+pub const DEFAULT_MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const DEFAULT_SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
+pub const DEFAULT_MAX_AGE_HOURS: u64 = 24;
+pub const DEFAULT_MIN_FREE_BYTES: u64 = 1024 * 1024 * 1024;
+
 #[derive(Debug)]
 pub struct Spool {
     dir: PathBuf,
-    segment_bytes: u64,
-    max_bytes: u64,
-    max_age_hours: u64,
-    min_free_bytes: u64,
+    segment_bytes: AtomicU64,
+    max_bytes: AtomicU64,
+    max_age_hours: AtomicU64,
+    min_free_bytes: AtomicU64,
+    dropped_events: AtomicU64,
     send_accepted: AtomicU64,
     send_retry: AtomicU64,
     send_rejected: AtomicU64,
@@ -100,10 +107,11 @@ impl Spool {
         let current_len = current.metadata()?.len();
         let spool = Self {
             dir,
-            max_bytes,
-            segment_bytes,
-            max_age_hours,
-            min_free_bytes,
+            max_bytes: AtomicU64::new(max_bytes),
+            segment_bytes: AtomicU64::new(segment_bytes),
+            max_age_hours: AtomicU64::new(max_age_hours),
+            min_free_bytes: AtomicU64::new(min_free_bytes),
+            dropped_events: AtomicU64::new(0),
             send_accepted: AtomicU64::new(0),
             send_retry: AtomicU64::new(0),
             send_rejected: AtomicU64::new(0),
@@ -119,17 +127,59 @@ impl Spool {
         spool.prune()?;
         Ok(spool)
     }
+    /// Opens the spool with the documented defaults before any configuration is
+    /// available, so a core owns a writable spool before it can serve traffic.
+    pub fn open_default(dir: impl AsRef<Path>) -> std::io::Result<Self> {
+        Self::open_with_limits(
+            dir,
+            DEFAULT_MAX_BYTES,
+            DEFAULT_SEGMENT_BYTES,
+            DEFAULT_MAX_AGE_HOURS,
+            DEFAULT_MIN_FREE_BYTES,
+        )
+    }
+    /// Converges the capacity limits to the applied configuration. The spool is
+    /// already open, so a limit change never detaches it.
+    pub fn set_limits(
+        &self,
+        max_bytes: u64,
+        segment_bytes: u64,
+        max_age_hours: u64,
+        min_free_bytes: u64,
+    ) -> std::io::Result<()> {
+        self.max_bytes.store(max_bytes, Ordering::Relaxed);
+        // A segment can never exceed the total budget; keep the spool usable if
+        // a future snapshot is internally inconsistent.
+        self.segment_bytes
+            .store(segment_bytes.min(max_bytes.max(1)), Ordering::Relaxed);
+        self.max_age_hours.store(max_age_hours, Ordering::Relaxed);
+        self.min_free_bytes.store(min_free_bytes, Ordering::Relaxed);
+        self.prune()
+    }
+    /// Counts a usage event that could not enter the spool at all.
+    pub fn record_drop(&self, events: u64) {
+        self.dropped_events.fetch_add(events, Ordering::Relaxed);
+    }
+    fn limits(&self) -> (u64, u64, u64, u64) {
+        (
+            self.segment_bytes.load(Ordering::Relaxed),
+            self.max_bytes.load(Ordering::Relaxed),
+            self.max_age_hours.load(Ordering::Relaxed),
+            self.min_free_bytes.load(Ordering::Relaxed),
+        )
+    }
     pub fn append(&self, event: UsageEvent) -> std::io::Result<u64> {
+        let (segment_bytes, max_bytes, _, min_free_bytes) = self.limits();
         let mut s = self.state.lock().unwrap();
         let seq = s.next_seq;
         let mut bytes =
             serde_json::to_vec(&Record { seq, event }).map_err(std::io::Error::other)?;
         bytes.push(b'\n');
-        if bytes.len() as u64 > self.segment_bytes || bytes.len() as u64 > self.max_bytes {
+        if bytes.len() as u64 > segment_bytes || bytes.len() as u64 > max_bytes {
             return Err(std::io::Error::other("usage event exceeds segment_bytes"));
         }
         let total = spool_bytes(&self.dir)?;
-        if total.saturating_add(bytes.len() as u64) > self.max_bytes {
+        if total.saturating_add(bytes.len() as u64) > max_bytes {
             let oldest = segments(&self.dir)?.first().cloned();
             if let Some(path) = oldest.filter(|p| p != &s.current_path) {
                 let records = read_records(&path)?;
@@ -141,14 +191,14 @@ impl Spool {
                     s.ack.dropped.extend(records.iter().map(|r| r.seq));
                 }
                 persist_ack(&self.dir, &s.ack)?;
-                if total.saturating_sub(len).saturating_add(bytes.len() as u64) > self.max_bytes {
+                if total.saturating_sub(len).saturating_add(bytes.len() as u64) > max_bytes {
                     return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
                 }
             } else {
                 return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
             }
         }
-        if s.current_len > 0 && (s.current_len + bytes.len() as u64 > self.segment_bytes) {
+        if s.current_len > 0 && (s.current_len + bytes.len() as u64 > segment_bytes) {
             s.current.sync_all()?;
             s.current_path = self.dir.join(format!("seg-{:020}.jsonl", seq));
             s.current = OpenOptions::new()
@@ -158,7 +208,7 @@ impl Spool {
                 .open(&s.current_path)?;
             s.current_len = 0;
         }
-        if disk_available(&self.dir)?.saturating_sub(bytes.len() as u64) < self.min_free_bytes {
+        if disk_available(&self.dir)?.saturating_sub(bytes.len() as u64) < min_free_bytes {
             return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
         }
         s.current.write_all(&bytes)?;
@@ -181,11 +231,12 @@ impl Spool {
         self.prune_locked(&mut s)
     }
     fn prune_locked(&self, s: &mut State) -> std::io::Result<()> {
+        let (_, max_bytes, max_age_hours, min_free_bytes) = self.limits();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let max_age = self.max_age_hours.saturating_mul(3600);
+        let max_age = max_age_hours.saturating_mul(3600);
         let mut total = spool_bytes(&self.dir)?;
         let mut dropping_prefix = true;
         for p in segments(&self.dir)? {
@@ -199,8 +250,8 @@ impl Spool {
             let max_seq = records.last().unwrap().seq;
             if max_seq <= s.ack.processed_seq
                 || old
-                || total > self.max_bytes
-                || disk_available(&self.dir)? < self.min_free_bytes
+                || total > max_bytes
+                || disk_available(&self.dir)? < min_free_bytes
             {
                 let len = fs::metadata(&p)?.len();
                 if p == s.current_path {
@@ -221,8 +272,8 @@ impl Spool {
             }
         }
         persist_ack(&self.dir, &s.ack)?;
-        if spool_bytes(&self.dir)? > self.max_bytes
-            || disk_available(&self.dir)? < self.min_free_bytes
+        if spool_bytes(&self.dir)? > max_bytes
+            || disk_available(&self.dir)? < min_free_bytes
         {
             return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
         }
@@ -338,6 +389,7 @@ impl Spool {
     }
     fn dropped_total(&self) -> u64 {
         self.state.lock().unwrap().ack.dropped.len() as u64
+            + self.dropped_events.load(Ordering::Relaxed)
     }
 }
 #[derive(Clone, Debug, Default)]
