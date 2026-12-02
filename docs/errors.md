@@ -104,7 +104,7 @@
 | 422 | `egress_profile_read_only` | 修改订阅导入出站代理的连接字段 |
 | 422 | `proxy_import_empty` | 请求中没有可导入的有效条目 |
 | 422 | `proxy_import_too_many` | 预览或提交的解析条目（有效节点加逐条问题）超过 500 条 |
-| 422 | `proxy_subscription_url_invalid` | 创建时 URL 缺失，或创建/更新时 URL 语法/scheme 非 http(s)，或默认 HTTPS 策略、`validate`/抓取路径被地址策略拒绝 |
+| 422 | `proxy_subscription_url_invalid` | 创建时 URL 缺失，或创建/更新时 URL 语法/scheme 非 http(s)，或默认 HTTPS 策略、`validate` 请求被地址策略拒绝 |
 | 422 | `proxy_subscription_parse_failed` | 响应无法识别为 Raw、Base64 或 Clash |
 | 422 | `proxy_subscription_empty` | 订阅解析结果为零个可用节点 |
 | 422 | `proxy_subscription_too_many_nodes` | 单订阅解析结果超过 1000 个节点 |

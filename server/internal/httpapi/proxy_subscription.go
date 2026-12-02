@@ -253,17 +253,18 @@ func validateSubscriptionInput(in proxySubscriptionInput, create, allowPrivate b
 	if !validName(in.Name, 100) {
 		details = append(details, Detail{Path: "name", Reason: "must contain 1 to 100 characters without control characters"})
 	}
-	if strings.Contains(in.URL, "••") {
+	rawURL := strings.TrimSpace(in.URL)
+	if strings.Contains(rawURL, "••") {
 		details = append(details, Detail{Path: "url", Reason: "must not contain the masked URL; send an empty string to keep the stored URL"})
-	} else if in.URL != "" {
-		u, err := url.Parse(strings.TrimSpace(in.URL))
+	} else if rawURL != "" {
+		u, err := url.Parse(rawURL)
 		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			details = append(details, Detail{Path: "url", Reason: "must be an http(s) URL"})
 		} else if !allowPrivate && u.Scheme != "https" {
 			details = append(details, Detail{Path: "url", Reason: "must use https unless ALLOW_PRIVATE_UPSTREAMS is enabled"})
 		}
 	}
-	if create && strings.TrimSpace(in.URL) == "" {
+	if create && rawURL == "" {
 		details = append(details, Detail{Path: "url", Reason: "is required"})
 	}
 	return details

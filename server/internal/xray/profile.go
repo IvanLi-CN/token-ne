@@ -6,12 +6,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 	xnet "github.com/xtls/xray-core/common/net"
 	core "github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf"
+	xtls "github.com/xtls/xray-core/transport/internet/tls"
 
 	"github.com/xtls/xray-core/app/router"
 )
@@ -623,6 +626,21 @@ var xmuxKeys = map[string]string{
 	"h-keep-alive-period": "hKeepAlivePeriod",
 }
 
+// ValidateFingerprint mirrors xray-core's uTLS preset resolution. Empty means
+// the default fingerprint; REALITY additionally rejects unsafe/hellogolang.
+func ValidateFingerprint(mode, fingerprint string) error {
+	if fingerprint == "" {
+		return nil
+	}
+	if mode == "reality" && (fingerprint == "unsafe" || fingerprint == "hellogolang") {
+		return invalid("tls.fingerprint", `is not supported by reality`)
+	}
+	if xtls.GetFingerprint(fingerprint) == nil {
+		return invalid("tls.fingerprint", `is not a known uTLS fingerprint`)
+	}
+	return nil
+}
+
 // NormalizeXHTTPExtra validates an XHTTP mode and extra pair with the same
 // rules the renderer applies, so the API and the import parser can reject a
 // value that conf.SplitHTTPConfig.Build would reject instead of persisting a
@@ -742,7 +760,8 @@ func normalizeXMUX(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, invalid("transport.extra.xmux", "must be a JSON object")
 	}
 	out := make(map[string]json.RawMessage, len(fields))
-	for key, value := range fields {
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		value := fields[key]
 		canonical, ok := xmuxKeys[key]
 		if !ok {
 			return nil, invalid("transport.extra.xmux."+key, "is not a supported option")

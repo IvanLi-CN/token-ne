@@ -859,7 +859,8 @@ type EgressUpstream struct {
 }
 
 type EgressPayload struct {
-	Profiles []EgressProfile `json:"profiles"`
+	Profiles  []EgressProfile `json:"profiles"`
+	Truncated int             `json:"truncated"`
 }
 
 func (h *Hub) buildEgress(ctx context.Context) (any, error) {
@@ -902,6 +903,18 @@ func (h *Hub) buildEgress(ctx context.Context) (any, error) {
 		// Six-hour buckets keep a seven-day trend inside one bounded frame.
 		trendMap[k][b.Bucket.Truncate(6*time.Hour)] += b.Requests
 	}
+	// Keep degraded and bound profiles in the bounded frame even when a bulk
+	// subscription pushes the inventory beyond maxEgressProfiles.
+	priority := func(p store.EgressProxy) int {
+		if !p.Effective || p.RuntimeState != "ready" && p.RuntimeState != "swapping" {
+			return 0
+		}
+		if bound[p.ID] > 0 {
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(profiles, func(i, j int) bool { return priority(profiles[i]) < priority(profiles[j]) })
 	out := EgressPayload{Profiles: make([]EgressProfile, 0, len(profiles))}
 	for _, p := range profiles {
 		direct := stat[key{p.ID, "direct"}]
@@ -945,6 +958,7 @@ func (h *Hub) buildEgress(ctx context.Context) (any, error) {
 			break
 		}
 	}
+	out.Truncated = len(profiles) - len(out.Profiles)
 	return out, nil
 }
 

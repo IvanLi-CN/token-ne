@@ -1187,9 +1187,21 @@ export function egressReferences(state: DemoState, id: string): Upstream[] {
 }
 
 export function removeEgressProxy(state: DemoState, id: string): boolean {
-  if (!state.egressProxies.some((proxy) => proxy.id === id)) return false;
+  const removed = state.egressProxies.find((proxy) => proxy.id === id);
+  if (!removed) return false;
   state.egressProxies = state.egressProxies.filter((proxy) => proxy.id !== id);
   delete state.egressCredentialTokens[id];
+  if (removed.subscription_id) {
+    const owner = removed.subscription_id;
+    state.proxySubscriptions = state.proxySubscriptions.map((row) =>
+      row.id === owner
+        ? {
+            ...row,
+            node_count: state.egressProxies.filter((p) => p.subscription_id === owner).length,
+          }
+        : row,
+    );
+  }
   return true;
 }
 
@@ -1586,8 +1598,8 @@ function demoImportNode(
           protocol,
           server: url.hostname,
           port,
-          transport: JSON.stringify(transport),
-          tls: JSON.stringify(tls),
+          transport: demoImportTransportView(transport),
+          tls: demoImportTLSView(tls),
           has_credentials: hasCredentials,
           status: "valid",
         },
@@ -1664,8 +1676,8 @@ function demoClashNode(
         protocol,
         server,
         port,
-        transport: JSON.stringify(transport),
-        tls: JSON.stringify(tls),
+        transport: demoImportTransportView(transport),
+        tls: demoImportTLSView(tls),
         has_credentials: Boolean(credentials),
         status: "valid",
       },
@@ -1723,7 +1735,6 @@ function parseDemoImport(content: string): DemoImportParse {
       return { format: "base64", nodes: parsed.nodes, issues: parsed.issues };
     }
   }
-  const lines = raw.split(/\r?\n/).filter((line) => line.trim());
   if (!raw.includes("://")) {
     return {
       format,
@@ -1740,12 +1751,25 @@ function parseDemoImport(content: string): DemoImportParse {
   }
   const nodes: DemoImportNode[] = [];
   const issues: ProxyImportEntry[] = [];
-  lines.forEach((line, index) => {
-    const parsed = demoImportNode(line, index);
+  content.split(/\r?\n/).forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) return;
+    const parsed = demoImportNode(trimmed, index);
     if ("node" in parsed) nodes.push(parsed.node);
     else issues.push(parsed.issue);
   });
   return { format, nodes, issues };
+}
+
+function demoImportTransportView(transport: { network?: string; mode?: string }): string {
+  return JSON.stringify({
+    network: transport.network ?? "tcp",
+    ...(transport.mode ? { mode: transport.mode } : {}),
+  });
+}
+
+function demoImportTLSView(tls: { mode?: string }): string {
+  return JSON.stringify(tls.mode ? { mode: tls.mode } : {});
 }
 
 function decodeDemoBase64(value: string): string | undefined {

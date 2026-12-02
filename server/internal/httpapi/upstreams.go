@@ -104,6 +104,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var oldUpstream store.Upstream
 	if create {
 		u.ID = uuid.NewString()
 		if body.APIKey == nil || *body.APIKey == "" {
@@ -113,13 +114,14 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	} else {
 		u.ID = r.PathValue("upstream_id")
 		old, e := a.repo.Upstream(r.Context(), u.ID)
+		oldUpstream = old
 		if e != nil {
 			storageError(w, r, e, "")
 			return
 		}
-		u.Ciphertext = old.Ciphertext
-		u.Nonce = old.Nonce
-		u.Hint = old.Hint
+		u.Ciphertext = oldUpstream.Ciphertext
+		u.Nonce = oldUpstream.Nonce
+		u.Hint = oldUpstream.Hint
 	}
 	if body.APIKey != nil && *body.APIKey != "" {
 		if len(*body.APIKey) > 16384 || strings.ContainsFunc(*body.APIKey, unicode.IsControl) {
@@ -146,19 +148,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	audi.Payload, _ = json.Marshal(u)
 	needsPort := create && u.EgressProxyID != nil
 	if !create {
-		reader, ok := a.repo.(interface {
-			Upstream(context.Context, string) (store.Upstream, error)
-		})
-		if !ok {
-			fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
-			return
-		}
-		old, e := reader.Upstream(r.Context(), u.ID)
-		if e != nil {
-			a.egressError(w, r, e)
-			return
-		}
-		needsPort = u.EgressProxyID != nil && (old.EgressProxyID == nil || *old.EgressProxyID != *u.EgressProxyID)
+		needsPort = u.EgressProxyID != nil && (oldUpstream.EgressProxyID == nil || *oldUpstream.EgressProxyID != *u.EgressProxyID)
 	}
 	if !create {
 		saver, ok := a.repo.(upstreamRevisionRepository)

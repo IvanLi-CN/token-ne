@@ -102,8 +102,9 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 			return store.EgressProxy{}, store.ErrNotFound
 		}
 		p.Source, p.SourceState = old.Source, old.SourceState
-		p.NodeKey, p.SubscriptionID, p.SourceName, p.LastSeenAt = old.NodeKey, old.SubscriptionID, old.SourceName, old.LastSeenAt
+		p.SubscriptionID, p.SourceName, p.LastSeenAt = old.SubscriptionID, old.SourceName, old.LastSeenAt
 		if old.Source != "manual" {
+			p.NodeKey = old.NodeKey
 			p.Protocol, p.Server, p.Port = old.Protocol, old.Server, old.Port
 			p.Transport, p.TLS = old.Transport, old.TLS
 			p.Ciphertext, p.Nonce = old.Ciphertext, old.Nonce
@@ -406,26 +407,6 @@ func TestEgressProxySubscriptionGuards(t *testing.T) {
 	}
 }
 
-func TestBindingReservesEgressPort(t *testing.T) {
-	repo := newEgressRepo()
-	profile := store.EgressProxy{ID: uuid.NewString(), Name: "bound", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
-		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "manual", SourceState: "active"}
-	repo.proxies[profile.ID] = profile
-	api := newAPI(config.Config{MasterKey: make([]byte, 32), XrayProxyPortMin: 15000, XrayProxyPortMax: 15999}, repo)
-	r := httptest.NewRequest("POST", "/api/upstreams", nil)
-	r = r.WithContext(context.WithValue(r.Context(), adminKey, repo.admin))
-	w := httptest.NewRecorder()
-	if !api.ensureBindingPort(w, r, profile.ID) {
-		t.Fatalf("ensure port failed: %d %s", w.Code, w.Body.String())
-	}
-	if got := repo.proxies[profile.ID]; !got.HasInboundPort || got.InboundPort == 0 {
-		t.Fatalf("binding did not reserve a port: %+v", got)
-	}
-	if repo.lastAudit.Action != "egress_proxy.bind_port" {
-		t.Fatalf("bind audit = %+v", repo.lastAudit)
-	}
-}
-
 func TestEgressProxyTestWithoutPort(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
 	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
@@ -487,7 +468,11 @@ func TestEgressProxyConflicts(t *testing.T) {
 	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
-	w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"office-egress"`))
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"office-identity"`))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_duplicate") {
+		t.Fatalf("duplicate identity: %d %s", w.Code, w.Body.String())
+	}
+	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"office-egress"`))
 	if w.Code != 409 || !strings.Contains(w.Body.String(), `"path":"name"`) {
 		t.Fatalf("duplicate name: %d %s", w.Code, w.Body.String())
 	}

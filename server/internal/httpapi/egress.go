@@ -258,8 +258,15 @@ func validateEgressInput(in egressInput) (egressTransport, egressTLS, []Detail) 
 				if tlsOptions.PublicKey == "" {
 					details = append(details, Detail{Path: "tls.public_key", Reason: "is required for reality"})
 				}
-				if tlsOptions.ShortID == "" {
-					details = append(details, Detail{Path: "tls.short_id", Reason: "is required for reality"})
+			}
+		}
+		if tlsOptions.Mode == "tls" || tlsOptions.Mode == "reality" {
+			if err := xray.ValidateFingerprint(tlsOptions.Mode, tlsOptions.Fingerprint); err != nil {
+				var validation *xray.ValidationError
+				if errors.As(err, &validation) {
+					details = append(details, Detail{Path: validation.Path, Reason: validation.Reason})
+				} else {
+					details = append(details, Detail{Path: "tls.fingerprint", Reason: "is invalid"})
 				}
 			}
 		}
@@ -882,46 +889,4 @@ func (a *API) writePortAllocationError(w http.ResponseWriter, r *http.Request, e
 	}
 	fail(w, r, 409, "egress_port_exhausted", "egress proxy port range is exhausted", detail(path, "no free port in the configured range"))
 	return true
-}
-
-// ensureBindingPort reserves the profile's internal SOCKS5 port before an
-// upstream records the binding. A missing profile falls through so
-// SaveUpstream can return the usual field-scoped 422 reference error.
-func (a *API) bindingHasPort(ctx context.Context, id string) bool {
-	p, err := a.repo.EgressProxy(ctx, id)
-	return err == nil && p.HasInboundPort
-}
-
-func (a *API) ensureBindingPort(w http.ResponseWriter, r *http.Request, profileID string) bool {
-	repo, ok := a.repo.(interface {
-		EnsureEgressPort(context.Context, string, store.PortRange, store.Audit) error
-	})
-	if !ok {
-		return true
-	}
-	err := repo.EnsureEgressPort(r.Context(), profileID, a.egressPorts(), auditFor(r, "egress_proxy.bind_port", "egress_proxy", profileID))
-	if err == nil || errors.Is(err, store.ErrNotFound) {
-		return true
-	}
-	if a.writePortAllocationError(w, r, err, "egress_proxy_id") {
-		return false
-	}
-	a.egressError(w, r, err)
-	return false
-}
-
-// releaseBindingPort rolls back a reservation when the upstream write fails
-// after EnsureEgressPort. The store only frees a port that is still disabled
-// and unbound, so a concurrent successful bind is never disturbed.
-func (a *API) releaseBindingPort(ctx context.Context, profileID string) {
-	repo, ok := a.repo.(interface {
-		ReleaseEgressPort(context.Context, string, store.Audit) error
-	})
-	if !ok {
-		return
-	}
-	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	target := profileID
-	_ = repo.ReleaseEgressPort(releaseCtx, profileID, store.Audit{Actor: "system", Action: "egress_proxy.release_port", TargetType: "egress_proxy", TargetID: &target})
 }

@@ -194,16 +194,10 @@ func CronFromInterval(seconds int) (string, bool) {
 func (e Expression) dayMatches(t time.Time) bool {
 	dom := has(e.dom.bits, t.Day())
 	dow := has(e.dow.bits, int(t.Weekday()))
-	switch {
-	case e.dom.any && e.dow.any:
-		return true
-	case e.dom.any:
-		return dow
-	case e.dow.any:
-		return dom
-	default:
-		return dom || dow
+	if e.dom.any || e.dow.any {
+		return dom && dow
 	}
+	return dom || dow
 }
 
 func nextMonth(t time.Time) time.Time {
@@ -270,7 +264,7 @@ func parseField(input string, min, max int, names map[string]int) (field, error)
 		if start < min || end > max || start > end {
 			return field{}, fmt.Errorf("range %s outside %d-%d", part, min, max)
 		}
-		if base == "*" && step == 1 {
+		if base == "*" {
 			out.any = true
 		}
 		for i := start; i <= end; i += step {

@@ -370,6 +370,9 @@ func TestProxySubscriptionCRUD(t *testing.T) {
 	for _, audit := range repo.fakeRepo.audits {
 		if audit.Action == "proxy_subscription.reveal_url" && audit.TargetType == "proxy_subscription" && audit.TargetID != nil && *audit.TargetID == id {
 			foundReveal = true
+			if strings.Contains(string(audit.Payload), "api/sub/token") {
+				t.Fatalf("reveal audit leaked URL: %s", audit.Payload)
+			}
 		}
 	}
 	if !foundReveal {

@@ -68,6 +68,50 @@ function failure(
   );
 }
 
+const demoScheduleAliases: Record<string, string> = {
+  "@hourly": "0 * * * *",
+  "@daily": "0 0 * * *",
+  "@midnight": "0 0 * * *",
+  "@weekly": "0 0 * * 0",
+  "@monthly": "0 0 1 * *",
+  "@yearly": "0 0 1 1 *",
+  "@annually": "0 0 1 1 *",
+};
+
+function normalizeDemoCron(value: string): string | undefined {
+  const source = demoScheduleAliases[value.trim()] ?? value.trim();
+  const fields = source.split(/\s+/);
+  if (fields.length !== 5) return undefined;
+  const bounds = [
+    [0, 59],
+    [0, 23],
+    [1, 31],
+    [1, 12],
+    [0, 7],
+  ] as const;
+  for (const [index, field] of fields.entries()) {
+    const [min, max] = bounds[index];
+    for (const part of field.split(",")) {
+      const [base, stepText] = part.split("/");
+      const step = stepText === undefined ? 1 : Number(stepText);
+      if (!Number.isInteger(step) || step < 1) return undefined;
+      if (base === "*") continue;
+      const [startText, endText] = base.split("-");
+      const start = Number(startText);
+      const end = endText === undefined ? start : Number(endText);
+      if (
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < min ||
+        end > max ||
+        start > end
+      )
+        return undefined;
+    }
+  }
+  return source;
+}
+
 function validateDemoSubscription(
   state: DemoState,
   body: ProxySubscriptionInput,
@@ -78,6 +122,11 @@ function validateDemoSubscription(
   if (!name || name.length > 100) {
     return failure(422, "validation_failed", "订阅名称无效", [
       { path: "name", reason: "must contain 1 to 100 characters" },
+    ]);
+  }
+  if (state.proxySubscriptions.some((row) => row.id !== currentId && row.name === name)) {
+    return failure(409, "conflict", "订阅名称已存在", [
+      { path: "name", reason: "a proxy subscription with this name already exists" },
     ]);
   }
   const raw = (body.url ?? "").trim();
@@ -573,8 +622,8 @@ const routes: Route[] = [
     pattern: /^\/scheduled-tasks\/([^/]+)$/,
     handler: (state, call) => {
       const key = decodeURIComponent(call.path.split("/")[2]);
-      const cron = bodyString(call.body, "cron_expression").trim();
-      if (!cron || cron.split(/\s+/).length !== 5) {
+      const cron = normalizeDemoCron(bodyString(call.body, "cron_expression"));
+      if (!cron) {
         return failure(422, "validation_failed", "invalid scheduled task", [
           { path: "cron_expression", reason: "must be a valid five-field cron expression" },
         ]);
@@ -614,7 +663,9 @@ const routes: Route[] = [
     handler: (state, call) => {
       const key = decodeURIComponent(call.path.split("/")[2]);
       const task = state.scheduledTasks.find((row) => row.key === key);
-      return task ? json({ data: allScheduledTaskRuns(state) }) : notFound("计划任务");
+      return task
+        ? json({ data: allScheduledTaskRuns(state).filter((run) => run.task_key === key) })
+        : notFound("计划任务");
     },
   },
   {

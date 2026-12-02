@@ -173,20 +173,21 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 	}
 	aggregate := store.ProxySubscriptionRefreshResult{}
 	total, succeeded, failed := 0, 0, 0
+	interrupted := false
 	var firstError *string
 	for _, sub := range subs {
 		if !sub.Enabled {
 			continue
 		}
-		total++
-		if err := ctx.Err(); err != nil {
+		if ctx.Err() != nil {
+			interrupted = true
 			if firstError == nil {
 				message := "subscription refresh was interrupted"
 				firstError = &message
 			}
-			failed++
 			break
 		}
+		total++
 		if task.LastStartedAt != nil {
 			if err := s.renewLease(ctx, taskKey, RefreshLease, *task.LastStartedAt); err != nil {
 				if firstError == nil {
@@ -217,7 +218,7 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 		}
 	}
 	now := time.Now()
-	success := failed == 0
+	success := failed == 0 && !interrupted
 	next := s.nextRun(task, trigger, success, now)
 	summary := map[string]any{
 		"subscriptions": total,
@@ -320,6 +321,9 @@ func (s *Service) refreshOne(ctx context.Context, sub store.ProxySubscription, t
 	}
 	out, err = s.Store.ApplyProxySubscriptionRefresh(ctx, sub.ID, nodes, len(issues), s.MasterKey, audit)
 	if err != nil {
+		if ctx.Err() != nil {
+			return fail(errf("proxy_subscription_fetch_timeout", "subscription refresh budget was exhausted"))
+		}
 		return fail(errf("proxy_subscription_apply_failed", "subscription refresh could not be applied"))
 	}
 	return out, format, nil

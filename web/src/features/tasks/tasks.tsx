@@ -255,7 +255,7 @@ function TaskList({
                           <RunTaskControl
                             task={task}
                             label={taskLabel(task)}
-                            busy={busy === task.key}
+                            busy={Boolean(busy)}
                             onRun={onRun}
                           />
                         )}

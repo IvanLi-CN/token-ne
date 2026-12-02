@@ -72,3 +72,14 @@ func TestIntervalAndLegacyMapping(t *testing.T) {
 		t.Fatal("non-minute interval mapped")
 	}
 }
+
+func TestNextStarredStepDayFieldsRequireAnd(t *testing.T) {
+	base := time.Date(2026, 12, 8, 10, 7, 0, 0, time.UTC)
+	got, err := Next("0 0 */2 * MON", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}

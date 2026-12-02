@@ -70,6 +70,10 @@ from egress_proxies where source='manual' and node_key is null`)
 			string(item.node.Transport), string(item.node.TLS), item.ciphertext, item.nonce); err != nil {
 			// A legacy duplicate must not prevent startup; leave it NULL and make
 			// the collision visible to operators for manual reconciliation.
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				slog.Warn("egress node key backfill skipped after startup deadline")
+				return nil
+			}
 			if normalized := normalize(err); normalized == ErrConflict || normalized == ErrEgressProfileDuplicate {
 				slog.Warn("egress profile has a duplicate node identity; leaving node_key unset", "id", item.id)
 				continue

@@ -599,6 +599,8 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":

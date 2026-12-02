@@ -41,6 +41,7 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	restoreScheduledTask(t, f, key, task)
 	if task.Key != key || task.NextRunAt == nil {
 		t.Fatalf("global task: %+v", task)
 	}
@@ -142,6 +143,9 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 func TestScheduledTaskDueClaimAndFencingIntegration(t *testing.T) {
 	f := newEgressFixture(t)
 	key := ProxySubscriptionTaskKey()
+	if orig, e := f.store.ScheduledTask(f.ctx, key); e == nil {
+		restoreScheduledTask(t, f, key, orig)
+	}
 	if _, e := f.store.Pool.Exec(f.ctx, `update scheduled_tasks set next_run_at=now()-interval '1 minute', lease_until=null where key=$1`, key); e != nil {
 		t.Fatal(e)
 	}
@@ -172,6 +176,9 @@ func TestScheduledTaskDueClaimAndFencingIntegration(t *testing.T) {
 func TestScheduledTaskFailureUsesRetryAfterEditIntegration(t *testing.T) {
 	f := newEgressFixture(t)
 	key := ProxySubscriptionTaskKey()
+	if orig, e := f.store.ScheduledTask(f.ctx, key); e == nil {
+		restoreScheduledTask(t, f, key, orig)
+	}
 	claimed, ok, err := f.store.ClaimScheduledTask(f.ctx, key, time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("claim: %+v %v %v", claimed, ok, err)
@@ -190,4 +197,14 @@ func TestScheduledTaskFailureUsesRetryAfterEditIntegration(t *testing.T) {
 	if task.NextRunAt == nil || !task.NextRunAt.Equal(retry) {
 		t.Fatalf("failed scheduled run next_run_at = %v, want retry %v", task.NextRunAt, retry)
 	}
+}
+
+func restoreScheduledTask(t *testing.T, f *egressFixture, key string, orig ScheduledTask) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = f.store.Pool.Exec(ctx, `update scheduled_tasks set cron_expression=$2,interval_seconds=$3,enabled=$4,next_run_at=$5,lease_until=$6,last_started_at=$7,last_finished_at=$8,last_status=$9,last_error=$10,consecutive_failures=$11,updated_at=now() where key=$1`,
+			key, orig.CronExpression, orig.IntervalSeconds, orig.Enabled, orig.NextRunAt, orig.LeaseUntil, orig.LastStartedAt, orig.LastFinishedAt, orig.LastStatus, orig.LastError, orig.ConsecutiveFailures)
+	})
 }

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useBlocker, useNavigate, useParams } from "react-router";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
 import {
   Button,
@@ -190,6 +191,7 @@ export function EgressProxyEditor({
   const [enabled, setEnabled] = useState(proxy?.enabled ?? false);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
+  const blocker = useBlocker(dirty && !pending);
   const [error, setError] = useState<unknown>();
   useEffect(() => {
     if (!dirty) return;
@@ -274,16 +276,25 @@ export function EgressProxyEditor({
       if (protocol === "trojan") object.password = String(data.get("credential_password") ?? "");
       credentials = object;
     }
-    const body = {
-      name: String(data.get("name")),
-      protocol,
-      server: String(data.get("server")),
-      port: Number(data.get("port")),
-      transport,
-      tls,
-      enabled: data.has("enabled"),
-      ...(credentials === undefined ? {} : { credentials }),
-    };
+    const body =
+      proxy?.source === "subscription"
+        ? {
+            name: String(data.get("name")),
+            protocol,
+            server: String(data.get("server")),
+            port: Number(data.get("port")),
+            enabled: data.has("enabled"),
+          }
+        : {
+            name: String(data.get("name")),
+            protocol,
+            server: String(data.get("server")),
+            port: Number(data.get("port")),
+            transport,
+            tls,
+            enabled: data.has("enabled"),
+            ...(credentials === undefined ? {} : { credentials }),
+          };
     setPending(true);
     setError(undefined);
     try {
@@ -685,6 +696,15 @@ export function EgressProxyEditor({
           </Button>
         </div>
       </form>
+      <ConfirmDialog
+        title="放弃未保存修改？"
+        description="离开后出站代理编辑页中的修改将丢失。"
+        open={blocker.state === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        onConfirm={() => blocker.proceed?.()}
+      />
     </>
   );
 }

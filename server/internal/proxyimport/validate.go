@@ -260,9 +260,6 @@ func validate(protocol, server string, port int, tr transport, tls tlsConfig, cr
 		if key, err := base64.RawURLEncoding.DecodeString(tls.PublicKey); err != nil || len(key) != 32 {
 			return CodeInvalidTLS, `"public_key" must be 32 bytes encoded as base64url without padding`
 		}
-		if tls.ShortID == "" {
-			return CodeInvalidTLS, `"short_id" is required by "reality"`
-		}
 		if len(tls.ShortID) > 16 {
 			return CodeInvalidTLS, `"short_id" must be at most 16 hex characters`
 		}
@@ -277,6 +274,11 @@ func validate(protocol, server string, port int, tr transport, tls tlsConfig, cr
 		}
 	default:
 		return CodeInvalidTLS, `TLS mode must be one of "none", "tls", "reality"`
+	}
+	if tls.Mode == "tls" || tls.Mode == "reality" {
+		if err := xray.ValidateFingerprint(tls.Mode, tls.Fingerprint); err != nil {
+			return CodeInvalidTLS, err.Error()
+		}
 	}
 
 	return validateCredentials(protocol, tls, cred)

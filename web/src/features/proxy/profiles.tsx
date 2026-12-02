@@ -210,7 +210,7 @@ export function ProfileSection() {
     ]);
   };
   async function toggle(proxy: EgressProxy) {
-    if (busy) return;
+    if (busy) throw new Error("另一个出站代理操作正在进行，请稍后重试。");
     setBusy(proxy.id);
     try {
       await egressApi.update(proxy.id, toggleBody(proxy, !proxy.enabled));

@@ -138,6 +138,37 @@ func TestProxyImportNameConflictFromRealStoreShape(t *testing.T) {
 	}
 }
 
+func TestProxyImportRejectsOversizedBody(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	body, _ := json.Marshal(map[string]string{"content": strings.Repeat("a", 2<<20)})
+	for _, path := range []string{"/api/proxy-imports/preview", "/api/proxy-imports"} {
+		w := request(e.h, e.cfg, e.cookie, "POST", path, string(body))
+		if w.Code != 413 || !strings.Contains(w.Body.String(), "payload_too_large") {
+			t.Fatalf("%s oversized body: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	if len(e.repo.order) != 0 {
+		t.Fatal("oversized import wrote profiles")
+	}
+}
+
+func TestProxyImportSkipsExistingIdentityAcrossRequests(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	first, _ := json.Marshal(map[string]string{"content": importVLESS})
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(first)); w.Code != 200 {
+		t.Fatalf("first import: %d %s", w.Code, w.Body.String())
+	}
+	renamed := strings.Replace(importVLESS, "#Tokyo%20A", "#Tokyo%20B", 1)
+	second, _ := json.Marshal(map[string]string{"content": renamed})
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(second))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"imported":0`) || !strings.Contains(w.Body.String(), `"skipped":1`) || !strings.Contains(w.Body.String(), `"status":"duplicate"`) {
+		t.Fatalf("cross-request duplicate: %d %s", w.Code, w.Body.String())
+	}
+	if len(e.repo.order) != 1 {
+		t.Fatalf("duplicate import wrote %d profiles", len(e.repo.order))
+	}
+}
+
 func TestProxyImportRejectsOversizedCredentials(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
 	content := "trojan://" + strings.Repeat("a", 16385) + "@proxy.example.com:443?sni=www.example.com#Big\n"

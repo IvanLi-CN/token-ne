@@ -57,7 +57,7 @@
 - 导入 MUST 先预览，再提交：预览返回每个条目的行号、显示名、协议、服务器、端口、传输/TLS 摘要、`has_credentials`、`status`（`valid|invalid|duplicate`）、`code` 和 `message`；MUST NOT 返回密码、UUID、完整分享链接或完整订阅 URL。
 - 提交 MUST 采用部分成功：有效条目创建为来源 `manual`、默认停用的出站代理；无效条目返回逐条错误；重复身份跳过并标记 `duplicate`；名称与既有代理冲突的条目逐条标记 `status=invalid, code=conflict`，MUST NOT 整体报成存储不可用。没有有效条目时 MUST 返回 `422 proxy_import_empty`，且不写入任何行。
 - 手工节点身份 MUST 使用规范化端点与凭据哈希（协议、小写主机、端口、传输/TLS 规范 JSON、凭据）；同一身份重复粘贴 MUST 去重，不同凭据视为不同节点。
-- 网络连通性 MUST NOT 作为导入门槛；测试是独立操作，MUST 并发上限 5，单节点测试复用现有 `POST /api/egress-proxies/{id}/test` 语义。
+- 网络连通性 MUST NOT 作为导入门槛；测试是独立操作，MUST 并发上限 5。未分配端口的节点测试返回 `200 {ok:false, error_class:"not_ready"}`；管理员启用或绑定分配端口后，单节点测试复用现有 `POST /api/egress-proxies/{id}/test` 语义。
 - 导入条目与手工创建 MUST 使用同一字段上限：显示名 1–128 字符，服务器 1–255 字符且不含空白或控制字符；超限条目 MUST 逐条拒绝，不得截断或写入。
 - 预览和提交 MUST 都限制解析条目总数为 500（有效节点加逐条问题）、请求体 2 MiB；超过条目数 MUST 返回 `422 proxy_import_too_many` 且不返回超大逐条结果，超过体积 MUST 返回 `413 payload_too_large`；不得截断后静默导入。
 - Inputs: 粘贴文本、格式自动识别、预览/提交请求。
@@ -165,7 +165,7 @@
 
 - Method: 并发启用/绑定同一批无端口出站代理；检查端口分配、停用后保留、删除后回收、范围耗尽。
 - covers: `REQ-PRX-002`
-- Pass condition: 每个并发请求最多取得一个唯一端口；耗尽返回 409 且无半启用行；停用和重新启用复用原端口；删除后可被重新分配。
+- Pass condition: 每个并发请求最多取得一个唯一端口；耗尽返回 409 且无半启用行；停用和重新启用复用原端口；删除后可被重新分配；绑定写入失败后节点仍无端口，端口可被下一次请求立即复用。
 
 ### VER-PRX-003
 
