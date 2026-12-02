@@ -52,6 +52,7 @@ with retired as (
 update core_instances i
 set spool_zero_at = r.observed_at,
     draining_started_at = least(coalesce(i.draining_started_at, r.observed_at), r.observed_at),
+    stopped_at = coalesce(stopped_at, r.observed_at),
     cleanup_blocked_at = null,
     updated_at = now()
 from retired r
@@ -62,10 +63,14 @@ where i.id::text = r.id;
 -- that observation is the retirement proof. Heartbeats write observed_at and
 -- last_heartbeat_at in one statement; a drain poll writes observed_at without a
 -- heartbeat, so the timestamp check alone does not prove a retirement, and the
--- force-drain audit excludes the stop that bypassed the gate.
+-- force-drain audit excludes the stop that bypassed the gate. The fallback path
+-- for an already-stopped container writes the same marker without a status poll,
+-- so historical rows cannot be fully distinguished; the timestamp check only
+-- rules out heartbeat-written observations.
 update core_instances i
 set spool_zero_at = observed_at,
     draining_started_at = coalesce(draining_started_at, observed_at),
+    stopped_at = coalesce(stopped_at, observed_at),
     cleanup_blocked_at = null,
     updated_at = now()
 where i.deployment_id is null

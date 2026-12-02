@@ -38,9 +38,10 @@ export function coreError(error: Error) {
 }
 
 function failureTitle(error: Error) {
-  return error instanceof ApiError && error.code === "spool_not_drained"
-    ? "缺少排水后的 spool 清零证明"
-    : "服务端拒绝了这次操作";
+  if (error instanceof ApiError && error.code === "spool_not_drained")
+    return "缺少排水后的 spool 清零证明";
+  if (error instanceof ApiError) return "服务端拒绝了这次操作";
+  return "操作未能提交";
 }
 
 function failureText(error: Error) {
@@ -264,7 +265,7 @@ export function CoreActionDialog({
             {review?.kind === "drain" && (
               <p className="break-words">强制排水原因：{review.body.reason}</p>
             )}
-            {message && !failure && (
+            {message && !(failure instanceof ApiError && failure.code === "spool_not_drained") && (
               <p role="alert" className="field-error">
                 {message}
               </p>

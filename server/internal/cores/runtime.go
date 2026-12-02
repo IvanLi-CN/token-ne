@@ -826,6 +826,8 @@ func (r *Runtime) Reconcile(ctx context.Context) error {
 }
 
 func (r *Runtime) reconcile(ctx context.Context) error {
+	r.deployMu.Lock()
+	defer r.deployMu.Unlock()
 	r.lifecycle.Lock()
 	defer r.lifecycle.Unlock()
 	if r.Project == "" {
@@ -1065,10 +1067,6 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 	if e = tx.Commit(ctx); e != nil {
 		return e
 	}
-	// Rollback and restoreBaseline hold the same lock but not the reconcile
-	// transaction, so the post-commit retirement must serialize with them.
-	r.deployMu.Lock()
-	defer r.deployMu.Unlock()
 	var retirementErrs []error
 	for _, retirement := range legacyRetirements {
 		if e := r.retireLegacyCore(ctx, retirement); e != nil {
@@ -1129,7 +1127,7 @@ func (r *Runtime) retireLegacyCore(ctx context.Context, retirement legacyRetirem
 	// deadline because the reconcile context may expire during Docker.Stop.
 	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer persistCancel()
-	tag, e := r.database().Exec(persistCtx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$7,observed_at=$6,draining_started_at=coalesce(draining_started_at,$6),spool_zero_at=$6,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1 and deployment_id is null and weight=0 and state <> 'pruned'`, retirement.instance, retirement.container.ID, containerName(retirement.container), *observed.Inflight, *observed.Spool.Unacked, observedAt, statusRaw)
+	tag, e := r.database().Exec(persistCtx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$7,observed_at=$6,draining_started_at=least(coalesce(draining_started_at,$6),$6),stopped_at=coalesce(stopped_at,now()),spool_zero_at=$6,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1 and deployment_id is null and weight=0 and state <> 'pruned'`, retirement.instance, retirement.container.ID, containerName(retirement.container), *observed.Inflight, *observed.Spool.Unacked, observedAt, statusRaw)
 	if e != nil {
 		return e
 	}

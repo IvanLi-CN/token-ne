@@ -343,12 +343,12 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), retired)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour+time.Second), replayed)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), nonzero, running, proven)
-	insertDep("draining", now.Add(-4*time.Hour), now.Add(-time.Hour), pending)
+	insertDep("draining", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), pending)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-90*time.Minute), late)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour), early)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), forced)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), stoppedWeight, drainingOnly, inflightOnly, prunedRow)
-	insertDep("completed", now.Add(-time.Hour), now.Add(-time.Hour), createdAfter)
+	insertDep("completed", now.Add(-118*time.Minute), now.Add(-117*time.Minute), createdAfter)
 	if _, e = db.ExecContext(ctx, `insert into audit_events(id,actor,action,target_type,target_id) values($1,'operator','core.instance.force_drain','core_instance',$2)`, uuid.NewString(), forced); e != nil {
 		t.Fatalf("insert force-drain audit: %v", e)
 	}

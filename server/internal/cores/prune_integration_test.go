@@ -210,7 +210,8 @@ func TestManualPruneIntegrationMapsSpoolNotDrained(t *testing.T) {
 
 // The candidate query must include deployment-less legacy rows once their
 // retirement recorded the zero proof, and keep unproven ones stopped. This is
-// the only test that runs that SQL against PostgreSQL.
+// the only test that asserts the deployment-less branch of that SQL against
+// PostgreSQL.
 func TestAutoPruneIntegrationDestroysProvenLegacyCore(t *testing.T) {
 	r, docker := pruneIntegrationRuntime(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
