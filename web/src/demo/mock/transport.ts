@@ -436,7 +436,13 @@ const routes: Route[] = [
       if (!model) return notFound("模型");
       const body = call.body as {
         expected_version?: number;
-        segments?: Array<Record<string, unknown> & { valid_from?: string }>;
+        segments?: Array<
+          Record<string, unknown> & {
+            valid_from?: string;
+            valid_to?: string | null;
+            locked?: boolean;
+          }
+        >;
       };
       const timeline = timelineForModel(state, model);
       if (body.expected_version !== timeline.version) {
@@ -447,19 +453,73 @@ const routes: Route[] = [
       const sorted = [...(body.segments ?? [])].sort(
         (a, b) => Date.parse(String(a.valid_from)) - Date.parse(String(b.valid_from)),
       );
+      const billingKeys = [
+        "input_usd_per_mtok",
+        "cached_input_usd_per_mtok",
+        "cache_write_usd_per_mtok",
+        "audio_input_usd_per_mtok",
+        "audio_output_usd_per_mtok",
+        "reasoning_usd_per_mtok",
+        "output_usd_per_mtok",
+        "image_input_usd_per_mtok",
+        "cached_image_input_usd_per_mtok",
+        "image_output_usd_per_mtok",
+      ] as const;
+      const samePlan =
+        sorted.length === timeline.segments.length &&
+        sorted.every((segment, index) => {
+          const old = timeline.segments[index] as unknown as Record<string, unknown>;
+          const next = segment as unknown as Record<string, unknown>;
+          return (
+            Date.parse(String(segment.valid_from)) === Date.parse(String(old.valid_from)) &&
+            billingKeys.every((key) => next[key] === old[key]) &&
+            JSON.stringify(next.tiers) === JSON.stringify(old.tiers)
+          );
+        });
+      if (samePlan) {
+        const nextTimeline = {
+          ...timeline,
+          segments: timeline.segments.map((segment, index) => ({
+            ...segment,
+            locked: Boolean(sorted[index]?.locked),
+          })),
+          current: timeline.current
+            ? {
+                ...timeline.current,
+                locked: Boolean(sorted[timeline.segments.indexOf(timeline.current)]?.locked),
+              }
+            : null,
+        } as typeof timeline;
+        state.timelines[id] = nextTimeline;
+        model.current_price = nextTimeline.current as typeof model.current_price;
+        model.billing_state = model.billing_state
+          ? { ...model.billing_state, locked: Boolean(nextTimeline.current?.locked) }
+          : model.billing_state;
+        return { response: json(nextTimeline), label: `更新时间轴锁定状态 ${id}` };
+      }
       const segments = sorted.map((segment, index) => {
         const next = sorted[index + 1];
+        const explicit = segment.valid_to ? Date.parse(String(segment.valid_to)) : null;
+        const nextStart = next ? Date.parse(String(next.valid_from)) : null;
         return {
           ...segment,
           id: `${fixturePrefix}-segment-${index}`,
-          valid_to: next?.valid_from ?? null,
+          valid_to:
+            explicit !== null && (nextStart === null || explicit < nextStart)
+              ? String(segment.valid_to)
+              : (next?.valid_from ?? null),
           price_revision_id: `${fixturePrefix}-price-revision-${index}`,
         };
       });
       const at = Date.now();
       const current =
-        [...segments].reverse().find((segment) => Date.parse(String(segment.valid_from)) <= at) ??
-        null;
+        [...segments]
+          .reverse()
+          .find(
+            (segment) =>
+              Date.parse(String(segment.valid_from)) <= at &&
+              (segment.valid_to === null || Date.parse(String(segment.valid_to)) > at),
+          ) ?? null;
       const nextChange =
         segments.find((segment) => Date.parse(String(segment.valid_from)) > at)?.valid_from ?? null;
       const nextTimeline = {
@@ -472,6 +532,23 @@ const routes: Route[] = [
         pricing_gap: current === null,
       } as typeof timeline;
       state.timelines[id] = nextTimeline;
+      state.recalcBatches = [
+        {
+          id: `${fixturePrefix}-recalc-${state.recalcBatches.length + 1}`,
+          origin: "auto",
+          actor: null,
+          requested_models: [id],
+          all_models: false,
+          from_at: null,
+          to_at: null,
+          force: false,
+          status: "queued",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          jobs: [],
+        } as unknown as (typeof state.recalcBatches)[number],
+        ...state.recalcBatches,
+      ];
       model.timeline_version = nextTimeline.version;
       model.current_price = current as typeof model.current_price;
       model.pricing_gap = nextTimeline.pricing_gap;

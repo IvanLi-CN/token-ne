@@ -59,11 +59,16 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 	if len(picked) != 2 {
 		t.Fatalf("catalog has fewer than two installable rows: %v", picked)
 	}
-	installedModels := []string{}
+	cleanupModels := []string{}
+	for _, row := range catalog.Data {
+		if row.SourceModelID == picked[0] || row.SourceModelID == picked[1] {
+			cleanupModels = append(cleanupModels, row.ModelID)
+		}
+	}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
-		for _, id := range installedModels {
+		for _, id := range cleanupModels {
 			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id=$1", id)
 			_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", id)
 		}
@@ -77,7 +82,6 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 		t.Fatalf("install result = %+v", result.Data)
 	}
 	for _, row := range result.Data {
-		installedModels = append(installedModels, row.ModelID)
 		var enabled bool
 		var revision string
 		if e = s.Pool.QueryRow(ctx, "select enabled,billing_revision_id::text from models where model_id=$1", row.ModelID).Scan(&enabled, &revision); e != nil {

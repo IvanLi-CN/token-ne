@@ -434,6 +434,7 @@ where id=$1 returning `+priceRunColumns, runID, applied, appliedQuotes))
 
 type priceCurrent struct {
 	exists          bool
+	compatExists    bool
 	revision        string
 	timelineVersion *int64
 	locked          bool
@@ -543,7 +544,9 @@ where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.bill
 	// Lock the compatibility row before the timeline so this path shares the
 	// model -> model_prices -> price_timelines order used by manual writes.
 	var lockedRow int
-	if err := tx.QueryRow(ctx, `select 1 from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&lockedRow); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `select 1 from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&lockedRow); err == nil {
+		c.compatExists = true
+	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return c, normalize(err)
 	}
 	// The timeline is the authoritative baseline for upstream overrides. The
@@ -554,6 +557,23 @@ where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.bill
 	err = tx.QueryRow(ctx, `select current_version from price_timelines
 where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if c.compatExists {
+			var tiers string
+			err = tx.QueryRow(ctx, `
+select input_usd_per_mtok::float8,cached_input_usd_per_mtok::float8,cache_write_usd_per_mtok::float8,
+       audio_input_usd_per_mtok::float8,audio_output_usd_per_mtok::float8,reasoning_usd_per_mtok::float8,
+       output_usd_per_mtok::float8,image_input_usd_per_mtok::float8,cached_image_input_usd_per_mtok::float8,
+       image_output_usd_per_mtok::float8,tiers::text,price_revision_id::text,locked
+from model_prices where model_id=$1 and upstream_id=$2`, modelID, *upstreamID).Scan(
+				&c.billing.Input, &c.billing.Cached, &c.billing.CacheWrite, &c.billing.AudioIn, &c.billing.AudioOut,
+				&c.billing.Reasoning, &c.billing.Output, &c.billing.ImageIn, &c.billing.CachedImageIn, &c.billing.ImageOut,
+				&tiers, &c.revision, &c.locked)
+			if err != nil {
+				return c, normalize(err)
+			}
+			c.billing.Tiers = unmarshalTiers([]byte(tiers))
+			c.exists = true
+		}
 		return c, nil
 	}
 	if err != nil {
@@ -620,7 +640,7 @@ values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'price_source',$15,$16,'up
 	if err != nil {
 		return "", normalize(err)
 	}
-	if c.exists {
+	if c.exists && c.compatExists {
 		// The revision predicate is defence in depth on top of the row lock: a
 		// writer that bypasses the lock can still not be overwritten silently.
 		tag, err := tx.Exec(ctx, `

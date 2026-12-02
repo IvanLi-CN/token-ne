@@ -17,7 +17,7 @@ export function egressLabel(row: {
 
 // Imported hourly rollups are buckets even when they represent one request.
 export function requestCountLabel(row: RequestSummary) {
-  if (row.source != null && row.source !== "gateway") {
+  if (row.source != null && row.source !== "gateway" && row.request_id.startsWith("rollup:")) {
     return `${row.request_count == null ? "—" : displayNumber(row.request_count)}（小时汇总桶）`;
   }
   return displayNumber(row.request_count ?? 1);

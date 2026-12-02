@@ -479,9 +479,6 @@ func deriveStartOnlySegments(in []TimelineSegmentInput) ([]TimelineSegmentInput,
 			return nil, fmt.Errorf("%w: two segments start at the same time", ErrTimelineInvalid)
 		}
 		out[i] = seg
-		if i == len(in)-1 {
-			out[i].ValidTo = nil
-		}
 	}
 	for i := 0; i < len(out)-1; i++ {
 		if out[i].ValidTo != nil {
@@ -491,6 +488,15 @@ func deriveStartOnlySegments(in []TimelineSegmentInput) ([]TimelineSegmentInput,
 		out[i].ValidTo = &end
 	}
 	return out, nil
+}
+
+func findCoveringInput(segs []TimelineSegmentInput, at time.Time) *TimelineSegmentInput {
+	for i := range segs {
+		if !segs[i].ValidFrom.After(at) && (segs[i].ValidTo == nil || segs[i].ValidTo.After(at)) {
+			return &segs[i]
+		}
+	}
+	return nil
 }
 
 func findCovering(segs []TimelineSegment, at time.Time) *TimelineSegment {
@@ -819,6 +825,17 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				break
 			}
 		}
+		if !lockedChanged {
+			for _, old := range cur {
+				if old.Locked {
+					// A locked profile requires confirmation for any effective
+					// timeline edit, including adding a new future segment or
+					// pricing a gap that has no current segment.
+					lockedChanged = true
+					break
+				}
+			}
+		}
 		if lockedChanged && !confirm {
 			return ErrPriceProfileLocked
 		}
@@ -826,7 +843,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 			// Historical segments and the part of the current segment before now
 			// cannot be rewritten. The current segment may only be truncated at or
 			// after now.
-			if len(cur) > 0 && len(segs) > 0 && segs[0].ValidFrom.Before(cur[0].ValidFrom) {
+			if len(cur) > 0 && len(segs) > 0 && !segs[0].ValidFrom.After(now) && segs[0].ValidFrom.Before(cur[0].ValidFrom) {
 				return ErrTimelineHistory
 			}
 			for _, old := range cur {
@@ -941,6 +958,11 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 	currentSeg := findCovering(raw, now)
 	if currentSeg != nil && currentSeg.Locked && (!sameBilling(currentSeg.Billing, b) || currentSeg.Locked != locked) && !confirm {
 		return ErrPriceProfileLocked
+	}
+	if currentSeg == nil {
+		if latest := latestSegment(raw); latest != nil && latest.Locked && !confirm {
+			return ErrPriceProfileLocked
+		}
 	}
 	if currentSeg != nil && sameBilling(currentSeg.Billing, b) && currentSeg.Locked == locked {
 		// No price change. Ensure the compatibility row exists for a new

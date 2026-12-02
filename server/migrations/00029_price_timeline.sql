@@ -124,7 +124,7 @@ create table pricing_recalc_segments (
 
 alter table models add column pricing_version bigint not null default 1 check (pricing_version > 0);
 
--- Backfill a version 1 timeline for every existing model and override. The
+-- Backfill a version 1 timeline for every existing model and live override. The
 -- original revisions are ordered by their immutable created_at; adjacent
 -- identical prices are left as separate segments here and merged by readers,
 -- which keeps this migration simple and lossless.
@@ -133,8 +133,8 @@ select gen_random_uuid(), m.model_id, null, 'global', 1
 from models m;
 
 insert into price_timelines(id, model_id, upstream_id, scope, current_version)
-select gen_random_uuid(), p.model_id, p.upstream_id, 'upstream', 1
-from (select distinct model_id, upstream_id from price_revisions where upstream_id is not null) p;
+select gen_random_uuid(), mp.model_id, mp.upstream_id, 'upstream', 1
+from model_prices mp;
 
 insert into price_timeline_versions(timeline_id, version, created_at, reason)
 select id, 1, now(), 'migration backfill'

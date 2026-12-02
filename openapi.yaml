@@ -4906,7 +4906,7 @@ components:
           format: date-time
         pricing_gap:
           type: boolean
-          description: true 表示 now 没有生效区段，事件此时点的费用未知。
+          description: true 表示该时间轴在 now 没有生效区段；上游覆盖空洞回落到全局时间轴，仅当没有任何覆盖该时刻的区段时事件费用才未知（null）。
     PriceTimelineInput:
       type: object
       required: [expected_version, segments]
@@ -4935,11 +4935,11 @@ components:
                   valid_from:
                     type: string
                     format: date-time
-                    description: 价格开始位置；省略 valid_to 时结束位置由下一区段的开始位置决定，最后一个区段保持开放。
+                    description: 价格开始位置；省略 valid_to 时结束位置由下一区段的开始位置决定，最后一段省略 valid_to 时保持开放。
                   valid_to:
                     type: [string, "null"]
                     format: date-time
-                    description: 可选的显式结束位置，用于保留内部未定价空洞；不能与相邻区段重叠，最后一段始终按开放返回。
+                    description: 可选的显式结束位置，用于保留内部未定价空洞或已删除覆盖的尾部结束点；不能与相邻区段重叠，最后一段省略时返回开放。
                   locked:
                     type: boolean
     PricingRecalcRequest:

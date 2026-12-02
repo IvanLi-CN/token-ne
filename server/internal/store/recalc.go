@@ -415,9 +415,11 @@ order by created_at,id for update skip locked limit 1`))
 	if err != nil {
 		return RecalcJob{}, false, err
 	}
-	if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='running',started_at=now(),updated_at=now() where id=$1`, job.ID); err != nil {
+	var startedAt time.Time
+	if err := tx.QueryRow(ctx, `update pricing_recalc_jobs set status='running',started_at=now(),updated_at=now() where id=$1 returning started_at`, job.ID).Scan(&startedAt); err != nil {
 		return RecalcJob{}, false, normalize(err)
 	}
+	job.StartedAt = &startedAt
 	if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='running',updated_at=now() where id=$1 and status='queued'`, job.BatchID); err != nil {
 		return RecalcJob{}, false, normalize(err)
 	}
@@ -588,6 +590,9 @@ func (s *Store) failRecalcJob(ctx context.Context, job RecalcJob, cause error) e
 		TargetID: &target, Payload: []byte(`{}`),
 	}
 	if err := s.mutate(finishCtx, audit, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(finishCtx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
+			return normalize(err)
+		}
 		if _, err := tx.Exec(finishCtx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now()
 where id=$1 and status='running' and started_at is not distinct from $3`, job.ID, message, job.StartedAt); err != nil {
 			return normalize(err)
@@ -606,6 +611,9 @@ func (s *Store) finishRecalcJob(ctx context.Context, job RecalcJob, status strin
 		TargetID: &target, Payload: []byte(`{}`),
 	}
 	return s.mutate(ctx, audit, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
+			return normalize(err)
+		}
 		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status=$2,finished_at=now(),updated_at=now()
 where id=$1 and status='running' and started_at is not distinct from $3`, job.ID, status, job.StartedAt); err != nil {
 			return normalize(err)

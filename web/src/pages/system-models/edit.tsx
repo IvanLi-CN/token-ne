@@ -135,7 +135,7 @@ export default function SystemModelEditPage() {
       <ConfirmDialog
         open={blocker.state === "blocked"}
         title="放弃未保存的模型修改？"
-        description="离开后“启用模型”的修改将丢失。"
+        description="离开后模型元数据或价格时间轴的未发布修改将丢失。"
         confirmLabel="放弃修改"
         onOpenChange={(open) => {
           if (!open && blocker.state === "blocked") blocker.reset();

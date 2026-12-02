@@ -978,7 +978,7 @@ flowchart LR
 - `422` 必须带 `events[<index>].<field>` 路径；核心隔离/丢弃单条无效事件，重新组批发送剩余事件，推进处理位点并增加 `usage_send_total{result="dropped"}`；无法定位单条事件时返回 `400`，核心不得推进位点。
 - 费用在写入前按计费归属模型在 `occurred_at` 的时间轴区段计算；没有区段覆盖或缺少费率时写 `NULL`。
 - 价格按模型与上游的时间轴在 `occurred_at` 选择区段：存在该 `(model_id, upstream_id)` 的覆盖区段时使用覆盖，否则使用全局区段。`resolved_model` 非空时只认它，只有为空才使用 `requested_model`；没有覆盖该时刻的区段则 `cost_usd` 为 `NULL` 并告警。实际区段的 `price_revision_id` 写入用量事实；改价不直接改写历史，历史费用由异步重算任务按修订比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，见 [`specs/price-timeline/SPEC.md`](./specs/price-timeline/SPEC.md)。
-- 第二期事件保存 `egress_mode` 和 `egress_proxy_id`；代理 ID 是历史归因，不要求当前仍是有效档案。删除出站代理、禁用或改绑不重写历史费用和归因。
+- 第二期事件保存 `egress_mode` 和 `egress_proxy_id`；代理 ID 是历史归因，不要求当前仍是有效出站代理。删除出站代理、禁用或改绑不重写历史费用和归因。
 - Prometheus 指标在事务提交后更新；数据库失败另有失败计数。
 
 ### Caddy 协调

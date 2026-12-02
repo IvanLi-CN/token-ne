@@ -218,28 +218,31 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 			return Model{}, err
 		}
 		current := t.Current
-		currentBilling, currentLocked := Billing{}, false
+		baselineBilling, baselineLocked := Billing{}, false
+		baselineFound := false
 		if current != nil {
-			currentBilling, currentLocked = current.Billing, current.Locked
+			baselineBilling, baselineLocked = current.Billing, current.Locked
+			baselineFound = true
+		} else if latest := latestSegment(t.Segments); latest != nil {
+			baselineBilling, baselineLocked = latest.Billing, latest.Locked
+			baselineFound = true
 		}
-		desiredLocked := currentLocked
+		desiredLocked := baselineLocked
 		if m.BillingLocked != nil {
 			desiredLocked = *m.BillingLocked
 		}
 		billingProvided := m.BillingProvided == nil || *m.BillingProvided
-		if billingProvided && current == nil {
-			if latest := latestSegment(t.Segments); latest != nil {
-				m.Billing = mergeOptionalBilling(latest.Billing, m.Billing)
-			}
+		if billingProvided && baselineFound {
+			m.Billing = mergeOptionalBilling(baselineBilling, m.Billing)
 		}
-		priceChanged := billingProvided && (current == nil || !sameBilling(currentBilling, m.Billing))
-		lockChanged := m.BillingLocked != nil && desiredLocked != currentLocked
+		priceChanged := billingProvided && (!baselineFound || !sameBilling(baselineBilling, m.Billing))
+		lockChanged := m.BillingLocked != nil && desiredLocked != baselineLocked
 		changed := priceChanged || lockChanged
-		gateLocked := currentLocked
+		gateLocked := baselineLocked
 		if current != nil && compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom) {
 			gateLocked = compatLocked
 		}
-		if current != nil && gateLocked && changed && !boolean(m.ConfirmLocked) {
+		if gateLocked && changed && !boolean(m.ConfirmLocked) {
 			return Model{}, ErrPriceProfileLocked
 		}
 		if !priceChanged && lockChanged {
@@ -426,8 +429,9 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 			}
 			foundTimeline = false
 		}
-		var currentBilling Billing
-		currentLocked := false
+		var baselineBilling Billing
+		baselineLocked := false
+		baselineFound := false
 		found := false
 		var currentSegs []TimelineSegment
 		var currentSeg *TimelineSegment
@@ -441,24 +445,26 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 			if current != nil {
 				found = true
 				currentSeg = current
-				currentBilling, currentLocked = current.Billing, current.Locked
+				baselineBilling, baselineLocked = current.Billing, current.Locked
+				baselineFound = true
+			} else if latest := latestSegment(currentSegs); latest != nil {
+				baselineBilling, baselineLocked = latest.Billing, latest.Locked
+				baselineFound = true
 			}
 		}
-		if found {
-			b = mergeOptionalBilling(currentBilling, b)
-		} else if latest := latestSegment(currentSegs); latest != nil {
-			b = mergeOptionalBilling(latest.Billing, b)
+		if baselineFound {
+			b = mergeOptionalBilling(baselineBilling, b)
 		}
-		priceChanged := !found || !sameBilling(currentBilling, b)
-		lockChanged := found && currentLocked != locked
+		priceChanged := !baselineFound || !sameBilling(baselineBilling, b)
+		lockChanged := baselineFound && baselineLocked != locked
 		changed := priceChanged || lockChanged
-		gateLocked := currentLocked
+		gateLocked := baselineLocked
 		if compatErr == nil && found && currentSeg != nil && compatRevision != currentSeg.PriceRevisionID && compatUpdated.After(currentSeg.ValidFrom) {
 			// A legacy writer made the compatibility row newer than the timeline.
 			// Enforce the lock the read paths display, not the older segment.
 			gateLocked = compatLocked
 		}
-		if found && gateLocked && changed && !confirm {
+		if gateLocked && changed && !confirm {
 			return ErrPriceProfileLocked
 		}
 		if !priceChanged && lockChanged {

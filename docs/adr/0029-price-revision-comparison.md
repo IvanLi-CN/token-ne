@@ -17,7 +17,7 @@ Accepted.
 ## Decision
 
 - 不给 `usage_events` 增加 `priced_version` 或 `priced_model`。`price_revision_id` 继续作为单条用量的计价身份。
-- 每个 `(model_id, upstream_id|null)` 维护独立价格时间轴；区段把半开时间区间映射到一条不可变 `price_revisions`。重算按 `occurred_at` 计算预期修订，只更新存储修订与预期修订不一致的行。
+- 每个 `(model_id, upstream_id|null)` 维护独立价格时间轴；区段把半开时间区间映射到一条不可变 `price_revisions`。重算按 `occurred_at` 计算预期修订，只更新存储修订或成本与预期不一致的行。
 - 时间轴 `version` 与模型级 `pricing_version` 只放在小表上：前者用于乐观锁和版本快照，后者用于重算任务判断是否被新编辑取代。它们不进入 `usage_events`，也不进入 rollup。
 - 计费模型采用严格口径：`resolved_model` 非空时只认它，只有为空才用 `requested_model`；预期区段缺失时费用为 `null`，不回退。
 - 默认只重算 `source='gateway'`；预期修订为空时保留旧成本，显式 `force` 才清空。导入历史默认排除。
@@ -43,7 +43,7 @@ Accepted.
 负面：
 
 - 重算仍要扫描模型 + 时间范围，只是写放大最小；大范围任务依靠分批、游标与节流控制。
-- 修订比对发现不了“修订相同但计价算法有 bug”的情况；这类修正需要手动 `force` 重算，或未来单独引入计价引擎版本。当前不为此增加逐行字段。
+- 修订比对本身发现不了“修订相同但计价算法有 bug”的情况；普通重算会比较 cost 与 revision，只有预期区段为空的 gap 事件才需要 `force` 清空。当前不为此增加逐行字段。
 - 时间轴版本和模型级 `pricing_version` 必须与重算任务正确联动；版本递增语义、任务取代和取消边界是实现重点。
 - 旧指针 `models.billing_revision_id`、`model_prices.price_revision_id` 需要降级为兼容缓存，读路径迁移期间要防止两套当前价语义并存。
 

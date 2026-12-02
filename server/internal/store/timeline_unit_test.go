@@ -40,3 +40,17 @@ func TestDeriveStartOnlySegmentsInfersMissingEnds(t *testing.T) {
 		t.Fatalf("derived end = %+v", out[0].ValidTo)
 	}
 }
+
+func TestDeriveStartOnlySegmentsPreservesFinalExplicitEnd(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(2 * time.Hour)
+	out, err := deriveStartOnlySegments([]TimelineSegmentInput{{
+		ValidFrom: start, ValidTo: &end, Billing: Billing{Input: ptr(1.0)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 || out[0].ValidTo == nil || !out[0].ValidTo.Equal(end) {
+		t.Fatalf("explicit final end lost: %+v", out)
+	}
+}

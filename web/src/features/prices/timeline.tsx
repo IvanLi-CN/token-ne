@@ -102,14 +102,17 @@ function fromLocalInput(value: string): string {
 }
 
 function segmentEnd(segments: DraftSegment[], index: number, fallback: number): number {
+  const explicit = ms(segments[index]?.valid_to);
   const next = index + 1 < segments.length ? ms(segments[index + 1].valid_from) : null;
-  return next ?? fallback;
+  if (next === null) return explicit ?? fallback;
+  return explicit !== null && explicit < next ? explicit : next;
 }
 
 function isCurrentIndex(segments: DraftSegment[], index: number, now: number): boolean {
   const start = ms(segments[index]?.valid_from);
-  const next = index + 1 < segments.length ? ms(segments[index + 1].valid_from) : null;
-  return start !== null && start <= now && (next === null || next > now);
+  return (
+    start !== null && start <= now && segmentEnd(segments, index, Number.POSITIVE_INFINITY) > now
+  );
 }
 
 function overlapsWindowIndex(
@@ -119,8 +122,7 @@ function overlapsWindowIndex(
   end: number,
 ): boolean {
   const segStart = ms(segments[index]?.valid_from) ?? start;
-  const next = index + 1 < segments.length ? ms(segments[index + 1].valid_from) : null;
-  const segEnd = next ?? end;
+  const segEnd = segmentEnd(segments, index, end);
   return segEnd > start && segStart < end;
 }
 
@@ -527,12 +529,16 @@ export function PriceTimelineDrawer({
     selectedSegment !== undefined &&
     segments.length > 1 &&
     (historyMode || selectedFuture || selectedSegment.draft === true);
+  const selectedExplicitEnd = ms(selectedSegment?.valid_to);
+  const selectedNextStart =
+    selected !== null && selected + 1 < segments.length ? segments[selected + 1].valid_from : null;
+  const selectedEnd =
+    selectedExplicitEnd !== null &&
+    (selectedNextStart === null || (ms(selectedNextStart) ?? 0) > selectedExplicitEnd)
+      ? selectedSegment?.valid_to
+      : selectedNextStart;
   const affectedRange = selectedSegment
-    ? `影响区间：${formatHour(selectedSegment.valid_from)} 至 ${
-        selected !== null && selected + 1 < segments.length
-          ? formatHour(segments[selected + 1].valid_from)
-          : "开放"
-      }。`
+    ? `影响区间：${formatHour(selectedSegment.valid_from)} 至 ${selectedEnd ? formatHour(selectedEnd) : "开放"}。`
     : "影响整个时间轴。";
 
   function mutate(next: DraftSegment[], index?: number) {
@@ -558,7 +564,15 @@ export function PriceTimelineDrawer({
     const upper = maxHour > max ? maxHour - HOUR : maxHour;
     if (upper < lower) return;
     const clamped = Math.min(Math.max(snapped, lower), upper);
+    const oldStart = ms(segment.valid_from);
+    const previous = next[index - 1];
     segment.valid_from = iso(clamped);
+    if (previous && oldStart !== null && ms(previous.valid_to) === oldStart) {
+      previous.valid_to = null;
+    }
+    if (ms(segment.valid_to) !== null && (ms(segment.valid_to) ?? 0) <= clamped) {
+      segment.valid_to = null;
+    }
     next.sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
     const nextIndex = next.findIndex((seg) => seg.uid === uid);
     mutate(next, nextIndex);
@@ -628,8 +642,21 @@ export function PriceTimelineDrawer({
     }
     const next = segments.map(cloneSegment);
     const uid = next[selected].uid;
+    const oldStart = ms(next[selected].valid_from);
     next[selected] = { ...next[selected], ...normalized };
     if (normalized.valid_from !== undefined) {
+      const start = ms(next[selected].valid_from);
+      const previous = selected > 0 ? next[selected - 1] : undefined;
+      if (previous && oldStart !== null && ms(previous.valid_to) === oldStart) {
+        previous.valid_to = null;
+      }
+      if (
+        start !== null &&
+        ms(next[selected].valid_to) !== null &&
+        (ms(next[selected].valid_to) ?? 0) <= start
+      ) {
+        next[selected].valid_to = null;
+      }
       next.sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
       setSelected(next.findIndex((seg) => seg.uid === uid));
     }
@@ -664,8 +691,7 @@ export function PriceTimelineDrawer({
       const next = sorted[index + 1];
       const keepGap =
         seg.valid_to != null &&
-        next != null &&
-        (ms(seg.valid_to) ?? 0) < (ms(next.valid_from) ?? 0);
+        (next == null || (ms(seg.valid_to) ?? 0) < (ms(next.valid_from) ?? 0));
       return {
         ...pickBilling(seg),
         valid_from: seg.valid_from,
@@ -704,6 +730,7 @@ export function PriceTimelineDrawer({
       await onSaved();
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "price_profile_locked") {
+        pendingHistory.current = pendingHistory.current || confirmHistory;
         setHistoryConfirmOpen(false);
         setConfirmLocked(true);
         setConfirmOpen(true);
@@ -788,6 +815,7 @@ export function PriceTimelineDrawer({
                   {segments.map((seg, index) => {
                     const nextStart =
                       index + 1 < segments.length ? segments[index + 1].valid_from : null;
+                    const explicitEnd = seg.valid_to;
                     return (
                       <button
                         type="button"
@@ -802,7 +830,12 @@ export function PriceTimelineDrawer({
                           {isCurrentIndex(segments, index, now) && <StatusBadge>当前</StatusBadge>}
                         </div>
                         <div className="muted text-[11px]">
-                          {nextStart ? `下一价格 ${formatHour(nextStart)}` : "持续开放"}
+                          {explicitEnd &&
+                          (nextStart === null || (ms(explicitEnd) ?? 0) < (ms(nextStart) ?? 0))
+                            ? `结束于 ${formatHour(explicitEnd)}`
+                            : nextStart
+                              ? `下一价格 ${formatHour(nextStart)}`
+                              : "持续开放"}
                         </div>
                         <div className="muted mt-1 flex flex-wrap gap-2">
                           <span>

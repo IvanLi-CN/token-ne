@@ -229,7 +229,7 @@ _Avoid_: Job group, queue batch, price sync run
 _Avoid_: Task, worker, thread
 
 **Recalculation segment result** (重算区段结果):
-重算子任务内一个有效计价区间的状态、游标、扫描/更新/跳过计数和错误；用于断点续跑与排查。
+重算子任务内一个有效计价区间的状态、扫描/更新/跳过计数和错误；用于排查与结果展示。
 _Avoid_: Chunk log, batch status, price segment
 
 **Billing model** (计费归属模型):

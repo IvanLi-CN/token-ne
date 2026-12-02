@@ -688,8 +688,21 @@ describe("demo price timeline and recalculation", () => {
     });
     expect(recalc.status).toBe(202);
     const batches = await (await fetch("/api/pricing/recalc/batches")).json();
-    expect(batches.data).toHaveLength(1);
-    expect(batches.data[0]).toMatchObject({ all_models: false, force: true, status: "queued" });
+    expect(batches.data).toHaveLength(2);
+    expect(
+      batches.data.some(
+        (batch: { origin: string; requested_models: string[]; force: boolean }) =>
+          batch.origin === "auto" &&
+          batch.requested_models.includes(model.model_id) &&
+          batch.force === false,
+      ),
+    ).toBe(true);
+    expect(
+      batches.data.find(
+        (batch: { all_models: boolean; force: boolean }) =>
+          batch.all_models === false && batch.force,
+      ),
+    ).toMatchObject({ status: "queued" });
     restore();
   });
 });

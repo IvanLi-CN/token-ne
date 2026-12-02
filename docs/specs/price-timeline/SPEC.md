@@ -26,11 +26,11 @@
 
 - The system MUST maintain one price timeline per `(model_id, upstream_id|null)` price profile.
 - A **Price segment** MUST be half-open `[valid_from, valid_to)`, reference exactly one `price_revision` whose billing/tiers are immutable (lock is profile metadata), and MUST NOT overlap another segment of the same timeline.
-- Segment gaps MUST be allowed. An event is in an **Unpriced gap** only when the effective profile has no covering segment: a covering upstream override wins, otherwise the global timeline applies, and only a global-timeline gap yields `cost_usd = null`, never `0`.
+- Segment gaps MUST be allowed. An event is in an **Unpriced gap** only when the effective profile has no covering segment: a covering upstream override wins, otherwise the global timeline applies, and only a global-timeline gap or a covering segment with a missing required rate yields `cost_usd = null`, never `0`.
 - The last segment MAY have `valid_to = null`; the period before the first segment MUST NOT be extrapolated.
 - Future segments MUST be allowed and MUST NOT affect the current price until their `valid_from`.
 - `valid_from` and `valid_to` MUST be stored as UTC `timestamptz`; the UI MUST display the browser-local timezone at minute precision.
-- The Web timeline editor and timeline PUT contract MUST expose each price segment's `valid_from` and an optional `valid_to`; an omitted `valid_to` is derived from the next segment's `valid_from`, and the last segment remains open. An explicit `valid_to` preserves an internal unpriced gap and MUST NOT overlap the next segment.
+- The Web timeline editor and timeline PUT contract MUST expose each price segment's `valid_from` and an optional `valid_to`; an omitted `valid_to` is derived from the next segment's `valid_from`; the last segment remains open only when omitted. An explicit `valid_to` preserves an internal unpriced gap or a retained final end and MUST NOT overlap the next segment.
 - Web price-start editing MUST use whole-hour boundaries: the start input, drag handles, and “从现在插入新价格” snap to the nearest/next whole hour. Historical starts already stored with finer precision remain readable; they are immutable by default.
 - Historical segments MAY be rewritten only through an explicit `confirm_history=true` timeline PUT. That request MUST create a new timeline version, increment `pricing_version`, and enqueue a forced recalculation for gateway history; the UI MUST require a separate confirmation and explain that imported history is not recalculated.
 - Inputs: profile key and ordered segments with revisions.
@@ -69,8 +69,8 @@
 - Unknown model IDs MUST return `422`; a selected model with no gateway usage completes with zero scanned/updated counts; a model deleted after batch creation is marked `superseded`.
 - Automatic batches MUST be enqueued after any effective timeline change: global price save, upstream override create/update/remove, quote application, insert/remove/drag, and price edit. Lock-only changes, quote fetch, feature switches, and model creation MUST NOT enqueue.
 - A child job MUST select candidate events by `resolved_model = :model OR (resolved_model IS NULL AND requested_model = :model)`, `occurred_at` in range, and `source = 'gateway'`.
-- For each event, the job MUST compute the expected segment and revision with the same precedence as ingest: the event's covering upstream override segment when present, otherwise the global segment, from the target timeline snapshot. It MUST update `cost_usd` and `price_revision_id` only when the stored revision differs from the expected revision.
-- When the expected revision is null, the default MUST preserve the stored cost; `force` MUST set cost and revision to null.
+- For each event, the job MUST compute the expected segment and revision with the same precedence as ingest: the event's covering upstream override segment when present, otherwise the global segment, from the target timeline snapshot. It MUST update `cost_usd` and `price_revision_id` when the stored revision or cost differs from the expected value.
+- When the expected revision is null, the default MUST preserve the stored cost; `force` MUST set cost and revision to null. A covering segment with a missing required rate also yields an unknown cost.
 - Recalculation MUST NOT be one transaction. It MUST process bounded event batches with short transactions, advance a job-level cursor, and record scanned/updated/skipped/unknown counts on both the job and each recalculation segment result.
 - A failure MUST NOT roll back completed event batches; the job is marked `failed`, completed segment rows keep their counters, and retry resumes from a reset cursor.
 - A newer **Pricing version** MUST supersede a queued or running child at the next batch boundary; the job is marked `superseded` and completed segment results are preserved.
@@ -115,10 +115,10 @@
 
 ### REQ-PTL-008
 
-- The System → 模型 price section MUST show current price, next change, pricing version, and last recalculation status.
-- The timeline editor MUST be per model, with a global/upstream selector, horizontal segment blocks, a now marker, gaps, future segments, zoom/pan, and draggable boundaries.
+- The System → 模型 price section MUST show current price, next change, and pricing version.
+- The timeline editor MUST be per model or upstream scope chosen by the entry point, with horizontal segment blocks, a now marker, gaps, future segments, zoom/pan, and draggable boundaries.
 - Insert, remove, and drag MUST follow REQ-PTL-002; editing a segment's prices MUST open the existing price editor and support "from now" versus explicit retroactive edit.
-- The editor MUST use draft/publish with unsaved-change protection and optimistic `expected_version` conflicts; past or locked edits MUST require confirmation and show the affected range and estimated event count.
+- The editor MUST use draft/publish with unsaved-change protection and optimistic `expected_version` conflicts; past or locked edits MUST require confirmation and show the affected range.
 - The editor MUST be keyboard-operable and MUST provide a table fallback on narrow screens.
 - The recalculation dialog MUST support single, multiple, and all models, range, and force; the batch panel MUST show queue, progress, per-segment results, cancel, and retry.
 - Saving a price change MUST show a non-blocking "已排队重算" notice.
@@ -170,7 +170,7 @@
 
 - Method: recalculation integration tests covering the single-worker queue, batch and child creation, single/multiple/all model selection, skipped reasons, revision comparison, gap and force behavior, per-segment results, retry, cancellation, restart, and supersession.
 - covers: `REQ-PTL-004`
-- Pass condition: only one child job runs at a time; a multi-model request creates one child per model under one batch; `all_models` snapshots the model list; unknown IDs return `422`; no-usage completes with zero counts and deleted models are superseded; only revision mismatches are updated; a gap preserves the stored cost unless `force`; completed segments survive failure; a newer pricing version marks the job `superseded` while completed segment results remain; a cancelled batch stops pending children and lets the running child finish its current event batch.
+- Pass condition: only one child job runs at a time; a multi-model request creates one child per model under one batch; `all_models` snapshots the model list; unknown IDs return `422`; no-usage completes with zero counts and deleted models are superseded; only revision or cost mismatches are updated; a gap preserves the stored cost unless `force`; completed segments survive failure; a newer pricing version marks the job `superseded` while completed segment results remain; a cancelled batch stops pending children and lets the running child finish its current event batch.
 
 ### VER-PTL-005
 
@@ -194,7 +194,7 @@
 
 - Method: Web component tests and visual evidence for the timeline editor, insert/drag/remove, draft/publish, optimistic conflict, recalculation dialog, batch panel, keyboard operation, and narrow-screen fallback.
 - covers: `REQ-PTL-008`
-- Pass condition: the editor renders current, next, gaps, and future segments; a drag cannot create an overlap; insert and remove follow the chosen semantics; past and locked edits show confirmation and affected counts; a stale version renders a conflict without losing the draft; the recalculation panel shows queue, progress, per-segment results, cancel, and retry; the layout remains operable with keyboard and at narrow width.
+- Pass condition: the editor renders current, next, gaps, and future segments; a drag cannot create an overlap; insert and remove follow the chosen semantics; past and locked edits show confirmation and the affected range; a stale version renders a conflict without losing the draft; the recalculation panel shows queue, progress, per-segment results, cancel, and retry; the layout remains operable with keyboard and at narrow width.
 
 ### VER-PTL-009
 

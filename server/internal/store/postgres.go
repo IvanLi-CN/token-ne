@@ -216,9 +216,17 @@ func (s *Store) attachModelTimelines(ctx context.Context, models []Model) error 
 	if len(models) == 0 {
 		return nil
 	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `set transaction isolation level repeatable read, read only`); err != nil {
+		return err
+	}
 	byModel := map[string]*PriceTimeline{}
 	byID := map[string]*PriceTimeline{}
-	rows, err := s.Pool.Query(ctx, `select t.id::text,t.model_id,t.scope,t.current_version,coalesce(m.pricing_version,1)
+	rows, err := tx.Query(ctx, `select t.id::text,t.model_id,t.scope,t.current_version,coalesce(m.pricing_version,1)
 from price_timelines t left join models m on m.model_id=t.model_id
 where t.upstream_id is null`)
 	if err != nil {
@@ -239,7 +247,7 @@ where t.upstream_id is null`)
 	}
 	rows.Close()
 
-	rows, err = s.Pool.Query(ctx, `select s.timeline_id::text,`+timelineSegmentColumns+`
+	rows, err = tx.Query(ctx, `select s.timeline_id::text,`+timelineSegmentColumns+`
 from price_timeline_segments s
 join price_timelines t on t.id=s.timeline_id
 join price_revisions r on r.id=s.price_revision_id
@@ -279,7 +287,7 @@ order by s.timeline_id,s.valid_from,s.id`)
 		deriveTimelineWindow(t, now)
 		attachTimeline(&models[i], t)
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 func (s *Store) SaveModel(ctx context.Context, m Model, create bool, a Audit) (Model, error) {
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
