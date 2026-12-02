@@ -34,10 +34,10 @@
 | `docs/specs/hub-companion/PRD.md` | 产品定位、场景、范围、成功指标与风险 |
 | `docs/specs/hub-companion/SPEC.md` | 需求契约与验证条目 |
 | `docs/specs/hub-companion/DESIGN.md` | 架构、HUB 接口、token-ne API、数据模型、安全与失败恢复 |
-| `docs/adr/0025-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
+| `docs/adr/0026-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
 | `docs/api.md` | System API Key 与上游来源 API 说明 |
 | `openapi.yaml` | System API Key、上游 source、Bearer 认证与 scope |
-| `server/migrations/00023_hub_companion.sql` | `system_api_keys` 与 `upstreams.source` |
+| `server/migrations/00024_hub_companion.sql` | `system_api_keys` 与 `upstreams.source` |
 | `server/internal/store/system_api_keys.go` | System API Key 持久化、哈希查询、撤销 |
 | `server/internal/httpapi/system_api_keys.go` | System API Key 管理端点 |
 | `server/internal/httpapi/system_api_keys_auth.go` | Bearer 认证、scope、审计主体与 Origin 豁免 |

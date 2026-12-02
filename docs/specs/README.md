@@ -40,3 +40,4 @@
 |realtime-dashboard|active|未开始；需求契约已落|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界|
 |image-generation|active|核心、控制面与 Web 已实现；迁移与 e2e 已通过 CI，真实上游生图待实机验证|`image-generation/SPEC.md`|-|OpenAI Images API 与 Responses image tool、图像 token 维度与价格列|
 |hub-companion|active|已实现控制面、Web 与 userscript；真实 HUB Spike 待验证|`hub-companion/SPEC.md`|-|可选 userscript 浏览器伴生客户端：HUB 市场检索、Key 生命周期、上游快捷创建；System API Key 与上游 source|
+|protocol-conversion|active|核心、控制面与 Web 已实现；实机验证待办|`protocol-conversion/SPEC.md`|-|OpenAI Responses 与 Chat Completions 双向转换、候选分组、工具结果媒体外提与用量归因|

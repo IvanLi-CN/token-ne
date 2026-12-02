@@ -193,6 +193,9 @@ pub struct Features {
     /// 生图端点能力开关；控制面只为声明 `images` 的核心发布 true。
     #[serde(default)]
     pub images: bool,
+    /// 上游线协议转换能力；非空 `wire_protocol` 依赖该标记。
+    #[serde(default)]
+    pub protocol_conversion: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {
@@ -233,6 +236,14 @@ pub enum AuthStyle {
     Bearer,
     ApiKey,
 }
+
+/// 上游声明的固定线协议；缺失表示沿用下游端点协议与路径。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WireProtocol {
+    OpenaiChatCompletions,
+    OpenaiResponses,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Upstream {
     pub id: String,
@@ -244,6 +255,8 @@ pub struct Upstream {
     pub connect_timeout_ms: Option<u64>,
     pub first_byte_timeout_ms: Option<u64>,
     pub idle_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub wire_protocol: Option<WireProtocol>,
     #[serde(default)]
     pub egress_proxy_id: Option<String>,
 }
@@ -555,6 +568,11 @@ impl Config {
                 range(t, 100, DAY_MS, "upstreams.timeout_ms")?;
             }
         }
+        require(
+            self.features.protocol_conversion
+                || self.upstreams.iter().all(|u| u.wire_protocol.is_none()),
+            "features.protocol_conversion",
+        )?;
         self.validate_egress_proxies()?;
         let mut relations = HashSet::new();
         for r in &self.upstream_models {

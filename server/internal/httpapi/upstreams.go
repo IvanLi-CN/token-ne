@@ -110,6 +110,12 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "validation_failed", "invalid upstream", d)
 		return
 	}
+	// A non-null wire protocol is only meaningful to a core that knows the
+	// converter. Reject the save while any serving core lacks the capability so a
+	// legacy core can never publish or serve the upstream with the wrong shape.
+	if u.WireProtocol != nil && !a.requireCoreFeature(w, r, store.FeatureProtocolConversion) {
+		return
+	}
 	u.BaseURL = normalizeUpstreamBaseURL(u.BaseURL)
 	if !a.cfg.AllowPrivateUpstreams {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)

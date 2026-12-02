@@ -75,6 +75,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 出站代理档案管理：新增、编辑、启用、停用、测试和删除代理档案；凭据加密保存，绑定上游的请求、目录同步和测试都使用同一代理。
 - 纯前端 Web demo：独立站点构建，复用正式 App、路由与组件，用 mock 运行时提供页面级证据；不进入生产产物，也不占用生产域名的路径空间。
 - 实时管理界面：新增“实时”页，用单一 SSE 通道展示在途请求、工作集、消费速率、模型性能、错误原因、路由尝试、出站代理运行态与数据新鲜度；不采集请求/响应正文。
+- 协议转换：上游可选声明固定的 OpenAI Responses 或 Chat Completions 上游线协议；协议不匹配时由 core 转换请求、响应与 SSE，详见 [`protocol-conversion/SPEC.md`](./specs/protocol-conversion/SPEC.md)。
 
 ### 不包含
 
@@ -87,6 +88,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - Xray 多实例、跨主机代理高可用或按上游拆分多个 Xray 进程；首版固定单例。
 - 把 Xray 用作下游入口、反向代理或通用协议网关；Xray 只服务上游出站。
 - 第三方 AI 资源市场（如 hub.linux.do）的服务端直连、账号密码或长期浏览器会话代理（伴生客户端见“后续演进”）。
+- Anthropic、Gemini、Bedrock 等非 OpenAI 协议转换，以及有状态 Responses、embeddings、images 与 audio 的跨协议转换。
 
 ## 生图能力范围
 
@@ -738,7 +740,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 - 官方渠道号池：上游 OAuth 账号、配额窗口、健康评分、自动轮换、分组。
 - 多 OIDC Provider、组成员授权、SCIM 与多管理员 RBAC。
-- Anthropic 风格协议与协议转换。
+- Anthropic 风格协议与其他非 OpenAI 协议转换；OpenAI Responses 与 Chat Completions 的互转由 [`protocol-conversion/SPEC.md`](./specs/protocol-conversion/SPEC.md) 定义。
 - 请求/响应正文的可选、脱敏、限时留证。
 - 小时/日 rollup、长期归档、成本预算与告警。
 - 多租户与 RBAC。

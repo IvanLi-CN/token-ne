@@ -178,6 +178,9 @@ type upstream struct {
 	Connect   int    `json:"connect_timeout_ms"`
 	FirstByte int    `json:"first_byte_timeout_ms"`
 	Idle      int    `json:"idle_timeout_ms"`
+	// WireProtocol is omitted for nil so a deployment that never declares one
+	// keeps publishing the phase-one upstream shape byte for byte.
+	WireProtocol *string `json:"wire_protocol,omitempty"`
 }
 
 // boundUpstream is one upstream row plus its egress binding before the
@@ -407,6 +410,33 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 	return true, nil
 }
 
+// protocolSection is the capability gate for upstream wire protocols. Unlike
+// egress, a non-declaring core cannot fall back to a safe default: omitting the
+// field would make it speak the downstream protocol to an upstream that expects
+// another one. The snapshot is therefore rejected, which the publication path
+// reports as 409 unsupported_feature and which keeps that core out of traffic.
+func (s *Snapshots) protocolSection(ctx context.Context, tx pgx.Tx, instance string, c *configBody) error {
+	required := false
+	for _, u := range c.Upstreams {
+		if u.WireProtocol != nil {
+			required = true
+			break
+		}
+	}
+	if !required {
+		return nil
+	}
+	declared, e := declaredFeatures(ctx, tx, instance)
+	if e != nil {
+		return e
+	}
+	if !containsFeature(declared, FeatureProtocolConversion) {
+		return fmt.Errorf("%w: %s carries wire protocols but the core does not declare %s", ErrFeature, instance, FeatureProtocolConversion)
+	}
+	c.Features[FeatureProtocolConversion] = true
+	return nil
+}
+
 // filterBoundUpstreams removes the upstreams a non-declaring core must not see.
 func (c *configBody) filterBoundUpstreams(removed map[string]bool) []boundUpstream {
 	kept := make([]boundUpstream, 0, len(c.Upstreams))
@@ -521,6 +551,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		Cipher    string  `json:"cipher"`
 		Nonce     string  `json:"nonce"`
 		Proxy     *string `json:"egress_proxy_id"`
+		Protocol  *string `json:"wire_protocol"`
 	}
 	var entries []byte
 	e = tx.QueryRow(ctx, `select
@@ -528,7 +559,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
  (select coalesce(jsonb_agg(jsonb_build_object('model_id',model_id,'enabled',enabled,'shutdown_date',to_char(shutdown_date,'YYYY-MM-DD'),
   'created_at',extract(epoch from created_at)::bigint,
   'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models),
-	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,
+	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,'wire_protocol',wire_protocol,
   'cipher',encode(api_key_ciphertext,'base64'),'nonce',encode(api_key_nonce,'base64')) order by id),'[]') from upstreams),
  (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',upstream_id,'model_id',model_id,'upstream_model_id',upstream_model_id,'enabled',enabled) order by upstream_id,upstream_model_id),'[]') from upstream_models)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
 	if e != nil {
@@ -552,12 +583,15 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 			return Snapshot{}, errors.New("decrypt core upstream credential")
 		}
 		c.Upstreams = append(c.Upstreams, boundUpstream{
-			upstream:      upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: v.Enabled, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle},
+			upstream:      upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: v.Enabled, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle, WireProtocol: v.Protocol},
 			EgressProxyID: v.Proxy,
 		})
 	}
 	proxyBound, e := s.egressSection(ctx, tx, instance, &c)
 	if e != nil {
+		return Snapshot{}, e
+	}
+	if e = s.protocolSection(ctx, tx, instance, &c); e != nil {
 		return Snapshot{}, e
 	}
 	c.Models, c.Keys, c.Capabilities, e = filterConfig(c.Models, c.Keys, c.Capabilities)

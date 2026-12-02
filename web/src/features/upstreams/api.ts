@@ -10,10 +10,13 @@ export interface UpstreamModelFetch {
   data: string[];
 }
 /** Default values a demo preset may seed into the create form. */
+export type WireProtocol = "openai_chat_completions" | "openai_responses";
+
 export interface UpstreamDraft {
   name?: string;
   base_url?: string;
   api_key?: string;
+  wire_protocol?: WireProtocol | null;
 }
 export interface UpstreamSource {
   type: "manual" | "hub_companion" | "system_api_key";
@@ -32,6 +35,8 @@ export interface UpstreamInput {
   kind: "api_key";
   base_url: string;
   auth_style: "bearer" | "api_key";
+  /** 固定上游线协议；null 或省略表示沿用下游端点协议。 */
+  wire_protocol?: WireProtocol | null;
   enabled: boolean;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;

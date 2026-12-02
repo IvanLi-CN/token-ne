@@ -1,6 +1,6 @@
 use super::egress;
 use crate::config::{
-    Config, DownstreamKey, MatchType, Model, PolicyAction, Upstream, UpstreamModel,
+    Config, DownstreamKey, MatchType, Model, PolicyAction, Upstream, UpstreamModel, WireProtocol,
 };
 use crate::glob;
 
@@ -139,6 +139,57 @@ pub fn candidates<'a>(
                 b.upstream.id.as_str(),
                 b.capability.upstream_model_id.as_str(),
             ))
+    });
+    pool
+}
+
+/// 下游端点要求的线协议。只有 chat 与 responses 参与转换；其余端点只接受未声明固定协议的上游。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Endpoint {
+    ChatCompletions,
+    Responses,
+    Embeddings,
+    Images,
+}
+
+impl Endpoint {
+    pub fn of(path: &str) -> Self {
+        match path {
+            "/v1/responses" => Self::Responses,
+            "/v1/embeddings" => Self::Embeddings,
+            "/v1/images/generations" | "/v1/images/edits" => Self::Images,
+            _ => Self::ChatCompletions,
+        }
+    }
+
+    pub fn protocol(self) -> Option<WireProtocol> {
+        match self {
+            Self::ChatCompletions => Some(WireProtocol::OpenaiChatCompletions),
+            Self::Responses => Some(WireProtocol::OpenaiResponses),
+            Self::Embeddings | Self::Images => None,
+        }
+    }
+}
+
+/// 在协议不匹配时把无需转换的候选排在前面；组内保持既有稳定顺序。
+pub fn candidates_for<'a>(
+    config: &'a Config,
+    model_id: &str,
+    upstream_id: Option<&str>,
+    endpoint: Endpoint,
+) -> Vec<Candidate<'a>> {
+    let mut pool = candidates(config, model_id, upstream_id);
+    let Some(downstream) = endpoint.protocol() else {
+        pool.retain(|candidate| candidate.upstream.wire_protocol.is_none());
+        return pool;
+    };
+    pool.sort_by_key(|candidate| {
+        u8::from(
+            candidate
+                .upstream
+                .wire_protocol
+                .is_some_and(|protocol| protocol != downstream),
+        )
     });
     pool
 }
