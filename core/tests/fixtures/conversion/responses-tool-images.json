@@ -1,0 +1,240 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "stream": true,
+  "instructions": "You are a coding agent. Keep responses concise.",
+  "input": [
+    {
+      "type": "reasoning",
+      "summary": [
+        {
+          "type": "summary_text",
+          "text": "prior reasoning"
+        }
+      ],
+      "content": [
+        {
+          "type": "reasoning_text",
+          "text": "prior reasoning"
+        }
+      ]
+    },
+    {
+      "type": "reasoning",
+      "summary": [
+        {
+          "type": "summary_text",
+          "text": "prior reasoning"
+        }
+      ],
+      "content": [
+        {
+          "type": "reasoning_text",
+          "text": "prior reasoning"
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "chatcmpl-tool-8a211272e41f1def",
+      "name": "read",
+      "arguments": "{}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "chatcmpl-tool-8a211272e41f1def",
+      "output": [
+        {
+          "type": "input_text",
+          "text": "Read image file"
+        },
+        {
+          "type": "input_image",
+          "detail": "auto",
+          "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "chatcmpl-tool-ab2cd83e7ddc321f",
+      "name": "read",
+      "arguments": "{}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "chatcmpl-tool-ab2cd83e7ddc321f",
+      "output": [
+        {
+          "type": "input_text",
+          "text": "Read image file"
+        },
+        {
+          "type": "input_image",
+          "detail": "auto",
+          "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "chatcmpl-tool-ada38a5fdcc34314",
+      "name": "read",
+      "arguments": "{}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "chatcmpl-tool-ada38a5fdcc34314",
+      "output": [
+        {
+          "type": "input_text",
+          "text": "Read image file"
+        },
+        {
+          "type": "input_image",
+          "detail": "auto",
+          "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "chatcmpl-tool-b82adf6c1cb06bbd",
+      "name": "read",
+      "arguments": "{}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "chatcmpl-tool-b82adf6c1cb06bbd",
+      "output": [
+        {
+          "type": "input_text",
+          "text": "Read image file"
+        },
+        {
+          "type": "input_image",
+          "detail": "auto",
+          "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "chatcmpl-tool-97c37850ad2e673a",
+      "name": "read",
+      "arguments": "{}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "chatcmpl-tool-97c37850ad2e673a",
+      "output": [
+        {
+          "type": "input_text",
+          "text": "Read image file"
+        },
+        {
+          "type": "input_image",
+          "detail": "auto",
+          "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "name": "read",
+      "description": "Use `read` for static web; browser only if needed.\n\nPut line ranges in `path`, never a separate range/offset/limit parameter:\n- `{\"path\":\"notes.txt:450-455\"}` reads lines 450-455; `{\"path\":\"notes.txt:-5\"}` reads the last 5.\n- Include the selector on every ranged call; repeating a bare path does not advance through the file.\n\nPath suffixes:\n- :50 line 50; :50- from line 50 on; :50-200 inclusive; :50+150 counts lines; :-60 last 60.\n- Commas join ranges (:5-16,960-973) or individual lines (:19,59).\n- A single non-raw range also shows 1 line before and 3 after (:50-80 shows 49-83).\n- Non-raw reads (comma lists too) may add the open/close line of a cut block; only :raw stays exact.\n- :raw verbatim (skips folding and the display-width limit); combine :2-4:raw or :raw:2-4 for exactly those lines.\n\nSources:\n- Bare code: declarations only; re-read ONLY footer-named omissions, NEVER guess `..`/`…`.\n- Directory: complete root; child listings cap at 12 (`… N more`), read child; page via :N-M/:-N.\n- URLs: reader text/markdown, :raw original HTML; bare host:port needs trailing slash.\n- PDF/DOCX/PPTX/XLSX/EPUB: extracted text; notebooks: editable cells; images: decoded inline.\n- Also, with selectors in help://read/sources (read it before first use):\n  - SQLite, archives (ZIP, TAR, 7z, RAR and more), JSON/JSONL by jq filter, executable metadata, video, SVG as image, merge conflicts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "i": {
+            "type": "string",
+            "description": "concise intent"
+          },
+          "path": {
+            "type": "string",
+            "description": "Local path, internal URI, or URL; selectors inline."
+          }
+        },
+        "required": [
+          "path",
+          "i"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "bash",
+      "description": "Persistent bash 5.3.\nEach call starts in the session cwd with `set -e` off; `pty` = interactive.\nInternal URIs work as paths for builtins/coreutils, redirects, globs.\nIn-process builtins, ahead of PATH: ast-grep, awk, b2sum, base32, base64, basename, cat, chmod, cksum, cmp, column, combine, comm, cp, cut, date, dd, df, diff, direnv, dirname, du, entr, env, errno, fd, file, find, flock, fold, fswatch, grep, head, hostname, id, ifne, isutf8, jq, ln, ls, lsof, md5, md5sum, mkdir, mktemp, mv, nl, nohup, nproc, od, open, paste, perl, pgrep, pidwait, pkill, printenv, ps, readlink, realpath, rg, rm, rmdir, rsync, say, sd, sed, seq, sg, sha1sum, sha224sum, sha256sum, sha384sum, sha512sum, shasum, sleep, sort, sponge, stat, strings, tac, tail, tar, tee, time, timeout, top, touch, tr, truncate, ts, uname, uniq, uptime, urlmap, watchexec, wc, which, whoami, xargs, xdg-open, yes.\n`async` defers finite results but keeps the deadline (default 300s); `timeout: 0` for watchers and long jobs.\n`notify` (regex; implies `async`) sends each matching output line as a follow-up while the job runs, ahead of its result. Match only lines you'd act on: too many matches switch it off.\nDon't trunc output by habit, result will be summarized and saved as an artifact.\nLong-lived services:\n- unique name; ready requires name; no async/timeout; pty defaults true.\n- ready needs log regex or port (both if given); host defaults localhost, ready.timeout 30s.\n- `notify` (regex) sends each matching output line as a follow-up while the service runs.\n- `o2ctl services add <name> <pid|%job>` adopts a job you intentionally backgrounded. NEVER adopt another tool's self-managed daemon.\n- `o2ctl services list`, `status <name>`, `logs <name> [--lines N]`, `restart <name>`, `stop <name>`, `detach <name>` (unregisters an adopted service without stopping it).\nMCP servers (ephemeral, this session):\n- `o2ctl mcp mount <name> -- <cmd> [args]` (stdio; `--cwd`, `--env K=V`) or `--url <url> [--header 'K: V'] [--token T]`; `--replace` swaps a mount. Its tools are announced once mounted. An OAuth server opens its login page for the user; the call waits for the login.\n- `o2ctl mcp mount <name>` connects a configured but disabled server; `o2ctl mcp unmount|status|reconnect <name>`, `o2ctl mcp list`.\nNon-`pty` calls still running after 60s (or 1s before `timeout`, if sooner) usually move to background job `bg_N` and keep running to `timeout`.\nNo backgrounding when the client terminal runs the command or the job cap is reached.\nThe result arrives automatically as a follow-up message. NEVER poll.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "i": {
+            "type": "string",
+            "description": "concise intent"
+          },
+          "command": {
+            "type": "string"
+          },
+          "timeout": {
+            "type": "number",
+            "description": "timeout in seconds; 0 disables the command deadline; nonzero values are clamped to 1-3600"
+          },
+          "pty": {
+            "type": "boolean"
+          },
+          "async": {
+            "type": "boolean"
+          },
+          "notify": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^(?:\\s*|[A-Za-z0-9][A-Za-z0-9._-]{0,47})$",
+            "description": "starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-]"
+          },
+          "ready": {
+            "type": "object",
+            "properties": {
+              "log": {
+                "type": "string",
+                "description": "regex an output line matches once the service is ready"
+              },
+              "port": {
+                "type": "number",
+                "description": "TCP port the service accepts connections on once ready"
+              },
+              "host": {
+                "type": "string",
+                "description": "host for the port probe; default localhost (127.0.0.1 and ::1)"
+              },
+              "timeout": {
+                "type": "number",
+                "description": "seconds to wait for readiness; default 30"
+              }
+            },
+            "description": "service readiness; needs log or port",
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "command",
+          "i"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "max_output_tokens": 64000,
+  "reasoning": {
+    "effort": "max",
+    "summary": "auto"
+  },
+  "store": false,
+  "include": [
+    "reasoning.encrypted_content"
+  ],
+  "prompt_cache_key": "01a22f4a-9545-753f-b05f-2ddae3b9ed9b"
+}

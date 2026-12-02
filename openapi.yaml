@@ -4113,6 +4113,10 @@ components:
           type: [string, "null"]
           format: uuid
           description: 绑定的出站代理档案；空表示直连。
+        wire_protocol:
+          type: [string, "null"]
+          enum: [openai_chat_completions, openai_responses, null]
+          description: 上游固定的 OpenAI 线格式；null 或省略表示沿用下游端点协议。启用需要所有服务中 core 声明 protocol_conversion，否则管理 API 返回 409 core_feature_unavailable。
         capabilities_revision:
           type: integer
           minimum: 1
@@ -4166,6 +4170,10 @@ components:
           type: [string, "null"]
           format: uuid
           description: 绑定的出站代理档案；null 或省略表示直连。
+        wire_protocol:
+          type: [string, "null"]
+          enum: [openai_chat_completions, openai_responses, null]
+          description: 上游固定的 OpenAI 线格式；null 或省略表示沿用下游端点协议。
         models:
           type: array
           items:

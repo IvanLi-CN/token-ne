@@ -49,6 +49,7 @@ type fakeRepo struct {
 	queryErr          error
 	injection         *bool
 	featureStates     map[string]store.FeatureState
+	coreFeatures      map[string]bool
 }
 
 func (f *fakeRepo) Ping(context.Context) error { return f.pingErr }
@@ -57,6 +58,13 @@ func (f *fakeRepo) StreamUsageInjection(context.Context) (bool, error) {
 		return false, store.ErrNotFound
 	}
 	return *f.injection, nil
+}
+
+// coreFeatures is the fake fleet declaration used by the wire-protocol gate.
+// A missing feature reads as declared so unrelated handler tests keep working.
+func (f *fakeRepo) ServingCoresDeclare(_ context.Context, feature string) (bool, error) {
+	declared, ok := f.coreFeatures[feature]
+	return !ok || declared, nil
 }
 
 func (f *fakeRepo) SetStreamUsageInjection(_ context.Context, enabled bool, a store.Audit) error {

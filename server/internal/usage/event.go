@@ -39,8 +39,12 @@ type Event struct {
 	// produced the terminal state; a request that retried across direct and
 	// proxied candidates carries only the terminal attempt's value. Events with
 	// no upstream attempt omit both.
-	EgressMode          *string `json:"egress_mode"`
-	EgressProxyID       *string `json:"egress_proxy_id"`
+	EgressMode    *string `json:"egress_mode"`
+	EgressProxyID *string `json:"egress_proxy_id"`
+	// Conversion names the converter chosen for the terminal attempt, or stays
+	// null when the upstream wire protocol already matched the downstream
+	// endpoint. It is metadata for attribution, never request content.
+	Conversion          *string `json:"conversion"`
 	Stream              *bool   `json:"stream"`
 	HTTPStatus          *int    `json:"http_status"`
 	StatusRewrittenFrom *int    `json:"status_rewritten_from"`
@@ -264,6 +268,13 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	}
 	if e.EgressProxyID != nil && !CanonicalUUID(*e.EgressProxyID, false) {
 		return "egress_proxy_id", "must be a canonical UUID"
+	}
+	if e.Conversion != nil {
+		switch *e.Conversion {
+		case "openai_responses_to_chat", "openai_chat_to_responses":
+		default:
+			return "conversion", "invalid conversion"
+		}
 	}
 	if from := e.StatusRewrittenFrom; from != nil {
 		if *from < 100 || *from > 599 || e.HTTPStatus == nil || *from == *e.HTTPStatus {

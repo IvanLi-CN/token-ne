@@ -1,6 +1,8 @@
+use super::conversion::{self, Direction};
 use axum::body::{Body, Bytes, to_bytes};
 use memchr::memmem;
 use serde_json::Value;
+use std::borrow::Cow;
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -11,6 +13,8 @@ pub enum BodyError {
     Read,
     #[error("request requires a JSON object with model")]
     Invalid,
+    #[error("request contains fields that cannot be converted at {0}")]
+    Conversion(String),
 }
 #[derive(Clone)]
 pub struct RequestBody {
@@ -189,16 +193,56 @@ impl ProxyBody {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub(super) fn rewrite_for_attempt(
+    /// 按候选线协议准备上游路径与请求体；转换失败携带字段路径。
+    pub(super) fn prepare_for_attempt<'a>(
         &mut self,
         model: &str,
         inject_usage: bool,
-    ) -> Result<Bytes, BodyError> {
-        match self {
-            Self::Json(body) => body.rewrite_for_attempt(model, inject_usage),
-            Self::Multipart(body) => body.rewrite(model),
+        direction: Option<Direction>,
+        downstream_path: &'a str,
+    ) -> Result<PreparedRequest<'a>, BodyError> {
+        match (self, direction) {
+            (Self::Json(body), Some(direction)) => {
+                let mut value = conversion::request(&body.value, direction)
+                    .map_err(|error| BodyError::Conversion(error.param))?;
+                value["model"] = Value::String(model.into());
+                if body.stream && inject_usage {
+                    inject_stream_usage(&mut value)?;
+                }
+                let bytes = serde_json::to_vec(&value)
+                    .map(Bytes::from)
+                    .map_err(|_| BodyError::Invalid)?;
+                Ok(PreparedRequest {
+                    path: Cow::Borrowed(direction.path()),
+                    bytes,
+                })
+            }
+            (Self::Json(body), None) => Ok(PreparedRequest {
+                path: Cow::Borrowed(downstream_path),
+                bytes: body.rewrite_for_attempt(model, inject_usage)?,
+            }),
+            (Self::Multipart(_), Some(_)) => Err(BodyError::Conversion("multipart".into())),
+            (Self::Multipart(body), None) => Ok(PreparedRequest {
+                path: Cow::Borrowed(downstream_path),
+                bytes: body.rewrite(model)?,
+            }),
         }
     }
+}
+
+pub struct PreparedRequest<'a> {
+    pub path: Cow<'a, str>,
+    pub bytes: Bytes,
+}
+
+fn inject_stream_usage(value: &mut Value) -> Result<(), BodyError> {
+    let object = value.as_object_mut().ok_or(BodyError::Invalid)?;
+    let options = object
+        .entry("stream_options")
+        .or_insert_with(|| serde_json::json!({}));
+    let options = options.as_object_mut().ok_or(BodyError::Invalid)?;
+    options.entry("include_usage").or_insert(Value::Bool(true));
+    Ok(())
 }
 
 impl From<RequestBody> for ProxyBody {

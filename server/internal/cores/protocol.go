@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
 )
 
@@ -56,6 +57,7 @@ const (
 	FeatureUpstreamModelPolicy = "upstream_model_policy"
 	FeatureEgressProxy         = "egress_proxy"
 	FeatureImages              = "images"
+	FeatureProtocolConversion  = store.FeatureProtocolConversion
 )
 
 func UUID(id string, v7 bool) bool {
@@ -134,6 +136,7 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 		EgressProxies    []json.RawMessage          `json:"egress_proxies"`
 		Upstreams        []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
+			WireProtocol  json.RawMessage `json:"wire_protocol"`
 		} `json:"upstreams"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
@@ -149,13 +152,23 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	// A bound upstream needs the capability even when egress_proxies is empty:
 	// a core that ignored the binding would route direct.
 	bound := len(probe.EgressProxies) > 0
+	converted := false
 	for _, u := range probe.Upstreams {
 		if nonNullJSON(u.EgressProxyID) {
 			bound = true
 		}
+		if nonNullJSON(u.WireProtocol) {
+			converted = true
+		}
 	}
 	if bound {
 		required = append(required, FeatureEgressProxy)
+	}
+	// A declared wire protocol changes the request and response shape the core
+	// sends; a core that ignores it would speak the wrong protocol to the
+	// upstream. The value itself is never sent without the capability.
+	if converted {
+		required = append(required, FeatureProtocolConversion)
 	}
 	// The image flag is a deployment decision rather than content, so it is the
 	// only requirement read from features itself: a body that activates images

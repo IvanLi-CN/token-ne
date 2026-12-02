@@ -68,6 +68,11 @@
           "format": "uuid",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
+        "conversion": {
+          "type": ["string", "null"],
+          "enum": ["openai_responses_to_chat", "openai_chat_to_responses", null],
+          "description": "The converter chosen for the terminal attempt; null when the upstream wire protocol matched the downstream endpoint."
+        },
         "endpoint": { "type": "string", "minLength": 1, "maxLength": 256 },
         "requested_model": {
           "type": ["string", "null"],
