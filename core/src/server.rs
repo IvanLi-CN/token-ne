@@ -518,8 +518,19 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     ) {
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
-    let candidates =
-        routing::candidates(config, &resolution.model.model_id, resolution.upstream_id);
+    let endpoint = routing::Endpoint::of(parts.uri.path());
+    let candidates = routing::candidates_for(
+        config,
+        &resolution.model.model_id,
+        resolution.upstream_id,
+        endpoint,
+    );
+    if candidates.is_empty()
+        && !routing::candidates(config, &resolution.model.model_id, resolution.upstream_id)
+            .is_empty()
+    {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
+    }
     // Registration happens once auth and routing have selected a key and model,
     // so a rejected request never appears as in flight. The guard removes the
     // record on every terminal path.
@@ -651,8 +662,19 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     ) {
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
-    let candidates =
-        routing::candidates(config, &resolution.model.model_id, resolution.upstream_id);
+    let endpoint = routing::Endpoint::of(parts.uri.path());
+    let candidates = routing::candidates_for(
+        config,
+        &resolution.model.model_id,
+        resolution.upstream_id,
+        endpoint,
+    );
+    if candidates.is_empty()
+        && !routing::candidates(config, &resolution.model.model_id, resolution.upstream_id)
+            .is_empty()
+    {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
+    }
     let prompt_cache_key = body.prompt_cache_key();
     let request_id = parts
         .headers

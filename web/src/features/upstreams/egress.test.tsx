@@ -410,4 +410,25 @@ describe("upstreams egress region", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(body).toMatchObject({ egress_proxy_id: "egress-2" });
   });
+
+  it("saves a fixed upstream wire protocol", async () => {
+    let body: Record<string, unknown> | undefined;
+    mock((url, init) => {
+      if (url === "/api/upstreams/upstream-1" && init.method === "PUT") {
+        body = JSON.parse(String(init.body));
+        return response({ ...upstream, wire_protocol: "openai_chat_completions" });
+      }
+      return base()(url, init);
+    });
+    mount();
+    fireEvent.click((await screen.findAllByRole("button", { name: "编辑" }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: "编辑上游" });
+    const select = within(dialog).getByRole("combobox", { name: "上游线协议" });
+    expect(select.textContent).toContain("沿用下游");
+    fireEvent.click(select);
+    fireEvent.click(screen.getByRole("option", { name: "OpenAI Chat Completions" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存上游" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(body).toMatchObject({ wire_protocol: "openai_chat_completions" });
+  });
 });

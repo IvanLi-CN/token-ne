@@ -59,6 +59,7 @@ var proxyFieldSet = map[string]bool{"id": true, "endpoint": true, "enabled": tru
 var upstreamFieldSet = map[string]bool{
 	"id": true, "name": true, "base_url": true, "auth_style": true, "api_key": true, "enabled": true,
 	"connect_timeout_ms": true, "first_byte_timeout_ms": true, "idle_timeout_ms": true, "egress_proxy_id": true,
+	"wire_protocol": true,
 }
 
 type snapshotRoute struct {
@@ -209,6 +210,9 @@ func ValidateSnapshot(body []byte) error {
 	if err := validateEgress(envelope); err != nil {
 		return err
 	}
+	if err := validateProtocols(envelope); err != nil {
+		return err
+	}
 
 	seenPolicies := map[string]bool{}
 	for i, policy := range policies {
@@ -322,6 +326,32 @@ func unmarshalObject(item map[string]json.RawMessage, dst any) error {
 		return err
 	}
 	return json.Unmarshal(raw, dst)
+}
+
+// validateProtocols mirrors the core's wire-protocol rules: a non-null value
+// must be one of the two converters and requires features.protocol_conversion
+// in the same body. A core that ignored the field would speak the downstream
+// protocol to an upstream expecting another one.
+func validateProtocols(envelope snapshotEnvelope) error {
+	active, _ := featureTrue(envelope.Features, FeatureProtocolConversion)
+	for i, item := range envelope.Upstreams {
+		raw, ok := item["wire_protocol"]
+		if !ok || !nonNullJSON(raw) {
+			continue
+		}
+		path := fmt.Sprintf("upstreams[%d].wire_protocol", i)
+		var protocol string
+		if err := json.Unmarshal(raw, &protocol); err != nil {
+			return snapshotReject(path, "must be a string or null")
+		}
+		if protocol != "openai_chat_completions" && protocol != "openai_responses" {
+			return snapshotReject(path, "must be openai_chat_completions or openai_responses")
+		}
+		if !active {
+			return snapshotReject(path, "feature must be true when an upstream declares a wire protocol")
+		}
+	}
+	return nil
 }
 
 // validateEgress mirrors the core's egress rules so the publisher never sends a
@@ -485,6 +515,11 @@ func validateSchemaOneEnvelope(envelope snapshotEnvelope) error {
 	if len(envelope.UpstreamPolicies) > 0 {
 		if err := requireFeatureTrue(envelope.Features, FeatureUpstreamModelPolicy, "features."+FeatureUpstreamModelPolicy); err != nil {
 			return err
+		}
+	}
+	for i, item := range envelope.Upstreams {
+		if raw, ok := item["wire_protocol"]; ok && nonNullJSON(raw) {
+			return snapshotReject(fmt.Sprintf("upstreams[%d].wire_protocol", i), "a schema 1 snapshot must not carry a wire protocol")
 		}
 	}
 	models := map[string]bool{}

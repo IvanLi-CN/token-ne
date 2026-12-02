@@ -37,6 +37,7 @@ import {
   type UpstreamDraft,
   type UpstreamUpdate,
   upstreamsApi,
+  type WireProtocol,
 } from "./api";
 
 import {
@@ -59,6 +60,7 @@ function editable(upstream: Upstream): UpstreamUpdate {
     kind: upstream.kind,
     base_url: upstream.base_url,
     auth_style: upstream.auth_style,
+    wire_protocol: upstream.wire_protocol ?? null,
     enabled: upstream.enabled,
     egress_proxy_id: upstream.egress_proxy_id ?? null,
     models: upstream.models,
@@ -90,6 +92,9 @@ function UpstreamEditor({
   });
   // 直连是默认值；选中档案后保存提交 egress_proxy_id。
   const [egressProxyId, setEgressProxyId] = useState(upstream?.egress_proxy_id ?? "");
+  const [wireProtocol, setWireProtocol] = useState<WireProtocol | "">(
+    upstream?.wire_protocol ?? "",
+  );
   const egressProxies = useQuery({
     queryKey: queryKeys.egressProxies,
     queryFn: ({ signal }) => egressApi.list(signal),
@@ -249,6 +254,7 @@ function UpstreamEditor({
       kind: "api_key",
       base_url: String(data.get("base_url")),
       auth_style: data.get("auth_style") === "api_key" ? "api_key" : "bearer",
+      wire_protocol: wireProtocol || null,
       enabled: state.enabled,
       egress_proxy_id: egressProxyId || null,
       models: capabilities,
@@ -381,6 +387,25 @@ function UpstreamEditor({
                 value={upstream?.auth_style ?? "bearer"}
                 readOnly
               />
+              <Field
+                label="上游线协议"
+                hint="未声明时沿用下游端点协议；声明固定协议后由 core 转换请求、响应与 SSE。"
+              >
+                <Select
+                  name="wire_protocol"
+                  label="上游线协议"
+                  value={wireProtocol}
+                  options={[
+                    { value: "", label: "沿用下游（未声明）" },
+                    { value: "openai_chat_completions", label: "OpenAI Chat Completions" },
+                    { value: "openai_responses", label: "OpenAI Responses" },
+                  ]}
+                  onValueChange={(next) => {
+                    setWireProtocol(next as WireProtocol | "");
+                    setDirty(true);
+                  }}
+                />
+              </Field>
               <Field
                 label={upstream ? "替换 API Key" : "API Key"}
                 hint={
@@ -520,14 +545,25 @@ function UpstreamEditor({
                 ` ${saveFailure.created.map((modelId) => `「${modelId}」`).join("、")}`}
             </p>
           )}
-          {error instanceof ApiError && error.status === 409 && upstream && (
-            <div className="grid justify-items-start gap-2">
-              <p className="muted">能力版本已过期；重新加载服务器当前内容后再合并草稿。</p>
-              <Button variant="secondary" onClick={() => void reloadCapabilities()}>
-                重新加载最新能力
-              </Button>
-            </div>
-          )}
+          {error instanceof ApiError &&
+            error.status === 409 &&
+            error.code === "core_feature_unavailable" && (
+              <p role="alert" className="text-sm text-[var(--warning)]">
+                服务中仍有 core 未声明 protocol_conversion。请先把全部 core
+                升级到支持协议转换的版本，再启用固定线协议。
+              </p>
+            )}
+          {error instanceof ApiError &&
+            error.status === 409 &&
+            error.code !== "core_feature_unavailable" &&
+            upstream && (
+              <div className="grid justify-items-start gap-2">
+                <p className="muted">能力版本已过期；重新加载服务器当前内容后再合并草稿。</p>
+                <Button variant="secondary" onClick={() => void reloadCapabilities()}>
+                  重新加载最新能力
+                </Button>
+              </div>
+            )}
           {reloadNote && (
             <p role="status" className="text-sm text-[var(--warning)]">
               {reloadNote}
