@@ -142,9 +142,15 @@ export const gmStore: KeyValueStore = {
     return typeof value === "string" && value.length > 0 ? value : null;
   },
   set(key, value) {
+    if (typeof GM_setValue !== "function") {
+      throw new Error("当前脚本管理器未提供 GM_setValue，无法保存设置。");
+    }
     GM_setValue(key, value);
   },
   remove(key) {
+    if (typeof GM_setValue !== "function") {
+      throw new Error("当前脚本管理器未提供 GM_setValue，无法清除设置。");
+    }
     GM_setValue(key, "");
   },
 };

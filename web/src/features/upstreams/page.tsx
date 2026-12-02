@@ -79,6 +79,16 @@ function asHandoffRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function asHandoffCapability(value: unknown): value is Capability {
+  const record = asHandoffRecord(value);
+  return Boolean(
+    record &&
+      typeof record.upstream_model_id === "string" &&
+      typeof record.model_id === "string" &&
+      typeof record.enabled === "boolean",
+  );
+}
+
 const timeouts = [
   ["connect_timeout_ms", "连接超时（ms）", 600000, 10000],
   ["first_byte_timeout_ms", "首字节超时（ms）", 3600000, 90000],
@@ -781,7 +791,9 @@ export default function UpstreamsPage() {
           typeof payload.base_url !== "string" ||
           typeof payload.api_key !== "string" ||
           !Array.isArray(payload.capabilities) ||
-          !Array.isArray(payload.candidates)
+          !payload.capabilities.every(asHandoffCapability) ||
+          !Array.isArray(payload.candidates) ||
+          !payload.candidates.every((candidate) => typeof candidate === "string")
         ) {
           setHandoffError("HUB Companion 返回的预填信息不完整。");
           return;
