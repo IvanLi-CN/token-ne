@@ -270,7 +270,7 @@ function SubscriptionForm({
         title={subscription ? "编辑代理订阅" : "新增代理订阅"}
         description={
           subscription
-            ? "URL 是凭据，编辑页聚焦后原样显示，失焦隐藏；保存后列表仍只显示脱敏值。"
+            ? "URL 是凭据，编辑页不会读取完整 URL；留空保存保留原值。显式显示/复制请在订阅列表操作。"
             : "URL 只写不读；可先验证并预览节点，保存后由全局计划任务按 cron 刷新。"
         }
         actions={<BackLink />}

@@ -252,6 +252,13 @@ describe("proxy import formats", () => {
   });
 });
 
+it("drops upstream bindings to egress profiles removed by a preset", () => {
+  for (const preset of ["empty", "subscriptions-only"]) {
+    const state = createDemoState("proxy", preset, share);
+    expect(state.upstreams.every((upstream) => upstream.egress_proxy_id === null)).toBe(true);
+  }
+});
+
 describe("proxy import identity", () => {
   it("deduplicates by node identity instead of display name", () => {
     const state = createDemoState("proxy", "empty", share);
@@ -271,14 +278,28 @@ describe("proxy import identity", () => {
     expect(second).toMatchObject({ imported: 0, skipped: 2, rejected: 0 });
   });
 
-  it("does not treat the same display name as the same node", () => {
+  it("rejects a display name already used by an existing proxy", () => {
     const state = createDemoState("proxy", "empty", share);
     commitProxyImport(state, "vless://demo-scene@one.demo-scene.invalid:443#demo-scene-shared");
     const result = commitProxyImport(
       state,
       "vless://demo-scene@two.demo-scene.invalid:443#demo-scene-shared",
     );
-    expect(result).toMatchObject({ imported: 1, skipped: 0 });
+    expect(result).toMatchObject({ imported: 0, skipped: 0, rejected: 1 });
+    expect(result.entries[0]).toMatchObject({ status: "invalid", code: "conflict" });
+  });
+
+  it("rejects duplicate display names inside one import", () => {
+    const state = createDemoState("proxy", "empty", share);
+    const result = commitProxyImport(
+      state,
+      [
+        "vless://demo-scene@one.demo-scene.invalid:443#demo-scene-shared",
+        "vless://demo-scene@two.demo-scene.invalid:443#demo-scene-shared",
+      ].join("\n"),
+    );
+    expect(result).toMatchObject({ imported: 1, skipped: 0, rejected: 1 });
+    expect(result.entries[1]).toMatchObject({ status: "invalid", code: "duplicate_name" });
   });
 
   it("separates nodes by transport options", () => {

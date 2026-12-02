@@ -346,7 +346,6 @@ describe("system proxy page", () => {
 
   it("creates a subscription and sends an explicitly cleared URL on edit", async () => {
     const bodies: Record<string, unknown>[] = [];
-    let revealCount = 0;
     mock((url, init) => {
       if (url === "/api/proxy-subscriptions" && init.method === "POST") {
         const body = JSON.parse(String(init.body));
@@ -358,15 +357,9 @@ describe("system proxy page", () => {
         bodies.push(body);
         return response(subscription({ ...body }));
       }
-      if (url === "/api/proxy-subscriptions/subscription-1/url") {
-        revealCount += 1;
-        return response({
-          url: revealCount === 1 ? fullURL : "https://refetched.example.test/sub?token=rotated",
-        });
-      }
       return base()(url, init);
     });
-    const { client, router } = mount();
+    const { router } = mount();
     fireEvent.click(await screen.findByRole("button", { name: "新增订阅" }));
     await screen.findByRole("heading", { name: "新增代理订阅" });
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "XP 新订阅" } });
@@ -390,8 +383,7 @@ describe("system proxy page", () => {
     expect(urlInput.type).toBe("password");
     fireEvent.focus(urlInput);
     expect(urlInput.type).toBe("text");
-    await client.invalidateQueries({ queryKey: ["proxy-subscription-url", "subscription-1"] });
-    await waitFor(() => expect(urlInput.value).toBe(""));
+    expect(urlInput.value).toBe("");
     const nodes = await screen.findByRole("table", { name: "订阅节点" });
     expect(within(nodes).getByText("东京 01")).toBeTruthy();
     expect(within(nodes).getByText("大阪 03")).toBeTruthy();

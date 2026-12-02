@@ -53,7 +53,12 @@ from egress_proxies where source='manual' and node_key is null`)
 			item.node.Credentials = json.RawMessage(plain)
 			item.node.HasCredentials = true
 		}
-		if _, err := s.Pool.Exec(ctx, "update egress_proxies set node_key=$2 where id=$1 and node_key is null", item.id, proxyimport.Identity(item.node)); err != nil {
+		if _, err := s.Pool.Exec(ctx, `update egress_proxies set node_key=$2
+			where id=$1 and node_key is null
+			  and protocol=$3 and server=$4 and port=$5 and transport=$6::jsonb and tls=$7::jsonb
+			  and credentials_ciphertext is not distinct from $8 and credentials_nonce is not distinct from $9`,
+			item.id, proxyimport.Identity(item.node), item.node.Protocol, item.node.Server, item.node.Port,
+			string(item.node.Transport), string(item.node.TLS), item.ciphertext, item.nonce); err != nil {
 			// A legacy duplicate must not prevent startup; leave it NULL and make
 			// the collision visible to operators for manual reconciliation.
 			if normalized := normalize(err); normalized == ErrConflict || normalized == ErrEgressProfileDuplicate {

@@ -286,6 +286,9 @@ func TestEgressProxyCRUD(t *testing.T) {
 	if strings.Contains(string(e.repo.lastAudit.Payload), "password") {
 		t.Fatalf("audit payload leaked credentials: %s", e.repo.lastAudit.Payload)
 	}
+	if !strings.Contains(string(e.repo.lastAudit.Payload), `"source":"manual"`) || !strings.Contains(string(e.repo.lastAudit.Payload), `"source_state":"active"`) {
+		t.Fatalf("audit payload lacks source metadata: %s", e.repo.lastAudit.Payload)
+	}
 	p, err := e.repo.EgressProxy(context.Background(), e.repo.order[0])
 	if err != nil || len(p.Ciphertext) == 0 || len(p.Nonce) != 12 {
 		t.Fatalf("stored credentials: %+v %v", p, err)
@@ -328,6 +331,22 @@ func TestEgressProxyCRUD(t *testing.T) {
 	}
 	if w = request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+id, ""); w.Code != 404 {
 		t.Fatalf("delete twice: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestMissingSubscriptionNodeCanBeDeleted(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	missing := store.EgressProxy{ID: uuid.NewString(), Name: "missing-node", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "missing"}
+	active := store.EgressProxy{ID: uuid.NewString(), Name: "active-node", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "active"}
+	e.repo.proxies[missing.ID] = missing
+	e.repo.proxies[active.ID] = active
+	if w := request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+active.ID, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_managed") {
+		t.Fatalf("active subscription delete: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+missing.ID, ""); w.Code != 204 {
+		t.Fatalf("missing subscription delete: %d %s", w.Code, w.Body.String())
 	}
 }
 

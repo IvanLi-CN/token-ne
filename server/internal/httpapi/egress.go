@@ -217,13 +217,15 @@ func validateEgressInput(in egressInput) (egressTransport, egressTLS, []Detail) 
 			// SplitHTTPConfig.Build runs these checks after the renderer decodes
 			// the stored object; accepting a value here would persist a profile
 			// that can never be reconciled.
-			if _, err := xray.NormalizeXHTTPExtra(transport.Mode, transport.Extra); err != nil {
+			if normalized, err := xray.NormalizeXHTTPExtra(transport.Mode, transport.Extra); err != nil {
 				var validation *xray.ValidationError
 				if errors.As(err, &validation) {
 					details = append(details, Detail{Path: validation.Path, Reason: validation.Reason})
 				} else {
 					details = append(details, Detail{Path: "transport.extra", Reason: "is invalid"})
 				}
+			} else {
+				transport.Extra = normalized
 			}
 		} else {
 			if transport.Mode != "" {
@@ -386,6 +388,7 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 	previous := store.EgressProxy{}
 	if create {
 		p.ID = uuid.NewString()
+		p.Source, p.SourceState = "manual", "active"
 		action, status = "egress_proxy.create", 201
 	} else {
 		id := r.PathValue("proxy_id")
@@ -396,6 +399,7 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		previous = old
 		p.ID = id
+		p.Source, p.SourceState = old.Source, old.SourceState
 		if old.Source == "subscription" && (in.Protocol != old.Protocol || trimmedEgressServer(in.Server) != old.Server || in.Port != old.Port || in.Transport.present || in.TLS.present || in.Credentials.present) {
 			fail(w, r, 422, "egress_profile_read_only", "subscription-managed connection fields are read-only", detail("protocol", "only name and enabled may change"))
 			return
@@ -536,7 +540,7 @@ func (a *API) deleteEgressProxy(w http.ResponseWriter, r *http.Request) {
 	if p, e := a.repo.EgressProxy(r.Context(), id); e != nil {
 		a.egressError(w, r, e)
 		return
-	} else if p.Source == "subscription" {
+	} else if p.Source == "subscription" && p.SourceState != "missing" {
 		fail(w, r, 409, "egress_profile_managed", "a subscription-managed profile cannot be deleted individually", nil)
 		return
 	}

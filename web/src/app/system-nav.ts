@@ -110,7 +110,8 @@ export interface NavigationDestination {
  * 系统子导航的 active 规则：锚点同时接受正常 hash 匹配和订阅编辑路由前缀，
  * 桌面树与移动树共用同一事实来源。
  */
-export function systemChildActive(href: string, pathname: string, hash: string): boolean {
+export function systemChildActive(href: string, rawPathname: string, hash: string): boolean {
+  const pathname = rawPathname.length > 1 ? rawPathname.replace(/\/+$/, "") : rawPathname;
   const [path, target = ""] = href.split("#");
   const hashMatch = pathname === path && (target ? hash === `#${target}` : hash === "");
   if (path === "/system/proxy" && target === "subscriptions") {

@@ -83,7 +83,6 @@ func (r *subscriptionRepo) DeleteProxySubscription(_ context.Context, id string,
 		return store.ErrNotFound
 	}
 	delete(r.subs, id)
-	delete(r.tasks, store.ProxySubscriptionTaskKey())
 	return nil
 }
 
@@ -365,6 +364,9 @@ func TestProxySubscriptionCRUD(t *testing.T) {
 	contract(t, "/api/proxy-subscriptions/{subscription_id}/url", "GET", w)
 	if w = request(h, cfg, cookie, "DELETE", "/api/proxy-subscriptions/"+id, ""); w.Code != 204 {
 		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	if w = request(h, cfg, cookie, "GET", "/api/scheduled-tasks", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "proxy.subscription.refresh") {
+		t.Fatalf("delete removed global task: %d %s", w.Code, w.Body.String())
 	}
 }
 

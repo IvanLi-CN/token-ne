@@ -2339,6 +2339,7 @@ create table egress_proxies (
 create unique index egress_proxies_subscription_node
   on egress_proxies (subscription_id, node_key)
   where source = 'subscription' and node_key is not null;
+create index egress_proxies_subscription on egress_proxies (subscription_id);
 create unique index egress_proxies_manual_node
   on egress_proxies (node_key)
   where source = 'manual' and node_key is not null;

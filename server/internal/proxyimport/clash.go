@@ -227,6 +227,9 @@ func clashCredentials(protocol string, raw map[string]any) credentials {
 func clashTransport(raw map[string]any) (transport, *Issue) {
 	network := strings.ToLower(strings.TrimSpace(scalarString(raw["network"])))
 	xhttpOpts := mapValue(raw["xhttp-opts"])
+	if raw["xhttp-opts"] != nil && xhttpOpts == nil {
+		return transport{}, issuef(CodeInvalidTransport, `"xhttp-opts" must be a mapping`)
+	}
 	switch network {
 	case "", "tcp", "raw", "ws", "grpc", "httpupgrade", "http-upgrade", "xhttp", "splithttp", "split-http":
 	default:
@@ -239,6 +242,9 @@ func clashTransport(raw map[string]any) (transport, *Issue) {
 		network = "xhttp"
 	}
 	wsOpts := mapValue(raw["ws-opts"])
+	if raw["ws-opts"] != nil && wsOpts == nil {
+		return transport{}, issuef(CodeInvalidTransport, `"ws-opts" must be a mapping`)
+	}
 	if network == "" && boolValue(wsOpts["v2ray-http-upgrade"]) {
 		network = "ws"
 	}
@@ -279,6 +285,9 @@ func clashTransport(raw map[string]any) (transport, *Issue) {
 	case "grpc":
 		tr.Network = "grpc"
 		opts := mapValue(raw["grpc-opts"])
+		if raw["grpc-opts"] != nil && opts == nil {
+			return transport{}, issuef(CodeInvalidTransport, `"grpc-opts" must be a mapping`)
+		}
 		tr.Host = scalarString(opts["authority"])
 		tr.ServiceName = firstNonEmpty(
 			scalarString(opts["grpc-service-name"]),

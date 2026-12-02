@@ -341,7 +341,7 @@ func TestRenderExistingTransportsUnchanged(t *testing.T) {
 		{"tcp", `{"network":"tcp"}`, `{"mode":"none"}`, "tcp", ""},
 		{"ws", `{"network":"ws","host":"cdn.example.test","path":"/ws"}`, `{"mode":"tls","server_name":"cdn.example.test"}`, "websocket", "tls"},
 		{"grpc", `{"network":"grpc","host":"cdn.example.test","service_name":"svc"}`, `{"mode":"tls","server_name":"cdn.example.test"}`, "grpc", "tls"},
-		{"httpupgrade", `{"network":"httpupgrade","host":"cdn.example.test","path":"/up"}`, `{"mode":"tls","server_name":"cdn.example.test"}`, "httpupgrade", "tls"},
+		{"httpupgrade", `{"network":"httpupgrade","host":"cdn.example.test","path":"/up","headers":{"X-Test":"1"}}`, `{"mode":"tls","server_name":"cdn.example.test"}`, "httpupgrade", "tls"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

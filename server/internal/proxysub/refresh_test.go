@@ -2,6 +2,7 @@ package proxysub
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -25,6 +26,9 @@ type refreshFakeStore struct {
 	runStarts    int
 	taskFinishes int
 	auditIDs     []string
+	renewErr     error
+	renewCalls   int
+	renewFailAt  int
 }
 
 func (f *refreshFakeStore) ProxySubscription(context.Context, string) (store.ProxySubscription, error) {
@@ -58,6 +62,10 @@ func (f *refreshFakeStore) FinishScheduledTask(_ context.Context, _ string, _ bo
 	return nil
 }
 func (f *refreshFakeStore) RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error {
+	f.renewCalls++
+	if f.renewFailAt > 0 && f.renewCalls == f.renewFailAt {
+		return f.renewErr
+	}
 	return nil
 }
 func (f *refreshFakeStore) ClaimScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error) {
@@ -157,6 +165,66 @@ func TestManualRefreshPreservesSchedule(t *testing.T) {
 	}
 	if repo.nextRunAt == nil || !repo.nextRunAt.Equal(next) {
 		t.Fatalf("manual refresh moved schedule: got %v want %v", repo.nextRunAt, next)
+	}
+}
+
+func TestManualRefreshPreservesDueSlot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(testVLESS))
+	}))
+	defer server.Close()
+	due := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	repo := &refreshFakeStore{
+		sub:    store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 3600, Enabled: true},
+		rawURL: server.URL,
+		task:   store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), CronExpression: "0 * * * *", IntervalSeconds: 3600, Enabled: true, NextRunAt: &due},
+	}
+	service := &Service{Store: repo, AllowPrivate: true}
+	if _, err := service.Refresh(context.Background(), "sub-1", store.Audit{}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.nextRunAt == nil || !repo.nextRunAt.Equal(due) {
+		t.Fatalf("manual refresh consumed due slot: got %v want %v", repo.nextRunAt, due)
+	}
+}
+
+func TestRefreshRejectsEmptySubscription(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("captive portal"))
+	}))
+	defer server.Close()
+	repo := &refreshFakeStore{sub: store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 3600, Enabled: true}, rawURL: server.URL}
+	service := &Service{Store: repo, AllowPrivate: true}
+	_, err := service.Refresh(context.Background(), "sub-1", store.Audit{})
+	if Code(err) != "proxy_subscription_parse_failed" || repo.applied {
+		t.Fatalf("empty/parse failure = %q applied=%v", Code(err), repo.applied)
+	}
+}
+
+func TestRefreshAllStopsWhenLeaseIsLost(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(testVLESS))
+	}))
+	defer server.Close()
+	now := time.Now()
+	repo := &refreshFakeStore{
+		sub:         store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 300, Enabled: true},
+		rawURL:      server.URL,
+		renewErr:    errors.New("lease lost"),
+		renewFailAt: 2,
+		task:        store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), CronExpression: "*/5 * * * *", IntervalSeconds: 300, Enabled: true, LastStartedAt: &now},
+		subs: []store.ProxySubscription{
+			{ID: "sub-1", Name: "XP", IntervalSeconds: 300, Enabled: true},
+			{ID: "sub-2", Name: "Backup", IntervalSeconds: 300, Enabled: true},
+		},
+	}
+	service := &Service{Store: repo, AllowPrivate: true}
+	result, err := service.RefreshAll(context.Background(), store.Audit{})
+	if Code(err) != "proxy_subscription_batch_failed" {
+		t.Fatalf("batch error = %v", err)
+	}
+	if repo.appliedCount != 1 || result.Run.Status != "failed" {
+		t.Fatalf("lease loss applied=%d status=%q", repo.appliedCount, result.Run.Status)
 	}
 }
 

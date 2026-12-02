@@ -145,7 +145,7 @@ func (s *Store) UpdateScheduledTaskSchedule(ctx context.Context, key, cron strin
 			next = &value
 		}
 		updated, err := scanScheduledTask(tx.QueryRow(ctx, `
-update scheduled_tasks set cron_expression=$2,interval_seconds=$3,next_run_at=$4,updated_at=now()
+update scheduled_tasks set cron_expression=$2,interval_seconds=$3,next_run_at=$4,updated_at=clock_timestamp()
 where key=$1 returning `+scheduledTaskColumns, key, cron, interval, next))
 		if err != nil {
 			return err

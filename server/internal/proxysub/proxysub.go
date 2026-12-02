@@ -117,15 +117,22 @@ func (s *Service) refresh(ctx context.Context, sub store.ProxySubscription, trig
 	audit.Payload, _ = json.Marshal(map[string]string{"trigger": trigger})
 	run, err := s.Store.StartScheduledTaskRun(ctx, taskKey, trigger)
 	if err != nil {
-		next := s.nextRun(task, trigger, false, time.Now())
+		next := task.NextRunAt
+		if trigger == "scheduled" {
+			next = s.nextRun(task, trigger, false, time.Now())
+		}
 		message := "scheduled task run could not be started"
 		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
 		return RefreshResult{}, err
 	}
 	result, format, refreshErr := s.refreshOne(ctx, sub, trigger, audit)
-	now := time.Now()
 	success := refreshErr == nil
-	next := s.nextRun(task, trigger, success, now)
+	// A single-subscription manual run must leave the global schedule alone: an
+	// already-due slot still belongs to the batch refresh for other subscriptions.
+	next := task.NextRunAt
+	if trigger == "scheduled" {
+		next = s.nextRun(task, trigger, success, time.Now())
+	}
 	var lastError *string
 	if refreshErr != nil {
 		message := refreshErr.Error()

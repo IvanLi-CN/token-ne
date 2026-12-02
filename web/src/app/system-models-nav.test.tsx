@@ -166,6 +166,9 @@ describe("model navigation", () => {
     await router.navigate("/system/proxy/subscriptions/new");
     await screen.findByRole("heading", { name: "新增代理订阅" });
     await waitFor(() => expect(subscriptionLink.getAttribute("aria-current")).toBe("location"));
+    await router.navigate("/system/proxy/subscriptions/new/");
+    await screen.findByRole("heading", { name: "新增代理订阅" });
+    await waitFor(() => expect(subscriptionLink.getAttribute("aria-current")).toBe("location"));
     fireEvent.click(screen.getByRole("button", { name: "打开导航菜单" }));
     const drawer = await screen.findByRole("dialog", { name: "token-ne" });
     expect(within(drawer).getByRole("link", { name: "订阅" }).getAttribute("aria-current")).toBe(

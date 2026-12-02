@@ -496,6 +496,21 @@ func TestParseClashRejections(t *testing.T) {
 			"proxies:\n  - name: v\n    type: vless\n    server: a.example.com\n    port: 443\n    uuid: " + testUUID1 + "\n    network: ws\n    xhttp-opts:\n      path: /x\n",
 			CodeInvalidTransport,
 		},
+		{
+			"xhttp-opts not a mapping",
+			"proxies:\n  - name: v\n    type: vless\n    server: a.example.com\n    port: 443\n    uuid: " + testUUID1 + "\n    network: xhttp\n    xhttp-opts: /x\n",
+			CodeInvalidTransport,
+		},
+		{
+			"ws-opts not a mapping",
+			"proxies:\n  - name: v\n    type: vless\n    server: a.example.com\n    port: 443\n    uuid: " + testUUID1 + "\n    network: ws\n    ws-opts: nope\n",
+			CodeInvalidTransport,
+		},
+		{
+			"grpc-opts not a mapping",
+			"proxies:\n  - name: v\n    type: vless\n    server: a.example.com\n    port: 443\n    uuid: " + testUUID1 + "\n    network: grpc\n    grpc-opts: nope\n",
+			CodeInvalidTransport,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

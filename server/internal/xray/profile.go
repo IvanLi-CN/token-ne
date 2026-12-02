@@ -263,7 +263,7 @@ func decodeOptions(p Profile) (TransportOption, TLSOption, error) {
 	if tr.Network != "ws" && tr.Network != "httpupgrade" && tr.Network != "xhttp" && tr.Path != "" {
 		return tr, tls, invalid("transport.path", `is only supported for "ws", "httpupgrade" and "xhttp"`)
 	}
-	if tr.Network != "ws" && len(tr.Headers) > 0 {
+	if tr.Network != "ws" && tr.Network != "httpupgrade" && len(tr.Headers) > 0 {
 		return tr, tls, invalid("transport.headers", `is only supported for "ws"`)
 	}
 	if tr.Network == "tcp" && tr.Host != "" {

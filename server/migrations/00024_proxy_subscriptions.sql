@@ -48,6 +48,8 @@ create unique index egress_proxies_subscription_node
   on egress_proxies (subscription_id, node_key)
   where source = 'subscription' and node_key is not null;
 
+create index egress_proxies_subscription on egress_proxies (subscription_id);
+
 create unique index egress_proxies_manual_node
   on egress_proxies (node_key)
   where source = 'manual' and node_key is not null;
@@ -97,6 +99,7 @@ drop table if exists scheduled_task_runs;
 drop table if exists scheduled_tasks;
 drop index if exists egress_proxies_manual_node;
 drop index if exists egress_proxies_subscription_node;
+drop index if exists egress_proxies_subscription;
 alter table egress_proxies drop constraint if exists egress_proxies_missing_disabled;
 alter table egress_proxies drop constraint if exists egress_proxies_manual_active;
 alter table egress_proxies drop constraint if exists egress_proxies_source_owner;

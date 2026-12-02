@@ -39,8 +39,8 @@ async function copyText(value: string): Promise<void> {
 }
 
 /**
- * The list carries a domain-masked URL. Hovering or clicking the masked link
- * opens a small interactive panel; the full URL is fetched only then and stays
+ * The list carries a domain-masked URL. Clicking or keyboard-focusing the masked
+ * link opens a small interactive panel; the full URL is fetched only then and stays
  * selectable/copyable without turning the table cell into a form.
  */
 function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) {
@@ -57,6 +57,9 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
   // Radix 关闭后会把焦点还给 trigger；用一次性标记避免 onFocus 重新打开。
   const suppressFocusOpen = useRef(false);
   const pointerClose = useRef(false);
+  // A pointer/focus dismissal outside does not restore focus, so it must not
+  // leave the one-shot flag armed for the next deliberate Tab stop.
+  const outsideClose = useRef(false);
 
   function cancelClose() {
     if (closeTimer.current !== null) {
@@ -108,9 +111,12 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
 
   function closePanel() {
     cancelClose();
-    // Escape restores focus to the trigger and needs one swallowed focus event.
-    // Pointer closes prevent focus restoration entirely, so don't arm the flag.
-    suppressFocusOpen.current = !pointerClose.current;
+    // Only Escape restores focus to the trigger and needs one swallowed focus
+    // event. Outside/pointer dismissals do not restore focus, so arming the
+    // flag here would swallow the next deliberate keyboard focus.
+    suppressFocusOpen.current = !pointerClose.current && !outsideClose.current;
+    pointerClose.current = false;
+    outsideClose.current = false;
     openRef.current = false;
     pointerOpen.current = false;
     setOpen(false);
@@ -169,6 +175,12 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
           align="start"
           sideOffset={6}
           aria-label={`${subscription.name} 的完整订阅 URL`}
+          onPointerDownOutside={() => {
+            outsideClose.current = true;
+          }}
+          onFocusOutside={() => {
+            outsideClose.current = true;
+          }}
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}
           onOpenAutoFocus={(event) => {
@@ -203,6 +215,9 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
               ) : (
                 <Copy size={14} aria-hidden="true" />
               )}
+              <span className="visually-hidden" role="status">
+                {copied ? "已复制" : error ? "复制失败" : ""}
+              </span>
             </Button>
           </div>
           {error ? (

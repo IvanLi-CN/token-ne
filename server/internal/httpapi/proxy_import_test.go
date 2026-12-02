@@ -34,6 +34,15 @@ func TestProxyImportPreviewAndCommit(t *testing.T) {
 	if p.Source != "manual" || p.SourceState != "active" || p.Enabled || p.HasInboundPort || p.NodeKey == "" {
 		t.Fatalf("imported profile: %+v", p)
 	}
+	foundSummary := false
+	for _, audit := range e.repo.audits {
+		if audit.Action == "egress_proxy.import" && strings.Contains(string(audit.Payload), `"imported":1`) && strings.Contains(string(audit.Payload), `"rejected":1`) {
+			foundSummary = true
+		}
+	}
+	if !foundSummary {
+		t.Fatalf("missing import summary audit: %+v", e.repo.audits)
+	}
 }
 
 func TestProxyImportRejectsEmpty(t *testing.T) {

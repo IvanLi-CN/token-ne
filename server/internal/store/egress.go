@@ -171,9 +171,7 @@ update egress_proxies set name=$2,
   credentials_ciphertext=case when source='manual' then $8 else credentials_ciphertext end,
   credentials_nonce=case when source='manual' then $9 else credentials_nonce end,
   enabled=$10,inbound_port=$12,updated_at=now(),
-  node_key=case when source='manual' and $13 <> ''
-    and (node_key is not null or not exists (select 1 from egress_proxies x where x.source='manual' and x.node_key=$13 and x.id<>$1))
-    then $13 else node_key end,
+  node_key=case when source='manual' and $13 <> '' then $13 else node_key end,
   runtime_state=case when $11 and source='manual' then 'swapping' else runtime_state end,
   swap_phase=case when $11 and source='manual' then null else swap_phase end
 where id=$1 returning `+egressColumns,

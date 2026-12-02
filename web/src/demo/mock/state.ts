@@ -885,6 +885,18 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: s
   const cores = buildCores(now, scene);
   const proxyData = presetFor(scene, preset).proxyData ?? "full";
   const proxySubscriptions = buildProxySubscriptions(now, share.data, proxyData);
+  const egressProxies = buildEgressProxies(now, share.data, proxyData);
+  for (const subscription of proxySubscriptions) {
+    subscription.node_count = egressProxies.filter(
+      (proxy) => proxy.subscription_id === subscription.id,
+    ).length;
+  }
+  const egressIds = new Set(egressProxies.map((proxy) => proxy.id));
+  for (const upstream of upstreams) {
+    if (upstream.egress_proxy_id && !egressIds.has(upstream.egress_proxy_id)) {
+      upstream.egress_proxy_id = null;
+    }
+  }
   return {
     version: buildVersion(now),
     authConfig: {
@@ -897,15 +909,7 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: s
     dataPlane: { stream_usage_injection: true },
     models: buildModels(now, share.data),
     upstreams,
-    egressProxies: (() => {
-      const egressProxies = buildEgressProxies(now, share.data, proxyData);
-      for (const subscription of proxySubscriptions) {
-        subscription.node_count = egressProxies.filter(
-          (proxy) => proxy.subscription_id === subscription.id,
-        ).length;
-      }
-      return egressProxies;
-    })(),
+    egressProxies,
     egressCredentialTokens: {},
     proxySubscriptions,
     scheduledTasks: buildScheduledTasks(proxySubscriptions, DEFAULT_GLOBAL_CRON),
@@ -1782,7 +1786,10 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
   );
   const importedEntries: ProxyImportEntry[] = [];
   const duplicates: ProxyImportEntry[] = [];
+  const existingNames = new Set(state.egressProxies.map((proxy) => proxy.name));
+  const commitNames = new Set<string>();
   let imported = 0;
+  let rejected = parsed.issues.length;
   for (const node of parsed.nodes) {
     if (seen.has(node.identity)) {
       duplicates.push({
@@ -1795,8 +1802,32 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
       continue;
     }
     seen.add(node.identity);
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    if (existingNames.has(name)) {
+      importedEntries.push({
+        line: node.entry.line,
+        name,
+        status: "invalid",
+        code: "conflict",
+        message: "name is already used by an existing proxy",
+      });
+      rejected += 1;
+      continue;
+    }
+    if (commitNames.has(name)) {
+      importedEntries.push({
+        line: node.entry.line,
+        name,
+        status: "invalid",
+        code: "duplicate_name",
+        message: "normalized display name is duplicated in this import",
+      });
+      rejected += 1;
+      continue;
+    }
+    commitNames.add(name);
     const proxy = egressView(state, nextFixtureId(state, "egress"), {
-      name: node.entry.name ?? "demo-scene-imported-node",
+      name,
       protocol: (node.entry.protocol ?? "socks5") as EgressProxyInput["protocol"],
       server: node.entry.server ?? `imported-${fixturePrefix}.invalid`,
       port: node.entry.port ?? 1080,
@@ -1815,7 +1846,7 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
     entries: [...importedEntries, ...parsed.issues, ...duplicates],
     imported,
     skipped: duplicates.length,
-    rejected: parsed.issues.length,
+    rejected,
   };
 }
 

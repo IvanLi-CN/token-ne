@@ -211,19 +211,21 @@ func main() {
 		}
 	}
 
-	// Stop background work before draining HTTP so an in-flight refresh can
-	// finish its bookkeeping while the database pool is still open.
+	// Close HTTP listeners first: cancelling BaseContext while the server still
+	// accepts connections turns the drain window into guaranteed 503 responses.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = api.Shutdown(shutdownCtx)
+	_ = metrics.Shutdown(shutdownCtx)
+
+	// Background work stops after the drain so an in-flight refresh can finish
+	// its bookkeeping while the database pool is still open.
 	stopService()
 	select {
 	case <-schedulerDone:
 	case <-time.After(10 * time.Second):
 		slog.Warn("scheduler did not stop before shutdown deadline")
 	}
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = api.Shutdown(shutdownCtx)
-	_ = metrics.Shutdown(shutdownCtx)
 }
 
 // lazyEgress dials the Xray gRPC API on the first reconcile pass. A deployment

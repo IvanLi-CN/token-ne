@@ -304,6 +304,11 @@ export function ProfileSection() {
       key: "bound",
       header: "绑定上游",
       cell: (proxy) => {
+        if (!upstreams.isSuccess) {
+          return (
+            <span className="muted">{upstreams.isError ? "绑定信息不可用" : "正在加载绑定…"}</span>
+          );
+        }
         const rows = boundUpstreams(proxy);
         return rows.length === 0 ? (
           <span className="muted">无</span>
@@ -330,6 +335,11 @@ export function ProfileSection() {
         const affected = boundUpstreams(proxy);
         const missing = proxy.source_state === "missing";
         const subscription = proxy.source === "subscription";
+        const bindingText = upstreams.isSuccess
+          ? affected.length
+            ? `受影响上游：${affected.map((upstream) => upstream.name).join("、")}。`
+            : "当前没有上游绑定该出站代理。"
+          : "绑定信息尚未加载，无法确认受影响上游；请稍后重试。";
         return (
           <div className="flex flex-col gap-2">
             <ActionGroup>
@@ -354,9 +364,7 @@ export function ProfileSection() {
                   label="停用"
                   title={`停用 ${proxy.name}？`}
                   description={`停用后该出站代理的 Xray 入站/出站被移除；绑定它的上游没有候选，新请求返回 503 no_upstream_available。不会解除绑定，也不会回退直连。${
-                    affected.length
-                      ? `受影响上游：${affected.map((upstream) => upstream.name).join("、")}。`
-                      : "当前没有上游绑定该出站代理。"
+                    bindingText
                   }`}
                   action={async () => {
                     await toggle(proxy);
@@ -369,6 +377,17 @@ export function ProfileSection() {
                   description="启用前控制面会确认目标实例已加入 egress 网络并分配端口；未加入时返回 409 并拒绝启用。启用后由对账恢复入站、出站与路由。"
                   action={async () => {
                     await egressApi.update(proxy.id, toggleBody(proxy, true));
+                    await refresh();
+                  }}
+                />
+              )}
+              {missing && !affected.length && upstreams.isSuccess && (
+                <DangerAction
+                  label="删除"
+                  title={`删除 ${proxy.name}？`}
+                  description="该订阅节点已从订阅移除且未被上游绑定；删除后释放其端口，重新出现时会按新节点创建。此操作不可撤销。"
+                  action={async () => {
+                    await egressApi.remove(proxy.id);
                     await refresh();
                   }}
                 />

@@ -127,7 +127,9 @@ func (a *API) importProxyNodes(w http.ResponseWriter, r *http.Request) {
 			}
 			p.Ciphertext, p.Nonce = ciphertext, nonce
 		}
-		_, err := a.repo.SaveEgressProxy(r.Context(), p, true, a.egressPorts(), auditFor(r, "egress_proxy.import", "egress_proxy", p.ID))
+		audit := auditFor(r, "egress_proxy.import", "egress_proxy", p.ID)
+		audit.Payload = egressAuditPayload(p)
+		_, err := a.repo.SaveEgressProxy(r.Context(), p, true, a.egressPorts(), audit)
 		if errors.Is(err, store.ErrEgressProfileDuplicate) {
 			view.Skipped++
 			view.Entries[index].Status = "duplicate"
@@ -142,6 +144,13 @@ func (a *API) importProxyNodes(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		view.Imported++
+	}
+	summary, _ := json.Marshal(map[string]int{"imported": view.Imported, "skipped": view.Skipped, "rejected": view.Rejected})
+	audit := auditFor(r, "egress_proxy.import", "egress_proxy", "")
+	audit.Payload = summary
+	if err := a.repo.RecordAudit(r.Context(), audit); err != nil {
+		storageError(w, r, err, "")
+		return
 	}
 	writeJSON(w, 200, view)
 }

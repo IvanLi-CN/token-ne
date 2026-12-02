@@ -31,7 +31,7 @@
 - `egress_proxies` MUST 增加 `source`（`manual`/`subscription`）、`subscription_id`、`node_key`、`source_name`、`source_state`、`last_seen_at`。`source_name` 是订阅中的原始显示名；`name` 是控制面显示名，订阅节点默认使用 `<subscription.name> / <source_name>`。
 - `source = subscription` 时 `subscription_id` MUST 非空；`source = manual` 时 `subscription_id` MUST 为空。`(subscription_id, node_key)` 在订阅节点范围内 MUST 唯一；历史 `node_key` 为空的旧行由部分唯一索引排除。
 - 导入和刷新新增的出站代理 MUST 默认停用。管理员显式启用的订阅节点才进入 Xray 运行态。
-- 订阅节点的连接字段（协议、服务器、端口、凭据、传输/TLS）MUST 只由刷新写入；管理员 MAY 修改本地显示名、启用状态，MAY 测试，MUST NOT 单条删除。修改连接字段 MUST 返回 `422 egress_profile_read_only`，单条删除 MUST 返回 `409 egress_profile_managed`，`source_state=missing` 时启用 MUST 返回 `409 egress_profile_missing`。手工节点保持现有完整 CRUD。
+- 订阅节点的连接字段（协议、服务器、端口、凭据、传输/TLS）MUST 只由刷新写入；管理员 MAY 修改本地显示名、启用状态，MAY 测试；活动订阅节点 MUST NOT 单条删除，`source_state=missing` 且未被上游绑定的节点 MAY 单条删除以回收端口。修改连接字段 MUST 返回 `422 egress_profile_read_only`，删除活动订阅节点 MUST 返回 `409 egress_profile_managed`，`source_state=missing` 时启用 MUST 返回 `409 egress_profile_missing`。手工节点保持现有完整 CRUD。
 - 新写入行的 `node_key` MUST 非空。订阅节点的 `node_key` 是规范化显示名；手工节点的 `node_key` 是协议、服务器、端口、传输/TLS 与凭据的规范化哈希，空凭据对象与缺失凭据 MUST 规范化为同一形式。手工 CRUD 命中同一 `node_key` MUST 返回 `409 egress_profile_duplicate`；批量导入内命中同一身份 MUST 标记 `duplicate` 并跳过。
 - `node_key` 的迁移 MUST NOT 要求既有行在迁移时立即非空：迁移保留可空列和 `node_key is not null` 的部分唯一索引，应用启动时 best-effort 解密凭据并回填既有手工行。回填成功后才参与唯一性约束；解密失败或身份冲突 MUST 记录告警并保留 NULL，由应用层继续拒绝新的重复身份，不得伪造 `node_key`；其他数据库错误仍 MUST 使启动失败。行为不得依赖迁移时回填。
 - 出站代理被删除时 MUST 释放其端口；订阅节点只能随订阅删除而被删除，且删除订阅前 MUST 保证其没有节点被上游绑定。
@@ -73,7 +73,7 @@
 - 计划任务页是全局 `cron_expression` 的唯一编辑入口，订阅页展示该频率；保存后 MUST 同步任务、全部订阅的兼容投影和 `next_run_at`。订阅响应的 `next_run_at` MUST 在该订阅停用时为 `null`；启用时返回全局任务的下一次计划时间。
 - 停用订阅 MUST 停止计划刷新并保留全部节点和绑定；手动刷新仍可用。删除订阅时若其任一节点被上游绑定 MUST 返回 `409 proxy_subscription_bound`；无绑定时 MUST 删除订阅和其节点，但 MUST NOT 删除全局订阅更新任务。
 - 手动刷新 MUST 通过 `POST /api/proxy-subscriptions/{id}/refresh` 执行；handler MUST 使用 60 秒执行预算（抓取本身仍受 10 秒超时约束），超预算按超时失败。已有刷新在途时 MUST 返回 `409 proxy_subscription_running`；租约是全局订阅更新任务租约，因此任一订阅或全局任务在途都视为冲突。手动刷新与计划刷新共用同一租约。
-- 订阅行的手动刷新 MUST 作为全局订阅更新任务的一次 `manual` 执行记录，MUST NOT 创建按订阅拆分的任务；未到期时 MUST NOT 改变全局下一次 cron 时间，消费已到期槽位时推进到下一个匹配时间。
+- 订阅行的手动刷新 MUST 作为全局订阅更新任务的一次 `manual` 执行记录，MUST NOT 创建按订阅拆分的任务；未到期时 MUST NOT 改变全局下一次 cron 时间；不得消费已到期的全局槽位，该槽位仍留给批量刷新。订阅行手动运行的摘要只包含该订阅的发现/新增/更新/缺失/拒绝计数，不包含全局 `subscriptions/succeeded/failed` 汇总。
 - Inputs: 订阅 CRUD、URL、cron 频率、启停、手动刷新。
 - Outputs: 可计划、可脱敏展示、不会泄漏订阅凭据的订阅记录。
 
@@ -94,7 +94,7 @@
 - 一次成功刷新 MUST 在一个事务内应用差异，并记录新增、更新、消失、忽略和总发现数。
 - 新节点 MUST 创建为来源 `subscription`、`source_state=active`、默认停用、无端口；不得自动启用。
 - 已存在节点 MUST 原地更新服务器、端口、凭据、传输和 TLS；保留管理员本地显示名、启用状态和上游绑定。连接字段变化且出站代理已启用时 MUST 进入现有 staged swap；出站代理停用时只更新数据库。
-- 本次未出现的节点 MUST 标记 `source_state=missing`、停用并移出 Xray；出站代理行和上游绑定 MUST 保留，不自动删除。被绑定节点消失后上游没有候选，请求 MUST 失败，MUST NOT 回退直连。`source_state=missing` 时管理员启用 MUST 被拒绝（`409 egress_profile_missing`），避免节点重现后绕过“保持停用”的约束。
+- 本次未出现的节点 MUST 标记 `source_state=missing`、停用并移出 Xray；出站代理行和上游绑定 MUST 保留，不自动删除。被绑定节点消失后上游没有候选，请求 MUST 失败，MUST NOT 回退直连。`source_state=missing` 时管理员启用 MUST 被拒绝（`409 egress_profile_missing`），避免节点重现后绕过“保持停用”的约束；未被绑定的 missing 行 MAY 显式删除并释放端口。
 - 重新出现的节点 MUST 清除 `source_state=missing`，但 MUST 保持停用；管理员重新启用后才恢复运行态。
 - 凭据轮换 MUST 被视为同一节点的更新，不得删除并重建出站代理，从而保留绑定和用量归因。
 - 刷新失败（抓取失败、解析零节点、事务失败）MUST 保留上一次成功快照、节点、绑定和端口，只更新错误与计划；不得部分应用。
@@ -116,7 +116,7 @@
 ### REQ-PRX-008 — 单一订阅更新任务与执行记录
 
 - 控制面 MUST 只注册一条 `proxy.subscription.refresh` 任务；`scheduled_tasks` MUST NOT 为每个订阅创建任务行。`subject_id` MUST 为 `null`，任务 key 固定为 `proxy.subscription.refresh`。
-- 一次计划或手动任务执行 MUST 刷新全部启用订阅，并在一条 `scheduled_task_runs` 记录中汇总订阅数、成功/失败数、发现/新增/更新/缺失/拒绝计数和首个错误；不得为每个订阅各生成一条任务或任务运行。
+- 一次计划或全局手动任务执行 MUST 刷新全部启用订阅，并在一条 `scheduled_task_runs` 记录中汇总订阅数、成功/失败数、发现/新增/更新/缺失/拒绝计数和首个错误；不得为每个订阅各生成一条任务或任务运行。
 - `scheduled_tasks` MUST 至少包含任务 key、kind、`cron_expression`、兼容 `interval_seconds`、启用状态、下一次运行时间、租约、最近开始/结束时间、最近状态、最近错误和连续失败次数；`scheduled_task_runs` MUST 记录触发方式（`scheduled`/`manual`）、状态、开始/结束时间、摘要和错误。
 - API 进程 MUST 每 30 秒检查一次到期全局任务；任务 MUST 通过数据库租约或等价机制保证同一任务不会并发执行；进程崩溃后租约过期必须允许重试。
 - 计划触发 MUST 使用五段 crontab 表达式，按 UTC 解释；MUST 支持 `*`、列表、范围、步长、月份/星期英文缩写和 `@hourly`/`@daily` 等常用别名。MUST NOT 支持秒级 cron、时区字段或 DST 特例。创建和修改频率 MUST 解析表达式、计算下一次运行并同步全部订阅兼容投影。

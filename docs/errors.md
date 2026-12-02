@@ -96,7 +96,7 @@
 | 409 | `proxy_subscription_url_exists` | 同一 URL 指纹已有活动订阅 |
 | 409 | `proxy_subscription_bound` | 删除订阅时其任一节点仍被上游绑定 |
 | 409 | `proxy_subscription_running` | 全局订阅更新租约已被计划、全局手动或任一订阅刷新占用 |
-| 409 | `egress_profile_managed` | 删除订阅导入的出站代理 |
+| 409 | `egress_profile_managed` | 删除活动的订阅导入出站代理 |
 | 409 | `egress_profile_missing` | 试图启用 `source_state=missing` 的订阅节点 |
 | 409 | `egress_profile_duplicate` | 手工出站代理的协议、服务器、端口、传输/TLS 与凭据身份已存在 |
 | 409 | `egress_port_exhausted` | 首次启用或绑定时端口范围耗尽 |

@@ -1845,6 +1845,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProxySubscription"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -1901,6 +1903,8 @@ paths:
       responses:
         "204":
           description: 已删除
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -1930,6 +1934,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProxySubscriptionURL"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -1956,6 +1962,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProxySubscriptionRefresh"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
