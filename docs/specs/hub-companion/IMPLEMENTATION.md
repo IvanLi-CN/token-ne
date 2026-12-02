@@ -25,6 +25,7 @@
   - 单模型卡片直接进入创建流程；channel 级多模型卡片打开预填项目的模型选择准备页。
   - Settings 保存 System API Key 前用候选 Key 调用 `/api/upstreams` 验证；失败显示原因并允许显式继续保存。
   - profile 固定后在新窗口打开 token-ne 创建上游页，预填 HUB Key 与模型候选；模型绑定在页面内完成，保存/取消通过 postMessage 回传，取消会归档脚本创建的 HUB Key（导入 Key 只丢弃本地引用）。
+  - 实例提供 `GET /hub-companion.user.js`；打开该链接即可由 Tampermonkey/Violentmonkey 安装，`@connect`、`@version`、`@updateURL` 在请求时按实例 origin 与运行版本动态替换。
   - HUB 市场接口为私有扩展，必须先完成兼容性验证。
 
 ## Implemented Files
@@ -38,6 +39,7 @@
 | `docs/api.md` | System API Key 与上游来源 API 说明 |
 | `openapi.yaml` | System API Key、上游 source、Bearer 认证与 scope |
 | `server/migrations/00029_hub_companion.sql` | `system_api_keys` 与 `upstreams.source` |
+| `server/internal/httpapi/hub_companion.go` | 实例动态生成 `/hub-companion.user.js` |
 | `server/internal/store/system_api_keys.go` | System API Key 持久化、哈希查询、撤销 |
 | `server/internal/httpapi/system_api_keys.go` | System API Key 管理端点 |
 | `server/internal/httpapi/system_api_keys_auth.go` | Bearer 认证、scope、审计主体与 Origin 豁免 |
@@ -54,7 +56,7 @@
 - HUB 市场卡片 DOM/fiber 结构变化时的 fail-closed 演练与版本兼容说明。
 - 市场 listing 与项目 `channelID` 的映射验证。
 - HUB GraphQL 输入形状与 `projects` 查询的真实版本确认。
-- 发布构建的 `TOKENNE_ORIGIN`、`@updateURL` 和脚本分发。
+- 实例在线安装的真实浏览器兼容矩阵（Tampermonkey/Violentmonkey）。
 - 失败恢复：Key 归档、上游重试与人工兜底的真实 HUB 演练。
 
 ## Related Changes
