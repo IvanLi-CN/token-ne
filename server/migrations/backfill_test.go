@@ -323,7 +323,7 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	}
 	retired, replayed, pending, nonzero, legacy, running := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced, legacyBlocked := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	unverifiedLegacy, late, early, forced, proven, legacyInflight, legacyNonzero := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	unverifiedLegacy, late, early, forced, proven, legacyInflight, legacyNonzero, nonzeroJSON, legacyNonzeroColumn := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 
 	insertDep := func(state string, created, updated time.Time, from ...string) {
 		weights := map[string]int{}
@@ -343,7 +343,8 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	}
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), retired)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour+time.Second), replayed)
-	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), nonzero, running, proven)
+	insertDep("completed", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), nonzero, nonzeroJSON, running, proven)
+
 	insertDep("draining", now.Add(-4*time.Hour), now.Add(-2*time.Hour+time.Second), pending)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-90*time.Minute), late)
 	insertDep("completed", now.Add(-4*time.Hour), now.Add(-3*time.Hour), early)
@@ -368,7 +369,11 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	if _, e = db.ExecContext(ctx, insert, pending, version, "core-pending", "core-pending:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, insert, nonzero, version, "core-nonzero", "core-nonzero:8080", 0, "stopped", 0, `{"inflight":0,"spool":{"unacked_events":2}}`, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(2), nil); e != nil {
+
+	if _, e = db.ExecContext(ctx, insert, nonzero, version, "core-nonzero", "core-nonzero:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(2), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, nonzeroJSON, version, "core-nonzero-json", "core-nonzero-json:8080", 0, "stopped", 0, `{"inflight":0,"spool":{"unacked_events":2}}`, now.Add(-2*time.Hour), nil, now.Add(-3*time.Hour), now.Add(-time.Hour), nil, nil, own, int64(0), nil); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = db.ExecContext(ctx, insert, legacy, version, "token-ne-core", "token-ne-core:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
@@ -377,7 +382,11 @@ func TestCorePruneProofBackfill(t *testing.T) {
 	if _, e = db.ExecContext(ctx, insert, legacyInflight, version, "token-ne-core-inflight", "token-ne-core-inflight:8080", 0, "stopped", 0, `{"inflight":1,"spool":{"unacked_events":0}}`, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, insert, legacyNonzero, version, "token-ne-core-nonzero", "token-ne-core-nonzero:8080", 0, "stopped", 0, `{"inflight":0,"spool":{"unacked_events":2}}`, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(2), nil); e != nil {
+
+	if _, e = db.ExecContext(ctx, insert, legacyNonzero, version, "token-ne-core-nonzero", "token-ne-core-nonzero:8080", 0, "stopped", 0, `{"inflight":0,"spool":{"unacked_events":2}}`, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(0), nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, insert, legacyNonzeroColumn, version, "token-ne-core-nonzero-column", "token-ne-core-nonzero-column:8080", 0, "stopped", 0, status, now.Add(-2*time.Hour), now.Add(-3*time.Hour), nil, nil, nil, "legacy Compose core retired", nil, int64(2), nil); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = db.ExecContext(ctx, insert, running, version, "core-running", "core-running:8080", 100, "running", 0, status, now.Add(-2*time.Hour), nil, nil, nil, nil, nil, own, int64(0), nil); e != nil {
@@ -453,7 +462,8 @@ func TestCorePruneProofBackfill(t *testing.T) {
 			t.Fatalf("unprovable row %s received a proof", id)
 		}
 	}
-	for _, id := range []string{stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced, legacyInflight, legacyNonzero} {
+	for _, id := range []string{stoppedWeight, drainingOnly, inflightOnly, prunedRow, createdAfter, legacyForced, legacyInflight, legacyNonzero, nonzeroJSON, legacyNonzeroColumn} {
+
 		if zero, _, _, _ := read(id); zero.Valid {
 			t.Fatalf("unprovable row %s received a proof", id)
 		}

@@ -338,6 +338,7 @@ it("shows one alert when a rejected prune refreshes to an unproven instance", as
   );
   await screen.findByText("尚未取得排水后的 spool 清零证明。");
   expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
+  expect(within(dialog).queryByText("尚未取得排水后的 spool 清零证明。")).toBeNull();
 });
 
 it("clears a previous server error when the next attempt fails validation", async () => {

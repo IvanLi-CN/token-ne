@@ -4489,11 +4489,11 @@ components:
         draining_started_at:
           type: [string, "null"]
           format: date-time
-          description: 排水开始时间；与 `spool_zero_at` 一起构成清零证明的时间锚点。
+          description: 清零证明的时间锚点；部署归属实例为排水开始时间（迁移可能回拨到更早观测），legacy 实例为停止前的退休验证观测。
         spool_zero_at:
           type: [string, "null"]
           format: date-time
-          description: 排水后观测到 spool 清零的时间；不早于 `draining_started_at` 时手工清理才会被接受。
+          description: 建立清零证明的观测时间；部署归属实例为排水后的零观测，legacy 实例为停止前的退休验证零观测；早于 `draining_started_at` 时不接受。
         cleanup_blocked_at:
           type: [string, "null"]
           format: date-time

@@ -963,7 +963,8 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 				legacyRetirements = append(legacyRetirements, legacyRetirement{instance: id, container: c})
 				continue
 			}
-			_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c))
+			_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,lifecycle_error=case when lifecycle_error=$4 then lifecycle_error else 'legacy Compose core retired' end,updated_at=now() where id=$1`, id, c.ID, containerName(c), pruneLabelsError)
+
 			if e != nil {
 				return e
 			}
