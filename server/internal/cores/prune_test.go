@@ -733,3 +733,148 @@ func TestReplayRebuildsWhenOnlyTheContainerIsGone(t *testing.T) {
 		t.Fatal("a recoverable instance was retired")
 	}
 }
+
+// A legacy Compose core has no deployment, so its retirement verification is
+// the only zero proof it can hold. Once that proof exists the automatic pass
+// destroys it like any other retired instance.
+func TestLegacyComposeCoreIsEligibleOnlyWithRetirementProof(t *testing.T) {
+	now := time.Now().UTC()
+	c := stoppedCandidate(now)
+	c.Deployment, c.RetiringState, c.RetiringCompletedAt = nil, nil, nil
+	cfg := pruneConfig{enabled: true, grace: 5 * time.Minute, maxAge: 24 * time.Hour}
+	if reason := pruneEligibility(c, nil, now, cfg); reason != pruneReasonNone {
+		t.Fatalf("legacy retirement proof did not open the gate: %s", reason)
+	}
+
+	without := c
+	without.ZeroAt = nil
+	without.RetiringState = ptr("completed")
+	without.RetiringCompletedAt = ptr(now.Add(-time.Hour))
+	docker := &fakeDocker{}
+	if e := pruneRuntime(pruneDB(without), docker).autoPrune(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if docker.starts != 0 || docker.removes != 0 || len(docker.removedDirs) != 0 {
+		t.Fatalf("legacy core without proof was touched: starts=%d removes=%d dirs=%v", docker.starts, docker.removes, docker.removedDirs)
+	}
+
+	docker = &fakeDocker{}
+	if e := pruneRuntime(pruneDB(c), docker).autoPrune(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if docker.removes != 1 || len(docker.removedDirs) != 1 || docker.removedDirs[0] != c.ID {
+		t.Fatalf("legacy retirement was not destroyed: removes=%d dirs=%v", docker.removes, docker.removedDirs)
+	}
+}
+
+func TestLegacyOwnershipLabelsDoNotRequireADeployment(t *testing.T) {
+	now := time.Now().UTC()
+	c := stoppedCandidate(now)
+	c.Deployment, c.RetiringState, c.RetiringCompletedAt = nil, nil, nil
+	labels := map[string]string{RoleLabel: "core", VersionLabel: c.Version, InstanceLabel: c.ID}
+	if !ownershipLabelsMatch(labels, c) {
+		t.Fatal("legacy labels rejected")
+	}
+	labels[DeploymentLabel] = uuid.NewString()
+	if ownershipLabelsMatch(labels, c) {
+		t.Fatal("legacy labels with a deployment accepted")
+	}
+	labels[DeploymentLabel] = ""
+	c.Deployment = ptr(uuid.NewString())
+	if ownershipLabelsMatch(labels, c) {
+		t.Fatal("managed instance accepted a legacy label set")
+	}
+}
+
+// A replay that would cross the cleanup max age before it can observe zero only
+// churns the container; the max-age bound stops it moments later.
+func TestReplayRequiresMaxAgeHeadroom(t *testing.T) {
+	now := time.Now().UTC()
+	near := stoppedCandidate(now)
+	near.ZeroAt = nil
+	near.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + pruneReplayMinWindow - 30*time.Second))
+	docker := &fakeDocker{}
+	if e := pruneRuntime(pruneDB(near), docker).autoPrune(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if docker.starts != 0 {
+		t.Fatalf("replay started without max-age headroom: starts=%d", docker.starts)
+	}
+
+	ample := stoppedCandidate(now)
+	ample.ZeroAt = nil
+	ample.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + pruneReplayMinWindow + 30*time.Second))
+	docker = &fakeDocker{}
+	if e := pruneRuntime(pruneDB(ample), docker).autoPrune(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if docker.starts != 1 {
+		t.Fatalf("replay did not start with ample headroom: starts=%d", docker.starts)
+	}
+}
+
+func TestDrainingReplayRestartRequiresMaxAgeHeadroom(t *testing.T) {
+	now := time.Now().UTC()
+	near := stoppedCandidate(now)
+	near.State = "draining"
+	near.ZeroAt = nil
+	near.LifecycleError = ptr(replayMarker)
+	near.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + pruneReplayMinWindow - 30*time.Second))
+	docker := &fakeDocker{containers: []Container{{ID: "container", State: "exited", Labels: map[string]string{RoleLabel: "core", InstanceLabel: near.ID, "com.docker.compose.project": "test"}}}}
+	if e := pruneRuntime(pruneDB(near), docker).autoPrune(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if docker.starts != 0 {
+		t.Fatalf("draining replay restarted without headroom: starts=%d", docker.starts)
+	}
+
+	ample := stoppedCandidate(now)
+	ample.State = "draining"
+	ample.ZeroAt = nil
+	ample.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + pruneReplayMinWindow + 30*time.Second))
+	ample.LifecycleError = ptr(replayMarker)
+	docker = &fakeDocker{containers: []Container{{ID: "container", State: "exited", Labels: map[string]string{RoleLabel: "core", InstanceLabel: ample.ID, "com.docker.compose.project": "test"}}}}
+	if e := pruneRuntime(pruneDB(ample), docker).autoPrune(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if docker.starts != 1 {
+		t.Fatalf("draining replay did not restart with ample headroom: starts=%d", docker.starts)
+	}
+}
+
+func TestLegacyContainerMustNotCarryADeploymentLabel(t *testing.T) {
+	now := time.Now().UTC()
+	c := stoppedCandidate(now)
+	c.Deployment, c.RetiringState, c.RetiringCompletedAt = nil, nil, nil
+	c.ContainerID = ptr("legacy")
+	labels := map[string]string{RoleLabel: "core", VersionLabel: c.Version, InstanceLabel: c.ID}
+	containers := map[string]Container{c.ID: {ID: "legacy", State: "exited", Labels: labels}}
+	cfg := pruneConfig{enabled: true, grace: 5 * time.Minute, maxAge: 24 * time.Hour}
+	if reason := pruneEligibility(c, containers, now, cfg); reason != pruneReasonNone {
+		t.Fatalf("legacy container without a deployment label gated: %s", reason)
+	}
+	labels[DeploymentLabel] = uuid.NewString()
+	if reason := pruneEligibility(c, containers, now, cfg); reason != pruneReasonLabels {
+		t.Fatalf("legacy container with a deployment label accepted: %s", reason)
+	}
+}
+
+// A deployment-less core can still be in the from_weights of the deployment
+// that retires it; it must wait for that deployment to complete.
+func TestLegacyCoreWaitsForItsRetiringDeployment(t *testing.T) {
+	now := time.Now().UTC()
+	c := stoppedCandidate(now)
+	c.Deployment = nil
+	state := "draining_old"
+	c.RetiringState = &state
+	c.RetiringCompletedAt = ptr(now.Add(-time.Minute))
+	cfg := pruneConfig{enabled: true, grace: 5 * time.Minute, maxAge: 24 * time.Hour}
+	if reason := pruneEligibility(c, nil, now, cfg); reason != pruneReasonDeployment {
+		t.Fatalf("legacy row in an incomplete retiring deployment: %s", reason)
+	}
+	c.RetiringState = nil
+	c.RetiringCompletedAt = nil
+	if reason := pruneEligibility(c, nil, now, cfg); reason != pruneReasonNone {
+		t.Fatalf("legacy row without a retirement record: %s", reason)
+	}
+}

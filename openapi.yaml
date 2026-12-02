@@ -2138,7 +2138,8 @@ paths:
     post:
       tags: [cores]
       summary: 清理已停止的核心实例
-      description: 默认要求排水后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例已正常停止，此时删除容器和状态目录；不满足时返回 409 `spool_not_drained`。第二期可用 `force=true` 只删除容器并保留状态目录。
+      description: 默认要求排水后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例已正常停止，此时删除容器和状态目录；legacy 实例以停止前的退休验证零观测作为清零证明；不满足时返回 409 `spool_not_drained`。第二期可用 `force=true` 只删除容器并保留状态目录。
+
       operationId: pruneCoreInstances
       security:
         - cookieAuth: []
@@ -4551,6 +4552,21 @@ components:
         last_heartbeat_at:
           type: [string, "null"]
           format: date-time
+        draining_started_at:
+          type: [string, "null"]
+          format: date-time
+          description: 清零证明的时间锚点；部署归属实例为排水开始时间（迁移可能回拨到更早观测），legacy 实例为停止前的退休验证观测。
+        spool_zero_at:
+          type: [string, "null"]
+          format: date-time
+          description: 建立清零证明的观测时间；部署归属实例为排水后的零观测，legacy 实例为停止前的退休验证零观测；早于 `draining_started_at` 时不接受。
+        cleanup_blocked_at:
+          type: [string, "null"]
+          format: date-time
+          description: 超过清理时限仍未取得清零证明时写入的阻塞时间；新的零观测会清除它。
+        lifecycle_error:
+          type: [string, "null"]
+          description: 最近一次生命周期错误或阻塞原因。
         spool:
           $ref: "#/components/schemas/CoreSpoolState"
         created_at:

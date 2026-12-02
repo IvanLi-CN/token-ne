@@ -1,10 +1,17 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
-import { Button, Input, Switch } from "../../components/primitives";
+import { Alert, Button, Input, Switch } from "../../components/primitives";
 import { ApiError } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
-import { type Command, coresApi, type Deployment, type Instance, type Version } from "./api";
+import {
+  type Command,
+  coresApi,
+  type Deployment,
+  type Instance,
+  postDrainProofBlock,
+  type Version,
+} from "./api";
 
 export type Action =
   | { kind: "register" }
@@ -30,6 +37,24 @@ export function coreError(error: Error) {
   if (!(error instanceof ApiError)) return error.message;
   return [
     error.message,
+    ...error.details.map((detail) => `${detail.path} · ${detail.reason}`),
+    error.requestId && `请求 ID ${error.requestId}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function failureTitle(error: Error) {
+  if (error instanceof ApiError && error.code === "spool_not_drained")
+    return "缺少排水后的 spool 清零证明";
+  if (error instanceof ApiError) return "服务端拒绝了这次操作";
+  return "操作未能提交";
+}
+
+function failureText(error: Error) {
+  if (!(error instanceof ApiError) || error.code !== "spool_not_drained") return coreError(error);
+  return [
+    "服务端没有找到排水后的 spool 零观测，按策略拒绝删除。",
     ...error.details.map((detail) => `${detail.path} · ${detail.reason}`),
     error.requestId && `请求 ID ${error.requestId}`,
   ]
@@ -150,10 +175,12 @@ export function CoreActionDialog({
         : "version" in action
           ? action.version.version
           : "";
-  const message = block || validation || (mutation.error ? coreError(mutation.error) : "");
+  const message = block || validation;
+  const failure = mutation.error;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (block || mutation.isPending) return;
+    mutation.reset();
     setValidation("");
     if (review) {
       mutation.mutate(review);
@@ -245,10 +272,23 @@ export function CoreActionDialog({
             {review?.kind === "drain" && (
               <p className="break-words">强制排水原因：{review.body.reason}</p>
             )}
-            {message && (
-              <p role="alert" className="field-error">
-                {message}
-              </p>
+            {message &&
+              !(
+                block === postDrainProofBlock &&
+                failure instanceof ApiError &&
+                failure.code === "spool_not_drained"
+              ) && (
+                <p role={failure ? "note" : "alert"} className="field-error">
+                  {message}
+                </p>
+              )}
+            {failure && (
+              <Alert
+                title={failureTitle(failure)}
+                tone={failure instanceof ApiError && failure.status === 409 ? "warning" : "error"}
+              >
+                {failureText(failure)}
+              </Alert>
             )}
             <div className="dialog-actions">
               {review && (

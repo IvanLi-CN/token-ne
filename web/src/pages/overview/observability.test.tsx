@@ -152,6 +152,41 @@ it("blocks prune while spool is unconfirmed or still has events", async () => {
     expect(button.disabled).toBe(true);
 });
 
+it("blocks prune until the server holds a post-drain zero proof", async () => {
+  mock((url) =>
+    url.pathname === "/api/cores"
+      ? json({
+          ...emptyCores,
+          instances: [
+            {
+              ...blocked,
+              spool: { instance_id: blocked.id, unacked_events: 0, bytes: 0, dropped_total: 0 },
+              draining_started_at: "2026-11-20T12:00:00Z",
+            },
+            {
+              ...blocked,
+              id: "core-2",
+              container_name: "core-out-of-order",
+              spool: {
+                instance_id: "core-2",
+                unacked_events: 0,
+                bytes: 0,
+                dropped_total: 0,
+              },
+              draining_started_at: "2026-11-20T12:00:00Z",
+              spool_zero_at: "2026-11-20T11:59:00Z",
+            },
+          ],
+        })
+      : undefined,
+  );
+  mount("/system/cores");
+  const triggers = await screen.findAllByRole<HTMLButtonElement>("button", { name: "清理" });
+  expect(triggers).toHaveLength(2);
+  for (const trigger of triggers) expect(trigger.disabled).toBe(true);
+  expect(screen.getAllByText("尚未取得排水后的 spool 清零证明。")).toHaveLength(2);
+});
+
 it("prefills the shift dialog with the server's next-stage weights", async () => {
   const deployment = {
     id: "dep-1",
@@ -219,6 +254,8 @@ it("confirms core actions, preserves errors, and displays only a server receipt"
           {
             ...blocked,
             spool: { instance_id: blocked.id, unacked_events: 0, bytes: 0, dropped_total: 0 },
+            draining_started_at: "2026-11-20T12:00:00Z",
+            spool_zero_at: "2026-11-20T12:05:00Z",
           },
         ],
       });
@@ -249,12 +286,78 @@ it("confirms core actions, preserves errors, and displays only a server receipt"
     "textContent",
     expect.stringContaining("instance_ids"),
   );
+  expect(screen.getByText("缺少排水后的 spool 清零证明")).toBeTruthy();
   expect(screen.queryByText(/已清理实例/)).toBeNull();
   reject = false;
   fireEvent.click(screen.getByRole("button", { name: "确认清理实例" }));
   expect(await screen.findByText("已清理实例 core-1")).toBeTruthy();
   expect(posts()).toHaveLength(2);
   expect(JSON.parse(String(posts()[0][1]?.body))).toEqual({ instance_ids: [blocked.id] });
+});
+
+it("shows one alert when a rejected prune refreshes to an unproven instance", async () => {
+  let refreshed = false;
+  const fetcher = mock((url, options) => {
+    if (url.pathname === "/api/cores")
+      return json({
+        ...emptyCores,
+        instances: [
+          {
+            ...blocked,
+            spool: { instance_id: blocked.id, unacked_events: 0, bytes: 0, dropped_total: 0 },
+            draining_started_at: "2026-11-20T12:00:00Z",
+            ...(refreshed ? {} : { spool_zero_at: "2026-11-20T12:05:00Z" }),
+          },
+        ],
+      });
+    if (url.pathname === "/api/cores/prune" && options?.method === "POST") {
+      refreshed = true;
+      return json(
+        {
+          error: {
+            code: "spool_not_drained",
+            message: "spool zero not confirmed after drain",
+            details: [{ path: "instance_ids", reason: "spool_not_drained" }],
+          },
+        },
+        409,
+      );
+    }
+  });
+  mount("/system/cores");
+  fireEvent.click(await screen.findByRole("button", { name: "清理" }));
+  const dialog = await screen.findByRole("dialog", { name: "清理实例" });
+  fireEvent.click(await within(dialog).findByRole("button", { name: "确认清理实例" }));
+  expect(await screen.findByText("缺少排水后的 spool 清零证明")).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.filter(
+        ([url]) => new URL(String(url), "http://test.local").pathname === "/api/cores",
+      ).length,
+    ).toBeGreaterThanOrEqual(2),
+  );
+  await screen.findByText("尚未取得排水后的 spool 清零证明。");
+  expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
+  expect(within(dialog).queryByText("尚未取得排水后的 spool 清零证明。")).toBeNull();
+});
+
+it("clears a previous server error when the next attempt fails validation", async () => {
+  mock((url, options) =>
+    url.pathname === "/api/cores/versions" && options?.method === "POST"
+      ? json({ error: { code: "conflict", message: "版本已存在", details: [] } }, 409)
+      : undefined,
+  );
+  mount("/system/cores");
+  fireEvent.click((await screen.findAllByRole("button", { name: "登记版本" }))[0]);
+  const dialog = await screen.findByRole("dialog", { name: "登记版本" });
+  fireEvent.change(within(dialog).getByLabelText("版本"), { target: { value: "1.0.0" } });
+  fireEvent.change(within(dialog).getByLabelText("Schema 上限"), { target: { value: "2" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认登记版本" }));
+  expect(await within(dialog).findByText("服务端拒绝了这次操作")).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText("Schema 下限"), { target: { value: "3" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认登记版本" }));
+  expect(within(dialog).getByText("配置 schema 下限不能高于上限。")).toBeTruthy();
+  expect(within(dialog).queryByText("服务端拒绝了这次操作")).toBeNull();
 });
 
 it("redirects a page query 401 after session validation and preserves the page path", async () => {
