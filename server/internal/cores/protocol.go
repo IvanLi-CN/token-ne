@@ -257,10 +257,13 @@ type Status struct {
 	Policy       *PolicyStatus `json:"status_rewrite_policy"`
 	ControlledAt *time.Time    `json:"last_controlled_at"`
 	Inflight     *int64        `json:"inflight"`
-	Spool        Spool         `json:"spool"`
-	Draining     *bool         `json:"draining"`
-	StartedAt    time.Time     `json:"started_at"`
-	Features     []string      `json:"features"`
+	// RequestsTotal is the core's own data-plane request counter. Older cores
+	// omit it during a rolling upgrade, so the control plane must tolerate nil.
+	RequestsTotal *int64    `json:"requests_total"`
+	Spool         Spool     `json:"spool"`
+	Draining      *bool     `json:"draining"`
+	StartedAt     time.Time `json:"started_at"`
+	Features      []string  `json:"features"`
 }
 
 // ActiveRecord is one in-flight request in a core's bounded active snapshot.
@@ -399,7 +402,8 @@ func oneOf(v string, allowed ...string) bool {
 func (s Status) Validate(now time.Time) error {
 	if !UUID(s.Instance, false) || s.Version == "" || len(s.Version) > 128 || s.Draining == nil ||
 		s.StartedAt.IsZero() || s.StartedAt.After(now.Add(5*time.Minute)) || s.Features == nil ||
-		!nonnegative(s.Inflight, s.Spool.Bytes, s.Spool.Unacked, s.Spool.AckSeq, s.Spool.Dropped) {
+		!nonnegative(s.Inflight, s.Spool.Bytes, s.Spool.Unacked, s.Spool.AckSeq, s.Spool.Dropped) ||
+		s.RequestsTotal != nil && *s.RequestsTotal < 0 {
 		return ErrInvalid
 	}
 	if s.ControlledAt != nil && (s.ControlledAt.Before(s.StartedAt) || s.ControlledAt.After(now.Add(5*time.Minute))) {
