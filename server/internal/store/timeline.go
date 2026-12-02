@@ -827,19 +827,6 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 	if err != nil {
 		return err
 	}
-	if len(raw) == 0 {
-		return ErrNotFound
-	}
-	hasOverride := false
-	for _, seg := range raw {
-		if seg.ValidTo == nil || seg.ValidTo.After(now) || seg.ValidFrom.After(now) {
-			hasOverride = true
-			break
-		}
-	}
-	if !hasOverride {
-		return ErrNotFound
-	}
 	currentSeg := findCovering(raw, now)
 	if currentSeg != nil && currentSeg.Locked && (!sameBilling(currentSeg.Billing, b) || currentSeg.Locked != locked) && !confirm {
 		return ErrPriceProfileLocked
@@ -919,6 +906,19 @@ func truncateOverrideAtNow(ctx context.Context, tx pgx.Tx, modelID, upstreamID s
 	raw, err := readTimelineSegments(ctx, tx, timelineID, current)
 	if err != nil {
 		return err
+	}
+	if len(raw) == 0 {
+		return ErrNotFound
+	}
+	hasOverride := false
+	for _, seg := range raw {
+		if seg.ValidTo == nil || seg.ValidTo.After(now) || seg.ValidFrom.After(now) {
+			hasOverride = true
+			break
+		}
+	}
+	if !hasOverride {
+		return ErrNotFound
 	}
 	currentSeg := findCovering(raw, now)
 	if currentSeg != nil && currentSeg.Locked && !confirm {
