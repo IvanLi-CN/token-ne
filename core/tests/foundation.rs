@@ -512,6 +512,34 @@ async fn affinity_invalidate_validates_protocol_and_accepts_repairs() {
     let malformed = send("{}", Some(&request_id)).await.unwrap();
     assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
 
+    let wrong_version = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/internal/v1/affinity/invalidate")
+                .header("Authorization", "Bearer control")
+                .header("x-token-ne-protocol-version", "2")
+                .header("x-token-ne-request-id", Uuid::now_v7().to_string())
+                .body(Body::from(r#"{"manual_epoch":7,"clear_all":true}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_version.status(), StatusCode::CONFLICT);
+    let wrong_version_body = to_bytes(wrong_version.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&wrong_version_body).contains("incompatible_version"));
+
+    let targeted = send(
+        r#"{"manual_epoch":8,"clear_all":false,"keys":[{"downstream_key_id":"00000000-0000-0000-0000-000000000001","prompt_cache_key":"conv"}]}"#,
+        Some(&Uuid::now_v7().to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(targeted.status(), StatusCode::NO_CONTENT);
+
     let valid = send(
         r#"{"manual_epoch":7,"clear_all":true}"#,
         Some(&Uuid::now_v7().to_string()),

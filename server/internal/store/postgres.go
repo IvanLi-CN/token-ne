@@ -247,8 +247,8 @@ func deletionReferences(ctx context.Context, tx pgx.Tx, kind, id string) ([]Refe
 		query = `select kind,id,'' from (
  select 'route_rule' as kind, id::text as id from model_route_rules where upstream_id=$1
  union all select 'price_override', model_id from model_prices where upstream_id=$1
- union all select 'affinity_manual', downstream_key_id::text from conversation_affinity_fallbacks where upstream_id=$1
- union all select 'affinity_manual', downstream_key_id::text from conversation_affinity_bindings where upstream_id=$1 and source='manual_seed'
+ union all select distinct 'affinity_manual', downstream_key_id::text || '/' || prompt_cache_key from conversation_affinity_fallbacks where upstream_id=$1
+ union all select distinct 'affinity_manual', downstream_key_id::text || '/' || prompt_cache_key from conversation_affinity_bindings where upstream_id=$1 and source='manual_seed'
 ) r order by kind,id`
 	default:
 		return nil, nil

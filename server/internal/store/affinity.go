@@ -477,6 +477,9 @@ limit $5`, boolCursor(cursor, c.Manual), c.LastUsed, uuidCursor(c.Key), c.Prompt
 			k.Fallback = &AffinityFallback{UpstreamID: row.UpstreamID, UpstreamName: row.UpstreamName, Updated: row.Updated}
 		}
 		k.Exacts = bindings[row.Key]
+		if k.Exacts == nil {
+			k.Exacts = []AffinityBinding{}
+		}
 		page.Keys = append(page.Keys, k)
 	}
 	if hasMore && len(pageRows) > 0 {

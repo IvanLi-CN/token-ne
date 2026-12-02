@@ -684,6 +684,10 @@ type RoutingDecision struct {
 	RetryReason         *string            `json:"retry_reason"`
 	StatusRewrittenFrom *int               `json:"status_rewritten_from"`
 	EgressMode          *string            `json:"egress_mode"`
+	AffinitySource      *string            `json:"affinity_source"`
+	AffinityEpoch       *int64             `json:"affinity_epoch"`
+	AffinityGeneration  *int64             `json:"affinity_generation"`
+	AffinityUpstreamID  *string            `json:"affinity_upstream_id"`
 	Result              string             `json:"result"`
 	Candidates          []RoutingCandidate `json:"candidates"`
 }
@@ -772,6 +776,8 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 			UpstreamName:  nameOf(e.UpstreamID),
 			UpstreamModel: e.UpstreamModel, Attempt: e.AttemptCount, RetryReason: reason,
 			StatusRewrittenFrom: e.StatusRewrittenFrom, EgressMode: e.EgressMode, Result: e.Outcome,
+			AffinitySource: e.AffinitySource, AffinityEpoch: e.AffinityEpoch,
+			AffinityGeneration: e.AffinityGeneration, AffinityUpstreamID: e.AffinityUpstreamID,
 			Candidates: candidatesFor,
 		})
 	}

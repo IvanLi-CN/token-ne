@@ -756,6 +756,33 @@ impl AffinityRuntime {
         }
     }
 
+    fn store_prewarm(&self, key: AffinityKey, resolution: Resolution, epoch: u64) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        if self.manual_epoch.load(Ordering::Acquire) != epoch {
+            return;
+        }
+        if let Some(existing) = cache.entries.get(&key) {
+            let existing_generation = existing
+                .resolution
+                .exact
+                .as_ref()
+                .map_or(0, |binding| binding.generation);
+            let incoming_generation = resolution
+                .exact
+                .as_ref()
+                .map_or(0, |binding| binding.generation);
+            if resolution.epoch < existing.resolution.epoch
+                || (resolution.epoch == existing.resolution.epoch
+                    && incoming_generation <= existing_generation)
+            {
+                return;
+            }
+        }
+        cache.insert(key, resolution, None);
+    }
+
     pub async fn resolve(
         &self,
         downstream_key_id: &str,
@@ -830,8 +857,10 @@ impl AffinityRuntime {
                 if tokio::time::Instant::now() >= deadline {
                     break;
                 }
+                let attempt_deadline =
+                    (tokio::time::Instant::now() + Duration::from_secs(2)).min(deadline);
                 page = tokio::time::timeout_at(
-                    deadline,
+                    attempt_deadline,
                     self.control.affinity_snapshot(cursor.as_deref()),
                 )
                 .await
@@ -875,14 +904,13 @@ impl AffinityRuntime {
                             source: binding.source,
                         }),
                     };
-                    self.store(
+                    self.store_prewarm(
                         AffinityKey {
                             downstream_key_id: key.downstream_key_id.clone(),
                             prompt_cache_key: key.prompt_cache_key.clone(),
                             resolved_model_id: binding.resolved_model_id,
                         },
                         resolution,
-                        None,
                         page.manual_epoch,
                     );
                     self.prewarm_rows.fetch_add(1, Ordering::Relaxed);
@@ -1080,6 +1108,51 @@ mod tests {
         assert!(runtime.cached(&cache_key("a")).is_some());
         runtime.set_epoch(6);
         assert!(runtime.cached(&cache_key("a")).is_none());
+
+        runtime.store(cache_key("a"), manual("a"), None, 6);
+        let other = super::AffinityKey {
+            prompt_cache_key: "other".into(),
+            ..cache_key("b")
+        };
+        runtime.store(other.clone(), manual("b"), None, 6);
+        runtime.invalidate(
+            6,
+            false,
+            &[(
+                "00000000-0000-0000-0000-000000000001".into(),
+                "prompt".into(),
+            )],
+        );
+        assert!(runtime.cached(&cache_key("a")).is_none());
+        assert!(runtime.cached(&other).is_some());
+
+        runtime.set_epoch(8);
+        let newer = Resolution {
+            epoch: 8,
+            fallback: None,
+            exact: Some(Binding {
+                upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
+                generation: 3,
+                source: "automatic".into(),
+            }),
+        };
+        let older = Resolution {
+            epoch: 8,
+            fallback: None,
+            exact: Some(Binding {
+                upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
+                generation: 2,
+                source: "automatic".into(),
+            }),
+        };
+        runtime.store_prewarm(cache_key("a"), newer, 8);
+        runtime.store_prewarm(cache_key("a"), older, 8);
+        assert_eq!(
+            runtime
+                .cached(&cache_key("a"))
+                .and_then(|resolution| resolution.exact.map(|binding| binding.generation)),
+            Some(3)
+        );
     }
 
     #[test]

@@ -56,4 +56,5 @@
 - [ADR 0023：实时会话只采集 prompt_cache_key，不保留请求正文](./adr/0023-live-conversation-metadata-only.md)
 - [ADR 0024：延迟字段按测量作用域命名](./adr/0024-latency-field-scope.md)
 - [ADR 0025：协议转换由 core 按上游线协议执行](./adr/0025-protocol-conversion-boundary.md)
-- [ADR 0026：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0026-conversation-affinity-bindings.md)
+- [ADR 0026：Core 用量链路在接流量前挂载，不依赖启动配置](./adr/0026-core-usage-attachment-invariant.md)
+- [ADR 0027：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0027-conversation-affinity-bindings.md)

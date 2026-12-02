@@ -196,7 +196,7 @@ export function ConversationAffinityDialog({
                 confirmLabel="绑定"
                 pending={bind.isPending}
                 onConfirm={() => bind.mutate()}
-                error={bind.error instanceof ApiError ? bind.error.message : undefined}
+                error={messageOf(bind.error) ?? undefined}
                 trigger={
                   <Button disabled={pending || !affinityEnabled || !validSelected}>
                     绑定到上游
@@ -296,7 +296,7 @@ export function ConversationAffinityDialog({
                     confirmLabel="绑定"
                     pending={bind.isPending}
                     onConfirm={() => bind.mutate()}
-                    error={bind.error instanceof ApiError ? bind.error.message : undefined}
+                    error={messageOf(bind.error) ?? undefined}
                     trigger={
                       <Button disabled={pending || !affinityEnabled || !validSelected}>
                         绑定到上游
@@ -314,7 +314,7 @@ export function ConversationAffinityDialog({
                     confirmLabel="清除 fallback"
                     pending={clear.isPending}
                     onConfirm={() => clear.mutate()}
-                    error={clear.error instanceof ApiError ? clear.error.message : undefined}
+                    error={messageOf(clear.error) ?? undefined}
                     trigger={
                       <Button
                         variant="secondary"
@@ -336,7 +336,7 @@ export function ConversationAffinityDialog({
                     confirmLabel="重置"
                     pending={reset.isPending}
                     onConfirm={() => reset.mutate()}
-                    error={reset.error instanceof ApiError ? reset.error.message : undefined}
+                    error={messageOf(reset.error) ?? undefined}
                     trigger={
                       <Button variant="danger" disabled={pending || !affinityEnabled}>
                         <RotateCcw size={14} aria-hidden="true" />

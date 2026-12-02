@@ -381,7 +381,7 @@ Idempotency-Key: <batch_id>
 - `GET /internal/v1/affinity/snapshot?cursor=&limit=`：预热只读快照；每页最多 1,000 个亲和键、响应最多 16 MiB；人工 fallback 优先，自动桶按 `last_used_at` 降序。预热只填充带精确桶的会话-模型条目，纯 fallback 保持惰性；总预算 5 秒、单页传输超时 2 秒，失败按指数退避重试并在恢复后继续，不阻塞 readiness。
 - `PUT /internal/v1/affinity/invalidate`：控制面只向正在服务且声明 `conversation_affinity` 的实例推送部分键或 `clear_all` 失效；请求体最多 64 KiB，超时 2 秒，最多尝试 3 次（2 次重试）；core 在配置 `affinity_manual_epoch` 变化时也必须清空缓存。
 
-控制面只对声明该能力的实例下发 `features.conversation_affinity=true`；未声明的实例收到 `false`，继续按原有稳定候选顺序服务。功能关闭时 core 保留缓存但停止使用/更新、预热与亲和 observe；用量事件仍记录 `affinity_source=disabled`。
+控制面只对声明该能力的实例下发 `features.conversation_affinity=true`；未声明的实例收到 `false`，继续按原有稳定候选顺序服务。功能关闭时 core 保留缓存但停止使用/更新、预热与亲和 observe；chat/responses 用量事件仍记录 `affinity_source=disabled`，不参与亲和的 images/embeddings 保持 `null`。
 
 ### 无版本健康检查
 

@@ -3,6 +3,7 @@ package cores
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -13,13 +14,25 @@ func TestSnapshotAffinityCapabilityGate(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		declared []string
+		enabled  bool
 		want     bool
 	}{
-		{"declared", declaring, true},
-		{"not declared", coreFeaturesOnly, false},
+		{"declared", declaring, true, true},
+		{"declared but disabled", declaring, false, false},
+		{"not declared", coreFeaturesOnly, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := Snapshots{DB: routingSnapshotDB(nil, nil, tc.declared, true), Master: make([]byte, 32),
+			db := routingSnapshotDB(nil, nil, tc.declared, true)
+			if !tc.enabled {
+				base := db.row
+				db.row = func(q string, args []any) fakeRow {
+					if strings.Contains(q, "feature_states") {
+						return fakeRow{values: []any{false}}
+					}
+					return base(q, args)
+				}
+			}
+			s := Snapshots{DB: db, Master: make([]byte, 32),
 				Token: "token", BaseURL: "http://api:8080"}
 			snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
 			if err != nil {

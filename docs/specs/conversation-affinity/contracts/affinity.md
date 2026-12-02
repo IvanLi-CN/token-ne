@@ -194,6 +194,7 @@ create index conversation_affinity_observations_created
 | `affinity_source == temporary_failover` | `applied=false, reason=temporary_failover` |
 | `observed_epoch != current_epoch` | `applied=false, reason=stale_epoch` |
 | 精确桶存在、`observed_generation == generation`、`affinity_source == fault_failover`、来源为 `automatic` | 替换 `upstream_id`，`generation += 1`；`applied=true, reason=replaced` |
+| 精确桶存在、`observed_generation == generation`、`affinity_source == fault_failover`、来源为 `manual_seed` | `applied=false, reason=generation_conflict` |
 | 精确桶存在、`observed_generation == null`、目标与当前精确桶相同 | 节流更新 `last_used_at`；`applied=true, reason=confirmed` |
 | 精确桶存在且 `observed_generation == generation` | 节流更新 `last_used_at`；`applied=true, reason=confirmed` |
 | 精确桶存在但 generation 不匹配 | `applied=false, reason=generation_conflict` |
@@ -249,7 +250,7 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
 {
   "manual_epoch": 7,
   "keys": [
-    { "downstream_key_id": "uuid", "prompt_cache_key": "string", "epoch": 4 }
+    { "downstream_key_id": "uuid", "prompt_cache_key": "string" }
   ],
   "clear_all": false
 }

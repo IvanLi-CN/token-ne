@@ -47,20 +47,22 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 		slog.Warn("affinity invalidate core list failed", "error", err)
 		return
 	}
-	defer rows.Close()
 	var addresses []string
 	for rows.Next() {
 		var address string
 		if err := rows.Scan(&address); err != nil {
 			slog.Warn("affinity invalidate core address read failed", "error", err)
+			rows.Close()
 			return
 		}
 		addresses = append(addresses, address)
 	}
 	if err := rows.Err(); err != nil {
 		slog.Warn("affinity invalidate core list read failed", "error", err)
+		rows.Close()
 		return
 	}
+	rows.Close()
 	if len(addresses) == 0 {
 		return
 	}
@@ -84,7 +86,7 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 				if err == nil {
 					return
 				}
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				if ctx.Err() != nil {
 					failed.Store(true)
 					return
 				}

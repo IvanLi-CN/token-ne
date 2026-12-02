@@ -96,7 +96,7 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       upstream_id: upstream?.id ?? null,
       upstream_name: upstream?.name ?? null,
       downstream_key_id: key?.id ?? null,
-      prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 9}`,
+      prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`,
       source: instance?.id ?? fixtureId("core", 0),
       egress_mode: upstream?.egress_proxy_id ? "proxy" : "direct",
       egress_proxy_id: upstream?.egress_proxy_id ?? null,

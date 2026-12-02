@@ -277,6 +277,17 @@ export interface RoutingDecision {
   retry_reason?: string | null;
   status_rewritten_from?: number | null;
   egress_mode?: "direct" | "proxy" | null;
+  affinity_source?:
+    | "fresh"
+    | "exact"
+    | "manual"
+    | "fault_failover"
+    | "temporary_failover"
+    | "disabled"
+    | null;
+  affinity_epoch?: number | null;
+  affinity_generation?: number | null;
+  affinity_upstream_id?: string | null;
   result: string;
   candidates?: RoutingCandidate[];
 }

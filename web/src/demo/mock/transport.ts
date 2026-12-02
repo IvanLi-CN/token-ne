@@ -306,7 +306,7 @@ const routes: Route[] = [
     pattern: /^\/affinity-bindings\/[^/]+\/[^/]+\/fallback$/,
     handler: (state, call) => {
       const detail = bindAffinity(state, call.path, call.body);
-      return "bindings" in detail ? json(detail) : detail;
+      return "bindings" in detail ? { response: json(detail), label: "绑定会话亲和" } : detail;
     },
   },
   {
@@ -314,13 +314,18 @@ const routes: Route[] = [
     pattern: /^\/affinity-bindings\/[^/]+\/[^/]+\/fallback$/,
     handler: (state, call) => {
       const detail = clearAffinityFallback(state, call.path);
-      return detail ? json(detail) : notFound("fallback");
+      return detail
+        ? { response: json(detail), label: "清除会话亲和 fallback" }
+        : notFound("fallback");
     },
   },
   {
     method: "POST",
     pattern: /^\/affinity-bindings\/[^/]+\/[^/]+\/reset$/,
-    handler: (state, call) => json(resetAffinity(state, call.path)),
+    handler: (state, call) => ({
+      response: json(resetAffinity(state, call.path)),
+      label: "重置会话亲和",
+    }),
   },
   {
     method: "GET",

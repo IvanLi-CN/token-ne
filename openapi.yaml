@@ -5011,7 +5011,7 @@ components:
         affinity_source:
           type: [string, "null"]
           enum: [fresh, exact, manual, fault_failover, temporary_failover, disabled, null]
-          description: 终态时使用的亲和来源；功能关闭一律为 disabled（即使请求没有亲和键），否则无亲和键或旧事件为空；temporary_failover 表示首次使用的精确桶在本次请求中失败后切换。
+          description: 终态时使用的亲和来源；仅 chat/responses 参与亲和。功能关闭时这些端点为 disabled（即使请求没有亲和键）；其他端点、无亲和键或旧事件为空；temporary_failover 表示首次使用的精确桶在本次请求中失败后切换。
         affinity_epoch:
           type: [integer, "null"]
           minimum: 0

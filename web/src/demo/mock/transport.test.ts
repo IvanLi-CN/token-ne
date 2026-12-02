@@ -265,6 +265,11 @@ describe("demo mock transport", () => {
     ).toBe(true);
     expect(reset.epoch).toBe(cleared.epoch + 1);
     expect(reset.bindings).toEqual([]);
+    expect(state.mutations.map((mutation) => mutation.label)).toEqual([
+      "重置会话亲和",
+      "清除会话亲和 fallback",
+      "绑定会话亲和",
+    ]);
   });
 
   it("keeps the demo signed out across fixture rebuilds", async () => {

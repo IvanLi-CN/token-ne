@@ -106,8 +106,8 @@
 
 ### REQ-AFF-007 — Core 亲和缓存
 
-- **Core** MUST 在进程内维护有界 **Affinity cache**，默认最多 10,000 个 **Affinity key** 或 16 MiB（以先到者为准），使用 LRU 淘汰；MUST NOT 落盘、MUST NOT 进入配置快照、MUST NOT 写 spool。
-- 缓存项 MUST 至少保存：**Binding epoch**、fallback（目标、来源、更新时间）与按模型索引的精确桶（目标、generation、来源、`last_used_at`）。
+- **Core** MUST 在进程内维护有界 **Affinity cache**，默认最多 10,000 个会话-模型条目或 16 MiB（以先到者为准），使用 LRU 淘汰；MUST NOT 落盘、MUST NOT 进入配置快照、MUST NOT 写 spool。
+- 每个缓存条目 MUST 至少保存：**Binding epoch**、fallback 目标与该模型的一个精确桶（目标、generation、来源）；同一会话的不同解析模型使用独立条目。
 - 人工 fallback 与 `manual_seed` 精确桶 MUST 标记为 pinned，LRU MUST 先淘汰自动精确桶；pinned 项超过容量或字节预算时 MUST 计数并保留最近使用的项，其他项由下一次 resolve 回源。
 - 缓存命中时 MUST NOT 调用控制面；缓存缺失时 MUST 调用一次内部 resolve 并缓存结果。
 - 无绑定的负结果 MUST 缓存 60 秒；正向绑定 MUST 不设固定 TTL，只由 LRU、失效推送或配置 epoch 变化清除。
@@ -182,7 +182,7 @@
 - **Core** MUST 在 `/internal/v1/meta` 的 `features` 中声明 `conversation_affinity`；控制面 MUST 只对声明该能力的实例下发 `features.conversation_affinity=true`。
 - 配置快照 MUST 新增可空布尔 `features.conversation_affinity`（缺失按 `false`）与非负整数 `affinity_manual_epoch`（缺失按 `0`）；两者 MUST NOT 改变 `config_schema_version`。
 - 功能关闭时，**Core** MUST 停止使用与更新缓存、停止预热与 observe，但 MUST 保留本地缓存内容；控制面 MUST 保留全部绑定、停止失效推送与保留清理，并拒绝人工写操作。
-- 功能关闭期间请求 MUST 使用原有稳定候选顺序并记录 `affinity_source=disabled`。
+- 功能关闭期间 chat/responses 请求 MUST 使用原有稳定候选顺序并记录 `affinity_source=disabled`；不参与亲和的 images/embeddings 请求保持 `null`。
 - 重新启用后 MUST 继续使用既有绑定；绑定数据 MUST NOT 因关闭而删除。
 - 旧 core 未声明能力时 MUST 继续服务；控制面 MUST 对其下发 `false`，且 MUST NOT 因亲和阻塞发布或权重切换。
 - Inputs: 功能状态、core 能力声明、配置快照。
@@ -192,7 +192,7 @@
 ### REQ-AFF-014 — 用量观测
 
 - `usage_events` MUST 新增可空 `affinity_source`、可空整数 `affinity_epoch`、`affinity_generation` 与可空 `affinity_upstream_id`；缺失或未使用亲和时 MUST 为 `null`。
-- `affinity_source` 在功能关闭时 MUST 为 `disabled`，该优先级高于“没有亲和键”；否则请求没有亲和键或旧核心未产生该字段时 MUST 为 `null`；其他情况 MUST 只取 `fresh`、`exact`、`manual`、`fault_failover`、`temporary_failover` 之一。
+- `affinity_source` 在功能关闭且请求为 chat/responses 时 MUST 为 `disabled`，该优先级高于“没有亲和键”；不参与亲和的端点、没有亲和键或旧核心未产生该字段时 MUST 为 `null`；其他情况 MUST 只取 `fresh`、`exact`、`manual`、`fault_failover`、`temporary_failover` 之一。
 - `affinity_upstream_id` MUST 表示首次尝试的绑定目标（精确桶或 fallback），MUST NOT 用终态上游替代；`fresh` 与 `disabled` 时 MUST 为空。
 - `disabled` 时 `affinity_epoch` 与 `affinity_generation` MUST 为空；`fresh` 时 `affinity_generation` MUST 为空，但 MAY 携带 `affinity_epoch` 作为观察令牌。
 - 控制面摄入 MUST 接受缺失字段，MUST NOT 因亲和字段拒绝整条事件；字段 MUST NOT 参与费用、权限或模型解析。
@@ -327,7 +327,7 @@
 
 ## Related ADRs
 
-- [ADR 0026](../../adr/0026-conversation-affinity-bindings.md)
+- [ADR 0027](../../adr/0027-conversation-affinity-bindings.md)
 
 ## Visual Evidence
 

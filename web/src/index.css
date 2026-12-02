@@ -1831,6 +1831,12 @@ th {
     height: 44px;
     min-height: 44px;
   }
+  .button.button-icon.conversation-more-button {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
   .theme-control button {
     height: 40px;
     padding-inline: 0;
