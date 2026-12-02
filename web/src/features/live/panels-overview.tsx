@@ -1,5 +1,5 @@
 import { Activity } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import {
   CartesianGrid,
@@ -535,11 +535,22 @@ export function KpiSection({
   );
 }
 
+const metricHues: Record<ActivityMetric, string> = {
+  requests: "var(--series-1, var(--primary))",
+  tokens: "var(--series-2, var(--primary))",
+  cost: "var(--series-3, var(--accent))",
+  network: "var(--series-4, var(--accent))",
+};
 const activityMetrics: Array<{ value: ActivityMetric; label: string }> = [
   { value: "requests", label: "请求量" },
   { value: "tokens", label: "Token" },
   { value: "cost", label: "费用" },
   { value: "network", label: "网络" },
+];
+const heatmapMetrics: Array<{ value: "requests" | "tokens" | "cost"; label: string }> = [
+  { value: "requests", label: "请求量" },
+  { value: "tokens", label: "Token" },
+  { value: "cost", label: "费用" },
 ];
 
 function ActivityChart({
@@ -653,7 +664,7 @@ function ActivityChart({
                 <Line
                   dataKey="upload_bytes"
                   name="上传字节"
-                  stroke="var(--primary)"
+                  stroke={metricHues.requests}
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -661,7 +672,7 @@ function ActivityChart({
                 <Line
                   dataKey="download_bytes"
                   name="下载字节"
-                  stroke="var(--accent)"
+                  stroke={metricHues.network}
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -673,7 +684,7 @@ function ActivityChart({
                   metric === "cost" ? "cost_usd" : metric === "tokens" ? "total_tokens" : "requests"
                 }
                 name={metricLabel(metric)}
-                stroke={metric === "cost" ? "var(--accent)" : "var(--primary)"}
+                stroke={metricHues[metric]}
                 strokeWidth={2}
                 dot={{ r: 2 }}
                 isAnimationActive={false}
@@ -914,8 +925,14 @@ export function ActivitySection({
                 key={entry.value}
                 type="button"
                 aria-pressed={metric === entry.value}
+                style={{ "--metric-hue": metricHues[entry.value] } as CSSProperties}
                 onClick={() => onMetric(entry.value)}
               >
+                <span
+                  className="series-dot"
+                  style={{ background: metricHues[entry.value] }}
+                  aria-hidden="true"
+                />
                 {entry.label}
               </button>
             ))}
@@ -981,14 +998,20 @@ export function HeatmapSection({
       controls={
         <fieldset className="segmented-control range-control">
           <legend className="visually-hidden">热图指标</legend>
-          {(["requests", "tokens", "cost"] as const).map((entry) => (
+          {heatmapMetrics.map((entry) => (
             <button
-              key={entry}
+              key={entry.value}
               type="button"
-              aria-pressed={metric === entry}
-              onClick={() => onMetric(entry)}
+              aria-pressed={metric === entry.value}
+              style={{ "--metric-hue": metricHues[entry.value] } as CSSProperties}
+              onClick={() => onMetric(entry.value)}
             >
-              {entry === "requests" ? "请求量" : entry === "tokens" ? "Token" : "费用"}
+              <span
+                className="series-dot"
+                style={{ background: metricHues[entry.value] }}
+                aria-hidden="true"
+              />
+              {entry.label}
             </button>
           ))}
         </fieldset>

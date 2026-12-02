@@ -1,13 +1,13 @@
 import {
+  Area,
+  AreaChart,
   CartesianGrid,
-  Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import { type Metric, metrics } from "./metrics";
+import { type Metric, metricColor, metrics } from "./metrics";
 import type { Window } from "./time-range";
 import { displayMoney, displayNumber, displayTime, type UsagePoint } from "./usage";
 
@@ -52,7 +52,6 @@ export default function UsageTrend({
   metric: Metric;
 }) {
   const format = metric === "cost_usd" ? displayMoney : displayNumber;
-  const color = metric === "cost_usd" ? "var(--accent)" : "var(--primary)";
   const filled = fillUsageBuckets(points, window, interval);
   const samples = filled.map((point) => ({ ...point, timestamp: Date.parse(point.bucket) }));
   return (
@@ -64,7 +63,13 @@ export default function UsageTrend({
             height="100%"
             initialDimension={{ width: 520, height: 220 }}
           >
-            <LineChart data={samples} margin={{ left: 10, right: 16, top: 12, bottom: 8 }}>
+            <AreaChart data={samples} margin={{ left: 10, right: 16, top: 12, bottom: 8 }}>
+              <defs>
+                <linearGradient id={`trend-${metric}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={metricColor[metric]} stopOpacity={0.24} />
+                  <stop offset="100%" stopColor={metricColor[metric]} stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
               <CartesianGrid vertical={false} stroke="var(--border)" />
               <XAxis
                 dataKey="timestamp"
@@ -99,14 +104,16 @@ export default function UsageTrend({
                   borderRadius: 12,
                 }}
               />
-              <Line
+              <Area
+                type="monotone"
                 dataKey={metric}
-                stroke={color}
+                stroke={metricColor[metric]}
                 strokeWidth={2}
-                dot={{ r: 2 }}
+                fill={`url(#trend-${metric})`}
+                dot={{ r: 2, strokeWidth: 0, fill: metricColor[metric] }}
                 isAnimationActive={false}
               />
-            </LineChart>
+            </AreaChart>
           </ResponsiveContainer>
         </div>
       ) : (

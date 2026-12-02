@@ -28,7 +28,7 @@
 核心还声明：
 
 - `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`。
-  第二期新增 `model_name_routing`、`upstream_model_policy` 和 `egress_proxy`；生图能力使用可选能力 `images`。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；生图能力使用可选能力 `images`。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
   实时能力新增 `live_snapshot`；未声明的旧核心继续服务，但控制面不请求其活跃快照。
 - `build`：版本、commit、构建时间。
 - `config_schema_min` / `config_schema_max`：支持的配置 schema 范围。
@@ -389,10 +389,12 @@ Idempotency-Key: <batch_id>
     { "id": "0193f0c2-7b1a-7c3e-9f00-000000000008", "endpoint": "socks5h://xray:15001", "enabled": true }
   ],
   "upstreams": [
-    { "id": "0193f0c2-7b1a-7c3e-9f00-000000000004", "egress_proxy_id": "0193f0c2-7b1a-7c3e-9f00-000000000008" }
+    { "id": "0193f0c2-7b1a-7c3e-9f00-000000000004", "wire_protocol": "openai_chat_completions", "egress_proxy_id": "0193f0c2-7b1a-7c3e-9f00-000000000008" }
   ]
 }
 ```
+
+`upstreams[].wire_protocol` 为空或缺失表示沿用下游端点协议；非空时必须是 `openai_chat_completions` 或 `openai_responses`，并要求快照 `features.protocol_conversion` 为 `true`。控制面不得向未声明该能力的核心发送非空值。
 
 `upstreams[].egress_proxy_id` 为空或缺失表示直连；非空必须引用同一快照中的 `egress_proxies[]`。代理档案被禁用或运行态不可用时，绑定它的上游不进入候选；core 不得回退直连或改用其他档案。
 
@@ -425,6 +427,7 @@ Idempotency-Key: <batch_id>
 - `egress_proxies[].id` 必须唯一，且 schema 与语义校验都要求规范小写 UUID（`format` 在此仅作注解，因此必须带 pattern）；`endpoint` 只允许 `socks5h://<host>:<port>`，主机部分为 DNS 名或带方括号的 IP 字面量，不能包含用户名、密码、路径、查询或片段；对象拒绝未知字段。档案总数只由控制面分配的入站端口范围约束，schema 不设固定上限。核心必须以远端 DNS 语义连接该 SOCKS5 端点，不能预先解析上游域名。`enabled` 是控制面计算后的有效路由资格：管理员启用且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded` 或禁用时为 `false`。控制面应保留仍被上游引用的不可用档案项，避免悬空引用；运行态恢复后通过新 revision 将 `enabled` 置回 `true`。
 - `upstreams[].egress_proxy_id` 非空时必须引用同一快照中的 `egress_proxies[]`，否则返回 `422`。被禁用代理绑定的上游可以留在配置中，但不得进入候选；core 不得把缺失、禁用或不可用的代理降级为直连，也不得改用其他代理档案。`egress_proxies` 是快照的完整函数，省略某项表示当前没有上游绑定该代理，不能沿用上一份快照；仍被绑定的不可用档案必须保留并设置 `enabled=false`。
 - `upstreams[]` 继续允许未知字段以保持前向兼容，因此 `egressProxyId` 之类的拼写错误不会被 JSON Schema 拒绝，而会被当作直连语义。控制面在生成快照前必须按封闭字段集校验上游对象并拒绝这类键；core 只承认 `egress_proxy_id`。
+- `upstreams[].wire_protocol` 只允许 `openai_chat_completions` 或 `openai_responses`；非空时 `features.protocol_conversion` 必须为 `true`。未声明该能力的核心不得收到非空值。
 - `upstreams[].base_url` 必须是 `https`（开发模式可显式放开），规范格式不含隐式版本段，不能包含用户名/密码，不能指向 loopback、link-local、私网或元数据地址；历史末尾 `/v1` 后缀由 core 兼容剥离。
 - `upstreams[].auth_style` 只允许 `bearer`、`api_key`；未知值拒绝。
 - `models[].model_id` 非空且全局唯一；不接受任何上游命名或映射字段；计费字段为非负数或 `null`；`shutdown_date` 为 `date` 或 `null`；`created_at` 为 Unix 秒整数或 `null`，用于 `/v1/models` 的 `created`。
@@ -446,6 +449,7 @@ Idempotency-Key: <batch_id>
 - `event_id` 唯一；`request_id` 只用于关联，同一 `request_id` 可以对应多个 `event_id`（客户端复用 `x-request-id` 时）。控制面不得因 `request_id` 冲突丢弃事件；`request_id` 上只建普通索引。
 - `payload.core_instance_id` 必须与每条事件的 `core_instance` 逐字节一致；不一致返回 `422` 并定位到 `events[<index>].core_instance`。
 - `outcome` 只允许 `success`、`upstream_error`、`local_error`、`client_disconnected`、`aborted`。
+- `client_disconnected` 只表示客户端在上游终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`；images 不判定终态）之前断开；终态事件之后的下游关闭按 `success` 记录。
 - `attempt_count` 0 到 10；`outcome=local_error` 且未发起任何上游尝试时允许 0，其余情况至少为 1。`error_message` 最多 1024 字符，仅错误结果非空。
 - `error_class` 只允许 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`，或空值。
 - `http_status` 100 到 599 或空。

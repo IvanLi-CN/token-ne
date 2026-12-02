@@ -12,6 +12,10 @@ _Avoid_: Proxy, agent, worker
 负责管理 API、Web、用量摄入、Caddy 协调、核心编排和配置分发的服务端。
 _Avoid_: Backend, admin server
 
+**Core-control protocol** (核心控制协议):
+**Control plane** 与 **Core** 之间的内部 HTTP/JSON 协议；与 **Upstream wire protocol** 是不同层面的协议。
+_Avoid_: Control plane protocol, control API, internal API
+
 **Local login**:
 使用控制面保存的管理员用户名与密码进入控制面的登录方式，不依赖外部身份提供方。
 _Avoid_: Password login, fallback login
@@ -64,8 +68,12 @@ _Avoid_: Data volume, shared state directory
 调用 token-ne 的客户端或下游 API Key 身份。
 _Avoid_: Client, tenant, user
 
+**Downstream protocol** (下游协议):
+token-ne 对外端点要求的请求与响应线格式，例如 `/v1/responses` 与 `/v1/chat/completions`。
+_Avoid_: Client protocol, inbound format
+
 **Upstream**:
-token-ne 转发到的 OpenAI 兼容服务及其 API Key 凭据。
+token-ne 转发到的上游服务及其 API Key 凭据；它的请求/响应线格式由可选的 **Upstream wire protocol** 决定，未声明时沿用 **Downstream protocol** 与下游路径。
 _Avoid_: Provider, backend, target
 
 **Usage spool**:
@@ -77,8 +85,44 @@ core 重新发送自己 spool 中未确认事件的过程；既发生在控制�
 _Avoid_: Control-plane replay, file replay
 
 **Upstream base URL**:
-上游的 scheme、host 和可选路径前缀，不含隐式版本段；core 将下游请求路径原样追加到它后面。
+上游的 scheme、host 和可选路径前缀，不含隐式版本段；未声明 **Upstream wire protocol** 时，core 将下游请求路径原样追加到它后面。
 _Avoid_: API root with /v1, endpoint template
+
+**Upstream wire protocol** (上游线协议):
+上游期望的请求与响应线格式；未声明时沿用 **Downstream protocol** 与下游路径，`openai_chat_completions` 与 `openai_responses` 表示固定的 OpenAI 线格式。
+_Avoid_: Capability, format, adapter, API style
+
+**Protocol conversion** (协议转换):
+在 **Downstream protocol** 与 **Upstream wire protocol** 之间转换请求、响应和流式事件的过程；下游看到的协议不变。
+_Avoid_: Translation, adaptation, bridging
+
+**Converter**:
+执行 **Protocol conversion** 的组件；按一对下游协议与 **Upstream wire protocol** 选择。
+_Avoid_: Adapter, transformer, bridge
+
+**Conversion loss** (转换损失):
+目标 **Upstream wire protocol** 无法表达的请求语义；必须显式失败，而不是静默丢弃。
+_Avoid_: Data loss, degradation
+
+**Tool-result media** (工具结果媒体):
+工具结果中携带的媒体部分，例如 Responses `function_call_output.output[]` 里的 `input_image`。
+_Avoid_: Attachment, image part
+
+**Hoisted tool media**:
+从工具结果移到其后续 user 消息中的 **Tool-result media**；工具消息本身的文本保持不变。
+_Avoid_: Inline image, relocated attachment
+
+**Candidate** (候选):
+某个 **System model** 在一次请求中可以尝试的一条上游与 **Upstream model binding** 组合。
+_Avoid_: Option, route target, capability
+
+**Protocol-matched candidate**:
+无需 **Protocol conversion** 的 **Candidate**：未声明 **Upstream wire protocol**，或声明的线协议与 **Downstream protocol** 一致。
+_Avoid_: Native candidate, passthrough candidate
+
+**Conversion-required candidate**:
+需要 **Protocol conversion** 的 **Candidate**：声明了与 **Downstream protocol** 不同的 **Upstream wire protocol**。
+_Avoid_: Converting candidate, bridged candidate
 
 **System model**:
 系统全局模型列表项，由用户手工配置（「系统模型预设」）；它的 `model_id` 是下游请求与 `/v1/models` 使用的名字，并携带接受状态（`enabled`）和计费信息；不按上游拆分。计费、权限和用量归因都以系统模型为准。

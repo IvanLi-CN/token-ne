@@ -165,7 +165,8 @@ sequenceDiagram
 提交后：
 
 - 上游断开、空闲超时、客户端断开都只记录终态；不再尝试其他上游。
-- 客户端断开时取消上游请求，记录 `client_disconnected`。
+- 客户端在上游终态事件之前断开时，取消上游请求并记录 `client_disconnected`。
+- 上游已发出终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`）后客户端再关闭，记为 `success`：`response.incomplete` 表示上游已结束但响应不完整，`[DONE]` 为终态且上游未报告 usage 时用量为空；此时只剩连接收尾，不视为断开。
 - 已提交的流不会因为 Caddy 配置重载而中断。
 - 绑定出站代理时，core 到上游的箭头实际经 Xray SOCKS5 隧道；提交前代理连接失败按可重试连接错误处理，提交后中断按 `aborted` 或 `upstream_stream_error` 记录。
 
@@ -237,11 +238,11 @@ core/src/
 2. **认证**：提取 Bearer Token，SHA-256 后与配置中的 Key 哈希做常量时间比较；附加 `key_id` 和 `max_inflight`。
 3. **语义提取**：解析 JSON，读取 `model`、`stream`、`stream_options`；生图 generations 要求 JSON，edits 还接受 multipart 并只改写 `model` part；其他非 JSON 端点跳过模型改写。
 4. **模型、Key 权限与候选**：按公开 `model_id` 查找全局模型；模型不存在或禁用返回 404。模型存在后检查 Key 的 `allowed_models`：空数组拒绝所有模型，`["*"]` 允许全部，其他按 `model_id` 精确匹配；不允许返回 403 `model_not_allowed`。候选来自启用的 `upstream_models` 绑定，要求上游启用，绑定代理时还要求对应 `egress_proxies[]` 启用且可用；按 `upstream_id`、`upstream_model_id` 升序逐个尝试；没有启用候选返回 503 `no_upstream_available`，不猜测其他上游。
-5. **改写**：发往上游的模型 ID = 绑定的 `upstream_model_id`（唯一的命名转换层）；替换 `model`，更新 `Content-Length`，保留其他字段；流式 `chat.completions` 默认注入 `include_usage`，客户端已设置同一字段或数据面开关 `stream_usage_injection` 为 `false` 时跳过。
+5. **改写与转换**：发往上游的模型 ID = 绑定的 `upstream_model_id`（唯一的命名转换层）；未声明 `wire_protocol` 时替换 `model`、更新 `Content-Length` 并保留其他字段；声明固定线协议时按该协议选择路径并转换请求体，无法表达的字段返回 400 `conversion_unsupported`。流式 Chat 上游默认注入 `include_usage`，客户端已设置同一字段或数据面开关 `stream_usage_injection` 为 `false` 时跳过。
 6. **尝试**：构造上游 URL、认证头、透传头；未绑定代理时直连，绑定代理时使用该档案的 SOCKS5h 客户端经 Xray 发送。绑定代理时 `connect_timeout_ms` 覆盖 SOCKS5 握手和经隧道完成的上游 TLS 握手；等待响应头；分类状态。
 7. **提交闸门**：
    - 非流式：文本端点在 1 MiB、图像端点在 `image_nonstream_inspect_bytes` 内缓冲并检查；通过后提交状态、头和缓冲；剩余体继续透传。
-   - 流式：增量解析 SSE；在首个语义增量前不提交；错误事件触发重试；增量到达后提交并原样透传。图像 partial/completed 事件本身即语义增量。
+   - 流式：增量解析 SSE；在首个语义增量前不提交；错误事件触发重试；增量到达后提交。需要协议转换时逐个上游事件转换为下游协议事件并立即写出；无需转换时原样透传。图像 partial/completed 事件本身即语义增量。
 8. **旁路提取**：在透传字节上做 tee，提取 usage、模型、事件类型；不阻塞写出。图像 completed 事件和 Responses `tool_usage.image_gen` 的文本/图像 token 分开记录。
 9. **终态**：记录状态、错误、TTFT、TTFB、耗时、字节数、`egress_mode` 和 `egress_proxy_id`；组装用量事件；进入有界上报队列。
 10. **排水**：收到排水中标记或 SIGTERM 后停止接受新请求；等待在途归零；超时后强制退出并记录。
@@ -278,6 +279,13 @@ core/src/
 - responses：`response.output_text.delta`、`response.reasoning_summary_text.delta`、`response.function_call_arguments.delta`。
 - images：`image_generation.partial_image`、`image_generation.completed`、`image_edit.partial_image`、`image_edit.completed`；`response.image_generation_call.*` 同样视为语义增量。
 - 角色、元数据、空 delta、keepalive 和 `response.created` 不算。
+
+终态事件：
+
+- chat：`usage` 非空的最终 usage 块（`choices` 为空数组），或收到 `[DONE]` 哨兵。`finish_reason` 只表示单个 choice 结束，不作为终态：`n > 1` 时其他 choice 仍在生成，且最终 usage 块在最后一个 `finish_reason` 之后。
+- responses：`response.completed`、`response.incomplete`。
+- images：暂不判定终态。一次流可能包含多个逐图 `completed` 事件，扫描器不知道请求的 `n`，因此这类关闭仍按未完成处理。
+- 终态事件之后可能只剩 `[DONE]` 哨兵（当终态是 chat 的最终 usage 块时）或连接收尾；此时客户端关闭连接不再记为 `client_disconnected`。
 
 用量提取：
 
@@ -674,7 +682,7 @@ $CORE_STATE_DIR/
 | `upstream_http_error` | 上游返回非 2xx HTTP 状态 |
 | `upstream_stream_error` | 已返回 2xx，但 SSE 出现错误事件 |
 | `local_validation_error` | 本地请求/配置校验失败 |
-| `client_disconnected` | 客户端提前断开 |
+| `client_disconnected` | 客户端在上游终态事件之前提前断开 |
 | `aborted` | 请求被取消或关闭 |
 | `unknown` | 无法归类的失败 |
 
@@ -1551,7 +1559,7 @@ X-Token-Ne-Request-Id: 0193f0c2-7b1a-7c3e-9f00-000000000006
     "dropped_total": 0
   },
   "started_at": "2026-11-21T09:00:00Z",
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite"]
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "protocol_conversion"]
 }
 ```
 
@@ -1923,6 +1931,7 @@ networks:
 | `token_ne_proxy_cost_usd_total` | counter | core_version, model, upstream |
 | `token_ne_proxy_retries_total` | counter | core_version, reason |
 | `token_ne_proxy_status_rewrites_total` | counter | core_version, from, to, reason |
+| `token_ne_conversions_total` | counter | converter, outcome |
 | `token_ne_status_rewrite_policy_source` | gauge | source |
 | `token_ne_status_rewrite_policy_hash_info` | gauge | hash |
 | `token_ne_status_rewrite_policy_reload_total` | counter | result |

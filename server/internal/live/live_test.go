@@ -184,7 +184,15 @@ func waitNoConns(t *testing.T, h *Hub) {
 
 func TestStreamFrameOrderAndTopicIsolation(t *testing.T) {
 	key := "cache-key"
-	f := &fakeQueries{requests: []store.RequestSummary{{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: time.Now().UTC(), PromptCacheKey: &key}}}
+	keyID := "0193f0c2-7b1a-7c3e-9f00-000000000010"
+	keyName := "OMP"
+	tokens := int64(42)
+	cost := 0.5
+	f := &fakeQueries{requests: []store.RequestSummary{{
+		EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: time.Now().UTC(),
+		PromptCacheKey: &key, DownstreamKeyID: &keyID, DownstreamKeyName: &keyName,
+		Source: "gateway", TotalTokens: &tokens, CostUSD: &cost,
+	}}}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return time.Now().UTC() }, Heartbeat: 20 * time.Millisecond})
 	server := httptest.NewServer(h)
 	defer server.Close()
@@ -202,6 +210,27 @@ func TestStreamFrameOrderAndTopicIsolation(t *testing.T) {
 	frames := readEnvelopes(t, br, 2)
 	if frames[0].Type != "snapshot" || frames[0].Topic != "live.records" || frames[0].Cursor == "" {
 		t.Fatalf("first frame = %+v", frames[0])
+	}
+	// The list row must carry what the records table renders: the downstream
+	// key, the source, and the totals used by the live trend.
+	var snapshot struct {
+		Records []store.RequestSummary `json:"records"`
+	}
+	if err := json.Unmarshal(frames[0].Payload, &snapshot); err != nil {
+		t.Fatalf("records payload: %v", err)
+	}
+	if len(snapshot.Records) != 1 {
+		t.Fatalf("records = %d", len(snapshot.Records))
+	}
+	row := snapshot.Records[0]
+	if row.TotalTokens == nil || *row.TotalTokens != tokens || row.CostUSD == nil || *row.CostUSD != cost {
+		t.Fatalf("list row lost totals: %+v", row)
+	}
+	if row.DownstreamKeyID == nil || *row.DownstreamKeyID != keyID || row.DownstreamKeyName == nil || *row.DownstreamKeyName != keyName {
+		t.Fatalf("list row lost downstream key: %+v", row)
+	}
+	if row.Source != "gateway" {
+		t.Fatalf("list row source = %q", row.Source)
 	}
 	if frames[1].Type != "unavailable" || frames[1].Topic != "live.unknown" || frames[1].ErrorCode == "" {
 		t.Fatalf("unknown topic frame = %+v", frames[1])
@@ -375,8 +404,8 @@ func TestAllTopicsBuild(t *testing.T) {
 		overview: store.UsageOverview{UsageTotals: store.UsageTotals{Requests: 2, TotalTokens: json.Number("100"), CostKnownRequests: 2}},
 		requests: []store.RequestSummary{{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: now, PromptCacheKey: &key, ResolvedModel: &model}},
 		events: []store.LiveEvent{{
-			RequestSummary:  store.RequestSummary{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: now, Outcome: "success", AttemptCount: 1, PromptCacheKey: &key, ResolvedModel: &model, Duration: intPtr(100), TTFT: intPtr(20)},
-			DownstreamKeyID: new(string), InputTokens: &tokens, TotalTokens: &tokens, CostUSD: &cost,
+			RequestSummary: store.RequestSummary{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: now, Outcome: "success", AttemptCount: 1, PromptCacheKey: &key, ResolvedModel: &model, Duration: intPtr(100), TTFT: intPtr(20), DownstreamKeyID: new(string), TotalTokens: &tokens, CostUSD: &cost},
+			InputTokens:    &tokens,
 		}},
 		freshness: store.LiveFreshness{LastEventAt: &now, IngestLagMS: floatPtr(12)},
 		egress:    []store.LiveEgressStat{{Mode: "proxy", M5: 1}},

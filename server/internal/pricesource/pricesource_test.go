@@ -1,6 +1,7 @@
 package pricesource
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -159,6 +160,9 @@ func TestDatasetValidation(t *testing.T) {
 		"duplicate row":   {Version: "v1", SourceID: "test", Name: "test", FetchedAt: time.Now().UTC(), Note: "note", Models: []Entry{{SourceModelID: "a", Input: new(1.0)}, {SourceModelID: "a", Input: new(2.0)}}},
 		"empty prices":    {Version: "v1", SourceID: "test", Name: "test", FetchedAt: time.Now().UTC(), Note: "note", Models: []Entry{{SourceModelID: "a"}}},
 		"negative price":  {Version: "v1", SourceID: "test", Name: "test", FetchedAt: time.Now().UTC(), Note: "note", Models: []Entry{{SourceModelID: "a", Input: new(-1.0)}}},
+		"note too long":   {Version: "v1", SourceID: "test", Name: "test", FetchedAt: time.Now().UTC(), Note: "note", Models: []Entry{{SourceModelID: "a", Input: new(1.0), PriceNote: strings.Repeat("价", 1025)}}},
+		"note control":    {Version: "v1", SourceID: "test", Name: "test", FetchedAt: time.Now().UTC(), Note: "note", Models: []Entry{{SourceModelID: "a", Input: new(1.0), PriceNote: "bad\nnote"}}},
+		"note whitespace": {Version: "v1", SourceID: "test", Name: "test", FetchedAt: time.Now().UTC(), Note: "note", Models: []Entry{{SourceModelID: "a", Input: new(1.0), PriceNote: "   "}}},
 	}
 	for name, d := range cases {
 		if err := (Builtin{}).Validate(d); err == nil {
@@ -178,6 +182,68 @@ func TestBuiltinDatasetLoads(t *testing.T) {
 	}
 	if _, err = adapter.Fetch("https://example.test/prices.json"); err != ErrSourceNotFound {
 		t.Fatalf("arbitrary source fetch = %v, want ErrSourceNotFound", err)
+	}
+}
+
+// The official DeepSeek identity is billed at the published standard (peak)
+// rate, and its display-only note explains the off-peak window. The resale row
+// must not survive as a second identity for the same model.
+func TestBuiltinDeepSeekStandardRatesAndNote(t *testing.T) {
+	d, err := loadBuiltin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var canonical *Entry
+	for i := range d.Models {
+		switch d.Models[i].SourceModelID {
+		case "deepseek/deepseek-v4.1-flash-1017":
+			canonical = &d.Models[i]
+		case "mistral/deepseek-v4-1-flash-1017":
+			t.Fatal("resale row must not shadow the official DeepSeek identity")
+		}
+	}
+	if canonical == nil {
+		t.Fatal("canonical DeepSeek row is missing")
+	}
+	for _, tc := range []struct {
+		name string
+		got  *float64
+		want float64
+	}{
+		{"input", canonical.Input, 0.3},
+		{"cached input", canonical.Cached, 0.006},
+		{"reasoning", canonical.Reasoning, 1.2},
+		{"output", canonical.Output, 1.2},
+	} {
+		if tc.got == nil {
+			t.Fatalf("%s rate is missing", tc.name)
+		}
+		if *tc.got != tc.want {
+			t.Fatalf("%s rate = %v, want %v", tc.name, *tc.got, tc.want)
+		}
+	}
+	if !strings.Contains(canonical.PriceNote, "峰时") {
+		t.Fatalf("price note = %q", canonical.PriceNote)
+	}
+
+	quotes, err := Builtin{}.Quotes(d, []Target{{
+		ModelID: "deepseek-v4.1-flash-1017",
+		Names:   []string{"deepseek-v4.1-flash-1017"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := quotes[0]
+	if q.MatchMethod != MatchNormalized || q.Status != StatusNeedsReview {
+		t.Fatalf("quote = %s/%s", q.MatchMethod, q.Status)
+	}
+	if q.SourceModelID == nil || *q.SourceModelID != "deepseek/deepseek-v4.1-flash-1017" {
+		t.Fatalf("source model = %v", q.SourceModelID)
+	}
+	if q.Proposed == nil || q.Proposed.Input == nil || *q.Proposed.Input != 0.3 ||
+		q.Proposed.Cached == nil || *q.Proposed.Cached != 0.006 ||
+		q.Proposed.Output == nil || *q.Proposed.Output != 1.2 {
+		t.Fatalf("proposed = %+v", q.Proposed)
 	}
 }
 

@@ -487,6 +487,7 @@ export interface SourceModel {
   synced: boolean;
   web_search_usd_per_call?: number | null;
   cache_write_1h_usd_per_mtok?: number | null;
+  price_note?: string;
 }
 
 export interface PriceSourceCatalog {

@@ -21,6 +21,7 @@
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
 - [实时管理界面 Spec](./specs/realtime-dashboard/SPEC.md)：单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界。
 - [生图能力 Spec](./specs/image-generation/SPEC.md)：OpenAI Images API、Responses image tool、图像 token 维度与价格列。
+- [协议转换 Spec](./specs/protocol-conversion/SPEC.md)：上游线协议声明、OpenAI Responses 与 Chat Completions 双向转换、工具结果媒体与用量归因。
 - [产品版本发布 Runbook](./runbooks/release.md)：手动 target、精确镜像与 latest 验证、失败恢复和禁止事项。
 - [管理员 OIDC 登录 Runbook](./runbooks/admin-oidc.md)：Authelia client、首次绑定、私有 CA、强制下线和 break-glass。
 - [核心升级与回滚 Runbook](./runbooks/upgrade.md)：多版本切换、状态码策略和配置紧急恢复的操作步骤。
@@ -53,3 +54,4 @@
 - [ADR 0022：实时管理面采用单 SSE 通道，核心以活跃快照供数](./adr/0022-live-sse-with-core-active-snapshot.md)
 - [ADR 0023：实时会话只采集 prompt_cache_key，不保留请求正文](./adr/0023-live-conversation-metadata-only.md)
 - [ADR 0024：延迟字段按测量作用域命名](./adr/0024-latency-field-scope.md)
+- [ADR 0025：协议转换由 core 按上游线协议执行](./adr/0025-protocol-conversion-boundary.md)

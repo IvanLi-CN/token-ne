@@ -55,12 +55,21 @@ func (s *Store) LiveInstances(ctx context.Context) ([]LiveInstance, error) {
 	})
 }
 
+// ServingCoresDeclare reports whether every serving core (a running instance
+// with a positive routing weight) declared feature. It returns true when no
+// core currently serves, because there is nothing to gate yet.
+func (s *Store) ServingCoresDeclare(ctx context.Context, feature string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `select coalesce(bool_and(coalesce(control_status->'features','[]'::jsonb) ? $1::text), true)
+ from core_instances where pruned_at is null and state='running' and weight>0`, feature).Scan(&ok)
+	return ok, err
+}
+
 // LiveEvent is one recent terminal usage row with the extra dimensions the
 // live topics aggregate over. It extends the request-list row instead of
 // inventing a parallel shape.
 type LiveEvent struct {
 	RequestSummary
-	DownstreamKeyID     *string
 	ErrorClass          *string
 	ErrorCode           *string
 	StatusRewrittenFrom *int
@@ -69,8 +78,6 @@ type LiveEvent struct {
 	CacheWriteTokens    *int64
 	OutputTokens        *int64
 	ReasoningTokens     *int64
-	TotalTokens         *int64
-	CostUSD             *float64
 }
 
 // LiveEvents returns the bounded terminal window that feeds conversations,
@@ -81,8 +88,8 @@ func (s *Store) LiveEvents(ctx context.Context, from, to time.Time, limit int) (
 		return nil, errors.New("live event limit must be between 1 and 5000")
 	}
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+`,
- u.downstream_key_id::text,u.error_class,u.error_code,u.status_rewritten_from,u.input_tokens,u.cached_input_tokens,
- u.cache_write_tokens,u.output_tokens,u.reasoning_tokens,u.total_tokens,u.cost_usd::float8
+ u.error_class,u.error_code,u.status_rewritten_from,u.input_tokens,u.cached_input_tokens,
+ u.cache_write_tokens,u.output_tokens,u.reasoning_tokens
  `+requestFrom+` where occurred_at >= $1 and occurred_at < $2
  order by occurred_at desc,event_id desc limit $3`, from, to, limit)
 	if err != nil {
@@ -91,8 +98,8 @@ func (s *Store) LiveEvents(ctx context.Context, from, to time.Time, limit int) (
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveEvent, error) {
 		var v LiveEvent
 		err := row.Scan(append(v.fields(),
-			&v.DownstreamKeyID, &v.ErrorClass, &v.ErrorCode, &v.StatusRewrittenFrom, &v.InputTokens, &v.CachedInputTokens,
-			&v.CacheWriteTokens, &v.OutputTokens, &v.ReasoningTokens, &v.TotalTokens, &v.CostUSD)...)
+			&v.ErrorClass, &v.ErrorCode, &v.StatusRewrittenFrom, &v.InputTokens, &v.CachedInputTokens,
+			&v.CacheWriteTokens, &v.OutputTokens, &v.ReasoningTokens)...)
 		v.OccurredAt = v.OccurredAt.UTC()
 		return v, err
 	})
