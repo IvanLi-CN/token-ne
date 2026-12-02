@@ -8,10 +8,13 @@ import (
 )
 
 var (
-	ErrNotFound           = errors.New("not found")
-	ErrConflict           = errors.New("conflict")
-	ErrReference          = errors.New("invalid reference")
-	ErrPriceProfileLocked = errors.New("price profile locked")
+	ErrNotFound               = errors.New("not found")
+	ErrConflict               = errors.New("conflict")
+	ErrLeaseLost              = errors.New("scheduled task lease lost")
+	ErrEgressProfileDuplicate = errors.New("egress profile identity already exists")
+	ErrEgressProfileManaged   = errors.New("subscription egress profile is managed")
+	ErrReference              = errors.New("invalid reference")
+	ErrPriceProfileLocked     = errors.New("price profile locked")
 )
 
 // FeatureProtocolConversion is the core capability that gates publishing a
@@ -227,6 +230,12 @@ type Cursor struct {
 type EgressProxy struct {
 	ID             string          `json:"id"`
 	Name           string          `json:"name"`
+	Source         string          `json:"source"`
+	SubscriptionID *string         `json:"subscription_id,omitempty"`
+	NodeKey        string          `json:"node_key,omitempty"`
+	SourceName     *string         `json:"source_name,omitempty"`
+	SourceState    string          `json:"source_state"`
+	LastSeenAt     *time.Time      `json:"last_seen_at,omitempty"`
 	Protocol       string          `json:"protocol"`
 	Server         string          `json:"server"`
 	Port           int             `json:"port"`
@@ -237,6 +246,7 @@ type EgressProxy struct {
 	RuntimeState   string          `json:"runtime_state"`
 	SwapPhase      *string         `json:"swap_phase"`
 	InboundPort    int             `json:"inbound_port"`
+	HasInboundPort bool            `json:"has_inbound_port"`
 	LastError      *string         `json:"last_error"`
 	HasCredentials bool            `json:"has_credentials"`
 	Created        time.Time       `json:"created_at"`
@@ -252,6 +262,55 @@ type EgressProxyState struct {
 	RuntimeState string
 	SwapPhase    *string
 	LastError    *string
+}
+
+// ProxySubscription is one imported subscription. The URL is a credential:
+// only the store's encrypted columns and the validator may see it in plaintext.
+type ProxySubscription struct {
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	URLFingerprint      []byte     `json:"-"`
+	URLCiphertext       []byte     `json:"-"`
+	URLNonce            []byte     `json:"-"`
+	IntervalSeconds     int        `json:"interval_seconds"`
+	Enabled             bool       `json:"enabled"`
+	LastRefreshAt       *time.Time `json:"last_refresh_at,omitempty"`
+	LastSuccessAt       *time.Time `json:"last_success_at,omitempty"`
+	LastError           *string    `json:"last_error,omitempty"`
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	Created             time.Time  `json:"created_at"`
+	Updated             time.Time  `json:"updated_at"`
+}
+
+// ScheduledTask is one durable recurring task. NextRunAt is null while the
+// task is disabled; LeaseUntil is the single-execution guard.
+type ScheduledTask struct {
+	Key                 string     `json:"key"`
+	Kind                string     `json:"kind"`
+	SubjectID           *string    `json:"subject_id"`
+	IntervalSeconds     int        `json:"interval_seconds"`
+	CronExpression      string     `json:"cron_expression"`
+	Enabled             bool       `json:"enabled"`
+	NextRunAt           *time.Time `json:"next_run_at"`
+	LeaseUntil          *time.Time `json:"lease_until,omitempty"`
+	LastStartedAt       *time.Time `json:"last_started_at,omitempty"`
+	LastFinishedAt      *time.Time `json:"last_finished_at,omitempty"`
+	LastStatus          *string    `json:"last_status,omitempty"`
+	LastError           *string    `json:"last_error,omitempty"`
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	Created             time.Time  `json:"created_at"`
+	Updated             time.Time  `json:"updated_at"`
+}
+
+type ScheduledTaskRun struct {
+	ID         string          `json:"id"`
+	TaskKey    string          `json:"task_key"`
+	Trigger    string          `json:"trigger"`
+	Status     string          `json:"status"`
+	StartedAt  time.Time       `json:"started_at"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
+	Summary    json.RawMessage `json:"summary"`
+	Error      *string         `json:"error,omitempty"`
 }
 
 // PortRange is the configured pool of internal SOCKS5 inbound ports. A profile

@@ -63,6 +63,7 @@ export function toCompanionError(error: unknown, source: ErrorSource = "flow"): 
 }
 
 export function defaultRecovery(source: ErrorSource, kind: ErrorKind): string {
+  if (source === "flow") return "请按当前流程提示处理状态冲突后重试。";
   if (kind === "config") return "打开 Settings 检查 System API Key 与 token-ne origin。";
   if (kind === "version" || kind === "schema") {
     if (source === "tokenne") {

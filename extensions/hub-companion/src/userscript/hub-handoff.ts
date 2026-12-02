@@ -185,7 +185,10 @@ export class HubHandoff {
   }
 
   async cancel(): Promise<void> {
-    if (this.settled) return;
+    if (this.snapshot.status === "submitting") {
+      throw new Error("上游创建已提交，无法取消；请等待创建结果。");
+    }
+    if (this.settled && this.popup) return;
     this.settled = true;
     try {
       await this.deps.companion.abandon();

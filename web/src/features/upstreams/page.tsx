@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useLocation, useMatch, useNavigate } from "react-router";
+import { Link, useLocation, useMatch, useNavigate } from "react-router";
 import type { Column } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
 import {
@@ -57,7 +57,7 @@ import {
   type ModelFetchState,
 } from "./binding-editor";
 import { UpstreamCatalogDialog } from "./catalog";
-import { EgressProxySection, egressAvailable, upstreamEgressLabel } from "./egress";
+import { egressAvailable, egressUnavailableReason, upstreamEgressLabel } from "./egress";
 
 const HUB_COMPANION_ORIGIN = "https://hub.linux.do";
 const HUB_HANDOFF_PARAM = "hub_handoff";
@@ -176,7 +176,7 @@ function UpstreamEditor({
     queryKey: queryKeys.models,
     queryFn: ({ signal }) => modelsApi.list(signal),
   });
-  // 直连是默认值；选中档案后保存提交 egress_proxy_id。
+  // 直连是默认值；选中出站代理后保存提交 egress_proxy_id。
   const [egressProxyId, setEgressProxyId] = useState(upstream?.egress_proxy_id ?? "");
   const [wireProtocol, setWireProtocol] = useState<WireProtocol | "">(
     upstream?.wire_protocol ?? "",
@@ -572,19 +572,19 @@ function UpstreamEditor({
               <div>
                 <h3>出站代理</h3>
                 <p className="muted">
-                  直连是默认值。选择档案后，该上游的请求、目录同步与测试都经它出站；代理不可用时上游没有候选，不会回退直连。
+                  直连是默认值。选择出站代理后，该上游的请求、目录同步与测试都经它出站；代理不可用时上游没有候选，不会回退直连。
                 </p>
               </div>
               {egressProxies.isPending ? (
-                <Spinner label="正在加载出站代理档案" />
+                <Spinner label="正在加载出站代理" />
               ) : egressProxies.isError ? (
                 <ErrorState
-                  message={errorMessage(egressProxies.error) ?? "出站代理档案加载失败"}
+                  message={errorMessage(egressProxies.error) ?? "出站代理加载失败"}
                   onRetry={() => void egressProxies.refetch()}
                 />
               ) : (
                 <>
-                  <Field label="出站方式" hint="保存到不可用档案是允许的；该上游会保持无候选。">
+                  <Field label="出站方式" hint="保存到不可用出站代理是允许的；该上游会保持无候选。">
                     <Select
                       name="egress_proxy_id"
                       label="出站方式"
@@ -593,7 +593,7 @@ function UpstreamEditor({
                         { value: "", label: "直连（不经过出站代理）" },
                         ...(egressProxies.data ?? []).map((proxy) => ({
                           value: proxy.id,
-                          label: `${proxy.name} · ${proxy.protocol} · ${egressAvailable(proxy) ? "可用" : "不可用"}`,
+                          label: `${proxy.name} · ${proxy.protocol} · ${proxy.source} · ${egressAvailable(proxy) ? "可用" : "不可用"}`,
                         })),
                       ]}
                       onValueChange={(next) => {
@@ -607,13 +607,16 @@ function UpstreamEditor({
                       ? egressProxies.data?.find((proxy) => proxy.id === egressProxyId)
                       : undefined;
                     if (!selected || egressAvailable(selected)) return null;
-                    const state = selected.enabled ? selected.runtime_state : "已停用";
                     return (
                       <p role="status" className="text-sm text-[var(--warning)]">
-                        {`所选档案「${selected.name}」当前不可用（${state}）。保存仍然允许，但该上游保持无候选，不会回退直连。`}
+                        {`所选出站代理「${selected.name}」当前不可用（${egressUnavailableReason(selected)}）。保存仍然允许，但该上游保持无候选，不会回退直连。`}
                       </p>
                     );
                   })()}
+                  <p className="muted text-sm">
+                    出站代理、批量导入与订阅计划在 <Link to="/system/proxy">系统 → 代理</Link>{" "}
+                    管理。
+                  </p>
                 </>
               )}
             </section>
@@ -929,6 +932,13 @@ export default function UpstreamsPage() {
       stopped = true;
       window.clearInterval(ready);
       window.removeEventListener("message", onMessage);
+      if (!handoffSettled.current) {
+        handoffSettled.current = true;
+        opener.postMessage(
+          { type: "token-ne:hub-cancel", handoff: handoffId },
+          HUB_COMPANION_ORIGIN,
+        );
+      }
       finish(new Error("已关闭 HUB Companion 创建页。"));
     };
   }, [handoffId, createMatch]);
@@ -1066,6 +1076,9 @@ export default function UpstreamsPage() {
             <p className="muted">候选按上游稳定升序尝试；测试不会自动改变启用状态。</p>
           </div>
           <div className="panel-controls">
+            <Link className="button button-secondary rounded-xl" to="/system/proxy">
+              出站代理
+            </Link>
             <Button variant="secondary" disabled={batchPending} onClick={() => void syncAll()}>
               {batchPending ? "同步中…" : "同步全部目录"}
             </Button>
@@ -1306,7 +1319,6 @@ export default function UpstreamsPage() {
           onCapabilitiesChanged={refresh}
         />
       )}
-      <EgressProxySection upstreams={upstreams.data} proxies={egressProxies.data} />
     </>
   );
 }

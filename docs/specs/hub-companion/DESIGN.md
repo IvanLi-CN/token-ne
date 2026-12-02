@@ -155,8 +155,9 @@ extensions/hub-companion/
       schemas.ts
       ports.ts
     userscript/
-      index.ts            # 主交付；import ../core
-      meta.ts             # @match/@grant/@connect/@updateURL
+      index.tsx           # 主交付；import ../core
+      meta.ts             # 构建时版本与 origin 访问器
+      metadata.ts         # @match/@grant/@connect/@updateURL 单一来源
       ui/panel.tsx
   scripts/
     build-userscript.ts
@@ -437,6 +438,6 @@ sequenceDiagram
 
 - [`./PRD.md`](./PRD.md)
 - [`./SPEC.md`](./SPEC.md)
-- [`../../adr/0026-hub-companion-browser-boundary.md`](../../adr/0026-hub-companion-browser-boundary.md)
+- [`../../adr/0029-hub-companion-browser-boundary.md`](../../adr/0029-hub-companion-browser-boundary.md)
 - [`../../prd.md`](../../prd.md)
 - [`../../api.md`](../../api.md)

@@ -45,19 +45,26 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     if (url === "/api/system-api-keys" && method === "GET") return response({ data: listKeys });
     if (url === "/api/system-api-keys" && method === "POST") {
-      return response(
-        {
-          ...activeKey,
-          id: "key-new",
-          name: "demo",
-          scopes: ["upstreams:write", "upstreams:read", "models:fetch"],
-          key: "tn_demo_secret",
-        },
-        201,
-      );
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        name: string;
+        scopes: SystemAPIKey["scopes"];
+      };
+      const { key, ...row } = {
+        ...activeKey,
+        id: "key-new",
+        name: body.name,
+        scopes: body.scopes,
+        key: "tn_demo_secret",
+      };
+      listKeys = [row, ...listKeys];
+      return response({ ...row, key }, 201);
     }
     if (url.startsWith("/api/system-api-keys/") && method === "DELETE") {
-      listKeys = listKeys.map((item) => ({ ...item, revoked_at: "2026-01-02T00:00:00Z" }));
+      const id = url.split("/").pop();
+      if (!listKeys.some((item) => item.id === id)) return response(undefined, 404);
+      listKeys = listKeys.map((item) =>
+        item.id === id ? { ...item, revoked_at: "2026-01-02T00:00:00Z" } : item,
+      );
       return response(undefined, 204);
     }
     throw new Error(`unexpected request: ${method} ${url}`);
@@ -91,18 +98,28 @@ describe("SystemAPIKeysPage create editor", () => {
     expect((within(secret).getByLabelText("一次性明文 Key") as HTMLTextAreaElement).value).toBe(
       "tn_demo_secret",
     );
+    const post = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([url, init]) => String(url) === "/api/system-api-keys" && init?.method === "POST",
+    );
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      name: "demo",
+      scopes: ["upstreams:write", "upstreams:read", "models:fetch"],
+    });
+    expect(listKeys[0]?.name).toBe("demo");
   });
 
-  it("revokes an active key and refreshes the list", async () => {
-    listKeys = [activeKey];
+  it("revokes only the selected key and refreshes the list", async () => {
+    listKeys = [activeKey, { ...activeKey, id: "key-2", name: "second-key" }];
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "撤销" }));
+    const revoke = await screen.findAllByRole("button", { name: "撤销" });
+    fireEvent.click(revoke[1]!);
     const confirm = await screen.findByRole("dialog", { name: "撤销系统 API Key" });
     fireEvent.click(within(confirm).getByRole("button", { name: "确认" }));
 
     await waitFor(() => expect(screen.getByText("已撤销")).toBeTruthy());
+    expect(screen.getAllByText("有效")).toHaveLength(1);
     expect(globalThis.fetch).toHaveBeenCalledWith(
-      "/api/system-api-keys/key-1",
+      "/api/system-api-keys/key-2",
       expect.objectContaining({ method: "DELETE" }),
     );
   });

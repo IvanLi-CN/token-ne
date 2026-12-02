@@ -1,6 +1,6 @@
 # API 契约说明
 
-机器可读契约是根目录 [`openapi.yaml`](../openapi.yaml)。模型目录、承接策略、名称路由、上游价格覆盖、报价同步和出站代理档案属于当前管理 API 契约。管理 API 不再按开发阶段切换响应形状；新增字段的必填条件见字段说明与下文。
+机器可读契约是根目录 [`openapi.yaml`](../openapi.yaml)。模型目录、承接策略、名称路由、上游价格覆盖、报价同步、出站代理和代理订阅属于当前管理 API 契约。管理 API 不再按开发阶段切换响应形状；新增字段的必填条件见字段说明与下文。
 
 ## 下游接口
 
@@ -40,7 +40,9 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/prices`、`/api/price-sources` 和 `/api/price-sync-runs` 提供上游价格覆盖查询、受控价格源和报价批次管理。
 - `/api/downstream-keys`：下游 Key；明文只在创建和轮换响应出现一次。
 - `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
-- `/api/egress-proxies`：出站代理档案；创建、编辑、启用、停用、测试和删除。凭据创建和更新时接收一次明文，之后只写不读。
+- `/api/egress-proxies`：出站代理；创建、编辑、启用、停用、测试和删除。出站代理可以是手工创建或由订阅导入；手工出站代理按协议、服务器、端口、传输/TLS 与凭据的规范化身份去重，重复创建返回 `409 egress_profile_duplicate`；凭据创建和更新时接收一次明文，之后只写不读。
+- `/api/proxy-subscriptions`：代理订阅；列表/详情返回保留域名与端口的脱敏 URL，完整 URL 通过显式回显端点读取，按 UTC cron 抓取并刷新来源为 `subscription` 的出站代理。
+- `/api/proxy-imports`：手工粘贴的 Raw/Base64/Clash 批量导入；预览不写库，提交允许部分成功。
 - `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
 - `/api/events`：认证 SSE 通道；按 topic 下发 snapshot、replay 与 live，见下文“实时接口”。
 - `/api/audit`：审计查询。
@@ -52,7 +54,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 - `GET/POST /api/system-api-keys`：管理员会话列出或创建 scoped System API Key；`DELETE /api/system-api-keys/{key_id}` 撤销。创建响应包含一次 `key` 明文，列表和后续响应不回显。
 - scopes 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`；不得授予设置、认证、用户管理、核心控制或下游 Key 权限。
-- 上游 `source` 是创建时确定的 JSON 对象，`type` 取 `manual`、`hub_companion` 或 `system_api_key`；服务端根据认证路径与 HUB 元数据派生 `type`，忽略客户端传入的 `type`。HUB 路径携带 `hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids`、`imported`；`hub_key_id` 在有效上游中唯一，一个 HUB LLM Key 最多对应一个 Managed upstream。
+- 上游 `source` 是创建时确定的 JSON 对象，`type` 取 `manual`、`hub_companion` 或 `system_api_key`；服务端根据认证路径与 HUB 元数据派生并覆盖 `type`，客户端值仅作为 HUB 提示；非法值或 `hub_companion` 缺少 `hub_key_id`/`hub_key_name` 时返回 `422`。HUB 路径携带 `hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids`、`imported`；`hub_key_id` 在有效上游中唯一，一个 HUB LLM Key 最多对应一个 Managed upstream。
 - `POST /api/upstreams`、`GET /api/upstreams` 和 `POST /api/upstreams/models/fetch` 接受管理员 Cookie 或具有相应 scope 的 System API Key；Bearer 请求跳过同源校验。Bearer 写请求仍要求 JSON 内容类型；`POST /api/upstreams` 写入审计（actor 为 `system_api_key:<key_id>`），模型发现不写审计；当前管理 API 未内置限流。
 - Bearer 审计主体为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload；服务端用已认证 Key 覆盖 `source.system_api_key_id`/`source.system_api_key_name`，并合并 HUB Key/listing 元数据。
 - 不提供配对码、token 兑换或 `/api/integrations/hub/*` 端点；System API Key 直接在 `系统 → 系统 API Key` 创建和撤销。HUB 市场、Key 创建/profile 固定和 HUB 账号凭据仍只在 userscript 中处理。
@@ -97,8 +99,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 改价或改变锁定状态时追加不可变修订。用量摄入选择整份上游级覆盖或全局默认价格，并引用当时的修订 ID。`null` 表示未知，`0` 表示免费。
 - `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集，运行时不联网）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。
 - `GET /api/price-sync-runs/{run_id}` 返回当前值、建议值、来源、匹配方式和冲突。报价的 `upstream_id` 为 `null` 时指向全局默认价格，否则指向该上游的覆盖。
-- 报价保存生成时的目标当前价格修订和目标档案更新时间；`base_price_revision_id` 为 `null` 表示生成时目标覆盖尚不存在，应用前必须仍不存在。应用事务锁定批次行和全部目标行后重检基线；若任一目标已变化，返回 `409 stale_price_quote` 并整批回滚，要求重新同步。
-- `POST /api/price-sync-runs/{run_id}/apply` 应用显式选择且目标已确定的报价，在一个事务内追加全部新修订 ID 到批次，不覆盖此前的应用结果；批次同时记录 `applied_quote_ids`，刷新页面后这些行保持不可选。`reviewed_quote_ids` 必须是 `quote_ids` 的子集，并列出所有已选非安全报价。锁定档案仍需以 `force_locked=true` 单独确认；此确认不代替逐项审核。拒绝码：`409 stale_price_quote`、`409 quote_review_required`、`409 price_profile_locked`、`409 price_run_not_ready`、`422 quote_not_applicable`；任一拒绝都不修改价格。
+- 报价保存生成时的目标当前价格修订和目标价格档案更新时间；`base_price_revision_id` 为 `null` 表示生成时目标覆盖尚不存在，应用前必须仍不存在。应用事务锁定批次行和全部目标行后重检基线；若任一目标已变化，返回 `409 stale_price_quote` 并整批回滚，要求重新同步。
+- `POST /api/price-sync-runs/{run_id}/apply` 应用显式选择且目标已确定的报价，在一个事务内追加全部新修订 ID 到批次，不覆盖此前的应用结果；批次同时记录 `applied_quote_ids`，刷新页面后这些行保持不可选。`reviewed_quote_ids` 必须是 `quote_ids` 的子集，并列出所有已选非安全报价。锁定价格档案仍需以 `force_locked=true` 单独确认；此确认不代替逐项审核。拒绝码：`409 stale_price_quote`、`409 quote_review_required`、`409 price_profile_locked`、`409 price_run_not_ready`、`422 quote_not_applicable`；任一拒绝都不修改价格。
 
 ## 价格源模型目录
 
@@ -110,13 +112,29 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 出站代理 API
 
-- `GET/POST /api/egress-proxies` 列出或创建档案；`GET/PUT/DELETE /api/egress-proxies/{id}` 读取、更新或删除档案；`POST /api/egress-proxies/{id}/test` 通过该档案访问受控探测目标，返回状态、耗时和错误分类，不返回凭据。
-- 档案字段为名称、协议、服务器、端口、凭据、传输/TLS 选项和管理员期望的启用状态；响应另含 `runtime_state`、`swap_phase`、`inbound_port`、计算后的 `effective_enabled` 和 `has_credentials`。协议限定 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD）、VMess、VLESS 和 Trojan；未知协议、未知传输或未知字段返回 `422`，不做降级猜测。
-- 凭据创建和更新时接收一次明文，之后只写不读；API 响应、日志、审计和 core 配置都不出现代理凭据（明文或密文）。core 配置只包含 `socks5h` 端点、档案 ID 和有效启用状态。
-- 上游写入接受可选 `egress_proxy_id`，为空表示直连。绑定上游的请求、目录同步和测试都经该档案出站；代理不可用时上游没有候选，禁止回退直连或其他档案。
-- 仍被上游引用的档案不能删除，返回 `409`；禁用档案不解除绑定，但绑定上游没有候选。删除档案不重写历史用量中的 `egress_proxy_id`。
-- 创建或改名时名称重复、端口范围耗尽返回 `409`；传入未知传输、未知 TLS 模式或未知字段返回 `422`，不做降级猜测。
-- 启用档案前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。档案运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一写入者。
+- `GET/POST /api/egress-proxies` 列出或创建出站代理；`GET/PUT/DELETE /api/egress-proxies/{id}` 读取、更新或删除出站代理；`POST /api/egress-proxies/{id}/test` 通过该出站代理访问受控探测目标，返回状态、耗时和错误分类，不返回凭据。
+- 出站代理字段为名称、来源、协议、服务器、端口、凭据、传输/TLS 选项和管理员期望的启用状态；响应另含 `subscription_id`、`source_name`、`source_state`、`last_seen_at`、`runtime_state`、`swap_phase`、可空的 `inbound_port`、计算后的 `effective_enabled` 和 `has_credentials`。协议限定 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD 与 `2022-blake3-*`）、VMess、VLESS 和 Trojan；传输限定 TCP、WebSocket、gRPC、HTTPUpgrade 和 XHTTP；未知协议、未知传输或未知字段返回 `422`，不做降级猜测。`mode` 和 `extra` 只在 `network=xhttp` 时接受；其他传输携带它们返回 `422`，`extra` 必须是只含闭集字段的 JSON object。
+- 凭据创建和更新时接收一次明文，之后只写不读；API 响应、日志、审计和 core 配置都不出现代理凭据（明文或密文）。core 配置只包含 `socks5h` 端点、出站代理 ID 和有效启用状态。
+- 来源为 `subscription` 的出站代理，`PUT` 必须回传未修改的 `protocol`、`server`、`port`（沿用当前值），仅本地显示名和 `enabled` 可改；提交不同的连接字段返回 `422 egress_profile_read_only`，删除活动订阅节点返回 `409 egress_profile_managed`。`source_state=missing` 且未被上游绑定的节点可单条删除并释放端口；`source_state=missing` 时启用返回 `409 egress_profile_missing`；连接字段由订阅刷新写入。
+- 上游写入接受可选 `egress_proxy_id`，为空表示直连。绑定上游的请求、目录同步和测试都经该出站代理发送；代理不可用时上游没有候选，禁止回退直连或其他出站代理。
+- 仍被上游引用的出站代理不能删除，返回 `409`；禁用出站代理不解除绑定，但绑定上游没有候选。删除出站代理不重写历史用量中的 `egress_proxy_id`。
+- 创建或改名时名称重复返回 `409`；手工出站代理的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。从未启用或绑定过、从未分配端口的出站代理 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放。这是 `inbound_port` 由必填整数变为可空、并新增必填来源/运行态字段的破坏性 API 变更；`openapi.yaml` 的 `info.version` 已由 `2.0.0` 提升为 `3.0.0`。
+- 启用出站代理前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。出站代理运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一写入者。
+
+## 代理订阅与批量导入 API
+
+- `GET/POST /api/proxy-subscriptions` 列出或创建订阅；`GET/PUT/DELETE /api/proxy-subscriptions/{id}` 读取、更新或删除；`POST /api/proxy-subscriptions/{id}/refresh` 立即刷新；`GET /api/proxy-subscriptions/{id}/url` 显式回显完整 URL；`POST /api/proxy-subscriptions/validate` 抓取并解析候选 URL，返回脱敏预览，不写库。
+- 订阅响应包含 `name`、脱敏 URL、`has_url`、`cron_expression`、兼容 `interval_seconds`、`enabled`、`last_refresh_at`、`last_success_at`、`last_error`、`consecutive_failures`、`next_run_at`、节点计数和最近运行。`cron_expression` 与计划任务共享同一行并按 UTC 解释；`next_run_at` 是该订阅下一次参与计划刷新的时间，订阅停用、全局任务停用或没有下一次计划时为 `null`。停用单条订阅只让它跳过计划刷新，全局任务仍保留。脱敏 URL 保留 scheme、host 和端口；完整 URL 只在 `GET /api/proxy-subscriptions/{id}/url` 的显式回显请求中返回，列表/详情不返回。
+- 手动刷新响应返回 `{run, subscription}`：`run` 含 `id`、`trigger=manual`、`status`、开始/结束时间、发现/新增/更新/消失/拒绝计数和安全错误消息；`subscription` 是更新后的脱敏订阅。订阅行刷新只刷新该订阅，handler 使用 60 秒执行预算；抓取仍受 10 秒超时约束。租约属于全局任务，任一订阅或全局运行在途时返回 `409 proxy_subscription_running`。手动刷新不会改变全局 cron 计划，包括已到期但尚未被批量任务领取的槽位。
+- `GET /api/plan-tasks` 返回服务端计划任务类型目录（`task_type`、`label`、`group_key`、`group_label`、`lane`、`triggerable`、`trigger_params`），前端标签和分组不得写死；当前目录只有一项 `proxy.subscription.refresh`，label 为「订阅更新」。
+- `GET /api/scheduled-tasks` 返回唯一的全局 `proxy.subscription.refresh` 任务（`subject_id=null`，含 `cron_expression`）；`GET /api/scheduled-task-runs?limit=100` 返回聚合执行记录（默认 100，最多 500）；`GET /api/scheduled-tasks/{key}/runs` 返回该任务记录；`PATCH /api/scheduled-tasks/{key}` 更新五段 UTC cron 频率；`POST /api/scheduled-tasks/{key}/run` 是全局手动运行，一次刷新全部启用订阅并只写一条聚合执行记录；聚合运行失败仍返回 `200` 与 `run.status=failed`，并发冲突返回 `409 proxy_subscription_running`，非订阅刷新任务返回 `422 unsupported_task_kind`。订阅行立即刷新是同一租约下的按订阅手动运行。
+- 计划任务页是全局 `cron_expression` 的唯一编辑入口；订阅页展示该频率。PATCH 只改频率，不改启停或 URL，并同步全部订阅兼容投影。订阅输入只接受名称、URL 和启停；`cron_expression` 与 `interval_seconds` 不在订阅请求中出现，订阅响应中的 `interval_seconds` 是只读兼容投影（相邻匹配最小间隔，clamp 到 300..604800 秒）。订阅行手动刷新和任务手动运行都记录为该全局任务的一次 `manual` 执行；订阅行刷新不改变下一次 cron 时间，任务页的全局手动运行只消费它自己覆盖的已到期槽位。
+- `GET /api/proxy-subscriptions/{id}/url` 返回 `{url}` 完整 URL，仅用于管理员显式显示或复制；响应不可缓存并写审计，日志、审计、指标和错误仍不得包含 URL。
+- 同一 URL 指纹重复创建返回 `409 proxy_subscription_url_exists`；任一点被上游绑定时删除返回 `409 proxy_subscription_bound`；已有刷新在途时手动刷新返回 `409 proxy_subscription_running`。创建/更新校验 URL 语法、`http(s)` scheme 和默认 HTTPS 策略，非法时返回 `422 proxy_subscription_url_invalid` 并定位到 `url`；私网地址仍由 `validate` 或刷新抓取检查。
+- `POST /api/proxy-imports/preview` 接收 `content`，自动识别 Raw、Base64 或 Clash YAML，返回逐行安全摘要；`POST /api/proxy-imports` 提交有效行并返回新增、跳过和拒绝计数。格式识别只在出现 Clash 顶层结构键（如 `proxies`、`proxy-groups`、`proxy-providers`、`rules`）时按 Clash；其他 YAML mapping 或显示名中的 `: ` 不得让 Raw 链接被误判。预览和错误不返回密码、UUID、完整分享链接或 URL。
+- 预览和提交都限制解析条目总数为 500（有效节点加逐条问题）和 2 MiB；超过条目数返回 `422 proxy_import_too_many` 且不返回超大逐条结果，超过体积沿用 `413 payload_too_large`；不得截断。导入条目与手工创建使用同一字段上限：显示名 1–128 字符，服务器 1–255 字符且不含空白或控制字符，超限条目逐条拒绝。单订阅最多解析 1000 个节点；超过时整次刷新失败并保留上次快照，返回 `422 proxy_subscription_too_many_nodes`。无有效条目返回 `422 proxy_import_empty`。手工节点按协议、服务器、端口、传输/TLS 和凭据的规范化身份去重（空凭据对象与缺失凭据等价）；重复行标记 `duplicate` 并跳过，普通手工创建重复身份返回 `409 egress_profile_duplicate`；提交时名称与既有代理冲突的条目逐条标记 `conflict`，不得整体报成存储不可用。
+- 刷新成功时新增节点为停用出站代理、已有节点原地更新、消失节点标记 `missing` 并停用；失败保留上一次成功快照。刷新结果不包含节点凭据。部分节点解析失败在运行摘要中报告；只要至少一个节点可用，刷新继续；零个可用节点返回 `422 proxy_subscription_empty`，格式完全无法识别返回 `422 proxy_subscription_parse_failed`。数据库应用失败返回 `500 proxy_subscription_apply_failed`。抓取/刷新失败的稳定错误在 `details[]` 中带 `path=url` 与不含 URL、token 或凭据的安全 `reason`；字段校验错误带字段路径。
+- 订阅抓取默认只允许 `https`；仅 `ALLOW_PRIVATE_UPSTREAMS=true` 时允许 `http` 和私网/loopback。超时为 10 秒，最多 3 次重定向，响应体上限为 2 MiB。连接/TLS/非 2xx 或存储的订阅 URL 无法读取返回 `502 proxy_subscription_fetch_failed`，超时返回 `504 proxy_subscription_fetch_timeout`，重定向超限或跳到不允许目标返回 `502 proxy_subscription_redirect_limit`，响应体超限返回 `413 payload_too_large`。
 
 ## 实时接口
 
@@ -175,4 +193,4 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - OIDC 登录与绑定必须覆盖成功、非法 state/nonce/PKCE、未绑定身份、IdP 不可达和通用错误重定向。
 - 认证设置必须覆盖 revision 冲突、secret 省略/清除/替换、来源标记和本地登录锁死防护。
 - 下游错误必须是完整 OpenAI `ErrorResponse`，包括 `param`/`code` 的 `null`。
-- 目录同步、导入/绑定、策略、路由、报价同步、价格应用和出站代理档案必须有独立的契约测试；同步失败和报价缺失必须验证“保留旧状态”。
+- 目录同步、导入/绑定、策略、路由、报价同步、价格应用和出站代理必须有独立的契约测试；同步失败和报价缺失必须验证“保留旧状态”。

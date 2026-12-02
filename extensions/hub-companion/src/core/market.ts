@@ -84,6 +84,7 @@ function asStringList(value: unknown): string[] | null {
   if (Array.isArray(value)) {
     const items = value
       .map((item) => {
+        if (typeof item === "number" && Number.isFinite(item)) return String(item);
         if (typeof item === "string") return sanitizeDisplayText(item);
         const record = asRecord(item);
         if (!record) return "";

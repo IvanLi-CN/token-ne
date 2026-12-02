@@ -394,14 +394,20 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 	for rows.Next() {
 		var id, runtimeState string
 		var enabled bool
-		var port int
+		var port *int
 		if e = rows.Scan(&id, &enabled, &runtimeState, &port); e != nil {
 			return true, e
 		}
 		if !bound[id] {
 			continue
 		}
-		c.EgressProxies = append(c.EgressProxies, egressProxy{ID: id, Endpoint: fmt.Sprintf("socks5h://%s:%d", egressSOCKS5Host, port),
+		if port == nil {
+			// A bound profile must own a port. Returning a partially bound
+			// snapshot would either fail core validation or silently route to a
+			// placeholder; fail closed and let reconciliation repair the invariant.
+			return true, fmt.Errorf("bound egress profile %s has no inbound port", id)
+		}
+		c.EgressProxies = append(c.EgressProxies, egressProxy{ID: id, Endpoint: fmt.Sprintf("socks5h://%s:%d", egressSOCKS5Host, *port),
 			Enabled: egressEffective(enabled, runtimeState)})
 	}
 	if e = rows.Err(); e != nil {

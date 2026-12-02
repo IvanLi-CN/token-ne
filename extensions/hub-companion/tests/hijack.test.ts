@@ -30,6 +30,62 @@ describe("HUB create-key click hijack", () => {
     vi.unstubAllGlobals();
   });
 
+  it("routes a single-model card click into the companion flow", () => {
+    const captured: { listener: ((event: MouseEvent) => void) | null } = { listener: null };
+    vi.stubGlobal("document", {
+      addEventListener: (_type: string, handler: (event: MouseEvent) => void) => {
+        captured.listener = handler;
+      },
+      removeEventListener: vi.fn(),
+    });
+    const hijack = new HijackStore();
+    const selectListing = vi.fn();
+    const runtime = {
+      session: () => ({ status: "valid", expiresAt: null }),
+      settings: {
+        getOrigin: () => "https://token.example.com",
+        getSystemApiKey: () => "tn-system-key",
+      },
+      status: {
+        get: () => ({ version: "0.9.32", compatibility: { writeAllowed: true, reason: null }, error: null }),
+      },
+      projectId: () => "project-1",
+      companion: { selectListing },
+      hijack,
+    } as unknown as CompanionRuntime;
+    const cleanup = installHubCreateKeyHijack(runtime);
+    const button = {
+      closest: () => button,
+    } as unknown as Element;
+    Object.defineProperty(button, "__reactFiber$test", {
+      value: {
+        memoizedProps: {},
+        return: {
+          memoizedProps: { provider: { modelID: "grok-4.6", channel } },
+          return: null,
+        },
+      },
+    });
+    if (!captured.listener) throw new Error("missing click listener");
+    captured.listener({
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: button,
+      preventDefault: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    } as unknown as MouseEvent);
+    expect(selectListing).toHaveBeenCalledWith(
+      expect.objectContaining({ id: channel.id, models: ["grok-4.6"] }),
+      "project-1",
+      ["grok-4.6"],
+    );
+    expect(hijack.get()).toMatchObject({ open: true, tab: "flow" });
+    cleanup();
+  });
+
   it("blocks modified clicks before HUB can create an unassociated key", () => {
     const captured: { listener: ((event: MouseEvent) => void) | null } = { listener: null };
     const fakeDocument = {

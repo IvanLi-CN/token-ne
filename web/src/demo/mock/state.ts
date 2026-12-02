@@ -1,16 +1,27 @@
 import type { Deployment, Instance, Spool, Version } from "../../features/cores/api";
 import type { CreatedKey, DownstreamKey, KeyInput } from "../../features/keys/api";
 import type { Model, ModelInput, ModelUpdateInput } from "../../features/models/api";
+import type {
+  ProxyImportEntry,
+  ProxyImportView,
+  ProxySubscription,
+  ProxySubscriptionInput,
+  ProxySubscriptionRun,
+} from "../../features/proxy/api";
 import type { RequestSummary } from "../../features/requests/api";
+import { cronApproxSeconds } from "../../features/schedule/cron";
 import type {
   CreatedSystemAPIKey,
   SystemAPIKey,
   SystemAPIKeyInput,
 } from "../../features/system-api-keys/api";
+import type { ScheduledTask } from "../../features/tasks/api";
 import type {
   EgressProxy,
   EgressProxyInput,
   EgressProxyTestResult,
+  EgressTLSOptions,
+  EgressTransportOptions,
   Upstream,
   UpstreamInput,
   UpstreamUpdate,
@@ -25,7 +36,7 @@ import type {
   UpstreamPolicy,
 } from "../../lib/api";
 import type { RequestCompressionAlgorithm, RequestCompressionLevel } from "../../lib/compression";
-import { defaultPreset, type SceneId } from "../scenes";
+import { defaultPreset, type ProxyPresetData, presetFor, type SceneId } from "../scenes";
 import { defaultShareState, type PersonaId, type ShareState } from "../share-state";
 
 /**
@@ -40,6 +51,12 @@ const MINUTE = 60_000;
 export function fixtureId(kind: string, index?: number): string {
   return `${fixturePrefix}-${kind}${index === undefined ? "" : `-${index + 1}`}`;
 }
+
+/** The single scheduler cadence every subscription row projects. */
+const DEFAULT_GLOBAL_CRON = "0 * * * *";
+
+/** Create-time ids start above the seeded index range so they never collide. */
+const FIXTURE_SEQUENCE_START = 100;
 
 export interface MutationRecord {
   at: string;
@@ -73,6 +90,14 @@ export interface DemoState {
   models: Model[];
   upstreams: Upstream[];
   egressProxies: EgressProxy[];
+  /** 每个档案的凭据身份令牌；明文从不进入列表投影。 */
+  egressCredentialTokens: Record<string, unknown>;
+  proxySubscriptions: ProxySubscription[];
+  /** Full URLs stay in memory; the list projection is domain-masked. */
+  proxySubscriptionURLs: Record<string, string>;
+  proxyRuns: Record<string, ProxySubscriptionRun[]>;
+  scheduledTasks: ScheduledTask[];
+  scheduledTaskRuns: ProxySubscriptionRun[];
   policies: UpstreamPolicy[];
   keys: DownstreamKey[];
   systemAPIKeys: SystemAPIKey[];
@@ -81,6 +106,13 @@ export interface DemoState {
   requests: RequestSummary[];
   mutations: MutationRecord[];
   bootAt: number;
+  /** Monotonic counter behind create-time ids: a delete never frees an id. */
+  nextFixtureSequence: number;
+}
+
+function nextFixtureId(state: DemoState, kind: string): string {
+  state.nextFixtureSequence += 1;
+  return `${fixturePrefix}-${kind}-${state.nextFixtureSequence}`;
 }
 
 function iso(at: number): string {
@@ -198,12 +230,293 @@ function buildPolicies(upstreams: Upstream[], now: number): UpstreamPolicy[] {
   }));
 }
 
-// 每条 fixture 覆盖一种可审阅的运行态：就绪、降级（绑定但不可用）、停用。
-function buildEgressProxies(now: number, variant: ShareState["data"]): EgressProxy[] {
-  const rows: EgressProxy[] = [
+function buildProxySubscriptions(
+  now: number,
+  variant: ShareState["data"],
+  preset: ProxyPresetData,
+): ProxySubscription[] {
+  // 计划任务是全局单例；订阅行只投影它的 cron/interval，绝不各自保存频率。
+  const cron = DEFAULT_GLOBAL_CRON;
+  const interval = cronApproxSeconds(cron);
+  let rows: ProxySubscription[] = [
+    {
+      id: fixtureId("subscription", 0),
+      name: "demo-scene-xp-main",
+      url: "https://xp-demo-scene.invalid/••••••",
+      has_url: true,
+      interval_seconds: interval,
+      cron_expression: cron,
+      enabled: true,
+      last_refresh_at: iso(now - 10 * MINUTE),
+      last_success_at: iso(now - 10 * MINUTE),
+      last_error: null,
+      consecutive_failures: 0,
+      next_run_at: iso(nextDemoCronAt(cron, new Date(now)).getTime()),
+      node_count: 3,
+      created_at: iso(now - 60 * HOUR),
+      updated_at: iso(now - 10 * MINUTE),
+    },
+    {
+      id: fixtureId("subscription", 1),
+      name: "demo-scene-xp-backup",
+      url: "https://backup-demo-scene.invalid/••••••",
+      has_url: true,
+      interval_seconds: interval,
+      cron_expression: cron,
+      enabled: false,
+      last_refresh_at: iso(now - 2 * HOUR),
+      last_success_at: null,
+      last_error: "proxy_subscription_fetch_timeout",
+      consecutive_failures: 3,
+      next_run_at: null,
+      node_count: 0,
+      created_at: iso(now - 30 * HOUR),
+      updated_at: iso(now - 2 * HOUR),
+    },
+  ];
+  switch (preset) {
+    case "empty":
+    case "manual-only":
+      rows = [];
+      break;
+    case "subscriptions-only":
+      rows = rows.map((row) => ({
+        ...row,
+        last_refresh_at: null,
+        last_success_at: null,
+        last_error: null,
+        consecutive_failures: 0,
+        node_count: 0,
+      }));
+      break;
+    case "failures":
+      rows = rows.map((row, index) => ({
+        ...row,
+        last_success_at: index === 0 ? null : row.last_success_at,
+        last_error: "proxy_subscription_fetch_timeout",
+        consecutive_failures: index === 0 ? 4 : 3,
+        next_run_at: row.enabled
+          ? iso(
+              nextDemoCronAt(
+                row.cron_expression !== "" ? row.cron_expression : "0 * * * *",
+                new Date(now),
+              ).getTime(),
+            )
+          : null,
+      }));
+      break;
+    case "all-disabled":
+      rows = rows.map((row) => ({ ...row, enabled: false, next_run_at: null }));
+      break;
+    default:
+      break;
+  }
+  return variant === "sparse" ? rows.slice(0, 1) : rows;
+}
+
+function buildProxyRuns(
+  now: number,
+  preset: ProxyPresetData,
+): Record<string, ProxySubscriptionRun[]> {
+  if (preset === "empty" || preset === "manual-only" || preset === "subscriptions-only") return {};
+  const taskKey = () => "proxy.subscription.refresh";
+  const runs: Record<string, ProxySubscriptionRun[]> = {
+    [fixtureId("subscription", 0)]: [
+      {
+        id: fixtureId("run", 0),
+        task_key: taskKey(),
+        trigger: "scheduled",
+        status: "succeeded",
+        started_at: iso(now - 10 * MINUTE),
+        finished_at: iso(now - 10 * MINUTE + 1300),
+        summary: { Discovered: 3, Added: 0, Updated: 1, Missing: 0, Rejected: 0 },
+        error: null,
+      },
+      {
+        id: fixtureId("run", 1),
+        task_key: taskKey(),
+        trigger: "manual",
+        status: "failed",
+        started_at: iso(now - 70 * MINUTE),
+        finished_at: iso(now - 70 * MINUTE + 10000),
+        summary: {},
+        error: "proxy_subscription_fetch_timeout",
+      },
+      {
+        id: fixtureId("run", 2),
+        task_key: taskKey(),
+        trigger: "scheduled",
+        status: "succeeded",
+        started_at: iso(now - 2 * HOUR),
+        finished_at: iso(now - 2 * HOUR + 900),
+        summary: { Discovered: 4, Added: 1, Updated: 2, Missing: 1, Rejected: 0 },
+        error: null,
+      },
+    ],
+    [fixtureId("subscription", 1)]: [
+      {
+        id: fixtureId("run", 3),
+        task_key: taskKey(),
+        trigger: "scheduled",
+        status: "failed",
+        started_at: iso(now - 2 * HOUR),
+        finished_at: iso(now - 2 * HOUR + 10000),
+        summary: {},
+        error: "proxy_subscription_fetch_timeout",
+      },
+    ],
+  };
+  if (preset === "failures") {
+    // 失败预设的订阅从未成功过（last_success_at 为 null），运行历史不得
+    // 反过来包含成功批次，否则详情页会与投影矛盾。
+    runs[fixtureId("subscription", 0)] = runs[fixtureId("subscription", 0)].map((run) => ({
+      ...run,
+      status: "failed" as const,
+      summary: {},
+      error: "proxy_subscription_fetch_timeout",
+      finished_at: new Date(Date.parse(run.started_at) + 10_000).toISOString(),
+    }));
+  }
+  return runs;
+}
+
+function buildTaskRuns(
+  bySubscription: Record<string, ProxySubscriptionRun[]>,
+): ProxySubscriptionRun[] {
+  return Object.values(bySubscription)
+    .flat()
+    .map((run) => ({ ...run, task_key: "proxy.subscription.refresh" }))
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
+function nextDemoCronAt(expression: string, from: Date = new Date()): Date {
+  const d = new Date(from);
+  d.setUTCSeconds(0, 0);
+  const minute = d.getUTCMinutes();
+  const hour = d.getUTCHours();
+  const advanceMinutes = (step: number) => {
+    const nextMinute = Math.floor(minute / step) * step + step;
+    d.setUTCMinutes(0, 0, 0);
+    if (nextMinute >= 60) d.setUTCHours(d.getUTCHours() + 1);
+    else d.setUTCMinutes(nextMinute, 0, 0);
+    return d;
+  };
+  switch (expression) {
+    case "*/5 * * * *":
+      return advanceMinutes(5);
+    case "*/15 * * * *":
+      return advanceMinutes(15);
+    case "*/30 * * * *":
+      return advanceMinutes(30);
+    case "0 * * * *":
+      d.setUTCHours(hour + 1, 0, 0, 0);
+      return d;
+    case "0 */6 * * *":
+      d.setUTCHours(Math.floor(hour / 6) * 6 + 6, 0, 0, 0);
+      return d;
+    case "0 3 * * *":
+      d.setUTCHours(3, 0, 0, 0);
+      if (d <= from) d.setUTCDate(d.getUTCDate() + 1);
+      return d;
+    case "0 0 * * *":
+      d.setUTCHours(0, 0, 0, 0);
+      if (d <= from) d.setUTCDate(d.getUTCDate() + 1);
+      return d;
+    case "0 0 * * 0": {
+      d.setUTCHours(0, 0, 0, 0);
+      const days = (7 - d.getUTCDay()) % 7 || 7;
+      d.setUTCDate(d.getUTCDate() + days);
+      return d;
+    }
+    default:
+      return new Date(from.getTime() + cronApproxSeconds(expression) * 1000);
+  }
+}
+
+function buildScheduledTasks(
+  subscriptions: ProxySubscription[],
+  cron: string = DEFAULT_GLOBAL_CRON,
+): ScheduledTask[] {
+  // 全局任务只投影启用中的订阅：停用行保留的历史失败属于该订阅，不得把
+  // 整个任务改写成 failed。
+  const enabled = subscriptions.filter((subscription) => subscription.enabled);
+  const latest = [...enabled]
+    .sort((a, b) =>
+      (a.last_refresh_at ?? a.last_success_at ?? "").localeCompare(
+        b.last_refresh_at ?? b.last_success_at ?? "",
+      ),
+    )
+    .at(-1);
+  const lastError = enabled.find((subscription) => subscription.last_error)?.last_error ?? null;
+  const consecutive = Math.max(
+    0,
+    ...enabled.map((subscription) => subscription.consecutive_failures),
+  );
+  const createdAt = subscriptions[0]?.created_at ?? new Date().toISOString();
+  return [
+    {
+      key: "proxy.subscription.refresh",
+      kind: "proxy.subscription.refresh",
+      subject_id: null,
+      interval_seconds: cronApproxSeconds(cron),
+      cron_expression: cron,
+      enabled: true,
+      next_run_at: iso(nextDemoCronAt(cron).getTime()),
+      lease_until: null,
+      last_started_at: latest?.last_refresh_at ?? null,
+      last_finished_at: latest?.last_refresh_at ?? null,
+      last_status: lastError ? "failed" : latest?.last_success_at ? "succeeded" : null,
+      last_error: lastError,
+      consecutive_failures: consecutive,
+      created_at: createdAt,
+      updated_at: latest?.updated_at ?? createdAt,
+    },
+  ];
+}
+
+/** The global task row owns the cadence; subscription rows only project it. */
+function globalCron(state: DemoState): string {
+  return state.scheduledTasks[0]?.cron_expression || DEFAULT_GLOBAL_CRON;
+}
+
+function syncScheduledTasks(state: DemoState, cron: string = globalCron(state)): void {
+  state.scheduledTasks = buildScheduledTasks(state.proxySubscriptions, cron);
+}
+
+function buildProxySubscriptionURLs(): Record<string, string> {
+  return {
+    [fixtureId("subscription", 0)]:
+      "https://xp-demo-scene.invalid/api/subscribe?token=demo-scene-main",
+    [fixtureId("subscription", 1)]:
+      "https://backup-demo-scene.invalid/api/subscribe?token=demo-scene-backup",
+  };
+}
+
+function filterProxySubscriptionURLs(
+  subscriptions: DemoState["proxySubscriptions"],
+): Record<string, string> {
+  const live = new Set(subscriptions.map((row) => row.id));
+  return Object.fromEntries(
+    Object.entries(buildProxySubscriptionURLs()).filter(([id]) => live.has(id)),
+  );
+}
+
+// 每条 fixture 覆盖一种可审阅的运行态：就绪、降级（绑定但不可用）、停用、
+// 订阅节点（只读连接字段）与 missing 节点。
+function buildEgressProxies(
+  now: number,
+  variant: ShareState["data"],
+  preset: ProxyPresetData,
+): EgressProxy[] {
+  let rows: EgressProxy[] = [
     {
       id: fixtureId("egress", 0),
       name: "demo-scene-office-proxy",
+      source: "manual",
+      subscription_id: null,
+      source_name: null,
+      source_state: "active",
+      last_seen_at: null,
       protocol: "socks5",
       server: `proxy-${fixturePrefix}.invalid`,
       port: 1080,
@@ -222,6 +535,11 @@ function buildEgressProxies(now: number, variant: ShareState["data"]): EgressPro
     {
       id: fixtureId("egress", 1),
       name: "demo-scene-vless-proxy",
+      source: "manual",
+      subscription_id: null,
+      source_name: null,
+      source_state: "active",
+      last_seen_at: null,
       protocol: "vless",
       server: `edge-${fixturePrefix}.invalid`,
       port: 443,
@@ -240,6 +558,11 @@ function buildEgressProxies(now: number, variant: ShareState["data"]): EgressPro
     {
       id: fixtureId("egress", 2),
       name: "demo-scene-spare-proxy",
+      source: "manual",
+      subscription_id: null,
+      source_name: null,
+      source_state: "active",
+      last_seen_at: null,
       protocol: "http",
       server: `spare-${fixturePrefix}.invalid`,
       port: 3128,
@@ -249,14 +572,120 @@ function buildEgressProxies(now: number, variant: ShareState["data"]): EgressPro
       effective_enabled: false,
       runtime_state: "disabled",
       swap_phase: null,
-      inbound_port: 15003,
+      inbound_port: null,
       last_error: null,
       has_credentials: false,
       created_at: iso(now - 20 * HOUR),
       updated_at: iso(now - 90 * MINUTE),
     },
+    {
+      id: fixtureId("egress", 3),
+      name: "demo-scene-xp-main / demo-scene-tokyo",
+      source: "subscription",
+      subscription_id: fixtureId("subscription", 0),
+      source_name: "demo-scene-tokyo",
+      source_state: "active",
+      last_seen_at: iso(now - 10 * MINUTE),
+      protocol: "vless",
+      server: `xp-${fixturePrefix}.invalid`,
+      port: 443,
+      transport: {
+        network: "xhttp",
+        path: "/xhttp",
+        mode: "auto",
+        extra: { xmux: { "max-connections": 0 } },
+      },
+      tls: {
+        mode: "reality",
+        server_name: `xp-${fixturePrefix}.invalid`,
+        public_key: "demo-scene-public-key",
+        short_id: "demo",
+        alpn: ["h2"],
+      },
+      enabled: false,
+      effective_enabled: false,
+      runtime_state: "disabled",
+      swap_phase: null,
+      inbound_port: null,
+      last_error: null,
+      has_credentials: true,
+      created_at: iso(now - 60 * HOUR),
+      updated_at: iso(now - 10 * MINUTE),
+    },
+    {
+      id: fixtureId("egress", 4),
+      name: "demo-scene-xp-main / demo-scene-hongkong",
+      source: "subscription",
+      subscription_id: fixtureId("subscription", 0),
+      source_name: "demo-scene-hongkong",
+      source_state: "active",
+      last_seen_at: iso(now - 10 * MINUTE),
+      protocol: "vless",
+      server: `xp-hk-${fixturePrefix}.invalid`,
+      port: 443,
+      transport: { network: "ws", path: "/ray" },
+      tls: { mode: "tls", server_name: `xp-hk-${fixturePrefix}.invalid` },
+      enabled: true,
+      effective_enabled: true,
+      runtime_state: "ready",
+      swap_phase: null,
+      inbound_port: 15004,
+      last_error: null,
+      has_credentials: true,
+      created_at: iso(now - 60 * HOUR),
+      updated_at: iso(now - 10 * MINUTE),
+    },
+    {
+      id: fixtureId("egress", 5),
+      name: "demo-scene-xp-main / demo-scene-osaka",
+      source: "subscription",
+      subscription_id: fixtureId("subscription", 0),
+      source_name: "demo-scene-osaka",
+      source_state: "missing",
+      last_seen_at: iso(now - 2 * HOUR),
+      protocol: "vless",
+      server: `xp-osaka-${fixturePrefix}.invalid`,
+      port: 443,
+      transport: { network: "tcp" },
+      tls: { mode: "none" },
+      enabled: false,
+      effective_enabled: false,
+      runtime_state: "disabled",
+      swap_phase: null,
+      inbound_port: null,
+      last_error: null,
+      has_credentials: false,
+      created_at: iso(now - 60 * HOUR),
+      updated_at: iso(now - 2 * HOUR),
+    },
   ];
-  return variant === "sparse" ? rows.slice(0, 1) : rows;
+  switch (preset) {
+    case "empty":
+    case "subscriptions-only":
+      rows = [];
+      break;
+    case "manual-only":
+      rows = rows.filter((row) => row.source === "manual");
+      break;
+    case "failures":
+      rows = rows.filter(
+        (row) =>
+          row.runtime_state === "degraded" || row.source_state === "missing" || row.last_error,
+      );
+      break;
+    case "all-disabled":
+      rows = rows.map((row) => ({
+        ...row,
+        enabled: false,
+        effective_enabled: false,
+        runtime_state: "disabled",
+        swap_phase: null,
+      }));
+      break;
+    default:
+      break;
+  }
+  return variant === "sparse" ? rows.slice(0, 3) : rows;
 }
 
 function buildKeys(now: number, variant: ShareState["data"]): DownstreamKey[] {
@@ -526,9 +955,23 @@ function buildFeatures(): Feature[] {
   ];
 }
 
-function buildFixtures(now: number, scene: SceneId, share: ShareState) {
+function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: string) {
   const upstreams = scene === "upstreams-new" ? [] : buildUpstreams(now, share.data);
   const cores = buildCores(now, scene);
+  const proxyData = presetFor(scene, preset).proxyData ?? "full";
+  const proxySubscriptions = buildProxySubscriptions(now, share.data, proxyData);
+  const egressProxies = buildEgressProxies(now, share.data, proxyData);
+  for (const subscription of proxySubscriptions) {
+    subscription.node_count = egressProxies.filter(
+      (proxy) => proxy.subscription_id === subscription.id,
+    ).length;
+  }
+  const egressIds = new Set(egressProxies.map((proxy) => proxy.id));
+  for (const upstream of upstreams) {
+    if (upstream.egress_proxy_id && !egressIds.has(upstream.egress_proxy_id)) {
+      upstream.egress_proxy_id = null;
+    }
+  }
   return {
     version: buildVersion(now),
     authConfig: {
@@ -545,7 +988,13 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState) {
     } satisfies DemoState["dataPlane"],
     models: buildModels(now, share.data),
     upstreams,
-    egressProxies: buildEgressProxies(now, share.data),
+    egressProxies,
+    egressCredentialTokens: {},
+    proxySubscriptions,
+    scheduledTasks: buildScheduledTasks(proxySubscriptions, DEFAULT_GLOBAL_CRON),
+    proxySubscriptionURLs: filterProxySubscriptionURLs(proxySubscriptions),
+    proxyRuns: buildProxyRuns(now, proxyData),
+    scheduledTaskRuns: buildTaskRuns(buildProxyRuns(now, proxyData)),
     policies: buildPolicies(upstreams, now),
     keys: buildKeys(now, share.data),
     systemAPIKeys: buildSystemAPIKeys(now, share.data),
@@ -571,13 +1020,14 @@ export function createDemoState(
     admin: adminUser(share.persona),
     mutations: [],
     bootAt,
-    ...buildFixtures(bootAt, scene, share),
+    nextFixtureSequence: FIXTURE_SEQUENCE_START,
+    ...buildFixtures(bootAt, scene, share, preset),
   };
 }
 
 /** Regenerate fixture data in place, keeping the scene, session and mutation list. */
 export function rebuildDemoData(state: DemoState): void {
-  Object.assign(state, buildFixtures(Date.now(), state.scene, state.share));
+  Object.assign(state, buildFixtures(Date.now(), state.scene, state.share, state.preset));
   state.admin = adminUser(state.share.persona);
 }
 
@@ -663,7 +1113,7 @@ export function createUpstream(
   const { api_key, ...fields } = input;
   const upstream: Upstream = {
     ...fields,
-    id: fixtureId("upstream", state.upstreams.length + 2),
+    id: nextFixtureId(state, "upstream"),
     // The typed secret is never stored or echoed; only a synthetic hint remains.
     api_key_hint: api_key ? `sk-demo-scene-…${secrets().slice(0, 4)}` : null,
     capabilities_revision: 1,
@@ -671,6 +1121,7 @@ export function createUpstream(
     updated_at: now,
   };
   state.upstreams = [...state.upstreams, upstream];
+  ensureEgressInboundPort(state, upstream.egress_proxy_id);
   state.policies = [
     ...state.policies,
     {
@@ -700,6 +1151,7 @@ export function updateUpstream(
     updated_at: new Date().toISOString(),
   };
   state.upstreams = state.upstreams.map((upstream) => (upstream.id === id ? next : upstream));
+  ensureEgressInboundPort(state, next.egress_proxy_id);
   return next;
 }
 
@@ -708,6 +1160,28 @@ export function removeUpstream(state: DemoState, id: string): boolean {
   state.upstreams = state.upstreams.filter((upstream) => upstream.id !== id);
   state.policies = state.policies.filter((policy) => policy.upstream_id !== id);
   return true;
+}
+
+function allocateInboundPort(state: DemoState): number {
+  const used = new Set(
+    state.egressProxies
+      .map((proxy) => proxy.inbound_port)
+      .filter((port): port is number => port !== null),
+  );
+  let port = 15001;
+  while (used.has(port)) port += 1;
+  return port;
+}
+
+/** 绑定上游也算首次使用：即使档案从未启用，也先为它保留入站端口。 */
+function ensureEgressInboundPort(state: DemoState, id: string | null | undefined): void {
+  if (!id) return;
+  const proxy = state.egressProxies.find((row) => row.id === id);
+  if (!proxy || proxy.inbound_port !== null) return;
+  const port = allocateInboundPort(state);
+  state.egressProxies = state.egressProxies.map((row) =>
+    row.id === id ? { ...row, inbound_port: port } : row,
+  );
 }
 
 function egressView(state: DemoState, id: string, input: EgressProxyInput): EgressProxy {
@@ -723,16 +1197,22 @@ function egressView(state: DemoState, id: string, input: EgressProxyInput): Egre
   return {
     id,
     name: input.name,
+    source: current?.source ?? "manual",
+    subscription_id: current?.subscription_id ?? null,
+    source_name: current?.source_name ?? null,
+    source_state: current?.source_state ?? "active",
+    last_seen_at: current?.last_seen_at ?? null,
     protocol: input.protocol,
     server: input.server,
     port: input.port,
-    transport: input.transport ?? {},
-    tls: input.tls ?? {},
+    transport: input.transport ?? current?.transport ?? {},
+    tls: input.tls ?? current?.tls ?? {},
     enabled: input.enabled,
     effective_enabled: input.enabled && runtime === "ready",
     runtime_state: runtime,
     swap_phase: runtime === "swapping" ? (current?.swap_phase ?? null) : null,
-    inbound_port: current?.inbound_port ?? 15000 + state.egressProxies.length + 1,
+    // 入站端口懒分配：首次启用才占用一个；停用后保留，避免重新启用时漂移。
+    inbound_port: current?.inbound_port ?? (input.enabled ? allocateInboundPort(state) : null),
     last_error: runtime === "ready" ? null : (current?.last_error ?? null),
     // 只看是否提交过对象；模拟写入从不保存明文。
     has_credentials:
@@ -745,8 +1225,9 @@ function egressView(state: DemoState, id: string, input: EgressProxyInput): Egre
 }
 
 export function createEgressProxy(state: DemoState, input: EgressProxyInput): EgressProxy {
-  const proxy = egressView(state, fixtureId("egress", state.egressProxies.length), input);
+  const proxy = egressView(state, nextFixtureId(state, "egress"), input);
   state.egressProxies = [...state.egressProxies, proxy];
+  state.egressCredentialTokens[proxy.id] = input.credentials ?? null;
   return proxy;
 }
 
@@ -758,6 +1239,7 @@ export function updateEgressProxy(
   if (!state.egressProxies.some((proxy) => proxy.id === id)) return undefined;
   const proxy = egressView(state, id, input);
   state.egressProxies = state.egressProxies.map((row) => (row.id === id ? proxy : row));
+  if (input.credentials !== undefined) state.egressCredentialTokens[id] = input.credentials;
   return proxy;
 }
 
@@ -767,8 +1249,21 @@ export function egressReferences(state: DemoState, id: string): Upstream[] {
 }
 
 export function removeEgressProxy(state: DemoState, id: string): boolean {
-  if (!state.egressProxies.some((proxy) => proxy.id === id)) return false;
+  const removed = state.egressProxies.find((proxy) => proxy.id === id);
+  if (!removed) return false;
   state.egressProxies = state.egressProxies.filter((proxy) => proxy.id !== id);
+  delete state.egressCredentialTokens[id];
+  if (removed.subscription_id) {
+    const owner = removed.subscription_id;
+    state.proxySubscriptions = state.proxySubscriptions.map((row) =>
+      row.id === owner
+        ? {
+            ...row,
+            node_count: state.egressProxies.filter((p) => p.subscription_id === owner).length,
+          }
+        : row,
+    );
+  }
   return true;
 }
 
@@ -781,6 +1276,711 @@ export function testEgressProxy(state: DemoState, id: string): EgressProxyTestRe
     status: available ? 204 : null,
     duration_ms: available ? 38 : 10000,
     error_class: available ? null : "proxy_handshake",
+  };
+}
+
+function maskDemoURL(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    return `${parsed.protocol}//${parsed.host}/••••••`;
+  } catch {
+    return "••••••";
+  }
+}
+
+export function createProxySubscription(
+  state: DemoState,
+  input: ProxySubscriptionInput,
+): ProxySubscription {
+  const now = new Date().toISOString();
+  const id = nextFixtureId(state, "subscription");
+  const raw = input.url?.trim() ?? "";
+  // 订阅输入不携带频率；读取全局任务的只读投影。
+  const cron = globalCron(state);
+  const interval = cronApproxSeconds(cron);
+  const nextAt = nextDemoCronAt(cron).toISOString();
+  const subscription: ProxySubscription = {
+    id,
+    name: input.name,
+    url: raw ? maskDemoURL(raw) : "••••••",
+    has_url: Boolean(raw),
+    interval_seconds: interval,
+    cron_expression: cron,
+    enabled: input.enabled,
+    last_refresh_at: null,
+    last_success_at: null,
+    last_error: null,
+    consecutive_failures: 0,
+    next_run_at: input.enabled ? nextAt : null,
+    node_count: 0,
+    created_at: now,
+    updated_at: now,
+  };
+  state.proxySubscriptions = [...state.proxySubscriptions, subscription];
+  if (raw) state.proxySubscriptionURLs[id] = raw;
+  state.proxyRuns[subscription.id] = [];
+  return subscription;
+}
+
+export function updateProxySubscription(
+  state: DemoState,
+  id: string,
+  input: ProxySubscriptionInput,
+): ProxySubscription | undefined {
+  const current = state.proxySubscriptions.find((row) => row.id === id);
+  if (!current) return undefined;
+  const raw = input.url?.trim() ?? "";
+  const cron = globalCron(state);
+  const interval = cronApproxSeconds(cron);
+  const nextAt = nextDemoCronAt(cron).toISOString();
+  if (raw) state.proxySubscriptionURLs[id] = raw;
+  const next: ProxySubscription = {
+    ...current,
+    name: input.name,
+    url: raw ? maskDemoURL(raw) : current.url,
+    // 空 URL 表示保留原 URL。
+    has_url: raw ? true : current.has_url,
+    interval_seconds: interval,
+    cron_expression: cron,
+    enabled: input.enabled,
+    next_run_at: input.enabled ? nextAt : null,
+    updated_at: new Date().toISOString(),
+  };
+  state.proxySubscriptions = state.proxySubscriptions.map((row) => (row.id === id ? next : row));
+  return next;
+}
+
+export function updateDemoScheduledTaskSchedule(
+  state: DemoState,
+  key: string,
+  cron: string,
+): ScheduledTask | undefined {
+  const task = state.scheduledTasks.find((row) => row.key === key);
+  if (!task) return undefined;
+  const interval = cronApproxSeconds(cron);
+  const nextAt = nextDemoCronAt(cron).toISOString();
+  state.proxySubscriptions = state.proxySubscriptions.map((row) => ({
+    ...row,
+    interval_seconds: interval,
+    cron_expression: cron,
+    next_run_at: row.enabled ? nextAt : null,
+    updated_at: new Date().toISOString(),
+  }));
+  syncScheduledTasks(state, cron);
+  return state.scheduledTasks.find((row) => row.key === key);
+}
+
+/** The execution-record page reads the global task run history. */
+export function allScheduledTaskRuns(state: DemoState): ProxySubscriptionRun[] {
+  return [...state.scheduledTaskRuns].sort((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
+/** 有订阅节点被上游绑定时删除失败，与真实 API 的 409 一致。 */
+export function proxySubscriptionBound(state: DemoState, id: string): boolean {
+  return state.egressProxies.some(
+    (proxy) => proxy.subscription_id === id && egressReferences(state, proxy.id).length > 0,
+  );
+}
+
+export function removeProxySubscription(state: DemoState, id: string): boolean {
+  if (!state.proxySubscriptions.some((row) => row.id === id)) return false;
+  state.proxySubscriptions = state.proxySubscriptions.filter((row) => row.id !== id);
+  for (const proxy of state.egressProxies.filter((row) => row.subscription_id === id)) {
+    delete state.egressCredentialTokens[proxy.id];
+  }
+  state.egressProxies = state.egressProxies.filter((proxy) => proxy.subscription_id !== id);
+  delete state.proxyRuns[id];
+  delete state.proxySubscriptionURLs[id];
+  syncScheduledTasks(state);
+  return true;
+}
+
+export function refreshProxySubscription(
+  state: DemoState,
+  id: string,
+): { run: ProxySubscriptionRun; subscription: ProxySubscription } | undefined {
+  const current = state.proxySubscriptions.find((row) => row.id === id);
+  if (!current) return undefined;
+  const now = new Date();
+  const reappeared = state.egressProxies.filter(
+    (proxy) => proxy.subscription_id === id && proxy.source_state === "missing",
+  );
+  state.egressProxies = state.egressProxies.map((proxy) =>
+    reappeared.some((row) => row.id === proxy.id)
+      ? { ...proxy, source_state: "active", last_seen_at: now.toISOString() }
+      : proxy,
+  );
+  const run: ProxySubscriptionRun = {
+    id: nextFixtureId(state, "run"),
+    task_key: "proxy.subscription.refresh",
+    trigger: "manual",
+    status: "succeeded",
+    started_at: now.toISOString(),
+    finished_at: new Date(now.getTime() + 1200).toISOString(),
+    summary: {
+      Discovered: current.node_count,
+      Added: 0,
+      Updated: 0,
+      Missing: 0,
+      Rejected: 0,
+    },
+    error: null,
+  };
+  const subscription: ProxySubscription = {
+    ...current,
+    last_refresh_at: run.started_at,
+    last_success_at: run.started_at,
+    last_error: null,
+    consecutive_failures: 0,
+    next_run_at: current.next_run_at ?? null,
+    updated_at: run.started_at,
+  };
+  state.proxySubscriptions = state.proxySubscriptions.map((row) =>
+    row.id === id ? subscription : row,
+  );
+  state.proxyRuns[id] = [run, ...(state.proxyRuns[id] ?? [])].slice(0, 20);
+  state.scheduledTaskRuns = [run, ...state.scheduledTaskRuns].slice(0, 100);
+  syncScheduledTasks(state);
+  return { run, subscription };
+}
+
+export function refreshSubscriptionTask(
+  state: DemoState,
+): { run: ProxySubscriptionRun; task: ScheduledTask } | undefined {
+  const enabled = state.proxySubscriptions.filter((row) => row.enabled);
+  const now = new Date();
+  let discovered = 0;
+  enabled.forEach((row) => {
+    discovered += row.node_count;
+  });
+  state.proxySubscriptions = state.proxySubscriptions.map((row) =>
+    row.enabled
+      ? {
+          ...row,
+          last_refresh_at: now.toISOString(),
+          last_success_at: now.toISOString(),
+          last_error: null,
+          consecutive_failures: 0,
+          updated_at: now.toISOString(),
+        }
+      : row,
+  );
+  const run: ProxySubscriptionRun = {
+    id: nextFixtureId(state, "run"),
+    task_key: "proxy.subscription.refresh",
+    trigger: "manual",
+    status: "succeeded",
+    started_at: now.toISOString(),
+    finished_at: new Date(now.getTime() + 1200).toISOString(),
+    summary: {
+      subscriptions: enabled.length,
+      succeeded: enabled.length,
+      failed: 0,
+      Discovered: discovered,
+      Added: 0,
+      Updated: 0,
+      Missing: 0,
+      Rejected: 0,
+    },
+    error: null,
+  };
+  state.scheduledTaskRuns = [run, ...state.scheduledTaskRuns].slice(0, 100);
+  syncScheduledTasks(state);
+  const task = state.scheduledTasks[0];
+  return task ? { run, task } : undefined;
+}
+
+const demoImportProtocols: Record<string, true> = {
+  http: true,
+  https: true,
+  socks5: true,
+  socks5h: true,
+  shadowsocks: true,
+  ss: true,
+  vmess: true,
+  vless: true,
+  trojan: true,
+};
+
+interface DemoImportNode {
+  entry: ProxyImportEntry;
+  transport: EgressTransportOptions;
+  tls: EgressTLSOptions;
+  credentials: unknown;
+  identity: string;
+}
+
+interface DemoImportParse {
+  format: string;
+  nodes: DemoImportNode[];
+  issues: ProxyImportEntry[];
+}
+
+function canonicalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map((key) => [key, canonicalValue(record[key])]),
+    );
+  }
+  return value;
+}
+
+/**
+ * Demo 身份与真实 `proxyimport.Identity` 同构：协议、小写主机、端口、归一化
+ * 传输/TLS 以及规范化凭据。凭据令牌只用于身份比较，从不进入响应。
+ */
+function demoImportIdentity(
+  protocol: string | undefined,
+  server: string | undefined,
+  port: number | undefined,
+  transport: unknown,
+  tls: unknown,
+  credentials: unknown,
+): string {
+  const transportValue: Record<string, unknown> =
+    transport && typeof transport === "object" && !Array.isArray(transport)
+      ? { network: "tcp", ...(transport as Record<string, unknown>) }
+      : { network: "tcp" };
+  if (transportValue.network === "xhttp" && !transportValue.mode) transportValue.mode = "auto";
+  const tlsValue =
+    tls && typeof tls === "object" && !Array.isArray(tls)
+      ? { mode: protocol === "trojan" ? "tls" : "none", ...(tls as Record<string, unknown>) }
+      : { mode: protocol === "trojan" ? "tls" : "none" };
+  const credentialValue =
+    credentials && typeof credentials === "object" && Object.keys(credentials).length === 0
+      ? null
+      : credentials;
+  return JSON.stringify([
+    protocol ?? "",
+    (server ?? "").toLowerCase(),
+    port ?? 0,
+    canonicalValue(transportValue),
+    canonicalValue(tlsValue),
+    canonicalValue(credentialValue ?? null),
+  ]);
+}
+
+function demoImportTransport(url: URL): EgressTransportOptions {
+  const transport: EgressTransportOptions = {};
+  let network = (url.searchParams.get("type") ?? url.searchParams.get("net") ?? "").toLowerCase();
+  if (network === "raw") network = "tcp";
+  if (network === "http-upgrade") network = "httpupgrade";
+  if (network === "splithttp" || network === "split-http") network = "xhttp";
+  if (
+    network === "tcp" ||
+    network === "ws" ||
+    network === "grpc" ||
+    network === "httpupgrade" ||
+    network === "xhttp"
+  )
+    transport.network = network;
+  const path = url.searchParams.get("path");
+  if (path) transport.path = path;
+  const host = url.searchParams.get("host");
+  if (host) transport.host = host;
+  const service = url.searchParams.get("serviceName") ?? url.searchParams.get("service_name");
+  if (service) transport.service_name = service;
+  const mode = url.searchParams.get("mode");
+  if (mode === "auto" || mode === "packet-up" || mode === "stream-up" || mode === "stream-one")
+    transport.mode = mode;
+  if (transport.network === "xhttp") {
+    if (!transport.mode) transport.mode = "auto";
+    const extra = url.searchParams.get("extra");
+    if (extra) {
+      try {
+        const parsed = JSON.parse(extra) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          transport.extra = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Malformed extra is rejected by the real parser; leave it absent here.
+      }
+    }
+  }
+  return transport;
+}
+
+function demoImportTLS(url: URL): EgressTLSOptions {
+  const tls: EgressTLSOptions = {};
+  const security = (url.searchParams.get("security") ?? "").toLowerCase();
+  if (security === "tls" || security === "reality" || security === "none") tls.mode = security;
+  const serverName =
+    url.searchParams.get("sni") ??
+    url.searchParams.get("serverName") ??
+    url.searchParams.get("servername");
+  if (serverName) tls.server_name = serverName;
+  const alpn = url.searchParams.get("alpn");
+  if (alpn) tls.alpn = alpn.split(",").filter(Boolean);
+  const fingerprint = url.searchParams.get("fp");
+  if (fingerprint) tls.fingerprint = fingerprint;
+  const publicKey = url.searchParams.get("pbk");
+  if (publicKey) tls.public_key = publicKey;
+  const shortId = url.searchParams.get("sid");
+  if (shortId) tls.short_id = shortId;
+  return tls;
+}
+
+function demoImportNode(
+  line: string,
+  index: number,
+): { node: DemoImportNode } | { issue: ProxyImportEntry } {
+  const trimmed = line.trim();
+  try {
+    const url = new URL(trimmed);
+    const rawProtocol = url.protocol.replace(":", "");
+    if ((rawProtocol === "vmess" || rawProtocol === "ss") && !trimmed.includes("@")) {
+      throw new Error("base64 share payload is not supported by the demo parser");
+    }
+    if (!demoImportProtocols[rawProtocol]) throw new Error("unsupported protocol");
+    const protocol =
+      rawProtocol === "socks5h"
+        ? "socks5"
+        : rawProtocol === "ss"
+          ? "shadowsocks"
+          : rawProtocol === "https"
+            ? "http"
+            : rawProtocol;
+    const port = Number(url.port) || (rawProtocol === "http" ? 80 : 443);
+    const name = decodeURIComponent(url.hash.replace(/^#/, ""));
+    const hasCredentials = Boolean(url.username || url.password);
+    const credentials = hasCredentials ? { username: url.username, password: url.password } : null;
+    const transport = demoImportTransport(url);
+    const tls = demoImportTLS(url);
+    if ((rawProtocol === "https" || rawProtocol === "trojan") && tls.mode === undefined)
+      tls.mode = "tls";
+    return {
+      node: {
+        entry: {
+          line: index + 1,
+          name: name || `${protocol}://${url.hostname}`,
+          protocol,
+          server: url.hostname,
+          port,
+          transport: demoImportTransportView(transport),
+          tls: demoImportTLSView(tls),
+          has_credentials: hasCredentials,
+          status: "valid",
+        },
+        transport,
+        tls,
+        credentials,
+        identity: demoImportIdentity(protocol, url.hostname, port, transport, tls, credentials),
+      },
+    };
+  } catch {
+    return {
+      issue: {
+        line: index + 1,
+        status: "invalid",
+        code: "proxy_import_invalid_node",
+        message: "无法识别的代理节点",
+      },
+    };
+  }
+}
+
+function demoClashNode(
+  fields: Record<string, string>,
+  index: number,
+): { node: DemoImportNode } | { issue: ProxyImportEntry } {
+  const line = Number(fields.__line ?? index + 1);
+  const rawProtocol = (fields.type ?? "").toLowerCase();
+  const protocol =
+    rawProtocol === "ss"
+      ? "shadowsocks"
+      : rawProtocol === "https"
+        ? "http"
+        : rawProtocol === "socks5h"
+          ? "socks5"
+          : rawProtocol;
+  const server = (fields.server ?? "").replace(/^["']|["']$/g, "");
+  const port = Number(fields.port);
+  if (
+    !demoImportProtocols[rawProtocol] ||
+    !server ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    return {
+      issue: {
+        line,
+        status: "invalid",
+        code: "proxy_import_invalid_node",
+        message: "Clash 节点缺少受支持的 type/server/port",
+      },
+    };
+  }
+  const value = (key: string) => (fields[key] ?? "").replace(/^["']|["']$/g, "");
+  const network = value("network").toLowerCase();
+  const transport: EgressTransportOptions = {};
+  if (["tcp", "ws", "grpc", "httpupgrade", "xhttp"].includes(network))
+    transport.network = network as EgressTransportOptions["network"];
+  if (value("path")) transport.path = value("path");
+  if (value("host")) transport.host = value("host");
+  const tlsEnabled = value("tls") === "true" || rawProtocol === "https";
+  const tls: EgressTLSOptions = tlsEnabled ? { mode: "tls" } : {};
+  if (value("servername") || value("sni")) tls.server_name = value("servername") || value("sni");
+  const credentials =
+    fields.uuid || fields.password || fields.cipher
+      ? { uuid: fields.uuid, flow: fields.flow, password: fields.password, cipher: fields.cipher }
+      : null;
+  const name = (fields.name ?? "").replace(/^["']|["']$/g, "") || `${protocol}://${server}`;
+  return {
+    node: {
+      entry: {
+        line,
+        name,
+        protocol,
+        server,
+        port,
+        transport: demoImportTransportView(transport),
+        tls: demoImportTLSView(tls),
+        has_credentials: Boolean(credentials),
+        status: "valid",
+      },
+      transport,
+      tls,
+      credentials,
+      identity: demoImportIdentity(protocol, server, port, transport, tls, credentials),
+    },
+  };
+}
+
+function parseDemoClash(content: string): DemoImportParse {
+  const fieldsList: Record<string, string>[] = [];
+  let current: Record<string, string> | undefined;
+  let inProxies = false;
+  for (const [lineIndex, line] of content.split(/\r?\n/).entries()) {
+    const lineNo = lineIndex + 1;
+    if (/^proxies:\s*$/.test(line)) {
+      inProxies = true;
+      continue;
+    }
+    if (!inProxies) continue;
+    if (/^\S/.test(line)) break;
+    const start = /^\s*-\s+(?=[A-Za-z0-9_-]+:|[{])/.exec(line);
+    if (start) {
+      if (current) fieldsList.push(current);
+      current = { __line: String(lineNo) };
+      const rest = line.slice(start[0].length);
+      const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(rest);
+      if (match) current[match[1]] = match[2].trim();
+      continue;
+    }
+    const match = /^\s+([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (match && current) current[match[1]] = match[2].trim();
+  }
+  if (current) fieldsList.push(current);
+  const nodes: DemoImportNode[] = [];
+  const issues: ProxyImportEntry[] = [];
+  fieldsList.forEach((fields, index) => {
+    const parsed = demoClashNode(fields, index);
+    if ("node" in parsed) nodes.push(parsed.node);
+    else issues.push(parsed.issue);
+  });
+  return { format: "clash", nodes, issues };
+}
+
+function parseDemoImport(content: string): DemoImportParse {
+  if (/^proxies:\s*$/m.test(content)) return parseDemoClash(content);
+  const raw = content.trim();
+  const format = /^proxies:/.test(raw) ? "clash" : raw.includes("://") ? "raw" : "base64";
+  if (!raw.includes("://")) {
+    const decoded = decodeDemoBase64(raw);
+    if (decoded && decoded.trim() !== raw) {
+      const parsed = parseDemoImport(decoded);
+      return { format: "base64", nodes: parsed.nodes, issues: parsed.issues };
+    }
+  }
+  if (!raw.includes("://")) {
+    return {
+      format,
+      nodes: [],
+      issues: [
+        {
+          line: 1,
+          status: "invalid",
+          code: "proxy_subscription_parse_failed",
+          message: "demo 只模拟 Raw URI 与 Clash 的可见预览",
+        },
+      ],
+    };
+  }
+  const nodes: DemoImportNode[] = [];
+  const issues: ProxyImportEntry[] = [];
+  content.split(/\r?\n/).forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) return;
+    const parsed = demoImportNode(trimmed, index);
+    if ("node" in parsed) nodes.push(parsed.node);
+    else issues.push(parsed.issue);
+  });
+  return { format, nodes, issues };
+}
+
+function demoImportTransportView(transport: { network?: string; mode?: string }): string {
+  return JSON.stringify({
+    network: transport.network ?? "tcp",
+    ...(transport.mode ? { mode: transport.mode } : {}),
+  });
+}
+
+function demoImportTLSView(tls: { mode?: string }): string {
+  return JSON.stringify(tls.mode ? { mode: tls.mode } : {});
+}
+
+function decodeDemoBase64(value: string): string | undefined {
+  const compact = value.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (!compact || compact.length % 4 === 1) return undefined;
+  const padded = compact + "=".repeat((4 - (compact.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+export function previewProxyImport(content: string): ProxyImportView {
+  const parsed = parseDemoImport(content);
+  const seen = new Set<string>();
+  const kept: DemoImportNode[] = [];
+  const duplicates: ProxyImportEntry[] = [];
+  for (const node of parsed.nodes) {
+    if (seen.has(node.identity)) {
+      duplicates.push({
+        ...node.entry,
+        status: "duplicate",
+        code: "duplicate",
+        message: "duplicate node identity",
+      });
+      continue;
+    }
+    seen.add(node.identity);
+    kept.push(node);
+  }
+  const nameCounts = new Map<string, number>();
+  for (const node of kept) {
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  const entries: ProxyImportEntry[] = [];
+  for (const node of kept) {
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    if ((nameCounts.get(name) ?? 0) > 1) {
+      entries.push({
+        ...node.entry,
+        status: "invalid",
+        code: "duplicate_name",
+        message: "normalized display name is duplicated in this import",
+      });
+    } else {
+      entries.push(node.entry);
+    }
+  }
+  return { format: parsed.format, entries: [...entries, ...duplicates, ...parsed.issues] };
+}
+
+export function commitProxyImport(
+  state: DemoState,
+  content: string,
+): ProxyImportView & { parsed: number } {
+  const parsed = parseDemoImport(content);
+  const seen = new Set(
+    state.egressProxies
+      .filter((proxy) => proxy.source === "manual")
+      .map((proxy) =>
+        demoImportIdentity(
+          proxy.protocol,
+          proxy.server,
+          proxy.port,
+          proxy.transport,
+          proxy.tls,
+          Object.hasOwn(state.egressCredentialTokens, proxy.id)
+            ? state.egressCredentialTokens[proxy.id]
+            : proxy.has_credentials
+              ? "present"
+              : null,
+        ),
+      ),
+  );
+  const importedEntries: ProxyImportEntry[] = [];
+  const duplicates: ProxyImportEntry[] = [];
+  const kept: DemoImportNode[] = [];
+  for (const node of parsed.nodes) {
+    if (seen.has(node.identity)) {
+      duplicates.push({
+        line: node.entry.line,
+        name: node.entry.name,
+        status: "duplicate",
+        code: "duplicate",
+        message: "duplicate node identity",
+      });
+      continue;
+    }
+    seen.add(node.identity);
+    kept.push(node);
+  }
+  const existingNames = new Set(state.egressProxies.map((proxy) => proxy.name));
+  const nameCounts = new Map<string, number>();
+  for (const node of kept) {
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  let imported = 0;
+  let rejected = parsed.issues.length;
+  for (const node of kept) {
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    if ((nameCounts.get(name) ?? 0) > 1) {
+      importedEntries.push({
+        line: node.entry.line,
+        name,
+        status: "invalid",
+        code: "duplicate_name",
+        message: "normalized display name is duplicated in this import",
+      });
+      rejected += 1;
+      continue;
+    }
+    if (existingNames.has(name)) {
+      importedEntries.push({
+        line: node.entry.line,
+        name,
+        status: "invalid",
+        code: "conflict",
+        message: "name is already used by an existing proxy",
+      });
+      rejected += 1;
+      continue;
+    }
+    const proxy = egressView(state, nextFixtureId(state, "egress"), {
+      name,
+      protocol: (node.entry.protocol ?? "socks5") as EgressProxyInput["protocol"],
+      server: node.entry.server ?? `imported-${fixturePrefix}.invalid`,
+      port: node.entry.port ?? 1080,
+      transport: node.transport,
+      tls: node.tls,
+      credentials: node.entry.has_credentials ? {} : undefined,
+      enabled: false,
+    });
+    state.egressProxies = [...state.egressProxies, proxy];
+    state.egressCredentialTokens[proxy.id] = node.credentials;
+    importedEntries.push(node.entry);
+    imported += 1;
+  }
+  return {
+    format: parsed.format,
+    entries: [...importedEntries, ...parsed.issues, ...duplicates],
+    imported,
+    skipped: duplicates.length,
+    rejected,
+    parsed: parsed.nodes.length,
   };
 }
 
@@ -813,7 +2013,7 @@ export function createKey(state: DemoState, input: KeyInput): CreatedKey {
   const suffix = secrets().slice(0, 8);
   const key: DownstreamKey = {
     ...input,
-    id: fixtureId("key", state.keys.length + 2),
+    id: nextFixtureId(state, "key"),
     key_prefix: `tne_demo_scene_${suffix}`,
     enabled: true,
     created_at: now,
@@ -852,7 +2052,7 @@ export function removeKey(state: DemoState, id: string): boolean {
 
 export function registerVersion(state: DemoState, body: VersionInput): Version {
   const version: Version = {
-    id: fixtureId("version", state.cores.versions.length),
+    id: nextFixtureId(state, "version"),
     version: body.version,
     image_ref: `registry.invalid/token-ne/core:${body.version}`,
     image_digest: body.image_digest ?? null,
@@ -896,7 +2096,7 @@ export function deployVersion(state: DemoState, body: DeployInput): Deployment {
   const now = new Date().toISOString();
   const replicas = Math.max(1, Math.min(10, Math.round(body.replicas)));
   const added: Instance[] = Array.from({ length: replicas }, (_, index) => ({
-    id: fixtureId("core", state.cores.instances.length + index),
+    id: nextFixtureId(state, "core"),
     version: body.to_version,
     container_name: `${fixturePrefix}-core-${body.to_version.replaceAll(".", "-")}-${index + 1}`,
     weight: 0,
@@ -908,7 +2108,7 @@ export function deployVersion(state: DemoState, body: DeployInput): Deployment {
     last_heartbeat_at: null,
   }));
   const deployment: Deployment = {
-    id: fixtureId("deployment", state.cores.deployments.length),
+    id: nextFixtureId(state, "deployment"),
     from_version: state.cores.instances[0]?.version ?? null,
     to_version: body.to_version,
     state: "warming",

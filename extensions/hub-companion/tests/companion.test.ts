@@ -522,6 +522,34 @@ describe("Companion upstream idempotency", () => {
     expect(order.filter((entry) => entry === "tn:POST /api/upstreams")).toHaveLength(0);
   });
 
+  it("adopts an upstream linked by HUB Key ID even when the draft name changed", async () => {
+    const existing = {
+      id: "upstream-linked",
+      name: "Renamed relay",
+      base_url: "https://hub.linux.do",
+      auth_style: "bearer",
+      enabled: true,
+      source: { type: "hub_companion", hub_key_id: "key-1" },
+    };
+    const { companion, store, tokenNeRequests } = setup({
+      tokenne: (request) => {
+        if (request.method === "GET" && request.url.includes("/api/upstreams")) {
+          return jsonResponse(200, { data: [existing] });
+        }
+        return defaultTokenNe(request);
+      },
+    });
+    await runCreateToModels(companion);
+    companion.selectModels([{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }]);
+    await companion.createUpstream();
+    const state = store.getState();
+    expect(state?.stage).toBe("upstream_created");
+    if (state?.stage !== "upstream_created") throw new Error("expected upstream_created");
+    expect(state.adopted).toBe(true);
+    expect(state.upstreamId).toBe("upstream-linked");
+    expect(tokenNeRequests.filter((request) => request.method === "POST" && request.url.endsWith("/api/upstreams"))).toHaveLength(0);
+  });
+
   it("stops on a same-name upstream that belongs to a different HUB LLM Key", async () => {
     const name = upstreamName("Fast Relay", "key-1");
     const { companion, store, tokenNeRequests } = setup({

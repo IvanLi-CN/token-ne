@@ -291,7 +291,10 @@ export function parseArchiveResult(data: unknown, ids: string[]): void {
   const parsed = archiveMutationSchema.safeParse(data);
   if (!parsed.success) throw graphqlSchemaError("bulkArchiveAPIKeys 响应缺失");
   const value = parsed.data.bulkArchiveAPIKeys;
-  if (value !== true && !(Array.isArray(value) && value.length === ids.length)) {
+  if (
+    value !== true &&
+    !(Array.isArray(value) && value.length === ids.length && value.every((entry) => entry === true))
+  ) {
     throw new CompanionError(
       "hub",
       "schema",

@@ -170,6 +170,32 @@ describe("HubHandoff", () => {
     );
   });
 
+  it("ignores submit and cancel messages from the wrong origin, source, or id", async () => {
+    const fake = fakeWindow();
+    const companion = fakeCompanion();
+    const handoff = new HubHandoff({
+      pageWindow: fake.pageWindow,
+      companion: companion.companion,
+      origin: () => "https://token.example.com",
+    });
+    handoff.open();
+    const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    const id = new URL(url).searchParams.get("hub_handoff");
+    fake.emit(
+      {
+        type: "token-ne:hub-submit",
+        handoff: id,
+        payload: { name: "x", base_url: "https://hub.linux.do", models: [] },
+      },
+      "https://evil.example.com",
+    );
+    fake.emit({ type: "token-ne:hub-cancel", handoff: "other-id" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(companion.create).not.toHaveBeenCalled();
+    expect(companion.abandon).not.toHaveBeenCalled();
+    await handoff.cancel();
+  });
+
   it("archives the HUB key when the token-ne page cancels", async () => {
     const fake = fakeWindow();
     const companion = fakeCompanion();

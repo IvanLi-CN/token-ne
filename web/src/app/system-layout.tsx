@@ -1,12 +1,8 @@
 import { Link, NavLink, Outlet, useLocation } from "react-router";
-import { systemSections } from "./system-nav";
+import { systemChildActive, systemSections } from "./system-nav";
 
 export function SystemLayout() {
   const { pathname, hash } = useLocation();
-  const childActive = (href: string) => {
-    const [path, target = ""] = href.split("#");
-    return pathname === path && (target ? hash === `#${target}` : hash === "");
-  };
   return (
     <div className="grid items-start gap-6 xl:grid-cols-[220px_minmax(0,1fr)]">
       <div className="system-sidebar">
@@ -23,17 +19,20 @@ export function SystemLayout() {
                 </NavLink>
                 {section.children && (
                   <ul className="system-tree-children">
-                    {section.children.map((child) => (
-                      <li key={child.href}>
-                        <Link
-                          className={`system-tree-child-link${childActive(child.href) ? " active" : ""}`}
-                          to={child.href}
-                          aria-current={childActive(child.href) ? "location" : undefined}
-                        >
-                          {child.label}
-                        </Link>
-                      </li>
-                    ))}
+                    {section.children.map((child) => {
+                      const active = systemChildActive(child.href, pathname, hash);
+                      return (
+                        <li key={child.href}>
+                          <Link
+                            className={`system-tree-child-link${active ? " active" : ""}`}
+                            to={child.href}
+                            aria-current={active ? "location" : undefined}
+                          >
+                            {child.label}
+                          </Link>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </li>

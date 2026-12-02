@@ -29,6 +29,7 @@ func TestSystemAPIKeyStoreIntegration(t *testing.T) {
 	for _, statement := range []string{
 		"delete from system_api_keys",
 		"delete from audit_events",
+		"delete from auth_settings",
 		"delete from admin_users",
 	} {
 		if _, e = repo.Pool.Exec(ctx, statement); e != nil {

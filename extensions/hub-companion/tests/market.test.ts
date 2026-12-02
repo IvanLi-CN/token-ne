@@ -129,6 +129,11 @@ describe("HUB marketplace normalization", () => {
     expect(listing.priceValue).toBe(0.5);
   });
 
+  it("normalizes numeric channel IDs instead of dropping them", () => {
+    const page = normalizeMarketPayload([{ id: "l1", name: "Numeric", channel_ids: [42, "c-9"] }], 1);
+    expect(page.listings[0]?.channelIds).toEqual(["42", "c-9"]);
+  });
+
   it("fails closed on an unrecognizable envelope", () => {
     expect(() => normalizeMarketPayload({ hello: "world" }, 1)).toThrowError(CompanionError);
     try {

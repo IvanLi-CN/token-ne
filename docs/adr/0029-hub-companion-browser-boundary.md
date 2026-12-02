@@ -1,4 +1,4 @@
-# ADR 0026: HUB 互操作采用 HUB Companion 浏览器伴生客户端边界
+# ADR 0029: HUB 互操作采用 HUB Companion 浏览器伴生客户端边界
 
 ## Status
 

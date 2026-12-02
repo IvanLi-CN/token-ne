@@ -314,6 +314,7 @@ export interface EgressProfileRuntime {
 
 export interface LiveEgressPayload {
   profiles: EgressProfileRuntime[];
+  truncated?: number;
 }
 
 export interface LiveUpstreamWindow {

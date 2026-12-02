@@ -211,7 +211,7 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
           <button
             className="tnx-button tnx-button--danger"
             type="button"
-            disabled={!systemKeyConfigured}
+            disabled={!systemKeyConfigured || keyBusy}
             onClick={clearKey}
           >
             清除本地 Key

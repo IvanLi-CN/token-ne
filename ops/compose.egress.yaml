@@ -27,7 +27,7 @@ services:
   api:
     depends_on:
       xray:
-        # 可选依赖：Xray 缺失不阻断 API 启动，代理档案停在 degraded。
+        # 可选依赖：Xray 缺失不阻断 API 启动，出站代理停在 degraded。
         condition: service_started
         required: false
     environment:

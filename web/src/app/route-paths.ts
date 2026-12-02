@@ -24,6 +24,13 @@ export const deployedRoutePaths = [
   "/system/prices",
   "/system/cores",
   "/system/api-keys",
+  "/system/proxy",
+  "/system/proxy/subscriptions/new",
+  "/system/proxy/subscriptions/:subscription_id/edit",
+  "/system/proxy/egress/new",
+  "/system/proxy/egress/:proxy_id/edit",
+  "/system/proxy/import",
+  "/system/tasks",
   "/system/features",
   "/system/settings",
 ] as const;

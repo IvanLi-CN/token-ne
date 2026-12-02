@@ -212,25 +212,27 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
                   {handoff.status === "waiting" ? "聚焦 token-ne 创建页" : "打开 token-ne 创建上游"}
                 </button>
               </div>
-              <details className="tnx-section">
-                <summary className="tnx-meta">弹窗被阻止？备用：在面板内手动选择模型</summary>
-                <ModelSelection
-                  candidates={state.candidates}
-                  busy={action.busy}
-                  onSubmit={(bindings) =>
-                    run(async () => {
-                      runtime.companion.selectModels(bindings);
-                    })
-                  }
-                />
-              </details>
+              {handoff.status === "error" ? (
+                <details className="tnx-section">
+                  <summary className="tnx-meta">弹窗被阻止？备用：在面板内手动选择模型</summary>
+                  <ModelSelection
+                    candidates={state.candidates}
+                    busy={action.busy}
+                    onSubmit={(bindings) =>
+                      run(async () => {
+                        runtime.companion.selectModels(bindings);
+                      })
+                    }
+                  />
+                </details>
+              ) : null}
             </>
           )}
           <div className="tnx-actions">
             <button
               className="tnx-button tnx-button--danger"
               type="button"
-              disabled={action.busy}
+              disabled={action.busy || handoff.status === "submitting"}
               onClick={() => run(async () => runtime.handoff.cancel())}
             >
               {state.stage === "key_imported" ? "放弃导入" : "归档并放弃"}

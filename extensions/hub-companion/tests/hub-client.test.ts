@@ -50,6 +50,25 @@ describe("HubClient marketplace", () => {
     expect(requests[0]!.headers["X-Project-ID"]).toBe("project-1");
   });
 
+  it("does not reuse a cached market page across HUB projects", async () => {
+    let project = "project-a";
+    const recording = recordingTransport(() =>
+      jsonResponse(200, [{ id: "l1", name: "One" }]),
+    );
+    const hub = new HubClient({
+      transport: recording.transport,
+      readSession: () => ({ token: "page-jwt-token", expiresAt: NOW + 3_600_000 }),
+      readProjectId: () => project,
+      now: () => NOW,
+      delay: async () => {},
+    });
+    await hub.market({ search: "", page: 1 });
+    project = "project-b";
+    await hub.market({ search: "", page: 1 });
+    expect(recording.requests).toHaveLength(2);
+    expect(recording.requests[1]?.headers["X-Project-ID"]).toBe("project-b");
+  });
+
   it("caches pages briefly and bypasses the cache on force refresh", async () => {
     let now = NOW;
     const { hub, requests } = makeHub(() => jsonResponse(200, [{ id: "l1", name: "One" }]), {
@@ -190,6 +209,13 @@ describe("HubClient GraphQL writes", () => {
     const result = await hub.updateStatus("k1", "disabled");
     expect(result).toEqual({ id: "k1", status: "disabled" });
     expect(graphqlRequest(requests[0]!).variables).toEqual({ id: "k1", status: "disabled" });
+  });
+
+  it("rejects an archive array containing false results", async () => {
+    const { hub } = makeHub(() =>
+      jsonResponse(200, { data: { bulkArchiveAPIKeys: [false] } }),
+    );
+    await expect(hub.archiveKeys(["k1"])).rejects.toMatchObject({ kind: "schema" });
   });
 
   it("treats an unconfirmed archive as failure", async () => {

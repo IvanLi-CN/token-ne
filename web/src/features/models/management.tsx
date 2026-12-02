@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useBlocker } from "react-router";
 import { ConfirmDialog } from "../../components/confirm-dialog";
-import { Button } from "../../components/primitives";
+import { Button, CloseButton } from "../../components/primitives";
 import { ApiError } from "../../lib/api";
 
 export function errorMessage(error: unknown): string | undefined {
@@ -54,8 +54,14 @@ export function Field({
     </div>
   );
 }
-export function ActionGroup({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-2">{children}</div>;
+export function ActionGroup({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return <div className={`flex flex-wrap items-center gap-2 ${className}`}>{children}</div>;
 }
 export function Editor({
   title,
@@ -128,12 +134,10 @@ export function Editor({
             event.preventDefault();
           }}
         >
-          <div className="flex items-start justify-between gap-4">
+          <div className="pr-12">
             <Dialog.Title>{title}</Dialog.Title>
-            <Button variant="secondary" disabled={pending} onClick={close}>
-              关闭
-            </Button>
           </div>
+          <CloseButton className="absolute top-4 right-4" disabled={pending} onClick={close} />
           <Dialog.Description>{description}</Dialog.Description>
           <div className="mt-6" id={id}>
             {children}

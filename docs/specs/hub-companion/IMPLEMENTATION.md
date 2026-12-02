@@ -24,7 +24,7 @@
   - 市场卡片“创建 API 密钥”已由 capture 阶段拦截；未配置 token-ne 时直接打开 Settings 并显示原因。
   - 单模型卡片直接进入创建流程；channel 级多模型卡片打开预填项目的模型选择准备页。
   - Settings 保存 System API Key 前用候选 Key 调用 `/api/upstreams` 验证；失败显示原因并允许显式继续保存。
-  - profile 固定后在新窗口打开 token-ne 创建上游页，预填 HUB Key 与模型候选；模型绑定在页面内完成，保存/取消通过 postMessage 回传，取消会归档 HUB Key。
+  - profile 固定后在新窗口打开 token-ne 创建上游页，预填 HUB Key 与模型候选；模型绑定在页面内完成，保存/取消通过 postMessage 回传，取消会归档脚本创建的 HUB Key（导入 Key 只丢弃本地引用）。
   - HUB 市场接口为私有扩展，必须先完成兼容性验证。
 
 ## Implemented Files
@@ -34,10 +34,10 @@
 | `docs/specs/hub-companion/PRD.md` | 产品定位、场景、范围、成功指标与风险 |
 | `docs/specs/hub-companion/SPEC.md` | 需求契约与验证条目 |
 | `docs/specs/hub-companion/DESIGN.md` | 架构、HUB 接口、token-ne API、数据模型、安全与失败恢复 |
-| `docs/adr/0026-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
+| `docs/adr/0029-hub-companion-browser-boundary.md` | 浏览器会话边界的架构决策 |
 | `docs/api.md` | System API Key 与上游来源 API 说明 |
 | `openapi.yaml` | System API Key、上游 source、Bearer 认证与 scope |
-| `server/migrations/00026_hub_companion.sql` | `system_api_keys` 与 `upstreams.source` |
+| `server/migrations/00029_hub_companion.sql` | `system_api_keys` 与 `upstreams.source` |
 | `server/internal/store/system_api_keys.go` | System API Key 持久化、哈希查询、撤销 |
 | `server/internal/httpapi/system_api_keys.go` | System API Key 管理端点 |
 | `server/internal/httpapi/system_api_keys_auth.go` | Bearer 认证、scope、审计主体与 Origin 豁免 |

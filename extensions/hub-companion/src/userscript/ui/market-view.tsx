@@ -364,24 +364,34 @@ function ListingSetup({
         <label className="tnx-label" htmlFor="tnx-project">
           HUB 项目
         </label>
-        {projects && projects.length > 0 && !manualProject ? (
+        {projects && projects.length > 0 ? (
           <>
-            <select
-              id="tnx-project"
-              className="tnx-select"
-              value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
-            >
-              <option value="">选择项目</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}（{project.id}）
-                </option>
-              ))}
-              {projectId && !projects.some((project) => project.id === projectId) ? (
-                <option value={projectId}>当前 HUB 项目（{projectId}）</option>
-              ) : null}
-            </select>
+            {!manualProject ? (
+              <select
+                id="tnx-project"
+                className="tnx-select"
+                value={projectId}
+                onChange={(event) => setProjectId(event.target.value)}
+              >
+                <option value="">选择项目</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}（{project.id}）
+                  </option>
+                ))}
+                {projectId && !projects.some((project) => project.id === projectId) ? (
+                  <option value={projectId}>当前 HUB 项目（{projectId}）</option>
+                ) : null}
+              </select>
+            ) : (
+              <input
+                id="tnx-project"
+                className="tnx-input"
+                value={projectId}
+                placeholder="HUB 项目 ID"
+                onChange={(event) => setProjectId(event.target.value)}
+              />
+            )}
             <label className="tnx-check">
               <input
                 type="checkbox"

@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: 契约（PRD、architecture、protocol、schema、openapi）与实现已落地：数据库、代理档案管理 API、Xray gRPC 对账、core 的 `socks5h` 出站与候选门控、用量归属、指标与 Grafana 面板。
+- Implementation: 契约（PRD、architecture、protocol、schema、openapi）与实现已落地：数据库、出站代理管理 API、Xray gRPC 对账、core 的 `socks5h` 出站与候选门控、用量归属、指标与 Grafana 面板。代理订阅、批量导入、延迟端口分配和 XHTTP/XMUX 由 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md) 约定，并已实现；真实 XP/Compose 端到端验证仍待部署环境执行。
 - Lifecycle: active
 - Feature switch: 无单独开关。一期部署不声明 `xray` 服务、`egress`/`xray-control` 网络与 `XRAY_*` 变量；二期通过 `ops/compose.egress.yaml` 叠加启用。快照侧由核心能力 `egress_proxy` 协商，未声明的核心不会收到代理绑定。
 
@@ -31,7 +31,7 @@
 
 ## Coverage / rollout summary
 
-- 快照只携带内部 SOCKS5 端点、档案 ID 与计算后的 `enabled`；第三方协议、服务器地址与凭据只存在于控制面数据库和 Xray 运行态。
+- 快照只携带内部 SOCKS5 端点、出站代理 ID 与计算后的 `enabled`；第三方协议、服务器地址与凭据只存在于控制面数据库和 Xray 运行态。
 - `egress_proxies` 是快照的完整函数：只包含被上游绑定的档案，不可用但被绑定的档案保留且 `enabled=false`，避免悬空引用。
 - 配置 revision 只在计算后的 `enabled` 翻转或端点变化时递增；凭据、服务器、传输与 TLS 编辑只更新 Xray 运行态。
 - 控制面在启用档案前同时校验 `CORE_NETWORKS` 与运行中容器的网络列表；仅网络对象存在不算通过。
@@ -42,3 +42,4 @@
 - Docker 与 Compose 在本机不可用：`ops/compose.egress.yaml` 与 `ops/xray/bootstrap.json` 只做了静态与配置装载校验，未在真实 Compose 栈上启动过 Xray。
 - 端到端验收（mock 代理观察真实连接、Xray 停机无直连回退、重启后对账恢复）的 compose 通道已写入测试脚本，但尚未在有 Docker 的宿主上执行；已执行的 docker-free 通道见 `tests/e2e/README.md`。
 - 管理界面的出站代理区域与 demo 场景的视觉证据依赖浏览器快照，见 `docs/specs/egress-proxy` 相关提交说明。
+- 代理订阅扩展已按 `../proxy-subscription/SPEC.md` 实现：`inbound_port` 可为空、传输包含 XHTTP、管理入口迁移到 `系统 -> 代理`，并增加了 `scheduled_tasks` / `scheduled_task_runs`。计划触发使用 UTC cron，订阅页展示频率、任务页编辑频率；完整状态见该 topic 的 `IMPLEMENTATION.md`。

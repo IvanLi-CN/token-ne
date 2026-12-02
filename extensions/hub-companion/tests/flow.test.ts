@@ -70,6 +70,23 @@ describe("flow state machine", () => {
     expect(JSON.stringify(state)).not.toContain("hub-secret-llm-key");
   });
 
+  it("refuses a new listing while a key still needs manual cleanup", () => {
+    const state: FlowState = {
+      stage: "needs_cleanup",
+      keyId: "key-1",
+      keyName: "token-ne/orphan",
+      reason: "archive failed",
+    };
+    expect(() =>
+      flowReducer(state, {
+        type: "SELECT_LISTING",
+        listing,
+        projectId: "project-1",
+        modelIds: ["gpt-4o"],
+      }),
+    ).toThrowError(FlowTransitionError);
+  });
+
   it("runs the import path without key_created or profile_pinned", () => {
     const stages: string[] = [];
     let state: FlowState | null = null;

@@ -251,7 +251,10 @@ function listingKeyState(state: FlowState | null): {
 export function flowReducer(state: FlowState | null, event: FlowEvent): FlowState | null {
   switch (event.type) {
     case "SELECT_LISTING": {
-      if (state && (retainsPlaintext(state) || state.stage === "failed")) {
+      if (
+        state &&
+        (retainsPlaintext(state) || state.stage === "failed" || state.stage === "needs_cleanup")
+      ) {
         fail("当前流程仍有 HUB LLM Key 或未完成的步骤，先结束它再选择新的 listing。");
       }
       const modelIds = uniqueIds(event.modelIds, "模型 ID");

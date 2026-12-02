@@ -329,30 +329,32 @@ export class Companion {
     try {
       const existing = await this.deps.tokenne.listUpstreams();
       const sameName = existing.filter((upstream) => upstream.name === name);
-      if (sameName.length > 0) {
-        const adopted = sameName.find(
-          (upstream) =>
-            upstream.source?.type === "hub_companion" && upstream.source.hub_key_id === key.id,
-        );
-        if (adopted && sameName.length === 1) {
-          if (state.stage === "models_selected") {
-            this.dispatch({
-              type: "UPSTREAM_CREATED",
-              upstreamId: adopted.id,
-              upstreamName: adopted.name,
-              adopted: true,
-            });
-          } else {
-            this.dispatch({
-              type: "HANDOFF_UPSTREAM_CREATED",
-              upstreamId: adopted.id,
-              upstreamName: adopted.name,
-              adopted: true,
-              bindings: draft.models,
-            });
-          }
-          return;
+      const linked = existing.find(
+        (upstream) =>
+          upstream.source?.type === "hub_companion" && upstream.source.hub_key_id === key.id,
+      );
+      if (linked) {
+        // Association is by HUB Key ID, never by name. A renamed draft must not
+        // create a second upstream for the same key (the server enforces this).
+        if (state.stage === "models_selected") {
+          this.dispatch({
+            type: "UPSTREAM_CREATED",
+            upstreamId: linked.id,
+            upstreamName: linked.name,
+            adopted: true,
+          });
+        } else {
+          this.dispatch({
+            type: "HANDOFF_UPSTREAM_CREATED",
+            upstreamId: linked.id,
+            upstreamName: linked.name,
+            adopted: true,
+            bindings: draft.models,
+          });
         }
+        return;
+      }
+      if (sameName.length > 0) {
         const conflict = new CompanionError(
           "tokenne",
           "conflict",

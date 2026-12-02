@@ -126,6 +126,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var oldUpstream store.Upstream
 	if create {
 		u.ID = uuid.NewString()
 		if body.APIKey == nil || *body.APIKey == "" {
@@ -135,13 +136,14 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	} else {
 		u.ID = r.PathValue("upstream_id")
 		old, e := a.repo.Upstream(r.Context(), u.ID)
+		oldUpstream = old
 		if e != nil {
 			storageError(w, r, e, "")
 			return
 		}
-		u.Ciphertext = old.Ciphertext
-		u.Nonce = old.Nonce
-		u.Hint = old.Hint
+		u.Ciphertext = oldUpstream.Ciphertext
+		u.Nonce = oldUpstream.Nonce
+		u.Hint = oldUpstream.Hint
 		u.Source = old.Source
 	}
 	if body.APIKey != nil && *body.APIKey != "" {
@@ -168,14 +170,35 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	audi := auditFor(r, action, "upstream", u.ID)
 	audi.Payload, _ = json.Marshal(u)
 	audi.Payload = mergeSystemAudit(r, audi.Payload)
+	needsPort := create && u.EgressProxyID != nil
+	if !create {
+		needsPort = u.EgressProxyID != nil && (oldUpstream.EgressProxyID == nil || *oldUpstream.EgressProxyID != *u.EgressProxyID)
+	}
 	if !create {
 		saver, ok := a.repo.(upstreamRevisionRepository)
 		if !ok {
 			fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
 			return
 		}
-		v, revision, e := saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi)
+		var v store.Upstream
+		var revision int64
+		var e error
+		if needsPort {
+			if bound, ok := a.repo.(interface {
+				SaveUpstreamPhaseTwoWithPort(context.Context, store.Upstream, int64, store.PortRange, store.Audit) (store.Upstream, int64, error)
+			}); ok {
+				v, revision, e = bound.SaveUpstreamPhaseTwoWithPort(r.Context(), u, *body.CapabilitiesRevision, a.egressPorts(), audi)
+			} else {
+				fail(w, r, 500, "storage_unavailable", "atomic upstream binding is unavailable", nil)
+				return
+			}
+		} else {
+			v, revision, e = saver.SaveUpstreamPhaseTwo(r.Context(), u, *body.CapabilitiesRevision, audi)
+		}
 		if e != nil {
+			if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
+				return
+			}
 			var field *store.FieldError
 			if errors.As(e, &field) {
 				writeFieldFailure(w, r, e)
@@ -191,8 +214,24 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, upstreamView{Upstream: v, CapabilitiesRevision: &revision})
 		return
 	}
-	v, e := a.repo.SaveUpstream(r.Context(), u, create, audi)
+	var v store.Upstream
+	var e error
+	if needsPort {
+		if bound, ok := a.repo.(interface {
+			SaveUpstreamWithPort(context.Context, store.Upstream, bool, store.PortRange, store.Audit) (store.Upstream, error)
+		}); ok {
+			v, e = bound.SaveUpstreamWithPort(r.Context(), u, create, a.egressPorts(), audi)
+		} else {
+			fail(w, r, 500, "storage_unavailable", "atomic upstream binding is unavailable", nil)
+			return
+		}
+	} else {
+		v, e = a.repo.SaveUpstream(r.Context(), u, create, audi)
+	}
 	if e != nil {
+		if a.writePortAllocationError(w, r, e, "egress_proxy_id") {
+			return
+		}
 		var field *store.FieldError
 		if errors.As(e, &field) {
 			writeFieldFailure(w, r, e)

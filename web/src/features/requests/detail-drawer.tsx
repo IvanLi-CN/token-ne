@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { Button, ErrorState, Spinner } from "../../components/primitives";
+import { CloseButton, ErrorState, Spinner } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "./api";
@@ -71,17 +71,15 @@ export function RequestDrawer({
             onRestoreFocus();
           }}
         >
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <Dialog.Title className="text-xl">请求详情</Dialog.Title>
-              <Dialog.Description className="muted mt-1 break-all font-mono text-xs">
-                {id}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <Button variant="secondary">关闭</Button>
-            </Dialog.Close>
+          <div className="pr-12">
+            <Dialog.Title className="text-xl">请求详情</Dialog.Title>
+            <Dialog.Description className="muted mt-1 break-all font-mono text-xs">
+              {id}
+            </Dialog.Description>
           </div>
+          <Dialog.Close asChild>
+            <CloseButton className="absolute top-4 right-4" />
+          </Dialog.Close>
           <div className="mt-5 space-y-4">
             {detail.isPending ? (
               <Spinner label="正在加载请求详情" />

@@ -105,8 +105,7 @@ export class HubClient {
     }
   }
 
-  private authHeaders(token: string): Record<string, string> {
-    const projectId = this.deps.readProjectId?.()?.trim();
+  private authHeaders(token: string, projectId = this.deps.readProjectId?.()?.trim()): Record<string, string> {
     return {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -167,7 +166,8 @@ export class HubClient {
     query: { search: string; page: number },
     options: { force?: boolean } = {},
   ): Promise<MarketPage> {
-    const cacheKey = `${query.search}\u0000${query.page}`;
+    const projectId = this.deps.readProjectId?.()?.trim() ?? "";
+    const cacheKey = `${projectId}\u0000${query.search}\u0000${query.page}`;
     const cached = this.marketCache.get(cacheKey);
     if (!options.force && cached && this.now() - cached.at < MARKET_TTL_MS) {
       return cached.page;
@@ -181,7 +181,7 @@ export class HubClient {
         const response = await this.send({
           url,
           method: "GET",
-          headers: this.authHeaders(token),
+          headers: this.authHeaders(token, projectId),
           timeoutMs: MARKET_TIMEOUT_MS,
         });
         if (response.status === 429 || response.status >= 500) {
