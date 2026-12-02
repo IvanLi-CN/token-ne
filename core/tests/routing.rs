@@ -580,7 +580,8 @@ fn telemetry_declares_phase_two_features() {
             "egress_proxy",
             "live_snapshot",
             "images",
-            "conversation_affinity"
+            "conversation_affinity",
+            "http_compression"
         ]
     );
 }

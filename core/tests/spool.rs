@@ -41,6 +41,8 @@ fn legacy_record_replay_restores_attempt_aliases() {
     let fields = legacy.as_object_mut().unwrap();
     fields.remove("attempt_ttfb_ms");
     fields.remove("attempt_duration_ms");
+    fields.remove("request_bytes_downstream");
+    fields.remove("response_bytes_downstream");
     let segment = std::fs::read_dir(dir.path())
         .unwrap()
         .filter_map(Result::ok)
@@ -60,6 +62,8 @@ fn legacy_record_replay_restores_attempt_aliases() {
     assert_eq!(event.attempt_duration_ms, Some(5000));
     assert_eq!(event.upstream_ttfb_ms, Some(380));
     assert_eq!(event.upstream_duration_ms, Some(5000));
+    assert_eq!(event.request_bytes_downstream, Some(event.request_bytes));
+    assert_eq!(event.response_bytes_downstream, Some(event.response_bytes));
 }
 
 #[test]
@@ -114,4 +118,17 @@ fn byte_capacity_drops_only_oldest_prefix_and_counts_it() {
     spool.append(e).unwrap();
     assert_eq!(spool.stats().unwrap().dropped_total, 1);
     assert_eq!(spool.unacked().unwrap(), 1);
+}
+
+#[test]
+fn dropped_events_and_limit_updates_are_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let spool = Spool::open_default(dir.path()).unwrap();
+    spool.record_drop(2);
+    assert_eq!(spool.stats().unwrap().dropped_total, 2);
+    // A configuration can converge the limits while the spool stays open.
+    spool.set_limits(1024 * 1024, 2048, 24, 0).unwrap();
+    spool.append(event()).unwrap();
+    assert_eq!(spool.unacked().unwrap(), 1);
+    assert_eq!(spool.stats().unwrap().dropped_total, 2);
 }

@@ -13,8 +13,8 @@ use token_ne_core::{
     server::{self, ServerState},
     spool::Spool,
     state::{CoreState, SignatureMode, StateOptions},
-    telemetry::{ControlPlane, PullResult},
-    usage_client::UsageClient,
+    telemetry::{ControlPlane, acquire_initial_config},
+    usage_client,
 };
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -83,67 +83,33 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map(|url| ControlPlane::new(&url, token.clone()))
         .transpose()?;
     let affinity = control.clone().map(|client| {
-        let runtime = Arc::new(AffinityRuntime::new(client, instance.clone()));
+        let runtime = Arc::new(AffinityRuntime::new(client, core.instance_id.clone()));
         runtime.start();
         runtime
     });
-    if core.override_active() {
-        if core.load_override().is_err() {
-            tracing::warn!("manual override invalid; readiness unavailable");
-        }
-    } else {
-        let fallback = if let Some(c) = &control {
-            matches!(c.pull(&core).await, Ok(PullResult::Unavailable))
-        } else {
-            true
-        };
-        if fallback && core.load_cache().is_err() {
-            tracing::warn!("no usable configuration cache; readiness unavailable");
-        }
-    }
+    // Every failed pull is logged with its category; the signed cache is the
+    // only fallback when the control plane has not handed us a snapshot yet.
+    let _ = acquire_initial_config(&core, control.as_ref()).await;
+    // The usage spool is process-lifetime state: open it before binding the data
+    // plane, so a core can never serve traffic without accounting.
+    let spool = Arc::new(Spool::open_default(dir.join("spool"))?);
+    core.attach_spool(spool.clone());
     let listen = std::env::var("CORE_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let metrics_listen =
         std::env::var("CORE_METRICS_LISTEN").unwrap_or_else(|_| "0.0.0.0:9091".into());
     let listener = TcpListener::bind(&listen).await?;
     let metrics_listener = TcpListener::bind(&metrics_listen).await?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let snapshot = core.snapshot();
-    let usage_sender = snapshot
-        .as_ref()
-        .map(|s| {
-            let usage = &s.config.usage;
-            let spool = Arc::new(Spool::open_with_limits(
-                dir.join("spool"),
-                usage.spool.max_bytes,
-                usage.spool.segment_bytes,
-                usage.spool.max_age_hours,
-                usage.spool.min_free_bytes,
-            )?);
-            core.attach_spool(spool.clone());
-            UsageClient::new(
-                &usage.endpoint,
-                usage.token.clone(),
-                core.instance_id.clone(),
-                spool,
-            )
-        })
-        .transpose()?
-        .map(Arc::new);
-    let usage_observer = usage_sender.as_ref().map(|sender| sender.observer());
-    let affinity_observer = affinity.clone();
-    let observer: Option<ForwardingObserver> = match (usage_observer, affinity_observer) {
-        (Some(usage), Some(affinity)) => Some(Arc::new(move |facts| {
-            usage(facts);
+    let usage_observer = usage_client::observer(core.instance_id.clone(), spool.clone());
+    let observer: ForwardingObserver = if let Some(affinity) = affinity.clone() {
+        Arc::new(move |facts| {
+            usage_observer(facts);
             affinity.observe(facts);
-        })),
-        (Some(usage), None) => Some(usage),
-        (None, Some(affinity)) => Some(Arc::new(move |facts| affinity.observe(facts))),
-        (None, None) => None,
+        })
+    } else {
+        usage_observer
     };
-    let mut state = ServerState::new(core.clone(), token);
-    if let Some(observer) = observer {
-        state = state.with_forwarding_observer(observer);
-    }
+    let mut state = ServerState::new(core.clone(), token).with_forwarding_observer(observer);
     let affinity_enabled = core
         .snapshot()
         .is_some_and(|snapshot| snapshot.config.features.conversation_affinity);
@@ -153,7 +119,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             affinity.ensure_prewarm();
         }
     }
-    let usage_task = usage_sender.map(|s| tokio::spawn(s.run(shutdown_rx.clone())));
+    let usage_task = tokio::spawn(usage_client::run_supervisor(
+        core.clone(),
+        spool,
+        shutdown_rx.clone(),
+    ));
     let control_task = control.map(|c| tokio::spawn(c.run(core.clone(), shutdown_rx.clone())));
     let http_shutdown = shutdown_rx.clone();
     let metrics_shutdown = shutdown_rx.clone();
@@ -196,9 +166,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(task) = control_task {
         task.abort();
     }
-    if let Some(task) = usage_task {
-        let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
-    }
+    let _ = tokio::time::timeout(Duration::from_secs(5), usage_task).await;
     Ok(())
 }
 async fn wait_shutdown(mut rx: tokio::sync::watch::Receiver<bool>) {

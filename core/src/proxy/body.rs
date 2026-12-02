@@ -1,8 +1,9 @@
 use super::conversion::{self, Direction};
+use crate::compression::{ContentEncoding, EncodingError, encode_bytes};
+use crate::config::{RequestCompressionAlgorithm, RequestCompressionLevel};
 use axum::body::{Body, Bytes, to_bytes};
 use memchr::memmem;
 use serde_json::Value;
-use std::borrow::Cow;
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -13,6 +14,8 @@ pub enum BodyError {
     Read,
     #[error("request requires a JSON object with model")]
     Invalid,
+    #[error("request Content-Encoding is not supported")]
+    UnsupportedEncoding,
     #[error("request contains fields that cannot be converted at {0}")]
     Conversion(String),
 }
@@ -164,88 +167,208 @@ pub async fn read_raw(body: Body, limit: usize) -> Result<Bytes, BodyError> {
 }
 
 /// 转发体：生图 edits 可以是 multipart 或 JSON，chat 类端点只有 JSON。
-pub enum ProxyBody {
+/// `raw` 是下游线上字节，kind 内的 `original` 是解码后的逻辑字节。
+pub struct ProxyBody {
+    kind: ProxyKind,
+    pub raw: Bytes,
+    pub encoding: ContentEncoding,
+}
+
+enum ProxyKind {
     Json(RequestBody),
     Multipart(MultipartBody),
 }
 
+pub(super) struct PreparedBody {
+    pub path: String,
+    pub bytes: Bytes,
+    pub encoding: ContentEncoding,
+    pub decoded_len: usize,
+    pub mode: &'static str,
+    pub rewritten: bool,
+    pub level: Option<&'static str>,
+    pub content_type: Option<String>,
+}
+
+impl PreparedBody {
+    pub fn upstream_len(&self) -> usize {
+        self.bytes.len()
+    }
+}
+
 impl ProxyBody {
+    pub fn json(body: RequestBody, raw: Bytes, encoding: ContentEncoding) -> Self {
+        Self {
+            kind: ProxyKind::Json(body),
+            raw,
+            encoding,
+        }
+    }
+    pub fn multipart(body: MultipartBody, raw: Bytes, encoding: ContentEncoding) -> Self {
+        Self {
+            kind: ProxyKind::Multipart(body),
+            raw,
+            encoding,
+        }
+    }
     pub fn model(&self) -> &str {
-        match self {
-            Self::Json(body) => &body.model,
-            Self::Multipart(body) => &body.model,
+        match &self.kind {
+            ProxyKind::Json(body) => &body.model,
+            ProxyKind::Multipart(body) => &body.model,
         }
     }
     pub fn stream(&self) -> bool {
-        match self {
-            Self::Json(body) => body.stream,
-            Self::Multipart(body) => body.stream,
+        match &self.kind {
+            ProxyKind::Json(body) => body.stream,
+            ProxyKind::Multipart(body) => body.stream,
         }
     }
     pub fn prompt_cache_key(&self) -> Option<String> {
-        match self {
-            Self::Json(body) => body.prompt_cache_key(),
-            Self::Multipart(_) => None,
+        match &self.kind {
+            ProxyKind::Json(body) => body.prompt_cache_key(),
+            ProxyKind::Multipart(_) => None,
         }
     }
     /// Conversation affinity accepts the canonical body field, its dashed
     /// alias and the accepted request headers. Multipart requests have no JSON
     /// body, so only their headers can carry the key.
     pub fn affinity_key(&self, headers: &axum::http::HeaderMap) -> Option<String> {
-        match self {
-            Self::Json(body) => crate::affinity::key_from(&body.value, headers),
-            Self::Multipart(_) => crate::affinity::key_from(&serde_json::Value::Null, headers),
+        match &self.kind {
+            ProxyKind::Json(body) => crate::affinity::key_from(&body.value, headers),
+            ProxyKind::Multipart(_) => crate::affinity::key_from(&serde_json::Value::Null, headers),
         }
     }
+    /// Downstream wire bytes; the legacy `request_bytes` alias.
     pub fn len(&self) -> usize {
-        match self {
-            Self::Json(body) => body.original.len(),
-            Self::Multipart(body) => body.original_len,
+        self.raw.len()
+    }
+    pub fn decoded_len(&self) -> usize {
+        match &self.kind {
+            ProxyKind::Json(body) => body.original.len(),
+            ProxyKind::Multipart(body) => body.original_len,
         }
     }
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.raw.is_empty()
     }
-    /// 按候选线协议准备上游路径与请求体；转换失败携带字段路径。
-    pub(super) fn prepare_for_attempt<'a>(
+    fn logical_bytes(&self) -> Bytes {
+        match &self.kind {
+            ProxyKind::Json(body) => body.original.clone(),
+            ProxyKind::Multipart(body) => body.original.clone(),
+        }
+    }
+    fn needs_rewrite(&self, model: &str, inject_usage: bool) -> bool {
+        match &self.kind {
+            ProxyKind::Json(body) => {
+                body.value.get("model").and_then(Value::as_str) != Some(model)
+                    || body.stream
+                        && inject_usage
+                        && body.value["stream_options"].get("include_usage").is_none()
+            }
+            ProxyKind::Multipart(body) => body.model != model,
+        }
+    }
+    /// 按候选线协议转换请求，并在转换/改写后执行请求压缩。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn prepare_for_attempt(
         &mut self,
         model: &str,
         inject_usage: bool,
         direction: Option<Direction>,
-        downstream_path: &'a str,
-    ) -> Result<PreparedRequest<'a>, BodyError> {
-        match (self, direction) {
-            (Self::Json(body), Some(direction)) => {
+        downstream_path: &str,
+        algorithm: RequestCompressionAlgorithm,
+        preset: RequestCompressionLevel,
+    ) -> Result<PreparedBody, BodyError> {
+        let target = match algorithm {
+            RequestCompressionAlgorithm::Follow => self.encoding,
+            RequestCompressionAlgorithm::Identity => ContentEncoding::Identity,
+            RequestCompressionAlgorithm::Gzip => ContentEncoding::Gzip,
+            RequestCompressionAlgorithm::Deflate => ContentEncoding::Deflate,
+            RequestCompressionAlgorithm::Zstd => ContentEncoding::Zstd,
+        };
+        let rewritten = direction.is_some() || self.needs_rewrite(model, inject_usage);
+        if !rewritten && target == self.encoding {
+            return Ok(PreparedBody {
+                path: downstream_path.to_owned(),
+                bytes: self.raw.clone(),
+                encoding: target,
+                decoded_len: self.decoded_len(),
+                mode: if target.is_identity() {
+                    "identity"
+                } else {
+                    "passthrough"
+                },
+                rewritten: false,
+                level: None,
+                content_type: None,
+            });
+        }
+        let logical = match (&self.kind, direction) {
+            (ProxyKind::Json(body), Some(direction)) => {
                 let mut value = conversion::request(&body.value, direction)
                     .map_err(|error| BodyError::Conversion(error.param))?;
                 value["model"] = Value::String(model.into());
                 if body.stream && inject_usage {
                     inject_stream_usage(&mut value)?;
                 }
-                let bytes = serde_json::to_vec(&value)
+                serde_json::to_vec(&value)
                     .map(Bytes::from)
-                    .map_err(|_| BodyError::Invalid)?;
-                Ok(PreparedRequest {
-                    path: Cow::Borrowed(direction.path()),
-                    bytes,
-                })
+                    .map_err(|_| BodyError::Invalid)?
             }
-            (Self::Json(body), None) => Ok(PreparedRequest {
-                path: Cow::Borrowed(downstream_path),
-                bytes: body.rewrite_for_attempt(model, inject_usage)?,
-            }),
-            (Self::Multipart(_), Some(_)) => Err(BodyError::Conversion("multipart".into())),
-            (Self::Multipart(body), None) => Ok(PreparedRequest {
-                path: Cow::Borrowed(downstream_path),
-                bytes: body.rewrite(model)?,
-            }),
+            (ProxyKind::Multipart(_), Some(_)) => {
+                return Err(BodyError::Conversion("multipart".into()));
+            }
+            (ProxyKind::Json(body), None) if rewritten => body.rewrite(model, inject_usage)?,
+            (ProxyKind::Multipart(body), None) if rewritten => body.rewrite(model)?,
+            _ => self.logical_bytes(),
+        };
+        let path = direction
+            .map(|direction| direction.path().to_owned())
+            .unwrap_or_else(|| downstream_path.to_owned());
+        let decoded_len = logical.len();
+        let content_type = if rewritten && matches!(&self.kind, ProxyKind::Multipart(_)) {
+            match &self.kind {
+                ProxyKind::Multipart(body) => Some(body.content_type()),
+                ProxyKind::Json(_) => None,
+            }
+        } else {
+            None
+        };
+        if target.is_identity() {
+            return Ok(PreparedBody {
+                path,
+                bytes: logical,
+                encoding: target,
+                decoded_len,
+                mode: "identity",
+                rewritten,
+                level: None,
+                content_type,
+            });
         }
+        let bytes = tokio::task::spawn_blocking(move || encode_bytes(&logical, target, preset))
+            .await
+            .map_err(|_| BodyError::Invalid)?
+            .map_err(map_encoding_error)?;
+        Ok(PreparedBody {
+            path,
+            bytes,
+            encoding: target,
+            decoded_len,
+            mode: "recompressed",
+            rewritten,
+            level: Some(preset.as_str()),
+            content_type,
+        })
     }
 }
 
-pub struct PreparedRequest<'a> {
-    pub path: Cow<'a, str>,
-    pub bytes: Bytes,
+fn map_encoding_error(error: EncodingError) -> BodyError {
+    match error {
+        EncodingError::Unsupported => BodyError::UnsupportedEncoding,
+        EncodingError::TooLarge => BodyError::TooLarge,
+        EncodingError::Invalid => BodyError::Invalid,
+    }
 }
 
 fn inject_stream_usage(value: &mut Value) -> Result<(), BodyError> {
@@ -260,7 +383,8 @@ fn inject_stream_usage(value: &mut Value) -> Result<(), BodyError> {
 
 impl From<RequestBody> for ProxyBody {
     fn from(body: RequestBody) -> Self {
-        Self::Json(body)
+        let raw = body.original.clone();
+        Self::json(body, raw, ContentEncoding::Identity)
     }
 }
 
@@ -272,6 +396,7 @@ pub struct MultipartBody {
     pub boundary: String,
     pub model: String,
     pub stream: bool,
+    original: Bytes,
     original_len: usize,
     parts: Vec<MultipartPart>,
 }
@@ -371,6 +496,7 @@ impl MultipartBody {
             boundary: fresh_boundary(&body),
             model: model.ok_or(BodyError::Invalid)?,
             stream,
+            original: body.clone(),
             original_len: body.len(),
             parts,
         })

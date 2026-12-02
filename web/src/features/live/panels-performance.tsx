@@ -12,6 +12,7 @@ import { conversationAffinityApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { outcomeLabel, outcomeTone, requestsApi } from "../requests/api";
+import { compressionRows, hasCompressionFacts } from "../requests/compression";
 import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveConversation, LiveModelMetric, LiveRecord } from "./contract";
@@ -1119,6 +1120,9 @@ export function LiveRecordDrawer({
                 ["响应字节", displayNumber(record.response_bytes)],
               ]}
             />
+            {hasCompressionFacts(record) && (
+              <DetailGroup title="传输压缩" rows={compressionRows(record)} />
+            )}
             <DetailGroup
               title="错误与出站"
               rows={[

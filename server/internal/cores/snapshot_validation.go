@@ -59,7 +59,8 @@ var proxyFieldSet = map[string]bool{"id": true, "endpoint": true, "enabled": tru
 var upstreamFieldSet = map[string]bool{
 	"id": true, "name": true, "base_url": true, "auth_style": true, "api_key": true, "enabled": true,
 	"connect_timeout_ms": true, "first_byte_timeout_ms": true, "idle_timeout_ms": true, "egress_proxy_id": true,
-	"wire_protocol": true,
+	"request_compression_algorithm": true,
+	"wire_protocol":                 true,
 }
 
 type snapshotRoute struct {
@@ -81,9 +82,10 @@ type snapshotPolicy struct {
 }
 
 type snapshotEnvelope struct {
-	Schema   int                        `json:"config_schema_version"`
-	Features map[string]json.RawMessage `json:"features"`
-	Models   []struct {
+	Schema                  int                        `json:"config_schema_version"`
+	Features                map[string]json.RawMessage `json:"features"`
+	RequestCompressionLevel json.RawMessage            `json:"request_compression_level"`
+	Models                  []struct {
 		ModelID string `json:"model_id"`
 	} `json:"models"`
 	Upstreams        []map[string]json.RawMessage `json:"upstreams"`
@@ -208,6 +210,9 @@ func ValidateSnapshot(body []byte) error {
 		upstreams[u.ID] = true
 	}
 	if err := validateEgress(envelope); err != nil {
+		return err
+	}
+	if err := validateSnapshotCompression(envelope); err != nil {
 		return err
 	}
 	if err := validateProtocols(envelope); err != nil {
@@ -457,8 +462,49 @@ func validSocks5hEndpoint(raw string) bool {
 	return true
 }
 
+func explicitNullJSON(raw json.RawMessage) bool {
+	return strings.TrimSpace(string(raw)) == "null"
+}
+
 func isAlnum(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+// validateSnapshotCompression enforces the publisher side of the compression
+// contract: emitted values must use the closed vocabulary and must never reach a
+// core that did not declare http_compression. The level is global; only the
+// algorithm is resolved per upstream.
+func validateSnapshotCompression(envelope snapshotEnvelope) error {
+	enabled, _ := featureTrue(envelope.Features, FeatureHTTPCompression)
+	if len(envelope.RequestCompressionLevel) > 0 {
+		if explicitNullJSON(envelope.RequestCompressionLevel) {
+			return snapshotReject("request_compression_level", "must be fast, balanced or best")
+		}
+		if !enabled {
+			return snapshotReject("features."+FeatureHTTPCompression, "must be true when the snapshot carries a compression level")
+		}
+		var level string
+		if json.Unmarshal(envelope.RequestCompressionLevel, &level) != nil || !validRequestCompressionLevel(level) {
+			return snapshotReject("request_compression_level", "must be fast, balanced or best")
+		}
+	}
+	for i, item := range envelope.Upstreams {
+		algorithm := item["request_compression_algorithm"]
+		if len(algorithm) == 0 {
+			continue
+		}
+		if explicitNullJSON(algorithm) {
+			return snapshotReject(fmt.Sprintf("upstreams[%d].request_compression_algorithm", i), "must be follow, identity, gzip, deflate or zstd")
+		}
+		if !enabled {
+			return snapshotReject("features."+FeatureHTTPCompression, "must be true when an upstream carries compression settings")
+		}
+		var value string
+		if json.Unmarshal(algorithm, &value) != nil || !validRequestCompressionAlgorithm(value) {
+			return snapshotReject(fmt.Sprintf("upstreams[%d].request_compression_algorithm", i), "must be follow, identity, gzip, deflate or zstd")
+		}
+	}
+	return nil
 }
 
 // featureTrue reports whether a snapshot feature is explicitly true.
@@ -538,6 +584,9 @@ func validateSchemaOneEnvelope(envelope snapshotEnvelope) error {
 			return snapshotReject(fmt.Sprintf("upstreams[%d]", i), "invalid upstream field type")
 		}
 		upstreams[u.ID] = true
+	}
+	if err := validateSnapshotCompression(envelope); err != nil {
+		return err
 	}
 	return nil
 }

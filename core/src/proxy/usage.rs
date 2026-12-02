@@ -44,7 +44,37 @@ pub struct UsageEvent {
     pub error_message: Option<String>,
     pub attempt_count: u32,
     pub request_bytes: u64,
+    #[serde(default)]
+    pub request_bytes_downstream: Option<u64>,
+    #[serde(default)]
+    pub request_bytes_decoded: Option<u64>,
+    #[serde(default)]
+    pub request_bytes_upstream: Option<u64>,
+    #[serde(default)]
+    pub request_content_encoding_downstream: Option<String>,
+    #[serde(default)]
+    pub request_content_encoding_upstream: Option<String>,
+    #[serde(default)]
+    pub request_compression_algorithm: Option<String>,
+    #[serde(default)]
+    pub request_compression_mode: Option<String>,
+    #[serde(default)]
+    pub request_compression_level: Option<String>,
+    #[serde(default)]
+    pub request_body_rewritten: Option<bool>,
     pub response_bytes: u64,
+    #[serde(default)]
+    pub response_bytes_downstream: Option<u64>,
+    #[serde(default)]
+    pub response_bytes_upstream: Option<u64>,
+    #[serde(default)]
+    pub response_bytes_decoded: Option<u64>,
+    #[serde(default)]
+    pub response_content_encoding_upstream: Option<String>,
+    #[serde(default)]
+    pub response_content_encoding_downstream: Option<String>,
+    #[serde(default)]
+    pub response_compression_mode: Option<String>,
     /// 未缓存文本输入；provider 明细超过总量时省略。
     pub text_input_tokens: Option<u64>,
     /// 非推理非音频文本输出；同上。
@@ -86,6 +116,9 @@ impl UsageEvent {
         self.attempt_duration_ms = self.attempt_duration_ms.or(self.upstream_duration_ms);
         self.upstream_ttfb_ms = self.upstream_ttfb_ms.or(self.attempt_ttfb_ms);
         self.upstream_duration_ms = self.upstream_duration_ms.or(self.attempt_duration_ms);
+        self.request_bytes_downstream = self.request_bytes_downstream.or(Some(self.request_bytes));
+        self.response_bytes_downstream =
+            self.response_bytes_downstream.or(Some(self.response_bytes));
     }
 }
 
@@ -141,7 +174,22 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         error_message: f.error_message.as_deref().map(|s| bounded(s, 1024)),
         attempt_count: f.attempts,
         request_bytes: f.request_bytes as u64,
+        request_bytes_downstream: Some(f.request_bytes as u64),
+        request_bytes_decoded: f.request_bytes_decoded,
+        request_bytes_upstream: f.request_bytes_upstream,
+        request_content_encoding_downstream: f.request_content_encoding_downstream.clone(),
+        request_content_encoding_upstream: f.request_content_encoding_upstream.clone(),
+        request_compression_algorithm: f.request_compression_algorithm.clone(),
+        request_compression_mode: f.request_compression_mode.clone(),
+        request_compression_level: f.request_compression_level.clone(),
+        request_body_rewritten: f.request_body_rewritten,
         response_bytes: f.response_bytes,
+        response_bytes_downstream: Some(f.response_bytes),
+        response_bytes_upstream: f.response_bytes_upstream,
+        response_bytes_decoded: f.response_bytes_decoded,
+        response_content_encoding_upstream: f.response_content_encoding_upstream.clone(),
+        response_content_encoding_downstream: f.response_content_encoding_downstream.clone(),
+        response_compression_mode: f.response_compression_mode.clone(),
         text_input_tokens: tokens.text_input,
         text_output_tokens: tokens.text_output,
         input_tokens: tokens.input,

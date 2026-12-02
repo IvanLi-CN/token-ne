@@ -162,6 +162,9 @@ pub struct Config {
     pub revision: u64,
     pub issued_at: String,
     pub features: Features,
+    /// 全局请求压缩级别；上游只覆盖算法。
+    #[serde(default)]
+    pub request_compression_level: RequestCompressionLevel,
     pub downstream_keys: Vec<DownstreamKey>,
     pub models: Vec<Model>,
     pub upstreams: Vec<Upstream>,
@@ -196,6 +199,9 @@ pub struct Features {
     /// 生图端点能力开关；控制面只为声明 `images` 的核心发布 true。
     #[serde(default)]
     pub images: bool,
+    /// 请求/响应 HTTP 压缩能力；旧核心缺省为 false。
+    #[serde(default)]
+    pub http_compression: bool,
     /// 上游线协议转换能力；非空 `wire_protocol` 依赖该标记。
     #[serde(default)]
     pub protocol_conversion: bool,
@@ -241,6 +247,44 @@ pub enum AuthStyle {
     Bearer,
     ApiKey,
 }
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestCompressionAlgorithm {
+    Follow,
+    #[default]
+    Identity,
+    Gzip,
+    Deflate,
+    Zstd,
+}
+impl RequestCompressionAlgorithm {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Follow => "follow",
+            Self::Identity => "identity",
+            Self::Gzip => "gzip",
+            Self::Deflate => "deflate",
+            Self::Zstd => "zstd",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestCompressionLevel {
+    Fast,
+    #[default]
+    Balanced,
+    Best,
+}
+impl RequestCompressionLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Balanced => "balanced",
+            Self::Best => "best",
+        }
+    }
+}
 
 /// 上游声明的固定线协议；缺失表示沿用下游端点协议与路径。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -264,6 +308,8 @@ pub struct Upstream {
     pub wire_protocol: Option<WireProtocol>,
     #[serde(default)]
     pub egress_proxy_id: Option<String>,
+    #[serde(default)]
+    pub request_compression_algorithm: RequestCompressionAlgorithm,
 }
 #[derive(Clone, Serialize, Deserialize)]
 /// 出站代理绑定。冻结为封闭字段集：拼错的出站安全字段不能被静默忽略。
@@ -573,6 +619,14 @@ impl Config {
                 range(t, 100, DAY_MS, "upstreams.timeout_ms")?;
             }
         }
+        require(
+            self.features.http_compression
+                || (self.request_compression_level == RequestCompressionLevel::Balanced
+                    && self.upstreams.iter().all(|u| {
+                        u.request_compression_algorithm == RequestCompressionAlgorithm::Identity
+                    })),
+            "features.http_compression",
+        )?;
         require(
             self.features.protocol_conversion
                 || self.upstreams.iter().all(|u| u.wire_protocol.is_none()),

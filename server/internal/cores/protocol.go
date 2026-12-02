@@ -57,6 +57,7 @@ const (
 	FeatureUpstreamModelPolicy  = "upstream_model_policy"
 	FeatureEgressProxy          = "egress_proxy"
 	FeatureImages               = "images"
+	FeatureHTTPCompression      = "http_compression"
 	FeatureProtocolConversion   = store.FeatureProtocolConversion
 	FeatureConversationAffinity = "conversation_affinity"
 )
@@ -131,13 +132,18 @@ func RequireFeatures(got []string) error {
 // nothing, so a phase-one snapshot never constrains the target core.
 func SnapshotFeatures(body []byte) ([]string, error) {
 	var probe struct {
-		Features         map[string]json.RawMessage `json:"features"`
-		ModelRoutes      []json.RawMessage          `json:"model_routes"`
-		UpstreamPolicies []json.RawMessage          `json:"upstream_policies"`
-		EgressProxies    []json.RawMessage          `json:"egress_proxies"`
-		Upstreams        []struct {
+		Features                map[string]json.RawMessage `json:"features"`
+		ModelRoutes             []json.RawMessage          `json:"model_routes"`
+		UpstreamPolicies        []json.RawMessage          `json:"upstream_policies"`
+		EgressProxies           []json.RawMessage          `json:"egress_proxies"`
+		RequestCompressionLevel json.RawMessage            `json:"request_compression_level"`
+		Upstreams               []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
-			WireProtocol  json.RawMessage `json:"wire_protocol"`
+			// Compression fields are gated the same way: a core that ignores
+			// them would keep identity behaviour while the admin believes the
+			// override applies, so any emitted field requires the capability.
+			RequestCompressionAlgorithm json.RawMessage `json:"request_compression_algorithm"`
+			WireProtocol                json.RawMessage `json:"wire_protocol"`
 		} `json:"upstreams"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
@@ -164,6 +170,18 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	}
 	if bound {
 		required = append(required, FeatureEgressProxy)
+	}
+	if enabled, ok := featureTrue(probe.Features, FeatureHTTPCompression); ok && enabled {
+		required = append(required, FeatureHTTPCompression)
+	}
+	if nonNullJSON(probe.RequestCompressionLevel) {
+		required = append(required, FeatureHTTPCompression)
+	}
+	for _, u := range probe.Upstreams {
+		if nonNullJSON(u.RequestCompressionAlgorithm) {
+			required = append(required, FeatureHTTPCompression)
+			break
+		}
 	}
 	// A declared wire protocol changes the request and response shape the core
 	// sends; a core that ignores it would speak the wrong protocol to the
@@ -220,11 +238,14 @@ type ConfigStatus struct {
 }
 
 type Spool struct {
-	Bytes   *int64     `json:"bytes"`
-	Unacked *int64     `json:"unacked_events"`
-	Oldest  *time.Time `json:"oldest_unacked_at"`
-	AckSeq  *int64     `json:"last_ack_seq"`
-	Dropped *int64     `json:"dropped_total"`
+	// Attached is false when the core runs without opening its usage spool.
+	// Older cores omit it during a rolling upgrade, so it stays optional.
+	Attached *bool      `json:"attached"`
+	Bytes    *int64     `json:"bytes"`
+	Unacked  *int64     `json:"unacked_events"`
+	Oldest   *time.Time `json:"oldest_unacked_at"`
+	AckSeq   *int64     `json:"last_ack_seq"`
+	Dropped  *int64     `json:"dropped_total"`
 }
 
 type PolicyStatus struct {
@@ -240,10 +261,13 @@ type Status struct {
 	Policy       *PolicyStatus `json:"status_rewrite_policy"`
 	ControlledAt *time.Time    `json:"last_controlled_at"`
 	Inflight     *int64        `json:"inflight"`
-	Spool        Spool         `json:"spool"`
-	Draining     *bool         `json:"draining"`
-	StartedAt    time.Time     `json:"started_at"`
-	Features     []string      `json:"features"`
+	// RequestsTotal is the core's own data-plane request counter. Older cores
+	// omit it during a rolling upgrade, so the control plane must tolerate nil.
+	RequestsTotal *int64    `json:"requests_total"`
+	Spool         Spool     `json:"spool"`
+	Draining      *bool     `json:"draining"`
+	StartedAt     time.Time `json:"started_at"`
+	Features      []string  `json:"features"`
 }
 
 // ActiveRecord is one in-flight request in a core's bounded active snapshot.
@@ -264,9 +288,28 @@ type ActiveRecord struct {
 	AttemptCount    int       `json:"attempt_count"`
 	RequestBytes    int64     `json:"request_bytes"`
 	ResponseBytes   int64     `json:"response_bytes"`
-	EgressMode      *string   `json:"egress_mode"`
-	EgressProxyID   *string   `json:"egress_proxy_id"`
-	ErrorClass      *string   `json:"error_class"`
+	// Compression observations. request_bytes/response_bytes keep their v1
+	// meaning (downstream wire bytes); the explicit fields are optional so an
+	// older core and an in-flight request that has not reached the phase yet
+	// stay valid.
+	RequestBytesDownstream            *int64  `json:"request_bytes_downstream"`
+	RequestBytesDecoded               *int64  `json:"request_bytes_decoded"`
+	RequestBytesUpstream              *int64  `json:"request_bytes_upstream"`
+	RequestContentEncodingDownstream  *string `json:"request_content_encoding_downstream"`
+	RequestContentEncodingUpstream    *string `json:"request_content_encoding_upstream"`
+	RequestCompressionAlgorithm       *string `json:"request_compression_algorithm"`
+	RequestCompressionMode            *string `json:"request_compression_mode"`
+	RequestCompressionLevel           *string `json:"request_compression_level"`
+	RequestBodyRewritten              *bool   `json:"request_body_rewritten"`
+	ResponseBytesUpstream             *int64  `json:"response_bytes_upstream"`
+	ResponseBytesDecoded              *int64  `json:"response_bytes_decoded"`
+	ResponseBytesDownstream           *int64  `json:"response_bytes_downstream"`
+	ResponseContentEncodingUpstream   *string `json:"response_content_encoding_upstream"`
+	ResponseContentEncodingDownstream *string `json:"response_content_encoding_downstream"`
+	ResponseCompressionMode           *string `json:"response_compression_mode"`
+	EgressMode                        *string `json:"egress_mode"`
+	EgressProxyID                     *string `json:"egress_proxy_id"`
+	ErrorClass                        *string `json:"error_class"`
 	// Unknown is set only by the control plane when a record vanished from a
 	// reachable core's snapshot and has not reached a terminal event yet. A core
 	// never sends it.
@@ -291,7 +334,8 @@ func (a LiveActive) Validate(now time.Time) error {
 	for _, r := range a.Active {
 		if r.RequestID == "" || len(r.RequestID) > 128 || r.InstanceID != a.InstanceID ||
 			!UUID(r.InstanceID, false) || !utcReading(r.StartedAt, now) ||
-			r.AttemptCount < 0 || r.AttemptCount > 10 || r.TTFTMS != nil && *r.TTFTMS < 0 || r.RequestBytes < 0 || r.ResponseBytes < 0 {
+			r.AttemptCount < 0 || r.AttemptCount > 10 || r.TTFTMS != nil && *r.TTFTMS < 0 || r.RequestBytes < 0 || r.ResponseBytes < 0 ||
+			!validLiveCompression(r) {
 			return ErrInvalid
 		}
 		switch r.Phase {
@@ -310,10 +354,60 @@ func utcReading(t time.Time, now time.Time) bool {
 	return !t.IsZero() && offset == 0 && !t.After(now.Add(5*time.Minute))
 }
 
+// validLiveCompression checks the optional compression observations of one
+// in-flight request. A core that predates the fields sends none; a core that
+// sends one must send contract values, so the live view never renders an
+// unknown algorithm as if it were a real policy.
+func validLiveCompression(r ActiveRecord) bool {
+	for _, v := range []*int64{r.RequestBytesDownstream, r.RequestBytesDecoded, r.RequestBytesUpstream,
+		r.ResponseBytesUpstream, r.ResponseBytesDecoded, r.ResponseBytesDownstream} {
+		if v != nil && *v < 0 {
+			return false
+		}
+	}
+	for _, v := range []*string{r.RequestContentEncodingDownstream, r.RequestContentEncodingUpstream,
+		r.ResponseContentEncodingUpstream, r.ResponseContentEncodingDownstream} {
+		if v != nil && !validContentEncoding(*v) {
+			return false
+		}
+	}
+	if r.RequestCompressionAlgorithm != nil && !validRequestCompressionAlgorithm(*r.RequestCompressionAlgorithm) {
+		return false
+	}
+	if r.RequestCompressionMode != nil && !oneOf(*r.RequestCompressionMode, "identity", "passthrough", "recompressed") {
+		return false
+	}
+	if r.RequestCompressionLevel != nil && !validRequestCompressionLevel(*r.RequestCompressionLevel) {
+		return false
+	}
+	if r.ResponseCompressionMode != nil && !oneOf(*r.ResponseCompressionMode, "identity", "passthrough", "decoded") {
+		return false
+	}
+	return true
+}
+
+func validContentEncoding(v string) bool { return oneOf(v, "identity", "gzip", "deflate", "zstd") }
+
+func validRequestCompressionAlgorithm(v string) bool {
+	return oneOf(v, "follow", "identity", "gzip", "deflate", "zstd")
+}
+
+func validRequestCompressionLevel(v string) bool { return oneOf(v, "fast", "balanced", "best") }
+
+func oneOf(v string, allowed ...string) bool {
+	for _, a := range allowed {
+		if v == a {
+			return true
+		}
+	}
+	return false
+}
+
 func (s Status) Validate(now time.Time) error {
 	if !UUID(s.Instance, false) || s.Version == "" || len(s.Version) > 128 || s.Draining == nil ||
 		s.StartedAt.IsZero() || s.StartedAt.After(now.Add(5*time.Minute)) || s.Features == nil ||
-		!nonnegative(s.Inflight, s.Spool.Bytes, s.Spool.Unacked, s.Spool.AckSeq, s.Spool.Dropped) {
+		!nonnegative(s.Inflight, s.Spool.Bytes, s.Spool.Unacked, s.Spool.AckSeq, s.Spool.Dropped) ||
+		s.RequestsTotal != nil && *s.RequestsTotal < 0 {
 		return ErrInvalid
 	}
 	if s.ControlledAt != nil && (s.ControlledAt.Before(s.StartedAt) || s.ControlledAt.After(now.Add(5*time.Minute))) {

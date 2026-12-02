@@ -140,6 +140,23 @@ type RequestSummary struct {
 	// RequestDetail; the request list and the live trend need only these two.
 	TotalTokens *int64   `json:"total_tokens"`
 	CostUSD     *float64 `json:"cost_usd"`
+	// Transport compression facts of the terminal attempt. Every field is
+	// nullable: imported history and phase-one cores have no observation.
+	RequestBytesDownstream            *int64  `json:"request_bytes_downstream"`
+	RequestBytesDecoded               *int64  `json:"request_bytes_decoded"`
+	RequestBytesUpstream              *int64  `json:"request_bytes_upstream"`
+	RequestContentEncodingDownstream  *string `json:"request_content_encoding_downstream"`
+	RequestContentEncodingUpstream    *string `json:"request_content_encoding_upstream"`
+	RequestCompressionAlgorithm       *string `json:"request_compression_algorithm"`
+	RequestCompressionMode            *string `json:"request_compression_mode"`
+	RequestCompressionLevel           *string `json:"request_compression_level"`
+	RequestBodyRewritten              *bool   `json:"request_body_rewritten"`
+	ResponseBytesUpstream             *int64  `json:"response_bytes_upstream"`
+	ResponseBytesDecoded              *int64  `json:"response_bytes_decoded"`
+	ResponseBytesDownstream           *int64  `json:"response_bytes_downstream"`
+	ResponseContentEncodingUpstream   *string `json:"response_content_encoding_upstream"`
+	ResponseContentEncodingDownstream *string `json:"response_content_encoding_downstream"`
+	ResponseCompressionMode           *string `json:"response_compression_mode"`
 }
 
 type RequestDetail struct {
@@ -330,7 +347,12 @@ func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
 const requestColumns = `u.event_id::text,u.request_id,u.occurred_at,u.endpoint,u.requested_model,u.resolved_model,
 u.price_revision_id,u.upstream_model,u.upstream_id::text,u.egress_mode,u.egress_proxy_id::text,u.stream,u.http_status,u.outcome,u.attempt_count,u.ttft_ms,u.duration_ms,u.prompt_cache_key,up.name,
 u.downstream_key_id::text,k.name,u.source,u.total_tokens,u.cost_usd::float8,
-u.affinity_source,u.affinity_epoch,u.affinity_generation,u.affinity_upstream_id::text`
+u.affinity_source,u.affinity_epoch,u.affinity_generation,u.affinity_upstream_id::text,
+coalesce(u.request_bytes_downstream,u.request_bytes),u.request_bytes_decoded,u.request_bytes_upstream,
+u.request_content_encoding_downstream,u.request_content_encoding_upstream,
+u.request_compression_algorithm,u.request_compression_mode,u.request_compression_level,u.request_body_rewritten,
+u.response_bytes_upstream,u.response_bytes_decoded,coalesce(u.response_bytes_downstream,u.response_bytes),
+u.response_content_encoding_upstream,u.response_content_encoding_downstream,u.response_compression_mode`
 
 // requestFrom carries the catalogue joins every request query needs for the
 // trailing `up.name` and `k.name` columns in requestColumns.
@@ -341,7 +363,12 @@ func (v *RequestSummary) fields() []any {
 	return []any{&v.EventID, &v.RequestID, &v.OccurredAt, &v.Endpoint, &v.RequestedModel, &v.ResolvedModel,
 		&v.PriceRevisionID, &v.UpstreamModel, &v.UpstreamID, &v.EgressMode, &v.EgressProxyID, &v.Stream, &v.HTTPStatus, &v.Outcome, &v.AttemptCount, &v.TTFT, &v.Duration, &v.PromptCacheKey,
 		&v.UpstreamName, &v.DownstreamKeyID, &v.DownstreamKeyName, &v.Source, &v.TotalTokens, &v.CostUSD,
-		&v.AffinitySource, &v.AffinityEpoch, &v.AffinityGeneration, &v.AffinityUpstreamID}
+		&v.AffinitySource, &v.AffinityEpoch, &v.AffinityGeneration, &v.AffinityUpstreamID,
+		&v.RequestBytesDownstream, &v.RequestBytesDecoded, &v.RequestBytesUpstream,
+		&v.RequestContentEncodingDownstream, &v.RequestContentEncodingUpstream,
+		&v.RequestCompressionAlgorithm, &v.RequestCompressionMode, &v.RequestCompressionLevel, &v.RequestBodyRewritten,
+		&v.ResponseBytesUpstream, &v.ResponseBytesDecoded, &v.ResponseBytesDownstream,
+		&v.ResponseContentEncodingUpstream, &v.ResponseContentEncodingDownstream, &v.ResponseCompressionMode}
 }
 
 func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSummary, error) {

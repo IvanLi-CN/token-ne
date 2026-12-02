@@ -206,6 +206,7 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
       last_event_at: new Date().toISOString(),
       ingest_lag_ms: 240,
       spool: {
+        attached: true,
         unacked_events: 3,
         bytes: 2_048,
         oldest_unacked_at: new Date(Date.now() - 20_000).toISOString(),
@@ -219,6 +220,7 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           config_revision: 12,
           heartbeat_age_ms: 1_500,
           live_supported: true,
+          spool_attached: true,
         },
       ],
       connection: { status: "live", last_message_at: new Date().toISOString(), skipped: 0 },
@@ -443,6 +445,24 @@ describe("live page", () => {
     expect(screen.getByText("当前没有实时会话")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
     expect(await screen.findByText("尚无出站代理档案")).toBeTruthy();
+  });
+
+  it("marks a detached usage spool instead of showing an empty one", async () => {
+    const base = basePayloads();
+    const system = base["live.system"] as {
+      spool: Record<string, unknown>;
+      instances: Array<Record<string, unknown>>;
+    };
+    const transport = mockTransport({
+      ...base,
+      "live.system": {
+        ...system,
+        spool: { ...system.spool, attached: false },
+        instances: system.instances.map((instance) => ({ ...instance, spool_attached: false })),
+      },
+    });
+    renderLivePage(transport);
+    expect((await screen.findAllByText("未挂载")).length).toBeGreaterThan(0);
   });
 
   it("keeps other regions updating when one topic is unavailable", async () => {

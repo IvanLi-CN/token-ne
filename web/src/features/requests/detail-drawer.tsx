@@ -5,6 +5,7 @@ import { Button, ErrorState, Spinner } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "./api";
+import { compressionRows, hasCompressionFacts } from "./compression";
 import { egressLabel, RequestStatus } from "./presentation";
 
 // Only map structured error classes to local text. Upstream messages can contain private data.
@@ -134,6 +135,9 @@ export function RequestDrawer({
                       ["响应字节", displayNumber(row.response_bytes)],
                     ]}
                   />
+                  {hasCompressionFacts(row) && (
+                    <Details title="传输压缩" rows={compressionRows(row)} />
+                  )}
                   <Details
                     title="会话亲和"
                     rows={[

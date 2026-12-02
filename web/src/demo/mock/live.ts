@@ -448,6 +448,7 @@ function makeSystem(state: DemoState, now: number, preset: string): LiveSystemPa
     ingest_lag_ms: preset === "core-unreachable" ? null : 240,
     spool: spool
       ? {
+          attached: spool.attached ?? true,
           unacked_events: spool.unacked_events,
           bytes: spool.bytes,
           oldest_unacked_at: spool.oldest_unacked_at,

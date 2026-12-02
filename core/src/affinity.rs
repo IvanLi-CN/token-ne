@@ -976,6 +976,7 @@ mod tests {
             idle_timeout_ms: None,
             wire_protocol: None,
             egress_proxy_id: None,
+            request_compression_algorithm: Default::default(),
         }
     }
 
