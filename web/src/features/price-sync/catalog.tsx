@@ -58,8 +58,6 @@ export function PriceSourceCatalogSection() {
   const bySourceID = useMemo(() => new Map(rows.map((row) => [row.source_model_id, row])), [rows]);
   const isOn = (row: SourceModel) => row.synced && row.installed;
   const switchState = (row: SourceModel) => preview[row.source_model_id] ?? isOn(row);
-  const switchable = useMemo(() => rows.filter((row) => !(row.synced && row.installed)), [rows]);
-  const syncedRows = useMemo(() => rows.filter((row) => row.synced && row.installed), [rows]);
 
   async function apply(next: boolean, ids: string[]) {
     const targets = ids
@@ -213,35 +211,6 @@ export function PriceSourceCatalogSection() {
               >
                 {order === "asc" ? "升序 ↑" : "降序 ↓"}
               </Button>
-            </div>
-
-            <div className="price-actions">
-              <Button
-                disabled={!switchable.length || busy}
-                onClick={() =>
-                  request(
-                    true,
-                    switchable.map((row) => row.source_model_id),
-                  )
-                }
-              >
-                {busy ? "处理中…" : `开启同步（${switchable.length}）`}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={!syncedRows.length || busy}
-                onClick={() =>
-                  request(
-                    false,
-                    syncedRows.map((row) => row.source_model_id),
-                  )
-                }
-              >
-                {`停止同步（${syncedRows.length}）`}
-              </Button>
-              <span className="muted text-sm">
-                拖动开关可连续切换多行；停止同步只清除标记，不删除全局模型、不改价格与接受状态。
-              </span>
             </div>
           </div>
           <FieldFailure error={installError} />

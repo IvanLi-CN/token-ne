@@ -2166,13 +2166,6 @@ th {
   align-items: flex-end;
   gap: 0.75rem;
 }
-.price-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-}
-
 .price-filter-panel {
   display: grid;
   gap: 0.75rem;
@@ -2235,14 +2228,6 @@ th {
   .price-controls .input,
   .price-controls .select-trigger {
     width: 100%;
-  }
-  .price-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.5rem;
-  }
-  .price-actions > .muted {
-    grid-column: 1 / -1;
   }
   .price-filter-panel {
     padding: 0 0.9rem 0.9rem;
