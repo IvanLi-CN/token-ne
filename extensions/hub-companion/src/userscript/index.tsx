@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { createRuntime } from "./app";
+import { installHubCreateKeyHijack } from "./hub-hijack";
 import { addPanelHost } from "./runtime";
 import { PANEL_CSS } from "./ui/styles";
 import { Panel } from "./ui/panel";
@@ -28,6 +29,7 @@ function bootstrap(): void {
   try {
     const pageWindow = (typeof unsafeWindow !== "undefined" ? unsafeWindow : window) as Window;
     const runtime = createRuntime(pageWindow);
+    installHubCreateKeyHijack(runtime);
     const host = addPanelHost();
     if (host.dataset.tnMounted === "1") return;
     host.dataset.tnMounted = "1";

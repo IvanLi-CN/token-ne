@@ -72,14 +72,68 @@ export interface ManagedKeysLoad {
   tokenneError: string | null;
 }
 
+export type PanelTab = "market" | "keys" | "flow" | "settings";
+
+/** One-shot UI intent raised outside React, e.g. by the HUB marketplace click hijack. */
+export interface HijackState {
+  seq: number;
+  open: boolean;
+  tab: PanelTab;
+  message: string | null;
+  recovery: string | null;
+}
+
+export class HijackStore {
+  private snapshot: HijackState = {
+    seq: 0,
+    open: false,
+    tab: "market",
+    message: null,
+    recovery: null,
+  };
+  private readonly listeners = new Set<() => void>();
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  readonly get = (): HijackState => this.snapshot;
+
+  private emit(next: Omit<HijackState, "seq">): void {
+    this.snapshot = { ...next, seq: this.snapshot.seq + 1 };
+    for (const listener of this.listeners) listener();
+  }
+
+  openFlow(): void {
+    this.emit({ open: true, tab: "flow", message: null, recovery: null });
+  }
+
+  showProblem(message: string, recovery: string | null, tab: PanelTab = "settings"): void {
+    this.emit({ open: true, tab, message, recovery });
+  }
+
+  clearNotice(): void {
+    if (!this.snapshot.message && !this.snapshot.open) return;
+    this.emit({
+      open: false,
+      tab: this.snapshot.tab,
+      message: null,
+      recovery: null,
+    });
+  }
+}
+
 export interface CompanionRuntime {
   companion: Companion;
   hub: HubClient;
   settings: SettingsStore;
   diagnostics: MemoryDiagnostics;
   status: HubStatusStore;
+  hijack: HijackStore;
   buildOrigin: string;
   session: () => HubSessionState;
+  projectId: () => string | null;
   loadManagedKeys: () => Promise<ManagedKeysLoad>;
   disableHubKey: (keyId: string) => Promise<string | null>;
   archiveHubKey: (keyId: string) => Promise<void>;
@@ -112,6 +166,7 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
     writeAllowed: status.writeAllowed,
     diagnostics,
   });
+  const hijack = new HijackStore();
 
   void status.refresh();
 
@@ -121,8 +176,10 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
     settings,
     diagnostics,
     status,
+    hijack,
     buildOrigin: buildOriginValue,
     session: () => hubSessionState(pageWindow),
+    projectId: () => readHubProjectId(pageWindow),
     loadManagedKeys: async () => {
       const [keysResult, upstreamsResult] = await Promise.allSettled([
         hub.listKeys(),

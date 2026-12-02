@@ -1,13 +1,13 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import type { CompanionRuntime } from "../app";
+import type { CompanionRuntime, PanelTab } from "../app";
 import { SCRIPT_VERSION } from "../meta";
-import { useFlow, useHubStatus } from "./common";
+import { useFlow, useHijack, useHubStatus } from "./common";
 import { FlowView } from "./flow-view";
 import { KeysView } from "./keys-view";
 import { MarketView } from "./market-view";
 import { SettingsView } from "./settings-view";
 
-type Tab = "market" | "keys" | "flow" | "settings";
+type Tab = PanelTab;
 
 const TAB_LABEL: Record<Tab, string> = {
   market: "市场",
@@ -21,11 +21,20 @@ export function Panel({ runtime }: { runtime: CompanionRuntime }) {
   const [tab, setTab] = useState<Tab>("market");
   const flow = useFlow(runtime);
   const status = useHubStatus(runtime);
+  const hijack = useHijack(runtime);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
   const launcherRef = useRef<HTMLButtonElement | null>(null);
   const hadFlow = useRef(flow !== null);
   const wasOpen = useRef(false);
+  const seenHijack = useRef(0);
+
+  useEffect(() => {
+    if (!hijack.open || hijack.seq === seenHijack.current) return;
+    seenHijack.current = hijack.seq;
+    setOpen(true);
+    setTab(hijack.tab);
+  }, [hijack]);
 
   useEffect(() => {
     if (open) closeRef.current?.focus();
@@ -143,6 +152,22 @@ export function Panel({ runtime }: { runtime: CompanionRuntime }) {
       {status.compatibility.reason ? (
         <div className="tnx-notice tnx-warning tnx-panel-banner" role="status">
           {status.compatibility.reason}
+        </div>
+      ) : null}
+
+      {hijack.message ? (
+        <div className="tnx-notice tnx-error tnx-panel-banner" role="alert">
+          <div>{hijack.message}</div>
+          {hijack.recovery ? <div className="tnx-meta">{hijack.recovery}</div> : null}
+          <div className="tnx-actions">
+            <button
+              className="tnx-button"
+              type="button"
+              onClick={() => runtime.hijack.clearNotice()}
+            >
+              关闭提示
+            </button>
+          </div>
         </div>
       ) : null}
 

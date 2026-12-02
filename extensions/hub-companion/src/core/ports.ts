@@ -8,6 +8,8 @@ export interface HttpRequest {
   headers: Record<string, string>;
   body?: string;
   timeoutMs: number;
+  /** Browser fetch behavior; HUB API calls omit cookies, health may need same-origin. */
+  credentials?: "omit" | "same-origin" | "include";
 }
 
 export interface HttpResponse {

@@ -108,7 +108,7 @@ export function createHubTransport(pageFetch: typeof fetch): HttpTransport {
         method: request.method,
         headers: request.headers,
         body: request.body,
-        credentials: "omit",
+        credentials: request.credentials ?? "omit",
         redirect: "follow",
         signal: controller.signal,
       });

@@ -4,9 +4,9 @@
 
 ## Current Status
 
-- Implementation: 已实现控制面 System API Key、上游 `source`、Web 管理页和 userscript；真实 HUB Spike 与发布验证待完成
+- Implementation: 已实现控制面 System API Key、上游 `source`、Web 管理页、userscript 与市场按钮 hijack；真实 HUB 的 Key 创建与上游落库验证待完成
 - Lifecycle: active
-- Catalog note: 服务端、Web 与 userscript 已通过本地测试；HUB 私有接口仍须用真实账号完成 Spike，验证市场分页、Key 创建、profile 固定和导入流程
+- Catalog note: 服务端、Web 与 userscript 已通过本地测试；真实 HUB 账号下已确认市场卡片 hijack、配置缺失提示和 `/health` 版本读取，Key 创建、profile 固定与导入流程仍待验证
 
 ## Implementation Coverage
 
@@ -21,6 +21,7 @@
   - HUB Companion 为可选安装项，未安装脚本时不改变现有部署。
   - 控制面已新增 `system_api_keys`、Bearer scope 校验和 `upstreams.source` 迁移。
   - Web 系统模块已增加“系统 API Key”页；上游列表显示来源。
+  - 市场卡片“创建 API 密钥”已由 capture 阶段拦截；未配置 token-ne 时直接打开 Settings 并显示原因。
   - HUB 市场接口为私有扩展，必须先完成兼容性验证。
 
 ## Implemented Files
@@ -40,10 +41,12 @@
 | `server/internal/httpapi/upstream_source.go` | 服务端派生 upstream source |
 | `web/src/features/system-api-keys/*` | 系统 API Key 管理页 |
 | `extensions/hub-companion/*` | userscript、核心流程与测试 |
+| `extensions/hub-companion/src/userscript/hub-hijack.ts` | HUB 市场卡片点击拦截、fiber 元数据读取与配置预检 |
 
 ## Remaining Gaps
 
 - 真实 HUB 账号 Spike：市场分页、`createAPIKey`、`updateAPIKeyProfiles`、导入已有 Key、`/v1/models`、token-ne 上游创建与归档。
+- HUB 市场卡片 DOM/fiber 结构变化时的 fail-closed 演练与版本兼容说明。
 - 市场 listing 与项目 `channelID` 的映射验证。
 - HUB GraphQL 输入形状与 `projects` 查询的真实版本确认。
 - 发布构建的 `TOKENNE_ORIGIN`、`@updateURL` 和脚本分发。

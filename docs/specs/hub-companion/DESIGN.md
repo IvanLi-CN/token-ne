@@ -264,6 +264,8 @@ stateDiagram-v2
 
 Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、成功率、客户端限制、listing ID。缺失字段显示“未知”。所有字段按纯文本渲染。
 
+HUB 市场卡片原生的「创建 API 密钥」按钮由 capture 阶段的点击监听器接管，不再交给 HUB 原生创建流程。监听器从卡片的 React fiber 读取 provider 的 `channel`、`modelID` 与健康度，生成与市场 API 同形的 listing；项目取 HUB 的 `axonhub_selected_project_id`，profile 固定到卡片模型。点击先做同步预检：HUB 会话、token-ne origin、System API Key、HUB 项目、唯一模型；任一缺失即打开 Companion 面板并显示具体原因，且不发起 HUB 写请求。卡片结构无法识别或已有未结束流程时 fail closed，不创建未关联 Key。
+
 创建流程使用四步进度：`创建/导入 Key` → `固定 profile（仅创建）` → `发现并选择模型` → `创建 token-ne 上游`。模型发现必须在创建上游之前完成；上游创建请求携带 `source.type=hub_companion` 与 HUB Key/listing 元数据，不写独立的映射资源。每一步显示失败阶段和恢复动作，不显示“成功”直到对应步骤返回成功。
 
 ### token-ne 系统模块
@@ -368,6 +370,7 @@ sequenceDiagram
 | System API Key 被盗 | 哈希存储、最小 scope、可撤销、最后使用时间；userscript 存 `GM_setValue`，不使用 sync |
 | CSRF | Bearer token，不依赖 Cookie；写请求要求 JSON 内容类型；不需要跨站 Cookie |
 | 恶意 listing 注入 | 纯文本渲染；禁止 `innerHTML`；GraphQL 变量不使用字符串拼接 |
+| HUB 页面原生创建按钮绕过 Companion | capture 阶段拦截 `marketplace-channel-create-key`；配置或卡片元数据缺失时阻止原生创建，并打开面板说明原因 |
 | 供应链 | 锁定依赖、无远程代码、可复现构建、发布哈希；userscript 依赖脚本管理器信任 |
 | Key 泄露 | 明文只在内存；上游创建成功且加密入库后即清除；不写日志/URL/分析；剪贴板操作需用户显式点击 |
 | 未关联 Key | 创建后立即固定；失败时仅脚本创建的 Key 归档；导入 Key 不归档；归档失败显示 Key ID；上游 `source` 记录关联，删除上游后脚本通过列表比较标记未关联 |
@@ -376,6 +379,7 @@ sequenceDiagram
 ## Compatibility and Versioning
 
 - HUB 是私有定制部署；脚本维护“支持的 HUB 版本/能力矩阵”，至少覆盖 v0.9.32 的 marketplace、GraphQL 和 HUB session token 存储事实。
+- `/health` 是无需 Bearer 的公开版本探针；Cloudflare 对 `credentials: omit` 返回 403，因此该探针允许携带页面同源 WAF Cookie。API 请求仍使用 `credentials: omit` 和 Bearer，不依赖 Cookie 认证，也不读取或持久化 Cookie 值。
 - 启动时读取 `/health` 版本；未知版本只允许只读市场浏览，阻止创建/固定/归档。
 - 每个支持的 HUB 版本固定最小 GraphQL 文档和字段断言；字段缺失时 fail closed，不猜测。
 - 脚本版本与 token-ne API 版本独立；破坏性变更提升主版本并保留兼容窗口。

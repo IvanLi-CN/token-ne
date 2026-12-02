@@ -140,6 +140,9 @@ export class HubClient {
       method: "GET",
       headers: { Accept: "application/json" },
       timeoutMs: 8_000,
+      // Cloudflare rejects an uncredentialed /health request with 403. This public
+      // version probe may carry the page's same-origin WAF cookie; API calls still omit.
+      credentials: "same-origin",
     });
     if (response.status < 200 || response.status >= 300) {
       throw this.mapHttpError(response.status, "读取 HUB 版本");

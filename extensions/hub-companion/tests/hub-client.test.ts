@@ -103,6 +103,7 @@ describe("HubClient health", () => {
     await expect(json.hub.health()).resolves.toBe("v0.9.32");
     expect(json.requests[0]?.url).toBe("https://hub.linux.do/health");
     expect(json.requests[0]?.headers.Authorization).toBeUndefined();
+    expect(json.requests[0]?.credentials).toBe("same-origin");
 
     const nested = makeHub(() => jsonResponse(200, { data: { version: "0.9.32" } }));
     await expect(nested.hub.health()).resolves.toBe("0.9.32");

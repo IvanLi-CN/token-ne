@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { toCompanionError } from "../../core/errors";
 import type { HubListing } from "../../core/market";
 import type { FlowState } from "../../core/flow";
-import type { CompanionRuntime, HubStatusSnapshot, ManagedKeysLoad } from "../app";
+import type { CompanionRuntime, HijackState, HubStatusSnapshot, ManagedKeysLoad } from "../app";
 import type { DiagnosticsEntry } from "../../core/ports";
 
 export function useFlow(runtime: CompanionRuntime): FlowState | null {
@@ -11,6 +11,10 @@ export function useFlow(runtime: CompanionRuntime): FlowState | null {
 
 export function useHubStatus(runtime: CompanionRuntime): HubStatusSnapshot {
   return useSyncExternalStore(runtime.status.subscribe, runtime.status.get);
+}
+
+export function useHijack(runtime: CompanionRuntime): HijackState {
+  return useSyncExternalStore(runtime.hijack.subscribe, runtime.hijack.get);
 }
 
 export function useDiagnostics(runtime: CompanionRuntime): DiagnosticsEntry[] {
