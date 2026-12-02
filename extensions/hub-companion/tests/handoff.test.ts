@@ -41,7 +41,7 @@ function fakeWindow() {
 
 function fakeCompanion() {
   let state: FlowState = {
-    stage: "models_selected",
+    stage: "profile_pinned",
     listing,
     projectId: "p1",
     modelIds: ["gpt-4o"],
@@ -53,7 +53,6 @@ function fakeCompanion() {
       imported: false,
     },
     candidates: ["gpt-4o"],
-    bindings: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }],
   };
   const create = vi.fn(async () => {
     state = {
@@ -111,7 +110,8 @@ describe("HubHandoff", () => {
         name: upstreamName("Fast Relay", "key-1"),
         base_url: "https://hub.linux.do",
         api_key: "hub-llm-secret",
-        capabilities: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+        capabilities: [],
+        candidates: ["gpt-4o"],
       },
     });
     await handoff.cancel();

@@ -266,8 +266,13 @@ export class Companion {
   async createUpstreamFromDraft(draft: UpstreamHandoffDraft): Promise<void> {
     this.guardWrite("创建 token-ne 上游");
     const state = this.deps.store.getState();
-    if (!state || state.stage !== "models_selected") {
-      throw new CompanionError("flow", "validation", "请先选择模型绑定。");
+    if (
+      !state ||
+      (state.stage !== "profile_pinned" &&
+        state.stage !== "key_imported" &&
+        state.stage !== "models_selected")
+    ) {
+      throw new CompanionError("flow", "validation", "当前流程不在可创建上游的步骤。");
     }
     const name = draft.name.trim();
     if (!name) throw new CompanionError("flow", "validation", "上游名称不能为空。");
@@ -278,11 +283,13 @@ export class Companion {
   }
 
   private async publishUpstream(
-    state: Extract<FlowState, { stage: "models_selected" }>,
+    state: Extract<FlowState, { stage: "models_selected" | "profile_pinned" | "key_imported" }>,
     draft: UpstreamHandoffDraft,
     keepFlowOnError = false,
   ): Promise<void> {
     const { key, listing, projectId } = state;
+    const profileModelIds =
+      "modelIds" in state ? state.modelIds : draft.models.map((binding) => binding.upstreamModelId);
     if (!key.plaintext) {
       throw new CompanionError("flow", "validation", "HUB LLM Key 明文已清除，请重新开始流程。");
     }
@@ -297,12 +304,22 @@ export class Companion {
             upstream.source?.type === "hub_companion" && upstream.source.hub_key_id === key.id,
         );
         if (adopted && sameName.length === 1) {
-          this.dispatch({
-            type: "UPSTREAM_CREATED",
-            upstreamId: adopted.id,
-            upstreamName: adopted.name,
-            adopted: true,
-          });
+          if (state.stage === "models_selected") {
+            this.dispatch({
+              type: "UPSTREAM_CREATED",
+              upstreamId: adopted.id,
+              upstreamName: adopted.name,
+              adopted: true,
+            });
+          } else {
+            this.dispatch({
+              type: "HANDOFF_UPSTREAM_CREATED",
+              upstreamId: adopted.id,
+              upstreamName: adopted.name,
+              adopted: true,
+              bindings: draft.models,
+            });
+          }
           return;
         }
         const conflict = new CompanionError(
@@ -310,7 +327,9 @@ export class Companion {
           "conflict",
           `同名上游「${name}」已存在，且无法证明它属于当前 HUB LLM Key；已停止创建，未产生重复上游。`,
         );
-        this.dispatch({ type: "UPSTREAM_FAILED", error: conflict.toInfo() });
+        if (state.stage === "models_selected") {
+          this.dispatch({ type: "UPSTREAM_FAILED", error: conflict.toInfo() });
+        }
         throw conflict;
       }
       const created = await this.deps.tokenne.createUpstream({
@@ -333,21 +352,34 @@ export class Companion {
           hub_key_name: key.name,
           hub_project_id: projectId,
           hub_listing_id: listing?.id ?? null,
-          hub_model_ids: key.imported
-            ? draft.models.map((binding) => binding.upstreamModelId)
-            : state.modelIds,
+          hub_model_ids: key.imported ? draft.models.map((binding) => binding.upstreamModelId) : profileModelIds,
           imported: key.imported,
         },
       });
-      this.dispatch({
-        type: "UPSTREAM_CREATED",
-        upstreamId: created.id,
-        upstreamName: created.name,
-        adopted: false,
-      });
+      if (state.stage === "models_selected") {
+        this.dispatch({
+          type: "UPSTREAM_CREATED",
+          upstreamId: created.id,
+          upstreamName: created.name,
+          adopted: false,
+        });
+      } else {
+        this.dispatch({
+          type: "HANDOFF_UPSTREAM_CREATED",
+          upstreamId: created.id,
+          upstreamName: created.name,
+          adopted: false,
+          bindings: draft.models,
+        });
+      }
     } catch (error) {
       const mapped = asCompanionError(error, "tokenne");
-      if (!keepFlowOnError && this.deps.store.getState()?.stage === "models_selected") {
+      if (
+        !keepFlowOnError &&
+        (this.deps.store.getState()?.stage === "models_selected" ||
+          this.deps.store.getState()?.stage === "profile_pinned" ||
+          this.deps.store.getState()?.stage === "key_imported")
+      ) {
         this.dispatch({ type: "UPSTREAM_FAILED", error: mapped.toInfo() });
       }
       throw mapped;

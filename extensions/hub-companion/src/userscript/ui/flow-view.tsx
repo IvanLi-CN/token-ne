@@ -27,7 +27,7 @@ function nextStepFor(state: FlowState): string {
       return "等待 profile 固定完成";
     case "profile_pinned":
     case "key_imported":
-      return state.candidates === null ? "等待模型发现完成" : "选择模型绑定";
+      return state.candidates === null ? "等待模型发现完成" : "在 token-ne 新窗口配置并创建上游";
     case "models_selected":
       return "创建 token-ne 上游";
     case "upstream_created":
@@ -189,16 +189,42 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
               正在通过 token-ne 读取该 Key 的 /v1/models…
             </div>
           ) : (
-            <ModelSelection
-              candidates={state.candidates}
-              busy={action.busy}
-              onSubmit={(bindings) =>
-                run(async () => {
-                  runtime.companion.selectModels(bindings);
-                  runtime.handoff.open();
-                })
-              }
-            />
+            <>
+              <div className="tnx-notice tnx-warning">
+                下一步将在新窗口打开 token-ne 创建上游页；在那里选择模型、配置出站与超时。保存后自动完成，
+                取消或关闭窗口会归档当前 HUB LLM Key。
+              </div>
+              {handoff.status === "waiting" || handoff.status === "submitting" ? (
+                <div className="tnx-notice tnx-success" role="status">
+                  {handoff.message ?? "已打开 token-ne 创建上游窗口。"}
+                </div>
+              ) : null}
+              {handoff.status === "error" && handoff.message ? (
+                <ErrorNotice message={handoff.message} recovery={handoff.recovery ?? undefined} />
+              ) : null}
+              <div className="tnx-actions">
+                <button
+                  className="tnx-button tnx-button--primary"
+                  type="button"
+                  disabled={action.busy || handoff.status === "submitting"}
+                  onClick={() => runtime.handoff.open()}
+                >
+                  {handoff.status === "waiting" ? "聚焦 token-ne 创建页" : "打开 token-ne 创建上游"}
+                </button>
+              </div>
+              <details className="tnx-section">
+                <summary className="tnx-meta">弹窗被阻止？备用：在面板内手动选择模型</summary>
+                <ModelSelection
+                  candidates={state.candidates}
+                  busy={action.busy}
+                  onSubmit={(bindings) =>
+                    run(async () => {
+                      runtime.companion.selectModels(bindings);
+                    })
+                  }
+                />
+              </details>
+            </>
           )}
           <div className="tnx-actions">
             <button

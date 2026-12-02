@@ -96,23 +96,26 @@ export class HubHandoff {
 
   private prefill(): unknown | null {
     const state = this.deps.companion.getState();
-    if (!state || state.stage !== "models_selected" || !state.key.plaintext) return null;
+    if (
+      !state ||
+      (state.stage !== "profile_pinned" && state.stage !== "key_imported") ||
+      !state.key.plaintext
+    ) {
+      return null;
+    }
     return {
       name: upstreamName(state.listing?.name ?? state.key.name, state.key.id),
       base_url: HUB_ORIGIN,
       api_key: state.key.plaintext,
-      capabilities: state.bindings.map((binding) => ({
-        upstream_model_id: binding.upstreamModelId,
-        model_id: binding.modelId,
-        enabled: true,
-      })),
+      capabilities: [],
+      candidates: state.candidates ?? [],
     };
   }
 
   private submit(payload: unknown): void {
     if (this.settled || this.snapshot.status === "submitting") return;
     const state = this.deps.companion.getState();
-    if (!state || state.stage !== "models_selected") {
+    if (!state || (state.stage !== "profile_pinned" && state.stage !== "key_imported")) {
       this.post("hub-companion:error", { message: "HUB Companion 流程已结束，无法保存上游。" });
       return;
     }
@@ -173,12 +176,16 @@ export class HubHandoff {
 
   open(): void {
     const state = this.deps.companion.getState();
-    if (!state || state.stage !== "models_selected") {
-      this.showProblem("当前流程不在模型绑定步骤，无法打开 token-ne 创建页。", "请先完成模型选择。");
+    if (!state || (state.stage !== "profile_pinned" && state.stage !== "key_imported")) {
+      this.showProblem("当前流程不在可选择模型的步骤，无法打开 token-ne 创建页。", "请先完成 HUB Key 创建与 profile 固定。");
       return;
     }
     if (!state.key.plaintext) {
       this.showProblem("HUB LLM Key 明文已清除，无法打开 token-ne 创建页。", "请重新开始创建流程。");
+      return;
+    }
+    if (state.candidates === null) {
+      this.showProblem("HUB LLM Key 的模型列表仍在读取中。", "等待模型发现完成后点击“打开 token-ne 创建上游”。");
       return;
     }
     if (this.popup && !this.popup.closed && this.id) {

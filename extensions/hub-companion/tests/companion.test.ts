@@ -188,7 +188,6 @@ describe("Companion create flow", () => {
   it("creates an upstream from the web handoff draft with edited fields", async () => {
     const { companion, store, tokenNeRequests } = setup({});
     await runCreateToModels(companion);
-    companion.selectModels([{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }]);
     await companion.createUpstreamFromDraft({
       name: "Edited relay",
       base_url: "https://hub.linux.do",

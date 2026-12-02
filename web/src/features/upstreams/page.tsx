@@ -57,6 +57,7 @@ interface HubHandoffPrefill {
   base_url: string;
   api_key: string;
   capabilities: Capability[];
+  candidates: string[];
 }
 
 interface HubHandoffSubmit {
@@ -705,7 +706,9 @@ export default function UpstreamsPage() {
       }
     : locationState?.upstreamDraft;
   const initialCapabilities = handoffPrefill?.capabilities ?? locationState?.initialCapabilities;
-  const initialFetchState = locationState?.initialFetchState;
+  const initialFetchState = handoffPrefill
+    ? { status: "success" as const, models: handoffPrefill.candidates, at: Date.now() }
+    : locationState?.initialFetchState;
   useEffect(() => {
     if (!handoffId || !createMatch) return;
     const opener = window.opener;
@@ -740,7 +743,8 @@ export default function UpstreamsPage() {
           typeof payload.name !== "string" ||
           typeof payload.base_url !== "string" ||
           typeof payload.api_key !== "string" ||
-          !Array.isArray(payload.capabilities)
+          !Array.isArray(payload.capabilities) ||
+          !Array.isArray(payload.candidates)
         ) {
           setHandoffError("HUB Companion 返回的预填信息不完整。");
           return;
@@ -752,6 +756,7 @@ export default function UpstreamsPage() {
           base_url: payload.base_url,
           api_key: payload.api_key,
           capabilities: payload.capabilities as Capability[],
+          candidates: payload.candidates as string[],
         });
         return;
       }

@@ -24,7 +24,7 @@
   - 市场卡片“创建 API 密钥”已由 capture 阶段拦截；未配置 token-ne 时直接打开 Settings 并显示原因。
   - 单模型卡片直接进入创建流程；channel 级多模型卡片打开预填项目的模型选择准备页。
   - Settings 保存 System API Key 前用候选 Key 调用 `/api/upstreams` 验证；失败显示原因并允许显式继续保存。
-  - 模型绑定后在新窗口打开 token-ne 创建上游页；预填与保存/取消通过 postMessage 回传，取消会归档 HUB Key。
+  - profile 固定后在新窗口打开 token-ne 创建上游页，预填 HUB Key 与模型候选；模型绑定在页面内完成，保存/取消通过 postMessage 回传，取消会归档 HUB Key。
   - HUB 市场接口为私有扩展，必须先完成兼容性验证。
 
 ## Implemented Files
