@@ -68,6 +68,7 @@
 ### REQ-UPL-007
 
 - 控制面任何启动 core 容器的路径（部署、reconcile、恢复）MUST 在容器启动前提交包含 `id`、`version`、`address`、`state` 的 `core_instances` 行，使 core 启动后的首次配置拉取可见该实例。
+- 例外仅为读取运行中元数据（协议版本、能力）而启动的探测容器：该容器 MUST 权重为 0、不得接流量，实例行 MUST 在其接流量前提交。
 - Inputs: `runtime.go` 的 reconcile 路径、`deployment.go` 的部署路径。
 - Outputs: 启动拉取不再因未提交实例行返回 404。
 - covers: `../../adr/0013-runtime-managed-core-lifecycle.md`
@@ -114,7 +115,7 @@
 
 - Method: 使用 fake Docker 驱动 reconcile，记录“实例行可查询”与“容器 Start”的先后。
 - covers: `REQ-UPL-007`
-- Pass condition: 任意路径下 Start 前实例行已提交。
+- Pass condition: 部署与 reconcile 的服务启动前实例行已提交；元数据探测容器保持权重 0。
 
 ## Related ADRs
 
