@@ -123,6 +123,7 @@ const deployments: Deployment[] = [
 ];
 const spool: Spool[] = instances.map((instance) => ({
   instance_id: instance.id,
+  attached: true,
   unacked_events: instance.state === "stopped" ? 16 : 0,
   bytes: instance.state === "stopped" ? 8192 : 0,
   dropped_total: 0,

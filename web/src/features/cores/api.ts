@@ -24,6 +24,7 @@ export type Version = {
 };
 export type Spool = {
   instance_id: string;
+  attached?: boolean | null;
   bytes: number;
   unacked_events: number;
   dropped_total: number;

@@ -119,3 +119,16 @@ fn byte_capacity_drops_only_oldest_prefix_and_counts_it() {
     assert_eq!(spool.stats().unwrap().dropped_total, 1);
     assert_eq!(spool.unacked().unwrap(), 1);
 }
+
+#[test]
+fn dropped_events_and_limit_updates_are_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let spool = Spool::open_default(dir.path()).unwrap();
+    spool.record_drop(2);
+    assert_eq!(spool.stats().unwrap().dropped_total, 2);
+    // A configuration can converge the limits while the spool stays open.
+    spool.set_limits(1024 * 1024, 2048, 24, 0).unwrap();
+    spool.append(event()).unwrap();
+    assert_eq!(spool.unacked().unwrap(), 1);
+    assert_eq!(spool.stats().unwrap().dropped_total, 2);
+}
