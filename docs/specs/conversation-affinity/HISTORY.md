@@ -1,0 +1,33 @@
+# 会话亲和 主题历史
+
+> 这里记录主题局部生命周期、替换、兼容性与必要背景；完整 ADR 取舍保留在 `docs/adr/`。单次任务流水账不放这里，规范正文仍以 `./SPEC.md` 为准。
+
+## Lifecycle / Compatibility
+
+- 新增主题，`Lifecycle=active`。
+- 主版本兼容：配置快照只新增可空字段，不改变 `config_schema_version`；旧 core 忽略新字段，新 core 在能力缺失时回退原有稳定候选顺序。
+- 数据兼容：新增三张亲和表与 `usage_events` 三个可空列；不迁移历史用量为绑定，不回填旧请求。
+- 发布兼容：控制面只对声明 `conversation_affinity` 的实例下发 `true`；滚动升级期间允许新旧核心混跑。
+
+## Replacements / Background
+
+- 现有路由只按上游 ID 与上游模型 ID 稳定升序选择候选；同一对话的连续请求会随候选集合变化落到不同上游，丢失上游 prompt cache 命中，并在多上游之间来回切换。
+- 参考实现：
+  - codex-vibe-monitor：SQLite `pool_sticky_routes`（all-model fallback）与 `pool_sticky_model_routes`（`sticky_key + model_key`），自动亲和按 `promptCacheKey + 归一化模型` 隔离，首次成功写入，人工绑定 conversation-wide，代际栅栏。
+  - gpt-load：进程内 LRU + TTL、`Observation/version` CAS、first-success-wins、配置 revision 清空缓存；证明“core 本地缓存”可行，但没有跨实例共享。
+  - new-api：可配置 key sources、`prefer|strict` 模式与亲和命中统计；无 CAS。
+  - CLIProxyAPI：`InvalidationEpoch`、`CompareAndDelete(expected)`、released-session 检查，用于阻止迟到成功复活旧绑定。
+  - LiteLLM：`claim`/`read_affinity_pin` 的本地 pin + 共享层语义；但在调用前写 pin，失败请求也占住 TTL。
+  - magpie：`answered`/`opened`/`unanswered` 首次成功三态；文件持久化单机可用、多实例不安全。
+- 设计结论：控制面 PostgreSQL 持有权威 **Sticky binding**，core 使用内存 LRU 缓存并在 miss 时回源；自动路由只写精确桶，fallback 只由人工创建；绑定目标失效时故障接管，目标仍在候选但本次失败时不改绑。
+- 决策取舍见 [ADR 0026](../../adr/0026-conversation-affinity-bindings.md)。
+
+## Related Changes
+
+- None. Record PR, commit, review, and compatibility references here; do not add task history to `SPEC.md`.
+
+## References
+
+- `./SPEC.md`
+- `./IMPLEMENTATION.md`
+- `./contracts/affinity.md`

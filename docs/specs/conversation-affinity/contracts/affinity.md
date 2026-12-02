@@ -1,0 +1,360 @@
+# 会话亲和内部接口与存储
+
+本文件是 `../SPEC.md` 的接口契约。字段名、枚举与约束以本文件为准；实现不得新增未在此登记的取值。
+
+## 1. 存储
+
+### 1.1 `conversation_affinity_epochs`
+
+每个 **Affinity key** 一行；缺失按 epoch `0` 解释。
+
+```sql
+create table conversation_affinity_epochs (
+  downstream_key_id uuid not null references downstream_keys(id) on delete cascade,
+  prompt_cache_key text not null check (char_length(prompt_cache_key) between 1 and 256),
+  epoch bigint not null,
+  updated_at timestamptz not null default now(),
+  primary key (downstream_key_id, prompt_cache_key)
+);
+```
+
+### 1.2 `conversation_affinity_fallbacks`
+
+会话级人工回退绑定；自动路由不得写入。
+
+```sql
+create table conversation_affinity_fallbacks (
+  downstream_key_id uuid not null,
+  prompt_cache_key text not null check (char_length(prompt_cache_key) between 1 and 256),
+  upstream_id uuid not null references upstreams(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (downstream_key_id, prompt_cache_key),
+  foreign key (downstream_key_id, prompt_cache_key)
+    references conversation_affinity_epochs(downstream_key_id, prompt_cache_key) on delete cascade
+);
+```
+
+### 1.3 `conversation_affinity_bindings`
+
+对话模型精确桶。
+
+```sql
+create table conversation_affinity_bindings (
+  downstream_key_id uuid not null,
+  prompt_cache_key text not null check (char_length(prompt_cache_key) between 1 and 256),
+  resolved_model_id text not null references models(model_id) on delete cascade,
+  requested_model text not null,
+  upstream_id uuid not null references upstreams(id) on delete restrict,
+  source text not null check (source in ('automatic', 'manual_seed')),
+  generation bigint not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  last_used_at timestamptz not null default now(),
+  primary key (downstream_key_id, prompt_cache_key, resolved_model_id),
+  foreign key (downstream_key_id, prompt_cache_key)
+    references conversation_affinity_epochs(downstream_key_id, prompt_cache_key) on delete cascade
+);
+
+create index conversation_affinity_bindings_retention
+  on conversation_affinity_bindings (last_used_at)
+  where source = 'automatic';
+```
+
+`requested_model` 只供展示与审计，不参与匹配。删除上游受 `on delete restrict` 约束：管理端 MUST 在同一事务内先删除该上游的 `automatic` 精确桶；存在 fallback 或 `manual_seed` 精确桶时 MUST 返回 `409`，要求操作者先清除或改绑，不产生悬空引用。
+
+### 1.4 人工事务
+
+- 绑定：`upsert epochs`（`epoch = coalesce(epoch, 0) + 1`）→ `upsert fallback` → `update conversation_affinity_bindings set upstream_id = $target, source = 'manual_seed', generation = generation + 1, updated_at = now()` 覆盖该亲和键全部精确桶。
+- 清除 fallback：`delete fallback` → `update ... set source = 'automatic'` 覆盖该亲和键全部 `manual_seed` 行 → 推进 epoch。
+- 完整 reset：`delete fallback` → `delete bindings` → 推进 epoch。
+- 三个操作均在一个事务内完成，并写一条管理审计。
+
+### 1.5 自动写入
+
+首次自动/`manual_seed` 精确桶写入前，若 epochs 行不存在，必须在同一事务内插入 `epoch = 0` 的 epochs 行；该写入不得推进 epoch。`fault_failover` 替换必须同时匹配当前 epoch 与观察 generation，并在同一事务内递增 generation。
+
+## 2. 配置字段
+
+```json
+{
+  "features": { "conversation_affinity": true },
+  "affinity_manual_epoch": 7
+}
+```
+
+- `features.conversation_affinity`：缺失按 `false`；只有 `/internal/v1/meta` 声明 `conversation_affinity` 的实例才允许为 `true`。
+- `affinity_manual_epoch`：可选非负整数，缺失按 `0`；人工绑定、清除 fallback 与完整 reset 必须推进它；自动绑定不得推进。
+- 两个字段都不改变 `config_schema_version`；旧核心忽略未知字段。
+
+## 3. 内部 API
+
+所有端点使用现有控制面 Token、`X-Token-Ne-Protocol-Version: 1` 与 `X-Token-Ne-Request-Id` 认证，错误使用协议统一错误信封。
+
+### 3.1 `POST /internal/v1/affinity/resolve`
+
+请求：
+
+```json
+{
+  "instance_id": "uuid",
+  "downstream_key_id": "uuid",
+  "prompt_cache_key": "string",
+  "resolved_model_id": "string",
+  "requested_model": "string|null"
+}
+```
+
+响应 `200`：
+
+```json
+{
+  "epoch": 3,
+  "fallback": {
+    "upstream_id": "uuid",
+    "updated_at": "date-time"
+  },
+  "exact": {
+    "upstream_id": "uuid",
+    "generation": 2,
+    "source": "automatic|manual_seed",
+    "last_used_at": "date-time"
+  }
+}
+```
+
+`fallback` 与 `exact` 可为 `null`。只读：不创建行、不推进 generation、不更新 `last_used_at`。
+
+### 3.2 `POST /internal/v1/affinity/observe`
+
+请求：
+
+```json
+{
+  "instance_id": "uuid",
+  "request_id": "uuid",
+  "downstream_key_id": "uuid",
+  "prompt_cache_key": "string",
+  "resolved_model_id": "string",
+  "requested_model": "string",
+  "upstream_id": "uuid",
+  "observed_epoch": 3,
+  "observed_generation": 2,
+  "affinity_source": "fresh|exact|manual|fault_failover|temporary_failover",
+  "complete_success": true
+}
+```
+
+`observed_generation` 在本次未使用精确桶时为 `null`。`complete_success` 必须为 `true`；为 `false` 的调用不写库并返回 `not_complete_success`。
+
+响应：
+
+```json
+{
+  "applied": true,
+  "reason": "created|confirmed|replaced|not_complete_success|temporary_failover|stale_epoch|generation_conflict|unknown_binding",
+  "epoch": 3,
+  "fallback": { "upstream_id": "uuid", "updated_at": "date-time" },
+  "exact": {
+    "upstream_id": "uuid",
+    "generation": 2,
+    "source": "automatic|manual_seed",
+    "last_used_at": "date-time"
+  }
+}
+```
+
+判定顺序：
+
+| 条件 | 结果 |
+| --- | --- |
+| `complete_success != true` | `applied=false, reason=not_complete_success` |
+| `affinity_source == temporary_failover` | `applied=false, reason=temporary_failover` |
+| `observed_epoch != current_epoch` | `applied=false, reason=stale_epoch` |
+| 精确桶存在、`observed_generation == generation`、`affinity_source == fault_failover`、来源为 `automatic` | 替换 `upstream_id`，`generation += 1`；`applied=true, reason=replaced` |
+| 精确桶存在、`observed_generation == null`、目标与当前精确桶相同 | 节流更新 `last_used_at`；`applied=true, reason=confirmed` |
+| 精确桶存在且 `observed_generation == generation` | 节流更新 `last_used_at`；`applied=true, reason=confirmed` |
+| 精确桶存在但 generation 不匹配 | `applied=false, reason=generation_conflict` |
+| 精确桶不存在且 `observed_generation != null` | `applied=false, reason=unknown_binding` |
+| 精确桶不存在、fallback 存在且 `upstream_id == fallback.upstream_id` | 插入 `source='manual_seed'`，generation `1`；`applied=true, reason=created` |
+| 精确桶不存在、fallback 存在但 `upstream_id != fallback.upstream_id` | `applied=false, reason=fallback_mismatch`，返回 fallback correction；不得用本次目标覆盖人工绑定 |
+| 精确桶不存在且 fallback 不存在 | 插入 `source='automatic'`，generation `1`；`applied=true, reason=created` |
+
+拒绝响应必须附带当前 `epoch`、`fallback` 与 `exact` 快照，供 core 覆盖缓存。`last_used_at` 仅在该值早于当前时间 1 小时时更新；节流不得跳过创建、确认或替换。
+
+observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一次处理结果，不重复推进 generation 或 `last_used_at`。精确桶来源为 `manual_seed` 时必须拒绝 `fault_failover` 替换（`reason=generation_conflict`），人工硬约束只允许人工改绑或 reset 解除。
+
+### 3.3 `GET /internal/v1/affinity/snapshot`
+
+查询参数：`cursor`（可选，opaque base64url）、`limit`（默认 1000，最大 1000，按亲和键计数）。
+
+排序：有 fallback 的键优先；其余按该键下 `max(last_used_at)` 降序；同值按 `downstream_key_id`、`prompt_cache_key` 升序。
+
+响应：
+
+```json
+{
+  "manual_epoch": 7,
+  "keys": [
+    {
+      "downstream_key_id": "uuid",
+      "prompt_cache_key": "string",
+      "epoch": 3,
+      "fallback": { "upstream_id": "uuid", "updated_at": "date-time" },
+      "exacts": [
+        {
+          "resolved_model_id": "string",
+          "requested_model": "string",
+          "upstream_id": "uuid",
+          "source": "automatic|manual_seed",
+          "generation": 2,
+          "last_used_at": "date-time"
+        }
+      ]
+    }
+  ],
+  "next_cursor": "string|null"
+}
+```
+
+只读；不写库。单页响应必须受 16 MiB 上限约束；超出时服务端必须缩小页并返回 `next_cursor`。分页不是事务一致快照；预热期间的变更由后续失效推送、配置 epoch 或下一次 resolve/observe 收敛。
+
+### 3.4 `PUT /internal/v1/affinity/invalidate`
+
+请求：
+
+```json
+{
+  "manual_epoch": 7,
+  "keys": [
+    { "downstream_key_id": "uuid", "prompt_cache_key": "string", "epoch": 4 }
+  ],
+  "clear_all": false
+}
+```
+
+响应 `204`。`clear_all=true` 时 core 清空整个缓存；否则只删除列出的亲和键。core 在配置 `affinity_manual_epoch` 变化时也必须清空缓存，此端点只是快速路径。
+
+## 4. 管理 API
+
+### 4.1 `GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`
+
+`encodedPromptCacheKey` 为 URL 编码的原始值。响应：
+
+```json
+{
+  "downstream_key_id": "uuid",
+  "prompt_cache_key_fingerprint": "string",
+  "epoch": 3,
+  "fallback": {
+    "upstream_id": "uuid",
+    "upstream_name": "string",
+    "updated_at": "date-time"
+  },
+  "bindings": [
+    {
+      "resolved_model_id": "string",
+      "requested_model": "string",
+      "upstream_id": "uuid",
+      "upstream_name": "string",
+      "source": "automatic|manual_seed",
+      "generation": 2,
+      "created_at": "date-time",
+      "updated_at": "date-time",
+      "last_used_at": "date-time"
+    }
+  ]
+}
+```
+
+`fallback` 可为 `null`；`bindings` 为空数组时不得省略。响应不含原始 `prompt_cache_key`，只含当前算法版本的指纹。
+
+功能关闭时该 GET 仍可返回既有绑定用于只读查看；4.2–4.4 的写操作必须返回 `403 feature_disabled`。
+
+### 4.2 `PUT /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/fallback`
+
+请求：`{ "upstream_id": "uuid" }`。目标不存在、禁用或不属于可路由上游时返回 `422 upstream_unavailable`。成功返回 4.1 的快照。
+
+### 4.3 `DELETE /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/fallback`
+
+清除 fallback，保留精确桶。成功返回 4.1 的快照。
+
+### 4.4 `POST /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/reset`
+
+删除 fallback 与全部精确桶。成功返回 4.1 的快照。
+
+三个写操作均要求管理员会话、二次确认由 Web 负责，并写审计：
+
+管理与内部 HTTP 访问日志 MUST 对 `prompt_cache_key` 路径/查询参数做脱敏或省略；管理响应只返回指纹，不返回原始 key。
+
+```json
+{
+  "action": "affinity.bind|affinity.clear_fallback|affinity.reset",
+  "target": "affinity_binding",
+  "target_id": "sha256 fingerprint",
+  "detail": {
+    "upstream_id": "uuid|null",
+    "epoch_before": 3,
+    "epoch_after": 4,
+    "binding_count": 2
+  }
+}
+```
+
+审计不得包含原始 `prompt_cache_key`。
+
+## 5. 用量字段
+
+```sql
+alter table usage_events
+  add column affinity_source text null
+    check (affinity_source in ('fresh','exact','manual','fault_failover','temporary_failover','disabled')),
+  add column affinity_epoch bigint null,
+  add column affinity_generation bigint null,
+  add column affinity_upstream_id uuid null;
+```
+
+- 四个字段均可空；未启用、无亲和键或旧 core 事件保持 `null`。功能关闭优先记为 `disabled`；`disabled` 时 epoch/generation 也为空，`fresh` 时 generation 为空但 epoch 可携带观察令牌。`affinity_upstream_id` 是首次尝试的绑定目标（精确桶或 fallback），不是终态上游；fresh/disabled 时为空。
+- `usage-batch` schema 接受缺失、`null` 与合法枚举；其他值按单条事件拒绝并定位字段，但不因为字段缺失拒绝整条事件。
+- 字段不参与费用、权限、模型解析或聚合分母。
+
+## 6. 亲和排序
+
+```
+rank_key(affinity_key, resolved_model_id, upstream_id) =
+  SHA-256(
+    "token-ne/affinity-rank/v1" ||
+    length_prefixed(downstream_key_id) ||
+    length_prefixed(prompt_cache_key) ||
+    length_prefixed(resolved_model_id) ||
+    length_prefixed(upstream_id)
+  )[0..16]
+```
+
+- `length_prefixed` 为 4 字节大端长度加 UTF-8 字节，避免拼接歧义。
+- 按 16 字节无符号大端升序排序；相同值按 `upstream_id` 字典序升序决胜。
+- 输入只允许上述四个值；不得加入权重、配置顺序、实例 ID、随机数或时钟。
+
+### 6.1 亲和指纹
+
+```
+fingerprint_v1(downstream_key_id, prompt_cache_key) =
+  base64url_no_pad(
+    SHA-256(
+      "token-ne/affinity-fingerprint/v1" ||
+      length_prefixed(downstream_key_id) ||
+      length_prefixed(prompt_cache_key)
+    )[0..16]
+  )
+```
+
+指纹只用于管理界面、审计与日志；不得作为绑定主键、缓存键、内部 API 匹配值或用量归因依据。算法版本变化只改变展示分组，不改变已存绑定。
+
+## 7. Core 缓存
+
+- 键：`(downstream_key_id, prompt_cache_key)`；值：epoch、fallback、按 `resolved_model_id` 索引的精确桶。
+- resolve 结果只替换 fallback、epoch 与本次 `resolved_model_id` 的精确桶，不得清空该亲和键下其他模型的精确桶；`stale_epoch` 或 `clear_all` 才清空整个键，`model_key=null` 的失效清空整个键。
+- 容量：默认 10,000 个键或 16 MiB，按插入/访问顺序 LRU 淘汰。
+- 负缓存：按 `(downstream_key_id, prompt_cache_key, resolved_model_id)` 缓存“无精确桶”结果 60 秒；`stale_epoch`、`generation_conflict` 与 correction 必须立即覆盖或删除缓存项。
+- 不落盘、不写 spool、不进入配置快照。
+- 功能关闭时保留内容但不读取、不更新、不预热。

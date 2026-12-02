@@ -172,6 +172,70 @@ _Avoid_: Priority, weight
 作用于系统模型 ID 的上游白名单/黑名单策略；黑名单命中优先于白名单，策略不创建绑定。
 _Avoid_: Upstream capability, downstream model permission
 
+**Conversation affinity** (会话亲和):
+对共享同一 **Affinity key** 的请求优先复用其 **Sticky binding** 的路由行为；它只改变候选尝试顺序与绑定写入，不改变候选资格、权限、计费或用量归因。
+_Avoid_: Session affinity, account affinity, sticky route
+
+**Affinity key** (亲和键):
+由 `(downstream_key_id, prompt_cache_key)` 组成的路由身份；**Conversation-model binding** 再附加解析后的系统模型。它只表达亲和作用域，不是聊天历史或持久化会话实体。
+_Avoid_: Conversation ID, session ID, cache key
+
+**Sticky binding** (粘性绑定):
+控制面持久化的“亲和键到上游”映射，是会话亲和路由的权威事实；分为 **Conversation fallback binding** 与 **Conversation-model binding**。
+_Avoid_: Sticky route, pin, cache entry
+
+**Conversation fallback binding** (会话级回退绑定):
+由人工绑定创建的 conversation-wide **Sticky binding**；精确模型桶缺失时使用，目标不可用时按硬约束失败。
+_Avoid_: All-model sticky route, default route, group binding
+
+**Conversation-model binding** (对话模型绑定):
+由 **Affinity key** 与解析后的系统模型组成的精确 **Sticky binding**；优先于 **Conversation fallback binding**。
+_Avoid_: Model route, capability, account-model binding
+
+**Binding epoch** (绑定代际):
+每个 **Affinity key** 的单调版本，由人工绑定、清除 fallback 或完整 reset 推进；用于拒绝旧请求复活过期绑定。
+_Avoid_: Revision, generation, config version
+
+**Binding generation** (绑定代次):
+单个 **Conversation-model binding**（精确桶）行的单调版本，用于同一模型桶的 first-success-wins 与迟到写入栅栏；与 **Binding epoch** 一起构成观察令牌。
+_Avoid_: Binding version, row version, epoch
+
+**Manual seed** (人工种子):
+人工 fallback 存在期间由使用 fallback 的成功请求，或由 fresh 成功且目标等于 fallback 目标物化出的 **Conversation-model binding**；不同目标不得物化。fallback 存在时按硬约束处理，清除 fallback 后转为自动绑定。
+_Avoid_: Manual sticky, manual model binding, copied binding
+
+**Affinity rank** (亲和排序):
+按 **Affinity key** 对当前候选集合计算出的稳定、确定性全序；决定 **Fresh assignment** 的首选，以及绑定失败后的剩余尝试顺序。
+_Avoid_: Priority, weight, random order
+
+**Fresh assignment** (新分配):
+没有可用 **Sticky binding** 时的确定性候选排序结果；在完整成功前不持久化为绑定。
+_Avoid_: Random assignment, fallback, first match
+
+**Fault failover** (故障接管):
+自动 **Conversation-model binding** 的目标已不在当前候选集合时，本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
+_Avoid_: Retry, sticky escape
+
+**Temporary binding failure** (临时绑定失败):
+自动 **Conversation-model binding** 的目标仍在候选集合内，但本次请求失败并切换到其他候选；该失败不改写绑定。人工 fallback 或 `manual_seed` 的同类失败按硬约束返回失败，不切换其他候选。
+_Avoid_: Fault failover, rebind, sticky failure
+
+**Affinity cache** (亲和缓存):
+**Core** 本地有界 LRU，保存从控制面读取的 **Sticky binding** 与短时缺失标记；不是权威源。
+_Avoid_: Sticky store, local database, cache of truth
+
+**Affinity prewarm** (亲和预热):
+**Core** 启动后分页读取有界绑定快照并填充 **Affinity cache** 的过程；不阻塞 readiness。
+_Avoid_: Warm start, eager load, sync
+
+**Affinity fingerprint** (亲和指纹):
+控制面按当前算法版本从原始亲和键算出的展示与日志标识；不用于路由匹配或 **Affinity cache** 查找。
+_Avoid_: Affinity key, conversation key, session hash
+
+**Affinity source** (亲和来源):
+一次请求终态使用的路由来源；功能关闭一律为 `disabled`，否则无亲和键或旧事件为空，其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。
+_Avoid_: Routing reason, sticky kind, cache status
+
 **Price profile**:
 一个全局默认或上游作用域的输入、缓存输入和输出价格集合，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。
 _Avoid_: Price quote, cost history, tariff
@@ -321,11 +385,11 @@ _Avoid_: Live table, dump
 _Avoid_: Cache, retention window
 
 **Live conversation** (实时会话):
-共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体。缺失 `prompt_cache_key` 时每个请求各自成为一个**Live conversation**。
+共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体，也不等于 **Affinity key** 或 **Sticky binding**。缺失 `prompt_cache_key` 时每个请求各自成为一个**Live conversation**。
 _Avoid_: Session, chat history
 
 **Prompt cache key**:
-下游请求携带的缓存提示键，仅作为**Live conversation**的聚合标识，不含正文。
+下游请求携带的缓存提示键；参与**Live conversation**聚合和**Affinity key**，不含正文。两条路径都去除首尾空白、把空串归一化为缺失并截断到 256 字符，使用同一归一化值。
 _Avoid_: Conversation ID, session ID
 
 **Data freshness** (数据新鲜度):

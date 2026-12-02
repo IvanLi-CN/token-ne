@@ -96,10 +96,12 @@
         "model_name_routing": { "type": "boolean" },
         "upstream_model_policy": { "type": "boolean" },
         "egress_proxy": { "type": "boolean" },
-        "images": { "type": "boolean" }
+        "images": { "type": "boolean" },
+        "conversation_affinity": { "type": "boolean" }
       },
       "additionalProperties": true
     },
+    "affinity_manual_epoch": { "type": "integer", "minimum": 0 },
     "downstream_keys": {
       "type": "array",
       "items": { "$ref": "#/$defs/downstreamKey" }
