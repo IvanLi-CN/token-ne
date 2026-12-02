@@ -3,6 +3,11 @@ import type { CreatedKey, DownstreamKey, KeyInput } from "../../features/keys/ap
 import type { Model, ModelInput, ModelUpdateInput } from "../../features/models/api";
 import type { RequestSummary } from "../../features/requests/api";
 import type {
+  CreatedSystemAPIKey,
+  SystemAPIKey,
+  SystemAPIKeyInput,
+} from "../../features/system-api-keys/api";
+import type {
   EgressProxy,
   EgressProxyInput,
   EgressProxyTestResult,
@@ -65,6 +70,7 @@ export interface DemoState {
   egressProxies: EgressProxy[];
   policies: UpstreamPolicy[];
   keys: DownstreamKey[];
+  systemAPIKeys: SystemAPIKey[];
   cores: CoresSnapshot;
   spool: Spool[];
   requests: RequestSummary[];
@@ -270,6 +276,51 @@ function buildKeys(now: number, variant: ShareState["data"]): DownstreamKey[] {
     },
   ];
   return variant === "sparse" ? rows.slice(0, 1) : rows;
+}
+
+function buildSystemAPIKeys(now: number, variant: ShareState["data"]): SystemAPIKey[] {
+  const rows: SystemAPIKey[] = [
+    {
+      id: fixtureId("system-api-key", 0),
+      name: "demo-scene-hub-companion",
+      scopes: ["upstreams:write", "upstreams:read", "models:fetch"],
+      created_at: iso(now - 30 * HOUR),
+      last_used_at: iso(now - 2 * HOUR),
+      revoked_at: null,
+    },
+    {
+      id: fixtureId("system-api-key", 1),
+      name: "demo-scene-retired",
+      scopes: ["upstreams:read"],
+      created_at: iso(now - 96 * HOUR),
+      last_used_at: null,
+      revoked_at: iso(now - 24 * HOUR),
+    },
+  ];
+  return variant === "sparse" ? rows.slice(0, 1) : rows;
+}
+
+export function createSystemAPIKey(
+  state: DemoState,
+  input: SystemAPIKeyInput,
+): CreatedSystemAPIKey {
+  const row: SystemAPIKey = {
+    id: `${fixturePrefix}-system-api-key-${Date.now()}`,
+    name: input.name,
+    scopes: input.scopes,
+    created_at: new Date().toISOString(),
+    last_used_at: null,
+    revoked_at: null,
+  };
+  state.systemAPIKeys = [row, ...state.systemAPIKeys];
+  return { ...row, key: `tn_demo_${Date.now().toString(36)}_only_once` };
+}
+
+export function revokeSystemAPIKey(state: DemoState, id: string): boolean {
+  const row = state.systemAPIKeys.find((item) => item.id === id);
+  if (!row) return false;
+  row.revoked_at = new Date().toISOString();
+  return true;
 }
 
 function buildRequests(now: number, variant: ShareState["data"]): RequestSummary[] {
@@ -485,6 +536,7 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState) {
     egressProxies: buildEgressProxies(now, share.data),
     policies: buildPolicies(upstreams, now),
     keys: buildKeys(now, share.data),
+    systemAPIKeys: buildSystemAPIKeys(now, share.data),
     cores,
     spool: buildSpool(cores.instances),
     requests: buildRequests(now, share.data),

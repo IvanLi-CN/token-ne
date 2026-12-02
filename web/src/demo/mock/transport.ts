@@ -7,6 +7,7 @@ import {
   createEgressProxy,
   createKey,
   createModel,
+  createSystemAPIKey,
   createUpstream,
   type DemoState,
   type DeployInput,
@@ -22,6 +23,7 @@ import {
   removeKey,
   removeModel,
   removeUpstream,
+  revokeSystemAPIKey,
   rollbackDeployment,
   rotateKey,
   setFeature,
@@ -162,6 +164,39 @@ const routes: Route[] = [
       });
       if (result.conflict) return failure(409, "revision_conflict", "设置已被其他管理员修改。");
       return { response: json(result.settings), label: "保存认证设置" };
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/system-api-keys$/,
+    handler: (state) => json({ data: state.systemAPIKeys }),
+  },
+  {
+    method: "POST",
+    pattern: /^\/system-api-keys$/,
+    handler: (state, call) => {
+      const body = (call.body ?? {}) as { name?: unknown; scopes?: unknown };
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const scopes = Array.isArray(body.scopes) ? body.scopes : [];
+      const valid = new Set(["upstreams:write", "upstreams:read", "models:fetch"]);
+      if (!name || scopes.length === 0 || scopes.some((scope) => !valid.has(String(scope)))) {
+        return failure(422, "validation_failed", "系统 API Key 参数无效。");
+      }
+      const created = createSystemAPIKey(state, {
+        name,
+        scopes: scopes as Array<"upstreams:write" | "upstreams:read" | "models:fetch">,
+      });
+      return { response: json(created, 201), label: `创建系统 API Key ${name}` };
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/system-api-keys\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      return revokeSystemAPIKey(state, id)
+        ? { response: new Response(null, { status: 204 }), label: `撤销系统 API Key ${id}` }
+        : notFound("系统 API Key");
     },
   },
   {
