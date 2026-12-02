@@ -959,11 +959,6 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 	if currentSeg != nil && currentSeg.Locked && (!sameBilling(currentSeg.Billing, b) || currentSeg.Locked != locked) && !confirm {
 		return ErrPriceProfileLocked
 	}
-	if currentSeg == nil {
-		if latest := latestSegment(raw); latest != nil && latest.Locked && !confirm {
-			return ErrPriceProfileLocked
-		}
-	}
 	if currentSeg != nil && sameBilling(currentSeg.Billing, b) && currentSeg.Locked == locked {
 		// No price change. Ensure the compatibility row exists for a new
 		// upstream override and stop without a new version.

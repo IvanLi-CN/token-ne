@@ -448,7 +448,10 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 				baselineBilling, baselineLocked = current.Billing, current.Locked
 				baselineFound = true
 			} else if latest := latestSegment(currentSegs); latest != nil {
-				baselineBilling, baselineLocked = latest.Billing, latest.Locked
+				baselineBilling = latest.Billing
+				if compatErr == nil {
+					baselineLocked = latest.Locked
+				}
 				baselineFound = true
 			}
 		}
