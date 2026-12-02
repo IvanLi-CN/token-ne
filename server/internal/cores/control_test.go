@@ -692,6 +692,10 @@ func TestSnapshotGenerationStableAcrossRestart(t *testing.T) {
 			return fakeRow{values: []any{2, 2, 1}}
 		case strings.Contains(q, "jsonb_agg"):
 			return fakeRow{values: []any{json.RawMessage(`[]`), json.RawMessage(`[]`), []byte(`[]`), json.RawMessage(`[]`)}}
+		case strings.Contains(q, "control_status->'features'"):
+			// A core registered before its first heartbeat declares nothing, which
+			// keeps every optional capability off.
+			return fakeRow{values: []any{json.RawMessage(`[]`)}}
 		}
 		return fakeRow{err: pgx.ErrNoRows}
 	}
@@ -935,6 +939,8 @@ func TestSnapshotHonoursStreamUsageInjectionSwitch(t *testing.T) {
 				return fakeRow{values: []any{2, 2, 1}}
 			case strings.Contains(q, "jsonb_agg"):
 				return fakeRow{values: []any{json.RawMessage(`[]`), json.RawMessage(`[]`), []byte(`[]`), json.RawMessage(`[]`)}}
+			case strings.Contains(q, "control_status->'features'"):
+				return fakeRow{values: []any{json.RawMessage(`[]`)}}
 			case strings.Contains(q, "stream_usage_injection") && stored != nil:
 				return fakeRow{values: []any{*stored}}
 			}

@@ -1,5 +1,6 @@
 import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
 import type { RequestSummary } from "../../features/requests/api";
+import { fixtureId } from "./state";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
 export type DemoInterval = keyof typeof intervalMs;
@@ -230,6 +231,7 @@ export function sources(rows: RequestSummary[]): UsageSource[] {
 
 export function requestDetail(row: RequestSummary) {
   const succeeded = row.outcome === "success";
+  const compressed = succeeded && row.upstream_id === fixtureId("upstream", 0);
   return {
     ...row,
     input_tokens: succeeded ? 256 : null,
@@ -240,8 +242,23 @@ export function requestDetail(row: RequestSummary) {
     attempt_duration_ms: succeeded ? 648 : null,
     upstream_ttfb_ms: succeeded ? 85 : null,
     upstream_duration_ms: succeeded ? 648 : null,
-    request_bytes: 2048,
-    response_bytes: succeeded ? 91_520 : 640,
+    request_bytes: succeeded ? 2_048 : 512,
+    response_bytes: succeeded ? 38_400 : 640,
+    request_bytes_downstream: succeeded ? 2_048 : 512,
+    request_bytes_decoded: compressed ? 6_144 : succeeded ? 2_048 : 512,
+    request_bytes_upstream: succeeded ? 2_048 : 512,
+    request_content_encoding_downstream: compressed ? "gzip" : "identity",
+    request_content_encoding_upstream: compressed ? "gzip" : "identity",
+    request_compression_algorithm: compressed ? "gzip" : "identity",
+    request_compression_mode: compressed ? "passthrough" : "identity",
+    request_compression_level: null,
+    request_body_rewritten: false,
+    response_bytes_upstream: succeeded ? 38_400 : 640,
+    response_bytes_decoded: compressed ? 91_520 : succeeded ? 38_400 : 640,
+    response_bytes_downstream: succeeded ? 38_400 : 640,
+    response_content_encoding_upstream: compressed ? "gzip" : "identity",
+    response_content_encoding_downstream: compressed ? "gzip" : "identity",
+    response_compression_mode: compressed ? "passthrough" : "identity",
     status_rewritten_from: row.http_status === 200 ? 429 : null,
     error_class: succeeded ? null : "upstream_http_error",
     error_code: succeeded ? null : "upstream_rate_limited",
