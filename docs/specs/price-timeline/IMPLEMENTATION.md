@@ -11,7 +11,7 @@
 ## Implementation Coverage
 
 - Requirement coverage: `REQ-PTL-001` 到 `REQ-PTL-010` 的实现映射如下。
-- `REQ-PTL-001` / `REQ-PTL-007`: `server/migrations/00029_price_timeline.sql` 新增时间轴、版本、区段与重算表；按 `price_revisions.created_at` 回填现有修订，首段前保留空洞；读取时合并相邻相同价格块，数据库保留原始修订边界。
+- `REQ-PTL-001` / `REQ-PTL-007`: `server/migrations/00030_price_timeline.sql` 新增时间轴、版本、区段与重算表；按 `price_revisions.created_at` 回填现有修订，首段前保留空洞；读取时合并相邻相同价格块，数据库保留原始修订边界。
 - `REQ-PTL-002`: `server/internal/store/timeline.go` 提供时间轴读取、版本发布、历史不可改写校验与当前区段兼容缓存同步；no-op 与 lock-only 保存不写版本、不 bump `pricing_version`、不排队重算。
 - `REQ-PTL-003`: `server/internal/store/usage_ingest.go` 严格以非空 `resolved_model` 作为计费模型，只有空值使用 `requested_model`；按 `occurred_at` 选择覆盖区段或全局区段，空洞保留未知费用，不丢弃事件；空 upstream 时间轴视为 tombstone，回落全局。
 - `REQ-PTL-004` / `REQ-PTL-010`: `server/internal/store/recalc.go` 实现批次、每模型任务、每区段结果、job 级游标恢复、取消/重试、租约/取消 fencing、每个 batch boundary 的 `pricing_version` 取代判断；job 终态写入审计事实。仅处理 `source='gateway'`。历史改写通过 `confirm_history=true` 显式放行，并强制排队重算。
