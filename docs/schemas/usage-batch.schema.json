@@ -286,6 +286,18 @@
               "affinity_source": { "enum": ["exact", "manual", "fault_failover", "temporary_failover"] }
             }
           }
+        },
+        {
+          "if": {
+            "required": ["affinity_source", "attempt_count"],
+            "properties": {
+              "affinity_source": { "enum": ["exact", "manual", "temporary_failover"] },
+              "attempt_count": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "then": {
+            "required": ["affinity_upstream_id"]
+          }
         }
       ]
     }

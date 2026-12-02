@@ -62,7 +62,7 @@
 - 已有精确桶且请求使用该桶完整成功时，控制面 MUST 只按节流更新 `last_used_at`；MUST NOT 改变目标或 generation。
 - 使用 fallback 的请求完整成功时，控制面 MUST 物化或确认对应精确桶，来源为 `manual_seed`，且 MUST 保留 fallback。
 - 请求使用 **Fresh assignment** 完整成功且不存在精确桶时：当前不存在 fallback MUST 创建 `automatic` 精确桶；存在 fallback 且本次目标等于 fallback 目标 MUST 创建 `manual_seed` 精确桶；存在 fallback 但本次目标不同 MUST NOT 创建或替换绑定，并返回 correction。
-- 请求使用 **Fault failover** 完整成功时：不存在精确桶 MUST 创建 `automatic` 精确桶；存在 `automatic` 精确桶且 epoch/generation 匹配时 MUST 替换目标并推进 generation；`manual_seed` 精确桶 MUST NOT 被该路径替换。
+- 请求使用 **Fault failover** 完整成功时：只能替换已存在且 epoch/generation 匹配的 `automatic` 精确桶，并推进 generation；精确桶已被清理、reset 或改绑时 MUST 拒绝该观察（`unknown_binding`/`stale_epoch`），MUST NOT 重建；`manual_seed` 精确桶 MUST NOT 被该路径替换。
 - **Temporary binding failure**、客户端取消、参数错误与上游 `4xx` MUST NOT 创建、替换或删除绑定。
 - Inputs: 终态结果、请求使用的上游、观察令牌、亲和来源。
 - Outputs: 新建、确认、替换或被拒绝的精确桶。

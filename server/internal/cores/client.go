@@ -168,10 +168,13 @@ func (c *Client) AffinityInvalidate(ctx context.Context, address, requestID stri
 	req.Header.Set("Content-Type", "application/json")
 	response, err := c.HTTP.Do(req)
 	if err != nil {
-		return errRetry
+		return err
 	}
 	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	if response.StatusCode >= 500 {
+		return errRetry
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return ErrInvalid
 	}

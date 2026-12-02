@@ -333,7 +333,7 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 	}
 	exact, e := scanAffinityBinding(tx.QueryRow(ctx, `select b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
  from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
- where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 for update`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID))
+ where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 for update of b`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID))
 	if e != nil {
 		return AffinityObserveResult{}, e
 	}
@@ -442,7 +442,7 @@ select downstream_key_id,prompt_cache_key,epoch,upstream_id,upstream_name,update
 from keys
 where $1::bool is null
    or (manual < $1)
-   or (manual = $1 and (last_used < $2 or (last_used = $2 and (downstream_key_id::uuid, prompt_cache_key) < ($3::uuid,$4))))
+   or (manual = $1 and (last_used < $2 or (last_used = $2 and (downstream_key_id::uuid, prompt_cache_key) > ($3::uuid,$4))))
 order by manual desc,last_used desc,downstream_key_id,prompt_cache_key
 limit $5`, boolCursor(cursor, c.Manual), c.LastUsed, uuidCursor(c.Key), c.Prompt, limit+1)
 	if e != nil {
@@ -457,23 +457,27 @@ limit $5`, boolCursor(cursor, c.Manual), c.LastUsed, uuidCursor(c.Key), c.Prompt
 		if e := rows.Scan(&row.Key.DownstreamKeyID, &row.Key.PromptCacheKey, &row.Epoch, &row.UpstreamID, &row.UpstreamName, &row.Updated, &row.LastUsed, &row.Manual); e != nil {
 			return AffinitySnapshotPage{}, e
 		}
-		if len(page.Keys) == limit {
+		if len(pageRows) == limit {
 			hasMore = true
 			break
 		}
-		k := AffinitySnapshotKey{AffinityKey: row.Key, Epoch: row.Epoch}
-		if row.UpstreamID != "" {
-			k.Fallback = &AffinityFallback{UpstreamID: row.UpstreamID, UpstreamName: row.UpstreamName, Updated: row.Updated}
-		}
-		k.Exacts, e = s.affinityBindings(ctx, row.Key)
-		if e != nil {
-			return AffinitySnapshotPage{}, e
-		}
-		page.Keys = append(page.Keys, k)
 		pageRows = append(pageRows, row)
 	}
 	if e := rows.Err(); e != nil {
 		return AffinitySnapshotPage{}, e
+	}
+	rows.Close()
+	bindings, e := s.affinityBindingsFor(ctx, pageRows)
+	if e != nil {
+		return AffinitySnapshotPage{}, e
+	}
+	for _, row := range pageRows {
+		k := AffinitySnapshotKey{AffinityKey: row.Key, Epoch: row.Epoch}
+		if row.UpstreamID != "" {
+			k.Fallback = &AffinityFallback{UpstreamID: row.UpstreamID, UpstreamName: row.UpstreamName, Updated: row.Updated}
+		}
+		k.Exacts = bindings[row.Key]
+		page.Keys = append(page.Keys, k)
 	}
 	if hasMore && len(pageRows) > 0 {
 		page.NextCursor = affinityCursorFor(pageRows[len(pageRows)-1])
@@ -534,6 +538,40 @@ func (s *Store) affinityBindings(ctx context.Context, key AffinityKey) ([]Affini
 			return nil, e
 		}
 		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// affinityBindingsFor loads the exact buckets for one snapshot page in a single
+// query. The page cursor is already closed before this runs, so it cannot hold a
+// pool connection while waiting for a second one.
+func (s *Store) affinityBindingsFor(ctx context.Context, page []affinitySnapshotRow) (map[AffinityKey][]AffinityBinding, error) {
+	out := make(map[AffinityKey][]AffinityBinding, len(page))
+	if len(page) == 0 {
+		return out, nil
+	}
+	downstream := make([]string, 0, len(page))
+	prompts := make([]string, 0, len(page))
+	for _, row := range page {
+		downstream = append(downstream, row.Key.DownstreamKeyID)
+		prompts = append(prompts, row.Key.PromptCacheKey)
+	}
+	rows, e := s.Pool.Query(ctx, `select b.downstream_key_id::text,b.prompt_cache_key,b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
+ from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
+ join unnest($1::uuid[],$2::text[]) as k(downstream_key_id,prompt_cache_key)
+   on b.downstream_key_id=k.downstream_key_id and b.prompt_cache_key=k.prompt_cache_key
+ order by b.downstream_key_id,b.prompt_cache_key,b.resolved_model_id`, downstream, prompts)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key AffinityKey
+		var b AffinityBinding
+		if e := rows.Scan(&key.DownstreamKeyID, &key.PromptCacheKey, &b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &b.Created, &b.Updated, &b.LastUsed); e != nil {
+			return nil, e
+		}
+		out[key] = append(out[key], b)
 	}
 	return out, rows.Err()
 }

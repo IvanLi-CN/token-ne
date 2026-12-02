@@ -233,14 +233,13 @@ function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
 
 export function ConversationCard({
   conversation,
-  sort,
 }: {
   conversation: LiveConversation;
-  sort: SortKey;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [affinityOpen, setAffinityOpen] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const recent = conversation.recent ?? [];
   const affinityKey =
     conversation.downstream_key_id && conversation.prompt_cache_key
@@ -289,6 +288,7 @@ export function ConversationCard({
             <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
               <Popover.Trigger asChild>
                 <Button
+                  ref={moreRef}
                   variant="secondary"
                   ghost
                   icon
@@ -304,6 +304,7 @@ export function ConversationCard({
                   className="conversation-actions-content"
                   align="end"
                   sideOffset={6}
+                  aria-label="会话操作"
                 >
                   <button
                     type="button"
@@ -347,7 +348,7 @@ export function ConversationCard({
           <dd>{displayMoney(conversation.cost_usd)}</dd>
         </div>
         <div>
-          <dt>{sort === "last_invocation" ? "最近调用" : "首末调用"}</dt>
+          <dt>首末调用</dt>
           <dd className="text-xs">
             {conversation.first_at ? displayTime(conversation.first_at) : "—"} ～{" "}
             {conversation.last_at ? displayTime(conversation.last_at) : "—"}
@@ -391,6 +392,7 @@ export function ConversationCard({
         promptCacheKey={conversation.prompt_cache_key}
         open={affinityOpen}
         onOpenChange={setAffinityOpen}
+        restoreFocusTo={moreRef}
       />
     </article>
   );
@@ -487,17 +489,12 @@ export function WorkingSetSection({
               {preview ? (
                 <div className="live-conversation-grid">
                   {shownConversations.map((conversation) => (
-                    <ConversationCard
-                      key={conversation.key}
-                      conversation={conversation}
-                      sort={sort}
-                    />
+                    <ConversationCard key={conversation.key} conversation={conversation} />
                   ))}
                 </div>
               ) : (
                 <ConversationList
                   conversations={shownConversations}
-                  sort={sort}
                   hasMore={conversations.payload?.has_more ?? false}
                   limit={limit}
                   onLoadMore={() => onLimit(Math.min(100, limit + 20))}

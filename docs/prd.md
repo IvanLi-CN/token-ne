@@ -633,12 +633,12 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 - 新增功能 `routing.conversation_affinity`，默认开启；core 通过 `/internal/v1/meta` 声明 `conversation_affinity`，控制面只对声明能力的实例下发 `features.conversation_affinity=true`。关闭后 core 停止缓存使用/更新、预热与 observe；控制面保留全部绑定、暂停保留清理与失效推送、拒绝人工写操作，GET 仍可只读；旧 core 继续按稳定上游顺序服务。
 - 亲和身份使用原始 `(downstream_key_id, prompt_cache_key)`；精确桶再附加解析后的系统模型 ID。`prompt_cache_key` 优先取请求体根字段，其次接受 `metadata.prompt_cache_key`、`metadata.sticky_key`、根 `sticky_key` 与 `x-sticky-key` 等别名/请求头；不接 `session_id`。core 把最终归一化值写入 `usage_events.prompt_cache_key` 与实时会话键，该值同时用于亲和匹配和实时重算；控制面与 core 之间传原始值，不传哈希；界面可使用当前算法版本的指纹。
-- 支持两级绑定：自动路由只写精确模型桶（首次完整成功）；会话级 fallback 只由人工绑定创建。精确桶优先于 fallback；人工 fallback 与 `manual_seed` 精确桶是硬约束：核心已缓存该绑定时，目标不可路由或本次尝试失败返回失败/`503`，不静默改路、不写绑定。
+- 支持两级绑定：自动路由只写精确模型桶（首次完整成功）；会话级 fallback 只由人工绑定创建。精确桶优先于 fallback；人工 fallback 与 `manual_seed` 精确桶是硬约束：核心已缓存该绑定时，目标不可路由返回 `503`；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不写绑定。
 - 人工绑定原子写 fallback 并把所有现有精确桶改为同一目标，标记 `manual_seed`；fallback 存在期间只有使用 fallback，或 fresh 成功且目标等于 fallback 目标的请求才物化 `manual_seed`；不同目标不得写绑定。清除 fallback 保留精确桶并转为自动；完整 reset 删除 fallback 与所有精确桶。
 - 有可用绑定时先尝试绑定目标；自动精确桶失败后按确定性亲和排序尝试剩余候选，最多 3 次。自动绑定目标不在候选集合时执行故障接管（fresh 选路，成功后换绑）；目标仍在候选但本次失败时只做临时失败切换，不改写绑定。
 - 有亲和键但没有可用绑定时使用确定性亲和排序做 fresh 分配；该排序必须跨 core、跨配置顺序稳定，只使用候选资格过滤后的上游，不引入权重或优先级。未启用亲和或没有亲和键时保持原有稳定上游顺序。
-- core 使用内存 LRU 缓存绑定（默认 10,000 个对话/16 MiB），miss 时调用内部 resolve；成功终态异步上报，控制面以 **Binding epoch** 与 **Binding generation** 做 CAS 写入；人工变更通过失效推送和 `affinity_manual_epoch` 配置传播。API 不可用时按 fresh 排序继续，不阻塞请求；若核心未解析到人工 fallback，记录 `affinity_manual_unknown`，且 fresh 目标与已存在 fallback 不同时不写绑定，采用 correction。
-- core 启动后异步预热有界绑定快照（人工绑定优先，自动绑定按最近使用，最多 10,000 条/16 MiB/5 秒），不阻塞 readiness；不落盘。API 在启动时不可用则缓存为空，恢复后重试。
+- core 使用内存 LRU 缓存绑定（默认 10,000 个会话-模型条目/16 MiB），miss 时调用内部 resolve；成功终态异步上报，控制面以 **Binding epoch** 与 **Binding generation** 做 CAS 写入；人工变更通过失效推送和 `affinity_manual_epoch` 配置传播。API 不可用时按 fresh 排序继续，不阻塞请求；resolve 失败且全局 `affinity_manual_epoch > 0` 时记录 `affinity_manual_unknown`。
+- core 启动后异步预热有界绑定快照（人工 fallback 优先，自动绑定按最近使用，最多 10,000 条/16 MiB/5 秒），只填充带精确桶的会话-模型条目，纯 fallback 会话保持惰性；不阻塞 readiness、不落盘。API 在启动时不可用则缓存为空，恢复后重试。
 - 功能开启时，自动精确桶 30 天未使用后清理；fallback 与 fallback 存在期间的 `manual_seed` 不自动清理，清除 fallback 后这些精确桶转为 `automatic` 并重新参与保留期；功能关闭时暂停清理。不把历史 `usage_events.prompt_cache_key` 回填为绑定。用量事件新增可空 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；Live 会话详情仅在存在归一化 `prompt_cache_key` 与下游 Key 时提供单会话人工绑定/清除/reset，无 key 时不显示亲和入口。
 - 亲和只作用于 `POST /v1/chat/completions` 与 `POST /v1/responses`；不改变候选资格、权限、计费、出站代理或重试预算，不引入账号池、健康评分、Redis、磁盘缓存、内容前缀或 `session_id` 兜底。
 - 不保存请求/响应正文；日志、指标与审计只使用原始下游 Key ID、模型名、上游 ID 和亲和指纹，不记录正文、密钥或下游 Key 明文。

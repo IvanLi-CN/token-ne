@@ -18,11 +18,11 @@
 | REQ-AFF-004 | 已实现 | 绑定/清除/reset 单事务、推进 epoch、写审计；人工目标不可路由时 core 直接 503。 |
 | REQ-AFF-005 | 已实现 | SHA-256 16 字节 `Affinity rank`；精确桶优先，剩余候选按 rank，人工目标为硬约束。 |
 | REQ-AFF-006 | 已实现 | 自动精确桶不可路由时 fault failover；目标可用但尝试失败记 temporary；manual/manual_seed 不切换。 |
-| REQ-AFF-007 | 已实现 | 10,000 条/16 MiB 有界 LRU；自动条目先淘汰、pinned 最后；命中 touch、字节预算、60s 负缓存、配置 epoch 清空。 |
+| REQ-AFF-007 | 已实现 | 10,000 个会话-模型条目/16 MiB 有界 LRU；自动条目先淘汰、pinned 最后；命中 touch、字节预算、60s 负缓存、配置 epoch 清空。 |
 | REQ-AFF-008 | 已实现 | resolve 500ms 超时、4,096 条/4 MiB 有界 observe 队列、异步 worker、correction 回写与控制面不可达降级。 |
 | REQ-AFF-009 | 已实现 | 启动/首次请求预热、10 页/5s/2s 预算、失败指数退避与恢复后重试、预热期间 epoch 变化中止。 |
-| REQ-AFF-010 | 已实现 | 人工操作推进 `affinity_manual_epoch`；控制面向已知 core 推送 invalidate，2s 超时、3 次重试与失败计数；core 处理 epoch/定向失效。 |
-| REQ-AFF-011 | 已实现 | resolve 失败 fresh 继续；observe 队列满/字节超限丢弃计数；`manual_unknown`、resolve 错误、observe 拒绝与缓存指标已暴露。 |
+| REQ-AFF-010 | 已实现 | 人工操作推进 `affinity_manual_epoch`；控制面只向正在服务且声明能力的 core 推送 invalidate，2s 超时、3 次尝试（2 次重试）与失败计数；core 处理 epoch/定向失效。 |
+| REQ-AFF-011 | 已实现 | resolve 失败 fresh 继续；observe 队列满/字节超限丢弃计数，传输失败/超时单独计数；`manual_unknown`、resolve 错误、observe 拒绝与缓存指标已暴露。 |
 | REQ-AFF-012 | 已实现 | 每日分轮清理 30 天 `automatic` 精确桶与 7 天 observe 幂等账本；fallback/manual_seed 不自动清理；上游删除自动桶可级联、人工引用返回 409。 |
 | REQ-AFF-013 | 已实现 | `routing.conversation_affinity` 默认启用；core `/meta` 声明能力；快照下发 feature 与 manual epoch；关闭时保留数据。 |
 | REQ-AFF-014 | 已实现 | `usage_events` 四列、摄入校验、请求详情与 Live 记录展示；缓存命中/负缓存/缺失、eviction、resolve 延迟、observe、预热耗时与失效推送指标已覆盖。 |

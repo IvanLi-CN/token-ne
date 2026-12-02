@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, atomic::Ordering};
 use token_ne_core::{
+    affinity::AffinityRuntime,
     config::{Config, ConfigCache, ValidationOptions},
     proxy::{body::RequestBody, routing, upstream},
     server::{ServerState, metrics_router, router},
@@ -21,6 +22,7 @@ const INSTANCE: &str = "0193f0c2-7b1a-7c3e-9f00-000000000002";
 fn fixture() -> Value {
     serde_json::from_str(include_str!("../../docs/fixtures/config.v1.json")).unwrap()
 }
+use uuid::Uuid;
 fn bytes(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).unwrap()
 }
@@ -478,6 +480,7 @@ async fn readiness_auth_catalog_and_error_priority() {
     assert_eq!(body["error"]["code"], "unknown_endpoint");
     assert_eq!(body["error"]["type"], "invalid_request_error");
 }
+
 #[tokio::test]
 async fn model_catalog_defaults_missing_created_at() {
     let s = state();

@@ -267,6 +267,11 @@ func (r *Registry) ObserveCoreConfig(core Core, source, signature string, overri
 func (r *Registry) ObserveAffinityInvalidate(result string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	switch result {
+	case "ok", "failed":
+	default:
+		result = "failed"
+	}
 	r.mutate("affinity_invalidate_total", labels("result", result), 1, false)
 }
 

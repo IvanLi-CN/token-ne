@@ -573,11 +573,12 @@ export interface ConversationAffinityDetail {
 }
 
 function affinityPath(key: ConversationAffinityKey, suffix = "") {
-  // `.` and `..` survive encodeURIComponent but are collapsed by URL parsing.
-  const prompt = encodeURIComponent(key.prompt_cache_key).replace(/^\.\.?$/, (segment) =>
-    segment.replace(/\./g, "%2E"),
-  );
-  return `/affinity-bindings/${encodeURIComponent(key.downstream_key_id)}/${prompt}${suffix}` as `/${string}`;
+  // WHATWG URL parsing collapses dot segments, including percent-encoded
+  // forms, so these keys cannot be represented as a path segment.
+  if (key.prompt_cache_key === "." || key.prompt_cache_key === "..") {
+    throw new Error("dot-only prompt cache keys cannot be addressed by path");
+  }
+  return `/affinity-bindings/${encodeURIComponent(key.downstream_key_id)}/${encodeURIComponent(key.prompt_cache_key)}${suffix}` as `/${string}`;
 }
 
 export const conversationAffinityApi = {

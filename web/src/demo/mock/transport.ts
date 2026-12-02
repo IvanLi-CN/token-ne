@@ -130,21 +130,18 @@ interface DemoAffinityDetail {
 const affinityMemory = new WeakMap<DemoState, Map<string, DemoAffinityDetail | null>>();
 
 function affinityPrompt(path: string) {
-  return decodeURIComponent(
-    affinityConversationPath(path).split("/").at(-1) ?? "demo-conversation",
-  );
+  return decodeURIComponent(path.split("/").at(-1) ?? "demo-conversation");
 }
 
-function affinityConversationPath(path: string) {
+function affinityMutationPath(path: string) {
   return path.replace(/\/(?:fallback|reset)$/, "");
 }
 
 function affinityIdentity(path: string) {
-  const normalized = affinityConversationPath(path);
-  const downstream = normalized.split("/")[2] ?? "demo-downstream";
+  const downstream = path.split("/")[2] ?? "demo-downstream";
   return {
     downstream_key_id: downstream,
-    prompt_cache_key_fingerprint: `fp-${downstream.slice(-4)}-${affinityPrompt(normalized).slice(-8)}`,
+    prompt_cache_key_fingerprint: `fp-${downstream.slice(-4)}-${affinityPrompt(path).slice(-8)}`,
   };
 }
 
@@ -225,9 +222,8 @@ function defaultAffinityDetail(state: DemoState, path: string): DemoAffinityDeta
 
 function affinityDetail(state: DemoState, path: string): DemoAffinityDetail | null {
   const memory = affinityMemory.get(state);
-  const normalized = affinityConversationPath(path);
-  if (memory?.has(normalized)) return memory.get(normalized) ?? null;
-  return defaultAffinityDetail(state, normalized);
+  if (memory?.has(path)) return memory.get(path) ?? null;
+  return defaultAffinityDetail(state, path);
 }
 
 function bindAffinity(state: DemoState, path: string, body: unknown) {
@@ -236,7 +232,7 @@ function bindAffinity(state: DemoState, path: string, body: unknown) {
     (candidate) => candidate.id === input.upstream_id && candidate.enabled,
   );
   if (!upstream) return failure(422, "upstream_unavailable", "目标上游不存在或已禁用。");
-  const normalized = affinityConversationPath(path);
+  const normalized = affinityMutationPath(path);
   const current = affinityDetail(state, normalized);
   const identity = affinityIdentity(normalized);
   const epoch = (current?.epoch ?? 0) + 1;
@@ -263,7 +259,7 @@ function bindAffinity(state: DemoState, path: string, body: unknown) {
 }
 
 function clearAffinityFallback(state: DemoState, path: string) {
-  const normalized = affinityConversationPath(path);
+  const normalized = affinityMutationPath(path);
   const current = affinityDetail(state, normalized);
   const detail: DemoAffinityDetail = {
     ...(current ?? { ...affinityIdentity(normalized), epoch: 0, fallback: null, bindings: [] }),
@@ -282,7 +278,7 @@ function clearAffinityFallback(state: DemoState, path: string) {
 }
 
 function resetAffinity(state: DemoState, path: string) {
-  const normalized = affinityConversationPath(path);
+  const normalized = affinityMutationPath(path);
   const current = affinityDetail(state, normalized);
   const detail = {
     ...affinityIdentity(normalized),

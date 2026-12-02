@@ -567,6 +567,7 @@ pub struct AffinityRuntime {
     resolve_errors: AtomicU64,
     manual_unknown: AtomicU64,
     observe_dropped: AtomicU64,
+    observe_failed: AtomicU64,
     observe_rejected: AtomicU64,
     prewarm_rows: AtomicU64,
     prewarm_failures: AtomicU64,
@@ -592,6 +593,7 @@ impl AffinityRuntime {
             resolve_errors: AtomicU64::new(0),
             manual_unknown: AtomicU64::new(0),
             observe_dropped: AtomicU64::new(0),
+            observe_failed: AtomicU64::new(0),
             observe_rejected: AtomicU64::new(0),
             prewarm_rows: AtomicU64::new(0),
             prewarm_failures: AtomicU64::new(0),
@@ -634,12 +636,21 @@ impl AffinityRuntime {
                                 fallback: response.fallback,
                                 exact: response.exact,
                             };
+                            if response.reason == "stale_epoch" {
+                                runtime.invalidate_key(&job.key);
+                            }
                             let ttl = resolution.is_empty().then_some(EMPTY_TTL);
                             runtime.store(job.key, resolution, ttl, epoch);
                         }
                     }
-                    Ok(Err(error)) => tracing::debug!(%error, "affinity observation deferred"),
-                    Err(_) => tracing::debug!("affinity observation timed out"),
+                    Ok(Err(error)) => {
+                        runtime.observe_failed.fetch_add(1, Ordering::Relaxed);
+                        tracing::debug!(%error, "affinity observation deferred");
+                    }
+                    Err(_) => {
+                        runtime.observe_failed.fetch_add(1, Ordering::Relaxed);
+                        tracing::debug!("affinity observation timed out");
+                    }
                 }
             }
         });
@@ -678,7 +689,7 @@ impl AffinityRuntime {
             })
             .unwrap_or((0, 0, 0, 0));
         format!(
-            "# TYPE token_ne_core_affinity_cache_entries gauge\ntoken_ne_core_affinity_cache_entries {size}\n# TYPE token_ne_core_affinity_cache_bytes gauge\ntoken_ne_core_affinity_cache_bytes {bytes}\n# TYPE token_ne_core_affinity_cache_evictions_total counter\ntoken_ne_core_affinity_cache_evictions_total {evictions}\n# TYPE token_ne_core_affinity_cache_pinned_evictions_total counter\ntoken_ne_core_affinity_cache_pinned_evictions_total {pinned_evictions}\n# TYPE token_ne_core_affinity_cache_hits_total counter\ntoken_ne_core_affinity_cache_hits_total {}\n# TYPE token_ne_core_affinity_negative_hits_total counter\ntoken_ne_core_affinity_negative_hits_total {}\n# TYPE token_ne_core_affinity_cache_misses_total counter\ntoken_ne_core_affinity_cache_misses_total {}\n# TYPE token_ne_core_affinity_resolve_duration_seconds gauge\ntoken_ne_core_affinity_resolve_duration_seconds {}\n# TYPE token_ne_core_affinity_resolve_errors_total counter\ntoken_ne_core_affinity_resolve_errors_total {}\n# TYPE token_ne_core_affinity_manual_unknown_total counter\ntoken_ne_core_affinity_manual_unknown_total {}\n# TYPE token_ne_core_affinity_observe_dropped_total counter\ntoken_ne_core_affinity_observe_dropped_total {}\n# TYPE token_ne_core_affinity_observe_rejected_total counter\ntoken_ne_core_affinity_observe_rejected_total {}\n# TYPE token_ne_core_affinity_observe_queued_bytes gauge\ntoken_ne_core_affinity_observe_queued_bytes {}\n# TYPE token_ne_core_affinity_prewarm_rows_total counter\ntoken_ne_core_affinity_prewarm_rows_total {}\n# TYPE token_ne_core_affinity_prewarm_failures_total counter\ntoken_ne_core_affinity_prewarm_failures_total {}\n# TYPE token_ne_core_affinity_prewarm_duration_seconds gauge\ntoken_ne_core_affinity_prewarm_duration_seconds {}\n",
+            "# TYPE token_ne_core_affinity_cache_entries gauge\ntoken_ne_core_affinity_cache_entries {size}\n# TYPE token_ne_core_affinity_cache_bytes gauge\ntoken_ne_core_affinity_cache_bytes {bytes}\n# TYPE token_ne_core_affinity_cache_evictions_total counter\ntoken_ne_core_affinity_cache_evictions_total {evictions}\n# TYPE token_ne_core_affinity_cache_pinned_evictions_total counter\ntoken_ne_core_affinity_cache_pinned_evictions_total {pinned_evictions}\n# TYPE token_ne_core_affinity_cache_hits_total counter\ntoken_ne_core_affinity_cache_hits_total {}\n# TYPE token_ne_core_affinity_negative_hits_total counter\ntoken_ne_core_affinity_negative_hits_total {}\n# TYPE token_ne_core_affinity_cache_misses_total counter\ntoken_ne_core_affinity_cache_misses_total {}\n# TYPE token_ne_core_affinity_resolve_duration_seconds gauge\ntoken_ne_core_affinity_resolve_duration_seconds {}\n# TYPE token_ne_core_affinity_resolve_errors_total counter\ntoken_ne_core_affinity_resolve_errors_total {}\n# TYPE token_ne_core_affinity_manual_unknown_total counter\ntoken_ne_core_affinity_manual_unknown_total {}\n# TYPE token_ne_core_affinity_observe_dropped_total counter\ntoken_ne_core_affinity_observe_dropped_total {}\n# TYPE token_ne_core_affinity_observe_failed_total counter\ntoken_ne_core_affinity_observe_failed_total {}\n# TYPE token_ne_core_affinity_observe_rejected_total counter\ntoken_ne_core_affinity_observe_rejected_total {}\n# TYPE token_ne_core_affinity_observe_queued_bytes gauge\ntoken_ne_core_affinity_observe_queued_bytes {}\n# TYPE token_ne_core_affinity_prewarm_rows_total counter\ntoken_ne_core_affinity_prewarm_rows_total {}\n# TYPE token_ne_core_affinity_prewarm_failures_total counter\ntoken_ne_core_affinity_prewarm_failures_total {}\n# TYPE token_ne_core_affinity_prewarm_duration_seconds gauge\ntoken_ne_core_affinity_prewarm_duration_seconds {}\n",
             self.cache_hits.load(Ordering::Relaxed),
             self.negative_hits.load(Ordering::Relaxed),
             self.cache_misses.load(Ordering::Relaxed),
@@ -686,6 +697,7 @@ impl AffinityRuntime {
             self.resolve_errors.load(Ordering::Relaxed),
             self.manual_unknown.load(Ordering::Relaxed),
             self.observe_dropped.load(Ordering::Relaxed),
+            self.observe_failed.load(Ordering::Relaxed),
             self.observe_rejected.load(Ordering::Relaxed),
             self.observe_bytes.load(Ordering::Relaxed),
             self.prewarm_rows.load(Ordering::Relaxed),
@@ -718,6 +730,15 @@ impl AffinityRuntime {
                 !keys.iter().any(|(downstream, prompt)| {
                     key.downstream_key_id == *downstream && key.prompt_cache_key == *prompt
                 })
+            });
+        }
+    }
+
+    fn invalidate_key(&self, key: &AffinityKey) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.retain(|candidate| {
+                candidate.downstream_key_id != key.downstream_key_id
+                    || candidate.prompt_cache_key != key.prompt_cache_key
             });
         }
     }
@@ -797,20 +818,20 @@ impl AffinityRuntime {
     /// stay lazy because the cache is keyed by a resolved model.
     pub async fn prewarm(self: Arc<Self>) {
         let started = Instant::now();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         let mut cursor = None;
         for _ in 0..10 {
-            if Instant::now() >= deadline {
+            if tokio::time::Instant::now() >= deadline {
                 self.finish_prewarm(started, true);
                 return;
             }
             let mut page = None;
             for attempt in 0..3 {
-                if Instant::now() >= deadline {
+                if tokio::time::Instant::now() >= deadline {
                     break;
                 }
-                page = tokio::time::timeout(
-                    Duration::from_secs(2),
+                page = tokio::time::timeout_at(
+                    deadline,
                     self.control.affinity_snapshot(cursor.as_deref()),
                 )
                 .await
@@ -818,6 +839,9 @@ impl AffinityRuntime {
                 .and_then(Result::ok)
                 .and_then(|value| serde_json::from_value::<SnapshotPage>(value).ok());
                 if page.is_some() {
+                    break;
+                }
+                if tokio::time::Instant::now() >= deadline {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(100 << attempt)).await;

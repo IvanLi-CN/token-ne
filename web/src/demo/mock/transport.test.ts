@@ -229,11 +229,22 @@ describe("demo mock transport", () => {
     const { state, restore } = install();
     const base = "/api/affinity-bindings/demo-key/demo-cache-0";
     const before = await (await fetch(base)).json();
+    const target = state.upstreams.find(
+      (upstream) => upstream.enabled && upstream.id !== before.fallback?.upstream_id,
+    );
+    const disabled = state.upstreams.find((upstream) => !upstream.enabled);
+    if (!target || !disabled) throw new Error("demo fixture lacks affinity upstreams");
+    const rejected = await fetch(`${base}/fallback`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ upstream_id: disabled.id }),
+    });
+    const fresh = await fetch("/api/affinity-bindings/demo-key/demo-cache-3");
     const bound = await (
       await fetch(`${base}/fallback`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ upstream_id: state.upstreams[0].id }),
+        body: JSON.stringify({ upstream_id: target.id }),
       })
     ).json();
     const afterBind = await (await fetch(base)).json();
@@ -241,8 +252,11 @@ describe("demo mock transport", () => {
     const reset = await (await fetch(`${base}/reset`, { method: "POST" })).json();
     restore();
 
+    expect(rejected.status).toBe(422);
+    expect(fresh.status).toBe(404);
     expect(bound.epoch).toBe(before.epoch + 1);
-    expect(bound.fallback.upstream_id).toBe(state.upstreams[0].id);
+    expect(bound.fallback.upstream_id).toBe(target.id);
+    expect(bound.bindings[0].upstream_id).toBe(target.id);
     expect(afterBind).toEqual(bound);
     expect(afterBind.prompt_cache_key_fingerprint).not.toBe("fp-fallback");
     expect(cleared.fallback).toBeNull();

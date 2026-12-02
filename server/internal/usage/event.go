@@ -254,13 +254,16 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 		}
 	}
 	if e.AffinitySource != nil && *e.AffinitySource == "disabled" && (e.AffinityEpoch != nil || e.AffinityGeneration != nil || e.AffinityUpstreamID != nil) {
-		return "affinity_policy", "disabled affinity must not carry epoch, generation or target"
+		return "affinity_source", "disabled affinity must not carry epoch, generation or target"
 	}
 	if e.AffinitySource != nil && *e.AffinitySource == "fresh" && (e.AffinityGeneration != nil || e.AffinityUpstreamID != nil) {
-		return "affinity_policy", "fresh affinity must not carry a generation or target"
+		return "affinity_source", "fresh affinity must not carry a generation or target"
 	}
 	if e.AffinityUpstreamID != nil && !affinitySourceIn(e.AffinitySource, "exact", "manual", "fault_failover", "temporary_failover") {
 		return "affinity_source", "must describe the affinity target"
+	}
+	if e.AttemptCount > 0 && e.AffinityUpstreamID == nil && affinitySourceIn(e.AffinitySource, "exact", "manual", "temporary_failover") {
+		return "affinity_upstream_id", "is required when an attempt used an affinity binding"
 	}
 	for _, v := range []struct {
 		name     string

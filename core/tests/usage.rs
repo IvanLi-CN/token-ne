@@ -125,16 +125,23 @@ fn assemble_omits_affinity_when_no_attempt_was_made() {
     let mut facts = facts();
     facts.attempts = 0;
     facts.outcome = Outcome::LocalError;
-    facts.affinity_epoch = Some(7);
     facts.affinity_generation = Some(3);
-    facts.affinity_source = Some(token_ne_core::affinity::Source::Exact);
+    facts.affinity_source = Some(token_ne_core::affinity::Source::Disabled);
     facts.affinity_upstream_id = Some("00000000-0000-0000-0000-0000000000a1".into());
 
     let event = assemble(&facts, "instance");
     assert_eq!(event.attempt_count, 0);
     assert_eq!(event.affinity_epoch, None);
     assert_eq!(event.affinity_generation, None);
-    assert_eq!(event.affinity_source, None);
+    assert_eq!(event.affinity_source.as_deref(), Some("disabled"));
+    assert_eq!(event.affinity_upstream_id, None);
+
+    facts.affinity_epoch = Some(7);
+    facts.affinity_source = Some(token_ne_core::affinity::Source::Exact);
+    let event = assemble(&facts, "instance");
+    assert_eq!(event.affinity_epoch, Some(7));
+    assert_eq!(event.affinity_source.as_deref(), Some("exact"));
+    assert_eq!(event.affinity_generation, None);
     assert_eq!(event.affinity_upstream_id, None);
 }
 

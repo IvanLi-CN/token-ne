@@ -231,16 +231,24 @@ impl ControlPlane {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request
+        let mut response = request
             .send()
             .await
             .map_err(|_| ConfigError("control.affinity".into()))?
             .error_for_status()
             .map_err(|_| ConfigError("control.affinity_status".into()))?;
-        response
-            .json()
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|_| ConfigError("control.affinity_body".into()))
+            .map_err(|_| ConfigError("control.affinity_body".into()))?
+        {
+            if body.len() + chunk.len() > (16 << 20) {
+                return Err(ConfigError("control.affinity_body_size".into()));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map_err(|_| ConfigError("control.affinity_body".into()))
     }
     pub async fn affinity_resolve(
         &self,

@@ -279,50 +279,117 @@ fn config_error_response(error: crate::config::ConfigError, request_id: &str) ->
     }
 }
 
-/// `PUT /internal/v1/config` applies a pushed snapshot atomically. The pull
-/// path shares the same parser, so a snapshot accepted here and one accepted
-/// there have identical semantics.
 /// Manual repair on the control plane bumps an epoch; older cores drop their
 /// cached bindings before serving the next request. `clear_all` is the fast
 /// path for a reset; otherwise only the listed keys are dropped.
 async fn invalidate_affinity(State(state): State<ServerState>, req: Request) -> Response {
+    let request_id = req
+        .headers()
+        .get("x-token-ne-request-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    if !canonical_uuid_v7(&request_id) {
+        return control_json_error(
+            &request_id,
+            StatusCode::BAD_REQUEST,
+            "malformed_request",
+            "request ID must be a UUIDv7",
+            Vec::new(),
+        );
+    }
+    if req
+        .headers()
+        .get("x-token-ne-protocol-version")
+        .and_then(|v| v.to_str().ok())
+        != Some("1")
+    {
+        return control_json_error(
+            &request_id,
+            StatusCode::CONFLICT,
+            "incompatible_version",
+            "protocol version must be 1",
+            Vec::new(),
+        );
+    }
     let body = match axum::body::to_bytes(req.into_body(), 64 << 10).await {
         Ok(body) => body,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+        Err(_) => {
+            return control_json_error(
+                &request_id,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "invalidation body exceeds 64 KiB",
+                Vec::new(),
+            );
+        }
     };
     let value: Value = match serde_json::from_slice::<Value>(&body) {
         Ok(value) if value.is_object() => value,
-        _ => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+        _ => {
+            return control_json_error(
+                &request_id,
+                StatusCode::BAD_REQUEST,
+                "malformed_request",
+                "invalidation body must be a JSON object",
+                Vec::new(),
+            );
+        }
     };
-    let manual_epoch = value
-        .get("manual_epoch")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let Some(manual_epoch) = value.get("manual_epoch").and_then(Value::as_u64) else {
+        return control_json_error(
+            &request_id,
+            StatusCode::BAD_REQUEST,
+            "malformed_request",
+            "manual_epoch must be a non-negative integer",
+            Vec::new(),
+        );
+    };
     let clear_all = value
         .get("clear_all")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let keys = value
-        .get("keys")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    Some((
-                        item.get("downstream_key_id")?.as_str()?.to_owned(),
-                        item.get("prompt_cache_key")?.as_str()?.to_owned(),
-                    ))
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let mut keys = Vec::new();
+    if let Some(items) = value.get("keys").and_then(Value::as_array) {
+        for item in items {
+            let Some(downstream) = item.get("downstream_key_id").and_then(Value::as_str) else {
+                return control_json_error(
+                    &request_id,
+                    StatusCode::BAD_REQUEST,
+                    "malformed_request",
+                    "keys[].downstream_key_id must be a string",
+                    Vec::new(),
+                );
+            };
+            let Some(prompt) = item.get("prompt_cache_key").and_then(Value::as_str) else {
+                return control_json_error(
+                    &request_id,
+                    StatusCode::BAD_REQUEST,
+                    "malformed_request",
+                    "keys[].prompt_cache_key must be a string",
+                    Vec::new(),
+                );
+            };
+            keys.push((downstream.to_owned(), prompt.to_owned()));
+        }
+    }
+    if !clear_all && keys.is_empty() {
+        return control_json_error(
+            &request_id,
+            StatusCode::BAD_REQUEST,
+            "malformed_request",
+            "clear_all or at least one key is required",
+            Vec::new(),
+        );
+    }
     if let Some(runtime) = &state.affinity {
         runtime.invalidate(manual_epoch, clear_all, &keys);
     }
     StatusCode::NO_CONTENT.into_response()
 }
-
+/// `PUT /internal/v1/config` applies a pushed snapshot atomically. The pull
+/// path shares the same parser, so a snapshot accepted here and one accepted
+/// there have identical semantics.
 async fn apply_config(State(state): State<ServerState>, req: Request) -> Response {
     let request_id = req
         .headers()

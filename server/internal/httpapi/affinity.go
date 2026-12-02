@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -28,6 +29,15 @@ func (a *API) invalidateAffinity(ctx context.Context, key store.AffinityKey, cle
 
 func (a *API) affinityAdmin() store.AffinityAdmin {
 	return a.repo.(store.AffinityAdmin)
+}
+
+func (a *API) affinityBefore(w http.ResponseWriter, r *http.Request, key, prompt string) (store.AffinityDetail, bool) {
+	before, e := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	if e != nil && !errors.Is(e, store.ErrNotFound) {
+		storageError(w, r, e, "")
+		return store.AffinityDetail{}, false
+	}
+	return before, true
 }
 
 func affinityPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
@@ -84,13 +94,21 @@ func (a *API) bindAffinityFallback(w http.ResponseWriter, r *http.Request) {
 	}
 	fingerprint := store.AffinityFingerprint(key, prompt)
 	audit := auditFor(r, "affinity.bind", "affinity_binding", fingerprint)
-	before, _ := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	before, ok := a.affinityBefore(w, r, key, prompt)
+	if !ok {
+		return
+	}
 	audit.Payload, _ = json.Marshal(map[string]any{
 		"upstream_id": body.UpstreamID, "epoch_before": before.Epoch,
 		"epoch_after": before.Epoch + 1, "binding_count": len(before.Bindings),
 	})
 	v, e := a.affinityAdmin().BindAffinityFallback(r.Context(), key, prompt, body.UpstreamID, audit)
 	if e != nil {
+		var field *store.FieldError
+		if errors.As(e, &field) && field.Path == "upstream_id" {
+			fail(w, r, 422, "upstream_unavailable", "target upstream is unavailable", detail("upstream_id", field.Reason))
+			return
+		}
 		storageError(w, r, e, "upstream_id")
 		return
 	}
@@ -105,7 +123,10 @@ func (a *API) clearAffinityFallback(w http.ResponseWriter, r *http.Request) {
 	}
 	fingerprint := store.AffinityFingerprint(key, prompt)
 	audit := auditFor(r, "affinity.clear_fallback", "affinity_binding", fingerprint)
-	before, _ := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	before, ok := a.affinityBefore(w, r, key, prompt)
+	if !ok {
+		return
+	}
 	audit.Payload, _ = json.Marshal(map[string]any{
 		"epoch_before": before.Epoch, "epoch_after": before.Epoch + 1,
 		"upstream_id": nil, "binding_count": len(before.Bindings),
@@ -126,7 +147,10 @@ func (a *API) resetAffinity(w http.ResponseWriter, r *http.Request) {
 	}
 	fingerprint := store.AffinityFingerprint(key, prompt)
 	audit := auditFor(r, "affinity.reset", "affinity_binding", fingerprint)
-	before, _ := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	before, ok := a.affinityBefore(w, r, key, prompt)
+	if !ok {
+		return
+	}
 	audit.Payload, _ = json.Marshal(map[string]any{
 		"epoch_before": before.Epoch, "epoch_after": before.Epoch + 1,
 		"upstream_id": nil, "binding_count": len(before.Bindings),

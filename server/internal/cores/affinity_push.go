@@ -40,7 +40,8 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 		return
 	}
 	rows, err := r.database().Query(ctx, `select address from core_instances
- where pruned_at is null and state not in ('pruned','pruning') and address <> ''
+ where pruned_at is null and state in ('running','draining','stopping') and address <> ''
+   and coalesce(control_status->'features','[]'::jsonb) ? 'conversation_affinity'
  order by id`)
 	if err != nil {
 		slog.Warn("affinity invalidate core list failed", "error", err)
@@ -84,6 +85,10 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 					return
 				}
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					failed.Store(true)
+					return
+				}
+				if errors.Is(err, ErrInvalid) {
 					failed.Store(true)
 					return
 				}

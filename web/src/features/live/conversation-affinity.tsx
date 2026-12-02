@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Unlink } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type RefObject, useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Alert, Button, Spinner, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
@@ -22,11 +22,13 @@ export function ConversationAffinityDialog({
   promptCacheKey,
   open,
   onOpenChange,
+  restoreFocusTo,
 }: {
   downstreamKeyId?: string | null;
   promptCacheKey?: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  restoreFocusTo?: RefObject<HTMLElement | null>;
 }) {
   const [resetOpen, setResetOpen] = useState(false);
   const [bindOpen, setBindOpen] = useState(false);
@@ -124,8 +126,8 @@ export function ConversationAffinityDialog({
         : error
           ? "亲和操作失败。"
           : null;
-  const errorMessage = messageOf(mutationError ?? detail.error);
-  const mutationErrorMessage = messageOf(mutationError);
+  const errorMessage = messageOf(activeError ?? detail.error);
+  const mutationErrorMessage = messageOf(activeError);
   const data = detail.data;
   const pending = bind.isPending || clear.isPending || reset.isPending;
 
@@ -133,7 +135,13 @@ export function ConversationAffinityDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="fixed inset-y-0 right-0 z-[90] w-full max-w-[620px] overflow-y-auto border-l border-border bg-surface px-5 py-6 text-fg shadow-xl sm:px-6">
+        <Dialog.Content
+          className="fixed inset-y-0 right-0 z-[90] w-full max-w-[620px] overflow-y-auto border-l border-border bg-surface px-5 py-6 text-fg shadow-xl sm:px-6"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            restoreFocusTo?.current?.focus();
+          }}
+        >
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <Dialog.Title className="text-xl">会话亲和</Dialog.Title>
@@ -173,7 +181,10 @@ export function ConversationAffinityDialog({
               />
               <ConfirmDialog
                 open={bindOpen}
-                onOpenChange={setBindOpen}
+                onOpenChange={(next) => {
+                  if (next) bind.reset();
+                  setBindOpen(next);
+                }}
                 title="绑定对话到上游"
                 description="绑定会覆盖该对话所有模型的精确桶，并把 fallback 固定到所选上游。"
                 confirmLabel="绑定"
@@ -270,7 +281,10 @@ export function ConversationAffinityDialog({
                 <div className="flex flex-wrap gap-2">
                   <ConfirmDialog
                     open={bindOpen}
-                    onOpenChange={setBindOpen}
+                    onOpenChange={(next) => {
+                      if (next) bind.reset();
+                      setBindOpen(next);
+                    }}
                     title="绑定对话到上游"
                     description="绑定会覆盖该对话所有模型的精确桶，并把 fallback 固定到所选上游。"
                     confirmLabel="绑定"
@@ -285,7 +299,10 @@ export function ConversationAffinityDialog({
                   />
                   <ConfirmDialog
                     open={clearOpen}
-                    onOpenChange={setClearOpen}
+                    onOpenChange={(next) => {
+                      if (next) clear.reset();
+                      setClearOpen(next);
+                    }}
                     title="清除会话 fallback"
                     description="清除 fallback 会保留现有精确桶；这些绑定会转为自动来源并继续参与保留期。"
                     confirmLabel="清除 fallback"
@@ -304,7 +321,10 @@ export function ConversationAffinityDialog({
                   />
                   <ConfirmDialog
                     open={resetOpen}
-                    onOpenChange={setResetOpen}
+                    onOpenChange={(next) => {
+                      if (next) reset.reset();
+                      setResetOpen(next);
+                    }}
                     title="重置会话亲和"
                     description="删除 fallback 与全部模型级绑定，下一次调用从零开始。"
                     confirmLabel="重置"

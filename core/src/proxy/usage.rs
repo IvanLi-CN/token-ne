@@ -102,9 +102,10 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
             f.egress_proxy_id.clone(),
         )
     });
-    // Affinity facts describe the first upstream attempt. A local error that
-    // never reached an upstream must not claim a target or generation.
+    // The source is known even when a local error prevents the first attempt;
+    // disabled in particular must survive because it wins over "no key".
     let affinity = f.attempts > 0;
+    let affinity_source = f.affinity_source.map(|source| source.as_str().to_owned());
     UsageEvent {
         event_id: Uuid::now_v7().to_string(),
         request_id: f.request_id.clone(),
@@ -113,11 +114,9 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         core_instance: instance.into(),
         downstream_key_id: f.downstream_key_id.clone(),
         prompt_cache_key: f.prompt_cache_key.clone(),
-        affinity_epoch: affinity.then_some(f.affinity_epoch).flatten(),
+        affinity_epoch: f.affinity_epoch,
         affinity_generation: affinity.then_some(f.affinity_generation).flatten(),
-        affinity_source: affinity
-            .then(|| f.affinity_source.map(|source| source.as_str().to_owned()))
-            .flatten(),
+        affinity_source,
         affinity_upstream_id: affinity.then(|| f.affinity_upstream_id.clone()).flatten(),
         upstream_id: f.upstream_id.clone(),
         egress_mode: egress.as_ref().map(|(mode, _)| (*mode).to_owned()),

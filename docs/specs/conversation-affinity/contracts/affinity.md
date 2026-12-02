@@ -47,7 +47,7 @@ create table conversation_affinity_bindings (
   requested_model text not null,
   upstream_id uuid not null references upstreams(id) on delete restrict,
   source text not null check (source in ('automatic', 'manual_seed')),
-  generation bigint not null default 1,
+  generation bigint not null default 1 check (generation > 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   last_used_at timestamptz not null default now(),
@@ -56,9 +56,10 @@ create table conversation_affinity_bindings (
     references conversation_affinity_epochs(downstream_key_id, prompt_cache_key) on delete cascade
 );
 
-create index conversation_affinity_bindings_retention
-  on conversation_affinity_bindings (last_used_at)
-  where source = 'automatic';
+create index conversation_affinity_bindings_upstream
+  on conversation_affinity_bindings (upstream_id);
+create index conversation_affinity_bindings_last_used
+  on conversation_affinity_bindings (last_used_at desc);
 ```
 
 ### 1.4 `conversation_affinity_observations`
@@ -234,11 +235,11 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
       ]
     }
   ],
-  "next_cursor": "string|null"
+  "next_cursor": ""
 }
 ```
 
-只读；不写库。单页响应必须受 16 MiB 上限约束；超出时服务端必须缩小页并返回 `next_cursor`。分页不是事务一致快照；预热期间的变更由后续失效推送、配置 epoch 或下一次 resolve/observe 收敛。
+`next_cursor` 始终是字符串，空串表示没有下一页。只读；不写库。单页响应必须受 16 MiB 上限约束；超出时服务端必须缩小页并返回 `next_cursor`。分页不是事务一致快照；预热期间的变更由后续失效推送、配置 epoch 或下一次 resolve/observe 收敛。
 
 ### 3.4 `PUT /internal/v1/affinity/invalidate`
 
@@ -373,9 +374,9 @@ fingerprint_v1(downstream_key_id, prompt_cache_key) =
 
 ## 7. Core 缓存
 
-- 键：`(downstream_key_id, prompt_cache_key)`；值：epoch、fallback、按 `resolved_model_id` 索引的精确桶。
-- resolve 结果只替换 fallback、epoch 与本次 `resolved_model_id` 的精确桶，不得清空该亲和键下其他模型的精确桶；`stale_epoch` 或 `clear_all` 才清空整个键，`model_key=null` 的失效清空整个键。
-- 容量：默认 10,000 个键或 16 MiB，按插入/访问顺序 LRU 淘汰。
+- 缓存条目键：`(downstream_key_id, prompt_cache_key, resolved_model_id)`；每个条目保存 epoch、fallback 与该模型的精确桶。一个会话可有多个模型条目。
+- resolve 结果只替换 fallback、epoch 与本次 `resolved_model_id` 的条目；`stale_epoch` 或 `clear_all` 才清空该亲和键下所有模型条目。
+- 容量：默认 10,000 个会话-模型条目或 16 MiB，按插入/访问顺序 LRU 淘汰。
 - 负缓存：按 `(downstream_key_id, prompt_cache_key, resolved_model_id)` 缓存“无精确桶”结果 60 秒；`stale_epoch`、`generation_conflict` 与 correction 必须立即覆盖或删除缓存项。
 - 不落盘、不写 spool、不进入配置快照。
 - 功能关闭时保留内容但不读取、不更新、不预热。

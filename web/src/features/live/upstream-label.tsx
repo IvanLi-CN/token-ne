@@ -38,7 +38,10 @@ export function UpstreamChip({
   label?: string;
 }) {
   return (
-    <span className="upstream-chip" title={`${label}：${upstreamLabel(id, name)}`}>
+    <span
+      className="upstream-chip"
+      title={name ? `${label}：${name}（${id ?? "—"}）` : `${label}：${upstreamLabel(id, name)}`}
+    >
       <Server size={12} aria-hidden="true" />
       <span className="upstream-chip-label">{upstreamLabel(id, name)}</span>
     </span>

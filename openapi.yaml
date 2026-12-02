@@ -474,12 +474,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConversationAffinityDetail"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
         "500":
@@ -4922,11 +4926,11 @@ components:
           description: 用量事件来源。`gateway` 表示网关实时上报；历史导入为 `<source-prefix>-<源标识>`（例如 `codex-monitor-proxy`）。
         prompt_cache_key:
           type: [string, "null"]
-          description: 下游请求携带的缓存提示键，仅用于实时会话聚合；不是正文。
+          description: 下游请求携带的缓存提示键，用于实时会话聚合与会话亲和键；去除首尾空白、空串归一化为 null、超长截断 256 字符；不是正文。
         affinity_source:
           type: [string, "null"]
           enum: [fresh, exact, manual, fault_failover, temporary_failover, disabled, null]
-          description: 首次尝试使用的亲和来源；无亲和键或旧事件为空。
+          description: 终态时使用的亲和来源；功能关闭一律为 disabled（即使请求没有亲和键），否则无亲和键或旧事件为空；temporary_failover 表示首次使用的精确桶在本次请求中失败后切换。
         affinity_epoch:
           type: [integer, "null"]
           minimum: 0

@@ -342,8 +342,8 @@ Idempotency-Key: <batch_id>
 
 - `POST /internal/v1/affinity/resolve`：只读查询一个原始 `(downstream_key_id, prompt_cache_key, resolved_model_id)` 的 fallback 与精确桶。请求/响应上限 8 KiB，core 端超时默认 500ms。
 - `POST /internal/v1/affinity/observe`：上报一次完整终态成功。控制面按 `(epoch, generation)` CAS；拒绝时返回当前快照供 core 覆盖缓存。observe 的 `request_id` 是 core 为本次 observation 生成的幂等标识，不得复用下游客户端 `x-request-id`；控制面可接受 1–128 字符并派生内部存储键。core 必须以有界异步队列发送（默认 4,096 条/4 MiB），不得阻塞请求；失败或队列满时丢弃并计数，不做无限重试。
-- `GET /internal/v1/affinity/snapshot?cursor=&limit=`：预热只读快照；每页最多 1,000 个亲和键、响应最多 16 MiB；人工 fallback 优先，自动桶按 `last_used_at` 降序。预热总预算 5 秒、单页传输超时 2 秒，失败按指数退避重试并在恢复后继续，不阻塞 readiness。
-- `PUT /internal/v1/affinity/invalidate`：控制面推送部分键或 `clear_all` 失效；请求体最多 64 KiB，超时 2 秒，控制面最多重试 3 次；core 在配置 `affinity_manual_epoch` 变化时也必须清空缓存。
+- `GET /internal/v1/affinity/snapshot?cursor=&limit=`：预热只读快照；每页最多 1,000 个亲和键、响应最多 16 MiB；人工 fallback 优先，自动桶按 `last_used_at` 降序。预热只填充带精确桶的会话-模型条目，纯 fallback 保持惰性；总预算 5 秒、单页传输超时 2 秒，失败按指数退避重试并在恢复后继续，不阻塞 readiness。
+- `PUT /internal/v1/affinity/invalidate`：控制面只向正在服务且声明 `conversation_affinity` 的实例推送部分键或 `clear_all` 失效；请求体最多 64 KiB，超时 2 秒，最多尝试 3 次（2 次重试）；core 在配置 `affinity_manual_epoch` 变化时也必须清空缓存。
 
 控制面只对声明该能力的实例下发 `features.conversation_affinity=true`；未声明的实例收到 `false`，继续按原有稳定候选顺序服务。功能关闭时 core 保留缓存但停止使用/更新、预热与亲和 observe；用量事件仍记录 `affinity_source=disabled`。
 

@@ -96,7 +96,7 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       upstream_id: upstream?.id ?? null,
       upstream_name: upstream?.name ?? null,
       downstream_key_id: key?.id ?? null,
-      prompt_cache_key: index % 4 === 0 ? null : `demo-scene-cache-${index % 9}`,
+      prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 9}`,
       source: instance?.id ?? fixtureId("core", 0),
       egress_mode: upstream?.egress_proxy_id ? "proxy" : "direct",
       egress_proxy_id: upstream?.egress_proxy_id ?? null,
@@ -311,9 +311,9 @@ function makeRouting(records: LiveRecord[], state: DemoState, preset: string): R
         state:
           preset === "egress-degraded" && candidateIndex === 0
             ? "proxy_unavailable"
-            : candidateIndex === 2
-              ? "disabled"
-              : "available",
+            : candidate.enabled
+              ? "available"
+              : "disabled",
         selected: candidateIndex === 0,
         attempt: 1,
         reason:
@@ -486,6 +486,7 @@ function makeSummary(
   now: number,
   empty: boolean,
   activeCount: number,
+  keyedActiveCount: number,
 ): LiveSummaryPayload {
   const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
   const requests = empty ? 0 : Math.round(1_840 * scale);
@@ -532,7 +533,7 @@ function makeSummary(
     active: {
       inflight: activeCount,
       queued: empty ? 0 : 1,
-      parallel_conversations: empty ? 0 : Math.max(1, activeCount),
+      parallel_conversations: empty ? 0 : keyedActiveCount,
     },
     comparisons: {
       requests: empty ? null : 0.042,
@@ -603,6 +604,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
         now,
         fixture.records.length === 0,
         fixture.active.records.length,
+        fixture.active.records.filter((record) => record.prompt_cache_key).length,
       );
     case "live.active":
       return fixture.active;
@@ -773,7 +775,17 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
               | Record<string, unknown>
               | undefined
           )?.range as string | undefined) ?? "today";
-        frame("live.summary", "live", makeSummary(summaryRange, at, empty, empty ? 0 : 6));
+        frame(
+          "live.summary",
+          "live",
+          makeSummary(
+            summaryRange,
+            at,
+            empty,
+            empty ? 0 : 6,
+            empty ? 0 : fixture.active.records.filter((record) => record.prompt_cache_key).length,
+          ),
+        );
         const conversationLimit =
           (
             options.topics.find((topic) => topic.name === "live.conversations")?.params as

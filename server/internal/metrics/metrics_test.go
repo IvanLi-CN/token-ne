@@ -84,6 +84,13 @@ func TestObserveAffinityInvalidateIsConcurrentSafe(t *testing.T) {
 		wait.Go(func() { r.ObserveAffinityInvalidate("ok") })
 	}
 	wait.Wait()
+	page := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	r.Handler("secret", &staticSource{})(page, req)
+	if !strings.Contains(page.Body.String(), `token_ne_affinity_invalidate_total{result="ok"} 100`) {
+		t.Fatalf("affinity invalidation counter lost updates: %s", page.Body.String())
+	}
 }
 
 type staticSource struct{ cores []Core }
