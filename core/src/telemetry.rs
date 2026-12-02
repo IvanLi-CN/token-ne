@@ -61,7 +61,8 @@ pub fn metrics(state: &CoreState) -> String {
         state.route_table_absent_total.load(Ordering::Relaxed)
     ) + &endpoint_metrics(state)
         + &format!(
-            "# TYPE token_ne_core_spool_bytes gauge\ntoken_ne_core_spool_bytes {}\n# TYPE token_ne_core_spool_unacked_events gauge\ntoken_ne_core_spool_unacked_events {}\n# TYPE token_ne_core_spool_oldest_unacked_seconds gauge\ntoken_ne_core_spool_oldest_unacked_seconds {}\n# TYPE token_ne_core_spool_dropped_total counter\ntoken_ne_core_spool_dropped_total {}\n# TYPE token_ne_core_usage_send_total counter\ntoken_ne_core_usage_send_total{{result=\"accepted\"}} {}\ntoken_ne_core_usage_send_total{{result=\"retry\"}} {}\ntoken_ne_core_usage_send_total{{result=\"rejected\"}} {}\n# TYPE token_ne_core_usage_replayed_total counter\ntoken_ne_core_usage_replayed_total {}\n",
+            "# TYPE token_ne_core_spool_attached gauge\ntoken_ne_core_spool_attached {}\n# TYPE token_ne_core_spool_bytes gauge\ntoken_ne_core_spool_bytes {}\n# TYPE token_ne_core_spool_unacked_events gauge\ntoken_ne_core_spool_unacked_events {}\n# TYPE token_ne_core_spool_oldest_unacked_seconds gauge\ntoken_ne_core_spool_oldest_unacked_seconds {}\n# TYPE token_ne_core_spool_dropped_total counter\ntoken_ne_core_spool_dropped_total {}\n# TYPE token_ne_core_usage_send_total counter\ntoken_ne_core_usage_send_total{{result=\"accepted\"}} {}\ntoken_ne_core_usage_send_total{{result=\"retry\"}} {}\ntoken_ne_core_usage_send_total{{result=\"rejected\"}} {}\n# TYPE token_ne_core_usage_replayed_total counter\ntoken_ne_core_usage_replayed_total {}\n",
+            u8::from(state.spool_attached()),
             spool.bytes,
             spool.unacked_events,
             spool.oldest_unacked_seconds.unwrap_or(0),
@@ -93,7 +94,68 @@ pub enum PullResult {
     Applied,
     Unchanged,
     Unavailable,
-    Rejected,
+    Rejected(u16),
+}
+
+/// The configuration a core starts with. Every failed pull is logged with its
+/// category and falls back to the local encrypted cache.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupConfig {
+    ControlPlane,
+    Override,
+    Cached,
+    None,
+}
+
+/// Reports a pull outcome as a log reason, or `None` when the pull succeeded.
+fn pull_failure(result: Result<PullResult, ConfigError>) -> Option<String> {
+    match result {
+        Ok(PullResult::Applied) | Ok(PullResult::Unchanged) => None,
+        Ok(PullResult::Unavailable) => Some("unavailable".into()),
+        Ok(PullResult::Rejected(status)) => Some(format!("rejected status={status}")),
+        Err(error) => Some(format!("error={error}")),
+    }
+}
+
+/// Acquires the first configuration before the data plane starts. A rejected or
+/// errored pull must never be swallowed: it is logged and, when no snapshot is
+/// applied, the signed cache is tried before the instance reports not ready.
+pub async fn acquire_initial_config(
+    state: &CoreState,
+    control: Option<&ControlPlane>,
+) -> StartupConfig {
+    if state.override_active() {
+        if state.load_override().is_err() {
+            tracing::warn!("manual override invalid; readiness unavailable");
+            return StartupConfig::None;
+        }
+        return StartupConfig::Override;
+    }
+    let failed = match control {
+        Some(control) => pull_failure(control.pull(state).await),
+        None => Some("no control plane configured".into()),
+    };
+    let Some(reason) = failed else {
+        return StartupConfig::ControlPlane;
+    };
+    tracing::warn!(%reason, "configuration pull failed");
+    if state.snapshot().is_some() {
+        return StartupConfig::ControlPlane;
+    }
+    match state.load_cache() {
+        Ok(true) => {
+            tracing::warn!(%reason, "using cached configuration");
+            StartupConfig::Cached
+        }
+        Ok(false) => {
+            tracing::warn!(%reason, "no configuration cache configured; readiness unavailable");
+            StartupConfig::None
+        }
+        Err(_) => {
+            tracing::warn!(%reason, "no usable configuration cache; readiness unavailable");
+            StartupConfig::None
+        }
+    }
 }
 impl ControlPlane {
     pub fn new(base: &str, token: String) -> Result<Self, ConfigError> {
@@ -156,7 +218,7 @@ impl ControlPlane {
                 {
                     PullResult::Unchanged
                 } else {
-                    PullResult::Rejected
+                    PullResult::Rejected(304)
                 },
             ),
             200 => {
@@ -195,7 +257,7 @@ impl ControlPlane {
                 Ok(PullResult::Applied)
             }
             500..=599 => Ok(PullResult::Unavailable),
-            _ => Ok(PullResult::Rejected),
+            status => Ok(PullResult::Rejected(status)),
         }
     }
     pub async fn heartbeat(&self, state: &CoreState) -> Result<(), ConfigError> {
@@ -229,10 +291,16 @@ impl ControlPlane {
                     // 删除 override 后也要重新取得完整控制面配置。
                     if state.override_active() { if state.load_override().is_err() {tracing::warn!("manual override reload failed");} }
                     else {
-                        match self.pull(&state).await {
-                            Ok(PullResult::Unavailable) if state.snapshot().is_none()=> {if state.load_cache().is_err() {tracing::warn!("configuration cache unavailable");}},
-                            Err(_)=>tracing::warn!("configuration pull rejected"),
-                            _=>{},
+                        if let Some(reason) = pull_failure(self.pull(&state).await) {
+                            if state.snapshot().is_none() {
+                                match state.load_cache() {
+                                    Ok(true) => tracing::warn!(%reason, "configuration pull failed; using cached configuration"),
+                                    Ok(false) => tracing::warn!(%reason, "configuration pull failed; no configuration cache configured"),
+                                    Err(_) => tracing::warn!(%reason, "configuration pull failed; no usable configuration cache"),
+                                }
+                            } else {
+                                tracing::warn!(%reason, "configuration pull failed; keeping the applied configuration");
+                            }
                         }
                     }
                     if self.heartbeat(&state).await.is_err() {tracing::warn!("control heartbeat unavailable");}

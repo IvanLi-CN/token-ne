@@ -21,6 +21,7 @@ type LiveInstance struct {
 	Revision        *int64
 	HeartbeatAt     *time.Time
 	LiveSupported   bool
+	SpoolAttached   *bool
 	SpoolUnacked    *int64
 	SpoolBytes      *int64
 	OldestUnackedAt *time.Time
@@ -32,6 +33,7 @@ type LiveInstance struct {
 func (s *Store) LiveInstances(ctx context.Context) ([]LiveInstance, error) {
 	rows, err := s.Pool.Query(ctx, `select i.id::text,i.address,i.state,i.weight,i.config_revision_applied,i.last_heartbeat_at,
  coalesce(i.control_status->'features' ? 'live_snapshot', false),
+ (i.control_status->'spool'->>'attached')::boolean,
  nullif(i.control_status->'spool'->>'unacked_events','')::bigint,
  nullif(i.control_status->'spool'->>'bytes','')::bigint,
  nullif(i.control_status->'spool'->>'oldest_unacked_at','')::timestamptz
@@ -42,7 +44,7 @@ func (s *Store) LiveInstances(ctx context.Context) ([]LiveInstance, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveInstance, error) {
 		var v LiveInstance
 		err := row.Scan(&v.ID, &v.Address, &v.State, &v.Weight, &v.Revision, &v.HeartbeatAt,
-			&v.LiveSupported, &v.SpoolUnacked, &v.SpoolBytes, &v.OldestUnackedAt)
+			&v.LiveSupported, &v.SpoolAttached, &v.SpoolUnacked, &v.SpoolBytes, &v.OldestUnackedAt)
 		if v.HeartbeatAt != nil {
 			u := v.HeartbeatAt.UTC()
 			v.HeartbeatAt = &u

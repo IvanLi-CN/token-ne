@@ -294,7 +294,9 @@ Idempotency-Key: <batch_id>
     },
     "last_controlled_at": "2026-11-21T09:00:00Z",
     "inflight": 7,
+    "requests_total": 128,
     "spool": {
+      "attached": true,
       "bytes": 104857600,
       "unacked_events": 1200,
       "oldest_unacked_at": "2026-11-21T09:50:00Z",
@@ -309,6 +311,10 @@ Idempotency-Key: <batch_id>
 ```
 
 `GET /internal/v1/status` 返回与心跳 `payload` 完全相同的字段集合。心跳间隔为 10 秒；连续 3 次未收到心跳视为超时并告警，但不得自动删除状态目录。控制面排水时轮询 `inflight` 和 `spool.unacked_events`。
+
+`spool.attached` 表示实例已打开私有 spool 并挂载用量观察者；未挂载的实例不得接流量。滚动升级中旧 core 不发送该字段，控制面必须容忍缺失。
+
+`requests_total` 是实例启动以来处理的数据面请求数；旧 core 同样可以缺失。控制面从该字段导出逐实例请求计数，供“有流量但未入库”类告警使用。
 
 ### `GET /internal/v1/status`
 

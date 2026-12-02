@@ -4,6 +4,7 @@ usage spool 是单个 core 实例私有的追加式本地日志，只保存用�
 
 ## 所有权
 
+- core 在绑定数据面监听前打开 spool 并挂载用量观察者；挂载不依赖启动时是否存在配置快照，因此任何能接流量的实例都已在记账。
 - 每个实例拥有 `CORE_STATE_DIR/spool/`。
 - 只有该实例的 core 进程读写；控制面不挂载核心状态目录用于读取 spool。
 - API 容器不挂载核心状态目录；宿主机备份由外部工具执行，不经过控制面解析。
@@ -25,6 +26,7 @@ usage spool 是单个 core 实例私有的追加式本地日志，只保存用�
 
 1. 请求终态生成 usage event。
 2. core 先追加到 spool；写入是异步旁路，不阻塞代理响应。
+   - 追加失败（磁盘、容量、单事件超限）不得阻塞或中断代理响应；每条未进入 spool 的事件计入 `spool.dropped_total` 并记录 WARN。
 3. core 按 `batch_max_events`、请求体上限和时间窗口组批，POST `/internal/v1/usage/batch`。
 4. 控制面用 PostgreSQL 事务写入并以 `event_id` 幂等；提交后返回 `202`。
 5. core 收到 `202` 后推进 `last_ack_seq` 和连续 `processed_seq`，原子写 `ack.json`，再删除完全确认的段。
@@ -61,12 +63,14 @@ usage spool 是单个 core 实例私有的追加式本地日志，只保存用�
 - 第一期固定 `spool_format_version=1`；所有第一期 core 版本必须能读取 v1。
 - 未来改变记录格式必须提升版本，并先完成 drain 或显式迁移；控制面不做文件迁移。
 - 默认 `max_bytes=8 GiB`、`max_age_hours=24`、`segment_bytes=64 MiB`、`min_free_bytes=1 GiB` 或磁盘 5% 取较大值。
+- 启动时先用上述默认限额打开；首次成功应用配置后收敛为快照中的 `usage.spool.*`，无需重启。
 - 容量不足时优先删除已确认/已丢弃段，再删除最旧未处理段并增加 `spool_dropped_total`；代理请求不被阻塞。
 
 ## 观测
 
 heartbeat 和 status 暴露：
 
+- `spool.attached`
 - `spool.bytes`
 - `spool.unacked_events`
 - `spool.oldest_unacked_at`
@@ -75,6 +79,7 @@ heartbeat 和 status 暴露：
 
 控制面指标：
 
+- `token_ne_core_spool_attached`
 - `token_ne_core_spool_bytes`
 - `token_ne_core_spool_unacked_events`
 - `token_ne_core_spool_oldest_unacked_seconds`

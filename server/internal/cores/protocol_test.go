@@ -71,6 +71,28 @@ func TestSchemaForPicksTheNewestSharedShape(t *testing.T) {
 	}
 }
 
+func TestStatusAcceptsAnUnknownSpoolAttachmentDuringRollout(t *testing.T) {
+	now := statusTime()
+	status := statusWith(SchemaCurrent)
+	if err := status.Validate(now); err != nil {
+		t.Fatalf("status without attached rejected: %v", err)
+	}
+	detached := false
+	status.Spool.Attached = &detached
+	if err := status.Validate(now); err != nil {
+		t.Fatalf("detached spool rejected: %v", err)
+	}
+}
+
+func TestStatusRejectsNegativeRequestsTotal(t *testing.T) {
+	status := statusWith(SchemaCurrent)
+	negative := int64(-1)
+	status.RequestsTotal = &negative
+	if err := status.Validate(statusTime()); err == nil {
+		t.Fatal("negative requests_total was accepted")
+	}
+}
+
 // Both generations must pass the admission gate while a deployment is mixed.
 func TestBothGenerationsAreCompatible(t *testing.T) {
 	for _, tc := range []struct {

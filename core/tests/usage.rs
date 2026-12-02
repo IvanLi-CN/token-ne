@@ -1,7 +1,11 @@
+use std::sync::Arc;
 use std::time::Duration;
 use token_ne_core::proxy::commit::{ForwardingFacts, Outcome};
 use token_ne_core::proxy::usage::UsageEvent;
 use token_ne_core::proxy::usage::assemble;
+use token_ne_core::spool::Spool;
+use token_ne_core::state::{CoreState, StateOptions};
+use token_ne_core::usage_client;
 
 fn event() -> UsageEvent {
     let fixture: serde_json::Value =
@@ -237,4 +241,39 @@ fn usage_event_serializes_prompt_cache_key_only_when_present() {
     event.prompt_cache_key = None;
     let value = serde_json::to_value(&event).unwrap();
     assert!(value.get("prompt_cache_key").is_none());
+}
+
+#[test]
+fn observer_records_usage_before_any_config_is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let spool = Arc::new(Spool::open_default(dir.path()).unwrap());
+    let state = CoreState::new(
+        "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
+        StateOptions::default(),
+    );
+    state.attach_spool(spool.clone());
+    assert!(state.spool_attached());
+    state.count_request("/v1/chat/completions");
+    assert_eq!(state.status()["requests_total"].as_u64(), Some(1));
+    assert_eq!(state.status()["spool"]["attached"], true);
+    assert!(token_ne_core::telemetry::metrics(&state).contains("token_ne_core_spool_attached 1"));
+
+    let observer = usage_client::observer(state.instance_id.clone(), spool.clone());
+    observer(&facts());
+    assert_eq!(spool.unacked().unwrap(), 1);
+}
+
+#[test]
+fn spool_append_failure_counts_a_dropped_event() {
+    let dir = tempfile::tempdir().unwrap();
+    // One byte of budget makes every event exceed the spool.
+    let spool = Arc::new(Spool::open_with_limits(dir.path(), 1, 1, 24, 0).unwrap());
+    let state = CoreState::new(
+        "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
+        StateOptions::default(),
+    );
+    state.attach_spool(spool.clone());
+    let observer = usage_client::observer(state.instance_id.clone(), spool.clone());
+    observer(&facts());
+    assert_eq!(spool.stats().unwrap().dropped_total, 1);
 }

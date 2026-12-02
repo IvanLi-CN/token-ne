@@ -122,6 +122,7 @@ func (t *fakeTx) QueryRow(c context.Context, q string, a ...any) pgx.Row {
 
 type fakeDocker struct {
 	starts, stops, removes, pulls, inspects int
+	onStart                                 func(string)
 	ensureErr, inspectErr, pullErr          error
 	inspectFailures                         int
 	image                                   Image
@@ -151,7 +152,13 @@ func (d *fakeDocker) Create(_ context.Context, s ContainerSpec) (Container, erro
 	d.created = append(d.created, s)
 	return Container{ID: "created"}, nil
 }
-func (d *fakeDocker) Start(context.Context, string) error               { d.starts++; return nil }
+func (d *fakeDocker) Start(_ context.Context, id string) error {
+	d.starts++
+	if d.onStart != nil {
+		d.onStart(id)
+	}
+	return nil
+}
 func (d *fakeDocker) Stop(context.Context, string, time.Duration) error { d.stops++; return nil }
 func (d *fakeDocker) Remove(context.Context, string, bool) error        { d.removes++; return d.removeErr }
 func (d *fakeDocker) List(context.Context) ([]Container, error)         { return d.containers, nil }
