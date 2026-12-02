@@ -54,6 +54,7 @@ export function MarketView({
       const id = requestId.current + 1;
       requestId.current = id;
       setLoading(true);
+      setData(null);
       setError(null);
       try {
         const result = await runtime.hub.market({ search: query, page }, { force });

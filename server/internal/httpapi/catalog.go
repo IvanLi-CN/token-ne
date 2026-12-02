@@ -526,5 +526,8 @@ func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream) ([]stor
 		seen[item.ID] = true
 		models = append(models, store.CatalogModel{ID: item.ID, Object: item.Object, OwnedBy: item.OwnedBy, ProviderCreated: item.Created})
 	}
+	if len(payload.Data) > 0 && len(models) == 0 {
+		return nil, fmt.Errorf("upstream catalog response has no usable model id")
+	}
 	return models, nil
 }

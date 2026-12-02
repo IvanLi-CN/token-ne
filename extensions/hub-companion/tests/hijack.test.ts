@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HijackStore, type CompanionRuntime } from "../src/userscript/app";
 import {
   hijackConfigProblem,
+  installHubCreateKeyHijack,
   listingFromCreateButton,
   listingFromProvider,
 } from "../src/userscript/hub-hijack";
@@ -25,6 +26,42 @@ function buttonWithFiber(fiber: unknown): Element {
 }
 
 describe("HUB create-key click hijack", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("blocks modified clicks before HUB can create an unassociated key", () => {
+    const captured: { listener: ((event: MouseEvent) => void) | null } = { listener: null };
+    const fakeDocument = {
+      addEventListener: vi.fn((type: string, handler: (event: MouseEvent) => void) => {
+        if (type === "click") captured.listener = handler;
+      }),
+      removeEventListener: vi.fn(),
+    };
+    vi.stubGlobal("document", fakeDocument);
+    const hijack = new HijackStore();
+    const runtime = { hijack } as unknown as CompanionRuntime;
+    const cleanup = installHubCreateKeyHijack(runtime);
+    const preventDefault = vi.fn();
+    const stopImmediatePropagation = vi.fn();
+    const button = { closest: () => button };
+    if (!captured.listener) throw new Error("missing click listener");
+    captured.listener({
+      button: 0,
+      metaKey: true,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: button,
+      preventDefault,
+      stopImmediatePropagation,
+    } as unknown as MouseEvent);
+    expect(preventDefault).toHaveBeenCalled();
+    expect(stopImmediatePropagation).toHaveBeenCalled();
+    expect(hijack.get().message).toContain("组合键");
+    cleanup();
+  });
+
   it("reads the model-scoped provider card from the nearest React fiber", () => {
     const button = buttonWithFiber({
       memoizedProps: {},

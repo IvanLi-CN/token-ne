@@ -56,12 +56,22 @@ function abortError(message: string): Error {
   return error;
 }
 
+function withResolvers<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 /** token-ne only: cross-origin request with an explicit Authorization header. */
 export const gmTransport: HttpTransport = (request: HttpRequest) => {
   if (typeof GM_xmlhttpRequest !== "function") {
     return Promise.reject(new Error("当前脚本管理器未提供 GM_xmlhttpRequest，无法访问 token-ne。"));
   }
-  const { promise, resolve, reject } = Promise.withResolvers<HttpResponse>();
+  const { promise, resolve, reject } = withResolvers<HttpResponse>();
   try {
     GM_xmlhttpRequest({
       method: request.method,

@@ -389,6 +389,31 @@ describe("Companion create retry safety", () => {
       hubRequests.filter((request) => graphqlRequest(request).query.includes("createAPIKey")),
     ).toHaveLength(1);
   });
+
+  it("rejects a second create while the first is in flight", async () => {
+    let createCalls = 0;
+    const { companion } = setup({
+      hub: {
+        createKey: (variables) => {
+          createCalls += 1;
+          return jsonResponse(200, {
+            data: {
+              createAPIKey: {
+                id: "key-1",
+                key: "hub-llm-secret",
+                name: String(inputRecord(variables).name ?? "token-ne/created"),
+              },
+            },
+          });
+        },
+      },
+    });
+    companion.selectListing(listing, "p1", ["gpt-4o"]);
+    const first = companion.createKeyAndPin();
+    await expect(companion.createKeyAndPin()).rejects.toMatchObject({ kind: "conflict" });
+    await first;
+    expect(createCalls).toBe(1);
+  });
 });
 
 describe("Companion import flow", () => {
@@ -442,6 +467,28 @@ describe("Companion import flow", () => {
     await companion.abandon();
     expect(store.getState()).toBeNull();
     expect(hubRequests).toHaveLength(0);
+  });
+
+  it("refuses to import over a pending cleanup", async () => {
+    const { companion, store } = setup({
+      hub: {
+        pinProfile: () => jsonResponse(500, { error: "pin failed" }),
+        archiveKeys: () => jsonResponse(500, { error: "archive failed" }),
+      },
+    });
+    companion.selectListing(listing, "p1", ["gpt-4o"]);
+    await expect(companion.createKeyAndPin()).rejects.toBeInstanceOf(Error);
+    expect(store.getState()?.stage).toBe("needs_cleanup");
+    await expect(
+      companion.importKey({
+        keyId: "existing-1",
+        keyName: "existing-key",
+        projectId: "p1",
+        plaintext: "imported-secret",
+        listing: null,
+      }),
+    ).rejects.toMatchObject({ kind: "validation" });
+    expect(store.getState()?.stage).toBe("needs_cleanup");
   });
 });
 

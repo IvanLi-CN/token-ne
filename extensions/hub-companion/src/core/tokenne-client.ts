@@ -44,6 +44,7 @@ export interface CreateUpstreamInput {
   source: UpstreamSourceInput;
   base_url?: string;
   enabled?: boolean;
+  wire_protocol?: "openai_chat_completions" | "openai_responses" | null;
   egress_proxy_id?: string | null;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
@@ -284,6 +285,7 @@ export class TokenNeClient {
       models: input.models,
       source: input.source,
     };
+    if (input.wire_protocol !== undefined) body.wire_protocol = input.wire_protocol;
     if (input.egress_proxy_id !== undefined) body.egress_proxy_id = input.egress_proxy_id;
     if (input.connect_timeout_ms !== undefined) body.connect_timeout_ms = input.connect_timeout_ms;
     if (input.first_byte_timeout_ms !== undefined) {

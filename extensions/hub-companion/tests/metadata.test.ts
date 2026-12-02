@@ -18,7 +18,7 @@ describe("userscript metadata", () => {
     expect(MATCHES).toEqual(["https://hub.linux.do/*"]);
     expect(metadata).toContain("// @match        https://hub.linux.do/*");
     expect(metadata).toContain("// @connect      token.example.com");
-    expect(metadata).not.toContain("@connect *");
+    expect(metadata).not.toMatch(/\/\/ @connect\s+\*/);
     expect(metadata).toContain(`// @version      ${"0.1.0"}`);
     expect(metadata).toContain("// @run-at       document-idle");
     expect(metadata).toContain("// @noframes");

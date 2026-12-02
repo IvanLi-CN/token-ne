@@ -43,11 +43,14 @@ export interface ImportRequest {
   listing: HubListing | null;
 }
 
+export type WireProtocol = "openai_chat_completions" | "openai_responses";
+
 export interface UpstreamHandoffDraft {
   name: string;
   base_url: string;
   enabled: boolean;
   models: ModelBinding[];
+  wire_protocol?: WireProtocol | null;
   egress_proxy_id?: string | null;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
@@ -64,6 +67,7 @@ function asCompanionError(error: unknown, source: "hub" | "tokenne" | "flow"): C
 export class Companion {
   /** Planned name of an in-flight create; kept across retries so a timed-out create is not duplicated. */
   private pendingKeyName: string | null = null;
+  private creating = false;
 
   constructor(private readonly deps: CompanionDeps) {}
 
@@ -89,17 +93,29 @@ export class Companion {
   }
 
   selectListing(listing: HubListing, projectId: string, modelIds: string[]): void {
-    this.pendingKeyName = null;
     this.dispatch({ type: "SELECT_LISTING", listing, projectId, modelIds });
+    this.pendingKeyName = null;
   }
 
   /** Ends a flow that holds no unarchived script-created Key. */
   reset(): void {
-    this.pendingKeyName = null;
     this.dispatch({ type: "RESET" });
+    this.pendingKeyName = null;
   }
 
   async createKeyAndPin(): Promise<void> {
+    if (this.creating) {
+      throw new CompanionError("flow", "conflict", "HUB LLM Key 创建已在进行中，请等待当前请求完成。");
+    }
+    this.creating = true;
+    try {
+      await this.createKeyAndPinUnlocked();
+    } finally {
+      this.creating = false;
+    }
+  }
+
+  private async createKeyAndPinUnlocked(): Promise<void> {
     this.guardWrite("创建 HUB LLM Key");
     const state = this.deps.store.getState();
     if (!state || state.stage !== "selected") {
@@ -137,7 +153,7 @@ export class Companion {
     }
     if (this.deps.store.getState() !== state) {
       this.pendingKeyName = null;
-      await this.archiveWithOutcome(
+      await this.archiveDetached(
         created.id,
         created.name,
         "流程在 Key 创建期间已更改，已归档新建的 HUB LLM Key。",
@@ -192,8 +208,15 @@ export class Companion {
   async importKey(input: ImportRequest): Promise<void> {
     this.guardWrite("导入 HUB LLM Key");
     const state = this.deps.store.getState();
-    if (state && retainsPlaintext(state)) {
-      throw new CompanionError("flow", "validation", "当前流程仍有未清除的 Key 明文，请先结束当前流程。");
+    if (
+      state &&
+      (retainsPlaintext(state) || state.stage === "failed" || state.stage === "needs_cleanup")
+    ) {
+      throw new CompanionError(
+        "flow",
+        "validation",
+        "当前流程仍有未清除的 Key 明文或未完成的清理，请先结束当前流程。",
+      );
     }
     const key: FlowKey = {
       id: input.keyId.trim(),
@@ -348,6 +371,7 @@ export class Companion {
           model_id: binding.modelId,
           enabled: true,
         })),
+        wire_protocol: draft.wire_protocol,
         egress_proxy_id: draft.egress_proxy_id,
         connect_timeout_ms: draft.connect_timeout_ms,
         first_byte_timeout_ms: draft.first_byte_timeout_ms,
@@ -443,6 +467,9 @@ export class Companion {
     if (state?.stage === "failed") {
       const key = state.retained.key;
       if (!key) throw new CompanionError("flow", "validation", "当前流程没有可归档的 Key。");
+      if (!state.archiveRequired || key.imported) {
+        throw new CompanionError("flow", "validation", "当前流程没有待归档的脚本创建 Key。");
+      }
       await this.archiveWithOutcome(key.id, key.name, "重试归档脚本创建的 HUB LLM Key。");
       return;
     }
@@ -462,6 +489,21 @@ export class Companion {
         keyName,
         reason: `${reason} 但归档失败：${mapped.message}。请在 HUB 中人工归档该 Key。`,
       });
+    }
+  }
+
+  /** Archive after the flow state has already moved away; report failures without dispatching. */
+  private async archiveDetached(keyId: string, keyName: string, reason: string): Promise<void> {
+    this.pendingKeyName = null;
+    try {
+      await this.deps.hub.archiveKeys([keyId]);
+    } catch (error) {
+      const mapped = asCompanionError(error, "hub");
+      throw new CompanionError(
+        "hub",
+        "server",
+        `${reason} 但归档失败：${mapped.message}。请在 HUB 中人工归档 Key ${keyName}（${keyId}）。`,
+      );
     }
   }
 }

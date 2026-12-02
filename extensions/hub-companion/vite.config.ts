@@ -32,7 +32,7 @@ const updateUrl = process.env.USCRIPT_UPDATE_URL?.trim();
 const banner = renderMetadata({
   version: scriptVersion,
   tokenneOrigin,
-  ...(updateUrl ? { updateUrl, downloadUrl: process.env.USCRIPT_DOWNLOAD_URL?.trim() ?? updateUrl } : {}),
+  ...(updateUrl ? { updateUrl, downloadUrl: process.env.USCRIPT_DOWNLOAD_URL?.trim() || updateUrl } : {}),
 });
 
 /** The minifier strips comments, so the metadata banner is prepended post-chunk. */

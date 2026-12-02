@@ -299,7 +299,7 @@ System API Key：
 3. Key 绑定创建时的管理员；列表显示名称、scopes、创建时间、最后使用时间与撤销状态。
 4. 撤销立即生效；撤销后 Bearer 返回 `401`。
 
-Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验；Bearer 写请求仍要求 JSON 内容类型、CSRF 无关的显式头、速率限制与审计。
+Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`。不得授予设置、认证、用户管理、核心控制或下游 Key 权限。Bearer 请求不需要同源 `Origin` 校验；Bearer 写请求仍要求 JSON 内容类型、CSRF 无关的显式头与审计；当前管理 API 未内置限流。
 
 实现上，有效 `System API Key` 的 Bearer 请求必须在 Origin 校验之前识别，豁免 MUST 覆盖 `/api/upstreams` 和 `/api/upstreams/models/fetch`。系统 API Key 管理端点继续使用管理员会话 Cookie 与现有同源校验。Bearer 鉴权 MUST NOT 复用 `protect` 的 Cookie 读取路径，也不得让系统 API Key 获得管理员会话的全部权限。
 

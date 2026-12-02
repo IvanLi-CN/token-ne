@@ -214,7 +214,7 @@ export function installHubCreateKeyHijack(runtime: CompanionRuntime): () => void
   }
 
   const onClick = (event: MouseEvent): void => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.button !== 0) return;
     const target = event.target;
     if (!target || typeof (target as Element).closest !== "function") return;
     const button = (target as Element).closest<Element>(CREATE_KEY_SELECTOR);
@@ -224,6 +224,15 @@ export function installHubCreateKeyHijack(runtime: CompanionRuntime): () => void
     // create an unassociated HUB LLM Key while we explain a local problem.
     event.preventDefault();
     event.stopImmediatePropagation();
+
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      showProblem(runtime, {
+        message: "已阻止组合键创建 HUB LLM Key。",
+        recovery: "请使用普通左键点击创建按钮，以便 HUB Companion 接管整个流程。",
+        tab: "market",
+      });
+      return;
+    }
 
     const listing = listingFromCreateButton(button);
     if (!listing) {

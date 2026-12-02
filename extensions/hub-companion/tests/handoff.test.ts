@@ -21,6 +21,7 @@ function fakeWindow() {
   const popup = {
     closed: false,
     focus: vi.fn(),
+    close: vi.fn(),
     postMessage: vi.fn(),
   };
   const pageWindow = {
@@ -33,8 +34,12 @@ function fakeWindow() {
   return {
     popup,
     pageWindow: pageWindow as unknown as Window,
-    emit: (data: unknown, origin = "https://token.example.com") => {
-      listener?.({ origin, source: popup, data } as unknown as MessageEvent);
+    emit: (
+      data: unknown,
+      origin = "https://token.example.com",
+      source: MessageEventSource = popup as unknown as MessageEventSource,
+    ) => {
+      listener?.({ origin, source, data } as unknown as MessageEvent);
     },
   };
 }
@@ -137,6 +142,7 @@ describe("HubHandoff", () => {
         base_url: "https://hub.linux.do",
         enabled: true,
         models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+        wire_protocol: "openai_responses",
         egress_proxy_id: null,
       },
     });
@@ -146,6 +152,7 @@ describe("HubHandoff", () => {
       base_url: "https://hub.linux.do",
       enabled: true,
       models: [{ upstreamModelId: "gpt-4o", modelId: "gpt-4o" }],
+      wire_protocol: "openai_responses",
       egress_proxy_id: null,
       connect_timeout_ms: undefined,
       first_byte_timeout_ms: undefined,
@@ -179,5 +186,26 @@ describe("HubHandoff", () => {
       expect.objectContaining({ type: "hub-companion:canceled", handoff: id }),
       "https://token.example.com",
     );
+  });
+
+  it("ignores ready messages from the wrong origin, source, or handoff id", async () => {
+    const fake = fakeWindow();
+    const companion = fakeCompanion();
+    const handoff = new HubHandoff({
+      pageWindow: fake.pageWindow,
+      companion: companion.companion,
+      origin: () => "https://token.example.com",
+    });
+    handoff.open();
+    const url = (fake.pageWindow.open as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    const id = new URL(url).searchParams.get("hub_handoff");
+    fake.emit({ type: "token-ne:hub-ready", handoff: id }, "https://evil.example.com");
+    fake.emit({ type: "token-ne:hub-ready", handoff: id }, "https://token.example.com", {} as MessageEventSource);
+    fake.emit({ type: "token-ne:hub-ready", handoff: "other-id" });
+    expect(fake.popup.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "hub-companion:prefill" }),
+      expect.anything(),
+    );
+    await handoff.cancel();
   });
 });

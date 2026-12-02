@@ -34,7 +34,7 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
 
   const hostMismatch = (() => {
     try {
-      return new URL(runtimeOrigin).host !== new URL(runtime.buildOrigin).host;
+      return new URL(runtimeOrigin).origin !== new URL(runtime.buildOrigin).origin;
     } catch {
       return true;
     }
@@ -154,7 +154,7 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
         ) : null}
         {hostMismatch ? (
           <div className="tnx-notice tnx-warning" role="status">
-            运行时 origin 与构建时 @connect 主机不同；脚本管理器可能阻止 GM_xmlhttpRequest。要切换
+            运行时 origin 与构建时 origin 不同；脚本管理器可能阻止 GM_xmlhttpRequest。要切换
             origin，请用目标 origin 重新构建并安装脚本。
           </div>
         ) : null}
@@ -176,6 +176,7 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
             autoComplete="off"
             spellCheck={false}
             value={keyInput}
+            disabled={keyBusy}
             placeholder="Bearer 凭据，仅用于调用 token-ne 管理 API"
             onChange={(event) => setKeyInput(event.target.value)}
           />

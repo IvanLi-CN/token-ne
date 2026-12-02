@@ -76,6 +76,21 @@ func TestSystemAPIKeyLifecycleAndUpstreamSource(t *testing.T) {
 	}
 	contract(t, "/api/upstreams", "GET", w)
 
+	r = httptest.NewRequest("GET", "/api/upstreams?source=system_api_key", nil)
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "HUB upstream") {
+		t.Fatalf("source filter leaked hub upstream: %d %s", w.Code, w.Body.String())
+	}
+	r = httptest.NewRequest("GET", "/api/upstreams?source=invalid", nil)
+	r.Header.Set("Authorization", "Bearer "+created.Plaintext)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 422 {
+		t.Fatalf("invalid source filter: %d %s", w.Code, w.Body.String())
+	}
+
 	if w = request(h, cfg, cookie, "DELETE", "/api/system-api-keys/"+created.ID, ""); w.Code != 204 {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body.String())
 	}
@@ -117,5 +132,29 @@ func TestSystemAPIKeyScopeAndContentType(t *testing.T) {
 	}
 	if len(f.upstreams) != 0 {
 		t.Fatal("failed request created upstream")
+	}
+
+	w = request(h, cfg, cookie, "POST", "/api/system-api-keys", `{"name":"models only","scopes":["models:fetch"]}`)
+	if w.Code != 201 {
+		t.Fatalf("create models-only key: %d %s", w.Code, w.Body.String())
+	}
+	var modelsOnly store.SystemAPIKey
+	_ = json.Unmarshal(w.Body.Bytes(), &modelsOnly)
+	r = httptest.NewRequest("GET", "/api/upstreams", nil)
+	r.Header.Set("Authorization", "Bearer "+modelsOnly.Plaintext)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatalf("read scope bypassed: %d %s", w.Code, w.Body.String())
+	}
+
+	// A malformed Bearer must fail closed even when a valid admin cookie is present.
+	r = httptest.NewRequest("GET", "/api/upstreams", nil)
+	r.Header.Set("Authorization", "Bearer not-a-key")
+	r.AddCookie(cookie)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Fatalf("invalid bearer fell back to cookie: %d %s", w.Code, w.Body.String())
 	}
 }

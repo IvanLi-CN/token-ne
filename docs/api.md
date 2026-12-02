@@ -24,7 +24,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 管理 API
 
-管理 API 默认使用会话 Cookie，所有写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块提供 scoped `System API Key`：脚本或自动化以 Bearer 直接调用指定的管理端点；系统 API Key 管理端点仍只接受管理员会话 Cookie。路径和操作：
+管理 API 默认使用会话 Cookie，Cookie 写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块提供 scoped `System API Key`：脚本或自动化以 Bearer 直接调用指定的管理端点，Bearer 请求跳过同源校验；系统 API Key 管理端点仍只接受管理员会话 Cookie。路径和操作：
 
 - `/api/auth/*`：本地登录、OIDC 登录与绑定、退出、强制下线、当前管理员和公开登录能力。
 - `/api/settings/auth`：管理员认证设置；`PUT` 使用 `revision` 前置条件，client secret 只写不读。OIDC 配置首次保存后以数据库为准，环境变量仅在该部署从未保存时生效。
@@ -34,7 +34,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/model-routes`：模型名称路由规则；每条规则归属一个作用域（全局，或某个上游）并带作用域内顺序，规则解析到系统模型，支持精确和 Glob。另提供 `/api/model-routes/reorder` 一次性提交某作用域的新顺序。
 - `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。上游接受可选 `wire_protocol`（`openai_chat_completions` 或 `openai_responses`）；`null` 或缺失表示沿用下游端点协议。只要仍有未声明 `protocol_conversion` 的服务中 core，写入非空值返回 `409 core_feature_unavailable`。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
 - `/api/upstreams/{id}/models/*` 提供目录查询、同步和绑定。
-- `/api/upstreams/models/fetch` 跳过上游返回的空或重复模型 ID；传输错误、非 2xx 或 malformed JSON 仍整体失败。HUB 市场返回的占位模型不会阻塞可用候选。
+- `/api/upstreams/models/fetch` 与 `/api/upstreams/{id}/models/sync` 跳过上游 `GET /v1/models` 返回的空或重复模型 ID；传输错误、非 2xx、malformed JSON 或全部条目均不可用时仍整体失败，避免坏 provider 伪造 stale 目录。
 - `/api/upstreams/{id}/model-policy`：该上游针对系统模型的默认动作、白名单和黑名单。
 - 上游 `source`：创建来源字段，记录 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 Key/listing/project 元数据；创建后不可修改，`GET /api/upstreams` 支持按 `source` 过滤。
 - `/api/prices`、`/api/price-sources` 和 `/api/price-sync-runs` 提供上游价格覆盖查询、受控价格源和报价批次管理。

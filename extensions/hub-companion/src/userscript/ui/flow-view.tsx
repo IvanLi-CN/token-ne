@@ -231,7 +231,7 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
               className="tnx-button tnx-button--danger"
               type="button"
               disabled={action.busy}
-              onClick={() => run(async () => runtime.companion.abandon())}
+              onClick={() => run(async () => runtime.handoff.cancel())}
             >
               {state.stage === "key_imported" ? "放弃导入" : "归档并放弃"}
             </button>
@@ -272,9 +272,9 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
               className="tnx-button tnx-button--primary"
               type="button"
               disabled={action.busy || handoff.status === "submitting"}
-              onClick={() => runtime.handoff.open()}
+              onClick={() => run(async () => runtime.companion.createUpstream())}
             >
-              {handoff.status === "waiting" ? "聚焦 token-ne 创建页" : "打开 token-ne 创建上游"}
+              创建 token-ne 上游
             </button>
             <button
               className="tnx-button tnx-button--danger"

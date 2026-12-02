@@ -210,7 +210,9 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
   const handoff = new HubHandoff({
     pageWindow,
     companion,
-    origin: settings.getOrigin,
+    // Handoff may carry the HUB LLM Key prefill; never target a runtime origin
+    // that the build did not pin with @connect.
+    origin: () => buildOriginValue,
   });
 
   void status.refresh();

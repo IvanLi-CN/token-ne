@@ -98,6 +98,7 @@ function KeyRow({
 }) {
   const key = row.hubKey;
   const upstream = row.upstream;
+  const imported = upstream?.source?.imported === true;
   const [confirm, setConfirm] = useState<"disable" | "archive" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; recovery: string } | null>(null);
@@ -200,14 +201,18 @@ function KeyRow({
           >
             禁用
           </button>
-          <button
-            className="tnx-button tnx-button--danger"
-            type="button"
-            disabled={!key || busy}
-            onClick={() => setConfirm("archive")}
-          >
-            归档
-          </button>
+          {imported ? (
+            <span className="tnx-meta">导入 Key 只能从本地流程丢弃，不能归档。</span>
+          ) : (
+            <button
+              className="tnx-button tnx-button--danger"
+              type="button"
+              disabled={!key || busy}
+              onClick={() => setConfirm("archive")}
+            >
+              归档
+            </button>
+          )}
         </div>
       )}
     </article>
@@ -230,6 +235,7 @@ function ImportForm({
   const [error, setError] = useState<{ message: string; recovery: string } | null>(null);
 
   const selected = useMemo(() => keys.find((key) => key.id === keyId) ?? null, [keys, keyId]);
+  const resolvedProjectId = selected?.projectId ?? projectId;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -240,7 +246,7 @@ function ImportForm({
       await runtime.companion.importKey({
         keyId,
         keyName: selected?.name ?? "",
-        projectId,
+        projectId: resolvedProjectId,
         plaintext,
         listing: null,
       });
@@ -287,7 +293,8 @@ function ImportForm({
         <input
           id="tnx-import-project"
           className="tnx-input"
-          value={projectId}
+          value={resolvedProjectId}
+          disabled={Boolean(selected?.projectId)}
           placeholder="HUB 未返回 projectID 时手动填写"
           onChange={(event) => setProjectId(event.target.value)}
         />
@@ -312,7 +319,7 @@ function ImportForm({
         <button
           className="tnx-button tnx-button--primary"
           type="submit"
-          disabled={busy || !keyId || !plaintext.trim() || !projectId.trim()}
+          disabled={busy || !keyId || !plaintext.trim() || !resolvedProjectId.trim()}
         >
           {busy ? "校验中…" : "校验 Key 并开始导入"}
         </button>

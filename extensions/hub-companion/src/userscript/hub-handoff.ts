@@ -1,7 +1,8 @@
 /**
  * Cross-window handoff for the final upstream step. The token-ne page receives
- * only the fields needed to render the create form; the HUB LLM Key stays in the
- * Companion window and is written by the System API Key path.
+ * the read-only prefill fields, including the HUB LLM Key for display; the page
+ * only sends configuration back and the Companion writes the credential with
+ * the System API Key path.
  */
 import type { Companion, UpstreamHandoffDraft } from "../core/companion";
 import type { ModelBinding } from "../core/flow";
@@ -34,6 +35,12 @@ function asText(value: unknown): string | null {
 
 function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function asWireProtocol(value: unknown): "openai_chat_completions" | "openai_responses" | null | undefined {
+  if (value === undefined || value === null || value === "") return null;
+  if (value === "openai_chat_completions" || value === "openai_responses") return value;
+  return undefined;
 }
 
 function asModels(value: unknown): ModelBinding[] | null {
@@ -123,7 +130,8 @@ export class HubHandoff {
     const name = asText(record?.name);
     const baseUrl = asText(record?.base_url);
     const models = asModels(record?.models);
-    if (!name || !baseUrl || !models) {
+    const wireProtocol = asWireProtocol(record?.wire_protocol);
+    if (!name || !baseUrl || !models || wireProtocol === undefined) {
       this.post("hub-companion:error", { message: "token-ne 返回的上游配置不完整。" });
       return;
     }
@@ -136,6 +144,7 @@ export class HubHandoff {
       base_url: baseUrl,
       enabled: record?.enabled === true,
       models,
+      wire_protocol: wireProtocol,
       egress_proxy_id: egressProxyId,
       connect_timeout_ms: asNumber(record?.connect_timeout_ms),
       first_byte_timeout_ms: asNumber(record?.first_byte_timeout_ms),

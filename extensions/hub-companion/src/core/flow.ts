@@ -320,7 +320,9 @@ export function flowReducer(state: FlowState | null, event: FlowEvent): FlowStat
     }
 
     case "KEY_IMPORTED": {
-      if (state && retainsPlaintext(state)) fail("当前流程仍有未清除的 Key 明文。");
+      if (state && (retainsPlaintext(state) || state.stage === "failed" || state.stage === "needs_cleanup")) {
+        fail("当前流程仍有未清除的 Key 明文或未完成的清理。");
+      }
       const key = event.key;
       if (!key.imported) fail("导入路径必须标记 imported。");
       requireText(key.id, "HUB LLM Key ID");

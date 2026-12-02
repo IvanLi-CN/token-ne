@@ -64,6 +64,16 @@ describe("HUB marketplace normalization", () => {
     expect(page.page).toBe(2);
   });
 
+  it("does not guess total pages from a partial page when page_size is missing", () => {
+    const page = normalizeMarketPayload(
+      { data: { items: [{ id: "l1", name: "One" }], total: 25, page: 3 } },
+      3,
+    );
+    expect(page.total).toBe(25);
+    expect(page.totalPages).toBeNull();
+    expect(page.hasNext).toBe(false);
+  });
+
   it("keeps missing optional fields as unknown and merges a nested channel", () => {
     const page = normalizeMarketPayload(
       [{ id: "l1", channel: { name: "Nested", models: ["m1"] } }],

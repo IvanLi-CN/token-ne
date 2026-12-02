@@ -4309,7 +4309,7 @@ components:
               type: string
               minLength: 1
             source:
-              $ref: "#/components/schemas/UpstreamSource"
+              $ref: "#/components/schemas/UpstreamSourceInput"
               description: 服务端根据认证路径与 HUB 元数据派生 type；system_api_key_id/name 由服务端覆盖。
     UpstreamTestResult:
       type: object
@@ -5113,6 +5113,38 @@ components:
               hub_key_name:
                 type: string
                 minLength: 1
+    UpstreamSourceInput:
+      type: object
+      description: 创建请求的来源提示；type 可省略，由服务端根据认证路径与 HUB 元数据派生。
+      properties:
+        type:
+          type: string
+          enum: [manual, hub_companion, system_api_key]
+        system_api_key_id:
+          type: [string, "null"]
+          format: uuid
+          readOnly: true
+        system_api_key_name:
+          type: [string, "null"]
+          readOnly: true
+        hub_key_id:
+          type: [string, "null"]
+        hub_key_name:
+          type: [string, "null"]
+        hub_project_id:
+          type: [string, "null"]
+        hub_listing_id:
+          type: [string, "null"]
+        hub_channel_ids:
+          type: array
+          items:
+            type: string
+        hub_model_ids:
+          type: array
+          items:
+            type: string
+        imported:
+          type: boolean
     OpenAIModel:
       type: object
       required: [id, object, created, owned_by]

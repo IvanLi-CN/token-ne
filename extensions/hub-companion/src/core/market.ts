@@ -294,18 +294,16 @@ export function normalizeMarketPayload(payload: unknown, requestedPage: number):
 
   const page = pageNumber(scan.meta, ["page", "current_page", "currentPage", "page_index"]) ?? requestedPage;
   const total = pageNumber(scan.meta, ["total", "total_count", "totalCount", "count"]);
-  const pageSize =
-    pageNumber(scan.meta, ["page_size", "pageSize", "per_page", "perPage", "limit", "size"]) ??
-    (scan.records.length > 0 ? scan.records.length : null);
+  const pageSize = pageNumber(scan.meta, ["page_size", "pageSize", "per_page", "perPage", "limit", "size"]);
   const totalPages =
     pageNumber(scan.meta, ["total_pages", "totalPages", "pages"]) ??
-    (total !== null && pageSize ? Math.max(1, Math.ceil(total / pageSize)) : null);
+    (total !== null && pageSize !== null ? Math.max(1, Math.ceil(total / pageSize)) : null);
   const explicitNext = pageFlag(scan.meta, ["has_next", "hasNext", "has_more", "hasMore"]);
-  const hasNext =
-    explicitNext ??
-    (total !== null && pageSize !== null
-      ? page * pageSize < total
-      : scan.records.length > 0 && (pageSize === null || scan.records.length >= pageSize));
+  let hasNext: boolean;
+  if (explicitNext !== null) hasNext = explicitNext;
+  else if (total !== null && pageSize !== null) hasNext = page * pageSize < total;
+  else if (total === null) hasNext = scan.records.length > 0;
+  else hasNext = false; // total without page size cannot prove a next page
 
   return { listings: normalized, page, total, totalPages, hasNext, skipped };
 }

@@ -66,6 +66,7 @@ interface HubHandoffSubmit {
   base_url: string;
   enabled: boolean;
   models: Capability[];
+  wire_protocol: WireProtocol | null;
   egress_proxy_id: string | null;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
@@ -799,6 +800,7 @@ export default function UpstreamsPage() {
       if (data.type === "hub-companion:created") {
         handoffSettled.current = true;
         finish();
+        window.close();
         return;
       }
       if (data.type === "hub-companion:error") {
@@ -812,7 +814,10 @@ export default function UpstreamsPage() {
       }
       if (data.type === "hub-companion:canceled") {
         handoffSettled.current = true;
+        setHandoffError("HUB Companion 已取消该创建流程。");
         finish(new Error("HUB Companion 已取消该创建流程。"));
+        window.close();
+        return;
       }
     };
     send({ type: "token-ne:hub-ready", handoff: handoffId });
@@ -865,6 +870,7 @@ export default function UpstreamsPage() {
       base_url: body.base_url,
       enabled: body.enabled,
       models: body.models,
+      wire_protocol: body.wire_protocol ?? null,
       egress_proxy_id: body.egress_proxy_id ?? null,
       connect_timeout_ms: body.connect_timeout_ms,
       first_byte_timeout_ms: body.first_byte_timeout_ms,

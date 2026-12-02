@@ -230,6 +230,15 @@ func TestUpstreamCatalogHTTP(t *testing.T) {
 	if run.State != store.CatalogSyncFailedState || run.Error == nil || !strings.Contains(*run.Error, "valid JSON") {
 		t.Fatalf("malformed run = %+v", run)
 	}
+	provider.set(200, `{"object":"list","data":[{"id":""},{"id":"invalid id"}]}`)
+	w = request(env.router, env.cfg, env.cookie, "POST", "/api/upstreams/"+upstreamID+"/models/sync", "")
+	if w.Code != 202 {
+		t.Fatalf("all-invalid provider sync: %d %s", w.Code, w.Body.String())
+	}
+	catalogJSON(t, w, &run)
+	if run.State != store.CatalogSyncFailedState || run.Error == nil || !strings.Contains(*run.Error, "usable model id") {
+		t.Fatalf("all-invalid run = %+v", run)
+	}
 	w = request(env.router, env.cfg, env.cookie, "GET", "/api/upstreams/"+upstreamID+"/models/catalog", "")
 	catalogJSON(t, w, &snapshot)
 	if len(snapshot.Data) != 2 || snapshot.LatestRun == nil || snapshot.LatestRun.State != store.CatalogSyncFailedState {
