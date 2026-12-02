@@ -6,6 +6,8 @@
   "description": "token-ne HUB Companion userscript: HUB marketplace and HUB LLM Key to Managed upstream",
   "scripts": {
     "build": "vite build",
+    "dev:build": "bash scripts/dev-build.sh",
+    "dev:serve": "python3 -m http.server 8090 --bind 127.0.0.1 --directory dist",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

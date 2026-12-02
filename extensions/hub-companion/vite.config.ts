@@ -6,6 +6,7 @@ import { normalizeOrigin, renderMetadata } from "./src/userscript/metadata.ts";
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
   version: string;
 };
+const scriptVersion = process.env.USCRIPT_VERSION?.trim() || pkg.version;
 
 /**
  * `@connect` is fixed at build time. Self-hosters build with
@@ -29,7 +30,7 @@ if (!tokenneOrigin) {
 const updateUrl = process.env.USCRIPT_UPDATE_URL?.trim();
 
 const banner = renderMetadata({
-  version: pkg.version,
+  version: scriptVersion,
   tokenneOrigin,
   ...(updateUrl ? { updateUrl, downloadUrl: process.env.USCRIPT_DOWNLOAD_URL?.trim() ?? updateUrl } : {}),
 });
@@ -52,7 +53,7 @@ function userscriptBanner(): Plugin {
 export default defineConfig({
   plugins: [react(), userscriptBanner()],
   define: {
-    __SCRIPT_VERSION__: JSON.stringify(pkg.version),
+    __SCRIPT_VERSION__: JSON.stringify(scriptVersion),
     __TOKENNE_ORIGIN__: JSON.stringify(tokenneOrigin),
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
