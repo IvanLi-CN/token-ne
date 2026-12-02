@@ -861,6 +861,9 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 		}
 		byInstance[id] = c
 	}
+	// Containers are started only after the instance rows are committed, so a
+	// core's first config pull always sees its own row.
+	starts := make([]string, 0, len(byInstance))
 	rows, e := tx.Query(ctx, `select i.id::text,i.version_id::text,v.version,i.container_id,i.container_name,i.state,i.weight,i.deployment_id::text,i.cleanup_blocked_at is not null from core_instances i join core_versions v on v.id=i.version_id for update of i`)
 	if e != nil {
 		return e
@@ -929,9 +932,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 				if createErr != nil {
 					return createErr
 				}
-				if e = r.Docker.Start(ctx, replacement.ID); e != nil {
-					return e
-				}
+				starts = append(starts, replacement.ID)
 				_, e = tx.Exec(ctx, `update core_instances set container_id=$2,state='pending',lifecycle_error='reload Caddy DNS' where id=$1`, id, replacement.ID)
 			}
 			if e != nil {
@@ -1000,9 +1001,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			if _, e = tx.Exec(ctx, `update core_instances set state='pending',config_revision_applied=null,last_controlled_at=null,lifecycle_error='reload Caddy DNS' where id=$1`, id); e != nil {
 				return e
 			}
-			if e = r.Docker.Start(ctx, c.ID); e != nil {
-				return e
-			}
+			starts = append(starts, c.ID)
 			c.State = "running"
 		}
 		desired := "stopped"
@@ -1037,6 +1036,10 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			if len(c.Names) > 0 {
 				name = strings.TrimPrefix(c.Names[0], "/")
 			}
+			// The image metadata needed to register this version lives in the
+			// running process, so this probe start stays inline. Usage
+			// accounting no longer depends on this boot's pull: the spool is
+			// attached before the data plane starts.
 			if c.State != "running" {
 				if e = r.Docker.Start(ctx, c.ID); e != nil {
 					return e
@@ -1073,12 +1076,18 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			return e
 		}
 		if c.State != "running" {
-			if e = r.Docker.Start(ctx, c.ID); e != nil {
-				return e
-			}
+			starts = append(starts, c.ID)
 		}
 	}
-	return tx.Commit(ctx)
+	if e = tx.Commit(ctx); e != nil {
+		return e
+	}
+	for _, id := range starts {
+		if e = r.Docker.Start(ctx, id); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) Export(ctx context.Context, id string) ([]byte, error) {
