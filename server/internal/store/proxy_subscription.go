@@ -199,7 +199,7 @@ func (s *Store) ProxySubscriptionNodeCounts(ctx context.Context, ids []string) (
 	}
 	rows, err := s.Pool.Query(ctx, `
 select subscription_id::text,count(*) from egress_proxies
-where subscription_id::text = any($1::text[])
+where subscription_id = any($1::uuid[])
 group by subscription_id`, ids)
 	if err != nil {
 		return nil, normalize(err)

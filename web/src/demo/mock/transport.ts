@@ -68,6 +68,52 @@ function failure(
   );
 }
 
+function validateDemoSubscription(
+  state: DemoState,
+  body: ProxySubscriptionInput,
+  create: boolean,
+  currentId?: string,
+) {
+  const name = (body.name ?? "").trim();
+  if (!name || name.length > 100) {
+    return failure(422, "validation_failed", "订阅名称无效", [
+      { path: "name", reason: "must contain 1 to 100 characters" },
+    ]);
+  }
+  const raw = (body.url ?? "").trim();
+  if (!raw && create) {
+    return failure(422, "proxy_subscription_url_invalid", "订阅 URL 无效", [
+      { path: "url", reason: "is required" },
+    ]);
+  }
+  if (!raw) return undefined;
+  if (raw.includes("••")) {
+    return failure(422, "proxy_subscription_url_invalid", "订阅 URL 无效", [
+      { path: "url", reason: "must not contain the masked URL; send an empty string to keep it" },
+    ]);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return failure(422, "proxy_subscription_url_invalid", "订阅 URL 无效", [
+      { path: "url", reason: "must be an http(s) URL" },
+    ]);
+  }
+  if (parsed.protocol !== "https:") {
+    return failure(422, "proxy_subscription_url_invalid", "订阅 URL 无效", [
+      { path: "url", reason: "must use https" },
+    ]);
+  }
+  const duplicate = Object.entries(state.proxySubscriptionURLs).some(
+    ([id, value]) => id !== currentId && value === raw,
+  );
+  if (duplicate) {
+    return failure(409, "proxy_subscription_url_exists", "订阅 URL 已存在");
+  }
+  return undefined;
+}
+
 function unmapped(path: string, method: string) {
   return failure(
     404,
@@ -474,7 +520,7 @@ const routes: Route[] = [
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
       const proxy = state.egressProxies.find((row) => row.id === id);
-      if (proxy?.source === "subscription")
+      if (proxy?.source === "subscription" && proxy.source_state !== "missing")
         return failure(409, "egress_profile_managed", "订阅节点不能单独删除");
       // 被上游引用的档案与真实 API 一致：409 + egress_proxy_id 字段路径。
       const bound = egressReferences(state, id);
@@ -511,6 +557,9 @@ const routes: Route[] = [
     pattern: /^\/proxy-imports$/,
     handler: (state, call) => {
       const result = commitProxyImport(state, bodyString(call.body, "content"));
+      if (result.imported === 0 && result.skipped === 0) {
+        return failure(422, "proxy_import_empty", "proxy import contains no valid nodes");
+      }
       return { response: json(result), label: `批量导入代理节点（新增 ${result.imported ?? 0}）` };
     },
   },
@@ -524,11 +573,13 @@ const routes: Route[] = [
     pattern: /^\/scheduled-tasks\/([^/]+)$/,
     handler: (state, call) => {
       const key = decodeURIComponent(call.path.split("/")[2]);
-      const updated = updateDemoScheduledTaskSchedule(
-        state,
-        key,
-        bodyString(call.body, "cron_expression"),
-      );
+      const cron = bodyString(call.body, "cron_expression").trim();
+      if (!cron || cron.split(/\s+/).length !== 5) {
+        return failure(422, "validation_failed", "invalid scheduled task", [
+          { path: "cron_expression", reason: "must be a valid five-field cron expression" },
+        ]);
+      }
+      const updated = updateDemoScheduledTaskSchedule(state, key, cron);
       return updated
         ? { response: json(updated), label: "更新计划任务频率" }
         : notFound("计划任务");
@@ -589,6 +640,16 @@ const routes: Route[] = [
       const url = bodyString(call.body, "url").trim();
       if (!url)
         return failure(422, "proxy_subscription_url_invalid", "subscription URL is invalid");
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return failure(422, "proxy_subscription_url_invalid", "subscription URL is invalid");
+      }
+      if (parsed.protocol !== "https:")
+        return failure(422, "proxy_subscription_url_invalid", "subscription URL must use https");
+      if (!parsed.hostname.endsWith(".invalid") && parsed.hostname !== "xp.example.test")
+        return failure(502, "proxy_subscription_fetch_failed", "subscription URL is unreachable");
       return json(
         previewProxyImport(
           `vless://demo-scene@validated-${fixtureId("node")}.invalid:443#demo-scene-validated`,
@@ -601,6 +662,8 @@ const routes: Route[] = [
     pattern: /^\/proxy-subscriptions$/,
     handler: (state, call) => {
       const body = call.body as ProxySubscriptionInput;
+      const invalid = validateDemoSubscription(state, body, true);
+      if (invalid) return invalid;
       return {
         response: json(createProxySubscription(state, body), 201),
         label: `创建代理订阅 ${body.name}`,
@@ -642,7 +705,10 @@ const routes: Route[] = [
     pattern: /^\/proxy-subscriptions\/([^/]+)$/,
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
-      const updated = updateProxySubscription(state, id, call.body as ProxySubscriptionInput);
+      const body = call.body as ProxySubscriptionInput;
+      const invalid = validateDemoSubscription(state, body, false, id);
+      if (invalid) return invalid;
+      const updated = updateProxySubscription(state, id, body);
       return updated
         ? { response: json(updated), label: `更新代理订阅 ${updated.name}` }
         : notFound("代理订阅");

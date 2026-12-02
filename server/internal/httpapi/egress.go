@@ -851,6 +851,8 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 		fail(w, r, 422, "validation_failed", "invalid egress proxy field", detail(field.Path, field.Reason))
 	case errors.Is(e, store.ErrEgressProfileDuplicate):
 		fail(w, r, 409, "egress_profile_duplicate", "an egress profile with this identity already exists", detail("server", "protocol, server, port, transport, TLS and credentials match an existing profile"))
+	case errors.Is(e, store.ErrEgressProfileManaged):
+		fail(w, r, 409, "egress_profile_managed", "a subscription-managed profile cannot be deleted individually", nil)
 	case errors.Is(e, store.ErrNotFound):
 		fail(w, r, 404, "not_found", "resource not found", nil)
 	case errors.Is(e, store.ErrConflict):
@@ -878,6 +880,11 @@ func (a *API) writePortAllocationError(w http.ResponseWriter, r *http.Request, e
 // ensureBindingPort reserves the profile's internal SOCKS5 port before an
 // upstream records the binding. A missing profile falls through so
 // SaveUpstream can return the usual field-scoped 422 reference error.
+func (a *API) bindingHasPort(ctx context.Context, id string) bool {
+	p, err := a.repo.EgressProxy(ctx, id)
+	return err == nil && p.HasInboundPort
+}
+
 func (a *API) ensureBindingPort(w http.ResponseWriter, r *http.Request, profileID string) bool {
 	repo, ok := a.repo.(interface {
 		EnsureEgressPort(context.Context, string, store.PortRange, store.Audit) error

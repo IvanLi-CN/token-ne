@@ -249,6 +249,7 @@ func TestParseMalformed(t *testing.T) {
 		{"unknown extra key", fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&extra=%s#E", testUUID1, url.QueryEscape(`{"bogus":true}`)), CodeInvalidTransport},
 		{"unknown xmux key", fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&extra=%s#E", testUUID1, url.QueryEscape(`{"xmux":{"bogus":1}}`)), CodeInvalidTransport},
 		{"unknown transport", fmt.Sprintf("vless://%s@a.example.com:443?type=quic&security=tls&sni=a#Q", testUUID1), CodeInvalidTransport},
+		{"tcp header obfs", fmt.Sprintf("vless://%s@a.example.com:443?type=tcp&headerType=http&host=cdn.example.com&path=/x#T", testUUID1), CodeInvalidTransport},
 		{"empty flow with xhttp mode", fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&mode=ladder#M", testUUID1), CodeInvalidTransport},
 		{"xhttp GET outside packet-up", fmt.Sprintf("vless://%s@a.example.com:443?type=xhttp&mode=stream-one&extra=%s#G", testUUID1, url.QueryEscape(`{"uplinkHTTPMethod":"GET"}`)), CodeInvalidTransport},
 	}
@@ -469,6 +470,19 @@ rules:
 		"short_id":    "ab12",
 	})
 	wantObject(t, trojan.Credentials, map[string]any{"password": "fake-trojan-pass"})
+}
+
+func TestParseClashHTTPUpgradeHeaders(t *testing.T) {
+	content := "proxies:\n" +
+		"  - name: up\n    type: vless\n    server: a.example.com\n    port: 443\n    uuid: " + testUUID1 + "\n" +
+		"    network: httpupgrade\n    ws-opts:\n      path: /up\n      headers:\n        X-Test: marker\n"
+	nodes, issues := Parse(content)
+	if len(nodes) != 1 || len(issues) != 0 {
+		t.Fatalf("nodes=%d issues=%#v", len(nodes), issues)
+	}
+	if !strings.Contains(string(nodes[0].Transport), "X-Test") {
+		t.Fatalf("httpupgrade headers dropped: %s", nodes[0].Transport)
+	}
 }
 
 func TestParseClashRejections(t *testing.T) {

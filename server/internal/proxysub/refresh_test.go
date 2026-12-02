@@ -13,22 +13,25 @@ import (
 )
 
 type refreshFakeStore struct {
-	sub          store.ProxySubscription
-	rawURL       string
-	applied      bool
-	appliedCount int
-	updated      bool
-	success      bool
-	finished     string
-	nextRunAt    *time.Time
-	task         store.ScheduledTask
-	subs         []store.ProxySubscription
-	runStarts    int
-	taskFinishes int
-	auditIDs     []string
-	renewErr     error
-	renewCalls   int
-	renewFailAt  int
+	sub           store.ProxySubscription
+	rawURL        string
+	applied       bool
+	appliedCount  int
+	updated       bool
+	success       bool
+	finished      string
+	nextRunAt     *time.Time
+	task          store.ScheduledTask
+	subs          []store.ProxySubscription
+	runStarts     int
+	taskFinishes  int
+	auditIDs      []string
+	renewErr      error
+	renewCalls    int
+	renewFailAt   int
+	claimHeld     bool
+	appliedNodes  []proxyimport.Node
+	appliedIssues int
 }
 
 func (f *refreshFakeStore) ProxySubscription(context.Context, string) (store.ProxySubscription, error) {
@@ -43,8 +46,10 @@ func (f *refreshFakeStore) ProxySubscriptions(context.Context) ([]store.ProxySub
 	}
 	return []store.ProxySubscription{f.sub}, nil
 }
-func (f *refreshFakeStore) ApplyProxySubscriptionRefresh(_ context.Context, _ string, _ []proxyimport.Node, _ int, _ []byte, a store.Audit) (store.ProxySubscriptionRefreshResult, error) {
+func (f *refreshFakeStore) ApplyProxySubscriptionRefresh(_ context.Context, _ string, nodes []proxyimport.Node, issues int, _ []byte, a store.Audit) (store.ProxySubscriptionRefreshResult, error) {
 	f.auditIDs = append(f.auditIDs, a.ID)
+	f.appliedNodes = nodes
+	f.appliedIssues = issues
 	f.applied = true
 	f.appliedCount++
 	f.updated, f.success = true, true
@@ -69,6 +74,9 @@ func (f *refreshFakeStore) RenewScheduledTaskLease(context.Context, string, time
 	return nil
 }
 func (f *refreshFakeStore) ClaimScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error) {
+	if f.claimHeld {
+		return store.ScheduledTask{}, false, nil
+	}
 	if f.task.Key != "" {
 		return f.task, true, nil
 	}
@@ -101,6 +109,9 @@ func TestRefreshAppliesAndSchedules(t *testing.T) {
 	}
 	if !repo.applied || !repo.updated || !repo.success || repo.finished != "succeeded" || repo.nextRunAt == nil {
 		t.Fatalf("refresh did not commit: %+v", repo)
+	}
+	if len(repo.appliedNodes) != 1 || repo.appliedIssues != 0 {
+		t.Fatalf("apply input nodes=%d issues=%d", len(repo.appliedNodes), repo.appliedIssues)
 	}
 	if result.Result.Added != 1 || result.Run.Status != "succeeded" {
 		t.Fatalf("result: %+v", result)
@@ -245,6 +256,18 @@ func TestScheduledRefreshUsesCron(t *testing.T) {
 	}
 	if repo.nextRunAt == nil || !repo.nextRunAt.After(time.Now()) || repo.nextRunAt.Minute()%5 != 0 {
 		t.Fatalf("scheduled next run = %v", repo.nextRunAt)
+	}
+}
+
+func TestManualRefreshReturnsRunningWhenLeaseHeld(t *testing.T) {
+	repo := &refreshFakeStore{
+		sub:       store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 3600, Enabled: true},
+		claimHeld: true,
+	}
+	service := &Service{Store: repo, AllowPrivate: true}
+	_, err := service.Refresh(context.Background(), "sub-1", store.Audit{})
+	if Code(err) != "proxy_subscription_running" || repo.runStarts != 0 || repo.taskFinishes != 0 {
+		t.Fatalf("lease conflict code=%q starts=%d finishes=%d", Code(err), repo.runStarts, repo.taskFinishes)
 	}
 }
 

@@ -274,6 +274,17 @@ func (s *Service) nextRun(task store.ScheduledTask, trigger string, success bool
 	return nextScheduled(task, now)
 }
 
+func fetchFailureClass(class string) bool {
+	switch class {
+	case "proxy_subscription_url_invalid", "proxy_subscription_fetch_failed", "proxy_subscription_fetch_timeout",
+		"proxy_subscription_redirect_limit", "payload_too_large", "proxy_subscription_parse_failed",
+		"proxy_subscription_empty", "proxy_subscription_too_many_nodes":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Service) refreshOne(ctx context.Context, sub store.ProxySubscription, trigger string, audit store.Audit) (out store.ProxySubscriptionRefreshResult, format proxyimport.Format, retErr error) {
 	started := time.Now()
 	defer func() {
@@ -288,10 +299,9 @@ func (s *Service) refreshOne(ctx context.Context, sub store.ProxySubscription, t
 			out.Discovered, out.Added, out.Updated, out.Missing, out.Rejected)
 		if retErr != nil {
 			class := Code(retErr)
-			if class == "" {
-				class = "internal_error"
+			if fetchFailureClass(class) {
+				s.Metrics.ProxySubscriptionFetchError(class)
 			}
-			s.Metrics.ProxySubscriptionFetchError(class)
 		}
 	}()
 	audit.Payload, _ = json.Marshal(map[string]string{"trigger": trigger})

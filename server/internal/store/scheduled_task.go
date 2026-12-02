@@ -29,6 +29,13 @@ where key=$1 and (lease_until is null or lease_until<now())
 returning `+scheduledTaskColumns, key, lease.Milliseconds())
 	t, err := scanScheduledTask(row)
 	if err == ErrNotFound {
+		var exists bool
+		if queryErr := s.Pool.QueryRow(ctx, "select exists(select 1 from scheduled_tasks where key=$1)", key).Scan(&exists); queryErr != nil {
+			return ScheduledTask{}, false, normalize(queryErr)
+		}
+		if !exists {
+			return ScheduledTask{}, false, ErrNotFound
+		}
 		return ScheduledTask{}, false, nil
 	}
 	return t, err == nil, err

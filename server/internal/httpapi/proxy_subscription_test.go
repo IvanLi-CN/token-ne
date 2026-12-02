@@ -25,6 +25,7 @@ type subscriptionRepo struct {
 	rawURL string
 	urls   map[string]string
 	audits map[string]bool
+	bound  bool
 }
 
 func newSubscriptionRepo() *subscriptionRepo {
@@ -81,6 +82,9 @@ func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.Prox
 func (r *subscriptionRepo) DeleteProxySubscription(_ context.Context, id string, _ store.Audit) error {
 	if _, ok := r.subs[id]; !ok {
 		return store.ErrNotFound
+	}
+	if r.bound {
+		return &store.FieldError{Path: "subscription_id", Kind: store.ErrConflict, Reason: "an upstream still binds a subscription node"}
 	}
 	delete(r.subs, id)
 	return nil
@@ -367,6 +371,40 @@ func TestProxySubscriptionCRUD(t *testing.T) {
 	}
 	if w = request(h, cfg, cookie, "GET", "/api/scheduled-tasks", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "proxy.subscription.refresh") {
 		t.Fatalf("delete removed global task: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProxySubscriptionRejectsMaskedURL(t *testing.T) {
+	h, cfg, cookie, _ := newSubscriptionHarness(t)
+	w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"Masked","url":"https://example.com/••••••","enabled":true}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"url"`) {
+		t.Fatalf("masked URL: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProxySubscriptionFrequencyDetailPath(t *testing.T) {
+	h, cfg, cookie, _ := newSubscriptionHarness(t)
+	w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"Freq","url":"https://example.com/sub","enabled":true,"interval_seconds":3600}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"interval_seconds"`) {
+		t.Fatalf("interval detail: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProxySubscriptionDeleteRejectsBoundNode(t *testing.T) {
+	h, cfg, cookie, repo := newSubscriptionHarness(t)
+	if w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"XP","url":"https://example.com/sub","enabled":true}`); w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	var id string
+	for key := range repo.subs {
+		id = key
+	}
+	repo.bound = true
+	if w := request(h, cfg, cookie, "DELETE", "/api/proxy-subscriptions/"+id, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "proxy_subscription_bound") {
+		t.Fatalf("bound delete: %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := repo.subs[id]; !ok {
+		t.Fatal("bound subscription was deleted")
 	}
 }
 

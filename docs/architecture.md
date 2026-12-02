@@ -2364,6 +2364,10 @@ create table scheduled_tasks (
   check (not enabled or next_run_at is not null)
 );
 
+-- subject_id is nullable; enforce the single global task explicitly.
+create unique index scheduled_tasks_singleton
+  on scheduled_tasks (kind) where subject_id is null;
+
 create table scheduled_task_runs (
   id uuid primary key,
   task_key text not null references scheduled_tasks(key) on delete cascade,
@@ -2406,6 +2410,6 @@ create index usage_events_egress_proxy_time
 - 实时管理界面迁移为 `usage_events` 增加可空 `prompt_cache_key`，只用于实时会话聚合；不新增在途表、不保存正文。
 - 路由规则和当前上游覆盖会阻塞删除其目标。删除 Model 还需先移除能力。删除 Upstream 时其能力、目录、策略和目录同步记录随之清理。`price_revisions` 的模型和上游标识是历史快照，删除实体后继续保留。
 - 出站代理凭据使用 `MASTER_KEY` 做 AES-256-GCM 加密，创建和更新时接收一次明文、之后只写不读；API 响应、日志、审计和 core 快照不出现代理凭据。`server`、`port`、`transport` 和 `tls` 只用于控制面生成 Xray outbound，不进入 core 快照；`transport` 和 `tls` 只保存非秘密选项，私钥、密码和 token 必须进入 `credentials_ciphertext`。
-- `egress_proxies.inbound_port` 由控制面在首次启用或被上游绑定时分配，此后在配置范围内持久化；端口只在该出站代理的 Xray 运行态清理完成后回收。`runtime_state` 是对账观测，不是期望状态；管理员期望启用状态以数据库 `enabled` 为准，`source_state` 记录订阅来源是否仍出现；core 快照中的 `egress_proxies[].enabled` 是管理员状态、`source_state` 与 `runtime_state` 计算后的有效资格：管理员启用、`source_state = active` 且（`runtime_state = ready`，或 `runtime_state = swapping` 且路由指向已存在的出站）时为 `true`，其余状态为 `false`。`swapping` 期间有效资格保持为启用但不进入 `ready`，这类状态变化不发布新 revision；只有 `runtime_state = swapping` 时 `swap_phase` 有值，进入 `ready`、`degraded` 或 `disabled` 时清空。管理员禁用出站代理或对账确认其入站/出站已被移除时 `runtime_state = disabled`；重新启用后回到 `pending`，由对账推进到 `ready`。
+- `egress_proxies.inbound_port` 由控制面在首次启用或被上游绑定时分配，此后在配置范围内持久化；端口在该出站代理删除且 Xray 运行态清理完成后回收，或在绑定写入失败时补偿释放；停用、解绑和订阅刷新不释放端口。`runtime_state` 是对账观测，不是期望状态；管理员期望启用状态以数据库 `enabled` 为准，`source_state` 记录订阅来源是否仍出现；core 快照中的 `egress_proxies[].enabled` 是管理员状态、`source_state` 与 `runtime_state` 计算后的有效资格：管理员启用、`source_state = active` 且（`runtime_state = ready`，或 `runtime_state = swapping` 且路由指向已存在的出站）时为 `true`，其余状态为 `false`。`swapping` 期间有效资格保持为启用但不进入 `ready`，这类状态变化不发布新 revision；只有 `runtime_state = swapping` 时 `swap_phase` 有值，进入 `ready`、`degraded` 或 `disabled` 时清空。管理员禁用出站代理或对账确认其入站/出站已被移除时 `runtime_state = disabled`；重新启用后回到 `pending`，由对账推进到 `ready`。
 - `upstreams.egress_proxy_id` 使用 `on delete restrict`，删除仍被上游引用的出站代理由 API 返回 `409`；禁用出站代理不解除绑定，但绑定上游没有候选。
 - `usage_events.egress_proxy_id` 是历史归因，不设外键；删除出站代理或改绑不重写历史。`egress_mode` 可空，表示一期或未记录事件；`proxy` 时 `egress_proxy_id` 必填，`direct` 时必须为空，两者由 `usage_events_egress_pair` 约束保证。

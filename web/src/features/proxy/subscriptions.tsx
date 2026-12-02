@@ -101,6 +101,7 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
   function openPanel(byPointer: boolean) {
     cancelClose();
     pointerClose.current = false;
+    outsideClose.current = false;
     if (openRef.current) return;
     openRef.current = true;
     pointerOpen.current = byPointer;
@@ -115,8 +116,6 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
     // event. Outside/pointer dismissals do not restore focus, so arming the
     // flag here would swallow the next deliberate keyboard focus.
     suppressFocusOpen.current = !pointerClose.current && !outsideClose.current;
-    pointerClose.current = false;
-    outsideClose.current = false;
     openRef.current = false;
     pointerOpen.current = false;
     setOpen(false);
@@ -187,10 +186,11 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
             if (pointerOpen.current) event.preventDefault();
           }}
           onCloseAutoFocus={(event) => {
-            if (pointerClose.current) {
+            if (pointerClose.current || outsideClose.current) {
               event.preventDefault();
-              pointerClose.current = false;
             }
+            pointerClose.current = false;
+            outsideClose.current = false;
           }}
         >
           <div className="url-popover-row">

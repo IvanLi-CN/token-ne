@@ -12,6 +12,7 @@ var (
 	ErrConflict               = errors.New("conflict")
 	ErrLeaseLost              = errors.New("scheduled task lease lost")
 	ErrEgressProfileDuplicate = errors.New("egress profile identity already exists")
+	ErrEgressProfileManaged   = errors.New("subscription egress profile is managed")
 	ErrReference              = errors.New("invalid reference")
 	ErrPriceProfileLocked     = errors.New("price profile locked")
 )

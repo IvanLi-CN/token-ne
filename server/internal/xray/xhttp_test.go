@@ -351,8 +351,8 @@ func TestRenderExistingTransportsUnchanged(t *testing.T) {
 			}
 			if got := stream.GetSecurityType(); tc.wantSecurity == "" && got != "" {
 				t.Fatalf("security = %q, want none", got)
-			} else if tc.wantSecurity != "" && got == "" {
-				t.Fatalf("security is missing, want %q", tc.wantSecurity)
+			} else if tc.wantSecurity != "" && !strings.Contains(strings.ToLower(got), tc.wantSecurity) {
+				t.Fatalf("security = %q, want %q", got, tc.wantSecurity)
 			}
 			for _, transport := range stream.GetTransportSettings() {
 				if transport.GetProtocolName() == "splithttp" {

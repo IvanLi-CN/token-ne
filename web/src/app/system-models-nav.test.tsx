@@ -166,6 +166,9 @@ describe("model navigation", () => {
     await router.navigate("/system/proxy/subscriptions/new");
     await screen.findByRole("heading", { name: "新增代理订阅" });
     await waitFor(() => expect(subscriptionLink.getAttribute("aria-current")).toBe("location"));
+    await router.navigate("/system/models");
+    await screen.findByRole("heading", { name: "模型" });
+    expect(subscriptionLink.getAttribute("aria-current")).toBeNull();
     await router.navigate("/system/proxy/subscriptions/new/");
     await screen.findByRole("heading", { name: "新增代理订阅" });
     await waitFor(() => expect(subscriptionLink.getAttribute("aria-current")).toBe("location"));

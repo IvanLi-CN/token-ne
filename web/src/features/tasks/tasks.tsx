@@ -7,7 +7,7 @@ import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
-import { ActionGroup, Editor, errorMessage, Field, FormError } from "../models/management";
+import { ActionGroup, Editor, errorMessage, FormError } from "../models/management";
 import { proxySubscriptionsApi } from "../proxy/api";
 import { cronLabel, ScheduleControl } from "../schedule/cron";
 import {
@@ -163,6 +163,7 @@ function TaskList({
   taskLabel,
   groupLabel,
   triggerable,
+  headingId,
   onSelect,
   onRun,
   onConfigure,
@@ -174,16 +175,17 @@ function TaskList({
   taskLabel: (task: ScheduledTask) => string;
   groupLabel: string;
   triggerable: (task: ScheduledTask) => boolean;
+  headingId: string;
   onSelect: (task: ScheduledTask) => void;
   onRun: (task: ScheduledTask) => void;
   onConfigure: (task: ScheduledTask) => void;
   busy?: string;
 }) {
   return (
-    <section className="surface-card" aria-labelledby="tasks-heading">
+    <section className="surface-card" aria-labelledby={headingId}>
       <div className="panel-heading pb-3">
         <div>
-          <h2 id="tasks-heading" className="text-sm">
+          <h2 id={headingId} className="text-sm">
             任务类型
           </h2>
           <p className="muted">共 {tasks.length} 个持久化任务</p>
@@ -470,11 +472,10 @@ function ScheduleEditor({
             <p className="muted text-xs">任务 ID</p>
             <code className="mt-1 block break-all font-mono text-xs text-muted">{task.key}</code>
           </div>
-          <Field label="执行频率">
-            <div>
-              <ScheduleControl value={cron} onChange={setCron} disabled={pending} />
-            </div>
-          </Field>
+          <fieldset className="field">
+            <legend>执行频率</legend>
+            <ScheduleControl value={cron} onChange={setCron} disabled={pending} />
+          </fieldset>
           <FormError error={error} />
           <ActionGroup className="justify-end">
             <Button type="submit" disabled={pending}>
@@ -562,6 +563,7 @@ export function ScheduledTasksSection() {
           taskLabel={taskLabel}
           groupLabel={groupLabel}
           triggerable={triggerable}
+          headingId="tasks-heading-desktop"
           onSelect={(task) => setSelectedKey(selectedKey === task.key ? undefined : task.key)}
           onRun={(task) => void run(task)}
           onConfigure={setEditing}
@@ -604,6 +606,7 @@ export function ScheduledTasksSection() {
             taskLabel={taskLabel}
             groupLabel={groupLabel}
             triggerable={triggerable}
+            headingId="tasks-heading-mobile"
             onSelect={(task) => setSelectedKey(selectedKey === task.key ? undefined : task.key)}
             onRun={(task) => void run(task)}
             onConfigure={setEditing}

@@ -175,12 +175,13 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 			}); ok {
 				v, revision, e = bound.SaveUpstreamPhaseTwoWithPort(r.Context(), u, *body.CapabilitiesRevision, a.egressPorts(), audi)
 			} else {
+				hadPort := a.bindingHasPort(r.Context(), *u.EgressProxyID)
 				if !a.ensureBindingPort(w, r, *u.EgressProxyID) {
 					return
 				}
 				saved := false
 				defer func() {
-					if !saved {
+					if !saved && !hadPort {
 						a.releaseBindingPort(r.Context(), *u.EgressProxyID)
 					}
 				}()
@@ -219,12 +220,13 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		}); ok {
 			v, e = bound.SaveUpstreamWithPort(r.Context(), u, create, a.egressPorts(), audi)
 		} else {
+			hadPort := a.bindingHasPort(r.Context(), *u.EgressProxyID)
 			if !a.ensureBindingPort(w, r, *u.EgressProxyID) {
 				return
 			}
 			saved := false
 			defer func() {
-				if !saved {
+				if !saved && !hadPort {
 					a.releaseBindingPort(r.Context(), *u.EgressProxyID)
 				}
 			}()

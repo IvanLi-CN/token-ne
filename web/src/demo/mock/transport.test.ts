@@ -447,6 +447,27 @@ describe("demo mock transport", () => {
       }),
     });
     const managedDelete = await fetch(`/api/egress-proxies/${managed.id}`, { method: "DELETE" });
+    const unboundMissing = {
+      ...missing,
+      id: "demo-scene-missing-unbound",
+      name: "demo-scene-missing-unbound",
+      source_state: "missing" as const,
+      enabled: false,
+    };
+    state.egressProxies.push(unboundMissing);
+    const missingDelete = await fetch(`/api/egress-proxies/${unboundMissing.id}`, {
+      method: "DELETE",
+    });
+    const invalidSubscription = await fetch("/api/proxy-subscriptions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Bad", url: "http://example.com/sub", enabled: true }),
+    });
+    const invalidCron = await fetch("/api/scheduled-tasks/proxy.subscription.refresh", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cron_expression: "garbage" }),
+    });
     const revealed = await (
       await fetch(`/api/proxy-subscriptions/${subscriptions.data[0].id}/url`)
     ).json();
@@ -471,6 +492,11 @@ describe("demo mock transport", () => {
     expect((await missingEnable.json()).error.code).toBe("egress_profile_missing");
     expect(managedDelete.status).toBe(409);
     expect((await managedDelete.json()).error.code).toBe("egress_profile_managed");
+    expect(missingDelete.status).toBe(204);
+    expect(invalidSubscription.status).toBe(422);
+    expect((await invalidSubscription.json()).error.code).toBe("proxy_subscription_url_invalid");
+    expect(invalidCron.status).toBe(422);
+    expect((await invalidCron.json()).error.code).toBe("validation_failed");
   });
 
   it("rejects a changed subscription-node connection field with the real 422", async () => {

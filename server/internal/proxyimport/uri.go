@@ -437,6 +437,13 @@ func transportFromQuery(q url.Values) (transport, *Issue) {
 	tr := transport{}
 	switch kind {
 	case "", "tcp", "raw":
+		headerType := strings.ToLower(strings.TrimSpace(q.Get("headerType")))
+		if headerType != "" && headerType != "none" {
+			return transport{}, issuef(CodeInvalidTransport, "tcp header obfuscation is not supported")
+		}
+		if q.Get("host") != "" || q.Get("path") != "" {
+			return transport{}, issuef(CodeInvalidTransport, "tcp transport does not support host or path")
+		}
 		tr.Network = "tcp"
 	case "ws":
 		tr.Network = "ws"

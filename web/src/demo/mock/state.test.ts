@@ -298,8 +298,12 @@ describe("proxy import identity", () => {
         "vless://demo-scene@two.demo-scene.invalid:443#demo-scene-shared",
       ].join("\n"),
     );
-    expect(result).toMatchObject({ imported: 1, skipped: 0, rejected: 1 });
-    expect(result.entries[1]).toMatchObject({ status: "invalid", code: "duplicate_name" });
+    expect(result).toMatchObject({ imported: 0, skipped: 0, rejected: 2 });
+    expect(
+      result.entries.every(
+        (entry) => entry.status === "invalid" && entry.code === "duplicate_name",
+      ),
+    ).toBe(true);
   });
 
   it("separates nodes by transport options", () => {

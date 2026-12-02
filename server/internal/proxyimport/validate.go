@@ -210,7 +210,7 @@ func validate(protocol, server string, port int, tr transport, tls tlsConfig, cr
 	if tr.Host != "" && tr.Network != "ws" && tr.Network != "grpc" && tr.Network != "httpupgrade" && tr.Network != "xhttp" {
 		return CodeInvalidTransport, `transport "host" is only supported for "ws", "grpc", "httpupgrade" and "xhttp"`
 	}
-	if len(tr.Headers) > 0 && tr.Network != "ws" {
+	if len(tr.Headers) > 0 && tr.Network != "ws" && tr.Network != "httpupgrade" {
 		return CodeInvalidTransport, `transport "headers" is only supported for "ws"`
 	}
 	if tr.ServiceName != "" && tr.Network != "grpc" {

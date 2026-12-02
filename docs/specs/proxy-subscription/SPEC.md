@@ -33,8 +33,8 @@
 - 导入和刷新新增的出站代理 MUST 默认停用。管理员显式启用的订阅节点才进入 Xray 运行态。
 - 订阅节点的连接字段（协议、服务器、端口、凭据、传输/TLS）MUST 只由刷新写入；管理员 MAY 修改本地显示名、启用状态，MAY 测试；活动订阅节点 MUST NOT 单条删除，`source_state=missing` 且未被上游绑定的节点 MAY 单条删除以回收端口。修改连接字段 MUST 返回 `422 egress_profile_read_only`，删除活动订阅节点 MUST 返回 `409 egress_profile_managed`，`source_state=missing` 时启用 MUST 返回 `409 egress_profile_missing`。手工节点保持现有完整 CRUD。
 - 新写入行的 `node_key` MUST 非空。订阅节点的 `node_key` 是规范化显示名；手工节点的 `node_key` 是协议、服务器、端口、传输/TLS 与凭据的规范化哈希，空凭据对象与缺失凭据 MUST 规范化为同一形式。手工 CRUD 命中同一 `node_key` MUST 返回 `409 egress_profile_duplicate`；批量导入内命中同一身份 MUST 标记 `duplicate` 并跳过。
-- `node_key` 的迁移 MUST NOT 要求既有行在迁移时立即非空：迁移保留可空列和 `node_key is not null` 的部分唯一索引，应用启动时 best-effort 解密凭据并回填既有手工行。回填成功后才参与唯一性约束；解密失败或身份冲突 MUST 记录告警并保留 NULL，由应用层继续拒绝新的重复身份，不得伪造 `node_key`；其他数据库错误仍 MUST 使启动失败。行为不得依赖迁移时回填。
-- 出站代理被删除时 MUST 释放其端口；订阅节点只能随订阅删除而被删除，且删除订阅前 MUST 保证其没有节点被上游绑定。
+- `node_key` 的迁移 MUST NOT 要求既有行在迁移时立即非空：迁移保留可空列和 `node_key is not null` 的部分唯一索引，应用启动时 best-effort 解密凭据并回填既有手工行。回填成功后才参与唯一性约束；解密失败或身份冲突 MUST 记录告警并保留 NULL，不得伪造 `node_key`；这些未回填行在重新加密/回填成功前不参与唯一性约束，API 也无法拒绝与它们相同的身份。其他数据库错误仍 MUST 使启动失败。行为不得依赖迁移时回填。
+- 出站代理被删除时 MUST 释放其端口；活动订阅节点只能随订阅删除；未绑定上游的 `source_state=missing` 节点 MAY 单条删除并释放端口。删除订阅前 MUST 保证其没有节点被上游绑定。
 - Inputs: 批量导入结果、订阅刷新结果、管理员编辑请求。
 - Outputs: 来源可解释、绑定路径唯一、刷新可原地更新的一条出站代理。
 
@@ -94,7 +94,7 @@
 - 一次成功刷新 MUST 在一个事务内应用差异，并记录新增、更新、消失、忽略和总发现数。
 - 新节点 MUST 创建为来源 `subscription`、`source_state=active`、默认停用、无端口；不得自动启用。
 - 已存在节点 MUST 原地更新服务器、端口、凭据、传输和 TLS；保留管理员本地显示名、启用状态和上游绑定。连接字段变化且出站代理已启用时 MUST 进入现有 staged swap；出站代理停用时只更新数据库。
-- 本次未出现的节点 MUST 标记 `source_state=missing`、停用并移出 Xray；出站代理行和上游绑定 MUST 保留，不自动删除。被绑定节点消失后上游没有候选，请求 MUST 失败，MUST NOT 回退直连。`source_state=missing` 时管理员启用 MUST 被拒绝（`409 egress_profile_missing`），避免节点重现后绕过“保持停用”的约束；未被绑定的 missing 行 MAY 显式删除并释放端口。
+- 本次解析没有逐条问题时，未出现的节点 MUST 标记 `source_state=missing`、停用并移出 Xray；存在逐条解析问题时，未出现的旧节点 MUST 保留原状态，避免供应商格式漂移批量停用绑定节点。出站代理行和上游绑定 MUST 保留，不自动删除。被绑定节点消失后上游没有候选，请求 MUST 失败，MUST NOT 回退直连。`source_state=missing` 时管理员启用 MUST 被拒绝（`409 egress_profile_missing`），避免节点重现后绕过“保持停用”的约束；未被绑定的 missing 行 MAY 显式删除并释放端口。
 - 重新出现的节点 MUST 清除 `source_state=missing`，但 MUST 保持停用；管理员重新启用后才恢复运行态。
 - 凭据轮换 MUST 被视为同一节点的更新，不得删除并重建出站代理，从而保留绑定和用量归因。
 - 刷新失败（抓取失败、解析零节点、事务失败）MUST 保留上一次成功快照、节点、绑定和端口，只更新错误与计划；不得部分应用。

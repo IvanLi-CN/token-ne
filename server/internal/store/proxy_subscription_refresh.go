@@ -49,7 +49,8 @@ func canonicalJSONText(raw string) string {
 
 // ApplyProxySubscriptionRefresh applies one successfully parsed subscription
 // snapshot. New nodes are created disabled; existing nodes are updated in place;
-// nodes absent from the snapshot are marked missing and disabled, never deleted.
+// nodes absent from a clean snapshot are marked missing and disabled, never deleted;
+// a partially parsed snapshot keeps unseen rows untouched.
 func (s *Store) ApplyProxySubscriptionRefresh(ctx context.Context, subscriptionID string, nodes []proxyimport.Node, rejected int, master []byte, a Audit) (ProxySubscriptionRefreshResult, error) {
 	result := ProxySubscriptionRefreshResult{Discovered: len(nodes), Rejected: rejected}
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
@@ -142,8 +143,10 @@ where id=$1`, old.ID, node.Protocol, node.Server, node.Port, transport, tlsOptio
 			}
 			result.Updated++
 		}
+		// A partially parsed snapshot cannot prove that an unseen node was removed:
+		// preserve the previous inventory until a clean parse succeeds.
 		for key, old := range existing {
-			if seen[key] {
+			if seen[key] || rejected > 0 {
 				continue
 			}
 			if _, err := tx.Exec(ctx, `

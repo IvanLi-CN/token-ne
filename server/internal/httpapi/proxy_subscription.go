@@ -156,7 +156,14 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(in.CronExpression) > 0 || len(in.IntervalSeconds) > 0 {
-		fail(w, r, 422, "validation_failed", "frequency is edited only through the scheduled task", detail("cron_expression", "must not be sent to the subscription API"))
+		details := []Detail{}
+		if len(in.CronExpression) > 0 {
+			details = append(details, Detail{Path: "cron_expression", Reason: "must not be sent to the subscription API"})
+		}
+		if len(in.IntervalSeconds) > 0 {
+			details = append(details, Detail{Path: "interval_seconds", Reason: "must not be sent to the subscription API"})
+		}
+		fail(w, r, 422, "validation_failed", "frequency is edited only through the scheduled task", details)
 		return
 	}
 	repo, ok := a.repo.(interface {
@@ -242,7 +249,9 @@ func validateSubscriptionInput(in proxySubscriptionInput, create, allowPrivate b
 	if !validName(in.Name, 100) {
 		details = append(details, Detail{Path: "name", Reason: "must contain 1 to 100 characters without control characters"})
 	}
-	if in.URL != "" {
+	if strings.Contains(in.URL, "••") {
+		details = append(details, Detail{Path: "url", Reason: "must not contain the masked URL; send an empty string to keep the stored URL"})
+	} else if in.URL != "" {
 		u, err := url.Parse(strings.TrimSpace(in.URL))
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			details = append(details, Detail{Path: "url", Reason: "must be an http(s) URL"})
@@ -401,12 +410,12 @@ func (a *API) revealProxySubscriptionURL(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := r.PathValue("subscription_id")
-	if err := a.repo.RecordAudit(r.Context(), auditFor(r, "proxy_subscription.reveal_url", "proxy_subscription", id)); err != nil {
+	raw, err := repo.ProxySubscriptionURL(r.Context(), id, a.cfg.MasterKey)
+	if err != nil {
 		a.egressError(w, r, err)
 		return
 	}
-	raw, err := repo.ProxySubscriptionURL(r.Context(), id, a.cfg.MasterKey)
-	if err != nil {
+	if err := a.repo.RecordAudit(r.Context(), auditFor(r, "proxy_subscription.reveal_url", "proxy_subscription", id)); err != nil {
 		a.egressError(w, r, err)
 		return
 	}

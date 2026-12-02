@@ -213,6 +213,13 @@ order by g.port limit 1`, ports.Min, ports.Max).Scan(&port)
 // Historical usage keeps its egress_proxy_id: usage_events has no foreign key.
 func (s *Store) DeleteEgressProxy(ctx context.Context, id string, a Audit) error {
 	return s.mutate(ctx, a, func(tx pgx.Tx) error {
+		var source, sourceState string
+		if err := tx.QueryRow(ctx, "select source,source_state from egress_proxies where id=$1 for update", id).Scan(&source, &sourceState); err != nil {
+			return normalize(err)
+		}
+		if source == "subscription" && sourceState != "missing" {
+			return ErrEgressProfileManaged
+		}
 		rows, e := tx.Query(ctx, "select id::text from upstreams where egress_proxy_id=$1 order by id", id)
 		if e != nil {
 			return e

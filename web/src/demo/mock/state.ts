@@ -282,7 +282,14 @@ function buildProxySubscriptions(
         last_success_at: index === 0 ? null : row.last_success_at,
         last_error: "proxy_subscription_fetch_timeout",
         consecutive_failures: index === 0 ? 4 : 3,
-        next_run_at: row.enabled ? iso(now + 20 * MINUTE) : null,
+        next_run_at: row.enabled
+          ? iso(
+              nextDemoCronAt(
+                row.cron_expression !== "" ? row.cron_expression : "0 * * * *",
+                new Date(now),
+              ).getTime(),
+            )
+          : null,
       }));
       break;
     case "all-disabled":
@@ -1746,6 +1753,11 @@ function decodeDemoBase64(value: string): string | undefined {
 export function previewProxyImport(content: string): ProxyImportView {
   const parsed = parseDemoImport(content);
   const seen = new Set<string>();
+  const nameCounts = new Map<string, number>();
+  for (const node of parsed.nodes) {
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
   const entries: ProxyImportEntry[] = [];
   const duplicates: ProxyImportEntry[] = [];
   for (const node of parsed.nodes) {
@@ -1759,6 +1771,16 @@ export function previewProxyImport(content: string): ProxyImportView {
       continue;
     }
     seen.add(node.identity);
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    if ((nameCounts.get(name) ?? 0) > 1) {
+      entries.push({
+        ...node.entry,
+        status: "invalid",
+        code: "duplicate_name",
+        message: "normalized display name is duplicated in this import",
+      });
+      continue;
+    }
     entries.push(node.entry);
   }
   return { format: parsed.format, entries: [...entries, ...duplicates, ...parsed.issues] };
@@ -1787,7 +1809,11 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
   const importedEntries: ProxyImportEntry[] = [];
   const duplicates: ProxyImportEntry[] = [];
   const existingNames = new Set(state.egressProxies.map((proxy) => proxy.name));
-  const commitNames = new Set<string>();
+  const nameCounts = new Map<string, number>();
+  for (const node of parsed.nodes) {
+    const name = node.entry.name ?? "demo-scene-imported-node";
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
   let imported = 0;
   let rejected = parsed.issues.length;
   for (const node of parsed.nodes) {
@@ -1803,6 +1829,17 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
     }
     seen.add(node.identity);
     const name = node.entry.name ?? "demo-scene-imported-node";
+    if ((nameCounts.get(name) ?? 0) > 1) {
+      importedEntries.push({
+        line: node.entry.line,
+        name,
+        status: "invalid",
+        code: "duplicate_name",
+        message: "normalized display name is duplicated in this import",
+      });
+      rejected += 1;
+      continue;
+    }
     if (existingNames.has(name)) {
       importedEntries.push({
         line: node.entry.line,
@@ -1814,18 +1851,6 @@ export function commitProxyImport(state: DemoState, content: string): ProxyImpor
       rejected += 1;
       continue;
     }
-    if (commitNames.has(name)) {
-      importedEntries.push({
-        line: node.entry.line,
-        name,
-        status: "invalid",
-        code: "duplicate_name",
-        message: "normalized display name is duplicated in this import",
-      });
-      rejected += 1;
-      continue;
-    }
-    commitNames.add(name);
     const proxy = egressView(state, nextFixtureId(state, "egress"), {
       name,
       protocol: (node.entry.protocol ?? "socks5") as EgressProxyInput["protocol"],
