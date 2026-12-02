@@ -242,6 +242,17 @@ func TestAutoPruneIntegrationDestroysProvenLegacyCore(t *testing.T) {
 			}
 		}
 	})
+	candidates, err := r.pruneCandidates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, candidate := range candidates {
+		ids[candidate.ID] = true
+	}
+	if !ids[proven] || !ids[unproven] {
+		t.Fatalf("candidate set = %v, want both legacy rows", ids)
+	}
 	if err := r.autoPrune(ctx); err != nil {
 		t.Fatal(err)
 	}

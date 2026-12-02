@@ -748,6 +748,8 @@ func TestLegacyComposeCoreIsEligibleOnlyWithRetirementProof(t *testing.T) {
 
 	without := c
 	without.ZeroAt = nil
+	without.RetiringState = ptr("completed")
+	without.RetiringCompletedAt = ptr(now.Add(-time.Hour))
 	docker := &fakeDocker{}
 	if e := pruneRuntime(pruneDB(without), docker).autoPrune(context.Background()); e != nil {
 		t.Fatal(e)
@@ -790,7 +792,7 @@ func TestReplayRequiresMaxAgeHeadroom(t *testing.T) {
 	now := time.Now().UTC()
 	near := stoppedCandidate(now)
 	near.ZeroAt = nil
-	near.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + 2*time.Minute))
+	near.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + pruneReplayMinWindow - 30*time.Second))
 	docker := &fakeDocker{}
 	if e := pruneRuntime(pruneDB(near), docker).autoPrune(context.Background()); e != nil {
 		t.Fatal(e)
@@ -801,6 +803,7 @@ func TestReplayRequiresMaxAgeHeadroom(t *testing.T) {
 
 	ample := stoppedCandidate(now)
 	ample.ZeroAt = nil
+	ample.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + pruneReplayMinWindow + 30*time.Second))
 	docker = &fakeDocker{}
 	if e := pruneRuntime(pruneDB(ample), docker).autoPrune(context.Background()); e != nil {
 		t.Fatal(e)
@@ -816,7 +819,7 @@ func TestDrainingReplayRestartRequiresMaxAgeHeadroom(t *testing.T) {
 	near.State = "draining"
 	near.ZeroAt = nil
 	near.LifecycleError = ptr(replayMarker)
-	near.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + 2*time.Minute))
+	near.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + pruneReplayMinWindow - 30*time.Second))
 	docker := &fakeDocker{containers: []Container{{ID: "container", State: "exited", Labels: map[string]string{RoleLabel: "core", InstanceLabel: near.ID, "com.docker.compose.project": "test"}}}}
 	if e := pruneRuntime(pruneDB(near), docker).autoPrune(context.Background()); e != nil {
 		t.Fatal(e)
@@ -828,6 +831,7 @@ func TestDrainingReplayRestartRequiresMaxAgeHeadroom(t *testing.T) {
 	ample := stoppedCandidate(now)
 	ample.State = "draining"
 	ample.ZeroAt = nil
+	ample.StoppedAt = ptr(now.Add(-defaultPruneMaxAge + pruneReplayMinWindow + 30*time.Second))
 	ample.LifecycleError = ptr(replayMarker)
 	docker = &fakeDocker{containers: []Container{{ID: "container", State: "exited", Labels: map[string]string{RoleLabel: "core", InstanceLabel: ample.ID, "com.docker.compose.project": "test"}}}}
 	if e := pruneRuntime(pruneDB(ample), docker).autoPrune(context.Background()); e != nil {
@@ -852,5 +856,25 @@ func TestLegacyContainerMustNotCarryADeploymentLabel(t *testing.T) {
 	labels[DeploymentLabel] = uuid.NewString()
 	if reason := pruneEligibility(c, containers, now, cfg); reason != pruneReasonLabels {
 		t.Fatalf("legacy container with a deployment label accepted: %s", reason)
+	}
+}
+
+// A deployment-less core can still be in the from_weights of the deployment
+// that retires it; it must wait for that deployment to complete.
+func TestLegacyCoreWaitsForItsRetiringDeployment(t *testing.T) {
+	now := time.Now().UTC()
+	c := stoppedCandidate(now)
+	c.Deployment = nil
+	state := "draining_old"
+	c.RetiringState = &state
+	c.RetiringCompletedAt = ptr(now.Add(-time.Minute))
+	cfg := pruneConfig{enabled: true, grace: 5 * time.Minute, maxAge: 24 * time.Hour}
+	if reason := pruneEligibility(c, nil, now, cfg); reason != pruneReasonDeployment {
+		t.Fatalf("legacy row in an incomplete retiring deployment: %s", reason)
+	}
+	c.RetiringState = nil
+	c.RetiringCompletedAt = nil
+	if reason := pruneEligibility(c, nil, now, cfg); reason != pruneReasonNone {
+		t.Fatalf("legacy row without a retirement record: %s", reason)
 	}
 }

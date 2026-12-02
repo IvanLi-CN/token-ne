@@ -321,7 +321,27 @@ it("shows one alert when a rejected prune refreshes to an unproven instance", as
       ).length,
     ).toBeGreaterThanOrEqual(2),
   );
+  await screen.findByText("尚未取得排水后的 spool 清零证明。");
   expect(screen.getAllByRole("alert")).toHaveLength(1);
+});
+
+it("clears a previous server error when the next attempt fails validation", async () => {
+  mock((url, options) =>
+    url.pathname === "/api/cores/versions" && options?.method === "POST"
+      ? json({ error: { code: "conflict", message: "版本已存在", details: [] } }, 409)
+      : undefined,
+  );
+  mount("/system/cores");
+  fireEvent.click((await screen.findAllByRole("button", { name: "登记版本" }))[0]);
+  const dialog = await screen.findByRole("dialog", { name: "登记版本" });
+  fireEvent.change(within(dialog).getByLabelText("版本"), { target: { value: "1.0.0" } });
+  fireEvent.change(within(dialog).getByLabelText("Schema 上限"), { target: { value: "2" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认登记版本" }));
+  expect(await within(dialog).findByText("服务端拒绝了这次操作")).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText("Schema 下限"), { target: { value: "3" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认登记版本" }));
+  expect(within(dialog).getByText("配置 schema 下限不能高于上限。")).toBeTruthy();
+  expect(within(dialog).queryByText("服务端拒绝了这次操作")).toBeNull();
 });
 
 it("redirects a page query 401 after session validation and preserves the page path", async () => {

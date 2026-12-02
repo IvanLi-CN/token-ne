@@ -8,6 +8,11 @@
 -- instance and the same pass completes the deployment, so a completion more than
 -- five minutes later is not evidence of a drain. A force drain is the only stop
 -- that bypasses the gate inside that window; its audit excludes the row.
+-- That audit is pruned after 90 days, so an upgrade arriving later cannot distinguish
+-- an old force drain from a replay-cleared drain by audit alone; the five-minute
+-- window narrows the gap. Multi-replica drains may stop an instance more than
+-- five minutes before the deployment completes; those rows stay unproven rather
+-- than being guessed.
 --
 -- A replay clears and re-anchors draining_started_at; for a stopped row the
 -- recorded drain observation is the earliest anchor the proof may use.

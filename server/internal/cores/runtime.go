@@ -1106,12 +1106,17 @@ func (r *Runtime) retireLegacyCore(ctx context.Context, retirement legacyRetirem
 	// The pre-stop status is the only zero proof a legacy core can have: no
 	// deployment drains it, so the retirement verification is recorded as the
 	// proof and the prune gate can later delete it automatically.
-	tag, e := r.database().Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$6,observed_at=now(),draining_started_at=coalesce(draining_started_at,now()),spool_zero_at=now(),lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1 and deployment_id is null and state='running'`, retirement.instance, retirement.container.ID, containerName(retirement.container), *observed.Inflight, *observed.Spool.Unacked, statusRaw)
+	// The container is already stopped, so the row may be running or draining;
+	// only a pruned row must not be resurrected. The write uses a detached
+	// deadline because the reconcile context may expire during Docker.Stop.
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer persistCancel()
+	tag, e := r.database().Exec(persistCtx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$6,observed_at=now(),draining_started_at=coalesce(draining_started_at,now()),spool_zero_at=now(),lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1 and deployment_id is null and state <> 'pruned'`, retirement.instance, retirement.container.ID, containerName(retirement.container), *observed.Inflight, *observed.Spool.Unacked, statusRaw)
 	if e != nil {
 		return e
 	}
 	if tag.RowsAffected() == 0 {
-		slog.Warn("legacy Compose core retirement did not apply", "instance", retirement.instance, "container", name)
+		return fmt.Errorf("legacy Compose core retirement did not apply: %s", retirement.instance)
 	}
 	return nil
 }

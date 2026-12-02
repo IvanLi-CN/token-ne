@@ -172,6 +172,7 @@ export function CoreActionDialog({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (block || mutation.isPending) return;
+    mutation.reset();
     setValidation("");
     if (review) {
       mutation.mutate(review);

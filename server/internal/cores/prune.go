@@ -192,9 +192,10 @@ func pruneEligibility(c pruneCandidate, containers map[string]Container, now tim
 	if c.State != "stopped" || c.Weight != 0 || c.PrunedAt != nil {
 		return pruneReasonState
 	}
-	// A legacy Compose core has no deployment to complete; it is eligible only
-	// when its retirement recorded the zero proof below.
-	if c.Deployment != nil && (c.RetiringState == nil || *c.RetiringState != "completed") {
+	// A legacy Compose core has no owning deployment, but it can still be in a
+	// retiring deployment's from_weights. Wait for that deployment to complete;
+	// only a legacy row with no retirement record at all is exempt.
+	if (c.Deployment != nil && c.RetiringState == nil) || (c.RetiringState != nil && *c.RetiringState != "completed") {
 		return pruneReasonDeployment
 	}
 	if c.StoppedAt == nil {

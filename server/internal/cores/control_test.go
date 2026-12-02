@@ -1231,3 +1231,29 @@ func TestLegacyRetirementStopWaitsForTheReconcileCommit(t *testing.T) {
 		t.Fatalf("legacy proof landed in the rolled-back transaction: %v", db.writes)
 	}
 }
+
+// finishDrain and the shutdown heartbeat can put the row into draining before
+// the post-commit retirement runs; the proof must still be persisted.
+func TestLegacyRetirementPersistsProofForADrainingRow(t *testing.T) {
+	id := uuid.NewString()
+	docker := &fakeDocker{containers: []Container{{ID: "legacy", Name: "/token-ne-core", State: "running", Labels: map[string]string{RoleLabel: "core", InstanceLabel: id, VersionLabel: "0.0.3", "com.docker.compose.project": "test"}}}}
+	db := &fakeDB{rows: func(string, []any) [][]any {
+		return [][]any{{id, uuid.NewString(), "0.0.1", ptr("legacy"), "token-ne-core", "draining", 0, nil, false}}
+	}}
+	status := validStatus()
+	status.Instance, status.Version = id, "0.0.3"
+	r := Runtime{Pool: db, Docker: docker, Peer: &fakePeer{status: status}, Project: "test"}
+	if err := r.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if docker.stops != 1 {
+		t.Fatalf("stops=%d", docker.stops)
+	}
+	writes := strings.Join(db.writes, "\n")
+	if !strings.Contains(writes, "spool_zero_at=now()") {
+		t.Fatalf("draining legacy row did not persist the proof: %v", db.writes)
+	}
+	if strings.Contains(writes, "and state='running'") {
+		t.Fatal("proof write still depends on the row state")
+	}
+}
