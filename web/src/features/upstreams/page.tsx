@@ -473,8 +473,8 @@ function UpstreamEditor({
                   lockConnection
                     ? "由 HUB Companion 注入并固定；保存时由 Companion 写入加密凭据。"
                     : upstream
-                    ? "留空保留现有密钥；请求发出即清空输入。"
-                    : "请求发出即清空输入；失败时需要重新输入。"
+                      ? "留空保留现有密钥；请求发出即清空输入。"
+                      : "请求发出即清空输入；失败时需要重新输入。"
                 }
               >
                 <input
@@ -803,7 +803,11 @@ export default function UpstreamsPage() {
       }
       if (data.type === "hub-companion:error") {
         const payload = asHandoffRecord(data.payload);
-        finish(new Error(typeof payload?.message === "string" ? payload.message : "HUB Companion 创建上游失败。"));
+        finish(
+          new Error(
+            typeof payload?.message === "string" ? payload.message : "HUB Companion 创建上游失败。",
+          ),
+        );
         return;
       }
       if (data.type === "hub-companion:canceled") {
@@ -866,7 +870,15 @@ export default function UpstreamsPage() {
       first_byte_timeout_ms: body.first_byte_timeout_ms,
       idle_timeout_ms: body.idle_timeout_ms,
     };
-    const { promise, resolve, reject } = (() => { let resolve!: () => void; let reject!: (failure: Error) => void; const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; }); return { promise, resolve, reject }; })();
+    const { promise, resolve, reject } = (() => {
+      let resolve!: () => void;
+      let reject!: (failure: Error) => void;
+      const promise = new Promise<void>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    })();
     const timer = window.setTimeout(() => {
       handoffPending.current = null;
       reject(new Error("HUB Companion 未在 60 秒内返回创建结果。"));
@@ -1118,9 +1130,7 @@ export default function UpstreamsPage() {
           onSubmitOverride={createMatch && handoffId ? submitHandoff : undefined}
           lockConnection={Boolean(handoffId)}
           onClose={
-            handoffId
-              ? closeHandoffWindow
-              : () => void navigate("/upstreams", { replace: true })
+            handoffId ? closeHandoffWindow : () => void navigate("/upstreams", { replace: true })
           }
           onSaved={
             handoffId
