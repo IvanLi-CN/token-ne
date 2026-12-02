@@ -1178,6 +1178,7 @@ mod tests {
             ttft: None,
             duration: Duration::ZERO,
             usage: None,
+            conversion: None,
             outcome: Outcome::Success,
             error_class: None,
             error_code: None,
