@@ -4,6 +4,7 @@ import { HubClient, HUB_KEY_DISABLED_STATUS } from "../core/hub-client";
 import { buildManagedKeyRows, type ManagedKeyRow } from "../core/managed-keys";
 import { FlowStore } from "../core/flow";
 import { CompanionError, toCompanionError } from "../core/errors";
+import type { HubListing } from "../core/market";
 import type { HubKey } from "../core/schemas";
 import { TokenNeClient } from "../core/tokenne-client";
 import type { HubSession } from "../core/ports";
@@ -81,6 +82,8 @@ export interface HijackState {
   tab: PanelTab;
   message: string | null;
   recovery: string | null;
+  listing: HubListing | null;
+  projectId: string | null;
 }
 
 export class HijackStore {
@@ -90,6 +93,8 @@ export class HijackStore {
     tab: "market",
     message: null,
     recovery: null,
+    listing: null,
+    projectId: null,
   };
   private readonly listeners = new Set<() => void>();
 
@@ -106,11 +111,29 @@ export class HijackStore {
   }
 
   openFlow(): void {
-    this.emit({ open: true, tab: "flow", message: null, recovery: null });
+    this.emit({
+      open: true,
+      tab: "flow",
+      message: null,
+      recovery: null,
+      listing: null,
+      projectId: null,
+    });
+  }
+
+  openSetup(listing: HubListing, projectId: string): void {
+    this.emit({
+      open: true,
+      tab: "market",
+      message: null,
+      recovery: null,
+      listing,
+      projectId,
+    });
   }
 
   showProblem(message: string, recovery: string | null, tab: PanelTab = "settings"): void {
-    this.emit({ open: true, tab, message, recovery });
+    this.emit({ open: true, tab, message, recovery, listing: null, projectId: null });
   }
 
   clearNotice(): void {
@@ -120,6 +143,20 @@ export class HijackStore {
       tab: this.snapshot.tab,
       message: null,
       recovery: null,
+      listing: this.snapshot.listing,
+      projectId: this.snapshot.projectId,
+    });
+  }
+
+  clearSetup(): void {
+    if (!this.snapshot.listing) return;
+    this.emit({
+      open: this.snapshot.open,
+      tab: this.snapshot.tab,
+      message: this.snapshot.message,
+      recovery: this.snapshot.recovery,
+      listing: null,
+      projectId: null,
     });
   }
 }

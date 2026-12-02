@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CompanionRuntime } from "../src/userscript/app";
+import { HijackStore, type CompanionRuntime } from "../src/userscript/app";
 import {
   hijackConfigProblem,
   listingFromCreateButton,
@@ -53,16 +53,16 @@ describe("HUB create-key click hijack", () => {
     });
   });
 
-  it("falls back to a single supported model only when the card has no model", () => {
+  it("keeps every supported model for a channel-level card", () => {
     const listing = listingFromProvider({
       channel: { ...channel, channelModelPrices: [] },
     });
-    expect(listing?.models).toBeNull();
+    expect(listing?.models).toEqual(["grok-4.6", "grok-4.7"]);
 
-    const single = listingFromProvider({
-      channel: { id: "c1", name: "single", supportedModels: ["only-model"] },
+    const empty = listingFromProvider({
+      channel: { id: "c1", name: "empty", supportedModels: [] },
     });
-    expect(single?.models).toEqual(["only-model"]);
+    expect(empty?.models).toBeNull();
   });
 
   it("prefers the model provider fiber over a nearer channel-only component", () => {
@@ -143,5 +143,19 @@ describe("HUB create-key click hijack", () => {
     } as unknown as CompanionRuntime;
 
     expect(hijackConfigProblem(runtime)).toBeNull();
+  });
+
+  it("carries a channel-level setup intent into the panel", () => {
+    const store = new HijackStore();
+    const listing = listingFromProvider({ provider: { modelID: "grok-4.6", channel } })!;
+    store.openSetup(listing, "project-1");
+    expect(store.get()).toMatchObject({
+      open: true,
+      tab: "market",
+      listing,
+      projectId: "project-1",
+    });
+    store.clearSetup();
+    expect(store.get()).toMatchObject({ open: true, listing: null, projectId: null });
   });
 });

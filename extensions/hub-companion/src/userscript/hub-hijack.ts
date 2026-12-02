@@ -45,7 +45,7 @@ function asNumber(value: unknown): number | null {
 function asStringList(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   const items = value.map(asText).filter((item): item is string => item !== null);
-  return items.length > 0 ? items : null;
+  return items.length > 0 ? [...new Set(items)] : null;
 }
 
 function normalizeSuccessRate(value: unknown): number | null {
@@ -96,7 +96,9 @@ export function listingFromProvider(input: unknown): HubListing | null {
     asText(props.modelID) ??
     asText(props.modelId);
   const supported = asStringList(channel.supportedModels);
-  const models = modelId ? [modelId] : supported?.length === 1 ? supported : null;
+  // A provider card carries one target model; a channel card may expose several
+  // supported models, which the setup screen asks the user to narrow down.
+  const models = modelId ? [modelId] : supported;
   const health = asRecord(provider.healthStats) ?? asRecord(props.healthStats);
 
   return {
@@ -232,15 +234,6 @@ export function installHubCreateKeyHijack(runtime: CompanionRuntime): () => void
       });
       return;
     }
-    if (!listing.models || listing.models.length !== 1) {
-      showProblem(runtime, {
-        message: "无法从该卡片确定唯一的 HUB 模型 ID，已阻止创建。",
-        recovery: "请在 HUB Companion 的市场列表中从同样渠道重新选择模型，或更新脚本。",
-        tab: "market",
-      });
-      return;
-    }
-
     const config = hijackConfigProblem(runtime);
     if (config) {
       showProblem(runtime, config);
@@ -253,6 +246,11 @@ export function installHubCreateKeyHijack(runtime: CompanionRuntime): () => void
         recovery: "请在 HUB 顶部的项目选择器中选择项目，然后重新点击卡片按钮。",
         tab: "market",
       });
+      return;
+    }
+
+    if (!listing.models || listing.models.length !== 1) {
+      runtime.hijack.openSetup(listing, projectId);
       return;
     }
 

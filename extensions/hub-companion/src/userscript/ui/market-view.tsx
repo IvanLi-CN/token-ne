@@ -3,7 +3,7 @@ import { toCompanionError } from "../../core/errors";
 import { EMPTY_FILTERS, filterListings, type HubListing, type MarketFilters, type MarketPage } from "../../core/market";
 import type { HubProject } from "../../core/schemas";
 import type { CompanionRuntime } from "../app";
-import { ErrorNotice, formatPrice, formatRate, Loading } from "./common";
+import { ErrorNotice, formatPrice, formatRate, Loading, useHijack } from "./common";
 
 function describe(error: unknown, source: "hub" | "flow") {
   const mapped = toCompanionError(error, source);
@@ -42,7 +42,12 @@ export function MarketView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ message: string; recovery: string } | null>(null);
   const [setupListing, setSetupListing] = useState<HubListing | null>(null);
+  const hijack = useHijack(runtime);
   const requestId = useRef(0);
+
+  useEffect(() => {
+    if (hijack.listing) setSetupListing(hijack.listing);
+  }, [hijack.listing, hijack.seq]);
 
   const load = useCallback(
     async (force: boolean) => {
@@ -178,6 +183,23 @@ export function MarketView({
       {error ? <ErrorNotice message={error.message} recovery={error.recovery} /> : null}
       {loading && !data ? <Loading label="正在读取 HUB 市场…" /> : null}
 
+      {setupListing ? (
+        <ListingSetup
+          key={hijack.listing ? `hub-${hijack.seq}` : setupListing.id}
+          runtime={runtime}
+          listing={setupListing}
+          initialProjectId={hijack.projectId ?? ""}
+          onCancel={() => {
+            runtime.hijack.clearSetup();
+            setSetupListing(null);
+          }}
+          onFlowStarted={() => {
+            runtime.hijack.clearSetup();
+            onFlowStarted();
+          }}
+        />
+      ) : null}
+
       {data ? (
         <div className="tnx-meta" role="status">
           第 {data.page} 页 · 本页 {data.listings.length} 条
@@ -200,7 +222,10 @@ export function MarketView({
             key={listing.id}
             listing={listing}
             disabled={!runtime.status.writeAllowed()}
-            onSelect={() => setSetupListing(listing)}
+            onSelect={() => {
+              runtime.hijack.clearSetup();
+              setSetupListing(listing);
+            }}
           />
         ))}
       </div>
@@ -225,14 +250,6 @@ export function MarketView({
         </button>
       </div>
 
-      {setupListing ? (
-        <ListingSetup
-          runtime={runtime}
-          listing={setupListing}
-          onCancel={() => setSetupListing(null)}
-          onFlowStarted={onFlowStarted}
-        />
-      ) : null}
     </div>
   );
 }
@@ -284,17 +301,19 @@ function ListingCard({
 function ListingSetup({
   runtime,
   listing,
+  initialProjectId,
   onCancel,
   onFlowStarted,
 }: {
   runtime: CompanionRuntime;
   listing: HubListing;
+  initialProjectId: string;
   onCancel: () => void;
   onFlowStarted: () => void;
 }) {
   const [projects, setProjects] = useState<HubProject[] | null>(null);
   const [projectError, setProjectError] = useState<string | null>(null);
-  const [projectId, setProjectId] = useState("");
+  const [projectId, setProjectId] = useState(initialProjectId);
   const [manualProject, setManualProject] = useState(false);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [modelText, setModelText] = useState("");
@@ -358,6 +377,9 @@ function ListingSetup({
                   {project.name}（{project.id}）
                 </option>
               ))}
+              {projectId && !projects.some((project) => project.id === projectId) ? (
+                <option value={projectId}>当前 HUB 项目（{projectId}）</option>
+              ) : null}
             </select>
             <label className="tnx-check">
               <input

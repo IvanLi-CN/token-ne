@@ -140,7 +140,7 @@
 - 脚本 MUST 在 HUB 市场页面提供不遮挡核心内容的注入式面板。MUST 支持键盘导航和可见焦点。
 - HUB 市场卡片上的「创建 API 密钥」按钮 MUST 被拦截并转入 Companion 创建流程；MUST NOT 让 HUB 原生流程创建未关联的 Key。
 - 拦截点击时 MUST 从卡片关联的 channel/model 生成 listing，使用 HUB 当前项目；MUST 先检查 token-ne origin、System API Key、HUB 项目与模型，缺失时 MUST 打开面板直接说明原因，MUST NOT 发起 HUB 写请求。
-- 卡片元数据无法识别、模型不唯一或当前流程未结束时 MUST 失败关闭并提示更新脚本或结束当前流程。
+- channel 级卡片返回多个或未知模型时 MUST 打开模型选择准备页，让用户显式选择要固定的 HUB 模型；卡片 channel/listing 元数据无法识别或当前流程未结束时 MUST 失败关闭并提示更新脚本或结束当前流程。
 - 市场列表 MUST 显示渠道名称、模型、价格摘要、免费状态、成功率和客户端限制；缺失字段 MUST 显示“未知”。
 - 创建流程 MUST 显示当前阶段、已完成步骤和下一步；失败 MUST 显示失败阶段、原因类别和恢复动作。
 - 成功页 MUST 显示 token-ne 上游名称、HUB LLM Key 名称、模型绑定结果和“在 token-ne 中打开”链接。
@@ -234,7 +234,7 @@
 
 - Method: 组件测试与浏览器检查覆盖注入式面板、市场卡片按钮劫持、配置缺失提示、键盘、焦点、减少动态效果、错误状态和成功页。
 - covers: `REQ-HUB-011`
-- Pass condition: 点击卡片按钮进入 Companion 流程且不触发 HUB 原生创建；未配置 token-ne 时直接显示具体原因；卡片 listing/model 映射正确；状态不只靠颜色；失败可恢复；链接正确。
+- Pass condition: 单模型卡片进入 Companion 创建流程，多模型 channel 卡片进入模型选择准备页，均不触发 HUB 原生创建；未配置 token-ne 时直接显示具体原因；卡片 listing/model 映射正确；状态不只靠颜色；失败可恢复；链接正确。
 
 ### VER-HUB-012
 
