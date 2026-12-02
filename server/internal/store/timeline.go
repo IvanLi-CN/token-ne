@@ -350,7 +350,7 @@ func applyTimelineLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstr
 		if cur[i].Locked == in[i].Locked {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `update price_revisions set locked=$2 where id=$3`, cur[i].PriceRevisionID, in[i].Locked); err != nil {
+		if _, err := tx.Exec(ctx, `update price_revisions set locked=$1 where id=$2`, in[i].Locked, cur[i].PriceRevisionID); err != nil {
 			return normalize(err)
 		}
 		cur[i].Locked = in[i].Locked
@@ -363,7 +363,7 @@ func applyCurrentLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstre
 	if current == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `update price_revisions set locked=$2 where id=$3`, current.PriceRevisionID, locked); err != nil {
+	if _, err := tx.Exec(ctx, `update price_revisions set locked=$1 where id=$2`, locked, current.PriceRevisionID); err != nil {
 		return normalize(err)
 	}
 	seg := *current
@@ -826,6 +826,19 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 	raw, err := readTimelineSegments(ctx, tx, timelineID, current)
 	if err != nil {
 		return err
+	}
+	if len(raw) == 0 {
+		return ErrNotFound
+	}
+	hasOverride := false
+	for _, seg := range raw {
+		if seg.ValidTo == nil || seg.ValidTo.After(now) || seg.ValidFrom.After(now) {
+			hasOverride = true
+			break
+		}
+	}
+	if !hasOverride {
+		return ErrNotFound
 	}
 	currentSeg := findCovering(raw, now)
 	if currentSeg != nil && currentSeg.Locked && (!sameBilling(currentSeg.Billing, b) || currentSeg.Locked != locked) && !confirm {

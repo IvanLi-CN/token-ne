@@ -39,7 +39,7 @@ create table price_timeline_segments (
   version bigint not null,
   valid_from timestamptz not null,
   valid_to timestamptz,
-  price_revision_id uuid not null references price_revisions(id) on delete restrict,
+  price_revision_id uuid not null references price_revisions(id) on delete cascade,
   created_at timestamptz not null default now(),
   foreign key (timeline_id, version) references price_timeline_versions(timeline_id, version) on delete cascade,
   check (valid_to is null or valid_to > valid_from)

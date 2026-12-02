@@ -423,6 +423,14 @@ func (s *Store) RunPricingRecalc(ctx context.Context, interval time.Duration) {
 // stored revision is absent from the current timeline are left alone unless
 // force is set.
 func (s *Store) ProcessRecalcJob(ctx context.Context, job RecalcJob) error {
+	if job.Status == "queued" {
+		if _, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs
+set status='running',started_at=coalesce(started_at,now()),updated_at=now()
+where id=$1 and status='queued'`, job.ID); err != nil {
+			return err
+		}
+		job.Status = "running"
+	}
 	if err := s.checkRecalcTarget(ctx, job); err != nil {
 		return err
 	}
