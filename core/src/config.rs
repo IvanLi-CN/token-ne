@@ -193,6 +193,9 @@ pub struct Features {
     /// 生图端点能力开关；控制面只为声明 `images` 的核心发布 true。
     #[serde(default)]
     pub images: bool,
+    /// 请求/响应 HTTP 压缩能力；旧核心缺省为 false。
+    #[serde(default)]
+    pub http_compression: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {
@@ -233,6 +236,44 @@ pub enum AuthStyle {
     Bearer,
     ApiKey,
 }
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestCompressionAlgorithm {
+    Follow,
+    #[default]
+    Identity,
+    Gzip,
+    Deflate,
+    Zstd,
+}
+impl RequestCompressionAlgorithm {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Follow => "follow",
+            Self::Identity => "identity",
+            Self::Gzip => "gzip",
+            Self::Deflate => "deflate",
+            Self::Zstd => "zstd",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestCompressionLevel {
+    Fast,
+    #[default]
+    Balanced,
+    Best,
+}
+impl RequestCompressionLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Balanced => "balanced",
+            Self::Best => "best",
+        }
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Upstream {
     pub id: String,
@@ -246,6 +287,10 @@ pub struct Upstream {
     pub idle_timeout_ms: Option<u64>,
     #[serde(default)]
     pub egress_proxy_id: Option<String>,
+    #[serde(default)]
+    pub request_compression_algorithm: RequestCompressionAlgorithm,
+    #[serde(default)]
+    pub request_compression_level: RequestCompressionLevel,
 }
 #[derive(Clone, Serialize, Deserialize)]
 /// 出站代理绑定。冻结为封闭字段集：拼错的出站安全字段不能被静默忽略。

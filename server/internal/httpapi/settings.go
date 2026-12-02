@@ -200,7 +200,12 @@ func (a *API) dataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"stream_usage_injection": enabled})
+	compression, e := a.repo.RequestCompressionDefaults(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	writeDataPlaneSettings(w, enabled, compression)
 }
 
 func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +218,43 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "malformed_request", "invalid field type", detail("stream_usage_injection", "must be a boolean"))
 		return
 	}
+	// The compression fields are optional so a caller may change one switch
+	// without restating the others; the stored value is kept otherwise.
+	compression, e := a.repo.RequestCompressionDefaults(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	compressionChanged := false
+	for _, field := range []struct {
+		name   string
+		target *string
+		valid  func(string) bool
+		reason string
+	}{
+		{"default_request_compression_algorithm", &compression.Algorithm, store.ValidRequestCompressionAlgorithm, "must be follow, identity, gzip, deflate or zstd"},
+		{"default_request_compression_level", &compression.Level, store.ValidRequestCompressionLevel, "must be fast, balanced or best"},
+	} {
+		raw, ok := body[field.name]
+		if !ok {
+			continue
+		}
+		if string(raw) == "null" {
+			fail(w, r, 422, "validation_failed", "field cannot be null", detail(field.name, "cannot be null"))
+			return
+		}
+		var value string
+		if e := json.Unmarshal(raw, &value); e != nil {
+			fail(w, r, 400, "malformed_request", "invalid field type", detail(field.name, "must be a string"))
+			return
+		}
+		if !field.valid(value) {
+			fail(w, r, 422, "validation_failed", "invalid compression setting", detail(field.name, field.reason))
+			return
+		}
+		*field.target = value
+		compressionChanged = true
+	}
 	payload, _ := json.Marshal(map[string]bool{"stream_usage_injection": enabled})
 	audit := auditFor(r, "settings.data_plane.update", "settings", "data_plane")
 	audit.Payload = payload
@@ -220,5 +262,27 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"stream_usage_injection": enabled})
+	if compressionChanged {
+		payload, _ := json.Marshal(compression)
+		audit := auditFor(r, "settings.data_plane.update", "settings", "data_plane")
+		audit.Payload = payload
+		if e := a.repo.SetRequestCompressionDefaults(r.Context(), compression, audit); e != nil {
+			var field *store.FieldError
+			if errors.As(e, &field) {
+				writeFieldFailure(w, r, e)
+				return
+			}
+			storageError(w, r, e, "")
+			return
+		}
+	}
+	writeDataPlaneSettings(w, enabled, compression)
+}
+
+func writeDataPlaneSettings(w http.ResponseWriter, enabled bool, compression store.RequestCompressionDefaults) {
+	writeJSON(w, 200, map[string]any{
+		"stream_usage_injection":                enabled,
+		"default_request_compression_algorithm": compression.Algorithm,
+		"default_request_compression_level":     compression.Level,
+	})
 }

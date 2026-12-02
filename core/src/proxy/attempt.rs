@@ -1,9 +1,6 @@
-use super::{commit::UpstreamBody, upstream};
+use super::{body::PreparedBody, commit::UpstreamBody, upstream};
 use crate::config::{EgressProxy, ErrorClass, Upstream, ValidationOptions};
-use axum::{
-    body::Bytes,
-    http::{HeaderMap, HeaderValue, StatusCode},
-};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use std::{error::Error, time::Duration};
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -69,7 +66,7 @@ pub(super) struct SendRequest<'a> {
     pub uri: &'a axum::http::Uri,
     pub incoming: &'a HeaderMap,
     pub request_id: &'a str,
-    pub bytes: Bytes,
+    pub body: PreparedBody,
     pub deadline: Instant,
     pub first_byte: Duration,
     pub idle: Duration,
@@ -82,7 +79,7 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, F
         uri,
         incoming,
         request_id,
-        bytes,
+        body,
         deadline,
         first_byte,
         idle,
@@ -98,8 +95,18 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, F
             .map_err(|_| Failure::fixed(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"))?;
         headers.insert(
             axum::http::header::CONTENT_LENGTH,
-            HeaderValue::from(bytes.len()),
+            HeaderValue::from(body.bytes.len()),
         );
+        if !body.encoding.is_identity()
+            && let Ok(value) = body.encoding.as_str().parse()
+        {
+            headers.insert(axum::http::header::CONTENT_ENCODING, value);
+        }
+        if let Some(content_type) = &body.content_type
+            && let Ok(value) = content_type.parse()
+        {
+            headers.insert(axum::http::header::CONTENT_TYPE, value);
+        }
         let connect = Duration::from_millis(target.connect_timeout_ms.unwrap_or(10_000));
         // 直连在构造客户端时解析并固定地址；代理只解析 Xray 端点，上游域名留给隧道。
         let client = timeout(connect, upstream::client_for(target, proxy, options))
@@ -117,7 +124,7 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<UpstreamResponse, F
 
         // A non-clonable body prevents the HTTP client replaying the POST on protocol NACKs.
         let body = reqwest::Body::wrap_stream(futures_util::stream::once(async {
-            Ok::<_, std::convert::Infallible>(bytes)
+            Ok::<_, std::convert::Infallible>(body.bytes)
         }));
         let response = timeout(
             first_byte,

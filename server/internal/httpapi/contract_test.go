@@ -48,6 +48,7 @@ type fakeRepo struct {
 	breakdownGroup    string
 	queryErr          error
 	injection         *bool
+	compression       *store.RequestCompressionDefaults
 	featureStates     map[string]store.FeatureState
 }
 
@@ -61,6 +62,20 @@ func (f *fakeRepo) StreamUsageInjection(context.Context) (bool, error) {
 
 func (f *fakeRepo) SetStreamUsageInjection(_ context.Context, enabled bool, a store.Audit) error {
 	f.injection = &enabled
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
+func (f *fakeRepo) RequestCompressionDefaults(context.Context) (store.RequestCompressionDefaults, error) {
+	if f.compression == nil {
+		return store.DefaultRequestCompressionDefaults(), nil
+	}
+	return *f.compression, nil
+}
+
+func (f *fakeRepo) SetRequestCompressionDefaults(_ context.Context, d store.RequestCompressionDefaults, a store.Audit) error {
+	f.compression = &d
 	a.Created = time.Now().UTC()
 	f.audits = append(f.audits, a)
 	return nil

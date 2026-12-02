@@ -112,6 +112,11 @@ type Upstream struct {
 	// egress. Disabling the profile keeps the binding: the upstream simply has
 	// no candidate.
 	EgressProxyID *string `json:"egress_proxy_id"`
+	// RequestCompressionAlgorithm and RequestCompressionLevel override the
+	// global data-plane defaults for this upstream. nil means inherit; the
+	// snapshot carries the resolved values and never the inheritance relation.
+	RequestCompressionAlgorithm *string `json:"request_compression_algorithm"`
+	RequestCompressionLevel     *string `json:"request_compression_level"`
 }
 type Key struct {
 	ID          string     `json:"id"`
@@ -249,6 +254,8 @@ type Repository interface {
 	RecordAudit(context.Context, Audit) error
 	StreamUsageInjection(context.Context) (bool, error)
 	SetStreamUsageInjection(context.Context, bool, Audit) error
+	RequestCompressionDefaults(context.Context) (RequestCompressionDefaults, error)
+	SetRequestCompressionDefaults(context.Context, RequestCompressionDefaults, Audit) error
 	FeatureStates(context.Context) (map[string]FeatureState, error)
 	SetFeatureState(context.Context, string, bool, int64, string, Audit) (FeatureState, error)
 	EgressProxies(context.Context) ([]EgressProxy, error)

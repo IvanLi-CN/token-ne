@@ -3360,11 +3360,19 @@ components:
               type: string
     DataPlaneSettings:
       type: object
-      required: [stream_usage_injection]
+      required: [stream_usage_injection, default_request_compression_algorithm, default_request_compression_level]
       properties:
         stream_usage_injection:
           type: boolean
           description: 是否由核心为流式 chat.completions 追加 stream_options.include_usage；默认 true
+        default_request_compression_algorithm:
+          type: string
+          enum: [follow, identity, gzip, deflate, zstd]
+          description: 上游请求压缩的全局默认算法；未覆盖的上游继承此值，默认 identity。
+        default_request_compression_level:
+          type: string
+          enum: [fast, balanced, best]
+          description: 上游请求压缩的全局默认级别，默认 balanced。
     RuntimeVersion:
       type: object
       required: [version, commit, built_at]
@@ -4113,6 +4121,14 @@ components:
           type: [string, "null"]
           format: uuid
           description: 绑定的出站代理档案；空表示直连。
+        request_compression_algorithm:
+          type: [string, "null"]
+          enum: [follow, identity, gzip, deflate, zstd, null]
+          description: 上游请求压缩覆盖；null 表示继承全局默认。
+        request_compression_level:
+          type: [string, "null"]
+          enum: [fast, balanced, best, null]
+          description: 上游请求压缩级别覆盖；null 表示继承全局默认。
         capabilities_revision:
           type: integer
           minimum: 1
@@ -4166,6 +4182,14 @@ components:
           type: [string, "null"]
           format: uuid
           description: 绑定的出站代理档案；null 或省略表示直连。
+        request_compression_algorithm:
+          type: [string, "null"]
+          enum: [follow, identity, gzip, deflate, zstd, null]
+          description: 上游请求压缩覆盖；null 或省略表示继承全局默认。
+        request_compression_level:
+          type: [string, "null"]
+          enum: [fast, balanced, best, null]
+          description: 上游请求压缩级别覆盖；null 或省略表示继承全局默认。
         models:
           type: array
           items:
@@ -4841,8 +4865,54 @@ components:
               description: 兼容别名，等于 attempt_duration_ms。
             request_bytes:
               type: [integer, "null"]
+              description: 下游请求体线上字节；兼容别名。
+            request_bytes_downstream:
+              type: [integer, "null"]
+              description: 从下游实际读取的请求体线上字节。
+            request_bytes_decoded:
+              type: [integer, "null"]
+              description: 请求体解码后的逻辑字节。
+            request_bytes_upstream:
+              type: [integer, "null"]
+              description: 实际写给上游的请求体线上字节。
+            request_content_encoding_downstream:
+              type: [string, "null"]
+              enum: [identity, gzip, deflate, zstd, null]
+            request_content_encoding_upstream:
+              type: [string, "null"]
+              enum: [identity, gzip, deflate, zstd, null]
+            request_compression_algorithm:
+              type: [string, "null"]
+              enum: [follow, identity, gzip, deflate, zstd, null]
+            request_compression_mode:
+              type: [string, "null"]
+              enum: [identity, passthrough, recompressed, null]
+            request_compression_level:
+              type: [string, "null"]
+              enum: [fast, balanced, best, null]
+            request_body_rewritten:
+              type: [boolean, "null"]
             response_bytes:
               type: [integer, "null"]
+              description: 写回下游的响应体线上字节；兼容别名。
+            response_bytes_upstream:
+              type: [integer, "null"]
+              description: 从上游实际读取的响应体线上字节。
+            response_bytes_decoded:
+              type: [integer, "null"]
+              description: 响应实际解码时的逻辑字节；未解码的原始透传为空。
+            response_bytes_downstream:
+              type: [integer, "null"]
+              description: 实际写回下游的响应体线上字节。
+            response_content_encoding_upstream:
+              type: [string, "null"]
+              enum: [identity, gzip, deflate, zstd, null]
+            response_content_encoding_downstream:
+              type: [string, "null"]
+              enum: [identity, gzip, deflate, zstd, null]
+            response_compression_mode:
+              type: [string, "null"]
+              enum: [identity, passthrough, decoded, null]
             status_rewritten_from:
               type: [integer, "null"]
             price_source:

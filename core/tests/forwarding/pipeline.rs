@@ -2,17 +2,19 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     extract::State,
-    http::{Request, StatusCode},
+    http::{Request, StatusCode, header},
     response::IntoResponse,
     routing::post,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 use token_ne_core::{
+    compression::{ContentEncoding, decode_bytes, encode_bytes},
+    config::RequestCompressionLevel,
     config::{Config, ValidationOptions},
     server::{ServerState, router as core_router},
     state::{ConfigSource, CoreState, SignatureMode, StateOptions},
@@ -22,6 +24,10 @@ use tower::ServiceExt;
 const INSTANCE: &str = "0193f0c2-7b1a-7c3e-9f00-000000000002";
 
 fn configured(base_url: String) -> Arc<CoreState> {
+    configured_with(base_url, |_| {})
+}
+
+fn configured_with(base_url: String, mutate: impl FnOnce(&mut Value)) -> Arc<CoreState> {
     let validation = ValidationOptions {
         allow_private_upstreams: true,
     };
@@ -49,6 +55,7 @@ fn configured(base_url: String) -> Arc<CoreState> {
         .as_array_mut()
         .unwrap()
         .push(capability);
+    mutate(&mut config);
     let state = CoreState::new(
         INSTANCE.into(),
         StateOptions {
@@ -366,4 +373,124 @@ async fn first_byte_timeout_uses_next_candidate_before_commit() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["x-token-ne-attempts"], "2");
+}
+
+#[tokio::test]
+async fn compresses_upstream_request_and_decodes_compressed_response() {
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|request: Request<Body>| async move {
+            assert_eq!(request.headers()[header::CONTENT_ENCODING], "gzip");
+            let raw = to_bytes(request.into_body(), 1 << 20).await.unwrap();
+            let decoded = decode_bytes(&raw, ContentEncoding::Gzip, 1 << 20).unwrap();
+            let json: Value = serde_json::from_slice(&decoded).unwrap();
+            assert_eq!(json["model"], "gpt-5-2026-xx");
+            let payload = br#"{"id":"ok","usage":{"total_tokens":3}}"#;
+            let encoded = encode_bytes(
+                payload,
+                ContentEncoding::Gzip,
+                RequestCompressionLevel::Fast,
+            )
+            .unwrap();
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "application/json"),
+                    (header::CONTENT_ENCODING, "gzip"),
+                ],
+                encoded,
+            )
+        }),
+    ))
+    .await;
+    let state = configured_with(target, |config| {
+        for upstream in config["upstreams"].as_array_mut().unwrap() {
+            upstream["request_compression_algorithm"] = "gzip".into();
+            upstream["request_compression_level"] = "fast".into();
+        }
+        for capability in config["upstream_models"].as_array_mut().unwrap() {
+            if capability["model_id"] == "gpt-5" {
+                capability["upstream_model_id"] = "gpt-5-2026-xx".into();
+            }
+        }
+    });
+    type Observed = (
+        u64,
+        Option<u64>,
+        Option<u64>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let app = core_router(
+        ServerState::new(state, "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some((
+                    facts.request_bytes as u64,
+                    facts.request_bytes_decoded,
+                    facts.request_bytes_upstream,
+                    facts.request_compression_algorithm.clone(),
+                    facts.response_content_encoding_upstream.clone(),
+                    facts.response_compression_mode.clone(),
+                ));
+            },
+        )),
+    );
+    let body = serde_json::json!({"model":"gpt-5","messages":[]}).to_string();
+    let compressed = encode_bytes(
+        body.as_bytes(),
+        ContentEncoding::Zstd,
+        RequestCompressionLevel::Fast,
+    )
+    .unwrap();
+    let compressed_len = compressed.len() as u64;
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/chat/completions")
+        .header(header::AUTHORIZATION, "Bearer test-key")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_ENCODING, "zstd")
+        .header(header::ACCEPT_ENCODING, "gzip")
+        .body(Body::from(compressed))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+    let raw = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let decoded = decode_bytes(&raw, ContentEncoding::Gzip, 1 << 20).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&decoded).unwrap()["id"],
+        "ok"
+    );
+    let observed = captured.lock().unwrap().take().unwrap();
+    assert_eq!(observed.0, compressed_len);
+    assert_eq!(observed.1, Some((body.len() + 8) as u64));
+    assert!(observed.2.is_some_and(|bytes| bytes > 0));
+    assert_eq!(observed.3.as_deref(), Some("gzip"));
+    assert_eq!(observed.4.as_deref(), Some("gzip"));
+    assert_eq!(observed.5.as_deref(), Some("passthrough"));
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/chat/completions")
+        .header(header::AUTHORIZATION, "Bearer test-key")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_ENCODING, "zstd")
+        .body(Body::from(
+            encode_bytes(
+                body.as_bytes(),
+                ContentEncoding::Zstd,
+                RequestCompressionLevel::Fast,
+            )
+            .unwrap(),
+        ))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
+    let raw = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap()["id"], "ok");
 }

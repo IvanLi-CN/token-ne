@@ -2,6 +2,9 @@ use super::{
     attempt::{Failure, UpstreamResponse},
     sse::{Mode, PRECOMMIT_LIMIT, Scanner},
 };
+use crate::compression::{
+    ContentEncoding, StreamDecoder, downstream_accepts, parse_content_encoding,
+};
 use crate::config::{ErrorClass, Limits};
 use crate::live::{ActiveGuard, Phase};
 use axum::{
@@ -11,6 +14,10 @@ use axum::{
 };
 use futures_util::{StreamExt, stream};
 use serde_json::Value;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
 
@@ -274,7 +281,20 @@ pub struct ForwardingFacts {
     pub status: Option<u16>,
     pub status_rewritten_from: Option<u16>,
     pub request_bytes: usize,
+    pub request_bytes_decoded: Option<u64>,
+    pub request_bytes_upstream: Option<u64>,
+    pub request_content_encoding_downstream: Option<String>,
+    pub request_content_encoding_upstream: Option<String>,
+    pub request_compression_algorithm: Option<String>,
+    pub request_compression_mode: Option<String>,
+    pub request_compression_level: Option<String>,
+    pub request_body_rewritten: Option<bool>,
     pub response_bytes: u64,
+    pub response_bytes_upstream: Option<u64>,
+    pub response_bytes_decoded: Option<u64>,
+    pub response_content_encoding_upstream: Option<String>,
+    pub response_content_encoding_downstream: Option<String>,
+    pub response_compression_mode: Option<String>,
     pub attempt_ttfb: Option<Duration>,
     pub attempt_duration: Option<Duration>,
     pub ttft: Option<Duration>,
@@ -373,6 +393,7 @@ pub(super) struct UpstreamBody {
     idle: Duration,
     deadline: Instant,
     last_chunk: Instant,
+    bytes_read: Arc<AtomicU64>,
 }
 
 impl UpstreamBody {
@@ -382,7 +403,12 @@ impl UpstreamBody {
             idle,
             deadline,
             last_chunk: Instant::now(),
+            bytes_read: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub fn bytes_read(&self) -> Arc<AtomicU64> {
+        self.bytes_read.clone()
     }
 
     pub async fn next(&mut self) -> Result<Option<Bytes>, Failure> {
@@ -403,6 +429,10 @@ impl UpstreamBody {
             .map_err(|_| timed_out())?
             .map_err(|_| Failure::transport(ErrorClass::ConnectError))?;
         self.last_chunk = Instant::now();
+        if let Some(chunk) = &chunk {
+            self.bytes_read
+                .fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        }
         Ok(chunk)
     }
 }
@@ -419,6 +449,10 @@ pub(super) struct Committed {
     tail: Option<Bytes>,
     body: Option<UpstreamBody>,
     scanner: Option<Scanner>,
+    decoder: Option<StreamDecoder>,
+    scan_decoder: Option<StreamDecoder>,
+    upstream_bytes: Arc<AtomicU64>,
+    decoded_bytes: u64,
 }
 
 impl Committed {
@@ -427,32 +461,116 @@ impl Committed {
         let status = self.status;
         let headers = self.headers;
         let mut response = Response::new(observed_body(
-            Body::from_stream(stream::unfold(
-                (self.prefix, self.tail, self.body),
-                |(prefix, tail, mut body)| async move {
-                    if let Some(bytes) = prefix {
-                        return Some((Ok(bytes), (None, tail, body)));
-                    }
-                    if let Some(bytes) = tail {
-                        return Some((Ok(bytes), (None, None, body)));
-                    }
-                    match body.as_mut()?.next().await {
-                        Ok(Some(bytes)) => Some((Ok(bytes), (None, None, body))),
-                        Ok(None) => None,
-                        Err(failure) => {
-                            Some((Err(StreamFailure(failure.class)), (None, None, None)))
-                        }
-                    }
-                },
-            )),
+            response_stream(self.prefix, self.tail, self.body, self.decoder),
             observation,
             self.scanner,
             body_finished,
+            self.scan_decoder,
+            self.upstream_bytes,
+            self.decoded_bytes,
         ));
         *response.status_mut() = status;
         *response.headers_mut() = headers;
         response
     }
+}
+
+enum ResponseStreamState {
+    Raw {
+        prefix: Option<Bytes>,
+        tail: Option<Bytes>,
+        body: Option<UpstreamBody>,
+    },
+    Decoded {
+        prefix: Option<Bytes>,
+        tail: Option<Bytes>,
+        body: Option<UpstreamBody>,
+        decoder: StreamDecoder,
+        finished: bool,
+    },
+}
+
+fn response_stream(
+    prefix: Option<Bytes>,
+    tail: Option<Bytes>,
+    body: Option<UpstreamBody>,
+    decoder: Option<StreamDecoder>,
+) -> Body {
+    let state = match decoder {
+        Some(decoder) => ResponseStreamState::Decoded {
+            prefix,
+            tail,
+            body,
+            decoder,
+            finished: false,
+        },
+        None => ResponseStreamState::Raw { prefix, tail, body },
+    };
+    Body::from_stream(stream::unfold(state, |mut state| async move {
+        match &mut state {
+            ResponseStreamState::Raw { prefix, tail, body } => {
+                if let Some(bytes) = prefix.take() {
+                    return Some((Ok(bytes), state));
+                }
+                if let Some(bytes) = tail.take() {
+                    return Some((Ok(bytes), state));
+                }
+                match body.as_mut()?.next().await {
+                    Ok(Some(bytes)) => Some((Ok(bytes), state)),
+                    Ok(None) => None,
+                    Err(failure) => Some((Err(StreamFailure(failure.class)), state)),
+                }
+            }
+            ResponseStreamState::Decoded {
+                prefix,
+                tail,
+                body,
+                decoder,
+                finished,
+            } => {
+                if let Some(bytes) = prefix.take() {
+                    return Some((Ok(bytes), state));
+                }
+                if let Some(bytes) = tail.take() {
+                    return Some((Ok(bytes), state));
+                }
+                if *finished {
+                    return None;
+                }
+                if let Some(raw) = body.as_mut() {
+                    match raw.next().await {
+                        Ok(Some(bytes)) => match decoder.push(&bytes) {
+                            Ok(decoded) if decoded.is_empty() => Some((Ok(Bytes::new()), state)),
+                            Ok(decoded) => Some((Ok(Bytes::from(decoded)), state)),
+                            Err(_) => {
+                                Some((Err(StreamFailure(ErrorClass::UpstreamStreamError)), state))
+                            }
+                        },
+                        Ok(None) => {
+                            *body = None;
+                            match decoder.finish() {
+                                Ok(decoded) if !decoded.is_empty() => {
+                                    Some((Ok(Bytes::from(decoded)), state))
+                                }
+                                Ok(_) => {
+                                    *finished = true;
+                                    None
+                                }
+                                Err(_) => Some((
+                                    Err(StreamFailure(ErrorClass::UpstreamStreamError)),
+                                    state,
+                                )),
+                            }
+                        }
+                        Err(failure) => Some((Err(StreamFailure(failure.class)), state)),
+                    }
+                } else {
+                    *finished = true;
+                    None
+                }
+            }
+        }
+    }))
 }
 
 #[derive(thiserror::Error)]
@@ -468,6 +586,9 @@ impl std::fmt::Debug for StreamFailure {
 struct ResponseObservation {
     observation: Observation,
     scanner: Option<Scanner>,
+    scan_decoder: Option<StreamDecoder>,
+    upstream_bytes: Arc<AtomicU64>,
+    decoded_bytes: u64,
     finished: bool,
     attempt_finished: bool,
 }
@@ -491,6 +612,11 @@ impl Drop for ResponseObservation {
         if !self.attempt_finished {
             self.observation.attempt_finished();
         }
+        self.observation.facts.response_bytes_upstream =
+            Some(self.upstream_bytes.load(Ordering::Relaxed));
+        if self.decoded_bytes > 0 {
+            self.observation.facts.response_bytes_decoded = Some(self.decoded_bytes);
+        }
     }
 }
 
@@ -499,10 +625,16 @@ fn observed_body(
     observation: Observation,
     scanner: Option<Scanner>,
     attempt_finished: bool,
+    scan_decoder: Option<StreamDecoder>,
+    upstream_bytes: Arc<AtomicU64>,
+    decoded_bytes: u64,
 ) -> Body {
     let state = ResponseObservation {
         observation,
         scanner,
+        scan_decoder,
+        upstream_bytes,
+        decoded_bytes,
         finished: false,
         attempt_finished,
     };
@@ -513,12 +645,33 @@ fn observed_body(
             match &result {
                 Some(Ok(bytes)) => {
                     state.observation.facts.response_bytes += bytes.len() as u64;
+                    state.observation.facts.response_bytes_upstream =
+                        Some(state.upstream_bytes.load(Ordering::Relaxed));
                     let response_bytes = state.observation.facts.response_bytes;
                     state
                         .observation
                         .live_update(move |record| record.response_bytes = response_bytes);
+                    let decoded = if let Some(decoder) = &mut state.scan_decoder {
+                        match decoder.push(bytes) {
+                            Ok(decoded) => decoded,
+                            Err(_) => {
+                                state.observation.fail(ErrorClass::UpstreamStreamError);
+                                Vec::new()
+                            }
+                        }
+                    } else {
+                        bytes.to_vec()
+                    };
+                    state.decoded_bytes += decoded.len() as u64;
+                    state.observation.facts.response_bytes_decoded = Some(state.decoded_bytes);
+                    let upstream_bytes = state.upstream_bytes.load(Ordering::Relaxed);
+                    let decoded_bytes = state.decoded_bytes;
+                    state.observation.live_update(move |record| {
+                        record.response_bytes_upstream = Some(upstream_bytes);
+                        record.response_bytes_decoded = Some(decoded_bytes);
+                    });
                     if let Some(scanner) = &mut state.scanner {
-                        let scan = scanner.scan(bytes, false);
+                        let scan = scanner.scan(&decoded, false);
                         if scan.semantic {
                             state.observation.semantic();
                         }
@@ -546,7 +699,15 @@ fn observed_body(
 
 pub(super) fn observe_terminal(mut response: Response, observation: Observation) -> Response {
     let body = std::mem::replace(response.body_mut(), Body::empty());
-    *response.body_mut() = observed_body(body, observation, None, true);
+    *response.body_mut() = observed_body(
+        body,
+        observation,
+        None,
+        true,
+        None,
+        Arc::new(AtomicU64::new(0)),
+        0,
+    );
     response
 }
 
@@ -557,6 +718,7 @@ pub(super) async fn gate(
     scan_stream: bool,
     normalize_error: bool,
     kind: Kind,
+    downstream_headers: &HeaderMap,
 ) -> Gate {
     let mode = match kind {
         Kind::Responses => Mode::Responses,
@@ -571,18 +733,131 @@ pub(super) async fn gate(
         (false, _) => (limits.nonstream_inspect_bytes as usize).min(NONSTREAM_LIMIT),
     };
     let mut scanner = scan_stream.then(|| Scanner::new_with_limit(mode, limit));
+    let upstream_encoding =
+        parse_content_encoding(&upstream.headers).unwrap_or(ContentEncoding::Identity);
+    let identity_ok = downstream_accepts(downstream_headers, ContentEncoding::Identity);
+    let encoding_ok = downstream_accepts(downstream_headers, upstream_encoding);
+    let forward_raw = !normalize_error && encoding_ok;
+    if !forward_raw && !identity_ok {
+        return Gate::Failed(Failure {
+            class: ErrorClass::LocalValidationError,
+            status: StatusCode::NOT_ACCEPTABLE,
+            code: "not_acceptable",
+            retry: false,
+            rewrite: false,
+        });
+    }
+    let mut decoder = if !forward_raw && !upstream_encoding.is_identity() {
+        match StreamDecoder::new(upstream_encoding) {
+            Ok(decoder) => Some(decoder),
+            Err(_) => {
+                return Gate::Failed(Failure::fixed(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_encoding_error",
+                ));
+            }
+        }
+    } else {
+        None
+    };
+    let mut scan_decoder = if forward_raw && !upstream_encoding.is_identity() {
+        match StreamDecoder::new(upstream_encoding) {
+            Ok(decoder) => Some(decoder),
+            Err(_) => {
+                return Gate::Failed(Failure::fixed(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_encoding_error",
+                ));
+            }
+        }
+    } else {
+        None
+    };
+    observation.facts.response_content_encoding_upstream =
+        Some(upstream_encoding.as_str().to_owned());
+    observation.facts.response_content_encoding_downstream = Some(
+        if forward_raw {
+            upstream_encoding.as_str()
+        } else {
+            ContentEncoding::Identity.as_str()
+        }
+        .to_owned(),
+    );
+    observation.facts.response_compression_mode = Some(
+        if upstream_encoding.is_identity() {
+            "identity"
+        } else if forward_raw {
+            "passthrough"
+        } else {
+            "decoded"
+        }
+        .to_owned(),
+    );
+    let live_encoding = (
+        upstream_encoding.as_str().to_owned(),
+        if forward_raw {
+            upstream_encoding.as_str().to_owned()
+        } else {
+            ContentEncoding::Identity.as_str().to_owned()
+        },
+        observation
+            .facts
+            .response_compression_mode
+            .clone()
+            .unwrap_or_default(),
+    );
+    observation.live_update(move |record| {
+        record.response_content_encoding_upstream = Some(live_encoding.0.clone());
+        record.response_content_encoding_downstream = Some(live_encoding.1.clone());
+        record.response_compression_mode = Some(live_encoding.2.clone());
+    });
+    let upstream_bytes = upstream.body.bytes_read();
+    let mut decoded_total = 0_u64;
     let mut prefix = Vec::new();
     let mut tail = None;
     let finished = loop {
-        let bytes = match upstream.body.next().await {
+        let raw = match upstream.body.next().await {
             Ok(Some(bytes)) => bytes,
             Ok(None) => break true,
             Err(error) => return Gate::Failed(error),
         };
-        let available = limit - prefix.len();
-        let within = bytes.len().min(available);
+        let decoded = match decoder.as_mut() {
+            Some(decoder) => match decoder.push(&raw) {
+                Ok(decoded) => decoded,
+                Err(_) => {
+                    return Gate::Failed(Failure::fixed(
+                        StatusCode::BAD_GATEWAY,
+                        "upstream_encoding_error",
+                    ));
+                }
+            },
+            None => raw.to_vec(),
+        };
+        let scan_bytes = match scan_decoder.as_mut() {
+            Some(decoder) => match decoder.push(&raw) {
+                Ok(decoded) => decoded,
+                Err(_) => {
+                    return Gate::Failed(Failure::fixed(
+                        StatusCode::BAD_GATEWAY,
+                        "upstream_encoding_error",
+                    ));
+                }
+            },
+            None => decoded.clone(),
+        };
+        decoded_total += scan_bytes.len() as u64;
+        observation.facts.response_bytes_decoded = Some(decoded_total);
+        observation.facts.response_bytes_upstream = Some(upstream_bytes.load(Ordering::Relaxed));
+        let available = limit.saturating_sub(prefix.len());
+        let within = scan_bytes.len().min(available);
+        let forward = if forward_raw {
+            raw.as_ref()
+        } else {
+            decoded.as_slice()
+        };
+        let forward_within = forward.len().min(available);
         if let Some(scanner) = scanner.as_mut() {
-            let scan = scanner.scan(&bytes[..within], true);
+            let scan = scanner.scan(&scan_bytes[..within], true);
             if scan.semantic {
                 observation.semantic();
             }
@@ -594,17 +869,47 @@ pub(super) async fn gate(
             }
             observation.facts.usage = scanner.usage;
             if scan.semantic || scan.overflow || within == available {
-                prefix.extend_from_slice(&bytes[..within]);
-                tail = (within < bytes.len()).then(|| bytes.slice(within..));
+                prefix.extend_from_slice(&forward[..forward_within]);
+                tail = (forward_within < forward.len())
+                    .then(|| Bytes::copy_from_slice(&forward[forward_within..]));
                 break false;
             }
-        } else if within < bytes.len() {
-            prefix.extend_from_slice(&bytes[..within]);
-            tail = Some(bytes.slice(within..));
+        } else if forward_within < forward.len() {
+            prefix.extend_from_slice(&forward[..forward_within]);
+            tail = Some(Bytes::copy_from_slice(&forward[forward_within..]));
             break false;
         }
-        prefix.extend_from_slice(&bytes);
+        prefix.extend_from_slice(forward);
     };
+
+    if finished && let Some(decoder) = decoder.as_mut().or(scan_decoder.as_mut()) {
+        let decoded = match decoder.finish() {
+            Ok(decoded) => decoded,
+            Err(_) => {
+                return Gate::Failed(Failure::fixed(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_encoding_error",
+                ));
+            }
+        };
+        if !decoded.is_empty() {
+            decoded_total += decoded.len() as u64;
+            observation.facts.response_bytes_decoded = Some(decoded_total);
+            if !forward_raw {
+                prefix.extend_from_slice(&decoded);
+            }
+            if let Some(scanner) = scanner.as_mut() {
+                let scan = scanner.scan(&decoded, true);
+                if scan.semantic {
+                    observation.semantic();
+                }
+                if scan.error {
+                    observation.fail(ErrorClass::UpstreamStreamError);
+                }
+                observation.facts.usage = scanner.usage;
+            }
+        }
+    }
 
     if finished && scanner.is_none() {
         let value = serde_json::from_slice::<Value>(&prefix).ok();
@@ -640,13 +945,32 @@ pub(super) async fn gate(
     if finished {
         observation.attempt_finished();
     }
+    // The gate decoder consumed prefix/tail for pre-commit scanning. A fresh
+    // decoder lets the response scanner replay the whole raw stream exactly once.
+    let committed_scan_decoder = if forward_raw && !upstream_encoding.is_identity() {
+        match StreamDecoder::new(upstream_encoding) {
+            Ok(decoder) => Some(decoder),
+            Err(_) => {
+                return Gate::Failed(Failure::fixed(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_encoding_error",
+                ));
+            }
+        }
+    } else {
+        None
+    };
     Gate::Ready(Box::new(Committed {
         status: upstream.status,
-        headers: response_headers(&upstream.headers),
+        headers: response_headers(&upstream.headers, forward_raw),
         prefix: (!prefix.is_empty()).then(|| Bytes::from(prefix)),
         tail,
         body: (!finished).then_some(upstream.body),
         scanner,
+        decoder,
+        scan_decoder: committed_scan_decoder,
+        upstream_bytes,
+        decoded_bytes: 0,
     }))
 }
 
@@ -673,7 +997,7 @@ fn transient_json_error(value: &Value) -> bool {
         })
 }
 
-pub(super) fn response_headers(incoming: &HeaderMap) -> HeaderMap {
+pub(super) fn response_headers(incoming: &HeaderMap, preserve_encoding: bool) -> HeaderMap {
     let connection = incoming.get_all(header::CONNECTION);
     incoming
         .iter()
@@ -687,13 +1011,12 @@ pub(super) fn response_headers(incoming: &HeaderMap) -> HeaderMap {
                     | "trailer"
                     | "transfer-encoding"
                     | "upgrade"
-                    | "content-length"
                     | "set-cookie"
                     | "server"
                     | "location"
                     | "x-request-id"
-                    | "content-encoding"
-            ) && !name.starts_with("proxy-")
+            ) && (preserve_encoding || !matches!(name, "content-length" | "content-encoding"))
+                && !name.starts_with("proxy-")
                 && !name.starts_with("x-token-ne-")
                 && !connection
                     .iter()

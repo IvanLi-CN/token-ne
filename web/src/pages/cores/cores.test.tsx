@@ -51,7 +51,12 @@ function mock(handler?: Handler): FetchMock {
     if (url.pathname === "/api/cores")
       return json({ versions: [], instances: [], deployments: [] });
     if (url.pathname === "/api/cores/spool") return json({ data: [] });
-    if (url.pathname === "/api/data-plane-settings") return json({ stream_usage_injection: true });
+    if (url.pathname === "/api/data-plane-settings")
+      return json({
+        stream_usage_injection: true,
+        default_request_compression_algorithm: "identity",
+        default_request_compression_level: "balanced",
+      });
     return json({});
   });
   vi.stubGlobal("fetch", fetcher);
@@ -256,8 +261,13 @@ it("confirms before disabling stream usage injection", async () => {
           throw new Error("invalid stream usage injection payload");
         }
         stored = payload.stream_usage_injection;
+        return json(payload);
       }
-      return json({ stream_usage_injection: stored });
+      return json({
+        stream_usage_injection: stored,
+        default_request_compression_algorithm: "identity",
+        default_request_compression_level: "balanced",
+      });
     }
   });
   mount();
@@ -271,7 +281,11 @@ it("confirms before disabling stream usage injection", async () => {
     expect(fetcher.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1),
   );
   const firstPut = fetcher.mock.calls.find(([, options]) => options?.method === "PUT");
-  expect(JSON.parse(String(firstPut?.[1]?.body))).toEqual({ stream_usage_injection: false });
+  expect(JSON.parse(String(firstPut?.[1]?.body))).toEqual({
+    stream_usage_injection: false,
+    default_request_compression_algorithm: "identity",
+    default_request_compression_level: "balanced",
+  });
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
   expect(screen.getByText("注入已关闭")).toBeTruthy();
   fireEvent.click(toggle);
@@ -279,7 +293,41 @@ it("confirms before disabling stream usage injection", async () => {
     expect(fetcher.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(2),
   );
   const putCalls = fetcher.mock.calls.filter(([, options]) => options?.method === "PUT");
-  expect(JSON.parse(String(putCalls[1]?.[1]?.body))).toEqual({ stream_usage_injection: true });
+  expect(JSON.parse(String(putCalls[1]?.[1]?.body))).toEqual({
+    stream_usage_injection: true,
+    default_request_compression_algorithm: "identity",
+    default_request_compression_level: "balanced",
+  });
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("saves the request compression defaults with the current usage switch", async () => {
+  let saved: Record<string, unknown> | undefined;
+  mock((url, options) => {
+    if (url.pathname !== "/api/data-plane-settings") return undefined;
+    if (options.method === "PUT") {
+      saved = JSON.parse(String(options.body)) as Record<string, unknown>;
+      return json(saved);
+    }
+    return json({
+      stream_usage_injection: true,
+      default_request_compression_algorithm: "identity",
+      default_request_compression_level: "balanced",
+    });
+  });
+  mount();
+  await screen.findByRole("heading", { name: "请求压缩默认值" });
+  fireEvent.click(screen.getByRole("combobox", { name: "默认请求压缩算法" }));
+  fireEvent.click(await screen.findByRole("option", { name: "zstd" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "默认压缩级别" }));
+  fireEvent.click(await screen.findByRole("option", { name: "best · 最优" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存压缩默认值" }));
+  await waitFor(() => expect(saved).toBeDefined());
+  expect(saved).toEqual({
+    stream_usage_injection: true,
+    default_request_compression_algorithm: "zstd",
+    default_request_compression_level: "best",
+  });
+  expect(await screen.findByText(/已保存请求压缩默认值：zstd \+ best · 最优/)).toBeTruthy();
 });

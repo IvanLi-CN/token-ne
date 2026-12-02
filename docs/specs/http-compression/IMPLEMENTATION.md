@@ -4,24 +4,19 @@
 
 ## 当前状态
 
-- 需求契约已定稿。
-- 实现未开始。
+- core、控制面与 Web 已实现；核心压缩 round trip 测试通过。
+- 数据库集成测试在本机无 PostgreSQL 时跳过，沿用仓库现有 CI 门禁。
 
 ## 已覆盖
 
-- None
+- core：下游请求体解码；上游 request compression policy 与级别；上游响应接受、流式解码与下游透传/解码协商；请求/响应字节与算法观测。
+- 控制面：`00023_http_compression.sql` 迁移、上游覆盖字段、全局默认设置、API 校验、快照有效策略解析与 `http_compression` 能力门禁。
+- 用量：`usage_events` 持久化 15 个压缩/字节字段；记录与详情 API 返回；旧 `request_bytes`/`response_bytes` 口径不变。
+- 实时：live 快照携带请求侧压缩事实与可得的响应侧事实。
+- Web：上游编辑/列表、全局默认设置、调用详情“传输压缩”区域；Web Demo 与测试夹具同步。
+- 文档：`docs/upstream-http.md`、`docs/errors.md`、`docs/architecture.md`、`openapi.yaml` 已同步。
 
 ## 剩余缺口
 
-- core：下游请求体解码；上游请求体编码；上游响应编码接受与流式解码；字节计数。
-- 控制面：data-plane settings、上游 API/UI、数据库迁移、能力门禁、审计。
-- 协议：配置快照新增 `features.http_compression` 与上游有效压缩字段。
-- 观测：用量事件、实时快照、记录 API、保留/归档/导入链路。
-- 文档：`docs/upstream-http.md`、`docs/errors.md`、`docs/architecture.md` 已同步到新合同。
-- 测试：见 `SPEC.md` REQ-HC-011。
-
-## Rollout
-
-- 既有上游默认 `identity` + `balanced`，升级不改变现行为。
-- 未声明 `http_compression` 的 core 不接收压缩快照字段，继续按 identity 工作。
-- 启用非 identity 策略前需确认全部承载流量的 core 已声明该能力。
+- 真实 PostgreSQL 集成回填需在 CI 或提供 `TEST_DATABASE_URL` 的环境验证。
+- 生产启用非 identity 策略前，应确认全部承载流量的 core 已发布并声明 `http_compression`。

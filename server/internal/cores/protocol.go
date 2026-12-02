@@ -56,6 +56,7 @@ const (
 	FeatureUpstreamModelPolicy = "upstream_model_policy"
 	FeatureEgressProxy         = "egress_proxy"
 	FeatureImages              = "images"
+	FeatureHTTPCompression     = "http_compression"
 )
 
 func UUID(id string, v7 bool) bool {
@@ -134,6 +135,11 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 		EgressProxies    []json.RawMessage          `json:"egress_proxies"`
 		Upstreams        []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
+			// Compression fields are gated the same way: a core that ignores
+			// them would keep identity behaviour while the admin believes the
+			// override applies, so any emitted field requires the capability.
+			RequestCompressionAlgorithm json.RawMessage `json:"request_compression_algorithm"`
+			RequestCompressionLevel     json.RawMessage `json:"request_compression_level"`
 		} `json:"upstreams"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
@@ -156,6 +162,15 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	}
 	if bound {
 		required = append(required, FeatureEgressProxy)
+	}
+	if enabled, ok := featureTrue(probe.Features, FeatureHTTPCompression); ok && enabled {
+		required = append(required, FeatureHTTPCompression)
+	}
+	for _, u := range probe.Upstreams {
+		if nonNullJSON(u.RequestCompressionAlgorithm) || nonNullJSON(u.RequestCompressionLevel) {
+			required = append(required, FeatureHTTPCompression)
+			break
+		}
 	}
 	// The image flag is a deployment decision rather than content, so it is the
 	// only requirement read from features itself: a body that activates images
@@ -247,9 +262,28 @@ type ActiveRecord struct {
 	AttemptCount    int       `json:"attempt_count"`
 	RequestBytes    int64     `json:"request_bytes"`
 	ResponseBytes   int64     `json:"response_bytes"`
-	EgressMode      *string   `json:"egress_mode"`
-	EgressProxyID   *string   `json:"egress_proxy_id"`
-	ErrorClass      *string   `json:"error_class"`
+	// Compression observations. request_bytes/response_bytes keep their v1
+	// meaning (downstream wire bytes); the explicit fields are optional so an
+	// older core and an in-flight request that has not reached the phase yet
+	// stay valid.
+	RequestBytesDownstream            *int64  `json:"request_bytes_downstream"`
+	RequestBytesDecoded               *int64  `json:"request_bytes_decoded"`
+	RequestBytesUpstream              *int64  `json:"request_bytes_upstream"`
+	RequestContentEncodingDownstream  *string `json:"request_content_encoding_downstream"`
+	RequestContentEncodingUpstream    *string `json:"request_content_encoding_upstream"`
+	RequestCompressionAlgorithm       *string `json:"request_compression_algorithm"`
+	RequestCompressionMode            *string `json:"request_compression_mode"`
+	RequestCompressionLevel           *string `json:"request_compression_level"`
+	RequestBodyRewritten              *bool   `json:"request_body_rewritten"`
+	ResponseBytesUpstream             *int64  `json:"response_bytes_upstream"`
+	ResponseBytesDecoded              *int64  `json:"response_bytes_decoded"`
+	ResponseBytesDownstream           *int64  `json:"response_bytes_downstream"`
+	ResponseContentEncodingUpstream   *string `json:"response_content_encoding_upstream"`
+	ResponseContentEncodingDownstream *string `json:"response_content_encoding_downstream"`
+	ResponseCompressionMode           *string `json:"response_compression_mode"`
+	EgressMode                        *string `json:"egress_mode"`
+	EgressProxyID                     *string `json:"egress_proxy_id"`
+	ErrorClass                        *string `json:"error_class"`
 	// Unknown is set only by the control plane when a record vanished from a
 	// reachable core's snapshot and has not reached a terminal event yet. A core
 	// never sends it.
@@ -274,7 +308,8 @@ func (a LiveActive) Validate(now time.Time) error {
 	for _, r := range a.Active {
 		if r.RequestID == "" || len(r.RequestID) > 128 || r.InstanceID != a.InstanceID ||
 			!UUID(r.InstanceID, false) || !utcReading(r.StartedAt, now) ||
-			r.AttemptCount < 0 || r.AttemptCount > 10 || r.TTFTMS != nil && *r.TTFTMS < 0 || r.RequestBytes < 0 || r.ResponseBytes < 0 {
+			r.AttemptCount < 0 || r.AttemptCount > 10 || r.TTFTMS != nil && *r.TTFTMS < 0 || r.RequestBytes < 0 || r.ResponseBytes < 0 ||
+			!validLiveCompression(r) {
 			return ErrInvalid
 		}
 		switch r.Phase {
@@ -291,6 +326,55 @@ func (a LiveActive) Validate(now time.Time) error {
 func utcReading(t time.Time, now time.Time) bool {
 	_, offset := t.Zone()
 	return !t.IsZero() && offset == 0 && !t.After(now.Add(5*time.Minute))
+}
+
+// validLiveCompression checks the optional compression observations of one
+// in-flight request. A core that predates the fields sends none; a core that
+// sends one must send contract values, so the live view never renders an
+// unknown algorithm as if it were a real policy.
+func validLiveCompression(r ActiveRecord) bool {
+	for _, v := range []*int64{r.RequestBytesDownstream, r.RequestBytesDecoded, r.RequestBytesUpstream,
+		r.ResponseBytesUpstream, r.ResponseBytesDecoded, r.ResponseBytesDownstream} {
+		if v != nil && *v < 0 {
+			return false
+		}
+	}
+	for _, v := range []*string{r.RequestContentEncodingDownstream, r.RequestContentEncodingUpstream,
+		r.ResponseContentEncodingUpstream, r.ResponseContentEncodingDownstream} {
+		if v != nil && !validContentEncoding(*v) {
+			return false
+		}
+	}
+	if r.RequestCompressionAlgorithm != nil && !validRequestCompressionAlgorithm(*r.RequestCompressionAlgorithm) {
+		return false
+	}
+	if r.RequestCompressionMode != nil && !oneOf(*r.RequestCompressionMode, "identity", "passthrough", "recompressed") {
+		return false
+	}
+	if r.RequestCompressionLevel != nil && !validRequestCompressionLevel(*r.RequestCompressionLevel) {
+		return false
+	}
+	if r.ResponseCompressionMode != nil && !oneOf(*r.ResponseCompressionMode, "identity", "passthrough", "decoded") {
+		return false
+	}
+	return true
+}
+
+func validContentEncoding(v string) bool { return oneOf(v, "identity", "gzip", "deflate", "zstd") }
+
+func validRequestCompressionAlgorithm(v string) bool {
+	return oneOf(v, "follow", "identity", "gzip", "deflate", "zstd")
+}
+
+func validRequestCompressionLevel(v string) bool { return oneOf(v, "fast", "balanced", "best") }
+
+func oneOf(v string, allowed ...string) bool {
+	for _, a := range allowed {
+		if v == a {
+			return true
+		}
+	}
+	return false
 }
 
 func (s Status) Validate(now time.Time) error {

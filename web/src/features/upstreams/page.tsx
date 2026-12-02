@@ -16,8 +16,20 @@ import {
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import { ApiError, type CatalogSyncBatchItem, catalogApi } from "../../lib/api";
+import {
+  compressionAlgorithmText,
+  compressionLevelText,
+  effectiveRequestCompression,
+  requestCompressionAlgorithmLabels,
+  requestCompressionAlgorithmOf,
+  requestCompressionAlgorithms,
+  requestCompressionLevelLabels,
+  requestCompressionLevelOf,
+  requestCompressionLevels,
+} from "../../lib/compression";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
+import { coresApi } from "../cores/api";
 import { modelsApi } from "../models/api";
 import {
   ActionGroup,
@@ -61,6 +73,8 @@ function editable(upstream: Upstream): UpstreamUpdate {
     auth_style: upstream.auth_style,
     enabled: upstream.enabled,
     egress_proxy_id: upstream.egress_proxy_id ?? null,
+    request_compression_algorithm: upstream.request_compression_algorithm ?? null,
+    request_compression_level: upstream.request_compression_level ?? null,
     models: upstream.models,
     capabilities_revision: upstream.capabilities_revision,
     ...Object.fromEntries(
@@ -94,6 +108,28 @@ function UpstreamEditor({
     queryKey: queryKeys.egressProxies,
     queryFn: ({ signal }) => egressApi.list(signal),
   });
+  // 空字符串表示继承；保存时映射回 null。
+  const [requestCompression, setRequestCompression] = useState(() => ({
+    algorithm: requestCompressionAlgorithmOf(upstream?.request_compression_algorithm) ?? "",
+    level: requestCompressionLevelOf(upstream?.request_compression_level) ?? "",
+  }));
+  const compressionDefaults = useQuery({
+    queryKey: queryKeys.dataPlane,
+    queryFn: ({ signal }) => coresApi.dataPlane(signal),
+  });
+  const effectiveCompression = effectiveRequestCompression(
+    {
+      request_compression_algorithm: requestCompressionAlgorithmOf(requestCompression.algorithm),
+      request_compression_level: requestCompressionLevelOf(requestCompression.level),
+    },
+    compressionDefaults.data,
+  );
+  const inheritedAlgorithmOption = compressionDefaults.isPending
+    ? "继承全局默认（读取中…）"
+    : `继承全局默认（${compressionAlgorithmText(compressionDefaults.data?.default_request_compression_algorithm)}）`;
+  const inheritedLevelOption = compressionDefaults.isPending
+    ? "继承全局默认（读取中…）"
+    : `继承全局默认（${compressionLevelText(compressionDefaults.data?.default_request_compression_level)}）`;
   const [capabilities, setCapabilities] = useState<Capability[]>(() => [
     ...(upstream?.models ?? initialCapabilities ?? []),
   ]);
@@ -251,6 +287,8 @@ function UpstreamEditor({
       auth_style: data.get("auth_style") === "api_key" ? "api_key" : "bearer",
       enabled: state.enabled,
       egress_proxy_id: egressProxyId || null,
+      request_compression_algorithm: requestCompressionAlgorithmOf(requestCompression.algorithm),
+      request_compression_level: requestCompressionLevelOf(requestCompression.level),
       models: capabilities,
       capabilities_revision: revision,
       ...Object.fromEntries(
@@ -483,6 +521,74 @@ function UpstreamEditor({
                 </>
               )}
             </section>
+            <section className="grid gap-3" aria-label="请求压缩">
+              <div>
+                <h3>请求压缩</h3>
+                <p className="muted">
+                  控制核心发往该上游的请求体编码；保存的是覆盖值，未覆盖时继承数据面全局默认。core
+                  未声明 <code>http_compression</code> 能力时保持 identity 行为。
+                </p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field
+                  label="请求压缩算法"
+                  hint={
+                    requestCompression.algorithm
+                      ? "覆盖全局默认；follow 按下游实际编码跟随。"
+                      : `继承全局默认：${compressionAlgorithmText(compressionDefaults.data?.default_request_compression_algorithm)}`
+                  }
+                >
+                  <Select
+                    name="request_compression_algorithm"
+                    label="请求压缩算法"
+                    value={requestCompression.algorithm}
+                    options={[
+                      { value: "", label: inheritedAlgorithmOption },
+                      ...requestCompressionAlgorithms.map((value) => ({
+                        value,
+                        label: requestCompressionAlgorithmLabels[value],
+                      })),
+                    ]}
+                    onValueChange={(next) => {
+                      setRequestCompression((current) => ({ ...current, algorithm: next }));
+                      setDirty(true);
+                    }}
+                  />
+                </Field>
+                <Field
+                  label="压缩级别"
+                  hint={
+                    requestCompression.level
+                      ? "覆盖全局默认；只作用于重新编码。"
+                      : `继承全局默认：${compressionLevelText(compressionDefaults.data?.default_request_compression_level)}`
+                  }
+                >
+                  <Select
+                    name="request_compression_level"
+                    label="压缩级别"
+                    value={requestCompression.level}
+                    options={[
+                      { value: "", label: inheritedLevelOption },
+                      ...requestCompressionLevels.map((value) => ({
+                        value,
+                        label: requestCompressionLevelLabels[value],
+                      })),
+                    ]}
+                    onValueChange={(next) => {
+                      setRequestCompression((current) => ({ ...current, level: next }));
+                      setDirty(true);
+                    }}
+                  />
+                </Field>
+              </div>
+              <p role="status" className="muted text-sm">
+                当前有效策略：
+                {`${compressionAlgorithmText(effectiveCompression.algorithm)} + ${compressionLevelText(effectiveCompression.level)}`}
+                {`（算法${effectiveCompression.algorithmInherited ? "继承全局" : "上游覆盖"}，级别${effectiveCompression.levelInherited ? "继承全局" : "上游覆盖"}）。`}
+                {compressionDefaults.isError &&
+                  " 全局默认读取失败，以上按 identity + balanced 展示。"}
+              </p>
+            </section>
             {models.isPending ? (
               <Spinner label="正在加载模型选项" />
             ) : models.isError ? (
@@ -636,6 +742,10 @@ export default function UpstreamsPage() {
     queryKey: queryKeys.egressProxies,
     queryFn: ({ signal }) => egressApi.list(signal),
   });
+  const dataPlane = useQuery({
+    queryKey: queryKeys.dataPlane,
+    queryFn: ({ signal }) => coresApi.dataPlane(signal),
+  });
   const editing = editMatch
     ? upstreams.data?.find((upstream) => upstream.id === editMatch.params.upstream_id)
     : undefined;
@@ -786,6 +896,21 @@ export default function UpstreamsPage() {
                 cell: (upstream) => {
                   const egress = upstreamEgressLabel(upstream, egressProxies.data);
                   return <StatusBadge tone={egress.tone}>{egress.label}</StatusBadge>;
+                },
+              },
+              {
+                key: "compression",
+                header: "请求压缩",
+                cell: (upstream) => {
+                  const policy = effectiveRequestCompression(upstream, dataPlane.data);
+                  return (
+                    <div>
+                      <span>{compressionAlgorithmText(policy.algorithm)}</span>
+                      <p className="muted text-xs">
+                        {`${compressionLevelText(policy.level)} · 算法${policy.algorithmInherited ? "继承" : "覆盖"} · 级别${policy.levelInherited ? "继承" : "覆盖"}`}
+                      </p>
+                    </div>
+                  );
                 },
               },
               {

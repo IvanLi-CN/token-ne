@@ -25,6 +25,7 @@ export const queryKeys = {
   priceRun: (runId: string) => ["price-sync-runs", runId] as const,
   keys: ["downstream-keys"] as const,
   cores: ["cores"] as const,
+  dataPlane: ["cores", "data-plane"] as const,
 };
 export function createQueryClient() {
   return new QueryClient({

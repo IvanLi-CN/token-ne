@@ -76,7 +76,20 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             status: None,
             status_rewritten_from: None,
             request_bytes: body.len(),
+            request_bytes_decoded: Some(body.decoded_len() as u64),
+            request_bytes_upstream: None,
+            request_content_encoding_downstream: Some(body.encoding.as_str().to_owned()),
+            request_content_encoding_upstream: None,
+            request_compression_algorithm: None,
+            request_compression_mode: None,
+            request_compression_level: None,
+            request_body_rewritten: None,
             response_bytes: 0,
+            response_bytes_upstream: None,
+            response_bytes_decoded: None,
+            response_content_encoding_upstream: None,
+            response_content_encoding_downstream: None,
+            response_compression_mode: None,
             attempt_ttfb: None,
             attempt_duration: None,
             ttft: None,
@@ -131,14 +144,57 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             break api_error(failure.status, failure.code);
         }
         let mapped = routing::effective_model_name(model, candidate.capability);
-        let bytes = match body.rewrite_for_attempt(mapped, inject_usage) {
-            Ok(bytes) => bytes,
+        let prepared = match body.prepare_for_attempt(
+            mapped,
+            inject_usage,
+            candidate.upstream.request_compression_algorithm,
+            candidate.upstream.request_compression_level,
+        ) {
+            Ok(prepared) => prepared,
             Err(_) => {
                 observation.fail(ErrorClass::LocalValidationError);
                 break api_error(StatusCode::BAD_REQUEST, "invalid_request");
             }
         };
         observation.facts.attempts += 1;
+        observation.facts.request_bytes_decoded = Some(prepared.decoded_len as u64);
+        observation.facts.request_bytes_upstream = Some(prepared.upstream_len() as u64);
+        observation.facts.request_content_encoding_upstream =
+            Some(prepared.encoding.as_str().to_owned());
+        observation.facts.request_compression_algorithm = Some(
+            candidate
+                .upstream
+                .request_compression_algorithm
+                .as_str()
+                .to_owned(),
+        );
+        observation.facts.request_compression_mode = Some(prepared.mode.to_owned());
+        observation.facts.request_compression_level = prepared.level.map(str::to_owned);
+        observation.facts.request_body_rewritten = Some(prepared.rewritten);
+        let live_request = (
+            prepared.decoded_len as u64,
+            prepared.upstream_len() as u64,
+            prepared.encoding.as_str().to_owned(),
+            prepared.mode.to_owned(),
+            prepared.level.map(str::to_owned),
+            prepared.rewritten,
+            body.encoding.as_str().to_owned(),
+        );
+        let configured = candidate
+            .upstream
+            .request_compression_algorithm
+            .as_str()
+            .to_owned();
+        observation.live_update(move |record| {
+            record.request_bytes_decoded = Some(live_request.0);
+            record.request_bytes_upstream = Some(live_request.1);
+            record.request_content_encoding_upstream = Some(live_request.2.clone());
+            record.request_content_encoding_downstream = Some(live_request.6.clone());
+            record.request_compression_algorithm = Some(configured.clone());
+            record.request_compression_mode = Some(live_request.3.clone());
+            record.request_compression_level = live_request.4.clone();
+            record.request_body_rewritten = Some(live_request.5);
+        });
         observation.facts.upstream_id = Some(candidate.upstream.id.clone());
         // 出口归因在尝试开始时确定：终态只记录产生它的那次尝试的出口。
         let probe = egress::binding(config, candidate.upstream);
@@ -192,7 +248,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             uri: &parts.uri,
             incoming: &parts.headers,
             request_id,
-            bytes,
+            body: prepared,
             deadline,
             first_byte,
             idle,
@@ -258,6 +314,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             scan_stream,
             normalize,
             kind,
+            &parts.headers,
         )
         .await
         {
@@ -314,22 +371,10 @@ fn classify_response(response: &UpstreamResponse, retry: &Retry) -> Option<Failu
     let failure = match status.as_u16() {
         300..=399 | 100..=199 => Failure::fixed(StatusCode::BAD_GATEWAY, PROTOCOL_ERROR),
         401 | 403 => Failure::fixed(StatusCode::BAD_GATEWAY, "upstream_auth_failed"),
-        _ if response
-            .headers
-            .get_all(axum::http::header::CONTENT_ENCODING)
-            .iter()
-            .any(|v| {
-                !v.to_str().is_ok_and(|s| {
-                    s.split(',')
-                        .all(|coding| coding.trim().eq_ignore_ascii_case("identity"))
-                })
-            }) =>
-        {
-            Failure {
-                retry: !protected(status.as_u16()),
-                ..Failure::fixed(StatusCode::BAD_GATEWAY, "upstream_encoding_error")
-            }
-        }
+        _ if crate::compression::parse_content_encoding(&response.headers).is_err() => Failure {
+            retry: !protected(status.as_u16()),
+            ..Failure::fixed(StatusCode::BAD_GATEWAY, "upstream_encoding_error")
+        },
         s @ (408 | 429 | 500 | 502 | 503 | 504) if retry.retry_statuses.contains(&s) => Failure {
             retry: true,
             rewrite: true,

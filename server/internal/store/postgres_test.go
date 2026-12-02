@@ -31,13 +31,15 @@ func (b boolRow) Scan(dst ...any) error { *dst[0].(*bool) = bool(b); return nil 
 type fakeTx struct {
 	pgx.Tx
 	queries               []string
+	args                  []any
 	deleteErr, errorAudit error
 	commit, rollback      bool
 	row                   pgx.Row
 }
 
-func (f *fakeTx) Exec(_ context.Context, q string, _ ...any) (pgconn.CommandTag, error) {
+func (f *fakeTx) Exec(_ context.Context, q string, args ...any) (pgconn.CommandTag, error) {
 	f.queries = append(f.queries, q)
+	f.args = append(f.args, args...)
 	if strings.HasPrefix(q, "insert into audit_events") {
 		return pgconn.NewCommandTag("INSERT 0 1"), f.errorAudit
 	}

@@ -1,4 +1,5 @@
 import { apiRequest } from "../../lib/api";
+import type { RequestCompressionAlgorithm, RequestCompressionLevel } from "../../lib/compression";
 import { listData } from "../models/api";
 /** 上游模型绑定：上游模型 ID 原样发往上游，`model_id` 是它服务的系统模型。 */
 export interface Capability {
@@ -26,6 +27,10 @@ export interface UpstreamInput {
   idle_timeout_ms?: number;
   /** 绑定的出站代理档案；null 或省略表示直连。 */
   egress_proxy_id?: string | null;
+  /** 请求压缩策略覆盖；null 表示继承全局默认。 */
+  request_compression_algorithm?: RequestCompressionAlgorithm | null;
+  /** 压缩级别预设覆盖；null 表示继承全局默认。 */
+  request_compression_level?: RequestCompressionLevel | null;
   models: Capability[];
 }
 export interface Upstream extends UpstreamInput {
