@@ -469,6 +469,7 @@ export function EgressSection() {
   const state = useLive();
   const topic = useLiveTopic("live.egress");
   const profiles = topic.payload?.profiles ?? [];
+  const truncated = topic.payload?.truncated ?? 0;
   return (
     <LiveSection
       id="live-egress"
@@ -479,89 +480,98 @@ export function EgressSection() {
       <TopicGate view={topic} label="正在等待出站代理状态">
         {profiles.length === 0 ? (
           <EmptyState title="尚无出站代理档案" compact>
-            上游使用直连；创建代理档案并在 Upstreams 绑定后会显示运行态。
+            上游使用直连；在「系统 → 代理」创建并启用出站代理后，这里会显示运行态。
           </EmptyState>
         ) : (
-          <div className="live-egress-grid">
-            {profiles.map((profile) => {
-              const meta = egressStateMeta[profile.runtime_state] ?? {
-                label: profile.runtime_state,
-                tone: "neutral" as const,
-              };
-              return (
-                <article key={profile.id} className="live-egress-card">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="truncate">{profile.name}</h3>
-                      <p className="muted text-xs live-mono">{profile.id}</p>
+          <>
+            {truncated > 0 && (
+              <p className="muted text-xs" role="status">
+                另有 {truncated} 个出站代理未显示。
+              </p>
+            )}
+            <div className="live-egress-grid">
+              {profiles.map((profile) => {
+                const meta = egressStateMeta[profile.runtime_state] ?? {
+                  label: profile.runtime_state,
+                  tone: "neutral" as const,
+                };
+                return (
+                  <article key={profile.id} className="live-egress-card">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="truncate">{profile.name}</h3>
+                        <p className="muted text-xs live-mono">{profile.id}</p>
+                      </div>
+                      <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
                     </div>
-                    <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
-                  </div>
-                  <dl className="live-conversation-facts">
-                    <div>
-                      <dt>有效启用</dt>
-                      <dd>{profile.effective_enabled ? "是" : "否"}</dd>
-                    </div>
-                    <div>
-                      <dt>绑定上游</dt>
-                      <dd>{displayNumber(profile.bound_upstreams)}</dd>
-                    </div>
-                    <div>
-                      <dt>最近测试</dt>
-                      <dd className="text-xs">
-                        {profile.last_test
-                          ? `${profile.last_test.ok ? "通过" : "失败"} · ${
-                              profile.last_test.at ? displayTime(profile.last_test.at) : "时间未知"
-                            }`
-                          : "未知"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>最近错误</dt>
-                      <dd className="text-xs">{profile.last_error ?? "—"}</dd>
-                    </div>
-                  </dl>
-                  <table className="live-window-table">
-                    <caption className="visually-hidden">{profile.name} 直连与代理请求数</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">窗口</th>
-                        <th scope="col">直连</th>
-                        <th scope="col">代理</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(
-                        [
-                          ["5m", profile.windows?.m5],
-                          ["1h", profile.windows?.h1],
-                          ["24h", profile.windows?.h24],
-                          ["7d", profile.windows?.d7],
-                        ] as const
-                      ).map(([label, windows]) => (
-                        <tr key={label}>
-                          <th scope="row">{label}</th>
-                          <td>{displayNumber(windows?.direct)}</td>
-                          <td>{displayNumber(windows?.proxy)}</td>
+                    <dl className="live-conversation-facts">
+                      <div>
+                        <dt>有效启用</dt>
+                        <dd>{profile.effective_enabled ? "是" : "否"}</dd>
+                      </div>
+                      <div>
+                        <dt>绑定上游</dt>
+                        <dd>{displayNumber(profile.bound_upstreams)}</dd>
+                      </div>
+                      <div>
+                        <dt>最近测试</dt>
+                        <dd className="text-xs">
+                          {profile.last_test
+                            ? `${profile.last_test.ok ? "通过" : "失败"} · ${
+                                profile.last_test.at
+                                  ? displayTime(profile.last_test.at)
+                                  : "时间未知"
+                              }`
+                            : "未知"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>最近错误</dt>
+                        <dd className="text-xs">{profile.last_error ?? "—"}</dd>
+                      </div>
+                    </dl>
+                    <table className="live-window-table">
+                      <caption className="visually-hidden">{profile.name} 直连与代理请求数</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">窗口</th>
+                          <th scope="col">直连</th>
+                          <th scope="col">代理</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {(!profile.effective_enabled ||
-                    (profile.runtime_state !== "ready" &&
-                      profile.runtime_state !== "swapping")) && (
-                    <p className="live-cached-note" role="status">
-                      档案不可用：
-                      {(profile.affected_upstreams ?? []).length > 0
-                        ? `${profile.affected_upstreams?.map((upstream) => upstream.name).join("、")} 当前没有候选，不会回退为直连。`
-                        : "绑定到它的上游当前没有候选，不会回退为直连。"}
-                    </p>
-                  )}
-                  <EgressTrend profile={profile} />
-                </article>
-              );
-            })}
-          </div>
+                      </thead>
+                      <tbody>
+                        {(
+                          [
+                            ["5m", profile.windows?.m5],
+                            ["1h", profile.windows?.h1],
+                            ["24h", profile.windows?.h24],
+                            ["7d", profile.windows?.d7],
+                          ] as const
+                        ).map(([label, windows]) => (
+                          <tr key={label}>
+                            <th scope="row">{label}</th>
+                            <td>{displayNumber(windows?.direct)}</td>
+                            <td>{displayNumber(windows?.proxy)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {(!profile.effective_enabled ||
+                      (profile.runtime_state !== "ready" &&
+                        profile.runtime_state !== "swapping")) && (
+                      <p className="live-cached-note" role="status">
+                        档案不可用：
+                        {(profile.affected_upstreams ?? []).length > 0
+                          ? `${profile.affected_upstreams?.map((upstream) => upstream.name).join("、")} 当前没有候选，不会回退为直连。`
+                          : "绑定到它的上游当前没有候选，不会回退为直连。"}
+                      </p>
+                    )}
+                    <EgressTrend profile={profile} />
+                  </article>
+                );
+              })}
+            </div>
+          </>
         )}
       </TopicGate>
     </LiveSection>

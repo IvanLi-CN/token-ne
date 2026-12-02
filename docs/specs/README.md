@@ -34,9 +34,10 @@
 |oidc-admin-login|active|已实现，待实机 Authelia 验证；视觉证据已落盘|`oidc-admin-login/SPEC.md`|-|Authelia 管理面 OIDC、本地登录 break-glass、30 天会话|
 |model-upstream-management|active|已实现；管理 API 始终使用当前契约|`model-upstream-management/SPEC.md`|-|上游模型发现、显式绑定、Glob 路由、白名单/黑名单和价格同步|
 |web-demo|active|已实现 mock 运行时、独立站点构建与 Inspector；静态托管与 Playwright 配置仍缺|`web-demo/SPEC.md`|-|正式 App/路由的 mock-only 运行时、独立站点构建与 Inspector|
-|egress-proxy|active|已实现控制面、core、Xray 对账与用量归属；Compose 通道待 Docker 宿主验证|`egress-proxy/SPEC.md`|-|Xray 单例出站转换、档案对账与核心能力门禁|
+|egress-proxy|active|已实现控制面、core、Xray 对账、用量归属与订阅扩展；真实 XP/Xray/Compose 端到端验证待部署环境|`egress-proxy/SPEC.md`|-|Xray 单例出站转换、出站代理对账、核心能力门禁；订阅扩展见 proxy-subscription|
 |feature-switches|active|已实现|`feature-switches/SPEC.md`|-|功能配置中心、点分层功能 key、价格同步开关与开发阶段开关删除|
 |usage-analytics|active|已实现迁移、成本去减法、历史导入与 /stats 分析页；真实数据库回填待验证|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与独立分析页|
+|proxy-subscription|active|已实现控制面、三种格式导入、订阅刷新、全局计划任务与 UI；真实 XP/Xray/Compose 端到端验证待部署环境|`proxy-subscription/SPEC.md`|-|XP 三种格式导入、订阅计划刷新、延迟端口分配、XHTTP/XMUX 与系统 → 代理|
 |realtime-dashboard|active|未开始；需求契约已落|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界|
 |image-generation|active|核心、控制面与 Web 已实现；迁移与 e2e 已通过 CI，真实上游生图待实机验证|`image-generation/SPEC.md`|-|OpenAI Images API 与 Responses image tool、图像 token 维度与价格列|
 |http-compression|active|core、控制面与 Web 已实现；DB 集成测试待 CI|`http-compression/SPEC.md`|-|按上游请求压缩、上游响应解码、上下游字节与算法观测|

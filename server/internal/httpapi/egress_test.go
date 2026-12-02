@@ -26,13 +26,14 @@ import (
 // upstream writes.
 type egressRepo struct {
 	*fakeRepo
-	mu        sync.Mutex
-	proxies   map[string]store.EgressProxy
-	order     []string
-	ports     store.PortRange
-	exhaust   bool
-	lastAudit store.Audit
-	saveErr   error
+	mu               sync.Mutex
+	proxies          map[string]store.EgressProxy
+	order            []string
+	ports            store.PortRange
+	exhaust          bool
+	lastAudit        store.Audit
+	saveErr          error
+	bareNameConflict bool
 }
 
 func newEgressRepo() *egressRepo {
@@ -70,15 +71,28 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 	}
 	r.ports = ports
 	for _, other := range r.proxies {
+		if create && other.ID != p.ID && other.Source == "manual" && p.NodeKey != "" && other.NodeKey == p.NodeKey {
+			return store.EgressProxy{}, store.ErrEgressProfileDuplicate
+		}
 		if other.ID != p.ID && other.Name == p.Name {
+			if r.bareNameConflict {
+				return store.EgressProxy{}, store.ErrConflict
+			}
 			return store.EgressProxy{}, &store.FieldError{Path: "name", Kind: store.ErrConflict, Reason: "an egress proxy with this name already exists"}
 		}
 	}
 	if create {
-		if r.exhaust {
-			return store.EgressProxy{}, store.ErrEgressPortExhausted
+		p.Source = "manual"
+		p.SourceState = "active"
+		if p.Enabled {
+			if r.exhaust {
+				return store.EgressProxy{}, store.ErrEgressPortExhausted
+			}
+			p.InboundPort, p.HasInboundPort = r.freePort(), true
+			if p.InboundPort == 0 {
+				return store.EgressProxy{}, store.ErrEgressPortExhausted
+			}
 		}
-		p.InboundPort = r.freePort()
 		p.RuntimeState = "pending"
 		p.Created = time.Now().UTC()
 		r.order = append(r.order, p.ID)
@@ -87,19 +101,41 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 		if !ok {
 			return store.EgressProxy{}, store.ErrNotFound
 		}
-		p.InboundPort, p.RuntimeState, p.Created = old.InboundPort, old.RuntimeState, old.Created
+		p.Source, p.SourceState = old.Source, old.SourceState
+		p.SubscriptionID, p.SourceName, p.LastSeenAt = old.SubscriptionID, old.SourceName, old.LastSeenAt
+		if old.Source != "manual" {
+			p.NodeKey = old.NodeKey
+			p.Protocol, p.Server, p.Port = old.Protocol, old.Server, old.Port
+			p.Transport, p.TLS = old.Transport, old.TLS
+			p.Ciphertext, p.Nonce = old.Ciphertext, old.Nonce
+		}
+		p.InboundPort, p.HasInboundPort = old.InboundPort, old.HasInboundPort
+		if p.Enabled && !p.HasInboundPort {
+			if r.exhaust {
+				return store.EgressProxy{}, store.ErrEgressPortExhausted
+			}
+			p.InboundPort, p.HasInboundPort = r.freePort(), true
+			if p.InboundPort == 0 {
+				return store.EgressProxy{}, store.ErrEgressPortExhausted
+			}
+		}
+		p.RuntimeState, p.Created = old.RuntimeState, old.Created
 	}
 	p.Updated = time.Now().UTC()
 	p.HasCredentials = len(p.Ciphertext) > 0
-	p.Effective = p.Enabled && (p.RuntimeState == "ready" || p.RuntimeState == "swapping")
+	p.Effective = p.Enabled && p.SourceState == "active" && (p.RuntimeState == "ready" || p.RuntimeState == "swapping")
 	r.proxies[p.ID] = p
 	return p, nil
 }
 
+func ptr[T any](v T) *T { return &v }
+
 func (r *egressRepo) freePort() int {
 	used := map[int]bool{}
 	for _, p := range r.proxies {
-		used[p.InboundPort] = true
+		if p.HasInboundPort {
+			used[p.InboundPort] = true
+		}
 	}
 	for port := r.ports.Min; port <= r.ports.Max; port++ {
 		if !used[port] {
@@ -148,6 +184,32 @@ func (r *egressRepo) EgressProxyCredential(context.Context, string, []byte) (jso
 	return nil, store.ErrNotFound
 }
 
+func (r *egressRepo) SaveUpstreamWithPort(ctx context.Context, u store.Upstream, create bool, ports store.PortRange, a store.Audit) (store.Upstream, error) {
+	if u.EgressProxyID != nil && r.hasProxy(*u.EgressProxyID) {
+		if err := r.EnsureEgressPort(ctx, *u.EgressProxyID, ports, a); err != nil {
+			return store.Upstream{}, err
+		}
+	}
+	return r.SaveUpstream(ctx, u, create, a)
+}
+
+func (r *egressRepo) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u store.Upstream, _ int64, ports store.PortRange, a store.Audit) (store.Upstream, int64, error) {
+	if u.EgressProxyID != nil && r.hasProxy(*u.EgressProxyID) {
+		if err := r.EnsureEgressPort(ctx, *u.EgressProxyID, ports, a); err != nil {
+			return store.Upstream{}, 0, err
+		}
+	}
+	v, err := r.SaveUpstream(ctx, u, false, a)
+	return v, 1, err
+}
+
+func (r *egressRepo) hasProxy(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.proxies[id]
+	return ok
+}
+
 func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
 	if u.EgressProxyID != nil {
 		if _, err := uuid.Parse(*u.EgressProxyID); err != nil {
@@ -161,6 +223,35 @@ func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create 
 		}
 	}
 	return r.fakeRepo.SaveUpstream(ctx, u, create, a)
+}
+
+func (r *egressRepo) EnsureEgressPort(_ context.Context, id string, ports store.PortRange, a store.Audit) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.proxies[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if p.HasInboundPort {
+		return nil
+	}
+	for port := ports.Min; port <= ports.Max; port++ {
+		used := false
+		for _, other := range r.proxies {
+			if other.HasInboundPort && other.InboundPort == port {
+				used = true
+				break
+			}
+		}
+		if used {
+			continue
+		}
+		p.InboundPort, p.HasInboundPort = port, true
+		r.proxies[id] = p
+		r.lastAudit = a
+		return nil
+	}
+	return store.ErrEgressPortExhausted
 }
 
 // Delete handles the egress kind so the shared delete path stays in one place.
@@ -225,7 +316,7 @@ func TestEgressProxyCRUD(t *testing.T) {
 			t.Fatalf("create echoed credentials (%s): %s", forbidden, body)
 		}
 	}
-	if !strings.Contains(body, `"has_credentials":true`) || !strings.Contains(body, `"inbound_port":15000`) || !strings.Contains(body, `"runtime_state":"pending"`) {
+	if !strings.Contains(body, `"has_credentials":true`) || !strings.Contains(body, `"source":"manual"`) || !strings.Contains(body, `"inbound_port":null`) || !strings.Contains(body, `"runtime_state":"pending"`) {
 		t.Fatalf("create shape: %s", body)
 	}
 	if e.repo.lastAudit.Action != "egress_proxy.create" || e.repo.lastAudit.TargetType != "egress_proxy" {
@@ -233,6 +324,9 @@ func TestEgressProxyCRUD(t *testing.T) {
 	}
 	if strings.Contains(string(e.repo.lastAudit.Payload), "password") {
 		t.Fatalf("audit payload leaked credentials: %s", e.repo.lastAudit.Payload)
+	}
+	if !strings.Contains(string(e.repo.lastAudit.Payload), `"source":"manual"`) || !strings.Contains(string(e.repo.lastAudit.Payload), `"source_state":"active"`) {
+		t.Fatalf("audit payload lacks source metadata: %s", e.repo.lastAudit.Payload)
 	}
 	p, err := e.repo.EgressProxy(context.Background(), e.repo.order[0])
 	if err != nil || len(p.Ciphertext) == 0 || len(p.Nonce) != 12 {
@@ -279,6 +373,63 @@ func TestEgressProxyCRUD(t *testing.T) {
 	}
 }
 
+func TestMissingSubscriptionNodeCanBeDeleted(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	missing := store.EgressProxy{ID: uuid.NewString(), Name: "missing-node", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "missing"}
+	active := store.EgressProxy{ID: uuid.NewString(), Name: "active-node", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "active"}
+	e.repo.proxies[missing.ID] = missing
+	e.repo.proxies[active.ID] = active
+	if w := request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+active.ID, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_managed") {
+		t.Fatalf("active subscription delete: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+missing.ID, ""); w.Code != 204 {
+		t.Fatalf("missing subscription delete: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestEgressProxySubscriptionGuards(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	active := store.EgressProxy{ID: uuid.NewString(), Name: "sub-active", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "active", SubscriptionID: ptr("sub")}
+	missing := store.EgressProxy{ID: uuid.NewString(), Name: "sub-missing", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
+		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "missing", SubscriptionID: ptr("sub")}
+	e.repo.proxies[active.ID] = active
+	e.repo.proxies[missing.ID] = missing
+	w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+active.ID, `{"name":"sub-active","protocol":"socks5","server":"other.example.com","port":1080,"enabled":false}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "egress_profile_read_only") {
+		t.Fatalf("read-only subscription: %d %s", w.Code, w.Body.String())
+	}
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+missing.ID, `{"name":"sub-missing","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":true}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_missing") {
+		t.Fatalf("missing enable: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestEgressProxyTestWithoutPort(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	id := e.repo.order[0]
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies/"+id+"/test", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":false`) ||
+		!strings.Contains(w.Body.String(), `"error_class":"not_ready"`) || !strings.Contains(w.Body.String(), `"status":null`) {
+		t.Fatalf("test without port: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/egress-proxies/{proxy_id}/test", "POST", w)
+	found := false
+	for _, audit := range e.repo.audits {
+		if audit.Action == "egress_proxy.test" && audit.TargetID != nil && *audit.TargetID == id {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("not-ready test did not audit: %+v", e.repo.audits)
+	}
+}
+
 func TestEgressProxyClosedFields(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
 	cases := []struct {
@@ -317,9 +468,13 @@ func TestEgressProxyConflicts(t *testing.T) {
 	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
-	w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"office-egress"`))
-	if w.Code != 409 || !strings.Contains(w.Body.String(), `"path":"name"`) {
-		t.Fatalf("duplicate name: %d %s", w.Code, w.Body.String())
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"office-identity"`))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_duplicate") {
+		t.Fatalf("duplicate identity: %d %s", w.Code, w.Body.String())
+	}
+	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"office-egress"`))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_duplicate") {
+		t.Fatalf("duplicate name and identity: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/egress-proxies", "POST", w)
 
@@ -334,11 +489,78 @@ func TestEgressProxyConflicts(t *testing.T) {
 
 	delete(e.repo.upstreams, upstreamID)
 	e.repo.exhaust = true
-	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second"`))
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "port range is exhausted") {
-		t.Fatalf("port exhaustion: %d %s", w.Code, w.Body.String())
+	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second","server":"second.example.com"`))
+	if w.Code != 201 {
+		t.Fatalf("disabled create with exhausted range: %d %s", w.Code, w.Body.String())
 	}
-	contract(t, "/api/egress-proxies", "POST", w)
+	secondID := strings.Split(strings.Split(w.Body.String(), `"id":"`)[1], `"`)[0]
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"second.example.com","port":1080,"enabled":true}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "port range is exhausted") {
+		t.Fatalf("port exhaustion on enable: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":"egress_port_exhausted"`) {
+		t.Fatalf("port exhaustion code: %s", w.Body.String())
+	}
+	if p := e.repo.proxies[secondID]; p.Enabled || p.HasInboundPort {
+		t.Fatalf("failed enable left half-enabled profile: %+v", p)
+	}
+	contract(t, "/api/egress-proxies/{proxy_id}", "PUT", w)
+}
+
+// xhttpEgressBody wraps a transport object in a VLESS profile, because XHTTP is
+// a VLESS-only transport.
+func xhttpEgressBody(transport string) string {
+	return `{"name":"x","protocol":"vless","server":"p.example","port":443,"enabled":false,"transport":` + transport + `}`
+}
+
+// TestEgressProxyXHTTPOptionParity keeps the write path from persisting a
+// transport/TLS combination the renderer's SplitHTTPConfig.Build rejects.
+func TestEgressProxyXHTTPOptionParity(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		path string
+	}{
+		{"mode on ws", egressBody(`,"transport":{"network":"ws","path":"/p","mode":"auto"}`), "transport.mode"},
+		{"extra on ws", egressBody(`,"transport":{"network":"ws","path":"/p","extra":{"xmux":{"maxConnections":4}}}`), "transport.extra"},
+		{"mode on default tcp", egressBody(`,"transport":{"mode":"auto"}`), "transport.mode"},
+		{"extra on default tcp", egressBody(`,"transport":{"extra":{"xmux":{"maxConnections":4}}}`), "transport.extra"},
+		{"xhttp non-vless", `{"name":"p","protocol":"socks5","server":"h","port":1080,"enabled":false,"transport":{"network":"xhttp"}}`, "transport.network"},
+		{"xhttp GET outside packet-up", xhttpEgressBody(`{"network":"xhttp","mode":"stream-one","extra":{"uplinkHTTPMethod":"GET"}}`), "transport.extra.uplinkHTTPMethod"},
+		{"xhttp uplink cookie outside packet-up", xhttpEgressBody(`{"network":"xhttp","extra":{"uplinkDataPlacement":"cookie"}}`), "transport.extra.uplinkDataPlacement"},
+		{"xhttp xmux exclusion", xhttpEgressBody(`{"network":"xhttp","extra":{"xmux":{"maxConnections":4,"maxConcurrency":8}}}`), "transport.extra.xmux"},
+		{"xhttp padding enum", xhttpEgressBody(`{"network":"xhttp","extra":{"xPaddingPlacement":"body"}}`), "transport.extra.xPaddingPlacement"},
+		{"xhttp negative header limit", xhttpEgressBody(`{"network":"xhttp","extra":{"serverMaxHeaderBytes":-1}}`), "transport.extra.serverMaxHeaderBytes"},
+		{"xhttp unknown extra key", xhttpEgressBody(`{"network":"xhttp","extra":{"bogus":true}}`), "transport.extra.bogus"},
+		{"vless xhttp flow", `{"name":"p","protocol":"vless","server":"h","port":443,"enabled":false,"transport":{"network":"xhttp"},"credentials":{"uuid":"11111111-1111-4111-8111-111111111111","flow":"xtls-rprx-vision"}}`, "credentials.flow"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEgressHarness(t, EgressOptions{})
+			w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", tc.body)
+			if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"`+tc.path+`"`) {
+				t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
+			}
+			if len(e.repo.proxies) != 0 {
+				t.Fatalf("invalid input created profiles: %+v", e.repo.proxies)
+			}
+		})
+	}
+
+	// The same options are accepted in packet-up mode and render cleanly.
+	e := newEgressHarness(t, EgressOptions{})
+	body := `{"name":"x","protocol":"vless","server":"p.example","port":443,"enabled":true,"transport":{"network":"xhttp","host":"p.example","path":"/x","mode":"packet-up","extra":{"uplinkHTTPMethod":"GET","uplinkDataPlacement":"cookie","xmux":{"maxConnections":4}}},"tls":{"mode":"tls","server_name":"p.example"},"credentials":{"uuid":"11111111-1111-4111-8111-111111111111"}}`
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", body); w.Code != 201 {
+		t.Fatalf("valid xhttp: %d %s", w.Code, w.Body.String())
+	}
+	p := e.repo.proxies[e.repo.order[0]]
+	if _, err := xray.Render(xray.Desired{
+		Profile: xray.Profile{ID: p.ID, Protocol: xray.Protocol(p.Protocol), Server: p.Server, Port: p.Port,
+			Transport: p.Transport, TLS: p.TLS, InboundPort: p.InboundPort, Enabled: true},
+		Credentials: credentialsFor(t, p.Protocol),
+	}); err != nil {
+		t.Fatalf("the renderer rejects a stored xhttp profile: %v", err)
+	}
 }
 
 func TestEgressProxyEnableRequiresNetwork(t *testing.T) {
@@ -370,9 +592,18 @@ func TestEgressProxyPortStableAcrossToggle(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
 	id := e.repo.order[0]
+	if e.repo.proxies[id].HasInboundPort {
+		t.Fatal("disabled create allocated a port")
+	}
+	if w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+id, `{"name":"office-egress","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":true}`); w.Code != 200 {
+		t.Fatalf("first enable: %d %s", w.Code, w.Body.String())
+	}
 	created := e.repo.proxies[id].InboundPort
+	if created == 0 {
+		t.Fatal("first enable did not allocate a port")
+	}
 
-	for _, enabled := range []string{"true", "false", "true"} {
+	for _, enabled := range []string{"false", "true", "false"} {
 		body := `{"name":"office-egress","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":` + enabled + `}`
 		w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+id, body)
 		if w.Code != 200 {
@@ -383,8 +614,12 @@ func TestEgressProxyPortStableAcrossToggle(t *testing.T) {
 		t.Fatalf("inbound port changed on toggle: %d then %d", created, got)
 	}
 	// A second profile takes the next port; the first profile still holds its.
-	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second"`)); w.Code != 201 {
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second","server":"second.example.com"`)); w.Code != 201 {
 		t.Fatalf("second create: %d %s", w.Code, w.Body.String())
+	}
+	secondID := e.repo.order[1]
+	if w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"second.example.com","port":1080,"enabled":true}`); w.Code != 200 {
+		t.Fatalf("second enable: %d %s", w.Code, w.Body.String())
 	}
 	second := e.repo.proxies[e.repo.order[1]].InboundPort
 	if second == created || second != created+1 {
@@ -493,6 +728,9 @@ func TestEgressProxyTestClassification(t *testing.T) {
 				t.Fatalf("create: %d %s", w.Code, w.Body.String())
 			}
 			id := e.repo.order[0]
+			profile := e.repo.proxies[id]
+			profile.InboundPort, profile.HasInboundPort = 15123, true
+			e.repo.proxies[id] = profile
 			w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies/"+id+"/test", "")
 			if w.Code != 200 {
 				t.Fatalf("test: %d %s", w.Code, w.Body.String())
@@ -599,6 +837,10 @@ func TestStoredEgressOptionsAreAcceptedByTheRenderer(t *testing.T) {
 			"transport":{"network":"grpc","service_name":"svc"},"tls":{"mode":"reality","server_name":"p.example","public_key":"` + base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + `","short_id":"ab12","spider_x":"/"}}`},
 		{"trojan httpupgrade", `{"name":"d","protocol":"trojan","server":"p.example","port":443,"enabled":true,
 			"transport":{"network":"httpupgrade","host":"p.example","path":"/u"},"tls":{"mode":"tls"}}`},
+		{"vless xhttp packet-up", `{"name":"e","protocol":"vless","server":"p.example","port":443,"enabled":true,
+			"transport":{"network":"xhttp","host":"p.example","path":"/x","mode":"packet-up",
+				"extra":{"uplinkHTTPMethod":"GET","xmux":{"maxConnections":"2-4"}}},
+			"tls":{"mode":"tls","server_name":"p.example"}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

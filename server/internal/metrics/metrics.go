@@ -85,6 +85,12 @@ var families = []family{
 	{"egress_proxy_state", "gauge", "Egress proxy profiles by runtime state."},
 	{"egress_proxy_requests_total", "counter", "Requests whose terminal attempt used a proxy profile."},
 	{"egress_proxy_connect_errors_total", "counter", "Proxy connect failures before commit by profile and class."},
+	{"proxy_subscription_refresh_total", "counter", "Proxy subscription refresh attempts by trigger and result."},
+	{"proxy_subscription_refresh_duration_seconds", "histogram", "Proxy subscription refresh duration."},
+	{"proxy_subscription_refresh_nodes_total", "counter", "Proxy subscription refresh node changes by bounded kind."},
+	{"proxy_subscription_fetch_errors_total", "counter", "Proxy subscription fetch failures by stable class."},
+	{"scheduled_task_lease_conflicts_total", "counter", "Scheduled task claim attempts rejected by a live lease."},
+	{"egress_port_allocation_failures_total", "counter", "Egress port allocation failures."},
 	{"caddy_apply_total", "counter", "Caddy apply attempts by result."},
 	{"db_pool_connections", "gauge", "Database pool connections by state."},
 }
@@ -168,6 +174,39 @@ func (r *Registry) OIDCDiscovery(result string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.mutate("admin_oidc_discovery_total", labels("result", result), 1, false)
+}
+
+// ProxySubscriptionRefresh records one attempt and its bounded diff counts.
+// Labels are fixed sets; a subscription id, URL or credentials must never be a
+// label.
+func (r *Registry) ProxySubscriptionRefresh(result, trigger string, elapsed time.Duration, discovered, added, updated, missing, rejected int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.mutate("proxy_subscription_refresh_total", labels("result", result, "trigger", trigger), 1, false)
+	r.mutate("proxy_subscription_refresh_duration_seconds", labels("result", result, "trigger", trigger), elapsed.Seconds(), true)
+	for kind, count := range map[string]int{"discovered": discovered, "added": added, "updated": updated, "missing": missing, "rejected": rejected} {
+		if count > 0 {
+			r.mutate("proxy_subscription_refresh_nodes_total", labels("change", kind), float64(count), false)
+		}
+	}
+}
+
+func (r *Registry) ProxySubscriptionFetchError(class string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.mutate("proxy_subscription_fetch_errors_total", labels("class", class), 1, false)
+}
+
+func (r *Registry) ScheduledTaskLeaseConflict(kind string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.mutate("scheduled_task_lease_conflicts_total", labels("kind", kind), 1, false)
+}
+
+func (r *Registry) EgressPortAllocationFailure() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.mutate("egress_port_allocation_failures_total", "", 1, false)
 }
 
 func (r *Registry) Committed(result usage.Result, elapsed time.Duration, now time.Time) {

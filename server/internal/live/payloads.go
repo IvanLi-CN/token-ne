@@ -859,7 +859,8 @@ type EgressUpstream struct {
 }
 
 type EgressPayload struct {
-	Profiles []EgressProfile `json:"profiles"`
+	Profiles  []EgressProfile `json:"profiles"`
+	Truncated int             `json:"truncated"`
 }
 
 func (h *Hub) buildEgress(ctx context.Context) (any, error) {
@@ -902,6 +903,21 @@ func (h *Hub) buildEgress(ctx context.Context) (any, error) {
 		// Six-hour buckets keep a seven-day trend inside one bounded frame.
 		trendMap[k][b.Bucket.Truncate(6*time.Hour)] += b.Requests
 	}
+	// Keep degraded and bound profiles in the bounded frame even when a bulk
+	// subscription pushes the inventory beyond maxEgressProfiles.
+	priority := func(p store.EgressProxy) int {
+		if p.RuntimeState == "degraded" {
+			return 0
+		}
+		if bound[p.ID] > 0 {
+			return 1
+		}
+		if p.Effective && (p.RuntimeState == "ready" || p.RuntimeState == "swapping") {
+			return 2
+		}
+		return 3
+	}
+	sort.SliceStable(profiles, func(i, j int) bool { return priority(profiles[i]) < priority(profiles[j]) })
 	out := EgressPayload{Profiles: make([]EgressProfile, 0, len(profiles))}
 	for _, p := range profiles {
 		direct := stat[key{p.ID, "direct"}]
@@ -945,11 +961,25 @@ func (h *Hub) buildEgress(ctx context.Context) (any, error) {
 			break
 		}
 	}
+	// The count cap alone is not a byte cap: 200 profiles with seven-day trends
+	// can exceed the live frame limit, and the hub drops the whole topic frame.
+	for {
+		out.Truncated = len(profiles) - len(out.Profiles)
+		raw, err := json.Marshal(out)
+		if err != nil || len(raw) <= maxEgressFrameBytes || len(out.Profiles) == 0 {
+			break
+		}
+		out.Profiles = out.Profiles[:len(out.Profiles)-1]
+	}
 	return out, nil
 }
 
 // maxEgressProfiles bounds one egress frame; the panel never lists more.
 const maxEgressProfiles = 200
+
+// maxEgressFrameBytes leaves room for the topic envelope inside the 256 KiB
+// single-frame budget.
+const maxEgressFrameBytes = 240 << 10
 
 type UpstreamWindow struct {
 	Requests int64 `json:"requests"`

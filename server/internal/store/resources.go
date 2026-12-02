@@ -70,6 +70,17 @@ func (s *Store) Upstreams(ctx context.Context) ([]Upstream, error) {
 	return out, nil
 }
 func (s *Store) SaveUpstream(ctx context.Context, u Upstream, create bool, a Audit) (Upstream, error) {
+	return s.saveUpstream(ctx, u, create, nil, a)
+}
+
+// SaveUpstreamWithPort reserves the binding port in the same transaction as
+// the upstream write. The API uses it when a create or binding change needs a
+// port, so a failed write rolls the reservation back atomically.
+func (s *Store) SaveUpstreamWithPort(ctx context.Context, u Upstream, create bool, ports PortRange, a Audit) (Upstream, error) {
+	return s.saveUpstream(ctx, u, create, &ports, a)
+}
+
+func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports *PortRange, a Audit) (Upstream, error) {
 	if create && u.ID == "" {
 		u.ID = uuid.NewString()
 	}
@@ -88,6 +99,11 @@ func (s *Store) SaveUpstream(ctx context.Context, u Upstream, create bool, a Aud
 			}
 			if !bound {
 				return &FieldError{Path: "egress_proxy_id", Reason: "referenced egress proxy does not exist", Kind: ErrReference}
+			}
+			if ports != nil {
+				if err := ensureEgressPortTx(ctx, tx, *u.EgressProxyID, *ports); err != nil {
+					return err
+				}
 			}
 		}
 		var err error

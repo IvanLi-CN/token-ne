@@ -701,6 +701,12 @@ kbd {
   color: var(--muted);
   line-height: 1.7;
   margin-top: 8px;
+  max-width: 72ch;
+  text-wrap: pretty;
+}
+.page-heading h1,
+.panel-heading h2 {
+  text-wrap: balance;
 }
 .page-actions {
   flex-shrink: 0;
@@ -737,6 +743,8 @@ kbd {
   margin-top: 5px;
   line-height: 1.6;
   font-size: 13px;
+  max-width: 72ch;
+  text-wrap: pretty;
 }
 .panel-controls {
   display: flex;
@@ -1558,7 +1566,7 @@ th {
   box-shadow: -8px 0 12px -10px color-mix(in srgb, var(--fg) 45%, transparent);
 }
 .table-sticky-end thead th:last-child {
-  background: var(--surface-raised);
+  background: var(--card-bg);
 }
 .table-scroll .button.button {
   min-height: 32px;
@@ -1936,7 +1944,9 @@ th {
   flex: none;
 }
 .select-content {
-  z-index: 60;
+  /* Radix Select portals to body; dialogs sit at 90, so the popup must clear
+     both the overlay and the dialog content. */
+  z-index: 120;
   min-width: var(--radix-select-trigger-width);
   max-height: 18rem;
   overflow: hidden;
@@ -3258,4 +3268,141 @@ button.live-upstream-card:hover {
     transition: none;
     scroll-behavior: auto;
   }
+}
+
+/* Subscription and task controls retained across the live-page CSS merge. */
+/* Execute control is a compact menu anchored to the task card button. */
+.task-run-menu {
+  z-index: 120;
+  min-width: 168px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 0.24);
+}
+.task-run-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.task-run-menu-item[data-highlighted],
+.task-run-menu-item:hover,
+.task-run-menu-item:focus-visible {
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  outline: none;
+}
+
+/* Schedule presets stay on one row inside the narrow subscription drawer. */
+.schedule-presets {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+}
+.schedule-presets button {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding: 0 4px;
+  font-size: 11px;
+  letter-spacing: -0.01em;
+}
+
+/* A long edit page stacks edit and preview on desktop; narrow screens switch
+   between them with the same segmented-control language as the rest of the UI. */
+.editor-tabs {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .editor-tabs {
+    display: flex;
+    width: 100%;
+  }
+  .editor-tab-panel {
+    display: none;
+  }
+  .editor-tab-panel.is-active {
+    display: block;
+  }
+}
+@media (max-width: 1023px) {
+  .editor-tabs button {
+    flex: 1 1 0;
+  }
+}
+
+.field-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* The masked subscription URL is the trigger; the full URL lives in a small
+   interactive panel and remains selectable without looking like a form field. */
+.url-trigger {
+  display: block;
+  max-width: 13rem;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.url-trigger code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.url-trigger:hover code,
+.url-trigger:focus-visible code {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.url-popover {
+  z-index: 120;
+  width: min(360px, calc(100vw - 24px));
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 0.24);
+}
+.url-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.url-popover-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 4px 2px;
+  background: transparent;
+  color: var(--fg);
+  font: 11px var(--mono);
+  outline: none;
+}
+
+.url-popover-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.url-popover .tooltip-arrow {
+  fill: var(--surface);
+  stroke: var(--border);
 }
