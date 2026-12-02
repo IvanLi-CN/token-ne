@@ -127,7 +127,14 @@ export function RecalcPanel() {
             手动时间轴调整会自动排队重算受影响的网关用量；这里可以查看批次、取消或重试。导入历史默认不自动重算。
           </p>
         </div>
-        <Button className="rounded-xl" onClick={() => setConfirmOpen(true)} disabled={pending}>
+        <Button
+          className="rounded-xl"
+          onClick={() => {
+            setError(undefined);
+            setConfirmOpen(true);
+          }}
+          disabled={pending}
+        >
           新建重算批次
         </Button>
       </div>

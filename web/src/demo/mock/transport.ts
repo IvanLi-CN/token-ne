@@ -327,9 +327,15 @@ const routes: Route[] = [
       const model = state.models.find((row) => row.model_id === id);
       if (!model) return notFound("模型");
       const body = call.body as {
+        expected_version?: number;
         segments?: Array<Record<string, unknown> & { valid_from?: string }>;
       };
       const timeline = timelineForModel(state, model);
+      if (body.expected_version !== timeline.version) {
+        return failure(409, "price_timeline_conflict", "price timeline version is stale", [
+          { path: "expected_version", reason: "reload the timeline and retry" },
+        ]);
+      }
       const sorted = [...(body.segments ?? [])].sort(
         (a, b) => Date.parse(String(a.valid_from)) - Date.parse(String(b.valid_from)),
       );

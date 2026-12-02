@@ -98,8 +98,8 @@ export function RequestDrawer({
                       ["端点", row.endpoint],
                       [
                         "请求数",
-                        row.source && row.source !== "gateway"
-                          ? `${row.request_count ?? 0}（小时汇总桶）`
+                        row.request_count != null && row.request_count > 1
+                          ? `${row.request_count}（小时汇总桶）`
                           : (row.request_count ?? 1),
                       ],
                       ["尝试次数", row.attempt_count],

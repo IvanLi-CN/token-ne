@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
@@ -127,7 +128,7 @@ func (p priceTimelineAPI) put(w http.ResponseWriter, r *http.Request, modelID st
 		fail(w, r, 422, "validation_failed", "invalid price timeline", detail("segments", "at least one segment is required"))
 		return
 	}
-	if len(in.Reason) > 200 {
+	if utf8.RuneCountInString(in.Reason) > 200 {
 		fail(w, r, 422, "validation_failed", "invalid price timeline", detail("reason", "must be at most 200 characters"))
 		return
 	}

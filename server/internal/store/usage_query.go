@@ -254,8 +254,8 @@ func (s *Store) UsageOverview(ctx context.Context, r UsageRange) (UsageOverview,
  count(duration_ms) filter (where source='gateway'),
  percentile_disc(0.5) within group (order by ttft_ms) filter (where source='gateway'),
  count(ttft_ms) filter (where source='gateway'),
- avg(ttft_ms)::float8 filter (where source='gateway'),
- avg(attempt_count)::float8 filter (where source='gateway')
+ avg(ttft_ms) filter (where source='gateway')::float8,
+ avg(attempt_count) filter (where source='gateway')::float8
  from usage_events where `+where, args...).Scan(
 		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples,
 			&v.AvgTTFT, &v.AvgAttempts)...)

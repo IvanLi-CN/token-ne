@@ -125,3 +125,21 @@ func TestRecalcUnknownModelReturns422(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 }
+
+func TestTimelineAcceptsMultibyteReasonAtLimit(t *testing.T) {
+	h, f, cookie := timelineTestAPI(t)
+	reason := strings.Repeat("中", 200)
+	body := `{"expected_version":1,"reason":"` + reason + `","segments":[{"valid_from":"2026-01-01T00:00:00Z","locked":false}]}`
+	r := httptest.NewRequest(http.MethodPut, "/api/models/example/price-timeline", strings.NewReader(body))
+	r.AddCookie(cookie)
+	r.Header.Set("Origin", "https://admin.example")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if f.saved != 1 {
+		t.Fatalf("saved = %d", f.saved)
+	}
+}

@@ -12,7 +12,7 @@
 ## Terms and Interfaces
 
 - **Price profile**: 一个全局默认或上游作用域的价格档案，按价格时间轴生效。
-- **Price timeline** / **Price segment**: 一个价格档案的有序生效区段；区段是左闭右开的时间区间，引用一条不可变价格修订。
+- **Price timeline** / **Price segment**: 一个价格档案的有序生效区段；区段是左闭右开的时间区间，引用一条价格修订（billing/tiers 不可变；lock 为档案级元数据）。
 - **Unpriced gap**: 没有区段覆盖的时间；该时点的费用未知（`null`），不是 `0`。
 - **Price timeline version**: 一次有效编辑产生的不可变区段集合快照；当前版本指向最新快照。
 - **Pricing version**: 模型级单调递增计数器，用于判断重算任务是否被新编辑取代。
@@ -25,7 +25,7 @@
 ### REQ-PTL-001
 
 - The system MUST maintain one price timeline per `(model_id, upstream_id|null)` price profile.
-- A **Price segment** MUST be half-open `[valid_from, valid_to)`, reference exactly one immutable `price_revision`, and MUST NOT overlap another segment of the same timeline.
+- A **Price segment** MUST be half-open `[valid_from, valid_to)`, reference exactly one `price_revision` whose billing/tiers are immutable (lock is profile metadata), and MUST NOT overlap another segment of the same timeline.
 - Segment gaps MUST be allowed and MUST mean **Unpriced gap**: usage in a gap has `cost_usd = null`, never `0`.
 - The last segment MAY have `valid_to = null`; the period before the first segment MUST NOT be extrapolated.
 - Future segments MUST be allowed and MUST NOT affect the current price until their `valid_from`.
@@ -41,7 +41,7 @@
 
 - Every effective timeline edit MUST create an immutable **Price timeline version** snapshot; the timeline MUST point to its current version.
 - A write MUST carry `expected_version`; a mismatch MUST return `409` without changing segments.
-- Insert MUST split the containing segment at the chosen instant and copy the adjacent revision; drag MUST move only the shared boundary of two adjacent segments; remove MUST require choosing merge-left, merge-right, or unpriced gap.
+- Insert MUST split the containing segment at the chosen instant and copy the adjacent revision; drag MUST move only the shared boundary of two adjacent segments; remove MUST delete the selected segment and merge the adjacent boundary so the preceding segment extends to the next start or becomes open.
 - Editing a segment's prices MUST append a new immutable price revision and point the segment at it.
 - Editing the segment that covers "now" MUST default to splitting at now and changing only the new right-hand segment; changing the whole existing segment MUST require an explicit retroactive confirmation.
 - A no-op save or a lock-only change MUST NOT create a timeline version or enqueue recalculation.
@@ -53,7 +53,7 @@
 ### REQ-PTL-003
 
 - The **Billing model** MUST be `resolved_model` when non-null; only a null `resolved_model` MAY use `requested_model`. A present resolved model MUST NOT fall back to the requested model.
-- Ingest MUST select the segment covering `occurred_at`; upstream override segments take precedence over the global timeline, and a missing segment MUST yield `cost_usd = null`.
+- Ingest MUST select the segment covering `occurred_at`; a covering upstream override wins, otherwise the global timeline applies, and only a global-timeline gap yields `cost_usd = null`.
 - Ingest MUST write the selected segment's `price_revision_id`; it MUST NOT add a per-row `priced_model` or `priced_version`.
 - Imported usage (`source <> 'gateway'`) MUST be excluded from local repricing by default.
 - `usage_events.price_revision_id` MUST remain the per-event pricing identity used to detect staleness.
@@ -139,7 +139,7 @@
 
 ### REQ-PTL-010
 
-- Every effective timeline version, timeline edit, quote application, recalculation batch/job/segment outcome, cancellation, and retry MUST write an audit fact.
+- Every effective timeline version, timeline edit, quote application, recalculation batch/job terminal outcome, cancellation, and retry MUST write an audit fact; per-segment counters remain persisted on the segment rows.
 - Timeline writes MUST use optimistic concurrency; quote application MUST recheck the baseline under transaction; recalculation MUST pin a target pricing version and MUST NOT hold a table-wide lock across segments.
 - A superseded job MUST leave completed segment results intact and stop further work.
 - Inputs: actor, model, profile scope, timeline version, batch/job/segment identifiers, outcome.
@@ -188,7 +188,7 @@
 
 - Method: migration integration tests for timeline backfill from revisions, identical-revision merging, open-ended latest segment, pre-earliest gaps, no new `usage_events` columns, and deletion retention.
 - covers: `REQ-PTL-007`
-- Pass condition: each profile receives an ordered timeline; identical adjacent billing merges; the latest segment is open-ended; the period before the earliest revision is a gap; `usage_events` schema is unchanged; model deletion removes timelines while retaining revisions; upstream deletion retains override timelines.
+- Pass condition: each profile receives an ordered timeline; readers merge identical adjacent billing; the latest segment is open-ended; the period before the earliest revision is a gap; `usage_events` schema is unchanged; model deletion retains both revisions and timelines; upstream deletion retains override timelines.
 
 ### VER-PTL-008
 

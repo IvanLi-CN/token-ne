@@ -118,8 +118,8 @@ func readTimeline(ctx context.Context, q timelineQueryer, modelID string, upstre
 	if upstreamID != nil {
 		upstreamArg = *upstreamID
 	}
-	err := q.QueryRow(ctx, `select t.id::text,t.model_id,t.upstream_id::text,t.scope,t.current_version,m.pricing_version
-from price_timelines t join models m on m.model_id=t.model_id
+	err := q.QueryRow(ctx, `select t.id::text,t.model_id,t.upstream_id::text,t.scope,t.current_version,coalesce(m.pricing_version,1)
+from price_timelines t left join models m on m.model_id=t.model_id
 where t.model_id=$1 and t.upstream_id is not distinct from $2::uuid`, modelID, upstreamArg).
 		Scan(&t.ID, &t.ModelID, &t.UpstreamID, &t.Scope, &t.Version, &t.PricingVersion)
 	if err != nil {
@@ -345,17 +345,22 @@ func lockOnlyTimelineInputs(in []TimelineSegmentInput, cur []TimelineSegment) bo
 
 // applyTimelineLockOnly writes lock flags onto the existing revision rows and
 // the compatibility pointer without publishing a new version.
-func applyTimelineLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, cur []TimelineSegment, in []TimelineSegmentInput, now time.Time) error {
-	for i := range cur {
-		if cur[i].Locked == in[i].Locked {
-			continue
+func applyTimelineLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, raw []TimelineSegment, in []TimelineSegmentInput, now time.Time) error {
+	for _, input := range in {
+		for i := range raw {
+			if raw[i].ValidFrom.Before(input.ValidFrom) || (input.ValidTo != nil && !raw[i].ValidFrom.Before(*input.ValidTo)) {
+				continue
+			}
+			if raw[i].Locked == input.Locked {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `update price_revisions set locked=$1 where id=$2`, input.Locked, raw[i].PriceRevisionID); err != nil {
+				return normalize(err)
+			}
+			raw[i].Locked = input.Locked
 		}
-		if _, err := tx.Exec(ctx, `update price_revisions set locked=$1 where id=$2`, in[i].Locked, cur[i].PriceRevisionID); err != nil {
-			return normalize(err)
-		}
-		cur[i].Locked = in[i].Locked
 	}
-	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, cur, now)
+	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, raw, now)
 }
 
 // applyCurrentLockOnly updates the revision backing the segment covering now.
@@ -503,6 +508,15 @@ func appendTimelineRevision(ctx context.Context, tx pgx.Tx, modelID string, upst
 // ensureTimeline creates a missing timeline with one segment backed by the
 // supplied revision. It is used by the model create path and as a safety net
 // for legacy rows created before the timeline migration.
+// ensureTimelineForNewModel resets retained history when a deleted model ID is
+// created again. The new model must not inherit the old model's open segment.
+func ensureTimelineForNewModel(ctx context.Context, tx pgx.Tx, modelID string, revisionID string, from time.Time) (string, error) {
+	if _, err := tx.Exec(ctx, `delete from price_timelines where model_id=$1`, modelID); err != nil {
+		return "", normalize(err)
+	}
+	return ensureTimeline(ctx, tx, modelID, nil, revisionID, from)
+}
+
 func ensureTimeline(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, revisionID string, from time.Time) (string, error) {
 	scope := "global"
 	var upstreamArg any
@@ -701,7 +715,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 					return ErrPriceProfileLocked
 				}
 			}
-			if err := applyTimelineLockOnly(ctx, tx, modelID, upstreamID, cur, segs, now); err != nil {
+			if err := applyTimelineLockOnly(ctx, tx, modelID, upstreamID, raw, segs, now); err != nil {
 				return err
 			}
 			out, err = readTimeline(ctx, tx, modelID, upstreamID)
@@ -919,6 +933,11 @@ func truncateOverrideAtNow(ctx context.Context, tx pgx.Tx, modelID, upstreamID s
 	}
 	if !hasOverride {
 		return ErrNotFound
+	}
+	for _, seg := range raw {
+		if seg.Locked && !confirm && (seg.ValidTo == nil || seg.ValidTo.After(now)) {
+			return ErrPriceProfileLocked
+		}
 	}
 	currentSeg := findCovering(raw, now)
 	if currentSeg != nil && currentSeg.Locked && !confirm {

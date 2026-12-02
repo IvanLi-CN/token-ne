@@ -655,6 +655,7 @@ export function modelReferences(state: DemoState, id: string): number {
 export function removeModel(state: DemoState, id: string): boolean {
   if (!state.models.some((model) => model.model_id === id)) return false;
   state.models = state.models.filter((model) => model.model_id !== id);
+  delete state.timelines[id];
   return true;
 }
 

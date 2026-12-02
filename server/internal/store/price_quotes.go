@@ -316,6 +316,8 @@ func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApp
 			if !reviewed[id] {
 				return PriceSyncRun{}, empty, ErrQuoteReviewRequired
 			}
+		case pricesource.StatusIgnored:
+			// Equal-price proposals are an explicit no-op, not a rejected quote.
 		default:
 			return PriceSyncRun{}, empty, ErrQuoteNotApplicable
 		}
@@ -408,6 +410,13 @@ func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApp
 	appliedQuotes := make([]string, 0, len(selected))
 	for _, q := range selected {
 		c := current[targetKey(q.ModelID, q.UpstreamID)]
+		if q.Status == pricesource.StatusIgnored {
+			if q.Proposed == nil || !sameBilling(c.billing, *q.Proposed) {
+				return PriceSyncRun{}, empty, ErrQuoteNotApplicable
+			}
+			appliedQuotes = append(appliedQuotes, q.ID)
+			continue
+		}
 		revision, err := appendQuotedRevision(ctx, tx, run.SourceID, q, c)
 		if err != nil {
 			return PriceSyncRun{}, empty, err
@@ -486,6 +495,27 @@ func readTargetRevision(ctx context.Context, tx pgx.Tx, modelID string, upstream
 	var c priceCurrent
 	var err error
 	if upstreamID == nil {
+		var version int64
+		timelineErr := tx.QueryRow(ctx, `select current_version from price_timelines
+where model_id=$1 and upstream_id is null for update`, modelID).Scan(&version)
+		if timelineErr == nil {
+			c.timelineVersion = &version
+			t, err := readTimeline(ctx, tx, modelID, nil)
+			if err != nil {
+				return c, normalize(err)
+			}
+			if t.Current == nil {
+				return c, nil
+			}
+			c.billing = t.Current.Billing
+			c.revision = t.Current.PriceRevisionID
+			c.locked = t.Current.Locked
+			c.exists = true
+			return c, nil
+		}
+		if !errors.Is(timelineErr, pgx.ErrNoRows) {
+			return c, normalize(timelineErr)
+		}
 		var tiers string
 		err = tx.QueryRow(ctx, `
 select r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,
@@ -782,7 +812,44 @@ order by mp.model_id,mp.upstream_id`)
 		}
 		return upstreamTargetKey(out[i]) < upstreamTargetKey(out[j])
 	})
+	for i := range out {
+		var upstreamPtr *string
+		if out[i].UpstreamID != nil {
+			v := *out[i].UpstreamID
+			upstreamPtr = &v
+		}
+		timeline, err := readTimeline(ctx, tx, out[i].ModelID, upstreamPtr)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		version := timeline.Version
+		out[i].TimelineVersion = &version
+		if timeline.Current == nil {
+			out[i].RevisionID = nil
+			out[i].Current = nil
+			out[i].Locked = false
+			continue
+		}
+		revision := timeline.Current.PriceRevisionID
+		out[i].RevisionID = &revision
+		out[i].Locked = timeline.Current.Locked
+		billing := pricesourceBilling(timeline.Current.Billing)
+		out[i].Current = &billing
+	}
 	return out, nil
+}
+
+func pricesourceBilling(b Billing) pricesource.Billing {
+	tiers, _ := json.Marshal(b.Tiers)
+	return pricesource.Billing{
+		Input: b.Input, Cached: b.Cached, CacheWrite: b.CacheWrite,
+		AudioIn: b.AudioIn, AudioOut: b.AudioOut, Reasoning: b.Reasoning, Output: b.Output,
+		ImageIn: b.ImageIn, CachedImageIn: b.CachedImageIn, ImageOut: b.ImageOut,
+		Tiers: sourceTiers(string(tiers)),
+	}
 }
 
 func storeQuote(q pricesource.Quote) PriceQuote {

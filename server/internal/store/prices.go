@@ -196,7 +196,7 @@ values($1,$2,$3::text::date,$4,$5,$6,$7,'global')`,
 		if err != nil {
 			return Model{}, normalize(err)
 		}
-		if _, err := ensureTimeline(ctx, tx, m.ID, nil, revision, now); err != nil {
+		if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, revision, now); err != nil {
 			return Model{}, err
 		}
 	} else {
@@ -226,8 +226,9 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 		if m.BillingLocked != nil {
 			desiredLocked = *m.BillingLocked
 		}
-		priceChanged := current == nil || !sameBilling(currentBilling, m.Billing)
-		lockChanged := desiredLocked != currentLocked
+		billingProvided := m.BillingProvided == nil || *m.BillingProvided
+		priceChanged := billingProvided && (current == nil || !sameBilling(currentBilling, m.Billing))
+		lockChanged := billingProvided && desiredLocked != currentLocked
 		changed := priceChanged || lockChanged
 		gateLocked := currentLocked
 		if current != nil && compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom) {
@@ -381,11 +382,9 @@ func attachPriceProfile(ctx context.Context, q timelineQueryer, p *PriceProfile)
 			p.RevisionCreatedAt = t.Current.ValidFrom
 		}
 	} else {
+		// Keep the compatibility source/revision identity valid for the schema,
+		// but expose no effective billing while the profile is in a gap.
 		p.Billing = Billing{}
-		p.Locked = false
-		p.Source = ""
-		p.SourceID = nil
-		p.PriceRevisionID = ""
 	}
 	return nil
 }
@@ -533,8 +532,18 @@ func readUpstreamProfile(ctx context.Context, q timelineQueryer, modelID, upstre
 	}
 	chosen := t.Current
 	if chosen == nil {
-		// No segment covers now: expose the gap instead of the latest future
-		// segment as the current profile.
+		// No segment covers now. Keep a schema-valid compatibility identity on
+		// the gap row while exposing no effective billing.
+		var source, revision string
+		var sourceID *string
+		var locked bool
+		var updated, created time.Time
+		if err := q.QueryRow(ctx, `select r.source,r.source_id,r.id::text,r.locked,r.created_at,mp.updated_at
+from model_prices mp join price_revisions r on r.id=mp.price_revision_id
+where mp.model_id=$1 and mp.upstream_id=$2`, modelID, upstreamID).Scan(&source, &sourceID, &revision, &locked, &created, &updated); err == nil {
+			p.Source, p.SourceID, p.PriceRevisionID = source, sourceID, revision
+			p.Locked, p.RevisionCreatedAt, p.UpdatedAt = locked, created, updated
+		}
 		return p, nil
 	}
 	p.Billing = chosen.Billing

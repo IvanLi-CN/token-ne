@@ -138,6 +138,8 @@ func recalcError(w http.ResponseWriter, r *http.Request, e error) {
 	switch {
 	case errors.Is(e, store.ErrTimelineInvalid):
 		fail(w, r, 422, "validation_failed", "invalid recalculation request", detail("models", "check the requested range and model list"))
+	case errors.Is(e, store.ErrRecalcTerminal):
+		fail(w, r, 409, "recalc_terminal", "recalculation batch is already terminal", nil)
 	case errors.Is(e, store.ErrNotFound):
 		storageError(w, r, e, "batch_id")
 	default:

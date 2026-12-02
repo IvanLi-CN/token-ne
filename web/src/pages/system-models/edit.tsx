@@ -19,10 +19,11 @@ export default function SystemModelEditPage() {
   });
   const [enabled, setEnabled] = useState(true);
   const [dirty, setDirty] = useState(false);
+  const [timelineDirty, setTimelineDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
 
-  const blocker = useBlocker(dirty || pending);
+  const blocker = useBlocker(dirty || pending || timelineDirty);
 
   useEffect(() => {
     if (!model.data || dirty) return;
@@ -30,11 +31,11 @@ export default function SystemModelEditPage() {
   }, [model.data, dirty]);
 
   useEffect(() => {
-    if (!dirty && !pending) return;
+    if (!dirty && !pending && !timelineDirty) return;
     const handler = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty, pending]);
+  }, [dirty, pending, timelineDirty]);
 
   const refresh = async () => {
     await Promise.all([
@@ -105,6 +106,7 @@ export default function SystemModelEditPage() {
                   <Switch
                     checked={enabled}
                     label="启用模型"
+                    disabled={pending}
                     onChange={(next) => {
                       setEnabled(next);
                       setDirty(true);
@@ -125,6 +127,7 @@ export default function SystemModelEditPage() {
             modelId={modelId}
             title={`${modelId} · 全局价格时间轴`}
             onSaved={refresh}
+            onDirtyChange={setTimelineDirty}
           />
         </div>
       )}

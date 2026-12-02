@@ -476,10 +476,15 @@ where model_id=$1 and upstream_id=$2`,
 		if ignored.Status != pricesource.StatusIgnored || ignored.Proposed == nil {
 			t.Fatalf("ignored quote = %+v", ignored)
 		}
-		for _, q := range []PriceQuote{missing, ignored} {
-			if _, err = s.ApplyPriceSyncRun(ctx, run.ID, PriceSyncApplyInput{QuoteIDs: []string{q.ID}}, quoteAudit("price.quote_apply")); !errors.Is(err, ErrQuoteNotApplicable) {
-				t.Fatalf("apply %s = %v", q.Status, err)
-			}
+		if _, err = s.ApplyPriceSyncRun(ctx, run.ID, PriceSyncApplyInput{QuoteIDs: []string{missing.ID}}, quoteAudit("price.quote_apply")); !errors.Is(err, ErrQuoteNotApplicable) {
+			t.Fatalf("apply missing = %v", err)
+		}
+		noop, err := s.ApplyPriceSyncRun(ctx, run.ID, PriceSyncApplyInput{QuoteIDs: []string{ignored.ID}}, quoteAudit("price.quote_apply"))
+		if err != nil {
+			t.Fatalf("apply equal-price no-op: %v", err)
+		}
+		if len(noop.PriceRevisionIDs) != 0 {
+			t.Fatalf("equal-price no-op created revisions: %+v", noop.PriceRevisionIDs)
 		}
 		requireBilling(t, modelBilling(t, ctx, s, "unmatched-model"), 1, 2, 3)
 		requireBilling(t, modelBilling(t, ctx, s, "gpt-4o-mini"), 0.15, 0.075, 0.6)

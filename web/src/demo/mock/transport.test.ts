@@ -422,6 +422,13 @@ describe("demo price timeline and recalculation", () => {
     const read = await (await fetch(`/api/models/${model.model_id}/price-timeline`)).json();
     expect(read.version).toBe(published.version);
     expect(read.current?.valid_from).toBe(start);
+    const listed = await (await fetch("/api/models")).json();
+    const mirrored = listed.data.find(
+      (row: { model_id: string }) => row.model_id === model.model_id,
+    );
+    expect(mirrored.billing.input_usd_per_mtok).toBe(1);
+    expect(mirrored.billing_state.price_revision_id).toBe(published.current.price_revision_id);
+    expect(mirrored.current_price?.valid_from).toBe(start);
 
     const recalc = await fetch("/api/pricing/recalc", {
       method: "POST",

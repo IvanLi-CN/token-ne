@@ -13,7 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var errRecalcStopped = errors.New("price recalculation job is no longer running")
+var (
+	errRecalcStopped    = errors.New("price recalculation job is no longer running")
+	errRecalcSuperseded = errors.New("price recalculation target is stale")
+	ErrRecalcTerminal   = errors.New("price recalculation batch is already terminal")
+)
 
 // RecalcBatch groups one manual or automatic recalculation request. Jobs are
 // per model so a large all-model repair can make progress model by model.
@@ -319,14 +323,17 @@ func (s *Store) RecalcBatches(ctx context.Context) ([]RecalcBatch, error) {
 func (s *Store) CancelRecalcBatch(ctx context.Context, batchID string, a Audit) (RecalcBatch, error) {
 	var out RecalcBatch
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='cancelled',finished_at=now(),updated_at=now()
-where batch_id=$1 and status in ('queued','running')`, batchID); err != nil {
+		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='cancelled',finished_at=now(),updated_at=now()
+where batch_id=$1 and status in ('queued','running')`, batchID)
+		if err != nil {
 			return normalize(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrRecalcTerminal
 		}
 		if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='cancelled',updated_at=now() where id=$1`, batchID); err != nil {
 			return normalize(err)
 		}
-		var err error
 		out, err = readRecalcBatch(ctx, tx, batchID)
 		return err
 	})
@@ -342,16 +349,19 @@ func (s *Store) RetryRecalcBatch(ctx context.Context, batchID string, a Audit) (
 select id from pricing_recalc_jobs where batch_id=$1 and status in ('failed','cancelled','superseded'))`, batchID); err != nil {
 			return normalize(err)
 		}
-		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='queued',cursor_at=null,cursor_event_id=null,
+		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='queued',cursor_at=null,cursor_event_id=null,
 error=null,started_at=null,finished_at=null,scanned=0,updated=0,skipped=0,unknown=0,
 target_version=coalesce((select m.pricing_version from models m where m.model_id=pricing_recalc_jobs.model_id),target_version),updated_at=now()
-where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID); err != nil {
+where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID)
+		if err != nil {
 			return normalize(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrRecalcTerminal
 		}
 		if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='queued',updated_at=now() where id=$1`, batchID); err != nil {
 			return normalize(err)
 		}
-		var err error
 		out, err = readRecalcBatch(ctx, tx, batchID)
 		return err
 	})
@@ -366,11 +376,18 @@ func (s *Store) ClaimNextRecalcJob(ctx context.Context) (RecalcJob, bool, error)
 		return RecalcJob{}, false, err
 	}
 	defer tx.Rollback(ctx)
+	// One worker may claim globally at a time across replicas.
+	if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
+		return RecalcJob{}, false, normalize(err)
+	}
 	if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='queued',updated_at=now()
 where status='running' and updated_at < now()-interval '15 minutes'`); err != nil {
 		return RecalcJob{}, false, normalize(err)
 	}
-	job, err := scanRecalcJob(tx.QueryRow(ctx, "select "+recalcJobColumns+" from pricing_recalc_jobs where status='queued' order by created_at,id for update skip locked limit 1"))
+	job, err := scanRecalcJob(tx.QueryRow(ctx, "select "+recalcJobColumns+` from pricing_recalc_jobs
+where status='queued'
+  and not exists (select 1 from pricing_recalc_jobs running where running.status='running')
+order by created_at,id for update skip locked limit 1`))
 	if errors.Is(err, ErrNotFound) {
 		return RecalcJob{}, false, nil
 	}
@@ -439,12 +456,6 @@ where id=$1 and status='queued'`, job.ID); err != nil {
 		return s.failRecalcJob(ctx, job.ID, err)
 	}
 	global, overrides := splitTimelineStates(states)
-	revisionSet := map[string]bool{}
-	for _, st := range states {
-		for _, seg := range st.Raw {
-			revisionSet[seg.PriceRevisionID] = true
-		}
-	}
 	segIndex, err := s.ensureRecalcSegments(ctx, job, states)
 	if err != nil {
 		return s.failRecalcJob(ctx, job.ID, err)
@@ -469,9 +480,12 @@ where id=$1 and status='queued'`, job.ID); err != nil {
 		if len(events) == 0 {
 			break
 		}
-		updates, touched, unknown := evaluateRecalcEvents(events, global, overrides, revisionSet, job.Force, segIndex)
+		updates, touched, unknown := evaluateRecalcEvents(events, global, overrides, job.Force, segIndex)
 		job.Unknown += unknown
 		if err := s.applyRecalcBatch(ctx, job.ID, events, updates, touched, &job); err != nil {
+			if errors.Is(err, errRecalcSuperseded) {
+				return s.finishRecalcJob(ctx, job.ID, "superseded")
+			}
 			if errors.Is(err, errRecalcStopped) {
 				return nil
 			}
@@ -539,19 +553,34 @@ func (s *Store) failRecalcJob(ctx context.Context, jobID string, cause error) er
 	if len(message) > 500 {
 		message = message[:500]
 	}
-	_, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now() where id=$1 and status='running'`, jobID, message)
-	_ = s.refreshRecalcBatchStatus(ctx, jobID)
-	if err != nil {
+	target := jobID
+	audit := Audit{
+		Actor: "system", Action: "pricing.recalc.job.failed", TargetType: "pricing_recalc_job",
+		TargetID: &target, Payload: []byte(`{}`),
+	}
+	if err := s.mutate(ctx, audit, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now() where id=$1 and status='running'`, jobID, message); err != nil {
+			return normalize(err)
+		}
+		return refreshRecalcBatchStatusOn(ctx, tx, jobID)
+	}); err != nil {
 		return err
 	}
 	return cause
 }
 
 func (s *Store) finishRecalcJob(ctx context.Context, jobID, status string) error {
-	if _, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs set status=$2,finished_at=now(),updated_at=now() where id=$1 and status='running'`, jobID, status); err != nil {
-		return err
+	target := jobID
+	audit := Audit{
+		Actor: "system", Action: "pricing.recalc.job." + status, TargetType: "pricing_recalc_job",
+		TargetID: &target, Payload: []byte(`{}`),
 	}
-	return s.refreshRecalcBatchStatus(ctx, jobID)
+	return s.mutate(ctx, audit, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status=$2,finished_at=now(),updated_at=now() where id=$1 and status='running'`, jobID, status); err != nil {
+			return normalize(err)
+		}
+		return refreshRecalcBatchStatusOn(ctx, tx, jobID)
+	})
 }
 
 func (s *Store) refreshRecalcBatchStatus(ctx context.Context, jobID string) error {
@@ -702,7 +731,7 @@ func findTimelineSegment(segs []TimelineSegment, at time.Time) *TimelineSegment 
 
 // evaluateRecalcEvents computes expected costs and increments the job and
 // segment counters. It returns only rows that need a write.
-func evaluateRecalcEvents(events []recalcEvent, global TimelineState, overrides map[string]TimelineState, revisionSet map[string]bool, force bool, segIndex map[string]*RecalcSegment) ([]recalcUpdate, map[*RecalcSegment]bool, int64) {
+func evaluateRecalcEvents(events []recalcEvent, global TimelineState, overrides map[string]TimelineState, force bool, segIndex map[string]*RecalcSegment) ([]recalcUpdate, map[*RecalcSegment]bool, int64) {
 	updates := []recalcUpdate{}
 	touched := map[*RecalcSegment]bool{}
 	var unknown int64
@@ -724,16 +753,12 @@ func evaluateRecalcEvents(events []recalcEvent, global TimelineState, overrides 
 			seg.Scanned++
 			touched[seg] = true
 		}
-		if e.PriceRevisionID != nil && !force && !revisionSet[*e.PriceRevisionID] {
-			if seg != nil {
-				seg.Skipped++
-			}
-			continue
-		}
 		var wantCost, wantRevision *string
 		if expected != nil {
 			priced, ok := cost.Calculate(timelineCostPrices(*expected), timelineCostTiers(*expected), e.usage())
-			if !ok && e.TextInput != nil && e.TextOutput != nil {
+			if !ok {
+				// Any unrepresentable/missing dimension is an unknown price row,
+				// not a silently skipped event.
 				unknown++
 				if seg != nil {
 					seg.Unknown++
@@ -783,6 +808,17 @@ func (s *Store) applyRecalcBatch(ctx context.Context, jobID string, events []rec
 	}
 	if status != "running" {
 		return errRecalcStopped
+	}
+	var pricingVersion int64
+	if err := tx.QueryRow(ctx, `select m.pricing_version
+from models m join pricing_recalc_jobs j on j.model_id=m.model_id where j.id=$1`, jobID).Scan(&pricingVersion); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errRecalcSuperseded
+		}
+		return normalize(err)
+	}
+	if pricingVersion != job.TargetVersion {
+		return errRecalcSuperseded
 	}
 	for _, u := range updates {
 		if _, err := tx.Exec(ctx, `update usage_events set cost_usd=$2::numeric,price_revision_id=$3::uuid where event_id=$1 and source='gateway'`, u.ID, u.Cost, u.Revision); err != nil {

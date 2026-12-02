@@ -1556,6 +1556,8 @@ paths:
           $ref: "#/components/responses/AdminForbidden"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
         "500":
@@ -1589,6 +1591,8 @@ paths:
           $ref: "#/components/responses/AdminForbidden"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
         "500":

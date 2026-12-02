@@ -1,0 +1,60 @@
+package store
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func TestUsageOverviewUsesRollupCountsAndGatewayLatencyIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	cleanPriceState(t, ctx, s, []string{}, nil, instance, version)
+
+	now := time.Now().UTC()
+	gateway := testEvent(instance, version, "usage-overview-"+suffix, nil, 100, 0, 100)
+	gateway.OccurredAt = now.Add(-time.Minute)
+	gateway.Duration = intPtr(100)
+	gateway.TTFT = intPtr(10)
+	ingestOne(t, ctx, s, instance, gateway)
+
+	imported := "imported-" + suffix
+	if _, err := s.Pool.Exec(ctx, `
+insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,endpoint,requested_model,stream,outcome,source,request_count,total_tokens,cost_usd,attempt_count)
+values($1,$2,$3,$4,$5,'/v1/chat/completions',$6,false,'success',$7,5,1000,0.01,0)`,
+		uuid.NewString(), "rollup:"+suffix, now.Add(-30*time.Second), version, instance, "usage-overview-"+suffix, imported); err != nil {
+		t.Fatal(err)
+	}
+
+	overview, err := s.UsageOverview(ctx, UsageRange{From: now.Add(-2 * time.Minute), To: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.Requests != 6 || overview.LatencySamples != 1 || overview.P95Latency == nil || *overview.P95Latency != 100 {
+		t.Fatalf("overview = %+v", overview)
+	}
+
+	sources, err := s.UsageSources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, source := range sources {
+		got[source.Source] = source.Requests
+	}
+	if got["gateway"] != 1 || got[imported] != 5 {
+		t.Fatalf("sources = %+v", got)
+	}
+
+	groups, err := s.UsageBreakdown(ctx, UsageRange{From: now.Add(-2 * time.Minute), To: now.Add(time.Minute)}, "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 2 || groups[0].Key != imported || groups[0].Requests != 5 {
+		t.Fatalf("groups = %+v", groups)
+	}
+}
+
+func intPtr(v int) *int { return &v }

@@ -66,8 +66,16 @@ function billingValue(seg: PriceTimelineSegment, key: string): number | null | u
   return (seg as unknown as Record<string, number | null | undefined>)[key];
 }
 
-function withBilling(seg: DraftSegment, key: string, value: number | null): DraftSegment {
-  return { ...seg, [key]: value } as DraftSegment;
+function withBilling(_seg: DraftSegment, key: string, value: number | null): Partial<DraftSegment> {
+  return { [key]: value } as Partial<DraftSegment>;
+}
+
+function snapLocalHour(value: number): number {
+  const date = new Date(value);
+  date.setSeconds(0, 0);
+  if (date.getMinutes() >= 30) date.setHours(date.getHours() + 1);
+  date.setMinutes(0, 0, 0);
+  return date.getTime();
 }
 
 function ms(value: string | null | undefined): number | null {
@@ -450,6 +458,7 @@ export function PriceTimelineDrawer({
   onClose,
   inline,
   onSaved,
+  onDirtyChange,
 }: {
   modelId: string;
   upstreamId?: string;
@@ -457,7 +466,9 @@ export function PriceTimelineDrawer({
   onClose?: () => void;
   inline?: boolean;
   onSaved: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const client = useQueryClient();
   const query = useQuery({
     queryKey: ["price-timeline", modelId, upstreamId ?? "global"],
     queryFn: ({ signal }) => pricesApi.timeline(modelId, upstreamId, signal),
@@ -495,6 +506,10 @@ export function PriceTimelineDrawer({
     loadTimeline(query.data);
   }, [query.data, dirty, loadTimeline]);
 
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
   const now = Date.now();
   const windowStart = viewport.start;
   const windowEnd = viewport.end;
@@ -518,6 +533,7 @@ export function PriceTimelineDrawer({
   }
 
   function moveStart(uid: string, value: number) {
+    if (pending) return;
     const next = segments.map(cloneSegment);
     const index = next.findIndex((seg) => seg.uid === uid);
     if (index < 0) return;
@@ -526,7 +542,7 @@ export function PriceTimelineDrawer({
     const min = historyMode ? windowStart : current ? now - 5 * MIN : now;
     const max = windowEnd - MIN;
     if (max <= min) return;
-    const snapped = Math.round(value / HOUR) * HOUR;
+    const snapped = snapLocalHour(value);
     const minHour = Math.ceil(min / HOUR) * HOUR;
     const maxHour = Math.floor(max / HOUR) * HOUR;
     if (maxHour < minHour) return;
@@ -543,8 +559,11 @@ export function PriceTimelineDrawer({
 
   function insertAtNow() {
     const at = Date.now();
-    const floorHour = Math.floor(at / HOUR) * HOUR;
-    const hour = at - floorHour <= 5 * MIN ? floorHour : floorHour + HOUR;
+    const local = new Date(at);
+    local.setSeconds(0, 0);
+    local.setMinutes(0, 0);
+    if (at - local.getTime() > 5 * MIN) local.setHours(local.getHours() + 1);
+    const hour = local.getTime();
     const nowIso = iso(hour);
     const next = segments.map(cloneSegment);
     next.sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
@@ -561,7 +580,7 @@ export function PriceTimelineDrawer({
       uid: newDraftUid(),
       valid_from: nowIso,
       valid_to: null,
-      locked: false,
+      locked: source.locked ?? false,
       draft: true,
     };
     next.push(inserted);
@@ -586,7 +605,7 @@ export function PriceTimelineDrawer({
     let normalized = patch;
     if (patch.valid_from !== undefined) {
       const raw = ms(patch.valid_from);
-      if (raw !== null) normalized = { ...patch, valid_from: iso(Math.round(raw / HOUR) * HOUR) };
+      if (raw !== null) normalized = { ...patch, valid_from: iso(snapLocalHour(raw)) };
     }
     const next = segments.map(cloneSegment);
     const uid = next[selected].uid;
@@ -613,6 +632,13 @@ export function PriceTimelineDrawer({
         return;
       }
     }
+    const lockedProfile =
+      query.data?.current?.locked === true || segments.some((seg) => seg.locked);
+    if (!confirm && lockedProfile) {
+      setConfirmLocked(true);
+      setConfirmOpen(true);
+      return;
+    }
     const body: PriceTimelineInput = {
       expected_version: version,
       reason,
@@ -628,6 +654,7 @@ export function PriceTimelineDrawer({
     setError(undefined);
     try {
       const result = await pricesApi.saveTimeline(modelId, body, upstreamId);
+      client.setQueryData(["price-timeline", modelId, upstreamId ?? "global"], result);
       setSegments(result.segments.map(cloneSegment));
       setVersion(result.version);
       setSelected(

@@ -473,6 +473,9 @@ insert into models(model_id,enabled,shutdown_date,input_usd_per_mtok,cached_inpu
 values($1,false,null,null,null,null,$2,'global')`, in.ModelID, priceRevision); err != nil {
 			return out, normalize(err)
 		}
+		if _, err := ensureTimelineForNewModel(ctx, tx, in.ModelID, priceRevision, time.Now().UTC()); err != nil {
+			return out, err
+		}
 		if err := insertCatalogCapability(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); err != nil {
 			return out, err
 		}

@@ -53,8 +53,8 @@ export const requestColumns: Column<RequestSummary>[] = [
     key: "requests",
     header: "请求数",
     cell: (row) =>
-      row.source && row.source !== "gateway"
-        ? `${displayNumber(row.request_count ?? 0)}（小时汇总桶）`
+      row.request_count != null && row.request_count > 1
+        ? `${displayNumber(row.request_count)}（小时汇总桶）`
         : displayNumber(row.request_count ?? 1),
   },
   { key: "attempts", header: "尝试", cell: (row) => displayNumber(row.attempt_count) },
