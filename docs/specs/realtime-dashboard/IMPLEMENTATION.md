@@ -17,7 +17,7 @@
 | REQ-LIVE-003 | 已实现 | 每 topic 60s/512 帧/1MB replay 环、游标回放与缺口回 snapshot；2s→30s 退避、10 分钟停止、10s stale、2 分钟 offline、缓存快照由 `engine.test.ts` 覆盖。 |
 | REQ-LIVE-004 | 已实现 | `core/src/live.rs` 200 条有界快照、溢出计数、guard 终态移除；控制面按 `request_id` 去重并在 5s 宽限后移除未知记录。 |
 | REQ-LIVE-005 | 已实现 | `server/internal/live/live_test.go` 覆盖 core `started_at` → 控制面快照 p95 ≤1s 与终态事件 5s 边界；`web/src/features/live/freshness.test.ts` 覆盖帧应用到渲染状态的 1s/5s 边界。真实网络 p95 需要部署中的 PostgreSQL、core 与浏览器，仓库内以确定性 harness 代替。 |
-| REQ-LIVE-006 | 已实现 | `prompt_cache_key` 空串归一化、256 字符截断、迁移 `00020`、会话键 `(downstream_key_id, prompt_cache_key)`；缺失键按单请求会话聚合。 |
+| REQ-LIVE-006 | 已实现 | `prompt_cache_key` 空串归一化、256 字符截断、迁移 `00020`、会话键 `(downstream_key_id, prompt_cache_key)`；缺失键的请求不进入会话列表，只在在途/记录视图中出现。 |
 | REQ-LIVE-007 | 已实现 | KPI 比较覆盖请求数、成功/失败数、成功率、Token、费用、TPM、每分钟花费、平均 TTFT、P50/P95 TTFT、P50/P95 延迟、平均尝试、缓存读/写；在途/排队/并行会话没有持久化历史基线，明确返回 `null` 而不是伪造 0%。 |
 | REQ-LIVE-008 | 已实现 | 活动图五类指标、网络速率与累计字节、在途时间线、24h×10m 与 7d×1h 热图；图表均有文字摘要或数据表。 |
 | REQ-LIVE-009 | 已实现 | 20/50/100 档、暂停/继续与新增计数、六类筛选、迷你趋势；抽屉读取 `/api/requests/{id}` 补齐 token、字节、错误字段，不显示正文。 |

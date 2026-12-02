@@ -1,7 +1,7 @@
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LiveConversation } from "./contract";
-import { ConversationCard } from "./panels-performance";
+import { ConversationCard, type SortKey } from "./panels-performance";
 
 const CARD_MIN_WIDTH = 320;
 const CARD_GAP = 14;
@@ -23,11 +23,13 @@ function columnCount(width: number) {
  */
 export function ConversationList({
   conversations,
+  sort,
   hasMore,
   limit,
   onLoadMore,
 }: {
   conversations: LiveConversation[];
+  sort: SortKey;
   hasMore: boolean;
   limit: number;
   onLoadMore: () => void;
@@ -133,7 +135,7 @@ export function ConversationList({
               }}
             >
               {row.items.map((conversation) => (
-                <ConversationCard key={conversation.key} conversation={conversation} />
+                <ConversationCard key={conversation.key} conversation={conversation} sort={sort} />
               ))}
             </div>
           );

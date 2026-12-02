@@ -15,6 +15,14 @@ pub struct UsageEvent {
     /// Optional realtime conversation key; never request or response content.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affinity_epoch: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affinity_generation: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affinity_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affinity_upstream_id: Option<String>,
     pub upstream_id: Option<String>,
     /// 终态尝试的出口；`attempt_count == 0` 的本地错误两者都省略。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,6 +110,10 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         core_instance: instance.into(),
         downstream_key_id: f.downstream_key_id.clone(),
         prompt_cache_key: f.prompt_cache_key.clone(),
+        affinity_epoch: f.affinity_epoch,
+        affinity_generation: f.affinity_generation,
+        affinity_source: f.affinity_source.map(|source| source.as_str().to_owned()),
+        affinity_upstream_id: f.affinity_upstream_id.clone(),
         upstream_id: f.upstream_id.clone(),
         egress_mode: egress.as_ref().map(|(mode, _)| (*mode).to_owned()),
         egress_proxy_id: egress.and_then(|(_, id)| id),

@@ -247,6 +247,8 @@ func deletionReferences(ctx context.Context, tx pgx.Tx, kind, id string) ([]Refe
 		query = `select kind,id,'' from (
  select 'route_rule' as kind, id::text as id from model_route_rules where upstream_id=$1
  union all select 'price_override', model_id from model_prices where upstream_id=$1
+ union all select 'affinity_manual', downstream_key_id::text from conversation_affinity_fallbacks where upstream_id=$1
+ union all select 'affinity_manual', downstream_key_id::text from conversation_affinity_bindings where upstream_id=$1 and source='manual_seed'
 ) r order by kind,id`
 	default:
 		return nil, nil
@@ -281,6 +283,11 @@ func (s *Store) Delete(ctx context.Context, kind, id string, a Audit) error {
 		case "model":
 			q = "delete from models where model_id=$1"
 		case "upstream":
+			// Automatic exact bindings may die with the upstream; manual fallback
+			// and manual_seed bindings are references and blocked above.
+			if _, e := tx.Exec(ctx, `delete from conversation_affinity_bindings where upstream_id=$1 and source='automatic'`, id); e != nil {
+				return e
+			}
 			q = "delete from upstreams where id=$1"
 		case "downstream_key":
 			q = "delete from downstream_api_keys where id=$1"

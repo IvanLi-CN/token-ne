@@ -77,7 +77,7 @@ export default function LivePage() {
   const [timelineWindow, setTimelineWindow] = useState<TimelineWindow>("15m");
   const [recordsLimit, setRecordsLimit] = useState<20 | 50 | 100>(50);
   const [filters, setFilters] = useState<RecordsFilterState>(emptyRecordFilters);
-  const [conversationSort, setConversationSort] = useState<ConversationSort>("last_invocation");
+  const [conversationSort, setConversationSort] = useState<ConversationSort>("created_at");
   const [conversationLimit, setConversationLimit] = useState(20);
   const [errorScope, setErrorScope] = useState<ErrorScope>("service");
   const [routingWindow, setRoutingWindow] = useState<RoutingWindow>("1h");

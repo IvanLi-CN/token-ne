@@ -1,3 +1,5 @@
+import { Server } from "lucide-react";
+
 /**
  * Upstream presentation: the catalogue name is the readable label; the id
  * stays available in the tooltip for operators who need the exact row.
@@ -21,6 +23,24 @@ export function UpstreamLabel({
   return (
     <span className={showsName ? className : "live-mono"} title={showsName && id ? id : undefined}>
       {upstreamLabel(id, name)}
+    </span>
+  );
+}
+
+/** Compact identity chip for a manually bound or exact-bound upstream. */
+export function UpstreamChip({
+  id,
+  name,
+  label = "绑定的上游",
+}: {
+  id?: string | null;
+  name?: string | null;
+  label?: string;
+}) {
+  return (
+    <span className="upstream-chip" title={`${label}：${upstreamLabel(id, name)}`}>
+      <Server size={12} aria-hidden="true" />
+      <span className="upstream-chip-label">{upstreamLabel(id, name)}</span>
     </span>
   );
 }

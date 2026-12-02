@@ -30,11 +30,18 @@ type Event struct {
 	// never a body, never affects cost or authorization, and ingest normalizes it
 	// before validation instead of rejecting the event.
 	PromptCacheKey *string `json:"prompt_cache_key"`
-	UpstreamID     *string `json:"upstream_id"`
-	Endpoint       *string `json:"endpoint"`
-	RequestedModel *string `json:"requested_model"`
-	ResolvedModel  *string `json:"resolved_model"`
-	UpstreamModel  *string `json:"upstream_model"`
+	// Affinity fields record the binding context of the terminal attempt.
+	// AffinityUpstreamID is the first attempt's target; a later switch is
+	// described by AffinitySource rather than by rewriting this id.
+	AffinityEpoch      *int64  `json:"affinity_epoch"`
+	AffinityGeneration *int64  `json:"affinity_generation"`
+	AffinitySource     *string `json:"affinity_source"`
+	AffinityUpstreamID *string `json:"affinity_upstream_id"`
+	UpstreamID         *string `json:"upstream_id"`
+	Endpoint           *string `json:"endpoint"`
+	RequestedModel     *string `json:"requested_model"`
+	ResolvedModel      *string `json:"resolved_model"`
+	UpstreamModel      *string `json:"upstream_model"`
 	// EgressMode and EgressProxyID record the egress of the attempt that
 	// produced the terminal state; a request that retried across direct and
 	// proxied candidates carries only the terminal attempt's value. Events with
@@ -191,6 +198,18 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 	return out, nil
 }
 
+func affinitySourceIn(source *string, allowed ...string) bool {
+	if source == nil {
+		return false
+	}
+	for _, value := range allowed {
+		if *source == value {
+			return true
+		}
+	}
+	return false
+}
+
 func (e Event) validate(instance string, now time.Time) (string, string) {
 	if !CanonicalUUID(e.EventID, true) {
 		return "event_id", "must be a canonical UUIDv7"
@@ -204,10 +223,40 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	for _, v := range []struct {
 		name  string
 		value *string
-	}{{"downstream_key_id", e.DownstreamKeyID}, {"upstream_id", e.UpstreamID}} {
+	}{{"downstream_key_id", e.DownstreamKeyID}, {"upstream_id", e.UpstreamID}, {"affinity_upstream_id", e.AffinityUpstreamID}} {
 		if v.value != nil && !CanonicalUUID(*v.value, false) {
 			return v.name, "must be a canonical UUID"
 		}
+	}
+	if e.AffinityEpoch != nil && *e.AffinityEpoch < 0 {
+		return "affinity_epoch", "must be zero or greater"
+	}
+	if e.AffinityGeneration != nil && *e.AffinityGeneration < 1 {
+		return "affinity_generation", "must be positive"
+	}
+	if e.AffinitySource != nil {
+		switch *e.AffinitySource {
+		case "fresh", "exact", "temporary_failover", "fault_failover", "manual", "disabled":
+		default:
+			return "affinity_source", "invalid affinity source"
+		}
+	}
+	if e.AffinityGeneration != nil {
+		if e.AffinityEpoch == nil {
+			return "affinity_epoch", "is required when affinity_generation is present"
+		}
+		if !affinitySourceIn(e.AffinitySource, "exact", "manual", "fault_failover", "temporary_failover") {
+			return "affinity_source", "must be exact, manual, fault_failover or temporary_failover with a generation"
+		}
+	}
+	if e.AffinitySource != nil && *e.AffinitySource == "disabled" && (e.AffinityEpoch != nil || e.AffinityGeneration != nil || e.AffinityUpstreamID != nil) {
+		return "affinity_policy", "disabled affinity must not carry epoch, generation or target"
+	}
+	if e.AffinitySource != nil && *e.AffinitySource == "fresh" && (e.AffinityGeneration != nil || e.AffinityUpstreamID != nil) {
+		return "affinity_policy", "fresh affinity must not carry a generation or target"
+	}
+	if e.AffinityUpstreamID != nil && !affinitySourceIn(e.AffinitySource, "exact", "manual", "fault_failover", "temporary_failover") {
+		return "affinity_source", "must describe the affinity target"
 	}
 	for _, v := range []struct {
 		name     string
@@ -235,6 +284,9 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	}
 	if e.AttemptCount == 0 && (e.EgressMode != nil || e.EgressProxyID != nil) {
 		return "egress_mode", "must be omitted when no upstream attempt was made"
+	}
+	if e.AttemptCount == 0 && (e.AffinityEpoch != nil || e.AffinityGeneration != nil || e.AffinitySource != nil || e.AffinityUpstreamID != nil) {
+		return "affinity_epoch", "must be omitted when no upstream attempt was made"
 	}
 	if e.ErrorMessage != nil && *e.ErrorMessage != "" && e.Outcome == "success" {
 		return "error_message", "success cannot carry an error message"

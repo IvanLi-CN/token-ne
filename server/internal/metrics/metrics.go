@@ -80,6 +80,7 @@ var families = []family{
 	{"egress_proxy_requests_total", "counter", "Requests whose terminal attempt used a proxy profile."},
 	{"egress_proxy_connect_errors_total", "counter", "Proxy connect failures before commit by profile and class."},
 	{"caddy_apply_total", "counter", "Caddy apply attempts by result."},
+	{"affinity_invalidate_total", "counter", "Conversation-affinity cache invalidation pushes by result."},
 	{"db_pool_connections", "gauge", "Database pool connections by state."},
 }
 
@@ -265,6 +266,10 @@ func (r *Registry) ObserveCoreConfig(core Core, source, signature string, overri
 
 // ObserveCaddyApply records the result after the Caddy apply owner completes
 // validation and reload. Callers should use the bounded success classification.
+func (r *Registry) ObserveAffinityInvalidate(result string) {
+	r.mutate("affinity_invalidate_total", labels("result", result), 1, false)
+}
+
 func (r *Registry) ObserveCaddyApply(success bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

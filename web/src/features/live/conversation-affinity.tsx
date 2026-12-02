@@ -1,0 +1,290 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RotateCcw, Unlink } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ConfirmDialog } from "../../components/confirm-dialog";
+import { Alert, Button, Spinner, StatusBadge } from "../../components/primitives";
+import { Select } from "../../components/select";
+import {
+  ApiError,
+  type ConversationAffinityDetail,
+  conversationAffinityApi,
+  featuresApi,
+} from "../../lib/api";
+import { queryKeys } from "../../lib/query-client";
+import { displayTime } from "../overview/usage";
+import { useLiveTopic } from "./context";
+import { UpstreamChip } from "./upstream-label";
+
+/** Conversation affinity is metadata-only: this drawer never renders bodies. */
+export function ConversationAffinityDialog({
+  downstreamKeyId,
+  promptCacheKey,
+  open,
+  onOpenChange,
+}: {
+  downstreamKeyId?: string | null;
+  promptCacheKey?: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [resetOpen, setResetOpen] = useState(false);
+  const [bindOpen, setBindOpen] = useState(false);
+  const [selected, setSelected] = useState("");
+  const queryClient = useQueryClient();
+  const upstreams = useLiveTopic("live.upstreams");
+  const features = useQuery({
+    queryKey: queryKeys.features,
+    queryFn: ({ signal }) => featuresApi.list(signal),
+    staleTime: 30_000,
+  });
+  const affinityEnabled =
+    features.data?.find((feature) => feature.key === "routing.conversation_affinity")?.enabled ??
+    true;
+  const key =
+    downstreamKeyId && promptCacheKey
+      ? { downstream_key_id: downstreamKeyId, prompt_cache_key: promptCacheKey }
+      : null;
+  const queryKey = key
+    ? queryKeys.conversationAffinity(key.downstream_key_id, key.prompt_cache_key)
+    : null;
+  const detail = useQuery({
+    queryKey: queryKey ?? ["live", "affinity", "missing"],
+    queryFn: ({ signal }) => {
+      if (!key) throw new Error("affinity key is unavailable");
+      return conversationAffinityApi.get(key, signal);
+    },
+    enabled: open && key !== null,
+    retry: false,
+    staleTime: 5_000,
+  });
+  useEffect(() => {
+    if (!detail.data) return;
+    setSelected((current) => {
+      if (current && detail.data.bindings.some((binding) => binding.upstream_id === current)) {
+        return current;
+      }
+      return detail.data.fallback?.upstream_id ?? detail.data.bindings[0]?.upstream_id ?? "";
+    });
+  }, [detail.data]);
+
+  const cache = (next: ConversationAffinityDetail) => {
+    if (queryKey) queryClient.setQueryData(queryKey, next);
+  };
+  const bind = useMutation({
+    mutationFn: () => {
+      if (!key) throw new Error("affinity key is unavailable");
+      return conversationAffinityApi.bind(key, selected);
+    },
+    onSuccess: (next) => {
+      cache(next);
+      setBindOpen(false);
+    },
+  });
+  const clear = useMutation({
+    mutationFn: () => {
+      if (!key) throw new Error("affinity key is unavailable");
+      return conversationAffinityApi.clear(key);
+    },
+    onSuccess: cache,
+  });
+  const reset = useMutation({
+    mutationFn: () => {
+      if (!key) throw new Error("affinity key is unavailable");
+      return conversationAffinityApi.reset(key);
+    },
+    onSuccess: (next) => {
+      cache(next);
+      setResetOpen(false);
+    },
+  });
+
+  if (!key) return null;
+  const options = (upstreams.payload?.upstreams ?? [])
+    .filter((upstream) => upstream.enabled)
+    .map((upstream) => ({ value: upstream.id, label: upstream.name }));
+  const mutationError = bind.error ?? clear.error ?? reset.error;
+  const messageOf = (error: unknown) =>
+    error instanceof ApiError
+      ? error.message
+      : error instanceof Error
+        ? error.message
+        : error
+          ? "亲和操作失败。"
+          : null;
+  const errorMessage = messageOf(mutationError ?? detail.error);
+  const mutationErrorMessage = messageOf(mutationError);
+  const data = detail.data;
+  const pending = bind.isPending || clear.isPending || reset.isPending;
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content className="fixed inset-y-0 right-0 z-[90] w-full max-w-[620px] overflow-y-auto border-l border-border bg-surface px-5 py-6 text-fg shadow-xl sm:px-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <Dialog.Title className="text-xl">对话亲和</Dialog.Title>
+              <Dialog.Description className="muted mt-1 break-all font-mono text-xs">
+                {promptCacheKey}
+              </Dialog.Description>
+            </div>
+            <Dialog.Close asChild>
+              <Button variant="secondary">关闭</Button>
+            </Dialog.Close>
+          </div>
+
+          {affinityEnabled === false && (
+            <div className="mt-5">
+              <Alert title="会话亲和已关闭" tone="warning">
+                详情仍可只读查看；绑定、清除与 reset 已禁用。
+              </Alert>
+            </div>
+          )}
+          {detail.isLoading ? (
+            <div className="mt-6">
+              <Spinner label="正在读取亲和状态" />
+            </div>
+          ) : detail.error instanceof ApiError && detail.error.status === 404 ? (
+            <div className="mt-6 space-y-4">
+              <p className="muted">
+                该对话还没有亲和绑定。下一次成功调用会建立模型级自动绑定；也可以手动指定归属。
+              </p>
+              {mutationErrorMessage && <Alert title="亲和操作失败">{mutationErrorMessage}</Alert>}
+              <Select
+                label="目标上游"
+                value={selected}
+                onValueChange={setSelected}
+                options={options}
+                placeholder="选择启用的上游"
+                disabled={pending || !affinityEnabled || options.length === 0}
+              />
+              <Button
+                onClick={() => bind.mutate()}
+                disabled={pending || !affinityEnabled || !selected}
+              >
+                绑定到上游
+              </Button>
+            </div>
+          ) : detail.error ? (
+            <div className="mt-6">
+              <Alert title="无法读取亲和状态">{errorMessage}</Alert>
+            </div>
+          ) : data ? (
+            <div className="mt-5 space-y-5">
+              <dl className="live-conversation-facts">
+                <div>
+                  <dt>会话纪元</dt>
+                  <dd className="live-mono">{data.epoch}</dd>
+                </div>
+                <div>
+                  <dt>Fallback 归属</dt>
+                  <dd>
+                    {data.fallback ? (
+                      <UpstreamChip
+                        id={data.fallback.upstream_id}
+                        name={data.fallback.upstream_name}
+                      />
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>亲和指纹</dt>
+                  <dd className="live-mono break-all">{data.prompt_cache_key_fingerprint}</dd>
+                </div>
+                <div>
+                  <dt>下游 Key</dt>
+                  <dd className="live-mono break-all">{data.downstream_key_id}</dd>
+                </div>
+              </dl>
+
+              <section>
+                <h3 className="text-base">模型级绑定</h3>
+                {(data.bindings ?? []).length === 0 ? (
+                  <p className="muted mt-2 text-sm">还没有 exact 绑定；fallback 仍可承接请求。</p>
+                ) : (
+                  <ul className="live-recent-list mt-2">
+                    {(data.bindings ?? []).map((binding) => (
+                      <li key={binding.resolved_model_id}>
+                        <span className="live-mono">{binding.resolved_model_id}</span>
+                        <UpstreamChip id={binding.upstream_id} name={binding.upstream_name} />
+                        <StatusBadge
+                          tone={binding.source === "manual_seed" ? "warning" : "neutral"}
+                        >
+                          {binding.source === "manual_seed" ? "手动" : "自动"}
+                        </StatusBadge>
+                        <span className="muted">gen {binding.generation}</span>
+                        <time dateTime={binding.last_used_at}>
+                          {displayTime(binding.last_used_at)}
+                        </time>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {mutationErrorMessage && <Alert title="亲和操作失败">{mutationErrorMessage}</Alert>}
+
+              <section className="space-y-3">
+                <h3 className="text-base">手动修复</h3>
+                <p className="muted text-xs">
+                  手动归属会提升会话纪元，现有 exact 绑定保持当前上游，旧核心缓存随后失效。
+                </p>
+                <Select
+                  label="目标上游"
+                  value={selected}
+                  onValueChange={setSelected}
+                  options={options}
+                  placeholder="选择启用的上游"
+                  disabled={pending || !affinityEnabled || options.length === 0}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <ConfirmDialog
+                    open={bindOpen}
+                    onOpenChange={setBindOpen}
+                    title="绑定对话到上游"
+                    description="绑定会覆盖该对话所有模型的精确桶，并把 fallback 固定到所选上游。"
+                    confirmLabel="绑定"
+                    pending={bind.isPending}
+                    onConfirm={() => bind.mutate()}
+                    trigger={
+                      <Button disabled={pending || !affinityEnabled || !selected}>
+                        绑定到上游
+                      </Button>
+                    }
+                  />
+                  <Button
+                    variant="secondary"
+                    onClick={() => clear.mutate()}
+                    disabled={pending || !affinityEnabled || !data.fallback}
+                  >
+                    <Unlink size={14} aria-hidden="true" />
+                    清除 fallback
+                  </Button>
+                  <ConfirmDialog
+                    open={resetOpen}
+                    onOpenChange={setResetOpen}
+                    title="重置对话亲和"
+                    description="删除 fallback 与全部模型级绑定，下一次调用从零开始。"
+                    confirmLabel="重置"
+                    pending={reset.isPending}
+                    onConfirm={() => reset.mutate()}
+                    error={reset.error instanceof ApiError ? reset.error.message : undefined}
+                    trigger={
+                      <Button variant="danger" disabled={pending || !affinityEnabled}>
+                        <RotateCcw size={14} aria-hidden="true" />
+                        重置会话
+                      </Button>
+                    }
+                  />
+                </div>
+              </section>
+            </div>
+          ) : null}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

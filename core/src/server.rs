@@ -1,4 +1,5 @@
 use crate::{
+    affinity,
     proxy::{
         body::{BodyError, MultipartBody, ProxyBody, RequestBody, read_raw},
         commit::ForwardingObserver,
@@ -39,6 +40,7 @@ pub struct ServerState {
     pub core: Arc<CoreState>,
     control_token: String,
     forwarding_observer: Option<ForwardingObserver>,
+    pub(crate) affinity: Option<Arc<affinity::AffinityRuntime>>,
 }
 impl ServerState {
     pub fn new(core: Arc<CoreState>, control_token: String) -> Self {
@@ -46,11 +48,17 @@ impl ServerState {
             core,
             control_token,
             forwarding_observer: None,
+            affinity: None,
         }
     }
 
     pub fn with_forwarding_observer(mut self, observer: ForwardingObserver) -> Self {
         self.forwarding_observer = Some(observer);
+        self
+    }
+
+    pub fn with_affinity(mut self, affinity: Arc<affinity::AffinityRuntime>) -> Self {
+        self.affinity = Some(affinity);
         self
     }
 }
@@ -73,6 +81,7 @@ pub fn router(state: ServerState) -> Router {
         .route("/internal/v1/config", put(apply_config))
         .route("/internal/v1/status", get(status))
         .route("/internal/v1/live", get(live))
+        .route("/internal/v1/affinity/invalidate", put(invalidate_affinity))
         .route_layer(middleware::from_fn_with_state(state.clone(), control_auth));
     let public = Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -181,9 +190,13 @@ async fn ready(State(s): State<ServerState>) -> Response {
     }
 }
 async fn metrics(State(s): State<ServerState>) -> impl IntoResponse {
+    let mut body = telemetry::metrics(&s.core);
+    if let Some(affinity) = &s.affinity {
+        body.push_str(&affinity.metrics());
+    }
     (
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
-        telemetry::metrics(&s.core),
+        body,
     )
 }
 async fn status(State(s): State<ServerState>) -> Json<Value> {
@@ -272,6 +285,41 @@ fn config_error_response(error: crate::config::ConfigError, request_id: &str) ->
 /// `PUT /internal/v1/config` applies a pushed snapshot atomically. The pull
 /// path shares the same parser, so a snapshot accepted here and one accepted
 /// there have identical semantics.
+/// Manual repair on the control plane bumps an epoch; older cores drop their
+/// cached bindings before serving the next request. `clear_all` is the fast
+/// path for a reset; otherwise only the listed keys are dropped.
+async fn invalidate_affinity(State(state): State<ServerState>, req: Request) -> Response {
+    let body = match axum::body::to_bytes(req.into_body(), 1 << 20).await {
+        Ok(body) => body,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+    };
+    let value: Value = match serde_json::from_slice::<Value>(&body) {
+        Ok(value) if value.is_object() => value,
+        _ => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+    };
+    let manual_epoch = value.get("manual_epoch").and_then(Value::as_u64).unwrap_or(0);
+    let clear_all = value.get("clear_all").and_then(Value::as_bool).unwrap_or(false);
+    let keys = value
+        .get("keys")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some((
+                        item.get("downstream_key_id")?.as_str()?.to_owned(),
+                        item.get("prompt_cache_key")?.as_str()?.to_owned(),
+                    ))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if let Some(runtime) = &state.affinity {
+        runtime.invalidate(manual_epoch, clear_all, &keys);
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn apply_config(State(state): State<ServerState>, req: Request) -> Response {
     let request_id = req
         .headers()
@@ -472,6 +520,10 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         .expect("auth middleware")
         .clone();
     let config = &auth.snapshot.config;
+    let affinity_eligible = matches!(
+        req.uri().path(),
+        "/v1/chat/completions" | "/v1/responses"
+    );
     let enabled = match req.uri().path() {
         "/v1/chat/completions" => config.features.chat_completions,
         "/v1/responses" => config.features.responses,
@@ -519,7 +571,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
     let endpoint = routing::Endpoint::of(parts.uri.path());
-    let candidates = routing::candidates_for(
+    let mut candidates = routing::candidates_for(
         config,
         &resolution.model.model_id,
         resolution.upstream_id,
@@ -531,10 +583,37 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
     }
+    let resolution_model = resolution.model.model_id.clone();
+    let prompt_cache_key = body.affinity_key(&parts.headers);
+    let requested_model = body.model.clone();
+    let affinity = match (&state.affinity, prompt_cache_key.as_deref()) {
+        (Some(runtime), Some(key)) if affinity_eligible && config.features.conversation_affinity => {
+            runtime.set_epoch(config.affinity_manual_epoch);
+            runtime.ensure_prewarm();
+            let resolution = runtime
+                .resolve(
+                    &config.downstream_keys[auth.key_index].id,
+                    key,
+                    &resolution.model.model_id,
+                    &requested_model,
+                )
+                .await;
+            Some(affinity::rank(
+                &mut candidates,
+                &resolution,
+                &config.downstream_keys[auth.key_index].id,
+                key,
+                &resolution_model,
+            ))
+        }
+        _ => None,
+    };
+    if affinity.as_ref().is_some_and(|selection| selection.blocked) {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
+    }
     // Registration happens once auth and routing have selected a key and model,
     // so a rejected request never appears as in flight. The guard removes the
     // record on every terminal path.
-    let prompt_cache_key = body.prompt_cache_key();
     let request_id = parts
         .headers
         .get("x-request-id")
@@ -561,6 +640,8 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         started: auth.started,
         observer: state.forwarding_observer,
         prompt_cache_key,
+        affinity,
+        affinity_eligible,
         live,
         image: false,
     })
@@ -675,7 +756,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
     }
-    let prompt_cache_key = body.prompt_cache_key();
+    let prompt_cache_key = body.affinity_key(&parts.headers);
     let request_id = parts
         .headers
         .get("x-request-id")
@@ -702,6 +783,8 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         started: auth.started,
         observer: state.forwarding_observer,
         prompt_cache_key,
+        affinity: None,
+        affinity_eligible: false,
         live,
         image: true,
     })

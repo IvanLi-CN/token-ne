@@ -172,15 +172,43 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
       created_at: iso(now - 48 * HOUR),
       updated_at: iso(now - 2 * HOUR),
     },
+    {
+      id: fixtureId("upstream", 2),
+      name: "Lyra 演示上游",
+      kind: "api_key",
+      base_url: "https://upstream-lyra-demo-scene.invalid/v1",
+      auth_style: "bearer",
+      enabled: true,
+      egress_proxy_id: null,
+      connect_timeout_ms: 5000,
+      first_byte_timeout_ms: 30000,
+      idle_timeout_ms: 60000,
+      models: [
+        {
+          upstream_model_id: "atlas-1",
+          model_id: "demo-scene-atlas",
+          enabled: true,
+        },
+        {
+          upstream_model_id: "atlas-mini-1",
+          model_id: "demo-scene-atlas-mini",
+          enabled: true,
+        },
+      ],
+      api_key_hint: "sk-demo-scene-…9c1d",
+      capabilities_revision: 2,
+      created_at: iso(now - 36 * HOUR),
+      updated_at: iso(now - 1 * HOUR),
+    },
   ];
 }
 
 function buildPolicies(upstreams: Upstream[], now: number): UpstreamPolicy[] {
   return upstreams.map((upstream, index) => ({
     upstream_id: upstream.id,
-    default_action: index === 0 ? "allow" : "deny",
-    allow_patterns: index === 0 ? ["atlas*"] : [],
-    deny_patterns: index === 0 ? [] : ["*preview*"],
+    default_action: index === 1 ? "deny" : "allow",
+    allow_patterns: index === 1 ? [] : ["atlas*"],
+    deny_patterns: index === 1 ? ["*preview*"] : [],
     updated_at: iso(now - 6 * HOUR),
   }));
 }

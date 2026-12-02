@@ -172,9 +172,10 @@ function makeActive(records: LiveRecord[], now: number, empty: boolean): LiveAct
 function makeConversations(records: LiveRecord[], now: number): LiveConversation[] {
   const groups = new Map<string, LiveRecord[]>();
   for (const record of records) {
-    const key = record.prompt_cache_key
-      ? `${record.downstream_key_id ?? "none"}|${record.prompt_cache_key}`
-      : `${record.request_id}`;
+    // The conversation view only presents real prompt-key conversations;
+    // single requests remain visible through active/records.
+    if (!record.prompt_cache_key) continue;
+    const key = `${record.downstream_key_id ?? "none"}|${record.prompt_cache_key}`;
     groups.set(key, [...(groups.get(key) ?? []), record]);
   }
   return [...groups.entries()].map(([key, rows]) => {

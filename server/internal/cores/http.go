@@ -14,6 +14,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/httpapi"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -21,6 +22,7 @@ type HTTP struct {
 	Runtime    *Runtime
 	Token      string
 	PublicMeta Meta
+	Affinity   store.AffinityStore
 }
 
 func (h *HTTP) Register(mux *http.ServeMux) {
@@ -29,6 +31,9 @@ func (h *HTTP) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /internal/v1/config", h.push)
 	mux.HandleFunc("PUT /internal/v1/cores/{instance_id}/heartbeat", h.heartbeat)
 	mux.HandleFunc("GET /internal/v1/status", h.status)
+	mux.HandleFunc("POST /internal/v1/affinity/resolve", h.affinityResolve)
+	mux.HandleFunc("POST /internal/v1/affinity/observe", h.affinityObserve)
+	mux.HandleFunc("GET /internal/v1/affinity/snapshot", h.affinitySnapshot)
 	mux.HandleFunc("GET /api/cores/instances/{instance_id}", httpapi.ProtectRoute(h.instance))
 	mux.HandleFunc("GET /api/cores", httpapi.ProtectRoute(h.list))
 	mux.HandleFunc("GET /api/cores/spool", httpapi.ProtectRoute(h.spool))

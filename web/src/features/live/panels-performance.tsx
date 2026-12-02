@@ -1,25 +1,28 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import * as Popover from "@radix-ui/react-popover";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Pause, Play } from "lucide-react";
+import { ChevronDown, ChevronRight, MoreVertical, Network, Pause, Play } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState, Input, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
+import { conversationAffinityApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { outcomeLabel, outcomeTone, requestsApi } from "../requests/api";
 import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveConversation, LiveModelMetric, LiveRecord } from "./contract";
+import { ConversationAffinityDialog } from "./conversation-affinity";
 import { ConversationList } from "./conversation-list";
 import { recordsTrend } from "./derive";
 import { egressStateMeta, outcomeLabels } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
-import { UpstreamLabel } from "./upstream-label";
+import { UpstreamChip, UpstreamLabel } from "./upstream-label";
 
-type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
+export type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
 const sortOptions: Array<{ value: SortKey; label: string }> = [
   { value: "last_invocation", label: "最近调用" },
   { value: "cost", label: "费用" },
@@ -228,24 +231,92 @@ function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
   );
 }
 
-export function ConversationCard({ conversation }: { conversation: LiveConversation }) {
+export function ConversationCard({
+  conversation,
+  sort,
+}: {
+  conversation: LiveConversation;
+  sort: SortKey;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [affinityOpen, setAffinityOpen] = useState(false);
   const recent = conversation.recent ?? [];
+  const affinityKey =
+    conversation.downstream_key_id && conversation.prompt_cache_key
+      ? {
+          downstream_key_id: conversation.downstream_key_id,
+          prompt_cache_key: conversation.prompt_cache_key,
+        }
+      : null;
+  const affinity = useQuery({
+    queryKey: affinityKey
+      ? queryKeys.conversationAffinity(affinityKey.downstream_key_id, affinityKey.prompt_cache_key)
+      : ["live", "affinity", "card", "missing"],
+    queryFn: ({ signal }) => {
+      if (!affinityKey) throw new Error("affinity key is unavailable");
+      return conversationAffinityApi.get(affinityKey, signal);
+    },
+    enabled: affinityKey !== null,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const fallback = affinity.data?.fallback ?? null;
   return (
     <article className="live-conversation">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="live-mono truncate" title={conversation.key}>
             {conversation.prompt_cache_key ?? `单请求会话 ${conversation.key}`}
           </h3>
-          <p className="muted text-xs">
-            下游 Key {conversation.downstream_key_id ?? "未知"} · 模型{" "}
-            {conversation.models.join("、") || "—"}
-          </p>
+          {fallback && (
+            <div className="mt-1">
+              <UpstreamChip id={fallback.upstream_id} name={fallback.upstream_name} />
+            </div>
+          )}
         </div>
-        <StatusBadge tone={conversation.failure_requests > 0 ? "warning" : "success"}>
-          {conversation.failure_requests > 0 ? "含失败" : "全部成功"}
-        </StatusBadge>
+        <div className="flex shrink-0 items-center gap-2">
+          <StatusBadge tone={conversation.failure_requests > 0 ? "warning" : "success"}>
+            {conversation.failure_requests > 0 ? "含失败" : "全部成功"}
+          </StatusBadge>
+          {affinityKey && (
+            <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
+              <Popover.Trigger asChild>
+                <Button
+                  variant="secondary"
+                  ghost
+                  icon
+                  className="conversation-more-button"
+                  aria-label="更多会话操作"
+                  title="更多会话操作"
+                >
+                  <MoreVertical size={14} aria-hidden="true" />
+                </Button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  className="conversation-actions-content"
+                  align="end"
+                  sideOffset={6}
+                  role="menu"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="conversation-action"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setAffinityOpen(true);
+                    }}
+                  >
+                    <Network size={14} aria-hidden="true" />
+                    亲和
+                  </button>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          )}
+        </div>
       </div>
       <dl className="live-conversation-facts">
         <div>
@@ -272,10 +343,15 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
           <dd>{displayMoney(conversation.cost_usd)}</dd>
         </div>
         <div>
-          <dt>首末调用</dt>
+          <dt>{sort === "last_invocation" ? "上次调用" : "创建时间"}</dt>
           <dd className="text-xs">
-            {conversation.first_at ? displayTime(conversation.first_at) : "—"} ～{" "}
-            {conversation.last_at ? displayTime(conversation.last_at) : "—"}
+            {sort === "last_invocation"
+              ? conversation.last_at
+                ? displayTime(conversation.last_at)
+                : "—"
+              : conversation.first_at
+                ? displayTime(conversation.first_at)
+                : "—"}
           </dd>
         </div>
       </dl>
@@ -311,6 +387,12 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
           )}
         </ul>
       )}
+      <ConversationAffinityDialog
+        downstreamKeyId={conversation.downstream_key_id}
+        promptCacheKey={conversation.prompt_cache_key}
+        open={affinityOpen}
+        onOpenChange={setAffinityOpen}
+      />
     </article>
   );
 }
@@ -406,12 +488,17 @@ export function WorkingSetSection({
               {preview ? (
                 <div className="live-conversation-grid">
                   {shownConversations.map((conversation) => (
-                    <ConversationCard key={conversation.key} conversation={conversation} />
+                    <ConversationCard
+                      key={conversation.key}
+                      conversation={conversation}
+                      sort={sort}
+                    />
                   ))}
                 </div>
               ) : (
                 <ConversationList
                   conversations={shownConversations}
+                  sort={sort}
                   hasMore={conversations.payload?.has_more ?? false}
                   limit={limit}
                   onLoadMore={() => onLimit(Math.min(100, limit + 20))}
@@ -1058,6 +1145,10 @@ export function LiveRecordDrawer({
                 ["下游 Key", record.downstream_key_name ?? record.downstream_key_id ?? "—"],
                 ["Prompt 缓存 Key", record.prompt_cache_key ?? "—"],
                 ["来源", record.source ?? "—"],
+                ["亲和来源", record.affinity_source ?? "—"],
+                ["亲和纪元", displayNumber(record.affinity_epoch)],
+                ["亲和 Generation", displayNumber(record.affinity_generation)],
+                ["亲和首次目标", record.affinity_upstream_id ?? "—"],
               ]}
             />
             <p className="muted text-xs">

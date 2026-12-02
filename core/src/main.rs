@@ -7,7 +7,9 @@ use std::{
     time::Duration,
 };
 use token_ne_core::{
+    affinity::AffinityRuntime,
     config::{ConfigCache, ValidationOptions},
+    proxy::commit::ForwardingObserver,
     server::{self, ServerState},
     spool::Spool,
     state::{CoreState, SignatureMode, StateOptions},
@@ -74,12 +76,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 == Ok("true"),
         },
     };
-    let core = CoreState::new(instance, options);
+    let core = CoreState::new(instance.clone(), options);
     let token = std::env::var("CORE_CONTROL_TOKEN").unwrap_or_default();
     let control = std::env::var("CORE_CONTROL_PLANE_URL")
         .ok()
         .map(|url| ControlPlane::new(&url, token.clone()))
         .transpose()?;
+    let affinity = control.clone().map(|client| {
+        let runtime = Arc::new(AffinityRuntime::new(client, instance.clone()));
+        runtime.start();
+        runtime
+    });
     if core.override_active() {
         if core.load_override().is_err() {
             tracing::warn!("manual override invalid; readiness unavailable");
@@ -122,12 +129,30 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?
         .map(Arc::new);
-    let state = ServerState::new(core.clone(), token);
-    let state = if let Some(sender) = &usage_sender {
-        state.with_forwarding_observer(sender.observer())
-    } else {
-        state
+    let usage_observer = usage_sender.as_ref().map(|sender| sender.observer());
+    let affinity_observer = affinity.clone();
+    let observer: Option<ForwardingObserver> = match (usage_observer, affinity_observer) {
+        (Some(usage), Some(affinity)) => Some(Arc::new(move |facts| {
+            usage(facts);
+            affinity.observe(facts);
+        })),
+        (Some(usage), None) => Some(usage),
+        (None, Some(affinity)) => Some(Arc::new(move |facts| affinity.observe(facts))),
+        (None, None) => None,
     };
+    let mut state = ServerState::new(core.clone(), token);
+    if let Some(observer) = observer {
+        state = state.with_forwarding_observer(observer);
+    }
+    let affinity_enabled = core
+        .snapshot()
+        .is_some_and(|snapshot| snapshot.config.features.conversation_affinity);
+    if let Some(affinity) = &affinity {
+        state = state.with_affinity(affinity.clone());
+        if affinity_enabled {
+            affinity.ensure_prewarm();
+        }
+    }
     let usage_task = usage_sender.map(|s| tokio::spawn(s.run(shutdown_rx.clone())));
     let control_task = control.map(|c| tokio::spawn(c.run(core.clone(), shutdown_rx.clone())));
     let http_shutdown = shutdown_rx.clone();
@@ -137,7 +162,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_graceful_shutdown(wait_shutdown(http_shutdown))
             .await
     });
-    let metrics_state = ServerState::new(core.clone(), String::new());
+    let mut metrics_state = ServerState::new(core.clone(), String::new());
+    if let Some(affinity) = &affinity {
+        metrics_state = metrics_state.with_affinity(affinity.clone());
+    }
     let metrics = tokio::spawn(async move {
         axum::serve(metrics_listener, server::metrics_router(metrics_state))
             .with_graceful_shutdown(wait_shutdown(metrics_shutdown))

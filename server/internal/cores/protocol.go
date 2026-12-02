@@ -53,11 +53,12 @@ var features = []string{"chat_completions", "responses", "embeddings", "stream_u
 // features: every core must declare the global set, while routing and policy
 // semantics are only required by snapshots that actually carry them.
 const (
-	FeatureModelNameRouting    = "model_name_routing"
-	FeatureUpstreamModelPolicy = "upstream_model_policy"
-	FeatureEgressProxy         = "egress_proxy"
-	FeatureImages              = "images"
-	FeatureProtocolConversion  = store.FeatureProtocolConversion
+	FeatureModelNameRouting     = "model_name_routing"
+	FeatureUpstreamModelPolicy  = "upstream_model_policy"
+	FeatureEgressProxy          = "egress_proxy"
+	FeatureImages               = "images"
+	FeatureProtocolConversion   = store.FeatureProtocolConversion
+	FeatureConversationAffinity = "conversation_affinity"
 )
 
 func UUID(id string, v7 bool) bool {
@@ -175,6 +176,9 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 	// must not reach a core that would ignore the endpoints.
 	if enabled, ok := featureTrue(probe.Features, FeatureImages); ok && enabled {
 		required = append(required, FeatureImages)
+	}
+	if enabled, ok := featureTrue(probe.Features, FeatureConversationAffinity); ok && enabled {
+		required = append(required, FeatureConversationAffinity)
 	}
 	return required, nil
 }

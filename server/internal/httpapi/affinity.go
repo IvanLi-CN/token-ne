@@ -1,0 +1,140 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+func registerAffinity(m *http.ServeMux, a *API) {
+	if _, ok := a.repo.(store.AffinityAdmin); !ok {
+		return
+	}
+	m.HandleFunc("GET /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}", a.protect(a.affinityDetail))
+	m.HandleFunc("PUT /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", a.protect(a.requireFeature("routing.conversation_affinity", a.bindAffinityFallback)))
+	m.HandleFunc("DELETE /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", a.protect(a.requireFeature("routing.conversation_affinity", a.clearAffinityFallback)))
+	m.HandleFunc("POST /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/reset", a.protect(a.requireFeature("routing.conversation_affinity", a.resetAffinity)))
+}
+
+func (a *API) invalidateAffinity(ctx context.Context, key store.AffinityKey, clearAll bool) {
+	if a.affinityInvalidator == nil {
+		return
+	}
+	go a.affinityInvalidator(context.WithoutCancel(ctx), []store.AffinityKey{key}, clearAll)
+}
+
+func (a *API) affinityAdmin() store.AffinityAdmin {
+	return a.repo.(store.AffinityAdmin)
+}
+
+func affinityPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	key := r.PathValue("downstream_key_id")
+	prompt := r.PathValue("prompt_cache_key")
+	if reach := len([]rune(prompt)); reach < 1 || reach > 256 {
+		fail(w, r, 422, "validation_failed", "invalid prompt cache key", detail("prompt_cache_key", "must contain 1 to 256 characters"))
+		return "", "", false
+	}
+	return key, prompt, true
+}
+
+type affinityBindingView struct {
+	DownstreamKeyID           string                  `json:"downstream_key_id"`
+	PromptCacheKeyFingerprint string                  `json:"prompt_cache_key_fingerprint"`
+	Epoch                     int64                   `json:"epoch"`
+	Fallback                  *store.AffinityFallback `json:"fallback"`
+	Bindings                  []store.AffinityBinding `json:"bindings"`
+}
+
+func affinityView(v store.AffinityDetail) affinityBindingView {
+	return affinityBindingView{
+		DownstreamKeyID:           v.Key.DownstreamKeyID,
+		PromptCacheKeyFingerprint: store.AffinityFingerprint(v.Key.DownstreamKeyID, v.Key.PromptCacheKey),
+		Epoch:                     v.Epoch,
+		Fallback:                  v.Fallback,
+		Bindings:                  v.Bindings,
+	}
+}
+
+func (a *API) affinityDetail(w http.ResponseWriter, r *http.Request) {
+	key, prompt, ok := affinityPath(w, r)
+	if !ok {
+		return
+	}
+	v, e := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	writeJSON(w, 200, affinityView(v))
+}
+
+func (a *API) bindAffinityFallback(w http.ResponseWriter, r *http.Request) {
+	key, prompt, ok := affinityPath(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		UpstreamID string `json:"upstream_id"`
+	}
+	if !decode(w, r, &body, "upstream_id") {
+		return
+	}
+	fingerprint := store.AffinityFingerprint(key, prompt)
+	audit := auditFor(r, "affinity.bind", "affinity_binding", fingerprint)
+	before, _ := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	audit.Payload, _ = json.Marshal(map[string]any{
+		"upstream_id": body.UpstreamID, "epoch_before": before.Epoch,
+		"epoch_after": before.Epoch + 1, "binding_count": len(before.Bindings),
+	})
+	v, e := a.affinityAdmin().BindAffinityFallback(r.Context(), key, prompt, body.UpstreamID, audit)
+	if e != nil {
+		storageError(w, r, e, "upstream_id")
+		return
+	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{DownstreamKeyID: key, PromptCacheKey: prompt}, false)
+	writeJSON(w, 200, affinityView(v))
+}
+
+func (a *API) clearAffinityFallback(w http.ResponseWriter, r *http.Request) {
+	key, prompt, ok := affinityPath(w, r)
+	if !ok {
+		return
+	}
+	fingerprint := store.AffinityFingerprint(key, prompt)
+	audit := auditFor(r, "affinity.clear_fallback", "affinity_binding", fingerprint)
+	before, _ := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	audit.Payload, _ = json.Marshal(map[string]any{
+		"epoch_before": before.Epoch, "epoch_after": before.Epoch + 1,
+		"binding_count": len(before.Bindings),
+	})
+	v, e := a.affinityAdmin().ClearAffinityFallback(r.Context(), key, prompt, audit)
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{DownstreamKeyID: key, PromptCacheKey: prompt}, false)
+	writeJSON(w, 200, affinityView(v))
+}
+
+func (a *API) resetAffinity(w http.ResponseWriter, r *http.Request) {
+	key, prompt, ok := affinityPath(w, r)
+	if !ok {
+		return
+	}
+	fingerprint := store.AffinityFingerprint(key, prompt)
+	audit := auditFor(r, "affinity.reset", "affinity_binding", fingerprint)
+	before, _ := a.affinityAdmin().AffinityDetail(r.Context(), key, prompt)
+	audit.Payload, _ = json.Marshal(map[string]any{
+		"epoch_before": before.Epoch, "epoch_after": 0,
+		"binding_count": len(before.Bindings),
+	})
+	v, e := a.affinityAdmin().ResetAffinity(r.Context(), key, prompt, audit)
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{DownstreamKeyID: key, PromptCacheKey: prompt}, false)
+	writeJSON(w, 200, affinityView(v))
+}

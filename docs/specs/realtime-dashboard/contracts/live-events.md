@@ -83,7 +83,7 @@ Accept: text/event-stream
 {
   "key": "string",
   "downstream_key_id": "uuid|null",
-  "prompt_cache_key": "string|null",
+  "prompt_cache_key": "string",
   "models": ["string"],
   "requests": 0,
   "success_requests": 0,
@@ -142,5 +142,5 @@ Accept: text/event-stream
 ## 约束
 
 - SSE、快照与 demo 数据不得包含请求/响应正文、请求头、凭据或真实上游地址。
-- `prompt_cache_key` 去除首尾空白、空串归一化为 `null`、超过 256 字符截断；缺失或归一化为空时每个请求各自成为一个会话。
+- `prompt_cache_key` 去除首尾空白、空串归一化为 `null`、超过 256 字符截断；缺失或归一化为空的请求不属于会话列表，只在在途与记录视图中出现。
 - 所有时间使用 RFC3339 UTC；字节数为非负整数；费用/延迟未知用 `null`，不用 0。

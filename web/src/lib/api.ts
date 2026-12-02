@@ -540,3 +540,52 @@ export const priceSourceCatalogApi = {
       { method: "POST", body: { source_model_ids: sourceModelIDs } },
     ),
 };
+
+export interface ConversationAffinityKey {
+  downstream_key_id: string;
+  prompt_cache_key: string;
+}
+
+export interface ConversationAffinityFallback {
+  upstream_id: string;
+  upstream_name?: string;
+  updated_at: string;
+}
+
+export interface ConversationAffinityBinding {
+  resolved_model_id: string;
+  requested_model: string;
+  upstream_id: string;
+  upstream_name?: string;
+  source: "automatic" | "manual_seed";
+  generation: number;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string;
+}
+
+export interface ConversationAffinityDetail {
+  downstream_key_id: string;
+  prompt_cache_key_fingerprint: string;
+  epoch: number;
+  fallback: ConversationAffinityFallback | null;
+  bindings: ConversationAffinityBinding[];
+}
+
+function affinityPath(key: ConversationAffinityKey, suffix = "") {
+  return `/affinity-bindings/${encodeURIComponent(key.downstream_key_id)}/${encodeURIComponent(key.prompt_cache_key)}${suffix}` as `/${string}`;
+}
+
+export const conversationAffinityApi = {
+  get: (key: ConversationAffinityKey, signal?: AbortSignal) =>
+    apiRequest<ConversationAffinityDetail>(affinityPath(key), { signal }),
+  bind: (key: ConversationAffinityKey, upstreamId: string) =>
+    apiRequest<ConversationAffinityDetail>(affinityPath(key, "/fallback"), {
+      method: "PUT",
+      body: { upstream_id: upstreamId },
+    }),
+  clear: (key: ConversationAffinityKey) =>
+    apiRequest<ConversationAffinityDetail>(affinityPath(key, "/fallback"), { method: "DELETE" }),
+  reset: (key: ConversationAffinityKey) =>
+    apiRequest<ConversationAffinityDetail>(affinityPath(key, "/reset"), { method: "POST" }),
+};

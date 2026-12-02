@@ -394,6 +394,150 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: URL 编码的原始 prompt cache key；响应只返回指纹。
+    get:
+      tags: [live]
+      summary: 读取会话亲和绑定
+      operationId: getConversationAffinity
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 亲和绑定；功能关闭时仍可只读
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+    put:
+      tags: [live]
+      summary: 绑定或修复会话 fallback
+      operationId: bindConversationAffinityFallback
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upstream_id]
+              properties:
+                upstream_id:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: 更新后的亲和绑定
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    delete:
+      tags: [live]
+      summary: 清除会话 fallback
+      operationId: clearConversationAffinityFallback
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 更新后的亲和绑定
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/reset:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+    post:
+      tags: [live]
+      summary: 重置会话亲和
+      operationId: resetConversationAffinity
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 空亲和绑定
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/models:
     get:
       tags: [models]
@@ -5118,3 +5262,37 @@ components:
               type: integer
             cached_image_tokens:
               type: integer
+    ConversationAffinityFallback:
+      type: object
+      required: [upstream_id, updated_at]
+      properties:
+        upstream_id: { type: string, format: uuid }
+        upstream_name: { type: string }
+        updated_at: { type: string, format: date-time }
+    ConversationAffinityBinding:
+      type: object
+      required: [resolved_model_id, requested_model, upstream_id, source, generation, created_at, updated_at, last_used_at]
+      properties:
+        resolved_model_id: { type: string }
+        requested_model: { type: string }
+        upstream_id: { type: string, format: uuid }
+        upstream_name: { type: string }
+        source: { type: string, enum: [automatic, manual_seed] }
+        generation: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+    ConversationAffinityDetail:
+      type: object
+      required: [downstream_key_id, prompt_cache_key_fingerprint, epoch, fallback, bindings]
+      properties:
+        downstream_key_id: { type: string, format: uuid }
+        prompt_cache_key_fingerprint: { type: string }
+        epoch: { type: integer, minimum: 0 }
+        fallback:
+          oneOf:
+            - $ref: "#/components/schemas/ConversationAffinityFallback"
+            - { type: "null" }
+        bindings:
+          type: array
+          items: { $ref: "#/components/schemas/ConversationAffinityBinding" }

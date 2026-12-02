@@ -276,6 +276,14 @@ pub struct ForwardingFacts {
     pub status_rewritten_from: Option<u16>,
     pub request_bytes: usize,
     pub response_bytes: u64,
+    /// Conversation affinity context captured before the first attempt. These
+    /// fields are absent when the feature is off or the request has no key.
+    pub affinity_epoch: Option<u64>,
+    pub affinity_generation: Option<u64>,
+    pub affinity_source: Option<crate::affinity::Source>,
+    /// Target of the first attempt; a later successful upstream switch keeps
+    /// this value so the control plane can distinguish failover from a bind.
+    pub affinity_upstream_id: Option<String>,
     pub attempt_ttfb: Option<Duration>,
     pub attempt_duration: Option<Duration>,
     pub ttft: Option<Duration>,
@@ -1173,6 +1181,10 @@ mod tests {
             status_rewritten_from: None,
             request_bytes: 0,
             response_bytes: 0,
+            affinity_epoch: None,
+            affinity_generation: None,
+            affinity_source: None,
+            affinity_upstream_id: None,
             attempt_ttfb: None,
             attempt_duration: None,
             ttft: None,

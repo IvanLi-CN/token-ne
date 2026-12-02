@@ -147,10 +147,11 @@ func main() {
 	runtime.Egress = lazyEgress(context.Background(), cfg.XrayAPIURL)
 	runtime.EgressInterval = time.Duration(cfg.XrayReconcileIntervalSeconds) * time.Second
 	runtime.Master = cfg.MasterKey
-	coreHTTP := &cores.HTTP{Runtime: runtime, Token: controlToken, PublicMeta: cores.BrokerMeta()}
+	coreHTTP := &cores.HTTP{Runtime: runtime, Token: controlToken, PublicMeta: cores.BrokerMeta(), Affinity: repo}
 	serviceCtx, stopService := context.WithCancel(context.Background())
 	defer stopService()
 	go runtime.Run(serviceCtx)
+	go pruneAffinity(serviceCtx, repo)
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.
 	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer})
@@ -161,11 +162,11 @@ func main() {
 	// endpoints stay reachable; the usage variant is the one this binary needs.
 	api := &http.Server{
 		Addr: cfg.HTTPListen,
-		Handler: httpapi.NewRouterWithUsageAndEgress(cfg, repo, registry, httpapi.EgressOptions{
+		Handler: httpapi.NewRouterWithUsageAndEgressAndAffinity(cfg, repo, registry, httpapi.EgressOptions{
 			ProbeSink: func(kind, id string, ok bool, at time.Time, detail *string) {
 				liveHub.RecordProbe(kind, id, ok, at, detail)
 			},
-		}, cores.Registrar(coreHTTP), httpapi.LiveRegistrar(liveHub)),
+		}, runtime.PushAffinityInvalidation, cores.Registrar(coreHTTP), httpapi.LiveRegistrar(liveHub)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -296,4 +297,23 @@ func healthcheck() bool {
 	}
 	response, err := io.ReadAll(io.LimitReader(conn, 128))
 	return err == nil && len(response) > 12 && string(response[9:12]) == "200"
+}
+
+func pruneAffinity(ctx context.Context, repo *store.Store) {
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		if enabled, e := repo.AffinityEnabled(ctx); e != nil && ctx.Err() == nil {
+			slog.Warn("conversation affinity feature check deferred", "error", e)
+		} else if e == nil && enabled {
+			if _, e := repo.PruneAffinity(ctx, time.Now(), 1000); e != nil && ctx.Err() == nil {
+				slog.Warn("conversation affinity prune deferred", "error", e)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

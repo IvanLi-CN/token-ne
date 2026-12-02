@@ -305,6 +305,11 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		return i
 	}
 	for _, e := range events {
+		// A missing prompt key is a single request, not a conversation. It stays
+		// visible in active/records but must not be presented as a conversation.
+		if e.PromptCacheKey == nil || *e.PromptCacheKey == "" {
+			continue
+		}
 		key := conversationKey(e.DownstreamKeyID, e.PromptCacheKey, e.RequestID)
 		a := get(key, e.DownstreamKeyID, e.PromptCacheKey)
 		a.requests++
@@ -326,6 +331,9 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		a.spark[bucketOf(e.OccurredAt)]++
 	}
 	for _, r := range active.Records {
+		if r.PromptCacheKey == nil || *r.PromptCacheKey == "" {
+			continue
+		}
 		key := conversationKey(r.DownstreamKeyID, r.PromptCacheKey, r.RequestID)
 		a := get(key, r.DownstreamKeyID, r.PromptCacheKey)
 		a.requests++

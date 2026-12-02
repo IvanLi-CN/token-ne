@@ -110,7 +110,7 @@ func TestMutationAuditAtomic(t *testing.T) {
 		}
 		s := &Store{fakeDB{tx: tx}}
 		e := s.Delete(context.Background(), "upstream", "id", Audit{})
-		if (e != nil) != fail || tx.commit == fail || len(tx.queries) != 3 {
+		if (e != nil) != fail || tx.commit == fail || len(tx.queries) != 4 {
 			t.Fatalf("audit transaction fail=%v: %v", fail, e)
 		}
 	}

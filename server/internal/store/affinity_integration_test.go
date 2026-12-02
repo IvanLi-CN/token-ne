@@ -1,0 +1,151 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func affinityIntegrationStore(t *testing.T) (*Store, string, string, string) {
+	t.Helper()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	s, e := Open(ctx, dsn)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(s.Close)
+	suffix := uuid.NewString()[:8]
+	upstreamA, upstreamB := uuid.NewString(), uuid.NewString()
+	modelID := "affinity-" + suffix
+	keyID := uuid.NewString()
+	for _, u := range []struct {
+		id   string
+		name string
+		url  string
+	}{
+		{upstreamA, "aff-a-" + suffix, "https://a.example"},
+		{upstreamB, "aff-b-" + suffix, "https://b.example"},
+	} {
+		_, e = s.SaveUpstream(ctx, Upstream{
+			ID: u.id, Name: u.name, Kind: "api_key", BaseURL: u.url, AuthStyle: "bearer",
+			Hint: "test", Enabled: true, Connect: 10000, FirstByte: 90000, Idle: 300000,
+			Ciphertext: []byte("ciphertext"), Nonce: make([]byte, 12),
+		}, true, Audit{Actor: "test", Action: "upstream.create", Payload: []byte(`{}`)})
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	_, e = s.SaveModel(ctx, Model{ID: modelID, Enabled: true, Billing: Billing{}}, true, Audit{Actor: "test", Action: "model.create", Payload: []byte(`{}`)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = s.SaveKey(ctx, Key{ID: keyID, Name: "aff-key-" + suffix, Prefix: "aff", Enabled: true, Allowed: []string{"*"}, MaxInflight: 64, Hash: bytes.Repeat([]byte{0xa5}, 32)}, true, Audit{Actor: "test", Action: "key.create", Payload: []byte(`{}`)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cleanupCancel()
+		for _, step := range []struct {
+			statement string
+			arg       any
+		}{
+			{"delete from conversation_affinity_observations where instance_id=$1", uuid.NewString()},
+			{"delete from conversation_affinity_epochs where downstream_key_id=$1", keyID},
+			{"delete from upstreams where id=any($1::uuid[])", []string{upstreamA, upstreamB}},
+			{"delete from downstream_api_keys where id=$1", keyID},
+			{"delete from models where model_id=$1", modelID},
+		} {
+			_, _ = s.Pool.Exec(cleanupCtx, step.statement, step.arg)
+		}
+	})
+	return s, keyID, modelID, upstreamA
+}
+
+func TestConversationAffinityIntegration(t *testing.T) {
+	s, keyID, modelID, upstreamA := affinityIntegrationStore(t)
+	// A second upstream is inserted by the helper; resolve it from the fixed name.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var upstreamB string
+	if e := s.Pool.QueryRow(ctx, `select id::text from upstreams where name like 'aff-b-%' order by created_at desc limit 1`).Scan(&upstreamB); e != nil {
+		t.Fatal(e)
+	}
+	instance, request := uuid.NewString(), uuid.NewString()
+	observation := AffinityObservation{
+		InstanceID: instance, RequestID: request, DownstreamKeyID: keyID,
+		PromptCacheKey: "conv", ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
+	}
+	created, e := s.ObserveAffinity(ctx, observation)
+	if e != nil || !created.Applied || created.Reason != "created" || created.Fallback != nil ||
+		created.Exact == nil || created.Exact.UpstreamID != upstreamA || created.Exact.Source != "automatic" {
+		t.Fatalf("first observation: %+v %v", created, e)
+	}
+	// Duplicate request ID returns the first result instead of touching the row.
+	duplicate, e := s.ObserveAffinity(ctx, observation)
+	if e != nil || duplicate.Reason != "created" || duplicate.Exact.Generation != created.Exact.Generation {
+		t.Fatalf("idempotent observation: %+v %v", duplicate, e)
+	}
+	resolved, e := s.ResolveAffinity(ctx, keyID, "conv", modelID)
+	if e != nil || resolved.Epoch != 0 || resolved.Exact == nil || resolved.Exact.UpstreamID != upstreamA || resolved.Fallback != nil {
+		t.Fatalf("resolve: %+v %v", resolved, e)
+	}
+	bound, e := s.BindAffinityFallback(ctx, keyID, "conv", upstreamB, Audit{Actor: "admin", Action: "affinity.bind", Payload: []byte(`{}`)})
+	if e != nil || bound.Epoch != 1 || bound.Fallback == nil || bound.Fallback.UpstreamID != upstreamB ||
+		len(bound.Bindings) != 1 || bound.Bindings[0].Source != "manual_seed" || bound.Bindings[0].UpstreamID != upstreamB {
+		t.Fatalf("manual bind: %+v %v", bound, e)
+	}
+	manualID, request2 := uuid.NewString(), uuid.NewString()
+	conflict, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: manualID, RequestID: request2, DownstreamKeyID: keyID,
+		PromptCacheKey: "conv", ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, ObservedEpoch: 1, ObservedGeneration: &bound.Bindings[0].Generation,
+		AffinitySource: "fault_failover", CompleteSuccess: true,
+	})
+	if e != nil || conflict.Applied || conflict.Reason != "generation_conflict" {
+		t.Fatalf("manual fault failover: %+v %v", conflict, e)
+	}
+	stale, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: uuid.NewString(), RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		PromptCacheKey: "conv", ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
+	})
+	if e != nil || stale.Reason != "stale_epoch" {
+		t.Fatalf("stale epoch: %+v %v", stale, e)
+	}
+	cleared, e := s.ClearAffinityFallback(ctx, keyID, "conv", Audit{Actor: "admin", Action: "affinity.clear_fallback", Payload: []byte(`{}`)})
+	if e != nil || cleared.Epoch != 2 || cleared.Fallback != nil || len(cleared.Bindings) != 1 ||
+		cleared.Bindings[0].Source != "automatic" || cleared.Bindings[0].UpstreamID != upstreamB {
+		t.Fatalf("clear fallback: %+v %v", cleared, e)
+	}
+	page, e := s.AffinitySnapshot(ctx, "", 1000)
+	if e != nil {
+		t.Fatal(e)
+	}
+	found := false
+	for _, key := range page.Keys {
+		if key.DownstreamKeyID == keyID {
+			found = len(key.Exacts) == 1 && key.Exacts[0].UpstreamID == upstreamB
+		}
+	}
+	if !found {
+		t.Fatalf("snapshot did not include the binding: %+v", page)
+	}
+	if _, e = s.ResetAffinity(ctx, keyID, "conv", Audit{Actor: "admin", Action: "affinity.reset", Payload: []byte(`{}`)}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AffinityDetail(ctx, keyID, "conv"); !errors.Is(e, ErrNotFound) {
+		t.Fatalf("reset did not remove the conversation: %v", e)
+	}
+}

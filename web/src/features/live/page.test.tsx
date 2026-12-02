@@ -306,6 +306,11 @@ function renderLivePage(transport: ReturnType<typeof mockTransport>) {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes("/api/affinity-bindings"))
+        return Response.json(
+          { error: { code: "not_found", message: "conversation affinity not found" } },
+          { status: 404 },
+        );
       if (url.includes("/api/upstreams") || url.includes("/api/egress-proxies"))
         return Response.json({ data: [] });
       return Response.json({ data: [] });

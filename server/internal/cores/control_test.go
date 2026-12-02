@@ -690,6 +690,8 @@ func TestSnapshotGenerationStableAcrossRestart(t *testing.T) {
 			return fakeRow{values: []any{saved}}
 		case strings.Contains(q, "config_schema_min"):
 			return fakeRow{values: []any{2, 2, 1}}
+		case strings.Contains(q, "feature_states"):
+			return fakeRow{values: []any{false}}
 		case strings.Contains(q, "jsonb_agg"):
 			return fakeRow{values: []any{json.RawMessage(`[]`), json.RawMessage(`[]`), []byte(`[]`), json.RawMessage(`[]`)}}
 		}
@@ -935,6 +937,8 @@ func TestSnapshotHonoursStreamUsageInjectionSwitch(t *testing.T) {
 				return fakeRow{values: []any{2, 2, 1}}
 			case strings.Contains(q, "jsonb_agg"):
 				return fakeRow{values: []any{json.RawMessage(`[]`), json.RawMessage(`[]`), []byte(`[]`), json.RawMessage(`[]`)}}
+			case strings.Contains(q, "feature_states"):
+				return fakeRow{values: []any{false}}
 			case strings.Contains(q, "stream_usage_injection") && stored != nil:
 				return fakeRow{values: []any{*stored}}
 			}
