@@ -212,7 +212,13 @@ export default function SystemAPIKeysPage() {
         </div>
       </section>
       {editor && (
-        <KeyEditor onClose={() => setEditor(false)} onSecret={(value) => setSecret(value)} />
+        <KeyEditor
+          onClose={() => setEditor(false)}
+          onSecret={(value) => {
+            setSecret(value);
+            void refresh();
+          }}
+        />
       )}
       {secret && <OneTimeSecret secret={secret} onDismiss={() => setSecret(undefined)} />}
     </>
