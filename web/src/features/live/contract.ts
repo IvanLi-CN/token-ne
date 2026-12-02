@@ -144,6 +144,7 @@ export interface LiveRecord {
   upstream_id?: string | null;
   upstream_name?: string | null;
   downstream_key_id?: string | null;
+  downstream_key_name?: string | null;
   prompt_cache_key?: string | null;
   source?: string | null;
   egress_mode?: "direct" | "proxy" | null;

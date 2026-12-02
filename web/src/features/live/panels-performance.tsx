@@ -616,7 +616,11 @@ export function RecordsSection({
         </StatusBadge>
       ),
     },
-    { key: "key", header: "下游 Key", cell: (row) => row.downstream_key_id ?? "—" },
+    {
+      key: "key",
+      header: "下游 Key",
+      cell: (row) => row.downstream_key_name ?? row.downstream_key_id ?? "—",
+    },
     { key: "source", header: "来源", cell: (row) => row.source ?? "—" },
     { key: "attempts", header: "尝试", cell: (row) => displayNumber(row.attempt_count) },
     { key: "ttft", header: "TTFT", cell: (row) => displayMs(row.ttft_ms) },
@@ -1051,7 +1055,7 @@ export function LiveRecordDrawer({
                       : "—",
                 ],
                 ["代理档案", record.egress_proxy_id ?? "—"],
-                ["下游 Key", record.downstream_key_id ?? "—"],
+                ["下游 Key", record.downstream_key_name ?? record.downstream_key_id ?? "—"],
                 ["Prompt 缓存 Key", record.prompt_cache_key ?? "—"],
                 ["来源", record.source ?? "—"],
               ]}

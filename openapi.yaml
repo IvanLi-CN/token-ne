@@ -4744,6 +4744,17 @@ components:
         upstream_name:
           type: [string, "null"]
           description: 上游目录中的显示名称；导入历史或已删除的上游不返回。
+        downstream_key_id:
+          type: [string, "null"]
+          format: uuid
+          description: 调用网关的下游 Key ID；未鉴权或导入历史不返回。
+        downstream_key_name:
+          type: [string, "null"]
+          description: 下游 Key 的显示名称；Key 已删除或导入历史不返回。
+        source:
+          type: string
+          enum: [gateway, import]
+          description: 用量事件来源。
         prompt_cache_key:
           type: [string, "null"]
           description: 下游请求携带的缓存提示键，仅用于实时会话聚合；不是正文。
@@ -4769,6 +4780,10 @@ components:
           type: [integer, "null"]
         duration_ms:
           type: integer
+        total_tokens:
+          type: [integer, "null"]
+        cost_usd:
+          type: [number, "null"]
     RequestList:
       type: object
       required: [data]
@@ -4810,10 +4825,6 @@ components:
               type: [integer, "null"]
             reasoning_tokens:
               type: [integer, "null"]
-            total_tokens:
-              type: [integer, "null"]
-            cost_usd:
-              type: [number, "null"]
             attempt_ttfb_ms:
               type: [integer, "null"]
               description: 产生终态的那次上游尝试从开始到收到上游首字节的耗时。
