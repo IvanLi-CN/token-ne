@@ -66,8 +66,10 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
   }
   function scheduleClose() {
     cancelClose();
-    pointerClose.current = true;
-    closeTimer.current = window.setTimeout(() => closePanel(), 150);
+    closeTimer.current = window.setTimeout(() => {
+      pointerClose.current = true;
+      closePanel();
+    }, 150);
   }
   useEffect(
     () => () => {

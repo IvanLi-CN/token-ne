@@ -613,7 +613,7 @@ describe("demo mock transport", () => {
       last_status: null,
       last_error: null,
       consecutive_failures: 0,
-      next_run_at: null,
+      next_run_at: expect.any(String),
     });
   });
 });

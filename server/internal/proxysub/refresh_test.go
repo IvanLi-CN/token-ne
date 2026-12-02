@@ -129,7 +129,7 @@ func TestScheduledFailureUsesBackoff(t *testing.T) {
 	task := store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), IntervalSeconds: 3600, CronExpression: "0 * * * *", Enabled: true, ConsecutiveFailures: 1, LastStartedAt: &now}
 	repo := &refreshFakeStore{sub: store.ProxySubscription{ID: "sub-1", Name: "XP", IntervalSeconds: 3600, Enabled: true}, rawURL: server.URL}
 	service := &Service{Store: repo, AllowPrivate: true}
-	if _, err := service.refresh(context.Background(), "sub-1", "scheduled", store.Audit{}, true, task); err == nil {
+	if _, err := service.refresh(context.Background(), repo.sub, "scheduled", store.Audit{}, true, task); err == nil {
 		t.Fatal("expected refresh failure")
 	}
 	if repo.nextRunAt == nil {
@@ -172,7 +172,7 @@ func TestScheduledRefreshUsesCron(t *testing.T) {
 		rawURL: server.URL,
 	}
 	service := &Service{Store: repo, AllowPrivate: true}
-	if _, err := service.refresh(context.Background(), "sub-1", "scheduled", store.Audit{}, true, task); err != nil {
+	if _, err := service.refresh(context.Background(), repo.sub, "scheduled", store.Audit{}, true, task); err != nil {
 		t.Fatal(err)
 	}
 	if repo.nextRunAt == nil || !repo.nextRunAt.After(time.Now()) || repo.nextRunAt.Minute()%5 != 0 {

@@ -16,6 +16,7 @@ import { Tooltip } from "../../components/tooltip";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
 import { errorMessage, Field } from "../models/management";
+import { cronLabel } from "../schedule/cron";
 import { type EgressProxy, egressApi } from "../upstreams/api";
 import { type ProxyImportView, type ProxySubscription, proxySubscriptionsApi } from "./api";
 
@@ -253,13 +254,6 @@ function SubscriptionForm({
         client.invalidateQueries({ queryKey: queryKeys.egressProxies }),
         client.invalidateQueries({ queryKey: queryKeys.scheduledTasks }),
         client.invalidateQueries({ queryKey: queryKeys.upstreams }),
-        ...(subscription
-          ? [
-              client.invalidateQueries({
-                queryKey: queryKeys.proxySubscriptionURL(subscription.id),
-              }),
-            ]
-          : []),
       ]);
       setDirty(false);
       void navigate("/system/proxy#subscriptions", { replace: true });
@@ -322,7 +316,7 @@ function SubscriptionForm({
                     label="订阅 URL"
                     hint={
                       subscription
-                        ? "聚焦后显示完整 URL，失焦隐藏；保存后列表仍只显示脱敏值。清空则保留原 URL。"
+                        ? "不会自动读取完整 URL；留空表示保留原 URL，粘贴新 URL 才会更新。"
                         : "支持 Raw URI、Base64 与 Clash YAML；默认只允许 https。"
                     }
                   >
@@ -331,6 +325,9 @@ function SubscriptionForm({
                       name="url"
                       type={subscription && !urlFocused ? "password" : "text"}
                       autoComplete="off"
+                      placeholder={
+                        subscription ? "留空保留原 URL" : "https://example.com/subscribe"
+                      }
                       required={!subscription}
                       value={url}
                       onFocus={() => setUrlFocused(true)}
@@ -375,7 +372,8 @@ function SubscriptionForm({
               </div>
               {subscription && (
                 <p className="muted text-xs">
-                  全局刷新频率由所有订阅共享，请在 <Link to="/system/tasks">计划任务</Link> 中调整。
+                  当前全局刷新频率：{cronLabel(subscription.cron_expression)}；由所有订阅共享，请在{" "}
+                  <Link to="/system/tasks">计划任务</Link> 中调整。
                 </p>
               )}
             </div>
@@ -464,39 +462,7 @@ function SubscriptionForm({
 }
 
 function SubscriptionEditorLoader({ subscription }: { subscription: ProxySubscription }) {
-  const fullURL = useQuery({
-    queryKey: queryKeys.proxySubscriptionURL(subscription.id),
-    queryFn: () => proxySubscriptionsApi.revealURL(subscription.id),
-    // URL 是凭据：编辑页每次进入都重新读取，避免保存后重开仍显示旧 URL。
-    staleTime: 0,
-    gcTime: 0,
-  });
-  if (fullURL.isPending) {
-    return (
-      <>
-        <PageHeader title="编辑代理订阅" actions={<BackLink />} />
-        <Spinner label="正在读取完整订阅 URL" />
-      </>
-    );
-  }
-  if (fullURL.isError && !fullURL.data) {
-    return (
-      <>
-        <PageHeader title="编辑代理订阅" actions={<BackLink />} />
-        <ErrorState
-          message={errorMessage(fullURL.error) ?? "完整订阅 URL 读取失败"}
-          onRetry={() => void fullURL.refetch()}
-        />
-      </>
-    );
-  }
-  return (
-    <SubscriptionForm
-      key={subscription.id}
-      subscription={subscription}
-      initialURL={fullURL.data.url}
-    />
-  );
+  return <SubscriptionForm key={subscription.id} subscription={subscription} />;
 }
 
 export function ProxySubscriptionEditorPage() {

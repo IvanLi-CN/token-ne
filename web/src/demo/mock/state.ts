@@ -238,7 +238,7 @@ function buildProxySubscriptions(
       last_success_at: iso(now - 10 * MINUTE),
       last_error: null,
       consecutive_failures: 0,
-      next_run_at: iso(now + 50 * MINUTE),
+      next_run_at: iso(nextDemoCronAt(cron, new Date(now)).getTime()),
       node_count: 3,
       created_at: iso(now - 60 * HOUR),
       updated_at: iso(now - 10 * MINUTE),
@@ -369,6 +369,50 @@ function buildTaskRuns(
     .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
 
+function nextDemoCronAt(expression: string, from: Date = new Date()): Date {
+  const d = new Date(from);
+  d.setUTCSeconds(0, 0);
+  const minute = d.getUTCMinutes();
+  const hour = d.getUTCHours();
+  const advanceMinutes = (step: number) => {
+    const nextMinute = Math.floor(minute / step) * step + step;
+    d.setUTCMinutes(0, 0, 0);
+    if (nextMinute >= 60) d.setUTCHours(d.getUTCHours() + 1);
+    else d.setUTCMinutes(nextMinute, 0, 0);
+    return d;
+  };
+  switch (expression) {
+    case "*/5 * * * *":
+      return advanceMinutes(5);
+    case "*/15 * * * *":
+      return advanceMinutes(15);
+    case "*/30 * * * *":
+      return advanceMinutes(30);
+    case "0 * * * *":
+      d.setUTCHours(hour + 1, 0, 0, 0);
+      return d;
+    case "0 */6 * * *":
+      d.setUTCHours(Math.floor(hour / 6) * 6 + 6, 0, 0, 0);
+      return d;
+    case "0 3 * * *":
+      d.setUTCHours(3, 0, 0, 0);
+      if (d <= from) d.setUTCDate(d.getUTCDate() + 1);
+      return d;
+    case "0 0 * * *":
+      d.setUTCHours(0, 0, 0, 0);
+      if (d <= from) d.setUTCDate(d.getUTCDate() + 1);
+      return d;
+    case "0 0 * * 0": {
+      d.setUTCHours(0, 0, 0, 0);
+      const days = (7 - d.getUTCDay()) % 7 || 7;
+      d.setUTCDate(d.getUTCDate() + days);
+      return d;
+    }
+    default:
+      return new Date(from.getTime() + cronApproxSeconds(expression) * 1000);
+  }
+}
+
 function buildScheduledTasks(
   subscriptions: ProxySubscription[],
   cron: string = DEFAULT_GLOBAL_CRON,
@@ -397,7 +441,7 @@ function buildScheduledTasks(
       interval_seconds: cronApproxSeconds(cron),
       cron_expression: cron,
       enabled: true,
-      next_run_at: enabled.find((subscription) => subscription.next_run_at)?.next_run_at ?? null,
+      next_run_at: iso(nextDemoCronAt(cron).getTime()),
       lease_until: null,
       last_started_at: latest?.last_refresh_at ?? null,
       last_finished_at: latest?.last_refresh_at ?? null,
@@ -853,7 +897,15 @@ function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: s
     dataPlane: { stream_usage_injection: true },
     models: buildModels(now, share.data),
     upstreams,
-    egressProxies: buildEgressProxies(now, share.data, proxyData),
+    egressProxies: (() => {
+      const egressProxies = buildEgressProxies(now, share.data, proxyData);
+      for (const subscription of proxySubscriptions) {
+        subscription.node_count = egressProxies.filter(
+          (proxy) => proxy.subscription_id === subscription.id,
+        ).length;
+      }
+      return egressProxies;
+    })(),
     egressCredentialTokens: {},
     proxySubscriptions,
     scheduledTasks: buildScheduledTasks(proxySubscriptions, DEFAULT_GLOBAL_CRON),
@@ -1150,7 +1202,7 @@ export function createProxySubscription(
   // 订阅输入不携带频率；读取全局任务的只读投影。
   const cron = globalCron(state);
   const interval = cronApproxSeconds(cron);
-  const nextAt = new Date(Date.now() + interval * 1000).toISOString();
+  const nextAt = nextDemoCronAt(cron).toISOString();
   const subscription: ProxySubscription = {
     id,
     name: input.name,
@@ -1184,7 +1236,7 @@ export function updateProxySubscription(
   const raw = input.url?.trim() ?? "";
   const cron = globalCron(state);
   const interval = cronApproxSeconds(cron);
-  const nextAt = new Date(Date.now() + interval * 1000).toISOString();
+  const nextAt = nextDemoCronAt(cron).toISOString();
   if (raw) state.proxySubscriptionURLs[id] = raw;
   const next: ProxySubscription = {
     ...current,
@@ -1210,7 +1262,7 @@ export function updateDemoScheduledTaskSchedule(
   const task = state.scheduledTasks.find((row) => row.key === key);
   if (!task) return undefined;
   const interval = cronApproxSeconds(cron);
-  const nextAt = new Date(Date.now() + interval * 1000).toISOString();
+  const nextAt = nextDemoCronAt(cron).toISOString();
   state.proxySubscriptions = state.proxySubscriptions.map((row) => ({
     ...row,
     interval_seconds: interval,
@@ -1393,10 +1445,11 @@ function demoImportIdentity(
   tls: unknown,
   credentials: unknown,
 ): string {
-  const transportValue =
+  const transportValue: Record<string, unknown> =
     transport && typeof transport === "object" && !Array.isArray(transport)
       ? { network: "tcp", ...(transport as Record<string, unknown>) }
       : { network: "tcp" };
+  if (transportValue.network === "xhttp" && !transportValue.mode) transportValue.mode = "auto";
   const tlsValue =
     tls && typeof tls === "object" && !Array.isArray(tls)
       ? { mode: protocol === "trojan" ? "tls" : "none", ...(tls as Record<string, unknown>) }
@@ -1417,7 +1470,10 @@ function demoImportIdentity(
 
 function demoImportTransport(url: URL): EgressTransportOptions {
   const transport: EgressTransportOptions = {};
-  const network = (url.searchParams.get("type") ?? "").toLowerCase();
+  let network = (url.searchParams.get("type") ?? url.searchParams.get("net") ?? "").toLowerCase();
+  if (network === "raw") network = "tcp";
+  if (network === "http-upgrade") network = "httpupgrade";
+  if (network === "splithttp" || network === "split-http") network = "xhttp";
   if (
     network === "tcp" ||
     network === "ws" ||
@@ -1435,6 +1491,20 @@ function demoImportTransport(url: URL): EgressTransportOptions {
   const mode = url.searchParams.get("mode");
   if (mode === "auto" || mode === "packet-up" || mode === "stream-up" || mode === "stream-one")
     transport.mode = mode;
+  if (transport.network === "xhttp") {
+    if (!transport.mode) transport.mode = "auto";
+    const extra = url.searchParams.get("extra");
+    if (extra) {
+      try {
+        const parsed = JSON.parse(extra) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          transport.extra = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Malformed extra is rejected by the real parser; leave it absent here.
+      }
+    }
+  }
   return transport;
 }
 
@@ -1484,7 +1554,8 @@ function demoImportNode(
     const credentials = hasCredentials ? { username: url.username, password: url.password } : null;
     const transport = demoImportTransport(url);
     const tls = demoImportTLS(url);
-    if (rawProtocol === "https" && tls.mode === undefined) tls.mode = "tls";
+    if ((rawProtocol === "https" || rawProtocol === "trojan") && tls.mode === undefined)
+      tls.mode = "tls";
     return {
       node: {
         entry: {
@@ -1520,6 +1591,7 @@ function demoClashNode(
   fields: Record<string, string>,
   index: number,
 ): { node: DemoImportNode } | { issue: ProxyImportEntry } {
+  const line = Number(fields.__line ?? index + 1);
   const rawProtocol = (fields.type ?? "").toLowerCase();
   const protocol =
     rawProtocol === "ss"
@@ -1540,7 +1612,7 @@ function demoClashNode(
   ) {
     return {
       issue: {
-        line: index + 1,
+        line,
         status: "invalid",
         code: "proxy_import_invalid_node",
         message: "Clash 节点缺少受支持的 type/server/port",
@@ -1565,7 +1637,7 @@ function demoClashNode(
   return {
     node: {
       entry: {
-        line: index + 1,
+        line,
         name,
         protocol,
         server,
@@ -1587,7 +1659,8 @@ function parseDemoClash(content: string): DemoImportParse {
   const fieldsList: Record<string, string>[] = [];
   let current: Record<string, string> | undefined;
   let inProxies = false;
-  for (const line of content.split(/\r?\n/)) {
+  for (const [lineIndex, line] of content.split(/\r?\n/).entries()) {
+    const lineNo = lineIndex + 1;
     if (/^proxies:\s*$/.test(line)) {
       inProxies = true;
       continue;
@@ -1597,7 +1670,7 @@ function parseDemoClash(content: string): DemoImportParse {
     const start = /^\s*-\s+(?=[A-Za-z0-9_-]+:|[{])/.exec(line);
     if (start) {
       if (current) fieldsList.push(current);
-      current = {};
+      current = { __line: String(lineNo) };
       const rest = line.slice(start[0].length);
       const match = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(rest);
       if (match) current[match[1]] = match[2].trim();

@@ -264,7 +264,11 @@ func parseShadowsocks(link string) (Node, *Issue) {
 		rest = rest[:i]
 	}
 	if rawQuery != "" {
-		if query, err := url.ParseQuery(rawQuery); err == nil && strings.TrimSpace(query.Get("plugin")) != "" {
+		query, err := url.ParseQuery(rawQuery)
+		if err != nil {
+			return Node{}, issuef(CodeInvalidURI, "query string is malformed")
+		}
+		if strings.TrimSpace(query.Get("plugin")) != "" {
 			return Node{}, issuef(CodeInvalidTransport, "Shadowsocks plugins are not supported")
 		}
 	}
@@ -294,7 +298,7 @@ func parseShadowsocks(link string) (Node, *Issue) {
 		if at < 0 {
 			return Node{}, issuef(CodeInvalidURI, "shadowsocks payload is malformed")
 		}
-		m, p, issue := splitSSCredential(decoded[:at])
+		m, p, issue := splitSSLiteral(decoded[:at])
 		if issue != nil {
 			return Node{}, issue
 		}
@@ -307,6 +311,13 @@ func parseShadowsocks(link string) (Node, *Issue) {
 	}
 	return assemble("shadowsocks", name, server, port, transport{Network: "tcp"}, tlsConfig{Mode: "none"},
 		credentials{Cipher: method, Password: password})
+}
+
+func splitSSLiteral(value string) (string, string, *Issue) {
+	if method, password, ok := strings.Cut(value, ":"); ok && method != "" {
+		return method, password, nil
+	}
+	return "", "", issuef(CodeInvalidCredentials, "shadowsocks credentials are malformed")
 }
 
 func splitSSCredential(value string) (string, string, *Issue) {

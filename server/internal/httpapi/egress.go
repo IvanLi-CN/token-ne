@@ -428,7 +428,7 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 		if errors.As(e, &validation) {
 			fail(w, r, 422, "validation_failed", "invalid egress proxy", []Detail{{Path: validation.Path, Reason: validation.Reason}})
 		} else {
-			fail(w, r, 422, "validation_failed", "invalid egress proxy", detail("credentials.flow", "must be empty for xhttp"))
+			fail(w, r, 500, "internal_error", "credential decryption failed", nil)
 		}
 		return
 	}
@@ -518,12 +518,13 @@ func (a *API) manualNodeKey(p store.EgressProxy, in egressInput, previous store.
 	return proxyimport.Identity(node), nil
 }
 
-// egressAuditPayload records the profile shape without credentials: neither the
-// plaintext nor the ciphertext may reach audit_events.
+// egressAuditPayload records stable, non-address profile metadata. Neither
+// credentials nor third-party server/transport/TLS details reach audit_events.
 func egressAuditPayload(p store.EgressProxy) json.RawMessage {
-	raw, _ := json.Marshal(map[string]any{"egress_proxy": egressView{ID: p.ID, Name: p.Name, Protocol: p.Protocol,
-		Server: p.Server, Port: p.Port, Transport: p.Transport, TLS: p.TLS, Enabled: p.Enabled,
-		HasCredentials: len(p.Ciphertext) > 0}})
+	raw, _ := json.Marshal(map[string]any{
+		"id": p.ID, "name": p.Name, "source": p.Source, "source_state": p.SourceState,
+		"enabled": p.Enabled, "has_credentials": len(p.Ciphertext) > 0,
+	})
 	return raw
 }
 

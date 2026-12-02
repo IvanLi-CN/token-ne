@@ -176,12 +176,30 @@ func importSaveError(err error) (string, string) {
 	}
 }
 
+func safeImportOptions(raw json.RawMessage, keys ...string) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "{}"
+	}
+	out := make(map[string]json.RawMessage, len(keys))
+	for _, key := range keys {
+		if value, ok := fields[key]; ok {
+			out[key] = value
+		}
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "{}"
+	}
+	return string(encoded)
+}
+
 func proxyImportEntries(nodes []proxyimport.Node, issues []proxyimport.Issue) []proxyImportEntryView {
 	entries := make([]proxyImportEntryView, 0, len(nodes)+len(issues))
 	for _, n := range nodes {
 		entries = append(entries, proxyImportEntryView{
 			Line: n.Line, Name: n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port,
-			Transport: string(objectOrEmpty(n.Transport)), TLS: string(objectOrEmpty(n.TLS)),
+			Transport: safeImportOptions(n.Transport, "network", "mode"), TLS: safeImportOptions(n.TLS, "mode"),
 			HasCredentials: n.HasCredentials, Status: "valid",
 		})
 	}

@@ -104,7 +104,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `GET/POST /api/egress-proxies` 列出或创建出站代理；`GET/PUT/DELETE /api/egress-proxies/{id}` 读取、更新或删除出站代理；`POST /api/egress-proxies/{id}/test` 通过该出站代理访问受控探测目标，返回状态、耗时和错误分类，不返回凭据。
 - 出站代理字段为名称、来源、协议、服务器、端口、凭据、传输/TLS 选项和管理员期望的启用状态；响应另含 `subscription_id`、`source_name`、`source_state`、`last_seen_at`、`runtime_state`、`swap_phase`、可空的 `inbound_port`、计算后的 `effective_enabled` 和 `has_credentials`。协议限定 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD 与 `2022-blake3-*`）、VMess、VLESS 和 Trojan；传输限定 TCP、WebSocket、gRPC、HTTPUpgrade 和 XHTTP；未知协议、未知传输或未知字段返回 `422`，不做降级猜测。`mode` 和 `extra` 只在 `network=xhttp` 时接受；其他传输携带它们返回 `422`，`extra` 必须是只含闭集字段的 JSON object。
 - 凭据创建和更新时接收一次明文，之后只写不读；API 响应、日志、审计和 core 配置都不出现代理凭据（明文或密文）。core 配置只包含 `socks5h` 端点、出站代理 ID 和有效启用状态。
-- 来源为 `subscription` 的出站代理，`PUT` 只接受本地显示名和 `enabled`；提交连接字段返回 `422 egress_profile_read_only`，单条删除返回 `409 egress_profile_managed`。`source_state=missing` 时启用返回 `409 egress_profile_missing`；连接字段由订阅刷新写入。
+- 来源为 `subscription` 的出站代理，`PUT` 必须回传未修改的 `protocol`、`server`、`port`（沿用当前值），仅本地显示名和 `enabled` 可改；提交不同的连接字段返回 `422 egress_profile_read_only`，单条删除返回 `409 egress_profile_managed`。`source_state=missing` 时启用返回 `409 egress_profile_missing`；连接字段由订阅刷新写入。
 - 上游写入接受可选 `egress_proxy_id`，为空表示直连。绑定上游的请求、目录同步和测试都经该出站代理发送；代理不可用时上游没有候选，禁止回退直连或其他出站代理。
 - 仍被上游引用的出站代理不能删除，返回 `409`；禁用出站代理不解除绑定，但绑定上游没有候选。删除出站代理不重写历史用量中的 `egress_proxy_id`。
 - 创建或改名时名称重复返回 `409`；手工出站代理的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。从未启用或绑定过、从未分配端口的出站代理 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放。这是 `inbound_port` 由必填整数变为可空、并新增必填来源/运行态字段的破坏性 API 变更；`openapi.yaml` 的 `info.version` 已由 `2.0.0` 提升为 `3.0.0`。

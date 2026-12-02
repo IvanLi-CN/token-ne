@@ -294,13 +294,15 @@ describe("system proxy page", () => {
   });
 
   it("does not reveal the full URL on hover", async () => {
-    mock();
+    const fetch = mock();
     mount();
     const row = await subscriptionRow("XP 主订阅");
     const trigger = within(row).getByRole("button", {
       name: "查看 XP 主订阅 的完整订阅 URL",
     });
     fireEvent.pointerOver(trigger);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/url"))).toBe(false);
     expect(screen.queryByLabelText("完整订阅 URL")).toBeNull();
     fireEvent.focus(trigger);
     fireEvent.click(trigger);
@@ -384,13 +386,10 @@ describe("system proxy page", () => {
     fireEvent.click(within(row).getByRole("button", { name: "编辑" }));
     await screen.findByRole("heading", { name: "编辑代理订阅" });
     const urlInput = (await screen.findByLabelText("订阅 URL")) as HTMLInputElement;
-    await waitFor(() => expect(urlInput.value).toBe(fullURL));
+    expect(urlInput.value).toBe("");
     expect(urlInput.type).toBe("password");
     fireEvent.focus(urlInput);
     expect(urlInput.type).toBe("text");
-    fireEvent.change(urlInput, { target: { value: "" } });
-    await waitFor(() => expect(urlInput.value).toBe(""));
-    // 主动清空后重读 URL 不能覆盖用户输入。
     await client.invalidateQueries({ queryKey: ["proxy-subscription-url", "subscription-1"] });
     await waitFor(() => expect(urlInput.value).toBe(""));
     const nodes = await screen.findByRole("table", { name: "订阅节点" });
@@ -405,35 +404,21 @@ describe("system proxy page", () => {
     expect(bodies[1]).not.toHaveProperty("cron_expression");
   });
 
-  it("refetches the full URL after saving so reopening shows the new URL", async () => {
-    const newURL = "https://new.example.test/api/sub?token=rotated";
-    let stored = fullURL;
-    const bodies: Record<string, unknown>[] = [];
-    mock((url, init) => {
-      if (url === "/api/proxy-subscriptions/subscription-1/url") return response({ url: stored });
-      if (url === "/api/proxy-subscriptions/subscription-1" && init.method === "PUT") {
-        const body = JSON.parse(String(init.body));
-        bodies.push(body);
-        stored = String(body.url);
-        return response(subscription());
-      }
-      return base()(url, init);
-    });
+  it("does not preload the full URL when editing", async () => {
+    const fetch = mock();
     const { router } = mount();
-    let row = await subscriptionRow("XP 主订阅");
+    const row = await subscriptionRow("XP 主订阅");
     fireEvent.click(within(row).getByRole("button", { name: "编辑" }));
     await screen.findByRole("heading", { name: "编辑代理订阅" });
-    let urlInput = (await screen.findByLabelText("订阅 URL")) as HTMLInputElement;
-    await waitFor(() => expect(urlInput.value).toBe(fullURL));
-    fireEvent.focus(urlInput);
-    fireEvent.change(urlInput, { target: { value: newURL } });
-    fireEvent.click(screen.getByRole("button", { name: "保存订阅" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/system/proxy"));
-    expect(bodies[0]).toMatchObject({ url: newURL });
-    row = await subscriptionRow("XP 主订阅");
-    fireEvent.click(within(row).getByRole("button", { name: "编辑" }));
-    urlInput = (await screen.findByLabelText("订阅 URL")) as HTMLInputElement;
-    await waitFor(() => expect(urlInput.value).toBe(newURL));
+    const urlInput = (await screen.findByLabelText("订阅 URL")) as HTMLInputElement;
+    expect(urlInput.value).toBe("");
+    expect(urlInput.placeholder).toBe("留空保留原 URL");
+    expect(
+      fetch.mock.calls.some(
+        ([url]) => String(url) === "/api/proxy-subscriptions/subscription-1/url",
+      ),
+    ).toBe(false);
+    expect(router.state.location.pathname).toBe("/system/proxy/subscriptions/subscription-1/edit");
   });
 
   it("guards unsaved subscription edits on unload", async () => {

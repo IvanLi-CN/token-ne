@@ -92,7 +92,11 @@ func (s *Service) Validate(ctx context.Context, rawURL string) (proxyimport.Form
 // ErrRunning. The execution is recorded under the single subscription-update
 // task, never as a per-subscription task.
 func (s *Service) Refresh(ctx context.Context, subscriptionID string, audit store.Audit) (RefreshResult, error) {
-	return s.refresh(ctx, subscriptionID, "manual", audit, false, store.ScheduledTask{})
+	sub, err := s.Store.ProxySubscription(ctx, subscriptionID)
+	if err != nil {
+		return RefreshResult{}, err
+	}
+	return s.refresh(ctx, sub, "manual", audit, false, store.ScheduledTask{})
 }
 
 // RefreshAll runs the global subscription-update task once. A scheduled run
@@ -101,7 +105,7 @@ func (s *Service) RefreshAll(ctx context.Context, audit store.Audit) (RefreshRes
 	return s.refreshAll(ctx, "manual", audit, false, store.ScheduledTask{})
 }
 
-func (s *Service) refresh(ctx context.Context, subscriptionID, trigger string, audit store.Audit, claimed bool, claimedTask store.ScheduledTask) (out RefreshResult, retErr error) {
+func (s *Service) refresh(ctx context.Context, sub store.ProxySubscription, trigger string, audit store.Audit, claimed bool, claimedTask store.ScheduledTask) (out RefreshResult, retErr error) {
 	// A refresh writes several audit facts in separate transactions. Clearing the
 	// pre-generated request audit ID lets each transaction allocate its own row.
 	audit.ID = ""
@@ -117,14 +121,6 @@ func (s *Service) refresh(ctx context.Context, subscriptionID, trigger string, a
 		message := "scheduled task run could not be started"
 		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
 		return RefreshResult{}, err
-	}
-	sub, err := s.Store.ProxySubscription(ctx, subscriptionID)
-	if err != nil {
-		message := "subscription not found"
-		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
-		next := s.nextRun(task, trigger, false, time.Now())
-		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
-		return RefreshResult{Run: run}, err
 	}
 	result, format, refreshErr := s.refreshOne(ctx, sub, trigger, audit)
 	now := time.Now()

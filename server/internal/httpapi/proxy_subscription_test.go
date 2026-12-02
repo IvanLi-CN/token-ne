@@ -23,11 +23,12 @@ type subscriptionRepo struct {
 	tasks  map[string]store.ScheduledTask
 	runs   map[string][]store.ScheduledTaskRun
 	rawURL string
+	urls   map[string]string
 	audits map[string]bool
 }
 
 func newSubscriptionRepo() *subscriptionRepo {
-	return &subscriptionRepo{egressRepo: newEgressRepo(), subs: map[string]store.ProxySubscription{}, tasks: map[string]store.ScheduledTask{}, runs: map[string][]store.ScheduledTaskRun{}, audits: map[string]bool{}}
+	return &subscriptionRepo{egressRepo: newEgressRepo(), subs: map[string]store.ProxySubscription{}, tasks: map[string]store.ScheduledTask{}, runs: map[string][]store.ScheduledTaskRun{}, urls: map[string]string{}, audits: map[string]bool{}}
 }
 
 func (r *subscriptionRepo) ProxySubscriptions(context.Context) ([]store.ProxySubscription, error) {
@@ -160,7 +161,13 @@ func (r *subscriptionRepo) ProxySubscriptionNodeCounts(_ context.Context, ids []
 	return out, nil
 }
 
-func (r *subscriptionRepo) ProxySubscriptionURL(context.Context, string, []byte) (string, error) {
+func (r *subscriptionRepo) ProxySubscriptionURL(_ context.Context, id string, _ []byte) (string, error) {
+	if value, ok := r.urls[id]; ok {
+		return value, nil
+	}
+	if _, ok := r.subs[id]; !ok {
+		return "", store.ErrNotFound
+	}
 	if r.rawURL != "" {
 		return r.rawURL, nil
 	}

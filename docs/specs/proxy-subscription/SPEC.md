@@ -65,7 +65,7 @@
 
 ### REQ-PRX-004 — 订阅增删改查与凭据边界
 
-- `proxy_subscriptions` MUST 持久化 `id`、`name`、加密后的 URL、URL 指纹、兼容用 `interval_seconds`、启用状态、最近刷新/成功时间、连续失败次数和最近错误；实际频率、`cron_expression` 和下一次运行时间由唯一的全局**Scheduled task** 持有，订阅响应联表返回。
+- `proxy_subscriptions` MUST 持久化 `id`、`name`、加密后的 URL、URL 指纹（未加盐 SHA-256，仅用于唯一性，不是第二层机密保护）、兼容用 `interval_seconds`、启用状态、最近刷新/成功时间、连续失败次数和最近错误；实际频率、`cron_expression` 和下一次运行时间由唯一的全局**Scheduled task** 持有，订阅响应联表返回。
 - 订阅 URL MUST 使用 `MASTER_KEY` 做 AES-256-GCM 加密；列表和详情 MUST 只返回保留 scheme、host 和端口的脱敏 URL 与 `has_url`。`GET /api/proxy-subscriptions/{id}/url` MUST 只在管理员显式回显/复制时返回完整 URL，响应不可缓存并写审计；日志、审计、指标和错误消息 MUST NOT 包含 URL、token、查询串或路径中的凭据。
 - 同一 URL 指纹在活动订阅中 MUST 唯一；重复创建返回 `409 proxy_subscription_url_exists`。
 - 刷新频率 MUST 使用五段 crontab 表达式并按 UTC 解释；默认 `0 * * * *`（每小时），预设覆盖 5/15/30 分钟、每小时、每 6 小时和每天 03:00。计划任务的频率保存和刷新 MUST 计算下一次计划时间并写入全局任务。
@@ -136,7 +136,7 @@
 - 主导航的系统子导航 MUST 增加一级项 `代理`，路径 `/system/proxy`；页面 MUST 包含连续的「订阅」「添加的代理」「全部代理」三个锚点区域。
 - `代理` 页 MUST 提供订阅列表（名称、脱敏 URL、全局更新频率、启停、最近/下次刷新、最近结果、节点数、立即刷新、删除）。订阅创建/编辑 MUST 使用独立页面 `/system/proxy/subscriptions/new` 与 `/system/proxy/subscriptions/:subscription_id/edit`，不得使用抽屉；页面上方编辑名称、URL、启停和验证预览，下方显示当前节点预览，移动端用「编辑 / 节点预览」分段切换。脱敏 URL MUST 保留完整域名和端口；行内 MUST 提供显式「显示」与「复制」动作，完整 URL 由单独回显端点读取。编辑时留空表示保留原 URL；订阅编辑页只展示当前全局频率并链接到计划任务页，频率只能由计划任务页修改；创建时沿用当前全局频率。
 - 「添加的代理」MUST 只列出手工创建或批量导入的 `manual` 代理，并提供创建手工出站代理、批量导入、测试、启用/停用、编辑和删除。
-- 「全部代理」MUST 汇总 `manual` 与 `subscription` 来源的全部代理，并支持关键字、来源（手工添加 + 每个订阅）、协议和状态筛选；列表显示来源、名称、协议、服务器、启用状态、有效启用、来源状态、运行态、端口、绑定上游和最近测试。订阅节点 MUST 显示 `subscription` 来源和只读连接字段，并保留别名、启停和测试操作。
+- 「全部代理」MUST 汇总 `manual` 与 `subscription` 来源的全部代理，并支持关键字、来源（手工添加 + 每个订阅）、协议和状态筛选；列表显示来源、名称、协议、服务器、启用状态、有效启用、来源状态、运行态、交换阶段、端口、绑定上游和最近测试。订阅节点 MUST 显示 `subscription` 来源和只读连接字段，并保留别名、启停和测试操作。
 - 批量导入 MUST 使用独立页面 `/system/proxy/import` 的两阶段流程：粘贴/预览/提交；预览逐条显示有效性和安全摘要，提交显示新增、跳过、拒绝计数。MUST NOT 使用抽屉或对话框承载该多字段流程，MUST NOT 显示密码、UUID 或完整链接。
 - 上游编辑页 MUST 保留 `egress_proxy_id` 绑定选择器，列出所有出站代理；订阅节点不可用时 MUST 显示「不可用」和原因，MUST NOT 显示为直连。Upstreams 页 MUST NOT 再承载完整代理列表，只提供绑定和跳转到 `/system/proxy` 的链接。
 - `系统 -> 代理` 入口 MUST 始终存在，不受功能开关影响；功能开关 MUST NOT 隐藏导航、路由或页面。Xray overlay 未部署时页面仍可用，但启用出站代理 MUST 因网络门禁失败并返回结构化错误。

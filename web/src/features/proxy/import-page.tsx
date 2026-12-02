@@ -189,6 +189,7 @@ export function ProxyImportPage() {
               rows={11}
               value={content}
               onChange={(event) => {
+                if (pending && phase === "preview") return;
                 // 失效在途预览：允许立即重新发起，旧响应按序号丢弃。
                 previewSequence.current += 1;
                 commitSequence.current += 1;

@@ -17,9 +17,11 @@ import (
 )
 
 type proxySubscriptionInput struct {
-	Name    string `json:"name"`
-	URL     string `json:"url"`
-	Enabled bool   `json:"enabled"`
+	Name            string          `json:"name"`
+	URL             string          `json:"url"`
+	Enabled         bool            `json:"enabled"`
+	CronExpression  json.RawMessage `json:"cron_expression"`
+	IntervalSeconds json.RawMessage `json:"interval_seconds"`
 }
 
 type proxySubscriptionView struct {
@@ -151,6 +153,10 @@ func (a *API) saveProxySubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	var in proxySubscriptionInput
 	if !decode(w, r, &in, "name", "enabled") {
+		return
+	}
+	if len(in.CronExpression) > 0 || len(in.IntervalSeconds) > 0 {
+		fail(w, r, 422, "validation_failed", "frequency is edited only through the scheduled task", detail("cron_expression", "must not be sent to the subscription API"))
 		return
 	}
 	repo, ok := a.repo.(interface {

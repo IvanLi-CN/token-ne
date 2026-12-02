@@ -73,6 +73,9 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 		if other.ID != p.ID && other.Name == p.Name {
 			return store.EgressProxy{}, &store.FieldError{Path: "name", Kind: store.ErrConflict, Reason: "an egress proxy with this name already exists"}
 		}
+		if other.ID != p.ID && other.Source == "manual" && p.NodeKey != "" && other.NodeKey == p.NodeKey {
+			return store.EgressProxy{}, store.ErrEgressProfileDuplicate
+		}
 	}
 	if create {
 		p.Source = "manual"
@@ -417,12 +420,12 @@ func TestEgressProxyConflicts(t *testing.T) {
 
 	delete(e.repo.upstreams, upstreamID)
 	e.repo.exhaust = true
-	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second"`))
+	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second","server":"second.example.com"`))
 	if w.Code != 201 {
 		t.Fatalf("disabled create with exhausted range: %d %s", w.Code, w.Body.String())
 	}
 	secondID := strings.Split(strings.Split(w.Body.String(), `"id":"`)[1], `"`)[0]
-	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":true}`)
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"second.example.com","port":1080,"enabled":true}`)
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "port range is exhausted") {
 		t.Fatalf("port exhaustion on enable: %d %s", w.Code, w.Body.String())
 	}
@@ -536,11 +539,11 @@ func TestEgressProxyPortStableAcrossToggle(t *testing.T) {
 		t.Fatalf("inbound port changed on toggle: %d then %d", created, got)
 	}
 	// A second profile takes the next port; the first profile still holds its.
-	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second"`)); w.Code != 201 {
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second","server":"second.example.com"`)); w.Code != 201 {
 		t.Fatalf("second create: %d %s", w.Code, w.Body.String())
 	}
 	secondID := e.repo.order[1]
-	if w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":true}`); w.Code != 200 {
+	if w := request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"second.example.com","port":1080,"enabled":true}`); w.Code != 200 {
 		t.Fatalf("second enable: %d %s", w.Code, w.Body.String())
 	}
 	second := e.repo.proxies[e.repo.order[1]].InboundPort
