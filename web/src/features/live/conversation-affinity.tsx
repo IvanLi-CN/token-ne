@@ -117,7 +117,13 @@ export function ConversationAffinityDialog({
 
   if (!key) return null;
   const validSelected = selected !== "" && options.some((option) => option.value === selected);
-  const mutationError = bind.error ?? clear.error ?? reset.error;
+  const activeError = bindOpen
+    ? bind.error
+    : clearOpen
+      ? clear.error
+      : resetOpen
+        ? reset.error
+        : null;
   const messageOf = (error: unknown) =>
     error instanceof ApiError
       ? error.message

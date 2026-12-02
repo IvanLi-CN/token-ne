@@ -231,11 +231,7 @@ function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
   );
 }
 
-export function ConversationCard({
-  conversation,
-}: {
-  conversation: LiveConversation;
-}) {
+export function ConversationCard({ conversation }: { conversation: LiveConversation }) {
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [affinityOpen, setAffinityOpen] = useState(false);

@@ -482,6 +482,45 @@ async fn readiness_auth_catalog_and_error_priority() {
 }
 
 #[tokio::test]
+async fn affinity_invalidate_validates_protocol_and_accepts_repairs() {
+    let runtime = Arc::new(AffinityRuntime::new(
+        ControlPlane::new("http://127.0.0.1:1", "token".into()).unwrap(),
+        INSTANCE.into(),
+    ));
+    let app = router(ServerState::new(state(), "control".into()).with_affinity(runtime));
+    let send = |body: &str, request_id: Option<&str>| {
+        let mut request = Request::builder()
+            .method("PUT")
+            .uri("/internal/v1/affinity/invalidate")
+            .header("Authorization", "Bearer control")
+            .header("x-token-ne-protocol-version", "1");
+        if let Some(id) = request_id {
+            request = request.header("x-token-ne-request-id", id);
+        }
+        app.clone()
+            .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+    };
+
+    let missing_id = send(r#"{"manual_epoch":1,"clear_all":true}"#, None)
+        .await
+        .unwrap();
+    assert_eq!(missing_id.status(), StatusCode::BAD_REQUEST);
+    let missing_id_body = to_bytes(missing_id.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&missing_id_body).contains("\"protocol_version\""));
+
+    let request_id = Uuid::now_v7().to_string();
+    let malformed = send("{}", Some(&request_id)).await.unwrap();
+    assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+
+    let valid = send(
+        r#"{"manual_epoch":7,"clear_all":true}"#,
+        Some(&Uuid::now_v7().to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(valid.status(), StatusCode::NO_CONTENT);
+}
+#[tokio::test]
 async fn model_catalog_defaults_missing_created_at() {
     let s = state();
     let mut f = fixture();
