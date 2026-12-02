@@ -106,6 +106,13 @@ describe("SystemAPIKeysPage create editor", () => {
       scopes: ["upstreams:write", "upstreams:read", "models:fetch"],
     });
     expect(listKeys[0]?.name).toBe("demo");
+
+    fireEvent.click(within(secret).getByLabelText("我已复制并安全保存此 Key"));
+    fireEvent.click(within(secret).getByRole("button", { name: "完成并清除明文" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "保存一次性 Key" })).toBeNull(),
+    );
+    expect(await screen.findByText("demo")).toBeTruthy();
   });
 
   it("revokes only the selected key and refreshes the list", async () => {

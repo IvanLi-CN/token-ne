@@ -20,14 +20,20 @@ func TestSystemAPIKeyLifecycleAndUpstreamSource(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
-	if created.Plaintext == "" || created.Name != "HUB Companion" || len(created.Hash) != 0 {
+	if created.Plaintext == "" || created.Name != "HUB Companion" {
 		t.Fatalf("bad created key: %+v", created)
+	}
+	if strings.Contains(w.Body.String(), "token_sha256") || strings.Contains(w.Body.String(), `"hash"`) {
+		t.Fatalf("created key response leaked its hash: %s", w.Body.String())
 	}
 	contract(t, "/api/system-api-keys", "POST", w)
 
 	w = request(h, cfg, cookie, "GET", "/api/system-api-keys", "")
 	if w.Code != 200 || strings.Contains(w.Body.String(), created.Plaintext) {
 		t.Fatalf("list system keys: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "token_sha256") || strings.Contains(w.Body.String(), `"hash"`) {
+		t.Fatalf("list system keys leaked a hash: %s", w.Body.String())
 	}
 	contract(t, "/api/system-api-keys", "GET", w)
 

@@ -148,19 +148,29 @@ extensions/hub-companion/
   package.json
   src/
     core/                 # 纯 TS；注入 fetch/transport
+      companion.ts
+      compat.ts
+      errors.ts
+      flow.ts
+      graphql.ts
       hub-client.ts
-      hub-queries.ts
-      tokenne-client.ts
-      state-machine.ts
-      schemas.ts
+      managed-keys.ts
+      market.ts
+      names.ts
       ports.ts
+      schemas.ts
+      tokenne-client.ts
     userscript/
       index.tsx           # 主交付；import ../core
+      app.ts              # runtime 装配
+      hub-handoff.ts      # 跨窗口预填与提交
+      hub-hijack.ts       # 市场创建按钮拦截
       meta.ts             # 构建时版本与 origin 访问器
       metadata.ts         # @match/@grant/@connect/@updateURL 单一来源
+      runtime.ts          # GM/DOM/传输适配
       ui/panel.tsx
   scripts/
-    build-userscript.ts
+    dev-build.sh
   dist/                   # gitignore
 ```
 
@@ -306,7 +316,7 @@ Scope 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`。不
 
 Bearer 中间件 MUST 把 Key 解析为绑定管理员，并在调用现有上游 handler 前注入同一请求上下文；Bearer 写请求的审计 actor MUST 为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload，不得伪造管理员会话。上游创建 MUST 把请求中的 `source` 元数据写入 `upstreams.source`，并合并到审计 payload；服务端 MUST 根据认证路径与 HUB 元数据派生 `source.type`（Cookie → `manual`，System API Key 且带 HUB 元数据 → `hub_companion`，否则 → `system_api_key`），并用已认证 Key 的 ID/name 覆盖 `source.system_api_key_id`/`source.system_api_key_name`，不得信任客户端伪造值。
 
-上游重试不使用当前 API 不存在的幂等头：脚本 MUST 使用确定性的 upstream 名称，创建前通过 `GET /api/upstreams` 按名称预检查；仅当同名上游的 `source.type=hub_companion` 且 `source.hub_key_id` 等于当前 HUB LLM Key ID 时才 MUST 接管，否则 MUST 返回冲突并停止；创建返回 `hub_key_id` 唯一约束冲突时 MUST 同样中止并提示“已关联”，MUST NOT 创建第二个。
+上游重试不使用当前 API 不存在的幂等头：脚本 MUST 使用确定性的 upstream 名称，创建前通过 `GET /api/upstreams` 预检查；存在同一 `source.type=hub_companion` 且 `source.hub_key_id` 等于当前 HUB LLM Key ID 的上游时 MUST 接管（名称变化也接管）；仅同名但不同 Key 的上游 MUST 返回冲突并停止；创建返回 `hub_key_id` 唯一约束冲突时 MUST 同样中止并提示“已关联”，MUST NOT 创建第二个。
 
 `Tab bridge` 只用于 Spike：脚本通过已登录的 token-ne 标签页发起同源请求。发布版不得把“保持标签页打开”作为前置条件。
 

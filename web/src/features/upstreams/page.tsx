@@ -834,6 +834,7 @@ export default function UpstreamsPage() {
   const [handoffPrefill, setHandoffPrefill] = useState<HubHandoffPrefill | null>(null);
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const handoffSettled = useRef(false);
+  const handoffRun = useRef(0);
   const handoffPending = useRef<{
     resolve: () => void;
     reject: (failure: Error) => void;
@@ -852,6 +853,7 @@ export default function UpstreamsPage() {
     : locationState?.initialFetchState;
   useEffect(() => {
     if (!handoffId || !createMatch) return;
+    const run = ++handoffRun.current;
     const opener = window.opener;
     if (!opener) {
       setHandoffError("未找到 HUB Companion 父窗口；请从 HUB Companion 重新打开本页。");
@@ -865,6 +867,10 @@ export default function UpstreamsPage() {
       () => send({ type: "token-ne:hub-ready", handoff: handoffId }),
       500,
     );
+    const readyTimeout = window.setTimeout(() => {
+      window.clearInterval(ready);
+      setHandoffError("等待 HUB Companion 预填超时；请回到 HUB Companion 重新打开本页。");
+    }, 15_000);
     const finish = (failure?: Error) => {
       const pending = handoffPending.current;
       if (!pending) return;
@@ -893,6 +899,7 @@ export default function UpstreamsPage() {
           return;
         }
         window.clearInterval(ready);
+        window.clearTimeout(readyTimeout);
         setHandoffError(null);
         setHandoffPrefill({
           name: payload.name,
@@ -931,14 +938,16 @@ export default function UpstreamsPage() {
     return () => {
       stopped = true;
       window.clearInterval(ready);
+      window.clearTimeout(readyTimeout);
       window.removeEventListener("message", onMessage);
-      if (!handoffSettled.current) {
+      window.setTimeout(() => {
+        if (handoffRun.current !== run || handoffSettled.current) return;
         handoffSettled.current = true;
         opener.postMessage(
           { type: "token-ne:hub-cancel", handoff: handoffId },
           HUB_COMPANION_ORIGIN,
         );
-      }
+      }, 0);
       finish(new Error("已关闭 HUB Companion 创建页。"));
     };
   }, [handoffId, createMatch]);

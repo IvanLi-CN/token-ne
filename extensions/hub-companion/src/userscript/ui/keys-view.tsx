@@ -72,6 +72,7 @@ export function KeysView({
             runtime={runtime}
             row={row}
             associationKnown={!data?.tokenneError}
+            hubKnown={!data?.hubError}
             onChanged={(message) => {
               setActionMessage(message);
               reload();
@@ -89,11 +90,13 @@ function KeyRow({
   runtime,
   row,
   associationKnown,
+  hubKnown,
   onChanged,
 }: {
   runtime: CompanionRuntime;
   row: ManagedKeyRow;
   associationKnown: boolean;
+  hubKnown: boolean;
   onChanged: (message: string) => void;
 }) {
   const key = row.hubKey;
@@ -127,7 +130,9 @@ function KeyRow({
     <article className="tnx-card">
       <div className="tnx-row">
         <div>
-          <div className="tnx-title-sm">{key?.name ?? "（Key 不在当前 HUB 列表）"}</div>
+          <div className="tnx-title-sm">
+            {key?.name ?? (hubKnown ? "（Key 不在当前 HUB 列表）" : "（HUB Key 列表读取失败，名称未知）")}
+          </div>
           <div className="tnx-meta tnx-mono">{key?.id ?? upstream?.source?.hub_key_id ?? "未知 Key ID"}</div>
         </div>
         <div className="tnx-actions">

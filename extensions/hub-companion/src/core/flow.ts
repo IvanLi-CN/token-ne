@@ -29,6 +29,8 @@ export interface FlowKey {
 export interface ModelBinding {
   upstreamModelId: string;
   modelId: string;
+  /** false disables the binding; omitted means enabled. */
+  enabled?: boolean;
 }
 
 export type RetryKind = "create" | "models" | "upstream";

@@ -44,7 +44,8 @@ function nextStepFor(state: FlowState): string {
 }
 
 function progressFor(state: FlowState): { steps: string[]; done: number; current: number } {
-  const imported = currentKey(state)?.imported === true;
+  const imported =
+    state.stage === "upstream_created" ? state.imported : currentKey(state)?.imported === true;
   const steps = imported
     ? ["导入 Key", "选择模型", "创建 token-ne 上游"]
     : ["创建 Key", "固定 profile", "选择模型", "创建 token-ne 上游"];
@@ -192,7 +193,9 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
             <>
               <div className="tnx-notice tnx-warning">
                 下一步将在新窗口打开 token-ne 创建上游页；在那里选择模型、配置出站与超时。保存后自动完成，
-                取消或关闭窗口会归档当前 HUB LLM Key。
+                {state.stage === "key_imported"
+                  ? "取消或关闭窗口只会丢弃本次导入，不会改动 HUB 中的 Key。"
+                  : "取消或关闭窗口会归档当前 HUB LLM Key。"}
               </div>
               {handoff.status === "waiting" || handoff.status === "submitting" ? (
                 <div className="tnx-notice tnx-success" role="status">
@@ -284,11 +287,13 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
               disabled={action.busy || handoff.status === "submitting"}
               onClick={() => run(async () => runtime.handoff.cancel())}
             >
-              归档并放弃
+              {state.key.imported ? "放弃导入" : "归档并放弃"}
             </button>
           </div>
           <div className="tnx-meta">
-            在 token-ne 页面保存后会自动完成；取消或关闭该页面会归档当前 HUB LLM Key。
+            {state.key.imported
+              ? "在 token-ne 页面保存后会自动完成；取消或关闭该页面只会丢弃本次导入，不会改动 HUB 中的 Key。"
+              : "在 token-ne 页面保存后会自动完成；取消或关闭该页面会归档当前 HUB LLM Key。"}
           </div>
         </div>
       ) : null}

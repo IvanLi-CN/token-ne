@@ -63,7 +63,13 @@ export function toCompanionError(error: unknown, source: ErrorSource = "flow"): 
 }
 
 export function defaultRecovery(source: ErrorSource, kind: ErrorKind): string {
-  if (source === "flow") return "请按当前流程提示处理状态冲突后重试。";
+  if (source === "flow") {
+    if (kind === "config") {
+      return "请重新生成 HUB LLM Key 名称后重试；若持续失败，请在 HUB 中手动创建 Key。";
+    }
+    if (kind === "validation") return "请按当前流程提示修正后重试。";
+    return "请按当前流程提示处理状态冲突后重试。";
+  }
   if (kind === "config") return "打开 Settings 检查 System API Key 与 token-ne origin。";
   if (kind === "version" || kind === "schema") {
     if (source === "tokenne") {

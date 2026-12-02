@@ -61,7 +61,11 @@ function asModels(value: unknown): ModelBinding[] | null {
     const upstreamModelId = asText(record?.upstream_model_id);
     const modelId = asText(record?.model_id);
     if (!upstreamModelId || !modelId) return null;
-    models.push({ upstreamModelId, modelId });
+    models.push({
+      upstreamModelId,
+      modelId,
+      ...(record?.enabled === false ? { enabled: false } : {}),
+    });
   }
   return models.length > 0 ? models : null;
 }
@@ -180,7 +184,10 @@ export class HubHandoff {
         this.settled = false;
         const message = failure instanceof Error ? failure.message : String(failure);
         this.post("hub-companion:error", { message });
-        this.showProblem(`创建上游失败：${message}`, "可在 token-ne 页面重试，或关闭窗口后在流程中重试。");
+        this.showProblem(
+          `创建上游失败：${message}`,
+          "可在 token-ne 页面重试；关闭该窗口会归档当前 HUB LLM Key 并结束流程。",
+        );
       });
   }
 
@@ -246,7 +253,10 @@ export class HubHandoff {
       if (!this.popup || this.settled) return;
       if (!this.popup.closed) return;
       if (this.snapshot.status === "submitting") return;
-      void this.deps.companion.abandon();
+      const stage = this.deps.companion.getState()?.stage;
+      if (stage === "profile_pinned" || stage === "key_imported") {
+        void this.deps.companion.abandon();
+      }
       this.set({ status: "idle", message: null, recovery: null });
       this.cleanup();
     }, 1000);
@@ -271,10 +281,16 @@ export class HubHandoff {
       if (this.settled) return;
       this.settled = true;
       this.post("hub-companion:canceled");
-      void this.deps.companion.abandon().finally(() => {
+      const stage = this.deps.companion.getState()?.stage;
+      if (stage === "profile_pinned" || stage === "key_imported") {
+        void this.deps.companion.abandon().finally(() => {
+          this.set({ status: "idle", message: null, recovery: null });
+          this.cleanup();
+        });
+      } else {
         this.set({ status: "idle", message: null, recovery: null });
         this.cleanup();
-      });
+      }
     }
   }
 

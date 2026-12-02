@@ -14,6 +14,9 @@ function formatTimestamp(at: number): string {
   return new Date(at).toLocaleTimeString("zh-CN");
 }
 
+/** Invalidates an in-flight Key validation when the user clears or saves another value. */
+let keyWriteEpoch = 0;
+
 export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   const settingsVersion = useSettingsSnapshot(runtime);
   const status = useHubStatus(runtime);
@@ -51,6 +54,7 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   };
 
   const persistKey = (value: string, verified: boolean) => {
+    keyWriteEpoch += 1;
     runtime.settings.setSystemApiKey(value);
     setKeyInput("");
     setKeyNeedsConfirm(false);
@@ -65,11 +69,13 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   const saveKey = async () => {
     const candidate = keyInput.trim();
     if (!candidate) return;
+    const epoch = keyWriteEpoch;
     setKeyBusy(true);
     setKeyNeedsConfirm(false);
     setKeyMessage(null);
     try {
       await runtime.validateSystemKey(candidate);
+      if (epoch !== keyWriteEpoch) return;
       persistKey(candidate, true);
     } catch (failure) {
       const mapped = toCompanionError(failure, "tokenne");
@@ -89,7 +95,9 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   };
 
   const clearKey = () => {
+    keyWriteEpoch += 1;
     runtime.settings.setSystemApiKey(null);
+    setKeyInput("");
     setKeyNeedsConfirm(false);
     setKeyMessage({
       ok: true,

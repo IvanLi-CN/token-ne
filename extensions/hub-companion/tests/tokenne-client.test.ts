@@ -122,6 +122,34 @@ describe("TokenNeClient", () => {
     expect(requests[0]!.url).not.toContain("hub-llm-secret");
   });
 
+  it("maps core_feature_unavailable 409 to a wire-protocol recovery", async () => {
+    const { client } = makeClient(() =>
+      jsonResponse(409, {
+        error: { code: "core_feature_unavailable", message: "a serving core lacks the feature" },
+      }),
+    );
+    const failure = await client
+      .createUpstream({
+        name: "relay",
+        api_key: "hub-secret",
+        models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+        wire_protocol: "openai_responses",
+        source: {
+          type: "hub_companion",
+          hub_key_id: "k1",
+          hub_key_name: "token-ne/demo",
+          hub_project_id: "p1",
+          hub_listing_id: null,
+          hub_model_ids: ["gpt-4o"],
+          imported: false,
+        },
+      })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ kind: "validation", status: 409 });
+    expect(String((failure as Error).message)).toContain("wire_protocol");
+    expect((failure as { recovery: string }).recovery).toContain("protocol_conversion");
+  });
+
   it("queries the upstream list without a source filter for prechecks", async () => {
     const { client, requests } = makeClient(() =>
       jsonResponse(200, {

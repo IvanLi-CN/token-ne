@@ -40,7 +40,7 @@ export interface UpstreamSourceInput {
 export interface CreateUpstreamInput {
   name: string;
   api_key: string;
-  models: Array<{ upstream_model_id: string; model_id: string; enabled: true }>;
+  models: Array<{ upstream_model_id: string; model_id: string; enabled: boolean }>;
   source: UpstreamSourceInput;
   base_url?: string;
   enabled?: boolean;
@@ -168,6 +168,18 @@ export class TokenNeClient {
       );
     }
     if (status === 409) {
+      if (body?.code === "core_feature_unavailable") {
+        return new CompanionError(
+          "tokenne",
+          "validation",
+          `wire_protocol 被拒绝（HTTP 409）${detail}`,
+          {
+            status,
+            recovery:
+              "所选 wire_protocol 需要所有服务中 core 声明 protocol_conversion；请改选“沿用下游端点协议”，或在 core 全部升级后重试。",
+          },
+        );
+      }
       return new CompanionError("tokenne", "conflict", `${action}冲突（HTTP 409）${detail}`, { status });
     }
     if (status === 400 || status === 415 || status === 422) {
