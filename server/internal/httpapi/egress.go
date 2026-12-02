@@ -20,7 +20,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
+	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/xray"
 	"github.com/google/uuid"
 )
 
@@ -104,6 +106,8 @@ type egressTransport struct {
 	Path        string            `json:"path,omitempty"`
 	ServiceName string            `json:"service_name,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
+	Mode        string            `json:"mode,omitempty"`
+	Extra       json.RawMessage   `json:"extra,omitempty"`
 }
 
 // egressTLS is the closed, non-secret TLS option set. The field names are the
@@ -123,7 +127,7 @@ type egressTLS struct {
 
 var (
 	egressProtocols  = map[string]bool{"http": true, "socks5": true, "shadowsocks": true, "vmess": true, "vless": true, "trojan": true}
-	egressTransports = map[string]bool{"tcp": true, "ws": true, "grpc": true, "httpupgrade": true}
+	egressTransports = map[string]bool{"tcp": true, "ws": true, "grpc": true, "httpupgrade": true, "xhttp": true}
 	egressTLSModes   = map[string]bool{"none": true, "tls": true, "reality": true}
 )
 
@@ -199,7 +203,45 @@ func validateEgressInput(in egressInput) (egressTransport, egressTLS, []Detail) 
 		if d := decodeOptions("transport", in.Transport.raw, &transport); len(d) > 0 {
 			details = append(details, d...)
 		} else if transport.Network != "" && !egressTransports[transport.Network] {
-			details = append(details, Detail{Path: "transport.network", Reason: "must be one of tcp, ws, grpc, httpupgrade"})
+			details = append(details, Detail{Path: "transport.network", Reason: "must be one of tcp, ws, grpc, httpupgrade, xhttp"})
+		} else if transport.Network == "xhttp" {
+			if in.Protocol != "vless" {
+				details = append(details, Detail{Path: "transport.network", Reason: "xhttp is only supported for vless"})
+			}
+			if len(transport.Headers) > 0 {
+				details = append(details, Detail{Path: "transport.headers", Reason: `is only supported for "ws"`})
+			}
+			if transport.ServiceName != "" {
+				details = append(details, Detail{Path: "transport.service_name", Reason: `is only supported for "grpc"`})
+			}
+			// SplitHTTPConfig.Build runs these checks after the renderer decodes
+			// the stored object; accepting a value here would persist a profile
+			// that can never be reconciled.
+			if normalized, err := xray.NormalizeXHTTPExtra(transport.Mode, transport.Extra); err != nil {
+				var validation *xray.ValidationError
+				if errors.As(err, &validation) {
+					details = append(details, Detail{Path: validation.Path, Reason: validation.Reason})
+				} else {
+					details = append(details, Detail{Path: "transport.extra", Reason: "is invalid"})
+				}
+			} else {
+				transport.Extra = normalized
+			}
+		} else {
+			if transport.Mode != "" {
+				details = append(details, Detail{Path: "transport.mode", Reason: `is only supported for "xhttp"`})
+			}
+			if len(bytes.TrimSpace(transport.Extra)) > 0 && !bytes.Equal(bytes.TrimSpace(transport.Extra), []byte("null")) {
+				details = append(details, Detail{Path: "transport.extra", Reason: `is only supported for "xhttp"`})
+			}
+		}
+	}
+	if in.Protocol == "vless" && transport.Network == "xhttp" && in.Credentials.present && len(in.Credentials.raw) > 0 && string(in.Credentials.raw) != "null" {
+		var credentials struct {
+			Flow string `json:"flow"`
+		}
+		if err := json.Unmarshal(in.Credentials.raw, &credentials); err == nil && credentials.Flow != "" {
+			details = append(details, Detail{Path: "credentials.flow", Reason: `must be empty for "xhttp"`})
 		}
 	}
 	if in.TLS.present {
@@ -216,8 +258,15 @@ func validateEgressInput(in egressInput) (egressTransport, egressTLS, []Detail) 
 				if tlsOptions.PublicKey == "" {
 					details = append(details, Detail{Path: "tls.public_key", Reason: "is required for reality"})
 				}
-				if tlsOptions.ShortID == "" {
-					details = append(details, Detail{Path: "tls.short_id", Reason: "is required for reality"})
+			}
+		}
+		if tlsOptions.Mode == "tls" || tlsOptions.Mode == "reality" {
+			if err := xray.ValidateFingerprint(tlsOptions.Mode, tlsOptions.Fingerprint); err != nil {
+				var validation *xray.ValidationError
+				if errors.As(err, &validation) {
+					details = append(details, Detail{Path: validation.Path, Reason: validation.Reason})
+				} else {
+					details = append(details, Detail{Path: "tls.fingerprint", Reason: "is invalid"})
 				}
 			}
 		}
@@ -253,6 +302,11 @@ func validateEgressCredentials(raw json.RawMessage) []Detail {
 type egressView struct {
 	ID             string          `json:"id"`
 	Name           string          `json:"name"`
+	Source         string          `json:"source"`
+	SubscriptionID *string         `json:"subscription_id,omitempty"`
+	SourceName     *string         `json:"source_name,omitempty"`
+	SourceState    string          `json:"source_state"`
+	LastSeenAt     *time.Time      `json:"last_seen_at,omitempty"`
 	Protocol       string          `json:"protocol"`
 	Server         string          `json:"server"`
 	Port           int             `json:"port"`
@@ -262,7 +316,7 @@ type egressView struct {
 	Effective      bool            `json:"effective_enabled"`
 	RuntimeState   string          `json:"runtime_state"`
 	SwapPhase      *string         `json:"swap_phase"`
-	InboundPort    int             `json:"inbound_port"`
+	InboundPort    *int            `json:"inbound_port"`
 	LastError      *string         `json:"last_error"`
 	HasCredentials bool            `json:"has_credentials"`
 	Created        time.Time       `json:"created_at"`
@@ -270,9 +324,15 @@ type egressView struct {
 }
 
 func egressProxyView(p store.EgressProxy) egressView {
-	return egressView{ID: p.ID, Name: p.Name, Protocol: p.Protocol, Server: p.Server, Port: p.Port,
+	var port *int
+	if p.HasInboundPort {
+		value := p.InboundPort
+		port = &value
+	}
+	return egressView{ID: p.ID, Name: p.Name, Source: p.Source, SubscriptionID: p.SubscriptionID, SourceName: p.SourceName,
+		SourceState: p.SourceState, LastSeenAt: p.LastSeenAt, Protocol: p.Protocol, Server: p.Server, Port: p.Port,
 		Transport: objectOrEmpty(p.Transport), TLS: objectOrEmpty(p.TLS), Enabled: p.Enabled, Effective: p.Effective,
-		RuntimeState: p.RuntimeState, SwapPhase: p.SwapPhase, InboundPort: p.InboundPort, LastError: p.LastError,
+		RuntimeState: p.RuntimeState, SwapPhase: p.SwapPhase, InboundPort: port, LastError: p.LastError,
 		HasCredentials: p.HasCredentials, Created: p.Created, Updated: p.Updated}
 }
 
@@ -335,6 +395,7 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 	previous := store.EgressProxy{}
 	if create {
 		p.ID = uuid.NewString()
+		p.Source, p.SourceState = "manual", "active"
 		action, status = "egress_proxy.create", 201
 	} else {
 		id := r.PathValue("proxy_id")
@@ -345,6 +406,15 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		previous = old
 		p.ID = id
+		p.Source, p.SourceState = old.Source, old.SourceState
+		if old.Source == "subscription" && (in.Protocol != old.Protocol || trimmedEgressServer(in.Server) != old.Server || in.Port != old.Port || in.Transport.present || in.TLS.present || in.Credentials.present) {
+			fail(w, r, 422, "egress_profile_read_only", "subscription-managed connection fields are read-only", detail("protocol", "only name and enabled may change"))
+			return
+		}
+		if old.SourceState == "missing" && p.Enabled {
+			fail(w, r, 409, "egress_profile_missing", "a missing subscription node cannot be enabled", detail("enabled", "wait for the node to reappear"))
+			return
+		}
 		// Omitted transport/TLS keep the stored options; an explicit object
 		// replaces them.
 		if !in.Transport.present {
@@ -363,6 +433,23 @@ func (a *API) saveEgressProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Ciphertext, p.Nonce = ciphertext, nonce
+	}
+	if e := a.validateEffectiveEgressFlow(p); e != nil {
+		var validation *xray.ValidationError
+		if errors.As(e, &validation) {
+			fail(w, r, 422, "validation_failed", "invalid egress proxy", []Detail{{Path: validation.Path, Reason: validation.Reason}})
+		} else {
+			fail(w, r, 500, "internal_error", "credential decryption failed", nil)
+		}
+		return
+	}
+	if create || previous.Source == "manual" {
+		key, e := a.manualNodeKey(p, in, previous)
+		if e != nil {
+			fail(w, r, 500, "internal_error", "credential decryption failed", nil)
+			return
+		}
+		p.NodeKey = key
 	}
 	// Enabling requires the core instances on the egress network. Re-validating
 	// an already enabled profile would block edits during a Docker hiccup, so
@@ -390,12 +477,65 @@ func jsonObjectDefault(raw []byte, present bool) json.RawMessage {
 	return json.RawMessage(raw)
 }
 
-// egressAuditPayload records the profile shape without credentials: neither the
-// plaintext nor the ciphertext may reach audit_events.
+func (a *API) validateEffectiveEgressFlow(p store.EgressProxy) error {
+	var tr struct {
+		Network string `json:"network"`
+	}
+	if err := json.Unmarshal(p.Transport, &tr); err != nil || tr.Network != "xhttp" {
+		return nil
+	}
+	if p.Protocol != "vless" {
+		return &xray.ValidationError{Path: "transport.network", Reason: `"xhttp" is only supported for "vless"`}
+	}
+	if len(p.Ciphertext) == 0 {
+		return nil
+	}
+	plain, err := auth.Decrypt(a.cfg.MasterKey, p.Ciphertext, p.Nonce)
+	if err != nil {
+		return err
+	}
+	var creds struct {
+		Flow string `json:"flow"`
+	}
+	if err := json.Unmarshal([]byte(plain), &creds); err != nil || creds.Flow == "" {
+		return nil
+	}
+	return xray.ValidateFlow("xhttp", creds.Flow)
+}
+
+// manualNodeKey is the subscription-independent identity of a manually managed
+// profile. Imported manual nodes carry the same hash, so a pasted node and a
+// form-created duplicate collide on the store's unique index.
+func (a *API) manualNodeKey(p store.EgressProxy, in egressInput, previous store.EgressProxy) (string, error) {
+	node := proxyimport.Node{Protocol: p.Protocol, Server: p.Server, Port: p.Port, Transport: p.Transport, TLS: p.TLS,
+		HasCredentials: len(p.Ciphertext) > 0}
+	if in.Credentials.present {
+		if string(in.Credentials.raw) != "null" {
+			node.Credentials = in.Credentials.raw
+		}
+	} else if node.HasCredentials {
+		plain, err := auth.Decrypt(a.cfg.MasterKey, previous.Ciphertext, previous.Nonce)
+		if err != nil {
+			return "", err
+		}
+		node.Credentials = json.RawMessage(plain)
+	}
+	if node.HasCredentials {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(node.Credentials, &fields); err == nil && len(fields) == 0 {
+			node.HasCredentials, node.Credentials = false, nil
+		}
+	}
+	return proxyimport.Identity(node), nil
+}
+
+// egressAuditPayload records stable, non-address profile metadata. Neither
+// credentials nor third-party server/transport/TLS details reach audit_events.
 func egressAuditPayload(p store.EgressProxy) json.RawMessage {
-	raw, _ := json.Marshal(map[string]any{"egress_proxy": egressView{ID: p.ID, Name: p.Name, Protocol: p.Protocol,
-		Server: p.Server, Port: p.Port, Transport: p.Transport, TLS: p.TLS, Enabled: p.Enabled,
-		HasCredentials: len(p.Ciphertext) > 0}})
+	raw, _ := json.Marshal(map[string]any{
+		"id": p.ID, "name": p.Name, "source": p.Source, "source_state": p.SourceState,
+		"enabled": p.Enabled, "has_credentials": len(p.Ciphertext) > 0,
+	})
 	return raw
 }
 
@@ -404,6 +544,13 @@ func (a *API) deleteEgressProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("proxy_id")
+	if p, e := a.repo.EgressProxy(r.Context(), id); e != nil {
+		a.egressError(w, r, e)
+		return
+	} else if p.Source == "subscription" && p.SourceState != "missing" {
+		fail(w, r, 409, "egress_profile_managed", "a subscription-managed profile cannot be deleted individually", nil)
+		return
+	}
 	if e := a.repo.DeleteEgressProxy(r.Context(), id, auditFor(r, "egress_proxy.delete", "egress_proxy", id)); e != nil {
 		a.egressError(w, r, e)
 		return
@@ -421,6 +568,18 @@ func (a *API) testEgressProxy(w http.ResponseWriter, r *http.Request) {
 	p, e := a.repo.EgressProxy(r.Context(), r.PathValue("proxy_id"))
 	if e != nil {
 		a.egressError(w, r, e)
+		return
+	}
+	if !p.HasInboundPort {
+		class := "not_ready"
+		if a.egress.ProbeSink != nil {
+			a.egress.ProbeSink("egress", p.ID, false, time.Now().UTC(), &class)
+		}
+		if e := a.repo.RecordAudit(r.Context(), auditFor(r, "egress_proxy.test", "egress_proxy", p.ID)); e != nil {
+			a.egressError(w, r, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": false, "status": nil, "duration_ms": 0, "error_class": &class})
 		return
 	}
 	transport, e := a.egressTransport(p)
@@ -693,6 +852,9 @@ func runningCoreNetworks(ctx context.Context, dockerHost string) ([]map[string]b
 // (duplicate name, live binding, exhausted port range), 422 invalid reference,
 // 503 storage unavailable.
 func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
+	if a.writePortAllocationError(w, r, e, "inbound_port") {
+		return
+	}
 	var field *store.FieldError
 	switch {
 	case errors.As(e, &field):
@@ -701,8 +863,10 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 			return
 		}
 		fail(w, r, 422, "validation_failed", "invalid egress proxy field", detail(field.Path, field.Reason))
-	case errors.Is(e, store.ErrEgressPortExhausted):
-		fail(w, r, 409, "conflict", "egress proxy port range is exhausted", detail("inbound_port", "no free port in the configured range"))
+	case errors.Is(e, store.ErrEgressProfileDuplicate):
+		fail(w, r, 409, "egress_profile_duplicate", "an egress profile with this identity already exists", detail("server", "protocol, server, port, transport, TLS and credentials match an existing profile"))
+	case errors.Is(e, store.ErrEgressProfileManaged):
+		fail(w, r, 409, "egress_profile_managed", "a subscription-managed profile cannot be deleted individually", nil)
 	case errors.Is(e, store.ErrNotFound):
 		fail(w, r, 404, "not_found", "resource not found", nil)
 	case errors.Is(e, store.ErrConflict):
@@ -712,4 +876,17 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 	default:
 		fail(w, r, 503, "storage_unavailable", "storage operation unavailable", nil)
 	}
+}
+
+// writePortAllocationError handles the one egress failure the upstream save
+// path shares with profile save, so binding exhaustion has the same stable code.
+func (a *API) writePortAllocationError(w http.ResponseWriter, r *http.Request, e error, path string) bool {
+	if !errors.Is(e, store.ErrEgressPortExhausted) {
+		return false
+	}
+	if a.metrics != nil {
+		a.metrics.EgressPortAllocationFailure()
+	}
+	fail(w, r, 409, "egress_port_exhausted", "egress proxy port range is exhausted", detail(path, "no free port in the configured range"))
+	return true
 }

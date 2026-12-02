@@ -137,6 +137,10 @@ func TestEgressMetricsStayBoundedAndSkipDirectEgress(t *testing.T) {
 	}}, 0, time.Now())
 	r.ObserveXrayReconcile("success")
 	r.ObserveXrayReconcile("unreachable")
+	r.ProxySubscriptionRefresh("succeeded", "scheduled", time.Second, 2, 1, 0, 0, 1)
+	r.ProxySubscriptionFetchError("proxy_subscription_fetch_timeout")
+	r.ScheduledTaskLeaseConflict("proxy.subscription.refresh")
+	r.EgressPortAllocationFailure()
 	// An unknown state must not create an unbounded label.
 	r.ObserveEgressProxyStates(map[string]int{"ready": 2, "bogus": 1})
 
@@ -152,6 +156,11 @@ func TestEgressMetricsStayBoundedAndSkipDirectEgress(t *testing.T) {
 		`token_ne_egress_proxy_state{state="degraded"} 1`,
 		`token_ne_xray_reconcile_total{result="success"} 1`,
 		`token_ne_xray_reconcile_total{result="unreachable"} 1`,
+		`token_ne_proxy_subscription_refresh_total{result="succeeded",trigger="scheduled"} 1`,
+		`token_ne_proxy_subscription_refresh_nodes_total{change="discovered"} 2`,
+		`token_ne_proxy_subscription_fetch_errors_total{class="proxy_subscription_fetch_timeout"} 1`,
+		`token_ne_scheduled_task_lease_conflicts_total{kind="proxy.subscription.refresh"} 1`,
+		`token_ne_egress_port_allocation_failures_total 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s in %s", want, body)

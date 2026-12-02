@@ -24,8 +24,8 @@
 | REQ-LIVE-010 | 已实现 | 会话卡片、展开最近调用、四种排序、20 条分页至 100 上限、空态说明。 |
 | REQ-LIVE-011 | 已实现 | 按 `resolved_model` 聚合成功且 token 可用的请求；简单/详细模式、排序、墙钟并集说明。 |
 | REQ-LIVE-012 | 已实现 | Top8+其他、service/client/abort/all 范围、可操作失败率、尝试与状态码改写计数；客户端断开不计为服务错误。 |
-| REQ-LIVE-013 | 部分实现 | `live.routing` 已返回候选上游（`available|disabled|proxy_unavailable`，当前按上游 ID 与上游模型 ID 稳定升序）、实际选中上游、尝试、重试原因、改写与出站方式，并按模型/上游聚合 `lanes`；Web 渲染候选列表和模型/上游泳道时间线。亲和字段（`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`）与按请求重算的 Affinity rank 待 conversation-affinity 落地；候选状态由当前配置与代理运行态推导。 |
-| REQ-LIVE-014 | 已实现 | 控制面内存保留最近一次 `/api/egress-proxies/{id}/test` 结果；退化或未就绪档案返回 `affected_upstreams`，Web 列出受影响上游并显示最近测试。进程重启后测试结果回到未知，不做持久化。 |
+| REQ-LIVE-013 | 已实现 | `live.routing` 返回候选上游（`available|disabled|proxy_unavailable`，启用亲和时按 Affinity rank，否则按上游 ID 与上游模型 ID 稳定升序）、实际选中上游、尝试、重试原因、改写、出站方式与亲和字段（`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`），并按模型/上游聚合 `lanes`；Web 渲染候选列表和模型/上游泳道时间线。候选状态由当前配置与代理运行态推导。 |
+| REQ-LIVE-014 | 已实现 | 控制面内存保留最近一次 `/api/egress-proxies/{id}/test` 结果；退化或未就绪出站代理返回 `affected_upstreams`，Web 列出受影响上游并显示最近测试。进程重启后测试结果回到未知，不做持久化。 |
 | REQ-LIVE-015 | 已实现 | 新鲜度条含最后事件、摄入延迟、spool、实例心跳/revision/在途、SSE 状态、跳过帧、活跃溢出，并链接 Cores 与请求页；缺失显示未知。 |
 | REQ-LIVE-016 | 已实现 | 每区域独立 loading/empty/error/retry；topic 不可用只影响该区域；401 显示会话失效并停止自动重连。 |
 | REQ-LIVE-017 | 已实现 | 合并窗口为 active 250ms、timeseries 1s、终态总量 5s；轮询仍为 500ms，刷新独立于轮询；单帧 256KB、16 topic、32 连接、丢弃计数与列表硬上限均实现。`refreshInterval` 有契约测试。 |

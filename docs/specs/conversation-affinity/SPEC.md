@@ -327,7 +327,7 @@
 
 ## Related ADRs
 
-- [ADR 0027](../../adr/0027-conversation-affinity-bindings.md)
+- [ADR 0029](../../adr/0029-conversation-affinity-bindings.md)
 
 ## Visual Evidence
 

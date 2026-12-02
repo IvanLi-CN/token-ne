@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: token-ne API
-  version: 2.0.0
+  version: 3.0.0
   license:
     name: MIT
     identifier: MIT
@@ -10,6 +10,7 @@ info:
     下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
     内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
     产品功能状态由 `GET /api/features` 管理。
+    3.0.0 将出站代理 `inbound_port` 改为可空，并新增来源、来源状态、有效启用与运行态字段；这是不兼容的响应形状变更。
 servers:
   - url: http://127.0.0.1:8080
     description: 本地或外部 TLS 代理后的入口
@@ -28,7 +29,7 @@ tags:
   - name: prices
     description: 全局/上游价格、受控价格源和报价应用
   - name: egress
-    description: 出站代理档案、Xray 运行态和代理连通性测试
+    description: 出站代理、Xray 运行态和代理连通性测试
   - name: downstream-keys
     description: 下游 API Key 生命周期
   - name: cores
@@ -760,6 +761,8 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -1715,13 +1718,13 @@ paths:
   /api/egress-proxies:
     get:
       tags: [egress]
-      summary: 列出出站代理档案
+      summary: 列出出站代理
       operationId: listEgressProxies
       security:
         - cookieAuth: []
       responses:
         "200":
-          description: 出站代理档案
+          description: 出站代理
           content:
             application/json:
               schema:
@@ -1742,7 +1745,7 @@ paths:
           $ref: "#/components/responses/AdminStorageUnavailable"
     post:
       tags: [egress]
-      summary: 创建出站代理档案
+      summary: 创建出站代理
       operationId: createEgressProxy
       security:
         - cookieAuth: []
@@ -1780,13 +1783,13 @@ paths:
       - $ref: "#/components/parameters/ProxyId"
     get:
       tags: [egress]
-      summary: 读取出站代理档案
+      summary: 读取出站代理
       operationId: getEgressProxy
       security:
         - cookieAuth: []
       responses:
         "200":
-          description: 出站代理档案
+          description: 出站代理
           content:
             application/json:
               schema:
@@ -1803,7 +1806,7 @@ paths:
           $ref: "#/components/responses/AdminStorageUnavailable"
     put:
       tags: [egress]
-      summary: 更新出站代理档案
+      summary: 更新出站代理
       operationId: updateEgressProxy
       security:
         - cookieAuth: []
@@ -1840,7 +1843,7 @@ paths:
           $ref: "#/components/responses/AdminStorageUnavailable"
     delete:
       tags: [egress]
-      summary: 删除出站代理档案
+      summary: 删除出站代理
       operationId: deleteEgressProxy
       security:
         - cookieAuth: []
@@ -1864,7 +1867,7 @@ paths:
       - $ref: "#/components/parameters/ProxyId"
     post:
       tags: [egress]
-      summary: 通过该档案测试出站连通性
+      summary: 通过该出站代理测试出站连通性
       operationId: testEgressProxy
       security:
         - cookieAuth: []
@@ -1881,6 +1884,539 @@ paths:
           $ref: "#/components/responses/AdminForbidden"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/proxy-subscriptions:
+    get:
+      tags: [egress]
+      summary: 列出代理订阅
+      operationId: listProxySubscriptions
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 代理订阅列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProxySubscription"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    post:
+      tags: [egress]
+      summary: 创建代理订阅
+      operationId: createProxySubscription
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProxySubscriptionInput"
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxySubscription"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/proxy-subscriptions/validate:
+    post:
+      tags: [egress]
+      summary: 抓取并预览候选订阅
+      operationId: validateProxySubscription
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+      responses:
+        "200":
+          description: 脱敏预览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxyImportResult"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "502":
+          $ref: "#/components/responses/AdminProxyFetchFailed"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+        "504":
+          $ref: "#/components/responses/AdminProxyFetchTimeout"
+  /api/proxy-subscriptions/{subscription_id}:
+    parameters:
+      - $ref: "#/components/parameters/SubscriptionId"
+    get:
+      tags: [egress]
+      summary: 读取代理订阅
+      operationId: getProxySubscription
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 代理订阅
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxySubscription"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    put:
+      tags: [egress]
+      summary: 更新代理订阅
+      operationId: updateProxySubscription
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProxySubscriptionInput"
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxySubscription"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    delete:
+      tags: [egress]
+      summary: 删除代理订阅
+      operationId: deleteProxySubscription
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: 已删除
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/proxy-subscriptions/{subscription_id}/url:
+    parameters:
+      - $ref: "#/components/parameters/SubscriptionId"
+    get:
+      tags: [egress]
+      summary: 显式回显代理订阅 URL
+      description: 列表和详情只返回脱敏 URL；此端点按管理员显式操作返回完整 URL，响应不可缓存。
+      operationId: revealProxySubscriptionURL
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 完整订阅 URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxySubscriptionURL"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/proxy-subscriptions/{subscription_id}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/SubscriptionId"
+    post:
+      tags: [egress]
+      summary: 立即刷新代理订阅
+      operationId: refreshProxySubscription
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 刷新运行和更新后的订阅
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxySubscriptionRefresh"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "502":
+          $ref: "#/components/responses/AdminProxyFetchFailed"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+        "504":
+          $ref: "#/components/responses/AdminProxyFetchTimeout"
+  /api/plan-tasks:
+    get:
+      tags: [egress]
+      summary: 计划任务类型目录
+      operationId: listPlanTasks
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 计划任务类型目录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlanTaskType"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+  /api/scheduled-tasks:
+    get:
+      tags: [egress]
+      summary: 列出计划任务
+      operationId: listScheduledTasks
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 计划任务列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ScheduledTask"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/scheduled-task-runs:
+    get:
+      tags: [egress]
+      summary: 列出最近执行记录
+      operationId: listScheduledTaskRunsAll
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: 所有任务的执行记录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ScheduledTaskRun"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/scheduled-tasks/{task_key}/runs:
+    parameters:
+      - $ref: "#/components/parameters/ScheduledTaskKey"
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+    get:
+      tags: [egress]
+      summary: 计划任务运行记录
+      operationId: listScheduledTaskRuns
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 运行记录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ScheduledTaskRun"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/scheduled-tasks/{task_key}:
+    parameters:
+      - $ref: "#/components/parameters/ScheduledTaskKey"
+    patch:
+      tags: [egress]
+      summary: 更新计划任务频率
+      operationId: updateScheduledTaskSchedule
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduledTaskScheduleInput"
+      responses:
+        "200":
+          description: 更新后的任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledTask"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/scheduled-tasks/{task_key}/run:
+    parameters:
+      - $ref: "#/components/parameters/ScheduledTaskKey"
+    post:
+      tags: [egress]
+      summary: 立即运行计划任务
+      operationId: runScheduledTask
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 任务已领取并执行；聚合运行失败仍返回 200，run.status=failed，只有并发冲突、认证或请求前置错误使用错误响应
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledTaskRunResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+        "504":
+          $ref: "#/components/responses/AdminProxyFetchTimeout"
+  /api/proxy-imports/preview:
+    post:
+      tags: [egress]
+      summary: 预览手工代理导入
+      operationId: previewProxyImport
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  maxLength: 2090000
+      responses:
+        "200":
+          description: 逐条预览；解析条目（有效节点加逐条问题）超过 500 时返回 422，不返回截断后的超大列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxyImportResult"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+  /api/proxy-imports:
+    post:
+      tags: [egress]
+      summary: 提交手工代理导入
+      operationId: importProxyNodes
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  maxLength: 2090000
+      responses:
+        "200":
+          description: 导入结果；解析条目（有效节点加逐条问题）超过 500 时返回 422，不写入任何行
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxyImportResult"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -3150,6 +3686,21 @@ components:
       schema:
         type: string
         format: uuid
+    ScheduledTaskKey:
+      name: task_key
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+    SubscriptionId:
+      name: subscription_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     ProxyId:
       name: proxy_id
       in: path
@@ -3281,6 +3832,18 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AdminError"
+    AdminProxyFetchFailed:
+      description: 订阅抓取或读取失败；code 区分连接/TLS/非 2xx、重定向超限或存储的 URL 不可用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AdminError"
+    AdminProxyFetchTimeout:
+      description: 订阅抓取或刷新执行超时
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AdminError"
     OpenAIUnauthorized:
       description: 下游 API Key 无效
       content:
@@ -3360,6 +3923,7 @@ components:
               type: string
             details:
               type: array
+              description: 字段级校验错误使用字段路径；抓取、刷新或验证失败使用 path=url，reason 为不含 URL、token 或凭据的安全分类；无字段路径的冲突为空数组。
               items:
                 type: object
                 required: [path, reason]
@@ -4332,7 +4896,7 @@ components:
         egress_proxy_id:
           type: [string, "null"]
           format: uuid
-          description: 绑定的出站代理档案；空表示直连。
+          description: 绑定的出站代理；空表示直连。
         request_compression_algorithm:
           type: [string, "null"]
           enum: [follow, identity, gzip, deflate, zstd, null]
@@ -4393,7 +4957,7 @@ components:
         egress_proxy_id:
           type: [string, "null"]
           format: uuid
-          description: 绑定的出站代理档案；null 或省略表示直连。
+          description: 绑定的出站代理；null 或省略表示直连。
         request_compression_algorithm:
           type: [string, "null"]
           enum: [follow, identity, gzip, deflate, zstd, null]
@@ -4440,7 +5004,7 @@ components:
           type: [string, "null"]
     EgressProxy:
       type: object
-      required: [id, name, protocol, server, port, enabled, effective_enabled, runtime_state, inbound_port, has_credentials, created_at, updated_at]
+      required: [id, name, source, source_state, protocol, server, port, enabled, effective_enabled, runtime_state, inbound_port, has_credentials, created_at, updated_at]
       properties:
         id:
           type: string
@@ -4448,6 +5012,20 @@ components:
         name:
           type: string
           maxLength: 128
+        source:
+          type: string
+          enum: [manual, subscription]
+        subscription_id:
+          type: [string, "null"]
+          format: uuid
+        source_name:
+          type: [string, "null"]
+        source_state:
+          type: string
+          enum: [active, missing]
+        last_seen_at:
+          type: [string, "null"]
+          format: date-time
         protocol:
           type: string
           enum: [http, socks5, shadowsocks, vmess, vless, trojan]
@@ -4462,7 +5040,7 @@ components:
         transport:
           type: object
           additionalProperties: true
-          description: 非秘密传输选项；JSON 不枚举协议专属字段，控制面按 `protocol` 做封闭语义校验，未知传输或未知字段返回 422。
+          description: 非秘密传输选项；JSON 不枚举协议专属字段，控制面按 `protocol` 做封闭语义校验，未知传输或未知字段返回 422。`mode` 与 `extra` 只允许出现在 `network=xhttp` 时，其他传输携带返回 422。
         tls:
           type: object
           additionalProperties: true
@@ -4475,7 +5053,7 @@ components:
           description: 管理员期望的启用状态。
         effective_enabled:
           type: boolean
-          description: 控制面计算后的有效路由资格；管理员 enabled 为 true 且运行态为 ready，或 swapping 且路由指向已存在出站时为 true；pending、degraded 或管理员禁用时为 false。
+          description: 控制面计算后的有效路由资格；管理员 enabled 为 true、source_state 为 active 且运行态为 ready，或 swapping 且路由指向已存在出站时为 true；pending、degraded、missing 或管理员禁用时为 false。
         runtime_state:
           type: string
           enum: [pending, swapping, ready, degraded, disabled]
@@ -4484,10 +5062,10 @@ components:
           enum: [staged_added, route_staged, old_removed, stable_added, route_stable, null]
           description: 仅在 runtime_state 为 swapping 时有值。
         inbound_port:
-          type: integer
+          type: [integer, "null"]
           minimum: 1024
           maximum: 65535
-          description: 控制面分配并持久化的内部 SOCKS5 入站端口。
+          description: 控制面分配并持久化的内部 SOCKS5 入站端口；从未启用或绑定、从未分配端口时为 null。
         last_error:
           type: [string, "null"]
           maxLength: 1024
@@ -4519,7 +5097,7 @@ components:
         transport:
           type: object
           additionalProperties: true
-          description: 非秘密传输选项；JSON 不枚举协议专属字段，控制面按 `protocol` 做封闭语义校验，未知传输或未知字段返回 422。
+          description: 非秘密传输选项；JSON 不枚举协议专属字段，控制面按 `protocol` 做封闭语义校验，未知传输或未知字段返回 422。`mode` 与 `extra` 只允许出现在 `network=xhttp` 时，其他传输携带返回 422。
         tls:
           type: object
           additionalProperties: true
@@ -4530,6 +5108,7 @@ components:
           description: 明文凭据只在创建或更新请求出现。省略表示保留现有凭据，null 表示清除，对象表示替换。
         enabled:
           type: boolean
+          description: 管理员期望的启用状态；首次启用时分配端口。
     EgressProxyTestResult:
       type: object
       required: [ok, duration_ms]
@@ -4546,7 +5125,280 @@ components:
         error_class:
           type: [string, "null"]
           maxLength: 128
-          description: 连接、DNS、TLS 或代理握手错误分类；成功时为 null。
+          description: 连接、DNS、TLS 或代理握手错误分类；成功时为 null；未分配端口的停用代理返回 not_ready。
+    ProxySubscription:
+      type: object
+      required: [id, name, url, has_url, interval_seconds, cron_expression, enabled, last_refresh_at, last_success_at, last_error, consecutive_failures, next_run_at, node_count, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        url:
+          type: string
+          description: 保留 scheme、host 和端口，路径/查询/片段以星号隐藏；完整值由显式回显端点返回。
+        has_url:
+          type: boolean
+        interval_seconds:
+          type: integer
+          minimum: 300
+          maximum: 604800
+          description: 兼容投影；实际触发以计划任务的 cron_expression 为准。
+        cron_expression:
+          type: string
+          description: 五段 cron，按 UTC 执行；与计划任务共享同一计划。
+        enabled:
+          type: boolean
+          description: 仅控制该订阅是否参与计划批量刷新；停用后该订阅响应的 `next_run_at` 为 null，全局任务仍保留。
+        last_refresh_at:
+          type: [string, "null"]
+          format: date-time
+        last_success_at:
+          type: [string, "null"]
+          format: date-time
+        last_error:
+          type: [string, "null"]
+          maxLength: 1024
+        consecutive_failures:
+          type: integer
+          minimum: 0
+        next_run_at:
+          type: [string, "null"]
+          format: date-time
+          description: 该订阅下一次参与计划刷新的时间；订阅停用、全局任务停用或没有下一次计划时为 null。
+        node_count:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ProxySubscriptionInput:
+      type: object
+      required: [name, enabled]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        url:
+          type: string
+          description: 创建必填；更新时留空表示保留原 URL。创建/更新只校验语法与 scheme；默认只允许 https，启用 ALLOW_PRIVATE_UPSTREAMS 时才允许 http。
+        enabled:
+          type: boolean
+          description: 仅控制该订阅是否参与计划批量刷新；停用后该订阅响应的 `next_run_at` 为 null，全局任务仍保留。
+    ProxySubscriptionURL:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: 完整订阅 URL；仅由显式回显端点返回。
+    ProxySubscriptionRun:
+      type: object
+      required: [id, task_key, trigger, status, started_at, summary]
+      properties:
+        id:
+          type: string
+          format: uuid
+        task_key:
+          type: string
+        trigger:
+          type: string
+          enum: [scheduled, manual]
+        status:
+          type: string
+          enum: [running, succeeded, failed, cancelled]
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+        summary:
+          type: object
+          additionalProperties: true
+        error:
+          type: [string, "null"]
+          description: 不含 URL、token 或凭据的安全错误消息。
+    PlanTaskType:
+      type: object
+      required: [task_type, label, group_key, group_label, lane, triggerable, trigger_params]
+      properties:
+        task_type:
+          type: string
+        label:
+          type: string
+        group_key:
+          type: string
+        group_label:
+          type: string
+        lane:
+          type: string
+          enum: [scheduled, user_sync, realtime]
+        triggerable:
+          type: boolean
+        trigger_params:
+          type: array
+          items:
+            type: object
+    ScheduledTask:
+      type: object
+      required: [key, kind, interval_seconds, cron_expression, enabled, consecutive_failures, created_at, updated_at]
+      properties:
+        key:
+          type: string
+        kind:
+          type: string
+        subject_id:
+          type: [string, "null"]
+          format: uuid
+        interval_seconds:
+          type: integer
+          minimum: 30
+          maximum: 604800
+          description: 兼容/重试上限投影；实际触发以 cron_expression 为准。
+        cron_expression:
+          type: string
+          description: 五段 cron，按 UTC 执行；订阅与计划任务共享同一计划。
+        enabled:
+          type: boolean
+          description: 全局任务当前默认启用，不提供卡片启停；停用时下一次运行时间为 null。
+        next_run_at:
+          type: [string, "null"]
+          format: date-time
+          description: 启用时由 cron 计算；任务停用或没有下一次计划时为 null。
+        lease_until:
+          type: [string, "null"]
+          format: date-time
+        last_started_at:
+          type: [string, "null"]
+          format: date-time
+        last_finished_at:
+          type: [string, "null"]
+          format: date-time
+        last_status:
+          type: [string, "null"]
+        last_error:
+          type: [string, "null"]
+        consecutive_failures:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ScheduledTaskRun:
+      type: object
+      required: [id, task_key, trigger, status, started_at, summary]
+      properties:
+        id:
+          type: string
+          format: uuid
+        task_key:
+          type: string
+        trigger:
+          type: string
+          enum: [scheduled, manual]
+        status:
+          type: string
+          enum: [running, succeeded, failed, cancelled]
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+        summary:
+          type: object
+          additionalProperties: true
+          description: 单订阅手动刷新为本次差异计数；全局执行汇总 subscriptions、succeeded、failed、discovered、added、updated、missing 和 rejected。
+        error:
+          type: [string, "null"]
+          description: 不含 URL、token 或凭据的安全错误消息。
+    ScheduledTaskScheduleInput:
+      type: object
+      required: [cron_expression]
+      properties:
+        cron_expression:
+          type: string
+          description: 五段 cron，按 UTC 执行；更新后重算下一次运行并同步订阅投影。
+    ScheduledTaskRunResponse:
+      type: object
+      required: [run, task]
+      properties:
+        run:
+          $ref: "#/components/schemas/ScheduledTaskRun"
+        task:
+          $ref: "#/components/schemas/ScheduledTask"
+    ProxySubscriptionRefresh:
+      type: object
+      required: [run, subscription]
+      properties:
+        run:
+          $ref: "#/components/schemas/ProxySubscriptionRun"
+        subscription:
+          $ref: "#/components/schemas/ProxySubscription"
+    ProxyImportEntry:
+      type: object
+      required: [status]
+      properties:
+        line:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+        protocol:
+          type: string
+        server:
+          type: string
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        transport:
+          type: string
+        tls:
+          type: string
+        has_credentials:
+          type: boolean
+        status:
+          type: string
+          enum: [valid, invalid, duplicate]
+        code:
+          type: string
+        message:
+          type: string
+        id:
+          type: string
+          format: uuid
+    ProxyImportResult:
+      type: object
+      required: [format, entries, imported, skipped, rejected]
+      properties:
+        format:
+          type: string
+          enum: [raw, base64, clash]
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProxyImportEntry"
+        imported:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        rejected:
+          type: integer
+          minimum: 0
     DownstreamKey:
       type: object
       required: [id, name, key_prefix, enabled, allowed_models, max_inflight, created_at]
@@ -5029,7 +5881,7 @@ components:
         egress_proxy_id:
           type: [string, "null"]
           format: uuid
-          description: 代理出站时的档案 ID；历史归因，不要求档案当前仍存在。
+          description: 代理出站时的出站代理 ID；历史归因，不要求出站代理当前仍存在。
         stream:
           type: [boolean, "null"]
           description: 是否流式；导入的历史事实从未观察到此属性，故为空。

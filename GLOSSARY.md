@@ -336,20 +336,48 @@ _Avoid_: Build number, image tag only
 指向某个 release identity 的可移动镜像标签（当前为 `latest`），供部署系统发现并自动更新控制面；不参与 release identity、回滚目标或审计事实。
 _Avoid_: Release version, immutable tag, core instance identity
 
-**Egress proxy profile**:
-上游访问外网时使用的第三方正向代理配置；第三方协议、服务器地址和凭据只由控制面持有并下发给 Xray，core 只拿到内部 SOCKS5 端点、代理档案 ID 和计算后的有效启用状态。
-_Avoid_: Proxy node, subscription entry, upstream URL
+**Egress proxy** (出站代理):
+上游访问外网时使用的第三方正向代理配置，可由管理员手工创建或由**Proxy subscription** 导入；第三方协议、服务器地址和凭据只由控制面持有并下发给 Xray，core 只拿到内部 SOCKS5 端点、出站代理 ID 和计算后的有效启用状态。
+_Avoid_: 代理档案, Egress proxy profile, Proxy node, subscription entry, upstream URL
 
 **Egress endpoint**:
-Xray 为单个档案提供的无认证 SOCKS5 入站；core 以 `socks5h` 语义使用它，域名解析发生在第三方代理侧。
+Xray 为单个出站代理提供的无认证 SOCKS5 入站；core 以 `socks5h` 语义使用它，域名解析发生在第三方代理侧。
 _Avoid_: Proxy URL, direct upstream
 
 **Effective routing eligibility**:
-管理员启用状态与 Xray 运行态计算出的快照字段 `egress_proxies[].enabled`；只在运行态为 `ready`，或 `swapping` 且路由指向已存在出站时为真。
+管理员启用状态、来源状态与 Xray 运行态计算出的快照字段 `egress_proxies[].enabled`；只在来源为 active、运行态为 `ready`，或 `swapping` 且路由指向已存在出站时为真。
 _Avoid_: Runtime state, admin enabled flag
 
+**Proxy subscription** (代理订阅):
+管理员保存的一条订阅 URL，按 UTC cron 抓取并解析成**Subscription node**；URL 本身是凭据。
+_Avoid_: Subscription file, proxy list
+
+**Subscription node** (订阅节点):
+订阅响应中的一个节点，以来源为 `subscription` 的**Egress proxy** 物化；连接字段只由刷新写入。
+_Avoid_: Proxy node, remote node
+
+**Node identity** (节点身份):
+订阅节点由订阅与规范化显示名确定，手工节点由协议、服务器、端口、传输/TLS 与凭据的规范化形式确定（空凭据对象与缺失凭据规范化为同一形式）；刷新据此原地更新，而不是删除重建。
+_Avoid_: Node name, URL hash
+
+**Source state** (来源状态):
+订阅节点在最近一次成功刷新中的 `active` 或 `missing` 状态；手工节点恒为 `active`。缺失节点保留出站代理行和绑定但不可用。
+_Avoid_: Enabled flag, stale flag
+
+**Lazy port allocation** (延迟端口分配):
+出站代理首次被启用或被上游绑定时才分配**Egress endpoint** 端口；此后的启停不重新分配；只有删除或绑定失败补偿释放才归还。
+_Avoid_: Port reservation, eager allocation
+
+**Refresh run** (刷新批次):
+一次代理订阅抓取、解析、差异计算和事务应用的记录，包含触发方式、结果、节点计数和错误。
+_Avoid_: Sync job, import run
+
+**Scheduled task** (计划任务):
+唯一的全局订阅更新任务；按 UTC cron 重复执行，计划或全局手动运行覆盖全部启用订阅并记录一条聚合执行历史，订阅行立即刷新复用同一租约但只刷新该订阅。
+_Avoid_: Cron job, background thread
+
 **Swap phase**:
-出站变更的固定阶段序列 `staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`；对账据此续跑，而不是重建整个档案。
+出站变更的固定阶段序列 `staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`；对账据此续跑，而不是重建整个出站代理。
 _Avoid_: Rolling update step, migration state
 
 **Usage source**:

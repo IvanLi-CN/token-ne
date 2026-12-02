@@ -1,6 +1,6 @@
 # 文档索引
 
-- [术语表](../GLOSSARY.md)：Core、控制面、下游、上游、上游模型目录、目录绑定、映射、模型名称路由、上游承接策略、会话亲和与粘性绑定、价格档案、出站代理档案、实时视图和 Web demo 的规范用语。
+- [术语表](../GLOSSARY.md)：Core、控制面、下游、上游、上游模型目录、目录绑定、映射、模型名称路由、上游承接策略、会话亲和与粘性绑定、价格档案、出站代理、实时视图和 Web demo 的规范用语。
 - [产品需求文档](./prd.md)：第一期与第二期范围、功能需求、非功能需求和验收标准。
 - [技术可行性分析](./feasibility.md)：关键机制验证、容量估算、方案取舍和风险。
 - [开发与部署架构](./architecture.md)：组件边界、请求流程、核心设计、控制面、Caddy HTTP 入口、配置签名、核心私有 spool、退役实例自动销毁、出站代理、数据模型、部署和升级。
@@ -17,6 +17,8 @@
 - [产品版本发布 Spec](./specs/product-version-release/SPEC.md)：target-only 手动发布、统一版本、不可变身份、latest 部署通道、同版本 core 自动部署和恢复边界。
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
+- [上游出站代理 Spec](./specs/egress-proxy/SPEC.md)：Xray 单例、内部 SOCKS5 端点、staged 交换、核心能力门禁与用量归属。
+- [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、UTC cron 刷新、单一频率入口、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
 - [用量统计与历史数据迁移 Spec](./specs/usage-analytics/SPEC.md)：token 维度独立存储、成本去减法、参考项目历史事实迁移与独立分析页。
 - [实时管理界面 Spec](./specs/realtime-dashboard/SPEC.md)：单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界。
@@ -56,5 +58,7 @@
 - [ADR 0023：实时会话只采集 prompt_cache_key，不保留请求正文](./adr/0023-live-conversation-metadata-only.md)
 - [ADR 0024：延迟字段按测量作用域命名](./adr/0024-latency-field-scope.md)
 - [ADR 0025：协议转换由 core 按上游线协议执行](./adr/0025-protocol-conversion-boundary.md)
-- [ADR 0026：Core 用量链路在接流量前挂载，不依赖启动配置](./adr/0026-core-usage-attachment-invariant.md)
-- [ADR 0027：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0027-conversation-affinity-bindings.md)
+- [ADR 0026：代理订阅库存复用出站代理并延迟分配端口](./adr/0026-proxy-subscription-inventory-reuses-egress-profiles.md)
+- [ADR 0027：计划任务在 API 进程内用数据库租约调度](./adr/0027-scheduled-tasks-in-api-process.md)（任务粒度与触发表达式由 ADR 0028 取代）
+- [ADR 0028：计划任务使用 UTC cron 与单一频率入口](./adr/0028-scheduled-task-cron.md)
+- [ADR 0029：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0029-conversation-affinity-bindings.md)

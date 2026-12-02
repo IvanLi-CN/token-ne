@@ -1,9 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { Command as CommandIcon, X } from "lucide-react";
+import { Command as CommandIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { destinations, type NavigationDestination, useAdaptiveState } from "../app/adaptive-state";
-import { Button, Input } from "./primitives";
+import { Button, CloseButton, Input } from "./primitives";
 
 export function CommandPanel() {
   const [open, setOpen] = useState(false);
@@ -127,14 +127,7 @@ export function CommandPanel() {
                   }
                 }}
               />
-              <Button
-                variant="secondary"
-                icon
-                aria-label="关闭命令面板"
-                onClick={() => setOpen(false)}
-              >
-                <X size={16} aria-hidden="true" />
-              </Button>
+              <CloseButton label="关闭命令面板" onClick={() => setOpen(false)} />
             </div>
             {!search && (
               <div className="command-preferences">

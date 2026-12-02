@@ -439,4 +439,255 @@ describe("demo mock transport", () => {
       last_error: degraded.last_error,
     });
   });
+  it("serves subscriptions, task runs, import previews and read-only subscription nodes", async () => {
+    const { state, restore } = install(createDemoState("proxy"));
+    const managed = state.egressProxies.find((proxy) => proxy.source === "subscription");
+    const missing = state.egressProxies.find((proxy) => proxy.source_state === "missing");
+    if (!managed || !missing) throw new Error("fixture missing subscription nodes");
+    const subscriptions = await (await fetch("/api/proxy-subscriptions")).json();
+    const subscription = state.proxySubscriptions[0];
+    const missingEnable = await fetch(`/api/egress-proxies/${missing.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: missing.name,
+        protocol: missing.protocol,
+        server: missing.server,
+        port: missing.port,
+        enabled: true,
+      }),
+    });
+    const refreshed = await (
+      await fetch(`/api/proxy-subscriptions/${subscription.id}/refresh`, { method: "POST" })
+    ).json();
+    const validated = await (
+      await fetch("/api/proxy-subscriptions/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://subscription.demo-scene.invalid/sub" }),
+      })
+    ).json();
+    const content = "vless://demo-scene@demo.invalid:443#demo-node\nnot a node";
+    const preview = await (
+      await fetch("/api/proxy-imports/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      })
+    ).json();
+    const committed = await (
+      await fetch("/api/proxy-imports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      })
+    ).json();
+    const readOnly = await fetch(`/api/egress-proxies/${managed.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: managed.name,
+        protocol: managed.protocol,
+        server: managed.server,
+        port: managed.port,
+        transport: { network: "tcp" },
+        enabled: false,
+      }),
+    });
+    const managedDelete = await fetch(`/api/egress-proxies/${managed.id}`, { method: "DELETE" });
+    const unboundMissing = {
+      ...missing,
+      id: "demo-scene-missing-unbound",
+      name: "demo-scene-missing-unbound",
+      source_state: "missing" as const,
+      enabled: false,
+    };
+    state.egressProxies.push(unboundMissing);
+    const missingDelete = await fetch(`/api/egress-proxies/${unboundMissing.id}`, {
+      method: "DELETE",
+    });
+    const invalidSubscription = await fetch("/api/proxy-subscriptions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Bad", url: "http://example.com/sub", enabled: true }),
+    });
+    const invalidCron = await fetch("/api/scheduled-tasks/proxy.subscription.refresh", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cron_expression: "garbage" }),
+    });
+    const revealed = await (
+      await fetch(`/api/proxy-subscriptions/${subscriptions.data[0].id}/url`)
+    ).json();
+    restore();
+    expect(subscriptions.data.length).toBeGreaterThan(0);
+    for (const row of subscriptions.data) {
+      expect(row.id).toContain(fixturePrefix);
+      expect(row.url).toContain("https://");
+      expect(row.url).toContain("••••••");
+      expect(row.url).not.toContain("/api/");
+    }
+    expect(revealed.url).toContain("/api/subscribe?token=demo-scene");
+    expect(refreshed).toMatchObject({ run: { trigger: "manual", status: "succeeded" } });
+    expect(validated.format).toBe("raw");
+    expect(validated.entries[0]).toMatchObject({ status: "valid" });
+    expect(preview.entries[0]).toMatchObject({ name: "demo-node", status: "valid" });
+    expect(preview.entries[1]).toMatchObject({ status: "invalid" });
+    expect(committed).toMatchObject({ imported: 1, rejected: 1 });
+    expect(readOnly.status).toBe(422);
+    expect((await readOnly.json()).error.code).toBe("egress_profile_read_only");
+    expect(missingEnable.status).toBe(409);
+    expect((await missingEnable.json()).error.code).toBe("egress_profile_missing");
+    expect(managedDelete.status).toBe(409);
+    expect((await managedDelete.json()).error.code).toBe("egress_profile_managed");
+    expect(missingDelete.status).toBe(204);
+    expect(invalidSubscription.status).toBe(422);
+    expect((await invalidSubscription.json()).error.code).toBe("proxy_subscription_url_invalid");
+    expect(invalidCron.status).toBe(422);
+    expect((await invalidCron.json()).error.code).toBe("validation_failed");
+  });
+
+  it("rejects a changed subscription-node connection field with the real 422", async () => {
+    const { state, restore } = install(createDemoState("proxy"));
+    const managed = state.egressProxies.find(
+      (proxy) => proxy.source === "subscription" && proxy.source_state === "active",
+    );
+    if (!managed) throw new Error("fixture missing an active subscription node");
+
+    const changed = await fetch(`/api/egress-proxies/${managed.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: managed.name,
+        protocol: managed.protocol,
+        server: managed.server,
+        port: managed.port + 1,
+        enabled: managed.enabled,
+      }),
+    });
+    const renamed = await fetch(`/api/egress-proxies/${managed.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: `${managed.name}-alias`,
+        protocol: managed.protocol,
+        server: managed.server,
+        port: managed.port,
+        enabled: managed.enabled,
+      }),
+    });
+    const payload = await changed.json();
+    const renamedProxy = await renamed.json();
+    restore();
+
+    expect(changed.status).toBe(422);
+    expect(payload.error.code).toBe("egress_profile_read_only");
+    expect(payload.error.details[0].path).toBe("protocol");
+    expect(renamed.status).toBe(200);
+    expect(renamedProxy.name).toBe(`${managed.name}-alias`);
+  });
+
+  it("allocates an inbound port when a disabled manual profile is first enabled", async () => {
+    const { restore } = install(createDemoState("proxy", "manual-only"));
+    const body = {
+      name: "demo-scene-lazy-port",
+      protocol: "http",
+      server: "lazy.demo-scene.invalid",
+      port: 8080,
+      transport: { network: "tcp" },
+      tls: { mode: "none" },
+      enabled: false,
+    };
+    const created = await fetch("/api/egress-proxies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const createdProxy = await created.json();
+    const enabled = await fetch(`/api/egress-proxies/${createdProxy.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, enabled: true }),
+    });
+    const enabledProxy = await enabled.json();
+    const disabled = await fetch(`/api/egress-proxies/${createdProxy.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const disabledProxy = await disabled.json();
+    restore();
+
+    expect(createdProxy.inbound_port).toBeNull();
+    expect(enabledProxy.inbound_port).toEqual(expect.any(Number));
+    expect(disabledProxy.inbound_port).toBe(enabledProxy.inbound_port);
+  });
+
+  it("serves scheduled tasks, runs, a cron patch and a manual run", async () => {
+    const { restore } = install(createDemoState("proxy"));
+    const tasks = await (await fetch("/api/scheduled-tasks")).json();
+    const key = tasks.data[0].key;
+    const runs = await (await fetch("/api/scheduled-task-runs")).json();
+    const taskRuns = await (
+      await fetch(`/api/scheduled-tasks/${encodeURIComponent(key)}/runs`)
+    ).json();
+    const patchedResponse = await fetch(`/api/scheduled-tasks/${encodeURIComponent(key)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cron_expression: "*/5 * * * *" }),
+    });
+    const patched = await patchedResponse.json();
+    const subscriptions = await (await fetch("/api/proxy-subscriptions")).json();
+    const runResponse = await fetch(`/api/scheduled-tasks/${encodeURIComponent(key)}/run`, {
+      method: "POST",
+    });
+    const result = await runResponse.json();
+    const afterRun = await (await fetch("/api/scheduled-tasks")).json();
+    const runsAfter = await (await fetch("/api/scheduled-task-runs")).json();
+    restore();
+
+    expect(tasks.data).toHaveLength(1);
+    expect(tasks.data[0]).toMatchObject({
+      key: "proxy.subscription.refresh",
+      cron_expression: "0 * * * *",
+      interval_seconds: 3600,
+      last_status: "succeeded",
+      last_error: null,
+      consecutive_failures: 0,
+    });
+    expect(runs.data.length).toBeGreaterThan(0);
+    expect(taskRuns.data).toHaveLength(runs.data.length);
+    expect(patchedResponse.status).toBe(200);
+    expect(patched).toMatchObject({ cron_expression: "*/5 * * * *", interval_seconds: 300 });
+    expect(
+      subscriptions.data.every(
+        (row: { cron_expression: string; interval_seconds: number }) =>
+          row.cron_expression === "*/5 * * * *" && row.interval_seconds === 300,
+      ),
+    ).toBe(true);
+    expect(runResponse.status).toBe(200);
+    expect(result.run).toMatchObject({ trigger: "manual", status: "succeeded" });
+    expect(result.task).toMatchObject({ cron_expression: "*/5 * * * *", last_status: "succeeded" });
+    expect(afterRun.data[0].last_status).toBe("succeeded");
+    expect(runsAfter.data[0].id).toBe(result.run.id);
+  });
+
+  it("keeps disabled subscription failures out of the task projection", async () => {
+    const { restore } = install(createDemoState("proxy", "all-disabled"));
+    const tasks = await (await fetch("/api/scheduled-tasks")).json();
+    const subscriptions = await (await fetch("/api/proxy-subscriptions")).json();
+    restore();
+
+    expect(
+      subscriptions.data.some((row: { enabled: boolean; last_error?: string | null }) => {
+        return !row.enabled && Boolean(row.last_error);
+      }),
+    ).toBe(true);
+    expect(tasks.data[0]).toMatchObject({
+      last_status: null,
+      last_error: null,
+      consecutive_failures: 0,
+      next_run_at: expect.any(String),
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, TriangleAlert, X } from "lucide-react";
 import {
   type ButtonHTMLAttributes,
   forwardRef,
@@ -28,6 +28,18 @@ export const Button = forwardRef<
   );
 });
 /** The one toggle control of the console: a switch, never a checkbox. */
+/** The one close control: circular, icon-only, ghost. */
+export const CloseButton = forwardRef<
+  HTMLButtonElement,
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> & { label?: string }
+>(function CloseButton({ label = "关闭", ...props }, ref) {
+  return (
+    <Button ref={ref} variant="secondary" ghost icon aria-label={label} {...props}>
+      <X size={18} aria-hidden="true" />
+    </Button>
+  );
+});
+
 export const Switch = forwardRef<
   HTMLButtonElement,
   {
