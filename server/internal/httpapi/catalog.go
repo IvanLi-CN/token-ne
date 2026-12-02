@@ -431,10 +431,10 @@ func (a *API) upstreamByOrigin(ctx context.Context, baseURL string) (store.Upstr
 	return store.Upstream{}, nil, false
 }
 
-// fetchUpstreamModels reads <base_url>/v1/models from the upstream. It never
-// returns a partial list: any transport error, non-2xx status, malformed JSON,
-// invalid model ID or duplicate ID fails the sync, so a broken provider cannot
-// fabricate stale markers for models it did not enumerate.
+// fetchUpstreamModels reads <base_url>/v1/models from the upstream. Transport
+// errors, non-2xx status and malformed JSON fail the sync. Providers may
+// advertise placeholder or duplicate entries (HUB does); those entries are
+// skipped so one bad row cannot hide an otherwise usable catalog.
 func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream) ([]store.CatalogModel, error) {
 	key, err := auth.Decrypt(a.cfg.MasterKey, u.Ciphertext, u.Nonce)
 	if err != nil {
@@ -490,12 +490,9 @@ func (a *API) fetchUpstreamModels(ctx context.Context, u store.Upstream) ([]stor
 	}
 	models := make([]store.CatalogModel, 0, len(payload.Data))
 	seen := make(map[string]bool, len(payload.Data))
-	for i, item := range payload.Data {
-		if !validName(item.ID, 256) {
-			return nil, fmt.Errorf("upstream catalog model %d has an invalid id", i)
-		}
-		if seen[item.ID] {
-			return nil, fmt.Errorf("upstream catalog repeats model id %q", item.ID)
+	for _, item := range payload.Data {
+		if !validName(item.ID, 256) || seen[item.ID] {
+			continue
 		}
 		seen[item.ID] = true
 		models = append(models, store.CatalogModel{ID: item.ID, Object: item.Object, OwnedBy: item.OwnedBy, ProviderCreated: item.Created})

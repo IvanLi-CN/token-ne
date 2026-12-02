@@ -231,6 +231,12 @@ export class Companion {
       this.dispatch({ type: "MODELS_FAILED", error: mapped.toInfo() });
       throw mapped;
     }
+    if (state.stage === "profile_pinned") {
+      // HUB advertises the global catalog even when the key profile only allows
+      // the listing models; keep the candidate list inside the pinned profile.
+      const allowed = new Set(state.modelIds);
+      models = models.filter((modelId) => allowed.has(modelId));
+    }
     if (models.length === 0) {
       const mapped = new CompanionError(
         "tokenne",
