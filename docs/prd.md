@@ -89,6 +89,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 出站代理的自动节点测速/选择、负载均衡、故障转移、代理链、UDP 中继和按请求切换节点。
 - Xray 多实例、跨主机代理高可用或按上游拆分多个 Xray 进程；首版固定单例。
 - 把 Xray 用作下游入口、反向代理或通用协议网关；Xray 只服务上游出站。
+- 第三方 AI 资源市场（如 hub.linux.do）的服务端直连、账号密码或长期浏览器会话代理（伴生客户端见“后续演进”）。
 - Anthropic、Gemini、Bedrock 等非 OpenAI 协议转换，以及有状态 Responses、embeddings、images 与 audio 的跨协议转换。
 
 ## 生图能力范围
@@ -791,3 +792,4 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - PWA、Storybook 交互证据；demo Inspector 的录制/回放与多场景对比。
 - 独立 `core-controller` 服务，进一步收窄 Docker socket 权限。
 - 出站代理节点测速、自动选路、故障转移、代理链和按请求切换代理。
+- HUB Companion userscript（可选，仅 userscript 交付；不规划浏览器扩展或商店分发）：复用用户浏览器中的 HUB 会话，提供资源市场检索、API Key 生命周期和上游快捷创建；不保存 HUB 账号凭据，HUB LLM Key 只作为加密上游凭据保存，不作为核心功能。

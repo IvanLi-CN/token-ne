@@ -17,10 +17,24 @@ import (
 )
 
 func (a *API) listUpstreams(w http.ResponseWriter, r *http.Request) {
+	source := r.URL.Query().Get("source")
+	if source != "" && source != "manual" && source != "hub_companion" && source != "system_api_key" {
+		fail(w, r, 422, "validation_failed", "invalid source filter", detail("source", "must be manual, hub_companion or system_api_key"))
+		return
+	}
 	v, e := a.repo.Upstreams(r.Context())
 	if e != nil {
 		storageError(w, r, e, "")
 		return
+	}
+	if source != "" {
+		filtered := v[:0]
+		for _, u := range v {
+			if u.Source.Type == source {
+				filtered = append(filtered, u)
+			}
+		}
+		v = filtered
 	}
 	views, e := a.decorateUpstreams(r.Context(), v)
 	if e != nil {
@@ -71,6 +85,14 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := body.Upstream
+	if create {
+		source, d := deriveUpstreamSource(r, body.Source)
+		if len(d) > 0 {
+			fail(w, r, 422, "validation_failed", "invalid upstream source", d)
+			return
+		}
+		u.Source = source
+	}
 	if u.Models == nil {
 		fail(w, r, 422, "validation_failed", "models must be an array", detail("models", "must be an array"))
 		return
@@ -122,6 +144,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		u.Ciphertext = oldUpstream.Ciphertext
 		u.Nonce = oldUpstream.Nonce
 		u.Hint = oldUpstream.Hint
+		u.Source = old.Source
 	}
 	if body.APIKey != nil && *body.APIKey != "" {
 		if len(*body.APIKey) > 16384 || strings.ContainsFunc(*body.APIKey, unicode.IsControl) {
@@ -146,6 +169,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	audi := auditFor(r, action, "upstream", u.ID)
 	audi.Payload, _ = json.Marshal(u)
+	audi.Payload = mergeSystemAudit(r, audi.Payload)
 	needsPort := create && u.EgressProxyID != nil
 	if !create {
 		needsPort = u.EgressProxyID != nil && (oldUpstream.EgressProxyID == nil || *oldUpstream.EgressProxyID != *u.EgressProxyID)

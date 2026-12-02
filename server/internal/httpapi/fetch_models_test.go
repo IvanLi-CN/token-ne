@@ -58,6 +58,29 @@ func TestFetchUpstreamModelsReadsWithoutPersisting(t *testing.T) {
 	}
 }
 
+func TestFetchUpstreamModelsSkipsInvalidAndDuplicateIDs(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":""},{"id":"valid"},{"id":"valid"},{"id":"other"}]}`))
+	}))
+	defer provider.Close()
+
+	h, _, cfg, cookie := testAPI(t)
+	body := `{"base_url":"` + provider.URL + `","auth_style":"bearer","api_key":"sk-typed"}`
+	w := request(h, cfg, cookie, "POST", "/api/upstreams/models/fetch", body)
+	if w.Code != 200 {
+		t.Fatalf("fetch: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Data []string `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Data) != 2 || out.Data[0] != "valid" || out.Data[1] != "other" {
+		t.Fatalf("names: %+v", out.Data)
+	}
+}
+
 func TestFetchUpstreamModelsRejectsUnusableTargets(t *testing.T) {
 	h, _, cfg, cookie := testAPI(t)
 	for _, tc := range []struct {

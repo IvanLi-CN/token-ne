@@ -54,6 +54,7 @@ export const systemSections: readonly SystemSection[] = [
   },
   { to: "/system/tasks", label: "计划任务", children: [] },
   { to: "/system/features", label: "功能", children: [] },
+  { to: "/system/api-keys", label: "系统 API Key", children: [] },
   {
     to: "/system/models",
     label: "模型",
@@ -76,6 +77,7 @@ const pageTitles: Record<string, string> = {
   "/system": "系统",
   "/system/models": "模型",
   "/system/cores": "Cores",
+  "/system/api-keys": "系统 API Key",
   "/system/proxy": "代理",
   "/system/tasks": "计划任务",
   "/system/features": "功能",

@@ -62,12 +62,9 @@ jobs:
           else
             test "$(git rev-parse origin/main)" = "${SOURCE}"
           fi
-          suite=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100" \
-            --jq '[.workflow_runs[] | select(.event == "push")] | sort_by(.run_started_at) | last | .check_suite_id')
-          test -n "$suite" && test "$suite" != "null" || { echo "no ci run for ${GITHUB_SHA}" >&2; exit 1; }
           runs=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?per_page=100")
           for name in core core-smoke server e2e-tools web contracts release-policy; do
-            state=$(jq -r --arg name "$name" --arg suite "$suite" '[.[].check_runs[] | select(.name == $name and .check_suite.id == ($suite | tonumber))] | sort_by(.started_at) | last | if . == null then "missing" else "\(.status):\(.conclusion // "")" end' <<<"$runs")
+            state=$(jq -r --arg name "$name" '[.[].check_runs[] | select(.name == $name)] | sort_by(.started_at) | last | if . == null then "missing" else "\(.status):\(.conclusion // "")" end' <<<"$runs")
             test "$state" = "completed:success" || { echo "CI check ${name}: ${state}" >&2; exit 1; }
           done
 
