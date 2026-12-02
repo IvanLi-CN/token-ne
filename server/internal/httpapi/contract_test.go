@@ -466,6 +466,39 @@ func TestUsageRequestCursorPagination(t *testing.T) {
 	}
 }
 
+// Imported history rows use UUIDv5 (stable per source fact), while gateway rows
+// use UUIDv7. Paging must accept either: requiring v7 rejected the next page as
+// soon as a page ended on an imported event.
+func TestUsageRequestCursorPaginationAcceptsImportedUUIDv5(t *testing.T) {
+	_, repo, cfg, cookie := testAPI(t)
+	h := NewRouterWithUsage(cfg, repo, metrics.New())
+	at := time.Now().UTC().Truncate(time.Second)
+	repo.requests = []store.RequestSummary{
+		{EventID: "efad7623-23b3-569f-8650-938b56394645", RequestID: "imported", OccurredAt: at},
+		{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "gateway", OccurredAt: at},
+	}
+	from := url.QueryEscape(at.Add(-time.Hour).Format(time.RFC3339))
+	to := url.QueryEscape(at.Add(time.Second).Format(time.RFC3339))
+	first := request(h, cfg, cookie, "GET", "/api/requests?limit=1&from="+from+"&to="+to, "")
+	if first.Code != 200 {
+		t.Fatalf("first page: %d %s", first.Code, first.Body.String())
+	}
+	var page struct {
+		Data []store.RequestSummary `json:"data"`
+		Next *string                `json:"next_cursor"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Next == nil {
+		t.Fatal("missing cursor")
+	}
+	second := request(h, cfg, cookie, "GET", "/api/requests?limit=1&cursor="+url.QueryEscape(*page.Next)+"&from="+from+"&to="+to, "")
+	if second.Code != 200 {
+		t.Fatalf("second page with UUIDv5 cursor: %d %s", second.Code, second.Body.String())
+	}
+}
+
 func TestUsageQueryResponseShapes(t *testing.T) {
 	_, repo, cfg, cookie := testAPI(t)
 	h := NewRouterWithUsage(cfg, repo, metrics.New())
