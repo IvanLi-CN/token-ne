@@ -346,34 +346,60 @@ func lockOnlyTimelineInputs(in []TimelineSegmentInput, cur []TimelineSegment) bo
 // applyTimelineLockOnly writes lock flags onto the existing revision rows and
 // the compatibility pointer without publishing a new version.
 func applyTimelineLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, raw []TimelineSegment, in []TimelineSegmentInput, now time.Time) error {
+	if len(in) == 0 {
+		return nil
+	}
+	locked := in[0].Locked
 	for _, input := range in {
-		for i := range raw {
-			if raw[i].ValidFrom.Before(input.ValidFrom) || (input.ValidTo != nil && !raw[i].ValidFrom.Before(*input.ValidTo)) {
-				continue
-			}
-			if raw[i].Locked == input.Locked {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `update price_revisions set locked=$1 where id=$2`, input.Locked, raw[i].PriceRevisionID); err != nil {
+		if input.Locked != locked {
+			return fmt.Errorf("%w: profile lock must be uniform", ErrTimelineInvalid)
+		}
+	}
+	seen := map[string]bool{}
+	for i := range raw {
+		if !seen[raw[i].PriceRevisionID] {
+			if _, err := tx.Exec(ctx, `update price_revisions set locked=$1 where id=$2`, locked, raw[i].PriceRevisionID); err != nil {
 				return normalize(err)
 			}
-			raw[i].Locked = input.Locked
+			seen[raw[i].PriceRevisionID] = true
 		}
+		raw[i].Locked = locked
 	}
 	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, raw, now)
 }
 
-// applyCurrentLockOnly updates the revision backing the segment covering now.
-func applyCurrentLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, current *TimelineSegment, locked bool, now time.Time) error {
-	if current == nil {
+// applyProfileLockOnly applies the profile-level lock to every revision in the
+// current timeline without publishing a new version.
+func applyProfileLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, locked bool, now time.Time) error {
+	var timelineID string
+	var current int64
+	var upstreamArg any
+	if upstreamID != nil {
+		upstreamArg = *upstreamID
+	}
+	err := tx.QueryRow(ctx, `select id::text,current_version from price_timelines
+where model_id=$1 and upstream_id is not distinct from $2::uuid for update`, modelID, upstreamArg).Scan(&timelineID, &current)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `update price_revisions set locked=$1 where id=$2`, locked, current.PriceRevisionID); err != nil {
+	if err != nil {
 		return normalize(err)
 	}
-	seg := *current
-	seg.Locked = locked
-	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, []TimelineSegment{seg}, now)
+	raw, err := readTimelineSegments(ctx, tx, timelineID, current)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for i := range raw {
+		if !seen[raw[i].PriceRevisionID] {
+			if _, err := tx.Exec(ctx, `update price_revisions set locked=$1 where id=$2`, locked, raw[i].PriceRevisionID); err != nil {
+				return normalize(err)
+			}
+			seen[raw[i].PriceRevisionID] = true
+		}
+		raw[i].Locked = locked
+	}
+	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, raw, now)
 }
 
 func deriveTimelineWindow(t *PriceTimeline, now time.Time) {
@@ -508,13 +534,53 @@ func appendTimelineRevision(ctx context.Context, tx pgx.Tx, modelID string, upst
 // ensureTimeline creates a missing timeline with one segment backed by the
 // supplied revision. It is used by the model create path and as a safety net
 // for legacy rows created before the timeline migration.
-// ensureTimelineForNewModel resets retained history when a deleted model ID is
-// created again. The new model must not inherit the old model's open segment.
-func ensureTimelineForNewModel(ctx context.Context, tx pgx.Tx, modelID string, revisionID string, from time.Time) (string, error) {
-	if _, err := tx.Exec(ctx, `delete from price_timelines where model_id=$1`, modelID); err != nil {
+// ensureTimelineForNewModel appends a new open segment to a retained global
+// timeline when a deleted model ID is created again. Historical segments stay
+// readable; future segments from the old incarnation are dropped.
+func ensureTimelineForNewModel(ctx context.Context, tx pgx.Tx, modelID string, revisionID string, from time.Time, billing Billing, locked bool) (string, error) {
+	var timelineID string
+	var current int64
+	err := tx.QueryRow(ctx, `select id::text,current_version from price_timelines
+where model_id=$1 and upstream_id is null for update`, modelID).Scan(&timelineID, &current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ensureTimeline(ctx, tx, modelID, nil, revisionID, from)
+	}
+	if err != nil {
 		return "", normalize(err)
 	}
-	return ensureTimeline(ctx, tx, modelID, nil, revisionID, from)
+	raw, err := readTimelineSegments(ctx, tx, timelineID, current)
+	if err != nil {
+		return "", err
+	}
+	next := []TimelineSegmentInput{}
+	for _, seg := range raw {
+		if !seg.ValidFrom.Before(from) {
+			continue
+		}
+		if seg.ValidTo == nil || seg.ValidTo.After(from) {
+			end := from
+			next = append(next, TimelineSegmentInput{ValidFrom: seg.ValidFrom, ValidTo: &end, Locked: seg.Locked, Billing: seg.Billing})
+			continue
+		}
+		next = append(next, TimelineSegmentInput{ValidFrom: seg.ValidFrom, ValidTo: seg.ValidTo, Locked: seg.Locked, Billing: seg.Billing})
+	}
+	next = append(next, TimelineSegmentInput{ValidFrom: from, Locked: locked, Billing: billing})
+	next, err = validateTimelineInputs(next, from)
+	if err != nil {
+		return "", err
+	}
+	version, err := writeTimelineVersionForce(ctx, tx, timelineID, modelID, nil, current, next, "system", "model re-created", "manual", revisionID, from)
+	if err != nil {
+		return "", err
+	}
+	updated, err := readTimelineSegments(ctx, tx, timelineID, version)
+	if err != nil {
+		return "", err
+	}
+	if err := applyCompatibilityPrice(ctx, tx, modelID, nil, mergeTimelineSegments(updated), from); err != nil {
+		return "", err
+	}
+	return timelineID, nil
 }
 
 func ensureTimeline(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, revisionID string, from time.Time) (string, error) {
@@ -747,13 +813,6 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 			// Historical segments and the part of the current segment before now
 			// cannot be rewritten. The current segment may only be truncated at or
 			// after now.
-			if len(cur) > 0 {
-				for _, next := range segs {
-					if next.ValidFrom.Before(cur[0].ValidFrom) {
-						return ErrTimelineHistory
-					}
-				}
-			}
 			for _, old := range cur {
 				if old.ValidFrom.After(now) {
 					continue
@@ -801,7 +860,22 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		if err := applyCompatibilityPrice(ctx, tx, modelID, upstreamID, updated, now); err != nil {
 			return err
 		}
-		enqueueAutoRecalc(ctx, tx, a.Actor, modelID, confirmHistory)
+		var forceFrom *time.Time
+		if confirmHistory {
+			first := time.Time{}
+			if len(raw) > 0 {
+				first = raw[0].ValidFrom
+			}
+			for _, seg := range segs {
+				if first.IsZero() || seg.ValidFrom.Before(first) {
+					first = seg.ValidFrom
+				}
+			}
+			if !first.IsZero() {
+				forceFrom = &first
+			}
+		}
+		enqueueAutoRecalcFrom(ctx, tx, a.Actor, modelID, forceFrom, confirmHistory)
 		out, err = readTimeline(ctx, tx, modelID, upstreamID)
 		return err
 	})
@@ -831,7 +905,14 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 		segs := []TimelineSegment{{
 			ValidFrom: now, PriceRevisionID: revision, Source: "manual", Locked: locked, Billing: b,
 		}}
-		return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, segs, now)
+		if _, err := tx.Exec(ctx, `update models set pricing_version=pricing_version+1 where model_id=$1`, modelID); err != nil {
+			return normalize(err)
+		}
+		if err := applyCompatibilityPrice(ctx, tx, modelID, upstreamID, segs, now); err != nil {
+			return err
+		}
+		enqueueAutoRecalc(ctx, tx, actor, modelID, false)
+		return nil
 	}
 	if err != nil {
 		return normalize(err)

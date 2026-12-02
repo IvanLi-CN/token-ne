@@ -196,7 +196,7 @@ values($1,$2,$3::text::date,$4,$5,$6,$7,'global')`,
 		if err != nil {
 			return Model{}, normalize(err)
 		}
-		if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, revision, now); err != nil {
+		if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, revision, now, m.Billing, boolean(m.BillingLocked)); err != nil {
 			return Model{}, err
 		}
 	} else {
@@ -228,7 +228,7 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 		}
 		billingProvided := m.BillingProvided == nil || *m.BillingProvided
 		priceChanged := billingProvided && (current == nil || !sameBilling(currentBilling, m.Billing))
-		lockChanged := billingProvided && desiredLocked != currentLocked
+		lockChanged := m.BillingLocked != nil && desiredLocked != currentLocked
 		changed := priceChanged || lockChanged
 		gateLocked := currentLocked
 		if current != nil && compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom) {
@@ -237,8 +237,8 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 		if current != nil && gateLocked && changed && !boolean(m.ConfirmLocked) {
 			return Model{}, ErrPriceProfileLocked
 		}
-		if current != nil && !priceChanged && lockChanged {
-			if err := applyCurrentLockOnly(ctx, tx, m.ID, nil, current, desiredLocked, now); err != nil {
+		if !priceChanged && lockChanged {
+			if err := applyProfileLockOnly(ctx, tx, m.ID, nil, desiredLocked, now); err != nil {
 				return Model{}, err
 			}
 		} else if changed {
@@ -454,8 +454,8 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		if found && gateLocked && changed && !confirm {
 			return ErrPriceProfileLocked
 		}
-		if found && !priceChanged && lockChanged {
-			if err := applyCurrentLockOnly(ctx, tx, modelID, &upstreamID, currentSeg, locked, time.Now().UTC()); err != nil {
+		if !priceChanged && lockChanged {
+			if err := applyProfileLockOnly(ctx, tx, modelID, &upstreamID, locked, time.Now().UTC()); err != nil {
 				return fmt.Errorf("apply upstream lock: %w", err)
 			}
 		} else if changed {

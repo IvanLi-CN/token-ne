@@ -485,6 +485,7 @@ export function PriceTimelineDrawer({
   const [historyMode, setHistoryMode] = useState(false);
   const [historyConfirmOpen, setHistoryConfirmOpen] = useState(false);
   const [reason, setReason] = useState("Web 时间轴编辑");
+  const [notice, setNotice] = useState<string>();
   const [viewport, setViewport] = useState(defaultViewport);
   const initialized = useRef(false);
 
@@ -525,6 +526,13 @@ export function PriceTimelineDrawer({
     selectedSegment !== undefined &&
     segments.length > 1 &&
     (historyMode || selectedFuture || selectedSegment.draft === true);
+  const affectedRange = selectedSegment
+    ? `影响区间：${formatHour(selectedSegment.valid_from)} 至 ${
+        selected !== null && selected + 1 < segments.length
+          ? formatHour(segments[selected + 1].valid_from)
+          : "开放"
+      }。`
+    : "影响整个时间轴。";
 
   function mutate(next: DraftSegment[], index?: number) {
     setSegments(next);
@@ -543,10 +551,12 @@ export function PriceTimelineDrawer({
     const max = windowEnd - MIN;
     if (max <= min) return;
     const snapped = snapLocalHour(value);
-    const minHour = Math.ceil(min / HOUR) * HOUR;
-    const maxHour = Math.floor(max / HOUR) * HOUR;
-    if (maxHour < minHour) return;
-    const clamped = Math.min(Math.max(snapped, minHour), maxHour);
+    const minHour = snapLocalHour(min);
+    const maxHour = snapLocalHour(max);
+    const lower = minHour < min ? minHour + HOUR : minHour;
+    const upper = maxHour > max ? maxHour - HOUR : maxHour;
+    if (upper < lower) return;
+    const clamped = Math.min(Math.max(snapped, lower), upper);
     segment.valid_from = iso(clamped);
     next.sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
     const nextIndex = next.findIndex((seg) => seg.uid === uid);
@@ -605,7 +615,8 @@ export function PriceTimelineDrawer({
     let normalized = patch;
     if (patch.valid_from !== undefined) {
       const raw = ms(patch.valid_from);
-      if (raw !== null) normalized = { ...patch, valid_from: iso(snapLocalHour(raw)) };
+      if (raw === null) return;
+      normalized = { ...patch, valid_from: iso(snapLocalHour(raw)) };
     }
     const next = segments.map(cloneSegment);
     const uid = next[selected].uid;
@@ -635,6 +646,7 @@ export function PriceTimelineDrawer({
     const lockedProfile =
       query.data?.current?.locked === true || segments.some((seg) => seg.locked);
     if (!confirm && lockedProfile) {
+      setHistoryConfirmOpen(false);
       setConfirmLocked(true);
       setConfirmOpen(true);
       return;
@@ -666,18 +678,19 @@ export function PriceTimelineDrawer({
       setConfirmOpen(false);
       setConfirmLocked(false);
       setHistoryConfirmOpen(false);
+      setNotice("已排队重算");
+      window.setTimeout(() => setNotice(undefined), 4000);
       await onSaved();
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "price_profile_locked") {
         setHistoryConfirmOpen(false);
         setConfirmLocked(true);
         setConfirmOpen(true);
+      } else if (failure instanceof ApiError && failure.code === "price_history_immutable") {
+        setError(undefined);
+        setHistoryConfirmOpen(true);
       } else {
         setError(failure);
-        if (failure instanceof ApiError && failure.code === "price_timeline_conflict") {
-          const fresh = await query.refetch();
-          if (fresh.data) loadTimeline(fresh.data);
-        }
       }
     } finally {
       setPending(false);
@@ -732,7 +745,9 @@ export function PriceTimelineDrawer({
                 <span className="text-xs">允许改写历史</span>
               </div>
               <StatusBadge tone={query.data?.pricing_gap ? "warning" : "neutral"}>
-                {query.data?.pricing_gap ? "当前无生效价格" : `当前版本 v${version}`}
+                {query.data?.pricing_gap
+                  ? "当前无生效价格"
+                  : `当前版本 v${version} · 计价 v${query.data?.pricing_version ?? "?"}`}
               </StatusBadge>
               {query.data?.next_change && (
                 <span className="muted text-xs">
@@ -848,10 +863,13 @@ export function PriceTimelineDrawer({
                     <div className="flex items-center justify-between gap-3">
                       <span>锁定该区段价格</span>
                       <Switch
-                        checked={selectedSegment.locked}
+                        checked={segments.every((seg) => seg.locked)}
                         label="锁定该区段价格"
-                        onChange={(next) => updateSelected({ locked: next })}
-                        disabled={pending || !canEditBilling}
+                        onChange={(next) => {
+                          setSegments(segments.map((seg) => ({ ...seg, locked: next })));
+                          setDirty(true);
+                        }}
+                        disabled={pending || (!canEditBilling && !selectedCurrent)}
                       />
                     </div>
                     {!canEditBilling && selectedCurrent && (
@@ -873,6 +891,7 @@ export function PriceTimelineDrawer({
                 />
               </Field>
               <FieldFailure error={error} />
+              {notice && <p className="text-xs text-[var(--success)]">{notice}</p>}
               <ActionGroup>
                 <Button
                   className="rounded-xl"
@@ -910,7 +929,7 @@ export function PriceTimelineDrawer({
           }
         }}
         title="修改已锁定的价格区段？"
-        description="该区段已锁定。确认后会生成新的不可变价格修订，并自动排队重算受影响的用量。"
+        description={`${affectedRange} 确认后会按当前时间轴保存；仅修改锁定状态时不会创建价格修订或重算。`}
         pending={pending}
         error={errorMessage(error)}
         confirmLabel={confirmLocked ? "确认修改锁定价格" : "确认"}
@@ -927,7 +946,7 @@ export function PriceTimelineDrawer({
           }
         }}
         title="改写历史价格？"
-        description="保存后会改写已发生区段的价格或开始时间，并强制重算该模型来自网关的历史费用。导入历史不参与本地重算。"
+        description={`${affectedRange} 保存后会改写已发生区段并强制重算该区间之后来自网关的历史费用；导入历史不参与本地重算。`}
         pending={pending}
         error={errorMessage(error)}
         confirmLabel="确认改写历史"

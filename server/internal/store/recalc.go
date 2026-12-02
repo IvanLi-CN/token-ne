@@ -217,7 +217,11 @@ values($1,$2,$3,$4,$5,$6,$7,'queued')`, uuid.NewString(), batchID, modelID, from
 
 // enqueueAutoRecalc is the in-transaction hook used after a timeline write.
 func enqueueAutoRecalc(ctx context.Context, tx pgx.Tx, actor, modelID string, force bool) {
-	if _, err := enqueuePricingRecalc(ctx, tx, actor, "auto", []string{modelID}, false, nil, nil, force); err != nil && !errors.Is(err, ErrNotFound) {
+	enqueueAutoRecalcFrom(ctx, tx, actor, modelID, nil, force)
+}
+
+func enqueueAutoRecalcFrom(ctx context.Context, tx pgx.Tx, actor, modelID string, from *time.Time, force bool) {
+	if _, err := enqueuePricingRecalc(ctx, tx, actor, "auto", []string{modelID}, false, from, nil, force); err != nil && !errors.Is(err, ErrNotFound) {
 		slog.Error("enqueue price recalculation failed", "model", modelID, "error", err)
 	}
 }
@@ -323,6 +327,12 @@ func (s *Store) RecalcBatches(ctx context.Context) ([]RecalcBatch, error) {
 func (s *Store) CancelRecalcBatch(ctx context.Context, batchID string, a Audit) (RecalcBatch, error) {
 	var out RecalcBatch
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		var batchExists int
+		if err := tx.QueryRow(ctx, `select 1 from pricing_recalc_batches where id=$1 for update`, batchID).Scan(&batchExists); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return normalize(err)
+		}
 		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='cancelled',finished_at=now(),updated_at=now()
 where batch_id=$1 and status in ('queued','running')`, batchID)
 		if err != nil {
@@ -345,6 +355,12 @@ where batch_id=$1 and status in ('queued','running')`, batchID)
 func (s *Store) RetryRecalcBatch(ctx context.Context, batchID string, a Audit) (RecalcBatch, error) {
 	var out RecalcBatch
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		var batchExists int
+		if err := tx.QueryRow(ctx, `select 1 from pricing_recalc_batches where id=$1 for update`, batchID).Scan(&batchExists); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return normalize(err)
+		}
 		if _, err := tx.Exec(ctx, `delete from pricing_recalc_segments where job_id in (
 select id from pricing_recalc_jobs where batch_id=$1 and status in ('failed','cancelled','superseded'))`, batchID); err != nil {
 			return normalize(err)
@@ -549,6 +565,7 @@ func (s *Store) checkRecalcTarget(ctx context.Context, job RecalcJob) error {
 }
 
 func (s *Store) failRecalcJob(ctx context.Context, jobID string, cause error) error {
+	finishCtx := context.WithoutCancel(ctx)
 	message := cause.Error()
 	if len(message) > 500 {
 		message = message[:500]
@@ -558,11 +575,11 @@ func (s *Store) failRecalcJob(ctx context.Context, jobID string, cause error) er
 		Actor: "system", Action: "pricing.recalc.job.failed", TargetType: "pricing_recalc_job",
 		TargetID: &target, Payload: []byte(`{}`),
 	}
-	if err := s.mutate(ctx, audit, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now() where id=$1 and status='running'`, jobID, message); err != nil {
+	if err := s.mutate(finishCtx, audit, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(finishCtx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now() where id=$1 and status='running'`, jobID, message); err != nil {
 			return normalize(err)
 		}
-		return refreshRecalcBatchStatusOn(ctx, tx, jobID)
+		return refreshRecalcBatchStatusOn(finishCtx, tx, jobID)
 	}); err != nil {
 		return err
 	}
@@ -756,18 +773,23 @@ func evaluateRecalcEvents(events []recalcEvent, global TimelineState, overrides 
 		var wantCost, wantRevision *string
 		if expected != nil {
 			priced, ok := cost.Calculate(timelineCostPrices(*expected), timelineCostTiers(*expected), e.usage())
-			if !ok {
-				// Any unrepresentable/missing dimension is an unknown price row,
-				// not a silently skipped event.
-				unknown++
-				if seg != nil {
-					seg.Unknown++
-				}
-				continue
-			}
-			wantCost = priced
 			rev := expected.PriceRevisionID
 			wantRevision = &rev
+			if !ok {
+				if sameOptionalString(e.Cost, nil) && sameOptionalString(e.PriceRevisionID, wantRevision) {
+					unknown++
+					if seg != nil {
+						seg.Unknown++
+					}
+					continue
+				}
+				// Keep the expected revision even when the cost is unknown; a
+				// stale revision must not survive forever just because a token
+				// dimension is absent.
+				wantCost = nil
+			} else {
+				wantCost = priced
+			}
 		}
 		if sameOptionalString(e.Cost, wantCost) && sameOptionalString(e.PriceRevisionID, wantRevision) {
 			if seg != nil {

@@ -505,6 +505,9 @@ where model_id=$1 and upstream_id is null for update`, modelID).Scan(&version)
 				return c, normalize(err)
 			}
 			if t.Current == nil {
+				if latest := latestSegment(t.Segments); latest != nil {
+					c.locked = latest.Locked
+				}
 				return c, nil
 			}
 			c.billing = t.Current.Billing
@@ -568,6 +571,9 @@ where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&ve
 		return c, normalize(err)
 	}
 	if t.Current == nil {
+		if latest := latestSegment(t.Segments); latest != nil {
+			c.locked = latest.Locked
+		}
 		return c, nil
 	}
 	c.billing = t.Current.Billing
@@ -639,19 +645,22 @@ where model_id=$1 and upstream_id=$2 and price_revision_id=$16::uuid`,
 		}
 		return returned, nil
 	}
-	tag, err := tx.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 insert into model_prices(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,
   audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
   image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,locked,price_revision_id)
 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,'price_source',$15,$16)
-on conflict (model_id,upstream_id) do nothing`,
+on conflict (model_id,upstream_id) do update set
+  input_usd_per_mtok=excluded.input_usd_per_mtok,cached_input_usd_per_mtok=excluded.cached_input_usd_per_mtok,
+  cache_write_usd_per_mtok=excluded.cache_write_usd_per_mtok,audio_input_usd_per_mtok=excluded.audio_input_usd_per_mtok,
+  audio_output_usd_per_mtok=excluded.audio_output_usd_per_mtok,reasoning_usd_per_mtok=excluded.reasoning_usd_per_mtok,
+  output_usd_per_mtok=excluded.output_usd_per_mtok,image_input_usd_per_mtok=excluded.image_input_usd_per_mtok,
+  cached_image_input_usd_per_mtok=excluded.cached_image_input_usd_per_mtok,image_output_usd_per_mtok=excluded.image_output_usd_per_mtok,
+  tiers=excluded.tiers,source=excluded.source,locked=excluded.locked,price_revision_id=excluded.price_revision_id,updated_at=now()`,
 		uuid.NewString(), q.ModelID, *q.UpstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
 		v.imageIn, v.cachedImageIn, v.imageOut, tiers, c.locked, returned)
 	if err != nil {
 		return "", normalize(err)
-	}
-	if tag.RowsAffected() == 0 {
-		return "", ErrStalePriceQuote
 	}
 	if err := appendRevisionTimeline(ctx, tx, q.ModelID, q.UpstreamID, returned, b, c.locked, "price_source", sourceID); err != nil {
 		return "", err
@@ -830,7 +839,9 @@ order by mp.model_id,mp.upstream_id`)
 		if timeline.Current == nil {
 			out[i].RevisionID = nil
 			out[i].Current = nil
-			out[i].Locked = false
+			if latest := latestSegment(timeline.Segments); latest != nil {
+				out[i].Locked = latest.Locked
+			}
 			continue
 		}
 		revision := timeline.Current.PriceRevisionID

@@ -4562,7 +4562,7 @@ components:
             $ref: "#/components/schemas/PriceQuote"
     PriceQuote:
       type: object
-      required: [id, model_id, upstream_id, source_model_id, match_method, status, locked, base_price_revision_id, base_updated_at, current, proposed]
+      required: [id, model_id, upstream_id, source_model_id, match_method, status, locked, base_price_revision_id, base_timeline_version, base_updated_at, current, proposed]
       properties:
         id:
           type: string
@@ -4586,7 +4586,7 @@ components:
         base_price_revision_id:
           type: [string, "null"]
           format: uuid
-          description: 报价生成时目标价格档案的当前修订。null 表示生成时目标覆盖尚不存在，应用前目标必须仍然不存在；目标已被创建即视为已变化。非 null 时，应用前目标的当前修订必须与之一致，否则拒绝。
+          description: 报价生成时目标时间轴覆盖 now 的区段修订。null 表示生成时没有 current 区段（目标覆盖不存在，或时间轴处于未定价 gap）；应用前 `base_timeline_version` 必须一致，且 current 区段必须仍为 null。非 null 时当前修订必须一致。
         base_timeline_version:
           type: [integer, "null"]
           description: 报价生成时目标时间轴的当前版本；null 表示生成时尚无时间轴，应用前必须仍无时间轴。非 null 时应用前版本必须一致。

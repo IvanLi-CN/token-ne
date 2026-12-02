@@ -22,8 +22,8 @@ func TestUsageOverviewUsesRollupCountsAndGatewayLatencyIntegration(t *testing.T)
 
 	imported := "imported-" + suffix
 	if _, err := s.Pool.Exec(ctx, `
-insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,endpoint,requested_model,stream,outcome,source,request_count,total_tokens,cost_usd,attempt_count)
-values($1,$2,$3,$4,$5,'/v1/chat/completions',$6,false,'success',$7,5,1000,0.01,0)`,
+insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,endpoint,requested_model,stream,outcome,source,request_count,total_tokens,cost_usd,attempt_count,duration_ms,ttft_ms)
+values($1,$2,$3,$4,$5,'/v1/chat/completions',$6,false,'success',$7,5,1000,0.01,0,500,50)`,
 		uuid.NewString(), "rollup:"+suffix, now.Add(-30*time.Second), version, instance, "usage-overview-"+suffix, imported); err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +34,12 @@ values($1,$2,$3,$4,$5,'/v1/chat/completions',$6,false,'success',$7,5,1000,0.01,0
 	}
 	if overview.Requests != 6 || overview.LatencySamples != 1 || overview.P95Latency == nil || *overview.P95Latency != 100 {
 		t.Fatalf("overview = %+v", overview)
+	}
+	if overview.TTFTSamples != 1 || overview.AvgTTFT == nil || *overview.AvgTTFT != 10 {
+		t.Fatalf("ttft overview = %+v", overview)
+	}
+	if overview.AvgAttempts == nil || *overview.AvgAttempts != 1 {
+		t.Fatalf("attempt average = %v", overview.AvgAttempts)
 	}
 
 	sources, err := s.UsageSources(ctx)

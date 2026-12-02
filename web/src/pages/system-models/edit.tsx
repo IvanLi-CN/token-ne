@@ -43,6 +43,7 @@ export default function SystemModelEditPage() {
       client.invalidateQueries({ queryKey: ["model", modelId] }),
       client.invalidateQueries({ queryKey: ["prices"] }),
       client.invalidateQueries({ queryKey: ["pricing-recalc-batches"] }),
+      client.invalidateQueries({ queryKey: ["price-timeline"] }),
     ]);
   };
 
