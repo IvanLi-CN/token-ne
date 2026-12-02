@@ -1060,7 +1060,7 @@ mod tests {
     use axum::body::{Body, Bytes};
     use futures_util::{StreamExt, stream};
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, atomic::AtomicU64};
     use std::time::Duration;
     use tokio::time::Instant;
 
@@ -1269,7 +1269,20 @@ mod tests {
             status: Some(200),
             status_rewritten_from: None,
             request_bytes: 0,
+            request_bytes_decoded: None,
+            request_bytes_upstream: None,
+            request_content_encoding_downstream: None,
+            request_content_encoding_upstream: None,
+            request_compression_algorithm: None,
+            request_compression_mode: None,
+            request_compression_level: None,
+            request_body_rewritten: None,
             response_bytes: 0,
+            response_bytes_upstream: None,
+            response_bytes_decoded: None,
+            response_content_encoding_upstream: None,
+            response_content_encoding_downstream: None,
+            response_compression_mode: None,
             attempt_ttfb: None,
             attempt_duration: None,
             ttft: None,
@@ -1322,6 +1335,10 @@ mod tests {
             observation(&seen),
             Some(Scanner::new(mode)),
             false,
+            None,
+            Arc::new(AtomicU64::new(0)),
+            0,
+            None,
         )
         .into_data_stream();
         for _ in 0..chunks.len() {
@@ -1407,7 +1424,16 @@ mod tests {
         );
         assert!(scanner.terminal);
         let body = Body::from_stream(stream::pending::<Result<Bytes, std::io::Error>>());
-        drop(observed_body(body, observation(&seen), Some(scanner), true));
+        drop(observed_body(
+            body,
+            observation(&seen),
+            Some(scanner),
+            true,
+            None,
+            Arc::new(AtomicU64::new(0)),
+            0,
+            None,
+        ));
         let (outcome, _) = seen.lock().expect("observer lock").expect("observer ran");
         assert_eq!(outcome, Outcome::Success);
     }
