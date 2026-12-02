@@ -33,21 +33,22 @@ function KeyEditor({
   onClose: () => void;
   onSecret: (secret: string) => void;
 }) {
+  const [name, setName] = useState("");
   const [scopes, setScopes] = useState<SystemAPIKeyScope[]>(allScopes.map((scope) => scope.value));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
+  const dirty =
+    name !== "" ||
+    scopes.length !== allScopes.length ||
+    allScopes.some((scope) => !scopes.includes(scope.value));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || scopes.length === 0) return;
-    const data = new FormData(event.currentTarget);
     setPending(true);
     setError(undefined);
     try {
-      const result: CreatedSystemAPIKey = await systemAPIKeysApi.create({
-        name: String(data.get("name") ?? ""),
-        scopes,
-      });
+      const result: CreatedSystemAPIKey = await systemAPIKeysApi.create({ name, scopes });
       onSecret(result.key);
       onClose();
     } catch (failure) {
@@ -63,12 +64,19 @@ function KeyEditor({
       description="脚本或自动化以 Bearer 调用管理 API。明文只显示一次，服务端只保存哈希。"
       onClose={onClose}
       pending={pending}
-      dirty
+      dirty={dirty}
     >
       <form onSubmit={submit} className="flex flex-col gap-5">
         <fieldset disabled={pending} className="flex flex-col gap-5">
           <Field label="名称">
-            <input className="input rounded-xl" name="name" required maxLength={128} />
+            <input
+              className="input rounded-xl"
+              name="name"
+              required
+              maxLength={128}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
           </Field>
           <fieldset className="field">
             <legend>Scopes</legend>
