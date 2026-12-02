@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"time"
@@ -417,7 +418,7 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		foundTimeline := true
 		if err := ensureExistingTimeline(ctx, tx, modelID, &upstreamID); err != nil {
 			if !errors.Is(err, ErrNotFound) {
-				return err
+				return fmt.Errorf("ensure upstream timeline: %w", err)
 			}
 			foundTimeline = false
 		}
@@ -429,7 +430,7 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		if foundTimeline {
 			t, err := readTimeline(ctx, tx, modelID, &upstreamID)
 			if err != nil {
-				return err
+				return fmt.Errorf("read upstream timeline: %w", err)
 			}
 			currentSegs = t.Segments
 			current := t.Current
@@ -456,11 +457,11 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		}
 		if found && !priceChanged && lockChanged {
 			if err := applyCurrentLockOnly(ctx, tx, modelID, &upstreamID, currentSeg, locked, time.Now().UTC()); err != nil {
-				return err
+				return fmt.Errorf("apply upstream lock: %w", err)
 			}
 		} else if changed {
 			if err := applyImmediatePrice(ctx, tx, modelID, &upstreamID, b, locked, confirm, a.Actor, "upstream price update"); err != nil {
-				return err
+				return fmt.Errorf("apply upstream price: %w", err)
 			}
 		} else {
 			if err := applyCompatibilityPrice(ctx, tx, modelID, &upstreamID, currentSegs, time.Now().UTC()); err != nil {
@@ -469,7 +470,10 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		}
 		p, e := readUpstreamProfile(ctx, tx, modelID, upstreamID)
 		profile = p
-		return e
+		if e != nil {
+			return fmt.Errorf("read upstream profile: %w", e)
+		}
+		return nil
 	})
 	return profile, err
 }
