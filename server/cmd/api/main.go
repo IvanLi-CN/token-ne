@@ -337,9 +337,9 @@ func pruneAffinity(ctx context.Context, repo *store.Store) {
 		if enabled, e := repo.AffinityEnabled(ctx); e != nil && ctx.Err() == nil {
 			slog.Warn("conversation affinity feature check deferred", "error", e)
 		} else if e == nil && enabled {
-			// Each statement is bounded; drain the backlog in bounded rounds so a
+			// Each statement is bounded; drain until the backlog is empty so a
 			// busy fleet does not keep only the first 1,000 expired rows.
-			for range 100 {
+			for {
 				n, e := repo.PruneAffinity(ctx, time.Now(), 1000)
 				if e != nil {
 					if ctx.Err() == nil {

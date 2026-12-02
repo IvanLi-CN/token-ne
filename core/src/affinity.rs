@@ -556,6 +556,7 @@ pub struct AffinityRuntime {
     instance: String,
     cache: Mutex<LruCache>,
     manual_epoch: AtomicU64,
+    config_epoch: AtomicU64,
     prewarm_started: AtomicU64,
     observe_tx: mpsc::Sender<ObserveJob>,
     observe_rx: Mutex<Option<mpsc::Receiver<ObserveJob>>>,
@@ -574,6 +575,24 @@ pub struct AffinityRuntime {
     prewarm_micros: AtomicU64,
 }
 
+fn supersedes(existing: &Resolution, incoming: &Resolution) -> bool {
+    if incoming.epoch != existing.epoch {
+        return incoming.epoch > existing.epoch;
+    }
+    let existing_generation = existing
+        .exact
+        .as_ref()
+        .map_or(0, |binding| binding.generation);
+    let incoming_generation = incoming
+        .exact
+        .as_ref()
+        .map_or(0, |binding| binding.generation);
+    if incoming_generation != existing_generation {
+        return incoming_generation > existing_generation;
+    }
+    incoming.fallback.is_some() && existing.fallback.is_none()
+}
+
 impl AffinityRuntime {
     pub fn new(control: ControlPlane, instance: String) -> Self {
         let (observe_tx, observe_rx) = mpsc::channel(OBSERVE_QUEUE_EVENTS);
@@ -582,6 +601,7 @@ impl AffinityRuntime {
             instance,
             cache: Mutex::new(LruCache::new(CACHE_LIMIT, CACHE_BYTES)),
             manual_epoch: AtomicU64::new(0),
+            config_epoch: AtomicU64::new(0),
             prewarm_started: AtomicU64::new(0),
             observe_tx,
             observe_rx: Mutex::new(Some(observe_rx)),
@@ -707,7 +727,8 @@ impl AffinityRuntime {
     }
 
     pub fn set_epoch(&self, epoch: u64) {
-        let previous = self.manual_epoch.fetch_max(epoch, Ordering::AcqRel);
+        self.manual_epoch.fetch_max(epoch, Ordering::AcqRel);
+        let previous = self.config_epoch.fetch_max(epoch, Ordering::AcqRel);
         if epoch > previous
             && let Ok(mut cache) = self.cache.lock()
         {
@@ -716,14 +737,10 @@ impl AffinityRuntime {
     }
 
     pub fn invalidate(&self, manual_epoch: u64, clear_all: bool, keys: &[(String, String)]) {
-        let previous = self.manual_epoch.fetch_max(manual_epoch, Ordering::AcqRel);
-        let advanced = manual_epoch > previous;
+        self.manual_epoch.fetch_max(manual_epoch, Ordering::AcqRel);
         if let Ok(mut cache) = self.cache.lock() {
-            if clear_all && (advanced || (manual_epoch == 0 && previous == 0)) {
-                cache.clear();
-                return;
-            }
             if clear_all {
+                cache.clear();
                 return;
             }
             cache.retain(|key| {
@@ -752,6 +769,11 @@ impl AffinityRuntime {
             if self.manual_epoch.load(Ordering::Acquire) != epoch {
                 return;
             }
+            if let Some(existing) = cache.entries.get(&key)
+                && !supersedes(&existing.resolution, &resolution)
+            {
+                return;
+            }
             cache.insert(key, resolution, ttl);
         }
     }
@@ -763,22 +785,10 @@ impl AffinityRuntime {
         if self.manual_epoch.load(Ordering::Acquire) != epoch {
             return;
         }
-        if let Some(existing) = cache.entries.get(&key) {
-            let existing_generation = existing
-                .resolution
-                .exact
-                .as_ref()
-                .map_or(0, |binding| binding.generation);
-            let incoming_generation = resolution
-                .exact
-                .as_ref()
-                .map_or(0, |binding| binding.generation);
-            if resolution.epoch < existing.resolution.epoch
-                || (resolution.epoch == existing.resolution.epoch
-                    && incoming_generation <= existing_generation)
-            {
-                return;
-            }
+        if let Some(existing) = cache.entries.get(&key)
+            && !supersedes(&existing.resolution, &resolution)
+        {
+            return;
         }
         cache.insert(key, resolution, None);
     }
@@ -847,6 +857,7 @@ impl AffinityRuntime {
         let started = Instant::now();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         let mut cursor = None;
+        let mut inserted = 0usize;
         for _ in 0..10 {
             if tokio::time::Instant::now() >= deadline {
                 self.finish_prewarm(started, true);
@@ -913,7 +924,17 @@ impl AffinityRuntime {
                         resolution,
                         page.manual_epoch,
                     );
+                    inserted += 1;
                     self.prewarm_rows.fetch_add(1, Ordering::Relaxed);
+                    let bytes_full = self
+                        .cache
+                        .lock()
+                        .map(|cache| cache.bytes() >= CACHE_BYTES)
+                        .unwrap_or(false);
+                    if inserted >= CACHE_LIMIT || bytes_full {
+                        self.finish_prewarm(started, false);
+                        return;
+                    }
                 }
             }
             if page.next_cursor.is_empty() {
@@ -1105,7 +1126,8 @@ mod tests {
         assert!(runtime.cached(&cache_key("a")).is_some());
 
         runtime.invalidate(5, true, &[]);
-        assert!(runtime.cached(&cache_key("a")).is_some());
+        assert!(runtime.cached(&cache_key("a")).is_none());
+        runtime.store(cache_key("a"), manual("a"), None, 5);
         runtime.set_epoch(6);
         assert!(runtime.cached(&cache_key("a")).is_none());
 
@@ -1116,7 +1138,7 @@ mod tests {
         };
         runtime.store(other.clone(), manual("b"), None, 6);
         runtime.invalidate(
-            6,
+            7,
             false,
             &[(
                 "00000000-0000-0000-0000-000000000001".into(),
@@ -1125,6 +1147,10 @@ mod tests {
         );
         assert!(runtime.cached(&cache_key("a")).is_none());
         assert!(runtime.cached(&other).is_some());
+
+        runtime.store(cache_key("a"), manual("a"), None, 7);
+        runtime.set_epoch(7);
+        assert!(runtime.cached(&cache_key("a")).is_none());
 
         runtime.set_epoch(8);
         let newer = Resolution {
@@ -1147,6 +1173,18 @@ mod tests {
         };
         runtime.store_prewarm(cache_key("a"), newer, 8);
         runtime.store_prewarm(cache_key("a"), older, 8);
+        assert_eq!(
+            runtime
+                .cached(&cache_key("a"))
+                .and_then(|resolution| resolution.exact.map(|binding| binding.generation)),
+            Some(3)
+        );
+        runtime.store(
+            cache_key("a"),
+            Resolution::default(),
+            Some(std::time::Duration::from_secs(60)),
+            8,
+        );
         assert_eq!(
             runtime
                 .cached(&cache_key("a"))

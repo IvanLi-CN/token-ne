@@ -97,9 +97,21 @@ func TestAffinityManagementRoutes(t *testing.T) {
 	repo.detailErr = nil
 	if w := do("GET", path, ""); w.Code != http.StatusOK {
 		t.Fatalf("GET = %d %s", w.Code, w.Body.String())
+	} else {
+		contract(t, "/api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}", "GET", w)
+	}
+	longKey := httptest.NewRequest("GET", "/", nil)
+	longKey.SetPathValue("downstream_key_id", keyID)
+	longKey.SetPathValue("prompt_cache_key", strings.Repeat("x", 257))
+	longW := httptest.NewRecorder()
+	if _, _, ok := affinityPath(longW, longKey); ok || longW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("long key validation = %d %s", longW.Code, longW.Body.String())
 	}
 
 	base.featureStates["routing.conversation_affinity"] = store.FeatureState{Key: "routing.conversation_affinity", Enabled: false, Revision: 2}
+	if w := do("GET", path, ""); w.Code != http.StatusOK {
+		t.Fatalf("disabled GET = %d %s", w.Code, w.Body.String())
+	}
 	if w := do("PUT", path+"/fallback", `{"upstream_id":"`+uuid.NewString()+`"}`); w.Code != http.StatusForbidden {
 		t.Fatalf("disabled PUT = %d %s", w.Code, w.Body.String())
 	}
@@ -107,6 +119,8 @@ func TestAffinityManagementRoutes(t *testing.T) {
 	repo.detail = store.AffinityDetail{Key: detail.Key, Epoch: 2, Bindings: []store.AffinityBinding{}}
 	if w := do("PUT", path+"/fallback", `{"upstream_id":"`+uuid.NewString()+`"}`); w.Code != http.StatusOK {
 		t.Fatalf("PUT = %d %s", w.Code, w.Body.String())
+	} else {
+		contract(t, "/api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", "PUT", w)
 	}
 	var invalidatedKey store.AffinityKey
 	select {
@@ -132,5 +146,13 @@ func TestAffinityManagementRoutes(t *testing.T) {
 	repo.bindErr = &store.FieldError{Path: "upstream_id", Reason: "must reference an enabled upstream", Kind: store.ErrReference}
 	if w := do("PUT", path+"/fallback", `{"upstream_id":"`+uuid.NewString()+`"}`); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "upstream_unavailable") {
 		t.Fatalf("unavailable bind = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAffinitySurfaceReportsStorageCapabilityGap(t *testing.T) {
+	h, _, cfg, cookie := testAPI(t)
+	w := request(h, cfg, cookie, "GET", "/api/affinity-bindings/00000000-0000-0000-0000-000000000001/conv", "")
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "storage_unavailable") {
+		t.Fatalf("missing AffinityAdmin = %d %s", w.Code, w.Body.String())
 	}
 }

@@ -102,6 +102,8 @@ export interface DemoState {
   bootAt: number;
   /** Monotonic counter behind create-time ids: a delete never frees an id. */
   nextFixtureSequence: number;
+  /** Incremented whenever fixture data is rebuilt; affinity mock memory resets with it. */
+  dataVersion: number;
 }
 
 function nextFixtureId(state: DemoState, kind: string): string {
@@ -997,13 +999,16 @@ export function createDemoState(
     mutations: [],
     bootAt,
     nextFixtureSequence: FIXTURE_SEQUENCE_START,
+    dataVersion: 0,
     ...buildFixtures(bootAt, scene, share, preset),
   };
 }
 
 /** Regenerate fixture data in place, keeping the scene, session and mutation list. */
 export function rebuildDemoData(state: DemoState): void {
+  const dataVersion = state.dataVersion + 1;
   Object.assign(state, buildFixtures(Date.now(), state.scene, state.share, state.preset));
+  state.dataVersion = dataVersion;
   state.admin = adminUser(state.share.persona);
 }
 

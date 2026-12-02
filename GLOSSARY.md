@@ -237,7 +237,7 @@ _Avoid_: Warm start, eager load, sync
 _Avoid_: Affinity key, conversation key, session hash
 
 **Affinity source** (亲和来源):
-一次请求终态使用的路由来源；功能关闭一律为 `disabled`，否则无亲和键或旧事件为空，其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。
+一次请求终态使用的路由来源；仅 chat/responses 参与亲和，功能关闭时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空，其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。
 _Avoid_: Routing reason, sticky kind, cache status
 
 **Price profile**:

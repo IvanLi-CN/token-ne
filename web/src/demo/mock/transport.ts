@@ -234,8 +234,19 @@ interface DemoAffinityDetail {
   }>;
 }
 
-// Manual demo mutations survive drawer reopens until the demo state is replaced.
-const affinityMemory = new WeakMap<DemoState, Map<string, DemoAffinityDetail | null>>();
+// Manual demo mutations survive drawer reopens but reset whenever fixture data is rebuilt.
+const affinityMemory = new WeakMap<
+  DemoState,
+  { version: number; entries: Map<string, DemoAffinityDetail | null> }
+>();
+
+function affinityMemoryFor(state: DemoState): Map<string, DemoAffinityDetail | null> {
+  const current = affinityMemory.get(state);
+  if (current && current.version === state.dataVersion) return current.entries;
+  const entries = new Map<string, DemoAffinityDetail | null>();
+  affinityMemory.set(state, { version: state.dataVersion, entries });
+  return entries;
+}
 
 function affinityPrompt(path: string) {
   return decodeURIComponent(path.split("/").at(-1) ?? "demo-conversation");
@@ -329,8 +340,8 @@ function defaultAffinityDetail(state: DemoState, path: string): DemoAffinityDeta
 }
 
 function affinityDetail(state: DemoState, path: string): DemoAffinityDetail | null {
-  const memory = affinityMemory.get(state);
-  if (memory?.has(path)) return memory.get(path) ?? null;
+  const memory = affinityMemoryFor(state);
+  if (memory.has(path)) return memory.get(path) ?? null;
   return defaultAffinityDetail(state, path);
 }
 
@@ -360,8 +371,7 @@ function bindAffinity(state: DemoState, path: string, body: unknown) {
       updated_at: now,
     })),
   };
-  const memory = affinityMemory.get(state) ?? new Map();
-  affinityMemory.set(state, memory);
+  const memory = affinityMemoryFor(state);
   memory.set(normalized, detail);
   return detail;
 }
@@ -379,8 +389,7 @@ function clearAffinityFallback(state: DemoState, path: string) {
       updated_at: new Date().toISOString(),
     })),
   };
-  const memory = affinityMemory.get(state) ?? new Map();
-  affinityMemory.set(state, memory);
+  const memory = affinityMemoryFor(state);
   memory.set(normalized, detail);
   return detail;
 }
@@ -394,8 +403,7 @@ function resetAffinity(state: DemoState, path: string) {
     fallback: null,
     bindings: [],
   } satisfies DemoAffinityDetail;
-  const memory = affinityMemory.get(state) ?? new Map();
-  affinityMemory.set(state, memory);
+  const memory = affinityMemoryFor(state);
   memory.set(normalized, detail);
   return detail;
 }

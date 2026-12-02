@@ -156,7 +156,7 @@ fn assemble_omits_affinity_when_no_attempt_was_made() {
     facts.affinity_epoch = Some(7);
     facts.affinity_source = Some(token_ne_core::affinity::Source::Exact);
     let event = assemble(&facts, "instance");
-    assert_eq!(event.affinity_epoch, Some(7));
+    assert_eq!(event.affinity_epoch, None);
     assert_eq!(event.affinity_source.as_deref(), Some("exact"));
     assert_eq!(event.affinity_generation, None);
     assert_eq!(event.affinity_upstream_id, None);

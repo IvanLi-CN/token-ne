@@ -33,7 +33,7 @@
 ### REQ-AFF-001 — 亲和身份
 
 - **Core** MUST 只用 `(downstream_key_id, prompt_cache_key)` 作为 **Affinity key**，精确桶再附加解析后的系统模型 ID；MUST NOT 使用 `session_id`、`user_id`、客户端 IP、endpoint 或 prompt 内容派生亲和。
-- `prompt_cache_key` MUST 依次从请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中取第一个非空字符串；只取第一个值，不合并多个来源。
+- `prompt_cache_key` MUST 依次从请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中取第一个 trim 后非空的字符串；空串 MUST 跳过并继续下一个来源，只取第一个值，不合并多个来源。
 - 取到的值 MUST 去除首尾空白；空串视为缺失；超过 256 字符 MUST 截断到 256 字符。缺失时 MUST NOT 启用亲和，并保持原有稳定候选顺序。
 - **Core** MUST 把最终归一化值写入 `usage_events.prompt_cache_key` 与 **Live conversation** 键；该值同时用于亲和匹配和实时路由重算，缺失时为 `null`。
 - **Core** 与控制面之间 MUST 传递原始 `prompt_cache_key` 值；MUST NOT 用哈希、指纹或算法版本派生的对话键做匹配。
@@ -41,7 +41,7 @@
 - 亲和 MUST 只作用于 `POST /v1/chat/completions` 与 `POST /v1/responses`；图片、embeddings 与其他端点 MUST 保持原有路由。
 - Inputs: 请求体、请求头、`downstream_key_id`、解析后的系统模型 ID。
 - Outputs: 可为空的亲和键与精确桶键。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-002 — 两级绑定与优先级
 
@@ -53,7 +53,7 @@
 - 同一 **Affinity key** MUST 至多有一条 fallback 与每个模型一条精确桶。
 - Inputs: 亲和键、解析后的系统模型、绑定表。
 - Outputs: 本次请求使用的绑定或明确的“无绑定”。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-003 — 自动绑定创建
 
@@ -66,7 +66,7 @@
 - **Temporary binding failure**、客户端取消、参数错误与上游 `4xx` MUST NOT 创建、替换或删除绑定。
 - Inputs: 终态结果、请求使用的上游、观察令牌、亲和来源。
 - Outputs: 新建、确认、替换或被拒绝的精确桶。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-004 — 人工绑定
 
@@ -79,30 +79,30 @@
 - 人工操作 MUST 只影响未来请求；在途请求 MUST NOT 被重新路由。
 - Inputs: **Affinity key**、人工操作与目标上游。
 - Outputs: 原子更新的绑定状态与新的 **Binding epoch**。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-005 — 候选尝试顺序
 
 - 启用亲和且请求有亲和键时，**Core** MUST 先计算当前请求的合法候选集合（启用上游、启用上游模型绑定、承接策略通过、出站代理可用）；绑定目标只有在该集合内才可用。
-- 存在可用精确桶时，第一次尝试 MUST 使用精确桶目标；失败后 MUST 按 **Affinity rank** 对其余候选排序并继续，跳过已尝试上游；总尝试次数 MUST 不超过现有 `retry.max_attempts` 上限（最多 3），同一上游 MUST 至多尝试一次。
+- 存在可用自动精确桶时，第一次尝试 MUST 使用精确桶目标；失败后 MUST 按 **Affinity rank** 对其余候选排序并继续，跳过已尝试上游；`manual_seed` 精确桶失败 MUST 按 REQ-AFF-006 返回该次失败状态，不继续候选。总尝试次数 MUST 不超过现有 `retry.max_attempts` 上限（最多 3），同一上游 MUST 至多尝试一次。
 - 没有精确桶而 fallback 存在时 MUST 使用 fallback；fallback 的硬约束失败 MUST 按 REQ-AFF-004 直接返回 `503`，不进入剩余候选。自动精确桶存在但不可用时 MUST 按 REQ-AFF-006 执行故障接管，MUST NOT 回退到 fallback。
 - 没有可用绑定时 MUST 使用 **Affinity rank** 排序候选并做 **Fresh assignment**。
 - **Affinity rank** MUST 是仅依赖亲和键、解析后系统模型与上游 ID 的确定性全序；MUST NOT 读取配置数组顺序、权重、优先级、随机数、时钟或实例身份。哈希 MUST 使用 SHA-256，取前 16 字节作为排序键；相同排序键 MUST 按上游 ID 升序决胜。
 - 未启用亲和、请求缺少亲和键或功能关闭时，候选顺序 MUST 保持原有“上游 ID、上游模型 ID 稳定升序”。
 - Inputs: 候选集合、绑定、亲和键、解析后的系统模型。
 - Outputs: 确定的尝试序列与绑定优先的首次尝试。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-006 — 故障接管与临时失败
 
 - 自动精确桶的目标不在当前候选集合时，**Core** MUST 把本次视为 **Fault failover**：按 **Affinity rank** 选路；完整成功后 MUST 用观察令牌替换该精确桶目标并推进 generation；未完整成功时 MUST 保留原绑定。`manual_seed` 精确桶不进入故障接管，目标不可用时 MUST 按人工硬约束返回 `503`。
 - 自动精确桶的目标仍在候选集合、但本次尝试失败并切换到其他候选时，**Core** MUST 把本次视为 **Temporary binding failure**：继续按 **Affinity rank** 尝试剩余候选，但 MUST NOT 改写绑定。
-- 人工 fallback 或 `manual_seed` 精确桶的目标仍在候选集合、但本次尝试失败时，**Core** MUST 返回失败/`503`，MUST NOT 尝试其他候选，MUST NOT 改写绑定。
+- 人工 fallback 或 `manual_seed` 精确桶的目标仍在候选集合、但本次尝试失败时，**Core** MUST 返回该次失败状态，MUST NOT 尝试其他候选，MUST NOT 改写绑定。
 - 使用 fallback 或 `manual_seed` 精确桶的请求 MUST 标记 **Affinity source** 为 `manual`；自动精确桶标记 `exact`；fresh 标记 `fresh`；故障接管标记 `fault_failover`；临时失败切换标记 `temporary_failover`；功能关闭标记 `disabled`。
 - 客户端取消 MUST 立即停止后续尝试并释放本次请求占用的资源；MUST NOT 改写绑定或记录迁移失败。
 - Inputs: 绑定目标资格、尝试结果、客户端状态。
 - Outputs: 故障接管、临时失败或绑定不变的终态。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-007 — Core 亲和缓存
 
@@ -115,7 +115,7 @@
 - 配置应用导致 `affinity_manual_epoch` 变化时，**Core** MUST 清空整个 **Affinity cache**，并从下一次请求起重新回源。
 - Inputs: 请求亲和键、内部 resolve/observe 响应、失效推送、配置 epoch。
 - Outputs: 有界、可淘汰、可整体失效的本地绑定视图。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-008 — Resolve 与 Observe 协议
 
@@ -130,7 +130,7 @@
 - 控制面 MUST 对 `last_used_at` 写入做节流：同一行至多每小时更新一次；节流不得阻止绑定创建、替换或确认。
 - Inputs: resolve/observe 请求、绑定表、**Binding epoch**。
 - Outputs: 绑定快照、CAS 结果或 correction。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-009 — 预热
 
@@ -141,7 +141,7 @@
 - 配置 epoch 在预热过程中变化时 MUST 放弃本次预热并从新 epoch 重试。
 - Inputs: 配置状态、控制面快照端点、缓存容量。
 - Outputs: 预热后的本地缓存或明确的部分/失败状态。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-010 — 失效与收敛
 
@@ -152,7 +152,7 @@
 - 任一收敛路径生效后，MUST NOT 允许旧观察复活已清除或已改绑的绑定。
 - Inputs: 人工操作、失效推送、配置 epoch、observe 结果。
 - Outputs: 有界收敛的 core 缓存与不被旧请求覆盖的绑定。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-011 — 控制面降级
 
@@ -162,7 +162,7 @@
 - 控制面恢复后，**Core** MUST 通过预热与下一次 resolve/observe 重新收敛。
 - Inputs: 内部 API 可用性、超时、队列容量。
 - Outputs: 请求继续、绑定事实不伪造、恢复后可收敛。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-012 — 保留与清理
 
@@ -174,7 +174,7 @@
 - 删除上游 MUST 级联或阻塞其绑定；不得留下指向不存在上游的 fallback 或精确桶。
 - Inputs: 绑定表、保留策略、上游删除。
 - Outputs: 有界增长的绑定表与一致的引用。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-013 — 功能开关与能力协商
 
@@ -187,7 +187,7 @@
 - 旧 core 未声明能力时 MUST 继续服务；控制面 MUST 对其下发 `false`，且 MUST NOT 因亲和阻塞发布或权重切换。
 - Inputs: 功能状态、core 能力声明、配置快照。
 - Outputs: 一致的启用/关闭行为与可渐进升级的混跑。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-014 — 用量观测
 
@@ -201,7 +201,7 @@
 - 日志、指标、审计与 demo 数据 MUST NOT 记录请求/响应正文、密钥、下游 Key 明文、真实上游地址或原始亲和键；亲和日志与审计使用指纹，界面可复用既有 Live 会话标识。
 - Inputs: 请求终态、绑定状态、缓存统计。
 - Outputs: 可解释每次请求亲和来源的持久字段、界面读数与指标。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-015 — Live 会话人工控制
 
@@ -214,7 +214,7 @@
 - 页面 MUST NOT 提供批量绑定、独立事件页、历史对话搜索或跨会话列表。
 - Inputs: Live 会话身份、绑定 API、管理员确认。
 - Outputs: 单会话的可读亲和状态与人工操作入口。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-016 — 安全与边界
 
@@ -225,7 +225,7 @@
 - 功能 MUST NOT 改变候选资格、Key 权限、模型解析、计费、用量归因、重试预算或出站代理选择；它只改变候选尝试顺序与绑定事实。
 - Inputs: 内部与管理请求、审计写入。
 - Outputs: 受限的数据面访问与可追溯的人工操作。
-- covers: `../../prd.md#fr-30-会话亲和`
+- covers: `../../prd.md#fr-31-会话亲和`
 
 ## Verification
 

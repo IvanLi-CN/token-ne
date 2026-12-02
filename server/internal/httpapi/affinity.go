@@ -7,17 +7,23 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
 func registerAffinity(m *http.ServeMux, a *API) {
 	if _, ok := a.repo.(store.AffinityAdmin); !ok {
+		registerUnavailable(m, a,
+			"GET /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}",
+			"PUT /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback",
+			"DELETE /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback",
+			"POST /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/reset")
 		return
 	}
 	m.HandleFunc("GET /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}", a.protect(a.affinityDetail))
-	m.HandleFunc("PUT /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", a.protect(a.requireFeature("routing.conversation_affinity", a.bindAffinityFallback)))
-	m.HandleFunc("DELETE /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", a.protect(a.requireFeature("routing.conversation_affinity", a.clearAffinityFallback)))
-	m.HandleFunc("POST /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/reset", a.protect(a.requireFeature("routing.conversation_affinity", a.resetAffinity)))
+	m.HandleFunc("PUT /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", a.protect(a.requireFeature(features.ConversationAffinity, a.bindAffinityFallback)))
+	m.HandleFunc("DELETE /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", a.protect(a.requireFeature(features.ConversationAffinity, a.clearAffinityFallback)))
+	m.HandleFunc("POST /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/reset", a.protect(a.requireFeature(features.ConversationAffinity, a.resetAffinity)))
 }
 
 func (a *API) invalidateAffinity(ctx context.Context, key store.AffinityKey, clearAll bool) {

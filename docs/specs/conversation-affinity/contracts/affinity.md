@@ -64,24 +64,24 @@ create index conversation_affinity_bindings_last_used
 
 ### 1.4 `conversation_affinity_observations`
 
-observe 幂等账本，每个 `(instance_id, request_id)` 一行；不是历史记录。
+observe 幂等账本，每个 `(instance_id, observation_id)` 一行；`observation_id` 由输入 `(instance_id, request_id)` 派生；不是历史记录。
 
 ```sql
 create table conversation_affinity_observations (
   instance_id uuid not null,
-  request_id uuid not null,
+  observation_id uuid not null,
   result jsonb not null,
   created_at timestamptz not null default now(),
-  primary key (instance_id, request_id)
+  primary key (instance_id, observation_id)
 );
 
 create index conversation_affinity_observations_created
   on conversation_affinity_observations (created_at);
 ```
 
-控制面 MUST 定期删除早于 7 天的 observation；该窗口足以覆盖异步 observe 的重试与重复上报。
+控制面 MUST 定期删除早于 7 天的 observation；该窗口足以覆盖异步 observe 的重试与重复上报。无 fallback 且无精确桶的 epoch 行 MUST 在 37 天后清理，保留窗口覆盖 observation 重试。
 
-输入的 `request_id` 是 1–128 字符的不透明幂等标识；存储层用 `(instance_id, request_id)` 派生 UUID 主键，因此客户端关联 ID 的形状不影响去重。
+输入的 `request_id` 是 1–128 字符的不透明幂等标识；存储层用 `(instance_id, request_id)` 派生 `observation_id` UUID 主键，因此客户端关联 ID 的形状不影响去重。
 
 `requested_model` 只供展示与审计，不参与匹配。删除上游受 `on delete restrict` 约束：管理端 MUST 在同一事务内先删除该上游的 `automatic` 精确桶；存在 fallback 或 `manual_seed` 精确桶时 MUST 返回 `409`，要求操作者先清除或改绑，不产生悬空引用。
 
@@ -377,7 +377,7 @@ fingerprint_v1(downstream_key_id, prompt_cache_key) =
 
 - 缓存条目键：`(downstream_key_id, prompt_cache_key, resolved_model_id)`；每个条目保存 epoch、fallback 与该模型的精确桶。一个会话可有多个模型条目。
 - resolve 结果只替换 fallback、epoch 与本次 `resolved_model_id` 的条目；`stale_epoch` 或 `clear_all` 才清空该亲和键下所有模型条目。
-- 容量：默认 10,000 个会话-模型条目或 16 MiB，按插入/访问顺序 LRU 淘汰。
-- 负缓存：按 `(downstream_key_id, prompt_cache_key, resolved_model_id)` 缓存“无精确桶”结果 60 秒；`stale_epoch`、`generation_conflict` 与 correction 必须立即覆盖或删除缓存项。
+- 容量：默认 10,000 个会话-模型条目或 16 MiB，按插入/访问顺序 LRU 淘汰；人工 fallback 与 `manual_seed` 精确桶标记为 pinned，LRU 先淘汰自动精确桶，pinned 超预算时计数并保留最近使用项，其他项由下一次 resolve 回源。
+- 负缓存：按 `(downstream_key_id, prompt_cache_key, resolved_model_id)` 缓存“既无 fallback 也无精确桶”的结果 60 秒；带 fallback 的条目不设固定 TTL，只由 LRU、失效或 epoch 清理；`stale_epoch`、`generation_conflict` 与 correction 必须立即覆盖或删除缓存项。
 - 不落盘、不写 spool、不进入配置快照。
 - 功能关闭时保留内容但不读取、不更新、不预热。

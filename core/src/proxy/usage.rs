@@ -147,7 +147,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         core_instance: instance.into(),
         downstream_key_id: f.downstream_key_id.clone(),
         prompt_cache_key: f.prompt_cache_key.clone(),
-        affinity_epoch: f.affinity_epoch,
+        affinity_epoch: affinity.then_some(f.affinity_epoch).flatten(),
         affinity_generation: affinity.then_some(f.affinity_generation).flatten(),
         affinity_source,
         affinity_upstream_id: affinity.then(|| f.affinity_upstream_id.clone()).flatten(),

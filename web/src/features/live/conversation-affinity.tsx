@@ -274,7 +274,7 @@ export function ConversationAffinityDialog({
               <section className="space-y-3">
                 <h3 className="text-base">手动修复</h3>
                 <p className="muted text-xs">
-                  手动归属会提升会话纪元，现有 exact 绑定保持当前上游，旧核心缓存随后失效。
+                  手动归属会提升会话纪元，并把该对话所有模型的精确桶改绑到所选上游，旧核心缓存随后失效。
                 </p>
                 <Select
                   label="目标上游"

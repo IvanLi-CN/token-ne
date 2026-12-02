@@ -59,7 +59,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 路由规则只能指向系统模型，不能直接指向裸上游模型名。
 - 上游策略按全局 Model ID 使用完整字符串 Glob；deny 命中优先于 allow，未命中时使用 `default_action`，策略不创建绑定。
 - 有效名称：绑定的 `upstream_model_id`（必填），这是唯一的命名转换层；系统模型上不存在第二层映射。
-- 候选必须同时满足 `upstream.enabled`、`upstream_models.enabled`、路由上游限制（如果有）和上游策略。未启用会话亲和或请求没有亲和键时按 `upstream_id`、`upstream_model_id` 升序逐个尝试；启用亲和且有亲和键时，有绑定先尝试绑定目标（自动精确桶失败后按 Affinity rank 尝试剩余候选；人工 fallback/manual_seed 目标不可路由或仍在候选但本次尝试失败时返回失败/`503`，不切换其他候选、不改写绑定），没有绑定按 Affinity rank 做 fresh 分配。
+- 候选必须同时满足 `upstream.enabled`、`upstream_models.enabled`、路由上游限制（如果有）和上游策略。未启用会话亲和或请求没有亲和键时按 `upstream_id`、`upstream_model_id` 升序逐个尝试；启用亲和且有亲和键时，有绑定先尝试绑定目标（自动精确桶失败后按 Affinity rank 尝试剩余候选；人工 fallback/manual_seed 目标不可路由时返回 `503 no_upstream_available`，目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不改写绑定），没有绑定按 Affinity rank 做 fresh 分配。
 - 模型启用但没有正权重候选时，配置仍可发布，但 `/v1/models` 隐藏，请求返回 `503 no_upstream_available` 并告警。
 
 ## 上游模型目录与策略 API
@@ -138,7 +138,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 - 第二期用量事实同时保留 `requested_model`、`resolved_model`、`upstream_model`、`upstream_id`、`price_revision_id`，以及产生终态那一次尝试的 `egress_mode` 和 `egress_proxy_id`。
 - 用量事实同时保留可选 `prompt_cache_key`，用于实时会话聚合与会话亲和键；去除首尾空白、空串归一化为 `null`、超长截断到 256 字符。它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
-- 用量事实保留可选 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；`affinity_upstream_id` 是首次尝试的绑定目标，不是终态上游。字段全空表示无亲和键或旧核心事件。
+- 用量事实保留可选 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；`affinity_upstream_id` 是首次尝试的绑定目标，不是终态上游。字段全空表示功能开启时无亲和键或旧核心事件；功能关闭时 chat/responses 为 `disabled`。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 缺失或已不在当前配置中时，费用模型归属回退 `requested_model` 并告警；不得因此丢弃事件。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。

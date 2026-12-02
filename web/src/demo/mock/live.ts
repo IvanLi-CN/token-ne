@@ -670,10 +670,19 @@ function unavailableTopic(preset: string, name: string): boolean {
  * every topic is synthetic. Unknown topics fail closed with `unavailable`; the
  * mock never falls back to the real network.
  */
+function seedKey(state: DemoState): string {
+  return `${state.scene}|${state.preset}|${state.dataVersion}|${state.share.persona}|${state.share.network}|${state.share.data}`;
+}
+
 export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
   let active: LiveStreamHandle | null = null;
-  // A preset switch must reseed the channel without waiting for a stale timer.
+  let seed = seedKey(runtime.state);
+  // Only fixture rebuilds and scene/preset/share changes reseed the channel.
+  // Simulated mutations notify subscribers too, but must not freeze the stream.
   runtime.subscribe(() => {
+    const next = seedKey(runtime.state);
+    if (next === seed) return;
+    seed = next;
     active?.close();
     active = null;
   });
@@ -753,7 +762,8 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         const at = Date.now();
         const latest = makeRecords(runtime.state, at, 1, recordSequence++)[0];
         fixture.records = [latest, ...fixture.records].slice(0, 200);
-        frame("live.active", "live", makeActive(fixture.records, at, preset === "empty"));
+        fixture.active = makeActive(fixture.records, at, preset === "empty");
+        frame("live.active", "live", fixture.active);
         frame("live.system", "live", makeSystem(runtime.state, at, preset));
         schedule(tick, 2_000);
       };
@@ -783,7 +793,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
             summaryRange,
             at,
             empty,
-            empty ? 0 : 6,
+            empty ? 0 : fixture.active.records.length,
             empty ? 0 : fixture.active.records.filter((record) => record.prompt_cache_key).length,
           ),
         );

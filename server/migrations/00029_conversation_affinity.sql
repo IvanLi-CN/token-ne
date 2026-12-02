@@ -42,10 +42,10 @@ create table conversation_affinity_bindings (
 
 create table conversation_affinity_observations (
   instance_id uuid not null,
-  request_id uuid not null,
+  observation_id uuid not null,
   result jsonb not null,
   created_at timestamptz not null default now(),
-  primary key (instance_id, request_id)
+  primary key (instance_id, observation_id)
 );
 
 create index conversation_affinity_bindings_upstream

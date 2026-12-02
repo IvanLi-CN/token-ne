@@ -44,3 +44,20 @@ func TestCreateModelAllowsRoutePatternName(t *testing.T) {
 		t.Fatal("model named by a route pattern was not created")
 	}
 }
+
+func TestAffinityReferenceDetailsUseFingerprint(t *testing.T) {
+	key := "00000000-0000-0000-0000-000000000001"
+	prompt := "conversation-secret"
+	details := referenceDetails([]store.Reference{{
+		Kind: "affinity_manual", ID: key, PromptCacheKey: prompt,
+	}})
+	if len(details) != 1 {
+		t.Fatalf("details = %+v", details)
+	}
+	if strings.Contains(details[0].Reason, prompt) {
+		t.Fatalf("raw prompt cache key leaked: %s", details[0].Reason)
+	}
+	if !strings.Contains(details[0].Reason, store.AffinityFingerprint(key, prompt)) {
+		t.Fatalf("missing fingerprint: %s", details[0].Reason)
+	}
+}

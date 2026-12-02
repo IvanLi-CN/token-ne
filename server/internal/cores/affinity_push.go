@@ -26,6 +26,8 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 	if !ok || r.Pool == nil && r.DB == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
 	var epoch int64
 	err := r.database().QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&epoch)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -66,8 +68,6 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 	if len(addresses) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
 	var wait sync.WaitGroup
 	var failed atomic.Bool
 	for _, address := range addresses {

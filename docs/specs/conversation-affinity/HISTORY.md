@@ -5,7 +5,7 @@
 ## Lifecycle / Compatibility
 
 - 新增主题，`Lifecycle=active`。
-- 主版本兼容：配置快照只新增可空字段，不改变 `config_schema_version`；旧 core 忽略新字段，新 core 在能力缺失时回退原有稳定候选顺序。
+- 主版本兼容：配置快照只新增可缺省字段，不改变 `config_schema_version`；旧 core 忽略新字段，新 core 在能力缺失时回退原有稳定候选顺序。
 - 数据兼容：新增四张亲和表（含 observe 幂等表）与 `usage_events` 四个可空列；不迁移历史用量为绑定，不回填旧请求。
 - 发布兼容：控制面只对声明 `conversation_affinity` 的实例下发 `true`；滚动升级期间允许新旧核心混跑。
 

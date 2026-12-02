@@ -265,7 +265,7 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 	// forcing clients or cores to expose UUID-shaped correlation IDs.
 	observationID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(o.InstanceID+"\x00"+o.RequestID)).String()
 	var previous []byte
-	e = s.Pool.QueryRow(ctx, `select result from conversation_affinity_observations where instance_id=$1 and request_id=$2`, o.InstanceID, observationID).Scan(&previous)
+	e = s.Pool.QueryRow(ctx, `select result from conversation_affinity_observations where instance_id=$1 and observation_id=$2`, o.InstanceID, observationID).Scan(&previous)
 	if e == nil {
 		var result AffinityObserveResult
 		return result, json.Unmarshal(previous, &result)
@@ -293,13 +293,13 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 			return AffinityObserveResult{}, e
 		}
 		raw, _ := json.Marshal(result)
-		tag, e := tx.Exec(ctx, `insert into conversation_affinity_observations(instance_id,request_id,result) values($1,$2,$3::jsonb) on conflict do nothing`, o.InstanceID, observationID, raw)
+		tag, e := tx.Exec(ctx, `insert into conversation_affinity_observations(instance_id,observation_id,result) values($1,$2,$3::jsonb) on conflict do nothing`, o.InstanceID, observationID, raw)
 		if e != nil {
 			return AffinityObserveResult{}, e
 		}
 		if tag.RowsAffected() == 0 {
 			var first []byte
-			if e := tx.QueryRow(ctx, `select result from conversation_affinity_observations where instance_id=$1 and request_id=$2`, o.InstanceID, observationID).Scan(&first); e != nil {
+			if e := tx.QueryRow(ctx, `select result from conversation_affinity_observations where instance_id=$1 and observation_id=$2`, o.InstanceID, observationID).Scan(&first); e != nil {
 				return AffinityObserveResult{}, e
 			}
 			var existing AffinityObserveResult
@@ -364,6 +364,10 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 		case o.ObservedGeneration == nil:
 			if exact.UpstreamID != o.UpstreamID {
 				return finish("generation_conflict")
+			}
+			if _, e = tx.Exec(ctx, `update conversation_affinity_bindings set last_used_at=now()
+ where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3 and last_used_at < now() - interval '1 hour'`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID); e != nil {
+				return AffinityObserveResult{}, e
 			}
 			result.Applied = true
 			return finish("confirmed")
@@ -431,6 +435,7 @@ func (s *Store) AffinitySnapshot(ctx context.Context, cursor string, limit int) 
  coalesce(f.upstream_id::text,'') as upstream_id,coalesce(u.name,'') as upstream_name,
  coalesce(f.updated_at,e.updated_at) as updated_at,
  coalesce(max(b.last_used_at),e.updated_at) as last_used,
+ coalesce(bool_or(b.downstream_key_id is not null),false) as has_binding,
  (f.upstream_id is not null or coalesce(bool_or(b.source='manual_seed'),false)) as manual
  from conversation_affinity_epochs e
  left join conversation_affinity_fallbacks f on f.downstream_key_id=e.downstream_key_id and f.prompt_cache_key=e.prompt_cache_key
@@ -440,9 +445,21 @@ func (s *Store) AffinitySnapshot(ctx context.Context, cursor string, limit int) 
 )
 select downstream_key_id,prompt_cache_key,epoch,upstream_id,upstream_name,updated_at,last_used,manual
 from keys
-where $1::bool is null
-   or (manual < $1)
-   or (manual = $1 and (last_used < $2 or (last_used = $2 and (downstream_key_id::uuid, prompt_cache_key) > ($3::uuid,$4))))
+where (upstream_id <> '' or has_binding)
+  and (
+    $1::bool is null
+    or manual < $1
+    or (
+      manual = $1
+      and (
+        last_used < $2
+        or (
+          last_used = $2
+          and (downstream_key_id::uuid, prompt_cache_key) > ($3::uuid, $4)
+        )
+      )
+    )
+  )
 order by manual desc,last_used desc,downstream_key_id,prompt_cache_key
 limit $5`, boolCursor(cursor, c.Manual), c.LastUsed, uuidCursor(c.Key), c.Prompt, limit+1)
 	if e != nil {
@@ -759,5 +776,19 @@ func (s *Store) PruneAffinity(ctx context.Context, now time.Time, limit int) (in
 	if e != nil {
 		return 0, e
 	}
-	return obs.RowsAffected() + tag.RowsAffected(), nil
+	// Epoch rows are fencing state, not history. Keep them long enough to
+	// reject observations retried after the 7-day ledger window, then remove
+	// rows that no longer own a fallback or an exact binding.
+	epochs, e := s.Pool.Exec(ctx, `delete from conversation_affinity_epochs where ctid in (
+ select e.ctid from conversation_affinity_epochs e
+ where e.updated_at < $1
+   and not exists (select 1 from conversation_affinity_fallbacks f
+     where f.downstream_key_id=e.downstream_key_id and f.prompt_cache_key=e.prompt_cache_key)
+   and not exists (select 1 from conversation_affinity_bindings b
+     where b.downstream_key_id=e.downstream_key_id and b.prompt_cache_key=e.prompt_cache_key)
+ order by e.updated_at limit $2 for update skip locked)`, now.Add(-37*24*time.Hour), limit)
+	if e != nil {
+		return 0, e
+	}
+	return obs.RowsAffected() + tag.RowsAffected() + epochs.RowsAffected(), nil
 }

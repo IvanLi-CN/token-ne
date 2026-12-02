@@ -105,6 +105,18 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	if e != nil || resolved.Epoch != 0 || resolved.Exact == nil || resolved.Exact.UpstreamID != upstreamA || resolved.Fallback != nil {
 		t.Fatalf("resolve: %+v %v", resolved, e)
 	}
+	replaceInstance, replaceRequest := uuid.NewString(), uuid.NewString()
+	instances = append(instances, replaceInstance)
+	replaced, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: replaceInstance, RequestID: replaceRequest, DownstreamKeyID: keyID,
+		PromptCacheKey: "conv", ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamB, ObservedEpoch: 0, ObservedGeneration: &created.Exact.Generation,
+		AffinitySource: "fault_failover", CompleteSuccess: true,
+	})
+	if e != nil || !replaced.Applied || replaced.Reason != "replaced" || replaced.Exact == nil ||
+		replaced.Exact.UpstreamID != upstreamB || replaced.Exact.Generation != created.Exact.Generation+1 {
+		t.Fatalf("automatic replacement: %+v %v", replaced, e)
+	}
 	bound, e := s.BindAffinityFallback(ctx, keyID, "conv", upstreamB, Audit{Actor: "admin", Action: "affinity.bind", Payload: []byte(`{}`)})
 	if e != nil || bound.Epoch != 1 || bound.Fallback == nil || bound.Fallback.UpstreamID != upstreamB ||
 		len(bound.Bindings) != 1 || bound.Bindings[0].Source != "manual_seed" || bound.Bindings[0].UpstreamID != upstreamB {
@@ -149,6 +161,23 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	if !found {
 		t.Fatalf("snapshot did not include the binding: %+v", page)
 	}
+	pageInstance, pageRequest := uuid.NewString(), uuid.NewString()
+	instances = append(instances, pageInstance)
+	if _, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: pageInstance, RequestID: pageRequest, DownstreamKeyID: keyID,
+		PromptCacheKey: "conv-2", ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
+	}); e != nil {
+		t.Fatal(e)
+	}
+	first, e := s.AffinitySnapshot(ctx, "", 1)
+	if e != nil || len(first.Keys) != 1 || first.NextCursor == "" {
+		t.Fatalf("first snapshot page: %+v %v", first, e)
+	}
+	second, e := s.AffinitySnapshot(ctx, first.NextCursor, 1)
+	if e != nil || len(second.Keys) != 1 || second.Keys[0].AffinityKey == first.Keys[0].AffinityKey {
+		t.Fatalf("second snapshot page: %+v %v", second, e)
+	}
 	reset, e := s.ResetAffinity(ctx, keyID, "conv", Audit{Actor: "admin", Action: "affinity.reset", Payload: []byte(`{}`)})
 	if e != nil {
 		t.Fatal(e)
@@ -159,5 +188,15 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	detail, e := s.AffinityDetail(ctx, keyID, "conv")
 	if e != nil || detail.Epoch != cleared.Epoch+1 || detail.Fallback != nil || len(detail.Bindings) != 0 {
 		t.Fatalf("reset detail: %+v %v", detail, e)
+	}
+	if _, e := s.Pool.Exec(ctx, `update conversation_affinity_epochs set updated_at=now()-interval '38 days' where downstream_key_id=$1 and prompt_cache_key='conv'`, keyID); e != nil {
+		t.Fatal(e)
+	}
+	if n, e := s.PruneAffinity(ctx, time.Now(), 1000); e != nil || n == 0 {
+		t.Fatalf("prune epoch row: %d %v", n, e)
+	}
+	var epochs int
+	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key='conv'`, keyID).Scan(&epochs); e != nil || epochs != 0 {
+		t.Fatalf("epoch row survived prune: %d %v", epochs, e)
 	}
 }

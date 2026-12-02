@@ -207,17 +207,23 @@ func (s *Store) SaveModel(ctx context.Context, m Model, create bool, a Audit) (M
 }
 
 // Reference is one stored row that still points at an entity scheduled for
-// deletion. Kind names the referencing collection: capability, route_rule or
-// price_override.
+// deletion. Kind names the referencing collection: capability, route_rule,
+// price_override or affinity_manual.
 type Reference struct {
 	Kind string
 	ID   string
 	// UpstreamModelID names the binding side of a capability reference.
 	UpstreamModelID string
+	// PromptCacheKey is only set for affinity references; Label renders its
+	// fingerprint so conflict details never expose the raw conversation key.
+	PromptCacheKey string
 }
 
 // Label renders the reference for conflict details.
 func (r Reference) Label() string {
+	if r.Kind == "affinity_manual" {
+		return AffinityFingerprint(r.ID, r.PromptCacheKey)
+	}
 	if r.UpstreamModelID != "" {
 		return r.UpstreamModelID
 	}
@@ -241,17 +247,17 @@ func deletionReferences(ctx context.Context, tx pgx.Tx, kind, id string) ([]Refe
 	var query string
 	switch kind {
 	case "model":
-		query = `select kind,id,upstream_model_id from (
- select 'capability' as kind, upstream_id::text as id, upstream_model_id from upstream_models where model_id=$1
- union all select 'route_rule', id::text, '' from model_route_rules where target_model_id=$1
- union all select 'price_override', upstream_id::text, '' from model_prices where model_id=$1
+		query = `select distinct kind,id,upstream_model_id,prompt_cache_key from (
+ select 'capability' as kind, upstream_id::text as id, upstream_model_id, '' as prompt_cache_key from upstream_models where model_id=$1
+ union all select 'route_rule', id::text, '', '' from model_route_rules where target_model_id=$1
+ union all select 'price_override', upstream_id::text, '', '' from model_prices where model_id=$1
 ) r order by kind,id`
 	case "upstream":
-		query = `select kind,id,'' from (
- select 'route_rule' as kind, id::text as id from model_route_rules where upstream_id=$1
- union all select 'price_override', model_id from model_prices where upstream_id=$1
- union all select distinct 'affinity_manual', downstream_key_id::text || '/' || prompt_cache_key from conversation_affinity_fallbacks where upstream_id=$1
- union all select distinct 'affinity_manual', downstream_key_id::text || '/' || prompt_cache_key from conversation_affinity_bindings where upstream_id=$1 and source='manual_seed'
+		query = `select distinct kind,id,upstream_model_id,prompt_cache_key from (
+ select 'route_rule' as kind, id::text as id, '' as upstream_model_id, '' as prompt_cache_key from model_route_rules where upstream_id=$1
+ union all select 'price_override', model_id, '', '' from model_prices where upstream_id=$1
+ union all select 'affinity_manual', downstream_key_id::text, '', prompt_cache_key from conversation_affinity_fallbacks where upstream_id=$1
+ union all select 'affinity_manual', downstream_key_id::text, '', prompt_cache_key from conversation_affinity_bindings where upstream_id=$1 and source='manual_seed'
 ) r order by kind,id`
 	default:
 		return nil, nil
@@ -264,7 +270,7 @@ func deletionReferences(ctx context.Context, tx pgx.Tx, kind, id string) ([]Refe
 	refs := []Reference{}
 	for rows.Next() {
 		var ref Reference
-		if err = rows.Scan(&ref.Kind, &ref.ID, &ref.UpstreamModelID); err != nil {
+		if err = rows.Scan(&ref.Kind, &ref.ID, &ref.UpstreamModelID, &ref.PromptCacheKey); err != nil {
 			return nil, err
 		}
 		refs = append(refs, ref)
