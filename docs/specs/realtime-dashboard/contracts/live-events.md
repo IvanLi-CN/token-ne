@@ -77,7 +77,7 @@ Accept: text/event-stream
 
 控制面可能在消失且尚未终态的记录上加 `unknown:true`，表示 5 秒宽限期内状态未知；core 从不发送该字段。
 
-`RequestSummary` 与现有 `GET /api/requests` 行一致，并带 `prompt_cache_key`、只读的 `upstream_name`（目录显示名；导入历史或已删除上游为 `null`）、`downstream_key_id`/`downstream_key_name`（下游 Key；Key 已删除时为 `null`）、`source`（`gateway` 或 `import`）、`total_tokens` 与 `cost_usd`。`Conversation`：
+`RequestSummary` 与现有 `GET /api/requests` 行一致，并带 `prompt_cache_key`、只读的 `upstream_name`（目录显示名；导入历史或已删除上游为 `null`）、`downstream_key_id`/`downstream_key_name`（下游 Key；Key 已删除时为 `null`）、`source`（`gateway` 表示实时上报；历史导入为 `<source-prefix>-<源标识>`）、`total_tokens` 与 `cost_usd`。`Conversation`：
 
 ```json
 {
