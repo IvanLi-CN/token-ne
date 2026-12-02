@@ -63,8 +63,10 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
 		for _, id := range picked {
+			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id=$1", id)
 			_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", id)
 		}
+		_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id like 'price-install-%'")
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id like 'price-install-%'")
 	})
 	audit := Audit{Actor: "tester", Action: "price.source.install", Payload: []byte(`{}`)}
@@ -118,6 +120,9 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 		defer cleanupCancel()
 		if _, err := s.Pool.Exec(cleanupCtx, "delete from model_route_rules where pattern=$1", freeTarget); err != nil {
 			t.Logf("cleanup route rule %q: %v", freeTarget, err)
+		}
+		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id=$1", freeTarget); err != nil {
+			t.Logf("cleanup installed timeline %q: %v", freeTarget, err)
 		}
 		if _, err := s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", freeTarget); err != nil {
 			t.Logf("cleanup installed model %q: %v", freeTarget, err)

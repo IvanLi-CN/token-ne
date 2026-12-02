@@ -26,6 +26,7 @@ func dropPriceTargets(ctx context.Context, s *Store, models []string, upstreams 
 		{"delete from model_prices where model_id=any($1::text[])", []any{models}},
 		{"delete from upstream_models where model_id=any($1::text[])", []any{models}},
 		{"delete from upstreams where id=any($1::text[]::uuid[])", []any{upstreams}},
+		{"delete from price_timelines where model_id=any($1::text[])", []any{models}},
 		{"delete from models where model_id=any($1::text[])", []any{models}},
 		{"delete from price_revisions where model_id=any($1::text[])", []any{models}},
 		{"delete from price_sync_runs where source_id='builtin'", nil},

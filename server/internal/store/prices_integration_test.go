@@ -55,6 +55,7 @@ func cleanPriceState(t *testing.T, ctx context.Context, s *Store, models []strin
 		}{
 			{"delete from usage_events where core_instance=$1", []any{instance}},
 			{"delete from model_prices where model_id=any($1::text[])", []any{models}},
+			{"delete from price_timelines where model_id=any($1::text[])", []any{models}},
 			{"delete from models where model_id=any($1::text[])", []any{models}},
 			{"delete from price_revisions where model_id=any($1::text[])", []any{models}},
 			{"delete from upstreams where id=any($1::text[]::uuid[])", []any{upstreams}},
@@ -215,6 +216,7 @@ func TestGlobalPriceRevisionsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		_, _ = s.Pool.Exec(context.Background(), "delete from price_timelines where model_id=$1", "p6-other-"+suffix)
 		_, _ = s.Pool.Exec(context.Background(), "delete from price_revisions where model_id=$1", "p6-other-"+suffix)
 	})
 	_, err = s.Pool.Exec(ctx, "update models set billing_revision_id=$2 where model_id=$1", modelID, revisionForOther)

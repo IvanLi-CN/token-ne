@@ -38,6 +38,7 @@ func TestUpstreamPoliciesIntegration(t *testing.T) {
 			{"delete from model_route_rules where target_model_id = any($1::text[])", models},
 			{"delete from upstream_model_policies where upstream_id = any($1::uuid[])", upstreams},
 			{"delete from upstream_models where upstream_id = any($1::uuid[])", upstreams},
+			{"delete from price_timelines where model_id = any($1::text[])", models},
 			{"delete from models where model_id = any($1::text[])", models},
 			{"delete from upstreams where id = any($1::uuid[])", upstreams},
 		} {

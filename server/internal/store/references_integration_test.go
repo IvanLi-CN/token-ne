@@ -36,6 +36,7 @@ func TestDeleteReportsReferencesIntegration(t *testing.T) {
 		for _, statement := range []string{
 			"delete from model_route_rules where id='" + routeID + "'",
 			"delete from model_prices where model_id='" + modelID + "'",
+			"delete from price_timelines where model_id='" + modelID + "'",
 			"delete from upstream_models where model_id='" + modelID + "'",
 			"delete from models where model_id='" + modelID + "'",
 			"delete from price_revisions where model_id='" + modelID + "'",
@@ -142,6 +143,7 @@ func TestModelCreateIgnoresRoutePatternsIntegration(t *testing.T) {
 		// also leaks a row into every later run on a shared test database.
 		for _, step := range []string{
 			"delete from model_route_rules where id='" + routeID + "'",
+			"delete from price_timelines where model_id in ('" + target + "','" + alias + "')",
 			"delete from models where model_id in ('" + target + "','" + alias + "')",
 			"delete from price_revisions where model_id in ('" + target + "','" + alias + "')",
 		} {
