@@ -132,7 +132,7 @@ func TestScheduledTaskDueClaimAndFencingIntegration(t *testing.T) {
 	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, nil, &stale, f.audit); !errors.Is(e, ErrLeaseLost) {
 		t.Fatalf("stale finish = %v, want ErrLeaseLost", e)
 	}
-	next := time.Now().Add(time.Hour)
+	next := time.Now().Add(time.Hour).Truncate(time.Microsecond)
 	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, &next, claimed.LastStartedAt, f.audit); e != nil {
 		t.Fatalf("owner finish: %v", e)
 	}
