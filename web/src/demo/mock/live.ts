@@ -81,10 +81,20 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
     const outcome = outcomes[index % outcomes.length];
     const model = models[index % models.length];
     const upstream = upstreams[index % Math.max(1, upstreams.length)];
-    const key = keys[index % Math.max(1, keys.length)];
+    const key = keys[recordId % Math.max(1, keys.length)];
     const success = outcome === "success";
     const tokens = success ? 320 + ((index * 97) % 2_100) : null;
     const cost = tokens === null ? null : tokens * 0.0000021;
+    const affinitySource: LiveRecord["affinity_source"] =
+      recordId % 4 === 0
+        ? null
+        : recordId % 4 === 1
+          ? "exact"
+          : recordId % 4 === 2
+            ? "manual"
+            : "fresh";
+    const affinityGeneration =
+      affinitySource === "exact" || affinitySource === "manual" ? 1 + (recordId % 3) : null;
     return {
       event_id: fixtureId("live-event", recordId),
       request_id: fixtureId("live-request", recordId),
@@ -100,6 +110,11 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       source: instance?.id ?? fixtureId("core", 0),
       egress_mode: upstream?.egress_proxy_id ? "proxy" : "direct",
       egress_proxy_id: upstream?.egress_proxy_id ?? null,
+      affinity_source: affinitySource,
+      affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
+      affinity_generation: affinityGeneration,
+      affinity_upstream_id:
+        affinitySource === "exact" || affinitySource === "manual" ? (upstream?.id ?? null) : null,
       stream: index % 3 !== 0,
       http_status: success
         ? 200
@@ -762,7 +777,11 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         const at = Date.now();
         const latest = makeRecords(runtime.state, at, 1, recordSequence++)[0];
         fixture.records = [latest, ...fixture.records].slice(0, 200);
-        fixture.active = makeActive(fixture.records, at, preset === "empty");
+        fixture.active = makeActive(
+          fixture.records,
+          at,
+          preset === "empty" || preset === "core-unreachable",
+        );
         frame("live.active", "live", fixture.active);
         frame("live.system", "live", makeSystem(runtime.state, at, preset));
         schedule(tick, 2_000);

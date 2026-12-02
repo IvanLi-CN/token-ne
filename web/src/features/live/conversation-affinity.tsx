@@ -247,7 +247,11 @@ export function ConversationAffinityDialog({
               <section>
                 <h3 className="text-base">模型级绑定</h3>
                 {(data.bindings ?? []).length === 0 ? (
-                  <p className="muted mt-2 text-sm">还没有 exact 绑定；fallback 仍可承接请求。</p>
+                  <p className="muted mt-2 text-sm">
+                    {data.fallback
+                      ? "还没有 exact 绑定；fallback 仍可承接请求。"
+                      : "还没有会话亲和；下一次成功调用可建立自动绑定。"}
+                  </p>
                 ) : (
                   <ul className="live-recent-list mt-2">
                     {(data.bindings ?? []).map((binding) => (

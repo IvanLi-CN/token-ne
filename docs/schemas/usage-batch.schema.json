@@ -335,7 +335,10 @@
             }
           },
           "then": {
-            "required": ["affinity_upstream_id"]
+            "required": ["affinity_upstream_id"],
+            "properties": {
+              "affinity_upstream_id": { "type": "string" }
+            }
           }
         }
       ]

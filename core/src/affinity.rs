@@ -660,7 +660,19 @@ impl AffinityRuntime {
                                 runtime.invalidate_key(&job.key);
                             }
                             let ttl = resolution.is_empty().then_some(EMPTY_TTL);
-                            runtime.store(job.key, resolution, ttl, epoch);
+                            // Rejections carry the server's authoritative snapshot and
+                            // must replace even a higher local generation.
+                            if matches!(
+                                response.reason.as_str(),
+                                "stale_epoch"
+                                    | "generation_conflict"
+                                    | "unknown_binding"
+                                    | "fallback_mismatch"
+                            ) {
+                                runtime.store_correction(job.key, resolution, ttl, epoch);
+                            } else {
+                                runtime.store(job.key, resolution, ttl, epoch);
+                            }
                         }
                     }
                     Ok(Err(error)) => {
@@ -778,6 +790,21 @@ impl AffinityRuntime {
         }
     }
 
+    fn store_correction(
+        &self,
+        key: AffinityKey,
+        resolution: Resolution,
+        ttl: Option<Duration>,
+        epoch: u64,
+    ) {
+        if let Ok(mut cache) = self.cache.lock() {
+            if self.manual_epoch.load(Ordering::Acquire) != epoch {
+                return;
+            }
+            cache.insert(key, resolution, ttl);
+        }
+    }
+
     fn store_prewarm(&self, key: AffinityKey, resolution: Resolution, epoch: u64) {
         let Ok(mut cache) = self.cache.lock() else {
             return;
@@ -858,6 +885,7 @@ impl AffinityRuntime {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         let mut cursor = None;
         let mut inserted = 0usize;
+        let mut epoch_baseline = None;
         for _ in 0..10 {
             if tokio::time::Instant::now() >= deadline {
                 self.finish_prewarm(started, true);
@@ -892,11 +920,14 @@ impl AffinityRuntime {
                 self.finish_prewarm(started, true);
                 return;
             };
-            let current = self.manual_epoch.load(Ordering::Acquire);
-            if current != 0 && page.manual_epoch != current {
-                self.prewarm_failures.fetch_add(1, Ordering::Relaxed);
-                self.finish_prewarm(started, true);
-                return;
+            match epoch_baseline {
+                None => epoch_baseline = Some(page.manual_epoch),
+                Some(baseline) if baseline != page.manual_epoch => {
+                    self.prewarm_failures.fetch_add(1, Ordering::Relaxed);
+                    self.finish_prewarm(started, true);
+                    return;
+                }
+                Some(_) => {}
             }
             self.set_epoch(page.manual_epoch);
             for key in page.keys {
@@ -1111,6 +1142,8 @@ mod tests {
         cache.insert(cache_key("c"), automatic("c"), None);
         assert!(cache.bytes() <= 500);
         assert!(cache.len() < 3);
+        assert!(cache.get(&cache_key("a")).is_some());
+        assert!(cache.get(&cache_key("b")).is_none());
     }
 
     #[test]
@@ -1190,6 +1223,18 @@ mod tests {
                 .cached(&cache_key("a"))
                 .and_then(|resolution| resolution.exact.map(|binding| binding.generation)),
             Some(3)
+        );
+        runtime.store_correction(
+            cache_key("a"),
+            Resolution::default(),
+            Some(std::time::Duration::from_secs(60)),
+            8,
+        );
+        assert!(
+            runtime
+                .cached(&cache_key("a"))
+                .and_then(|r| r.exact)
+                .is_none()
         );
     }
 

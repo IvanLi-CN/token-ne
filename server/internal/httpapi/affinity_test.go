@@ -131,6 +131,11 @@ func TestAffinityManagementRoutes(t *testing.T) {
 	if repo.audit.Action != "affinity.bind" || invalidatedKey.DownstreamKeyID != keyID {
 		t.Fatalf("bind side effects: audit=%+v invalidated=%+v", repo.audit, invalidated)
 	}
+	repo.bindErr = store.ErrReference
+	if w := do("PUT", path+"/fallback", `{"upstream_id":"`+uuid.NewString()+`"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("missing downstream key = %d %s", w.Code, w.Body.String())
+	}
+	repo.bindErr = nil
 	var payload map[string]any
 	if e := json.Unmarshal(repo.audit.Payload, &payload); e != nil || payload["epoch_after"] != float64(3) || payload["upstream_id"] == nil {
 		t.Fatalf("bind audit payload: %s %v", repo.audit.Payload, e)

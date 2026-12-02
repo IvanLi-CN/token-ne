@@ -52,6 +52,8 @@ create index conversation_affinity_bindings_upstream
   on conversation_affinity_bindings (upstream_id);
 create index conversation_affinity_bindings_last_used
   on conversation_affinity_bindings (last_used_at desc);
+create index conversation_affinity_epochs_updated
+  on conversation_affinity_epochs (updated_at);
 create index conversation_affinity_observations_created
   on conversation_affinity_observations (created_at);
 

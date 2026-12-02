@@ -25,7 +25,7 @@
 - **Affinity cache**（亲和缓存）：**Core** 本地有界 LRU；不是权威源。
 - **Affinity prewarm**（亲和预热）：**Core** 启动后分页读取绑定快照填充缓存的过程。
 - **Affinity fingerprint**（亲和指纹）：控制面按当前算法版本从原始亲和键算出的展示与日志标识；不参与路由匹配或缓存查找。
-- **Affinity source**（亲和来源）：一次请求终态的路由来源；无亲和键或旧事件为空，功能关闭为 `disabled`，其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。
+- **Affinity source**（亲和来源）：一次请求终态的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空，其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。
 - Interfaces: `features.conversation_affinity` 与 `affinity_manual_epoch` 配置字段、`/internal/v1/meta` 的 `conversation_affinity` 能力、内部 resolve/observe/invalidate/snapshot 端点、`usage_events.affinity_*` 列、`/api/affinity-bindings` 管理接口、Live 会话详情抽屉。
 
 ## Requirements
@@ -205,7 +205,7 @@
 
 ### REQ-AFF-015 — Live 会话人工控制
 
-- 亲和入口 MUST 仅在存在归一化 `prompt_cache_key` 与下游 Key 时可用；无 key 的会话 MUST 隐藏入口或显示只读“无亲和键”状态。
+- 亲和入口 MUST 仅在存在归一化 `prompt_cache_key` 与下游 Key 时可用；无 key 的请求 MUST NOT 进入 Live conversation 网格，因此不显示该入口。
 - Live 工作集的会话详情 MUST 提供“亲和”区域，展示该 **Affinity key** 的 fallback（目标、来源、更新时间）、各模型精确桶（目标、来源、generation、`last_used_at`）与目标上游名称。
 - 管理员 MUST 能绑定到现有上游、清除 fallback、执行完整 reset；绑定使用现有上游选择器，MUST NOT 允许输入任意 URL 或任意上游 ID。
 - 功能关闭时详情 MAY 以只读方式展示既有绑定，但 MUST 显示关闭状态，并 MUST 禁用绑定、清除与 reset 操作。

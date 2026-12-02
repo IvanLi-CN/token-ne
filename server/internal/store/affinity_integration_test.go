@@ -189,6 +189,12 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	if e != nil || detail.Epoch != cleared.Epoch+1 || detail.Fallback != nil || len(detail.Bindings) != 0 {
 		t.Fatalf("reset detail: %+v %v", detail, e)
 	}
+	if _, e := s.Pool.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key) values($1,'conv-fresh')`, keyID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.Pool.Exec(ctx, `update conversation_affinity_bindings set last_used_at=now()-interval '31 days' where downstream_key_id=$1 and prompt_cache_key='conv-2'`, keyID); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := s.Pool.Exec(ctx, `update conversation_affinity_epochs set updated_at=now()-interval '38 days' where downstream_key_id=$1 and prompt_cache_key='conv'`, keyID); e != nil {
 		t.Fatal(e)
 	}
@@ -198,5 +204,23 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	var epochs int
 	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key='conv'`, keyID).Scan(&epochs); e != nil || epochs != 0 {
 		t.Fatalf("epoch row survived prune: %d %v", epochs, e)
+	}
+	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key='conv-fresh'`, keyID).Scan(&epochs); e != nil || epochs != 1 {
+		t.Fatalf("fresh epoch pruned: %d %v", epochs, e)
+	}
+	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_bindings where downstream_key_id=$1 and prompt_cache_key='conv-2'`, keyID).Scan(&epochs); e != nil || epochs != 0 {
+		t.Fatalf("old automatic binding survived prune: %d %v", epochs, e)
+	}
+	if _, e := s.BindAffinityFallback(ctx, keyID, "conv-2", upstreamB, Audit{Actor: "admin", Action: "affinity.bind", Payload: []byte(`{}`)}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.Pool.Exec(ctx, `update conversation_affinity_bindings set last_used_at=now()-interval '31 days' where downstream_key_id=$1 and prompt_cache_key='conv-2'`, keyID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.PruneAffinity(ctx, time.Now(), 1000); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_bindings where downstream_key_id=$1 and prompt_cache_key='conv-2' and source='manual_seed'`, keyID).Scan(&epochs); e != nil || epochs != 1 {
+		t.Fatalf("manual_seed binding pruned: %d %v", epochs, e)
 	}
 }

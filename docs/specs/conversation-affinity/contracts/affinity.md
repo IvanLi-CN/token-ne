@@ -60,6 +60,8 @@ create index conversation_affinity_bindings_upstream
   on conversation_affinity_bindings (upstream_id);
 create index conversation_affinity_bindings_last_used
   on conversation_affinity_bindings (last_used_at desc);
+create index conversation_affinity_epochs_updated
+  on conversation_affinity_epochs (updated_at);
 ```
 
 ### 1.4 `conversation_affinity_observations`
@@ -105,7 +107,7 @@ create index conversation_affinity_observations_created
 }
 ```
 
-- `features.conversation_affinity`：缺失按 `false`；只有 `/internal/v1/meta` 声明 `conversation_affinity` 的实例才允许为 `true`。
+- `features.conversation_affinity`：功能注册默认启用；配置快照字段缺失按 `false`（旧 core 兼容）。只有 `/internal/v1/meta` 声明 `conversation_affinity` 的实例才允许为 `true`。
 - `affinity_manual_epoch`：可选非负整数，缺失按 `0`；人工绑定、清除 fallback 与完整 reset 必须推进它；自动绑定不得推进。
 - 两个字段都不改变 `config_schema_version`；旧核心忽略未知字段。
 

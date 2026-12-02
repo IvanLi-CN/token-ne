@@ -115,6 +115,10 @@ func (a *API) bindAffinityFallback(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, 422, "upstream_unavailable", "target upstream is unavailable", detail("upstream_id", field.Reason))
 			return
 		}
+		if errors.Is(e, store.ErrReference) {
+			fail(w, r, 404, "not_found", "downstream key not found", detail("downstream_key_id", "does not exist"))
+			return
+		}
 		storageError(w, r, e, "upstream_id")
 		return
 	}
@@ -139,6 +143,10 @@ func (a *API) clearAffinityFallback(w http.ResponseWriter, r *http.Request) {
 	})
 	v, e := a.affinityAdmin().ClearAffinityFallback(r.Context(), key, prompt, audit)
 	if e != nil {
+		if errors.Is(e, store.ErrReference) {
+			fail(w, r, 404, "not_found", "downstream key not found", detail("downstream_key_id", "does not exist"))
+			return
+		}
 		storageError(w, r, e, "")
 		return
 	}
@@ -163,6 +171,10 @@ func (a *API) resetAffinity(w http.ResponseWriter, r *http.Request) {
 	})
 	v, e := a.affinityAdmin().ResetAffinity(r.Context(), key, prompt, audit)
 	if e != nil {
+		if errors.Is(e, store.ErrReference) {
+			fail(w, r, 404, "not_found", "downstream key not found", detail("downstream_key_id", "does not exist"))
+			return
+		}
 		storageError(w, r, e, "")
 		return
 	}

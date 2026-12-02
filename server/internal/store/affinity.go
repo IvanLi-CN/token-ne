@@ -292,6 +292,14 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 		if e := fillAffinityObserveResult(ctx, tx, key, o.ResolvedModelID, &result); e != nil {
 			return AffinityObserveResult{}, e
 		}
+		if result.Applied {
+			// Touch the fencing row so a concurrent prune's FOR UPDATE sees a
+			// new tuple and re-evaluates the 37-day predicate.
+			if _, e := tx.Exec(ctx, `update conversation_affinity_epochs set updated_at=now()
+ where downstream_key_id=$1 and prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
+				return AffinityObserveResult{}, e
+			}
+		}
 		raw, _ := json.Marshal(result)
 		tag, e := tx.Exec(ctx, `insert into conversation_affinity_observations(instance_id,observation_id,result) values($1,$2,$3::jsonb) on conflict do nothing`, o.InstanceID, observationID, raw)
 		if e != nil {
