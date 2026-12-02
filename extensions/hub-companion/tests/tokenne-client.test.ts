@@ -97,19 +97,28 @@ describe("TokenNeClient", () => {
     });
     expect(created.id).toBe("up-1");
     const body = bodyRecord(requests[0]!);
-    expect(body).toMatchObject({
+    expect(body).toEqual({
       name: "Fast Relay [HUB abcd1234]",
       kind: "api_key",
       base_url: "https://hub.linux.do",
       auth_style: "bearer",
-      enabled: true,
       api_key: "hub-llm-secret",
-      source: { type: "hub_companion", hub_key_id: "k1", imported: false },
+      enabled: true,
+      models: [{ upstream_model_id: "gpt-4o", model_id: "gpt-4o", enabled: true }],
+      source: {
+        type: "hub_companion",
+        hub_key_id: "k1",
+        hub_key_name: "token-ne/fast-relay-abcd",
+        hub_project_id: "p1",
+        hub_listing_id: "l1",
+        hub_model_ids: ["gpt-4o"],
+        imported: false,
+      },
     });
     expect(requests[0]!.url).not.toContain("hub-llm-secret");
   });
 
-  it("queries the upstream list with the hub_companion source filter", async () => {
+  it("queries the upstream list without a source filter for prechecks", async () => {
     const { client, requests } = makeClient(() =>
       jsonResponse(200, {
         data: [
@@ -126,7 +135,7 @@ describe("TokenNeClient", () => {
     );
     const upstreams = await client.listUpstreams();
     expect(upstreams[0]?.source?.hub_key_id).toBe("k1");
-    expect(requests[0]!.url).toBe("https://token.example.com/api/upstreams?source=hub_companion");
+    expect(requests[0]!.url).toBe("https://token.example.com/api/upstreams");
   });
 
   it("fails closed on contract violations and missing configuration", async () => {

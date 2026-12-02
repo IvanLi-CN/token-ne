@@ -98,6 +98,7 @@ function setup(options: {
   tokenne?: (request: HttpRequest) => HttpResponse;
   writeAllowed?: boolean;
   systemKey?: string | null;
+  suffixes?: string[];
 }) {
   const hubRequests: HttpRequest[] = [];
   const tokenNeRequests: HttpRequest[] = [];
@@ -126,11 +127,12 @@ function setup(options: {
     delay: async () => {},
   });
   const store = new FlowStore();
+  let suffixIndex = 0;
   const companion = new Companion({
     hub,
     tokenne,
     store,
-    randomSuffix: () => "abcd",
+    randomSuffix: () => options.suffixes?.[suffixIndex++] ?? "abcd",
     writeAllowed: () => options.writeAllowed ?? true,
   });
   return { companion, store, hub, tokenne, hubRequests, tokenNeRequests, order };

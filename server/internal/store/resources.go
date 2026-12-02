@@ -101,6 +101,10 @@ func (s *Store) SaveUpstream(ctx context.Context, u Upstream, create bool, a Aud
 			}
 		}
 		if create && u.Source.Type == "hub_companion" && u.Source.HubKeyID != nil {
+			// Serialize the check with concurrent creates; the partial unique index remains the backstop.
+			if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock(hashtextextended($1, 0))", *u.Source.HubKeyID); err != nil {
+				return err
+			}
 			var existing string
 			err := tx.QueryRow(ctx, "select id::text from upstreams where source->>'type'='hub_companion' and source->>'hub_key_id'=$1", *u.Source.HubKeyID).Scan(&existing)
 			if err == nil {

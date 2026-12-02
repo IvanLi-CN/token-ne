@@ -48,7 +48,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `GET/POST /api/system-api-keys`：管理员会话列出或创建 scoped System API Key；`DELETE /api/system-api-keys/{key_id}` 撤销。创建响应包含一次 `key` 明文，列表和后续响应不回显。
 - scopes 最小集合：`upstreams:write`、`upstreams:read`、`models:fetch`；不得授予设置、认证、用户管理、核心控制或下游 Key 权限。
 - 上游 `source` 是创建时确定的 JSON 对象，`type` 取 `manual`、`hub_companion` 或 `system_api_key`；服务端根据认证路径与 HUB 元数据派生 `type`，忽略客户端传入的 `type`。HUB 路径携带 `hub_key_id`、`hub_key_name`、`hub_project_id`、`hub_listing_id`、`hub_channel_ids`、`hub_model_ids`、`imported`；`hub_key_id` 在有效上游中唯一，一个 HUB LLM Key 最多对应一个 Managed upstream。
-- `POST /api/upstreams`、`GET /api/upstreams` 和 `POST /api/upstreams/models/fetch` 接受管理员 Cookie 或具有相应 scope 的 System API Key；Bearer 请求跳过同源校验，但仍要求 JSON 内容类型、限流和审计。
+- `POST /api/upstreams`、`GET /api/upstreams` 和 `POST /api/upstreams/models/fetch` 接受管理员 Cookie 或具有相应 scope 的 System API Key；Bearer 请求跳过同源校验。Bearer 写请求仍要求 JSON 内容类型；`POST /api/upstreams` 写入审计（actor 为 `system_api_key:<key_id>`），模型发现不写审计；当前管理 API 未内置限流。
 - Bearer 审计主体为 `system_api_key:<key_id>`，绑定管理员 ID 写入审计 payload；服务端用已认证 Key 覆盖 `source.system_api_key_id`/`source.system_api_key_name`，并合并 HUB Key/listing 元数据。
 - 不提供配对码、token 兑换或 `/api/integrations/hub/*` 端点；System API Key 直接在 `系统 → 系统 API Key` 创建和撤销。HUB 市场、Key 创建/profile 固定和 HUB 账号凭据仍只在 userscript 中处理。
 

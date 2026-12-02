@@ -184,6 +184,16 @@ export function FlowView({ runtime }: { runtime: CompanionRuntime }) {
               }
             />
           )}
+          <div className="tnx-actions">
+            <button
+              className="tnx-button tnx-button--danger"
+              type="button"
+              disabled={action.busy}
+              onClick={() => run(async () => runtime.companion.abandon())}
+            >
+              {state.stage === "key_imported" ? "放弃导入" : "归档并放弃"}
+            </button>
+          </div>
         </div>
       ) : null}
 

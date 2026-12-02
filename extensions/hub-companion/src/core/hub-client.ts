@@ -273,7 +273,12 @@ export class HubClient {
       name: input.profileName,
       modelIDs: input.modelIds,
     };
-    if (input.channelIds && input.channelIds.length > 0) profile.channelIDs = input.channelIds;
+    if (input.channelIds && input.channelIds.length > 0) {
+      const channelIDs = input.channelIds
+        .map((id) => Number.parseInt(String(id), 10))
+        .filter((id) => Number.isFinite(id));
+      if (channelIDs.length > 0) profile.channelIDs = channelIDs;
+    }
     return this.graphql(
       DOCUMENTS.pinProfile,
       {

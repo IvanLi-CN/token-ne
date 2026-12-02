@@ -6,7 +6,10 @@ const NOW = 1_700_000_000_000;
 
 function makeHub(
   handler: Parameters<typeof recordingTransport>[0],
-  overrides: { session?: { token: string; expiresAt: number | null } | null } = {},
+  overrides: {
+    session?: { token: string; expiresAt: number | null } | null;
+    now?: () => number;
+  } = {},
 ) {
   const recording = recordingTransport(handler);
   const hub = new HubClient({
@@ -15,7 +18,7 @@ function makeHub(
       overrides.session === undefined
         ? { token: "page-jwt-token", expiresAt: NOW + 3_600_000 }
         : overrides.session,
-    now: () => NOW,
+    now: overrides.now ?? (() => NOW),
     delay: async () => {},
   });
   return { hub, ...recording };
@@ -37,12 +40,18 @@ describe("HubClient marketplace", () => {
   });
 
   it("caches pages briefly and bypasses the cache on force refresh", async () => {
-    const { hub, requests } = makeHub(() => jsonResponse(200, [{ id: "l1", name: "One" }]));
+    let now = NOW;
+    const { hub, requests } = makeHub(() => jsonResponse(200, [{ id: "l1", name: "One" }]), {
+      now: () => now,
+    });
     await hub.market({ search: "", page: 1 });
     await hub.market({ search: "", page: 1 });
     expect(requests).toHaveLength(1);
-    await hub.market({ search: "", page: 1 }, { force: true });
+    now += 60_000;
+    await hub.market({ search: "", page: 1 });
     expect(requests).toHaveLength(2);
+    await hub.market({ search: "", page: 1 }, { force: true });
+    expect(requests).toHaveLength(3);
   });
 
   it("fails closed when the session is missing or expired", async () => {
@@ -160,6 +169,15 @@ describe("HubClient GraphQL writes", () => {
     await expect(
       mismatched.hub.pinProfile({ keyId: "k1", profileName: "hub-companion", modelIds: ["gpt-4o"] }),
     ).rejects.toMatchObject({ kind: "schema" });
+  });
+
+  it("disables a key through updateAPIKeyStatus", async () => {
+    const { hub, requests } = makeHub(() =>
+      jsonResponse(200, { data: { updateAPIKeyStatus: { id: "k1", status: "disabled" } } }),
+    );
+    const result = await hub.updateStatus("k1", "disabled");
+    expect(result).toEqual({ id: "k1", status: "disabled" });
+    expect(graphqlRequest(requests[0]!).variables).toEqual({ id: "k1", status: "disabled" });
   });
 
   it("treats an unconfirmed archive as failure", async () => {

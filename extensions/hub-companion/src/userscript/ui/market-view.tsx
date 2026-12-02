@@ -144,7 +144,7 @@ export function MarketView({
               id="tnx-filter-price"
               className="tnx-input"
               inputMode="decimal"
-              value={filters.maxPrice ?? ""}
+              defaultValue={filters.maxPrice ?? ""}
               onChange={(event) =>
                 setFilters({ ...filters, maxPrice: numericInput(event.target.value) })
               }
@@ -158,7 +158,7 @@ export function MarketView({
               id="tnx-filter-rate"
               className="tnx-input"
               inputMode="decimal"
-              value={filters.minSuccessRate ?? ""}
+              defaultValue={filters.minSuccessRate ?? ""}
               onChange={(event) =>
                 setFilters({ ...filters, minSuccessRate: numericInput(event.target.value) })
               }
@@ -322,6 +322,13 @@ function ListingSetup({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setError(null);
+    if (modelIds.length === 0) {
+      setError({
+        message: "至少选择一个要固定到 profile 的 HUB 模型 ID。",
+        recovery: "勾选 listing 的模型，或按逗号分隔填写 HUB 模型 ID 后再继续。",
+      });
+      return;
+    }
     try {
       runtime.companion.selectListing(listing, projectId, modelIds);
       onFlowStarted();

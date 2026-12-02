@@ -178,14 +178,13 @@ describe("flow state machine", () => {
     expect(() =>
       flowReducer(null, { type: "PROFILE_PINNED" }),
     ).toThrowError(FlowTransitionError);
-    const selected = flowReducer(null, {
-      type: "SELECT_LISTING",
-      listing,
-      projectId: "project-1",
-      modelIds: ["gpt-4o"],
-    });
+    const pinned = reduceAll([
+      { type: "SELECT_LISTING", listing, projectId: "project-1", modelIds: ["gpt-4o"] },
+      { type: "KEY_CREATED", key: createdKey },
+      { type: "PROFILE_PINNED" },
+    ]);
     expect(() =>
-      flowReducer(selected, { type: "CANDIDATES_LOADED", models: [] }),
+      flowReducer(pinned, { type: "CANDIDATES_LOADED", models: [] }),
     ).toThrowError(FlowTransitionError);
   });
 

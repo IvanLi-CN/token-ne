@@ -23,20 +23,31 @@ export function Panel({ runtime }: { runtime: CompanionRuntime }) {
   const status = useHubStatus(runtime);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
+  const launcherRef = useRef<HTMLButtonElement | null>(null);
   const hadFlow = useRef(flow !== null);
+  const wasOpen = useRef(false);
 
   useEffect(() => {
     if (open) closeRef.current?.focus();
+    else if (wasOpen.current) launcherRef.current?.focus();
+    wasOpen.current = open;
   }, [open]);
 
   useEffect(() => {
     const hasFlow = flow !== null;
-    if (hasFlow && !hadFlow.current) setTab("flow");
+    if (hasFlow && !hadFlow.current) {
+      setTab("flow");
+      setTimeout(() => navRef.current?.querySelector<HTMLButtonElement>("#tnx-tab-flow")?.focus(), 0);
+    }
     if (!hasFlow && hadFlow.current) {
-      setTab((current) => (current === "flow" ? "market" : current));
+      const next = tab === "flow" ? "market" : tab;
+      setTab(next);
+      if (next !== tab) {
+        setTimeout(() => navRef.current?.querySelector<HTMLButtonElement>(`#tnx-tab-${next}`)?.focus(), 0);
+      }
     }
     hadFlow.current = hasFlow;
-  }, [flow !== null]);
+  }, [flow !== null, tab]);
 
   const tabs: Tab[] = flow
     ? ["market", "keys", "flow", "settings"]
@@ -65,6 +76,7 @@ export function Panel({ runtime }: { runtime: CompanionRuntime }) {
   if (!open) {
     return (
       <button
+        ref={launcherRef}
         className="tnx-launcher"
         type="button"
         aria-expanded={false}
@@ -120,7 +132,7 @@ export function Panel({ runtime }: { runtime: CompanionRuntime }) {
             type="button"
             role="tab"
             aria-selected={tab === entry}
-            aria-controls={`tnx-panel-${entry}`}
+            aria-controls={tab === entry ? `tnx-panel-${tab}` : undefined}
             onClick={() => setTab(entry)}
           >
             {TAB_LABEL[entry]}

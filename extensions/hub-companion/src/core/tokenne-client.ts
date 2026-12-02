@@ -167,7 +167,7 @@ export class TokenNeClient {
   }
 
   async listUpstreams(): Promise<TokenNeUpstream[]> {
-    const url = `${this.base()}/api/upstreams?source=hub_companion`;
+    const url = `${this.base()}/api/upstreams`;
     const response = await this.send({
       url,
       method: "GET",

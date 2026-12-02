@@ -247,11 +247,13 @@ export function flowReducer(state: FlowState | null, event: FlowEvent): FlowStat
       if (state && (retainsPlaintext(state) || state.stage === "failed")) {
         fail("当前流程仍有 HUB LLM Key 或未完成的步骤，先结束它再选择新的 listing。");
       }
+      const modelIds = uniqueIds(event.modelIds, "模型 ID");
+      if (modelIds.length === 0) fail("至少选择一个要固定到 profile 的模型。");
       return {
         stage: "selected",
         listing: event.listing,
         projectId: requireText(event.projectId, "项目 ID"),
-        modelIds: uniqueIds(event.modelIds, "模型 ID"),
+        modelIds,
       };
     }
 

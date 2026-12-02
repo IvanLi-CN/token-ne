@@ -180,7 +180,7 @@
 
 ### VER-HUB-003
 
-- Method: mock HUB 市场接口覆盖分页、搜索、模型/免费/价格/成功率筛选、超时、非 2xx、缺字段和恶意 HTML。
+- Method: mock HUB 市场接口覆盖分页、搜索、模型/免费/价格/成功率/客户端限制筛选、超时、非 2xx、缺字段和恶意 HTML。
 - covers: `REQ-HUB-003`
 - Pass condition: 列表与全部筛选（含成功率）正确；缺字段显示未知；错误可重试；无 HTML 注入。
 
@@ -194,7 +194,7 @@
 
 - Method: mock Key 列表与状态变更，覆盖禁用、归档、接口不可用和关联上游展示。
 - covers: `REQ-HUB-005`
-- Pass condition: 列表按前缀筛选；操作前确认；失败不伪造状态；提供 HUB 跳转。
+- Pass condition: 列表包含 `token-ne/` 前缀 Key，以及由 `source.hub_key_id` 关联的导入 Key；操作前确认；失败不伪造状态；提供 HUB 跳转。
 
 ### VER-HUB-006
 

@@ -91,11 +91,11 @@ export function readGraphQLErrors(payload: Record<string, unknown>): string[] {
 
 export function classifyGraphQLError(messages: string[], status: number): CompanionError {
   const joined = messages.join("；");
-  if (/unauth|unauthenticated|unauthorized|token|expired|forbidden|permission|jwt/i.test(joined)) {
-    return new CompanionError("hub", "auth", `HUB 会话不可用：${joined}`, { status });
-  }
   if (/already exists|duplicate|conflict|unique/i.test(joined)) {
     return new CompanionError("hub", "conflict", `HUB 拒绝了重复写入：${joined}`, { status });
+  }
+  if (/unauth|unauthenticated|unauthorized|expired|forbidden|permission|jwt|token(?!-ne)/i.test(joined)) {
+    return new CompanionError("hub", "auth", `HUB 会话不可用：${joined}`, { status });
   }
   if (/unknown field|not defined|validation|expected type|cannot query field/i.test(joined)) {
     return new CompanionError("hub", "version", `HUB schema 与脚本固定的查询不一致：${joined}`, {
@@ -118,7 +118,7 @@ const keyNodeSchema = z.object({
         .array(
           z.object({
             name: z.string(),
-            channelIDs: z.array(z.string()).nullish(),
+            channelIDs: z.array(z.union([z.number().int(), z.string()])).nullish(),
             modelIDs: z.array(z.string()).nullish(),
           }),
         )
@@ -220,7 +220,7 @@ const profileMutationSchema = z.object({
           .array(
             z.object({
               name: z.string(),
-              channelIDs: z.array(z.string()).nullish(),
+              channelIDs: z.array(z.union([z.number().int(), z.string()])).nullish(),
               modelIDs: z.array(z.string()).nullish(),
             }),
           )

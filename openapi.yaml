@@ -578,6 +578,8 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -614,6 +616,8 @@ paths:
           $ref: "#/components/responses/AdminInternal"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
 
@@ -4855,7 +4859,7 @@ components:
         type:
           type: string
           enum: [manual, hub_companion, system_api_key]
-          description: 服务端根据认证路径与 HUB 元数据派生；客户端值被忽略。
+          description: 服务端根据认证路径与 HUB 元数据派生并校验；客户端值仅作为 HUB 提示。
         system_api_key_id:
           type: [string, "null"]
           format: uuid
@@ -4881,6 +4885,21 @@ components:
             type: string
         imported:
           type: boolean
+      allOf:
+        - if:
+            properties:
+              type:
+                const: hub_companion
+            required: [type]
+          then:
+            required: [hub_key_id, hub_key_name]
+            properties:
+              hub_key_id:
+                type: string
+                minLength: 1
+              hub_key_name:
+                type: string
+                minLength: 1
     OpenAIModel:
       type: object
       required: [id, object, created, owned_by]

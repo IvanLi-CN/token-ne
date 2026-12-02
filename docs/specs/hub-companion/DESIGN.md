@@ -163,16 +163,15 @@ extensions/hub-companion/
 ```
 
 - `src/core` MUST NOT import `chrome.*`、`GM_*` 或 DOM；浏览器能力由 `ports.ts` 注入。
-- `build:userscript` 输出唯一构建产物 `dist/hub-companion.user.js`；不进入 server 镜像或 `web/dist`。
+- `bun run build` 输出唯一构建产物 `dist/hub-companion.user.js`；不进入 server 镜像或 `web/dist`。
 
 ### Toolchain
 
-- TypeScript + Vite 构建 userscript。
-- React 19 + Tailwind 4 复用 `web` 的版本和设计 token；不共享 `web` 的页面组件、路由或会话代码。
+- TypeScript + Vite 构建 userscript；不共享 `web` 的页面组件、路由或会话代码。
 - Zod 做 HUB/token-ne 响应运行时校验；不使用 GraphQL codegen，手写最小查询 + 字段断言。
 - 状态机用 discriminated union + 纯 reducer；不引入 XState。
-- Vitest 测 core；Playwright + 本地页面注入测 UI；Biome 负责 lint/format。
-- 脚本元数据由 `scripts/build-userscript.ts` 从 `meta.ts` 注入；版本留在 `package.json`。
+- Vitest 测 core；当前没有 Playwright/Biome 配置，UI 检查为手工。
+- 脚本元数据由 `vite.config.ts` 从 `userscript/metadata.ts` 注入；版本留在 `package.json`。
 
 ### Userscript Package
 
@@ -205,7 +204,7 @@ extensions/hub-companion/
 | SPA 路由变化 | Tampermonkey `window.onurlchange` v5.3+；Violentmonkey 用 history 包装兜底 | 达标，需兼容分支 |
 | 自动更新 | `@updateURL` / `@downloadURL` 指向发布产物 | 达标；无需商店审核 |
 | 浏览器覆盖 | Tampermonkey（Chrome/Edge/Firefox）、Violentmonkey（Chrome/Edge/Firefox）；Safari 未验证 | 达标；首发按 TM/VM 验证 |
-| 构建与测试 | Vite/TS 打包；Vitest 测 core；Playwright/本地页面注入测 UI | 达标 |
+| 构建与测试 | Vite/TS 打包；Vitest 测 core；UI 为手工检查 | 达标 |
 | HUB 私有契约 | 市场字段、`createAPIKey`、`updateAPIKeyProfiles`、项目 ID | 非 userscript 能力缺口；需真实账号 Spike |
 
 结论：userscript 能覆盖首发所需的全部数据流；剩余风险是 token-ne 的 Bearer 同源豁免、`@connect` 的发版配置和 HUB 私有契约验证，不是脚本运行时能力不足。
@@ -231,6 +230,11 @@ stateDiagram-v2
   models_selected --> failed: upstream create failed
   failed --> key_imported: retry import
   failed --> models_selected: retry model discovery/upstream
+  key_created --> archived: user abandon
+  profile_pinned --> archived: user abandon
+  models_selected --> archived: user abandon
+  key_imported --> [*]: discard imported key
+  models_selected --> [*]: discard imported Key
   archived --> [*]
   needs_cleanup --> [*]: manual cleanup
 ```
@@ -266,7 +270,7 @@ Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、
 `系统 → 系统 API Key` 子页面负责管理 API 凭据：
 
 - **API Keys**：创建、列出、撤销；创建时输入名称和 scopes，明文只显示一次；列表显示最后使用时间与撤销状态。
-- **上游来源**：上游列表支持按 `source` 过滤并显示来源徽标；HUB 来源的上游展示 HUB Key 名称/ID 与 listing，不提供独立的 HUB 映射资源。
+- **上游来源**：上游列表显示来源徽标与 HUB Key 名称/ID；`GET /api/upstreams?source=` 供 API 与脚本过滤，Web 列表当前不提供来源筛选，也不展示 listing。
 
 `System API Key` 是管理 API 的通用 scoped 凭据，不绑定脚本安装；HUB Companion 只是第一个消费者。
 

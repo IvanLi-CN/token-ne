@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import { toCompanionError } from "../../core/errors";
 import { KEY_NAME_PREFIX, HUB_ORIGIN } from "../metadata";
 import type { ManagedKeyRow } from "../../core/managed-keys";
@@ -231,12 +231,9 @@ function ImportForm({
 
   const selected = useMemo(() => keys.find((key) => key.id === keyId) ?? null, [keys, keyId]);
 
-  useEffect(() => {
-    if (selected) setProjectId(selected.projectId ?? "");
-  }, [selected]);
-
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    const before = runtime.companion.getState();
     setError(null);
     setBusy(true);
     try {
@@ -250,7 +247,7 @@ function ImportForm({
       onFlowStarted();
     } catch (failure) {
       setError(describe(failure, "flow"));
-      if (runtime.companion.getState() !== null) onFlowStarted();
+      if (runtime.companion.getState() !== before) onFlowStarted();
     } finally {
       setPlaintext("");
       setBusy(false);

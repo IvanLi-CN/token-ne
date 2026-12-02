@@ -65,6 +65,9 @@ export function toCompanionError(error: unknown, source: ErrorSource = "flow"): 
 export function defaultRecovery(source: ErrorSource, kind: ErrorKind): string {
   if (kind === "config") return "打开 Settings 检查 System API Key 与 token-ne origin。";
   if (kind === "version" || kind === "schema") {
+    if (source === "tokenne") {
+      return "token-ne API 版本可能不匹配：请升级 token-ne 或在 Settings 中核对 origin。";
+    }
     return "HUB 接口可能已变化：请重新登录 HUB 并升级 HUB Companion。";
   }
   if (source === "hub") {

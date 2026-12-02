@@ -78,6 +78,7 @@ export class Companion {
   }
 
   selectListing(listing: HubListing, projectId: string, modelIds: string[]): void {
+    this.pendingKeyName = null;
     this.dispatch({ type: "SELECT_LISTING", listing, projectId, modelIds });
   }
 
@@ -122,6 +123,19 @@ export class Companion {
       const mapped = asCompanionError(error, "hub");
       this.dispatch({ type: "KEY_CREATE_FAILED", error: mapped.toInfo() });
       throw mapped;
+    }
+    if (this.deps.store.getState() !== state) {
+      this.pendingKeyName = null;
+      await this.archiveWithOutcome(
+        created.id,
+        created.name,
+        "流程在 Key 创建期间已更改，已归档新建的 HUB LLM Key。",
+      );
+      throw new CompanionError(
+        "flow",
+        "conflict",
+        "HUB LLM Key 创建完成前流程已被更改；已归档新建的 Key，请在 HUB 中核对。",
+      );
     }
     if (created.name !== name) {
       const mismatch = new CompanionError(

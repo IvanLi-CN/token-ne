@@ -19,7 +19,7 @@ if (!configuredOrigin) {
     "[hub-companion] TOKENNE_ORIGIN 未设置：@connect 将固定为文档示例 origin https://token-ne.example.com。发布构建必须注入真实 origin。",
   );
 }
-const tokenneOrigin = normalizeOrigin(configuredOrigin ?? "https://token-ne.example.com");
+const tokenneOrigin = normalizeOrigin(configuredOrigin || "https://token-ne.example.com");
 if (!tokenneOrigin) {
   throw new Error(
     `TOKENNE_ORIGIN must be an http(s) origin without path/query/hash; got: ${process.env.TOKENNE_ORIGIN}`,

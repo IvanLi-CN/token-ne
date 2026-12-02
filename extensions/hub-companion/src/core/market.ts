@@ -131,6 +131,7 @@ function normalizeRate(value: unknown): number | null {
 interface PriceView {
   summary: string | null;
   value: number | null;
+  freeTier: boolean | null;
 }
 
 function normalizePrice(record: Rec, free: boolean | null): PriceView {
@@ -138,24 +139,24 @@ function normalizePrice(record: Rec, free: boolean | null): PriceView {
     field(record, ["price_summary", "priceSummary", "pricing", "price_text", "priceText", "price"]),
   );
   const pricing = asRecord(record.pricing) ?? asRecord(record.price);
-  const input = asNumber(
-    field(record, ["input_price", "inputPrice", "prompt_price", "promptPrice", "price"]) ??
-      (pricing ? field(pricing, ["input", "prompt"]) : undefined),
-  );
+  const input =
+    asNumber(field(record, ["input_price", "inputPrice", "prompt_price", "promptPrice", "price"])) ??
+    asNumber(pricing ? field(pricing, ["input", "prompt"]) : undefined);
   const output = asNumber(
     field(record, ["output_price", "outputPrice", "completion_price", "completionPrice"]) ??
       (pricing ? field(pricing, ["output", "completion"]) : undefined),
   );
   const explicitFree =
     free ?? asBoolean(field(record, ["is_free", "isFree", "is_free_tier", "isFreeTier", "free"]));
-  if (explicitFree === true) return { summary: text ?? "免费", value: 0 };
+  if (explicitFree === true) return { summary: text ?? "免费", value: 0, freeTier: true };
   const numbers = [input, output].filter((value): value is number => value !== null);
-  if (text) return { summary: text, value: numbers[0] ?? null };
-  if (numbers.length === 0) return { summary: null, value: null };
+  const freeTier = numbers.length > 0 && numbers.every((price) => price === 0) ? true : null;
+  if (text) return { summary: text, value: numbers[0] ?? null, freeTier };
+  if (numbers.length === 0) return { summary: null, value: null, freeTier: null };
   const parts: string[] = [];
   if (input !== null) parts.push(`输入 ${input}`);
   if (output !== null) parts.push(`输出 ${output}`);
-  return { summary: parts.join(" / "), value: input ?? output };
+  return { summary: parts.join(" / "), value: input ?? output, freeTier };
 }
 
 function nameOf(record: Rec): string | null {
@@ -201,7 +202,7 @@ export function normalizeListing(raw: Rec): HubListing | null {
         "capabilities",
       ]),
     ),
-    free: free ?? (price.value === 0 ? true : null),
+    free: free ?? price.freeTier,
     priceSummary: price.summary,
     priceValue: price.value,
     successRate: normalizeRate(successRate),
