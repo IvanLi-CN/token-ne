@@ -209,7 +209,7 @@ _Avoid_: Price period, validity row, tier
 _Avoid_: Free period, zero price, missing tier
 
 **Price timeline version** (价格时间轴版本):
-一个价格时间轴在某一时刻的不可变区段集合快照；每次有效编辑创建新版本，旧版本保留用于审计、任务快照和并发冲突判断。
+一个价格时间轴在某一时刻的不可变区段集合快照；每次有效编辑创建新版本，旧版本保留用于审计和并发冲突判断。
 _Avoid_: Price revision, edit counter, schedule version
 
 **Pricing version** (计价版本):

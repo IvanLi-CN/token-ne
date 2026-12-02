@@ -303,7 +303,10 @@ export default function SystemModelList() {
   const [toggling, setToggling] = useState<string>();
   const [toggleError, setToggleError] = useState<unknown>();
   const refresh = async () => {
-    await client.invalidateQueries({ queryKey: queryKeys.models });
+    await Promise.all([
+      client.invalidateQueries({ queryKey: queryKeys.models }),
+      client.invalidateQueries({ queryKey: ["model"] }),
+    ]);
   };
   const toggleEnabled = async (model: Model) => {
     if (toggling) return;

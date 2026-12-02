@@ -150,6 +150,11 @@ func attachModelTimeline(ctx context.Context, q timelineQueryer, m *Model) error
 	if err != nil {
 		return err
 	}
+	attachTimeline(m, &t)
+	return nil
+}
+
+func attachTimeline(m *Model, t *PriceTimeline) {
 	m.TimelineVersion = t.Version
 	if m.BillingState == nil {
 		m.BillingState = &PriceRevisionState{}
@@ -193,7 +198,6 @@ func attachModelTimeline(ctx context.Context, q timelineQueryer, m *Model) error
 	} else {
 		m.Billing = Billing{}
 	}
-	return nil
 }
 
 // PriceTimelines lists every timeline, including scopes that currently have no
@@ -461,9 +465,9 @@ func validateTimelineInputs(segs []TimelineSegmentInput, now time.Time) ([]Timel
 	return out, nil
 }
 
-// deriveStartOnlySegments is the Web timeline contract: a price is defined by
-// its start only. The end of each segment is the next segment's start, and the
-// last segment stays open. A supplied valid_to is deliberately ignored.
+// deriveStartOnlySegments accepts an explicit end for clients that need to
+// preserve an internal pricing gap. A missing end is derived from the next
+// segment's start; the final segment always stays open.
 func deriveStartOnlySegments(in []TimelineSegmentInput) ([]TimelineSegmentInput, error) {
 	if len(in) == 0 {
 		return nil, fmt.Errorf("%w: at least one segment is required", ErrTimelineInvalid)
@@ -475,9 +479,14 @@ func deriveStartOnlySegments(in []TimelineSegmentInput) ([]TimelineSegmentInput,
 			return nil, fmt.Errorf("%w: two segments start at the same time", ErrTimelineInvalid)
 		}
 		out[i] = seg
-		out[i].ValidTo = nil
+		if i == len(in)-1 {
+			out[i].ValidTo = nil
+		}
 	}
 	for i := 0; i < len(out)-1; i++ {
+		if out[i].ValidTo != nil {
+			continue
+		}
 		end := out[i+1].ValidFrom
 		out[i].ValidTo = &end
 	}
@@ -770,6 +779,10 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		if err != nil {
 			return err
 		}
+		segs, err = validateTimelineInputs(segs, now)
+		if err != nil {
+			return err
+		}
 		cur := mergeTimelineSegments(raw)
 		if sameTimelineInputs(segs, cur) {
 			out, err = readTimeline(ctx, tx, modelID, upstreamID)
@@ -813,6 +826,9 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 			// Historical segments and the part of the current segment before now
 			// cannot be rewritten. The current segment may only be truncated at or
 			// after now.
+			if len(cur) > 0 && len(segs) > 0 && segs[0].ValidFrom.Before(cur[0].ValidFrom) {
+				return ErrTimelineHistory
+			}
 			for _, old := range cur {
 				if old.ValidFrom.After(now) {
 					continue

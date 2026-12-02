@@ -357,7 +357,7 @@ export interface PriceTimelineInput {
   reason?: string;
   confirm_locked?: boolean;
   confirm_history?: boolean;
-  segments: Array<Billing & { valid_from: string; locked: boolean }>;
+  segments: Array<Billing & { valid_from: string; valid_to?: string | null; locked: boolean }>;
 }
 export interface PriceProfile extends Billing, PriceRevisionState {
   model_id: string;

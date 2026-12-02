@@ -366,8 +366,8 @@ describe("prices surface", () => {
     expect(body.segments).toHaveLength(2);
     expect(body.segments[0].valid_from).toBe(preciseStart);
     expect(body.segments[1].valid_from).toBeTruthy();
-    expect(body.segments[0].valid_to).toBeUndefined();
-    expect(body.segments[1].valid_to).toBeUndefined();
+    expect(body.segments[0].valid_to).toBeNull();
+    expect(body.segments[1].valid_to).toBeNull();
   });
 
   it("renders a quote run with current and proposed values, match method and base revision", async () => {

@@ -324,9 +324,6 @@ func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApp
 		if d := validateQuoteBilling(*q.Proposed); d != "" {
 			return PriceSyncRun{}, empty, ErrQuoteNotApplicable
 		}
-		if q.Locked && !in.ForceLocked {
-			return PriceSyncRun{}, empty, ErrPriceProfileLocked
-		}
 		if q.UpstreamID != nil {
 			if _, err := uuid.Parse(*q.UpstreamID); err != nil {
 				return PriceSyncRun{}, empty, ErrQuoteNotApplicable

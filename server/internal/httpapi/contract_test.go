@@ -39,6 +39,7 @@ type fakeRepo struct {
 	pingErr           error
 	deleteErr         error
 	saveModelErr      error
+	lastSavedModel    *store.Model
 	ingestFn          func(context.Context, usage.Batch) (usage.Result, error)
 	requests          []store.RequestSummary
 	overview          store.UsageOverview
@@ -208,6 +209,7 @@ func (f *fakeRepo) Model(_ context.Context, id string) (store.Model, error) {
 	return m, nil
 }
 func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a store.Audit) (store.Model, error) {
+	f.lastSavedModel = &m
 	if f.saveModelErr != nil {
 		return m, f.saveModelErr
 	}
@@ -913,3 +915,20 @@ func TestDataPlaneSettingsDefaultAndConfirmedUpdate(t *testing.T) {
 		t.Fatalf("switch change not audited: %+v", last)
 	}
 }
+
+func TestModelMetadataOnlyLockDoesNotProvideBilling(t *testing.T) {
+	h, repo, cfg, cookie := testAPI(t)
+	repo.models["example"] = store.Model{
+		ID: "example", Enabled: true, Billing: store.Billing{Input: ptrFloat(1)},
+		BillingState: &store.PriceRevisionState{Source: "manual", PriceRevisionID: uuid.NewString()},
+	}
+	w := request(h, cfg, cookie, "PUT", "/api/models/example", `{"billing_locked":true}`)
+	if w.Code != 200 {
+		t.Fatalf("status = %d %s", w.Code, w.Body.String())
+	}
+	if repo.lastSavedModel == nil || repo.lastSavedModel.BillingProvided == nil || *repo.lastSavedModel.BillingProvided {
+		t.Fatalf("BillingProvided = %+v", repo.lastSavedModel)
+	}
+}
+
+func ptrFloat(v float64) *float64 { return &v }

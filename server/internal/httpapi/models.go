@@ -64,9 +64,6 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 	if _, ok := body["billing"]; ok {
 		billingProvided = true
 	}
-	if _, ok := body["billing_locked"]; ok {
-		billingProvided = true
-	}
 	if !create {
 		m.BillingProvided = &billingProvided
 	}

@@ -227,6 +227,11 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 			desiredLocked = *m.BillingLocked
 		}
 		billingProvided := m.BillingProvided == nil || *m.BillingProvided
+		if billingProvided && current == nil {
+			if latest := latestSegment(t.Segments); latest != nil {
+				m.Billing = mergeOptionalBilling(latest.Billing, m.Billing)
+			}
+		}
 		priceChanged := billingProvided && (current == nil || !sameBilling(currentBilling, m.Billing))
 		lockChanged := m.BillingLocked != nil && desiredLocked != currentLocked
 		changed := priceChanged || lockChanged
@@ -441,6 +446,8 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		}
 		if found {
 			b = mergeOptionalBilling(currentBilling, b)
+		} else if latest := latestSegment(currentSegs); latest != nil {
+			b = mergeOptionalBilling(latest.Billing, b)
 		}
 		priceChanged := !found || !sameBilling(currentBilling, b)
 		lockChanged := found && currentLocked != locked

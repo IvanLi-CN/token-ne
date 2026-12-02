@@ -72,3 +72,12 @@ func TestEvaluateRecalcEventsSkipsAlreadyUnknown(t *testing.T) {
 		t.Fatalf("unknown=%d updates=%+v", unknown, updates)
 	}
 }
+
+func TestMergeOptionalBillingKeepsGapDimensions(t *testing.T) {
+	current := Billing{Input: ptr(1.0), Cached: ptr(0.5), Output: ptr(2.0), CacheWrite: ptr(3.0), AudioIn: ptr(4.0)}
+	incoming := Billing{Input: ptr(9.0), Cached: ptr(8.0), Output: ptr(7.0)}
+	merged := mergeOptionalBilling(current, incoming)
+	if merged.Input == nil || *merged.Input != 9 || merged.CacheWrite == nil || *merged.CacheWrite != 3 || merged.AudioIn == nil || *merged.AudioIn != 4 {
+		t.Fatalf("merged billing = %+v", merged)
+	}
+}

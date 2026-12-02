@@ -486,6 +486,7 @@ export function PriceTimelineDrawer({
   const [historyConfirmOpen, setHistoryConfirmOpen] = useState(false);
   const [reason, setReason] = useState("Web 时间轴编辑");
   const [notice, setNotice] = useState<string>();
+  const pendingHistory = useRef(false);
   const [viewport, setViewport] = useState(defaultViewport);
   const initialized = useRef(false);
 
@@ -605,6 +606,9 @@ export function PriceTimelineDrawer({
     if (selected === null || !canRemove) return;
     const next = segments.map(cloneSegment);
     next.splice(selected, 1);
+    if (selected > 0 && selected <= next.length) {
+      next[selected - 1] = { ...next[selected - 1], valid_to: null };
+    }
     setSegments(next);
     setDirty(true);
     setSelected(next.length > 0 ? Math.max(0, selected - 1) : null);
@@ -616,7 +620,11 @@ export function PriceTimelineDrawer({
     if (patch.valid_from !== undefined) {
       const raw = ms(patch.valid_from);
       if (raw === null) return;
-      normalized = { ...patch, valid_from: iso(snapLocalHour(raw)) };
+      const current = isCurrentIndex(segments, selected, now);
+      const min = historyMode ? windowStart : current ? now - 5 * MIN : now;
+      const snapped = snapLocalHour(raw);
+      if (snapped < min) return;
+      normalized = { ...patch, valid_from: iso(snapped) };
     }
     const next = segments.map(cloneSegment);
     const uid = next[selected].uid;
@@ -646,21 +654,31 @@ export function PriceTimelineDrawer({
     const lockedProfile =
       query.data?.current?.locked === true || segments.some((seg) => seg.locked);
     if (!confirm && lockedProfile) {
+      pendingHistory.current = pendingHistory.current || confirmHistory;
       setHistoryConfirmOpen(false);
       setConfirmLocked(true);
       setConfirmOpen(true);
       return;
     }
+    const inputs = sorted.map((seg, index) => {
+      const next = sorted[index + 1];
+      const keepGap =
+        seg.valid_to != null &&
+        next != null &&
+        (ms(seg.valid_to) ?? 0) < (ms(next.valid_from) ?? 0);
+      return {
+        ...pickBilling(seg),
+        valid_from: seg.valid_from,
+        valid_to: keepGap ? seg.valid_to : null,
+        locked: seg.locked,
+      };
+    });
     const body: PriceTimelineInput = {
       expected_version: version,
       reason,
       confirm_locked: confirm,
       confirm_history: confirmHistory,
-      segments: sorted.map((seg) => ({
-        ...pickBilling(seg),
-        valid_from: seg.valid_from,
-        locked: seg.locked,
-      })),
+      segments: inputs,
     };
     setPending(true);
     setError(undefined);
@@ -678,7 +696,10 @@ export function PriceTimelineDrawer({
       setConfirmOpen(false);
       setConfirmLocked(false);
       setHistoryConfirmOpen(false);
-      setNotice("已排队重算");
+      pendingHistory.current = false;
+      if (result.version !== version) {
+        setNotice("已排队重算");
+      }
       window.setTimeout(() => setNotice(undefined), 4000);
       await onSaved();
     } catch (failure) {
@@ -925,7 +946,10 @@ export function PriceTimelineDrawer({
         onOpenChange={(open) => {
           if (!pending) {
             setConfirmOpen(open);
-            if (!open) setConfirmLocked(false);
+            if (!open) {
+              setConfirmLocked(false);
+              pendingHistory.current = false;
+            }
           }
         }}
         title="修改已锁定的价格区段？"
@@ -934,7 +958,7 @@ export function PriceTimelineDrawer({
         error={errorMessage(error)}
         confirmLabel={confirmLocked ? "确认修改锁定价格" : "确认"}
         onConfirm={() => {
-          if (confirmLocked) void save(true, historyMode);
+          if (confirmLocked) void save(true, pendingHistory.current);
         }}
       />
       <ConfirmDialog
@@ -943,6 +967,7 @@ export function PriceTimelineDrawer({
           if (!pending) {
             setHistoryConfirmOpen(open);
             setError(undefined);
+            if (!open) pendingHistory.current = false;
           }
         }}
         title="改写历史价格？"
@@ -950,7 +975,7 @@ export function PriceTimelineDrawer({
         pending={pending}
         error={errorMessage(error)}
         confirmLabel="确认改写历史"
-        onConfirm={() => void save(false, true)}
+        onConfirm={() => void save(confirmLocked, true)}
       />
     </>
   );

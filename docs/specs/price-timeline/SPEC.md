@@ -26,11 +26,11 @@
 
 - The system MUST maintain one price timeline per `(model_id, upstream_id|null)` price profile.
 - A **Price segment** MUST be half-open `[valid_from, valid_to)`, reference exactly one `price_revision` whose billing/tiers are immutable (lock is profile metadata), and MUST NOT overlap another segment of the same timeline.
-- Segment gaps MUST be allowed and MUST mean **Unpriced gap**: usage in a gap has `cost_usd = null`, never `0`.
+- Segment gaps MUST be allowed. An event is in an **Unpriced gap** only when the effective profile has no covering segment: a covering upstream override wins, otherwise the global timeline applies, and only a global-timeline gap yields `cost_usd = null`, never `0`.
 - The last segment MAY have `valid_to = null`; the period before the first segment MUST NOT be extrapolated.
 - Future segments MUST be allowed and MUST NOT affect the current price until their `valid_from`.
 - `valid_from` and `valid_to` MUST be stored as UTC `timestamptz`; the UI MUST display the browser-local timezone at minute precision.
-- The Web timeline editor and timeline PUT contract MUST expose only each price segment's `valid_from`; `valid_to` is derived from the next segment's `valid_from`, and the last segment remains open. A client-supplied `valid_to` MUST be ignored.
+- The Web timeline editor and timeline PUT contract MUST expose each price segment's `valid_from` and an optional `valid_to`; an omitted `valid_to` is derived from the next segment's `valid_from`, and the last segment remains open. An explicit `valid_to` preserves an internal unpriced gap and MUST NOT overlap the next segment.
 - Web price-start editing MUST use whole-hour boundaries: the start input, drag handles, and “从现在插入新价格” snap to the nearest/next whole hour. Historical starts already stored with finer precision remain readable; they are immutable by default.
 - Historical segments MAY be rewritten only through an explicit `confirm_history=true` timeline PUT. That request MUST create a new timeline version, increment `pricing_version`, and enqueue a forced recalculation for gateway history; the UI MUST require a separate confirmation and explain that imported history is not recalculated.
 - Inputs: profile key and ordered segments with revisions.
@@ -45,7 +45,7 @@
 - Editing a segment's prices MUST append a new immutable price revision and point the segment at it.
 - Editing the segment that covers "now" MUST default to splitting at now and changing only the new right-hand segment; changing the whole existing segment MUST require an explicit retroactive confirmation.
 - A no-op save or a lock-only change MUST NOT create a timeline version or enqueue recalculation.
-- Publishing a timeline version MUST be atomic, MUST write an audit fact, and MUST enqueue the automatic recalculation batch in the same transaction.
+- Publishing a timeline version MUST be atomic, MUST write an audit fact, MUST increment `pricing_version`, and MUST enqueue the automatic recalculation batch in the same transaction.
 - Inputs: profile key, expected version, edited segment set, confirmations.
 - Outputs: new current timeline version, revision IDs, and recalculation batch ID.
 - covers: `../../prd.md#fr-20-价格管理`
@@ -69,9 +69,9 @@
 - Unknown model IDs MUST return `422`; a selected model with no gateway usage completes with zero scanned/updated counts; a model deleted after batch creation is marked `superseded`.
 - Automatic batches MUST be enqueued after any effective timeline change: global price save, upstream override create/update/remove, quote application, insert/remove/drag, and price edit. Lock-only changes, quote fetch, feature switches, and model creation MUST NOT enqueue.
 - A child job MUST select candidate events by `resolved_model = :model OR (resolved_model IS NULL AND requested_model = :model)`, `occurred_at` in range, and `source = 'gateway'`.
-- For each event, the job MUST compute the expected segment and revision from the target timeline snapshot. It MUST update `cost_usd` and `price_revision_id` only when the stored revision differs from the expected revision.
+- For each event, the job MUST compute the expected segment and revision with the same precedence as ingest: the event's covering upstream override segment when present, otherwise the global segment, from the target timeline snapshot. It MUST update `cost_usd` and `price_revision_id` only when the stored revision differs from the expected revision.
 - When the expected revision is null, the default MUST preserve the stored cost; `force` MUST set cost and revision to null.
-- Recalculation MUST NOT be one transaction. It MUST process bounded event batches with short transactions, advance a job-level cursor, and record scanned/updated/skipped/unknown counts on both the job and each timeline segment.
+- Recalculation MUST NOT be one transaction. It MUST process bounded event batches with short transactions, advance a job-level cursor, and record scanned/updated/skipped/unknown counts on both the job and each recalculation segment result.
 - A failure MUST NOT roll back completed event batches; the job is marked `failed`, completed segment rows keep their counters, and retry resumes from a reset cursor.
 - A newer **Pricing version** MUST supersede a queued or running child at the next batch boundary; the job is marked `superseded` and completed segment results are preserved.
 - Automatic child jobs for the same model and overlapping or adjacent ranges MAY be coalesced while pending; manual child jobs MUST NOT be coalesced.
@@ -97,7 +97,7 @@
 - Applying a quote MUST create or reuse a revision and append or split a segment at the application instant, preserving future segments.
 - Applying a quote whose price equals the current segment MUST NOT create a new revision or segment; it MUST record the application result.
 - Locks MUST remain profile-level. Timeline edits and quote application on a locked profile MUST require explicit confirmation; automatic sync MUST skip locked profiles.
-- Quote application MUST write an audit fact and enqueue the automatic recalculation batch.
+- An effective quote application that appends or splits a segment MUST write an audit fact and enqueue the automatic recalculation batch; an equal-price no-op MUST only record the application result.
 - Inputs: quote run, selected quote IDs, reviewed quote IDs, force-locked flag.
 - Outputs: applied timeline version, revision IDs, and recalculation batch.
 - covers: `../../prd.md#fr-21-第三方价格获取与快捷同步`
@@ -182,7 +182,7 @@
 
 - Method: price-sync tests for quote baselines, timeline-version mismatch, apply-at-now, future preservation, equal-price no-op, profile locks, and automatic batch enqueue.
 - covers: `REQ-PTL-006`
-- Pass condition: a changed timeline version or current segment returns `stale_price_quote`; applying a quote splits at the application instant and preserves future segments; an equal price creates no revision or segment; a locked profile requires confirmation; a successful apply writes one audit fact and one batch.
+- Pass condition: a changed timeline version or current segment returns `stale_price_quote`; applying a quote splits at the application instant and preserves future segments; an equal price creates no revision or segment and enqueues no batch; a locked profile requires confirmation; a successful effective apply writes one audit fact and one batch.
 
 ### VER-PTL-007
 

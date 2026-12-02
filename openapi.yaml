@@ -4789,7 +4789,7 @@ components:
         price_revision_id:
           type: string
           format: uuid
-          description: 创建模型时在同一事务内生成初始修订；第二期迁移为一期既有模型回填一条 scope=global、source=manual、locked=false 的修订。模型的全局默认价格始终有当前修订，因此该字段不会为空。
+          description: 价格档案兼容指针，永远非空。通常指向覆盖 now 的区段修订；当 now 落在未定价空洞时，它只指向最新区段，不保证覆盖 now；当前价以 `pricing_gap` / `billing` 为准。
         revision_created_at:
           type: string
           format: date-time
@@ -4803,7 +4803,7 @@ components:
         effective_from:
           type: [string, "null"]
           format: date-time
-          description: 当前区段开始时间；空洞时为 null。
+          description: 当前区段开始时间；空洞时该字段省略。
         next_change_at:
           type: [string, "null"]
           format: date-time
@@ -4935,7 +4935,11 @@ components:
                   valid_from:
                     type: string
                     format: date-time
-                    description: 价格开始位置；结束位置由下一区段的开始位置决定，最后一个区段保持开放。
+                    description: 价格开始位置；省略 valid_to 时结束位置由下一区段的开始位置决定，最后一个区段保持开放。
+                  valid_to:
+                    type: [string, "null"]
+                    format: date-time
+                    description: 可选的显式结束位置，用于保留内部未定价空洞；不能与相邻区段重叠，最后一段始终按开放返回。
                   locked:
                     type: boolean
     PricingRecalcRequest:

@@ -204,12 +204,82 @@ func (s *Store) Models(ctx context.Context) ([]Model, error) {
 		return nil, e
 	}
 	rows.Close()
-	for i := range out {
-		if e := attachModelTimeline(ctx, s.Pool, &out[i]); e != nil {
-			return nil, e
-		}
+	if e := s.attachModelTimelines(ctx, out); e != nil {
+		return nil, e
 	}
 	return out, nil
+}
+
+// attachModelTimelines loads every global timeline and its current segments
+// in two statements, then attaches them without per-model round trips.
+func (s *Store) attachModelTimelines(ctx context.Context, models []Model) error {
+	if len(models) == 0 {
+		return nil
+	}
+	byModel := map[string]*PriceTimeline{}
+	byID := map[string]*PriceTimeline{}
+	rows, err := s.Pool.Query(ctx, `select t.id::text,t.model_id,t.scope,t.current_version,coalesce(m.pricing_version,1)
+from price_timelines t left join models m on m.model_id=t.model_id
+where t.upstream_id is null`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		t := &PriceTimeline{UpstreamID: nil}
+		if err := rows.Scan(&t.ID, &t.ModelID, &t.Scope, &t.Version, &t.PricingVersion); err != nil {
+			rows.Close()
+			return normalize(err)
+		}
+		byModel[t.ModelID] = t
+		byID[t.ID] = t
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	rows, err = s.Pool.Query(ctx, `select s.timeline_id::text,`+timelineSegmentColumns+`
+from price_timeline_segments s
+join price_timelines t on t.id=s.timeline_id
+join price_revisions r on r.id=s.price_revision_id
+where t.upstream_id is null and s.version=t.current_version
+order by s.timeline_id,s.valid_from,s.id`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var timelineID string
+		var seg TimelineSegment
+		var tiers string
+		if err := rows.Scan(&timelineID, &seg.ID, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID,
+			&seg.Input, &seg.Cached, &seg.CacheWrite, &seg.AudioIn, &seg.AudioOut, &seg.Reasoning, &seg.Output,
+			&seg.ImageIn, &seg.CachedImageIn, &seg.ImageOut, &tiers, &seg.Source, &seg.SourceID, &seg.Locked); err != nil {
+			rows.Close()
+			return normalize(err)
+		}
+		seg.Tiers = unmarshalTiers([]byte(tiers))
+		if t := byID[timelineID]; t != nil {
+			t.Segments = append(t.Segments, seg)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	now := time.Now().UTC()
+	for i := range models {
+		t := byModel[models[i].ID]
+		if t == nil {
+			models[i].PricingGap = true
+			continue
+		}
+		t.Segments = mergeTimelineSegments(t.Segments)
+		deriveTimelineWindow(t, now)
+		attachTimeline(&models[i], t)
+	}
+	return nil
 }
 func (s *Store) SaveModel(ctx context.Context, m Model, create bool, a Audit) (Model, error) {
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {

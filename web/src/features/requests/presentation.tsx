@@ -15,6 +15,14 @@ export function egressLabel(row: {
   return "—";
 }
 
+// Imported hourly rollups are buckets even when they represent one request.
+export function requestCountLabel(row: RequestSummary) {
+  if (row.source != null && row.source !== "gateway") {
+    return `${row.request_count == null ? "—" : displayNumber(row.request_count)}（小时汇总桶）`;
+  }
+  return displayNumber(row.request_count ?? 1);
+}
+
 export function RequestStatus({ row }: { row: RequestSummary }) {
   return (
     <StatusBadge tone={outcomeTone(row.outcome)}>
@@ -52,10 +60,7 @@ export const requestColumns: Column<RequestSummary>[] = [
   {
     key: "requests",
     header: "请求数",
-    cell: (row) =>
-      row.request_count != null && row.request_count > 1
-        ? `${displayNumber(row.request_count)}（小时汇总桶）`
-        : displayNumber(row.request_count ?? 1),
+    cell: (row) => requestCountLabel(row),
   },
   { key: "attempts", header: "尝试", cell: (row) => displayNumber(row.attempt_count) },
   { key: "ttft", header: "TTFT", cell: (row) => displayMs(row.ttft_ms) },

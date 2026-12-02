@@ -97,16 +97,16 @@ func scanRecalcJob(row pgx.Row) (RecalcJob, error) {
 // automatic job for that model is cancelled so the worker converges on the
 // latest timeline.
 func (s *Store) EnqueuePricingRecalc(ctx context.Context, a Audit, origin string, modelIDs []string, all bool, from, to *time.Time, force bool) (string, error) {
-	var id string
+	id := uuid.NewString()
+	a.TargetID = &id
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
-		var e error
-		id, e = enqueuePricingRecalc(ctx, tx, a.Actor, origin, modelIDs, all, from, to, force)
-		return e
+		_, err := enqueuePricingRecalc(ctx, tx, id, a.Actor, origin, modelIDs, all, from, to, force)
+		return err
 	})
 	return id, err
 }
 
-func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, actor, origin string, modelIDs []string, all bool, from, to *time.Time, force bool) (string, error) {
+func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, batchID, actor, origin string, modelIDs []string, all bool, from, to *time.Time, force bool) (string, error) {
 	if origin != "auto" && origin != "manual" {
 		origin = "manual"
 	}
@@ -165,7 +165,6 @@ func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, actor, origin string, 
 	if len(ids) == 0 {
 		return "", fmt.Errorf("%w: no models selected", ErrTimelineInvalid)
 	}
-	batchID := uuid.NewString()
 	var actorArg any
 	if actor != "" {
 		actorArg = actor
@@ -221,7 +220,7 @@ func enqueueAutoRecalc(ctx context.Context, tx pgx.Tx, actor, modelID string, fo
 }
 
 func enqueueAutoRecalcFrom(ctx context.Context, tx pgx.Tx, actor, modelID string, from *time.Time, force bool) {
-	if _, err := enqueuePricingRecalc(ctx, tx, actor, "auto", []string{modelID}, false, from, nil, force); err != nil && !errors.Is(err, ErrNotFound) {
+	if _, err := enqueuePricingRecalc(ctx, tx, uuid.NewString(), actor, "auto", []string{modelID}, false, from, nil, force); err != nil && !errors.Is(err, ErrNotFound) {
 		slog.Error("enqueue price recalculation failed", "model", modelID, "error", err)
 	}
 }
@@ -327,6 +326,9 @@ func (s *Store) RecalcBatches(ctx context.Context) ([]RecalcBatch, error) {
 func (s *Store) CancelRecalcBatch(ctx context.Context, batchID string, a Audit) (RecalcBatch, error) {
 	var out RecalcBatch
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
+			return normalize(err)
+		}
 		var batchExists int
 		if err := tx.QueryRow(ctx, `select 1 from pricing_recalc_batches where id=$1 for update`, batchID).Scan(&batchExists); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -355,6 +357,9 @@ where batch_id=$1 and status in ('queued','running')`, batchID)
 func (s *Store) RetryRecalcBatch(ctx context.Context, batchID string, a Audit) (RecalcBatch, error) {
 	var out RecalcBatch
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
+			return normalize(err)
+		}
 		var batchExists int
 		if err := tx.QueryRow(ctx, `select 1 from pricing_recalc_batches where id=$1 for update`, batchID).Scan(&batchExists); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -457,31 +462,33 @@ func (s *Store) RunPricingRecalc(ctx context.Context, interval time.Duration) {
 // force is set.
 func (s *Store) ProcessRecalcJob(ctx context.Context, job RecalcJob) error {
 	if job.Status == "queued" {
-		if _, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs
+		var startedAt time.Time
+		if err := s.Pool.QueryRow(ctx, `update pricing_recalc_jobs
 set status='running',started_at=coalesce(started_at,now()),updated_at=now()
-where id=$1 and status='queued'`, job.ID); err != nil {
-			return err
+where id=$1 and status='queued' returning started_at`, job.ID).Scan(&startedAt); err != nil {
+			return normalize(err)
 		}
 		job.Status = "running"
+		job.StartedAt = &startedAt
 	}
 	if err := s.checkRecalcTarget(ctx, job); err != nil {
 		return err
 	}
 	states, err := s.ModelTimelineStates(ctx, job.ModelID)
 	if err != nil {
-		return s.failRecalcJob(ctx, job.ID, err)
+		return s.failRecalcJob(ctx, job, err)
 	}
 	global, overrides := splitTimelineStates(states)
 	segIndex, err := s.ensureRecalcSegments(ctx, job, states)
 	if err != nil {
-		return s.failRecalcJob(ctx, job.ID, err)
+		return s.failRecalcJob(ctx, job, err)
 	}
 	if err := s.resetRecalcJobIfFresh(ctx, job); err != nil {
-		return s.failRecalcJob(ctx, job.ID, err)
+		return s.failRecalcJob(ctx, job, err)
 	}
 	job, err = s.reloadRecalcJob(ctx, job.ID)
 	if err != nil {
-		return s.failRecalcJob(ctx, job.ID, err)
+		return s.failRecalcJob(ctx, job, err)
 	}
 	// The reload also refreshes counters after a resume.
 	for i := range segIndex {
@@ -491,7 +498,7 @@ where id=$1 and status='queued'`, job.ID); err != nil {
 	for {
 		events, lastAt, lastID, err := s.scanRecalcEvents(ctx, job, cursorAt, cursorID)
 		if err != nil {
-			return s.failRecalcJob(ctx, job.ID, err)
+			return s.failRecalcJob(ctx, job, err)
 		}
 		if len(events) == 0 {
 			break
@@ -500,21 +507,21 @@ where id=$1 and status='queued'`, job.ID); err != nil {
 		job.Unknown += unknown
 		if err := s.applyRecalcBatch(ctx, job.ID, events, updates, touched, &job); err != nil {
 			if errors.Is(err, errRecalcSuperseded) {
-				return s.finishRecalcJob(ctx, job.ID, "superseded")
+				return s.finishRecalcJob(ctx, job, "superseded")
 			}
 			if errors.Is(err, errRecalcStopped) {
 				return nil
 			}
-			return s.failRecalcJob(ctx, job.ID, err)
+			return s.failRecalcJob(ctx, job, err)
 		}
 		if lastAt == nil || lastID == nil {
 			break
 		}
 		cursorAt, cursorID = lastAt, lastID
 		if selected, err := s.recalcCancelled(ctx, job.ID); err != nil {
-			return s.failRecalcJob(ctx, job.ID, err)
+			return s.failRecalcJob(ctx, job, err)
 		} else if selected {
-			return s.finishRecalcJob(ctx, job.ID, "cancelled")
+			return s.finishRecalcJob(ctx, job, "cancelled")
 		}
 	}
 	for key, seg := range segIndex {
@@ -525,9 +532,9 @@ where id=$1 and status='queued'`, job.ID); err != nil {
 		}
 	}
 	if err := s.writeRecalcSegmentTotals(ctx, segIndex); err != nil {
-		return s.failRecalcJob(ctx, job.ID, err)
+		return s.failRecalcJob(ctx, job, err)
 	}
-	return s.finishRecalcJob(ctx, job.ID, "completed")
+	return s.finishRecalcJob(ctx, job, "completed")
 }
 
 func splitTimelineStates(states []TimelineState) (TimelineState, map[string]TimelineState) {
@@ -553,50 +560,57 @@ func (s *Store) checkRecalcTarget(ctx context.Context, job RecalcJob) error {
 	var version int64
 	err := s.Pool.QueryRow(ctx, "select pricing_version from models where model_id=$1", job.ModelID).Scan(&version)
 	if errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
-		return s.finishRecalcJob(ctx, job.ID, "superseded")
+		return s.finishRecalcJob(ctx, job, "superseded")
 	}
 	if err != nil {
 		return err
 	}
 	if version != job.TargetVersion {
-		return s.finishRecalcJob(ctx, job.ID, "superseded")
+		return s.finishRecalcJob(ctx, job, "superseded")
 	}
 	return nil
 }
 
-func (s *Store) failRecalcJob(ctx context.Context, jobID string, cause error) error {
+func (s *Store) failRecalcJob(ctx context.Context, job RecalcJob, cause error) error {
+	if ctx.Err() != nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+		// A shutdown or request deadline is not a terminal data failure. Leave
+		// the job running so the stale-lease reclaim can resume it.
+		return cause
+	}
 	finishCtx := context.WithoutCancel(ctx)
 	message := cause.Error()
 	if len(message) > 500 {
 		message = message[:500]
 	}
-	target := jobID
+	target := job.ID
 	audit := Audit{
 		Actor: "system", Action: "pricing.recalc.job.failed", TargetType: "pricing_recalc_job",
 		TargetID: &target, Payload: []byte(`{}`),
 	}
 	if err := s.mutate(finishCtx, audit, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(finishCtx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now() where id=$1 and status='running'`, jobID, message); err != nil {
+		if _, err := tx.Exec(finishCtx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now()
+where id=$1 and status='running' and started_at is not distinct from $3`, job.ID, message, job.StartedAt); err != nil {
 			return normalize(err)
 		}
-		return refreshRecalcBatchStatusOn(finishCtx, tx, jobID)
+		return refreshRecalcBatchStatusOn(finishCtx, tx, job.ID)
 	}); err != nil {
 		return err
 	}
 	return cause
 }
 
-func (s *Store) finishRecalcJob(ctx context.Context, jobID, status string) error {
-	target := jobID
+func (s *Store) finishRecalcJob(ctx context.Context, job RecalcJob, status string) error {
+	target := job.ID
 	audit := Audit{
 		Actor: "system", Action: "pricing.recalc.job." + status, TargetType: "pricing_recalc_job",
 		TargetID: &target, Payload: []byte(`{}`),
 	}
 	return s.mutate(ctx, audit, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status=$2,finished_at=now(),updated_at=now() where id=$1 and status='running'`, jobID, status); err != nil {
+		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status=$2,finished_at=now(),updated_at=now()
+where id=$1 and status='running' and started_at is not distinct from $3`, job.ID, status, job.StartedAt); err != nil {
 			return normalize(err)
 		}
-		return refreshRecalcBatchStatusOn(ctx, tx, jobID)
+		return refreshRecalcBatchStatusOn(ctx, tx, job.ID)
 	})
 }
 
@@ -825,11 +839,15 @@ func (s *Store) applyRecalcBatch(ctx context.Context, jobID string, events []rec
 	}
 	defer tx.Rollback(ctx)
 	var status string
-	if err := tx.QueryRow(ctx, `select status from pricing_recalc_jobs where id=$1 for update`, jobID).Scan(&status); err != nil {
+	var startedAt *time.Time
+	if err := tx.QueryRow(ctx, `select status,started_at from pricing_recalc_jobs where id=$1 for update`, jobID).Scan(&status, &startedAt); err != nil {
 		return normalize(err)
 	}
 	if status != "running" {
 		return errRecalcStopped
+	}
+	if job.StartedAt != nil && (startedAt == nil || !startedAt.Equal(*job.StartedAt)) {
+		return errRecalcSuperseded
 	}
 	var pricingVersion int64
 	if err := tx.QueryRow(ctx, `select m.pricing_version
