@@ -41,6 +41,8 @@ fn legacy_record_replay_restores_attempt_aliases() {
     let fields = legacy.as_object_mut().unwrap();
     fields.remove("attempt_ttfb_ms");
     fields.remove("attempt_duration_ms");
+    fields.remove("request_bytes_downstream");
+    fields.remove("response_bytes_downstream");
     let segment = std::fs::read_dir(dir.path())
         .unwrap()
         .filter_map(Result::ok)
@@ -60,6 +62,8 @@ fn legacy_record_replay_restores_attempt_aliases() {
     assert_eq!(event.attempt_duration_ms, Some(5000));
     assert_eq!(event.upstream_ttfb_ms, Some(380));
     assert_eq!(event.upstream_duration_ms, Some(5000));
+    assert_eq!(event.request_bytes_downstream, Some(event.request_bytes));
+    assert_eq!(event.response_bytes_downstream, Some(event.response_bytes));
 }
 
 #[test]

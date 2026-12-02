@@ -114,6 +114,7 @@ pub fn request_headers(
                 | "api-key"
                 | "x-goog-api-key"
                 | "accept-encoding"
+                | "content-encoding"
         ) || n.starts_with("proxy-")
             || n.starts_with("x-token-ne-")
             || connection.iter().any(|v| v == n)
@@ -134,7 +135,7 @@ pub fn request_headers(
     );
     headers.insert(
         header::ACCEPT_ENCODING,
-        header::HeaderValue::from_static("identity"),
+        header::HeaderValue::from_static("gzip, deflate, zstd"),
     );
     headers.insert(
         "x-request-id",

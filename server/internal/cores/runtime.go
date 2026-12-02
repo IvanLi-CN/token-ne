@@ -252,37 +252,41 @@ func (r *Runtime) versionImage(ctx context.Context, version string) (versionImag
 }
 
 type instanceRow struct {
-	ID           string          `json:"id"`
-	Version      string          `json:"version"`
-	VersionID    string          `json:"version_id"`
-	ContainerID  *string         `json:"container_id"`
-	Name         string          `json:"container_name"`
-	Address      string          `json:"address"`
-	Weight       int             `json:"weight"`
-	State        string          `json:"state"`
-	Inflight     int64           `json:"inflight"`
-	Desired      *int64          `json:"config_revision_desired"`
-	Applied      *int64          `json:"config_revision_applied"`
-	DesiredHash  *string         `json:"config_hash_desired"`
-	Controlled   *time.Time      `json:"last_controlled_at"`
-	Heartbeat    *time.Time      `json:"last_heartbeat_at"`
-	Status       json.RawMessage `json:"control_status"`
-	Observed     *time.Time      `json:"observed_at"`
-	Spool        *int64          `json:"spool_unacked"`
-	Ack          *int64          `json:"last_ack_seq"`
-	Deployment   *string         `json:"deployment_id"`
-	ZeroSamples  int             `json:"zero_samples"`
-	DrainStarted *time.Time      `json:"draining_started_at"`
+	ID               string          `json:"id"`
+	Version          string          `json:"version"`
+	VersionID        string          `json:"version_id"`
+	ContainerID      *string         `json:"container_id"`
+	Name             string          `json:"container_name"`
+	Address          string          `json:"address"`
+	Weight           int             `json:"weight"`
+	State            string          `json:"state"`
+	Inflight         int64           `json:"inflight"`
+	Desired          *int64          `json:"config_revision_desired"`
+	Applied          *int64          `json:"config_revision_applied"`
+	DesiredHash      *string         `json:"config_hash_desired"`
+	Controlled       *time.Time      `json:"last_controlled_at"`
+	Heartbeat        *time.Time      `json:"last_heartbeat_at"`
+	Status           json.RawMessage `json:"control_status"`
+	Observed         *time.Time      `json:"observed_at"`
+	Spool            *int64          `json:"spool_unacked"`
+	Ack              *int64          `json:"last_ack_seq"`
+	Deployment       *string         `json:"deployment_id"`
+	ZeroSamples      int             `json:"zero_samples"`
+	DrainStarted     *time.Time      `json:"draining_started_at"`
+	SpoolZeroAt      *time.Time      `json:"spool_zero_at"`
+	CleanupBlockedAt *time.Time      `json:"cleanup_blocked_at"`
+	LifecycleError   *string         `json:"lifecycle_error"`
 }
 
 func scanInstance(row pgx.Row) (v instanceRow, e error) {
-	e = row.Scan(&v.ID, &v.Version, &v.VersionID, &v.ContainerID, &v.Name, &v.Address, &v.Weight, &v.State, &v.Inflight, &v.Desired, &v.Applied, &v.DesiredHash, &v.Controlled, &v.Heartbeat, &v.Status, &v.Observed, &v.Spool, &v.Ack, &v.Deployment, &v.ZeroSamples, &v.DrainStarted)
+	e = row.Scan(&v.ID, &v.Version, &v.VersionID, &v.ContainerID, &v.Name, &v.Address, &v.Weight, &v.State, &v.Inflight, &v.Desired, &v.Applied, &v.DesiredHash, &v.Controlled, &v.Heartbeat, &v.Status, &v.Observed, &v.Spool, &v.Ack, &v.Deployment, &v.ZeroSamples, &v.DrainStarted, &v.SpoolZeroAt, &v.CleanupBlockedAt, &v.LifecycleError)
 	return
 }
 
 const instanceSelect = `select i.id::text,v.version,v.id::text,i.container_id,i.container_name,i.address,i.weight,i.state,i.inflight,
  i.config_revision_desired,i.config_revision_applied,i.config_hash_desired,i.last_controlled_at,i.last_heartbeat_at,i.control_status,
- i.observed_at,i.spool_unacked,nullif(i.control_status->'spool'->>'last_ack_seq','')::bigint,i.deployment_id::text,i.zero_samples,i.draining_started_at
+ i.observed_at,i.spool_unacked,nullif(i.control_status->'spool'->>'last_ack_seq','')::bigint,i.deployment_id::text,i.zero_samples,i.draining_started_at,
+ i.spool_zero_at,i.cleanup_blocked_at,i.lifecycle_error
  from core_instances i join core_versions v on v.id=i.version_id`
 
 func (r *Runtime) instances(ctx context.Context) ([]instanceRow, error) {
@@ -813,6 +817,11 @@ func currentCoreAttemptContext(parent context.Context) (context.Context, context
 }
 
 func (r *Runtime) Reconcile(ctx context.Context) error {
+	// Lock order is deployMu, then r.mu, then lifecycle. Drain/advance hold
+	// deployMu while calling ApplyTraffic, which takes r.mu; reconcile must
+	// not take deployMu after r.mu or the two paths deadlock.
+	r.deployMu.Lock()
+	defer r.deployMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.reconcile(ctx); err != nil {
@@ -888,6 +897,7 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 	if e = rows.Err(); e != nil {
 		return e
 	}
+	legacyRetirements := []legacyRetirement{}
 	for _, row := range existingRows {
 		id, version, name, state, containerID := row.id, row.version, row.name, row.state, row.containerID
 		c, exists := byInstance[id]
@@ -947,35 +957,15 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 				slog.Warn("legacy Compose core retirement deferred because traffic weight is nonzero", "instance", id, "container", c.Name, "weight", row.weight)
 				continue
 			}
-			// Keep legacy core state until an authenticated status confirms it is safe to stop.
-			var status *Status
 			if c.State == "running" {
-				legacyName := strings.TrimPrefix(c.Name, "/")
-				if len(c.Names) > 0 {
-					legacyName = strings.TrimPrefix(c.Names[0], "/")
-				}
-				statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				observed, statusErr := r.Peer.Status(statusCtx, legacyName+":8080", id)
-				cancel()
-				if statusErr != nil || observed.Validate(time.Now()) != nil || observed.Instance != id || *observed.Inflight != 0 || observed.Spool.Unacked == nil || *observed.Spool.Unacked != 0 {
-					slog.Warn("legacy Compose core retirement deferred until status confirms zero inflight and spool", "instance", id, "container", legacyName, "error", statusErr)
-					continue
-				}
-				status = &observed
-				if e = r.Docker.Stop(ctx, c.ID, 30*time.Second); e != nil {
-					slog.Warn("legacy Compose core retirement stop failed", "instance", id, "container", legacyName, "error", e)
-					continue
-				}
+				// Verify and stop after this pass commits: an unrelated reconcile
+				// failure must not roll back the proof while the container is already
+				// stopped, which would leave the row without a zero proof forever.
+				legacyRetirements = append(legacyRetirements, legacyRetirement{instance: id, container: c})
+				continue
 			}
-			if status != nil {
-				statusRaw, marshalErr := json.Marshal(status)
-				if marshalErr != nil {
-					return marshalErr
-				}
-				_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$6,observed_at=now(),lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c), *status.Inflight, *status.Spool.Unacked, statusRaw)
-			} else {
-				_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1`, id, c.ID, containerName(c))
-			}
+			_, e = tx.Exec(ctx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,lifecycle_error=case when cleanup_blocked_at is not null or lifecycle_error=$4 then lifecycle_error else 'legacy Compose core retired' end,updated_at=now() where id=$1`, id, c.ID, containerName(c), pruneLabelsError)
+
 			if e != nil {
 				return e
 			}
@@ -1087,7 +1077,81 @@ func (r *Runtime) reconcile(ctx context.Context) error {
 			return e
 		}
 	}
-	return nil
+	var retirementErrs []error
+	for _, retirement := range legacyRetirements {
+		if e := r.retireLegacyCore(ctx, retirement); e != nil {
+			retirementErrs = append(retirementErrs, e)
+		}
+	}
+	return errors.Join(retirementErrs...)
+}
+
+type legacyRetirement struct {
+	instance  string
+	container Container
+}
+
+// retireLegacyCore verifies and stops one legacy Compose core after the main
+// reconcile transaction committed. Keeping it out of that transaction means a
+// later row's failure can no longer roll back the proof after Docker.Stop has
+// already made the container non-running.
+func (r *Runtime) retireLegacyCore(ctx context.Context, retirement legacyRetirement) error {
+	name := strings.TrimPrefix(retirement.container.Name, "/")
+	if len(retirement.container.Names) > 0 {
+		name = strings.TrimPrefix(retirement.container.Names[0], "/")
+	}
+	// Hold the row lock across the status probe, the stop and the proof write.
+	// The reconcile transaction has already committed, so a plain re-read would
+	// let a heartbeat commit a newer nonzero observation between the probe and
+	// the proof; the proof write would then overwrite that invalidation.
+	retireCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 50*time.Second)
+	defer cancel()
+	tx, e := r.database().Begin(retireCtx)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback(retireCtx)
+	var weight int
+	var state string
+	var deployment *string
+	if e := tx.QueryRow(retireCtx, `select weight,state,deployment_id::text from core_instances i where i.id=$1 for update of i`, retirement.instance).Scan(&weight, &state, &deployment); e != nil {
+		return e
+	}
+	if deployment != nil || weight != 0 || state == "pruned" || state == "pending" {
+		slog.Warn("legacy Compose core retirement skipped; row changed", "instance", retirement.instance, "state", state, "weight", weight)
+		return nil
+	}
+	statusCtx, statusCancel := context.WithTimeout(retireCtx, 5*time.Second)
+	observed, statusErr := r.Peer.Status(statusCtx, name+":8080", retirement.instance)
+	statusCancel()
+	observedAt := time.Now().UTC()
+	if statusErr != nil || observed.Validate(observedAt) != nil || observed.Instance != retirement.instance || *observed.Inflight != 0 || observed.Spool.Unacked == nil || *observed.Spool.Unacked != 0 {
+		slog.Warn("legacy Compose core retirement deferred until status confirms zero inflight and spool", "instance", retirement.instance, "container", name, "error", statusErr)
+		return nil
+	}
+	if e := r.Docker.Stop(retireCtx, retirement.container.ID, 30*time.Second); e != nil {
+		slog.Warn("legacy Compose core retirement stop failed", "instance", retirement.instance, "container", name, "error", e)
+		return nil
+	}
+	statusRaw, e := json.Marshal(observed)
+	if e != nil {
+		return e
+	}
+	// The pre-stop status is the only zero proof a legacy core can have: no
+	// deployment drains it, so the retirement verification is recorded as the
+	// proof and the prune gate can later delete it automatically.
+	// The container is already stopped, so the row may be running or draining;
+	// only a pruned row must not be resurrected. The transaction is detached
+	// because the reconcile context may expire during Docker.Stop; the row lock
+	// is held until commit so a later heartbeat cannot rewrite this proof.
+	tag, e := tx.Exec(retireCtx, `update core_instances set container_id=$2,container_name=$3,address=$3||':8080',state='stopped',weight=0,inflight=$4,spool_unacked=$5,control_status=$7,observed_at=$6,draining_started_at=least(coalesce(draining_started_at,$6),$6),stopped_at=coalesce(stopped_at,now()),spool_zero_at=$6,lifecycle_error='legacy Compose core retired',updated_at=now() where id=$1 and deployment_id is null and weight=0 and state <> 'pruned'`, retirement.instance, retirement.container.ID, containerName(retirement.container), *observed.Inflight, *observed.Spool.Unacked, observedAt, statusRaw)
+	if e != nil {
+		return e
+	}
+	if tag.RowsAffected() == 0 {
+		slog.Warn("legacy Compose core retirement did not apply; row changed", "instance", retirement.instance)
+	}
+	return tx.Commit(retireCtx)
 }
 
 func (r *Runtime) Export(ctx context.Context, id string) ([]byte, error) {

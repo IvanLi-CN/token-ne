@@ -146,7 +146,7 @@ sequenceDiagram
     C->>Y: POST /v1/chat/completions (stream=true)
     Y->>K: 转发（flush_interval -1）
     K->>K: 认证、改写、选择候选
-    K->>U: 转发（Accept-Encoding: identity）
+    K->>U: 转发（按策略压缩；Accept-Encoding: gzip/deflate/zstd）
     U-->>K: 200 + SSE 字节
     loop 提交前
         K->>K: 增量解析 SSE
@@ -155,10 +155,10 @@ sequenceDiagram
             K->>U: 再次转发
         else 首个语义增量
             K->>K: 提交状态和响应头
-            K-->>C: 透传原始 SSE 字节
+            K-->>C: 按下游编码协商透传或解码 SSE 字节
         end
     end
-    K->>K: 继续透传并提取 usage
+    K->>K: 继续输出并提取 usage
     K->>A: 请求终态后上报用量
 ```
 
@@ -242,8 +242,8 @@ core/src/
 6. **尝试**：构造上游 URL、认证头、透传头；未绑定代理时直连，绑定代理时使用该档案的 SOCKS5h 客户端经 Xray 发送。绑定代理时 `connect_timeout_ms` 覆盖 SOCKS5 握手和经隧道完成的上游 TLS 握手；等待响应头；分类状态。
 7. **提交闸门**：
    - 非流式：文本端点在 1 MiB、图像端点在 `image_nonstream_inspect_bytes` 内缓冲并检查；通过后提交状态、头和缓冲；剩余体继续透传。
-   - 流式：增量解析 SSE；在首个语义增量前不提交；错误事件触发重试；增量到达后提交。需要协议转换时逐个上游事件转换为下游协议事件并立即写出；无需转换时原样透传。图像 partial/completed 事件本身即语义增量。
-8. **旁路提取**：在透传字节上做 tee，提取 usage、模型、事件类型；不阻塞写出。图像 completed 事件和 Responses `tool_usage.image_gen` 的文本/图像 token 分开记录。
+   - 流式：增量解析 SSE；在首个语义增量前不提交；错误事件触发重试；增量到达后提交。需要协议转换时逐个上游事件转换为下游协议事件并立即写出；无需转换时按下游 `Accept-Encoding` 透传原始字节或解码后输出。图像 partial/completed 事件本身即语义增量。
+8. **旁路提取**：在转发的线上字节上做独立解码/计数副本，提取 usage、模型、事件类型；透传路径不改变原始字节，解码路径扫描解码后的字节。图像 completed 事件和 Responses `tool_usage.image_gen` 的文本/图像 token 分开记录。
 9. **终态**：记录状态、错误、TTFT、TTFB、耗时、字节数、`egress_mode` 和 `egress_proxy_id`；组装用量事件；进入有界上报队列。
 10. **排水**：收到排水中标记或 SIGTERM 后停止接受新请求；等待在途归零；超时后强制退出并记录。
 
@@ -267,11 +267,11 @@ core/src/
 
 ### SSE 解析
 
-- 按行增量扫描，保留原始字节；识别空行分隔事件。
+- 按行增量扫描解码后的字节；透传路径只保持写往下游的原始字节不变；识别空行分隔事件。
 - 支持 `\n` 和 `\r\n`；多行 `data:` 以 `\n` 连接；忽略注释行和 `event:`/`id:`/`retry:` 的非内容语义。
 - 文本单行缓冲上限 64 KiB；提交前事件缓冲上限 256 KiB；图像事件使用 `image_sse_event_bytes`（默认 64 MiB）的行/事件上限，超过上限视为可提交，避免无限缓冲。
-- 只对 `data:` 做 JSON 解析；解析失败不视为上游错误，按原始字节透传。
-- UTF-8 分片只在解析 JSON 时处理；透传始终使用原始字节。
+- 只对 `data:` 做 JSON 解析；解析失败不视为上游错误；输出仍遵循下游编码协商。
+- UTF-8 分片只在解析 JSON 时处理；无论透传还是解码，SSE 扫描都读取解码后的字节流。
 
 首语义增量：
 
@@ -338,9 +338,11 @@ core/src/
     "embeddings": true,
     "stream_usage_injection": true,
     "status_rewrite": true,
+    "http_compression": true,
     "egress_proxy": true,
     "images": false
   },
+  "request_compression_level": "balanced",
   "downstream_keys": [
     {
       "id": "0193f0c2-7b1a-7c3e-9f00-000000000003",
@@ -375,6 +377,7 @@ core/src/
       "first_byte_timeout_ms": 90000,
       "idle_timeout_ms": 300000,
       "egress_proxy_id": "0193f0c2-7b1a-7c3e-9f00-000000000008",
+      "request_compression_algorithm": "gzip",
       "enabled": true
     }
   ],
@@ -545,9 +548,17 @@ sequenceDiagram
 - 失败实例没有“从未接收流量”这类无法从协议观测的前置条件；它必须先完成同一套 spool 清零确认（含必要的兼容 core 重启扫描），才进入删除候选。容器删除与状态目录删除共用同一次确认零观测；没有确认观测时两者都保留。
 - 自动销毁由控制面执行，不使用 Docker `AutoRemove`。退出即删会让控制面来不及读取最终状态、确认 spool 或写审计；默认路径必须是“停止 → 观测 → 确认 → 删除”。
 - 正常退役只有在排水完成（`inflight == 0`）之后取得的 `status` 观测为 `spool.unacked_events == 0` 时才能作为确认；该观测在实例停止后保持有效，不因宽限期流逝失效。观测早于排水完成，或只有过期心跳而取不到排水后观测时，必须先重启兼容 core 扫描 spool 并确认零后再销毁。崩溃、强制停止或状态缺失不得只依赖可能过期的周期心跳。
+
 - 以下情况不自动销毁：运行中或预热中、仍有正权重、淘汰该实例的部署未达 `completed`、最后一次 spool 观测非零或缺失、归属标签不完整、spool 重放中、强制排水未结束。归属标签完整指 `com.token-ne.role=core`、`com.token-ne.version`、`com.token-ne.instance`、`com.token-ne.deployment` 四者都存在，且分别等于固定值 `core`、`core_versions.version`、`core_instances.id`、`core_instances.deployment_id`；`core_instances.retired_by_deployment_id` 在该部署把实例权重归零时写入，它指向的 `core_deployments.state` 必须是 `completed`，旧实例在淘汰它的部署完成前不进入删除候选；`core_instances.deployment_id` 只用于归属标签校验。归属标签不完整时该实例不进入删除候选，也不进入 `cleanup_blocked`，控制面以 `token_ne_core_auto_prune_total{result="labels_incomplete"}` 计数并写审计。观测非零或缺失时先重启兼容 core 重放；`CORE_AUTO_PRUNE_MAX_AGE_SECONDS`（默认 24 小时）从实例停止时刻起算，超过该时限仍未清零时标记 `cleanup_blocked` 并告警，保留容器与状态目录，同时停止自动重启与自动重试，只保留观测。`cleanup_blocked` 不是终态：spool 事后清零则清除标记并重新进入删除候选；未清除时只由手工 `POST /api/cores/prune` 处置。
+- 迁移重建的 5 分钟窗口仅适用于部署归属行；legacy 分支没有该窗口，只剩 marker 与心跳时间戳。
+
+- legacy Compose 核心没有归属部署：退休路径在停止前验证零后写入同一条清零证明，归属标签只校验 role、version、instance，且 deployment 标签必须为空；上一段的四标签定义仅适用于部署归属实例。完全没有任何 retirement record 的 legacy 行不适用 `completed` 条件，宽限期从 `stopped_at` 起算；若该行仍出现在某次退役部署的 `progress.from_weights` 中，则该部署必须达到 `completed`，宽限期从 `stopped_at` 与该部署完成时间中较晚者起算。证明缺失的已停止部署归属实例由迁移重建证明：排水锚点回拨到该观测（取原锚点与观测中较早者）、退役部署在观测后 5 分钟内完成、且该实例没有 force drain 审计；legacy 实例同样要求无 force drain 审计，且观测晚于最后一次心跳。force drain 审计保留 90 天；迟到升级时该条件可能失效，5 分钟窗口是剩余护栏。历史行无法完全区分未验证 fallback，迁移按 marker + 时间戳作为最佳证据。
+
+
+
 - 状态目录由 `CORE_STATE_INIT_IMAGE` 的一次性 helper 以 root 删除：把宿主机 `CORE_STATE_HOST_DIR` 挂载到 helper 的 `/state`，执行 `rm -rf /state/<instance_id>`；`<instance_id>` 必须通过规范 UUID 校验后才拼接路径。API 容器始终不挂载状态根目录，也不读取 spool 文件。
 - 删除容器或状态目录失败时保留记录并退避重试，指标标记失败，不把实例误标为已销毁；删除前保留失败实例的结构化错误、最后状态和退出信息。手工 `POST /api/cores/prune` 只对已停止实例生效，并使用与自动销毁相同的清零证明：排水完成后取得的最后一次在线 `status` 观测为 `spool.unacked_events == 0` 且实例正常停止时才删除容器和状态目录；观测早于排水完成、过期心跳、崩溃、强制停止、缺失或非零时返回 409 `spool_not_drained` 并先重启兼容 core 重放；显式 `force=true` 的强制清理只删除容器、保留状态目录并写审计，清零确认后才允许删除状态目录。
+- legacy 实例是手工 prune 证明的例外：退休验证时取得的同一零观测即 proof；该观测早于停止，运行时/迁移把该观测同时记为 drain anchor。以下手工 prune 描述均沿用此例外。
 - 自动销毁写入审计 `core.instance.prune`（`automatic=true`），并更新 `token_ne_core_auto_prune_total{result}`。
 
 ### 用量 spool 与离线重放
@@ -873,7 +884,7 @@ server/
 | POST | `/api/cores/prune` | 清零证明满足时删除容器与状态目录；`force=true` 只删容器 |
 | GET | `/api/cores/spool` | 查看各实例 spool 摘要 |
 | GET | `/api/audit` | 审计查询 |
-| GET/PUT | `/api/data-plane-settings` | 读取/修改数据面开关（`stream_usage_injection`），写入 `system_state` 并入库审计 |
+| GET/PUT | `/api/data-plane-settings` | 读取/修改数据面开关（`stream_usage_injection`）与全局压缩默认值，写入 `system_state` 并入库审计 |
 
 分页使用游标：`cursor` + `limit`，返回 `next_cursor`，避免深分页。目录、路由、策略、出站代理和价格使用独立 API，但目录项不会隐式成为可路由模型，价格报价不会直接覆盖当前价格。上游写入接受可选 `egress_proxy_id`；绑定禁用或 `degraded` 代理时允许保存但必须显示不可用，上游不进入候选。
 
@@ -1355,7 +1366,22 @@ create table usage_events (
   duration_ms int, -- 请求进入网关 → 响应结束
   attempt_duration_ms int, -- 终态尝试开始 → 上游结束
   request_bytes bigint,
-  response_bytes bigint
+  response_bytes bigint,
+  request_bytes_downstream bigint,
+  request_bytes_decoded bigint,
+  request_bytes_upstream bigint,
+  request_content_encoding_downstream text,
+  request_content_encoding_upstream text,
+  request_compression_algorithm text,
+  request_compression_mode text,
+  request_compression_level text,
+  request_body_rewritten boolean,
+  response_bytes_upstream bigint,
+  response_bytes_decoded bigint,
+  response_bytes_downstream bigint,
+  response_content_encoding_upstream text,
+  response_content_encoding_downstream text,
+  response_compression_mode text
 );
 
 create index usage_events_occurred_at_brin on usage_events using brin (occurred_at);
@@ -1475,7 +1501,22 @@ Idempotency-Key: 0193f0c2-7b1a-7c3e-9f00-000000000007
       "duration_ms": 5300,
       "upstream_duration_ms": 5000,
       "request_bytes": 2048,
-      "response_bytes": 4096
+      "response_bytes": 4096,
+      "request_bytes_downstream": 2048,
+      "request_bytes_decoded": 6144,
+      "request_bytes_upstream": 2048,
+      "request_content_encoding_downstream": "gzip",
+      "request_content_encoding_upstream": "gzip",
+      "request_compression_algorithm": "gzip",
+      "request_compression_mode": "passthrough",
+      "request_compression_level": null,
+      "request_body_rewritten": false,
+      "response_bytes_upstream": 4096,
+      "response_bytes_decoded": 8192,
+      "response_bytes_downstream": 4096,
+      "response_content_encoding_upstream": "gzip",
+      "response_content_encoding_downstream": "gzip",
+      "response_compression_mode": "passthrough"
     }
     ]
   }
@@ -1558,7 +1599,7 @@ X-Token-Ne-Request-Id: 0193f0c2-7b1a-7c3e-9f00-000000000006
     "dropped_total": 0
   },
   "started_at": "2026-11-21T09:00:00Z",
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "protocol_conversion"]
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "protocol_conversion"]
 }
 ```
 

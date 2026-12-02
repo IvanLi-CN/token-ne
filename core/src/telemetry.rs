@@ -11,7 +11,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const FEATURES: [&str; 10] = [
+pub const FEATURES: [&str; 11] = [
     "chat_completions",
     "responses",
     "embeddings",
@@ -22,6 +22,7 @@ pub const FEATURES: [&str; 10] = [
     "egress_proxy",
     "live_snapshot",
     "images",
+    "http_compression",
 ];
 pub fn meta() -> Value {
     json!({"protocol_version":1,"config_schema_min":2,"config_schema_max":2,"features":FEATURES,"version":crate::version::VERSION,"build":{"commit":option_env!("GIT_COMMIT").unwrap_or("unknown"),"built_at":option_env!("BUILD_TIMESTAMP").unwrap_or("unknown")}})
