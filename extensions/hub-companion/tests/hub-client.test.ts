@@ -8,6 +8,7 @@ function makeHub(
   handler: Parameters<typeof recordingTransport>[0],
   overrides: {
     session?: { token: string; expiresAt: number | null } | null;
+    projectId?: string | null;
     now?: () => number;
   } = {},
 ) {
@@ -18,6 +19,7 @@ function makeHub(
       overrides.session === undefined
         ? { token: "page-jwt-token", expiresAt: NOW + 3_600_000 }
         : overrides.session,
+    readProjectId: () => overrides.projectId ?? null,
     now: overrides.now ?? (() => NOW),
     delay: async () => {},
   });
@@ -37,6 +39,15 @@ describe("HubClient marketplace", () => {
     );
     expect(request.url).not.toContain("page-jwt-token");
     expect(request.headers.Authorization).toBe("Bearer page-jwt-token");
+  });
+
+  it("sends the selected HUB project header", async () => {
+    const { hub, requests } = makeHub(
+      () => jsonResponse(200, { data: [{ id: "l1", name: "One" }] }),
+      { projectId: "project-1" },
+    );
+    await hub.market({ search: "", page: 1 });
+    expect(requests[0]!.headers["X-Project-ID"]).toBe("project-1");
   });
 
   it("caches pages briefly and bypasses the cache on force refresh", async () => {

@@ -91,6 +91,14 @@ export function readGraphQLErrors(payload: Record<string, unknown>): string[] {
 
 export function classifyGraphQLError(messages: string[], status: number): CompanionError {
   const joined = messages.join("；");
+  if (/deny rule|privacy/i.test(joined)) {
+    return new CompanionError(
+      "hub",
+      "forbidden",
+      `HUB 权限不足或未选择项目：${joined}`,
+      { status },
+    );
+  }
   if (/already exists|duplicate|conflict|unique/i.test(joined)) {
     return new CompanionError("hub", "conflict", `HUB 拒绝了重复写入：${joined}`, { status });
   }

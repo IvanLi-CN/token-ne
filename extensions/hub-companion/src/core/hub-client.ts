@@ -33,6 +33,7 @@ const MAX_KEY_PAGES = 3;
 export interface HubClientDeps {
   transport: HttpTransport;
   readSession: () => HubSession | null;
+  readProjectId?: () => string | null;
   now?: () => number;
   delay?: (ms: number) => Promise<void>;
   diagnostics?: DiagnosticsSink;
@@ -105,7 +106,12 @@ export class HubClient {
   }
 
   private authHeaders(token: string): Record<string, string> {
-    return { Authorization: `Bearer ${token}`, Accept: "application/json" };
+    const projectId = this.deps.readProjectId?.()?.trim();
+    return {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+      ...(projectId ? { "X-Project-ID": projectId } : {}),
+    };
   }
 
   private mapHttpError(status: number, action: string): CompanionError {

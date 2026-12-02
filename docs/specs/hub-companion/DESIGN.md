@@ -131,6 +131,7 @@ mutation ArchiveHUBKeys($ids: [ID!]!) {
 - 创建响应必须包含 `id`、`key` 与 `name`；缺少任一字段即视为失败。
 - `updateAPIKeyProfiles` 必须立即调用；固定完成前 Key 不得交给 token-ne。
 - `apiKeys` 的过滤语法、分页字段和 `APIKeyWhereInput` 必须以实际 HUB 版本为准；不确定时先取回一页在客户端按 `token-ne/` 前缀过滤。
+- HUB 前端的项目作用域来自 `localStorage.axonhub_selected_project_id`，GraphQL 请求带 `X-Project-ID` 头；脚本 MUST 读取同一选择并携带该头。没有项目选择时 MUST 显示权限/项目提示，不得把 privacy deny 误报为会话过期。
 - `bulkArchiveAPIKeys` 与 `updateAPIKeyStatus` 的可用性按版本探测；不可用时只提供 HUB 页面跳转。
 
 ## Companion Design

@@ -14,6 +14,7 @@ import {
   gmTransport,
   hubSessionState,
   MemoryDiagnostics,
+  readHubProjectId,
   readHubSession,
   secureSuffix,
   SettingsStore,
@@ -93,6 +94,7 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
   const hub = new HubClient({
     transport: createHubTransport(pageWindow.fetch.bind(pageWindow)),
     readSession,
+    readProjectId: () => readHubProjectId(pageWindow),
     diagnostics,
   });
   const status = new HubStatusStore(hub);

@@ -6,6 +6,7 @@
 
 export const HUB_ORIGIN = "https://hub.linux.do";
 export const HUB_TOKEN_STORAGE_KEY = "axonhub_access_token";
+export const HUB_PROJECT_STORAGE_KEY = "axonhub_selected_project_id";
 export const HUB_SUPPORTED_VERSION = "0.9.x";
 export const UPSTREAM_BASE_URL = HUB_ORIGIN;
 export const SCRIPT_NAME = "token-ne HUB Companion";

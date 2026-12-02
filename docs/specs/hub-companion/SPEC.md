@@ -45,6 +45,7 @@
 ### REQ-HUB-003
 
 - 脚本 MUST 通过 HUB 市场接口分页检索 listing，支持搜索词、页码和至少按模型、免费状态、价格、成功率、客户端限制筛选。
+- HUB GraphQL 请求 MUST 携带当前 HUB 项目作用域头 `X-Project-ID`；项目来自 HUB 页面的 `axonhub_selected_project_id`，未选择项目时 MUST 显示可执行的权限/项目提示。
 - 脚本 MUST 只展示 HUB 实际返回的字段；MUST NOT 推断成功率、价格或模型能力；字段缺失时 MUST 显示“未知”，不得填默认值。
 - 脚本 MUST 对市场请求设置超时、有限重试和客户端缓存；缓存 MUST 有 TTL，MUST NOT 在高频刷新时重复抓取全量市场。
 - 脚本 MUST NOT 在未认证或接口返回非 2xx 时伪造空市场；MUST 显示具体错误、HTTP 状态和重试操作。

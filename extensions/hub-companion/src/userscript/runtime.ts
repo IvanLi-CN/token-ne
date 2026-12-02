@@ -4,6 +4,7 @@
  * localStorage for the HUB session (read into memory, never persisted).
  */
 import {
+  HUB_PROJECT_STORAGE_KEY,
   HUB_TOKEN_STORAGE_KEY,
   normalizeOrigin,
   PANEL_HOST_ID,
@@ -161,6 +162,15 @@ export function readHubSession(pageWindow: Window, now = Date.now()): HubSession
 }
 
 /** Settings/diagnostics view of the HUB login, distinguishing missing from expired. */
+export function readHubProjectId(pageWindow: Window): string | null {
+  try {
+    const value = pageWindow.localStorage.getItem(HUB_PROJECT_STORAGE_KEY)?.trim();
+    return value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function hubSessionState(pageWindow: Window, now = Date.now()): HubSessionState {
   const token = readRawHubToken(pageWindow);
   if (!token) return { status: "missing", expiresAt: null };

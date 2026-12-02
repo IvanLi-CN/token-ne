@@ -72,7 +72,7 @@ export function defaultRecovery(source: ErrorSource, kind: ErrorKind): string {
   }
   if (source === "hub") {
     if (kind === "auth") return "在 hub.linux.do 重新登录后重试。";
-    if (kind === "forbidden") return "当前 HUB 账号没有该管理权限，请换用管理员账号。";
+    if (kind === "forbidden") return "在 HUB 中选择项目，并确认账号具有 API Keys 读取/写入权限；必要时换用管理员账号。";
     if (kind === "network") return "检查网络与 HUB 可用性后重试。";
   }
   if (source === "tokenne") {
