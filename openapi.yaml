@@ -4024,6 +4024,10 @@ components:
           type: [number, "null"]
           minimum: 0
           description: 1 小时缓存写入单价
+        price_note:
+          type: string
+          maxLength: 1024
+          description: 价格源提供的展示说明（例如峰谷计价规则）；仅展示，不进入报价或计费。
     PriceSourceUnsync:
       type: object
       required: [source_id, cleared]

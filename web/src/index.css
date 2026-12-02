@@ -2042,7 +2042,7 @@ th {
   justify-content: flex-start;
   width: 2.5rem;
   height: 1.5rem;
-  margin-top: 0.1rem;
+  margin-top: 0.5rem;
   padding: 0.15rem;
   border: 1px solid var(--control-border);
   border-radius: 999px;
@@ -2117,6 +2117,13 @@ th {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.15rem 1.4rem;
   align-items: baseline;
+}
+.price-row-note {
+  grid-column: 2 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 .price-group {
   margin: 0;
@@ -2253,10 +2260,14 @@ th {
     grid-template-columns: minmax(0, 1fr) 2.75rem;
     min-height: 5.6rem;
   }
+  .price-row-note {
+    grid-column: 1;
+  }
   .switch {
     grid-column: 2;
     grid-row: 1 / span 2;
     justify-self: end;
+    margin-top: 0.1rem;
   }
   .price-identity,
   .price-groups {

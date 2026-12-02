@@ -94,6 +94,10 @@ type Entry struct {
 	CacheWrite1h    *float64   `json:"cache_write_1h_usd_per_mtok,omitempty"`
 	Tiers           []Tier     `json:"tiers,omitempty"`
 	ExplicitModelID *string    `json:"explicit_model_id,omitempty"`
+	// PriceNote is a source-provided explanation of how to read this row's
+	// prices (for example peak/off-peak billing). It is display-only and never
+	// reaches a quote target or billing.
+	PriceNote string `json:"price_note,omitempty"`
 }
 
 func (e Entry) billing() Billing {
@@ -295,6 +299,9 @@ func validateDataset(d Dataset) error {
 		targets[m.TargetModelID()] = m.SourceModelID
 		if m.ExplicitModelID != nil && !validText(*m.ExplicitModelID, 256) {
 			return errors.New("price source explicit_model_id must be 1 to 256 characters")
+		}
+		if m.PriceNote != "" && (strings.TrimSpace(m.PriceNote) == "" || utf8.RuneCountInString(m.PriceNote) > 1024 || strings.ContainsFunc(m.PriceNote, unicode.IsControl)) {
+			return errors.New("price source model note must be 1 to 1024 non-control characters")
 		}
 		if m.Input == nil && m.Cached == nil && m.Output == nil && m.CacheWrite == nil &&
 			m.AudioIn == nil && m.AudioOut == nil && m.Reasoning == nil &&

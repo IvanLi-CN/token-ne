@@ -24,6 +24,7 @@ type SourceModel struct {
 	Synced        bool       `json:"synced"`
 	WebSearch     *float64   `json:"web_search_usd_per_call"`
 	CacheWrite1h  *float64   `json:"cache_write_1h_usd_per_mtok"`
+	PriceNote     string     `json:"price_note,omitempty"`
 }
 
 // PriceSourceCatalog is the controllable browsing surface for one source.
@@ -119,6 +120,7 @@ func (s *Store) PriceSourceCatalog(ctx context.Context, sourceID string) (PriceS
 			Synced:       synced[entry.SourceModelID],
 			WebSearch:    entry.WebSearch,
 			CacheWrite1h: entry.CacheWrite1h,
+			PriceNote:    entry.PriceNote,
 		})
 		if entry.Vendor != "" && !seen[entry.Vendor] {
 			seen[entry.Vendor] = true
