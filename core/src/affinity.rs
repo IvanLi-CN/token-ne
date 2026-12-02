@@ -416,10 +416,10 @@ impl LruCache {
     }
 
     fn touch(&mut self, key: &AffinityKey) {
-        if let Some(index) = self.order.iter().position(|candidate| candidate == key) {
-            if let Some(key) = self.order.remove(index) {
-                self.order.push_back(key);
-            }
+        if let Some(index) = self.order.iter().position(|candidate| candidate == key)
+            && let Some(key) = self.order.remove(index)
+        {
+            self.order.push_back(key);
         }
     }
 
@@ -651,10 +651,10 @@ impl AffinityRuntime {
 
     pub fn set_epoch(&self, epoch: u64) {
         let previous = self.manual_epoch.swap(epoch, Ordering::AcqRel);
-        if previous != epoch {
-            if let Ok(mut cache) = self.cache.lock() {
-                cache.clear();
-            }
+        if previous != epoch
+            && let Ok(mut cache) = self.cache.lock()
+        {
+            cache.clear();
         }
     }
 
