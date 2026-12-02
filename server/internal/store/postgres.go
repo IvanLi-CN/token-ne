@@ -176,7 +176,11 @@ func scanModel(row pgx.Row) (Model, error) {
 	return m, normalize(e)
 }
 func (s *Store) Model(ctx context.Context, id string) (Model, error) {
-	return scanModel(s.Pool.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", id))
+	m, e := scanModel(s.Pool.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", id))
+	if e != nil {
+		return m, e
+	}
+	return m, attachModelTimeline(ctx, s.Pool, &m)
 }
 func (s *Store) Models(ctx context.Context) ([]Model, error) {
 	rows, e := s.Pool.Query(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id order by m.model_id")
@@ -190,6 +194,9 @@ func (s *Store) Models(ctx context.Context) ([]Model, error) {
 		if e != nil {
 			return nil, e
 		}
+		if e := attachModelTimeline(ctx, s.Pool, &m); e != nil {
+			return nil, e
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -197,7 +204,7 @@ func (s *Store) Models(ctx context.Context) ([]Model, error) {
 func (s *Store) SaveModel(ctx context.Context, m Model, create bool, a Audit) (Model, error) {
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		var err error
-		m, err = saveModel(ctx, tx, m, create)
+		m, err = saveModel(ctx, tx, m, create, a.Actor)
 		return err
 	})
 	return m, e

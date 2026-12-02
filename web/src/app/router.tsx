@@ -22,6 +22,7 @@ import RequestsPage from "../pages/requests";
 import SettingsPage from "../pages/settings";
 import StatsPage from "../pages/stats";
 import SystemModelsPage from "../pages/system-models";
+import SystemModelEditPage from "../pages/system-models/edit";
 import UpstreamsPage from "../pages/upstreams";
 import { AppShell } from "./shell";
 import { SystemLayout } from "./system-layout";
@@ -95,6 +96,7 @@ export const routes: RouteObject[] = [
           { path: "cores", Component: CoresPage },
           { path: "features", Component: FeaturesPage },
           { path: "models", Component: SystemModelsPage },
+          { path: "models/:model_id/edit", Component: SystemModelEditPage },
           { path: "settings", Component: SettingsPage },
         ],
       },

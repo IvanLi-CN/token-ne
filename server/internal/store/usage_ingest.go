@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/cost"
 	"github.com/IvanLi-CN/token-ne/server/internal/usage"
@@ -25,6 +26,65 @@ type priceProfile struct {
 	RevisionID                                                      *string
 	Tiers                                                           []cost.Tier
 	Overrides                                                       map[string]priceProfile
+	Segments                                                        []priceSegment
+}
+
+// priceSegment is one effective interval returned by the ingestion price
+// query. The legacy current fields remain for rows that predate timelines.
+type priceSegment struct {
+	ValidFrom     time.Time   `json:"ValidFrom"`
+	ValidTo       *time.Time  `json:"ValidTo"`
+	Input         *string     `json:"Input"`
+	Cached        *string     `json:"Cached"`
+	CacheWrite    *string     `json:"CacheWrite"`
+	AudioIn       *string     `json:"AudioIn"`
+	AudioOut      *string     `json:"AudioOut"`
+	Reasoning     *string     `json:"Reasoning"`
+	Output        *string     `json:"Output"`
+	ImageIn       *string     `json:"ImageIn"`
+	CachedImageIn *string     `json:"CachedImageIn"`
+	ImageOut      *string     `json:"ImageOut"`
+	Tiers         []cost.Tier `json:"Tiers"`
+	RevisionID    *string     `json:"RevisionID"`
+}
+
+func (s priceSegment) Prices() cost.Prices {
+	return cost.Prices{
+		Input: s.Input, Cached: s.Cached, CacheWrite: s.CacheWrite,
+		AudioIn: s.AudioIn, AudioOut: s.AudioOut, Reasoning: s.Reasoning, Output: s.Output,
+		ImageIn: s.ImageIn, CachedImageIn: s.CachedImageIn, ImageOut: s.ImageOut,
+	}
+}
+
+func (p priceProfile) segmentAt(at time.Time) (priceProfile, bool) {
+	if len(p.Segments) == 0 {
+		return p, true
+	}
+	for _, seg := range p.Segments {
+		if !seg.ValidFrom.After(at) && (seg.ValidTo == nil || seg.ValidTo.After(at)) {
+			return priceProfile{
+				Input: seg.Input, Cached: seg.Cached, CacheWrite: seg.CacheWrite,
+				AudioIn: seg.AudioIn, AudioOut: seg.AudioOut, Reasoning: seg.Reasoning,
+				Output: seg.Output, ImageIn: seg.ImageIn, CachedImageIn: seg.CachedImageIn,
+				ImageOut: seg.ImageOut, RevisionID: seg.RevisionID, Tiers: seg.Tiers,
+			}, true
+		}
+	}
+	return priceProfile{}, false
+}
+
+// effectiveAt applies the upstream override only when that override has a
+// segment covering the event time; otherwise the global timeline is used. A
+// global gap returns false so the event stays a fact with unknown cost.
+func (p priceProfile) effectiveAt(at time.Time, upstreamID *string) (priceProfile, bool) {
+	if upstreamID != nil {
+		if override, ok := p.Overrides[*upstreamID]; ok {
+			if effective, covered := override.segmentAt(at); covered {
+				return effective, true
+			}
+		}
+	}
+	return p.segmentAt(at)
 }
 
 func (p priceProfile) Prices() cost.Prices {
@@ -124,35 +184,13 @@ order by e.event_id
 on conflict (event_id) do nothing
 returning event_id::text`
 
-const usagePriceQuery = `select coalesce((select jsonb_object_agg(model_id,jsonb_build_object(
- 'Input',input_usd_per_mtok::text,'Cached',cached_input_usd_per_mtok::text,
- 'CacheWrite',cache_write_usd_per_mtok::text,'AudioIn',audio_input_usd_per_mtok::text,
- 'AudioOut',audio_output_usd_per_mtok::text,'Reasoning',reasoning_usd_per_mtok::text,'Output',output_usd_per_mtok::text,
- 'ImageIn',image_input_usd_per_mtok::text,'CachedImageIn',cached_image_input_usd_per_mtok::text,
- 'ImageOut',image_output_usd_per_mtok::text,
- 'Tiers',coalesce((select jsonb_agg(jsonb_build_object(
-   'threshold_tokens',(t->>'threshold_tokens')::bigint,
-   'input_usd_per_mtok',t->>'input_usd_per_mtok',
-   'cached_input_usd_per_mtok',t->>'cached_input_usd_per_mtok',
-   'cache_write_usd_per_mtok',t->>'cache_write_usd_per_mtok',
-   'audio_input_usd_per_mtok',t->>'audio_input_usd_per_mtok',
-   'audio_output_usd_per_mtok',t->>'audio_output_usd_per_mtok',
-   'reasoning_usd_per_mtok',t->>'reasoning_usd_per_mtok',
-   'output_usd_per_mtok',t->>'output_usd_per_mtok',
-   'image_input_usd_per_mtok',t->>'image_input_usd_per_mtok',
-   'cached_image_input_usd_per_mtok',t->>'cached_image_input_usd_per_mtok',
-   'image_output_usd_per_mtok',t->>'image_output_usd_per_mtok'))
-  from jsonb_array_elements(tiers) t), '[]'::jsonb),
- 'RevisionID',billing_revision_id::text,'Overrides',coalesce(overrides,'{}'::jsonb)))
- from (select m.model_id,r.input_usd_per_mtok,r.cached_input_usd_per_mtok,r.cache_write_usd_per_mtok,
-   r.audio_input_usd_per_mtok,r.audio_output_usd_per_mtok,r.reasoning_usd_per_mtok,r.output_usd_per_mtok,r.tiers,m.billing_revision_id,
-   r.image_input_usd_per_mtok,r.cached_image_input_usd_per_mtok,r.image_output_usd_per_mtok,
-  (select jsonb_object_agg(mp.upstream_id::text,jsonb_build_object(
-    'Input',mp.input_usd_per_mtok::text,'Cached',mp.cached_input_usd_per_mtok::text,
-    'CacheWrite',mp.cache_write_usd_per_mtok::text,'AudioIn',mp.audio_input_usd_per_mtok::text,
-    'AudioOut',mp.audio_output_usd_per_mtok::text,'Reasoning',mp.reasoning_usd_per_mtok::text,'Output',mp.output_usd_per_mtok::text,
-    'ImageIn',mp.image_input_usd_per_mtok::text,'CachedImageIn',mp.cached_image_input_usd_per_mtok::text,
-    'ImageOut',mp.image_output_usd_per_mtok::text,
+const usagePriceQuery = `select coalesce((
+  select jsonb_object_agg(m.model_id, jsonb_build_object(
+    'Input',r.input_usd_per_mtok::text,'Cached',r.cached_input_usd_per_mtok::text,
+    'CacheWrite',r.cache_write_usd_per_mtok::text,'AudioIn',r.audio_input_usd_per_mtok::text,
+    'AudioOut',r.audio_output_usd_per_mtok::text,'Reasoning',r.reasoning_usd_per_mtok::text,
+    'Output',r.output_usd_per_mtok::text,'ImageIn',r.image_input_usd_per_mtok::text,
+    'CachedImageIn',r.cached_image_input_usd_per_mtok::text,'ImageOut',r.image_output_usd_per_mtok::text,
     'Tiers',coalesce((select jsonb_agg(jsonb_build_object(
       'threshold_tokens',(t->>'threshold_tokens')::bigint,
       'input_usd_per_mtok',t->>'input_usd_per_mtok',
@@ -165,10 +203,67 @@ const usagePriceQuery = `select coalesce((select jsonb_object_agg(model_id,jsonb
       'image_input_usd_per_mtok',t->>'image_input_usd_per_mtok',
       'cached_image_input_usd_per_mtok',t->>'cached_image_input_usd_per_mtok',
       'image_output_usd_per_mtok',t->>'image_output_usd_per_mtok'))
-     from jsonb_array_elements(mp.tiers) t), '[]'::jsonb),
-    'RevisionID',mp.price_revision_id::text))
-   from model_prices mp where mp.model_id=m.model_id) as overrides
-  from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=any($1::text[])) s), '{}')`
+      from jsonb_array_elements(r.tiers) t),'[]'::jsonb),
+    'RevisionID',m.billing_revision_id::text,
+    'Segments',coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'ValidFrom',s.valid_from,'ValidTo',s.valid_to,
+        'Input',sr.input_usd_per_mtok::text,'Cached',sr.cached_input_usd_per_mtok::text,
+        'CacheWrite',sr.cache_write_usd_per_mtok::text,'AudioIn',sr.audio_input_usd_per_mtok::text,
+        'AudioOut',sr.audio_output_usd_per_mtok::text,'Reasoning',sr.reasoning_usd_per_mtok::text,
+        'Output',sr.output_usd_per_mtok::text,'ImageIn',sr.image_input_usd_per_mtok::text,
+        'CachedImageIn',sr.cached_image_input_usd_per_mtok::text,'ImageOut',sr.image_output_usd_per_mtok::text,
+        'Tiers',coalesce((select jsonb_agg(jsonb_build_object(
+          'threshold_tokens',(t->>'threshold_tokens')::bigint,
+          'input_usd_per_mtok',t->>'input_usd_per_mtok',
+          'cached_input_usd_per_mtok',t->>'cached_input_usd_per_mtok',
+          'cache_write_usd_per_mtok',t->>'cache_write_usd_per_mtok',
+          'audio_input_usd_per_mtok',t->>'audio_input_usd_per_mtok',
+          'audio_output_usd_per_mtok',t->>'audio_output_usd_per_mtok',
+          'reasoning_usd_per_mtok',t->>'reasoning_usd_per_mtok',
+          'output_usd_per_mtok',t->>'output_usd_per_mtok',
+          'image_input_usd_per_mtok',t->>'image_input_usd_per_mtok',
+          'cached_image_input_usd_per_mtok',t->>'cached_image_input_usd_per_mtok',
+          'image_output_usd_per_mtok',t->>'image_output_usd_per_mtok'))
+          from jsonb_array_elements(sr.tiers) t),'[]'::jsonb),
+        'RevisionID',sr.id::text) order by s.valid_from)
+      from price_timelines t
+      join price_timeline_segments s on s.timeline_id=t.id and s.version=t.current_version
+      join price_revisions sr on sr.id=s.price_revision_id
+      where t.model_id=m.model_id and t.upstream_id is null),'[]'::jsonb),
+    'Overrides',coalesce((
+      select jsonb_object_agg(x.upstream_id::text, jsonb_build_object('Segments',x.segments))
+      from (
+        select t.upstream_id,
+          (select jsonb_agg(jsonb_build_object(
+            'ValidFrom',s.valid_from,'ValidTo',s.valid_to,
+            'Input',sr.input_usd_per_mtok::text,'Cached',sr.cached_input_usd_per_mtok::text,
+            'CacheWrite',sr.cache_write_usd_per_mtok::text,'AudioIn',sr.audio_input_usd_per_mtok::text,
+            'AudioOut',sr.audio_output_usd_per_mtok::text,'Reasoning',sr.reasoning_usd_per_mtok::text,
+            'Output',sr.output_usd_per_mtok::text,'ImageIn',sr.image_input_usd_per_mtok::text,
+            'CachedImageIn',sr.cached_image_input_usd_per_mtok::text,'ImageOut',sr.image_output_usd_per_mtok::text,
+            'Tiers',coalesce((select jsonb_agg(jsonb_build_object(
+              'threshold_tokens',(t->>'threshold_tokens')::bigint,
+              'input_usd_per_mtok',t->>'input_usd_per_mtok',
+              'cached_input_usd_per_mtok',t->>'cached_input_usd_per_mtok',
+              'cache_write_usd_per_mtok',t->>'cache_write_usd_per_mtok',
+              'audio_input_usd_per_mtok',t->>'audio_input_usd_per_mtok',
+              'audio_output_usd_per_mtok',t->>'audio_output_usd_per_mtok',
+              'reasoning_usd_per_mtok',t->>'reasoning_usd_per_mtok',
+              'output_usd_per_mtok',t->>'output_usd_per_mtok',
+              'image_input_usd_per_mtok',t->>'image_input_usd_per_mtok',
+              'cached_image_input_usd_per_mtok',t->>'cached_image_input_usd_per_mtok',
+              'image_output_usd_per_mtok',t->>'image_output_usd_per_mtok'))
+              from jsonb_array_elements(sr.tiers) t),'[]'::jsonb),
+            'RevisionID',sr.id::text) order by s.valid_from)
+          from price_timeline_segments s
+          join price_revisions sr on sr.id=s.price_revision_id
+          where s.timeline_id=t.id and s.version=t.current_version) as segments
+        from price_timelines t where t.model_id=m.model_id and t.upstream_id is not null
+      ) x),'{}'::jsonb)))
+  from models m join price_revisions r on r.id=m.billing_revision_id
+  where m.model_id=any($1::text[])
+),'{}')`
 
 const usageReferenceQuery = `select
  array(select event_id::text from usage_events where event_id=any($1::text[]::uuid[])),
@@ -270,30 +365,28 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 		var revisionID *string
 		if modelID != nil {
 			if price, ok := prices[*modelID]; ok {
-				effective := price
-				if e.UpstreamID != nil {
-					if override, ok := price.Overrides[*e.UpstreamID]; ok {
-						effective = override
-					}
-				}
 				obs.ModelLabel = *modelID
-				u := cost.Usage{
-					TextInput: e.TextInputTokens, TextOutput: e.TextOutputTokens,
-					Input: e.InputTokens, Cached: e.CachedInputTokens, CacheWrite: e.CacheWriteTokens,
-					AudioIn: e.AudioInputTokens, AudioOut: e.AudioOutputTokens,
-					Reasoning: e.ReasoningTokens, Output: e.OutputTokens,
-					ImageIn: e.ImageInputTokens, CachedImageIn: e.CachedImageInputTokens, ImageOut: e.ImageOutputTokens,
+				if effective, covered := price.effectiveAt(e.OccurredAt, e.UpstreamID); covered {
+					u := cost.Usage{
+						TextInput: e.TextInputTokens, TextOutput: e.TextOutputTokens,
+						Input: e.InputTokens, Cached: e.CachedInputTokens, CacheWrite: e.CacheWriteTokens,
+						AudioIn: e.AudioInputTokens, AudioOut: e.AudioOutputTokens,
+						Reasoning: e.ReasoningTokens, Output: e.OutputTokens,
+						ImageIn: e.ImageInputTokens, CachedImageIn: e.CachedImageInputTokens, ImageOut: e.ImageOutputTokens,
+					}
+					priced, ok := cost.Calculate(effective.Prices(), effective.Tiers, u)
+					if !ok && u.TextInput != nil && u.TextOutput != nil {
+						// Both text dimensions are reported, so the only remaining
+						// failure is an unrepresentable cost; the row cannot be stored.
+						return usage.Result{}, usage.EventProblem(i, "input_tokens", "calculated cost exceeds storage range")
+					}
+					// A missing text dimension instead leaves the cost empty: the usage
+					// row is still a fact, only its price is unknown.
+					obs.Cost = priced
+					revisionID = effective.RevisionID
+				} else {
+					slog.WarnContext(ctx, "usage event falls in a price timeline gap", "event_id", e.EventID, "model", *modelID, "occurred_at", e.OccurredAt)
 				}
-				priced, ok := cost.Calculate(effective.Prices(), effective.Tiers, u)
-				if !ok && u.TextInput != nil && u.TextOutput != nil {
-					// Both text dimensions are reported, so the only remaining
-					// failure is an unrepresentable cost; the row cannot be stored.
-					return usage.Result{}, usage.EventProblem(i, "input_tokens", "calculated cost exceeds storage range")
-				}
-				// A missing text dimension instead leaves the cost empty: the usage
-				// row is still a fact, only its price is unknown.
-				obs.Cost = priced
-				revisionID = effective.RevisionID
 			} else {
 				slog.WarnContext(ctx, "usage event has no matching price profile", "event_id", e.EventID, "model", *modelID)
 			}

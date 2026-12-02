@@ -180,7 +180,8 @@ func boolean(p *bool) bool { return p != nil && *p }
 // initial global revision and inserts the pointer atomically. An update reuses
 // the current revision only when the rounded prices and lock state are
 // unchanged; any price or lock transition appends a new immutable revision.
-func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool) (Model, error) {
+func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor string) (Model, error) {
+	now := time.Now().UTC()
 	if create {
 		revision, err := AppendGlobalRevision(ctx, tx, m.ID, m.Billing, "manual", nil, boolean(m.BillingLocked))
 		if err != nil {
@@ -194,48 +195,42 @@ values($1,$2,$3::text::date,$4,$5,$6,$7,'global')`,
 		if err != nil {
 			return Model{}, normalize(err)
 		}
-	} else {
-		var current Billing
-		var revisionID, tiersJSON string
-		var locked bool
-		err := tx.QueryRow(ctx, `
-select r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,
-       r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,
-       r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,
-       r.image_output_usd_per_mtok::float8,r.tiers::text,m.billing_revision_id::text,r.locked
-from models m join price_revisions r on r.id=m.billing_revision_id
-where m.model_id=$1 for update of m`, m.ID).Scan(&current.Input, &current.Cached, &current.CacheWrite,
-			&current.AudioIn, &current.AudioOut, &current.Reasoning, &current.Output,
-			&current.ImageIn, &current.CachedImageIn, &current.ImageOut, &tiersJSON, &revisionID, &locked)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Model{}, ErrNotFound
+		if _, err := ensureTimeline(ctx, tx, m.ID, nil, revision, now); err != nil {
+			return Model{}, err
 		}
+	} else {
+		var one int
+		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", m.ID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+			return Model{}, ErrNotFound
+		} else if err != nil {
+			return Model{}, normalize(err)
+		}
+		if err := ensureExistingTimeline(ctx, tx, m.ID, nil); err != nil {
+			return Model{}, err
+		}
+		t, err := readTimeline(ctx, tx, m.ID, nil)
 		if err != nil {
 			return Model{}, err
 		}
-		current.Tiers = unmarshalTiers([]byte(tiersJSON))
-		desiredLocked := locked
+		current := t.Current
+		currentBilling, currentLocked := Billing{}, false
+		if current != nil {
+			currentBilling, currentLocked = current.Billing, current.Locked
+		}
+		desiredLocked := currentLocked
 		if m.BillingLocked != nil {
 			desiredLocked = *m.BillingLocked
 		}
-		changed := !sameBilling(current, m.Billing) || desiredLocked != locked
-		if locked && changed && !boolean(m.ConfirmLocked) {
+		changed := current == nil || !sameBilling(currentBilling, m.Billing) || desiredLocked != currentLocked
+		if current != nil && current.Locked && changed && !boolean(m.ConfirmLocked) {
 			return Model{}, ErrPriceProfileLocked
 		}
 		if changed {
-			revisionID, err = AppendGlobalRevision(ctx, tx, m.ID, m.Billing, "manual", nil, desiredLocked)
-			if err != nil {
+			if err := applyImmediatePrice(ctx, tx, m.ID, nil, m.Billing, desiredLocked, boolean(m.ConfirmLocked), actor, "model price update"); err != nil {
 				return Model{}, err
 			}
 		}
-		r := roundedBilling(m.Billing)
-		tag, err := tx.Exec(ctx, `
-update models
-set enabled=$2,shutdown_date=$3::text::date,
-    input_usd_per_mtok=$4,cached_input_usd_per_mtok=$5,output_usd_per_mtok=$6,
-    billing_revision_id=$7,billing_revision_scope='global',updated_at=now()
-where model_id=$1`,
-			m.ID, m.Enabled, m.Shutdown, r.input, r.cached, r.output, revisionID)
+		tag, err := tx.Exec(ctx, `update models set enabled=$2,shutdown_date=$3::text::date,updated_at=now() where model_id=$1`, m.ID, m.Enabled, m.Shutdown)
 		if err != nil {
 			return Model{}, normalize(err)
 		}
@@ -243,7 +238,53 @@ where model_id=$1`,
 			return Model{}, ErrNotFound
 		}
 	}
-	return scanModel(tx.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", m.ID))
+	out, err := scanModel(tx.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", m.ID))
+	if err != nil {
+		return Model{}, err
+	}
+	return out, attachModelTimeline(ctx, tx, &out)
+}
+
+// ensureExistingTimeline gives a legacy model a timeline before a write. The
+// migration backfills real deployments; this keeps direct SQL fixtures and
+// rolling upgrades safe.
+func ensureExistingTimeline(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string) error {
+	_, err := readTimeline(ctx, tx, modelID, upstreamID)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	var revisionID string
+	var createdAt time.Time
+	var upstreamArg any
+	if upstreamID != nil {
+		upstreamArg = *upstreamID
+	}
+	err = tx.QueryRow(ctx, `select price_revision_id::text,r.created_at
+from model_prices mp join price_revisions r on r.id=mp.price_revision_id
+where mp.model_id=$1 and mp.upstream_id=$2`, modelID, upstreamArg).Scan(&revisionID, &createdAt)
+	if err == nil {
+		_, err = ensureTimeline(ctx, tx, modelID, upstreamID, revisionID, createdAt)
+		return err
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return normalize(err)
+	}
+	if upstreamID != nil {
+		return ErrNotFound
+	}
+	err = tx.QueryRow(ctx, `select billing_revision_id::text,r.created_at
+from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m`, modelID).Scan(&revisionID, &createdAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return normalize(err)
+	}
+	_, err = ensureTimeline(ctx, tx, modelID, nil, revisionID, createdAt)
+	return err
 }
 
 // Prices lists every upstream override with its current revision. Global
@@ -272,6 +313,42 @@ order by mp.model_id,mp.upstream_id`)
 		}
 		p.Tiers = unmarshalTiers([]byte(tiers))
 		p.Scope = "upstream"
+		if t, e := readTimeline(ctx, s.Pool, p.ModelID, &p.UpstreamID); e == nil {
+			p.PricingVersion = t.PricingVersion
+			p.NextChangeAt = t.NextChange
+			p.SegmentCount = len(t.Segments)
+			if t.Current != nil {
+				p.EffectiveFrom = &t.Current.ValidFrom
+			} else {
+				p.EffectiveFrom = nil
+			}
+			p.TimelineVersion = t.Version
+			p.CurrentPrice = t.Current
+			p.NextChange = t.NextChange
+			p.PricingGap = t.PricingGap
+			if t.Current != nil {
+				if p.PriceRevisionID != "" && p.PriceRevisionID != t.Current.PriceRevisionID && p.UpdatedAt.After(t.Current.ValidFrom) {
+					// A legacy writer updated the compatibility row without a
+					// timeline version. Keep the newer row visible until the next
+					// timeline write reconciles it.
+					p.CurrentPrice = &TimelineSegment{
+						ValidFrom: p.UpdatedAt, PriceRevisionID: p.PriceRevisionID,
+						Source: p.Source, SourceID: p.SourceID, Locked: p.Locked, Billing: p.Billing,
+					}
+					p.PricingGap = false
+				} else {
+					p.Billing = t.Current.Billing
+					p.Locked = t.Current.Locked
+					p.Source, p.SourceID = t.Current.Source, t.Current.SourceID
+					p.PriceRevisionID = t.Current.PriceRevisionID
+					p.RevisionCreatedAt = t.Current.ValidFrom
+				}
+			}
+		} else if errors.Is(e, ErrNotFound) {
+			p.PricingGap = true
+		} else {
+			return nil, e
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -290,87 +367,52 @@ func (s *Store) SaveUpstreamPrice(ctx context.Context, modelID, upstreamID strin
 		if !modelExists || !upstreamExists {
 			return ErrNotFound
 		}
-
-		var current PriceProfile
-		var currentTiers string
-		err := tx.QueryRow(ctx, `
-select mp.input_usd_per_mtok::float8,mp.cached_input_usd_per_mtok::float8,
-       mp.cache_write_usd_per_mtok::float8,mp.audio_input_usd_per_mtok::float8,mp.audio_output_usd_per_mtok::float8,
-       mp.reasoning_usd_per_mtok::float8,mp.output_usd_per_mtok::float8,mp.image_input_usd_per_mtok::float8,
-       mp.cached_image_input_usd_per_mtok::float8,mp.image_output_usd_per_mtok::float8,mp.tiers::text,
-       mp.locked,r.source,r.source_id,r.id::text,r.created_at,mp.updated_at
-from model_prices mp join price_revisions r on r.id=mp.price_revision_id
-where mp.model_id=$1 and mp.upstream_id=$2 for update of mp`, modelID, upstreamID).
-			Scan(&current.Input, &current.Cached, &current.CacheWrite, &current.AudioIn, &current.AudioOut, &current.Reasoning, &current.Output,
-				&current.ImageIn, &current.CachedImageIn, &current.ImageOut,
-				&currentTiers, &current.Locked,
-				&current.Source, &current.SourceID, &current.PriceRevisionID, &current.RevisionCreatedAt, &current.UpdatedAt)
-		current.Tiers = unmarshalTiers([]byte(currentTiers))
-		found := err == nil
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if found {
-			b = mergeOptionalBilling(current.Billing, b)
-		}
-
-		changed := !found || !sameBilling(current.Billing, b) || current.Locked != locked
-		if found && current.Locked && changed && !confirm {
-			return ErrPriceProfileLocked
-		}
-		profile = current
-		profile.ModelID, profile.UpstreamID, profile.Scope = modelID, upstreamID, "upstream"
-		v := roundedBilling(b)
-		profile.Billing = Billing{
-			Input: v.input, Cached: v.cached, CacheWrite: v.write,
-			AudioIn: v.audioIn, AudioOut: v.audioOut, Reasoning: v.reasoning,
-			Output: v.output, ImageIn: v.imageIn, CachedImageIn: v.cachedImageIn, ImageOut: v.imageOut,
-			Tiers: b.Tiers,
-		}
-		profile.Locked = locked
-		if !changed {
-			return nil
-		}
-
-		tiersJSON, err := marshalTiers(b.Tiers)
-		if err != nil {
-			return err
-		}
-		revision, err := appendUpstreamRevision(ctx, tx, modelID, upstreamID, b, locked)
-		if err != nil {
-			return err
-		}
-		if found {
-			err = tx.QueryRow(ctx, `
-update model_prices
-set input_usd_per_mtok=$3,cached_input_usd_per_mtok=$4,cache_write_usd_per_mtok=$5,
-    audio_input_usd_per_mtok=$6,audio_output_usd_per_mtok=$7,reasoning_usd_per_mtok=$8,output_usd_per_mtok=$9,
-    image_input_usd_per_mtok=$10,cached_image_input_usd_per_mtok=$11,image_output_usd_per_mtok=$12,
-    tiers=$13::jsonb,source='manual',locked=$14,price_revision_id=$15,updated_at=now()
-where model_id=$1 and upstream_id=$2 returning updated_at`,
-				modelID, upstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
-				v.imageIn, v.cachedImageIn, v.imageOut, tiersJSON, locked, revision).Scan(&profile.UpdatedAt)
-		} else {
-			err = tx.QueryRow(ctx, `
-insert into model_prices(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,
-  audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
-  image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,locked,price_revision_id)
-values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,'manual',$15,$16) returning updated_at`,
-				uuid.NewString(), modelID, upstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
-				v.imageIn, v.cachedImageIn, v.imageOut, tiersJSON, locked, revision).Scan(&profile.UpdatedAt)
-		}
-		if err != nil {
+		var one int
+		if err := tx.QueryRow(ctx, "select 1 from model_prices where model_id=$1 and upstream_id=$2 for update", modelID, upstreamID).Scan(&one); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return normalize(err)
 		}
-		profile.Source, profile.SourceID = "manual", nil
-		profile.PriceRevisionID = revision
-		profile.RevisionCreatedAt = profile.UpdatedAt
-		if created, err := revisionCreatedAt(ctx, tx, revision); err != nil {
-			return err
-		} else {
-			profile.RevisionCreatedAt = created
+		foundTimeline := true
+		if err := ensureExistingTimeline(ctx, tx, modelID, &upstreamID); err != nil {
+			if !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			foundTimeline = false
 		}
-		return nil
+		var currentBilling Billing
+		currentLocked := false
+		found := false
+		var currentSegs []TimelineSegment
+		if foundTimeline {
+			t, err := readTimeline(ctx, tx, modelID, &upstreamID)
+			if err != nil {
+				return err
+			}
+			currentSegs = t.Segments
+			current := t.Current
+			if current != nil {
+				found = true
+				currentBilling, currentLocked = current.Billing, current.Locked
+			}
+		}
+		if found {
+			b = mergeOptionalBilling(currentBilling, b)
+		}
+		changed := !found || !sameBilling(currentBilling, b) || currentLocked != locked
+		if found && currentLocked && changed && !confirm {
+			return ErrPriceProfileLocked
+		}
+		if changed {
+			if err := applyImmediatePrice(ctx, tx, modelID, &upstreamID, b, locked, confirm, a.Actor, "upstream price update"); err != nil {
+				return err
+			}
+		} else {
+			if err := applyCompatibilityPrice(ctx, tx, modelID, &upstreamID, currentSegs, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		p, e := readUpstreamProfile(ctx, tx, modelID, upstreamID)
+		profile = p
+		return e
 	})
 	return profile, err
 }
@@ -384,6 +426,16 @@ func revisionCreatedAt(ctx context.Context, tx pgx.Tx, id string) (t time.Time, 
 // stay for usage attribution. A locked profile requires confirm.
 func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID string, confirm bool, a Audit) error {
 	return s.mutate(ctx, a, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, "select exists(select 1 from model_prices where model_id=$1 and upstream_id=$2)", modelID, upstreamID).Scan(&exists); err != nil {
+			return normalize(err)
+		}
+		if !exists {
+			return ErrNotFound
+		}
+		if err := truncateOverrideAtNow(ctx, tx, modelID, upstreamID, confirm, a.Actor); err == nil || !errors.Is(err, ErrNotFound) {
+			return err
+		}
 		var locked bool
 		err := tx.QueryRow(ctx, "select locked from model_prices where model_id=$1 and upstream_id=$2 for update", modelID, upstreamID).Scan(&locked)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -404,4 +456,38 @@ func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID str
 		}
 		return nil
 	})
+}
+
+func readUpstreamProfile(ctx context.Context, q timelineQueryer, modelID, upstreamID string) (PriceProfile, error) {
+	t, err := readTimeline(ctx, q, modelID, &upstreamID)
+	if err != nil {
+		return PriceProfile{}, err
+	}
+	p := PriceProfile{ModelID: modelID, UpstreamID: upstreamID, Scope: "upstream", TimelineVersion: t.Version, CurrentPrice: t.Current, NextChange: t.NextChange, PricingGap: t.PricingGap}
+	p.PricingVersion = t.PricingVersion
+	p.NextChangeAt = t.NextChange
+	p.SegmentCount = len(t.Segments)
+	if t.Current != nil {
+		p.EffectiveFrom = &t.Current.ValidFrom
+	}
+	chosen := t.Current
+	if chosen == nil {
+		chosen = latestSegment(t.Segments)
+	}
+	if chosen == nil {
+		return p, nil
+	}
+	p.Billing = chosen.Billing
+	p.Locked = chosen.Locked
+	p.Source, p.SourceID = chosen.Source, chosen.SourceID
+	p.PriceRevisionID = chosen.PriceRevisionID
+	p.RevisionCreatedAt = chosen.ValidFrom
+	p.UpdatedAt = chosen.ValidFrom
+	if err := q.QueryRow(ctx, "select created_at from price_revisions where id=$1", chosen.PriceRevisionID).Scan(&p.RevisionCreatedAt); err != nil {
+		return p, normalize(err)
+	}
+	if err := q.QueryRow(ctx, "select updated_at from model_prices where model_id=$1 and upstream_id=$2", modelID, upstreamID).Scan(&p.UpdatedAt); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return p, normalize(err)
+	}
+	return p, nil
 }

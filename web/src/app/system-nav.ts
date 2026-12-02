@@ -79,6 +79,8 @@ export function pageTitleFor(pathname: string): string {
   // claims a page the router renders as not found.
   const known = deployedRoutePaths.some((path) => matchPath(path, normalized));
   if (!known) return "页面未找到";
+  const systemParent = systemSections.find((section) => normalized.startsWith(`${section.to}/`));
+  if (systemParent) return systemParent.label;
   const parent = mainSections.find(
     (section) => section.to !== "/" && normalized.startsWith(`${section.to}/`),
   );

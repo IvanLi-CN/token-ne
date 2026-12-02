@@ -151,6 +151,7 @@ func main() {
 	serviceCtx, stopService := context.WithCancel(context.Background())
 	defer stopService()
 	go runtime.Run(serviceCtx)
+	go repo.RunPricingRecalc(serviceCtx, 2*time.Second)
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.
 	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer})

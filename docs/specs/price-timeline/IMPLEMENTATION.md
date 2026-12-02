@@ -4,43 +4,44 @@
 
 ## Current Status
 
-- Implementation: 未开始；需求契约已落。
+- Implementation: 已落地核心范围；时间轴、事件时点计价、异步重算、API、Web 抽屉与独立模型编辑页可用。
 - Lifecycle: active
 - Catalog note: 价格时间轴、事件时点计价与异步历史费用重算。
 
 ## Implementation Coverage
 
-- Requirement coverage: `REQ-PTL-001` 到 `REQ-PTL-010` 均未开始；实现后在此逐项映射到 migration、store、HTTP、core 与 Web 模块。
-- Planned schema: 新增 `price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`pricing_recalc_batches`、`pricing_recalc_jobs`、`pricing_recalc_segments`；`usage_events` 不新增列，继续使用现有 `price_revision_id`。
-- Planned schema compatibility: `models.billing_revision_id` 与 `model_prices.price_revision_id` 保留为当前区段兼容缓存，不再作为事件时点价格的权威来源；`price_revisions` 保持不可变。
-- Planned API: `GET /api/models` 与 `GET /api/prices` 增加当前区段、下一次变更、`pricing_version`、`pricing_gap` 和重算状态；新增模型/上游时间轴读写端点与 `POST /api/pricing/recalc` 批次端点。
-- Planned Web: 系统 → 模型价格区的模型时间轴抽屉、全局/上游切换、插入/拖动/移除、草稿发布、冲突确认、重算批次面板与每区段结果。
-- Planned migration: 按 `price_revisions.created_at` 回填初始时间轴；相同 `Billing` 的相邻修订合并；最新段开放结束；首段之前保留空洞；部署时不自动全量重算，提供一次性手动修复。
-- Verification commands: `cd server && go vet ./... && go test ./...`；`cd web && bun run typecheck && bun run lint && bun run test && bun run build`；`bunx --bun @redocly/cli@latest lint openapi.yaml`；数据库往返测试由 PostgreSQL 19 集成测试覆盖。
-- Rollout facts: core 不需要变更；时间轴与重算只在控制面。导入历史默认不重算，`source='gateway'` 先上线观察后再执行手动全量修复。
+- Requirement coverage: `REQ-PTL-001` 到 `REQ-PTL-010` 的核心路径已实现；逐项映射如下。
+- `REQ-PTL-001` / `REQ-PTL-002`: `server/migrations/00023_price_timeline.sql` 新增时间轴、版本、区段与重算表；按 `price_revisions.created_at` 回填现有修订，首段前保留空洞。
+- `REQ-PTL-003` / `REQ-PTL-004`: `server/internal/store/timeline.go` 提供时间轴读取、合并、版本发布、历史不可改写校验、当前区段兼容缓存同步；`SaveModel`、`SaveUpstreamPrice`、`DeleteUpstreamPrice` 与报价应用都写入时间轴。
+- `REQ-PTL-005`: `server/internal/store/usage_ingest.go` 在摄入事务内按 `occurred_at` 选择覆盖区段或全局区段；空洞保留未知费用，不丢弃事件。
+- `REQ-PTL-006` / `REQ-PTL-007`: `server/internal/store/recalc.go` 实现批次、每模型任务、每区段结果、游标恢复、取消/重试、`pricing_version` 取代判断；仅处理 `source='gateway'`。历史改写通过 `confirm_history=true` 显式放行，并强制排队重算。
+- `REQ-PTL-008`: `server/internal/httpapi/price_timeline.go`、`recalc.go` 与 `server/internal/httpapi/router.go` 提供时间轴读写、时间轴列表、重算批次创建/查询/取消/重试；`openapi.yaml` 与 `docs/api.md` 已同步。报价同时记录 `base_timeline_version`，应用前重检时间轴版本与当前修订。
+- `REQ-PTL-009`: `web/src/features/prices/timeline.tsx` 提供全局/上游时间轴抽屉，并可通过 `inline` 复用为模型编辑页内联编辑器；`web/src/pages/system-models/edit.tsx` 提供独立模型编辑页，模型清单的“编辑”入口改为页面链接；`recalc.tsx` 提供批次面板与区段结果。
+- `REQ-PTL-010`: `web/src/features/prices/profiles.tsx` 展示当前生效区段、下一次变更与空洞；`web/src/demo/mock` 提供无后端演示数据。
+
+- Schema compatibility: `models.billing_revision_id` 与 `model_prices.price_revision_id` 保留为当前区段兼容缓存；`price_revisions` 保持不可变。读取路径在兼容缓存比时间轴更新时短暂保留旧写路径的值，下一次时间轴写入时收敛。
+- Migration behavior: 迁移按修订创建时间生成区段；相邻相同 `Billing` 在 API 读取时合并，数据库保留原始修订边界以保留审计身份。最新段开放结束，首段之前为空洞；部署不自动全量重算。
+- Verification: `cd server && go test ./...` 通过（含 PostgreSQL 19 集成测试）；`cd web && bun run typecheck && bun run lint && bun run test && bun run build` 通过；`bunx --bun @redocly/cli@latest lint openapi.yaml` 通过。
+- Rollout facts: core 与 `/internal/v1` 不需要变更；时间轴与重算只在控制面。导入历史默认不重算，`source='gateway'` 可先上线观察后执行手动全量修复。Web 演示模式不依赖真实后端。
 
 ## Change Surface
 
-| Surface | Planned change |
+| Surface | Change |
 |---|---|
-| `usage_events` | 不新增列；重算读写 `cost_usd` 与 `price_revision_id`，并以 `source='gateway'` 限定范围 |
-| `models` | `billing_revision_id` 降级为当前区段兼容缓存；时间轴成为当前价与事件时点价的权威来源 |
-| `model_prices` | `price_revision_id` 降级为当前覆盖缓存；删除覆盖时截断时间轴，删除未来区段、保留历史区段 |
+| `usage_events` | 不新增列；重算读写 `cost_usd` 与 `price_revision_id`，仅 `source='gateway'` |
+| `models` | `billing_revision_id` 降级为当前区段兼容缓存；新增 `pricing_version` |
+| `model_prices` | `price_revision_id` 降级为当前覆盖缓存；删除覆盖时截断时间轴、保留历史 |
 | `price_revisions` | 保持不变，继续作为不可变价格快照 |
-| `price_sync_runs` | 报价基线加入时间轴版本；应用成功后入队重算批次 |
+| `price_sync_runs` | 报价应用成功后写入时间轴并入队重算批次 |
 | New tables | `price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`pricing_recalc_batches`、`pricing_recalc_jobs`、`pricing_recalc_segments` |
-| API | 模型/上游时间轴读写、当前区段字段、`POST /api/pricing/recalc` 与批次查询/取消/重试 |
-| Web | 价格区时间轴抽屉、当前价/下一次变更、草稿发布与冲突、重算批次面板 |
+| API | 模型/上游时间轴读写、时间轴列表、当前区段字段、重算批次创建/查询/取消/重试 |
+| Web | 价格区时间轴抽屉、模型编辑页内联时间轴、当前价/下一次变更、草稿发布与冲突、重算批次面板 |
 | Docs | PRD、DESIGN、architecture、api/openapi、model-upstream-management、usage-analytics |
-
-## Coverage / rollout summary
-
-- 当前尚未记录额外 rollout 事实；实现开始后在此补充 migration、API 与 Web 的交付顺序。
 
 ## Remaining Gaps
 
-- 全部 `REQ-PTL-001` 到 `REQ-PTL-010` 待实现。
-- 文档同步已完成：`docs/prd.md`、`docs/DESIGN.md`、`docs/architecture.md`、`docs/api.md`、`docs/protocol.md`、`docs/feasibility.md`、`model-upstream-management` 与 `usage-analytics`；`openapi.yaml` 待实现端点落地后同步。
+- 迁移不在数据库层合并相邻相同 `Billing`；读取 API 合并显示，原始修订边界仍可在重算区段结果中看到。若需要数据库层归并，可在后续迁移中处理。
+- 报价基线已持久化 `base_timeline_version` 与 `base_price_revision_id`；时间轴版本或当前修订任一变化都会拒绝过期报价。
 
 ## Related Changes
 

@@ -7,13 +7,15 @@ import { AudioMoney, ImageMoney, Money, TierPrices } from "../../components/pric
 import { Button, StatusBadge, Switch } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { type Billing, type PriceProfile, type PriceProfileInput, pricesApi } from "../../lib/api";
-import { formatTime } from "../../lib/format";
+import { formatHour, formatTime } from "../../lib/format";
 import type { Model } from "../models/api";
 import { ActionGroup, Editor, errorMessage, Field } from "../models/management";
 import type { Upstream } from "../upstreams/api";
 import { RevisionCell } from "./presentation";
+import { RecalcPanel } from "./recalc";
+import { PriceTimelineDrawer } from "./timeline";
 
-const prices = [
+export const priceFields = [
   ["input_usd_per_mtok", "输入价格"],
   ["cached_input_usd_per_mtok", "缓存输入价格"],
   ["cache_write_usd_per_mtok", "缓存写入价格"],
@@ -25,7 +27,7 @@ const prices = [
   ["image_output_usd_per_mtok", "图像输出价格"],
   ["output_usd_per_mtok", "输出价格"],
 ] as const;
-const sourceLabels = { manual: "手工", price_source: "报价源" } as const;
+export const sourceLabels = { manual: "手工", price_source: "报价源" } as const;
 
 type ProfileRow = { kind: "global"; model: Model } | { kind: "upstream"; profile: PriceProfile };
 
@@ -134,13 +136,13 @@ function PriceProfileEditor({
     const data = new FormData(event.currentTarget);
     const billing = {
       ...Object.fromEntries(
-        prices.map(([key]) => [key, data.get(key) === "" ? null : Number(data.get(key))]),
+        priceFields.map(([key]) => [key, data.get(key) === "" ? null : Number(data.get(key))]),
       ),
       tiers: profile?.tiers ?? [],
     } as unknown as Billing;
     const body: PriceProfileInput = { ...billing, locked };
     if (profile?.locked) {
-      const pricesChanged = prices.some(([key]) => profile[key] !== billing[key]);
+      const pricesChanged = priceFields.some(([key]) => profile[key] !== billing[key]);
       const lockChanged = locked !== profile.locked;
       if (pricesChanged || lockChanged) {
         setConfirmation({ ...body, confirm_locked: true });
@@ -199,10 +201,10 @@ function PriceProfileEditor({
               />
             )}
           </Field>
-          {prices.map(([key, label]) => (
+          {priceFields.map(([key, label]) => (
             <Field key={key} label={label}>
               <input
-                ref={key === prices[0][0] ? firstPrice : undefined}
+                ref={key === priceFields[0][0] ? firstPrice : undefined}
                 className="input rounded-xl"
                 type="number"
                 step="any"
@@ -295,6 +297,11 @@ export function PriceProfilesSection({
   onChanged: () => Promise<void>;
 }) {
   const [editor, setEditor] = useState<PriceProfile | null | undefined>();
+  const [timeline, setTimeline] = useState<{
+    modelId: string;
+    upstreamId?: string;
+    title: string;
+  } | null>(null);
   const rows: ProfileRow[] = [
     ...(models ?? []).map((model): ProfileRow => ({ kind: "global", model })),
     ...(profiles ?? []).map((profile): ProfileRow => ({ kind: "upstream", profile })),
@@ -364,6 +371,25 @@ export function PriceProfilesSection({
                 cell: (row) => (
                   <code>{row.kind === "global" ? row.model.model_id : row.profile.model_id}</code>
                 ),
+              },
+              {
+                key: "effective",
+                header: "当前生效",
+                cell: (row) => {
+                  const state = row.kind === "global" ? row.model : row.profile;
+                  if (state.pricing_gap) {
+                    return <StatusBadge tone="warning">当前无价格</StatusBadge>;
+                  }
+                  if (!state.current_price) return <span className="muted">未返回</span>;
+                  return (
+                    <div>
+                      <div>自 {formatHour(state.current_price.valid_from)}</div>
+                      {state.next_change && (
+                        <div className="muted text-xs">下次 {formatHour(state.next_change)}</div>
+                      )}
+                    </div>
+                  );
+                },
               },
               {
                 key: "input",
@@ -502,9 +528,34 @@ export function PriceProfilesSection({
                 header: "操作",
                 cell: (row) =>
                   row.kind === "global" ? (
-                    <Link to="/system/models#models">在清单中编辑</Link>
+                    <ActionGroup>
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          setTimeline({
+                            modelId: row.model.model_id,
+                            title: `${row.model.model_id} · 全局价格时间轴`,
+                          })
+                        }
+                      >
+                        时间轴
+                      </Button>
+                      <Link to="/system/models#models">在清单中编辑</Link>
+                    </ActionGroup>
                   ) : (
                     <ActionGroup>
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          setTimeline({
+                            modelId: row.profile.model_id,
+                            upstreamId: row.profile.upstream_id,
+                            title: `${upstreamName(row.profile.upstream_id)} / ${row.profile.model_id} · 上游价格时间轴`,
+                          })
+                        }
+                      >
+                        时间轴
+                      </Button>
                       <Button variant="secondary" onClick={() => setEditor(row.profile)}>
                         编辑
                       </Button>
@@ -520,6 +571,7 @@ export function PriceProfilesSection({
           />
         </div>
       </section>
+      <RecalcPanel />
       {editor !== undefined && (
         <PriceProfileEditor
           profile={editor}
@@ -527,6 +579,15 @@ export function PriceProfilesSection({
           upstreams={upstreams ?? []}
           existing={profiles ?? []}
           onClose={() => setEditor(undefined)}
+          onSaved={onChanged}
+        />
+      )}
+      {timeline && (
+        <PriceTimelineDrawer
+          modelId={timeline.modelId}
+          upstreamId={timeline.upstreamId}
+          title={timeline.title}
+          onClose={() => setTimeline(null)}
           onSaved={onChanged}
         />
       )}

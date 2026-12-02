@@ -1,0 +1,163 @@
+-- +goose Up
+-- A timeline is the authoritative price history for one model scope. The
+-- global timeline has no upstream; each upstream override has its own timeline.
+-- Segments are immutable within a version: publishing a change creates a new
+-- version and copies the untouched segments forward.
+create table price_timelines (
+  id uuid primary key,
+  model_id text not null references models(model_id) on delete cascade,
+  upstream_id uuid references upstreams(id) on delete cascade,
+  scope text not null check (
+    (scope = 'global' and upstream_id is null) or
+    (scope = 'upstream' and upstream_id is not null)
+  ),
+  current_version bigint not null default 1 check (current_version > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create unique index price_timelines_one_global
+  on price_timelines (model_id) where upstream_id is null;
+
+create unique index price_timelines_one_upstream
+  on price_timelines (model_id, upstream_id) where upstream_id is not null;
+
+create table price_timeline_versions (
+  timeline_id uuid not null references price_timelines(id) on delete cascade,
+  version bigint not null check (version > 0),
+  created_at timestamptz not null default now(),
+  created_by text,
+  reason text,
+  primary key (timeline_id, version)
+);
+
+create table price_timeline_segments (
+  id uuid primary key,
+  timeline_id uuid not null,
+  version bigint not null,
+  valid_from timestamptz not null,
+  valid_to timestamptz,
+  price_revision_id uuid not null references price_revisions(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  foreign key (timeline_id, version) references price_timeline_versions(timeline_id, version) on delete cascade,
+  check (valid_to is null or valid_to > valid_from)
+);
+
+create index price_timeline_segments_lookup
+  on price_timeline_segments (timeline_id, version, valid_from);
+
+-- The current segment is used by compatibility readers and by the Web list.
+-- The unique constraint makes a corrupt duplicate visible during the write.
+create unique index price_timeline_segments_start
+  on price_timeline_segments (timeline_id, version, valid_from);
+
+create table pricing_recalc_batches (
+  id uuid primary key,
+  origin text not null check (origin in ('auto', 'manual')),
+  actor text,
+  requested_models text[] not null default '{}',
+  all_models boolean not null default false,
+  from_at timestamptz,
+  to_at timestamptz,
+  force boolean not null default false,
+  status text not null default 'queued' check (
+    status in ('queued', 'running', 'completed', 'failed', 'cancelled')
+  ),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table pricing_recalc_jobs (
+  id uuid primary key,
+  batch_id uuid not null references pricing_recalc_batches(id) on delete cascade,
+  model_id text not null,
+  from_at timestamptz,
+  to_at timestamptz,
+  force boolean not null default false,
+  target_version bigint not null,
+  status text not null default 'queued' check (
+    status in ('queued', 'running', 'completed', 'superseded', 'cancelled', 'failed')
+  ),
+  scanned bigint not null default 0,
+  updated bigint not null default 0,
+  skipped bigint not null default 0,
+  unknown bigint not null default 0,
+  error text,
+  cursor_at timestamptz,
+  cursor_event_id uuid,
+  started_at timestamptz,
+  finished_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index pricing_recalc_jobs_queue
+  on pricing_recalc_jobs (status, created_at) where status = 'queued';
+
+create index pricing_recalc_jobs_batch
+  on pricing_recalc_jobs (batch_id, status);
+
+create table pricing_recalc_segments (
+  id uuid primary key,
+  job_id uuid not null references pricing_recalc_jobs(id) on delete cascade,
+  seq int not null,
+  valid_from timestamptz not null,
+  valid_to timestamptz,
+  price_revision_id uuid references price_revisions(id) on delete cascade,
+  status text not null default 'pending' check (
+    status in ('pending', 'running', 'completed', 'failed', 'skipped')
+  ),
+  cursor_at timestamptz,
+  cursor_event_id uuid,
+  scanned bigint not null default 0,
+  updated bigint not null default 0,
+  skipped bigint not null default 0,
+  unknown bigint not null default 0,
+  error text,
+  attempts int not null default 0,
+  started_at timestamptz,
+  finished_at timestamptz,
+  unique (job_id, seq)
+);
+
+alter table models add column pricing_version bigint not null default 1 check (pricing_version > 0);
+
+-- Backfill a version 1 timeline for every existing model and override. The
+-- original revisions are ordered by their immutable created_at; adjacent
+-- identical prices are left as separate segments here and merged by readers,
+-- which keeps this migration simple and lossless.
+insert into price_timelines(id, model_id, upstream_id, scope, current_version)
+select gen_random_uuid(), m.model_id, null, 'global', 1
+from models m;
+
+insert into price_timelines(id, model_id, upstream_id, scope, current_version)
+select gen_random_uuid(), p.model_id, p.upstream_id, 'upstream', 1
+from (select distinct model_id, upstream_id from price_revisions where upstream_id is not null) p;
+
+insert into price_timeline_versions(timeline_id, version, created_at, reason)
+select id, 1, now(), 'migration backfill'
+from price_timelines;
+
+with ordered as (
+  select t.id as timeline_id,
+         r.id as revision_id,
+         r.created_at,
+         lead(r.created_at) over (partition by t.id order by r.created_at, r.id) as valid_to
+  from price_timelines t
+  join price_revisions r
+    on r.model_id = t.model_id
+   and r.upstream_id is not distinct from t.upstream_id
+)
+insert into price_timeline_segments(id, timeline_id, version, valid_from, valid_to, price_revision_id)
+select gen_random_uuid(), timeline_id, 1, created_at, valid_to, revision_id
+from ordered
+where valid_to is null or valid_to > created_at;
+
+-- +goose Down
+drop table if exists pricing_recalc_segments;
+drop table if exists pricing_recalc_jobs;
+drop table if exists pricing_recalc_batches;
+drop table if exists price_timeline_segments;
+drop table if exists price_timeline_versions;
+drop table if exists price_timelines;
+alter table models drop column if exists pricing_version;

@@ -98,6 +98,7 @@ export function personaUsername(persona: PersonaId): string {
 }
 
 function buildModels(now: number, variant: ShareState["data"]): Model[] {
+  const timelineStart = Math.floor((now - 72 * HOUR) / HOUR) * HOUR;
   const rows: Array<[string, string, boolean, Billing]> = [
     ["demo-scene-atlas", "atlas-1", true, usd(3, 15)],
     ["demo-scene-atlas-mini", "atlas-mini-1", true, usd(0.6, 2.4)],
@@ -114,10 +115,26 @@ function buildModels(now: number, variant: ShareState["data"]): Model[] {
       source_id: null,
       locked: false,
       price_revision_id: `${fixturePrefix}-price-revision-${modelId}`,
-      revision_created_at: iso(now - 72 * HOUR),
+      revision_created_at: iso(timelineStart),
       updated_at: iso(now - 3 * HOUR),
+      pricing_version: 1,
+      effective_from: iso(timelineStart),
+      next_change_at: null,
+      segment_count: 1,
     },
-    created_at: iso(now - 72 * HOUR),
+    timeline_version: 1,
+    next_change: null,
+    pricing_gap: false,
+    current_price: {
+      valid_from: iso(timelineStart),
+      valid_to: null,
+      price_revision_id: `${fixturePrefix}-price-revision-${modelId}`,
+      source: "manual",
+      source_id: null,
+      locked: false,
+      ...prices,
+    },
+    created_at: iso(timelineStart),
     updated_at: iso(now - 3 * HOUR),
   }));
 }

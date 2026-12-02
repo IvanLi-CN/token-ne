@@ -110,6 +110,8 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("PUT /api/models/{model_id}", a.protect(a.saveModel))
 	m.HandleFunc("DELETE /api/models/{model_id}", a.protect(a.deleteModel))
 	registerPrices(m, a)
+	registerPriceTimelines(m, a)
+	registerPricingRecalc(m, a)
 	registerPriceSync(m, a)
 	registerPriceCatalog(m, a)
 	m.HandleFunc("GET /api/upstreams", a.protect(a.listUpstreams))

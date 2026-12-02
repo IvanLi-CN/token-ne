@@ -75,6 +75,7 @@ const safe = {
   status: "safe" as const,
   locked: false,
   base_price_revision_id: "rev-global-0001",
+  base_timeline_version: 1,
   base_updated_at: timestamp,
   current: { input_usd_per_mtok: 1, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 2 },
   proposed: { input_usd_per_mtok: 2, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 3 },
@@ -88,6 +89,7 @@ const review = {
   status: "needs_review" as const,
   locked: false,
   base_price_revision_id: null,
+  base_timeline_version: null,
   base_updated_at: null,
   current: null,
   proposed: { input_usd_per_mtok: 4, cached_input_usd_per_mtok: null, output_usd_per_mtok: 8 },
@@ -101,6 +103,7 @@ const conflict = {
   status: "conflict" as const,
   locked: true,
   base_price_revision_id: "rev-upstream-01",
+  base_timeline_version: 1,
   base_updated_at: timestamp,
   current: { input_usd_per_mtok: 5, cached_input_usd_per_mtok: 1, output_usd_per_mtok: 10 },
   proposed: { input_usd_per_mtok: 6, cached_input_usd_per_mtok: 1, output_usd_per_mtok: 12 },
@@ -183,6 +186,7 @@ function base(): Handler {
     if (url === "/api/upstreams") return response({ data: [upstream] });
     if (url === "/api/prices") return response({ data: [profile] });
     if (url === "/api/price-sources") return response({ data: [source] });
+    if (url === "/api/pricing/recalc/batches") return response({ data: [] });
     return undefined;
   };
 }
@@ -236,6 +240,66 @@ describe("prices surface", () => {
     expect(screen.getAllByText(/\$8\.00/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/\$10\.00/).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: "在清单中编辑" })).toBeTruthy();
+  });
+
+  it("opens the timeline drawer, splits the current segment, and publishes a new version", async () => {
+    const currentSegment = {
+      id: "segment-1",
+      valid_from: timestamp,
+      valid_to: null,
+      price_revision_id: "rev-global-0001",
+      source: "manual",
+      locked: false,
+      input_usd_per_mtok: 1,
+      cached_input_usd_per_mtok: 0,
+      output_usd_per_mtok: 2,
+    };
+    const timeline = {
+      id: "timeline-1",
+      model_id: "example",
+      upstream_id: null,
+      scope: "global",
+      version: 1,
+      segments: [currentSegment],
+      current: currentSegment,
+      next_change: null,
+      pricing_gap: false,
+    };
+    const fetch = mock((url, init) => {
+      if (url === "/api/models/example/price-timeline" && init.method === "PUT") {
+        return response({ ...timeline, version: 2, segments: timeline.segments });
+      }
+      if (url === "/api/models/example/price-timeline") return response(timeline);
+      return base()(url, init);
+    });
+    mount();
+    await screen.findByText("全局默认");
+    fireEvent.click(screen.getAllByRole("button", { name: "时间轴" })[0]);
+    expect(await screen.findByText("从现在插入新价格")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "拖动价格开始时间" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "允许改写历史" }));
+    expect(screen.getByRole("button", { name: "拖动价格开始时间" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "允许改写历史" }));
+    expect(screen.queryByRole("button", { name: "拖动价格开始时间" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "从现在插入新价格" }));
+    await waitFor(() => expect(screen.getAllByText("当前").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole("button", { name: "发布时间轴" }));
+    await waitFor(() => {
+      const call = fetch.mock.calls.find(
+        ([url, init]) => url === "/api/models/example/price-timeline" && init?.method === "PUT",
+      );
+      expect(call).toBeTruthy();
+    });
+    const put = fetch.mock.calls.find(
+      ([url, init]) => url === "/api/models/example/price-timeline" && init?.method === "PUT",
+    );
+    const body = JSON.parse(String(put?.[1]?.body));
+    expect(body.expected_version).toBe(1);
+    expect(body.segments).toHaveLength(2);
+    expect(body.segments[0].valid_from).toBeTruthy();
+    expect(body.segments[1].valid_from).toBeTruthy();
+    expect(body.segments[0].valid_to).toBeUndefined();
+    expect(body.segments[1].valid_to).toBeUndefined();
   });
 
   it("renders a quote run with current and proposed values, match method and base revision", async () => {

@@ -40,6 +40,7 @@ type PriceQuote struct {
 	Status              string     `json:"status"`
 	Locked              bool       `json:"locked"`
 	BasePriceRevisionID *string    `json:"base_price_revision_id"`
+	BaseTimelineVersion *int64     `json:"base_timeline_version"`
 	BaseUpdatedAt       *time.Time `json:"base_updated_at"`
 	Current             *Billing   `json:"current"`
 	Proposed            *Billing   `json:"proposed"`
@@ -380,6 +381,13 @@ func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApp
 	}
 	for _, q := range selected {
 		c := current[targetKey(q.ModelID, q.UpstreamID)]
+		if q.BaseTimelineVersion == nil {
+			if c.timelineVersion != nil {
+				return PriceSyncRun{}, empty, ErrStalePriceQuote
+			}
+		} else if c.timelineVersion == nil || *c.timelineVersion != *q.BaseTimelineVersion {
+			return PriceSyncRun{}, empty, ErrStalePriceQuote
+		}
 		if q.BasePriceRevisionID == nil {
 			if c.exists {
 				return PriceSyncRun{}, empty, ErrStalePriceQuote
@@ -419,10 +427,11 @@ where id=$1 returning `+priceRunColumns, runID, applied, appliedQuotes))
 }
 
 type priceCurrent struct {
-	exists   bool
-	revision string
-	locked   bool
-	billing  Billing
+	exists          bool
+	revision        string
+	timelineVersion *int64
+	locked          bool
+	billing         Billing
 }
 
 // mergePreservingBilling keeps a configured rate when a stored quote (including
@@ -484,12 +493,13 @@ select r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,
        r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,
        r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,
        r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,
-       r.tiers::text,m.billing_revision_id::text,r.locked
+       r.tiers::text,m.billing_revision_id::text,r.locked,
+       (select current_version from price_timelines t where t.model_id=m.model_id and t.upstream_id is null)
 from models m join price_revisions r on r.id=m.billing_revision_id
 where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.billing.CacheWrite,
 			&c.billing.AudioIn, &c.billing.AudioOut, &c.billing.Reasoning, &c.billing.Output,
 			&c.billing.ImageIn, &c.billing.CachedImageIn, &c.billing.ImageOut,
-			&tiers, &c.revision, &c.locked)
+			&tiers, &c.revision, &c.locked, &c.timelineVersion)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c, ErrQuoteNotApplicable
 		}
@@ -509,11 +519,12 @@ where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.bill
 select input_usd_per_mtok::float8,cached_input_usd_per_mtok::float8,cache_write_usd_per_mtok::float8,
        audio_input_usd_per_mtok::float8,audio_output_usd_per_mtok::float8,reasoning_usd_per_mtok::float8,
        output_usd_per_mtok::float8,image_input_usd_per_mtok::float8,cached_image_input_usd_per_mtok::float8,
-       image_output_usd_per_mtok::float8,tiers::text,price_revision_id::text,locked from model_prices
+       image_output_usd_per_mtok::float8,tiers::text,price_revision_id::text,locked,
+       (select current_version from price_timelines t where t.model_id=$1 and t.upstream_id=$2) from model_prices
 where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&c.billing.Input, &c.billing.Cached,
 		&c.billing.CacheWrite, &c.billing.AudioIn, &c.billing.AudioOut, &c.billing.Reasoning, &c.billing.Output,
 		&c.billing.ImageIn, &c.billing.CachedImageIn, &c.billing.ImageOut,
-		&tiers, &c.revision, &c.locked)
+		&tiers, &c.revision, &c.locked, &c.timelineVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, nil
 	}
@@ -542,6 +553,9 @@ where model_id=$1`, q.ModelID, v.input, v.cached, v.output, revision)
 		}
 		if tag.RowsAffected() == 0 {
 			return "", ErrStalePriceQuote
+		}
+		if err := appendRevisionTimeline(ctx, tx, q.ModelID, nil, revision, b, c.locked, "price_source", sourceID); err != nil {
+			return "", err
 		}
 		return revision, nil
 	}
@@ -579,6 +593,9 @@ where model_id=$1 and upstream_id=$2 and price_revision_id=$16::uuid`,
 		if tag.RowsAffected() == 0 {
 			return "", ErrStalePriceQuote
 		}
+		if err := appendRevisionTimeline(ctx, tx, q.ModelID, q.UpstreamID, returned, b, c.locked, "price_source", sourceID); err != nil {
+			return "", err
+		}
 		return returned, nil
 	}
 	tag, err := tx.Exec(ctx, `
@@ -595,6 +612,9 @@ on conflict (model_id,upstream_id) do nothing`,
 	if tag.RowsAffected() == 0 {
 		return "", ErrStalePriceQuote
 	}
+	if err := appendRevisionTimeline(ctx, tx, q.ModelID, q.UpstreamID, returned, b, c.locked, "price_source", sourceID); err != nil {
+		return "", err
+	}
 	return returned, nil
 }
 
@@ -606,7 +626,8 @@ select m.model_id,r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::floa
        r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,
        r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,
        r.tiers::text,
-       m.billing_revision_id::text,m.updated_at,r.locked
+       m.billing_revision_id::text,m.updated_at,r.locked,
+       (select current_version from price_timelines t where t.model_id=m.model_id and t.upstream_id is null)
 from models m join price_revisions r on r.id=m.billing_revision_id
 order by m.model_id`)
 	if err != nil {
@@ -617,13 +638,14 @@ order by m.model_id`)
 		var input, cached, write, audioIn, audioOut, reasoning, output, imageIn, cachedImageIn, imageOut *float64
 		var updated time.Time
 		var locked bool
+		var timelineVersion *int64
 		if err = rows.Scan(&modelID, &input, &cached, &write, &audioIn, &audioOut, &reasoning, &output,
-			&imageIn, &cachedImageIn, &imageOut, &tiers, &revision, &updated, &locked); err != nil {
+			&imageIn, &cachedImageIn, &imageOut, &tiers, &revision, &updated, &locked, &timelineVersion); err != nil {
 			rows.Close()
 			return nil, normalize(err)
 		}
 		out = append(out, pricesource.Target{
-			ModelID: modelID, RevisionID: &revision, UpdatedAt: &updated, Locked: locked,
+			ModelID: modelID, RevisionID: &revision, TimelineVersion: timelineVersion, UpdatedAt: &updated, Locked: locked,
 			Current: &pricesource.Billing{
 				Input: input, Cached: cached, CacheWrite: write,
 				AudioIn: audioIn, AudioOut: audioOut, Reasoning: reasoning, Output: output,
@@ -645,7 +667,8 @@ select um.model_id,um.upstream_id::text,um.upstream_model_id,um.catalog_model_id
        mp.cache_write_usd_per_mtok::float8,mp.audio_input_usd_per_mtok::float8,mp.audio_output_usd_per_mtok::float8,
        mp.reasoning_usd_per_mtok::float8,mp.output_usd_per_mtok::float8,
        mp.image_input_usd_per_mtok::float8,mp.cached_image_input_usd_per_mtok::float8,mp.image_output_usd_per_mtok::float8,
-       mp.tiers::text,coalesce(mp.locked,false),mp.updated_at
+       mp.tiers::text,coalesce(mp.locked,false),mp.updated_at,
+       (select current_version from price_timelines t where t.model_id=um.model_id and t.upstream_id=um.upstream_id)
 from upstream_models um
 left join model_prices mp on mp.model_id=um.model_id and mp.upstream_id=um.upstream_id
 order by um.model_id,um.upstream_id`)
@@ -658,9 +681,10 @@ order by um.model_id,um.upstream_id`)
 		var input, cached, write, audioIn, audioOut, reasoning, output, imageIn, cachedImageIn, imageOut *float64
 		var locked bool
 		var updated *time.Time
+		var timelineVersion *int64
 		if err = rows.Scan(&modelID, &upstreamID, &upstreamModel, &catalogID, &revision,
 			&input, &cached, &write, &audioIn, &audioOut, &reasoning, &output,
-			&imageIn, &cachedImageIn, &imageOut, &tiers, &locked, &updated); err != nil {
+			&imageIn, &cachedImageIn, &imageOut, &tiers, &locked, &updated, &timelineVersion); err != nil {
 			rows.Close()
 			return nil, normalize(err)
 		}
@@ -674,7 +698,7 @@ order by um.model_id,um.upstream_id`)
 			names = append(names, *catalogID)
 		}
 		target := pricesource.Target{
-			ModelID: modelID, UpstreamID: &upstreamID, RevisionID: revision,
+			ModelID: modelID, UpstreamID: &upstreamID, RevisionID: revision, TimelineVersion: timelineVersion,
 			UpdatedAt: updated, Locked: locked, Names: uniqueStrings(names),
 		}
 		if revision != nil {
@@ -760,6 +784,7 @@ func storeQuote(q pricesource.Quote) PriceQuote {
 		Status:              q.Status,
 		Locked:              q.Locked,
 		BasePriceRevisionID: q.BasePriceRevisionID,
+		BaseTimelineVersion: q.BaseTimelineVersion,
 		BaseUpdatedAt:       q.BaseUpdatedAt,
 	}
 	if q.Current != nil {

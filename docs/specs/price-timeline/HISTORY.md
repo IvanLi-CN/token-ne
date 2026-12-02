@@ -25,7 +25,7 @@
 - `docs/prd.md`：已删除“价格历史、按时间段重算历史费用”的 out-of-scope 条目，更新 FR-20 的“不重算历史费用”规则，并在价格术语中补充时间轴、区段、计价版本与重算任务。
 - `docs/DESIGN.md`：系统 → 模型价格区已补充时间轴编辑器、当前价/下一次变更、重算批次面板；旧价格编辑器改为“从当前时刻改价”的兼容入口。
 - `docs/architecture.md`、`docs/api.md`、`docs/protocol.md`、`docs/feasibility.md`：已更新严格计费模型、事件时点选价、历史费用异步重算和 `usage_events.price_revision_id` 的权威读路径。
-- `openapi.yaml`：待时间轴与批次端点实现后同步；当前接口契约见 `./SPEC.md` 的 Interfaces。
+- `openapi.yaml`：时间轴与批次端点已同步；接口契约见 `./SPEC.md` 的 Interfaces。
 - `docs/specs/model-upstream-management/SPEC.md`：`REQ-MUM-007` 与 `REQ-MUM-008` 已增加指向本 spec 的取代说明。
 - `docs/specs/usage-analytics/HISTORY.md`：导入 rollup 桶在 `GET /api/usage/sources` 的 `requests`、breakdown 排序、请求列表/详情桶标注与尝试/延迟均值排除，由本主题 `REQ-PTL-009` 接管。
 - ADR 0026 记录“不引入逐行价格版本”的取舍。

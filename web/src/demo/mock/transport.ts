@@ -14,6 +14,7 @@ import {
   drainInstance,
   egressReferences,
   fixtureId,
+  fixturePrefix,
   pruneInstances,
   pullVersion,
   recordMutation,
@@ -101,6 +102,22 @@ function rangeParams(url: URL) {
   return {
     from: url.searchParams.get("from") ?? "",
     to: url.searchParams.get("to") ?? "",
+  };
+}
+
+function timelineForModel(model: DemoState["models"][number]) {
+  const current = model.current_price ?? null;
+  return {
+    id: `${fixturePrefix}-timeline-${model.model_id}`,
+    model_id: model.model_id,
+    upstream_id: null,
+    scope: "global" as const,
+    version: model.timeline_version ?? 1,
+    pricing_version: model.billing_state?.pricing_version ?? 1,
+    segments: current ? [current] : [],
+    current,
+    next_change: model.next_change ?? null,
+    pricing_gap: model.pricing_gap ?? !current,
   };
 }
 
@@ -288,6 +305,54 @@ const routes: Route[] = [
   },
   {
     method: "GET",
+    pattern: /^\/pricing\/timelines$/,
+    handler: (state) => json({ data: state.models.map(timelineForModel) }),
+  },
+  {
+    method: "GET",
+    pattern: /^\/models\/([^/]+)\/price-timeline$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const model = state.models.find((row) => row.model_id === id);
+      return model ? json(timelineForModel(model)) : notFound("模型");
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/models\/([^/]+)\/price-timeline$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const model = state.models.find((row) => row.model_id === id);
+      if (!model) return notFound("模型");
+      const body = call.body as { segments?: Array<Record<string, unknown>> };
+      const timeline = timelineForModel(model);
+      const segments: Array<Record<string, unknown>> = (body.segments ?? []).map(
+        (segment, index) => ({
+          ...segment,
+          id: `${fixturePrefix}-segment-${index}`,
+          price_revision_id: `${fixturePrefix}-price-revision-${index}`,
+        }),
+      );
+      return {
+        response: json({
+          ...timeline,
+          version: timeline.version + 1,
+          pricing_version: timeline.pricing_version + 1,
+          segments,
+          current: segments.find((segment) => segment.valid_to === null) ?? segments[0],
+          pricing_gap: segments.length === 0,
+        }),
+        label: `发布时间轴 ${id}`,
+      };
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/pricing\/recalc\/batches$/,
+    handler: () => json({ data: [] }),
+  },
+  {
+    method: "GET",
     pattern: /^\/price-sources$/,
     handler: () =>
       json({ data: [{ id: "builtin", name: "内置价目表", enabled: true, last_synced_at: null }] }),
@@ -307,6 +372,15 @@ const routes: Route[] = [
     method: "GET",
     pattern: /^\/models$/,
     handler: (state) => json({ data: state.models }),
+  },
+  {
+    method: "GET",
+    pattern: /^\/models\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const model = state.models.find((row) => row.model_id === id);
+      return model ? json(model) : notFound("模型");
+    },
   },
   {
     method: "POST",

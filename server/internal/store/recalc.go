@@ -1,0 +1,809 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/cost"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// RecalcBatch groups one manual or automatic recalculation request. Jobs are
+// per model so a large all-model repair can make progress model by model.
+type RecalcBatch struct {
+	ID              string      `json:"id"`
+	Origin          string      `json:"origin"`
+	Actor           *string     `json:"actor,omitempty"`
+	RequestedModels []string    `json:"requested_models"`
+	AllModels       bool        `json:"all_models"`
+	FromAt          *time.Time  `json:"from_at,omitempty"`
+	ToAt            *time.Time  `json:"to_at,omitempty"`
+	Force           bool        `json:"force"`
+	Status          string      `json:"status"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+	Jobs            []RecalcJob `json:"jobs,omitempty"`
+}
+
+// RecalcJob is one model's slice of a batch. Segments record the per-price
+// window result the Web panel renders.
+type RecalcJob struct {
+	ID            string          `json:"id"`
+	BatchID       string          `json:"batch_id"`
+	ModelID       string          `json:"model_id"`
+	FromAt        *time.Time      `json:"from_at,omitempty"`
+	ToAt          *time.Time      `json:"to_at,omitempty"`
+	Force         bool            `json:"force"`
+	TargetVersion int64           `json:"target_version"`
+	Status        string          `json:"status"`
+	Scanned       int64           `json:"scanned"`
+	Updated       int64           `json:"updated"`
+	Skipped       int64           `json:"skipped"`
+	Unknown       int64           `json:"unknown"`
+	Error         *string         `json:"error,omitempty"`
+	CursorAt      *time.Time      `json:"-"`
+	CursorEventID *string         `json:"-"`
+	StartedAt     *time.Time      `json:"started_at,omitempty"`
+	FinishedAt    *time.Time      `json:"finished_at,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	Segments      []RecalcSegment `json:"segments,omitempty"`
+}
+
+// RecalcSegment is one timeline interval and the counters for events that
+// matched it. PriceRevisionID is null only for a future/gap row if one is
+// recorded.
+type RecalcSegment struct {
+	ID              string     `json:"id"`
+	JobID           string     `json:"job_id"`
+	Seq             int        `json:"seq"`
+	ValidFrom       time.Time  `json:"valid_from"`
+	ValidTo         *time.Time `json:"valid_to,omitempty"`
+	PriceRevisionID *string    `json:"price_revision_id,omitempty"`
+	Status          string     `json:"status"`
+	Scanned         int64      `json:"scanned"`
+	Updated         int64      `json:"updated"`
+	Skipped         int64      `json:"skipped"`
+	Unknown         int64      `json:"unknown"`
+	Error           *string    `json:"error,omitempty"`
+	StartedAt       *time.Time `json:"started_at,omitempty"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+}
+
+const recalcJobColumns = `id::text,batch_id::text,model_id,from_at,to_at,force,target_version,status,
+scanned,updated,skipped,unknown,error,cursor_at,cursor_event_id::text,started_at,finished_at,created_at,updated_at`
+
+func scanRecalcJob(row pgx.Row) (RecalcJob, error) {
+	var j RecalcJob
+	err := row.Scan(&j.ID, &j.BatchID, &j.ModelID, &j.FromAt, &j.ToAt, &j.Force, &j.TargetVersion, &j.Status,
+		&j.Scanned, &j.Updated, &j.Skipped, &j.Unknown, &j.Error, &j.CursorAt, &j.CursorEventID,
+		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt)
+	return j, normalize(err)
+}
+
+// EnqueuePricingRecalc creates one batch and one job per selected model. For an
+// automatic change only the affected model is queued, and an older queued
+// automatic job for that model is cancelled so the worker converges on the
+// latest timeline.
+func (s *Store) EnqueuePricingRecalc(ctx context.Context, a Audit, origin string, modelIDs []string, all bool, from, to *time.Time, force bool) (string, error) {
+	var id string
+	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		var e error
+		id, e = enqueuePricingRecalc(ctx, tx, a.Actor, origin, modelIDs, all, from, to, force)
+		return e
+	})
+	return id, err
+}
+
+func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, actor, origin string, modelIDs []string, all bool, from, to *time.Time, force bool) (string, error) {
+	if origin != "auto" && origin != "manual" {
+		origin = "manual"
+	}
+	if from != nil && to != nil && !from.Before(*to) {
+		return "", fmt.Errorf("%w: from_at must be before to_at", ErrTimelineInvalid)
+	}
+	ids := []string{}
+	if all {
+		rows, err := tx.Query(ctx, "select model_id from models order by model_id")
+		if err != nil {
+			return "", err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return "", err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+	} else {
+		seen := map[string]bool{}
+		for _, id := range modelIDs {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			return "", fmt.Errorf("%w: models is required when all_models is false", ErrTimelineInvalid)
+		}
+		rows, err := tx.Query(ctx, "select model_id from models where model_id=any($1::text[]) order by model_id", ids)
+		if err != nil {
+			return "", err
+		}
+		defer rows.Close()
+		found := []string{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return "", err
+			}
+			found = append(found, id)
+		}
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		if len(found) != len(ids) {
+			return "", ErrNotFound
+		}
+		ids = found
+	}
+	if len(ids) == 0 {
+		return "", fmt.Errorf("%w: no models selected", ErrTimelineInvalid)
+	}
+	batchID := uuid.NewString()
+	var actorArg any
+	if actor != "" {
+		actorArg = actor
+	}
+	if _, err := tx.Exec(ctx, `insert into pricing_recalc_batches(id,origin,actor,requested_models,all_models,from_at,to_at,force,status)
+values($1,$2,$3,$4::text[],$5,$6,$7,$8,'queued')`, batchID, origin, actorArg, ids, all, from, to, force); err != nil {
+		return "", normalize(err)
+	}
+	for _, modelID := range ids {
+		if origin == "auto" {
+			if _, err := tx.Exec(ctx, `update pricing_recalc_jobs j
+set status='cancelled',finished_at=now(),updated_at=now()
+from pricing_recalc_batches b
+where j.batch_id=b.id and b.origin='auto' and j.model_id=$1 and j.status='queued'`, modelID); err != nil {
+				return "", normalize(err)
+			}
+		}
+		var version int64
+		if err := tx.QueryRow(ctx, "select pricing_version from models where model_id=$1", modelID).Scan(&version); err != nil {
+			return "", normalize(err)
+		}
+		if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,target_version,status)
+values($1,$2,$3,$4,$5,$6,$7,'queued')`, uuid.NewString(), batchID, modelID, from, to, force, version); err != nil {
+			return "", normalize(err)
+		}
+	}
+	return batchID, nil
+}
+
+// enqueueAutoRecalc is the in-transaction hook used after a timeline write.
+func enqueueAutoRecalc(ctx context.Context, tx pgx.Tx, actor, modelID string, force bool) {
+	if _, err := enqueuePricingRecalc(ctx, tx, actor, "auto", []string{modelID}, false, nil, nil, force); err != nil && !errors.Is(err, ErrNotFound) {
+		slog.Error("enqueue price recalculation failed", "model", modelID, "error", err)
+	}
+}
+
+func scanRecalcBatch(row pgx.Row) (RecalcBatch, error) {
+	var b RecalcBatch
+	err := row.Scan(&b.ID, &b.Origin, &b.Actor, &b.RequestedModels, &b.AllModels, &b.FromAt, &b.ToAt, &b.Force, &b.Status, &b.CreatedAt, &b.UpdatedAt)
+	return b, normalize(err)
+}
+
+const recalcBatchColumns = `id::text,origin,actor,requested_models,all_models,from_at,to_at,force,status,created_at,updated_at`
+
+// RecalcBatch reads one batch, its jobs, and each job's segment results.
+func (s *Store) RecalcBatch(ctx context.Context, batchID string) (RecalcBatch, error) {
+	b, err := scanRecalcBatch(s.Pool.QueryRow(ctx, "select "+recalcBatchColumns+" from pricing_recalc_batches where id=$1", batchID))
+	if err != nil {
+		return b, err
+	}
+	rows, err := s.Pool.Query(ctx, "select "+recalcJobColumns+" from pricing_recalc_jobs where batch_id=$1 order by created_at,model_id", batchID)
+	if err != nil {
+		return b, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		j, err := scanRecalcJob(rows)
+		if err != nil {
+			return b, err
+		}
+		b.Jobs = append(b.Jobs, j)
+	}
+	if err := rows.Err(); err != nil {
+		return b, err
+	}
+	for i := range b.Jobs {
+		segs, err := s.recalcSegments(ctx, b.Jobs[i].ID)
+		if err != nil {
+			return b, err
+		}
+		b.Jobs[i].Segments = segs
+	}
+	return b, nil
+}
+
+func (s *Store) recalcSegments(ctx context.Context, jobID string) ([]RecalcSegment, error) {
+	rows, err := s.Pool.Query(ctx, `select id::text,job_id::text,seq,valid_from,valid_to,price_revision_id::text,status,
+scanned,updated,skipped,unknown,error,started_at,finished_at
+from pricing_recalc_segments where job_id=$1 order by seq`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RecalcSegment{}
+	for rows.Next() {
+		var seg RecalcSegment
+		if err := rows.Scan(&seg.ID, &seg.JobID, &seg.Seq, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID, &seg.Status,
+			&seg.Scanned, &seg.Updated, &seg.Skipped, &seg.Unknown, &seg.Error, &seg.StartedAt, &seg.FinishedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, seg)
+	}
+	return out, rows.Err()
+}
+
+// RecalcBatches lists recent batches with their jobs and segment counters.
+func (s *Store) RecalcBatches(ctx context.Context) ([]RecalcBatch, error) {
+	rows, err := s.Pool.Query(ctx, "select id::text from pricing_recalc_batches order by created_at desc limit 50")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]RecalcBatch, 0, len(ids))
+	for _, id := range ids {
+		b, err := s.RecalcBatch(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// CancelRecalcBatch stops queued and running jobs. A job already inside a
+// batch update stops at the next batch boundary.
+func (s *Store) CancelRecalcBatch(ctx context.Context, batchID string, a Audit) (RecalcBatch, error) {
+	var out RecalcBatch
+	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='cancelled',finished_at=now(),updated_at=now()
+where batch_id=$1 and status in ('queued','running')`, batchID); err != nil {
+			return normalize(err)
+		}
+		if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='cancelled',updated_at=now() where id=$1`, batchID); err != nil {
+			return normalize(err)
+		}
+		var err error
+		out, err = s.RecalcBatch(ctx, batchID)
+		return err
+	})
+	return out, err
+}
+
+// RetryRecalcBatch requeues failed, cancelled, and superseded jobs. A fresh
+// worker run recreates their segment rows.
+func (s *Store) RetryRecalcBatch(ctx context.Context, batchID string, a Audit) (RecalcBatch, error) {
+	var out RecalcBatch
+	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `delete from pricing_recalc_segments where job_id in (
+select id from pricing_recalc_jobs where batch_id=$1 and status in ('failed','cancelled','superseded'))`, batchID); err != nil {
+			return normalize(err)
+		}
+		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='queued',cursor_at=null,cursor_event_id=null,
+error=null,started_at=null,finished_at=null,scanned=0,updated=0,skipped=0,unknown=0,updated_at=now()
+where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID); err != nil {
+			return normalize(err)
+		}
+		if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='queued',updated_at=now() where id=$1`, batchID); err != nil {
+			return normalize(err)
+		}
+		var err error
+		out, err = s.RecalcBatch(ctx, batchID)
+		return err
+	})
+	return out, err
+}
+
+// ClaimNextRecalcJob marks one queued job running. Stale running jobs are
+// returned to the queue so a killed process does not block progress.
+func (s *Store) ClaimNextRecalcJob(ctx context.Context) (RecalcJob, bool, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return RecalcJob{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='queued',updated_at=now()
+where status='running' and started_at < now()-interval '15 minutes'`); err != nil {
+		return RecalcJob{}, false, normalize(err)
+	}
+	job, err := scanRecalcJob(tx.QueryRow(ctx, "select "+recalcJobColumns+" from pricing_recalc_jobs where status='queued' order by created_at,id for update skip locked limit 1"))
+	if errors.Is(err, ErrNotFound) {
+		return RecalcJob{}, false, nil
+	}
+	if err != nil {
+		return RecalcJob{}, false, err
+	}
+	if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='running',started_at=coalesce(started_at,now()),updated_at=now() where id=$1`, job.ID); err != nil {
+		return RecalcJob{}, false, normalize(err)
+	}
+	if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='running',updated_at=now() where id=$1 and status='queued'`, job.BatchID); err != nil {
+		return RecalcJob{}, false, normalize(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return RecalcJob{}, false, err
+	}
+	job.Status = "running"
+	return job, true, nil
+}
+
+// RunPricingRecalc is the process-local worker. It processes one job per tick
+// so normal API traffic keeps making progress on a long repair.
+func (s *Store) RunPricingRecalc(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			job, ok, err := s.ClaimNextRecalcJob(ctx)
+			if err != nil {
+				slog.Error("claim price recalculation job failed", "error", err)
+				continue
+			}
+			if !ok {
+				continue
+			}
+			if err := s.ProcessRecalcJob(ctx, job); err != nil {
+				slog.Error("price recalculation job failed", "job", job.ID, "model", job.ModelID, "error", err)
+			}
+		}
+	}
+}
+
+// ProcessRecalcJob scans gateway usage for one model and rewrites the stored
+// cost and revision when the event-time timeline disagrees. Events whose
+// stored revision is absent from the current timeline are left alone unless
+// force is set.
+func (s *Store) ProcessRecalcJob(ctx context.Context, job RecalcJob) error {
+	if err := s.checkRecalcTarget(ctx, job); err != nil {
+		return err
+	}
+	states, err := s.ModelTimelineStates(ctx, job.ModelID)
+	if err != nil {
+		return s.failRecalcJob(ctx, job.ID, err)
+	}
+	global, overrides := splitTimelineStates(states)
+	revisionSet := map[string]bool{}
+	for _, st := range states {
+		for _, seg := range st.Raw {
+			revisionSet[seg.PriceRevisionID] = true
+		}
+	}
+	segIndex, err := s.ensureRecalcSegments(ctx, job, states)
+	if err != nil {
+		return s.failRecalcJob(ctx, job.ID, err)
+	}
+	if err := s.resetRecalcJobIfFresh(ctx, job); err != nil {
+		return s.failRecalcJob(ctx, job.ID, err)
+	}
+	job, err = s.reloadRecalcJob(ctx, job.ID)
+	if err != nil {
+		return s.failRecalcJob(ctx, job.ID, err)
+	}
+	// The reload also refreshes counters after a resume.
+	for i := range segIndex {
+		_ = i
+	}
+	cursorAt, cursorID := job.CursorAt, job.CursorEventID
+	for {
+		events, lastAt, lastID, err := s.scanRecalcEvents(ctx, job, cursorAt, cursorID)
+		if err != nil {
+			return s.failRecalcJob(ctx, job.ID, err)
+		}
+		if len(events) == 0 {
+			break
+		}
+		updates, touched, unknown := evaluateRecalcEvents(events, global, overrides, revisionSet, job.Force, segIndex)
+		job.Unknown += unknown
+		if err := s.applyRecalcBatch(ctx, job.ID, events, updates, touched, &job); err != nil {
+			return s.failRecalcJob(ctx, job.ID, err)
+		}
+		if lastAt == nil || lastID == nil {
+			break
+		}
+		cursorAt, cursorID = lastAt, lastID
+		if selected, err := s.recalcCancelled(ctx, job.ID); err != nil {
+			return s.failRecalcJob(ctx, job.ID, err)
+		} else if selected {
+			return s.finishRecalcJob(ctx, job.ID, "cancelled")
+		}
+	}
+	for key, seg := range segIndex {
+		_ = key
+		if seg.Status != "completed" {
+			seg.Status = "completed"
+			seg.FinishedAt = nowPtr()
+		}
+	}
+	if err := s.writeRecalcSegmentTotals(ctx, segIndex); err != nil {
+		return s.failRecalcJob(ctx, job.ID, err)
+	}
+	return s.finishRecalcJob(ctx, job.ID, "completed")
+}
+
+func splitTimelineStates(states []TimelineState) (TimelineState, map[string]TimelineState) {
+	var global TimelineState
+	overrides := map[string]TimelineState{}
+	for _, st := range states {
+		if st.Timeline.UpstreamID == nil {
+			global = st
+		} else {
+			overrides[*st.Timeline.UpstreamID] = st
+		}
+	}
+	return global, overrides
+}
+
+func nowPtr() *time.Time { v := time.Now().UTC(); return &v }
+
+func segmentKey(seg TimelineSegment) string {
+	return seg.PriceRevisionID + "|" + seg.ValidFrom.UTC().Format(time.RFC3339Nano)
+}
+
+func (s *Store) checkRecalcTarget(ctx context.Context, job RecalcJob) error {
+	var version int64
+	err := s.Pool.QueryRow(ctx, "select pricing_version from models where model_id=$1", job.ModelID).Scan(&version)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
+		return s.finishRecalcJob(ctx, job.ID, "superseded")
+	}
+	if err != nil {
+		return err
+	}
+	if version != job.TargetVersion {
+		return s.finishRecalcJob(ctx, job.ID, "superseded")
+	}
+	return nil
+}
+
+func (s *Store) failRecalcJob(ctx context.Context, jobID string, cause error) error {
+	message := cause.Error()
+	if len(message) > 500 {
+		message = message[:500]
+	}
+	_, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now() where id=$1`, jobID, message)
+	_ = s.refreshRecalcBatchStatus(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	return cause
+}
+
+func (s *Store) finishRecalcJob(ctx context.Context, jobID, status string) error {
+	if _, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs set status=$2,finished_at=now(),updated_at=now() where id=$1`, jobID, status); err != nil {
+		return err
+	}
+	return s.refreshRecalcBatchStatus(ctx, jobID)
+}
+
+func (s *Store) refreshRecalcBatchStatus(ctx context.Context, jobID string) error {
+	_, err := s.Pool.Exec(ctx, `update pricing_recalc_batches b
+set status=case
+  when exists(select 1 from pricing_recalc_jobs j where j.batch_id=b.id and j.status in ('queued','running')) then 'running'
+  when exists(select 1 from pricing_recalc_jobs j where j.batch_id=b.id and j.status='failed') then 'failed'
+  when exists(select 1 from pricing_recalc_jobs j where j.batch_id=b.id and j.status='completed') then 'completed'
+  else 'cancelled' end,
+updated_at=now()
+where b.id=(select batch_id from pricing_recalc_jobs where id=$1)`, jobID)
+	return normalize(err)
+}
+
+func (s *Store) reloadRecalcJob(ctx context.Context, jobID string) (RecalcJob, error) {
+	return scanRecalcJob(s.Pool.QueryRow(ctx, "select "+recalcJobColumns+" from pricing_recalc_jobs where id=$1", jobID))
+}
+
+func (s *Store) resetRecalcJobIfFresh(ctx context.Context, job RecalcJob) error {
+	if job.CursorAt != nil {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs set scanned=0,updated=0,skipped=0,unknown=0,cursor_at=null,cursor_event_id=null where id=$1`, job.ID)
+	return normalize(err)
+}
+
+// ensureRecalcSegments creates the per-timeline-segment rows once per job and
+// returns the in-memory index used while scanning.
+func (s *Store) ensureRecalcSegments(ctx context.Context, job RecalcJob, states []TimelineState) (map[string]*RecalcSegment, error) {
+	existing, err := s.recalcSegments(ctx, job.ID)
+	if err != nil {
+		return nil, err
+	}
+	index := map[string]*RecalcSegment{}
+	if len(existing) > 0 {
+		for i := range existing {
+			seg := &existing[i]
+			if seg.PriceRevisionID != nil {
+				index[*seg.PriceRevisionID+"|"+seg.ValidFrom.UTC().Format(time.RFC3339Nano)] = seg
+			}
+		}
+		return index, nil
+	}
+	seq := 0
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	for _, st := range states {
+		for _, raw := range st.Raw {
+			id := uuid.NewString()
+			if _, err := tx.Exec(ctx, `insert into pricing_recalc_segments(id,job_id,seq,valid_from,valid_to,price_revision_id,status)
+values($1,$2,$3,$4,$5,$6,'pending')`, id, job.ID, seq, raw.ValidFrom, raw.ValidTo, raw.PriceRevisionID); err != nil {
+				return nil, normalize(err)
+			}
+			rev := raw.PriceRevisionID
+			seg := &RecalcSegment{ID: id, JobID: job.ID, Seq: seq, ValidFrom: raw.ValidFrom, ValidTo: raw.ValidTo, PriceRevisionID: &rev, Status: "pending"}
+			index[segmentKey(raw)] = seg
+			seq++
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return index, nil
+}
+
+type recalcEvent struct {
+	ID              string
+	OccurredAt      time.Time
+	UpstreamID      *string
+	Cost            *string
+	PriceRevisionID *string
+	TextInput       *int64
+	TextOutput      *int64
+	Input           *int64
+	Cached          *int64
+	CacheWrite      *int64
+	AudioIn         *int64
+	AudioOut        *int64
+	Output          *int64
+	ImageIn         *int64
+	CachedImageIn   *int64
+	ImageOut        *int64
+	Reasoning       *int64
+}
+
+func (e recalcEvent) usage() cost.Usage {
+	return cost.Usage{
+		TextInput: e.TextInput, TextOutput: e.TextOutput,
+		Input: e.Input, Cached: e.Cached, CacheWrite: e.CacheWrite,
+		AudioIn: e.AudioIn, AudioOut: e.AudioOut, Reasoning: e.Reasoning, Output: e.Output,
+		ImageIn: e.ImageIn, CachedImageIn: e.CachedImageIn, ImageOut: e.ImageOut,
+	}
+}
+
+func (s *Store) scanRecalcEvents(ctx context.Context, job RecalcJob, cursorAt *time.Time, cursorID *string) ([]recalcEvent, *time.Time, *string, error) {
+	rows, err := s.Pool.Query(ctx, `select event_id::text,occurred_at,upstream_id::text,cost_usd::text,price_revision_id::text,
+text_input_tokens,text_output_tokens,input_tokens,cached_input_tokens,cache_write_tokens,
+audio_input_tokens,audio_output_tokens,output_tokens,image_input_tokens,cached_image_input_tokens,image_output_tokens,reasoning_tokens
+from usage_events
+where source='gateway' and coalesce(resolved_model,requested_model)=$1
+  and ($2::timestamptz is null or occurred_at >= $2)
+  and ($3::timestamptz is null or occurred_at < $3)
+  and ($4::timestamptz is null or occurred_at > $4 or (occurred_at = $4 and event_id > $5::uuid))
+order by occurred_at,event_id limit 500`, job.ModelID, job.FromAt, job.ToAt, cursorAt, cursorID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer rows.Close()
+	out := []recalcEvent{}
+	var lastAt *time.Time
+	var lastID *string
+	for rows.Next() {
+		var e recalcEvent
+		if err := rows.Scan(&e.ID, &e.OccurredAt, &e.UpstreamID, &e.Cost, &e.PriceRevisionID,
+			&e.TextInput, &e.TextOutput, &e.Input, &e.Cached, &e.CacheWrite,
+			&e.AudioIn, &e.AudioOut, &e.Output, &e.ImageIn, &e.CachedImageIn, &e.ImageOut, &e.Reasoning); err != nil {
+			return nil, nil, nil, err
+		}
+		at := e.OccurredAt
+		id := e.ID
+		lastAt, lastID = &at, &id
+		out = append(out, e)
+	}
+	return out, lastAt, lastID, rows.Err()
+}
+
+type recalcUpdate struct {
+	ID       string
+	Cost     *string
+	Revision *string
+}
+
+func findTimelineSegment(segs []TimelineSegment, at time.Time) *TimelineSegment {
+	for i := range segs {
+		if !segs[i].ValidFrom.After(at) && (segs[i].ValidTo == nil || segs[i].ValidTo.After(at)) {
+			return &segs[i]
+		}
+	}
+	return nil
+}
+
+// evaluateRecalcEvents computes expected costs and increments the job and
+// segment counters. It returns only rows that need a write.
+func evaluateRecalcEvents(events []recalcEvent, global TimelineState, overrides map[string]TimelineState, revisionSet map[string]bool, force bool, segIndex map[string]*RecalcSegment) ([]recalcUpdate, map[*RecalcSegment]bool, int64) {
+	updates := []recalcUpdate{}
+	touched := map[*RecalcSegment]bool{}
+	var unknown int64
+	for _, e := range events {
+		var expected *TimelineSegment
+		if e.UpstreamID != nil {
+			if st, ok := overrides[*e.UpstreamID]; ok {
+				expected = findTimelineSegment(st.Raw, e.OccurredAt)
+			}
+		}
+		if expected == nil {
+			expected = findTimelineSegment(global.Raw, e.OccurredAt)
+		}
+		var seg *RecalcSegment
+		if expected != nil {
+			seg = segIndex[segmentKey(*expected)]
+		}
+		if seg != nil {
+			seg.Scanned++
+			touched[seg] = true
+		}
+		if e.PriceRevisionID != nil && !force && !revisionSet[*e.PriceRevisionID] {
+			if seg != nil {
+				seg.Skipped++
+			}
+			continue
+		}
+		var wantCost, wantRevision *string
+		if expected != nil {
+			priced, ok := cost.Calculate(timelineCostPrices(*expected), timelineCostTiers(*expected), e.usage())
+			if !ok && e.TextInput != nil && e.TextOutput != nil {
+				unknown++
+				if seg != nil {
+					seg.Unknown++
+				}
+				continue
+			}
+			wantCost = priced
+			rev := expected.PriceRevisionID
+			wantRevision = &rev
+		}
+		if sameOptionalString(e.Cost, wantCost) && sameOptionalString(e.PriceRevisionID, wantRevision) {
+			if seg != nil {
+				seg.Skipped++
+			}
+			continue
+		}
+		if expected == nil && !force {
+			if seg != nil {
+				seg.Skipped++
+			}
+			continue
+		}
+		updates = append(updates, recalcUpdate{ID: e.ID, Cost: wantCost, Revision: wantRevision})
+		if seg != nil {
+			seg.Updated++
+		}
+	}
+	return updates, touched, unknown
+}
+
+func sameOptionalString(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func (s *Store) applyRecalcBatch(ctx context.Context, jobID string, events []recalcEvent, updates []recalcUpdate, touched map[*RecalcSegment]bool, job *RecalcJob) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	for _, u := range updates {
+		if _, err := tx.Exec(ctx, `update usage_events set cost_usd=$2::numeric,price_revision_id=$3::uuid where event_id=$1 and source='gateway'`, u.ID, u.Cost, u.Revision); err != nil {
+			return normalize(err)
+		}
+		job.Updated++
+	}
+	job.Scanned += int64(len(events))
+	job.Skipped = job.Scanned - job.Updated - job.Unknown
+	if len(events) > 0 {
+		last := events[len(events)-1]
+		job.CursorAt = &last.OccurredAt
+		job.CursorEventID = &last.ID
+	}
+	if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set scanned=$2,updated=$3,skipped=$4,unknown=$5,cursor_at=$6,cursor_event_id=$7::uuid,updated_at=now() where id=$1`,
+		job.ID, job.Scanned, job.Updated, job.Skipped, job.Unknown, job.CursorAt, job.CursorEventID); err != nil {
+		return normalize(err)
+	}
+	for seg := range touched {
+		if _, err := tx.Exec(ctx, `update pricing_recalc_segments set scanned=$2,updated=$3,skipped=$4,unknown=$5,status='running',started_at=coalesce(started_at,now()) where id=$1`,
+			seg.ID, seg.Scanned, seg.Updated, seg.Skipped, seg.Unknown); err != nil {
+			return normalize(err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) writeRecalcSegmentTotals(ctx context.Context, index map[string]*RecalcSegment) error {
+	for _, seg := range index {
+		if _, err := s.Pool.Exec(ctx, `update pricing_recalc_segments set scanned=$2,updated=$3,skipped=$4,unknown=$5,status=$6,finished_at=case when $6='completed' then now() else finished_at end where id=$1`,
+			seg.ID, seg.Scanned, seg.Updated, seg.Skipped, seg.Unknown, seg.Status); err != nil {
+			return normalize(err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) recalcCancelled(ctx context.Context, jobID string) (bool, error) {
+	var status string
+	err := s.Pool.QueryRow(ctx, `select status from pricing_recalc_jobs where id=$1`, jobID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return status == "cancelled", nil
+}
+
+func priceText(v *float64) *string {
+	if v == nil {
+		return nil
+	}
+	s := strconv.FormatFloat(*v, 'f', 6, 64)
+	return &s
+}
+
+func timelineCostPrices(seg TimelineSegment) cost.Prices {
+	return cost.Prices{
+		Input: priceText(seg.Input), Cached: priceText(seg.Cached), CacheWrite: priceText(seg.CacheWrite),
+		AudioIn: priceText(seg.AudioIn), AudioOut: priceText(seg.AudioOut), Reasoning: priceText(seg.Reasoning), Output: priceText(seg.Output),
+		ImageIn: priceText(seg.ImageIn), CachedImageIn: priceText(seg.CachedImageIn), ImageOut: priceText(seg.ImageOut),
+	}
+}
+
+func timelineCostTiers(seg TimelineSegment) []cost.Tier {
+	out := make([]cost.Tier, len(seg.Tiers))
+	for i, t := range seg.Tiers {
+		out[i] = cost.Tier{
+			ThresholdTokens: t.ThresholdTokens,
+			Input:           priceText(t.Input), Cached: priceText(t.Cached), CacheWrite: priceText(t.CacheWrite),
+			AudioIn: priceText(t.AudioIn), AudioOut: priceText(t.AudioOut), Reasoning: priceText(t.Reasoning), Output: priceText(t.Output),
+			ImageIn: priceText(t.ImageIn), CachedImageIn: priceText(t.CachedImageIn), ImageOut: priceText(t.ImageOut),
+		}
+	}
+	return out
+}
