@@ -42,4 +42,4 @@
 - Docker 与 Compose 在本机不可用：`ops/compose.egress.yaml` 与 `ops/xray/bootstrap.json` 只做了静态与配置装载校验，未在真实 Compose 栈上启动过 Xray。
 - 端到端验收（mock 代理观察真实连接、Xray 停机无直连回退、重启后对账恢复）的 compose 通道已写入测试脚本，但尚未在有 Docker 的宿主上执行；已执行的 docker-free 通道见 `tests/e2e/README.md`。
 - 管理界面的出站代理区域与 demo 场景的视觉证据依赖浏览器快照，见 `docs/specs/egress-proxy` 相关提交说明。
-- 代理订阅扩展已按 `../proxy-subscription/SPEC.md` 实现：`inbound_port` 可为空、传输包含 XHTTP、管理入口迁移到 `系统 -> 代理`，并增加了 `scheduled_tasks` / `scheduled_task_runs`。计划触发使用 UTC cron，订阅页和任务页共享频率；完整状态见该 topic 的 `IMPLEMENTATION.md`。
+- 代理订阅扩展已按 `../proxy-subscription/SPEC.md` 实现：`inbound_port` 可为空、传输包含 XHTTP、管理入口迁移到 `系统 -> 代理`，并增加了 `scheduled_tasks` / `scheduled_task_runs`。计划触发使用 UTC cron，订阅页展示频率、任务页编辑频率；完整状态见该 topic 的 `IMPLEMENTATION.md`。
