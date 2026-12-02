@@ -102,6 +102,9 @@ func normalize(e error) error {
 	if errors.As(e, &p) {
 		switch p.Code {
 		case "23505":
+			if p.ConstraintName == "egress_proxies_manual_node" || p.ConstraintName == "egress_proxies_subscription_node" {
+				return ErrEgressProfileDuplicate
+			}
 			return ErrConflict
 		case "23503":
 			return ErrReference

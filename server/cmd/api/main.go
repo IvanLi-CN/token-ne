@@ -22,6 +22,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/httpapi"
 	"github.com/IvanLi-CN/token-ne/server/internal/live"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
+	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/IvanLi-CN/token-ne/server/internal/version"
 	"github.com/IvanLi-CN/token-ne/server/internal/xray"
@@ -76,6 +77,10 @@ func main() {
 	defer repo.Close()
 	if err := repo.Bootstrap(startup, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		slog.Error("admin bootstrap failed")
+		os.Exit(1)
+	}
+	if err := repo.BackfillEgressNodeKeys(startup, cfg.MasterKey); err != nil {
+		slog.Error("egress node key backfill failed", "error", err)
 		os.Exit(1)
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -150,8 +155,16 @@ func main() {
 	coreHTTP := &cores.HTTP{Runtime: runtime, Token: controlToken, PublicMeta: cores.BrokerMeta()}
 	serviceCtx, stopService := context.WithCancel(context.Background())
 	defer stopService()
+	schedulerCtx, stopScheduler := context.WithCancel(context.Background())
+	defer stopScheduler()
 	go runtime.Run(serviceCtx)
 	go repo.RunPricingRecalc(serviceCtx, 2*time.Second)
+	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry}
+	schedulerDone := make(chan struct{})
+	go func() {
+		defer close(schedulerDone)
+		subscriptionService.RunScheduler(schedulerCtx, 30*time.Second)
+	}()
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.
 	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer})
@@ -171,6 +184,9 @@ func main() {
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return serviceCtx
+		},
 	}
 	metrics := &http.Server{
 		Addr:              cfg.MetricsListen,
@@ -198,10 +214,25 @@ func main() {
 		}
 	}
 
+	// Stop claiming new scheduled work immediately; the in-flight run is
+	// cancelled here and its bookkeeping still completes via WithoutCancel.
+	stopScheduler()
+
+	// Close HTTP listeners before cancelling BaseContext; otherwise the drain
+	// window would turn every protected request into a guaranteed 503.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = api.Shutdown(shutdownCtx)
 	_ = metrics.Shutdown(shutdownCtx)
+
+	// Background work stops after the drain so an in-flight refresh can finish
+	// its bookkeeping while the database pool is still open.
+	stopService()
+	select {
+	case <-schedulerDone:
+	case <-time.After(10 * time.Second):
+		slog.Warn("scheduler did not stop before shutdown deadline")
+	}
 }
 
 // lazyEgress dials the Xray gRPC API on the first reconcile pass. A deployment

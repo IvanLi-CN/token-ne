@@ -18,6 +18,13 @@ export const sceneIds = [
   "upstreams-edit",
   "keys",
   "cores",
+  "proxy",
+  "proxy-new",
+  "proxy-edit",
+  "proxy-egress-new",
+  "proxy-egress-edit",
+  "proxy-import",
+  "tasks",
   "features",
   "prices",
   "settings",
@@ -43,6 +50,8 @@ export interface SceneDefinition {
 
 /** Matches `fixtureId("upstream", 0)`; the edit scene needs a concrete URL. */
 export const demoUpstreamId = "demo-scene-upstream-1";
+export const demoSubscriptionId = "demo-scene-subscription-1";
+export const demoEgressId = "demo-scene-egress-1";
 
 export const scenes: Record<SceneId, SceneDefinition> = {
   overview: { label: "总览", path: "/", summary: "用量、趋势与核心状态" },
@@ -65,6 +74,43 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   },
   keys: { label: "Downstream Keys", path: "/keys", summary: "下游访问凭据" },
   cores: { label: "Cores", path: "/system/cores", summary: "部署进度与核心实例" },
+  proxy: {
+    label: "代理",
+    path: "/system/proxy",
+    summary: "订阅、添加的代理、全部代理与筛选",
+  },
+  "proxy-new": {
+    label: "新增代理订阅",
+    path: "/system/proxy/subscriptions/new",
+    summary: "独立编辑页：创建订阅并验证节点",
+  },
+  "proxy-edit": {
+    label: "编辑代理订阅",
+    path: `/system/proxy/subscriptions/${demoSubscriptionId}/edit`,
+    match: "/system/proxy/subscriptions/:subscription_id/edit",
+    summary: "独立编辑页：上方编辑，下方预览订阅节点",
+  },
+  "proxy-egress-new": {
+    label: "创建出站代理",
+    path: "/system/proxy/egress/new",
+    summary: "独立编辑页：连接、传输、TLS 与凭据",
+  },
+  "proxy-egress-edit": {
+    label: "编辑出站代理",
+    path: `/system/proxy/egress/${demoEgressId}/edit`,
+    match: "/system/proxy/egress/:proxy_id/edit",
+    summary: "独立编辑页：编辑连接并在下方查看运行与绑定",
+  },
+  "proxy-import": {
+    label: "粘贴导入节点",
+    path: "/system/proxy/import",
+    summary: "粘贴 Raw URI、Base64 或 Clash YAML，预览后导入",
+  },
+  tasks: {
+    label: "计划任务",
+    path: "/system/tasks",
+    summary: "任务列表、cron 频率与执行记录",
+  },
   features: { label: "功能", path: "/system/features", summary: "产品功能开关" },
   prices: { label: "价格", path: "/system/models#prices", summary: "价格档案与价格同步" },
   settings: { label: "设置", path: "/system/settings", summary: "认证与 OIDC 配置" },
@@ -83,6 +129,8 @@ export interface PresetDefinition {
   id: string;
   label: string;
   summary: string;
+  /** Proxy inventory shape; other scenes ignore it. */
+  proxyData?: ProxyPresetData;
   /** Seed for the create-upstream form. */
   upstreamDraft?: UpstreamDraft;
   /** How the mock `/v1/models` probe answers on this scene + preset. */
@@ -94,6 +142,14 @@ export interface PresetDefinition {
   /** Seed local bindings for the create drawer so missing-upstream is visible. */
   upstreamModels?: readonly Capability[];
 }
+
+export type ProxyPresetData =
+  | "full"
+  | "empty"
+  | "subscriptions-only"
+  | "failures"
+  | "manual-only"
+  | "all-disabled";
 
 /** Names the model-fetch presets serve from their mock `/v1/models`. */
 export const demoFetchedModelIds = [
@@ -178,6 +234,48 @@ const plain: PresetDefinition = {
   summary: "场景的默认数据与 mock 行为",
 };
 
+const proxyPlain: PresetDefinition = {
+  id: "default",
+  label: "默认全量",
+  summary: "2 个订阅与 6 个出站代理：成功、失败、停用、只读订阅节点和 missing 节点全覆盖",
+  proxyData: "full",
+};
+
+const proxyEmpty: PresetDefinition = {
+  id: "empty",
+  label: "空状态",
+  summary: "没有订阅和出站代理；检查两个空状态、创建入口和批量导入入口",
+  proxyData: "empty",
+};
+
+const proxySubscriptionsOnly: PresetDefinition = {
+  id: "subscriptions-only",
+  label: "仅订阅（0 节点）",
+  summary: "订阅已保存但尚未刷新出节点；出站代理区为空，检查节点计数与删除约束",
+  proxyData: "subscriptions-only",
+};
+
+const proxyFailures: PresetDefinition = {
+  id: "failures",
+  label: "刷新失败与降级",
+  summary: "订阅连续失败；出站代理含 degraded 与 missing，检查错误、不可用和等待重现",
+  proxyData: "failures",
+};
+
+const proxyManualOnly: PresetDefinition = {
+  id: "manual-only",
+  label: "仅手工出站代理",
+  summary: "没有订阅，只保留手工出站代理；检查编辑、测试、启停和删除",
+  proxyData: "manual-only",
+};
+
+const proxyAllDisabled: PresetDefinition = {
+  id: "all-disabled",
+  label: "全部停用",
+  summary: "订阅与出站代理全部停用；检查无计划刷新、启用入口和有效状态",
+  proxyData: "all-disabled",
+};
+
 const liveActive: PresetDefinition = {
   id: "active",
   label: "默认活跃",
@@ -255,6 +353,20 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   keys: [plain],
   cores: [plain],
+  proxy: [
+    proxyPlain,
+    proxyEmpty,
+    proxySubscriptionsOnly,
+    proxyFailures,
+    proxyManualOnly,
+    proxyAllDisabled,
+  ],
+  "proxy-new": [plain],
+  "proxy-edit": [plain],
+  "proxy-egress-new": [plain],
+  "proxy-egress-edit": [plain],
+  "proxy-import": [plain],
+  tasks: [plain],
   features: [plain],
   prices: [plain],
   settings: [plain],

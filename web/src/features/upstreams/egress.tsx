@@ -1,14 +1,19 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
-import type { Column } from "../../components/data-table";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useEffect, useState } from "react";
+import { Link, useBlocker, useNavigate, useParams } from "react-router";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure, fieldInvalid } from "../../components/field-errors";
-import { Button, StatusBadge, Switch } from "../../components/primitives";
+import {
+  Button,
+  ErrorState,
+  PageHeader,
+  Spinner,
+  StatusBadge,
+  Switch,
+} from "../../components/primitives";
 import { Select } from "../../components/select";
-import { Tooltip } from "../../components/tooltip";
-import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
-import { ActionGroup, DangerAction, Editor, Field, FormError } from "../models/management";
-import { ManagementTable } from "../models/management-table";
+import { errorMessage, Field, FormError } from "../models/management";
 import {
   type EgressProtocol,
   type EgressProxy,
@@ -17,6 +22,7 @@ import {
   type EgressTLSOptions,
   type EgressTransportNetwork,
   type EgressTransportOptions,
+  type EgressXHTTPMode,
   egressApi,
   type Upstream,
 } from "./api";
@@ -34,6 +40,16 @@ export const egressNetworks: { value: EgressTransportNetwork; label: string }[] 
   { value: "ws", label: "WebSocket" },
   { value: "grpc", label: "gRPC" },
   { value: "httpupgrade", label: "HTTPUpgrade" },
+  { value: "xhttp", label: "XHTTP" },
+];
+export const egressXHTTPModes: {
+  value: "auto" | "packet-up" | "stream-up" | "stream-one";
+  label: string;
+}[] = [
+  { value: "auto", label: "auto" },
+  { value: "packet-up", label: "packet-up" },
+  { value: "stream-up", label: "stream-up" },
+  { value: "stream-one", label: "stream-one" },
 ];
 export const egressTLSModes: { value: EgressTLSMode; label: string }[] = [
   { value: "none", label: "无 TLS" },
@@ -85,20 +101,34 @@ export function egressTone(proxy: EgressProxy): "success" | "warning" | "error" 
   return "warning";
 }
 
-/** 绑定上游的出站展示。绑定档案不可用时显示不可用，不显示直连。 */
+/** 绑定选择器展示不可用原因；缺失节点只等待重新出现，不降级为直连。 */
+export function egressUnavailableReason(proxy: EgressProxy): string {
+  if (proxy.source_state === "missing") return "missing（已从订阅移除）";
+  if (!proxy.enabled) return "已停用";
+  return egressStateLabel(proxy);
+}
+
+/** 绑定上游的出站展示。绑定出站代理不可用时显示不可用，不显示直连。 */
 export function upstreamEgressLabel(
   upstream: Upstream,
   proxies: EgressProxy[] | undefined,
 ): { label: string; tone: "success" | "warning" | "error" | "neutral" } {
   if (!upstream.egress_proxy_id) return { label: "直连", tone: "neutral" };
   const proxy = proxies?.find((row) => row.id === upstream.egress_proxy_id);
-  if (!proxy) return { label: `代理档案 ${upstream.egress_proxy_id}（未加载）`, tone: "warning" };
+  if (!proxy) return { label: `出站代理 ${upstream.egress_proxy_id}（未加载）`, tone: "warning" };
   return egressAvailable(proxy)
     ? { label: `经 ${proxy.name}`, tone: "success" }
     : { label: `经 ${proxy.name} · 不可用`, tone: "error" };
 }
 
-function TestEgressAction({ proxy }: { proxy: EgressProxy }) {
+function csv(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function EgressTestAction({ proxy }: { proxy: EgressProxy }) {
   const [result, setResult] = useState<EgressProxyTestResult>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -138,29 +168,6 @@ function TestEgressAction({ proxy }: { proxy: EgressProxy }) {
   );
 }
 
-/**
- * 删除被引用档案时 API 返回 409；契约要求不弹确认对话框，直接呈现字段路径。
- */
-/** 停用请求保留其余字段，且不携带凭据：省略 credentials 表示保留。 */
-function togglePayload(proxy: EgressProxy, enabled: boolean) {
-  return {
-    name: proxy.name,
-    protocol: proxy.protocol,
-    server: proxy.server,
-    port: proxy.port,
-    transport: proxy.transport,
-    tls: proxy.tls,
-    enabled,
-  };
-}
-
-function csv(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
 export function EgressProxyEditor({
   proxy,
   onClose,
@@ -174,6 +181,7 @@ export function EgressProxyEditor({
   const [network, setNetwork] = useState<EgressTransportNetwork>(
     proxy?.transport?.network ?? "tcp",
   );
+  const [xhttpMode, setXhttpMode] = useState<EgressXHTTPMode>(proxy?.transport?.mode ?? "auto");
   const [tlsMode, setTLSMode] = useState<EgressTLSMode>(proxy?.tls?.mode ?? "none");
   // keep / clear / replace：省略、null、对象。凭据值本身从不进入组件状态。
   const [credentialAction, setCredentialAction] = useState<"keep" | "clear" | "replace">(
@@ -183,15 +191,28 @@ export function EgressProxyEditor({
   const [enabled, setEnabled] = useState(proxy?.enabled ?? false);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
+  const blocker = useBlocker(dirty && !pending);
   const [error, setError] = useState<unknown>();
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
 
-  const pathApplicable = network === "ws" || network === "httpupgrade";
-  const hostApplicable = network === "ws" || network === "httpupgrade" || network === "grpc";
+  const pathApplicable = network === "ws" || network === "httpupgrade" || network === "xhttp";
+  const hostApplicable =
+    network === "ws" || network === "httpupgrade" || network === "grpc" || network === "xhttp";
   const serviceApplicable = network === "grpc";
+  const xhttpApplicable = network === "xhttp";
   const tlsApplicable = tlsMode !== "none";
   const realityApplicable = tlsMode === "reality";
   const userPass = protocol === "http" || protocol === "socks5";
   const uuidCredentials = protocol === "vmess" || protocol === "vless";
+  // XHTTP 只对 VLESS 开放；切换协议时把不再合法的传输退回 TCP。
+  const availableNetworks = egressNetworks.filter(
+    (option) => option.value !== "xhttp" || protocol === "vless",
+  );
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -204,9 +225,24 @@ export function EgressProxyEditor({
     if (pathApplicable && trimmed("transport_path")) transport.path = trimmed("transport_path");
     if (serviceApplicable && trimmed("transport_service_name"))
       transport.service_name = trimmed("transport_service_name");
+    if (xhttpApplicable) {
+      transport.mode = xhttpMode;
+      const rawExtra = trimmed("transport_extra");
+      if (rawExtra) {
+        try {
+          const parsed: unknown = JSON.parse(rawExtra);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            throw new Error("XHTTP extra 必须是 JSON 对象");
+          transport.extra = parsed as Record<string, unknown>;
+        } catch {
+          setError(new Error("XHTTP extra 必须是合法的 JSON 对象。"));
+          return;
+        }
+      }
+    }
     const tls: EgressTLSOptions = { mode: tlsMode };
     if (tlsApplicable && trimmed("tls_server_name")) tls.server_name = trimmed("tls_server_name");
-    if (tlsMode === "tls") {
+    if (tlsMode === "tls" || (xhttpApplicable && realityApplicable)) {
       tls.alpn = csv(trimmed("tls_alpn"));
       if (trimmed("tls_fingerprint")) tls.fingerprint = trimmed("tls_fingerprint");
     }
@@ -240,16 +276,25 @@ export function EgressProxyEditor({
       if (protocol === "trojan") object.password = String(data.get("credential_password") ?? "");
       credentials = object;
     }
-    const body = {
-      name: String(data.get("name")),
-      protocol,
-      server: String(data.get("server")),
-      port: Number(data.get("port")),
-      transport,
-      tls,
-      enabled: data.has("enabled"),
-      ...(credentials === undefined ? {} : { credentials }),
-    };
+    const body =
+      proxy?.source === "subscription"
+        ? {
+            name: String(data.get("name")),
+            protocol,
+            server: String(data.get("server")),
+            port: Number(data.get("port")),
+            enabled: data.has("enabled"),
+          }
+        : {
+            name: String(data.get("name")),
+            protocol,
+            server: String(data.get("server")),
+            port: Number(data.get("port")),
+            transport,
+            tls,
+            enabled: data.has("enabled"),
+            ...(credentials === undefined ? {} : { credentials }),
+          };
     setPending(true);
     setError(undefined);
     try {
@@ -273,17 +318,23 @@ export function EgressProxyEditor({
   }
 
   return (
-    <Editor
-      drawer
-      title={proxy ? "编辑出站代理档案" : "创建出站代理档案"}
-      description="档案由控制面写入 Xray；core 只得到内部 SOCKS5 端点、档案 ID 和有效启用状态。凭据只写不读，请求发出即清空输入。"
-      onClose={onClose}
-      pending={pending}
-      dirty={dirty}
-    >
-      <form onSubmit={submit} onChange={() => setDirty(true)} className="flex flex-col gap-6">
-        <fieldset disabled={pending} className="flex flex-col gap-6">
-          <section className="grid gap-5 sm:grid-cols-2">
+    <>
+      <PageHeader
+        title={proxy ? "编辑出站代理" : "创建出站代理"}
+        description="出站代理由控制面写入 Xray；core 只得到内部 SOCKS5 端点、出站代理 ID 和有效启用状态。凭据只写不读，请求发出即清空输入。"
+        actions={
+          <Link className="button button-secondary rounded-xl" to="/system/proxy#profiles">
+            返回添加的代理
+          </Link>
+        }
+      />
+      <form
+        onSubmit={submit}
+        onChange={() => setDirty(true)}
+        className="surface-card flex flex-col gap-5 p-5"
+      >
+        <fieldset disabled={pending} className="flex flex-col gap-5">
+          <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="名称">
               <input
                 className="input rounded-xl"
@@ -301,7 +352,9 @@ export function EgressProxyEditor({
                 value={protocol}
                 options={egressProtocols}
                 onValueChange={(next) => {
-                  setProtocol(next as EgressProtocol);
+                  const protocol = next as EgressProtocol;
+                  setProtocol(protocol);
+                  if (network === "xhttp" && protocol !== "vless") setNetwork("tcp");
                   setDirty(true);
                 }}
               />
@@ -329,11 +382,11 @@ export function EgressProxyEditor({
                 aria-invalid={fieldInvalid(error, "port")}
               />
             </Field>
-            <div className="flex items-center justify-between gap-3">
-              <span>启用档案</span>
+            <div className="flex min-h-10 items-center gap-3">
+              <span className="field-label">启用出站代理</span>
               <Switch
                 checked={enabled}
-                label="启用档案"
+                label="启用出站代理"
                 onChange={(next) => {
                   setEnabled(next);
                   setDirty(true);
@@ -341,99 +394,131 @@ export function EgressProxyEditor({
               />
               {enabled && <input type="hidden" name="enabled" value="on" />}
             </div>
-            {proxy && (
-              <Field label="当前运行态">
-                <input className="input rounded-xl" readOnly value={egressStateLabel(proxy)} />
-              </Field>
-            )}
           </section>
 
-          <section className="grid gap-5 sm:grid-cols-2" aria-label="传输选项">
-            <div className="sm:col-span-2">
-              <h3>传输</h3>
-              <p className="muted">
-                只保存所选传输有意义的字段；切换传输后不再适用的字段会被丢弃。
-              </p>
-            </div>
-            <Field label="传输网络">
-              <Select
-                name="transport_network"
-                label="传输网络"
-                value={network}
-                options={egressNetworks}
-                onValueChange={(next) => {
-                  setNetwork(next as EgressTransportNetwork);
-                  setDirty(true);
-                }}
-              />
-            </Field>
-            {hostApplicable && (
-              <Field label="Host / Authority" hint="WS/HTTPUpgrade 的 Host，或 gRPC 的 authority。">
-                <input
-                  className="input rounded-xl"
-                  name="transport_host"
-                  maxLength={255}
-                  defaultValue={proxy?.transport?.host}
-                  aria-invalid={fieldInvalid(error, "transport.host")}
+          <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+            <section className="grid gap-5 sm:grid-cols-2" aria-label="传输选项">
+              <div className="sm:col-span-2">
+                <h3>传输</h3>
+                <p className="muted">
+                  只保存所选传输有意义的字段；切换传输后不再适用的字段会被丢弃。
+                </p>
+              </div>
+              <Field label="传输网络">
+                <Select
+                  name="transport_network"
+                  label="传输网络"
+                  value={network}
+                  options={availableNetworks}
+                  onValueChange={(next) => {
+                    setNetwork(next as EgressTransportNetwork);
+                    setDirty(true);
+                  }}
                 />
               </Field>
-            )}
-            {pathApplicable && (
-              <Field label="Path" hint="仅 ws 与 httpupgrade。">
-                <input
-                  className="input rounded-xl"
-                  name="transport_path"
-                  maxLength={1024}
-                  defaultValue={proxy?.transport?.path}
-                  aria-invalid={fieldInvalid(error, "transport.path")}
-                />
-              </Field>
-            )}
-            {serviceApplicable && (
-              <Field label="gRPC Service Name" hint="仅 gRPC。">
-                <input
-                  className="input rounded-xl"
-                  name="transport_service_name"
-                  maxLength={255}
-                  defaultValue={proxy?.transport?.service_name}
-                  aria-invalid={fieldInvalid(error, "transport.service_name")}
-                />
-              </Field>
-            )}
-          </section>
+              {hostApplicable && (
+                <Field
+                  label="Host / Authority"
+                  hint="WS/HTTPUpgrade/XHTTP 的 Host，或 gRPC 的 authority。"
+                >
+                  <input
+                    className="input rounded-xl"
+                    name="transport_host"
+                    maxLength={255}
+                    defaultValue={proxy?.transport?.host}
+                    aria-invalid={fieldInvalid(error, "transport.host")}
+                  />
+                </Field>
+              )}
+              {pathApplicable && (
+                <Field label="Path" hint="仅 ws、httpupgrade 与 xhttp。">
+                  <input
+                    className="input rounded-xl"
+                    name="transport_path"
+                    maxLength={1024}
+                    defaultValue={proxy?.transport?.path}
+                    aria-invalid={fieldInvalid(error, "transport.path")}
+                  />
+                </Field>
+              )}
+              {serviceApplicable && (
+                <Field label="gRPC Service Name" hint="仅 gRPC。">
+                  <input
+                    className="input rounded-xl"
+                    name="transport_service_name"
+                    maxLength={255}
+                    defaultValue={proxy?.transport?.service_name}
+                    aria-invalid={fieldInvalid(error, "transport.service_name")}
+                  />
+                </Field>
+              )}
+              {xhttpApplicable && (
+                <>
+                  <Field label="XHTTP 模式" hint="缺省 auto。">
+                    <Select
+                      label="XHTTP 模式"
+                      value={xhttpMode}
+                      options={egressXHTTPModes}
+                      onValueChange={(next) => {
+                        setXhttpMode(next as EgressXHTTPMode);
+                        setDirty(true);
+                      }}
+                    />
+                  </Field>
+                  <div className="sm:col-span-2">
+                    <Field
+                      label="XHTTP Extra（JSON）"
+                      hint="Xray SplitHTTP extra，例如 xmux 连接复用参数；只接受 JSON 对象。"
+                    >
+                      <textarea
+                        className="input rounded-xl"
+                        name="transport_extra"
+                        rows={5}
+                        defaultValue={
+                          proxy?.transport?.extra
+                            ? JSON.stringify(proxy.transport.extra, null, 2)
+                            : ""
+                        }
+                        placeholder={'{"xmux":{"max-connections":0}}'}
+                        aria-invalid={fieldInvalid(error, "transport.extra")}
+                      />
+                    </Field>
+                  </div>
+                </>
+              )}
+            </section>
 
-          <section className="grid gap-5 sm:grid-cols-2" aria-label="TLS 选项">
-            <div className="sm:col-span-2">
-              <h3>TLS</h3>
-              <p className="muted">
-                REALITY 只支持 TCP 与 gRPC，并要求 server_name、public_key 与 short_id。
-              </p>
-            </div>
-            <Field label="TLS 模式">
-              <Select
-                name="tls_mode"
-                label="TLS 模式"
-                value={tlsMode}
-                options={egressTLSModes}
-                onValueChange={(next) => {
-                  setTLSMode(next as EgressTLSMode);
-                  setDirty(true);
-                }}
-              />
-            </Field>
-            {tlsApplicable && (
-              <Field label="Server Name（SNI）">
-                <input
-                  className="input rounded-xl"
-                  name="tls_server_name"
-                  maxLength={255}
-                  defaultValue={proxy?.tls?.server_name}
-                  aria-invalid={fieldInvalid(error, "tls.server_name")}
+            <section className="grid gap-5 sm:grid-cols-2" aria-label="TLS 选项">
+              <div className="sm:col-span-2">
+                <h3>TLS</h3>
+                <p className="muted">
+                  REALITY 支持 TCP、gRPC 与 XHTTP；要求 server_name 与 public_key，short_id 可选。
+                </p>
+              </div>
+              <Field label="TLS 模式">
+                <Select
+                  name="tls_mode"
+                  label="TLS 模式"
+                  value={tlsMode}
+                  options={egressTLSModes}
+                  onValueChange={(next) => {
+                    setTLSMode(next as EgressTLSMode);
+                    setDirty(true);
+                  }}
                 />
               </Field>
-            )}
-            {tlsMode === "tls" && (
-              <>
+              {tlsApplicable && (
+                <Field label="Server Name（SNI）">
+                  <input
+                    className="input rounded-xl"
+                    name="tls_server_name"
+                    maxLength={255}
+                    defaultValue={proxy?.tls?.server_name}
+                    aria-invalid={fieldInvalid(error, "tls.server_name")}
+                  />
+                </Field>
+              )}
+              {(tlsMode === "tls" || (xhttpApplicable && realityApplicable)) && (
                 <Field label="ALPN" hint="逗号分隔，例如 h2,http/1.1。">
                   <input
                     className="input rounded-xl"
@@ -442,6 +527,8 @@ export function EgressProxyEditor({
                     aria-invalid={fieldInvalid(error, "tls.alpn")}
                   />
                 </Field>
+              )}
+              {(tlsMode === "tls" || realityApplicable) && (
                 <Field label="uTLS Fingerprint">
                   <input
                     className="input rounded-xl"
@@ -451,49 +538,39 @@ export function EgressProxyEditor({
                     aria-invalid={fieldInvalid(error, "tls.fingerprint")}
                   />
                 </Field>
-              </>
-            )}
-            {realityApplicable && (
-              <>
-                <Field label="uTLS Fingerprint">
-                  <input
-                    className="input rounded-xl"
-                    name="tls_fingerprint"
-                    maxLength={64}
-                    defaultValue={proxy?.tls?.fingerprint}
-                    aria-invalid={fieldInvalid(error, "tls.fingerprint")}
-                  />
-                </Field>
-                <Field label="REALITY Public Key" hint="base64url，无 padding，32 字节。">
-                  <input
-                    className="input rounded-xl"
-                    name="tls_public_key"
-                    defaultValue={proxy?.tls?.public_key}
-                    aria-invalid={fieldInvalid(error, "tls.public_key")}
-                  />
-                </Field>
-                <Field label="REALITY Short ID" hint="不超过 16 个十六进制字符。">
-                  <input
-                    className="input rounded-xl"
-                    name="tls_short_id"
-                    defaultValue={proxy?.tls?.short_id}
-                    aria-invalid={fieldInvalid(error, "tls.short_id")}
-                  />
-                </Field>
-                <Field label="REALITY SpiderX" hint="留空表示 /。">
-                  <input
-                    className="input rounded-xl"
-                    name="tls_spider_x"
-                    defaultValue={proxy?.tls?.spider_x}
-                    aria-invalid={fieldInvalid(error, "tls.spider_x")}
-                  />
-                </Field>
-              </>
-            )}
-          </section>
-
-          <section className="grid gap-5 sm:grid-cols-2" aria-label="凭据">
-            <div className="sm:col-span-2">
+              )}
+              {realityApplicable && (
+                <>
+                  <Field label="REALITY Public Key" hint="base64url，无 padding，32 字节。">
+                    <input
+                      className="input rounded-xl"
+                      name="tls_public_key"
+                      defaultValue={proxy?.tls?.public_key}
+                      aria-invalid={fieldInvalid(error, "tls.public_key")}
+                    />
+                  </Field>
+                  <Field label="REALITY Short ID" hint="不超过 16 个十六进制字符。">
+                    <input
+                      className="input rounded-xl"
+                      name="tls_short_id"
+                      defaultValue={proxy?.tls?.short_id}
+                      aria-invalid={fieldInvalid(error, "tls.short_id")}
+                    />
+                  </Field>
+                  <Field label="REALITY SpiderX" hint="留空表示 /。">
+                    <input
+                      className="input rounded-xl"
+                      name="tls_spider_x"
+                      defaultValue={proxy?.tls?.spider_x}
+                      aria-invalid={fieldInvalid(error, "tls.spider_x")}
+                    />
+                  </Field>
+                </>
+              )}
+            </section>
+          </div>
+          <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="凭据">
+            <div className="sm:col-span-2 lg:col-span-3">
               <h3>凭据</h3>
               <p className="muted">
                 凭据使用 MASTER_KEY 加密保存；响应、日志与 core 配置都不出现明文。
@@ -615,192 +692,76 @@ export function EgressProxyEditor({
         <FieldFailure error={error} />
         <div className="dialog-actions">
           <Button className="rounded-xl" type="submit" disabled={pending}>
-            {pending ? "保存中…" : "保存档案"}
+            {pending ? "保存中…" : "保存出站代理"}
           </Button>
         </div>
       </form>
-    </Editor>
+      <ConfirmDialog
+        title="放弃未保存修改？"
+        description="离开后出站代理编辑页中的修改将丢失。"
+        open={blocker.state === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        onConfirm={() => blocker.proceed?.()}
+      />
+    </>
   );
 }
 
-export function EgressProxySection({
-  upstreams,
-  proxies,
-}: {
-  upstreams: Upstream[] | undefined;
-  proxies: EgressProxy[] | undefined;
-}) {
+function EgressBackLink() {
+  return (
+    <Link className="button button-secondary rounded-xl" to="/system/proxy#profiles">
+      返回添加的代理
+    </Link>
+  );
+}
+
+export function EgressProxyEditorPage() {
+  const { proxy_id } = useParams();
+  const navigate = useNavigate();
   const client = useQueryClient();
-  const [editor, setEditor] = useState<EgressProxy | null | undefined>();
+  const proxies = useQuery({
+    queryKey: queryKeys.egressProxies,
+    queryFn: ({ signal }) => egressApi.list(signal),
+    enabled: Boolean(proxy_id),
+  });
+  const close = () => void navigate("/system/proxy#profiles", { replace: true });
   const refresh = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: queryKeys.egressProxies }),
-      // 绑定关系与有效启用状态共同决定上游候选，两个查询一起刷新。
       client.invalidateQueries({ queryKey: queryKeys.upstreams }),
+      client.invalidateQueries({ queryKey: queryKeys.proxySubscriptions }),
     ]);
   };
-  const bound = (proxy: EgressProxy) =>
-    (upstreams ?? []).filter((upstream) => upstream.egress_proxy_id === proxy.id);
-  const columns: Column<EgressProxy>[] = [
-    {
-      key: "name",
-      header: "名称 / 协议",
-      cell: (proxy) => (
-        <div>
-          <strong>{proxy.name}</strong>
-          <p className="muted">{proxy.protocol}</p>
-        </div>
-      ),
-    },
-    {
-      key: "server",
-      header: "服务器",
-      minWidth: "200px",
-      cell: (proxy) => (
-        <Tooltip content={`${proxy.server}:${proxy.port}`}>
-          <code className="block max-w-60 truncate">
-            {proxy.server}:{proxy.port}
-          </code>
-        </Tooltip>
-      ),
-    },
-    {
-      key: "enabled",
-      header: "启用",
-      cell: (proxy) => (
-        <div>
-          <StatusBadge tone={proxy.enabled ? "neutral" : "warning"}>
-            {proxy.enabled ? "已启用" : "已停用"}
-          </StatusBadge>
-          <p className="muted text-xs">更新于 {formatTime(proxy.updated_at)}</p>
-        </div>
-      ),
-    },
-    {
-      key: "effective",
-      header: "有效 / 运行态",
-      cell: (proxy) => (
-        <div>
-          <StatusBadge tone={egressTone(proxy)}>
-            {egressAvailable(proxy) ? "有效" : "不可用"}
-          </StatusBadge>
-          <p className="muted">{egressStateLabel(proxy)}</p>
-          {proxy.last_error && <p className="field-error">{proxy.last_error}</p>}
-          <div className="mt-2">
-            <TestEgressAction key={proxy.updated_at} proxy={proxy} />
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: "inbound",
-      header: "入站端口",
-      cell: (proxy) => <span className="tabular-nums">{proxy.inbound_port || "—"}</span>,
-    },
-    {
-      key: "bound",
-      header: "绑定上游",
-      cell: (proxy) => {
-        const rows = bound(proxy);
-        return rows.length === 0 ? (
-          <span className="muted">无</span>
-        ) : (
-          <ul className="m-0 list-none p-0">
-            {rows.map((upstream) => (
-              <li key={upstream.id}>{upstream.name}</li>
-            ))}
-          </ul>
-        );
-      },
-    },
-    {
-      key: "actions",
-      header: "操作",
-      width: "200px",
-      minWidth: "200px",
-      cell: (proxy) => {
-        const affected = bound(proxy);
-        return (
-          <ActionGroup>
-            <Button variant="secondary" onClick={() => setEditor(proxy)}>
-              编辑
-            </Button>
-            {proxy.enabled ? (
-              <DangerAction
-                label="停用"
-                title={`停用 ${proxy.name}？`}
-                description={`停用后该档案的 Xray 入站/出站被移除；绑定它的上游没有候选，新请求返回 503 no_upstream_available。不会解除绑定，也不会回退直连。${
-                  affected.length
-                    ? `受影响上游：${affected.map((upstream) => upstream.name).join("、")}。`
-                    : "当前没有上游绑定该档案。"
-                }`}
-                action={async () => {
-                  await egressApi.update(proxy.id, togglePayload(proxy, false));
-                  await refresh();
-                }}
-              />
-            ) : (
-              <DangerAction
-                label="启用"
-                title={`启用 ${proxy.name}？`}
-                description="启用前控制面会确认目标实例已加入 egress 网络；未加入时返回 409 并拒绝启用。启用后由对账恢复入站、出站与路由。"
-                action={async () => {
-                  await egressApi.update(proxy.id, togglePayload(proxy, true));
-                  await refresh();
-                }}
-              />
-            )}
-            <DangerAction
-              label="删除"
-              title={`删除 ${proxy.name}？`}
-              description="删除后该档案的出站与入站被移除；仍被上游引用时由 API 返回 409。此操作不可撤销。"
-              action={async () => {
-                await egressApi.remove(proxy.id);
-                await refresh();
-              }}
-            />
-          </ActionGroup>
-        );
-      },
-    },
-  ];
-  return (
-    <section className="surface-card" aria-labelledby="egress-heading">
-      <div className="panel-heading">
-        <div>
-          <h2 id="egress-heading">出站代理</h2>
-          <p className="muted">
-            上游可选绑定一个档案；代理不可用时该上游没有候选，禁止回退直连。删除被引用的档案由 API
-            返回 409。
-          </p>
-        </div>
-        <div className="panel-controls">
-          <Button className="rounded-xl" onClick={() => setEditor(null)}>
-            创建出站代理档案
-          </Button>
-        </div>
-      </div>
-      <div className="px-5 pb-5">
-        <ManagementTable
-          caption="出站代理档案"
-          stickyLastColumn
-          rows={proxies ?? []}
-          rowKey={(proxy) => proxy.id}
-          rowLabel={(proxy) => proxy.name}
-          loading={proxies === undefined}
-          emptyTitle="暂无出站代理档案"
-          emptyDescription="创建档案后才能把上游的出站从直连切换到第三方代理；未绑定时上游保持直连。"
-          emptyAction={
-            <Button variant="secondary" onClick={() => setEditor(null)}>
-              创建第一个档案
-            </Button>
-          }
-          columns={columns}
+  if (!proxy_id) return <EgressProxyEditor proxy={null} onClose={close} onSaved={refresh} />;
+  if (proxies.isPending) {
+    return (
+      <>
+        <PageHeader title="编辑出站代理" actions={<EgressBackLink />} />
+        <Spinner label="正在加载出站代理" />
+      </>
+    );
+  }
+  if (!proxies.data && proxies.isError) {
+    return (
+      <>
+        <PageHeader title="编辑出站代理" actions={<EgressBackLink />} />
+        <ErrorState
+          message={errorMessage(proxies.error) ?? "出站代理加载失败"}
+          onRetry={() => void proxies.refetch()}
         />
-      </div>
-      {editor !== undefined && (
-        <EgressProxyEditor proxy={editor} onClose={() => setEditor(undefined)} onSaved={refresh} />
-      )}
-    </section>
-  );
+      </>
+    );
+  }
+  const proxy = proxies.data?.find((row) => row.id === proxy_id);
+  if (!proxy) {
+    return (
+      <>
+        <PageHeader title="编辑出站代理" actions={<EgressBackLink />} />
+        <ErrorState message="该出站代理不存在或已被删除。" />
+      </>
+    );
+  }
+  return <EgressProxyEditor key={proxy.id} proxy={proxy} onClose={close} onSaved={refresh} />;
 }

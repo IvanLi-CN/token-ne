@@ -556,6 +556,16 @@ func (s *Store) finishCatalogImport(ctx context.Context, tx pgx.Tx, upstreamID s
 // capabilities keep their catalog binding, removed capabilities lose it, and
 // the revision advances once in the same transaction as the full replacement.
 func (s *Store) SaveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected int64, a Audit) (Upstream, int64, error) {
+	return s.saveUpstreamPhaseTwo(ctx, u, expected, nil, a)
+}
+
+// SaveUpstreamPhaseTwoWithPort reserves the binding port in the same
+// transaction as the upstream update.
+func (s *Store) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u Upstream, expected int64, ports PortRange, a Audit) (Upstream, int64, error) {
+	return s.saveUpstreamPhaseTwo(ctx, u, expected, &ports, a)
+}
+
+func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected int64, ports *PortRange, a Audit) (Upstream, int64, error) {
 	models := u.Models
 	var revision int64
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
@@ -582,6 +592,11 @@ func (s *Store) SaveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 			}
 			if !bound {
 				return &FieldError{Path: "egress_proxy_id", Reason: "referenced egress proxy does not exist", Kind: ErrReference}
+			}
+			if ports != nil {
+				if err := ensureEgressPortTx(ctx, tx, *u.EgressProxyID, *ports); err != nil {
+					return err
+				}
 			}
 		}
 		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,api_key_ciphertext=$11,api_key_nonce=$12,egress_proxy_id=$13,request_compression_algorithm=$14,wire_protocol=$15,capabilities_revision=capabilities_revision+1,updated_at=now() where id=$1"

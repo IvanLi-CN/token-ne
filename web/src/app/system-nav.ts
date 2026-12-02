@@ -43,6 +43,16 @@ export const systemSections: readonly SystemSection[] = [
       { href: "/system/cores#core-versions", label: "核心版本" },
     ],
   },
+  {
+    to: "/system/proxy",
+    label: "代理",
+    children: [
+      { href: "/system/proxy#subscriptions", label: "订阅" },
+      { href: "/system/proxy#profiles", label: "添加的代理" },
+      { href: "/system/proxy#inventory", label: "全部代理" },
+    ],
+  },
+  { to: "/system/tasks", label: "计划任务", children: [] },
   { to: "/system/features", label: "功能", children: [] },
   {
     to: "/system/models",
@@ -66,6 +76,8 @@ const pageTitles: Record<string, string> = {
   "/system": "系统",
   "/system/models": "模型",
   "/system/cores": "Cores",
+  "/system/proxy": "代理",
+  "/system/tasks": "计划任务",
   "/system/features": "功能",
   "/system/settings": "设置",
 };
@@ -79,7 +91,9 @@ export function pageTitleFor(pathname: string): string {
   // claims a page the router renders as not found.
   const known = deployedRoutePaths.some((path) => matchPath(path, normalized));
   if (!known) return "页面未找到";
-  const systemParent = systemSections.find((section) => normalized.startsWith(`${section.to}/`));
+  const systemParent = systemSections.find(
+    (section) => section.to !== "/system" && normalized.startsWith(`${section.to}/`),
+  );
   if (systemParent) return systemParent.label;
   const parent = mainSections.find(
     (section) => section.to !== "/" && normalized.startsWith(`${section.to}/`),
@@ -90,6 +104,27 @@ export function pageTitleFor(pathname: string): string {
 export interface NavigationDestination {
   path: string;
   label: string;
+}
+
+/**
+ * 系统子导航的 active 规则：锚点同时接受正常 hash 匹配和订阅编辑路由前缀，
+ * 桌面树与移动树共用同一事实来源。
+ */
+export function systemChildActive(href: string, rawPathname: string, hash: string): boolean {
+  const pathname = rawPathname.length > 1 ? rawPathname.replace(/\/+$/, "") : rawPathname;
+  const [path, target = ""] = href.split("#");
+  const hashMatch = pathname === path && (target ? hash === `#${target}` : hash === "");
+  if (path === "/system/proxy" && target === "subscriptions") {
+    return pathname.startsWith("/system/proxy/subscriptions/") || hashMatch;
+  }
+  if (path === "/system/proxy" && target === "profiles") {
+    return (
+      pathname.startsWith("/system/proxy/egress/") ||
+      pathname === "/system/proxy/import" ||
+      hashMatch
+    );
+  }
+  return hashMatch;
 }
 
 /** Flat page list used by the command panel and the adaptive pin/recent state. */

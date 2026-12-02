@@ -21,6 +21,11 @@ import OverviewPage from "../pages/overview";
 import RequestsPage from "../pages/requests";
 import SettingsPage from "../pages/settings";
 import StatsPage from "../pages/stats";
+import SystemProxyPage from "../pages/system/proxy";
+import SystemProxyEgressPage from "../pages/system/proxy/egress";
+import SystemProxyImportPage from "../pages/system/proxy/import";
+import SystemProxySubscriptionPage from "../pages/system/proxy/subscription";
+import SystemTasksPage from "../pages/system/tasks";
 import SystemModelsPage from "../pages/system-models";
 import SystemModelEditPage from "../pages/system-models/edit";
 import UpstreamsPage from "../pages/upstreams";
@@ -94,6 +99,16 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, Component: () => <Navigate to="cores" replace /> },
           { path: "cores", Component: CoresPage },
+          { path: "proxy", Component: SystemProxyPage },
+          { path: "proxy/subscriptions/new", Component: SystemProxySubscriptionPage },
+          {
+            path: "proxy/subscriptions/:subscription_id/edit",
+            Component: SystemProxySubscriptionPage,
+          },
+          { path: "proxy/egress/new", Component: SystemProxyEgressPage },
+          { path: "proxy/egress/:proxy_id/edit", Component: SystemProxyEgressPage },
+          { path: "proxy/import", Component: SystemProxyImportPage },
+          { path: "tasks", Component: SystemTasksPage },
           { path: "features", Component: FeaturesPage },
           { path: "models", Component: SystemModelsPage },
           { path: "models/:model_id/edit", Component: SystemModelEditPage },
