@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: 已实现；数据库集成测试待有 TEST_DATABASE_URL 的环境实跑，尚未部署到 101
+- Implementation: 已实现并完成数据库集成验证；尚未部署到 101
 - Lifecycle: active
 - Catalog note: None
 
@@ -22,7 +22,7 @@
 - `cargo test --manifest-path core/Cargo.toml`：全部通过（含 `startup_pull_failures_fall_back_to_the_cache`、`observer_records_usage_before_any_config_is_applied`、`spool_append_failure_counts_a_dropped_event`）。
 - `go build ./...`、`go test ./internal/cores/... ./internal/live/... ./internal/store/...`、`go vet`：通过。
 - `bun run typecheck`、`bun run test`（`features/live/page.test.tsx`、`demo/mock/transport.test.ts`）：通过。
-- `TestReconcileCommitsTheInstanceRowBeforeStart`：需要 `TEST_DATABASE_URL`，本地未实跑。
+- `go test -count=1 -p 1 ./internal/cores/... ./internal/store/... ./internal/live/...`：在 agent-vm 的 `postgres:18-alpine` 上实跑通过，含 `TestReconcileCommitsTheInstanceRowBeforeStart`。
 
 ## Coverage / rollout summary
 
@@ -30,7 +30,6 @@
 
 ## Remaining Gaps
 
-- 数据库集成测试 `TestReconcileCommitsTheInstanceRowBeforeStart` 需要在带 PostgreSQL 的环境实跑。
 - 尚未部署到 101；部署后按 `spool.attached` 与摄入计数做一次验收。
 - obs 栈告警规则（`token_ne_core_spool_attached == 0`）不在本仓库，部署时另行加入。
 - 2026-12-02 丢失窗口未回补。

@@ -13,6 +13,7 @@ import (
 // through a different pool connection while Start runs.
 func TestReconcileCommitsTheInstanceRowBeforeStart(t *testing.T) {
 	r, docker := pruneIntegrationRuntime(t)
+	r.Caddy = &fakeTraffic{}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
