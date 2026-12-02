@@ -50,7 +50,7 @@ function CompressionSegmented({
   return (
     <div className="field">
       <span className="text-[13px] font-medium">{label}</span>
-      <fieldset className="segmented-control range-control" aria-label={label}>
+      <fieldset className="segmented-control range-control w-fit max-w-full" aria-label={label}>
         {options.map((option) => (
           <button
             key={option.value}
