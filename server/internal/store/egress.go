@@ -282,23 +282,30 @@ func (s *Store) EgressProxyCredential(ctx context.Context, id string, master []b
 // already owns a port is left untouched.
 func (s *Store) EnsureEgressPort(ctx context.Context, id string, ports PortRange, a Audit) error {
 	return s.mutate(ctx, a, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock($1)", egressAllocationLock); err != nil {
-			return err
-		}
-		var current *int
-		if err := tx.QueryRow(ctx, "select inbound_port from egress_proxies where id=$1 for update", id).Scan(&current); err != nil {
-			return normalize(err)
-		}
-		if current != nil {
-			return nil
-		}
-		port, _, err := allocateEgressPort(ctx, tx, ports)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "update egress_proxies set inbound_port=$2,updated_at=now() where id=$1", id, port)
-		return err
+		return ensureEgressPortTx(ctx, tx, id, ports)
 	})
+}
+
+// ensureEgressPortTx is the shared allocation primitive. The upstream save
+// path calls it in the same transaction as the binding write, so a failed save
+// cannot leave an unbound reservation behind.
+func ensureEgressPortTx(ctx context.Context, tx pgx.Tx, id string, ports PortRange) error {
+	if _, err := tx.Exec(ctx, "select pg_advisory_xact_lock($1)", egressAllocationLock); err != nil {
+		return err
+	}
+	var current *int
+	if err := tx.QueryRow(ctx, "select inbound_port from egress_proxies where id=$1 for update", id).Scan(&current); err != nil {
+		return normalize(err)
+	}
+	if current != nil {
+		return nil
+	}
+	port, _, err := allocateEgressPort(ctx, tx, ports)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "update egress_proxies set inbound_port=$2,updated_at=now() where id=$1", id, port)
+	return err
 }
 
 // ReleaseEgressPort rolls back a reservation made for a binding that was never

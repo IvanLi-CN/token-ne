@@ -73,8 +73,21 @@ func parseURI(link string) (Node, *Issue) {
 	}
 }
 
+func parseURLWithFragment(link string) (*url.URL, error) {
+	base, rawFragment := link, ""
+	if i := strings.IndexByte(link, '#'); i >= 0 {
+		base, rawFragment = link[:i], link[i+1:]
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil, err
+	}
+	u.Fragment = decodeName(rawFragment)
+	return u, nil
+}
+
 func parseVLESS(link string) (Node, *Issue) {
-	u, err := url.Parse(link)
+	u, err := parseURLWithFragment(link)
 	if err != nil || u.Host == "" {
 		return Node{}, issuef(CodeInvalidURI, "malformed vless share link")
 	}
@@ -98,7 +111,7 @@ func parseVLESS(link string) (Node, *Issue) {
 }
 
 func parseTrojan(link string) (Node, *Issue) {
-	u, err := url.Parse(link)
+	u, err := parseURLWithFragment(link)
 	if err != nil || u.Host == "" {
 		return Node{}, issuef(CodeInvalidURI, "malformed trojan share link")
 	}
@@ -129,7 +142,7 @@ func parseTrojan(link string) (Node, *Issue) {
 }
 
 func parseHTTPProxy(link, scheme string) (Node, *Issue) {
-	u, err := url.Parse(link)
+	u, err := parseURLWithFragment(link)
 	if err != nil || u.Host == "" {
 		return Node{}, issuef(CodeInvalidURI, "malformed %s proxy share link", scheme)
 	}
@@ -155,7 +168,7 @@ func parseHTTPProxy(link, scheme string) (Node, *Issue) {
 }
 
 func parseSOCKSProxy(link string) (Node, *Issue) {
-	u, err := url.Parse(link)
+	u, err := parseURLWithFragment(link)
 	if err != nil || u.Host == "" {
 		return Node{}, issuef(CodeInvalidURI, "malformed socks5 share link")
 	}
@@ -167,7 +180,11 @@ func parseSOCKSProxy(link string) (Node, *Issue) {
 	if issue != nil {
 		return Node{}, issue
 	}
-	return assemble("socks5", u.Fragment, server, port, transport{Network: "tcp"}, tlsConfig{Mode: "none"}, cred)
+	q, issue := queryValues(u)
+	if issue != nil {
+		return Node{}, issue
+	}
+	return assemble("socks5", u.Fragment, server, port, transport{Network: "tcp"}, tlsFromQuery(q, "none"), cred)
 }
 
 func parseVMess(link string) (Node, *Issue) {
@@ -211,7 +228,7 @@ func parseVMess(link string) (Node, *Issue) {
 }
 
 func parseVMessURL(link string) (Node, *Issue) {
-	u, err := url.Parse(link)
+	u, err := parseURLWithFragment(link)
 	if err != nil || u.Host == "" {
 		return Node{}, issuef(CodeInvalidURI, "malformed vmess share link")
 	}
@@ -241,8 +258,15 @@ func parseShadowsocks(link string) (Node, *Issue) {
 		name = decodeName(rest[i+1:])
 		rest = rest[:i]
 	}
+	rawQuery := ""
 	if i := strings.IndexByte(rest, '?'); i >= 0 {
+		rawQuery = rest[i+1:]
 		rest = rest[:i]
+	}
+	if rawQuery != "" {
+		if query, err := url.ParseQuery(rawQuery); err == nil && strings.TrimSpace(query.Get("plugin")) != "" {
+			return Node{}, issuef(CodeInvalidTransport, "Shadowsocks plugins are not supported")
+		}
 	}
 	rest = strings.TrimSpace(rest)
 
@@ -286,12 +310,14 @@ func parseShadowsocks(link string) (Node, *Issue) {
 }
 
 func splitSSCredential(value string) (string, string, *Issue) {
+	unescaped := value
 	if decoded, err := url.PathUnescape(value); err == nil {
+		unescaped = decoded
 		if method, password, ok := strings.Cut(decoded, ":"); ok && method != "" {
 			return method, password, nil
 		}
 	}
-	if decoded, ok := decodeBase64Text(value); ok {
+	if decoded, ok := decodeBase64Text(unescaped); ok {
 		if method, password, ok := strings.Cut(decoded, ":"); ok && method != "" {
 			return method, password, nil
 		}

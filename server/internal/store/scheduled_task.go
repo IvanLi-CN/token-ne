@@ -68,6 +68,11 @@ where key=$1 and last_started_at=$2 and lease_until is not null`, key, token, le
 func (s *Store) StartScheduledTaskRun(ctx context.Context, taskKey, trigger string) (ScheduledTaskRun, error) {
 	var run ScheduledTaskRun
 	var summary string
+	if _, err := s.Pool.Exec(ctx, `
+update scheduled_task_runs set status='failed',finished_at=now(),error='run was interrupted by a process restart'
+where task_key=$1 and status='running'`, taskKey); err != nil {
+		return run, normalize(err)
+	}
 	err := s.Pool.QueryRow(ctx, `
 insert into scheduled_task_runs(id,task_key,trigger,status)
 values($1,$2,$3,'running')

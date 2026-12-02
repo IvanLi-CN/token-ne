@@ -479,7 +479,7 @@ function SubscriptionEditorLoader({ subscription }: { subscription: ProxySubscri
       </>
     );
   }
-  if (fullURL.isError) {
+  if (fullURL.isError && !fullURL.data) {
     return (
       <>
         <PageHeader title="编辑代理订阅" actions={<BackLink />} />

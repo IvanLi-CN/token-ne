@@ -93,7 +93,7 @@ func assemble(protocol, name, server string, port int, tr transport, tls tlsConf
 	if strings.HasPrefix(server, "[") && strings.HasSuffix(server, "]") {
 		server = server[1 : len(server)-1]
 	}
-	sourceName := strings.Join(strings.Fields(name), " ")
+	sourceName := strings.TrimSpace(name)
 	name = NormalizeName(name, protocol, server, port)
 	if sourceName == "" {
 		sourceName = name
@@ -120,6 +120,11 @@ func assemble(protocol, name, server string, port int, tr transport, tls tlsConf
 
 	if code, message := validate(protocol, server, port, tr, tls, cred); code != "" {
 		return node, &Issue{Name: name, Code: code, Message: message}
+	}
+	if tr.Network == "xhttp" && len(tr.Extra) > 0 {
+		if normalized, err := xray.NormalizeXHTTPExtra(tr.Mode, tr.Extra); err == nil {
+			tr.Extra = normalized
+		}
 	}
 
 	transportJSON, err := json.Marshal(tr)

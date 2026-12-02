@@ -164,8 +164,8 @@ describe("upstreams egress binding", () => {
     mount();
     await screen.findByRole("table", { name: "上游列表" });
     // 完整出站代理管理区域已离开 Upstreams。
-    expect(screen.queryByRole("table", { name: "出站代理" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "创建出站代理" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "出站代理档案" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "创建出站代理档案" })).toBeNull();
     expect(screen.getByRole("link", { name: "出站代理" }).getAttribute("href")).toBe(
       "/system/proxy",
     );

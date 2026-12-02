@@ -56,7 +56,7 @@ export function ScheduleControl({
             type="button"
             aria-label={item.label}
             title={item.label}
-            aria-pressed={value === item.cron}
+            aria-pressed={mode === item.value}
             onClick={() => {
               setMode(item.value);
               onChange(item.cron);

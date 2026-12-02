@@ -155,7 +155,7 @@ where id=$1`, id, success, lastError)
 // FinishScheduledTask closes one global task attempt. A successful attempt
 // clears failures and uses the supplied next cron time; a failure increments
 // the task failure counter and keeps the bounded retry time.
-func (s *Store) FinishScheduledTask(ctx context.Context, key string, success bool, lastError *string, nextRunAt *time.Time, leaseToken *time.Time, a Audit) error {
+func (s *Store) FinishScheduledTask(ctx context.Context, key string, success bool, lastError *string, nextRunAt *time.Time, leaseToken *time.Time, preserveEdited bool, a Audit) error {
 	status := "failed"
 	if success {
 		status = "succeeded"
@@ -165,8 +165,8 @@ func (s *Store) FinishScheduledTask(ctx context.Context, key string, success boo
 update scheduled_tasks set
   next_run_at=case
     when not enabled then null
-    when $6::timestamptz is null or updated_at <= $6::timestamptz then $2::timestamptz
-    else next_run_at
+    when $7::boolean then case when $6::timestamptz is null or updated_at <= $6::timestamptz then $2::timestamptz else next_run_at end
+    else $2::timestamptz
   end,
   last_finished_at=now(),
   last_status=$3,
@@ -174,7 +174,7 @@ update scheduled_tasks set
   consecutive_failures=case when $5 then 0 else consecutive_failures+1 end,
   lease_until=null,
   updated_at=now()
-where key=$1 and ($6::timestamptz is null or last_started_at=$6)`, key, nextRunAt, status, lastError, success, leaseToken)
+where key=$1 and ($6::timestamptz is null or last_started_at=$6)`, key, nextRunAt, status, lastError, success, leaseToken, preserveEdited)
 		if err == nil && tag.RowsAffected() == 0 {
 			return ErrLeaseLost
 		}

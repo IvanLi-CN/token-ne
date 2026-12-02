@@ -11,7 +11,7 @@ Accepted. Supersedes [ADR 0026](./0026-scheduled-tasks-in-api-process.md) for ta
 ## Decision
 
 - 计划触发使用五段 crontab 表达式，统一按 UTC 解释；不支持秒级 cron、时区字段或 DST 特例。`scheduled_tasks.cron_expression` 是唯一事实。
-- `interval_seconds` 保留为兼容投影和退避上限，不再作为独立管理输入。旧 API 的整分钟间隔仅在能无损映射为 cron 时接受。
+- `interval_seconds` 保留为兼容投影和退避上限，不再作为独立管理输入。
 - 计划任务页是唯一编辑入口；保存更新唯一任务、全部订阅兼容投影和下一次运行时间，订阅页只展示该频率。订阅更新 MUST 只有一条全局任务，不为每个订阅创建任务行。
 - 手动触发和计划触发共用同一全局租约并分别记录 `manual` / `scheduled`。计划任务页的“立即运行”是**全局手动运行**：刷新全部启用订阅并只写一条聚合运行记录。订阅行的“立即刷新”是**按订阅手动运行**：领取同一全局租约，只刷新该订阅，也记录为该全局任务的一条 `manual` 运行；两种入口互斥，不得并发。手动运行未到期时不移动下一次 cron，消费已到期槽位时推进到下一个匹配时间。
 - 计划任务页左侧只有一条全局“订阅更新”任务，频率设置入口位于任务卡片；右侧执行记录默认展示全部任务，选中后才过滤，记录通过 `GET /api/scheduled-task-runs` 读取。
@@ -28,5 +28,5 @@ Accepted. Supersedes [ADR 0026](./0026-scheduled-tasks-in-api-process.md) for ta
 负面：
 
 - cron 解析器必须维护并测试列表、范围、步长、名称和 UTC 边界。
-- 旧客户端只支持整分钟兼容间隔，非整分钟间隔需要改用 cron。
+- 旧客户端需要通过计划任务页或 cron API 调整频率，不能再用订阅请求携带频率。
 - 失败重试可能早于下一次 cron，这是对标准 cron 的有意扩展。

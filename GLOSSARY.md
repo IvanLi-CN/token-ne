@@ -245,7 +245,7 @@ _Avoid_: Subscription file, proxy list
 _Avoid_: Proxy node, remote node
 
 **Node identity** (节点身份):
-订阅节点由订阅与规范化显示名确定，手工节点由规范化端点与凭据确定（空凭据对象与缺失凭据规范化为同一形式）；刷新据此原地更新，而不是删除重建。
+订阅节点由订阅与规范化显示名确定，手工节点由协议、服务器、端口、传输/TLS 与凭据的规范化形式确定（空凭据对象与缺失凭据规范化为同一形式）；刷新据此原地更新，而不是删除重建。
 _Avoid_: Node name, URL hash
 
 **Source state** (来源状态):
@@ -253,7 +253,7 @@ _Avoid_: Node name, URL hash
 _Avoid_: Enabled flag, stale flag
 
 **Lazy port allocation** (延迟端口分配):
-出站代理首次被启用或被上游绑定时才分配**Egress endpoint** 端口；此后的启停不重新分配。
+出站代理首次被启用或被上游绑定时才分配**Egress endpoint** 端口；此后的启停不重新分配；只有删除或绑定失败补偿释放才归还。
 _Avoid_: Port reservation, eager allocation
 
 **Refresh run** (刷新批次):

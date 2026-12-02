@@ -558,6 +558,11 @@ func (a *API) testEgressProxy(w http.ResponseWriter, r *http.Request) {
 		a.egressError(w, r, e)
 		return
 	}
+	if !p.HasInboundPort {
+		class := "not_ready"
+		writeJSON(w, 200, map[string]any{"ok": false, "status": nil, "duration_ms": 0, "error_class": &class})
+		return
+	}
 	transport, e := a.egressTransport(p)
 	if e != nil {
 		fail(w, r, 500, "internal_error", "egress transport is unavailable", nil)

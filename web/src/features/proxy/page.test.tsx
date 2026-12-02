@@ -302,6 +302,7 @@ describe("system proxy page", () => {
     });
     fireEvent.pointerOver(trigger);
     expect(screen.queryByLabelText("完整订阅 URL")).toBeNull();
+    fireEvent.focus(trigger);
     fireEvent.click(trigger);
     const input = (await screen.findByLabelText("完整订阅 URL")) as HTMLInputElement;
     await waitFor(() => expect(input.value).toBe(fullURL));

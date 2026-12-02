@@ -67,18 +67,13 @@ func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.Prox
 	}
 	p.Updated = time.Now().UTC()
 	r.subs[p.ID] = p
-	task, ok := r.tasks[store.ProxySubscriptionTaskKey()]
-	if !ok {
-		task = store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), Kind: "proxy.subscription.refresh",
+	if _, ok := r.tasks[store.ProxySubscriptionTaskKey()]; !ok {
+		task := store.ScheduledTask{Key: store.ProxySubscriptionTaskKey(), Kind: "proxy.subscription.refresh",
 			IntervalSeconds: p.IntervalSeconds, CronExpression: "0 * * * *", Enabled: true}
-	}
-	if p.Enabled {
 		next := time.Now().Add(time.Duration(task.IntervalSeconds) * time.Second)
 		task.NextRunAt = &next
-	} else {
-		task.NextRunAt = nil
+		r.tasks[task.Key] = task
 	}
-	r.tasks[task.Key] = task
 	return p, nil
 }
 
@@ -208,7 +203,7 @@ func (r *subscriptionRepo) RecordProxySubscriptionRefresh(_ context.Context, id 
 	return nil
 }
 
-func (r *subscriptionRepo) FinishScheduledTask(_ context.Context, key string, success bool, lastError *string, next *time.Time, token *time.Time, a store.Audit) error {
+func (r *subscriptionRepo) FinishScheduledTask(_ context.Context, key string, success bool, lastError *string, next *time.Time, token *time.Time, _ bool, a store.Audit) error {
 	if err := r.checkAudit(a); err != nil {
 		return err
 	}
@@ -306,7 +301,7 @@ func TestProxySubscriptionCRUD(t *testing.T) {
 	if w.Code != 201 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), `"has_url":true`) || strings.Contains(w.Body.String(), "api/sub/token") || !strings.Contains(w.Body.String(), `"url":"https://example.com/••••••"`) || !strings.Contains(w.Body.String(), `"cron_expression":"0 * * * *"`) || !strings.Contains(w.Body.String(), `"next_run_at"`) {
+	if !strings.Contains(w.Body.String(), `"has_url":true`) || strings.Contains(w.Body.String(), "api/sub/token") || !strings.Contains(w.Body.String(), `"url":"https://example.com/••••••"`) || !strings.Contains(w.Body.String(), `"cron_expression":"0 * * * *"`) || strings.Contains(w.Body.String(), `"next_run_at":null`) {
 		t.Fatalf("create shape: %s", w.Body.String())
 	}
 	contract(t, "/api/proxy-subscriptions", "POST", w)

@@ -171,12 +171,15 @@ func jsonString(raw json.RawMessage) string {
 }
 
 func availableSubscriptionProfileName(ctx context.Context, tx pgx.Tx, subscription, name string) (string, error) {
-	base := subscription + " / " + name
+	// EgressProxy.name is bounded to 128 characters. Reserve room for the
+	// collision suffix so the concatenated subscription/source name cannot
+	// produce a response that violates the OpenAPI schema.
+	base := truncateRunes(subscription+" / "+name, 128-11)
 	for attempt := range 8 {
 		candidate := base
 		if attempt > 0 {
 			suffix := strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
-			candidate = base + " [" + suffix + "]"
+			candidate = truncateRunes(base+" ["+suffix+"]", 128)
 		}
 		var exists bool
 		if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where name=$1)", candidate).Scan(&exists); err != nil {
@@ -187,4 +190,15 @@ func availableSubscriptionProfileName(ctx context.Context, tx pgx.Tx, subscripti
 		}
 	}
 	return "", fmt.Errorf("could not allocate a unique profile name for %s", name)
+}
+
+func truncateRunes(value string, limit int) string {
+	if limit < 0 {
+		limit = 0
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit])
 }

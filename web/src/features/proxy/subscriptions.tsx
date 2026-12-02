@@ -142,6 +142,11 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
           onBlur={() => {
             suppressFocusOpen.current = false;
           }}
+          onClick={(event) => {
+            // Focus opens the panel first; Radix's default click would toggle it closed.
+            event.preventDefault();
+            openPanel(false);
+          }}
           onFocus={() => {
             if (suppressFocusOpen.current) {
               suppressFocusOpen.current = false;
@@ -345,7 +350,7 @@ export function SubscriptionSection() {
                         <Switch
                           checked={subscription.enabled}
                           label={`${subscription.enabled ? "停用" : "启用"} ${subscription.name}`}
-                          disabled={busy === subscription.id}
+                          disabled={Boolean(busy)}
                           onChange={() => void mutate(subscription.id, "toggle", subscription)}
                         />
                       </td>
@@ -375,7 +380,7 @@ export function SubscriptionSection() {
                         <div className="flex flex-wrap items-center gap-2">
                           <Button
                             variant="secondary"
-                            disabled={busy === subscription.id}
+                            disabled={Boolean(busy)}
                             onClick={() => void mutate(subscription.id, "refresh", subscription)}
                           >
                             {busy === subscription.id ? "处理中…" : "立即刷新"}

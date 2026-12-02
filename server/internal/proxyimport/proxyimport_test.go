@@ -72,8 +72,8 @@ func TestParseVLESSXHTTPReality(t *testing.T) {
 		"mode":    "packet-up",
 		"extra": map[string]any{
 			"xmux": map[string]any{
-				"max-connections":     float64(16),
-				"h-keep-alive-period": float64(30),
+				"maxConnections":   float64(16),
+				"hKeepAlivePeriod": float64(30),
 			},
 			"noGRPCHeader": true,
 		},
@@ -291,6 +291,21 @@ func TestParseRawLineErrorsAndDuplicates(t *testing.T) {
 	}
 }
 
+func TestSubscriptionIdentityKeepsDifferentNames(t *testing.T) {
+	content := fmt.Sprintf(
+		"vless://%s@a.example.com:443?security=tls&sni=a#One\nvless://%s@a.example.com:443?security=tls&sni=a#Two",
+		testUUID1, testUUID1,
+	)
+	_, manualNodes, _ := ParseFormat(content)
+	if len(manualNodes) != 1 {
+		t.Fatalf("manual identity kept %d nodes, want 1", len(manualNodes))
+	}
+	_, subscriptionNodes, subscriptionIssues := ParseFormatSubscription(content)
+	if len(subscriptionNodes) != 2 || len(subscriptionIssues) != 0 {
+		t.Fatalf("subscription identity nodes=%d issues=%#v, want 2/0", len(subscriptionNodes), subscriptionIssues)
+	}
+}
+
 func TestParseBase64(t *testing.T) {
 	raw := fmt.Sprintf(
 		"vless://%s@a.example.com:443?security=tls&sni=a#One\ntrojan://fake-pass@b.example.com:443?security=tls&sni=b#Two",
@@ -412,8 +427,8 @@ rules:
 		"mode":    "stream-up",
 		"extra": map[string]any{
 			"xmux": map[string]any{
-				"max-connections":     float64(16),
-				"h-keep-alive-period": float64(30),
+				"maxConnections":   float64(16),
+				"hKeepAlivePeriod": float64(30),
 			},
 		},
 	})
@@ -530,7 +545,7 @@ func TestClashInfersXHTTPFromOptions(t *testing.T) {
 		"path":    "/x",
 		"mode":    "auto",
 		"extra": map[string]any{
-			"xmux": map[string]any{"max-connections": float64(4)},
+			"xmux": map[string]any{"maxConnections": float64(4)},
 		},
 	})
 }

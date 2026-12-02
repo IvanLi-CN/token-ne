@@ -315,7 +315,7 @@ func (a *API) refreshProxySubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := a.repo.(interface {
 		ProxySubscription(context.Context, string) (store.ProxySubscription, error)
-	}).ProxySubscription(ctx, id)
+	}).ProxySubscription(r.Context(), id)
 	if err != nil {
 		a.egressError(w, r, err)
 		return

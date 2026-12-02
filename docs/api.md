@@ -38,7 +38,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/prices`、`/api/price-sources` 和 `/api/price-sync-runs` 提供上游价格覆盖查询、受控价格源和报价批次管理。
 - `/api/downstream-keys`：下游 Key；明文只在创建和轮换响应出现一次。
 - `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
-- `/api/egress-proxies`：出站代理；创建、编辑、启用、停用、测试和删除。出站代理可以是手工创建或由订阅导入；手工出站代理按规范化端点与凭据身份去重，重复创建返回 `409 egress_profile_duplicate`；凭据创建和更新时接收一次明文，之后只写不读。
+- `/api/egress-proxies`：出站代理；创建、编辑、启用、停用、测试和删除。出站代理可以是手工创建或由订阅导入；手工出站代理按协议、服务器、端口、传输/TLS 与凭据的规范化身份去重，重复创建返回 `409 egress_profile_duplicate`；凭据创建和更新时接收一次明文，之后只写不读。
 - `/api/proxy-subscriptions`：代理订阅；列表/详情返回保留域名与端口的脱敏 URL，完整 URL 通过显式回显端点读取，按 UTC cron 抓取并刷新来源为 `subscription` 的出站代理。
 - `/api/proxy-imports`：手工粘贴的 Raw/Base64/Clash 批量导入；预览不写库，提交允许部分成功。
 - `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
@@ -107,7 +107,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 来源为 `subscription` 的出站代理，`PUT` 只接受本地显示名和 `enabled`；提交连接字段返回 `422 egress_profile_read_only`，单条删除返回 `409 egress_profile_managed`。`source_state=missing` 时启用返回 `409 egress_profile_missing`；连接字段由订阅刷新写入。
 - 上游写入接受可选 `egress_proxy_id`，为空表示直连。绑定上游的请求、目录同步和测试都经该出站代理发送；代理不可用时上游没有候选，禁止回退直连或其他出站代理。
 - 仍被上游引用的出站代理不能删除，返回 `409`；禁用出站代理不解除绑定，但绑定上游没有候选。删除出站代理不重写历史用量中的 `egress_proxy_id`。
-- 创建或改名时名称重复返回 `409`；手工出站代理的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。从未启用或绑定过、从未分配端口的出站代理 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有删除才释放。这是 `inbound_port` 由必填整数变为可空、并新增必填来源/运行态字段的破坏性 API 变更；`openapi.yaml` 的 `info.version` 已由 `2.0.0` 提升为 `3.0.0`。
+- 创建或改名时名称重复返回 `409`；手工出站代理的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。从未启用或绑定过、从未分配端口的出站代理 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放。这是 `inbound_port` 由必填整数变为可空、并新增必填来源/运行态字段的破坏性 API 变更；`openapi.yaml` 的 `info.version` 已由 `2.0.0` 提升为 `3.0.0`。
 - 启用出站代理前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。出站代理运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一写入者。
 
 ## 代理订阅与批量导入 API

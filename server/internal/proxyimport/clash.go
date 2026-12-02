@@ -174,6 +174,14 @@ func parseClashEntry(raw map[string]any) (Node, *Issue) {
 	default:
 		return Node{}, issuef(CodeUnsupportedScheme, "unsupported Clash proxy type %q", kind)
 	}
+	if protocol == "shadowsocks" {
+		if strings.TrimSpace(scalarString(raw["plugin"])) != "" {
+			return Node{}, issuef(CodeInvalidTransport, "Shadowsocks plugins are not supported")
+		}
+		if _, ok := raw["plugin-opts"]; ok {
+			return Node{}, issuef(CodeInvalidTransport, "Shadowsocks plugins are not supported")
+		}
+	}
 
 	server := scalarString(raw["server"])
 	port, ok := intValue(raw["port"])
@@ -230,14 +238,21 @@ func clashTransport(raw map[string]any) (transport, *Issue) {
 	if xhttpOpts != nil && network == "" {
 		network = "xhttp"
 	}
+	wsOpts := mapValue(raw["ws-opts"])
+	if network == "" && boolValue(wsOpts["v2ray-http-upgrade"]) {
+		network = "ws"
+	}
 
 	tr := transport{}
 	switch network {
 	case "", "tcp", "raw":
 		tr.Network = "tcp"
 	case "ws":
+		opts := wsOpts
 		tr.Network = "ws"
-		opts := mapValue(raw["ws-opts"])
+		if boolValue(opts["v2ray-http-upgrade"]) {
+			tr.Network = "httpupgrade"
+		}
 		tr.Host = scalarString(opts["host"])
 		tr.Path = scalarString(opts["path"])
 		headers, issue := clashHeaders(opts["headers"])
@@ -250,10 +265,7 @@ func clashTransport(raw map[string]any) (transport, *Issue) {
 		tr.Headers = headers
 	case "httpupgrade", "http-upgrade":
 		tr.Network = "httpupgrade"
-		opts := mapValue(raw["httpupgrade-opts"])
-		if opts == nil {
-			opts = mapValue(raw["http-opts"])
-		}
+		opts := wsOpts
 		tr.Host = scalarString(opts["host"])
 		tr.Path = scalarString(opts["path"])
 		headers, issue := clashHeaders(opts["headers"])

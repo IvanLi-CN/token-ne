@@ -3,7 +3,6 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
@@ -50,7 +49,7 @@ func readProxyImport(w http.ResponseWriter, r *http.Request) (proxyImportRequest
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) || errors.Is(err, io.ErrUnexpectedEOF) {
+		if errors.As(err, &maxErr) {
 			fail(w, r, 413, "payload_too_large", "proxy import content exceeds 2 MiB", nil)
 			return in, false
 		}

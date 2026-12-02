@@ -51,7 +51,7 @@ func (f *refreshFakeStore) RecordProxySubscriptionRefresh(_ context.Context, _ s
 	f.updated, f.success = true, success
 	return nil
 }
-func (f *refreshFakeStore) FinishScheduledTask(_ context.Context, _ string, _ bool, _ *string, next *time.Time, _ *time.Time, a store.Audit) error {
+func (f *refreshFakeStore) FinishScheduledTask(_ context.Context, _ string, _ bool, _ *string, next *time.Time, _ *time.Time, _ bool, a store.Audit) error {
 	f.auditIDs = append(f.auditIDs, a.ID)
 	f.nextRunAt = next
 	f.taskFinishes++

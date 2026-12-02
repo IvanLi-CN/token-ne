@@ -62,7 +62,7 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.FinishScheduledTask(f.ctx, key, true, nil, updated.NextRunAt, claimed.LastStartedAt, f.audit); err != nil {
+	if err := f.store.FinishScheduledTask(f.ctx, key, true, nil, updated.NextRunAt, claimed.LastStartedAt, true, f.audit); err != nil {
 		t.Fatal(err)
 	}
 	afterRun, err := f.store.ScheduledTask(f.ctx, key)
@@ -129,11 +129,11 @@ func TestScheduledTaskDueClaimAndFencingIntegration(t *testing.T) {
 	if e := f.store.RenewScheduledTaskLease(f.ctx, key, time.Minute, stale); !errors.Is(e, ErrLeaseLost) {
 		t.Fatalf("stale renew = %v, want ErrLeaseLost", e)
 	}
-	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, nil, &stale, f.audit); !errors.Is(e, ErrLeaseLost) {
+	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, nil, &stale, true, f.audit); !errors.Is(e, ErrLeaseLost) {
 		t.Fatalf("stale finish = %v, want ErrLeaseLost", e)
 	}
 	next := time.Now().Add(time.Hour).Truncate(time.Microsecond)
-	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, &next, claimed.LastStartedAt, f.audit); e != nil {
+	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, &next, claimed.LastStartedAt, true, f.audit); e != nil {
 		t.Fatalf("owner finish: %v", e)
 	}
 	task, e := f.store.ScheduledTask(f.ctx, key)
@@ -142,5 +142,28 @@ func TestScheduledTaskDueClaimAndFencingIntegration(t *testing.T) {
 	}
 	if task.NextRunAt == nil || !task.NextRunAt.Equal(next) {
 		t.Fatalf("owner finish next_run_at = %v, want %v", task.NextRunAt, next)
+	}
+}
+
+func TestScheduledTaskFailureUsesRetryAfterEditIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	key := ProxySubscriptionTaskKey()
+	claimed, ok, err := f.store.ClaimScheduledTask(f.ctx, key, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim: %+v %v %v", claimed, ok, err)
+	}
+	if _, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", f.audit); err != nil {
+		t.Fatal(err)
+	}
+	retry := time.Now().Add(2 * time.Minute).Truncate(time.Microsecond)
+	if err := f.store.FinishScheduledTask(f.ctx, key, false, nil, &retry, claimed.LastStartedAt, false, f.audit); err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.store.ScheduledTask(f.ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.NextRunAt == nil || !task.NextRunAt.Equal(retry) {
+		t.Fatalf("failed scheduled run next_run_at = %v, want retry %v", task.NextRunAt, retry)
 	}
 }

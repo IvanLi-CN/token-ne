@@ -57,7 +57,7 @@ type Store interface {
 	ProxySubscriptionURL(context.Context, string, []byte) (string, error)
 	ApplyProxySubscriptionRefresh(context.Context, string, []proxyimport.Node, int, []byte, store.Audit) (store.ProxySubscriptionRefreshResult, error)
 	RecordProxySubscriptionRefresh(context.Context, string, bool, *string, store.Audit) error
-	FinishScheduledTask(context.Context, string, bool, *string, *time.Time, *time.Time, store.Audit) error
+	FinishScheduledTask(context.Context, string, bool, *string, *time.Time, *time.Time, bool, store.Audit) error
 	RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error
 	ClaimScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error)
 	ClaimDueScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error)
@@ -115,7 +115,7 @@ func (s *Service) refresh(ctx context.Context, subscriptionID, trigger string, a
 	if err != nil {
 		next := s.nextRun(task, trigger, false, time.Now())
 		message := "scheduled task run could not be started"
-		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, audit)
+		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
 		return RefreshResult{}, err
 	}
 	sub, err := s.Store.ProxySubscription(ctx, subscriptionID)
@@ -123,7 +123,7 @@ func (s *Service) refresh(ctx context.Context, subscriptionID, trigger string, a
 		message := "subscription not found"
 		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
 		next := s.nextRun(task, trigger, false, time.Now())
-		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, audit)
+		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
 		return RefreshResult{Run: run}, err
 	}
 	result, format, refreshErr := s.refreshOne(ctx, sub, trigger, audit)
@@ -141,7 +141,7 @@ func (s *Service) refresh(ctx context.Context, subscriptionID, trigger string, a
 		run.Status = "succeeded"
 		run.Summary, _ = json.Marshal(result)
 	}
-	_ = s.finishTask(ctx, taskKey, success, lastError, next, task.LastStartedAt, audit)
+	_ = s.finishTask(ctx, taskKey, success, lastError, next, task.LastStartedAt, success || trigger != "scheduled", audit)
 	return RefreshResult{Run: run, Result: result, Format: format}, refreshErr
 }
 
@@ -156,14 +156,14 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 	if err != nil {
 		next := s.nextRun(task, trigger, false, time.Now())
 		message := "scheduled task run could not be started"
-		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, audit)
+		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
 		return RefreshResult{}, err
 	}
 	subs, err := s.Store.ProxySubscriptions(ctx)
 	if err != nil {
 		message := "subscriptions are unavailable"
 		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
-		_ = s.finishTask(ctx, taskKey, false, &message, s.nextRun(task, trigger, false, time.Now()), task.LastStartedAt, audit)
+		_ = s.finishTask(ctx, taskKey, false, &message, s.nextRun(task, trigger, false, time.Now()), task.LastStartedAt, trigger != "scheduled", audit)
 		run.Status = "failed"
 		run.Error = &message
 		return RefreshResult{Run: run}, err
@@ -175,6 +175,7 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 		if !sub.Enabled {
 			continue
 		}
+		total++
 		if err := ctx.Err(); err != nil {
 			if firstError == nil {
 				message := "subscription refresh was interrupted"
@@ -193,7 +194,6 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 				break
 			}
 		}
-		total++
 		subAudit := audit
 		subAudit.TargetType = "proxy_subscription"
 		subAudit.TargetID = &sub.ID
@@ -227,7 +227,7 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 		"rejected":      aggregate.Rejected,
 	}
 	_ = s.finishRun(ctx, run.ID, map[bool]string{true: "succeeded", false: "failed"}[success], summary, firstError)
-	_ = s.finishTask(ctx, taskKey, success, firstError, next, task.LastStartedAt, audit)
+	_ = s.finishTask(ctx, taskKey, success, firstError, next, task.LastStartedAt, success || trigger != "scheduled", audit)
 	run.Status = map[bool]string{true: "succeeded", false: "failed"}[success]
 	run.Summary, _ = json.Marshal(summary)
 	if firstError != nil {
@@ -330,10 +330,10 @@ func (s *Service) finishRun(ctx context.Context, runID, status string, summary a
 	return s.Store.FinishScheduledTaskRun(writeCtx, runID, status, summary, errMessage)
 }
 
-func (s *Service) finishTask(ctx context.Context, key string, success bool, lastError *string, next *time.Time, token *time.Time, audit store.Audit) error {
+func (s *Service) finishTask(ctx context.Context, key string, success bool, lastError *string, next *time.Time, token *time.Time, preserveEdited bool, audit store.Audit) error {
 	writeCtx, cancel := bookkeepingContext(ctx)
 	defer cancel()
-	return s.Store.FinishScheduledTask(writeCtx, key, success, lastError, next, token, audit)
+	return s.Store.FinishScheduledTask(writeCtx, key, success, lastError, next, token, preserveEdited, audit)
 }
 
 func (s *Service) renewLease(ctx context.Context, key string, lease time.Duration, token time.Time) error {
@@ -363,9 +363,11 @@ func (s *Service) fetch(ctx context.Context, rawURL string) (proxyimport.Format,
 			return "", nil, nil, err
 		}
 	}
+	transport := s.transport()
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Timeout:   FetchTimeout,
-		Transport: s.transport(),
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > 3 {
 				return errf("proxy_subscription_redirect_limit", "subscription redirected too many times")
@@ -410,7 +412,7 @@ func (s *Service) fetch(ctx context.Context, rawURL string) (proxyimport.Format,
 	if len(body) > MaxBodyBytes {
 		return "", nil, nil, errf("payload_too_large", "subscription response exceeds 2 MiB")
 	}
-	format, nodes, issues := proxyimport.ParseFormat(string(body))
+	format, nodes, issues := proxyimport.ParseFormatSubscription(string(body))
 	if len(nodes) == 0 {
 		if len(issues) > 0 && issues[0].Code == proxyimport.CodeTooMany {
 			return "", nil, nil, errf("proxy_subscription_too_many_nodes", "subscription exceeds %d entries", MaxNodes)
@@ -434,6 +436,7 @@ func (s *Service) transport() *http.Transport {
 		ForceAttemptHTTP2:     true,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ResponseHeaderTimeout: FetchTimeout,
+		IdleConnTimeout:       30 * time.Second,
 		DialContext:           s.dialContext,
 	}
 }

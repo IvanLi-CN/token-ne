@@ -348,6 +348,20 @@ func TestBindingReservesEgressPort(t *testing.T) {
 	}
 }
 
+func TestEgressProxyTestWithoutPort(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	id := e.repo.order[0]
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies/"+id+"/test", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":false`) ||
+		!strings.Contains(w.Body.String(), `"error_class":"not_ready"`) || !strings.Contains(w.Body.String(), `"status":null`) {
+		t.Fatalf("test without port: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/egress-proxies/{proxy_id}/test", "POST", w)
+}
+
 func TestEgressProxyClosedFields(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
 	cases := []struct {
@@ -636,6 +650,9 @@ func TestEgressProxyTestClassification(t *testing.T) {
 				t.Fatalf("create: %d %s", w.Code, w.Body.String())
 			}
 			id := e.repo.order[0]
+			profile := e.repo.proxies[id]
+			profile.InboundPort, profile.HasInboundPort = 15123, true
+			e.repo.proxies[id] = profile
 			w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies/"+id+"/test", "")
 			if w.Code != 200 {
 				t.Fatalf("test: %d %s", w.Code, w.Body.String())

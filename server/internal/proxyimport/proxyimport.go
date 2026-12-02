@@ -134,18 +134,29 @@ func Parse(content string) ([]Node, []Issue) {
 // matches no format returns CodeInvalidContent, so the two cases stay
 // distinguishable.
 func ParseFormat(content string) (Format, []Node, []Issue) {
+	return parseFormat(content, true)
+}
+
+// ParseFormatSubscription parses subscription content using the subscription
+// identity rule: normalized display name, not endpoint identity. Two nodes
+// with the same endpoint and credentials but different names remain distinct.
+func ParseFormatSubscription(content string) (Format, []Node, []Issue) {
+	return parseFormat(content, false)
+}
+
+func parseFormat(content string, dedupeIdentity bool) (Format, []Node, []Issue) {
 	text := normalizeInput(content)
 	if text == "" {
 		return FormatRaw, nil, []Issue{{Code: CodeEmpty, Message: "content is empty"}}
 	}
 	if doc, ok := yamlMapping(text); ok {
 		nodes, issues := parseClash(doc)
-		nodes, issues = finish(nodes, issues)
+		nodes, issues = finish(nodes, issues, dedupeIdentity)
 		return FormatClash, nodes, issues
 	}
 	if hasShareLink(text) {
 		nodes, issues := parseRaw(text)
-		nodes, issues = finish(nodes, issues)
+		nodes, issues = finish(nodes, issues, dedupeIdentity)
 		return FormatRaw, nodes, issues
 	}
 	if decoded, ok := decodeBase64Text(text); ok {
@@ -155,12 +166,12 @@ func ParseFormat(content string) (Format, []Node, []Issue) {
 		}
 		if doc, ok := yamlMapping(decoded); ok {
 			nodes, issues := parseClash(doc)
-			nodes, issues = finish(nodes, issues)
+			nodes, issues = finish(nodes, issues, dedupeIdentity)
 			return FormatBase64, nodes, issues
 		}
 		if hasShareLink(decoded) {
 			nodes, issues := parseRaw(decoded)
-			nodes, issues = finish(nodes, issues)
+			nodes, issues = finish(nodes, issues, dedupeIdentity)
 			return FormatBase64, nodes, issues
 		}
 		return FormatBase64, nil, []Issue{{Code: CodeInvalidContent, Message: "decoded content has no proxy entries"}}
@@ -381,14 +392,17 @@ func canonicalJSON(raw json.RawMessage) string {
 
 // finish deduplicates identities first, then rejects duplicate normalized
 // display names, and keeps issues ordered by source line for a stable preview.
-func finish(nodes []Node, issues []Issue) ([]Node, []Issue) {
+func finish(nodes []Node, issues []Issue, dedupeIdentity bool) ([]Node, []Issue) {
 	// Identity duplicates are a normal subscription condition: keep the first
 	// occurrence and report the rest as duplicates before applying the stricter
 	// display-name uniqueness rule. Doing this after duplicate-name rejection
 	// would turn two identical links into two duplicate_name errors and discard
 	// the one valid node.
-	nodes, duplicateIssues := Deduplicate(nodes)
-	issues = append(issues, duplicateIssues...)
+	if dedupeIdentity {
+		var duplicateIssues []Issue
+		nodes, duplicateIssues = Deduplicate(nodes)
+		issues = append(issues, duplicateIssues...)
+	}
 	counts := make(map[string]int, len(nodes))
 	for _, n := range nodes {
 		counts[n.Name]++

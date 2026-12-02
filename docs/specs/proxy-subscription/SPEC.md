@@ -20,7 +20,7 @@
 - **Source state**（来源状态）：订阅节点在最近一次成功刷新中的状态，`active` 表示仍出现在订阅中，`missing` 表示已消失但出站代理行和上游绑定仍保留。手工节点恒为 `active`。
 - **Refresh run**（刷新批次）：一次抓取、解析、差异计算和事务应用的记录，包含触发方式、结果、节点计数和错误。
 - **Scheduled task**（计划任务）：持久化的按 UTC cron 重复执行的任务定义与运行状态；首个版本只注册 `proxy.subscription.refresh`。
-- **Lazy port allocation**（延迟端口分配）：出站代理首次被启用或被上游绑定时，才从配置的端口范围分配内部 SOCKS5 入站端口；此后启停不重新分配，删除才释放。
+- **Lazy port allocation**（延迟端口分配）：出站代理首次被启用或被上游绑定时，才从配置的端口范围分配内部 SOCKS5 入站端口；此后启停不重新分配，只有删除或绑定失败补偿释放才归还。
 - Interfaces: `GET /api/plan-tasks`、`GET/POST /api/proxy-subscriptions`、`GET/PUT/DELETE /api/proxy-subscriptions/{id}`、`POST /api/proxy-subscriptions/{id}/refresh`、`GET /api/proxy-subscriptions/{id}/url`、`GET /api/scheduled-tasks`、`GET /api/scheduled-task-runs`、`PATCH /api/scheduled-tasks/{key}`、`POST /api/scheduled-tasks/{key}/run`、`POST /api/proxy-subscriptions/validate`、`POST /api/proxy-imports/preview`、`POST /api/proxy-imports`、扩展后的 `GET/POST /api/egress-proxies` 与 `GET/PUT/DELETE /api/egress-proxies/{id}`、`scheduled_tasks` / `scheduled_task_runs` / `proxy_subscriptions` 表、`/system/proxy` 页面、Upstreams 的 `egress_proxy_id` 绑定选择器。
 
 ## Requirements

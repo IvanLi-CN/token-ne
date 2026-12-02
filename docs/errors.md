@@ -93,12 +93,12 @@
 | 409 | `proxy_subscription_running` | 全局订阅更新租约已被计划、全局手动或任一订阅刷新占用 |
 | 409 | `egress_profile_managed` | 删除订阅导入的出站代理 |
 | 409 | `egress_profile_missing` | 试图启用 `source_state=missing` 的订阅节点 |
-| 409 | `egress_profile_duplicate` | 手工出站代理的规范化端点与凭据身份已存在 |
+| 409 | `egress_profile_duplicate` | 手工出站代理的协议、服务器、端口、传输/TLS 与凭据身份已存在 |
 | 409 | `egress_port_exhausted` | 首次启用或绑定时端口范围耗尽 |
 | 422 | `egress_profile_read_only` | 修改订阅导入出站代理的连接字段 |
 | 422 | `proxy_import_empty` | 请求中没有可导入的有效条目 |
 | 422 | `proxy_import_too_many` | 预览或提交的解析条目（有效节点加逐条问题）超过 500 条 |
-| 422 | `proxy_subscription_url_invalid` | 创建/更新时 URL 缺失、语法或 scheme 非 http(s)，或 `validate`/抓取路径被地址策略拒绝 |
+| 422 | `proxy_subscription_url_invalid` | 创建时 URL 缺失，或创建/更新时 URL 语法/scheme 非 http(s)，或默认 HTTPS 策略、`validate`/抓取路径被地址策略拒绝 |
 | 422 | `proxy_subscription_parse_failed` | 响应无法识别为 Raw、Base64 或 Clash |
 | 422 | `proxy_subscription_empty` | 订阅解析结果为零个可用节点 |
 | 422 | `proxy_subscription_too_many_nodes` | 单订阅解析结果超过 1000 个节点 |
