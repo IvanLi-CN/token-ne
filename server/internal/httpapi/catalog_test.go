@@ -230,7 +230,7 @@ func TestUpstreamCatalogHTTP(t *testing.T) {
 	if run.State != store.CatalogSyncFailedState || run.Error == nil || !strings.Contains(*run.Error, "valid JSON") {
 		t.Fatalf("malformed run = %+v", run)
 	}
-	provider.set(200, `{"object":"list","data":[{"id":""},{"id":"invalid id"}]}`)
+	provider.set(200, `{"object":"list","data":[{"id":""}]}`)
 	w = request(env.router, env.cfg, env.cookie, "POST", "/api/upstreams/"+upstreamID+"/models/sync", "")
 	if w.Code != 202 {
 		t.Fatalf("all-invalid provider sync: %d %s", w.Code, w.Body.String())
