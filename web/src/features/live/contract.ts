@@ -52,6 +52,8 @@ export type LiveInstance = {
   config_revision?: number | null;
   heartbeat_age_ms?: number | null;
   live_supported?: boolean;
+  /** False when the core reports no usage spool; null/absent means unknown. */
+  spool_attached?: boolean | null;
 };
 
 export type LiveSummaryComparison = Record<
@@ -322,6 +324,8 @@ export interface LiveUpstreamsPayload {
 }
 
 export interface LiveSpool {
+  /** False when a serving core reports no usage spool; null means unknown. */
+  attached?: boolean | null;
   unacked_events?: number;
   bytes?: number;
   oldest_unacked_at?: string | null;
