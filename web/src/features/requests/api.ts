@@ -10,6 +10,9 @@ export type RequestSummary = {
   requested_model?: string | null;
   upstream_model?: string | null;
   upstream_id?: string | null;
+  downstream_key_id?: string | null;
+  downstream_key_name?: string | null;
+  source?: string | null;
   egress_mode?: "direct" | "proxy" | null;
   egress_proxy_id?: string | null;
   stream?: boolean | null;
