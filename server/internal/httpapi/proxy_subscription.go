@@ -387,8 +387,11 @@ func (a *API) writeRefreshError(w http.ResponseWriter, r *http.Request, err erro
 	case "proxy_subscription_url_invalid", "proxy_subscription_parse_failed", "proxy_subscription_empty", "proxy_subscription_too_many_nodes":
 		status = 422
 	}
-	details := []Detail{{Path: "url", Reason: proxysub.SafeMessage(err)}}
-	fail(w, r, status, code, proxysub.SafeMessage(err), details)
+	if code == "proxy_subscription_running" {
+		fail(w, r, status, code, proxysub.SafeMessage(err), nil)
+		return
+	}
+	fail(w, r, status, code, proxysub.SafeMessage(err), []Detail{{Path: "url", Reason: proxysub.SafeMessage(err)}})
 }
 
 // revealProxySubscriptionURL returns the stored URL only on an explicit admin

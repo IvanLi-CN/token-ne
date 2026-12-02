@@ -20,6 +20,19 @@ const statusLabels = {
   invalid: "拒绝",
 } as const;
 
+function proxyEntryOptions(entry: ProxyImportEntry): string {
+  const label = (raw?: string) => {
+    if (!raw) return "";
+    try {
+      const parsed = JSON.parse(raw) as { network?: string; mode?: string };
+      return parsed.network ?? parsed.mode ?? "";
+    } catch {
+      return raw;
+    }
+  };
+  return [label(entry.transport), label(entry.tls)].filter(Boolean).join(" ");
+}
+
 function entryLabel(entry: ProxyImportEntry): string {
   return entry.name || entry.server || `第 ${entry.line ?? "?"} 行`;
 }
@@ -47,11 +60,7 @@ function PreviewEntries({ result }: { result: ProxyImportView }) {
               <td>{entryLabel(entry)}</td>
               <td>{entry.protocol ?? "—"}</td>
               <td>{entry.server ? `${entry.server}:${entry.port ?? "?"}` : "—"}</td>
-              <td className="text-xs">
-                {entry.transport || entry.tls
-                  ? `${entry.transport ?? ""} ${entry.tls ?? ""}`.trim()
-                  : "—"}
-              </td>
+              <td className="text-xs">{proxyEntryOptions(entry) || "—"}</td>
               <td>{entry.has_credentials ? "已提供" : "无"}</td>
               <td>
                 <StatusBadge tone={statusTone[entry.status] ?? "neutral"}>
@@ -86,6 +95,7 @@ export function ProxyImportPage() {
   const [error, setError] = useState<unknown>();
   const [tab, setTab] = useState<"input" | "preview">("input");
   const previewSequence = useRef(0);
+  const commitSequence = useRef(0);
 
   const validCount = preview?.entries.filter((entry) => entry.status === "valid").length ?? 0;
   const skippedCount = preview?.entries.filter((entry) => entry.status === "duplicate").length ?? 0;
@@ -121,18 +131,21 @@ export function ProxyImportPage() {
 
   async function commit() {
     if (pending || !preview || validCount === 0) return;
+    const sequence = ++commitSequence.current;
     setPending(true);
     setError(undefined);
     try {
-      setResult(await proxyImportsApi.commit(content));
-      setPhase("done");
-      setTab("preview");
+      const committed = await proxyImportsApi.commit(content);
       await client.invalidateQueries({ queryKey: queryKeys.egressProxies });
       await client.invalidateQueries({ queryKey: queryKeys.upstreams });
+      if (sequence !== commitSequence.current) return;
+      setResult(committed);
+      setPhase("done");
+      setTab("preview");
     } catch (failure) {
-      setError(failure);
+      if (sequence === commitSequence.current) setError(failure);
     } finally {
-      setPending(false);
+      if (sequence === commitSequence.current) setPending(false);
     }
   }
 
@@ -178,6 +191,7 @@ export function ProxyImportPage() {
               onChange={(event) => {
                 // 失效在途预览：允许立即重新发起，旧响应按序号丢弃。
                 previewSequence.current += 1;
+                commitSequence.current += 1;
                 setPending(false);
                 setContent(event.target.value);
                 setPreview(undefined);

@@ -931,7 +931,7 @@ api config export --instance <instance_id> > "$CORE_STATE_HOST_DIR/<instance_id>
 - 订阅和手工节点都写入 `egress_proxies`。订阅节点来源为 `subscription`，身份是订阅与规范化显示名；手工节点来源为 `manual`，身份是协议、服务器、端口、传输/TLS 与凭据的规范化哈希。新增节点默认停用，连接字段只由刷新写入。
 - 新增节点创建为停用出站代理；已有节点原地更新服务器、端口、凭据、传输和 TLS，已启用出站代理走 staged swap；消失节点标记 `missing`、停用并移出 Xray，保留出站代理行和上游绑定；`missing` 状态禁止启用，重新出现的节点保持停用。被绑定节点缺失时上游没有候选，不回退直连。
 - 订阅 URL 使用 `MASTER_KEY` 加密，列表/详情只返回保留域名和端口的脱敏值；完整 URL 仅由显式回显端点返回并写审计。抓取默认只允许 `https`，仅 `ALLOW_PRIVATE_UPSTREAMS=true` 时允许 `http` 和私网；使用 10 秒超时、最多 3 次重定向、2 MiB 响应体和并发上限。
-- 计划任务在 API 进程内运行 30 秒 ticker，通过 PostgreSQL 行锁/租约领取到期任务；首个版本只有一条全局 `proxy.subscription.refresh` 任务，`subject_id` 为空。频率由 `scheduled_tasks.cron_expression` 的五段 UTC cron 决定；订阅页和任务页写同一行，`interval_seconds` 只保留为兼容/退避投影。计划触发和计划任务页的全局手动运行都刷新全部启用订阅，并在一条运行记录中汇总计数；订阅行立即刷新领取同一租约但只刷新该订阅，也记录为该全局任务的 `manual` 运行，两种手动入口互斥。成功后取 cron 的下一次匹配时间，失败按 30 秒 → 2 分钟 → 10 分钟退避并封顶兼容间隔；手动运行未到期时不改变计划。运行记录保留 30 天。
+- 计划任务在 API 进程内运行 30 秒 ticker，通过 PostgreSQL 行锁/租约领取到期任务；首个版本只有一条全局 `proxy.subscription.refresh` 任务，`subject_id` 为空。频率由 `scheduled_tasks.cron_expression` 的五段 UTC cron 决定；任务页写该行，订阅页只读同一投影，`interval_seconds` 只保留为兼容/退避投影。计划触发和计划任务页的全局手动运行都刷新全部启用订阅，并在一条运行记录中汇总计数；订阅行立即刷新领取同一租约但只刷新该订阅，也记录为该全局任务的 `manual` 运行，两种手动入口互斥。成功后取 cron 的下一次匹配时间，失败按 30 秒 → 2 分钟 → 10 分钟退避并封顶兼容间隔；手动运行未到期时不改变计划。运行记录保留 30 天。
 - XHTTP/XMUX 作为出站代理传输字段进入 Xray `xhttpSettings`；XHTTP 仅对 VLESS 开放，REALITY+XHTTP 必须可用。SS2022 Clash 的 `smux` 属于 Mihomo 客户端策略，解析后忽略，不写入出站代理。
 - `系统 -> 代理` 是订阅和代理列表的唯一管理入口，包含「添加的代理」与可筛选的「全部代理」；`系统 -> 计划任务` 只展示一条全局“订阅更新”任务、聚合执行记录、频率编辑和手动运行入口；Upstreams 只保留 `egress_proxy_id` 绑定选择器和跳转链接。
 
@@ -2070,6 +2070,7 @@ token-ne/
     internal/
       egress/
       proxyimport/
+      proxysub/
       schedule/
       xray/
     migrations/
@@ -2108,7 +2109,7 @@ token-ne/
 
 ## 阶段边界
 
-第一期能力与第二期模型管理能力都已实现。管理 API 始终输出当前契约：模型响应包含 `billing_state`，上游响应包含 `capabilities_revision`，上游更新必须携带当前 `capabilities_revision`。产品功能状态由认证后的 `GET /api/features` 提供，系统 → 功能页与模块内本地开关共享同一状态；禁止用开发阶段或部署阶段开关切换 API 契约。以下能力在 schema 和接口上预留扩展点，但不实现：
+第一期能力与第二期模型管理能力都已实现。管理 API 始终输出当前契约：模型响应包含 `billing_state`，上游响应包含 `capabilities_revision`，上游更新必须携带当前 `capabilities_revision`。产品功能状态由认证后的 `GET /api/features` 提供，系统 → 功能页与模块内本地开关共享同一状态；禁止用开发阶段或部署阶段开关切换 API 契约。以下能力在 schema 和接口上预留扩展点；已交付能力在列表中单独注明，其余尚未实现：
 
 - 上游 `kind` 从 `api_key` 扩展到 `oauth_account`；上游能力关系仍指向 `model_id`。
 - 核心能力协商和配置 schema 版本已经存在，可支持不同版本并行。

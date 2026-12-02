@@ -136,4 +136,11 @@ func TestScheduledTaskDueClaimAndFencingIntegration(t *testing.T) {
 	if e := f.store.FinishScheduledTask(f.ctx, key, true, nil, &next, claimed.LastStartedAt, f.audit); e != nil {
 		t.Fatalf("owner finish: %v", e)
 	}
+	task, e := f.store.ScheduledTask(f.ctx, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if task.NextRunAt == nil || !task.NextRunAt.Equal(next) {
+		t.Fatalf("owner finish next_run_at = %v, want %v", task.NextRunAt, next)
+	}
 }

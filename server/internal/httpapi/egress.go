@@ -467,13 +467,16 @@ func jsonObjectDefault(raw []byte, present bool) json.RawMessage {
 }
 
 func (a *API) validateEffectiveEgressFlow(p store.EgressProxy) error {
-	if p.Protocol != "vless" {
-		return nil
-	}
 	var tr struct {
 		Network string `json:"network"`
 	}
-	if err := json.Unmarshal(p.Transport, &tr); err != nil || tr.Network != "xhttp" || len(p.Ciphertext) == 0 {
+	if err := json.Unmarshal(p.Transport, &tr); err != nil || tr.Network != "xhttp" {
+		return nil
+	}
+	if p.Protocol != "vless" {
+		return &xray.ValidationError{Path: "transport.network", Reason: `"xhttp" is only supported for "vless"`}
+	}
+	if len(p.Ciphertext) == 0 {
 		return nil
 	}
 	plain, err := auth.Decrypt(a.cfg.MasterKey, p.Ciphertext, p.Nonce)

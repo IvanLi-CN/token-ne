@@ -309,9 +309,6 @@ func (s *Service) refreshOne(ctx context.Context, sub store.ProxySubscription, t
 	if err != nil {
 		return fail(errf("proxy_subscription_apply_failed", "subscription refresh could not be applied"))
 	}
-	if err := s.recordRefresh(ctx, sub.ID, true, nil, audit); err != nil {
-		return fail(errf("proxy_subscription_apply_failed", "subscription schedule could not be updated"))
-	}
 	return out, format, nil
 }
 
@@ -346,6 +343,8 @@ func (s *Service) renewLease(ctx context.Context, key string, lease time.Duratio
 }
 
 func (s *Service) fetch(ctx context.Context, rawURL string) (proxyimport.Format, []proxyimport.Node, []proxyimport.Issue, error) {
+	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
+	defer cancel()
 	select {
 	case fetchSlots <- struct{}{}:
 		defer func() { <-fetchSlots }()

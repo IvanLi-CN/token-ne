@@ -173,7 +173,7 @@ func parseSOCKSProxy(link string) (Node, *Issue) {
 func parseVMess(link string) (Node, *Issue) {
 	rest := link[len("vmess://"):]
 	payload, name := rest, ""
-	if i := strings.LastIndex(rest, "#"); i >= 0 {
+	if i := strings.Index(rest, "#"); i >= 0 {
 		payload, name = rest[:i], decodeName(rest[i+1:])
 	}
 	payload = strings.TrimSpace(payload)
@@ -237,7 +237,7 @@ func parseVMessURL(link string) (Node, *Issue) {
 func parseShadowsocks(link string) (Node, *Issue) {
 	rest := link[len("ss://"):]
 	name := ""
-	if i := strings.LastIndex(rest, "#"); i >= 0 {
+	if i := strings.Index(rest, "#"); i >= 0 {
 		name = decodeName(rest[i+1:])
 		rest = rest[:i]
 	}

@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by [ADR 0027](./0027-scheduled-task-cron.md) for the scheduling model: per-subscription task granularity, interval-only triggers, and the editable per-subscription frequency. ADR 0027 replaces them with one global subscription-update task, five-field UTC cron, and a shared frequency edited from both the subscription page and the task page. The database lease, 30-second in-process ticker, backoff and run-history decisions in this ADR remain in force.
+Superseded by [ADR 0027](./0027-scheduled-task-cron.md) for the scheduling model: per-subscription task granularity, interval-only triggers, and the editable per-subscription frequency. ADR 0027 replaces them with one global subscription-update task, five-field UTC cron, and a shared frequency edited only from the task page while the subscription page displays it. The database lease, 30-second in-process ticker, backoff and run-history decisions in this ADR remain in force.
 
 ## Context
 

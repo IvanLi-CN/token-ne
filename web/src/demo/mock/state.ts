@@ -377,7 +377,11 @@ function buildScheduledTasks(
   // 整个任务改写成 failed。
   const enabled = subscriptions.filter((subscription) => subscription.enabled);
   const latest = [...enabled]
-    .sort((a, b) => (a.updated_at ?? "").localeCompare(b.updated_at ?? ""))
+    .sort((a, b) =>
+      (a.last_refresh_at ?? a.last_success_at ?? "").localeCompare(
+        b.last_refresh_at ?? b.last_success_at ?? "",
+      ),
+    )
     .at(-1);
   const lastError = enabled.find((subscription) => subscription.last_error)?.last_error ?? null;
   const consecutive = Math.max(
@@ -1481,6 +1485,9 @@ function demoImportNode(
   try {
     const url = new URL(trimmed);
     const rawProtocol = url.protocol.replace(":", "");
+    if ((rawProtocol === "vmess" || rawProtocol === "ss") && !trimmed.includes("@")) {
+      throw new Error("base64 share payload is not supported by the demo parser");
+    }
     if (!demoImportProtocols[rawProtocol]) throw new Error("unsupported protocol");
     const protocol =
       rawProtocol === "socks5h"
@@ -1559,10 +1566,20 @@ function demoClashNode(
       },
     };
   }
+  const value = (key: string) => (fields[key] ?? "").replace(/^["']|["']$/g, "");
+  const network = value("network").toLowerCase();
   const transport: EgressTransportOptions = {};
-  const tls: EgressTLSOptions = rawProtocol === "https" ? { mode: "tls" } : {};
+  if (["tcp", "ws", "grpc", "httpupgrade", "xhttp"].includes(network))
+    transport.network = network as EgressTransportOptions["network"];
+  if (value("path")) transport.path = value("path");
+  if (value("host")) transport.host = value("host");
+  const tlsEnabled = value("tls") === "true" || rawProtocol === "https";
+  const tls: EgressTLSOptions = tlsEnabled ? { mode: "tls" } : {};
+  if (value("servername") || value("sni")) tls.server_name = value("servername") || value("sni");
   const credentials =
-    fields.password || fields.cipher ? { password: fields.password, cipher: fields.cipher } : null;
+    fields.uuid || fields.password || fields.cipher
+      ? { uuid: fields.uuid, flow: fields.flow, password: fields.password, cipher: fields.cipher }
+      : null;
   const name = (fields.name ?? "").replace(/^["']|["']$/g, "") || `${protocol}://${server}`;
   return {
     node: {
@@ -1596,7 +1613,7 @@ function parseDemoClash(content: string): DemoImportParse {
     }
     if (!inProxies) continue;
     if (/^\S/.test(line)) break;
-    const start = /^\s*-\s*/.exec(line);
+    const start = /^\s*-\s+(?=[A-Za-z0-9_-]+:|[{])/.exec(line);
     if (start) {
       if (current) fieldsList.push(current);
       current = {};
@@ -1650,10 +1667,23 @@ function parseDemoImport(content: string): DemoImportParse {
 
 export function previewProxyImport(content: string): ProxyImportView {
   const parsed = parseDemoImport(content);
-  return {
-    format: parsed.format,
-    entries: [...parsed.nodes.map((node) => node.entry), ...parsed.issues],
-  };
+  const seen = new Set<string>();
+  const entries: ProxyImportEntry[] = [];
+  const duplicates: ProxyImportEntry[] = [];
+  for (const node of parsed.nodes) {
+    if (seen.has(node.identity)) {
+      duplicates.push({
+        ...node.entry,
+        status: "duplicate",
+        code: "duplicate",
+        message: "duplicate node identity",
+      });
+      continue;
+    }
+    seen.add(node.identity);
+    entries.push(node.entry);
+  }
+  return { format: parsed.format, entries: [...entries, ...duplicates, ...parsed.issues] };
 }
 
 export function commitProxyImport(state: DemoState, content: string): ProxyImportView {

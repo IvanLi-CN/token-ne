@@ -138,7 +138,23 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	audi := auditFor(r, action, "upstream", u.ID)
 	audi.Payload, _ = json.Marshal(u)
-	if u.EgressProxyID != nil && !a.ensureBindingPort(w, r, *u.EgressProxyID) {
+	needsPort := create && u.EgressProxyID != nil
+	if !create {
+		reader, ok := a.repo.(interface {
+			Upstream(context.Context, string) (store.Upstream, error)
+		})
+		if !ok {
+			fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
+			return
+		}
+		old, e := reader.Upstream(r.Context(), u.ID)
+		if e != nil {
+			a.egressError(w, r, e)
+			return
+		}
+		needsPort = u.EgressProxyID != nil && (old.EgressProxyID == nil || *old.EgressProxyID != *u.EgressProxyID)
+	}
+	if needsPort && !a.ensureBindingPort(w, r, *u.EgressProxyID) {
 		return
 	}
 	if !create {

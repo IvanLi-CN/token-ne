@@ -106,9 +106,9 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
 
   function closePanel() {
     cancelClose();
-    // Radix restores focus to the trigger on close; skip that focus event so a
-    // hover/Escape close cannot immediately reopen the panel.
-    suppressFocusOpen.current = true;
+    // Escape restores focus to the trigger and needs one swallowed focus event.
+    // Pointer closes prevent focus restoration entirely, so don't arm the flag.
+    suppressFocusOpen.current = !pointerClose.current;
     openRef.current = false;
     pointerOpen.current = false;
     setOpen(false);
@@ -141,6 +141,9 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
           aria-label={`查看 ${subscription.name} 的完整订阅 URL`}
           onPointerEnter={() => openPanel(true)}
           onPointerLeave={scheduleClose}
+          onBlur={() => {
+            suppressFocusOpen.current = false;
+          }}
           onFocus={() => {
             if (suppressFocusOpen.current) {
               suppressFocusOpen.current = false;
@@ -169,7 +172,6 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
           onCloseAutoFocus={(event) => {
             if (pointerClose.current) {
               event.preventDefault();
-              suppressFocusOpen.current = true;
               pointerClose.current = false;
             }
           }}

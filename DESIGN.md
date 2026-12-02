@@ -262,7 +262,7 @@
 ## 测试与证据
 
 - Vitest + Testing Library 覆盖表单校验、空态、错误态和危险操作确认。
-- Playwright 覆盖本地/OIDC 登录、系统设置绑定与测试连接、系统 → 模型（清单、路由、价格）/系统 → 代理/Upstreams/Keys CRUD、请求详情和 Core 切换主路径。
+- Playwright 覆盖本地/OIDC 登录、系统设置绑定与测试连接、系统 → 模型（清单、路由、价格）/Upstreams/Keys CRUD、请求详情和 Core 切换主路径。
 - UI 变更在进入 PR 前按 `ui-visual-evidence` 产出快照，并展示实际页面状态。
 - Vitest 覆盖面板展开/关闭、命令面板、pin 持久化与 reduced-motion 分支；不测试伪造的“行为学习”。
 - 不使用 Storybook 作为第一期交付门槛；组件审查需要时再补故事。

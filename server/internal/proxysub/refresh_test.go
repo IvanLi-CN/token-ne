@@ -43,6 +43,7 @@ func (f *refreshFakeStore) ApplyProxySubscriptionRefresh(_ context.Context, _ st
 	f.auditIDs = append(f.auditIDs, a.ID)
 	f.applied = true
 	f.appliedCount++
+	f.updated, f.success = true, true
 	return store.ProxySubscriptionRefreshResult{Discovered: 1, Added: 1}, nil
 }
 func (f *refreshFakeStore) RecordProxySubscriptionRefresh(_ context.Context, _ string, success bool, _ *string, a store.Audit) error {

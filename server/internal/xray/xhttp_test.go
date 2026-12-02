@@ -90,6 +90,7 @@ func TestRenderXHTTPModeMatrix(t *testing.T) {
 		{"stream-up", `{"network":"xhttp","mode":"stream-up"}`, "stream-up"},
 		{"stream-one", `{"network":"xhttp","mode":"stream-one"}`, "stream-one"},
 		{"uppercase is normalised", `{"network":"XHTTP","mode":"STREAM-UP"}`, "stream-up"},
+		{"whitespace is normalised", `{"network":"xhttp","mode":" STREAM-UP "}`, "stream-up"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

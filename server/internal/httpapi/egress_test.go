@@ -75,13 +75,16 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 		}
 	}
 	if create {
-		if r.exhaust {
-			return store.EgressProxy{}, store.ErrEgressPortExhausted
-		}
 		p.Source = "manual"
 		p.SourceState = "active"
 		if p.Enabled {
+			if r.exhaust {
+				return store.EgressProxy{}, store.ErrEgressPortExhausted
+			}
 			p.InboundPort, p.HasInboundPort = r.freePort(), true
+			if p.InboundPort == 0 {
+				return store.EgressProxy{}, store.ErrEgressPortExhausted
+			}
 		}
 		p.RuntimeState = "pending"
 		p.Created = time.Now().UTC()
@@ -94,7 +97,13 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 		p.Source, p.SourceState = old.Source, old.SourceState
 		p.InboundPort, p.HasInboundPort = old.InboundPort, old.HasInboundPort
 		if p.Enabled && !p.HasInboundPort {
+			if r.exhaust {
+				return store.EgressProxy{}, store.ErrEgressPortExhausted
+			}
 			p.InboundPort, p.HasInboundPort = r.freePort(), true
+			if p.InboundPort == 0 {
+				return store.EgressProxy{}, store.ErrEgressPortExhausted
+			}
 		}
 		p.RuntimeState, p.Created = old.RuntimeState, old.Created
 	}
@@ -395,10 +404,15 @@ func TestEgressProxyConflicts(t *testing.T) {
 	delete(e.repo.upstreams, upstreamID)
 	e.repo.exhaust = true
 	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second"`))
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "port range is exhausted") {
-		t.Fatalf("port exhaustion: %d %s", w.Code, w.Body.String())
+	if w.Code != 201 {
+		t.Fatalf("disabled create with exhausted range: %d %s", w.Code, w.Body.String())
 	}
-	contract(t, "/api/egress-proxies", "POST", w)
+	secondID := strings.Split(strings.Split(w.Body.String(), `"id":"`)[1], `"`)[0]
+	w = request(e.h, e.cfg, e.cookie, "PUT", "/api/egress-proxies/"+secondID, `{"name":"second","protocol":"socks5","server":"proxy.example.com","port":1080,"enabled":true}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "port range is exhausted") {
+		t.Fatalf("port exhaustion on enable: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/egress-proxies/{proxy_id}", "PUT", w)
 }
 
 // xhttpEgressBody wraps a transport object in a VLESS profile, because XHTTP is

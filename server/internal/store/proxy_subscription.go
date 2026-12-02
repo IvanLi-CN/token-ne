@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
@@ -142,6 +143,9 @@ where p.subscription_id=$1`, id).Scan(&bound); err != nil {
 			return &FieldError{Path: "subscription_id", Reason: "an imported profile is still bound by an upstream", Kind: ErrConflict}
 		}
 		if _, err := tx.Exec(ctx, "delete from egress_proxies where subscription_id=$1", id); err != nil {
+			if errors.Is(normalize(err), ErrReference) {
+				return &FieldError{Path: "subscription_id", Reason: "an imported profile is still bound by an upstream", Kind: ErrConflict}
+			}
 			return err
 		}
 		tag, err := tx.Exec(ctx, "delete from proxy_subscriptions where id=$1", id)

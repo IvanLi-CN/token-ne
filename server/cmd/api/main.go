@@ -181,6 +181,9 @@ func main() {
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return serviceCtx
+		},
 	}
 	metrics := &http.Server{
 		Addr:              cfg.MetricsListen,

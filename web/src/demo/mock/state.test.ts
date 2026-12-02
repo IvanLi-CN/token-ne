@@ -247,9 +247,9 @@ describe("proxy import identity", () => {
       "vless://demo-scene@one.demo-scene.invalid:443?type=ws&path=%2Fray#demo-scene-node",
       "vless://demo-scene@one.demo-scene.invalid:443?type=ws&path=%2Fray#demo-scene-alias",
     ].join("\n");
-    expect(previewProxyImport(content).entries.every((entry) => entry.status === "valid")).toBe(
-      true,
-    );
+    const preview = previewProxyImport(content);
+    expect(preview.entries.filter((entry) => entry.status === "valid")).toHaveLength(1);
+    expect(preview.entries.filter((entry) => entry.status === "duplicate")).toHaveLength(1);
 
     const first = commitProxyImport(state, content);
     expect(first).toMatchObject({ imported: 1, skipped: 1, rejected: 0 });
