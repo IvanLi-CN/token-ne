@@ -165,7 +165,8 @@ sequenceDiagram
 提交后：
 
 - 上游断开、空闲超时、客户端断开都只记录终态；不再尝试其他上游。
-- 客户端断开时取消上游请求，记录 `client_disconnected`。
+- 客户端在上游终态事件之前断开时，取消上游请求并记录 `client_disconnected`。
+- 上游已发出终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`）后客户端再关闭，记为 `success`：`response.incomplete` 表示上游已结束但响应不完整，`[DONE]` 为终态且上游未报告 usage 时用量为空；此时只剩连接收尾，不视为断开。
 - 已提交的流不会因为 Caddy 配置重载而中断。
 - 绑定出站代理时，core 到上游的箭头实际经 Xray SOCKS5 隧道；提交前代理连接失败按可重试连接错误处理，提交后中断按 `aborted` 或 `upstream_stream_error` 记录。
 
@@ -278,6 +279,13 @@ core/src/
 - responses：`response.output_text.delta`、`response.reasoning_summary_text.delta`、`response.function_call_arguments.delta`。
 - images：`image_generation.partial_image`、`image_generation.completed`、`image_edit.partial_image`、`image_edit.completed`；`response.image_generation_call.*` 同样视为语义增量。
 - 角色、元数据、空 delta、keepalive 和 `response.created` 不算。
+
+终态事件：
+
+- chat：`usage` 非空的最终 usage 块（`choices` 为空数组），或收到 `[DONE]` 哨兵。`finish_reason` 只表示单个 choice 结束，不作为终态：`n > 1` 时其他 choice 仍在生成，且最终 usage 块在最后一个 `finish_reason` 之后。
+- responses：`response.completed`、`response.incomplete`。
+- images：暂不判定终态。一次流可能包含多个逐图 `completed` 事件，扫描器不知道请求的 `n`，因此这类关闭仍按未完成处理。
+- 终态事件之后可能只剩 `[DONE]` 哨兵（当终态是 chat 的最终 usage 块时）或连接收尾；此时客户端关闭连接不再记为 `client_disconnected`。
 
 用量提取：
 
@@ -673,7 +681,7 @@ $CORE_STATE_DIR/
 | `upstream_http_error` | 上游返回非 2xx HTTP 状态 |
 | `upstream_stream_error` | 已返回 2xx，但 SSE 出现错误事件 |
 | `local_validation_error` | 本地请求/配置校验失败 |
-| `client_disconnected` | 客户端提前断开 |
+| `client_disconnected` | 客户端在上游终态事件之前提前断开 |
 | `aborted` | 请求被取消或关闭 |
 | `unknown` | 无法归类的失败 |
 
