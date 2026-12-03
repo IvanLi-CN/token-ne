@@ -202,7 +202,7 @@ returning j.id,j.force,j.from_at`, modelID)
 				if carriedForce {
 					jobForce = true
 				}
-				if from != nil && carriedFrom != nil && carriedFrom.Before(*jobFrom) {
+				if carriedFrom != nil && (jobFrom == nil || carriedFrom.Before(*jobFrom)) {
 					jobFrom = carriedFrom
 				}
 				cancelled = append(cancelled, id)
@@ -233,7 +233,7 @@ where b.origin='auto' and j.model_id=$1 and j.status='running'`, modelID).Scan(&
 			if runningForce {
 				jobForce = true
 			}
-			if from != nil && runningFrom != nil && runningFrom.Before(*jobFrom) {
+			if runningFrom != nil && (jobFrom == nil || runningFrom.Before(*jobFrom)) {
 				jobFrom = runningFrom
 			}
 			if jobForce != force || (jobFrom != nil && (from == nil || jobFrom.Before(*from))) {
@@ -335,27 +335,90 @@ func (s *Store) RecalcBatches(ctx context.Context) ([]RecalcBatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	ids := []string{}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		ids = append(ids, id)
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return nil, err
 	}
-	rows.Close()
+	if len(ids) == 0 {
+		return []RecalcBatch{}, nil
+	}
 	out := make([]RecalcBatch, 0, len(ids))
-	for _, id := range ids {
-		b, err := s.RecalcBatch(ctx, id)
+	byID := make(map[string]*RecalcBatch, len(ids))
+	brows, err := s.Pool.Query(ctx, "select "+recalcBatchColumns+" from pricing_recalc_batches where id=any($1::uuid[]) order by created_at desc", ids)
+	if err != nil {
+		return nil, err
+	}
+	for brows.Next() {
+		b, err := scanRecalcBatch(brows)
 		if err != nil {
+			brows.Close()
 			return nil, err
 		}
 		out = append(out, b)
+		byID[b.ID] = &out[len(out)-1]
+	}
+	brows.Close()
+	if err := brows.Err(); err != nil {
+		return nil, err
+	}
+	jobIDs := []string{}
+	jrows, err := s.Pool.Query(ctx, "select "+recalcJobColumns+" from pricing_recalc_jobs where batch_id=any($1::uuid[]) order by created_at,model_id", ids)
+	if err != nil {
+		return nil, err
+	}
+	for jrows.Next() {
+		j, err := scanRecalcJob(jrows)
+		if err != nil {
+			jrows.Close()
+			return nil, err
+		}
+		if b := byID[j.BatchID]; b != nil {
+			b.Jobs = append(b.Jobs, j)
+			jobIDs = append(jobIDs, j.ID)
+		}
+	}
+	jrows.Close()
+	if err := jrows.Err(); err != nil {
+		return nil, err
+	}
+	if len(jobIDs) == 0 {
+		return out, nil
+	}
+	jobsByID := make(map[string]*RecalcJob, len(jobIDs))
+	for bi := range out {
+		for ji := range out[bi].Jobs {
+			jobsByID[out[bi].Jobs[ji].ID] = &out[bi].Jobs[ji]
+		}
+	}
+	srows, err := s.Pool.Query(ctx, `select id::text,job_id::text,seq,valid_from,valid_to,price_revision_id::text,status,
+scanned,updated,skipped,unknown,error,started_at,finished_at
+from pricing_recalc_segments where job_id=any($1::uuid[]) order by job_id,seq`, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	for srows.Next() {
+		var seg RecalcSegment
+		if err := srows.Scan(&seg.ID, &seg.JobID, &seg.Seq, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID, &seg.Status,
+			&seg.Scanned, &seg.Updated, &seg.Skipped, &seg.Unknown, &seg.Error, &seg.StartedAt, &seg.FinishedAt); err != nil {
+			srows.Close()
+			return nil, err
+		}
+		if j := jobsByID[seg.JobID]; j != nil {
+			j.Segments = append(j.Segments, seg)
+		}
+	}
+	srows.Close()
+	if err := srows.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -431,7 +494,9 @@ where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID)
 			}
 			return ErrRecalcTerminal
 		}
-		if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='queued',updated_at=now() where id=$1`, batchID); err != nil {
+		if _, err := tx.Exec(ctx, `update pricing_recalc_batches b set status=case
+  when exists(select 1 from pricing_recalc_jobs j where j.batch_id=b.id and j.status='running') then 'running'
+  else 'queued' end,updated_at=now() where id=$1`, batchID); err != nil {
 			return normalize(err)
 		}
 		out, err = readRecalcBatch(ctx, tx, batchID)
@@ -648,10 +713,7 @@ func (s *Store) failRecalcJob(ctx context.Context, job RecalcJob, cause error) e
 		return cause
 	}
 	finishCtx := context.WithoutCancel(ctx)
-	message := cause.Error()
-	if len(message) > 500 {
-		message = message[:500]
-	}
+	message := truncateRunes(cause.Error(), 500)
 	target := job.ID
 	audit := Audit{
 		Actor: "system", Action: "pricing.recalc.job.failed", TargetType: "pricing_recalc_job",

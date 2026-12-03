@@ -1177,7 +1177,7 @@ func immediateInputs(raw []TimelineSegment, now time.Time, b Billing, locked boo
 		}
 	}
 	end := futureStart
-	if end == nil {
+	if currentEnd != nil && (end == nil || currentEnd.Before(*end)) {
 		end = currentEnd
 	}
 	out = append(out, TimelineSegmentInput{ValidFrom: now, ValidTo: end, Locked: locked, Billing: b})

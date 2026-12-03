@@ -1151,9 +1151,7 @@ function mergeBilling(current: Billing, patch?: Partial<Billing>): Billing {
 export function createModel(state: DemoState, input: ModelInput): Model {
   const at = Date.now();
   const now = new Date(at).toISOString();
-  const start = new Date(at);
-  start.setMinutes(0, 0, 0);
-  const validFrom = start.toISOString();
+  const validFrom = now;
   const revision = `${fixturePrefix}-price-revision-${input.model_id}`;
   const model: Model = {
     ...input,
@@ -1193,7 +1191,7 @@ export function createModel(state: DemoState, input: ModelInput): Model {
       .filter((segment) => Date.parse(segment.valid_from) < cutoff)
       .map((segment) => {
         const end = segment.valid_to ? Date.parse(segment.valid_to) : Number.POSITIVE_INFINITY;
-        return end > cutoff ? { ...segment, valid_to: validFrom } : segment;
+        return { ...segment, locked: false, valid_to: end > cutoff ? validFrom : segment.valid_to };
       });
     const timeline = {
       ...retained,

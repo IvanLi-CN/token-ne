@@ -888,7 +888,7 @@ const routes: Route[] = [
           source_id: (source_id as string | null | undefined) ?? null,
           locked: Boolean(locked),
           price_revision_id: String(currentFields.price_revision_id),
-          revision_created_at: String(currentFields.valid_from),
+          revision_created_at: updatedAt,
           updated_at: updatedAt,
           pricing_version: nextTimeline.pricing_version,
           effective_from: String(currentFields.valid_from),

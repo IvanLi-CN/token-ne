@@ -252,13 +252,13 @@ func (s *Store) UsageOverview(ctx context.Context, r UsageRange) (UsageOverview,
 	var v UsageOverview
 	where, args := r.window(1)
 	err := s.Pool.QueryRow(ctx, `select `+usageTotals+`,
- percentile_disc(0.95) within group (order by duration_ms) filter (where source='gateway'),
- percentile_disc(0.95) within group (order by ttft_ms) filter (where source='gateway'),
- percentile_disc(0.5) within group (order by duration_ms) filter (where source='gateway'),
- count(duration_ms) filter (where source='gateway'),
- percentile_disc(0.5) within group (order by ttft_ms) filter (where source='gateway'),
- count(ttft_ms) filter (where source='gateway'),
- avg(ttft_ms) filter (where source='gateway')::float8,
+ percentile_disc(0.95) within group (order by duration_ms),
+ percentile_disc(0.95) within group (order by ttft_ms),
+ percentile_disc(0.5) within group (order by duration_ms),
+ count(duration_ms),
+ percentile_disc(0.5) within group (order by ttft_ms),
+ count(ttft_ms),
+ avg(ttft_ms)::float8,
  avg(attempt_count) filter (where source='gateway')::float8
  from usage_events where `+where, args...).Scan(
 		append(v.fields(), &v.P95Latency, &v.P95TTFT, &v.P50Latency, &v.LatencySamples, &v.P50TTFT, &v.TTFTSamples,

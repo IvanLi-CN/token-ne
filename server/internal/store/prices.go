@@ -242,8 +242,8 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 		lockChanged := m.BillingLocked != nil && desiredLocked != baselineLocked
 		changed := priceChanged || lockChanged
 		gateLocked := baselineLocked
-		if compatLocked && (current == nil || (compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom))) {
-			gateLocked = true
+		if current == nil || (compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom)) {
+			gateLocked = compatLocked
 		}
 		if gateLocked && changed && !boolean(m.ConfirmLocked) {
 			return Model{}, ErrPriceProfileLocked
@@ -469,9 +469,10 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		if compatErr == nil && found && currentSeg != nil && compatRevision != currentSeg.PriceRevisionID && compatUpdated.After(currentSeg.ValidFrom) {
 			// A legacy writer made the compatibility row newer than the timeline.
 			// Enforce the lock the read paths display, not the older segment.
-			if compatLocked {
-				gateLocked = true
-			}
+			gateLocked = compatLocked
+		}
+		if compatErr == nil && currentSeg == nil {
+			gateLocked = compatLocked
 		}
 		if gateLocked && changed && !confirm {
 			return ErrPriceProfileLocked
@@ -573,6 +574,8 @@ from model_prices mp join price_revisions r on r.id=mp.price_revision_id
 where mp.model_id=$1 and mp.upstream_id=$2`, modelID, upstreamID).Scan(&source, &sourceID, &revision, &locked, &created, &updated); err == nil {
 			p.Source, p.SourceID, p.PriceRevisionID = source, sourceID, revision
 			p.Locked, p.RevisionCreatedAt, p.UpdatedAt = locked, created, updated
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return p, normalize(err)
 		}
 		return p, nil
 	}

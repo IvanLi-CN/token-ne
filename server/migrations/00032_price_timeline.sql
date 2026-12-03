@@ -96,6 +96,9 @@ create index pricing_recalc_jobs_queue
 create index pricing_recalc_jobs_batch
   on pricing_recalc_jobs (batch_id, status);
 
+create index pricing_recalc_jobs_model
+  on pricing_recalc_jobs (model_id, status);
+
 create table pricing_recalc_segments (
   id uuid primary key,
   job_id uuid not null references pricing_recalc_jobs(id) on delete cascade,

@@ -5232,6 +5232,7 @@ components:
         expected_version:
           type: integer
           minimum: 1
+          description: 读取时间轴时的 `version`；与当前版本不一致返回 409 price_timeline_conflict。
         reason:
           type: string
           maxLength: 200

@@ -384,7 +384,7 @@ function TimelineStrip({
         style={{ left: `${pct(now)}%` }}
         title="现在"
       />
-      {visible.map(({ seg, index }, order) => {
+      {visible.map(({ seg, index }) => {
         const blockStart = Math.max(ms(seg.valid_from) ?? windowStart, windowStart);
         const blockEnd = Math.min(segmentEnd(segments, index, windowEnd), windowEnd);
         const left = pct(blockStart);
@@ -398,8 +398,8 @@ function TimelineStrip({
             style={{
               left: `${left}%`,
               width: `${width}%`,
-              borderColor: `var(--series-${(order % 5) + 1})`,
-              backgroundColor: `color-mix(in srgb, var(--series-${(order % 5) + 1}) 32%, var(--surface))`,
+              borderColor: `var(--series-${(index % 5) + 1})`,
+              backgroundColor: `color-mix(in srgb, var(--series-${(index % 5) + 1}) 32%, var(--surface))`,
               outline: selected === index ? "2px solid var(--accent)" : undefined,
               outlineOffset: 1,
             }}
@@ -552,8 +552,9 @@ export function PriceTimelineDrawer({
     });
     if (changed.length === 0) return "影响整个时间轴。";
     const start = changed[0];
-    if (start === undefined) return "影响整个时间轴。";
-    const end = starts.find((candidate) => start !== undefined && candidate > start);
+    const last = changed[changed.length - 1];
+    if (start === undefined || last === undefined) return "影响整个时间轴。";
+    const end = starts.find((candidate) => candidate > last);
     return `影响区间：${formatHour(iso(start))} 至 ${end ? formatHour(iso(end)) : "开放"}。`;
   })();
 
