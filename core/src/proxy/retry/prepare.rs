@@ -1,0 +1,223 @@
+//! Per-attempt preparation: body rewrite, observation facts and upstream send.
+
+use super::setup::Session;
+use crate::{
+    config::{EgressProxy, ErrorClass},
+    proxy::{
+        attempt::{self, Failure, Route, UpstreamResponse},
+        body::{BodyError, PreparedBody},
+        commit::Observation,
+        conversion::{self, Direction},
+        egress,
+        routing::{self, Candidate},
+    },
+    server::api_error,
+};
+use axum::{http::StatusCode, response::Response};
+use std::time::Duration;
+use tokio::time::Instant;
+
+pub(super) struct Attempt<'a> {
+    pub(super) candidate: Candidate<'a>,
+    pub(super) conversion: Option<Direction>,
+    pub(super) path: String,
+    pub(super) prepared: PreparedBody,
+    pub(super) probe: Option<&'a EgressProxy>,
+    pub(super) first_byte: Duration,
+    pub(super) idle: Duration,
+    pub(super) started: Instant,
+}
+
+impl<'a> Session<'a> {
+    pub(super) async fn prepare(
+        &mut self,
+        candidate: Candidate<'a>,
+        observation: &mut Observation,
+    ) -> Result<Attempt<'a>, Box<Response>> {
+        let path = self.parts.uri.path();
+        let mapped = routing::effective_model_name(self.model, candidate.capability);
+        let conversion = candidate
+            .upstream
+            .wire_protocol
+            .and_then(|protocol| conversion::direction(self.endpoint, protocol));
+        let upstream_chat = match conversion {
+            Some(Direction::ResponsesToChat) => true,
+            Some(Direction::ChatToResponses) => false,
+            None => path == "/v1/chat/completions",
+        };
+        let inject_usage =
+            !self.image && upstream_chat && self.config.features.stream_usage_injection;
+        let prepared = match self
+            .body
+            .prepare_for_attempt(
+                mapped,
+                inject_usage,
+                conversion,
+                path,
+                candidate.upstream.request_compression_algorithm,
+                self.config.request_compression_level,
+            )
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(BodyError::Conversion(param)) => {
+                observation.fail(ErrorClass::LocalValidationError);
+                return Err(Box::new(super::conversion_error(param)));
+            }
+            Err(_) => {
+                observation.fail(ErrorClass::LocalValidationError);
+                return Err(Box::new(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                )));
+            }
+        };
+        let target_path = prepared.path.clone();
+        observation.facts.conversion = conversion.map(|conversion| conversion.id().to_owned());
+        observation.facts.attempts += 1;
+        observation.facts.request_bytes_decoded = Some(prepared.decoded_len as u64);
+        observation.facts.request_bytes_upstream = Some(prepared.upstream_len() as u64);
+        observation.facts.request_content_encoding_upstream =
+            Some(prepared.encoding.as_str().to_owned());
+        observation.facts.request_compression_algorithm = Some(
+            candidate
+                .upstream
+                .request_compression_algorithm
+                .as_str()
+                .to_owned(),
+        );
+        observation.facts.request_compression_mode = Some(prepared.mode.to_owned());
+        observation.facts.request_compression_level = prepared.level.map(str::to_owned);
+        observation.facts.request_body_rewritten = Some(prepared.rewritten);
+        let live_request = (
+            prepared.decoded_len as u64,
+            prepared.upstream_len() as u64,
+            prepared.encoding.as_str().to_owned(),
+            prepared.mode.to_owned(),
+            prepared.level.map(str::to_owned),
+            prepared.rewritten,
+            self.body.encoding.as_str().to_owned(),
+            observation.facts.request_bytes as u64,
+        );
+        let configured = candidate
+            .upstream
+            .request_compression_algorithm
+            .as_str()
+            .to_owned();
+        observation.live_update(move |record| {
+            record.request_bytes_decoded = Some(live_request.0);
+            record.request_bytes_upstream = Some(live_request.1);
+            record.request_content_encoding_upstream = Some(live_request.2.clone());
+            record.request_content_encoding_downstream = Some(live_request.6.clone());
+            record.request_compression_algorithm = Some(configured.clone());
+            record.request_compression_mode = Some(live_request.3.clone());
+            record.request_compression_level = live_request.4.clone();
+            record.request_body_rewritten = Some(live_request.5);
+            record.request_bytes_downstream = Some(live_request.7);
+        });
+        observation.facts.upstream_id = Some(candidate.upstream.id.clone());
+        // 出口归因在尝试开始时确定：终态只记录产生它的那次尝试的出口。
+        let probe = egress::binding(self.config, candidate.upstream);
+        observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
+        observation.facts.upstream_model = Some(mapped.to_owned());
+        observation.facts.attempt_ttfb = None;
+        observation.facts.attempt_duration = None;
+        // 终态事实只描述产生它的那次尝试；重试前清空上一尝试的响应观测。
+        observation.facts.response_bytes = 0;
+        observation.facts.response_bytes_upstream = None;
+        observation.facts.response_bytes_decoded = None;
+        observation.facts.response_content_encoding_upstream = None;
+        observation.facts.response_content_encoding_downstream = None;
+        observation.facts.response_compression_mode = None;
+        let live_state = (
+            observation.facts.attempts,
+            observation.facts.upstream_id.clone(),
+            observation.facts.upstream_model.clone(),
+            observation.facts.egress_proxy_id.clone(),
+        );
+        observation.live_update(move |record| {
+            record.phase = crate::live::Phase::Requesting;
+            record.attempt_count = live_state.0;
+            record.upstream_id = live_state.1;
+            record.upstream_model = live_state.2;
+            record.egress_mode = Some(
+                if live_state.3.is_some() {
+                    "proxy"
+                } else {
+                    "direct"
+                }
+                .into(),
+            );
+            record.egress_proxy_id = live_state.3;
+            record.response_bytes = 0;
+            record.response_bytes_downstream = Some(0);
+            record.response_bytes_upstream = None;
+            record.response_bytes_decoded = None;
+            record.response_content_encoding_upstream = None;
+            record.response_content_encoding_downstream = None;
+            record.response_compression_mode = None;
+            record.error_class = None;
+        });
+        let started = Instant::now();
+        observation.attempt_started = Some(started);
+        // 生图端点使用配置的生图超时，其余端点沿用上游自己的超时。
+        let (first_byte, idle) = if self.image {
+            (
+                Duration::from_millis(self.config.limits.image_first_byte_timeout_ms),
+                Duration::from_millis(self.config.limits.image_idle_timeout_ms),
+            )
+        } else {
+            (
+                Duration::from_millis(candidate.upstream.first_byte_timeout_ms.unwrap_or(90_000)),
+                Duration::from_millis(candidate.upstream.idle_timeout_ms.unwrap_or(300_000)),
+            )
+        };
+        Ok(Attempt {
+            candidate,
+            conversion,
+            path: target_path,
+            prepared,
+            probe,
+            first_byte,
+            idle,
+            started,
+        })
+    }
+
+    pub(super) async fn exchange(
+        &self,
+        attempt: Attempt<'a>,
+        observation: &mut Observation,
+    ) -> (Option<UpstreamResponse>, Option<Failure>) {
+        let request_id = self
+            .parts
+            .headers
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        match attempt::send(attempt::SendRequest {
+            route: Route {
+                upstream: attempt.candidate.upstream,
+                proxy: attempt.probe,
+            },
+            options: self.options,
+            path: attempt.path.as_str(),
+            query: self.parts.uri.query(),
+            incoming: &self.parts.headers,
+            request_id,
+            body: attempt.prepared,
+            deadline: self.deadline,
+            first_byte: attempt.first_byte,
+            idle: attempt.idle,
+        })
+        .await
+        {
+            Ok(received) => {
+                observation.facts.attempt_ttfb = Some(attempt.started.elapsed());
+                let classification = super::classify_response(&received, &self.config.retry);
+                (Some(received), classification)
+            }
+            Err(failure) => (None, Some(failure)),
+        }
+    }
+}

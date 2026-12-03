@@ -1,14 +1,18 @@
+mod deliver;
+mod prepare;
+mod setup;
+
+use self::deliver::{AfterFailure, Delivery};
+use self::setup::Session;
 use super::{
-    attempt::{self, Failure, PROTOCOL_ERROR, Route, UpstreamResponse},
-    body::{BodyError, ProxyBody},
-    commit::{self, ForwardingFacts, ForwardingObserver, Gate, Kind, Observation, Outcome},
-    conversion::{self, Direction},
-    egress,
-    routing::{self, Candidate},
+    attempt::{self, Failure, PROTOCOL_ERROR, UpstreamResponse},
+    body::ProxyBody,
+    commit::{self, ForwardingObserver, Observation},
+    routing::Candidate,
 };
 use crate::{
     config::{Config, ErrorClass, Model, Retry, RewriteResponse, StatusRewrite, ValidationOptions},
-    live::{ActiveGuard, Phase},
+    live::ActiveGuard,
     server::api_error,
 };
 use axum::{
@@ -21,7 +25,7 @@ use std::{
     mem::discriminant,
     time::{Duration, SystemTime},
 };
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 pub(crate) struct ForwardRequest<'a> {
     pub parts: Parts,
@@ -47,400 +51,67 @@ pub(crate) struct ForwardRequest<'a> {
 }
 
 pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
-    let ForwardRequest {
-        parts,
-        mut body,
-        config,
-        options,
-        model,
-        key_id,
-        candidates,
-        started,
-        observer,
-        prompt_cache_key,
-        affinity,
-        affinity_eligible,
-        live,
-        image,
-    } = request;
-    let request_id = parts
-        .headers
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    let path = parts.uri.path();
-    let affinity_source = affinity
-        .as_ref()
-        .map(|selection| selection.source)
-        .or_else(|| {
-            (affinity_eligible && !config.features.conversation_affinity)
-                .then_some(crate::affinity::Source::Disabled)
-        });
-    let affinity_target = affinity
-        .as_ref()
-        .and_then(|selection| selection.target_upstream_id.clone());
-    let hard_affinity = affinity.as_ref().is_some_and(|selection| selection.hard);
-    let mut observation = Observation {
-        facts: ForwardingFacts {
-            request_id: request_id.to_owned(),
-            downstream_key_id: key_id.to_owned(),
-            prompt_cache_key,
-            endpoint: path.to_owned(),
-            requested_model: body.model().to_owned(),
-            resolved_model: Some(model.model_id.clone()),
-            upstream_id: None,
-            egress_proxy_id: None,
-            upstream_model: None,
-            stream: body.stream(),
-            attempts: 0,
-            status: None,
-            status_rewritten_from: None,
-            request_bytes: body.len(),
-            request_bytes_decoded: Some(body.decoded_len() as u64),
-            request_bytes_upstream: None,
-            request_content_encoding_downstream: Some(body.encoding.as_str().to_owned()),
-            request_content_encoding_upstream: None,
-            request_compression_algorithm: None,
-            request_compression_mode: None,
-            request_compression_level: None,
-            request_body_rewritten: None,
-            response_bytes: 0,
-            affinity_epoch: affinity.as_ref().map(|selection| selection.epoch),
-            affinity_generation: affinity
-                .as_ref()
-                .and_then(|selection| selection.exact_generation),
-            affinity_source,
-            affinity_upstream_id: affinity_target,
-            response_bytes_upstream: None,
-            response_bytes_decoded: None,
-            response_content_encoding_upstream: None,
-            response_content_encoding_downstream: None,
-            response_compression_mode: None,
-            attempt_ttfb: None,
-            attempt_duration: None,
-            ttft: None,
-            duration: Duration::ZERO,
-            usage: None,
-            conversion: None,
-            outcome: Outcome::Success,
-            error_class: None,
-            error_code: None,
-            error_message: None,
-        },
-        started,
-        attempt_started: None,
-        observer,
-        live: Some(live),
-    };
-    let deadline = started + Duration::from_millis(config.limits.request_max_duration_ms);
-    let endpoint = routing::Endpoint::of(path);
-    let opt_out = parts
-        .headers
-        .get("x-token-ne-no-status-rewrite")
-        .is_some_and(|v| v == "1");
-    let mut seen_upstreams: Vec<&str> = Vec::new();
-    // 生图请求只允许一次上游尝试；人工 fallback/manual_seed 同样是硬约束。
-    let attempts = if image || hard_affinity {
-        1
-    } else {
-        config.retry.max_attempts.min(3) as usize
-    };
-    let candidates = candidates
-        .into_iter()
-        .filter(|candidate: &Candidate<'_>| {
-            if seen_upstreams.contains(&candidate.upstream.id.as_str()) {
-                false
-            } else {
-                seen_upstreams.push(&candidate.upstream.id);
-                true
-            }
-        })
-        .take(attempts)
-        .collect::<Vec<_>>();
-    let mut candidates = candidates.into_iter().peekable();
+    let (session, observation) = Session::setup(request);
+    session.run(observation).await
+}
 
-    let mut response = loop {
-        let Some(candidate) = candidates.next() else {
-            observation.fail(ErrorClass::LocalValidationError);
-            break api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
-        };
-        if Instant::now() >= deadline {
-            let failure = Failure::deadline();
-            observation.fail(failure.class);
-            break api_error(failure.status, failure.code);
-        }
-        let mapped = routing::effective_model_name(model, candidate.capability);
-        let conversion = candidate
-            .upstream
-            .wire_protocol
-            .and_then(|protocol| conversion::direction(endpoint, protocol));
-        let upstream_chat = match conversion {
-            Some(Direction::ResponsesToChat) => true,
-            Some(Direction::ChatToResponses) => false,
-            None => path == "/v1/chat/completions",
-        };
-        let inject_usage = !image && upstream_chat && config.features.stream_usage_injection;
-        let prepared = match body
-            .prepare_for_attempt(
-                mapped,
-                inject_usage,
-                conversion,
-                path,
-                candidate.upstream.request_compression_algorithm,
-                config.request_compression_level,
-            )
-            .await
-        {
-            Ok(prepared) => prepared,
-            Err(BodyError::Conversion(param)) => {
+/// 按顺序推进：候选准备 → 单次尝试 → 失败结算 → 响应提交。
+impl<'a> Session<'a> {
+    async fn run(mut self, mut observation: Observation) -> Response {
+        let mut response = loop {
+            let Some(candidate) = self.candidates.next() else {
                 observation.fail(ErrorClass::LocalValidationError);
-                break conversion_error(param);
+                break api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
+            };
+            if Instant::now() >= self.deadline {
+                let failure = Failure::deadline();
+                observation.fail(failure.class);
+                break api_error(failure.status, failure.code);
             }
-            Err(_) => {
-                observation.fail(ErrorClass::LocalValidationError);
-                break api_error(StatusCode::BAD_REQUEST, "invalid_request");
-            }
-        };
-        let target_path = prepared.path.clone();
-        observation.facts.conversion = conversion.map(|conversion| conversion.id().to_owned());
-        observation.facts.attempts += 1;
-        observation.facts.request_bytes_decoded = Some(prepared.decoded_len as u64);
-        observation.facts.request_bytes_upstream = Some(prepared.upstream_len() as u64);
-        observation.facts.request_content_encoding_upstream =
-            Some(prepared.encoding.as_str().to_owned());
-        observation.facts.request_compression_algorithm = Some(
-            candidate
-                .upstream
-                .request_compression_algorithm
-                .as_str()
-                .to_owned(),
-        );
-        observation.facts.request_compression_mode = Some(prepared.mode.to_owned());
-        observation.facts.request_compression_level = prepared.level.map(str::to_owned);
-        observation.facts.request_body_rewritten = Some(prepared.rewritten);
-        let live_request = (
-            prepared.decoded_len as u64,
-            prepared.upstream_len() as u64,
-            prepared.encoding.as_str().to_owned(),
-            prepared.mode.to_owned(),
-            prepared.level.map(str::to_owned),
-            prepared.rewritten,
-            body.encoding.as_str().to_owned(),
-            observation.facts.request_bytes as u64,
-        );
-        let configured = candidate
-            .upstream
-            .request_compression_algorithm
-            .as_str()
-            .to_owned();
-        observation.live_update(move |record| {
-            record.request_bytes_decoded = Some(live_request.0);
-            record.request_bytes_upstream = Some(live_request.1);
-            record.request_content_encoding_upstream = Some(live_request.2.clone());
-            record.request_content_encoding_downstream = Some(live_request.6.clone());
-            record.request_compression_algorithm = Some(configured.clone());
-            record.request_compression_mode = Some(live_request.3.clone());
-            record.request_compression_level = live_request.4.clone();
-            record.request_body_rewritten = Some(live_request.5);
-            record.request_bytes_downstream = Some(live_request.7);
-        });
-        observation.facts.upstream_id = Some(candidate.upstream.id.clone());
-        // 出口归因在尝试开始时确定：终态只记录产生它的那次尝试的出口。
-        let probe = egress::binding(config, candidate.upstream);
-        observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
-        observation.facts.upstream_model = Some(mapped.to_owned());
-        observation.facts.attempt_ttfb = None;
-        observation.facts.attempt_duration = None;
-        // 终态事实只描述产生它的那次尝试；重试前清空上一尝试的响应观测。
-        observation.facts.response_bytes = 0;
-        observation.facts.response_bytes_upstream = None;
-        observation.facts.response_bytes_decoded = None;
-        observation.facts.response_content_encoding_upstream = None;
-        observation.facts.response_content_encoding_downstream = None;
-        observation.facts.response_compression_mode = None;
-        let live_state = (
-            observation.facts.attempts,
-            observation.facts.upstream_id.clone(),
-            observation.facts.upstream_model.clone(),
-            observation.facts.egress_proxy_id.clone(),
-        );
-        observation.live_update(move |record| {
-            record.phase = Phase::Requesting;
-            record.attempt_count = live_state.0;
-            record.upstream_id = live_state.1;
-            record.upstream_model = live_state.2;
-            record.egress_mode = Some(
-                if live_state.3.is_some() {
-                    "proxy"
-                } else {
-                    "direct"
-                }
-                .into(),
-            );
-            record.egress_proxy_id = live_state.3;
-            record.response_bytes = 0;
-            record.response_bytes_downstream = Some(0);
-            record.response_bytes_upstream = None;
-            record.response_bytes_decoded = None;
-            record.response_content_encoding_upstream = None;
-            record.response_content_encoding_downstream = None;
-            record.response_compression_mode = None;
-            record.error_class = None;
-        });
-        let attempt_started = Instant::now();
-        observation.attempt_started = Some(attempt_started);
-        // 生图端点使用配置的生图超时，其余端点沿用上游自己的超时。
-        let (first_byte, idle) = if image {
-            (
-                Duration::from_millis(config.limits.image_first_byte_timeout_ms),
-                Duration::from_millis(config.limits.image_idle_timeout_ms),
-            )
-        } else {
-            (
-                Duration::from_millis(candidate.upstream.first_byte_timeout_ms.unwrap_or(90_000)),
-                Duration::from_millis(candidate.upstream.idle_timeout_ms.unwrap_or(300_000)),
-            )
-        };
-        let mut upstream = None;
-        let failure = match attempt::send(attempt::SendRequest {
-            route: Route {
-                upstream: candidate.upstream,
-                proxy: probe,
-            },
-            options,
-            path: target_path.as_str(),
-            query: parts.uri.query(),
-            incoming: &parts.headers,
-            request_id,
-            body: prepared,
-            deadline,
-            first_byte,
-            idle,
-        })
-        .await
-        {
-            Ok(received) => {
-                observation.facts.attempt_ttfb = Some(attempt_started.elapsed());
-                let classification = classify_response(&received, &config.retry);
-                upstream = Some(received);
-                classification
-            }
-            Err(failure) => Some(failure),
-        };
-        if let Some(failure) = failure {
-            let status = upstream.as_ref().map(|r| r.status);
-            let retry_after = upstream
-                .as_ref()
-                .and_then(|r| r.headers.get(axum::http::header::RETRY_AFTER))
-                .cloned();
-            if !image
-                && failure.retry
-                && candidates.peek().is_some()
-                && let Some(at) = retry_at(
-                    &config.retry,
-                    observation.facts.attempts,
-                    retry_after.as_ref(),
-                    deadline,
-                )
-            {
-                mark_affinity_retry(&mut observation, status.map(|s| s.as_u16()));
-                drop(upstream);
-                sleep_until(at).await;
-                continue;
-            }
-            if let Some(response) = terminal_failure(
-                &failure,
-                status,
-                retry_after.as_ref(),
-                config,
-                opt_out,
-                &mut observation,
-            ) {
-                break response;
-            }
-        }
-
-        let received = upstream.expect("retry-exhausted HTTP responses retain their body");
-        let status = received.status;
-        let retry_after = received
-            .headers
-            .get(axum::http::header::RETRY_AFTER)
-            .cloned();
-        let normalize = status.is_client_error();
-        let kind = match conversion {
-            Some(Direction::ResponsesToChat) => Kind::Chat,
-            Some(Direction::ChatToResponses) => Kind::Responses,
-            None => Kind::of(path),
-        };
-        let scan_stream = body.stream() && status.is_success() && kind != Kind::Embeddings;
-        if !status.is_success() {
-            observation.fail(ErrorClass::UpstreamHttpError);
-        }
-        match commit::gate(
-            received,
-            &mut observation,
-            &config.limits,
-            scan_stream,
-            normalize,
-            kind,
-            &parts.headers,
-            conversion,
-        )
-        .await
-        {
-            Gate::Ready(ready) => {
-                observation.facts.status = Some(status.as_u16());
-                observation.live_update(|record| record.phase = Phase::Responding);
-                let count = observation.facts.attempts;
-                let id = observation.facts.upstream_id.clone();
-                let mut response = (*ready).into_response(observation);
-                add_headers(&mut response, count, id.as_deref());
-                if let Some(conversion) = conversion {
-                    response.headers_mut().insert(
-                        "x-token-ne-converter",
-                        HeaderValue::from_static(conversion.id()),
-                    );
-                }
-                return response;
-            }
-            Gate::Failed(failure) => {
-                // The HTTP status already consumed the retry decision for a non-2xx attempt.
-                if !image
-                    && status.is_success()
-                    && failure.retry
-                    && candidates.peek().is_some()
-                    && let Some(at) = retry_at(
-                        &config.retry,
-                        observation.facts.attempts,
-                        retry_after.as_ref(),
-                        deadline,
-                    )
+            let attempt = match self.prepare(candidate, &mut observation).await {
+                Ok(attempt) => attempt,
+                Err(response) => break *response,
+            };
+            let conversion = attempt.conversion;
+            let (mut upstream, failure) = self.exchange(attempt, &mut observation).await;
+            if let Some(failure) = failure {
+                match self
+                    .after_failure(&failure, &mut upstream, &mut observation)
+                    .await
                 {
-                    mark_affinity_retry(&mut observation, Some(status.as_u16()));
-                    sleep_until(at).await;
-                    continue;
+                    AfterFailure::Retry => continue,
+                    AfterFailure::Respond(response) => break response,
+                    AfterFailure::Commit => {}
                 }
-                break terminal_failure(
-                    &failure,
-                    Some(status),
-                    retry_after.as_ref(),
-                    config,
-                    opt_out,
-                    &mut observation,
-                )
-                .expect("gate failures always have a synthetic response");
             }
-        }
-    };
-
-    observation.facts.status = Some(response.status().as_u16());
-    observation.attempt_finished();
-    add_headers(
-        &mut response,
-        observation.facts.attempts,
-        observation.facts.upstream_id.as_deref(),
-    );
-    commit::observe_terminal(response, observation)
+            let received = upstream.expect("retry-exhausted HTTP responses retain their body");
+            match self.deliver(received, conversion, &mut observation).await {
+                Delivery::Retry => continue,
+                Delivery::Respond(response) => break response,
+                Delivery::Ready(committed) => {
+                    let count = observation.facts.attempts;
+                    let id = observation.facts.upstream_id.clone();
+                    let mut response = (*committed).into_response(observation);
+                    add_headers(&mut response, count, id.as_deref());
+                    if let Some(conversion) = conversion {
+                        response.headers_mut().insert(
+                            "x-token-ne-converter",
+                            HeaderValue::from_static(conversion.id()),
+                        );
+                    }
+                    return response;
+                }
+            }
+        };
+        observation.facts.status = Some(response.status().as_u16());
+        observation.attempt_finished();
+        add_headers(
+            &mut response,
+            observation.facts.attempts,
+            observation.facts.upstream_id.as_deref(),
+        );
+        commit::observe_terminal(response, observation)
+    }
 }
 
 fn mark_affinity_retry(observation: &mut commit::Observation, _status: Option<u16>) {
