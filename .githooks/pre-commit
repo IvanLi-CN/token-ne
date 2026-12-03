@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Fast staged-file checks. Keep this in sync with the CI formatting/lint contract.
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$staged" ] || exit 0
+
+changed() {
+  printf '%s\n' "$staged" | grep -qE "$1"
+}
+
+if changed '\.rs$'; then
+  command -v rustfmt >/dev/null || { echo "rustfmt is required for staged Rust files" >&2; exit 1; }
+  rust_files=()
+  while IFS= read -r file; do rust_files+=("$file"); done < <(printf '%s\n' "$staged" | grep -E '\.rs$')
+  rustfmt --edition 2024 --check "${rust_files[@]}"
+fi
+
+if changed '\.go$'; then
+  unformatted=$(printf '%s\n' "$staged" | grep -E '\.go$' | xargs gofmt -l)
+  if [ -n "$unformatted" ]; then
+    echo "gofmt required for:" >&2
+    echo "$unformatted" >&2
+    exit 1
+  fi
+fi
+
+if changed '^web/.*\.(ts|tsx|js|mjs|cjs|css|json|html)$'; then
+  command -v bun >/dev/null || { echo "bun is required for staged web files" >&2; exit 1; }
+  web_files=()
+  while IFS= read -r file; do web_files+=("${file#web/}"); done < <(printf '%s\n' "$staged" | grep -E '^web/.*\.(ts|tsx|js|mjs|cjs|css|json|html)$')
+  (cd web && bunx biome check "${web_files[@]}")
+fi

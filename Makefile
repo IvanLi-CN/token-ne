@@ -4,7 +4,24 @@
 # It must never reach a running binary: `make server-build` replaces it, and the
 # check below fails any build that still carries it. Otherwise the server boots,
 # answers every page with "管理界面正在准备中", and looks healthy while serving no UI.
-.PHONY: web-dist hub-userscript check-placeholder server-build
+.PHONY: web-dist hub-userscript check-placeholder server-build hooks lint lint-core lint-server lint-web
+
+GOLANGCI_LINT ?= golangci-lint
+
+hooks:
+	git config core.hooksPath .githooks
+
+lint: lint-core lint-server lint-web
+
+lint-core:
+	cd core && cargo fmt --check && cargo clippy -- -D warnings -D clippy::too_many_lines -D clippy::cognitive_complexity -D clippy::too_many_arguments
+
+lint-server:
+	@command -v $(GOLANGCI_LINT) >/dev/null || { echo "$(GOLANGCI_LINT) is required; run 'go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0'" >&2; exit 1; }
+	cd server && test -z "$$(gofmt -l .)" && $(GOLANGCI_LINT) run ./...
+
+lint-web:
+	cd web && bun run lint
 
 web-dist:
 	cd web && bun install --frozen-lockfile && bun run build
