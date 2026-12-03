@@ -1,6 +1,7 @@
 use super::egress;
 use crate::config::{
-    Config, DownstreamKey, MatchType, Model, PolicyAction, Upstream, UpstreamModel, WireProtocol,
+    Config, DownstreamKey, MatchType, Model, ModelKind, PolicyAction, Upstream, UpstreamModel,
+    WireProtocol,
 };
 use crate::glob;
 
@@ -201,6 +202,7 @@ pub fn visible_models<'a>(config: &'a Config, key: &DownstreamKey) -> Vec<&'a Mo
         .iter()
         .filter(|m| {
             m.enabled
+                && (m.kind != ModelKind::Image || config.features.images)
                 && allowed(key, &m.model_id)
                 && config.upstream_models.iter().any(|r| {
                     r.model_id == m.model_id

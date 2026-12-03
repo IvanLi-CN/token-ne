@@ -59,6 +59,7 @@ type PriceTier struct {
 type Model struct {
 	ID            string              `json:"model_id"`
 	Enabled       bool                `json:"enabled"`
+	Kind          string              `json:"kind"`
 	Shutdown      *string             `json:"shutdown_date"`
 	Billing       Billing             `json:"billing"`
 	BillingState  *PriceRevisionState `json:"billing_state,omitempty"`
@@ -184,11 +185,11 @@ type AuthSettings struct {
 // FeatureState is the persisted half of one product feature. Metadata lives in
 // the compiled registry; revision drives optimistic writes.
 type FeatureState struct {
-	Key       string    `json:"key"`
-	Enabled   bool      `json:"enabled"`
-	Revision  int64     `json:"revision"`
-	UpdatedAt time.Time `json:"updated_at"`
-	UpdatedBy *string   `json:"updated_by"`
+	Key       string          `json:"key"`
+	Value     json.RawMessage `json:"value"`
+	Revision  int64           `json:"revision"`
+	UpdatedAt time.Time       `json:"updated_at"`
+	UpdatedBy *string         `json:"updated_by"`
 }
 type OIDCBinding struct {
 	Issuer  string    `json:"issuer"`
@@ -351,7 +352,8 @@ type Repository interface {
 	RequestCompressionDefaults(context.Context) (RequestCompressionDefaults, error)
 	SetRequestCompressionDefaults(context.Context, RequestCompressionDefaults, Audit) error
 	FeatureStates(context.Context) (map[string]FeatureState, error)
-	SetFeatureState(context.Context, string, bool, int64, string, Audit) (FeatureState, error)
+	SetFeatureState(context.Context, string, json.RawMessage, int64, string, Audit) (FeatureState, error)
+	SeedFeatureState(context.Context, string, json.RawMessage) error
 	EgressProxies(context.Context) ([]EgressProxy, error)
 	EgressProxy(context.Context, string) (EgressProxy, error)
 	SaveEgressProxy(context.Context, EgressProxy, bool, PortRange, Audit) (EgressProxy, error)

@@ -69,7 +69,7 @@ func priceSyncTestAPI(t *testing.T) (http.Handler, *priceSyncFake, config.Config
 		admin:  store.Admin{ID: uuid.NewString(), Username: "admin", PasswordHash: hash, SessionVersion: 1},
 		models: map[string]store.Model{}, upstreams: map[string]store.Upstream{}, keys: map[string]store.Key{},
 		featureStates: map[string]store.FeatureState{
-			"prices.sync": {Key: "prices.sync", Enabled: true, Revision: 1},
+			"prices.sync": {Key: "prices.sync", Value: json.RawMessage(`true`), Revision: 1},
 		},
 	}
 	f := &priceSyncFake{fakeRepo: base}

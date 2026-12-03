@@ -1,8 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
-import { ErrorState, Spinner, Switch } from "../../components/primitives";
-import { type Feature, featuresApi } from "../../lib/api";
+import { Button, ErrorState, Input, Spinner, Switch } from "../../components/primitives";
+import { Select } from "../../components/select";
+import {
+  type Feature,
+  type FeatureUpdateInput,
+  type FeatureValue,
+  featuresApi,
+} from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { errorMessage } from "../models/management";
 
@@ -17,6 +23,85 @@ export function useFeature(key: string) {
   return useFeatures().data?.find((feature) => feature.key === key);
 }
 
+function useFeatureUpdate(feature: Feature, onUpdated?: (feature: Feature) => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: FeatureUpdateInput) => featuresApi.update(feature.key, input),
+    onSuccess: (value) => {
+      client.setQueryData<Feature[]>(queryKeys.features, (current) =>
+        current?.map((item) => (item.key === value.key ? value : item)),
+      );
+      void client.invalidateQueries({ queryKey: queryKeys.features });
+      onUpdated?.(value);
+    },
+  });
+}
+
+export function FeatureControl({
+  feature,
+  onUpdated,
+}: {
+  feature: Feature;
+  onUpdated?: (feature: Feature) => void;
+}) {
+  if (feature.control.type === "toggle") {
+    return <FeatureSwitch feature={feature} onUpdated={onUpdated} />;
+  }
+  return <TypedFeatureControl feature={feature} onUpdated={onUpdated} />;
+}
+
+function TypedFeatureControl({
+  feature,
+  onUpdated,
+}: {
+  feature: Feature;
+  onUpdated?: (feature: Feature) => void;
+}) {
+  const [draft, setDraft] = useState(String(feature.value));
+  const update = useFeatureUpdate(feature, onUpdated);
+  useEffect(() => {
+    setDraft(String(feature.value));
+  }, [feature.value]);
+  const changed = draft !== String(feature.value);
+  const save = () => {
+    const value: FeatureValue = feature.control.type === "number" ? Number(draft) : draft;
+    update.mutate({ value, expected_revision: feature.revision });
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {feature.control.type === "select" ? (
+        <Select
+          label={feature.name}
+          value={draft}
+          onValueChange={setDraft}
+          options={(feature.control.options ?? []).map((option) => ({
+            value: option,
+            label: option,
+          }))}
+        />
+      ) : (
+        <Input
+          type="number"
+          aria-label={feature.name}
+          value={draft}
+          min={feature.control.min}
+          max={feature.control.max}
+          step="any"
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      )}
+      <Button variant="secondary" disabled={!changed || update.isPending} onClick={save}>
+        保存
+      </Button>
+      {update.isError ? (
+        <span className="error-text text-sm">
+          {errorMessage(update.error) ?? "功能状态保存失败"}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function FeatureSwitch({
   feature,
   onUpdated,
@@ -24,29 +109,21 @@ export function FeatureSwitch({
   feature: Feature;
   onUpdated?: (feature: Feature) => void;
 }) {
-  const client = useQueryClient();
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [next, setNext] = useState<boolean>();
-  const update = useMutation({
-    mutationFn: (enabled: boolean) =>
-      featuresApi.update(feature.key, { enabled, expected_revision: feature.revision }),
-    onSuccess: (value) => {
-      client.setQueryData<Feature[]>(queryKeys.features, (current) =>
-        current?.map((item) => (item.key === value.key ? value : item)),
-      );
-      void client.invalidateQueries({ queryKey: queryKeys.features });
-      setNext(undefined);
-      onUpdated?.(value);
-    },
+  const update = useFeatureUpdate(feature, (value) => {
+    setNext(undefined);
+    onUpdated?.(value);
   });
+  const enabled = feature.enabled ?? false;
   const enabling = next === true;
   const open = next !== undefined;
   return (
     <>
       <Switch
         ref={toggleRef}
-        checked={feature.enabled}
-        label={`${feature.enabled ? "关闭" : "开启"} ${feature.name}`}
+        checked={enabled}
+        label={`${enabled ? "关闭" : "开启"} ${feature.name}`}
         disabled={update.isPending}
         onChange={(value) => {
           update.reset();
@@ -72,7 +149,9 @@ export function FeatureSwitch({
         error={update.isError ? (errorMessage(update.error) ?? "功能状态保存失败") : undefined}
         confirmLabel={enabling ? "开启" : "关闭"}
         onConfirm={() => {
-          if (next !== undefined && !update.isPending) update.mutate(next);
+          if (next !== undefined && !update.isPending) {
+            update.mutate({ enabled: next, expected_revision: feature.revision });
+          }
         }}
       />
     </>

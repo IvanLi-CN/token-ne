@@ -71,6 +71,8 @@ type fakeDB struct {
 	exec   func(string, []any) error
 	writes []string
 	reads  []string
+	// featureValue is the raw stored value for feature_states; nil reads as absent.
+	featureValue []byte
 	// args collects every Exec argument tuple so tests can assert on the values
 	// a statement persisted, not only on its SQL text.
 	args []any

@@ -547,13 +547,18 @@ const routes: Route[] = [
     pattern: /^\/features\/([^/]+)$/,
     handler: (state, call) => {
       const key = decodeURIComponent(call.path.split("/")[2]);
-      const body = (call.body ?? {}) as { enabled?: boolean; expected_revision?: number };
-      if (typeof body.enabled !== "boolean" || typeof body.expected_revision !== "number")
-        return failure(422, "validation_failed", "功能开关请求无效。");
-      const result = setFeature(state, key, body.enabled, body.expected_revision);
+      const body = (call.body ?? {}) as {
+        value?: boolean | string | number;
+        enabled?: boolean;
+        expected_revision?: number;
+      };
+      const value = body.enabled ?? body.value;
+      if (value === undefined || typeof body.expected_revision !== "number")
+        return failure(422, "validation_failed", "功能请求无效。");
+      const result = setFeature(state, key, value, body.expected_revision);
       if (result.conflict || !result.feature)
         return failure(409, "conflict", "功能 revision 已变化，请刷新后重试。");
-      return { response: json(result.feature), label: "切换功能开关" };
+      return { response: json(result.feature), label: "更新功能" };
     },
   },
   {

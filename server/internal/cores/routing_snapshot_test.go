@@ -46,6 +46,11 @@ func routingSnapshotDB(routes, policies [][]any, declared []string, hasDeclarati
 		switch {
 		case strings.Contains(q, "core_config_generation"):
 			return fakeRow{err: pgx.ErrNoRows}
+		case strings.Contains(q, "from feature_states"):
+			if len(db.featureValue) == 0 {
+				return fakeRow{err: pgx.ErrNoRows}
+			}
+			return fakeRow{values: []any{db.featureValue}}
 		case strings.Contains(q, "config_schema_min"):
 			return fakeRow{values: []any{2, 2, 1}}
 		case strings.Contains(q, "jsonb_agg"):

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -10,7 +11,7 @@ import (
 // FeatureStates returns every persisted feature override. A key absent from the
 // map has never been stored, so callers apply the compiled default.
 func (s *Store) FeatureStates(ctx context.Context) (map[string]FeatureState, error) {
-	rows, err := s.Pool.Query(ctx, `select key,enabled,revision,updated_at,updated_by from feature_states`)
+	rows, err := s.Pool.Query(ctx, `select key,value,revision,updated_at,updated_by from feature_states`)
 	if err != nil {
 		return nil, normalize(err)
 	}
@@ -18,7 +19,7 @@ func (s *Store) FeatureStates(ctx context.Context) (map[string]FeatureState, err
 	out := make(map[string]FeatureState)
 	for rows.Next() {
 		var state FeatureState
-		if err = rows.Scan(&state.Key, &state.Enabled, &state.Revision, &state.UpdatedAt, &state.UpdatedBy); err != nil {
+		if err = rows.Scan(&state.Key, &state.Value, &state.Revision, &state.UpdatedAt, &state.UpdatedBy); err != nil {
 			return nil, normalize(err)
 		}
 		out[state.Key] = state
@@ -26,24 +27,34 @@ func (s *Store) FeatureStates(ctx context.Context) (map[string]FeatureState, err
 	return out, normalize(rows.Err())
 }
 
+// SeedFeatureState stores a default only when the key has never been stored. It
+// is used once for the legacy deployment switches and never overwrites a value.
+func (s *Store) SeedFeatureState(ctx context.Context, key string, value json.RawMessage) error {
+	_, err := s.Pool.Exec(ctx, `
+insert into feature_states(key,value,revision)
+values($1,$2::jsonb,1)
+on conflict(key) do nothing`, key, string(value))
+	return normalize(err)
+}
+
 // SetFeatureState stores one feature and its audit in a single transaction.
 // expectedRevision 0 means the key has never been stored; any other value must
 // match the current revision. A stale revision returns ErrConflict.
-func (s *Store) SetFeatureState(ctx context.Context, key string, enabled bool, expectedRevision int64, updatedBy string, a Audit) (FeatureState, error) {
+func (s *Store) SetFeatureState(ctx context.Context, key string, value json.RawMessage, expectedRevision int64, updatedBy string, a Audit) (FeatureState, error) {
 	var state FeatureState
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, `
-insert into feature_states(key,enabled,revision,updated_at,updated_by)
-select $1,$2,1,now(),nullif($3,'')
+insert into feature_states(key,value,revision,updated_at,updated_by)
+select $1,$2::jsonb,1,now(),nullif($3,'')
 where $4=0
 on conflict(key) do update
-set enabled=excluded.enabled,
+set value=excluded.value,
     revision=feature_states.revision+1,
     updated_at=now(),
     updated_by=excluded.updated_by
 where feature_states.revision=$4
-returning key,enabled,revision,updated_at,updated_by`, key, enabled, updatedBy, expectedRevision)
-		if err := row.Scan(&state.Key, &state.Enabled, &state.Revision, &state.UpdatedAt, &state.UpdatedBy); err != nil {
+returning key,value,revision,updated_at,updated_by`, key, string(value), updatedBy, expectedRevision)
+		if err := row.Scan(&state.Key, &state.Value, &state.Revision, &state.UpdatedAt, &state.UpdatedBy); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrConflict
 			}

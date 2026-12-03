@@ -116,7 +116,7 @@ func (f *fakeRepo) FeatureStates(context.Context) (map[string]store.FeatureState
 	return out, nil
 }
 
-func (f *fakeRepo) SetFeatureState(_ context.Context, key string, enabled bool, expected int64, updatedBy string, a store.Audit) (store.FeatureState, error) {
+func (f *fakeRepo) SetFeatureState(_ context.Context, key string, value json.RawMessage, expected int64, updatedBy string, a store.Audit) (store.FeatureState, error) {
 	current, ok := f.featureStates[key]
 	if expected != current.Revision {
 		return store.FeatureState{}, store.ErrConflict
@@ -124,7 +124,7 @@ func (f *fakeRepo) SetFeatureState(_ context.Context, key string, enabled bool, 
 	if !ok {
 		current = store.FeatureState{Key: key, Revision: 0}
 	}
-	current.Enabled = enabled
+	current.Value = append(json.RawMessage(nil), value...)
 	current.Revision++
 	current.UpdatedAt = time.Now().UTC()
 	current.UpdatedBy = &updatedBy

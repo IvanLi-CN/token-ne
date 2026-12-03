@@ -72,8 +72,12 @@ func TestSnapshotImageFeatureGate(t *testing.T) {
 		{"enabled but not declared", true, coreFeaturesOnly, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := Snapshots{DB: routingSnapshotDB(nil, nil, tc.declared, true), Master: make([]byte, 32),
-				Token: "token", BaseURL: "http://api:8080", ImageGeneration: tc.enabled}
+			db := routingSnapshotDB(nil, nil, tc.declared, true)
+			if tc.enabled {
+				db.featureValue = []byte(`true`)
+			}
+			s := Snapshots{DB: db, Master: make([]byte, 32),
+				Token: "token", BaseURL: "http://api:8080"}
 			snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
 			if err != nil {
 				t.Fatal(err)

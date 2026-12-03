@@ -9,6 +9,10 @@ const feature = {
   key: "prices.sync",
   name: "价格同步",
   description: "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
+  lifecycle: "standard",
+  control: { type: "toggle" },
+  value: true,
+  default_value: false,
   enabled: true,
   source: "database" as const,
   revision: 1,
@@ -47,7 +51,7 @@ describe("feature center", () => {
       ),
     );
     mount();
-    expect(await screen.findByRole("heading", { name: "产品功能" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "普通功能" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "价格同步" })).toBeTruthy();
     expect(screen.getByText("prices.sync")).toBeTruthy();
     expect(screen.getByText(/来源：数据库 · revision 1/)).toBeTruthy();
@@ -70,6 +74,47 @@ describe("feature center", () => {
       expect(call).toBeTruthy();
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({
         enabled: false,
+        expected_revision: 1,
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("experimental typed controls", () => {
+  it("renders the experimental section and saves a number value", async () => {
+    const experimental = {
+      key: "demo.number",
+      name: "演示数值",
+      description: "实验性数值控件",
+      lifecycle: "experimental" as const,
+      control: { type: "number" as const, min: 0, max: 10 },
+      value: 5,
+      default_value: 5,
+      source: "database" as const,
+      revision: 1,
+      owner: "platform",
+      exit_criteria: "验证完成",
+      remove_after: "2027-06-30",
+    };
+    const fetchMock = vi.fn((url: string, init: RequestInit = {}) => {
+      if (url === "/api/features")
+        return Promise.resolve(response({ data: [feature, experimental] }));
+      if (url === "/api/features/demo.number" && init.method === "PUT")
+        return Promise.resolve(response({ ...experimental, value: 6, revision: 2 }));
+      return Promise.resolve(response({ data: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    mount();
+    expect(await screen.findByRole("heading", { name: "实验性功能" })).toBeTruthy();
+    const input = await screen.findByRole("spinbutton", { name: "演示数值" });
+    fireEvent.change(input, { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        value: 6,
         expected_revision: 1,
       });
     });

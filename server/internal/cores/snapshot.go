@@ -34,10 +34,7 @@ type Snapshots struct {
 	SpoolDir string
 	// StreamUsageInjection mirrors the deployment switch for
 	// stream_options.include_usage injection; nil means enabled.
-	StreamUsageInjection *bool
-	// ImageGeneration is the deployment switch for the Images API. The snapshot
-	// only sets features.images for a core that also declares the capability.
-	ImageGeneration            bool
+	StreamUsageInjection       *bool
 	ImageMaxRequestBodyBytes   int64
 	ImageFirstByteTimeoutMS    int64
 	ImageIdleTimeoutMS         int64
@@ -228,6 +225,49 @@ func (s *Snapshots) imageLimits() (int64, int64, int64, int64, int64) {
 		limit(s.ImageIdleTimeoutMS, imageIdleTimeoutMS),
 		limit(s.ImageNonstreamInspectBytes, imageNonstreamInspectBytes),
 		limit(s.ImageSSEEventBytes, imageSSEEventBytes)
+}
+
+// featureBool resolves a registered toggle from the database, falling back to
+// the compiled default when the key has no stored row.
+func (s *Snapshots) featureBool(ctx context.Context, tx pgx.Tx, key string) (bool, error) {
+	definition, ok := featuredefs.Lookup(key)
+	if !ok {
+		return false, nil
+	}
+	raw, err := featuredefs.DefaultRaw(definition)
+	if err != nil {
+		return false, err
+	}
+	var stored []byte
+	err = tx.QueryRow(ctx, `select value from feature_states where key=$1`, key).Scan(&stored)
+	if err == nil {
+		raw = stored
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	return featuredefs.DecodeBool(definition, raw)
+}
+
+// imageFeature reports whether the Images API gate is active for this snapshot.
+// A registered feature uses its stored toggle; after the feature is removed the
+// capability is unconditional. A disabled feature never changes core weights.
+func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (bool, error) {
+	if _, registered := featuredefs.Lookup(featuredefs.ImagesGenerate); !registered {
+		return true, nil
+	}
+	var raw []byte
+	err := tx.QueryRow(ctx, `select value from feature_states where key=$1`, featuredefs.ImagesGenerate).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var enabled bool
+	if err = json.Unmarshal(raw, &enabled); err != nil {
+		return false, fmt.Errorf("images.generate has an invalid stored value: %w", err)
+	}
+	return enabled, nil
 }
 
 // modelRoutes reads the enabled rules in the same order the core resolves them:
@@ -550,15 +590,16 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
-	featureEnabled := true
-	if definition, ok := featuredefs.Lookup(featuredefs.ConversationAffinity); ok {
-		featureEnabled = definition.DefaultEnabled
+	affinityEnabled, e := s.featureBool(ctx, tx, featuredefs.ConversationAffinity)
+	if e != nil {
+		return Snapshot{}, e
 	}
-	if e := tx.QueryRow(ctx, `select enabled from feature_states where key='routing.conversation_affinity'`).Scan(&featureEnabled); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+	imageActive, e := s.imageFeature(ctx, tx)
+	if e != nil {
 		return Snapshot{}, e
 	}
 	var declared []string
-	if s.ImageGeneration || featureEnabled {
+	if imageActive || affinityEnabled {
 		declared, e = declaredFeatures(ctx, tx, instance)
 		if e != nil {
 			return Snapshot{}, e
@@ -575,17 +616,15 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	for _, f := range features {
 		c.Features[f] = featuresEnabled(f, injection, *p.Enabled)
 	}
-	// Image generation is optional on both sides: the deployment switch decides
-	// whether it is offered and the target core must declare the capability. A
-	// non-declaring core keeps features.images=false so its snapshot stays
+	// A non-declaring core keeps features.images=false so its snapshot stays
 	// publishable, while the admission gate holds it at weight zero whenever the
-	// deployment offers images it cannot serve.
+	// image feature is active and it cannot serve the capability.
 	c.Features[FeatureImages] = false
-	if s.ImageGeneration {
-		c.Features[FeatureImages] = containsFeature(declared, FeatureImages)
+	if imageActive && containsFeature(declared, FeatureImages) {
+		c.Features[FeatureImages] = true
 	}
 	// 会话亲和是产品能力与核心声明的交集；关闭时核心完全跳过亲和路径。
-	if featureEnabled && containsFeature(declared, FeatureConversationAffinity) {
+	if affinityEnabled && containsFeature(declared, FeatureConversationAffinity) {
 		c.Features[FeatureConversationAffinity] = true
 		if e := tx.QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&c.AffinityManualEpoch); e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return Snapshot{}, e
@@ -622,9 +661,9 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	var entries []byte
 	e = tx.QueryRow(ctx, `select
  (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'sha256',encode(key_sha256,'hex'),'enabled',enabled,'allowed_models',allowed_models,'max_inflight',max_inflight) order by id),'[]') from downstream_api_keys),
- (select coalesce(jsonb_agg(jsonb_build_object('model_id',model_id,'enabled',enabled,'shutdown_date',to_char(shutdown_date,'YYYY-MM-DD'),
+ (select coalesce(jsonb_agg(jsonb_build_object('model_id',model_id,'enabled',enabled,'kind',kind,'shutdown_date',to_char(shutdown_date,'YYYY-MM-DD'),
   'created_at',extract(epoch from created_at)::bigint,
-  'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models),
+  'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models)
 	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,'wire_protocol',wire_protocol,
   'cipher',encode(api_key_ciphertext,'base64'),'nonce',encode(api_key_nonce,'base64')) order by id),'[]') from upstreams),
  (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',upstream_id,'model_id',model_id,'upstream_model_id',upstream_model_id,'enabled',enabled) order by upstream_id,upstream_model_id),'[]') from upstream_models)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
@@ -713,7 +752,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if len(raw) > MaxSnapshot {
 		return Snapshot{}, fmt.Errorf("%w: snapshot exceeds 8 MiB", ErrInvalid)
 	}
-	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound, ImagesEnabled: s.ImageGeneration}
+	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound, ImagesEnabled: imageActive}
 	if override {
 		return result, nil
 	}

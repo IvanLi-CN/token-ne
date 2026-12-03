@@ -155,7 +155,7 @@ async fn image_gate_retired_variations_and_unknown_paths() {
     f["upstreams"][0]["base_url"] = target.into();
     let app = core_router(ServerState::new(apply(&f), "control".into()));
 
-    // 能力关闭：两个生图端点在解析请求体前返回 400，且不访问上游。
+    // 能力关闭：两个生图端点在解析请求体前返回 403，且不访问上游。
     for (path, payload) in [
         (
             "/v1/images/generations",
@@ -175,10 +175,11 @@ async fn image_gate_retired_variations_and_unknown_paths() {
             .oneshot(request(path, "application/json", payload))
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let body = body_json(response).await;
-        assert_eq!(body["error"]["code"], "invalid_request");
-        assert_eq!(body["error"]["type"], "invalid_request_error");
+        assert_eq!(body["error"]["code"], "feature_disabled");
+        assert_eq!(body["error"]["type"], "permission_error");
+        assert_eq!(body["error"]["feature"], "images.generate");
     }
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
