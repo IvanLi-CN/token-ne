@@ -12,7 +12,7 @@
 
 - Requirement coverage:
   - `REQ-FEAT-001`：`server/internal/config/config.go`、`server/internal/httpapi/{models,upstreams,catalog,version}.go`。
-  - `REQ-FEAT-002`/`003`/`010`：`server/internal/features`、`server/internal/store/{features.go,types.go}`、`server/migrations/00029_feature_lifecycle_and_model_kind.sql`、`server/internal/httpapi/features.go`。
+  - `REQ-FEAT-002`/`003`/`010`：`server/internal/features`、`server/internal/store/{features.go,types.go}`、`server/migrations/00030_feature_lifecycle_and_model_kind.sql`、`server/internal/httpapi/features.go`。
   - `REQ-FEAT-004`/`005`/`006`：`web/src/features/features/*`、`web/src/features/prices/{page,feature}.tsx`、`web/src/app/{system-nav,system-layout,shell}.tsx`。
   - `REQ-FEAT-007`：`server/internal/httpapi/{price_sync,price_catalog}.go`。
   - `REQ-FEAT-008`：`server/migrations/00019_feature_states.sql`。
@@ -40,7 +40,7 @@
 
 ## Related Changes
 
-- `server/migrations/00029_feature_lifecycle_and_model_kind.sql`
+- `server/migrations/00030_feature_lifecycle_and_model_kind.sql`
 - `core/src/config.rs`、`core/src/server.rs`、`core/src/proxy/routing.rs`
 
 ## References
