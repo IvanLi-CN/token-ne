@@ -1,9 +1,12 @@
-# 功能配置中心与价格同步开关 主题历史
+# 功能配置中心、功能生命周期与生图门禁 主题历史
 
 > 这里记录主题局部生命周期、替换、兼容性与必要背景；完整 ADR 取舍保留在 `docs/adr/`。单次任务流水账不放这里，规范正文仍以 `./SPEC.md` 为准。
 
 ## Lifecycle / Compatibility
 
+- 新增需求：功能生命周期分为普通与实验性；控件支持 `toggle`、`select`、`number`；数据库/设置界面是唯一权威，环境变量只作一次性迁移种子。
+- 明确禁止产品功能层的灰度、百分比、按 Key cohort 与隐藏部署开关；core 权重和上游流量分配不属于功能中心。
+- 生图门禁从 `IMAGE_GENERATION_ENABLED` 迁移到实验性功能 `images.generate`；关闭时 `/v1/models` 隐藏图像模型，图像端点返回 `403 feature_disabled`。
 - 新增主题：`feature-switches`。
 - 取代 `SECOND_PHASE_MODEL_MANAGEMENT` 所代表的开发阶段契约开关。
 - 兼容性：移除该开关会改变管理 API 的默认形状和校验，属于破坏性变更。
@@ -12,7 +15,7 @@
 
 - 原 `SECOND_PHASE_MODEL_MANAGEMENT` 同时控制 Web 入口、API 响应形状和严格 `capabilities_revision` 校验。它把开发阶段当成用户可见开关，产生“界面未启用但端点仍可调用”的混合状态。
 - 新模型把“功能是否启用”和“API 契约版本”拆开：契约始终为当前版本；功能开关只表达产品能力。
-- 第一版只注册 `prices.sync`；`模型与价格档案管理`、`流式 usage 注入` 不进入功能中心。
+- `prices.sync` 保持为普通功能；`images.generate` 注册为实验性功能。`模型与价格档案管理`、`流式 usage 注入` 不进入功能中心。
 - 价格同步关闭时保留全部数据，重新开启后恢复；关闭是停用能力，不是删除或归档。
 
 ## Related Changes

@@ -33,15 +33,31 @@ _Avoid_: Account mapping, user sync
 _Avoid_: Environment config, config file
 
 **Feature** (功能):
-一个有代码实现和稳定 key 的产品能力；不是开发阶段、部署阶段或 API 兼容模式。
+一个产品能力，有代码实现、稳定 key 和生命周期（`standard` 或 `experimental`）；不是开发阶段、部署阶段、API 兼容模式或流量比例。
 _Avoid_: Phase switch, release gate, migration flag
 
+**Feature lifecycle** (功能生命周期):
+`standard` 或 `experimental`。普通功能长期保留；实验性功能是临时验证能力，必须带 owner、退出条件与到期时间，结束后转为普通功能或删除。
+_Avoid_: Rollout phase, release stage, gray stage
+
+**Feature control** (功能控件):
+持久化的类型化值，类型为 `toggle`、`select` 或 `number`；服务端按代码注册的 schema 校验。一个功能只有一个控件。
+_Avoid_: Feature switch, flag value, config blob
+
 **Feature switch** (功能开关):
-持久化的布尔状态，用于启用或停用一个具体功能；不改变该功能的导航入口、路由、设置卡片或开关本身是否存在。
-_Avoid_: Phase-two switch, deployment-stage switch, global toggle
+`toggle` 类型的功能控件；只表达启用或停用，不改变该功能的导航入口、路由、设置卡片或控件本身是否存在。
+_Avoid_: Phase-two switch, deployment-stage switch, global toggle, percentage switch
+
+**Experimental feature** (实验性功能):
+生命周期为 `experimental` 的功能；全量生效，没有百分比或按调用方差异，带实验标记与退出条件。
+_Avoid_: Gray release, canary feature, beta percentage
+
+**Standard feature** (普通功能):
+生命周期为 `standard` 的功能；长期保留，可长期启停。
+_Avoid_: Permanent flag, finished experiment
 
 **Feature configuration center** (功能配置中心):
-系统 → 功能页面，列出所有已注册功能及其有效状态；与各模块内的本地开关共享同一状态。
+系统 → 功能页面，分为普通功能与实验性功能两区，列出所有已注册功能、控件及其有效状态；与各模块内的本地控件共享同一状态。
 _Avoid_: Settings page, general config center, feature marketplace
 
 **Feature key**:

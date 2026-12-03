@@ -66,3 +66,4 @@
 - [ADR 0028：计划任务使用 UTC cron 与单一频率入口](./adr/0028-scheduled-task-cron.md)
 - [ADR 0029：HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](./adr/0029-hub-companion-browser-boundary.md)
 - [ADR 0030：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0030-conversation-affinity-bindings.md)
+- [ADR 0031：功能生命周期、类型化控件与实验性开关](./adr/0031-feature-lifecycle-and-typed-controls.md)
