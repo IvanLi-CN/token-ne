@@ -116,7 +116,7 @@ export interface DemoState {
   dataVersion: number;
 }
 
-function nextFixtureId(state: DemoState, kind: string): string {
+export function nextFixtureId(state: DemoState, kind: string): string {
   state.nextFixtureSequence += 1;
   return `${fixturePrefix}-${kind}-${state.nextFixtureSequence}`;
 }
@@ -1196,7 +1196,7 @@ export function createModel(state: DemoState, input: ModelInput): Model {
     const timeline = {
       ...retained,
       version: retained.version + 1,
-      pricing_version: retained.pricing_version + 1,
+      pricing_version: 2,
       segments: [...segments, current],
       current,
       next_change: null,

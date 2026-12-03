@@ -183,7 +183,10 @@ func (s *Store) Model(ctx context.Context, id string) (Model, error) {
 	if e != nil {
 		return m, e
 	}
-	return m, attachModelTimeline(ctx, s.Pool, &m)
+	if e := attachModelTimeline(ctx, s.Pool, &m); e != nil {
+		return m, e
+	}
+	return m, nil
 }
 func (s *Store) Models(ctx context.Context) ([]Model, error) {
 	rows, e := s.Pool.Query(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id order by m.model_id")

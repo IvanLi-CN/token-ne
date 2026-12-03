@@ -398,6 +398,49 @@ func TestUpstreamPricesAndUsageAttributionIntegration(t *testing.T) {
 	}
 }
 
+func TestSaveUpstreamPricePublishesFromGapIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	modelID := "p6-price-gap-" + suffix
+	upstreamID := addUpstream(t, ctx, s, "p6-price-gap-up-"+suffix)
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	cleanPriceState(t, ctx, s, []string{modelID}, []string{upstreamID}, instance, version)
+
+	testModel(t, ctx, s, modelID, Billing{Input: price(1), Cached: price(0.5), Output: price(2)})
+	billing := Billing{Input: price(20), Cached: price(2), Output: price(40)}
+	if _, err := s.SaveUpstreamPrice(ctx, modelID, upstreamID, billing, false, false, priceAudit()); err != nil {
+		t.Fatal(err)
+	}
+	timeline, err := s.PriceTimeline(ctx, modelID, &upstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().UTC().Add(24 * time.Hour)
+	if _, err := s.SavePriceTimeline(ctx, modelID, &upstreamID, timeline.Version, []TimelineSegmentInput{
+		{ValidFrom: future, Locked: false, Billing: billing},
+	}, "create gap", false, true, priceAudit()); err != nil {
+		t.Fatal(err)
+	}
+	gap, err := s.PriceTimeline(ctx, modelID, &upstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gap.Current != nil || !gap.PricingGap {
+		t.Fatalf("timeline did not enter a gap: %+v", gap)
+	}
+
+	updated, err := s.SaveUpstreamPrice(ctx, modelID, upstreamID, billing, true, false, priceAudit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.PricingGap || updated.CurrentPrice == nil || updated.CurrentPrice.ValidFrom.After(time.Now().UTC()) {
+		t.Fatalf("price save did not publish from the gap: %+v", updated)
+	}
+	if !updated.Locked {
+		t.Fatalf("price save did not apply the lock: %+v", updated)
+	}
+}
+
 func requireStored(t *testing.T, cost *string, wantCost string, revision *string, wantRevision string, resolved *string, wantResolved string, requested *string, wantRequested string) {
 	t.Helper()
 	if cost == nil || *cost != wantCost {

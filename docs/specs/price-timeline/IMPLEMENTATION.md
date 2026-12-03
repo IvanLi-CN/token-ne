@@ -18,7 +18,7 @@
 - `REQ-PTL-005`: `GET /api/models` 与 `GET /api/prices` 以时间轴为权威读路径；空洞时清零兼容价格但保留 `billing_state` 的定价版本、区段数和下一次变更。
 - `REQ-PTL-006`: `server/internal/store/price_quotes.go` 以上游时间轴版本与当前区段修订作为报价基线；删除 override 后保留的时间轴不再导致永久 stale，应用前重检版本与修订。
 - `REQ-PTL-008`: `server/internal/httpapi/price_timeline.go`、`recalc.go` 与 `server/internal/httpapi/router.go` 提供时间轴读写、时间轴列表、重算批次创建/查询/取消/重试；`web/src/features/prices/timeline.tsx` 提供抽屉与内联编辑器，`recalc.tsx` 提供单/多/全部模型、范围、force 的批次面板。
-- `REQ-PTL-009`: `/api/usage/sources` 使用 `sum(request_count)`，breakdown 按 `sum(request_count)` 排序，请求列表/详情暴露 `request_count`，尝试与延迟均值只统计 `source='gateway'`。
+- `REQ-PTL-009`: `/api/usage/sources` 使用 `sum(request_count)`，breakdown 按 `sum(request_count)` 排序，请求列表/详情暴露 `request_count`，尝试均值只统计 `source='gateway'`；延迟均值不按 source 过滤，导入的汇总桶行因延迟字段为空而不参与。
 
 
 - Schema compatibility: `models.billing_revision_id` 与 `model_prices.price_revision_id` 保留为当前区段兼容缓存；`price_revisions` 的 billing/tiers 保持不可变，lock 作为档案级元数据可原地更新但不创建新版本。读取路径在兼容缓存比时间轴更新时短暂保留旧写路径的值，下一次时间轴写入时收敛。

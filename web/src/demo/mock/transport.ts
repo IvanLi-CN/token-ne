@@ -20,6 +20,7 @@ import {
   egressReferences,
   fixtureId,
   fixturePrefix,
+  nextFixtureId,
   previewProxyImport,
   proxySubscriptionBound,
   pruneInstances,
@@ -728,6 +729,8 @@ const routes: Route[] = [
       if (!model) return notFound("模型");
       const body = call.body as {
         expected_version?: number;
+        confirm_locked?: boolean;
+        confirm_history?: boolean;
         segments?: Array<
           Record<string, unknown> & {
             valid_from?: string;
@@ -742,6 +745,7 @@ const routes: Route[] = [
           { path: "expected_version", reason: "reload the timeline and retry" },
         ]);
       }
+      const at = Date.now();
       const sorted = [...(body.segments ?? [])].sort(
         (a, b) => Date.parse(String(a.valid_from)) - Date.parse(String(b.valid_from)),
       );
@@ -767,6 +771,39 @@ const routes: Route[] = [
           ? explicit
           : nextStart;
       };
+      const sameBilling = (left: Record<string, unknown>, right: Record<string, unknown>) =>
+        billingKeys.every((key) => left[key] === right[key]) &&
+        JSON.stringify(left.tiers) === JSON.stringify(right.tiers);
+      const oldByStart = new Map(
+        timeline.segments.map(
+          (segment, index) => [segment.valid_from, { segment, index }] as const,
+        ),
+      );
+      const newStarts = new Set(sorted.map((segment) => String(segment.valid_from)));
+      const historicalChanged =
+        sorted.some((segment, index) => {
+          const start = Date.parse(String(segment.valid_from));
+          if (!(start < at)) return false;
+          const old = oldByStart.get(String(segment.valid_from));
+          if (!old) return true;
+          return (
+            !sameBilling(segment, old.segment as unknown as Record<string, unknown>) ||
+            Boolean(segment.locked) !== Boolean(old.segment.locked) ||
+            effectiveEnd(segment, sorted[index + 1]) !==
+              effectiveEnd(
+                old.segment as unknown as Record<string, unknown>,
+                timeline.segments[old.index + 1] as unknown as Record<string, unknown>,
+              )
+          );
+        }) ||
+        timeline.segments.some(
+          (segment) => Date.parse(segment.valid_from) < at && !newStarts.has(segment.valid_from),
+        );
+      if (historicalChanged && body.confirm_history !== true) {
+        return failure(409, "price_history_immutable", "price history is immutable", [
+          { path: "confirm_history", reason: "confirm the historical rewrite and retry" },
+        ]);
+      }
       const samePlan =
         sorted.length === timeline.segments.length &&
         sorted.every((segment, index) => {
@@ -779,10 +816,18 @@ const routes: Route[] = [
                 old,
                 timeline.segments[index + 1] as unknown as Record<string, unknown>,
               ) &&
-            billingKeys.every((key) => next[key] === old[key]) &&
-            JSON.stringify(next.tiers) === JSON.stringify(old.tiers)
+            sameBilling(next, old)
           );
         });
+      const lockChanged = sorted.some(
+        (segment, index) => Boolean(segment.locked) !== Boolean(timeline.segments[index]?.locked),
+      );
+      const profileLocked = timeline.segments.some((segment) => segment.locked);
+      if ((!samePlan || lockChanged) && profileLocked && body.confirm_locked !== true) {
+        return failure(409, "price_profile_locked", "price profile is locked", [
+          { path: "confirm_locked", reason: "confirm the locked profile change and retry" },
+        ]);
+      }
       if (samePlan) {
         const mapped = timeline.segments.map((segment, index) => ({
           ...segment,
@@ -812,21 +857,49 @@ const routes: Route[] = [
           : model.billing_state;
         return { response: json(nextTimeline), label: `更新时间轴锁定状态 ${id}` };
       }
-      const segments = sorted.map((segment, index) => {
+      const derived = sorted.map((segment, index) => {
         const next = sorted[index + 1];
         const explicit = segment.valid_to ? Date.parse(String(segment.valid_to)) : null;
         const nextStart = next ? Date.parse(String(next.valid_from)) : null;
         return {
           ...segment,
-          id: `${fixturePrefix}-segment-${index}`,
           valid_to:
             explicit !== null && (nextStart === null || explicit < nextStart)
               ? String(segment.valid_to)
               : (next?.valid_from ?? null),
-          price_revision_id: `${fixturePrefix}-price-revision-${index}`,
         };
       });
-      const at = Date.now();
+      const merged: Array<Record<string, unknown>> = [];
+      for (const segment of derived) {
+        const previous = merged[merged.length - 1];
+        if (
+          previous &&
+          previous.valid_to != null &&
+          Date.parse(String(previous.valid_to)) === Date.parse(String(segment.valid_from)) &&
+          Date.parse(String(segment.valid_from)) > at &&
+          sameBilling(previous, segment) &&
+          Boolean(previous.locked) === Boolean(segment.locked)
+        ) {
+          previous.valid_to = segment.valid_to ?? null;
+          continue;
+        }
+        merged.push({ ...segment });
+      }
+      const segments: Array<Record<string, unknown>> = merged.map((segment) => {
+        const old = oldByStart.get(String(segment.valid_from));
+        const reuse =
+          old &&
+          sameBilling(segment, old.segment as unknown as Record<string, unknown>) &&
+          Boolean(segment.locked) === Boolean(old.segment.locked);
+        return {
+          ...segment,
+          id: nextFixtureId(state, "segment"),
+          price_revision_id:
+            reuse && old?.segment.price_revision_id
+              ? old.segment?.price_revision_id
+              : nextFixtureId(state, "price-revision"),
+        };
+      });
       const current =
         [...segments]
           .reverse()
@@ -836,7 +909,9 @@ const routes: Route[] = [
               (segment.valid_to === null || Date.parse(String(segment.valid_to)) > at),
           ) ?? null;
       const nextChange =
-        segments.find((segment) => Date.parse(String(segment.valid_from)) > at)?.valid_from ?? null;
+        (segments.find((segment) => Date.parse(String(segment.valid_from)) > at)?.valid_from as
+          | string
+          | undefined) ?? null;
       const nextTimeline = {
         ...timeline,
         version: timeline.version + 1,
@@ -845,7 +920,7 @@ const routes: Route[] = [
         current,
         next_change: nextChange ?? null,
         pricing_gap: current === null,
-      } as typeof timeline;
+      } as unknown as typeof timeline;
       const updatedAt = new Date().toISOString();
       state.timelines[id] = nextTimeline;
       state.recalcBatches = [

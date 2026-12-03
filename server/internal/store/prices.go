@@ -269,7 +269,10 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 	if err != nil {
 		return Model{}, err
 	}
-	return out, attachModelTimeline(ctx, tx, &out)
+	if err := attachModelTimeline(ctx, tx, &out); err != nil {
+		return Model{}, err
+	}
+	return out, nil
 }
 
 // ensureExistingTimeline gives a legacy model a timeline before a write. The
@@ -462,7 +465,7 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		if baselineFound {
 			b = mergeOptionalBilling(baselineBilling, b)
 		}
-		priceChanged := !baselineFound || !sameBilling(baselineBilling, b) || (currentSeg == nil && (compatErr != nil || locked == baselineLocked))
+		priceChanged := !baselineFound || currentSeg == nil || !sameBilling(baselineBilling, b)
 		lockChanged := baselineFound && baselineLocked != locked
 		changed := priceChanged || lockChanged
 		gateLocked := baselineLocked || (compatErr == nil && compatLocked)

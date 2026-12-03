@@ -5224,7 +5224,7 @@ components:
           format: date-time
         pricing_gap:
           type: boolean
-          description: true 表示该时间轴在 now 没有生效区段；上游覆盖空洞回落到全局时间轴，仅当没有任何覆盖该时刻的区段时事件费用才未知（null）。
+          description: true 表示该时间轴在 now 没有生效区段；上游覆盖空洞回落到全局时间轴。事件费用仅在有效区段链没有覆盖该时刻，或覆盖区段缺少所需费率时才未知（null）。
     PriceTimelineInput:
       type: object
       required: [expected_version, segments]
@@ -5238,10 +5238,10 @@ components:
           maxLength: 200
         confirm_locked:
           type: boolean
-          description: 时间轴所属价格档案含任何已锁区段时，任何有效编辑都必须为 true。
+          description: 时间轴所属价格档案处于锁定状态时，任何有效编辑（包括从 locked 切到 unlocked）都必须为 true。
         confirm_history:
           type: boolean
-          description: 显式允许改写已结束的历史区段；为 true 时服务端跳过历史不可改写校验，并强制重算该模型的历史网关费用。
+          description: 显式允许改写已结束的历史区段，以及覆盖 now 的当前区段在 now 之前的起始时间或价格；为 true 时服务端跳过历史不可改写校验，并强制重算该模型的历史网关费用。
         segments:
           type: array
           minItems: 1
@@ -5318,7 +5318,7 @@ components:
         force:
           type: boolean
           default: false
-          description: 为 true 时处理不在当前时间轴中的旧修订和价格空洞。
+          description: 为 true 时，预期区段为空（价格空洞）的事件清空 cost_usd 与 price_revision_id；默认保留原成本。存储修订与预期修订不一致的事件无论 force 都会重写。
     PricingRecalcBatch:
       type: object
       required: [id, origin, requested_models, all_models, force, status, created_at, updated_at]

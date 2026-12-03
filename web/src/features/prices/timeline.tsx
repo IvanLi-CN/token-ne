@@ -678,11 +678,11 @@ export function PriceTimelineDrawer({
       const followingStart =
         selected + 1 < segments.length ? ms(segments[selected + 1].valid_from) : null;
       const min = Math.max(
-        historyMode ? windowStart : current ? now - 5 * MIN : now,
+        historyMode ? now - MAX_VIEW : current ? now - 5 * MIN : now,
         previousStart === null ? Number.NEGATIVE_INFINITY : previousStart + HOUR,
       );
       const max = Math.min(
-        windowEnd - MIN,
+        now + MAX_VIEW,
         followingStart === null ? Number.POSITIVE_INFINITY : followingStart - HOUR,
       );
       if (max <= min) return;
@@ -912,7 +912,9 @@ export function PriceTimelineDrawer({
               <div className="surface-card p-4">
                 <h3 className="mb-2 font-medium">选中区段</h3>
                 {!selectedSegment ? (
-                  <p className="muted text-sm">选择一个区段查看价格；历史区段只读。</p>
+                  <p className="muted text-sm">
+                    选择一个区段查看价格；历史区段在未开启“允许改写历史”时只读。
+                  </p>
                 ) : (
                   <div className="flex flex-col gap-3">
                     <div className="muted flex flex-wrap items-center gap-2 text-xs">
@@ -921,7 +923,9 @@ export function PriceTimelineDrawer({
                           ? "当前生效"
                           : selectedFuture
                             ? "未来生效"
-                            : "历史区段（只读）"}
+                            : historyMode
+                              ? "历史区段（允许改写）"
+                              : "历史区段（只读）"}
                       </span>
                       {selectedSegment.price_revision_id && (
                         <code>{selectedSegment.price_revision_id}</code>

@@ -185,20 +185,19 @@ where valid_to is null or valid_to > created_at;
 
 -- Lock is profile metadata. Older writers appended revisions on lock changes,
 -- so normalize legacy per-revision flags to the latest known profile lock.
-update price_revisions r
-set locked = (
-  select r2.locked
-  from price_revisions r2
-  where r2.model_id = r.model_id
-    and r2.upstream_id is not distinct from r.upstream_id
-  order by r2.created_at desc, r2.id desc
-  limit 1
+with latest as (
+  select distinct on (model_id, upstream_id) model_id, upstream_id, locked
+  from price_revisions
+  order by model_id, upstream_id, created_at desc, id desc
 )
-where exists (
-  select 1 from price_timelines t
-  where t.model_id = r.model_id
-    and t.upstream_id is not distinct from r.upstream_id
-);
+update price_revisions r
+set locked = latest.locked
+from latest
+join price_timelines t
+  on t.model_id = latest.model_id
+ and t.upstream_id is not distinct from latest.upstream_id
+where r.model_id = latest.model_id
+  and r.upstream_id is not distinct from latest.upstream_id;
 
 -- +goose Down
 drop table if exists pricing_recalc_segments;
