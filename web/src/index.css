@@ -1352,7 +1352,7 @@ kbd {
   box-shadow: 0 14px 36px color-mix(in srgb, var(--primary) 9%, transparent);
 }
 .panel-heading {
-  background: color-mix(in srgb, var(--primary) 4%, transparent);
+  background: var(--surface);
   border-radius: var(--radius-card) var(--radius-card) 0 0;
 }
 .stats-strip {
@@ -1575,6 +1575,38 @@ th {
 }
 .table-sticky-end thead th:last-child {
   background: var(--card-bg);
+}
+.table-expanded-row > td {
+  padding: 0;
+  border-top: 0;
+  background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
+}
+.table-sticky-end .table-expanded-row > td:last-child {
+  position: static;
+  box-shadow: none;
+}
+.table-expanded-content {
+  padding: 6px 16px 10px 40px;
+}
+
+.table-expanded-content .table-scroll-card {
+  overflow: hidden;
+  border-top: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 65%, var(--surface-raised));
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--primary) 32%, transparent);
+}
+
+.table-expanded-content th,
+.table-expanded-content td {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.table-expanded-content th {
+  border-top: 0;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 .table-scroll .button.button {
   min-height: 32px;

@@ -13,6 +13,15 @@ function json(body: unknown, status = 200) {
   });
 }
 const emptyCores = { instances: [], versions: [], deployments: [] };
+const coreVersion = {
+  id: "ver-1",
+  version: "1.0.0",
+  image_ref: "ghcr.io/ivanli-cn/token-ne-core:1.0.0",
+  image_digest: "sha256:blocked",
+  protocol_version: 1,
+  config_schema_min: 1,
+  config_schema_max: 1,
+};
 const blocked = {
   id: "core-1",
   version: "1.0.0",
@@ -137,6 +146,7 @@ it("blocks prune while spool is unconfirmed or still has events", async () => {
     url.pathname === "/api/cores"
       ? json({
           ...emptyCores,
+          versions: [coreVersion],
           instances: [blocked, { ...blocked, id: "core-2", container_name: "core-unknown" }],
         })
       : url.pathname === "/api/cores/spool"
@@ -146,6 +156,7 @@ it("blocks prune while spool is unconfirmed or still has events", async () => {
         : undefined,
   );
   mount("/system/cores");
+  fireEvent.click(await screen.findByRole("button", { name: "展开版本 1.0.0 的实例" }));
   await screen.findByText("Spool 仍有 9 条未确认事件。");
   expect(screen.getByText("尚未确认 spool 已清零。")).toBeTruthy();
   for (const button of screen.getAllByRole<HTMLButtonElement>("button", { name: "清理" }))
@@ -157,6 +168,7 @@ it("blocks prune until the server holds a post-drain zero proof", async () => {
     url.pathname === "/api/cores"
       ? json({
           ...emptyCores,
+          versions: [coreVersion],
           instances: [
             {
               ...blocked,
@@ -181,6 +193,7 @@ it("blocks prune until the server holds a post-drain zero proof", async () => {
       : undefined,
   );
   mount("/system/cores");
+  fireEvent.click(await screen.findByRole("button", { name: "展开版本 1.0.0 的实例" }));
   const triggers = await screen.findAllByRole<HTMLButtonElement>("button", { name: "清理" });
   expect(triggers).toHaveLength(2);
   for (const trigger of triggers) expect(trigger.disabled).toBe(true);
@@ -221,7 +234,7 @@ it("prefills the shift dialog with the server's next-stage weights", async () =>
         202,
       );
   });
-  mount("/system/cores");
+  mount("/system/cores/deployments");
   fireEvent.click(await screen.findByRole("button", { name: "切换权重" }));
   const dialog = await screen.findByRole("dialog", { name: "切换权重" });
   expect((within(dialog).getByLabelText("old") as HTMLInputElement).value).toBe("90");
@@ -250,6 +263,7 @@ it("confirms core actions, preserves errors, and displays only a server receipt"
     if (url.pathname === "/api/cores")
       return json({
         ...emptyCores,
+        versions: [coreVersion],
         instances: [
           {
             ...blocked,
@@ -274,6 +288,7 @@ it("confirms core actions, preserves errors, and displays only a server receipt"
         : json({ pruned: [blocked.id] }, 202);
   });
   mount("/system/cores");
+  fireEvent.click(await screen.findByRole("button", { name: "展开版本 1.0.0 的实例" }));
   const trigger = await screen.findByRole("button", { name: "清理" });
   fireEvent.click(trigger);
   const dialog = await screen.findByRole("dialog", { name: "清理实例" });
@@ -301,6 +316,7 @@ it("shows one alert when a rejected prune refreshes to an unproven instance", as
     if (url.pathname === "/api/cores")
       return json({
         ...emptyCores,
+        versions: [coreVersion],
         instances: [
           {
             ...blocked,
@@ -325,6 +341,7 @@ it("shows one alert when a rejected prune refreshes to an unproven instance", as
     }
   });
   mount("/system/cores");
+  fireEvent.click(await screen.findByRole("button", { name: "展开版本 1.0.0 的实例" }));
   fireEvent.click(await screen.findByRole("button", { name: "清理" }));
   const dialog = await screen.findByRole("dialog", { name: "清理实例" });
   fireEvent.click(await within(dialog).findByRole("button", { name: "确认清理实例" }));

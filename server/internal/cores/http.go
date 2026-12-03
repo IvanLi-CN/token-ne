@@ -36,6 +36,7 @@ func (h *HTTP) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /internal/v1/affinity/snapshot", h.affinitySnapshot)
 	mux.HandleFunc("GET /api/cores/instances/{instance_id}", httpapi.ProtectRoute(h.instance))
 	mux.HandleFunc("GET /api/cores", httpapi.ProtectRoute(h.list))
+	mux.HandleFunc("GET /api/cores/traffic", httpapi.ProtectRoute(h.traffic))
 	mux.HandleFunc("GET /api/cores/spool", httpapi.ProtectRoute(h.spool))
 	mux.HandleFunc("POST /api/cores/versions", httpapi.ProtectRoute(h.version))
 	mux.HandleFunc("POST /api/cores/versions/{version_id}/pull", httpapi.ProtectRoute(h.pullVersion))
@@ -324,6 +325,45 @@ func (h *HTTP) list(w http.ResponseWriter, r *http.Request) {
 	}
 	writeAdminJSON(w, 200, map[string]any{"versions": versions, "instances": instances, "deployments": deployments})
 }
+func (h *HTTP) traffic(w http.ResponseWriter, r *http.Request) {
+	minutes := 15
+	if raw := r.URL.Query().Get("minutes"); raw != "" {
+		value, e := strconv.Atoi(raw)
+		if e != nil || value < 1 || value > 60 {
+			writeAdminError(w, 422, "validation_failed", "minutes must be between 1 and 60")
+			return
+		}
+		minutes = value
+	}
+	interval := 5
+	if raw := r.URL.Query().Get("interval"); raw != "" && raw != "5" {
+		writeAdminError(w, 422, "validation_failed", "interval must be 5 seconds")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	points, err := h.Runtime.DB.CoreTrafficSeries(ctx, time.Now().UTC().Add(-time.Duration(minutes)*time.Minute), time.Duration(interval)*time.Second)
+	if err != nil {
+		writeAdminError(w, 503, "storage_unavailable", "database unavailable")
+		return
+	}
+	byBucket := map[string]map[string]int64{}
+	order := []string{}
+	for _, point := range points {
+		at := point.Bucket.Format(time.RFC3339Nano)
+		if _, ok := byBucket[at]; !ok {
+			byBucket[at] = map[string]int64{}
+			order = append(order, at)
+		}
+		byBucket[at][point.Version] = point.Requests
+	}
+	series := make([]map[string]any, 0, len(order))
+	for _, at := range order {
+		series = append(series, map[string]any{"at": at, "requests": byBucket[at]})
+	}
+	writeAdminJSON(w, 200, map[string]any{"minutes": minutes, "interval_seconds": interval, "points": series})
+}
+
 func (h *HTTP) version(w http.ResponseWriter, r *http.Request) {
 	var input Target
 	if !decodeAdmin(w, r, &input) {

@@ -49,6 +49,9 @@ export function ManagementTable<T>({ rowLabel, dense = false, ...props }: Manage
                 </div>
               ))}
             </dl>
+            {props.rowExpansion?.isExpanded(row) && (
+              <div className="management-record-expanded">{props.rowExpansion.render(row)}</div>
+            )}
           </fieldset>
         );
       })}

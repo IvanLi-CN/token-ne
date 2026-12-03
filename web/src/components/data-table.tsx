@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: wide tables are keyboard-scrollable.
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { type ComponentPropsWithoutRef, Fragment, type ReactNode } from "react";
 import { Button, EmptyState, ErrorState } from "./primitives";
 
 export interface Column<T> {
@@ -95,6 +95,7 @@ export function DataTable<T>({
   onPrevious,
   stickyLastColumn = false,
   rowAttrs,
+  rowExpansion,
 }: {
   caption: string;
   /** Keep the accessible name but drop the visible title when a host heading already names it. */
@@ -120,6 +121,10 @@ export function DataTable<T>({
    * carry stale cell state across reloads.
    */
   rowAttrs?: (row: T) => Omit<ComponentPropsWithoutRef<"tr">, "key" | "children"> | undefined;
+  rowExpansion?: {
+    isExpanded: (row: T) => boolean;
+    render: (row: T) => ReactNode;
+  };
 }) {
   if (loading && !rows.length) return <TableSkeleton caption={caption} columns={columns} />;
   if (error && !rows.length) return <ErrorState message={error} onRetry={onRetry} />;
@@ -163,20 +168,27 @@ export function DataTable<T>({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={rowKey(row)} {...rowAttrs?.(row)}>
-                {columns.map((column) => (
-                  <td
-                    key={column.key}
-                    style={
-                      column.width || column.minWidth
-                        ? { width: column.width, minWidth: column.minWidth }
-                        : undefined
-                    }
-                  >
-                    {column.cell(row)}
-                  </td>
-                ))}
-              </tr>
+              <Fragment key={rowKey(row)}>
+                <tr {...rowAttrs?.(row)}>
+                  {columns.map((column) => (
+                    <td
+                      key={column.key}
+                      style={
+                        column.width || column.minWidth
+                          ? { width: column.width, minWidth: column.minWidth }
+                          : undefined
+                      }
+                    >
+                      {column.cell(row)}
+                    </td>
+                  ))}
+                </tr>
+                {rowExpansion?.isExpanded(row) && (
+                  <tr className="table-expanded-row">
+                    <td colSpan={columns.length}>{rowExpansion.render(row)}</td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </table>

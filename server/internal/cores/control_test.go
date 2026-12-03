@@ -294,7 +294,15 @@ func TestDeploymentStagesAndRollbackWeights(t *testing.T) {
 }
 
 func TestDeploymentNextWeights(t *testing.T) {
-	p := progress{Stage: 0, From: map[string]int{"old": 100}, To: map[string]int{"new": 100}}
+	p := progress{
+		Stage: 0,
+		From:  map[string]int{"old": 100},
+		To:    map[string]int{"new": 100},
+		History: []weightSample{{
+			At:      time.Now().UTC(),
+			Weights: map[string]int{"old": 100, "new": 0},
+		}},
+	}
 	raw, _ := json.Marshal(p)
 	d := Deployment{State: "ready"}
 	setNextWeights(&d, raw)
@@ -303,6 +311,9 @@ func TestDeploymentNextWeights(t *testing.T) {
 	}
 	if !d.AutoAdvance {
 		t.Fatal("stored auto-advance policy not reported")
+	}
+	if len(d.History) != 1 || d.History[0].Weights["old"] != 100 {
+		t.Fatalf("weight history not reported: %#v", d.History)
 	}
 	p.Stage = 1
 	raw, _ = json.Marshal(p)

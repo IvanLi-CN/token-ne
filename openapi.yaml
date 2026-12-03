@@ -2695,6 +2695,43 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/cores/traffic:
+    get:
+      tags: [cores]
+      summary: 实际流量时间桶
+      operationId: listCoreTraffic
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: minutes
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 60
+            default: 15
+        - name: interval
+          in: query
+          schema:
+            type: integer
+            enum: [5]
+            default: 5
+      responses:
+        "200":
+          description: 各 core_version 的完成请求数时间桶
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoreTrafficSeries"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/cores/versions:
     post:
       tags: [cores]
@@ -5702,6 +5739,29 @@ components:
         updated_at:
           type: string
           format: date-time
+    CoreTrafficSeries:
+      type: object
+      required: [minutes, interval_seconds, points]
+      properties:
+        minutes:
+          type: integer
+        interval_seconds:
+          type: integer
+        points:
+          type: array
+          items:
+            type: object
+            required: [at, requests]
+            properties:
+              at:
+                type: string
+                format: date-time
+              requests:
+                type: object
+                description: core_version 到该时间桶内完成请求数的映射。
+                additionalProperties:
+                  type: integer
+                  format: int64
     CoreDeployment:
       type: object
       required: [id, state, target_weights, created_at, updated_at]
@@ -5724,6 +5784,20 @@ components:
           description: Weights the next shift will apply; present while ready or shifting.
           additionalProperties:
             type: integer
+        weight_history:
+          type: array
+          description: 每个部署阶段实际应用的实例权重采样；旧记录可能缺失。
+          items:
+            type: object
+            required: [at, weights]
+            properties:
+              at:
+                type: string
+                format: date-time
+              weights:
+                type: object
+                additionalProperties:
+                  type: integer
         auto_advance:
           type: boolean
           description: 实例就绪后是否自动进入首阶段权重；false 时保持 ready 等待手动切换。

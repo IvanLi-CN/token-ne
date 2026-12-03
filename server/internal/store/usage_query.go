@@ -269,6 +269,34 @@ func (s *Store) UsageOverview(ctx context.Context, r UsageRange) (UsageOverview,
 	return v, err
 }
 
+type CoreTrafficPoint struct {
+	Bucket   time.Time
+	Version  string
+	Requests int64
+}
+
+// CoreTrafficSeries returns completed requests per core version in short,
+// fixed buckets. Completion time is deliberate: long-lived streams started on
+// an old version keep contributing after the weight change, which is exactly
+// the drain behavior the actual-traffic chart must show.
+func (s *Store) CoreTrafficSeries(ctx context.Context, since time.Time, interval time.Duration) ([]CoreTrafficPoint, error) {
+	if interval <= 0 {
+		return nil, errors.New("invalid traffic interval")
+	}
+	rows, err := s.Pool.Query(ctx, `select date_bin(make_interval(secs => $2), occurred_at, '1970-01-01 00:00:00+00'::timestamptz) as bucket,
+core_version,count(*)::bigint
+ from usage_events where occurred_at >= $1 group by bucket,core_version order by bucket,core_version`, since, interval.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (CoreTrafficPoint, error) {
+		var point CoreTrafficPoint
+		err := row.Scan(&point.Bucket, &point.Version, &point.Requests)
+		point.Bucket = point.Bucket.UTC()
+		return point, err
+	})
+}
+
 func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval string) ([]UsagePoint, error) {
 	var stride string
 	switch interval {

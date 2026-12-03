@@ -1121,6 +1121,84 @@ const routes: Route[] = [
   },
   {
     method: "GET",
+    pattern: /^\/cores\/traffic$/,
+    handler: (state) => {
+      const now = Date.now();
+      const interval = 5;
+      const minutes = 15;
+      const points = [];
+      const buckets = (minutes * 60) / interval;
+      const deployment = state.cores.deployments[0];
+      const history = [...(deployment?.weight_history ?? [])].sort((left, right) =>
+        left.at.localeCompare(right.at),
+      );
+      const instanceVersion = new Map(
+        state.cores.instances.map((instance) => [instance.id, instance.version]),
+      );
+      const currentWeights = Object.fromEntries(
+        state.cores.instances
+          .filter((instance) => instance.weight > 0)
+          .map((instance) => [instance.id, instance.weight]),
+      );
+      const sharesFor = (weights: Record<string, number>) => {
+        const totals = new Map<string, number>();
+        for (const [instanceId, weight] of Object.entries(weights)) {
+          const version = instanceVersion.get(instanceId);
+          if (version) totals.set(version, (totals.get(version) ?? 0) + weight);
+        }
+        const total = [...totals.values()].reduce((sum, weight) => sum + weight, 0);
+        return new Map(
+          [...totals.entries()].map(([version, weight]) => [
+            version,
+            total > 0 ? weight / total : 0,
+          ]),
+        );
+      };
+      const currentShares = sharesFor(currentWeights);
+      const sharesAt = (at: string) => {
+        if (history.length === 0) return currentShares;
+        let sample = history[0];
+        for (const candidate of history) {
+          if (candidate.at <= at) sample = candidate;
+          else break;
+        }
+        return sharesFor(sample.weights);
+      };
+      const versions = new Set(currentShares.keys());
+      for (const sample of history) {
+        for (const version of sharesFor(sample.weights).keys()) versions.add(version);
+      }
+      const admission = new Map([...versions].map((version) => [version, [] as number[]]));
+      for (let index = 0; index < buckets; index += 1) {
+        const at = new Date(now - (buckets - 1 - index) * interval * 1_000).toISOString();
+        const shares = sharesAt(at);
+        const total = 20 + ((index % 5) - 2) * 0.2;
+        for (const version of versions) {
+          admission.get(version)?.push(total * (shares.get(version) ?? 0));
+        }
+      }
+      const completionBuckets = 18;
+      for (let index = 0; index < buckets; index += 1) {
+        const requests: Record<string, number> = {};
+        for (const version of versions) {
+          let admitted = 0;
+          let count = 0;
+          for (let offset = 0; offset < completionBuckets && index - offset >= 0; offset += 1) {
+            admitted += admission.get(version)?.[index - offset] ?? 0;
+            count += 1;
+          }
+          requests[version] = Math.round(admitted / count);
+        }
+        points.push({
+          at: new Date(now - (buckets - 1 - index) * interval * 1_000).toISOString(),
+          requests,
+        });
+      }
+      return json({ minutes, interval_seconds: interval, points });
+    },
+  },
+  {
+    method: "GET",
     pattern: /^\/cores$/,
     handler: (state) => json(state.cores),
   },

@@ -13,10 +13,16 @@ type progress struct {
 	Started  time.Time      `json:"stage_started_at"`
 	Minimum  int            `json:"minimum_stage_seconds"`
 	Deadline int            `json:"drain_deadline_seconds"`
+	History  []weightSample `json:"weight_history,omitempty"`
 	// AutoAdvance moves the rollout from ready to the first weight stage without
 	// an operator shift. A missing value means true: deployments recorded before
 	// the field existed follow the current default.
 	AutoAdvance *bool `json:"auto_advance"`
+}
+
+type weightSample struct {
+	At      time.Time      `json:"at"`
+	Weights map[string]int `json:"weights"`
 }
 
 func (p progress) autoAdvance() bool {

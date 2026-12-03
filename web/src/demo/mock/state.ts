@@ -827,7 +827,7 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
   });
 }
 
-function buildVersions(): Version[] {
+function buildVersions(legacyActive = false): Version[] {
   return [
     {
       id: fixtureId("version", 0),
@@ -853,10 +853,11 @@ function buildVersions(): Version[] {
       id: fixtureId("version", 2),
       version: "1.1.0",
       image_ref: "registry.invalid/token-ne/core:1.1.0",
+      ...(legacyActive ? { image_digest: `sha256:${"3".repeat(64)}` } : {}),
       protocol_version: 1,
       config_schema_min: 1,
       config_schema_max: 1,
-      state: "registered",
+      state: legacyActive ? "ready" : "registered",
     },
   ];
 }
@@ -868,7 +869,7 @@ function runningInstance(now: number, index: number, version: string, weight: nu
     container_name: `${fixturePrefix}-core-${version.replaceAll(".", "-")}-${index + 1}`,
     weight,
     state: "running",
-    inflight: 12 - index * 5,
+    inflight: Math.max(0, 12 - index * 5),
     config_revision_applied: 42,
     config_revision_desired: 42,
     config_source: "control_plane",
@@ -891,25 +892,89 @@ function stoppedInstance(now: number): Instance {
   };
 }
 
-function buildCores(now: number, scene: SceneId): CoresSnapshot {
-  const versions = buildVersions();
-  const instances = [
-    runningInstance(now, 0, "1.2.0", scene === "cores" ? 50 : 90),
-    runningInstance(now, 1, "1.3.0", scene === "cores" ? 50 : 10),
-    stoppedInstance(now),
-  ];
+function buildCores(now: number, scene: SceneId, preset = "default"): CoresSnapshot {
+  const threeActive = scene === "cores" && preset === "three-active";
+  const versions = buildVersions(threeActive);
+  const instances = threeActive
+    ? [
+        runningInstance(now, 0, "1.2.0", 50),
+        runningInstance(now, 1, "1.3.0", 50),
+        runningInstance(now, 3, "1.1.0", 50),
+      ]
+    : [
+        runningInstance(now, 0, "1.2.0", scene === "cores" ? 0 : 90),
+        runningInstance(now, 1, "1.3.0", scene === "cores" ? 100 : 10),
+        stoppedInstance(now),
+      ];
   const deployments: Deployment[] =
-    scene === "cores"
+    threeActive
       ? [
           {
             id: fixtureId("deployment", 0),
             from_version: "1.2.0",
             to_version: "1.3.0",
             state: "shifting",
-            target_weights: { [instances[0].id]: 50, [instances[1].id]: 50 },
-            next_weights: { [instances[0].id]: 0, [instances[1].id]: 100 },
+            target_weights: {
+              [instances[0].id]: 50,
+              [instances[1].id]: 50,
+            },
+            next_weights: {
+              [instances[0].id]: 0,
+              [instances[1].id]: 100,
+            },
             auto_advance: false,
-            updated_at: iso(now - 6 * MINUTE),
+            created_at: iso(now - 10 * MINUTE),
+            updated_at: iso(now - 5 * MINUTE),
+            weight_history: [
+              {
+                at: iso(now - 10 * MINUTE),
+                weights: {
+                  [instances[0].id]: 100,
+                  [instances[1].id]: 0,
+                  [instances[2].id]: 50,
+                },
+              },
+              {
+                at: iso(now - 5 * MINUTE),
+                weights: {
+                  [instances[0].id]: 50,
+                  [instances[1].id]: 50,
+                  [instances[2].id]: 50,
+                },
+              },
+            ],
+          },
+        ]
+      : scene === "cores"
+      ? [
+          {
+            id: fixtureId("deployment", 0),
+            from_version: "1.2.0",
+            to_version: "1.3.0",
+            state: "completed",
+            target_weights: { [instances[0].id]: 0, [instances[1].id]: 100 },
+            next_weights: null,
+            auto_advance: false,
+            created_at: iso(now - 14 * MINUTE),
+            updated_at: iso(now - 8 * MINUTE),
+            weight_history: [
+              {
+                at: iso(now - 14 * MINUTE),
+                weights: { [instances[0].id]: 100, [instances[1].id]: 0 },
+              },
+              {
+                at: iso(now - 12 * MINUTE),
+                weights: { [instances[0].id]: 90, [instances[1].id]: 10 },
+              },
+              {
+                at: iso(now - 10 * MINUTE),
+                weights: { [instances[0].id]: 50, [instances[1].id]: 50 },
+              },
+              {
+                at: iso(now - 8 * MINUTE),
+                weights: { [instances[0].id]: 0, [instances[1].id]: 100 },
+              },
+            ],
           },
         ]
       : [
@@ -987,7 +1052,7 @@ function buildFeatures(): Feature[] {
 
 function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: string) {
   const upstreams = scene === "upstreams-new" ? [] : buildUpstreams(now, share.data);
-  const cores = buildCores(now, scene);
+  const cores = buildCores(now, scene, preset);
   const proxyData = presetFor(scene, preset).proxyData ?? "full";
   const proxySubscriptions = buildProxySubscriptions(now, share.data, proxyData);
   const egressProxies = buildEgressProxies(now, share.data, proxyData);

@@ -67,7 +67,11 @@ export const scenes: Record<SceneId, SceneDefinition> = {
     summary: "编辑上游抽屉；默认打开 Atlas 演示上游",
   },
   keys: { label: "Downstream Keys", path: "/keys", summary: "下游访问凭据" },
-  cores: { label: "Cores", path: "/system/cores", summary: "部署进度与核心实例" },
+  cores: {
+    label: "Cores",
+    path: "/system/cores",
+    summary: "部署摘要、核心实例与版本、数据面设置",
+  },
   "system-api-keys": {
     label: "系统 API Key",
     path: "/system/api-keys",
@@ -334,6 +338,12 @@ export const livePresets: readonly PresetDefinition[] = [
   liveEgressDegraded,
 ];
 
+const coresThreeActive: PresetDefinition = {
+  id: "three-active",
+  label: "三个活跃实例",
+  summary: "异常态：遗留 1.1.0 实例 + 暂停中的 1.2.0/1.3.0 切流；三个活跃版本，三条轨道。",
+};
+
 export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   overview: [plain],
   live: livePresets,
@@ -350,7 +360,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   ],
   "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   keys: [plain],
-  cores: [plain],
+  cores: [plain, coresThreeActive],
   "system-api-keys": [plain],
   proxy: [
     proxyPlain,

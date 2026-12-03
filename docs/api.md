@@ -40,7 +40,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 上游 `source`：创建来源字段，记录 `manual`、`hub_companion` 或 `system_api_key`，HUB 路径携带 Key/listing/project 元数据；创建后不可修改，`GET /api/upstreams` 支持按 `source` 过滤。
 - `/api/prices`、`/api/price-sources` 和 `/api/price-sync-runs` 提供上游价格覆盖查询、受控价格源和报价批次管理。
 - `/api/downstream-keys`：下游 Key；明文只在创建和轮换响应出现一次。
-- `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
+- `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。部署记录在 `weight_history` 中返回每个阶段实际应用的实例权重（`[{at, weights}]`）；旧记录可能缺失该字段。`GET /api/cores/traffic?minutes=15&interval=5` 从既有 `usage_events` 按完成时间返回各 `core_version` 的完成请求数时间桶；长请求在完成时才落桶，不新增高频持久化采样。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
 - `/api/egress-proxies`：出站代理；创建、编辑、启用、停用、测试和删除。出站代理可以是手工创建或由订阅导入；手工出站代理按协议、服务器、端口、传输/TLS 与凭据的规范化身份去重，重复创建返回 `409 egress_profile_duplicate`；凭据创建和更新时接收一次明文，之后只写不读。
 - `/api/proxy-subscriptions`：代理订阅；列表/详情返回保留域名与端口的脱敏 URL，完整 URL 通过显式回显端点读取，按 UTC cron 抓取并刷新来源为 `subscription` 的出站代理。
 - `/api/proxy-imports`：手工粘贴的 Raw/Base64/Clash 批量导入；预览不写库，提交允许部分成功。

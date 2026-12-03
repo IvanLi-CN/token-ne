@@ -56,6 +56,11 @@
   min-height: 44px;
 }
 
+.management-record-expanded {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-quiet);
+}
+
 .management-records-dense .management-record {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

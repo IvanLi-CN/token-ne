@@ -100,7 +100,7 @@ export function DataPlaneSettingsCard() {
     });
   }
   return (
-    <section className="surface-card" aria-labelledby="data-plane-settings">
+    <section className="surface-card anchor-card" aria-labelledby="data-plane-settings">
       <div className="panel-heading">
         <div>
           <h2 id="data-plane-settings">数据面设置</h2>

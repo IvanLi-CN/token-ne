@@ -21,6 +21,7 @@ type Deployment struct {
 	State       string         `json:"state"`
 	Target      map[string]int `json:"target_weights"`
 	Next        map[string]int `json:"next_weights,omitempty"`
+	History     []weightSample `json:"weight_history,omitempty"`
 	AutoAdvance bool           `json:"auto_advance"`
 	Error       *string        `json:"error"`
 	Created     time.Time      `json:"created_at"`
@@ -131,6 +132,7 @@ func (r *Runtime) Deploy(ctx context.Context, actor string, req DeploymentReques
 		}
 	}
 	p := progress{Stage: -1, From: fromWeights, To: weights, Started: now, Minimum: 60, Deadline: 1800, AutoAdvance: &autoAdvance}
+	p.History = []weightSample{{At: now, Weights: p.weights(0)}}
 	raw, _ := json.Marshal(p)
 	if _, e = tx.Exec(ctx, `update core_deployments set progress=$2 where id=$1`, id, raw); e != nil {
 		return Deployment{}, e
@@ -309,15 +311,17 @@ func (r *Runtime) applyStage(ctx context.Context, id string, p *progress) error 
 	if e := r.applyWeights(ctx, id, weights); e != nil {
 		return errors.Join(e, r.rollback(ctx, id, "system"))
 	}
+	now := time.Now().UTC()
 	p.Stage = next
-	p.Started = time.Now().UTC()
+	p.Started = now
+	p.History = append(p.History, weightSample{At: now, Weights: weights})
 	raw, _ := json.Marshal(p)
 	state := "shifting"
 	if stages[next] == 100 {
 		state = "draining_old"
 	}
-	_, e := r.database().Exec(ctx, `update core_deployments set state=$2,target_weights=$3,progress=$4,updated_at=now() where id=$1`, id, state, weights, raw)
-	return e
+	_, err := r.database().Exec(ctx, `update core_deployments set state=$2,target_weights=$3,progress=$4,updated_at=now() where id=$1`, id, state, weights, raw)
+	return err
 }
 
 func (r *Runtime) applyWeights(ctx context.Context, deployment string, weights map[string]int) error {
@@ -466,7 +470,10 @@ func (r *Runtime) rollback(ctx context.Context, id, actor string) error {
 	if e = r.applyWeights(ctx, id, weights); e != nil {
 		return e
 	}
-	if _, e = r.database().Exec(ctx, `update core_deployments set state='rolling_back',updated_at=now() where id=$1`, id); e != nil {
+	now := time.Now().UTC()
+	p.History = append(p.History, weightSample{At: now, Weights: weights})
+	raw, _ = json.Marshal(p)
+	if _, e = r.database().Exec(ctx, `update core_deployments set state='rolling_back',progress=$2,updated_at=$3 where id=$1`, id, raw, now); e != nil {
 		return e
 	}
 	return r.Audit(ctx, actor, "core.deployment.rollback", "core_deployment", id, map[string]any{"restored_weights": weights})
@@ -698,6 +705,7 @@ func setNextWeights(d *Deployment, raw []byte) {
 		return
 	}
 	d.AutoAdvance = p.autoAdvance()
+	d.History = p.History
 	if d.State != "ready" && d.State != "shifting" {
 		return
 	}
