@@ -1,0 +1,283 @@
+package cores
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/auth"
+	featuredefs "github.com/IvanLi-CN/token-ne/server/internal/features"
+	"github.com/jackc/pgx/v5"
+)
+
+// Build serializes publication against other builders. PostgreSQL stores the
+// revision and fingerprint, never the decrypted snapshot.
+func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (Snapshot, error) {
+	if !UUID(instance, false) {
+		return Snapshot{}, ErrInvalid
+	}
+	tx, e := s.DB.Begin(ctx)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	defer tx.Rollback(ctx)
+	if _, e = tx.Exec(ctx, `select pg_advisory_xact_lock(4927816042)`); e != nil {
+		return Snapshot{}, e
+	}
+	var last generation
+	e = tx.QueryRow(ctx, `select value from system_state where key='core_config_generation'`).Scan(&last)
+	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return Snapshot{}, e
+	}
+	// The fingerprint this instance last received. Two instances can legitimately
+	// build different bodies from the same database (a core that does not declare
+	// egress_proxy gets the proxy-bound upstreams removed), so a single shared
+	// fingerprint would make a mixed-version fleet bump the revision on every pass:
+	// A publishes, B does not match A, B publishes, A no longer matches B, forever.
+	// The revision stays global and monotonic for the wire protocol; only the
+	// comparison is per instance.
+	var previous generation
+	previousKey := "core_config_generation:" + instance
+	e = tx.QueryRow(ctx, `select value from system_state where key=$1`, previousKey).Scan(&previous)
+	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return Snapshot{}, e
+	}
+	var min, max, protocol int
+	e = tx.QueryRow(ctx, `select v.config_schema_min,v.config_schema_max,v.protocol_version from core_instances i join core_versions v on v.id=i.version_id where i.id=$1 and i.state not in ('pruned','pruning')`, instance).Scan(&min, &max, &protocol)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return Snapshot{}, ErrUnknown
+	}
+	if e != nil {
+		return Snapshot{}, e
+	}
+	if protocol != Protocol {
+		return Snapshot{}, ErrCompatibility
+	}
+	// The instance's declared range decides the shape, so a mixed deployment keeps
+	// running: older cores get the older body while the rest get the newest.
+	schema, e := SchemaFor(min, max)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	p := s.readPolicy(last.Policy)
+	injection, e := s.streamUsageInjection(ctx, tx)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	affinityEnabled, e := s.featureBool(ctx, tx, featuredefs.ConversationAffinity)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	imagePublish, hideImages, e := s.imageFeature(ctx, tx)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	var declared []string
+	if imagePublish || affinityEnabled {
+		declared, e = declaredFeatures(ctx, tx, instance)
+		if e != nil {
+			return Snapshot{}, e
+		}
+	}
+	imageBody, imageFirst, imageIdle, imageInspect, imageSSE := s.imageLimits()
+	var hiddenModels map[string]bool
+	c := configBody{Protocol: Protocol, Schema: schema, Features: map[string]bool{}, Upstreams: []boundUpstream{}, Policy: p,
+		Retry: json.RawMessage(`{"max_attempts":3,"retry_statuses":[408,429,500,502,503,504],"backoff_ms":[100,300],"respect_retry_after":true,"retry_after_max_ms":2000}`),
+		Limits: json.RawMessage(fmt.Sprintf(`{"max_request_body_bytes":33554432,"max_inflight":512,"per_key_max_inflight":64,"request_max_duration_ms":1800000,"shutdown_grace_ms":1800000,"precommit_buffer_bytes":262144,"nonstream_inspect_bytes":1048576,"image_max_request_body_bytes":%d,"image_first_byte_timeout_ms":%d,"image_idle_timeout_ms":%d,"image_nonstream_inspect_bytes":%d,"image_sse_event_bytes":%d}`,
+			imageBody, imageFirst, imageIdle, imageInspect, imageSSE)),
+		Usage: map[string]any{"endpoint": strings.TrimRight(s.BaseURL, "/") + "/internal/v1/usage/batch", "token": s.Token, "batch_max_events": 500, "queue_max_events": 10000,
+			"spool": map[string]any{"dir": s.spoolDir(), "max_bytes": int64(8589934592), "min_free_bytes": 1073741824, "max_age_hours": 24, "segment_bytes": 67108864, "fsync_interval_ms": 1000}},
+	}
+	for _, f := range features {
+		c.Features[f] = featuresEnabled(f, injection, *p.Enabled)
+	}
+	// A non-declaring core keeps features.images=false so its snapshot stays
+	// publishable, while the admission gate holds it at weight zero whenever the
+	// image feature is active and it cannot serve the capability.
+	c.Features[FeatureImages] = false
+	if imagePublish && containsFeature(declared, FeatureImages) {
+		c.Features[FeatureImages] = true
+	}
+	// 会话亲和是产品能力与核心声明的交集；关闭时核心完全跳过亲和路径。
+	if affinityEnabled && containsFeature(declared, FeatureConversationAffinity) {
+		c.Features[FeatureConversationAffinity] = true
+		if e := tx.QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&c.AffinityManualEpoch); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return Snapshot{}, e
+		}
+	}
+	if c.ModelRoutes, e = s.modelRoutes(ctx, tx); e != nil {
+		return Snapshot{}, e
+	}
+	if c.UpstreamPolicies, e = s.upstreamPolicies(ctx, tx); e != nil {
+		return Snapshot{}, e
+	}
+	if len(c.UpstreamPolicies) > 0 {
+		c.Features[FeatureUpstreamModelPolicy] = true
+	}
+	// One database statement gives models, keys, upstreams and capabilities a single MVCC view.
+	var encrypted []struct {
+		ID        string  `json:"id"`
+		Name      string  `json:"name"`
+		BaseURL   string  `json:"base_url"`
+		AuthStyle string  `json:"auth_style"`
+		Enabled   bool    `json:"enabled"`
+		Connect   int     `json:"connect_timeout_ms"`
+		FirstByte int     `json:"first_byte_timeout_ms"`
+		Idle      int     `json:"idle_timeout_ms"`
+		Cipher    string  `json:"cipher"`
+		Nonce     string  `json:"nonce"`
+		Proxy     *string `json:"egress_proxy_id"`
+		Algorithm *string `json:"request_compression_algorithm"`
+		Protocol  *string `json:"wire_protocol"`
+	}
+	var entries []byte
+	e = tx.QueryRow(ctx, `select
+ (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'sha256',encode(key_sha256,'hex'),'enabled',enabled,'allowed_models',allowed_models,'max_inflight',max_inflight) order by id),'[]') from downstream_api_keys),
+ (select coalesce(jsonb_agg(jsonb_build_object('model_id',model_id,'enabled',enabled,'kind',kind,'shutdown_date',to_char(shutdown_date,'YYYY-MM-DD'),
+  'created_at',extract(epoch from created_at)::bigint,
+  'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models),
+	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,'wire_protocol',wire_protocol,
+  'cipher',encode(api_key_ciphertext,'base64'),'nonce',encode(api_key_nonce,'base64')) order by id),'[]') from upstreams),
+ (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',upstream_id,'model_id',model_id,'upstream_model_id',upstream_model_id,'enabled',enabled) order by upstream_id,upstream_model_id),'[]') from upstream_models)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	if e = json.Unmarshal(entries, &encrypted); e != nil {
+		return Snapshot{}, errors.New("invalid stored upstream data")
+	}
+	imageActive := imagePublish
+	if imageActive {
+		imageActive, e = hasEnabledImageModel(c.Models)
+		if e != nil {
+			return Snapshot{}, e
+		}
+	}
+	if hideImages {
+		c.Models, hiddenModels, e = hideEnabledImageModels(c.Models)
+		if e != nil {
+			return Snapshot{}, e
+		}
+	}
+	if len(hiddenModels) > 0 {
+		c.ModelRoutes = filterRoutes(c.ModelRoutes, hiddenModels)
+	}
+	if len(c.ModelRoutes) > 0 {
+		c.Features[FeatureModelNameRouting] = true
+	}
+	for _, v := range encrypted {
+		ciphertext, decodeErr := base64.StdEncoding.DecodeString(v.Cipher)
+		if decodeErr != nil {
+			return Snapshot{}, errors.New("invalid encrypted upstream credential")
+		}
+		nonce, decodeErr := base64.StdEncoding.DecodeString(v.Nonce)
+		if decodeErr != nil {
+			return Snapshot{}, errors.New("invalid encrypted upstream nonce")
+		}
+		key, decryptErr := auth.Decrypt(s.Master, ciphertext, nonce)
+		e = decryptErr
+		if e != nil {
+			return Snapshot{}, errors.New("decrypt core upstream credential")
+		}
+		c.Upstreams = append(c.Upstreams, boundUpstream{
+			upstream:                    upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: v.Enabled, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle, WireProtocol: v.Protocol},
+			EgressProxyID:               v.Proxy,
+			RequestCompressionAlgorithm: v.Algorithm,
+		})
+	}
+	proxyBound, e := s.egressSection(ctx, tx, instance, &c)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	if e = s.httpCompressionSection(ctx, tx, instance, &c); e != nil {
+		return Snapshot{}, e
+	}
+	if e = s.protocolSection(ctx, tx, instance, &c); e != nil {
+		return Snapshot{}, e
+	}
+	c.Models, c.Keys, c.Capabilities, e = filterConfig(c.Models, c.Keys, c.Capabilities)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	raw, e := json.Marshal(c)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	if !override {
+		if e = s.admitSnapshot(ctx, tx, instance, raw); e != nil {
+			return Snapshot{}, e
+		}
+	}
+	fingerprint := Hash(raw)
+	if previous.Hash != fingerprint {
+		previous = generation{Revision: last.Revision + 1, Hash: fingerprint, IssuedAt: time.Now().UTC(), Policy: p}
+		// The shared counter advances with the instance that caused the bump.
+		last = previous
+	}
+	c.Instance, c.Revision, c.IssuedAt, c.AllowUnsigned = instance, previous.Revision, previous.IssuedAt, override
+	if schema == 1 {
+		// A schema 1 core cannot decode position, upstream_model_id or the absence of
+		// the old naming fields. Rendering the older shape keeps that core serving
+		// models and upstreams during a rolling upgrade.
+		//
+		// Routing and policy are deliberately dropped rather than translated. The two
+		// generations resolve the same rules differently — v1 puts every exact rule
+		// ahead of every Glob and reads upstream_id as a candidate filter, v2 tries
+		// scopes in order — so a translated rule set would route some requests to a
+		// different model on the old core than on the new one. A name that no longer
+		// resolves fails with 404, which is visible and reversible; a silently
+		// different model is not.
+		if e = renderSchemaOne(&c); e != nil {
+			return Snapshot{}, e
+		}
+	}
+	raw, e = json.Marshal(c)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	// The publisher applies the same second-phase semantics the core enforces;
+	// a builder regression must fail here instead of being sent to a core that
+	// refuses it.
+	if e = ValidateSnapshot(raw); e != nil {
+		return Snapshot{}, e
+	}
+	if len(raw) > MaxSnapshot {
+		return Snapshot{}, fmt.Errorf("%w: snapshot exceeds 8 MiB", ErrInvalid)
+	}
+	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound, ImagesEnabled: imageActive}
+	if override {
+		return result, nil
+	}
+	if s.SigningKey != "" && s.SignatureMode != "off" {
+		result.Signature = "sha256=" + auth.Sign([]byte(s.SigningKey), string(raw))
+	}
+	if _, e = tx.Exec(ctx, `insert into system_state(key,value) values('core_config_generation',$1)
+ on conflict(key) do update set value=excluded.value, updated_at=now() where system_state.value is distinct from excluded.value`, last); e != nil {
+		return Snapshot{}, e
+	}
+	if _, e = tx.Exec(ctx, `insert into system_state(key,value) values($1,$2)
+ on conflict(key) do update set value=excluded.value, updated_at=now() where system_state.value is distinct from excluded.value`, previousKey, previous); e != nil {
+		return Snapshot{}, e
+	}
+	tag, e := tx.Exec(ctx, `update core_instances set config_revision_desired=$2,config_hash_desired=$3 where id=$1 and state not in ('pruned','pruning')`, instance, result.Revision, result.Hash)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	if tag.RowsAffected() != 1 {
+		return Snapshot{}, ErrUnknown
+	}
+	return result, tx.Commit(ctx)
+}
+
+// renderSchemaOne rewrites the assembled body into the shape a schema 1 core
+// decodes. Only the fields that changed shape are touched; everything else is
+// already identical between the two generations.
+//
+// Routing and policy are removed rather than translated: the generations resolve
+// the same rules differently, so translating would let the two halves of a
+// rolling deployment answer the same request with different models. The feature
+// flags go with them because a v1 core rejects a body that carries rules or
+// policies without the matching declaration.

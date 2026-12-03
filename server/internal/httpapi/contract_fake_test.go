@@ -1,0 +1,423 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/usage"
+	"github.com/google/uuid"
+)
+
+type fakeRepo struct {
+	store.Repository
+	admin             store.Admin
+	authSettings      store.AuthSettings
+	authSettingsFound bool
+	oidcBinding       *store.OIDCBinding
+	authFlows         []store.AuthFlow
+	models            map[string]store.Model
+	upstreams         map[string]store.Upstream
+	keys              map[string]store.Key
+	systemKeys        map[string]store.SystemAPIKey
+	audits            []store.Audit
+	pingErr           error
+	deleteErr         error
+	saveModelErr      error
+	ingestFn          func(context.Context, usage.Batch) (usage.Result, error)
+	requests          []store.RequestSummary
+	overview          store.UsageOverview
+	points            []store.UsagePoint
+	groups            []store.UsageGroup
+	sources           []store.UsageSource
+	breakdownGroup    string
+	queryErr          error
+	injection         *bool
+	compression       *store.RequestCompressionDefaults
+	featureStates     map[string]store.FeatureState
+	coreFeatures      map[string]bool
+}
+
+func (f *fakeRepo) Ping(context.Context) error { return f.pingErr }
+func (f *fakeRepo) StreamUsageInjection(context.Context) (bool, error) {
+	if f.injection == nil {
+		return false, store.ErrNotFound
+	}
+	return *f.injection, nil
+}
+
+// coreFeatures is the fake fleet declaration used by the wire-protocol gate.
+// A missing feature reads as declared so unrelated handler tests keep working.
+func (f *fakeRepo) ServingCoresDeclare(_ context.Context, feature string) (bool, error) {
+	declared, ok := f.coreFeatures[feature]
+	return !ok || declared, nil
+}
+
+func (f *fakeRepo) SetStreamUsageInjection(_ context.Context, enabled bool, a store.Audit) error {
+	f.injection = &enabled
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
+func (f *fakeRepo) SetDataPlaneSettings(_ context.Context, enabled bool, algorithm, level *string, a store.Audit) error {
+	f.injection = &enabled
+	compression := store.DefaultRequestCompressionDefaults()
+	if f.compression != nil {
+		compression = *f.compression
+	}
+	if algorithm != nil {
+		compression.Algorithm = *algorithm
+	}
+	if level != nil {
+		compression.Level = *level
+	}
+	f.compression = &compression
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
+func (f *fakeRepo) RequestCompressionDefaults(context.Context) (store.RequestCompressionDefaults, error) {
+	if f.compression == nil {
+		return store.DefaultRequestCompressionDefaults(), nil
+	}
+	return *f.compression, nil
+}
+
+func (f *fakeRepo) SetRequestCompressionDefaults(_ context.Context, d store.RequestCompressionDefaults, a store.Audit) error {
+	f.compression = &d
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
+func (f *fakeRepo) FeatureStates(context.Context) (map[string]store.FeatureState, error) {
+	out := make(map[string]store.FeatureState, len(f.featureStates))
+	for key, state := range f.featureStates {
+		out[key] = state
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) SetFeatureState(_ context.Context, key string, value json.RawMessage, expected int64, updatedBy string, a store.Audit) (store.FeatureState, error) {
+	current, ok := f.featureStates[key]
+	if expected != current.Revision {
+		return store.FeatureState{}, store.ErrConflict
+	}
+	if !ok {
+		current = store.FeatureState{Key: key, Revision: 0}
+	}
+	current.Value = append(json.RawMessage(nil), value...)
+	current.Revision++
+	current.UpdatedAt = time.Now().UTC()
+	current.UpdatedBy = &updatedBy
+	if f.featureStates == nil {
+		f.featureStates = map[string]store.FeatureState{}
+	}
+	f.featureStates[key] = current
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return current, nil
+}
+func (f *fakeRepo) IngestUsage(ctx context.Context, b usage.Batch) (usage.Result, error) {
+	if f.ingestFn != nil {
+		return f.ingestFn(ctx, b)
+	}
+	return usage.Result{}, nil
+}
+func (f *fakeRepo) UsageOverview(context.Context, store.UsageRange) (store.UsageOverview, error) {
+	return f.overview, f.queryErr
+}
+func (f *fakeRepo) UsageTimeseries(context.Context, store.UsageRange, string) ([]store.UsagePoint, error) {
+	return append([]store.UsagePoint{}, f.points...), f.queryErr
+}
+func (f *fakeRepo) UsageBreakdown(_ context.Context, _ store.UsageRange, group string) ([]store.UsageGroup, error) {
+	f.breakdownGroup = group
+	return append([]store.UsageGroup{}, f.groups...), f.queryErr
+}
+func (f *fakeRepo) UsageSources(context.Context) ([]store.UsageSource, error) {
+	return append([]store.UsageSource{}, f.sources...), f.queryErr
+}
+func (f *fakeRepo) UsageRequests(_ context.Context, q store.RequestFilter) ([]store.RequestSummary, error) {
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
+	out := append([]store.RequestSummary{}, f.requests...)
+	if q.Cursor != nil {
+		filtered := out[:0]
+		for _, row := range out {
+			if row.OccurredAt.Before(q.Cursor.Time) || row.OccurredAt.Equal(q.Cursor.Time) && row.EventID < q.Cursor.ID {
+				filtered = append(filtered, row)
+			}
+		}
+		out = filtered
+	}
+	if len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
+	return out, nil
+}
+func (f *fakeRepo) UsageRequest(context.Context, string) (store.RequestDetail, error) {
+	return store.RequestDetail{}, store.ErrNotFound
+}
+func (f *fakeRepo) AdminByID(_ context.Context, id string) (store.Admin, error) {
+	if id != f.admin.ID {
+		return store.Admin{}, store.ErrNotFound
+	}
+	return f.admin, nil
+}
+func (f *fakeRepo) AdminByUsername(_ context.Context, name string) (store.Admin, error) {
+	if name != f.admin.Username {
+		return store.Admin{}, store.ErrNotFound
+	}
+	return f.admin, nil
+}
+func (f *fakeRepo) InvalidateSession(_ context.Context, id string, a store.Audit) error {
+	f.admin.SessionVersion++
+	f.audits = append(f.audits, a)
+	return nil
+}
+func (f *fakeRepo) Models(context.Context) ([]store.Model, error) {
+	out := []store.Model{}
+	for _, m := range f.models {
+		out = append(out, m)
+	}
+	return out, nil
+}
+func (f *fakeRepo) Model(_ context.Context, id string) (store.Model, error) {
+	m, ok := f.models[id]
+	if !ok {
+		return m, store.ErrNotFound
+	}
+	return m, nil
+}
+func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a store.Audit) (store.Model, error) {
+	if f.saveModelErr != nil {
+		return m, f.saveModelErr
+	}
+	if _, ok := f.models[m.ID]; ok && create {
+		return m, store.ErrConflict
+	}
+	m.Created = time.Now().UTC()
+	m.Updated = m.Created
+	if m.BillingState == nil {
+		m.BillingState = &store.PriceRevisionState{
+			Source: "manual", PriceRevisionID: uuid.NewString(),
+			RevisionCreatedAt: m.Created, UpdatedAt: m.Created,
+		}
+	}
+	f.models[m.ID] = m
+	f.audits = append(f.audits, a)
+	return m, nil
+}
+func (f *fakeRepo) Upstreams(context.Context) ([]store.Upstream, error) {
+	out := []store.Upstream{}
+	for _, u := range f.upstreams {
+		out = append(out, u)
+	}
+	return out, nil
+}
+func (f *fakeRepo) Upstream(_ context.Context, id string) (store.Upstream, error) {
+	u, ok := f.upstreams[id]
+	if !ok {
+		return u, store.ErrNotFound
+	}
+	return u, nil
+}
+func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
+	if u.Source.Type == "" {
+		u.Source = store.UpstreamSource{Type: "manual"}
+	}
+	u.Created = time.Now().UTC()
+	u.Updated = u.Created
+	f.upstreams[u.ID] = u
+	f.audits = append(f.audits, a)
+	return u, nil
+}
+
+func (f *fakeRepo) SystemAPIKeys(context.Context) ([]store.SystemAPIKey, error) {
+	out := []store.SystemAPIKey{}
+	for _, k := range f.systemKeys {
+		k.Plaintext = ""
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) SystemAPIKeyByHash(_ context.Context, hash []byte) (store.SystemAPIKey, error) {
+	for _, k := range f.systemKeys {
+		if k.Revoked == nil && bytes.Equal(k.Hash, hash) {
+			k.Plaintext = ""
+			return k, nil
+		}
+	}
+	return store.SystemAPIKey{}, store.ErrNotFound
+}
+
+func (f *fakeRepo) SaveSystemAPIKey(_ context.Context, k store.SystemAPIKey, create bool, a store.Audit) (store.SystemAPIKey, error) {
+	if create {
+		k.Created = time.Now().UTC()
+	}
+	if f.systemKeys == nil {
+		f.systemKeys = map[string]store.SystemAPIKey{}
+	}
+	f.systemKeys[k.ID] = k
+	f.audits = append(f.audits, a)
+	return k, nil
+}
+
+func (f *fakeRepo) RevokeSystemAPIKey(_ context.Context, id string, a store.Audit) error {
+	k, ok := f.systemKeys[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if k.Revoked == nil {
+		now := time.Now().UTC()
+		k.Revoked = &now
+		f.systemKeys[id] = k
+	}
+	f.audits = append(f.audits, a)
+	return nil
+}
+
+func (f *fakeRepo) TouchSystemAPIKey(_ context.Context, id string) error {
+	k, ok := f.systemKeys[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	now := time.Now().UTC()
+	k.LastUsed = &now
+	f.systemKeys[id] = k
+	return nil
+}
+
+func (f *fakeRepo) SaveUpstreamPhaseTwo(ctx context.Context, u store.Upstream, _ int64, a store.Audit) (store.Upstream, int64, error) {
+	v, err := f.SaveUpstream(ctx, u, false, a)
+	return v, 1, err
+}
+
+func (f *fakeRepo) CapabilitiesRevisions(_ context.Context, ids []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(ids))
+	for _, id := range ids {
+		out[id] = 1
+	}
+	return out, nil
+}
+func (f *fakeRepo) Keys(context.Context) ([]store.Key, error) {
+	out := []store.Key{}
+	for _, k := range f.keys {
+		k.Plaintext = ""
+		out = append(out, k)
+	}
+	return out, nil
+}
+func (f *fakeRepo) Key(_ context.Context, id string) (store.Key, error) {
+	k, ok := f.keys[id]
+	if !ok {
+		return k, store.ErrNotFound
+	}
+	k.Plaintext = ""
+	return k, nil
+}
+func (f *fakeRepo) SaveKey(_ context.Context, k store.Key, create bool, a store.Audit) (store.Key, error) {
+	if create {
+		k.Created = time.Now().UTC()
+	}
+	f.keys[k.ID] = k
+	f.audits = append(f.audits, a)
+	return k, nil
+}
+func (f *fakeRepo) Delete(_ context.Context, kind, id string, a store.Audit) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	switch kind {
+	case "model":
+		delete(f.models, id)
+	case "upstream":
+		delete(f.upstreams, id)
+	case "downstream_key":
+		delete(f.keys, id)
+	}
+	f.audits = append(f.audits, a)
+	return nil
+}
+func (f *fakeRepo) RecordAudit(_ context.Context, a store.Audit) error {
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+func (f *fakeRepo) Audits(_ context.Context, c *store.Cursor, limit int) ([]store.Audit, error) {
+	return f.audits, nil
+}
+func (f *fakeRepo) AuthSettings(context.Context) (store.AuthSettings, error) {
+	if !f.authSettingsFound {
+		return store.AuthSettings{}, store.ErrNotFound
+	}
+	return f.authSettings, nil
+}
+func (f *fakeRepo) SaveAuthSettings(_ context.Context, v store.AuthSettings, expected int64, clearBinding bool, bumpAdminID string, a store.Audit) (store.AuthSettings, error) {
+	if f.authSettingsFound {
+		if expected != f.authSettings.Revision {
+			return store.AuthSettings{}, store.ErrConflict
+		}
+		v.Revision = f.authSettings.Revision + 1
+	} else {
+		if expected != 0 {
+			return store.AuthSettings{}, store.ErrConflict
+		}
+		v.Revision = 1
+	}
+	f.authSettings = v
+	f.authSettingsFound = true
+	if clearBinding {
+		f.oidcBinding = nil
+	}
+	if bumpAdminID != "" {
+		f.admin.SessionVersion++
+	}
+	f.audits = append(f.audits, a)
+	return v, nil
+}
+func (f *fakeRepo) OIDCBinding(_ context.Context, adminID string) (store.OIDCBinding, error) {
+	if f.oidcBinding == nil || f.oidcBinding.AdminID != adminID {
+		return store.OIDCBinding{}, store.ErrNotFound
+	}
+	return *f.oidcBinding, nil
+}
+func (f *fakeRepo) OIDCBindingAny(context.Context) (store.OIDCBinding, error) {
+	if f.oidcBinding == nil {
+		return store.OIDCBinding{}, store.ErrNotFound
+	}
+	return *f.oidcBinding, nil
+}
+func (f *fakeRepo) ReplaceOIDCBinding(_ context.Context, adminID, issuer, subject string, a store.Audit) (int, error) {
+	f.admin.SessionVersion++
+	f.oidcBinding = &store.OIDCBinding{AdminID: adminID, Issuer: issuer, Subject: subject, BoundAt: time.Now().UTC()}
+	f.audits = append(f.audits, a)
+	return f.admin.SessionVersion, nil
+}
+func (f *fakeRepo) CreateAuthFlow(_ context.Context, flow store.AuthFlow) error {
+	f.authFlows = append(f.authFlows, flow)
+	return nil
+}
+func (f *fakeRepo) AuthFlow(_ context.Context, stateHash []byte) (store.AuthFlow, error) {
+	for _, flow := range f.authFlows {
+		if bytes.Equal(flow.StateHash, stateHash) {
+			return flow, nil
+		}
+	}
+	return store.AuthFlow{}, store.ErrNotFound
+}
+func (f *fakeRepo) ConsumeAuthFlow(_ context.Context, id string, now time.Time) error {
+	for i := range f.authFlows {
+		if f.authFlows[i].ID == id && f.authFlows[i].ConsumedAt == nil && now.Before(f.authFlows[i].ExpiresAt) {
+			f.authFlows[i].ConsumedAt = &now
+			return nil
+		}
+	}
+	return store.ErrConflict
+}

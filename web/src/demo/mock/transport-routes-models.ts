@@ -1,0 +1,223 @@
+import type { EgressProxyInput } from "../../features/upstreams/api";
+import { presetFor } from "../scenes";
+import {
+  createEgressProxy,
+  createModel,
+  createUpstream,
+  egressReferences,
+  removeEgressProxy,
+  removeModel,
+  removeUpstream,
+  testEgressProxy,
+  updateEgressProxy,
+  updateModel,
+  updateUpstream,
+} from "./mutations";
+import { commitProxyImport, previewProxyImport } from "./proxy-imports";
+import { bodyString, failure, json, notFound, type Route } from "./transport-http";
+
+export const modelRoutes: Route[] = [
+  {
+    method: "GET",
+    pattern: /^\/models$/,
+    handler: (state) => json({ data: state.models }),
+  },
+  {
+    method: "POST",
+    pattern: /^\/models$/,
+    handler: (state, call) => {
+      const body = call.body as Parameters<typeof createModel>[1];
+      if (state.models.some((model) => model.model_id === body.model_id))
+        return failure(409, "model_exists", `模型 ${body.model_id} 已存在。`);
+      return { response: json(createModel(state, body), 201), label: `创建模型 ${body.model_id}` };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/models\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const updated = updateModel(state, id, call.body as Parameters<typeof updateModel>[2]);
+      return updated ? { response: json(updated), label: `更新模型 ${id}` } : notFound("模型");
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/models\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      return removeModel(state, id)
+        ? { response: new Response(null, { status: 204 }), label: `删除模型 ${id}` }
+        : notFound("模型");
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/upstreams$/,
+    handler: (state) => json({ data: state.upstreams }),
+  },
+  {
+    method: "POST",
+    pattern: /^\/upstreams$/,
+    handler: (state, call) => {
+      const body = call.body as Parameters<typeof createUpstream>[1];
+      return {
+        response: json(createUpstream(state, body), 201),
+        label: `创建上游 ${body.name}`,
+      };
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/upstreams\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const upstream = state.upstreams.find((row) => row.id === id);
+      return upstream ? json(upstream) : notFound("上游");
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/upstreams\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const updated = updateUpstream(state, id, call.body as Parameters<typeof updateUpstream>[2]);
+      return updated
+        ? { response: json(updated), label: `更新上游 ${updated.name}` }
+        : notFound("上游");
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/upstreams\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      return removeUpstream(state, id)
+        ? { response: new Response(null, { status: 204 }), label: `删除上游 ${id}` }
+        : notFound("上游");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/upstreams\/([^/]+)\/test$/,
+    handler: () => json({ ok: true, status: 200, duration_ms: 42, error: null }),
+  },
+  {
+    method: "POST",
+    pattern: /^\/upstreams\/models\/fetch$/,
+    // A plain Response skips the Inspector's mutation log: this probe writes nothing.
+    handler: (state) => {
+      const behavior = presetFor(state.scene, state.preset).modelFetch;
+      if (behavior === "error")
+        return failure(502, "upstream_unavailable", "could not read the upstream model list", [
+          { path: "base_url", reason: "upstream returned HTTP 401 for /v1/models" },
+        ]);
+      return json({ data: behavior === "empty" ? [] : (behavior ?? []) });
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/egress-proxies$/,
+    handler: (state) => json({ data: state.egressProxies }),
+  },
+  {
+    method: "POST",
+    pattern: /^\/egress-proxies$/,
+    handler: (state, call) => {
+      const body = call.body as EgressProxyInput;
+      return {
+        response: json(createEgressProxy(state, body), 201),
+        label: `创建出站代理 ${body.name}`,
+      };
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/egress-proxies\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const proxy = state.egressProxies.find((row) => row.id === id);
+      return proxy ? json(proxy) : notFound("出站代理");
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/egress-proxies\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const body = call.body as EgressProxyInput;
+      const current = state.egressProxies.find((proxy) => proxy.id === id);
+      if (!current) return notFound("出站代理");
+      const serverChanged = body.server !== undefined && body.server.trim() !== current.server;
+      if (
+        current.source === "subscription" &&
+        ((body.protocol !== undefined && body.protocol !== current.protocol) ||
+          serverChanged ||
+          (body.port !== undefined && body.port !== current.port) ||
+          body.transport !== undefined ||
+          body.tls !== undefined ||
+          body.credentials !== undefined)
+      )
+        return failure(422, "egress_profile_read_only", "订阅节点的连接字段只读", [
+          { path: "protocol", reason: "only name and enabled may change" },
+        ]);
+      if (current.source_state === "missing" && body.enabled)
+        return failure(409, "egress_profile_missing", "缺失的订阅节点不能启用", [
+          { path: "enabled", reason: "wait for the node to reappear" },
+        ]);
+      const updated = updateEgressProxy(state, id, body);
+      return updated
+        ? { response: json(updated), label: `更新出站代理 ${updated.name}` }
+        : notFound("出站代理");
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/egress-proxies\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const proxy = state.egressProxies.find((row) => row.id === id);
+      if (proxy?.source === "subscription" && proxy.source_state !== "missing")
+        return failure(409, "egress_profile_managed", "订阅节点不能单独删除");
+      // 被上游引用的档案与真实 API 一致：409 + egress_proxy_id 字段路径。
+      const bound = egressReferences(state, id);
+      if (bound.length > 0)
+        return failure(409, "conflict", "出站代理与现有状态冲突", [
+          {
+            path: "egress_proxy_id",
+            reason: `upstream ${bound[0].id} still binds this profile`,
+          },
+        ]);
+      return removeEgressProxy(state, id)
+        ? { response: new Response(null, { status: 204 }), label: `删除出站代理 ${id}` }
+        : notFound("出站代理");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/egress-proxies\/([^/]+)\/test$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const result = testEgressProxy(state, id);
+      return result
+        ? { response: json(result), label: `测试出站代理 ${id}` }
+        : notFound("出站代理");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/proxy-imports\/preview$/,
+    handler: (_state, call) => json(previewProxyImport(bodyString(call.body, "content"))),
+  },
+  {
+    method: "POST",
+    pattern: /^\/proxy-imports$/,
+    handler: (state, call) => {
+      const result = commitProxyImport(state, bodyString(call.body, "content"));
+      if (result.parsed === 0) {
+        return failure(422, "proxy_import_empty", "proxy import contains no valid nodes");
+      }
+      return { response: json(result), label: `批量导入代理节点（新增 ${result.imported ?? 0}）` };
+    },
+  },
+];
