@@ -63,6 +63,70 @@ export function recordsTrend(
   return [...buckets.entries()].map(([at, value]) => ({ at, value }));
 }
 
+/**
+ * Detects the spacing the topic actually delivered. The server caps one
+ * timeseries frame at 1024 points, so a seven-day five-minute window arrives
+ * on a ten-minute grid. Assuming five minutes would insert an empty bucket
+ * between every returned point.
+ */
+export function seriesStride(points: LiveTimeseriesPoint[], fallback = 5 * MINUTE): number {
+  let stride = Number.POSITIVE_INFINITY;
+  for (let index = 1; index < points.length; index += 1) {
+    const gap = Date.parse(points[index].bucket) - Date.parse(points[index - 1].bucket);
+    if (gap > 0 && gap < stride) stride = gap;
+  }
+  return Number.isFinite(stride) ? stride : fallback;
+}
+
+export interface ActivityBucket {
+  points: LiveTimeseriesPoint[];
+  stride: number;
+}
+
+/** Buckets the activity series on its delivered grid and fills real gaps. */
+export function activityBuckets(
+  points: LiveTimeseriesPoint[],
+  from: number,
+  to: number,
+): ActivityBucket {
+  const stride = seriesStride(points);
+  const inWindow = points.filter((point) => {
+    const at = Date.parse(point.bucket);
+    return at >= from && at <= to;
+  });
+  if (inWindow.length === 0) return { points: [], stride };
+  const origin = Date.parse(inWindow[0].bucket);
+  const buckets = new Map<number, LiveTimeseriesPoint>();
+  for (const point of inWindow) {
+    const at = Date.parse(point.bucket);
+    const slot = origin + Math.round((at - origin) / stride) * stride;
+    const current = buckets.get(slot);
+    buckets.set(slot, {
+      bucket: new Date(slot).toISOString(),
+      requests: (current?.requests ?? 0) + (point.requests ?? 0),
+      total_tokens: (current?.total_tokens ?? 0) + (point.total_tokens ?? 0),
+      cost_usd: (current?.cost_usd ?? 0) + (point.cost_usd ?? 0),
+      upload_bytes: (current?.upload_bytes ?? 0) + (point.upload_bytes ?? 0),
+      download_bytes: (current?.download_bytes ?? 0) + (point.download_bytes ?? 0),
+    });
+  }
+  const start = origin - Math.floor((origin - from) / stride) * stride;
+  const filled: LiveTimeseriesPoint[] = [];
+  for (let at = start; at < to; at += stride) {
+    filled.push(
+      buckets.get(at) ?? {
+        bucket: new Date(at).toISOString(),
+        requests: 0,
+        total_tokens: 0,
+        cost_usd: 0,
+        upload_bytes: 0,
+        download_bytes: 0,
+      },
+    );
+  }
+  return { points: filled, stride };
+}
+
 export function cellOpacity(value: number | null, max: number): number {
   if (value === null || value <= 0 || max <= 0) return 0;
   return 0.08 + 0.62 * Math.min(1, value / max);

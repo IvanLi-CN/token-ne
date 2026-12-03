@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { activityBuckets, MINUTE, seriesStride } from "./derive";
+
+function bucket(minute: number): string {
+  return new Date(Date.UTC(2026, 11, 3, 0, minute)).toISOString();
+}
+
+describe("seriesStride", () => {
+  it("detects a compacted ten-minute grid", () => {
+    const points = [0, 10, 20].map((minute) => ({ bucket: bucket(minute) }));
+    expect(seriesStride(points)).toBe(10 * MINUTE);
+  });
+
+  it("falls back to five minutes for a single point", () => {
+    expect(seriesStride([{ bucket: bucket(0) }])).toBe(5 * MINUTE);
+  });
+});
+
+describe("activityBuckets", () => {
+  it("does not fabricate empty buckets between compacted points", () => {
+    const points = [0, 10, 20].map((minute) => ({
+      bucket: bucket(minute),
+      requests: 5,
+    }));
+    const result = activityBuckets(points, Date.parse(bucket(0)), Date.parse(bucket(25)));
+    expect(result.stride).toBe(10 * MINUTE);
+    expect(result.points.map((point) => point.bucket)).toEqual([bucket(0), bucket(10), bucket(20)]);
+    expect(result.points.map((point) => point.requests)).toEqual([5, 5, 5]);
+  });
+
+  it("keeps the delivered phase for compacted points", () => {
+    const points = [5, 15, 25].map((minute) => ({
+      bucket: bucket(minute),
+      requests: 2,
+    }));
+    const result = activityBuckets(points, Date.parse(bucket(0)), Date.parse(bucket(30)));
+    expect(result.points.map((point) => point.bucket)).toEqual([bucket(5), bucket(15), bucket(25)]);
+  });
+
+  it("fills a genuine five-minute gap with zero", () => {
+    const points = [0, 5, 15].map((minute, index) => ({
+      bucket: bucket(minute),
+      requests: index + 1,
+    }));
+    const result = activityBuckets(points, Date.parse(bucket(0)), Date.parse(bucket(20)));
+    expect(result.stride).toBe(5 * MINUTE);
+    expect(result.points.map((point) => point.requests)).toEqual([1, 2, 0, 3]);
+  });
+});
