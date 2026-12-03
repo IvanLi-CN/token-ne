@@ -198,6 +198,11 @@
 
 - [ADR 0019](../../adr/0019-token-dimensions-stored-not-derived.md)
 
+## Visual Evidence
+
+- ![总览趋势图（深色，台阶线与渐隐面积）](./assets/chart-trend-dark.png)
+- ![总览趋势图（浅色）](./assets/chart-trend-light.png)
+
 ## References
 
 - `../../prd.md`
