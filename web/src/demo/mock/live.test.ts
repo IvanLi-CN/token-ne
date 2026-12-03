@@ -88,4 +88,17 @@ describe("demo live channel", () => {
     expect(payload.points).toEqual([]);
     handle.close();
   });
+
+  it("keeps the many-conversations preset paginable", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "many-conversations");
+    const { frames, handle } = collect(runtime, [
+      { name: "live.conversations", params: { limit: 20 } },
+    ]);
+    vi.advanceTimersByTime(50);
+    const payload = frames[0]?.payload as { conversations: unknown[]; has_more: boolean };
+    expect(payload.conversations).toHaveLength(20);
+    expect(payload.has_more).toBe(true);
+    handle.close();
+  });
 });

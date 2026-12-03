@@ -33,7 +33,12 @@ type API struct {
 	// value is the production wiring: Docker network check and a probe through
 	// the profile's internal SOCKS5 inbound port.
 	egress EgressOptions
+	// affinityInvalidator is the fast-path push for manual repairs. Nil keeps
+	// the management router independent from core orchestration in tests.
+	affinityInvalidator AffinityInvalidator
 }
+
+type AffinityInvalidator func(context.Context, []store.AffinityKey, bool)
 type loginWindow struct {
 	count int
 	start time.Time
@@ -77,8 +82,13 @@ func NewRouterWithUsage(cfg config.Config, repo store.Repository, registry *metr
 // NewRouterWithUsageAndEgress is NewRouterWithUsage with the egress probe sink
 // that keeps the live egress/upstream panels on the last observed test result.
 func NewRouterWithUsageAndEgress(cfg config.Config, repo store.Repository, registry *metrics.Registry, egress EgressOptions, registrars ...RouteRegistrar) http.Handler {
+	return NewRouterWithUsageAndEgressAndAffinity(cfg, repo, registry, egress, nil, registrars...)
+}
+
+func NewRouterWithUsageAndEgressAndAffinity(cfg config.Config, repo store.Repository, registry *metrics.Registry, egress EgressOptions, invalidator AffinityInvalidator, registrars ...RouteRegistrar) http.Handler {
 	a := newAPI(cfg, repo)
 	a.egress = egress
+	a.affinityInvalidator = invalidator
 	return newRouter(cfg, repo, a, registry, append([]RouteRegistrar{func(m *http.ServeMux) { registerUsage(m, a, registry) }}, registrars...)...)
 }
 
@@ -94,6 +104,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	m.HandleFunc("GET /readyz", a.ready)
 	m.HandleFunc("GET /api/version", a.version)
+	m.HandleFunc("GET "+hubCompanionPath, a.hubCompanionScript)
 	m.HandleFunc("POST /api/auth/login", a.login)
 	m.HandleFunc("POST /api/auth/logout", a.protect(a.logout))
 	m.HandleFunc("GET /api/auth/me", a.protect(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, currentAdmin(r)) }))
@@ -105,6 +116,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("PUT /api/settings/auth", a.protect(a.updateAuthSettings))
 	m.HandleFunc("POST /api/settings/auth/test", a.protect(a.testAuthSettings))
 	registerFeatures(m, a)
+	registerAffinity(m, a)
 	m.HandleFunc("GET /api/models", a.protect(a.listModels))
 	m.HandleFunc("POST /api/models", a.protect(a.saveModel))
 	m.HandleFunc("GET /api/models/{model_id}", a.protect(a.getModel))
@@ -260,7 +272,7 @@ func storageError(w http.ResponseWriter, r *http.Request, e error, field string)
 // referenceDetails names each blocking collection so a client can point at the
 // exact rule or override instead of a bare conflict.
 func referenceDetails(refs []store.Reference) []Detail {
-	collections := map[string]string{"capability": "capabilities", "route_rule": "route_rules", "price_override": "price_overrides"}
+	collections := map[string]string{"capability": "capabilities", "route_rule": "route_rules", "price_override": "price_overrides", "affinity_manual": "affinity_bindings"}
 	out := make([]Detail, 0, len(refs))
 	seen := make(map[string]int, len(refs))
 	for _, ref := range refs {

@@ -121,4 +121,22 @@ func TestDecodeNormalizesPromptCacheKey(t *testing.T) {
 	if p != nil || batch.Events[0].PromptCacheKey == nil || len([]rune(*batch.Events[0].PromptCacheKey)) != PromptCacheKeyMaxRunes {
 		t.Fatalf("overlong key must truncate to %d runes: %#v", PromptCacheKeyMaxRunes, p)
 	}
+	batch, p = decode(`" conv "`)
+	if p != nil || batch.Events[0].PromptCacheKey == nil || *batch.Events[0].PromptCacheKey != "conv" {
+		t.Fatalf("surrounding whitespace must be trimmed: %#v", p)
+	}
+	boundary := strings.Repeat("a", 255) + " b"
+	batch, p = decode(`"` + boundary + `"`)
+	if p != nil || batch.Events[0].PromptCacheKey == nil || *batch.Events[0].PromptCacheKey != strings.Repeat("a", 255) {
+		t.Fatalf("truncation boundary must be idempotent: %#v", p)
+	}
+}
+
+func TestDecodeAcceptsAffinityOnZeroAttempt(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	body := strings.Replace(eventFixture, `"outcome":"success","attempt_count":1`, `"outcome":"local_error","attempt_count":0,"affinity_source":"disabled"`, 1)
+	batch, p := Decode([]byte(body), "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	if p != nil || len(batch.Events) != 1 || batch.Events[0].AffinitySource == nil || *batch.Events[0].AffinitySource != "disabled" {
+		t.Fatalf("zero-attempt affinity facts must not reject the event: %#v", p)
+	}
 }

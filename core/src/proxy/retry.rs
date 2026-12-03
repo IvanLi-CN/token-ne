@@ -34,6 +34,12 @@ pub(crate) struct ForwardRequest<'a> {
     pub started: Instant,
     pub observer: Option<ForwardingObserver>,
     pub prompt_cache_key: Option<String>,
+    /// Affinity decision captured before the first attempt. Absent when the
+    /// feature is off or the request carries no conversation key.
+    pub affinity: Option<crate::affinity::Selection>,
+    /// Affinity applies only to chat and responses; other endpoints keep the
+    /// original stable candidate order and do not record a disabled source.
+    pub affinity_eligible: bool,
     /// Live registry guard; dropping the observation removes the record.
     pub live: ActiveGuard,
     /// 生图端点：单次尝试、图像超时、图像扫描与用量语义。
@@ -52,6 +58,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         started,
         observer,
         prompt_cache_key,
+        affinity,
+        affinity_eligible,
         live,
         image,
     } = request;
@@ -61,6 +69,17 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     let path = parts.uri.path();
+    let affinity_source = affinity
+        .as_ref()
+        .map(|selection| selection.source)
+        .or_else(|| {
+            (affinity_eligible && !config.features.conversation_affinity)
+                .then_some(crate::affinity::Source::Disabled)
+        });
+    let affinity_target = affinity
+        .as_ref()
+        .and_then(|selection| selection.target_upstream_id.clone());
+    let hard_affinity = affinity.as_ref().is_some_and(|selection| selection.hard);
     let mut observation = Observation {
         facts: ForwardingFacts {
             request_id: request_id.to_owned(),
@@ -86,6 +105,12 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
             request_compression_level: None,
             request_body_rewritten: None,
             response_bytes: 0,
+            affinity_epoch: affinity.as_ref().map(|selection| selection.epoch),
+            affinity_generation: affinity
+                .as_ref()
+                .and_then(|selection| selection.exact_generation),
+            affinity_source,
+            affinity_upstream_id: affinity_target,
             response_bytes_upstream: None,
             response_bytes_decoded: None,
             response_content_encoding_upstream: None,
@@ -114,8 +139,8 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         .get("x-token-ne-no-status-rewrite")
         .is_some_and(|v| v == "1");
     let mut seen_upstreams: Vec<&str> = Vec::new();
-    // 生图请求只允许一次上游尝试：写入请求体或收到响应字节后不能换候选重试。
-    let attempts = if image {
+    // 生图请求只允许一次上游尝试；人工 fallback/manual_seed 同样是硬约束。
+    let attempts = if image || hard_affinity {
         1
     } else {
         config.retry.max_attempts.min(3) as usize
@@ -318,6 +343,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
                     deadline,
                 )
             {
+                mark_affinity_retry(&mut observation, status.map(|s| s.as_u16()));
                 drop(upstream);
                 sleep_until(at).await;
                 continue;
@@ -390,6 +416,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
                         deadline,
                     )
                 {
+                    mark_affinity_retry(&mut observation, Some(status.as_u16()));
                     sleep_until(at).await;
                     continue;
                 }
@@ -414,6 +441,18 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
         observation.facts.upstream_id.as_deref(),
     );
     commit::observe_terminal(response, observation)
+}
+
+fn mark_affinity_retry(observation: &mut commit::Observation, _status: Option<u16>) {
+    if observation.facts.affinity_epoch.is_none() {
+        return;
+    }
+    // An exact bucket that was present but failed is a temporary binding
+    // failure. Fault failover is decided before the first attempt and keeps
+    // its source across retries; fresh stays fresh.
+    if observation.facts.affinity_source == Some(crate::affinity::Source::Exact) {
+        observation.facts.affinity_source = Some(crate::affinity::Source::TemporaryFailover);
+    }
 }
 
 fn classify_response(response: &UpstreamResponse, retry: &Retry) -> Option<Failure> {

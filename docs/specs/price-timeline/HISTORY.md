@@ -16,7 +16,7 @@
 - 现状是“点值价格”：摄入时用当前全局/上游档案选价，并把当时的 `price_revision_id` 写入用量事实。延迟到达、回放、旧版本和覆盖删除后的历史事件可能命中错误价格；这正是本次要修正的“费用计算准确性”。
 - 价格时间轴把每个 `(model_id, upstream_id|null)` 档案变成左闭右开的区段集合；区段引用`price_revisions`（billing/tiers 不可变；lock 元数据可更新）。每次有效编辑创建不可变时间轴版本，用于审计和乐观锁。
 - 费用重算不是保存价格的同步副作用，而是持久化队列上的异步任务：全局单 worker、批次 + 每模型子任务、每有效计价区间的结果与计数器、短事务分批、失败继续、可重试、可取消、可被更新的 `pricing_version` 取代。
-- 选择“修订比对”而不是逐行价格版本的原因见 ADR 0030：`usage_events` 已有 `price_revision_id`，比对能精确找出真正变化的行；逐行版本会增加索引与写入推进成本，导入历史又是数十 GB 量级，且 rollup 桶行没有单请求价格版本语义。
+- 选择“修订比对”而不是逐行价格版本的原因见 ADR 0031：`usage_events` 已有 `price_revision_id`，比对能精确找出真正变化的行；逐行版本会增加索引与写入推进成本，导入历史又是数十 GB 量级，且 rollup 桶行没有单请求价格版本语义。
 - 计费模型采用严格口径：`resolved_model` 非空时只认它；没有解析模型才用 `requested_model`。这移除了旧摄入的 fallback，解析模型缺价时费用为 `null` 而不是错误归因到请求模型。
 - 手动重算支持单模型、多模型和全部模型；一次请求创建一个批次，每个模型一个子任务。全部模型在创建时快照，之后新增模型需要另建批次。
 
@@ -28,10 +28,10 @@
 - `openapi.yaml`：时间轴与批次端点已同步；接口契约见 `./SPEC.md` 的 Interfaces。
 - `docs/specs/model-upstream-management/SPEC.md`：`REQ-MUM-007` 与 `REQ-MUM-008` 已增加指向本 spec 的取代说明。
 - `docs/specs/usage-analytics/HISTORY.md`：导入 rollup 桶在 `GET /api/usage/sources` 的 `requests`、breakdown 排序、请求列表/详情桶标注与尝试/延迟均值排除，由本主题 `REQ-PTL-009` 接管。
-- ADR 0030 记录“不引入逐行价格版本”的取舍。
+- ADR 0031 记录“不引入逐行价格版本”的取舍。
 
 ## References
 
 - `./SPEC.md`
 - `./IMPLEMENTATION.md`
-- `../../adr/0030-price-revision-comparison.md`
+- `../../adr/0031-price-revision-comparison.md`

@@ -16,6 +16,17 @@ export type RequestSummary = {
   request_count?: number | null;
   egress_mode?: "direct" | "proxy" | null;
   egress_proxy_id?: string | null;
+  affinity_source?:
+    | "fresh"
+    | "exact"
+    | "manual"
+    | "fault_failover"
+    | "temporary_failover"
+    | "disabled"
+    | null;
+  affinity_epoch?: number | null;
+  affinity_generation?: number | null;
+  affinity_upstream_id?: string | null;
   stream?: boolean | null;
   http_status?: number | null;
   outcome: string;

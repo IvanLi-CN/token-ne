@@ -112,7 +112,7 @@
 
 ### REQ-HUB-009
 
-- 首发 userscript MUST 遵守最小权限：`@match` 只包含 `https://hub.linux.do/*`；`@connect` 只指向构建时注入的 token-ne origin，运行时 Settings 修改 origin 不改变 `@connect`，必须重新构建/安装；MUST NOT 申请 `GM_cookie`、`GM_download`、全历史或远程代码执行。
+- 首发 userscript MUST 遵守最小权限：`@match` 只包含 `https://hub.linux.do/*`；`@connect` 只指向构建时注入的 token-ne origin；Settings MUST NOT 提供运行时 origin 覆盖，切换 origin 必须从目标实例重新安装；MUST NOT 申请 `GM_cookie`、`GM_download`、全历史或远程代码执行。
 - 脚本 MUST NOT 加载远程脚本、远程配置或 `eval`；依赖 MUST 锁定并在构建时可复现。
 - 脚本 MUST 对 HUB 返回的所有文本做转义或纯文本渲染；MUST NOT 把 listing 字段拼接到 HTML、模板或 GraphQL 查询文本中。
 - 首发 userscript 的 `System API Key` MUST 保存在 `GM_setValue`，MUST NOT 与 HUB session token 共用存储；MUST 提供清除与替换 Key。HUB session token MUST NOT 写入 `GM_setValue`。
@@ -140,7 +140,7 @@
 
 - 脚本 MUST 在 HUB 市场页面提供不遮挡核心内容的注入式面板。MUST 支持键盘导航和可见焦点。
 - HUB 市场卡片上的「创建 API 密钥」按钮 MUST 被拦截并转入 Companion 创建流程；MUST NOT 让 HUB 原生流程创建未关联的 Key。
-- 拦截点击时 MUST 从卡片关联的 channel/model 生成 listing，使用 HUB 当前项目；MUST 先检查 token-ne origin、System API Key、HUB 项目与模型，缺失时 MUST 打开面板直接说明原因，MUST NOT 发起 HUB 写请求。
+- 拦截点击时 MUST 从卡片关联的 channel/model 生成 listing，使用 HUB 当前项目；MUST 先检查 System API Key、HUB 项目与模型，缺失时 MUST 打开面板直接说明原因，MUST NOT 发起 HUB 写请求。
 - channel 级卡片返回多个或未知模型时 MUST 打开模型选择准备页，让用户显式选择要固定的 HUB 模型；卡片 channel/listing 元数据无法识别或当前流程未结束时 MUST 失败关闭并提示更新脚本或结束当前流程。
 - 市场列表 MUST 显示渠道名称、模型、价格摘要、免费状态、成功率和客户端限制；缺失字段 MUST 显示“未知”。
 - 创建流程 MUST 显示当前阶段、已完成步骤和下一步；失败 MUST 显示失败阶段、原因类别和恢复动作。

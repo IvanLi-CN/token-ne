@@ -18,7 +18,6 @@ export const MATCHES = [`${HUB_ORIGIN}/*`] as const;
 export const GRANTS = ["GM_xmlhttpRequest", "GM_setValue", "GM_getValue", "GM_addElement"] as const;
 
 export const STORAGE_KEYS = {
-  tokenneOrigin: "hubCompanion.tokenneOrigin",
   systemApiKey: "hubCompanion.systemApiKey",
   diagnostics: "hubCompanion.diagnostics",
 } as const;

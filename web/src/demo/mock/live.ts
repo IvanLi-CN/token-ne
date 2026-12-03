@@ -81,10 +81,20 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
     const outcome = outcomes[index % outcomes.length];
     const model = models[index % models.length];
     const upstream = upstreams[index % Math.max(1, upstreams.length)];
-    const key = keys[index % Math.max(1, keys.length)];
+    const key = keys[recordId % Math.max(1, keys.length)];
     const success = outcome === "success";
     const tokens = success ? 320 + ((index * 97) % 2_100) : null;
     const cost = tokens === null ? null : tokens * 0.0000021;
+    const affinitySource: LiveRecord["affinity_source"] =
+      recordId % 4 === 0
+        ? null
+        : recordId % 4 === 1
+          ? "exact"
+          : recordId % 4 === 2
+            ? "manual"
+            : "fresh";
+    const affinityGeneration =
+      affinitySource === "exact" || affinitySource === "manual" ? 1 + (recordId % 3) : null;
     return {
       event_id: fixtureId("live-event", recordId),
       request_id: fixtureId("live-request", recordId),
@@ -96,10 +106,15 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       upstream_id: upstream?.id ?? null,
       upstream_name: upstream?.name ?? null,
       downstream_key_id: key?.id ?? null,
-      prompt_cache_key: index % 4 === 0 ? null : `demo-scene-cache-${index % 9}`,
+      prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`,
       source: instance?.id ?? fixtureId("core", 0),
       egress_mode: upstream?.egress_proxy_id ? "proxy" : "direct",
       egress_proxy_id: upstream?.egress_proxy_id ?? null,
+      affinity_source: affinitySource,
+      affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
+      affinity_generation: affinityGeneration,
+      affinity_upstream_id:
+        affinitySource === "exact" || affinitySource === "manual" ? (upstream?.id ?? null) : null,
       stream: index % 3 !== 0,
       http_status: success
         ? 200
@@ -172,9 +187,10 @@ function makeActive(records: LiveRecord[], now: number, empty: boolean): LiveAct
 function makeConversations(records: LiveRecord[], now: number): LiveConversation[] {
   const groups = new Map<string, LiveRecord[]>();
   for (const record of records) {
-    const key = record.prompt_cache_key
-      ? `${record.downstream_key_id ?? "none"}|${record.prompt_cache_key}`
-      : `${record.request_id}`;
+    // The conversation view only presents real prompt-key conversations;
+    // single requests remain visible through active/records.
+    if (!record.prompt_cache_key) continue;
+    const key = `${record.downstream_key_id ?? "none"}|${record.prompt_cache_key}`;
     groups.set(key, [...(groups.get(key) ?? []), record]);
   }
   return [...groups.entries()].map(([key, rows]) => {
@@ -310,9 +326,9 @@ function makeRouting(records: LiveRecord[], state: DemoState, preset: string): R
         state:
           preset === "egress-degraded" && candidateIndex === 0
             ? "proxy_unavailable"
-            : candidateIndex === 2
-              ? "disabled"
-              : "available",
+            : candidate.enabled
+              ? "available"
+              : "disabled",
         selected: candidateIndex === 0,
         attempt: 1,
         reason:
@@ -486,6 +502,7 @@ function makeSummary(
   now: number,
   empty: boolean,
   activeCount: number,
+  keyedActiveCount: number,
 ): LiveSummaryPayload {
   const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
   const requests = empty ? 0 : Math.round(1_840 * scale);
@@ -532,7 +549,7 @@ function makeSummary(
     active: {
       inflight: activeCount,
       queued: empty ? 0 : 1,
-      parallel_conversations: empty ? 0 : Math.max(1, activeCount),
+      parallel_conversations: empty ? 0 : keyedActiveCount,
     },
     comparisons: {
       requests: empty ? null : 0.042,
@@ -603,6 +620,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
         now,
         fixture.records.length === 0,
         fixture.active.records.length,
+        fixture.active.records.filter((record) => record.prompt_cache_key).length,
       );
     case "live.active":
       return fixture.active;
@@ -667,10 +685,19 @@ function unavailableTopic(preset: string, name: string): boolean {
  * every topic is synthetic. Unknown topics fail closed with `unavailable`; the
  * mock never falls back to the real network.
  */
+function seedKey(state: DemoState): string {
+  return `${state.scene}|${state.preset}|${state.dataVersion}|${state.share.persona}|${state.share.network}|${state.share.data}`;
+}
+
 export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
   let active: LiveStreamHandle | null = null;
-  // A preset switch must reseed the channel without waiting for a stale timer.
+  let seed = seedKey(runtime.state);
+  // Only fixture rebuilds and scene/preset/share changes reseed the channel.
+  // Simulated mutations notify subscribers too, but must not freeze the stream.
   runtime.subscribe(() => {
+    const next = seedKey(runtime.state);
+    if (next === seed) return;
+    seed = next;
     active?.close();
     active = null;
   });
@@ -750,7 +777,12 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
         const at = Date.now();
         const latest = makeRecords(runtime.state, at, 1, recordSequence++)[0];
         fixture.records = [latest, ...fixture.records].slice(0, 200);
-        frame("live.active", "live", makeActive(fixture.records, at, preset === "empty"));
+        fixture.active = makeActive(
+          fixture.records,
+          at,
+          preset === "empty" || preset === "core-unreachable",
+        );
+        frame("live.active", "live", fixture.active);
         frame("live.system", "live", makeSystem(runtime.state, at, preset));
         schedule(tick, 2_000);
       };
@@ -773,7 +805,17 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
               | Record<string, unknown>
               | undefined
           )?.range as string | undefined) ?? "today";
-        frame("live.summary", "live", makeSummary(summaryRange, at, empty, empty ? 0 : 6));
+        frame(
+          "live.summary",
+          "live",
+          makeSummary(
+            summaryRange,
+            at,
+            empty,
+            empty ? 0 : fixture.active.records.length,
+            empty ? 0 : fixture.active.records.filter((record) => record.prompt_cache_key).length,
+          ),
+        );
         const conversationLimit =
           (
             options.topics.find((topic) => topic.name === "live.conversations")?.params as

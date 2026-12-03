@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
+	featuredefs "github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/jackc/pgx/v5"
 
@@ -120,6 +121,7 @@ type configBody struct {
 	Revision                int64            `json:"revision"`
 	IssuedAt                time.Time        `json:"issued_at"`
 	Features                map[string]bool  `json:"features"`
+	AffinityManualEpoch     int64            `json:"affinity_manual_epoch,omitempty"`
 	RequestCompressionLevel string           `json:"request_compression_level,omitempty"`
 	Keys                    json.RawMessage  `json:"downstream_keys"`
 	Models                  json.RawMessage  `json:"models"`
@@ -548,6 +550,20 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
+	featureEnabled := true
+	if definition, ok := featuredefs.Lookup(featuredefs.ConversationAffinity); ok {
+		featureEnabled = definition.DefaultEnabled
+	}
+	if e := tx.QueryRow(ctx, `select enabled from feature_states where key='routing.conversation_affinity'`).Scan(&featureEnabled); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return Snapshot{}, e
+	}
+	var declared []string
+	if s.ImageGeneration || featureEnabled {
+		declared, e = declaredFeatures(ctx, tx, instance)
+		if e != nil {
+			return Snapshot{}, e
+		}
+	}
 	imageBody, imageFirst, imageIdle, imageInspect, imageSSE := s.imageLimits()
 	c := configBody{Protocol: Protocol, Schema: schema, Features: map[string]bool{}, Upstreams: []boundUpstream{}, Policy: p,
 		Retry: json.RawMessage(`{"max_attempts":3,"retry_statuses":[408,429,500,502,503,504],"backoff_ms":[100,300],"respect_retry_after":true,"retry_after_max_ms":2000}`),
@@ -566,11 +582,14 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	// deployment offers images it cannot serve.
 	c.Features[FeatureImages] = false
 	if s.ImageGeneration {
-		declared, e := declaredFeatures(ctx, tx, instance)
-		if e != nil {
+		c.Features[FeatureImages] = containsFeature(declared, FeatureImages)
+	}
+	// 会话亲和是产品能力与核心声明的交集；关闭时核心完全跳过亲和路径。
+	if featureEnabled && containsFeature(declared, FeatureConversationAffinity) {
+		c.Features[FeatureConversationAffinity] = true
+		if e := tx.QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&c.AffinityManualEpoch); e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return Snapshot{}, e
 		}
-		c.Features[FeatureImages] = containsFeature(declared, FeatureImages)
 	}
 	if c.ModelRoutes, e = s.modelRoutes(ctx, tx); e != nil {
 		return Snapshot{}, e

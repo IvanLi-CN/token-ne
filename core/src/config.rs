@@ -179,6 +179,9 @@ pub struct Config {
     pub status_rewrite: StatusRewrite,
     pub usage: Usage,
     pub limits: Limits,
+    /// 手动修复产生的单调亲和纪元；手动操作后旧核缓存失效。
+    #[serde(default)]
+    pub affinity_manual_epoch: u64,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Features {
@@ -202,6 +205,8 @@ pub struct Features {
     /// 上游线协议转换能力；非空 `wire_protocol` 依赖该标记。
     #[serde(default)]
     pub protocol_conversion: bool,
+    #[serde(default)]
+    pub conversation_affinity: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, atomic::Ordering};
 use token_ne_core::{
+    affinity::AffinityRuntime,
     config::{Config, ConfigCache, ValidationOptions},
     proxy::{body::RequestBody, routing, upstream},
     server::{ServerState, metrics_router, router},
@@ -21,6 +22,7 @@ const INSTANCE: &str = "0193f0c2-7b1a-7c3e-9f00-000000000002";
 fn fixture() -> Value {
     serde_json::from_str(include_str!("../../docs/fixtures/config.v1.json")).unwrap()
 }
+use uuid::Uuid;
 fn bytes(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).unwrap()
 }
@@ -477,6 +479,74 @@ async fn readiness_auth_catalog_and_error_priority() {
         serde_json::from_slice(&to_bytes(response.into_body(), 10000).await.unwrap()).unwrap();
     assert_eq!(body["error"]["code"], "unknown_endpoint");
     assert_eq!(body["error"]["type"], "invalid_request_error");
+}
+
+#[tokio::test]
+async fn affinity_invalidate_validates_protocol_and_accepts_repairs() {
+    let runtime = Arc::new(AffinityRuntime::new(
+        ControlPlane::new("http://127.0.0.1:1", "token".into()).unwrap(),
+        INSTANCE.into(),
+    ));
+    let app = router(ServerState::new(state(), "control".into()).with_affinity(runtime));
+    let send = |body: &str, request_id: Option<&str>| {
+        let mut request = Request::builder()
+            .method("PUT")
+            .uri("/internal/v1/affinity/invalidate")
+            .header("Authorization", "Bearer control")
+            .header("x-token-ne-protocol-version", "1");
+        if let Some(id) = request_id {
+            request = request.header("x-token-ne-request-id", id);
+        }
+        app.clone()
+            .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+    };
+
+    let missing_id = send(r#"{"manual_epoch":1,"clear_all":true}"#, None)
+        .await
+        .unwrap();
+    assert_eq!(missing_id.status(), StatusCode::BAD_REQUEST);
+    let missing_id_body = to_bytes(missing_id.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&missing_id_body).contains("\"protocol_version\""));
+
+    let request_id = Uuid::now_v7().to_string();
+    let malformed = send("{}", Some(&request_id)).await.unwrap();
+    assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+
+    let wrong_version = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/internal/v1/affinity/invalidate")
+                .header("Authorization", "Bearer control")
+                .header("x-token-ne-protocol-version", "2")
+                .header("x-token-ne-request-id", Uuid::now_v7().to_string())
+                .body(Body::from(r#"{"manual_epoch":7,"clear_all":true}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_version.status(), StatusCode::CONFLICT);
+    let wrong_version_body = to_bytes(wrong_version.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&wrong_version_body).contains("incompatible_version"));
+
+    let targeted = send(
+        r#"{"manual_epoch":8,"clear_all":false,"keys":[{"downstream_key_id":"00000000-0000-0000-0000-000000000001","prompt_cache_key":"conv"}]}"#,
+        Some(&Uuid::now_v7().to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(targeted.status(), StatusCode::NO_CONTENT);
+
+    let valid = send(
+        r#"{"manual_epoch":7,"clear_all":true}"#,
+        Some(&Uuid::now_v7().to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(valid.status(), StatusCode::NO_CONTENT);
 }
 #[tokio::test]
 async fn model_catalog_defaults_missing_created_at() {

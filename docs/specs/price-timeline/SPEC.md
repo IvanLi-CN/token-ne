@@ -210,7 +210,7 @@
 
 ## Related ADRs
 
-- [ADR 0030：价格重算用修订比对判定陈旧，不引入逐行价格版本](../../adr/0030-price-revision-comparison.md)
+- [ADR 0031：价格重算用修订比对判定陈旧，不引入逐行价格版本](../../adr/0031-price-revision-comparison.md)
 
 ## Visual Evidence
 
@@ -220,7 +220,7 @@
 
 - `./IMPLEMENTATION.md`
 - `./HISTORY.md`
-- `../../adr/0030-price-revision-comparison.md`
+- `../../adr/0031-price-revision-comparison.md`
 - `../../prd.md#fr-20-价格管理`
 - `../../prd.md#fr-21-第三方价格获取与快捷同步`
 - `../../prd.md#fr-22-模型管理与用量归因`

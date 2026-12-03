@@ -92,6 +92,7 @@ var families = []family{
 	{"scheduled_task_lease_conflicts_total", "counter", "Scheduled task claim attempts rejected by a live lease."},
 	{"egress_port_allocation_failures_total", "counter", "Egress port allocation failures."},
 	{"caddy_apply_total", "counter", "Caddy apply attempts by result."},
+	{"affinity_invalidate_total", "counter", "Conversation-affinity cache invalidation pushes by result."},
 	{"db_pool_connections", "gauge", "Database pool connections by state."},
 }
 
@@ -309,6 +310,17 @@ func (r *Registry) ObserveCoreConfig(core Core, source, signature string, overri
 		r.mutate("core_config_signature_invalid_total", labels("version", core.Version, "instance", core.Instance), 1, false)
 	}
 	r.config[core.Instance] = coreConfig{core.Version, source, signature, override}
+}
+
+func (r *Registry) ObserveAffinityInvalidate(result string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch result {
+	case "ok", "failed":
+	default:
+		result = "failed"
+	}
+	r.mutate("affinity_invalidate_total", labels("result", result), 1, false)
 }
 
 // ObserveCaddyApply records the result after the Caddy apply owner completes

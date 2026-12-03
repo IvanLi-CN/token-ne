@@ -6,7 +6,6 @@
 import {
   HUB_PROJECT_STORAGE_KEY,
   HUB_TOKEN_STORAGE_KEY,
-  normalizeOrigin,
   PANEL_HOST_ID,
   STORAGE_KEYS,
 } from "./metadata";
@@ -238,34 +237,16 @@ export class MemoryDiagnostics implements DiagnosticsSink {
 export class SettingsStore {
   private readonly listeners = new Set<() => void>();
 
-  constructor(
-    private readonly store: KeyValueStore,
-    readonly buildOrigin: string,
-  ) {}
+  constructor(private readonly store: KeyValueStore) {}
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
 
-  readonly getOrigin = (): string => {
-    const stored = this.store.get(STORAGE_KEYS.tokenneOrigin);
-    return (stored ? normalizeOrigin(stored) : null) ?? this.buildOrigin;
-  };
-
   readonly getSystemApiKey = (): string | null => this.store.get(STORAGE_KEYS.systemApiKey);
 
   readonly diagnosticsEnabled = (): boolean => this.store.get(STORAGE_KEYS.diagnostics) === "1";
-
-  setOrigin(raw: string): string {
-    const origin = normalizeOrigin(raw);
-    if (!origin) {
-      throw new Error("origin 必须是 http(s) origin，且不能包含路径、查询串或片段。");
-    }
-    this.store.set(STORAGE_KEYS.tokenneOrigin, origin);
-    this.notify();
-    return origin;
-  }
 
   setSystemApiKey(value: string | null): void {
     if (value && value.trim()) {

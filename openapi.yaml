@@ -36,6 +36,8 @@ tags:
     description: 核心版本、实例、部署、排水和 spool 摘要
   - name: usage
     description: 总览、时间序列、分布和请求事实
+  - name: live
+    description: 实时页会话亲和管理接口
   - name: audit
     description: 管理操作审计
   - name: system-api-keys
@@ -390,6 +392,166 @@ paths:
           $ref: "#/components/responses/AdminNotFound"
         "409":
           $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: URL 编码的 prompt cache key；服务端去除首尾空白后校验，响应只返回指纹。
+    get:
+      tags: [live]
+      summary: 读取会话亲和绑定
+      operationId: getConversationAffinity
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 亲和绑定；功能关闭时仍可只读
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+    put:
+      tags: [live]
+      summary: 绑定或修复会话 fallback
+      operationId: bindConversationAffinityFallback
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upstream_id]
+              properties:
+                upstream_id:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: 更新后的亲和绑定
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationAffinityDetail"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    delete:
+      tags: [live]
+      summary: 清除会话 fallback
+      operationId: clearConversationAffinityFallback
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 更新后的亲和绑定
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/reset:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+    post:
+      tags: [live]
+      summary: 重置会话亲和
+      operationId: resetConversationAffinity
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 空亲和绑定
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
         "422":
           $ref: "#/components/responses/AdminValidationFailed"
         "500":
@@ -6403,7 +6565,21 @@ components:
           description: 用量事件来源。`gateway` 表示网关实时上报；历史导入为 `<source-prefix>-<源标识>`（例如 `codex-monitor-proxy`）。
         prompt_cache_key:
           type: [string, "null"]
-          description: 下游请求携带的缓存提示键，仅用于实时会话聚合；不是正文。
+          description: 下游请求携带的缓存提示键，用于实时会话聚合与会话亲和键；去除首尾空白、空串归一化为 null、超长截断 256 字符；不是正文。
+        affinity_source:
+          type: [string, "null"]
+          enum: [fresh, exact, manual, fault_failover, temporary_failover, disabled, null]
+          description: 终态时使用的亲和来源；仅 chat/responses 参与亲和。功能关闭时这些端点为 disabled（即使请求没有亲和键）；其他端点、功能开启但无亲和键或旧事件为空；temporary_failover 表示首次使用的精确桶在本次请求中失败后切换。
+        affinity_epoch:
+          type: [integer, "null"]
+          minimum: 0
+        affinity_generation:
+          type: [integer, "null"]
+          minimum: 1
+        affinity_upstream_id:
+          type: [string, "null"]
+          format: uuid
+          description: 首次尝试的绑定目标；不是终态上游。
         egress_mode:
           type: [string, "null"]
           enum: [direct, proxy, null]
@@ -6948,3 +7124,37 @@ components:
               type: integer
             cached_image_tokens:
               type: integer
+    ConversationAffinityFallback:
+      type: object
+      required: [upstream_id, updated_at]
+      properties:
+        upstream_id: { type: string, format: uuid }
+        upstream_name: { type: string }
+        updated_at: { type: string, format: date-time }
+    ConversationAffinityBinding:
+      type: object
+      required: [resolved_model_id, requested_model, upstream_id, source, generation, created_at, updated_at, last_used_at]
+      properties:
+        resolved_model_id: { type: string }
+        requested_model: { type: string }
+        upstream_id: { type: string, format: uuid }
+        upstream_name: { type: string }
+        source: { type: string, enum: [automatic, manual_seed] }
+        generation: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+    ConversationAffinityDetail:
+      type: object
+      required: [downstream_key_id, prompt_cache_key_fingerprint, epoch, fallback, bindings]
+      properties:
+        downstream_key_id: { type: string, format: uuid }
+        prompt_cache_key_fingerprint: { type: string }
+        epoch: { type: integer, minimum: 0 }
+        fallback:
+          oneOf:
+            - $ref: "#/components/schemas/ConversationAffinityFallback"
+            - { type: "null" }
+        bindings:
+          type: array
+          items: { $ref: "#/components/schemas/ConversationAffinityBinding" }

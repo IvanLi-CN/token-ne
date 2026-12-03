@@ -138,6 +138,15 @@ export function RequestDrawer({
                     <Details title="传输压缩" rows={compressionRows(row)} />
                   )}
                   <Details
+                    title="会话亲和"
+                    rows={[
+                      ["来源", row.affinity_source ?? "—"],
+                      ["纪元", displayNumber(row.affinity_epoch)],
+                      ["Generation", displayNumber(row.affinity_generation)],
+                      ["首次绑定目标", row.affinity_upstream_id],
+                    ]}
+                  />
+                  <Details
                     title="错误摘要"
                     rows={[
                       ["摘要", errorSummary(row.error_class)],

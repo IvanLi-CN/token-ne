@@ -43,7 +43,7 @@ HUB Companion 是 token-ne 的浏览器伴生客户端，仅以 Tampermonkey/Vio
 ## 产品原则
 
 - **凭据不跨边界**：HUB session token 由 HUB 页面自身持久化；脚本只在闭包内存持有副本。token-ne 只接收脚本创建或导入的 LLM Key，并在服务端加密保存。
-- **最小权限**：userscript 只 `@match https://hub.linux.do/*`，`@connect` 只指向构建时注入的 token-ne origin；Settings 里的运行时 origin 只用于请求目标，修改后需重新构建/安装。不申请 `GM_cookie`、`GM_download` 或浏览历史。
+- **最小权限**：userscript 只 `@match https://hub.linux.do/*`，`@connect` 只指向构建时注入的 token-ne origin；Settings 不提供运行时 origin，切换 origin 必须从目标实例重新安装。不申请 `GM_cookie`、`GM_download` 或浏览历史。
 - **显式失败**：HUB 接口不可用、JWT 过期、profile 固定失败或 token-ne 创建失败时，脚本必须显示具体阶段和恢复动作，不做静默降级。
 - **可撤销**：脚本使用的 `System API Key` 可在 token-ne 系统模块撤销、可审计；创建的 HUB LLM Key 有明确归属和清理路径。
 - **开源可审**：脚本源代码、构建脚本和依赖锁定公开；不加载远程代码，不依赖隐藏的遥测。

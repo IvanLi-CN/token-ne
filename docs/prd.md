@@ -99,7 +99,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - OpenAI Images API 的 generations（JSON）与 edits（multipart 或 JSON），支持普通与 SSE 响应。
 - Responses API 的 `image_generation` tool 兼容。
 - 文本与图像 token 的独立计量；图像输入、缓存图像输入和图像输出的独立价格维度。
-- 生图请求复用模型解析、别名、下游 Key 权限、上游承接策略、绑定改名、候选顺序和出站代理绑定。
+- 生图请求复用模型解析、别名、下游 Key 权限、上游承接策略、绑定改名和出站代理绑定；图片不参与会话亲和，候选按稳定上游顺序。
 - 生图端点的单次尝试语义、独立请求体上限与超时、指标以及日志脱敏。
 - 生图能力是独立能力范围，默认关闭；部署显式开启且目标 core 在 `/internal/v1/meta` 声明 `images` 能力后才分配生图流量，未声明能力的旧 core 保持权重 0。
 
@@ -242,13 +242,13 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 - 上游模型绑定显式声明 `(upstream_id, upstream_model_id, model_id)`；`upstream_id` + `upstream_model_id` 与 `upstream_id` + `model_id` 各自唯一。
 - 模型候选 = 启用上游 + 启用绑定；绑定出站代理时还要求出站代理的有效资格为启用（管理员启用、来源状态为 `active` 且运行态 `ready`，或 `swapping` 且路由指向已存在出站）。
-- 候选按上游 ID、上游模型 ID 的稳定升序逐个尝试；绑定不带优先级和权重。
+- 未启用会话亲和或请求没有亲和键时，候选按上游 ID、上游模型 ID 的稳定升序逐个尝试；启用会话亲和且有亲和键时，有绑定先尝试绑定目标，没有绑定按 FR-31 的 Affinity rank 做 fresh 分配，自动绑定失败后的剩余候选也按 FR-31 的亲和排序尝试。人工 fallback 或 `manual_seed` 目标不可路由时返回 `503 no_upstream_available`，目标可路由但本次尝试失败时返回该次失败状态，不尝试其他候选、不改写绑定。绑定不带优先级和权重。
 - 单个候选要停用时关闭其绑定或禁用其上游。
 - 同一上游在一次请求中最多尝试一次；每次请求最多 3 次尝试。
 - 模型存在但没有启用候选时返回 `503 no_upstream_available`，不从其他上游猜测；第二期候选还必须通过上游承接策略，策略拒绝不会绕过绑定；出站代理不可用时也不得回退直连。
 - 第一期不做上游健康评分、自动熔断和配额窗口；只记录失败指标和管理员手动测试。
 
-**验收**：同一模型可配置两个上游候选；首选失败后按稳定顺序尝试次选；停用的绑定不被选中；没有候选返回 503。
+**验收**：同一模型可配置两个上游候选；未启用亲和或没有亲和键时按稳定顺序尝试，启用亲和且自动绑定失败后按 FR-31 的亲和排序尝试次选；停用的绑定不被选中；没有候选返回 503。
 
 ### FR-7 上游管理 API
 
@@ -598,7 +598,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 功能开关只表达具体产品能力，不表达开发阶段、部署阶段或 API 兼容模式；禁止用开关切换管理 API 的契约形状。
 - 删除 `SECOND_PHASE_MODEL_MANAGEMENT`。管理 API 始终输出当前契约：模型响应包含 `billing_state`，上游响应包含 `capabilities_revision`，上游更新必须提供有效的 `capabilities_revision`；仍存在的旧环境变量只在启动时告警并忽略。
 - 功能元数据由代码注册；数据库只保存每个功能的启用状态、revision、更新人和更新时间。功能 key 使用小写点分层，形如 `module.capability`。
-- 第一版只注册 `prices.sync`，显示名为“价格同步”，默认关闭。
+- 第一版注册 `prices.sync`（显示名“价格同步”，默认关闭）与 `routing.conversation_affinity`（显示名“会话亲和”，默认开启）。
 - `GET /api/features` 返回全部功能的 key、名称、说明、有效状态、来源、revision、默认值和本地挂载位置；`PUT /api/features/{key}` 接收 `enabled` 与 `expected_revision`，revision 过期返回 `409`，未知 key 返回 `404`，每次成功变更写审计。
 - 系统 → 功能页面始终可见；每个功能必须有稳定设置入口。功能开关不得改变导航、路由、设置卡片或开关本身的存在性；关闭只能停用功能内容与相关端点。
 - 价格同步关闭时，价格源目录、报价批次和报价应用端点返回 `403 feature_disabled` 并带 `feature=prices.sync`；手工全局与上游价格档案仍可读写；数据全部保留，重新开启后恢复访问。
@@ -607,7 +607,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - `GET /api/version` 只返回版本元数据，不再包含 `features` 对象；Web 只通过 `/api/features` 获取功能状态。
 - 删除开发阶段开关是破坏性变更，必须按项目版本规则提升主版本，并更新 OpenAPI、部署文档和客户端。
 
-**验收**：默认部署中系统 → 功能可见且 `prices.sync=false`；开启后系统 → 模型的价格区显示价格源与报价流程，关闭后同一入口仍在并显示停用说明；价格区本地开关与功能中心显示同一状态；关闭时价格同步 API 返回 403，手工价格编辑不受影响；重新开启后历史同步标记、批次和修订仍可访问；任何功能开关都不会让导航、路由、设置卡片或开关消失；`/api/version` 不再包含 `features`；设置旧环境变量只会产生启动告警。
+**验收**：默认部署中系统 → 功能可见且 `prices.sync=false`、`routing.conversation_affinity=true`；开启后系统 → 模型的价格区显示价格源与报价流程，关闭后同一入口仍在并显示停用说明；价格区本地开关与功能中心显示同一状态；关闭时价格同步 API 返回 403，手工价格编辑不受影响；重新开启后历史同步标记、批次和修订仍可访问；任何功能开关都不会让导航、路由、设置卡片或开关消失；`/api/version` 不再包含 `features`；设置旧环境变量只会产生启动告警。
 
 ### FR-28 实时管理界面
 
@@ -615,13 +615,13 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 浏览器只通过单一认证 SSE `GET /api/events` 订阅 topic；先发 snapshot，再发 replay 与 live；每帧带可恢复游标，15 秒心跳，单 topic 失败以 `unavailable` 帧降级，不关闭整条连接。
 - 每个 topic 保留 60 秒/512 条/1MB 的 replay 环；游标缺口回退 snapshot；客户端 2s→30s 退避，断线 10 分钟后停自动重连；10 秒无帧为 stale，2 分钟为 offline。
 - 每个 core 维护最多 200 条在途活跃快照，通过 `GET /internal/v1/live` 暴露；控制面每 500ms 拉取、按 `request_id` 差量聚合，不持久化、不写 spool。旧 core 通过 `/internal/v1/meta` 能力声明兼容，缺少能力只失去在途视图。
-- core 采集可选 `prompt_cache_key` 元数据并随用量事件落库；实时会话键为 `(downstream_key_id, prompt_cache_key)`，无 key 的请求各自成为单请求会话；不提供会话历史页。
-- `prompt_cache_key` 是可选元数据：空串归一化为空值，超长截断到 256 字符；控制面摄入不得仅因该字段拒绝事件，也不影响费用与权限。
+- core 采集可选 `prompt_cache_key` 元数据并随用量事件落库；实时会话键为 `(downstream_key_id, prompt_cache_key)`，无 key 的请求不进入会话列表，只在在途与记录视图出现；不提供会话历史页。
+- `prompt_cache_key` 是可选元数据：去除首尾空白、空串归一化为空值、超长截断到 256 字符；同一归一化值用于实时会话与亲和键，控制面摄入不得仅因该字段拒绝事件，也不影响费用与权限。
 - 实时页覆盖：数据新鲜度条、今日/昨日/24h KPI、活动趋势、在途时间线、24h×10min 与 7d×1h 热图、模型性能、工作集（会话/上游）双视图、实时记录（20/50/100、暂停、新增计数、筛选）、错误原因、路由与尝试、出站代理运行态、核心状态。
 - 时效验收：新请求出现 p95 ≤1 秒；阶段/TTFT 变化 p95 ≤1 秒；终态记录 p95 ≤5 秒；不可测时显示未知。详情抽屉只展示元数据，不展示正文或请求头。
 - 每 topic 合并窗口为活跃 250ms、网络 1s、终态总量 5s；单帧不超过 256KB；topic 数、并发连接与列表长度必须有硬上限，丢弃/跳过计数可见。
 - SSE 只接受管理员会话 Cookie；URL、日志、事件与 demo 数据不得出现 API Key、上游密钥、正文或真实上游地址；未认证返回 401 并停止自动重连。
-- 实时状态只存在于内存；控制面重启后从 core 快照与已落库终态重建，瞬时状态缺失显示未知；除 `usage_events.prompt_cache_key` 外不新增持久化字段。
+- 实时状态只存在于内存；控制面重启后从 core 快照与已落库终态重建，瞬时状态缺失显示未知；本主题不新增自己的持久化字段，除既有 `usage_events.prompt_cache_key` 外只读取 conversation-affinity 拥有的 `usage_events.affinity_*` 列与亲和相关表。
 - 请求/响应正文留证仍属于后续演进，不得夹带进实时页验收；`usage_events`、spool、请求详情接口和 SSE 都保持正文缺席。
 - 实时页 demo 必须提供默认活跃、无请求、stale、offline、topic 不可用、多会话、core 不可达与代理退化场景；mock `/api/events` 未覆盖 topic 必须 fail-closed。
 
@@ -630,7 +630,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 ### FR-29 生图能力
 
 - 数据面支持 `POST /v1/images/generations`（`application/json`）与 `POST /v1/images/edits`（`multipart/form-data` 或 `application/json`）；两者都支持 `stream=true` 的 SSE 响应，`/v1/images/variations` 返回 `410`。
-- 生图请求与文本请求共用模型解析、别名、Key 白名单、上游承接策略、候选顺序和出站代理绑定；未知或未启用模型返回 `404`，越权返回 `403`，无可用候选返回 `503`。
+- 生图请求与文本请求共用模型解析、别名、Key 白名单、上游承接策略和出站代理绑定；图片不参与会话亲和，候选按稳定上游顺序。未知或未启用模型返回 `404`，越权返回 `403`，无可用候选返回 `503`。
 - generations 必须携带非空字符串 `model` 与 `prompt`；除 `model` 外按原语义透传（`n`、`size`、`quality`、`output_format`、`output_compression`、`background`、`moderation`、`stream`、`partial_images`、`user` 等），每次尝试只把 `model` 改写为绑定的上游模型 ID。
 - edits 接受 `multipart/form-data` 或 `application/json`；multipart 必须携带唯一的 `model` 表单字段、非空 `prompt` 和至少一个 `image`/`image[]`，JSON 必须携带字符串 `model`、字符串 `prompt` 和非空 `images` 数组。网关只改写 `model`，`image`/`image[]`（最多 16 个）、`images`（`image_url` 或 `file_id`）、`mask`、`markup`、`prompt` 及所有文件字节、文件名和对象原样转发。缺失或重复 `model`、缺失 `prompt`/图片、无效 multipart boundary、无效 JSON 返回 `400`；请求体超过配置上限返回 `413`。
 - 流式响应识别 `image_generation.partial_image`、`image_generation.completed`、`image_edit.partial_image` 与 `image_edit.completed`；部分图像在首个文本语义增量之前也必须可提交；usage 从 `completed` 事件顶层 `usage` 提取，不受通用 64 KiB 行或 256 KiB 事件上限影响。
@@ -664,6 +664,22 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 安全、审计和指标覆盖订阅 CRUD、刷新、导入和端口分配；不得把订阅 URL、节点凭据、完整分享链接或代理地址放进指标标签、日志或审计正文。
 
 **验收**：把 XP 的 Raw、Base64 和 Clash 三种响应分别导入，预览逐条显示且提交后生成停用出站代理；订阅按 UTC cron 刷新，新增节点停用、凭据轮换原地更新、节点消失停用并保留绑定、重新出现保持停用；抓取失败保留上次成功快照；订阅 URL 在列表/详情、日志、审计和指标中不出现完整值，显式回显端点可返回完整 URL；预览或提交 500 条成功、501 条返回 `422 proxy_import_too_many` 且不返回超大逐条结果；从未启用或绑定过的库存不占端口，首次启用或绑定后端口稳定；VLESS XHTTP 节点可测试并可被上游绑定；上游绑定缺失节点时请求失败且无直连回退。
+
+### FR-31 会话亲和
+
+- 新增功能 `routing.conversation_affinity`，默认开启；core 通过 `/internal/v1/meta` 声明 `conversation_affinity`，控制面只对声明能力的实例下发 `features.conversation_affinity=true`。关闭后 core 停止缓存使用/更新、预热与 observe；控制面保留全部绑定、暂停保留清理与失效推送、拒绝人工写操作，GET 仍可只读；旧 core 继续按稳定上游顺序服务。
+- 亲和身份使用原始 `(downstream_key_id, prompt_cache_key)`；精确桶再附加解析后的系统模型 ID。`prompt_cache_key` 依次取请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中第一个 trim 后非空的值；不接 `session_id`。core 把最终归一化值写入 `usage_events.prompt_cache_key` 与实时会话键，该值同时用于亲和匹配和实时重算；控制面与 core 之间传原始值，不传哈希；界面可使用当前算法版本的指纹。
+- 支持两级绑定：自动路由只写精确模型桶（首次完整成功）；会话级 fallback 只由人工绑定创建。精确桶优先于 fallback；人工 fallback 与 `manual_seed` 精确桶是硬约束：核心已缓存该绑定时，目标不可路由返回 `503`；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不写绑定。
+- 人工绑定原子写 fallback 并把所有现有精确桶改为同一目标，标记 `manual_seed`；fallback 存在期间只有使用 fallback，或 fresh 成功且目标等于 fallback 目标的请求才物化 `manual_seed`；不同目标不得写绑定。清除 fallback 保留精确桶并转为自动；完整 reset 删除 fallback 与所有精确桶。
+- 有可用绑定时先尝试绑定目标；自动精确桶失败后按确定性亲和排序尝试剩余候选，最多 3 次。自动绑定目标不在候选集合时执行故障接管（fresh 选路，成功后换绑）；目标仍在候选但本次失败时只做临时失败切换，不改写绑定。
+- 有亲和键但没有可用绑定时使用确定性亲和排序做 fresh 分配；该排序必须跨 core、跨配置顺序稳定，只使用候选资格过滤后的上游，不引入权重或优先级。未启用亲和或没有亲和键时保持原有稳定上游顺序。
+- core 使用内存 LRU 缓存绑定（默认 10,000 个会话-模型条目/16 MiB），miss 时调用内部 resolve；成功终态异步上报，控制面以 **Binding epoch** 与 **Binding generation** 做 CAS 写入；人工变更通过失效推送和 `affinity_manual_epoch` 配置传播。API 不可用时按 fresh 排序继续，不阻塞请求；resolve 失败且全局 `affinity_manual_epoch > 0` 时记录 `affinity_manual_unknown`。
+- core 启动后异步预热有界绑定快照（人工 fallback 优先，自动绑定按最近使用，最多 10,000 条/16 MiB/5 秒），只填充带精确桶的会话-模型条目，纯 fallback 会话保持惰性；不阻塞 readiness、不落盘。API 在启动时不可用则缓存为空，恢复后重试。
+- 功能开启时，自动精确桶 30 天未使用后清理；fallback 与 fallback 存在期间的 `manual_seed` 不自动清理，清除 fallback 后这些精确桶转为 `automatic` 并重新参与保留期；功能关闭时暂停清理。不把历史 `usage_events.prompt_cache_key` 回填为绑定。用量事件新增可空 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；Live 会话详情仅在存在归一化 `prompt_cache_key` 与下游 Key 时提供单会话人工绑定/清除/reset，无 key 时不显示亲和入口。
+- 亲和只作用于 `POST /v1/chat/completions` 与 `POST /v1/responses`；不改变候选资格、权限、计费或出站代理；人工 fallback 与 `manual_seed` 硬约束只尝试一次，其余场景保持原重试预算；不引入账号池、健康评分、Redis、磁盘缓存、内容前缀或 `session_id` 兜底。
+- 不保存请求/响应正文；日志、指标与审计只使用原始下游 Key ID、模型名、上游 ID 和亲和指纹，不记录正文、密钥或下游 Key 明文。
+
+**验收**：同一对话模型在多次完整成功后稳定命中同一上游；自动写入精确桶，人工 fallback 硬约束与清除/reset 语义正确；绑定目标失效时自动故障接管、临时失败不改写绑定；有亲和键但没有绑定时按确定性亲和排序做 fresh 分配；无亲和键或功能关闭时保持原稳定顺序；API 不可用时请求继续且恢复后可重新建立绑定；旧 core 与新 core 混跑不阻塞发布；用量事件能解释每次请求的亲和来源；正文、密钥和下游 Key 明文不出现在亲和数据、日志或指标中。
 
 ## 非功能需求
 

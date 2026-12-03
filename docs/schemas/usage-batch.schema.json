@@ -55,8 +55,19 @@
         "prompt_cache_key": {
           "type": ["string", "null"],
           "maxLength": 256,
-          "description": "Optional downstream cache key used only to aggregate live conversations; it is metadata, never request or response content. Core and ingest MUST normalize an empty string to null and truncate to 256 before schema validation; ingest MUST NOT reject an event solely for this field."
+          "description": "Optional downstream cache key used to aggregate live conversations and to derive conversation affinity; it is metadata, never request or response content. Core and ingest MUST trim surrounding whitespace, normalize an empty string to null, truncate to 256, and trim any trailing whitespace introduced by truncation before schema validation; the result MUST be stable when normalized again and the same value is used for live conversations and affinity. Ingest MUST NOT reject an event solely for this field."
         },
+        "affinity_source": {
+          "type": ["string", "null"],
+          "enum": ["fresh", "exact", "manual", "fault_failover", "temporary_failover", "disabled", null]
+        },
+        "affinity_epoch": { "$ref": "#/$defs/nullableInteger" },
+        "affinity_generation": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "affinity_upstream_id": { "$ref": "#/$defs/nullableUuid" },
         "upstream_id": { "$ref": "#/$defs/nullableUuid" },
         "egress_mode": {
           "type": "string",
@@ -262,6 +273,71 @@
           "then": {
             "not": {
               "anyOf": [{ "required": ["egress_mode"] }, { "required": ["egress_proxy_id"] }]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["affinity_generation"],
+            "properties": { "affinity_generation": { "type": "integer" } }
+          },
+          "then": {
+            "required": ["affinity_epoch", "affinity_source"],
+            "properties": {
+              "affinity_epoch": { "type": "integer" },
+              "affinity_source": { "enum": ["exact", "manual", "fault_failover", "temporary_failover"] }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["affinity_source"],
+            "properties": { "affinity_source": { "const": "disabled" } }
+          },
+          "then": {
+            "properties": {
+              "affinity_epoch": { "type": "null" },
+              "affinity_generation": { "type": "null" },
+              "affinity_upstream_id": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["affinity_source"],
+            "properties": { "affinity_source": { "const": "fresh" } }
+          },
+          "then": {
+            "properties": {
+              "affinity_generation": { "type": "null" },
+              "affinity_upstream_id": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["affinity_upstream_id"],
+            "properties": { "affinity_upstream_id": { "type": "string" } }
+          },
+          "then": {
+            "required": ["affinity_source"],
+            "properties": {
+              "affinity_source": { "enum": ["exact", "manual", "fault_failover", "temporary_failover"] }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["affinity_source", "attempt_count"],
+            "properties": {
+              "affinity_source": { "enum": ["exact", "manual", "temporary_failover"] },
+              "attempt_count": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "then": {
+            "required": ["affinity_upstream_id"],
+            "properties": {
+              "affinity_upstream_id": { "type": "string" }
             }
           }
         }

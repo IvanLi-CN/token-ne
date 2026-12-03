@@ -77,13 +77,13 @@
 
 ### REQ-LIVE-006
 
-- Core MUST 从请求中采集可选 `prompt_cache_key`，使用量事实一并落库；该字段 MUST 只作为元数据，MUST NOT 携带或推导正文。
-- Core MUST 把空字符串归一化为 `null`，并把超过 256 字符的值截断到 256 字符；控制面 MUST NOT 仅因该字段拒绝整条用量事件，也 MUST NOT 让它参与费用或权限计算。
-- **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；缺失或归一化为空的 key 的请求 MUST 各自成为单请求会话，MUST NOT 被合并。
+- Core MUST 从请求中采集可选 `prompt_cache_key`，使用量事实一并落库；该字段 MUST 只作为元数据，用于 **Live conversation** 聚合与会话亲和键，MUST NOT 携带或推导正文。
+- Core MUST 去除首尾空白、把空字符串归一化为 `null`、把超过 256 字符的值截断到 256 字符；同一归一化值用于 **Live conversation** 与 **Affinity key**。控制面 MUST NOT 仅因该字段拒绝整条用量事件，也 MUST NOT 让它参与费用或权限计算。
+- **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；缺失或归一化为空的 key 的请求 MUST NOT 进入 `live.conversations` 会话列表，也 MUST NOT 被合并。这些单请求仍通过 `live.active` 与 `live.records` 展示。
 - **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；实时页 MUST NOT 提供独立会话历史页。
 - 会话聚合 MUST NOT 跨越下游 Key，MUST NOT 把不同 `prompt_cache_key` 合并。
 - Inputs: 请求字段、用量事件、`downstream_key_id`。
-- Outputs: 实时会话卡片与单请求会话。
+- Outputs: 只包含真实 key 的实时会话卡片；单请求只出现在在途与记录视图。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ### REQ-LIVE-007
@@ -151,9 +151,9 @@
 
 - 路由视图 MUST 按解析后模型展示候选上游、实际选中上游、尝试序号、重试原因、状态码改写与出站方式。
 - MUST 提供 15m/1h/6h/24h 窗口与最多 100 条决策记录；MUST 显示候选可用、禁用、代理不可用三种状态。
-- 路由视图 MUST NOT 引入账号池、权重或健康评分语义；候选顺序 MUST 与 FR-6 的稳定升序一致。
+- 路由视图 MUST NOT 引入账号池、权重或健康评分语义；当前实现按上游 ID 与上游模型 ID 稳定升序展示候选，亲和候选排序与当前绑定重算为待实现要求。历史决策的候选顺序是当前重算，MUST NOT 被宣称成决策时快照。
 - 点击决策 MUST 打开对应请求的元数据详情。
-- Inputs: 活跃快照的尝试状态、终态事件的尝试字段、上游与代理资格。
+- Inputs: 活跃快照的尝试状态、终态事件的尝试字段、`downstream_key_id`、`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`、已持久化的 `prompt_cache_key`（与亲和键同一归一化值）、解析后模型、当前 fallback/精确桶（含 epoch，用于重算绑定优先与 Affinity rank）、上游与代理资格。
 - Outputs: 模型/上游泳道时间线与决策记录列表。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
@@ -230,7 +230,7 @@
 
 - 在途状态、replay 环与 SSE 广播 MUST 只存在于控制面内存；MUST NOT 为实时视图新增长期表或写入 spool。
 - 控制面重启后 MUST 从各 core 活跃快照与已落库终态事件重建首屏；重启期间丢失的瞬时状态 MUST 显示为未知，MUST NOT 伪造。
-- 除 `usage_events.prompt_cache_key` 外，本主题 MUST NOT 新增持久化字段；该字段为可空且不影响既有聚合。
+- 本主题 MUST NOT 新增自己的持久化字段（既有 `usage_events.prompt_cache_key` 除外）；MUST NOT 为实时视图新增长期表或写入 spool。本主题 MAY 读取 conversation-affinity 拥有的 `usage_events.affinity_*` 列与亲和相关表；这些字段为可空且不影响既有聚合。
 - Inputs: 控制面进程、core 快照、数据库。
 - Outputs: 无长期实时表、可重建的实时视图。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -307,7 +307,7 @@
 
 - Method: 发送带/不带 `prompt_cache_key` 的并发请求，覆盖同一 Key 的不同下游 Key。
 - covers: `REQ-LIVE-006`
-- Pass condition: 同键同 Key 聚合、跨 Key 不聚合、空串归一化为 null、超长截断、无键为单请求会话；正文缺席且事件不因该字段被拒绝。
+- Pass condition: 同键同 Key 聚合、跨 Key 不聚合、空串归一化为 null、超长截断、无键请求不进入会话列表且只在在途/记录出现；正文缺席且事件不因该字段被拒绝。
 
 ### VER-LIVE-007
 
