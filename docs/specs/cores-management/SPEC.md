@@ -67,7 +67,7 @@ Interfaces:
 - 配置权重时间轴 MUST 使用部署记录的 `weight_history`；默认窗口为最近 24 小时，最新部署仍未终态时 MAY 扩展到该部署开始时间，但上限 MUST NOT 超过 7 天。窗口内没有阶段样本时 MUST 显示明确提示。
 - 实际流量与配置权重是不同口径：前者是完成请求数量，后者是路由权重；UI MUST 明确区分并允许切换。UI MUST NOT 假设最多只能有两个活跃版本；轨道数量必须随数据增长。
 - 摘要的每个版本轨道和图例项 MUST 只显示一个 `Core status` chip；版本号与活跃实例数 MUST 使用普通文本，图例 MUST NOT 显示请求数、设定比例或第二个状态 chip。
-- 摘要 MUST 通过时间轴轨道与图例列出所有 `Active version`，并列出最后一个 `Inactive version`（选择规则不变）；每个版本显示版本号、活跃实例数与唯一复合状态。没有活跃版本时 MUST 显示明确空态。
+- 摘要 MUST 通过时间轴轨道与图例列出所有 `Active version`、最后一个符合定义的 `Inactive version`，以及所有非终态部署的 target 版本（即使尚未接流）。每个版本显示版本号、活跃实例数与唯一复合状态。没有活跃版本时 MUST 显示明确空态。
 - 摘要 MUST 将非终态部署映射为对应版本的复合状态；阶段、目标权重、下一阶段权重和阻塞/错误详情 MUST 由 `/system/cores/deployments` 展示，摘要不重复这些文本。
 - Inputs: `/api/cores` 的 `deployments`、`instances`、`versions`。
 - Outputs: 活跃版本、最后一个不活跃版本、每个版本唯一复合状态与详情页链接。
@@ -119,7 +119,7 @@ Interfaces:
 
 | # | 状态 | chip | 适用角色 | 判定 |
 |---|---|---|---|---|
-| 1 | `failed` | 失败 | target / 无部署 | 相关部署为 `failed` 且版本是 target；或没有相关部署且该版本所有实例均为 `failed` |
+| 1 | `failed` | 失败 | target / 无部署 | 相关部署为 `failed` 且版本是 target；或没有相关部署、存在至少一个实例且全部实例均为 `failed` |
 | 2 | `rolling_back` | 回滚中 | target / source | 相关部署为 `rolling_back` |
 | 3 | `rolled_back` | 已回滚 | target | 最近相关部署为 `rolled_back`，且该版本没有正权重实例 |
 | 4 | `draining` | 排水中 | source / 无部署 | 相关部署为 `draining_old` 且版本是 source；或没有正权重实例且存在 `draining` 实例 |
@@ -132,7 +132,7 @@ Interfaces:
 | 11 | `stopped` | 已停止 | any | 存在至少一个实例，没有正权重实例，且全部实例均为 `stopped` |
 | 12 | `pruned` | 已清理 | any | 存在至少一个实例，且全部实例均为 `pruned` |
 | 13 | `unused` | 未部署 | any | 该版本没有任何实例 |
-| 14 | `historical` | 历史 | any | 没有正权重实例、没有相关部署、且没有命中以上状态 |
+| 14 | `historical` | 历史 | any | 未命中以上状态（包括未知后端值与没有正权重的遗留版本） |
 
 ### 组合规则
 
@@ -200,7 +200,7 @@ stateDiagram-v2
 
 - Method: 使用包含三个正权重版本、带实际流量时间桶的 fixture 渲染摘要。
 - covers: `REQ-CM-004`
-- Pass condition: 多轨道堆叠面积图默认显示最近 15 分钟、5 秒桶的请求数量，三个活跃版本颜色不同；悬浮详情显示请求数量与该快照时刻的设定占比，数据表显示请求数量；切换到“配置权重”后显示最近 24 小时归一化后的阶段权重；实际流量不新增持久化采样表；图例只显示版本号、活跃实例数与唯一复合状态 chip，不显示请求数或设定比例；最后一个不活跃版本取最近一次 `completed` 部署的 `from_version`，没有时图例不显示该版本；“查看全部部署记录”链接到 `/system/cores/deployments`；摘要中不出现完整部署表。
+- Pass condition: 多轨道堆叠面积图默认显示最近 15 分钟、5 秒桶的请求数量，三个活跃版本颜色不同；悬浮详情显示请求数量与该快照时刻的设定占比，数据表显示请求数量；切换到“配置权重”后显示最近 24 小时归一化后的阶段权重；实际流量不新增持久化采样表；图例只显示版本号、活跃实例数与唯一复合状态 chip，不显示请求数或设定比例；最后一个不活跃版本 MUST 按 `Inactive version` 定义选择：没有正权重实例且没有进行中部署指向它；没有时图例不显示该版本；“查看全部部署记录”链接到 `/system/cores/deployments`；摘要中不出现完整部署表。
 
 ### VER-CM-005
 

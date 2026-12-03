@@ -42,6 +42,7 @@ export function PagePager({
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button
+          key="pager-previous"
           variant="secondary"
           disabled={page <= 1}
           onClick={() => onPageChange(Math.max(1, page - 1))}
@@ -66,6 +67,7 @@ export function PagePager({
           ),
         )}
         <Button
+          key="pager-next"
           variant="secondary"
           disabled={page >= pages}
           onClick={() => onPageChange(Math.min(pages, page + 1))}

@@ -236,6 +236,7 @@ th {
 .table-sticky-end .table-expanded-row > td:last-child {
   position: static;
   box-shadow: none;
+  background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
 }
 .table-expanded-content {
   padding: 6px 16px 10px 40px;

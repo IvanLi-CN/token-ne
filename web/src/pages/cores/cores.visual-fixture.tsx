@@ -166,7 +166,7 @@ const authSettings = {
 };
 
 window.fetch = async (input, init) => {
-  const url = String(input);
+  const url = new URL(String(input), window.location.origin).pathname;
   if (init?.method && init.method !== "GET") {
     return Response.json(
       {
@@ -192,8 +192,8 @@ window.fetch = async (input, init) => {
       return Response.json({
         minutes: 15,
         interval_seconds: 5,
-        points: Array.from({ length: 60 }, (_, index) => ({
-          at: new Date(now - (59 - index) * 5_000).toISOString(),
+        points: Array.from({ length: 181 }, (_, index) => ({
+          at: new Date(now - (180 - index) * 5_000).toISOString(),
           requests: { "0.0.3": 10 + (index % 3), "0.0.2": 4 - (index % 2) },
         })),
       });

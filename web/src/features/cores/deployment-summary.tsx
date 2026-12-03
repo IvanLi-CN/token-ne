@@ -219,13 +219,17 @@ export function DeploymentSummary({
   const ongoing = latestDeployment ? !terminalStates[latestDeployment.state] : false;
   const windowStartMs =
     ongoing && latestStart
-      ? Math.max(nowMs - 7 * 24 * 60 * 60_000, Date.parse(latestStart))
+      ? Math.max(
+          nowMs - 7 * 24 * 60 * 60_000,
+          Math.min(nowMs - 24 * 60 * 60_000, Date.parse(latestStart)),
+        )
       : nowMs - 24 * 60 * 60_000;
   const historySamples = [...deployments]
     .slice(0, 6)
     .reverse()
     .flatMap((deployment) => samplesFor(deployment))
     .filter((sample) => Date.parse(sample.at) >= windowStartMs);
+  const hasConfiguredHistory = historySamples.length > 0;
   const configuredByTime = new Map<string, Map<string, number>>();
   for (const sample of historySamples) {
     configuredByTime.set(sample.at, groupWeights(sample.weights, instanceVersion, "未知版本"));
@@ -405,6 +409,9 @@ export function DeploymentSummary({
                 );
               })}
             </div>
+            {selectedMetric === "configured" && !hasConfiguredHistory && (
+              <p className="muted text-xs">最近窗口内没有部署阶段权重样本；仅显示当前权重。</p>
+            )}
             {selectedMetric === "actual" && (
               <p className="muted text-xs">
                 每点是一个 {interval}s
