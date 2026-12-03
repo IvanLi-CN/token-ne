@@ -30,6 +30,7 @@
 - 2026-12：设计复合 `Core status` chip：每个版本/轨道只显示一个状态，合并部署状态机与实例状态机；补充状态列表、优先级、复合状态机图和验收项，标记当前 UI 多 badge 为实现缺口。
 
 - 2026-12：实现 `Core status` 复合状态 chip；部署摘要图例和版本主行各只保留一个状态，实例行改为普通文本，新增 `status.ts` 与映射测试。
+- 2026-12：Review fixes：排除导入用量的空 `core_version` 并补齐空流量桶；回滚异步完成补写权重历史；修正 source/target 接流复合状态；配置权重归一化；版本集合变化重置分页；补充部署记录 demo scene、视觉 fixture 与文档验收口径。
 ## References
 
 - `./SPEC.md`

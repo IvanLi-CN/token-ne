@@ -272,8 +272,17 @@ func (r *Runtime) advance(ctx context.Context) error {
 		if e = r.restoreBaseline(ctx, p, instances); e != nil {
 			return e
 		}
-		if e = r.applyWeights(ctx, id, p.weights(0)); e != nil {
+		weights := p.weights(0)
+		if e = r.applyWeights(ctx, id, weights); e != nil {
 			return e
+		}
+		if len(p.History) == 0 || !sameWeights(p.History[len(p.History)-1].Weights, weights) {
+			now := time.Now().UTC()
+			p.History = append(p.History, weightSample{At: now, Weights: weights})
+			raw, _ := json.Marshal(p)
+			if _, e = r.database().Exec(ctx, `update core_deployments set state='rolling_back',progress=$2,updated_at=$3 where id=$1`, id, raw, now); e != nil {
+				return e
+			}
 		}
 		return r.finishDrain(ctx, id, p.Deadline)
 	}
@@ -322,6 +331,18 @@ func (r *Runtime) applyStage(ctx context.Context, id string, p *progress) error 
 	}
 	_, err := r.database().Exec(ctx, `update core_deployments set state=$2,target_weights=$3,progress=$4,updated_at=now() where id=$1`, id, state, weights, raw)
 	return err
+}
+
+func sameWeights(left, right map[string]int) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for key, value := range left {
+		if right[key] != value {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Runtime) applyWeights(ctx context.Context, deployment string, weights map[string]int) error {

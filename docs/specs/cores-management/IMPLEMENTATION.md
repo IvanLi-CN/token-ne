@@ -19,7 +19,7 @@
   - `REQ-CM-006`：`web/src/features/cores/data-plane-settings.tsx`、`web/src/pages/cores/index.tsx`。
 - Verification commands:
   - `cd web && bun run typecheck`
-  - `cd web && node ./node_modules/vitest/vitest.mjs run`（38 files / 295 tests）
+  - `cd web && node ./node_modules/vitest/vitest.mjs run`（39 files / 305 tests）
   - `cd web && bun run build`
   - `cd web && bunx biome check <changed files>`
   - `web/src/pages/cores/cores.visual-fixture.tsx` 浏览器截图：Cores 桌面、部署记录桌面、Cores 移动端顶部与版本清单。
@@ -29,7 +29,7 @@
 
 - Cores 页保持单页锚点结构，子导航为“部署进度 → 核心实例与版本 → 数据面设置”。
 - 版本清单按语义版本降序、每页 10 个版本；活跃版本默认展开，实例操作位于展开行。
-- 部署摘要只显示活跃版本、最后一个不活跃版本与进行中部署；完整记录移至 `/system/cores/deployments`。
+- 部署摘要只保留时间轴、图例与唯一复合状态；阶段、权重和错误详情移至 `/system/cores/deployments`。
 - 部署记录页沿用最近 100 条上限，并明确披露该边界。
 
 ## Remaining Gaps

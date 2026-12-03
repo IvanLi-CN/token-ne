@@ -1128,7 +1128,11 @@ const routes: Route[] = [
       const minutes = 15;
       const points = [];
       const buckets = (minutes * 60) / interval;
-      const deployment = state.cores.deployments[0];
+      const deployment = [...state.cores.deployments].sort(
+        (left, right) =>
+          Date.parse(right.updated_at || right.created_at || "") -
+          Date.parse(left.updated_at || left.created_at || ""),
+      )[0];
       const history = [...(deployment?.weight_history ?? [])].sort((left, right) =>
         left.at.localeCompare(right.at),
       );

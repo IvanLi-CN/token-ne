@@ -1590,7 +1590,7 @@ th {
 }
 
 .table-expanded-content .table-scroll-card {
-  overflow: hidden;
+  overflow-x: auto;
   border-top: 0;
   border-radius: 10px;
   background: color-mix(in srgb, var(--surface) 65%, var(--surface-raised));

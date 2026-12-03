@@ -193,6 +193,14 @@ export function VersionInventory({
       ),
     [versions],
   );
+  const sortedSignature = useMemo(() => sorted.map((row) => row.id).join("|"), [sorted]);
+  const previousSignature = useRef<string | null>(null);
+  useEffect(() => {
+    if (previousSignature.current !== null && previousSignature.current !== sortedSignature) {
+      setPage(1);
+    }
+    previousSignature.current = sortedSignature;
+  }, [sortedSignature]);
   const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
   useEffect(() => {
     if (page > pageCount) setPage(pageCount);

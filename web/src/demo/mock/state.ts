@@ -893,7 +893,8 @@ function stoppedInstance(now: number): Instance {
 }
 
 function buildCores(now: number, scene: SceneId, preset = "default"): CoresSnapshot {
-  const threeActive = scene === "cores" && preset === "three-active";
+  const coresScene = scene === "cores" || scene === "core-deployments";
+  const threeActive = coresScene && preset === "three-active";
   const versions = buildVersions(threeActive);
   const instances = threeActive
     ? [
@@ -902,50 +903,49 @@ function buildCores(now: number, scene: SceneId, preset = "default"): CoresSnaps
         runningInstance(now, 3, "1.1.0", 50),
       ]
     : [
-        runningInstance(now, 0, "1.2.0", scene === "cores" ? 0 : 90),
-        runningInstance(now, 1, "1.3.0", scene === "cores" ? 100 : 10),
+        runningInstance(now, 0, "1.2.0", coresScene ? 0 : 90),
+        runningInstance(now, 1, "1.3.0", coresScene ? 100 : 10),
         stoppedInstance(now),
       ];
-  const deployments: Deployment[] =
-    threeActive
-      ? [
-          {
-            id: fixtureId("deployment", 0),
-            from_version: "1.2.0",
-            to_version: "1.3.0",
-            state: "shifting",
-            target_weights: {
-              [instances[0].id]: 50,
-              [instances[1].id]: 50,
-            },
-            next_weights: {
-              [instances[0].id]: 0,
-              [instances[1].id]: 100,
-            },
-            auto_advance: false,
-            created_at: iso(now - 10 * MINUTE),
-            updated_at: iso(now - 5 * MINUTE),
-            weight_history: [
-              {
-                at: iso(now - 10 * MINUTE),
-                weights: {
-                  [instances[0].id]: 100,
-                  [instances[1].id]: 0,
-                  [instances[2].id]: 50,
-                },
-              },
-              {
-                at: iso(now - 5 * MINUTE),
-                weights: {
-                  [instances[0].id]: 50,
-                  [instances[1].id]: 50,
-                  [instances[2].id]: 50,
-                },
-              },
-            ],
+  const deployments: Deployment[] = threeActive
+    ? [
+        {
+          id: fixtureId("deployment", 0),
+          from_version: "1.2.0",
+          to_version: "1.3.0",
+          state: "shifting",
+          target_weights: {
+            [instances[0].id]: 50,
+            [instances[1].id]: 50,
           },
-        ]
-      : scene === "cores"
+          next_weights: {
+            [instances[0].id]: 0,
+            [instances[1].id]: 100,
+          },
+          auto_advance: false,
+          created_at: iso(now - 10 * MINUTE),
+          updated_at: iso(now - 5 * MINUTE),
+          weight_history: [
+            {
+              at: iso(now - 10 * MINUTE),
+              weights: {
+                [instances[0].id]: 100,
+                [instances[1].id]: 0,
+                [instances[2].id]: 50,
+              },
+            },
+            {
+              at: iso(now - 5 * MINUTE),
+              weights: {
+                [instances[0].id]: 50,
+                [instances[1].id]: 50,
+                [instances[2].id]: 50,
+              },
+            },
+          ],
+        },
+      ]
+    : coresScene
       ? [
           {
             id: fixtureId("deployment", 0),

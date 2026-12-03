@@ -72,8 +72,8 @@ const deployments = [
     from_version: "0.0.1",
     to_version: "0.0.3",
     state: "shifting",
-    target_weights: { "inst-3": 100, "inst-2": 0 },
-    next_weights: { "inst-3": 90, "inst-2": 10 },
+    target_weights: { "inst-3": 50, "inst-2": 50 },
+    next_weights: { "inst-3": 100, "inst-2": 0 },
     error: null,
     created_at: stamp(30),
     updated_at: stamp(10),
@@ -92,7 +92,7 @@ const deployments = [
       },
       {
         at: stamp(10),
-        weights: { "inst-3": 100, "inst-2": 0 },
+        weights: { "inst-3": 50, "inst-2": 50 },
       },
     ],
   },
@@ -187,6 +187,17 @@ window.fetch = async (input, init) => {
       return Response.json({ versions, instances, deployments });
     case "/api/cores/spool":
       return Response.json({ data: [] });
+    case "/api/cores/traffic": {
+      const now = Date.now();
+      return Response.json({
+        minutes: 15,
+        interval_seconds: 5,
+        points: Array.from({ length: 60 }, (_, index) => ({
+          at: new Date(now - (59 - index) * 5_000).toISOString(),
+          requests: { "0.0.3": 10 + (index % 3), "0.0.2": 4 - (index % 2) },
+        })),
+      });
+    }
     case "/api/data-plane-settings":
       return Response.json({
         stream_usage_injection: true,

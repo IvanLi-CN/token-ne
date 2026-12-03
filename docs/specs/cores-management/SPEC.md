@@ -63,15 +63,14 @@ Interfaces:
 - 部署进度区域 MUST 只显示 `Deployment summary` 与进入部署记录详情页的链接；MUST NOT 在该区域渲染完整部署历史表。
 - 摘要 MUST 使用多轨道堆叠面积时间轴呈现：默认显示实际请求数，并可按部署阶段切换查看配置权重；不同版本 MUST 使用不同颜色区分，并提供可读的流量/权重数据表。堆叠顶部是总流量。
 - 实际流量 MUST 使用既有 `usage_events` 按 `occurred_at` 固定时间桶和 `core_version` 聚合完成请求数，默认 5 秒桶、最近 15 分钟。该口径必须保留长请求的完成尾流量，不得用准入计数把切流画成瞬时完成。MUST NOT 新增长期保存的高频采样表。
-- 实际流量的悬浮详情与数据表 MUST 显示桶内完成请求数量及其桶间隔；悬浮详情与图例 MUST 同时显示当前实例按权重归一化后的设定流量比例。
+- 实际流量的悬浮详情与数据表 MUST 显示桶内完成请求数量及其桶间隔；悬浮详情 MUST 显示该快照时刻各版本按权重归一化后的设定流量比例。图例 MUST NOT 重复显示请求数或设定比例。
 - 配置权重时间轴 MUST 使用部署记录的 `weight_history`；默认窗口为最近 24 小时，最新部署仍未终态时 MAY 扩展到该部署开始时间，但上限 MUST NOT 超过 7 天。窗口内没有阶段样本时 MUST 显示明确提示。
 - 实际流量与配置权重是不同口径：前者是完成请求数量，后者是路由权重；UI MUST 明确区分并允许切换。UI MUST NOT 假设最多只能有两个活跃版本；轨道数量必须随数据增长。
-- 摘要的每个版本轨道和图例项 MUST 只显示一个 `Core status` chip；版本号、活跃实例数、权重合计、进行中部署的额外说明 MUST 使用普通文本，不得再增加第二个 chip。
-- 摘要 MUST 列出所有 `Active version`，并显示版本号、活跃实例数、权重合计与唯一复合状态；没有活跃版本时 MUST 显示明确空态。
-- 摘要 MUST 显示最后一个 `Inactive version`：优先取最近一次 `completed` 部署的 `from_version`，且该版本当前没有正权重实例、也没有进行中部署指向它；否则取最近一个终态部署的 `to_version`，且该版本当前没有正权重实例、也没有进行中部署指向它；都不存在时 MUST 显示“—”。它 MUST 与活跃版本一样只显示一个复合状态 chip。
-- 摘要 MUST 显示所有非终态部署的阶段、目标版本、目标权重到下一阶段权重的摘要，以及阻塞或错误原因；没有进行中部署时 MUST 显示明确空态。部署阶段名称可以作为普通文本，不得为同一版本再加一个部署状态 chip。
+- 摘要的每个版本轨道和图例项 MUST 只显示一个 `Core status` chip；版本号与活跃实例数 MUST 使用普通文本，图例 MUST NOT 显示请求数、设定比例或第二个状态 chip。
+- 摘要 MUST 通过时间轴轨道与图例列出所有 `Active version`，并列出最后一个 `Inactive version`（选择规则不变）；每个版本显示版本号、活跃实例数与唯一复合状态。没有活跃版本时 MUST 显示明确空态。
+- 摘要 MUST 将非终态部署映射为对应版本的复合状态；阶段、目标权重、下一阶段权重和阻塞/错误详情 MUST 由 `/system/cores/deployments` 展示，摘要不重复这些文本。
 - Inputs: `/api/cores` 的 `deployments`、`instances`、`versions`。
-- Outputs: 活跃版本、最后一个不活跃版本、进行中部署摘要与详情页链接。
+- Outputs: 活跃版本、最后一个不活跃版本、每个版本唯一复合状态与详情页链接。
 
 ### REQ-CM-005
 
@@ -127,11 +126,11 @@ Interfaces:
 | 5 | `warming` | 预热中 | target / 无部署 | 相关部署为 `pending` / `warming` 且版本是 target；或没有正权重实例且存在 `pending` 实例 |
 | 6 | `ready` | 待切换 | target | 相关部署为 `ready`，版本是 target，且没有正权重实例 |
 | 7 | `shifting` | 切换中 | target / source | 相关部署为 `shifting`，且版本是 target 或 source |
-| 8 | `serving` | 接流中 | any | 存在正权重实例，且没有涉及该版本的非终态部署 |
+| 8 | `serving` | 接流中 | any | 存在正权重实例；包含 pending/warming/ready 阶段的 source，或 draining_old 阶段的 target |
 | 9 | `stopping` | 停止中 | any | 没有正权重实例，且存在 `stopping` 实例 |
 | 10 | `pruning` | 清理中 | any | 没有正权重实例，且存在 `pruning` 实例 |
-| 11 | `stopped` | 已停止 | any | 没有正权重实例，且全部实例均为 `stopped` |
-| 12 | `pruned` | 已清理 | any | 全部实例均为 `pruned` |
+| 11 | `stopped` | 已停止 | any | 存在至少一个实例，没有正权重实例，且全部实例均为 `stopped` |
+| 12 | `pruned` | 已清理 | any | 存在至少一个实例，且全部实例均为 `pruned` |
 | 13 | `unused` | 未部署 | any | 该版本没有任何实例 |
 | 14 | `historical` | 历史 | any | 没有正权重实例、没有相关部署、且没有命中以上状态 |
 
@@ -139,7 +138,7 @@ Interfaces:
 
 - `draining_old` MUST 映射为 `draining`；`completed` 不作为 chip：target 接流后显示 `serving`，source 排水后显示 `draining` / `stopped`。
 - `blocked` 当前后端没有写入点，MUST NOT 作为复合状态；`ready` / `blocked` 实例值当前也没有后端写入点，MUST NOT 参与判定。
-- 三个活跃版本这种异常态不会产生多个 chip：每个版本仍是自己的 `serving` 或 `shifting`，但版级信息用文本显示“3 个活跃实例”；不得为“多版本”再加一个全局 chip。
+- 三个活跃版本这种异常态不会产生多个 chip：每个版本仍是自己的 `serving` 或 `shifting`，但版级信息用文本显示“3 个活跃版本（各 1 实例）”；不得为“多版本”再加一个全局 chip。
 - 未知部署/实例值 MUST 归入 `historical` 并在开发诊断中记录，不得直接把原始英文值渲染成 chip。
 
 ### 复合状态机
@@ -201,7 +200,7 @@ stateDiagram-v2
 
 - Method: 使用包含三个正权重版本、带实际流量时间桶的 fixture 渲染摘要。
 - covers: `REQ-CM-004`
-- Pass condition: 多轨道堆叠面积图默认显示最近 15 分钟、5 秒桶的请求数量，三个活跃版本颜色不同；悬浮详情显示请求数量与当前实例设定占比，数据表显示请求数量；切换到“配置权重”后显示最近 24 小时的阶段权重；实际流量不新增持久化采样表；图例与每个版本轨道只显示一个复合状态 chip，版本角色与权重用普通文本；最后一个不活跃版本取最近一次 `completed` 部署的 `from_version`；没有可用旧版本时显示“—”；“查看全部部署记录”链接到 `/system/cores/deployments`；摘要中不出现完整部署表。
+- Pass condition: 多轨道堆叠面积图默认显示最近 15 分钟、5 秒桶的请求数量，三个活跃版本颜色不同；悬浮详情显示请求数量与该快照时刻的设定占比，数据表显示请求数量；切换到“配置权重”后显示最近 24 小时归一化后的阶段权重；实际流量不新增持久化采样表；图例只显示版本号、活跃实例数与唯一复合状态 chip，不显示请求数或设定比例；最后一个不活跃版本取最近一次 `completed` 部署的 `from_version`，没有时图例不显示该版本；“查看全部部署记录”链接到 `/system/cores/deployments`；摘要中不出现完整部署表。
 
 ### VER-CM-005
 
@@ -226,7 +225,7 @@ stateDiagram-v2
 - Method: 用以下 fixture 检查复合状态映射，且每个版本/轨道只有一个 chip。
 - covers: `REQ-CM-008`
 - Pass condition: `completed` 的 target 显示 `接流中`、source 显示 `已停止`；`shifting` 的 target/source 都显示 `切换中`；`draining_old` 的 source 显示 `排水中`；`warming` 的 target 显示 `预热中`；`ready` 的 target 显示 `待切换`；`failed` 的 target 显示 `失败`；没有实例的版本显示 `未部署`；任何情况下同一版本都不出现第二个状态 chip。
-- 三活跃版本 fixture MUST 显示三个版本的各自复合 chip，并在普通文本中显示“3 个活跃实例”，不得增加第四个全局状态 chip。
+- 三活跃版本 fixture MUST 显示三个版本的各自复合 chip，并在普通文本中显示“3 个活跃版本（各 1 实例）”，不得增加第四个全局状态 chip。
 
 ## Related ADRs
 

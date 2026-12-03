@@ -67,10 +67,7 @@ describe("proxy scene presets", () => {
 
 describe("cores presets", () => {
   it("exposes the three-active preset", () => {
-    expect(presetsFor("cores").map((preset) => preset.id)).toEqual([
-      "default",
-      "three-active",
-    ]);
+    expect(presetsFor("cores").map((preset) => preset.id)).toEqual(["default", "three-active"]);
   });
 
   it("seeds three active versions for the legacy conflict preset", () => {
@@ -78,11 +75,7 @@ describe("cores presets", () => {
     const active = state.cores.instances.filter(
       (instance) => instance.weight > 0 && instance.state === "running",
     );
-    expect(active.map((instance) => instance.version).sort()).toEqual([
-      "1.1.0",
-      "1.2.0",
-      "1.3.0",
-    ]);
+    expect(active.map((instance) => instance.version).sort()).toEqual(["1.1.0", "1.2.0", "1.3.0"]);
     expect(active.map((instance) => instance.weight)).toEqual([50, 50, 50]);
     expect(active.every((instance) => instance.inflight >= 0)).toBe(true);
   });

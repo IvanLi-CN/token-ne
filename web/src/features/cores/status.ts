@@ -102,7 +102,7 @@ export function coreStatusForVersion(
   const rows = instances.filter((instance) => instance.version === version);
   const active = rows.some((instance) => instance.weight > 0);
   const states = new Set(rows.map((instance) => instance.state));
-  const { deployment, ongoing } = relevantDeployment(deployments, version, versionById);
+  const { deployment } = relevantDeployment(deployments, version, versionById);
   const state = deployment?.state;
   const sourceVersion = deployment?.from_version
     ? (versionById?.get(deployment.from_version) ?? deployment.from_version)
@@ -123,7 +123,7 @@ export function coreStatusForVersion(
   if (!deployment && !active && states.has("pending")) return "warming";
   if (role === "target" && state === "ready" && !active) return "ready";
   if (state === "shifting" && (role === "target" || role === "source")) return "shifting";
-  if (active && !ongoing) return "serving";
+  if (active) return "serving";
   if (!active && states.has("stopping")) return "stopping";
   if (!active && states.has("pruning")) return "pruning";
   if (!active && states.size > 0 && [...states].every((value) => value === "stopped")) {

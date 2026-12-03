@@ -234,7 +234,7 @@ export function DeploymentSummary({
   const configuredPoints: ChartPoint[] = [...configuredByTime.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
     .slice(-16)
-    .map(([at, weights]) => ({ at, weights }));
+    .map(([at, weights]) => ({ at, weights: normalizedShares(weights) }));
 
   const interval = traffic?.interval_seconds ?? 5;
   const actualPoints: ChartPoint[] = (traffic?.points ?? []).map((point) => ({

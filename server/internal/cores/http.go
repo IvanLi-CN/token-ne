@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -340,23 +341,38 @@ func (h *HTTP) traffic(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, 422, "validation_failed", "interval must be 5 seconds")
 		return
 	}
+	now := time.Now().UTC()
+	since := now.Add(-time.Duration(minutes) * time.Minute).Truncate(time.Duration(interval) * time.Second)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	points, err := h.Runtime.DB.CoreTrafficSeries(ctx, time.Now().UTC().Add(-time.Duration(minutes)*time.Minute), time.Duration(interval)*time.Second)
+	points, err := h.Runtime.DB.CoreTrafficSeries(ctx, since, time.Duration(interval)*time.Second)
 	if err != nil {
 		writeAdminError(w, 503, "storage_unavailable", "database unavailable")
 		return
 	}
 	byBucket := map[string]map[string]int64{}
-	order := []string{}
+	seen := map[string]bool{}
 	for _, point := range points {
 		at := point.Bucket.Format(time.RFC3339Nano)
+		seen[at] = true
 		if _, ok := byBucket[at]; !ok {
 			byBucket[at] = map[string]int64{}
-			order = append(order, at)
 		}
 		byBucket[at][point.Version] = point.Requests
 	}
+	step := time.Duration(interval) * time.Second
+	for at := since; !at.After(now); at = at.Add(step) {
+		key := at.Format(time.RFC3339Nano)
+		if !seen[key] {
+			seen[key] = true
+			byBucket[key] = map[string]int64{}
+		}
+	}
+	order := make([]string, 0, len(byBucket))
+	for at := range byBucket {
+		order = append(order, at)
+	}
+	sort.Strings(order)
 	series := make([]map[string]any, 0, len(order))
 	for _, at := range order {
 		series = append(series, map[string]any{"at": at, "requests": byBucket[at]})

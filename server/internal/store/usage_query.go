@@ -285,7 +285,7 @@ func (s *Store) CoreTrafficSeries(ctx context.Context, since time.Time, interval
 	}
 	rows, err := s.Pool.Query(ctx, `select date_bin(make_interval(secs => $2), occurred_at, '1970-01-01 00:00:00+00'::timestamptz) as bucket,
 core_version,count(*)::bigint
- from usage_events where occurred_at >= $1 group by bucket,core_version order by bucket,core_version`, since, interval.Seconds())
+ from usage_events where occurred_at >= $1 and core_version is not null group by bucket,core_version order by bucket,core_version`, since, interval.Seconds())
 	if err != nil {
 		return nil, err
 	}

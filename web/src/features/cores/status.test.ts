@@ -89,6 +89,41 @@ describe("composite core status", () => {
     ).toBe("failed");
   });
 
+  it("keeps the active source serving during pre-shift and the target serving while draining", () => {
+    for (const state of ["pending", "warming", "ready"]) {
+      expect(
+        coreStatusForVersion("1.2.0", [instance("1.2.0", 100)], [deployment(state)], versionById),
+      ).toBe("serving");
+    }
+    expect(
+      coreStatusForVersion(
+        "1.3.0",
+        [instance("1.3.0", 100)],
+        [deployment("draining_old")],
+        versionById,
+      ),
+    ).toBe("serving");
+  });
+
+  it("covers rollback states", () => {
+    expect(
+      coreStatusForVersion(
+        "1.3.0",
+        [instance("1.3.0", 0, "draining")],
+        [deployment("rolling_back")],
+        versionById,
+      ),
+    ).toBe("rolling_back");
+    expect(
+      coreStatusForVersion(
+        "1.3.0",
+        [instance("1.3.0", 0, "stopped")],
+        [deployment("rolled_back")],
+        versionById,
+      ),
+    ).toBe("rolled_back");
+  });
+
   it("distinguishes unused, stopped and history", () => {
     expect(coreStatusForVersion("1.3.0", [], [], versionById)).toBe("unused");
     expect(coreStatusForVersion("1.3.0", [instance("1.3.0", 0, "stopped")], [], versionById)).toBe(

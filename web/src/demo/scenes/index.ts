@@ -17,6 +17,7 @@ export const sceneIds = [
   "upstreams-edit",
   "keys",
   "cores",
+  "core-deployments",
   "system-api-keys",
   "proxy",
   "proxy-new",
@@ -71,6 +72,11 @@ export const scenes: Record<SceneId, SceneDefinition> = {
     label: "Cores",
     path: "/system/cores",
     summary: "部署摘要、核心实例与版本、数据面设置",
+  },
+  "core-deployments": {
+    label: "部署记录",
+    path: "/system/cores/deployments",
+    summary: "完整部署记录、阶段权重与回滚",
   },
   "system-api-keys": {
     label: "系统 API Key",
@@ -340,8 +346,9 @@ export const livePresets: readonly PresetDefinition[] = [
 
 const coresThreeActive: PresetDefinition = {
   id: "three-active",
-  label: "三个活跃实例",
-  summary: "异常态：遗留 1.1.0 实例 + 暂停中的 1.2.0/1.3.0 切流；三个活跃版本，三条轨道。",
+  label: "三版本三实例",
+  summary:
+    "异常态：遗留 1.1.0 实例 + 暂停中的 1.2.0/1.3.0 切流；三个活跃版本、三个活跃实例、三条轨道。",
 };
 
 export const presets: Record<SceneId, readonly PresetDefinition[]> = {
@@ -361,6 +368,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   "upstreams-edit": [modelFetch, missingUpstream, listEmpty, fetchEmpty, fetchError],
   keys: [plain],
   cores: [plain, coresThreeActive],
+  "core-deployments": [plain],
   "system-api-keys": [plain],
   proxy: [
     proxyPlain,
