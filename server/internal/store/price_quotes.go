@@ -435,6 +435,7 @@ where id=$1 returning `+priceRunColumns, runID, applied, appliedQuotes))
 type priceCurrent struct {
 	exists          bool
 	compatExists    bool
+	compatRevision  string
 	revision        string
 	timelineVersion *int64
 	locked          bool
@@ -544,7 +545,7 @@ where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.bill
 	// Lock the compatibility row before the timeline so this path shares the
 	// model -> model_prices -> price_timelines order used by manual writes.
 	var lockedRow int
-	if err := tx.QueryRow(ctx, `select 1 from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&lockedRow); err == nil {
+	if err := tx.QueryRow(ctx, `select 1,price_revision_id::text from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, *upstreamID).Scan(&lockedRow, &c.compatRevision); err == nil {
 		c.compatExists = true
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return c, normalize(err)
@@ -572,6 +573,7 @@ from model_prices where model_id=$1 and upstream_id=$2`, modelID, *upstreamID).S
 				return c, normalize(err)
 			}
 			c.billing.Tiers = unmarshalTiers([]byte(tiers))
+			c.compatRevision = c.revision
 			c.exists = true
 		}
 		return c, nil
@@ -650,7 +652,7 @@ update model_prices set input_usd_per_mtok=$3,cached_input_usd_per_mtok=$4,cache
   tiers=$13::jsonb,source='price_source',locked=$14,price_revision_id=$15,updated_at=now()
 where model_id=$1 and upstream_id=$2 and price_revision_id=$16::uuid`,
 			q.ModelID, *q.UpstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
-			v.imageIn, v.cachedImageIn, v.imageOut, tiers, c.locked, returned, c.revision)
+			v.imageIn, v.cachedImageIn, v.imageOut, tiers, c.locked, returned, c.compatRevision)
 		if err != nil {
 			return "", normalize(err)
 		}

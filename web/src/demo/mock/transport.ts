@@ -500,6 +500,16 @@ const routes: Route[] = [
         "cached_image_input_usd_per_mtok",
         "image_output_usd_per_mtok",
       ] as const;
+      const effectiveEnd = (
+        segment: Record<string, unknown>,
+        next: Record<string, unknown> | undefined,
+      ) => {
+        const explicit = segment.valid_to ? Date.parse(String(segment.valid_to)) : null;
+        const nextStart = next ? Date.parse(String(next.valid_from)) : null;
+        return explicit !== null && (nextStart === null || explicit < nextStart)
+          ? explicit
+          : nextStart;
+      };
       const samePlan =
         sorted.length === timeline.segments.length &&
         sorted.every((segment, index) => {
@@ -507,28 +517,38 @@ const routes: Route[] = [
           const next = segment as unknown as Record<string, unknown>;
           return (
             Date.parse(String(segment.valid_from)) === Date.parse(String(old.valid_from)) &&
+            effectiveEnd(next, sorted[index + 1]) ===
+              effectiveEnd(
+                old,
+                timeline.segments[index + 1] as unknown as Record<string, unknown>,
+              ) &&
             billingKeys.every((key) => next[key] === old[key]) &&
             JSON.stringify(next.tiers) === JSON.stringify(old.tiers)
           );
         });
       if (samePlan) {
+        const mapped = timeline.segments.map((segment, index) => ({
+          ...segment,
+          locked: Boolean(sorted[index]?.locked),
+        }));
+        const currentIndex = timeline.current
+          ? mapped.findIndex((segment) => segment.valid_from === timeline.current?.valid_from)
+          : -1;
+        const current = currentIndex >= 0 ? mapped[currentIndex] : null;
         const nextTimeline = {
           ...timeline,
-          segments: timeline.segments.map((segment, index) => ({
-            ...segment,
-            locked: Boolean(sorted[index]?.locked),
-          })),
-          current: timeline.current
-            ? {
-                ...timeline.current,
-                locked: Boolean(sorted[timeline.segments.indexOf(timeline.current)]?.locked),
-              }
-            : null,
+          segments: mapped,
+          current,
         } as typeof timeline;
         state.timelines[id] = nextTimeline;
-        model.current_price = nextTimeline.current as typeof model.current_price;
+        model.current_price = current as typeof model.current_price;
         model.billing_state = model.billing_state
-          ? { ...model.billing_state, locked: Boolean(nextTimeline.current?.locked) }
+          ? {
+              ...model.billing_state,
+              locked:
+                current?.locked ??
+                (sorted.length > 0 ? Boolean(sorted[0].locked) : model.billing_state.locked),
+            }
           : model.billing_state;
         return { response: json(nextTimeline), label: `更新时间轴锁定状态 ${id}` };
       }

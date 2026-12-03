@@ -486,6 +486,7 @@ export function PriceTimelineDrawer({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [historyMode, setHistoryMode] = useState(false);
   const [historyConfirmOpen, setHistoryConfirmOpen] = useState(false);
+  const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false);
   const [reason, setReason] = useState("Web 时间轴编辑");
   const [notice, setNotice] = useState<string>();
   const pendingHistory = useRef(false);
@@ -582,21 +583,32 @@ export function PriceTimelineDrawer({
     setViewport(defaultViewport());
   }
 
+  async function reloadTimeline() {
+    const fresh = await query.refetch();
+    if (fresh.data) loadTimeline(fresh.data);
+    setError(undefined);
+  }
+
   function insertAtNow() {
     const at = Date.now();
     const local = new Date(at);
     local.setSeconds(0, 0);
     local.setMinutes(0, 0);
     if (at - local.getTime() > 5 * MIN) local.setHours(local.getHours() + 1);
-    const hour = local.getTime();
-    const nowIso = iso(hour);
+    let hour = local.getTime();
     const next = segments.map(cloneSegment);
     next.sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
-    const existingIndex = next.findIndex((seg) => ms(seg.valid_from) === hour);
-    if (existingIndex >= 0) {
-      setSelected(existingIndex);
-      return;
+    while (true) {
+      const existingIndex = next.findIndex((seg) => ms(seg.valid_from) === hour);
+      if (existingIndex < 0) break;
+      const existing = next[existingIndex];
+      if (historyMode || existing.draft || (ms(existing.valid_from) ?? 0) >= at) {
+        setSelected(existingIndex);
+        return;
+      }
+      hour += HOUR;
     }
+    const nowIso = iso(hour);
     const currentIndex = next.findIndex((_, index) => isCurrentIndex(next, index, hour));
     const source =
       (currentIndex >= 0 ? next[currentIndex] : next[next.length - 1]) ?? ({} as DraftSegment);
@@ -960,9 +972,9 @@ export function PriceTimelineDrawer({
                 </Button>
                 <Button
                   variant="secondary"
-                  onClick={async () => {
-                    const fresh = await query.refetch();
-                    if (fresh.data) loadTimeline(fresh.data);
+                  onClick={() => {
+                    if (dirty) setReloadConfirmOpen(true);
+                    else void reloadTimeline();
                   }}
                   disabled={pending}
                 >
@@ -1009,6 +1021,20 @@ export function PriceTimelineDrawer({
         error={errorMessage(error)}
         confirmLabel="确认改写历史"
         onConfirm={() => void save(confirmLocked, true)}
+      />
+      <ConfirmDialog
+        open={reloadConfirmOpen}
+        onOpenChange={(open) => {
+          if (!pending) setReloadConfirmOpen(open);
+        }}
+        title="重新加载并放弃未发布草稿？"
+        description="当前时间轴有未发布的区段修改；重新加载会丢弃这些修改并恢复服务端版本。"
+        pending={pending}
+        confirmLabel="放弃修改并重新加载"
+        onConfirm={() => {
+          setReloadConfirmOpen(false);
+          void reloadTimeline();
+        }}
       />
     </>
   );

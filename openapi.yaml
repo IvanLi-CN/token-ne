@@ -5027,7 +5027,7 @@ components:
           maxLength: 200
         confirm_locked:
           type: boolean
-          description: 修改已锁定区段时必须为 true。
+          description: 时间轴所属价格档案含任何已锁区段时，任何有效编辑都必须为 true。
         confirm_history:
           type: boolean
           description: 显式允许改写已结束的历史区段；为 true 时服务端跳过历史不可改写校验，并强制重算该模型的历史网关费用。

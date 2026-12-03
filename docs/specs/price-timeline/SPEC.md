@@ -42,7 +42,7 @@
 - Every effective timeline edit MUST create an immutable **Price timeline version** snapshot; the timeline MUST point to its current version.
 - A write MUST carry `expected_version`; a mismatch MUST return `409` without changing segments.
 - Insert MUST split the containing segment at the chosen instant and copy the adjacent revision; drag MUST move only the shared boundary of two adjacent segments; remove MUST delete the selected segment and merge the adjacent boundary so the preceding segment extends to the next start or becomes open.
-- Editing a segment's prices MUST append a new immutable price revision and point the segment at it.
+- Editing a segment's prices MUST append or reuse an immutable price revision with the edited billing; reused revisions may retain their original source attribution.
 - Editing the segment that covers "now" MUST default to splitting at now and changing only the new right-hand segment; changing the whole existing segment MUST require an explicit retroactive confirmation.
 - A no-op save or a lock-only change MUST NOT create a timeline version or enqueue recalculation.
 - Publishing a timeline version MUST be atomic, MUST write an audit fact, MUST increment `pricing_version`, and MUST enqueue the automatic recalculation batch in the same transaction.
@@ -53,7 +53,7 @@
 ### REQ-PTL-003
 
 - The **Billing model** MUST be `resolved_model` when non-null; only a null `resolved_model` MAY use `requested_model`. A present resolved model MUST NOT fall back to the requested model.
-- Ingest MUST select the segment covering `occurred_at`; a covering upstream override wins, otherwise the global timeline applies, and only a global-timeline gap yields `cost_usd = null`.
+- Ingest MUST select the segment covering `occurred_at`; a covering upstream override wins, otherwise the global timeline applies, and only a global-timeline gap or a covering segment with a missing required rate yields `cost_usd = null`.
 - Ingest MUST write the selected segment's `price_revision_id`; it MUST NOT add a per-row `priced_model` or `priced_version`.
 - Imported usage (`source <> 'gateway'`) MUST be excluded from local repricing by default.
 - `usage_events.price_revision_id` MUST remain the per-event pricing identity used to detect staleness.
@@ -104,7 +104,7 @@
 
 ### REQ-PTL-007
 
-- Migration MUST build each profile's initial timeline from existing `price_revisions.created_at`, ordered per profile; adjacent revisions with identical billing MAY remain separate and are merged by readers; the latest segment MUST be open-ended.
+- Migration MUST build each profile's initial timeline from existing `price_revisions.created_at`, ordered per profile; adjacent revisions with identical billing MAY remain separate and are merged by readers. A live profile's latest segment MUST be open-ended; an override removed before migration keeps its history and closes immediately after its last revision.
 - The period before the earliest revision MUST be an unpriced gap; phase-one revisions whose `created_at` is the migration time MUST NOT invent earlier history.
 - Migration MUST NOT add columns to `usage_events` or backfill a per-row pricing version or billing model; legacy rows MUST be identified by stored revision mismatch.
 - Deployment MUST NOT automatically enqueue a mass recalculation; a one-time manual "repair all history" batch MUST be available.
@@ -188,7 +188,7 @@
 
 - Method: migration integration tests for timeline backfill from revisions, identical-revision merging, open-ended latest segment, pre-earliest gaps, no new `usage_events` columns, and deletion retention.
 - covers: `REQ-PTL-007`
-- Pass condition: each profile receives an ordered timeline; readers merge identical adjacent billing; the latest segment is open-ended; the period before the earliest revision is a gap; `usage_events` schema is unchanged; model deletion retains both revisions and timelines; upstream deletion retains override timelines.
+- Pass condition: each profile receives an ordered timeline; readers merge identical adjacent billing; a live profile's latest segment is open-ended and a removed override's history is closed; the period before the earliest revision is a gap; `usage_events` schema is unchanged; model deletion retains both revisions and timelines; upstream deletion retains override timelines.
 
 ### VER-PTL-008
 

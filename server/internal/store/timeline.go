@@ -33,13 +33,14 @@ var (
 // expose the price fields directly, and carries the immutable revision that
 // produced the price.
 type TimelineSegment struct {
-	ID              string     `json:"id,omitempty"`
-	ValidFrom       time.Time  `json:"valid_from"`
-	ValidTo         *time.Time `json:"valid_to"`
-	PriceRevisionID string     `json:"price_revision_id"`
-	Source          string     `json:"source,omitempty"`
-	SourceID        *string    `json:"source_id,omitempty"`
-	Locked          bool       `json:"locked"`
+	ID                string     `json:"id,omitempty"`
+	ValidFrom         time.Time  `json:"valid_from"`
+	ValidTo           *time.Time `json:"valid_to"`
+	PriceRevisionID   string     `json:"price_revision_id"`
+	RevisionCreatedAt time.Time  `json:"-"`
+	Source            string     `json:"source,omitempty"`
+	SourceID          *string    `json:"source_id,omitempty"`
+	Locked            bool       `json:"locked"`
 	Billing
 }
 
@@ -75,7 +76,7 @@ type timelineQueryer interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-const timelineSegmentColumns = `s.id::text,s.valid_from,s.valid_to,r.id::text,
+const timelineSegmentColumns = `s.id::text,s.valid_from,s.valid_to,r.id::text,r.created_at,
 r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,
 r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,
 r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,
@@ -84,7 +85,7 @@ r.image_output_usd_per_mtok::float8,r.tiers::text,r.source,r.source_id,r.locked`
 func scanTimelineSegment(row pgx.Row) (TimelineSegment, error) {
 	var seg TimelineSegment
 	var tiers string
-	err := row.Scan(&seg.ID, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID,
+	err := row.Scan(&seg.ID, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID, &seg.RevisionCreatedAt,
 		&seg.Input, &seg.Cached, &seg.CacheWrite, &seg.AudioIn, &seg.AudioOut, &seg.Reasoning, &seg.Output,
 		&seg.ImageIn, &seg.CachedImageIn, &seg.ImageOut, &tiers, &seg.Source, &seg.SourceID, &seg.Locked)
 	seg.Tiers = unmarshalTiers([]byte(tiers))
@@ -144,6 +145,9 @@ func (s *Store) PriceTimeline(ctx context.Context, modelID string, upstreamID *s
 func attachModelTimeline(ctx context.Context, q timelineQueryer, m *Model) error {
 	t, err := readTimeline(ctx, q, m.ID, nil)
 	if errors.Is(err, ErrNotFound) {
+		m.Billing = Billing{}
+		m.CurrentPrice = nil
+		m.NextChange = nil
 		m.PricingGap = true
 		return nil
 	}
@@ -187,7 +191,7 @@ func attachTimeline(m *Model, t *PriceTimeline) {
 				SourceID:          t.Current.SourceID,
 				Locked:            t.Current.Locked,
 				PriceRevisionID:   t.Current.PriceRevisionID,
-				RevisionCreatedAt: t.Current.ValidFrom,
+				RevisionCreatedAt: t.Current.RevisionCreatedAt,
 				UpdatedAt:         m.Updated,
 				PricingVersion:    t.PricingVersion,
 				EffectiveFrom:     &t.Current.ValidFrom,
@@ -845,6 +849,30 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 			// after now.
 			if len(cur) > 0 && len(segs) > 0 && !segs[0].ValidFrom.After(now) && segs[0].ValidFrom.Before(cur[0].ValidFrom) {
 				return ErrTimelineHistory
+			}
+			// A segment starting before the editable window must already exist in
+			// the current version; otherwise the write invents past coverage.
+			for _, next := range segs {
+				if !next.ValidFrom.Before(now.Add(-timelineEditTolerance)) {
+					continue
+				}
+				known := false
+				for _, old := range cur {
+					if !next.ValidFrom.Equal(old.ValidFrom) || !sameBilling(next.Billing, old.Billing) || next.Locked != old.Locked {
+						continue
+					}
+					if old.ValidTo == nil || old.ValidTo.After(now) {
+						known = true
+						break
+					}
+					if next.ValidTo != nil && next.ValidTo.Equal(*old.ValidTo) {
+						known = true
+						break
+					}
+				}
+				if !known {
+					return ErrTimelineHistory
+				}
 			}
 			for _, old := range cur {
 				if old.ValidFrom.After(now) {

@@ -226,9 +226,13 @@ func (s *Store) attachModelTimelines(ctx context.Context, models []Model) error 
 	}
 	byModel := map[string]*PriceTimeline{}
 	byID := map[string]*PriceTimeline{}
+	ids := make([]string, 0, len(models))
+	for i := range models {
+		ids = append(ids, models[i].ID)
+	}
 	rows, err := tx.Query(ctx, `select t.id::text,t.model_id,t.scope,t.current_version,coalesce(m.pricing_version,1)
 from price_timelines t left join models m on m.model_id=t.model_id
-where t.upstream_id is null`)
+where t.upstream_id is null and t.model_id=any($1::text[])`, ids)
 	if err != nil {
 		return err
 	}
@@ -251,8 +255,8 @@ where t.upstream_id is null`)
 from price_timeline_segments s
 join price_timelines t on t.id=s.timeline_id
 join price_revisions r on r.id=s.price_revision_id
-where t.upstream_id is null and s.version=t.current_version
-order by s.timeline_id,s.valid_from,s.id`)
+where t.upstream_id is null and t.model_id=any($1::text[]) and s.version=t.current_version
+order by s.timeline_id,s.valid_from,s.id`, ids)
 	if err != nil {
 		return err
 	}
@@ -260,7 +264,7 @@ order by s.timeline_id,s.valid_from,s.id`)
 		var timelineID string
 		var seg TimelineSegment
 		var tiers string
-		if err := rows.Scan(&timelineID, &seg.ID, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID,
+		if err := rows.Scan(&timelineID, &seg.ID, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID, &seg.RevisionCreatedAt,
 			&seg.Input, &seg.Cached, &seg.CacheWrite, &seg.AudioIn, &seg.AudioOut, &seg.Reasoning, &seg.Output,
 			&seg.ImageIn, &seg.CachedImageIn, &seg.ImageOut, &tiers, &seg.Source, &seg.SourceID, &seg.Locked); err != nil {
 			rows.Close()
@@ -280,6 +284,9 @@ order by s.timeline_id,s.valid_from,s.id`)
 	for i := range models {
 		t := byModel[models[i].ID]
 		if t == nil {
+			models[i].Billing = Billing{}
+			models[i].CurrentPrice = nil
+			models[i].NextChange = nil
 			models[i].PricingGap = true
 			continue
 		}

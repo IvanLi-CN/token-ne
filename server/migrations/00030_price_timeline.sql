@@ -124,17 +124,23 @@ create table pricing_recalc_segments (
 
 alter table models add column pricing_version bigint not null default 1 check (pricing_version > 0);
 
--- Backfill a version 1 timeline for every existing model and live override. The
--- original revisions are ordered by their immutable created_at; adjacent
--- identical prices are left as separate segments here and merged by readers,
--- which keeps this migration simple and lossless.
+-- Backfill a version 1 timeline for every existing model and every historical
+-- override. The original revisions are ordered by their immutable created_at;
+-- adjacent identical prices are left as separate segments here and merged by
+-- readers. A live override keeps its last segment open; an override removed
+-- before this migration keeps its history through the last revision and is
+-- closed immediately afterwards so future traffic falls back to global.
 insert into price_timelines(id, model_id, upstream_id, scope, current_version)
 select gen_random_uuid(), m.model_id, null, 'global', 1
 from models m;
 
 insert into price_timelines(id, model_id, upstream_id, scope, current_version)
-select gen_random_uuid(), mp.model_id, mp.upstream_id, 'upstream', 1
-from model_prices mp;
+select gen_random_uuid(), p.model_id, p.upstream_id, 'upstream', 1
+from (
+  select distinct model_id, upstream_id
+  from price_revisions
+  where upstream_id is not null
+) p;
 
 insert into price_timeline_versions(timeline_id, version, created_at, reason)
 select id, 1, now(), 'migration backfill'
@@ -144,15 +150,31 @@ with ordered as (
   select t.id as timeline_id,
          r.id as revision_id,
          r.created_at,
-         lead(r.created_at) over (partition by t.id order by r.created_at, r.id) as valid_to
+         lead(r.created_at) over (partition by t.id order by r.created_at, r.id) as next_created,
+         max(r.created_at) over (partition by t.id) as last_created,
+         case
+           when t.upstream_id is null then true
+           else exists (
+             select 1 from model_prices mp
+             where mp.model_id = t.model_id and mp.upstream_id = t.upstream_id
+           )
+         end as live
   from price_timelines t
   join price_revisions r
     on r.model_id = t.model_id
    and r.upstream_id is not distinct from t.upstream_id
+), bounded as (
+  select timeline_id, revision_id, created_at,
+         case
+           when next_created is not null then next_created
+           when live then null
+           else last_created + interval '1 microsecond'
+         end as valid_to
+  from ordered
 )
 insert into price_timeline_segments(id, timeline_id, version, valid_from, valid_to, price_revision_id)
 select gen_random_uuid(), timeline_id, 1, created_at, valid_to, revision_id
-from ordered
+from bounded
 where valid_to is null or valid_to > created_at;
 
 -- +goose Down

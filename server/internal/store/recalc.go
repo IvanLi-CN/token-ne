@@ -488,10 +488,12 @@ where id=$1 and status='queued' returning started_at`, job.ID).Scan(&startedAt);
 	if err := s.resetRecalcJobIfFresh(ctx, job); err != nil {
 		return s.failRecalcJob(ctx, job, err)
 	}
+	claimed := job
 	job, err = s.reloadRecalcJob(ctx, job.ID)
 	if err != nil {
-		return s.failRecalcJob(ctx, job, err)
+		return s.failRecalcJob(ctx, claimed, err)
 	}
+	job.StartedAt = claimed.StartedAt
 	// The reload also refreshes counters after a resume.
 	for i := range segIndex {
 		_ = i
@@ -593,12 +595,19 @@ func (s *Store) failRecalcJob(ctx context.Context, job RecalcJob, cause error) e
 		if _, err := tx.Exec(finishCtx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
 			return normalize(err)
 		}
-		if _, err := tx.Exec(finishCtx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now()
-where id=$1 and status='running' and started_at is not distinct from $3`, job.ID, message, job.StartedAt); err != nil {
+		tag, err := tx.Exec(finishCtx, `update pricing_recalc_jobs set status='failed',error=$2,finished_at=now(),updated_at=now()
+where id=$1 and status='running' and started_at is not distinct from $3`, job.ID, message, job.StartedAt)
+		if err != nil {
 			return normalize(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return errRecalcStopped
 		}
 		return refreshRecalcBatchStatusOn(finishCtx, tx, job.ID)
 	}); err != nil {
+		if errors.Is(err, errRecalcStopped) {
+			return nil
+		}
 		return err
 	}
 	return cause
@@ -610,16 +619,24 @@ func (s *Store) finishRecalcJob(ctx context.Context, job RecalcJob, status strin
 		Actor: "system", Action: "pricing.recalc.job." + status, TargetType: "pricing_recalc_job",
 		TargetID: &target, Payload: []byte(`{}`),
 	}
-	return s.mutate(ctx, audit, func(tx pgx.Tx) error {
+	err := s.mutate(ctx, audit, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
 			return normalize(err)
 		}
-		if _, err := tx.Exec(ctx, `update pricing_recalc_jobs set status=$2,finished_at=now(),updated_at=now()
-where id=$1 and status='running' and started_at is not distinct from $3`, job.ID, status, job.StartedAt); err != nil {
+		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs set status=$2,finished_at=now(),updated_at=now()
+where id=$1 and status='running' and started_at is not distinct from $3`, job.ID, status, job.StartedAt)
+		if err != nil {
 			return normalize(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return errRecalcStopped
 		}
 		return refreshRecalcBatchStatusOn(ctx, tx, job.ID)
 	})
+	if errors.Is(err, errRecalcStopped) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) refreshRecalcBatchStatus(ctx context.Context, jobID string) error {

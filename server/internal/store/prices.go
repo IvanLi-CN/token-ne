@@ -235,7 +235,7 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 		if billingProvided && baselineFound {
 			m.Billing = mergeOptionalBilling(baselineBilling, m.Billing)
 		}
-		priceChanged := billingProvided && (!baselineFound || !sameBilling(baselineBilling, m.Billing))
+		priceChanged := billingProvided && (current == nil || !baselineFound || !sameBilling(baselineBilling, m.Billing))
 		lockChanged := m.BillingLocked != nil && desiredLocked != baselineLocked
 		changed := priceChanged || lockChanged
 		gateLocked := baselineLocked
@@ -387,7 +387,7 @@ func attachPriceProfile(ctx context.Context, q timelineQueryer, p *PriceProfile)
 			p.Locked = t.Current.Locked
 			p.Source, p.SourceID = t.Current.Source, t.Current.SourceID
 			p.PriceRevisionID = t.Current.PriceRevisionID
-			p.RevisionCreatedAt = t.Current.ValidFrom
+			p.RevisionCreatedAt = t.Current.RevisionCreatedAt
 		}
 	} else {
 		// Keep the compatibility source/revision identity valid for the schema,
@@ -458,7 +458,7 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		if baselineFound {
 			b = mergeOptionalBilling(baselineBilling, b)
 		}
-		priceChanged := !baselineFound || !sameBilling(baselineBilling, b)
+		priceChanged := !baselineFound || !sameBilling(baselineBilling, b) || (currentSeg == nil && (compatErr != nil || locked == baselineLocked))
 		lockChanged := baselineFound && baselineLocked != locked
 		changed := priceChanged || lockChanged
 		gateLocked := baselineLocked

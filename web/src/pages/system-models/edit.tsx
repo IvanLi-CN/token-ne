@@ -17,13 +17,14 @@ export default function SystemModelEditPage() {
     queryFn: ({ signal }) => modelsApi.get(modelId, signal),
     enabled: modelId.length > 0,
   });
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState<boolean>();
   const [dirty, setDirty] = useState(false);
   const [timelineDirty, setTimelineDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
 
   const blocker = useBlocker(dirty || pending || timelineDirty);
+  const enabledValue = enabled ?? model.data?.enabled ?? false;
 
   useEffect(() => {
     if (!model.data || dirty) return;
@@ -53,7 +54,11 @@ export default function SystemModelEditPage() {
     setPending(true);
     setError(undefined);
     try {
-      await modelsApi.update(modelId, { enabled });
+      const updated = await modelsApi.update(modelId, {
+        enabled: enabled ?? model.data?.enabled ?? false,
+      });
+      client.setQueryData(["model", modelId], updated);
+      setEnabled(updated.enabled);
       await refresh();
       setDirty(false);
     } catch (failure) {
@@ -105,7 +110,7 @@ export default function SystemModelEditPage() {
                 </Field>
                 <Field label="启用模型">
                   <Switch
-                    checked={enabled}
+                    checked={enabledValue}
                     label="启用模型"
                     disabled={pending}
                     onChange={(next) => {
@@ -136,6 +141,7 @@ export default function SystemModelEditPage() {
         open={blocker.state === "blocked"}
         title="放弃未保存的模型修改？"
         description="离开后模型元数据或价格时间轴的未发布修改将丢失。"
+        pending={pending}
         confirmLabel="放弃修改"
         onOpenChange={(open) => {
           if (!open && blocker.state === "blocked") blocker.reset();
