@@ -3,9 +3,13 @@
   "files": {
     "includes": [
       "web/src/**",
+      "web/build/**",
       "web/*.ts",
       "web/*.json",
-      "web/*.html"
+      "web/*.html",
+      "extensions/hub-companion/src/**",
+      "extensions/hub-companion/tests/**",
+      "extensions/hub-companion/vite.config.ts"
     ]
   },
   "formatter": {
