@@ -127,6 +127,13 @@ func Validate(definition Definition, raw json.RawMessage) (json.RawMessage, erro
 	if len(raw) == 0 {
 		return nil, errors.New("value is required")
 	}
+	var probe any
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return nil, errors.New("value must be valid JSON")
+	}
+	if probe == nil {
+		return nil, errors.New("value is required")
+	}
 	switch definition.Control.Type {
 	case Toggle:
 		var value bool

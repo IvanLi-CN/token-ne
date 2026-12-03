@@ -552,8 +552,16 @@ const routes: Route[] = [
         enabled?: boolean;
         expected_revision?: number;
       };
-      const value = body.enabled ?? body.value;
-      if (value === undefined || typeof body.expected_revision !== "number")
+      const target = state.features.find((item) => item.key === key);
+      const control = target?.control.type;
+      const value = body.enabled !== undefined && control === "toggle" ? body.enabled : body.value;
+      const valid =
+        control === "toggle"
+          ? typeof value === "boolean"
+          : control === "number"
+            ? typeof value === "number" && Number.isFinite(value)
+            : typeof value === "string";
+      if (!valid || value === undefined || typeof body.expected_revision !== "number")
         return failure(422, "validation_failed", "功能请求无效。");
       const result = setFeature(state, key, value, body.expected_revision);
       if (result.conflict || !result.feature)

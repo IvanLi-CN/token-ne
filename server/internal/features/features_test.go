@@ -14,6 +14,9 @@ func TestValidateTypedControls(t *testing.T) {
 	if _, err := Validate(toggle, json.RawMessage(`"yes"`)); err == nil {
 		t.Fatal("toggle accepted a string")
 	}
+	if _, err := Validate(toggle, json.RawMessage(`null`)); err == nil {
+		t.Fatal("toggle accepted null")
+	}
 
 	min, max := 1.0, 10.0
 	selectDef := Definition{Control: Control{Type: Select, Options: []string{"a", "b"}}}
@@ -50,6 +53,13 @@ func TestExpiredExperimentalFeature(t *testing.T) {
 func TestExperimentalFeaturesAreNotExpired(t *testing.T) {
 	now := time.Now()
 	for _, definition := range All() {
+		if definition.Lifecycle != Experimental {
+			continue
+		}
+		if definition.Owner == "" || definition.ExitCriteria == "" || definition.RemoveAfter == "" {
+			t.Errorf("%s is experimental without an owner, exit criteria, or removal deadline", definition.Key)
+			continue
+		}
 		if Expired(definition, now) {
 			t.Errorf("%s is past its removal deadline %s", definition.Key, definition.RemoveAfter)
 		}

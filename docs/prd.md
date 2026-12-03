@@ -529,7 +529,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 不支持第二期路由或策略语义的 core 不能接收依赖这些语义的流量；不得静默忽略路由或黑名单字段。
 - Core 执行路由和策略并上报解析后的全局 Model。控制面维护目录、报价、价格修订和审计事实，在用量摄入时关联价格修订。
 - 出站代理属于 core 必须执行的安全语义。不支持 `egress_proxy` 的 core 不能接收绑定代理的上游配置：快照必须省略绑定代理的上游及其 `upstream_models` 关系，不得把 `egress_proxy_id` 置空后保留该上游。当部署中存在绑定代理的上游时，它不能获得正权重。控制面不得把 `egress_proxy_id` 降级为直连或静默忽略。
-- 生图能力由实验性功能 `images.generate` 控制，默认关闭；core 在 `/internal/v1/meta` 的 `features` 中声明 `images`，配置快照使用同名布尔键。功能存在且关闭时，控制面只发布 `features.images=false`，不改变实例权重；功能存在且开启时，只在 core 声明该能力并 schema 兼容时发布 `features.images=true`，未声明能力的 core 保持权重 0；功能删除后，声明该能力且 schema 兼容的 core 直接获得 `true`，不再读取功能状态，未声明能力的 core 仍保持权重 0。`IMAGE_GENERATION_ENABLED` 只作为一次性迁移种子，之后只告警并忽略；部署模板与文档必须删除该变量。新增的 feature 与限额字段保持附加兼容，破坏性形状变更才提升配置 schema 版本。
+- 生图能力由实验性功能 `images.generate` 控制，默认关闭；core 在 `/internal/v1/meta` 的 `features` 中声明 `images`，配置快照使用同名布尔键。功能存在且关闭时，控制面只发布 `features.images=false`，不改变实例权重；功能存在且开启时，只在 core 声明该能力并 schema 兼容时发布 `features.images=true`，未声明能力的 core 保持权重 0；功能删除后，声明该能力且 schema 兼容的 core 直接获得 `true`，不再读取功能状态，未声明能力的 core 仍保持权重 0。`IMAGE_GENERATION_ENABLED` 只作为一次性迁移种子，之后只告警并忽略；部署模板与文档必须在该功能删除后删除该变量。新增的 feature 与限额字段保持附加兼容，破坏性形状变更才提升配置 schema 版本。
 - 生图端点拥有独立、可配置的请求体上限、首字节超时和空闲超时；默认为 128 MiB、300 秒和 300 秒，发布前校验并写入快照。
 
 **验收**：旧 core 在包含第二期路由、策略或代理绑定的部署中保持权重 0；生图功能开启或删除时，不支持生图能力的旧 core 在包含生图能力的部署中保持权重 0；生图功能关闭时不改变任何实例权重。兼容 core 应用同一 revision 后才接收流量；控制面和 core 对路由、策略、代理字段校验失败时返回带路径的错误；不支持代理的 core 不会收到绑定代理的上游并直连；不支持生图能力的 core 不会收到生图流量。

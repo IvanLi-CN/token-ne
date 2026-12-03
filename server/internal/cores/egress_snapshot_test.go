@@ -80,7 +80,7 @@ func egressSnapshotRows(world egressWorld) (keys, models, entries, capabilities 
 		panic(err)
 	}
 	keys = json.RawMessage(`[]`)
-	models = json.RawMessage(`[{"model_id":"gpt-4o","enabled":true,"shutdown_date":null,"created_at":1764806400,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}]`)
+	models = json.RawMessage(`[{"model_id":"gpt-4o","enabled":true,"kind":"chat","shutdown_date":null,"created_at":1764806400,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}]`)
 	binding := "null"
 	if world.bound {
 		binding = `"` + world.proxyID + `"`

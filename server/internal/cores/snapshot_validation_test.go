@@ -10,7 +10,7 @@ import (
 func snapshotBody(routes string, features string) []byte {
 	return []byte(`{
 		"features": ` + features + `,
-		"models": [{"model_id":"gpt-5"},{"model_id":"gpt-4o"}],
+		"models": [{"model_id":"gpt-5","kind":"chat"},{"model_id":"gpt-4o","kind":"chat"}],
 		"upstreams": [{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000c1"}],
 		"model_routes": ` + routes + `,
 		"upstream_policies": []
@@ -126,7 +126,7 @@ func TestValidateSnapshotAcceptsTheOlderShape(t *testing.T) {
 	v1 := []byte(`{
 		"config_schema_version": 1,
 		"features": {"chat_completions":true,"responses":true,"embeddings":true,"stream_usage_injection":true,"status_rewrite":true},
-		"models": [{"model_id":"gpt-5","default_upstream_model":null}],
+		"models": [{"model_id":"gpt-5","kind":"chat","default_upstream_model":null}],
 		"upstreams": [{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000c1","name":"u"}],
 		"upstream_models": [{"upstream_id":"0193f0c2-7b1a-7c3e-9f00-0000000000c1","model_id":"gpt-5","upstream_model_name":"gpt-5","priority":100,"weight":100}]
 	}`)
@@ -180,7 +180,7 @@ func TestSchemaOneRenderingKeepsPoliciesAndDropsRoutes(t *testing.T) {
 		Protocol:     1,
 		Schema:       SchemaFloor,
 		Features:     map[string]bool{FeatureModelNameRouting: true, FeatureUpstreamModelPolicy: true, "chat_completions": true},
-		Models:       json.RawMessage(`[{"model_id":"gpt-5","enabled":true}]`),
+		Models:       json.RawMessage(`[{"model_id":"gpt-5","enabled":true,"kind":"chat"}]`),
 		Capabilities: json.RawMessage(`[{"upstream_id":"0193f0c2-7b1a-7c3e-9f00-0000000000c1","upstream_model_id":"gpt-5","model_id":"gpt-5","enabled":true}]`),
 		ModelRoutes: []routeRule{{
 			ID: "0193f0c2-7b1a-7c3e-9f00-0000000000a1", Pattern: "x", MatchType: "exact",

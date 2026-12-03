@@ -240,10 +240,11 @@
     },
     "model": {
       "type": "object",
-      "required": ["model_id", "enabled", "billing"],
+      "required": ["model_id", "enabled", "kind", "billing"],
       "properties": {
         "model_id": { "type": "string", "minLength": 1, "maxLength": 256 },
         "enabled": { "type": "boolean" },
+        "kind": { "type": "string", "enum": ["chat", "image"] },
         "shutdown_date": {
           "type": ["string", "null"],
           "format": "date"

@@ -33,7 +33,7 @@ func routingSnapshotRows() (keys, models, entries, capabilities json.RawMessage)
 		panic(err)
 	}
 	keys = json.RawMessage(`[]`)
-	models = json.RawMessage(`[{"model_id":"gpt-4o","enabled":true,"shutdown_date":null,"created_at":1764806400,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}]`)
+	models = json.RawMessage(`[{"model_id":"gpt-4o","enabled":true,"kind":"chat","shutdown_date":null,"created_at":1764806400,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}]`)
 	entries = []byte(`[{"id":"` + routingUpstreamID + `","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","enabled":true,"connect_timeout_ms":10000,"first_byte_timeout_ms":90000,"idle_timeout_ms":300000,"cipher":"` +
 		base64.StdEncoding.EncodeToString(ciphertext) + `","nonce":"` + base64.StdEncoding.EncodeToString(nonce) + `"}]`)
 	capabilities = json.RawMessage(`[{"upstream_id":"` + routingUpstreamID + `","upstream_model_id":"upstream-gpt-4o","model_id":"gpt-4o","enabled":true}]`)
@@ -194,7 +194,7 @@ func TestSnapshotRoutingContentAndAdmission(t *testing.T) {
 	})
 
 	t.Run("disabled route target stays in the snapshot", func(t *testing.T) {
-		models := `[{"model_id":"enabled-model","enabled":true,"billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}},{"model_id":"disabled-model","enabled":false,"billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}]`
+		models := `[{"model_id":"enabled-model","enabled":true,"kind":"chat","billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}},{"model_id":"disabled-model","enabled":false,"kind":"chat","billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}]`
 		declared := append(append([]string{}, coreFeaturesOnly...), FeatureModelNameRouting)
 		db := routingSnapshotDB([][]any{{uuid.NewString(), "legacy-*", "glob", "disabled-model", nil, 0, true, nil}}, nil, declared, true)
 		base := db.row

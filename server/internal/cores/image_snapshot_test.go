@@ -153,3 +153,36 @@ func TestAdmitDeniesWeightForCoreWithoutImages(t *testing.T) {
 		t.Fatalf("disabled deployment denied: %v %v", pool, err)
 	}
 }
+
+func TestSnapshotDeletedImageFeatureIsUnconditional(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		declared []string
+		want     bool
+	}{
+		{"declaring core", append(append([]string{}, coreFeaturesOnly...), FeatureImages), true},
+		{"non-declaring core", coreFeaturesOnly, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := routingSnapshotDB(nil, nil, tc.declared, true)
+			s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080",
+				imageFeatureRegistered: func() bool { return false }}
+			snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body struct {
+				Features map[string]bool `json:"features"`
+			}
+			if err = json.Unmarshal(snapshot.Body, &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Features[FeatureImages] != tc.want {
+				t.Fatalf("features.images = %v, want %v", body.Features[FeatureImages], tc.want)
+			}
+			if !snapshot.ImagesEnabled {
+				t.Fatal("deleted image feature must keep the admission gate active")
+			}
+		})
+	}
+}

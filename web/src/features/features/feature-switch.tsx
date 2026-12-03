@@ -62,9 +62,18 @@ function TypedFeatureControl({
   useEffect(() => {
     setDraft(String(feature.value));
   }, [feature.value]);
-  const changed = draft !== String(feature.value);
+  const numeric = feature.control.type === "number";
+  const parsed = numeric ? Number(draft) : Number.NaN;
+  const invalid =
+    numeric &&
+    (draft.trim() === "" ||
+      !Number.isFinite(parsed) ||
+      (feature.control.min !== undefined && parsed < feature.control.min) ||
+      (feature.control.max !== undefined && parsed > feature.control.max));
+  const changed = draft !== String(feature.value) && !invalid;
   const save = () => {
-    const value: FeatureValue = feature.control.type === "number" ? Number(draft) : draft;
+    if (invalid) return;
+    const value: FeatureValue = numeric ? parsed : draft;
     update.mutate({ value, expected_revision: feature.revision });
   };
   return (
@@ -93,7 +102,9 @@ function TypedFeatureControl({
       <Button variant="secondary" disabled={!changed || update.isPending} onClick={save}>
         保存
       </Button>
-      {update.isError ? (
+      {invalid ? (
+        <span className="error-text text-sm">请输入有效数字</span>
+      ) : update.isError ? (
         <span className="error-text text-sm">
           {errorMessage(update.error) ?? "功能状态保存失败"}
         </span>

@@ -108,6 +108,9 @@ describe("experimental typed controls", () => {
     mount();
     expect(await screen.findByRole("heading", { name: "实验性功能" })).toBeTruthy();
     const input = await screen.findByRole("spinbutton", { name: "演示数值" });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.getByText("请输入有效数字")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "保存" })).toHaveProperty("disabled", true);
     fireEvent.change(input, { target: { value: "6" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => {

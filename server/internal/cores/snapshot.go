@@ -34,8 +34,11 @@ type Snapshots struct {
 	SpoolDir string
 	// StreamUsageInjection mirrors the deployment switch for
 	// stream_options.include_usage injection; nil means enabled.
-	StreamUsageInjection       *bool
-	ImageMaxRequestBodyBytes   int64
+	StreamUsageInjection     *bool
+	ImageMaxRequestBodyBytes int64
+	// imageFeatureRegistered overrides the compiled registry lookup for the
+	// post-deletion branch in tests. Nil uses the compiled registry.
+	imageFeatureRegistered     func() bool
 	ImageFirstByteTimeoutMS    int64
 	ImageIdleTimeoutMS         int64
 	ImageNonstreamInspectBytes int64
@@ -252,7 +255,13 @@ func (s *Snapshots) featureBool(ctx context.Context, tx pgx.Tx, key string) (boo
 // A registered feature uses its stored toggle; after the feature is removed the
 // capability is unconditional. A disabled feature never changes core weights.
 func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (bool, error) {
-	if _, registered := featuredefs.Lookup(featuredefs.ImagesGenerate); !registered {
+	registered := false
+	if s.imageFeatureRegistered != nil {
+		registered = s.imageFeatureRegistered()
+	} else {
+		_, registered = featuredefs.Lookup(featuredefs.ImagesGenerate)
+	}
+	if !registered {
 		return true, nil
 	}
 	var raw []byte

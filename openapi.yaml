@@ -4336,6 +4336,9 @@ components:
     FeatureUpdateInput:
       type: object
       required: [expected_revision]
+      anyOf:
+        - required: [value]
+        - required: [enabled]
       properties:
         value: {}
         enabled:
