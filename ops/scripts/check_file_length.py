@@ -2,7 +2,7 @@
 """Fail when a tracked source file exceeds the per-file line budget.
 
 The budget keeps a file reviewable in one sitting. It applies to tracked
-source files only, so generated bundles and ignored build output never count.
+source files only, so ignored build output never counts.
 """
 import subprocess
 import sys

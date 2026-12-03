@@ -6,6 +6,10 @@ import { useLive, useLiveEngine, useLiveTopic } from "./context";
 import { countdown, displayAge, displayBytes, liveStatusMeta } from "./format";
 import { CachedSnapshotNote, ConnectionBadge, LiveSection, TopicGate } from "./ui";
 
+/**
+ * The connection strip sits above every panel. Offline and stale detail stays
+ * here rather than in a page-wide toast so the readable data stays visible.
+ */
 export function ConnectionBanner() {
   const state = useLive();
   const engine = useLiveEngine();

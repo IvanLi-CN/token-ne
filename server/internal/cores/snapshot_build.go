@@ -271,13 +271,3 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	}
 	return result, tx.Commit(ctx)
 }
-
-// renderSchemaOne rewrites the assembled body into the shape a schema 1 core
-// decodes. Only the fields that changed shape are touched; everything else is
-// already identical between the two generations.
-//
-// Routing and policy are removed rather than translated: the generations resolve
-// the same rules differently, so translating would let the two halves of a
-// rolling deployment answer the same request with different models. The feature
-// flags go with them because a v1 core rejects a body that carries rules or
-// policies without the matching declaration.
