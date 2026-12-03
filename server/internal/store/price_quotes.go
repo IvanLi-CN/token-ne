@@ -595,6 +595,22 @@ from model_prices where model_id=$1 and upstream_id=$2`, modelID, *upstreamID).S
 		}
 		return c, nil
 	}
+	if c.compatExists && c.compatRevision != c.revision && c.compatRevision != "" {
+		raw, err := readTimelineSegments(ctx, tx, t.ID, t.Version)
+		if err != nil {
+			return c, normalize(err)
+		}
+		found := false
+		for _, seg := range raw {
+			if seg.PriceRevisionID == c.compatRevision {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return c, ErrStalePriceQuote
+		}
+	}
 	c.billing = t.Current.Billing
 	c.revision = t.Current.PriceRevisionID
 	c.locked = t.Current.Locked
