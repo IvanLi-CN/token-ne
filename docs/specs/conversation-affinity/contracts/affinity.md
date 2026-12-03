@@ -169,7 +169,7 @@ create index conversation_affinity_observations_created
 }
 ```
 
-`observed_generation` 是 resolve 返回的精确桶 generation；只要 resolve 时存在精确桶就必须携带，包括 fault failover；仅当 resolve 时没有精确桶才为 `null`。`complete_success` 必须为 `true`；为 `false` 的调用不写库并返回 `not_complete_success`。
+`observed_generation` 是 resolve 返回的精确桶 generation；只要 resolve 时存在精确桶就必须携带，包括 fault failover；仅当 resolve 时没有精确桶才为 `null`。Core 只发送 `complete_success=true` 的 observe；`false` 调用返回 `not_complete_success`，不写绑定，仅保留幂等账本。
 
 响应：
 
@@ -339,7 +339,7 @@ alter table usage_events
   add column affinity_upstream_id uuid null;
 ```
 
-- 四个字段均可空；未启用、无亲和键或旧 core 事件保持 `null`。功能关闭优先记为 `disabled`；`disabled` 时 epoch/generation 也为空，`fresh` 时 generation 为空但 epoch 可携带观察令牌。`affinity_upstream_id` 是首次尝试的绑定目标（精确桶或 fallback），不是终态上游；fresh/disabled 时为空。
+- 四个字段均可空；未启用、无亲和键或旧 core 事件保持 `null`。功能关闭优先记为 `disabled`；`disabled` 时 epoch/generation 也为空，`fresh` 时 generation 为空但 epoch 可携带观察令牌。`affinity_upstream_id` 是首次尝试的绑定目标（精确桶或 fallback），不是终态上游；fresh、fault_failover 与 disabled 时为空；fault_failover 的首次尝试不使用绑定目标。
 - `usage-batch` schema 接受缺失、`null` 与合法枚举；其他值按单条事件拒绝并定位字段，但不因为字段缺失拒绝整条事件。
 - 字段不参与费用、权限、模型解析或聚合分母。
 
@@ -377,7 +377,7 @@ fingerprint_v1(downstream_key_id, prompt_cache_key) =
 
 ## 7. Core 缓存
 
-- 缓存条目键：`(downstream_key_id, prompt_cache_key, resolved_model_id)`；每个条目保存 epoch、fallback 与该模型的精确桶。一个会话可有多个模型条目。
+- 缓存条目键：`(downstream_key_id, prompt_cache_key, resolved_model_id)`；每个条目保存 epoch、可选 fallback 与该模型的可选精确桶。一个会话可有多个模型条目。
 - resolve 结果只替换 fallback、epoch 与本次 `resolved_model_id` 的条目；`stale_epoch` 或 `clear_all` 才清空该亲和键下所有模型条目。
 - 容量：默认 10,000 个会话-模型条目或 16 MiB，按插入/访问顺序 LRU 淘汰；人工 fallback 与 `manual_seed` 精确桶标记为 pinned，LRU 先淘汰自动精确桶，pinned 超预算时计数并保留最近使用项，其他项由下一次 resolve 回源。
 - 负缓存：按 `(downstream_key_id, prompt_cache_key, resolved_model_id)` 缓存“既无 fallback 也无精确桶”的结果 60 秒；带 fallback 的条目不设固定 TTL，只由 LRU、失效或 epoch 清理；`stale_epoch`、`generation_conflict` 与 correction 必须立即覆盖或删除缓存项。

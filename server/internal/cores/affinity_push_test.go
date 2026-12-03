@@ -11,6 +11,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -20,7 +21,9 @@ func TestAffinityInvalidateClient(t *testing.T) {
 		if r.Method != http.MethodPut || r.URL.Path != "/internal/v1/affinity/invalidate" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		if r.Header.Get("Authorization") != "Bearer control" || r.Header.Get(ProtocolHeader) != "1" || r.Header.Get(RequestHeader) == "" {
+		id := r.Header.Get(RequestHeader)
+		parsed, idErr := uuid.Parse(id)
+		if r.Header.Get("Authorization") != "Bearer control" || r.Header.Get(ProtocolHeader) != "1" || idErr != nil || id != parsed.String() || parsed.Version() != 7 {
 			t.Errorf("missing protocol headers: %v", r.Header)
 		}
 		raw, _ := io.ReadAll(r.Body)
@@ -30,7 +33,8 @@ func TestAffinityInvalidateClient(t *testing.T) {
 	defer srv.Close()
 	client := NewClient("control")
 	address := strings.TrimPrefix(srv.URL, "http://")
-	if err := client.AffinityInvalidate(context.Background(), address, "00000000-0000-0000-0000-000000000001", []byte(`{"manual_epoch":2,"clear_all":false}`)); err != nil {
+	requestID, _ := uuid.NewV7()
+	if err := client.AffinityInvalidate(context.Background(), address, requestID.String(), []byte(`{"manual_epoch":2,"clear_all":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	if body != `{"manual_epoch":2,"clear_all":false}` {
@@ -96,5 +100,8 @@ func TestPushAffinityInvalidationUsesEpochAndRetries(t *testing.T) {
 	}
 	if !strings.Contains(peer.bodies[1], `"manual_epoch":7`) || !strings.Contains(peer.bodies[1], `"prompt_cache_key":"prompt"`) {
 		t.Fatalf("body = %s", peer.bodies[1])
+	}
+	if len(db.reads) == 0 || !strings.Contains(db.reads[0], "conversation_affinity") || !strings.Contains(db.reads[0], "state in ('running','draining','stopping')") {
+		t.Fatalf("core capability predicate missing: %v", db.reads)
 	}
 }

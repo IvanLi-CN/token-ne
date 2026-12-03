@@ -196,10 +196,11 @@ func activeCounts(active ActivePayload) ActiveCounts {
 		if r.Phase == "queued" {
 			out.Queued++
 		}
-		if r.PromptCacheKey == nil || *r.PromptCacheKey == "" {
+		prompt, ok := normalizedPromptKey(r.PromptCacheKey)
+		if !ok {
 			continue
 		}
-		conversations[conversationKey(r.DownstreamKeyID, r.PromptCacheKey, r.RequestID)] = struct{}{}
+		conversations[conversationKey(r.DownstreamKeyID, &prompt, r.RequestID)] = struct{}{}
 	}
 	out.ParallelConversations = len(conversations)
 	return out
@@ -310,11 +311,12 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	for _, e := range events {
 		// A missing prompt key is a single request, not a conversation. It stays
 		// visible in active/records but must not be presented as a conversation.
-		if e.PromptCacheKey == nil || *e.PromptCacheKey == "" {
+		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
+		if !ok {
 			continue
 		}
-		key := conversationKey(e.DownstreamKeyID, e.PromptCacheKey, e.RequestID)
-		a := get(key, e.DownstreamKeyID, e.PromptCacheKey)
+		key := conversationKey(e.DownstreamKeyID, &prompt, e.RequestID)
+		a := get(key, e.DownstreamKeyID, &prompt)
 		a.requests++
 		if e.Outcome == "success" {
 			a.success++
@@ -334,11 +336,12 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		a.spark[bucketOf(e.OccurredAt)]++
 	}
 	for _, r := range active.Records {
-		if r.PromptCacheKey == nil || *r.PromptCacheKey == "" {
+		prompt, ok := normalizedPromptKey(r.PromptCacheKey)
+		if !ok {
 			continue
 		}
-		key := conversationKey(r.DownstreamKeyID, r.PromptCacheKey, r.RequestID)
-		a := get(key, r.DownstreamKeyID, r.PromptCacheKey)
+		key := conversationKey(r.DownstreamKeyID, &prompt, r.RequestID)
+		a := get(key, r.DownstreamKeyID, &prompt)
 		a.requests++
 		touch(&a.first, &a.last, r.StartedAt)
 		addModel(a, r.ResolvedModel, r.RequestedModel)
@@ -413,6 +416,21 @@ type conversationAgg struct {
 	first, last                                    time.Time
 	recent                                         []store.RequestSummary
 	spark                                          []int64
+}
+
+func normalizedPromptKey(value *string) (string, bool) {
+	if value == nil {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
+		return "", false
+	}
+	runes := []rune(trimmed)
+	if len(runes) > 256 {
+		trimmed = strings.TrimSpace(string(runes[:256]))
+	}
+	return trimmed, trimmed != ""
 }
 
 func conversationKey(downstream, prompt *string, requestID string) string {

@@ -232,10 +232,15 @@ function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
   );
 }
 
-export function ConversationCard({ conversation }: { conversation: LiveConversation }) {
+export function ConversationCard({
+  conversation,
+  onOpenAffinity,
+}: {
+  conversation: LiveConversation;
+  onOpenAffinity: (conversation: LiveConversation) => void;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [affinityOpen, setAffinityOpen] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
   const recent = conversation.recent ?? [];
   const affinityKey =
@@ -255,7 +260,7 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
     },
     // A card-level fetch for every visible conversation would turn a 100-row
     // page into 100 authenticated requests. Load it only after interaction.
-    enabled: affinityKey !== null && (moreOpen || affinityOpen),
+    enabled: affinityKey !== null && moreOpen,
     retry: false,
     staleTime: 30_000,
   });
@@ -308,7 +313,7 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
                     className="conversation-action"
                     onClick={() => {
                       setMoreOpen(false);
-                      setAffinityOpen(true);
+                      onOpenAffinity(conversation);
                     }}
                   >
                     <Network size={14} aria-hidden="true" />
@@ -384,13 +389,6 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
           )}
         </ul>
       )}
-      <ConversationAffinityDialog
-        downstreamKeyId={conversation.downstream_key_id}
-        promptCacheKey={conversation.prompt_cache_key}
-        open={affinityOpen}
-        onOpenChange={setAffinityOpen}
-        restoreFocusTo={moreRef}
-      />
     </article>
   );
 }
@@ -416,6 +414,7 @@ export function WorkingSetSection({
   const conversations = useLiveTopic("live.conversations");
   const liveUpstreams = useLiveTopic("live.upstreams");
   const [view, setView] = useState<"conversations" | "upstreams">("conversations");
+  const [affinityTarget, setAffinityTarget] = useState<LiveConversation | null>(null);
   const activeView = preview ? "conversations" : view;
 
   const allConversations = conversations.payload?.conversations ?? [];
@@ -475,115 +474,130 @@ export function WorkingSetSection({
         )
       }
     >
-      {activeView === "conversations" ? (
-        <TopicGate view={conversations} label="正在等待会话数据">
-          {conversationCount === 0 ? (
-            <EmptyState title="当前没有实时会话" compact>
-              会话来自在途请求与最近 5 分钟完成事件；等待新请求或调整实时记录筛选。
-            </EmptyState>
-          ) : (
-            <div className="space-y-4">
-              {preview ? (
-                <div className="live-conversation-grid">
-                  {shownConversations.map((conversation) => (
-                    <ConversationCard key={conversation.key} conversation={conversation} />
-                  ))}
-                </div>
-              ) : (
-                <ConversationList
-                  conversations={shownConversations}
-                  hasMore={conversations.payload?.has_more ?? false}
-                  limit={limit}
-                  onLoadMore={() => onLimit(Math.min(100, limit + 20))}
-                />
-              )}
-            </div>
-          )}
-        </TopicGate>
-      ) : (
-        <TopicGate view={liveUpstreams} label="正在等待上游与代理状态">
-          {(liveUpstreams.payload?.upstreams ?? []).length === 0 ? (
-            <EmptyState title="还没有上游" compact>
-              在 Upstreams 中创建上游后，这里会显示启用状态、代理运行态与最近流量。
-            </EmptyState>
-          ) : (
-            <div className="live-upstream-grid">
-              {(liveUpstreams.payload?.upstreams ?? []).map((upstream) => {
-                const runtime = upstream.runtime_state
-                  ? egressStateMeta[upstream.runtime_state]
-                  : undefined;
-                return (
-                  <button
-                    type="button"
-                    key={upstream.id}
-                    className="live-upstream-card"
-                    onClick={() => onFilterUpstream(upstream.id)}
-                    aria-label={`筛选上游 ${upstream.name} 的实时记录`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="truncate">{upstream.name}</h3>
-                        <p className="muted text-xs live-mono">{upstream.id}</p>
+      <>
+        {activeView === "conversations" ? (
+          <TopicGate view={conversations} label="正在等待会话数据">
+            {conversationCount === 0 ? (
+              <EmptyState title="当前没有实时会话" compact>
+                会话来自在途请求与最近 5 分钟完成事件；等待新请求或调整实时记录筛选。
+              </EmptyState>
+            ) : (
+              <div className="space-y-4">
+                {preview ? (
+                  <div className="live-conversation-grid">
+                    {shownConversations.map((conversation) => (
+                      <ConversationCard
+                        key={conversation.key}
+                        conversation={conversation}
+                        onOpenAffinity={setAffinityTarget}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <ConversationList
+                    conversations={shownConversations}
+                    hasMore={conversations.payload?.has_more ?? false}
+                    limit={limit}
+                    onLoadMore={() => onLimit(Math.min(100, limit + 20))}
+                    onOpenAffinity={setAffinityTarget}
+                  />
+                )}
+              </div>
+            )}
+          </TopicGate>
+        ) : (
+          <TopicGate view={liveUpstreams} label="正在等待上游与代理状态">
+            {(liveUpstreams.payload?.upstreams ?? []).length === 0 ? (
+              <EmptyState title="还没有上游" compact>
+                在 Upstreams 中创建上游后，这里会显示启用状态、代理运行态与最近流量。
+              </EmptyState>
+            ) : (
+              <div className="live-upstream-grid">
+                {(liveUpstreams.payload?.upstreams ?? []).map((upstream) => {
+                  const runtime = upstream.runtime_state
+                    ? egressStateMeta[upstream.runtime_state]
+                    : undefined;
+                  return (
+                    <button
+                      type="button"
+                      key={upstream.id}
+                      className="live-upstream-card"
+                      onClick={() => onFilterUpstream(upstream.id)}
+                      aria-label={`筛选上游 ${upstream.name} 的实时记录`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="truncate">{upstream.name}</h3>
+                          <p className="muted text-xs live-mono">{upstream.id}</p>
+                        </div>
+                        <StatusBadge tone={upstream.enabled ? "success" : "neutral"}>
+                          {upstream.enabled ? "已启用" : "已停用"}
+                        </StatusBadge>
                       </div>
-                      <StatusBadge tone={upstream.enabled ? "success" : "neutral"}>
-                        {upstream.enabled ? "已启用" : "已停用"}
-                      </StatusBadge>
-                    </div>
-                    <dl className="live-upstream-facts">
-                      <div>
-                        <dt>出站</dt>
-                        <dd>
-                          {upstream.egress_proxy_id ? (
-                            <StatusBadge tone={runtime?.tone ?? "neutral"}>
-                              {runtime?.label ?? "未知"}
-                            </StatusBadge>
-                          ) : (
-                            "直连"
-                          )}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>绑定模型</dt>
-                        <dd>{upstream.bound_models}</dd>
-                      </div>
-                      <div>
-                        <dt>最近 5m</dt>
-                        <dd>
-                          {upstream.windows.m5.requests} 次 · 成功 {upstream.windows.m5.success} ·
-                          失败 {upstream.windows.m5.failure}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>最近 1h</dt>
-                        <dd>
-                          {upstream.windows.h1.requests} 次 · 成功 {upstream.windows.h1.success} ·
-                          失败 {upstream.windows.h1.failure}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>最后错误</dt>
-                        <dd className="text-xs">{upstream.last_error ?? "—"}</dd>
-                      </div>
-                      <div>
-                        <dt>最近测试</dt>
-                        <dd className="text-xs">
-                          {upstream.last_test
-                            ? `${upstream.last_test.ok ? "通过" : "失败"} · ${
-                                upstream.last_test.at
-                                  ? displayTime(upstream.last_test.at)
-                                  : "时间未知"
-                              }`
-                            : "未知"}
-                        </dd>
-                      </div>
-                    </dl>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </TopicGate>
-      )}
+                      <dl className="live-upstream-facts">
+                        <div>
+                          <dt>出站</dt>
+                          <dd>
+                            {upstream.egress_proxy_id ? (
+                              <StatusBadge tone={runtime?.tone ?? "neutral"}>
+                                {runtime?.label ?? "未知"}
+                              </StatusBadge>
+                            ) : (
+                              "直连"
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>绑定模型</dt>
+                          <dd>{upstream.bound_models}</dd>
+                        </div>
+                        <div>
+                          <dt>最近 5m</dt>
+                          <dd>
+                            {upstream.windows.m5.requests} 次 · 成功 {upstream.windows.m5.success} ·
+                            失败 {upstream.windows.m5.failure}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>最近 1h</dt>
+                          <dd>
+                            {upstream.windows.h1.requests} 次 · 成功 {upstream.windows.h1.success} ·
+                            失败 {upstream.windows.h1.failure}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>最后错误</dt>
+                          <dd className="text-xs">{upstream.last_error ?? "—"}</dd>
+                        </div>
+                        <div>
+                          <dt>最近测试</dt>
+                          <dd className="text-xs">
+                            {upstream.last_test
+                              ? `${upstream.last_test.ok ? "通过" : "失败"} · ${
+                                  upstream.last_test.at
+                                    ? displayTime(upstream.last_test.at)
+                                    : "时间未知"
+                                }`
+                              : "未知"}
+                          </dd>
+                        </div>
+                      </dl>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </TopicGate>
+        )}
+        <ConversationAffinityDialog
+          downstreamKeyId={affinityTarget?.downstream_key_id ?? ""}
+          promptCacheKey={affinityTarget?.prompt_cache_key ?? ""}
+          open={affinityTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) setAffinityTarget(null);
+          }}
+        />
+      </>
     </LiveSection>
   );
 }

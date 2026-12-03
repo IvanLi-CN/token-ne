@@ -144,7 +144,10 @@ func normalizePromptCacheKey(v *string) *string {
 	if len(runes) <= PromptCacheKeyMaxRunes {
 		return &trimmed
 	}
-	truncated := string(runes[:PromptCacheKeyMaxRunes])
+	truncated := strings.TrimSpace(string(runes[:PromptCacheKeyMaxRunes]))
+	if truncated == "" {
+		return nil
+	}
 	return &truncated
 }
 

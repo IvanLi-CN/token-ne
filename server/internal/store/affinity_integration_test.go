@@ -226,10 +226,16 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	if _, e := s.Pool.Exec(ctx, `update conversation_affinity_bindings set last_used_at=now()-interval '31 days' where downstream_key_id=$1 and prompt_cache_key='conv-2'`, keyID); e != nil {
 		t.Fatal(e)
 	}
+	if _, e := s.Pool.Exec(ctx, `update conversation_affinity_epochs set updated_at=now()-interval '38 days' where downstream_key_id=$1 and prompt_cache_key='conv-2'`, keyID); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := s.PruneAffinity(ctx, time.Now(), 1000); e != nil {
 		t.Fatal(e)
 	}
 	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_bindings where downstream_key_id=$1 and prompt_cache_key='conv-2' and source='manual_seed'`, keyID).Scan(&epochs); e != nil || epochs != 1 {
 		t.Fatalf("manual_seed binding pruned: %d %v", epochs, e)
+	}
+	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key='conv-2'`, keyID).Scan(&epochs); e != nil || epochs != 1 {
+		t.Fatalf("manual epoch pruned: %d %v", epochs, e)
 	}
 }

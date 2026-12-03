@@ -327,11 +327,10 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 	// Serialize observers before the CAS decision, including the first one
 	// where no epoch row exists yet. Incomplete observations do not create a
 	// conversation row.
-	if _, e = tx.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key) values($1,$2) on conflict do nothing`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {
-		return AffinityObserveResult{}, e
-	}
 	var epoch int64
-	e = tx.QueryRow(ctx, `select epoch from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key=$2 for update`, key.DownstreamKeyID, key.PromptCacheKey).Scan(&epoch)
+	e = tx.QueryRow(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key) values($1,$2)
+ on conflict(downstream_key_id,prompt_cache_key) do update set updated_at=conversation_affinity_epochs.updated_at
+ returning epoch`, key.DownstreamKeyID, key.PromptCacheKey).Scan(&epoch)
 	if e != nil {
 		return AffinityObserveResult{}, e
 	}

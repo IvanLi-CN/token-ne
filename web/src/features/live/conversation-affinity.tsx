@@ -171,7 +171,7 @@ export function ConversationAffinityDialog({
             <div className="mt-6">
               <Spinner label="正在读取亲和状态" />
             </div>
-          ) : detail.error instanceof ApiError && detail.error.status === 404 ? (
+          ) : detail.error instanceof ApiError && detail.error.status === 404 && !data ? (
             <div className="mt-6 space-y-4">
               <p className="muted">
                 该对话还没有亲和绑定。下一次成功调用会建立模型级自动绑定；也可以手动指定归属。
@@ -195,6 +195,7 @@ export function ConversationAffinityDialog({
                 description="绑定会覆盖该对话所有模型的精确桶，并把 fallback 固定到所选上游。"
                 confirmLabel="绑定"
                 pending={bind.isPending}
+                confirmDisabled={!affinityEnabled}
                 onConfirm={() => bind.mutate()}
                 error={messageOf(bind.error) ?? undefined}
                 trigger={
@@ -204,7 +205,7 @@ export function ConversationAffinityDialog({
                 }
               />
             </div>
-          ) : detail.error ? (
+          ) : detail.error && !data ? (
             <div className="mt-6">
               <Alert title="无法读取亲和状态">{errorMessage}</Alert>
             </div>
@@ -317,6 +318,7 @@ export function ConversationAffinityDialog({
                     description="清除 fallback 会保留现有精确桶；这些绑定会转为自动来源并继续参与保留期。"
                     confirmLabel="清除 fallback"
                     pending={clear.isPending}
+                    confirmDisabled={!affinityEnabled}
                     onConfirm={() => clear.mutate()}
                     error={messageOf(clear.error) ?? undefined}
                     trigger={
@@ -339,6 +341,7 @@ export function ConversationAffinityDialog({
                     description="删除 fallback 与全部模型级绑定，下一次调用从零开始。"
                     confirmLabel="重置"
                     pending={reset.isPending}
+                    confirmDisabled={!affinityEnabled}
                     onConfirm={() => reset.mutate()}
                     error={messageOf(reset.error) ?? undefined}
                     trigger={

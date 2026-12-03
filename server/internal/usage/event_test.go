@@ -125,6 +125,11 @@ func TestDecodeNormalizesPromptCacheKey(t *testing.T) {
 	if p != nil || batch.Events[0].PromptCacheKey == nil || *batch.Events[0].PromptCacheKey != "conv" {
 		t.Fatalf("surrounding whitespace must be trimmed: %#v", p)
 	}
+	boundary := strings.Repeat("a", 255) + " b"
+	batch, p = decode(`"` + boundary + `"`)
+	if p != nil || batch.Events[0].PromptCacheKey == nil || *batch.Events[0].PromptCacheKey != strings.Repeat("a", 255) {
+		t.Fatalf("truncation boundary must be idempotent: %#v", p)
+	}
 }
 
 func TestDecodeAcceptsAffinityOnZeroAttempt(t *testing.T) {

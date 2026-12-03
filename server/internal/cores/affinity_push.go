@@ -26,10 +26,10 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 	if !ok || r.Pool == nil && r.DB == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
+	readCtx, readCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer readCancel()
 	var epoch int64
-	err := r.database().QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&epoch)
+	err := r.database().QueryRow(readCtx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&epoch)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.Warn("affinity invalidate epoch read failed", "error", err)
 	}
@@ -41,7 +41,7 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 	if err != nil {
 		return
 	}
-	rows, err := r.database().Query(ctx, `select address from core_instances
+	rows, err := r.database().Query(readCtx, `select address from core_instances
  where pruned_at is null and state in ('running','draining','stopping') and address <> ''
    and coalesce(control_status->'features','[]'::jsonb) ? 'conversation_affinity'
  order by id`)
@@ -68,6 +68,9 @@ func (r *Runtime) PushAffinityInvalidation(ctx context.Context, keys []store.Aff
 	if len(addresses) == 0 {
 		return
 	}
+	readCancel()
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
 	var wait sync.WaitGroup
 	var failed atomic.Bool
 	for _, address := range addresses {

@@ -70,6 +70,7 @@ type fakeDB struct {
 	rows   func(string, []any) [][]any
 	exec   func(string, []any) error
 	writes []string
+	reads  []string
 	// args collects every Exec argument tuple so tests can assert on the values
 	// a statement persisted, not only on its SQL text.
 	args []any
@@ -86,6 +87,7 @@ func (d *fakeDB) QueryRow(_ context.Context, q string, args ...any) pgx.Row {
 	return fakeRow{err: pgx.ErrNoRows}
 }
 func (d *fakeDB) Query(_ context.Context, q string, args ...any) (pgx.Rows, error) {
+	d.reads = append(d.reads, q)
 	var data [][]any
 	if d.rows != nil {
 		data = d.rows(q, args)

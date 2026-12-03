@@ -84,7 +84,7 @@
 ### REQ-AFF-005 — 候选尝试顺序
 
 - 启用亲和且请求有亲和键时，**Core** MUST 先计算当前请求的合法候选集合（启用上游、启用上游模型绑定、承接策略通过、出站代理可用）；绑定目标只有在该集合内才可用。
-- 存在可用自动精确桶时，第一次尝试 MUST 使用精确桶目标；失败后 MUST 按 **Affinity rank** 对其余候选排序并继续，跳过已尝试上游；`manual_seed` 精确桶失败 MUST 按 REQ-AFF-006 返回该次失败状态，不继续候选。总尝试次数 MUST 不超过现有 `retry.max_attempts` 上限（最多 3），同一上游 MUST 至多尝试一次。
+- 存在可用精确桶（`automatic` 或 `manual_seed`）时，第一次尝试 MUST 使用精确桶目标；`automatic` 失败后 MUST 按 **Affinity rank** 对其余候选排序并继续，跳过已尝试上游；`manual_seed` 精确桶失败 MUST 按 REQ-AFF-006 返回该次失败状态，不继续候选。总尝试次数 MUST 不超过现有 `retry.max_attempts` 上限（最多 3），同一上游 MUST 至多尝试一次。
 - 没有精确桶而 fallback 存在时 MUST 使用 fallback；fallback 的硬约束失败 MUST 按 REQ-AFF-004 直接返回 `503`，不进入剩余候选。自动精确桶存在但不可用时 MUST 按 REQ-AFF-006 执行故障接管，MUST NOT 回退到 fallback。
 - 没有可用绑定时 MUST 使用 **Affinity rank** 排序候选并做 **Fresh assignment**。
 - **Affinity rank** MUST 是仅依赖亲和键、解析后系统模型与上游 ID 的确定性全序；MUST NOT 读取配置数组顺序、权重、优先级、随机数、时钟或实例身份。哈希 MUST 使用 SHA-256，取前 16 字节作为排序键；相同排序键 MUST 按上游 ID 升序决胜。
@@ -107,7 +107,7 @@
 ### REQ-AFF-007 — Core 亲和缓存
 
 - **Core** MUST 在进程内维护有界 **Affinity cache**，默认最多 10,000 个会话-模型条目或 16 MiB（以先到者为准），使用 LRU 淘汰；MUST NOT 落盘、MUST NOT 进入配置快照、MUST NOT 写 spool。
-- 每个缓存条目 MUST 至少保存：**Binding epoch**、fallback 目标与该模型的一个精确桶（目标、generation、来源）；同一会话的不同解析模型使用独立条目。
+- 每个缓存条目 MUST 至少保存：**Binding epoch**、可选 fallback 目标与该模型的可选精确桶（目标、generation、来源）；同一会话的不同解析模型使用独立条目。
 - 人工 fallback 与 `manual_seed` 精确桶 MUST 标记为 pinned，LRU MUST 先淘汰自动精确桶；pinned 项超过容量或字节预算时 MUST 计数并保留最近使用的项，其他项由下一次 resolve 回源。
 - 缓存命中时 MUST NOT 调用控制面；缓存缺失时 MUST 调用一次内部 resolve 并缓存结果。
 - 无绑定的负结果 MUST 缓存 60 秒；正向绑定 MUST 不设固定 TTL，只由 LRU、失效推送或配置 epoch 变化清除。
@@ -123,7 +123,7 @@
 - resolve MUST 受默认 500ms 超时与请求总 deadline 约束；超时或失败按 REQ-AFF-011 降级。
 - resolve MUST 是只读操作；MUST NOT 创建绑定、MUST NOT 推进 generation、MUST NOT 更新 `last_used_at`。
 - **Core** MUST 在完整终态成功后异步调用 `POST /internal/v1/affinity/observe`，携带请求身份、`upstream_id`、观察到的 epoch 与精确桶 generation、**Affinity source** 与是否完整成功。
-- 控制面 MUST 用 `(epoch, generation)` 做 CAS：epoch 不匹配 MUST 拒绝写入并返回 `stale_epoch`；精确桶已存在而观察 generation 不匹配时 MUST 只允许 `fault_failover` 在匹配时替换，其余 MUST 拒绝；精确桶不存在而观察 generation 非空时 MUST 拒绝。
+- 控制面 MUST 用 `(epoch, generation)` 做 CAS：epoch 不匹配 MUST 拒绝写入并返回 `stale_epoch`；精确桶已存在时，generation 匹配或观察 generation 为 `null` 且目标相同 MUST 视为确认，仅当观察 generation 非空且不匹配时才允许 `fault_failover` 在匹配时替换，其余 MUST 拒绝；精确桶不存在而观察 generation 非空时 MUST 拒绝。
 - 控制面 MUST 在拒绝时返回当前绑定快照作为 correction；**Core** MUST 用它覆盖本地缓存项。
 - observe MUST 通过有界异步队列发送（默认 4,096 条或 4 MiB，以先到者为准），失败/溢出按 REQ-AFF-011 丢弃并计数；**Core** MUST NOT 在请求路径等待 observe 完成。
 - 在核心尚未预热或解析到某个人工绑定、且控制面不可达时，核心无法得知该硬约束；此时请求 MUST 继续按 **Fresh assignment** 处理，并记录 `affinity_manual_unknown` 指标。该限制 MUST NOT 被解释为人工绑定已失效。
@@ -193,7 +193,7 @@
 
 - `usage_events` MUST 新增可空 `affinity_source`、可空整数 `affinity_epoch`、`affinity_generation` 与可空 `affinity_upstream_id`；缺失或未使用亲和时 MUST 为 `null`。
 - `affinity_source` 在功能关闭且请求为 chat/responses 时 MUST 为 `disabled`，该优先级高于“没有亲和键”；不参与亲和的端点、没有亲和键或旧核心未产生该字段时 MUST 为 `null`；其他情况 MUST 只取 `fresh`、`exact`、`manual`、`fault_failover`、`temporary_failover` 之一。
-- `affinity_upstream_id` MUST 表示首次尝试的绑定目标（精确桶或 fallback），MUST NOT 用终态上游替代；`fresh` 与 `disabled` 时 MUST 为空。
+- `affinity_upstream_id` MUST 表示首次尝试的绑定目标（精确桶或 fallback），MUST NOT 用终态上游替代；`fresh`、`fault_failover` 与 `disabled` 时 MUST 为空（故障接管首次尝试不使用绑定目标）。
 - `disabled` 时 `affinity_epoch` 与 `affinity_generation` MUST 为空；`fresh` 时 `affinity_generation` MUST 为空，但 MAY 携带 `affinity_epoch` 作为观察令牌。
 - 控制面摄入 MUST 接受缺失字段，MUST NOT 因亲和字段拒绝整条事件；字段 MUST NOT 参与费用、权限或模型解析。
 - Live 记录与请求详情 MUST 展示亲和来源与观察令牌；会话详情 MUST 展示 fallback、各模型精确桶、来源、`last_used_at` 与 **Binding epoch**。

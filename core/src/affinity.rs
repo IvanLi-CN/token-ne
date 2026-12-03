@@ -339,7 +339,9 @@ fn normalize(value: &str) -> Option<String> {
     if value.is_empty() || value.contains('\0') {
         return None;
     }
-    Some(value.chars().take(256).collect())
+    let truncated: String = value.chars().take(256).collect();
+    let normalized = truncated.trim_end();
+    (!normalized.is_empty()).then(|| normalized.to_owned())
 }
 
 #[derive(Clone)]
@@ -805,19 +807,20 @@ impl AffinityRuntime {
         }
     }
 
-    fn store_prewarm(&self, key: AffinityKey, resolution: Resolution, epoch: u64) {
+    fn store_prewarm(&self, key: AffinityKey, resolution: Resolution, epoch: u64) -> bool {
         let Ok(mut cache) = self.cache.lock() else {
-            return;
+            return false;
         };
         if self.manual_epoch.load(Ordering::Acquire) != epoch {
-            return;
+            return false;
         }
         if let Some(existing) = cache.entries.get(&key)
             && !supersedes(&existing.resolution, &resolution)
         {
-            return;
+            return false;
         }
         cache.insert(key, resolution, None);
+        true
     }
 
     pub async fn resolve(
@@ -930,6 +933,11 @@ impl AffinityRuntime {
                 Some(_) => {}
             }
             self.set_epoch(page.manual_epoch);
+            if self.manual_epoch.load(Ordering::Acquire) != page.manual_epoch {
+                self.prewarm_failures.fetch_add(1, Ordering::Relaxed);
+                self.finish_prewarm(started, true);
+                return;
+            }
             for key in page.keys {
                 for binding in key.exacts {
                     if binding.upstream_id.is_empty() || binding.resolved_model_id.is_empty() {
@@ -946,7 +954,7 @@ impl AffinityRuntime {
                             source: binding.source,
                         }),
                     };
-                    self.store_prewarm(
+                    let stored = self.store_prewarm(
                         AffinityKey {
                             downstream_key_id: key.downstream_key_id.clone(),
                             prompt_cache_key: key.prompt_cache_key.clone(),
@@ -955,8 +963,10 @@ impl AffinityRuntime {
                         resolution,
                         page.manual_epoch,
                     );
-                    inserted += 1;
-                    self.prewarm_rows.fetch_add(1, Ordering::Relaxed);
+                    if stored {
+                        inserted += 1;
+                        self.prewarm_rows.fetch_add(1, Ordering::Relaxed);
+                    }
                     let bytes_full = self
                         .cache
                         .lock()
@@ -993,6 +1003,9 @@ impl AffinityRuntime {
         };
         let complete_success = facts.outcome == crate::proxy::commit::Outcome::Success
             && facts.status.is_some_and(|status| status < 400);
+        if !complete_success {
+            return;
+        }
         let body = json!({
             "instance_id": self.instance,
             // The observation identity is core-owned: downstream request IDs
@@ -1250,6 +1263,11 @@ mod tests {
             key_from(&body, &HeaderMap::new()).unwrap().chars().count(),
             256
         );
+        let boundary = format!("{} b", "a".repeat(255));
+        let body = serde_json::json!({"prompt_cache_key": boundary});
+        let key = key_from(&body, &HeaderMap::new()).unwrap();
+        assert_eq!(key.chars().count(), 255);
+        assert!(!key.ends_with(' '));
         assert_eq!(
             key_from(&serde_json::json!({"prompt_cache_key": ""}), &headers).as_deref(),
             Some("header")

@@ -662,7 +662,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 ### FR-31 会话亲和
 
 - 新增功能 `routing.conversation_affinity`，默认开启；core 通过 `/internal/v1/meta` 声明 `conversation_affinity`，控制面只对声明能力的实例下发 `features.conversation_affinity=true`。关闭后 core 停止缓存使用/更新、预热与 observe；控制面保留全部绑定、暂停保留清理与失效推送、拒绝人工写操作，GET 仍可只读；旧 core 继续按稳定上游顺序服务。
-- 亲和身份使用原始 `(downstream_key_id, prompt_cache_key)`；精确桶再附加解析后的系统模型 ID。`prompt_cache_key` 优先取请求体根字段，其次接受 `metadata.prompt_cache_key`、`metadata.sticky_key`、根 `sticky_key` 与 `x-sticky-key` 等别名/请求头；不接 `session_id`。core 把最终归一化值写入 `usage_events.prompt_cache_key` 与实时会话键，该值同时用于亲和匹配和实时重算；控制面与 core 之间传原始值，不传哈希；界面可使用当前算法版本的指纹。
+- 亲和身份使用原始 `(downstream_key_id, prompt_cache_key)`；精确桶再附加解析后的系统模型 ID。`prompt_cache_key` 依次取请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中第一个 trim 后非空的值；不接 `session_id`。core 把最终归一化值写入 `usage_events.prompt_cache_key` 与实时会话键，该值同时用于亲和匹配和实时重算；控制面与 core 之间传原始值，不传哈希；界面可使用当前算法版本的指纹。
 - 支持两级绑定：自动路由只写精确模型桶（首次完整成功）；会话级 fallback 只由人工绑定创建。精确桶优先于 fallback；人工 fallback 与 `manual_seed` 精确桶是硬约束：核心已缓存该绑定时，目标不可路由返回 `503`；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不写绑定。
 - 人工绑定原子写 fallback 并把所有现有精确桶改为同一目标，标记 `manual_seed`；fallback 存在期间只有使用 fallback，或 fresh 成功且目标等于 fallback 目标的请求才物化 `manual_seed`；不同目标不得写绑定。清除 fallback 保留精确桶并转为自动；完整 reset 删除 fallback 与所有精确桶。
 - 有可用绑定时先尝试绑定目标；自动精确桶失败后按确定性亲和排序尝试剩余候选，最多 3 次。自动绑定目标不在候选集合时执行故障接管（fresh 选路，成功后换绑）；目标仍在候选但本次失败时只做临时失败切换，不改写绑定。
