@@ -64,6 +64,14 @@ _Avoid_: Registry mirror, per-version image prefix
 每个核心实例在宿主机上独占的持久目录，保存该实例的加密配置缓存与用量 spool；只有该实例挂载它。
 _Avoid_: Data volume, shared state directory
 
+**Core version** (核心版本):
+已登记、可用于部署的 **Core** 制品身份；由版本号、镜像引用、控制协议版本与配置 Schema 范围标识。
+_Avoid_: Release, product version, core build
+
+**Core instance** (核心实例):
+由控制面创建并运行的一个 **Core** 容器；持有独立状态目录、权重、配置 revision 与 **Usage spool**。
+_Avoid_: Replica, node, process, worker
+
 **Downstream**:
 调用 token-ne 的客户端或下游 API Key 身份。
 _Avoid_: Client, tenant, user
@@ -263,6 +271,18 @@ _Avoid_: Current price, expected price, version
 **Capabilities revision**:
 每个上游绑定集合的单调递增版本；目录导入、绑定和全量绑定替换都递增它，更新请求必须携带读到的版本，过期返回 `409`。
 _Avoid_: ETag, config revision, capability version
+
+**Core deployment** (核心部署):
+把某个 **Core version** 的实例从零权重引入、验证并逐步切换流量的编排记录；不是产品发布，也不是实例本身。
+_Avoid_: Release, rollout job, upgrade
+
+**Active version** (活跃版本):
+当前至少有一个 **Core instance** 持有正权重的 **Core version**；滚动升级期间可以同时存在多个。
+_Avoid_: Current version, live version, primary version
+
+**Inactive version** (不活跃版本):
+曾经参与部署、当前没有任何正权重实例、且没有进行中部署指向的 **Core version**；部署摘要展示其中最近的一个。
+_Avoid_: Previous version, old version, retired version
 
 **Applied weights**:
 已经应用并正在决定流量分配的实例权重集合。
