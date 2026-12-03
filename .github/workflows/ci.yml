@@ -10,6 +10,12 @@ permissions:
   contents: read
 
 jobs:
+  file-length:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ops/scripts/check_file_length.py
+
   core:
     runs-on: ubuntu-latest
     steps:
