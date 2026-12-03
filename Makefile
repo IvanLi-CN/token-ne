@@ -6,7 +6,7 @@
 # answers every page with "管理界面正在准备中", and looks healthy while serving no UI.
 .PHONY: web-dist hub-userscript check-placeholder server-build hooks lint lint-core lint-server lint-web
 
-GOLANGCI_LINT ?= golangci-lint
+GOLANGCI_LINT ?= $(shell command -v golangci-lint 2>/dev/null || printf '%s/bin/golangci-lint' "$$(go env GOPATH)")
 
 hooks:
 	git config core.hooksPath .githooks
