@@ -16,4 +16,4 @@ token-ne 需要让同一对话模型尽量复用同一上游，以提高上游 p
 - 新增亲和相关表、四个内部端点、配置字段与 `usage_events` 可空列；数据库仍是唯一权威源，但只在缓存缺失时进入请求路径。
 - core 缓存必须精确失效：人工变更用 epoch + 失效推送 + observe correction 收敛；自动绑定不推进配置 revision。
 - 冷启动预热不阻塞 readiness；控制面在启动时不可用则缓存为空，请求按 fresh 排序继续。
-- 不引入账号池、健康评分、Redis、磁盘缓存或通用 `session_id` 兜底；后续 [ADR 0031](./0031-omp-session-header-affinity.md) 增加了 OMP `X-Session-Id` 的最后回退。亲和不改变候选资格、权限与计费；人工 fallback 与 `manual_seed` 硬约束只尝试一次，其余场景保持原重试预算。
+- 不引入账号池、健康评分、Redis、磁盘缓存或通用 `session_id` 兜底；后续 [ADR 0032](./0032-omp-session-header-affinity.md) 增加了 OMP `X-Session-Id` 的最后回退。亲和不改变候选资格、权限与计费；人工 fallback 与 `manual_seed` 硬约束只尝试一次，其余场景保持原重试预算。
