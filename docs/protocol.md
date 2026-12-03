@@ -268,7 +268,7 @@ Idempotency-Key: <batch_id>
 - `413 payload_too_large`：超过请求体上限或 1000 条事件上限。
 - `422 validation_failed`：语义、范围、引用或重复 ID 错误；`details[].path` 必须定位到 `events[<index>].<field>`。核心必须隔离/丢弃单条无效事件，重新组批发送剩余事件，推进连续确认位点，并增加 `usage_send_total{result="dropped"}` 和告警；不得让一个永久失败的批次阻塞 spool。无法定位到单条事件时返回 `400`，核心不得推进位点。
 - `429` / `503`：背压或存储不可用，带 `Retry-After`；核心保留 spool 并重试。
-- `prompt_cache_key` 是可选元数据。核心与控制面 MUST 在 schema 校验前去除首尾空白、把空串归一化为 `null`、把超过 256 字符的值截断到 256 字符；该归一化值同时用于实时会话与亲和键。控制面 MUST NOT 仅因该字段拒绝整条事件，也 MUST NOT 让它参与费用或权限计算。
+- `prompt_cache_key` 是可选元数据；核心在显式 `prompt_cache_key`/`sticky_key` 来源均无有效值时 MUST 回退请求头 `x-session-id`。核心与控制面 MUST 在 schema 校验前去除首尾空白、把空串归一化为 `null`、把超过 256 字符的值截断到 256 字符；该归一化值同时用于实时会话与亲和键。控制面 MUST NOT 仅因该字段拒绝整条事件，也 MUST NOT 让它参与费用或权限计算。
 
 ### `PUT /internal/v1/cores/{instance_id}/heartbeat`
 
@@ -489,7 +489,7 @@ Idempotency-Key: <batch_id>
 - 第二期配置用 `features.model_name_routing` 标记 `model_routes`，用 `features.upstream_model_policy` 标记 `upstream_policies`。对应数组非空时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须缺失或为空。标记和配置不符返回 `422`。JSON Schema 之后的语义校验还必须检查 policy 的 `upstream_id` 唯一性、全部引用存在性，以及路由 `glob` 模式和 policy 两个列表的受限 Glob 语法；Glob 仅允许 `*` 与 `?` 作为通配符，区分大小写，拒绝方括号、花括号、反斜线和控制字符。路由与策略对象拒绝未知字段。
 - 第二期配置用 `features.egress_proxy` 标记 `egress_proxies` 和 `upstreams[].egress_proxy_id`。`egress_proxies` 非空或任一上游绑定非空代理时 feature 必须为 `true`；feature 缺失或为 `false` 时数组必须为空且绑定必须缺失或为 `null`。快照内部 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `egress_proxies` 或 `upstreams[<index>].egress_proxy_id`。
 - 控制面不得向未在 `/meta` 声明 `egress_proxy` 的核心发送含代理绑定的快照：绑定代理的上游必须连同其 `upstream_models` 关系从该实例的快照中省略，不能把 `egress_proxy_id` 置空后保留该上游。只要部署中存在绑定代理的上游，该核心就不能获得正权重并记录原因。控制面在发布前断言未声明 `egress_proxy` 的实例快照中 `egress_proxies` 为空且所有 `upstreams[].egress_proxy_id` 为空，违反时以 `409 unsupported_feature` 拒绝发布；旧核心不认识该字段，不能依赖它自行拒绝或回退直连。
-- `features.images=true` 表示该实例提供生图端点，只有部署开启 `IMAGE_GENERATION_ENABLED` 且实例在 `/meta` 声明 `images` 时才允许为 `true`；否则必须为 `false`。当部署开启生图时，未声明 `images` 的实例不得获得正权重。快照中的 `image_max_request_body_bytes`、`image_first_byte_timeout_ms`、`image_idle_timeout_ms`、`image_nonstream_inspect_bytes` 和 `image_sse_event_bytes` 是附加限额，旧核心会忽略未知字段。
+- `features.images=true` 表示该实例提供生图端点。实验性功能 `images.generate` 存在且关闭时，控制面只发布 `features.images=false`，不改变任何实例的权重；对未声明 `images` 的实例，控制面还必须从快照中省略已启用的图像模型及其 `upstream_models` 与 `model_routes` 引用，避免旧 core 通过 `/v1/models` 泄露或留下悬空引用。功能存在且开启时，只有实例在 `/meta` 声明 `images` 且配置 schema 兼容时才允许为 `true`；在部署存在至少一个已启用图像模型时，未声明 `images` 的实例必须发布 `false` 并保持权重 0。功能删除后，声明 `images` 且 schema 兼容的实例直接获得 `true`，不再读取功能状态；在部署存在至少一个已启用图像模型时，未声明 `images` 的实例仍必须保持权重 0；没有已启用图像模型的纯文本部署不因功能删除改变权重。功能状态是唯一权威，不存在环境变量覆盖。快照中的 `image_max_request_body_bytes`、`image_first_byte_timeout_ms`、`image_idle_timeout_ms`、`image_nonstream_inspect_bytes` 和 `image_sse_event_bytes` 是附加限额，旧核心会忽略未知字段。`IMAGE_GENERATION_ENABLED` 只用于在功能无数据库记录时初始化一次，之后只告警并忽略。
 - `features.conversation_affinity=true` 只允许用于在 `/meta` 声明 `conversation_affinity` 的实例；未声明能力的实例必须收到 `false`。`affinity_manual_epoch` 为非负整数，缺失按 `0`；它只在人工绑定、清除 fallback 与完整 reset 时推进，自动绑定不得改变它。两个字段都是增量可选字段，不改变 `config_schema_version`；旧核心忽略它们。
 - `egress_proxies[].id` 必须唯一，且 schema 与语义校验都要求规范小写 UUID（`format` 在此仅作注解，因此必须带 pattern）；`endpoint` 只允许 `socks5h://<host>:<port>`，主机部分为 DNS 名或带方括号的 IP 字面量，不能包含用户名、密码、路径、查询或片段；对象拒绝未知字段。出站代理总数只由控制面分配的入站端口范围约束，schema 不设固定上限。核心必须以远端 DNS 语义连接该 SOCKS5 端点，不能预先解析上游域名。`enabled` 是控制面计算后的有效路由资格：管理员启用、`source_state=active`，且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面应保留仍被上游引用的不可用出站代理项，避免悬空引用；运行态恢复后通过新 revision 将 `enabled` 置回 `true`。
 - `upstreams[].egress_proxy_id` 非空时必须引用同一快照中的 `egress_proxies[]`，否则返回 `422`。被禁用代理绑定的上游可以留在配置中，但不得进入候选；core 不得把缺失、禁用或不可用的代理降级为直连，也不得改用其他出站代理。`egress_proxies` 是快照的完整函数，省略某项表示当前没有上游绑定该代理，不能沿用上一份快照；仍被绑定的不可用出站代理必须保留并设置 `enabled=false`。
@@ -497,7 +497,7 @@ Idempotency-Key: <batch_id>
 - `upstreams[].wire_protocol` 只允许 `openai_chat_completions` 或 `openai_responses`；非空时 `features.protocol_conversion` 必须为 `true`。未声明该能力的核心不得收到非空值。
 - `upstreams[].base_url` 必须是 `https`（开发模式可显式放开），规范格式不含隐式版本段，不能包含用户名/密码，不能指向 loopback、link-local、私网或元数据地址；历史末尾 `/v1` 后缀由 core 兼容剥离。
 - `upstreams[].auth_style` 只允许 `bearer`、`api_key`；未知值拒绝。
-- `models[].model_id` 非空且全局唯一；不接受任何上游命名或映射字段；计费字段为非负数或 `null`；`shutdown_date` 为 `date` 或 `null`；`created_at` 为 Unix 秒整数或 `null`，用于 `/v1/models` 的 `created`。
+- `models[].model_id` 非空且全局唯一；不接受任何上游命名或映射字段；`kind` 可选，只允许 `chat` 或 `image`，缺省按 `chat` 处理，只用于端点适配、`/v1/models` 过滤与能力判断；计费字段为非负数或 `null`；`shutdown_date` 为 `date` 或 `null`；`created_at` 为 Unix 秒整数或 `null`，用于 `/v1/models` 的 `created`。
 - `upstream_models[]` 的 `(upstream_id, upstream_model_id)` 与 `(upstream_id, model_id)` 必须各自唯一；引用必须存在；`upstream_model_id` 非空且不超过 256 字符。
 - `model_routes[]` 的 `match_type` 为 `exact` 或 `glob`，目标和上游引用必须存在。`glob` 的 `pattern` 使用与承接策略相同的受限 Glob（`*`、`?` 通配，区分大小写，方括号、花括号、反斜线和控制字符拒绝）。每条规则带作用域与作用域内顺序 `position`：核先按 `upstream_id` 升序逐个尝试上游作用域（各自按 `position`，第一条命中即锁定该上游），全部未命中再按全局作用域顺序尝试，最后按系统模型 ID 兜底；第一条命中即生效。不设 `pattern` 唯一性或重叠约束，重复规则由顺序决定；`pattern` 等于系统模型 ID 也不算冲突。同一作用域内的 `position` 必须唯一。
 - `upstream_policies[]` 按 `upstream_id` 唯一，`default_action` 取 `allow` 或 `deny`。两个列表分别校验受限 Glob 语法及去重。发布方必须为每个存在策略行的上游导出一条策略；快照是控制面当前状态的完整函数，省略某个上游的策略表示该上游当前没有策略，核心不得沿用上一份快照中的策略，也不得继续沿用已清空的黑名单。没有策略行的上游等价于 `default_action=allow` 且两个列表为空。

@@ -1,0 +1,366 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+type EgressWindow struct {
+	Direct int64 `json:"direct"`
+	Proxy  int64 `json:"proxy"`
+}
+
+type EgressWindows struct {
+	M5  EgressWindow `json:"m5"`
+	H1  EgressWindow `json:"h1"`
+	H24 EgressWindow `json:"h24"`
+	D7  EgressWindow `json:"d7"`
+}
+
+type EgressTrendPoint struct {
+	Bucket time.Time `json:"bucket"`
+	Direct int64     `json:"direct"`
+	Proxy  int64     `json:"proxy"`
+}
+
+type EgressProfile struct {
+	ID                string             `json:"id"`
+	Name              string             `json:"name"`
+	RuntimeState      string             `json:"runtime_state"`
+	EffectiveEnabled  bool               `json:"effective_enabled"`
+	BoundUpstreams    int                `json:"bound_upstreams"`
+	LastTest          *ProbeView         `json:"last_test"`
+	LastError         *string            `json:"last_error"`
+	AffectedUpstreams []EgressUpstream   `json:"affected_upstreams"`
+	Windows           EgressWindows      `json:"windows"`
+	Trend             []EgressTrendPoint `json:"trend"`
+}
+
+type EgressUpstream struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type EgressPayload struct {
+	Profiles  []EgressProfile `json:"profiles"`
+	Truncated int             `json:"truncated"`
+}
+
+func (h *Hub) buildEgress(ctx context.Context) (any, error) {
+	now := h.now()
+	profiles, err := h.q.EgressProxies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	upstreams, err := h.q.Upstreams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := h.q.LiveEgressCounts(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	trend, err := h.q.LiveEgressTrend(ctx, now.Add(-7*24*time.Hour), now)
+	if err != nil {
+		return nil, err
+	}
+	bound := map[string]int{}
+	boundList := map[string][]EgressUpstream{}
+	for _, u := range upstreams {
+		if u.EgressProxyID != nil {
+			bound[*u.EgressProxyID]++
+			boundList[*u.EgressProxyID] = append(boundList[*u.EgressProxyID], EgressUpstream{ID: u.ID, Name: u.Name})
+		}
+	}
+	type key struct{ id, mode string }
+	stat := map[key]store.LiveEgressStat{}
+	for _, c := range counts {
+		stat[key{c.ProfileID, c.Mode}] = c
+	}
+	trendMap := map[key]map[time.Time]int64{}
+	for _, b := range trend {
+		k := key{b.ProfileID, b.Mode}
+		if trendMap[k] == nil {
+			trendMap[k] = map[time.Time]int64{}
+		}
+		// Six-hour buckets keep a seven-day trend inside one bounded frame.
+		trendMap[k][b.Bucket.Truncate(6*time.Hour)] += b.Requests
+	}
+	// Keep degraded and bound profiles in the bounded frame even when a bulk
+	// subscription pushes the inventory beyond maxEgressProfiles.
+	priority := func(p store.EgressProxy) int {
+		if p.RuntimeState == "degraded" {
+			return 0
+		}
+		if bound[p.ID] > 0 {
+			return 1
+		}
+		if p.Effective && (p.RuntimeState == "ready" || p.RuntimeState == "swapping") {
+			return 2
+		}
+		return 3
+	}
+	sort.SliceStable(profiles, func(i, j int) bool { return priority(profiles[i]) < priority(profiles[j]) })
+	out := EgressPayload{Profiles: make([]EgressProfile, 0, len(profiles))}
+	for _, p := range profiles {
+		direct := stat[key{p.ID, "direct"}]
+		proxy := stat[key{p.ID, "proxy"}]
+		trendDirect := trendMap[key{p.ID, "direct"}]
+		trendProxy := trendMap[key{p.ID, "proxy"}]
+		points := make([]EgressTrendPoint, 0, len(trendProxy))
+		buckets := map[time.Time]struct{}{}
+		for b := range trendDirect {
+			buckets[b] = struct{}{}
+		}
+		for b := range trendProxy {
+			buckets[b] = struct{}{}
+		}
+		for b := range buckets {
+			points = append(points, EgressTrendPoint{Bucket: b, Direct: trendDirect[b], Proxy: trendProxy[b]})
+		}
+		sort.Slice(points, func(i, j int) bool { return points[i].Bucket.Before(points[j].Bucket) })
+		var affected []EgressUpstream
+		if !p.Effective || p.RuntimeState != "ready" && p.RuntimeState != "swapping" {
+			affected = boundList[p.ID]
+		}
+		if affected == nil {
+			affected = []EgressUpstream{}
+		}
+		out.Profiles = append(out.Profiles, EgressProfile{
+			ID: p.ID, Name: p.Name, RuntimeState: p.RuntimeState, EffectiveEnabled: p.Effective,
+			BoundUpstreams:    bound[p.ID],
+			LastTest:          h.probe("egress", p.ID),
+			LastError:         redact(p.LastError, p.Server),
+			AffectedUpstreams: affected,
+			Windows: EgressWindows{
+				M5:  EgressWindow{Direct: direct.M5, Proxy: proxy.M5},
+				H1:  EgressWindow{Direct: direct.H1, Proxy: proxy.H1},
+				H24: EgressWindow{Direct: direct.H24, Proxy: proxy.H24},
+				D7:  EgressWindow{Direct: direct.D7, Proxy: proxy.D7},
+			},
+			Trend: points,
+		})
+		if len(out.Profiles) >= maxEgressProfiles {
+			break
+		}
+	}
+	// The count cap alone is not a byte cap: 200 profiles with seven-day trends
+	// can exceed the live frame limit, and the hub drops the whole topic frame.
+	for {
+		out.Truncated = len(profiles) - len(out.Profiles)
+		raw, err := json.Marshal(out)
+		if err != nil || len(raw) <= maxEgressFrameBytes || len(out.Profiles) == 0 {
+			break
+		}
+		out.Profiles = out.Profiles[:len(out.Profiles)-1]
+	}
+	return out, nil
+}
+
+// maxEgressProfiles bounds one egress frame; the panel never lists more.
+const maxEgressProfiles = 200
+
+// maxEgressFrameBytes leaves room for the topic envelope inside the 256 KiB
+// single-frame budget.
+const maxEgressFrameBytes = 240 << 10
+
+type UpstreamWindow struct {
+	Requests int64 `json:"requests"`
+	Success  int64 `json:"success"`
+	Failure  int64 `json:"failure"`
+}
+
+type UpstreamWindows struct {
+	M5 UpstreamWindow `json:"m5"`
+	H1 UpstreamWindow `json:"h1"`
+}
+
+type UpstreamCard struct {
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Enabled       bool            `json:"enabled"`
+	EgressProxyID *string         `json:"egress_proxy_id"`
+	RuntimeState  *string         `json:"runtime_state"`
+	BoundModels   int             `json:"bound_models"`
+	Windows       UpstreamWindows `json:"windows"`
+	LastError     *string         `json:"last_error"`
+	LastTest      *ProbeView      `json:"last_test"`
+}
+
+type UpstreamsPayload struct {
+	Upstreams []UpstreamCard `json:"upstreams"`
+}
+
+// maxUpstreams bounds the working-set upstream view.
+const maxUpstreams = 200
+
+func (h *Hub) buildUpstreams(ctx context.Context) (any, error) {
+	now := h.now()
+	upstreams, err := h.q.Upstreams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := h.q.EgressProxies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stats, err := h.q.LiveUpstreamStats(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	runtime := map[string]*string{}
+	for _, p := range profiles {
+		state := p.RuntimeState
+		runtime[p.ID] = &state
+	}
+	byID := map[string]store.LiveUpstreamStat{}
+	for _, s := range stats {
+		byID[s.UpstreamID] = s
+	}
+	out := UpstreamsPayload{Upstreams: make([]UpstreamCard, 0, len(upstreams))}
+	for _, u := range upstreams {
+		stat := byID[u.ID]
+		bound := 0
+		for _, m := range u.Models {
+			if m.Enabled {
+				bound++
+			}
+		}
+		var state *string
+		if u.EgressProxyID != nil {
+			state = runtime[*u.EgressProxyID]
+		}
+		out.Upstreams = append(out.Upstreams, UpstreamCard{
+			ID: u.ID, Name: u.Name, Enabled: u.Enabled, EgressProxyID: u.EgressProxyID,
+			RuntimeState: state, BoundModels: bound,
+			Windows: UpstreamWindows{
+				M5: UpstreamWindow{Requests: stat.M5Requests, Success: stat.M5Success, Failure: stat.M5Failure},
+				H1: UpstreamWindow{Requests: stat.H1Requests, Success: stat.H1Success, Failure: stat.H1Failure},
+			},
+			LastError: stat.LastError,
+			LastTest:  h.probe("upstream", u.ID),
+		})
+		if len(out.Upstreams) >= maxUpstreams {
+			break
+		}
+	}
+	return out, nil
+}
+
+// redact removes the profile's third-party address from a runtime error. The
+// live payload must never carry a real upstream address.
+func redact(v *string, server string) *string {
+	if v == nil {
+		return nil
+	}
+	s := *v
+	if server != "" {
+		s = strings.ReplaceAll(s, server, "[redacted]")
+	}
+	if len(s) > 512 {
+		s = s[:512]
+	}
+	return &s
+}
+
+type SpoolSummary struct {
+	// Attached is false when a serving core reports no usage spool; nil means
+	// no serving core reported the field yet (rolling upgrade).
+	Attached        *bool      `json:"attached"`
+	UnackedEvents   int64      `json:"unacked_events"`
+	Bytes           int64      `json:"bytes"`
+	OldestUnackedAt *time.Time `json:"oldest_unacked_at"`
+}
+
+type SystemInstance struct {
+	InstanceID     string `json:"instance_id"`
+	State          string `json:"state"`
+	Weight         int    `json:"weight"`
+	HeartbeatAgeMS *int64 `json:"heartbeat_age_ms"`
+	ConfigRevision *int64 `json:"config_revision"`
+	Inflight       int    `json:"inflight"`
+	LiveSupported  bool   `json:"live_supported"`
+	SpoolAttached  *bool  `json:"spool_attached"`
+}
+
+type ConnectionState struct {
+	Status        string    `json:"status"`
+	LastMessageAt time.Time `json:"last_message_at"`
+	Skipped       int64     `json:"skipped"`
+}
+
+type SystemPayload struct {
+	LastEventAt    *time.Time       `json:"last_event_at"`
+	IngestLagMS    *float64         `json:"ingest_lag_ms"`
+	Spool          SpoolSummary     `json:"spool"`
+	Instances      []SystemInstance `json:"instances"`
+	Connection     ConnectionState  `json:"connection"`
+	ActiveOverflow int              `json:"active_overflow"`
+}
+
+func (h *Hub) buildSystem(ctx context.Context, active ActivePayload) (any, error) {
+	now := h.now()
+	instances, err := h.q.LiveInstances(ctx)
+	if err != nil {
+		return nil, err
+	}
+	freshness, err := h.q.LiveFreshness(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	inflight := map[string]int{}
+	for _, r := range active.Records {
+		inflight[r.InstanceID]++
+	}
+	out := SystemPayload{
+		LastEventAt: freshness.LastEventAt, IngestLagMS: freshness.IngestLagMS,
+		Instances:      make([]SystemInstance, 0, len(instances)),
+		Connection:     ConnectionState{Status: "live", LastMessageAt: now, Skipped: int64(h.skipped.Load())},
+		ActiveOverflow: active.Overflow,
+	}
+	oldest := (*time.Time)(nil)
+	var spoolAttached *bool
+	attachmentKnown := true
+	attachmentMissing := false
+	for _, i := range instances {
+		if i.State == "running" && i.Weight > 0 {
+			if i.SpoolAttached == nil {
+				attachmentKnown = false
+			} else if !*i.SpoolAttached {
+				attachmentMissing = true
+			}
+		}
+		if i.SpoolUnacked != nil {
+			out.Spool.UnackedEvents += *i.SpoolUnacked
+		}
+		if i.SpoolBytes != nil {
+			out.Spool.Bytes += *i.SpoolBytes
+		}
+		if i.SpoolUnacked != nil && *i.SpoolUnacked > 0 && i.OldestUnackedAt != nil {
+			if oldest == nil || i.OldestUnackedAt.Before(*oldest) {
+				oldest = i.OldestUnackedAt
+			}
+		}
+		out.Instances = append(out.Instances, SystemInstance{
+			InstanceID: i.ID, State: i.State, Weight: i.Weight, HeartbeatAgeMS: heartbeatAge(i.HeartbeatAt, now),
+			ConfigRevision: i.Revision, Inflight: inflight[i.ID], LiveSupported: i.LiveSupported,
+			SpoolAttached: i.SpoolAttached,
+		})
+	}
+	out.Spool.OldestUnackedAt = oldest
+	switch {
+	case attachmentMissing:
+		missing := false
+		spoolAttached = &missing
+	case attachmentKnown:
+		attached := true
+		spoolAttached = &attached
+	}
+	out.Spool.Attached = spoolAttached
+	return out, nil
+}

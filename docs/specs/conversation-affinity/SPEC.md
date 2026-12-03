@@ -6,7 +6,8 @@
 
 - Context: token-ne 目前只按上游 ID 与上游模型 ID 的稳定升序选择候选；同一对话的连续请求会随候选集合变化落到不同上游，丢失上游 prompt cache 命中，并在多上游之间来回切换。参考 codex-vibe-monitor 的持久化 sticky 路由，以及 gpt-load、new-api、CLIProxyAPI、LiteLLM、magpie 的数据面亲和实现，token-ne 需要一套跨 core 一致、但不在请求热路径查询控制面的会话亲和。
 - In scope: 亲和身份提取；两级绑定（会话级 fallback 与对话模型精确桶）；自动首次成功绑定；人工绑定、清除与 reset；确定性亲和排序；故障接管与临时失败区分；core 内存亲和缓存、miss 回源、成功异步上报、预热与失效；绑定保留与清理；功能开关与能力协商；用量观测字段；Live 会话详情的人工控制；滚动升级与降级语义。
-- Out of scope: 上游账号池、配额窗口、健康评分、自动轮换、分组策略；请求/响应正文或 prompt 前缀留证；Redis 或其他新的共享存储；把 `session_id`、`user_id`、客户端 IP 或内容前缀作为亲和来源；按对话按模型的人工绑定；批量绑定、独立事件页与历史对话搜索；图片与 embeddings 端点的亲和；基于观测到的缓存读写量动态调整 TTL。
+- Out of scope: 上游账号池、配额窗口、健康评分、自动轮换、分组策略；请求/响应正文或 prompt 前缀留证；Redis 或其他新的共享存储；把通用 `session_id`、`user_id`、客户端 IP 或内容前缀作为亲和来源；按对话按模型的人工绑定；批量绑定、独立事件页与历史对话搜索；图片与 embeddings 端点的亲和；基于观测到的缓存读写量动态调整 TTL。
+- Compatibility: OMP 19.4.1 只发送请求头 `X-Session-Id`，其值与 OMP 会话 UUID 一致。token-ne 允许它在所有显式缓存/粘性键之后作为最后回退，以恢复 OMP 对话的实时聚合与亲和。
 
 ## Terms and Interfaces
 
@@ -32,8 +33,9 @@
 
 ### REQ-AFF-001 — 亲和身份
 
-- **Core** MUST 只用 `(downstream_key_id, prompt_cache_key)` 作为 **Affinity key**，精确桶再附加解析后的系统模型 ID；MUST NOT 使用 `session_id`、`user_id`、客户端 IP、endpoint 或 prompt 内容派生亲和。
+- **Core** MUST 只用 `(downstream_key_id, prompt_cache_key)` 作为 **Affinity key**，精确桶再附加解析后的系统模型 ID；MUST NOT 使用通用 `session_id`、`user_id`、客户端 IP、endpoint 或 prompt 内容派生亲和。
 - `prompt_cache_key` MUST 依次从请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中取第一个 trim 后非空的字符串；空串 MUST 跳过并继续下一个来源，只取第一个值，不合并多个来源。
+- `x-session-id` MUST 仅作为最后回退：上述来源均无有效值时使用；显式 `prompt_cache_key`、`sticky_key` 或对应请求头存在时 MUST NOT 使用。
 - 取到的值 MUST 去除首尾空白；空串视为缺失；超过 256 字符 MUST 截断到 256 字符。缺失时 MUST NOT 启用亲和，并保持原有稳定候选顺序。
 - **Core** MUST 把最终归一化值写入 `usage_events.prompt_cache_key` 与 **Live conversation** 键；该值同时用于亲和匹配和实时路由重算，缺失时为 `null`。
 - **Core** 与控制面之间 MUST 传递原始 `prompt_cache_key` 值；MUST NOT 用哈希、指纹或算法版本派生的对话键做匹配。

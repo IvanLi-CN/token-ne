@@ -1,0 +1,172 @@
+/* ------------------------------------------------------------------ Ice
+   Pale ice ground, ocean-blue primary, coral signal, five data hues. Surfaces
+   float on soft shadows; the active nav chip and key figures carry the primary. */
+.shell-header {
+  border-bottom-color: transparent;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.command-nav {
+  background: color-mix(in srgb, var(--surface) 55%, var(--panel));
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-quiet);
+}
+.command-link.active {
+  background: var(--fill);
+  border-color: transparent;
+  color: var(--on-fill);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--fill) 26%, transparent);
+}
+.command-link:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.command-link.active:hover {
+  background: color-mix(in srgb, var(--fill) 86%, #000000);
+  color: var(--on-fill);
+}
+.brand-mark {
+  background: var(--fill);
+  border-color: transparent;
+  color: var(--on-fill);
+  border-radius: 14px;
+}
+.surface-card {
+  border-color: transparent;
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.panel-heading {
+  background: var(--surface);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+.stats-strip {
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+.summary-value {
+  color: var(--primary);
+  font-weight: 600;
+}
+.button-primary {
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+.range-control button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--metric-hue, var(--primary)) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--metric-hue, var(--primary)) 40%, transparent);
+  color: var(--fg);
+}
+
+@media (min-width: 1280px) {
+  .system-sidebar {
+    position: sticky;
+    top: 90px;
+  }
+}
+.system-nav-title {
+  padding: 0 10px;
+  margin-top: 16px;
+  margin-bottom: 12px;
+  font-size: 24px;
+}
+.system-nav-title:focus-visible {
+  outline: none;
+}
+.system-subnav-link {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--fg);
+  text-decoration: none;
+  transition:
+    background-color 150ms,
+    color 150ms;
+}
+.system-subnav-link:hover {
+  background: var(--surface-raised);
+}
+.system-subnav-link.active {
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-weight: 600;
+}
+.mobile-navigation {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 24px;
+}
+.mobile-link {
+  min-height: 48px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  color: var(--fg);
+  text-decoration: none;
+}
+.mobile-link:hover {
+  background: var(--surface-raised);
+}
+.mobile-link.active {
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-weight: 600;
+}
+.mobile-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+}
+.mobile-nav-tree {
+  list-style: none;
+  margin: 0 0 0 16px;
+  padding: 0 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-left: 1px solid var(--border-quiet);
+}
+.mobile-sublink {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 12px 16px;
+  border-radius: 10px;
+  color: var(--fg);
+  text-decoration: none;
+}
+.mobile-sublink:hover {
+  background: var(--surface-raised);
+}
+.mobile-sublink.active {
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-weight: 600;
+}
+.mobile-nav-subtree {
+  list-style: none;
+  margin: 0 0 0 16px;
+  padding: 0 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-left: 1px solid var(--border-quiet);
+}
+.mobile-sub-sublink {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+}
+.mobile-sub-sublink:hover {
+  background: var(--surface-raised);
+  color: var(--fg);
+}
+.mobile-sub-sublink.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}

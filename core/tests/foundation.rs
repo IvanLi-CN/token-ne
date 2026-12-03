@@ -899,3 +899,37 @@ async fn startup_pull_failures_fall_back_to_the_cache() {
     );
     task.abort();
 }
+
+#[tokio::test]
+async fn image_models_are_hidden_until_the_image_feature_is_enabled() {
+    for (enabled, want) in [(false, 1usize), (true, 2usize)] {
+        let s = state();
+        let mut f = fixture();
+        f["features"]["images"] = json!(enabled);
+        f["models"][1]["kind"] = json!("image");
+        f["downstream_keys"][0]["sha256"] = hex::encode(Sha256::digest(b"test-key")).into();
+        s.apply(&bytes(&f), ConfigSource::ControlPlane, None)
+            .unwrap();
+        let response = router(ServerState::new(s, "control".into()))
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/models")
+                    .header("authorization", "Bearer test-key")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 10000).await.unwrap()).unwrap();
+        assert_eq!(body["data"].as_array().unwrap().len(), want);
+        let ids: Vec<_> = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids.contains(&"text-embedding-3-small"), enabled);
+    }
+}

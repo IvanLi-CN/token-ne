@@ -77,12 +77,12 @@
 
 ### REQ-LIVE-006
 
-- Core MUST 从请求中采集可选 `prompt_cache_key`，使用量事实一并落库；该字段 MUST 只作为元数据，用于 **Live conversation** 聚合与会话亲和键，MUST NOT 携带或推导正文。
+- Core MUST 从请求中采集可选 `prompt_cache_key`；显式键均无有效值时 MUST 回退请求头 `x-session-id`。使用量事实一并落库；该字段 MUST 只作为元数据，用于 **Live conversation** 聚合与会话亲和键，MUST NOT 携带或推导正文。
 - Core MUST 去除首尾空白、把空字符串归一化为 `null`、把超过 256 字符的值截断到 256 字符；同一归一化值用于 **Live conversation** 与 **Affinity key**。控制面 MUST NOT 仅因该字段拒绝整条用量事件，也 MUST NOT 让它参与费用或权限计算。
-- **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；缺失或归一化为空的 key 的请求 MUST NOT 进入 `live.conversations` 会话列表，也 MUST NOT 被合并。这些单请求仍通过 `live.active` 与 `live.records` 展示。
+- **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；显式键与 `x-session-id` 均缺失或归一化为空的请求 MUST NOT 进入 `live.conversations` 会话列表，也 MUST NOT 被合并。这些单请求仍通过 `live.active` 与 `live.records` 展示。
 - **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；实时页 MUST NOT 提供独立会话历史页。
 - 会话聚合 MUST NOT 跨越下游 Key，MUST NOT 把不同 `prompt_cache_key` 合并。
-- Inputs: 请求字段、用量事件、`downstream_key_id`。
+- Inputs: 请求字段、`x-session-id`、用量事件、`downstream_key_id`。
 - Outputs: 只包含真实 key 的实时会话卡片；单请求只出现在在途与记录视图。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
@@ -113,7 +113,7 @@
 - 列表 MUST 支持模型、解析后模型、上游、状态、下游 Key、来源筛选；筛选变化 MUST 立即重新订阅或重新查询。
 - 点击记录 MUST 打开详情抽屉，显示端点、请求/解析/上游模型、上游、尝试次数、TTFT、总耗时、上游 TTFB、token 维度、费用、结果分类、错误分类/码、状态码改写、字节数与出站方式。
 - 详情 MUST NOT 显示请求/响应正文或请求头；MUST 提供跳转到“请求”页的入口。
-- 实时记录区 MUST 提供记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致。
+- 实时记录区 MUST 提供记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致，样式遵循 `../../../DESIGN.md` 的趋势图几何。
 - Inputs: 用量终态事件、请求明细接口、筛选条件。
 - Outputs: 可暂停的实时列表与元数据详情。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -430,7 +430,11 @@
 
 ## Visual Evidence
 
-- None
+- ![活动图（深色，台阶线与水平网格）](./assets/chart-activity-dark.png)
+- ![活动图（浅色）](./assets/chart-activity-light.png)
+- ![活动图网络模式（深色，双线无填充）](./assets/chart-network-dark.png)
+- ![记录区迷你趋势（深色，Token 指标）](./assets/chart-records-dark.png)
+- ![记录区迷你趋势（浅色，请求量指标）](./assets/chart-records-light.png)
 
 ## References
 

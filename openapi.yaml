@@ -4105,6 +4105,9 @@ components:
           type: [string, "null"]
         code:
           type: [string, "null"]
+        feature:
+          type: string
+          description: 功能门禁拒绝时给出被关闭的功能 key。
     LoginRequest:
       type: object
       required: [username, password]
@@ -4319,7 +4322,7 @@ components:
             $ref: "#/components/schemas/Feature"
     Feature:
       type: object
-      required: [key, name, description, enabled, source, revision, default_enabled]
+      required: [key, name, description, lifecycle, control, value, default_value, source, revision]
       properties:
         key:
           type: string
@@ -4328,8 +4331,29 @@ components:
           type: string
         description:
           type: string
+        lifecycle:
+          type: string
+          enum: [standard, experimental]
+        control:
+          type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [toggle, select, number]
+            options:
+              type: array
+              items:
+                type: string
+            min:
+              type: number
+            max:
+              type: number
+        value: {}
+        default_value: {}
         enabled:
           type: boolean
+          description: toggle 控件的兼容投影
         source:
           type: string
           enum: [database, default]
@@ -4338,14 +4362,28 @@ components:
           minimum: 0
         default_enabled:
           type: boolean
+          description: toggle 控件的兼容投影
+        owner:
+          type: string
+        exit_criteria:
+          type: string
+        remove_after:
+          type: string
+          format: date
         local_surface:
           type: string
     FeatureUpdateInput:
       type: object
-      required: [enabled, expected_revision]
+      required: [expected_revision]
+      oneOf:
+        - required: [value]
+        - required: [enabled]
       properties:
+        value:
+          type: [boolean, string, number]
         enabled:
           type: boolean
+          description: toggle 控件的旧客户端兼容写法
         expected_revision:
           type: integer
           minimum: 0
@@ -4423,13 +4461,16 @@ components:
           type: [number, "null"]
     ModelAdmin:
       type: object
-      required: [model_id, enabled, created_at, updated_at, billing, billing_state]
+      required: [model_id, enabled, kind, created_at, updated_at, billing, billing_state]
       properties:
         model_id:
           type: string
           maxLength: 256
         enabled:
           type: boolean
+        kind:
+          type: string
+          enum: [chat, image]
         shutdown_date:
           type: [string, "null"]
           format: date
@@ -4455,6 +4496,10 @@ components:
         enabled:
           type: boolean
           default: true
+        kind:
+          type: string
+          enum: [chat, image]
+          default: chat
         shutdown_date:
           type: [string, "null"]
           format: date
@@ -4465,6 +4510,9 @@ components:
       properties:
         enabled:
           type: boolean
+        kind:
+          type: string
+          enum: [chat, image]
         shutdown_date:
           type: [string, "null"]
           format: date
@@ -6048,7 +6096,7 @@ components:
           description: 用量事件来源。`gateway` 表示网关实时上报；历史导入为 `<source-prefix>-<源标识>`（例如 `codex-monitor-proxy`）。
         prompt_cache_key:
           type: [string, "null"]
-          description: 下游请求携带的缓存提示键，用于实时会话聚合与会话亲和键；去除首尾空白、空串归一化为 null、超长截断 256 字符；不是正文。
+          description: 下游请求携带的缓存提示键，用于实时会话聚合与会话亲和键；显式键缺失时回退请求头 x-session-id；去除首尾空白、空串归一化为 null、超长截断 256 字符；不是正文。
         affinity_source:
           type: [string, "null"]
           enum: [fresh, exact, manual, fault_failover, temporary_failover, disabled, null]

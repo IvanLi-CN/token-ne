@@ -785,7 +785,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     let config = &auth.snapshot.config;
     // 能力关闭时必须在读取/解析请求体前拒绝，也不能进入上游选择。
     if !config.features.images {
-        return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        return feature_disabled("images.generate");
     }
     let generations = req.uri().path() == "/v1/images/generations";
     let (parts, body) = req.into_parts();
@@ -936,6 +936,16 @@ pub fn api_error_with_type(status: StatusCode, kind: &str, code: &str) -> Respon
         Json(
             json!({"error":{"message":code.replace('_'," "),"type":kind,"param":null,"code":code}}),
         ),
+    )
+        .into_response()
+}
+
+/// Stable product-gate refusal. The capability key lets clients distinguish a
+/// disabled feature from an invalid request without parsing prose.
+pub fn feature_disabled(feature: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"error":{"message":"feature disabled","type":"permission_error","param":null,"code":"feature_disabled","feature":feature}})),
     )
         .into_response()
 }

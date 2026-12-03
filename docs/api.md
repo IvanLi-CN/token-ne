@@ -149,7 +149,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 ## 模型与用量归因
 
 - 第二期用量事实同时保留 `requested_model`、`resolved_model`、`upstream_model`、`upstream_id`、`price_revision_id`，以及产生终态那一次尝试的 `egress_mode` 和 `egress_proxy_id`。
-- 用量事实同时保留可选 `prompt_cache_key`，用于实时会话聚合与会话亲和键；去除首尾空白、空串归一化为 `null`、超长截断到 256 字符。它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
+- 用量事实同时保留可选 `prompt_cache_key`，用于实时会话聚合与会话亲和键；显式 `prompt_cache_key`/`sticky_key` 缺失时回退请求头 `x-session-id`，去除首尾空白、空串归一化为 `null`、超长截断到 256 字符。它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
 - 用量事实保留可选 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；`affinity_upstream_id` 是首次尝试的绑定目标，不是终态上游。字段全空表示功能开启时无亲和键、请求端点不参与亲和（images/embeddings）或旧核心事件；功能关闭时 chat/responses 为 `disabled`。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 缺失或已不在当前配置中时，费用模型归属回退 `requested_model` 并告警；不得因此丢弃事件。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。

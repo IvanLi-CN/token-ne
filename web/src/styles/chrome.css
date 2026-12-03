@@ -1,0 +1,342 @@
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.page-heading {
+  min-width: 0;
+}
+.page-eyebrow {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 7px;
+  font-weight: 500;
+}
+.page-heading p {
+  color: var(--muted);
+  line-height: 1.7;
+  margin-top: 8px;
+  max-width: 72ch;
+  text-wrap: pretty;
+}
+.page-heading h1,
+.panel-heading h2 {
+  text-wrap: balance;
+}
+.page-actions {
+  flex-shrink: 0;
+}
+.surface-card {
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  background: var(--card-bg);
+  border-radius: var(--radius-card);
+  box-shadow: 0 10px 24px #18294309;
+}
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  padding: 20px 24px;
+}
+/* The action stays beside the title and only the copy shrinks, so a long
+   description never pushes the button onto its own row. The basis stays `auto`:
+   a fixed 20rem basis reserves 320px for the copy and makes the heading wrap
+   earlier than before, which is the opposite of the intent. Scoped to a
+   two-child heading: a heading with a single child owns the whole row. */
+.panel-heading > :first-child:not(:only-child) {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.panel-heading > :last-child:not(:only-child) {
+  flex: 0 1 auto;
+  margin-left: auto;
+  min-width: 0;
+}
+.panel-heading p {
+  margin-top: 5px;
+  line-height: 1.6;
+  font-size: 13px;
+  max-width: 72ch;
+  text-wrap: pretty;
+}
+.panel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.range-control {
+  padding: 4px;
+  gap: 6px;
+}
+.range-control button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  max-width: 128px;
+  padding: 0 14px;
+  font-size: 12px;
+  border-radius: var(--radius-pill);
+}
+.range-control .segmented-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.summary-body {
+  display: grid;
+  grid-template-columns: minmax(210px, 0.8fr) minmax(0, 2fr);
+  gap: 28px;
+  padding: 4px 24px 28px;
+}
+.summary-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 0;
+}
+.section-label {
+  color: var(--muted);
+  font-size: 13px;
+}
+.summary-value {
+  font-size: 52px;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--fg);
+}
+.summary-readout p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.8;
+  max-width: 30ch;
+}
+.activity-empty {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  border: 1px solid var(--border-quiet);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-raised) 45%, transparent);
+  padding: 24px;
+}
+.activity-empty svg {
+  color: var(--primary);
+  opacity: 0.7;
+}
+.activity-empty p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.8;
+}
+.stats-strip {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  border-top: 1px solid var(--border-quiet);
+  padding: 20px 12px;
+  background: color-mix(in srgb, var(--surface-raised) 30%, transparent);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+.stats-strip > div {
+  flex: 1;
+  padding: 0 20px;
+  border-right: 1px solid var(--border-quiet);
+}
+.stats-strip > div:last-child {
+  border: none;
+}
+.stats-strip dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.stats-strip dd {
+  margin: 9px 0 0;
+  font-size: 22px;
+}
+.stats-strip dd span {
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: 8px;
+  white-space: nowrap;
+}
+/* Data colour roles: a hue marks a metric family or a category; prose stays
+   ink. Status still carries text, so colour is never the only signal. */
+.series-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.stats-strip.stats-strip-tinted {
+  gap: 8px;
+  padding: 12px;
+  border-top: 0;
+}
+.stats-strip.stats-strip-tinted > div {
+  border-right: 0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--stat-color, var(--primary)) var(--stat-tint), transparent);
+}
+.stats-strip-tinted > div::before {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 3px;
+  margin-bottom: 10px;
+  border-radius: 2px;
+  background: var(--stat-color, var(--primary));
+}
+/* 12px labels on a tinted cell: strengthen the ink to stay above AA. */
+.stats-strip-tinted dt {
+  color: color-mix(in srgb, var(--fg) 25%, var(--muted));
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.badge-warning {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--warning) 22%, var(--border));
+}
+.badge-error {
+  color: var(--error);
+}
+.badge-success {
+  color: var(--success);
+}
+.system-footer {
+  width: 100%;
+  max-width: 1660px;
+  margin: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 32px;
+  border-top: 1px solid var(--border-quiet);
+  color: var(--muted);
+  font-size: 12px;
+}
+.system-footer > span:first-child {
+  margin-right: auto;
+}
+.logout-error,
+.field-error {
+  color: var(--error);
+}
+.field-error ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+.field-error li {
+  margin-top: 2px;
+}
+.field-error code {
+  font-family: var(--mono);
+}
+.logout-error {
+  padding: 12px 24px;
+}
+.input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  padding: 10px 12px;
+}
+.input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.input::placeholder {
+  color: var(--muted);
+}
+/* Existing pages opt into rounded-xl; controls still use the system radius. */
+.input.rounded-xl,
+.button.rounded-xl {
+  border-radius: var(--radius-control);
+}
+.login-layout {
+  display: grid;
+  place-items: center;
+  padding: 48px 20px;
+}
+.login-container {
+  width: min(100%, 420px);
+}
+.wordmark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.login-panel {
+  padding: 32px;
+}
+.login-panel h1 {
+  font-size: 24px;
+  margin-bottom: 8px;
+}
+.login-panel > p {
+  line-height: 1.7;
+}
+.login-panel form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin-top: 28px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.field label {
+  font-size: 13px;
+  font-weight: 500;
+}
+.login-panel form > .button {
+  width: 100%;
+  min-height: 44px;
+}
+.login-footnote {
+  margin-top: 24px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}

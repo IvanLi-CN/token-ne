@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/caddy"
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/cores"
+	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/httpapi"
 	"github.com/IvanLi-CN/token-ne/server/internal/live"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
@@ -79,6 +81,16 @@ func main() {
 		slog.Error("admin bootstrap failed")
 		os.Exit(1)
 	}
+	if _, registered := features.Lookup(features.ImagesGenerate); registered {
+		imageSeed, _ := json.Marshal(cfg.ImageGeneration)
+		if err := repo.SeedFeatureState(startup, features.ImagesGenerate, imageSeed); err != nil {
+			slog.Error("image feature seed failed", "error", err)
+			os.Exit(1)
+		}
+		if cfg.ImageGeneration {
+			slog.Warn("IMAGE_GENERATION_ENABLED only seeds images.generate when no stored value exists; use the feature center afterwards")
+		}
+	}
 	if err := repo.BackfillEgressNodeKeys(startup, cfg.MasterKey); err != nil {
 		slog.Error("egress node key backfill failed", "error", err)
 		os.Exit(1)
@@ -138,8 +150,8 @@ func main() {
 	snapshots := &cores.Snapshots{DB: repo.Pool, Master: cfg.MasterKey, Token: controlToken,
 		SigningKey: os.Getenv("CORE_CONFIG_SIGNING_KEY"), SignatureMode: os.Getenv("CORE_CONFIG_SIGNATURE_MODE"),
 		BaseURL: controlURL, PolicyPath: policyPath, SpoolDir: spoolDir, StreamUsageInjection: &cfg.StreamUsageInjection,
-		ImageGeneration: cfg.ImageGeneration, ImageMaxRequestBodyBytes: cfg.ImageMaxRequestBodyBytes,
-		ImageFirstByteTimeoutMS: cfg.ImageFirstByteTimeoutMS, ImageIdleTimeoutMS: cfg.ImageIdleTimeoutMS,
+		ImageMaxRequestBodyBytes: cfg.ImageMaxRequestBodyBytes,
+		ImageFirstByteTimeoutMS:  cfg.ImageFirstByteTimeoutMS, ImageIdleTimeoutMS: cfg.ImageIdleTimeoutMS,
 		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes}
 	runtime := &cores.Runtime{DB: repo, Config: snapshots, Peer: peer, Docker: docker, Caddy: proxy, Metrics: registry,
 		Project: os.Getenv("COMPOSE_PROJECT_NAME"), Networks: splitNetworks(os.Getenv("CORE_NETWORKS")),

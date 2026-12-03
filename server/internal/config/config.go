@@ -55,8 +55,8 @@ type Config struct {
 
 	AuthEnv              AuthEnvSet
 	StreamUsageInjection bool
-	// ImageGeneration enables the Images API. Cores that do not declare the
-	// images capability are kept out of traffic while this is on.
+	// ImageGeneration seeds the images.generate feature when no stored value
+	// exists. Afterwards the feature center is the only authority.
 	ImageGeneration            bool
 	ImageMaxRequestBodyBytes   int64
 	ImageFirstByteTimeoutMS    int64

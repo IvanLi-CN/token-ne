@@ -4,7 +4,7 @@
 # It must never reach a running binary: `make server-build` replaces it, and the
 # check below fails any build that still carries it. Otherwise the server boots,
 # answers every page with "管理界面正在准备中", and looks healthy while serving no UI.
-.PHONY: web-dist hub-userscript check-placeholder server-build
+.PHONY: web-dist hub-userscript check-placeholder check-file-length server-build
 
 web-dist:
 	cd web && bun install --frozen-lockfile && bun run build
@@ -25,6 +25,9 @@ check-placeholder:
 		echo "Run 'make web-dist' before building the server, or the binary serves no UI." >&2; \
 		exit 1; \
 	fi
+
+check-file-length:
+	python3 ops/scripts/check_file_length.py
 
 server-build: hub-userscript check-placeholder
 	cd server && CGO_ENABLED=0 go build -trimpath -o api ./cmd/api

@@ -1,0 +1,73 @@
+import type { Deployment, Instance, Spool, Version } from "../../features/cores/api";
+import type { DownstreamKey } from "../../features/keys/api";
+import type { Model } from "../../features/models/api";
+import type { ProxySubscription, ProxySubscriptionRun } from "../../features/proxy/api";
+import type { RequestSummary } from "../../features/requests/api";
+import type { SystemAPIKey } from "../../features/system-api-keys/api";
+import type { ScheduledTask } from "../../features/tasks/api";
+import type { EgressProxy, Upstream } from "../../features/upstreams/api";
+import type {
+  AdminUser,
+  AuthConfig,
+  AuthSettings,
+  Feature,
+  RuntimeVersion,
+  UpstreamPolicy,
+} from "../../lib/api";
+import type { RequestCompressionAlgorithm, RequestCompressionLevel } from "../../lib/compression";
+import type { SceneId } from "../scenes";
+import type { ShareState } from "../share-state";
+
+export interface MutationRecord {
+  at: string;
+  method: string;
+  path: string;
+  label: string;
+}
+
+export interface CoresSnapshot {
+  versions: Version[];
+  instances: Instance[];
+  deployments: Deployment[];
+}
+
+export interface DemoState {
+  scene: SceneId;
+  preset: string;
+  share: ShareState;
+  /** Session gate: only the `session-expired` scene boots closed. */
+  authenticated: boolean;
+  admin: AdminUser;
+  version: RuntimeVersion;
+  authConfig: AuthConfig;
+  authSettings: AuthSettings;
+  features: Feature[];
+  dataPlane: {
+    stream_usage_injection: boolean;
+    default_request_compression_algorithm: RequestCompressionAlgorithm;
+    default_request_compression_level: RequestCompressionLevel;
+  };
+  models: Model[];
+  upstreams: Upstream[];
+  egressProxies: EgressProxy[];
+  /** 每个档案的凭据身份令牌；明文从不进入列表投影。 */
+  egressCredentialTokens: Record<string, unknown>;
+  proxySubscriptions: ProxySubscription[];
+  /** Full URLs stay in memory; the list projection is domain-masked. */
+  proxySubscriptionURLs: Record<string, string>;
+  proxyRuns: Record<string, ProxySubscriptionRun[]>;
+  scheduledTasks: ScheduledTask[];
+  scheduledTaskRuns: ProxySubscriptionRun[];
+  policies: UpstreamPolicy[];
+  keys: DownstreamKey[];
+  systemAPIKeys: SystemAPIKey[];
+  cores: CoresSnapshot;
+  spool: Spool[];
+  requests: RequestSummary[];
+  mutations: MutationRecord[];
+  bootAt: number;
+  /** Monotonic counter behind create-time ids: a delete never frees an id. */
+  nextFixtureSequence: number;
+  /** Incremented whenever fixture data is rebuilt; affinity mock memory resets with it. */
+  dataVersion: number;
+}
