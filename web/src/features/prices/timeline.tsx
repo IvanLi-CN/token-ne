@@ -398,8 +398,8 @@ function TimelineStrip({
             style={{
               left: `${left}%`,
               width: `${width}%`,
-              borderColor: `var(--c${(order % 6) + 1})`,
-              backgroundColor: `color-mix(in srgb, var(--c${(order % 6) + 1}) 32%, var(--surface))`,
+              borderColor: `var(--series-${(order % 5) + 1})`,
+              backgroundColor: `color-mix(in srgb, var(--series-${(order % 5) + 1}) 32%, var(--surface))`,
               outline: selected === index ? "2px solid var(--accent)" : undefined,
               outlineOffset: 1,
             }}
@@ -570,8 +570,16 @@ export function PriceTimelineDrawer({
     if (index < 0) return;
     const segment = next[index];
     const current = isCurrentIndex(next, index, now);
-    const min = historyMode ? windowStart : current ? now - 5 * MIN : now;
-    const max = windowEnd - MIN;
+    const previousStart = index > 0 ? ms(next[index - 1].valid_from) : null;
+    const followingStart = index + 1 < next.length ? ms(next[index + 1].valid_from) : null;
+    const min = Math.max(
+      historyMode ? windowStart : current ? now - 5 * MIN : now,
+      previousStart === null ? Number.NEGATIVE_INFINITY : previousStart + HOUR,
+    );
+    const max = Math.min(
+      windowEnd - MIN,
+      followingStart === null ? Number.POSITIVE_INFINITY : followingStart - HOUR,
+    );
     if (max <= min) return;
     const snapped = snapLocalHour(value);
     const minHour = snapLocalHour(min);
@@ -665,10 +673,21 @@ export function PriceTimelineDrawer({
       const raw = ms(patch.valid_from);
       if (raw === null) return;
       const current = isCurrentIndex(segments, selected, now);
-      const min = historyMode ? windowStart : current ? now - 5 * MIN : now;
+      const previousStart = selected > 0 ? ms(segments[selected - 1].valid_from) : null;
+      const followingStart =
+        selected + 1 < segments.length ? ms(segments[selected + 1].valid_from) : null;
+      const min = Math.max(
+        historyMode ? windowStart : current ? now - 5 * MIN : now,
+        previousStart === null ? Number.NEGATIVE_INFINITY : previousStart + HOUR,
+      );
+      const max = Math.min(
+        windowEnd - MIN,
+        followingStart === null ? Number.POSITIVE_INFINITY : followingStart - HOUR,
+      );
+      if (max <= min) return;
       const snapped = snapLocalHour(raw);
-      if (snapped < min) return;
-      normalized = { ...patch, valid_from: iso(snapped) };
+      const clamped = Math.min(Math.max(snapped, min), max);
+      normalized = { ...patch, valid_from: iso(clamped) };
     }
     const next = segments.map(cloneSegment);
     const uid = next[selected].uid;

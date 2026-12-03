@@ -45,9 +45,6 @@ create table price_timeline_segments (
   check (valid_to is null or valid_to > valid_from)
 );
 
-create index price_timeline_segments_lookup
-  on price_timeline_segments (timeline_id, version, valid_from);
-
 -- The current segment is used by compatibility readers and by the Web list.
 -- The unique constraint makes a corrupt duplicate visible during the write.
 create unique index price_timeline_segments_start
@@ -182,6 +179,23 @@ insert into price_timeline_segments(id, timeline_id, version, valid_from, valid_
 select gen_random_uuid(), timeline_id, 1, created_at, valid_to, revision_id
 from bounded
 where valid_to is null or valid_to > created_at;
+
+-- Lock is profile metadata. Older writers appended revisions on lock changes,
+-- so normalize legacy per-revision flags to the latest known profile lock.
+update price_revisions r
+set locked = (
+  select r2.locked
+  from price_revisions r2
+  where r2.model_id = r.model_id
+    and r2.upstream_id is not distinct from r.upstream_id
+  order by r2.created_at desc, r2.id desc
+  limit 1
+)
+where exists (
+  select 1 from price_timelines t
+  where t.model_id = r.model_id
+    and t.upstream_id is not distinct from r.upstream_id
+);
 
 -- +goose Down
 drop table if exists pricing_recalc_segments;

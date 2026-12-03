@@ -239,8 +239,8 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 		lockChanged := m.BillingLocked != nil && desiredLocked != baselineLocked
 		changed := priceChanged || lockChanged
 		gateLocked := baselineLocked
-		if current != nil && compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom) {
-			gateLocked = compatLocked
+		if compatLocked && (current == nil || (compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom))) {
+			gateLocked = true
 		}
 		if gateLocked && changed && !boolean(m.ConfirmLocked) {
 			return Model{}, ErrPriceProfileLocked
@@ -462,11 +462,13 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		priceChanged := !baselineFound || !sameBilling(baselineBilling, b) || (currentSeg == nil && (compatErr != nil || locked == baselineLocked))
 		lockChanged := baselineFound && baselineLocked != locked
 		changed := priceChanged || lockChanged
-		gateLocked := baselineLocked
+		gateLocked := baselineLocked || (compatErr == nil && compatLocked)
 		if compatErr == nil && found && currentSeg != nil && compatRevision != currentSeg.PriceRevisionID && compatUpdated.After(currentSeg.ValidFrom) {
 			// A legacy writer made the compatibility row newer than the timeline.
 			// Enforce the lock the read paths display, not the older segment.
-			gateLocked = compatLocked
+			if compatLocked {
+				gateLocked = true
+			}
 		}
 		if gateLocked && changed && !confirm {
 			return ErrPriceProfileLocked

@@ -390,6 +390,15 @@ func applyTimelineLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstr
 	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, mergeTimelineSegments(raw), now)
 }
 
+// normalizeTimelineLock makes the current version's revision lock flags match
+// the profile-level lock without creating a new revision.
+func normalizeTimelineLock(ctx context.Context, tx pgx.Tx, timelineID string, version int64, locked bool) error {
+	_, err := tx.Exec(ctx, `update price_revisions r set locked=$2
+where r.id in (select price_revision_id from price_timeline_segments where timeline_id=$1 and version=$3)`,
+		timelineID, locked, version)
+	return normalize(err)
+}
+
 // applyProfileLockOnly applies the profile-level lock to every revision in the
 // current timeline without publishing a new version.
 func applyProfileLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, locked bool, now time.Time) error {
@@ -584,6 +593,12 @@ where model_id=$1 and upstream_id is null for update`, modelID).Scan(&timelineID
 	raw, err := readTimelineSegments(ctx, tx, timelineID, current)
 	if err != nil {
 		return "", err
+	}
+	if err := normalizeTimelineLock(ctx, tx, timelineID, current, locked); err != nil {
+		return "", err
+	}
+	for i := range raw {
+		raw[i].Locked = locked
 	}
 	next := []TimelineSegmentInput{}
 	for _, seg := range raw {
@@ -897,6 +912,16 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		if lockedChanged && !confirm {
 			return ErrPriceProfileLocked
 		}
+		if len(segs) > 0 {
+			profileLocked := segs[0].Locked
+			if err := normalizeTimelineLock(ctx, tx, timelineID, current, profileLocked); err != nil {
+				return err
+			}
+			for i := range raw {
+				raw[i].Locked = profileLocked
+			}
+			cur = mergeTimelineSegments(raw)
+		}
 		if !confirmHistory {
 			// Historical segments and the part of the current segment before now
 			// cannot be rewritten. The current segment may only be truncated at or
@@ -912,7 +937,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				}
 				known := false
 				for _, old := range cur {
-					if !next.ValidFrom.Equal(old.ValidFrom) || !sameBilling(next.Billing, old.Billing) || next.Locked != old.Locked {
+					if !next.ValidFrom.Equal(old.ValidFrom) || !sameBilling(next.Billing, old.Billing) {
 						continue
 					}
 					if old.ValidTo == nil || old.ValidTo.After(now) {
@@ -936,7 +961,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 					found := false
 					for _, next := range segs {
 						if next.ValidFrom.Equal(old.ValidFrom) && next.ValidTo != nil && old.ValidTo != nil &&
-							next.ValidTo.Equal(*old.ValidTo) && sameBilling(next.Billing, old.Billing) && next.Locked == old.Locked {
+							next.ValidTo.Equal(*old.ValidTo) && sameBilling(next.Billing, old.Billing) {
 							found = true
 							break
 						}
@@ -950,7 +975,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				// may move, and it may not end before now.
 				found := false
 				for _, next := range segs {
-					if !next.ValidFrom.Equal(old.ValidFrom) || !sameBilling(next.Billing, old.Billing) || next.Locked != old.Locked {
+					if !next.ValidFrom.Equal(old.ValidFrom) || !sameBilling(next.Billing, old.Billing) {
 						continue
 					}
 					if next.ValidTo != nil && next.ValidTo.Before(now.Add(-timelineEditTolerance)) {
@@ -1044,6 +1069,12 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 	currentSeg := findCovering(raw, now)
 	if currentSeg != nil && currentSeg.Locked && (!sameBilling(currentSeg.Billing, b) || currentSeg.Locked != locked) && !confirm {
 		return ErrPriceProfileLocked
+	}
+	if err := normalizeTimelineLock(ctx, tx, timelineID, current, locked); err != nil {
+		return err
+	}
+	for i := range raw {
+		raw[i].Locked = locked
 	}
 	if currentSeg != nil && sameBilling(currentSeg.Billing, b) && currentSeg.Locked == locked {
 		// No price change. Ensure the compatibility row exists for a new
@@ -1238,6 +1269,12 @@ func appendRevisionTimeline(ctx context.Context, tx pgx.Tx, modelID string, upst
 	raw, err := readTimelineSegments(ctx, tx, timelineID, current)
 	if err != nil {
 		return err
+	}
+	if err := normalizeTimelineLock(ctx, tx, timelineID, current, locked); err != nil {
+		return err
+	}
+	for i := range raw {
+		raw[i].Locked = locked
 	}
 	next, err := validateTimelineInputs(immediateInputs(raw, now, b, locked), now)
 	if err != nil {

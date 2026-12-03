@@ -5475,7 +5475,7 @@ components:
           uniqueItems: true
           items:
             type: string
-      description: 控制面要求每个被选中的非安全报价都出现在 `reviewed_quote_ids` 中，且该列表必须是 `quote_ids` 的子集；任一目标的当前修订与报价基线不一致就整批拒绝。`force_locked` 只单独确认锁定档案，不代替逐项审核。应用事务先锁定批次行和全部目标行，成功后追加本批 `price_revision_ids`、更新 `applied_at`，不覆盖之前的批次结果；拒绝时批次保持 `ready`。
+      description: 控制面要求每个被选中的非安全报价都出现在 `reviewed_quote_ids` 中，且该列表必须是 `quote_ids` 的子集；应用事务锁定批次、目标档案和对应时间轴版本后，重检 `base_timeline_version`、`base_price_revision_id` 与目标存在性/空洞状态，任一变化就整批拒绝。`force_locked` 只单独确认锁定档案，不代替逐项审核。成功后按报价切分或追加区段、创建或复用修订，记录 `applied_quote_ids`、追加本批 `price_revision_ids`、更新 `applied_at` 并入队重算；相同价格的无操作只记录应用结果。拒绝时批次保持 `ready`，不覆盖之前的应用结果。
     PriceSourceCatalog:
       type: object
       required: [source_id, fetched_at, vendors, data]

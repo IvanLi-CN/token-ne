@@ -1224,7 +1224,23 @@ export function modelReferences(state: DemoState, id: string): number {
 }
 
 export function removeModel(state: DemoState, id: string): boolean {
-  if (!state.models.some((model) => model.model_id === id)) return false;
+  const model = state.models.find((row) => row.model_id === id);
+  if (!model) return false;
+  if (!state.timelines[id]) {
+    const current = model.current_price ?? null;
+    state.timelines[id] = {
+      id: `${fixturePrefix}-timeline-${id}`,
+      model_id: id,
+      upstream_id: null,
+      scope: "global",
+      version: model.timeline_version ?? 1,
+      pricing_version: model.billing_state?.pricing_version ?? 1,
+      segments: current ? [current] : [],
+      current,
+      next_change: model.next_change ?? null,
+      pricing_gap: model.pricing_gap ?? !current,
+    };
+  }
   state.models = state.models.filter((model) => model.model_id !== id);
   // Timelines outlive their model so delayed usage and re-creation keep history.
   return true;

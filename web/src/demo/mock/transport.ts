@@ -772,12 +772,15 @@ const routes: Route[] = [
         } as typeof timeline;
         state.timelines[id] = nextTimeline;
         model.current_price = current as typeof model.current_price;
+        const updatedAt = new Date().toISOString();
+        model.updated_at = updatedAt;
         model.billing_state = model.billing_state
           ? {
               ...model.billing_state,
               locked:
                 current?.locked ??
                 (sorted.length > 0 ? Boolean(sorted[0].locked) : model.billing_state.locked),
+              updated_at: updatedAt,
             }
           : model.billing_state;
         return { response: json(nextTimeline), label: `更新时间轴锁定状态 ${id}` };

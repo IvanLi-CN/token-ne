@@ -112,10 +112,10 @@ func (p priceTimelineAPI) putUpstream(w http.ResponseWriter, r *http.Request) {
 
 func (p priceTimelineAPI) put(w http.ResponseWriter, r *http.Request, modelID string, upstreamID *string) {
 	type segmentInput struct {
-		ValidFrom time.Time     `json:"valid_from"`
-		ValidTo   *time.Time    `json:"valid_to"`
-		Locked    *bool         `json:"locked"`
-		Billing   store.Billing `json:"billing"`
+		ValidFrom time.Time  `json:"valid_from"`
+		ValidTo   *time.Time `json:"valid_to"`
+		Locked    *bool      `json:"locked"`
+		store.Billing
 	}
 	var in struct {
 		ExpectedVersion int64          `json:"expected_version"`

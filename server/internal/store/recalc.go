@@ -223,6 +223,19 @@ returning j.id,j.force,j.from_at`, modelID)
 					return "", err
 				}
 			}
+			var runningForce bool
+			var runningFrom *time.Time
+			if err := tx.QueryRow(ctx, `select coalesce(bool_or(j.force),false),min(j.from_at)
+from pricing_recalc_jobs j join pricing_recalc_batches b on b.id=j.batch_id
+where b.origin='auto' and j.model_id=$1 and j.status='running'`, modelID).Scan(&runningForce, &runningFrom); err != nil {
+				return "", normalize(err)
+			}
+			if runningForce {
+				jobForce = true
+			}
+			if runningFrom != nil && (jobFrom == nil || runningFrom.Before(*jobFrom)) {
+				jobFrom = runningFrom
+			}
 			if jobForce != force || (jobFrom != nil && (from == nil || jobFrom.Before(*from))) {
 				if _, err := tx.Exec(ctx, `update pricing_recalc_batches set force=$2,from_at=$3,updated_at=now() where id=$1`, batchID, jobForce, jobFrom); err != nil {
 					return "", normalize(err)
@@ -408,8 +421,15 @@ where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID)
 			return normalize(err)
 		}
 		if tag.RowsAffected() == 0 {
-			out, err = readRecalcBatch(ctx, tx, batchID)
-			return err
+			var active bool
+			if err := tx.QueryRow(ctx, `select exists(select 1 from pricing_recalc_jobs where batch_id=$1 and status in ('queued','running'))`, batchID).Scan(&active); err != nil {
+				return normalize(err)
+			}
+			if active {
+				out, err = readRecalcBatch(ctx, tx, batchID)
+				return err
+			}
+			return ErrRecalcTerminal
 		}
 		if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='queued',updated_at=now() where id=$1`, batchID); err != nil {
 			return normalize(err)
