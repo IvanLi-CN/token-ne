@@ -267,6 +267,8 @@ order by j.created_at desc limit 1`, modelID).Scan(&coalescedForce, &coalescedFr
 	if !coalescedForce {
 		t.Fatal("coalescing a forced recalc with a normal save dropped force")
 	}
+	if coalescedFrom != nil {
+		t.Fatalf("unbounded normal save inherited a narrowed recalc from = %v", coalescedFrom)
 	}
 }
 
