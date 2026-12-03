@@ -54,3 +54,27 @@ func TestDeriveStartOnlySegmentsPreservesFinalExplicitEnd(t *testing.T) {
 		t.Fatalf("explicit final end lost: %+v", out)
 	}
 }
+
+func TestSplitReusableSegmentPreservesRawRevisionBoundaries(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mid := start.Add(time.Hour)
+	end := start.Add(2 * time.Hour)
+	billing := Billing{Input: ptr(1.0)}
+	existing := []TimelineSegment{
+		{ValidFrom: start, ValidTo: &mid, PriceRevisionID: "r1", Billing: billing},
+		{ValidFrom: mid, ValidTo: &end, PriceRevisionID: "r2", Billing: billing},
+	}
+	out := splitReusableSegment(TimelineSegmentInput{ValidFrom: start, ValidTo: &end, Billing: billing}, existing)
+	if len(out) != 2 {
+		t.Fatalf("split = %+v, want two raw intervals", out)
+	}
+	if out[0].ValidTo == nil || !out[0].ValidTo.Equal(mid) || !out[1].ValidFrom.Equal(mid) {
+		t.Fatalf("split boundaries = %+v", out)
+	}
+
+	changed := billing
+	changed.Output = ptr(2.0)
+	if got := splitReusableSegment(TimelineSegmentInput{ValidFrom: start, ValidTo: &end, Billing: changed}, existing); len(got) != 1 {
+		t.Fatalf("changed billing split = %+v, want one interval", got)
+	}
+}
