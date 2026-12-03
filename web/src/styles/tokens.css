@@ -1,0 +1,333 @@
+/* Registered so a theme switch interpolates every surface token instead of
+   snapping, and so all components share one curve. */
+@property --surface {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #eaf2f8;
+}
+@property --surface-raised {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ddeaf4;
+}
+@property --panel {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f8fbfd;
+}
+@property --fg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10202c;
+}
+@property --muted {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #55697a;
+}
+@property --border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c8dbe9;
+}
+@property --border-quiet {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #dbe8f2;
+}
+@property --control-border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #8098a9;
+}
+@property --primary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0b5a84;
+}
+@property --primary-soft {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #d6eaf8;
+}
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c24e2c;
+}
+@property --warning {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #88620a;
+}
+@property --error {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #b02a2a;
+}
+@property --success {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #17705e;
+}
+@property --fill {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0b5a84;
+}
+@property --tooltip-bg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10202c;
+}
+@property --tooltip-fg {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f2f8fd;
+}
+@property --tooltip-border {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #2c4457;
+}
+@property --series-1 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0b5a84;
+}
+@property --series-2 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0f7a63;
+}
+@property --series-3 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a06f00;
+}
+@property --series-4 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c24e2c;
+}
+@property --series-5 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #3a5fa8;
+}
+@property --stat-tint {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 9%;
+}
+
+:root {
+  color-scheme: light;
+  --surface: #eaf2f8;
+  --surface-raised: #ddeaf4;
+  --panel: #f8fbfd;
+  --fg: #10202c;
+  --muted: #55697a;
+  --border: #c8dbe9;
+  --border-quiet: #dbe8f2;
+  --control-border: #8098a9;
+  --card-bg: color-mix(in srgb, var(--surface) 88%, var(--surface-raised));
+  --primary: #0b5a84;
+  --primary-soft: #d6eaf8;
+  --accent: #c24e2c;
+  --warning: #88620a;
+  --error: #b02a2a;
+  --success: #256b2b;
+  --on-fill: #ffffff;
+  --fill: #0b5a84;
+  --danger-fill: #b83a33;
+  --accent-fill: #b3472a;
+  /* Five data hues: metric families and categories, never prose. */
+  --series-1: #0b5a84;
+  --series-2: #0f7a63;
+  --series-3: #a06f00;
+  --series-4: #c24e2c;
+  --series-5: #3a5fa8;
+  /* Tooltips stay dark in both themes: a light bubble reads as a stray panel. */
+  --tooltip-bg: #10202c;
+  --tooltip-fg: #f2f8fd;
+  --tooltip-border: #2c4457;
+  --mono: "SFMono-Regular", Consolas, monospace;
+  --radius-control: 12px;
+  --radius-card: 20px;
+  --radius-pill: 999px;
+  --stat-tint: 9%;
+  --theme-switch-duration: 520ms;
+  --theme-switch-ease: cubic-bezier(0.45, 0, 0.55, 1);
+  transition-property:
+    --surface, --surface-raised, --panel, --fg, --muted, --border,
+    --border-quiet, --control-border, --primary, --primary-soft, --accent, --warning,
+    --error, --success, --fill, --tooltip-bg, --tooltip-fg, --tooltip-border,
+    --series-1, --series-2, --series-3, --series-4, --series-5, --stat-tint;
+  transition-duration: var(--theme-switch-duration);
+  transition-timing-function: var(--theme-switch-ease);
+  font-family: Inter, "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  color: var(--fg);
+  background: var(--surface);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #0a1520;
+  --surface-raised: #142231;
+  --panel: #0f1c28;
+  --fg: #e4eff8;
+  --muted: #9fb2c4;
+  --border: #2a4053;
+  --border-quiet: #213545;
+  --control-border: #5b7791;
+  --card-bg: color-mix(in srgb, var(--surface) 88%, var(--surface-raised));
+  --primary: #78c6ff;
+  --primary-soft: #16344a;
+  --accent: #ff9f7e;
+  --warning: #e8c477;
+  --error: #ff9d97;
+  --success: #84d98f;
+  --fill: #2277a8;
+  --series-1: #78c6ff;
+  --series-2: #6fd3b6;
+  --series-3: #e8c477;
+  --series-4: #ff9f7e;
+  --series-5: #9db8ff;
+  --stat-tint: 15%;
+  --tooltip-bg: #16283a;
+  --tooltip-fg: #e4eff8;
+  --tooltip-border: #2f4b62;
+}
+@theme inline {
+  --color-surface: var(--surface);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+}
+/* A component may not run its own colour transition while the theme tokens do:
+   that is what makes one card finish before another. */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition-duration: 0ms !important;
+  transition-delay: 0ms !important;
+}
+/* The blend also softens: blur peaks while the tokens cross, then resolves. */
+html.theme-switching .app-shell,
+html.theme-switching .login-layout {
+  animation: theme-switch-soften var(--theme-switch-duration) ease-in-out;
+}
+@keyframes theme-switch-soften {
+  0% {
+    filter: blur(0);
+  }
+  40% {
+    filter: blur(4px);
+  }
+  100% {
+    filter: blur(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    transition: none;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 280px;
+  font-size: 14px;
+}
+button,
+input,
+select {
+  font: inherit;
+}
+input[type="checkbox"],
+input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+}
+label:has(> input[type="checkbox"]),
+label:has(> input[type="radio"]) {
+  min-height: 24px;
+}
+button,
+a,
+input,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+a {
+  color: var(--primary);
+  text-underline-offset: 3px;
+}
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(24px, 2.2vw, 30px);
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+h2 {
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.muted {
+  color: var(--muted);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  transform: translateY(-160%);
+  padding: 12px;
+  z-index: 150;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.skip-link:focus {
+  transform: translateY(0);
+}
