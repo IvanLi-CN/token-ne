@@ -225,7 +225,10 @@ export class HubHandoff {
     }
     const origin = normalizeOrigin(this.deps.origin());
     if (!origin) {
-      this.showProblem("token-ne origin 未配置或无效。", "请在 Settings 中保存有效的 http(s) origin。");
+      this.showProblem(
+        "脚本的 token-ne 构建 origin 无效。",
+        "请从目标 token-ne 实例重新安装 HUB Companion。",
+      );
       return;
     }
     const id = handoffId();
