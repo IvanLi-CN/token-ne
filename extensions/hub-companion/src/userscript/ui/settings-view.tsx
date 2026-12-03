@@ -21,8 +21,6 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   const settingsVersion = useSettingsSnapshot(runtime);
   const status = useHubStatus(runtime);
   const entries = useDiagnostics(runtime);
-  const [originInput, setOriginInput] = useState(runtime.settings.getOrigin());
-  const [originMessage, setOriginMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [keyMessage, setKeyMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [keyBusy, setKeyBusy] = useState(false);
@@ -31,27 +29,8 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
 
-  const runtimeOrigin = runtime.settings.getOrigin();
   const systemKeyConfigured = Boolean(runtime.settings.getSystemApiKey());
   const diagnosticsEnabled = runtime.settings.diagnosticsEnabled();
-
-  const hostMismatch = (() => {
-    try {
-      return new URL(runtimeOrigin).origin !== new URL(runtime.buildOrigin).origin;
-    } catch {
-      return true;
-    }
-  })();
-
-  const saveOrigin = () => {
-    try {
-      const saved = runtime.settings.setOrigin(originInput);
-      setOriginInput(saved);
-      setOriginMessage({ ok: true, text: `已保存运行时 origin：${saved}` });
-    } catch (failure) {
-      setOriginMessage({ ok: false, text: failure instanceof Error ? failure.message : String(failure) });
-    }
-  };
 
   const persistKey = (value: string, verified: boolean) => {
     keyWriteEpoch += 1;
@@ -118,8 +97,7 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
   const copyDiagnostics = async () => {
     const text = [
       `token-ne HUB Companion v${SCRIPT_VERSION}`,
-      `build origin: ${runtime.buildOrigin}`,
-      `runtime origin: ${runtimeOrigin}`,
+      `token-ne origin: ${runtime.buildOrigin}`,
       `HUB version: ${status.version ?? "未知"}`,
       ...entries.map((entry) => `${formatTimestamp(entry.at)} [${entry.level}] ${entry.message}`),
     ].join("\n");
@@ -136,36 +114,12 @@ export function SettingsView({ runtime }: { runtime: CompanionRuntime }) {
       <div className="tnx-card tnx-section">
         <div className="tnx-title-sm">token-ne 连接</div>
         <div className="tnx-field">
-          <span className="tnx-label">构建时 origin（@connect 固定）</span>
+          <span className="tnx-label">token-ne origin（构建时固定）</span>
           <div className="tnx-mono">{runtime.buildOrigin}</div>
         </div>
-        <div className="tnx-field">
-          <label className="tnx-label" htmlFor="tnx-origin">
-            运行时 origin（只改变请求目标）
-          </label>
-          <div className="tnx-actions">
-            <input
-              id="tnx-origin"
-              className="tnx-input tnx-mono"
-              value={originInput}
-              onChange={(event) => setOriginInput(event.target.value)}
-            />
-            <button className="tnx-button" type="button" onClick={saveOrigin}>
-              保存
-            </button>
-          </div>
+        <div className="tnx-meta">
+          脚本只允许访问该 origin；切换 token-ne 地址时，请从目标实例重新安装 HUB Companion。
         </div>
-        {originMessage ? (
-          <div className={`tnx-notice ${originMessage.ok ? "tnx-success" : "tnx-error"}`} role="status">
-            {originMessage.text}
-          </div>
-        ) : null}
-        {hostMismatch ? (
-          <div className="tnx-notice tnx-warning" role="status">
-            运行时 origin 与构建时 origin 不同；脚本管理器可能阻止 GM_xmlhttpRequest。要切换
-            origin，请用目标 origin 重新构建并安装脚本。
-          </div>
-        ) : null}
       </div>
 
       <div className="tnx-card tnx-section">

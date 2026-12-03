@@ -7,7 +7,6 @@ import { toCompanionError } from "../core/errors";
 import type { HubListing } from "../core/market";
 import { sanitizeDisplayText } from "../core/schemas";
 import type { CompanionRuntime, PanelTab } from "./app";
-import { normalizeOrigin } from "./metadata";
 
 const CREATE_KEY_SELECTOR = 'button[data-tour="marketplace-channel-create-key"]';
 
@@ -171,13 +170,6 @@ export function hijackConfigProblem(runtime: CompanionRuntime): HijackProblem | 
       message: "HUB 登录会话缺失或已过期，无法创建 HUB LLM Key。",
       recovery: "请在 hub.linux.do 重新登录后刷新页面，再重试。",
       tab: "market",
-    };
-  }
-  if (!normalizeOrigin(runtime.settings.getOrigin())) {
-    return {
-      message: "token-ne origin 未配置或无效，无法创建上游。",
-      recovery: "打开 HUB Companion → Settings，填写完整的 http(s) token-ne origin。",
-      tab: "settings",
     };
   }
   if (!runtime.settings.getSystemApiKey()?.trim()) {

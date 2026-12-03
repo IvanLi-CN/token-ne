@@ -182,7 +182,7 @@ export interface CompanionRuntime {
 
 export function createRuntime(pageWindow: Window): CompanionRuntime {
   const buildOriginValue = buildOrigin();
-  const settings = new SettingsStore(gmStore, buildOriginValue);
+  const settings = new SettingsStore(gmStore);
   const diagnostics = new MemoryDiagnostics();
   const readSession = (): HubSession | null => readHubSession(pageWindow);
   const hub = new HubClient({
@@ -194,7 +194,7 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
   const status = new HubStatusStore(hub);
   const tokenne = new TokenNeClient({
     transport: gmTransport,
-    origin: settings.getOrigin,
+    origin: () => buildOriginValue,
     systemApiKey: settings.getSystemApiKey,
     diagnostics,
   });
@@ -210,8 +210,8 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
   const handoff = new HubHandoff({
     pageWindow,
     companion,
-    // Handoff may carry the HUB LLM Key prefill; never target a runtime origin
-    // that the build did not pin with @connect.
+    // Handoff may carry the HUB LLM Key prefill; it must only target the host
+    // pinned by @connect at build time.
     origin: () => buildOriginValue,
   });
 
@@ -270,6 +270,6 @@ export function createRuntime(pageWindow: Window): CompanionRuntime {
       }
       await hub.archiveKeys([keyId]);
     },
-    openInTokenNe: (path: string) => `${settings.getOrigin()}${path}`,
+    openInTokenNe: (path: string) => `${buildOriginValue}${path}`,
   };
 }

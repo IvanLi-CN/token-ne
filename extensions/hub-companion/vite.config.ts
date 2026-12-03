@@ -11,8 +11,8 @@ const scriptVersion = process.env.USCRIPT_VERSION?.trim() || pkg.version;
 /**
  * `@connect` is fixed at build time. Self-hosters build with
  * `TOKENNE_ORIGIN=https://their-host bun run build`; the default is the
- * documentation placeholder origin, and Settings warns when the runtime origin
- * host differs because the script manager will then block token-ne requests.
+ * documentation placeholder origin. The published instance rewrites this
+ * placeholder from its own PUBLIC_ORIGIN before serving the script.
  */
 const configuredOrigin = process.env.TOKENNE_ORIGIN?.trim();
 if (!configuredOrigin) {

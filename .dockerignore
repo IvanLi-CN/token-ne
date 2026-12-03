@@ -11,3 +11,5 @@ ops/state/
 *.log
 !web/dist
 !web/dist/**
+!server/internal/hubuserscript/dist
+!server/internal/hubuserscript/dist/**
