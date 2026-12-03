@@ -131,8 +131,12 @@ alter table models add column pricing_version bigint not null default 1 check (p
 -- before this migration keeps its history through the last revision and is
 -- closed immediately afterwards so future traffic falls back to global.
 insert into price_timelines(id, model_id, upstream_id, scope, current_version)
-select gen_random_uuid(), m.model_id, null, 'global', 1
-from models m;
+select gen_random_uuid(), p.model_id, null, 'global', 1
+from (
+  select model_id from models
+  union
+  select distinct model_id from price_revisions where upstream_id is null
+) p;
 
 insert into price_timelines(id, model_id, upstream_id, scope, current_version)
 select gen_random_uuid(), p.model_id, p.upstream_id, 'upstream', 1
@@ -153,7 +157,7 @@ with ordered as (
          lead(r.created_at) over (partition by t.id order by r.created_at, r.id) as next_created,
          max(r.created_at) over (partition by t.id) as last_created,
          case
-           when t.upstream_id is null then true
+           when t.upstream_id is null then exists (select 1 from models m where m.model_id = t.model_id)
            else exists (
              select 1 from model_prices mp
              where mp.model_id = t.model_id and mp.upstream_id = t.upstream_id

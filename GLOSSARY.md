@@ -205,7 +205,7 @@ _Avoid_: Price history, schedule, tariff list
 _Avoid_: Price period, validity row, tier
 
 **Unpriced gap** (未定价空洞):
-价格时间轴中没有区段覆盖的时间范围；该时点的用量费用未知（`null`），不是 `0`。首段之前不自动外推。
+有效价格档案在某个时点没有可用区段的时间范围；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时用量费用未知（`null`），不是 `0`。首段之前不自动外推。
 _Avoid_: Free period, zero price, missing tier
 
 **Price timeline version** (价格时间轴版本):

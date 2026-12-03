@@ -432,7 +432,9 @@ function TimelineStrip({
       {[...visible]
         .sort((a, b) => a.seg.uid.localeCompare(b.seg.uid))
         .map(({ seg, index }) => {
-          const blockStart = Math.max(ms(seg.valid_from) ?? windowStart, windowStart);
+          const start = ms(seg.valid_from);
+          if (start === null || start < windowStart) return null;
+          const blockStart = Math.max(start, windowStart);
           if (!allowHistory && blockStart < editableFrom) return null;
           return (
             <button

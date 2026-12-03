@@ -13,7 +13,7 @@
 
 - **Price profile**: 一个全局默认或上游作用域的价格档案，按价格时间轴生效。
 - **Price timeline** / **Price segment**: 一个价格档案的有序生效区段；区段是左闭右开的时间区间，引用一条价格修订（billing/tiers 不可变；lock 为档案级元数据）。
-- **Unpriced gap**: 没有区段覆盖的时间；该时点的费用未知（`null`），不是 `0`。
+- **Unpriced gap**: 有效价格档案没有可用区段覆盖的时间；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时费用未知（`null`），不是 `0`。
 - **Price timeline version**: 一次有效编辑产生的不可变区段集合快照；当前版本指向最新快照。
 - **Pricing version**: 模型级单调递增计数器，用于判断重算任务是否被新编辑取代。
 - **Billing model**: 选择价格时间轴的模型；`resolved_model` 非空时只认它，否则用 `requested_model`。
@@ -83,7 +83,7 @@
 ### REQ-PTL-005
 
 - `GET /api/models` MUST return the segment covering now as `billing`; when no segment covers now, the billing values MUST be unknown and `pricing_gap` MUST be true.
-- Model `billing_state` MUST include `pricing_version`, `effective_from`, `next_change_at`, and `segment_count` in addition to the current revision, source, lock, and timestamps.
+- Model `billing_state` MUST expose `pricing_version` and `segment_count`, `effective_from` when a segment covers now, and `next_change_at` when a future segment exists, in addition to the current revision, source, lock, and timestamps; gap responses omit `effective_from`.
 - `GET /api/prices` MUST return the same current-segment and next-change fields for upstream overrides.
 - The price timeline MUST be the authoritative read path for current and event-time pricing; `models.billing_revision_id` and `model_prices.price_revision_id` MUST become compatibility caches, not the source of event-time price selection.
 - Core configuration and `/internal/v1` MUST remain unchanged.

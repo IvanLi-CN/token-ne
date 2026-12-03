@@ -499,6 +499,10 @@ func readTargetRevision(ctx context.Context, tx pgx.Tx, modelID string, upstream
 where model_id=$1 and upstream_id is null for update`, modelID).Scan(&version)
 		if timelineErr == nil {
 			c.timelineVersion = &version
+			if err := tx.QueryRow(ctx, `select billing_revision_id::text from models where model_id=$1`, modelID).Scan(&c.compatRevision); err != nil {
+				return c, normalize(err)
+			}
+			c.compatExists = true
 			t, err := readTimeline(ctx, tx, modelID, nil)
 			if err != nil {
 				return c, normalize(err)
@@ -513,6 +517,22 @@ where model_id=$1 and upstream_id is null for update`, modelID).Scan(&version)
 			c.revision = t.Current.PriceRevisionID
 			c.locked = t.Current.Locked
 			c.exists = true
+			if c.compatExists && c.compatRevision != c.revision {
+				raw, err := readTimelineSegments(ctx, tx, t.ID, t.Version)
+				if err != nil {
+					return c, normalize(err)
+				}
+				found := false
+				for _, seg := range raw {
+					if seg.PriceRevisionID == c.compatRevision {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return c, ErrStalePriceQuote
+				}
+			}
 			return c, nil
 		}
 		if !errors.Is(timelineErr, pgx.ErrNoRows) {
@@ -539,6 +559,8 @@ where m.model_id=$1`, modelID).Scan(&c.billing.Input, &c.billing.Cached, &c.bill
 			return c, normalize(err)
 		}
 		c.billing.Tiers = unmarshalTiers([]byte(tiers))
+		c.compatRevision = c.revision
+		c.compatExists = true
 		c.exists = true
 		return c, nil
 	}
@@ -629,7 +651,7 @@ func appendQuotedRevision(ctx context.Context, tx pgx.Tx, sourceID string, q Pri
 		tag, err := tx.Exec(ctx, `
 update models set input_usd_per_mtok=$2,cached_input_usd_per_mtok=$3,output_usd_per_mtok=$4,
   billing_revision_id=$5,billing_revision_scope='global',updated_at=now()
-where model_id=$1`, q.ModelID, v.input, v.cached, v.output, revision)
+where model_id=$1 and billing_revision_id=$6::uuid`, q.ModelID, v.input, v.cached, v.output, revision, c.compatRevision)
 		if err != nil {
 			return "", normalize(err)
 		}

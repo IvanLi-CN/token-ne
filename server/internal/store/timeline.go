@@ -298,6 +298,10 @@ func mergeTimelineSegments(in []TimelineSegment) []TimelineSegment {
 			if sameBilling(last.Billing, seg.Billing) && last.Locked == seg.Locked &&
 				last.ValidTo != nil && last.ValidTo.Equal(seg.ValidFrom) {
 				last.ValidTo = seg.ValidTo
+				last.PriceRevisionID = seg.PriceRevisionID
+				last.RevisionCreatedAt = seg.RevisionCreatedAt
+				last.Source = seg.Source
+				last.SourceID = seg.SourceID
 				continue
 			}
 		}
@@ -847,7 +851,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 			// Historical segments and the part of the current segment before now
 			// cannot be rewritten. The current segment may only be truncated at or
 			// after now.
-			if len(cur) > 0 && len(segs) > 0 && !segs[0].ValidFrom.After(now) && segs[0].ValidFrom.Before(cur[0].ValidFrom) {
+			if len(cur) > 0 && len(segs) > 0 && !cur[0].ValidFrom.After(now) && !segs[0].ValidFrom.After(now) && segs[0].ValidFrom.Before(cur[0].ValidFrom) {
 				return ErrTimelineHistory
 			}
 			// A segment starting before the editable window must already exist in
@@ -1017,6 +1021,7 @@ func immediateInputs(raw []TimelineSegment, now time.Time, b Billing, locked boo
 	// Preserve segments that ended before now exactly.
 	out := []TimelineSegmentInput{}
 	futureStart := (*time.Time)(nil)
+	var currentEnd *time.Time
 	for _, seg := range raw {
 		if seg.ValidFrom.After(now) {
 			if futureStart == nil || seg.ValidFrom.Before(*futureStart) {
@@ -1031,6 +1036,7 @@ func immediateInputs(raw []TimelineSegment, now time.Time, b Billing, locked boo
 		}
 		// Current segment: keep the part before now, then the new price from
 		// now. If it already started exactly at now it is replaced.
+		currentEnd = seg.ValidTo
 		if seg.ValidFrom.Before(now) {
 			end := now
 			out = append(out, TimelineSegmentInput{ValidFrom: seg.ValidFrom, ValidTo: &end, Locked: seg.Locked, Billing: seg.Billing})
@@ -1043,6 +1049,9 @@ func immediateInputs(raw []TimelineSegment, now time.Time, b Billing, locked boo
 		}
 	}
 	end := futureStart
+	if end == nil {
+		end = currentEnd
+	}
 	out = append(out, TimelineSegmentInput{ValidFrom: now, ValidTo: end, Locked: locked, Billing: b})
 	return out
 }

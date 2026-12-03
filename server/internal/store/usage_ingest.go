@@ -263,7 +263,18 @@ const usagePriceQuery = `select coalesce((
           where s.timeline_id=t.id and s.version=t.current_version) as segments
         from price_timelines t where t.model_id=m.model_id and t.upstream_id is not null
       ) x),'{}'::jsonb)))
-  from models m join price_revisions r on r.id=m.billing_revision_id
+  from (
+    select m.model_id,m.billing_revision_id from models m
+    union all
+    select t.model_id,(
+      select s.price_revision_id from price_timeline_segments s
+      where s.timeline_id=t.id and s.version=t.current_version
+      order by s.valid_from desc limit 1
+    )
+    from price_timelines t
+    where t.upstream_id is null
+      and not exists (select 1 from models m where m.model_id=t.model_id)
+  ) m join price_revisions r on r.id=m.billing_revision_id
   where m.model_id=any($1::text[])
 ),'{}')`
 

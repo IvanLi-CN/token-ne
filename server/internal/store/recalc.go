@@ -173,6 +173,11 @@ func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, batchID, actor, origin
 values($1,$2,$3,$4::text[],$5,$6,$7,$8,'queued')`, batchID, origin, actorArg, ids, all, from, to, force); err != nil {
 		return "", normalize(err)
 	}
+	if origin == "auto" {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
+			return "", normalize(err)
+		}
+	}
 	for _, modelID := range ids {
 		if origin == "auto" {
 			rows, err := tx.Query(ctx, `update pricing_recalc_jobs j

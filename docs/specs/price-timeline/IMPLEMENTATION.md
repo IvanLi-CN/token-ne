@@ -22,7 +22,7 @@
 
 
 - Schema compatibility: `models.billing_revision_id` 与 `model_prices.price_revision_id` 保留为当前区段兼容缓存；`price_revisions` 的 billing/tiers 保持不可变，lock 作为档案级元数据可原地更新但不创建新版本。读取路径在兼容缓存比时间轴更新时短暂保留旧写路径的值，下一次时间轴写入时收敛。
-- Migration behavior: 迁移按修订创建时间生成区段；相邻相同 `Billing` 在 API 读取时合并，数据库保留原始修订边界以保留审计身份。最新段开放结束，首段之前为空洞；部署不自动全量重算。
+- Migration behavior: 迁移按修订创建时间生成区段；相邻相同 `Billing` 在 API 读取时合并，数据库保留原始修订边界以保留审计身份。活跃档案的最新段开放结束，迁移前已删除的覆盖在最后一条修订后闭合，首段之前为空洞；部署不自动全量重算。
 - Verification: `cd server && TEST_DATABASE_URL=postgres://tokenne:tokenne@127.0.0.1:5432/tokenne?sslmode=disable go test ./...` 通过（含 PostgreSQL 集成测试）；`cd web && bun run typecheck && bun run lint && bun run test && bun run build` 通过；`bunx --bun @redocly/cli@latest lint openapi.yaml` 通过。
 - Rollout facts: core 与 `/internal/v1` 不需要变更；时间轴与重算只在控制面。导入历史默认不重算，`source='gateway'` 可先上线观察后执行手动全量修复。Web 演示模式不依赖真实后端。
 
