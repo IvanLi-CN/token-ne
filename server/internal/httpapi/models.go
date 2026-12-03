@@ -44,6 +44,10 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	if v, ok := body["kind"]; ok && (string(v) == "null" || string(v) == `""`) {
+		fail(w, r, 422, "validation_failed", "invalid model", detail("kind", "must be chat or image"))
+		return
+	}
 	if create {
 		for _, k := range []string{"model_id", "enabled", "billing"} {
 			if v, ok := body[k]; !ok || string(v) == "null" {

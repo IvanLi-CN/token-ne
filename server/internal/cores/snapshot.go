@@ -254,14 +254,12 @@ func (s *Snapshots) featureBool(ctx context.Context, tx pgx.Tx, key string) (boo
 	return featuredefs.DecodeBool(definition, raw)
 }
 
-// imageFeature reports whether the Images API feature is published, whether the
-// admission gate applies, and whether enabled image models must be hidden. A
-// registered feature uses its stored toggle; after removal the feature is
-// unconditional. The admission gate is active only when an enabled image model
-// exists, so a chat-only deployment does not lose cores. A disabled feature never
-// changes core weights; instead the control plane withholds enabled image models
-// from the snapshot so pre-kind cores cannot list them.
-func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (publish, active, hide bool, err error) {
+// imageFeature reports whether the Images API feature is published and whether
+// enabled image models must be hidden. A registered feature uses its stored
+// toggle; after removal the feature is unconditional. The admission gate is
+// derived later from the same model row set the snapshot publishes, so the gate
+// and the published list cannot disagree under READ COMMITTED.
+func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (publish, hide bool, err error) {
 	registered := false
 	if s.imageFeatureRegistered != nil {
 		registered = s.imageFeatureRegistered()
@@ -269,39 +267,43 @@ func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (publish, activ
 		_, registered = featuredefs.Lookup(featuredefs.ImagesGenerate)
 	}
 	if !registered {
-		active, err = s.hasEnabledImageModel(ctx, tx)
-		return true, active, false, err
+		return true, false, nil
 	}
 	var raw []byte
 	err = tx.QueryRow(ctx, `select value from feature_states where key=$1`, featuredefs.ImagesGenerate).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, true, nil
+		return false, true, nil
 	}
 	if err != nil {
-		return false, false, false, err
+		return false, false, err
 	}
 	var enabled bool
 	if err = json.Unmarshal(raw, &enabled); err != nil {
-		return false, false, false, fmt.Errorf("images.generate has an invalid stored value: %w", err)
+		return false, false, fmt.Errorf("images.generate has an invalid stored value: %w", err)
 	}
 	if !enabled {
-		return false, false, true, nil
+		return false, true, nil
 	}
-	active, err = s.hasEnabledImageModel(ctx, tx)
-	return true, active, false, err
+	return true, false, nil
 }
 
-// hasEnabledImageModel is the deployment-level image capability: a feature gate
-// only needs to keep non-declaring cores out of the pool when there is an enabled
-// image model to serve. A chat-only deployment must not lose its cores merely
-// because a future image capability has been removed from the registry.
-func (s *Snapshots) hasEnabledImageModel(ctx context.Context, tx pgx.Tx) (bool, error) {
-	var exists bool
-	err := tx.QueryRow(ctx, `select exists(select 1 from models where kind = 'image' and enabled)`).Scan(&exists)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+// hasEnabledImageModel is the deployment-level image capability derived from the
+// exact model rows in the snapshot. A chat-only deployment must not lose cores
+// merely because a future image capability has been removed from the registry.
+func hasEnabledImageModel(raw json.RawMessage) (bool, error) {
+	var models []struct {
+		Enabled bool   `json:"enabled"`
+		Kind    string `json:"kind"`
 	}
-	return exists, err
+	if err := json.Unmarshal(raw, &models); err != nil {
+		return false, ErrInvalid
+	}
+	for _, model := range models {
+		if model.Enabled && model.Kind == "image" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // modelRoutes reads the enabled rules in the same order the core resolves them:
@@ -628,7 +630,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
-	imagePublish, imageActive, hideImages, e := s.imageFeature(ctx, tx)
+	imagePublish, hideImages, e := s.imageFeature(ctx, tx)
 	if e != nil {
 		return Snapshot{}, e
 	}
@@ -704,6 +706,13 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	}
 	if e = json.Unmarshal(entries, &encrypted); e != nil {
 		return Snapshot{}, errors.New("invalid stored upstream data")
+	}
+	imageActive := imagePublish
+	if imageActive {
+		imageActive, e = hasEnabledImageModel(c.Models)
+		if e != nil {
+			return Snapshot{}, e
+		}
 	}
 	if hideImages {
 		c.Models, hiddenModels, e = hideEnabledImageModels(c.Models)

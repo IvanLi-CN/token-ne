@@ -146,6 +146,8 @@ describe("demo mock transport", () => {
     expect((await put({ enabled: true, expected_revision: 1 })).status).toBe(422);
     expect((await put({ value: 11, expected_revision: 1 })).status).toBe(422);
     expect((await put({ value: "6", expected_revision: 1 })).status).toBe(422);
+    expect((await put({ value: 6, expected_revision: -1 })).status).toBe(422);
+    expect((await put({ value: 6, expected_revision: 1.5 })).status).toBe(422);
     expect((await put({ value: 6, expected_revision: 1 })).status).toBe(200);
     const saved = (await (await fetch("/api/features")).json()).data.find(
       (feature: { key: string }) => feature.key === "demo.number",

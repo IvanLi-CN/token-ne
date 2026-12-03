@@ -51,8 +51,6 @@ func routingSnapshotDB(routes, policies [][]any, declared []string, hasDeclarati
 				return fakeRow{err: pgx.ErrNoRows}
 			}
 			return fakeRow{values: []any{db.featureValue}}
-		case strings.Contains(q, "kind = 'image'"):
-			return fakeRow{values: []any{db.imageModels}}
 		case strings.Contains(q, "config_schema_min"):
 			return fakeRow{values: []any{2, 2, 1}}
 		case strings.Contains(q, "jsonb_agg"):

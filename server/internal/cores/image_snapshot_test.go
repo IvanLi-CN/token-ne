@@ -11,6 +11,13 @@ import (
 	"github.com/google/uuid"
 )
 
+func imageModelRows() json.RawMessage {
+	return json.RawMessage(`[
+		{"model_id":"gpt-4o","enabled":true,"kind":"chat","billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}},
+		{"model_id":"gpt-image-1","enabled":true,"kind":"image","billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}
+	]`)
+}
+
 // The image flag is the one snapshot capability that is not implied by content,
 // so the probe reads features.images itself.
 func TestSnapshotFeaturesRequiresImages(t *testing.T) {
@@ -75,8 +82,8 @@ func TestSnapshotImageFeatureGate(t *testing.T) {
 			db := routingSnapshotDB(nil, nil, tc.declared, true)
 			if tc.enabled {
 				db.featureValue = []byte(`true`)
+				db.modelRows = imageModelRows()
 			}
-			db.imageModels = tc.enabled
 			s := Snapshots{DB: db, Master: make([]byte, 32),
 				Token: "token", BaseURL: "http://api:8080"}
 			snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
@@ -107,7 +114,11 @@ func TestSnapshotImageFeatureGate(t *testing.T) {
 			if snapshot.ImagesEnabled != tc.enabled {
 				t.Fatalf("snapshot.ImagesEnabled = %v, want %v", snapshot.ImagesEnabled, tc.enabled)
 			}
-			if len(body.Models) != 1 || body.Models[0].ID != "gpt-4o" || body.Models[0].Kind != "chat" {
+			foundChat := false
+			for _, model := range body.Models {
+				foundChat = foundChat || (model.ID == "gpt-4o" && model.Kind == "chat")
+			}
+			if !foundChat {
 				t.Fatalf("models = %+v, want the generated kind", body.Models)
 			}
 			// The text limits are unchanged and the image limits are independent.
@@ -173,7 +184,7 @@ func TestSnapshotDeletedImageFeatureIsUnconditional(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := routingSnapshotDB(nil, nil, tc.declared, true)
-			db.imageModels = true
+			db.modelRows = imageModelRows()
 			s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080",
 				imageFeatureRegistered: func() bool { return false }}
 			snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
@@ -223,7 +234,6 @@ func TestSnapshotDeletedImageFeatureWithoutImageModelsIsInactive(t *testing.T) {
 // plane must withhold enabled image models from its snapshot entirely.
 func TestSnapshotDisabledImagesHidesModelsFromNonDeclaringCore(t *testing.T) {
 	db := routingSnapshotDB(nil, nil, coreFeaturesOnly, true)
-	db.imageModels = true
 	db.featureValue = []byte(`false`)
 	db.modelRows = json.RawMessage(`[
 		{"model_id":"gpt-4o","enabled":true,"kind":"chat","billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}},

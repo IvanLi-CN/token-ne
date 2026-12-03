@@ -173,10 +173,6 @@ describe("experimental typed controls", () => {
       });
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() =>
-      expect((screen.getByRole("spinbutton", { name: "演示数值" }) as HTMLInputElement).value).toBe(
-        "6",
-      ),
-    );
+    await waitFor(() => expect(screen.getByText(/revision 2/)).toBeTruthy());
   });
 });

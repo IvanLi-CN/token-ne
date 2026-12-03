@@ -59,6 +59,7 @@ function TypedFeatureControl({
 }) {
   const [draft, setDraft] = useState(String(feature.value));
   const [confirming, setConfirming] = useState(false);
+  const saveRef = useRef<HTMLButtonElement>(null);
   const update = useFeatureUpdate(feature, (value) => {
     setConfirming(false);
     onUpdated?.(value);
@@ -110,7 +111,12 @@ function TypedFeatureControl({
           onChange={(event) => setDraft(event.target.value)}
         />
       )}
-      <Button variant="secondary" disabled={!changed || update.isPending} onClick={save}>
+      <Button
+        ref={saveRef}
+        variant="secondary"
+        disabled={!changed || update.isPending}
+        onClick={save}
+      >
         保存
       </Button>
       {invalid ? (
@@ -120,6 +126,7 @@ function TypedFeatureControl({
       ) : null}
       <ConfirmDialog
         open={confirming}
+        restoreFocusTo={saveRef}
         onOpenChange={(value) => {
           if (!value) {
             setConfirming(false);
