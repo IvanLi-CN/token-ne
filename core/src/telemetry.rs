@@ -11,7 +11,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const FEATURES: [&str; 11] = [
+pub const FEATURES: [&str; 12] = [
     "chat_completions",
     "responses",
     "embeddings",
@@ -22,6 +22,7 @@ pub const FEATURES: [&str; 11] = [
     "egress_proxy",
     "live_snapshot",
     "images",
+    "conversation_affinity",
     "http_compression",
 ];
 pub fn meta() -> Value {
@@ -277,6 +278,72 @@ impl ControlPlane {
             .error_for_status()
             .map_err(|_| ConfigError("control.heartbeat_status".into()))?;
         Ok(())
+    }
+    async fn affinity(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, ConfigError> {
+        let mut request = self
+            .client
+            .request(method, self.url(path))
+            .bearer_auth(&self.token)
+            .header("x-token-ne-protocol-version", "1")
+            .header("x-token-ne-request-id", Uuid::now_v7().to_string());
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let mut response = request
+            .send()
+            .await
+            .map_err(|_| ConfigError("control.affinity".into()))?
+            .error_for_status()
+            .map_err(|_| ConfigError("control.affinity_status".into()))?;
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| ConfigError("control.affinity_body".into()))?
+        {
+            if body.len() + chunk.len() > (16 << 20) {
+                return Err(ConfigError("control.affinity_body_size".into()));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map_err(|_| ConfigError("control.affinity_body".into()))
+    }
+    pub async fn affinity_resolve(
+        &self,
+        instance_id: &str,
+        downstream_key_id: &str,
+        prompt_cache_key: &str,
+        resolved_model_id: &str,
+        requested_model: &str,
+    ) -> Result<Value, ConfigError> {
+        self.affinity(
+            reqwest::Method::POST,
+            "/internal/v1/affinity/resolve",
+            Some(json!({"instance_id":instance_id,"downstream_key_id":downstream_key_id,"prompt_cache_key":prompt_cache_key,"resolved_model_id":resolved_model_id,"requested_model":requested_model})),
+        )
+        .await
+    }
+    pub async fn affinity_observe(&self, observation: Value) -> Result<Value, ConfigError> {
+        self.affinity(
+            reqwest::Method::POST,
+            "/internal/v1/affinity/observe",
+            Some(observation),
+        )
+        .await
+    }
+    pub async fn affinity_snapshot(&self, cursor: Option<&str>) -> Result<Value, ConfigError> {
+        let mut path = "/internal/v1/affinity/snapshot?limit=1000".to_owned();
+        if let Some(cursor) = cursor.filter(|c| !c.is_empty()) {
+            let encoded: String = url::form_urlencoded::byte_serialize(cursor.as_bytes()).collect();
+            path.push_str("&cursor=");
+            path.push_str(&encoded);
+        }
+        self.affinity(reqwest::Method::GET, &path, None).await
     }
     pub async fn run(
         self,

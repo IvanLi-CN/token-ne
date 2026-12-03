@@ -292,6 +292,14 @@ pub struct ForwardingFacts {
     pub request_compression_level: Option<String>,
     pub request_body_rewritten: Option<bool>,
     pub response_bytes: u64,
+    /// Conversation affinity context captured before the first attempt. These
+    /// fields are absent when the feature is off or the request has no key.
+    pub affinity_epoch: Option<u64>,
+    pub affinity_generation: Option<u64>,
+    pub affinity_source: Option<crate::affinity::Source>,
+    /// Target of the first attempt; a later successful upstream switch keeps
+    /// this value so the control plane can distinguish failover from a bind.
+    pub affinity_upstream_id: Option<String>,
     pub response_bytes_upstream: Option<u64>,
     pub response_bytes_decoded: Option<u64>,
     pub response_content_encoding_upstream: Option<String>,
@@ -1792,6 +1800,10 @@ mod tests {
             request_compression_level: None,
             request_body_rewritten: None,
             response_bytes: 0,
+            affinity_epoch: None,
+            affinity_generation: None,
+            affinity_source: None,
+            affinity_upstream_id: None,
             response_bytes_upstream: None,
             response_bytes_decoded: None,
             response_content_encoding_upstream: None,

@@ -258,10 +258,16 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
   };
 }
 
+interface MockTransport {
+  open: OpenLiveStream;
+  calls: LiveStreamOptions[];
+  push: (frame: LiveFrame) => void;
+}
+
 function mockTransport(
   payloads: Partial<Record<LiveTopicName, unknown>>,
   unavailable: string[] = [],
-) {
+): MockTransport {
   const calls: LiveStreamOptions[] = [];
   let current: LiveStreamOptions | null = null;
   const open: OpenLiveStream = (options) => {
@@ -301,13 +307,25 @@ function mockTransport(
   };
 }
 
-function renderLivePage(transport: ReturnType<typeof mockTransport>) {
+function renderLivePage(
+  transport: MockTransport,
+  affinity?: (method: string, url: string) => Response,
+) {
   window.history.replaceState(null, "", "/");
   setLiveTransport(transport.open);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/affinity-bindings"))
+        return (
+          affinity?.(method, url) ??
+          Response.json(
+            { error: { code: "not_found", message: "conversation affinity not found" } },
+            { status: 404 },
+          )
+        );
       if (url.includes("/api/upstreams") || url.includes("/api/egress-proxies"))
         return Response.json({ data: [] });
       return Response.json({ data: [] });
@@ -489,5 +507,49 @@ describe("live page", () => {
     expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
     expect(document.querySelector("pre")).toBeNull();
     expect(document.querySelector("textarea")).toBeNull();
+  });
+
+  it("shows affinity metadata and confirms a fallback clear", async () => {
+    const transport = mockTransport(basePayloads());
+    let deleted = false;
+    let deleteURL = "";
+    const detail = {
+      downstream_key_id: "demo-key-1",
+      prompt_cache_key_fingerprint: "fp-demo",
+      epoch: 4,
+      fallback: {
+        upstream_id: "demo-upstream-1",
+        upstream_name: "演示上游",
+        updated_at: new Date().toISOString(),
+      },
+      bindings: [],
+    };
+    renderLivePage(transport, (method, url) => {
+      if (method === "DELETE") {
+        deleted = true;
+        deleteURL = url;
+        return Response.json({ ...detail, epoch: 5, fallback: null });
+      }
+      return Response.json(detail);
+    });
+    await screen.findByText("1,840");
+    const conversations = transport.calls[0]?.topics.find(
+      (topic) => topic.name === "live.conversations",
+    );
+    expect(conversations?.params?.sort).toBe("last_invocation");
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect(await screen.findByText(/下游 Key demo-key-1 · 模型 atlas-1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
+    fireEvent.click(await screen.findByRole("button", { name: /亲和/ }));
+    expect(await screen.findByRole("heading", { name: "会话亲和" })).toBeTruthy();
+    expect(screen.getByText("人工")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "清除 fallback" }));
+    expect(await screen.findByRole("heading", { name: "清除会话 fallback" })).toBeTruthy();
+    expect(deleted).toBe(false);
+    const confirm = screen.getAllByRole("button", { name: "清除 fallback" }).at(-1);
+    if (!confirm) throw new Error("missing clear confirmation");
+    fireEvent.click(confirm);
+    await waitFor(() => expect(deleted).toBe(true));
+    expect(deleteURL).toContain("/api/affinity-bindings/demo-key-1/demo-cache-0/fallback");
   });
 });

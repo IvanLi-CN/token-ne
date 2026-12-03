@@ -30,6 +30,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/settings/auth`：管理员认证设置；`PUT` 使用 `revision` 前置条件，client secret 只写不读。OIDC 配置首次保存后以数据库为准，环境变量仅在该部署从未保存时生效。
 - `/api/version`：公开的 API 运行时版本、commit 和构建时间；不承载产品功能状态。Web 页脚消费版本值。
 - `/api/features`：认证后读取已注册产品功能及有效状态、来源与 revision；`PUT /api/features/{key}` 接收 `enabled` 和 `expected_revision`，冲突返回 `409`，未知 key 返回 `404`，写审计。`prices.sync` 关闭时，价格源目录、报价批次和应用端点返回 `403 feature_disabled`。
+- `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`：GET 读取单会话亲和绑定；`/fallback` 的 PUT/DELETE 绑定或清除会话级 fallback；`/reset` POST 完整 reset。目标只能来自现有上游选择器。`routing.conversation_affinity` 关闭时 GET 仍可只读，写操作返回 `403 feature_disabled`。
 - `/api/models`：系统模型；`model_id` 是公开名，实体包含启用、计费和 `shutdown_date`，不含任何上游命名或映射字段。
 - `/api/model-routes`：模型名称路由规则；每条规则归属一个作用域（全局，或某个上游）并带作用域内顺序，规则解析到系统模型，支持精确和 Glob。另提供 `/api/model-routes/reorder` 一次性提交某作用域的新顺序。
 - `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。上游接受可选 `wire_protocol`（`openai_chat_completions` 或 `openai_responses`）；`null` 或缺失表示沿用下游端点协议。只要仍有未声明 `protocol_conversion` 的服务中 core，写入非空值返回 `409 core_feature_unavailable`。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
@@ -70,7 +71,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 路由规则只能指向系统模型，不能直接指向裸上游模型名。
 - 上游策略按全局 Model ID 使用完整字符串 Glob；deny 命中优先于 allow，未命中时使用 `default_action`，策略不创建绑定。
 - 有效名称：绑定的 `upstream_model_id`（必填），这是唯一的命名转换层；系统模型上不存在第二层映射。
-- 候选必须同时满足 `upstream.enabled`、`upstream_models.enabled`、路由上游限制（如果有）和上游策略；按 `upstream_id`、`upstream_model_id` 升序逐个尝试。
+- 候选必须同时满足 `upstream.enabled`、`upstream_models.enabled`、路由上游限制（如果有）和上游策略。未启用会话亲和或请求没有亲和键时按 `upstream_id`、`upstream_model_id` 升序逐个尝试；启用亲和且有亲和键时，有绑定先尝试绑定目标（自动精确桶失败后按 Affinity rank 尝试剩余候选；人工 fallback/manual_seed 目标不可路由时返回 `503 no_upstream_available`，目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不改写绑定），没有绑定按 Affinity rank 做 fresh 分配。
 - 模型启用但没有正权重候选时，配置仍可发布，但 `/v1/models` 隐藏，请求返回 `503 no_upstream_available` 并告警。
 
 ## 上游模型目录与策略 API
@@ -148,7 +149,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 ## 模型与用量归因
 
 - 第二期用量事实同时保留 `requested_model`、`resolved_model`、`upstream_model`、`upstream_id`、`price_revision_id`，以及产生终态那一次尝试的 `egress_mode` 和 `egress_proxy_id`。
-- 用量事实同时保留可选 `prompt_cache_key`，只用于实时会话聚合；空串归一化为 `null`，超长截断到 256 字符；它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
+- 用量事实同时保留可选 `prompt_cache_key`，用于实时会话聚合与会话亲和键；去除首尾空白、空串归一化为 `null`、超长截断到 256 字符。它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
+- 用量事实保留可选 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；`affinity_upstream_id` 是首次尝试的绑定目标，不是终态上游。字段全空表示功能开启时无亲和键、请求端点不参与亲和（images/embeddings）或旧核心事件；功能关闭时 chat/responses 为 `disabled`。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 缺失或已不在当前配置中时，费用模型归属回退 `requested_model` 并告警；不得因此丢弃事件。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。

@@ -608,6 +608,14 @@ h3 {
   padding: 0;
   border-radius: 50%;
 }
+/* Compact ghost control used inside dense cards; no primary glow. */
+.button.button-icon.conversation-more-button {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  box-shadow: none;
+}
 .drag-handle {
   display: inline-flex;
   align-items: center;
@@ -1831,6 +1839,12 @@ th {
     height: 44px;
     min-height: 44px;
   }
+  .button.button-icon.conversation-more-button {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
   .theme-control button {
     height: 40px;
     padding-inline: 0;
@@ -2385,6 +2399,52 @@ th {
 .multi-select-placeholder {
   color: var(--muted);
   font-size: 14px;
+}
+.upstream-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.conversation-actions-content {
+  z-index: 120;
+  min-width: 9rem;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.22);
+}
+.conversation-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.conversation-action:hover,
+.conversation-action:focus-visible {
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+  outline: none;
+}
+.upstream-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .multi-select-chips {
   display: flex;

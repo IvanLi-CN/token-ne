@@ -12,6 +12,8 @@ export const queryKeys = {
   usageSources: ["usage", "sources"] as const,
   requests: (filters: object = {}) => ["requests", filters] as const,
   request: (id: string) => ["requests", "detail", id] as const,
+  conversationAffinity: (downstream: string, prompt: string) =>
+    ["live", "affinity", downstream, prompt] as const,
   models: ["models"] as const,
   upstreams: ["upstreams"] as const,
   egressProxies: ["egress-proxies"] as const,

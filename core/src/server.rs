@@ -1,4 +1,5 @@
 use crate::{
+    affinity,
     compression::{ContentEncoding, decode_bytes, parse_content_encoding},
     proxy::{
         body::{BodyError, MultipartBody, ProxyBody, RequestBody, read_raw},
@@ -40,6 +41,7 @@ pub struct ServerState {
     pub core: Arc<CoreState>,
     control_token: String,
     forwarding_observer: Option<ForwardingObserver>,
+    pub(crate) affinity: Option<Arc<affinity::AffinityRuntime>>,
 }
 impl ServerState {
     pub fn new(core: Arc<CoreState>, control_token: String) -> Self {
@@ -47,11 +49,17 @@ impl ServerState {
             core,
             control_token,
             forwarding_observer: None,
+            affinity: None,
         }
     }
 
     pub fn with_forwarding_observer(mut self, observer: ForwardingObserver) -> Self {
         self.forwarding_observer = Some(observer);
+        self
+    }
+
+    pub fn with_affinity(mut self, affinity: Arc<affinity::AffinityRuntime>) -> Self {
+        self.affinity = Some(affinity);
         self
     }
 }
@@ -74,6 +82,7 @@ pub fn router(state: ServerState) -> Router {
         .route("/internal/v1/config", put(apply_config))
         .route("/internal/v1/status", get(status))
         .route("/internal/v1/live", get(live))
+        .route("/internal/v1/affinity/invalidate", put(invalidate_affinity))
         .route_layer(middleware::from_fn_with_state(state.clone(), control_auth));
     let public = Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -182,10 +191,11 @@ async fn ready(State(s): State<ServerState>) -> Response {
     }
 }
 async fn metrics(State(s): State<ServerState>) -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
-        telemetry::metrics(&s.core),
-    )
+    let mut body = telemetry::metrics(&s.core);
+    if let Some(affinity) = &s.affinity {
+        body.push_str(&affinity.metrics());
+    }
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body)
 }
 async fn status(State(s): State<ServerState>) -> Json<Value> {
     Json(s.core.status())
@@ -270,6 +280,114 @@ fn config_error_response(error: crate::config::ConfigError, request_id: &str) ->
     }
 }
 
+/// Manual repair on the control plane bumps an epoch; older cores drop their
+/// cached bindings before serving the next request. `clear_all` is the fast
+/// path for a reset; otherwise only the listed keys are dropped.
+async fn invalidate_affinity(State(state): State<ServerState>, req: Request) -> Response {
+    let request_id = req
+        .headers()
+        .get("x-token-ne-request-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    if !canonical_uuid_v7(&request_id) {
+        return control_json_error(
+            &request_id,
+            StatusCode::BAD_REQUEST,
+            "malformed_request",
+            "request ID must be a UUIDv7",
+            Vec::new(),
+        );
+    }
+    if req
+        .headers()
+        .get("x-token-ne-protocol-version")
+        .and_then(|v| v.to_str().ok())
+        != Some("1")
+    {
+        return control_json_error(
+            &request_id,
+            StatusCode::CONFLICT,
+            "incompatible_version",
+            "protocol version must be 1",
+            Vec::new(),
+        );
+    }
+    let body = match axum::body::to_bytes(req.into_body(), 64 << 10).await {
+        Ok(body) => body,
+        Err(_) => {
+            return control_json_error(
+                &request_id,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "invalidation body exceeds 64 KiB",
+                Vec::new(),
+            );
+        }
+    };
+    let value: Value = match serde_json::from_slice::<Value>(&body) {
+        Ok(value) if value.is_object() => value,
+        _ => {
+            return control_json_error(
+                &request_id,
+                StatusCode::BAD_REQUEST,
+                "malformed_request",
+                "invalidation body must be a JSON object",
+                Vec::new(),
+            );
+        }
+    };
+    let Some(manual_epoch) = value.get("manual_epoch").and_then(Value::as_u64) else {
+        return control_json_error(
+            &request_id,
+            StatusCode::BAD_REQUEST,
+            "malformed_request",
+            "manual_epoch must be a non-negative integer",
+            Vec::new(),
+        );
+    };
+    let clear_all = value
+        .get("clear_all")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut keys = Vec::new();
+    if let Some(items) = value.get("keys").and_then(Value::as_array) {
+        for item in items {
+            let Some(downstream) = item.get("downstream_key_id").and_then(Value::as_str) else {
+                return control_json_error(
+                    &request_id,
+                    StatusCode::BAD_REQUEST,
+                    "malformed_request",
+                    "keys[].downstream_key_id must be a string",
+                    Vec::new(),
+                );
+            };
+            let Some(prompt) = item.get("prompt_cache_key").and_then(Value::as_str) else {
+                return control_json_error(
+                    &request_id,
+                    StatusCode::BAD_REQUEST,
+                    "malformed_request",
+                    "keys[].prompt_cache_key must be a string",
+                    Vec::new(),
+                );
+            };
+            keys.push((downstream.to_owned(), prompt.to_owned()));
+        }
+    }
+    if !clear_all && keys.is_empty() {
+        return control_json_error(
+            &request_id,
+            StatusCode::BAD_REQUEST,
+            "malformed_request",
+            "clear_all or at least one key is required",
+            Vec::new(),
+        );
+    }
+    if let Some(runtime) = &state.affinity {
+        runtime.invalidate(manual_epoch, clear_all, &keys);
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
 /// `PUT /internal/v1/config` applies a pushed snapshot atomically. The pull
 /// path shares the same parser, so a snapshot accepted here and one accepted
 /// there have identical semantics.
@@ -501,6 +619,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         .expect("auth middleware")
         .clone();
     let config = &auth.snapshot.config;
+    let affinity_eligible = matches!(req.uri().path(), "/v1/chat/completions" | "/v1/responses");
     let enabled = match req.uri().path() {
         "/v1/chat/completions" => config.features.chat_completions,
         "/v1/responses" => config.features.responses,
@@ -556,7 +675,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
     let endpoint = routing::Endpoint::of(parts.uri.path());
-    let candidates = routing::candidates_for(
+    let mut candidates = routing::candidates_for(
         config,
         &resolution.model.model_id,
         resolution.upstream_id,
@@ -568,10 +687,42 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
     }
+    let resolution_model = resolution.model.model_id.clone();
+    let prompt_cache_key = body.affinity_key(&parts.headers);
+    let requested_model = body.model().to_owned();
+    let affinity = match (&state.affinity, prompt_cache_key.as_deref()) {
+        (Some(runtime), Some(key))
+            if affinity_eligible && config.features.conversation_affinity =>
+        {
+            runtime.set_epoch(config.affinity_manual_epoch);
+            runtime.ensure_prewarm();
+            let resolution = tokio::time::timeout_at(
+                deadline,
+                runtime.resolve(
+                    &config.downstream_keys[auth.key_index].id,
+                    key,
+                    &resolution.model.model_id,
+                    &requested_model,
+                ),
+            )
+            .await
+            .unwrap_or_default();
+            Some(affinity::rank(
+                &mut candidates,
+                &resolution,
+                &config.downstream_keys[auth.key_index].id,
+                key,
+                &resolution_model,
+            ))
+        }
+        _ => None,
+    };
+    if affinity.as_ref().is_some_and(|selection| selection.blocked) {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
+    }
     // Registration happens once auth and routing have selected a key and model,
     // so a rejected request never appears as in flight. The guard removes the
     // record on every terminal path.
-    let prompt_cache_key = body.prompt_cache_key();
     let request_id = parts
         .headers
         .get("x-request-id")
@@ -598,6 +749,8 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         started: auth.started,
         observer: state.forwarding_observer,
         prompt_cache_key,
+        affinity,
+        affinity_eligible,
         live,
         image: false,
     })
@@ -714,7 +867,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
     }
-    let prompt_cache_key = body.prompt_cache_key();
+    let prompt_cache_key = body.affinity_key(&parts.headers);
     let request_id = parts
         .headers
         .get("x-request-id")
@@ -741,6 +894,8 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         started: auth.started,
         observer: state.forwarding_observer,
         prompt_cache_key,
+        affinity: None,
+        affinity_eligible: false,
         live,
         image: true,
     })

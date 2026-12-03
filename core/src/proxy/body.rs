@@ -57,6 +57,10 @@ impl RequestBody {
         snapshot.rewrite_for_attempt(model, inject_usage)
     }
 
+    pub fn affinity_key(&self, headers: &axum::http::HeaderMap) -> Option<String> {
+        crate::affinity::key_from(&self.value, headers)
+    }
+
     /// Optional correlation key for realtime conversations. Missing, non-string
     /// and empty values are absent; over-long values keep the first 256
     /// characters. It is metadata and never affects routing, cost or retries.
@@ -223,6 +227,15 @@ impl ProxyBody {
         match &self.kind {
             ProxyKind::Json(body) => body.prompt_cache_key(),
             ProxyKind::Multipart(_) => None,
+        }
+    }
+    /// Conversation affinity accepts the canonical body field, its dashed
+    /// alias and the accepted request headers. Multipart requests have no JSON
+    /// body, so only their headers can carry the key.
+    pub fn affinity_key(&self, headers: &axum::http::HeaderMap) -> Option<String> {
+        match &self.kind {
+            ProxyKind::Json(body) => crate::affinity::key_from(&body.value, headers),
+            ProxyKind::Multipart(_) => crate::affinity::key_from(&serde_json::Value::Null, headers),
         }
     }
     /// Downstream wire bytes; the legacy `request_bytes` alias.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,6 +57,7 @@ func TestCoreAndCaddyMetricsAreExported(t *testing.T) {
 	r := New()
 	r.ObserveCoreConfig(Core{Version: "0.2.0", Instance: "i1"}, "cache", "invalid", true)
 	r.ObserveCaddyApply(false)
+	r.ObserveAffinityInvalidate("ok")
 	cores := []Core{{Version: "0.2.0", Instance: "i1", State: "running", Weight: 10}}
 	page := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/metrics", nil)
@@ -67,10 +69,27 @@ func TestCoreAndCaddyMetricsAreExported(t *testing.T) {
 		`token_ne_core_config_override_active{version="0.2.0",instance="i1"} 1`,
 		`token_ne_core_config_signature_invalid_total{version="0.2.0",instance="i1"} 1`,
 		`token_ne_caddy_apply_total{result="error"} 1`,
+		`token_ne_affinity_invalidate_total{result="ok"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s in %s", want, body)
 		}
+	}
+}
+
+func TestObserveAffinityInvalidateIsConcurrentSafe(t *testing.T) {
+	r := New()
+	var wait sync.WaitGroup
+	for range 100 {
+		wait.Go(func() { r.ObserveAffinityInvalidate("ok") })
+	}
+	wait.Wait()
+	page := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	r.Handler("secret", &staticSource{})(page, req)
+	if !strings.Contains(page.Body.String(), `token_ne_affinity_invalidate_total{result="ok"} 100`) {
+		t.Fatalf("affinity invalidation counter lost updates: %s", page.Body.String())
 	}
 }
 

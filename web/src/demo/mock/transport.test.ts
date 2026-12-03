@@ -224,6 +224,54 @@ describe("demo mock transport", () => {
     fetchEmptyInstall.restore();
     expect(fetchEmptyResponse.data).toEqual([]);
   });
+
+  it("persists affinity mutations across drawer reopens", async () => {
+    const { state, restore } = install();
+    const base = "/api/affinity-bindings/demo-key/demo-cache-0";
+    const before = await (await fetch(base)).json();
+    const target = state.upstreams.find(
+      (upstream) => upstream.enabled && upstream.id !== before.fallback?.upstream_id,
+    );
+    const disabled = state.upstreams.find((upstream) => !upstream.enabled);
+    if (!target || !disabled) throw new Error("demo fixture lacks affinity upstreams");
+    const rejected = await fetch(`${base}/fallback`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ upstream_id: disabled.id }),
+    });
+    const fresh = await fetch("/api/affinity-bindings/demo-key/demo-cache-3");
+    const bound = await (
+      await fetch(`${base}/fallback`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upstream_id: target.id }),
+      })
+    ).json();
+    const afterBind = await (await fetch(base)).json();
+    const cleared = await (await fetch(`${base}/fallback`, { method: "DELETE" })).json();
+    const reset = await (await fetch(`${base}/reset`, { method: "POST" })).json();
+    restore();
+
+    expect(rejected.status).toBe(422);
+    expect(fresh.status).toBe(404);
+    expect(bound.epoch).toBe(before.epoch + 1);
+    expect(bound.fallback.upstream_id).toBe(target.id);
+    expect(bound.bindings[0].upstream_id).toBe(target.id);
+    expect(afterBind).toEqual(bound);
+    expect(afterBind.prompt_cache_key_fingerprint).not.toBe("fp-fallback");
+    expect(cleared.fallback).toBeNull();
+    expect(
+      cleared.bindings.every((binding: { source: string }) => binding.source === "automatic"),
+    ).toBe(true);
+    expect(reset.epoch).toBe(cleared.epoch + 1);
+    expect(reset.bindings).toEqual([]);
+    expect(state.mutations.map((mutation) => mutation.label)).toEqual([
+      "重置会话亲和",
+      "清除会话亲和 fallback",
+      "绑定会话亲和",
+    ]);
+  });
+
   it("keeps the demo signed out across fixture rebuilds", async () => {
     const runtime = createDemoRuntime("overview");
     const restore = installMockTransport(runtime.state);

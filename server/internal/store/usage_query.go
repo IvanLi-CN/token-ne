@@ -115,7 +115,11 @@ type RequestSummary struct {
 	UpstreamID      *string `json:"upstream_id"`
 	// UpstreamName is joined from the catalogue for display; imported history and
 	// a deleted upstream legitimately have none.
-	UpstreamName *string `json:"upstream_name"`
+	UpstreamName       *string `json:"upstream_name"`
+	AffinitySource     *string `json:"affinity_source"`
+	AffinityEpoch      *int64  `json:"affinity_epoch"`
+	AffinityGeneration *int64  `json:"affinity_generation"`
+	AffinityUpstreamID *string `json:"affinity_upstream_id"`
 	// EgressMode and EgressProxyID are the terminal attempt's egress; both are
 	// absent for a phase-one event or an event with no upstream attempt.
 	EgressMode    *string `json:"egress_mode"`
@@ -343,6 +347,7 @@ func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
 const requestColumns = `u.event_id::text,u.request_id,u.occurred_at,u.endpoint,u.requested_model,u.resolved_model,
 u.price_revision_id,u.upstream_model,u.upstream_id::text,u.egress_mode,u.egress_proxy_id::text,u.stream,u.http_status,u.outcome,u.attempt_count,u.ttft_ms,u.duration_ms,u.prompt_cache_key,up.name,
 u.downstream_key_id::text,k.name,u.source,u.total_tokens,u.cost_usd::float8,
+u.affinity_source,u.affinity_epoch,u.affinity_generation,u.affinity_upstream_id::text,
 coalesce(u.request_bytes_downstream,u.request_bytes),u.request_bytes_decoded,u.request_bytes_upstream,
 u.request_content_encoding_downstream,u.request_content_encoding_upstream,
 u.request_compression_algorithm,u.request_compression_mode,u.request_compression_level,u.request_body_rewritten,
@@ -358,6 +363,7 @@ func (v *RequestSummary) fields() []any {
 	return []any{&v.EventID, &v.RequestID, &v.OccurredAt, &v.Endpoint, &v.RequestedModel, &v.ResolvedModel,
 		&v.PriceRevisionID, &v.UpstreamModel, &v.UpstreamID, &v.EgressMode, &v.EgressProxyID, &v.Stream, &v.HTTPStatus, &v.Outcome, &v.AttemptCount, &v.TTFT, &v.Duration, &v.PromptCacheKey,
 		&v.UpstreamName, &v.DownstreamKeyID, &v.DownstreamKeyName, &v.Source, &v.TotalTokens, &v.CostUSD,
+		&v.AffinitySource, &v.AffinityEpoch, &v.AffinityGeneration, &v.AffinityUpstreamID,
 		&v.RequestBytesDownstream, &v.RequestBytesDecoded, &v.RequestBytesUpstream,
 		&v.RequestContentEncodingDownstream, &v.RequestContentEncodingUpstream,
 		&v.RequestCompressionAlgorithm, &v.RequestCompressionMode, &v.RequestCompressionLevel, &v.RequestBodyRewritten,

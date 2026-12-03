@@ -7,7 +7,9 @@ use std::{
     time::Duration,
 };
 use token_ne_core::{
+    affinity::AffinityRuntime,
     config::{ConfigCache, ValidationOptions},
+    proxy::commit::ForwardingObserver,
     server::{self, ServerState},
     spool::Spool,
     state::{CoreState, SignatureMode, StateOptions},
@@ -74,12 +76,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 == Ok("true"),
         },
     };
-    let core = CoreState::new(instance, options);
+    let core = CoreState::new(instance.clone(), options);
     let token = std::env::var("CORE_CONTROL_TOKEN").unwrap_or_default();
     let control = std::env::var("CORE_CONTROL_PLANE_URL")
         .ok()
         .map(|url| ControlPlane::new(&url, token.clone()))
         .transpose()?;
+    let affinity = control.clone().map(|client| {
+        let runtime = Arc::new(AffinityRuntime::new(client, core.instance_id.clone()));
+        runtime.start();
+        runtime
+    });
     // Every failed pull is logged with its category; the signed cache is the
     // only fallback when the control plane has not handed us a snapshot yet.
     let _ = acquire_initial_config(&core, control.as_ref()).await;
@@ -93,9 +100,25 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(&listen).await?;
     let metrics_listener = TcpListener::bind(&metrics_listen).await?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let state = ServerState::new(core.clone(), token).with_forwarding_observer(
-        usage_client::observer(core.instance_id.clone(), spool.clone()),
-    );
+    let usage_observer = usage_client::observer(core.instance_id.clone(), spool.clone());
+    let observer: ForwardingObserver = if let Some(affinity) = affinity.clone() {
+        Arc::new(move |facts| {
+            usage_observer(facts);
+            affinity.observe(facts);
+        })
+    } else {
+        usage_observer
+    };
+    let mut state = ServerState::new(core.clone(), token).with_forwarding_observer(observer);
+    let affinity_enabled = core
+        .snapshot()
+        .is_some_and(|snapshot| snapshot.config.features.conversation_affinity);
+    if let Some(affinity) = &affinity {
+        state = state.with_affinity(affinity.clone());
+        if affinity_enabled {
+            affinity.ensure_prewarm();
+        }
+    }
     let usage_task = tokio::spawn(usage_client::run_supervisor(
         core.clone(),
         spool,
@@ -109,7 +132,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_graceful_shutdown(wait_shutdown(http_shutdown))
             .await
     });
-    let metrics_state = ServerState::new(core.clone(), String::new());
+    let mut metrics_state = ServerState::new(core.clone(), String::new());
+    if let Some(affinity) = &affinity {
+        metrics_state = metrics_state.with_affinity(affinity.clone());
+    }
     let metrics = tokio::spawn(async move {
         axum::serve(metrics_listener, server::metrics_router(metrics_state))
             .with_graceful_shutdown(wait_shutdown(metrics_shutdown))

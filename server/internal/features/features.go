@@ -14,7 +14,8 @@ type Definition struct {
 }
 
 const (
-	PriceSync = "prices.sync"
+	PriceSync            = "prices.sync"
+	ConversationAffinity = "routing.conversation_affinity"
 )
 
 var registry = []Definition{
@@ -24,6 +25,13 @@ var registry = []Definition{
 		Description:    "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
 		DefaultEnabled: false,
 		LocalSurface:   "/system/models#prices",
+	},
+	{
+		Key:            ConversationAffinity,
+		Name:           "会话亲和",
+		Description:    "将会话与上游选择绑定，并允许在实时会话中查看和修复亲和状态。",
+		DefaultEnabled: true,
+		LocalSurface:   "/live",
 	},
 }
 
