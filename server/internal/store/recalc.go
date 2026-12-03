@@ -223,6 +223,11 @@ returning j.id,j.force,j.from_at`, modelID)
 					return "", err
 				}
 			}
+			if jobForce != force || (jobFrom != nil && (from == nil || jobFrom.Before(*from))) {
+				if _, err := tx.Exec(ctx, `update pricing_recalc_batches set force=$2,from_at=$3,updated_at=now() where id=$1`, batchID, jobForce, jobFrom); err != nil {
+					return "", normalize(err)
+				}
+			}
 		}
 		var version int64
 		if err := tx.QueryRow(ctx, "select pricing_version from models where model_id=$1", modelID).Scan(&version); err != nil {
