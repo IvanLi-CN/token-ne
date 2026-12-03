@@ -20,7 +20,7 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --check
         working-directory: core
-      - run: cargo clippy -- -D warnings
+      - run: cargo clippy -- -D warnings -D clippy::too_many_lines -D clippy::cognitive_complexity -D clippy::too_many_arguments
         working-directory: core
       - run: cargo test
         working-directory: core
@@ -63,6 +63,12 @@ jobs:
         with:
           go-version: 1.27.4
           cache-dependency-path: server/go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+          working-directory: server
+      - run: test -z "$(gofmt -l .)"
+        working-directory: server
       - run: go vet ./...
         working-directory: server
       # Packages share one TEST_DATABASE_URL. The store auth integration test
