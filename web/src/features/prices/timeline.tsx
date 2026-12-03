@@ -617,7 +617,7 @@ export function PriceTimelineDrawer({
     const local = new Date(at);
     local.setSeconds(0, 0);
     local.setMinutes(0, 0);
-    if (at - local.getTime() > 5 * MIN) local.setHours(local.getHours() + 1);
+    if (at - local.getTime() > 0) local.setHours(local.getHours() + 1);
     let hour = local.getTime();
     const next = segments.map(cloneSegment);
     next.sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
@@ -686,7 +686,12 @@ export function PriceTimelineDrawer({
       );
       if (max <= min) return;
       const snapped = snapLocalHour(raw);
-      const clamped = Math.min(Math.max(snapped, min), max);
+      const minHour = snapLocalHour(min);
+      const maxHour = snapLocalHour(max);
+      const lower = minHour < min ? minHour + HOUR : minHour;
+      const upper = maxHour > max ? maxHour - HOUR : maxHour;
+      if (upper < lower) return;
+      const clamped = Math.min(Math.max(snapped, lower), upper);
       normalized = { ...patch, valid_from: iso(clamped) };
     }
     const next = segments.map(cloneSegment);
@@ -728,7 +733,8 @@ export function PriceTimelineDrawer({
       }
     }
     const lockedProfile =
-      query.data?.current?.locked === true || segments.some((seg) => seg.locked);
+      query.data?.current?.locked === true ||
+      (query.data?.segments ?? []).some((seg) => seg.locked);
     if (!confirm && lockedProfile) {
       pendingHistory.current = pendingHistory.current || confirmHistory;
       setHistoryConfirmOpen(false);

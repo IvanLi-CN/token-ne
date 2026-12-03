@@ -819,6 +819,7 @@ const routes: Route[] = [
         next_change: nextChange ?? null,
         pricing_gap: current === null,
       } as typeof timeline;
+      const updatedAt = new Date().toISOString();
       state.timelines[id] = nextTimeline;
       state.recalcBatches = [
         {
@@ -838,6 +839,7 @@ const routes: Route[] = [
         ...state.recalcBatches,
       ];
       model.timeline_version = nextTimeline.version;
+      model.updated_at = updatedAt;
       model.current_price = current as typeof model.current_price;
       model.pricing_gap = nextTimeline.pricing_gap;
       model.next_change = nextChange ?? null;
@@ -860,7 +862,7 @@ const routes: Route[] = [
           locked: Boolean(locked),
           price_revision_id: String(currentFields.price_revision_id),
           revision_created_at: String(currentFields.valid_from),
-          updated_at: new Date().toISOString(),
+          updated_at: updatedAt,
           pricing_version: nextTimeline.pricing_version,
           effective_from: String(currentFields.valid_from),
           next_change_at: nextChange ?? null,
@@ -882,6 +884,7 @@ const routes: Route[] = [
             updated_at: new Date().toISOString(),
           }),
           pricing_version: nextTimeline.pricing_version,
+          updated_at: updatedAt,
           effective_from: null,
           next_change_at: nextChange ?? null,
           segment_count: segments.length,

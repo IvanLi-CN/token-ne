@@ -202,7 +202,7 @@ returning j.id,j.force,j.from_at`, modelID)
 				if carriedForce {
 					jobForce = true
 				}
-				if carriedFrom != nil && (jobFrom == nil || carriedFrom.Before(*jobFrom)) {
+				if from != nil && carriedFrom != nil && carriedFrom.Before(*jobFrom) {
 					jobFrom = carriedFrom
 				}
 				cancelled = append(cancelled, id)
@@ -233,7 +233,7 @@ where b.origin='auto' and j.model_id=$1 and j.status='running'`, modelID).Scan(&
 			if runningForce {
 				jobForce = true
 			}
-			if runningFrom != nil && (jobFrom == nil || runningFrom.Before(*jobFrom)) {
+			if from != nil && runningFrom != nil && runningFrom.Before(*jobFrom) {
 				jobFrom = runningFrom
 			}
 			if jobForce != force || (jobFrom != nil && (from == nil || jobFrom.Before(*from))) {

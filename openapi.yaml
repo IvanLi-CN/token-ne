@@ -5197,21 +5197,56 @@ components:
           type: array
           minItems: 1
           items:
-            allOf:
-              - $ref: "#/components/schemas/Billing"
-              - type: object
-                required: [valid_from, locked]
-                properties:
-                  valid_from:
-                    type: string
-                    format: date-time
-                    description: 价格开始位置；省略 valid_to 时结束位置由下一区段的开始位置决定，最后一段省略 valid_to 时保持开放。
-                  valid_to:
-                    type: [string, "null"]
-                    format: date-time
-                    description: 可选的显式结束位置，用于保留内部未定价空洞或已删除覆盖的尾部结束点；不能与相邻区段重叠，最后一段省略时返回开放。
-                  locked:
-                    type: boolean
+            $ref: "#/components/schemas/PriceTimelineSegmentInput"
+    PriceTimelineSegmentInput:
+      type: object
+      required: [valid_from, locked]
+      properties:
+        valid_from:
+          type: string
+          format: date-time
+          description: 价格开始位置；省略 valid_to 时结束位置由下一区段的开始位置决定，最后一段省略 valid_to 时保持开放。
+        valid_to:
+          type: [string, "null"]
+          format: date-time
+          description: 可选的显式结束位置，用于保留内部未定价空洞或已删除覆盖的尾部结束点；不能与相邻区段重叠，最后一段省略时返回开放。
+        locked:
+          type: boolean
+          description: 档案级锁状态；同一请求的所有区段必须一致。
+        input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        cached_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        cache_write_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        audio_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        audio_output_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        reasoning_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        output_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        image_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        cached_image_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        image_output_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        tiers:
+          type: array
+          items:
+            $ref: "#/components/schemas/PriceTier"
     PricingRecalcRequest:
       type: object
       description: models 与 all_models=true 互斥；非 all_models 时 models 至少一项；from_at 必须早于 to_at。

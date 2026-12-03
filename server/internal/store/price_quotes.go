@@ -519,6 +519,22 @@ where model_id=$1 and upstream_id is null for update`, modelID).Scan(&version)
 				return c, normalize(err)
 			}
 			if t.Current == nil {
+				if c.compatExists && c.compatRevision != "" {
+					raw, err := readTimelineSegments(ctx, tx, t.ID, t.Version)
+					if err != nil {
+						return c, normalize(err)
+					}
+					found := false
+					for _, seg := range raw {
+						if seg.PriceRevisionID == c.compatRevision {
+							found = true
+							break
+						}
+					}
+					if !found {
+						return c, ErrStalePriceQuote
+					}
+				}
 				if latest := latestSegment(t.Segments); latest != nil {
 					c.locked = latest.Locked
 				}
@@ -623,6 +639,22 @@ from model_prices where model_id=$1 and upstream_id=$2`, modelID, *upstreamID).S
 		return c, normalize(err)
 	}
 	if t.Current == nil {
+		if c.compatExists && c.compatRevision != "" {
+			raw, err := readTimelineSegments(ctx, tx, t.ID, t.Version)
+			if err != nil {
+				return c, normalize(err)
+			}
+			found := false
+			for _, seg := range raw {
+				if seg.PriceRevisionID == c.compatRevision {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return c, ErrStalePriceQuote
+			}
+		}
 		if latest := latestSegment(t.Segments); latest != nil {
 			c.locked = latest.Locked
 		}

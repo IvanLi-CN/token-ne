@@ -285,6 +285,38 @@ from price_timelines where model_id=$1 order by upstream_id nulls first`, modelI
 		}
 		out = append(out, TimelineState{Timeline: t, Raw: raw})
 	}
+	hasGlobal := false
+	for i := range out {
+		if out[i].Timeline.UpstreamID == nil {
+			hasGlobal = true
+			break
+		}
+	}
+	if !hasGlobal {
+		var revisionID string
+		var createdAt time.Time
+		if err := s.Pool.QueryRow(ctx, `select m.billing_revision_id::text,r.created_at
+from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1`, modelID).Scan(&revisionID, &createdAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return out, nil
+			}
+			return nil, normalize(err)
+		}
+		seg, err := scanTimelineSegment(s.Pool.QueryRow(ctx, `select ''::text,$2::timestamptz,null::timestamptz,
+r.id::text,r.created_at,
+r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,
+r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,
+r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,
+r.image_output_usd_per_mtok::float8,r.tiers::text,r.source,r.source_id,r.locked
+from price_revisions r where r.id=$1`, revisionID, time.Time{}))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, TimelineState{
+			Timeline: PriceTimeline{ModelID: modelID, Scope: "global", Version: 1, Segments: []TimelineSegment{seg}},
+			Raw:      []TimelineSegment{seg},
+		})
+	}
 	return out, nil
 }
 
@@ -832,6 +864,15 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		} else if err != nil {
 			return normalize(err)
 		}
+		var compatLocked bool
+		if upstreamID != nil {
+			err := tx.QueryRow(ctx, `select locked from model_prices where model_id=$1 and upstream_id=$2`, modelID, *upstreamID).Scan(&compatLocked)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return normalize(err)
+			}
+		} else if err := tx.QueryRow(ctx, `select r.locked from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1`, modelID).Scan(&compatLocked); err != nil {
+			return normalize(err)
+		}
 		var timelineID, scope string
 		var current int64
 		var upstreamArg any
@@ -869,7 +910,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		}
 		if lockOnlyTimelineInputs(segs, cur) {
 			for i := range cur {
-				if cur[i].Locked && cur[i].Locked != segs[i].Locked && !confirm {
+				if (cur[i].Locked || compatLocked) && cur[i].Locked != segs[i].Locked && !confirm {
 					return ErrPriceProfileLocked
 				}
 			}
@@ -909,7 +950,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				}
 			}
 		}
-		if lockedChanged && !confirm {
+		if (lockedChanged || compatLocked) && !confirm {
 			return ErrPriceProfileLocked
 		}
 		if len(segs) > 0 {
