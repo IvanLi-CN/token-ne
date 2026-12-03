@@ -9,18 +9,48 @@ staged=$(git diff --cached --name-only --diff-filter=ACMR)
 [ -n "$staged" ] || exit 0
 
 changed() {
-  printf '%s\n' "$staged" | grep -qE "$1"
+  grep -qE "$1" <<<"$staged"
 }
 
-if changed '\.rs$'; then
+rust_files=()
+go_files=()
+web_files=()
+ext_files=()
+while IFS= read -r file; do
+  case "$file" in
+    *.rs) rust_files+=("$file") ;;
+    *.go) go_files+=("$file") ;;
+    web/src/* | web/build/* | web/vite.config.ts | web/*.ts | web/*.json | web/*.html)
+      web_files+=("${file#web/}")
+      ;;
+    extensions/hub-companion/src/* | extensions/hub-companion/tests/* | extensions/hub-companion/vite.config.ts)
+      ext_files+=("$file")
+      ;;
+  esac
+done <<<"$staged"
+
+selected=()
+if ((${#rust_files[@]})); then selected+=("${rust_files[@]}"); fi
+if ((${#go_files[@]})); then selected+=("${go_files[@]}"); fi
+if ((${#web_files[@]})); then selected+=("${web_files[@]}"); fi
+if ((${#ext_files[@]})); then selected+=("${ext_files[@]}"); fi
+if ((${#selected[@]})); then
+  unstaged=$(git diff --name-only -- "${selected[@]}")
+  if [ -n "$unstaged" ]; then
+    echo "staged files also have unstaged changes; stage or stash them first:" >&2
+    echo "$unstaged" >&2
+    exit 1
+  fi
+fi
+
+if ((${#rust_files[@]})); then
   command -v rustfmt >/dev/null || { echo "rustfmt is required for staged Rust files" >&2; exit 1; }
-  rust_files=()
-  while IFS= read -r file; do rust_files+=("$file"); done < <(printf '%s\n' "$staged" | grep -E '\.rs$')
   rustfmt --edition 2024 --check "${rust_files[@]}"
 fi
 
-if changed '\.go$'; then
-  unformatted=$(printf '%s\n' "$staged" | grep -E '\.go$' | xargs gofmt -l)
+if ((${#go_files[@]})); then
+  command -v gofmt >/dev/null || { echo "gofmt is required for staged Go files" >&2; exit 1; }
+  unformatted=$(gofmt -l "${go_files[@]}")
   if [ -n "$unformatted" ]; then
     echo "gofmt required for:" >&2
     echo "$unformatted" >&2
@@ -28,9 +58,12 @@ if changed '\.go$'; then
   fi
 fi
 
-if changed '^web/.*\.(ts|tsx|js|mjs|cjs|css|json|html)$'; then
-  command -v bun >/dev/null || { echo "bun is required for staged web files" >&2; exit 1; }
-  web_files=()
-  while IFS= read -r file; do web_files+=("${file#web/}"); done < <(printf '%s\n' "$staged" | grep -E '^web/.*\.(ts|tsx|js|mjs|cjs|css|json|html)$')
-  (cd web && bunx biome check "${web_files[@]}")
+if ((${#web_files[@]})); then
+  [ -x web/node_modules/.bin/biome ] || { echo "web dependencies are required; run 'cd web && bun install'" >&2; exit 1; }
+  (cd web && ./node_modules/.bin/biome check "${web_files[@]}")
+fi
+
+if ((${#ext_files[@]})); then
+  [ -x web/node_modules/.bin/biome ] || { echo "web dependencies are required; run 'cd web && bun install'" >&2; exit 1; }
+  web/node_modules/.bin/biome lint --only=style/noExcessiveLinesPerFile "${ext_files[@]}"
 fi
