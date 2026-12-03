@@ -257,6 +257,22 @@ order by b.created_at desc limit 1`, modelID).Scan(&force); err != nil {
 	if _, err := s.SaveModel(ctx, normal, false, priceAudit()); err != nil {
 		t.Fatal(err)
 	}
+	rows, err := s.Pool.Query(ctx, `select j.id::text,b.origin,j.status,j.force,b.force,j.from_at,j.created_at from pricing_recalc_jobs j
+join pricing_recalc_batches b on b.id=j.batch_id where j.model_id=$1 order by j.created_at`, modelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id, origin, status string
+		var jobForce, batchForce bool
+		var fromAt *time.Time
+		var createdAt time.Time
+		if err := rows.Scan(&id, &origin, &status, &jobForce, &batchForce, &fromAt, &createdAt); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("recalc job id=%s origin=%s status=%s force=%v batch_force=%v from=%v created=%v", id, origin, status, jobForce, batchForce, fromAt, createdAt)
+	}
+	rows.Close()
 	var coalescedForce bool
 	var coalescedFrom *time.Time
 	if err := s.Pool.QueryRow(ctx, `select b.force,j.from_at from pricing_recalc_batches b
