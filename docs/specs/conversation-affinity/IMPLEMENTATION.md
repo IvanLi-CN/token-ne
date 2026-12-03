@@ -12,7 +12,7 @@
 
 | 需求 | 状态 | 实现与证据 |
 | --- | --- | --- |
-| REQ-AFF-001 | 已实现 | core 依次读取根/`metadata` 的 prompt/sticky 别名与请求头；trim、空值、256 截断；仅 chat/responses 启用亲和。 |
+| REQ-AFF-001 | 已实现 | core 依次读取根/`metadata` 的 prompt/sticky 别名与请求头；显式键缺失时回退 OMP 的 `x-session-id`；trim、空值、256 截断；仅 chat/responses 启用亲和。 |
 | REQ-AFF-002 | 已实现 | `epochs`/`fallbacks`/`bindings`/`observations` 四表与 resolve 顺序；自动写入只建精确桶，fallback 只由人工写入。 |
 | REQ-AFF-003 | 已实现 | 终态成功才 observe；`(epoch, generation)` CAS、first-success-wins、fault 替换与 manual_seed 保护。 |
 | REQ-AFF-004 | 已实现 | 绑定/清除/reset 单事务、推进 epoch、写审计；人工目标不可路由时 core 直接 503。 |
@@ -32,6 +32,8 @@
 - Requirement coverage: 16 / 16 已实现；0 部分实现；0 阻塞。
 - Verification commands:
   - `cd core && cargo test`
+  - `cd core && cargo test key_aliases_prefer_body_then_headers_and_bound_at_256`
+  - `cd core && cargo test request_registers_with_omp_session_header`
   - `cd server && go test ./...`
   - `cd server && TEST_DATABASE_URL=... go test -p 1 ./...`
   - `cd web && bun run test && bun run build && bun run lint`

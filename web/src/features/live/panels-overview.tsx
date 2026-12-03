@@ -18,6 +18,7 @@ import { useLive, useLiveEngine, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveTimeseriesPoint } from "./contract";
 import {
   type ActivityMetric,
+  activityBuckets,
   bucketSeries,
   cellOpacity,
   type HeatmapMetric,
@@ -568,42 +569,10 @@ function ActivityChart({
   from: number;
   to: number;
 }) {
-  const stride = 5 * MINUTE;
-  const inWindow = points.filter((point) => {
-    const at = Date.parse(point.bucket);
-    return at >= from && at <= to;
-  });
-  const buckets = new Map<number, LiveTimeseriesPoint>();
-  for (const point of inWindow) {
-    const at = Math.floor(Date.parse(point.bucket) / stride) * stride;
-    const current = buckets.get(at);
-    buckets.set(at, {
-      bucket: new Date(at).toISOString(),
-      requests: (current?.requests ?? 0) + (point.requests ?? 0),
-      total_tokens: (current?.total_tokens ?? 0) + (point.total_tokens ?? 0),
-      cost_usd: (current?.cost_usd ?? 0) + (point.cost_usd ?? 0),
-      upload_bytes: (current?.upload_bytes ?? 0) + (point.upload_bytes ?? 0),
-      download_bytes: (current?.download_bytes ?? 0) + (point.download_bytes ?? 0),
-    });
-  }
-  const filled: LiveTimeseriesPoint[] = [];
-  const start = Math.floor(from / stride) * stride;
-  for (let at = start; at < to; at += stride) {
-    const point = buckets.get(at);
-    filled.push(
-      point ?? {
-        bucket: new Date(at).toISOString(),
-        requests: 0,
-        total_tokens: 0,
-        cost_usd: 0,
-        upload_bytes: 0,
-        download_bytes: 0,
-      },
-    );
-  }
-  if (inWindow.length === 0) return null;
-  const cumulativeUpload = inWindow.reduce((sum, point) => sum + (point.upload_bytes ?? 0), 0);
-  const cumulativeDownload = inWindow.reduce((sum, point) => sum + (point.download_bytes ?? 0), 0);
+  const { points: filled, stride } = activityBuckets(points, from, to);
+  if (filled.length === 0) return null;
+  const cumulativeUpload = filled.reduce((sum, point) => sum + (point.upload_bytes ?? 0), 0);
+  const cumulativeDownload = filled.reduce((sum, point) => sum + (point.download_bytes ?? 0), 0);
   const samples = filled.map((point) => ({
     ...point,
     timestamp: Date.parse(point.bucket),

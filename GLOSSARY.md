@@ -465,8 +465,8 @@ _Avoid_: Cache, retention window
 _Avoid_: Session, chat history
 
 **Prompt cache key**:
-下游请求携带的缓存提示键；参与**Live conversation**聚合和**Affinity key**，不含正文。两条路径都去除首尾空白、把空串归一化为缺失并截断到 256 字符，使用同一归一化值。
-_Avoid_: Conversation ID, session ID
+下游请求携带的缓存提示键；参与**Live conversation**聚合和**Affinity key**，不含正文。显式键缺失时，OMP 的 `X-Session-Id` 作为最后回退。两条路径都去除首尾空白、把空串归一化为缺失并截断到 256 字符，使用同一归一化值。
+_Avoid_: Conversation ID, generic session ID
 
 **Data freshness** (数据新鲜度):
 事件发生到出现在**Live view**之间的时效；以最后事件时间、摄入延迟和连接状态表达。

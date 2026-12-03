@@ -22,14 +22,14 @@
 - 启动时 spool 限额 MUST 取文档默认值；首次成功应用配置后 MUST 收敛为配置中的 `usage.spool.*`。
 - Inputs: `CORE_STATE_DIR`、启动参数、pull/push/override 任一路径到达的配置。
 - Outputs: `CORE_STATE_DIR/spool/` 存在，且每个请求终态产生一条未确认事件。
-- covers: `../../adr/0026-core-usage-attachment-invariant.md`
+- covers: `../../adr/0031-core-usage-attachment-invariant.md`
 
 ### REQ-UPL-002
 
 - 启动阶段 spool 无法创建或打开时，进程 MUST 以非零状态退出；MUST NOT 在没有 spool 的情况下进入 ready 或监听数据面端点。
 - Inputs: 状态目录权限、磁盘容量、路径错误。
 - Outputs: 容器不 ready，失败原因进入日志。
-- covers: `../../adr/0026-core-usage-attachment-invariant.md`
+- covers: `../../adr/0031-core-usage-attachment-invariant.md`
 
 ### REQ-UPL-003
 
@@ -54,7 +54,7 @@
 - 任一路径成功应用配置 MUST NOT 解除或替换已挂载的 spool 与观察者；若实现选择延迟挂载，则 `apply` 成功 MUST 蕴含挂载成功，不允许出现“配置已应用但未挂载”的实例。
 - Inputs: pull、push、manual override 的配置应用。
 - Outputs: 挂载状态一旦成立即在进程生命周期内保持。
-- covers: `../../adr/0026-core-usage-attachment-invariant.md`
+- covers: `../../adr/0031-core-usage-attachment-invariant.md`
 
 ### REQ-UPL-006
 
@@ -122,7 +122,7 @@
 - [ADR 0003](../../adr/0003-core-config-and-usage-boundary.md)
 - [ADR 0008](../../adr/0008-core-private-usage-spool.md)
 - [ADR 0013](../../adr/0013-runtime-managed-core-lifecycle.md)
-- [ADR 0026](../../adr/0026-core-usage-attachment-invariant.md)
+- [ADR 0031](../../adr/0031-core-usage-attachment-invariant.md)
 
 ## Visual Evidence
 

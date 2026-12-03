@@ -67,4 +67,6 @@
 - [ADR 0028：计划任务使用 UTC cron 与单一频率入口](./adr/0028-scheduled-task-cron.md)
 - [ADR 0029：HUB 互操作采用 HUB Companion 浏览器伴生客户端边界](./adr/0029-hub-companion-browser-boundary.md)
 - [ADR 0030：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0030-conversation-affinity-bindings.md)
-- [ADR 0031：价格重算用修订比对判定陈旧，不引入逐行价格版本](./adr/0031-price-revision-comparison.md)
+- [ADR 0031：Core 用量链路在接流量前挂载，不依赖启动配置](./adr/0031-core-usage-attachment-invariant.md)
+- [ADR 0032：OMP 会话头作为会话亲和最后回退](./adr/0032-omp-session-header-affinity.md)
+- [ADR 0033：价格重算用修订比对判定陈旧，不引入逐行价格版本](./adr/0033-price-revision-comparison.md)

@@ -55,7 +55,7 @@
         "prompt_cache_key": {
           "type": ["string", "null"],
           "maxLength": 256,
-          "description": "Optional downstream cache key used to aggregate live conversations and to derive conversation affinity; it is metadata, never request or response content. Core and ingest MUST trim surrounding whitespace, normalize an empty string to null, truncate to 256, and trim any trailing whitespace introduced by truncation before schema validation; the result MUST be stable when normalized again and the same value is used for live conversations and affinity. Ingest MUST NOT reject an event solely for this field."
+          "description": "Optional downstream cache key used to aggregate live conversations and to derive conversation affinity; when no explicit cache or sticky key exists, core may fall back to the X-Session-Id request header. It is metadata, never request or response content. Core and ingest MUST trim surrounding whitespace, normalize an empty string to null, truncate to 256, and trim any trailing whitespace introduced by truncation before schema validation; the result MUST be stable when normalized again and the same value is used for live conversations and affinity. Ingest MUST NOT reject an event solely for this field."
         },
         "affinity_source": {
           "type": ["string", "null"],

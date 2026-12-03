@@ -298,9 +298,10 @@ pub fn rank(
     }
 }
 
-/// Alias and header fallback order is fixed: the canonical body field wins,
-/// then the dashed body alias, then the two accepted headers. The value is
-/// metadata and is normalized exactly like the live conversation key.
+/// Alias and header fallback order is fixed: explicit body fields win, then the
+/// accepted sticky/prompt-cache headers, then OMP's X-Session-Id as a
+/// last-resort compatibility source. The value is metadata and is normalized
+/// exactly like the live conversation key.
 pub fn key_from(body: &Value, headers: &HeaderMap) -> Option<String> {
     let metadata = body.get("metadata");
     let sources = [
@@ -324,6 +325,7 @@ pub fn key_from(body: &Value, headers: &HeaderMap) -> Option<String> {
         "x-prompt-cache-key",
         "prompt-cache-key",
         "x-openai-prompt-cache-key",
+        "x-session-id",
     ] {
         if let Some(value) = headers.get(name).and_then(|v| v.to_str().ok())
             && let Some(key) = normalize(value)
@@ -1270,6 +1272,25 @@ mod tests {
         assert!(!key.ends_with(' '));
         assert_eq!(
             key_from(&serde_json::json!({"prompt_cache_key": ""}), &headers).as_deref(),
+            Some("header")
+        );
+        let mut session_headers = HeaderMap::new();
+        session_headers.insert("x-session-id", "omp-session".parse().unwrap());
+        assert_eq!(
+            key_from(&serde_json::json!({}), &session_headers).as_deref(),
+            Some("omp-session")
+        );
+        assert_eq!(
+            key_from(
+                &serde_json::json!({"prompt_cache_key": "explicit"}),
+                &session_headers
+            )
+            .as_deref(),
+            Some("explicit")
+        );
+        session_headers.insert("x-sticky-key", "header".parse().unwrap());
+        assert_eq!(
+            key_from(&serde_json::json!({}), &session_headers).as_deref(),
             Some("header")
         );
     }
