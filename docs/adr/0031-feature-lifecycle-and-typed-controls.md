@@ -12,7 +12,7 @@ Status: accepted
 - 功能控件支持 `toggle`、`select`、`number`；值由服务端按代码注册的 schema 校验。数据库只保存值、revision、更新人和更新时间，功能元数据仍由代码注册。
 - 数据库/设置界面是功能状态的唯一权威。环境变量只能在缺少数据库记录时初始化一次，之后只告警并忽略；不存在界面不可见的强制开关。
 - 禁止产品功能层的灰度：没有百分比、按下游 Key 放量、cohort 或按调用方差异的功能状态。core 权重、上游候选和流量分配属于部署机制，不进入功能中心。
-- 生图迁移为实验性功能 `images.generate`，默认关闭。关闭时只发布 `features.images=false` 且不改变 core 权重，`/v1/models` 不返回图像模型，两个生图端点返回 `403 feature_disabled`；稳定后删除该功能，对声明 `images` 且 schema 兼容的 core 无条件开启，未声明能力的 core 仍保持权重 0。`IMAGE_GENERATION_ENABLED` 仅作为一次性迁移种子。
+- 生图迁移为实验性功能 `images.generate`，默认关闭。关闭时只发布 `features.images=false` 且不改变 core 权重，`/v1/models` 不返回图像模型，两个生图端点返回 `403 feature_disabled`；稳定后删除该功能，对声明 `images` 且 schema 兼容的 core 无条件开启；在包含至少一个已启用图像模型的部署中，未声明能力的 core 仍保持权重 0，没有已启用图像模型的纯文本部署不因功能删除改变权重。`IMAGE_GENERATION_ENABLED` 仅作为一次性迁移种子。
 
 ## 考虑过的选项
 

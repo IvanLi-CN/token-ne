@@ -798,6 +798,50 @@ func TestUpstreamUpdateInputSchema(t *testing.T) {
 	}
 }
 
+func TestFeatureUpdateInputSchema(t *testing.T) {
+	b, e := os.ReadFile("../../../openapi.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var spec map[string]any
+	if e = yaml.Unmarshal(b, &spec); e != nil {
+		t.Fatal(e)
+	}
+	components := spec["components"].(map[string]any)
+	doc := map[string]any{
+		"components": components,
+		"allOf":      []any{map[string]any{"$ref": "#/components/schemas/FeatureUpdateInput"}},
+	}
+	c := jsonschema.NewCompiler()
+	if e = c.AddResource("https://contract.test/feature-update.json", doc); e != nil {
+		t.Fatal(e)
+	}
+	s, e := c.Compile("https://contract.test/feature-update.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		valid bool
+	}{
+		{"value", `{"value":true,"expected_revision":0}`, true},
+		{"legacy enabled", `{"enabled":true,"expected_revision":1}`, true},
+		{"both", `{"value":true,"enabled":true,"expected_revision":0}`, false},
+		{"null value", `{"value":null,"expected_revision":0}`, false},
+		{"missing value", `{"expected_revision":0}`, false},
+		{"missing revision", `{"value":true}`, false},
+	} {
+		value, err := jsonschema.UnmarshalJSON(strings.NewReader(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Validate(value) == nil; got != tc.valid {
+			t.Fatalf("%s: valid=%v, want %v", tc.name, got, tc.valid)
+		}
+	}
+}
+
 func TestAdminOpenAPIContracts(t *testing.T) {
 	h, f, cfg, cookie := testAPI(t)
 	run := func(method, path, contractPath, body string, status int) *httptest.ResponseRecorder {

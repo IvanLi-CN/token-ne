@@ -553,14 +553,22 @@ const routes: Route[] = [
         expected_revision?: number;
       };
       const target = state.features.find((item) => item.key === key);
-      const control = target?.control.type;
-      const value = body.enabled !== undefined && control === "toggle" ? body.enabled : body.value;
+      if (!target) return failure(404, "feature_unknown", "功能不存在。");
+      if (body.enabled !== undefined && body.value !== undefined)
+        return failure(422, "validation_failed", "功能请求无效。");
+      if (body.enabled !== undefined && target.control.type !== "toggle")
+        return failure(422, "validation_failed", "功能请求无效。");
+      const value = body.enabled !== undefined ? body.enabled : body.value;
+      const options = target.control.options;
       const valid =
-        control === "toggle"
+        target.control.type === "toggle"
           ? typeof value === "boolean"
-          : control === "number"
-            ? typeof value === "number" && Number.isFinite(value)
-            : typeof value === "string";
+          : target.control.type === "number"
+            ? typeof value === "number" &&
+              Number.isFinite(value) &&
+              (target.control.min === undefined || value >= target.control.min) &&
+              (target.control.max === undefined || value <= target.control.max)
+            : typeof value === "string" && (options === undefined || options.includes(value));
       if (!valid || value === undefined || typeof body.expected_revision !== "number")
         return failure(422, "validation_failed", "功能请求无效。");
       const result = setFeature(state, key, value, body.expected_revision);

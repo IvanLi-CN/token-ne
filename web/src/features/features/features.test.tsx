@@ -58,10 +58,13 @@ describe("feature center", () => {
   });
 
   it("confirms a switch change and sends the current revision", async () => {
+    let current = feature;
     const fetchMock = vi.fn((url: string, init: RequestInit = {}) => {
-      if (url === "/api/features") return Promise.resolve(response({ data: [feature] }));
-      if (url === "/api/features/prices.sync" && init.method === "PUT")
-        return Promise.resolve(response({ ...feature, enabled: false, revision: 2 }));
+      if (url === "/api/features") return Promise.resolve(response({ data: [current] }));
+      if (url === "/api/features/prices.sync" && init.method === "PUT") {
+        current = { ...feature, enabled: false, value: false, revision: 2 };
+        return Promise.resolve(response(current));
+      }
       return Promise.resolve(response({ data: [] }));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -78,6 +81,34 @@ describe("feature center", () => {
       });
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("switch", { name: "开启 价格同步" })).toBeTruthy();
+  });
+
+  it("names the image endpoint effects in the image gate confirmation", async () => {
+    const imageFeature = {
+      ...feature,
+      key: "images.generate",
+      name: "生图",
+      lifecycle: "experimental" as const,
+      value: false,
+      enabled: false,
+      owner: "platform",
+      exit_criteria: "稳定运行 30 天",
+      remove_after: "2027-06-30",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url === "/api/features" ? response({ data: [imageFeature] }) : response({ data: [] }),
+        ),
+      ),
+    );
+    mount();
+    fireEvent.click(await screen.findByRole("switch", { name: "开启 生图" }));
+    const dialog = await screen.findByRole("dialog", { name: "开启 生图？" });
+    expect(dialog.textContent).toContain("/v1/images/generations");
+    expect(dialog.textContent).toContain("/v1/models");
   });
 });
 
@@ -97,11 +128,14 @@ describe("experimental typed controls", () => {
       exit_criteria: "验证完成",
       remove_after: "2027-06-30",
     };
+    let current = experimental;
     const fetchMock = vi.fn((url: string, init: RequestInit = {}) => {
-      if (url === "/api/features")
-        return Promise.resolve(response({ data: [feature, experimental] }));
-      if (url === "/api/features/demo.number" && init.method === "PUT")
-        return Promise.resolve(response({ ...experimental, value: 6, revision: 2 }));
+      if (url === "/api/features") return Promise.resolve(response({ data: [feature, current] }));
+      if (url === "/api/features/demo.number" && init.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { value: number };
+        current = { ...experimental, value: body.value, revision: 2 };
+        return Promise.resolve(response(current));
+      }
       return Promise.resolve(response({ data: [] }));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -114,12 +148,15 @@ describe("experimental typed controls", () => {
     const input = within(section as HTMLElement).getByRole("spinbutton", {
       name: "演示数值",
     });
+    expect(screen.getByText(/owner platform/)).toBeTruthy();
     fireEvent.change(input, { target: { value: "" } });
     expect(screen.getByText("请输入有效数字")).toBeTruthy();
     const save = within(section as HTMLElement).getByRole("button", { name: "保存" });
     expect(save).toHaveProperty("disabled", true);
     fireEvent.change(input, { target: { value: "11" } });
     expect(screen.getByText("请输入有效数字")).toBeTruthy();
+    expect(save).toHaveProperty("disabled", true);
+    fireEvent.change(input, { target: { value: "5.0" } });
     expect(save).toHaveProperty("disabled", true);
     fireEvent.change(input, { target: { value: "6" } });
     fireEvent.click(save);
@@ -135,5 +172,10 @@ describe("experimental typed controls", () => {
       });
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect((screen.getByRole("spinbutton", { name: "演示数值" }) as HTMLInputElement).value).toBe(
+        "6",
+      ),
+    );
   });
 });

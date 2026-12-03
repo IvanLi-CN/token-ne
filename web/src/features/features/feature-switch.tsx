@@ -74,7 +74,9 @@ function TypedFeatureControl({
       !Number.isFinite(parsed) ||
       (feature.control.min !== undefined && parsed < feature.control.min) ||
       (feature.control.max !== undefined && parsed > feature.control.max));
-  const changed = draft !== String(feature.value) && !invalid;
+  const changed = numeric
+    ? parsed !== Number(feature.value) && !invalid
+    : draft !== String(feature.value);
   const next: FeatureValue = numeric ? parsed : draft;
   const save = () => {
     if (invalid) return;
@@ -151,6 +153,7 @@ export function FeatureSwitch({
   const enabled = feature.enabled ?? false;
   const enabling = next === true;
   const open = next !== undefined;
+  const imageGate = feature.key === "images.generate";
   return (
     <>
       <Switch
@@ -175,8 +178,12 @@ export function FeatureSwitch({
         title={enabling ? `开启 ${feature.name}？` : `关闭 ${feature.name}？`}
         description={
           enabling
-            ? "开启后相关页面会显示该功能的操作区域。此操作不会自动覆盖现有价格、绑定或路由。"
-            : "关闭只停用该功能的内容与相关端点；已有数据保留，重新开启后恢复。导航、页面和设置入口始终保留。"
+            ? imageGate
+              ? "开启后对所有下游 Key 开放 /v1/images/generations 与 /v1/images/edits，并在 /v1/models 中列出已启用的图像模型；在部署存在已启用图像模型时，未声明 images 能力的 core 保持权重 0。"
+              : "开启后相关页面会显示该功能的操作区域。此操作不会自动覆盖现有价格、绑定或路由。"
+            : imageGate
+              ? "关闭后两个图像端点返回 403 feature_disabled，/v1/models 不再返回图像模型；已有图像数据与配置保留。"
+              : "关闭只停用该功能的内容与相关端点；已有数据保留，重新开启后恢复。导航、页面和设置入口始终保留。"
         }
         pending={update.isPending}
         error={update.isError ? (errorMessage(update.error) ?? "功能状态保存失败") : undefined}
