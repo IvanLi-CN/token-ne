@@ -323,6 +323,41 @@ async fn request_registers_with_prompt_key_and_clears_on_success() {
 }
 
 #[tokio::test]
+async fn request_registers_with_omp_session_header() {
+    let base = upstream(r#"{"id":"raw","usage":{"total_tokens":9}}"#).await;
+    let core = configured(&base);
+    let seen = Arc::new(Mutex::new(None::<Option<String>>));
+    let captured = seen.clone();
+    let state = ServerState::new(core.clone(), "control".into()).with_forwarding_observer(
+        Arc::new(move |facts: &ForwardingFacts| {
+            *captured.lock().unwrap() = Some(facts.prompt_cache_key.clone());
+        }),
+    );
+    let app = router(state);
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions")
+                .header("authorization", "Bearer test-key")
+                .header("content-type", "application/json")
+                .header("x-session-id", "omp-session-1")
+                .body(Body::from(r#"{"model":"gpt-5","stream":false}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(&bytes[..], br#"{"id":"raw","usage":{"total_tokens":9}}"#);
+    let captured = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(captured.as_deref(), Some("omp-session-1"));
+    let snapshot = core.live_snapshot();
+    assert!(snapshot.active.is_empty());
+    assert_eq!(snapshot.overflow, 0);
+}
+
+#[tokio::test]
 async fn upstream_failure_clears_the_registered_request() {
     // Port 9 is closed, so every attempt fails to connect and the request ends
     // with a synthetic error response. The registry must still drop it.

@@ -225,7 +225,7 @@
 ## Related ADRs
 
 - [`../../adr/0021-feature-switches-are-product-capabilities.md`](../../adr/0021-feature-switches-are-product-capabilities.md)
-- [`../../adr/0031-feature-lifecycle-and-typed-controls.md`](../../adr/0031-feature-lifecycle-and-typed-controls.md)
+- [`../../adr/0033-feature-lifecycle-and-typed-controls.md`](../../adr/0033-feature-lifecycle-and-typed-controls.md)
 
 ## Visual Evidence
 

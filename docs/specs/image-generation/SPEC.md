@@ -270,7 +270,7 @@
 - [`../../adr/0009-global-models-with-upstream-capabilities.md`](../../adr/0009-global-models-with-upstream-capabilities.md)
 - [`../../adr/0017-upstream-model-bindings.md`](../../adr/0017-upstream-model-bindings.md)
 - [`../../adr/0019-token-dimensions-stored-not-derived.md`](../../adr/0019-token-dimensions-stored-not-derived.md)
-- [`../../adr/0031-feature-lifecycle-and-typed-controls.md`](../../adr/0031-feature-lifecycle-and-typed-controls.md)
+- [`../../adr/0033-feature-lifecycle-and-typed-controls.md`](../../adr/0033-feature-lifecycle-and-typed-controls.md)
 
 ## Visual Evidence
 
