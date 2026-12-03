@@ -31,7 +31,12 @@ function FeatureList({ features }: { features: Feature[] }) {
             <p className="muted mt-1 text-sm">{feature.description}</p>
             <p className="muted mt-2 text-xs">
               来源：{sourceLabels[feature.source] ?? feature.source} · revision {feature.revision} ·
-              默认 {String(feature.default_value)}
+              默认{" "}
+              {typeof feature.default_value === "boolean"
+                ? feature.default_value
+                  ? "开启"
+                  : "关闭"
+                : String(feature.default_value)}
             </p>
             {feature.lifecycle === "experimental" ? (
               <p className="muted mt-2 text-xs">

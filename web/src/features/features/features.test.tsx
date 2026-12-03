@@ -55,6 +55,7 @@ describe("feature center", () => {
     expect(screen.getByRole("heading", { name: "价格同步" })).toBeTruthy();
     expect(screen.getByText("prices.sync")).toBeTruthy();
     expect(screen.getByText(/来源：数据库 · revision 1/)).toBeTruthy();
+    expect(screen.getByText(/默认\s*关闭/)).toBeTruthy();
   });
 
   it("confirms a switch change and sends the current revision", async () => {
