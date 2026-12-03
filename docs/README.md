@@ -68,3 +68,4 @@
 - [ADR 0030：会话亲和采用控制面持久化绑定与核心本地缓存](./adr/0030-conversation-affinity-bindings.md)
 - [ADR 0031：Core 用量链路在接流量前挂载，不依赖启动配置](./adr/0031-core-usage-attachment-invariant.md)
 - [ADR 0032：OMP 会话头作为会话亲和最后回退](./adr/0032-omp-session-header-affinity.md)
+- [ADR 0033：功能生命周期、类型化控件与实验性开关](./adr/0033-feature-lifecycle-and-typed-controls.md)

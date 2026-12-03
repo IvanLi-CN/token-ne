@@ -1,20 +1,22 @@
-# 功能配置中心与价格同步开关
+# 功能配置中心、功能生命周期与生图门禁
 
 > This file is the durable topic requirements contract. Current implementation facts belong in `IMPLEMENTATION.md`; lifecycle and change references belong in `HISTORY.md`.
 
 ## Context and Scope
 
-- Context: token-ne needs product features that an administrator can enable or disable at runtime, with one state visible both in a central feature surface and in the module that owns the feature.
-- In scope: the system feature configuration center, a code-defined feature registry with dot-separated keys, the persisted feature state and its audit, the `prices.sync` feature, the stable local switch in the System → 模型 price section, removal of the development-stage contract switch, and migration of existing price-sync data.
-- Out of scope: global control of data-plane switches, authentication settings, arbitrary feature creation from the UI, feature dependency graphs, per-tenant flags, and feature-driven visibility of navigation entries, routes, or settings surfaces.
+- Context: token-ne needs product features whose values are visible and editable in one central surface, including temporary experimental capabilities that must be removed after validation, without making feature availability depend on an invisible deployment setting.
+- In scope: the system feature configuration center, a code-defined feature registry with dot-separated keys and two lifecycles (`standard` and `experimental`), typed controls (`toggle`, `select`, `number`), the persisted value and its audit, the `prices.sync` feature, the experimental `images.generate` feature, the stable local control in the System → 模型 price section, removal of the development-stage contract switch, and migration of existing price-sync and image gates.
+- Out of scope: gray releases, percentage rollout, per-key or per-tenant feature cohorts, hidden deployment overrides, performance governance, global control of data-plane settings, authentication settings, arbitrary feature creation from the UI, feature dependency graphs, and feature-driven visibility of navigation entries, routes, or settings surfaces.
 
 ## Terms and Interfaces
 
-- **Feature** (功能): a product capability with a code implementation and a stable key. A feature is not a development phase, deployment stage, or API compatibility mode.
+- **Feature** (功能): a product capability with a code implementation, a stable key, and a lifecycle (`standard` or `experimental`). A feature is not a development phase, deployment stage, API compatibility mode, or traffic-rollout percentage.
+- **Feature lifecycle** (功能生命周期): `standard` for a long-lived product capability; `experimental` for a temporary capability that must declare an owner, exit criteria, and removal deadline and must be promoted or deleted after validation.
 - **Feature key**: a lowercase dot-separated name in `module.capability` form, for example `prices.sync`. Segments are stable namespaces, not route paths; a key MUST NOT use underscores or hyphens as separators.
-- **Feature switch** (功能开关): a persisted boolean that enables or disables one feature. It does not control whether the feature's navigation entry, route, settings card, or switch exists.
+- **Feature control** (功能控件): the persisted typed value of one feature. Its type is `toggle`, `select`, or `number`, and the server validates it against the code-registered schema.
+- **Feature switch** (功能开关): a `toggle`-typed feature control. It does not control whether the feature's navigation entry, route, settings card, or control exists.
 - **Feature configuration center** (功能配置中心): the System → 功能 surface that lists every registered feature and its effective state.
-- **Local switch** (本地开关): a control rendered in the module that owns a feature. It reads and writes the same state as the center; it is not a second-level gate.
+- **Local control** (本地控件): a control rendered in the module that owns a feature. It reads and writes the same value as the center; it is not a second-level gate.
 - **Effective state** (有效状态): the stored value, or the feature's default when no value has been stored, together with its source (`database` or `default`).
 - **Price sync** (价格同步): the controlled price-source catalog plus quote generation, diff review, and application workflow. It is toggled by the `prices.sync` feature.
 - **Development-stage switch** (开发阶段开关): a switch that changes API contracts or Web surfaces according to a release phase. This topic forbids it.
@@ -35,18 +37,19 @@
 ### REQ-FEAT-002 — 功能注册表
 
 - The system MUST define feature metadata in code, not in the database or an administrator-editable registry.
-- A feature record MUST carry a stable key, display label, description, default state, and optional local-surface declaration. The key MUST follow the dot-separated feature-key convention.
-- The database MUST store only feature state, revision, update time, and actor; it MUST NOT store feature metadata.
-- The first registered feature MUST be `prices.sync`, labeled 价格同步, defaulting to disabled, with a local surface in the System → 模型 price section.
+- A feature record MUST carry a stable key, display label, description, lifecycle, control schema, default value, and optional local-surface declaration. An experimental record MUST also carry an owner, exit criteria, and removal deadline. The key MUST follow the dot-separated feature-key convention.
+- The database MUST store only the feature value, revision, update time, and actor; it MUST NOT store feature metadata.
+- `prices.sync` MUST remain a registered standard feature, labeled 价格同步, defaulting to disabled, with a local control in the System → 模型 price section.
+- `images.generate` MUST be registered as an experimental feature, defaulting to disabled, with no local control.
 - Inputs: compiled feature registry and persisted state.
 - Outputs: every listed feature has a code implementation; no administrator can create a feature that has no behavior.
 - covers: `../../prd.md#fr-27-系统功能配置中心`
 
 ### REQ-FEAT-003 — 功能状态 API
 
-- The system MUST provide `GET /api/features` returning every registered feature with its key, label, description, effective state, source, revision, default, and local surface.
-- The system MUST provide `PUT /api/features/{key}` accepting `enabled` and `expected_revision`.
-- The PUT MUST reject an unknown key, an invalid boolean, a missing revision, or a stale revision without changing state. A stale revision returns `409 conflict`; an unknown key returns `404 feature_unknown`.
+- The system MUST provide `GET /api/features` returning every registered feature with its key, label, description, lifecycle, control schema, current value, default value, effective state, source, revision, optional experimental metadata, and local surface.
+- The system MUST provide `PUT /api/features/{key}` accepting `value` and `expected_revision`; a `toggle` control MUST also accept the legacy `enabled` field.
+- The PUT MUST reject an unknown key, a value that does not match the registered control schema, a missing revision, or a stale revision without changing state. A stale revision returns `409 conflict`; an unknown key returns `404 feature_unknown`.
 - Each successful change MUST increment the feature revision and write an audit fact containing the actor, old value, new value, and outcome.
 - Inputs: feature key, requested state, and expected revision.
 - Outputs: the updated feature record, or a structured error; the center and every local switch observe the same revision and value.
@@ -54,21 +57,22 @@
 
 ### REQ-FEAT-004 — 稳定的设置入口
 
-- A feature switch MUST NOT change the existence of navigation entries, routes, settings cards, or the switch control itself.
+- While a feature is registered, its control MUST NOT change the existence of navigation entries, routes, settings cards, or the control itself. Deleting a completed experimental feature removes the feature and its control together.
 - The System → 功能 page MUST remain reachable regardless of every feature's state.
 - The System → 模型 price section and its 价格同步 card MUST remain reachable regardless of `prices.sync`.
-- A disabled feature MAY hide or replace the feature's own content, but MUST leave a stable entry that explains the disabled state and offers the switch.
+- A disabled feature MAY hide or replace the feature's own content, but MUST leave a stable entry that explains the disabled state and offers the control.
 - Inputs: any feature state.
-- Outputs: users can always find and change the switch from both the center and the declared local surface.
+- Outputs: users can always find and change the control from both the center and the declared local surface.
 - covers: `../../prd.md#fr-27-系统功能配置中心`
 
 ### REQ-FEAT-005 — 功能中心界面
 
-- The System → 功能 page MUST list every registered feature with its label, description, effective state, source, and revision.
-- Changing a switch MUST require confirmation that names the observable effects of the change. The confirmation MUST NOT require a password.
+- The System → 功能 page MUST list every registered feature with its label, description, lifecycle, control, effective state, source, and revision.
+- The page MUST group standard features and experimental features into separate sections; an experimental section MUST show its owner, exit criteria, and removal deadline.
+- Changing a control MUST require confirmation that names the observable effects of the change. The confirmation MUST NOT require a password.
 - The page MUST show an error with retry when feature state cannot be loaded; it MUST NOT render a fabricated state.
 - Inputs: feature records and user actions.
-- Outputs: a central switch for each feature; successful writes refresh the list and every mounted local switch.
+- Outputs: a central control for each feature; successful writes refresh the list and every mounted local control.
 - covers: `../../prd.md#fr-27-系统功能配置中心`
 
 ### REQ-FEAT-006 — 价格同步本地开关
@@ -102,7 +106,7 @@
 
 ### REQ-FEAT-009 — 流式 usage 注入不属于功能中心
 
-- The system MUST NOT register stream usage injection as a feature or expose a global switch for it in the feature center.
+- The system MUST NOT register stream usage injection as a feature or expose a global control for it in the feature center.
 - The existing Cores-local switch and its deployment default MUST remain the only controls for stream usage injection.
 - Inputs: feature registry and Cores data-plane settings.
 - Outputs: no feature-center entry for stream usage injection; core request handling is unchanged by feature-center operations.
@@ -115,6 +119,46 @@
 - Inputs: version request.
 - Outputs: version metadata without product feature flags; the Web derives feature state only from `/api/features`.
 - covers: `../../prd.md#fr-27-系统功能配置中心`
+
+### REQ-FEAT-011 — 实验性功能生命周期
+
+- Every experimental feature MUST declare an owner, exit criteria, and removal deadline in code.
+- The feature center MUST show the experimental marker, owner, exit criteria, and removal deadline; an experimental feature MUST take effect for all callers without percentage or per-caller variation.
+- When validation succeeds, the feature MUST either become standard or be deleted; when validation fails, it MUST be deleted. Deletion MUST remove the registry entry, UI, and stored value, after which the key returns `404 feature_unknown`.
+- CI or an equivalent repository check MUST fail when an experimental feature is still registered after its removal deadline.
+- Inputs: compiled feature registry, stored state, and current time.
+- Outputs: a visible experimental lifecycle with a mandatory exit; no expired experimental feature remains registered.
+- covers: `../../prd.md#fr-27-系统功能配置中心`
+
+### REQ-FEAT-012 — 禁止灰度与隐藏权威
+
+- The system MUST NOT expose percentage rollout, per-key cohorts, or any control that makes a product feature available to some callers and unavailable to others.
+- The database and the feature center MUST be the only authority for a feature value. An environment variable MAY seed a value only when no stored value exists; afterwards it MUST be ignored with a startup warning.
+- No deployment setting, core weight, or operational switch may change a registered feature value outside the feature center.
+- Inputs: feature registry, stored state, environment, and HTTP requests.
+- Outputs: one global value per feature; no hidden override and no gray state.
+- covers: `../../prd.md#fr-27-系统功能配置中心`
+
+### REQ-FEAT-013 — 类型化控件
+
+- A feature's registered control MUST be one of `toggle`, `select`, or `number`; `select` MUST declare its allowed options, and `number` MUST declare its minimum and maximum when bounded.
+- The server MUST validate every write against the registered control schema and MUST reject a missing, malformed, or out-of-range value without changing state.
+- The feature center MUST render the control according to its type; a `select` or `number` control MUST NOT be presented as a boolean switch.
+- Inputs: control schema, requested value, and expected revision.
+- Outputs: a stored value that matches the schema, and a UI control that matches the type.
+- covers: `../../prd.md#fr-27-系统功能配置中心`
+
+### REQ-FEAT-014 — 生图门禁迁移
+
+- `images.generate` MUST be an experimental feature whose `toggle` control defaults to disabled and applies to every downstream key equally.
+- While disabled, the control plane MUST publish `features.images=false` without changing any core's weight, MUST omit enabled image models from snapshots for cores that do not declare `images`, `/v1/models` MUST omit image models, and both image endpoints MUST return `403 feature_disabled` with `feature=images.generate` before parsing the request body and without contacting an upstream.
+- While enabled, image requests MUST follow the existing image contract; the control plane MUST publish `features.images=true` for cores that declare `images` and have a compatible configuration schema, and MUST keep cores that do not declare `images` at weight zero when the deployment has at least one enabled image model.
+- After the feature is stable, the system MUST delete the feature and its stored value so image generation is no longer gated by a feature value.
+- After deletion, the control plane MUST treat image generation as unconditional for declaring, schema-compatible cores, MUST stop reading a feature value for the image gate, and MUST keep cores that do not declare `images` at weight zero when the deployment has at least one enabled image model. A chat-only deployment MUST NOT change its core weights.
+- `IMAGE_GENERATION_ENABLED` MUST seed `images.generate` only when no stored value exists; afterwards it MUST be ignored with a startup warning. Deployment templates and documentation MUST remove the variable once the feature is deleted.
+- Inputs: feature value, core capability declaration, image requests, and the legacy environment variable.
+- Outputs: one visible, global image gate; no hidden environment override after migration.
+- covers: `../../prd.md#fr-23-配置发布与兼容性`, `../../prd.md#fr-29-生图能力`
 
 ## Verification
 
@@ -160,9 +204,28 @@
 - covers: `REQ-FEAT-001`
 - Pass condition: the versioning rule for the breaking API change is applied and documented; OpenAPI reflects the unconditional contract fields and the new feature endpoints.
 
+### VER-FEAT-008
+
+- Method: HTTP and Web tests for typed controls.
+- covers: `REQ-FEAT-013`
+- Pass condition: toggle, select, and number values round-trip through `GET` and `PUT`; invalid type, option, and range values return an error without changing state; the center renders each control by type.
+
+### VER-FEAT-009
+
+- Method: Registry, migration, and CI inspection.
+- covers: `REQ-FEAT-011`, `REQ-FEAT-012`
+- Pass condition: every experimental feature has owner, exit criteria, and removal deadline; an expired registration fails the repository check; deleted keys return `404`; no percentage or per-key feature control exists; environment values only seed an absent state.
+
+### VER-FEAT-010
+
+- Method: Configuration, gateway, and model-list tests with `images.generate` disabled and enabled.
+- covers: `REQ-FEAT-014`
+- Pass condition: default is disabled and MUST NOT change any core's weight; disabled image endpoints return `403 feature_disabled` without an upstream call; `/v1/models` omits image models while disabled, including from non-declaring core snapshots; enabling publishes `features.images=true` for a declaring, schema-compatible core and exposes image models, while a core without the `images` capability stays at weight zero when an enabled image model exists; deleting the feature makes image generation ungated for declaring, schema-compatible cores while a non-declaring core stays at weight zero in an image-capable deployment, and a chat-only deployment keeps its weights; a stored value is not changed by the legacy environment variable, which only warns; while the feature is registered, deployment templates and documentation describe the variable only as a one-time migration seed; after the feature is deleted the variable is removed from deployment templates and documentation.
+
 ## Related ADRs
 
 - [`../../adr/0021-feature-switches-are-product-capabilities.md`](../../adr/0021-feature-switches-are-product-capabilities.md)
+- [`../../adr/0033-feature-lifecycle-and-typed-controls.md`](../../adr/0033-feature-lifecycle-and-typed-controls.md)
 
 ## Visual Evidence
 

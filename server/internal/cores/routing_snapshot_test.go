@@ -33,7 +33,7 @@ func routingSnapshotRows() (keys, models, entries, capabilities json.RawMessage)
 		panic(err)
 	}
 	keys = json.RawMessage(`[]`)
-	models = json.RawMessage(`[{"model_id":"gpt-4o","enabled":true,"shutdown_date":null,"created_at":1764806400,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}]`)
+	models = json.RawMessage(`[{"model_id":"gpt-4o","enabled":true,"kind":"chat","shutdown_date":null,"created_at":1764806400,"billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}}]`)
 	entries = []byte(`[{"id":"` + routingUpstreamID + `","name":"mock","base_url":"https://mock.example.com","auth_style":"bearer","enabled":true,"connect_timeout_ms":10000,"first_byte_timeout_ms":90000,"idle_timeout_ms":300000,"cipher":"` +
 		base64.StdEncoding.EncodeToString(ciphertext) + `","nonce":"` + base64.StdEncoding.EncodeToString(nonce) + `"}]`)
 	capabilities = json.RawMessage(`[{"upstream_id":"` + routingUpstreamID + `","upstream_model_id":"upstream-gpt-4o","model_id":"gpt-4o","enabled":true}]`)
@@ -46,10 +46,18 @@ func routingSnapshotDB(routes, policies [][]any, declared []string, hasDeclarati
 		switch {
 		case strings.Contains(q, "core_config_generation"):
 			return fakeRow{err: pgx.ErrNoRows}
+		case strings.Contains(q, "from feature_states"):
+			if len(db.featureValue) == 0 {
+				return fakeRow{err: pgx.ErrNoRows}
+			}
+			return fakeRow{values: []any{db.featureValue}}
 		case strings.Contains(q, "config_schema_min"):
 			return fakeRow{values: []any{2, 2, 1}}
 		case strings.Contains(q, "jsonb_agg"):
 			keys, models, entries, capabilities := routingSnapshotRows()
+			if len(db.modelRows) > 0 {
+				models = db.modelRows
+			}
 			return fakeRow{values: []any{keys, models, entries, capabilities}}
 		case strings.Contains(q, "control_status->'features'"):
 			if !hasDeclaration {
@@ -189,7 +197,7 @@ func TestSnapshotRoutingContentAndAdmission(t *testing.T) {
 	})
 
 	t.Run("disabled route target stays in the snapshot", func(t *testing.T) {
-		models := `[{"model_id":"enabled-model","enabled":true,"billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}},{"model_id":"disabled-model","enabled":false,"billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}]`
+		models := `[{"model_id":"enabled-model","enabled":true,"kind":"chat","billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}},{"model_id":"disabled-model","enabled":false,"kind":"chat","billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}]`
 		declared := append(append([]string{}, coreFeaturesOnly...), FeatureModelNameRouting)
 		db := routingSnapshotDB([][]any{{uuid.NewString(), "legacy-*", "glob", "disabled-model", nil, 0, true, nil}}, nil, declared, true)
 		base := db.row
@@ -284,6 +292,14 @@ func validateSnapshotSchema(t *testing.T, body []byte) {
 	if err = schema.Validate(value); err != nil {
 		t.Fatalf("snapshot violates config.schema.json: %v\n%s", err, body)
 	}
+}
+
+func TestGoldenConfigFixtureValidates(t *testing.T) {
+	body, err := os.ReadFile("../../../docs/fixtures/config.v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateSnapshotSchema(t, body)
 }
 
 func TestSnapshotRoutingIntegration(t *testing.T) {

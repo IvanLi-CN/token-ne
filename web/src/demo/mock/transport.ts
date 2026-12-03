@@ -547,13 +547,40 @@ const routes: Route[] = [
     pattern: /^\/features\/([^/]+)$/,
     handler: (state, call) => {
       const key = decodeURIComponent(call.path.split("/")[2]);
-      const body = (call.body ?? {}) as { enabled?: boolean; expected_revision?: number };
-      if (typeof body.enabled !== "boolean" || typeof body.expected_revision !== "number")
-        return failure(422, "validation_failed", "功能开关请求无效。");
-      const result = setFeature(state, key, body.enabled, body.expected_revision);
+      const body = (call.body ?? {}) as {
+        value?: boolean | string | number;
+        enabled?: boolean;
+        expected_revision?: number;
+      };
+      const target = state.features.find((item) => item.key === key);
+      if (!target) return failure(404, "feature_unknown", "功能不存在。");
+      if (body.enabled !== undefined && body.value !== undefined)
+        return failure(422, "validation_failed", "功能请求无效。");
+      if (body.enabled !== undefined && target.control.type !== "toggle")
+        return failure(422, "validation_failed", "功能请求无效。");
+      const value = body.enabled !== undefined ? body.enabled : body.value;
+      const options = target.control.options;
+      const valid =
+        target.control.type === "toggle"
+          ? typeof value === "boolean"
+          : target.control.type === "number"
+            ? typeof value === "number" &&
+              Number.isFinite(value) &&
+              (target.control.min === undefined || value >= target.control.min) &&
+              (target.control.max === undefined || value <= target.control.max)
+            : typeof value === "string" && (options === undefined || options.includes(value));
+      if (
+        !valid ||
+        value === undefined ||
+        typeof body.expected_revision !== "number" ||
+        !Number.isInteger(body.expected_revision) ||
+        body.expected_revision < 0
+      )
+        return failure(422, "validation_failed", "功能请求无效。");
+      const result = setFeature(state, key, value, body.expected_revision);
       if (result.conflict || !result.feature)
         return failure(409, "conflict", "功能 revision 已变化，请刷新后重试。");
-      return { response: json(result.feature), label: "切换功能开关" };
+      return { response: json(result.feature), label: "更新功能" };
     },
   },
   {

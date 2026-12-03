@@ -753,12 +753,19 @@ func (s *Store) ResetAffinity(ctx context.Context, downstreamID, prompt string, 
 
 // AffinityEnabled resolves the stored switch against its compiled default.
 func (s *Store) AffinityEnabled(ctx context.Context) (bool, error) {
-	enabled := true
-	e := s.Pool.QueryRow(ctx, `select enabled from feature_states where key='routing.conversation_affinity'`).Scan(&enabled)
+	var raw []byte
+	e := s.Pool.QueryRow(ctx, `select value from feature_states where key='routing.conversation_affinity'`).Scan(&raw)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return true, nil
 	}
-	return enabled, e
+	if e != nil {
+		return false, e
+	}
+	var enabled bool
+	if e = json.Unmarshal(raw, &enabled); e != nil {
+		return false, e
+	}
+	return enabled, nil
 }
 
 // PruneAffinity removes only automatic exact bindings whose last use is older

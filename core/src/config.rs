@@ -221,10 +221,19 @@ pub struct DownstreamKey {
 pub struct Model {
     pub model_id: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub kind: ModelKind,
     pub shutdown_date: Option<String>,
     // OpenAI 目录的 `created` 取自模型创建时间（Unix 秒）；缺失时按 0 发布。
     pub created_at: Option<i64>,
     pub billing: Billing,
+}
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelKind {
+    #[default]
+    Chat,
+    Image,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Billing {

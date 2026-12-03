@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -54,10 +55,30 @@ func TestPriceSyncFeatureGate(t *testing.T) {
 	}
 
 	fake.featureStates = map[string]store.FeatureState{
-		features.PriceSync: {Key: features.PriceSync, Enabled: true, Revision: 1},
+		features.PriceSync: {Key: features.PriceSync, Value: json.RawMessage(`true`), Revision: 1},
 	}
 	w = request(base, cfg, cookie, "GET", "/api/price-sources", "")
 	if w.Code != 200 {
 		t.Fatalf("enabled price sync: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestFeatureTypedValue(t *testing.T) {
+	h, repo, cfg, cookie := testAPI(t)
+
+	w := request(h, cfg, cookie, "PUT", "/api/features/"+features.ImagesGenerate, `{"value":true,"expected_revision":0}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"value":true`) || !strings.Contains(w.Body.String(), `"enabled":true`) {
+		t.Fatalf("enable images.generate: %d %s", w.Code, w.Body.String())
+	}
+	if repo.featureStates[features.ImagesGenerate].Revision != 1 {
+		t.Fatalf("revision = %d", repo.featureStates[features.ImagesGenerate].Revision)
+	}
+	if !strings.Contains(w.Body.String(), `"lifecycle":"experimental"`) || !strings.Contains(w.Body.String(), `"owner":"platform"`) {
+		t.Fatalf("experimental metadata missing: %s", w.Body.String())
+	}
+
+	w = request(h, cfg, cookie, "PUT", "/api/features/"+features.ImagesGenerate, `{"value":"yes","expected_revision":1}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"validation_failed"`) {
+		t.Fatalf("invalid toggle value: %d %s", w.Code, w.Body.String())
 	}
 }

@@ -34,11 +34,11 @@ type Snapshots struct {
 	SpoolDir string
 	// StreamUsageInjection mirrors the deployment switch for
 	// stream_options.include_usage injection; nil means enabled.
-	StreamUsageInjection *bool
-	// ImageGeneration is the deployment switch for the Images API. The snapshot
-	// only sets features.images for a core that also declares the capability.
-	ImageGeneration            bool
-	ImageMaxRequestBodyBytes   int64
+	StreamUsageInjection     *bool
+	ImageMaxRequestBodyBytes int64
+	// imageFeatureRegistered overrides the compiled registry lookup for the
+	// post-deletion branch in tests. Nil uses the compiled registry.
+	imageFeatureRegistered     func() bool
 	ImageFirstByteTimeoutMS    int64
 	ImageIdleTimeoutMS         int64
 	ImageNonstreamInspectBytes int64
@@ -228,6 +228,82 @@ func (s *Snapshots) imageLimits() (int64, int64, int64, int64, int64) {
 		limit(s.ImageIdleTimeoutMS, imageIdleTimeoutMS),
 		limit(s.ImageNonstreamInspectBytes, imageNonstreamInspectBytes),
 		limit(s.ImageSSEEventBytes, imageSSEEventBytes)
+}
+
+// featureBool resolves a registered toggle from the database, falling back to
+// the compiled default when the key has no stored row.
+func (s *Snapshots) featureBool(ctx context.Context, tx pgx.Tx, key string) (bool, error) {
+	definition, ok := featuredefs.Lookup(key)
+	if !ok {
+		// A feature that has left the registry is unconditional. Conversation
+		// affinity is enabled by default; keeping that fallback avoids a snapshot
+		// that disagrees with Store.AffinityEnabled after removal.
+		return key == featuredefs.ConversationAffinity, nil
+	}
+	raw, err := featuredefs.DefaultRaw(definition)
+	if err != nil {
+		return false, err
+	}
+	var stored []byte
+	err = tx.QueryRow(ctx, `select value from feature_states where key=$1`, key).Scan(&stored)
+	if err == nil {
+		raw = stored
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	return featuredefs.DecodeBool(definition, raw)
+}
+
+// imageFeature reports whether the Images API feature is published and whether
+// enabled image models must be hidden. A registered feature uses its stored
+// toggle; after removal the feature is unconditional. The admission gate is
+// derived later from the same model row set the snapshot publishes, so the gate
+// and the published list cannot disagree under READ COMMITTED.
+func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (publish, hide bool, err error) {
+	registered := false
+	if s.imageFeatureRegistered != nil {
+		registered = s.imageFeatureRegistered()
+	} else {
+		_, registered = featuredefs.Lookup(featuredefs.ImagesGenerate)
+	}
+	if !registered {
+		return true, false, nil
+	}
+	var raw []byte
+	err = tx.QueryRow(ctx, `select value from feature_states where key=$1`, featuredefs.ImagesGenerate).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	var enabled bool
+	if err = json.Unmarshal(raw, &enabled); err != nil {
+		return false, false, fmt.Errorf("images.generate has an invalid stored value: %w", err)
+	}
+	if !enabled {
+		return false, true, nil
+	}
+	return true, false, nil
+}
+
+// hasEnabledImageModel is the deployment-level image capability derived from the
+// exact model rows in the snapshot. A chat-only deployment must not lose cores
+// merely because a future image capability has been removed from the registry.
+func hasEnabledImageModel(raw json.RawMessage) (bool, error) {
+	var models []struct {
+		Enabled bool   `json:"enabled"`
+		Kind    string `json:"kind"`
+	}
+	if err := json.Unmarshal(raw, &models); err != nil {
+		return false, ErrInvalid
+	}
+	for _, model := range models {
+		if model.Enabled && model.Kind == "image" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // modelRoutes reads the enabled rules in the same order the core resolves them:
@@ -550,21 +626,23 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
-	featureEnabled := true
-	if definition, ok := featuredefs.Lookup(featuredefs.ConversationAffinity); ok {
-		featureEnabled = definition.DefaultEnabled
+	affinityEnabled, e := s.featureBool(ctx, tx, featuredefs.ConversationAffinity)
+	if e != nil {
+		return Snapshot{}, e
 	}
-	if e := tx.QueryRow(ctx, `select enabled from feature_states where key='routing.conversation_affinity'`).Scan(&featureEnabled); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+	imagePublish, hideImages, e := s.imageFeature(ctx, tx)
+	if e != nil {
 		return Snapshot{}, e
 	}
 	var declared []string
-	if s.ImageGeneration || featureEnabled {
+	if imagePublish || affinityEnabled {
 		declared, e = declaredFeatures(ctx, tx, instance)
 		if e != nil {
 			return Snapshot{}, e
 		}
 	}
 	imageBody, imageFirst, imageIdle, imageInspect, imageSSE := s.imageLimits()
+	var hiddenModels map[string]bool
 	c := configBody{Protocol: Protocol, Schema: schema, Features: map[string]bool{}, Upstreams: []boundUpstream{}, Policy: p,
 		Retry: json.RawMessage(`{"max_attempts":3,"retry_statuses":[408,429,500,502,503,504],"backoff_ms":[100,300],"respect_retry_after":true,"retry_after_max_ms":2000}`),
 		Limits: json.RawMessage(fmt.Sprintf(`{"max_request_body_bytes":33554432,"max_inflight":512,"per_key_max_inflight":64,"request_max_duration_ms":1800000,"shutdown_grace_ms":1800000,"precommit_buffer_bytes":262144,"nonstream_inspect_bytes":1048576,"image_max_request_body_bytes":%d,"image_first_byte_timeout_ms":%d,"image_idle_timeout_ms":%d,"image_nonstream_inspect_bytes":%d,"image_sse_event_bytes":%d}`,
@@ -575,17 +653,15 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	for _, f := range features {
 		c.Features[f] = featuresEnabled(f, injection, *p.Enabled)
 	}
-	// Image generation is optional on both sides: the deployment switch decides
-	// whether it is offered and the target core must declare the capability. A
-	// non-declaring core keeps features.images=false so its snapshot stays
+	// A non-declaring core keeps features.images=false so its snapshot stays
 	// publishable, while the admission gate holds it at weight zero whenever the
-	// deployment offers images it cannot serve.
+	// image feature is active and it cannot serve the capability.
 	c.Features[FeatureImages] = false
-	if s.ImageGeneration {
-		c.Features[FeatureImages] = containsFeature(declared, FeatureImages)
+	if imagePublish && containsFeature(declared, FeatureImages) {
+		c.Features[FeatureImages] = true
 	}
 	// 会话亲和是产品能力与核心声明的交集；关闭时核心完全跳过亲和路径。
-	if featureEnabled && containsFeature(declared, FeatureConversationAffinity) {
+	if affinityEnabled && containsFeature(declared, FeatureConversationAffinity) {
 		c.Features[FeatureConversationAffinity] = true
 		if e := tx.QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&c.AffinityManualEpoch); e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return Snapshot{}, e
@@ -596,9 +672,6 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	}
 	if c.UpstreamPolicies, e = s.upstreamPolicies(ctx, tx); e != nil {
 		return Snapshot{}, e
-	}
-	if len(c.ModelRoutes) > 0 {
-		c.Features[FeatureModelNameRouting] = true
 	}
 	if len(c.UpstreamPolicies) > 0 {
 		c.Features[FeatureUpstreamModelPolicy] = true
@@ -622,7 +695,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	var entries []byte
 	e = tx.QueryRow(ctx, `select
  (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'sha256',encode(key_sha256,'hex'),'enabled',enabled,'allowed_models',allowed_models,'max_inflight',max_inflight) order by id),'[]') from downstream_api_keys),
- (select coalesce(jsonb_agg(jsonb_build_object('model_id',model_id,'enabled',enabled,'shutdown_date',to_char(shutdown_date,'YYYY-MM-DD'),
+ (select coalesce(jsonb_agg(jsonb_build_object('model_id',model_id,'enabled',enabled,'kind',kind,'shutdown_date',to_char(shutdown_date,'YYYY-MM-DD'),
   'created_at',extract(epoch from created_at)::bigint,
   'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models),
 	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,'wire_protocol',wire_protocol,
@@ -633,6 +706,25 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	}
 	if e = json.Unmarshal(entries, &encrypted); e != nil {
 		return Snapshot{}, errors.New("invalid stored upstream data")
+	}
+	imageActive := imagePublish
+	if imageActive {
+		imageActive, e = hasEnabledImageModel(c.Models)
+		if e != nil {
+			return Snapshot{}, e
+		}
+	}
+	if hideImages {
+		c.Models, hiddenModels, e = hideEnabledImageModels(c.Models)
+		if e != nil {
+			return Snapshot{}, e
+		}
+	}
+	if len(hiddenModels) > 0 {
+		c.ModelRoutes = filterRoutes(c.ModelRoutes, hiddenModels)
+	}
+	if len(c.ModelRoutes) > 0 {
+		c.Features[FeatureModelNameRouting] = true
 	}
 	for _, v := range encrypted {
 		ciphertext, decodeErr := base64.StdEncoding.DecodeString(v.Cipher)
@@ -713,7 +805,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if len(raw) > MaxSnapshot {
 		return Snapshot{}, fmt.Errorf("%w: snapshot exceeds 8 MiB", ErrInvalid)
 	}
-	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound, ImagesEnabled: s.ImageGeneration}
+	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound, ImagesEnabled: imageActive}
 	if override {
 		return result, nil
 	}
@@ -893,6 +985,44 @@ func filterConfig(modelsRaw, keysRaw, capsRaw []byte) (json.RawMessage, json.Raw
 	}
 	u, e := json.Marshal(filteredCaps)
 	return m, k, u, e
+}
+
+// hideEnabledImageModels removes image models that the disabled feature must not
+// expose. Disabled image models stay in the body because routes may still target
+// them; /v1/models already hides disabled models.
+func hideEnabledImageModels(raw json.RawMessage) (json.RawMessage, map[string]bool, error) {
+	var models []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &models); err != nil {
+		return nil, nil, ErrInvalid
+	}
+	hidden := map[string]bool{}
+	kept := make([]map[string]json.RawMessage, 0, len(models))
+	for _, m := range models {
+		var id, kind string
+		var enabled bool
+		if json.Unmarshal(m["model_id"], &id) != nil {
+			return nil, nil, ErrInvalid
+		}
+		_ = json.Unmarshal(m["kind"], &kind)
+		_ = json.Unmarshal(m["enabled"], &enabled)
+		if kind == "image" && enabled {
+			hidden[id] = true
+			continue
+		}
+		kept = append(kept, m)
+	}
+	out, err := json.Marshal(kept)
+	return out, hidden, err
+}
+
+func filterRoutes(routes []routeRule, hidden map[string]bool) []routeRule {
+	kept := make([]routeRule, 0, len(routes))
+	for _, route := range routes {
+		if !hidden[route.TargetModelID] {
+			kept = append(kept, route)
+		}
+	}
+	return kept
 }
 
 // dropUpstreamRelations removes the capability relations of upstreams that the

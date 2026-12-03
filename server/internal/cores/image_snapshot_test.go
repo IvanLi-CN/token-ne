@@ -11,6 +11,13 @@ import (
 	"github.com/google/uuid"
 )
 
+func imageModelRows() json.RawMessage {
+	return json.RawMessage(`[
+		{"model_id":"gpt-4o","enabled":true,"kind":"chat","billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}},
+		{"model_id":"gpt-image-1","enabled":true,"kind":"image","billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}
+	]`)
+}
+
 // The image flag is the one snapshot capability that is not implied by content,
 // so the probe reads features.images itself.
 func TestSnapshotFeaturesRequiresImages(t *testing.T) {
@@ -72,15 +79,24 @@ func TestSnapshotImageFeatureGate(t *testing.T) {
 		{"enabled but not declared", true, coreFeaturesOnly, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := Snapshots{DB: routingSnapshotDB(nil, nil, tc.declared, true), Master: make([]byte, 32),
-				Token: "token", BaseURL: "http://api:8080", ImageGeneration: tc.enabled}
+			db := routingSnapshotDB(nil, nil, tc.declared, true)
+			if tc.enabled {
+				db.featureValue = []byte(`true`)
+				db.modelRows = imageModelRows()
+			}
+			s := Snapshots{DB: db, Master: make([]byte, 32),
+				Token: "token", BaseURL: "http://api:8080"}
 			snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var body struct {
 				Features map[string]bool `json:"features"`
-				Limits   struct {
+				Models   []struct {
+					ID   string `json:"model_id"`
+					Kind string `json:"kind"`
+				} `json:"models"`
+				Limits struct {
 					MaxRequestBodyBytes      int64 `json:"max_request_body_bytes"`
 					ImageMaxRequestBodyBytes int64 `json:"image_max_request_body_bytes"`
 					ImageFirstByteTimeoutMS  int64 `json:"image_first_byte_timeout_ms"`
@@ -97,6 +113,13 @@ func TestSnapshotImageFeatureGate(t *testing.T) {
 			}
 			if snapshot.ImagesEnabled != tc.enabled {
 				t.Fatalf("snapshot.ImagesEnabled = %v, want %v", snapshot.ImagesEnabled, tc.enabled)
+			}
+			foundChat := false
+			for _, model := range body.Models {
+				foundChat = foundChat || (model.ID == "gpt-4o" && model.Kind == "chat")
+			}
+			if !foundChat {
+				t.Fatalf("models = %+v, want the generated kind", body.Models)
 			}
 			// The text limits are unchanged and the image limits are independent.
 			if body.Limits.MaxRequestBodyBytes != 33554432 || body.Limits.ImageMaxRequestBodyBytes != 134217728 ||
@@ -147,5 +170,98 @@ func TestAdmitDeniesWeightForCoreWithoutImages(t *testing.T) {
 	r.Config = fixedSnapshot{Snapshot{Revision: 1, Hash: status.Config.Hash, Schema: status.Config.Schema}}
 	if pool, err = r.Admit(context.Background(), []instanceRow{instance}); err != nil || len(pool) != 1 {
 		t.Fatalf("disabled deployment denied: %v %v", pool, err)
+	}
+}
+
+func TestSnapshotDeletedImageFeatureIsUnconditional(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		declared []string
+		want     bool
+	}{
+		{"declaring core", append(append([]string{}, coreFeaturesOnly...), FeatureImages), true},
+		{"non-declaring core", coreFeaturesOnly, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := routingSnapshotDB(nil, nil, tc.declared, true)
+			db.modelRows = imageModelRows()
+			s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080",
+				imageFeatureRegistered: func() bool { return false }}
+			snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body struct {
+				Features map[string]bool `json:"features"`
+			}
+			if err = json.Unmarshal(snapshot.Body, &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Features[FeatureImages] != tc.want {
+				t.Fatalf("features.images = %v, want %v", body.Features[FeatureImages], tc.want)
+			}
+			if !snapshot.ImagesEnabled {
+				t.Fatal("deleted image feature must keep the admission gate active")
+			}
+		})
+	}
+}
+
+// Deleting the feature must not zero every core in a chat-only deployment.
+func TestSnapshotDeletedImageFeatureWithoutImageModelsIsInactive(t *testing.T) {
+	db := routingSnapshotDB(nil, nil, coreFeaturesOnly, true)
+	s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080",
+		imageFeatureRegistered: func() bool { return false }}
+	snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.ImagesEnabled {
+		t.Fatal("chat-only deployment must not activate the image admission gate")
+	}
+	var body struct {
+		Features map[string]bool `json:"features"`
+	}
+	if err = json.Unmarshal(snapshot.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Features[FeatureImages] {
+		t.Fatal("chat-only deployment exposed features.images")
+	}
+}
+
+// A pre-kind core ignores features.images filtering, so the disabled control
+// plane must withhold enabled image models from its snapshot entirely.
+func TestSnapshotDisabledImagesHidesModelsFromNonDeclaringCore(t *testing.T) {
+	db := routingSnapshotDB(nil, nil, coreFeaturesOnly, true)
+	db.featureValue = []byte(`false`)
+	db.modelRows = json.RawMessage(`[
+		{"model_id":"gpt-4o","enabled":true,"kind":"chat","billing":{"input_usd_per_mtok":1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":2}},
+		{"model_id":"gpt-image-1","enabled":true,"kind":"image","billing":{"input_usd_per_mtok":null,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}
+	]`)
+	s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080"}
+	snapshot, err := s.Build(context.Background(), uuid.NewString(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.ImagesEnabled {
+		t.Fatal("disabled image feature activated the admission gate")
+	}
+	var body struct {
+		Features map[string]bool `json:"features"`
+		Models   []struct {
+			ID string `json:"model_id"`
+		} `json:"models"`
+	}
+	if err = json.Unmarshal(snapshot.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range body.Models {
+		if model.ID == "gpt-image-1" {
+			t.Fatalf("disabled feature leaked image model: %+v", body.Models)
+		}
+	}
+	if body.Features[FeatureImages] {
+		t.Fatal("disabled feature exposed features.images")
 	}
 }
