@@ -1125,6 +1125,40 @@ export function createModel(state: DemoState, input: ModelInput): Model {
       ...input.billing,
     },
   };
+  const retained = state.timelines[input.model_id];
+  if (retained) {
+    const revision = nextFixtureId(state, "price-revision");
+    const current = { ...model.current_price!, price_revision_id: revision };
+    const cutoff = Date.parse(validFrom);
+    const segments = retained.segments
+      .filter((segment) => Date.parse(segment.valid_from) < cutoff)
+      .map((segment) => {
+        const end = segment.valid_to ? Date.parse(segment.valid_to) : Number.POSITIVE_INFINITY;
+        return end > cutoff ? { ...segment, valid_to: validFrom } : segment;
+      });
+    const timeline = {
+      ...retained,
+      version: retained.version + 1,
+      pricing_version: retained.pricing_version + 1,
+      segments: [...segments, current],
+      current,
+      next_change: null,
+      pricing_gap: false,
+    };
+    state.timelines[input.model_id] = timeline;
+    model.timeline_version = timeline.version;
+    model.current_price = current;
+    model.pricing_gap = false;
+    model.next_change = null;
+    if (model.billing_state) {
+      model.billing_state = {
+        ...model.billing_state,
+        price_revision_id: revision,
+        revision_created_at: validFrom,
+        pricing_version: timeline.pricing_version,
+      };
+    }
+  }
   state.models = [...state.models, model];
   return model;
 }
@@ -1158,7 +1192,7 @@ export function modelReferences(state: DemoState, id: string): number {
 export function removeModel(state: DemoState, id: string): boolean {
   if (!state.models.some((model) => model.model_id === id)) return false;
   state.models = state.models.filter((model) => model.model_id !== id);
-  delete state.timelines[id];
+  // Timelines outlive their model so delayed usage and re-creation keep history.
   return true;
 }
 

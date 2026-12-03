@@ -310,7 +310,7 @@ describe("prices surface", () => {
   });
 
   it("opens the timeline drawer, splits the current segment, and publishes a new version", async () => {
-    const preciseStart = "2026-11-22T00:00:00.123456Z";
+    const preciseStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const currentSegment = {
       id: "segment-1",
       valid_from: preciseStart,

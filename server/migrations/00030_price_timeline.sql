@@ -130,6 +130,8 @@ alter table models add column pricing_version bigint not null default 1 check (p
 -- readers. A live override keeps its last segment open; an override removed
 -- before this migration keeps its history through the last revision and is
 -- closed immediately afterwards so future traffic falls back to global.
+-- Global timelines stay open even when their model was deleted, matching
+-- runtime model deletion and preserving prices for delayed or replayed usage.
 insert into price_timelines(id, model_id, upstream_id, scope, current_version)
 select gen_random_uuid(), p.model_id, null, 'global', 1
 from (
@@ -157,7 +159,7 @@ with ordered as (
          lead(r.created_at) over (partition by t.id order by r.created_at, r.id) as next_created,
          max(r.created_at) over (partition by t.id) as last_created,
          case
-           when t.upstream_id is null then exists (select 1 from models m where m.model_id = t.model_id)
+           when t.upstream_id is null then true
            else exists (
              select 1 from model_prices mp
              where mp.model_id = t.model_id and mp.upstream_id = t.upstream_id

@@ -445,6 +445,7 @@ function PriceRunPanel({
                     <RevisionCell
                       revisionId={quote.base_price_revision_id}
                       createdAt={quote.base_updated_at}
+                      timelineVersion={quote.base_timeline_version}
                     />
                   ),
                 },

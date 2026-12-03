@@ -11,6 +11,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/cost"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var (
@@ -179,21 +180,30 @@ values($1,$2,$3,$4::text[],$5,$6,$7,$8,'queued')`, batchID, origin, actorArg, id
 		}
 	}
 	for _, modelID := range ids {
+		jobForce, jobFrom := force, from
 		if origin == "auto" {
 			rows, err := tx.Query(ctx, `update pricing_recalc_jobs j
 set status='cancelled',finished_at=now(),updated_at=now()
 from pricing_recalc_batches b
 where j.batch_id=b.id and b.origin='auto' and j.model_id=$1 and j.status='queued'
-returning j.id`, modelID)
+returning j.id,j.force,j.from_at`, modelID)
 			if err != nil {
 				return "", normalize(err)
 			}
 			cancelled := []string{}
 			for rows.Next() {
 				var id string
-				if err := rows.Scan(&id); err != nil {
+				var carriedForce bool
+				var carriedFrom *time.Time
+				if err := rows.Scan(&id, &carriedForce, &carriedFrom); err != nil {
 					rows.Close()
 					return "", normalize(err)
+				}
+				if carriedForce {
+					jobForce = true
+				}
+				if carriedFrom != nil && (jobFrom == nil || carriedFrom.Before(*jobFrom)) {
+					jobFrom = carriedFrom
 				}
 				cancelled = append(cancelled, id)
 			}
@@ -202,6 +212,13 @@ returning j.id`, modelID)
 				return "", normalize(err)
 			}
 			for _, id := range cancelled {
+				target := id
+				if err := writeAudit(ctx, tx, Audit{
+					Actor: actor, Action: "pricing.recalc.job.cancelled", TargetType: "pricing_recalc_job",
+					TargetID: &target, Payload: []byte(`{"reason":"coalesced"}`),
+				}); err != nil {
+					return "", normalize(err)
+				}
 				if err := refreshRecalcBatchStatusOn(ctx, tx, id); err != nil {
 					return "", err
 				}
@@ -212,7 +229,7 @@ returning j.id`, modelID)
 			return "", normalize(err)
 		}
 		if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,target_version,status)
-values($1,$2,$3,$4,$5,$6,$7,'queued')`, uuid.NewString(), batchID, modelID, from, to, force, version); err != nil {
+values($1,$2,$3,$4,$5,$6,$7,'queued')`, uuid.NewString(), batchID, modelID, jobFrom, to, jobForce, version); err != nil {
 			return "", normalize(err)
 		}
 	}
@@ -347,6 +364,10 @@ where batch_id=$1 and status in ('queued','running')`, batchID)
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrRecalcTerminal
+		}
+		if _, err := tx.Exec(ctx, `update pricing_recalc_segments set status='failed',finished_at=coalesce(finished_at,now())
+where job_id in (select id from pricing_recalc_jobs where batch_id=$1) and status in ('pending','running')`, batchID); err != nil {
+			return normalize(err)
 		}
 		if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='cancelled',updated_at=now() where id=$1`, batchID); err != nil {
 			return normalize(err)
@@ -488,9 +509,15 @@ where id=$1 and status='queued' returning started_at`, job.ID).Scan(&startedAt);
 	global, overrides := splitTimelineStates(states)
 	segIndex, err := s.ensureRecalcSegments(ctx, job, states)
 	if err != nil {
+		if errors.Is(err, errRecalcStopped) {
+			return nil
+		}
 		return s.failRecalcJob(ctx, job, err)
 	}
 	if err := s.resetRecalcJobIfFresh(ctx, job); err != nil {
+		if errors.Is(err, errRecalcStopped) {
+			return nil
+		}
 		return s.failRecalcJob(ctx, job, err)
 	}
 	claimed := job
@@ -540,7 +567,7 @@ where id=$1 and status='queued' returning started_at`, job.ID).Scan(&startedAt);
 			seg.FinishedAt = nowPtr()
 		}
 	}
-	if err := s.writeRecalcSegmentTotals(ctx, segIndex); err != nil {
+	if err := s.writeRecalcSegmentTotals(ctx, job, segIndex); err != nil {
 		return s.failRecalcJob(ctx, job, err)
 	}
 	return s.finishRecalcJob(ctx, job, "completed")
@@ -608,6 +635,10 @@ where id=$1 and status='running' and started_at is not distinct from $3`, job.ID
 		if tag.RowsAffected() == 0 {
 			return errRecalcStopped
 		}
+		if _, err := tx.Exec(finishCtx, `update pricing_recalc_segments set status='failed',finished_at=coalesce(finished_at,now())
+where job_id=$1 and status in ('pending','running')`, job.ID); err != nil {
+			return normalize(err)
+		}
 		return refreshRecalcBatchStatusOn(finishCtx, tx, job.ID)
 	}); err != nil {
 		if errors.Is(err, errRecalcStopped) {
@@ -635,6 +666,16 @@ where id=$1 and status='running' and started_at is not distinct from $3`, job.ID
 		}
 		if tag.RowsAffected() == 0 {
 			return errRecalcStopped
+		}
+		if status != "completed" {
+			segmentStatus := "failed"
+			if status == "superseded" {
+				segmentStatus = "skipped"
+			}
+			if _, err := tx.Exec(ctx, `update pricing_recalc_segments set status=$2,finished_at=coalesce(finished_at,now())
+where job_id=$1 and status in ('pending','running')`, job.ID, segmentStatus); err != nil {
+				return normalize(err)
+			}
 		}
 		return refreshRecalcBatchStatusOn(ctx, tx, job.ID)
 	})
@@ -668,13 +709,28 @@ func (s *Store) resetRecalcJobIfFresh(ctx context.Context, job RecalcJob) error 
 	if job.CursorAt != nil {
 		return nil
 	}
-	_, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs set scanned=0,updated=0,skipped=0,unknown=0,cursor_at=null,cursor_event_id=null where id=$1 and status='running'`, job.ID)
-	return normalize(err)
+	tag, err := s.Pool.Exec(ctx, `update pricing_recalc_jobs set scanned=0,updated=0,skipped=0,unknown=0,cursor_at=null,cursor_event_id=null
+where id=$1 and status='running' and started_at is not distinct from $2`, job.ID, job.StartedAt)
+	if err != nil {
+		return normalize(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errRecalcStopped
+	}
+	return nil
 }
 
 // ensureRecalcSegments creates the per-timeline-segment rows once per job and
 // returns the in-memory index used while scanning.
 func (s *Store) ensureRecalcSegments(ctx context.Context, job RecalcJob, states []TimelineState) (map[string]*RecalcSegment, error) {
+	var status string
+	var startedAt *time.Time
+	if err := s.Pool.QueryRow(ctx, `select status,started_at from pricing_recalc_jobs where id=$1`, job.ID).Scan(&status, &startedAt); err != nil {
+		return nil, normalize(err)
+	}
+	if status != "running" || (job.StartedAt != nil && (startedAt == nil || !startedAt.Equal(*job.StartedAt))) {
+		return nil, errRecalcStopped
+	}
 	existing, err := recalcSegments(ctx, s.Pool, job.ID)
 	if err != nil {
 		return nil, err
@@ -700,6 +756,10 @@ func (s *Store) ensureRecalcSegments(ctx context.Context, job RecalcJob, states 
 			id := uuid.NewString()
 			if _, err := tx.Exec(ctx, `insert into pricing_recalc_segments(id,job_id,seq,valid_from,valid_to,price_revision_id,status)
 values($1,$2,$3,$4,$5,$6,'pending')`, id, job.ID, seq, raw.ValidFrom, raw.ValidTo, raw.PriceRevisionID); err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+					return nil, errRecalcStopped
+				}
 				return nil, normalize(err)
 			}
 			rev := raw.PriceRevisionID
@@ -916,14 +976,27 @@ from models m join pricing_recalc_jobs j on j.model_id=m.model_id where j.id=$1`
 	return tx.Commit(ctx)
 }
 
-func (s *Store) writeRecalcSegmentTotals(ctx context.Context, index map[string]*RecalcSegment) error {
+func (s *Store) writeRecalcSegmentTotals(ctx context.Context, job RecalcJob, index map[string]*RecalcSegment) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var status string
+	var startedAt *time.Time
+	if err := tx.QueryRow(ctx, `select status,started_at from pricing_recalc_jobs where id=$1 for update`, job.ID).Scan(&status, &startedAt); err != nil {
+		return normalize(err)
+	}
+	if status != "running" || (job.StartedAt != nil && (startedAt == nil || !startedAt.Equal(*job.StartedAt))) {
+		return errRecalcStopped
+	}
 	for _, seg := range index {
-		if _, err := s.Pool.Exec(ctx, `update pricing_recalc_segments set scanned=$2,updated=$3,skipped=$4,unknown=$5,status=$6,finished_at=case when $6='completed' then now() else finished_at end where id=$1`,
+		if _, err := tx.Exec(ctx, `update pricing_recalc_segments set scanned=$2,updated=$3,skipped=$4,unknown=$5,status=$6,finished_at=case when $6='completed' then now() else finished_at end where id=$1`,
 			seg.ID, seg.Scanned, seg.Updated, seg.Skipped, seg.Unknown, seg.Status); err != nil {
-			return normalize(err)
+			return err
 		}
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (s *Store) recalcCancelled(ctx context.Context, jobID string) (bool, error) {

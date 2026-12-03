@@ -663,7 +663,16 @@ const routes: Route[] = [
   {
     method: "GET",
     pattern: /^\/pricing\/recalc\/batches$/,
-    handler: (state) => json({ data: state.recalcBatches }),
+    handler: (state) => {
+      const now = Date.now();
+      for (const batch of state.recalcBatches) {
+        if (batch.status === "queued" && now - Date.parse(batch.created_at) >= 3000) {
+          batch.status = "completed";
+          batch.updated_at = new Date(now).toISOString();
+        }
+      }
+      return json({ data: state.recalcBatches });
+    },
   },
   {
     method: "POST",

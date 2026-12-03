@@ -218,7 +218,7 @@ func TestSavePriceTimelineConfirmedHistoryRewritesAndForcesRecalcIntegration(t *
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 	cleanPriceState(t, ctx, s, []string{modelID}, nil, instance, version)
 
-	testModel(t, ctx, s, modelID, Billing{Input: price(1), Cached: price(0.5), Output: price(2)})
+	created := testModel(t, ctx, s, modelID, Billing{Input: price(1), Cached: price(0.5), Output: price(2)})
 	timeline, err := s.PriceTimeline(ctx, modelID, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +248,27 @@ order by b.created_at desc limit 1`, modelID).Scan(&force); err != nil {
 	}
 	if !force {
 		t.Fatal("confirmed history rewrite must enqueue a forced recalc batch")
+	}
+
+	// A later ordinary price save coalesces the queued forced job. The
+	// replacement must inherit both force and the earlier rewrite range.
+	normal := created
+	normal.Billing.Output = price(6)
+	if _, err := s.SaveModel(ctx, normal, false, priceAudit()); err != nil {
+		t.Fatal(err)
+	}
+	var coalescedForce bool
+	var coalescedFrom *time.Time
+	if err := s.Pool.QueryRow(ctx, `select b.force,j.from_at from pricing_recalc_batches b
+join pricing_recalc_jobs j on j.batch_id=b.id where j.model_id=$1 and j.status='queued'
+order by j.created_at desc limit 1`, modelID).Scan(&coalescedForce, &coalescedFrom); err != nil {
+		t.Fatal(err)
+	}
+	if !coalescedForce {
+		t.Fatal("coalescing a forced recalc with a normal save dropped force")
+	}
+	if coalescedFrom == nil || coalescedFrom.After(newStart) {
+		t.Fatalf("coalesced recalc from = %v, want %v or earlier", coalescedFrom, newStart)
 	}
 }
 

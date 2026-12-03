@@ -929,10 +929,10 @@ export function PriceTimelineDrawer({
                       ))}
                     </div>
                     <div className="flex items-center justify-between gap-3">
-                      <span>锁定该区段价格</span>
+                      <span>锁定整个价格档案（所有区段）</span>
                       <Switch
                         checked={segments.every((seg) => seg.locked)}
-                        label="锁定该区段价格"
+                        label="锁定整个价格档案（所有区段）"
                         onChange={(next) => {
                           setSegments(segments.map((seg) => ({ ...seg, locked: next })));
                           setDirty(true);

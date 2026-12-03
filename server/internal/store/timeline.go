@@ -175,7 +175,8 @@ func attachTimeline(m *Model, t *PriceTimeline) {
 	m.NextChange = t.NextChange
 	m.PricingGap = t.PricingGap
 	if t.Current != nil {
-		if m.BillingState != nil && m.BillingState.PriceRevisionID != "" && m.BillingState.PriceRevisionID != t.Current.PriceRevisionID && m.Updated.After(t.Current.ValidFrom) {
+		if m.BillingState != nil && m.BillingState.PriceRevisionID != "" && m.BillingState.PriceRevisionID != t.Current.PriceRevisionID &&
+			m.Updated.After(t.Current.ValidFrom) && !timelineReferencesRevision(t.Segments, m.BillingState.PriceRevisionID) {
 			// Legacy writer: the compatibility pointer is newer than the
 			// timeline. Preserve it read-only until the next timeline write.
 			m.CurrentPrice = &TimelineSegment{
@@ -285,6 +286,15 @@ from price_timelines where model_id=$1 order by upstream_id nulls first`, modelI
 		out = append(out, TimelineState{Timeline: t, Raw: raw})
 	}
 	return out, nil
+}
+
+func timelineReferencesRevision(segs []TimelineSegment, revisionID string) bool {
+	for i := range segs {
+		if segs[i].PriceRevisionID == revisionID {
+			return true
+		}
+	}
+	return false
 }
 
 func mergeTimelineSegments(in []TimelineSegment) []TimelineSegment {
@@ -634,6 +644,41 @@ func ensureTimeline(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *
 	return id, nil
 }
 
+// splitReusableSegment expands a submitted interval at existing raw revision
+// boundaries when the whole interval shares one billing/lock block. The Web
+// editor posts the merged display view; this keeps raw revision identity.
+func splitReusableSegment(in TimelineSegmentInput, existing []TimelineSegment) []TimelineSegmentInput {
+	for _, seg := range existing {
+		if seg.ValidTo != nil && !seg.ValidTo.After(in.ValidFrom) {
+			continue
+		}
+		if in.ValidTo != nil && !seg.ValidFrom.Before(*in.ValidTo) {
+			break
+		}
+		if !sameBilling(seg.Billing, in.Billing) || seg.Locked != in.Locked {
+			return []TimelineSegmentInput{in}
+		}
+	}
+	start := in.ValidFrom
+	out := []TimelineSegmentInput{}
+	for _, seg := range existing {
+		if !seg.ValidFrom.After(start) {
+			continue
+		}
+		if in.ValidTo != nil && !seg.ValidFrom.Before(*in.ValidTo) {
+			break
+		}
+		if !sameBilling(seg.Billing, in.Billing) || seg.Locked != in.Locked {
+			return []TimelineSegmentInput{in}
+		}
+		boundary := seg.ValidFrom
+		out = append(out, TimelineSegmentInput{ValidFrom: start, ValidTo: &boundary, Locked: in.Locked, Billing: in.Billing})
+		start = boundary
+	}
+	out = append(out, TimelineSegmentInput{ValidFrom: start, ValidTo: in.ValidTo, Locked: in.Locked, Billing: in.Billing})
+	return out
+}
+
 // writeTimelineVersion persists a new immutable version. Existing segments
 // whose interval and billing match are reused; every other segment gets a new
 // price_revision. The caller must hold the timeline row lock.
@@ -650,6 +695,11 @@ func writeTimelineVersionForce(ctx context.Context, tx pgx.Tx, timelineID, model
 	if err != nil {
 		return 0, err
 	}
+	expanded := make([]TimelineSegmentInput, 0, len(segs))
+	for _, in := range segs {
+		expanded = append(expanded, splitReusableSegment(in, existing)...)
+	}
+	segs = expanded
 	byKey := make(map[string]string, len(existing))
 	for _, seg := range existing {
 		byKey[timelineKey(seg)] = seg.PriceRevisionID

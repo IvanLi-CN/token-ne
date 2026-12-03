@@ -22,7 +22,7 @@
 
 ## Related Changes
 
-- `docs/prd.md`：已删除“价格历史、按时间段重算历史费用”的 out-of-scope 条目，更新 FR-20 的“不重算历史费用”规则，并在价格术语中补充时间轴、区段、计价版本与重算任务。
+- `docs/prd.md`：已删除“价格历史、按时间段重算历史费用”的 out-of-scope 条目，更新 FR-20 的“不重算历史费用”规则，并在价格术语中补充时间轴、区段、计价版本、重算任务与计费归属模型。
 - `docs/DESIGN.md`：系统 → 模型价格区已补充时间轴编辑器、当前价/下一次变更、重算批次面板；旧价格编辑器改为“从当前时刻改价”的兼容入口。
 - `docs/architecture.md`、`docs/api.md`、`docs/protocol.md`、`docs/feasibility.md`：已更新严格计费模型、事件时点选价、历史费用异步重算和 `usage_events.price_revision_id` 的权威读路径。
 - `openapi.yaml`：时间轴与批次端点已同步；接口契约见 `./SPEC.md` 的 Interfaces。
