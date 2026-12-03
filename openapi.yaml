@@ -5972,7 +5972,7 @@ components:
           description: 用量事件来源。`gateway` 表示网关实时上报；历史导入为 `<source-prefix>-<源标识>`（例如 `codex-monitor-proxy`）。
         prompt_cache_key:
           type: [string, "null"]
-          description: 下游请求携带的缓存提示键，用于实时会话聚合与会话亲和键；去除首尾空白、空串归一化为 null、超长截断 256 字符；不是正文。
+          description: 下游请求携带的缓存提示键，用于实时会话聚合与会话亲和键；显式键缺失时回退请求头 x-session-id；去除首尾空白、空串归一化为 null、超长截断 256 字符；不是正文。
         affinity_source:
           type: [string, "null"]
           enum: [fresh, exact, manual, fault_failover, temporary_failover, disabled, null]

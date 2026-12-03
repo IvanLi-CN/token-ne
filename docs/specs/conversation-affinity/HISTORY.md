@@ -20,6 +20,7 @@
   - LiteLLM：`claim`/`read_affinity_pin` 的本地 pin + 共享层语义；但在调用前写 pin，失败请求也占住 TTL。
   - magpie：`answered`/`opened`/`unanswered` 首次成功三态；文件持久化单机可用、多实例不安全。
 - 设计结论：控制面 PostgreSQL 持有权威 **Sticky binding**，core 使用内存 LRU 缓存并在 miss 时回源；自动路由只写精确桶，fallback 只由人工创建；自动精确桶目标失效时故障接管，目标仍在候选但本次失败时不改绑；人工 fallback 或 `manual_seed` 目标不可路由时返回 `503`，不做故障接管。
+- OMP 19.4.1 只发送请求头 `X-Session-Id`，其值与 OMP 会话 UUID 一致。该头在显式缓存/粘性键之后作为最后回退，避免要求客户端额外发送 `prompt_cache_key`；见 [ADR 0031](../../adr/0031-omp-session-header-affinity.md)。
 - 决策取舍见 [ADR 0030](../../adr/0030-conversation-affinity-bindings.md)。
 
 ## Related Changes

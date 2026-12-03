@@ -77,12 +77,12 @@
 
 ### REQ-LIVE-006
 
-- Core MUST 从请求中采集可选 `prompt_cache_key`，使用量事实一并落库；该字段 MUST 只作为元数据，用于 **Live conversation** 聚合与会话亲和键，MUST NOT 携带或推导正文。
+- Core MUST 从请求中采集可选 `prompt_cache_key`；显式键均无有效值时 MUST 回退请求头 `x-session-id`。使用量事实一并落库；该字段 MUST 只作为元数据，用于 **Live conversation** 聚合与会话亲和键，MUST NOT 携带或推导正文。
 - Core MUST 去除首尾空白、把空字符串归一化为 `null`、把超过 256 字符的值截断到 256 字符；同一归一化值用于 **Live conversation** 与 **Affinity key**。控制面 MUST NOT 仅因该字段拒绝整条用量事件，也 MUST NOT 让它参与费用或权限计算。
-- **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；缺失或归一化为空的 key 的请求 MUST NOT 进入 `live.conversations` 会话列表，也 MUST NOT 被合并。这些单请求仍通过 `live.active` 与 `live.records` 展示。
+- **Live conversation** 的键 MUST 为 `(downstream_key_id, prompt_cache_key)`；显式键与 `x-session-id` 均缺失或归一化为空的请求 MUST NOT 进入 `live.conversations` 会话列表，也 MUST NOT 被合并。这些单请求仍通过 `live.active` 与 `live.records` 展示。
 - **Working set** MUST 覆盖在途请求与最近 5 分钟完成事件；实时页 MUST NOT 提供独立会话历史页。
 - 会话聚合 MUST NOT 跨越下游 Key，MUST NOT 把不同 `prompt_cache_key` 合并。
-- Inputs: 请求字段、用量事件、`downstream_key_id`。
+- Inputs: 请求字段、`x-session-id`、用量事件、`downstream_key_id`。
 - Outputs: 只包含真实 key 的实时会话卡片；单请求只出现在在途与记录视图。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
