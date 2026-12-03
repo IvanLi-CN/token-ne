@@ -29,7 +29,7 @@ const instances = [
     id: "inst-3",
     version: "0.0.3",
     container_name: "token-ne-core-0-0-3-97dad920-1",
-    weight: 100,
+    weight: 50,
     state: "running",
     inflight: 0,
     config_revision_applied: 12,
@@ -42,7 +42,7 @@ const instances = [
     id: "inst-2",
     version: "0.0.1",
     container_name: "token-ne-core",
-    weight: 0,
+    weight: 50,
     state: "running",
     inflight: 0,
     config_revision_applied: 12,
@@ -194,7 +194,7 @@ window.fetch = async (input, init) => {
         interval_seconds: 5,
         points: Array.from({ length: 181 }, (_, index) => ({
           at: new Date(now - (180 - index) * 5_000).toISOString(),
-          requests: { "0.0.3": 10 + (index % 3), "0.0.2": 4 - (index % 2) },
+          requests: { "0.0.3": 10 + (index % 3), "0.0.1": 4 - (index % 2) },
         })),
       });
     }

@@ -70,6 +70,14 @@ describe("cores presets", () => {
     expect(presetsFor("cores").map((preset) => preset.id)).toEqual(["default", "three-active"]);
   });
 
+  it("uses a shiftable deployment for the deployment records scene", () => {
+    const state = createDemoState("core-deployments", "default", share);
+    const deployment = state.cores.deployments[0];
+    expect(deployment?.state).toBe("shifting");
+    expect(deployment?.next_weights).not.toBeNull();
+    expect(deployment?.weight_history?.length).toBeGreaterThan(1);
+  });
+
   it("seeds three active versions for the legacy conflict preset", () => {
     const state = createDemoState("cores", "three-active", share);
     const active = state.cores.instances.filter(
