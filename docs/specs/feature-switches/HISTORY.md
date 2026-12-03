@@ -20,7 +20,7 @@
 
 ## Related Changes
 
-- 实现：`server/migrations/00019_feature_states.sql`、`server/migrations/00030_feature_lifecycle_and_model_kind.sql`、`server/internal/features`、`server/internal/store/features.go`、`server/internal/httpapi/features.go`、`server/internal/cores/snapshot.go`、`core/src/server.rs`、`core/src/proxy/routing.rs`、`web/src/features/features/*`。
+- 实现：`server/migrations/00019_feature_states.sql`、`server/migrations/00031_feature_lifecycle_and_model_kind.sql`、`server/internal/features`、`server/internal/store/features.go`、`server/internal/httpapi/features.go`、`server/internal/cores/snapshot.go`、`core/src/server.rs`、`core/src/proxy/routing.rs`、`web/src/features/features/*`。
 - 兼容性：删除 `SECOND_PHASE_MODEL_MANAGEMENT`，管理 API 始终使用当前契约；这是破坏性变更，需要主版本提升。
 
 ## References

@@ -30,7 +30,7 @@ func TestSnapshotAffinityCapabilityGate(t *testing.T) {
 					return fakeRow{values: []any{int64(7)}}
 				}
 				if !tc.enabled && strings.Contains(q, "feature_states") {
-					return fakeRow{values: []any{false}}
+					return fakeRow{values: []any{[]byte(`false`)}}
 				}
 				return base(q, args)
 			}

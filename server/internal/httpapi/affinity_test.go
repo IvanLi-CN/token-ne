@@ -64,7 +64,7 @@ func TestAffinityManagementRoutes(t *testing.T) {
 	detail := store.AffinityDetail{Key: store.AffinityKey{DownstreamKeyID: keyID, PromptCacheKey: "conv"}, Epoch: 2, Bindings: []store.AffinityBinding{}}
 	base := &fakeRepo{
 		admin:         store.Admin{ID: uuid.NewString(), Username: "admin", PasswordHash: hash, SessionVersion: 1},
-		featureStates: map[string]store.FeatureState{"routing.conversation_affinity": {Key: "routing.conversation_affinity", Enabled: true, Revision: 1}},
+		featureStates: map[string]store.FeatureState{"routing.conversation_affinity": {Key: "routing.conversation_affinity", Value: json.RawMessage(`true`), Revision: 1}},
 	}
 	repo := &affinityRepo{fakeRepo: base, detail: detail}
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32), AllowPrivateUpstreams: true, LocalLoginEnabled: true, SessionTTLHours: 720}
@@ -108,14 +108,14 @@ func TestAffinityManagementRoutes(t *testing.T) {
 		t.Fatalf("long key validation = %d %s", longW.Code, longW.Body.String())
 	}
 
-	base.featureStates["routing.conversation_affinity"] = store.FeatureState{Key: "routing.conversation_affinity", Enabled: false, Revision: 2}
+	base.featureStates["routing.conversation_affinity"] = store.FeatureState{Key: "routing.conversation_affinity", Value: json.RawMessage(`false`), Revision: 2}
 	if w := do("GET", path, ""); w.Code != http.StatusOK {
 		t.Fatalf("disabled GET = %d %s", w.Code, w.Body.String())
 	}
 	if w := do("PUT", path+"/fallback", `{"upstream_id":"`+uuid.NewString()+`"}`); w.Code != http.StatusForbidden {
 		t.Fatalf("disabled PUT = %d %s", w.Code, w.Body.String())
 	}
-	base.featureStates["routing.conversation_affinity"] = store.FeatureState{Key: "routing.conversation_affinity", Enabled: true, Revision: 3}
+	base.featureStates["routing.conversation_affinity"] = store.FeatureState{Key: "routing.conversation_affinity", Value: json.RawMessage(`true`), Revision: 3}
 	repo.detail = store.AffinityDetail{Key: detail.Key, Epoch: 2, Bindings: []store.AffinityBinding{}}
 	if w := do("PUT", path+"/fallback", `{"upstream_id":"`+uuid.NewString()+`"}`); w.Code != http.StatusOK {
 		t.Fatalf("PUT = %d %s", w.Code, w.Body.String())
