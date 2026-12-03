@@ -268,7 +268,7 @@ Idempotency-Key: <batch_id>
 - `413 payload_too_large`：超过请求体上限或 1000 条事件上限。
 - `422 validation_failed`：语义、范围、引用或重复 ID 错误；`details[].path` 必须定位到 `events[<index>].<field>`。核心必须隔离/丢弃单条无效事件，重新组批发送剩余事件，推进连续确认位点，并增加 `usage_send_total{result="dropped"}` 和告警；不得让一个永久失败的批次阻塞 spool。无法定位到单条事件时返回 `400`，核心不得推进位点。
 - `429` / `503`：背压或存储不可用，带 `Retry-After`；核心保留 spool 并重试。
-- `prompt_cache_key` 是可选元数据。核心与控制面 MUST 在 schema 校验前去除首尾空白、把空串归一化为 `null`、把超过 256 字符的值截断到 256 字符；该归一化值同时用于实时会话与亲和键。控制面 MUST NOT 仅因该字段拒绝整条事件，也 MUST NOT 让它参与费用或权限计算。
+- `prompt_cache_key` 是可选元数据；核心在显式 `prompt_cache_key`/`sticky_key` 缺失时 MAY 回退请求头 `x-session-id`。核心与控制面 MUST 在 schema 校验前去除首尾空白、把空串归一化为 `null`、把超过 256 字符的值截断到 256 字符；该归一化值同时用于实时会话与亲和键。控制面 MUST NOT 仅因该字段拒绝整条事件，也 MUST NOT 让它参与费用或权限计算。
 
 ### `PUT /internal/v1/cores/{instance_id}/heartbeat`
 

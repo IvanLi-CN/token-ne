@@ -609,8 +609,8 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 浏览器只通过单一认证 SSE `GET /api/events` 订阅 topic；先发 snapshot，再发 replay 与 live；每帧带可恢复游标，15 秒心跳，单 topic 失败以 `unavailable` 帧降级，不关闭整条连接。
 - 每个 topic 保留 60 秒/512 条/1MB 的 replay 环；游标缺口回退 snapshot；客户端 2s→30s 退避，断线 10 分钟后停自动重连；10 秒无帧为 stale，2 分钟为 offline。
 - 每个 core 维护最多 200 条在途活跃快照，通过 `GET /internal/v1/live` 暴露；控制面每 500ms 拉取、按 `request_id` 差量聚合，不持久化、不写 spool。旧 core 通过 `/internal/v1/meta` 能力声明兼容，缺少能力只失去在途视图。
-- core 采集可选 `prompt_cache_key` 元数据并随用量事件落库；实时会话键为 `(downstream_key_id, prompt_cache_key)`，无 key 的请求不进入会话列表，只在在途与记录视图出现；不提供会话历史页。
-- `prompt_cache_key` 是可选元数据：去除首尾空白、空串归一化为空值、超长截断到 256 字符；同一归一化值用于实时会话与亲和键，控制面摄入不得仅因该字段拒绝事件，也不影响费用与权限。
+- core 采集可选 `prompt_cache_key` 元数据并随用量事件落库；显式键缺失时回退请求头 `X-Session-Id`。实时会话键为 `(downstream_key_id, prompt_cache_key)`，两者均缺失的请求不进入会话列表，只在在途与记录视图出现；不提供会话历史页。
+- `prompt_cache_key` 是可选元数据：去除首尾空白、空串归一化为空值、超长截断到 256 字符；同一归一化值用于实时会话与亲和键，控制面摄入不得仅因该字段拒绝事件，也不影响费用与权限。显式 `prompt_cache_key`/`sticky_key` 始终优先，`X-Session-Id` 仅作为最后回退。
 - 实时页覆盖：数据新鲜度条、今日/昨日/24h KPI、活动趋势、在途时间线、24h×10min 与 7d×1h 热图、模型性能、工作集（会话/上游）双视图、实时记录（20/50/100、暂停、新增计数、筛选）、错误原因、路由与尝试、出站代理运行态、核心状态。
 - 时效验收：新请求出现 p95 ≤1 秒；阶段/TTFT 变化 p95 ≤1 秒；终态记录 p95 ≤5 秒；不可测时显示未知。详情抽屉只展示元数据，不展示正文或请求头。
 - 每 topic 合并窗口为活跃 250ms、网络 1s、终态总量 5s；单帧不超过 256KB；topic 数、并发连接与列表长度必须有硬上限，丢弃/跳过计数可见。
@@ -662,7 +662,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 ### FR-31 会话亲和
 
 - 新增功能 `routing.conversation_affinity`，默认开启；core 通过 `/internal/v1/meta` 声明 `conversation_affinity`，控制面只对声明能力的实例下发 `features.conversation_affinity=true`。关闭后 core 停止缓存使用/更新、预热与 observe；控制面保留全部绑定、暂停保留清理与失效推送、拒绝人工写操作，GET 仍可只读；旧 core 继续按稳定上游顺序服务。
-- 亲和身份使用原始 `(downstream_key_id, prompt_cache_key)`；精确桶再附加解析后的系统模型 ID。`prompt_cache_key` 依次取请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中第一个 trim 后非空的值；不接 `session_id`。core 把最终归一化值写入 `usage_events.prompt_cache_key` 与实时会话键，该值同时用于亲和匹配和实时重算；控制面与 core 之间传原始值，不传哈希；界面可使用当前算法版本的指纹。
+- 亲和身份使用原始 `(downstream_key_id, prompt_cache_key)`；精确桶再附加解析后的系统模型 ID。`prompt_cache_key` 依次取请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中第一个 trim 后非空的值；以上均缺失时回退请求头 `x-session-id`。不接通用 `session_id`。core 把最终归一化值写入 `usage_events.prompt_cache_key` 与实时会话键，该值同时用于亲和匹配和实时重算；控制面与 core 之间传原始值，不传哈希；界面可使用当前算法版本的指纹。
 - 支持两级绑定：自动路由只写精确模型桶（首次完整成功）；会话级 fallback 只由人工绑定创建。精确桶优先于 fallback；人工 fallback 与 `manual_seed` 精确桶是硬约束：核心已缓存该绑定时，目标不可路由返回 `503`；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不写绑定。
 - 人工绑定原子写 fallback 并把所有现有精确桶改为同一目标，标记 `manual_seed`；fallback 存在期间只有使用 fallback，或 fresh 成功且目标等于 fallback 目标的请求才物化 `manual_seed`；不同目标不得写绑定。清除 fallback 保留精确桶并转为自动；完整 reset 删除 fallback 与所有精确桶。
 - 有可用绑定时先尝试绑定目标；自动精确桶失败后按确定性亲和排序尝试剩余候选，最多 3 次。自动绑定目标不在候选集合时执行故障接管（fresh 选路，成功后换绑）；目标仍在候选但本次失败时只做临时失败切换，不改写绑定。
@@ -670,7 +670,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - core 使用内存 LRU 缓存绑定（默认 10,000 个会话-模型条目/16 MiB），miss 时调用内部 resolve；成功终态异步上报，控制面以 **Binding epoch** 与 **Binding generation** 做 CAS 写入；人工变更通过失效推送和 `affinity_manual_epoch` 配置传播。API 不可用时按 fresh 排序继续，不阻塞请求；resolve 失败且全局 `affinity_manual_epoch > 0` 时记录 `affinity_manual_unknown`。
 - core 启动后异步预热有界绑定快照（人工 fallback 优先，自动绑定按最近使用，最多 10,000 条/16 MiB/5 秒），只填充带精确桶的会话-模型条目，纯 fallback 会话保持惰性；不阻塞 readiness、不落盘。API 在启动时不可用则缓存为空，恢复后重试。
 - 功能开启时，自动精确桶 30 天未使用后清理；fallback 与 fallback 存在期间的 `manual_seed` 不自动清理，清除 fallback 后这些精确桶转为 `automatic` 并重新参与保留期；功能关闭时暂停清理。不把历史 `usage_events.prompt_cache_key` 回填为绑定。用量事件新增可空 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；Live 会话详情仅在存在归一化 `prompt_cache_key` 与下游 Key 时提供单会话人工绑定/清除/reset，无 key 时不显示亲和入口。
-- 亲和只作用于 `POST /v1/chat/completions` 与 `POST /v1/responses`；不改变候选资格、权限、计费或出站代理；人工 fallback 与 `manual_seed` 硬约束只尝试一次，其余场景保持原重试预算；不引入账号池、健康评分、Redis、磁盘缓存、内容前缀或 `session_id` 兜底。
+- 亲和只作用于 `POST /v1/chat/completions` 与 `POST /v1/responses`；不改变候选资格、权限、计费或出站代理；人工 fallback 与 `manual_seed` 硬约束只尝试一次，其余场景保持原重试预算；不引入账号池、健康评分、Redis、磁盘缓存、内容前缀或通用 `session_id` 兜底，仅允许 `x-session-id` 最后回退。
 - 不保存请求/响应正文；日志、指标与审计只使用原始下游 Key ID、模型名、上游 ID 和亲和指纹，不记录正文、密钥或下游 Key 明文。
 
 **验收**：同一对话模型在多次完整成功后稳定命中同一上游；自动写入精确桶，人工 fallback 硬约束与清除/reset 语义正确；绑定目标失效时自动故障接管、临时失败不改写绑定；有亲和键但没有绑定时按确定性亲和排序做 fresh 分配；无亲和键或功能关闭时保持原稳定顺序；API 不可用时请求继续且恢复后可重新建立绑定；旧 core 与新 core 混跑不阻塞发布；用量事件能解释每次请求的亲和来源；正文、密钥和下游 Key 明文不出现在亲和数据、日志或指标中。
