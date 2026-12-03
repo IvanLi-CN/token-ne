@@ -117,7 +117,7 @@ func (f *fakeRepo) FeatureStates(context.Context) (map[string]store.FeatureState
 	return out, nil
 }
 
-func (f *fakeRepo) SetFeatureState(_ context.Context, key string, enabled bool, expected int64, updatedBy string, a store.Audit) (store.FeatureState, error) {
+func (f *fakeRepo) SetFeatureState(_ context.Context, key string, value json.RawMessage, expected int64, updatedBy string, a store.Audit) (store.FeatureState, error) {
 	current, ok := f.featureStates[key]
 	if expected != current.Revision {
 		return store.FeatureState{}, store.ErrConflict
@@ -125,7 +125,7 @@ func (f *fakeRepo) SetFeatureState(_ context.Context, key string, enabled bool, 
 	if !ok {
 		current = store.FeatureState{Key: key, Revision: 0}
 	}
-	current.Enabled = enabled
+	current.Value = append(json.RawMessage(nil), value...)
 	current.Revision++
 	current.UpdatedAt = time.Now().UTC()
 	current.UpdatedBy = &updatedBy
@@ -800,6 +800,50 @@ func TestUpstreamUpdateInputSchema(t *testing.T) {
 	}
 }
 
+func TestFeatureUpdateInputSchema(t *testing.T) {
+	b, e := os.ReadFile("../../../openapi.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var spec map[string]any
+	if e = yaml.Unmarshal(b, &spec); e != nil {
+		t.Fatal(e)
+	}
+	components := spec["components"].(map[string]any)
+	doc := map[string]any{
+		"components": components,
+		"allOf":      []any{map[string]any{"$ref": "#/components/schemas/FeatureUpdateInput"}},
+	}
+	c := jsonschema.NewCompiler()
+	if e = c.AddResource("https://contract.test/feature-update.json", doc); e != nil {
+		t.Fatal(e)
+	}
+	s, e := c.Compile("https://contract.test/feature-update.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		valid bool
+	}{
+		{"value", `{"value":true,"expected_revision":0}`, true},
+		{"legacy enabled", `{"enabled":true,"expected_revision":1}`, true},
+		{"both", `{"value":true,"enabled":true,"expected_revision":0}`, false},
+		{"null value", `{"value":null,"expected_revision":0}`, false},
+		{"missing value", `{"expected_revision":0}`, false},
+		{"missing revision", `{"value":true}`, false},
+	} {
+		value, err := jsonschema.UnmarshalJSON(strings.NewReader(tc.raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Validate(value) == nil; got != tc.valid {
+			t.Fatalf("%s: valid=%v, want %v", tc.name, got, tc.valid)
+		}
+	}
+}
+
 func TestAdminOpenAPIContracts(t *testing.T) {
 	h, f, cfg, cookie := testAPI(t)
 	run := func(method, path, contractPath, body string, status int) *httptest.ResponseRecorder {
@@ -924,7 +968,7 @@ func TestMalformedAndInvalidWrites(t *testing.T) {
 	for _, tc := range []struct {
 		path, body, field string
 		status            int
-	}{{"/api/models", `{"enabled":true,"billing":{}}`, "model_id", 422}, {"/api/models", `{"model_id":"m","enabled":true,"billing":{"input_usd_per_mtok":-1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}`, "billing.input_usd_per_mtok", 422}, {"/api/upstreams", `{"name":"u","kind":"api_key","base_url":"https://example.com","auth_style":"bearer","api_key":"secret","enabled":true,"models":[{"model_id":"m"}]}`, "models[0].upstream_model_id", 422}, {"/api/downstream-keys", `{"name":"key","allowed_models":null}`, "allowed_models", 422}, {"/api/downstream-keys", `{"name":"key","allowed_models":[],"max_inflight":10001}`, "max_inflight", 422}, {"/api/models", "{", "", 400}, {"/api/models", strings.Repeat("x", (1<<20)+1), "", 413}} {
+	}{{"/api/models", `{"enabled":true,"billing":{}}`, "model_id", 422}, {"/api/models", `{"model_id":"m","enabled":true,"kind":null,"billing":{}}`, "kind", 422}, {"/api/models", `{"model_id":"m","enabled":true,"billing":{"input_usd_per_mtok":-1,"cached_input_usd_per_mtok":null,"output_usd_per_mtok":null}}`, "billing.input_usd_per_mtok", 422}, {"/api/upstreams", `{"name":"u","kind":"api_key","base_url":"https://example.com","auth_style":"bearer","api_key":"secret","enabled":true,"models":[{"model_id":"m"}]}`, "models[0].upstream_model_id", 422}, {"/api/downstream-keys", `{"name":"key","allowed_models":null}`, "allowed_models", 422}, {"/api/downstream-keys", `{"name":"key","allowed_models":[],"max_inflight":10001}`, "max_inflight", 422}, {"/api/models", "{", "", 400}, {"/api/models", strings.Repeat("x", (1<<20)+1), "", 413}} {
 		w := request(h, cfg, cookie, "POST", tc.path, tc.body)
 		if w.Code != tc.status {
 			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())

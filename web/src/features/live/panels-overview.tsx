@@ -1,16 +1,8 @@
 import { Activity } from "lucide-react";
 import { type CSSProperties, type ReactNode, useState } from "react";
 import { Link } from "react-router";
-import {
-  CartesianGrid,
-  Tooltip as ChartTooltip,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { Button, StatusBadge } from "../../components/primitives";
+import { TimeSeriesChart } from "../../components/time-series-chart";
 import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { AdaptiveValue } from "./adaptive-value";
@@ -569,103 +561,55 @@ function ActivityChart({
   from: number;
   to: number;
 }) {
-  const { points: filled, stride } = activityBuckets(points, from, to);
+  const { points: filled } = activityBuckets(points, from, to);
   if (filled.length === 0) return null;
   const cumulativeUpload = filled.reduce((sum, point) => sum + (point.upload_bytes ?? 0), 0);
   const cumulativeDownload = filled.reduce((sum, point) => sum + (point.download_bytes ?? 0), 0);
   const samples = filled.map((point) => ({
     ...point,
     timestamp: Date.parse(point.bucket),
-    upload_rate: (point.upload_bytes ?? 0) / (stride / 1_000),
-    download_rate: (point.download_bytes ?? 0) / (stride / 1_000),
   }));
+  const formatValue = (value: number) =>
+    metric === "cost"
+      ? displayMoney(value)
+      : metric === "network"
+        ? `${displayBytes(value)}/s`
+        : displayNumber(value);
+  const series =
+    metric === "network"
+      ? [
+          { dataKey: "upload_bytes", name: "上传字节", color: metricHues.requests },
+          { dataKey: "download_bytes", name: "下载字节", color: metricHues.network },
+        ]
+      : [
+          {
+            dataKey:
+              metric === "cost" ? "cost_usd" : metric === "tokens" ? "total_tokens" : "requests",
+            name: metricLabel(metric),
+            color: metricHues[metric],
+          },
+        ];
   return (
     <div className="live-chart">
-      <div className="h-[240px]">
-        <ResponsiveContainer
-          width="100%"
-          height="100%"
-          initialDimension={{ width: 760, height: 240 }}
-        >
-          <LineChart data={samples} margin={{ left: 10, right: 18, top: 12, bottom: 8 }}>
-            <CartesianGrid vertical={false} stroke="var(--border)" />
-            <XAxis
-              dataKey="timestamp"
-              type="number"
-              domain={["dataMin", "dataMax"]}
-              minTickGap={48}
-              tick={{ fontSize: 11, fill: "var(--muted)" }}
-              tickFormatter={(value) =>
-                new Date(value).toLocaleString("zh-CN", {
-                  month: "numeric",
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hour12: false,
-                })
-              }
-            />
-            <YAxis
-              width={78}
-              tick={{ fontSize: 11, fill: "var(--muted)" }}
-              tickFormatter={(value) =>
-                metric === "cost"
-                  ? displayMoney(value)
-                  : metric === "network"
-                    ? `${displayBytes(Number(value))}/s`
-                    : displayNumber(Number(value))
-              }
-            />
-            <ChartTooltip
-              labelFormatter={(value) => displayTime(new Date(Number(value)).toISOString())}
-              formatter={(value, name) => [
-                metric === "cost"
-                  ? displayMoney(Number(value))
-                  : metric === "network"
-                    ? `${displayBytes(Number(value))}/s`
-                    : displayNumber(Number(value)),
-                String(name),
-              ]}
-              contentStyle={{
-                background: "var(--surface)",
-                borderColor: "var(--border)",
-                borderRadius: 12,
-              }}
-            />
-            {metric === "network" ? (
-              <>
-                <Line
-                  dataKey="upload_bytes"
-                  name="上传字节"
-                  stroke={metricHues.requests}
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                />
-                <Line
-                  dataKey="download_bytes"
-                  name="下载字节"
-                  stroke={metricHues.network}
-                  strokeWidth={2}
-                  dot={false}
-                  isAnimationActive={false}
-                />
-              </>
-            ) : (
-              <Line
-                dataKey={
-                  metric === "cost" ? "cost_usd" : metric === "tokens" ? "total_tokens" : "requests"
-                }
-                name={metricLabel(metric)}
-                stroke={metricHues[metric]}
-                strokeWidth={2}
-                dot={{ r: 2 }}
-                isAnimationActive={false}
-              />
-            )}
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
+      <TimeSeriesChart
+        data={samples}
+        series={series}
+        height={240}
+        initialWidth={760}
+        yWidth={78}
+        xTickFormatter={(value) =>
+          new Date(value).toLocaleString("zh-CN", {
+            month: "numeric",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+          })
+        }
+        yTickFormatter={formatValue}
+        valueFormatter={formatValue}
+        labelFormatter={(value) => displayTime(new Date(value).toISOString())}
+      />
       {metric === "network" && (
         <p className="muted text-xs">
           窗口累计：上传 {displayBytes(cumulativeUpload)} · 下载 {displayBytes(cumulativeDownload)}

@@ -475,9 +475,10 @@ type Snapshot struct {
 	// this snapshot was built. A core that cannot enforce the binding must not
 	// keep a positive weight in that case.
 	ProxyBound bool
-	// ImagesEnabled reports whether the deployment enables image generation. A
-	// core that does not declare the images capability must not keep a positive
-	// weight in that case, even though its snapshot carries features.images=false.
+	// ImagesEnabled reports whether the admission gate applies: the feature is on
+	// and the deployment has an enabled image model. A core that does not declare
+	// the images capability must not keep a positive weight in that case, even
+	// though its snapshot carries features.images=false.
 	ImagesEnabled bool
 }
 

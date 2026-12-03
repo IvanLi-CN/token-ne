@@ -71,6 +71,10 @@ type fakeDB struct {
 	exec   func(string, []any) error
 	writes []string
 	reads  []string
+	// featureValue is the raw stored value for feature_states; nil reads as absent.
+	featureValue []byte
+	// modelRows overrides the model list returned by the combined snapshot query.
+	modelRows json.RawMessage
 	// args collects every Exec argument tuple so tests can assert on the values
 	// a statement persisted, not only on its SQL text.
 	args []any
@@ -710,7 +714,7 @@ func TestSnapshotGenerationStableAcrossRestart(t *testing.T) {
 		case strings.Contains(q, "config_schema_min"):
 			return fakeRow{values: []any{2, 2, 1}}
 		case strings.Contains(q, "feature_states"):
-			return fakeRow{values: []any{false}}
+			return fakeRow{values: []any{[]byte(`false`)}}
 		case strings.Contains(q, "jsonb_agg"):
 			return fakeRow{values: []any{json.RawMessage(`[]`), json.RawMessage(`[]`), []byte(`[]`), json.RawMessage(`[]`)}}
 		case strings.Contains(q, "control_status->'features'"):
@@ -961,7 +965,7 @@ func TestSnapshotHonoursStreamUsageInjectionSwitch(t *testing.T) {
 			case strings.Contains(q, "jsonb_agg"):
 				return fakeRow{values: []any{json.RawMessage(`[]`), json.RawMessage(`[]`), []byte(`[]`), json.RawMessage(`[]`)}}
 			case strings.Contains(q, "feature_states"):
-				return fakeRow{values: []any{false}}
+				return fakeRow{values: []any{[]byte(`false`)}}
 			case strings.Contains(q, "control_status->'features'"):
 				return fakeRow{values: []any{json.RawMessage(`[]`)}}
 			case strings.Contains(q, "stream_usage_injection") && stored != nil:

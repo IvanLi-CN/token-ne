@@ -1,12 +1,4 @@
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { TimeSeriesChart } from "../../components/time-series-chart";
 import { type Metric, metricColor, metrics } from "./metrics";
 import type { Window } from "./time-range";
 import { displayMoney, displayNumber, displayTime, type UsagePoint } from "./usage";
@@ -57,65 +49,27 @@ export default function UsageTrend({
   return (
     <div className="min-w-0 space-y-3">
       {samples.some((point) => point[metric] != null) ? (
-        <div className="h-[220px]">
-          <ResponsiveContainer
-            width="100%"
-            height="100%"
-            initialDimension={{ width: 520, height: 220 }}
-          >
-            <AreaChart data={samples} margin={{ left: 10, right: 16, top: 12, bottom: 8 }}>
-              <defs>
-                <linearGradient id={`trend-${metric}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={metricColor[metric]} stopOpacity={0.24} />
-                  <stop offset="100%" stopColor={metricColor[metric]} stopOpacity={0.02} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid vertical={false} stroke="var(--border)" />
-              <XAxis
-                dataKey="timestamp"
-                type="number"
-                domain={["dataMin", "dataMax"]}
-                minTickGap={48}
-                tick={{ fontSize: 11, fill: "var(--muted)" }}
-                tickFormatter={(value) =>
-                  new Date(value).toLocaleString("zh-CN", {
-                    month: "numeric",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: false,
-                  })
-                }
-              />
-              <YAxis
-                width={72}
-                tick={{ fontSize: 11, fill: "var(--muted)" }}
-                tickFormatter={format}
-              />
-              <Tooltip
-                labelFormatter={(value) => displayTime(new Date(Number(value)).toISOString())}
-                formatter={(value) => [
-                  typeof value === "number" ? format(value) : "—",
-                  metrics[metric],
-                ]}
-                contentStyle={{
-                  background: "var(--surface)",
-                  borderColor: "var(--border)",
-                  borderRadius: 12,
-                }}
-              />
-              <Area
-                type="monotone"
-                dataKey={metric}
-                stroke={metricColor[metric]}
-                strokeWidth={2}
-                fill={`url(#trend-${metric})`}
-                dot={{ r: 2, strokeWidth: 0, fill: metricColor[metric] }}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+        <TimeSeriesChart
+          data={samples}
+          series={[{ dataKey: metric, name: metrics[metric], color: metricColor[metric] }]}
+          height={220}
+          initialWidth={520}
+          yWidth={72}
+          xTickFormatter={(value) =>
+            new Date(value).toLocaleString("zh-CN", {
+              month: "numeric",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false,
+            })
+          }
+          yTickFormatter={format}
+          valueFormatter={format}
+          labelFormatter={(value) => displayTime(new Date(value).toISOString())}
+          fill
+          gradientId={`trend-${metric}`}
+        />
       ) : (
         <p className="muted py-8 text-center">当前时段未返回{metrics[metric]}。</p>
       )}

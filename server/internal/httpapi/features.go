@@ -11,14 +11,21 @@ import (
 )
 
 type featureView struct {
-	Key            string `json:"key"`
-	Name           string `json:"name"`
-	Description    string `json:"description"`
-	Enabled        bool   `json:"enabled"`
-	Source         string `json:"source"`
-	Revision       int64  `json:"revision"`
-	DefaultEnabled bool   `json:"default_enabled"`
-	LocalSurface   string `json:"local_surface,omitempty"`
+	Key            string             `json:"key"`
+	Name           string             `json:"name"`
+	Description    string             `json:"description"`
+	Lifecycle      features.Lifecycle `json:"lifecycle"`
+	Control        features.Control   `json:"control"`
+	Value          json.RawMessage    `json:"value"`
+	DefaultValue   any                `json:"default_value"`
+	Enabled        *bool              `json:"enabled,omitempty"`
+	Source         string             `json:"source"`
+	Revision       int64              `json:"revision"`
+	DefaultEnabled *bool              `json:"default_enabled,omitempty"`
+	LocalSurface   string             `json:"local_surface,omitempty"`
+	Owner          string             `json:"owner,omitempty"`
+	ExitCriteria   string             `json:"exit_criteria,omitempty"`
+	RemoveAfter    string             `json:"remove_after,omitempty"`
 }
 
 func registerFeatures(m *http.ServeMux, a *API) {
@@ -50,22 +57,40 @@ func (a *API) saveFeature(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Enabled          *bool  `json:"enabled"`
-		ExpectedRevision *int64 `json:"expected_revision"`
+		Value            json.RawMessage `json:"value"`
+		Enabled          *bool           `json:"enabled"`
+		ExpectedRevision *int64          `json:"expected_revision"`
 	}
-	if !decode(w, r, &body, "enabled", "expected_revision") {
+	if !decode(w, r, &body, "expected_revision") {
 		return
 	}
-	if body.Enabled == nil || body.ExpectedRevision == nil || *body.ExpectedRevision < 0 {
+	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 {
 		fail(w, r, 422, "validation_failed", "invalid feature update", detail("expected_revision", "must be zero or greater"))
+		return
+	}
+	if len(body.Value) > 0 && body.Enabled != nil {
+		fail(w, r, 422, "validation_failed", "invalid feature update", detail("value", "use either value or enabled, not both"))
+		return
+	}
+	raw := body.Value
+	if body.Enabled != nil {
+		if definition.Control.Type != features.Toggle {
+			fail(w, r, 422, "validation_failed", "invalid feature update", detail("enabled", "only toggle controls accept enabled"))
+			return
+		}
+		raw, _ = json.Marshal(*body.Enabled)
+	}
+	value, err := features.Validate(definition, raw)
+	if err != nil {
+		fail(w, r, 422, "validation_failed", "invalid feature value", detail("value", err.Error()))
 		return
 	}
 	audit := auditFor(r, "settings.feature.update", "feature", key)
 	audit.Payload, _ = json.Marshal(map[string]any{
-		"enabled":           *body.Enabled,
+		"value":             json.RawMessage(value),
 		"expected_revision": *body.ExpectedRevision,
 	})
-	state, err := a.repo.SetFeatureState(r.Context(), key, *body.Enabled, *body.ExpectedRevision, currentAdmin(r).ID, audit)
+	state, err := a.repo.SetFeatureState(r.Context(), key, value, *body.ExpectedRevision, currentAdmin(r).ID, audit)
 	if errors.Is(err, store.ErrConflict) {
 		fail(w, r, 409, "conflict", "feature revision does not match", detail("expected_revision", "reload features and retry"))
 		return
@@ -78,27 +103,44 @@ func (a *API) saveFeature(w http.ResponseWriter, r *http.Request) {
 }
 
 func featureViewFor(definition features.Definition, state store.FeatureState) featureView {
+	defaultRaw, _ := features.DefaultRaw(definition)
 	view := featureView{
-		Key:            definition.Key,
-		Name:           definition.Name,
-		Description:    definition.Description,
-		Enabled:        definition.DefaultEnabled,
-		Source:         "default",
-		Revision:       0,
-		DefaultEnabled: definition.DefaultEnabled,
-		LocalSurface:   definition.LocalSurface,
+		Key:          definition.Key,
+		Name:         definition.Name,
+		Description:  definition.Description,
+		Lifecycle:    definition.Lifecycle,
+		Control:      definition.Control,
+		Value:        defaultRaw,
+		DefaultValue: definition.DefaultValue,
+		Source:       "default",
+		Revision:     0,
+		LocalSurface: definition.LocalSurface,
+		Owner:        definition.Owner,
+		ExitCriteria: definition.ExitCriteria,
+		RemoveAfter:  definition.RemoveAfter,
+	}
+	if definition.Control.Type == features.Toggle {
+		enabled, _ := features.DecodeBool(definition, defaultRaw)
+		view.Enabled = &enabled
+		view.DefaultEnabled = &enabled
 	}
 	if state.Key == "" {
 		return view
 	}
-	view.Enabled = state.Enabled
+	view.Value = state.Value
 	view.Source = "database"
 	view.Revision = state.Revision
+	if definition.Control.Type == features.Toggle {
+		enabled, err := features.DecodeBool(definition, state.Value)
+		if err == nil {
+			view.Enabled = &enabled
+		}
+	}
 	return view
 }
 
 // featureEnabled resolves one feature without treating an absent stored row as
-// an error. The price-sync gate uses this on every request.
+// an error. It is only meaningful for toggle controls.
 func (a *API) featureEnabled(ctx context.Context, key string) (bool, error) {
 	definition, ok := features.Lookup(key)
 	if !ok {
@@ -109,9 +151,13 @@ func (a *API) featureEnabled(ctx context.Context, key string) (bool, error) {
 		return false, err
 	}
 	if state, ok := states[key]; ok {
-		return state.Enabled, nil
+		return features.DecodeBool(definition, state.Value)
 	}
-	return definition.DefaultEnabled, nil
+	raw, err := features.DefaultRaw(definition)
+	if err != nil {
+		return false, err
+	}
+	return features.DecodeBool(definition, raw)
 }
 
 // requireFeature refuses a handler while the feature is disabled. It is a

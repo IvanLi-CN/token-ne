@@ -18,16 +18,29 @@ export interface Feature {
   key: string;
   name: string;
   description: string;
-  enabled: boolean;
+  lifecycle: "standard" | "experimental";
+  control: FeatureControl;
+  value: FeatureValue;
+  default_value: FeatureValue;
+  enabled?: boolean;
   source: "database" | "default";
   revision: number;
-  default_enabled: boolean;
+  default_enabled?: boolean;
   local_surface?: string;
+  owner?: string;
+  exit_criteria?: string;
+  remove_after?: string;
 }
-export interface FeatureUpdateInput {
-  enabled: boolean;
-  expected_revision: number;
+export type FeatureValue = boolean | string | number;
+export interface FeatureControl {
+  type: "toggle" | "select" | "number";
+  options?: string[];
+  min?: number;
+  max?: number;
 }
+export type FeatureUpdateInput =
+  | { value: FeatureValue; expected_revision: number }
+  | { enabled: boolean; expected_revision: number };
 export interface LoginRequest {
   username: string;
   password: string;

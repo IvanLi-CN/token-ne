@@ -182,6 +182,9 @@ func boolean(p *bool) bool { return p != nil && *p }
 // the current revision only when the rounded prices and lock state are
 // unchanged; any price or lock transition appends a new immutable revision.
 func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor string) (Model, error) {
+	if m.Kind == "" {
+		m.Kind = "chat"
+	}
 	now := time.Now().UTC()
 	if create {
 		revision, err := AppendGlobalRevision(ctx, tx, m.ID, m.Billing, "manual", nil, boolean(m.BillingLocked))
@@ -190,9 +193,9 @@ func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor strin
 		}
 		r := roundedBilling(m.Billing)
 		_, err = tx.Exec(ctx, `
-insert into models(model_id,enabled,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope)
-values($1,$2,$3::text::date,$4,$5,$6,$7,'global')`,
-			m.ID, m.Enabled, m.Shutdown, r.input, r.cached, r.output, revision)
+insert into models(model_id,enabled,kind,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope)
+values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global')`,
+			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision)
 		if err != nil {
 			return Model{}, normalize(err)
 		}
@@ -254,7 +257,7 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 				return Model{}, err
 			}
 		}
-		tag, err := tx.Exec(ctx, `update models set enabled=$2,shutdown_date=$3::text::date,updated_at=now() where model_id=$1`, m.ID, m.Enabled, m.Shutdown)
+		tag, err := tx.Exec(ctx, `update models set enabled=$2,kind=$3,shutdown_date=$4::text::date,updated_at=now() where model_id=$1`, m.ID, m.Enabled, m.Kind, m.Shutdown)
 		if err != nil {
 			return Model{}, normalize(err)
 		}

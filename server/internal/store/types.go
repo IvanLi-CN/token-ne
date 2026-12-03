@@ -57,22 +57,23 @@ type PriceTier struct {
 	ImageOut        *float64 `json:"image_output_usd_per_mtok"`
 }
 type Model struct {
-	ID              string              `json:"model_id"`
-	Enabled         bool                `json:"enabled"`
-	Shutdown        *string             `json:"shutdown_date"`
-	Billing         Billing             `json:"billing"`
-	BillingState    *PriceRevisionState `json:"billing_state,omitempty"`
-	BillingLocked   *bool               `json:"billing_locked,omitempty"`
-	ConfirmLocked   *bool               `json:"confirm_locked,omitempty"`
+	ID            string              `json:"model_id"`
+	Enabled       bool                `json:"enabled"`
+	Kind          string              `json:"kind"`
+	Shutdown      *string             `json:"shutdown_date"`
+	Billing       Billing             `json:"billing"`
+	BillingState  *PriceRevisionState `json:"billing_state,omitempty"`
+	BillingLocked *bool               `json:"billing_locked,omitempty"`
+	ConfirmLocked *bool               `json:"confirm_locked,omitempty"`
 	// BillingProvided distinguishes a metadata-only PUT from a request that
 	// explicitly carried billing. It is never accepted from JSON.
-	BillingProvided *bool `json:"-"`
-	Created         time.Time           `json:"created_at"`
-	Updated         time.Time           `json:"updated_at"`
-	TimelineVersion int64               `json:"timeline_version,omitempty"`
-	CurrentPrice    *TimelineSegment    `json:"current_price,omitempty"`
-	NextChange      *time.Time          `json:"next_change,omitempty"`
-	PricingGap      bool                `json:"pricing_gap"`
+	BillingProvided *bool            `json:"-"`
+	Created         time.Time        `json:"created_at"`
+	Updated         time.Time        `json:"updated_at"`
+	TimelineVersion int64            `json:"timeline_version,omitempty"`
+	CurrentPrice    *TimelineSegment `json:"current_price,omitempty"`
+	NextChange      *time.Time       `json:"next_change,omitempty"`
+	PricingGap      bool             `json:"pricing_gap"`
 }
 
 // PriceRevisionState is the immutable revision currently published for a
@@ -199,11 +200,11 @@ type AuthSettings struct {
 // FeatureState is the persisted half of one product feature. Metadata lives in
 // the compiled registry; revision drives optimistic writes.
 type FeatureState struct {
-	Key       string    `json:"key"`
-	Enabled   bool      `json:"enabled"`
-	Revision  int64     `json:"revision"`
-	UpdatedAt time.Time `json:"updated_at"`
-	UpdatedBy *string   `json:"updated_by"`
+	Key       string          `json:"key"`
+	Value     json.RawMessage `json:"value"`
+	Revision  int64           `json:"revision"`
+	UpdatedAt time.Time       `json:"updated_at"`
+	UpdatedBy *string         `json:"updated_by"`
 }
 type OIDCBinding struct {
 	Issuer  string    `json:"issuer"`
@@ -366,7 +367,8 @@ type Repository interface {
 	RequestCompressionDefaults(context.Context) (RequestCompressionDefaults, error)
 	SetRequestCompressionDefaults(context.Context, RequestCompressionDefaults, Audit) error
 	FeatureStates(context.Context) (map[string]FeatureState, error)
-	SetFeatureState(context.Context, string, bool, int64, string, Audit) (FeatureState, error)
+	SetFeatureState(context.Context, string, json.RawMessage, int64, string, Audit) (FeatureState, error)
+	SeedFeatureState(context.Context, string, json.RawMessage) error
 	EgressProxies(context.Context) ([]EgressProxy, error)
 	EgressProxy(context.Context, string) (EgressProxy, error)
 	SaveEgressProxy(context.Context, EgressProxy, bool, PortRange, Audit) (EgressProxy, error)

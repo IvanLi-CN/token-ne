@@ -65,6 +65,9 @@ func ValidateModel(m store.Model) []Detail {
 	if !validName(m.ID, 256) {
 		return detail("model_id", "must contain 1 to 256 characters")
 	}
+	if m.Kind != "" && m.Kind != "chat" && m.Kind != "image" {
+		return detail("kind", "must be chat or image")
+	}
 	if m.Shutdown != nil {
 		if _, e := time.Parse(time.DateOnly, *m.Shutdown); e != nil {
 			return detail("shutdown_date", "must be YYYY-MM-DD")

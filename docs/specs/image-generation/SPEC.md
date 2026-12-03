@@ -4,9 +4,9 @@
 
 ## Context and Scope
 
-- Context: 数据面当前只承诺 chat、responses、embeddings 与 models 五类端点，模型目录与价格快照已经包含图像模型，但任何 Images API 请求都会被 `404 unknown_endpoint` 拒绝；同时 Responses API 的 `image_generation` tool 缺少图像 token 的计量与计价维度。
-- In scope: OpenAI Images API 的 generations 与 edits（JSON 与 multipart、普通与 SSE 响应）、Responses API 的 `image_generation` tool 兼容、图像 token 的独立持久化与按维度计价、图像端点的模型路由、请求体改写、重试、限额、超时、可观测性与公开契约。
-- Out of scope: 已退役的 `/v1/images/variations`、非 OpenAI 兼容协议（Stability、Midjourney、厂商原生生成接口）、图像资产的存储或 CDN、管理 Web 的图像专用页面、模型目录的模态标记与筛选、无 usage 端点的按张计价、视频生成。
+- Context: Images API 与 Responses `image_generation` tool 已属于数据面契约，但能力是否开放由实验性功能 `images.generate` 控制；功能默认关闭，且不得由界面不可见的部署设置替代。图像模型、图像 token 与按维度计费是本主题同时承载的契约。
+- In scope: OpenAI Images API 的 generations 与 edits（JSON 与 multipart、普通与 SSE 响应）、Responses API 的 `image_generation` tool 兼容、图像 token 的独立持久化与按维度计价、图像端点的模型路由、请求体改写、重试、限额、超时、可观测性、公开契约、图像模型分类，以及 `images.generate` 功能关闭时与删除后的模型列表和端点行为。
+- Out of scope: 已退役的 `/v1/images/variations`、非 OpenAI 兼容协议（Stability、Midjourney、厂商原生生成接口）、图像资产的存储或 CDN、管理 Web 的模态筛选与展示、无 usage 端点的按张计价、视频生成。
 
 ## Terms and Interfaces
 
@@ -15,7 +15,9 @@
 - **Text token dimension**：`text_input_tokens` 与 `text_output_tokens`；图像 token 不得计入这两个维度。
 - **Partial image**：流式响应中 `image_generation.partial_image` 与 `image_edit.partial_image` 事件携带的中间图像。
 - **Retired variation endpoint**：`/v1/images/variations`；OpenAI 契约已把该端点标记为退役并定义 `410`。
-- Interfaces: core 数据面路由、配置快照 `features.images`、`usage_events` 的图像 token 列、价格修订与价格覆盖的 image 价格列、`/api/prices` 与 `/api/upstreams` 的管理响应、`openapi.yaml` 的下游契约。
+- **Image feature gate**：实验性功能 `images.generate`；它决定两个图像端点是否可用，并决定 `/v1/models` 是否列出图像模型。
+- **Image model classification**：系统模型上稳定的图像模型标记，例如 `kind=image`；它不依赖显示名称，用于 `/v1/models` 过滤与端点适配。
+- Interfaces: core 数据面路由、`images.generate` 功能状态、配置快照 `features.images`、`usage_events` 的图像 token 列、价格修订与价格覆盖的 image 价格列、`/api/prices` 与 `/api/upstreams` 的管理响应、`openapi.yaml` 的下游契约。
 
 ## Requirements
 
@@ -30,12 +32,20 @@
 
 ### REQ-IMG-002 — 图像功能门禁
 
-- The configuration snapshot MUST carry a boolean `features.images`, default false. A core MUST declare `images` in its `/internal/v1/meta` feature list; the control plane MUST publish `features.images=true` only to declaring, schema-compatible cores and MUST keep non-declaring cores at weight zero when the deployment enables images.
-- The control plane MUST keep the capability gate in sync with the core's declared `images` feature. Additive image feature and limit fields MUST remain backward-compatible with older cores; any future breaking shape change MUST bump the configuration schema version.
-- When the effective flag is false, both image endpoints MUST return `400 invalid_request` before body parsing and MUST NOT contact an upstream.
-- Inputs: configuration snapshot, downstream request.
-- Outputs: gated `400` or normal processing.
-- covers: `../../prd.md#fr-23-配置发布与兼容性`
+- `images.generate` MUST be an experimental feature with a `toggle` control, defaulting to disabled; its value MUST apply to every downstream key equally.
+- A core MUST declare `images` in its `/internal/v1/meta` feature list.
+- While `images.generate` exists, the control plane MUST publish `features.images=true` only when the feature is enabled and the core declares `images` and has a compatible configuration schema.
+- While `images.generate` is disabled, the control plane MUST publish `features.images=false` and MUST NOT change any core's weight. For a core that does not declare `images`, the control plane MUST also omit enabled image models from that core's snapshot so a pre-`kind` core cannot list them.
+- While `images.generate` is enabled and the deployment has at least one enabled image model, cores that do not declare `images` MUST stay at weight zero. A deployment with no enabled image models MUST NOT change any core's weight merely because the feature exists.
+- When the feature is disabled, both image endpoints MUST return `403 feature_disabled` with `feature=images.generate` before body parsing and MUST NOT contact an upstream.
+- When the feature is disabled, `/v1/models` MUST NOT return image models.
+- A system model MUST carry a stable image classification independent of its display name; `/v1/models` MUST use that classification to omit image models while the feature is disabled. The upgrade migration MUST classify a model as `image` only when its billing revision carries image-output pricing; models with image-input pricing alone stay `chat` and MUST be marked explicitly before the feature is enabled.
+- `IMAGE_GENERATION_ENABLED` MUST seed `images.generate` only when no stored value exists; afterwards it MUST be ignored with a startup warning. No other environment or deployment setting may override the feature value.
+- After `images.generate` is deleted, the control plane MUST treat image generation as unconditional: it MUST publish `features.images=true` for declaring, schema-compatible cores without reading a feature value, and list enabled image models again in `/v1/models`. When the deployment has at least one enabled image model, cores that do not declare `images` MUST stay at weight zero; a chat-only deployment MUST NOT change its core weights.
+- Additive image feature and limit fields MUST remain backward-compatible with older cores; any future breaking shape change MUST bump the configuration schema version.
+- Inputs: `images.generate` value, core capability declaration, configuration snapshot, model list request, image request.
+- Outputs: gated `403` or normal processing; image models absent or present in `/v1/models` with the feature value.
+- covers: `../../prd.md#fr-23-配置发布与兼容性`, `../../prd.md#fr-27-系统功能配置中心`
 
 ### REQ-IMG-003 — Generations 请求与响应
 
@@ -172,9 +182,9 @@
 
 ### VER-IMG-002
 
-- Method: Configuration and gateway tests with `features.images` disabled and enabled.
+- Method: Feature, configuration, model-list, and gateway tests with `images.generate` disabled and enabled.
 - covers: `REQ-IMG-002`
-- Pass condition: the default is false; a core that does not declare `images` is kept at weight zero and receives no image traffic; a declaring, schema-compatible core gets `features.images=true`; disabled requests return `400 invalid_request` without an upstream call.
+- Pass condition: the default is disabled and MUST NOT change any core's weight; while enabled, a core that does not declare `images` stays at weight zero when an enabled image model exists and receives no image traffic; while enabled, a declaring, schema-compatible core gets `features.images=true`; after deletion, a declaring, schema-compatible core gets `true` while a non-declaring core stays at weight zero in an image-capable deployment, and a chat-only deployment keeps its weights; disabled image requests return `403 feature_disabled` without an upstream call; `/v1/models` omits image models while disabled, including from non-declaring core snapshots, and lists them after feature deletion; the legacy environment variable only seeds an absent state, warns and leaves a stored value unchanged; while the feature is registered, deployment templates and documentation describe it only as a one-time seed, and after deletion they no longer define it.
 
 ### VER-IMG-003
 
@@ -260,6 +270,7 @@
 - [`../../adr/0009-global-models-with-upstream-capabilities.md`](../../adr/0009-global-models-with-upstream-capabilities.md)
 - [`../../adr/0017-upstream-model-bindings.md`](../../adr/0017-upstream-model-bindings.md)
 - [`../../adr/0019-token-dimensions-stored-not-derived.md`](../../adr/0019-token-dimensions-stored-not-derived.md)
+- [`../../adr/0033-feature-lifecycle-and-typed-controls.md`](../../adr/0033-feature-lifecycle-and-typed-controls.md)
 
 ## Visual Evidence
 

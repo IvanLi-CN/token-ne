@@ -997,11 +997,31 @@ function buildFeatures(): Feature[] {
       key: "prices.sync",
       name: "价格同步",
       description: "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
+      lifecycle: "standard",
+      control: { type: "toggle" },
+      value: true,
+      default_value: false,
       enabled: true,
       source: "database",
       revision: 1,
       default_enabled: false,
       local_surface: "/system/models#prices",
+    },
+    {
+      key: "images.generate",
+      name: "生图",
+      description: "开放 OpenAI Images 端点并允许图像模型出现在 /v1/models。",
+      lifecycle: "experimental",
+      control: { type: "toggle" },
+      value: false,
+      default_value: false,
+      enabled: false,
+      source: "database",
+      revision: 1,
+      default_enabled: false,
+      owner: "platform",
+      exit_criteria: "生图连续稳定运行 30 天；删除该功能并让能力无条件开启。",
+      remove_after: "2027-06-30",
     },
   ];
 }
@@ -1108,12 +1128,18 @@ function secrets(): string {
 export function setFeature(
   state: DemoState,
   key: string,
-  enabled: boolean,
+  value: boolean | string | number,
   expectedRevision: number,
 ): { feature?: Feature; conflict: boolean } {
   const current = state.features.find((feature) => feature.key === key);
   if (!current || current.revision !== expectedRevision) return { conflict: true };
-  const next: Feature = { ...current, enabled, source: "database", revision: current.revision + 1 };
+  const next: Feature = {
+    ...current,
+    value,
+    enabled: current.control.type === "toggle" ? value === true : current.enabled,
+    source: "database",
+    revision: current.revision + 1,
+  };
   state.features = state.features.map((feature) => (feature.key === key ? next : feature));
   return { feature: next, conflict: false };
 }

@@ -113,7 +113,7 @@
 - 列表 MUST 支持模型、解析后模型、上游、状态、下游 Key、来源筛选；筛选变化 MUST 立即重新订阅或重新查询。
 - 点击记录 MUST 打开详情抽屉，显示端点、请求/解析/上游模型、上游、尝试次数、TTFT、总耗时、上游 TTFB、token 维度、费用、结果分类、错误分类/码、状态码改写、字节数与出站方式。
 - 详情 MUST NOT 显示请求/响应正文或请求头；MUST 提供跳转到“请求”页的入口。
-- 实时记录区 MUST 提供记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致。
+- 实时记录区 MUST 提供记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致，样式遵循 `../../../DESIGN.md` 的趋势图几何。
 - Inputs: 用量终态事件、请求明细接口、筛选条件。
 - Outputs: 可暂停的实时列表与元数据详情。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -430,7 +430,11 @@
 
 ## Visual Evidence
 
-- None
+- ![活动图（深色，台阶线与水平网格）](./assets/chart-activity-dark.png)
+- ![活动图（浅色）](./assets/chart-activity-light.png)
+- ![活动图网络模式（深色，双线无填充）](./assets/chart-network-dark.png)
+- ![记录区迷你趋势（深色，Token 指标）](./assets/chart-records-dark.png)
+- ![记录区迷你趋势（浅色，请求量指标）](./assets/chart-records-light.png)
 
 ## References
 

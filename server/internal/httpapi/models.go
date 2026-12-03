@@ -31,6 +31,9 @@ func (a *API) getModel(w http.ResponseWriter, r *http.Request) {
 // modelView strips request-only confirmation fields; the current revision state
 // is always part of a model response.
 func (a *API) modelView(m store.Model) store.Model {
+	if m.Kind == "" {
+		m.Kind = "chat"
+	}
 	m.BillingLocked, m.ConfirmLocked = nil, nil
 	return m
 }
@@ -39,6 +42,10 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 	var m store.Model
 	var body map[string]json.RawMessage
 	if !decode(w, r, &body) {
+		return
+	}
+	if v, ok := body["kind"]; ok && (string(v) == "null" || string(v) == `""`) {
+		fail(w, r, 422, "validation_failed", "invalid model", detail("kind", "must be chat or image"))
 		return
 	}
 	if create {
@@ -74,6 +81,9 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if !create {
 		m.ID = r.PathValue("model_id")
+	}
+	if m.Kind == "" {
+		m.Kind = "chat"
 	}
 	if b, ok := body["billing"]; ok {
 		var fields map[string]json.RawMessage

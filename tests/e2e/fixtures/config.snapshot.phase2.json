@@ -69,6 +69,7 @@
       },
       "created_at": 1764806400,
       "enabled": true,
+      "kind": "chat",
       "model_id": "gpt-4o-mini",
       "shutdown_date": null
     }

@@ -4,6 +4,8 @@
 
 ## Lifecycle / Compatibility
 
+- 门禁迁移：`features.images` 的目标权威是实验性功能 `images.generate`；`IMAGE_GENERATION_ENABLED` 只保留为一次性迁移种子，之后忽略并告警。
+- 关闭行为：功能关闭时 `/v1/models` 不返回图像模型，两个图像端点返回 `403 feature_disabled`。
 - 新增主题，`Lifecycle=active`。需求来源是 `../../prd.md` 的 FR-3 数据面端点清单与 FR-29 生图能力：新增 `/v1/images/generations` 与 `/v1/images/edits`，并把 `/v1/images/variations` 明确为 `410` 退役端点。
 - `features.images` 是配置快照的新增布尔能力；缺失该字段的旧 core 不得接收图像流量。
 - 图像 token 列与 image 价格列均为可空新增维度，不重算历史用量，不改变既有文本、音频与推理维度。

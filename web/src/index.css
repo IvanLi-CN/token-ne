@@ -3219,18 +3219,11 @@ button.live-upstream-card:hover {
   align-items: center;
   gap: 10px 16px;
 }
-.live-mini-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
+.step-trend {
+  display: block;
   width: min(360px, 100%);
   height: 32px;
-}
-.live-mini-bars span {
-  flex: 1;
-  min-width: 4px;
-  border-radius: 2px 2px 0 0;
-  background: color-mix(in srgb, var(--primary) 60%, transparent);
+  overflow: visible;
 }
 .live-bar-list {
   display: grid;

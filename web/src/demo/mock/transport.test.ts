@@ -121,6 +121,41 @@ describe("demo mock transport", () => {
     expect(payload.error.code).toBe("oidc_unavailable");
   });
 
+  it("rejects feature writes outside the registered control schema", async () => {
+    const { state, restore } = install(createDemoState("overview"));
+    state.features.push({
+      key: "demo.number",
+      name: "演示数值",
+      description: "实验性数值控件",
+      lifecycle: "experimental",
+      control: { type: "number", min: 0, max: 10 },
+      value: 5,
+      default_value: 5,
+      source: "database",
+      revision: 1,
+      owner: "platform",
+      exit_criteria: "验证完成",
+      remove_after: "2027-06-30",
+    });
+    const put = (body: unknown) =>
+      fetch("/api/features/demo.number", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await put({ enabled: true, expected_revision: 1 })).status).toBe(422);
+    expect((await put({ value: 11, expected_revision: 1 })).status).toBe(422);
+    expect((await put({ value: "6", expected_revision: 1 })).status).toBe(422);
+    expect((await put({ value: 6, expected_revision: -1 })).status).toBe(422);
+    expect((await put({ value: 6, expected_revision: 1.5 })).status).toBe(422);
+    expect((await put({ value: 6, expected_revision: 1 })).status).toBe(200);
+    const saved = (await (await fetch("/api/features")).json()).data.find(
+      (feature: { key: string }) => feature.key === "demo.number",
+    );
+    restore();
+    expect(saved).toMatchObject({ value: 6, revision: 2 });
+  });
+
   it("simulates a model write in the in-memory model without network I/O", async () => {
     const { state, restore } = install(createDemoState("models"));
     const before = state.models.find((model) => model.model_id === "demo-scene-atlas");

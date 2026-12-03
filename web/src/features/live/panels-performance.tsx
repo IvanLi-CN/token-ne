@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState, Input, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
+import { StepTrend } from "../../components/time-series-chart";
 import { Tooltip } from "../../components/tooltip";
 import { conversationAffinityApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
@@ -30,6 +31,13 @@ const sortOptions: Array<{ value: SortKey; label: string }> = [
   { value: "tokens", label: "Token" },
   { value: "created_at", label: "创建时间" },
 ];
+
+type TrendMetric = "requests" | "tokens" | "cost";
+const recordTrendHues: Record<TrendMetric, string> = {
+  requests: "var(--series-1, var(--primary))",
+  tokens: "var(--series-2, var(--primary))",
+  cost: "var(--series-3, var(--accent))",
+};
 
 function SortHeader({
   label,
@@ -644,7 +652,7 @@ export function RecordsSection({
   const [frozen, setFrozen] = useState<LiveRecord[] | null>(null);
   const [selected, setSelected] = useState<LiveRecord | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  const [trendMetric, setTrendMetric] = useState<"requests" | "tokens" | "cost">("requests");
+  const [trendMetric, setTrendMetric] = useState<TrendMetric>("requests");
   const announced = useRef<number | null>(null);
   const initialized = useRef(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -654,7 +662,6 @@ export function RecordsSection({
   const newCount =
     paused && frozen ? allRows.filter((record) => !frozenIds.has(record.event_id)).length : 0;
   const trend = recordsTrend(allRows, trendMetric, state.now, 10);
-  const maxTrend = Math.max(1, ...trend.map((bucket) => bucket.value));
   useEffect(() => {
     if (!initialized.current) {
       if (cachedAt !== null) {
@@ -873,17 +880,14 @@ export function RecordsSection({
                 </Button>
               ))}
             </div>
-            <div className="live-mini-bars" aria-hidden="true">
-              {trend.map((bucket) => (
-                <span
-                  key={bucket.at}
-                  title={`${displayTime(new Date(bucket.at).toISOString())} · ${
-                    trendMetric === "cost" ? displayMoney(bucket.value) : bucket.value
-                  }`}
-                  style={{ height: `${Math.max(4, (bucket.value / maxTrend) * 100)}%` }}
-                />
-              ))}
-            </div>
+            <StepTrend
+              points={trend}
+              color={recordTrendHues[trendMetric]}
+              valueFormatter={(value) =>
+                trendMetric === "cost" ? displayMoney(value) : displayNumber(value)
+              }
+              labelFormatter={(at) => displayTime(new Date(at).toISOString())}
+            />
             <p className="muted text-xs">迷你趋势与活动图使用同一请求/Token/费用口径。</p>
           </div>
           {paused && (
