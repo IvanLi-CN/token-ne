@@ -405,6 +405,8 @@ func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApp
 
 	applied := make([]string, 0, len(selected))
 	appliedQuotes := make([]string, 0, len(selected))
+	appliedModels := make([]string, 0, len(selected))
+	appliedModelSet := map[string]bool{}
 	for _, q := range selected {
 		c := current[targetKey(q.ModelID, q.UpstreamID)]
 		if q.Status == pricesource.StatusIgnored {
@@ -420,6 +422,10 @@ func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApp
 		}
 		applied = append(applied, revision)
 		appliedQuotes = append(appliedQuotes, q.ID)
+		if !appliedModelSet[q.ModelID] {
+			appliedModelSet[q.ModelID] = true
+			appliedModels = append(appliedModels, q.ModelID)
+		}
 	}
 	run, err = scanPriceRun(tx.QueryRow(ctx, `
 update price_sync_runs
@@ -428,6 +434,11 @@ set price_revision_ids=price_revision_ids || $2::text[]::uuid[],
 where id=$1 returning `+priceRunColumns, runID, applied, appliedQuotes))
 	if err != nil {
 		return PriceSyncRun{}, empty, err
+	}
+	for _, modelID := range appliedModels {
+		if err := enqueueAutoRecalc(ctx, tx, "price_source", modelID, false); err != nil {
+			return PriceSyncRun{}, empty, err
+		}
 	}
 	return run, applied, nil
 }
@@ -617,7 +628,7 @@ from model_prices where model_id=$1 and upstream_id=$2`, modelID, *upstreamID).S
 		}
 		return c, nil
 	}
-	if c.compatExists && c.compatRevision != c.revision && c.compatRevision != "" {
+	if c.compatExists && c.compatRevision != t.Current.PriceRevisionID && c.compatRevision != "" {
 		raw, err := readTimelineSegments(ctx, tx, t.ID, t.Version)
 		if err != nil {
 			return c, normalize(err)

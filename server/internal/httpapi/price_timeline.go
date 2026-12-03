@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -110,12 +111,18 @@ func (p priceTimelineAPI) putUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p priceTimelineAPI) put(w http.ResponseWriter, r *http.Request, modelID string, upstreamID *string) {
+	type segmentInput struct {
+		ValidFrom time.Time     `json:"valid_from"`
+		ValidTo   *time.Time    `json:"valid_to"`
+		Locked    *bool         `json:"locked"`
+		Billing   store.Billing `json:"billing"`
+	}
 	var in struct {
-		ExpectedVersion int64                        `json:"expected_version"`
-		Reason          string                       `json:"reason"`
-		ConfirmLocked   bool                         `json:"confirm_locked"`
-		ConfirmHistory  bool                         `json:"confirm_history"`
-		Segments        []store.TimelineSegmentInput `json:"segments"`
+		ExpectedVersion int64          `json:"expected_version"`
+		Reason          string         `json:"reason"`
+		ConfirmLocked   bool           `json:"confirm_locked"`
+		ConfirmHistory  bool           `json:"confirm_history"`
+		Segments        []segmentInput `json:"segments"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -132,16 +139,31 @@ func (p priceTimelineAPI) put(w http.ResponseWriter, r *http.Request, modelID st
 		fail(w, r, 422, "validation_failed", "invalid price timeline", detail("reason", "must be at most 200 characters"))
 		return
 	}
+	segments := make([]store.TimelineSegmentInput, 0, len(in.Segments))
+	locked := false
 	for i, seg := range in.Segments {
 		path := "segments[" + strconv.Itoa(i) + "]"
 		if seg.ValidFrom.IsZero() {
 			fail(w, r, 422, "validation_failed", "invalid price timeline", detail(path+".valid_from", "is required"))
 			return
 		}
+		if seg.Locked == nil {
+			fail(w, r, 422, "validation_failed", "invalid price timeline", detail(path+".locked", "is required"))
+			return
+		}
+		if i == 0 {
+			locked = *seg.Locked
+		} else if *seg.Locked != locked {
+			fail(w, r, 422, "validation_failed", "invalid price timeline", detail(path+".locked", "profile lock must be uniform"))
+			return
+		}
 		if d := validateBillingFields(path+".", seg.Billing); len(d) > 0 {
 			fail(w, r, 422, "validation_failed", "invalid price timeline", d)
 			return
 		}
+		segments = append(segments, store.TimelineSegmentInput{
+			ValidFrom: seg.ValidFrom, ValidTo: seg.ValidTo, Locked: *seg.Locked, Billing: seg.Billing,
+		})
 	}
 	action := "price.timeline.update"
 	kind := "model"
@@ -150,7 +172,7 @@ func (p priceTimelineAPI) put(w http.ResponseWriter, r *http.Request, modelID st
 		kind = "model_price"
 		target = modelID + "@" + *upstreamID
 	}
-	v, e := p.repo.SavePriceTimeline(r.Context(), modelID, upstreamID, in.ExpectedVersion, in.Segments, in.Reason, in.ConfirmLocked, in.ConfirmHistory,
+	v, e := p.repo.SavePriceTimeline(r.Context(), modelID, upstreamID, in.ExpectedVersion, segments, in.Reason, in.ConfirmLocked, in.ConfirmHistory,
 		auditFor(r, action, kind, target))
 	if e != nil {
 		priceTimelineError(w, r, e)

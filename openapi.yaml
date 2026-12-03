@@ -5309,6 +5309,18 @@ components:
           type: integer
         error:
           type: [string, "null"]
+        started_at:
+          type: [string, "null"]
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
         segments:
           type: array
           items:
@@ -5347,6 +5359,12 @@ components:
           type: integer
         error:
           type: [string, "null"]
+        started_at:
+          type: [string, "null"]
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
     PriceSource:
       type: object
       required: [id, name, enabled]

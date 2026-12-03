@@ -355,6 +355,7 @@ order by mp.model_id,mp.upstream_id`)
 func attachPriceProfile(ctx context.Context, q timelineQueryer, p *PriceProfile) error {
 	t, err := readTimeline(ctx, q, p.ModelID, &p.UpstreamID)
 	if errors.Is(err, ErrNotFound) {
+		p.Billing = Billing{}
 		p.PricingGap = true
 		return nil
 	}
@@ -508,11 +509,19 @@ func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID str
 		} else if err != nil {
 			return normalize(err)
 		}
+		var compatLocked bool
+		err := tx.QueryRow(ctx, "select locked from model_prices where model_id=$1 and upstream_id=$2 for update", modelID, upstreamID).Scan(&compatLocked)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return normalize(err)
+		}
+		if compatLocked && !confirm {
+			return ErrPriceProfileLocked
+		}
 		if err := truncateOverrideAtNow(ctx, tx, modelID, upstreamID, confirm, a.Actor); err == nil || !errors.Is(err, ErrNotFound) {
 			return err
 		}
 		var locked bool
-		err := tx.QueryRow(ctx, "select locked from model_prices where model_id=$1 and upstream_id=$2 for update", modelID, upstreamID).Scan(&locked)
+		err = tx.QueryRow(ctx, "select locked from model_prices where model_id=$1 and upstream_id=$2 for update", modelID, upstreamID).Scan(&locked)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}

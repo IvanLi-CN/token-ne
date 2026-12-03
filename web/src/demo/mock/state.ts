@@ -1159,9 +1159,9 @@ export function createModel(state: DemoState, input: ModelInput): Model {
     },
   };
   const retained = state.timelines[input.model_id];
-  if (retained) {
+  if (retained && model.current_price) {
     const revision = nextFixtureId(state, "price-revision");
-    const current = { ...model.current_price!, price_revision_id: revision };
+    const current = { ...model.current_price, price_revision_id: revision };
     const cutoff = Date.parse(validFrom);
     const segments = retained.segments
       .filter((segment) => Date.parse(segment.valid_from) < cutoff)
@@ -1189,6 +1189,7 @@ export function createModel(state: DemoState, input: ModelInput): Model {
         price_revision_id: revision,
         revision_created_at: validFrom,
         pricing_version: timeline.pricing_version,
+        segment_count: timeline.segments.length,
       };
     }
   }

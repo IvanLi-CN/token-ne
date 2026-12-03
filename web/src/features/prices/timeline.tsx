@@ -532,17 +532,30 @@ export function PriceTimelineDrawer({
     selectedSegment !== undefined &&
     segments.length > 1 &&
     (historyMode || selectedFuture || selectedSegment.draft === true);
-  const selectedExplicitEnd = ms(selectedSegment?.valid_to);
-  const selectedNextStart =
-    selected !== null && selected + 1 < segments.length ? segments[selected + 1].valid_from : null;
-  const selectedEnd =
-    selectedExplicitEnd !== null &&
-    (selectedNextStart === null || (ms(selectedNextStart) ?? 0) > selectedExplicitEnd)
-      ? selectedSegment?.valid_to
-      : selectedNextStart;
-  const affectedRange = selectedSegment
-    ? `影响区间：${formatHour(selectedSegment.valid_from)} 至 ${selectedEnd ? formatHour(selectedEnd) : "开放"}。`
-    : "影响整个时间轴。";
+  const affectedRange = (() => {
+    const saved = query.data?.segments ?? [];
+    const savedByStart = new Map(saved.map((seg) => [ms(seg.valid_from), seg]));
+    const draftByStart = new Map(segments.map((seg) => [ms(seg.valid_from), seg]));
+    const starts = [...new Set([...savedByStart.keys(), ...draftByStart.keys()])]
+      .filter((start): start is number => start !== null)
+      .sort((a, b) => a - b);
+    const changed = starts.filter((start) => {
+      const before = savedByStart.get(start);
+      const after = draftByStart.get(start);
+      if (!before || !after) return true;
+      return (
+        before.id !== after.id ||
+        before.valid_to !== after.valid_to ||
+        before.locked !== after.locked ||
+        JSON.stringify(pickBilling(before)) !== JSON.stringify(pickBilling(after))
+      );
+    });
+    if (changed.length === 0) return "影响整个时间轴。";
+    const start = changed[0];
+    if (start === undefined) return "影响整个时间轴。";
+    const end = starts.find((candidate) => start !== undefined && candidate > start);
+    return `影响区间：${formatHour(iso(start))} 至 ${end ? formatHour(iso(end)) : "开放"}。`;
+  })();
 
   function mutate(next: DraftSegment[], index?: number) {
     setSegments(next);
@@ -600,6 +613,9 @@ export function PriceTimelineDrawer({
     let hour = local.getTime();
     const next = segments.map(cloneSegment);
     next.sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
+    const coveringIndex = next.findIndex((_, index) => isCurrentIndex(next, index, at));
+    const coveringStart = coveringIndex >= 0 ? ms(next[coveringIndex].valid_from) : null;
+    while (coveringStart !== null && hour <= coveringStart) hour += HOUR;
     while (true) {
       const existingIndex = next.findIndex((seg) => ms(seg.valid_from) === hour);
       if (existingIndex < 0) break;
@@ -1018,7 +1034,7 @@ export function PriceTimelineDrawer({
           }
         }}
         title="改写历史价格？"
-        description={`${affectedRange} 保存后会改写已发生区段并强制重算该区间之后来自网关的历史费用；导入历史不参与本地重算。`}
+        description={`${affectedRange} 保存后会改写已发生区段并强制重算该模型来自网关的完整历史费用；导入历史不参与本地重算。`}
         pending={pending}
         error={errorMessage(error)}
         confirmLabel="确认改写历史"

@@ -242,14 +242,13 @@ values($1,$2,$3,$4,$5,$6,$7,'queued')`, uuid.NewString(), batchID, modelID, jobF
 }
 
 // enqueueAutoRecalc is the in-transaction hook used after a timeline write.
-func enqueueAutoRecalc(ctx context.Context, tx pgx.Tx, actor, modelID string, force bool) {
-	enqueueAutoRecalcFrom(ctx, tx, actor, modelID, nil, force)
+func enqueueAutoRecalc(ctx context.Context, tx pgx.Tx, actor, modelID string, force bool) error {
+	return enqueueAutoRecalcFrom(ctx, tx, actor, modelID, nil, force)
 }
 
-func enqueueAutoRecalcFrom(ctx context.Context, tx pgx.Tx, actor, modelID string, from *time.Time, force bool) {
-	if _, err := enqueuePricingRecalc(ctx, tx, uuid.NewString(), actor, "auto", []string{modelID}, false, from, nil, force); err != nil && !errors.Is(err, ErrNotFound) {
-		slog.Error("enqueue price recalculation failed", "model", modelID, "error", err)
-	}
+func enqueueAutoRecalcFrom(ctx context.Context, tx pgx.Tx, actor, modelID string, from *time.Time, force bool) error {
+	_, err := enqueuePricingRecalc(ctx, tx, uuid.NewString(), actor, "auto", []string{modelID}, false, from, nil, force)
+	return err
 }
 
 func scanRecalcBatch(row pgx.Row) (RecalcBatch, error) {
@@ -409,7 +408,8 @@ where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID)
 			return normalize(err)
 		}
 		if tag.RowsAffected() == 0 {
-			return ErrRecalcTerminal
+			out, err = readRecalcBatch(ctx, tx, batchID)
+			return err
 		}
 		if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='queued',updated_at=now() where id=$1`, batchID); err != nil {
 			return normalize(err)
@@ -573,9 +573,18 @@ where id=$1 and status='queued' returning started_at`, job.ID).Scan(&startedAt);
 		}
 	}
 	if err := s.writeRecalcSegmentTotals(ctx, job, segIndex); err != nil {
+		if errors.Is(err, errRecalcSuperseded) {
+			return s.finishRecalcJob(ctx, job, "superseded")
+		}
 		return s.failRecalcJob(ctx, job, err)
 	}
-	return s.finishRecalcJob(ctx, job, "completed")
+	if err := s.finishRecalcJob(ctx, job, "completed"); err != nil {
+		if errors.Is(err, errRecalcSuperseded) {
+			return s.finishRecalcJob(ctx, job, "superseded")
+		}
+		return err
+	}
+	return nil
 }
 
 func splitTimelineStates(states []TimelineState) (TimelineState, map[string]TimelineState) {
@@ -661,6 +670,18 @@ func (s *Store) finishRecalcJob(ctx context.Context, job RecalcJob, status strin
 		TargetID: &target, Payload: []byte(`{}`),
 	}
 	err := s.mutate(ctx, audit, func(tx pgx.Tx) error {
+		if status == "completed" {
+			var pricingVersion int64
+			if err := tx.QueryRow(ctx, `select pricing_version from models where model_id=$1 for update`, job.ModelID).Scan(&pricingVersion); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errRecalcSuperseded
+				}
+				return err
+			}
+			if pricingVersion != job.TargetVersion {
+				return errRecalcSuperseded
+			}
+		}
 		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('pricing-recalc-claim'))`); err != nil {
 			return normalize(err)
 		}
@@ -728,15 +749,20 @@ where id=$1 and status='running' and started_at is not distinct from $2`, job.ID
 // ensureRecalcSegments creates the per-timeline-segment rows once per job and
 // returns the in-memory index used while scanning.
 func (s *Store) ensureRecalcSegments(ctx context.Context, job RecalcJob, states []TimelineState) (map[string]*RecalcSegment, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
 	var status string
 	var startedAt *time.Time
-	if err := s.Pool.QueryRow(ctx, `select status,started_at from pricing_recalc_jobs where id=$1`, job.ID).Scan(&status, &startedAt); err != nil {
+	if err := tx.QueryRow(ctx, `select status,started_at from pricing_recalc_jobs where id=$1 for update`, job.ID).Scan(&status, &startedAt); err != nil {
 		return nil, normalize(err)
 	}
 	if status != "running" || (job.StartedAt != nil && (startedAt == nil || !startedAt.Equal(*job.StartedAt))) {
 		return nil, errRecalcStopped
 	}
-	existing, err := recalcSegments(ctx, s.Pool, job.ID)
+	existing, err := recalcSegments(ctx, tx, job.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -751,11 +777,6 @@ func (s *Store) ensureRecalcSegments(ctx context.Context, job RecalcJob, states 
 		return index, nil
 	}
 	seq := 0
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
 	for _, st := range states {
 		for _, raw := range st.Raw {
 			id := uuid.NewString()
@@ -994,6 +1015,16 @@ func (s *Store) writeRecalcSegmentTotals(ctx context.Context, job RecalcJob, ind
 	}
 	if status != "running" || (job.StartedAt != nil && (startedAt == nil || !startedAt.Equal(*job.StartedAt))) {
 		return errRecalcStopped
+	}
+	var pricingVersion int64
+	if err := tx.QueryRow(ctx, `select pricing_version from models where model_id=$1`, job.ModelID).Scan(&pricingVersion); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errRecalcSuperseded
+		}
+		return err
+	}
+	if pricingVersion != job.TargetVersion {
+		return errRecalcSuperseded
 	}
 	for _, seg := range index {
 		if _, err := tx.Exec(ctx, `update pricing_recalc_segments set scanned=$2,updated=$3,skipped=$4,unknown=$5,status=$6,finished_at=case when $6='completed' then now() else finished_at end where id=$1`,

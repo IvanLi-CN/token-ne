@@ -281,7 +281,7 @@ _Avoid_: Price revision, edit counter, schedule version
 _Avoid_: Price revision, product version, per-row version
 
 **Cost recalculation** (费用重算):
-按价格时间轴重新计算指定模型与时间范围内的 `usage_events.cost_usd` 和 `price_revision_id` 的异步过程；不改写 token、模型、上游和发生时间事实。
+按价格时间轴重新计算指定模型与时间范围内 `usage_events.cost_usd` 和 `price_revision_id` 的异步过程；默认仅处理 `source='gateway'`，导入历史不参与；预期区段为空且未显式 `force` 时保留旧成本；不改写 token、模型、上游和发生时间事实。
 _Avoid_: Repricing, price rewrite, reimport
 
 **Recalculation batch** (重算批次):

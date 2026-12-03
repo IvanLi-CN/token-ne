@@ -143,3 +143,26 @@ func TestTimelineAcceptsMultibyteReasonAtLimit(t *testing.T) {
 		t.Fatalf("saved = %d", f.saved)
 	}
 }
+
+func TestTimelineRequiresUniformLockedFlag(t *testing.T) {
+	for name, body := range map[string]string{
+		"missing": `{"expected_version":1,"segments":[{"valid_from":"2026-01-01T00:00:00Z"}]}`,
+		"mixed":   `{"expected_version":1,"segments":[{"valid_from":"2026-01-01T00:00:00Z","locked":true},{"valid_from":"2026-02-01T00:00:00Z","locked":false}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, f, cookie := timelineTestAPI(t)
+			r := httptest.NewRequest(http.MethodPut, "/api/models/example/price-timeline", strings.NewReader(body))
+			r.AddCookie(cookie)
+			r.Header.Set("Origin", "https://admin.example")
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+			}
+			if f.saved != 0 {
+				t.Fatal("invalid lock state must not be saved")
+			}
+		})
+	}
+}

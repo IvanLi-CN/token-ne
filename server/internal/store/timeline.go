@@ -387,7 +387,7 @@ func applyTimelineLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstr
 		}
 		raw[i].Locked = locked
 	}
-	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, raw, now)
+	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, mergeTimelineSegments(raw), now)
 }
 
 // applyProfileLockOnly applies the profile-level lock to every revision in the
@@ -421,7 +421,7 @@ where model_id=$1 and upstream_id is not distinct from $2::uuid for update`, mod
 		}
 		raw[i].Locked = locked
 	}
-	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, raw, now)
+	return applyCompatibilityPrice(ctx, tx, modelID, upstreamID, mergeTimelineSegments(raw), now)
 }
 
 func deriveTimelineWindow(t *PriceTimeline, now time.Time) {
@@ -990,7 +990,9 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				forceFrom = &first
 			}
 		}
-		enqueueAutoRecalcFrom(ctx, tx, a.Actor, modelID, forceFrom, confirmHistory)
+		if err := enqueueAutoRecalcFrom(ctx, tx, a.Actor, modelID, forceFrom, confirmHistory); err != nil {
+			return err
+		}
 		out, err = readTimeline(ctx, tx, modelID, upstreamID)
 		return err
 	})
@@ -1026,7 +1028,9 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 		if err := applyCompatibilityPrice(ctx, tx, modelID, upstreamID, segs, now); err != nil {
 			return err
 		}
-		enqueueAutoRecalc(ctx, tx, actor, modelID, false)
+		if err := enqueueAutoRecalc(ctx, tx, actor, modelID, false); err != nil {
+			return err
+		}
 		return nil
 	}
 	if err != nil {
@@ -1063,7 +1067,9 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 	if err := applyCompatibilityPrice(ctx, tx, modelID, upstreamID, mergeTimelineSegments(segs), now); err != nil {
 		return err
 	}
-	enqueueAutoRecalc(ctx, tx, actor, modelID, false)
+	if err := enqueueAutoRecalc(ctx, tx, actor, modelID, false); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -1164,7 +1170,9 @@ func truncateOverrideAtNow(ctx context.Context, tx pgx.Tx, modelID, upstreamID s
 		if _, err := tx.Exec(ctx, `delete from model_prices where model_id=$1 and upstream_id=$2`, modelID, upstreamID); err != nil {
 			return normalize(err)
 		}
-		enqueueAutoRecalc(ctx, tx, actor, modelID, false)
+		if err := enqueueAutoRecalc(ctx, tx, actor, modelID, false); err != nil {
+			return err
+		}
 		return nil
 	}
 	next, err = validateTimelineInputs(next, now)
@@ -1177,7 +1185,9 @@ func truncateOverrideAtNow(ctx context.Context, tx pgx.Tx, modelID, upstreamID s
 	if _, err := tx.Exec(ctx, `delete from model_prices where model_id=$1 and upstream_id=$2`, modelID, upstreamID); err != nil {
 		return normalize(err)
 	}
-	enqueueAutoRecalc(ctx, tx, actor, modelID, false)
+	if err := enqueueAutoRecalc(ctx, tx, actor, modelID, false); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -1244,6 +1254,5 @@ func appendRevisionTimeline(ctx context.Context, tx pgx.Tx, modelID string, upst
 	if err := applyCompatibilityPrice(ctx, tx, modelID, upstreamID, mergeTimelineSegments(updated), now); err != nil {
 		return err
 	}
-	enqueueAutoRecalc(ctx, tx, actor, modelID, false)
 	return nil
 }

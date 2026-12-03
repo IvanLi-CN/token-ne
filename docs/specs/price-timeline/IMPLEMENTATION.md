@@ -47,7 +47,7 @@
 
 ## Related Changes
 
-- 见 `./HISTORY.md` 的 Related Changes：`docs/prd.md`、`docs/DESIGN.md`、`docs/architecture.md`、`docs/api.md`、`docs/protocol.md`、`docs/feasibility.md`、`openapi.yaml`、`docs/specs/model-upstream-management/SPEC.md`、`docs/specs/usage-analytics/HISTORY.md` 与 ADR 0031。
+- 见 `./HISTORY.md` 的 Related Changes：`docs/prd.md`、`DESIGN.md`、`docs/architecture.md`、`docs/api.md`、`docs/protocol.md`、`docs/feasibility.md`、`openapi.yaml`、`docs/specs/model-upstream-management/SPEC.md`、`docs/specs/usage-analytics/HISTORY.md` 与 ADR 0031。
 
 ## References
 

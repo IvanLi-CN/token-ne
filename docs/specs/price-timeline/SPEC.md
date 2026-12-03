@@ -124,7 +124,7 @@
 - Saving a price change MUST show a non-blocking "已排队重算" notice.
 - Inputs: model, profile scope, segment edits, recalculation batch requests.
 - Outputs: an observable timeline editor and recalculation panel.
-- covers: `../../DESIGN.md#系统--模型清单路由价格连续长列表`
+- covers: `../../../DESIGN.md#系统--模型清单路由价格连续长列表`
 
 ### REQ-PTL-009
 
@@ -226,4 +226,4 @@
 - `../../prd.md#fr-22-模型管理与用量归因`
 - `../../prd.md#fr-9-用量与延迟核算`
 - `../../prd.md#fr-12-管理-web`
-- `../../DESIGN.md#系统--模型清单路由价格连续长列表`
+- `../../../DESIGN.md#系统--模型清单路由价格连续长列表`
