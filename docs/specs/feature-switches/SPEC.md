@@ -151,10 +151,10 @@
 ### REQ-FEAT-014 — 生图门禁迁移
 
 - `images.generate` MUST be an experimental feature whose `toggle` control defaults to disabled and applies to every downstream key equally.
-- While disabled, the control plane MUST publish `features.images=false` without changing any core's weight, `/v1/models` MUST omit image models, and both image endpoints MUST return `403 feature_disabled` with `feature=images.generate` before parsing the request body and without contacting an upstream.
-- While enabled, image requests MUST follow the existing image contract; the control plane MUST publish `features.images=true` for cores that declare `images` and have a compatible configuration schema, and MUST keep cores that do not declare `images` at weight zero.
+- While disabled, the control plane MUST publish `features.images=false` without changing any core's weight, MUST omit enabled image models from snapshots for cores that do not declare `images`, `/v1/models` MUST omit image models, and both image endpoints MUST return `403 feature_disabled` with `feature=images.generate` before parsing the request body and without contacting an upstream.
+- While enabled, image requests MUST follow the existing image contract; the control plane MUST publish `features.images=true` for cores that declare `images` and have a compatible configuration schema, and MUST keep cores that do not declare `images` at weight zero when the deployment has at least one enabled image model.
 - After the feature is stable, the system MUST delete the feature and its stored value so image generation is no longer gated by a feature value.
-- After deletion, the control plane MUST treat image generation as unconditional for declaring, schema-compatible cores, MUST stop reading a feature value for the image gate, and MUST keep cores that do not declare `images` at weight zero.
+- After deletion, the control plane MUST treat image generation as unconditional for declaring, schema-compatible cores, MUST stop reading a feature value for the image gate, and MUST keep cores that do not declare `images` at weight zero when the deployment has at least one enabled image model. A chat-only deployment MUST NOT change its core weights.
 - `IMAGE_GENERATION_ENABLED` MUST seed `images.generate` only when no stored value exists; afterwards it MUST be ignored with a startup warning. Deployment templates and documentation MUST remove the variable once the feature is deleted.
 - Inputs: feature value, core capability declaration, image requests, and the legacy environment variable.
 - Outputs: one visible, global image gate; no hidden environment override after migration.
@@ -220,7 +220,7 @@
 
 - Method: Configuration, gateway, and model-list tests with `images.generate` disabled and enabled.
 - covers: `REQ-FEAT-014`
-- Pass condition: default is disabled and MUST NOT change any core's weight; disabled image endpoints return `403 feature_disabled` without an upstream call; `/v1/models` omits image models while disabled; enabling publishes `features.images=true` for a declaring, schema-compatible core and exposes image models, while a core without the `images` capability stays at weight zero; deleting the feature makes image generation ungated for declaring, schema-compatible cores while a non-declaring core stays at weight zero; a stored value is not changed by the legacy environment variable, which only warns; while the feature is registered, deployment templates and documentation describe the variable only as a one-time migration seed; after the feature is deleted they no longer define it.
+- Pass condition: default is disabled and MUST NOT change any core's weight; disabled image endpoints return `403 feature_disabled` without an upstream call; `/v1/models` omits image models while disabled, including from non-declaring core snapshots; enabling publishes `features.images=true` for a declaring, schema-compatible core and exposes image models, while a core without the `images` capability stays at weight zero when an enabled image model exists; deleting the feature makes image generation ungated for declaring, schema-compatible cores while a non-declaring core stays at weight zero in an image-capable deployment, and a chat-only deployment keeps its weights; a stored value is not changed by the legacy environment variable, which only warns; while the feature is registered, deployment templates and documentation describe the variable only as a one-time migration seed; after the feature is deleted th…
 
 ## Related ADRs
 

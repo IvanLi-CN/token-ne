@@ -51,10 +51,15 @@ func routingSnapshotDB(routes, policies [][]any, declared []string, hasDeclarati
 				return fakeRow{err: pgx.ErrNoRows}
 			}
 			return fakeRow{values: []any{db.featureValue}}
+		case strings.Contains(q, "kind = 'image'"):
+			return fakeRow{values: []any{db.imageModels}}
 		case strings.Contains(q, "config_schema_min"):
 			return fakeRow{values: []any{2, 2, 1}}
 		case strings.Contains(q, "jsonb_agg"):
 			keys, models, entries, capabilities := routingSnapshotRows()
+			if len(db.modelRows) > 0 {
+				models = db.modelRows
+			}
 			return fakeRow{values: []any{keys, models, entries, capabilities}}
 		case strings.Contains(q, "control_status->'features'"):
 			if !hasDeclaration {
@@ -289,6 +294,14 @@ func validateSnapshotSchema(t *testing.T, body []byte) {
 	if err = schema.Validate(value); err != nil {
 		t.Fatalf("snapshot violates config.schema.json: %v\n%s", err, body)
 	}
+}
+
+func TestGoldenConfigFixtureValidates(t *testing.T) {
+	body, err := os.ReadFile("../../../docs/fixtures/config.v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateSnapshotSchema(t, body)
 }
 
 func TestSnapshotRoutingIntegration(t *testing.T) {

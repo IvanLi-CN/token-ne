@@ -235,7 +235,10 @@ func (s *Snapshots) imageLimits() (int64, int64, int64, int64, int64) {
 func (s *Snapshots) featureBool(ctx context.Context, tx pgx.Tx, key string) (bool, error) {
 	definition, ok := featuredefs.Lookup(key)
 	if !ok {
-		return false, nil
+		// A feature that has left the registry is unconditional. Conversation
+		// affinity is enabled by default; keeping that fallback avoids a snapshot
+		// that disagrees with Store.AffinityEnabled after removal.
+		return key == featuredefs.ConversationAffinity, nil
 	}
 	raw, err := featuredefs.DefaultRaw(definition)
 	if err != nil {
@@ -251,10 +254,14 @@ func (s *Snapshots) featureBool(ctx context.Context, tx pgx.Tx, key string) (boo
 	return featuredefs.DecodeBool(definition, raw)
 }
 
-// imageFeature reports whether the Images API gate is active for this snapshot.
-// A registered feature uses its stored toggle; after the feature is removed the
-// capability is unconditional. A disabled feature never changes core weights.
-func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (bool, error) {
+// imageFeature reports whether the Images API feature is published, whether the
+// admission gate applies, and whether enabled image models must be hidden. A
+// registered feature uses its stored toggle; after removal the feature is
+// unconditional. The admission gate is active only when an enabled image model
+// exists, so a chat-only deployment does not lose cores. A disabled feature never
+// changes core weights; instead the control plane withholds enabled image models
+// from the snapshot so pre-kind cores cannot list them.
+func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (publish, active, hide bool, err error) {
 	registered := false
 	if s.imageFeatureRegistered != nil {
 		registered = s.imageFeatureRegistered()
@@ -262,21 +269,39 @@ func (s *Snapshots) imageFeature(ctx context.Context, tx pgx.Tx) (bool, error) {
 		_, registered = featuredefs.Lookup(featuredefs.ImagesGenerate)
 	}
 	if !registered {
-		return true, nil
+		active, err = s.hasEnabledImageModel(ctx, tx)
+		return true, active, false, err
 	}
 	var raw []byte
-	err := tx.QueryRow(ctx, `select value from feature_states where key=$1`, featuredefs.ImagesGenerate).Scan(&raw)
+	err = tx.QueryRow(ctx, `select value from feature_states where key=$1`, featuredefs.ImagesGenerate).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, false, true, nil
 	}
 	if err != nil {
-		return false, err
+		return false, false, false, err
 	}
 	var enabled bool
 	if err = json.Unmarshal(raw, &enabled); err != nil {
-		return false, fmt.Errorf("images.generate has an invalid stored value: %w", err)
+		return false, false, false, fmt.Errorf("images.generate has an invalid stored value: %w", err)
 	}
-	return enabled, nil
+	if !enabled {
+		return false, false, true, nil
+	}
+	active, err = s.hasEnabledImageModel(ctx, tx)
+	return true, active, false, err
+}
+
+// hasEnabledImageModel is the deployment-level image capability: a feature gate
+// only needs to keep non-declaring cores out of the pool when there is an enabled
+// image model to serve. A chat-only deployment must not lose its cores merely
+// because a future image capability has been removed from the registry.
+func (s *Snapshots) hasEnabledImageModel(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `select exists(select 1 from models where kind = 'image' and enabled)`).Scan(&exists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return exists, err
 }
 
 // modelRoutes reads the enabled rules in the same order the core resolves them:
@@ -603,18 +628,19 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
-	imageActive, e := s.imageFeature(ctx, tx)
+	imagePublish, imageActive, hideImages, e := s.imageFeature(ctx, tx)
 	if e != nil {
 		return Snapshot{}, e
 	}
 	var declared []string
-	if imageActive || affinityEnabled {
+	if imagePublish || affinityEnabled {
 		declared, e = declaredFeatures(ctx, tx, instance)
 		if e != nil {
 			return Snapshot{}, e
 		}
 	}
 	imageBody, imageFirst, imageIdle, imageInspect, imageSSE := s.imageLimits()
+	var hiddenModels map[string]bool
 	c := configBody{Protocol: Protocol, Schema: schema, Features: map[string]bool{}, Upstreams: []boundUpstream{}, Policy: p,
 		Retry: json.RawMessage(`{"max_attempts":3,"retry_statuses":[408,429,500,502,503,504],"backoff_ms":[100,300],"respect_retry_after":true,"retry_after_max_ms":2000}`),
 		Limits: json.RawMessage(fmt.Sprintf(`{"max_request_body_bytes":33554432,"max_inflight":512,"per_key_max_inflight":64,"request_max_duration_ms":1800000,"shutdown_grace_ms":1800000,"precommit_buffer_bytes":262144,"nonstream_inspect_bytes":1048576,"image_max_request_body_bytes":%d,"image_first_byte_timeout_ms":%d,"image_idle_timeout_ms":%d,"image_nonstream_inspect_bytes":%d,"image_sse_event_bytes":%d}`,
@@ -629,7 +655,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	// publishable, while the admission gate holds it at weight zero whenever the
 	// image feature is active and it cannot serve the capability.
 	c.Features[FeatureImages] = false
-	if imageActive && containsFeature(declared, FeatureImages) {
+	if imagePublish && containsFeature(declared, FeatureImages) {
 		c.Features[FeatureImages] = true
 	}
 	// 会话亲和是产品能力与核心声明的交集；关闭时核心完全跳过亲和路径。
@@ -644,9 +670,6 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	}
 	if c.UpstreamPolicies, e = s.upstreamPolicies(ctx, tx); e != nil {
 		return Snapshot{}, e
-	}
-	if len(c.ModelRoutes) > 0 {
-		c.Features[FeatureModelNameRouting] = true
 	}
 	if len(c.UpstreamPolicies) > 0 {
 		c.Features[FeatureUpstreamModelPolicy] = true
@@ -681,6 +704,18 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	}
 	if e = json.Unmarshal(entries, &encrypted); e != nil {
 		return Snapshot{}, errors.New("invalid stored upstream data")
+	}
+	if hideImages {
+		c.Models, hiddenModels, e = hideEnabledImageModels(c.Models)
+		if e != nil {
+			return Snapshot{}, e
+		}
+	}
+	if len(hiddenModels) > 0 {
+		c.ModelRoutes = filterRoutes(c.ModelRoutes, hiddenModels)
+	}
+	if len(c.ModelRoutes) > 0 {
+		c.Features[FeatureModelNameRouting] = true
 	}
 	for _, v := range encrypted {
 		ciphertext, decodeErr := base64.StdEncoding.DecodeString(v.Cipher)
@@ -941,6 +976,44 @@ func filterConfig(modelsRaw, keysRaw, capsRaw []byte) (json.RawMessage, json.Raw
 	}
 	u, e := json.Marshal(filteredCaps)
 	return m, k, u, e
+}
+
+// hideEnabledImageModels removes image models that the disabled feature must not
+// expose. Disabled image models stay in the body because routes may still target
+// them; /v1/models already hides disabled models.
+func hideEnabledImageModels(raw json.RawMessage) (json.RawMessage, map[string]bool, error) {
+	var models []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &models); err != nil {
+		return nil, nil, ErrInvalid
+	}
+	hidden := map[string]bool{}
+	kept := make([]map[string]json.RawMessage, 0, len(models))
+	for _, m := range models {
+		var id, kind string
+		var enabled bool
+		if json.Unmarshal(m["model_id"], &id) != nil {
+			return nil, nil, ErrInvalid
+		}
+		_ = json.Unmarshal(m["kind"], &kind)
+		_ = json.Unmarshal(m["enabled"], &enabled)
+		if kind == "image" && enabled {
+			hidden[id] = true
+			continue
+		}
+		kept = append(kept, m)
+	}
+	out, err := json.Marshal(kept)
+	return out, hidden, err
+}
+
+func filterRoutes(routes []routeRule, hidden map[string]bool) []routeRule {
+	kept := make([]routeRule, 0, len(routes))
+	for _, route := range routes {
+		if !hidden[route.TargetModelID] {
+			kept = append(kept, route)
+		}
+	}
+	return kept
 }
 
 // dropUpstreamRelations removes the capability relations of upstreams that the

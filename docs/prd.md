@@ -28,7 +28,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - OpenAI 风格 HTTP 协议：`/v1/chat/completions`、`/v1/responses`、`/v1/models`、`/v1/models/{model}`、`/v1/embeddings`。
 - 流式与非流式响应。
 - 下游 API Key 认证；第一期允许只创建一个可用 Key，但数据模型和核心支持多个。“多下游 API”在本期指多个下游 API Key/入口身份，不是多个独立租户或多种协议。
-- 全局模型管理：`model_id`、`enabled`、计费、`shutdown_date`、`kind`（`chat`/`image`）。
+- 全局模型管理：`model_id`、`enabled`、计费、`shutdown_date`、`kind`（`chat`/`image`，缺省 `chat`）。
 - 上游 API Key 管理，包含新增、编辑、禁用、测试、删除，以及每个上游的上游模型绑定。
 - 模型名改写：只有绑定一层，把系统模型转换为该上游实际认得的模型 ID；不存在额外的全局名称映射。
 - 提交前重试：连接失败、首字节超时、可重试 HTTP 状态、SSE 错误事件。
@@ -213,6 +213,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 - 模型是全局实体，不绑定上游。
 - 字段：`model_id`（唯一）、`enabled`、`shutdown_date`（可空）、`kind`（`chat` 或 `image`，缺省 `chat`）、计费。`kind` 只用于端点适配、`/v1/models` 过滤与能力判断，不参与上游命名或映射。系统模型不携带任何上游命名或映射字段。
+- 升级迁移按既有计费修订中的图像 token 维度（`image_input_usd_per_mtok`、`cached_image_input_usd_per_mtok`、`image_output_usd_per_mtok`）把对应模型标记为 `image`；无法判断的模型保持 `chat`，必须在启用 `images.generate` 前由管理员在模型管理中显式标记。不得按显示名推断。
 - 计费字段：价格档案中 FR-20 列出的全部 token 维度，包含文本、图像、音频、缓存写入与推理；`null` 表示未知，`0` 表示免费。
 - `Model.billing` 保存当前全局默认价格。第二期通过现有模型更新 API 修改全局默认价格，并在同一事务中记录价格修订。
 - 费用在用量摄入时计算。历史费用保留摄入时的计算结果。
@@ -529,10 +530,10 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 不支持第二期路由或策略语义的 core 不能接收依赖这些语义的流量；不得静默忽略路由或黑名单字段。
 - Core 执行路由和策略并上报解析后的全局 Model。控制面维护目录、报价、价格修订和审计事实，在用量摄入时关联价格修订。
 - 出站代理属于 core 必须执行的安全语义。不支持 `egress_proxy` 的 core 不能接收绑定代理的上游配置：快照必须省略绑定代理的上游及其 `upstream_models` 关系，不得把 `egress_proxy_id` 置空后保留该上游。当部署中存在绑定代理的上游时，它不能获得正权重。控制面不得把 `egress_proxy_id` 降级为直连或静默忽略。
-- 生图能力由实验性功能 `images.generate` 控制，默认关闭；core 在 `/internal/v1/meta` 的 `features` 中声明 `images`，配置快照使用同名布尔键。功能存在且关闭时，控制面只发布 `features.images=false`，不改变实例权重；功能存在且开启时，只在 core 声明该能力并 schema 兼容时发布 `features.images=true`，未声明能力的 core 保持权重 0；功能删除后，声明该能力且 schema 兼容的 core 直接获得 `true`，不再读取功能状态，未声明能力的 core 仍保持权重 0。`IMAGE_GENERATION_ENABLED` 只作为一次性迁移种子，之后只告警并忽略；部署模板与文档必须在该功能删除后删除该变量。新增的 feature 与限额字段保持附加兼容，破坏性形状变更才提升配置 schema 版本。
+- 生图能力由实验性功能 `images.generate` 控制，默认关闭；core 在 `/internal/v1/meta` 的 `features` 中声明 `images`，配置快照使用同名布尔键。功能存在且关闭时，控制面只发布 `features.images=false`，不改变实例权重；对未声明 `images` 的实例，控制面还必须从快照中省略已启用的图像模型，避免旧 core 的 `/v1/models` 泄露。功能存在且开启时，只在 core 声明该能力并 schema 兼容时发布 `features.images=true`；在包含至少一个已启用图像模型的部署中，未声明能力的 core 保持权重 0。功能删除后，声明该能力且 schema 兼容的 core 直接获得 `true`，不再读取功能状态；在包含至少一个已启用图像模型的部署中，未声明能力的 core 仍保持权重 0；没有已启用图像模型的纯文本部署不因功能删除改变权重。`IMAGE_GENERATION_ENABLED` 只作为一次性迁移种子，之后只告警并忽略；部署模板与文档必须在该功能删除后删除该变量。新增的 feature 与限额字段保持…
 - 生图端点拥有独立、可配置的请求体上限、首字节超时和空闲超时；默认为 128 MiB、300 秒和 300 秒，发布前校验并写入快照。
 
-**验收**：旧 core 在包含第二期路由、策略或代理绑定的部署中保持权重 0；生图功能开启或删除时，不支持生图能力的旧 core 在包含生图能力的部署中保持权重 0；生图功能关闭时不改变任何实例权重。兼容 core 应用同一 revision 后才接收流量；控制面和 core 对路由、策略、代理字段校验失败时返回带路径的错误；不支持代理的 core 不会收到绑定代理的上游并直连；不支持生图能力的 core 不会收到生图流量。
+**验收**：旧 core 在包含第二期路由、策略或代理绑定的部署中保持权重 0；生图功能开启或删除时，不支持生图能力的旧 core 在包含已启用图像模型的部署中保持权重 0；生图功能关闭时不改变任何实例权重，且未声明 `images` 的实例快照不包含已启用的图像模型。兼容 core 应用同一 revision 后才接收流量；控制面和 core 对路由、策略、代理字段校验失败时返回带路径的错误；不支持代理的 core 不会收到绑定代理的上游并直连；不支持生图能力的 core 不会收到生图流量。
 
 ### FR-24 价格源模型目录
 
@@ -637,7 +638,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 价格档案支持 `image_input_usd_per_mtok`、`cached_image_input_usd_per_mtok` 和 `image_output_usd_per_mtok`；成本按每个维度自己的费率计算；非零图像维度缺价时费用为 `null` 并计入未知成本，不得回退到文本费率或 0。价格值通过现有价格修订、上游覆盖和价格源同步配置。
 - `/v1/responses` 的 `image_generation` tool 保持透明；基础 usage 从 `response.completed.response.usage` 提取，图像工具 token 从 `response.completed.response.tool_usage.image_gen` 提取（`input_tokens_details`、`output_tokens_details`、`cached_tokens_details.cached_image_tokens`）；`output_tokens_details` 缺失时以 `output_tokens` 作为图像输出，`tool_usage` 缺失时图像维度保持 `null`，图像事件不得被误判为上游错误。
 - 生图端点只执行一次上游尝试，不得在同一请求内切换到其他候选；失败按现有错误契约返回，状态码改写不得把失败生成改写为成功。
-- 配置快照新增 `features.images`，默认关闭；功能存在且关闭时只发布 `features.images=false`、不改变实例权重，两个生图端点在解析请求体前返回 `403 feature_disabled` 并带 `feature=images.generate`，不访问上游，且 `/v1/models` 不返回图像模型；功能删除后，声明该能力且 schema 兼容的 core 生图无条件开启，未声明能力的 core 保持权重 0。生图端点拥有独立的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限，默认 128 MiB、300 秒、300 秒、64 MiB 和 64 MiB。
+- 配置快照新增 `features.images`，默认关闭；功能存在且关闭时只发布 `features.images=false`、不改变实例权重，两个生图端点在解析请求体前返回 `403 feature_disabled` 并带 `feature=images.generate`，不访问上游，且未声明 `images` 的实例快照不包含已启用的图像模型，`/v1/models` 不返回图像模型；功能删除后，声明该能力且 schema 兼容的 core 生图无条件开启，在包含至少一个已启用图像模型的部署中未声明能力的 core 保持权重 0，没有已启用图像模型的部署不受影响。生图端点拥有独立的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限，默认 128 MiB、300 秒、300 秒、64 MiB 和 64 MiB。
 - 核心指标使用 `images` 端点标签；日志、审计和指标不得记录 prompt、图像字节、base64、文件名或 mask 内容。
 - `openapi.yaml` 与下游文档必须定义 generations、edits、SSE 响应、错误形状和 variations 的 `410`；成功的生图响应保持字节透传。
 

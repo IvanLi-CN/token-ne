@@ -240,7 +240,7 @@
     },
     "model": {
       "type": "object",
-      "required": ["model_id", "enabled", "kind", "billing"],
+      "required": ["model_id", "enabled", "billing"],
       "properties": {
         "model_id": { "type": "string", "minLength": 1, "maxLength": 256 },
         "enabled": { "type": "boolean" },

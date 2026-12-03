@@ -73,6 +73,10 @@ type fakeDB struct {
 	reads  []string
 	// featureValue is the raw stored value for feature_states; nil reads as absent.
 	featureValue []byte
+	// imageModels answers the enabled-image-model probe used by the image gate.
+	imageModels bool
+	// modelRows overrides the model list returned by the combined snapshot query.
+	modelRows json.RawMessage
 	// args collects every Exec argument tuple so tests can assert on the values
 	// a statement persisted, not only on its SQL text.
 	args []any

@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/cores"
+	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
 )
@@ -51,6 +53,15 @@ func exportConfig(args []string) error {
 	}
 	defer repo.Close()
 	token := os.Getenv("CORE_CONTROL_TOKEN")
+	// `config export` is an emergency override path: it may run before the API
+	// startup seed, so apply the one-time environment seed here as well. The
+	// snapshot must not silently disable images when IMAGE_GENERATION_ENABLED=true.
+	if _, registered := features.Lookup(features.ImagesGenerate); registered {
+		imageSeed, _ := json.Marshal(cfg.ImageGeneration)
+		if err := repo.SeedFeatureState(ctx, features.ImagesGenerate, imageSeed); err != nil {
+			return err
+		}
+	}
 	snapshots := &cores.Snapshots{DB: repo.Pool, Master: cfg.MasterKey, Token: token,
 		SigningKey: os.Getenv("CORE_CONFIG_SIGNING_KEY"), SignatureMode: os.Getenv("CORE_CONFIG_SIGNATURE_MODE"),
 		BaseURL: "http://api:8080", PolicyPath: os.Getenv("STATUS_REWRITE_CONFIG"), StreamUsageInjection: &cfg.StreamUsageInjection,

@@ -106,13 +106,26 @@ describe("experimental typed controls", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     mount();
-    expect(await screen.findByRole("heading", { name: "实验性功能" })).toBeTruthy();
-    const input = await screen.findByRole("spinbutton", { name: "演示数值" });
+    const heading = await screen.findByRole("heading", { name: "实验性功能" });
+    const section = heading.closest("section");
+    expect(section).not.toBeNull();
+    const standardSection = screen.getByRole("heading", { name: "普通功能" }).closest("section");
+    expect(within(standardSection as HTMLElement).queryByRole("spinbutton")).toBeNull();
+    const input = within(section as HTMLElement).getByRole("spinbutton", {
+      name: "演示数值",
+    });
     fireEvent.change(input, { target: { value: "" } });
     expect(screen.getByText("请输入有效数字")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "保存" })).toHaveProperty("disabled", true);
+    const save = within(section as HTMLElement).getByRole("button", { name: "保存" });
+    expect(save).toHaveProperty("disabled", true);
+    fireEvent.change(input, { target: { value: "11" } });
+    expect(screen.getByText("请输入有效数字")).toBeTruthy();
+    expect(save).toHaveProperty("disabled", true);
     fireEvent.change(input, { target: { value: "6" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.click(save);
+    const dialog = await screen.findByRole("dialog", { name: "保存 演示数值？" });
+    expect(dialog.textContent).toContain("从 5 改为 6");
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
       expect(call).toBeTruthy();
@@ -121,5 +134,6 @@ describe("experimental typed controls", () => {
         expected_revision: 1,
       });
     });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

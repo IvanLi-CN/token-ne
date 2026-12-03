@@ -35,13 +35,13 @@
 - `images.generate` MUST be an experimental feature with a `toggle` control, defaulting to disabled; its value MUST apply to every downstream key equally.
 - A core MUST declare `images` in its `/internal/v1/meta` feature list.
 - While `images.generate` exists, the control plane MUST publish `features.images=true` only when the feature is enabled and the core declares `images` and has a compatible configuration schema.
-- While `images.generate` is disabled, the control plane MUST publish `features.images=false` and MUST NOT change any core's weight.
-- While `images.generate` is enabled, cores that do not declare `images` MUST stay at weight zero.
+- While `images.generate` is disabled, the control plane MUST publish `features.images=false` and MUST NOT change any core's weight. For a core that does not declare `images`, the control plane MUST also omit enabled image models from that core's snapshot so a pre-`kind` core cannot list them.
+- While `images.generate` is enabled and the deployment has at least one enabled image model, cores that do not declare `images` MUST stay at weight zero. A deployment with no enabled image models MUST NOT change any core's weight merely because the feature exists.
 - When the feature is disabled, both image endpoints MUST return `403 feature_disabled` with `feature=images.generate` before body parsing and MUST NOT contact an upstream.
 - When the feature is disabled, `/v1/models` MUST NOT return image models.
-- A system model MUST carry a stable image classification independent of its display name; `/v1/models` MUST use that classification to omit image models while the feature is disabled.
+- A system model MUST carry a stable image classification independent of its display name; `/v1/models` MUST use that classification to omit image models while the feature is disabled. The upgrade migration MUST classify models by their image billing dimensions; ambiguous models stay `chat` and MUST be marked explicitly before the feature is enabled.
 - `IMAGE_GENERATION_ENABLED` MUST seed `images.generate` only when no stored value exists; afterwards it MUST be ignored with a startup warning. No other environment or deployment setting may override the feature value.
-- After `images.generate` is deleted, the control plane MUST treat image generation as unconditional: it MUST publish `features.images=true` for declaring, schema-compatible cores without reading a feature value, keep cores that do not declare `images` at weight zero, and list image models again in `/v1/models`.
+- After `images.generate` is deleted, the control plane MUST treat image generation as unconditional: it MUST publish `features.images=true` for declaring, schema-compatible cores without reading a feature value, and list enabled image models again in `/v1/models`. When the deployment has at least one enabled image model, cores that do not declare `images` MUST stay at weight zero; a chat-only deployment MUST NOT change its core weights.
 - Additive image feature and limit fields MUST remain backward-compatible with older cores; any future breaking shape change MUST bump the configuration schema version.
 - Inputs: `images.generate` value, core capability declaration, configuration snapshot, model list request, image request.
 - Outputs: gated `403` or normal processing; image models absent or present in `/v1/models` with the feature value.
@@ -184,7 +184,7 @@
 
 - Method: Feature, configuration, model-list, and gateway tests with `images.generate` disabled and enabled.
 - covers: `REQ-IMG-002`
-- Pass condition: the default is disabled and MUST NOT change any core's weight; while enabled, a core that does not declare `images` stays at weight zero and receives no image traffic; while enabled, a declaring, schema-compatible core gets `features.images=true`; after deletion, a declaring, schema-compatible core gets `true` while a non-declaring core stays at weight zero; disabled image requests return `403 feature_disabled` without an upstream call; `/v1/models` omits image models while disabled and lists them after feature deletion; the legacy environment variable only seeds an absent state, warns and leaves a stored value unchanged, and no deployment template or document defines it after migration.
+- Pass condition: the default is disabled and MUST NOT change any core's weight; while enabled, a core that does not declare `images` stays at weight zero when an enabled image model exists and receives no image traffic; while enabled, a declaring, schema-compatible core gets `features.images=true`; after deletion, a declaring, schema-compatible core gets `true` while a non-declaring core stays at weight zero in an image-capable deployment, and a chat-only deployment keeps its weights; disabled image requests return `403 feature_disabled` without an upstream call; `/v1/models` omits image models while disabled, including from non-declaring core snapshots, and lists them after feature deletion; the legacy environment variable only seeds an absent state, warns and leaves a stored value unchanged; while the feature is registered, deployment templates and documentation describe it only as a one-time seed, and after deletion they no longer define it.
 
 ### VER-IMG-003
 

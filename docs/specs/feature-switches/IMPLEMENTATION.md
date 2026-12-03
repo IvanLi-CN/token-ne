@@ -6,7 +6,7 @@
 
 - Implementation: 已实现类型化控件、普通/实验性生命周期、`images.generate` 注册与生图门禁迁移。
 - Lifecycle: active
-- Catalog note: 现有注册表包含 `prices.sync`（普通）与 `images.generate`（实验性）。
+- Catalog note: 现有注册表包含 `prices.sync`（普通）、`routing.conversation_affinity`（普通，默认开启）与 `images.generate`（实验性）。
 
 ## Implementation Coverage
 

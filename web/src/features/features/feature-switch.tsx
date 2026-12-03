@@ -58,7 +58,11 @@ function TypedFeatureControl({
   onUpdated?: (feature: Feature) => void;
 }) {
   const [draft, setDraft] = useState(String(feature.value));
-  const update = useFeatureUpdate(feature, onUpdated);
+  const [confirming, setConfirming] = useState(false);
+  const update = useFeatureUpdate(feature, (value) => {
+    setConfirming(false);
+    onUpdated?.(value);
+  });
   useEffect(() => {
     setDraft(String(feature.value));
   }, [feature.value]);
@@ -71,10 +75,15 @@ function TypedFeatureControl({
       (feature.control.min !== undefined && parsed < feature.control.min) ||
       (feature.control.max !== undefined && parsed > feature.control.max));
   const changed = draft !== String(feature.value) && !invalid;
+  const next: FeatureValue = numeric ? parsed : draft;
   const save = () => {
     if (invalid) return;
-    const value: FeatureValue = numeric ? parsed : draft;
-    update.mutate({ value, expected_revision: feature.revision });
+    update.reset();
+    setConfirming(true);
+  };
+  const commit = () => {
+    if (!changed || update.isPending) return;
+    update.mutate({ value: next, expected_revision: feature.revision });
   };
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -103,12 +112,25 @@ function TypedFeatureControl({
         保存
       </Button>
       {invalid ? (
-        <span className="error-text text-sm">请输入有效数字</span>
-      ) : update.isError ? (
-        <span className="error-text text-sm">
-          {errorMessage(update.error) ?? "功能状态保存失败"}
+        <span className="field-error text-sm" role="alert">
+          请输入有效数字
         </span>
       ) : null}
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={(value) => {
+          if (!value) {
+            setConfirming(false);
+            update.reset();
+          }
+        }}
+        title={`保存 ${feature.name}？`}
+        description={`将把「${feature.name}」的值从 ${String(feature.value)} 改为 ${String(next)}。此变更会立即生效。`}
+        pending={update.isPending}
+        error={update.isError ? (errorMessage(update.error) ?? "功能状态保存失败") : undefined}
+        confirmLabel="保存"
+        onConfirm={commit}
+      />
     </div>
   );
 }
