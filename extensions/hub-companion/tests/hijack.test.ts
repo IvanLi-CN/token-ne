@@ -43,7 +43,6 @@ describe("HUB create-key click hijack", () => {
     const runtime = {
       session: () => ({ status: "valid", expiresAt: null }),
       settings: {
-        getOrigin: () => "https://token.example.com",
         getSystemApiKey: () => "tn-system-key",
       },
       status: {
@@ -208,7 +207,6 @@ describe("HUB create-key click hijack", () => {
     const runtime = {
       session: () => ({ status: "valid", expiresAt: null }),
       settings: {
-        getOrigin: () => "http://127.0.0.1:8080",
         getSystemApiKey: () => null,
       },
       status: {
@@ -223,11 +221,10 @@ describe("HUB create-key click hijack", () => {
     expect(hijackConfigProblem(runtime)?.message).toContain("System API Key");
   });
 
-  it("passes preflight when session, origin and System API Key are present", () => {
+  it("passes preflight when session and System API Key are present", () => {
     const runtime = {
       session: () => ({ status: "valid", expiresAt: null }),
       settings: {
-        getOrigin: () => "http://127.0.0.1:8080",
         getSystemApiKey: () => "tn-system-key",
       },
       status: {

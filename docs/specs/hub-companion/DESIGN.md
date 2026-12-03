@@ -198,7 +198,7 @@ extensions/hub-companion/
 // @noframes
 ```
 
-- `@connect` MUST 指向构建时注入的 token-ne origin；不支持 `@connect *`，通用发布由部署者用自身 origin 构建。Settings 里的运行时 origin 只用于请求目标，不改变 `@connect`；修改 origin 必须重新构建/安装。
+- `@connect` MUST 指向构建时注入的 token-ne origin；不支持 `@connect *`，通用发布由部署者用自身 origin 构建。Settings 不提供运行时 origin；请求目标就是构建 origin，切换 origin 必须从目标实例重新安装。
 - 不申请 `GM_cookie`、`GM_download`、`GM_webRequest`。
 - HUB session token 用 `unsafeWindow.localStorage` 读取，只放闭包内存；System API Key 用 `GM_setValue`，两者不得共用存储。
 - UI 用 Shadow DOM，并在 shadow root 内注入 `<style>` 或 `adoptedStyleSheets`；若 HUB CSP 阻止内联样式，降级为无自定义样式，不使用 `GM_addStyle` 注入页面。
@@ -271,11 +271,11 @@ stateDiagram-v2
 
 - **Market**：搜索框、模型筛选、免费/价格/客户端限制筛选、listing 卡片、分页。
 - **Managed Keys**：由 `token-ne/` 创建的 Key，以及关联到 `source.type=hub_companion` 上游的导入 Key 列表、状态、profile、关联上游、禁用/归档；提供“导入已有 Key”入口，先从 HUB Key 列表选择 id/name/project，再粘贴明文。
-- **Settings**：token-ne origin（仅请求目标；`@connect` 由构建时固定）、System API Key 配置状态（仅本地；保存前用候选 Key 调用 `GET /api/upstreams` 验证，失败显示原因并允许显式“仍然保存”；服务端状态与撤销通过“在 token-ne 中管理”链接完成）、HUB 登录状态、诊断开关。
+- **Settings**：只读的 token-ne 构建 origin、System API Key 配置状态（仅本地；保存前用候选 Key 调用 `GET /api/upstreams` 验证，失败显示原因并允许显式“仍然保存”；服务端状态与撤销通过“在 token-ne 中管理”链接完成）、HUB 登录状态、诊断开关。
 
 Listing 卡片至少显示：渠道名、模型、价格摘要、免费状态、成功率、客户端限制、listing ID。缺失字段显示“未知”。所有字段按纯文本渲染。
 
-HUB 市场卡片原生的「创建 API 密钥」按钮由 capture 阶段的点击监听器接管，不再交给 HUB 原生创建流程。监听器从卡片的 React fiber 读取 provider 的 `channel`、`modelID`、健康度或 channel 的 `supportedModels`，生成与市场 API 同形的 listing；项目取 HUB 的 `axonhub_selected_project_id`。provider 卡片的唯一模型直接进入创建流程；channel 卡片的多模型或未知模型进入 Market 的模型选择准备页，由用户显式选择。点击先做同步预检：HUB 会话、token-ne origin、System API Key、HUB 项目；任一缺失即打开 Companion 面板并显示具体原因，且不发起 HUB 写请求。卡片 channel/listing 元数据无法识别或已有未结束流程时 fail closed，不创建未关联 Key。
+HUB 市场卡片原生的「创建 API 密钥」按钮由 capture 阶段的点击监听器接管，不再交给 HUB 原生创建流程。监听器从卡片的 React fiber 读取 provider 的 `channel`、`modelID`、健康度或 channel 的 `supportedModels`，生成与市场 API 同形的 listing；项目取 HUB 的 `axonhub_selected_project_id`。provider 卡片的唯一模型直接进入创建流程；channel 卡片的多模型或未知模型进入 Market 的模型选择准备页，由用户显式选择。点击先做同步预检：HUB 会话、System API Key、HUB 项目；任一缺失即打开 Companion 面板并显示具体原因，且不发起 HUB 写请求。卡片 channel/listing 元数据无法识别或已有未结束流程时 fail closed，不创建未关联 Key。
 
 profile 固定或导入 Key 选定后，Companion 在新窗口打开 `token-ne /upstreams/new?hub_handoff=<id>`，通过 `postMessage` 向构建时 token-ne origin 发送表单预填（名称、HUB Base URL、HUB LLM Key 明文、模型候选）；模型绑定、出站与超时由用户在 token-ne 页面选择。token-ne 页面校验 HUB origin、`window.opener` 与 handoff ID，用管理员 cookie 会话加载管理 UI；API Key 与 Base URL 只读。页面保存时只回传配置，由 Companion 使用 System API Key 和 `source.type=hub_companion` 创建上游。取消或关闭页面时 Companion 归档本次创建的 HUB LLM Key；弹窗被阻止、父窗口丢失、消息校验失败或创建失败时显示可恢复错误，不用 cookie 路径伪造 Managed upstream 来源。
 

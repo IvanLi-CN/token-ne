@@ -50,7 +50,7 @@ export function KeysView({
       {data?.tokenneError ? (
         <ErrorNotice
           message={`token-ne 上游列表读取失败：${data.tokenneError}`}
-          recovery="在 Settings 中检查 System API Key、scope 与 origin。"
+          recovery="检查 System API Key、scope 与网络；确认脚本是从该 token-ne 实例安装的。"
         />
       ) : null}
       {actionMessage ? (

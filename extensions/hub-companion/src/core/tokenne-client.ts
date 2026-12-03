@@ -20,7 +20,7 @@ const WRITE_TIMEOUT_MS = 30_000;
 
 export interface TokenNeClientDeps {
   transport: HttpTransport;
-  /** Runtime origin from Settings, defaulting to the build-time origin. */
+  /** Build-time origin pinned by the userscript's @connect permission. */
   origin: () => string;
   systemApiKey: () => string | null;
   delay?: (ms: number) => Promise<void>;
@@ -107,7 +107,7 @@ export class TokenNeClient {
       throw new CompanionError(
         "tokenne",
         "config",
-        "token-ne origin 未配置或无效，请在 Settings 中填写完整的 http(s) origin。",
+        "构建时 token-ne origin 无效；请从目标 token-ne 实例重新安装 HUB Companion。",
       );
     }
     return origin;
@@ -135,7 +135,7 @@ export class TokenNeClient {
       throw new CompanionError(
         "tokenne",
         timeout ? "timeout" : "network",
-        `无法访问 token-ne（${this.base()}）：${error instanceof Error ? error.message : String(error)}。请确认 origin、GM_xmlhttpRequest @connect 与网络。`,
+        `无法访问 token-ne（${this.base()}）：${error instanceof Error ? error.message : String(error)}。请确认构建 origin、GM_xmlhttpRequest @connect 与网络。`,
       );
     }
   }
