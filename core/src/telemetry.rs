@@ -119,31 +119,20 @@ fn pull_failure(result: Result<PullResult, ConfigError>) -> Option<String> {
     }
 }
 
-/// Acquires the first configuration before the data plane starts. A rejected or
-/// errored pull must never be swallowed: it is logged and, when no snapshot is
-/// applied, the signed cache is tried before the instance reports not ready.
-pub async fn acquire_initial_config(
-    state: &CoreState,
-    control: Option<&ControlPlane>,
-) -> StartupConfig {
-    if state.override_active() {
-        if state.load_override().is_err() {
-            tracing::warn!("manual override invalid; readiness unavailable");
-            return StartupConfig::None;
-        }
-        return StartupConfig::Override;
+/// Resolves the manual-override startup path, which never touches the control plane.
+fn startup_override(state: &CoreState) -> Option<StartupConfig> {
+    if !state.override_active() {
+        return None;
     }
-    let failed = match control {
-        Some(control) => pull_failure(control.pull(state).await),
-        None => Some("no control plane configured".into()),
-    };
-    let Some(reason) = failed else {
-        return StartupConfig::ControlPlane;
-    };
-    tracing::warn!(%reason, "configuration pull failed");
-    if state.snapshot().is_some() {
-        return StartupConfig::ControlPlane;
+    if state.load_override().is_err() {
+        tracing::warn!("manual override invalid; readiness unavailable");
+        return Some(StartupConfig::None);
     }
+    Some(StartupConfig::Override)
+}
+
+/// Tries the signed cache after a failed pull, logging why readiness is lost.
+fn startup_cache(state: &CoreState, reason: &str) -> StartupConfig {
     match state.load_cache() {
         Ok(true) => {
             tracing::warn!(%reason, "using cached configuration");
@@ -158,6 +147,30 @@ pub async fn acquire_initial_config(
             StartupConfig::None
         }
     }
+}
+
+/// Acquires the first configuration before the data plane starts. A rejected or
+/// errored pull must never be swallowed: it is logged and, when no snapshot is
+/// applied, the signed cache is tried before the instance reports not ready.
+pub async fn acquire_initial_config(
+    state: &CoreState,
+    control: Option<&ControlPlane>,
+) -> StartupConfig {
+    if let Some(config) = startup_override(state) {
+        return config;
+    }
+    let failed = match control {
+        Some(control) => pull_failure(control.pull(state).await),
+        None => Some("no control plane configured".into()),
+    };
+    let Some(reason) = failed else {
+        return StartupConfig::ControlPlane;
+    };
+    tracing::warn!(%reason, "configuration pull failed");
+    if state.snapshot().is_some() {
+        return StartupConfig::ControlPlane;
+    }
+    startup_cache(state, &reason)
 }
 impl ControlPlane {
     pub fn new(base: &str, token: String) -> Result<Self, ConfigError> {
@@ -356,23 +369,38 @@ impl ControlPlane {
             tokio::select! {
                 _=shutdown.changed()=>break,
                 _=tick.tick()=> {
-                    // 删除 override 后也要重新取得完整控制面配置。
-                    if state.override_active() { if state.load_override().is_err() {tracing::warn!("manual override reload failed");} }
-                    else {
-                        if let Some(reason) = pull_failure(self.pull(&state).await) {
-                            if state.snapshot().is_none() {
-                                match state.load_cache() {
-                                    Ok(true) => tracing::warn!(%reason, "configuration pull failed; using cached configuration"),
-                                    Ok(false) => tracing::warn!(%reason, "configuration pull failed; no configuration cache configured"),
-                                    Err(_) => tracing::warn!(%reason, "configuration pull failed; no usable configuration cache"),
-                                }
-                            } else {
-                                tracing::warn!(%reason, "configuration pull failed; keeping the applied configuration");
-                            }
-                        }
-                    }
+                    self.refresh_config(&state).await;
                     if self.heartbeat(&state).await.is_err() {tracing::warn!("control heartbeat unavailable");}
                 }
+            }
+        }
+    }
+
+    /// Applies the override or pulls the control-plane configuration. Deleting an
+    /// override must also reacquire the full control-plane configuration.
+    async fn refresh_config(&self, state: &CoreState) {
+        if state.override_active() {
+            if state.load_override().is_err() {
+                tracing::warn!("manual override reload failed");
+            }
+            return;
+        }
+        let Some(reason) = pull_failure(self.pull(state).await) else {
+            return;
+        };
+        if state.snapshot().is_some() {
+            tracing::warn!(%reason, "configuration pull failed; keeping the applied configuration");
+            return;
+        }
+        match state.load_cache() {
+            Ok(true) => {
+                tracing::warn!(%reason, "configuration pull failed; using cached configuration")
+            }
+            Ok(false) => {
+                tracing::warn!(%reason, "configuration pull failed; no configuration cache configured")
+            }
+            Err(_) => {
+                tracing::warn!(%reason, "configuration pull failed; no usable configuration cache")
             }
         }
     }
