@@ -505,7 +505,7 @@ Idempotency-Key: <batch_id>
 - `downstream_keys[].sha256` 必须是 64 位十六进制；同一个哈希不能重复；`allowed_models` 为空表示无模型，`["*"]` 表示全部。
 - `retry.max_attempts` 1 到 10；`retry_statuses` 只允许已知 HTTP 状态。
 - `status_rewrite.schema_version` 必须是控制面支持的策略版本。
-- `status_rewrite.rules[].match` 至少包含 `upstream_status` 或 `error_class` 之一；`upstream_status` 只允许 `408`、`429` 和 `5xx`；`error_class` 只允许协议定义的错误分类；`committed` 必须为 `false`，`retry_exhausted` 必须为 `true`。
+- `status_rewrite.rules[].match` 至少包含 `upstream_status` 或 `error_class` 之一；`upstream_status` 只允许 `408`、`429` 和 `5xx`；`error_class` 只允许协议定义的错误分类，但 `upstream_soft_error` 在响应结束后才结算，不得用于状态码改写匹配；`committed` 必须为 `false`，`retry_exhausted` 必须为 `true`。
 - `status_rewrite.rules[].id` 必须唯一；`response.status` 只允许 5xx。若它出现在同一规则的 `match.upstream_status` 中，只允许完全相同的 5xx identity mapping（例如 `503 -> 503`），用于附加 `retryable`/`Retry-After` 元数据；其他重叠或跨状态映射拒绝。`response.code`、`message`、`preserve_retry_after`、`default_retry_after_seconds` 必须通过类型和范围校验。
 - `status_rewrite.never_rewrite.after_commit` 必须为 `true`；`never_rewrite.statuses` 必须包含 `[400, 401, 403, 404, 409, 422]`；它匹配上游状态并只约束规则，不覆盖 401/403→502 等固定映射。规则不能覆盖这两项，不满足返回 `422`。
 - `status_rewrite.policy_source` 只允许 `file`、`db`、`default`；`policy_hash` 用于追踪策略版本。
@@ -516,7 +516,7 @@ Idempotency-Key: <batch_id>
 - `event_id` 唯一；`request_id` 只用于关联，同一 `request_id` 可以对应多个 `event_id`（客户端复用 `x-request-id` 时）。控制面不得因 `request_id` 冲突丢弃事件；`request_id` 上只建普通索引。
 - `payload.core_instance_id` 必须与每条事件的 `core_instance` 逐字节一致；不一致返回 `422` 并定位到 `events[<index>].core_instance`。
 - `outcome` 只允许 `success`、`upstream_error`、`local_error`、`client_disconnected`、`aborted`。
-- `client_disconnected` 只表示客户端在上游终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`；images 不判定终态）之前断开；终态事件之后的下游关闭按 `success` 记录，除非成功流请求过 usage 却缺少 usage（此时记 `upstream_soft_error`）。
+- `client_disconnected` 只表示客户端在上游终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`；images 不判定终态）之前断开；终态事件之后的下游关闭按 `success` 记录；若请求或注入了 `stream_options.include_usage` 的 Chat 流式上游已出现至少一个 SSE `data:` 事件并正常结束，但仍未返回 usage，则记 `upstream_soft_error`。Responses 上游和未出现 SSE 事件的 2xx 响应不触发该判定。
 - `attempt_count` 0 到 10；`outcome=local_error` 且未发起任何上游尝试时允许 0，其余情况至少为 1。`error_message` 最多 1024 字符，仅错误结果非空。
 - `error_class` 只允许 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`upstream_soft_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`，或空值。
 - `http_status` 100 到 599 或空。

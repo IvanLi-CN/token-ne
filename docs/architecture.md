@@ -694,7 +694,7 @@ $CORE_STATE_DIR/
 | `idle_timeout` | 流式响应 chunk 间超时 |
 | `upstream_http_error` | 上游返回非 2xx HTTP 状态 |
 | `upstream_stream_error` | 已返回 2xx，但 SSE 出现错误事件 |
-| `upstream_soft_error` | 已返回 2xx，但缺少请求过的 usage，通常是中继的占位回复 |
+| `upstream_soft_error` | 请求或注入了 `include_usage` 的 Chat 流式响应已出现 SSE `data:` 事件，2xx 正常结束但仍无 usage（通常是中继占位回复） |
 | `local_validation_error` | 本地请求/配置校验失败 |
 | `client_disconnected` | 客户端在上游终态事件之前提前断开 |
 | `aborted` | 请求被取消或关闭 |

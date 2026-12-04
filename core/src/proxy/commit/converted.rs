@@ -109,7 +109,12 @@ impl ConvertedState {
 impl Drop for ConvertedState {
     fn drop(&mut self) {
         if let Some(observation) = &mut self.observation {
-            if !self.finished {
+            let completed = self
+                .scanner
+                .as_ref()
+                .is_some_and(|scanner| scanner.terminal)
+                && observation.facts.outcome == Outcome::Success;
+            if !self.finished && !completed {
                 observation.facts.outcome = Outcome::ClientDisconnected;
                 observation.facts.error_class = Some(ErrorClass::ClientDisconnected);
             }
