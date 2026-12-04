@@ -105,7 +105,7 @@ func (a *API) updateScheduledTaskSchedule(w http.ResponseWriter, r *http.Request
 	cron := strings.TrimSpace(in.CronExpression)
 	projection, err := a.businessZone(r.Context())
 	if err != nil {
-		storageError(w, r, err, "timezone")
+		businessZoneFailure(w, r, err)
 		return
 	}
 	if err := schedule.Validate(cron, projection.Location); err != nil {

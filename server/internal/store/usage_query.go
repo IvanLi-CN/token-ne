@@ -325,7 +325,7 @@ func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval stri
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsagePoint, error) {
+	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsagePoint, error) {
 		var p UsagePoint
 		err := row.Scan(append([]any{&p.Bucket}, p.fields()...)...)
 		if err == nil {
@@ -334,6 +334,57 @@ func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval stri
 		p.Bucket = p.Bucket.UTC()
 		return p, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	if interval == "1d" {
+		return fillUsageDayBuckets(points, r)
+	}
+	return points, nil
+}
+
+// dayBucketStarts lists the local midnights covering the half-open [from,to)
+// range. Calendar arithmetic follows loc, so DST days stay one day apart.
+func dayBucketStarts(from, to time.Time, loc *time.Location) []time.Time {
+	local := from.In(loc)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+	days := []time.Time{}
+	for day.Before(to) {
+		days = append(days, day)
+		next := day.In(loc)
+		day = time.Date(next.Year(), next.Month(), next.Day()+1, 0, 0, 0, 0, loc)
+	}
+	return days
+}
+
+// fillUsageDayBuckets emits a zero point for every idle local day. The API
+// otherwise returns only non-empty groups, which would leave the trend chart
+// with missing days once clients stopped synthesizing a UTC grid.
+func fillUsageDayBuckets(points []UsagePoint, r UsageRange) ([]UsagePoint, error) {
+	zone := r.Timezone
+	if zone == "" {
+		zone = "UTC"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, err
+	}
+	byBucket := make(map[int64]UsagePoint, len(points))
+	for _, p := range points {
+		byBucket[p.Bucket.Unix()] = p
+	}
+	out := make([]UsagePoint, 0, len(points))
+	for _, day := range dayBucketStarts(r.From, r.To, loc) {
+		if p, ok := byBucket[day.Unix()]; ok {
+			out = append(out, p)
+			continue
+		}
+		zero := UsagePoint{Bucket: day.UTC()}
+		zero.TotalTokens = json.Number("0")
+		zero.CostUSD = new(float64)
+		out = append(out, zero)
+	}
+	return out, nil
 }
 
 // bucketQuery selects the bucket column and its arguments. Calendar-day

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -211,7 +212,7 @@ func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval strin
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveSeriesPoint, error) {
+	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveSeriesPoint, error) {
 		var p LiveSeriesPoint
 		err := row.Scan(append(append([]any{&p.Bucket}, p.fields()...), &p.UploadBytes, &p.DownloadBytes)...)
 		if err == nil {
@@ -220,6 +221,40 @@ func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval strin
 		p.Bucket = p.Bucket.UTC()
 		return p, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	if interval == "1d" {
+		return fillLiveDayBuckets(points, r)
+	}
+	return points, nil
+}
+
+func fillLiveDayBuckets(points []LiveSeriesPoint, r UsageRange) ([]LiveSeriesPoint, error) {
+	zone := r.Timezone
+	if zone == "" {
+		zone = "UTC"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, err
+	}
+	byBucket := make(map[int64]LiveSeriesPoint, len(points))
+	for _, p := range points {
+		byBucket[p.Bucket.Unix()] = p
+	}
+	out := make([]LiveSeriesPoint, 0, len(points))
+	for _, day := range dayBucketStarts(r.From, r.To, loc) {
+		if p, ok := byBucket[day.Unix()]; ok {
+			out = append(out, p)
+			continue
+		}
+		zero := LiveSeriesPoint{Bucket: day.UTC()}
+		zero.TotalTokens = json.Number("0")
+		zero.CostUSD = new(float64)
+		out = append(out, zero)
+	}
+	return out, nil
 }
 
 // liveBucketQuery mirrors bucketQuery and adds the network byte counters.

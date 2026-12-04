@@ -4,7 +4,7 @@ import { Button, ErrorState, Spinner, StatusBadge } from "../../components/primi
 import { SearchSelect } from "../../components/search-select";
 import { settingsApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
-import { timezoneOptions, zoneOffsetLabel } from "../../lib/timezone";
+import { timezoneOptions, zoneLabel, zoneOffsetLabel } from "../../lib/timezone";
 import { errorMessage, FormError } from "../models/management";
 
 const sourceNames: Record<string, string> = {
@@ -89,14 +89,14 @@ export function GeneralSettingsCard() {
             disabled={save.isPending}
           />
           <small className="muted">
-            {draft ? `${draft}（${zoneOffsetLabel(draft)}）` : "选择一个 IANA 地区"}；
+            {draft ? zoneLabel(draft) : "选择一个 IANA 地区"}；
             保存后立即生效，历史日桶会按新时区重算。
           </small>
         </div>
         <FormError error={save.error} />
         {saved && (
           <p role="status" className="text-sm text-[var(--success)]">
-            已保存业务时区：{saved}（{zoneOffsetLabel(saved)}）
+            已保存业务时区：{zoneLabel(saved)}
           </p>
         )}
         <div className="flex flex-wrap items-center justify-between gap-3">

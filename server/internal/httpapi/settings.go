@@ -25,6 +25,16 @@ func (a *API) businessZone(ctx context.Context) (businesstime.Projection, error)
 	return businesstime.Resolve(ctx, a.repo, a.cfg.Timezone, a.cfg.TimezoneSet)
 }
 
+// businessZoneFailure keeps an unloadable stored zone out of the generic 503
+// bucket: storage is reachable, the persisted value is the problem.
+func businessZoneFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, businesstime.ErrInvalidStored) {
+		fail(w, r, 500, "invalid_business_timezone", "stored business timezone is invalid", detail("timezone", err.Error()))
+		return
+	}
+	businessZoneFailure(w, r, err)
+}
+
 func generalSettingsViewFor(projection businesstime.Projection) generalSettingsView {
 	return generalSettingsView{
 		Timezone:        projection.Name,
@@ -35,7 +45,7 @@ func generalSettingsViewFor(projection businesstime.Projection) generalSettingsV
 func (a *API) getGeneralSettings(w http.ResponseWriter, r *http.Request) {
 	projection, err := a.businessZone(r.Context())
 	if err != nil {
-		storageError(w, r, err, "timezone")
+		businessZoneFailure(w, r, err)
 		return
 	}
 	writeJSON(w, 200, generalSettingsViewFor(projection))
@@ -65,12 +75,12 @@ func (a *API) updateGeneralSettings(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, 422, "validation_failed", "invalid general settings", detail(field.Path, field.Reason))
 			return
 		}
-		storageError(w, r, err, "timezone")
+		businessZoneFailure(w, r, err)
 		return
 	}
 	projection, err := a.businessZone(r.Context())
 	if err != nil {
-		storageError(w, r, err, "timezone")
+		businessZoneFailure(w, r, err)
 		return
 	}
 	writeJSON(w, 200, generalSettingsViewFor(projection))

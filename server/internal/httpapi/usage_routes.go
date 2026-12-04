@@ -239,7 +239,7 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 	if interval == "1d" {
 		projection, err := businesstime.Resolve(r.Context(), a.repo, a.cfg.Timezone, a.cfg.TimezoneSet)
 		if err != nil {
-			storageError(w, r, err, "timezone")
+			businessZoneFailure(w, r, err)
 			return
 		}
 		v.Timezone = projection.Name

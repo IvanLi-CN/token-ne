@@ -21,6 +21,10 @@ const (
 	OriginDefault     = "default"
 )
 
+// ErrInvalidStored marks a persisted value that this build cannot load, for
+// example a zone removed from tzdata or a manual database edit.
+var ErrInvalidStored = errors.New("stored business timezone is invalid")
+
 // Projection is one resolved view of the business timezone.
 type Projection struct {
 	Name     string
@@ -64,10 +68,16 @@ func Resolve(ctx context.Context, stored Stored, envName string, envSet bool) (P
 	}
 	if found {
 		name, origin = value, OriginDatabase
-	}
-	name, err = Normalize(name)
-	if err != nil {
-		return Projection{}, err
+		normalized, normalizeErr := Normalize(name)
+		if normalizeErr != nil {
+			return Projection{}, fmt.Errorf("%w: %v", ErrInvalidStored, normalizeErr)
+		}
+		name = normalized
+	} else {
+		name, err = Normalize(name)
+		if err != nil {
+			return Projection{}, err
+		}
 	}
 	location, err := time.LoadLocation(name)
 	if err != nil {

@@ -21,7 +21,7 @@ func TestUsageTimeseriesDayBucketsFollowTimezoneIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+	t.Cleanup(repo.Close)
 
 	source := "timeseries-test-" + uuid.NewString()[:8]
 	eventID := uuid.NewString()
@@ -43,20 +43,40 @@ func TestUsageTimeseriesDayBucketsFollowTimezoneIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(points) != 1 {
-		t.Fatalf("points = %d, want 1", len(points))
+	if len(points) != 2 {
+		t.Fatalf("points = %d, want 2 (one idle local day + one data day)", len(points))
 	}
-	if want := time.Date(2026, 12, 4, 0, 0, 0, 0, time.FixedZone("CST", 8*3600)); !points[0].Bucket.Equal(want) {
-		t.Fatalf("bucket = %s, want %s", points[0].Bucket.UTC(), want.UTC())
+	if points[0].Requests != 0 {
+		t.Fatalf("idle local day requests = %d, want 0", points[0].Requests)
+	}
+	if want := time.Date(2026, 12, 4, 0, 0, 0, 0, time.FixedZone("CST", 8*3600)); !points[1].Bucket.Equal(want) {
+		t.Fatalf("bucket = %s, want %s", points[1].Bucket.UTC(), want.UTC())
 	}
 	utcPoints, err := repo.UsageTimeseries(ctx, window, "1d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(utcPoints) != 1 {
-		t.Fatalf("UTC points = %d, want 1", len(utcPoints))
+	if len(utcPoints) != 2 {
+		t.Fatalf("UTC points = %d, want 2", len(utcPoints))
 	}
-	if want := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC); !utcPoints[0].Bucket.Equal(want) {
-		t.Fatalf("UTC bucket = %s, want %s", utcPoints[0].Bucket.UTC(), want)
+	if want := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC); !utcPoints[0].Bucket.Equal(want) || utcPoints[0].Requests != 1 {
+		t.Fatalf("UTC first bucket = %s requests=%d, want %s requests=1", utcPoints[0].Bucket.UTC(), utcPoints[0].Requests, want)
+	}
+	hourly, err := repo.UsageTimeseries(ctx, window, "1h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hourly) != 1 || !hourly[0].Bucket.Equal(occurred.Truncate(time.Hour)) {
+		t.Fatalf("hourly buckets = %+v, want one at %s", hourly, occurred.Truncate(time.Hour))
+	}
+	live, err := repo.LiveTimeseries(ctx, UsageRange{From: window.From, To: window.To, Source: window.Source, Timezone: "Asia/Shanghai"}, "1d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live) != 2 || live[0].Requests != 0 || live[1].Requests != 1 {
+		t.Fatalf("live day buckets = %+v, want one idle and one data day", live)
+	}
+	if want := time.Date(2026, 12, 4, 0, 0, 0, 0, time.FixedZone("CST", 8*3600)); !live[1].Bucket.Equal(want) {
+		t.Fatalf("live bucket = %s, want %s", live[1].Bucket.UTC(), want.UTC())
 	}
 }

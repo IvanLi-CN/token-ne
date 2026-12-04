@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Tooltip } from "../../components/tooltip";
-import { zoneOffsetLabel } from "../../lib/timezone";
+import { zoneLabel } from "../../lib/timezone";
 import { displayMoney, displayNumber } from "../overview/usage";
 import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveTopic } from "./context";
@@ -112,7 +112,7 @@ export function KpiSection({
       title="今日 KPI"
       description={
         payload?.timezone
-          ? `KPI 日界按 ${payload.timezone}（${zoneOffsetLabel(payload.timezone)}）切分；与昨日同时段、前一等长窗口或近 7 日均值比较；没有基线时显示“基线未知”，不伪造 0%。`
+          ? `KPI 日界按 ${zoneLabel(payload.timezone)} 切分；与昨日同时段、前一等长窗口或近 7 日均值比较；没有基线时显示“基线未知”，不伪造 0%。`
           : "与昨日同时段、前一等长窗口或近 7 日均值比较；没有基线时显示“基线未知”，不伪造 0%。"
       }
       controls={

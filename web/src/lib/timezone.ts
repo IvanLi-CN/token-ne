@@ -17,6 +17,12 @@ export function zoneOffsetLabel(zone: string | undefined): string {
   }
 }
 
+/** Zone name plus offset, collapsing the redundant "UTC（UTC）" form. */
+export function zoneLabel(zone: string | undefined): string {
+  if (!zone) return "业务时区";
+  return zone === "UTC" ? "UTC" : `${zone}（${zoneOffsetLabel(zone)}）`;
+}
+
 /**
  * Every region the browser knows, plus UTC and the browser's own zone. The raw
  * list is unsorted across engines, so the control sorts it for the operator.

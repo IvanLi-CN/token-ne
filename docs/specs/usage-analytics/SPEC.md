@@ -196,20 +196,22 @@
 - 断言选择无数据区间时不渲染零值图形。
 - covers: `REQ-STAT-014`
 
-### VER-STAT-016
-
-- 断言 `interval=1d` 的桶起点等于业务时区的本地午夜，且 `5m`/`1h` 的桶仍落在 UTC 网格。
-- covers: `REQ-STAT-016`
-
 ### VER-STAT-015
 
 - 同一区间下取三处数值，断言相等。
 - covers: `REQ-STAT-015`
 
+### VER-STAT-016
+
+- 断言 `interval=1d` 的桶起点等于业务时区的本地午夜，且 `5m`/`1h` 的桶仍落在 UTC 网格。
+- covers: `REQ-STAT-016`
+
+
 ## Related ADRs
 
 - [ADR 0019](../../adr/0019-token-dimensions-stored-not-derived.md)
 - [ADR 0035：模型归属更正原地改写事件并保留单表审计](../../adr/0035-audited-model-attribution-correction.md)
+- [ADR 0036：业务时区——KPI 日界、计划任务与进程时区](../../adr/0036-business-timezone.md)
 
 ## Visual Evidence
 

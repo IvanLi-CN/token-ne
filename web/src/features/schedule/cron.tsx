@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useBusinessTimezone, zoneOffsetLabel } from "../../lib/timezone";
+import { useBusinessTimezone, zoneLabel, zoneOffsetLabel } from "../../lib/timezone";
 
 export const customCron = "custom";
 
@@ -98,10 +98,7 @@ export function ScheduleControl({
         <span className="muted text-xs">{cronLabel(value, zone)}</span>
         <code className="muted font-mono text-[11px]">{value}</code>
       </div>
-      <small className="muted">
-        按{zone ? ` ${zone}（${zoneOffsetLabel(zone)}）` : "业务时区"}
-        执行；订阅页与计划任务页共享同一频率。
-      </small>
+      <small className="muted">按 {zoneLabel(zone)} 执行；订阅页与计划任务页共享同一频率。</small>
     </div>
   );
 }
