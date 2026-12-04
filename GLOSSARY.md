@@ -324,6 +324,14 @@ _Avoid_: Chunk log, batch status, price segment
 用于选择价格时间轴的模型：`resolved_model` 非空时只认它，否则使用 `requested_model`；非空解析模型不再回退到请求模型。
 _Avoid_: Priced model, effective model, requested model
 
+**Model attribution** (模型归属):
+一条用量事件当前计入计费与统计的 **System model**；通常等于路由解析得到的 **Resolved model**，没有解析模型时回退到请求名；经 **Model attribution correction** 后为更正后的系统模型。
+_Avoid_: Usage attribution, billing model
+
+**Model attribution correction** (模型归属更正):
+管理员对历史用量记录发起的一次有审计、可整批撤销的 **Model attribution** 更正；只改事件当前归属与费用，不改模型配置、绑定、路由规则或原始请求名。
+_Avoid_: Usage attribution correction, model correction, model binding correction, rebinding
+
 **Imported usage bucket** (导入用量桶):
 由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。
 _Avoid_: Usage bucket, rollup table, per-call record
