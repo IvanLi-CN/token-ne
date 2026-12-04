@@ -108,15 +108,19 @@ func TestUsageRequestsMultiValueFiltersIntegration(t *testing.T) {
 	upB := addUpstream(t, ctx, s, "multi-b-"+suffix)
 	modelA, modelB := "multi-a-"+suffix, "multi-b-"+suffix
 
+	// Use a future window so other tests' events cannot leak into the
+	// empty-filter assertion when the integration database is shared.
+	future := time.Now().UTC().Add(72 * time.Hour)
 	eventA := testEvent(instance, version, modelA, &upA, 10, 0, 10)
 	eventA.HTTPStatus = intPtr(200)
+	eventA.OccurredAt = future
 	eventB := testEvent(instance, version, modelB, &upB, 10, 0, 10)
 	eventB.HTTPStatus = intPtr(503)
+	eventB.OccurredAt = future
 	ingestOne(t, ctx, s, instance, eventA)
 	ingestOne(t, ctx, s, instance, eventB)
 
-	now := time.Now().UTC()
-	window := UsageRange{From: now.Add(-time.Minute), To: now.Add(time.Minute)}
+	window := UsageRange{From: future.Add(-time.Minute), To: future.Add(time.Minute)}
 	query := func(filter RequestFilter) []RequestSummary {
 		t.Helper()
 		filter.UsageRange = window
