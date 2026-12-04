@@ -4,23 +4,22 @@
 
 ## Status
 
-PR1 价格历史 guard 已实现；归档/退役、API、Web 与保留期尚未开始。
+PR1 价格历史 guard、PR2 upstream 归档与回收站已实现；models/keys、egress/routes、bindings/admin 与保留期尚未开始。
 
 ## Planned Slices
 
 1. 价格历史 guard：已完成。`00033_price_history_guard.sql` 将历史 FK 改为 `restrict`、安装 DELETE trigger、以 `NOT VALID` 建立 `usage_events.price_revision_id` FK；迁移测试覆盖约束动作与触发器。
-2. Upstream 归档：`archived_at/by/reason`、live 过滤、回收站 API、`/upstreams/trash` UI、OpenAPI 4.0.0。
+2. Upstream 归档：已完成。`00034_upstream_archive.sql`、archive/restore/purge store、live 过滤、回收站 API 与计数投影、`/upstreams/trash` UI、OpenAPI 4.0.0。
 3. Models 与 downstream keys 归档：revive-by-PK、snapshot/auth 过滤、affinity 保留、restore/purge。
 4. Egress 与 subscriptions 退役：`retired_at/by/reason`、端口释放、node_key 保留、refresh 跳过、无 restore。
 5. Route、upstream_models、admin_users 归档；运维保留期与文档收口。
 
 ## Current Gaps
 
-- 所有 live 读取路径尚未过滤 `archived_at`/`retired_at`。
+- Models/keys、egress/subscriptions/routes、bindings/admin 的 live 过滤尚未实现。
 - `usage_events.price_revision_id` 仍是 `NOT VALID`，需要在维护窗口执行 `VALIDATE CONSTRAINT`。
 - `PruneUsage`/`PruneAudit` 在本仓库没有调用点。
 - `core_instances` pruned 行、`usage_import_batches`、`price_sync_runs` 的保留期未定义实现。
-- OpenAPI 仍为 `3.0.0`，尚无 archive/retire/restore/purge 端点。
 
 ## Evidence
 
@@ -29,4 +28,5 @@ PR1 价格历史 guard 已实现；归档/退役、API、Web 与保留期尚未�
 - `cd server && go test ./migrations`：通过。
 - `cd server && TEST_DATABASE_URL=... go test ./migrations -run TestPriceHistoryGuard -v`：真实 PostgreSQL 通过。
 - `cd server && TEST_DATABASE_URL=... go test -p 1 ./...`：真实 PostgreSQL 全量通过，22 个包 ok。
+- PR2：PostgreSQL 19 上 `go test -p 1 ./...` 全量通过；Web `bun run typecheck`、`bun run test`、`bun run lint` 通过（lint 仅既有警告）。
 - `cd server && go vet ./...`：通过。
