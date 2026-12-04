@@ -186,7 +186,10 @@
 
 ## Visual Evidence
 
-- None
+- ![请求页更正对话框：已选 1 条、目标模型、原因与预览计数](./assets/requests-correction-dialog.png)
+- ![更正记录：已应用批次、目标模型、原因与撤销入口](./assets/requests-correction-history.png)
+- ![撤销确认：整批撤销并重算费用](./assets/requests-correction-undo.png)
+- ![撤销后的更正记录：状态为已撤销，审计保留](./assets/requests-correction-undone.png)
 
 ## References
 

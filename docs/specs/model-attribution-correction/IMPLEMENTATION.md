@@ -4,49 +4,59 @@
 
 ## Current Status
 
-- Implementation: 未开始；需求契约已落。
+- Implementation: 已实现迁移、存储、HTTP API、请求页批量选择/预览/应用、更正记录与撤销、统计分组和 demo 路由；本地 Go/Web/OpenAPI 检查通过，PostgreSQL 集成测试由 CI 的 `server` job 覆盖。
 - Lifecycle: active
 - Catalog note: 历史用量记录的系统模型归属更正、单表 JSONB 审计与整批撤销。
 
 ## Implementation Coverage
 
-- Requirement coverage: `REQ-MAC-001` 到 `REQ-MAC-010` 尚未实现。
-- Planned surfaces:
-  - Migration: add `usage_model_attribution_corrections` with a JSONB `items` column and no `usage_events` foreign key.
-  - Store: apply, preview, list, detail, and undo in a dedicated store module; reuse the event-time price selection used by ingest and recalculation.
-  - HTTP API: apply, preview, list, detail, and undo endpoints under `/api/usage/model-attribution-corrections`.
-  - Web: request-list row selection and cross-page selected set; correction dialog with preview; correction history and undo surface; request detail displays current `resolved_model` and `requested_model`.
-  - Statistics: `/api/usage/breakdown?group_by=model` groups by `coalesce(resolved_model, requested_model)`; imported rows keep their requested name instead of collapsing into `unknown`.
-  - Audit: one summary `audit_events` fact per apply and undo; the correction batch row remains the durable audit.
-- Verification: no implementation tests have been run.
+| Requirement | Implementation | Tests |
+| --- | --- | --- |
+| `REQ-MAC-001` | `server/internal/store/model_attribution.go` 的 `ApplyModelAttributionCorrection`；`server/internal/httpapi/model_attribution.go` 的 apply 路由 | `model_attribution_integration_test.go`、`model_attribution_test.go` |
+| `REQ-MAC-002` | `server/migrations/00034_model_attribution_corrections.sql`；单表 `items` JSONB，无 `usage_events` 外键 | `migrations/migrations_test.go`、`model_attribution_integration_test.go` |
+| `REQ-MAC-003` | `UndoModelAttributionCorrection`；HTTP undo 路由 | `model_attribution_integration_test.go`、`model_attribution_test.go` |
+| `REQ-MAC-004` | `server/internal/store/usage_query.go` 的 model breakdown 改为 `coalesce(resolved_model, requested_model)`；请求页展示 `resolved_model` | `usage_query_integration_test.go`、`web/src/pages/requests/index.test.tsx` |
+| `REQ-MAC-005` | `PreviewModelAttributionCorrection` 与 preview 路由 | `model_attribution_test.go`、请求页测试 |
+| `REQ-MAC-006` | `ModelAttributionCorrections`、`ModelAttributionCorrection` 与 list/detail 路由 | `model_attribution_integration_test.go`、HTTP 测试 |
+| `REQ-MAC-007` | `web/src/pages/requests/index.tsx`、`correction-dialog.tsx`、`correction-history.tsx`、`data-table.tsx` | `web/src/pages/requests/index.test.tsx` |
+| `REQ-MAC-008` | `auditFor` 与 store 内 `writeAudit`；每批一条摘要 | `model_attribution_integration_test.go` |
+| `REQ-MAC-009` | apply/undo 单事务、事件行锁、批次行锁 | `model_attribution_integration_test.go` |
+| `REQ-MAC-010` | 迁移只新增更正表；不新增 `usage_events` 列；core 不变 | `migrations/migrations_test.go`、CI `server` job |
 
 ## Change Surface
 
 | Surface | Change |
 |---|---|
-| `usage_events` | Rewrite `resolved_model`, `cost_usd`, and `price_revision_id` for selected gateway events; no new column |
-| New table | `usage_model_attribution_corrections` with one JSONB `items` array per batch |
-| API | Apply, preview, list, detail, and undo endpoints |
-| Web | Request-list selection, correction dialog, correction history, undo |
-| Statistics | `group_by=model` uses `coalesce(resolved_model, requested_model)`; imported rows keep their requested name |
-| Audit | One summary `audit_events` fact per apply and undo |
-| Core / internal API | Unchanged |
+| `usage_events` | 选中网关事件原地改写 `resolved_model`、`cost_usd`、`price_revision_id`；不新增列 |
+| New table | `usage_model_attribution_corrections`，每批一行，`items` 为 JSONB 数组 |
+| API | apply、preview、list、detail、undo |
+| Web | 请求页行选择/跨页已选、更正对话框、更正记录与撤销、详情展示 `resolved_model` |
+| Statistics | `group_by=model` 使用 `coalesce(resolved_model, requested_model)` |
+| Audit | 每批一条 `audit_events` 摘要；更正批次永久保留 |
+| Core / internal API | 不变 |
+| Demo | `web/src/demo/mock` 提供更正预览、应用、列表、详情和撤销路由 |
+
+## Verification Commands
+
+- `cd server && go test ./...`
+- `cd server && /Users/ivan/go/bin/golangci-lint run ./...`
+- `cd web && bun run typecheck && bun run lint && bun run test && bun run build`
+- `bunx --bun @redocly/cli@latest lint openapi.yaml`
+- PostgreSQL 集成测试由 CI 的 `server` job 使用 `postgres:19.0-alpine` 和 `TEST_DATABASE_URL` 执行；本机没有数据库服务端时，相关用例自动 skip。
 
 ## Remaining Gaps
 
-- The feature is not implemented.
-- Per-event reverse lookup from a usage event to correction batches is intentionally deferred; add a GIN index or a derived items table only if it becomes a real requirement.
-- Filter-based “correct all matching rows” is out of scope for this phase; it needs an asynchronous job and a separate preview contract.
-- Undo of an undo and redo are out of scope.
+- 逐事件反查更正批次不在本期范围；需要时再加 GIN 索引或派生 items 表。
+- 按筛选条件“全部更正”不在本期范围；需要异步任务和独立预览契约。
+- 撤销的撤销与 redo 不在本期范围。
+- 本机未启动 PostgreSQL，`model_attribution_integration_test.go` 的数据库路径由 CI 验证。
 
 ## Related Changes
 
-- `docs/specs/README.md`: added the topic index row.
-- `docs/README.md`: added the spec and ADR index entries.
-- `GLOSSARY.md`: added **Model attribution** and **Model attribution correction**.
-- `docs/specs/model-upstream-management/SPEC.md`: `REQ-MUM-009` now points to this spec for the audited correction path.
-- `docs/specs/price-timeline/SPEC.md`: the billing-model term notes that historical attribution may be corrected.
-- `docs/specs/usage-analytics/SPEC.md`: `REQ-STAT-013` now requires model ranking to group by `resolved_model`.
+- `docs/api.md`：新增模型归属更正 API 与 breakdown 回退说明。
+- `openapi.yaml`：新增更正路径、请求/响应 schema。
+- `docs/specs/usage-analytics/SPEC.md` 与 `IMPLEMENTATION.md`：模型排名按有效模型分组。
+- `GLOSSARY.md`、`docs/specs/model-upstream-management/SPEC.md`、`docs/specs/price-timeline/SPEC.md`：沿用主题契约。
 
 ## References
 

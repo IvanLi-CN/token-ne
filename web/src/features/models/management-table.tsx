@@ -22,6 +22,7 @@ const serverSnapshot = () => false;
 export function ManagementTable<T>({ rowLabel, dense = false, ...props }: ManagementTableProps<T>) {
   const narrow = useSyncExternalStore(subscribe, isNarrow, serverSnapshot);
   const id = useId();
+  const selection = props.selection;
   if (!narrow || props.loading || props.error || !props.rows.length)
     return <DataTable {...props} />;
   return (
@@ -40,6 +41,20 @@ export function ManagementTable<T>({ rowLabel, dense = false, ...props }: Manage
               <span id={labelId} className="visually-hidden">
                 {label}
               </span>
+            )}
+            {selection && (
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  aria-label={`选择 ${selection.rowLabel?.(row) ?? props.rowKey(row)}`}
+                  checked={selection.selected.has(props.rowKey(row))}
+                  disabled={!(selection.selectable?.(row) ?? true)}
+                  onChange={(event) =>
+                    selection.onToggle(props.rowKey(row), event.currentTarget.checked)
+                  }
+                />
+                选择
+              </label>
             )}
             <dl className="management-record">
               {props.columns.map((column) => (

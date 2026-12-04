@@ -3698,6 +3698,198 @@ paths:
         "404":
           $ref: "#/components/responses/AdminNotFound"
 
+  /api/usage/model-attribution-corrections:
+    get:
+      tags: [usage]
+      summary: 列出模型归属更正批次
+      operationId: listModelAttributionCorrections
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [applied, undone]
+        - name: actor
+          in: query
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 更正批次摘要
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelAttributionCorrectionList"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    post:
+      tags: [usage]
+      summary: 应用模型归属更正
+      operationId: applyModelAttributionCorrection
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelAttributionCorrectionApplyRequest"
+      responses:
+        "201":
+          description: 更正已应用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelAttributionCorrectionApplyResult"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/usage/model-attribution-corrections/preview:
+    post:
+      tags: [usage]
+      summary: 预览模型归属更正
+      operationId: previewModelAttributionCorrection
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelAttributionCorrectionPreviewRequest"
+      responses:
+        "200":
+          description: 预览结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelAttributionCorrectionPreview"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/usage/model-attribution-corrections/{batch_id}:
+    parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [usage]
+      summary: 读取模型归属更正批次
+      operationId: getModelAttributionCorrection
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 更正批次详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelAttributionCorrection"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/usage/model-attribution-corrections/{batch_id}/undo:
+    parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [usage]
+      summary: 撤销模型归属更正
+      operationId: undoModelAttributionCorrection
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 已撤销
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelAttributionCorrectionUndoResult"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
   /api/audit:
     get:
       tags: [audit]
@@ -6719,6 +6911,176 @@ components:
                   cost_per_million_tokens:
                     type: [number, "null"]
                     description: 成本或 token 未知，或组内存在成本未知请求时为 null。
+    ModelAttributionCorrectionItem:
+      type: object
+      required: [event_id, new_model]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        old_model:
+          type: [string, "null"]
+        new_model:
+          type: string
+        old_cost:
+          type: [string, "null"]
+        old_revision_id:
+          type: [string, "null"]
+          format: uuid
+        new_cost:
+          type: [string, "null"]
+        new_revision_id:
+          type: [string, "null"]
+          format: uuid
+    ModelAttributionCorrection:
+      type: object
+      required: [id, actor, reason, target_model, status, event_count, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        actor:
+          type: string
+        reason:
+          type: string
+        target_model:
+          type: string
+        status:
+          type: string
+          enum: [applied, undone]
+        event_count:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        selected:
+          type: integer
+        no_op:
+          type: integer
+        unknown_cost:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelAttributionCorrectionItem"
+        created_at:
+          type: string
+          format: date-time
+        undone_at:
+          type: [string, "null"]
+          format: date-time
+        undone_by:
+          type: [string, "null"]
+          format: uuid
+    ModelAttributionCorrectionList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelAttributionCorrection"
+        next_cursor:
+          type: [string, "null"]
+    ModelAttributionCorrectionPreviewRequest:
+      type: object
+      required: [event_ids, model_id]
+      properties:
+        event_ids:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+        model_id:
+          type: string
+    ModelAttributionCorrectionApplyRequest:
+      type: object
+      required: [event_ids, model_id, reason]
+      properties:
+        event_ids:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+        model_id:
+          type: string
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    ModelAttributionCorrectionTarget:
+      type: object
+      required: [model_id, enabled]
+      properties:
+        model_id:
+          type: string
+        enabled:
+          type: boolean
+    ModelAttributionCorrectionPreview:
+      type: object
+      required: [selected, updated, no_op, unknown_cost, target_model]
+      properties:
+        selected:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        updated:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        no_op:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        unknown_cost:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        target_model:
+          $ref: "#/components/schemas/ModelAttributionCorrectionTarget"
+    ModelAttributionCorrectionApplyResult:
+      type: object
+      required: [batch_id, status, selected, updated, no_op, unknown_cost, target_model]
+      properties:
+        batch_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [applied]
+        selected:
+          type: integer
+        updated:
+          type: integer
+        no_op:
+          type: integer
+        unknown_cost:
+          type: integer
+        target_model:
+          type: string
+    ModelAttributionCorrectionUndoResult:
+      type: object
+      required: [batch_id, status, event_count, target_model]
+      properties:
+        batch_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [undone]
+        event_count:
+          type: integer
+        target_model:
+          type: string
+        undone_at:
+          type: [string, "null"]
+          format: date-time
+        undone_by:
+          type: [string, "null"]
+          format: uuid
     UsageTotals:
       type: object
       required: [requests, total_tokens, cost_usd, cost_known_requests, cost_unknown_requests, success_requests, failure_requests, input_tokens, text_input_tokens, image_input_tokens, cached_input_tokens, cached_image_input_tokens, cached_input_tokens_paired, cache_write_tokens, audio_input_tokens, output_tokens, text_output_tokens, image_output_tokens, reasoning_tokens, audio_output_tokens]

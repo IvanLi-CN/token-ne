@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: wide tables are keyboard-scrollable.
-import { type ComponentPropsWithoutRef, Fragment, type ReactNode } from "react";
+import { type ComponentPropsWithoutRef, Fragment, type ReactNode, useEffect, useRef } from "react";
 import { Button, EmptyState, ErrorState } from "./primitives";
 
 export interface Column<T> {
@@ -15,9 +15,11 @@ const skeletonRows = ["sk-1", "sk-2", "sk-3", "sk-4", "sk-5"] as const;
 function TableSkeleton({
   caption,
   columns,
+  extraColumns = 0,
 }: {
   caption: string;
   columns: readonly { key: string }[];
+  extraColumns?: number;
 }) {
   return (
     <section className="table-scroll table-scroll-card" aria-label={caption} aria-busy="true">
@@ -25,6 +27,11 @@ function TableSkeleton({
         <caption className="visually-hidden">{`正在加载${caption}`}</caption>
         <thead>
           <tr>
+            {extraColumns > 0 && (
+              <th scope="col">
+                <span className="visually-hidden">选择</span>
+              </th>
+            )}
             {columns.map((column, index) => (
               <th key={column.key} scope="col">
                 <span className="skeleton-bar" style={{ width: `${58 + (index % 3) * 12}%` }} />
@@ -35,6 +42,7 @@ function TableSkeleton({
         <tbody>
           {skeletonRows.map((rowId, rowIndex) => (
             <tr key={rowId} className="table-skeleton-row">
+              {extraColumns > 0 && <td />}
               {columns.map((column, columnIndex) => (
                 <td key={column.key}>
                   <span
@@ -48,6 +56,67 @@ function TableSkeleton({
         </tbody>
       </table>
     </section>
+  );
+}
+
+export interface TableSelection<T> {
+  selected: ReadonlySet<string>;
+  onToggle: (key: string, selected: boolean) => void;
+  onTogglePage?: (selected: boolean) => void;
+  selectable?: (row: T) => boolean;
+  rowLabel?: (row: T) => string;
+  selectAllLabel?: string;
+}
+
+function SelectAllCheckbox<T>({
+  rows,
+  rowKey,
+  selection,
+}: {
+  rows: T[];
+  rowKey: (row: T) => string;
+  selection: TableSelection<T>;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const eligible = rows.filter((row) => selection.selectable?.(row) ?? true);
+  const selected = eligible.filter((row) => selection.selected.has(rowKey(row))).length;
+  const all = eligible.length > 0 && selected === eligible.length;
+  const some = selected > 0 && !all;
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = some;
+  }, [some]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={selection.selectAllLabel ?? "选择本页全部"}
+      checked={all}
+      disabled={!eligible.length || !selection.onTogglePage}
+      onChange={(event) => selection.onTogglePage?.(event.currentTarget.checked)}
+    />
+  );
+}
+
+function RowSelectCheckbox<T>({
+  row,
+  rowKey,
+  selection,
+}: {
+  row: T;
+  rowKey: (row: T) => string;
+  selection: TableSelection<T>;
+}) {
+  const key = rowKey(row);
+  const selectable = selection.selectable?.(row) ?? true;
+  const label = selection.rowLabel?.(row) ?? key;
+  return (
+    <input
+      type="checkbox"
+      aria-label={`选择 ${label}`}
+      checked={selection.selected.has(key)}
+      disabled={!selectable}
+      onChange={(event) => selection.onToggle(key, event.currentTarget.checked)}
+    />
   );
 }
 
@@ -96,6 +165,7 @@ export function DataTable<T>({
   stickyLastColumn = false,
   rowAttrs,
   rowExpansion,
+  selection,
 }: {
   caption: string;
   /** Keep the accessible name but drop the visible title when a host heading already names it. */
@@ -125,8 +195,10 @@ export function DataTable<T>({
     isExpanded: (row: T) => boolean;
     render: (row: T) => ReactNode;
   };
+  selection?: TableSelection<T>;
 }) {
-  if (loading && !rows.length) return <TableSkeleton caption={caption} columns={columns} />;
+  if (loading && !rows.length)
+    return <TableSkeleton caption={caption} columns={columns} extraColumns={selection ? 1 : 0} />;
   if (error && !rows.length) return <ErrorState message={error} onRetry={onRetry} />;
   if (!rows.length)
     return (
@@ -159,6 +231,11 @@ export function DataTable<T>({
           <caption className={captionHidden ? "visually-hidden" : undefined}>{caption}</caption>
           <thead>
             <tr>
+              {selection && (
+                <th scope="col">
+                  <SelectAllCheckbox rows={rows} rowKey={rowKey} selection={selection} />
+                </th>
+              )}
               {columns.map((column) => (
                 <th key={column.key} scope="col">
                   {column.header}
@@ -170,6 +247,11 @@ export function DataTable<T>({
             {rows.map((row) => (
               <Fragment key={rowKey(row)}>
                 <tr {...rowAttrs?.(row)}>
+                  {selection && (
+                    <td>
+                      <RowSelectCheckbox row={row} rowKey={rowKey} selection={selection} />
+                    </td>
+                  )}
                   {columns.map((column) => (
                     <td
                       key={column.key}
@@ -185,7 +267,9 @@ export function DataTable<T>({
                 </tr>
                 {rowExpansion?.isExpanded(row) && (
                   <tr className="table-expanded-row">
-                    <td colSpan={columns.length}>{rowExpansion.render(row)}</td>
+                    <td colSpan={columns.length + (selection ? 1 : 0)}>
+                      {rowExpansion.render(row)}
+                    </td>
                   </tr>
                 )}
               </Fragment>

@@ -73,6 +73,7 @@ function requestRows(row: RequestDetail, rollup: boolean): [string, ReactNode][]
   rows.push(
     entry("请求数", requestCountLabel(row)),
     entry("请求模型", row.requested_model),
+    entry("解析后模型", row.resolved_model),
     entry("上游模型", row.upstream_model),
     entry("上游标识", row.upstream_id),
   );

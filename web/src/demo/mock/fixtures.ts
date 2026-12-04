@@ -710,6 +710,8 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
       occurred_at: iso(at),
       endpoint: index % 3 === 0 ? "/v1/responses" : "/v1/chat/completions",
       requested_model: models[index % models.length],
+      resolved_model: models[index % models.length],
+      source: "gateway",
       upstream_model: models[index % models.length].replace("demo-scene-", ""),
       upstream_id: upstreams[index % upstreams.length],
       egress_mode: "proxy",
@@ -852,6 +854,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
     cores,
     spool: buildSpool(cores.instances),
     requests: buildRequests(now, share.data),
+    corrections: [],
     timelines: {},
     recalcBatches: [],
   };

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type CSSProperties,
   type FormEvent,
@@ -15,6 +15,8 @@ import { ManagementTable } from "../../features/models/management-table";
 import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
 import { displayNumber } from "../../features/overview/usage";
 import { type RequestFilters, requestsApi } from "../../features/requests/api";
+import { CorrectionDialog } from "../../features/requests/correction-dialog";
+import { CorrectionHistory } from "../../features/requests/correction-history";
 import { RequestDrawer } from "../../features/requests/detail-drawer";
 import { requestColumns } from "../../features/requests/presentation";
 import { upstreamsApi } from "../../features/upstreams/api";
@@ -49,6 +51,7 @@ function toggleSelection(values: string[], value: string) {
 }
 
 export default function RequestsPage() {
+  const client = useQueryClient();
   const [range, setRange] = useState(defaultRange);
   const [filters, setFilters] = useState<RequestFilters>(() => rangeWindow(defaultRange));
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -58,6 +61,8 @@ export default function RequestsPage() {
   const [modelQuery, setModelQuery] = useState("");
   const [upstreamQuery, setUpstreamQuery] = useState("");
   const [statusQuery, setStatusQuery] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [correctionOpen, setCorrectionOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const listHeading = useRef<HTMLHeadingElement | null>(null);
   const previousSelected = useRef<string | null>(null);
@@ -80,6 +85,7 @@ export default function RequestsPage() {
     queryFn: ({ signal }) => requestsApi.list(filters, cursor, signal),
   });
   const rows = list.isSuccess ? list.data.data : [];
+  const modelsList = models.data ?? [];
   const success = rows.filter((row) => row.outcome === "success").length;
   const stats: Array<[label: string, value: number, color: string]> = [
     ["当前页请求", rows.length, "var(--series-1, var(--primary))"],
@@ -89,6 +95,8 @@ export default function RequestsPage() {
   function applyFilters(nextRange: TimeRange, criteria: Criteria) {
     setFilters({ ...rangeWindow(nextRange), ...criteria });
     setCursors([null]);
+    setSelectedIds(new Set());
+    setCorrectionOpen(false);
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,6 +116,8 @@ export default function RequestsPage() {
     setModelQuery("");
     setUpstreamQuery("");
     setStatusQuery("");
+    setSelectedIds(new Set());
+    setCorrectionOpen(false);
   }
   const restoreFocus = useCallback(() => {
     (trigger.current ?? listHeading.current)?.focus();
@@ -128,6 +138,34 @@ export default function RequestsPage() {
     const next = new URLSearchParams(params);
     next.delete("request");
     navigate({ search: next.toString() }, { replace: true });
+  }
+  function toggleSelected(key: string, next: boolean) {
+    setSelectedIds((previous) => {
+      const selected = new Set(previous);
+      if (next) selected.add(key);
+      else selected.delete(key);
+      return selected;
+    });
+  }
+  function togglePage(next: boolean) {
+    setSelectedIds((previous) => {
+      const selected = new Set(previous);
+      for (const row of rows) {
+        if (row.source !== "gateway") continue;
+        if (next) selected.add(row.event_id);
+        else selected.delete(row.event_id);
+      }
+      return selected;
+    });
+  }
+  function invalidateCorrectionViews() {
+    for (const key of [["requests"], ["overview"], ["stats"], ["usage"]]) {
+      void client.invalidateQueries({ queryKey: key });
+    }
+  }
+  function afterCorrection() {
+    setSelectedIds(new Set());
+    invalidateCorrectionViews();
   }
   useEffect(() => {
     if (previousSelected.current && !selected) {
@@ -239,11 +277,38 @@ export default function RequestsPage() {
               清空筛选
             </Button>
           </form>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="muted text-xs">已选 {selectedIds.size} 条</span>
+            <Button
+              disabled={selectedIds.size === 0 || selectedIds.size > 1000}
+              onClick={() => setCorrectionOpen(true)}
+            >
+              更正模型归属
+            </Button>
+            {selectedIds.size > 0 && (
+              <Button variant="secondary" onClick={() => setSelectedIds(new Set())}>
+                清除选择
+              </Button>
+            )}
+            {selectedIds.size > 1000 && (
+              <span role="alert" className="field-error text-xs">
+                单批最多 1000 条
+              </span>
+            )}
+          </div>
           <ManagementTable
             caption={`请求列表 · 第 ${cursors.length} 页`}
             rowLabel={(row) => `请求 ${row.request_id}`}
             dense
             stickyLastColumn
+            selection={{
+              selected: selectedIds,
+              onToggle: toggleSelected,
+              onTogglePage: togglePage,
+              selectable: (row) => row.source === "gateway",
+              rowLabel: (row) => `请求 ${row.request_id}`,
+              selectAllLabel: "选择本页可更正的请求",
+            }}
             columns={[
               ...requestColumns,
               {
@@ -290,6 +355,14 @@ export default function RequestsPage() {
           </p>
         </div>
       </section>
+      <CorrectionHistory onChanged={afterCorrection} />
+      <CorrectionDialog
+        open={correctionOpen}
+        onOpenChange={setCorrectionOpen}
+        eventIDs={[...selectedIds]}
+        models={modelsList}
+        onApplied={afterCorrection}
+      />
       {selected && (
         <RequestDrawer id={selected} onClose={closeRequest} onRestoreFocus={restoreFocus} />
       )}

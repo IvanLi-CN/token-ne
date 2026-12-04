@@ -160,11 +160,18 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
 - 价格按 `occurred_at` 的时间轴区段选择；保存价格不直接改写历史费用，历史费用由异步重算任务按修订与费用比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，接口与批次契约见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
 
+### 模型归属更正
+
+- `POST /api/usage/model-attribution-corrections/preview` 接收 `{event_ids, model_id}`，只读返回 `selected`、`updated`、`no_op`、`unknown_cost` 与目标模型状态；不写用量、批次或审计。
+- `POST /api/usage/model-attribution-corrections` 接收 `{event_ids, model_id, reason}`，仅允许 1–1000 个 `source='gateway'` 事件；在同一事务中改写 `resolved_model`，按目标模型在事件时点的价格重算 `cost_usd`/`price_revision_id`，并写入一条 `usage_model_attribution_corrections` 批次（单表 JSONB `items`）和一条审计摘要。无价格覆盖时费用为 `null`。
+- `GET /api/usage/model-attribution-corrections` 返回批次摘要（不含 `items`）；`GET /api/usage/model-attribution-corrections/{batch_id}` 返回含 `items` 的详情；`POST /api/usage/model-attribution-corrections/{batch_id}/undo` 整批撤销，恢复每条记录的旧模型并重新计算费用。当前模型已被后续更正改变时返回 `409 correction_conflict`，事件被 30 天保留策略清理时返回 `409 event_pruned`。
+- 导入历史不参与更正；更正批次永久保留，不建到 `usage_events` 的外键，也不提供逐事件反查索引。统计、请求筛选和费用重算继续读 `usage_events.resolved_model`。
+
 ## 用量聚合
 
 - `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比直接用 `cached_input_tokens / input_tokens` 计算。
 - `cost_usd` 只累加成本已知的请求；成本覆盖率用 `cost_known_requests` 与 `cost_unknown_requests` 给出，二者之和为 `requests`。成功率同理：`success_requests` 与 `failure_requests` 覆盖全部请求，总览的 `success_rate` 由二者之比得出。
-- `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
+- `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。`model` 按 `coalesce(resolved_model, requested_model)` 分组；`resolved_model` 为空的导入行回退请求名，不合并为单一 `unknown`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
 - 延迟字段分两个作用域：`duration_ms` 与 `ttft_ms` 从请求进入网关起算，`attempt_ttfb_ms` 与 `attempt_duration_ms` 从产生终态的那次上游尝试起算。`ttft_ms` 只在流式请求上存在。请求详情同时返回 `upstream_ttfb_ms` 与 `upstream_duration_ms` 兼容别名，数值与 `attempt_*` 相同。
 - `p50_ttft_ms`、`p95_ttft_ms` 只统计 `ttft_ms` 非空的事件（`ttft_samples`），其中包含已产生首增量但最终失败的流式请求；它不是全部请求的端到端分位数。
 - 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。`avg_ttft_ms` 与 `avg_attempts` 同样在无样本时为 `null`，实时页与总览共用这两个读数。
