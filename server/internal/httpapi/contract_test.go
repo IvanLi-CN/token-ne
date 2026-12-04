@@ -621,3 +621,23 @@ func TestModelMetadataOnlyLockDoesNotProvideBilling(t *testing.T) {
 		t.Fatalf("BillingProvided = %+v", repo.lastSavedModel)
 	}
 }
+
+func TestUsageRequestListAcceptsRepeatedFilters(t *testing.T) {
+	_, repo, cfg, cookie := testAPI(t)
+	h := NewRouterWithUsage(cfg, repo, metrics.New())
+	upstreamA, upstreamB := uuid.NewString(), uuid.NewString()
+	w := request(h, cfg, cookie, "GET", "/api/requests?model=a&model=b&upstream="+upstreamA+"&upstream="+upstreamB+"&status=200&status=503", "")
+	if w.Code != 200 {
+		t.Fatalf("request list: %d %s", w.Code, w.Body.String())
+	}
+	q := repo.requestFilter
+	if len(q.Models) != 2 || q.Models[0] != "a" || q.Models[1] != "b" {
+		t.Fatalf("models = %#v", q.Models)
+	}
+	if len(q.Upstreams) != 2 || q.Upstreams[0] != upstreamA || q.Upstreams[1] != upstreamB {
+		t.Fatalf("upstreams = %#v", q.Upstreams)
+	}
+	if len(q.Statuses) != 2 || q.Statuses[0] != 200 || q.Statuses[1] != 503 {
+		t.Fatalf("statuses = %#v", q.Statuses)
+	}
+}

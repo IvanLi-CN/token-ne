@@ -88,11 +88,13 @@ type UsageSource struct {
 
 type RequestFilter struct {
 	UsageRange
-	Model, ResolvedModel, Upstream *string
-	DownstreamKey                  *string
-	Status                         *int
+	Models        []string
+	ResolvedModel *string
+	Upstreams     []string
+	DownstreamKey *string
+	Statuses      []int
 	// Outcome filters the terminal result (success, upstream_error, ...);
-	// Status keeps filtering HTTP status for the historical request list.
+	// Statuses keeps filtering HTTP status for the historical request list.
 	Outcome *string
 	Cursor  *Cursor
 	Limit   int
@@ -414,15 +416,15 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
 	// The window keeps $1/$2 and the source is appended as $10 so the
 	// pre-existing placeholders stay stable.
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+` `+requestFrom+` where occurred_at >= $1 and occurred_at < $2
- and ($3::text is null or requested_model=$3)
+ and (coalesce(cardinality($3::text[]),0) = 0 or requested_model = any($3::text[]))
  and ($9::text is null or resolved_model=$9)
- and ($4::uuid is null or upstream_id=$4)
- and ($5::int is null or http_status=$5)
+ and (coalesce(cardinality($4::uuid[]),0) = 0 or upstream_id = any($4::uuid[]))
+ and (coalesce(cardinality($5::int[]),0) = 0 or http_status = any($5::int[]))
  and ($6::timestamptz is null or (occurred_at,event_id)<($6,$7::uuid))
  and ($10::text is null or u.source=$10)
 	and ($11::uuid is null or downstream_key_id=$11)
 	and ($12::text is null or u.outcome=$12)
-	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Model, f.Upstream, f.Status, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKey, f.Outcome)
+	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Models, f.Upstreams, f.Statuses, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKey, f.Outcome)
 
 	if err != nil {
 		return nil, err

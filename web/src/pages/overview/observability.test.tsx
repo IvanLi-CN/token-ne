@@ -142,7 +142,8 @@ it("uses opaque cursors, returns to page one on filter change, and separates gat
   ).toBe(true);
   fireEvent.click(await screen.findByRole("combobox", { name: "模型" }));
   fireEvent.click(await screen.findByRole("option", { name: "filtered" }));
-  fireEvent.change(screen.getByLabelText("HTTP 状态"), { target: { value: "503" } });
+  fireEvent.click(await screen.findByRole("combobox", { name: "HTTP 状态" }));
+  fireEvent.click(await screen.findByRole("option", { name: /503/ }));
   fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
   await screen.findByText("当前筛选没有请求");
   expect(screen.queryByRole("button", { name: "上一页" })).toBeNull();

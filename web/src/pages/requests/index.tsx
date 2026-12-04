@@ -8,8 +8,8 @@ import {
   useState,
 } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import { Button, Input, PageTitle } from "../../components/primitives";
-import { Select } from "../../components/select";
+import { MultiSelect } from "../../components/multi-select";
+import { Button, PageTitle } from "../../components/primitives";
 import { modelsApi } from "../../features/models/api";
 import { ManagementTable } from "../../features/models/management-table";
 import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
@@ -23,12 +23,41 @@ import { queryKeys } from "../../lib/query-client";
 const defaultRange: TimeRange = { preset: "近 24 小时" };
 type Criteria = Omit<RequestFilters, "from" | "to">;
 
+const statusOptions = [
+  { value: "200", note: "OK" },
+  { value: "201", note: "Created" },
+  { value: "204", note: "No Content" },
+  { value: "400", note: "Bad Request" },
+  { value: "401", note: "Unauthorized" },
+  { value: "403", note: "Forbidden" },
+  { value: "404", note: "Not Found" },
+  { value: "406", note: "Not Acceptable" },
+  { value: "408", note: "Request Timeout" },
+  { value: "409", note: "Conflict" },
+  { value: "410", note: "Gone" },
+  { value: "413", note: "Payload Too Large" },
+  { value: "422", note: "Unprocessable Entity" },
+  { value: "429", note: "Too Many Requests" },
+  { value: "500", note: "Internal Server Error" },
+  { value: "502", note: "Bad Gateway" },
+  { value: "503", note: "Service Unavailable" },
+  { value: "504", note: "Gateway Timeout" },
+];
+
+function toggleSelection(values: string[], value: string) {
+  return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+}
+
 export default function RequestsPage() {
   const [range, setRange] = useState(defaultRange);
   const [filters, setFilters] = useState<RequestFilters>(() => rangeWindow(defaultRange));
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const [modelFilter, setModelFilter] = useState("");
-  const [upstreamFilter, setUpstreamFilter] = useState("");
+  const [modelFilter, setModelFilter] = useState<string[]>([]);
+  const [upstreamFilter, setUpstreamFilter] = useState<string[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
+  const [modelQuery, setModelQuery] = useState("");
+  const [upstreamQuery, setUpstreamQuery] = useState("");
+  const [statusQuery, setStatusQuery] = useState("");
   const trigger = useRef<HTMLButtonElement | null>(null);
   const listHeading = useRef<HTMLHeadingElement | null>(null);
   const previousSelected = useRef<string | null>(null);
@@ -63,20 +92,22 @@ export default function RequestsPage() {
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const model = String(form.get("model")).trim();
-    const upstream = String(form.get("upstream")).trim().toLowerCase();
-    const status = String(form.get("status")).trim();
     applyFilters(range, {
-      ...(model && { model }),
-      ...(upstream && { upstream }),
-      ...(status && { status }),
+      ...(modelFilter.length > 0 && { model: modelFilter }),
+      ...(upstreamFilter.length > 0 && {
+        upstream: upstreamFilter.map((id) => id.toLowerCase()),
+      }),
+      ...(statusFilter.length > 0 && { status: statusFilter }),
     });
   }
   function resetFilters() {
     formRef.current?.reset();
-    setModelFilter("");
-    setUpstreamFilter("");
+    setModelFilter([]);
+    setUpstreamFilter([]);
+    setStatusFilter([]);
+    setModelQuery("");
+    setUpstreamQuery("");
+    setStatusQuery("");
   }
   const restoreFocus = useCallback(() => {
     (trigger.current ?? listHeading.current)?.focus();
@@ -144,57 +175,65 @@ export default function RequestsPage() {
             className="flex flex-wrap items-end gap-3 border-b border-[var(--border-quiet)] pb-4"
             onSubmit={submit}
             onReset={() => {
-              setModelFilter("");
-              setUpstreamFilter("");
+              setModelFilter([]);
+              setUpstreamFilter([]);
+              setStatusFilter([]);
+              setModelQuery("");
+              setUpstreamQuery("");
+              setStatusQuery("");
               applyFilters(range, {});
             }}
           >
             <div className="grid min-w-0 gap-1 text-xs">
               <span>模型</span>
-              <Select
-                id="request-model"
-                name="model"
+              <MultiSelect
                 label="模型"
-                value={modelFilter}
+                contentClassName="request-filter-menu"
+                options={(models.data ?? []).map((model) => ({ value: model.model_id }))}
+                selected={modelFilter}
+                onToggle={(value) => setModelFilter((current) => toggleSelection(current, value))}
+                query={modelQuery}
+                onQueryChange={setModelQuery}
                 placeholder="全部模型"
-                options={[
-                  { value: "", label: "全部模型" },
-                  ...(models.data ?? []).map((model) => ({
-                    value: model.model_id,
-                    label: model.model_id,
-                  })),
-                ]}
-                onValueChange={setModelFilter}
+                searchPlaceholder="搜索模型"
+                emptyText="没有匹配的模型"
               />
             </div>
             <div className="grid min-w-0 gap-1 text-xs">
               <span>上游</span>
-              <Select
-                name="upstream"
+              <MultiSelect
                 label="上游"
-                value={upstreamFilter}
+                contentClassName="request-filter-menu"
+                options={(upstreams.data ?? []).map((upstream) => ({
+                  value: upstream.id,
+                  label: upstream.name,
+                }))}
+                selected={upstreamFilter}
+                onToggle={(value) =>
+                  setUpstreamFilter((current) => toggleSelection(current, value))
+                }
+                query={upstreamQuery}
+                onQueryChange={setUpstreamQuery}
                 placeholder="全部上游"
-                options={[
-                  { value: "", label: "全部上游" },
-                  ...(upstreams.data ?? []).map((upstream) => ({
-                    value: upstream.id,
-                    label: upstream.name,
-                  })),
-                ]}
-                onValueChange={setUpstreamFilter}
+                searchPlaceholder="搜索上游"
+                emptyText="没有匹配的上游"
               />
             </div>
-            <label className="grid w-28 gap-1 text-xs" htmlFor="request-status">
-              HTTP 状态
-              <Input
-                id="request-status"
-                name="status"
-                type="number"
-                min={100}
-                max={599}
-                placeholder="全部"
+            <div className="grid min-w-0 gap-1 text-xs">
+              <span>HTTP 状态</span>
+              <MultiSelect
+                label="HTTP 状态"
+                contentClassName="request-filter-menu"
+                options={statusOptions}
+                selected={statusFilter}
+                onToggle={(value) => setStatusFilter((current) => toggleSelection(current, value))}
+                query={statusQuery}
+                onQueryChange={setStatusQuery}
+                placeholder="全部状态"
+                searchPlaceholder="搜索状态码"
+                emptyText="没有匹配的状态码"
               />
-            </label>
+            </div>
             <Button type="submit">应用筛选</Button>
             <Button type="reset" variant="secondary">
               清空筛选

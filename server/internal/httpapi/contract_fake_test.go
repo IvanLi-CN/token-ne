@@ -29,6 +29,7 @@ type fakeRepo struct {
 	lastSavedModel    *store.Model
 	ingestFn          func(context.Context, usage.Batch) (usage.Result, error)
 	requests          []store.RequestSummary
+	requestFilter     store.RequestFilter
 	overview          store.UsageOverview
 	points            []store.UsagePoint
 	groups            []store.UsageGroup
@@ -143,6 +144,7 @@ func (f *fakeRepo) UsageSources(context.Context) ([]store.UsageSource, error) {
 	return append([]store.UsageSource{}, f.sources...), f.queryErr
 }
 func (f *fakeRepo) UsageRequests(_ context.Context, q store.RequestFilter) ([]store.RequestSummary, error) {
+	f.requestFilter = q
 	if f.queryErr != nil {
 		return nil, f.queryErr
 	}

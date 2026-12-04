@@ -107,3 +107,50 @@ it("opens a request deep link and removes the parameter on close", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
   await waitFor(() => expect(router.state.location.search).not.toContain("request"));
 });
+
+it("supports multi-select and search for request filters", async () => {
+  const fetch = vi.fn((url: string) => {
+    if (url === "/api/models")
+      return Promise.resolve(response({ data: [{ model_id: "alpha" }, { model_id: "beta" }] }));
+    if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
+    if (url.startsWith("/api/requests"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    return Promise.resolve(response({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  const router = createMemoryRouter([{ path: "/", Component: RequestsPage }], {
+    initialEntries: ["/"],
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+
+  const modelSelect = await screen.findByRole("combobox", { name: "模型" });
+  fireEvent.click(modelSelect);
+  const search = await screen.findByRole("searchbox", { name: "搜索模型" });
+  fireEvent.change(search, { target: { value: "be" } });
+  fireEvent.click(await screen.findByRole("option", { name: "beta" }));
+  fireEvent.change(search, { target: { value: "" } });
+  fireEvent.click(await screen.findByRole("option", { name: "alpha" }));
+  fireEvent.click(modelSelect);
+
+  fireEvent.click(await screen.findByRole("combobox", { name: "HTTP 状态" }));
+  fireEvent.click(await screen.findByRole("option", { name: /200/ }));
+  fireEvent.click(await screen.findByRole("option", { name: /503/ }));
+  fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+
+  await waitFor(() => {
+    const calls = fetch.mock.calls
+      .map(([url]) => url)
+      .filter((url) => url.startsWith("/api/requests?"));
+    const url = calls[calls.length - 1];
+    expect(url).toContain("model=alpha");
+    expect(url).toContain("model=beta");
+    expect(url).toContain("status=200");
+    expect(url).toContain("status=503");
+  });
+});
