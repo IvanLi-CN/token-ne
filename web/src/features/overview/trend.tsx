@@ -13,6 +13,13 @@ export function fillUsageBuckets(
   interval: UsageInterval,
 ): UsagePoint[] {
   const stride = intervalMs[interval];
+  if (interval === "1d") {
+    // Day buckets start at the business-zone local midnight. They do not sit
+    // on a fixed UTC 24h grid, and DST days are 23/25 hours, so re-flooring
+    // them would drop the first bucket and shift every label. Keep the API
+    // instants instead of synthesizing a grid.
+    return [...points].sort((a, b) => Date.parse(a.bucket) - Date.parse(b.bucket));
+  }
   const start = Math.floor(Date.parse(window.from) / stride) * stride;
   const end = Date.parse(window.to);
   const byBucket = new Map(
@@ -37,11 +44,13 @@ export default function UsageTrend({
   window,
   interval,
   metric,
+  timeZone,
 }: {
   points: UsagePoint[];
   window: Window;
   interval: UsageInterval;
   metric: Metric;
+  timeZone?: string;
 }) {
   const format = metric === "cost_usd" ? displayMoney : displayNumber;
   const filled = fillUsageBuckets(points, window, interval);
@@ -62,11 +71,12 @@ export default function UsageTrend({
               hour: "2-digit",
               minute: "2-digit",
               hour12: false,
+              ...(timeZone ? { timeZone } : {}),
             })
           }
           yTickFormatter={format}
           valueFormatter={format}
-          labelFormatter={(value) => displayTime(new Date(value).toISOString())}
+          labelFormatter={(value) => displayTime(new Date(value).toISOString(), timeZone)}
           fill
           gradientId={`trend-${metric}`}
         />
@@ -87,7 +97,7 @@ export default function UsageTrend({
             <tbody>
               {filled.map((point) => (
                 <tr key={point.bucket}>
-                  <td>{displayTime(point.bucket)}</td>
+                  <td>{displayTime(point.bucket, timeZone)}</td>
                   <td>{format(point[metric])}</td>
                 </tr>
               ))}

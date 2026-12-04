@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -130,22 +132,39 @@ func (s *Store) ScheduledTasks(ctx context.Context) ([]ScheduledTask, error) {
 // interval_seconds is a compatibility projection; the proxy subscription mirror
 // is updated in the same transaction so the subscription page and task page
 // never expose two independent cadences.
-func (s *Store) UpdateScheduledTaskSchedule(ctx context.Context, key, cron string, a Audit) (ScheduledTask, error) {
+func (s *Store) UpdateScheduledTaskSchedule(ctx context.Context, key, cron, defaultTimezone string, a Audit) (ScheduledTask, error) {
 	parsed, err := schedule.Parse(cron)
 	if err != nil {
 		return ScheduledTask{}, err
 	}
-	interval := schedule.IntervalSeconds(cron, time.Now())
 	var task ScheduledTask
 	err = s.mutate(ctx, a, func(tx pgx.Tx) error {
 		var enabled bool
 		var subject *string
-		if err := tx.QueryRow(ctx, "select enabled,subject_id::text from scheduled_tasks where key=$1", key).Scan(&enabled, &subject); err != nil {
+		// The row lock serializes this edit with SetBusinessTimezone's recompute;
+		// the timezone is read after the lock so cron and next_run_at agree.
+		if err := tx.QueryRow(ctx, "select enabled,subject_id::text from scheduled_tasks where key=$1 for update", key).Scan(&enabled, &subject); err != nil {
 			return err
 		}
+		zone := defaultTimezone
+		if zone == "" {
+			zone = "UTC"
+		}
+		var stored string
+		switch e := tx.QueryRow(ctx, `select value #>> '{}' from system_state where key=$1`, businesstime.Key).Scan(&stored); {
+		case e == nil:
+			zone = stored
+		case !errors.Is(e, pgx.ErrNoRows):
+			return e
+		}
+		loc, e := time.LoadLocation(zone)
+		if e != nil {
+			return e
+		}
+		interval := schedule.IntervalSeconds(cron, time.Now(), loc)
 		var next *time.Time
 		if enabled {
-			value := parsed.Next(time.Now())
+			value := parsed.Next(time.Now(), loc)
 			if value.IsZero() {
 				return schedule.ErrInvalidCron
 			}

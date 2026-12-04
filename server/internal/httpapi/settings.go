@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -9,9 +10,81 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/authsettings"
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
+
+type generalSettingsView struct {
+	Timezone        string            `json:"timezone"`
+	EffectiveSource map[string]string `json:"effective_source"`
+}
+
+// businessZone resolves the effective business timezone for this request.
+func (a *API) businessZone(ctx context.Context) (businesstime.Projection, error) {
+	return businesstime.Resolve(ctx, a.repo, a.cfg.Timezone, a.cfg.TimezoneSet)
+}
+
+// businessZoneFailure keeps an unloadable stored zone out of the generic 503
+// bucket: storage is reachable, the persisted value is the problem.
+func businessZoneFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, businesstime.ErrInvalidStored) {
+		fail(w, r, 500, "invalid_business_timezone", "stored business timezone is invalid", detail("timezone", err.Error()))
+		return
+	}
+	businessZoneFailure(w, r, err)
+}
+
+func generalSettingsViewFor(projection businesstime.Projection) generalSettingsView {
+	return generalSettingsView{
+		Timezone:        projection.Name,
+		EffectiveSource: map[string]string{"timezone": projection.Origin},
+	}
+}
+
+func (a *API) getGeneralSettings(w http.ResponseWriter, r *http.Request) {
+	projection, err := a.businessZone(r.Context())
+	if err != nil {
+		businessZoneFailure(w, r, err)
+		return
+	}
+	writeJSON(w, 200, generalSettingsViewFor(projection))
+}
+
+func (a *API) updateGeneralSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Timezone *string `json:"timezone"`
+	}
+	if !decode(w, r, &body, "timezone") {
+		return
+	}
+	if body.Timezone == nil {
+		fail(w, r, 422, "validation_failed", "invalid general settings", detail("timezone", "is required"))
+		return
+	}
+	name, err := businesstime.Normalize(*body.Timezone)
+	if err != nil {
+		fail(w, r, 422, "validation_failed", "invalid general settings", detail("timezone", "must be an IANA timezone region name"))
+		return
+	}
+	audit := auditFor(r, "settings.general.update", "system_settings", "general")
+	audit.Payload, _ = json.Marshal(map[string]any{"timezone": name})
+	if err := a.repo.SetBusinessTimezone(r.Context(), name, audit); err != nil {
+		var field *store.FieldError
+		if errors.As(err, &field) {
+			fail(w, r, 422, "validation_failed", "invalid general settings", detail(field.Path, field.Reason))
+			return
+		}
+		businessZoneFailure(w, r, err)
+		return
+	}
+	projection, err := a.businessZone(r.Context())
+	if err != nil {
+		businessZoneFailure(w, r, err)
+		return
+	}
+	writeJSON(w, 200, generalSettingsViewFor(projection))
+}
 
 func (a *API) authConfig(w http.ResponseWriter, r *http.Request) {
 	settings, e := authsettings.Load(r.Context(), a.repo, a.cfg)

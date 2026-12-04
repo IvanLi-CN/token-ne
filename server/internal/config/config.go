@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/xray"
 )
 
@@ -53,6 +54,11 @@ type Config struct {
 
 	LocalLoginEnabled bool
 	SessionTTLHours   int
+	// Timezone is the deployment default business timezone from TZ. It cuts
+	// KPI days and anchors cron wall-clock times unless a stored setting
+	// overrides it.
+	Timezone    string
+	TimezoneSet bool
 
 	AuthEnv              AuthEnvSet
 	StreamUsageInjection bool
@@ -85,11 +91,19 @@ func Load() (Config, error) {
 		XrayAPIURL:        xray.DefaultAPIAddress,
 
 		XrayReconcileIntervalSeconds: int(xray.DefaultReconcileInterval / time.Second),
+		Timezone:                     "UTC",
 	}
 	var e error
 	c.MasterKey, e = base64.StdEncoding.DecodeString(os.Getenv("MASTER_KEY"))
 	if e != nil || len(c.MasterKey) != 32 {
 		return c, errors.New("MASTER_KEY must be base64 encoded 32 bytes")
+	}
+	if v, ok := lookup("TZ"); ok {
+		name, err := businesstime.Normalize(v)
+		if err != nil {
+			return c, errors.New("TZ must be an IANA timezone region name")
+		}
+		c.Timezone, c.TimezoneSet = name, true
 	}
 	if s := os.Getenv("ALLOW_PRIVATE_UPSTREAMS"); s != "" {
 		c.AllowPrivateUpstreams, e = strconv.ParseBool(s)
@@ -289,6 +303,9 @@ func (c Config) Validate() error {
 	}
 	if c.XrayReconcileIntervalSeconds < 5 || c.XrayReconcileIntervalSeconds > 3600 {
 		return errors.New("XRAY_RECONCILE_INTERVAL_SECONDS must be between 5 and 3600")
+	}
+	if _, e := businesstime.Normalize(c.Timezone); e != nil {
+		return errors.New("TZ must be an IANA timezone region name")
 	}
 	return nil
 }

@@ -92,6 +92,7 @@
 - 每个 KPI MUST 提供与昨日同时段、前一等长窗口或近 7 日均值的比较；基线无数据时 MUST 显示占位符，MUST NOT 显示 0% 或伪造增长。
 - 未知成本 MUST 显示为“—”并附未知请求计数，MUST NOT 折算为 0；未知延迟或 TTFT 同理。
 - 时间范围 MUST 支持今日、昨日、滚动 24 小时；切换范围 MUST 同步所有 KPI 与活动图。
+- 今日与昨日 MUST 按部署业务时区的本地午夜切分；滚动 24 小时 MUST 是相对当前时刻的窗口。`live.summary` MUST 返回生效的 IANA `timezone`，前端 MUST NOT 自行计算日界。
 - 费用与 Token KPI MUST 提供构成 tooltip：缓存读、缓存写、文本输入、文本输出、推理、音频与按模型构成；tooltip 的未知值 MUST 与主读数一致。
 - Inputs: `/api/overview` 口径的聚合、60 秒滚动窗口、基线窗口。
 - Outputs: 可核对的首屏 KPI 与比较值。

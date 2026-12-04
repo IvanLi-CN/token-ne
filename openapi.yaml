@@ -315,6 +315,60 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/settings/general:
+    get:
+      tags: [settings]
+      summary: 读取常规设置
+      operationId: getGeneralSettings
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 业务时区与生效来源
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneralSettings"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    put:
+      tags: [settings]
+      summary: 更新业务时区
+      operationId: updateGeneralSettings
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GeneralSettingsUpdate"
+      responses:
+        "200":
+          description: 更新后的业务时区
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneralSettings"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/version:
     get:
       tags: [system]
@@ -3457,6 +3511,7 @@ paths:
         - $ref: "#/components/parameters/Source"
         - name: interval
           in: query
+          description: 5m/1h 为 UTC 对齐的滚动桶；1d 按生效业务时区的本地日界分桶，DST 日为 23 或 25 小时。
           schema:
             type: string
             enum: [5m, 1h, 1d]
@@ -4481,6 +4536,26 @@ components:
         bound_at:
           type: string
           format: date-time
+    GeneralSettings:
+      type: object
+      required: [timezone, effective_source]
+      properties:
+        timezone:
+          type: string
+          description: 生效的业务时区 IANA 名称
+        effective_source:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [database, environment, default]
+    GeneralSettingsUpdate:
+      type: object
+      required: [timezone]
+      properties:
+        timezone:
+          type: string
+          description: IANA 地区名，例如 Asia/Shanghai
+
     AuthSettings:
       type: object
       required: [revision, oidc_enabled, issuer_url, client_id, scopes, binding, local_login_enabled, session_ttl_hours, client_secret_configured, effective_source]

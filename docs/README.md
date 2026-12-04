@@ -73,3 +73,4 @@
 - [ADR 0033：功能生命周期、类型化控件与实验性开关](./adr/0033-feature-lifecycle-and-typed-controls.md)
 - [ADR 0034：价格重算用修订比对判定陈旧，不引入逐行价格版本](./adr/0034-price-revision-comparison.md)
 - [ADR 0035：模型归属更正原地改写事件并保留单表审计](./adr/0035-audited-model-attribution-correction.md)
+- [ADR 0036：业务时区——KPI 日界、计划任务与进程时区](./adr/0036-business-timezone.md)

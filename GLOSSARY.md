@@ -32,6 +32,14 @@ _Avoid_: Account mapping, user sync
 由管理员在控制面 Web 中修改、持久化并立即生效的运行时配置；与环境变量提供的部署默认值相区分。
 _Avoid_: Environment config, config file
 
+**Business timezone** (业务时区):
+部署级唯一、决定 **KPI day boundary** 与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
+_Avoid_: User timezone, server timezone, local time
+
+**KPI day boundary** (KPI 日界):
+业务时区的本地 00:00；**Live view** 的今日与昨日窗口按该边界切分，滚动 24 小时不使用该边界。
+_Avoid_: UTC day, 浏览器午夜
+
 **Feature** (功能):
 一个产品能力，有代码实现、稳定 key 和生命周期（`standard` 或 `experimental`）；不是开发阶段、部署阶段、API 兼容模式或流量比例。
 _Avoid_: Phase switch, release gate, migration flag

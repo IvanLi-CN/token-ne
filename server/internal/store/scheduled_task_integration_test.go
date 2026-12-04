@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/google/uuid"
 )
 
@@ -45,7 +46,7 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 	if task.Key != key || task.NextRunAt == nil {
 		t.Fatalf("global task: %+v", task)
 	}
-	updated, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", f.audit)
+	updated, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", "UTC", f.audit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 	if err := f.store.RenewScheduledTaskLease(f.ctx, key, time.Minute, *claimed.LastStartedAt); err != nil {
 		t.Fatal(err)
 	}
-	duringRun, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 4 * * *", f.audit)
+	duringRun, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 4 * * *", "UTC", f.audit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +184,7 @@ func TestScheduledTaskFailureUsesRetryAfterEditIntegration(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim: %+v %v %v", claimed, ok, err)
 	}
-	if _, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", f.audit); err != nil {
+	if _, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", "UTC", f.audit); err != nil {
 		t.Fatal(err)
 	}
 	retry := time.Now().Add(2 * time.Minute).Truncate(time.Microsecond)
@@ -207,4 +208,71 @@ func restoreScheduledTask(t *testing.T, f *egressFixture, key string, orig Sched
 		_, _ = f.store.Pool.Exec(ctx, `update scheduled_tasks set cron_expression=$2,interval_seconds=$3,enabled=$4,next_run_at=$5,lease_until=$6,last_started_at=$7,last_finished_at=$8,last_status=$9,last_error=$10,consecutive_failures=$11,updated_at=now() where key=$1`,
 			key, orig.CronExpression, orig.IntervalSeconds, orig.Enabled, orig.NextRunAt, orig.LeaseUntil, orig.LastStartedAt, orig.LastFinishedAt, orig.LastStatus, orig.LastError, orig.ConsecutiveFailures)
 	})
+}
+
+// Saving the business timezone re-anchors every enabled cron task in the same
+// transaction; a disabled task keeps its null next run.
+func TestSetBusinessTimezoneReanchorsTasksIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	key := ProxySubscriptionTaskKey()
+	task, err := f.store.ScheduledTask(f.ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreScheduledTask(t, f, key, task)
+	var previous string
+	hadPrevious := true
+	if err := f.store.Pool.QueryRow(f.ctx, `select value #>> '{}' from system_state where key=$1`, businesstime.Key).Scan(&previous); err != nil {
+		hadPrevious = false
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if hadPrevious {
+			_, _ = f.store.Pool.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::text))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, businesstime.Key, previous)
+			return
+		}
+		_, _ = f.store.Pool.Exec(ctx, `delete from system_state where key=$1`, businesstime.Key)
+	})
+	if _, err := f.store.Pool.Exec(f.ctx, `update scheduled_tasks set enabled=true where key=$1`, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", "UTC", f.audit); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetBusinessTimezone(f.ctx, "Asia/Shanghai", f.audit); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.store.ScheduledTask(f.ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NextRunAt == nil {
+		t.Fatal("enabled task lost its next run")
+	}
+	local := got.NextRunAt.In(loc)
+	if local.Hour() != 3 || local.Minute() != 0 {
+		t.Fatalf("next run = %s, want local 03:00", local)
+	}
+	if got.IntervalSeconds != 86400 {
+		t.Fatalf("interval = %d, want 86400", got.IntervalSeconds)
+	}
+	if _, err := f.store.Pool.Exec(f.ctx, `update scheduled_tasks set enabled=false,next_run_at=null where key=$1`, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetBusinessTimezone(f.ctx, "Europe/Berlin", f.audit); err != nil {
+		t.Fatal(err)
+	}
+	disabled, err := f.store.ScheduledTask(f.ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disabled.NextRunAt != nil {
+		t.Fatalf("disabled task gained a next run: %s", disabled.NextRunAt)
+	}
 }

@@ -27,13 +27,19 @@ import (
 func testAPI(t *testing.T) (http.Handler, *fakeRepo, config.Config, *http.Cookie) {
 	t.Helper()
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32), AllowPrivateUpstreams: true, LocalLoginEnabled: true, SessionTTLHours: 720, OIDCScopes: []string{"openid", "profile", "email"}, StreamUsageInjection: true}
+	h, f, cookie := testAPIWithConfig(t, cfg)
+	return h, f, cfg, cookie
+}
+
+func testAPIWithConfig(t *testing.T, cfg config.Config) (http.Handler, *fakeRepo, *http.Cookie) {
+	t.Helper()
 	hash, e := auth.HashPassword("password")
 	if e != nil {
 		t.Fatal(e)
 	}
 	f := &fakeRepo{admin: store.Admin{ID: uuid.NewString(), Username: "admin", PasswordHash: hash, SessionVersion: 1}, models: map[string]store.Model{}, upstreams: map[string]store.Upstream{}, keys: map[string]store.Key{}, audits: []store.Audit{}}
 	token, _ := auth.EncodeSession([]byte(cfg.SessionSecret), auth.Session{AdminID: f.admin.ID, Expires: time.Now().Add(time.Hour).Unix(), Version: 1})
-	return NewRouter(cfg, f), f, cfg, &http.Cookie{Name: auth.CookieName, Value: token}
+	return NewRouter(cfg, f), f, &http.Cookie{Name: auth.CookieName, Value: token}
 }
 
 func TestUsageIngestContract(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
 	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
@@ -64,6 +65,7 @@ type Store interface {
 	StartScheduledTaskRun(context.Context, string, string) (store.ScheduledTaskRun, error)
 	FinishScheduledTaskRun(context.Context, string, string, any, *string) error
 	CleanupScheduledTaskRuns(context.Context, time.Time) error
+	BusinessTimezone(context.Context) (string, bool, error)
 }
 
 // Service owns subscription fetching and diff application.
@@ -72,6 +74,10 @@ type Service struct {
 	MasterKey    []byte
 	AllowPrivate bool
 	Metrics      *metrics.Registry
+	// Timezone and TimezoneSet are the deployment default business timezone;
+	// a stored setting overrides them when resolving cron wall-clock times.
+	Timezone    string
+	TimezoneSet bool
 }
 
 // RefreshResult is one refresh attempt and its diff summary.
@@ -119,7 +125,7 @@ func (s *Service) refresh(ctx context.Context, sub store.ProxySubscription, trig
 	if err != nil {
 		next := task.NextRunAt
 		if trigger == "scheduled" {
-			next = s.nextRun(task, trigger, false, time.Now())
+			next = s.nextRun(ctx, task, trigger, false, time.Now())
 		}
 		message := "scheduled task run could not be started"
 		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
@@ -131,7 +137,7 @@ func (s *Service) refresh(ctx context.Context, sub store.ProxySubscription, trig
 	// already-due slot still belongs to the batch refresh for other subscriptions.
 	next := task.NextRunAt
 	if trigger == "scheduled" {
-		next = s.nextRun(task, trigger, success, time.Now())
+		next = s.nextRun(ctx, task, trigger, success, time.Now())
 	}
 	var lastError *string
 	if refreshErr != nil {
@@ -166,7 +172,7 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 	taskKey := store.ProxySubscriptionTaskKey()
 	run, err := s.Store.StartScheduledTaskRun(ctx, taskKey, trigger)
 	if err != nil {
-		next := s.nextRun(task, trigger, false, time.Now())
+		next := s.nextRun(ctx, task, trigger, false, time.Now())
 		message := "scheduled task run could not be started"
 		_ = s.finishTask(ctx, taskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
 		return RefreshResult{}, err
@@ -175,7 +181,7 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 	if err != nil {
 		message := "subscriptions are unavailable"
 		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
-		_ = s.finishTask(ctx, taskKey, false, &message, s.nextRun(task, trigger, false, time.Now()), task.LastStartedAt, trigger != "scheduled", audit)
+		_ = s.finishTask(ctx, taskKey, false, &message, s.nextRun(ctx, task, trigger, false, time.Now()), task.LastStartedAt, trigger != "scheduled", audit)
 		run.Status = "failed"
 		run.Error = &message
 		return RefreshResult{Run: run}, err
@@ -228,7 +234,7 @@ func (s *Service) refreshAll(ctx context.Context, trigger string, audit store.Au
 	}
 	now := time.Now()
 	success := failed == 0 && !interrupted
-	next := s.nextRun(task, trigger, success, now)
+	next := s.nextRun(ctx, task, trigger, success, now)
 	summary := map[string]any{
 		"mode":          "all",
 		"subscriptions": total,
@@ -268,7 +274,7 @@ func (s *Service) claim(ctx context.Context, claimed bool, claimedTask store.Sch
 	return task, nil
 }
 
-func (s *Service) nextRun(task store.ScheduledTask, trigger string, success bool, now time.Time) *time.Time {
+func (s *Service) nextRun(ctx context.Context, task store.ScheduledTask, trigger string, success bool, now time.Time) *time.Time {
 	if !task.Enabled {
 		return nil
 	}
@@ -277,12 +283,23 @@ func (s *Service) nextRun(task store.ScheduledTask, trigger string, success bool
 			value := now.Add(backoff(task.ConsecutiveFailures, time.Duration(task.IntervalSeconds)*time.Second))
 			return &value
 		}
-		return nextScheduled(task, now)
+		return s.nextScheduled(ctx, task, now)
 	}
 	if task.NextRunAt != nil && task.NextRunAt.After(now) {
 		return task.NextRunAt
 	}
-	return nextScheduled(task, now)
+	return s.nextScheduled(ctx, task, now)
+}
+
+// zone resolves the business timezone. A settings read failure keeps the
+// refresh on UTC rather than failing a completed run: the schedule phase is
+// corrected by the next settings save, which recomputes every task.
+func (s *Service) zone(ctx context.Context) *time.Location {
+	projection, err := businesstime.Resolve(ctx, s.Store, s.Timezone, s.TimezoneSet)
+	if err != nil {
+		return time.UTC
+	}
+	return projection.Location
 }
 
 func fetchFailureClass(class string) bool {
@@ -561,8 +578,8 @@ func jitter(intervalSeconds int) time.Duration {
 	return base + time.Duration(time.Now().UnixNano()%spread)
 }
 
-func nextScheduled(task store.ScheduledTask, now time.Time) *time.Time {
-	if value, err := schedule.Next(task.CronExpression, now); err == nil && !value.IsZero() {
+func (s *Service) nextScheduled(ctx context.Context, task store.ScheduledTask, now time.Time) *time.Time {
+	if value, err := schedule.Next(task.CronExpression, now, s.zone(ctx)); err == nil && !value.IsZero() {
 		return &value
 	}
 	value := now.Add(jitter(task.IntervalSeconds))

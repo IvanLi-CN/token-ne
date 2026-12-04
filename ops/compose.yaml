@@ -63,6 +63,7 @@ services:
         condition: service_started
         required: false
     environment:
+      TZ: ${TZ:-UTC}
       DATABASE_URL: postgres://token_ne:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the deployment environment}@postgres:5432/token_ne?sslmode=disable
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in the deployment environment}
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}

@@ -35,6 +35,7 @@ Caddy 管理面仅监听 `/run/caddy/admin.sock`，通过卷与 API 共享，不
 | `OIDC_CA_FILE` | 可选，API 访问私有 CA 的 Authelia 时使用的容器内 CA 文件路径；不写入数据库 |
 | `AUTH_LOCAL_LOGIN_ENABLED` | 可选，默认 `true`；关闭前必须有 OIDC 绑定 |
 | `AUTH_SESSION_TTL_HOURS` | 可选，默认 `720`（30 天），范围 1–2160 |
+| `TZ` | 可选，IANA 地区名，默认 `UTC`；业务时区的部署默认值，同时设置容器进程时区。系统 → 设置中的业务时区写入 `system_state` 并优先于此变量。业务代码只把 `TZ` 当作业务时区回退值，不读取 `time.Local` |
 | `MASTER_KEY` | 必需，base64 编码的 32 字节 AES 主密钥；独立备份 |
 | `CORE_CONTROL_TOKEN` | 必需，控制面与核心共享的独立随机内部令牌 |
 | `CORE_CACHE_KEY` | 必需，核心配置缓存加密密钥；独立生成并安全保存 |
