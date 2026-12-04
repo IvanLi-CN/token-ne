@@ -1,0 +1,155 @@
+//! Request setup: observation facts, deadline, endpoint and attempt budget.
+
+use super::ForwardRequest;
+use crate::{
+    config::{Config, Model, ValidationOptions},
+    proxy::{
+        body::ProxyBody,
+        commit::{ForwardingFacts, Observation, Outcome},
+        routing::{self, Candidate},
+    },
+};
+use axum::http::request::Parts;
+use std::{iter::Peekable, time::Duration, vec::IntoIter};
+use tokio::time::Instant;
+
+pub(super) struct Session<'a> {
+    pub(super) parts: Parts,
+    pub(super) body: ProxyBody,
+    pub(super) config: &'a Config,
+    pub(super) options: &'a ValidationOptions,
+    pub(super) model: &'a Model,
+    pub(super) deadline: Instant,
+    pub(super) endpoint: routing::Endpoint,
+    pub(super) opt_out: bool,
+    pub(super) image: bool,
+    pub(super) candidates: Peekable<IntoIter<Candidate<'a>>>,
+}
+
+impl<'a> Session<'a> {
+    pub(super) fn setup(request: ForwardRequest<'a>) -> (Self, Observation) {
+        let ForwardRequest {
+            parts,
+            body,
+            config,
+            options,
+            model,
+            key_id,
+            candidates,
+            started,
+            observer,
+            prompt_cache_key,
+            affinity,
+            affinity_eligible,
+            live,
+            image,
+        } = request;
+        let request_id = parts
+            .headers
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        let path = parts.uri.path();
+        let affinity_source = affinity
+            .as_ref()
+            .map(|selection| selection.source)
+            .or_else(|| {
+                (affinity_eligible && !config.features.conversation_affinity)
+                    .then_some(crate::affinity::Source::Disabled)
+            });
+        let affinity_target = affinity
+            .as_ref()
+            .and_then(|selection| selection.target_upstream_id.clone());
+        let hard_affinity = affinity.as_ref().is_some_and(|selection| selection.hard);
+        let observation = Observation {
+            facts: ForwardingFacts {
+                request_id: request_id.to_owned(),
+                downstream_key_id: key_id.to_owned(),
+                prompt_cache_key,
+                endpoint: path.to_owned(),
+                requested_model: body.model().to_owned(),
+                resolved_model: Some(model.model_id.clone()),
+                upstream_id: None,
+                egress_proxy_id: None,
+                upstream_model: None,
+                stream: body.stream(),
+                attempts: 0,
+                status: None,
+                status_rewritten_from: None,
+                request_bytes: body.len(),
+                request_bytes_decoded: Some(body.decoded_len() as u64),
+                request_bytes_upstream: None,
+                request_content_encoding_downstream: Some(body.encoding.as_str().to_owned()),
+                request_content_encoding_upstream: None,
+                request_compression_algorithm: None,
+                request_compression_mode: None,
+                request_compression_level: None,
+                request_body_rewritten: None,
+                response_bytes: 0,
+                affinity_epoch: affinity.as_ref().map(|selection| selection.epoch),
+                affinity_generation: affinity
+                    .as_ref()
+                    .and_then(|selection| selection.exact_generation),
+                affinity_source,
+                affinity_upstream_id: affinity_target,
+                response_bytes_upstream: None,
+                response_bytes_decoded: None,
+                response_content_encoding_upstream: None,
+                response_content_encoding_downstream: None,
+                response_compression_mode: None,
+                attempt_ttfb: None,
+                attempt_duration: None,
+                ttft: None,
+                duration: Duration::ZERO,
+                usage: None,
+                conversion: None,
+                outcome: Outcome::Success,
+                error_class: None,
+                error_code: None,
+                error_message: None,
+            },
+            started,
+            attempt_started: None,
+            observer,
+            live: Some(live),
+        };
+        let deadline = started + Duration::from_millis(config.limits.request_max_duration_ms);
+        let endpoint = routing::Endpoint::of(path);
+        let opt_out = parts
+            .headers
+            .get("x-token-ne-no-status-rewrite")
+            .is_some_and(|value| value == "1");
+        let mut seen_upstreams: Vec<&str> = Vec::new();
+        // 生图请求只允许一次上游尝试；人工 fallback/manual_seed 同样是硬约束。
+        let attempts = if image || hard_affinity {
+            1
+        } else {
+            config.retry.max_attempts.min(3) as usize
+        };
+        let candidates = candidates
+            .into_iter()
+            .filter(|candidate: &Candidate<'_>| {
+                if seen_upstreams.contains(&candidate.upstream.id.as_str()) {
+                    false
+                } else {
+                    seen_upstreams.push(&candidate.upstream.id);
+                    true
+                }
+            })
+            .take(attempts)
+            .collect::<Vec<_>>();
+        let session = Session {
+            parts,
+            body,
+            config,
+            options,
+            model,
+            deadline,
+            endpoint,
+            opt_out,
+            image,
+            candidates: candidates.into_iter().peekable(),
+        };
+        (session, observation)
+    }
+}

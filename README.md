@@ -41,6 +41,11 @@ cd ../server && go test ./...
 cd ../web && bun install && bun run build
 ```
 
+```bash
+make hooks   # install the shared .githooks (staged checks + pre-push lint)
+make lint    # run the same Rust, Go, and Web gates as CI
+```
+
 `ops/compose.yaml` is the Phase 1 deployment skeleton. It expects an external TLS reverse proxy in front of Caddy; see [`docs/architecture.md`](./docs/architecture.md).
 
 ## Non-goals (phase 1)

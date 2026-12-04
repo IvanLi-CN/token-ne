@@ -1,0 +1,155 @@
+//! Failure settlement and response commit.
+
+use super::{mark_affinity_retry, retry_at, setup::Session, terminal_failure};
+use crate::{
+    config::ErrorClass,
+    live::Phase,
+    proxy::{
+        attempt::{Failure, UpstreamResponse},
+        commit::{self, Committed, Gate, Kind, Observation},
+        conversion::Direction,
+    },
+};
+use axum::{
+    http::{HeaderValue, header},
+    response::Response,
+};
+use tokio::time::{Instant, sleep_until};
+
+/// 收尾顺序：重试下一候选、直接结束、或继续交给提交阶段。
+pub(super) enum AfterFailure {
+    Retry,
+    Respond(Response),
+    Commit,
+}
+
+/// 提交阶段结果：重试、直接结束、或交出可提交的响应体。
+pub(super) enum Delivery {
+    Retry,
+    Respond(Response),
+    Ready(Box<Committed>),
+}
+
+impl<'a> Session<'a> {
+    /// 重试条件成立时标记亲和性并返回应等待到的时刻。
+    fn retry_schedule(
+        &mut self,
+        failure: &Failure,
+        retry_after: Option<&HeaderValue>,
+        status: Option<u16>,
+        observation: &mut Observation,
+    ) -> Option<Instant> {
+        if self.image || !failure.retry || self.candidates.peek().is_none() {
+            return None;
+        }
+        let at = retry_at(
+            &self.config.retry,
+            observation.facts.attempts,
+            retry_after,
+            self.deadline,
+        )?;
+        mark_affinity_retry(observation, status);
+        Some(at)
+    }
+
+    pub(super) async fn after_failure(
+        &mut self,
+        failure: &Failure,
+        upstream: &mut Option<UpstreamResponse>,
+        observation: &mut Observation,
+    ) -> AfterFailure {
+        let status = upstream.as_ref().map(|response| response.status);
+        let retry_after = upstream
+            .as_ref()
+            .and_then(|response| response.headers.get(header::RETRY_AFTER))
+            .cloned();
+        let schedule = self.retry_schedule(
+            failure,
+            retry_after.as_ref(),
+            status.map(|status| status.as_u16()),
+            observation,
+        );
+        if let Some(at) = schedule {
+            *upstream = None;
+            sleep_until(at).await;
+            return AfterFailure::Retry;
+        }
+        if let Some(response) = terminal_failure(
+            failure,
+            status,
+            retry_after.as_ref(),
+            self.config,
+            self.opt_out,
+            observation,
+        ) {
+            return AfterFailure::Respond(response);
+        }
+        AfterFailure::Commit
+    }
+
+    pub(super) async fn deliver(
+        &mut self,
+        received: UpstreamResponse,
+        conversion: Option<Direction>,
+        observation: &mut Observation,
+    ) -> Delivery {
+        let status = received.status;
+        let retry_after = received.headers.get(header::RETRY_AFTER).cloned();
+        let normalize = status.is_client_error();
+        let kind = match conversion {
+            Some(Direction::ResponsesToChat) => Kind::Chat,
+            Some(Direction::ChatToResponses) => Kind::Responses,
+            None => Kind::of(self.parts.uri.path()),
+        };
+        let scan_stream = self.body.stream() && status.is_success() && kind != Kind::Embeddings;
+        if !status.is_success() {
+            observation.fail(ErrorClass::UpstreamHttpError);
+        }
+        match commit::gate(
+            received,
+            observation,
+            &self.config.limits,
+            scan_stream,
+            normalize,
+            kind,
+            &self.parts.headers,
+            conversion,
+        )
+        .await
+        {
+            Gate::Ready(ready) => {
+                observation.facts.status = Some(status.as_u16());
+                observation.live_update(|record| record.phase = Phase::Responding);
+                Delivery::Ready(ready)
+            }
+            Gate::Failed(failure) => {
+                // The HTTP status already consumed the retry decision for a non-2xx attempt.
+                let schedule = if status.is_success() {
+                    self.retry_schedule(
+                        &failure,
+                        retry_after.as_ref(),
+                        Some(status.as_u16()),
+                        observation,
+                    )
+                } else {
+                    None
+                };
+                if let Some(at) = schedule {
+                    sleep_until(at).await;
+                    return Delivery::Retry;
+                }
+                Delivery::Respond(
+                    terminal_failure(
+                        &failure,
+                        Some(status),
+                        retry_after.as_ref(),
+                        self.config,
+                        self.opt_out,
+                        observation,
+                    )
+                    .expect("gate failures always have a synthetic response"),
+                )
+            }
+        }
+    }
+}

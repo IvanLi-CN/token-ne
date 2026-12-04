@@ -293,6 +293,33 @@ func (r *Runtime) autoPrune(ctx context.Context) error {
 	if !cfg.enabled || r.Docker == nil {
 		return nil
 	}
+	if e := r.rearmPruning(ctx); e != nil {
+		return e
+	}
+	candidates, e := r.pruneCandidates(ctx)
+	if e != nil {
+		return e
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	byInstance, e := r.pruneContainers(ctx)
+	if e != nil {
+		return e
+	}
+	now := time.Now().UTC()
+	var failures []error
+	for _, c := range candidates {
+		if e := r.pruneOne(ctx, c, byInstance, now, cfg); e != nil {
+			failures = append(failures, e)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// rearmPruning repairs the bookkeeping an interrupted prune pass may have left
+// behind before candidates are read.
+func (r *Runtime) rearmPruning(ctx context.Context) error {
 	// A crash between claiming an instance and deleting its directory leaves it
 	// in `pruning`. Both deletions are idempotent, so re-arm it; rows touched by a
 	// concurrent pass are younger than the window and stay claimed.
@@ -304,16 +331,14 @@ func (r *Runtime) autoPrune(ctx context.Context) error {
 	if _, e := r.database().Exec(ctx, `update core_instances set stopped_at=updated_at where state='stopped' and stopped_at is null`); e != nil {
 		return e
 	}
-	candidates, e := r.pruneCandidates(ctx)
-	if e != nil {
-		return e
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
+	return nil
+}
+
+// pruneContainers indexes this project's core containers by instance id.
+func (r *Runtime) pruneContainers(ctx context.Context) (map[string]Container, error) {
 	containers, e := r.Docker.List(ctx)
 	if e != nil {
-		return e
+		return nil, e
 	}
 	byInstance := map[string]Container{}
 	for _, container := range containers {
@@ -328,90 +353,101 @@ func (r *Runtime) autoPrune(ctx context.Context) error {
 			byInstance[id] = container
 		}
 	}
-	now := time.Now().UTC()
+	return byInstance, nil
+}
+
+// pruneOne applies the automatic cleanup policy to one candidate. Each mutation
+// is reported as an error so one failure cannot stop the rest of the pass.
+func (r *Runtime) pruneOne(ctx context.Context, c pruneCandidate, byInstance map[string]Container, now time.Time, cfg pruneConfig) error {
+	if c.State == "draining" {
+		return r.pruneDrainingCandidate(ctx, c, byInstance, now, cfg)
+	}
+	// cleanup_blocked counts from the instance stop, not from the retiring
+	// deployment's completion, so it applies before and independently of the
+	// deletion gate. A blocked instance keeps its container and state
+	// directory, stops automatic retries, and leaves the candidate path here.
+	if !hasZeroProof(c) && c.StoppedAt != nil && now.Sub(*c.StoppedAt) >= cfg.maxAge {
+		return r.blockCleanup(ctx, c, now, cfg)
+	}
+	reason := pruneEligibility(c, byInstance, now, cfg)
 	var failures []error
-	for _, c := range candidates {
-		// A replay in progress is bounded by the same cleanup max age: an
-		// instance whose spool never reaches zero must not stay in drain forever.
-		if c.State == "draining" {
-			if c.StoppedAt != nil && now.Sub(*c.StoppedAt) < cfg.maxAge && c.BlockedAt == nil {
-				if now.Add(pruneReplayMinWindow).After(c.StoppedAt.Add(cfg.maxAge)) {
-					// The max-age bound stops this replay before it can observe zero;
-					// restarting the container would only churn it.
-					continue
-				}
-				// A replay core that died before proving zero is restarted, so a
-				// crash cannot stall the instance until the cleanup max age.
-				if container, ok := byInstance[c.ID]; ok && container.State != "running" {
-					if e := r.Docker.Start(ctx, container.ID); e != nil {
-						failures = append(failures, e)
-					}
-				}
-				continue
-			}
-			if e := r.stopReplay(ctx, c); e != nil {
-				failures = append(failures, e)
-			}
-			if c.BlockedAt == nil {
-				if e := r.blockCleanup(ctx, c, now, cfg); e != nil {
-					failures = append(failures, e)
-				}
-			}
-			continue
+	// A fixed label set must not leave the alert marker behind, or a later
+	// incompleteness would go unreported.
+	if reason != pruneReasonLabels && c.LifecycleError != nil && *c.LifecycleError == pruneLabelsError {
+		if _, e := r.database().Exec(ctx, `update core_instances set lifecycle_error=null,updated_at=now() where id=$1`, c.ID); e != nil {
+			failures = append(failures, e)
 		}
-		// cleanup_blocked counts from the instance stop, not from the retiring
-		// deployment's completion, so it applies before and independently of the
-		// deletion gate. A blocked instance keeps its container and state
-		// directory, stops automatic retries, and leaves the candidate path here.
-		if !hasZeroProof(c) && c.StoppedAt != nil && now.Sub(*c.StoppedAt) >= cfg.maxAge {
-			if e := r.blockCleanup(ctx, c, now, cfg); e != nil {
-				failures = append(failures, e)
-			}
-			continue
+	}
+	var e error
+	switch reason {
+	case pruneReasonNone:
+		e = r.destroyInstance(ctx, "system", c, now, true)
+	case pruneReasonLabels:
+		e = r.reportIncompleteLabels(ctx, c)
+	case pruneReasonSpool:
+		e = r.replaySpoolCandidate(ctx, c, now, cfg)
+	}
+	if e != nil {
+		failures = append(failures, e)
+	}
+	return errors.Join(failures...)
+}
+
+// pruneDrainingCandidate keeps a replay alive while it still has max-age
+// headroom, and otherwise stops it and records the cleanup block.
+func (r *Runtime) pruneDrainingCandidate(ctx context.Context, c pruneCandidate, byInstance map[string]Container, now time.Time, cfg pruneConfig) error {
+	// A replay in progress is bounded by the same cleanup max age: an
+	// instance whose spool never reaches zero must not stay in drain forever.
+	if c.StoppedAt != nil && now.Sub(*c.StoppedAt) < cfg.maxAge && c.BlockedAt == nil {
+		if now.Add(pruneReplayMinWindow).After(c.StoppedAt.Add(cfg.maxAge)) {
+			// The max-age bound stops this replay before it can observe zero;
+			// restarting the container would only churn it.
+			return nil
 		}
-		reason := pruneEligibility(c, byInstance, now, cfg)
-		// A fixed label set must not leave the alert marker behind, or a later
-		// incompleteness would go unreported.
-		if reason != pruneReasonLabels && c.LifecycleError != nil && *c.LifecycleError == pruneLabelsError {
-			if _, e := r.database().Exec(ctx, `update core_instances set lifecycle_error=null,updated_at=now() where id=$1`, c.ID); e != nil {
-				failures = append(failures, e)
-			}
+		// A replay core that died before proving zero is restarted, so a
+		// crash cannot stall the instance until the cleanup max age.
+		if container, ok := byInstance[c.ID]; ok && container.State != "running" {
+			return r.Docker.Start(ctx, container.ID)
 		}
-		switch reason {
-		case pruneReasonNone:
-			if e := r.destroyInstance(ctx, "system", c, now, true); e != nil {
-				failures = append(failures, e)
-			}
-		case pruneReasonLabels:
-			if e := r.reportIncompleteLabels(ctx, c); e != nil {
-				failures = append(failures, e)
-			}
-		case pruneReasonSpool:
-			// The contract never destroys on a nonzero or missing observation: the
-			// instance is restarted as a compatible core so it rescans and replays
-			// its spool, then re-enters the candidate set once stopped. Replay waits
-			// for the retirement deployment to finish: reviving an instance the
-			// deployment still tracks as retiring would make its drain step wait
-			// again.
-			if c.Deployment == nil {
-				// A legacy Compose core has no compatible core to replay against.
-				continue
-			}
-			if c.RetiringState == nil || *c.RetiringState != "completed" {
-				continue
-			}
-			// A replay is bounded by the cleanup max age. Starting one that cannot
-			// reach a zero observation inside that window only restarts a container
-			// that will be stopped and blocked moments later.
-			if c.StoppedAt != nil && now.Add(pruneReplayMinWindow).After(c.StoppedAt.Add(cfg.maxAge)) {
-				continue
-			}
-			if e := r.replayRetired(ctx, c); e != nil {
-				failures = append(failures, e)
-			}
+		return nil
+	}
+	var failures []error
+	if e := r.stopReplay(ctx, c); e != nil {
+		failures = append(failures, e)
+	}
+	if c.BlockedAt == nil {
+		if e := r.blockCleanup(ctx, c, now, cfg); e != nil {
+			failures = append(failures, e)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// replaySpoolCandidate restarts a stopped instance whose spool never proved
+// zero so a compatible core rescans it. The replay waits for the retirement
+// deployment to finish and is skipped when the cleanup max age leaves less than
+// pruneReplayMinWindow of headroom.
+func (r *Runtime) replaySpoolCandidate(ctx context.Context, c pruneCandidate, now time.Time, cfg pruneConfig) error {
+	// The contract never destroys on a nonzero or missing observation: the
+	// instance is restarted as a compatible core so it rescans and replays
+	// its spool, then re-enters the candidate set once stopped. Replay waits
+	// for the retirement deployment to finish: reviving an instance the
+	// deployment still tracks as retiring would make its drain step wait
+	// again.
+	if c.Deployment == nil {
+		// A legacy Compose core has no compatible core to replay against.
+		return nil
+	}
+	if c.RetiringState == nil || *c.RetiringState != "completed" {
+		return nil
+	}
+	// A replay is bounded by the cleanup max age. Starting one that cannot
+	// reach a zero observation inside that window only restarts a container
+	// that will be stopped and blocked moments later.
+	if c.StoppedAt != nil && now.Add(pruneReplayMinWindow).After(c.StoppedAt.Add(cfg.maxAge)) {
+		return nil
+	}
+	return r.replayRetired(ctx, c)
 }
 
 // hasZeroProof reports whether the durable column holds a proof that post-dates

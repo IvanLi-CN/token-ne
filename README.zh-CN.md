@@ -41,6 +41,11 @@ cd ../server && go test ./...
 cd ../web && bun install && bun run build
 ```
 
+```bash
+make hooks   # 安装共享 .githooks（暂存检查 + pre-push lint）
+make lint    # 执行与 CI 一致的 Rust、Go、Web 门禁
+```
+
 `ops/compose.yaml` 是第一期的部署骨架。默认由宿主外部 TLS 反向代理连接 Caddy，细节见[`docs/architecture.md`](./docs/architecture.md)。
 
 ## 非目标（第一期）

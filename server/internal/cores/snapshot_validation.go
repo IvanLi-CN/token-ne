@@ -115,14 +115,49 @@ func ValidateSnapshot(body []byte) error {
 	if envelope.Schema == 1 {
 		return validateSchemaOneEnvelope(envelope)
 	}
-	// Unknown fields are rejected first: a misspelled routing field must not
-	// become a silent no-op in a newer core.
+	if err := validateSchemaTwoFields(envelope); err != nil {
+		return err
+	}
+	if err := requireRoutingFeatures(envelope); err != nil {
+		return err
+	}
+	routes, err := decodeObjects[snapshotRoute](envelope.ModelRoutes, "model_routes", "invalid route object", "invalid route field type")
+	if err != nil {
+		return err
+	}
+	policies, err := decodeObjects[snapshotPolicy](envelope.UpstreamPolicies, "upstream_policies", "invalid policy object", "invalid policy field type")
+	if err != nil {
+		return err
+	}
+	models, upstreams, err := collectReferences(envelope)
+	if err != nil {
+		return err
+	}
+	if err := validateEgress(envelope); err != nil {
+		return err
+	}
+	if err := validateSnapshotCompression(envelope); err != nil {
+		return err
+	}
+	if err := validateProtocols(envelope); err != nil {
+		return err
+	}
+	if err := validatePolicyRules(policies, upstreams); err != nil {
+		return err
+	}
+	return validateRouteRules(routes, models, upstreams)
+}
+
+// validateSchemaTwoFields rejects the fields a schema 2 reader would ignore or
+// misread: unknown keys in the closed sets and wire enums that cannot be
+// resolved later. Unknown fields are rejected first so a misspelled routing
+// field does not become a silent no-op, and enum checks run before the feature
+// gate so a combined violation reports the path the core's schema pass reports.
+func validateSchemaTwoFields(envelope snapshotEnvelope) error {
 	for i, item := range envelope.ModelRoutes {
 		if field, ok := firstUnknownField(item, routeFieldSet); ok {
 			return snapshotReject(fmt.Sprintf("model_routes[%d].%s", i, field), "unknown route field")
 		}
-		// Enum checks run before the feature gate so a combined violation reports
-		// the same field path the core's schema pass reports.
 		if raw, ok := item["match_type"]; ok {
 			var matchType string
 			if json.Unmarshal(raw, &matchType) != nil || (matchType != "exact" && matchType != "glob") {
@@ -153,9 +188,12 @@ func ValidateSnapshot(body []byte) error {
 			return snapshotReject(fmt.Sprintf("egress_proxies[%d].%s", i, field), "unknown egress proxy field")
 		}
 	}
+	return nil
+}
 
-	// Content and capability flags must agree; a core that ignores the array
-	// would silently change routing.
+// requireRoutingFeatures gates the two arrays a core must have declared before
+// it can be sent them; a core that ignored one would silently change routing.
+func requireRoutingFeatures(envelope snapshotEnvelope) error {
 	if len(envelope.ModelRoutes) > 0 {
 		if err := requireFeatureTrue(envelope.Features, FeatureModelNameRouting, "features."+FeatureModelNameRouting); err != nil {
 			return err
@@ -166,32 +204,32 @@ func ValidateSnapshot(body []byte) error {
 			return err
 		}
 	}
+	return nil
+}
 
-	routes := make([]snapshotRoute, 0, len(envelope.ModelRoutes))
-	for i, item := range envelope.ModelRoutes {
+// decodeObjects re-decodes each raw object into its typed view. The raw maps
+// stay available for unknown-field and presence checks; this view is what the
+// semantic rules read.
+func decodeObjects[T any](items []map[string]json.RawMessage, path, invalidObject, invalidType string) ([]T, error) {
+	out := make([]T, 0, len(items))
+	for i, item := range items {
 		raw, err := json.Marshal(item)
 		if err != nil {
-			return snapshotReject(fmt.Sprintf("model_routes[%d]", i), "invalid route object")
+			return nil, snapshotReject(fmt.Sprintf("%s[%d]", path, i), invalidObject)
 		}
-		var route snapshotRoute
-		if err := json.Unmarshal(raw, &route); err != nil {
-			return snapshotReject(fmt.Sprintf("model_routes[%d]", i), "invalid route field type")
+		var value T
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, snapshotReject(fmt.Sprintf("%s[%d]", path, i), invalidType)
 		}
-		routes = append(routes, route)
+		out = append(out, value)
 	}
-	policies := make([]snapshotPolicy, 0, len(envelope.UpstreamPolicies))
-	for i, item := range envelope.UpstreamPolicies {
-		raw, err := json.Marshal(item)
-		if err != nil {
-			return snapshotReject(fmt.Sprintf("upstream_policies[%d]", i), "invalid policy object")
-		}
-		var policy snapshotPolicy
-		if err := json.Unmarshal(raw, &policy); err != nil {
-			return snapshotReject(fmt.Sprintf("upstream_policies[%d]", i), "invalid policy field type")
-		}
-		policies = append(policies, policy)
-	}
+	return out, nil
+}
 
+// collectReferences builds the id sets the later rules resolve against. The
+// upstream pass also rejects unknown fields because the core would tolerate
+// them silently: a misspelled `egressProxyId` there means direct egress.
+func collectReferences(envelope snapshotEnvelope) (map[string]bool, map[string]bool, error) {
 	models := map[string]bool{}
 	for _, m := range envelope.Models {
 		models[m.ModelID] = true
@@ -199,26 +237,23 @@ func ValidateSnapshot(body []byte) error {
 	upstreams := map[string]bool{}
 	for i, item := range envelope.Upstreams {
 		if field, ok := firstUnknownField(item, upstreamFieldSet); ok {
-			return snapshotReject(fmt.Sprintf("upstreams[%d].%s", i, field), "unknown upstream field")
+			return nil, nil, snapshotReject(fmt.Sprintf("upstreams[%d].%s", i, field), "unknown upstream field")
 		}
 		var u struct {
 			ID string `json:"id"`
 		}
 		if err := unmarshalObject(item, &u); err != nil {
-			return snapshotReject(fmt.Sprintf("upstreams[%d]", i), "invalid upstream field type")
+			return nil, nil, snapshotReject(fmt.Sprintf("upstreams[%d]", i), "invalid upstream field type")
 		}
 		upstreams[u.ID] = true
 	}
-	if err := validateEgress(envelope); err != nil {
-		return err
-	}
-	if err := validateSnapshotCompression(envelope); err != nil {
-		return err
-	}
-	if err := validateProtocols(envelope); err != nil {
-		return err
-	}
+	return models, upstreams, nil
+}
 
+// validatePolicyRules resolves policy references, enforces one policy per
+// upstream and validates the glob patterns. A policy that stopped applying
+// would widen which upstream models a request can see.
+func validatePolicyRules(policies []snapshotPolicy, upstreams map[string]bool) error {
 	seenPolicies := map[string]bool{}
 	for i, policy := range policies {
 		base := fmt.Sprintf("upstream_policies[%d]", i)
@@ -249,7 +284,13 @@ func ValidateSnapshot(body []byte) error {
 			}
 		}
 	}
+	return nil
+}
 
+// validateRouteRules resolves route references and enforces the ordering rules
+// the core applies: one id per route, a pattern valid for its match type, a
+// known model and upstream, and unique positions inside a scope.
+func validateRouteRules(routes []snapshotRoute, models, upstreams map[string]bool) error {
 	seenIDs := map[string]bool{}
 	positions := map[string]map[int]bool{}
 	for i, route := range routes {

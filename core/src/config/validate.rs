@@ -166,6 +166,22 @@ impl Config {
         Ok(config)
     }
     pub fn validate(&self, instance: &str, options: &ValidationOptions) -> Result<()> {
+        self.validate_identity(instance)?;
+        self.validate_unique_ids()?;
+        self.validate_downstream_keys()?;
+        self.validate_models()?;
+        self.validate_upstreams(options)?;
+        self.validate_egress_proxies()?;
+        self.validate_upstream_models()?;
+        self.validate_routing_capabilities()?;
+        self.validate_retry()?;
+        self.validate_status_rewrite()?;
+        self.validate_usage()?;
+        self.validate_limits()?;
+        Ok(())
+    }
+
+    fn validate_identity(&self, instance: &str) -> Result<()> {
         require(
             self.protocol_version == 1 && self.config_schema_version == 2,
             "config_schema_version",
@@ -183,7 +199,10 @@ impl Config {
         require(
             self.features.status_rewrite == self.status_rewrite.enabled,
             "features.status_rewrite",
-        )?;
+        )
+    }
+
+    fn validate_unique_ids(&self) -> Result<()> {
         unique(
             self.models.iter().map(|m| m.model_id.as_str()),
             "models.model_id",
@@ -196,7 +215,10 @@ impl Config {
         unique(
             self.downstream_keys.iter().map(|k| k.sha256.as_str()),
             "downstream_keys.sha256",
-        )?;
+        )
+    }
+
+    fn validate_downstream_keys(&self) -> Result<()> {
         for k in &self.downstream_keys {
             canonical_uuid(&k.id, "downstream_keys.id")?;
             text(&k.name, 128, "downstream_keys.name")?;
@@ -220,6 +242,10 @@ impl Config {
                 "downstream_keys.allowed_models",
             )?;
         }
+        Ok(())
+    }
+
+    fn validate_models(&self) -> Result<()> {
         for m in &self.models {
             text(&m.model_id, 256, "models.model_id")?;
             if let Some(t) = m.created_at {
@@ -242,6 +268,10 @@ impl Config {
                 require(p.is_finite() && p >= 0.0, "models.billing")?;
             }
         }
+        Ok(())
+    }
+
+    fn validate_upstreams(&self, options: &ValidationOptions) -> Result<()> {
         for u in &self.upstreams {
             canonical_uuid(&u.id, "upstreams.id")?;
             text(&u.name, 128, "upstreams.name")?;
@@ -273,8 +303,10 @@ impl Config {
             self.features.protocol_conversion
                 || self.upstreams.iter().all(|u| u.wire_protocol.is_none()),
             "features.protocol_conversion",
-        )?;
-        self.validate_egress_proxies()?;
+        )
+    }
+
+    fn validate_upstream_models(&self) -> Result<()> {
         let mut relations = HashSet::new();
         for r in &self.upstream_models {
             require(
@@ -301,6 +333,10 @@ impl Config {
                 "upstream_models.upstream_model_id",
             )?;
         }
+        Ok(())
+    }
+
+    fn validate_routing_capabilities(&self) -> Result<()> {
         // 路由与策略没有安全的“忽略”默认，必须由能力标记守护。
         require(
             self.features.model_name_routing || self.model_routes.is_empty(),
@@ -311,7 +347,10 @@ impl Config {
             "features.upstream_model_policy",
         )?;
         self.validate_upstream_policies()?;
-        self.validate_model_routes()?;
+        self.validate_model_routes()
+    }
+
+    fn validate_retry(&self) -> Result<()> {
         range(self.retry.max_attempts.into(), 1, 10, "retry.max_attempts")?;
         let mut statuses = HashSet::new();
         for s in &self.retry.retry_statuses {
@@ -328,7 +367,10 @@ impl Config {
             0,
             60000,
             "retry.retry_after_max_ms",
-        )?;
+        )
+    }
+
+    fn validate_status_rewrite(&self) -> Result<()> {
         let policy = &self.status_rewrite;
         require(policy.schema_version == 1, "status_rewrite.schema_version")?;
         require(
@@ -347,6 +389,11 @@ impl Config {
             policy.rules.iter().map(|r| r.id.as_str()),
             "status_rewrite.rules.id",
         )?;
+        self.validate_status_rewrite_rules()
+    }
+
+    fn validate_status_rewrite_rules(&self) -> Result<()> {
+        let policy = &self.status_rewrite;
         for r in &policy.rules {
             text(&r.id, 128, "status_rewrite.rules.id")?;
             let m = &r.r#match;
@@ -388,6 +435,10 @@ impl Config {
                 )?;
             }
         }
+        Ok(())
+    }
+
+    fn validate_usage(&self) -> Result<()> {
         let usage = &self.usage;
         let spool = &usage.spool;
         let endpoint =
@@ -431,7 +482,10 @@ impl Config {
             DAY_MS,
             "usage.spool.fsync_interval_ms",
         )?;
-        require(Path::new(&spool.dir).is_absolute(), "usage.spool.dir")?;
+        require(Path::new(&spool.dir).is_absolute(), "usage.spool.dir")
+    }
+
+    fn validate_limits(&self) -> Result<()> {
         let l = &self.limits;
         for (n, max, p) in [
             (
@@ -490,8 +544,7 @@ impl Config {
             1000,
             DAY_MS,
             "limits.shutdown_grace_ms",
-        )?;
-        Ok(())
+        )
     }
 
     /// 出站代理是安全语义：能力标记必须守护字段，id 必须唯一且规范，绑定不能悬空。

@@ -124,7 +124,7 @@ func TestUsageRequestsTolerateImportRowsIntegration(t *testing.T) {
 	defer repo.Close()
 
 	source := "codex-monitor-test-" + uuid.NewString()[:8]
-	eventID, requestID := uuid.NewString(), "import-" + uuid.NewString()[:8]
+	eventID, requestID := uuid.NewString(), "import-"+uuid.NewString()[:8]
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	if _, err = repo.Pool.Exec(ctx, `insert into usage_events
  (event_id,request_id,occurred_at,source,external_id,outcome,attempt_count,input_tokens,total_tokens)

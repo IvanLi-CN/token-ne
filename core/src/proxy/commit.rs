@@ -9,7 +9,7 @@ mod usage;
 #[cfg(test)]
 mod tests;
 
-pub(super) use body::{Gate, UpstreamBody};
+pub(super) use body::{Committed, Gate, UpstreamBody};
 pub(super) use gate::{gate, observe_terminal};
 pub use observation::{ForwardingFacts, ForwardingObserver, Outcome};
 pub(super) use observation::{Kind, Observation};

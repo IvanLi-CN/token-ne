@@ -59,7 +59,6 @@ func TestQuoteBillingValidationCoversDimensionsAndTiers(t *testing.T) {
 	}
 }
 
-
 func TestMergePreservingBillingKeepsKnownDimensions(t *testing.T) {
 	current := Billing{CacheWrite: fp(1.25), AudioIn: fp(3), Tiers: []PriceTier{{ThresholdTokens: 128000, Input: fp(2)}}}
 	proposed := Billing{Input: fp(0.5), Output: fp(1)}
