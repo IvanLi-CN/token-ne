@@ -75,6 +75,9 @@ impl<'a> Session<'a> {
         let target_path = prepared.path.clone();
         observation.facts.conversion = conversion.map(|conversion| conversion.id().to_owned());
         observation.facts.attempts += 1;
+        observation.facts.usage_expected = upstream_chat && !self.image && prepared.usage_expected;
+        observation.facts.stream_events_seen = false;
+        observation.facts.usage = None;
         observation.facts.request_bytes_decoded = Some(prepared.decoded_len as u64);
         observation.facts.request_bytes_upstream = Some(prepared.upstream_len() as u64);
         observation.facts.request_content_encoding_upstream =

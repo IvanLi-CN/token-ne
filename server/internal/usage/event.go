@@ -386,7 +386,7 @@ func (e Event) validateErrorFields() (string, string) {
 	}
 	if e.ErrorClass != nil {
 		switch *e.ErrorClass {
-		case "connect_error", "dns_error", "tls_error", "first_byte_timeout", "idle_timeout", "upstream_http_error", "upstream_stream_error", "local_validation_error", "client_disconnected", "aborted", "unknown":
+		case "connect_error", "dns_error", "tls_error", "first_byte_timeout", "idle_timeout", "upstream_http_error", "upstream_stream_error", "upstream_soft_error", "local_validation_error", "client_disconnected", "aborted", "unknown":
 		default:
 			return "error_class", "invalid error class"
 		}

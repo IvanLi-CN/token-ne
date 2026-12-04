@@ -694,10 +694,13 @@ $CORE_STATE_DIR/
 | `idle_timeout` | 流式响应 chunk 间超时 |
 | `upstream_http_error` | 上游返回非 2xx HTTP 状态 |
 | `upstream_stream_error` | 已返回 2xx，但 SSE 出现错误事件 |
+| `upstream_soft_error` | 请求或注入了 `include_usage` 的 Chat 流式响应已出现 SSE `data:` 事件，2xx 正常结束但仍无 usage（通常是中继占位回复） |
 | `local_validation_error` | 本地请求/配置校验失败 |
 | `client_disconnected` | 客户端在上游终态事件之前提前断开 |
 | `aborted` | 请求被取消或关闭 |
 | `unknown` | 无法归类的失败 |
+
+`upstream_soft_error` 在响应结束后结算，不进入状态码改写匹配。
 
 未知值在旧版本核心中归一化为 `unknown` 并告警；新增值必须保持上一版本的映射默认。
 
@@ -1931,6 +1934,7 @@ networks:
 ### 升级流程
 
 1. **预检**：数据库备份；确认当前权重、实例健康、无进行中的部署；记录当前镜像 digest、配置 revision 和 spool 未确认量。存在绑定出站代理的上游时，确认所有参与切换的版本声明 `egress_proxy` 能力；旧核心不能获得正权重。
+   本次发布若新增用量事件 `error_class` 值，确认控制面已先升级；旧控制面会以 `422` 拒绝未知分类，核心随后会永久丢弃该事件。
 2. **登记版本**：正常 release 升级时，控制面启动自动登记与 API `/api/version` 相同的 core 版本；需要部署其他候选版本时，管理员也可手动登记版本、协议版本和配置 schema 范围。镜像引用由 `CORE_IMAGE_REPOSITORY` 与版本（标签或 digest）推导，不由客户端传入。
 3. **预热**：同版本 core 由控制面启动流程自动创建；其他候选版本通过部署 API 创建。新实例以权重 0 预热，控制面创建实例前自动拉取精确目标镜像，等待 `/readyz` 和配置 revision 一致。
 4. **冒烟**：从 API 容器直接请求新实例，使用 `x-token-ne-probe: 1`；该请求照常生成用量事件，不使用特殊跳过逻辑；响应头仅作为日志/审计标记。

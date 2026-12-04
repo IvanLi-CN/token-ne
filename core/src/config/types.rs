@@ -262,7 +262,7 @@ pub struct RewriteMatch {
     pub committed: bool,
     pub retry_exhausted: bool,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorClass {
     ConnectError,
@@ -272,6 +272,8 @@ pub enum ErrorClass {
     IdleTimeout,
     UpstreamHttpError,
     UpstreamStreamError,
+    /// 2xx 响应通过了协议扫描，但缺少请求过的 usage，属于上游软错误。
+    UpstreamSoftError,
     LocalValidationError,
     ClientDisconnected,
     Aborted,
@@ -288,6 +290,7 @@ impl ErrorClass {
             ErrorClass::IdleTimeout => "idle_timeout",
             ErrorClass::UpstreamHttpError => "upstream_http_error",
             ErrorClass::UpstreamStreamError => "upstream_stream_error",
+            ErrorClass::UpstreamSoftError => "upstream_soft_error",
             ErrorClass::LocalValidationError => "local_validation_error",
             ErrorClass::ClientDisconnected => "client_disconnected",
             ErrorClass::Aborted => "aborted",

@@ -505,7 +505,7 @@ Idempotency-Key: <batch_id>
 - `downstream_keys[].sha256` 必须是 64 位十六进制；同一个哈希不能重复；`allowed_models` 为空表示无模型，`["*"]` 表示全部。
 - `retry.max_attempts` 1 到 10；`retry_statuses` 只允许已知 HTTP 状态。
 - `status_rewrite.schema_version` 必须是控制面支持的策略版本。
-- `status_rewrite.rules[].match` 至少包含 `upstream_status` 或 `error_class` 之一；`upstream_status` 只允许 `408`、`429` 和 `5xx`；`error_class` 只允许协议定义的错误分类；`committed` 必须为 `false`，`retry_exhausted` 必须为 `true`。
+- `status_rewrite.rules[].match` 至少包含 `upstream_status` 或 `error_class` 之一；`upstream_status` 只允许 `408`、`429` 和 `5xx`；`error_class` 只允许协议定义的错误分类，但 `upstream_soft_error` 在响应结束后才结算，不得用于状态码改写匹配；`committed` 必须为 `false`，`retry_exhausted` 必须为 `true`。
 - `status_rewrite.rules[].id` 必须唯一；`response.status` 只允许 5xx。若它出现在同一规则的 `match.upstream_status` 中，只允许完全相同的 5xx identity mapping（例如 `503 -> 503`），用于附加 `retryable`/`Retry-After` 元数据；其他重叠或跨状态映射拒绝。`response.code`、`message`、`preserve_retry_after`、`default_retry_after_seconds` 必须通过类型和范围校验。
 - `status_rewrite.never_rewrite.after_commit` 必须为 `true`；`never_rewrite.statuses` 必须包含 `[400, 401, 403, 404, 409, 422]`；它匹配上游状态并只约束规则，不覆盖 401/403→502 等固定映射。规则不能覆盖这两项，不满足返回 `422`。
 - `status_rewrite.policy_source` 只允许 `file`、`db`、`default`；`policy_hash` 用于追踪策略版本。
@@ -516,9 +516,9 @@ Idempotency-Key: <batch_id>
 - `event_id` 唯一；`request_id` 只用于关联，同一 `request_id` 可以对应多个 `event_id`（客户端复用 `x-request-id` 时）。控制面不得因 `request_id` 冲突丢弃事件；`request_id` 上只建普通索引。
 - `payload.core_instance_id` 必须与每条事件的 `core_instance` 逐字节一致；不一致返回 `422` 并定位到 `events[<index>].core_instance`。
 - `outcome` 只允许 `success`、`upstream_error`、`local_error`、`client_disconnected`、`aborted`。
-- `client_disconnected` 只表示客户端在上游终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`；images 不判定终态）之前断开；终态事件之后的下游关闭按 `success` 记录。
+- `client_disconnected` 只表示客户端在上游终态事件（chat 的最终 usage 块或 `[DONE]`、responses 的 `response.completed`/`response.incomplete`；images 不判定终态）之前断开；终态事件之后的下游关闭按 `success` 记录；若请求或注入了 `stream_options.include_usage` 的 Chat 流式上游已出现至少一个 SSE `data:` 事件并正常结束，但仍未返回 usage，则记 `upstream_soft_error`。Responses 上游和未出现 SSE 事件的 2xx 响应不触发该判定。
 - `attempt_count` 0 到 10；`outcome=local_error` 且未发起任何上游尝试时允许 0，其余情况至少为 1。`error_message` 最多 1024 字符，仅错误结果非空。
-- `error_class` 只允许 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`，或空值。
+- `error_class` 只允许 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`upstream_soft_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`，或空值。
 - `http_status` 100 到 599 或空。
 - `resolved_model` 可空但非空时至少包含一个字符；存在时表示名称路由后的全局 Model ID，由生产该事件的核心按自己应用的快照写入。第一期和本地模型错误事件可以省略；第二期成功解析且选中上游的事件必须记录 `requested_model`、`resolved_model`、`upstream_model` 和 `upstream_id`。控制面不得因 `resolved_model` 不是当前配置中的 Model ID 而拒绝或丢弃事件：控制面不对当前配置重新解析；未知 ID 若仍有价格时间轴覆盖该事件时刻则照常计价，只有时间轴缺失或该时刻落在空洞时才记录告警；费用在时间轴缺失、该时刻落在空洞，或覆盖区段缺少必需费率时保持为 `null`。`resolved_model` 非空时费用模型归属仍只认它，只有为空才使用 `requested_model`。
 - `egress_mode` 只允许 `direct` 或 `proxy`。第二期成功路由并选中上游的事件必须记录 `egress_mode`（`proxy` 时同时记录 `egress_proxy_id`）；schema 与摄入只对第一期事件和未发起任何尝试的本地错误事件容忍省略。`egress_mode=proxy` 时 `egress_proxy_id` 必须为非空 UUID；`direct` 时必须缺失或为 `null`；`egress_proxy_id` 非空时 `egress_mode` 必须为 `proxy`。该对字段记录产生终态的那次尝试的出口：同一请求跨直连与代理候选重试时只记录终态尝试的出口，控制面不得据此推断所有尝试都未经直连。`attempt_count=0` 且未发起任何上游尝试的本地错误事件必须同时省略这两个字段；schema 与摄入校验都拒绝这类事件携带出站归因。出站代理 ID 是历史归因，不要求仍存在于当前配置；删除出站代理或改绑不重写历史事件。控制面不得因未知 `egress_proxy_id` 拒绝或丢弃事件，只记录告警。
@@ -540,6 +540,7 @@ Idempotency-Key: <batch_id>
 - 未知枚举值：
   - 行为/展示类字段：映射为 `unknown` 并告警。
   - 认证、路由、安全、状态码改写类字段：拒绝，避免按错误语义运行。
+- 新增 `error_class` 值必须由控制面先接受、核心后发送：控制面对未知 `error_class` 返回 `422`，核心把可隔离的 `422` 视为永久丢弃，旧控制面配新核心会丢掉相关用量事件。
 - 新增字段必须有安全默认值，旧核心不配置时行为不变。
 - 路由、策略和出站代理字段没有安全的“忽略”默认，因此必须由能力协商保护。
 - 不支持 `egress_proxy` 的核心不得接收 `egress_proxies` 或非空 `upstreams[].egress_proxy_id`；当部署中存在绑定代理的上游时，该核心不能获得正权重。
