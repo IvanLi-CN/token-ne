@@ -532,6 +532,28 @@ _Avoid_: Production demo switch, embedded demo bundle
 demo 中只修改内存模型、立即在正式 UI 回显并在 Inspector 标记为模拟的写操作。
 _Avoid_: Fake write, dry-run request
 
+### 请求观测
+
+**Request detail** (请求详情):
+单次请求或导入小时汇总桶的用量、延迟、错误与传输事实的只读视图；汇总桶按聚合口径展示并明确标注，不展示请求或响应正文。
+_Avoid_: Request page, trace view
+
+**Rollup bucket** (小时汇总桶):
+导入历史中按小时与来源聚合的用量行，代表多次请求而不是单次请求；在请求列表中标注，并在 **Request detail** 中按聚合口径展示。
+_Avoid_: Aggregated request, hourly request
+
+**Gateway error classification** (网关错误分类):
+**Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于上游原始错误。
+_Avoid_: Upstream error, raw error
+
+**Upstream error detail** (上游错误详情):
+上游响应中结构化 `error` 对象的 `code`、`type` 与截断后的 `message`；用于解释网关错误分类背后的上游原因，不包含原始响应体。
+_Avoid_: Upstream body, raw upstream error
+
+**Request detail deep link** (请求详情深链):
+`/requests?request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。
+_Avoid_: Request permalink, share link
+
 ### HUB Companion
 
 **HUB Companion**:
