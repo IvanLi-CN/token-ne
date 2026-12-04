@@ -100,8 +100,8 @@ Internet
 - 核心容器不发布端口，只加入 Docker 用户网络；Caddy 通过容器 DNS 名访问。容器名中的版本会做 DNS 安全化处理（非字母数字替换为 `-`），例如版本 `0.0.5` 实例名为 `token-ne-core-0-0-5-<deployment>-1`。启用出站代理的部署，核心额外加入 `egress` 网络，并通过 `socks5h://xray:<port>` 访问 Xray；未启用该能力时核心不加入该网络。
 - Compose 不声明 core service；控制面以自身发布产品版本登记相同版本的 core，并通过 Docker API 创建精确版本或 digest 的实例。新实例完成配置确认前 Caddy 不会将流量发给它。
 - 每个核心实例挂载独立状态目录：加密配置缓存和核心私有 usage spool 都在该目录；控制面不挂载该目录用于读取或重放，只通过 heartbeat/status 观察 spool 摘要。
-- 网络基础为 `edge`（Caddy HTTP、API、核心）、`core-control`（API、核心）、`data`（API、PostgreSQL、socket-proxy）；默认在同一 Compose 文件中声明 `egress`（Xray、核心、API），不需要出站代理时删除该网络与 Xray 条目。Caddy 管理面走 API 与 Caddy 共享的 Unix socket，不在任何网络上；核心不加入 `data`，因此无法触达 Caddy 管理面、Docker socket 或数据库；Xray API 与 core 同在 `egress`，是可显式接受的暴露面。
-- `xray` 是同一 Compose 文件声明的服务，生命周期由 Compose 管理；控制面不创建、删除或重启 Xray 容器。Xray 不发布宿主端口，不加入 `edge` 或 `data`；gRPC API 监听 `0.0.0.0:10085`，仅在 `egress` 网络内可达，core 也在这个网络上。
+- 网络基础为 `edge`（Caddy HTTP、API、核心）、`core-control`（API、核心）、`data`（API、PostgreSQL、socket-proxy）；默认在同一 Compose 文件中声明 `egress`（Xray、核心、API）。不需要出站代理时按 `ops/README.md` 的清单删除 `xray` 服务、`egress` 网络、`api` 的 `depends_on.xray`/`XRAY_*`/`EGRESS_PROBE_URL` 与 `egress` 成员，并把 `CORE_NETWORKS` 改回两网。Caddy 管理面走 API 与 Caddy 共享的 Unix socket，不在任何网络上；核心不加入 `data`，因此无法触达 Caddy 管理面、Docker socket 或数据库；Xray API 与 core 同在 `egress`，是可显式接受的暴露面。
+- `xray` 是同一 Compose 文件声明的服务，生命周期由 Compose 管理；控制面不创建、删除或重启 Xray 容器。Xray 不发布宿主端口，不加入 `edge` 或 `data`；gRPC API 监听 `0.0.0.0:10085`，在 `egress` 网络内可达，core 也在这个网络上。
 
 ## 请求流程
 
@@ -948,7 +948,7 @@ api config export --instance <instance_id> > "$CORE_STATE_HOST_DIR/<instance_id>
 
 ### Xray 出站代理对账
 
-- 出站代理保存在 PostgreSQL；控制面是 Xray 的唯一写入者，管理员 API 和浏览器不直接连接 Xray。
+- 出站代理保存在 PostgreSQL；控制面是 Xray 的唯一常规写入者；API 无认证且与 core 同处 `egress`，该网络内任何容器都可调用。管理员 API 和浏览器仍不直接连接 Xray。
 - Xray 是 Compose 声明服务，控制面不创建、删除或重启其容器。启动配置只包含 gRPC API、默认 blackhole、`stats` app、`policy.system` 统计开关和日志/路由骨架；不存在默认直连 outbound。
 - 每个出站代理首次被启用或被上游绑定时分配稳定的内部 SOCKS5 入站端口（来自 `XRAY_PROXY_PORT_MIN`–`XRAY_PROXY_PORT_MAX`，持久化并在删除或绑定失败补偿释放后回收），使用稳定 tag，例如 `egress:<profile_id>:in` 和 `egress:<profile_id>:out`。从未启用或绑定过的库存不占端口；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放；被绑定出站代理在绑定时取得端口，保证核心快照端点非空。
 - 控制面通过 `HandlerService` 增加/删除 SOCKS5 入站和协议出站，通过 `RoutingService` 维护 `inboundTag -> outboundTag` 规则（每次发布完整替换规则集，不追加）。`StatsService` 只在 `stats` app 与 `policy.system.statsInboundUplink/statsOutboundUplink` 开启时才有可读计数；否则 `GetStats` 返回 `NotFound`，出站代理状态一律以对账结果为准，不使用统计推断可用性。
@@ -1832,7 +1832,7 @@ networks:
 
 - `socket-proxy` 是推荐的收敛方式；`CONTAINERS=1` 配合 `POST=1` 覆盖创建与删除接口，`ALLOW_START`、`ALLOW_STOP`、`ALLOW_RESTARTS` 控制容器状态操作。如果暂时直接挂载 socket，风险更高，必须保证 API 不暴露公网。
 - `xray` 是 Compose 声明的单例，使用固定镜像或 digest；不发布宿主端口，不加入 `edge` 或 `data`。`bootstrap.json` 只包含 gRPC API、默认 blackhole、`stats` app 和日志/路由骨架；API 监听 `0.0.0.0:10085`，api 通过服务名 `xray:10085` 访问，且 `api.services` 必须列出 `HandlerService`、`RoutingService` 和 `StatsService`，否则运行时增删或统计会返回未实现。SOCKS5 入站由控制面通过 API 动态创建。
-- `xray`、`egress`、`XRAY_*` 变量、`api` 的 `xray` 依赖和 `CORE_NETWORKS` 中的 `token_ne_egress` 都写在同一个 Compose 文件中，不使用额外覆盖层；不需要出站代理的部署删除这些条目即可，此时 `CORE_NETWORKS` 回到 `token_ne_edge,token_ne_core_control`。启用出站代理的部署必须把 `CORE_NETWORKS` 显式设为包含 `token_ne_egress`；控制面在启用出站代理前必须验证目标实例实际已加入 `egress` 网络（`CORE_NETWORKS` 包含 `token_ne_egress` 且容器网络列表含该网络），仅验证网络对象存在不算通过。未满足时拒绝启用出站代理，且不把绑定代理的上游及其 `upstream_models` 关系写入该实例的快照，也不给该实例正权重。
+- `xray`、`egress`、`XRAY_*` 变量、`api` 的 `xray` 依赖和 `CORE_NETWORKS` 中的 `token_ne_egress` 都写在同一个 Compose 文件中，不使用额外覆盖层。不需要出站代理时按 `ops/README.md` 的清单删除这些条目，并把 `CORE_NETWORKS` 改回 `token_ne_edge,token_ne_core_control`；默认值已包含 `token_ne_egress`，只在自定义 `CORE_NETWORKS` 时必须保留它。控制面在启用出站代理前必须验证目标实例实际已加入 `egress` 网络（`CORE_NETWORKS` 包含 `token_ne_egress` 且容器网络列表含该网络），仅验证网络对象存在不算通过。未满足时拒绝启用出站代理，且不把绑定代理的上游及其 `upstream_models` 关系写入该实例的快照，也不给该实例正权重。
 - Compose 负责控制面、数据库、Caddy、Xray 单例、网络和持久卷，不声明 core service；启动时控制面登记自身产品版本，并自动通过 Docker Engine API 部署精确同版本的 core。
 - Go 创建的容器不发布端口，加入 `CORE_NETWORKS` 指定的网络（默认 `edge`、`core-control`、`egress`；删除 Xray 时改回前两者），使用容器名作为 Caddy 上游 `dial`；容器同时带 `com.docker.compose.project`、`com.docker.compose.service`、`com.docker.compose.oneoff` 等标签，因此属于 Compose 项目成员，但不是 Compose 文件声明的 service。`docker compose down --remove-orphans` 会停止整个项目，不是单实例清理入口；`docker compose up` 不会重建它们。
 - Caddy 启动脚本在有 `/config/caddy/autosave.json` 时使用 `--resume`，否则加载 `bootstrap.json`：管理 API 使用 Unix socket，`/internal/*` 返回 404，空核心池的 `/v1/*` fail-closed 返回 503；Go 启动后装载完整受控配置并对账。
@@ -2195,7 +2195,7 @@ token-ne/
 
 ### 第二期出站代理
 
-控制面保存出站代理，Xray 单例在 Compose 中运行。控制面是 Xray 的唯一写入者，通过 gRPC `HandlerService`、`RoutingService` 和 `StatsService` 增加/删除 SOCKS5 入站、协议出站和路由规则，并在启动、Xray 重启和变更后对账。数据库是期望状态，Xray 运行态可重建。
+控制面保存出站代理，Xray 单例在 Compose 中运行。控制面是 Xray 的唯一常规写入者（API 无认证，`egress` 内任何容器都可调用），通过 gRPC `HandlerService`、`RoutingService` 和 `StatsService` 增加/删除 SOCKS5 入站、协议出站和路由规则，并在启动、Xray 重启和变更后对账。数据库是期望状态，Xray 运行态可重建。
 
 出站代理协议支持 HTTP CONNECT、SOCKS5、Shadowsocks、VMess、VLESS 和 Trojan；到代理服务器的 TLS 由出站代理的 TLS 选项表达，不单独作为协议值；传输和 TLS 选项按协议枚举。第三方代理服务器地址、协议细节和凭据只存在于控制面和 Xray outbound，不进入 core 快照。核心只拿到内部 `socks5h://<xray>:<port>` 端点、出站代理 ID 和启用状态。
 

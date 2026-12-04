@@ -72,7 +72,8 @@ def check():
         require(services['api']['environment']['XRAY_API_URL'] == '${XRAY_API_URL:-xray:10085}', 'XRAY_API_URL must resolve Xray by service name')
     else:
         require('xray' not in services['api'].get('depends_on', {}), 'xray dependency must be removed with Xray')
-        require('XRAY_API_URL' not in services['api']['environment'], 'XRAY_API_URL must be removed with Xray')
+        leftover = [key for key in services['api']['environment'] if key.startswith('XRAY_') or key == 'EGRESS_PROBE_URL']
+        require(not leftover, 'Xray capability variables must be removed with Xray: ' + ', '.join(leftover))
     for name, service in services.items():
         mounts = service.get('volumes', [])
         require(not any('docker.sock' in m for m in mounts) or name == 'socket-proxy', 'Docker socket escaped proxy')

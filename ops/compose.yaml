@@ -32,9 +32,9 @@ services:
     networks:
       - data
 
-  # 出站代理（Xray）单例。不需要该能力时删除本服务、下方 egress 网络，
-  # 以及 api 的 XRAY_* 变量和 egress 网络，并把 CORE_NETWORKS 改回
-  # token_ne_edge,token_ne_core_control。
+  # 出站代理（Xray）单例。不需要该能力时删除本服务、下方 egress 网络、api 的
+  # depends_on.xray、XRAY_*、EGRESS_PROBE_URL 与 networks 中的 egress，并把
+  # CORE_NETWORKS 改回 token_ne_edge,token_ne_core_control。
   xray:
     image: ${XRAY_IMAGE:-ghcr.io/xtls/xray-core:26.3.27}
     restart: unless-stopped

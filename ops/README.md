@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | PostgreSQL、socket-proxy | `data` | 无 |
 | API | `edge`、`core-control`、`data`、`egress` | 仅 `127.0.0.1:${METRICS_PORT:-9090}` 的指标端口 |
-| Xray | `egress` | 无；gRPC API 监听 `0.0.0.0:10085`，仅 `egress` 内可达（含 core） |
+| Xray | `egress` | 无；gRPC API 监听 `0.0.0.0:10085`，在 `egress` 网络内可达（含 core） |
 | Caddy | `edge` | 仅 `127.0.0.1:${CADDY_HTTP_PORT:-8080}` 的 HTTP 端口 |
 | 动态 core | `edge`、`core-control`、`egress`（删除 Xray 时改回两网） | 无；9091 仅供内部排障 |
 

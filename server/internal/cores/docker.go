@@ -243,9 +243,9 @@ func (e *Engine) List(ctx context.Context) ([]Container, error) {
 	return found, err
 }
 
-// validCoreNetworks accepts the two phase-1 networks plus the optional phase-2
-// egress network. The first name becomes the container network mode and the
-// rest are explicit endpoints, so empty or duplicate names would collapse two
+// validCoreNetworks accepts the edge and core-control networks plus the optional
+// egress network. The first name also becomes the container network mode; every
+// name is an explicit endpoint, so empty or duplicate names would collapse two
 // endpoints into one without any error.
 func validCoreNetworks(networks []string) bool {
 	if len(networks) < 2 {

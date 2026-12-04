@@ -172,7 +172,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - Compose 网络分为 `edge`、`core-control`、`data`；第二期增加 `egress`。Caddy 管理面走 Unix socket，不加入网络；核心不能触达 Caddy 管理面、Docker socket 或 PostgreSQL。
 - 第二期 `xray` 单例只加入 `egress`（核心、控制面、Xray），不加入 `edge` 或 `data`，不发布宿主端口。Xray API 监听 `0.0.0.0:10085`，与 core 同网，核心可以访问 Xray API；这是显式接受的边界。Xray 不挂载 Docker socket、数据库凭据或 Caddy 管理卷。
 
-**验收**：外部 TLS 代理可以访问 Caddy；直接访问 API、Postgres 失败；Caddy 管理 socket 不从网络可达；`/internal/*` 返回 404；默认配置下 Caddy 不监听 443；核心容器无法连接 socket-proxy 和数据库；启用出站代理时，Xray 不监听宿主端口，Xray API 仅 `egress` 内可达（含 core）。
+**验收**：外部 TLS 代理可以访问 Caddy；直接访问 API、Postgres 失败；Caddy 管理 socket 不从网络可达；`/internal/*` 返回 404；默认配置下 Caddy 不监听 443；核心容器无法连接 socket-proxy 和数据库；启用出站代理时，Xray 不监听宿主端口，Xray API 在 `egress` 网络内可达（含 core）。
 
 ### FR-2 下游认证
 
@@ -564,7 +564,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 管理 API 提供 `GET/POST /api/egress-proxies`、`GET/PUT/DELETE /api/egress-proxies/{id}` 和 `POST /api/egress-proxies/{id}/test`；上游写入接受可选 `egress_proxy_id`。
 - 上游可选绑定一个出站代理：`upstream.egress_proxy_id` 为空表示直连；非空表示该上游的所有请求、目录同步和测试都经该出站代理发送。禁止在代理不可用时回退直连。
 - 允许把上游保存到禁用、`missing` 或 `degraded` 的出站代理，但必须显示不可用并保持该上游无候选；不得自动清空绑定或改为直连。`swapping` 不使上游失去候选，因为路由始终指向已存在的出站。
-- 控制面是 Xray 的唯一写入者；管理员 API 和浏览器不直接连接 Xray。控制面通过 Xray gRPC API 的 HandlerService 和 RoutingService 增加/删除每个出站代理的 SOCKS5 入站、协议出站和 `inboundTag -> outboundTag` 路由规则。StatsService 需要 `stats` app 与 `policy.system` 统计开关才有可读计数，因此出站代理可用性一律以对账结果为准。
+- 控制面是 Xray 的唯一常规写入者；Xray API 无认证且与 core 同处 `egress`，该网络内任何容器都可调用。管理员 API 和浏览器不直接连接 Xray。控制面通过 Xray gRPC API 的 HandlerService 和 RoutingService 增加/删除每个出站代理的 SOCKS5 入站、协议出站和 `inboundTag -> outboundTag` 路由规则。StatsService 需要 `stats` app 与 `policy.system` 统计开关才有可读计数，因此出站代理可用性一律以对账结果为准。
 - 每个出站代理首次被启用或被上游绑定时分配稳定的内部入站端口（来自控制面配置的端口范围，持久化并在删除后回收），使用稳定 tag，例如 `egress:<profile_id>:in` 和 `egress:<profile_id>:out`。从未启用或绑定过、从未分配端口的出站代理不占端口；端口范围耗尽时请求失败并返回明确错误；端口只在出站代理删除且其 Xray 运行态清理完成后，或绑定写入失败补偿释放时回收，首次分配后启用或停用不重新分配端口，因此后续启停不会再次耗尽端口范围，也不复用其他出站代理端口，不降级为直连。目标实例未加入 `egress` 网络时拒绝启用该出站代理。Xray 启动配置只包含 API、默认 blackhole、`stats` app、统计开关和必要的日志/路由骨架；不存在默认直连 outbound，避免未匹配流量泄漏。
 - 控制面启动、Xray 重启、出站代理变更后都执行对账：读取 Xray 的 inbound/outbound 列表，补齐或清理缺失项，移除不属于当前期望状态的 `egress:` 标签，验证路由规则后才把出站代理标记为 `ready`。数据库是期望状态，Xray 运行态可重建；不以 Xray 配置文件作为事实来源。
 - 出站代理的服务器、凭据、传输或 TLS 变更通过 Xray API 应用到同一入站端点，不要求 core 重新加载配置。`swapping` 期间路由始终指向已存在的出站，出站代理有效资格保持为启用，因此不发布 revision；只有快照中该出站代理的有效 `enabled` 值或端点发生变化时才发布新的配置 revision。触发条件按计算值判定：`enabled` 从 false 变为 true（管理员启用、来源状态为 `active` 且运行态为 `ready`，或进入 `ready`/`swapping` 且管理员启用）、从 true 变为 false（管理员停用、来源状态变为 `missing`，或离开 `ready`/`swapping`）、以及端点变化都触发发布；`ready` ↔ `swapping` 期间 `enabled` 保持 true，因此不发布。Xray 不支持同 tag 原地更新出站，变更按固定顺序执行：新增 staged 出站 → 切换路由到 staged → 删除旧出站 → 以稳定 tag 新增新出站 → 路由切回稳定 tag → 删除 staged。中途失败时不得删除路由当前指向的出站；交换序列内的单步失败保持 `swapping`，按已记录的交换阶段由对账继续推进，已存在请求继续由路由当前指向的出站承载。只有连续多次对账仍无法推进、或对账发现路由指向不存在的出站时才标记 `degraded`，此时才发布 revision 并让绑定上游失去候选；任何情况下都不得把流量导向其他出站代理或直连。
@@ -577,7 +577,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 用量事实记录产生终态那一次尝试的 `egress_mode=direct|proxy` 和 `egress_proxy_id`；指标覆盖每出站代理的可用性、Xray API 应用/对账结果、代理请求数和连接错误。用量、错误消息、日志和审计不记录代理凭据。
 - 订阅导入、批量节点和计划刷新由 FR-30 定义；不实现自动测速/选路、负载均衡、故障转移、代理链、UDP 中继或按请求切换代理；一个上游一次请求只使用一个出站代理。
 
-**验收**：创建 HTTP、SOCKS5、VMess、VLESS 或 VLESS XHTTP 出站代理并绑定上游后，请求实际经过 Xray 出站，mock 代理能观察到连接；Xray 停止时请求失败且没有直连回退，恢复后自动恢复；Xray 重启后控制面对账恢复所有出站代理；出站代理禁用或删除被引用时行为符合确认或 `409` 要求；Xray API 仅 `egress` 内可达（含 core），不发布宿主端口；API 响应、日志和 core 配置中搜索不到代理凭据；Xray 启动时未匹配流量进入 blackhole。
+**验收**：创建 HTTP、SOCKS5、VMess、VLESS 或 VLESS XHTTP 出站代理并绑定上游后，请求实际经过 Xray 出站，mock 代理能观察到连接；Xray 停止时请求失败且没有直连回退，恢复后自动恢复；Xray 重启后控制面对账恢复所有出站代理；出站代理禁用或删除被引用时行为符合确认或 `409` 要求；Xray API 在 `egress` 网络内可达（含 core），不发布宿主端口；API 响应、日志和 core 配置中搜索不到代理凭据；Xray 启动时未匹配流量进入 blackhole。
 
 ### FR-26 纯前端 Web demo
 
