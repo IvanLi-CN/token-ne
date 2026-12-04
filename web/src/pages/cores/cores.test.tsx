@@ -6,6 +6,8 @@ import { afterEach, expect, it, type Mock, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
 import CoresPage from "./index";
 
+const recent = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+
 const version = {
   id: "ver-1",
   version: "1.2.0",
@@ -24,8 +26,8 @@ const deployment = {
   next_weights: { old: 90, new: 10 },
   auto_advance: true,
   error: null,
-  created_at: "2026-11-22T00:00:00Z",
-  updated_at: "2026-11-22T00:00:00Z",
+  created_at: recent(30),
+  updated_at: recent(30),
 };
 const instance = (state: string, weight = 100) => ({
   id: "core-1",
@@ -167,44 +169,6 @@ it("sends auto_advance with the deploy body and defaults the checkbox to true", 
   });
 });
 
-it("shows target to next weights, prefills the shift dialog and submits next_weights", async () => {
-  const fetcher = mock((url, options) => {
-    if (url.pathname === "/api/cores")
-      return json({
-        versions: [version],
-        instances: [
-          { ...instance("running", 100), id: "old", container_name: "core-old", version: "1.1.0" },
-          { ...instance("running", 0), id: "new", container_name: "core-new", version: "1.2.0" },
-        ],
-        deployments: [deployment],
-      });
-    if (url.pathname === "/api/cores/spool") return json({ data: [] });
-    if (url.pathname === "/api/cores/deployments/dep-1/shift" && options.method === "POST")
-      return json(
-        {
-          ...deployment,
-          state: "shifting",
-          target_weights: deployment.next_weights,
-          next_weights: { old: 50, new: 50 },
-        },
-        202,
-      );
-  });
-  mount();
-  await screen.findByText("权重：目标 → 下一阶段");
-  expect(screen.getByText("100 → 90")).toBeTruthy();
-  expect(screen.getByText("0 → 10")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "切换权重" }));
-  const dialog = await screen.findByRole("dialog", { name: "切换权重" });
-  expect((within(dialog).getByLabelText("old") as HTMLInputElement).value).toBe("90");
-  expect((within(dialog).getByLabelText("new") as HTMLInputElement).value).toBe("10");
-  fireEvent.click(within(dialog).getByRole("button", { name: "确认切换权重" }));
-  await waitFor(() => expect(posts(fetcher, "/api/cores/deployments/dep-1/shift")).toHaveLength(1));
-  expect(
-    JSON.parse(String(posts(fetcher, "/api/cores/deployments/dep-1/shift")[0][1]?.body)),
-  ).toEqual({ weights: { old: 90, new: 10 } });
-});
-
 it("blocks a force drain once the instance is no longer draining", async () => {
   let draining = true;
   const fetcher = mock((url, options) => {
@@ -237,13 +201,301 @@ it("blocks a force drain once the instance is no longer draining", async () => {
   expect(posts(fetcher, "/api/cores/instances/core-1/drain")).toHaveLength(0);
 });
 
-it("renders the core cards as one continuous list", async () => {
+it("renders the summary, merged inventory and settings as three cards", async () => {
   mock();
   mount();
   await screen.findByRole("heading", { name: "部署进度" });
-  expect(screen.getByRole("heading", { name: "核心实例" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "核心版本" })).toBeTruthy();
-  expect(document.querySelectorAll(".surface-card")).toHaveLength(4);
+  expect(screen.getByRole("heading", { name: "核心实例与版本" })).toBeTruthy();
+  await screen.findByRole("heading", { name: "数据面设置" });
+  expect(screen.queryByRole("heading", { name: "核心实例" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "核心版本" })).toBeNull();
+  expect(document.querySelectorAll(".surface-card")).toHaveLength(3);
+});
+
+it("summarizes active and inactive versions, sorts semantically and expands active versions", async () => {
+  const versions = [
+    { ...version, id: "ver-9", version: "0.9.0", created_at: "2026-11-01T00:00:00Z" },
+    { ...version, id: "ver-10", version: "0.10.0", created_at: "2026-11-02T00:00:00Z" },
+    { ...version, id: "ver-8", version: "0.8.0", created_at: "2026-10-01T00:00:00Z" },
+  ];
+  mock((url) => {
+    if (url.pathname === "/api/cores")
+      return json({
+        versions,
+        instances: [
+          {
+            ...instance("running", 100),
+            id: "core-new",
+            container_name: "core-new",
+            version: "0.10.0",
+          },
+          {
+            ...instance("running", 0),
+            id: "core-old",
+            container_name: "core-old",
+            version: "0.9.0",
+          },
+        ],
+        deployments: [
+          {
+            ...deployment,
+            id: "dep-done",
+            from_version: "ver-9",
+            to_version: "0.10.0",
+            state: "completed",
+            target_weights: { "core-new": 100 },
+            next_weights: null,
+            updated_at: recent(20),
+          },
+          {
+            ...deployment,
+            id: "dep-shifting",
+            from_version: "ver-9",
+            to_version: "0.10.0",
+            state: "shifting",
+            target_weights: { "core-new": 100 },
+            next_weights: { "core-new": 50, "core-old": 50 },
+          },
+        ],
+      });
+  });
+  mount();
+  const summaryHeading = await screen.findByRole("heading", { name: "部署进度" });
+  const summary = summaryHeading.closest("section");
+  expect(summary).not.toBeNull();
+  const timeline = within(summary as HTMLElement).getByRole("img", {
+    name: /版本部署时间轴/,
+  });
+  expect(timeline.getAttribute("aria-label")).toContain("0.10.0 100%");
+  expect(
+    within(summary as HTMLElement).getByRole("table", { name: "版本部署时间轴" }),
+  ).toBeTruthy();
+  expect(within(summary as HTMLElement).getAllByText("切换中")).toHaveLength(2);
+  expect(within(summary as HTMLElement).queryByText("上一版本")).toBeNull();
+  expect(within(summary as HTMLElement).queryByText("当前接流版本")).toBeNull();
+  expect(within(summary as HTMLElement).queryByText("部署进行中")).toBeNull();
+  expect(within(summary as HTMLElement).getAllByText("0.10.0").length).toBeGreaterThan(0);
+  expect(within(summary as HTMLElement).getAllByText("0.9.0").length).toBeGreaterThan(0);
+  expect(
+    within(summary as HTMLElement)
+      .getByRole("link", { name: "查看全部部署记录" })
+      .getAttribute("href"),
+  ).toBe("/system/cores/deployments");
+  const inventory = await screen.findByRole("region", { name: "核心实例与版本" });
+  const toggles = within(inventory).getAllByRole("button", { name: /版本 0\./ });
+  expect(toggles[0]?.getAttribute("aria-label")).toContain("0.10.0");
+  expect(toggles[1]?.getAttribute("aria-label")).toContain("0.9.0");
+  expect(toggles[2]?.getAttribute("aria-label")).toContain("0.8.0");
+  expect(await within(inventory).findByText("core-new")).toBeTruthy();
+  expect(within(inventory).queryByText("core-old")).toBeNull();
+  expect(screen.queryByRole("button", { name: "切换权重" })).toBeNull();
+});
+
+it("charts actual traffic rate and switches to configured weights", async () => {
+  const versions = [
+    { ...version, id: "ver-old", version: "0.1.0" },
+    { ...version, id: "ver-new", version: "0.2.0" },
+  ];
+  mock((url) => {
+    if (url.pathname === "/api/cores")
+      return json({
+        versions,
+        instances: [
+          {
+            ...instance("running", 0),
+            id: "old",
+            container_name: "core-old",
+            version: "0.1.0",
+          },
+          {
+            ...instance("running", 100),
+            id: "new",
+            container_name: "core-new",
+            version: "0.2.0",
+          },
+        ],
+        deployments: [
+          {
+            ...deployment,
+            id: "dep-actual",
+            from_version: "ver-old",
+            to_version: "0.2.0",
+            state: "shifting",
+            target_weights: { old: 0, new: 100 },
+            next_weights: { old: 0, new: 100 },
+            weight_history: [
+              { at: recent(3), weights: { old: 100, new: 0 } },
+              { at: recent(2), weights: { old: 90, new: 10 } },
+              { at: recent(1), weights: { old: 50, new: 50 } },
+            ],
+          },
+        ],
+      });
+    if (url.pathname === "/api/cores/traffic")
+      return json({
+        minutes: 15,
+        interval_seconds: 5,
+        points: [
+          { at: recent(3), requests: { "0.1.0": 50 } },
+          { at: recent(2), requests: { "0.1.0": 40, "0.2.0": 10 } },
+          { at: recent(1), requests: { "0.1.0": 5, "0.2.0": 45 } },
+          { at: recent(0), requests: { "0.2.0": 50 } },
+        ],
+      });
+  });
+  mount();
+  const summary = (await screen.findByRole("heading", { name: "部署进度" })).closest("section");
+  expect(summary).not.toBeNull();
+  const actual = within(summary as HTMLElement).getByRole("img", {
+    name: /实际请求数/,
+  });
+  expect(actual.getAttribute("aria-label")).toContain("0.1.0 0 请求 / 5s");
+  expect(actual.getAttribute("aria-label")).toContain("0.2.0 50 请求 / 5s");
+  fireEvent.click(within(summary as HTMLElement).getByRole("button", { name: "配置权重" }));
+  const configured = within(summary as HTMLElement).getByRole("img", {
+    name: /配置权重/,
+  });
+  expect(configured.getAttribute("aria-label")).toContain("0.1.0 0%");
+  expect(configured.getAttribute("aria-label")).toContain("0.2.0 100%");
+});
+
+it("renders a colored track for more than two active versions", async () => {
+  const versions = [
+    { ...version, id: "ver-10", version: "0.10.0" },
+    { ...version, id: "ver-9", version: "0.9.0" },
+    { ...version, id: "ver-8", version: "0.8.0" },
+  ];
+  mock((url) => {
+    if (url.pathname === "/api/cores")
+      return json({
+        versions,
+        instances: [
+          { ...instance("running", 34), id: "i10", container_name: "core-10", version: "0.10.0" },
+          { ...instance("running", 33), id: "i9", container_name: "core-9", version: "0.9.0" },
+          { ...instance("running", 33), id: "i8", container_name: "core-8", version: "0.8.0" },
+        ],
+        deployments: [
+          {
+            ...deployment,
+            id: "dep-multi",
+            from_version: "ver-9",
+            to_version: "0.10.0",
+            state: "shifting",
+            target_weights: { i10: 34, i9: 33, i8: 33 },
+            next_weights: { i10: 50, i9: 25, i8: 25 },
+            weight_history: [
+              { at: recent(3), weights: { i10: 0, i9: 50, i8: 50 } },
+              { at: recent(1), weights: { i10: 34, i9: 33, i8: 33 } },
+            ],
+          },
+        ],
+      });
+    if (url.pathname === "/api/cores/traffic")
+      return json({ minutes: 15, interval_seconds: 5, points: [] });
+  });
+  mount();
+  const summary = (await screen.findByRole("heading", { name: "部署进度" })).closest("section");
+  expect(summary).not.toBeNull();
+  expect(summary?.querySelectorAll(".deploy-legend-item")).toHaveLength(3);
+  const swatches = [...(summary?.querySelectorAll(".deploy-legend-swatch") ?? [])].map((item) =>
+    item.getAttribute("style"),
+  );
+  expect(new Set(swatches).size).toBe(3);
+  expect(within(summary as HTMLElement).getAllByText("切换中")).toHaveLength(2);
+  expect(within(summary as HTMLElement).getByText("接流中")).toBeTruthy();
+  const chart = within(summary as HTMLElement).getByRole("img", { name: /版本部署时间轴/ });
+  expect(chart.getAttribute("aria-label")).toContain("0.8.0 33%");
+  expect(
+    within(summary as HTMLElement).getByRole("table", { name: "版本部署时间轴" }),
+  ).toBeTruthy();
+});
+
+it("does not treat a version with an ongoing deployment as inactive", async () => {
+  const versions = [
+    { ...version, id: "ver-10", version: "0.10.0" },
+    { ...version, id: "ver-9", version: "0.9.0" },
+    { ...version, id: "ver-8", version: "0.8.0" },
+  ];
+  mock((url) => {
+    if (url.pathname === "/api/cores")
+      return json({
+        versions,
+        instances: [
+          {
+            ...instance("running", 100),
+            id: "core-new",
+            container_name: "core-new",
+            version: "0.10.0",
+          },
+        ],
+        deployments: [
+          {
+            ...deployment,
+            id: "dep-done",
+            from_version: "ver-9",
+            to_version: "0.10.0",
+            state: "completed",
+            target_weights: { "core-new": 100 },
+            next_weights: null,
+          },
+          {
+            ...deployment,
+            id: "dep-ongoing",
+            from_version: "ver-10",
+            to_version: "0.9.0",
+            state: "shifting",
+            target_weights: { "core-new": 100 },
+            next_weights: { "core-old": 100 },
+          },
+          {
+            ...deployment,
+            id: "dep-old",
+            from_version: null,
+            to_version: "0.8.0",
+            state: "completed",
+            target_weights: { "core-legacy": 100 },
+            next_weights: null,
+          },
+        ],
+      });
+    if (url.pathname === "/api/cores/traffic")
+      return json({ minutes: 15, interval_seconds: 5, points: [] });
+  });
+  mount();
+  const summary = (await screen.findByRole("heading", { name: "部署进度" })).closest("section");
+  expect(summary).not.toBeNull();
+  const unused = within(summary as HTMLElement)
+    .getByText("未部署")
+    .closest(".deploy-legend-item");
+  expect(unused).not.toBeNull();
+  expect(within(unused as HTMLElement).getByText("0.8.0")).toBeTruthy();
+  expect(within(unused as HTMLElement).queryByText("0.9.0")).toBeNull();
+  const shifting = within(summary as HTMLElement)
+    .getAllByText("切换中")
+    .map((node) => node.closest(".deploy-legend-item"));
+  expect(shifting).toHaveLength(2);
+  expect(shifting.some((item) => item?.textContent?.includes("0.9.0"))).toBe(true);
+});
+
+it("paginates the merged version inventory ten versions at a time", async () => {
+  const versions = Array.from({ length: 12 }, (_, index) => ({
+    ...version,
+    id: `ver-${index + 1}`,
+    version: `0.0.${index + 1}`,
+  }));
+  mock((url) => {
+    if (url.pathname === "/api/cores") return json({ versions, instances: [], deployments: [] });
+  });
+  mount();
+  await screen.findByRole("heading", { name: "核心实例与版本" });
+  expect(screen.getAllByRole("button", { name: /展开版本/ })).toHaveLength(10);
+  expect(screen.getByText("共 12 个版本 · 第 1/2 页")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "第 2 页" }));
+  expect(screen.getAllByRole("button", { name: /展开版本/ })).toHaveLength(2);
+  expect(screen.getByText("0.0.2")).toBeTruthy();
+  expect(screen.getByText("0.0.1")).toBeTruthy();
+  expect(screen.queryByText("0.0.12")).toBeNull();
+  expect(screen.getByText("共 12 个版本 · 第 2/2 页")).toBeTruthy();
 });
 
 it("confirms before disabling stream usage injection", async () => {

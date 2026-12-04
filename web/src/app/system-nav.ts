@@ -39,8 +39,8 @@ export const systemSections: readonly SystemSection[] = [
     label: "Cores",
     children: [
       { href: "/system/cores#core-deployments", label: "部署进度" },
-      { href: "/system/cores#core-instances", label: "核心实例" },
-      { href: "/system/cores#core-versions", label: "核心版本" },
+      { href: "/system/cores#core-inventory", label: "核心实例与版本" },
+      { href: "/system/cores#data-plane-settings", label: "数据面设置" },
     ],
   },
   {
@@ -77,6 +77,7 @@ const pageTitles: Record<string, string> = {
   "/system": "系统",
   "/system/models": "模型",
   "/system/cores": "Cores",
+  "/system/cores/deployments": "部署记录",
   "/system/api-keys": "系统 API Key",
   "/system/proxy": "代理",
   "/system/tasks": "计划任务",

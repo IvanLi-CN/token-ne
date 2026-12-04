@@ -13,6 +13,7 @@ import { ApiError, authApi, onUnauthorized } from "../lib/api";
 import { loginPath } from "../lib/guards";
 import { queryClient } from "../lib/query-client";
 import CoresPage from "../pages/cores";
+import CoreDeploymentsPage from "../pages/cores/deployments";
 import FeaturesPage from "../pages/features";
 import KeysPage from "../pages/keys";
 import LivePage from "../pages/live";
@@ -99,6 +100,7 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, Component: () => <Navigate to="cores" replace /> },
           { path: "cores", Component: CoresPage },
+          { path: "cores/deployments", Component: CoreDeploymentsPage },
           { path: "api-keys", Component: SystemAPIKeysPage },
           { path: "proxy", Component: SystemProxyPage },
           { path: "proxy/subscriptions/new", Component: SystemProxySubscriptionPage },

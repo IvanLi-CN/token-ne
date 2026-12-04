@@ -21,6 +21,7 @@ export type Version = {
   config_schema_min: number;
   config_schema_max: number;
   state?: string;
+  created_at?: string;
 };
 export type Spool = {
   instance_id: string;
@@ -57,11 +58,15 @@ export type Deployment = {
   state: string;
   target_weights: Record<string, number>;
   next_weights?: Record<string, number> | null;
+  weight_history?: { at: string; weights: Record<string, number> }[];
   auto_advance?: boolean;
   error?: string | null;
+  created_at?: string;
   updated_at: string;
 };
 type CoresState = { versions: Version[]; instances: Instance[]; deployments: Deployment[] };
+export type TrafficPoint = { at: string; requests: Record<string, number> };
+export type TrafficSeries = { minutes: number; interval_seconds: number; points: TrafficPoint[] };
 export type VersionInput = {
   version: string;
   image_digest?: string | null;
@@ -177,6 +182,18 @@ export const coresApi = {
     ) {
       throw new ApiError(502, "invalid_response", "核心接口返回的数据格式无效。");
     }
+    return result;
+  },
+  traffic: async (signal: AbortSignal) => {
+    const result = await apiRequest<TrafficSeries>("/cores/traffic?minutes=15&interval=5", {
+      signal,
+    });
+    if (
+      typeof result?.minutes !== "number" ||
+      typeof result.interval_seconds !== "number" ||
+      !Array.isArray(result.points)
+    )
+      throw invalid();
     return result;
   },
   dataPlane: async (signal: AbortSignal) => {
