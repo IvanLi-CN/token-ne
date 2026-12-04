@@ -77,7 +77,7 @@ begin
   if current_setting('token_ne.test_allow_price_history_delete', true) = 'on' then
     return old;
   end if;
-  raise exception 'price history is immutable' using errcode = '23001';
+  raise exception 'price history is immutable' using errcode = 'P0001';
 end;
 $$;
 -- +goose StatementEnd

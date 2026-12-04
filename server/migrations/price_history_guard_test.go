@@ -83,8 +83,8 @@ func TestPriceHistoryGuard(t *testing.T) {
 	} {
 		_, err := conn.ExecContext(ctx, tc.query, tc.args...)
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "23001" {
-			t.Fatalf("%s delete error = %v, want SQLSTATE 23001", tc.name, err)
+		if !errors.As(err, &pgErr) || pgErr.Code != "P0001" {
+			t.Fatalf("%s delete error = %v, want SQLSTATE P0001", tc.name, err)
 		}
 	}
 
@@ -97,8 +97,10 @@ func TestPriceHistoryGuard(t *testing.T) {
 	}
 	_, err = tx.ExecContext(ctx, "delete from price_revisions where id=$1", revisionID)
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-		t.Fatalf("referenced revision delete error = %v, want SQLSTATE 23503", err)
+	// PostgreSQL 19 reports RESTRICT violations as 23001; older versions use
+	// 23503. Both prove the foreign key blocked the delete.
+	if !errors.As(err, &pgErr) || (pgErr.Code != "23503" && pgErr.Code != "23001") {
+		t.Fatalf("referenced revision delete error = %v, want SQLSTATE 23503 or 23001", err)
 	}
 	if err = tx.Rollback(); err != nil {
 		t.Fatalf("rollback blocked delete: %v", err)
