@@ -100,7 +100,7 @@ it("shows and retries an overview API error", async () => {
   expect(await within(activity).findByText("当前范围没有请求")).toBeTruthy();
 });
 
-it("uses opaque cursors, returns to page one on filter change, and shows allowlisted details", async () => {
+it("uses opaque cursors, returns to page one on filter change, and separates gateway and upstream errors", async () => {
   const fetcher = mock((url) => {
     if (url.pathname === "/api/requests/req-1")
       return json({
@@ -108,7 +108,10 @@ it("uses opaque cursors, returns to page one on filter change, and shows allowli
         total_tokens: 42,
         status_rewritten_from: 429,
         error_class: "upstream_http_error",
-        error_message: "credential=secret-value",
+        error_message: "upstream returned an error status",
+        upstream_error_code: "rate_limit_exceeded",
+        upstream_error_type: "rate_limit_error",
+        upstream_error_message: "credential=secret-value",
         messages: ["hidden-body"],
       });
     if (url.pathname === "/api/requests") {
@@ -117,23 +120,30 @@ it("uses opaque cursors, returns to page one on filter change, and shows allowli
         ? json({ data: [{ ...request, event_id: "event-2", requested_model: "model-second" }] })
         : json({ data: [request], next_cursor: "opaque+/=" });
     }
+    if (url.pathname === "/api/models") return json({ data: [{ model_id: "filtered" }] });
   });
   mount("/requests");
   fireEvent.click(await screen.findByRole("button", { name: "查看请求 req-1" }));
   const dialog = await screen.findByRole("dialog", { name: "请求详情" });
   expect(await within(dialog).findByText("429")).toBeTruthy();
   expect(within(dialog).getByText("42")).toBeTruthy();
-  expect(within(dialog).queryByText(/secret-value|hidden-body/)).toBeNull();
+  expect(within(dialog).getByText("upstream returned an error status")).toBeTruthy();
+  expect(within(dialog).getByText("credential=secret-value")).toBeTruthy();
+  expect(within(dialog).getByText(/可能包含敏感内容/)).toBeTruthy();
+  expect(within(dialog).queryByText("hidden-body")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
   expect(await screen.findByText("model-second")).toBeTruthy();
   expect(
     fetcher.mock.calls.some(
       ([url]) => new URL(url, "http://test.local").searchParams.get("cursor") === "opaque+/=",
     ),
   ).toBe(true);
-  fireEvent.change(screen.getByLabelText("模型"), { target: { value: "filtered" } });
-  fireEvent.change(screen.getByLabelText("HTTP 状态"), { target: { value: "503" } });
+  fireEvent.click(await screen.findByRole("combobox", { name: "模型" }));
+  fireEvent.click(await screen.findByRole("option", { name: "filtered" }));
+  fireEvent.click(await screen.findByRole("combobox", { name: "HTTP 状态" }));
+  fireEvent.click(await screen.findByRole("option", { name: /503/ }));
   fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
   await screen.findByText("当前筛选没有请求");
   expect(screen.queryByRole("button", { name: "上一页" })).toBeNull();

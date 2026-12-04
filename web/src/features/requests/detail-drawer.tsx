@@ -1,14 +1,15 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { CloseButton, ErrorState, Spinner } from "../../components/primitives";
+import { CloseButton, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
-import { requestsApi } from "./api";
+import { type RequestDetail, requestsApi } from "./api";
 import { compressionRows, hasCompressionFacts } from "./compression";
-import { egressLabel, RequestStatus, requestCountLabel } from "./presentation";
+import { egressLabel, isRollupBucket, RequestStatus, requestCountLabel } from "./presentation";
 
-// Only map structured error classes to local text. Upstream messages can contain private data.
+// Local text for gateway error classes. Upstream messages are displayed
+// separately as untrusted provider text and never drive local copy.
 const errorSummaries: Record<string, string> = {
   connect_error: "无法连接上游。",
   dns_error: "上游 DNS 查询失败。",
@@ -26,7 +27,15 @@ const errorSummaries: Record<string, string> = {
 function errorSummary(code?: string | null) {
   return code && Object.hasOwn(errorSummaries, code) ? errorSummaries[code] : "—";
 }
-function Details({ title, rows }: { title: string; rows: [string, ReactNode][] }) {
+function Details({
+  title,
+  rows,
+  children,
+}: {
+  title: string;
+  rows: [string, ReactNode][];
+  children?: ReactNode;
+}) {
   return (
     <section className="border-t border-[var(--border-quiet)] pt-4 first:border-t-0 first:pt-0">
       <h3 className="mb-3 font-semibold">{title}</h3>
@@ -38,8 +47,42 @@ function Details({ title, rows }: { title: string; rows: [string, ReactNode][] }
           </div>
         ))}
       </dl>
+      {children}
     </section>
   );
+}
+
+function hasUpstreamError(row: RequestDetail) {
+  return Boolean(
+    row.upstream_error_code ||
+      row.upstream_error_type ||
+      row.upstream_error_message ||
+      row.status_rewritten_from != null,
+  );
+}
+
+function requestRows(row: RequestDetail, rollup: boolean): [string, ReactNode][] {
+  const entry = (label: string, value: ReactNode): [string, ReactNode] => [label, value];
+  const rows: [string, ReactNode][] = [
+    entry("时间", displayTime(row.occurred_at)),
+    entry("状态", <RequestStatus key="status" row={row} />),
+  ];
+  if (!rollup) {
+    rows.push(entry("端点", row.endpoint), entry("尝试次数", row.attempt_count));
+  }
+  rows.push(
+    entry("请求数", requestCountLabel(row)),
+    entry("请求模型", row.requested_model),
+    entry("上游模型", row.upstream_model),
+    entry("上游标识", row.upstream_id),
+  );
+  if (!rollup) {
+    rows.push(
+      entry("出站方式", egressLabel(row)),
+      entry("请求模式", row.stream == null ? "—" : row.stream ? "流式" : "非流式"),
+    );
+  }
+  return rows;
 }
 
 export function RequestDrawer({
@@ -56,6 +99,7 @@ export function RequestDrawer({
     queryFn: ({ signal }) => requestsApi.detail(id, signal),
   });
   const row = detail.data;
+  const rollup = row ? isRollupBucket(row) : false;
   return (
     <Dialog.Root
       open
@@ -77,6 +121,12 @@ export function RequestDrawer({
             <Dialog.Description className="muted mt-1 break-all font-mono text-xs">
               {id}
             </Dialog.Description>
+            {row && rollup && (
+              <p className="muted mt-2 flex items-center gap-2 text-xs">
+                <StatusBadge tone="neutral">小时汇总桶</StatusBadge>
+                代表 {displayNumber(row.request_count)} 个请求
+              </p>
+            )}
           </div>
           <Dialog.Close asChild>
             <CloseButton className="absolute top-4 right-4" />
@@ -89,36 +139,24 @@ export function RequestDrawer({
             ) : (
               row && (
                 <>
-                  <Details
-                    title="请求与尝试"
-                    rows={[
-                      ["时间", displayTime(row.occurred_at)],
-                      ["状态", <RequestStatus key="status" row={row} />],
-                      ["端点", row.endpoint],
-                      ["请求数", requestCountLabel(row)],
-                      ["尝试次数", row.attempt_count],
-                      ["请求模型", row.requested_model],
-                      ["上游模型", row.upstream_model],
-                      ["上游标识", row.upstream_id],
-                      ["出站方式", egressLabel(row)],
-                      ["请求模式", row.stream == null ? "—" : row.stream ? "流式" : "非流式"],
-                    ]}
-                  />
-                  <Details
-                    title="延迟"
-                    rows={[
-                      ["TTFT（请求级）", displayMs(row.ttft_ms)],
-                      ["总耗时", displayMs(row.duration_ms)],
-                      [
-                        "首字节（终态尝试）",
-                        displayMs(row.attempt_ttfb_ms ?? row.upstream_ttfb_ms),
-                      ],
-                      [
-                        "上游耗时（终态尝试）",
-                        displayMs(row.attempt_duration_ms ?? row.upstream_duration_ms),
-                      ],
-                    ]}
-                  />
+                  <Details title="请求与尝试" rows={requestRows(row, rollup)} />
+                  {!rollup && (
+                    <Details
+                      title="延迟"
+                      rows={[
+                        ["TTFT（请求级）", displayMs(row.ttft_ms)],
+                        ["总耗时", displayMs(row.duration_ms)],
+                        [
+                          "首字节（终态尝试）",
+                          displayMs(row.attempt_ttfb_ms ?? row.upstream_ttfb_ms),
+                        ],
+                        [
+                          "上游耗时（终态尝试）",
+                          displayMs(row.attempt_duration_ms ?? row.upstream_duration_ms),
+                        ],
+                      ]}
+                    />
+                  )}
                   <Details
                     title="用量"
                     rows={[
@@ -138,25 +176,46 @@ export function RequestDrawer({
                   {hasCompressionFacts(row) && (
                     <Details title="传输压缩" rows={compressionRows(row)} />
                   )}
+                  {!rollup && (
+                    <Details
+                      title="会话亲和"
+                      rows={[
+                        ["来源", row.affinity_source ?? "—"],
+                        ["纪元", displayNumber(row.affinity_epoch)],
+                        ["Generation", displayNumber(row.affinity_generation)],
+                        ["首次绑定目标", row.affinity_upstream_id],
+                      ]}
+                    />
+                  )}
                   <Details
-                    title="会话亲和"
-                    rows={[
-                      ["来源", row.affinity_source ?? "—"],
-                      ["纪元", displayNumber(row.affinity_epoch)],
-                      ["Generation", displayNumber(row.affinity_generation)],
-                      ["首次绑定目标", row.affinity_upstream_id],
-                    ]}
-                  />
-                  <Details
-                    title="错误摘要"
+                    title="网关错误"
                     rows={[
                       ["摘要", errorSummary(row.error_class)],
                       ["分类", row.error_class],
                       ["错误码", row.error_code],
-                      ["改写前上游状态", row.status_rewritten_from],
+                      ["记录消息", row.error_message],
                       ["返回状态", row.http_status],
                     ]}
                   />
+                  {!rollup && hasUpstreamError(row) && (
+                    <Details
+                      title="上游错误"
+                      rows={[
+                        ["上游状态（改写前）", row.status_rewritten_from],
+                        ["错误码", row.upstream_error_code],
+                        ["类型", row.upstream_error_type],
+                      ]}
+                    >
+                      {row.upstream_error_message && (
+                        <div className="mt-3">
+                          <p className="muted text-xs">消息（上游原文，可能包含敏感内容）</p>
+                          <p className="mt-1 whitespace-pre-wrap break-all text-sm">
+                            {row.upstream_error_message}
+                          </p>
+                        </div>
+                      )}
+                    </Details>
+                  )}
                 </>
               )
             )}

@@ -1,7 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { type CSSProperties, type FormEvent, useRef, useState } from "react";
-import { Button, Input, PageTitle } from "../../components/primitives";
-import { Select } from "../../components/select";
+import {
+  type CSSProperties,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { MultiSelect } from "../../components/multi-select";
+import { Button, PageTitle } from "../../components/primitives";
 import { modelsApi } from "../../features/models/api";
 import { ManagementTable } from "../../features/models/management-table";
 import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
@@ -15,14 +23,49 @@ import { queryKeys } from "../../lib/query-client";
 const defaultRange: TimeRange = { preset: "近 24 小时" };
 type Criteria = Omit<RequestFilters, "from" | "to">;
 
+const statusOptions = [
+  { value: "200", note: "OK" },
+  { value: "201", note: "Created" },
+  { value: "204", note: "No Content" },
+  { value: "400", note: "Bad Request" },
+  { value: "401", note: "Unauthorized" },
+  { value: "403", note: "Forbidden" },
+  { value: "404", note: "Not Found" },
+  { value: "406", note: "Not Acceptable" },
+  { value: "408", note: "Request Timeout" },
+  { value: "409", note: "Conflict" },
+  { value: "410", note: "Gone" },
+  { value: "413", note: "Payload Too Large" },
+  { value: "422", note: "Unprocessable Entity" },
+  { value: "429", note: "Too Many Requests" },
+  { value: "500", note: "Internal Server Error" },
+  { value: "502", note: "Bad Gateway" },
+  { value: "503", note: "Service Unavailable" },
+  { value: "504", note: "Gateway Timeout" },
+];
+
+function toggleSelection(values: string[], value: string) {
+  return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+}
+
 export default function RequestsPage() {
   const [range, setRange] = useState(defaultRange);
   const [filters, setFilters] = useState<RequestFilters>(() => rangeWindow(defaultRange));
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [upstreamFilter, setUpstreamFilter] = useState("");
+  const [modelFilter, setModelFilter] = useState<string[]>([]);
+  const [upstreamFilter, setUpstreamFilter] = useState<string[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
+  const [modelQuery, setModelQuery] = useState("");
+  const [upstreamQuery, setUpstreamQuery] = useState("");
+  const [statusQuery, setStatusQuery] = useState("");
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const listHeading = useRef<HTMLHeadingElement | null>(null);
+  const previousSelected = useRef<string | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const selected = params.get("request") || null;
   const cursor = cursors[cursors.length - 1];
   const upstreams = useQuery({
     queryKey: queryKeys.upstreams,
@@ -49,20 +92,49 @@ export default function RequestsPage() {
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const model = String(form.get("model")).trim();
-    const upstream = String(form.get("upstream")).trim().toLowerCase();
-    const status = String(form.get("status")).trim();
     applyFilters(range, {
-      ...(model && { model }),
-      ...(upstream && { upstream }),
-      ...(status && { status }),
+      ...(modelFilter.length > 0 && { model: modelFilter }),
+      ...(upstreamFilter.length > 0 && {
+        upstream: upstreamFilter.map((id) => id.toLowerCase()),
+      }),
+      ...(statusFilter.length > 0 && { status: statusFilter }),
     });
   }
   function resetFilters() {
     formRef.current?.reset();
-    setUpstreamFilter("");
+    setModelFilter([]);
+    setUpstreamFilter([]);
+    setStatusFilter([]);
+    setModelQuery("");
+    setUpstreamQuery("");
+    setStatusQuery("");
   }
+  const restoreFocus = useCallback(() => {
+    (trigger.current ?? listHeading.current)?.focus();
+  }, []);
+  function openRequest(requestId: string, button: HTMLButtonElement) {
+    trigger.current = button;
+    const next = new URLSearchParams(params);
+    next.set("request", requestId);
+    navigate({ search: next.toString() }, { state: { fromRequestList: true } });
+  }
+  function closeRequest() {
+    const fromList =
+      (location.state as { fromRequestList?: boolean } | null)?.fromRequestList === true;
+    if (fromList) {
+      navigate(-1);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.delete("request");
+    navigate({ search: next.toString() }, { replace: true });
+  }
+  useEffect(() => {
+    if (previousSelected.current && !selected) {
+      requestAnimationFrame(restoreFocus);
+    }
+    previousSelected.current = selected;
+  }, [selected, restoreFocus]);
 
   return (
     <>
@@ -85,7 +157,9 @@ export default function RequestsPage() {
       </section>
       <section className="surface-card" aria-labelledby="request-list">
         <div className="panel-heading">
-          <h2 id="request-list">请求记录</h2>
+          <h2 id="request-list" ref={listHeading} tabIndex={-1}>
+            请求记录
+          </h2>
           <RangeControl
             range={range}
             onChange={(value) => {
@@ -101,52 +175,65 @@ export default function RequestsPage() {
             className="flex flex-wrap items-end gap-3 border-b border-[var(--border-quiet)] pb-4"
             onSubmit={submit}
             onReset={() => {
-              setUpstreamFilter("");
+              setModelFilter([]);
+              setUpstreamFilter([]);
+              setStatusFilter([]);
+              setModelQuery("");
+              setUpstreamQuery("");
+              setStatusQuery("");
               applyFilters(range, {});
             }}
           >
-            <label className="grid min-w-0 gap-1 text-xs" htmlFor="request-model">
-              模型
-              <Input
-                id="request-model"
-                name="model"
-                placeholder="模型 ID"
-                list="request-model-options"
-              />
-              <datalist id="request-model-options">
-                {(models.data ?? []).map((model) => (
-                  <option key={model.model_id} value={model.model_id} />
-                ))}
-              </datalist>
-            </label>
             <div className="grid min-w-0 gap-1 text-xs">
-              <span>上游</span>
-              <Select
-                name="upstream"
-                label="上游"
-                value={upstreamFilter}
-                placeholder="全部上游"
-                options={[
-                  { value: "", label: "全部上游" },
-                  ...(upstreams.data ?? []).map((upstream) => ({
-                    value: upstream.id,
-                    label: upstream.name,
-                  })),
-                ]}
-                onValueChange={setUpstreamFilter}
+              <span>模型</span>
+              <MultiSelect
+                label="模型"
+                contentClassName="request-filter-menu"
+                options={(models.data ?? []).map((model) => ({ value: model.model_id }))}
+                selected={modelFilter}
+                onToggle={(value) => setModelFilter((current) => toggleSelection(current, value))}
+                query={modelQuery}
+                onQueryChange={setModelQuery}
+                placeholder="全部模型"
+                searchPlaceholder="搜索模型"
+                emptyText="没有匹配的模型"
               />
             </div>
-            <label className="grid w-28 gap-1 text-xs" htmlFor="request-status">
-              HTTP 状态
-              <Input
-                id="request-status"
-                name="status"
-                type="number"
-                min={100}
-                max={599}
-                placeholder="全部"
+            <div className="grid min-w-0 gap-1 text-xs">
+              <span>上游</span>
+              <MultiSelect
+                label="上游"
+                contentClassName="request-filter-menu"
+                options={(upstreams.data ?? []).map((upstream) => ({
+                  value: upstream.id,
+                  label: upstream.name,
+                }))}
+                selected={upstreamFilter}
+                onToggle={(value) =>
+                  setUpstreamFilter((current) => toggleSelection(current, value))
+                }
+                query={upstreamQuery}
+                onQueryChange={setUpstreamQuery}
+                placeholder="全部上游"
+                searchPlaceholder="搜索上游"
+                emptyText="没有匹配的上游"
               />
-            </label>
+            </div>
+            <div className="grid min-w-0 gap-1 text-xs">
+              <span>HTTP 状态</span>
+              <MultiSelect
+                label="HTTP 状态"
+                contentClassName="request-filter-menu"
+                options={statusOptions}
+                selected={statusFilter}
+                onToggle={(value) => setStatusFilter((current) => toggleSelection(current, value))}
+                query={statusQuery}
+                onQueryChange={setStatusQuery}
+                placeholder="全部状态"
+                searchPlaceholder="搜索状态码"
+                emptyText="没有匹配的状态码"
+              />
+            </div>
             <Button type="submit">应用筛选</Button>
             <Button type="reset" variant="secondary">
               清空筛选
@@ -167,8 +254,7 @@ export default function RequestsPage() {
                     variant="secondary"
                     aria-label={`查看请求 ${row.request_id}`}
                     onClick={(event) => {
-                      trigger.current = event.currentTarget;
-                      setSelected(row.request_id);
+                      openRequest(row.request_id, event.currentTarget);
                     }}
                   >
                     查看
@@ -205,11 +291,7 @@ export default function RequestsPage() {
         </div>
       </section>
       {selected && (
-        <RequestDrawer
-          id={selected}
-          onClose={() => setSelected(null)}
-          onRestoreFocus={() => trigger.current?.focus()}
-        />
+        <RequestDrawer id={selected} onClose={closeRequest} onRestoreFocus={restoreFocus} />
       )}
     </>
   );

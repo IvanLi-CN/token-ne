@@ -263,6 +263,9 @@
 .search-select-popover {
   width: var(--trigger-width);
 }
+.request-filter-menu {
+  min-width: 18rem;
+}
 .multi-select-search-wrap {
   display: flex;
   align-items: center;

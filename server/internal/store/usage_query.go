@@ -92,11 +92,13 @@ type UsageSource struct {
 
 type RequestFilter struct {
 	UsageRange
-	Model, ResolvedModel, Upstream *string
-	DownstreamKey                  *string
-	Status                         *int
+	Models        []string
+	ResolvedModel *string
+	Upstreams     []string
+	DownstreamKey *string
+	Statuses      []int
 	// Outcome filters the terminal result (success, upstream_error, ...);
-	// Status keeps filtering HTTP status for the historical request list.
+	// Statuses keeps filtering HTTP status for the historical request list.
 	Outcome *string
 	Cursor  *Cursor
 	Limit   int
@@ -171,6 +173,9 @@ type RequestDetail struct {
 	ErrorClass             *string `json:"error_class"`
 	ErrorCode              *string `json:"error_code"`
 	ErrorMessage           *string `json:"error_message"`
+	UpstreamErrorCode      *string `json:"upstream_error_code"`
+	UpstreamErrorType      *string `json:"upstream_error_type"`
+	UpstreamErrorMessage   *string `json:"upstream_error_message"`
 	InputTokens            *int64  `json:"input_tokens"`
 	CachedInputTokens      *int64  `json:"cached_input_tokens"`
 	CacheWriteTokens       *int64  `json:"cache_write_tokens"`
@@ -486,15 +491,15 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
 	// The window keeps $1/$2 and the source is appended as $10 so the
 	// pre-existing placeholders stay stable.
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+` `+requestFrom+` where occurred_at >= $1 and occurred_at < $2
- and ($3::text is null or requested_model=$3)
+ and (coalesce(cardinality($3::text[]),0) = 0 or requested_model = any($3::text[]))
  and ($9::text is null or resolved_model=$9)
- and ($4::uuid is null or upstream_id=$4)
- and ($5::int is null or http_status=$5)
+ and (coalesce(cardinality($4::uuid[]),0) = 0 or upstream_id = any($4::uuid[]))
+ and (coalesce(cardinality($5::int[]),0) = 0 or http_status = any($5::int[]))
  and ($6::timestamptz is null or (occurred_at,event_id)<($6,$7::uuid))
  and ($10::text is null or u.source=$10)
 	and ($11::uuid is null or downstream_key_id=$11)
 	and ($12::text is null or u.outcome=$12)
-	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Model, f.Upstream, f.Status, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKey, f.Outcome)
+	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Models, f.Upstreams, f.Statuses, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKey, f.Outcome)
 
 	if err != nil {
 		return nil, err
@@ -509,12 +514,12 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
 
 func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, error) {
 	var v RequestDetail
-	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,input_tokens,cached_input_tokens,
+	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,upstream_error_code,upstream_error_type,upstream_error_message,input_tokens,cached_input_tokens,
  cache_write_tokens,audio_input_tokens,audio_output_tokens,
  image_input_tokens,cached_image_input_tokens,image_output_tokens,
  output_tokens,reasoning_tokens,attempt_ttfb_ms,attempt_duration_ms,
  request_bytes,response_bytes,status_rewritten_from `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
- order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.InputTokens, &v.CachedInputTokens,
+ order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.UpstreamErrorCode, &v.UpstreamErrorType, &v.UpstreamErrorMessage, &v.InputTokens, &v.CachedInputTokens,
 		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens,
 		&v.ImageInputTokens, &v.CachedImageInputTokens, &v.ImageOutputTokens,
 		&v.OutputTokens, &v.ReasoningTokens, &v.AttemptTTFB, &v.AttemptDuration,

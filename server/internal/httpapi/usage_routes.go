@@ -295,12 +295,15 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f := store.RequestFilter{UsageRange: v, Limit: limit + 1, Cursor: cursor}
-	if s := q.Get("model"); s != "" {
+	for _, s := range q["model"] {
+		if s == "" {
+			continue
+		}
 		if !validName(s, 256) || strings.ContainsRune(s, 0) {
 			usageBadQuery(w, r, "invalid model")
 			return
 		}
-		f.Model = &s
+		f.Models = append(f.Models, s)
 	}
 	if s := q.Get("resolved_model"); s != "" {
 		if !validName(s, 256) || strings.ContainsRune(s, 0) {
@@ -309,20 +312,26 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 		}
 		f.ResolvedModel = &s
 	}
-	if s := q.Get("upstream"); s != "" {
+	for _, s := range q["upstream"] {
+		if s == "" {
+			continue
+		}
 		if !usage.CanonicalUUID(s, false) {
 			usageBadQuery(w, r, "upstream must be a canonical UUID")
 			return
 		}
-		f.Upstream = &s
+		f.Upstreams = append(f.Upstreams, s)
 	}
-	if s := q.Get("status"); s != "" {
+	for _, s := range q["status"] {
+		if s == "" {
+			continue
+		}
 		n, err := strconv.Atoi(s)
 		if err != nil || n < 100 || n > 599 {
 			usageBadQuery(w, r, "status must be between 100 and 599")
 			return
 		}
-		f.Status = &n
+		f.Statuses = append(f.Statuses, n)
 	}
 	if s := q.Get("source"); s != "" {
 		if !validSource(s) {

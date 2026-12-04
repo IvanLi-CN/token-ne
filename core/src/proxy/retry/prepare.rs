@@ -34,6 +34,10 @@ impl<'a> Session<'a> {
         candidate: Candidate<'a>,
         observation: &mut Observation,
     ) -> Result<Attempt<'a>, Box<Response>> {
+        // Upstream error detail belongs to the terminal attempt. Clear it
+        // before any early return so a local conversion error cannot inherit
+        // the previous attempt's upstream detail.
+        observation.set_upstream_error(None);
         let path = self.parts.uri.path();
         let mapped = routing::effective_model_name(self.model, candidate.capability);
         let conversion = candidate

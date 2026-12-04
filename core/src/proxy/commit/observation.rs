@@ -13,6 +13,17 @@ pub enum Outcome {
     Aborted,
 }
 
+/// Structured error object returned by the upstream. It is deliberately
+/// separate from the gateway error class: the gateway class says how the
+/// forwarding attempt failed, while this detail says what the upstream
+/// reported. No body or headers are retained.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpstreamErrorDetail {
+    pub code: Option<String>,
+    pub kind: Option<String>,
+    pub message: Option<String>,
+}
+
 /// 请求端点类别：决定 SSE 扫描模式、检查上限和 usage 解析方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::proxy) enum Kind {
@@ -91,6 +102,9 @@ pub struct ForwardingFacts {
     pub error_class: Option<ErrorClass>,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    pub upstream_error_code: Option<String>,
+    pub upstream_error_type: Option<String>,
+    pub upstream_error_message: Option<String>,
 }
 
 /// The observer should enqueue or otherwise record facts without blocking the response path.
@@ -159,6 +173,25 @@ impl Observation {
             }
             .into(),
         );
+    }
+
+    /// Attach or clear the upstream's structured error object without
+    /// changing the gateway classification. Used when the class was already
+    /// set (for example a non-2xx response) or when a retry decision will call
+    /// `fail` later. `None` clears the previous attempt's fields.
+    pub fn set_upstream_error(&mut self, detail: Option<UpstreamErrorDetail>) {
+        let (code, kind, message) = match detail {
+            Some(detail) => (detail.code, detail.kind, detail.message),
+            None => (None, None, None),
+        };
+        self.facts.upstream_error_code = code;
+        self.facts.upstream_error_type = kind;
+        self.facts.upstream_error_message = message;
+    }
+
+    pub fn fail_with_upstream(&mut self, class: ErrorClass, detail: Option<UpstreamErrorDetail>) {
+        self.fail(class);
+        self.set_upstream_error(detail);
     }
 }
 

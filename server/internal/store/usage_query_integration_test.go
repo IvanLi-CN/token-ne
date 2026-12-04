@@ -70,3 +70,84 @@ values($1,$2,$3,$4,$5,'/v1/chat/completions',$6,false,'success',$7,1,1000,0.01,0
 }
 
 func intPtr(v int) *int { return &v }
+
+func TestUsageRequestReturnsUpstreamErrorDetailIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+
+	event := testEvent(instance, version, "usage-error-"+suffix, nil, 10, 0, 10)
+	event.Outcome = "upstream_error"
+	event.ErrorClass = ptr("upstream_stream_error")
+	event.ErrorCode = ptr("upstream_stream_error")
+	event.ErrorMessage = ptr("upstream stream failed")
+	event.UpstreamErrorCode = ptr("gateway_concurrency_limit")
+	event.UpstreamErrorType = ptr("rate_limit_error")
+	event.UpstreamErrorMessage = ptr("Concurrency limit exceeded for user, please retry later")
+	ingestOne(t, ctx, s, instance, event)
+
+	detail, err := s.UsageRequest(ctx, event.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.UpstreamErrorCode == nil || *detail.UpstreamErrorCode != "gateway_concurrency_limit" ||
+		detail.UpstreamErrorType == nil || *detail.UpstreamErrorType != "rate_limit_error" ||
+		detail.UpstreamErrorMessage == nil || *detail.UpstreamErrorMessage != "Concurrency limit exceeded for user, please retry later" {
+		t.Fatalf("upstream detail = %+v", detail)
+	}
+	if detail.ErrorMessage == nil || *detail.ErrorMessage != "upstream stream failed" {
+		t.Fatalf("gateway message = %+v", detail.ErrorMessage)
+	}
+}
+
+func TestUsageRequestsMultiValueFiltersIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	upA := addUpstream(t, ctx, s, "multi-a-"+suffix)
+	upB := addUpstream(t, ctx, s, "multi-b-"+suffix)
+	modelA, modelB := "multi-a-"+suffix, "multi-b-"+suffix
+
+	// Use a future window so other tests' events cannot leak into the
+	// empty-filter assertion when the integration database is shared.
+	future := time.Now().UTC().Add(72 * time.Hour)
+	eventA := testEvent(instance, version, modelA, &upA, 10, 0, 10)
+	eventA.HTTPStatus = intPtr(200)
+	eventA.OccurredAt = future
+	eventB := testEvent(instance, version, modelB, &upB, 10, 0, 10)
+	eventB.HTTPStatus = intPtr(503)
+	eventB.OccurredAt = future
+	ingestOne(t, ctx, s, instance, eventA)
+	ingestOne(t, ctx, s, instance, eventB)
+
+	window := UsageRange{From: future.Add(-time.Minute), To: future.Add(time.Minute)}
+	query := func(filter RequestFilter) []RequestSummary {
+		t.Helper()
+		filter.UsageRange = window
+		filter.Limit = 10
+		rows, err := s.UsageRequests(ctx, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	if rows := query(RequestFilter{Models: []string{modelA, modelB}}); len(rows) != 2 {
+		t.Fatalf("models OR = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{Upstreams: []string{upA, upB}}); len(rows) != 2 {
+		t.Fatalf("upstreams OR = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{Statuses: []int{200, 503}}); len(rows) != 2 {
+		t.Fatalf("statuses OR = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{Models: []string{modelA}, Statuses: []int{503}}); len(rows) != 0 {
+		t.Fatalf("models AND statuses = %d rows", len(rows))
+	}
+	rows := query(RequestFilter{Models: []string{modelA}, Statuses: []int{200}})
+	if len(rows) != 1 || rows[0].RequestID != eventA.RequestID {
+		t.Fatalf("intersection = %+v", rows)
+	}
+	if rows := query(RequestFilter{}); len(rows) != 2 {
+		t.Fatalf("empty filters = %d rows", len(rows))
+	}
+}

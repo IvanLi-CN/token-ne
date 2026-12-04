@@ -179,7 +179,7 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	if detail.RequestBodyRewritten == nil || !*detail.RequestBodyRewritten {
 		t.Fatalf("request_body_rewritten = %v", detail.RequestBodyRewritten)
 	}
-	if list, listErr := repo.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: now.Add(-time.Minute), To: now.Add(time.Minute)}, Upstream: &upstreamID, Limit: 10}); listErr != nil {
+	if list, listErr := repo.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: now.Add(-time.Minute), To: now.Add(time.Minute)}, Upstreams: []string{upstreamID}, Limit: 10}); listErr != nil {
 		t.Fatal(listErr)
 	} else if len(list) != 1 || list[0].RequestBytesDownstream == nil || *list[0].RequestBytesDownstream != read ||
 		list[0].ResponseCompressionMode == nil || *list[0].ResponseCompressionMode != responseMode {

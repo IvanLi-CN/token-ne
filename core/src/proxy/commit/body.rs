@@ -368,7 +368,10 @@ pub(super) fn observed_body(
                             state.observation.semantic();
                         }
                         if scan.error {
-                            state.observation.fail(ErrorClass::UpstreamStreamError);
+                            state.observation.fail_with_upstream(
+                                ErrorClass::UpstreamStreamError,
+                                scan.error_detail,
+                            );
                         }
                         state.observation.facts.usage = scanner.usage;
                         state.observation.facts.stream_events_seen |= scanner.saw_data;
@@ -398,7 +401,10 @@ pub(super) fn observed_body(
                                         state.observation.semantic();
                                     }
                                     if scan.error {
-                                        state.observation.fail(ErrorClass::UpstreamStreamError);
+                                        state.observation.fail_with_upstream(
+                                            ErrorClass::UpstreamStreamError,
+                                            scan.error_detail,
+                                        );
                                     }
                                     state.observation.facts.usage = scanner.usage;
                                     state.observation.facts.stream_events_seen |= scanner.saw_data;

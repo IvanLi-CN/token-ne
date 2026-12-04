@@ -341,8 +341,8 @@ _Avoid_: Usage attribution, billing model
 _Avoid_: Usage attribution correction, model correction, model binding correction, rebinding
 
 **Imported usage bucket** (导入用量桶):
-由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。
-_Avoid_: Usage bucket, rollup table, per-call record
+由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。Web 在请求列表中标注为“小时汇总桶”。
+_Avoid_: Usage bucket, rollup table, per-call record, Rollup bucket
 
 **Capabilities revision**:
 每个上游绑定集合的单调递增版本；目录导入、绑定和全量绑定替换都递增它，更新请求必须携带读到的版本，过期返回 `409`。
@@ -547,6 +547,24 @@ _Avoid_: Production demo switch, embedded demo bundle
 **Simulated mutation**:
 demo 中只修改内存模型、立即在正式 UI 回显并在 Inspector 标记为模拟的写操作。
 _Avoid_: Fake write, dry-run request
+
+### 请求观测
+
+**Request detail** (请求详情):
+单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
+_Avoid_: Request page, trace view
+
+**Gateway error classification** (网关错误分类):
+**Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于上游原始错误。
+_Avoid_: Upstream error, raw error
+
+**Upstream error detail** (上游错误详情):
+上游响应中结构化 `error` 对象的 `code`、`type` 与截断后的 `message`；用于解释网关错误分类背后的上游原因，不包含原始响应体。
+_Avoid_: Upstream body, raw upstream error
+
+**Request detail deep link** (请求详情深链):
+`/requests?request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。
+_Avoid_: Request permalink, share link
 
 ### HUB Companion
 
