@@ -39,9 +39,10 @@ type Client struct {
 	close       func() error
 }
 
-// Dial connects to XRAY_API_URL. There is no authentication: the contract
-// relies on the xray-control network isolation. A connection that is not ready
-// within the dial timeout is reported as *UnreachableError.
+// Dial connects to XRAY_API_URL. There is no authentication: any container on
+// the egress network can reach the API, so deployment network membership is the
+// only boundary. A connection that is not ready within the dial timeout is
+// reported as *UnreachableError.
 func Dial(ctx context.Context, address string, opts DialOptions) (*Client, error) {
 	if address == "" {
 		return nil, &UnreachableError{Err: errNoAddress}

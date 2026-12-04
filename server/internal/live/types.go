@@ -36,6 +36,9 @@ type Peer interface {
 type Options struct {
 	Queries Queries
 	Peer    Peer
+	// Zone resolves the business timezone that cuts KPI days and day buckets.
+	// Nil or a nil location keeps UTC, the pre-setting behavior.
+	Zone func(context.Context) (name string, loc *time.Location, err error)
 
 	Now       func() time.Time
 	Tick      time.Duration
@@ -59,6 +62,9 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.Now == nil {
 		o.Now = func() time.Time { return time.Now().UTC() }
+	}
+	if o.Zone == nil {
+		o.Zone = func(context.Context) (string, *time.Location, error) { return "UTC", time.UTC, nil }
 	}
 	if o.Tick <= 0 {
 		o.Tick = 250 * time.Millisecond

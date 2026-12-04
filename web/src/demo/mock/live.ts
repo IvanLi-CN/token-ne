@@ -506,8 +506,11 @@ function makeSummary(
 ): LiveSummaryPayload {
   const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
   const requests = empty ? 0 : Math.round(1_840 * scale);
-  const day = new Date(now);
-  day.setUTCHours(0, 0, 0, 0);
+  // Demo fixtures use the same Asia/Shanghai business zone the API advertises.
+  // Shift into local time first, floor there, then shift back.
+  const local = new Date(now + 8 * 3_600_000);
+  local.setUTCHours(0, 0, 0, 0);
+  const day = new Date(local.getTime() - 8 * 3_600_000);
   const window =
     range === "yesterday"
       ? { from: iso(day.getTime() - DAY), to: iso(day.getTime()) }
@@ -519,6 +522,7 @@ function makeSummary(
   const tokens = empty ? 0 : Math.round(requests * 1_240);
   return {
     range,
+    timezone: "Asia/Shanghai",
     window,
     totals: {
       requests,

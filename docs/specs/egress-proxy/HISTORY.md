@@ -5,7 +5,7 @@
 ## Lifecycle / Compatibility
 
 - 主题随第二期契约（PR #34）引入，当前生命周期为 `active`。
-- 一期不受影响：`ops/compose.yaml` 不声明 `xray` 服务与相关网络，快照在没有任何出站代理时字节不变。
+- 部署基线只有一个 `ops/compose.yaml`：`xray` 服务、`egress` 网络与 `XRAY_*` 变量与其它服务同文件声明，不使用覆盖层；不需要出站代理的部署删除这些条目。快照在没有任何出站代理时字节不变。
 - 线协议保持 `protocol_version=1` 与 `config_schema_version=1`；能力通过可选核心能力 `egress_proxy` 协商。未声明该能力的核心既不接收代理字段，也不获得正权重。
 - 迁移是增量的：`00012_egress_proxies.sql` 建立出站代理表、上游绑定列（`on delete restrict`）与用量 `egress_mode`/`egress_proxy_id` 约束；不需要回填。
 
@@ -18,5 +18,7 @@
 
 ## Related Changes
 
+- 2026-12-04：删除 `ops/compose.egress.yaml` 覆盖层，把出站代理相关服务、网络与变量并入 `ops/compose.yaml`；漏带 `-f` 不再会让部署静默回退到一期。
+- 2026-12-04：删除固定 IP 与 `xray-control` 网络。Xray API 改为监听 `0.0.0.0:10085`，控制面通过 Docker DNS `xray:10085` 访问；API 与 core 同处 `egress`，接受该网络内可调用的暴露面。
 - [PR #34](https://github.com/IvanLi-CN/token-ne/pull/34) 冻结了 PRD、architecture、protocol、JSON Schema 与 OpenAPI 的这一层约定，包括能力门禁、`IS TRUE` 约束写法与 staged 交换顺序。
 - 2026-12-01：新增 [`../proxy-subscription/SPEC.md`](../proxy-subscription/SPEC.md)，把订阅节点复用为来源为 `subscription` 的出站代理，并把端口分配改为首次启用或绑定时分配；XHTTP/XMUX 纳入传输枚举，`系统 -> 代理` 取代 Upstreams 页内的完整出站代理管理区域。该扩展已实现，当前实现事实见 `./IMPLEMENTATION.md`；真实 XP/Xray/Compose 端到端验证待部署环境。

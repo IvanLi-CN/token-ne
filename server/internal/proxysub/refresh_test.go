@@ -110,6 +110,10 @@ func (f *refreshFakeStore) FinishScheduledTaskRun(_ context.Context, _ string, s
 }
 func (f *refreshFakeStore) CleanupScheduledTaskRuns(context.Context, time.Time) error { return nil }
 
+func (f *refreshFakeStore) BusinessTimezone(context.Context) (string, bool, error) {
+	return "", false, nil
+}
+
 func TestRefreshAppliesAndSchedules(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(testVLESS))

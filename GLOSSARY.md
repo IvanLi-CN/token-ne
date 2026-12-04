@@ -32,6 +32,14 @@ _Avoid_: Account mapping, user sync
 由管理员在控制面 Web 中修改、持久化并立即生效的运行时配置；与环境变量提供的部署默认值相区分。
 _Avoid_: Environment config, config file
 
+**Business timezone** (业务时区):
+部署级唯一、决定 **KPI day boundary** 与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
+_Avoid_: User timezone, server timezone, local time
+
+**KPI day boundary** (KPI 日界):
+业务时区的本地 00:00；**Live view** 的今日与昨日窗口按该边界切分，滚动 24 小时不使用该边界。
+_Avoid_: UTC day, 浏览器午夜
+
 **Feature** (功能):
 一个产品能力，有代码实现、稳定 key 和生命周期（`standard` 或 `experimental`）；不是开发阶段、部署阶段、API 兼容模式或流量比例。
 _Avoid_: Phase switch, release gate, migration flag
@@ -323,6 +331,14 @@ _Avoid_: Chunk log, batch status, price segment
 **Billing model** (计费归属模型):
 用于选择价格时间轴的模型：`resolved_model` 非空时只认它，否则使用 `requested_model`；非空解析模型不再回退到请求模型。
 _Avoid_: Priced model, effective model, requested model
+
+**Model attribution** (模型归属):
+一条用量事件当前计入计费与统计的 **System model**；通常等于路由解析得到的 **Resolved model**，没有解析模型时回退到请求名；经 **Model attribution correction** 后为更正后的系统模型。
+_Avoid_: Usage attribution, billing model
+
+**Model attribution correction** (模型归属更正):
+管理员对历史用量记录发起的一次有审计、可整批撤销的 **Model attribution** 更正；只改事件当前归属与费用，不改模型配置、绑定、路由规则或原始请求名。
+_Avoid_: Usage attribution correction, model correction, model binding correction, rebinding
 
 **Imported usage bucket** (导入用量桶):
 由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。

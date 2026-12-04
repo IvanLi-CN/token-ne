@@ -65,6 +65,7 @@ type Comparisons struct {
 
 type SummaryPayload struct {
 	Range       string        `json:"range"`
+	Timezone    string        `json:"timezone"`
 	Window      Window        `json:"window"`
 	Totals      SummaryTotals `json:"totals"`
 	Rates       Rates         `json:"rates"`
@@ -74,7 +75,11 @@ type SummaryPayload struct {
 
 func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePayload) (any, error) {
 	now := h.now()
-	from, to := summaryWindow(p.Range, now)
+	zone, loc, err := h.opts.Zone(ctx)
+	if err != nil {
+		return nil, err
+	}
+	from, to := summaryWindow(p.Range, now, loc)
 	overview, err := h.q.UsageOverview(ctx, store.UsageRange{From: from, To: to})
 	if err != nil {
 		return nil, err
@@ -98,8 +103,9 @@ func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePa
 		spend = nil
 	}
 	return SummaryPayload{
-		Range:  p.Range,
-		Window: Window{From: from, To: to},
+		Range:    p.Range,
+		Timezone: zone,
+		Window:   Window{From: from, To: to},
 		Totals: SummaryTotals{
 			UsageTotals: overview.UsageTotals, SuccessRate: overview.SuccessRate,
 			P50TTFT: overview.P50TTFT, P95TTFT: overview.P95TTFT,
@@ -130,12 +136,16 @@ func (h *Hub) buildSummary(ctx context.Context, p SummaryParams, active ActivePa
 	}, nil
 }
 
-func summaryWindow(name string, now time.Time) (time.Time, time.Time) {
-	now = now.UTC()
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+func summaryWindow(name string, now time.Time, loc *time.Location) (time.Time, time.Time) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	local := now.In(loc)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 	switch name {
 	case "yesterday":
-		return day.AddDate(0, 0, -1), day
+		previous := time.Date(local.Year(), local.Month(), local.Day()-1, 0, 0, 0, 0, loc)
+		return previous, day
 	case "24h":
 		return now.Add(-24 * time.Hour), now
 	default:

@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router";
+import type { AreaRevealShapeProps } from "recharts";
 import {
   Area,
   AreaChart,
+  AreaRevealShape,
   CartesianGrid,
   Tooltip as ChartTooltip,
   ResponsiveContainer,
@@ -24,6 +26,80 @@ export type DeploymentSummaryModel = {
 };
 
 type ChartPoint = { at: string; weights: Map<string, number> };
+
+type StrokePoint = { x?: number | null; y?: number | null };
+
+/**
+ * Build the step outline for the buckets that actually have a value. A zero
+ * bucket still has a top edge at the cumulative stack height, so drawing the
+ * default Area stroke makes an empty series paint over the series below it.
+ */
+export function areaStrokePath(
+  points: ReadonlyArray<StrokePoint>,
+  baseLine: AreaRevealShapeProps["baseLine"],
+) {
+  const tops = points.map((point) =>
+    point && Number.isFinite(point.x) && Number.isFinite(point.y)
+      ? { x: point.x as number, y: point.y as number }
+      : null,
+  );
+  const bases = Array.isArray(baseLine) ? baseLine : null;
+  const hasValue = (index: number) => {
+    const top = tops[index];
+    if (!top) return false;
+    const base = bases?.[index];
+    return !base || !Number.isFinite(base.y) || Math.abs(top.y - (base.y as number)) > 0.01;
+  };
+  let path = "";
+  let drawing = false;
+  for (let index = 0; index < tops.length; index += 1) {
+    const point = tops[index];
+    if (!point || !hasValue(index)) {
+      drawing = false;
+      continue;
+    }
+    const previous = tops[index - 1];
+    if (!drawing) {
+      if (previous && !hasValue(index - 1) && Math.abs(previous.y - point.y) > 0.01) {
+        path += `M ${point.x} ${previous.y} L ${point.x} ${point.y}`;
+      } else {
+        path += `M ${point.x} ${point.y}`;
+      }
+      drawing = true;
+    } else if (previous && Math.abs(previous.y - point.y) > 0.01) {
+      path += ` L ${point.x} ${point.y}`;
+    }
+    const next = tops[index + 1];
+    if (next) {
+      path += ` L ${next.x} ${point.y}`;
+      if (!hasValue(index + 1)) {
+        path += ` L ${next.x} ${next.y}`;
+        drawing = false;
+      }
+    }
+  }
+  return path.trim();
+}
+
+function DeploymentAreaShape(props: AreaRevealShapeProps) {
+  const path = areaStrokePath(props.points ?? [], props.baseLine);
+  return (
+    <>
+      <AreaRevealShape {...props} stroke="none" />
+      {path ? (
+        <path
+          className="recharts-curve recharts-area-curve"
+          d={path}
+          fill="none"
+          stroke={props.stroke}
+          strokeWidth={props.strokeWidth}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : null}
+    </>
+  );
+}
 
 const seriesColors = [
   "var(--series-1)",
@@ -378,6 +454,7 @@ export function DeploymentSummary({
                         fill={color}
                         fillOpacity={0.35}
                         strokeWidth={2}
+                        shape={<DeploymentAreaShape />}
                         isAnimationActive={false}
                       />
                     );

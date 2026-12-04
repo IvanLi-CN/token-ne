@@ -58,7 +58,7 @@ proxy credentials reach no artifact. Two lanes cover it and they are not interch
 | Lane | Runs here? | Needs Docker | Proves |
 | --- | --- | --- | --- |
 | `egress.sh` | **yes, run and reported** | no | the whole request path with a real control plane, real core, real PostgreSQL and a recorded proxy; plus the auto-prune acceptance |
-| `compose.egress.yaml` | **no — not executed here** | yes | the real Xray singleton, the blackhole default and the network isolation of the Xray control API |
+| `compose.egress.yaml` | **no — not executed here** | yes | the real Xray singleton, the blackhole default, and that Xray publishes no host port (its API is shared with cores on `egress` by design) |
 
 ### Lane 1 — docker-free (`egress.sh`)
 
@@ -182,14 +182,13 @@ result as verified.**
 cp ops/.env.example ops/.env.e2e   # fill every required value
 docker compose --env-file ops/.env.e2e \
   -f ops/compose.yaml \
-  -f ops/compose.egress.yaml \
   -f tests/e2e/compose.egress.yaml \
   up -d --build
 ```
 
-Stacking order matters: `ops/compose.yaml` declares the phase-one services and networks,
-`ops/compose.egress.yaml` adds Xray, `token_ne_egress`, `token_ne_xray_control` and the `XRAY_*`
-switches, and this file adds the observation points. It does not redeclare Xray or its bootstrap.
+Stacking order matters: `ops/compose.yaml` declares every production service and network, including
+Xray, `token_ne_egress` and the `XRAY_*` switches; this file adds only the observation points. It
+does not redeclare Xray or its bootstrap.
 
 What this lane would prove, and does not yet:
 
@@ -200,17 +199,7 @@ What this lane would prove, and does not yet:
 | 3 recovery without a core restart | `docker compose start xray`, then the same request succeeds and `docker compose ps core-*` shows an unchanged container id | expected, unverified |
 | 4 blackhole default | `docker compose exec xray cat /etc/xray/config.json \| jq '.outbounds'` → exactly one entry, `protocol == "blackhole"`; the static half of this is asserted in lane 1 | static half verified, runtime half expected |
 | 5 no credential in artifacts | grep the same canary through `docker compose logs`, `docker inspect` env, the published snapshot and the API responses | expected, unverified |
-| 6 core cannot reach the Xray control API | `docker compose exec api printenv CORE_NETWORKS` excludes `token_ne_xray_control` **and** every core container's `NetworkSettings.Networks` excludes it: `docker inspect --format '{{json .NetworkSettings.Networks}}' $(docker compose ps -q core-*)` | expected, unverified |
-
-The core containers are not Compose services (the control plane creates them), so the item-6
-container check has to enumerate them by label:
-
-```sh
-docker ps --filter 'label=com.token-ne.role=core' \
-  --format '{{.Names}}' | while read -r name; do
-    docker inspect --format '{{.Name}} {{json .NetworkSettings.Networks}}' "$name"
-  done
-```
+| 6 Xray API not published | `docker compose ps xray` shows no published ports and `docker inspect` has an empty `PortBindings`; the API listens `0.0.0.0:10085` on `egress`, shared with cores by design | expected, unverified |
 
 Item 4's static half is asserted by lane 1 against `ops/xray/bootstrap.json`, so a regression in the
 bootstrap fails the docker-free run even though this lane never boots Xray.

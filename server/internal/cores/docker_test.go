@@ -53,6 +53,58 @@ func TestDockerManagedContainerContract(t *testing.T) {
 		t.Fatal(networks)
 	}
 }
+func TestDockerCreateAcceptsEgressNetwork(t *testing.T) {
+	var request map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e := json.NewDecoder(r.Body).Decode(&request); e != nil {
+			t.Error(e)
+		}
+		w.WriteHeader(201)
+		_, _ = w.Write([]byte(`{"Id":"new"}`))
+	}))
+	defer srv.Close()
+	engine := &Engine{HTTP: srv.Client(), Base: srv.URL}
+	spec := ContainerSpec{Instance: uuid.NewString(), Version: "1.7.4", Name: "core-egress", Image: "core@sha256:abc", Project: "project",
+		Networks: []string{"token_ne_edge", "token_ne_core_control", "token_ne_egress"}, StateHostDir: "/srv/core", ControlURL: "http://api:8080", Token: "secret"}
+	if _, e := engine.Create(context.Background(), spec); e != nil {
+		t.Fatal(e)
+	}
+	host := request["HostConfig"].(map[string]any)
+	if host["NetworkMode"] != "token_ne_edge" {
+		t.Fatalf("network mode: %v", host["NetworkMode"])
+	}
+	networks := request["NetworkingConfig"].(map[string]any)["EndpointsConfig"].(map[string]any)
+	if len(networks) != 3 || networks["token_ne_egress"] == nil {
+		t.Fatal(networks)
+	}
+}
+
+func TestDockerCreateRejectsInvalidNetworks(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(201)
+		_, _ = w.Write([]byte(`{"Id":"new"}`))
+	}))
+	defer srv.Close()
+	engine := &Engine{HTTP: srv.Client(), Base: srv.URL}
+	for _, networks := range [][]string{
+		nil,
+		{"token_ne_edge"},
+		{"token_ne_edge", "token_ne_edge"},
+		{"token_ne_edge", " "},
+	} {
+		spec := ContainerSpec{Instance: uuid.NewString(), Version: "1.7.4", Name: "core-bad", Image: "core@sha256:abc", Project: "project",
+			Networks: networks, StateHostDir: "/srv/core", ControlURL: "http://api:8080", Token: "secret"}
+		if _, e := engine.Create(context.Background(), spec); !errors.Is(e, ErrInvalid) {
+			t.Fatalf("networks %v: %v", networks, e)
+		}
+	}
+	if called {
+		t.Fatal("invalid spec reached the Docker API")
+	}
+}
+
 func TestDockerInspectStateAndHealth(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"Id":"a","Name":"/core","State":{"Status":"running","Health":{"Status":"healthy"}},"NetworkSettings":{"Networks":{}}}`))

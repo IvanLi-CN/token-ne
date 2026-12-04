@@ -47,7 +47,8 @@ func (a *API) subscriptionService() (*proxysub.Service, bool) {
 	if !ok {
 		return nil, false
 	}
-	return &proxysub.Service{Store: s, MasterKey: a.cfg.MasterKey, AllowPrivate: a.cfg.AllowPrivateUpstreams, Metrics: a.metrics}, true
+	return &proxysub.Service{Store: s, MasterKey: a.cfg.MasterKey, AllowPrivate: a.cfg.AllowPrivateUpstreams, Metrics: a.metrics,
+		Timezone: a.cfg.Timezone, TimezoneSet: a.cfg.TimezoneSet}, true
 }
 
 func (a *API) proxySubscriptionView(r *http.Request, p store.ProxySubscription) proxySubscriptionView {

@@ -6,6 +6,7 @@ import { type AuthSettingsInput, settingsApi } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { errorMessage } from "../models/management";
 import { buildAuthSettingsInput, describeAuthSettingsChanges } from "./auth-settings-form";
+import { GeneralSettingsCard } from "./general-settings";
 import { AuthBindingSection, AuthStatusGrid, OidcProviderSection } from "./provider-section";
 import { handleSaveError, handleSaveSuccess, type SaveFlowContext } from "./save-flow";
 import { SaveFooter } from "./save-footer";
@@ -157,6 +158,7 @@ export default function SettingsPage() {
           OIDC 身份绑定失败，请检查 provider 配置后重试。
         </p>
       )}
+      <GeneralSettingsCard />
       <section className="surface-card" aria-labelledby="auth-settings">
         <div className="panel-heading">
           <div>

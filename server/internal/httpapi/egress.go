@@ -809,7 +809,11 @@ func runningCoreNetworks(ctx context.Context, dockerHost string) ([]map[string]b
 			return dialer.DialContext(ctx, "unix", u.Path)
 		}
 	case "tcp":
-		dial = dialer.DialContext
+		// The request URL uses a sentinel host; dial the configured Docker
+		// endpoint instead of letting net/http resolve that sentinel.
+		dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp", u.Host)
+		}
 	default:
 		return nil, errors.New("unsupported Docker host")
 	}
