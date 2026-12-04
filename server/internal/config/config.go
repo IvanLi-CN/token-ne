@@ -43,8 +43,8 @@ type Config struct {
 	// its port until it is deleted, so enable/disable never reallocates.
 	XrayProxyPortMin int
 	XrayProxyPortMax int
-	// XrayAPIURL is the gRPC API of the Xray singleton on the xray-control
-	// network. The control plane is its only writer.
+	// XrayAPIURL is the gRPC API of the Xray singleton on the egress network.
+	// The control plane is its only writer.
 	XrayAPIURL string
 	// XrayReconcileIntervalSeconds is the egress reconcile period. It is a count,
 	// not a Duration, so the env override and its bounds stay explicit.

@@ -26,9 +26,9 @@
 
 - 部署 MUST 通过 Compose 声明唯一的 `xray` 服务；控制面 MUST NOT 创建、删除或重启它，只通过 gRPC 管理运行态。
 - Xray MUST NOT 发布宿主端口，MUST NOT 加入 `edge` 或 `data`，MUST NOT 挂载 Docker socket、数据库凭据或 Caddy 管理卷。
-- 启动配置 MUST 只包含 gRPC API（`HandlerService`、`RoutingService`、`StatsService`）、`stats` app、`policy.system` 统计开关、日志/路由骨架、API 入站与默认 `blackhole` 出站。MUST NOT 存在默认直连出站。
-- 一期部署 MUST 不声明该服务、`egress`/`xray-control` 网络与 `XRAY_*` 变量。
-- Inputs: `ops/compose.yaml`、`ops/compose.egress.yaml`、`ops/xray/bootstrap.json`、固定版本镜像。
+- 启动配置 MUST 只包含 `api.listen` 直接提供的 gRPC API（`HandlerService`、`RoutingService`、`StatsService`）、`stats` app、`policy.system` 统计开关、日志/路由骨架与默认 `blackhole` 出站；MUST NOT 再声明占用同一端口的 dokodemo 入站或转发到 API 的路由规则。MUST NOT 存在默认直连出站。
+- `xray` 服务、`egress` 网络与 `XRAY_*` 变量 MUST 与其它服务写在同一个 Compose 文件中，MUST NOT 依赖额外覆盖层文件。不需要出站代理的部署 MAY 删除这些条目，此时 `CORE_NETWORKS` MUST NOT 包含 `token_ne_egress`，启用请求因门禁返回 `409`。Xray API 无认证并监听 `0.0.0.0:10085`，与 core 同在 `egress`；该网络内任何容器都可调用，这是显式接受的边界。
+- Inputs: `ops/compose.yaml`、`ops/xray/bootstrap.json`、固定版本镜像。
 - Outputs: 单例、无宿主暴露、未匹配流量进入 blackhole 的运行环境。
 - covers: `../../prd.md#fr-25-上游出站代理xray-单例`
 
@@ -124,7 +124,7 @@
 
 - Method: 静态检查与配置装载。
 - covers: `REQ-EGR-001`
-- Pass condition: `ops/xray/bootstrap.json` 通过 xray 自身的 `infra/conf/serial` 装载，且出站列表只有 `blackhole`；`ops/compose.yaml` 不声明 `xray`；`ops/compose.egress.yaml` 的 `xray` 服务无 `ports`、网络仅 `egress` 与 `xray-control`；`python3 ops/scripts/check.py` 通过。
+- Pass condition: `ops/xray/bootstrap.json` 通过 xray 自身的 `infra/conf/serial` 装载，且出站列表只有 `blackhole`；`ops/compose.yaml` 的 `xray` 服务无 `ports`、网络仅 `egress`，且不存在单独的覆盖层 compose 文件；`python3 ops/scripts/check.py` 通过（该脚本接受含/不含 Xray 的两种自洽形态，拒绝混搭）。
 
 ### VER-EGR-002
 

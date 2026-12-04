@@ -75,7 +75,7 @@ func ProfileIDFromTag(tag string) (string, bool) {
 // DEFAULTS ARE THE CONTRACT, the env names live in internal/config.
 const (
 	// DefaultAPIAddress is XRAY_API_URL.
-	DefaultAPIAddress = "10.42.0.10:10085"
+	DefaultAPIAddress = "xray:10085"
 	// DefaultDialTimeout bounds how long Dial waits for a ready connection.
 	DefaultDialTimeout = 5 * time.Second
 	// DefaultCallTimeout bounds one gRPC call so a hung Xray cannot stall the

@@ -32,6 +32,23 @@ services:
     networks:
       - data
 
+  # 出站代理（Xray）单例。不需要该能力时删除本服务、下方 egress 网络，
+  # 以及 api 的 XRAY_* 变量和 egress 网络，并把 CORE_NETWORKS 改回
+  # token_ne_edge,token_ne_core_control。
+  xray:
+    image: ${XRAY_IMAGE:-ghcr.io/xtls/xray-core:26.3.27}
+    restart: unless-stopped
+    command: ["run", "-c", "/etc/xray/config.json"]
+    volumes:
+      - ./xray/bootstrap.json:/etc/xray/config.json:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/xray", "version"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      egress:
+
   api:
     build:
       context: ..
@@ -41,6 +58,10 @@ services:
         condition: service_started
       postgres:
         condition: service_healthy
+      # 可选依赖：Xray 缺失不阻断 API 启动，出站代理停在 degraded。
+      xray:
+        condition: service_started
+        required: false
     environment:
       DATABASE_URL: postgres://token_ne:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the deployment environment}@postgres:5432/token_ne?sslmode=disable
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in the deployment environment}
@@ -49,7 +70,13 @@ services:
       CADDY_TLS_MODE: ${CADDY_TLS_MODE:-off}
       CADDY_HTTP_PORT: ${CADDY_HTTP_PORT:-8080}
       DOCKER_HOST: tcp://socket-proxy:2375
-      CORE_NETWORKS: token_ne_edge,token_ne_core_control
+      CORE_NETWORKS: ${CORE_NETWORKS:-token_ne_edge,token_ne_core_control,token_ne_egress}
+      XRAY_API_URL: ${XRAY_API_URL:-xray:10085}
+      XRAY_EGRESS_HOST: ${XRAY_EGRESS_HOST:-xray}
+      XRAY_PROXY_PORT_MIN: ${XRAY_PROXY_PORT_MIN:-15000}
+      XRAY_PROXY_PORT_MAX: ${XRAY_PROXY_PORT_MAX:-15999}
+      XRAY_RECONCILE_INTERVAL_SECONDS: ${XRAY_RECONCILE_INTERVAL_SECONDS:-30}
+      EGRESS_PROBE_URL: ${EGRESS_PROBE_URL:-https://www.gstatic.com/generate_204}
       CORE_CONTROL_TOKEN: ${CORE_CONTROL_TOKEN:?set CORE_CONTROL_TOKEN in the deployment environment}
       CORE_CONFIG_SIGNING_KEY: ${CORE_CONFIG_SIGNING_KEY:-}
       CORE_CONFIG_SIGNATURE_MODE: ${CORE_CONFIG_SIGNATURE_MODE:-warn}
@@ -99,6 +126,7 @@ services:
       - edge
       - core-control
       - data
+      - egress
 
   caddy-init:
     image: busybox:1.37
@@ -155,3 +183,5 @@ networks:
     name: token_ne_core_control
   data:
     name: token_ne_data
+  egress:
+    name: token_ne_egress
