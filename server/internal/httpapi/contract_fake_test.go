@@ -39,6 +39,7 @@ type fakeRepo struct {
 	compression       *store.RequestCompressionDefaults
 	featureStates     map[string]store.FeatureState
 	coreFeatures      map[string]bool
+	purgeErr          error
 }
 
 func (f *fakeRepo) Ping(context.Context) error { return f.pingErr }
@@ -215,19 +216,95 @@ func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a st
 	f.audits = append(f.audits, a)
 	return m, nil
 }
-func (f *fakeRepo) Upstreams(context.Context) ([]store.Upstream, error) {
+func (f *fakeRepo) Upstreams(ctx context.Context) ([]store.Upstream, error) {
+	return f.UpstreamsByState(ctx, store.UpstreamStateActive)
+}
+func (f *fakeRepo) UpstreamsByState(_ context.Context, state string) ([]store.Upstream, error) {
+	if state == "" {
+		state = store.UpstreamStateActive
+	}
+	if state != store.UpstreamStateActive && state != store.UpstreamStateArchived && state != store.UpstreamStateAll {
+		return nil, &store.FieldError{Path: "state", Reason: "must be active, archived or all", Kind: store.ErrReference}
+	}
 	out := []store.Upstream{}
 	for _, u := range f.upstreams {
+		archived := u.ArchivedAt != nil
+		if state == store.UpstreamStateActive && archived || state == store.UpstreamStateArchived && !archived {
+			continue
+		}
 		out = append(out, u)
 	}
 	return out, nil
 }
 func (f *fakeRepo) Upstream(_ context.Context, id string) (store.Upstream, error) {
 	u, ok := f.upstreams[id]
+	if !ok || u.ArchivedAt != nil {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	return u, nil
+}
+func (f *fakeRepo) UpstreamIncludingArchived(_ context.Context, id string) (store.Upstream, error) {
+	u, ok := f.upstreams[id]
 	if !ok {
 		return u, store.ErrNotFound
 	}
 	return u, nil
+}
+
+func fakeUpstreamAudit(reason *string, before store.Upstream) json.RawMessage {
+	payload := map[string]any{"before": before}
+	if reason != nil {
+		payload["reason"] = *reason
+	}
+	raw, _ := json.Marshal(payload)
+	return raw
+}
+
+func (f *fakeRepo) ArchiveUpstream(_ context.Context, id string, reason *string, a store.Audit) (store.Upstream, error) {
+	u, ok := f.upstreams[id]
+	if !ok {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	a.Payload = fakeUpstreamAudit(reason, u)
+	if u.ArchivedAt == nil {
+		now := time.Now().UTC()
+		u.ArchivedAt, u.ArchivedBy, u.ArchiveReason = &now, &a.Actor, reason
+		f.upstreams[id] = u
+	}
+	f.audits = append(f.audits, a)
+	return u, nil
+}
+
+func (f *fakeRepo) RestoreUpstream(_ context.Context, id string, reason *string, a store.Audit) (store.Upstream, error) {
+	u, ok := f.upstreams[id]
+	if !ok {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	a.Payload = fakeUpstreamAudit(reason, u)
+	if u.ArchivedAt == nil {
+		return store.Upstream{}, store.ErrConflict
+	}
+	u.ArchivedAt, u.ArchivedBy, u.ArchiveReason = nil, nil, nil
+	f.upstreams[id] = u
+	f.audits = append(f.audits, a)
+	return u, nil
+}
+
+func (f *fakeRepo) PurgeUpstream(_ context.Context, id string, reason *string, a store.Audit) error {
+	u, ok := f.upstreams[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	a.Payload = fakeUpstreamAudit(reason, u)
+	if u.ArchivedAt == nil {
+		return store.ErrConflict
+	}
+	if f.purgeErr != nil {
+		return f.purgeErr
+	}
+	delete(f.upstreams, id)
+	f.audits = append(f.audits, a)
+	return nil
 }
 func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
 	if u.Source.Type == "" {

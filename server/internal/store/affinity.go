@@ -224,13 +224,13 @@ func readAffinityResolution(ctx context.Context, q affinityRowScanner, key Affin
 		return out, e
 	}
 	var e error
-	out.Fallback, e = scanAffinityFallback(q.QueryRow(ctx, `select f.upstream_id::text,u.name,f.updated_at from conversation_affinity_fallbacks f join upstreams u on u.id=f.upstream_id where f.downstream_key_id=$1 and f.prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey))
+	out.Fallback, e = scanAffinityFallback(q.QueryRow(ctx, `select f.upstream_id::text,u.name,f.updated_at from conversation_affinity_fallbacks f join upstreams u on u.id=f.upstream_id where f.downstream_key_id=$1 and f.prompt_cache_key=$2 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey))
 	if e != nil {
 		return out, e
 	}
 	out.Exact, e = scanAffinityBinding(q.QueryRow(ctx, `select b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
  from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
- where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3`, key.DownstreamKeyID, key.PromptCacheKey, model))
+ where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey, model))
 	return out, e
 }
 
@@ -637,11 +637,11 @@ func (s *Store) BindAffinityFallback(ctx context.Context, downstreamID, prompt, 
 	var detail AffinityDetail
 	e = s.mutate(ctx, a, func(tx pgx.Tx) error {
 		var exists bool
-		if e := tx.QueryRow(ctx, `select exists(select 1 from upstreams where id=$1 and enabled)`, upstreamID).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, `select exists(select 1 from upstreams where id=$1 and enabled and archived_at is null)`, upstreamID).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
-			return &FieldError{Path: "upstream_id", Reason: "must reference an enabled upstream", Kind: ErrReference}
+			return &FieldError{Path: "upstream_id", Reason: "must reference an enabled, live upstream", Kind: ErrReference}
 		}
 		if _, e := tx.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key,epoch) values($1,$2,1)
  on conflict(downstream_key_id,prompt_cache_key) do update set epoch=conversation_affinity_epochs.epoch+1,updated_at=now()`, key.DownstreamKeyID, key.PromptCacheKey); e != nil {

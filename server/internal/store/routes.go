@@ -299,11 +299,11 @@ func validateRouteState(ctx context.Context, tx pgx.Tx, r ModelRoute) error {
 		return &FieldError{Path: "target_model_id", Reason: "model does not exist", Kind: ErrReference}
 	}
 	if r.UpstreamID != nil {
-		if e := tx.QueryRow(ctx, "select exists(select 1 from upstreams where id=$1)", *r.UpstreamID).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, "select exists(select 1 from upstreams where id=$1 and archived_at is null)", *r.UpstreamID).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
-			return &FieldError{Path: "upstream_id", Reason: "upstream does not exist", Kind: ErrReference}
+			return &FieldError{Path: "upstream_id", Reason: "upstream does not exist or is archived", Kind: ErrReference}
 		}
 	}
 	return nil
@@ -348,9 +348,9 @@ func (s *Store) PreviewRoute(ctx context.Context, requested string) (RoutePrevie
 	var modelsRaw, rulesRaw, capabilitiesRaw, policiesRaw []byte
 	e := s.Pool.QueryRow(ctx, `select
  coalesce((select jsonb_agg(jsonb_build_object('id',model_id,'enabled',enabled) order by model_id) from models),'[]'::jsonb),
- coalesce((select jsonb_agg(jsonb_build_object('id',id::text,'pattern',pattern,'match_type',match_type,'target_model_id',target_model_id,'upstream_id',upstream_id::text,'position',position) order by `+routeScope+`,position) from model_route_rules where enabled),'[]'::jsonb),
- coalesce((select jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id::text,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id) order by m.upstream_id,m.upstream_model_id) from upstream_models m join upstreams u on u.id=m.upstream_id where m.enabled and u.enabled),'[]'::jsonb),
- coalesce((select jsonb_agg(jsonb_build_object('upstream_id',upstream_id::text,'default_action',default_action,'allow_patterns',allow_patterns,'deny_patterns',deny_patterns) order by upstream_id) from upstream_model_policies),'[]'::jsonb)`).Scan(&modelsRaw, &rulesRaw, &capabilitiesRaw, &policiesRaw)
+ coalesce((select jsonb_agg(jsonb_build_object('id',id::text,'pattern',pattern,'match_type',match_type,'target_model_id',target_model_id,'upstream_id',upstream_id::text,'position',position) order by `+routeScope+`,position) from model_route_rules where enabled and (upstream_id is null or exists(select 1 from upstreams u where u.id=model_route_rules.upstream_id and u.archived_at is null))),'[]'::jsonb),
+ coalesce((select jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id::text,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id) order by m.upstream_id,m.upstream_model_id) from upstream_models m join upstreams u on u.id=m.upstream_id where m.enabled and u.enabled and u.archived_at is null),'[]'::jsonb),
+ coalesce((select jsonb_agg(jsonb_build_object('upstream_id',p.upstream_id::text,'default_action',p.default_action,'allow_patterns',p.allow_patterns,'deny_patterns',p.deny_patterns) order by p.upstream_id) from upstream_model_policies p join upstreams u on u.id=p.upstream_id where u.archived_at is null),'[]'::jsonb)`).Scan(&modelsRaw, &rulesRaw, &capabilitiesRaw, &policiesRaw)
 	if e != nil {
 		return RoutePreview{}, e
 	}

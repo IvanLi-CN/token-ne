@@ -140,7 +140,7 @@ func (s *Store) StartCatalogSync(ctx context.Context, upstreamID string) (Catalo
 	defer tx.Rollback(ctx)
 
 	var connect, first int
-	if e = tx.QueryRow(ctx, "select connect_timeout_ms,first_byte_timeout_ms from upstreams where id=$1 for update", upstreamID).Scan(&connect, &first); e != nil {
+	if e = tx.QueryRow(ctx, "select connect_timeout_ms,first_byte_timeout_ms from upstreams where id=$1 and archived_at is null for update", upstreamID).Scan(&connect, &first); e != nil {
 		return run, normalize(e)
 	}
 
@@ -183,7 +183,7 @@ returning `+catalogRunColumns, uuid.NewString(), upstreamID, lease.Milliseconds(
 // StartCatalogSyncBatch claims every enabled upstream independently. A busy
 // upstream is reported as skipped and never blocks the rest of the batch.
 func (s *Store) StartCatalogSyncBatch(ctx context.Context) ([]CatalogSyncBatchItem, error) {
-	rows, e := s.Pool.Query(ctx, "select id::text from upstreams where enabled order by created_at,id")
+	rows, e := s.Pool.Query(ctx, "select id::text from upstreams where enabled and archived_at is null order by created_at,id")
 	if e != nil {
 		return nil, e
 	}

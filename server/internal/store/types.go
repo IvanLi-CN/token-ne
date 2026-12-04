@@ -130,6 +130,14 @@ type UpstreamSource struct {
 	Imported         bool     `json:"imported,omitempty"`
 }
 
+// Upstream lifecycle states accepted by the list query. Active is the default;
+// all is reserved for the administrator session.
+const (
+	UpstreamStateActive   = "active"
+	UpstreamStateArchived = "archived"
+	UpstreamStateAll      = "all"
+)
+
 type Upstream struct {
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
@@ -159,6 +167,11 @@ type Upstream struct {
 	// WireProtocol fixes the OpenAI wire format the upstream speaks; nil keeps
 	// the downstream endpoint's protocol and the existing pass-through path.
 	WireProtocol *string `json:"wire_protocol"`
+	// Archive keeps the row recoverable. ArchivedAt is null for every live row;
+	// archived rows stay out of live reads until an explicit restore.
+	ArchivedAt    *time.Time `json:"archived_at"`
+	ArchivedBy    *string    `json:"archived_by"`
+	ArchiveReason *string    `json:"archive_reason"`
 }
 type Key struct {
 	ID          string     `json:"id"`
@@ -355,6 +368,11 @@ type Repository interface {
 	Delete(context.Context, string, string, Audit) error
 	Upstreams(context.Context) ([]Upstream, error)
 	Upstream(context.Context, string) (Upstream, error)
+	UpstreamsByState(context.Context, string) ([]Upstream, error)
+	UpstreamIncludingArchived(context.Context, string) (Upstream, error)
+	ArchiveUpstream(context.Context, string, *string, Audit) (Upstream, error)
+	RestoreUpstream(context.Context, string, *string, Audit) (Upstream, error)
+	PurgeUpstream(context.Context, string, *string, Audit) error
 	SaveUpstream(context.Context, Upstream, bool, Audit) (Upstream, error)
 	Keys(context.Context) ([]Key, error)
 	Key(context.Context, string) (Key, error)

@@ -97,7 +97,7 @@ func (s *Store) DeleteProxySubscription(ctx context.Context, id string, a Audit)
 		if err := tx.QueryRow(ctx, `
 select count(*) from egress_proxies p
 join upstreams u on u.egress_proxy_id=p.id
-where p.subscription_id=$1`, id).Scan(&bound); err != nil {
+where p.subscription_id=$1 and u.archived_at is null`, id).Scan(&bound); err != nil {
 			return err
 		}
 		if bound > 0 {

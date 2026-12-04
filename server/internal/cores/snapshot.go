@@ -304,7 +304,10 @@ func hasEnabledImageModel(raw json.RawMessage) (bool, error) {
 // not come first even though the schema stores it as the zero-UUID scope key.
 // The unique (scope, position) index makes the order total.
 func (s *Snapshots) modelRoutes(ctx context.Context, tx pgx.Tx) ([]routeRule, error) {
-	rows, e := tx.Query(ctx, `select id::text,pattern,match_type,target_model_id,upstream_id::text,position,enabled,description from model_route_rules where enabled order by (upstream_id is null),upstream_id,position`)
+	rows, e := tx.Query(ctx, `select id::text,pattern,match_type,target_model_id,upstream_id::text,position,enabled,description
+from model_route_rules r
+where enabled and (upstream_id is null or exists(select 1 from upstreams u where u.id=r.upstream_id and u.archived_at is null))
+order by (upstream_id is null),upstream_id,position`)
 	if e != nil {
 		return nil, e
 	}
@@ -323,7 +326,9 @@ func (s *Snapshots) modelRoutes(ctx context.Context, tx pgx.Tx) ([]routeRule, er
 // upstreamPolicies publishes every stored row: omitting an upstream means it
 // has no policy row, which is equivalent to default_action=allow.
 func (s *Snapshots) upstreamPolicies(ctx context.Context, tx pgx.Tx) ([]upstreamPolicy, error) {
-	rows, e := tx.Query(ctx, `select upstream_id::text,default_action,allow_patterns,deny_patterns from upstream_model_policies order by upstream_id`)
+	rows, e := tx.Query(ctx, `select p.upstream_id::text,p.default_action,p.allow_patterns,p.deny_patterns
+from upstream_model_policies p join upstreams u on u.id=p.upstream_id
+where u.archived_at is null order by p.upstream_id`)
 	if e != nil {
 		return nil, e
 	}

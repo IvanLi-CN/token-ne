@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: token-ne API
-  version: 3.0.0
+  version: 4.0.0
   license:
     name: MIT
     identifier: MIT
@@ -10,6 +10,7 @@ info:
     下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
     内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
     产品功能状态由 `GET /api/features` 管理。
+    4.0.0 把 `DELETE /api/upstreams/{id}` 改为可恢复的 Archive，新增显式 archive/restore/purge 动作、`state` 过滤与归档字段。
     3.0.0 将出站代理 `inbound_port` 改为可空，并新增来源、来源状态、有效启用与运行态字段；这是不兼容的响应形状变更。
 servers:
   - url: http://127.0.0.1:8080
@@ -724,6 +725,14 @@ paths:
           schema:
             type: string
             enum: [manual, hub_companion, system_api_key]
+        - name: state
+          in: query
+          required: false
+          description: 生命周期过滤；默认 active。all 仅管理员会话可用，System API Key 请求返回 403。
+          schema:
+            type: string
+            enum: [active, archived, all]
+            default: active
       responses:
         "200":
           description: 上游列表
@@ -793,6 +802,14 @@ paths:
       operationId: getUpstream
       security:
         - cookieAuth: []
+      parameters:
+        - name: include_archived
+          in: query
+          required: false
+          description: 为 true 时返回归档行；默认对归档行返回 404。
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: 上游
@@ -850,13 +867,16 @@ paths:
           $ref: "#/components/responses/AdminConflict"
     delete:
       tags: [upstreams]
-      summary: 删除上游并级联删除模型能力
+      summary: 归档上游（可恢复）
       operationId: deleteUpstream
+      description: |
+        DELETE 表示 Archive，不是永久删除。返回 204，保留行、凭据、子表、自动亲和与唯一键；
+        默认列表、core 快照和路由不再使用它。重复归档幂等。永久删除使用 POST /api/upstreams/{upstream_id}/purge。
       security:
         - cookieAuth: []
       responses:
         "204":
-          description: 已删除
+          description: 已归档
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -869,6 +889,122 @@ paths:
           $ref: "#/components/responses/AdminNotFound"
         "409":
           $ref: "#/components/responses/AdminConflict"
+
+  /api/upstreams/{upstream_id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/UpstreamId"
+    post:
+      tags: [upstreams]
+      summary: 归档上游（可恢复）
+      operationId: archiveUpstream
+      description: 与 DELETE 等价，可携带原因。重复归档幂等。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamArchiveActionInput"
+      responses:
+        "204":
+          description: 已归档
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/upstreams/{upstream_id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/UpstreamId"
+    post:
+      tags: [upstreams]
+      summary: 恢复已归档上游
+      operationId: restoreUpstream
+      description: 只清除归档字段；活跃行返回 409，缺失行返回 404。子表与 enabled 保持原样。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamArchiveActionInput"
+      responses:
+        "204":
+          description: 已恢复
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/upstreams/{upstream_id}/purge:
+    parameters:
+      - $ref: "#/components/parameters/UpstreamId"
+    post:
+      tags: [upstreams]
+      summary: 永久删除已归档上游
+      operationId: purgeUpstream
+      description: |
+        仅对已归档行有效；活跃行返回 409。route、价格覆盖和手工亲和等外部引用存在时返回 409 并列出 blocker。
+        删除 upstream_models、catalog、sync runs、policies 与自动亲和；价格历史、usage、audit 和 price_source_sync_marks 保留。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamArchiveActionInput"
+      responses:
+        "204":
+          description: 已永久删除
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
 
   /api/upstreams/{upstream_id}/test:
     parameters:
@@ -5763,6 +5899,24 @@ components:
         updated_at:
           type: string
           format: date-time
+        archived_at:
+          type: [string, "null"]
+          format: date-time
+          description: 归档时间；null 表示活跃行。归档行默认不出现在 live 读取中。
+        archived_by:
+          type: [string, "null"]
+          description: 归档操作的管理员用户名。
+        archive_reason:
+          type: [string, "null"]
+          maxLength: 1024
+          description: 归档原因；仅审计与展示，不参与唯一性、引用或恢复判断。
+    UpstreamArchiveActionInput:
+      type: object
+      properties:
+        reason:
+          type: [string, "null"]
+          maxLength: 1024
+          description: 归档/恢复/永久删除的原因；写入审计。
     UpstreamInput:
       type: object
       required: [name, kind, base_url, auth_style, enabled, models]
@@ -6731,6 +6885,9 @@ components:
         upstream_name:
           type: [string, "null"]
           description: 上游目录中的显示名称；导入历史或已删除的上游不返回。
+        upstream_archived:
+          type: boolean
+          description: 该历史行对应的上游当前是否已归档；名称仍保留用于展示。
         downstream_key_id:
           type: [string, "null"]
           format: uuid

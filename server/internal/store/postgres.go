@@ -136,6 +136,12 @@ func writeAudit(ctx context.Context, tx pgx.Tx, a Audit) error {
 	return e
 }
 func (s *Store) mutate(ctx context.Context, a Audit, f func(pgx.Tx) error) error {
+	return s.mutateWithAudit(ctx, &a, f)
+}
+
+// mutateWithAudit lets the transaction callback extend the audit payload with
+// the row snapshot it read under the same locks.
+func (s *Store) mutateWithAudit(ctx context.Context, a *Audit, f func(pgx.Tx) error) error {
 	tx, e := s.Pool.Begin(ctx)
 	if e != nil {
 		return e
@@ -144,7 +150,7 @@ func (s *Store) mutate(ctx context.Context, a Audit, f func(pgx.Tx) error) error
 	if e = f(tx); e != nil {
 		return normalize(e)
 	}
-	if e = writeAudit(ctx, tx, a); e != nil {
+	if e = writeAudit(ctx, tx, *a); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)

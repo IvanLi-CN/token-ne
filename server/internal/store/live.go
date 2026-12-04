@@ -285,7 +285,7 @@ func (s *Store) LiveRoutingCandidates(ctx context.Context, models []string) (map
  coalesce(ep.enabled and ep.runtime_state in ('ready','swapping'),true),coalesce(ep.runtime_state,'')
  from upstream_models m join upstreams u on u.id=m.upstream_id
  left join egress_proxies ep on ep.id=u.egress_proxy_id
- where m.model_id = any($1::text[])
+ where m.model_id = any($1::text[]) and u.archived_at is null
  order by m.upstream_id,m.upstream_model_id`, models)
 	if err != nil {
 		return nil, err
