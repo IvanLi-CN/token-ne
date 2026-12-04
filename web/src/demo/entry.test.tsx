@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { DemoRuntime } from "./runtime";
 
@@ -26,4 +26,10 @@ it("keeps a request deep link through the demo boot navigation", async () => {
 
   expect(await screen.findByRole("dialog", { name: "请求详情" }, { timeout: 5000 })).toBeTruthy();
   expect(await screen.findByText("gateway_concurrency_limit")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  await waitFor(() => {
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("request")).toBeNull();
+  });
 });

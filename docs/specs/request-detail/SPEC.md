@@ -10,8 +10,8 @@
 
 ## Terms and Interfaces
 
-- **Request detail** (请求详情): 单次请求或**Rollup bucket**的用量、延迟、错误与传输事实的只读视图；汇总桶按聚合口径展示并明确标注，不展示请求或响应正文。
-- **Rollup bucket** (小时汇总桶): 导入历史中按小时与来源聚合的用量行，代表多次请求而不是单次请求。
+- **Request detail** (请求详情): 单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
+- **Imported usage bucket** (导入用量桶): 导入历史中按小时与来源聚合的用量行，代表多次请求而不是单次请求；Web 标注为“小时汇总桶”。
 - **Gateway error classification** (网关错误分类): Core 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成。
 - **Upstream error detail** (上游错误详情): 上游响应中结构化 `error` 对象的 `code`、`type` 与截断后的 `message`；不包含原始响应体。
 - **Request detail deep link** (请求详情深链): `/requests?request=<request_id>` 形式的 URL 状态。
@@ -109,7 +109,7 @@
 
 ## Related ADRs
 
-- [ADR 0035: 请求详情保留上游结构化错误字段](../../adr/0035-upstream-error-detail-persistence.md)
+- [ADR 0037: 请求详情保留上游结构化错误字段](../../adr/0037-upstream-error-detail-persistence.md)
 
 ## Visual Evidence
 

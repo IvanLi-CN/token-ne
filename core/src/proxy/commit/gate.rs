@@ -584,7 +584,7 @@ fn json_body_value(
 
 /// Applies the non-scanned finalize step: error normalization or usage parsing,
 /// failing when a required normalized error is missing.
-fn apply_inspection(
+pub(super) fn apply_inspection(
     prefix: &mut Vec<u8>,
     headers: &mut HeaderMap,
     value: Option<&Value>,
@@ -611,10 +611,10 @@ fn apply_inspection(
             observation.set_upstream_error(upstream_error_detail(Some(value)));
         }
         if status == StatusCode::OK && transient_json_error(value) {
-            observation.fail_with_upstream(
-                ErrorClass::UpstreamHttpError,
-                upstream_error_detail(Some(value)),
-            );
+            // The failure is retryable. Do not mark the request as failed here;
+            // terminal_failure records the class if no candidate remains, and
+            // prepare clears the detail before a successful retry.
+            observation.set_upstream_error(upstream_error_detail(Some(value)));
             return Err(Failure::transport(ErrorClass::UpstreamHttpError));
         }
         observation.facts.usage = match kind {

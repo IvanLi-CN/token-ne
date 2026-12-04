@@ -145,6 +145,18 @@
           "type": ["string", "null"],
           "maxLength": 1024
         },
+        "upstream_error_code": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "upstream_error_type": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "upstream_error_message": {
+          "type": ["string", "null"],
+          "maxLength": 1024
+        },
         "attempt_count": { "type": "integer", "minimum": 0, "maximum": 10 },
         "request_bytes": { "$ref": "#/$defs/nullableInteger" },
         "response_bytes": { "$ref": "#/$defs/nullableInteger" },

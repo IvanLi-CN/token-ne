@@ -99,3 +99,51 @@ func TestUsageRequestReturnsUpstreamErrorDetailIntegration(t *testing.T) {
 		t.Fatalf("gateway message = %+v", detail.ErrorMessage)
 	}
 }
+
+func TestUsageRequestsMultiValueFiltersIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	upA := addUpstream(t, ctx, s, "multi-a-"+suffix)
+	upB := addUpstream(t, ctx, s, "multi-b-"+suffix)
+	modelA, modelB := "multi-a-"+suffix, "multi-b-"+suffix
+
+	eventA := testEvent(instance, version, modelA, &upA, 10, 0, 10)
+	eventA.HTTPStatus = intPtr(200)
+	eventB := testEvent(instance, version, modelB, &upB, 10, 0, 10)
+	eventB.HTTPStatus = intPtr(503)
+	ingestOne(t, ctx, s, instance, eventA)
+	ingestOne(t, ctx, s, instance, eventB)
+
+	now := time.Now().UTC()
+	window := UsageRange{From: now.Add(-time.Minute), To: now.Add(time.Minute)}
+	query := func(filter RequestFilter) []RequestSummary {
+		t.Helper()
+		filter.UsageRange = window
+		filter.Limit = 10
+		rows, err := s.UsageRequests(ctx, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	if rows := query(RequestFilter{Models: []string{modelA, modelB}}); len(rows) != 2 {
+		t.Fatalf("models OR = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{Upstreams: []string{upA, upB}}); len(rows) != 2 {
+		t.Fatalf("upstreams OR = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{Statuses: []int{200, 503}}); len(rows) != 2 {
+		t.Fatalf("statuses OR = %d rows", len(rows))
+	}
+	if rows := query(RequestFilter{Models: []string{modelA}, Statuses: []int{503}}); len(rows) != 0 {
+		t.Fatalf("models AND statuses = %d rows", len(rows))
+	}
+	rows := query(RequestFilter{Models: []string{modelA}, Statuses: []int{200}})
+	if len(rows) != 1 || rows[0].RequestID != eventA.RequestID {
+		t.Fatalf("intersection = %+v", rows)
+	}
+	if rows := query(RequestFilter{}); len(rows) != 2 {
+		t.Fatalf("empty filters = %d rows", len(rows))
+	}
+}

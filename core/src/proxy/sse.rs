@@ -272,8 +272,9 @@ fn error_object(value: &Value) -> Option<&Value> {
     {
         return Some(error);
     }
-    (value.get("code").is_some() || value.get("type").is_some() || value.get("message").is_some())
-        .then_some(value)
+    // A flat error must carry a code or message; the SSE envelope's own
+    // `type` ("error" / "response.failed") is not an upstream error type.
+    (value.get("code").is_some() || value.get("message").is_some()).then_some(value)
 }
 
 fn string_field(value: &Value, key: &str) -> Option<String> {
@@ -300,6 +301,7 @@ mod tests {
             true,
         );
         assert!(error.error);
+        assert!(error.error_detail.is_none());
     }
 
     #[test]

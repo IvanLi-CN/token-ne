@@ -175,16 +175,18 @@ impl Observation {
         );
     }
 
-    /// Attach the upstream's structured error object without changing the
-    /// gateway classification. Used when the class was already set (for
-    /// example a non-2xx response) or when a retry decision will call `fail`
-    /// later.
+    /// Attach or clear the upstream's structured error object without
+    /// changing the gateway classification. Used when the class was already
+    /// set (for example a non-2xx response) or when a retry decision will call
+    /// `fail` later. `None` clears the previous attempt's fields.
     pub fn set_upstream_error(&mut self, detail: Option<UpstreamErrorDetail>) {
-        if let Some(detail) = detail {
-            self.facts.upstream_error_code = detail.code;
-            self.facts.upstream_error_type = detail.kind;
-            self.facts.upstream_error_message = detail.message;
-        }
+        let (code, kind, message) = match detail {
+            Some(detail) => (detail.code, detail.kind, detail.message),
+            None => (None, None, None),
+        };
+        self.facts.upstream_error_code = code;
+        self.facts.upstream_error_type = kind;
+        self.facts.upstream_error_message = message;
     }
 
     pub fn fail_with_upstream(&mut self, class: ErrorClass, detail: Option<UpstreamErrorDetail>) {

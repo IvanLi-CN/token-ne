@@ -97,7 +97,7 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       affinitySource === "exact" || affinitySource === "manual" ? 1 + (recordId % 3) : null;
     return {
       event_id: fixtureId("live-event", recordId),
-      request_id: fixtureId("live-request", recordId),
+      request_id: fixtureId("request", recordId % 6),
       occurred_at: iso(now - index * 6_000),
       endpoint: "/v1/chat/completions",
       requested_model: model,

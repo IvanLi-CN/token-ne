@@ -507,6 +507,9 @@ describe("live page", () => {
     expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
     expect(document.querySelector("pre")).toBeNull();
     expect(document.querySelector("textarea")).toBeNull();
+    expect(screen.getByRole("link", { name: "在“请求”页查看" }).getAttribute("href")).toBe(
+      "/requests?request=demo-record-0",
+    );
   });
 
   it("shows affinity metadata and confirms a fallback clear", async () => {

@@ -341,8 +341,8 @@ _Avoid_: Usage attribution, billing model
 _Avoid_: Usage attribution correction, model correction, model binding correction, rebinding
 
 **Imported usage bucket** (导入用量桶):
-由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。
-_Avoid_: Usage bucket, rollup table, per-call record
+由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。Web 在请求列表中标注为“小时汇总桶”。
+_Avoid_: Usage bucket, rollup table, per-call record, Rollup bucket
 
 **Capabilities revision**:
 每个上游绑定集合的单调递增版本；目录导入、绑定和全量绑定替换都递增它，更新请求必须携带读到的版本，过期返回 `409`。
@@ -551,12 +551,8 @@ _Avoid_: Fake write, dry-run request
 ### 请求观测
 
 **Request detail** (请求详情):
-单次请求或导入小时汇总桶的用量、延迟、错误与传输事实的只读视图；汇总桶按聚合口径展示并明确标注，不展示请求或响应正文。
+单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
 _Avoid_: Request page, trace view
-
-**Rollup bucket** (小时汇总桶):
-导入历史中按小时与来源聚合的用量行，代表多次请求而不是单次请求；在请求列表中标注，并在 **Request detail** 中按聚合口径展示。
-_Avoid_: Aggregated request, hourly request
 
 **Gateway error classification** (网关错误分类):
 **Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于上游原始错误。
