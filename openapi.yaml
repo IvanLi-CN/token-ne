@@ -10,7 +10,7 @@ info:
     下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
     内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
     产品功能状态由 `GET /api/features` 管理。
-    4.0.0 把 `DELETE /api/upstreams/{id}`、`DELETE /api/models/{model_id}` 与 `DELETE /api/downstream-keys/{key_id}` 改为可恢复的 Archive，新增显式 archive/restore/purge 动作、`state`/`include_archived` 过滤与归档字段。
+    4.0.0 把管理 API 的 `DELETE` 改为生命周期动作：upstreams、models 与 downstream keys 归档（可恢复），出站代理与代理订阅退役（不可恢复），模型名称路由归档（可恢复）；新增显式 archive/restore/purge 动作、`state`/`include_archived` 过滤与归档字段。默认列表与详情只返回 live 行。
     3.0.0 将出站代理 `inbound_port` 改为可空，并新增来源、来源状态、有效启用与运行态字段；这是不兼容的响应形状变更。
 servers:
   - url: http://127.0.0.1:8080
@@ -1331,13 +1331,14 @@ paths:
           $ref: "#/components/responses/AdminStorageUnavailable"
     delete:
       tags: [models]
-      summary: 删除模型名称路由规则
+      summary: 归档模型名称路由规则
       operationId: deleteModelRoute
+      description: 归档规则而不是物理删除。规则行、位置和目标引用保留；归档后不再参与解析、预览和 core 快照，新规则可以复用其位置。归档幂等，可用 `POST /api/model-routes/{route_id}/restore` 恢复；恢复时原位置被占用或目标模型/上游不活跃返回 `409`。
       security:
         - cookieAuth: []
       responses:
         "204":
-          description: 已删除
+          description: 已归档
         "400":
           $ref: "#/components/responses/AdminBadRequest"
         "401":
@@ -1346,6 +1347,115 @@ paths:
           $ref: "#/components/responses/AdminForbidden"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/model-routes/{route_id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/RouteId"
+    post:
+      tags: [models]
+      summary: 归档模型名称路由规则
+      operationId: archiveModelRoute
+      description: 与 `DELETE /api/model-routes/{route_id}` 等价，可携带可选原因；归档幂等。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifecycleReasonInput"
+      responses:
+        "204":
+          description: 已归档
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/model-routes/{route_id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/RouteId"
+    post:
+      tags: [models]
+      summary: 恢复已归档的模型名称路由规则
+      operationId: restoreModelRoute
+      description: 只清除归档字段并把规则放回原位置；位置已被其他活跃规则占用、目标模型或上游不活跃时返回 `409`，不会自动追加到末尾。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifecycleReasonInput"
+      responses:
+        "204":
+          description: 已恢复
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/model-routes/{route_id}/purge:
+    parameters:
+      - $ref: "#/components/parameters/RouteId"
+    post:
+      tags: [models]
+      summary: 永久删除已归档的模型名称路由规则
+      operationId: purgeModelRoute
+      description: 只允许已归档规则；活跃规则返回 `409`。永久删除不可恢复。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifecycleReasonInput"
+      responses:
+        "204":
+          description: 已永久删除
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -2516,13 +2626,14 @@ paths:
           $ref: "#/components/responses/AdminStorageUnavailable"
     delete:
       tags: [egress]
-      summary: 删除出站代理
+      summary: 退役出站代理
       operationId: deleteEgressProxy
+      description: 退役而不是物理删除。写入 `retired_at/by/reason`，释放 `inbound_port` 并把运行态置为 `disabled`；名称、`node_key`、`enabled`、凭据和历史保留。退役不可恢复，默认列表/详情、Xray 期望状态、端口分配和上游候选不再包含它；仍绑定它的上游 fail closed。活跃订阅节点单独退役返回 `409 egress_profile_managed`，应先退役整个订阅。
       security:
         - cookieAuth: []
       responses:
         "204":
-          description: 已删除
+          description: 已退役
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -2531,6 +2642,43 @@ paths:
           $ref: "#/components/responses/AdminNotFound"
         "409":
           $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/egress-proxies/{proxy_id}/purge:
+    parameters:
+      - $ref: "#/components/parameters/ProxyId"
+    post:
+      tags: [egress]
+      summary: 永久删除已退役的出站代理
+      operationId: purgeEgressProxy
+      description: 只允许已退役行；活跃行返回 `409`。仍有上游绑定时返回 `409` 并在 `details` 列出 blocker。历史用量与审计事实保留。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifecycleReasonInput"
+      responses:
+        "204":
+          description: 已永久删除
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -2733,13 +2881,14 @@ paths:
           $ref: "#/components/responses/AdminStorageUnavailable"
     delete:
       tags: [egress]
-      summary: 删除代理订阅
+      summary: 退役代理订阅
       operationId: deleteProxySubscription
+      description: 在一个事务里退役订阅及其全部出站节点。订阅和节点保留名称、`node_key`、`enabled` 和凭据；节点释放 `inbound_port` 并置为 `disabled`。退役不可恢复；刷新跳过已退役订阅，重新导入其 `node_key` 在 purge 前返回 `409`。
       security:
         - cookieAuth: []
       responses:
         "204":
-          description: 已删除
+          description: 已退役
         "400":
           $ref: "#/components/responses/AdminBadRequest"
         "401":
@@ -2750,6 +2899,43 @@ paths:
           $ref: "#/components/responses/AdminNotFound"
         "409":
           $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/proxy-subscriptions/{subscription_id}/purge:
+    parameters:
+      - $ref: "#/components/parameters/SubscriptionId"
+    post:
+      tags: [egress]
+      summary: 永久删除已退役的代理订阅
+      operationId: purgeProxySubscription
+      description: 只允许已退役订阅；活跃订阅返回 `409`。任一出站节点仍被上游绑定时返回 `409 proxy_subscription_bound` 并列出 blocker。删除订阅及其出站节点；计划任务、运行记录、用量和审计历史保留。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifecycleReasonInput"
+      responses:
+        "204":
+          description: 已永久删除
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -5342,6 +5528,14 @@ components:
           items:
             type: string
             format: uuid
+    LifecycleReasonInput:
+      type: object
+      description: 退役、归档、恢复和永久删除的可选原因；原因不参与唯一性、引用或恢复判断。
+      properties:
+        reason:
+          type: string
+          maxLength: 1024
+          description: 可选的原因文本；空白值视为未提供。
     GlobPattern:
       type: string
       minLength: 1

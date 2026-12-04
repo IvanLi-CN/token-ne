@@ -17,7 +17,9 @@ type routeRepository interface {
 	Routes(context.Context) ([]store.ModelRoute, error)
 	SaveRoute(context.Context, store.ModelRoute, bool, store.Audit) (store.ModelRoute, error)
 	ReorderRoutes(context.Context, *string, []string, store.Audit) ([]store.ModelRoute, error)
-	DeleteRoute(context.Context, string, store.Audit) error
+	ArchiveRoute(context.Context, string, *string, store.Audit) (store.ModelRoute, error)
+	RestoreRoute(context.Context, string, *string, store.Audit) (store.ModelRoute, error)
+	PurgeRoute(context.Context, string, *string, store.Audit) error
 	PreviewRoute(context.Context, string) (store.RoutePreview, error)
 }
 
@@ -95,9 +97,79 @@ func (a *API) deleteModelRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("route_id")
-	audi := auditFor(r, "model_route.delete", "model_route", id)
+	audi := auditFor(r, "model_route.archive", "model_route", id)
 	audi.Payload = mutationPayload(nil)
-	if e := repo.DeleteRoute(r.Context(), id, audi); e != nil {
+	if _, e := repo.ArchiveRoute(r.Context(), id, nil, audi); e != nil {
+		writeFieldFailure(w, r, e)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// archiveModelRoute is the explicit form of DELETE: it accepts an optional
+// reason. Archiving is idempotent and keeps the row and its position.
+func (a *API) archiveModelRoute(w http.ResponseWriter, r *http.Request) {
+	repo := a.routeStore(w, r)
+	if repo == nil {
+		return
+	}
+	if !validUUID(w, r, "route_id") {
+		return
+	}
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("route_id")
+	audi := auditFor(r, "model_route.archive", "model_route", id)
+	audi.Payload = mutationPayload(nil)
+	if _, e := repo.ArchiveRoute(r.Context(), id, reason, audi); e != nil {
+		writeFieldFailure(w, r, e)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// restoreModelRoute clears the archive fields and returns the rule to its
+// stored position. A taken position or a non-live target is a 409.
+func (a *API) restoreModelRoute(w http.ResponseWriter, r *http.Request) {
+	repo := a.routeStore(w, r)
+	if repo == nil {
+		return
+	}
+	if !validUUID(w, r, "route_id") {
+		return
+	}
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("route_id")
+	audi := auditFor(r, "model_route.restore", "model_route", id)
+	audi.Payload = mutationPayload(nil)
+	if _, e := repo.RestoreRoute(r.Context(), id, reason, audi); e != nil {
+		writeFieldFailure(w, r, e)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a *API) purgeModelRoute(w http.ResponseWriter, r *http.Request) {
+	repo := a.routeStore(w, r)
+	if repo == nil {
+		return
+	}
+	if !validUUID(w, r, "route_id") {
+		return
+	}
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("route_id")
+	audi := auditFor(r, "model_route.purge", "model_route", id)
+	audi.Payload = mutationPayload(nil)
+	if e := repo.PurgeRoute(r.Context(), id, reason, audi); e != nil {
 		writeFieldFailure(w, r, e)
 		return
 	}

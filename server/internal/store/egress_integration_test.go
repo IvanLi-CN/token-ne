@@ -242,14 +242,31 @@ func TestEgressProxyCRUDIntegration(t *testing.T) {
 		t.Fatalf("degraded is not effective: %+v %v", read, e)
 	}
 
-	if e = f.store.DeleteEgressProxy(f.ctx, after.ID, f.audit); e != nil {
+	retired, e := f.store.RetireEgressProxy(f.ctx, after.ID, nil, f.audit)
+	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = f.store.EgressProxy(f.ctx, after.ID); !errors.Is(e, ErrNotFound) {
-		t.Fatalf("profile after delete = %v, want ErrNotFound", e)
+	if retired.RetiredAt == nil || retired.RetiredBy == nil || retired.RuntimeState != "disabled" || retired.HasInboundPort || retired.Name != after.Name || !retired.Enabled {
+		t.Fatalf("retired profile = %+v", retired)
 	}
-	if e = f.store.DeleteEgressProxy(f.ctx, after.ID, f.audit); !errors.Is(e, ErrNotFound) {
-		t.Fatalf("second delete = %v, want ErrNotFound", e)
+	if retired.NodeKey != after.NodeKey || retired.HasCredentials != after.HasCredentials {
+		t.Fatalf("retire changed identity or credentials: %+v", retired)
+	}
+	if _, e = f.store.EgressProxy(f.ctx, after.ID); !errors.Is(e, ErrNotFound) {
+		t.Fatalf("retired profile stayed visible = %v, want ErrNotFound", e)
+	}
+	if again, e := f.store.RetireEgressProxy(f.ctx, after.ID, nil, f.audit); e != nil || again.ID != after.ID {
+		t.Fatalf("second retire = %+v %v", again, e)
+	}
+	if e = f.store.PurgeEgressProxy(f.ctx, after.ID, nil, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	var remaining int
+	if e = f.store.Pool.QueryRow(f.ctx, "select count(*) from egress_proxies where id=$1", after.ID).Scan(&remaining); e != nil || remaining != 0 {
+		t.Fatalf("profile after purge: %d %v", remaining, e)
+	}
+	if e = f.store.PurgeEgressProxy(f.ctx, after.ID, nil, f.audit); !errors.Is(e, ErrNotFound) {
+		t.Fatalf("second purge = %v, want ErrNotFound", e)
 	}
 }
 
@@ -312,8 +329,11 @@ func TestEgressProxyPortAllocationIntegration(t *testing.T) {
 		t.Fatalf("exhaustion = %v, want ErrEgressPortExhausted", e)
 	}
 
-	// Deleting one profile returns exactly its port to the pool.
-	if e = f.store.DeleteEgressProxy(f.ctx, second.ID, f.audit); e != nil {
+	// Retiring one profile releases exactly its port to the pool.
+	if _, e = f.store.RetireEgressProxy(f.ctx, second.ID, nil, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.store.PurgeEgressProxy(f.ctx, second.ID, nil, f.audit); e != nil {
 		t.Fatal(e)
 	}
 	over.Enabled = true
@@ -389,7 +409,7 @@ func TestEgressProxyPortAllocationSerializedIntegration(t *testing.T) {
 	}
 }
 
-func TestEgressProxyDeleteReferencedIntegration(t *testing.T) {
+func TestEgressProxyRetireReferencedIntegration(t *testing.T) {
 	f := newEgressFixture(t)
 	created, e := f.store.SaveEgressProxy(f.ctx, f.profile("egress-bound-"+uuid.NewString()[:8], nil), true, f.ports, f.audit)
 	if e != nil {
@@ -406,11 +426,6 @@ values($1,$2,'https://example.test',$3,$4,'hint',$5)`, upstreamID, "egress-bound
 		_, _ = f.store.Pool.Exec(cleanup, "delete from upstreams where id=$1", upstreamID)
 	})
 
-	var field *FieldError
-	if e = f.store.DeleteEgressProxy(f.ctx, created.ID, f.audit); !errors.As(e, &field) || !errors.Is(e, ErrConflict) || field.Path != "egress_proxy_id" {
-		t.Fatalf("delete referenced = %v, want egress_proxy_id conflict", e)
-	}
-
 	// The binding survives even when the profile is disabled, and the store
 	// never clears it on disable.
 	disabled := created
@@ -423,11 +438,21 @@ values($1,$2,'https://example.test',$3,$4,'hint',$5)`, upstreamID, "egress-bound
 		t.Fatalf("binding after disable: %+v %v", upstream, e)
 	}
 
+	// Retire is allowed while a binding exists; the upstream fails closed.
+	retired, e := f.store.RetireEgressProxy(f.ctx, created.ID, nil, f.audit)
+	if e != nil || retired.RetiredAt == nil || retired.HasInboundPort {
+		t.Fatalf("retire referenced = %+v %v", retired, e)
+	}
+	var conflict *ReferenceConflict
+	if e = f.store.PurgeEgressProxy(f.ctx, created.ID, nil, f.audit); !errors.As(e, &conflict) || len(conflict.Refs) != 1 || conflict.Refs[0].ID != upstreamID {
+		t.Fatalf("purge referenced = %v, want one upstream blocker", e)
+	}
+
 	if _, e = f.store.Pool.Exec(f.ctx, "update upstreams set egress_proxy_id=null where id=$1", upstreamID); e != nil {
 		t.Fatal(e)
 	}
-	if e = f.store.DeleteEgressProxy(f.ctx, created.ID, f.audit); e != nil {
-		t.Fatalf("unblocked delete: %v", e)
+	if e = f.store.PurgeEgressProxy(f.ctx, created.ID, nil, f.audit); e != nil {
+		t.Fatalf("unblocked purge: %v", e)
 	}
 }
 
@@ -554,7 +579,12 @@ func TestApplyProxySubscriptionRefreshStoresSourceNameIntegration(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = f.store.DeleteProxySubscription(context.Background(), saved.ID, f.audit) })
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = f.store.RetireProxySubscription(cleanup, saved.ID, nil, f.audit)
+		_ = f.store.PurgeProxySubscription(cleanup, saved.ID, nil, f.audit)
+	})
 	node := proxyimport.Node{Name: "Tokyo 01", SourceName: "Tokyo 01", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
 		Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`)}
 	if _, err := f.store.ApplyProxySubscriptionRefresh(f.ctx, saved.ID, []proxyimport.Node{node}, 0, f.master, f.audit); err != nil {
@@ -573,4 +603,217 @@ func TestApplyProxySubscriptionRefreshStoresSourceNameIntegration(t *testing.T) 
 		}
 	}
 	t.Fatal("refreshed subscription node was not created")
+}
+
+func TestRetiredEgressNodeKeyBlocksReimportIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	suffix := uuid.NewString()[:8]
+	p := f.profile("egress-retired-key-"+suffix, nil)
+	p.NodeKey = "retired-key-" + suffix
+	created, e := f.store.SaveEgressProxy(f.ctx, p, true, f.ports, f.audit)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.store.RetireEgressProxy(f.ctx, created.ID, nil, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	keys, e := f.store.RetiredEgressNodeKeys(f.ctx, []string{p.NodeKey})
+	if e != nil || !keys[p.NodeKey] {
+		t.Fatalf("retired key lookup = %v %v", keys, e)
+	}
+	reimport := f.profile("egress-retired-reimport-"+suffix, nil)
+	reimport.NodeKey = p.NodeKey
+	if _, e = f.store.SaveEgressProxy(f.ctx, reimport, true, f.ports, f.audit); !errors.Is(e, ErrEgressProfileRetired) {
+		t.Fatalf("reimport retired key = %v, want ErrEgressProfileRetired", e)
+	}
+	if e = f.store.PurgeEgressProxy(f.ctx, created.ID, nil, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	if keys, e = f.store.RetiredEgressNodeKeys(f.ctx, []string{p.NodeKey}); e != nil || keys[p.NodeKey] {
+		t.Fatalf("key lookup after purge = %v %v", keys, e)
+	}
+	after, e := f.store.SaveEgressProxy(f.ctx, reimport, true, f.ports, f.audit)
+	if e != nil {
+		t.Fatalf("reimport after purge: %v", e)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = f.store.Pool.Exec(cleanup, "delete from egress_proxies where id=$1", after.ID)
+	})
+}
+
+func TestProxySubscriptionRetirePurgeIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	suffix := uuid.NewString()[:8]
+	subID := uuid.NewString()
+	fingerprint := make([]byte, 32)
+	copy(fingerprint, subID)
+	sub, e := f.store.SaveProxySubscription(f.ctx, ProxySubscription{ID: subID, Name: "retire-sub-" + suffix,
+		URLCiphertext: []byte("cipher"), URLNonce: make([]byte, 12), URLFingerprint: fingerprint,
+		IntervalSeconds: 3600, Enabled: true}, true, f.audit)
+	if e != nil {
+		t.Fatal(e)
+	}
+	upstreamID := uuid.NewString()
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = f.store.Pool.Exec(cleanup, "update upstreams set egress_proxy_id=null where id=$1", upstreamID)
+		_, _ = f.store.Pool.Exec(cleanup, "delete from upstreams where id=$1", upstreamID)
+		_, _ = f.store.Pool.Exec(cleanup, "delete from egress_proxies where subscription_id=$1", sub.ID)
+		_, _ = f.store.Pool.Exec(cleanup, "delete from proxy_subscriptions where id=$1", sub.ID)
+	})
+	nodes := []proxyimport.Node{
+		{Name: "Retire A " + suffix, SourceName: "Retire A " + suffix, Protocol: "socks5", Server: "retire-a-" + suffix + ".example.com", Port: 1080,
+			Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`)},
+		{Name: "Retire B " + suffix, SourceName: "Retire B " + suffix, Protocol: "socks5", Server: "retire-b-" + suffix + ".example.com", Port: 1080,
+			Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`)},
+	}
+	if _, e = f.store.ApplyProxySubscriptionRefresh(f.ctx, sub.ID, nodes, 0, f.master, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	profiles, e := f.store.EgressProxies(f.ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var first EgressProxy
+	for _, p := range profiles {
+		if p.SubscriptionID != nil && *p.SubscriptionID == sub.ID && p.SourceName != nil && *p.SourceName == nodes[0].SourceName {
+			first = p
+		}
+	}
+	if first.ID == "" {
+		t.Fatal("refreshed subscription node not found")
+	}
+	first.Enabled = true
+	if first, e = f.store.SaveEgressProxy(f.ctx, first, false, f.ports, f.audit); e != nil || !first.HasInboundPort {
+		t.Fatalf("enable node: %+v %v", first, e)
+	}
+	if _, e = f.store.Pool.Exec(f.ctx, `insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint,egress_proxy_id)
+values($1,$2,'https://example.test',$3,$4,'hint',$5)`, upstreamID, "retire-up-"+upstreamID[:8], []byte("cipher"), make([]byte, 12), first.ID); e != nil {
+		t.Fatal(e)
+	}
+	taskBefore := 0
+	if e = f.store.Pool.QueryRow(f.ctx, "select count(*) from scheduled_tasks where kind=$1", ProxySubscriptionTaskKey()).Scan(&taskBefore); e != nil {
+		t.Fatal(e)
+	}
+
+	retired, e := f.store.RetireProxySubscription(f.ctx, sub.ID, nil, f.audit)
+	if e != nil || retired.RetiredAt == nil || !retired.Enabled {
+		t.Fatalf("retire subscription: %+v %v", retired, e)
+	}
+	var total, portless, disabled, enabledNodes int
+	if e = f.store.Pool.QueryRow(f.ctx, `
+select count(*), count(*) filter (where inbound_port is null), count(*) filter (where runtime_state='disabled'),
+       count(*) filter (where enabled)
+from egress_proxies where subscription_id=$1 and retired_at is not null`, sub.ID).Scan(&total, &portless, &disabled, &enabledNodes); e != nil {
+		t.Fatal(e)
+	}
+	if total != 2 || portless != 2 || disabled != 2 || enabledNodes != 1 {
+		t.Fatalf("retired nodes: total=%d portless=%d disabled=%d enabled=%d", total, portless, disabled, enabledNodes)
+	}
+	if list, e := f.store.ProxySubscriptions(f.ctx); e != nil {
+		t.Fatal(e)
+	} else {
+		for _, row := range list {
+			if row.ID == sub.ID {
+				t.Fatal("retired subscription stayed in the live list")
+			}
+		}
+	}
+	if _, e = f.store.ProxySubscription(f.ctx, sub.ID); !errors.Is(e, ErrNotFound) {
+		t.Fatalf("retired subscription detail = %v, want ErrNotFound", e)
+	}
+	if _, e = f.store.ApplyProxySubscriptionRefresh(f.ctx, sub.ID, nodes, 0, f.master, f.audit); !errors.Is(e, ErrNotFound) {
+		t.Fatalf("refresh retired subscription = %v, want ErrNotFound", e)
+	}
+	if _, e = f.store.ProxySubscriptionURL(f.ctx, sub.ID, f.master); !errors.Is(e, ErrNotFound) {
+		t.Fatalf("retired subscription URL = %v, want ErrNotFound", e)
+	}
+	var conflict *ReferenceConflict
+	if e = f.store.PurgeProxySubscription(f.ctx, sub.ID, nil, f.audit); !errors.As(e, &conflict) || len(conflict.Refs) != 1 || conflict.Refs[0].ID != upstreamID {
+		t.Fatalf("purge bound subscription = %v, want one upstream blocker", e)
+	}
+	if _, e = f.store.Pool.Exec(f.ctx, "update upstreams set egress_proxy_id=null where id=$1", upstreamID); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.store.PurgeProxySubscription(f.ctx, sub.ID, nil, f.audit); e != nil {
+		t.Fatalf("purge subscription: %v", e)
+	}
+	var remaining, nodesLeft, tasksAfter int
+	if e = f.store.Pool.QueryRow(f.ctx, "select count(*) from proxy_subscriptions where id=$1", sub.ID).Scan(&remaining); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.store.Pool.QueryRow(f.ctx, "select count(*) from egress_proxies where subscription_id=$1", sub.ID).Scan(&nodesLeft); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.store.Pool.QueryRow(f.ctx, "select count(*) from scheduled_tasks where kind=$1", ProxySubscriptionTaskKey()).Scan(&tasksAfter); e != nil {
+		t.Fatal(e)
+	}
+	if remaining != 0 || nodesLeft != 0 || tasksAfter != taskBefore {
+		t.Fatalf("purge left rows: subscription=%d nodes=%d tasks=%d (before %d)", remaining, nodesLeft, tasksAfter, taskBefore)
+	}
+	if e = f.store.PurgeProxySubscription(f.ctx, sub.ID, nil, f.audit); !errors.Is(e, ErrNotFound) {
+		t.Fatalf("second purge = %v, want ErrNotFound", e)
+	}
+}
+
+func TestProxySubscriptionRefreshSkipsRetiredNodeIntegration(t *testing.T) {
+	f := newEgressFixture(t)
+	suffix := uuid.NewString()[:8]
+	subID := uuid.NewString()
+	fingerprint := make([]byte, 32)
+	copy(fingerprint, subID)
+	sub, e := f.store.SaveProxySubscription(f.ctx, ProxySubscription{ID: subID, Name: "skip-sub-" + suffix,
+		URLCiphertext: []byte("cipher"), URLNonce: make([]byte, 12), URLFingerprint: fingerprint,
+		IntervalSeconds: 3600, Enabled: true}, true, f.audit)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = f.store.RetireProxySubscription(cleanup, sub.ID, nil, f.audit)
+		_ = f.store.PurgeProxySubscription(cleanup, sub.ID, nil, f.audit)
+	})
+	node := proxyimport.Node{Name: "Skip " + suffix, SourceName: "Skip " + suffix, Protocol: "socks5",
+		Server: "skip-" + suffix + ".example.com", Port: 1080,
+		Transport: json.RawMessage(`{"network":"tcp"}`), TLS: json.RawMessage(`{"mode":"none"}`)}
+	if _, e = f.store.ApplyProxySubscriptionRefresh(f.ctx, sub.ID, []proxyimport.Node{node}, 0, f.master, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	// A clean snapshot without the node marks it missing, which is the only
+	// state in which an active subscription node may be retired individually.
+	if _, e = f.store.ApplyProxySubscriptionRefresh(f.ctx, sub.ID, nil, 0, f.master, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	profiles, e := f.store.EgressProxies(f.ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var target EgressProxy
+	for _, p := range profiles {
+		if p.SubscriptionID != nil && *p.SubscriptionID == sub.ID {
+			target = p
+		}
+	}
+	if target.ID == "" || target.SourceState != "missing" {
+		t.Fatalf("missing node: %+v", target)
+	}
+	if _, e = f.store.RetireEgressProxy(f.ctx, target.ID, nil, f.audit); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.store.ApplyProxySubscriptionRefresh(f.ctx, sub.ID, []proxyimport.Node{node}, 0, f.master, f.audit); e != nil {
+		t.Fatalf("refresh after node retirement: %v", e)
+	}
+	var rows, active int
+	if e = f.store.Pool.QueryRow(f.ctx, `
+select count(*), count(*) filter (where source_state='active' and retired_at is null)
+from egress_proxies where subscription_id=$1`, sub.ID).Scan(&rows, &active); e != nil {
+		t.Fatal(e)
+	}
+	if rows != 1 || active != 0 {
+		t.Fatalf("refresh revived a retired node: rows=%d active=%d", rows, active)
+	}
 }

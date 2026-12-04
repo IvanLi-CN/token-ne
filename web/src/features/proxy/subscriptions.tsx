@@ -414,9 +414,9 @@ export function SubscriptionSection() {
                             编辑
                           </Button>
                           <DangerAction
-                            label="删除"
-                            title={`删除订阅 ${subscription.name}？`}
-                            description="将删除订阅和它的全部节点；仍有节点被上游绑定时 API 返回 409。此操作不可撤销。"
+                            label="退役"
+                            title={`退役订阅 ${subscription.name}？`}
+                            description="将退役订阅和它的全部节点；仍有节点被上游绑定时绑定保留，绑定上游 fail closed。名称、节点身份和凭据保留，只能永久删除（Purge），不可恢复。"
                             action={async () => {
                               await proxySubscriptionsApi.remove(subscription.id);
                               await refresh();

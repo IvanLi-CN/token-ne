@@ -301,7 +301,7 @@ export function EgressProxyEditorPage() {
     return (
       <>
         <PageHeader title="编辑出站代理" actions={<EgressBackLink />} />
-        <ErrorState message="该出站代理不存在或已被删除。" />
+        <ErrorState message="该出站代理不存在或已退役。" />
       </>
     );
   }

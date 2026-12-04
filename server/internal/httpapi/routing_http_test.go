@@ -19,7 +19,9 @@ type routingRepo struct {
 	routes        []store.ModelRoute
 	routesErr     error
 	saveErr       error
-	deleteErr     error
+	archiveErr    error
+	restoreErr    error
+	purgeErr      error
 	preview       store.RoutePreview
 	previewErr    error
 	policy        store.UpstreamPolicy
@@ -30,6 +32,8 @@ type routingRepo struct {
 	reorderErr    error
 	lastReorder   *string
 	lastOrder     []string
+	lastLifecycle string
+	lastReason    *string
 }
 
 func (r *routingRepo) Routes(context.Context) ([]store.ModelRoute, error) {
@@ -42,9 +46,23 @@ func (r *routingRepo) SaveRoute(_ context.Context, route store.ModelRoute, _ boo
 	}
 	return route, nil
 }
-func (r *routingRepo) DeleteRoute(_ context.Context, id string, a store.Audit) error {
-	r.lastAudit = a
-	return r.deleteErr
+func (r *routingRepo) ArchiveRoute(_ context.Context, id string, reason *string, a store.Audit) (store.ModelRoute, error) {
+	r.lastAudit, r.lastLifecycle, r.lastReason = a, id, reason
+	if r.archiveErr != nil {
+		return store.ModelRoute{}, r.archiveErr
+	}
+	return store.ModelRoute{ID: id}, nil
+}
+func (r *routingRepo) RestoreRoute(_ context.Context, id string, reason *string, a store.Audit) (store.ModelRoute, error) {
+	r.lastAudit, r.lastLifecycle, r.lastReason = a, id, reason
+	if r.restoreErr != nil {
+		return store.ModelRoute{}, r.restoreErr
+	}
+	return store.ModelRoute{ID: id}, nil
+}
+func (r *routingRepo) PurgeRoute(_ context.Context, id string, reason *string, a store.Audit) error {
+	r.lastAudit, r.lastLifecycle, r.lastReason = a, id, reason
+	return r.purgeErr
 }
 func (r *routingRepo) ReorderRoutes(_ context.Context, upstreamID *string, ids []string, a store.Audit) ([]store.ModelRoute, error) {
 	r.lastReorder, r.lastAudit = upstreamID, a
@@ -148,15 +166,47 @@ func TestModelRouteContracts(t *testing.T) {
 
 	repo.saveErr = nil
 	w = request(h, cfg, cookie, "DELETE", "/api/model-routes/"+routeID, "")
-	if w.Code != 204 || repo.lastAudit.Action != "model_route.delete" || repo.lastAudit.TargetID == nil || *repo.lastAudit.TargetID != routeID {
-		t.Fatalf("delete route: %d %+v", w.Code, repo.lastAudit)
+	if w.Code != 204 || repo.lastAudit.Action != "model_route.archive" || repo.lastAudit.TargetID == nil || *repo.lastAudit.TargetID != routeID || repo.lastReason != nil {
+		t.Fatalf("archive route: %d %+v", w.Code, repo.lastAudit)
 	}
 	contract(t, "/api/model-routes/{route_id}", "DELETE", w)
-	repo.deleteErr = store.ErrNotFound
+	repo.archiveErr = store.ErrNotFound
 	if w = request(h, cfg, cookie, "DELETE", "/api/model-routes/"+routeID, ""); w.Code != 404 {
-		t.Fatalf("delete missing route: %d", w.Code)
+		t.Fatalf("archive missing route: %d", w.Code)
 	}
 	contract(t, "/api/model-routes/{route_id}", "DELETE", w)
+	repo.archiveErr = nil
+
+	// The explicit lifecycle actions accept an optional reason and are 204.
+	for _, tc := range []struct {
+		name, action string
+		err          *error
+	}{
+		{"archive", "model_route.archive", &repo.archiveErr},
+		{"restore", "model_route.restore", &repo.restoreErr},
+		{"purge", "model_route.purge", &repo.purgeErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := request(h, cfg, cookie, "POST", "/api/model-routes/"+routeID+"/"+tc.name, `{"reason":"cleanup"}`)
+			if w.Code != 204 || repo.lastAudit.Action != tc.action || repo.lastLifecycle != routeID || repo.lastReason == nil || *repo.lastReason != "cleanup" {
+				t.Fatalf("%s: %d %+v reason=%v", tc.name, w.Code, repo.lastAudit, repo.lastReason)
+			}
+			contract(t, "/api/model-routes/{route_id}/"+tc.name, "POST", w)
+			if tc.name == "archive" {
+				return
+			}
+			*tc.err = &store.FieldError{Path: "position", Reason: "occupied", Kind: store.ErrConflict}
+			w = request(h, cfg, cookie, "POST", "/api/model-routes/"+routeID+"/"+tc.name, "")
+			if w.Code != 409 || !strings.Contains(w.Body.String(), `"path":"position"`) {
+				t.Fatalf("%s conflict: %d %s", tc.name, w.Code, w.Body.String())
+			}
+			contract(t, "/api/model-routes/{route_id}/"+tc.name, "POST", w)
+			*tc.err = nil
+		})
+	}
+	if w = request(h, cfg, cookie, "POST", "/api/model-routes/"+routeID+"/restore", `{"reason":"`+strings.Repeat("x", 1025)+`"}`); w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"reason"`) {
+		t.Fatalf("long reason: %d %s", w.Code, w.Body.String())
+	}
 }
 
 // TestModelRouteReorderContract pins the atomic reorder surface: the body is a

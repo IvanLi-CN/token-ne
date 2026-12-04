@@ -578,11 +578,11 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 		}
 		if u.EgressProxyID != nil {
 			var bound bool
-			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where id=$1)", *u.EgressProxyID).Scan(&bound); err != nil {
+			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where id=$1 and retired_at is null)", *u.EgressProxyID).Scan(&bound); err != nil {
 				return normalize(err)
 			}
 			if !bound {
-				return &FieldError{Path: "egress_proxy_id", Reason: "referenced egress proxy does not exist", Kind: ErrReference}
+				return &FieldError{Path: "egress_proxy_id", Reason: "referenced egress proxy does not exist or is retired", Kind: ErrReference}
 			}
 			if ports != nil {
 				if err := ensureEgressPortTx(ctx, tx, *u.EgressProxyID, *ports); err != nil {

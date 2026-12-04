@@ -544,14 +544,23 @@ func (a *API) deleteEgressProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("proxy_id")
-	if p, e := a.repo.EgressProxy(r.Context(), id); e != nil {
+	if _, e := a.repo.RetireEgressProxy(r.Context(), id, nil, auditFor(r, "egress_proxy.retire", "egress_proxy", id)); e != nil {
 		a.egressError(w, r, e)
 		return
-	} else if p.Source == "subscription" && p.SourceState != "missing" {
-		fail(w, r, 409, "egress_profile_managed", "a subscription-managed profile cannot be deleted individually", nil)
+	}
+	w.WriteHeader(204)
+}
+
+func (a *API) purgeEgressProxy(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "proxy_id") {
 		return
 	}
-	if e := a.repo.DeleteEgressProxy(r.Context(), id, auditFor(r, "egress_proxy.delete", "egress_proxy", id)); e != nil {
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("proxy_id")
+	if e := a.repo.PurgeEgressProxy(r.Context(), id, reason, auditFor(r, "egress_proxy.purge", "egress_proxy", id)); e != nil {
 		a.egressError(w, r, e)
 		return
 	}
@@ -856,6 +865,7 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 		return
 	}
 	var field *store.FieldError
+	var conflict *store.ReferenceConflict
 	switch {
 	case errors.As(e, &field):
 		if errors.Is(field, store.ErrConflict) {
@@ -865,14 +875,18 @@ func (a *API) egressError(w http.ResponseWriter, r *http.Request, e error) {
 		fail(w, r, 422, "validation_failed", "invalid egress proxy field", detail(field.Path, field.Reason))
 	case errors.Is(e, store.ErrEgressProfileDuplicate):
 		fail(w, r, 409, "egress_profile_duplicate", "an egress profile with this identity already exists", detail("server", "protocol, server, port, transport, TLS and credentials match an existing profile"))
+	case errors.Is(e, store.ErrEgressProfileRetired):
+		fail(w, r, 409, "egress_profile_retired", "a retired profile still owns this node identity", detail("server", "purge the retired profile before importing the node again"))
 	case errors.Is(e, store.ErrEgressProfileManaged):
-		fail(w, r, 409, "egress_profile_managed", "a subscription-managed profile cannot be deleted individually", nil)
+		fail(w, r, 409, "egress_profile_managed", "a subscription-managed profile cannot be retired individually", nil)
+	case errors.As(e, &conflict):
+		fail(w, r, 409, "conflict", "egress proxy is still referenced", referenceDetails(conflict.Refs))
 	case errors.Is(e, store.ErrNotFound):
 		fail(w, r, 404, "not_found", "resource not found", nil)
 	case errors.Is(e, store.ErrConflict):
 		fail(w, r, 409, "conflict", "egress proxy conflicts with existing state", nil)
 	case errors.Is(e, store.ErrReference):
-		fail(w, r, 422, "validation_failed", "invalid egress proxy reference", detail("egress_proxy_id", "referenced egress proxy does not exist"))
+		fail(w, r, 422, "validation_failed", "invalid egress proxy reference", detail("egress_proxy_id", "referenced egress proxy does not exist or is retired"))
 	default:
 		fail(w, r, 503, "storage_unavailable", "storage operation unavailable", nil)
 	}

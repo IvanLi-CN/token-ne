@@ -517,4 +517,27 @@ describe("models route rules", () => {
       expect(fetch.mock.calls.some(([url]) => String(url) === "/api/model-routes")).toBe(true),
     );
   });
+
+  it("labels route removal as archive and calls DELETE", async () => {
+    let archived = false;
+    mock((url, init) => {
+      if (url === "/api/model-routes/route-1" && init.method === "DELETE") {
+        archived = true;
+        return response(null, 204);
+      }
+      return base()(url, init);
+    });
+    mount();
+    const table = await screen.findByRole("table", { name: "模型路由（全局）列表" });
+    const row = within(table)
+      .getAllByRole("row")
+      .find((item) => item.textContent?.includes("gpt-*"));
+    if (!row) throw new Error("route row missing");
+    expect(within(row).queryByRole("button", { name: "删除" })).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "归档" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("归档后该规则不再参与解析");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(archived).toBe(true));
+  });
 });

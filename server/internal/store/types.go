@@ -13,6 +13,7 @@ var (
 	ErrLeaseLost              = errors.New("scheduled task lease lost")
 	ErrEgressProfileDuplicate = errors.New("egress profile identity already exists")
 	ErrEgressProfileManaged   = errors.New("subscription egress profile is managed")
+	ErrEgressProfileRetired   = errors.New("egress profile identity belongs to a retired profile")
 	ErrReference              = errors.New("invalid reference")
 	ErrPriceProfileLocked     = errors.New("price profile locked")
 )
@@ -301,6 +302,9 @@ type EgressProxy struct {
 	HasCredentials bool            `json:"has_credentials"`
 	Created        time.Time       `json:"created_at"`
 	Updated        time.Time       `json:"updated_at"`
+	RetiredAt      *time.Time      `json:"-"`
+	RetiredBy      *string         `json:"-"`
+	RetireReason   *string         `json:"-"`
 	Ciphertext     []byte          `json:"-"`
 	Nonce          []byte          `json:"-"`
 }
@@ -330,6 +334,9 @@ type ProxySubscription struct {
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	Created             time.Time  `json:"created_at"`
 	Updated             time.Time  `json:"updated_at"`
+	RetiredAt           *time.Time `json:"-"`
+	RetiredBy           *string    `json:"-"`
+	RetireReason        *string    `json:"-"`
 }
 
 // ScheduledTask is one durable recurring task. NextRunAt is null while the
@@ -420,7 +427,8 @@ type Repository interface {
 	EgressProxies(context.Context) ([]EgressProxy, error)
 	EgressProxy(context.Context, string) (EgressProxy, error)
 	SaveEgressProxy(context.Context, EgressProxy, bool, PortRange, Audit) (EgressProxy, error)
-	DeleteEgressProxy(context.Context, string, Audit) error
+	RetireEgressProxy(context.Context, string, *string, Audit) (EgressProxy, error)
+	PurgeEgressProxy(context.Context, string, *string, Audit) error
 	SetEgressProxyState(context.Context, string, EgressProxyState, Audit) error
 	EgressProxyCredential(context.Context, string, []byte) (json.RawMessage, error)
 }

@@ -508,7 +508,7 @@ export function ProxySubscriptionEditorPage() {
     return (
       <>
         <PageHeader title="编辑代理订阅" actions={<BackLink />} />
-        <ErrorState message="该订阅不存在或已被删除。" />
+        <ErrorState message="该订阅不存在或已退役。" />
       </>
     );
   }

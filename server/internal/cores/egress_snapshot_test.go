@@ -30,6 +30,7 @@ type egressWorld struct {
 	inbound     int
 	inboundNull bool
 	bound       bool
+	retired     bool
 }
 
 // egressDB serves both the routing/policy queries and the egress projection.
@@ -49,6 +50,15 @@ func egressDB(world egressWorld, declared []string) *fakeDB {
 	baseRows := db.rows
 	db.rows = func(q string, args []any) [][]any {
 		if strings.Contains(q, "from egress_proxies") {
+			if strings.Contains(q, "retired_at is not null") {
+				if world.retired {
+					return [][]any{{world.proxyID}}
+				}
+				return nil
+			}
+			if world.retired {
+				return nil
+			}
 			var port any = world.inbound
 			if world.inboundNull {
 				port = nil
@@ -65,6 +75,21 @@ func TestEgressSnapshotRejectsBoundProfileWithoutPort(t *testing.T) {
 	s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080"}
 	if _, err := s.Build(context.Background(), uuid.NewString(), false); err == nil || !strings.Contains(err.Error(), "has no inbound port") {
 		t.Fatalf("bound profile without port built a snapshot: %v", err)
+	}
+}
+
+// A retired profile releases its port and leaves the Xray desired state, so a
+// snapshot cannot carry its endpoint. The bound upstream must fail closed: it
+// is removed with its relations instead of falling back to direct egress.
+func TestSnapshotEgressDropsUpstreamBoundToRetiredProfile(t *testing.T) {
+	db := egressDB(egressWorld{proxyID: egressProfileID, proxyState: "disabled", inboundNull: true, bound: true, retired: true}, []string{"egress_proxy"})
+	snapshot := buildEgressSnapshot(t, db)
+	body := egressBody(t, snapshot.Body)
+	if len(body.Upstreams) != 0 || len(body.Proxies) != 0 || len(body.Capabilities) != 0 {
+		t.Fatalf("retired-bound upstream survived: %+v", body)
+	}
+	if body.Features["egress_proxy"] {
+		t.Fatal("retired-bound snapshot still declares egress_proxy")
 	}
 }
 

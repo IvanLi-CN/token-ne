@@ -275,17 +275,40 @@ func (a *API) deleteProxySubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo, ok := a.repo.(interface {
-		DeleteProxySubscription(context.Context, string, store.Audit) error
+		RetireProxySubscription(context.Context, string, *string, store.Audit) (store.ProxySubscription, error)
 	})
 	if !ok {
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
 		return
 	}
 	id := r.PathValue("subscription_id")
-	if err := repo.DeleteProxySubscription(r.Context(), id, auditFor(r, "proxy_subscription.delete", "proxy_subscription", id)); err != nil {
-		var field *store.FieldError
-		if errors.As(err, &field) && field.Path == "subscription_id" && errors.Is(field, store.ErrConflict) {
-			fail(w, r, 409, "proxy_subscription_bound", "a subscription node is still bound by an upstream", detail("subscription_id", field.Reason))
+	if _, err := repo.RetireProxySubscription(r.Context(), id, nil, auditFor(r, "proxy_subscription.retire", "proxy_subscription", id)); err != nil {
+		a.egressError(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a *API) purgeProxySubscription(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "subscription_id") {
+		return
+	}
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	repo, ok := a.repo.(interface {
+		PurgeProxySubscription(context.Context, string, *string, store.Audit) error
+	})
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
+		return
+	}
+	id := r.PathValue("subscription_id")
+	if err := repo.PurgeProxySubscription(r.Context(), id, reason, auditFor(r, "proxy_subscription.purge", "proxy_subscription", id)); err != nil {
+		var conflict *store.ReferenceConflict
+		if errors.As(err, &conflict) {
+			fail(w, r, 409, "proxy_subscription_bound", "a subscription node is still bound by an upstream", referenceDetails(conflict.Refs))
 			return
 		}
 		a.egressError(w, r, err)
