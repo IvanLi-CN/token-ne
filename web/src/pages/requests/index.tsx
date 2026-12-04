@@ -27,6 +27,7 @@ export default function RequestsPage() {
   const [range, setRange] = useState(defaultRange);
   const [filters, setFilters] = useState<RequestFilters>(() => rangeWindow(defaultRange));
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const [modelFilter, setModelFilter] = useState("");
   const [upstreamFilter, setUpstreamFilter] = useState("");
   const trigger = useRef<HTMLButtonElement | null>(null);
   const listHeading = useRef<HTMLHeadingElement | null>(null);
@@ -74,6 +75,7 @@ export default function RequestsPage() {
   }
   function resetFilters() {
     formRef.current?.reset();
+    setModelFilter("");
     setUpstreamFilter("");
   }
   const restoreFocus = useCallback(() => {
@@ -142,24 +144,29 @@ export default function RequestsPage() {
             className="flex flex-wrap items-end gap-3 border-b border-[var(--border-quiet)] pb-4"
             onSubmit={submit}
             onReset={() => {
+              setModelFilter("");
               setUpstreamFilter("");
               applyFilters(range, {});
             }}
           >
-            <label className="grid min-w-0 gap-1 text-xs" htmlFor="request-model">
-              模型
-              <Input
+            <div className="grid min-w-0 gap-1 text-xs">
+              <span>模型</span>
+              <Select
                 id="request-model"
                 name="model"
-                placeholder="模型 ID"
-                list="request-model-options"
+                label="模型"
+                value={modelFilter}
+                placeholder="全部模型"
+                options={[
+                  { value: "", label: "全部模型" },
+                  ...(models.data ?? []).map((model) => ({
+                    value: model.model_id,
+                    label: model.model_id,
+                  })),
+                ]}
+                onValueChange={setModelFilter}
               />
-              <datalist id="request-model-options">
-                {(models.data ?? []).map((model) => (
-                  <option key={model.model_id} value={model.model_id} />
-                ))}
-              </datalist>
-            </label>
+            </div>
             <div className="grid min-w-0 gap-1 text-xs">
               <span>上游</span>
               <Select

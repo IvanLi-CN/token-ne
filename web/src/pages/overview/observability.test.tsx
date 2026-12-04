@@ -120,6 +120,7 @@ it("uses opaque cursors, returns to page one on filter change, and separates gat
         ? json({ data: [{ ...request, event_id: "event-2", requested_model: "model-second" }] })
         : json({ data: [request], next_cursor: "opaque+/=" });
     }
+    if (url.pathname === "/api/models") return json({ data: [{ model_id: "filtered" }] });
   });
   mount("/requests");
   fireEvent.click(await screen.findByRole("button", { name: "查看请求 req-1" }));
@@ -139,7 +140,8 @@ it("uses opaque cursors, returns to page one on filter change, and separates gat
       ([url]) => new URL(url, "http://test.local").searchParams.get("cursor") === "opaque+/=",
     ),
   ).toBe(true);
-  fireEvent.change(screen.getByLabelText("模型"), { target: { value: "filtered" } });
+  fireEvent.click(await screen.findByRole("combobox", { name: "模型" }));
+  fireEvent.click(await screen.findByRole("option", { name: "filtered" }));
   fireEvent.change(screen.getByLabelText("HTTP 状态"), { target: { value: "503" } });
   fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
   await screen.findByText("当前筛选没有请求");
