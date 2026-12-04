@@ -113,7 +113,7 @@
 
 ## Visual Evidence
 
-- None
+![请求筛选支持搜索与多选](./assets/request-filters-multiselect.png)
 
 ## References
 
