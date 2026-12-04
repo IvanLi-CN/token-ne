@@ -167,6 +167,9 @@ type RequestDetail struct {
 	ErrorClass             *string `json:"error_class"`
 	ErrorCode              *string `json:"error_code"`
 	ErrorMessage           *string `json:"error_message"`
+	UpstreamErrorCode      *string `json:"upstream_error_code"`
+	UpstreamErrorType      *string `json:"upstream_error_type"`
+	UpstreamErrorMessage   *string `json:"upstream_error_message"`
 	InputTokens            *int64  `json:"input_tokens"`
 	CachedInputTokens      *int64  `json:"cached_input_tokens"`
 	CacheWriteTokens       *int64  `json:"cache_write_tokens"`
@@ -434,12 +437,12 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
 
 func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, error) {
 	var v RequestDetail
-	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,input_tokens,cached_input_tokens,
+	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,upstream_error_code,upstream_error_type,upstream_error_message,input_tokens,cached_input_tokens,
  cache_write_tokens,audio_input_tokens,audio_output_tokens,
  image_input_tokens,cached_image_input_tokens,image_output_tokens,
  output_tokens,reasoning_tokens,attempt_ttfb_ms,attempt_duration_ms,
  request_bytes,response_bytes,status_rewritten_from `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
- order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.InputTokens, &v.CachedInputTokens,
+ order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.UpstreamErrorCode, &v.UpstreamErrorType, &v.UpstreamErrorMessage, &v.InputTokens, &v.CachedInputTokens,
 		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens,
 		&v.ImageInputTokens, &v.CachedImageInputTokens, &v.ImageOutputTokens,
 		&v.OutputTokens, &v.ReasoningTokens, &v.AttemptTTFB, &v.AttemptDuration,

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
@@ -65,4 +65,45 @@ it("submits a valid upstream UUID in canonical lowercase", async () => {
   );
   expect(fetch.mock.calls.some(([url]) => url.includes(upstream))).toBe(false);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("opens a request deep link and removes the parameter on close", async () => {
+  const detail = {
+    event_id: "event-1",
+    request_id: "req-1",
+    occurred_at: "2026-12-04T05:42:04Z",
+    outcome: "upstream_error",
+    attempt_count: 1,
+    http_status: 503,
+    status_rewritten_from: 200,
+    error_class: "upstream_stream_error",
+    error_code: "upstream_stream_error",
+    error_message: "upstream stream failed",
+    upstream_error_code: "gateway_concurrency_limit",
+    upstream_error_type: "rate_limit_error",
+    upstream_error_message: "Concurrency limit exceeded for user, please retry later",
+  };
+  const fetch = vi.fn((url: string) => {
+    if (url === "/api/requests/req-1") return Promise.resolve(response(detail));
+    if (url.startsWith("/api/requests"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
+    if (url === "/api/models") return Promise.resolve(response({ data: [] }));
+    return Promise.resolve(response({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  const router = createMemoryRouter([{ path: "/", Component: RequestsPage }], {
+    initialEntries: ["/?request=req-1"],
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  const dialog = await screen.findByRole("dialog", { name: "请求详情" });
+  expect(await within(dialog).findByText("gateway_concurrency_limit")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(router.state.location.search).not.toContain("request"));
 });

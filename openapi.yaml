@@ -6852,6 +6852,12 @@ components:
               type: [string, "null"]
             error_message:
               type: [string, "null"]
+            upstream_error_code:
+              type: [string, "null"]
+            upstream_error_type:
+              type: [string, "null"]
+            upstream_error_message:
+              type: [string, "null"]
             input_tokens:
               type: [integer, "null"]
             image_input_tokens:

@@ -39,6 +39,10 @@ export type RequestSummary = {
 export type RequestDetail = RequestSummary & {
   error_class?: string | null;
   error_code?: string | null;
+  error_message?: string | null;
+  upstream_error_code?: string | null;
+  upstream_error_type?: string | null;
+  upstream_error_message?: string | null;
   input_tokens?: number | null;
   cache_write_tokens?: number | null;
   audio_input_tokens?: number | null;

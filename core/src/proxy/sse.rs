@@ -1,4 +1,4 @@
-use super::commit::{UsageTokens, response_usage};
+use super::commit::{UpstreamErrorDetail, UsageTokens, response_usage};
 use memchr::memchr;
 use serde_json::Value;
 
@@ -25,6 +25,7 @@ pub(super) struct Scan {
     pub semantic: bool,
     pub error: bool,
     pub overflow: bool,
+    pub error_detail: Option<UpstreamErrorDetail>,
 }
 
 #[derive(Default)]
@@ -172,6 +173,7 @@ impl Scanner {
                 || value.as_ref().is_some_and(|v| v["error"].is_object()));
         if error {
             result.error = true;
+            result.error_detail = upstream_error_detail(value.as_ref());
             return;
         }
         let Some(value) = value.as_ref() else {
@@ -239,6 +241,43 @@ impl Scanner {
 
 fn nonempty(value: &Value) -> bool {
     value.as_str().is_some_and(|s| !s.is_empty())
+}
+
+/// Extract the structured upstream error object from an SSE event or JSON body.
+/// Supports OpenAI's `{"error": {...}}`, Responses' `response.failed` shape and
+/// flat `{code, type, message}` errors. Raw bodies never leave this function.
+pub(super) fn upstream_error_detail(value: Option<&Value>) -> Option<UpstreamErrorDetail> {
+    let value = value?;
+    let error = error_object(value)?;
+    let code = string_field(error, "code");
+    let kind = string_field(error, "type");
+    let message = string_field(error, "message");
+    (code.is_some() || kind.is_some() || message.is_some()).then_some(UpstreamErrorDetail {
+        code,
+        kind,
+        message,
+    })
+}
+
+fn error_object(value: &Value) -> Option<&Value> {
+    if let Some(error) = value.get("error")
+        && error.is_object()
+    {
+        return Some(error);
+    }
+    if let Some(error) = value
+        .get("response")
+        .and_then(|response| response.get("error"))
+        && error.is_object()
+    {
+        return Some(error);
+    }
+    (value.get("code").is_some() || value.get("type").is_some() || value.get("message").is_some())
+        .then_some(value)
+}
+
+fn string_field(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -333,5 +372,43 @@ mod tests {
         let mut scanner = Scanner::new(Mode::Images);
         let result = scanner.scan(&vec![b'a'; PRECOMMIT_LIMIT + 2], true);
         assert!(!result.overflow);
+    }
+
+    #[test]
+    fn extracts_structured_upstream_error_detail() {
+        let mut scanner = Scanner::new(Mode::Chat);
+        let scan = scanner.scan(
+            b"event: error\ndata: {\"error\":{\"code\":\"gateway_concurrency_limit\",\"message\":\"Concurrency limit exceeded for user, please retry later\",\"type\":\"rate_limit_error\"}}\n\n",
+            true,
+        );
+        assert!(scan.error);
+        let detail = scan.error_detail.expect("upstream detail");
+        assert_eq!(detail.code.as_deref(), Some("gateway_concurrency_limit"));
+        assert_eq!(detail.kind.as_deref(), Some("rate_limit_error"));
+        assert_eq!(
+            detail.message.as_deref(),
+            Some("Concurrency limit exceeded for user, please retry later")
+        );
+
+        let mut responses = Scanner::new(Mode::Responses);
+        let scan = responses.scan(
+            b"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"bad\",\"message\":\"nope\"}}}\n\n",
+            true,
+        );
+        assert!(scan.error);
+        let detail = scan.error_detail.expect("response error detail");
+        assert_eq!(detail.code.as_deref(), Some("bad"));
+        assert_eq!(detail.message.as_deref(), Some("nope"));
+
+        let mut flat = Scanner::new(Mode::Chat);
+        let scan = flat.scan(
+            b"event: error\ndata: {\"code\":\"flat\",\"message\":\"flat message\"}\n\n",
+            true,
+        );
+        assert!(scan.error);
+        assert_eq!(
+            scan.error_detail.expect("flat detail").code.as_deref(),
+            Some("flat")
+        );
     }
 }

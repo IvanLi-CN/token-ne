@@ -582,12 +582,14 @@ export function LiveRecordDrawer({
             />
             <p className="muted text-xs">
               详情只展示元数据，不包含请求/响应正文或请求头。
-              <Link
-                className="ml-2"
-                to={`/requests?model=${encodeURIComponent(record.requested_model ?? "")}`}
-              >
-                在“请求”页查看
-              </Link>
+              {record.request_id && (
+                <Link
+                  className="ml-2"
+                  to={`/requests?request=${encodeURIComponent(record.request_id)}`}
+                >
+                  在“请求”页查看
+                </Link>
+              )}
             </p>
           </div>
         </Dialog.Content>

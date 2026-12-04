@@ -1,5 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { type CSSProperties, type FormEvent, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { Button, Input, PageTitle } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { modelsApi } from "../../features/models/api";
@@ -19,10 +27,15 @@ export default function RequestsPage() {
   const [range, setRange] = useState(defaultRange);
   const [filters, setFilters] = useState<RequestFilters>(() => rangeWindow(defaultRange));
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const [selected, setSelected] = useState<string | null>(null);
   const [upstreamFilter, setUpstreamFilter] = useState("");
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const listHeading = useRef<HTMLHeadingElement | null>(null);
+  const previousSelected = useRef<string | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const selected = params.get("request") || null;
   const cursor = cursors[cursors.length - 1];
   const upstreams = useQuery({
     queryKey: queryKeys.upstreams,
@@ -63,6 +76,32 @@ export default function RequestsPage() {
     formRef.current?.reset();
     setUpstreamFilter("");
   }
+  const restoreFocus = useCallback(() => {
+    (trigger.current ?? listHeading.current)?.focus();
+  }, []);
+  function openRequest(requestId: string, button: HTMLButtonElement) {
+    trigger.current = button;
+    const next = new URLSearchParams(params);
+    next.set("request", requestId);
+    navigate({ search: next.toString() }, { state: { fromRequestList: true } });
+  }
+  function closeRequest() {
+    const fromList =
+      (location.state as { fromRequestList?: boolean } | null)?.fromRequestList === true;
+    if (fromList) {
+      navigate(-1);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.delete("request");
+    navigate({ search: next.toString() }, { replace: true });
+  }
+  useEffect(() => {
+    if (previousSelected.current && !selected) {
+      requestAnimationFrame(restoreFocus);
+    }
+    previousSelected.current = selected;
+  }, [selected, restoreFocus]);
 
   return (
     <>
@@ -85,7 +124,9 @@ export default function RequestsPage() {
       </section>
       <section className="surface-card" aria-labelledby="request-list">
         <div className="panel-heading">
-          <h2 id="request-list">请求记录</h2>
+          <h2 id="request-list" ref={listHeading} tabIndex={-1}>
+            请求记录
+          </h2>
           <RangeControl
             range={range}
             onChange={(value) => {
@@ -167,8 +208,7 @@ export default function RequestsPage() {
                     variant="secondary"
                     aria-label={`查看请求 ${row.request_id}`}
                     onClick={(event) => {
-                      trigger.current = event.currentTarget;
-                      setSelected(row.request_id);
+                      openRequest(row.request_id, event.currentTarget);
                     }}
                   >
                     查看
@@ -205,11 +245,7 @@ export default function RequestsPage() {
         </div>
       </section>
       {selected && (
-        <RequestDrawer
-          id={selected}
-          onClose={() => setSelected(null)}
-          onRestoreFocus={() => trigger.current?.focus()}
-        />
+        <RequestDrawer id={selected} onClose={closeRequest} onRestoreFocus={restoreFocus} />
       )}
     </>
   );

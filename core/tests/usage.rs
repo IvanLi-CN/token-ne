@@ -103,6 +103,9 @@ fn facts() -> ForwardingFacts {
         error_class: None,
         error_code: None,
         error_message: None,
+        upstream_error_code: None,
+        upstream_error_type: None,
+        upstream_error_message: None,
     }
 }
 
@@ -162,6 +165,60 @@ fn assemble_omits_affinity_when_no_attempt_was_made() {
     assert_eq!(event.affinity_source.as_deref(), Some("exact"));
     assert_eq!(event.affinity_generation, None);
     assert_eq!(event.affinity_upstream_id, None);
+}
+
+#[test]
+fn assemble_bounds_and_emits_upstream_error_detail() {
+    let mut facts = facts();
+    facts.outcome = Outcome::UpstreamError;
+    facts.upstream_error_code = Some("c".repeat(200));
+    facts.upstream_error_type = Some("t".repeat(200));
+    facts.upstream_error_message = Some("m".repeat(1200));
+
+    let event = assemble(&facts, "instance");
+    assert_eq!(
+        event.upstream_error_code.as_ref().unwrap().chars().count(),
+        128
+    );
+    assert_eq!(
+        event.upstream_error_type.as_ref().unwrap().chars().count(),
+        128
+    );
+    assert_eq!(
+        event
+            .upstream_error_message
+            .as_ref()
+            .unwrap()
+            .chars()
+            .count(),
+        1024
+    );
+
+    let value = serde_json::to_value(&event).unwrap();
+    assert_eq!(
+        value["upstream_error_code"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        128
+    );
+    assert_eq!(
+        value["upstream_error_type"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        128
+    );
+    assert_eq!(
+        value["upstream_error_message"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        1024
+    );
 }
 
 #[tokio::test]

@@ -7,7 +7,7 @@ use crate::compression::{
 use crate::config::{ErrorClass, Limits};
 use crate::proxy::attempt::{Failure, UpstreamResponse};
 use crate::proxy::conversion::{self, Direction, StreamConverter};
-use crate::proxy::sse::{Mode, PRECOMMIT_LIMIT, Scanner};
+use crate::proxy::sse::{Mode, PRECOMMIT_LIMIT, Scanner, upstream_error_detail};
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -496,9 +496,10 @@ async fn scan_stream_body(
             }
             if scan.error {
                 if !scan.semantic && !scan.overflow {
+                    observation.set_upstream_error(scan.error_detail);
                     return Err(Failure::transport(ErrorClass::UpstreamStreamError));
                 }
-                observation.fail(ErrorClass::UpstreamStreamError);
+                observation.fail_with_upstream(ErrorClass::UpstreamStreamError, scan.error_detail);
             }
             observation.facts.usage = scanner.usage;
             observation.facts.stream_events_seen |= scanner.saw_data;
@@ -547,7 +548,8 @@ async fn scan_stream_body(
                     observation.semantic();
                 }
                 if scan.error {
-                    observation.fail(ErrorClass::UpstreamStreamError);
+                    observation
+                        .fail_with_upstream(ErrorClass::UpstreamStreamError, scan.error_detail);
                 }
                 observation.facts.usage = scanner.usage;
                 observation.facts.stream_events_seen |= scanner.saw_data;
@@ -592,6 +594,7 @@ fn apply_inspection(
     normalize_error: bool,
 ) -> Result<(), Failure> {
     if normalize_error {
+        observation.set_upstream_error(upstream_error_detail(value));
         let Some(normalized) = value.and_then(normalize_openai_error) else {
             return Err(Failure::fixed(
                 StatusCode::BAD_GATEWAY,
@@ -604,7 +607,14 @@ fn apply_inspection(
             HeaderValue::from_static("application/json"),
         );
     } else if let Some(value) = value {
+        if !status.is_success() {
+            observation.set_upstream_error(upstream_error_detail(Some(value)));
+        }
         if status == StatusCode::OK && transient_json_error(value) {
+            observation.fail_with_upstream(
+                ErrorClass::UpstreamHttpError,
+                upstream_error_detail(Some(value)),
+            );
             return Err(Failure::transport(ErrorClass::UpstreamHttpError));
         }
         observation.facts.usage = match kind {

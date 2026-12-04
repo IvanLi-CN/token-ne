@@ -1,6 +1,8 @@
 use super::body::observed_body;
 use super::usage::response_usage;
-use super::{ForwardingFacts, ForwardingObserver, Observation, Outcome, UsageTokens};
+use super::{
+    ForwardingFacts, ForwardingObserver, Observation, Outcome, UpstreamErrorDetail, UsageTokens,
+};
 use crate::config::ErrorClass;
 use crate::proxy::sse::{Mode, Scanner};
 use axum::body::{Body, Bytes};
@@ -245,6 +247,9 @@ fn test_facts() -> ForwardingFacts {
         error_class: None,
         error_code: None,
         error_message: None,
+        upstream_error_code: None,
+        upstream_error_type: None,
+        upstream_error_message: None,
     }
 }
 
@@ -314,6 +319,36 @@ fn observation(seen: &Seen) -> Observation {
         observer: Some(capture(seen)),
         live: None,
     }
+}
+
+#[test]
+fn fail_with_upstream_keeps_detail_separate_from_gateway_class() {
+    let seen: Seen = Arc::new(Mutex::new(None));
+    let mut observation = observation(&seen);
+    observation.fail_with_upstream(
+        ErrorClass::UpstreamStreamError,
+        Some(UpstreamErrorDetail {
+            code: Some("gateway_concurrency_limit".into()),
+            kind: Some("rate_limit_error".into()),
+            message: Some("Concurrency limit exceeded for user, please retry later".into()),
+        }),
+    );
+    assert_eq!(
+        observation.facts.error_class,
+        Some(ErrorClass::UpstreamStreamError)
+    );
+    assert_eq!(
+        observation.facts.error_message.as_deref(),
+        Some("upstream stream failed")
+    );
+    assert_eq!(
+        observation.facts.upstream_error_code.as_deref(),
+        Some("gateway_concurrency_limit")
+    );
+    assert_eq!(
+        observation.facts.upstream_error_type.as_deref(),
+        Some("rate_limit_error")
+    );
 }
 
 /// Reads every chunk the mock upstream sends (the body itself never ends)

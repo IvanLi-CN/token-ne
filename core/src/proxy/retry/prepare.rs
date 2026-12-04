@@ -132,6 +132,11 @@ impl<'a> Session<'a> {
         observation.facts.response_content_encoding_upstream = None;
         observation.facts.response_content_encoding_downstream = None;
         observation.facts.response_compression_mode = None;
+        // Upstream error detail belongs to the terminal attempt, not to a
+        // retryable attempt that was followed by another candidate.
+        observation.facts.upstream_error_code = None;
+        observation.facts.upstream_error_type = None;
+        observation.facts.upstream_error_message = None;
         let live_state = (
             observation.facts.attempts,
             observation.facts.upstream_id.clone(),

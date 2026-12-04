@@ -70,3 +70,32 @@ values($1,$2,$3,$4,$5,'/v1/chat/completions',$6,false,'success',$7,1,1000,0.01,0
 }
 
 func intPtr(v int) *int { return &v }
+
+func TestUsageRequestReturnsUpstreamErrorDetailIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+
+	event := testEvent(instance, version, "usage-error-"+suffix, nil, 10, 0, 10)
+	event.Outcome = "upstream_error"
+	event.ErrorClass = ptr("upstream_stream_error")
+	event.ErrorCode = ptr("upstream_stream_error")
+	event.ErrorMessage = ptr("upstream stream failed")
+	event.UpstreamErrorCode = ptr("gateway_concurrency_limit")
+	event.UpstreamErrorType = ptr("rate_limit_error")
+	event.UpstreamErrorMessage = ptr("Concurrency limit exceeded for user, please retry later")
+	ingestOne(t, ctx, s, instance, event)
+
+	detail, err := s.UsageRequest(ctx, event.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.UpstreamErrorCode == nil || *detail.UpstreamErrorCode != "gateway_concurrency_limit" ||
+		detail.UpstreamErrorType == nil || *detail.UpstreamErrorType != "rate_limit_error" ||
+		detail.UpstreamErrorMessage == nil || *detail.UpstreamErrorMessage != "Concurrency limit exceeded for user, please retry later" {
+		t.Fatalf("upstream detail = %+v", detail)
+	}
+	if detail.ErrorMessage == nil || *detail.ErrorMessage != "upstream stream failed" {
+		t.Fatalf("gateway message = %+v", detail.ErrorMessage)
+	}
+}
