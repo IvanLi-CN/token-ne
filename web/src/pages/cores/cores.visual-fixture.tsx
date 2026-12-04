@@ -194,7 +194,10 @@ window.fetch = async (input, init) => {
         interval_seconds: 5,
         points: Array.from({ length: 181 }, (_, index) => ({
           at: new Date(now - (180 - index) * 5_000).toISOString(),
-          requests: { "0.0.3": 10 + (index % 3), "0.0.1": 4 - (index % 2) },
+          requests: {
+            "0.0.3": 10 + (index % 3),
+            ...(index < 12 ? { "0.0.2": 1 } : {}),
+          },
         })),
       });
     }
