@@ -31,6 +31,7 @@ import SystemAPIKeysPage from "../pages/system-api-keys";
 import SystemModelsPage from "../pages/system-models";
 import SystemModelEditPage from "../pages/system-models/edit";
 import UpstreamsPage from "../pages/upstreams";
+import UpstreamsTrashPage from "../pages/upstreams/trash";
 import { AppShell } from "./shell";
 import { SystemLayout } from "./system-layout";
 
@@ -89,6 +90,7 @@ export const routes: RouteObject[] = [
       { path: "requests", Component: RequestsPage },
       { path: "models", element: <Navigate to="/system/models" replace /> },
       { path: "upstreams", Component: UpstreamsPage },
+      { path: "upstreams/trash", Component: UpstreamsTrashPage },
       { path: "upstreams/new", Component: UpstreamsPage },
       { path: "upstreams/:upstream_id/edit", Component: UpstreamsPage },
       { path: "prices", element: <Navigate to="/system/models#prices" replace /> },

@@ -16,6 +16,7 @@ export const queryKeys = {
     ["live", "affinity", downstream, prompt] as const,
   models: ["models"] as const,
   upstreams: ["upstreams"] as const,
+  upstreamsTrash: ["upstreams", "trash"] as const,
   egressProxies: ["egress-proxies"] as const,
   proxySubscriptions: ["proxy-subscriptions"] as const,
   proxySubscriptionURL: (id: string) => ["proxy-subscription-url", id] as const,
