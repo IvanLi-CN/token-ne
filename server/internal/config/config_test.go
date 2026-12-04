@@ -28,12 +28,12 @@ func TestLoad(t *testing.T) {
 	if c, e := Load(); e != nil || c.XrayProxyPortMin != 20000 || c.XrayProxyPortMax != 20009 {
 		t.Fatalf("xray proxy port env: %+v %v", c, e)
 	}
-	if c, _ := Load(); c.XrayAPIURL != "10.42.0.10:10085" || c.XrayReconcileIntervalSeconds != 30 {
+	if c, _ := Load(); c.XrayAPIURL != "xray:10085" || c.XrayReconcileIntervalSeconds != 30 {
 		t.Fatalf("xray api defaults: %q %d", c.XrayAPIURL, c.XrayReconcileIntervalSeconds)
 	}
-	t.Setenv("XRAY_API_URL", "xray-control:10085")
+	t.Setenv("XRAY_API_URL", "xray-api:10085")
 	t.Setenv("XRAY_RECONCILE_INTERVAL_SECONDS", "5")
-	if c, e := Load(); e != nil || c.XrayAPIURL != "xray-control:10085" || c.XrayReconcileIntervalSeconds != 5 {
+	if c, e := Load(); e != nil || c.XrayAPIURL != "xray-api:10085" || c.XrayReconcileIntervalSeconds != 5 {
 		t.Fatalf("xray api env: %+v %v", c, e)
 	}
 	t.Setenv("XRAY_API_URL", "")

@@ -9,11 +9,12 @@
 | 服务 | 网络 | 宿主暴露 |
 | --- | --- | --- |
 | PostgreSQL、socket-proxy | `data` | 无 |
-| API | `edge`、`core-control`、`data` | 仅 `127.0.0.1:${METRICS_PORT:-9090}` 的指标端口 |
+| API | `edge`、`core-control`、`data`、`egress` | 仅 `127.0.0.1:${METRICS_PORT:-9090}` 的指标端口 |
+| Xray | `egress` | 无；gRPC API 监听 `0.0.0.0:10085`，在 `egress` 网络内可达（含 core） |
 | Caddy | `edge` | 仅 `127.0.0.1:${CADDY_HTTP_PORT:-8080}` 的 HTTP 端口 |
-| 动态 core | `edge`、`core-control` | 无；9091 仅供内部排障 |
+| 动态 core | `edge`、`core-control`、`egress`（删除 Xray 时改回两网） | 无；9091 仅供内部排障 |
 
-网络名固定为 `token_ne_edge`、`token_ne_core_control`、`token_ne_data`，动态核心使用相同网络。不要在同一 Docker daemon 上并行部署使用相同网络名的独立项目。核心不能加入 `data`，不能挂载数据库、Docker socket 或 Caddy 管理目录；API 不挂载核心状态目录。socket-proxy 即使只读挂载 Docker socket，允许的 Docker API 写操作仍有宿主级权限，不能发布其端口。
+网络名固定为 `token_ne_edge`、`token_ne_core_control`、`token_ne_data`、`token_ne_egress`，动态核心使用相同网络。不要在同一 Docker daemon 上并行部署使用相同网络名的独立项目。核心不能加入 `data`，不能挂载数据库、Docker socket 或 Caddy 管理目录；API 不挂载核心状态目录。socket-proxy 即使只读挂载 Docker socket，允许的 Docker API 写操作仍有宿主级权限，不能发布其端口。
 
 Caddy 管理面仅监听 `/run/caddy/admin.sock`，通过卷与 API 共享，不监听网络管理端口。API 与 Caddy 都固定为 UID/GID `65532:65532`；`caddy-init` 在启动前把三个 Caddy 卷 chown 给该 UID，避免 Caddy 重建 socket 后权限回退。Caddy 先丢弃全部 capabilities，仅加回 `NET_BIND_SERVICE` 以绑定容器内 80。bootstrap 首先终止 `/internal` 与 `/internal/*` 并返回 404，然后在没有受控 core 时让 `/v1/*` 返回 503；控制面完成首个 core 的配置确认后，才把 `/v1/*` 切到动态核心池，`/api/*` 与健康路径始终转发到 API，其余路径交给 API 的静态站点。`token-ne-deny-internal`、`token-ne-v1`、`token-ne-v1-proxy`、`token-ne-api`、`token-ne-spa` 是稳定 ID。后续完整配置由控制面协调器替换；有 autosave 时 Caddy 使用 `--resume`，所以修改 bootstrap 不会覆盖已有部署配置，运行时还必须核对生效配置与受控实例状态。
 
@@ -70,27 +71,38 @@ API 镜像不负责下载前端依赖。发布前先在 `web/` 执行 `bun insta
 - 旧版本或手动刷新：显式调用 `POST /api/cores/versions/{version_id}/pull`。
 - 回滚：不自动拉取镜像；宿主机上缺少该镜像时回滚失败，必须先恢复镜像或先显式拉取。
 
-## 第二期出站代理（可选覆盖层）
+## 出站代理（Xray，可选能力）
 
-一期部署只用 `ops/compose.yaml`，不声明 Xray、`egress`/`xray-control` 网络和 `XRAY_*` 变量。第二期叠加 `ops/compose.egress.yaml`：
+出站代理与其它服务写在同一个 `ops/compose.yaml` 里，默认随栈启动，不需要额外的 `-f` 覆盖层。启动与更新始终只有一条命令：
 
 ```sh
-docker compose --env-file ops/.env -f ops/compose.yaml -f ops/compose.egress.yaml up -d
+docker compose --env-file ops/.env -f ops/compose.yaml up -d
 ```
+
+不需要出站代理的部署删除以下条目即可（删除后启用出站代理会因 `CORE_NETWORKS` 不含 `token_ne_egress` 返回 409，这是预期行为）：
+
+- `xray` 服务；
+- `networks` 中的 `egress`；
+- `api` 的 `depends_on.xray`、`XRAY_*`、`EGRESS_PROBE_URL`，以及 `networks` 中的 `egress`；
+- 把 `CORE_NETWORKS` 改回 `token_ne_edge,token_ne_core_control`。
+
+`ops/scripts/check.py` 接受两种自洽形态：包含 Xray/`egress`，或两者都不含；混搭（例如删了服务却保留 `CORE_NETWORKS` 中的 `token_ne_egress`）会报错。
 
 | 变量 | 要求与用途 |
 | --- | --- |
 | `XRAY_IMAGE` | 可选，默认固定版本 `ghcr.io/xtls/xray-core:26.3.27`；必须与控制面 `server/go.mod` 的 `github.com/xtls/xray-core` 版本一致，因为控制面用该模块的 proto 类型构造 gRPC 请求 |
-| `XRAY_API_URL` | 可选，默认 `10.42.0.10:10085`；Xray gRPC 地址，只监听 `xray-control`，core 不加入该网络 |
+| `XRAY_API_URL` | 可选，默认 `xray:10085`；在 `egress` 网络内经 Docker DNS 解析 Xray gRPC 地址 |
 | `XRAY_PROXY_PORT_MIN`、`XRAY_PROXY_PORT_MAX` | 可选，默认 `15000`–`15999`；每个档案分配的内部 SOCKS5 入站端口范围，闭区间且不可重复 |
 | `XRAY_RECONCILE_INTERVAL_SECONDS` | 可选，默认 `30`；控制面对 Xray 的对账周期 |
 | `XRAY_EGRESS_HOST` | 可选，默认 `xray`；控制面访问档案 SOCKS5 入站的主机名。Compose 内即服务名，改成 `127.0.0.1` 只适用于同命名空间部署 |
 | `EGRESS_PROBE_URL` | 可选，默认 `https://www.gstatic.com/generate_204`；`/api/egress-proxies/{id}/test` 的受控探测目标。返回 2xx 且不下载正文才算成功 |
 
-- `ops/xray/bootstrap.json` 只包含 gRPC API（`HandlerService`/`RoutingService`/`StatsService`）、`stats` app、`policy.system` 统计开关、默认 `blackhole` outbound 与 API 入站路由。**不存在默认直连 outbound**：未匹配流量进入 blackhole，不会泄漏。
+- `ops/xray/bootstrap.json` 只包含 `api.listen` 直接提供的 gRPC API（`HandlerService`/`RoutingService`/`StatsService`）、`stats` app、`policy.system` 统计开关与默认 `blackhole` outbound；不再声明占用 10085 的 dokodemo 入站或 API 路由（两者同时存在会启动失败）。**不存在默认直连 outbound**：未匹配流量进入 blackhole，不会泄漏。
+- Xray API 无认证且监听 `0.0.0.0:10085`，与 core 同处 `egress`；这是显式接受的边界，能加入该网络的容器都可调用。Xray 不发布宿主端口。
 - SOCKS5 入站、协议出站和 `inboundTag -> outboundTag` 路由全部由控制面通过 gRPC 创建，Xray 配置文件不是事实来源。
-- 叠加后 `CORE_NETWORKS` 必须包含 `token_ne_egress`，动态 core 才会加入该网络；控制面在启用档案前同时校验 `CORE_NETWORKS` 与运行中容器的网络列表。
+- 启用出站代理前 `CORE_NETWORKS` 必须包含 `token_ne_egress`，且运行中的 core 必须已实际加入该网络；控制面同时校验两者，仅网络对象存在不算通过。
 - Xray 是 Compose 声明的单例，控制面不创建、删除或重启它，只通过对账管理运行态。
+- `XRAY_IMAGE` 的标签必须与 `server/go.mod` 的 `github.com/xtls/xray-core` 版本一致；`EGRESS_PROBE_URL` 默认 `https://www.gstatic.com/generate_204`，部署网络不可达时改用可达的 2xx 探测目标。
 
 ## 离线检查
 

@@ -739,9 +739,9 @@ check "FR-25.6 the core applied exactly those snapshot bytes" \
   test "$(jq -r '.config.hash' <<<"$CORE_STATUS")" = "$SNAPSHOT_HASH"
 check "FR-25.6 the applied config source is the control plane, not a cache or override" \
   jq -e --arg i "$EGRESS_INSTANCE_ID" '.instance_id == $i and .config.source == "control_plane" and .config.override_active == false' <<<"$CORE_STATUS"
-# The Xray control API is 10.42.0.10:10085 on token_ne_xray_control. Neither the
-# snapshot the core holds nor its log may name it: the core reaches only the
-# SOCKS5 inbound, never the control API.
+# The Xray API listens on 0.0.0.0:10085 and shares egress with the cores. Neither
+# the snapshot the core holds nor its log may name it: the core only needs the
+# SOCKS5 inbound, not the control endpoint.
 XRAY_LEAKS="$(grep -l -e '10085' -e 'xray_control' -e 'xray-control' -e 'XRAY_API' \
   "$TMP/snapshot.json" "$TMP/published-snapshot.json" "$TMP/core.log" 2>/dev/null || true)"
 if [[ -z "$XRAY_LEAKS" ]]; then
