@@ -84,10 +84,16 @@ export function mountDemo(rootElement: HTMLElement): DemoRuntime {
   // Router pathnames carry the basename; a requested path inside the scene
   // family (e.g. editing the second upstream) outranks the scene default.
   const bootPath = router.state.location.pathname;
+  const bootSearch = router.state.location.search;
   const bootHash = router.state.location.hash;
-  const landing = scenePathMatches(bootState.scene, bootPath, bootHash)
-    ? `${demoRoutePath(bootPath)}${bootHash}`
-    : scenes[bootState.scene].path;
+  const matchesScene = scenePathMatches(bootState.scene, bootPath, bootHash);
+  // Keep the viewer's query string so page-level deep links such as
+  // `/requests?request=<id>` reach the router, not just the address bar.
+  const landing = {
+    pathname: matchesScene ? demoRoutePath(bootPath) : scenes[bootState.scene].path,
+    search: bootSearch,
+    hash: matchesScene ? bootHash : "",
+  };
   if (bootState.scene !== "session-expired")
     void router.navigate(landing, {
       replace: true,

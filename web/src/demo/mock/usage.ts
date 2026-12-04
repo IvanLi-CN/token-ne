@@ -262,5 +262,15 @@ export function requestDetail(row: RequestSummary) {
     status_rewritten_from: row.http_status === 200 ? 429 : null,
     error_class: succeeded ? null : "upstream_http_error",
     error_code: succeeded ? null : "upstream_rate_limited",
+    error_message: succeeded ? null : "upstream returned an error status",
+    upstream_error_code: succeeded
+      ? null
+      : row.http_status === 429
+        ? "rate_limit_exceeded"
+        : "gateway_concurrency_limit",
+    upstream_error_type: succeeded ? null : "rate_limit_error",
+    upstream_error_message: succeeded
+      ? null
+      : "Concurrency limit exceeded for user, please retry later",
   };
 }
