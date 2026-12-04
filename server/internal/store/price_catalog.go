@@ -204,6 +204,9 @@ insert into models(model_id,enabled,shutdown_date,input_usd_per_mtok,cached_inpu
 values($1,false,null,$2,$3,$4,$5,'global')`, target, billing.Input, billing.Cached, billing.Output, revision); err != nil {
 		return out, normalize(err)
 	}
+	if _, err := ensureTimelineForNewModel(ctx, tx, target, revision, time.Now().UTC(), billing, false); err != nil {
+		return out, err
+	}
 	out.Outcome = "created"
 	return out, nil
 }

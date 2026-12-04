@@ -34,6 +34,7 @@ func TestRouteRulesIntegration(t *testing.T) {
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from model_route_rules where target_model_id = any($1)", models)
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from upstream_model_policies where upstream_id = any($1::uuid[])", upstreams)
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from upstream_models where upstream_id = any($1::uuid[])", upstreams)
+		_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id = any($1)", models)
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id = any($1)", models)
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from upstreams where id = any($1::uuid[])", upstreams)
 	})

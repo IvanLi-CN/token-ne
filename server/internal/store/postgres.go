@@ -179,28 +179,130 @@ func scanModel(row pgx.Row) (Model, error) {
 	return m, normalize(e)
 }
 func (s *Store) Model(ctx context.Context, id string) (Model, error) {
-	return scanModel(s.Pool.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", id))
+	m, e := scanModel(s.Pool.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", id))
+	if e != nil {
+		return m, e
+	}
+	if e := attachModelTimeline(ctx, s.Pool, &m); e != nil {
+		return m, e
+	}
+	return m, nil
 }
 func (s *Store) Models(ctx context.Context) ([]Model, error) {
 	rows, e := s.Pool.Query(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id order by m.model_id")
 	if e != nil {
 		return nil, e
 	}
-	defer rows.Close()
 	out := []Model{}
 	for rows.Next() {
 		m, e := scanModel(rows)
 		if e != nil {
+			rows.Close()
 			return nil, e
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if e := rows.Err(); e != nil {
+		rows.Close()
+		return nil, e
+	}
+	rows.Close()
+	if e := s.attachModelTimelines(ctx, out); e != nil {
+		return nil, e
+	}
+	return out, nil
+}
+
+// attachModelTimelines loads every global timeline and its current segments
+// in two statements, then attaches them without per-model round trips.
+func (s *Store) attachModelTimelines(ctx context.Context, models []Model) error {
+	if len(models) == 0 {
+		return nil
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `set transaction isolation level repeatable read, read only`); err != nil {
+		return err
+	}
+	byModel := map[string]*PriceTimeline{}
+	byID := map[string]*PriceTimeline{}
+	ids := make([]string, 0, len(models))
+	for i := range models {
+		ids = append(ids, models[i].ID)
+	}
+	rows, err := tx.Query(ctx, `select t.id::text,t.model_id,t.scope,t.current_version,coalesce(m.pricing_version,1)
+from price_timelines t left join models m on m.model_id=t.model_id
+where t.upstream_id is null and t.model_id=any($1::text[])`, ids)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		t := &PriceTimeline{UpstreamID: nil}
+		if err := rows.Scan(&t.ID, &t.ModelID, &t.Scope, &t.Version, &t.PricingVersion); err != nil {
+			rows.Close()
+			return normalize(err)
+		}
+		byModel[t.ModelID] = t
+		byID[t.ID] = t
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	rows, err = tx.Query(ctx, `select s.timeline_id::text,`+timelineSegmentColumns+`
+from price_timeline_segments s
+join price_timelines t on t.id=s.timeline_id
+join price_revisions r on r.id=s.price_revision_id
+where t.upstream_id is null and t.model_id=any($1::text[]) and s.version=t.current_version
+order by s.timeline_id,s.valid_from,s.id`, ids)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var timelineID string
+		var seg TimelineSegment
+		var tiers string
+		if err := rows.Scan(&timelineID, &seg.ID, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID, &seg.RevisionCreatedAt,
+			&seg.Input, &seg.Cached, &seg.CacheWrite, &seg.AudioIn, &seg.AudioOut, &seg.Reasoning, &seg.Output,
+			&seg.ImageIn, &seg.CachedImageIn, &seg.ImageOut, &tiers, &seg.Source, &seg.SourceID, &seg.Locked); err != nil {
+			rows.Close()
+			return normalize(err)
+		}
+		seg.Tiers = unmarshalTiers([]byte(tiers))
+		if t := byID[timelineID]; t != nil {
+			t.Segments = append(t.Segments, seg)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	now := time.Now().UTC()
+	for i := range models {
+		t := byModel[models[i].ID]
+		if t == nil {
+			models[i].Billing = Billing{}
+			models[i].CurrentPrice = nil
+			models[i].NextChange = nil
+			models[i].PricingGap = true
+			continue
+		}
+		t.Segments = mergeTimelineSegments(t.Segments)
+		deriveTimelineWindow(t, now)
+		attachTimeline(&models[i], t)
+	}
+	return tx.Commit(ctx)
 }
 func (s *Store) SaveModel(ctx context.Context, m Model, create bool, a Audit) (Model, error) {
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		var err error
-		m, err = saveModel(ctx, tx, m, create)
+		m, err = saveModel(ctx, tx, m, create, a.Actor)
 		return err
 	})
 	return m, e

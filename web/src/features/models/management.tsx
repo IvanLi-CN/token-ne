@@ -45,7 +45,9 @@ export function Field({
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      {cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })}
+      <div className="field-control">
+        {cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })}
+      </div>
       {hint && (
         <small id={`${id}-hint`} className="muted">
           {hint}

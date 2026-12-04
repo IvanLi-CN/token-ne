@@ -94,15 +94,18 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 价格 API
 
-- 全局默认价格通过原有模型 API 读取和更新。模型响应始终返回 `billing_state`，且 `price_revision_id` 不为空：迁移为既有 Model 回填一条 `scope=global`、`source=manual` 的初始修订，新建 Model 与目录导入在同一事务内创建。`PUT /api/models/{model_id}` 通过 `billing` 和 `billing_locked` 修改全局价格和锁定状态；已锁定价格的改动或解锁还需 `confirm_locked=true`，否则返回 `409 price_profile_locked`。
+- 全局默认价格通过原有模型 API 读取和更新。迁移会为既有 Model 回填一条 `scope=global`、`source=manual` 的初始修订，新建 Model 与目录导入也在同一事务内创建，因此迁移完成时 `billing_state.price_revision_id` 不为空。后续时间轴编辑可能让“现在”落在未定价空洞：此时 `billing` 为未知，响应带 `pricing_gap=true`，`billing_state` 增加 `pricing_version` 和 `segment_count`，`effective_from` 仅在存在覆盖 `now` 的区段时出现，`next_change_at` 仅在存在未来区段时出现；`billing_state.price_revision_id`（对应 `models.billing_revision_id`）与 `model_prices.price_revision_id` 不可为 `null`，只作为“当前区段对应修订”的兼容缓存；空洞时退回最新区段；空洞时以 `pricing_gap` 为准，不保证该修订覆盖 `now`；空洞时客户端必须用 `pricing_gap`/`billing` 判断当前价；事件时点取覆盖 `occurred_at` 的区段（无则 `null`），报价基线取当前段（无则 `null`）。`PUT /api/models/{model_id}` 通过 `billing` 和 `billing_locked` 修改全局价格和锁定状态；已锁定价格的改动或解锁还需 `confirm_locked=true`，否则返回 `409 price_profile_locked`。
 - 价格档案覆盖十个 token 维度：`input_usd_per_mtok`、`cached_input_usd_per_mtok`、`cache_write_usd_per_mtok`、`image_input_usd_per_mtok`、`cached_image_input_usd_per_mtok`、`image_output_usd_per_mtok`、`audio_input_usd_per_mtok`、`audio_output_usd_per_mtok`、`reasoning_usd_per_mtok`、`output_usd_per_mtok`，另有 `tiers` 数组表达上下文阶梯（prompt 达到 `threshold_tokens` 后整份替换基础价，未给出或为 `null` 的阶梯维度沿用基础价）。`null` 表示未知，`0` 表示免费。
 - 图像 token 只能使用图像费率；非零图像维度缺少对应费率时费用为 `null`，不得用文本费率或 `0` 代替。`cached_input_tokens` 中的图像部分只按缓存图像费率计费一次，其余缓存输入按文本缓存费率计费。
-- `GET /api/prices` 返回上游级覆盖。`PUT /api/upstreams/{upstream_id}/models/{model_id}/price` 设置覆盖与锁定状态。`DELETE` 移除上游级覆盖；已锁定档案必须在查询参数里传 `confirm_locked=true`，否则返回 `409 price_profile_locked`。修改或解锁已锁定的档案时 `PUT` 载荷需显式传入同一个字段。
-- 改价或改变锁定状态时追加不可变修订。用量摄入选择整份上游级覆盖或全局默认价格，并引用当时的修订 ID。`null` 表示未知，`0` 表示免费。
+- `GET /api/models/{model_id}/price-timeline`、`PUT /api/models/{model_id}/price-timeline` 以及上游对应端点使用时间轴写入：`PUT` 必须携带 `expected_version`，且必须等于读取时的 `version`，否则返回 `409 price_timeline_conflict` 并要求重新读取；每个区段提交 `valid_from`、扁平价格字段与 `locked`；`locked` 是档案级状态，所有区段必须取同一值，只有整体切换才算锁定/解锁，不创建时间轴版本或重算任务。可选提交 `valid_to`；省略时由下一区段的 `valid_from` 推导，省略 `valid_to` 的最后一段保持开放。显式 `valid_to` 用于保留内部未定价空洞或保留已删除覆盖的尾部结束点，不能与相邻区段重叠。默认拒绝改写已结束的历史区段；改写覆盖 `now` 的当前区段时，默认只能在 `now` 切分并修改右半段，改动该区段在 `now` 之前的起始时间或价格同样必须显式传 `confirm_history=true`；显式确认时允许改写，并强制重算该模型来自网关的历史费用，导入历史不参与；拒绝改写已结束区段时返回 `409 price_history_immutable`，区段乱序、重叠或越界返回 `422 validation_failed`。档案处于锁定状态时，任何有效编辑还需 `confirm_locked=true`，否则返回 `409 price_profile_locked`。
+- `GET /api/prices` 返回上游级覆盖，包含覆盖的当前区段、下一次变更、计价版本、锁定状态和 `pricing_gap`；存在的覆盖但当前区段为空时返回该行且 `billing` 为未知、`pricing_gap=true`，没有覆盖时没有该 `(model_id, upstream_id)` 行；客户端必须结合行是否存在与 `pricing_gap` 判断。`PUT /api/upstreams/{upstream_id}/models/{model_id}/price` 设置覆盖与锁定状态。`DELETE` 在删除时刻截断覆盖时间轴，删除未来区段、保留历史区段供事件时点计价，并触发重算；已锁定档案必须在查询参数里传 `confirm_locked=true`，否则返回 `409 price_profile_locked`。修改或解锁已锁定的档案时 `PUT` 载荷需显式传入同一个字段。
+- 时间轴的锁定/解锁状态切换（包括从 locked 变为 unlocked 的 lock-only 保存）同样需要 `confirm_locked=true`。每个有效的时间轴保存（no-op 与 lock-only 除外）都会递增 `pricing_version`，并在同一事务内自动排队重算批次；响应不返回该批次 ID。
+- 只有价格编辑追加不可变修订；锁定/解锁只更新档案级锁定状态，不创建修订、时间轴版本或重算任务。用量摄入按 `occurred_at` 选择覆盖区段，否则全局区段，并引用该区段的修订 ID；没有区段覆盖该时刻时费用为 `null`。`null` 表示未知，`0` 表示免费。
 - `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集，运行时不联网）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。
-- `GET /api/price-sync-runs/{run_id}` 返回当前值、建议值、来源、匹配方式和冲突。报价的 `upstream_id` 为 `null` 时指向全局默认价格，否则指向该上游的覆盖。
-- 报价保存生成时的目标当前价格修订和目标价格档案更新时间；`base_price_revision_id` 为 `null` 表示生成时目标覆盖尚不存在，应用前必须仍不存在。应用事务锁定批次行和全部目标行后重检基线；若任一目标已变化，返回 `409 stale_price_quote` 并整批回滚，要求重新同步。
-- `POST /api/price-sync-runs/{run_id}/apply` 应用显式选择且目标已确定的报价，在一个事务内追加全部新修订 ID 到批次，不覆盖此前的应用结果；批次同时记录 `applied_quote_ids`，刷新页面后这些行保持不可选。`reviewed_quote_ids` 必须是 `quote_ids` 的子集，并列出所有已选非安全报价。锁定价格档案仍需以 `force_locked=true` 单独确认；此确认不代替逐项审核。拒绝码：`409 stale_price_quote`、`409 quote_review_required`、`409 price_profile_locked`、`409 price_run_not_ready`、`422 quote_not_applicable`；任一拒绝都不修改价格。
+
+- `GET /api/price-sync-runs/{run_id}` 返回当前值、建议值、来源、匹配方式、冲突、`base_price_revision_id`、`base_timeline_version` 和基线更新时间。报价的 `upstream_id` 为 `null` 时指向全局默认价格，否则指向该上游的覆盖。
+- 报价保存生成时的目标当前价格修订、目标价格时间轴版本（`base_timeline_version`）和目标档案更新时间；`base_timeline_version` 为 `null` 表示生成时目标档案尚不存在，应用前必须仍不存在；非空时要求时间轴版本一致，且当前段修订必须仍等于生成时的值（生成时当前段为空洞则 `base_price_revision_id=null`，应用时仍须为空洞）。应用事务锁定批次行、目标档案与时间轴版本行后重检基线；当前段修订或时间轴版本任一变化，返回 `409 stale_price_quote` 并整批回滚，要求重新同步。
+- `POST /api/price-sync-runs/{run_id}/apply` 应用显式选择且目标已确定的报价：在应用时刻切分或追加区段，创建或复用修订，保留未来段；建议价与当前段相同的无操作只记录应用结果，不创建 revision 或区段，也不入队重算；其余成功应用把本批修订 ID 追加到批次、更新 `applied_at` 并入队重算批次；不覆盖此前的应用结果。批次同时记录 `applied_quote_ids`，刷新页面后这些行保持不可选。`reviewed_quote_ids` 必须是 `quote_ids` 的子集，并列出所有已选非安全报价。锁定档案仍需以 `force_locked=true` 单独确认；此确认不代替逐项审核。拒绝码：`409 stale_price_quote`、`409 quote_review_required`、`409 price_profile_locked`、`409 price_run_not_ready`、`422 quote_not_applicable`；任一拒绝都不修改价格。
 
 ## 价格源模型目录
 
@@ -151,10 +154,10 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 第二期用量事实同时保留 `requested_model`、`resolved_model`、`upstream_model`、`upstream_id`、`price_revision_id`，以及产生终态那一次尝试的 `egress_mode` 和 `egress_proxy_id`。
 - 用量事实同时保留可选 `prompt_cache_key`，用于实时会话聚合与会话亲和键；显式 `prompt_cache_key`/`sticky_key` 缺失时回退请求头 `x-session-id`，去除首尾空白、空串归一化为 `null`、超长截断到 256 字符。它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
 - 用量事实保留可选 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；`affinity_upstream_id` 是首次尝试的绑定目标，不是终态上游。字段全空表示功能开启时无亲和键、请求端点不参与亲和（images/embeddings）或旧核心事件；功能关闭时 chat/responses 为 `disabled`。
-- `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 缺失或已不在当前配置中时，费用模型归属回退 `requested_model` 并告警；不得因此丢弃事件。
-- `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。
+- `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 非空时费用模型归属只认它，只有缺失时才使用 `requested_model`；即使 `resolved_model` 已不在当前配置中，只要保留的价格时间轴覆盖该时刻就按它计价；没有覆盖该时刻的价格区段时费用为 `null` 并告警，不得因此丢弃事件。价格时间轴与重算见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
+- `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。请求列表与详情返回 `request_count`：网关事件为 1，导入的小时 rollup 桶为其代表的请求数；Web 仅对 `rollup:` 小时桶标注“小时汇总桶”，逐条导入行显示普通计数。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
-- 价格修改只影响后续事件；历史 `cost_usd` 不重算。
+- 价格按 `occurred_at` 的时间轴区段选择；保存价格不直接改写历史费用，历史费用由异步重算任务按修订与费用比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，接口与批次契约见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
 
 ## 用量聚合
 

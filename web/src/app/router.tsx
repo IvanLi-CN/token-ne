@@ -29,6 +29,7 @@ import SystemProxySubscriptionPage from "../pages/system/proxy/subscription";
 import SystemTasksPage from "../pages/system/tasks";
 import SystemAPIKeysPage from "../pages/system-api-keys";
 import SystemModelsPage from "../pages/system-models";
+import SystemModelEditPage from "../pages/system-models/edit";
 import UpstreamsPage from "../pages/upstreams";
 import { AppShell } from "./shell";
 import { SystemLayout } from "./system-layout";
@@ -114,6 +115,7 @@ export const routes: RouteObject[] = [
           { path: "tasks", Component: SystemTasksPage },
           { path: "features", Component: FeaturesPage },
           { path: "models", Component: SystemModelsPage },
+          { path: "models/:model_id/edit", Component: SystemModelEditPage },
           { path: "settings", Component: SettingsPage },
         ],
       },

@@ -75,6 +75,7 @@ const safe = {
   status: "safe" as const,
   locked: false,
   base_price_revision_id: "rev-global-0001",
+  base_timeline_version: 1,
   base_updated_at: timestamp,
   current: { input_usd_per_mtok: 1, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 2 },
   proposed: { input_usd_per_mtok: 2, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 3 },
@@ -88,6 +89,7 @@ const review = {
   status: "needs_review" as const,
   locked: false,
   base_price_revision_id: null,
+  base_timeline_version: null,
   base_updated_at: null,
   current: null,
   proposed: { input_usd_per_mtok: 4, cached_input_usd_per_mtok: null, output_usd_per_mtok: 8 },
@@ -101,6 +103,7 @@ const conflict = {
   status: "conflict" as const,
   locked: true,
   base_price_revision_id: "rev-upstream-01",
+  base_timeline_version: 1,
   base_updated_at: timestamp,
   current: { input_usd_per_mtok: 5, cached_input_usd_per_mtok: 1, output_usd_per_mtok: 10 },
   proposed: { input_usd_per_mtok: 6, cached_input_usd_per_mtok: 1, output_usd_per_mtok: 12 },
@@ -187,6 +190,7 @@ function base(): Handler {
     if (url === "/api/upstreams") return response({ data: [upstream] });
     if (url === "/api/prices") return response({ data: [profile] });
     if (url === "/api/price-sources") return response({ data: [source] });
+    if (url === "/api/pricing/recalc/batches") return response({ data: [] });
     return undefined;
   };
 }
@@ -239,7 +243,135 @@ describe("prices surface", () => {
     expect(screen.getByText("图像 入/缓存/出")).toBeTruthy();
     expect(screen.getAllByText(/\$8\.00/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/\$10\.00/).length).toBeGreaterThan(0);
-    expect(screen.getByRole("link", { name: "在清单中编辑" })).toBeTruthy();
+    const editLink = screen.getByRole("link", { name: "编辑模型与时间轴" });
+    expect(editLink.getAttribute("href")).toBe("/system/models/example/edit");
+  });
+
+  it("creates a scoped recalculation batch from the panel", async () => {
+    const calls: Array<{ url: string; body?: unknown }> = [];
+    const handler: Handler = (url, init) => {
+      if (init.method === "POST" && url === "/api/pricing/recalc") {
+        calls.push({ url, body: init.body });
+        return response(
+          {
+            id: "batch-1",
+            origin: "manual",
+            requested_models: ["example"],
+            all_models: false,
+            force: true,
+            status: "queued",
+            created_at: timestamp,
+            updated_at: timestamp,
+            jobs: [],
+          },
+          202,
+        );
+      }
+      return base()(url, init);
+    };
+    mock(handler);
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "新建重算批次" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("switch", { name: "全部模型" }));
+    fireEvent.change(within(dialog).getByLabelText("模型 ID"), { target: { value: "example" } });
+    fireEvent.click(within(dialog).getByRole("switch", { name: "强制重算" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建批次" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(JSON.parse(String(calls[0].body))).toMatchObject({
+      all_models: false,
+      models: ["example"],
+      force: true,
+    });
+  });
+
+  it("retries a failed recalculation batch", async () => {
+    const calls: string[] = [];
+    const failed = {
+      id: "batch-failed",
+      origin: "manual",
+      requested_models: ["example"],
+      all_models: false,
+      force: false,
+      status: "failed",
+      created_at: timestamp,
+      updated_at: timestamp,
+      jobs: [],
+    };
+    const handler: Handler = (url, init) => {
+      if (url === "/api/pricing/recalc/batches") return response({ data: [failed] });
+      if (url === "/api/pricing/recalc/batches/batch-failed/retry" && init.method === "POST") {
+        calls.push(url);
+        return response({ ...failed, status: "queued" });
+      }
+      return base()(url, init);
+    };
+    mock(handler);
+    mount();
+    expect(await screen.findByText("失败")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(calls).toEqual(["/api/pricing/recalc/batches/batch-failed/retry"]));
+  });
+
+  it("opens the timeline drawer, splits the current segment, and publishes a new version", async () => {
+    const preciseStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const currentSegment = {
+      id: "segment-1",
+      valid_from: preciseStart,
+      valid_to: null,
+      price_revision_id: "rev-global-0001",
+      source: "manual",
+      locked: false,
+      input_usd_per_mtok: 1,
+      cached_input_usd_per_mtok: 0,
+      output_usd_per_mtok: 2,
+    };
+    const timeline = {
+      id: "timeline-1",
+      model_id: "example",
+      upstream_id: null,
+      scope: "global",
+      version: 1,
+      segments: [currentSegment],
+      current: currentSegment,
+      next_change: null,
+      pricing_gap: false,
+    };
+    const fetch = mock((url, init) => {
+      if (url === "/api/models/example/price-timeline" && init.method === "PUT") {
+        return response({ ...timeline, version: 2, segments: timeline.segments });
+      }
+      if (url === "/api/models/example/price-timeline") return response(timeline);
+      return base()(url, init);
+    });
+    mount();
+    await screen.findByText("全局默认");
+    fireEvent.click(screen.getAllByRole("button", { name: "时间轴" })[0]);
+    expect(await screen.findByText("从现在插入新价格")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "拖动价格开始时间" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "允许改写历史" }));
+    expect(screen.getByRole("button", { name: "拖动价格开始时间" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "允许改写历史" }));
+    expect(screen.queryByRole("button", { name: "拖动价格开始时间" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "从现在插入新价格" }));
+    await waitFor(() => expect(screen.getAllByText("当前").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole("button", { name: "发布时间轴" }));
+    await waitFor(() => {
+      const call = fetch.mock.calls.find(
+        ([url, init]) => url === "/api/models/example/price-timeline" && init?.method === "PUT",
+      );
+      expect(call).toBeTruthy();
+    });
+    const put = fetch.mock.calls.find(
+      ([url, init]) => url === "/api/models/example/price-timeline" && init?.method === "PUT",
+    );
+    const body = JSON.parse(String(put?.[1]?.body));
+    expect(body.expected_version).toBe(1);
+    expect(body.segments).toHaveLength(2);
+    expect(body.segments[0].valid_from).toBe(preciseStart);
+    expect(body.segments[1].valid_from).toBeTruthy();
+    expect(body.segments[0].valid_to).toBeNull();
+    expect(body.segments[1].valid_to).toBeNull();
   });
 
   it("renders a quote run with current and proposed values, match method and base revision", async () => {

@@ -4,6 +4,7 @@ import {
   type Billing,
   type ListResponse,
   type PriceRevisionState,
+  type PriceTimelineSegment,
 } from "../../lib/api";
 
 export type { Billing } from "../../lib/api";
@@ -16,6 +17,10 @@ export interface ModelInput {
 export interface Model extends ModelInput {
   /** 第二期响应返回；一期响应省略。 */
   billing_state?: PriceRevisionState;
+  timeline_version?: number;
+  current_price?: PriceTimelineSegment | null;
+  next_change?: string | null;
+  pricing_gap?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -33,6 +38,8 @@ export async function listData<T>(path: `/${string}`, signal?: AbortSignal): Pro
 }
 export const modelsApi = {
   list: (signal?: AbortSignal) => listData<Model>("/models", signal),
+  get: (id: string, signal?: AbortSignal) =>
+    apiRequest<Model>(`/models/${encodeURIComponent(id)}`, { signal }),
   create: (body: ModelInput) => apiRequest<Model>("/models", { method: "POST", body }),
   update: (id: string, body: ModelUpdateInput) =>
     apiRequest<Model>(`/models/${encodeURIComponent(id)}`, { method: "PUT", body }),

@@ -27,6 +27,7 @@ export const queryKeys = {
   catalog: (upstreamId: string) => ["upstreams", upstreamId, "catalog"] as const,
   upstreamPolicy: (upstreamId: string) => ["upstreams", upstreamId, "policy"] as const,
   prices: ["prices"] as const,
+  recalcBatches: ["pricing-recalc-batches"] as const,
   priceSources: ["price-sources"] as const,
   priceSourceCatalog: (sourceId: string, q: string, vendor: string, sort: string, order: string) =>
     ["price-source-catalog", sourceId, q, vendor, sort, order] as const,

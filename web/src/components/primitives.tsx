@@ -42,23 +42,25 @@ export const CloseButton = forwardRef<
 
 export const Switch = forwardRef<
   HTMLButtonElement,
-  {
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange" | "checked"> & {
     checked: boolean;
     onChange: (next: boolean) => void;
     label: string;
-    disabled?: boolean;
   }
->(function Switch({ checked, onChange, label, disabled }, ref) {
+>(function Switch({ checked, onChange, label, className = "", type = "button", ...props }, ref) {
   return (
     <button
+      {...props}
       ref={ref}
-      type="button"
+      type={type}
       role="switch"
       aria-checked={checked}
       aria-label={label}
-      className={`switch${checked ? " is-on" : ""}`}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
+      className={`switch${checked ? " is-on" : ""} ${className}`.trim()}
+      onClick={(event) => {
+        props.onClick?.(event);
+        onChange(!checked);
+      }}
     >
       <span className="switch-thumb" aria-hidden="true" />
     </button>

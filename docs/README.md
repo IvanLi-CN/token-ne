@@ -17,6 +17,7 @@
 - [产品版本发布 Spec](./specs/product-version-release/SPEC.md)：target-only 手动发布、统一版本、不可变身份、latest 部署通道、同版本 core 自动部署和恢复边界。
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
+- [价格时间轴与历史费用重算 Spec](./specs/price-timeline/SPEC.md)：每个模型与上游覆盖的价格区段、事件时点计价、异步重算批次与逐区段结果。
 - [上游出站代理 Spec](./specs/egress-proxy/SPEC.md)：Xray 单例、内部 SOCKS5 端点、staged 交换、核心能力门禁与用量归属。
 - [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、UTC cron 刷新、单一频率入口、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
 - [Web Demo Spec](./specs/web-demo/SPEC.md)：正式 App 与路由的 mock-only 运行时、独立站点构建、场景与分享状态、Inspector 和静态深链恢复。
@@ -69,3 +70,4 @@
 - [ADR 0031：Core 用量链路在接流量前挂载，不依赖启动配置](./adr/0031-core-usage-attachment-invariant.md)
 - [ADR 0032：OMP 会话头作为会话亲和最后回退](./adr/0032-omp-session-header-affinity.md)
 - [ADR 0033：功能生命周期、类型化控件与实验性开关](./adr/0033-feature-lifecycle-and-typed-controls.md)
+- [ADR 0034：价格重算用修订比对判定陈旧，不引入逐行价格版本](./adr/0034-price-revision-comparison.md)

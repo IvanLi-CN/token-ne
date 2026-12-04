@@ -128,6 +128,13 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
 }
+/* Keep short controls (notably switches) centered in the same 44px control
+   row as inputs, regardless of the field's own label/hint height. */
+.field-control {
+  display: grid;
+  align-content: center;
+  min-height: 44px;
+}
 .switch {
   display: inline-flex;
   grid-column: 1;
@@ -159,6 +166,10 @@
 .switch:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+.field-control > .switch {
+  justify-self: start;
+  margin-top: 0;
 }
 .switch-thumb {
   width: 1.125rem;

@@ -26,6 +26,7 @@ type fakeRepo struct {
 	pingErr           error
 	deleteErr         error
 	saveModelErr      error
+	lastSavedModel    *store.Model
 	ingestFn          func(context.Context, usage.Batch) (usage.Result, error)
 	requests          []store.RequestSummary
 	overview          store.UsageOverview
@@ -210,6 +211,7 @@ func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a st
 		}
 	}
 	f.models[m.ID] = m
+	f.lastSavedModel = &m
 	f.audits = append(f.audits, a)
 	return m, nil
 }

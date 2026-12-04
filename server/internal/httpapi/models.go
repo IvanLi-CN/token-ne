@@ -67,6 +67,13 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	billingProvided := create
+	if _, ok := body["billing"]; ok {
+		billingProvided = true
+	}
+	if !create {
+		m.BillingProvided = &billingProvided
+	}
 	raw, _ := json.Marshal(body)
 	if e := json.Unmarshal(raw, &m); e != nil {
 		fail(w, r, 400, "malformed_request", "invalid field type", detail("model", "invalid field type"))

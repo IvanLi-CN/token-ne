@@ -73,7 +73,72 @@ function mergeBilling(current: Billing, patch?: Partial<Billing>): Billing {
 
 export function createModel(state: DemoState, input: ModelInput): Model {
   const now = new Date().toISOString();
-  const model: Model = { ...input, created_at: now, updated_at: now };
+  const validFrom = now;
+  const revision = `${fixturePrefix}-price-revision-${input.model_id}`;
+  const model: Model = {
+    ...input,
+    created_at: now,
+    updated_at: now,
+    timeline_version: 1,
+    next_change: null,
+    pricing_gap: false,
+    billing_state: {
+      source: "manual",
+      source_id: null,
+      locked: false,
+      price_revision_id: revision,
+      revision_created_at: validFrom,
+      updated_at: now,
+      pricing_version: 1,
+      effective_from: validFrom,
+      next_change_at: null,
+      segment_count: 1,
+    },
+    current_price: {
+      valid_from: validFrom,
+      valid_to: null,
+      price_revision_id: revision,
+      source: "manual",
+      source_id: null,
+      locked: false,
+      ...input.billing,
+    },
+  };
+  const retained = state.timelines[input.model_id];
+  if (retained && model.current_price) {
+    const revision = nextFixtureId(state, "price-revision");
+    const current = { ...model.current_price, price_revision_id: revision };
+    const cutoff = Date.parse(validFrom);
+    const segments = retained.segments
+      .filter((segment) => Date.parse(segment.valid_from) < cutoff)
+      .map((segment) => {
+        const end = segment.valid_to ? Date.parse(segment.valid_to) : Number.POSITIVE_INFINITY;
+        return { ...segment, locked: false, valid_to: end > cutoff ? validFrom : segment.valid_to };
+      });
+    const timeline = {
+      ...retained,
+      version: retained.version + 1,
+      pricing_version: 2,
+      segments: [...segments, current],
+      current,
+      next_change: null,
+      pricing_gap: false,
+    };
+    state.timelines[input.model_id] = timeline;
+    model.timeline_version = timeline.version;
+    model.current_price = current;
+    model.pricing_gap = false;
+    model.next_change = null;
+    if (model.billing_state) {
+      model.billing_state = {
+        ...model.billing_state,
+        price_revision_id: revision,
+        revision_created_at: validFrom,
+        pricing_version: timeline.pricing_version,
+        segment_count: timeline.segments.length,
+      };
+    }
+  }
   state.models = [...state.models, model];
   return model;
 }
@@ -105,8 +170,25 @@ export function modelReferences(state: DemoState, id: string): number {
 }
 
 export function removeModel(state: DemoState, id: string): boolean {
-  if (!state.models.some((model) => model.model_id === id)) return false;
+  const model = state.models.find((row) => row.model_id === id);
+  if (!model) return false;
+  if (!state.timelines[id]) {
+    const current = model.current_price ?? null;
+    state.timelines[id] = {
+      id: `${fixturePrefix}-timeline-${id}`,
+      model_id: id,
+      upstream_id: null,
+      scope: "global",
+      version: model.timeline_version ?? 1,
+      pricing_version: model.billing_state?.pricing_version ?? 1,
+      segments: current ? [current] : [],
+      current,
+      next_change: model.next_change ?? null,
+      pricing_gap: model.pricing_gap ?? !current,
+    };
+  }
   state.models = state.models.filter((model) => model.model_id !== id);
+  // Timelines outlive their model so delayed usage and re-creation keep history.
   return true;
 }
 

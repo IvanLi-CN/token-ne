@@ -265,7 +265,7 @@ _Avoid_: Affinity key, conversation key, session hash
 _Avoid_: Routing reason, sticky kind, cache status
 
 **Price profile**:
-一个全局默认或上游作用域的输入、缓存输入和输出价格集合，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。
+一个全局默认或上游作用域的价格档案，按**Price timeline** 生效；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。
 _Avoid_: Price quote, cost history, tariff
 
 **Price quote**:
@@ -273,7 +273,7 @@ _Avoid_: Price quote, cost history, tariff
 _Avoid_: Effective price, price profile
 
 **Price revision**:
-一次原子应用的价格变更身份；用量事件引用它以保留费用计算上下文，改价不重算历史费用。
+一条不可变的计价快照；由有效时间轴编辑创建，可被 **Price segment** 引用并由后续报价应用复用；用量事件记录当时使用的它；改价本身不直接改写历史费用，费用重算由独立任务执行。
 _Avoid_: Product version, price source
 
 **Price sync run**:
@@ -281,8 +281,52 @@ _Avoid_: Product version, price source
 _Avoid_: Price import, price update, quote cache
 
 **Price revision baseline**:
-报价生成时记下的目标价格修订；应用前必须与目标当前修订一致（生成时目标不存在则为 `null` 且应用前仍不存在），否则整批以 `stale_price_quote` 拒绝。
+报价生成时记下的目标价格修订与目标价格时间轴版本；应用前必须与目标当前修订和当前时间轴版本一致（生成时目标不存在则时间轴版本为 `null` 且应用前仍不存在；目标档案存在但当前段为未定价空洞时，修订为 `null` 而时间轴版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。
 _Avoid_: Current price, expected price, version
+
+**Price timeline** (价格时间轴):
+一个价格档案的有序价格区段集合；每个区段把一段半开时间映射到一条价格修订。全局默认与每个上游覆盖各自维护时间轴。
+_Avoid_: Price history, schedule, tariff list
+
+**Price segment** (价格区段):
+价格时间轴上左闭右开 `[valid_from, valid_to)` 的生效区间，引用恰好一条价格修订；同一时间轴内区段不得重叠，区段之间可以存在未定价空洞。最后一段的 `valid_to` 可为空，表示持续生效。
+_Avoid_: Price period, validity row, tier
+
+**Unpriced gap** (未定价空洞):
+有效价格档案在某个时点没有可用区段的时间范围；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时用量费用未知（`null`），不是 `0`。首段之前不自动外推。
+_Avoid_: Free period, zero price, missing tier
+
+**Price timeline version** (价格时间轴版本):
+一个价格时间轴在某一时刻的不可变区段集合快照；每次有效编辑创建新版本，旧版本保留用于审计和并发冲突判断。
+_Avoid_: Price revision, edit counter, schedule version
+
+**Pricing version** (计价版本):
+模型级单调递增计数器；该模型的任一全局或上游价格时间轴发生有效变化时递增，用于判断排队或运行中的重算任务是否已被新编辑取代。它不写入用量行。
+_Avoid_: Price revision, product version, per-row version
+
+**Cost recalculation** (费用重算):
+按价格时间轴重新计算指定模型与时间范围内 `usage_events.cost_usd` 和 `price_revision_id` 的异步过程；默认仅处理 `source='gateway'`，导入历史不参与；预期区段为空且未显式 `force` 时保留旧成本；不改写 token、模型、上游和发生时间事实。
+_Avoid_: Repricing, price rewrite, reimport
+
+**Recalculation batch** (重算批次):
+一次手动或自动重算请求的分组；一个批次包含一个或多个按模型拆分的重算子任务。手动批次可选择单模型、多模型或全部模型。
+_Avoid_: Job group, queue batch, price sync run
+
+**Recalculation job** (重算子任务):
+批次内一个模型、时间范围和目标计价版本的执行单元；全局同一时刻只运行一个子任务，其余排队。
+_Avoid_: Task, worker, thread
+
+**Recalculation segment result** (重算区段结果):
+重算子任务内一个有效计价区间的状态、扫描/更新/跳过计数和错误；用于排查与结果展示。
+_Avoid_: Chunk log, batch status, price segment
+
+**Billing model** (计费归属模型):
+用于选择价格时间轴的模型：`resolved_model` 非空时只认它，否则使用 `requested_model`；非空解析模型不再回退到请求模型。
+_Avoid_: Priced model, effective model, requested model
+
+**Imported usage bucket** (导入用量桶):
+由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。
+_Avoid_: Usage bucket, rollup table, per-call record
 
 **Capabilities revision**:
 每个上游绑定集合的单调递增版本；目录导入、绑定和全量绑定替换都递增它，更新请求必须携带读到的版本，过期返回 `409`。

@@ -26,3 +26,4 @@
 
 - ADR 0019：token 维度独立存储，成本不再依赖减法。
 - ADR 0024：延迟字段按测量作用域命名；`attempt_*` 取代 `upstream_*`，v1 保留兼容别名（issue #52）。
+- 导入 rollup 桶在 `GET /api/usage/sources` 的 `requests`、breakdown 排序、请求列表/详情桶标注与尝试/延迟均值排除，由 `../price-timeline/SPEC.md` 的 `REQ-PTL-009` 接管。

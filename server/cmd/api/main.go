@@ -170,6 +170,7 @@ func main() {
 	schedulerCtx, stopScheduler := context.WithCancel(context.Background())
 	defer stopScheduler()
 	go runtime.Run(serviceCtx)
+	go repo.RunPricingRecalc(serviceCtx, 2*time.Second)
 	go pruneAffinity(serviceCtx, repo)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry}
 	schedulerDone := make(chan struct{})

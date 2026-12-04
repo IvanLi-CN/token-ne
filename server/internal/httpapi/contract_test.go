@@ -606,3 +606,18 @@ func TestDataPlaneSettingsDefaultAndConfirmedUpdate(t *testing.T) {
 		t.Fatalf("switch change not audited: %+v", last)
 	}
 }
+
+func TestModelMetadataOnlyLockDoesNotProvideBilling(t *testing.T) {
+	h, repo, cfg, cookie := testAPI(t)
+	repo.models["example"] = store.Model{
+		ID: "example", Enabled: true, Billing: store.Billing{Input: new(1.0)},
+		BillingState: &store.PriceRevisionState{Source: "manual", PriceRevisionID: uuid.NewString()},
+	}
+	w := request(h, cfg, cookie, "PUT", "/api/models/example", `{"billing_locked":true}`)
+	if w.Code != 200 {
+		t.Fatalf("status = %d %s", w.Code, w.Body.String())
+	}
+	if repo.lastSavedModel == nil || repo.lastSavedModel.BillingProvided == nil || *repo.lastSavedModel.BillingProvided {
+		t.Fatalf("BillingProvided = %+v", repo.lastSavedModel)
+	}
+}

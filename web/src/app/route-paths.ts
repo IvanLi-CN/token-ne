@@ -21,6 +21,7 @@ export const deployedRoutePaths = [
   "/keys",
   "/system",
   "/system/models",
+  "/system/models/:model_id/edit",
   "/system/prices",
   "/system/cores",
   "/system/cores/deployments",

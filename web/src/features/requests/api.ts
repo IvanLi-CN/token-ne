@@ -13,6 +13,7 @@ export type RequestSummary = {
   downstream_key_id?: string | null;
   downstream_key_name?: string | null;
   source?: string | null;
+  request_count?: number | null;
   egress_mode?: "direct" | "proxy" | null;
   egress_proxy_id?: string | null;
   affinity_source?:
