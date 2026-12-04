@@ -13,6 +13,13 @@ export function fillUsageBuckets(
   interval: UsageInterval,
 ): UsagePoint[] {
   const stride = intervalMs[interval];
+  if (interval === "1d") {
+    // Day buckets start at the business-zone local midnight. They do not sit
+    // on a fixed UTC 24h grid, and DST days are 23/25 hours, so re-flooring
+    // them would drop the first bucket and shift every label. Keep the API
+    // instants instead of synthesizing a grid.
+    return [...points].sort((a, b) => Date.parse(a.bucket) - Date.parse(b.bucket));
+  }
   const start = Math.floor(Date.parse(window.from) / stride) * stride;
   const end = Date.parse(window.to);
   const byBucket = new Map(

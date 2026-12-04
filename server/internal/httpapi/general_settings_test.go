@@ -14,6 +14,7 @@ func TestGeneralSettingsTimezone(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("get general settings: %d %s", w.Code, w.Body.String())
 	}
+	contract(t, "/api/settings/general", "GET", w)
 	var view generalSettingsView
 	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
@@ -25,6 +26,7 @@ func TestGeneralSettingsTimezone(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"timezone":"Asia/Shanghai"`) || !strings.Contains(w.Body.String(), `"database"`) {
 		t.Fatalf("save general settings: %d %s", w.Code, w.Body.String())
 	}
+	contract(t, "/api/settings/general", "PUT", w)
 	if f.businessTimezone != "Asia/Shanghai" {
 		t.Fatalf("stored timezone = %q", f.businessTimezone)
 	}

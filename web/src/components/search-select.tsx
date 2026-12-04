@@ -22,6 +22,7 @@ export function SearchSelect({
   searchPlaceholder = "搜索…",
   emptyText = "没有匹配的选项",
   disabled = false,
+  id,
 }: {
   label: string;
   value: string;
@@ -31,9 +32,10 @@ export function SearchSelect({
   searchPlaceholder?: string;
   emptyText?: string;
   disabled?: boolean;
+  id?: string;
 }) {
-  const id = useId();
-  const listId = `${id}-list`;
+  const generatedId = useId();
+  const listId = `${generatedId}-list`;
   const searchRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -56,6 +58,7 @@ export function SearchSelect({
     >
       <Popover.Trigger asChild>
         <button
+          id={id}
           type="button"
           role="combobox"
           aria-label={label}
@@ -112,6 +115,7 @@ export function SearchSelect({
                   className="multi-select-option"
                   onClick={() => {
                     onChange(option.value);
+                    setQuery("");
                     setOpen(false);
                   }}
                 >

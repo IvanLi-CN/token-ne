@@ -76,6 +76,7 @@ export function GeneralSettingsCard() {
         <div className="field max-w-xl">
           <label htmlFor="business-timezone">业务时区</label>
           <SearchSelect
+            id="business-timezone"
             label="业务时区"
             value={draft}
             options={options}

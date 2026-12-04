@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amended by [ADR 0034](./0034-business-timezone.md): cron 挂钟时间改为按部署业务时区解释，DST 策略与日界定义见该 ADR；本 ADR 的其余决定继续有效。Supersedes [ADR 0027](./0027-scheduled-tasks-in-api-process.md) for task granularity (one global subscription-update task instead of one row per subscription) and the scheduling model (five-field UTC cron instead of an editable interval-only trigger). ADR 0028 makes the scheduled-task page the sole editor of the single shared frequency; the subscription page only displays it. The lease, 30-second in-process ticker, backoff and run-history decisions in ADR 0027 remain in force.
+Accepted. Amended by [ADR 0034](./0034-business-timezone.md): cron 挂钟时间改为按部署业务时区解释，DST 策略与日界定义见该 ADR；本 ADR 的其余决定继续有效。Supersedes [ADR 0027](./0027-scheduled-tasks-in-api-process.md) for task granularity (one global subscription-update task instead of one row per subscription) and the scheduling model (five-field cron instead of an editable interval-only trigger). ADR 0028 makes the scheduled-task page the sole editor of the single shared frequency; the subscription page only displays it. The lease, 30-second in-process ticker, backoff and run-history decisions in ADR 0027 remain in force.
 
 ## Context
 

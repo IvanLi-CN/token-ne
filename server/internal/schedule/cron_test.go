@@ -133,3 +133,30 @@ func TestNextRunsAmbiguousLocalMinuteOnce(t *testing.T) {
 		t.Fatalf("got %s want %s", got, want)
 	}
 }
+
+func TestNextUsesEarlierOccurrenceWhenGoPicksLater(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Go's time.Date returns the CET occurrence (01:30Z) for this ambiguous
+	// minute; the first occurrence is 00:30Z CEST.
+	base := time.Date(2026, 10, 24, 3, 0, 0, 0, time.UTC)
+	got, err := Next("30 2 * * *", base, loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC); !got.Equal(want) {
+		t.Fatalf("got %s want %s", got.UTC(), want)
+	}
+	// Once the first occurrence passed, the repeated wall minute must not fire
+	// again; the next match is the following day.
+	afterFirst := time.Date(2026, 10, 25, 0, 30, 1, 0, time.UTC)
+	got, err = Next("30 2 * * *", afterFirst, loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 10, 26, 2, 30, 0, 0, loc); !got.Equal(want) {
+		t.Fatalf("after first occurrence got %s want %s", got.UTC(), want.UTC())
+	}
+}

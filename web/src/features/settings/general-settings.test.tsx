@@ -42,11 +42,20 @@ describe("general settings", () => {
     );
     await screen.findByText("Europe/Berlin");
     expect(screen.getByText("环境变量")).toBeTruthy();
+    expect(screen.getByLabelText("业务时区")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("combobox", { name: "业务时区" }));
     const search = await screen.findByRole("searchbox", { name: "搜索地区，例如 Asia/Shanghai" });
     fireEvent.change(search, { target: { value: "Asia/Shang" } });
     fireEvent.click(await screen.findByRole("option", { name: /Asia\/Shanghai/ }));
+
+    // Reopening the picker must not keep the previous search filter.
+    fireEvent.click(screen.getByRole("combobox", { name: "业务时区" }));
+    const reopened = await screen.findByRole("searchbox", {
+      name: "搜索地区，例如 Asia/Shanghai",
+    });
+    expect((reopened as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByRole("option", { name: /Asia\/Shanghai/ }));
     fireEvent.click(screen.getByRole("button", { name: "保存业务时区" }));
 
     await waitFor(() => expect(saved).toEqual({ timezone: "Asia/Shanghai" }));

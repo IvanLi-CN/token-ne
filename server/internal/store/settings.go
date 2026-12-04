@@ -49,7 +49,7 @@ func (s *Store) SetBusinessTimezone(ctx context.Context, name string, a Audit) e
  on conflict(key) do update set value=excluded.value, updated_at=now()`, businesstime.Key, normalized); e != nil {
 			return e
 		}
-		rows, e := tx.Query(ctx, `select key,kind,subject_id::text,cron_expression from scheduled_tasks where enabled`)
+		rows, e := tx.Query(ctx, `select key,kind,subject_id::text,cron_expression from scheduled_tasks where enabled for update`)
 		if e != nil {
 			return e
 		}

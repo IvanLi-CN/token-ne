@@ -20,7 +20,7 @@ type scheduledTaskRepository interface {
 
 type scheduledTaskScheduleRepository interface {
 	ScheduledTask(context.Context, string) (store.ScheduledTask, error)
-	UpdateScheduledTaskSchedule(context.Context, string, string, *time.Location, store.Audit) (store.ScheduledTask, error)
+	UpdateScheduledTaskSchedule(context.Context, string, string, string, store.Audit) (store.ScheduledTask, error)
 }
 
 type scheduledTaskRunsRepository interface {
@@ -117,7 +117,7 @@ func (a *API) updateScheduledTaskSchedule(w http.ResponseWriter, r *http.Request
 		a.egressError(w, r, err)
 		return
 	}
-	task, err := repo.UpdateScheduledTaskSchedule(r.Context(), key, cron, projection.Location, auditFor(r, "scheduled_task.schedule", "scheduled_task", key))
+	task, err := repo.UpdateScheduledTaskSchedule(r.Context(), key, cron, a.cfg.Timezone, auditFor(r, "scheduled_task.schedule", "scheduled_task", key))
 	if err != nil {
 		a.egressError(w, r, err)
 		return

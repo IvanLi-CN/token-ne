@@ -130,20 +130,34 @@ func (e Expression) Next(after time.Time, loc *time.Location) time.Time {
 			continue
 		}
 		candidate := time.Date(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), 0, 0, loc)
-		local := candidate.In(loc)
-		if local.Year() != w.Year() || local.Month() != w.Month() || local.Day() != w.Day() ||
-			local.Hour() != w.Hour() || local.Minute() != w.Minute() {
+		if !sameWall(candidate, w, loc) {
 			// time.Date normalized a nonexistent local minute forward or backward;
 			// this wall time does not exist on that day.
 			w = w.Add(time.Minute)
 			continue
 		}
-		if candidate.After(after) {
-			return candidate
+		// time.Date may return either occurrence of an ambiguous fall-back wall
+		// time. The earliest occurrence is the only one a cron schedule may fire,
+		// so probe backwards for another instant with the same wall fields.
+		earliest := candidate
+		for back := time.Minute; back <= 3*time.Hour; back += time.Minute {
+			if earlier := candidate.Add(-back); sameWall(earlier, w, loc) {
+				earliest = earlier
+			}
+		}
+		if earliest.After(after) {
+			return earliest
 		}
 		w = w.Add(time.Minute)
 	}
 	return time.Time{}
+}
+
+// sameWall reports whether instant falls on the same local wall minute as w.
+func sameWall(instant, w time.Time, loc *time.Location) bool {
+	local := instant.In(loc)
+	return local.Year() == w.Year() && local.Month() == w.Month() && local.Day() == w.Day() &&
+		local.Hour() == w.Hour() && local.Minute() == w.Minute()
 }
 
 // Next returns the next run for expr in loc.

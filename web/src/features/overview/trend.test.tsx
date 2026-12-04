@@ -34,3 +34,22 @@ describe("usage trend", () => {
     expect(rows[1].querySelectorAll("td")[1].textContent).toBe("0");
   });
 });
+
+describe("usage trend day buckets", () => {
+  it("keeps business-zone local-midnight buckets without re-flooring", () => {
+    const dayPoints = [
+      { bucket: "2026-12-02T16:00:00.000Z", requests: 4, total_tokens: 40, cost_usd: 0.4 },
+      { bucket: "2026-12-03T16:00:00.000Z", requests: 6, total_tokens: 60, cost_usd: 0.6 },
+    ];
+    const filled = fillUsageBuckets(
+      dayPoints,
+      { from: "2026-12-01T16:00:00.000Z", to: "2026-12-04T16:00:00.000Z" },
+      "1d",
+    );
+    expect(filled.map((point) => point.bucket)).toEqual([
+      "2026-12-02T16:00:00.000Z",
+      "2026-12-03T16:00:00.000Z",
+    ]);
+    expect(filled[0].requests).toBe(4);
+  });
+});
