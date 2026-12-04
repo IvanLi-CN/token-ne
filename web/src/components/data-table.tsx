@@ -1,4 +1,5 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: wide tables are keyboard-scrollable.
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ComponentPropsWithoutRef, Fragment, type ReactNode, useEffect, useRef } from "react";
 import { Button, EmptyState, ErrorState } from "./primitives";
 
@@ -11,6 +12,7 @@ export interface Column<T> {
 }
 
 const skeletonRows = ["sk-1", "sk-2", "sk-3", "sk-4", "sk-5"] as const;
+const virtualFallbackRows = 20;
 
 function TableSkeleton({
   caption,
@@ -68,6 +70,12 @@ export interface TableSelection<T> {
   selectAllLabel?: string;
 }
 
+export interface TableVirtualization {
+  /** Fixed row height in CSS px; virtualized tables assume single-line rows. */
+  rowHeight: number;
+  overscan?: number;
+}
+
 function SelectAllCheckbox<T>({
   rows,
   rowKey,
@@ -120,17 +128,28 @@ function RowSelectCheckbox<T>({
   );
 }
 
+function PaginationFrame({ leading, children }: { leading?: ReactNode; children?: ReactNode }) {
+  return (
+    <nav className={`pagination${leading ? " pagination-with-leading" : ""}`} aria-label="表格分页">
+      {leading && <div className="pagination-leading">{leading}</div>}
+      {children && <div className="pagination-actions">{children}</div>}
+    </nav>
+  );
+}
+
 export function TablePagination({
   nextCursor,
   onNext,
   onPrevious,
+  leading,
 }: {
   nextCursor?: string | null;
   onNext?: (cursor: string) => void;
   onPrevious?: () => void;
+  leading?: ReactNode;
 }) {
   return (
-    <nav className="pagination" aria-label="表格分页">
+    <PaginationFrame leading={leading}>
       <Button variant="secondary" disabled={!onPrevious} onClick={onPrevious}>
         上一页
       </Button>
@@ -143,7 +162,7 @@ export function TablePagination({
       >
         下一页
       </Button>
-    </nav>
+    </PaginationFrame>
   );
 }
 
@@ -166,6 +185,8 @@ export function DataTable<T>({
   rowAttrs,
   rowExpansion,
   selection,
+  virtualization,
+  paginationLeading,
 }: {
   caption: string;
   /** Keep the accessible name but drop the visible title when a host heading already names it. */
@@ -196,18 +217,54 @@ export function DataTable<T>({
     render: (row: T) => ReactNode;
   };
   selection?: TableSelection<T>;
+  /** Window long tables inside a bounded vertical scroll area. */
+  virtualization?: TableVirtualization;
+  /** Controls rendered at the leading edge of the table paginator. */
+  paginationLeading?: ReactNode;
 }) {
+  const virtual = Boolean(virtualization) && !rowExpansion;
+  const scrollRef = useRef<HTMLElement | null>(null);
+  const virtualizer = useVirtualizer({
+    count: virtual ? rows.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => virtualization?.rowHeight ?? 52,
+    overscan: virtualization?.overscan ?? 8,
+    initialRect: { width: 0, height: 600 },
+    enabled: virtual,
+  });
+  const rowHeight = virtualization?.rowHeight ?? 52;
+  const virtualItems = virtual ? virtualizer.getVirtualItems() : [];
+  const waitingForMeasure = virtual && virtualItems.length === 0;
+  const firstVirtual = virtualItems[0];
+  const lastVirtual = virtualItems[virtualItems.length - 1];
+  const virtualTop = waitingForMeasure ? 0 : (firstVirtual?.start ?? 0);
+  const virtualBottom = waitingForMeasure
+    ? Math.max(0, (rows.length - Math.min(rows.length, virtualFallbackRows)) * rowHeight)
+    : lastVirtual
+      ? Math.max(0, virtualizer.getTotalSize() - lastVirtual.end)
+      : 0;
+  const bodyRows = virtual
+    ? waitingForMeasure
+      ? rows.slice(0, virtualFallbackRows).map((row, index) => ({ row, index }))
+      : virtualItems.flatMap((item) => {
+          const row = rows[item.index];
+          return row ? [{ row, index: item.index }] : [];
+        })
+    : rows.map((row, index) => ({ row, index }));
   if (loading && !rows.length)
     return <TableSkeleton caption={caption} columns={columns} extraColumns={selection ? 1 : 0} />;
   if (error && !rows.length) return <ErrorState message={error} onRetry={onRetry} />;
   if (!rows.length)
     return (
-      <EmptyState
-        title={emptyTitle}
-        action={emptyAction ? <div className="table-empty-action">{emptyAction}</div> : undefined}
-      >
-        {emptyDescription}
-      </EmptyState>
+      <>
+        <EmptyState
+          title={emptyTitle}
+          action={emptyAction ? <div className="table-empty-action">{emptyAction}</div> : undefined}
+        >
+          {emptyDescription}
+        </EmptyState>
+        {paginationLeading && <PaginationFrame leading={paginationLeading} />}
+      </>
     );
   return (
     <>
@@ -222,12 +279,13 @@ export function DataTable<T>({
         </div>
       )}
       <section
-        className={`table-scroll table-scroll-card${stickyLastColumn ? " table-sticky-end" : ""}`}
+        ref={scrollRef}
+        className={`table-scroll table-scroll-card${stickyLastColumn ? " table-sticky-end" : ""}${virtual ? " table-virtual-scroll" : ""}`}
         aria-label={caption}
         aria-busy={loading || undefined}
         tabIndex={0}
       >
-        <table>
+        <table aria-rowcount={virtual ? rows.length + 1 : undefined}>
           <caption className={captionHidden ? "visually-hidden" : undefined}>{caption}</caption>
           <thead>
             <tr>
@@ -244,9 +302,14 @@ export function DataTable<T>({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {virtual && virtualTop > 0 && (
+              <tr className="table-virtual-spacer">
+                <td colSpan={columns.length + (selection ? 1 : 0)} style={{ height: virtualTop }} />
+              </tr>
+            )}
+            {bodyRows.map(({ row, index }) => (
               <Fragment key={rowKey(row)}>
-                <tr {...rowAttrs?.(row)}>
+                <tr {...rowAttrs?.(row)} aria-rowindex={virtual ? index + 2 : undefined}>
                   {selection && (
                     <td>
                       <RowSelectCheckbox row={row} rowKey={rowKey} selection={selection} />
@@ -274,11 +337,24 @@ export function DataTable<T>({
                 )}
               </Fragment>
             ))}
+            {virtual && virtualBottom > 0 && (
+              <tr className="table-virtual-spacer">
+                <td
+                  colSpan={columns.length + (selection ? 1 : 0)}
+                  style={{ height: virtualBottom }}
+                />
+              </tr>
+            )}
           </tbody>
         </table>
       </section>
       {(onNext || onPrevious) && (
-        <TablePagination nextCursor={nextCursor} onNext={onNext} onPrevious={onPrevious} />
+        <TablePagination
+          nextCursor={nextCursor}
+          onNext={onNext}
+          onPrevious={onPrevious}
+          leading={paginationLeading}
+        />
       )}
     </>
   );

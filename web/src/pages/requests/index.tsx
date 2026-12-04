@@ -10,6 +10,7 @@ import {
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { MultiSelect } from "../../components/multi-select";
 import { Button, PageTitle } from "../../components/primitives";
+import { Select } from "../../components/select";
 import { modelsApi } from "../../features/models/api";
 import { ManagementTable } from "../../features/models/management-table";
 import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
@@ -46,6 +47,11 @@ const statusOptions = [
   { value: "504", note: "Gateway Timeout" },
 ];
 
+const pageSizeOptions = [50, 100, 200, 500, 1000].map((size) => ({
+  value: String(size),
+  label: `${size} 条`,
+}));
+
 function toggleSelection(values: string[], value: string) {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
 }
@@ -61,6 +67,7 @@ export default function RequestsPage() {
   const [modelQuery, setModelQuery] = useState("");
   const [upstreamQuery, setUpstreamQuery] = useState("");
   const [statusQuery, setStatusQuery] = useState("");
+  const [pageSize, setPageSize] = useState(50);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -81,8 +88,8 @@ export default function RequestsPage() {
     queryFn: ({ signal }) => modelsApi.list(signal),
   });
   const list = useQuery({
-    queryKey: queryKeys.requests({ ...filters, cursor }),
-    queryFn: ({ signal }) => requestsApi.list(filters, cursor, signal),
+    queryKey: queryKeys.requests({ ...filters, cursor, limit: pageSize }),
+    queryFn: ({ signal }) => requestsApi.list(filters, cursor, signal, pageSize),
   });
   const rows = list.isSuccess ? list.data.data : [];
   const modelsList = models.data ?? [];
@@ -116,6 +123,12 @@ export default function RequestsPage() {
     setModelQuery("");
     setUpstreamQuery("");
     setStatusQuery("");
+    setSelectedIds(new Set());
+    setCorrectionOpen(false);
+  }
+  function changePageSize(value: string) {
+    setPageSize(Number(value));
+    setCursors([null]);
     setSelectedIds(new Set());
     setCorrectionOpen(false);
   }
@@ -297,6 +310,7 @@ export default function RequestsPage() {
             )}
           </div>
           <ManagementTable
+            key={`${pageSize}:${cursor ?? "first"}:${rows[0]?.event_id ?? "empty"}`}
             caption={`请求列表 · 第 ${cursors.length} 页`}
             rowLabel={(row) => `请求 ${row.request_id}`}
             dense
@@ -309,6 +323,19 @@ export default function RequestsPage() {
               rowLabel: (row) => `请求 ${row.request_id}`,
               selectAllLabel: "选择本页可更正的请求",
             }}
+            virtualization={{ rowHeight: 52 }}
+            paginationLeading={
+              <div className="flex items-center gap-2 text-xs">
+                <span>每页</span>
+                <Select
+                  label="每页数量"
+                  value={String(pageSize)}
+                  onValueChange={changePageSize}
+                  options={pageSizeOptions}
+                  className="w-28"
+                />
+              </div>
+            }
             columns={[
               ...requestColumns,
               {

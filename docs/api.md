@@ -190,7 +190,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 分页与幂等
 
-- 请求列表和审计列表使用游标：`cursor` + `limit`，返回 `next_cursor`。
+- 请求列表和审计列表使用游标：`cursor` + `limit`，返回 `next_cursor`。请求列表的 `limit` 最多 1000，审计列表最多 200。
 - 管理写操作没有通用 `Idempotency-Key`；部署/切换由状态机和互斥锁保证。
 - 用量摄入以 `event_id` 幂等；同一 `request_id` 允许多条事件。
 - 核心配置以 `revision` 幂等。

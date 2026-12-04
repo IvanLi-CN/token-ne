@@ -56,6 +56,35 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
 }
+.table-virtual-scroll {
+  max-height: min(70vh, 760px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.table-virtual-scroll::before {
+  content: "";
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: block;
+  height: 48px;
+  margin-bottom: -48px;
+  background: var(--card-bg);
+  pointer-events: none;
+}
+.table-virtual-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.table-sticky-end.table-virtual-scroll thead th:last-child {
+  z-index: 4;
+}
+.table-virtual-spacer > td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -227,6 +256,14 @@ th {
 .dialog-content .table-scroll-card th {
   background: transparent;
 }
+.surface-card .table-scroll-card.table-virtual-scroll thead th,
+.dialog-content .table-scroll-card.table-virtual-scroll thead th {
+  background: var(--card-bg);
+}
+.surface-card .table-scroll-card.table-virtual-scroll,
+.dialog-content .table-scroll-card.table-virtual-scroll {
+  border-top-color: var(--card-bg);
+}
 
 .table-expanded-row > td {
   padding: 0;
@@ -262,6 +299,23 @@ th {
 .pagination {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+}
+.pagination-with-leading {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.pagination-leading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.pagination-actions {
+  display: flex;
   gap: 8px;
 }
 @media (max-width: 1279px) {

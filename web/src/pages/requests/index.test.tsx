@@ -69,6 +69,34 @@ it("submits a valid upstream UUID in canonical lowercase", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("requests up to 1000 rows per page", async () => {
+  const fetch = vi.fn((url: string) => {
+    if (url.startsWith("/api/requests"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
+    if (url === "/api/models") return Promise.resolve(response({ data: [] }));
+    return Promise.resolve(response({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  const router = createMemoryRouter([{ path: "/", Component: RequestsPage }], {
+    initialEntries: ["/"],
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("combobox", { name: "每页数量" }));
+  fireEvent.click(await screen.findByRole("option", { name: "1000 条" }));
+  await waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => url.includes("limit=1000"))).toBe(true),
+  );
+});
+
 it("opens a request deep link and removes the parameter on close", async () => {
   const detail = {
     event_id: "event-1",

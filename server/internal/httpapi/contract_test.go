@@ -647,3 +647,19 @@ func TestUsageRequestListAcceptsRepeatedFilters(t *testing.T) {
 		t.Fatalf("statuses = %#v", q.Statuses)
 	}
 }
+
+func TestUsageRequestListAcceptsThousandLimit(t *testing.T) {
+	_, repo, cfg, cookie := testAPI(t)
+	h := NewRouterWithUsage(cfg, repo, metrics.New())
+	w := request(h, cfg, cookie, "GET", "/api/requests?limit=1000", "")
+	if w.Code != 200 {
+		t.Fatalf("request list limit 1000: %d %s", w.Code, w.Body.String())
+	}
+	if repo.requestFilter.Limit != 1001 {
+		t.Fatalf("repo limit = %d, want 1001", repo.requestFilter.Limit)
+	}
+	w = request(h, cfg, cookie, "GET", "/api/requests?limit=1001", "")
+	if w.Code != 400 {
+		t.Fatalf("request list limit 1001: %d %s", w.Code, w.Body.String())
+	}
+}

@@ -51,7 +51,7 @@ function buildModels(now: number, variant: ShareState["data"]): Model[] {
   const rows: Array<[string, string, boolean, Billing]> = [
     ["demo-scene-atlas", "atlas-1", true, usd(3, 15)],
     ["demo-scene-atlas-mini", "atlas-mini-1", true, usd(0.6, 2.4)],
-    ["demo-scene-orion", "orion-2", variant === "full", usd(5, 20)],
+    ["demo-scene-orion", "orion-2", variant !== "sparse", usd(5, 20)],
   ];
   return rows.map(([modelId, upstreamModel, enabled, prices]) => ({
     model_id: modelId,
@@ -692,7 +692,7 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const start = Math.max(midnight, now - 6 * HOUR);
   const span = Math.max(now - start, 5 * MINUTE);
-  const count = variant === "sparse" ? 6 : 24;
+  const count = variant === "sparse" ? 6 : variant === "bulk" ? 1000 : 24;
   const models = ["demo-scene-atlas", "demo-scene-atlas-mini"];
   const upstreams = [fixtureId("upstream", 0), fixtureId("upstream", 1)];
   // 用量事实保留产生终态那次尝试的出站档案，与上游绑定一致。

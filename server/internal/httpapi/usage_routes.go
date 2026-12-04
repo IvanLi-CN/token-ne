@@ -276,7 +276,7 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	limit, err := pageLimit(q.Get("limit"))
+	limit, err := requestPageLimit(q.Get("limit"))
 	if err != nil {
 		usageBadQuery(w, r, err.Error())
 		return

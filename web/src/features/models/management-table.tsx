@@ -75,6 +75,7 @@ export function ManagementTable<T>({ rowLabel, dense = false, ...props }: Manage
           nextCursor={props.nextCursor}
           onNext={props.onNext}
           onPrevious={props.onPrevious}
+          leading={props.paginationLeading}
         />
       )}
     </section>

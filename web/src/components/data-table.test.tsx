@@ -48,4 +48,23 @@ describe("DataTable states", () => {
     expect(screen.getByRole("heading", { name: "还没有记录" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "创建记录" })).toBeTruthy();
   });
+
+  it("windows long virtualized tables", () => {
+    const many = Array.from({ length: 1000 }, (_, index) => ({
+      id: `row-${index}`,
+      name: `Row ${index}`,
+    }));
+    render(
+      <DataTable
+        caption="长表"
+        columns={columns}
+        rows={many}
+        rowKey={(row) => row.id}
+        virtualization={{ rowHeight: 52 }}
+      />,
+    );
+    expect(screen.getByText("Row 0")).toBeTruthy();
+    expect(screen.queryByText("Row 999")).toBeNull();
+    expect(screen.getByRole("table").getAttribute("aria-rowcount")).toBe("1001");
+  });
 });
