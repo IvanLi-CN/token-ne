@@ -79,15 +79,25 @@ export const authRoutes: Route[] = [
     method: "PUT",
     pattern: /^\/settings\/general$/,
     handler: (state, call) => {
-      const body = (call.body ?? {}) as { timezone?: unknown };
-      const result = applyGeneralSettings(state, body.timezone);
+      const body = call.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return failure(400, "malformed_request", "request must be a JSON object");
+      }
+      const timezone = "timezone" in body ? body.timezone : undefined;
+      if (timezone !== undefined && timezone !== null && typeof timezone !== "string") {
+        return failure(400, "malformed_request", "invalid JSON field type", [
+          { path: "timezone", reason: "invalid field type" },
+        ]);
+      }
+      const result = applyGeneralSettings(state, timezone ?? null);
       if (result.reason) {
+        if (result.reason === "required") {
+          return failure(422, "validation_failed", "required field missing", [
+            { path: "timezone", reason: "is required and cannot be null" },
+          ]);
+        }
         return failure(422, "validation_failed", "invalid general settings", [
-          {
-            path: "timezone",
-            reason:
-              result.reason === "required" ? "is required" : "must be an IANA timezone region name",
-          },
+          { path: "timezone", reason: "must be an IANA timezone region name" },
         ]);
       }
       return { response: json(state.generalSettings), label: "保存业务时区" };

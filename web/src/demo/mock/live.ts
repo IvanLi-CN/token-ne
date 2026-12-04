@@ -584,13 +584,11 @@ function zoneDayStart(zone: string, at: number): number {
     Number(wall.get("month")) - 1,
     Number(wall.get("day")),
   );
-  let start = wallMidnight - zoneOffsetMs(zone, at);
-  for (let pass = 0; pass < 3; pass += 1) {
-    const next = wallMidnight - zoneOffsetMs(zone, start);
-    if (next === start) break;
-    start = next;
-  }
-  return start;
+  // One refinement, like Go's time.Date: look the offset up at the wall
+  // midnight, then again at the instant that produces. A fixed-point loop
+  // oscillates when the midnight is skipped or repeated.
+  const guess = wallMidnight - zoneOffsetMs(zone, wallMidnight);
+  return wallMidnight - zoneOffsetMs(zone, guess);
 }
 
 function makeSummary(

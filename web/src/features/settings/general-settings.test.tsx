@@ -35,7 +35,7 @@ describe("general settings", () => {
         );
       }),
     );
-    render(
+    const { container } = render(
       <AppProviders client={createQueryClient()}>
         <GeneralSettingsCard />
       </AppProviders>,
@@ -54,9 +54,11 @@ describe("general settings", () => {
     expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
 
     // Arrow keys move the virtual focus through the open list.
+    const beforeArrow = picker.getAttribute("aria-activedescendant");
     fireEvent.keyDown(picker, { key: "ArrowDown" });
-    const activeId = picker.getAttribute("aria-activedescendant");
-    expect(document.getElementById(activeId as string)?.getAttribute("role")).toBe("option");
+    const afterArrow = picker.getAttribute("aria-activedescendant");
+    expect(afterArrow).not.toBe(beforeArrow);
+    expect(document.getElementById(afterArrow as string)?.getAttribute("role")).toBe("option");
 
     // Typing replaces the selected value and filters the list.
     fireEvent.change(picker, { target: { value: "Asia/Shang" } });
@@ -73,16 +75,20 @@ describe("general settings", () => {
     // Closing with the chevron drops the typed filter.
     fireEvent.change(picker, { target: { value: "Asia" } });
     // The open popover marks the trigger button aria-hidden, so query the DOM.
-    const chevron = document.querySelector(".search-select-chevron");
+    const chevron = container.querySelector(".search-select-chevron");
     if (!(chevron instanceof HTMLButtonElement)) throw new Error("chevron missing");
     fireEvent.pointerDown(chevron, { pointerId: 1, pointerType: "mouse", button: 0 });
     fireEvent.pointerUp(chevron, { pointerId: 1, pointerType: "mouse", button: 0 });
     expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
     expect(picker.getAttribute("aria-expanded")).toBe("false");
 
-    // Escape closes and restores the value too.
-    fireEvent.click(picker);
+    // Typing into a focused but closed field keeps the character, and Escape
+    // then closes and restores the committed value.
+    fireEvent.focusIn(picker);
+    fireEvent.change(picker, { target: { value: "Asia" } });
+    expect((picker as HTMLInputElement).value).toBe("Asia");
     fireEvent.keyDown(picker, { key: "Escape" });
+    expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
     expect(picker.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("listbox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保存业务时区" }));

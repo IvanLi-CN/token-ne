@@ -83,12 +83,19 @@ function ComboBoxField({
   emptyText: string;
 }) {
   const state = useContext(ComboBoxStateContext);
-  const isOpen = state?.isOpen ?? false;
+  const wasOpen = useRef(false);
   useEffect(() => {
-    // A chevron press closes without committing, so drop the typed filter and
-    // show the value that is actually selected.
-    if (state && !isOpen) state.revert();
-  }, [state, isOpen]);
+    // Only a close transition reverts: a chevron press closes without
+    // committing, while a focused field that is still closed must keep typing.
+    if (!state) return;
+    if (state.isOpen) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    state.revert();
+  }, [state]);
   return (
     <>
       <Input

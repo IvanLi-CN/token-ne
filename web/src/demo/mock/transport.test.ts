@@ -138,10 +138,15 @@ describe("demo mock transport", () => {
     // A blank name normalizes to UTC, the same as the API.
     const blank = await put({ timezone: "" });
     const blankPayload = await blank.json();
+    const whitespace = await put({ timezone: "   " });
+    const whitespacePayload = await whitespace.json();
     const saved = await put({ timezone: "Asia/Tokyo" });
     const payload = await saved.json();
     const reloaded = await (await fetch("/api/settings/general")).json();
     const missing = await put({});
+    const missingPayload = await missing.json();
+    const wrongType = await put({ timezone: 123 });
+    const notObject = await put([]);
     const invalid = await put({ timezone: "Mars/Olympus" });
     const offset = await put({ timezone: "+05:30" });
     const invalidPayload = await invalid.json();
@@ -156,6 +161,8 @@ describe("demo mock transport", () => {
       timezone: "UTC",
       effective_source: { timezone: "database" },
     });
+    expect(whitespace.status).toBe(200);
+    expect(whitespacePayload).toEqual(blankPayload);
     expect(saved.status).toBe(200);
     expect(payload).toEqual({
       timezone: "Asia/Tokyo",
@@ -163,6 +170,15 @@ describe("demo mock transport", () => {
     });
     expect(reloaded).toEqual(payload);
     expect(missing.status).toBe(422);
+    expect(missingPayload.error).toMatchObject({
+      code: "validation_failed",
+      message: "required field missing",
+      details: [{ path: "timezone", reason: "is required and cannot be null" }],
+    });
+    // A JSON type error is a malformed request, not a validation rejection.
+    expect(wrongType.status).toBe(400);
+    expect((await wrongType.json()).error.code).toBe("malformed_request");
+    expect(notObject.status).toBe(400);
     expect(invalid.status).toBe(422);
     // Intl accepts numeric offsets; the API does not.
     expect(offset.status).toBe(422);
@@ -171,11 +187,15 @@ describe("demo mock transport", () => {
     ]);
     // A rejected save must leave the stored zone untouched.
     expect(afterFailures).toEqual(payload);
-    expect(state.mutations[0]).toMatchObject({
-      method: "PUT",
-      path: "/api/settings/general",
-      label: "保存业务时区",
-    });
+    // Only the three successful saves are recorded, newest first.
+    expect(state.mutations).toHaveLength(3);
+    for (const mutation of state.mutations) {
+      expect(mutation).toMatchObject({
+        method: "PUT",
+        path: "/api/settings/general",
+        label: "保存业务时区",
+      });
+    }
   });
 
   it("rejects feature writes outside the registered control schema", async () => {

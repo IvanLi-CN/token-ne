@@ -140,6 +140,48 @@ describe("demo live channel", () => {
     });
   });
 
+  it("resolves a repeated local midnight like the API", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
+    const runtime = createDemoRuntime("live", "active");
+    runtime.state.generalSettings = {
+      timezone: "America/Havana",
+      effective_source: { timezone: "database" },
+    };
+    const { frames, handle } = collect(runtime, [
+      { name: "live.summary", params: { range: "today" } },
+    ]);
+    vi.advanceTimersByTime(50);
+    const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
+      window: { from: string };
+    };
+    handle.close();
+    // Havana repeats 00:00 on Nov 1; the API picks the first midnight.
+    expect(summary.window.from).toBe("2026-11-01T04:00:00.000Z");
+  });
+
+  it("keeps a non-empty window when the previous midnight repeats", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
+    const runtime = createDemoRuntime("live", "active");
+    runtime.state.generalSettings = {
+      timezone: "America/Havana",
+      effective_source: { timezone: "database" },
+    };
+    const { frames, handle } = collect(runtime, [
+      { name: "live.summary", params: { range: "yesterday" } },
+    ]);
+    vi.advanceTimersByTime(50);
+    const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
+      window: { from: string; to: string };
+    };
+    handle.close();
+    expect(summary.window).toEqual({
+      from: "2026-10-31T04:00:00.000Z",
+      to: "2026-11-01T04:00:00.000Z",
+    });
+  });
+
   it("fails closed for topics the preset does not cover", () => {
     vi.useFakeTimers();
     const runtime = createDemoRuntime("live", "topic-unavailable");
