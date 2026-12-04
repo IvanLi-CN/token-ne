@@ -70,10 +70,33 @@ describe("general settings", () => {
     expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
     expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
     fireEvent.keyDown(picker, { key: "Escape" });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("listbox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保存业务时区" }));
 
     await waitFor(() => expect(saved).toEqual({ timezone: "Asia/Shanghai" }));
     expect(await screen.findByText(/已保存业务时区/)).toBeTruthy();
     expect(screen.getByText("数据库")).toBeTruthy();
+  });
+
+  it("keeps an effective zone the browser's canonical list omits", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation((url: string) =>
+          url === "/api/settings/general"
+            ? Promise.resolve(
+                response({ timezone: "US/Pacific", effective_source: { timezone: "environment" } }),
+              )
+            : Promise.resolve(response({}, 404)),
+        ),
+    );
+    render(
+      <AppProviders client={createQueryClient()}>
+        <GeneralSettingsCard />
+      </AppProviders>,
+    );
+    expect(await screen.findByDisplayValue("US/Pacific")).toBeTruthy();
   });
 });

@@ -74,6 +74,48 @@ describe("demo live channel", () => {
     expect(summary.window.from).toBe("2026-12-03T15:00:00.000Z");
   });
 
+  it("floors a DST day at the local midnight", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-08T12:00:00Z"));
+    const runtime = createDemoRuntime("live", "active");
+    runtime.state.generalSettings = {
+      timezone: "America/New_York",
+      effective_source: { timezone: "database" },
+    };
+    const { frames, handle } = collect(runtime, [
+      { name: "live.summary", params: { range: "today" } },
+    ]);
+    vi.advanceTimersByTime(50);
+    const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
+      window: { from: string };
+    };
+    handle.close();
+    // The day starts in EST; the offset at midday (EDT) would give 04:00Z.
+    expect(summary.window.from).toBe("2026-03-08T05:00:00.000Z");
+  });
+
+  it("starts yesterday at the previous local midnight across a DST change", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-09T12:00:00Z"));
+    const runtime = createDemoRuntime("live", "active");
+    runtime.state.generalSettings = {
+      timezone: "America/New_York",
+      effective_source: { timezone: "database" },
+    };
+    const { frames, handle } = collect(runtime, [
+      { name: "live.summary", params: { range: "yesterday" } },
+    ]);
+    vi.advanceTimersByTime(50);
+    const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
+      window: { from: string; to: string };
+    };
+    handle.close();
+    expect(summary.window).toEqual({
+      from: "2026-03-08T05:00:00.000Z",
+      to: "2026-03-09T04:00:00.000Z",
+    });
+  });
+
   it("fails closed for topics the preset does not cover", () => {
     vi.useFakeTimers();
     const runtime = createDemoRuntime("live", "topic-unavailable");

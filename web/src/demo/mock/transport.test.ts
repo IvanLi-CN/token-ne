@@ -140,6 +140,7 @@ describe("demo mock transport", () => {
     const reloaded = await (await fetch("/api/settings/general")).json();
     const missing = await put({});
     const invalid = await put({ timezone: "Mars/Olympus" });
+    const offset = await put({ timezone: "+05:30" });
     const invalidPayload = await invalid.json();
     restore();
     expect(before).toEqual({
@@ -154,6 +155,8 @@ describe("demo mock transport", () => {
     expect(reloaded).toEqual(payload);
     expect(missing.status).toBe(422);
     expect(invalid.status).toBe(422);
+    // Intl accepts numeric offsets; the API does not.
+    expect(offset.status).toBe(422);
     expect(invalidPayload.error.details).toEqual([
       { path: "timezone", reason: "must be an IANA timezone region name" },
     ]);

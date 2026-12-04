@@ -823,6 +823,9 @@ export function applyGeneralSettings(
 ): { reason?: "required" | "invalid" } {
   const name = typeof raw === "string" ? raw.trim() : "";
   if (!name) return { reason: "required" };
+  // Intl also accepts numeric offsets such as `+05:30`; the API only takes IANA
+  // region names, so reject those here instead of answering 200.
+  if (/^[+-]/.test(name)) return { reason: "invalid" };
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: name });
   } catch {

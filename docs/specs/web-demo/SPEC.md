@@ -183,7 +183,7 @@
 
 ![保存业务时区后：生效来源变为数据库，卡片显示已保存业务时区 Asia/Tokyo（UTC+9），保存按钮回到禁用态](./assets/settings-general-saved.png)
 
-![打开业务时区选择器：输入框保留当前值 Asia/Shanghai 并默认全选，列表滚到当前值；按 ↓ 后高亮移到下一项（React Aria 的虚拟焦点），勾选仍在已保存值上](./assets/settings-general-open.png)
+![打开业务时区选择器：输入框保留当前值 Asia/Shanghai 并默认全选，列表滚到当前值；按 ↓ 后高亮移到下一项 Asia/Singapore（React Aria 的虚拟焦点），勾选仍在已保存值上](./assets/settings-general-open.png)
 
 ## Related ADRs
 

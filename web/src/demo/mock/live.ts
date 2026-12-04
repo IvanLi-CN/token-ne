@@ -510,6 +510,19 @@ function zoneOffsetMs(zone: string, at: number): number {
   return sign * (Number(match[2]) * 60 + Number(match[3])) * 60_000;
 }
 
+/** Start of the local day containing `at`, settled on the offset at the boundary. */
+function zoneDayStart(zone: string, at: number): number {
+  let offset = zoneOffsetMs(zone, at);
+  let start = Math.floor((at + offset) / DAY) * DAY - offset;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const boundary = zoneOffsetMs(zone, start);
+    if (boundary === offset) break;
+    offset = boundary;
+    start = Math.floor((at + offset) / DAY) * DAY - offset;
+  }
+  return start;
+}
+
 function makeSummary(
   range: string,
   now: number,
@@ -520,17 +533,15 @@ function makeSummary(
 ): LiveSummaryPayload {
   const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
   const requests = empty ? 0 : Math.round(1_840 * scale);
-  // Floor the day in the operator's business zone, then shift back.
-  const offset = zoneOffsetMs(timezone, now);
-  const local = new Date(now + offset);
-  local.setUTCHours(0, 0, 0, 0);
-  const day = new Date(local.getTime() - offset);
+  // Floor the day in the operator's business zone. The offset at the boundary
+  // can differ from the one at `now` on a DST day, so settle it on the floor.
+  const day = zoneDayStart(timezone, now);
   const window =
     range === "yesterday"
-      ? { from: iso(day.getTime() - DAY), to: iso(day.getTime()) }
+      ? { from: iso(zoneDayStart(timezone, day - 1)), to: iso(day) }
       : range === "24h"
         ? { from: iso(now - DAY), to: iso(now) }
-        : { from: iso(day.getTime()), to: iso(now) };
+        : { from: iso(day), to: iso(now) };
   const success = empty ? 0 : Math.round(requests * 0.956);
   const failure = requests - success;
   const tokens = empty ? 0 : Math.round(requests * 1_240);

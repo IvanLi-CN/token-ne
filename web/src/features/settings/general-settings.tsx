@@ -49,7 +49,13 @@ export function GeneralSettingsCard() {
     );
   }
   const source = settings.data.effective_source.timezone ?? "default";
-  const options = timezoneOptions().map((zone) => ({
+  // The stored zone can be an IANA alias the browser's canonical list omits
+  // (for example `US/Pacific`, or `Etc/UTC` from the container's TZ), so keep
+  // the effective value selectable instead of rendering an empty field.
+  const zones = [...new Set([settings.data.timezone, ...timezoneOptions()])].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const options = zones.map((zone) => ({
     value: zone,
     label: zone,
     note: zoneOffsetLabel(zone),
