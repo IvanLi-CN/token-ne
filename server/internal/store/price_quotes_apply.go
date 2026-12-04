@@ -269,7 +269,7 @@ func lockModel(ctx context.Context, tx pgx.Tx, modelID string) error {
 
 func lockCapability(ctx context.Context, tx pgx.Tx, modelID, upstreamID string) error {
 	var one int
-	err := tx.QueryRow(ctx, "select 1 from upstream_models where model_id=$1 and upstream_id=$2 for update", modelID, upstreamID).Scan(&one)
+	err := tx.QueryRow(ctx, "select 1 from upstream_models where model_id=$1 and upstream_id=$2 and archived_at is null for update", modelID, upstreamID).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrQuoteNotApplicable
 	}
@@ -598,7 +598,7 @@ select um.model_id,um.upstream_id::text,um.upstream_model_id,um.catalog_model_id
        (select current_version from price_timelines t where t.model_id=um.model_id and t.upstream_id=um.upstream_id)
 from upstream_models um
 left join model_prices mp on mp.model_id=um.model_id and mp.upstream_id=um.upstream_id
-where exists(select 1 from models m where m.model_id=um.model_id and m.archived_at is null)
+where um.archived_at is null and exists(select 1 from models m where m.model_id=um.model_id and m.archived_at is null)
 order by um.model_id,um.upstream_id`)
 	if err != nil {
 		return nil, normalize(err)
@@ -656,7 +656,7 @@ select mp.model_id,mp.upstream_id::text,mp.price_revision_id::text,mp.input_usd_
        mp.tiers::text,mp.locked,mp.updated_at
 from model_prices mp
 where not exists (
-  select 1 from upstream_models um where um.model_id=mp.model_id and um.upstream_id=mp.upstream_id
+  select 1 from upstream_models um where um.model_id=mp.model_id and um.upstream_id=mp.upstream_id and um.archived_at is null
 )
 and exists(select 1 from models m where m.model_id=mp.model_id and m.archived_at is null)
 order by mp.model_id,mp.upstream_id`)

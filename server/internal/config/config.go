@@ -222,6 +222,18 @@ func LoadForAuthCLI() (Config, error) {
 	return c, nil
 }
 
+// LoadForAdminCLI loads only the database URL for administrator lifecycle and
+// retention commands. Credentials, session secrets and OIDC settings are not
+// required: break-glass recovery must work with a broken authentication
+// environment, and retention is a database-only operation.
+func LoadForAdminCLI() (Config, error) {
+	c := Config{DatabaseURL: os.Getenv("DATABASE_URL")}
+	if strings.TrimSpace(c.DatabaseURL) == "" {
+		return c, errors.New("DATABASE_URL is required")
+	}
+	return c, nil
+}
+
 func (c Config) Validate() error {
 	for _, a := range []string{c.HTTPListen, c.MetricsListen} {
 		_, port, e := net.SplitHostPort(a)

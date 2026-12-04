@@ -18,7 +18,8 @@
 - **Disable**（停用）：`enabled=false`，停止实体参与 live 行为；不是 **Archive** 或 **Retire**。
 - **Immutable price history**（不可变价格历史）：`price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments` 的只追加、不可删除集合。
 - Columns: 可归档实体统一 `archived_at timestamptz`、`archived_by text`、`archive_reason text`；可退役实体统一 `retired_at timestamptz`、`retired_by text`、`retire_reason text`。原因字段可选，不参与唯一性、引用或恢复判断。
-- Interfaces: 对提供独立 HTTP 资源的实体，`DELETE /api/{entity}/{id}` 表示 Archive 或 Retire，`POST /api/{entity}/{id}/archive`、`/restore`、`/purge` 提供显式动作和 reason body；`upstream_models` 通过 upstream 编辑接口归档/revive，`admin_users` 通过 `api auth admin archive|restore|purge <username>` CLI。`GET /api/upstreams?state=active|archived|all`；`GET /api/upstreams/{id}?include_archived=true`；`/upstreams/trash` 页面。
+- Interfaces: 对提供独立 HTTP 资源的实体，`DELETE /api/{entity}/{id}` 表示 Archive 或 Retire，`POST /api/{entity}/{id}/archive`、`/restore`、`/purge` 提供显式动作和 reason body；`upstream_models` 通过 upstream 编辑接口归档/revive，`admin_users` 通过 `api auth admin archive|restore|purge <username> --confirm <username> [--reason TEXT]` CLI。`GET /api/upstreams?state=active|archived|all`；`GET /api/upstreams/{id}?include_archived=true`；`/upstreams/trash` 页面。
+
 
 ## Requirements
 
@@ -74,7 +75,8 @@
 - `downstream_api_keys`: Archive MUST 保留 affinity；`key_sha256` MUST 保持占用；core snapshot、认证和列表 MUST 排除归档 key；Restore MUST NOT 恢复已删除的 affinity 行，归档期间保留的 affinity 行原样恢复。
 - `model_route_rules`: Archive MUST 使用 partial unique `(scope, position) where archived_at is null`；Restore MUST 回到原 position，位置被占用 MUST 返回 `409`，不得自动追加；target model/upstream 必须活跃，否则 `409`。
 - `upstream_models`: 只做内部归档/revive-by-PK，不提供独立回收站；Restore MUST 要求 upstream 与 model 都活跃，否则 `409`；replace-set MUST tombstone 移除项并在重新添加时 revive。
-- `admin_users`: Archive MUST 递增 `session_version`、撤销该 admin 的 system keys、保留 OIDC identities、使未完成 auth flows 失效；MUST 禁止归档最后一个活跃 admin；Restore MUST 不恢复已撤销的 system keys。第一版 MUST 通过 `api auth admin archive|restore|purge <username>` CLI 操作，MUST NOT 新增 `/api/admin-users` CRUD 或 Web 管理页；purge MUST 要求显式确认。
+- `admin_users`: Archive MUST 递增 `session_version`、撤销该 admin 的 system keys、保留 OIDC identities、使未完成 auth flows 失效；MUST 禁止归档最后一个活跃 admin；Restore MUST 不恢复已撤销的 system keys。第一版 MUST 通过 `api auth admin archive|restore|purge <username> --confirm <username> [--reason TEXT]` CLI 操作，`--confirm` MUST 与 `<username>` 完全一致并在任何数据库变更前校验；MUST NOT 新增 `/api/admin-users` CRUD 或 Web 管理页；actor 固定为 `cli`，审计 action 为 `admin.archive|admin.restore|admin.purge`。
+
 - Inputs: 归档/恢复请求、实体关系、认证状态。
 - Outputs: 归档/恢复后的实体、快照/认证排除、可解释的 `409`。
 
@@ -117,7 +119,9 @@
 ### REQ-ARC-010 Operational retention
 
 - `PruneUsage` 与 `PruneAudit` MUST 有明确调度或外部 cron 契约；MUST NOT 依赖隐式启动清理。
-- `core_instances` 的 `state='pruned'` 行、`usage_import_batches`、`price_sync_runs` MUST 明确保留期或永久保留；MUST NOT 与实体 Archive/Retire 混用自动清理。
+- `api retention prune [--batch N] [--max-batches N]` MUST 是唯一的运维删除入口：只打开数据库，按有界批量调用 `PruneUsage` 与 `PruneAudit`，循环到两者均返回 0 或达到 `--max-batches`，并输出计数；API 进程 MUST NOT 在启动或后台隐式执行删除。
+- 部署 MUST 通过外部 cron 调用该命令，例如 `*/10 * * * * /app/api retention prune`；仓库不内置隐式定时器。
+- `core_instances` 的 `state='pruned'` 行、`usage_import_batches`、`price_sync_runs` MUST 永久保留，MUST NOT 添加自动删除；MUST NOT 与实体 Archive/Retire 混用自动清理。
 - 已归档/已退役实体 MUST NOT 自动 Purge；只有管理员显式操作。
 - 价格历史 MUST 永久保留；usage/audit 保留期独立于实体生命周期。
 - Inputs: 调度器、保留期配置。

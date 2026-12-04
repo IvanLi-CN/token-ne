@@ -390,7 +390,7 @@ limit 1`, upstreamID))
 select c.upstream_id::text,c.upstream_model_id,c.object,c.owned_by,c.provider_created,
        c.first_seen_at,c.last_seen_at,c.current_in_latest_sync,c.stale_since is not null,um.model_id
 from upstream_model_catalog c
-left join upstream_models um on um.upstream_id=c.upstream_id and um.catalog_model_id=c.upstream_model_id
+left join upstream_models um on um.upstream_id=c.upstream_id and um.catalog_model_id=c.upstream_model_id and um.archived_at is null
 where c.upstream_id=$1
 order by c.upstream_model_id`, upstreamID)
 	if e != nil {
@@ -445,7 +445,7 @@ select exists(select 1 from upstream_model_catalog where upstream_id=$1 and upst
 
 	var boundTo *string
 	e = tx.QueryRow(ctx, `
-select model_id from upstream_models where upstream_id=$1 and catalog_model_id=$2`,
+select model_id from upstream_models where upstream_id=$1 and catalog_model_id=$2 and archived_at is null`,
 		upstreamID, in.UpstreamModelID).Scan(&boundTo)
 	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		return out, normalize(e)
@@ -467,10 +467,16 @@ select model_id from upstream_models where upstream_id=$1 and catalog_model_id=$
 		if _, err := createModelRow(ctx, tx, Model{ID: in.ModelID, Enabled: false, Kind: "chat"}, Billing{}, "manual", nil, false, time.Now().UTC()); err != nil {
 			return out, err
 		}
+		var capabilityExists bool
+		if e = tx.QueryRow(ctx, `
+select exists(select 1 from upstream_models where upstream_id=$1 and model_id=$2)`,
+			upstreamID, in.ModelID).Scan(&capabilityExists); e != nil {
+			return out, normalize(e)
+		}
 		if err := insertCatalogCapability(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); err != nil {
 			return out, err
 		}
-		out.CapabilityCreated = true
+		out.CapabilityCreated = !capabilityExists
 
 	case CatalogImportBindExisting:
 		var modelExists bool
@@ -481,20 +487,28 @@ select model_id from upstream_models where upstream_id=$1 and catalog_model_id=$
 			return out, ErrNotFound
 		}
 		var capabilityCatalog *string
+		var archived bool
 		e = tx.QueryRow(ctx, `
-select catalog_model_id from upstream_models where upstream_id=$1 and model_id=$2 for update`,
-			upstreamID, in.ModelID).Scan(&capabilityCatalog)
+select catalog_model_id,archived_at is not null from upstream_models where upstream_id=$1 and model_id=$2 for update`,
+			upstreamID, in.ModelID).Scan(&capabilityCatalog, &archived)
 		switch {
 		case e == nil:
-			if capabilityCatalog != nil && *capabilityCatalog != in.UpstreamModelID {
+			if !archived && capabilityCatalog != nil && *capabilityCatalog != in.UpstreamModelID {
 				return out, ErrCatalogBindingConflict
 			}
-			if capabilityCatalog != nil {
+			if !archived && capabilityCatalog != nil {
 				out.CapabilitiesRevision = revision
 				return s.finishCatalogImport(ctx, tx, upstreamID, in, a, out)
 			}
+			if e = releaseArchivedCatalogClaim(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); e != nil {
+				return out, e
+			}
 			if _, e = tx.Exec(ctx, `
-update upstream_models set catalog_model_id=$3, updated_at=now()
+update upstream_models
+set catalog_model_id=$3,
+    archived_at=null,archived_by=null,archive_reason=null,
+    enabled=case when archived_at is not null then false else enabled end,
+    updated_at=now()
 where upstream_id=$1 and model_id=$2`, upstreamID, in.ModelID, in.UpstreamModelID); e != nil {
 				return out, normalize(e)
 			}
@@ -518,13 +532,11 @@ where id=$1 returning capabilities_revision`, upstreamID).Scan(&out.Capabilities
 	return s.finishCatalogImport(ctx, tx, upstreamID, in, a, out)
 }
 
-// insertCatalogCapability creates the phase-one default for a new binding:
-// disabled, and carrying the raw catalog ID as the upstream model ID.
+// insertCatalogCapability attaches the phase-one default for a binding:
+// disabled, carrying the raw catalog ID as the upstream model ID, and reviving
+// a tombstoned row for the same model instead of inserting a duplicate.
 func insertCatalogCapability(ctx context.Context, tx pgx.Tx, upstreamID, modelID, upstreamModelID string) error {
-	_, e := tx.Exec(ctx, `
-insert into upstream_models(upstream_id,model_id,upstream_model_id,enabled,catalog_model_id)
-values($1,$2,$3,false,$3)`, upstreamID, modelID, upstreamModelID)
-	return normalize(e)
+	return upsertLiveBinding(ctx, tx, upstreamID, modelID, upstreamModelID, false, &upstreamModelID)
 }
 
 func (s *Store) finishCatalogImport(ctx context.Context, tx pgx.Tx, upstreamID string, in CatalogImport, a Audit, out CatalogImportResult) (CatalogImportResult, error) {
@@ -604,30 +616,9 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 		}
 		// The editor lists one row per system model, so that pair is the identity
 		// to retain: renaming an upstream model keeps the catalog link and the
-		// creation time. Removed bindings go first, then the survivors are
-		// detached from their old names so a rename or a swap between two rows
-		// never trips the (upstream_id, upstream_model_id) primary key.
-		ids := make([]string, 0, len(models))
-		for _, c := range models {
-			ids = append(ids, c.ModelID)
-		}
-		if _, err = tx.Exec(ctx, "delete from upstream_models where upstream_id=$1 and not (model_id = any($2::text[]))", u.ID, ids); err != nil {
-			return normalize(err)
-		}
-		if _, err = tx.Exec(ctx, "update upstream_models set upstream_model_id='pending:'||gen_random_uuid()::text where upstream_id=$1", u.ID); err != nil {
-			return normalize(err)
-		}
-		for _, c := range models {
-			if _, err = tx.Exec(ctx, `
-insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
-values($1,$2,$3,$4)
-on conflict (upstream_id,model_id) do update
-set upstream_model_id=excluded.upstream_model_id,enabled=excluded.enabled,updated_at=now()`,
-				u.ID, c.UpstreamModelID, c.ModelID, c.Enabled); err != nil {
-				return normalize(err)
-			}
-		}
-		return nil
+		// creation time. Removed bindings are tombstoned, survivors are detached
+		// from their old names, and re-added models revive their old row.
+		return replaceUpstreamBindings(ctx, tx, u.ID, models, a.Actor)
 	})
 	u.Models = models
 	return u, revision, e

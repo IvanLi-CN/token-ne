@@ -28,6 +28,11 @@ type Admin struct {
 	Username       string `json:"username"`
 	PasswordHash   string `json:"-"`
 	SessionVersion int    `json:"-"`
+	// Archive keeps the administrator row and its OIDC identity recoverable.
+	// ArchivedAt is null for every live administrator.
+	ArchivedAt    *time.Time `json:"-"`
+	ArchivedBy    *string    `json:"-"`
+	ArchiveReason *string    `json:"-"`
 }
 type Billing struct {
 	Input         *float64    `json:"input_usd_per_mtok"`

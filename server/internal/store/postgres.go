@@ -79,7 +79,7 @@ func (s *Store) Bootstrap(ctx context.Context, username, password string) error 
 		return e
 	}
 	var count int
-	if e = tx.QueryRow(ctx, "select count(*) from admin_users").Scan(&count); e != nil {
+	if e = tx.QueryRow(ctx, "select count(*) from admin_users where archived_at is null").Scan(&count); e != nil {
 		return e
 	}
 	if count == 0 {
@@ -114,17 +114,7 @@ func normalize(e error) error {
 	}
 	return e
 }
-func (s *Store) admin(ctx context.Context, query, arg string) (Admin, error) {
-	var a Admin
-	e := s.Pool.QueryRow(ctx, query, arg).Scan(&a.ID, &a.Username, &a.PasswordHash, &a.SessionVersion)
-	return a, normalize(e)
-}
-func (s *Store) AdminByUsername(ctx context.Context, v string) (Admin, error) {
-	return s.admin(ctx, "select id::text,username,password_hash,session_version from admin_users where username=$1", v)
-}
-func (s *Store) AdminByID(ctx context.Context, v string) (Admin, error) {
-	return s.admin(ctx, "select id::text,username,password_hash,session_version from admin_users where id=$1", v)
-}
+
 func writeAudit(ctx context.Context, tx pgx.Tx, a Audit) error {
 	if a.ID == "" {
 		a.ID = uuid.NewString()
@@ -372,7 +362,7 @@ func deletionReferences(ctx context.Context, tx pgx.Tx, kind, id string) ([]Refe
 	switch kind {
 	case "model":
 		query = `select distinct kind,id,upstream_model_id,prompt_cache_key from (
- select 'capability' as kind, upstream_id::text as id, upstream_model_id, '' as prompt_cache_key from upstream_models where model_id=$1
+ select 'capability' as kind, upstream_id::text as id, upstream_model_id, '' as prompt_cache_key from upstream_models where model_id=$1 and archived_at is null
  union all select 'route_rule', id::text, '', '' from model_route_rules where target_model_id=$1
  union all select 'price_override', upstream_id::text, '', '' from model_prices where model_id=$1
 ) r order by kind,id`

@@ -32,7 +32,7 @@ type rowQuerier interface {
 }
 
 func capabilitiesFor(ctx context.Context, q rowQuerier, id string) ([]Capability, error) {
-	rows, e := q.Query(ctx, "select upstream_model_id,model_id,enabled from upstream_models where upstream_id=$1 order by upstream_model_id", id)
+	rows, e := q.Query(ctx, "select upstream_model_id,model_id,enabled from upstream_models where upstream_id=$1 and archived_at is null order by upstream_model_id", id)
 	if e != nil {
 		return nil, e
 	}
@@ -176,15 +176,7 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, "delete from upstream_models where upstream_id=$1", u.ID); err != nil {
-			return err
-		}
-		for _, c := range models {
-			if _, err = tx.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,$2,$3,$4)", u.ID, c.UpstreamModelID, c.ModelID, c.Enabled); err != nil {
-				return err
-			}
-		}
-		return nil
+		return replaceUpstreamBindings(ctx, tx, u.ID, models, a.Actor)
 	})
 	u.Models = models
 	return u, e

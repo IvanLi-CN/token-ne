@@ -142,7 +142,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
   'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models where archived_at is null),
 	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,'wire_protocol',wire_protocol,
   'cipher',encode(api_key_ciphertext,'base64'),'nonce',encode(api_key_nonce,'base64')) order by id),'[]') from upstreams where archived_at is null),
- (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id,'enabled',m.enabled) order by m.upstream_id,m.upstream_model_id),'[]') from upstream_models m join upstreams u on u.id=m.upstream_id join models lm on lm.model_id=m.model_id and lm.archived_at is null where u.archived_at is null)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
+ (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id,'enabled',m.enabled) order by m.upstream_id,m.upstream_model_id),'[]') from upstream_models m join upstreams u on u.id=m.upstream_id join models lm on lm.model_id=m.model_id and lm.archived_at is null where u.archived_at is null and m.archived_at is null)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
 	if e != nil {
 		return Snapshot{}, e
 	}

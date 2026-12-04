@@ -30,7 +30,7 @@ func TestSnapshotExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
 
 	suffix := uuid.NewString()[:8]
 	instance, versionID, upstreamID := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	activeModel, archivedModel := "snap-active-"+suffix, "snap-archived-"+suffix
+	activeModel, archivedModel, bindingModel := "snap-active-"+suffix, "snap-archived-"+suffix, "snap-binding-"+suffix
 	activeKey, archivedKey := uuid.NewString(), uuid.NewString()
 	activeRoute, archivedRoute := uuid.NewString(), uuid.NewString()
 	audit := func(action, kind, id string) store.Audit {
@@ -43,14 +43,14 @@ func TestSnapshotExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
 			sql  string
 			args []any
 		}{
-			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel, activeKey, archivedKey, activeRoute, archivedRoute, upstreamID}}},
+			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel, bindingModel, activeKey, archivedKey, activeRoute, archivedRoute, upstreamID}}},
 			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
 			{"delete from model_route_rules where id=any($1::text[]::uuid[])", []any{[]string{activeRoute, archivedRoute}}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
-			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel, bindingModel}}},
+			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel, bindingModel}}},
+			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel, bindingModel}}},
+			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel, bindingModel}}},
+			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel, bindingModel}}},
 			{"delete from downstream_api_keys where id=any($1::text[]::uuid[])", []any{[]string{activeKey, archivedKey}}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 			{"delete from system_state where key in ('core_config_generation','core_config_generation:'||$1)", []any{instance}},
@@ -83,13 +83,17 @@ values($1,$2,'https://snap.example.test',$3,$4,'hint')`, upstreamID, "snap-upstr
 
 	input, output := 1.0, 2.0
 	billing := store.Billing{Input: &input, Output: &output}
-	for _, id := range []string{activeModel, archivedModel} {
+	for _, id := range []string{activeModel, archivedModel, bindingModel} {
 		if _, err := repo.SaveModel(ctx, store.Model{ID: id, Enabled: true, Kind: "chat", Billing: billing}, true, audit("model.create", "model", id)); err != nil {
 			t.Fatalf("create model %s: %v", id, err)
 		}
 	}
 	if _, err := repo.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
 values($1,$2,$3,true),($1,$4,$5,true)`, upstreamID, "snap-active-cap-"+suffix, activeModel, "snap-archived-cap-"+suffix, archivedModel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled,archived_at,archived_by,archive_reason)
+values($1,$2,$3,true,now(),'tester','removed from upstream editor')`, upstreamID, "snap-binding-cap-"+suffix, bindingModel); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{activeKey, archivedKey} {
@@ -160,5 +164,8 @@ values($1,$2,$3,true),($1,$4,$5,true)`, upstreamID, "snap-active-cap-"+suffix, a
 	}
 	if !capabilities[activeModel] || capabilities[archivedModel] {
 		t.Fatalf("snapshot capabilities = %v, want only %s", capabilities, activeModel)
+	}
+	if capabilities[bindingModel] {
+		t.Fatalf("archived binding survived the snapshot: %v", capabilities)
 	}
 }

@@ -128,6 +128,12 @@ func (s *Store) PurgeModel(ctx context.Context, id string, reason *string, a Aud
 		if len(refs) > 0 {
 			return &ReferenceConflict{Refs: refs}
 		}
+		// Archived bindings are tombstones owned by the model, not live
+		// references: they leave with the model. A live binding still blocks
+		// above, and a concurrent one trips the foreign key as a 409.
+		if _, e = tx.Exec(ctx, "delete from upstream_models where model_id=$1 and archived_at is not null", id); e != nil {
+			return e
+		}
 		if _, e = tx.Exec(ctx, "delete from conversation_affinity_bindings where resolved_model_id=$1", id); e != nil {
 			return e
 		}

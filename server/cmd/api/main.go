@@ -32,8 +32,15 @@ import (
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "auth" {
-		if err := authLocalLogin(os.Args[2:]); err != nil {
+		if err := authCommand(os.Args[2:]); err != nil {
 			slog.Error("authentication command failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "retention" {
+		if err := retentionCommand(os.Args[2:]); err != nil {
+			slog.Error("retention command failed", "error", err)
 			os.Exit(1)
 		}
 		return

@@ -4,7 +4,7 @@
 
 ## Status
 
-PR1 价格历史 guard、PR2 upstream 归档与回收站、PR3 models/keys 归档、PR4 egress/subscriptions 退役与 routes 归档已实现；bindings/admin 与保留期尚未开始。
+PR1 价格历史 guard、PR2 upstream 归档与回收站、PR3 models/keys 归档、PR4 egress/subscriptions 退役与 routes 归档、PR5 bindings/admin 生命周期与显式保留期已实现；archive-and-retention 主题完成。PR5 不新增 HTTP 端点，OpenAPI 保持 4.0.0。
 
 ## Planned Slices
 
@@ -12,14 +12,19 @@ PR1 价格历史 guard、PR2 upstream 归档与回收站、PR3 models/keys 归�
 2. Upstream 归档：已完成。`00034_upstream_archive.sql`、archive/restore/purge store、live 过滤、回收站 API 与计数投影、`/upstreams/trash` UI、OpenAPI 4.0.0。
 3. Models 与 downstream keys 归档：已完成。`00035_model_key_archive.sql`、archive/restore/purge、archived model revive + 新 timeline version、snapshot/auth/usage/recalc/affinity 过滤、OpenAPI。
 4. Egress 与 subscriptions 退役、routes 归档：已完成。`00036_egress_route_lifecycle.sql` 新增 `retired_at/by/reason` 与 `archived_at/by/reason`，以 partial unique 替换 route position 唯一索引；store/HTTP 实现 retire/purge、archive/restore/purge、端口释放、`node_key` 保留、refresh 跳过、原位置恢复冲突与 live 过滤；Web 改用退役/归档措辞，OpenAPI 4.0.0。
-5. `upstream_models`、`admin_users` 归档；运维保留期与文档收口。
+5. Bindings、admin 与保留期：已完成。`00037_binding_admin_lifecycle.sql` 为 `upstream_models` 与 `admin_users` 增加 nullable archive 列和 partial index，不放松 PK/unique；upstream 编辑器以 tombstone/revive 替换删除，catalog import 会 revive 归档 binding；admin 通过 `api auth admin archive|restore|purge <username> --confirm <username> [--reason TEXT]` 操作，archive 递增 `session_version`、撤销 system keys、失效未完成 auth flows、保留 OIDC，purge 清理 `auth_settings.updated_by` 与自有子表；`api retention prune [--batch N] [--max-batches N]` 提供显式有界删除入口，调度由外部 cron 负责。
 
 ## Current Gaps
 
-- `upstream_models`、`admin_users` 归档与保留期尚未实现。
 - `usage_events.price_revision_id` 仍是 `NOT VALID`，需要在维护窗口执行 `VALIDATE CONSTRAINT`。
-- `PruneUsage`/`PruneAudit` 在本仓库没有调用点。
-- `core_instances` pruned 行、`usage_import_batches`、`price_sync_runs` 的保留期未定义实现。
+- 仓库不包含实际 cron 配置；部署必须按下方 Retention 契约配置外部调度。
+
+## Retention
+
+- `api retention prune [--batch N] [--max-batches N]` 只打开数据库，按有界批量调用 `PruneUsage` 与 `PruneAudit`，循环到两者均返回 0 或达到 `--max-batches`，并输出计数。
+- 外部 cron 契约示例：`*/10 * * * * /app/api retention prune`。API 进程不在启动或后台隐式删除。
+- `PruneUsage` 只删除 `source='gateway'` 的 usage；`PruneAudit` 只删除 audit。`core_instances` `state='pruned'` 行、`usage_import_batches`、`price_sync_runs` 永久保留，不提供自动删除。
+- 已归档/已退役实体不会自动 purge；价格历史永久保留。
 
 ## Evidence
 
@@ -31,4 +36,6 @@ PR1 价格历史 guard、PR2 upstream 归档与回收站、PR3 models/keys 归�
 - PR2：PostgreSQL 19 上 `go test -p 1 ./...` 全量通过；Web `bun run typecheck`、`bun run test`、`bun run lint` 通过（lint 仅既有警告）。
 - PR3：PostgreSQL 19 上全量通过；archived model 的 snapshot/live/affinity/recalc 回归已覆盖。
 - PR4：PostgreSQL 19 上以 `TEST_DATABASE_URL=...&options=-c%20token_ne.test_allow_price_history_delete%3Don` 执行 `go test -p 1 ./...` 全量通过；`gofmt`、`go vet ./...` 通过；Web `bun run typecheck`、`bun run test`、`bun run lint` 通过（lint 仅既有警告）。
+- PR5：PostgreSQL 19.0（`postgres:19.0-alpine`）干净数据库上以相同 `TEST_DATABASE_URL=...&options=-c%20token_ne.test_allow_price_history_delete%3Don` 执行 `go test -p 1 -count=1 ./...` 全量通过，22 个有测试的包 ok；`gofmt -l .` 为空、`go vet ./...` 通过；`go test ./migrations -run TestBindingAdminLifecycleMigration -v` 通过，覆盖 00037 Up/Down/Up、nullable 列、partial index 与既有 PK/unique 保留。
+- PR5 集成覆盖：binding tombstone/revive（含改名）、catalog import revive、archived binding 从 capabilities/catalog/live candidates/route preview/core snapshot 排除；admin archive/restore/purge、last-admin guard、system key 撤销、OIDC 保留、auth flow 失效、`auth_settings.updated_by` 清空、CLI `--confirm` 解析。
 - `cd server && go vet ./...`：通过。

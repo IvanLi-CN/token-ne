@@ -457,7 +457,7 @@ func (s *Store) PreviewRoute(ctx context.Context, requested string) (RoutePrevie
  coalesce((select jsonb_agg(jsonb_build_object('id',id::text,'pattern',pattern,'match_type',match_type,'target_model_id',target_model_id,'upstream_id',upstream_id::text,'position',position) order by `+routeScope+`,position) from model_route_rules r where enabled and r.archived_at is null
    and (upstream_id is null or exists(select 1 from upstreams u where u.id=r.upstream_id and u.archived_at is null))
    and exists(select 1 from models m where m.model_id=r.target_model_id and m.archived_at is null)),'[]'::jsonb),
- coalesce((select jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id::text,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id) order by m.upstream_id,m.upstream_model_id) from upstream_models m join upstreams u on u.id=m.upstream_id where m.enabled and u.enabled and u.archived_at is null),'[]'::jsonb),
+ coalesce((select jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id::text,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id) order by m.upstream_id,m.upstream_model_id) from upstream_models m join upstreams u on u.id=m.upstream_id where m.enabled and u.enabled and u.archived_at is null and m.archived_at is null),'[]'::jsonb),
  coalesce((select jsonb_agg(jsonb_build_object('upstream_id',p.upstream_id::text,'default_action',p.default_action,'allow_patterns',p.allow_patterns,'deny_patterns',p.deny_patterns) order by p.upstream_id) from upstream_model_policies p join upstreams u on u.id=p.upstream_id where u.archived_at is null),'[]'::jsonb)`).Scan(&modelsRaw, &rulesRaw, &capabilitiesRaw, &policiesRaw)
 	if e != nil {
 		return RoutePreview{}, e
