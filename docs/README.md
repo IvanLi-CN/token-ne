@@ -71,3 +71,4 @@
 - [ADR 0032：OMP 会话头作为会话亲和最后回退](./adr/0032-omp-session-header-affinity.md)
 - [ADR 0033：功能生命周期、类型化控件与实验性开关](./adr/0033-feature-lifecycle-and-typed-controls.md)
 - [ADR 0034：价格重算用修订比对判定陈旧，不引入逐行价格版本](./adr/0034-price-revision-comparison.md)
+- [ADR 0035：归档、回收站与不可变价格历史](./adr/0035-archive-recycle-bin-and-immutable-price-history.md)
