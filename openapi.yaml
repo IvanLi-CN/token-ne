@@ -728,7 +728,7 @@ paths:
         - name: state
           in: query
           required: false
-          description: 生命周期过滤；默认 active。all 仅管理员会话可用，System API Key 请求返回 403。
+          description: 生命周期过滤；默认 active。archived 返回回收站计数视图，all 仅管理员会话可用且返回不带计数的完整列表。
           schema:
             type: string
             enum: [active, archived, all]
@@ -5910,6 +5910,25 @@ components:
           type: [string, "null"]
           maxLength: 1024
           description: 归档原因；仅审计与展示，不参与唯一性、引用或恢复判断。
+        binding_count:
+          type: integer
+          minimum: 0
+          description: upstream_models 绑定数；仅 state=archived 回收站列表返回。
+        route_count:
+          type: integer
+          minimum: 0
+          description: 引用该上游的 model_route_rules 数；仅回收站列表返回。
+        price_override_count:
+          type: integer
+          minimum: 0
+          description: 引用该上游的 model_prices 覆盖数；仅回收站列表返回。
+        egress_proxy_name:
+          type: [string, "null"]
+          description: 绑定的出站代理名称；仅回收站列表返回，null 表示直连。
+        external_reference_count:
+          type: integer
+          minimum: 0
+          description: 阻止 purge 的外部引用总数（路由 + 价格覆盖 + 手工亲和）；仅回收站列表返回。
     UpstreamArchiveActionInput:
       type: object
       properties:

@@ -42,6 +42,29 @@ func (a *API) listUpstreams(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "validation_failed", "invalid state filter", detail("state", "must be active, archived or all"))
 		return
 	}
+	if state == store.UpstreamStateArchived {
+		trash, e := a.repo.ArchivedUpstreams(r.Context())
+		if e != nil {
+			storageError(w, r, e, "")
+			return
+		}
+		if source != "" {
+			filtered := trash[:0]
+			for _, u := range trash {
+				if u.Source.Type == source {
+					filtered = append(filtered, u)
+				}
+			}
+			trash = filtered
+		}
+		views, e := a.decorateUpstreamTrash(r.Context(), trash)
+		if e != nil {
+			writeUpstreamError(w, r, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"data": views})
+		return
+	}
 	v, e := a.repo.UpstreamsByState(r.Context(), state)
 	if e != nil {
 		storageError(w, r, e, "")

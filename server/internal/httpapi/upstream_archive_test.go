@@ -37,6 +37,10 @@ func TestUpstreamArchiveHTTPContract(t *testing.T) {
 	archived.Ciphertext = []byte("secret-cipher")
 	archived.Nonce = []byte("secret-nonce")
 	repo.upstreams[archivedID] = archived
+	repo.trash = map[string]store.UpstreamTrash{archivedID: {
+		Upstream: archived, BindingCount: 2, RouteCount: 1, PriceOverrideCount: 3,
+		EgressProxyName: new("egress-a"), ExternalReferenceCount: 6,
+	}}
 
 	if w := request(h, cfg, cookie, "GET", "/api/upstreams", ""); w.Code != 200 ||
 		!strings.Contains(w.Body.String(), "active-upstream") || strings.Contains(w.Body.String(), "archived-upstream") {
@@ -45,7 +49,12 @@ func TestUpstreamArchiveHTTPContract(t *testing.T) {
 		contract(t, "/api/upstreams", "GET", w)
 	}
 	if w := request(h, cfg, cookie, "GET", "/api/upstreams?state=archived", ""); w.Code != 200 ||
-		!strings.Contains(w.Body.String(), "archived-upstream") || strings.Contains(w.Body.String(), "active-upstream") {
+		!strings.Contains(w.Body.String(), "archived-upstream") || strings.Contains(w.Body.String(), "active-upstream") ||
+		!strings.Contains(w.Body.String(), `"binding_count":2`) ||
+		!strings.Contains(w.Body.String(), `"route_count":1`) ||
+		!strings.Contains(w.Body.String(), `"price_override_count":3`) ||
+		!strings.Contains(w.Body.String(), `"egress_proxy_name":"egress-a"`) ||
+		!strings.Contains(w.Body.String(), `"external_reference_count":6`) {
 		t.Fatalf("archived list: %d %s", w.Code, w.Body.String())
 	} else {
 		contract(t, "/api/upstreams", "GET", w)

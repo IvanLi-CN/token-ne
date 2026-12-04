@@ -20,6 +20,7 @@ type fakeRepo struct {
 	authFlows         []store.AuthFlow
 	models            map[string]store.Model
 	upstreams         map[string]store.Upstream
+	trash             map[string]store.UpstreamTrash
 	keys              map[string]store.Key
 	systemKeys        map[string]store.SystemAPIKey
 	audits            []store.Audit
@@ -233,6 +234,22 @@ func (f *fakeRepo) UpstreamsByState(_ context.Context, state string) ([]store.Up
 			continue
 		}
 		out = append(out, u)
+	}
+	return out, nil
+}
+func (f *fakeRepo) ArchivedUpstreams(_ context.Context) ([]store.UpstreamTrash, error) {
+	out := []store.UpstreamTrash{}
+	for _, u := range f.upstreams {
+		if u.ArchivedAt == nil {
+			continue
+		}
+		item, ok := f.trash[u.ID]
+		if !ok {
+			item = store.UpstreamTrash{Upstream: u}
+		} else {
+			item.Upstream = u
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

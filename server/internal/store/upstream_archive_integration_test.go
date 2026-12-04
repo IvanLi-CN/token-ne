@@ -44,7 +44,7 @@ func TestUpstreamArchiveLifecycleIntegration(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	modelID := "arc-model-" + suffix
 	upstreamID := addUpstream(t, ctx, s, "arc-up-"+suffix)
-	keyID, runID := uuid.NewString(), uuid.NewString()
+	keyID, runID, egressID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	routeID, blockRouteID, timelineID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 	var versionID string
@@ -75,6 +75,7 @@ func TestUpstreamArchiveLifecycleIntegration(t *testing.T) {
 			{"delete from models where model_id=$1", []any{modelID}},
 			{"delete from price_revisions where model_id=$1", []any{modelID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
+			{"delete from egress_proxies where id=$1", []any{egressID}},
 			{"delete from core_instances where id=$1", []any{instance}},
 			{"delete from core_versions where id=$1", []any{versionID}},
 		} {
@@ -102,6 +103,10 @@ values($1,$2,'succeeded',now(),now(),now(),1)`, runID, upstreamID)
 	mustExec(`insert into upstream_model_catalog(upstream_id,upstream_model_id,first_seen_at,last_seen_at,current_in_latest_sync,last_sync_id)
 values($1,$2,now(),now(),true,$3)`, upstreamID, modelID, runID)
 	mustExec(`insert into upstream_model_policies(upstream_id,default_action) values($1,'allow')`, upstreamID)
+	mustExec(`insert into egress_proxies(id,name,protocol,server,port,inbound_port,enabled,runtime_state)
+values($1,$2,'http','127.0.0.1',8080,(select coalesce(max(inbound_port),1023)+1 from egress_proxies),false,'disabled')`,
+		egressID, "arc-egress-"+suffix)
+	mustExec(`update upstreams set egress_proxy_id=$2 where id=$1`, upstreamID, egressID)
 	keyHash := sha256.Sum256([]byte(keyID))
 	mustExec(`insert into downstream_api_keys(id,name,key_prefix,enabled,allowed_models,max_inflight,key_sha256)
 values($1,$2,'arc',true,'{}'::text[],1,$3)`, keyID, "arc-key-"+suffix, keyHash[:])
@@ -146,6 +151,26 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 		t.Fatalf("archive changed enabled: %v -> %v", before.Enabled, archived.Enabled)
 	}
 	requireChildCounts(t, upstreamChildCounts(t, ctx, s, upstreamID), children)
+
+	archivedItem := func() UpstreamTrash {
+		t.Helper()
+		list, err := s.ArchivedUpstreams(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range list {
+			if item.ID == upstreamID {
+				return item
+			}
+		}
+		t.Fatal("archived upstream missing from the recycle-bin list")
+		return UpstreamTrash{}
+	}
+	trash := archivedItem()
+	if trash.BindingCount != 1 || trash.RouteCount != 1 || trash.PriceOverrideCount != 1 ||
+		trash.ExternalReferenceCount != 2 || trash.EgressProxyName == nil || *trash.EgressProxyName != "arc-egress-"+suffix {
+		t.Fatalf("recycle-bin counts = %+v", trash)
+	}
 
 	firstAt := *archived.ArchivedAt
 	again, err := s.ArchiveUpstream(ctx, upstreamID, new("second"), Audit{
@@ -270,6 +295,9 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 	}
 	mustExec(`insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key,epoch) values($1,'arc-manual',1)`, keyID)
 	mustExec(`insert into conversation_affinity_fallbacks(downstream_key_id,prompt_cache_key,upstream_id) values($1,'arc-manual',$2)`, keyID, upstreamID)
+	if trash = archivedItem(); trash.ExternalReferenceCount != 3 {
+		t.Fatalf("manual affinity did not raise the external reference count: %+v", trash)
+	}
 	var conflict *ReferenceConflict
 	err = s.PurgeUpstream(ctx, upstreamID, new("cleanup"), Audit{
 		Actor: "tester", Action: "upstream.purge", TargetType: "upstream", TargetID: &upstreamID,

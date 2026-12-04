@@ -173,6 +173,17 @@ type Upstream struct {
 	ArchivedBy    *string    `json:"archived_by"`
 	ArchiveReason *string    `json:"archive_reason"`
 }
+
+// UpstreamTrash is the recycle-bin projection. The counts describe the rows a
+// restore keeps and a purge must either remove or refuse to cross.
+type UpstreamTrash struct {
+	Upstream
+	BindingCount           int     `json:"binding_count"`
+	RouteCount             int     `json:"route_count"`
+	PriceOverrideCount     int     `json:"price_override_count"`
+	EgressProxyName        *string `json:"egress_proxy_name"`
+	ExternalReferenceCount int     `json:"external_reference_count"`
+}
 type Key struct {
 	ID          string     `json:"id"`
 	Name        string     `json:"name"`
@@ -368,6 +379,7 @@ type Repository interface {
 	Delete(context.Context, string, string, Audit) error
 	Upstreams(context.Context) ([]Upstream, error)
 	Upstream(context.Context, string) (Upstream, error)
+	ArchivedUpstreams(context.Context) ([]UpstreamTrash, error)
 	UpstreamsByState(context.Context, string) ([]Upstream, error)
 	UpstreamIncludingArchived(context.Context, string) (Upstream, error)
 	ArchiveUpstream(context.Context, string, *string, Audit) (Upstream, error)

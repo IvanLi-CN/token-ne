@@ -32,6 +32,66 @@ func upstreamActionPayload(reason *string, before Upstream) json.RawMessage {
 	return raw
 }
 
+// ArchivedUpstreams returns the recycle-bin projection in one pass per table
+// group: the archived rows themselves, then one aggregate for every count.
+func (s *Store) ArchivedUpstreams(ctx context.Context) ([]UpstreamTrash, error) {
+	archived, e := s.UpstreamsByState(ctx, UpstreamStateArchived)
+	if e != nil {
+		return nil, e
+	}
+	if len(archived) == 0 {
+		return []UpstreamTrash{}, nil
+	}
+	ids := make([]string, len(archived))
+	for i := range archived {
+		ids[i] = archived[i].ID
+	}
+	type counts struct {
+		binding, route, price, manual int
+		egressName                    *string
+	}
+	byID := make(map[string]counts, len(archived))
+	rows, e := s.Pool.Query(ctx, `
+select u.id::text,
+ (select count(*) from upstream_models m where m.upstream_id=u.id),
+ (select count(*) from model_route_rules r where r.upstream_id=u.id),
+ (select count(*) from model_prices p where p.upstream_id=u.id),
+ (select ep.name from egress_proxies ep where ep.id=u.egress_proxy_id),
+ (select count(*) from conversation_affinity_fallbacks f where f.upstream_id=u.id)
+   + (select count(*) from conversation_affinity_bindings b where b.upstream_id=u.id and b.source='manual_seed')
+from upstreams u where u.id=any($1::uuid[])`, ids)
+	if e != nil {
+		return nil, e
+	}
+	for rows.Next() {
+		var id string
+		var c counts
+		if e = rows.Scan(&id, &c.binding, &c.route, &c.price, &c.egressName, &c.manual); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		byID[id] = c
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return nil, e
+	}
+	out := make([]UpstreamTrash, len(archived))
+	for i, u := range archived {
+		c := byID[u.ID]
+		out[i] = UpstreamTrash{
+			Upstream:               u,
+			BindingCount:           c.binding,
+			RouteCount:             c.route,
+			PriceOverrideCount:     c.price,
+			EgressProxyName:        c.egressName,
+			ExternalReferenceCount: c.route + c.price + c.manual,
+		}
+	}
+	return out, nil
+}
+
 // ArchiveUpstream writes the archive fields without changing enabled, deleting
 // children or checking references. Repeating the call is idempotent: the
 // original archived_at, actor and reason stay in place.

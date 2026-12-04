@@ -208,13 +208,13 @@ func readAffinityState(ctx context.Context, q affinityRowScanner, key AffinityKe
 		return state, e
 	}
 	var e error
-	state.Fallback, e = scanAffinityFallback(q.QueryRow(ctx, `select f.upstream_id::text,u.name,f.updated_at from conversation_affinity_fallbacks f join upstreams u on u.id=f.upstream_id where f.downstream_key_id=$1 and f.prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey))
+	state.Fallback, e = scanAffinityFallback(q.QueryRow(ctx, `select f.upstream_id::text,u.name,f.updated_at from conversation_affinity_fallbacks f join upstreams u on u.id=f.upstream_id where f.downstream_key_id=$1 and f.prompt_cache_key=$2 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey))
 	if e != nil {
 		return state, e
 	}
 	state.Binding, e = scanAffinityBinding(q.QueryRow(ctx, `select b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
  from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
- where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3`, key.DownstreamKeyID, key.PromptCacheKey, model))
+ where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey, model))
 	return state, e
 }
 
@@ -338,9 +338,18 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 	if o.ObservedEpoch != epoch {
 		return finish("stale_epoch")
 	}
+	// The target may have been archived after the core resolved it. Reject the
+	// observation before any exact-binding update or insert can resurrect it.
+	var live bool
+	if e = tx.QueryRow(ctx, `select exists(select 1 from upstreams where id=$1 and archived_at is null)`, o.UpstreamID).Scan(&live); e != nil {
+		return AffinityObserveResult{}, e
+	}
+	if !live {
+		return finish("unknown_binding")
+	}
 	exact, e := scanAffinityBinding(tx.QueryRow(ctx, `select b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
  from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
- where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 for update of b`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID))
+where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 for update of b`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID))
 	if e != nil {
 		return AffinityObserveResult{}, e
 	}
@@ -388,7 +397,7 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 		if o.AffinitySource == "fault_failover" {
 			return finish("generation_conflict")
 		}
-		fallback, e := scanAffinityFallback(tx.QueryRow(ctx, `select f.upstream_id::text,u.name,f.updated_at from conversation_affinity_fallbacks f join upstreams u on u.id=f.upstream_id where f.downstream_key_id=$1 and f.prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey))
+		fallback, e := scanAffinityFallback(tx.QueryRow(ctx, `select f.upstream_id::text,u.name,f.updated_at from conversation_affinity_fallbacks f join upstreams u on u.id=f.upstream_id where f.downstream_key_id=$1 and f.prompt_cache_key=$2 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey))
 		if e != nil {
 			return AffinityObserveResult{}, e
 		}
@@ -399,10 +408,16 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 		if fallback != nil {
 			source = "manual_seed"
 		}
-		_, e = tx.Exec(ctx, `insert into conversation_affinity_bindings(downstream_key_id,prompt_cache_key,resolved_model_id,requested_model,upstream_id,source)
- values($1,$2,$3,$4,$5,$6)`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.RequestedModel, o.UpstreamID, source)
+		// A stale core can report a success for an upstream archived after it
+		// resolved. The target must still be live at insert time, or the
+		// observation becomes an unknown binding instead of resurrecting it.
+		tag, e := tx.Exec(ctx, `insert into conversation_affinity_bindings(downstream_key_id,prompt_cache_key,resolved_model_id,requested_model,upstream_id,source)
+select $1,$2,$3,$4,u.id,$6 from upstreams u where u.id=$5 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.RequestedModel, o.UpstreamID, source)
 		if e != nil {
 			return AffinityObserveResult{}, e
+		}
+		if tag.RowsAffected() == 0 {
+			return finish("unknown_binding")
 		}
 		result.Applied = true
 		return finish("created")

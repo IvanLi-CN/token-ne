@@ -127,6 +127,29 @@ func (a *API) decorateUpstream(ctx context.Context, u store.Upstream) (upstreamV
 	return views[0], nil
 }
 
+// upstreamTrashView adds the recycle-bin counts to the same capability
+// revision field the live list carries.
+type upstreamTrashView struct {
+	store.UpstreamTrash
+	CapabilitiesRevision *int64 `json:"capabilities_revision"`
+}
+
+func (a *API) decorateUpstreamTrash(ctx context.Context, list []store.UpstreamTrash) ([]upstreamTrashView, error) {
+	upstreams := make([]store.Upstream, len(list))
+	for i := range list {
+		upstreams[i] = list[i].Upstream
+	}
+	base, err := a.decorateUpstreams(ctx, upstreams)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]upstreamTrashView, len(list))
+	for i := range list {
+		views[i] = upstreamTrashView{UpstreamTrash: list[i], CapabilitiesRevision: base[i].CapabilitiesRevision}
+	}
+	return views, nil
+}
+
 // writeUpstreamError separates a missing management storage implementation from
 // ordinary storage failures.
 func writeUpstreamError(w http.ResponseWriter, r *http.Request, err error) {
