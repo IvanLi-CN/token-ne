@@ -171,9 +171,11 @@ func Next(expr string, after time.Time, loc *time.Location) (time.Time, error) {
 
 // IntervalSeconds approximates a cron expression as a compatibility interval.
 // The exact trigger remains the cron expression; the value is used only for
-// display fallback and bounded retry policy.
-func IntervalSeconds(expr string, now time.Time, loc *time.Location) int {
-	next, err := Next(expr, now, loc)
+// display fallback and bounded retry policy. The projection is computed on the
+// UTC calendar so a DST zone and the save date cannot change it; the actual
+// trigger still uses the business zone.
+func IntervalSeconds(expr string, now time.Time, _ *time.Location) int {
+	next, err := Next(expr, now, time.UTC)
 	if err != nil || next.IsZero() {
 		return 3600
 	}
@@ -186,7 +188,7 @@ func IntervalSeconds(expr string, now time.Time, loc *time.Location) int {
 	seconds := 0
 	previous := next
 	for i := 0; i < 16; i++ {
-		following := parsed.Next(previous, loc)
+		following := parsed.Next(previous, time.UTC)
 		if following.IsZero() {
 			break
 		}

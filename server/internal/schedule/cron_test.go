@@ -134,6 +134,21 @@ func TestNextRunsAmbiguousLocalMinuteOnce(t *testing.T) {
 	}
 }
 
+func TestIntervalSecondsIsIndependentOfDSTAndSaveDate(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, now := range []time.Time{
+		time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC),
+		time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC),
+	} {
+		if got := IntervalSeconds("0 3 * * *", now, loc); got != 86400 {
+			t.Fatalf("daily interval near DST = %d, want 86400", got)
+		}
+	}
+}
+
 func TestNextUsesEarlierOccurrenceWhenGoPicksLater(t *testing.T) {
 	loc, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {

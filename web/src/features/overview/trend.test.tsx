@@ -2,6 +2,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import UsageTrend, { fillUsageBuckets } from "./trend";
+import { displayTime } from "./usage";
 
 const window = { from: "2026-11-22T00:00:00.000Z", to: "2026-11-22T00:15:00.000Z" };
 const points = [
@@ -36,6 +37,13 @@ describe("usage trend", () => {
 });
 
 describe("usage trend day buckets", () => {
+  it("formats day labels in the business zone", () => {
+    const bucket = "2026-12-02T16:00:00.000Z";
+    expect(displayTime(bucket, "Asia/Shanghai")).toContain("12/3");
+    expect(displayTime(bucket, "Asia/Shanghai")).toContain("00:00");
+    expect(displayTime(bucket, "UTC")).toContain("16:00");
+  });
+
   it("keeps business-zone local-midnight buckets without re-flooring", () => {
     const dayPoints = [
       { bucket: "2026-12-01T16:00:00.000Z", requests: 0, total_tokens: 0, cost_usd: 0 },

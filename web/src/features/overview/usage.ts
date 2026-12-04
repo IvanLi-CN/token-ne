@@ -67,8 +67,13 @@ export const displayMoney = (value: number | null | undefined) =>
       });
 export const displayMs = (value: number | null | undefined) =>
   value == null ? "—" : `${displayNumber(value)} ms`;
-export const displayTime = (value: string | null | undefined) =>
-  value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+export const displayTime = (value: string | null | undefined, timeZone?: string) =>
+  value
+    ? new Date(value).toLocaleString("zh-CN", {
+        hour12: false,
+        ...(timeZone ? { timeZone } : {}),
+      })
+    : "—";
 
 function rangeParams(range: Window, source?: string | null) {
   const params = new URLSearchParams(range);

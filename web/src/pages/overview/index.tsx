@@ -24,6 +24,7 @@ import {
 import { requestsApi } from "../../features/requests/api";
 import { requestColumns } from "../../features/requests/presentation";
 import { queryKeys } from "../../lib/query-client";
+import { useBusinessTimezone } from "../../lib/timezone";
 
 const UsageTrend = lazy(() => import("../../features/overview/trend"));
 const polling = { refetchInterval: 60_000, refetchIntervalInBackground: false };
@@ -86,6 +87,7 @@ function Breakdown({ range, group }: { range: TimeRange; group: "model" | "upstr
 }
 
 export default function OverviewPage() {
+  const { zone } = useBusinessTimezone();
   const [range, setRange] = useState<TimeRange>({ preset: "今天" });
   const [metric, setMetric] = useState<Metric>("requests");
   const summary = useQuery({
@@ -176,6 +178,7 @@ export default function OverviewPage() {
                   window={window}
                   interval={interval}
                   metric={metric}
+                  timeZone={zone}
                 />
               </Suspense>
             )}

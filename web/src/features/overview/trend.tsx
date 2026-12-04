@@ -44,11 +44,13 @@ export default function UsageTrend({
   window,
   interval,
   metric,
+  timeZone,
 }: {
   points: UsagePoint[];
   window: Window;
   interval: UsageInterval;
   metric: Metric;
+  timeZone?: string;
 }) {
   const format = metric === "cost_usd" ? displayMoney : displayNumber;
   const filled = fillUsageBuckets(points, window, interval);
@@ -69,11 +71,12 @@ export default function UsageTrend({
               hour: "2-digit",
               minute: "2-digit",
               hour12: false,
+              ...(timeZone ? { timeZone } : {}),
             })
           }
           yTickFormatter={format}
           valueFormatter={format}
-          labelFormatter={(value) => displayTime(new Date(value).toISOString())}
+          labelFormatter={(value) => displayTime(new Date(value).toISOString(), timeZone)}
           fill
           gradientId={`trend-${metric}`}
         />
@@ -94,7 +97,7 @@ export default function UsageTrend({
             <tbody>
               {filled.map((point) => (
                 <tr key={point.bucket}>
-                  <td>{displayTime(point.bucket)}</td>
+                  <td>{displayTime(point.bucket, timeZone)}</td>
                   <td>{format(point[metric])}</td>
                 </tr>
               ))}
