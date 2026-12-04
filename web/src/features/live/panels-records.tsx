@@ -149,7 +149,7 @@ export function RecordsSection({
       cell: (row) => (
         <Button
           variant="secondary"
-          aria-label={`查看实时记录 ${row.request_id}`}
+          aria-label={`查看实时记录 ${row.event_id}`}
           onClick={(event) => {
             trigger.current = event.currentTarget;
             setSelected(row);
@@ -379,7 +379,7 @@ export function RecordsPreview({ onOpenFull }: { onOpenFull: () => void }) {
       cell: (row) => (
         <Button
           variant="secondary"
-          aria-label={`查看实时记录 ${row.request_id}`}
+          aria-label={`查看实时记录 ${row.event_id}`}
           onClick={(event) => {
             trigger.current = event.currentTarget;
             setSelected(row);

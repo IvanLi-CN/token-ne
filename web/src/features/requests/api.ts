@@ -8,8 +8,10 @@ export type RequestSummary = {
   occurred_at: string;
   endpoint?: string | null;
   requested_model?: string | null;
+  resolved_model?: string | null;
   upstream_model?: string | null;
   upstream_id?: string | null;
+  upstream_name?: string | null;
   downstream_key_id?: string | null;
   downstream_key_name?: string | null;
   source?: string | null;

@@ -245,12 +245,13 @@ fn nonempty(value: &Value) -> bool {
 
 /// Extract the structured upstream error object from an SSE event or JSON body.
 /// Supports OpenAI's `{"error": {...}}`, Responses' `response.failed` shape and
-/// flat `{code, type, message}` errors. Raw bodies never leave this function.
+/// flat `{code, message}` errors. Raw bodies never leave this function.
 pub(super) fn upstream_error_detail(value: Option<&Value>) -> Option<UpstreamErrorDetail> {
     let value = value?;
-    let error = error_object(value)?;
+    let (error, nested) = error_object(value)?;
     let code = string_field(error, "code");
-    let kind = string_field(error, "type");
+    // A flat event's `type` is the SSE envelope type, not an upstream error type.
+    let kind = nested.then(|| string_field(error, "type")).flatten();
     let message = string_field(error, "message");
     (code.is_some() || kind.is_some() || message.is_some()).then_some(UpstreamErrorDetail {
         code,
@@ -259,22 +260,22 @@ pub(super) fn upstream_error_detail(value: Option<&Value>) -> Option<UpstreamErr
     })
 }
 
-fn error_object(value: &Value) -> Option<&Value> {
+fn error_object(value: &Value) -> Option<(&Value, bool)> {
     if let Some(error) = value.get("error")
         && error.is_object()
     {
-        return Some(error);
+        return Some((error, true));
     }
     if let Some(error) = value
         .get("response")
         .and_then(|response| response.get("error"))
         && error.is_object()
     {
-        return Some(error);
+        return Some((error, true));
     }
     // A flat error must carry a code or message; the SSE envelope's own
     // `type` ("error" / "response.failed") is not an upstream error type.
-    (value.get("code").is_some() || value.get("message").is_some()).then_some(value)
+    (value.get("code").is_some() || value.get("message").is_some()).then_some((value, false))
 }
 
 fn string_field(value: &Value, key: &str) -> Option<String> {
@@ -404,13 +405,12 @@ mod tests {
 
         let mut flat = Scanner::new(Mode::Chat);
         let scan = flat.scan(
-            b"event: error\ndata: {\"code\":\"flat\",\"message\":\"flat message\"}\n\n",
+            b"event: error\ndata: {\"type\":\"error\",\"code\":\"flat\",\"message\":\"flat message\"}\n\n",
             true,
         );
         assert!(scan.error);
-        assert_eq!(
-            scan.error_detail.expect("flat detail").code.as_deref(),
-            Some("flat")
-        );
+        let detail = scan.error_detail.expect("flat detail");
+        assert_eq!(detail.code.as_deref(), Some("flat"));
+        assert_eq!(detail.kind, None);
     }
 }
