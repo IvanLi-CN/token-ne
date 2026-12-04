@@ -95,7 +95,7 @@ export function MultiSelect({
         <Popover.Content
           align="start"
           sideOffset={4}
-          className="multi-select-content"
+          className="multi-select-content multi-select-popover"
           aria-label={label}
           onOpenAutoFocus={(event) => {
             event.preventDefault();

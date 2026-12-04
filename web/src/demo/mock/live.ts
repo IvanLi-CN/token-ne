@@ -34,6 +34,8 @@ const DEMO_UNAVAILABLE_TOPICS = ["live.errors", "live.egress"] as const;
 
 interface LiveFixture {
   records: LiveRecord[];
+  /** Business zone the day windows are floored in; follows the saved setting. */
+  timezone: string;
   active: LiveActivePayload;
   conversations: LiveConversation[];
   models: LiveModelMetric[];
@@ -497,20 +499,32 @@ function makeTimeseries(now: number, empty: boolean) {
   return points;
 }
 
+/** Offset of `zone` at `at`, read from the engine's own tz database. */
+function zoneOffsetMs(zone: string, at: number): number {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+    .formatToParts(new Date(at))
+    .find((part) => part.type === "timeZoneName")?.value;
+  const match = /^GMT([+-])(\d{2}):(\d{2})$/.exec(name ?? "");
+  if (!match) return 0;
+  const sign = match[1] === "-" ? -1 : 1;
+  return sign * (Number(match[2]) * 60 + Number(match[3])) * 60_000;
+}
+
 function makeSummary(
   range: string,
   now: number,
   empty: boolean,
   activeCount: number,
   keyedActiveCount: number,
+  timezone: string,
 ): LiveSummaryPayload {
   const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
   const requests = empty ? 0 : Math.round(1_840 * scale);
-  // Demo fixtures use the same Asia/Shanghai business zone the API advertises.
-  // Shift into local time first, floor there, then shift back.
-  const local = new Date(now + 8 * 3_600_000);
+  // Floor the day in the operator's business zone, then shift back.
+  const offset = zoneOffsetMs(timezone, now);
+  const local = new Date(now + offset);
   local.setUTCHours(0, 0, 0, 0);
-  const day = new Date(local.getTime() - 8 * 3_600_000);
+  const day = new Date(local.getTime() - offset);
   const window =
     range === "yesterday"
       ? { from: iso(day.getTime() - DAY), to: iso(day.getTime()) }
@@ -522,7 +536,7 @@ function makeSummary(
   const tokens = empty ? 0 : Math.round(requests * 1_240);
   return {
     range,
-    timezone: "Asia/Shanghai",
+    timezone,
     window,
     totals: {
       requests,
@@ -589,6 +603,7 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
     (record) => record.outcome === "upstream_error" || record.outcome === "local_error",
   ).length;
   return {
+    timezone: state.generalSettings.timezone,
     records,
     active,
     conversations,
@@ -625,6 +640,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
         fixture.records.length === 0,
         fixture.active.records.length,
         fixture.active.records.filter((record) => record.prompt_cache_key).length,
+        fixture.timezone,
       );
     case "live.active":
       return fixture.active;
@@ -818,6 +834,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
             empty,
             empty ? 0 : fixture.active.records.length,
             empty ? 0 : fixture.active.records.filter((record) => record.prompt_cache_key).length,
+            runtime.state.generalSettings.timezone,
           ),
         );
         const conversationLimit =

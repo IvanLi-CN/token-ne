@@ -1,8 +1,14 @@
 import type { AuthSettingsInput, LoginRequest } from "../../lib/api";
 import { config, login, logout, me } from "./auth";
 import { fixtureId } from "./fixture-kit";
-import { applyAuthSettings, createSystemAPIKey, revokeSystemAPIKey, setFeature } from "./mutations";
-import { failure, json, notFound, type Route } from "./transport-http";
+import {
+  applyAuthSettings,
+  applyGeneralSettings,
+  createSystemAPIKey,
+  revokeSystemAPIKey,
+  setFeature,
+} from "./mutations";
+import { bodyString, failure, json, notFound, type Route } from "./transport-http";
 
 export const authRoutes: Route[] = [
   {
@@ -62,6 +68,28 @@ export const authRoutes: Route[] = [
       });
       if (result.conflict) return failure(409, "revision_conflict", "设置已被其他管理员修改。");
       return { response: json(result.settings), label: "保存认证设置" };
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/settings\/general$/,
+    handler: (state) => json(state.generalSettings),
+  },
+  {
+    method: "PUT",
+    pattern: /^\/settings\/general$/,
+    handler: (state, call) => {
+      const result = applyGeneralSettings(state, bodyString(call.body, "timezone"));
+      if (result.reason) {
+        return failure(422, "validation_failed", "invalid general settings", [
+          {
+            path: "timezone",
+            reason:
+              result.reason === "required" ? "is required" : "must be an IANA timezone region name",
+          },
+        ]);
+      }
+      return { response: json(state.generalSettings), label: "保存业务时区" };
     },
   },
   {

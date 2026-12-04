@@ -73,7 +73,7 @@ export function GeneralSettingsCard() {
         </div>
       </div>
       <div className="grid gap-4 px-6 pb-6">
-        <div className="field max-w-xl">
+        <div className="field max-w-sm">
           <label htmlFor="business-timezone">业务时区</label>
           <SearchSelect
             id="business-timezone"
@@ -85,7 +85,6 @@ export function GeneralSettingsCard() {
               setSaved("");
               save.reset();
             }}
-            searchPlaceholder="搜索地区，例如 Asia/Shanghai"
             disabled={save.isPending}
           />
           <small className="muted">

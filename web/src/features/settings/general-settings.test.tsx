@@ -40,22 +40,36 @@ describe("general settings", () => {
         <GeneralSettingsCard />
       </AppProviders>,
     );
-    await screen.findByText("Europe/Berlin");
+    await screen.findByDisplayValue("Europe/Berlin");
     expect(screen.getByText("环境变量")).toBeTruthy();
     expect(screen.getByLabelText("业务时区")).toBeTruthy();
+    const picker = screen.getByRole("combobox", { name: "业务时区" });
 
-    fireEvent.click(screen.getByRole("combobox", { name: "业务时区" }));
-    const search = await screen.findByRole("searchbox", { name: "搜索地区，例如 Asia/Shanghai" });
-    fireEvent.change(search, { target: { value: "Asia/Shang" } });
-    fireEvent.click(await screen.findByRole("option", { name: /Asia\/Shanghai/ }));
+    // Opening keeps the current value in the field and selects it, so typing
+    // replaces it the way a native combobox does.
+    fireEvent.click(picker);
+    expect((picker as HTMLInputElement).value).toBe("Europe/Berlin");
+    expect((picker as HTMLInputElement).selectionStart).toBe(0);
+    expect((picker as HTMLInputElement).selectionEnd).toBe("Europe/Berlin".length);
+    expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
 
-    // Reopening the picker must not keep the previous search filter.
-    fireEvent.click(screen.getByRole("combobox", { name: "业务时区" }));
-    const reopened = await screen.findByRole("searchbox", {
-      name: "搜索地区，例如 Asia/Shanghai",
-    });
-    expect((reopened as HTMLInputElement).value).toBe("");
-    fireEvent.click(screen.getByRole("option", { name: /Asia\/Shanghai/ }));
+    // Arrow keys move the virtual focus through the open list.
+    fireEvent.keyDown(picker, { key: "ArrowDown" });
+    const activeId = picker.getAttribute("aria-activedescendant");
+    expect(document.getElementById(activeId as string)?.getAttribute("role")).toBe("option");
+
+    // Typing replaces the selected value and filters the list.
+    fireEvent.change(picker, { target: { value: "Asia/Shang" } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(picker, { key: "ArrowDown" });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
+
+    // Reopening shows the saved value again and drops the previous filter.
+    fireEvent.click(picker);
+    expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
+    expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
+    fireEvent.keyDown(picker, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "保存业务时区" }));
 
     await waitFor(() => expect(saved).toEqual({ timezone: "Asia/Shanghai" }));

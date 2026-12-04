@@ -813,6 +813,25 @@ export function pruneInstances(state: DemoState, ids: string[]): string[] | unde
   return ids;
 }
 
+/**
+ * The demo save mirrors the API contract: a trimmed IANA region name, and a
+ * stored value always reports `database` as its source.
+ */
+export function applyGeneralSettings(
+  state: DemoState,
+  raw: unknown,
+): { reason?: "required" | "invalid" } {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!name) return { reason: "required" };
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: name });
+  } catch {
+    return { reason: "invalid" };
+  }
+  state.generalSettings = { timezone: name, effective_source: { timezone: "database" } };
+  return {};
+}
+
 export function applyAuthSettings(
   state: DemoState,
   input: {

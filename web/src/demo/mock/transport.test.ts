@@ -67,6 +67,7 @@ describe("demo mock transport", () => {
     const cores = await (await get("/cores")).json();
     const spool = await (await get("/cores/spool")).json();
     const settings = await (await get("/settings/auth")).json();
+    const general = await (await get("/settings/general")).json();
     const dataPlane = await (await get("/data-plane-settings")).json();
     const overview = await (await get(`/overview?${query}`)).json();
     const series = await (await get(`/usage/timeseries?${query}&interval=1h`)).json();
@@ -96,6 +97,10 @@ describe("demo mock transport", () => {
     expect(cores.deployments.length).toBeGreaterThan(0);
     expect(spool.data.length).toBe(cores.instances.length);
     expect(settings.local_login_enabled).toBe(true);
+    expect(general).toEqual({
+      timezone: "Asia/Shanghai",
+      effective_source: { timezone: "environment" },
+    });
     expect(dataPlane.stream_usage_injection).toBe(true);
     expect(overview.requests).toBeGreaterThan(0);
     expect(series.data.length).toBeGreaterThan(0);
@@ -119,6 +124,44 @@ describe("demo mock transport", () => {
     restore();
     expect(response.status).toBe(422);
     expect(payload.error.code).toBe("oidc_unavailable");
+  });
+
+  it("simulates the business timezone save and rejects unknown zones", async () => {
+    const { state, restore } = install(createDemoState("settings"));
+    const put = (body: unknown) =>
+      fetch("/api/settings/general", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const before = await (await fetch("/api/settings/general")).json();
+    const saved = await put({ timezone: "Asia/Tokyo" });
+    const payload = await saved.json();
+    const reloaded = await (await fetch("/api/settings/general")).json();
+    const missing = await put({});
+    const invalid = await put({ timezone: "Mars/Olympus" });
+    const invalidPayload = await invalid.json();
+    restore();
+    expect(before).toEqual({
+      timezone: "Asia/Shanghai",
+      effective_source: { timezone: "environment" },
+    });
+    expect(saved.status).toBe(200);
+    expect(payload).toEqual({
+      timezone: "Asia/Tokyo",
+      effective_source: { timezone: "database" },
+    });
+    expect(reloaded).toEqual(payload);
+    expect(missing.status).toBe(422);
+    expect(invalid.status).toBe(422);
+    expect(invalidPayload.error.details).toEqual([
+      { path: "timezone", reason: "must be an IANA timezone region name" },
+    ]);
+    expect(state.mutations[0]).toMatchObject({
+      method: "PUT",
+      path: "/api/settings/general",
+      label: "保存业务时区",
+    });
   });
 
   it("rejects feature writes outside the registered control schema", async () => {

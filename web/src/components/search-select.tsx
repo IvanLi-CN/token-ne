@@ -1,6 +1,14 @@
-import * as Popover from "@radix-ui/react-popover";
-import { Check, ChevronDown, Search } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { type RefObject, useContext, useRef } from "react";
+import {
+  Button as AriaButton,
+  ComboBox,
+  ComboBoxStateContext,
+  Input,
+  ListBox,
+  ListBoxItem,
+  Popover,
+} from "react-aria-components";
 
 export interface SearchSelectOption {
   value: string;
@@ -9,9 +17,10 @@ export interface SearchSelectOption {
 }
 
 /**
- * Single-select combobox with the same popover and search affordances as
- * MultiSelect. Used where the list is long enough that scanning is impractical
- * (for example IANA timezones).
+ * Single-select combobox for option lists too long to scan, built on React
+ * Aria's ComboBox: the trigger is the search field, arrow keys move a virtual
+ * focus through the popover list, Enter selects and Escape closes. A single
+ * value stays plain text — chips belong to MultiSelect.
  */
 export function SearchSelect({
   label,
@@ -19,7 +28,6 @@ export function SearchSelect({
   options,
   onChange,
   placeholder = "选择…",
-  searchPlaceholder = "搜索…",
   emptyText = "没有匹配的选项",
   disabled = false,
   id,
@@ -29,107 +37,87 @@ export function SearchSelect({
   options: SearchSelectOption[];
   onChange: (value: string) => void;
   placeholder?: string;
-  searchPlaceholder?: string;
   emptyText?: string;
   disabled?: boolean;
   id?: string;
 }) {
-  const generatedId = useId();
-  const listId = `${generatedId}-list`;
-  const searchRef = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const normalized = query.trim().toLowerCase();
-  const matches = normalized
-    ? options.filter(
-        (option) =>
-          option.value.toLowerCase().includes(normalized) ||
-          (option.label ?? "").toLowerCase().includes(normalized),
-      )
-    : options;
-  const selected = options.find((option) => option.value === value);
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
-    <Popover.Root
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setQuery("");
+    <ComboBox
+      className="search-select"
+      aria-label={label}
+      isDisabled={disabled}
+      selectedKey={value || null}
+      onSelectionChange={(key) => {
+        if (key !== null) onChange(String(key));
+      }}
+      allowsEmptyCollection
+      // Opening keeps the current value selected so typing replaces it.
+      onOpenChange={(open, trigger) => {
+        if (open && trigger !== "input") inputRef.current?.select();
       }}
     >
-      <Popover.Trigger asChild>
-        <button
-          id={id}
-          type="button"
-          role="combobox"
-          aria-label={label}
-          aria-expanded={open}
-          aria-controls={open && matches.length > 0 ? listId : undefined}
-          className="multi-select-trigger"
-          disabled={disabled}
+      <ComboBoxField
+        inputRef={inputRef}
+        id={id}
+        options={options}
+        placeholder={placeholder}
+        emptyText={emptyText}
+      />
+    </ComboBox>
+  );
+}
+
+/** RAC exposes the combobox state only to descendants, so the field lives here. */
+function ComboBoxField({
+  inputRef,
+  id,
+  options,
+  placeholder,
+  emptyText,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  id?: string;
+  options: SearchSelectOption[];
+  placeholder: string;
+  emptyText: string;
+}) {
+  const state = useContext(ComboBoxStateContext);
+  return (
+    <>
+      <Input
+        ref={inputRef}
+        id={id}
+        className="search-select-input"
+        placeholder={placeholder}
+        onClick={() => {
+          // Reopening after a selection keeps the field focused, so a click on
+          // the field must open the list explicitly.
+          if (!state?.isOpen) state?.open(null, "manual");
+        }}
+      />
+      <AriaButton className="search-select-chevron" aria-label="展开选项">
+        <ChevronDown size={16} aria-hidden="true" />
+      </AriaButton>
+      <Popover className="multi-select-content search-select-popover" offset={4}>
+        <ListBox
+          className="multi-select-list"
+          renderEmptyState={() => <p className="multi-select-empty">{emptyText}</p>}
         >
-          {value ? (
-            <span className="multi-select-chips">
-              <span className="multi-select-chip">
-                <span className="multi-select-chip-label">{selected?.label ?? value}</span>
-              </span>
-            </span>
-          ) : (
-            <span className="multi-select-placeholder">{placeholder}</span>
-          )}
-          <ChevronDown className="multi-select-chevron" size={16} aria-hidden="true" />
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          align="start"
-          sideOffset={4}
-          className="multi-select-content"
-          aria-label={label}
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            searchRef.current?.focus();
-          }}
-        >
-          <div className="multi-select-search-wrap">
-            <Search size={15} className="multi-select-search-icon" aria-hidden="true" />
-            <input
-              ref={searchRef}
-              type="search"
-              aria-label={searchPlaceholder}
-              className="multi-select-search"
-              placeholder={searchPlaceholder}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
-          {matches.length === 0 ? (
-            <p className="multi-select-empty">{emptyText}</p>
-          ) : (
-            <div id={listId} role="listbox" className="multi-select-list">
-              {matches.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  aria-selected={option.value === value}
-                  className="multi-select-option"
-                  onClick={() => {
-                    onChange(option.value);
-                    setQuery("");
-                    setOpen(false);
-                  }}
-                >
-                  <span className="multi-select-option-label">{option.label ?? option.value}</span>
-                  {option.note && <small className="muted">{option.note}</small>}
-                  {option.value === value && (
-                    <Check size={14} className="multi-select-option-check" aria-hidden="true" />
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+          {options.map((option) => (
+            <ListBoxItem
+              key={option.value}
+              id={option.value}
+              textValue={option.label ?? option.value}
+              className="multi-select-option search-select-option"
+            >
+              <span className="multi-select-option-label">{option.label ?? option.value}</span>
+              {option.note && <small className="muted">{option.note}</small>}
+              <Check size={14} className="multi-select-option-check" aria-hidden="true" />
+            </ListBoxItem>
+          ))}
+        </ListBox>
+      </Popover>
+    </>
   );
 }

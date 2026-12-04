@@ -52,6 +52,28 @@ describe("demo live channel", () => {
     handle.close();
   });
 
+  it("floors the KPI day in the saved business zone", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T10:00:00Z"));
+    const runtime = createDemoRuntime("live", "active");
+    runtime.state.generalSettings = {
+      timezone: "Asia/Tokyo",
+      effective_source: { timezone: "database" },
+    };
+    const { frames, handle } = collect(runtime, [
+      { name: "live.summary", params: { range: "today" } },
+    ]);
+    vi.advanceTimersByTime(50);
+    const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
+      timezone: string;
+      window: { from: string };
+    };
+    handle.close();
+    expect(summary.timezone).toBe("Asia/Tokyo");
+    // 10:00Z is 19:00 in Tokyo, so the day started at 00:00+09:00.
+    expect(summary.window.from).toBe("2026-12-03T15:00:00.000Z");
+  });
+
   it("fails closed for topics the preset does not cover", () => {
     vi.useFakeTimers();
     const runtime = createDemoRuntime("live", "topic-unavailable");
