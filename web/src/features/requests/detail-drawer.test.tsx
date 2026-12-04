@@ -44,7 +44,11 @@ function mount(row: RequestDetail) {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string) =>
-      Promise.resolve(url === `/api/requests/${row.request_id}` ? response(row) : response({})),
+      Promise.resolve(
+        url === `/api/requests/${encodeURIComponent(row.request_id)}`
+          ? response(row)
+          : response({}),
+      ),
     ),
   );
   const client = createQueryClient();
@@ -95,4 +99,37 @@ it("hides the section when imported history has no compression facts", async () 
   });
   await screen.findByText("请求与尝试");
   expect(screen.queryByText("传输压缩")).toBeNull();
+});
+
+it("shows upstream error detail separately from the gateway message", async () => {
+  mount({
+    ...detail,
+    outcome: "upstream_error",
+    http_status: 503,
+    status_rewritten_from: 200,
+    error_class: "upstream_stream_error",
+    error_code: "upstream_stream_error",
+    error_message: "upstream stream failed",
+    upstream_error_code: "gateway_concurrency_limit",
+    upstream_error_type: "rate_limit_error",
+    upstream_error_message: "Concurrency limit exceeded for user, please retry later",
+  });
+  await screen.findByText("上游错误");
+  expect(screen.getByText("gateway_concurrency_limit")).toBeTruthy();
+  expect(screen.getByText("rate_limit_error")).toBeTruthy();
+  expect(screen.getByText("Concurrency limit exceeded for user, please retry later")).toBeTruthy();
+  expect(screen.getByText(/可能包含敏感内容/)).toBeTruthy();
+});
+
+it("labels imported hourly rollups and hides per-request sections", async () => {
+  mount({
+    ...detail,
+    request_id: "rollup:2026-11-22T00:00:00Z:import",
+    source: "import",
+    request_count: 5,
+  });
+  await screen.findByText("小时汇总桶");
+  expect(screen.getByText(/代表 5 个请求/)).toBeTruthy();
+  expect(screen.queryByText("延迟")).toBeNull();
+  expect(screen.queryByText("会话亲和")).toBeNull();
 });

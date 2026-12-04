@@ -521,7 +521,7 @@ func TestRecordsFiltersNormalizeAndMapOutcome(t *testing.T) {
 	if _, err := h.buildRecords(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	if f.filter.Outcome == nil || *f.filter.Outcome != "success" || f.filter.Status != nil {
+	if f.filter.Outcome == nil || *f.filter.Outcome != "success" || len(f.filter.Statuses) != 0 {
 		t.Fatalf("outcome filter not applied: %+v", f.filter)
 	}
 }

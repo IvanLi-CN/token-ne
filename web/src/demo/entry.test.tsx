@@ -1,0 +1,35 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import type { DemoRuntime } from "./runtime";
+
+let runtime: DemoRuntime | undefined;
+
+afterEach(() => {
+  runtime?.unmount?.();
+  runtime = undefined;
+  cleanup();
+  window.history.replaceState(null, "", "/");
+  document.body.innerHTML = "";
+});
+
+it("keeps a request deep link through the demo boot navigation", async () => {
+  document.body.innerHTML = '<div id="root"></div>';
+  window.history.replaceState(
+    null,
+    "",
+    "/requests?demo=requests&demo_preset=default&d_persona=operator&d_network=instant&d_data=full&request=demo-scene-request-3",
+  );
+
+  // Static import would auto-mount before this test seeds the deep-link URL.
+  ({ demoRuntime: runtime } = await import("./entry"));
+
+  expect(await screen.findByRole("dialog", { name: "请求详情" }, { timeout: 5000 })).toBeTruthy();
+  expect(await screen.findByText("gateway_concurrency_limit")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  await waitFor(() => {
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("request")).toBeNull();
+  });
+});

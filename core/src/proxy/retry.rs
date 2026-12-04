@@ -61,11 +61,13 @@ impl<'a> Session<'a> {
         let mut response = loop {
             let Some(candidate) = self.candidates.next() else {
                 observation.fail(ErrorClass::LocalValidationError);
+                observation.set_upstream_error(None);
                 break api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
             };
             if Instant::now() >= self.deadline {
                 let failure = Failure::deadline();
                 observation.fail(failure.class);
+                observation.set_upstream_error(None);
                 break api_error(failure.status, failure.code);
             }
             let attempt = match self.prepare(candidate, &mut observation).await {

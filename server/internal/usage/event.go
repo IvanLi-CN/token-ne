@@ -59,14 +59,20 @@ type Event struct {
 	ErrorClass          *string `json:"error_class"`
 	ErrorCode           *string `json:"error_code"`
 	ErrorMessage        *string `json:"error_message"`
-	AttemptCount        int     `json:"attempt_count"`
-	TextInputTokens     *int64  `json:"text_input_tokens"`
-	TextOutputTokens    *int64  `json:"text_output_tokens"`
-	InputTokens         *int64  `json:"input_tokens"`
-	CachedInputTokens   *int64  `json:"cached_input_tokens"`
-	CacheWriteTokens    *int64  `json:"cache_write_tokens"`
-	AudioInputTokens    *int64  `json:"audio_input_tokens"`
-	AudioOutputTokens   *int64  `json:"audio_output_tokens"`
+	// Upstream error detail is the structured error object the upstream
+	// returned. It is separate from the gateway classification above and stays
+	// null for old cores, imported history and non-structured failures.
+	UpstreamErrorCode    *string `json:"upstream_error_code"`
+	UpstreamErrorType    *string `json:"upstream_error_type"`
+	UpstreamErrorMessage *string `json:"upstream_error_message"`
+	AttemptCount         int     `json:"attempt_count"`
+	TextInputTokens      *int64  `json:"text_input_tokens"`
+	TextOutputTokens     *int64  `json:"text_output_tokens"`
+	InputTokens          *int64  `json:"input_tokens"`
+	CachedInputTokens    *int64  `json:"cached_input_tokens"`
+	CacheWriteTokens     *int64  `json:"cache_write_tokens"`
+	AudioInputTokens     *int64  `json:"audio_input_tokens"`
+	AudioOutputTokens    *int64  `json:"audio_output_tokens"`
 	// Image token dimensions are independent of the text dimensions. Image
 	// input excludes cached image input, so each dimension bills at its own
 	// rate. cached_image_input_tokens stays null when the provider reports no
@@ -236,6 +242,8 @@ func affinitySourceIn(source *string, allowed ...string) bool {
 	return false
 }
 
+func present(v *string) bool { return v != nil && *v != "" }
+
 func (e Event) validate(instance string, now time.Time) (string, string) {
 	if field, reason := e.validateIdentity(instance, now); field != "" {
 		return field, reason
@@ -347,6 +355,8 @@ func (e Event) validateTextFields() (string, string) {
 		{"request_id", &e.RequestID, 1, 128}, {"core_version", e.CoreVersion, 1, 128}, {"endpoint", e.Endpoint, 1, 256},
 		{"requested_model", e.RequestedModel, 0, 256}, {"resolved_model", e.ResolvedModel, 1, 256}, {"upstream_model", e.UpstreamModel, 0, 256},
 		{"error_code", e.ErrorCode, 0, 128}, {"error_message", e.ErrorMessage, 0, 1024},
+		{"upstream_error_code", e.UpstreamErrorCode, 0, 128}, {"upstream_error_type", e.UpstreamErrorType, 0, 128},
+		{"upstream_error_message", e.UpstreamErrorMessage, 0, 1024},
 	} {
 		if v.value != nil {
 			n := utf8.RuneCountInString(*v.value)
@@ -383,6 +393,16 @@ func (e Event) validateErrorFields() (string, string) {
 	}
 	if e.ErrorClass != nil && *e.ErrorClass != "" && e.Outcome == "success" {
 		return "error_class", "success cannot carry an error class"
+	}
+	if e.Outcome == "success" {
+		switch {
+		case present(e.UpstreamErrorCode):
+			return "upstream_error_code", "success cannot carry upstream error detail"
+		case present(e.UpstreamErrorType):
+			return "upstream_error_type", "success cannot carry upstream error detail"
+		case present(e.UpstreamErrorMessage):
+			return "upstream_error_message", "success cannot carry upstream error detail"
+		}
 	}
 	if e.ErrorClass != nil {
 		switch *e.ErrorClass {

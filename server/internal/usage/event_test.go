@@ -140,3 +140,45 @@ func TestDecodeAcceptsAffinityOnZeroAttempt(t *testing.T) {
 		t.Fatalf("zero-attempt affinity facts must not reject the event: %#v", p)
 	}
 }
+
+func TestDecodeUpstreamErrorDetail(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	decode := func(mutate func(map[string]any)) (Batch, *Problem) {
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(eventFixture), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		event := envelope["payload"].(map[string]any)["events"].([]any)[0].(map[string]any)
+		mutate(event)
+		body, _ := json.Marshal(envelope)
+		return Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	}
+	batch, p := decode(func(e map[string]any) {
+		e["outcome"] = "upstream_error"
+		e["error_class"] = "upstream_stream_error"
+		e["upstream_error_code"] = "gateway_concurrency_limit"
+		e["upstream_error_type"] = "rate_limit_error"
+		e["upstream_error_message"] = "Concurrency limit exceeded for user, please retry later"
+	})
+	if p != nil {
+		t.Fatalf("valid upstream detail rejected: %#v", p)
+	}
+	event := batch.Events[0]
+	if event.UpstreamErrorCode == nil || *event.UpstreamErrorCode != "gateway_concurrency_limit" ||
+		event.UpstreamErrorType == nil || *event.UpstreamErrorType != "rate_limit_error" ||
+		event.UpstreamErrorMessage == nil || *event.UpstreamErrorMessage != "Concurrency limit exceeded for user, please retry later" {
+		t.Fatalf("upstream detail not decoded: %#v", event)
+	}
+	_, p = decode(func(e map[string]any) {
+		e["upstream_error_code"] = strings.Repeat("c", 129)
+	})
+	if p == nil || p.Status != 422 || p.Path != "events[0].upstream_error_code" {
+		t.Fatalf("overlong upstream code path: %#v", p)
+	}
+	_, p = decode(func(e map[string]any) {
+		e["upstream_error_code"] = "gateway_concurrency_limit"
+	})
+	if p == nil || p.Status != 422 || p.Path != "events[0].upstream_error_code" {
+		t.Fatalf("success with upstream detail must be rejected: %#v", p)
+	}
+}

@@ -193,6 +193,9 @@
   background: var(--surface);
   box-shadow: var(--shadow-popover, 0 18px 40px color-mix(in srgb, var(--fg) 16%, transparent));
 }
+.request-filter-menu {
+  min-width: 18rem;
+}
 .multi-select-search-wrap {
   display: flex;
   align-items: center;

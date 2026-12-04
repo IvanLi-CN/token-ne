@@ -3609,9 +3609,12 @@ paths:
         - $ref: "#/components/parameters/Source"
         - name: model
           in: query
-          description: 按原始请求模型名匹配
+          description: 按原始请求模型名匹配；可重复传递，同一字段内为 OR
           schema:
-            type: string
+            type: array
+            items:
+              type: string
+          explode: true
         - name: resolved_model
           in: query
           description: 按解析后的全局模型 ID 匹配
@@ -3619,12 +3622,20 @@ paths:
             type: string
         - name: upstream
           in: query
+          description: 按上游 ID 匹配；可重复传递，同一字段内为 OR
           schema:
-            type: string
+            type: array
+            items:
+              type: string
+          explode: true
         - name: status
           in: query
+          description: 按 HTTP 状态匹配；可重复传递，同一字段内为 OR
           schema:
-            type: integer
+            type: array
+            items:
+              type: integer
+          explode: true
         - name: cursor
           in: query
           schema:
@@ -6926,6 +6937,12 @@ components:
             error_code:
               type: [string, "null"]
             error_message:
+              type: [string, "null"]
+            upstream_error_code:
+              type: [string, "null"]
+            upstream_error_type:
+              type: [string, "null"]
+            upstream_error_message:
               type: [string, "null"]
             input_tokens:
               type: [integer, "null"]
