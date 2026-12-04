@@ -149,10 +149,10 @@ function trashColumns({
     },
     {
       key: "counts",
-      header: "模型 / 绑定 / 路由 / 价格",
+      header: "绑定 / 路由 / 价格",
       cell: (upstream) => (
         <span className="tabular-nums">
-          {`${upstream.models.length} / ${upstream.binding_count} / ${upstream.route_count} / ${upstream.price_override_count}`}
+          {`${upstream.binding_count} / ${upstream.route_count} / ${upstream.price_override_count}`}
         </span>
       ),
     },

@@ -79,7 +79,7 @@ describe("upstream recycle bin", () => {
       "归档时间",
       "归档人",
       "归档原因",
-      "模型 / 绑定 / 路由 / 价格",
+      "绑定 / 路由 / 价格",
       "出站代理",
       "外部引用",
       "操作",
@@ -88,7 +88,7 @@ describe("upstream recycle bin", () => {
     }
     expect(within(row).getByText("供应商下线")).toBeTruthy();
     expect(within(row).getByText("operator")).toBeTruthy();
-    expect(within(row).getByText("1 / 3 / 1 / 2")).toBeTruthy();
+    expect(within(row).getByText("3 / 1 / 2")).toBeTruthy();
     expect(within(row).getByText("office")).toBeTruthy();
     expect(within(row).getByText("阻止永久删除")).toBeTruthy();
     expect(within(row).getByRole("button", { name: "恢复" })).toBeTruthy();
