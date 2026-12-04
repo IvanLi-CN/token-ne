@@ -1,0 +1,358 @@
+use super::cache::LruCache;
+use super::model::Fallback;
+use super::rank::rank_key;
+use super::{AffinityRuntime, Binding, Resolution, Source, key_from, rank};
+use crate::config::{AuthStyle, Upstream, UpstreamModel};
+use crate::proxy::routing::Candidate;
+use crate::telemetry::ControlPlane;
+use axum::http::HeaderMap;
+use std::sync::atomic::Ordering;
+
+fn upstream(id: &str) -> Upstream {
+    Upstream {
+        id: id.into(),
+        name: id.into(),
+        base_url: "https://example.test".into(),
+        auth_style: AuthStyle::Bearer,
+        api_key: "key".into(),
+        enabled: true,
+        connect_timeout_ms: None,
+        first_byte_timeout_ms: None,
+        idle_timeout_ms: None,
+        wire_protocol: None,
+        egress_proxy_id: None,
+        request_compression_algorithm: Default::default(),
+    }
+}
+
+fn candidate<'a>(upstream: &'a Upstream) -> Candidate<'a> {
+    Candidate {
+        upstream,
+        capability: Box::leak(Box::new(UpstreamModel {
+            upstream_id: upstream.id.clone(),
+            model_id: "m".into(),
+            upstream_model_id: "m".into(),
+            enabled: true,
+        })),
+    }
+}
+
+fn cache_key(model: &str) -> super::AffinityKey {
+    super::AffinityKey {
+        downstream_key_id: "00000000-0000-0000-0000-000000000001".into(),
+        prompt_cache_key: "prompt".into(),
+        resolved_model_id: model.into(),
+    }
+}
+
+fn automatic(_model: &str) -> Resolution {
+    Resolution {
+        epoch: 1,
+        fallback: None,
+        exact: Some(Binding {
+            upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
+            generation: 1,
+            source: "automatic".into(),
+        }),
+    }
+}
+
+fn manual(_model: &str) -> Resolution {
+    Resolution {
+        epoch: 1,
+        fallback: Some(Fallback {
+            upstream_id: "00000000-0000-0000-0000-0000000000a2".into(),
+        }),
+        exact: None,
+    }
+}
+
+fn runtime() -> AffinityRuntime {
+    AffinityRuntime::new(
+        ControlPlane::new("http://127.0.0.1:1", "token".into()).unwrap(),
+        "00000000-0000-0000-0000-000000000001".into(),
+    )
+}
+
+#[test]
+fn lru_evicts_least_recent_automatic_before_pinned() {
+    let mut cache = LruCache::new(2, usize::MAX);
+    cache.insert(cache_key("a"), automatic("a"), None);
+    cache.insert(cache_key("b"), automatic("b"), None);
+    cache.insert(cache_key("c"), manual("c"), None);
+    assert!(
+        cache.get(&cache_key("c")).is_some(),
+        "pinned entry was evicted"
+    );
+    assert!(
+        cache.get(&cache_key("b")).is_some(),
+        "recent automatic entry was evicted"
+    );
+    assert!(
+        cache.get(&cache_key("a")).is_none(),
+        "oldest automatic entry survived"
+    );
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.evictions, 1);
+    assert_eq!(cache.pinned_evictions, 0);
+}
+
+#[test]
+fn lru_touches_and_respects_byte_budget() {
+    let mut cache = LruCache::new(10, 500);
+    cache.insert(cache_key("a"), automatic("a"), None);
+    cache.insert(cache_key("b"), automatic("b"), None);
+    assert!(cache.get(&cache_key("a")).is_some());
+    assert!(cache.bytes() <= 500);
+    cache.insert(cache_key("c"), automatic("c"), None);
+    assert!(cache.bytes() <= 500);
+    assert!(cache.len() < 3);
+    assert!(cache.get(&cache_key("a")).is_some());
+    assert!(cache.get(&cache_key("b")).is_none());
+}
+
+#[test]
+fn epoch_is_monotonic_and_fences_stale_cache_writes() {
+    let runtime = runtime();
+    runtime.set_epoch(5);
+    runtime.set_epoch(4);
+    assert_eq!(runtime.manual_epoch.load(Ordering::Acquire), 5);
+
+    runtime.store(cache_key("a"), manual("a"), None, 4);
+    assert!(runtime.cached(&cache_key("a")).is_none());
+    runtime.store(cache_key("a"), manual("a"), None, 5);
+    assert!(runtime.cached(&cache_key("a")).is_some());
+
+    runtime.invalidate(5, true, &[]);
+    assert!(runtime.cached(&cache_key("a")).is_none());
+    runtime.store(cache_key("a"), manual("a"), None, 5);
+    runtime.set_epoch(6);
+    assert!(runtime.cached(&cache_key("a")).is_none());
+
+    runtime.store(cache_key("a"), manual("a"), None, 6);
+    let other = super::AffinityKey {
+        prompt_cache_key: "other".into(),
+        ..cache_key("b")
+    };
+    runtime.store(other.clone(), manual("b"), None, 6);
+    runtime.invalidate(
+        7,
+        false,
+        &[(
+            "00000000-0000-0000-0000-000000000001".into(),
+            "prompt".into(),
+        )],
+    );
+    assert!(runtime.cached(&cache_key("a")).is_none());
+    assert!(runtime.cached(&other).is_some());
+
+    runtime.store(cache_key("a"), manual("a"), None, 7);
+    runtime.set_epoch(7);
+    assert!(runtime.cached(&cache_key("a")).is_none());
+
+    runtime.set_epoch(8);
+    let newer = Resolution {
+        epoch: 8,
+        fallback: None,
+        exact: Some(Binding {
+            upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
+            generation: 3,
+            source: "automatic".into(),
+        }),
+    };
+    let older = Resolution {
+        epoch: 8,
+        fallback: None,
+        exact: Some(Binding {
+            upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
+            generation: 2,
+            source: "automatic".into(),
+        }),
+    };
+    runtime.store_prewarm(cache_key("a"), newer, 8);
+    runtime.store_prewarm(cache_key("a"), older, 8);
+    assert_eq!(
+        runtime
+            .cached(&cache_key("a"))
+            .and_then(|resolution| resolution.exact.map(|binding| binding.generation)),
+        Some(3)
+    );
+    runtime.store(
+        cache_key("a"),
+        Resolution::default(),
+        Some(std::time::Duration::from_secs(60)),
+        8,
+    );
+    assert_eq!(
+        runtime
+            .cached(&cache_key("a"))
+            .and_then(|resolution| resolution.exact.map(|binding| binding.generation)),
+        Some(3)
+    );
+    runtime.store_correction(
+        cache_key("a"),
+        Resolution::default(),
+        Some(std::time::Duration::from_secs(60)),
+        8,
+    );
+    assert!(
+        runtime
+            .cached(&cache_key("a"))
+            .and_then(|r| r.exact)
+            .is_none()
+    );
+}
+
+#[test]
+fn key_aliases_prefer_body_then_headers_and_bound_at_256() {
+    let body = serde_json::json!({"sticky_key": "dashed"});
+    let mut headers = HeaderMap::new();
+    headers.insert("x-prompt-cache-key", "header".parse().unwrap());
+    assert_eq!(key_from(&body, &headers).as_deref(), Some("dashed"));
+    let long = "é".repeat(300);
+    let body = serde_json::json!({"prompt_cache_key": long});
+    assert_eq!(
+        key_from(&body, &HeaderMap::new()).unwrap().chars().count(),
+        256
+    );
+    let boundary = format!("{} b", "a".repeat(255));
+    let body = serde_json::json!({"prompt_cache_key": boundary});
+    let key = key_from(&body, &HeaderMap::new()).unwrap();
+    assert_eq!(key.chars().count(), 255);
+    assert!(!key.ends_with(' '));
+    assert_eq!(
+        key_from(&serde_json::json!({"prompt_cache_key": ""}), &headers).as_deref(),
+        Some("header")
+    );
+    let mut session_headers = HeaderMap::new();
+    session_headers.insert("x-session-id", "omp-session".parse().unwrap());
+    assert_eq!(
+        key_from(&serde_json::json!({}), &session_headers).as_deref(),
+        Some("omp-session")
+    );
+    assert_eq!(
+        key_from(
+            &serde_json::json!({"prompt_cache_key": "explicit"}),
+            &session_headers
+        )
+        .as_deref(),
+        Some("explicit")
+    );
+    session_headers.insert("x-sticky-key", "header".parse().unwrap());
+    assert_eq!(
+        key_from(&serde_json::json!({}), &session_headers).as_deref(),
+        Some("header")
+    );
+}
+
+#[test]
+fn fresh_rank_is_deterministic_and_manual_is_hard() {
+    let upstreams = [
+        upstream("00000000-0000-0000-0000-000000000001"),
+        upstream("00000000-0000-0000-0000-000000000002"),
+    ];
+    let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
+    let selection = rank(
+        &mut candidates,
+        &Resolution::default(),
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert!(!selection.hard);
+    assert_eq!(selection.source, Source::Fresh);
+    let expected = rank_key("downstream", "prompt", "model", &upstreams[0].id)
+        .cmp(&rank_key("downstream", "prompt", "model", &upstreams[1].id))
+        .then_with(|| upstreams[0].id.cmp(&upstreams[1].id));
+    assert_eq!(
+        candidates[0].upstream.id,
+        if expected.is_lt() {
+            upstreams[0].id.clone()
+        } else {
+            upstreams[1].id.clone()
+        }
+    );
+
+    let manual = Resolution {
+        epoch: 1,
+        fallback: Some(Fallback {
+            upstream_id: upstreams[1].id.clone(),
+        }),
+        exact: None,
+    };
+    let selection = rank(&mut candidates, &manual, "downstream", "prompt", "model");
+    assert!(selection.hard);
+    assert_eq!(selection.source, Source::Manual);
+    assert_eq!(candidates[0].upstream.id, upstreams[1].id);
+
+    let exact = Resolution {
+        epoch: 2,
+        fallback: None,
+        exact: Some(Binding {
+            upstream_id: upstreams[0].id.clone(),
+            generation: 7,
+            source: "automatic".into(),
+        }),
+    };
+    let selection = rank(&mut candidates, &exact, "downstream", "prompt", "model");
+    assert_eq!(selection.exact_generation, Some(7));
+    assert!(!selection.hard);
+    assert_eq!(candidates[0].upstream.id, upstreams[0].id);
+
+    let manual_seed = Resolution {
+        epoch: 3,
+        fallback: None,
+        exact: Some(Binding {
+            upstream_id: upstreams[1].id.clone(),
+            generation: 3,
+            source: "manual_seed".into(),
+        }),
+    };
+    let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
+    let selection = rank(
+        &mut candidates,
+        &manual_seed,
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert_eq!(selection.source, Source::Manual);
+    assert!(selection.hard);
+    assert!(!selection.blocked);
+    assert_eq!(selection.exact_generation, Some(3));
+    assert_eq!(candidates[0].upstream.id, upstreams[1].id);
+
+    let blocked_seed = Resolution {
+        exact: Some(Binding {
+            upstream_id: "00000000-0000-0000-0000-0000000000ff".into(),
+            generation: 1,
+            source: "manual_seed".into(),
+        }),
+        ..manual_seed.clone()
+    };
+    let selection = rank(
+        &mut candidates,
+        &blocked_seed,
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert!(selection.blocked);
+    assert_eq!(selection.source, Source::Manual);
+
+    let fault = Resolution {
+        epoch: 4,
+        fallback: None,
+        exact: Some(Binding {
+            upstream_id: "00000000-0000-0000-0000-0000000000ff".into(),
+            generation: 9,
+            source: "automatic".into(),
+        }),
+    };
+    let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
+    let selection = rank(&mut candidates, &fault, "downstream", "prompt", "model");
+    assert_eq!(selection.source, Source::FaultFailover);
+    assert_eq!(selection.exact_generation, Some(9));
+    assert!(!selection.hard);
+    assert_eq!(selection.target_upstream_id, None);
+}

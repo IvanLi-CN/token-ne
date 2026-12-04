@@ -1,0 +1,363 @@
+use serde::{Deserialize, Serialize};
+
+// 不派生 Debug，防止配置内的上游和控制面凭据进入日志。
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Config {
+    pub protocol_version: u32,
+    pub config_schema_version: u32,
+    pub instance_id: String,
+    pub revision: u64,
+    pub issued_at: String,
+    pub features: Features,
+    /// 全局请求压缩级别；上游只覆盖算法。
+    #[serde(default)]
+    pub request_compression_level: RequestCompressionLevel,
+    pub downstream_keys: Vec<DownstreamKey>,
+    pub models: Vec<Model>,
+    pub upstreams: Vec<Upstream>,
+    #[serde(default)]
+    pub egress_proxies: Vec<EgressProxy>,
+    pub upstream_models: Vec<UpstreamModel>,
+    #[serde(default)]
+    pub model_routes: Vec<ModelRoute>,
+    #[serde(default)]
+    pub upstream_policies: Vec<UpstreamPolicy>,
+    pub retry: Retry,
+    pub status_rewrite: StatusRewrite,
+    pub usage: Usage,
+    pub limits: Limits,
+    /// 手动修复产生的单调亲和纪元；手动操作后旧核缓存失效。
+    #[serde(default)]
+    pub affinity_manual_epoch: u64,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Features {
+    pub chat_completions: bool,
+    pub responses: bool,
+    pub embeddings: bool,
+    pub stream_usage_injection: bool,
+    pub status_rewrite: bool,
+    #[serde(default)]
+    pub model_name_routing: bool,
+    #[serde(default)]
+    pub upstream_model_policy: bool,
+    #[serde(default)]
+    pub egress_proxy: bool,
+    /// 生图端点能力开关；控制面只为声明 `images` 的核心发布 true。
+    #[serde(default)]
+    pub images: bool,
+    /// 请求/响应 HTTP 压缩能力；旧核心缺省为 false。
+    #[serde(default)]
+    pub http_compression: bool,
+    /// 上游线协议转换能力；非空 `wire_protocol` 依赖该标记。
+    #[serde(default)]
+    pub protocol_conversion: bool,
+    #[serde(default)]
+    pub conversation_affinity: bool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DownstreamKey {
+    pub id: String,
+    pub name: String,
+    pub sha256: String,
+    pub enabled: bool,
+    pub allowed_models: Vec<String>,
+    pub max_inflight: u64,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Model {
+    pub model_id: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub kind: ModelKind,
+    pub shutdown_date: Option<String>,
+    // OpenAI 目录的 `created` 取自模型创建时间（Unix 秒）；缺失时按 0 发布。
+    pub created_at: Option<i64>,
+    pub billing: Billing,
+}
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelKind {
+    #[default]
+    Chat,
+    Image,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Billing {
+    // Option 本身接受缺失，使用自定义反序列化要求三个 nullable 字段显式出现。
+    #[serde(deserialize_with = "required_nullable")]
+    pub input_usd_per_mtok: Option<f64>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub cached_input_usd_per_mtok: Option<f64>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub output_usd_per_mtok: Option<f64>,
+}
+fn required_nullable<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<f64>, D::Error> {
+    Option::deserialize(d)
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthStyle {
+    Bearer,
+    ApiKey,
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestCompressionAlgorithm {
+    Follow,
+    #[default]
+    Identity,
+    Gzip,
+    Deflate,
+    Zstd,
+}
+impl RequestCompressionAlgorithm {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Follow => "follow",
+            Self::Identity => "identity",
+            Self::Gzip => "gzip",
+            Self::Deflate => "deflate",
+            Self::Zstd => "zstd",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestCompressionLevel {
+    Fast,
+    #[default]
+    Balanced,
+    Best,
+}
+impl RequestCompressionLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Balanced => "balanced",
+            Self::Best => "best",
+        }
+    }
+}
+
+/// 上游声明的固定线协议；缺失表示沿用下游端点协议与路径。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WireProtocol {
+    OpenaiChatCompletions,
+    OpenaiResponses,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Upstream {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub auth_style: AuthStyle,
+    pub api_key: String,
+    pub enabled: bool,
+    pub connect_timeout_ms: Option<u64>,
+    pub first_byte_timeout_ms: Option<u64>,
+    pub idle_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub wire_protocol: Option<WireProtocol>,
+    #[serde(default)]
+    pub egress_proxy_id: Option<String>,
+    #[serde(default)]
+    pub request_compression_algorithm: RequestCompressionAlgorithm,
+}
+#[derive(Clone, Serialize, Deserialize)]
+/// 出站代理绑定。冻结为封闭字段集：拼错的出站安全字段不能被静默忽略。
+#[serde(deny_unknown_fields)]
+pub struct EgressProxy {
+    pub id: String,
+    pub endpoint: String,
+    /// 控制面计算后的有效路由资格；`false` 时不产生候选。
+    pub enabled: bool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct UpstreamModel {
+    pub upstream_id: String,
+    pub model_id: String,
+    // 上游真正上报的模型 ID；请求按它发往上游。
+    pub upstream_model_id: String,
+    pub enabled: bool,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchType {
+    Exact,
+    Glob,
+}
+/// 名称路由规则。未知字段必须拒绝：拼错的路由字段不能静默失效。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRoute {
+    pub id: String,
+    pub pattern: String,
+    pub match_type: MatchType,
+    pub target_model_id: String,
+    // 作用域：空表示全局；非空表示该上游专属并覆盖全局。
+    pub upstream_id: Option<String>,
+    // 作用域内的尝试顺序；数组顺序即语义，字段只用于快照自检。
+    pub position: u32,
+    pub enabled: bool,
+    pub description: Option<String>,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyAction {
+    Allow,
+    Deny,
+}
+/// 上游承接策略。没有策略行等价于 `allow` 且两个列表为空。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpstreamPolicy {
+    pub upstream_id: String,
+    pub default_action: PolicyAction,
+    pub allow_patterns: Vec<String>,
+    pub deny_patterns: Vec<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Retry {
+    pub max_attempts: u32,
+    pub retry_statuses: Vec<u16>,
+    pub backoff_ms: Vec<u64>,
+    pub respect_retry_after: bool,
+    pub retry_after_max_ms: u64,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicySource {
+    File,
+    Db,
+    Default,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StatusRewrite {
+    pub schema_version: u32,
+    pub policy_source: PolicySource,
+    pub policy_hash: String,
+    pub enabled: bool,
+    pub rules: Vec<RewriteRule>,
+    pub never_rewrite: NeverRewrite,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct NeverRewrite {
+    pub statuses: Vec<u16>,
+    pub after_commit: bool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RewriteRule {
+    pub id: String,
+    pub r#match: RewriteMatch,
+    pub response: RewriteResponse,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RewriteMatch {
+    pub upstream_status: Option<Vec<u16>>,
+    pub error_class: Option<Vec<ErrorClass>>,
+    pub committed: bool,
+    pub retry_exhausted: bool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorClass {
+    ConnectError,
+    DnsError,
+    TlsError,
+    FirstByteTimeout,
+    IdleTimeout,
+    UpstreamHttpError,
+    UpstreamStreamError,
+    LocalValidationError,
+    ClientDisconnected,
+    Aborted,
+    Unknown,
+}
+impl ErrorClass {
+    /// Wire name shared by usage events and the live snapshot.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ErrorClass::ConnectError => "connect_error",
+            ErrorClass::DnsError => "dns_error",
+            ErrorClass::TlsError => "tls_error",
+            ErrorClass::FirstByteTimeout => "first_byte_timeout",
+            ErrorClass::IdleTimeout => "idle_timeout",
+            ErrorClass::UpstreamHttpError => "upstream_http_error",
+            ErrorClass::UpstreamStreamError => "upstream_stream_error",
+            ErrorClass::LocalValidationError => "local_validation_error",
+            ErrorClass::ClientDisconnected => "client_disconnected",
+            ErrorClass::Aborted => "aborted",
+            ErrorClass::Unknown => "unknown",
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RewriteResponse {
+    pub status: u16,
+    pub code: String,
+    pub message: Option<String>,
+    pub retryable: bool,
+    pub preserve_retry_after: Option<bool>,
+    pub default_retry_after_seconds: Option<u64>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Usage {
+    pub endpoint: String,
+    pub token: String,
+    pub batch_max_events: u64,
+    pub queue_max_events: u64,
+    pub spool: Spool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Spool {
+    pub dir: String,
+    pub max_bytes: u64,
+    pub min_free_bytes: u64,
+    pub max_age_hours: u64,
+    pub segment_bytes: u64,
+    pub fsync_interval_ms: u64,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Limits {
+    pub max_request_body_bytes: u64,
+    pub max_inflight: u64,
+    pub per_key_max_inflight: u64,
+    pub request_max_duration_ms: u64,
+    pub shutdown_grace_ms: u64,
+    pub precommit_buffer_bytes: u64,
+    pub nonstream_inspect_bytes: u64,
+    /// 生图端点独占的限额：请求体、上游首字节、上游空闲与用量检查缓冲。
+    #[serde(default = "default_image_max_request_body_bytes")]
+    pub image_max_request_body_bytes: u64,
+    #[serde(default = "default_image_first_byte_timeout_ms")]
+    pub image_first_byte_timeout_ms: u64,
+    #[serde(default = "default_image_idle_timeout_ms")]
+    pub image_idle_timeout_ms: u64,
+    #[serde(default = "default_image_nonstream_inspect_bytes")]
+    pub image_nonstream_inspect_bytes: u64,
+    #[serde(default = "default_image_sse_event_bytes")]
+    pub image_sse_event_bytes: u64,
+}
+fn default_image_max_request_body_bytes() -> u64 {
+    128 * 1024 * 1024
+}
+fn default_image_first_byte_timeout_ms() -> u64 {
+    300_000
+}
+fn default_image_idle_timeout_ms() -> u64 {
+    300_000
+}
+fn default_image_nonstream_inspect_bytes() -> u64 {
+    64 * 1024 * 1024
+}
+fn default_image_sse_event_bytes() -> u64 {
+    64 * 1024 * 1024
+}
+#[derive(Clone, Default)]
+pub struct ValidationOptions {
+    pub allow_private_upstreams: bool,
+}

@@ -1,0 +1,440 @@
+.empty-state,
+.error-state {
+  padding: 32px;
+  text-align: center;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 340px;
+  padding: 36px 24px 44px;
+}
+.empty-art {
+  display: block;
+  width: min(380px, 82%);
+  height: auto;
+  margin-bottom: 10px;
+}
+.empty-state h2 {
+  font-size: 20px;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+.empty-state p,
+.error-state p {
+  color: var(--muted);
+  margin-block: 12px;
+}
+.empty-state p {
+  max-width: 48ch;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.empty-state .table-empty-action {
+  margin-top: 8px;
+}
+.empty-state-compact {
+  min-height: 260px;
+  padding: 28px 20px 32px;
+}
+.empty-state-compact .empty-art {
+  width: min(300px, 76%);
+  margin-bottom: 6px;
+}
+.empty-state-compact h2 {
+  font-size: 18px;
+}
+.empty-state-compact p {
+  margin-block: 8px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+caption {
+  text-align: left;
+  padding: 16px;
+  font-weight: 600;
+}
+th,
+td {
+  text-align: left;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-quiet);
+}
+th {
+  background: var(--surface-raised);
+  color: var(--muted);
+}
+.table-sticky-end th:last-child,
+.table-sticky-end td:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--card-bg);
+  box-shadow: -8px 0 12px -10px color-mix(in srgb, var(--fg) 45%, transparent);
+}
+.table-sticky-end thead th:last-child {
+  background: var(--card-bg);
+}
+.table-scroll .button.button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.table-scroll .button-ghost.button-ghost {
+  min-height: 28px;
+  padding: 0;
+  border-radius: 50%;
+}
+.table-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border-quiet));
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+  color: var(--warning);
+  font-size: 12px;
+}
+.table-stale .button.button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.table-skeleton-row td {
+  padding-block: 16px;
+}
+.skeleton-bar {
+  display: block;
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--border) 55%, transparent),
+    color-mix(in srgb, var(--border) 20%, transparent),
+    color-mix(in srgb, var(--border) 55%, transparent)
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shift 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-shift {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+.model-name-wrap {
+  position: relative;
+  display: inline;
+}
+.model-name {
+  display: inline-block;
+  max-width: 14rem;
+  max-height: 2.8em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.4;
+  vertical-align: top;
+}
+.copy-model {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  margin-top: 1px;
+  margin-left: 0.3rem;
+  padding: 4px;
+  border-radius: 50%;
+  vertical-align: top;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.copy-model:hover {
+  color: var(--fg);
+}
+.copy-model:focus-visible {
+  border-radius: 50%;
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.copy-hint {
+  position: absolute;
+  top: -1.6rem;
+  left: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--success);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.billing-state-row {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+.table-scroll .flex {
+  flex-wrap: nowrap;
+}
+/* A card never nests. Containers own the edge, border and radius; anything that
+   sits inside a card or a drawer separates itself with a hairline or a quiet
+   fill instead of a second card. */
+.surface-card .surface-card,
+.dialog-content .surface-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.dialog-content .surface-card + .surface-card {
+  margin-top: 8px;
+  border-top: 1px solid var(--border-quiet);
+  padding-top: 16px;
+}
+/* Only the DataTable wrapper carries this marker. A bare `.table-scroll`
+   descendant rule would also restyle standalone tables such as the overview
+   trend data, which is not a card and keeps its own frame. */
+.surface-card .table-scroll-card,
+.dialog-content .table-scroll-card {
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--border-quiet);
+}
+.surface-card .table-scroll-card th,
+.dialog-content .table-scroll-card th {
+  background: transparent;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 1279px) {
+  .shell-header-inner {
+    gap: 12px;
+    padding-inline: 20px;
+  }
+  .command-nav {
+    display: none;
+  }
+  .mobile-menu-toggle {
+    display: inline-flex;
+  }
+  .system-tree {
+    display: none;
+  }
+  .system-sidebar {
+    display: none;
+  }
+}
+@media (max-width: 767px) {
+  .shell-header-inner {
+    padding: 10px 16px;
+    gap: 8px;
+  }
+  .brand-name {
+    font-size: 17px;
+  }
+  .command-open kbd,
+  .theme-control-label {
+    display: none;
+  }
+  .theme-control {
+    height: 44px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .theme-control button {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .main-content {
+    padding: 24px 16px 32px;
+  }
+  .summary-body {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .summary-readout {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+  .summary-readout .summary-value {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    font-size: 42px;
+  }
+  .summary-readout .badge {
+    justify-self: start;
+  }
+  .summary-readout p {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+  .panel-heading,
+  .summary-body {
+    padding-inline: 20px;
+  }
+  .panel-heading {
+    align-items: flex-start;
+  }
+  .panel-heading > :last-child:not(:only-child) {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  .panel-controls {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .panel-controls > .segmented-control,
+  .panel-controls > .range-control {
+    flex: 1 1 100%;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .segmented-control button {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .stats-strip {
+    padding: 4px 8px;
+  }
+  .stats-strip > div {
+    min-width: 33%;
+    flex: 1 0 33%;
+    padding: 16px 12px;
+    border: none;
+  }
+  .system-footer {
+    padding: 16px;
+    gap: 10px;
+  }
+  .control-pill,
+  .command-open,
+  .theme-control {
+    min-height: 44px;
+    height: 44px;
+  }
+  .button.button-icon {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .button.button-icon.conversation-more-button {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .theme-control button {
+    height: 40px;
+    padding-inline: 0;
+  }
+  .range-control button {
+    flex: 0 0 auto;
+    min-height: 40px;
+  }
+}
+@media (max-width: 600px) {
+  .brand-name {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .command-brand {
+    display: none;
+  }
+}
+@media (max-width: 479px) {
+  .brand-name,
+  .command-open > span:nth-child(2) {
+    display: none;
+  }
+  .shell-controls {
+    gap: 6px;
+  }
+  .shell-header-inner {
+    padding-inline: 12px;
+  }
+  .control-pill,
+  .command-open {
+    padding-inline: 11px;
+  }
+  .command-open {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+  .page-header {
+    align-items: flex-start;
+  }
+  .page-actions {
+    padding-top: 3px;
+  }
+  .page-heading p {
+    font-size: 12px;
+  }
+  .panel-heading {
+    gap: 12px;
+  }
+  .range-control {
+    width: 100%;
+    gap: 8px;
+  }
+  .range-control button {
+    flex: 0 0 auto;
+    padding-inline: 7px;
+  }
+  .login-panel {
+    padding: 28px 24px;
+  }
+  .stats-strip > div {
+    min-width: 50%;
+    flex-basis: 50%;
+  }
+  .system-footer > span:first-child {
+    flex-basis: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .anchor-card-focus,
+  .mobile-drawer[data-state],
+  .mobile-navigation-overlay[data-state],
+  .spinner,
+  .skeleton-bar {
+    animation: none;
+  }
+  .button {
+    transition: none;
+  }
+}

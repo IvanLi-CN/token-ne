@@ -1,0 +1,356 @@
+.app-shell,
+.login-layout {
+  min-height: 100dvh;
+  background:
+    radial-gradient(
+      ellipse at 10% 0%,
+      color-mix(in srgb, var(--primary) 5%, transparent),
+      transparent 45%
+    ),
+    radial-gradient(
+      ellipse at 95% 20%,
+      color-mix(in srgb, var(--accent) 7%, transparent),
+      transparent 40%
+    ),
+    var(--surface);
+}
+.app-shell {
+  display: flex;
+  flex-direction: column;
+}
+.shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(16px);
+}
+.shell-header-inner {
+  width: 100%;
+  max-width: 1660px;
+  margin: auto;
+  padding: 10px 24px;
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+.command-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fg);
+  text-decoration: none;
+  margin-right: auto;
+  white-space: nowrap;
+}
+.brand-mark {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  height: 40px;
+  width: 40px;
+  border: 1px solid color-mix(in srgb, var(--primary) 25%, var(--border));
+  border-radius: 12px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: -0.1em;
+}
+.brand-name {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+.command-nav,
+.segmented-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 75%, var(--surface-raised));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--fg) 3%, transparent),
+    0 2px 8px #1d2c4710;
+}
+.command-nav {
+  height: 40px;
+  padding: 3px;
+}
+.command-link,
+.range-control button {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 9px 13px;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  font-weight: 500;
+  background: transparent;
+}
+.command-link {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 13px;
+}
+.command-link.active,
+.range-control button[aria-pressed="true"],
+.theme-control button[aria-pressed="true"] {
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.command-link:hover,
+.range-control button:hover,
+.theme-control button:hover {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.theme-control {
+  height: 44px;
+  padding: 3px;
+}
+.theme-control button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 36px;
+  height: 36px;
+  max-width: 148px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.shell-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.blocked-action {
+  display: inline-flex;
+  min-width: 0;
+  cursor: help;
+}
+.account-menu {
+  position: relative;
+  display: inline-flex;
+}
+.account-popover {
+  position: absolute;
+  z-index: 130;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(240px, calc(100vw - 24px));
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 18px 44px #0b152a2e;
+}
+.account-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px;
+}
+.account-avatar {
+  display: grid;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 700;
+}
+.account-summary > span:last-child {
+  min-width: 0;
+}
+.account-summary strong,
+.account-summary small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-summary strong {
+  font-size: 13px;
+}
+.account-summary small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.account-logout {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 9px 8px;
+  border: 0;
+  border-top: 1px solid var(--border-quiet);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.account-logout:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+.account-logout:disabled {
+  color: var(--muted);
+  cursor: wait;
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 15px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-weight: 500;
+  transition:
+    background-color 150ms,
+    border-color 150ms;
+}
+.button-primary {
+  background: var(--fill);
+  color: var(--on-fill);
+  box-shadow: 0 2px 5px #17294b14;
+}
+.button-primary:hover {
+  background: color-mix(in srgb, var(--fill) 86%, #000000);
+}
+.button-secondary {
+  color: var(--fg);
+  background: var(--surface);
+  border-color: var(--border);
+}
+.button-secondary:hover {
+  background: var(--surface-raised);
+}
+.button-ghost {
+  min-height: 0;
+  padding: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.button-ghost:hover {
+  color: var(--fg);
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+.button-ghost:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.button.button-icon {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 50%;
+}
+/* Compact ghost control used inside dense cards; no primary glow. */
+.button.button-icon.conversation-more-button {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  box-shadow: none;
+}
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  cursor: grab;
+}
+tr[aria-grabbed="true"] {
+  opacity: 0.6;
+}
+.button-danger {
+  color: var(--on-fill);
+  background: var(--danger-fill);
+}
+.control-pill,
+.command-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg);
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.tooltip-content {
+  z-index: 120;
+  max-width: 280px;
+  padding: 6px 9px;
+  border: 1px solid var(--tooltip-border);
+  border-radius: 8px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 8px 24px color-mix(in srgb, #0b152a 35%, transparent);
+}
+.tooltip-arrow {
+  fill: var(--tooltip-bg);
+  stroke: var(--tooltip-border);
+  stroke-width: 1;
+}
+kbd {
+  font: 10px var(--mono);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  padding: 3px 4px;
+  border-radius: 4px;
+}
+.mobile-menu-toggle {
+  display: none;
+}
+.main-content {
+  flex: 1;
+  width: 100%;
+  max-width: 1660px;
+  margin: 0 auto;
+  padding: 32px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+#main-content,
+#page-title {
+  scroll-margin-top: 90px;
+}
+/* The router focuses the page title so screen readers announce the new page.
+   That is a programmatic focus, not a keyboard stop, so it takes no ring. */
+#page-title:focus-visible {
+  outline: none;
+}

@@ -1,0 +1,171 @@
+use super::usage::UsageTokens;
+use crate::config::ErrorClass;
+use crate::live::{ActiveGuard, Phase};
+use std::time::Duration;
+use tokio::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Success,
+    LocalError,
+    UpstreamError,
+    ClientDisconnected,
+    Aborted,
+}
+
+/// 请求端点类别：决定 SSE 扫描模式、检查上限和 usage 解析方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::proxy) enum Kind {
+    Chat,
+    Responses,
+    Embeddings,
+    Images,
+}
+
+impl Kind {
+    pub(in crate::proxy) fn of(path: &str) -> Self {
+        match path {
+            "/v1/responses" => Self::Responses,
+            "/v1/embeddings" => Self::Embeddings,
+            "/v1/images/generations" | "/v1/images/edits" => Self::Images,
+            _ => Self::Chat,
+        }
+    }
+}
+
+/// Facts are delivered once, when the response body completes or is dropped.
+pub struct ForwardingFacts {
+    pub request_id: String,
+    pub downstream_key_id: String,
+    /// Optional realtime conversation key; metadata only.
+    pub prompt_cache_key: Option<String>,
+    pub endpoint: String,
+    pub requested_model: String,
+    /// 名称路由后的全局 Model ID；路由在转发前已完成，因此与 attempt 数无关。
+    pub resolved_model: Option<String>,
+    pub upstream_id: Option<String>,
+    /// 产生终态那次尝试的出口：`Some` 为代理 ID，`None` 为直连。
+    /// `attempt_count == 0` 的本地错误不携带出口，由 usage 层统一省略。
+    pub egress_proxy_id: Option<String>,
+    pub upstream_model: Option<String>,
+    pub stream: bool,
+    pub attempts: u32,
+    pub status: Option<u16>,
+    pub status_rewritten_from: Option<u16>,
+    pub request_bytes: usize,
+    pub request_bytes_decoded: Option<u64>,
+    pub request_bytes_upstream: Option<u64>,
+    pub request_content_encoding_downstream: Option<String>,
+    pub request_content_encoding_upstream: Option<String>,
+    pub request_compression_algorithm: Option<String>,
+    pub request_compression_mode: Option<String>,
+    pub request_compression_level: Option<String>,
+    pub request_body_rewritten: Option<bool>,
+    pub response_bytes: u64,
+    /// Conversation affinity context captured before the first attempt. These
+    /// fields are absent when the feature is off or the request has no key.
+    pub affinity_epoch: Option<u64>,
+    pub affinity_generation: Option<u64>,
+    pub affinity_source: Option<crate::affinity::Source>,
+    /// Target of the first attempt; a later successful upstream switch keeps
+    /// this value so the control plane can distinguish failover from a bind.
+    pub affinity_upstream_id: Option<String>,
+    pub response_bytes_upstream: Option<u64>,
+    pub response_bytes_decoded: Option<u64>,
+    pub response_content_encoding_upstream: Option<String>,
+    pub response_content_encoding_downstream: Option<String>,
+    pub response_compression_mode: Option<String>,
+    pub attempt_ttfb: Option<Duration>,
+    pub attempt_duration: Option<Duration>,
+    pub ttft: Option<Duration>,
+    pub duration: Duration,
+    pub usage: Option<UsageTokens>,
+    /// 本次请求使用的转换器；未转换时为 `None`。
+    pub conversion: Option<String>,
+    pub outcome: Outcome,
+    pub error_class: Option<ErrorClass>,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+}
+
+/// The observer should enqueue or otherwise record facts without blocking the response path.
+pub type ForwardingObserver = std::sync::Arc<dyn Fn(&ForwardingFacts) + Send + Sync>;
+
+pub(in crate::proxy) struct Observation {
+    pub facts: ForwardingFacts,
+    pub started: Instant,
+    pub attempt_started: Option<Instant>,
+    pub observer: Option<ForwardingObserver>,
+    /// Removal on drop is the terminal hook for the live registry.
+    pub live: Option<ActiveGuard>,
+}
+
+impl Observation {
+    pub fn live_update(&self, update: impl FnOnce(&mut crate::live::ActiveRecord)) {
+        if let Some(live) = &self.live {
+            live.update(update);
+        }
+    }
+
+    pub fn semantic(&mut self) {
+        let ttft = *self
+            .facts
+            .ttft
+            .get_or_insert_with(|| self.started.elapsed());
+        let ttft_ms = ttft.as_millis() as u64;
+        self.live_update(move |record| {
+            record.phase = Phase::Responding;
+            record.ttft_ms = Some(ttft_ms);
+        });
+    }
+
+    pub fn attempt_finished(&mut self) {
+        self.facts.attempt_duration = self.attempt_started.map(|t| t.elapsed());
+    }
+
+    pub fn fail(&mut self, class: ErrorClass) {
+        self.facts.outcome = match class {
+            ErrorClass::Aborted => Outcome::Aborted,
+            ErrorClass::LocalValidationError => Outcome::LocalError,
+            _ => Outcome::UpstreamError,
+        };
+        self.facts.error_class = Some(class);
+        self.facts.error_code = self.facts.error_class.as_ref().map(|e| e.as_str().into());
+        let error_class = self
+            .facts
+            .error_class
+            .as_ref()
+            .map(|e| e.as_str().to_owned());
+        self.live_update(move |record| record.error_class = error_class);
+        self.facts.error_message = Some(
+            match self.facts.error_class.as_ref().unwrap() {
+                ErrorClass::ConnectError => "upstream connection failed",
+                ErrorClass::DnsError => "upstream DNS lookup failed",
+                ErrorClass::TlsError => "upstream TLS handshake failed",
+                ErrorClass::FirstByteTimeout => "upstream first byte timed out",
+                ErrorClass::IdleTimeout => "upstream idle timeout",
+                ErrorClass::UpstreamHttpError => "upstream returned an error status",
+                ErrorClass::UpstreamStreamError => "upstream stream failed",
+                ErrorClass::LocalValidationError => "request could not be processed",
+                ErrorClass::ClientDisconnected => "client disconnected",
+                ErrorClass::Aborted => "request aborted",
+                ErrorClass::Unknown => "unknown forwarding error",
+            }
+            .into(),
+        );
+    }
+}
+
+impl Drop for Observation {
+    fn drop(&mut self) {
+        self.facts.duration = self.started.elapsed();
+        if self.facts.status.is_none() && self.facts.outcome == Outcome::Success {
+            self.facts.outcome = Outcome::ClientDisconnected;
+            self.facts.error_class = Some(ErrorClass::ClientDisconnected);
+            self.attempt_finished();
+        }
+        if let Some(observer) = &self.observer {
+            observer(&self.facts);
+        }
+    }
+}
