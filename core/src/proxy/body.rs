@@ -98,11 +98,95 @@ pub fn normalize_prompt_cache_key(value: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MultipartBody, RequestBody, normalize_prompt_cache_key};
+    use super::{MultipartBody, RequestBody, normalize_prompt_cache_key, usage_requested};
     use axum::body::Bytes;
 
     fn parse(value: serde_json::Value) -> RequestBody {
         RequestBody::parse(Bytes::from(serde_json::to_vec(&value).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn usage_expectation_follows_injection_and_client_opt_out() {
+        let plain = parse(serde_json::json!({"model":"m","stream":true}));
+        assert!(usage_requested(&plain.value, true));
+        assert!(!usage_requested(&plain.value, false));
+
+        let opted_out = parse(serde_json::json!({
+            "model":"m","stream":true,"stream_options":{"include_usage":false}
+        }));
+        assert!(!usage_requested(&opted_out.value, true));
+
+        let requested = parse(serde_json::json!({
+            "model":"m","stream":true,"stream_options":{"include_usage":true}
+        }));
+        assert!(usage_requested(&requested.value, false));
+
+        let non_stream = parse(serde_json::json!({"model":"m","stream":false}));
+        assert!(!usage_requested(&non_stream.value, true));
+    }
+
+    #[tokio::test]
+    async fn prepared_body_reports_usage_expectation_for_every_rewrite_path() {
+        use super::ProxyBody;
+        use crate::compression::ContentEncoding;
+        use crate::config::{RequestCompressionAlgorithm, RequestCompressionLevel};
+        use crate::proxy::conversion::Direction;
+
+        async fn prepare(value: serde_json::Value, direction: Option<Direction>) -> bool {
+            let raw = Bytes::from(serde_json::to_vec(&value).unwrap());
+            let body = RequestBody::parse(raw.clone()).unwrap();
+            let mut proxy = ProxyBody::json(body, raw, ContentEncoding::Identity);
+            proxy
+                .prepare_for_attempt(
+                    "m",
+                    true,
+                    direction,
+                    "/v1/chat/completions",
+                    RequestCompressionAlgorithm::Identity,
+                    RequestCompressionLevel::Best,
+                )
+                .await
+                .unwrap()
+                .usage_expected
+        }
+
+        // Client asked for usage, no rewrite needed: the early return path.
+        assert!(
+            prepare(
+                serde_json::json!({
+                    "model":"m","stream":true,"stream_options":{"include_usage":true}
+                }),
+                None
+            )
+            .await
+        );
+        // Rewritten chat request with injection.
+        assert!(
+            prepare(
+                serde_json::json!({"model":"other","stream":true,"messages":[]}),
+                None
+            )
+            .await
+        );
+        // Client opted out: injection must not manufacture an expectation.
+        assert!(
+            !prepare(
+                serde_json::json!({
+                    "model":"m","stream":true,"stream_options":{"include_usage":false}
+                }),
+                None
+            )
+            .await
+        );
+        // Responses request converted to a chat upstream also injects usage.
+        assert!(
+            prepare(
+                serde_json::json!({"model":"m","stream":true,"input":"hi"}),
+                Some(Direction::ResponsesToChat)
+            )
+            .await,
+            "converted chat upstream must expect usage"
+        );
     }
 
     #[test]
@@ -188,11 +272,30 @@ pub(super) struct PreparedBody {
     pub rewritten: bool,
     pub level: Option<&'static str>,
     pub content_type: Option<String>,
+    /// 发往上游的请求里 `stream_options.include_usage` 为 true：成功流式
+    /// 响应必须带 usage。
+    pub usage_expected: bool,
 }
 
 impl PreparedBody {
     pub fn upstream_len(&self) -> usize {
         self.bytes.len()
+    }
+}
+
+/// The outgoing chat request asks for a usage block, either because the client
+/// set `stream_options.include_usage` or because this attempt injects it.
+fn usage_requested(value: &Value, inject_usage: bool) -> bool {
+    if value.get("stream").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    match value
+        .get("stream_options")
+        .and_then(|options| options.get("include_usage"))
+    {
+        Some(Value::Bool(requested)) => *requested,
+        Some(_) => false,
+        None => inject_usage,
     }
 }
 
@@ -288,6 +391,10 @@ impl ProxyBody {
         };
         let rewritten = direction.is_some() || self.needs_rewrite(model, inject_usage);
         if !rewritten && target == self.encoding {
+            let usage_expected = matches!(
+                &self.kind,
+                ProxyKind::Json(body) if usage_requested(&body.value, inject_usage)
+            );
             return Ok(PreparedBody {
                 path: downstream_path.to_owned(),
                 bytes: self.raw.clone(),
@@ -301,8 +408,10 @@ impl ProxyBody {
                 rewritten: false,
                 level: None,
                 content_type: None,
+                usage_expected,
             });
         }
+        let mut usage_expected = false;
         let logical = match (&self.kind, direction) {
             (ProxyKind::Json(body), Some(direction)) => {
                 let mut value = conversion::request(&body.value, direction)
@@ -311,6 +420,7 @@ impl ProxyBody {
                 if body.stream && inject_usage {
                     inject_stream_usage(&mut value)?;
                 }
+                usage_expected = usage_requested(&value, false);
                 serde_json::to_vec(&value)
                     .map(Bytes::from)
                     .map_err(|_| BodyError::Invalid)?
@@ -318,9 +428,17 @@ impl ProxyBody {
             (ProxyKind::Multipart(_), Some(_)) => {
                 return Err(BodyError::Conversion("multipart".into()));
             }
-            (ProxyKind::Json(body), None) if rewritten => body.rewrite(model, inject_usage)?,
+            (ProxyKind::Json(body), None) if rewritten => {
+                usage_expected = usage_requested(&body.value, inject_usage);
+                body.rewrite(model, inject_usage)?
+            }
             (ProxyKind::Multipart(body), None) if rewritten => body.rewrite(model)?,
-            _ => self.logical_bytes(),
+            _ => {
+                if let ProxyKind::Json(body) = &self.kind {
+                    usage_expected = usage_requested(&body.value, inject_usage);
+                }
+                self.logical_bytes()
+            }
         };
         let path = direction
             .map(|direction| direction.path().to_owned())
@@ -344,6 +462,7 @@ impl ProxyBody {
                 rewritten,
                 level: None,
                 content_type,
+                usage_expected,
             });
         }
         let bytes = tokio::task::spawn_blocking(move || encode_bytes(&logical, target, preset))
@@ -359,6 +478,7 @@ impl ProxyBody {
             rewritten,
             level: Some(preset.as_str()),
             content_type,
+            usage_expected,
         })
     }
 }

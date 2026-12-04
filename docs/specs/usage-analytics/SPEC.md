@@ -121,7 +121,7 @@
 
 - `interval=1d` 的时间序列 MUST 按部署业务时区的本地日界分桶；DST 日可以为 23 或 25 小时。
 - `5m` 与 `1h` MUST 保持 UTC 对齐，它们表达滚动窗口，不随业务时区改变相位。
-- covers: `../../adr/0034-business-timezone.md`
+- covers: `../../adr/0035-business-timezone.md`
 
 ## Verification
 

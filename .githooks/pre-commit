@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Fast staged-file checks. Keep this in sync with the CI formatting/lint contract.
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$staged" ] || exit 0
+
+changed() {
+  grep -qE "$1" <<<"$staged"
+}
+
+rust_files=()
+go_files=()
+web_files=()
+ext_files=()
+while IFS= read -r file; do
+  case "$file" in
+    *.rs) rust_files+=("$file") ;;
+    *.go) go_files+=("$file") ;;
+    web/src/* | web/build/* | web/vite.config.ts | web/*.ts | web/*.json | web/*.html)
+      web_files+=("${file#web/}")
+      ;;
+    extensions/hub-companion/src/* | extensions/hub-companion/tests/* | extensions/hub-companion/vite.config.ts)
+      ext_files+=("$file")
+      ;;
+  esac
+done <<<"$staged"
+
+selected=()
+if ((${#rust_files[@]})); then selected+=("${rust_files[@]}"); fi
+if ((${#go_files[@]})); then selected+=("${go_files[@]}"); fi
+if ((${#web_files[@]})); then selected+=("${web_files[@]}"); fi
+if ((${#ext_files[@]})); then selected+=("${ext_files[@]}"); fi
+if ((${#selected[@]})); then
+  unstaged=$(git diff --name-only -- "${selected[@]}")
+  if [ -n "$unstaged" ]; then
+    echo "staged files also have unstaged changes; stage or stash them first:" >&2
+    echo "$unstaged" >&2
+    exit 1
+  fi
+fi
+
+if ((${#rust_files[@]})); then
+  command -v rustfmt >/dev/null || { echo "rustfmt is required for staged Rust files" >&2; exit 1; }
+  rustfmt --edition 2024 --check "${rust_files[@]}"
+fi
+
+if ((${#go_files[@]})); then
+  command -v gofmt >/dev/null || { echo "gofmt is required for staged Go files" >&2; exit 1; }
+  unformatted=$(gofmt -l "${go_files[@]}")
+  if [ -n "$unformatted" ]; then
+    echo "gofmt required for:" >&2
+    echo "$unformatted" >&2
+    exit 1
+  fi
+fi
+
+if ((${#web_files[@]})); then
+  [ -x web/node_modules/.bin/biome ] || { echo "web dependencies are required; run 'cd web && bun install'" >&2; exit 1; }
+  (cd web && ./node_modules/.bin/biome check "${web_files[@]}")
+fi
+
+if ((${#ext_files[@]})); then
+  [ -x web/node_modules/.bin/biome ] || { echo "web dependencies are required; run 'cd web && bun install'" >&2; exit 1; }
+  web/node_modules/.bin/biome lint --only=style/noExcessiveLinesPerFile "${ext_files[@]}"
+fi

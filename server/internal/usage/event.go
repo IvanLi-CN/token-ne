@@ -237,6 +237,45 @@ func affinitySourceIn(source *string, allowed ...string) bool {
 }
 
 func (e Event) validate(instance string, now time.Time) (string, string) {
+	if field, reason := e.validateIdentity(instance, now); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateAffinity(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateTextFields(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateOutcome(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateErrorFields(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateEgress(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateConversion(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateStatusRewrite(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateLatency(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateCounters(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateCompression(); field != "" {
+		return field, reason
+	}
+	return e.validateCachedTokens()
+}
+
+// validateIdentity checks the event's own identity and clock. The id is what
+// deduplicates a batch, so it is rejected before any relationship rule runs.
+func (e Event) validateIdentity(instance string, now time.Time) (string, string) {
 	if !CanonicalUUID(e.EventID, true) {
 		return "event_id", "must be a canonical UUIDv7"
 	}
@@ -246,6 +285,13 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if !utc(e.OccurredAt) || e.OccurredAt.After(now.Add(5*time.Minute)) {
 		return "occurred_at", "must be UTC and no more than five minutes in the future"
 	}
+	return "", ""
+}
+
+// validateAffinity checks the binding as a unit: the reference UUIDs, the
+// epoch/generation pair, the source vocabulary and which sources may carry
+// which companions.
+func (e Event) validateAffinity() (string, string) {
 	for _, v := range []struct {
 		name  string
 		value *string
@@ -287,6 +333,12 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if e.AttemptCount > 0 && e.AffinityUpstreamID == nil && affinitySourceIn(e.AffinitySource, "exact", "manual", "temporary_failover") {
 		return "affinity_upstream_id", "is required when an attempt used an affinity binding"
 	}
+	return "", ""
+}
+
+// validateTextFields bounds the free-form labels. Lengths are counted in runes
+// and NUL is refused because the schema's text domain excludes it.
+func (e Event) validateTextFields() (string, string) {
 	for _, v := range []struct {
 		name     string
 		value    *string
@@ -303,6 +355,12 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 			}
 		}
 	}
+	return "", ""
+}
+
+// validateOutcome checks the terminal state and the attempt count that must
+// agree with it; an event with no attempt cannot claim an egress path.
+func (e Event) validateOutcome() (string, string) {
 	switch e.Outcome {
 	case "success", "upstream_error", "local_error", "client_disconnected", "aborted":
 	default:
@@ -314,7 +372,12 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if e.AttemptCount == 0 && (e.EgressMode != nil || e.EgressProxyID != nil) {
 		return "egress_mode", "must be omitted when no upstream attempt was made"
 	}
+	return "", ""
+}
 
+// validateErrorFields keeps the error columns consistent with the outcome and
+// bounds the HTTP status the upstream reported.
+func (e Event) validateErrorFields() (string, string) {
 	if e.ErrorMessage != nil && *e.ErrorMessage != "" && e.Outcome == "success" {
 		return "error_message", "success cannot carry an error message"
 	}
@@ -323,7 +386,7 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	}
 	if e.ErrorClass != nil {
 		switch *e.ErrorClass {
-		case "connect_error", "dns_error", "tls_error", "first_byte_timeout", "idle_timeout", "upstream_http_error", "upstream_stream_error", "local_validation_error", "client_disconnected", "aborted", "unknown":
+		case "connect_error", "dns_error", "tls_error", "first_byte_timeout", "idle_timeout", "upstream_http_error", "upstream_stream_error", "upstream_soft_error", "local_validation_error", "client_disconnected", "aborted", "unknown":
 		default:
 			return "error_class", "invalid error class"
 		}
@@ -331,10 +394,14 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if e.HTTPStatus != nil && (*e.HTTPStatus < 100 || *e.HTTPStatus > 599) {
 		return "http_status", "must be between 100 and 599"
 	}
-	// The egress pair must agree, and an event that never made an upstream
-	// attempt must not claim one: PostgreSQL's check constraint cannot catch a
-	// NULL comparison on its own, and a claimed proxy that never ran would
-	// misattribute usage.
+	return "", ""
+}
+
+// validateEgress keeps the egress mode and proxy id consistent, and an event
+// that never made an upstream attempt must not claim one: PostgreSQL's check
+// constraint cannot catch a NULL comparison on its own, and a claimed proxy
+// that never ran would misattribute usage.
+func (e Event) validateEgress() (string, string) {
 	switch {
 	case e.EgressMode == nil && e.EgressProxyID != nil:
 		return "egress_proxy_id", "requires egress_mode proxy"
@@ -348,6 +415,12 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if e.EgressProxyID != nil && !CanonicalUUID(*e.EgressProxyID, false) {
 		return "egress_proxy_id", "must be a canonical UUID"
 	}
+	return "", ""
+}
+
+// validateConversion bounds the converter label to the two supported
+// directions.
+func (e Event) validateConversion() (string, string) {
 	if e.Conversion != nil {
 		switch *e.Conversion {
 		case "openai_responses_to_chat", "openai_chat_to_responses":
@@ -355,6 +428,12 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 			return "conversion", "invalid conversion"
 		}
 	}
+	return "", ""
+}
+
+// validateStatusRewrite bounds a rewritten status and forbids rewriting a
+// transport failure into an HTTP status.
+func (e Event) validateStatusRewrite() (string, string) {
 	if from := e.StatusRewrittenFrom; from != nil {
 		if *from < 100 || *from > 599 || e.HTTPStatus == nil || *from == *e.HTTPStatus {
 			return "status_rewritten_from", "must be a valid upstream status different from http_status"
@@ -366,6 +445,12 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 			}
 		}
 	}
+	return "", ""
+}
+
+// validateLatency checks the deprecated/canonical latency pairs, their bounds,
+// and that a non-streaming request carries no ttft.
+func (e Event) validateLatency() (string, string) {
 	if e.AttemptTTFB != nil && e.UpstreamTTFB != nil && *e.AttemptTTFB != *e.UpstreamTTFB {
 		return "attempt_ttfb_ms", "must equal upstream_ttfb_ms when both are present"
 	}
@@ -386,6 +471,12 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if e.Stream != nil && !*e.Stream && e.TTFT != nil {
 		return "ttft_ms", "must be null for a non-streaming request"
 	}
+	return "", ""
+}
+
+// validateCounters rejects negative token and byte counters and inconsistent
+// deprecated/canonical byte aliases.
+func (e Event) validateCounters() (string, string) {
 	for _, v := range []struct {
 		name  string
 		value *int64
@@ -413,6 +504,12 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 	if e.ResponseBytes != nil && e.ResponseBytesDownstream != nil && *e.ResponseBytes != *e.ResponseBytesDownstream {
 		return "response_bytes", "must equal response_bytes_downstream when both are present"
 	}
+	return "", ""
+}
+
+// validateCompression bounds the transport compression vocabulary of the
+// terminal attempt.
+func (e Event) validateCompression() (string, string) {
 	for _, v := range []struct {
 		name  string
 		value *string
@@ -450,6 +547,11 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 			return "response_compression_mode", "must be identity, passthrough or decoded"
 		}
 	}
+	return "", ""
+}
+
+// validateCachedTokens keeps the cached partition inside the input total.
+func (e Event) validateCachedTokens() (string, string) {
 	if e.CachedInputTokens != nil && e.InputTokens != nil && *e.CachedInputTokens > *e.InputTokens {
 		return "cached_input_tokens", "cannot exceed input_tokens"
 	}

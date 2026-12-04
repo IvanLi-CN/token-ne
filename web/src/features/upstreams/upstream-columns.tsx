@@ -1,0 +1,269 @@
+import type { UseQueryResult } from "@tanstack/react-query";
+import { useState } from "react";
+import type { NavigateFunction } from "react-router";
+import type { Column } from "../../components/data-table";
+import { Button, StatusBadge } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
+import {
+  compressionAlgorithmText,
+  compressionLevelText,
+  effectiveRequestCompression,
+} from "../../lib/compression";
+import { formatTime } from "../../lib/format";
+import type { DataPlaneSettings } from "../cores/api";
+import { ActionGroup, DangerAction, FormError } from "../models/management";
+import {
+  type EgressProxy,
+  type TestResult,
+  type Upstream,
+  type UpstreamUpdate,
+  upstreamsApi,
+} from "./api";
+import { upstreamEgressLabel } from "./egress";
+import { timeouts } from "./upstream-editor";
+
+function editable(upstream: Upstream): UpstreamUpdate {
+  return {
+    name: upstream.name,
+    kind: upstream.kind,
+    base_url: upstream.base_url,
+    auth_style: upstream.auth_style,
+    wire_protocol: upstream.wire_protocol ?? null,
+    enabled: upstream.enabled,
+    egress_proxy_id: upstream.egress_proxy_id ?? null,
+    request_compression_algorithm: upstream.request_compression_algorithm ?? null,
+    models: upstream.models,
+    capabilities_revision: upstream.capabilities_revision,
+    ...Object.fromEntries(
+      timeouts.filter(([key]) => upstream[key] !== undefined).map(([key]) => [key, upstream[key]]),
+    ),
+  };
+}
+
+function upstreamSource(upstream: Upstream): {
+  label: string;
+  tone: "neutral" | "success" | "warning";
+  detail?: string;
+} {
+  switch (upstream.source?.type) {
+    case "hub_companion":
+      return {
+        label: "HUB Companion",
+        tone: "success",
+        detail: upstream.source.hub_key_name ?? upstream.source.hub_key_id,
+      };
+    case "system_api_key":
+      return {
+        label: "系统 API Key",
+        tone: "warning",
+        detail: upstream.source.system_api_key_name,
+      };
+    default:
+      return { label: "手动", tone: "neutral" };
+  }
+}
+
+function TestAction({ upstream }: { upstream: Upstream }) {
+  const [result, setResult] = useState<TestResult>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<unknown>();
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <Button
+        variant="secondary"
+        disabled={pending}
+        onClick={() => {
+          if (pending) return;
+          setPending(true);
+          setResult(undefined);
+          setError(undefined);
+          void upstreamsApi
+            .test(upstream.id)
+            .then(setResult)
+            .catch(setError)
+            .finally(() => setPending(false));
+        }}
+      >
+        {pending ? "测试中…" : "测试连接"}
+      </Button>
+      {!pending && !result && !error && <small className="muted">本次会话尚未测试</small>}
+      {result && (
+        <div role="status" className="max-w-72 whitespace-normal break-words">
+          <StatusBadge tone={result.ok ? "neutral" : "error"}>
+            {result.ok ? "测试成功" : "测试失败"}
+          </StatusBadge>
+          <p>
+            HTTP {result.status ?? "未收到响应"} · {result.duration_ms} ms
+          </p>
+          {result.error && <p className="field-error">{result.error}</p>}
+        </div>
+      )}
+      <FormError error={error} />
+    </div>
+  );
+}
+
+export function upstreamColumns({
+  egressProxies,
+  dataPlane,
+  navigate,
+  refresh,
+  onCatalog,
+}: {
+  egressProxies: UseQueryResult<EgressProxy[]>;
+  dataPlane: UseQueryResult<DataPlaneSettings>;
+  navigate: NavigateFunction;
+  refresh: () => Promise<void>;
+  onCatalog: (upstream: Upstream) => void;
+}): Column<Upstream>[] {
+  const revisionColumns: Column<Upstream>[] = [
+    {
+      key: "capabilities_revision",
+      header: "能力版本",
+      cell: (upstream) => <span className="tabular-nums">{upstream.capabilities_revision}</span>,
+    },
+  ];
+  return [
+    {
+      key: "name",
+      header: "名称 / 类型",
+      cell: (upstream) => (
+        <div>
+          <strong>{upstream.name}</strong>
+          <p className="muted">{upstream.kind}</p>
+        </div>
+      ),
+    },
+    {
+      key: "source",
+      header: "来源",
+      cell: (upstream) => {
+        const source = upstreamSource(upstream);
+        return (
+          <div>
+            <StatusBadge tone={source.tone}>{source.label}</StatusBadge>
+            {source.detail && <p className="muted text-xs">{source.detail}</p>}
+          </div>
+        );
+      },
+    },
+    {
+      key: "url",
+      header: "Base URL",
+      cell: (upstream) => (
+        <Tooltip content={upstream.base_url}>
+          <span className="block max-w-40 truncate">{upstream.base_url}</span>
+        </Tooltip>
+      ),
+    },
+    {
+      key: "auth",
+      header: "认证 / 密钥",
+      cell: (upstream) => (
+        <div>
+          {upstream.auth_style}
+          <p className="muted">{upstream.api_key_hint ?? "未返回掩码"}</p>
+        </div>
+      ),
+    },
+    {
+      key: "enabled",
+      header: "状态",
+      cell: (upstream) => (
+        <div>
+          <StatusBadge tone={upstream.enabled ? "neutral" : "warning"}>
+            {upstream.enabled ? "启用" : "禁用"}
+          </StatusBadge>
+          <p className="muted text-xs">更新于 {formatTime(upstream.updated_at)}</p>
+        </div>
+      ),
+    },
+    {
+      key: "egress",
+      header: "出站",
+      cell: (upstream) => {
+        const egress = upstreamEgressLabel(upstream, egressProxies.data);
+        return <StatusBadge tone={egress.tone}>{egress.label}</StatusBadge>;
+      },
+    },
+    {
+      key: "compression",
+      header: "请求压缩",
+      cell: (upstream) => {
+        const policy = effectiveRequestCompression(upstream, dataPlane.data);
+        return (
+          <div>
+            <span>{compressionAlgorithmText(policy.algorithm)}</span>
+            <p className="muted text-xs">
+              {`${compressionLevelText(policy.level)} · 算法${policy.algorithmInherited ? "继承" : "覆盖"} · 级别全局`}
+            </p>
+            {dataPlane.isPending && <p className="muted text-xs">正在读取全局默认…</p>}
+            {dataPlane.isError && (
+              <p className="muted text-xs">
+                {dataPlane.data === undefined
+                  ? policy.algorithmInherited
+                    ? "全局默认读取失败，算法与级别以上为回退值"
+                    : "全局默认读取失败，级别以上为回退值"
+                  : "全局默认刷新失败，以上为上次读取的值"}
+              </p>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: "capabilities",
+      header: "上游模型数",
+      cell: (upstream) => upstream.models?.length ?? 0,
+    },
+    ...revisionColumns,
+    {
+      key: "test",
+      header: "最近测试（本次会话）",
+      cell: (upstream) => <TestAction key={upstream.updated_at} upstream={upstream} />,
+    },
+    {
+      key: "actions",
+      header: "操作",
+      cell: (upstream) => (
+        <ActionGroup>
+          <Button
+            variant="secondary"
+            onClick={() => void navigate(`/upstreams/${encodeURIComponent(upstream.id)}/edit`)}
+          >
+            编辑
+          </Button>
+          <Button variant="secondary" onClick={() => onCatalog(upstream)}>
+            目录与策略
+          </Button>
+          <DangerAction
+            label={upstream.enabled ? "禁用" : "启用"}
+            title={`${upstream.enabled ? "禁用" : "启用"} ${upstream.name}？`}
+            description={`禁用后该上游停止接收新请求。${
+              upstream.egress_proxy_id
+                ? "出站代理绑定保留；代理不可用时该上游没有候选，不会回退直连。"
+                : ""
+            }`}
+            action={async () => {
+              const current = await upstreamsApi.get(upstream.id);
+              await upstreamsApi.update(upstream.id, {
+                ...editable(current),
+                enabled: !upstream.enabled,
+              });
+              await refresh();
+            }}
+          />
+          <DangerAction
+            label="删除"
+            title={`删除 ${upstream.name}？`}
+            description={`将同时删除 ${upstream.models.length} 个上游模型，用量历史保留。此操作不可撤销。`}
+            action={async () => {
+              await upstreamsApi.remove(upstream.id);
+              await refresh();
+            }}
+          />
+        </ActionGroup>
+      ),
+    },
+  ];
+}

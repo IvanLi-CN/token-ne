@@ -1,16 +1,14 @@
 # FR-25 compose lane: the real Xray singleton plus a recorded stand-in for the
-# third-party proxy. Stack this on the production files:
+# third-party proxy. Stack this on the production file:
 #
 #   docker compose --env-file ops/.env \
 #     -f ops/compose.yaml \
-#     -f ops/compose.egress.yaml \
 #     -f tests/e2e/compose.egress.yaml \
 #     up -d --build
 #
-# ops/compose.egress.yaml declares Xray, the `egress` and `xray-control` networks
-# and the XRAY_* switches; this file adds only the observation points. It
-# redeclares a network so the mock upstream can be reachable by the mock proxy and
-# by nobody else.
+# ops/compose.yaml declares Xray, the `egress` network and the XRAY_* switches;
+# this file adds only the observation points. It redeclares a network so the mock
+# upstream can be reachable by the mock proxy and by nobody else.
 #
 # NOT EXECUTED by the workstation that authored it (no Docker daemon). The README
 # marks every assertion this lane is meant to produce as expected-but-unverified.
@@ -45,9 +43,9 @@ services:
       timeout: 2s
       retries: 30
     networks:
-      # `egress` is declared by ops/compose.egress.yaml; `core-control` by
-      # ops/compose.yaml. Keys, not literal names, are referenced so the merge
-      # uses the networks those files already define.
+      # `egress` and `core-control` are declared by ops/compose.yaml. Keys, not
+      # literal names, are referenced so the merge uses the networks that file
+      # already defines.
       - egress
       - core-control
       - proxy-upstream

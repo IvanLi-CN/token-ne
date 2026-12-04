@@ -1598,6 +1598,330 @@ paths:
           $ref: "#/components/responses/AdminInternal"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/models/{model_id}/price-timeline:
+    parameters:
+      - $ref: "#/components/parameters/ModelId"
+    get:
+      tags: [prices]
+      summary: 读取全局价格时间轴
+      operationId: getModelPriceTimeline
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 当前版本时间轴
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceTimeline"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    put:
+      tags: [prices]
+      summary: 发布新的全局价格时间轴版本
+      operationId: putModelPriceTimeline
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PriceTimelineInput"
+      responses:
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "200":
+          description: 新时间轴版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceTimeline"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/upstreams/{upstream_id}/models/{model_id}/price-timeline:
+    parameters:
+      - $ref: "#/components/parameters/UpstreamId"
+      - $ref: "#/components/parameters/ModelId"
+    get:
+      tags: [prices]
+      summary: 读取上游价格时间轴
+      operationId: getUpstreamPriceTimeline
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 当前版本时间轴
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceTimeline"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+    put:
+      tags: [prices]
+      summary: 发布新的上游价格时间轴版本
+      operationId: putUpstreamPriceTimeline
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PriceTimelineInput"
+      responses:
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "200":
+          description: 新时间轴版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceTimeline"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/pricing/timelines:
+    get:
+      tags: [prices]
+      summary: 列出所有价格时间轴
+      operationId: listPriceTimelines
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 时间轴列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PriceTimeline"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/pricing/recalc:
+    post:
+      tags: [prices]
+      summary: 创建历史费用重算批次
+      operationId: createPricingRecalc
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PricingRecalcRequest"
+      responses:
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "202":
+          description: 已排队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PricingRecalcBatch"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/pricing/recalc/batches:
+    get:
+      tags: [prices]
+      summary: 列出最近重算批次
+      operationId: listPricingRecalcBatches
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 最近 50 个批次
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PricingRecalcBatch"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/pricing/recalc/batches/{batch_id}:
+    parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [prices]
+      summary: 读取重算批次
+      operationId: getPricingRecalcBatch
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 批次详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PricingRecalcBatch"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/pricing/recalc/batches/{batch_id}/cancel:
+    parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [prices]
+      summary: 取消重算批次
+      operationId: cancelPricingRecalcBatch
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 已取消
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PricingRecalcBatch"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/pricing/recalc/batches/{batch_id}/retry:
+    parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [prices]
+      summary: 重试失败或取消的重算批次
+      operationId: retryPricingRecalcBatch
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 已重新排队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PricingRecalcBatch"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
   /api/prices:
     get:
       tags: [prices]
@@ -2744,6 +3068,45 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/cores/traffic:
+    get:
+      tags: [cores]
+      summary: 实际流量时间桶
+      operationId: listCoreTraffic
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: minutes
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 60
+            default: 15
+        - name: interval
+          in: query
+          schema:
+            type: integer
+            enum: [5]
+            default: 5
+      responses:
+        "200":
+          description: 各 core_version 的完成请求数时间桶
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoreTrafficSeries"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "500":
           $ref: "#/components/responses/AdminInternal"
         "503":
@@ -4515,6 +4878,17 @@ components:
         billing_state:
           $ref: "#/components/schemas/PriceRevisionState"
           description: 全局默认价格的锁定状态和当前修订。
+        timeline_version:
+          type: integer
+        current_price:
+          oneOf:
+            - $ref: "#/components/schemas/PriceTimelineSegment"
+            - type: "null"
+        next_change:
+          type: [string, "null"]
+          format: date-time
+        pricing_gap:
+          type: boolean
         created_at:
           type: string
           format: date-time
@@ -4847,7 +5221,7 @@ components:
         price_revision_id:
           type: string
           format: uuid
-          description: 创建模型时在同一事务内生成初始修订；第二期迁移为一期既有模型回填一条 scope=global、source=manual、locked=false 的修订。模型的全局默认价格始终有当前修订，因此该字段不会为空。
+          description: 价格档案兼容指针，永远非空。通常指向覆盖 now 的区段修订；当 now 落在未定价空洞时，它只指向最新区段，不保证覆盖 now；当前价以 `pricing_gap` / `billing` 为准。
         revision_created_at:
           type: string
           format: date-time
@@ -4855,6 +5229,18 @@ components:
         updated_at:
           type: string
           format: date-time
+        pricing_version:
+          type: integer
+          description: 模型价格时间轴的乐观版本；任一全局或上游时间轴发布都会递增。
+        effective_from:
+          type: [string, "null"]
+          format: date-time
+          description: 当前区段开始时间；空洞时该字段省略。
+        next_change_at:
+          type: [string, "null"]
+          format: date-time
+        segment_count:
+          type: integer
     PriceProfile:
       allOf:
         - $ref: "#/components/schemas/Billing"
@@ -4869,6 +5255,17 @@ components:
             upstream_id:
               type: string
               format: uuid
+            timeline_version:
+              type: integer
+            current_price:
+              oneOf:
+                - $ref: "#/components/schemas/PriceTimelineSegment"
+                - type: "null"
+            next_change:
+              type: [string, "null"]
+              format: date-time
+            pricing_gap:
+              type: boolean
     PriceProfileInput:
       allOf:
         - $ref: "#/components/schemas/Billing"
@@ -4880,6 +5277,292 @@ components:
             confirm_locked:
               type: boolean
               description: 二次确认对已锁定的上游价格的手工修改或解锁
+    PriceTimelineSegment:
+      allOf:
+        - $ref: "#/components/schemas/Billing"
+        - type: object
+          required: [valid_from, valid_to, locked]
+          properties:
+            id:
+              type: string
+              format: uuid
+            valid_from:
+              type: string
+              format: date-time
+            valid_to:
+              type: [string, "null"]
+              format: date-time
+            price_revision_id:
+              type: string
+              format: uuid
+            source:
+              type: string
+              enum: [manual, price_source]
+            source_id:
+              type: [string, "null"]
+            locked:
+              type: boolean
+    PriceTimeline:
+      type: object
+      required: [id, model_id, upstream_id, scope, version, pricing_version, segments, pricing_gap]
+      properties:
+        id:
+          type: string
+          format: uuid
+        model_id:
+          type: string
+          minLength: 1
+          maxLength: 256
+        upstream_id:
+          type: [string, "null"]
+          format: uuid
+        scope:
+          type: string
+          enum: [global, upstream]
+        version:
+          type: integer
+          minimum: 1
+        pricing_version:
+          type: integer
+          minimum: 1
+        segments:
+          type: array
+          items:
+            $ref: "#/components/schemas/PriceTimelineSegment"
+        current:
+          oneOf:
+            - $ref: "#/components/schemas/PriceTimelineSegment"
+            - type: "null"
+        next_change:
+          type: [string, "null"]
+          format: date-time
+        pricing_gap:
+          type: boolean
+          description: true 表示该时间轴在 now 没有生效区段；上游覆盖空洞回落到全局时间轴。事件费用仅在有效区段链没有覆盖该时刻，或覆盖区段缺少所需费率时才未知（null）。
+    PriceTimelineInput:
+      type: object
+      required: [expected_version, segments]
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          description: 读取时间轴时的 `version`；与当前版本不一致返回 409 price_timeline_conflict。
+        reason:
+          type: string
+          maxLength: 200
+        confirm_locked:
+          type: boolean
+          description: 时间轴所属价格档案处于锁定状态时，任何有效编辑（包括从 locked 切到 unlocked）都必须为 true。
+        confirm_history:
+          type: boolean
+          description: 显式允许改写已结束的历史区段，以及覆盖 now 的当前区段在 now 之前的起始时间或价格；为 true 时服务端跳过历史不可改写校验，并强制重算该模型的历史网关费用。
+        segments:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/PriceTimelineSegmentInput"
+    PriceTimelineSegmentInput:
+      type: object
+      required: [valid_from, locked]
+      properties:
+        valid_from:
+          type: string
+          format: date-time
+          description: 价格开始位置；省略 valid_to 时结束位置由下一区段的开始位置决定，最后一段省略 valid_to 时保持开放。
+        valid_to:
+          type: [string, "null"]
+          format: date-time
+          description: 可选的显式结束位置，用于保留内部未定价空洞或已删除覆盖的尾部结束点；不能与相邻区段重叠，最后一段省略时返回开放。
+        locked:
+          type: boolean
+          description: 档案级锁状态；同一请求的所有区段必须一致。
+        input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        cached_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        cache_write_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        audio_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        audio_output_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        reasoning_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        output_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        image_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        cached_image_input_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        image_output_usd_per_mtok:
+          type: [number, "null"]
+          minimum: 0
+        tiers:
+          type: array
+          items:
+            $ref: "#/components/schemas/PriceTier"
+    PricingRecalcRequest:
+      type: object
+      description: models 与 all_models=true 互斥；非 all_models 时 models 至少一项；from_at 必须早于 to_at。
+      properties:
+        models:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 256
+        all_models:
+          type: boolean
+          default: false
+        from_at:
+          type: [string, "null"]
+          format: date-time
+        to_at:
+          type: [string, "null"]
+          format: date-time
+        force:
+          type: boolean
+          default: false
+          description: 为 true 时，预期区段为空（价格空洞）的事件清空 cost_usd 与 price_revision_id；默认保留原成本。存储修订与预期修订不一致的事件无论 force 都会重写。
+    PricingRecalcBatch:
+      type: object
+      required: [id, origin, requested_models, all_models, force, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        origin:
+          type: string
+          enum: [auto, manual]
+        actor:
+          type: [string, "null"]
+        requested_models:
+          type: array
+          items:
+            type: string
+        all_models:
+          type: boolean
+        from_at:
+          type: [string, "null"]
+          format: date-time
+        to_at:
+          type: [string, "null"]
+          format: date-time
+        force:
+          type: boolean
+        status:
+          type: string
+          enum: [queued, running, completed, failed, cancelled]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/PricingRecalcJob"
+    PricingRecalcJob:
+      type: object
+      required: [id, batch_id, model_id, force, target_version, status, scanned, updated, skipped, unknown]
+      properties:
+        id:
+          type: string
+          format: uuid
+        batch_id:
+          type: string
+          format: uuid
+        model_id:
+          type: string
+        from_at:
+          type: [string, "null"]
+          format: date-time
+        to_at:
+          type: [string, "null"]
+          format: date-time
+        force:
+          type: boolean
+        target_version:
+          type: integer
+        status:
+          type: string
+          enum: [queued, running, completed, superseded, cancelled, failed]
+        scanned:
+          type: integer
+        updated:
+          type: integer
+        skipped:
+          type: integer
+        unknown:
+          type: integer
+        error:
+          type: [string, "null"]
+        started_at:
+          type: [string, "null"]
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        segments:
+          type: array
+          items:
+            $ref: "#/components/schemas/PricingRecalcSegment"
+    PricingRecalcSegment:
+      type: object
+      required: [id, job_id, seq, valid_from, valid_to, status, scanned, updated, skipped, unknown]
+      properties:
+        id:
+          type: string
+          format: uuid
+        job_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+        valid_from:
+          type: string
+          format: date-time
+        valid_to:
+          type: [string, "null"]
+          format: date-time
+        price_revision_id:
+          type: [string, "null"]
+          format: uuid
+        status:
+          type: string
+          enum: [pending, running, completed, failed, skipped]
+        scanned:
+          type: integer
+        updated:
+          type: integer
+        skipped:
+          type: integer
+        unknown:
+          type: integer
+        error:
+          type: [string, "null"]
+        started_at:
+          type: [string, "null"]
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
     PriceSource:
       type: object
       required: [id, name, enabled]
@@ -4933,7 +5616,7 @@ components:
             $ref: "#/components/schemas/PriceQuote"
     PriceQuote:
       type: object
-      required: [id, model_id, upstream_id, source_model_id, match_method, status, locked, base_price_revision_id, base_updated_at, current, proposed]
+      required: [id, model_id, upstream_id, source_model_id, match_method, status, locked, base_price_revision_id, base_timeline_version, base_updated_at, current, proposed]
       properties:
         id:
           type: string
@@ -4957,7 +5640,10 @@ components:
         base_price_revision_id:
           type: [string, "null"]
           format: uuid
-          description: 报价生成时目标价格档案的当前修订。null 表示生成时目标覆盖尚不存在，应用前目标必须仍然不存在；目标已被创建即视为已变化。非 null 时，应用前目标的当前修订必须与之一致，否则拒绝。
+          description: 报价生成时目标时间轴覆盖 now 的区段修订。null 表示生成时没有 current 区段（目标覆盖不存在，或时间轴处于未定价 gap）；应用前 `base_timeline_version` 必须一致，且 current 区段必须仍为 null。非 null 时当前修订必须一致。
+        base_timeline_version:
+          type: [integer, "null"]
+          description: 报价生成时目标时间轴的当前版本；null 表示生成时尚无时间轴，应用前必须仍无时间轴。非 null 时应用前版本必须一致。
         base_updated_at:
           type: [string, "null"]
           format: date-time
@@ -4987,7 +5673,7 @@ components:
           uniqueItems: true
           items:
             type: string
-      description: 控制面要求每个被选中的非安全报价都出现在 `reviewed_quote_ids` 中，且该列表必须是 `quote_ids` 的子集；任一目标的当前修订与报价基线不一致就整批拒绝。`force_locked` 只单独确认锁定档案，不代替逐项审核。应用事务先锁定批次行和全部目标行，成功后追加本批 `price_revision_ids`、更新 `applied_at`，不覆盖之前的批次结果；拒绝时批次保持 `ready`。
+      description: 控制面要求每个被选中的非安全报价都出现在 `reviewed_quote_ids` 中，且该列表必须是 `quote_ids` 的子集；应用事务锁定批次、目标档案和对应时间轴版本后，重检 `base_timeline_version`、`base_price_revision_id` 与目标存在性/空洞状态，任一变化就整批拒绝。`force_locked` 只单独确认锁定档案，不代替逐项审核。成功后按报价切分或追加区段、创建或复用修订，记录 `applied_quote_ids`、追加本批 `price_revision_ids`、更新 `applied_at` 并入队重算；相同价格的无操作只记录应用结果。拒绝时批次保持 `ready`，不覆盖之前的应用结果。
     PriceSourceCatalog:
       type: object
       required: [source_id, fetched_at, vendors, data]
@@ -5825,6 +6511,29 @@ components:
         updated_at:
           type: string
           format: date-time
+    CoreTrafficSeries:
+      type: object
+      required: [minutes, interval_seconds, points]
+      properties:
+        minutes:
+          type: integer
+        interval_seconds:
+          type: integer
+        points:
+          type: array
+          items:
+            type: object
+            required: [at, requests]
+            properties:
+              at:
+                type: string
+                format: date-time
+              requests:
+                type: object
+                description: core_version 到该时间桶内完成请求数的映射。
+                additionalProperties:
+                  type: integer
+                  format: int64
     CoreDeployment:
       type: object
       required: [id, state, target_weights, created_at, updated_at]
@@ -5847,6 +6556,20 @@ components:
           description: Weights the next shift will apply; present while ready or shifting.
           additionalProperties:
             type: integer
+        weight_history:
+          type: array
+          description: 每个部署阶段实际应用的实例权重采样；旧记录可能缺失。
+          items:
+            type: object
+            required: [at, weights]
+            properties:
+              at:
+                type: string
+                format: date-time
+              weights:
+                type: object
+                additionalProperties:
+                  type: integer
         auto_advance:
           type: boolean
           description: 实例就绪后是否自动进入首阶段权重；false 时保持 ready 等待手动切换。
@@ -6055,7 +6778,7 @@ components:
           format: date-time
     RequestSummary:
       type: object
-      required: [event_id, request_id, occurred_at, outcome, attempt_count]
+      required: [event_id, request_id, occurred_at, outcome, attempt_count, request_count]
       properties:
         event_id:
           type: string
@@ -6126,6 +6849,9 @@ components:
         outcome:
           type: string
           enum: [success, upstream_error, local_error, client_disconnected, aborted]
+        request_count:
+          type: integer
+          description: 网关事件为 1；导入的小时 rollup 桶为其代表的请求数。
         attempt_count:
           type: integer
         ttft_ms:

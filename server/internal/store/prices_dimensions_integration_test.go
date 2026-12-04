@@ -18,6 +18,7 @@ func TestDimensionedProfileMetadataSaveIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		for _, sql := range []string{
 			"delete from model_prices where model_id=$1",
+			"delete from price_timelines where model_id=$1",
 			"delete from models where model_id=$1",
 			"delete from price_revisions where model_id=$1",
 		} {

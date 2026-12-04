@@ -49,6 +49,17 @@ fn input_parts(value: &Value, param: &str, assistant: bool) -> Result<Vec<Value>
 pub(super) fn responses_to_chat(value: &Value) -> Result<Value, ConversionError> {
     let source = object(value, "$")?;
     let mut out = Map::new();
+    insert_passthrough_fields(source, &mut out);
+    insert_reasoning_options(source, &mut out)?;
+    insert_text_format(source, &mut out)?;
+    insert_tool_options(source, &mut out)?;
+    reject_unsupported_options(source)?;
+    out.insert("messages".into(), Value::Array(build_messages(source)?));
+    reject_unknown_keys(source)?;
+    Ok(Value::Object(out))
+}
+
+fn insert_passthrough_fields(source: &Map<String, Value>, out: &mut Map<String, Value>) {
     if let Some(model) = source.get("model") {
         out.insert("model".into(), model.clone());
     }
@@ -69,6 +80,12 @@ pub(super) fn responses_to_chat(value: &Value) -> Result<Value, ConversionError>
     if let Some(max) = source.get("max_output_tokens") {
         out.insert("max_tokens".into(), max.clone());
     }
+}
+
+fn insert_reasoning_options(
+    source: &Map<String, Value>,
+    out: &mut Map<String, Value>,
+) -> Result<(), ConversionError> {
     if let Some(reasoning) = source.get("reasoning") {
         let reasoning = object(reasoning, "reasoning")?;
         if let Some(effort) = reasoning.get("effort") {
@@ -80,6 +97,13 @@ pub(super) fn responses_to_chat(value: &Value) -> Result<Value, ConversionError>
             }
         }
     }
+    Ok(())
+}
+
+fn insert_text_format(
+    source: &Map<String, Value>,
+    out: &mut Map<String, Value>,
+) -> Result<(), ConversionError> {
     if let Some(text) = source.get("text") {
         let text = object(text, "text")?;
         if let Some(format) = text.get("format") {
@@ -94,13 +118,23 @@ pub(super) fn responses_to_chat(value: &Value) -> Result<Value, ConversionError>
             }
         }
     }
+    Ok(())
+}
+
+fn insert_tool_options(
+    source: &Map<String, Value>,
+    out: &mut Map<String, Value>,
+) -> Result<(), ConversionError> {
     if let Some(tools) = source.get("tools") {
         out.insert("tools".into(), chat_tools(tools)?);
     }
     if let Some(choice) = source.get("tool_choice") {
         out.insert("tool_choice".into(), chat_tool_choice(choice)?);
     }
+    Ok(())
+}
 
+fn reject_unsupported_options(source: &Map<String, Value>) -> Result<(), ConversionError> {
     match source.get("store") {
         None | Some(Value::Bool(false)) => {}
         Some(Value::Bool(true)) => return Err(ConversionError::at("store")),
@@ -122,7 +156,10 @@ pub(super) fn responses_to_chat(value: &Value) -> Result<Value, ConversionError>
     {
         return Err(ConversionError::at("truncation"));
     }
+    Ok(())
+}
 
+fn build_messages(source: &Map<String, Value>) -> Result<Vec<Value>, ConversionError> {
     let mut messages: Vec<Value> = Vec::new();
     let mut pending_calls: Vec<Value> = Vec::new();
     let mut pending_reasoning = String::new();
@@ -140,87 +177,19 @@ pub(super) fn responses_to_chat(value: &Value) -> Result<Value, ConversionError>
                     kind = Some("message");
                 }
                 match kind {
-                    Some("message") => {
-                        flush_calls(&mut messages, &mut pending_calls, &mut pending_reasoning);
-                        let role = item
-                            .get("role")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| ConversionError::at(format!("{path}.role")))?;
-                        let assistant = role == "assistant";
-                        let content = input_parts(
-                            item.get("content")
-                                .ok_or_else(|| ConversionError::at(format!("{path}.content")))?,
-                            &format!("{path}.content"),
-                            assistant,
-                        )?;
-                        let mut message = json!({"role": role});
-                        if assistant && content.len() == 1 && content[0].get("text").is_some() {
-                            message["content"] = content[0]["text"].clone();
-                        } else {
-                            message["content"] = Value::Array(content);
-                        }
-                        if assistant && !pending_reasoning.is_empty() {
-                            message["reasoning_content"] =
-                                Value::String(std::mem::take(&mut pending_reasoning));
-                        }
-                        messages.push(message);
-                    }
-                    Some("function_call") => {
-                        let call_id = item
-                            .get("call_id")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| ConversionError::at(format!("{path}.call_id")))?;
-                        let name = item
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| ConversionError::at(format!("{path}.name")))?;
-                        let arguments = item
-                            .get("arguments")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        pending_calls.push(json!({
-                            "id": call_id,
-                            "type": "function",
-                            "function": {"name": name, "arguments": arguments},
-                        }));
-                    }
+                    Some("message") => push_message_item(
+                        item,
+                        &path,
+                        &mut messages,
+                        &mut pending_calls,
+                        &mut pending_reasoning,
+                    )?,
+                    Some("function_call") => push_function_call(item, &path, &mut pending_calls)?,
                     Some("function_call_output") => {
                         flush_calls(&mut messages, &mut pending_calls, &mut pending_reasoning);
-                        let call_id = item
-                            .get("call_id")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| ConversionError::at(format!("{path}.call_id")))?;
-                        let output = item
-                            .get("output")
-                            .ok_or_else(|| ConversionError::at(format!("{path}.output")))?;
-                        let (text, media) = tool_output(output, &format!("{path}.output"))?;
-                        let content = if text.is_empty() {
-                            format!("Attached media from tool call {call_id}.")
-                        } else {
-                            text
-                        };
-                        messages.push(json!({
-                            "role": "tool",
-                            "tool_call_id": call_id,
-                            "content": content,
-                        }));
-                        if !media.is_empty() {
-                            let mut parts = vec![json!({
-                                "type": "text",
-                                "text": format!("Image from tool call {call_id}:"),
-                            })];
-                            parts.extend(media);
-                            messages.push(json!({"role": "user", "content": parts}));
-                        }
+                        push_function_output(item, &path, &mut messages)?;
                     }
-                    Some("reasoning") => {
-                        if let Some(text) = reasoning_text(item) {
-                            if !pending_reasoning.is_empty() {
-                                pending_reasoning.push('\n');
-                            }
-                            pending_reasoning.push_str(&text);
-                        }
-                    }
+                    Some("reasoning") => push_reasoning(item, &mut pending_reasoning),
                     _ => return Err(ConversionError::at(format!("{path}.type"))),
                 }
             }
@@ -229,8 +198,110 @@ pub(super) fn responses_to_chat(value: &Value) -> Result<Value, ConversionError>
         None => {}
         Some(_) => return Err(ConversionError::at("input")),
     }
-    out.insert("messages".into(), Value::Array(messages));
+    Ok(messages)
+}
 
+fn push_message_item(
+    item: &Map<String, Value>,
+    path: &str,
+    messages: &mut Vec<Value>,
+    pending_calls: &mut Vec<Value>,
+    pending_reasoning: &mut String,
+) -> Result<(), ConversionError> {
+    flush_calls(messages, pending_calls, pending_reasoning);
+    let role = item
+        .get("role")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ConversionError::at(format!("{path}.role")))?;
+    let assistant = role == "assistant";
+    let content = input_parts(
+        item.get("content")
+            .ok_or_else(|| ConversionError::at(format!("{path}.content")))?,
+        &format!("{path}.content"),
+        assistant,
+    )?;
+    let mut message = json!({"role": role});
+    if assistant && content.len() == 1 && content[0].get("text").is_some() {
+        message["content"] = content[0]["text"].clone();
+    } else {
+        message["content"] = Value::Array(content);
+    }
+    if assistant && !pending_reasoning.is_empty() {
+        message["reasoning_content"] = Value::String(std::mem::take(pending_reasoning));
+    }
+    messages.push(message);
+    Ok(())
+}
+
+fn push_function_call(
+    item: &Map<String, Value>,
+    path: &str,
+    pending_calls: &mut Vec<Value>,
+) -> Result<(), ConversionError> {
+    let call_id = item
+        .get("call_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ConversionError::at(format!("{path}.call_id")))?;
+    let name = item
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ConversionError::at(format!("{path}.name")))?;
+    let arguments = item
+        .get("arguments")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    pending_calls.push(json!({
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }));
+    Ok(())
+}
+
+fn push_function_output(
+    item: &Map<String, Value>,
+    path: &str,
+    messages: &mut Vec<Value>,
+) -> Result<(), ConversionError> {
+    let call_id = item
+        .get("call_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ConversionError::at(format!("{path}.call_id")))?;
+    let output = item
+        .get("output")
+        .ok_or_else(|| ConversionError::at(format!("{path}.output")))?;
+    let (text, media) = tool_output(output, &format!("{path}.output"))?;
+    let content = if text.is_empty() {
+        format!("Attached media from tool call {call_id}.")
+    } else {
+        text
+    };
+    messages.push(json!({
+        "role": "tool",
+        "tool_call_id": call_id,
+        "content": content,
+    }));
+    if !media.is_empty() {
+        let mut parts = vec![json!({
+            "type": "text",
+            "text": format!("Image from tool call {call_id}:"),
+        })];
+        parts.extend(media);
+        messages.push(json!({"role": "user", "content": parts}));
+    }
+    Ok(())
+}
+
+fn push_reasoning(item: &Map<String, Value>, pending_reasoning: &mut String) {
+    if let Some(text) = reasoning_text(item) {
+        if !pending_reasoning.is_empty() {
+            pending_reasoning.push('\n');
+        }
+        pending_reasoning.push_str(&text);
+    }
+}
+
+fn reject_unknown_keys(source: &Map<String, Value>) -> Result<(), ConversionError> {
     // 显式允许的安全忽略字段。
     for key in ["include", "prompt_cache_key"] {
         if source.contains_key(key) {}
@@ -264,7 +335,7 @@ pub(super) fn responses_to_chat(value: &Value) -> Result<Value, ConversionError>
             return Err(ConversionError::at(key));
         }
     }
-    Ok(Value::Object(out))
+    Ok(())
 }
 
 fn flush_calls(messages: &mut Vec<Value>, calls: &mut Vec<Value>, reasoning: &mut String) {

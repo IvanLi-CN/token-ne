@@ -39,6 +39,8 @@ pub(super) struct Scanner {
     skip_line: bool,
     skip_event: bool,
     pub usage: Option<UsageTokens>,
+    /// 已读到一个 `data:` 字段；没有它说明响应不是 SSE。
+    pub saw_data: bool,
     /// The stream reached its terminal event: chat's final usage chunk or
     /// `[DONE]`, responses' `response.completed`/`response.incomplete`. Bytes
     /// after this point are framing only, so a downstream close is a normal
@@ -73,6 +75,15 @@ impl Scanner {
                     LINE_LIMIT
                 };
                 if fragment.len() > line_limit - self.line.len() {
+                    let start = self
+                        .line
+                        .strip_prefix(b"\xef\xbb\xbf")
+                        .unwrap_or(&self.line);
+                    if start.starts_with(b"data")
+                        || (start.is_empty() && fragment.starts_with(b"data"))
+                    {
+                        self.saw_data = true;
+                    }
                     result.overflow = true;
                     self.skip_line = newline.is_none();
                     self.skip_event = true;
@@ -119,6 +130,7 @@ impl Scanner {
             match field {
                 b"event" => self.error_event = matches!(value, b"error" | b"response.failed"),
                 b"data" => {
+                    self.saw_data = true;
                     let separator = usize::from(self.has_data);
                     let event_limit = if self.mode == Mode::Images {
                         self.image_limit

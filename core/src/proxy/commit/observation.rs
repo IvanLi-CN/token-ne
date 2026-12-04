@@ -80,6 +80,11 @@ pub struct ForwardingFacts {
     pub ttft: Option<Duration>,
     pub duration: Duration,
     pub usage: Option<UsageTokens>,
+    /// 本次尝试向上游请求了 `stream_options.include_usage`；成功流式响应
+    /// 缺少 usage 时据此判定上游软错误。
+    pub usage_expected: bool,
+    /// 至少扫描到一个 SSE `data:` 事件；用于区分 SSE 与普通 JSON 响应。
+    pub stream_events_seen: bool,
     /// 本次请求使用的转换器；未转换时为 `None`。
     pub conversion: Option<String>,
     pub outcome: Outcome,
@@ -146,6 +151,7 @@ impl Observation {
                 ErrorClass::IdleTimeout => "upstream idle timeout",
                 ErrorClass::UpstreamHttpError => "upstream returned an error status",
                 ErrorClass::UpstreamStreamError => "upstream stream failed",
+                ErrorClass::UpstreamSoftError => "upstream success response omitted usage",
                 ErrorClass::LocalValidationError => "request could not be processed",
                 ErrorClass::ClientDisconnected => "client disconnected",
                 ErrorClass::Aborted => "request aborted",
@@ -163,6 +169,22 @@ impl Drop for Observation {
             self.facts.outcome = Outcome::ClientDisconnected;
             self.facts.error_class = Some(ErrorClass::ClientDisconnected);
             self.attempt_finished();
+        }
+        // A 2xx SSE stream that we asked to carry usage but reached its end
+        // without one is an in-band upstream failure: the body usually is a
+        // relay's placeholder reply. Mark the attempt distinctly while still
+        // delivering the bytes the client already received.
+        if self.facts.outcome == Outcome::Success
+            && self.facts.usage_expected
+            && self.facts.usage.is_none()
+            && self.facts.stream_events_seen
+            && self
+                .facts
+                .status
+                .is_some_and(|status| (200..300).contains(&status))
+        {
+            self.fail(ErrorClass::UpstreamSoftError);
+            self.facts.error_code = Some("usage_missing".into());
         }
         if let Some(observer) = &self.observer {
             observer(&self.facts);

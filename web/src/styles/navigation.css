@@ -35,7 +35,7 @@
   box-shadow: 0 14px 36px color-mix(in srgb, var(--primary) 9%, transparent);
 }
 .panel-heading {
-  background: color-mix(in srgb, var(--primary) 4%, transparent);
+  background: var(--surface);
   border-radius: var(--radius-card) var(--radius-card) 0 0;
 }
 .stats-strip {

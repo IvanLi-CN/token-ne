@@ -1,7 +1,16 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
   "files": {
-    "includes": ["web/src/**", "web/*.ts", "web/*.json", "web/*.html"]
+    "includes": [
+      "web/src/**",
+      "web/build/**",
+      "web/*.ts",
+      "web/*.json",
+      "web/*.html",
+      "extensions/hub-companion/src/**",
+      "extensions/hub-companion/tests/**",
+      "extensions/hub-companion/vite.config.ts"
+    ]
   },
   "formatter": {
     "enabled": true,
@@ -12,9 +21,49 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": true
+      "recommended": true,
+      "style": {
+        "noExcessiveLinesPerFile": {
+          "level": "error",
+          "options": {
+            "maxLines": 1000
+          }
+        }
+      },
+      "complexity": {
+        "noExcessiveLinesPerFunction": {
+          "level": "error",
+          "options": {
+            "maxLines": 300
+          }
+        },
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": {
+            "maxAllowedComplexity": 45
+          }
+        }
+      }
     }
   },
+  "overrides": [
+    {
+      "includes": [
+        "web/src/**/*.test.ts",
+        "web/src/**/*.test.tsx",
+        "web/src/**/*.visual-fixture.tsx",
+        "web/src/demo/mock/**"
+      ],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveLinesPerFunction": "off",
+            "noExcessiveCognitiveComplexity": "off"
+          }
+        }
+      }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "double",

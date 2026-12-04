@@ -7,63 +7,29 @@ import { routes } from "../../app/router";
 import { createQueryClient } from "../../lib/query-client";
 import "../../index.css";
 
-const stamp = (minutesAgo: number) =>
-  new Date(Date.UTC(2026, 10, 23, 13, 0, 0) - minutesAgo * 60_000).toISOString();
+const fixtureNow = Date.now();
+const stamp = (minutesAgo: number) => new Date(fixtureNow - minutesAgo * 60_000).toISOString();
 
-const versions = [
-  {
-    id: "ver-005",
-    version: "0.0.5",
-    image_ref: "ghcr.io/ivanli-cn/token-ne-core:0.0.5",
-    image_digest: "sha256:5c8e0a2f4b6d8c1e3a5f",
+const versions = Array.from({ length: 12 }, (_, index) => {
+  const patch = 12 - index;
+  return {
+    id: `ver-${String(patch).padStart(3, "0")}`,
+    version: `0.0.${patch}`,
+    image_ref: `ghcr.io/ivanli-cn/token-ne-core:0.0.${patch}`,
+    image_digest: `sha256:${String(patch).padStart(4, "0")}5c8e0a2f4b6d8c1e3a5f`,
     protocol_version: 1,
     config_schema_min: 1,
     config_schema_max: 1,
-  },
-  {
-    id: "ver-004",
-    version: "0.0.4",
-    image_ref: "ghcr.io/ivanli-cn/token-ne-core:0.0.4",
-    image_digest: "sha256:2d4f6a8c0e2b4d6f8a0c",
-    protocol_version: 1,
-    config_schema_min: 1,
-    config_schema_max: 1,
-  },
-  {
-    id: "ver-003",
-    version: "0.0.3",
-    image_ref: "ghcr.io/ivanli-cn/token-ne-core:0.0.3",
-    image_digest: "sha256:9f2c4a1e7b0d3c5a8e6f",
-    protocol_version: 1,
-    config_schema_min: 1,
-    config_schema_max: 1,
-  },
-  {
-    id: "ver-002",
-    version: "0.0.2",
-    image_ref: "ghcr.io/ivanli-cn/token-ne-core:0.0.2",
-    image_digest: "sha256:4b7d9e2a5c1f8b3d6e0a",
-    protocol_version: 1,
-    config_schema_min: 1,
-    config_schema_max: 1,
-  },
-  {
-    id: "ver-001",
-    version: "0.0.1",
-    image_ref: "ghcr.io/ivanli-cn/token-ne-core:0.0.1",
-    image_digest: "sha256:1a3c5e7b9d2f4a6c8e0b",
-    protocol_version: 1,
-    config_schema_min: 1,
-    config_schema_max: 1,
-  },
-];
+    created_at: stamp(2_000 - patch * 10),
+  };
+});
 
 const instances = [
   {
     id: "inst-3",
     version: "0.0.3",
     container_name: "token-ne-core-0-0-3-97dad920-1",
-    weight: 100,
+    weight: 50,
     state: "running",
     inflight: 0,
     config_revision_applied: 12,
@@ -76,7 +42,7 @@ const instances = [
     id: "inst-2",
     version: "0.0.1",
     container_name: "token-ne-core",
-    weight: 0,
+    weight: 50,
     state: "running",
     inflight: 0,
     config_revision_applied: 12,
@@ -102,6 +68,35 @@ const instances = [
 
 const deployments = [
   {
+    id: "dep-004",
+    from_version: "0.0.1",
+    to_version: "0.0.3",
+    state: "shifting",
+    target_weights: { "inst-3": 50, "inst-2": 50 },
+    next_weights: { "inst-3": 100, "inst-2": 0 },
+    error: null,
+    created_at: stamp(30),
+    updated_at: stamp(10),
+    weight_history: [
+      {
+        at: stamp(30),
+        weights: { "inst-3": 0, "inst-2": 100 },
+      },
+      {
+        at: stamp(25),
+        weights: { "inst-3": 10, "inst-2": 90 },
+      },
+      {
+        at: stamp(20),
+        weights: { "inst-3": 50, "inst-2": 50 },
+      },
+      {
+        at: stamp(10),
+        weights: { "inst-3": 50, "inst-2": 50 },
+      },
+    ],
+  },
+  {
     id: "dep-003",
     from_version: "0.0.1",
     to_version: "0.0.3",
@@ -109,7 +104,26 @@ const deployments = [
     target_weights: { "inst-3": 100, "inst-2": 0 },
     next_weights: null,
     error: null,
-    updated_at: stamp(58),
+    created_at: stamp(58),
+    updated_at: stamp(55),
+    weight_history: [
+      {
+        at: stamp(58),
+        weights: { "inst-2": 100, "inst-3": 0 },
+      },
+      {
+        at: stamp(57),
+        weights: { "inst-2": 90, "inst-3": 10 },
+      },
+      {
+        at: stamp(56),
+        weights: { "inst-2": 50, "inst-3": 50 },
+      },
+      {
+        at: stamp(55),
+        weights: { "inst-2": 0, "inst-3": 100 },
+      },
+    ],
   },
   {
     id: "dep-002",
@@ -119,6 +133,7 @@ const deployments = [
     target_weights: { "inst-2": 100 },
     next_weights: null,
     error: null,
+    created_at: stamp(985),
     updated_at: stamp(985),
   },
 ];
@@ -151,7 +166,7 @@ const authSettings = {
 };
 
 window.fetch = async (input, init) => {
-  const url = String(input);
+  const url = new URL(String(input), window.location.origin).pathname;
   if (init?.method && init.method !== "GET") {
     return Response.json(
       {
@@ -172,6 +187,20 @@ window.fetch = async (input, init) => {
       return Response.json({ versions, instances, deployments });
     case "/api/cores/spool":
       return Response.json({ data: [] });
+    case "/api/cores/traffic": {
+      const now = Date.now();
+      return Response.json({
+        minutes: 15,
+        interval_seconds: 5,
+        points: Array.from({ length: 181 }, (_, index) => ({
+          at: new Date(now - (180 - index) * 5_000).toISOString(),
+          requests: {
+            "0.0.3": 10 + (index % 3),
+            ...(index < 12 ? { "0.0.2": 1 } : {}),
+          },
+        })),
+      });
+    }
     case "/api/data-plane-settings":
       return Response.json({
         stream_usage_injection: true,

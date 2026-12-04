@@ -55,6 +55,7 @@ func cleanPriceState(t *testing.T, ctx context.Context, s *Store, models []strin
 		}{
 			{"delete from usage_events where core_instance=$1", []any{instance}},
 			{"delete from model_prices where model_id=any($1::text[])", []any{models}},
+			{"delete from price_timelines where model_id=any($1::text[])", []any{models}},
 			{"delete from models where model_id=any($1::text[])", []any{models}},
 			{"delete from price_revisions where model_id=any($1::text[])", []any{models}},
 			{"delete from upstreams where id=any($1::text[]::uuid[])", []any{upstreams}},
@@ -215,6 +216,7 @@ func TestGlobalPriceRevisionsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		_, _ = s.Pool.Exec(context.Background(), "delete from price_timelines where model_id=$1", "p6-other-"+suffix)
 		_, _ = s.Pool.Exec(context.Background(), "delete from price_revisions where model_id=$1", "p6-other-"+suffix)
 	})
 	_, err = s.Pool.Exec(ctx, "update models set billing_revision_id=$2 where model_id=$1", modelID, revisionForOther)
@@ -351,15 +353,15 @@ func TestUpstreamPricesAndUsageAttributionIntegration(t *testing.T) {
 		t.Fatalf("duplicate delivery rewrote attribution: cost=%v revision=%v", cost, revision)
 	}
 
-	// Unknown resolved_model falls back to requested_model for pricing but is
-	// still stored as received.
+	// Unknown resolved_model never falls back to requested_model for pricing;
+	// the event remains a fact with unknown cost.
 	missing := "p6-missing-" + suffix
 	fallback := testEvent(instance, version, modelID, nil, 1000, 100, 500)
 	fallback.ResolvedModel = &missing
 	ingestOne(t, ctx, s, instance, fallback)
 	cost, revision, resolved, requested = storedEvent(t, ctx, s, fallback.EventID)
-	if cost == nil || *cost != "0.004450" || revision == nil || resolved == nil || *resolved != missing || requested == nil || *requested != modelID {
-		t.Fatalf("fallback attribution cost=%v revision=%v resolved=%v requested=%v", cost, revision, resolved, requested)
+	if cost != nil || revision != nil || resolved == nil || *resolved != missing || requested == nil || *requested != modelID {
+		t.Fatalf("strict attribution cost=%v revision=%v resolved=%v requested=%v", cost, revision, resolved, requested)
 	}
 
 	from, to := time.Now().Add(-time.Hour), time.Now().Add(time.Minute)
@@ -372,13 +374,70 @@ func TestUpstreamPricesAndUsageAttributionIntegration(t *testing.T) {
 			t.Fatalf("resolved_model filter returned %+v", row)
 		}
 	}
+	for _, row := range byResolved {
+		if row.EventID == fallback.EventID {
+			t.Fatalf("resolved_model filter included the strict unresolved event: %+v", row)
+		}
+	}
 	byRequest, err := s.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: from, To: to}, Model: &modelID, Limit: 200})
 	if err != nil || len(byRequest) <= len(byResolved) {
-		t.Fatalf("requested_model filter should include the fallback event: %d vs %d %v", len(byRequest), len(byResolved), err)
+		t.Fatalf("requested_model filter should include the unresolved event: %d vs %d %v", len(byRequest), len(byResolved), err)
+	}
+	found := false
+	for _, row := range byRequest {
+		if row.EventID == fallback.EventID {
+			found = row.CostUSD == nil && row.PriceRevisionID == nil
+		}
+	}
+	if !found {
+		t.Fatal("requested_model filter did not preserve the unresolved event with null cost")
 	}
 	detail, err := s.UsageRequest(ctx, duplicate.RequestID)
 	if err != nil || detail.PriceRevisionID == nil || detail.PriceSource == nil || *detail.PriceSource != "manual" {
 		t.Fatalf("request detail attribution = %+v %v", detail, err)
+	}
+}
+
+func TestSaveUpstreamPricePublishesFromGapIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	modelID := "p6-price-gap-" + suffix
+	upstreamID := addUpstream(t, ctx, s, "p6-price-gap-up-"+suffix)
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	cleanPriceState(t, ctx, s, []string{modelID}, []string{upstreamID}, instance, version)
+
+	testModel(t, ctx, s, modelID, Billing{Input: price(1), Cached: price(0.5), Output: price(2)})
+	billing := Billing{Input: price(20), Cached: price(2), Output: price(40)}
+	if _, err := s.SaveUpstreamPrice(ctx, modelID, upstreamID, billing, false, false, priceAudit()); err != nil {
+		t.Fatal(err)
+	}
+	timeline, err := s.PriceTimeline(ctx, modelID, &upstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().UTC().Add(24 * time.Hour)
+	if _, err := s.SavePriceTimeline(ctx, modelID, &upstreamID, timeline.Version, []TimelineSegmentInput{
+		{ValidFrom: future, Locked: false, Billing: billing},
+	}, "create gap", false, true, priceAudit()); err != nil {
+		t.Fatal(err)
+	}
+	gap, err := s.PriceTimeline(ctx, modelID, &upstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gap.Current != nil || !gap.PricingGap {
+		t.Fatalf("timeline did not enter a gap: %+v", gap)
+	}
+
+	updated, err := s.SaveUpstreamPrice(ctx, modelID, upstreamID, billing, true, false, priceAudit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.PricingGap || updated.CurrentPrice == nil || updated.CurrentPrice.ValidFrom.After(time.Now().UTC()) {
+		t.Fatalf("price save did not publish from the gap: %+v", updated)
+	}
+	if !updated.Locked {
+		t.Fatalf("price save did not apply the lock: %+v", updated)
 	}
 }
 

@@ -161,7 +161,7 @@ func main() {
 		SigningKey: snapshots.SigningKey, SignatureMode: snapshots.SignatureMode, CacheKey: os.Getenv("CORE_CACHE_KEY"),
 		AllowPrivateUpstreams: os.Getenv("CORE_ALLOW_PRIVATE_UPSTREAMS"), CurrentVersion: version.Version, CurrentCommit: version.Commit}
 	// Xray is a Compose service the control plane only talks to. The dial is lazy
-	// so a deployment without the egress overlay still starts, and a missing Xray
+	// so a deployment without the egress capability still starts, and a missing Xray
 	// stays a retried reconcile failure instead of a startup blocker.
 	runtime.Egress = lazyEgress(context.Background(), cfg.XrayAPIURL)
 	runtime.EgressInterval = time.Duration(cfg.XrayReconcileIntervalSeconds) * time.Second
@@ -172,6 +172,7 @@ func main() {
 	schedulerCtx, stopScheduler := context.WithCancel(context.Background())
 	defer stopScheduler()
 	go runtime.Run(serviceCtx)
+	go repo.RunPricingRecalc(serviceCtx, 2*time.Second)
 	go pruneAffinity(serviceCtx, repo)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry,
 		Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
@@ -257,7 +258,7 @@ func main() {
 }
 
 // lazyEgress dials the Xray gRPC API on the first reconcile pass. A deployment
-// without the egress overlay has no Xray: startup must not block on it, and the
+// without the egress capability has no Xray: startup must not block on it, and the
 // loop's retry is what turns a late Xray into a working one.
 func lazyEgress(ctx context.Context, address string) cores.EgressReconciler {
 	return &lazyEngine{address: address, ctx: ctx}

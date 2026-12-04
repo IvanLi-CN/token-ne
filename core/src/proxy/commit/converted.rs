@@ -38,6 +38,7 @@ impl ConvertedState {
                     observation.fail(ErrorClass::UpstreamStreamError);
                 }
                 observation.facts.usage = scanner.usage;
+                observation.facts.stream_events_seen |= scanner.saw_data;
             }
         }
         match self.transform.feed(bytes) {
@@ -108,7 +109,12 @@ impl ConvertedState {
 impl Drop for ConvertedState {
     fn drop(&mut self) {
         if let Some(observation) = &mut self.observation {
-            if !self.finished {
+            let completed = self
+                .scanner
+                .as_ref()
+                .is_some_and(|scanner| scanner.terminal)
+                && observation.facts.outcome == Outcome::Success;
+            if !self.finished && !completed {
                 observation.facts.outcome = Outcome::ClientDisconnected;
                 observation.facts.error_class = Some(ErrorClass::ClientDisconnected);
             }

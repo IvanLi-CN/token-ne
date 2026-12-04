@@ -25,3 +25,17 @@ export function formatPrice(value: number | null | undefined) {
 export function formatTime(value: string | null | undefined) {
   return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "未记录";
 }
+
+/** Price timeline starts are hourly; omit seconds and keep minute=00. */
+export function formatHour(value: string | null | undefined) {
+  return value
+    ? new Date(value).toLocaleString("zh-CN", {
+        hour12: false,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "未记录";
+}

@@ -1,22 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { ConfirmDialog } from "../../components/confirm-dialog";
+import { Link } from "react-router";
 import type { Column } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, StatusBadge, Switch } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
-import {
-  ApiError,
-  type PriceRevisionState,
-  type UpstreamPolicy,
-  upstreamPolicyApi,
-} from "../../lib/api";
+import { type PriceRevisionState, type UpstreamPolicy, upstreamPolicyApi } from "../../lib/api";
 import { formatTime } from "../../lib/format";
 import { globMatches } from "../../lib/glob";
 import { queryKeys } from "../../lib/query-client";
 import { upstreamsApi } from "../upstreams/api";
-import { type Billing, type Model, type ModelInput, type ModelUpdateInput, modelsApi } from "./api";
+import { type Billing, type Model, type ModelInput, modelsApi } from "./api";
 import { ActionGroup, DangerAction, Editor, errorMessage, Field, FormError } from "./management";
 import { ManagementTable } from "./management-table";
 import { ModelRoutesSection } from "./routes";
@@ -191,45 +186,18 @@ function ModelName({ value }: { value: string }) {
     </span>
   );
 }
-function ModelEditor({
-  model,
+function ModelCreateDialog({
   onClose,
   onSaved,
 }: {
-  model: Model | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
-  const [lock, setLock] = useState(model?.billing_state?.locked ?? false);
-  const [enabled, setEnabled] = useState(model?.enabled ?? true);
-  const [confirmation, setConfirmation] = useState<ModelUpdateInput | null>(null);
-  async function send(modelId: string, update: ModelUpdateInput) {
-    setPending(true);
-    setError(undefined);
-    try {
-      await modelsApi.update(modelId, update);
-      setDirty(false);
-      await onSaved();
-      onClose();
-    } catch (failure) {
-      // The server locks the profile independently of the loaded snapshot: a
-      // stale client only learns at write time, so fall back to confirmation.
-      if (
-        failure instanceof ApiError &&
-        failure.code === "price_profile_locked" &&
-        !update.confirm_locked
-      ) {
-        setConfirmation({ ...update, confirm_locked: true });
-        return;
-      }
-      setError(failure);
-    } finally {
-      setPending(false);
-    }
-  }
+  const [enabled, setEnabled] = useState(true);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
@@ -238,47 +206,32 @@ function ModelEditor({
       ...Object.fromEntries(
         prices.map(([key]) => [key, data.get(key) === "" ? null : Number(data.get(key))]),
       ),
-      tiers: model?.billing.tiers ?? [],
+      tiers: [],
     } as unknown as Billing;
     const body: ModelInput = {
       model_id: String(data.get("model_id")),
       enabled,
-      shutdown_date: String(data.get("shutdown_date")) || null,
+      shutdown_date: null,
       billing,
     };
-    if (!model) {
-      setPending(true);
-      setError(undefined);
-      try {
-        await modelsApi.create(body);
-        setDirty(false);
-        await onSaved();
-        onClose();
-      } catch (failure) {
-        setError(failure);
-      } finally {
-        setPending(false);
-      }
-      return;
+    setPending(true);
+    setError(undefined);
+    try {
+      await modelsApi.create(body);
+      setDirty(false);
+      await onSaved();
+      onClose();
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setPending(false);
     }
-    const update: ModelUpdateInput = {
-      enabled: body.enabled,
-      shutdown_date: body.shutdown_date,
-      billing: body.billing,
-    };
-    const pricesChanged = prices.some(([key]) => model.billing[key] !== billing[key]);
-    const lockChanged = model.billing_state != null && lock !== model.billing_state.locked;
-    if (model.billing_state) update.billing_locked = lock;
-    if (model.billing_state?.locked && (pricesChanged || lockChanged)) {
-      setConfirmation({ ...update, confirm_locked: true });
-      return;
-    }
-    await send(model.model_id, update);
   }
+
   return (
     <Editor
-      title={model ? "编辑模型" : "创建模型"}
-      description="价格单位为 USD / 百万 tokens；留空表示未知，0 表示免费。停用日期仅作公告，不自动停止路由。锁定价格后，修改或解锁需要二次确认。"
+      title="创建模型"
+      description="价格单位为 USD / 百万 tokens；留空表示未知，0 表示免费。创建后可在模型编辑页维护完整价格时间轴。"
       onClose={onClose}
       dirty={dirty}
       pending={pending}
@@ -291,16 +244,7 @@ function ModelEditor({
               name="model_id"
               required
               maxLength={256}
-              defaultValue={model?.model_id}
-              readOnly={!!model}
-            />
-          </Field>
-          <Field label="停用日期">
-            <input
-              className="input rounded-xl"
-              type="date"
-              name="shutdown_date"
-              defaultValue={model?.shutdown_date ?? ""}
+              defaultValue=""
             />
           </Field>
           {prices.map(([key, label]) => (
@@ -311,28 +255,11 @@ function ModelEditor({
                 step="any"
                 min={0}
                 name={key}
-                defaultValue={model?.billing[key] ?? ""}
+                defaultValue=""
                 placeholder="未配置"
               />
             </Field>
           ))}
-          {model?.billing_state && (
-            <div className="sm:col-span-2">
-              <BillingState state={model.billing_state} />
-            </div>
-          )}
-          {model?.billing_state && (
-            <Field label="锁定全局默认价格">
-              <Switch
-                checked={lock}
-                onChange={(next) => {
-                  setLock(next);
-                  setDirty(true);
-                }}
-                label="锁定全局默认价格"
-              />
-            </Field>
-          )}
           <Field label="启用模型">
             <Switch checked={enabled} onChange={setEnabled} label="启用模型" />
           </Field>
@@ -340,35 +267,14 @@ function ModelEditor({
         <FormError error={error} />
         <div className="dialog-actions">
           <Button className="rounded-xl" type="submit" disabled={pending}>
-            {pending ? "保存中…" : "保存模型"}
+            {pending ? "保存中…" : "创建模型"}
           </Button>
         </div>
       </form>
-      {confirmation && model && (
-        <ConfirmDialog
-          trigger={
-            <button type="button" tabIndex={-1} className="visually-hidden">
-              继续
-            </button>
-          }
-          open
-          onOpenChange={(open) => {
-            if (!open && !pending) {
-              setConfirmation(null);
-              setError(undefined);
-            }
-          }}
-          title="修改已锁定的全局价格？"
-          description="该模型的全局默认价格已锁定。确认后会追加新的不可变价格修订并写入审计；后续用量按新价格计费，历史费用不重算。"
-          pending={pending}
-          error={errorMessage(error)}
-          confirmLabel="确认修改锁定价格"
-          onConfirm={() => void send(model.model_id, confirmation)}
-        />
-      )}
     </Editor>
   );
 }
+
 export default function SystemModelList() {
   const client = useQueryClient();
   const models = useQuery({
@@ -392,12 +298,15 @@ export default function SystemModelList() {
     },
     enabled: upstreams.isSuccess && (upstreams.data?.length ?? 0) > 0,
   });
-  const [editor, setEditor] = useState<Model | null | undefined>();
+  const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState("all");
   const [toggling, setToggling] = useState<string>();
   const [toggleError, setToggleError] = useState<unknown>();
   const refresh = async () => {
-    await client.invalidateQueries({ queryKey: queryKeys.models });
+    await Promise.all([
+      client.invalidateQueries({ queryKey: queryKeys.models }),
+      client.invalidateQueries({ queryKey: ["model"] }),
+    ]);
   };
   const toggleEnabled = async (model: Model) => {
     if (toggling) return;
@@ -517,7 +426,7 @@ export default function SystemModelList() {
                 </button>
               ))}
             </fieldset>
-            <Button className="rounded-xl" onClick={() => setEditor(null)}>
+            <Button className="rounded-xl" onClick={() => setCreating(true)}>
               创建模型
             </Button>
           </div>
@@ -538,7 +447,7 @@ export default function SystemModelList() {
             emptyTitle="暂无模型"
             emptyDescription="创建模型，或调整当前状态筛选。"
             emptyAction={
-              <Button variant="secondary" onClick={() => setEditor(null)}>
+              <Button variant="secondary" onClick={() => setCreating(true)}>
                 创建第一个模型
               </Button>
             }
@@ -582,11 +491,6 @@ export default function SystemModelList() {
               },
               ...billingColumns,
               {
-                key: "shutdown",
-                header: "停用日期",
-                cell: (model) => model.shutdown_date ?? "未设置",
-              },
-              {
                 key: "count",
                 header: "上游模型数",
                 cell: (model) => (upstreams.isSuccess ? references(model.model_id).length : "未知"),
@@ -596,9 +500,12 @@ export default function SystemModelList() {
                 header: "操作",
                 cell: (model) => (
                   <ActionGroup>
-                    <Button variant="secondary" onClick={() => setEditor(model)}>
+                    <Link
+                      className="button button-secondary"
+                      to={`/system/models/${encodeURIComponent(model.model_id)}/edit`}
+                    >
                       编辑
-                    </Button>
+                    </Link>
                     <Tooltip
                       content={
                         !upstreams.isSuccess
@@ -642,9 +549,7 @@ export default function SystemModelList() {
         </div>
       </section>
       <ModelRoutesSection anchorId="routes" models={models.data} upstreams={upstreams.data} />
-      {editor !== undefined && (
-        <ModelEditor model={editor} onClose={() => setEditor(undefined)} onSaved={refresh} />
-      )}
+      {creating && <ModelCreateDialog onClose={() => setCreating(false)} onSaved={refresh} />}
     </>
   );
 }

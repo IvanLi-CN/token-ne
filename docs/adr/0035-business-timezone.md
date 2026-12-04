@@ -1,4 +1,4 @@
-# ADR 0034: 业务时区——KPI 日界、计划任务与进程时区
+# ADR 0035: 业务时区——KPI 日界、计划任务与进程时区
 
 Status: accepted. Amends [ADR 0028](./0028-scheduled-task-cron.md): cron 挂钟时间不再固定 UTC。
 

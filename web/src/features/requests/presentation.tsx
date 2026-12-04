@@ -15,6 +15,14 @@ export function egressLabel(row: {
   return "—";
 }
 
+// Imported hourly rollups are buckets even when they represent one request.
+export function requestCountLabel(row: RequestSummary) {
+  if (row.source != null && row.source !== "gateway" && row.request_id.startsWith("rollup:")) {
+    return `${row.request_count == null ? "—" : displayNumber(row.request_count)}（小时汇总桶）`;
+  }
+  return displayNumber(row.request_count ?? 1);
+}
+
 export function RequestStatus({ row }: { row: RequestSummary }) {
   return (
     <StatusBadge tone={outcomeTone(row.outcome)}>
@@ -49,6 +57,11 @@ export const requestColumns: Column<RequestSummary>[] = [
   },
   { key: "status", header: "状态", cell: (row) => <RequestStatus row={row} /> },
   { key: "egress", header: "出站", cell: (row) => egressLabel(row) },
+  {
+    key: "requests",
+    header: "请求数",
+    cell: (row) => requestCountLabel(row),
+  },
   { key: "attempts", header: "尝试", cell: (row) => displayNumber(row.attempt_count) },
   { key: "ttft", header: "TTFT", cell: (row) => displayMs(row.ttft_ms) },
   { key: "duration", header: "总耗时", cell: (row) => displayMs(row.duration_ms) },

@@ -65,20 +65,31 @@ type Model struct {
 	BillingState  *PriceRevisionState `json:"billing_state,omitempty"`
 	BillingLocked *bool               `json:"billing_locked,omitempty"`
 	ConfirmLocked *bool               `json:"confirm_locked,omitempty"`
-	Created       time.Time           `json:"created_at"`
-	Updated       time.Time           `json:"updated_at"`
+	// BillingProvided distinguishes a metadata-only PUT from a request that
+	// explicitly carried billing. It is never accepted from JSON.
+	BillingProvided *bool            `json:"-"`
+	Created         time.Time        `json:"created_at"`
+	Updated         time.Time        `json:"updated_at"`
+	TimelineVersion int64            `json:"timeline_version,omitempty"`
+	CurrentPrice    *TimelineSegment `json:"current_price,omitempty"`
+	NextChange      *time.Time       `json:"next_change,omitempty"`
+	PricingGap      bool             `json:"pricing_gap"`
 }
 
 // PriceRevisionState is the immutable revision currently published for a
 // price profile. RevisionCreatedAt never changes for a given revision;
 // UpdatedAt is when the owning profile row last changed.
 type PriceRevisionState struct {
-	Source            string    `json:"source"`
-	SourceID          *string   `json:"source_id"`
-	Locked            bool      `json:"locked"`
-	PriceRevisionID   string    `json:"price_revision_id"`
-	RevisionCreatedAt time.Time `json:"revision_created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	Source            string     `json:"source"`
+	SourceID          *string    `json:"source_id"`
+	Locked            bool       `json:"locked"`
+	PriceRevisionID   string     `json:"price_revision_id"`
+	RevisionCreatedAt time.Time  `json:"revision_created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	PricingVersion    int64      `json:"pricing_version,omitempty"`
+	EffectiveFrom     *time.Time `json:"effective_from,omitempty"`
+	NextChangeAt      *time.Time `json:"next_change_at,omitempty"`
+	SegmentCount      int        `json:"segment_count,omitempty"`
 }
 
 // PriceProfile is one effective billing profile. Global profiles live on
@@ -86,9 +97,13 @@ type PriceRevisionState struct {
 type PriceProfile struct {
 	Billing
 	PriceRevisionState
-	ModelID    string `json:"model_id"`
-	UpstreamID string `json:"upstream_id"`
-	Scope      string `json:"scope,omitempty"`
+	ModelID         string           `json:"model_id"`
+	UpstreamID      string           `json:"upstream_id"`
+	Scope           string           `json:"scope,omitempty"`
+	TimelineVersion int64            `json:"timeline_version,omitempty"`
+	CurrentPrice    *TimelineSegment `json:"current_price,omitempty"`
+	NextChange      *time.Time       `json:"next_change,omitempty"`
+	PricingGap      bool             `json:"pricing_gap"`
 }
 
 // Capability binds one upstream-reported model ID to the global model it

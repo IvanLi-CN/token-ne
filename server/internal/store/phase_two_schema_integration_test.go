@@ -48,6 +48,7 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 			{"delete from upstream_model_catalog where upstream_id = $1", upstreamID},
 			{"delete from upstream_model_sync_runs where upstream_id = $1", upstreamID},
 			{"delete from upstream_model_policies where upstream_id = $1", upstreamID},
+			{"delete from price_timelines where model_id = any($1::text[])", models},
 			{"delete from models where model_id = any($1::text[])", models},
 			{"delete from price_revisions where model_id = any($1::text[])", models},
 			{"delete from upstreams where id = $1", upstreamID},

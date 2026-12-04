@@ -235,11 +235,11 @@ describe("application router", () => {
     expect(within(tree).getByRole("link", { name: "部署进度" }).getAttribute("href")).toBe(
       "/system/cores#core-deployments",
     );
-    expect(within(tree).getByRole("link", { name: "核心实例" }).getAttribute("href")).toBe(
-      "/system/cores#core-instances",
+    expect(within(tree).getByRole("link", { name: "核心实例与版本" }).getAttribute("href")).toBe(
+      "/system/cores#core-inventory",
     );
-    expect(within(tree).getByRole("link", { name: "核心版本" }).getAttribute("href")).toBe(
-      "/system/cores#core-versions",
+    expect(within(tree).getByRole("link", { name: "数据面设置" }).getAttribute("href")).toBe(
+      "/system/cores#data-plane-settings",
     );
   });
   it("redirects the system root to Cores", async () => {
@@ -322,7 +322,7 @@ describe("shared boundaries", () => {
     expect(pageTitleFor("/upstreams/new")).toBe("Upstreams");
     expect(pageTitleFor("/upstreams/9b39c7da/edit")).toBe("Upstreams");
     expect(pageTitleFor("/upstreams/9b39c7da")).toBe("页面未找到");
-    expect(pageTitleFor("/system/cores/deployments")).toBe("页面未找到");
+    expect(pageTitleFor("/system/cores/deployments")).toBe("部署记录");
     expect(pageTitleFor("/system/models")).toBe("模型");
     expect(pageTitleFor("/system/proxy")).toBe("代理");
     expect(pageTitleFor("/system/proxy/subscriptions/new")).toBe("代理");
@@ -342,7 +342,7 @@ describe("shared boundaries", () => {
     expect(safeReturnPath("/upstreams/9b39c7da/edit?tab=models")).toBe(
       "/upstreams/9b39c7da/edit?tab=models",
     );
-    expect(safeReturnPath("/system/cores/deployments/")).toBe("/");
+    expect(safeReturnPath("/system/cores/deployments/")).toBe("/system/cores/deployments");
   });
   it("keeps return destinations aligned with the route table", () => {
     for (const path of collectRoutePaths(routes)) {
@@ -363,7 +363,7 @@ describe("shared boundaries", () => {
     expect(safeReturnPath("/requests?model=abc#details")).toBe("/requests?model=abc#details");
     expect(safeReturnPath("/system/settings?oidc=bound")).toBe("/system/settings?oidc=bound");
     expect(safeReturnPath("/system/cores")).toBe("/system/cores");
-    expect(safeReturnPath("/system/cores/deployments")).toBe("/");
+    expect(safeReturnPath("/system/cores/deployments")).toBe("/system/cores/deployments");
   });
   it("rejects API paths that escape the same-origin API boundary", async () => {
     for (const path of ["//evil.test", "/../auth", "/%2e%2e/auth"] as const)
@@ -495,15 +495,15 @@ describe("shared boundaries", () => {
     expect(within(drawer).getByRole("link", { name: "部署进度" }).getAttribute("href")).toBe(
       "/system/cores#core-deployments",
     );
-    expect(within(drawer).getByRole("link", { name: "核心实例" }).getAttribute("href")).toBe(
-      "/system/cores#core-instances",
+    expect(within(drawer).getByRole("link", { name: "核心实例与版本" }).getAttribute("href")).toBe(
+      "/system/cores#core-inventory",
     );
-    expect(within(drawer).getByRole("link", { name: "核心版本" }).getAttribute("href")).toBe(
-      "/system/cores#core-versions",
+    expect(within(drawer).getByRole("link", { name: "数据面设置" }).getAttribute("href")).toBe(
+      "/system/cores#data-plane-settings",
     );
-    fireEvent.click(within(drawer).getByRole("link", { name: "核心实例" }));
+    fireEvent.click(within(drawer).getByRole("link", { name: "核心实例与版本" }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(router.state.location.hash).toBe("#core-instances"));
+    await waitFor(() => expect(router.state.location.hash).toBe("#core-inventory"));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() =>
       expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" }),

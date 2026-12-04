@@ -258,6 +258,10 @@ export interface PriceRevisionState {
   price_revision_id: string;
   revision_created_at: string;
   updated_at: string;
+  pricing_version?: number;
+  effective_from?: string | null;
+  next_change_at?: string | null;
+  segment_count?: number;
 }
 export type MatchType = "exact" | "glob";
 export interface ModelRoute {
@@ -349,13 +353,97 @@ export interface UpstreamPolicyInput {
   allow_patterns: string[];
   deny_patterns: string[];
 }
+export interface PriceTimelineSegment extends Billing {
+  id?: string;
+  valid_from: string;
+  valid_to: string | null;
+  price_revision_id?: string;
+  source?: string;
+  source_id?: string | null;
+  locked: boolean;
+}
+export interface PriceTimeline {
+  id: string;
+  model_id: string;
+  upstream_id: string | null;
+  scope: "global" | "upstream";
+  version: number;
+  pricing_version: number;
+  segments: PriceTimelineSegment[];
+  current?: PriceTimelineSegment | null;
+  next_change?: string | null;
+  pricing_gap: boolean;
+}
+export interface PriceTimelineInput {
+  expected_version: number;
+  reason?: string;
+  confirm_locked?: boolean;
+  confirm_history?: boolean;
+  segments: Array<Billing & { valid_from: string; valid_to?: string | null; locked: boolean }>;
+}
 export interface PriceProfile extends Billing, PriceRevisionState {
   model_id: string;
   upstream_id: string;
+  timeline_version?: number;
+  current_price?: PriceTimelineSegment | null;
+  next_change?: string | null;
+  pricing_gap: boolean;
 }
 export interface PriceProfileInput extends Billing {
   locked: boolean;
   confirm_locked?: boolean;
+}
+export type RecalcBatchStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export interface RecalcSegment {
+  id: string;
+  job_id: string;
+  seq: number;
+  valid_from: string;
+  valid_to: string | null;
+  price_revision_id?: string | null;
+  status: "pending" | "running" | "completed" | "failed" | "skipped";
+  scanned: number;
+  updated: number;
+  skipped: number;
+  unknown: number;
+  error?: string | null;
+}
+export interface RecalcJob {
+  id: string;
+  batch_id: string;
+  model_id: string;
+  from_at?: string | null;
+  to_at?: string | null;
+  force: boolean;
+  target_version: number;
+  status: "queued" | "running" | "completed" | "superseded" | "cancelled" | "failed";
+  scanned: number;
+  updated: number;
+  skipped: number;
+  unknown: number;
+  error?: string | null;
+  segments?: RecalcSegment[];
+}
+export interface RecalcBatch {
+  id: string;
+  origin: "auto" | "manual";
+  actor?: string | null;
+  requested_models: string[];
+  all_models: boolean;
+  from_at?: string | null;
+  to_at?: string | null;
+  force: boolean;
+  status: RecalcBatchStatus;
+  created_at: string;
+  updated_at: string;
+  jobs?: RecalcJob[];
+}
+export interface RecalcRequest {
+  models?: string[];
+  all_models?: boolean;
+  from_at?: string | null;
+  to_at?: string | null;
+  force?: boolean;
 }
 export interface PriceSource {
   id: string;
@@ -379,6 +467,7 @@ export interface PriceQuote {
   status: QuoteStatus;
   locked: boolean;
   base_price_revision_id: string | null;
+  base_timeline_version: number | null;
   base_updated_at: string | null;
   current: Billing | null;
   proposed: Billing | null;
@@ -474,6 +563,34 @@ export const upstreamPolicyApi = {
 
 export const pricesApi = {
   list: (signal?: AbortSignal) => readList<PriceProfile>("/prices", signal),
+  timelines: (signal?: AbortSignal) => readList<PriceTimeline>("/pricing/timelines", signal),
+  timeline: (modelId: string, upstreamId?: string, signal?: AbortSignal) =>
+    apiRequest<PriceTimeline>(
+      upstreamId
+        ? `/upstreams/${encodeURIComponent(upstreamId)}/models/${encodeURIComponent(modelId)}/price-timeline`
+        : `/models/${encodeURIComponent(modelId)}/price-timeline`,
+      { signal },
+    ),
+  saveTimeline: (modelId: string, body: PriceTimelineInput, upstreamId?: string) =>
+    apiRequest<PriceTimeline>(
+      upstreamId
+        ? `/upstreams/${encodeURIComponent(upstreamId)}/models/${encodeURIComponent(modelId)}/price-timeline`
+        : `/models/${encodeURIComponent(modelId)}/price-timeline`,
+      { method: "PUT", body },
+    ),
+  recalc: (body: RecalcRequest) =>
+    apiRequest<RecalcBatch>("/pricing/recalc", { method: "POST", body }),
+  recalcBatches: (signal?: AbortSignal) => readList<RecalcBatch>("/pricing/recalc/batches", signal),
+  recalcBatch: (batchId: string, signal?: AbortSignal) =>
+    apiRequest<RecalcBatch>(`/pricing/recalc/batches/${encodeURIComponent(batchId)}`, { signal }),
+  cancelRecalc: (batchId: string) =>
+    apiRequest<RecalcBatch>(`/pricing/recalc/batches/${encodeURIComponent(batchId)}/cancel`, {
+      method: "POST",
+    }),
+  retryRecalc: (batchId: string) =>
+    apiRequest<RecalcBatch>(`/pricing/recalc/batches/${encodeURIComponent(batchId)}/retry`, {
+      method: "POST",
+    }),
   sources: (signal?: AbortSignal) => readList<PriceSource>("/price-sources", signal),
   syncSource: (sourceId: string) =>
     apiRequest<PriceSyncRun>(`/price-sources/${encodeURIComponent(sourceId)}/sync`, {

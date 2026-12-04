@@ -22,6 +22,7 @@ func catalogCleanup(t *testing.T, ctx context.Context, s *Store, upstreams, mode
 			{"delete from model_route_rules where pattern = any($1::text[])", []any{patterns}},
 			{"delete from model_prices where model_id = any($1::text[])", []any{models}},
 			{"delete from upstreams where id = any($1::text[]::uuid[])", []any{upstreams}},
+			{"delete from price_timelines where model_id = any($1::text[])", []any{models}},
 			{"delete from models where model_id = any($1::text[])", []any{models}},
 			{"delete from price_revisions where model_id = any($1::text[])", []any{models}},
 		} {

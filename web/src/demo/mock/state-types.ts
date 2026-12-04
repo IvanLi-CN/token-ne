@@ -11,6 +11,8 @@ import type {
   AuthConfig,
   AuthSettings,
   Feature,
+  PriceTimeline,
+  RecalcBatch,
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
@@ -64,6 +66,8 @@ export interface DemoState {
   cores: CoresSnapshot;
   spool: Spool[];
   requests: RequestSummary[];
+  timelines: Record<string, PriceTimeline>;
+  recalcBatches: RecalcBatch[];
   mutations: MutationRecord[];
   bootAt: number;
   /** Monotonic counter behind create-time ids: a delete never frees an id. */

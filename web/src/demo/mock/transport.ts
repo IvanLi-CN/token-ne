@@ -5,6 +5,7 @@ import { parseBody, type Route, unmapped } from "./transport-http";
 import { authRoutes } from "./transport-routes-auth";
 import { coreRoutes } from "./transport-routes-cores";
 import { modelRoutes } from "./transport-routes-models";
+import { pricingRoutes } from "./transport-routes-pricing";
 import { taskRoutes } from "./transport-routes-tasks";
 import { usageRoutes } from "./transport-routes-usage";
 
@@ -13,6 +14,7 @@ const routes: Route[] = [
   ...authRoutes,
   ...usageRoutes,
   ...modelRoutes,
+  ...pricingRoutes,
   ...taskRoutes,
   ...coreRoutes,
 ];

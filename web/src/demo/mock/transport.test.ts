@@ -726,3 +726,122 @@ describe("demo mock transport", () => {
     });
   });
 });
+
+describe("demo price timeline and recalculation", () => {
+  it("rejects historical timeline rewrites without confirmation", async () => {
+    const { state, restore } = install(createDemoState("models"));
+    const model = state.models[0];
+    const start = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const put = await fetch(`/api/models/${model.model_id}/price-timeline`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expected_version: model.timeline_version,
+        segments: [
+          {
+            valid_from: start,
+            locked: false,
+            input_usd_per_mtok: 1,
+            cached_input_usd_per_mtok: 0,
+            output_usd_per_mtok: 2,
+          },
+        ],
+      }),
+    });
+    expect(put.status).toBe(409);
+    expect((await put.json()).error.code).toBe("price_history_immutable");
+    restore();
+  });
+
+  it("merges adjacent future segments with the same billing", async () => {
+    const { state, restore } = install(createDemoState("models"));
+    const model = state.models[0];
+    const first = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const second = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+    const price = {
+      locked: false,
+      input_usd_per_mtok: 1,
+      cached_input_usd_per_mtok: 0,
+      output_usd_per_mtok: 2,
+    };
+    const put = await fetch(`/api/models/${model.model_id}/price-timeline`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expected_version: model.timeline_version,
+        confirm_history: true,
+        segments: [
+          { ...price, valid_from: first },
+          { ...price, valid_from: second },
+        ],
+      }),
+    });
+    expect(put.status).toBe(200);
+    const published = await put.json();
+    expect(published.segments).toHaveLength(1);
+    expect(published.segments[0]).toMatchObject({ valid_from: first, valid_to: null });
+    restore();
+  });
+
+  it("persists timeline publishes and manual recalc batches", async () => {
+    const { state, restore } = install(createDemoState("models"));
+    const model = state.models[0];
+    const initialVersion = model.timeline_version ?? 1;
+    const start = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const put = await fetch(`/api/models/${model.model_id}/price-timeline`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expected_version: model.timeline_version,
+        confirm_history: true,
+        reason: "demo test",
+        segments: [
+          {
+            valid_from: start,
+            locked: false,
+            input_usd_per_mtok: 1,
+            cached_input_usd_per_mtok: 0,
+            output_usd_per_mtok: 2,
+          },
+        ],
+      }),
+    });
+    expect(put.status).toBe(200);
+    const published = await put.json();
+    expect(published.version).toBe(initialVersion + 1);
+    const read = await (await fetch(`/api/models/${model.model_id}/price-timeline`)).json();
+    expect(read.version).toBe(published.version);
+    expect(read.current?.valid_from).toBe(start);
+    const listed = await (await fetch("/api/models")).json();
+    const mirrored = listed.data.find(
+      (row: { model_id: string }) => row.model_id === model.model_id,
+    );
+    expect(mirrored.billing.input_usd_per_mtok).toBe(1);
+    expect(mirrored.billing_state.price_revision_id).toBe(published.current.price_revision_id);
+    expect(mirrored.current_price?.valid_from).toBe(start);
+
+    const recalc = await fetch("/api/pricing/recalc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ models: [model.model_id], force: true }),
+    });
+    expect(recalc.status).toBe(202);
+    const batches = await (await fetch("/api/pricing/recalc/batches")).json();
+    expect(batches.data).toHaveLength(2);
+    expect(
+      batches.data.some(
+        (batch: { origin: string; requested_models: string[]; force: boolean }) =>
+          batch.origin === "auto" &&
+          batch.requested_models.includes(model.model_id) &&
+          batch.force === false,
+      ),
+    ).toBe(true);
+    expect(
+      batches.data.find(
+        (batch: { all_models: boolean; force: boolean }) =>
+          batch.all_models === false && batch.force,
+      ),
+    ).toMatchObject({ status: "queued" });
+    restore();
+  });
+});

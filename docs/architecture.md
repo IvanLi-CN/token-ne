@@ -48,7 +48,7 @@ flowchart LR
     Browser["管理员浏览器"] --> TLS
 ```
 
-Caddy 只负责项目内 HTTP 路由和加权转发；TLS 终止、证书和公网域名由宿主上的外部反向代理负责。Caddy 管理面使用 `/run/caddy/admin.sock` Unix socket，只与 API 共享；PostgreSQL 和 Docker socket 只在 `data` 网络，核心控制接口只在 `core-control` 网络；core 不加入 `data`。出站代理启用时，core 通过 `egress` 网络访问 Xray 的 SOCKS5 入站；Xray API 只在 `xray-control` 网络对控制面可达，core 不加入该网络。
+Caddy 只负责项目内 HTTP 路由和加权转发；TLS 终止、证书和公网域名由宿主上的外部反向代理负责。Caddy 管理面使用 `/run/caddy/admin.sock` Unix socket，只与 API 共享；PostgreSQL 和 Docker socket 只在 `data` 网络，核心控制接口只在 `core-control` 网络；core 不加入 `data`。出站代理启用时，core 通过 `egress` 网络访问 Xray 的 SOCKS5 入站；Xray API 与 core 同处 `egress`，其无认证接口的可达范围由该网络成员决定。
 
 ## 组件职责
 
@@ -85,7 +85,7 @@ Internet
 │              core-vA-B-C-2:8080       ▼                   │
 │              state volumes          /var/run/docker.sock    │
 │                                                             │
-│  xray: SOCKS5 inbounds (egress)   gRPC API (xray-control)  │
+│  xray: SOCKS5 inbounds (egress)   gRPC API (egress)        │
 │        ▲ core/API                        ▲ API             │
 │                                                             │
 │  api metrics :9090 ◄──── 外部 Prometheus                    │
@@ -97,11 +97,11 @@ Internet
 - 可选 `CADDY_TLS_MODE=auto` 时，Caddy 额外监听 443 并由 Go 生成自动 HTTPS 配置；该模式需要额外的 Compose 端口映射。
 - `api` 的 8080 只在 Compose 网络内；9090 通过 `127.0.0.1:${METRICS_PORT:-9090}` 映射给外部 Prometheus，不经过 Caddy。若 Prometheus 在另一台主机，改为绑定受控私网/VPN 地址。
 - `postgres` 不发布端口。
-- 核心容器不发布端口，只加入 Docker 用户网络；Caddy 通过容器 DNS 名访问。容器名中的版本会做 DNS 安全化处理（非字母数字替换为 `-`），例如版本 `0.0.5` 实例名为 `token-ne-core-0-0-5-<deployment>-1`。第二期启用出站代理时，核心额外加入 `egress` 网络，并通过 `socks5h://xray:<port>` 访问 Xray；一期不加入该网络。
+- 核心容器不发布端口，只加入 Docker 用户网络；Caddy 通过容器 DNS 名访问。容器名中的版本会做 DNS 安全化处理（非字母数字替换为 `-`），例如版本 `0.0.5` 实例名为 `token-ne-core-0-0-5-<deployment>-1`。启用出站代理的部署，核心额外加入 `egress` 网络，并通过 `socks5h://xray:<port>` 访问 Xray；未启用该能力时核心不加入该网络。
 - Compose 不声明 core service；控制面以自身发布产品版本登记相同版本的 core，并通过 Docker API 创建精确版本或 digest 的实例。新实例完成配置确认前 Caddy 不会将流量发给它。
 - 每个核心实例挂载独立状态目录：加密配置缓存和核心私有 usage spool 都在该目录；控制面不挂载该目录用于读取或重放，只通过 heartbeat/status 观察 spool 摘要。
-- 网络一期分为 `edge`（Caddy HTTP、API、核心）、`core-control`（API、核心）、`data`（API、PostgreSQL、socket-proxy）；第二期另加出站代理的 `egress`（Xray、核心、API）和 `xray-control`（Xray、API）。Caddy 管理面走 API 与 Caddy 共享的 Unix socket，不在任何网络上；核心不加入 `data` 和 `xray-control`，因此无法触达 Caddy 管理面、Docker socket、数据库或 Xray API。
-- 第二期 `xray` 是 Compose 声明服务，生命周期由 Compose 管理；控制面不创建、删除或重启 Xray 容器。Xray 不发布宿主端口，不加入 `edge` 或 `data`；gRPC API 只绑定 `xray-control` 地址，核心只能通过 `egress` 使用 SOCKS5 入站。
+- 网络基础为 `edge`（Caddy HTTP、API、核心）、`core-control`（API、核心）、`data`（API、PostgreSQL、socket-proxy）；默认在同一 Compose 文件中声明 `egress`（Xray、核心、API）。不需要出站代理时按 `ops/README.md` 的清单删除 `xray` 服务、`egress` 网络、`api` 的 `depends_on.xray`/`XRAY_*`/`EGRESS_PROBE_URL` 与 `egress` 成员，并把 `CORE_NETWORKS` 改回两网。Caddy 管理面走 API 与 Caddy 共享的 Unix socket，不在任何网络上；核心不加入 `data`，因此无法触达 Caddy 管理面、Docker socket 或数据库；Xray API 与 core 同在 `egress`，是可显式接受的暴露面。
+- `xray` 是同一 Compose 文件声明的服务，生命周期由 Compose 管理；控制面不创建、删除或重启 Xray 容器。Xray 不发布宿主端口，不加入 `edge` 或 `data`；gRPC API 监听 `0.0.0.0:10085`，在 `egress` 网络内可达，core 也在这个网络上。
 
 ## 请求流程
 
@@ -694,10 +694,13 @@ $CORE_STATE_DIR/
 | `idle_timeout` | 流式响应 chunk 间超时 |
 | `upstream_http_error` | 上游返回非 2xx HTTP 状态 |
 | `upstream_stream_error` | 已返回 2xx，但 SSE 出现错误事件 |
+| `upstream_soft_error` | 请求或注入了 `include_usage` 的 Chat 流式响应已出现 SSE `data:` 事件，2xx 正常结束但仍无 usage（通常是中继占位回复） |
 | `local_validation_error` | 本地请求/配置校验失败 |
 | `client_disconnected` | 客户端在上游终态事件之前提前断开 |
 | `aborted` | 请求被取消或关闭 |
 | `unknown` | 无法归类的失败 |
+
+`upstream_soft_error` 在响应结束后结算，不进入状态码改写匹配。
 
 未知值在旧版本核心中归一化为 `unknown` 并告警；新增值必须保持上一版本的映射默认。
 
@@ -945,7 +948,7 @@ api config export --instance <instance_id> > "$CORE_STATE_HOST_DIR/<instance_id>
 
 ### Xray 出站代理对账
 
-- 出站代理保存在 PostgreSQL；控制面是 Xray 的唯一写入者，管理员 API 和浏览器不直接连接 Xray。
+- 出站代理保存在 PostgreSQL；控制面是 Xray 的唯一常规写入者；API 无认证且与 core 同处 `egress`，该网络内任何容器都可调用。管理员 API 和浏览器仍不直接连接 Xray。
 - Xray 是 Compose 声明服务，控制面不创建、删除或重启其容器。启动配置只包含 gRPC API、默认 blackhole、`stats` app、`policy.system` 统计开关和日志/路由骨架；不存在默认直连 outbound。
 - 每个出站代理首次被启用或被上游绑定时分配稳定的内部 SOCKS5 入站端口（来自 `XRAY_PROXY_PORT_MIN`–`XRAY_PROXY_PORT_MAX`，持久化并在删除或绑定失败补偿释放后回收），使用稳定 tag，例如 `egress:<profile_id>:in` 和 `egress:<profile_id>:out`。从未启用或绑定过的库存不占端口；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放；被绑定出站代理在绑定时取得端口，保证核心快照端点非空。
 - 控制面通过 `HandlerService` 增加/删除 SOCKS5 入站和协议出站，通过 `RoutingService` 维护 `inboundTag -> outboundTag` 规则（每次发布完整替换规则集，不追加）。`StatsService` 只在 `stats` app 与 `policy.system.statsInboundUplink/statsOutboundUplink` 开启时才有可读计数；否则 `GetStats` 返回 `NotFound`，出站代理状态一律以对账结果为准，不使用统计推断可用性。
@@ -954,7 +957,7 @@ api config export --instance <instance_id> > "$CORE_STATE_HOST_DIR/<instance_id>
 - 出站代理的服务器、凭据、传输或 TLS 变更通过 Xray API 应用到同一入站端点，不要求 core 重新加载配置。`swapping` 期间有效资格保持为启用，因此不递增 revision；只有当快照中该出站代理的有效 `enabled` 值或端点发生变化时才递增配置 revision，以便发布有效的 `enabled` 值。触发条件按计算值判定：`enabled` 从 false 变为 true（管理员启用、来源状态为 `active` 且运行态为 `ready`，或进入 `ready`/`swapping` 且管理员启用）、从 true 变为 false（管理员停用、来源状态变为 `missing`，或离开 `ready`/`swapping`）、以及端点变化都触发发布；`ready` ↔ `swapping` 期间 `enabled` 保持 true，因此不递增。
 - Xray 没有可用的同 tag 原地 `AlterOutbound` 实现，也不能重复添加同 tag 出站；变更按固定顺序执行：新增 `egress:<id>:out:staged` → 把 `inboundTag -> outboundTag` 路由切到 `:staged` → 删除旧 `egress:<id>:out` → 以稳定 tag `egress:<id>:out` 新增新出站 → 路由切回 `egress:<id>:out` → 删除 `:staged`。路由规则以完整规则集替换发布（单次调用、不追加），按 `inboundTag` 与该出站代理的 `egress:<id>:out` tag 匹配；替换后读取 `ListRule` 确认指向预期出站才推进交换阶段，不得先删后加，避免入站落入默认 `blackhole`。交换进行中的出站代理在数据库中标记为 `swapping` 并记录交换阶段 `swap_phase`（`staged_added` → `route_staged` → `old_removed` → `stable_added` → `route_stable`）。对账按 `swap_phase` 推进：`:staged` 存在且阶段早于 `route_stable` 时必须继续推进，不作为孤儿清理。只有 `swap_phase = route_stable`、`egress:<id>:out` 已存在且路由已指向它时才允许删除 `:staged` 并把出站代理标记为 `ready`。任何一步失败或崩溃后，被路由引用的出站都不被删除；出站代理保持 `swapping`，下次对账从已记录的 `swap_phase` 继续推进，已存在请求继续由路由当前指向的出站承载。只有连续多次对账仍无法推进、或发现路由指向不存在的出站时才标记 `degraded` 并递增 revision；承载流量的 tag 从不先删后加，因此不存在无出站可用的空窗期。
 - 出站代理被上游引用时删除返回 `409`；禁用后其 Xray 入站/出站被移除，绑定上游没有候选；启用后由对账恢复。历史用量保留原 `egress_proxy_id`，删除出站代理不重写历史。
-- Xray API 不提供认证，安全依赖 `xray-control` 网络隔离和只绑定该网络地址；核心不加入该网络。
+- Xray API 不提供认证，监听 `0.0.0.0:10085`；core 与 API 同在 `egress`，该网络内任何成员都能调用。这是显式接受的边界，靠网络成员控制而非认证。
 
 ### 代理订阅与计划刷新
 
@@ -988,8 +991,8 @@ flowchart LR
 - 先校验 schema、request_id、时间范围、token 和引用；`event_id` 是唯一幂等键，`request_id` 只建普通索引，客户端复用 `x-request-id` 不丢事件。
 - 在单个 PostgreSQL 事务中执行多行 `INSERT ... ON CONFLICT (event_id) DO NOTHING`，提交成功后才返回 `202`；数据库不可用返回 `503`，核心保留 spool 重试。
 - `422` 必须带 `events[<index>].<field>` 路径；核心隔离/丢弃单条无效事件，重新组批发送剩余事件，推进处理位点并增加 `usage_send_total{result="dropped"}`；无法定位单条事件时返回 `400`，核心不得推进位点。
-- 费用在写入前按模型当前计费计算；未知价格写 `NULL`。
-- 第二期按 `coalesce(resolved_model, requested_model)` 和 `upstream_id` 选择价格档案：存在该 `(model_id, upstream_id)` 的整份上游覆盖时使用覆盖，否则用全局默认价格档案。`resolved_model` 缺失或不在当前配置中时回退 `requested_model`；仍无匹配则 `cost_usd` 为 `NULL` 并告警。应用时的 `price_revision_id` 写入用量事实；改价不重算历史。
+- 费用在写入前按计费归属模型在 `occurred_at` 的时间轴区段计算；没有区段覆盖或缺少费率时写 `NULL`。
+- 价格按模型与上游的时间轴在 `occurred_at` 选择区段：存在该 `(model_id, upstream_id)` 的覆盖区段时使用覆盖，否则使用全局区段。`resolved_model` 非空时只认它，只有为空才使用 `requested_model`；没有覆盖该时刻的区段则 `cost_usd` 为 `NULL` 并告警。实际区段的 `price_revision_id` 写入用量事实；改价不直接改写历史，历史费用由异步重算任务按修订与费用比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，见 [`specs/price-timeline/SPEC.md`](./specs/price-timeline/SPEC.md)。
 - 第二期事件保存 `egress_mode` 和 `egress_proxy_id`；代理 ID 是历史归因，不要求当前仍是有效出站代理。删除出站代理、禁用或改绑不重写历史费用和归因。
 - Prometheus 指标在事务提交后更新；数据库失败另有失败计数。
 
@@ -1031,7 +1034,7 @@ flowchart TD
 - 宿主机或 Docker daemon 重启后，`restart=no` 的动态实例不会自行恢复；接管时必须重新启动它们，再等待 ready 后加入 Caddy。
 - 创建容器：
   - 镜像由核心镜像仓库加版本 tag 或版本登记的 digest 组成；新版本部署在创建前自动拉取并刷新该镜像。
-  - 加入 `CORE_NETWORKS` 指定的网络；第二期启用出站代理时必须包含 `egress`。
+  - 加入 `CORE_NETWORKS` 指定的网络；启用出站代理时必须包含 `egress`。
   - 不发布端口。
   - 设置 `CORE_VERSION`、`CORE_INSTANCE_ID`、控制面地址、控制 Token、可选配置签名密钥与模式、缓存密钥和状态目录。`CORE_VERSION` 必须与核心 `/internal/v1/meta` 报告的版本完全一致；Compose 标签、核心自报版本不一致时，控制面拒绝接管实例。
   - 挂载宿主机 `${CORE_STATE_HOST_DIR}/<instance_id>` 到容器 `/var/lib/token-ne/state`；容器重建时复用该目录。API 在创建容器前用 `CORE_STATE_INIT_IMAGE`（默认 `busybox:1.37`）启动一次性 helper，以 root 在宿主机父目录创建实例子目录并 chown 给 core UID `10001`；Docker 直接创建 bind 目录会得到 root:root `0755`，非 root core 无法写入。同一 helper 在自动销毁时以 root 执行 `rm -rf /state/<instance_id>` 删除状态子目录；实例 ID 必须通过规范 UUID 校验。控制面不拉取该镜像，宿主机必须已预拉取。
@@ -1485,7 +1488,7 @@ create unique index status_rewrite_policies_one_active
 - `downstream_api_keys` 只存哈希和前缀，不允许恢复明文。
 - `core_versions.image_ref` 是控制面按核心镜像仓库推导并保存的展示值；登记版本只接收版本、可选 digest 和协议/schema 范围。
 - 上游密钥加密字段不参与全文索引、日志或调试导出。
-- 时间字段统一 `timestamptz`，写入 UTC；时间戳按浏览器时区展示，日界与 cron 挂钟按部署业务时区（见 ADR 0034）。
+- 时间字段统一 `timestamptz`，写入 UTC；时间戳按浏览器时区展示，日界与 cron 挂钟按部署业务时区（见 ADR 0035）。
 
 ### 保留策略
 
@@ -1691,19 +1694,15 @@ services:
     networks:
       - data
 
-  # 第二期出站代理；一期部署不包含本服务、egress/xray-control 网络和 XRAY_* 变量。
+  # 出站代理；不需要时删除本服务、egress 网络和 XRAY_* 变量。
   xray:
-    image: ${XRAY_IMAGE:?set a pinned xtls/xray-core image}
+    image: ${XRAY_IMAGE:-ghcr.io/xtls/xray-core:26.3.27}
     restart: unless-stopped
     command: ["run", "-c", "/etc/xray/config.json"]
     volumes:
       - ./xray/bootstrap.json:/etc/xray/config.json:ro
-    expose:
-      - "10085"
     networks:
       egress:
-      xray-control:
-        ipv4_address: 10.42.0.10
 
   api:
     build:
@@ -1712,7 +1711,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      # 第二期追加（可选依赖，Xray 缺失不阻断 API 启动）：
+      # 出站代理（可选依赖，Xray 缺失不阻断 API 启动）：
       xray:
         condition: service_started
         required: false
@@ -1724,15 +1723,17 @@ services:
       CADDY_TLS_MODE: ${CADDY_TLS_MODE:-off}
       CADDY_HTTP_PORT: ${CADDY_HTTP_PORT:-8080}
       DOCKER_HOST: tcp://socket-proxy:2375
-      # 一期为 token_ne_edge,token_ne_core_control；第二期追加 token_ne_egress。
-      CORE_NETWORKS: ${CORE_NETWORKS:-token_ne_edge,token_ne_core_control}
+      # 默认含 token_ne_egress；不需要出站代理时改回 token_ne_edge,token_ne_core_control。
+      CORE_NETWORKS: ${CORE_NETWORKS:-token_ne_edge,token_ne_core_control,token_ne_egress}
       CORE_AUTO_PRUNE: ${CORE_AUTO_PRUNE:-true}
       CORE_AUTO_PRUNE_GRACE_SECONDS: ${CORE_AUTO_PRUNE_GRACE_SECONDS:-300}
       CORE_AUTO_PRUNE_MAX_AGE_SECONDS: ${CORE_AUTO_PRUNE_MAX_AGE_SECONDS:-86400}
-      XRAY_API_URL: ${XRAY_API_URL:-10.42.0.10:10085}
+      XRAY_API_URL: ${XRAY_API_URL:-xray:10085}
+      XRAY_EGRESS_HOST: ${XRAY_EGRESS_HOST:-xray}
       XRAY_PROXY_PORT_MIN: ${XRAY_PROXY_PORT_MIN:-15000}
       XRAY_PROXY_PORT_MAX: ${XRAY_PROXY_PORT_MAX:-15999}
       XRAY_RECONCILE_INTERVAL_SECONDS: ${XRAY_RECONCILE_INTERVAL_SECONDS:-30}
+      EGRESS_PROBE_URL: ${EGRESS_PROBE_URL:-https://www.gstatic.com/generate_204}
       CORE_CONTROL_TOKEN: ${CORE_CONTROL_TOKEN}
       CORE_CONFIG_SIGNING_KEY: ${CORE_CONFIG_SIGNING_KEY:-}
       CORE_CONFIG_SIGNATURE_MODE: ${CORE_CONFIG_SIGNATURE_MODE:-warn}
@@ -1764,9 +1765,8 @@ services:
     networks:
       - edge
       - core-control
-      # 第二期网络成员：api 需要 `egress` 发起代理测试和目录同步，`xray-control` 管理运行态。
+      # api 需要 `egress` 发起代理测试和目录同步。
       - egress
-      - xray-control
       - data
 
   caddy-init:
@@ -1824,11 +1824,6 @@ networks:
     name: token_ne_core_control
   egress:
     name: token_ne_egress
-  xray-control:
-    name: token_ne_xray_control
-    ipam:
-      config:
-        - subnet: 10.42.0.0/24
   data:
     name: token_ne_data
 ```
@@ -1836,10 +1831,10 @@ networks:
 说明：
 
 - `socket-proxy` 是推荐的收敛方式；`CONTAINERS=1` 配合 `POST=1` 覆盖创建与删除接口，`ALLOW_START`、`ALLOW_STOP`、`ALLOW_RESTARTS` 控制容器状态操作。如果暂时直接挂载 socket，风险更高，必须保证 API 不暴露公网。
-- `xray` 是 Compose 声明的单例，使用固定镜像或 digest；不发布宿主端口，不加入 `edge` 或 `data`。`bootstrap.json` 只包含 gRPC API、默认 blackhole、`stats` app 和日志/路由骨架；API 绑定 `xray-control` 静态地址 `10.42.0.10:10085`，且 `api.services` 必须列出 `HandlerService`、`RoutingService` 和 `StatsService`，否则运行时增删或统计会返回未实现。SOCKS5 入站由控制面通过 API 动态创建。
-- `xray`、`egress`、`xray-control`、`XRAY_*` 变量、`api` 的 `xray` 依赖和 `CORE_NETWORKS` 中的 `token_ne_egress` 都属于第二期；一期 compose 不声明它们，也不需要 `XRAY_IMAGE`。第二期部署必须把 `CORE_NETWORKS` 显式设为包含 `token_ne_egress`；控制面在启用出站代理前必须验证目标实例实际已加入 `egress` 网络（`CORE_NETWORKS` 包含 `token_ne_egress` 且容器网络列表含该网络），仅验证网络对象存在不算通过。未满足时拒绝启用出站代理，且不把绑定代理的上游及其 `upstream_models` 关系写入该实例的快照，也不给该实例正权重。
+- `xray` 是 Compose 声明的单例，使用固定镜像或 digest；不发布宿主端口，不加入 `edge` 或 `data`。`bootstrap.json` 只包含 gRPC API、默认 blackhole、`stats` app 和日志/路由骨架；API 监听 `0.0.0.0:10085`，api 通过服务名 `xray:10085` 访问，且 `api.services` 必须列出 `HandlerService`、`RoutingService` 和 `StatsService`，否则运行时增删或统计会返回未实现。SOCKS5 入站由控制面通过 API 动态创建。
+- `xray`、`egress`、`XRAY_*` 变量、`api` 的 `xray` 依赖和 `CORE_NETWORKS` 中的 `token_ne_egress` 都写在同一个 Compose 文件中，不使用额外覆盖层。不需要出站代理时按 `ops/README.md` 的清单删除这些条目，并把 `CORE_NETWORKS` 改回 `token_ne_edge,token_ne_core_control`；默认值已包含 `token_ne_egress`，只在自定义 `CORE_NETWORKS` 时必须保留它。控制面在启用出站代理前必须验证目标实例实际已加入 `egress` 网络（`CORE_NETWORKS` 包含 `token_ne_egress` 且容器网络列表含该网络），仅验证网络对象存在不算通过。未满足时拒绝启用出站代理，且不把绑定代理的上游及其 `upstream_models` 关系写入该实例的快照，也不给该实例正权重。
 - Compose 负责控制面、数据库、Caddy、Xray 单例、网络和持久卷，不声明 core service；启动时控制面登记自身产品版本，并自动通过 Docker Engine API 部署精确同版本的 core。
-- Go 创建的容器不发布端口，加入 `CORE_NETWORKS` 指定的网络（一期为 `edge`、`core-control`，第二期追加 `egress`），使用容器名作为 Caddy 上游 `dial`；容器同时带 `com.docker.compose.project`、`com.docker.compose.service`、`com.docker.compose.oneoff` 等标签，因此属于 Compose 项目成员，但不是 Compose 文件声明的 service。`docker compose down --remove-orphans` 会停止整个项目，不是单实例清理入口；`docker compose up` 不会重建它们。
+- Go 创建的容器不发布端口，加入 `CORE_NETWORKS` 指定的网络（默认 `edge`、`core-control`、`egress`；删除 Xray 时改回前两者），使用容器名作为 Caddy 上游 `dial`；容器同时带 `com.docker.compose.project`、`com.docker.compose.service`、`com.docker.compose.oneoff` 等标签，因此属于 Compose 项目成员，但不是 Compose 文件声明的 service。`docker compose down --remove-orphans` 会停止整个项目，不是单实例清理入口；`docker compose up` 不会重建它们。
 - Caddy 启动脚本在有 `/config/caddy/autosave.json` 时使用 `--resume`，否则加载 `bootstrap.json`：管理 API 使用 Unix socket，`/internal/*` 返回 404，空核心池的 `/v1/*` fail-closed 返回 503；Go 启动后装载完整受控配置并对账。
 - Caddy 默认只映射 `127.0.0.1:${CADDY_HTTP_PORT:-8080}` 到容器 `:80`；外部 TLS 反向代理负责公网 443。只有 `CADDY_TLS_MODE=auto` 才需要额外的 443 映射。
 - `CORE_STATE_HOST_DIR` 是宿主机目录，保存每个实例的加密配置缓存和用量 spool；只有对应 core 挂载自己的子目录，API 容器不挂载该目录。生产环境应使用绝对路径，目录权限 `0700`。动态实例的子目录由 API 通过一次性 helper 创建和删除，避免 Docker 以 root 创建不可写的 bind 目录，也让 API 不必挂载状态根目录；控制面不拉取 `CORE_STATE_INIT_IMAGE`，该镜像必须已在宿主机预拉取（默认 `busybox:1.37` 由 `caddy-init` 服务顺带拉取）。
@@ -1878,14 +1873,14 @@ networks:
 | `CORE_STATE_INIT_IMAGE` | 为动态实例创建和删除状态子目录的一次性容器镜像，默认 `busybox:1.37`；控制面不拉取，必须已在宿主机预拉取 | 否 |
 | `CORE_IMAGE_REPOSITORY` | 核心镜像仓库，默认 `ghcr.io/ivanli-cn/token-ne-core`；动态实例镜像为 `<repo>:<version>` 或 `<repo>@<digest>` | 否 |
 | `ALLOW_PRIVATE_UPSTREAMS` | API 侧是否允许上游指向私网；Compose 从 `CORE_ALLOW_PRIVATE_UPSTREAMS` 派生 | 否，默认 `false` |
-| `CORE_NETWORKS` | Go 创建核心容器时加入的网络；一期默认 `token_ne_edge,token_ne_core_control`，第二期追加 `token_ne_egress` | 否 |
+| `CORE_NETWORKS` | Go 创建核心容器时加入的网络；默认 `token_ne_edge,token_ne_core_control,token_ne_egress`，不需要出站代理时去掉 `token_ne_egress` | 否 |
 | `CORE_AUTO_PRUNE` | 是否自动销毁淘汰它的部署已 `completed`、宽限期（自实例停止与 `completed` 中较晚者起算）已过、排水已完成且 spool 清零的核心实例，默认 `true` | 否 |
 | `CORE_AUTO_PRUNE_GRACE_SECONDS` | 退役实例进入自动销毁前的宽限期，默认 300 秒 | 否 |
 | `CORE_AUTO_PRUNE_MAX_AGE_SECONDS` | spool 未清零实例标记 `cleanup_blocked` 前的等待时间，默认 86400 秒 | 否 |
-| `XRAY_IMAGE` | 固定版本或 digest 的 xtls/xray-core 镜像；仅第二期 Compose 必需 | 第二期是 |
-| `XRAY_API_URL` | Xray gRPC API 地址，默认 `10.42.0.10:10085`，只在 `xray-control` 网络可达；仅第二期，非必需 | 第二期可选 |
-| `XRAY_PROXY_PORT_MIN` / `XRAY_PROXY_PORT_MAX` | 动态 SOCKS5 入站端口范围，默认 15000–15999；仅第二期，非必需 | 第二期可选 |
-| `XRAY_RECONCILE_INTERVAL_SECONDS` | Xray 运行态对账周期，默认 30 秒；仅第二期，非必需 | 第二期可选 |
+| `XRAY_IMAGE` | 固定版本或 digest 的 xtls/xray-core 镜像，必须与 `server/go.mod` 的 xray-core 版本一致 | 否，随 xray 服务提供 |
+| `XRAY_API_URL` | Xray gRPC API 地址，默认 `xray:10085`，在 `egress` 网络内经 Docker DNS 解析 | 否 |
+| `XRAY_PROXY_PORT_MIN` / `XRAY_PROXY_PORT_MAX` | 动态 SOCKS5 入站端口范围，默认 15000–15999 | 否 |
+| `XRAY_RECONCILE_INTERVAL_SECONDS` | Xray 运行态对账周期，默认 30 秒 | 否 |
 | `CORE_METRICS_LISTEN` | 核心内部 Prometheus 监听，默认 `0.0.0.0:9091`，不发布宿主端口 | 否 |
 | `STATUS_REWRITE_CONFIG` | 控制面读取的状态码改写 YAML/JSON 路径，默认 `/etc/token-ne/status-rewrite.yaml` | 否 |
 | `STREAM_USAGE_INJECTION` | 数据面开关的部署默认值，默认 `true`；Cores 页或 `PUT /api/data-plane-settings` 保存的选择优先于它。关闭后核心不再注入 `stream_options.include_usage`，流式用量依赖上游返回 | 否 |
@@ -1899,7 +1894,7 @@ networks:
 
 1. 外部 TLS 反向代理已运行，并把 HTTP 请求转发到宿主 loopback 的 Caddy 端口。
 2. `postgres` 健康。
-3. （仅第二期）`xray` 启动，gRPC API 在 `xray-control` 可达；控制面启动后对账已有出站代理。Xray 不可用不阻断直连上游和管理 API；一期清单不含此步。
+3. 启用出站代理的部署，`xray` 启动，gRPC API 在 `egress` 可达；控制面启动后对账已有出站代理。Xray 不可用不阻断直连上游和管理 API；未声明该服务的部署跳过此步。
 4. `api` 迁移数据库、引导管理员、启动 HTTP 和指标端口、启动协调器。
 5. `caddy` 启动（默认 HTTP），初始 `/v1/*` 返回 503；Go 装载完整配置。
 6. 控制面自动登记自身产品版本，并按该精确版本创建动态 core；core 拉取配置后，控制面确认成功控制才将它加入 Caddy 上游。没有成功控制记录的实例不得接流量；手动 override 只用于已登记实例的紧急恢复。
@@ -1931,6 +1926,7 @@ networks:
 ### 升级流程
 
 1. **预检**：数据库备份；确认当前权重、实例健康、无进行中的部署；记录当前镜像 digest、配置 revision 和 spool 未确认量。存在绑定出站代理的上游时，确认所有参与切换的版本声明 `egress_proxy` 能力；旧核心不能获得正权重。
+   本次发布若新增用量事件 `error_class` 值，确认控制面已先升级；旧控制面会以 `422` 拒绝未知分类，核心随后会永久丢弃该事件。
 2. **登记版本**：正常 release 升级时，控制面启动自动登记与 API `/api/version` 相同的 core 版本；需要部署其他候选版本时，管理员也可手动登记版本、协议版本和配置 schema 范围。镜像引用由 `CORE_IMAGE_REPOSITORY` 与版本（标签或 digest）推导，不由客户端传入。
 3. **预热**：同版本 core 由控制面启动流程自动创建；其他候选版本通过部署 API 创建。新实例以权重 0 预热，控制面创建实例前自动拉取精确目标镜像，等待 `/readyz` 和配置 revision 一致。
 4. **冒烟**：从 API 容器直接请求新实例，使用 `x-token-ne-probe: 1`；该请求照常生成用量事件，不使用特殊跳过逻辑；响应头仅作为日志/审计标记。
@@ -1996,7 +1992,7 @@ networks:
 - **内部 API**：`CORE_CONTROL_TOKEN`；常量时间比较；只在 Compose 网络。
 - **核心指标**：`CORE_METRICS_LISTEN=9091` 只在内网；不发布宿主端口，Caddy 不路由；外部 Prometheus 不直接抓取。
 - **Caddy 管理 API**：无内建认证；只通过 API 与 Caddy 共享的 `/run/caddy/admin.sock` Unix socket 访问，不监听网络端口；只有 API 容器调用。
-- **Xray API**：无内建认证；只绑定 `xray-control` 网络地址，只有 API 容器可达；核心不加入该网络。Xray 不发布宿主端口，不加入 `edge` 或 `data`。
+- **Xray API**：无内建认证；监听 `0.0.0.0:10085`，与 core 同处 `egress`，该网络内任何容器都可调用。Xray 不发布宿主端口，不加入 `edge` 或 `data`。
 - **Docker socket**：通过 socket proxy 收敛；仍然高权限，控制面被攻破等价于宿主机风险。后续拆独立 `core-controller`。
 - **密钥**：上游密钥、出站代理凭据与 OIDC client secret 使用 AES-256-GCM；下游 Key 只存 SHA-256；auth flow 的 PKCE verifier 加密、state 只存哈希；配置签名可选（默认只告警），用于发现损坏而非身份认证；日志脱敏；错误消息截断并清洗密钥模式。
 - **核心状态目录**：宿主机 `CORE_STATE_HOST_DIR` 权限 `0700`；只包含加密配置缓存和用量元数据 spool，不含原始请求/响应正文、请求头、上游密钥明文或代理凭据。
@@ -2199,7 +2195,7 @@ token-ne/
 
 ### 第二期出站代理
 
-控制面保存出站代理，Xray 单例在 Compose 中运行。控制面是 Xray 的唯一写入者，通过 gRPC `HandlerService`、`RoutingService` 和 `StatsService` 增加/删除 SOCKS5 入站、协议出站和路由规则，并在启动、Xray 重启和变更后对账。数据库是期望状态，Xray 运行态可重建。
+控制面保存出站代理，Xray 单例在 Compose 中运行。控制面是 Xray 的唯一常规写入者（API 无认证，`egress` 内任何容器都可调用），通过 gRPC `HandlerService`、`RoutingService` 和 `StatsService` 增加/删除 SOCKS5 入站、协议出站和路由规则，并在启动、Xray 重启和变更后对账。数据库是期望状态，Xray 运行态可重建。
 
 出站代理协议支持 HTTP CONNECT、SOCKS5、Shadowsocks、VMess、VLESS 和 Trojan；到代理服务器的 TLS 由出站代理的 TLS 选项表达，不单独作为协议值；传输和 TLS 选项按协议枚举。第三方代理服务器地址、协议细节和凭据只存在于控制面和 Xray outbound，不进入 core 快照。核心只拿到内部 `socks5h://<xray>:<port>` 端点、出站代理 ID 和启用状态。
 
@@ -2466,10 +2462,10 @@ create index usage_events_egress_proxy_time
 - 目录同步只写 `upstream_model_catalog` 和 `upstream_model_sync_runs`。每个上游同一时间最多运行一个同步。同步失败保留目录，成功时在同一事务内写入快照和终态。代理订阅刷新只写 `proxy_subscriptions`、`egress_proxies`、`scheduled_tasks` 和 `scheduled_task_runs`，不直接触碰 Xray 配置文件；刷新事务成功后由现有 Xray 对账推进运行态。
 - 迁移 `egress_proxies` 时 MUST NOT 要求既有行立即满足 `node_key` 非空：迁移增加可空列，并建立带 `node_key is not null` 过滤的部分唯一索引。应用启动后 best-effort 为既有手工行解密凭据并回填 `node_key`（协议、服务器、端口、传输/TLS 与凭据哈希）；回填成功的行才参与唯一性约束。解密失败或历史行与同身份冲突时 MUST 记录操作者可见的告警并保留 NULL，由应用层继续拒绝新的重复身份，不得伪造键，也不得因此阻断启动；其他数据库错误仍 MUST 使控制面启动失败。新写入行 MUST 非空。
 - 导入和能力全量编辑先锁定同一上游行，在事务内提交能力变更与递增 `capabilities_revision`。全量编辑先比对 revision，保留仍在集合内的能力对应的 `catalog_model_id`。目录绑定身份属于控制面，配置快照只导出实际路由所需字段。
-- 全局当前价格保存在 `models` 的 billing 字段，上游当前覆盖保存在 `model_prices`。每条历史修订分别标明 `scope=global|upstream`，且保存 `model_id` 和可空的 `upstream_id`。全局当前修订通过 billing revision 外键限制为同模型的 global scope；上游覆盖含 `scope=upstream` 并通过复合外键限制为同模型、同上游的 upstream scope。历史修订不以模型/上游外键限制生命周期删除。报价应用事务先锁定批次行和全部目标行（`select ... for update`），再重检 `base_price_revision_id`：非空时必须等于目标当前修订，为 `null` 时目标必须仍不存在。成功后追加本批 `price_revision_ids` 并更新 `applied_at`，不覆盖此前批次结果；批次 `state` 为 `failed` 或仍为 `running` 时拒绝。基线过期以 `409 stale_price_quote` 回滚整批。
+- 全局当前价格与上游覆盖的兼容缓存分别保存在 `models` 的 billing 字段和 `model_prices`；当前价与事件时点价的权威来源是时间轴区段。每条历史修订分别标明 `scope=global|upstream`，且保存 `model_id` 和可空的 `upstream_id`。全局当前修订通过 billing revision 外键限制为同模型的 global scope；上游覆盖含 `scope=upstream` 并通过复合外键限制为同模型、同上游的 upstream scope。历史修订不以模型/上游外键限制生命周期删除。报价应用事务先锁定批次行、全部目标档案与对应时间轴版本行（`select ... for update`），再重检 `base_price_revision_id` 与 `base_timeline_version`：`base_timeline_version` 为 `null` 时目标必须仍不存在；非空时时间轴版本必须相等，且当前段修订必须仍等于生成时的值（生成时当前段为空洞则应用时仍须为空洞）。成功后在该时刻切分或追加区段、创建或复用 revision、追加本批 `price_revision_ids`、更新 `applied_at` 并入队重算；建议价与当前段相同则只记录应用结果，不切分或追加区段、不创建 revision，也不入队重算；不覆盖此前批次结果。批次 `state` 为 `failed` 或仍为 `running` 时拒绝。基线过期以 `409 stale_price_quote` 回滚整批。
 - 批次 `state` 在首次成功应用后为 `applied`，且仍可继续应用剩余报价；`applied_at` 表示最近一次成功应用时间，不是终结标记。
-- 第二期迁移为每个既有 Model 回填一条 `scope=global`、`source=manual`、`locked=false` 的价格修订，并把 `billing_revision_id` 指向它；新建 Model、目录导入新建 Model 和首次改价都在同一事务内创建初始修订。因此二期模型响应总有非空 `billing_state.price_revision_id`。
-- 第二期迁移为 `usage_events` 增加可空的 `resolved_model`、`price_revision_id`、`egress_mode` 和 `egress_proxy_id`，并为 `resolved_model`、`egress_proxy_id` 建查询索引。成功路由并选中上游的第二期事件必须带请求模型名、解析模型、实际上游模型名、上游 ID，以及 `egress_mode`（`proxy` 时还必须带 `egress_proxy_id`）；第一期与未完成路由的本地错误事件可以省略。摄入不因 `resolved_model` 或 `egress_proxy_id` 不在当前配置中而丢弃事件：按当前配置解析失败时只告警并回退 `requested_model` 选价。首次摄入在同一事件事务中计算 `cost_usd` 并保存实际价格修订。旧事件继续使用原有归因，按 `event_id` 重复投递保留已写入的费用和修订。
+- 第二期迁移为每个既有 Model 回填一条 `scope=global`、`source=manual`、`locked=false` 的价格修订，并把 `billing_revision_id` 指向它。price-timeline 迁移再按 `price_revisions.created_at` 重建每个档案的有序区段：相邻且 `Billing` 相同的修订保留为独立区段，由读取路径合并显示，活跃档案的最新段开放结束，迁移前已删除的覆盖在最后一条修订后立即闭合，最早修订之前保留未定价空洞。新建 Model 和目录导入新建 Model 在同一事务内创建初始时间轴版本、覆盖创建时刻的开放结束区段和初始修订；删除后重建同一 Model ID 会保留旧时间轴，丢弃旧化身的未来区段并追加新的开放区段。既有模型首次改价在当前时刻切分，不改写历史区段。迁移完成时 `billing_state.price_revision_id` 非空，后续编辑可能让“现在”落入空洞。
+- 第二期迁移为 `usage_events` 增加可空的 `resolved_model`、`price_revision_id`、`egress_mode` 和 `egress_proxy_id`，并为 `resolved_model`、`egress_proxy_id` 建查询索引。成功路由并选中上游的第二期事件必须带请求模型名、解析模型、实际上游模型名、上游 ID，以及 `egress_mode`（`proxy` 时还必须带 `egress_proxy_id`）；第一期与未完成路由的本地错误事件可以省略。摄入不因 `resolved_model` 或 `egress_proxy_id` 不在当前配置中而丢弃事件：`resolved_model` 非空时只按它选价，没有覆盖该时刻的价格区段时费用为 `null` 并告警；只有 `resolved_model` 为空才用 `requested_model` 选价。首次摄入在同一事件事务中计算 `cost_usd` 并保存实际价格修订。旧事件继续使用原有归因，按 `event_id` 重复投递时不重算。
 - 实时管理界面迁移为 `usage_events` 增加可空 `prompt_cache_key`；会话亲和迁移再增加 `affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id` 与亲和相关表。实时主题不新增在途表、不保存正文。
 - 路由规则和当前上游覆盖会阻塞删除其目标。删除 Model 还需先移除能力。删除 Upstream 时其能力、目录、策略和目录同步记录随之清理。`price_revisions` 的模型和上游标识是历史快照，删除实体后继续保留。
 - 出站代理凭据使用 `MASTER_KEY` 做 AES-256-GCM 加密，创建和更新时接收一次明文、之后只写不读；API 响应、日志、审计和 core 快照不出现代理凭据。`server`、`port`、`transport` 和 `tls` 只用于控制面生成 Xray outbound，不进入 core 快照；`transport` 和 `tls` 只保存非秘密选项，私钥、密码和 token 必须进入 `credentials_ciphertext`。

@@ -96,6 +96,8 @@ fn facts() -> ForwardingFacts {
         ttft: Some(Duration::from_millis(5)),
         duration: Duration::from_millis(56),
         usage: None,
+        usage_expected: false,
+        stream_events_seen: false,
         conversion: None,
         outcome: Outcome::Success,
         error_class: None,

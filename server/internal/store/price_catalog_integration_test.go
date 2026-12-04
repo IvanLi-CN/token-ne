@@ -59,13 +59,19 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 	if len(picked) != 2 {
 		t.Fatalf("catalog has fewer than two installable rows: %v", picked)
 	}
+	cleanupModels := []string{}
+	for _, row := range catalog.Data {
+		if row.SourceModelID == picked[0] || row.SourceModelID == picked[1] {
+			cleanupModels = append(cleanupModels, row.ModelID)
+		}
+	}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
-		for _, id := range picked {
+		for _, id := range cleanupModels {
+			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id=$1", id)
 			_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", id)
 		}
-		_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id like 'price-install-%'")
 	})
 	audit := Audit{Actor: "tester", Action: "price.source.install", Payload: []byte(`{}`)}
 	result, e := s.InstallPriceSourceModels(ctx, "builtin", picked, audit)
@@ -118,6 +124,9 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 		defer cleanupCancel()
 		if _, err := s.Pool.Exec(cleanupCtx, "delete from model_route_rules where pattern=$1", freeTarget); err != nil {
 			t.Logf("cleanup route rule %q: %v", freeTarget, err)
+		}
+		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id=$1", freeTarget); err != nil {
+			t.Logf("cleanup installed timeline %q: %v", freeTarget, err)
 		}
 		if _, err := s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", freeTarget); err != nil {
 			t.Logf("cleanup installed model %q: %v", freeTarget, err)

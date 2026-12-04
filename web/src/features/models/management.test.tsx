@@ -15,18 +15,26 @@ afterEach(() => {
 
 describe("models management", () => {
   it.each([
-    [ModelsPage, "系统模型", "example", ["接受", "路由", "停用日期", "上游模型数"], "example"],
+    [ModelsPage, "系统模型", "example", ["接受", "路由", "上游模型数"], "example", "link"],
     [
       UpstreamsPage,
       "上游列表",
       "Primary",
       ["Base URL", "认证 / 密钥", "状态", "上游模型数", "最近测试（本次会话）"],
       "Primary",
+      "button",
     ],
-    [KeysPage, "下游 Key 列表", "Application", ["允许模型", "并发上限", "最后使用"], "Application"],
+    [
+      KeysPage,
+      "下游 Key 列表",
+      "Application",
+      ["允许模型", "并发上限", "最后使用"],
+      "Application",
+      "button",
+    ],
   ] as const)(
     "renders every management field and a single usable action set below 720px: %s",
-    async (Page, caption, name, labels, group) => {
+    async (Page, caption, name, labels, group, editRole) => {
       let narrow = true;
       // 页面现在有多张 ManagementTable（上游列表 + 出站代理），各自订阅宽度变化。
       const listeners: (() => void)[] = [];
@@ -48,13 +56,18 @@ describe("models management", () => {
       for (const label of labels)
         expect(within(cards).getByText(label, { selector: "dt" })).toBeTruthy();
       if (group) expect(screen.getByRole("group", { name: group })).toBeTruthy();
-      expect(within(cards).getAllByRole("button", { name: "编辑" })).toHaveLength(1);
+      const edits = within(cards).getAllByRole(editRole, { name: "编辑" });
+      expect(edits).toHaveLength(1);
       // Upstreams 现在还有独立的出站代理区域，因此按 caption 限定在本次断言的主表。
       expect(screen.queryByRole("table", { name: caption })).toBeNull();
-      fireEvent.click(within(cards).getByRole("button", { name: "编辑" }));
-      expect(await screen.findByRole("dialog")).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "关闭" }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      if (editRole === "button") {
+        fireEvent.click(edits[0]);
+        expect(await screen.findByRole("dialog")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      } else {
+        expect(edits[0].getAttribute("href")).toBe("/system/models/example/edit");
+      }
       act(() => {
         narrow = false;
         for (const listener of listeners) listener();
@@ -115,13 +128,12 @@ describe("models management", () => {
     fireEvent.click(screen.getByRole("button", { name: "创建模型" }));
     fireEvent.change(screen.getByLabelText("模型 ID"), { target: { value: "new-model" } });
     fireEvent.change(screen.getByLabelText("缓存输入价格"), { target: { value: "0" } });
-    fireEvent.change(screen.getByLabelText("停用日期"), { target: { value: "2027-01-01" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存模型" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "创建模型" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const call = fetch.mock.calls.find(([, init]) => init?.method === "POST");
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
       model_id: "new-model",
-      shutdown_date: "2027-01-01",
+      shutdown_date: null,
       billing: {
         input_usd_per_mtok: null,
         cached_input_usd_per_mtok: 0,
@@ -170,7 +182,7 @@ describe("models management", () => {
     mock();
     mount(ModelsPage);
     await screen.findAllByText("example");
-    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建模型" }));
     const field = await screen.findByLabelText("模型 ID");
     fireEvent.change(field, { target: { value: "example-changed" } });
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));

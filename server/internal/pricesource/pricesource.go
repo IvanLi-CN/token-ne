@@ -142,13 +142,14 @@ type Info struct {
 // Names are the source-visible aliases for this target, used only for
 // deterministic normalized suggestions.
 type Target struct {
-	ModelID    string
-	UpstreamID *string
-	RevisionID *string
-	UpdatedAt  *time.Time
-	Locked     bool
-	Current    *Billing
-	Names      []string
+	ModelID         string
+	UpstreamID      *string
+	RevisionID      *string
+	TimelineVersion *int64
+	UpdatedAt       *time.Time
+	Locked          bool
+	Current         *Billing
+	Names           []string
 }
 
 // Quote is one generated price suggestion. It carries the target profile
@@ -161,6 +162,7 @@ type Quote struct {
 	Status              string
 	Locked              bool
 	BasePriceRevisionID *string
+	BaseTimelineVersion *int64
 	BaseUpdatedAt       *time.Time
 	Current             *Billing
 	Proposed            *Billing
@@ -346,6 +348,7 @@ func generateQuotes(d Dataset, targets []Target) []Quote {
 			Status:              StatusMissing,
 			Locked:              t.Locked,
 			BasePriceRevisionID: t.RevisionID,
+			BaseTimelineVersion: t.TimelineVersion,
 			BaseUpdatedAt:       t.UpdatedAt,
 			Current:             cloneBilling(t.Current),
 		}

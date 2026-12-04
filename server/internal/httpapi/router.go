@@ -125,6 +125,8 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("PUT /api/models/{model_id}", a.protect(a.saveModel))
 	m.HandleFunc("DELETE /api/models/{model_id}", a.protect(a.deleteModel))
 	registerPrices(m, a)
+	registerPriceTimelines(m, a)
+	registerPricingRecalc(m, a)
 	registerPriceSync(m, a)
 	registerPriceCatalog(m, a)
 	m.HandleFunc("GET /api/upstreams", a.access("upstreams:read", a.listUpstreams))
@@ -378,7 +380,7 @@ func decodeObject(w http.ResponseWriter, r *http.Request, obj map[string]json.Ra
 			}
 		}
 	}
-	if models, ok := obj["models"]; ok {
+	if models, ok := obj["models"]; ok && strings.HasPrefix(r.URL.Path, "/api/upstreams") {
 		var capabilities []map[string]json.RawMessage
 		if err := json.Unmarshal(models, &capabilities); err != nil {
 			fail(w, r, 400, "malformed_request", "models must be an array of capability objects", detail("models", "invalid capability set"))
