@@ -80,6 +80,8 @@ func TestModelArchiveRestorePurgeIntegration(t *testing.T) {
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
 			{"delete from model_route_rules where id=$1", []any{routeID}},
 			{"delete from model_prices where model_id=$1", []any{modelID}},
+			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
+			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
 			{"delete from price_timelines where model_id=$1", []any{modelID}},
 			{"delete from upstream_models where model_id=$1", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
@@ -278,6 +280,8 @@ func TestModelRecreateRevivesArchivedRowIntegration(t *testing.T) {
 		defer done()
 		for _, statement := range []string{
 			"delete from audit_events where target_id='" + modelID + "'",
+			"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id='" + modelID + "')",
+			"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id='" + modelID + "')",
 			"delete from price_timelines where model_id='" + modelID + "'",
 			"delete from models where model_id='" + modelID + "'",
 			"delete from price_revisions where model_id='" + modelID + "'",
@@ -347,6 +351,8 @@ func TestKeyArchiveRestorePurgeIntegration(t *testing.T) {
 			{"delete from conversation_affinity_fallbacks where downstream_key_id=$1", []any{keyID}},
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
 			{"delete from downstream_api_keys where id=$1", []any{keyID}},
+			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
+			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
 			{"delete from price_timelines where model_id=$1", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
 			{"delete from price_revisions where model_id=$1", []any{modelID}},
@@ -483,6 +489,8 @@ func TestUsageIngestExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
 		}{
 			{"delete from usage_events where event_id=any($1::text[]::uuid[])", []any{events}},
 			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel, activeKey, archivedKey}}},
+			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
 			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
@@ -546,5 +554,147 @@ values($1,$2,$3,'usage:8080','running')`, instance, versionID, "usage-"+suffix);
 	}
 	if len(result.Inserted) != 1 || result.Inserted[0].Cost == nil {
 		t.Fatalf("active model price = %+v, want a cost", result.Inserted)
+	}
+}
+
+// TestLiveRoutingCandidatesExcludeArchivedModelsIntegration proves a stale core
+// asking for an archived model gets no candidate even though its upstream
+// binding and live upstream still exist.
+func TestLiveRoutingCandidatesExcludeArchivedModelsIntegration(t *testing.T) {
+	ctx, s := archiveTestStore(t)
+	suffix := uuid.NewString()[:8]
+	activeModel, archivedModel := "live-active-"+suffix, "live-archived-"+suffix
+	upstreamID := insertArchiveUpstream(t, ctx, s, "live-upstream-"+suffix)
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		for _, step := range []struct {
+			sql  string
+			args []any
+		}{
+			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
+			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from upstreams where id=$1", []any{upstreamID}},
+		} {
+			if _, err := s.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
+				t.Logf("cleanup %q: %v", step.sql, err)
+			}
+		}
+	})
+	for _, id := range []string{activeModel, archivedModel} {
+		if _, err := s.SaveModel(ctx, Model{ID: id, Enabled: true, Billing: Billing{Input: price(1)}}, true, archiveAudit("model.create", "model", id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
+values($1,$2,$3,true),($1,$4,$5,true)`, upstreamID, "live-active-cap-"+suffix, activeModel, "live-archived-cap-"+suffix, archivedModel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ArchiveModel(ctx, archivedModel, nil, archiveAudit("model.archive", "model", archivedModel)); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := s.LiveRoutingCandidates(ctx, []string{activeModel, archivedModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates[archivedModel]) != 0 {
+		t.Fatalf("archived model candidates = %+v, want none", candidates[archivedModel])
+	}
+	if len(candidates[activeModel]) != 1 {
+		t.Fatalf("active model candidates = %+v, want one", candidates[activeModel])
+	}
+}
+
+// TestAffinityExcludesArchivedModelIntegration proves an archived model cannot
+// resolve an exact binding or receive a new binding from an observation.
+func TestAffinityExcludesArchivedModelIntegration(t *testing.T) {
+	ctx, s := archiveTestStore(t)
+	suffix := uuid.NewString()[:8]
+	modelID := "affinity-model-" + suffix
+	upstreamID := insertArchiveUpstream(t, ctx, s, "affinity-upstream-"+suffix)
+	keyID, instanceID := uuid.NewString(), uuid.NewString()
+	prompt, observePrompt := "affinity-prompt-"+suffix, "affinity-observe-"+suffix
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		for _, step := range []struct {
+			sql  string
+			args []any
+		}{
+			{"delete from conversation_affinity_observations where instance_id=$1", []any{instanceID}},
+			{"delete from conversation_affinity_bindings where downstream_key_id=$1", []any{keyID}},
+			{"delete from conversation_affinity_fallbacks where downstream_key_id=$1", []any{keyID}},
+			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
+			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{modelID}}},
+			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
+			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
+			{"delete from price_timelines where model_id=$1", []any{modelID}},
+			{"delete from models where model_id=$1", []any{modelID}},
+			{"delete from price_revisions where model_id=$1", []any{modelID}},
+			{"delete from downstream_api_keys where id=$1", []any{keyID}},
+			{"delete from upstreams where id=$1", []any{upstreamID}},
+		} {
+			if _, err := s.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
+				t.Logf("cleanup %q: %v", step.sql, err)
+			}
+		}
+	})
+	if _, err := s.SaveModel(ctx, Model{ID: modelID, Enabled: true, Billing: Billing{Input: price(1)}}, true, archiveAudit("model.create", "model", modelID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveKey(ctx, Key{ID: keyID, Name: "affinity-key", Prefix: "tn-", Enabled: true, Allowed: []string{"*"}, MaxInflight: 64, Hash: archiveHash()}, true, archiveAudit("downstream_key.create", "downstream_key", keyID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key) values($1,$2)`, keyID, prompt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `insert into conversation_affinity_fallbacks(downstream_key_id,prompt_cache_key,upstream_id) values($1,$2,$3)`, keyID, prompt, upstreamID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `insert into conversation_affinity_bindings(downstream_key_id,prompt_cache_key,resolved_model_id,requested_model,upstream_id,source)
+values($1,$2,$3,$3,$4,'automatic')`, keyID, prompt, modelID, upstreamID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ArchiveModel(ctx, modelID, nil, archiveAudit("model.archive", "model", modelID)); err != nil {
+		t.Fatal(err)
+	}
+	resolution, err := s.ResolveAffinity(ctx, keyID, prompt, modelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolution.Exact != nil {
+		t.Fatalf("archived model exact binding = %+v, want nil", resolution.Exact)
+	}
+	if resolution.Fallback == nil {
+		t.Fatal("archived model removed the live fallback")
+	}
+	observed, err := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instanceID, RequestID: uuid.NewString(),
+		DownstreamKeyID: keyID, PromptCacheKey: observePrompt,
+		ResolvedModelID: modelID, RequestedModel: modelID, UpstreamID: upstreamID,
+		ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observed.Applied || observed.Reason != "unknown_binding" {
+		t.Fatalf("archived model observation = %+v, want unknown_binding", observed)
+	}
+	for _, query := range []string{
+		"select count(*) from conversation_affinity_bindings where downstream_key_id=$1 and prompt_cache_key=$2",
+		"select count(*) from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key=$2",
+	} {
+		var count int
+		if err := s.Pool.QueryRow(ctx, query, keyID, observePrompt).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("%q = %d, want no archived-model state", query, count)
+		}
 	}
 }

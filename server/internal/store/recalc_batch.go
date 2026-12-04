@@ -391,7 +391,7 @@ select id from pricing_recalc_jobs where batch_id=$1 and status in ('failed','ca
 		}
 		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='queued',cursor_at=null,cursor_event_id=null,
 error=null,started_at=null,finished_at=null,scanned=0,updated=0,skipped=0,unknown=0,
-target_version=coalesce((select m.pricing_version from models m where m.model_id=pricing_recalc_jobs.model_id),target_version),updated_at=now()
+target_version=coalesce((select m.pricing_version from models m where m.model_id=pricing_recalc_jobs.model_id and m.archived_at is null),target_version),updated_at=now()
 where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID)
 		if err != nil {
 			return normalize(err)

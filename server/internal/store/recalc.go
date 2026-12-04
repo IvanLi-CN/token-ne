@@ -182,6 +182,9 @@ where id=$1 and status='queued' returning started_at`, job.ID).Scan(&startedAt);
 		return err
 	}
 	states, err := s.ModelTimelineStates(ctx, job.ModelID)
+	if errors.Is(err, ErrNotFound) {
+		return s.finishRecalcJob(ctx, job, "superseded")
+	}
 	if err != nil {
 		return s.failRecalcJob(ctx, job, err)
 	}
@@ -638,7 +641,7 @@ func (s *Store) applyRecalcBatch(ctx context.Context, jobID string, events []rec
 	}
 	var pricingVersion int64
 	if err := tx.QueryRow(ctx, `select m.pricing_version
-from models m join pricing_recalc_jobs j on j.model_id=m.model_id where j.id=$1`, jobID).Scan(&pricingVersion); err != nil {
+from models m join pricing_recalc_jobs j on j.model_id=m.model_id where j.id=$1 and m.archived_at is null`, jobID).Scan(&pricingVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errRecalcSuperseded
 		}

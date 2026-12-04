@@ -214,7 +214,8 @@ func readAffinityState(ctx context.Context, q affinityRowScanner, key AffinityKe
 	}
 	state.Binding, e = scanAffinityBinding(q.QueryRow(ctx, `select b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
  from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
- where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey, model))
+ where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 and u.archived_at is null
+   and exists(select 1 from models m where m.model_id=b.resolved_model_id and m.archived_at is null)`, key.DownstreamKeyID, key.PromptCacheKey, model))
 	return state, e
 }
 
@@ -230,7 +231,8 @@ func readAffinityResolution(ctx context.Context, q affinityRowScanner, key Affin
 	}
 	out.Exact, e = scanAffinityBinding(q.QueryRow(ctx, `select b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
  from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
- where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey, model))
+ where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 and u.archived_at is null
+   and exists(select 1 from models m where m.model_id=b.resolved_model_id and m.archived_at is null)`, key.DownstreamKeyID, key.PromptCacheKey, model))
 	return out, e
 }
 
@@ -323,6 +325,16 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 	}
 	if o.AffinitySource == "temporary_failover" {
 		return finish("temporary_failover")
+	}
+	// An archived model must not gain an epoch or an exact binding from a stale
+	// core observation. Check before the epoch upsert so the archived target
+	// leaves no new affinity state behind.
+	var modelLive bool
+	if e = tx.QueryRow(ctx, `select exists(select 1 from models where model_id=$1 and archived_at is null)`, o.ResolvedModelID).Scan(&modelLive); e != nil {
+		return AffinityObserveResult{}, e
+	}
+	if !modelLive {
+		return finish("unknown_binding")
 	}
 	// Serialize observers before the CAS decision, including the first one
 	// where no epoch row exists yet. Incomplete observations do not create a

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
 )
@@ -28,7 +29,7 @@ func TestSnapshotExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
 	t.Cleanup(repo.Close)
 
 	suffix := uuid.NewString()[:8]
-	instance, versionID := uuid.NewString(), uuid.NewString()
+	instance, versionID, upstreamID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	activeModel, archivedModel := "snap-active-"+suffix, "snap-archived-"+suffix
 	activeKey, archivedKey := uuid.NewString(), uuid.NewString()
 	activeRoute, archivedRoute := uuid.NewString(), uuid.NewString()
@@ -42,12 +43,16 @@ func TestSnapshotExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
 			sql  string
 			args []any
 		}{
-			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel, activeKey, archivedKey, activeRoute, archivedRoute}}},
+			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel, activeKey, archivedKey, activeRoute, archivedRoute, upstreamID}}},
+			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
 			{"delete from model_route_rules where id=any($1::text[]::uuid[])", []any{[]string{activeRoute, archivedRoute}}},
+			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
 			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from downstream_api_keys where id=any($1::text[]::uuid[])", []any{[]string{activeKey, archivedKey}}},
+			{"delete from upstreams where id=$1", []any{upstreamID}},
 			{"delete from system_state where key in ('core_config_generation','core_config_generation:'||$1)", []any{instance}},
 			{"delete from core_instances where id=$1", []any{instance}},
 			{"delete from core_versions where id=$1", []any{versionID}},
@@ -67,6 +72,14 @@ values($1,$2,$3,'snap:8080','running',$4::jsonb)`, instance, versionID, "snap-"+
 		`{"features":["model_name_routing"]}`); err != nil {
 		t.Fatal(err)
 	}
+	sealed, nonce, err := auth.Encrypt(make([]byte, 32), "sk-snap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Pool.Exec(ctx, `insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint)
+values($1,$2,'https://snap.example.test',$3,$4,'hint')`, upstreamID, "snap-upstream-"+suffix, sealed, nonce); err != nil {
+		t.Fatal(err)
+	}
 
 	input, output := 1.0, 2.0
 	billing := store.Billing{Input: &input, Output: &output}
@@ -74,6 +87,10 @@ values($1,$2,$3,'snap:8080','running',$4::jsonb)`, instance, versionID, "snap-"+
 		if _, err := repo.SaveModel(ctx, store.Model{ID: id, Enabled: true, Kind: "chat", Billing: billing}, true, audit("model.create", "model", id)); err != nil {
 			t.Fatalf("create model %s: %v", id, err)
 		}
+	}
+	if _, err := repo.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled)
+values($1,$2,$3,true),($1,$4,$5,true)`, upstreamID, "snap-active-cap-"+suffix, activeModel, "snap-archived-cap-"+suffix, archivedModel); err != nil {
+		t.Fatal(err)
 	}
 	for _, id := range []string{activeKey, archivedKey} {
 		hash := make([]byte, 32)
@@ -109,6 +126,9 @@ values($1,$2,$3,'snap:8080','running',$4::jsonb)`, instance, versionID, "snap-"+
 		Routes []struct {
 			TargetModelID string `json:"target_model_id"`
 		} `json:"model_routes"`
+		Capabilities []struct {
+			ModelID string `json:"model_id"`
+		} `json:"upstream_models"`
 	}
 	if err := json.Unmarshal(snapshot.Body, &body); err != nil {
 		t.Fatal(err)
@@ -133,5 +153,12 @@ values($1,$2,$3,'snap:8080','running',$4::jsonb)`, instance, versionID, "snap-"+
 	}
 	if !targets[activeModel] || targets[archivedModel] {
 		t.Fatalf("snapshot route targets = %v, want only %s", targets, activeModel)
+	}
+	capabilities := map[string]bool{}
+	for _, c := range body.Capabilities {
+		capabilities[c.ModelID] = true
+	}
+	if !capabilities[activeModel] || capabilities[archivedModel] {
+		t.Fatalf("snapshot capabilities = %v, want only %s", capabilities, activeModel)
 	}
 }
