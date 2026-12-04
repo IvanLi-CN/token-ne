@@ -14,9 +14,11 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/authsettings"
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/caddy"
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/cores"
@@ -171,7 +173,8 @@ func main() {
 	defer stopScheduler()
 	go runtime.Run(serviceCtx)
 	go pruneAffinity(serviceCtx, repo)
-	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry}
+	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry,
+		Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
 	schedulerDone := make(chan struct{})
 	go func() {
 		defer close(schedulerDone)
@@ -179,7 +182,13 @@ func main() {
 	}()
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.
-	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer})
+	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer, Zone: func(ctx context.Context) (string, *time.Location, error) {
+		projection, err := businesstime.Resolve(ctx, repo, cfg.Timezone, cfg.TimezoneSet)
+		if err != nil {
+			return "", nil, err
+		}
+		return projection.Name, projection.Location, nil
+	}})
 	go liveHub.Run(serviceCtx)
 
 	// NewRouterWithUsage registers the management API, the usage ingestion routes

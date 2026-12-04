@@ -1,6 +1,6 @@
 // Package schedule parses the five-field cron expressions used by durable
-// scheduled tasks. Expressions run in UTC so a schedule does not depend on the
-// API process host timezone.
+// scheduled tasks. Expressions are wall-clock schedules in the business
+// timezone, which the caller resolves; the zero location means UTC.
 package schedule
 
 import (
@@ -84,59 +84,82 @@ var aliases = map[string]string{
 	"@annually": "0 0 1 1 *",
 }
 
-// Validate reports whether expr can be scheduled. An expression that matches
-// no date in the supported horizon is rejected rather than stored forever.
-func Validate(expr string) error {
+// Validate reports whether expr can be scheduled in loc. An expression that
+// matches no date in the supported horizon is rejected rather than stored
+// forever.
+func Validate(expr string, loc *time.Location) error {
 	parsed, err := Parse(expr)
 	if err != nil {
 		return err
 	}
-	if parsed.Next(time.Now()).IsZero() {
+	if parsed.Next(time.Now(), loc).IsZero() {
 		return ErrInvalidCron
 	}
 	return nil
 }
 
-// Next returns the first matching minute strictly after after, in UTC. It
-// returns the zero time when no matching minute exists in the next ten years.
-func (e Expression) Next(after time.Time) time.Time {
-	t := after.UTC().Truncate(time.Minute).Add(time.Minute)
-	limit := t.AddDate(10, 0, 0)
-	for t.Before(limit) {
-		if !has(e.mon.bits, int(t.Month())) {
-			t = nextMonth(t)
+// Next returns the first matching instant strictly after after, evaluated on
+// the wall clock of loc. A local time skipped by a DST jump never matches; a
+// time repeated by a DST fall-back matches only its first occurrence. The zero
+// location means UTC. It returns the zero time when no match exists within ten
+// years.
+func (e Expression) Next(after time.Time, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	base := after.In(loc)
+	// Iterate on a UTC-held wall clock so month/day arithmetic never re-enters a
+	// DST jump; each candidate is materialized in loc before it is accepted.
+	w := time.Date(base.Year(), base.Month(), base.Day(), base.Hour(), base.Minute(), 0, 0, time.UTC).Add(time.Minute)
+	limit := w.AddDate(10, 0, 0)
+	for w.Before(limit) {
+		if !has(e.mon.bits, int(w.Month())) {
+			w = nextMonth(w)
 			continue
 		}
-		if !e.dayMatches(t) {
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
+		if !e.dayMatches(w) {
+			w = time.Date(w.Year(), w.Month(), w.Day()+1, 0, 0, 0, 0, time.UTC)
 			continue
 		}
-		if !has(e.hour.bits, t.Hour()) {
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, time.UTC)
+		if !has(e.hour.bits, w.Hour()) {
+			w = time.Date(w.Year(), w.Month(), w.Day(), w.Hour()+1, 0, 0, 0, time.UTC)
 			continue
 		}
-		if has(e.min.bits, t.Minute()) {
-			return t
+		if !has(e.min.bits, w.Minute()) {
+			w = w.Add(time.Minute)
+			continue
 		}
-		t = t.Add(time.Minute)
+		candidate := time.Date(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), 0, 0, loc)
+		local := candidate.In(loc)
+		if local.Year() != w.Year() || local.Month() != w.Month() || local.Day() != w.Day() ||
+			local.Hour() != w.Hour() || local.Minute() != w.Minute() {
+			// time.Date normalized a nonexistent local minute forward or backward;
+			// this wall time does not exist on that day.
+			w = w.Add(time.Minute)
+			continue
+		}
+		if candidate.After(after) {
+			return candidate
+		}
+		w = w.Add(time.Minute)
 	}
 	return time.Time{}
 }
 
-// Next returns the next run for expr.
-func Next(expr string, after time.Time) (time.Time, error) {
+// Next returns the next run for expr in loc.
+func Next(expr string, after time.Time, loc *time.Location) (time.Time, error) {
 	parsed, err := Parse(expr)
 	if err != nil {
 		return time.Time{}, err
 	}
-	return parsed.Next(after), nil
+	return parsed.Next(after, loc), nil
 }
 
 // IntervalSeconds approximates a cron expression as a compatibility interval.
 // The exact trigger remains the cron expression; the value is used only for
 // display fallback and bounded retry policy.
-func IntervalSeconds(expr string, now time.Time) int {
-	next, err := Next(expr, now)
+func IntervalSeconds(expr string, now time.Time, loc *time.Location) int {
+	next, err := Next(expr, now, loc)
 	if err != nil || next.IsZero() {
 		return 3600
 	}
@@ -149,7 +172,7 @@ func IntervalSeconds(expr string, now time.Time) int {
 	seconds := 0
 	previous := next
 	for i := 0; i < 16; i++ {
-		following := parsed.Next(previous)
+		following := parsed.Next(previous, loc)
 		if following.IsZero() {
 			break
 		}

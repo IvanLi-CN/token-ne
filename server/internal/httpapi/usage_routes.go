@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -27,12 +28,14 @@ type usageRepository interface {
 	UsageSources(context.Context) ([]store.UsageSource, error)
 	UsageRequests(context.Context, store.RequestFilter) ([]store.RequestSummary, error)
 	UsageRequest(context.Context, string) (store.RequestDetail, error)
+	BusinessTimezone(context.Context) (string, bool, error)
 }
 
 type usageAPI struct {
 	repo    usageRepository
 	metrics *metrics.Registry
 	token   string
+	cfg     config.Config
 }
 
 // registerUsage adds usage routes to a management mux.
@@ -41,7 +44,7 @@ func registerUsage(m *http.ServeMux, a *API, registry *metrics.Registry) {
 	if !ok {
 		return
 	}
-	u := usageAPI{repo, registry, a.cfg.CoreControlToken}
+	u := usageAPI{repo, registry, a.cfg.CoreControlToken, a.cfg}
 	m.HandleFunc("POST /internal/v1/usage/batch", withUsageRequestID(u.ingest))
 	m.HandleFunc("GET /api/overview", withUsageRequestID(a.protect(u.overview)))
 	m.HandleFunc("GET /api/usage/timeseries", withUsageRequestID(a.protect(u.timeseries)))
@@ -232,6 +235,14 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 	default:
 		usageBadQuery(w, r, "interval must be 5m, 1h or 1d")
 		return
+	}
+	if interval == "1d" {
+		projection, err := businesstime.Resolve(r.Context(), a.repo, a.cfg.Timezone, a.cfg.TimezoneSet)
+		if err != nil {
+			storageError(w, r, err, "timezone")
+			return
+		}
+		v.Timezone = projection.Name
 	}
 	out, err := a.repo.UsageTimeseries(r.Context(), v, interval)
 	usageJSON(w, r, usageData[store.UsagePoint]{emptySlice(out)}, err)

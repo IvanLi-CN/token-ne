@@ -36,11 +36,27 @@ type fakeRepo struct {
 	queryErr          error
 	injection         *bool
 	compression       *store.RequestCompressionDefaults
+	businessTimezone  string
 	featureStates     map[string]store.FeatureState
 	coreFeatures      map[string]bool
 }
 
 func (f *fakeRepo) Ping(context.Context) error { return f.pingErr }
+
+func (f *fakeRepo) BusinessTimezone(context.Context) (string, bool, error) {
+	if f.businessTimezone == "" {
+		return "", false, nil
+	}
+	return f.businessTimezone, true, nil
+}
+
+func (f *fakeRepo) SetBusinessTimezone(_ context.Context, name string, a store.Audit) error {
+	f.businessTimezone = name
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
 func (f *fakeRepo) StreamUsageInjection(context.Context) (bool, error) {
 	if f.injection == nil {
 		return false, store.ErrNotFound

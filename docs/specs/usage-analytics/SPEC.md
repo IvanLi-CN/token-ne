@@ -117,6 +117,12 @@
 - 同一指标在总览、分析页与请求详情三处 MUST 口径一致。
 - covers: `../../prd.md#fr-9-用量与延迟核算`
 
+### REQ-STAT-016
+
+- `interval=1d` 的时间序列 MUST 按部署业务时区的本地日界分桶；DST 日可以为 23 或 25 小时。
+- `5m` 与 `1h` MUST 保持 UTC 对齐，它们表达滚动窗口，不随业务时区改变相位。
+- covers: `../adr/0034-business-timezone.md`
+
 ## Verification
 
 ### VER-STAT-001
@@ -188,6 +194,11 @@
 
 - 断言选择无数据区间时不渲染零值图形。
 - covers: `REQ-STAT-014`
+
+### VER-STAT-016
+
+- 断言 `interval=1d` 的桶起点等于业务时区的本地午夜，且 `5m`/`1h` 的桶仍落在 UTC 网格。
+- covers: `REQ-STAT-016`
 
 ### VER-STAT-015
 

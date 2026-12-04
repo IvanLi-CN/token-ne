@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useBusinessTimezone, zoneOffsetLabel } from "../../lib/timezone";
 
 export const customCron = "custom";
 
@@ -8,13 +9,19 @@ export const cronPresets: { value: string; label: string; short: string; cron: s
   { value: "30m", label: "每 30 分钟", short: "30 分", cron: "*/30 * * * *" },
   { value: "hourly", label: "每小时", short: "每小时", cron: "0 * * * *" },
   { value: "6h", label: "每 6 小时", short: "6 小时", cron: "0 */6 * * *" },
-  { value: "daily", label: "每天 03:00（UTC）", short: "03:00", cron: "0 3 * * *" },
+  { value: "daily", label: "每天 03:00", short: "03:00", cron: "0 3 * * *" },
 ];
 
-/** Human label for a stored cron; unknown expressions stay visible verbatim. */
-export function cronLabel(expression: string | null | undefined): string {
+/**
+ * Human label for a stored cron; unknown expressions stay visible verbatim.
+ * Wall-clock presets append the effective business-zone offset when known.
+ */
+export function cronLabel(expression: string | null | undefined, zone?: string): string {
   const preset = cronPresets.find((item) => item.cron === expression);
-  return preset?.label ?? (expression || "未配置");
+  if (!preset) return expression || "未配置";
+  return preset.value === "daily" && zone
+    ? `${preset.label}（${zoneOffsetLabel(zone)}）`
+    : preset.label;
 }
 
 /** Demo-only approximation for a cron cadence; the real API parses cron. */
@@ -46,6 +53,7 @@ export function ScheduleControl({
 }) {
   const preset = cronPresets.find((item) => item.cron === value);
   const [mode, setMode] = useState(preset?.value ?? customCron);
+  const { zone } = useBusinessTimezone();
   return (
     <div className="flex flex-col gap-2">
       <fieldset className="segmented-control range-control schedule-presets">
@@ -87,10 +95,13 @@ export function ScheduleControl({
         />
       )}
       <div className="flex items-baseline justify-between gap-3">
-        <span className="muted text-xs">{cronLabel(value)}</span>
+        <span className="muted text-xs">{cronLabel(value, zone)}</span>
         <code className="muted font-mono text-[11px]">{value}</code>
       </div>
-      <small className="muted">按 UTC 执行；订阅页与计划任务页共享同一频率。</small>
+      <small className="muted">
+        按{zone ? ` ${zone}（${zoneOffsetLabel(zone)}）` : "业务时区"}
+        执行；订阅页与计划任务页共享同一频率。
+      </small>
     </div>
   );
 }

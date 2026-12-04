@@ -19,6 +19,7 @@ import {
 } from "../../lib/api";
 import { queryKeys } from "../../lib/query-client";
 import { errorMessage, Field, FormError } from "../models/management";
+import { GeneralSettingsCard } from "./general-settings";
 
 const sourceNames: Record<string, string> = {
   database: "数据库",
@@ -214,6 +215,7 @@ export default function SettingsPage() {
           OIDC 身份绑定失败，请检查 provider 配置后重试。
         </p>
       )}
+      <GeneralSettingsCard />
       <section className="surface-card" aria-labelledby="auth-settings">
         <div className="panel-heading">
           <div>

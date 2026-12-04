@@ -45,7 +45,7 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 	if task.Key != key || task.NextRunAt == nil {
 		t.Fatalf("global task: %+v", task)
 	}
-	updated, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", f.audit)
+	updated, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", time.UTC, f.audit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 	if err := f.store.RenewScheduledTaskLease(f.ctx, key, time.Minute, *claimed.LastStartedAt); err != nil {
 		t.Fatal(err)
 	}
-	duringRun, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 4 * * *", f.audit)
+	duringRun, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 4 * * *", time.UTC, f.audit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestScheduledTaskFailureUsesRetryAfterEditIntegration(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim: %+v %v %v", claimed, ok, err)
 	}
-	if _, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", f.audit); err != nil {
+	if _, err := f.store.UpdateScheduledTaskSchedule(f.ctx, key, "0 3 * * *", time.UTC, f.audit); err != nil {
 		t.Fatal(err)
 	}
 	retry := time.Now().Add(2 * time.Minute).Truncate(time.Microsecond)

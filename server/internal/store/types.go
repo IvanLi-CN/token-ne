@@ -348,6 +348,8 @@ type Repository interface {
 	RecordAudit(context.Context, Audit) error
 	StreamUsageInjection(context.Context) (bool, error)
 	SetStreamUsageInjection(context.Context, bool, Audit) error
+	BusinessTimezone(context.Context) (string, bool, error)
+	SetBusinessTimezone(context.Context, string, Audit) error
 	SetDataPlaneSettings(context.Context, bool, *string, *string, Audit) error
 	RequestCompressionDefaults(context.Context) (RequestCompressionDefaults, error)
 	SetRequestCompressionDefaults(context.Context, RequestCompressionDefaults, Audit) error

@@ -797,3 +797,44 @@ func TestSystemSpoolAttachmentReflectsServingCores(t *testing.T) {
 		t.Fatalf("unknown attachment reported %v", out.Spool.Attached)
 	}
 }
+
+// The KPI day boundary follows the business timezone, not UTC, and the payload
+// names that timezone so the console never recomputes the window itself.
+func TestSummaryDayBoundaryFollowsBusinessTimezone(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 03:00 UTC is 11:00 local on the same calendar day.
+	now := time.Date(2026, 12, 4, 3, 0, 0, 0, time.UTC)
+	todayFrom, to := summaryWindow("today", now, loc)
+	if want := time.Date(2026, 12, 4, 0, 0, 0, 0, loc); !todayFrom.Equal(want) || !to.Equal(now) {
+		t.Fatalf("today window = %s..%s, want %s..%s", todayFrom, to, want, now)
+	}
+	from, to := summaryWindow("yesterday", now, loc)
+	if wantFrom := time.Date(2026, 12, 3, 0, 0, 0, 0, loc); !from.Equal(wantFrom) || !to.Equal(time.Date(2026, 12, 4, 0, 0, 0, 0, loc)) {
+		t.Fatalf("yesterday window = %s..%s", from, to)
+	}
+	// 20:00 UTC is already the next local day.
+	later := time.Date(2026, 12, 4, 20, 0, 0, 0, time.UTC)
+	if from, _ := summaryWindow("today", later, loc); !from.Equal(time.Date(2026, 12, 5, 0, 0, 0, 0, loc)) {
+		t.Fatalf("cross-midnight window starts at %s", from)
+	}
+	if from, to := summaryWindow("24h", now, loc); !to.Equal(now) || !from.Equal(now.Add(-24*time.Hour)) {
+		t.Fatalf("24h window = %s..%s", from, to)
+	}
+
+	h := NewHub(Options{Queries: &fakeQueries{}, Now: func() time.Time { return now },
+		Zone: func(context.Context) (string, *time.Location, error) { return "Asia/Shanghai", loc, nil }})
+	payload, uerr := h.build(context.Background(), parseSpec("live.summary", json.RawMessage(`{"range":"today"}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("summary unavailable: %+v", uerr)
+	}
+	var out SummaryPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Timezone != "Asia/Shanghai" || !out.Window.From.Equal(todayFrom) {
+		t.Fatalf("summary timezone/window = %q %s", out.Timezone, out.Window.From)
+	}
+}

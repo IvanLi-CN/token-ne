@@ -507,7 +507,9 @@ function makeSummary(
   const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
   const requests = empty ? 0 : Math.round(1_840 * scale);
   const day = new Date(now);
+  // Demo fixtures use the same Asia/Shanghai business zone the API advertises.
   day.setUTCHours(0, 0, 0, 0);
+  day.setUTCHours(day.getUTCHours() - 8);
   const window =
     range === "yesterday"
       ? { from: iso(day.getTime() - DAY), to: iso(day.getTime()) }
@@ -519,6 +521,7 @@ function makeSummary(
   const tokens = empty ? 0 : Math.round(requests * 1_240);
   return {
     range,
+    timezone: "Asia/Shanghai",
     window,
     totals: {
       requests,

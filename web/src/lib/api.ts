@@ -80,6 +80,11 @@ export interface AuthSettingsInput {
   local_login_enabled: boolean;
   session_ttl_hours: number;
 }
+
+export interface GeneralSettings {
+  timezone: string;
+  effective_source: Record<string, string>;
+}
 export interface OIDCDiscovery {
   issuer: string;
   authorization_endpoint: string;
@@ -202,6 +207,10 @@ export const settingsApi = {
   get: (signal?: AbortSignal) => apiRequest<AuthSettings>("/settings/auth", { signal }),
   update: (body: AuthSettingsInput) =>
     apiRequest<AuthSettings>("/settings/auth", { method: "PUT", body }),
+  getGeneral: (signal?: AbortSignal) =>
+    apiRequest<GeneralSettings>("/settings/general", { signal }),
+  updateGeneral: (timezone: string) =>
+    apiRequest<GeneralSettings>("/settings/general", { method: "PUT", body: { timezone } }),
   test: (body: { issuer_url: string; client_id?: string | null }) =>
     apiRequest<AuthTestResult>("/settings/auth/test", { method: "POST", body }),
   bindStart: () => apiRequest<OIDCBindStart>("/auth/oidc/bind/start", { method: "POST" }),

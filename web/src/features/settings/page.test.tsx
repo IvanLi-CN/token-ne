@@ -64,6 +64,10 @@ describe("system settings", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/settings/general")
+          return Promise.resolve(
+            response({ timezone: "UTC", effective_source: { timezone: "default" } }),
+          );
         if (url !== "/api/settings/auth") return Promise.resolve(response({}, 404));
         if (init?.method === "PUT") {
           saved = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -74,7 +78,8 @@ describe("system settings", () => {
     );
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
-    expect(document.querySelectorAll(".surface-card")).toHaveLength(1);
+    await screen.findByRole("button", { name: "保存业务时区" });
+    expect(document.querySelectorAll(".surface-card")).toHaveLength(2);
     expect(screen.getAllByText(/数据库/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "保存认证设置" }));
     await waitFor(() => expect(saved).toBeDefined());
@@ -89,6 +94,10 @@ describe("system settings", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/settings/general")
+          return Promise.resolve(
+            response({ timezone: "UTC", effective_source: { timezone: "default" } }),
+          );
         if (url !== "/api/settings/auth") return Promise.resolve(response({}, 404));
         if (init?.method === "PUT") {
           saved = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -99,6 +108,7 @@ describe("system settings", () => {
     );
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
+    await screen.findByRole("button", { name: "保存业务时区" });
     const localToggle = screen.getByRole("switch", { name: "允许本地用户名/密码登录" });
     fireEvent.click(localToggle);
     expect(screen.queryByLabelText("当前密码")).toBeNull();
@@ -127,6 +137,10 @@ describe("system settings", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/settings/general")
+          return Promise.resolve(
+            response({ timezone: "UTC", effective_source: { timezone: "default" } }),
+          );
         if (url !== "/api/settings/auth") return Promise.resolve(response({}, 404));
         if (init?.method === "PUT") {
           attempts++;
@@ -158,6 +172,7 @@ describe("system settings", () => {
     );
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
+    await screen.findByRole("button", { name: "保存业务时区" });
     fireEvent.change(screen.getByLabelText("会话 TTL（天）"), { target: { value: "45" } });
     const localToggle = screen.getByRole("switch", { name: "允许本地用户名/密码登录" });
     fireEvent.click(localToggle);
@@ -192,6 +207,10 @@ describe("system settings", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/settings/general")
+          return Promise.resolve(
+            response({ timezone: "UTC", effective_source: { timezone: "default" } }),
+          );
         if (url !== "/api/settings/auth") return Promise.resolve(response({}, 404));
         if (init?.method === "PUT") return Promise.resolve(response(settings));
         return Promise.resolve(response(settings));
@@ -199,6 +218,7 @@ describe("system settings", () => {
     );
     const router = mount();
     await screen.findByDisplayValue("https://auth.example.com");
+    await screen.findByRole("button", { name: "保存业务时区" });
     fireEvent.click(screen.getByRole("button", { name: "保存认证设置" }));
     expect(await screen.findByRole("status")).toHaveProperty(
       "textContent",
@@ -212,6 +232,10 @@ describe("system settings", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/settings/general")
+          return Promise.resolve(
+            response({ timezone: "UTC", effective_source: { timezone: "default" } }),
+          );
         if (url !== "/api/settings/auth") return Promise.resolve(response({}, 404));
         if (init?.method === "PUT") return Promise.resolve(response({ ...settings, revision: 1 }));
         return Promise.resolve(response(initial));
@@ -219,6 +243,7 @@ describe("system settings", () => {
     );
     const router = mount();
     await screen.findByDisplayValue("https://auth.example.com");
+    await screen.findByRole("button", { name: "保存业务时区" });
     fireEvent.click(screen.getByRole("button", { name: "保存认证设置" }));
     expect(await screen.findByRole("status")).toHaveProperty(
       "textContent",
@@ -232,6 +257,10 @@ describe("system settings", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/settings/general")
+          return Promise.resolve(
+            response({ timezone: "UTC", effective_source: { timezone: "default" } }),
+          );
         if (url !== "/api/settings/auth") return Promise.resolve(response({}, 404));
         if (init?.method === "PUT")
           return Promise.resolve(
@@ -243,6 +272,7 @@ describe("system settings", () => {
     );
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
+    await screen.findByRole("button", { name: "保存业务时区" });
     fireEvent.click(screen.getByRole("button", { name: "保存认证设置" }));
     expect(await screen.findByText(/已重新加载/)).toBeTruthy();
     await waitFor(() => expect(gets).toBe(2));
@@ -261,6 +291,10 @@ describe("system settings", () => {
             );
           return Promise.resolve(response({}, 503));
         }
+        if (url === "/api/settings/general")
+          return Promise.resolve(
+            response({ timezone: "UTC", effective_source: { timezone: "default" } }),
+          );
         if (url === "/api/settings/auth" && init?.method !== "PUT")
           return Promise.resolve(response(settings));
         return Promise.resolve(response({}, 404));
@@ -268,6 +302,7 @@ describe("system settings", () => {
     );
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
+    await screen.findByRole("button", { name: "保存业务时区" });
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     expect(await screen.findByText(/discovery 成功/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
@@ -283,6 +318,10 @@ describe("system settings", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url === "/api/settings/general")
+          return Promise.resolve(
+            response({ timezone: "UTC", effective_source: { timezone: "default" } }),
+          );
         if (url !== "/api/settings/auth") return Promise.resolve(response({}, 404));
         if (init?.method === "PUT") {
           saved = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -293,6 +332,7 @@ describe("system settings", () => {
     );
     mount();
     await screen.findByDisplayValue("https://auth.example.com");
+    await screen.findByRole("button", { name: "保存业务时区" });
     fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "new-secret" } });
     fireEvent.click(screen.getByLabelText("清除已配置的 client secret"));
     expect((screen.getByLabelText("Client secret") as HTMLInputElement).disabled).toBe(true);

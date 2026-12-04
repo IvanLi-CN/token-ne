@@ -130,12 +130,12 @@ func (s *Store) ScheduledTasks(ctx context.Context) ([]ScheduledTask, error) {
 // interval_seconds is a compatibility projection; the proxy subscription mirror
 // is updated in the same transaction so the subscription page and task page
 // never expose two independent cadences.
-func (s *Store) UpdateScheduledTaskSchedule(ctx context.Context, key, cron string, a Audit) (ScheduledTask, error) {
+func (s *Store) UpdateScheduledTaskSchedule(ctx context.Context, key, cron string, loc *time.Location, a Audit) (ScheduledTask, error) {
 	parsed, err := schedule.Parse(cron)
 	if err != nil {
 		return ScheduledTask{}, err
 	}
-	interval := schedule.IntervalSeconds(cron, time.Now())
+	interval := schedule.IntervalSeconds(cron, time.Now(), loc)
 	var task ScheduledTask
 	err = s.mutate(ctx, a, func(tx pgx.Tx) error {
 		var enabled bool
@@ -145,7 +145,7 @@ func (s *Store) UpdateScheduledTaskSchedule(ctx context.Context, key, cron strin
 		}
 		var next *time.Time
 		if enabled {
-			value := parsed.Next(time.Now())
+			value := parsed.Next(time.Now(), loc)
 			if value.IsZero() {
 				return schedule.ErrInvalidCron
 			}

@@ -16,6 +16,10 @@ import (
 type UsageRange struct {
 	From, To time.Time
 	Source   *string
+	// Timezone names the IANA zone used to cut "1d" buckets. Empty keeps the
+	// legacy UTC-aligned buckets. Other intervals stay UTC-aligned: they are
+	// rolling windows, not calendar days.
+	Timezone string
 }
 
 // window renders the window predicate starting at placeholder n, plus the
@@ -282,8 +286,11 @@ func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval stri
 		return nil, errors.New("unsupported interval")
 	}
 	where, args := r.window(1)
-	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`select date_bin($%d::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
- `, len(args)+1)+usageTotals+` from usage_events where `+where+` group by bucket order by bucket`, append(args, stride)...)
+	query, args, err := bucketQuery(r, interval, stride, where, args)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -296,6 +303,23 @@ func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval stri
 		p.Bucket = p.Bucket.UTC()
 		return p, err
 	})
+}
+
+// bucketQuery selects the bucket column and its arguments. Calendar-day
+// buckets follow the business timezone, so a DST day is 23 or 25 hours;
+// rolling intervals keep the epoch-anchored UTC grid.
+func bucketQuery(r UsageRange, interval, stride, where string, args []any) (string, []any, error) {
+	if interval == "1d" {
+		zone := r.Timezone
+		if zone == "" {
+			zone = "UTC"
+		}
+		n := len(args) + 1
+		return fmt.Sprintf(`select date_trunc('day',occurred_at at time zone $%d) at time zone $%d as bucket,
+ `, n, n) + usageTotals + ` from usage_events where ` + where + ` group by bucket order by bucket`, append(args, zone), nil
+	}
+	return fmt.Sprintf(`select date_bin($%d::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
+ `, len(args)+1) + usageTotals + ` from usage_events where ` + where + ` group by bucket order by bucket`, append(args, stride), nil
 }
 
 func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) ([]UsageGroup, error) {
