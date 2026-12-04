@@ -501,6 +501,7 @@ async fn scan_stream_body(
                 observation.fail(ErrorClass::UpstreamStreamError);
             }
             observation.facts.usage = scanner.usage;
+            observation.facts.stream_events_seen |= scanner.saw_data;
             if scan.semantic || scan.overflow || within == available {
                 prefix.extend_from_slice(&forward[..forward_within]);
                 tail = (forward_within < forward.len()).then(|| {
@@ -549,6 +550,7 @@ async fn scan_stream_body(
                     observation.fail(ErrorClass::UpstreamStreamError);
                 }
                 observation.facts.usage = scanner.usage;
+                observation.facts.stream_events_seen |= scanner.saw_data;
             }
         }
     }

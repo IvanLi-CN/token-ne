@@ -102,6 +102,8 @@ impl<'a> Session<'a> {
                 ttft: None,
                 duration: Duration::ZERO,
                 usage: None,
+                usage_expected: false,
+                stream_events_seen: false,
                 conversion: None,
                 outcome: Outcome::Success,
                 error_class: None,

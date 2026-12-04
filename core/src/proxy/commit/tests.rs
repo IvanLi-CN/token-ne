@@ -1,6 +1,7 @@
 use super::body::observed_body;
 use super::usage::response_usage;
 use super::{ForwardingFacts, ForwardingObserver, Observation, Outcome, UsageTokens};
+use crate::config::ErrorClass;
 use crate::proxy::sse::{Mode, Scanner};
 use axum::body::{Body, Bytes};
 use futures_util::{StreamExt, stream};
@@ -237,6 +238,8 @@ fn test_facts() -> ForwardingFacts {
         ttft: None,
         duration: Duration::ZERO,
         usage: None,
+        usage_expected: false,
+        stream_events_seen: false,
         conversion: None,
         outcome: Outcome::Success,
         error_class: None,
@@ -246,6 +249,54 @@ fn test_facts() -> ForwardingFacts {
 }
 
 type Seen = Arc<Mutex<Option<(Outcome, Option<u64>)>>>;
+
+#[test]
+fn missing_expected_usage_marks_upstream_soft_error() {
+    let seen: Arc<Mutex<Option<(Outcome, Option<ErrorClass>, Option<String>)>>> =
+        Arc::new(Mutex::new(None));
+    let captured = seen.clone();
+    let mut observation = observation(&Arc::new(Mutex::new(None)));
+    observation.observer = Some(Arc::new(move |facts: &ForwardingFacts| {
+        *captured.lock().expect("observer lock") = Some((
+            facts.outcome,
+            facts.error_class.clone(),
+            facts.error_code.clone(),
+        ));
+    }));
+    observation.facts.usage_expected = true;
+    observation.facts.stream_events_seen = true;
+    drop(observation);
+
+    let (outcome, class, code) = seen.lock().expect("observer lock").clone().expect("facts");
+    assert_eq!(outcome, Outcome::UpstreamError);
+    assert_eq!(class, Some(ErrorClass::UpstreamSoftError));
+    assert_eq!(code.as_deref(), Some("usage_missing"));
+}
+
+#[test]
+fn missing_usage_without_expectation_stays_success() {
+    for (usage_expected, stream_events_seen, usage) in [
+        (false, true, None),
+        (true, false, None),
+        (true, true, Some(UsageTokens::default())),
+    ] {
+        let seen = Arc::new(Mutex::new(None));
+        let captured = seen.clone();
+        let mut observation = observation(&Arc::new(Mutex::new(None)));
+        observation.observer = Some(Arc::new(move |facts: &ForwardingFacts| {
+            *captured.lock().expect("observer lock") =
+                Some((facts.outcome, facts.error_class.clone()));
+        }));
+        observation.facts.usage_expected = usage_expected;
+        observation.facts.stream_events_seen = stream_events_seen;
+        observation.facts.usage = usage;
+        drop(observation);
+
+        let (outcome, class) = seen.lock().expect("observer lock").clone().expect("facts");
+        assert_eq!(outcome, Outcome::Success);
+        assert_eq!(class, None);
+    }
+}
 
 fn capture(seen: &Seen) -> ForwardingObserver {
     let seen = seen.clone();
@@ -328,6 +379,46 @@ async fn client_close_after_done_without_usage_is_a_completed_request() {
     .await;
     assert_eq!(outcome, Outcome::Success);
     assert_eq!(total, None);
+}
+
+#[tokio::test]
+async fn completed_stream_without_expected_usage_is_soft_error() {
+    let seen: Arc<Mutex<Option<(Outcome, Option<ErrorClass>, Option<String>)>>> =
+        Arc::new(Mutex::new(None));
+    let captured = seen.clone();
+    let mut observation = observation(&Arc::new(Mutex::new(None)));
+    observation.observer = Some(Arc::new(move |facts: &ForwardingFacts| {
+        *captured.lock().expect("observer lock") = Some((
+            facts.outcome,
+            facts.error_class.clone(),
+            facts.error_code.clone(),
+        ));
+    }));
+    observation.facts.usage_expected = true;
+    let upstream = Body::from_stream(stream::iter([
+        Ok::<Bytes, std::io::Error>(Bytes::from_static(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+        )),
+        Ok(Bytes::from_static(b"data: [DONE]\n\n")),
+    ]));
+    let mut data = observed_body(
+        upstream,
+        observation,
+        Some(Scanner::new(Mode::Chat)),
+        false,
+        None,
+        Arc::new(AtomicU64::new(0)),
+        0,
+        true,
+        None,
+    )
+    .into_data_stream();
+    while data.next().await.is_some() {}
+
+    let (outcome, class, code) = seen.lock().expect("observer lock").clone().expect("facts");
+    assert_eq!(outcome, Outcome::UpstreamError);
+    assert_eq!(class, Some(ErrorClass::UpstreamSoftError));
+    assert_eq!(code.as_deref(), Some("usage_missing"));
 }
 
 #[tokio::test]

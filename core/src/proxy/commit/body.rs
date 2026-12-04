@@ -371,6 +371,7 @@ pub(super) fn observed_body(
                             state.observation.fail(ErrorClass::UpstreamStreamError);
                         }
                         state.observation.facts.usage = scanner.usage;
+                        state.observation.facts.stream_events_seen |= scanner.saw_data;
                     }
                 }
                 Some(Err(error)) => {
@@ -400,6 +401,7 @@ pub(super) fn observed_body(
                                         state.observation.fail(ErrorClass::UpstreamStreamError);
                                     }
                                     state.observation.facts.usage = scanner.usage;
+                                    state.observation.facts.stream_events_seen |= scanner.saw_data;
                                 }
                             }
                             Ok(_) => {}

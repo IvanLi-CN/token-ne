@@ -38,6 +38,7 @@ impl ConvertedState {
                     observation.fail(ErrorClass::UpstreamStreamError);
                 }
                 observation.facts.usage = scanner.usage;
+                observation.facts.stream_events_seen |= scanner.saw_data;
             }
         }
         match self.transform.feed(bytes) {

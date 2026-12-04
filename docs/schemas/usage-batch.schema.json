@@ -129,6 +129,7 @@
             "idle_timeout",
             "upstream_http_error",
             "upstream_stream_error",
+            "upstream_soft_error",
             "local_validation_error",
             "client_disconnected",
             "aborted",

@@ -17,6 +17,7 @@ const errorSummaries: Record<string, string> = {
   idle_timeout: "等待上游数据超时。",
   upstream_http_error: "上游返回 HTTP 错误。",
   upstream_stream_error: "上游流传输失败。",
+  upstream_soft_error: "上游以 2xx 结束，但未返回请求的 usage。",
   local_validation_error: "控制面无法处理此请求。",
   client_disconnected: "客户端已断开。",
   aborted: "请求已中止。",
