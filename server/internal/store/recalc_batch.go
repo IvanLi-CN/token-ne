@@ -29,7 +29,7 @@ func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, batchID, actor, origin
 	}
 	ids := []string{}
 	if all {
-		rows, err := tx.Query(ctx, "select model_id from models order by model_id")
+		rows, err := tx.Query(ctx, "select model_id from models where archived_at is null order by model_id")
 		if err != nil {
 			return "", err
 		}
@@ -55,7 +55,7 @@ func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, batchID, actor, origin
 		if len(ids) == 0 {
 			return "", fmt.Errorf("%w: models is required when all_models is false", ErrTimelineInvalid)
 		}
-		rows, err := tx.Query(ctx, "select model_id from models where model_id=any($1::text[]) order by model_id", ids)
+		rows, err := tx.Query(ctx, "select model_id from models where model_id=any($1::text[]) and archived_at is null order by model_id", ids)
 		if err != nil {
 			return "", err
 		}
@@ -156,7 +156,7 @@ where b.origin='auto' and j.model_id=$1 and j.status='running'`, modelID).Scan(&
 			}
 		}
 		var version int64
-		if err := tx.QueryRow(ctx, "select pricing_version from models where model_id=$1", modelID).Scan(&version); err != nil {
+		if err := tx.QueryRow(ctx, "select pricing_version from models where model_id=$1 and archived_at is null", modelID).Scan(&version); err != nil {
 			return "", normalize(err)
 		}
 		if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,target_version,status)

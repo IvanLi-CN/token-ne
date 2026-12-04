@@ -190,18 +190,25 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 	return u, e
 }
 
-const keyColumns = "id::text,name,key_prefix,enabled,allowed_models,max_inflight,created_at,last_used_at,key_sha256"
+const keyColumns = "id::text,name,key_prefix,enabled,allowed_models,max_inflight,created_at,last_used_at,key_sha256,archived_at,archived_by,archive_reason"
 
 func scanKey(row pgx.Row) (Key, error) {
 	var k Key
-	e := row.Scan(&k.ID, &k.Name, &k.Prefix, &k.Enabled, &k.Allowed, &k.MaxInflight, &k.Created, &k.LastUsed, &k.Hash)
+	e := row.Scan(&k.ID, &k.Name, &k.Prefix, &k.Enabled, &k.Allowed, &k.MaxInflight, &k.Created, &k.LastUsed, &k.Hash,
+		&k.ArchivedAt, &k.ArchivedBy, &k.ArchiveReason)
 	return k, normalize(e)
 }
 func (s *Store) Key(ctx context.Context, id string) (Key, error) {
+	return scanKey(s.Pool.QueryRow(ctx, "select "+keyColumns+" from downstream_api_keys where id=$1 and archived_at is null", id))
+}
+
+// KeyIncludingArchived is the restore/purge diagnostic read. Default reads
+// never return an archived key.
+func (s *Store) KeyIncludingArchived(ctx context.Context, id string) (Key, error) {
 	return scanKey(s.Pool.QueryRow(ctx, "select "+keyColumns+" from downstream_api_keys where id=$1", id))
 }
 func (s *Store) Keys(ctx context.Context) ([]Key, error) {
-	rows, e := s.Pool.Query(ctx, "select "+keyColumns+" from downstream_api_keys order by created_at,id")
+	rows, e := s.Pool.Query(ctx, "select "+keyColumns+" from downstream_api_keys where archived_at is null order by created_at,id")
 	if e != nil {
 		return nil, e
 	}
@@ -219,7 +226,7 @@ func (s *Store) Keys(ctx context.Context) ([]Key, error) {
 func (s *Store) SaveKey(ctx context.Context, k Key, create bool, a Audit) (Key, error) {
 	plain := k.Plaintext
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
-		q := "update downstream_api_keys set name=$2,key_prefix=$3,enabled=$4,allowed_models=$5,max_inflight=$6,key_sha256=$7 where id=$1 returning "
+		q := "update downstream_api_keys set name=$2,key_prefix=$3,enabled=$4,allowed_models=$5,max_inflight=$6,key_sha256=$7 where id=$1 and archived_at is null returning "
 		if create {
 			q = "insert into downstream_api_keys(id,name,key_prefix,enabled,allowed_models,max_inflight,key_sha256) values($1,$2,$3,$4,$5,$6,$7) returning "
 		}

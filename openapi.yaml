@@ -10,7 +10,7 @@ info:
     下游 `/v1/*` 只承诺 OpenAI 风格端点；管理 API 使用会话 Cookie、同源校验和统一错误信封。
     内部核心控制协议见 `docs/protocol.md`。管理 API 始终使用当前契约，不按开发阶段切换响应形状；
     产品功能状态由 `GET /api/features` 管理。
-    4.0.0 把 `DELETE /api/upstreams/{id}` 改为可恢复的 Archive，新增显式 archive/restore/purge 动作、`state` 过滤与归档字段。
+    4.0.0 把 `DELETE /api/upstreams/{id}`、`DELETE /api/models/{model_id}` 与 `DELETE /api/downstream-keys/{key_id}` 改为可恢复的 Archive，新增显式 archive/restore/purge 动作、`state`/`include_archived` 过滤与归档字段。
     3.0.0 将出站代理 `inbound_port` 改为可空，并新增来源、来源状态、有效启用与运行态字段；这是不兼容的响应形状变更。
 servers:
   - url: http://127.0.0.1:8080
@@ -633,6 +633,14 @@ paths:
       operationId: getModel
       security:
         - cookieAuth: []
+      parameters:
+        - name: include_archived
+          in: query
+          required: false
+          description: 仅用于恢复/永久删除诊断；默认归档行返回 404。
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: 模型
@@ -689,13 +697,14 @@ paths:
           $ref: "#/components/responses/AdminConflict"
     delete:
       tags: [models]
-      summary: 删除全局模型
+      summary: 归档全局模型
+      description: 写入 archived_at/by/reason，保留 enabled、价格历史、usage 和绑定；可重复调用。
       operationId: deleteModel
       security:
         - cookieAuth: []
       responses:
         "204":
-          description: 已删除
+          description: 已归档
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -708,6 +717,106 @@ paths:
           $ref: "#/components/responses/AdminNotFound"
         "409":
           $ref: "#/components/responses/AdminConflict"
+
+  /api/models/{model_id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/ModelId"
+    post:
+      tags: [models]
+      summary: 归档全局模型
+      operationId: archiveModel
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveReason"
+      responses:
+        "204":
+          description: 已归档
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/models/{model_id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/ModelId"
+    post:
+      tags: [models]
+      summary: 恢复已归档的全局模型
+      operationId: restoreModel
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveReason"
+      responses:
+        "204":
+          description: 已恢复
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/models/{model_id}/purge:
+    parameters:
+      - $ref: "#/components/parameters/ModelId"
+    post:
+      tags: [models]
+      summary: 永久删除已归档的全局模型
+      description: 仅允许已归档模型；上游绑定、路由规则或价格覆盖存在时返回 409。价格历史、usage、审计和价格源同步标记保留。
+      operationId: purgeModel
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveReason"
+      responses:
+        "204":
+          description: 已永久删除
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
 
   /api/upstreams:
     get:
@@ -3050,6 +3159,37 @@ paths:
   /api/downstream-keys/{key_id}:
     parameters:
       - $ref: "#/components/parameters/KeyId"
+    get:
+      tags: [downstream-keys]
+      summary: 获取下游 Key
+      operationId: getDownstreamKey
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: include_archived
+          in: query
+          required: false
+          description: 仅用于恢复/永久删除诊断；默认归档行返回 404。
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DownstreamKey"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
     put:
       tags: [downstream-keys]
       summary: 更新下游 Key 元数据
@@ -3087,13 +3227,14 @@ paths:
           $ref: "#/components/responses/AdminValidationFailed"
     delete:
       tags: [downstream-keys]
-      summary: 删除下游 Key
+      summary: 归档下游 Key
+      description: 写入 archived_at/by/reason，保留 enabled、key_sha256 和会话亲和；可重复调用。
       operationId: deleteDownstreamKey
       security:
         - cookieAuth: []
       responses:
         "204":
-          description: 已删除
+          description: 已归档
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -3104,6 +3245,106 @@ paths:
           $ref: "#/components/responses/AdminStorageUnavailable"
         "404":
           $ref: "#/components/responses/AdminNotFound"
+
+  /api/downstream-keys/{key_id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/KeyId"
+    post:
+      tags: [downstream-keys]
+      summary: 归档下游 Key
+      operationId: archiveDownstreamKey
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveReason"
+      responses:
+        "204":
+          description: 已归档
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/downstream-keys/{key_id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/KeyId"
+    post:
+      tags: [downstream-keys]
+      summary: 恢复已归档的下游 Key
+      operationId: restoreDownstreamKey
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveReason"
+      responses:
+        "204":
+          description: 已恢复
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/downstream-keys/{key_id}/purge:
+    parameters:
+      - $ref: "#/components/parameters/KeyId"
+    post:
+      tags: [downstream-keys]
+      summary: 永久删除已归档的下游 Key
+      description: 仅允许已归档 Key；删除其会话亲和 epochs/fallbacks/bindings。usage 与审计保留。
+      operationId: purgeDownstreamKey
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveReason"
+      responses:
+        "204":
+          description: 已永久删除
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
 
   /api/downstream-keys/{key_id}/rotate:
     parameters:
@@ -4956,6 +5197,20 @@ components:
         updated_at:
           type: string
           format: date-time
+        archived_at:
+          type: [string, "null"]
+          format: date-time
+          description: 归档时间；null 表示 live。
+        archived_by:
+          type: [string, "null"]
+        archive_reason:
+          type: [string, "null"]
+    ArchiveReason:
+      type: object
+      properties:
+        reason:
+          type: [string, "null"]
+          description: 可选归档/恢复/永久删除原因，只写入审计。
     ModelCreate:
       type: object
       required: [model_id, enabled, billing]
@@ -6447,6 +6702,14 @@ components:
         last_used_at:
           type: [string, "null"]
           format: date-time
+        archived_at:
+          type: [string, "null"]
+          format: date-time
+          description: 归档时间；null 表示 live。
+        archived_by:
+          type: [string, "null"]
+        archive_reason:
+          type: [string, "null"]
     DownstreamKeyCreate:
       type: object
       required: [name, allowed_models]

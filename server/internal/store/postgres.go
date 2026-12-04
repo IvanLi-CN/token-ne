@@ -155,6 +155,7 @@ func (s *Store) mutateWithAudit(ctx context.Context, a *Audit, f func(pgx.Tx) er
 	}
 	return tx.Commit(ctx)
 }
+
 func (s *Store) RecordAudit(ctx context.Context, a Audit) error {
 	return s.mutate(ctx, a, func(pgx.Tx) error { return nil })
 }
@@ -168,7 +169,7 @@ func (s *Store) InvalidateSession(ctx context.Context, id string, a Audit) error
 	})
 }
 
-const modelColumns = "m.model_id,m.enabled,m.kind,to_char(m.shutdown_date,'YYYY-MM-DD'),r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,r.tiers::text,m.created_at,m.updated_at,r.source,r.source_id,r.locked,r.id::text,r.created_at"
+const modelColumns = "m.model_id,m.enabled,m.kind,to_char(m.shutdown_date,'YYYY-MM-DD'),r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,r.tiers::text,m.created_at,m.updated_at,r.source,r.source_id,r.locked,r.id::text,r.created_at,m.archived_at,m.archived_by,m.archive_reason"
 
 func scanModel(row pgx.Row) (Model, error) {
 	var m Model
@@ -178,14 +179,29 @@ func scanModel(row pgx.Row) (Model, error) {
 		&m.Billing.Input, &m.Billing.Cached, &m.Billing.CacheWrite, &m.Billing.AudioIn, &m.Billing.AudioOut, &m.Billing.Reasoning, &m.Billing.Output,
 		&m.Billing.ImageIn, &m.Billing.CachedImageIn, &m.Billing.ImageOut,
 		&tiers, &m.Created, &m.Updated,
-		&state.Source, &state.SourceID, &state.Locked, &state.PriceRevisionID, &state.RevisionCreatedAt)
+		&state.Source, &state.SourceID, &state.Locked, &state.PriceRevisionID, &state.RevisionCreatedAt,
+		&m.ArchivedAt, &m.ArchivedBy, &m.ArchiveReason)
 	m.Billing.Tiers = unmarshalTiers([]byte(tiers))
 	state.UpdatedAt = m.Updated
 	m.BillingState = &state
 	return m, normalize(e)
 }
 func (s *Store) Model(ctx context.Context, id string) (Model, error) {
-	m, e := scanModel(s.Pool.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", id))
+	return s.model(ctx, id, false)
+}
+
+// ModelIncludingArchived is the restore/purge diagnostic read. Default reads
+// never return an archived model.
+func (s *Store) ModelIncludingArchived(ctx context.Context, id string) (Model, error) {
+	return s.model(ctx, id, true)
+}
+
+func (s *Store) model(ctx context.Context, id string, includeArchived bool) (Model, error) {
+	query := "select " + modelColumns + " from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1"
+	if !includeArchived {
+		query += " and m.archived_at is null"
+	}
+	m, e := scanModel(s.Pool.QueryRow(ctx, query, id))
 	if e != nil {
 		return m, e
 	}
@@ -195,7 +211,7 @@ func (s *Store) Model(ctx context.Context, id string) (Model, error) {
 	return m, nil
 }
 func (s *Store) Models(ctx context.Context) ([]Model, error) {
-	rows, e := s.Pool.Query(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id order by m.model_id")
+	rows, e := s.Pool.Query(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.archived_at is null order by m.model_id")
 	if e != nil {
 		return nil, e
 	}

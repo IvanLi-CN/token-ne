@@ -65,6 +65,11 @@ type Model struct {
 	BillingState  *PriceRevisionState `json:"billing_state,omitempty"`
 	BillingLocked *bool               `json:"billing_locked,omitempty"`
 	ConfirmLocked *bool               `json:"confirm_locked,omitempty"`
+	// Archive keeps the model row and its price/usage facts recoverable.
+	// ArchivedAt is null for every live row.
+	ArchivedAt    *time.Time `json:"archived_at"`
+	ArchivedBy    *string    `json:"archived_by"`
+	ArchiveReason *string    `json:"archive_reason"`
 	// BillingProvided distinguishes a metadata-only PUT from a request that
 	// explicitly carried billing. It is never accepted from JSON.
 	BillingProvided *bool            `json:"-"`
@@ -195,6 +200,11 @@ type Key struct {
 	LastUsed    *time.Time `json:"last_used_at"`
 	Hash        []byte     `json:"-"`
 	Plaintext   string     `json:"plaintext_key,omitempty"`
+	// Archive keeps the key row, its hash and its affinity rows recoverable.
+	// ArchivedAt is null for every live row.
+	ArchivedAt    *time.Time `json:"archived_at"`
+	ArchivedBy    *string    `json:"archived_by"`
+	ArchiveReason *string    `json:"archive_reason"`
 }
 type SystemAPIKey struct {
 	ID        string     `json:"id"`
@@ -375,7 +385,11 @@ type Repository interface {
 	ConsumeAuthFlow(context.Context, string, time.Time) error
 	Models(context.Context) ([]Model, error)
 	Model(context.Context, string) (Model, error)
+	ModelIncludingArchived(context.Context, string) (Model, error)
 	SaveModel(context.Context, Model, bool, Audit) (Model, error)
+	ArchiveModel(context.Context, string, *string, Audit) (Model, error)
+	RestoreModel(context.Context, string, *string, Audit) (Model, error)
+	PurgeModel(context.Context, string, *string, Audit) error
 	Delete(context.Context, string, string, Audit) error
 	Upstreams(context.Context) ([]Upstream, error)
 	Upstream(context.Context, string) (Upstream, error)
@@ -388,7 +402,11 @@ type Repository interface {
 	SaveUpstream(context.Context, Upstream, bool, Audit) (Upstream, error)
 	Keys(context.Context) ([]Key, error)
 	Key(context.Context, string) (Key, error)
+	KeyIncludingArchived(context.Context, string) (Key, error)
 	SaveKey(context.Context, Key, bool, Audit) (Key, error)
+	ArchiveKey(context.Context, string, *string, Audit) (Key, error)
+	RestoreKey(context.Context, string, *string, Audit) (Key, error)
+	PurgeKey(context.Context, string, *string, Audit) error
 	Audits(context.Context, *Cursor, int) ([]Audit, error)
 	RecordAudit(context.Context, Audit) error
 	StreamUsageInjection(context.Context) (bool, error)

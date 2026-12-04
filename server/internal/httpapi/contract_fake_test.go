@@ -186,11 +186,21 @@ func (f *fakeRepo) InvalidateSession(_ context.Context, id string, a store.Audit
 func (f *fakeRepo) Models(context.Context) ([]store.Model, error) {
 	out := []store.Model{}
 	for _, m := range f.models {
+		if m.ArchivedAt != nil {
+			continue
+		}
 		out = append(out, m)
 	}
 	return out, nil
 }
 func (f *fakeRepo) Model(_ context.Context, id string) (store.Model, error) {
+	m, ok := f.models[id]
+	if !ok || m.ArchivedAt != nil {
+		return m, store.ErrNotFound
+	}
+	return m, nil
+}
+func (f *fakeRepo) ModelIncludingArchived(_ context.Context, id string) (store.Model, error) {
 	m, ok := f.models[id]
 	if !ok {
 		return m, store.ErrNotFound
@@ -201,10 +211,18 @@ func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a st
 	if f.saveModelErr != nil {
 		return m, f.saveModelErr
 	}
-	if _, ok := f.models[m.ID]; ok && create {
-		return m, store.ErrConflict
+	if existing, ok := f.models[m.ID]; ok {
+		if create {
+			if existing.ArchivedAt == nil {
+				return m, store.ErrConflict
+			}
+			m.Created = existing.Created
+			m.ArchivedAt, m.ArchivedBy, m.ArchiveReason = nil, nil, nil
+		}
 	}
-	m.Created = time.Now().UTC()
+	if m.Created.IsZero() {
+		m.Created = time.Now().UTC()
+	}
 	m.Updated = m.Created
 	if m.BillingState == nil {
 		m.BillingState = &store.PriceRevisionState{
@@ -216,6 +234,54 @@ func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a st
 	f.lastSavedModel = &m
 	f.audits = append(f.audits, a)
 	return m, nil
+}
+func (f *fakeRepo) ArchiveModel(_ context.Context, id string, reason *string, a store.Audit) (store.Model, error) {
+	if f.deleteErr != nil {
+		return store.Model{}, f.deleteErr
+	}
+	m, ok := f.models[id]
+	if !ok {
+		return m, store.ErrNotFound
+	}
+	if m.ArchivedAt == nil {
+		now := time.Now().UTC()
+		actor := a.Actor
+		m.ArchivedAt, m.ArchivedBy, m.ArchiveReason = &now, &actor, reason
+		f.models[id] = m
+	}
+	f.audits = append(f.audits, a)
+	return m, nil
+}
+func (f *fakeRepo) RestoreModel(_ context.Context, id string, _ *string, a store.Audit) (store.Model, error) {
+	if f.deleteErr != nil {
+		return store.Model{}, f.deleteErr
+	}
+	m, ok := f.models[id]
+	if !ok {
+		return m, store.ErrNotFound
+	}
+	if m.ArchivedAt == nil {
+		return m, store.ErrConflict
+	}
+	m.ArchivedAt, m.ArchivedBy, m.ArchiveReason = nil, nil, nil
+	f.models[id] = m
+	f.audits = append(f.audits, a)
+	return m, nil
+}
+func (f *fakeRepo) PurgeModel(_ context.Context, id string, _ *string, a store.Audit) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	m, ok := f.models[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if m.ArchivedAt == nil {
+		return store.ErrConflict
+	}
+	delete(f.models, id)
+	f.audits = append(f.audits, a)
+	return nil
 }
 func (f *fakeRepo) Upstreams(ctx context.Context) ([]store.Upstream, error) {
 	return f.UpstreamsByState(ctx, store.UpstreamStateActive)
@@ -405,12 +471,23 @@ func (f *fakeRepo) CapabilitiesRevisions(_ context.Context, ids []string) (map[s
 func (f *fakeRepo) Keys(context.Context) ([]store.Key, error) {
 	out := []store.Key{}
 	for _, k := range f.keys {
+		if k.ArchivedAt != nil {
+			continue
+		}
 		k.Plaintext = ""
 		out = append(out, k)
 	}
 	return out, nil
 }
 func (f *fakeRepo) Key(_ context.Context, id string) (store.Key, error) {
+	k, ok := f.keys[id]
+	if !ok || k.ArchivedAt != nil {
+		return k, store.ErrNotFound
+	}
+	k.Plaintext = ""
+	return k, nil
+}
+func (f *fakeRepo) KeyIncludingArchived(_ context.Context, id string) (store.Key, error) {
 	k, ok := f.keys[id]
 	if !ok {
 		return k, store.ErrNotFound
@@ -425,6 +502,56 @@ func (f *fakeRepo) SaveKey(_ context.Context, k store.Key, create bool, a store.
 	f.keys[k.ID] = k
 	f.audits = append(f.audits, a)
 	return k, nil
+}
+func (f *fakeRepo) ArchiveKey(_ context.Context, id string, reason *string, a store.Audit) (store.Key, error) {
+	if f.deleteErr != nil {
+		return store.Key{}, f.deleteErr
+	}
+	k, ok := f.keys[id]
+	if !ok {
+		return k, store.ErrNotFound
+	}
+	if k.ArchivedAt == nil {
+		now := time.Now().UTC()
+		actor := a.Actor
+		k.ArchivedAt, k.ArchivedBy, k.ArchiveReason = &now, &actor, reason
+		f.keys[id] = k
+	}
+	k.Plaintext = ""
+	f.audits = append(f.audits, a)
+	return k, nil
+}
+func (f *fakeRepo) RestoreKey(_ context.Context, id string, _ *string, a store.Audit) (store.Key, error) {
+	if f.deleteErr != nil {
+		return store.Key{}, f.deleteErr
+	}
+	k, ok := f.keys[id]
+	if !ok {
+		return k, store.ErrNotFound
+	}
+	if k.ArchivedAt == nil {
+		return k, store.ErrConflict
+	}
+	k.ArchivedAt, k.ArchivedBy, k.ArchiveReason = nil, nil, nil
+	k.Plaintext = ""
+	f.keys[id] = k
+	f.audits = append(f.audits, a)
+	return k, nil
+}
+func (f *fakeRepo) PurgeKey(_ context.Context, id string, _ *string, a store.Audit) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	k, ok := f.keys[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if k.ArchivedAt == nil {
+		return store.ErrConflict
+	}
+	delete(f.keys, id)
+	f.audits = append(f.audits, a)
+	return nil
 }
 func (f *fakeRepo) Delete(_ context.Context, kind, id string, a store.Audit) error {
 	if f.deleteErr != nil {

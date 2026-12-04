@@ -282,7 +282,7 @@ func segmentKey(seg TimelineSegment) string {
 
 func (s *Store) checkRecalcTarget(ctx context.Context, job RecalcJob) error {
 	var version int64
-	err := s.Pool.QueryRow(ctx, "select pricing_version from models where model_id=$1", job.ModelID).Scan(&version)
+	err := s.Pool.QueryRow(ctx, "select pricing_version from models where model_id=$1 and archived_at is null", job.ModelID).Scan(&version)
 	if errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
 		return s.finishRecalcJob(ctx, job, "superseded")
 	}
@@ -343,7 +343,7 @@ func (s *Store) finishRecalcJob(ctx context.Context, job RecalcJob, status strin
 	err := s.mutate(ctx, audit, func(tx pgx.Tx) error {
 		if status == "completed" {
 			var pricingVersion int64
-			if err := tx.QueryRow(ctx, `select pricing_version from models where model_id=$1 for update`, job.ModelID).Scan(&pricingVersion); err != nil {
+			if err := tx.QueryRow(ctx, `select pricing_version from models where model_id=$1 and archived_at is null for update`, job.ModelID).Scan(&pricingVersion); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errRecalcSuperseded
 				}
@@ -688,7 +688,7 @@ func (s *Store) writeRecalcSegmentTotals(ctx context.Context, job RecalcJob, ind
 		return errRecalcStopped
 	}
 	var pricingVersion int64
-	if err := tx.QueryRow(ctx, `select pricing_version from models where model_id=$1`, job.ModelID).Scan(&pricingVersion); err != nil {
+	if err := tx.QueryRow(ctx, `select pricing_version from models where model_id=$1 and archived_at is null`, job.ModelID).Scan(&pricingVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errRecalcSuperseded
 		}

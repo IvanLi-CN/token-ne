@@ -134,8 +134,17 @@ where t.model_id=$1 and t.upstream_id is not distinct from $2::uuid`, modelID, u
 	return t, nil
 }
 
-// PriceTimeline reads the current version of one model scope.
+// PriceTimeline reads the current version of one live model scope. Archived
+// models keep their timeline for history and revive, but default price reads
+// do not expose it.
 func (s *Store) PriceTimeline(ctx context.Context, modelID string, upstreamID *string) (PriceTimeline, error) {
+	var live bool
+	if err := s.Pool.QueryRow(ctx, "select exists(select 1 from models where model_id=$1 and archived_at is null)", modelID).Scan(&live); err != nil {
+		return PriceTimeline{}, normalize(err)
+	}
+	if !live {
+		return PriceTimeline{}, ErrNotFound
+	}
 	return readTimeline(ctx, s.Pool, modelID, upstreamID)
 }
 

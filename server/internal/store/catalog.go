@@ -458,22 +458,13 @@ select model_id from upstream_models where upstream_id=$1 and catalog_model_id=$
 	switch in.Mode {
 	case CatalogImportCreateModel:
 		var modelExists bool
-		if e = tx.QueryRow(ctx, "select exists(select 1 from models where model_id=$1)", in.ModelID).Scan(&modelExists); e != nil {
+		if e = tx.QueryRow(ctx, "select exists(select 1 from models where model_id=$1 and archived_at is null)", in.ModelID).Scan(&modelExists); e != nil {
 			return out, normalize(e)
 		}
 		if modelExists {
 			return out, ErrTargetModelExists
 		}
-		priceRevision, err := AppendGlobalRevision(ctx, tx, in.ModelID, Billing{}, "manual", nil, false)
-		if err != nil {
-			return out, err
-		}
-		if _, err = tx.Exec(ctx, `
-insert into models(model_id,enabled,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope)
-values($1,false,null,null,null,null,$2,'global')`, in.ModelID, priceRevision); err != nil {
-			return out, normalize(err)
-		}
-		if _, err := ensureTimelineForNewModel(ctx, tx, in.ModelID, priceRevision, time.Now().UTC(), Billing{}, false); err != nil {
+		if _, err := createModelRow(ctx, tx, Model{ID: in.ModelID, Enabled: false, Kind: "chat"}, Billing{}, "manual", nil, false, time.Now().UTC()); err != nil {
 			return out, err
 		}
 		if err := insertCatalogCapability(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); err != nil {
@@ -483,7 +474,7 @@ values($1,false,null,null,null,null,$2,'global')`, in.ModelID, priceRevision); e
 
 	case CatalogImportBindExisting:
 		var modelExists bool
-		if e = tx.QueryRow(ctx, "select exists(select 1 from models where model_id=$1)", in.ModelID).Scan(&modelExists); e != nil {
+		if e = tx.QueryRow(ctx, "select exists(select 1 from models where model_id=$1 and archived_at is null)", in.ModelID).Scan(&modelExists); e != nil {
 			return out, normalize(e)
 		}
 		if !modelExists {

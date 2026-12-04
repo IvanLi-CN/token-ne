@@ -1,0 +1,137 @@
+package cores
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/google/uuid"
+)
+
+// TestSnapshotExcludesArchivedModelsAndKeysIntegration proves the published
+// configuration never exposes an archived model, key or route target, while the
+// live rows stay in the snapshot.
+func TestSnapshotExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	repo, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(repo.Close)
+
+	suffix := uuid.NewString()[:8]
+	instance, versionID := uuid.NewString(), uuid.NewString()
+	activeModel, archivedModel := "snap-active-"+suffix, "snap-archived-"+suffix
+	activeKey, archivedKey := uuid.NewString(), uuid.NewString()
+	activeRoute, archivedRoute := uuid.NewString(), uuid.NewString()
+	audit := func(action, kind, id string) store.Audit {
+		return store.Audit{Actor: "tester", Action: action, TargetType: kind, TargetID: &id, Payload: []byte(`{}`)}
+	}
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		for _, step := range []struct {
+			sql  string
+			args []any
+		}{
+			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel, activeKey, archivedKey, activeRoute, archivedRoute}}},
+			{"delete from model_route_rules where id=any($1::text[]::uuid[])", []any{[]string{activeRoute, archivedRoute}}},
+			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from downstream_api_keys where id=any($1::text[]::uuid[])", []any{[]string{activeKey, archivedKey}}},
+			{"delete from system_state where key in ('core_config_generation','core_config_generation:'||$1)", []any{instance}},
+			{"delete from core_instances where id=$1", []any{instance}},
+			{"delete from core_versions where id=$1", []any{versionID}},
+		} {
+			if _, err := repo.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
+				t.Logf("cleanup %q: %v", step.sql, err)
+			}
+		}
+	})
+
+	if _, err := repo.Pool.Exec(ctx, `insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max)
+values($1,$2,'image',1,2,2)`, versionID, "snap-"+suffix); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Pool.Exec(ctx, `insert into core_instances(id,version_id,container_name,address,state,control_status)
+values($1,$2,$3,'snap:8080','running',$4::jsonb)`, instance, versionID, "snap-"+suffix,
+		`{"features":["model_name_routing"]}`); err != nil {
+		t.Fatal(err)
+	}
+
+	input, output := 1.0, 2.0
+	billing := store.Billing{Input: &input, Output: &output}
+	for _, id := range []string{activeModel, archivedModel} {
+		if _, err := repo.SaveModel(ctx, store.Model{ID: id, Enabled: true, Kind: "chat", Billing: billing}, true, audit("model.create", "model", id)); err != nil {
+			t.Fatalf("create model %s: %v", id, err)
+		}
+	}
+	for _, id := range []string{activeKey, archivedKey} {
+		hash := make([]byte, 32)
+		copy(hash, uuid.NewString())
+		if _, err := repo.SaveKey(ctx, store.Key{ID: id, Name: "snap-key", Prefix: "tn-", Enabled: true, Allowed: []string{"*"}, MaxInflight: 64, Hash: hash}, true, audit("downstream_key.create", "downstream_key", id)); err != nil {
+			t.Fatalf("create key %s: %v", id, err)
+		}
+	}
+	if _, err := repo.SaveRoute(ctx, store.ModelRoute{ID: activeRoute, Pattern: "snap-active-alias-" + suffix, MatchType: "exact", TargetModelID: activeModel, Enabled: true}, true, audit("model_route.create", "model_route", activeRoute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveRoute(ctx, store.ModelRoute{ID: archivedRoute, Pattern: "snap-archived-alias-" + suffix, MatchType: "exact", TargetModelID: archivedModel, Enabled: true}, true, audit("model_route.create", "model_route", archivedRoute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ArchiveModel(ctx, archivedModel, nil, audit("model.archive", "model", archivedModel)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ArchiveKey(ctx, archivedKey, nil, audit("downstream_key.archive", "downstream_key", archivedKey)); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := (&Snapshots{DB: repo.Pool, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080"}).Build(ctx, instance, false)
+	if err != nil {
+		t.Fatalf("build snapshot: %v", err)
+	}
+	var body struct {
+		Models []struct {
+			ModelID string `json:"model_id"`
+		} `json:"models"`
+		Keys []struct {
+			ID string `json:"id"`
+		} `json:"downstream_keys"`
+		Routes []struct {
+			TargetModelID string `json:"target_model_id"`
+		} `json:"model_routes"`
+	}
+	if err := json.Unmarshal(snapshot.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	models := map[string]bool{}
+	for _, m := range body.Models {
+		models[m.ModelID] = true
+	}
+	if !models[activeModel] || models[archivedModel] {
+		t.Fatalf("snapshot models = %v, want only %s", models, activeModel)
+	}
+	keys := map[string]bool{}
+	for _, k := range body.Keys {
+		keys[k.ID] = true
+	}
+	if !keys[activeKey] || keys[archivedKey] {
+		t.Fatalf("snapshot keys = %v, want only %s", keys, activeKey)
+	}
+	targets := map[string]bool{}
+	for _, r := range body.Routes {
+		targets[r.TargetModelID] = true
+	}
+	if !targets[activeModel] || targets[archivedModel] {
+		t.Fatalf("snapshot route targets = %v, want only %s", targets, activeModel)
+	}
+}

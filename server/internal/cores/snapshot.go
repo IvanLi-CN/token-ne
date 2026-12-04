@@ -307,6 +307,7 @@ func (s *Snapshots) modelRoutes(ctx context.Context, tx pgx.Tx) ([]routeRule, er
 	rows, e := tx.Query(ctx, `select id::text,pattern,match_type,target_model_id,upstream_id::text,position,enabled,description
 from model_route_rules r
 where enabled and (upstream_id is null or exists(select 1 from upstreams u where u.id=r.upstream_id and u.archived_at is null))
+  and exists(select 1 from models m where m.model_id=r.target_model_id and m.archived_at is null)
 order by (upstream_id is null),upstream_id,position`)
 	if e != nil {
 		return nil, e

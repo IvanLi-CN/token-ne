@@ -267,7 +267,7 @@ const usagePriceQuery = `select coalesce((
         from price_timelines t where t.model_id=m.model_id and t.upstream_id is not null
       ) x),'{}'::jsonb)))
   from (
-    select m.model_id,m.billing_revision_id from models m
+    select m.model_id,m.billing_revision_id from models m where m.archived_at is null
     union all
     select t.model_id,(
       select s.price_revision_id from price_timeline_segments s
@@ -283,7 +283,7 @@ const usagePriceQuery = `select coalesce((
 
 const usageReferenceQuery = `select
  array(select event_id::text from usage_events where event_id=any($1::text[]::uuid[])),
- array(select id::text from downstream_api_keys where id=any($2::text[]::uuid[])),
+ array(select id::text from downstream_api_keys where id=any($2::text[]::uuid[]) and archived_at is null),
  coalesce((select jsonb_object_agg(id::text,name) from upstreams where id=any($3::text[]::uuid[])), '{}'),
  array(select version from core_versions where version=any($4::text[]))`
 

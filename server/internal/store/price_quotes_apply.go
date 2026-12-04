@@ -260,7 +260,7 @@ func mergePreservingBilling(current Billing, proposed Billing) Billing {
 
 func lockModel(ctx context.Context, tx pgx.Tx, modelID string) error {
 	var one int
-	err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", modelID).Scan(&one)
+	err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 and archived_at is null for update", modelID).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrQuoteNotApplicable
 	}
@@ -555,6 +555,7 @@ select m.model_id,r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::floa
        m.billing_revision_id::text,m.updated_at,r.locked,
        (select current_version from price_timelines t where t.model_id=m.model_id and t.upstream_id is null)
 from models m join price_revisions r on r.id=m.billing_revision_id
+where m.archived_at is null
 order by m.model_id`)
 	if err != nil {
 		return nil, normalize(err)
@@ -597,6 +598,7 @@ select um.model_id,um.upstream_id::text,um.upstream_model_id,um.catalog_model_id
        (select current_version from price_timelines t where t.model_id=um.model_id and t.upstream_id=um.upstream_id)
 from upstream_models um
 left join model_prices mp on mp.model_id=um.model_id and mp.upstream_id=um.upstream_id
+where exists(select 1 from models m where m.model_id=um.model_id and m.archived_at is null)
 order by um.model_id,um.upstream_id`)
 	if err != nil {
 		return nil, normalize(err)
@@ -656,6 +658,7 @@ from model_prices mp
 where not exists (
   select 1 from upstream_models um where um.model_id=mp.model_id and um.upstream_id=mp.upstream_id
 )
+and exists(select 1 from models m where m.model_id=mp.model_id and m.archived_at is null)
 order by mp.model_id,mp.upstream_id`)
 	if err != nil {
 		return nil, normalize(err)
