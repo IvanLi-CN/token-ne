@@ -42,9 +42,9 @@ type Runtime struct {
 	CurrentVersion        string
 	CurrentCommit         string
 	// Egress reconciles the stored egress proxy profiles against the Xray
-	// singleton. Nil disables the step: a deployment without the egress overlay
-	// must start normally with no Xray, so the wiring leaves this nil until a
-	// client is actually available.
+	// singleton. Nil disables the step: a deployment without the egress
+	// capability must start normally with no Xray, so the wiring leaves this nil
+	// until a client is actually available.
 	Egress EgressReconciler
 	// EgressInterval is the reconcile period; zero uses the contract default.
 	EgressInterval time.Duration
