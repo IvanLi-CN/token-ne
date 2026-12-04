@@ -510,15 +510,27 @@ function zoneOffsetMs(zone: string, at: number): number {
   return sign * (Number(match[2]) * 60 + Number(match[3])) * 60_000;
 }
 
-/** Start of the local day containing `at`, settled on the offset at the boundary. */
+/** Start of the local day containing `at`, pinned to its wall-clock date. */
 function zoneDayStart(zone: string, at: number): number {
-  let offset = zoneOffsetMs(zone, at);
-  let start = Math.floor((at + offset) / DAY) * DAY - offset;
+  // Flooring the timestamp with a guessed offset can land on a neighbouring
+  // day when the offset changes near midnight, so pin the wall-clock date.
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(at));
+  const wall = new Map(parts.map((item) => [item.type, item.value]));
+  const wallMidnight = Date.UTC(
+    Number(wall.get("year")),
+    Number(wall.get("month")) - 1,
+    Number(wall.get("day")),
+  );
+  let start = wallMidnight - zoneOffsetMs(zone, at);
   for (let pass = 0; pass < 3; pass += 1) {
-    const boundary = zoneOffsetMs(zone, start);
-    if (boundary === offset) break;
-    offset = boundary;
-    start = Math.floor((at + offset) / DAY) * DAY - offset;
+    const next = wallMidnight - zoneOffsetMs(zone, start);
+    if (next === start) break;
+    start = next;
   }
   return start;
 }

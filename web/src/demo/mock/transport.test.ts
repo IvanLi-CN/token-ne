@@ -135,6 +135,9 @@ describe("demo mock transport", () => {
         body: JSON.stringify(body),
       });
     const before = await (await fetch("/api/settings/general")).json();
+    // A blank name normalizes to UTC, the same as the API.
+    const blank = await put({ timezone: "" });
+    const blankPayload = await blank.json();
     const saved = await put({ timezone: "Asia/Tokyo" });
     const payload = await saved.json();
     const reloaded = await (await fetch("/api/settings/general")).json();
@@ -142,10 +145,16 @@ describe("demo mock transport", () => {
     const invalid = await put({ timezone: "Mars/Olympus" });
     const offset = await put({ timezone: "+05:30" });
     const invalidPayload = await invalid.json();
+    const afterFailures = await (await fetch("/api/settings/general")).json();
     restore();
     expect(before).toEqual({
       timezone: "Asia/Shanghai",
       effective_source: { timezone: "environment" },
+    });
+    expect(blank.status).toBe(200);
+    expect(blankPayload).toEqual({
+      timezone: "UTC",
+      effective_source: { timezone: "database" },
     });
     expect(saved.status).toBe(200);
     expect(payload).toEqual({
@@ -160,6 +169,8 @@ describe("demo mock transport", () => {
     expect(invalidPayload.error.details).toEqual([
       { path: "timezone", reason: "must be an IANA timezone region name" },
     ]);
+    // A rejected save must leave the stored zone untouched.
+    expect(afterFailures).toEqual(payload);
     expect(state.mutations[0]).toMatchObject({
       method: "PUT",
       path: "/api/settings/general",

@@ -8,7 +8,7 @@ import {
   revokeSystemAPIKey,
   setFeature,
 } from "./mutations";
-import { bodyString, failure, json, notFound, type Route } from "./transport-http";
+import { failure, json, notFound, type Route } from "./transport-http";
 
 export const authRoutes: Route[] = [
   {
@@ -79,7 +79,8 @@ export const authRoutes: Route[] = [
     method: "PUT",
     pattern: /^\/settings\/general$/,
     handler: (state, call) => {
-      const result = applyGeneralSettings(state, bodyString(call.body, "timezone"));
+      const body = (call.body ?? {}) as { timezone?: unknown };
+      const result = applyGeneralSettings(state, body.timezone);
       if (result.reason) {
         return failure(422, "validation_failed", "invalid general settings", [
           {

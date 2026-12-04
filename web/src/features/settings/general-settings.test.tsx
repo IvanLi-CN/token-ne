@@ -69,6 +69,19 @@ describe("general settings", () => {
     fireEvent.click(picker);
     expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
     expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
+
+    // Closing with the chevron drops the typed filter.
+    fireEvent.change(picker, { target: { value: "Asia" } });
+    // The open popover marks the trigger button aria-hidden, so query the DOM.
+    const chevron = document.querySelector(".search-select-chevron");
+    if (!(chevron instanceof HTMLButtonElement)) throw new Error("chevron missing");
+    fireEvent.pointerDown(chevron, { pointerId: 1, pointerType: "mouse", button: 0 });
+    fireEvent.pointerUp(chevron, { pointerId: 1, pointerType: "mouse", button: 0 });
+    expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+
+    // Escape closes and restores the value too.
+    fireEvent.click(picker);
     fireEvent.keyDown(picker, { key: "Escape" });
     expect(picker.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("listbox")).toBeNull();

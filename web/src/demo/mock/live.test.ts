@@ -116,6 +116,30 @@ describe("demo live channel", () => {
     });
   });
 
+  it("keeps the 25-hour day after a DST end", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-02T12:00:00Z"));
+    const runtime = createDemoRuntime("live", "active");
+    runtime.state.generalSettings = {
+      timezone: "America/New_York",
+      effective_source: { timezone: "database" },
+    };
+    const { frames, handle } = collect(runtime, [
+      { name: "live.summary", params: { range: "yesterday" } },
+    ]);
+    vi.advanceTimersByTime(50);
+    const summary = frames.find((frame) => frame.topic === "live.summary")?.payload as {
+      window: { from: string; to: string };
+    };
+    handle.close();
+    // Nov 1 2026 is 25 hours long; guessing the offset from the 2nd would
+    // collapse the window to a single hour.
+    expect(summary.window).toEqual({
+      from: "2026-11-01T04:00:00.000Z",
+      to: "2026-11-02T05:00:00.000Z",
+    });
+  });
+
   it("fails closed for topics the preset does not cover", () => {
     vi.useFakeTimers();
     const runtime = createDemoRuntime("live", "topic-unavailable");

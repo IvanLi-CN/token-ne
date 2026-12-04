@@ -223,7 +223,7 @@
 
 ## 组件
 
-- 交互组件基于现成 UI primitive（Radix、React Aria）实现，不手写键盘导航、焦点管理与 ARIA 状态；可搜索单选用 React Aria 的 ComboBox，普通单选用 Radix Select。
+- 新增交互组件基于现成 UI primitive（Radix、React Aria）实现，不手写键盘导航、焦点管理与 ARIA 状态；可搜索单选用 React Aria 的 ComboBox，普通单选用 Radix Select。既有 `MultiSelect` 尚未迁移，不作为新组件的范式。
 - AppShell：顶部 command bar、内容区、状态 footer；主导航顺序稳定。
 - Button：`icon` 变体只用于无文字按钮，必须同时提供 `aria-label`，外形为正圆；`ghost` 只用于表格或行内的紧凑图标操作。
 - MorphPanel：摘要态与展开态共用语义和焦点；支持键盘展开/关闭、`aria-expanded`/`aria-controls`。

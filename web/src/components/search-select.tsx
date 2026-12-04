@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from "lucide-react";
-import { type RefObject, useContext, useRef } from "react";
+import { type RefObject, useContext, useEffect, useRef } from "react";
 import {
   Button as AriaButton,
   ComboBox,
@@ -83,6 +83,12 @@ function ComboBoxField({
   emptyText: string;
 }) {
   const state = useContext(ComboBoxStateContext);
+  const isOpen = state?.isOpen ?? false;
+  useEffect(() => {
+    // A chevron press closes without committing, so drop the typed filter and
+    // show the value that is actually selected.
+    if (state && !isOpen) state.revert();
+  }, [state, isOpen]);
   return (
     <>
       <Input

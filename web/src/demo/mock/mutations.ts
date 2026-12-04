@@ -821,8 +821,9 @@ export function applyGeneralSettings(
   state: DemoState,
   raw: unknown,
 ): { reason?: "required" | "invalid" } {
-  const name = typeof raw === "string" ? raw.trim() : "";
-  if (!name) return { reason: "required" };
+  // The API treats a missing field as required and a blank string as UTC.
+  if (typeof raw !== "string") return { reason: "required" };
+  const name = raw.trim() === "" ? "UTC" : raw.trim();
   // Intl also accepts numeric offsets such as `+05:30`; the API only takes IANA
   // region names, so reject those here instead of answering 200.
   if (/^[+-]/.test(name)) return { reason: "invalid" };
