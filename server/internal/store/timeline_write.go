@@ -132,6 +132,8 @@ on conflict (model_id,upstream_id) do update set
 // SavePriceTimeline replaces the editable part of a timeline. It refuses to
 // rewrite segments that ended before now, and requires confirm when a locked
 // price is changed.
+//
+//nolint:gocognit // timeline publication keeps version, lock, history, and recalc decisions atomic.
 func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamID *string, expectedVersion int64, in []TimelineSegmentInput, reason string, confirm bool, confirmHistory bool, a Audit) (PriceTimeline, error) {
 	var out PriceTimeline
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {

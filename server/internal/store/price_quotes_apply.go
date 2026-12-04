@@ -49,6 +49,7 @@ func (s *Store) ApplyPriceSyncRun(ctx context.Context, runID string, in PriceSyn
 	return run, nil
 }
 
+//nolint:gocognit // quote application must keep validation, revision writes, and audit in one transaction.
 func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApplyInput) (PriceSyncRun, []string, error) {
 	var empty []string
 	run, err := scanPriceRun(tx.QueryRow(ctx, "select "+priceRunColumns+" from price_sync_runs where id=$1 for update", runID))
@@ -275,6 +276,7 @@ func lockCapability(ctx context.Context, tx pgx.Tx, modelID, upstreamID string) 
 	return normalize(err)
 }
 
+//nolint:gocognit // legacy compatibility, scope lookup, and lock checks share one transaction.
 func readTargetRevision(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string) (priceCurrent, error) {
 	var c priceCurrent
 	var err error

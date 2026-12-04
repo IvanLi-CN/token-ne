@@ -29,6 +29,44 @@ import {
 } from "./timeline-model";
 import { TimelineStrip } from "./timeline-strip";
 
+function clampDraftStart({
+  value,
+  segments,
+  selected,
+  now,
+  historyMode,
+}: {
+  value: string;
+  segments: DraftSegment[];
+  selected: number;
+  now: number;
+  historyMode: boolean;
+}): string | null {
+  const raw = ms(value);
+  if (raw === null) return null;
+  const current = isCurrentIndex(segments, selected, now);
+  const previousStart = selected > 0 ? ms(segments[selected - 1].valid_from) : null;
+  const followingStart =
+    selected + 1 < segments.length ? ms(segments[selected + 1].valid_from) : null;
+  const min = Math.max(
+    historyMode ? now - MAX_VIEW : current ? now - 5 * MIN : now,
+    previousStart === null ? Number.NEGATIVE_INFINITY : previousStart + HOUR,
+  );
+  const max = Math.min(
+    now + MAX_VIEW,
+    followingStart === null ? Number.POSITIVE_INFINITY : followingStart - HOUR,
+  );
+  if (max <= min) return null;
+  const snapped = snapLocalHour(raw);
+  const minHour = snapLocalHour(min);
+  const maxHour = snapLocalHour(max);
+  const lower = minHour < min ? minHour + HOUR : minHour;
+  const upper = maxHour > max ? maxHour - HOUR : maxHour;
+  if (upper < lower) return null;
+  return iso(Math.min(Math.max(snapped, lower), upper));
+}
+
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: the drawer owns one draft state machine and its confirmation paths.
 export function PriceTimelineDrawer({
   modelId,
   upstreamId,
@@ -245,29 +283,15 @@ export function PriceTimelineDrawer({
     if (selected === null) return;
     let normalized = patch;
     if (patch.valid_from !== undefined) {
-      const raw = ms(patch.valid_from);
-      if (raw === null) return;
-      const current = isCurrentIndex(segments, selected, now);
-      const previousStart = selected > 0 ? ms(segments[selected - 1].valid_from) : null;
-      const followingStart =
-        selected + 1 < segments.length ? ms(segments[selected + 1].valid_from) : null;
-      const min = Math.max(
-        historyMode ? now - MAX_VIEW : current ? now - 5 * MIN : now,
-        previousStart === null ? Number.NEGATIVE_INFINITY : previousStart + HOUR,
-      );
-      const max = Math.min(
-        now + MAX_VIEW,
-        followingStart === null ? Number.POSITIVE_INFINITY : followingStart - HOUR,
-      );
-      if (max <= min) return;
-      const snapped = snapLocalHour(raw);
-      const minHour = snapLocalHour(min);
-      const maxHour = snapLocalHour(max);
-      const lower = minHour < min ? minHour + HOUR : minHour;
-      const upper = maxHour > max ? maxHour - HOUR : maxHour;
-      if (upper < lower) return;
-      const clamped = Math.min(Math.max(snapped, lower), upper);
-      normalized = { ...patch, valid_from: iso(clamped) };
+      const validFrom = clampDraftStart({
+        value: patch.valid_from,
+        segments,
+        selected,
+        now,
+        historyMode,
+      });
+      if (validFrom === null) return;
+      normalized = { ...patch, valid_from: validFrom };
     }
     const next = segments.map(cloneSegment);
     const uid = next[selected].uid;
