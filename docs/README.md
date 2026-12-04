@@ -17,6 +17,7 @@
 - [产品版本发布 Spec](./specs/product-version-release/SPEC.md)：target-only 手动发布、统一版本、不可变身份、latest 部署通道、同版本 core 自动部署和恢复边界。
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
 - [模型与上游管理 Spec](./specs/model-upstream-management/SPEC.md)：上游模型目录、目录绑定、上游承接策略、模型名称路由、价格档案和第三方价格同步边界。
+- [模型归属更正 Spec](./specs/model-attribution-correction/SPEC.md)：历史用量记录的系统模型归属更正、单表 JSONB 审计与整批撤销。
 - [价格时间轴与历史费用重算 Spec](./specs/price-timeline/SPEC.md)：每个模型与上游覆盖的价格区段、事件时点计价、异步重算批次与逐区段结果。
 - [上游出站代理 Spec](./specs/egress-proxy/SPEC.md)：Xray 单例、内部 SOCKS5 端点、staged 交换、核心能力门禁与用量归属。
 - [代理订阅与批量导入 Spec](./specs/proxy-subscription/SPEC.md)：XP 三种订阅格式、批量节点、UTC cron 刷新、单一频率入口、延迟端口分配、XHTTP/XMUX 与 `系统 -> 代理`。
@@ -71,4 +72,5 @@
 - [ADR 0032：OMP 会话头作为会话亲和最后回退](./adr/0032-omp-session-header-affinity.md)
 - [ADR 0033：功能生命周期、类型化控件与实验性开关](./adr/0033-feature-lifecycle-and-typed-controls.md)
 - [ADR 0034：价格重算用修订比对判定陈旧，不引入逐行价格版本](./adr/0034-price-revision-comparison.md)
-- [ADR 0035：业务时区——KPI 日界、计划任务与进程时区](./adr/0035-business-timezone.md)
+- [ADR 0035：模型归属更正原地改写事件并保留单表审计](./adr/0035-audited-model-attribution-correction.md)
+- [ADR 0036：业务时区——KPI 日界、计划任务与进程时区](./adr/0036-business-timezone.md)

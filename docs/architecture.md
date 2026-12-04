@@ -1488,7 +1488,7 @@ create unique index status_rewrite_policies_one_active
 - `downstream_api_keys` 只存哈希和前缀，不允许恢复明文。
 - `core_versions.image_ref` 是控制面按核心镜像仓库推导并保存的展示值；登记版本只接收版本、可选 digest 和协议/schema 范围。
 - 上游密钥加密字段不参与全文索引、日志或调试导出。
-- 时间字段统一 `timestamptz`，写入 UTC；时间戳按浏览器时区展示，日界与 cron 挂钟按部署业务时区（见 ADR 0035）。
+- 时间字段统一 `timestamptz`，写入 UTC；时间戳按浏览器时区展示，日界与 cron 挂钟按部署业务时区（见 ADR 0036）。
 
 ### 保留策略
 
