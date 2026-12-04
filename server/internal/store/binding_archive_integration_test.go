@@ -320,3 +320,193 @@ where upstream_id=$1 and model_id=$2`, upstreamID, modelA); err != nil {
 		t.Fatalf("create_model revived binding = %q enabled=%v archived=%v catalog=%v", name, enabled, archived, catalog)
 	}
 }
+
+// TestUpstreamBindingsRequireLiveModelsIntegration proves an editor save cannot
+// revive or create a binding for an archived model, while a live model still
+// saves normally and the failed transaction leaves existing bindings untouched.
+func TestUpstreamBindingsRequireLiveModelsIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	upstreamID := addUpstream(t, ctx, s, "bind-live-up-"+suffix)
+	liveModel, archivedModel := "bind-live-"+suffix, "bind-archived-"+suffix
+	models := []string{liveModel, archivedModel}
+	for _, id := range models {
+		testModel(t, ctx, s, id, Billing{})
+	}
+	bindingTestCleanup(t, ctx, s, upstreamID, models)
+	audit := func(action, target string) Audit {
+		return Audit{Actor: "tester", Action: action, TargetID: &target, Payload: []byte(`{}`)}
+	}
+	save := func(caps []Capability) error {
+		in, err := s.Upstream(ctx, upstreamID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revisions, err := s.CapabilitiesRevisions(ctx, []string{upstreamID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Models = caps
+		_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit("upstream.update", upstreamID))
+		return err
+	}
+
+	if err := save([]Capability{
+		{UpstreamModelID: "live-name", ModelID: liveModel, Enabled: true},
+		{UpstreamModelID: "archived-name", ModelID: archivedModel, Enabled: true},
+	}); err != nil {
+		t.Fatalf("initial live save: %v", err)
+	}
+	// Remove archivedModel's binding, then archive the model. Re-adding the
+	// tombstone is a revive and must require a live model.
+	if err := save([]Capability{{UpstreamModelID: "live-name", ModelID: liveModel, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ArchiveModel(ctx, archivedModel, nil, audit("model.archive", archivedModel)); err != nil {
+		t.Fatal(err)
+	}
+	err := save([]Capability{
+		{UpstreamModelID: "live-name", ModelID: liveModel, Enabled: true},
+		{UpstreamModelID: "archived-name", ModelID: archivedModel, Enabled: true},
+	})
+	var field *FieldError
+	if !errors.Is(err, ErrConflict) || !errors.As(err, &field) || field.Path != "models" {
+		t.Fatalf("archived model save = %v, want models conflict", err)
+	}
+	var liveBindings int
+	if err := s.Pool.QueryRow(ctx, `
+select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and archived_at is null`,
+		upstreamID, archivedModel).Scan(&liveBindings); err != nil {
+		t.Fatal(err)
+	}
+	if liveBindings != 0 {
+		t.Fatalf("archived model gained %d live bindings", liveBindings)
+	}
+	var tombstones int
+	if err := s.Pool.QueryRow(ctx, `
+select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and archived_at is not null`,
+		upstreamID, archivedModel).Scan(&tombstones); err != nil {
+		t.Fatal(err)
+	}
+	if tombstones != 1 {
+		t.Fatalf("archived model tombstones = %d, want 1", tombstones)
+	}
+	name, enabled, archived, _, _, _ := bindingRow(t, ctx, s, upstreamID, liveModel)
+	if archived != nil || name != "live-name" || !enabled {
+		t.Fatalf("failed save changed the live binding: %q enabled=%v archived=%v", name, enabled, archived)
+	}
+
+	// An already-live binding survives its model being archived and can still
+	// be edited, because the editor is not creating or reviving anything.
+	if _, err := s.ArchiveModel(ctx, liveModel, nil, audit("model.archive", liveModel)); err != nil {
+		t.Fatal(err)
+	}
+	if err := save([]Capability{{UpstreamModelID: "live-still", ModelID: liveModel, Enabled: true}}); err != nil {
+		t.Fatalf("existing binding on an archived model: %v", err)
+	}
+	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, liveModel); archived != nil || name != "live-still" {
+		t.Fatalf("existing binding did not save normally: %q archived=%v", name, archived)
+	}
+
+	if _, err := s.ArchiveUpstream(ctx, upstreamID, nil, audit("upstream.archive", upstreamID)); err != nil {
+		t.Fatal(err)
+	}
+	in, err := s.UpstreamIncludingArchived(ctx, upstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisions, err := s.CapabilitiesRevisions(ctx, []string{upstreamID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Models = []Capability{{UpstreamModelID: "live-still", ModelID: liveModel, Enabled: true}}
+	_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit("upstream.update", upstreamID))
+	field = nil
+	if !errors.Is(err, ErrConflict) || !errors.As(err, &field) || field.Path != "upstream" {
+		t.Fatalf("archived upstream save = %v, want upstream conflict", err)
+	}
+	if _, err := s.UpstreamCatalog(ctx, upstreamID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("archived upstream catalog = %v, want not found", err)
+	}
+	if _, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
+		UpstreamModelID: "live-still", Mode: CatalogImportBindExisting, ModelID: liveModel,
+	}, audit("catalog.import", upstreamID)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("archived upstream catalog import = %v, want not found", err)
+	}
+}
+
+// TestCatalogImportRepairsReleasedBindingNameIntegration proves catalog revive
+// replaces a synthetic archived: name with the catalog ID and keeps a live
+// collision a 409 instead of leaving a bad provider-facing name.
+func TestCatalogImportRepairsReleasedBindingNameIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	upstreamID := addUpstream(t, ctx, s, "cat-released-up-"+suffix)
+	modelA, modelB := "cat-released-a-"+suffix, "cat-released-b-"+suffix
+	models := []string{modelA, modelB}
+	for _, id := range models {
+		testModel(t, ctx, s, id, Billing{})
+	}
+	bindingTestCleanup(t, ctx, s, upstreamID, models)
+	catalogDiscover(t, ctx, s, upstreamID, catalogModel("item-a"))
+	audit := Audit{Actor: "tester", Action: "upstream.update", TargetID: &upstreamID, Payload: []byte(`{}`)}
+	save := func(caps []Capability) error {
+		in, err := s.Upstream(ctx, upstreamID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revisions, err := s.CapabilitiesRevisions(ctx, []string{upstreamID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Models = caps
+		_, _, err = s.SaveUpstreamPhaseTwo(ctx, in, revisions[upstreamID], audit)
+		return err
+	}
+
+	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	// B takes A's name while A is removed, so A's tombstone is released.
+	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	name, _, archived, _, _, _ := bindingRow(t, ctx, s, upstreamID, modelA)
+	if archived == nil || !strings.HasPrefix(name, "archived:") {
+		t.Fatalf("tombstone was not released: %q archived=%v", name, archived)
+	}
+	revived, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
+		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: modelA,
+	}, Audit{Actor: "tester", Action: "catalog.import", TargetID: &upstreamID, Payload: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revived.CapabilityCreated {
+		t.Fatal("revive must not report a new capability")
+	}
+	name, enabled, archived, _, _, catalog := bindingRow(t, ctx, s, upstreamID, modelA)
+	if archived != nil || name != "item-a" || enabled || catalog == nil || *catalog != "item-a" {
+		t.Fatalf("revived binding = %q enabled=%v archived=%v catalog=%v", name, enabled, archived, catalog)
+	}
+
+	// Release A again, then let B hold the incoming catalog name. Reviving A
+	// must fail with the existing conflict behavior, not create a bad live name.
+	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := save([]Capability{{UpstreamModelID: "item-a", ModelID: modelB, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA); archived == nil || !strings.HasPrefix(name, "archived:") {
+		t.Fatalf("tombstone was not released for the collision case: %q archived=%v", name, archived)
+	}
+	if _, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
+		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: modelA,
+	}, Audit{Actor: "tester", Action: "catalog.import", TargetID: &upstreamID, Payload: []byte(`{}`)}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("live name collision = %v, want ErrConflict", err)
+	}
+	name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA)
+	if archived == nil || !strings.HasPrefix(name, "archived:") {
+		t.Fatalf("failed revive changed the tombstone: %q archived=%v", name, archived)
+	}
+}

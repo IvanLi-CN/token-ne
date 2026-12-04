@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -368,7 +369,7 @@ where upstream_id=$1 and id=$2`, upstreamID, runID, clipCatalogError(message)); 
 // and only gain stale_since, so this read never hides a routable relation.
 func (s *Store) UpstreamCatalog(ctx context.Context, upstreamID string) (CatalogSnapshot, error) {
 	var exists bool
-	if e := s.Pool.QueryRow(ctx, "select exists(select 1 from upstreams where id=$1)", upstreamID).Scan(&exists); e != nil {
+	if e := s.Pool.QueryRow(ctx, "select exists(select 1 from upstreams where id=$1 and archived_at is null)", upstreamID).Scan(&exists); e != nil {
 		return CatalogSnapshot{}, normalize(e)
 	} else if !exists {
 		return CatalogSnapshot{}, ErrNotFound
@@ -427,7 +428,7 @@ func (s *Store) ImportCatalogModel(ctx context.Context, upstreamID string, in Ca
 	defer tx.Rollback(ctx)
 
 	var revision int64
-	if e = tx.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1 for update", upstreamID).Scan(&revision); e != nil {
+	if e = tx.QueryRow(ctx, "select capabilities_revision from upstreams where id=$1 and archived_at is null for update", upstreamID).Scan(&revision); e != nil {
 		return out, normalize(e)
 	}
 	if in.ExpectedRevision != nil && *in.ExpectedRevision != revision {
@@ -487,10 +488,11 @@ select exists(select 1 from upstream_models where upstream_id=$1 and model_id=$2
 			return out, ErrNotFound
 		}
 		var capabilityCatalog *string
+		var capabilityName string
 		var archived bool
 		e = tx.QueryRow(ctx, `
-select catalog_model_id,archived_at is not null from upstream_models where upstream_id=$1 and model_id=$2 for update`,
-			upstreamID, in.ModelID).Scan(&capabilityCatalog, &archived)
+select catalog_model_id,upstream_model_id,archived_at is not null from upstream_models where upstream_id=$1 and model_id=$2 for update`,
+			upstreamID, in.ModelID).Scan(&capabilityCatalog, &capabilityName, &archived)
 		switch {
 		case e == nil:
 			if !archived && capabilityCatalog != nil && *capabilityCatalog != in.UpstreamModelID {
@@ -503,13 +505,23 @@ select catalog_model_id,archived_at is not null from upstream_models where upstr
 			if e = releaseArchivedCatalogClaim(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); e != nil {
 				return out, e
 			}
+			// A tombstone renamed by another model taking its old upstream name
+			// must not become live with the synthetic archived: prefix. Reviving
+			// it restores the catalog ID as the provider-facing name.
+			released := archived && strings.HasPrefix(capabilityName, "archived:")
+			if released {
+				if e = releaseArchivedBindingName(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); e != nil {
+					return out, e
+				}
+			}
 			if _, e = tx.Exec(ctx, `
 update upstream_models
 set catalog_model_id=$3,
+    upstream_model_id=case when $4 then $3 else upstream_model_id end,
     archived_at=null,archived_by=null,archive_reason=null,
     enabled=case when archived_at is not null then false else enabled end,
     updated_at=now()
-where upstream_id=$1 and model_id=$2`, upstreamID, in.ModelID, in.UpstreamModelID); e != nil {
+where upstream_id=$1 and model_id=$2`, upstreamID, in.ModelID, in.UpstreamModelID, released); e != nil {
 				return out, normalize(e)
 			}
 		case errors.Is(e, pgx.ErrNoRows):

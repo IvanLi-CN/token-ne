@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -73,9 +75,40 @@ set upstream_model_id=excluded.upstream_model_id,enabled=excluded.enabled,
 // revive their tombstone or insert. A live conflict stays a unique violation
 // and is normalized to a 409.
 func replaceUpstreamBindings(ctx context.Context, tx pgx.Tx, upstreamID string, models []Capability, actor string) error {
+	var live bool
+	if e := tx.QueryRow(ctx, "select exists(select 1 from upstreams where id=$1 and archived_at is null)", upstreamID).Scan(&live); e != nil {
+		return normalize(e)
+	}
+	if !live {
+		return &FieldError{Path: "upstream", Reason: "upstream is archived or missing", Kind: ErrConflict}
+	}
+	seen := make(map[string]struct{}, len(models))
 	ids := make([]string, 0, len(models))
 	for _, c := range models {
+		if _, ok := seen[c.ModelID]; ok {
+			continue
+		}
+		seen[c.ModelID] = struct{}{}
 		ids = append(ids, c.ModelID)
+	}
+	if len(ids) > 0 {
+		var missing string
+		e := tx.QueryRow(ctx, `
+select candidate
+from unnest($1::text[]) as candidate
+where not exists (
+  select 1 from upstream_models um
+  where um.upstream_id=$2 and um.model_id=candidate and um.archived_at is null
+)
+and not exists (select 1 from models where model_id=candidate and archived_at is null)
+order by candidate
+limit 1`, ids, upstreamID).Scan(&missing)
+		switch {
+		case e == nil:
+			return &FieldError{Path: "models", Reason: fmt.Sprintf("model %q is archived or missing for a new binding", missing), Kind: ErrConflict}
+		case !errors.Is(e, pgx.ErrNoRows):
+			return normalize(e)
+		}
 	}
 	if _, e := tx.Exec(ctx, `
 update upstream_models
