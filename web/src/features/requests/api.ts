@@ -100,6 +100,7 @@ export type ModelAttributionCorrection = {
   target_model: string;
   status: "applied" | "undone";
   event_count: number;
+  recalc_batch_id?: string | null;
   items?: ModelAttributionCorrectionItem[];
   created_at: string;
   undone_at?: string | null;
@@ -122,6 +123,7 @@ export type ModelAttributionCorrectionApplyResult = {
   no_op: number;
   unknown_cost: number;
   target_model: string;
+  recalc_batch_id?: string | null;
 };
 
 export type ModelAttributionCorrectionFilters = {

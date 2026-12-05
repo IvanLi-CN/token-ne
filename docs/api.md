@@ -163,9 +163,10 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 ### 模型归属更正
 
 - `POST /api/usage/model-attribution-corrections/preview` 接收 `{event_ids, model_id}`，只读返回 `selected`、`updated`、`no_op`、`unknown_cost` 与目标模型状态；不写用量、批次或审计。
-- `POST /api/usage/model-attribution-corrections` 接收 `{event_ids, model_id, reason}`，仅允许 1–1000 个 `source='gateway'` 事件；在同一事务中改写 `resolved_model`，按目标模型在事件时点的价格重算 `cost_usd`/`price_revision_id`，并写入一条 `usage_model_attribution_corrections` 批次（单表 JSONB `items`）和一条审计摘要。无价格覆盖时费用为 `null`。
-- `GET /api/usage/model-attribution-corrections` 返回批次摘要（不含 `items`）；`GET /api/usage/model-attribution-corrections/{batch_id}` 返回含 `items` 的详情；`POST /api/usage/model-attribution-corrections/{batch_id}/undo` 整批撤销，恢复每条记录的旧模型并重新计算费用。当前模型已被后续更正改变时返回 `409 correction_conflict`，事件被 30 天保留策略清理时返回 `409 event_pruned`。
+- `POST /api/usage/model-attribution-corrections` 接收 `{event_ids, model_id, reason}`，仅允许 1–1000 个 `source='gateway'` 事件；在同一事务中改写 `resolved_model`，写入一条 `usage_model_attribution_corrections` 批次（单表 JSONB `items`）和一条审计摘要，并创建 origin 为 `correction` 的异步价格重算批次；响应返回 `recalc_batch_id`。费用由重算任务最终写入，apply 事务不直接改写 `cost_usd`/`price_revision_id`。
+- `GET /api/usage/model-attribution-corrections` 返回批次摘要（不含 `items`）；`GET /api/usage/model-attribution-corrections/{batch_id}` 返回含 `items` 的详情；`POST /api/usage/model-attribution-corrections/{batch_id}/undo` 整批撤销，恢复每条记录的旧模型并创建新的异步重算批次。当前模型已被后续更正改变时返回 `409 correction_conflict`，事件被 30 天保留策略清理时返回 `409 event_pruned`。
 - 导入历史不参与更正；更正批次永久保留，不建到 `usage_events` 的外键，也不提供逐事件反查索引。统计、请求筛选和费用重算继续读 `usage_events.resolved_model`。
+- 更正/撤销创建的异步费用重算批次通过 `GET /api/pricing/recalc/batches/{batch_id}` 查询，`origin=correction`；Web 在更正对话框显示进度，并在 `系统 -> 计划任务` 列出批次、链接到任务详情。
 
 ## 用量聚合
 

@@ -108,10 +108,10 @@ func (h attributionCorrectionAPI) apply(w http.ResponseWriter, r *http.Request) 
 		correctionError(w, r, err)
 		return
 	}
-	writeJSON(w, 201, map[string]any{
+	writeJSON(w, 202, map[string]any{
 		"batch_id": out.ID, "status": out.Status, "selected": out.Selected,
 		"updated": out.EventCount, "no_op": out.NoOp, "unknown_cost": out.UnknownCost,
-		"target_model": out.TargetModel,
+		"target_model": out.TargetModel, "recalc_batch_id": out.RecalcBatchID,
 	})
 }
 
@@ -208,7 +208,8 @@ func (h attributionCorrectionAPI) undo(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"batch_id": out.ID, "status": out.Status, "event_count": out.EventCount,
-		"target_model": out.TargetModel, "undone_at": out.UndoneAt, "undone_by": out.UndoneBy,
+		"target_model": out.TargetModel, "recalc_batch_id": out.RecalcBatchID,
+		"undone_at": out.UndoneAt, "undone_by": out.UndoneBy,
 	})
 }
 

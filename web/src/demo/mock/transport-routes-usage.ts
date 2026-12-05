@@ -1,5 +1,7 @@
 import type { ModelAttributionCorrection } from "../../features/requests/api";
+import type { RecalcBatch } from "../../lib/api";
 import { fixtureId } from "./fixture-kit";
+import type { DemoState } from "./state-types";
 import {
   asNumber,
   bodyString,
@@ -17,6 +19,38 @@ import {
   summarize,
   timeseries,
 } from "./usage";
+
+function createCorrectionRecalc(state: DemoState, models: string[]): string {
+  const now = new Date().toISOString();
+  const id = fixtureId("recalc", state.recalcBatches.length + 1);
+  const batch: RecalcBatch = {
+    id,
+    origin: "correction",
+    actor: "demo",
+    requested_models: models,
+    all_models: false,
+    from_at: null,
+    to_at: null,
+    force: false,
+    status: "queued",
+    created_at: now,
+    updated_at: now,
+    jobs: models.map((model, index) => ({
+      id: `${id}-job-${index + 1}`,
+      batch_id: id,
+      model_id: model,
+      force: false,
+      target_version: 1,
+      status: "queued" as const,
+      scanned: 0,
+      updated: 0,
+      skipped: 0,
+      unknown: 0,
+    })),
+  };
+  state.recalcBatches = [batch, ...state.recalcBatches];
+  return id;
+}
 
 function bodyStrings(body: unknown, key: string): string[] {
   if (!body || typeof body !== "object") return [];
@@ -91,7 +125,7 @@ export const usageRoutes: Route[] = [
             new_model: modelID,
             old_cost: cost,
             old_revision_id: null,
-            new_cost: cost,
+            new_cost: null,
             new_revision_id: null,
           };
         });
@@ -100,6 +134,7 @@ export const usageRoutes: Route[] = [
           { path: "event_ids", reason: "no event would change" },
         ]);
       for (const row of rows) row.resolved_model = modelID;
+      const recalcBatchID = createCorrectionRecalc(state, [modelID]);
       const batch: ModelAttributionCorrection = {
         id: fixtureId("correction", state.corrections.length + 1),
         actor: "demo",
@@ -107,6 +142,7 @@ export const usageRoutes: Route[] = [
         target_model: modelID,
         status: "applied",
         event_count: items.length,
+        recalc_batch_id: recalcBatchID,
         items,
         created_at: new Date().toISOString(),
       };
@@ -121,6 +157,7 @@ export const usageRoutes: Route[] = [
             no_op: rows.length - items.length,
             unknown_cost: 0,
             target_model: modelID,
+            recalc_batch_id: recalcBatchID,
           },
           201,
         ),
@@ -146,12 +183,17 @@ export const usageRoutes: Route[] = [
       if (!batch) return notFound("更正批次");
       if (batch.status === "undone")
         return failure(409, "correction_already_undone", "该更正已撤销。");
+      const restoredModels = new Set<string>();
       for (const item of batch.items ?? []) {
         const row = state.requests.find((request) => request.event_id === item.event_id);
         if (!row) return failure(409, "event_pruned", "事件已被用量保留策略清理。");
         row.resolved_model = item.old_model ?? null;
+        const restored = item.old_model ?? row.requested_model;
+        if (restored) restoredModels.add(restored);
       }
+      const recalcBatchID = createCorrectionRecalc(state, [...restoredModels]);
       batch.status = "undone";
+      batch.recalc_batch_id = recalcBatchID;
       batch.undone_at = new Date().toISOString();
       batch.undone_by = "demo";
       return {
@@ -160,6 +202,7 @@ export const usageRoutes: Route[] = [
           status: batch.status,
           event_count: batch.event_count,
           target_model: batch.target_model,
+          recalc_batch_id: recalcBatchID,
           undone_at: batch.undone_at,
           undone_by: batch.undone_by,
         }),

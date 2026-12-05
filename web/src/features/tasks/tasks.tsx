@@ -18,6 +18,7 @@ import {
   type ScheduledTaskRun,
   scheduledTasksApi,
 } from "./api";
+import { RecalcTasksSection } from "./recalc-tasks";
 
 const statusTone: Record<string, "success" | "warning" | "error" | "neutral"> = {
   succeeded: "success",
@@ -605,6 +606,7 @@ export function ScheduledTasksSection() {
             onSelectTask={(task) => setSelectedKey(task?.key)}
           />
         )}
+        <RecalcTasksSection />
         <div className="lg:hidden">
           {tasks.isSuccess && (
             <TaskList

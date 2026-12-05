@@ -211,6 +211,7 @@
 
 - [ADR 0019](../../adr/0019-token-dimensions-stored-not-derived.md)
 - [ADR 0035：模型归属更正原地改写事件并保留单表审计](../../adr/0035-audited-model-attribution-correction.md)
+- [ADR 0038：模型归属更正使用异步费用重算](../../adr/0038-async-correction-recalculation.md)
 - [ADR 0036：业务时区——KPI 日界、计划任务与进程时区](../../adr/0036-business-timezone.md)
 
 ## Visual Evidence

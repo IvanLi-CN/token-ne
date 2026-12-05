@@ -291,6 +291,34 @@ it("selects gateway rows and applies a model attribution correction", async () =
           no_op: 0,
           unknown_cost: 0,
           target_model: "gpt-4o-mini",
+          recalc_batch_id: "recalc-1",
+        }),
+      );
+    if (url === "/api/pricing/recalc/batches/recalc-1")
+      return Promise.resolve(
+        response({
+          id: "recalc-1",
+          origin: "correction",
+          requested_models: ["gpt-4o-mini"],
+          all_models: false,
+          force: false,
+          status: "running",
+          created_at: "2026-12-04T06:02:00Z",
+          updated_at: "2026-12-04T06:02:00Z",
+          jobs: [
+            {
+              id: "job-1",
+              batch_id: "recalc-1",
+              model_id: "gpt-4o-mini",
+              force: false,
+              target_version: 1,
+              status: "running",
+              scanned: 1,
+              updated: 1,
+              skipped: 0,
+              unknown: 0,
+            },
+          ],
         }),
       );
     if (url.startsWith("/api/usage/model-attribution-corrections"))
@@ -385,4 +413,8 @@ it("selects gateway rows and applies a model attribution correction", async () =
     ).toBe(true),
   );
   await waitFor(() => expect(screen.queryByRole("region", { name: "批量操作" })).toBeNull());
+  const progressDialog = await screen.findByRole("dialog", { name: "费用重算" });
+  expect(within(progressDialog).getByRole("progressbar", { name: "费用重算进度" })).toBeTruthy();
+  fireEvent.click(within(progressDialog).getByRole("button", { name: "后台运行" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "费用重算" })).toBeNull());
 });

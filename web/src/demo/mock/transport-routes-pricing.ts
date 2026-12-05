@@ -20,6 +20,21 @@ function timelineForModel(state: DemoState, model: DemoState["models"][number]) 
   };
 }
 
+function advanceRecalcBatches(state: DemoState) {
+  const now = Date.now();
+  for (const batch of state.recalcBatches) {
+    if (batch.status !== "queued" || now - Date.parse(batch.updated_at) < 3000) continue;
+    batch.status = "completed";
+    batch.updated_at = new Date(now).toISOString();
+    batch.jobs = (batch.jobs ?? []).map((job) => ({
+      ...job,
+      status: "completed" as const,
+      scanned: Math.max(job.scanned, 1),
+      updated: Math.max(job.updated, 1),
+    }));
+  }
+}
+
 export const pricingRoutes: Route[] = [
   {
     method: "GET",
@@ -317,14 +332,18 @@ export const pricingRoutes: Route[] = [
     method: "GET",
     pattern: /^\/pricing\/recalc\/batches$/,
     handler: (state) => {
-      const now = Date.now();
-      for (const batch of state.recalcBatches) {
-        if (batch.status === "queued" && now - Date.parse(batch.updated_at) >= 3000) {
-          batch.status = "completed";
-          batch.updated_at = new Date(now).toISOString();
-        }
-      }
+      advanceRecalcBatches(state);
       return json({ data: state.recalcBatches });
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/pricing\/recalc\/batches\/([^/]+)$/,
+    handler: (state, call) => {
+      advanceRecalcBatches(state);
+      const id = decodeURIComponent(call.path.split("/")[4]);
+      const batch = state.recalcBatches.find((row) => row.id === id);
+      return batch ? json(batch) : notFound("重算批次");
     },
   },
   {

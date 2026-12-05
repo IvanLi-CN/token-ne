@@ -1,5 +1,6 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Button, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
@@ -28,7 +29,7 @@ function CorrectionItems({ id }: { id: string }) {
         <li key={item.event_id} className="break-all">
           <code>{item.event_id}</code>：{item.old_model ?? "未解析（回退请求名）"} →{" "}
           {item.new_model}
-          ，费用 {item.old_cost ?? "null"} → {item.new_cost ?? "null"}
+          ，费用 {item.old_cost ?? "null"} → {item.new_cost ?? "待重算"}
         </li>
       ))}
     </ul>
@@ -64,6 +65,14 @@ function CorrectionRow({
         <span className="text-xs">
           {row.event_count} 条 → <code>{row.target_model}</code>
         </span>
+        {row.recalc_batch_id && (
+          <Link
+            className="text-xs"
+            to={`/system/tasks/recalc/${encodeURIComponent(row.recalc_batch_id)}`}
+          >
+            重算任务
+          </Link>
+        )}
         <Button variant="secondary" onClick={() => setExpanded((value) => !value)}>
           {expanded ? "收起" : "详情"}
         </Button>

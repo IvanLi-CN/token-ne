@@ -44,6 +44,10 @@ func TestModelAttributionCorrectionIntegration(t *testing.T) {
 	if first.Status != "applied" || first.EventCount != 1 || first.Selected != 1 {
 		t.Fatalf("first batch = %+v", first)
 	}
+	if first.RecalcBatchID == nil {
+		t.Fatal("apply did not enqueue a recalculation batch")
+	}
+	runCorrectionRecalc(t, ctx, s, *first.RecalcBatchID)
 	assertCorrectionEvent(t, ctx, s, event.EventID, modelB, true)
 
 	detail, err := s.ModelAttributionCorrection(ctx, first.ID)
@@ -65,17 +69,31 @@ func TestModelAttributionCorrectionIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if second.RecalcBatchID == nil {
+		t.Fatal("second apply did not enqueue a recalculation batch")
+	}
+	runCorrectionRecalc(t, ctx, s, *second.RecalcBatchID)
 	var conflict *CorrectionConflictError
 	if _, err := s.UndoModelAttributionCorrection(ctx, first.ID, uuid.NewString(), audit); !errors.As(err, &conflict) {
 		t.Fatalf("undo first = %v, want conflict", err)
 	}
-	if _, err := s.UndoModelAttributionCorrection(ctx, second.ID, uuid.NewString(), audit); err != nil {
+	undoneSecond, err := s.UndoModelAttributionCorrection(ctx, second.ID, uuid.NewString(), audit)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if undoneSecond.RecalcBatchID == nil {
+		t.Fatal("undo did not enqueue a recalculation batch")
+	}
+	runCorrectionRecalc(t, ctx, s, *undoneSecond.RecalcBatchID)
 	assertCorrectionEvent(t, ctx, s, event.EventID, modelB, true)
-	if _, err := s.UndoModelAttributionCorrection(ctx, first.ID, uuid.NewString(), audit); err != nil {
+	undoneFirst, err := s.UndoModelAttributionCorrection(ctx, first.ID, uuid.NewString(), audit)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if undoneFirst.RecalcBatchID == nil {
+		t.Fatal("first undo did not enqueue a recalculation batch")
+	}
+	runCorrectionRecalc(t, ctx, s, *undoneFirst.RecalcBatchID)
 	assertCorrectionEvent(t, ctx, s, event.EventID, modelA, true)
 
 	third, err := s.ApplyModelAttributionCorrection(ctx, audit, []string{event.EventID}, modelB, "prune case")
@@ -103,5 +121,31 @@ func assertCorrectionEvent(t *testing.T, ctx context.Context, s *Store, eventID,
 	}
 	if wantCost != (cost != nil) {
 		t.Fatalf("cost = %v, want present=%v", cost, wantCost)
+	}
+}
+
+func runCorrectionRecalc(t *testing.T, ctx context.Context, s *Store, batchID string) {
+	t.Helper()
+	for {
+		var status string
+		if err := s.Pool.QueryRow(ctx, "select status from pricing_recalc_batches where id=$1", batchID).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		if status == "completed" {
+			return
+		}
+		if status == "failed" || status == "cancelled" {
+			t.Fatalf("recalculation batch %s ended as %s", batchID, status)
+		}
+		job, ok, err := s.ClaimNextRecalcJob(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			t.Fatalf("no queued recalculation job for batch %s", batchID)
+		}
+		if err := s.ProcessRecalcJob(ctx, job); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

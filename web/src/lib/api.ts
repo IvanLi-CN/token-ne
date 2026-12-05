@@ -426,7 +426,7 @@ export interface RecalcJob {
 }
 export interface RecalcBatch {
   id: string;
-  origin: "auto" | "manual";
+  origin: "auto" | "manual" | "correction";
   actor?: string | null;
   requested_models: string[];
   all_models: boolean;

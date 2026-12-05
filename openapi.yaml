@@ -6952,6 +6952,10 @@ components:
           type: integer
           minimum: 1
           maximum: 1000
+        recalc_batch_id:
+          type: [string, "null"]
+          format: uuid
+          description: 费用重算批次；apply 或最近一次 undo 创建，用于轮询进度。
         selected:
           type: integer
         no_op:
@@ -7043,7 +7047,7 @@ components:
           $ref: "#/components/schemas/ModelAttributionCorrectionTarget"
     ModelAttributionCorrectionApplyResult:
       type: object
-      required: [batch_id, status, selected, updated, no_op, unknown_cost, target_model]
+      required: [batch_id, status, selected, updated, no_op, unknown_cost, target_model, recalc_batch_id]
       properties:
         batch_id:
           type: string
@@ -7061,9 +7065,12 @@ components:
           type: integer
         target_model:
           type: string
+        recalc_batch_id:
+          type: [string, "null"]
+          format: uuid
     ModelAttributionCorrectionUndoResult:
       type: object
-      required: [batch_id, status, event_count, target_model]
+      required: [batch_id, status, event_count, target_model, recalc_batch_id]
       properties:
         batch_id:
           type: string
@@ -7075,6 +7082,9 @@ components:
           type: integer
         target_model:
           type: string
+        recalc_batch_id:
+          type: [string, "null"]
+          format: uuid
         undone_at:
           type: [string, "null"]
           format: date-time

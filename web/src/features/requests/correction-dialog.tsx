@@ -1,9 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import { ConfirmDialog } from "../../components/confirm-dialog";
-import { Input } from "../../components/primitives";
+import { Button, Input } from "../../components/primitives";
 import { SearchSelect } from "../../components/search-select";
 import type { Model } from "../models/api";
+import { RecalcBatchProgress } from "../prices/recalc-progress";
 import { type ModelAttributionCorrectionApplyResult, requestsApi } from "./api";
 
 export function CorrectionDialog({
@@ -21,10 +23,13 @@ export function CorrectionDialog({
 }) {
   const [modelID, setModelID] = useState("");
   const [reason, setReason] = useState("");
+  const [applied, setApplied] = useState<ModelAttributionCorrectionApplyResult>();
+  const navigate = useNavigate();
   useEffect(() => {
     if (!open) {
       setModelID("");
       setReason("");
+      setApplied(undefined);
     }
   }, [open]);
   const preview = useQuery({
@@ -37,7 +42,7 @@ export function CorrectionDialog({
     mutationFn: () => requestsApi.applyCorrection(eventIDs, modelID, reason),
     onSuccess: (result) => {
       onApplied(result);
-      onOpenChange(false);
+      setApplied(result);
     },
   });
   const data = preview.data;
@@ -56,6 +61,43 @@ export function CorrectionDialog({
     preview.isPending ||
     preview.isError ||
     (data?.updated ?? 0) === 0;
+  if (applied) {
+    const recalcBatchID = applied.recalc_batch_id;
+    return (
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) onOpenChange(false);
+        }}
+        title="费用重算"
+        description={`${applied.updated} 条记录的模型归属已更正；费用重算已交给后台任务，可以关闭对话框继续运行。`}
+        onConfirm={() => onOpenChange(false)}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>
+              后台运行
+            </Button>
+            {recalcBatchID && (
+              <Button
+                onClick={() => {
+                  onOpenChange(false);
+                  navigate(`/system/tasks/recalc/${encodeURIComponent(recalcBatchID)}`);
+                }}
+              >
+                查看任务详情
+              </Button>
+            )}
+          </>
+        }
+      >
+        {recalcBatchID ? (
+          <RecalcBatchProgress batchId={recalcBatchID} />
+        ) : (
+          <p className="muted text-sm">重算任务已提交。</p>
+        )}
+      </ConfirmDialog>
+    );
+  }
   return (
     <ConfirmDialog
       open={open}

@@ -52,19 +52,20 @@ type ModelAttributionCorrectionItem struct {
 // ModelAttributionCorrection is one audited batch. Items are omitted from list
 // responses and included in detail responses.
 type ModelAttributionCorrection struct {
-	ID          string                           `json:"id"`
-	Actor       string                           `json:"actor"`
-	Reason      string                           `json:"reason"`
-	TargetModel string                           `json:"target_model"`
-	Status      string                           `json:"status"`
-	EventCount  int                              `json:"event_count"`
-	Selected    int                              `json:"selected,omitempty"`
-	NoOp        int                              `json:"no_op,omitempty"`
-	UnknownCost int                              `json:"unknown_cost,omitempty"`
-	Items       []ModelAttributionCorrectionItem `json:"items,omitempty"`
-	CreatedAt   time.Time                        `json:"created_at"`
-	UndoneAt    *time.Time                       `json:"undone_at,omitempty"`
-	UndoneBy    *string                          `json:"undone_by,omitempty"`
+	ID            string                           `json:"id"`
+	Actor         string                           `json:"actor"`
+	Reason        string                           `json:"reason"`
+	TargetModel   string                           `json:"target_model"`
+	Status        string                           `json:"status"`
+	EventCount    int                              `json:"event_count"`
+	RecalcBatchID *string                          `json:"recalc_batch_id,omitempty"`
+	Selected      int                              `json:"selected,omitempty"`
+	NoOp          int                              `json:"no_op,omitempty"`
+	UnknownCost   int                              `json:"unknown_cost,omitempty"`
+	Items         []ModelAttributionCorrectionItem `json:"items,omitempty"`
+	CreatedAt     time.Time                        `json:"created_at"`
+	UndoneAt      *time.Time                       `json:"undone_at,omitempty"`
+	UndoneBy      *string                          `json:"undone_by,omitempty"`
 }
 
 // ModelAttributionCorrectionTarget describes the selected system model.
@@ -110,18 +111,18 @@ cost_usd::text,price_revision_id::text,
 text_input_tokens,text_output_tokens,input_tokens,cached_input_tokens,cache_write_tokens,
 audio_input_tokens,audio_output_tokens,output_tokens,image_input_tokens,cached_image_input_tokens,image_output_tokens,reasoning_tokens`
 
-const correctionColumns = `id::text,actor,reason,target_model,status,event_count,created_at,undone_at,undone_by::text`
+const correctionColumns = `id::text,actor,reason,target_model,status,event_count,recalc_batch_id::text,created_at,undone_at,undone_by::text`
 
 func scanCorrection(row pgx.Row) (ModelAttributionCorrection, error) {
 	var v ModelAttributionCorrection
-	err := row.Scan(&v.ID, &v.Actor, &v.Reason, &v.TargetModel, &v.Status, &v.EventCount, &v.CreatedAt, &v.UndoneAt, &v.UndoneBy)
+	err := row.Scan(&v.ID, &v.Actor, &v.Reason, &v.TargetModel, &v.Status, &v.EventCount, &v.RecalcBatchID, &v.CreatedAt, &v.UndoneAt, &v.UndoneBy)
 	return v, normalize(err)
 }
 
 func scanCorrectionDetail(row pgx.Row) (ModelAttributionCorrection, error) {
 	var v ModelAttributionCorrection
 	var raw []byte
-	err := row.Scan(&v.ID, &v.Actor, &v.Reason, &v.TargetModel, &v.Status, &v.EventCount, &v.CreatedAt, &v.UndoneAt, &v.UndoneBy, &raw)
+	err := row.Scan(&v.ID, &v.Actor, &v.Reason, &v.TargetModel, &v.Status, &v.EventCount, &v.RecalcBatchID, &v.CreatedAt, &v.UndoneAt, &v.UndoneBy, &raw)
 	if err != nil {
 		return v, normalize(err)
 	}
@@ -300,6 +301,7 @@ func (s *Store) ApplyModelAttributionCorrection(ctx context.Context, a Audit, ev
 		}
 		items := make([]ModelAttributionCorrectionItem, 0, len(events))
 		noOp, unknown := 0, 0
+		var from, to time.Time
 		for _, e := range events {
 			if e.Source != "gateway" {
 				return &FieldError{Path: "event_ids", Reason: "only gateway events can be corrected", Kind: ErrReference}
@@ -308,20 +310,25 @@ func (s *Store) ApplyModelAttributionCorrection(ctx context.Context, a Audit, ev
 				noOp++
 				continue
 			}
-			newCost, newRevision, isUnknown, err := correctionCost(prices, targetModel, e)
+			_, _, isUnknown, err := correctionCost(prices, targetModel, e)
 			if err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `update usage_events
-set resolved_model=$2,cost_usd=$3::numeric,price_revision_id=$4::uuid
-where event_id=$1 and source='gateway'`, e.ID, targetModel, newCost, newRevision); err != nil {
+set resolved_model=$2
+where event_id=$1 and source='gateway'`, e.ID, targetModel); err != nil {
 				return normalize(err)
 			}
 			items = append(items, ModelAttributionCorrectionItem{
 				EventID: e.ID, OldModel: e.ResolvedModel, NewModel: targetModel,
 				OldCost: e.Cost, OldRevisionID: e.PriceRevisionID,
-				NewCost: newCost, NewRevisionID: newRevision,
 			})
+			if from.IsZero() || e.OccurredAt.Before(from) {
+				from = e.OccurredAt
+			}
+			if to.IsZero() || e.OccurredAt.After(to) {
+				to = e.OccurredAt
+			}
 			if isUnknown {
 				unknown++
 			}
@@ -333,19 +340,24 @@ where event_id=$1 and source='gateway'`, e.ID, targetModel, newCost, newRevision
 		if err != nil {
 			return err
 		}
+		recalcBatchID := uuid.NewString()
+		recalcTo := to.Add(time.Microsecond)
+		if _, err := enqueuePricingRecalc(ctx, tx, recalcBatchID, a.Actor, "correction", []string{targetModel}, false, &from, &recalcTo, false); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `insert into usage_model_attribution_corrections
-(id,actor,reason,target_model,status,event_count,items) values($1,$2,$3,$4,'applied',$5,$6::jsonb)`,
-			batchID, a.Actor, reason, targetModel, len(items), raw); err != nil {
+(id,actor,reason,target_model,status,event_count,items,recalc_batch_id) values($1,$2,$3,$4,'applied',$5,$6::jsonb,$7)`,
+			batchID, a.Actor, reason, targetModel, len(items), raw, recalcBatchID); err != nil {
 			return normalize(err)
 		}
 		out = ModelAttributionCorrection{
 			ID: batchID, Actor: a.Actor, Reason: reason, TargetModel: targetModel,
 			Status: "applied", EventCount: len(items), Selected: len(events),
-			NoOp: noOp, UnknownCost: unknown, Items: items,
+			NoOp: noOp, UnknownCost: unknown, Items: items, RecalcBatchID: &recalcBatchID,
 		}
 		payload, _ := json.Marshal(map[string]any{
 			"target_model": targetModel, "event_count": len(items), "no_op": noOp,
-			"unknown_cost": unknown, "target_enabled": target.Enabled,
+			"unknown_cost": unknown, "target_enabled": target.Enabled, "recalc_batch_id": recalcBatchID,
 		})
 		audit := a
 		audit.TargetID = &batchID
@@ -388,8 +400,10 @@ func (s *Store) ModelAttributionCorrection(ctx context.Context, id string) (Mode
 	return scanCorrectionDetail(s.Pool.QueryRow(ctx, "select "+correctionColumns+",items::text from usage_model_attribution_corrections where id=$1", id))
 }
 
-// UndoModelAttributionCorrection restores every item's old model and recomputes
-// cost from the restored model's event-time timeline.
+// UndoModelAttributionCorrection restores every item's old model and queues
+// asynchronous cost recalculation for the restored models.
+//
+//nolint:gocognit // one transaction must keep the batch lock, conflict checks, deleted-model handling and enqueue together.
 func (s *Store) UndoModelAttributionCorrection(ctx context.Context, id, actorID string, a Audit) (ModelAttributionCorrection, error) {
 	var out ModelAttributionCorrection
 	err := s.correctionTx(ctx, func(tx pgx.Tx) error {
@@ -435,20 +449,44 @@ func (s *Store) UndoModelAttributionCorrection(ctx context.Context, id, actorID 
 			return &CorrectionConflictError{EventIDs: conflicts}
 		}
 		models := make([]string, 0, len(batch.Items))
+		modelSeen := map[string]bool{}
 		for _, item := range batch.Items {
 			restore := item.OldModel
 			if restore == nil {
 				restore = byID[item.EventID].RequestedModel
 			}
-			if restore != nil {
+			if restore != nil && !modelSeen[*restore] {
+				modelSeen[*restore] = true
 				models = append(models, *restore)
 			}
 		}
-		prices, err := loadCorrectionPrices(ctx, tx, models)
-		if err != nil {
-			return err
+		existing := map[string]bool{}
+		if len(models) > 0 {
+			rows, err := tx.Query(ctx, `select model_id from models where model_id=any($1::text[])`, models)
+			if err != nil {
+				return normalize(err)
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return normalize(err)
+				}
+				existing[id] = true
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return normalize(err)
+			}
+		}
+		recalcModels := make([]string, 0, len(models))
+		for _, id := range models {
+			if existing[id] {
+				recalcModels = append(recalcModels, id)
+			}
 		}
 		unknown := 0
+		var from, to time.Time
 		for _, item := range batch.Items {
 			e := byID[item.EventID]
 			restore := item.OldModel
@@ -456,33 +494,50 @@ func (s *Store) UndoModelAttributionCorrection(ctx context.Context, id, actorID 
 			if costModel == nil {
 				costModel = e.RequestedModel
 			}
-			newCost, newRevision, isUnknown, err := correctionCost(prices, deref(costModel), e)
-			if err != nil {
-				return err
+			if from.IsZero() || e.OccurredAt.Before(from) {
+				from = e.OccurredAt
 			}
+			if to.IsZero() || e.OccurredAt.After(to) {
+				to = e.OccurredAt
+			}
+			if costModel != nil && existing[*costModel] {
+				if _, err := tx.Exec(ctx, `update usage_events set resolved_model=$2
+where event_id=$1 and source='gateway'`, e.ID, restore); err != nil {
+					return normalize(err)
+				}
+				continue
+			}
+			unknown++
 			if _, err := tx.Exec(ctx, `update usage_events
-set resolved_model=$2,cost_usd=$3::numeric,price_revision_id=$4::uuid
-where event_id=$1 and source='gateway'`, e.ID, restore, newCost, newRevision); err != nil {
+set resolved_model=$2,cost_usd=null,price_revision_id=null
+where event_id=$1 and source='gateway'`, e.ID, restore); err != nil {
 				return normalize(err)
 			}
-			if isUnknown {
-				unknown++
+		}
+		var recalcBatchID *string
+		if len(recalcModels) > 0 {
+			id := uuid.NewString()
+			recalcTo := to.Add(time.Microsecond)
+			if _, err := enqueuePricingRecalc(ctx, tx, id, a.Actor, "correction", recalcModels, false, &from, &recalcTo, false); err != nil {
+				return err
 			}
+			recalcBatchID = &id
 		}
 		var undoneBy *string
 		if actorID != "" {
 			undoneBy = &actorID
 		}
 		if _, err := tx.Exec(ctx, `update usage_model_attribution_corrections
-set status='undone',undone_at=now(),undone_by=$2::uuid
-where id=$1 and status='applied'`, id, undoneBy); err != nil {
+set status='undone',undone_at=now(),undone_by=$2::uuid,recalc_batch_id=$3
+where id=$1 and status='applied'`, id, undoneBy, recalcBatchID); err != nil {
 			return normalize(err)
 		}
 		now := time.Now().UTC()
-		batch.Status, batch.UndoneAt, batch.UndoneBy = "undone", &now, undoneBy
+		batch.Status, batch.UndoneAt, batch.UndoneBy, batch.RecalcBatchID = "undone", &now, undoneBy, recalcBatchID
 		out = batch
 		payload, _ := json.Marshal(map[string]any{
 			"target_model": batch.TargetModel, "event_count": len(batch.Items), "unknown_cost": unknown,
+			"recalc_batch_id": recalcBatchID,
 		})
 		audit := a
 		audit.TargetID = &id
@@ -490,11 +545,4 @@ where id=$1 and status='applied'`, id, undoneBy); err != nil {
 		return writeAudit(ctx, tx, audit)
 	})
 	return out, err
-}
-
-func deref(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
 }
