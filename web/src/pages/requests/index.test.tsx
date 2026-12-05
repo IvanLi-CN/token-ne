@@ -363,9 +363,11 @@ it("selects gateway rows and applies a model attribution correction", async () =
   const gateway = await screen.findByRole("checkbox", { name: "选择 请求 req-1" });
   const imported = screen.getByRole("checkbox", { name: "选择 请求 req-2" });
   expect((imported as HTMLInputElement).disabled).toBe(true);
+  expect(screen.queryByRole("region", { name: "批量操作" })).toBeNull();
   fireEvent.click(gateway);
-  await screen.findByText(/已选 1 条/);
-  fireEvent.click(screen.getByRole("button", { name: "更正模型归属" }));
+  const batchBar = await screen.findByRole("region", { name: "批量操作" });
+  expect(within(batchBar).getByText(/已选 1 条/)).toBeTruthy();
+  fireEvent.click(within(batchBar).getByRole("button", { name: "更正模型归属" }));
   const target = await screen.findByRole("combobox", { name: "目标系统模型" });
   fireEvent.click(target);
   fireEvent.click(await screen.findByRole("option", { name: "gpt-4o-mini" }));
@@ -381,5 +383,5 @@ it("selects gateway rows and applies a model attribution correction", async () =
       ),
     ).toBe(true),
   );
-  await screen.findByText(/已选 0 条/);
+  await waitFor(() => expect(screen.queryByRole("region", { name: "批量操作" })).toBeNull());
 });

@@ -290,25 +290,6 @@ export default function RequestsPage() {
               清空筛选
             </Button>
           </form>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="muted text-xs">已选 {selectedIds.size} 条</span>
-            <Button
-              disabled={selectedIds.size === 0 || selectedIds.size > 1000}
-              onClick={() => setCorrectionOpen(true)}
-            >
-              更正模型归属
-            </Button>
-            {selectedIds.size > 0 && (
-              <Button variant="secondary" onClick={() => setSelectedIds(new Set())}>
-                清除选择
-              </Button>
-            )}
-            {selectedIds.size > 1000 && (
-              <span role="alert" className="field-error text-xs">
-                单批最多 1000 条
-              </span>
-            )}
-          </div>
           <ManagementTable
             key={`${pageSize}:${cursor ?? "first"}:${rows[0]?.event_id ?? "empty"}`}
             caption={`请求列表 · 第 ${cursors.length} 页`}
@@ -382,6 +363,24 @@ export default function RequestsPage() {
           </p>
         </div>
       </section>
+      {selectedIds.size > 0 && (
+        <section className="batch-action-bar" aria-label="批量操作">
+          <span className="batch-action-count" aria-live="polite">
+            已选 {selectedIds.size} 条
+          </span>
+          <Button disabled={selectedIds.size > 1000} onClick={() => setCorrectionOpen(true)}>
+            更正模型归属
+          </Button>
+          <Button variant="secondary" onClick={() => setSelectedIds(new Set())}>
+            清除选择
+          </Button>
+          {selectedIds.size > 1000 && (
+            <span role="alert" className="field-error text-xs">
+              单批最多 1000 条
+            </span>
+          )}
+        </section>
+      )}
       <CorrectionHistory onChanged={afterCorrection} />
       <CorrectionDialog
         open={correctionOpen}

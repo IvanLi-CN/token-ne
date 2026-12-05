@@ -318,6 +318,48 @@ th {
   display: flex;
   gap: 8px;
 }
+.batch-action-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  z-index: 70;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-raised);
+  box-shadow: 0 18px 48px #0b152a40;
+  transform: translateX(-50%);
+  animation: batch-action-bar-in 160ms ease-out;
+}
+.batch-action-count {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+@keyframes batch-action-bar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+@media (max-width: 719px) {
+  .batch-action-bar {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    width: calc(100% - 24px);
+    justify-content: space-between;
+  }
+}
 @media (max-width: 1279px) {
   .shell-header-inner {
     gap: 12px;
@@ -515,6 +557,7 @@ th {
   .anchor-card-focus,
   .mobile-drawer[data-state],
   .mobile-navigation-overlay[data-state],
+  .batch-action-bar,
   .spinner,
   .skeleton-bar {
     animation: none;

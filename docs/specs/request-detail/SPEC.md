@@ -72,6 +72,7 @@
 ### REQ-RD-007
 
 - 请求列表 MUST 提供每页 50、100、200、500、1000 条，默认 50；切换每页数量 MUST 重置游标和已选记录。
+- 有已选记录时 MUST 在视口底部居中显示悬浮批量操作面板，提供更正与清除动作；无选择时 MUST NOT 占位。
 - 超过一屏的请求列表 MUST 使用行级虚拟滚动，只渲染可视窗口与 overscan；表头 MUST 保持可见，行选择与详情操作 MUST 保持可用。
 - `GET /api/requests` 的 `limit` MUST 接受 1–1000；其他游标列表的既有上限 MUST 保持不变。
 - 分页状态 MUST NOT 写入 URL。
@@ -128,6 +129,7 @@
 
 ![请求筛选支持搜索与多选](./assets/request-filters-multiselect.png)
 ![请求列表分页器支持每页 1000 条与虚拟滚动](./assets/request-page-size-1000.png)
+![请求列表批量操作悬浮面板](./assets/request-batch-action-bar.png)
 
 ## References
 
