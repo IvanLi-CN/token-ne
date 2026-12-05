@@ -16,7 +16,7 @@
 - **Unpriced gap**: 有效价格档案没有可用区段覆盖的时间；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时费用未知（`null`），不是 `0`。
 - **Price timeline version**: 一次有效编辑产生的不可变区段集合快照；当前版本指向最新快照。
 - **Pricing version**: 模型级单调递增计数器，用于判断重算任务是否被新编辑取代。
-- **Billing model**: 选择价格时间轴的模型；`resolved_model` 非空时只认它，否则用 `requested_model`；历史事件可经 [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md) 的模型归属更正改写 `resolved_model`，并按本 spec 的事件时点规则重算费用。
+- **Billing model**: 选择价格时间轴的模型；`resolved_model` 非空时只认它，否则用 `requested_model`；历史事件可经 [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md) 的模型归属更正改写 `resolved_model`；费用由本 spec 的异步重算批次按事件时点规则修正。
 - **Cost recalculation** / **Recalculation batch** / **Recalculation job** / **Recalculation segment result**: 异步费用重写的执行单元与结果粒度。
 - Interfaces: `GET /api/models`、`GET /api/prices`、`GET|PUT /api/models/{model_id}/price-timeline`、`GET|PUT /api/upstreams/{upstream_id}/models/{model_id}/price-timeline`、`POST /api/pricing/recalc`、`GET /api/pricing/recalc/batches`、`GET /api/pricing/recalc/batches/{batch_id}`、取消与重试端点。core 的 `/internal/v1` 契约不变。
 
@@ -212,6 +212,7 @@
 
 - [ADR 0034：价格重算用修订比对判定陈旧，不引入逐行价格版本](../../adr/0034-price-revision-comparison.md)
 - [ADR 0035：模型归属更正原地改写事件并保留单表审计](../../adr/0035-audited-model-attribution-correction.md)
+- [ADR 0038：模型归属更正使用异步费用重算](../../adr/0038-async-correction-recalculation.md)
 
 ## Visual Evidence
 

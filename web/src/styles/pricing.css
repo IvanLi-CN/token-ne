@@ -395,3 +395,25 @@
     min-height: 11.7rem;
   }
 }
+.recalc-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.recalc-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-quiet);
+}
+.recalc-progress-track > span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transition: width 200ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .recalc-progress-track > span {
+    transition: none;
+  }
+}

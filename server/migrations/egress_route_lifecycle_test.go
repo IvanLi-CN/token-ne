@@ -14,7 +14,7 @@ import (
 // layers rely on: nullable lifecycle columns, the partial route-position index
 // and the unconditional index restored on rollback.
 func TestEgressRouteLifecycleMigration(t *testing.T) {
-	b, e := fs.ReadFile(FS, "00037_egress_route_lifecycle.sql")
+	b, e := fs.ReadFile(FS, "00039_egress_route_lifecycle.sql")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -50,7 +50,7 @@ func TestEgressRouteLifecycleMigration(t *testing.T) {
 	}
 }
 
-// TestEgressRouteLifecycleMigrationDB exercises 00037 against PostgreSQL:
+// TestEgressRouteLifecycleMigrationDB exercises 00039 against PostgreSQL:
 // the partial index permits one archived and one live rule at the same
 // position, and the Down path removes archived rows before restoring the
 // unconditional unique index.
@@ -82,8 +82,8 @@ values($1,'live-rule','exact',$2,1,true)`, liveID, modelID); err != nil {
 		t.Fatalf("insert live rule at the same position: %v", err)
 	}
 
-	if _, err := provider.DownTo(ctx, 36); err != nil {
-		t.Fatalf("rollback 00037: %v", err)
+	if _, err := provider.DownTo(ctx, 38); err != nil {
+		t.Fatalf("rollback 00039: %v", err)
 	}
 	var archivedCount, liveCount int
 	if err := db.QueryRowContext(ctx, `select count(*) from model_route_rules where id=$1`, archivedID).Scan(&archivedCount); err != nil {
@@ -103,7 +103,7 @@ values($1,'live-rule','exact',$2,1,true)`, liveID, modelID); err != nil {
 		t.Fatalf("rollback kept a partial route index: %s", indexDef)
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("reapply 00037: %v", err)
+		t.Fatalf("reapply 00039: %v", err)
 	}
 	if err := db.QueryRowContext(ctx, `select indexdef from pg_indexes where schemaname='public' and tablename='model_route_rules' and indexname='model_route_rules_scope_position'`).Scan(&indexDef); err != nil {
 		t.Fatalf("reapply route index: %v", err)

@@ -95,7 +95,7 @@
 - The system MUST attribute each usage event to the requested name, resolved global model, selected upstream model name, upstream, and applied price revision when those values exist.
 - Inputs: a routed request and its terminal usage event.
 - Outputs: an event fact that preserves routing and pricing context without storing request or response bodies; an administrator MAY correct the current model attribution through [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md), which preserves the original values in a durable correction audit.
-- Supersession: the “immutable event fact” clause is amended only for audited model attribution corrections; a correction rewrites `resolved_model`, `cost_usd`, and `price_revision_id` per [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md), while `requested_model`, `upstream_model`, token counters, time, upstream, source, and every other usage fact remain immutable.
+- Supersession: the “immutable event fact” clause is amended only for audited model attribution corrections; a correction rewrites `resolved_model` and queues asynchronous pricing recalculation for `cost_usd` and `price_revision_id` per [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md), while `requested_model`, `upstream_model`, token counters, time, upstream, source, and every other usage fact remain immutable.
 - covers: `../../prd.md#fr-22-模型管理与用量归因`
 
 ### REQ-MUM-010
@@ -209,6 +209,7 @@
 - [ADR 0017：上游模型绑定取代名称覆盖名](../../adr/0017-upstream-model-bindings.md)
 - [ADR 0018：路由按作用域覆盖，顺序即语义](../../adr/0018-scoped-route-order.md)
 - [ADR 0035：模型归属更正原地改写事件并保留单表审计](../../adr/0035-audited-model-attribution-correction.md)
+- [ADR 0038：模型归属更正使用异步费用重算](../../adr/0038-async-correction-recalculation.md)
 
 ## Visual Evidence
 

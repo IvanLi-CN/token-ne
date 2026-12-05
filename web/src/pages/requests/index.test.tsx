@@ -22,6 +22,8 @@ it("submits a valid upstream UUID in canonical lowercase", async () => {
   const fetch = vi.fn((url: string) => {
     if (url.startsWith("/api/requests"))
       return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
     if (url === "/api/upstreams")
       return Promise.resolve(
         response({
@@ -67,6 +69,34 @@ it("submits a valid upstream UUID in canonical lowercase", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("requests up to 1000 rows per page", async () => {
+  const fetch = vi.fn((url: string) => {
+    if (url.startsWith("/api/requests"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
+    if (url === "/api/models") return Promise.resolve(response({ data: [] }));
+    return Promise.resolve(response({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  const router = createMemoryRouter([{ path: "/", Component: RequestsPage }], {
+    initialEntries: ["/"],
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("combobox", { name: "每页数量" }));
+  fireEvent.click(await screen.findByRole("option", { name: "1000 条" }));
+  await waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => url.includes("limit=1000"))).toBe(true),
+  );
+});
+
 it("opens a request deep link and removes the parameter on close", async () => {
   const detail = {
     event_id: "event-1",
@@ -86,6 +116,8 @@ it("opens a request deep link and removes the parameter on close", async () => {
   const fetch = vi.fn((url: string) => {
     if (url === "/api/requests/req-1") return Promise.resolve(response(detail));
     if (url.startsWith("/api/requests"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
       return Promise.resolve(response({ data: [], next_cursor: null }));
     if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
     if (url === "/api/models") return Promise.resolve(response({ data: [] }));
@@ -114,6 +146,8 @@ it("supports multi-select and search for request filters", async () => {
       return Promise.resolve(response({ data: [{ model_id: "alpha" }, { model_id: "beta" }] }));
     if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
     if (url.startsWith("/api/requests"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
       return Promise.resolve(response({ data: [], next_cursor: null }));
     return Promise.resolve(response({}));
   });
@@ -170,6 +204,8 @@ it("opens from a row, closes with history, and restores focus", async () => {
     if (url === "/api/requests/req-1") return Promise.resolve(response(row));
     if (url.startsWith("/api/requests"))
       return Promise.resolve(response({ data: [row], next_cursor: null }));
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
     if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
     if (url === "/api/models") return Promise.resolve(response({ data: [] }));
     return Promise.resolve(response({}));
@@ -203,6 +239,8 @@ it("keeps a missing request open and preserves other query params on close", asy
       return Promise.resolve(response({ error: { message: "请求不存在" } }, 404));
     if (url.startsWith("/api/requests"))
       return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
     if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
     if (url === "/api/models") return Promise.resolve(response({ data: [] }));
     return Promise.resolve(response({}));
@@ -229,4 +267,154 @@ it("keeps a missing request open and preserves other query params on close", asy
   const params = new URLSearchParams(router.state.location.search);
   expect(params.get("request")).toBeNull();
   expect(params.get("keep")).toBe("abc");
+});
+
+it("selects gateway rows and applies a model attribution correction", async () => {
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (url === "/api/usage/model-attribution-corrections/preview")
+      return Promise.resolve(
+        response({
+          selected: 1,
+          updated: 1,
+          no_op: 0,
+          unknown_cost: 0,
+          target_model: { model_id: "gpt-4o-mini", enabled: true },
+        }),
+      );
+    if (url === "/api/usage/model-attribution-corrections" && init?.method === "POST")
+      return Promise.resolve(
+        response({
+          batch_id: "batch-1",
+          status: "applied",
+          selected: 1,
+          updated: 1,
+          no_op: 0,
+          unknown_cost: 0,
+          target_model: "gpt-4o-mini",
+          recalc_batch_id: "recalc-1",
+        }),
+      );
+    if (url === "/api/pricing/recalc/batches/recalc-1")
+      return Promise.resolve(
+        response({
+          id: "recalc-1",
+          origin: "correction",
+          requested_models: ["gpt-4o-mini"],
+          all_models: false,
+          force: false,
+          status: "running",
+          created_at: "2026-12-04T06:02:00Z",
+          updated_at: "2026-12-04T06:02:00Z",
+          jobs: [
+            {
+              id: "job-1",
+              batch_id: "recalc-1",
+              model_id: "gpt-4o-mini",
+              force: false,
+              target_version: 1,
+              status: "running",
+              scanned: 1,
+              updated: 1,
+              skipped: 0,
+              unknown: 0,
+            },
+          ],
+        }),
+      );
+    if (url.startsWith("/api/usage/model-attribution-corrections"))
+      return Promise.resolve(response({ data: [], next_cursor: null }));
+    if (url.startsWith("/api/requests"))
+      return Promise.resolve(
+        response({
+          data: [
+            {
+              event_id: "evt-1",
+              request_id: "req-1",
+              occurred_at: "2026-12-04T06:00:00Z",
+              requested_model: "alias",
+              resolved_model: "gpt-4o",
+              source: "gateway",
+              outcome: "success",
+              attempt_count: 1,
+            },
+            {
+              event_id: "evt-2",
+              request_id: "req-2",
+              occurred_at: "2026-12-04T06:01:00Z",
+              requested_model: "legacy",
+              resolved_model: null,
+              source: "imported-x",
+              outcome: "success",
+              attempt_count: 1,
+            },
+          ],
+          next_cursor: null,
+        }),
+      );
+    if (url === "/api/models")
+      return Promise.resolve(
+        response({
+          data: [
+            {
+              model_id: "gpt-4o",
+              enabled: true,
+              shutdown_date: null,
+              billing: {},
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+            },
+            {
+              model_id: "gpt-4o-mini",
+              enabled: true,
+              shutdown_date: null,
+              billing: {},
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+            },
+          ],
+        }),
+      );
+    if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
+    return Promise.resolve(response({}));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  const router = createMemoryRouter([{ path: "/", Component: RequestsPage }], {
+    initialEntries: ["/"],
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  const gateway = await screen.findByRole("checkbox", { name: "选择 请求 req-1" });
+  const imported = screen.getByRole("checkbox", { name: "选择 请求 req-2" });
+  expect((imported as HTMLInputElement).disabled).toBe(true);
+  expect(screen.queryByRole("region", { name: "批量操作" })).toBeNull();
+  fireEvent.click(gateway);
+  const batchBar = await screen.findByRole("region", { name: "批量操作" });
+  expect(within(batchBar).getByText(/已选 1 条/)).toBeTruthy();
+  fireEvent.click(within(batchBar).getByRole("button", { name: "更正模型归属" }));
+  const target = await screen.findByRole("combobox", { name: "目标系统模型" });
+  fireEvent.click(target);
+  fireEvent.change(target, { target: { value: "mini" } });
+  fireEvent.click(await screen.findByRole("option", { name: "gpt-4o-mini" }));
+  fireEvent.change(screen.getByLabelText("更正原因"), { target: { value: "wrong binding" } });
+  await screen.findByText(/将更新 1 条/);
+  fireEvent.click(screen.getByRole("button", { name: "确认更正" }));
+  await waitFor(() =>
+    expect(
+      fetch.mock.calls.some(
+        ([url, init]) =>
+          url === "/api/usage/model-attribution-corrections" &&
+          (init as RequestInit | undefined)?.method === "POST",
+      ),
+    ).toBe(true),
+  );
+  await waitFor(() => expect(screen.queryByRole("region", { name: "批量操作" })).toBeNull());
+  const progressDialog = await screen.findByRole("dialog", { name: "费用重算" });
+  expect(within(progressDialog).getByRole("progressbar", { name: "费用重算进度" })).toBeTruthy();
+  fireEvent.click(within(progressDialog).getByRole("button", { name: "后台运行" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "费用重算" })).toBeNull());
 });

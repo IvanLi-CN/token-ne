@@ -33,7 +33,7 @@ export interface ProxySubscriptionInput {
   enabled: boolean;
 }
 
-export type ProxySubscriptionTrigger = "scheduled" | "manual";
+export type ProxySubscriptionTrigger = "scheduled" | "manual" | "correction";
 export type ProxySubscriptionRunStatus = "running" | "succeeded" | "failed" | "cancelled";
 
 /** 刷新批次计数使用控制面 store 的 JSON 字段名。 */

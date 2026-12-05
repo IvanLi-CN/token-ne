@@ -13,6 +13,10 @@ export const queryKeys = {
   usageSources: ["usage", "sources"] as const,
   requests: (filters: object = {}) => ["requests", filters] as const,
   request: (id: string) => ["requests", "detail", id] as const,
+  modelAttributionCorrections: (filters: object = {}) =>
+    ["usage", "model-attribution-corrections", filters] as const,
+  modelAttributionCorrection: (id: string) =>
+    ["usage", "model-attribution-corrections", "detail", id] as const,
   conversationAffinity: (downstream: string, prompt: string) =>
     ["live", "affinity", downstream, prompt] as const,
   models: ["models"] as const,

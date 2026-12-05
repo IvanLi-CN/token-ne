@@ -87,8 +87,8 @@ select archived_at,archived_by,archive_reason from upstreams where id=$1`, first
 	requireUnique("archived name stays reserved", insert(second, "archive-reserved", "hub-other"), "upstreams_name_key")
 	requireUnique("archived HUB key stays reserved", insert(second, "archive-other", "hub-reserved"), "upstreams_hub_key_id_idx")
 
-	if _, err := provider.DownTo(ctx, 34); err != nil {
-		t.Fatalf("rollback 00035: %v", err)
+	if _, err := provider.DownTo(ctx, 36); err != nil {
+		t.Fatalf("rollback 00037: %v", err)
 	}
 	for _, column := range []string{"archived_at", "archived_by", "archive_reason"} {
 		var count int
@@ -100,6 +100,6 @@ select archived_at,archived_by,archive_reason from upstreams where id=$1`, first
 		}
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("reapply 00035: %v", err)
+		t.Fatalf("reapply 00037: %v", err)
 	}
 }

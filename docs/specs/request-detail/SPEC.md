@@ -5,7 +5,7 @@
 ## Context and Scope
 
 - Context: 请求详情抽屉目前只能展示网关错误分类，无法解释上游返回的结构化错误；抽屉也不在 URL 中留下状态，无法复制链接分享某次请求。
-- In scope: 请求详情深链、上游结构化错误字段的采集/持久化/查询/展示、Live 页入口、兼容与迁移边界。
+- In scope: 请求详情深链、上游结构化错误字段的采集/持久化/查询/展示、请求列表分页与长列表虚拟滚动、Live 页入口、兼容与迁移边界。
 - Out of scope: 请求或响应正文持久化；原始上游响应体存储；上游并发限流与排队；下游错误契约改写；请求列表筛选的 URL 化；为汇总桶单独设计详情页。
 
 ## Terms and Interfaces
@@ -69,6 +69,16 @@
 - 新 Core MUST 在 API 已支持字段后部署；API 先于 Core 是推荐顺序，不是硬依赖。
 - 30 天 gateway 用量保留策略 MUST 不变；导入历史 MUST NOT 被删除或回填。
 
+### REQ-RD-007
+
+- 请求列表 MUST 提供每页 50、100、200、500、1000 条，默认 50；切换每页数量 MUST 重置游标和已选记录。
+- 有已选记录时 MUST 在视口底部居中显示悬浮批量操作面板，提供更正与清除动作；无选择时 MUST NOT 占位。
+- 请求列表 MUST 支持指针拖动连续选择；触摸拖动 MUST 仅从选择列启动，避免与纵向滚动冲突。
+- 与页面标题重复的表格 caption MUST 视觉隐藏并保留可访问名称，不占列表布局。
+- 超过一屏的请求列表 MUST 使用行级虚拟滚动，只渲染可视窗口与 overscan；表头 MUST 保持可见，行选择与详情操作 MUST 保持可用。
+- `GET /api/requests` 的 `limit` MUST 接受 1–1000；其他游标列表的既有上限 MUST 保持不变。
+- 分页状态 MUST NOT 写入 URL。
+
 ## Verification
 
 ### VER-RD-001
@@ -107,6 +117,12 @@
 - covers: `REQ-RD-006`
 - Pass condition: 迁移可重复执行；历史行保持 `null`；旧 Core 事件仍被接受。
 
+### VER-RD-007
+
+- Method: Web 测试选择 1000 条并检查请求 URL；DataTable 测试渲染 1000 行并检查窗口化、`aria-rowcount` 与指针选择；服务端验证 1000 接受、1001 拒绝。
+- covers: `REQ-RD-007`
+- Pass condition: 请求 `limit=1000` 生效；长表只渲染可视窗口；其他列表上限不变。
+
 ## Related ADRs
 
 - [ADR 0037: 请求详情保留上游结构化错误字段](../../adr/0037-upstream-error-detail-persistence.md)
@@ -114,6 +130,8 @@
 ## Visual Evidence
 
 ![请求筛选支持搜索与多选](./assets/request-filters-multiselect.png)
+![请求列表分页器支持每页 1000 条与虚拟滚动](./assets/request-page-size-1000.png)
+![请求列表批量操作悬浮面板](./assets/request-batch-action-bar.png)
 
 ## References
 

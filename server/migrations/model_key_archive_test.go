@@ -103,8 +103,8 @@ where id=$1`, keyID); err != nil {
 	_, err = db.ExecContext(ctx, `insert into downstream_api_keys(id,name,key_prefix,key_sha256) values($1,'other','tn-', $2)`, uuid.NewString(), hash)
 	requireUnique("archived key hash stays reserved", err, "downstream_api_keys_key_sha256_key")
 
-	if _, err := provider.DownTo(ctx, 35); err != nil {
-		t.Fatalf("rollback 00036: %v", err)
+	if _, err := provider.DownTo(ctx, 37); err != nil {
+		t.Fatalf("rollback 00038: %v", err)
 	}
 	for _, table := range []string{"models", "downstream_api_keys"} {
 		for _, column := range []string{"archived_at", "archived_by", "archive_reason"} {
@@ -118,6 +118,6 @@ where id=$1`, keyID); err != nil {
 		}
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("reapply 00036: %v", err)
+		t.Fatalf("reapply 00038: %v", err)
 	}
 }

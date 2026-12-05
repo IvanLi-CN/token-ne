@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -175,12 +176,22 @@ func DecodeCursor(s string) (*store.Cursor, error) {
 	return &c, nil
 }
 func pageLimit(s string) (int, error) {
+	return boundedPageLimit(s, 200)
+}
+
+// requestPageLimit allows the request list to return enough rows for the
+// virtualized table without raising the cap on every cursor list.
+func requestPageLimit(s string) (int, error) {
+	return boundedPageLimit(s, 1000)
+}
+
+func boundedPageLimit(s string, max int) (int, error) {
 	if s == "" {
 		return 50, nil
 	}
 	n, e := strconv.Atoi(s)
-	if e != nil || n < 1 || n > 200 {
-		return 0, errors.New("limit must be between 1 and 200")
+	if e != nil || n < 1 || n > max {
+		return 0, fmt.Errorf("limit must be between 1 and %d", max)
 	}
 	return n, nil
 }

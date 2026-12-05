@@ -134,3 +134,18 @@
   fill: var(--surface);
   stroke: var(--border);
 }
+
+/* Recalculation parameters stay anchored to the task card; this is not a modal. */
+.task-recalc-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 340px;
+  padding: 12px;
+}
+@media (max-width: 480px) {
+  .task-recalc-menu {
+    min-width: 0;
+    width: calc(100vw - 24px);
+  }
+}

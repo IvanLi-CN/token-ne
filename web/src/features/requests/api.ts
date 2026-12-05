@@ -85,6 +85,56 @@ export type RequestFilters = Window & {
   status?: string[];
 };
 
+export type ModelAttributionCorrectionItem = {
+  event_id: string;
+  old_model?: string | null;
+  new_model: string;
+  old_cost?: string | null;
+  old_revision_id?: string | null;
+  new_cost?: string | null;
+  new_revision_id?: string | null;
+};
+
+export type ModelAttributionCorrection = {
+  id: string;
+  actor: string;
+  reason: string;
+  target_model: string;
+  status: "applied" | "undone";
+  event_count: number;
+  recalc_batch_id?: string | null;
+  items?: ModelAttributionCorrectionItem[];
+  created_at: string;
+  undone_at?: string | null;
+  undone_by?: string | null;
+};
+
+export type ModelAttributionCorrectionPreview = {
+  selected: number;
+  updated: number;
+  no_op: number;
+  unknown_cost: number;
+  target_model: { model_id: string; enabled: boolean };
+};
+
+export type ModelAttributionCorrectionApplyResult = {
+  batch_id: string;
+  status: "applied";
+  selected: number;
+  updated: number;
+  no_op: number;
+  unknown_cost: number;
+  target_model: string;
+  recalc_batch_id?: string | null;
+};
+
+export type ModelAttributionCorrectionFilters = {
+  status?: string;
+  actor?: string;
+  from?: string;
+  to?: string;
+};
+
 export const requestsApi = {
   list: async (
     filters: Partial<RequestFilters>,
@@ -113,6 +163,42 @@ export const requestsApi = {
       throw new ApiError(502, "invalid_response", "请求详情的标识无效。");
     return result;
   },
+  previewCorrection: async (eventIDs: string[], modelID: string, signal: AbortSignal) =>
+    apiRequest<ModelAttributionCorrectionPreview>("/usage/model-attribution-corrections/preview", {
+      method: "POST",
+      body: { event_ids: eventIDs, model_id: modelID },
+      signal,
+    }),
+  applyCorrection: async (eventIDs: string[], modelID: string, reason: string) =>
+    apiRequest<ModelAttributionCorrectionApplyResult>("/usage/model-attribution-corrections", {
+      method: "POST",
+      body: { event_ids: eventIDs, model_id: modelID, reason },
+    }),
+  corrections: async (
+    filters: ModelAttributionCorrectionFilters,
+    cursor: string | null,
+    signal: AbortSignal,
+    limit = 50,
+  ) => {
+    const params = new URLSearchParams({ ...filters, limit: String(limit) });
+    if (cursor) params.set("cursor", cursor);
+    const result = await apiRequest<ListResponse<ModelAttributionCorrection>>(
+      `/usage/model-attribution-corrections?${params}`,
+      { signal },
+    );
+    requireRows(result);
+    return result;
+  },
+  correction: async (id: string, signal: AbortSignal) =>
+    apiRequest<ModelAttributionCorrection>(
+      `/usage/model-attribution-corrections/${encodeURIComponent(id)}`,
+      { signal },
+    ),
+  undoCorrection: async (id: string) =>
+    apiRequest<{ batch_id: string; status: "undone" }>(
+      `/usage/model-attribution-corrections/${encodeURIComponent(id)}/undo`,
+      { method: "POST" },
+    ),
 };
 
 export function outcomeLabel(outcome: string) {

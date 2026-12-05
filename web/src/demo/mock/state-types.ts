@@ -2,7 +2,7 @@ import type { Deployment, Instance, Spool, Version } from "../../features/cores/
 import type { DownstreamKey } from "../../features/keys/api";
 import type { Model } from "../../features/models/api";
 import type { ProxySubscription, ProxySubscriptionRun } from "../../features/proxy/api";
-import type { RequestSummary } from "../../features/requests/api";
+import type { ModelAttributionCorrection, RequestSummary } from "../../features/requests/api";
 import type { SystemAPIKey } from "../../features/system-api-keys/api";
 import type { ScheduledTask } from "../../features/tasks/api";
 import type { EgressProxy, Upstream, UpstreamTrash } from "../../features/upstreams/api";
@@ -71,6 +71,7 @@ export interface DemoState {
   cores: CoresSnapshot;
   spool: Spool[];
   requests: RequestSummary[];
+  corrections: ModelAttributionCorrection[];
   timelines: Record<string, PriceTimeline>;
   recalcBatches: RecalcBatch[];
   mutations: MutationRecord[];

@@ -15,7 +15,7 @@ import (
 // TestBindingAdminLifecycleMigrationText pins the nullable lifecycle columns,
 // the partial indexes and the reverse order of the down migration.
 func TestBindingAdminLifecycleMigrationText(t *testing.T) {
-	b, e := fs.ReadFile(FS, "00038_binding_admin_lifecycle.sql")
+	b, e := fs.ReadFile(FS, "00040_binding_admin_lifecycle.sql")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -52,7 +52,7 @@ func TestBindingAdminLifecycleMigrationText(t *testing.T) {
 	}
 }
 
-// TestBindingAdminLifecycleMigration proves 00038 applies and rolls back, keeps
+// TestBindingAdminLifecycleMigration proves 00040 applies and rolls back, keeps
 // the binding primary key and model unique constraint, and keeps the admin
 // username reserved while archived.
 func TestBindingAdminLifecycleMigration(t *testing.T) {
@@ -155,8 +155,8 @@ where id=$1`, adminID); err != nil {
 insert into admin_users(id,username,password_hash) values($1,$2,'hash')`, uuid.NewString(), "lifecycle-"+adminID[:8])
 	requireUnique("archived admin keeps its username", err, "admin_users_username_key")
 
-	if _, err := provider.DownTo(ctx, 37); err != nil {
-		t.Fatalf("rollback 00038: %v", err)
+	if _, err := provider.DownTo(ctx, 39); err != nil {
+		t.Fatalf("rollback 00040: %v", err)
 	}
 	for _, table := range []string{"upstream_models", "admin_users"} {
 		for _, column := range []string{"archived_at", "archived_by", "archive_reason"} {
@@ -185,6 +185,6 @@ select count(*) from pg_indexes where schemaname='public' and tablename=$1 and i
 		}
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("reapply 00038: %v", err)
+		t.Fatalf("reapply 00040: %v", err)
 	}
 }

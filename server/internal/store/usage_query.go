@@ -418,7 +418,7 @@ func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) 
 	var column string
 	switch group {
 	case "model":
-		column = "requested_model"
+		column = "coalesce(resolved_model, requested_model)"
 	case "upstream":
 		column = "upstream_id::text"
 	case "downstream_key":

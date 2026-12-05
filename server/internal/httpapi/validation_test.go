@@ -99,8 +99,19 @@ func TestPagination(t *testing.T) {
 			t.Fatal("bad page limit accepted")
 		}
 	}
+	for _, n := range []string{"0", "1001", "-1", "oops"} {
+		if _, e = requestPageLimit(n); e == nil {
+			t.Fatal("bad request page limit accepted")
+		}
+	}
 	if n, e := pageLimit(""); n != 50 || e != nil {
 		t.Fatal("default limit")
+	}
+	if n, e := requestPageLimit("1000"); n != 1000 || e != nil {
+		t.Fatal("request limit must accept 1000")
+	}
+	if n, e := requestPageLimit("201"); n != 201 || e != nil {
+		t.Fatal("request limit must accept 201")
 	}
 }
 

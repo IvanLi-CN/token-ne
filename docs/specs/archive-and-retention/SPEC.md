@@ -151,4 +151,4 @@
 
 ## Related ADRs
 
-- [ADR 0038：归档、回收站与不可变价格历史](../../adr/0038-archive-recycle-bin-and-immutable-price-history.md)
+- [ADR 0039：归档、回收站与不可变价格历史](../../adr/0039-archive-recycle-bin-and-immutable-price-history.md)
