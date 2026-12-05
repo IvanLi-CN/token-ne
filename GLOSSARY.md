@@ -273,23 +273,27 @@ _Avoid_: Affinity key, conversation key, session hash
 _Avoid_: Routing reason, sticky kind, cache status
 
 **Price ledger** (价格台账):
-一个可被多个系统模型共享的价格身份，拥有全局价格时间轴与零到多个上游覆盖时间轴；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。模型通过 **Price ledger binding** 引用它。
+一个可被多个系统模型共享的价格身份，拥有全局价格时间轴与零到多个上游覆盖时间轴；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。模型通过 **Price ledger binding** 引用它，计价按 **Price ledger scope** 进行；锁是台账级元数据。
 _Avoid_: 价格档案, Price profile, cost history, tariff
 
 **Price ledger binding** (价格台账绑定):
-系统模型到价格台账的多对一绑定；每个系统模型恰好绑定一个台账，一个台账可被多个模型引用。改绑只影响新事件计价，不改写历史费用。
+系统模型到价格台账的多对一绑定；每个系统模型恰好绑定一个台账，一个台账可被多个模型引用。改绑记录 binding effective instant，只影响该时刻之后的事件计价，不改写历史费用。
 _Avoid_: Price mapping, model price
 
+**Price ledger scope** (价格台账作用域):
+一个价格台账在全局或某个上游覆盖下的计价范围，键为 `(ledger_id, upstream_id|null)`；每个作用域拥有独立的价格时间轴、报价基线与至多一个价格源映射。
+_Avoid_: Price profile scope, timeline scope
+
 **Price profile** (价格档案, legacy):
-旧实现中按 `(model_id, upstream_id)` 持有的价格集合；由 **Price ledger** 取代，仅用于历史文档与兼容读取。
+旧实现中按 `(model_id, upstream_id|null)` 持有的价格集合；由 **Price ledger** 取代，仅用于历史文档与兼容读取。
 _Avoid_: 用“价格档案”指代新的共享实体
 
 **Price source mapping** (价格源映射):
-价格台账到受控价格源行 `(source_id, source_model_id)` 的多对一映射；一个台账至多一个映射，一个源行可被多个台账引用。映射只用于报价生成与源价填入，不是运行时计价外键。
+价格台账作用域到受控价格源行 `(source_id, source_model_id)` 的多对一映射；一个作用域至多一个映射，一个源行可被多个作用域引用。映射只用于报价生成与源价填入，不是运行时计价外键。
 _Avoid_: Price binding, quote target
 
 **Price quote**:
-由受控第三方价格源标准化得到、带来源和匹配方式的候选价格；目标是价格台账的全局或上游覆盖时间轴，必须经过审核或明确的安全批量规则才能应用。
+由受控第三方价格源标准化得到、带来源和匹配方式的候选价格；目标是价格台账作用域的时间轴，必须经过审核或明确的安全批量规则才能应用。
 _Avoid_: Effective price, Price ledger
 
 **Price revision**:
@@ -301,11 +305,11 @@ _Avoid_: Product version, price source
 _Avoid_: Price import, price update, quote cache
 
 **Price revision baseline**:
-报价生成时记下的目标价格台账的当前价格修订与时间轴版本；应用前必须与目标当前修订和当前时间轴版本一致（生成时目标不存在则时间轴版本为 `null` 且应用前仍不存在；目标台账存在但当前段为未定价空洞时，修订为 `null` 而时间轴版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。
+报价生成时记下的目标价格台账作用域的当前区段修订与时间轴版本；应用前必须与同一作用域的当前修订和当前版本一致（时间轴尚无发布版本时版本为 `null`，应用前仍须无发布版本；作用域存在但当前段为未定价空洞时，修订为 `null` 而版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。
 _Avoid_: Current price, expected price, version
 
 **Price timeline** (价格时间轴):
-一个价格台账在全局或某个上游作用域下的有序价格区段集合；每个区段把一段半开时间映射到一条价格修订。同一台账的全局默认与每个上游覆盖各自维护时间轴。
+一个价格台账作用域的有序价格区段集合；每个区段把一段半开时间映射到一条价格修订。同一台账的全局默认与每个上游覆盖各自维护时间轴。
 _Avoid_: Price history, schedule, tariff list
 
 **Price segment** (价格区段):
@@ -313,7 +317,7 @@ _Avoid_: Price history, schedule, tariff list
 _Avoid_: Price period, validity row, tier
 
 **Unpriced gap** (未定价空洞):
-有效价格台账在某个时点没有可用区段的时间范围；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时用量费用未知（`null`），不是 `0`。首段之前不自动外推。
+有效价格台账作用域在某个时点没有可用区段的时间范围；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时用量费用未知（`null`），不是 `0`。首段之前不自动外推。
 _Avoid_: Free period, zero price, missing tier
 
 **Price timeline version** (价格时间轴版本):

@@ -4,21 +4,26 @@
 
 ## Lifecycle / Compatibility
 
-- 新增于 2026-12-05，`Lifecycle=active`。
+- 新增于 2026-12-05，2026-12-06 完成 review 收敛，`Lifecycle=active`。
 - 2026-12-05 命名从“价格档案 / Price profile”调整为“价格台账 / Price ledger”；旧 per-model 概念保留为 legacy Price profile，仅用于历史文档与兼容读取。
-- 本主题取代 `model-upstream-management` 中按模型持有全局价格档案的条款，以及 `price-timeline` 中以 `(model_id, upstream_id)` 为档案键的条款；报价审核、锁、时间轴版本与重算机制继续沿用。
-- 旧模型作用域读取端点保留兼容解析；新写入使用价格台账 ID。
+- 本主题取代 `model-upstream-management` 中按模型持有全局价格档案、按模型生成报价、profile 级锁与价格区编辑入口的条款，以及 `price-timeline` 中以 `(model_id, upstream_id|null)` 为档案键、报价目标、锁粒度与价格编辑入口的条款；报价审核、时间轴版本与重算执行机制继续沿用。
+- 锁粒度从 profile 提升为台账：同一台账的全局与全部上游覆盖共享一个锁；需要独立锁或覆盖时使用独立台账。
+- 报价目标从模型/profile 改为台账作用域 `(ledger_id, upstream_id|null)`；价格源映射按作用域，每个作用域至多一个映射。
+- 没有显式映射的作用域不生成报价，不做台账名称或绑定模型 ID 的名称回退；owner 必须通过源价填入或显式映射建立映射。
+- 改绑记录 binding effective instant；默认 `重算历史` 只处理改绑后事件，改绑前事件需要显式全量重算确认并写审计。
+- 台账有历史用量、报价或重算引用时禁止硬删；保留 `price_revisions` 与时间轴，必要时归档/软删除。删除模型后重建同名模型复用保留的台账。
+- 决策记录见 [ADR 0039](../../adr/0039-shared-price-ledgers.md)。
 
 ## Replacements / Background
 
 - 背景是同一个官方模型可能由上游以多个品质变体提供；下游用不同系统模型区分，但成本必须按官方模型价格计算。
 - 选择共享价格台账而不是每模型复制价格，以避免变体价格漂移、重复报价与重复审核。
-- 价格源映射采用多对一：多个台账可共享同一源行；一个台账至多一个源行。
+- 价格源映射采用多对一：多个作用域可共享同一源行；一个作用域至多一个源行。
 - “台账”强调持续维护的历史价格记录，而不是静态归档；“档案”保留给旧的 per-model 概念。
 
 ## Related Changes
 
-- None. 记录后续 PR、commit、review 与兼容性引用；不要把任务流水账写入 `SPEC.md`。
+- ADR 0039: 共享价格台账与按作用域价格源映射。
 
 ## References
 
