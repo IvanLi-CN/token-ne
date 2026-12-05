@@ -236,7 +236,7 @@ describe("scheduled tasks page", () => {
     });
     vi.stubGlobal("fetch", fetch);
     mount();
-    expect(await screen.findByText("费用重算任务")).toBeTruthy();
+    expect((await screen.findAllByText("费用重算")).length).toBeGreaterThan(0);
     const link = await screen.findByRole("link", { name: "查看进度" });
     expect(link.getAttribute("href")).toBe("/system/tasks/recalc/recalc-1");
     expect(screen.getAllByText(/归属更正/).length).toBeGreaterThan(0);

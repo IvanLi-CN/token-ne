@@ -129,7 +129,7 @@
 
 - Apply and undo responses MUST include `recalc_batch_id` when a recalculation batch was created.
 - The correction dialog MUST show the recalculation progress after apply, allow closing to run in the background, and link to the task detail page.
-- `系统 -> 计划任务` MUST list correction-origin recalculation batches and expose a detail page with progress, counters, and failure state.
+- `系统 -> 计划任务` MUST expose a 费用重算 task type and show correction-origin recalculation batches inside the shared execution-record list, with links to a detail page with progress, counters, and failure state.
 - Correction history rows with a `recalc_batch_id` MUST link to the corresponding task detail.
 
 ## Verification
@@ -207,7 +207,7 @@
 - ![撤销后的更正记录：状态为已撤销，审计保留](./assets/requests-correction-undone.png)
 - ![更正对话框：目标系统模型支持搜索过滤](./assets/correction-model-search.png)
 - ![更正对话框：模型归属已更正，显示异步费用重算进度](./assets/correction-recalc-progress.png)
-- ![计划任务页：费用重算任务列表与详情入口](./assets/recalc-tasks-list.png)
+- ![计划任务页：费用重算任务与共享执行记录](./assets/recalc-tasks-list.png)
 - ![费用重算任务详情：进度、计数与模型区段](./assets/recalc-task-detail.png)
 
 ## References

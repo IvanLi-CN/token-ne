@@ -22,7 +22,7 @@
 | `REQ-MAC-008` | `auditFor` 与 store 内 `writeAudit`；每批一条摘要 | `model_attribution_integration_test.go` |
 | `REQ-MAC-009` | apply/undo 单事务、事件行锁、批次行锁 | `model_attribution_integration_test.go` |
 | `REQ-MAC-010` | 迁移只新增更正表/批次链接；不新增 `usage_events` 列；core 不变 | `migrations/migrations_test.go`、CI `server` job |
-| `REQ-MAC-011` | `recalc-progress.tsx`、更正对话框进度视图、`system/tasks` 重算列表与 `system/tasks/recalc/:batch_id` 详情 | `web/src/pages/requests/index.test.tsx`、`web/src/features/tasks/tasks.test.tsx`、demo 浏览器验证 |
+| `REQ-MAC-011` | `recalc-progress.tsx`、更正对话框进度视图、`system/tasks` 中的费用重算任务/执行记录与 `system/tasks/recalc/:batch_id` 详情 | `web/src/pages/requests/index.test.tsx`、`web/src/features/tasks/tasks.test.tsx`、demo 浏览器验证 |
 
 ## Change Surface
 
