@@ -73,7 +73,10 @@ where model_id=$1`, id, a.Actor, reason)
 			return ErrNotFound
 		}
 		out, e = modelInTx(ctx, tx, id)
-		return e
+		if e != nil {
+			return e
+		}
+		return bumpAffinityEpochForModel(ctx, tx, id)
 	})
 	return out, e
 }
@@ -167,7 +170,10 @@ func (s *Store) ArchiveKey(ctx context.Context, id string, reason *string, a Aud
 		out, e = scanKey(tx.QueryRow(ctx, `
 update downstream_api_keys set archived_at=now(),archived_by=$2,archive_reason=$3
 where id=$1 returning `+keyColumns, id, a.Actor, reason))
-		return e
+		if e != nil {
+			return e
+		}
+		return bumpAffinityEpochForKey(ctx, tx, id)
 	})
 	return out, e
 }

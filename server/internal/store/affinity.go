@@ -184,6 +184,44 @@ func bumpAffinityManualEpoch(ctx context.Context, tx pgx.Tx) error {
 	return e
 }
 
+// bumpAffinityEpochForUpstream invalidates prewarmed exact bindings and
+// fallbacks when an upstream leaves live routing. The global manual epoch is
+// the durable signal every core applies on its next config pull.
+func bumpAffinityEpochForUpstream(ctx context.Context, tx pgx.Tx, id string) error {
+	var referenced bool
+	if e := tx.QueryRow(ctx, `select exists(select 1 from conversation_affinity_fallbacks where upstream_id=$1)
+ or exists(select 1 from conversation_affinity_bindings where upstream_id=$1)`, id).Scan(&referenced); e != nil {
+		return e
+	}
+	if !referenced {
+		return nil
+	}
+	return bumpAffinityManualEpoch(ctx, tx)
+}
+
+func bumpAffinityEpochForModel(ctx context.Context, tx pgx.Tx, id string) error {
+	var referenced bool
+	if e := tx.QueryRow(ctx, `select exists(select 1 from conversation_affinity_bindings where resolved_model_id=$1)`, id).Scan(&referenced); e != nil {
+		return e
+	}
+	if !referenced {
+		return nil
+	}
+	return bumpAffinityManualEpoch(ctx, tx)
+}
+
+func bumpAffinityEpochForKey(ctx context.Context, tx pgx.Tx, id string) error {
+	var referenced bool
+	if e := tx.QueryRow(ctx, `select exists(select 1 from conversation_affinity_fallbacks where downstream_key_id=$1)
+ or exists(select 1 from conversation_affinity_bindings where downstream_key_id=$1)`, id).Scan(&referenced); e != nil {
+		return e
+	}
+	if !referenced {
+		return nil
+	}
+	return bumpAffinityManualEpoch(ctx, tx)
+}
+
 func scanAffinityFallback(row pgx.Row) (*AffinityFallback, error) {
 	var f AffinityFallback
 	e := row.Scan(&f.UpstreamID, &f.UpstreamName, &f.Updated)
@@ -469,16 +507,18 @@ func (s *Store) AffinitySnapshot(ctx context.Context, cursor string, limit int) 
 	}
 	rows, e := s.Pool.Query(ctx, `with keys as (
  select e.downstream_key_id::text as downstream_key_id,e.prompt_cache_key,e.epoch,
- coalesce(f.upstream_id::text,'') as upstream_id,coalesce(u.name,'') as upstream_name,
+ case when u.id is not null then f.upstream_id::text else '' end as upstream_id,coalesce(u.name,'') as upstream_name,
  coalesce(f.updated_at,e.updated_at) as updated_at,
  coalesce(max(b.last_used_at),e.updated_at) as last_used,
- coalesce(bool_or(b.downstream_key_id is not null),false) as has_binding,
- (f.upstream_id is not null or coalesce(bool_or(b.source='manual_seed'),false)) as manual
+ coalesce(bool_or(bu.id is not null and bm.model_id is not null),false) as has_binding,
+ (u.id is not null or coalesce(bool_or(b.source='manual_seed' and bu.id is not null and bm.model_id is not null),false)) as manual
  from conversation_affinity_epochs e
  left join conversation_affinity_fallbacks f on f.downstream_key_id=e.downstream_key_id and f.prompt_cache_key=e.prompt_cache_key
- left join upstreams u on u.id=f.upstream_id
+ left join upstreams u on u.id=f.upstream_id and u.archived_at is null
  left join conversation_affinity_bindings b on b.downstream_key_id=e.downstream_key_id and b.prompt_cache_key=e.prompt_cache_key
- group by e.downstream_key_id,e.prompt_cache_key,e.epoch,f.upstream_id,u.name,f.updated_at,e.updated_at
+ left join upstreams bu on bu.id=b.upstream_id and bu.archived_at is null
+ left join models bm on bm.model_id=b.resolved_model_id and bm.archived_at is null
+ group by e.downstream_key_id,e.prompt_cache_key,e.epoch,f.upstream_id,u.id,u.name,f.updated_at,e.updated_at
 )
 select downstream_key_id,prompt_cache_key,epoch,upstream_id,upstream_name,updated_at,last_used,manual
 from keys
@@ -614,7 +654,9 @@ func (s *Store) affinityBindingsFor(ctx context.Context, page []affinitySnapshot
 		prompts = append(prompts, row.Key.PromptCacheKey)
 	}
 	rows, e := s.Pool.Query(ctx, `select b.downstream_key_id::text,b.prompt_cache_key,b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
- from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
+ from conversation_affinity_bindings b
+ join upstreams u on u.id=b.upstream_id and u.archived_at is null
+ join models m on m.model_id=b.resolved_model_id and m.archived_at is null
  join unnest($1::uuid[],$2::text[]) as k(downstream_key_id,prompt_cache_key)
    on b.downstream_key_id=k.downstream_key_id and b.prompt_cache_key=k.prompt_cache_key
  order by b.downstream_key_id,b.prompt_cache_key,b.resolved_model_id`, downstream, prompts)

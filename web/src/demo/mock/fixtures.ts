@@ -901,7 +901,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
     proxySubscriptionURLs: filterProxySubscriptionURLs(proxySubscriptions),
     proxyRuns: buildProxyRuns(now, proxyData),
     scheduledTaskRuns: buildTaskRuns(buildProxyRuns(now, proxyData)),
-    policies: buildPolicies(upstreams, now),
+    policies: buildPolicies([...upstreams, ...archivedUpstreams], now),
     keys: buildKeys(now, share.data),
     systemAPIKeys: buildSystemAPIKeys(now, share.data),
     cores,

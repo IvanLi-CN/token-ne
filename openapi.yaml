@@ -270,6 +270,8 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
         "413":
           $ref: "#/components/responses/AdminPayloadTooLarge"
         "422":
@@ -305,8 +307,6 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
-        "409":
-          $ref: "#/components/responses/AdminConflict"
         "413":
           $ref: "#/components/responses/AdminPayloadTooLarge"
         "422":
@@ -796,6 +796,10 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "404":
           $ref: "#/components/responses/AdminNotFound"
         "409":
@@ -829,6 +833,10 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "404":
           $ref: "#/components/responses/AdminNotFound"
         "409":
@@ -863,6 +871,10 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "404":
           $ref: "#/components/responses/AdminNotFound"
         "409":
@@ -3512,6 +3524,10 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "404":
           $ref: "#/components/responses/AdminNotFound"
         "409":
@@ -3545,6 +3561,10 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "404":
           $ref: "#/components/responses/AdminNotFound"
         "409":
@@ -3579,6 +3599,10 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
         "404":
           $ref: "#/components/responses/AdminNotFound"
         "409":
@@ -5484,6 +5508,7 @@ components:
       properties:
         reason:
           type: [string, "null"]
+          maxLength: 1024
           description: 可选归档/恢复/永久删除原因，只写入审计。
     ModelCreate:
       type: object

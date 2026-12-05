@@ -116,6 +116,9 @@ where id=$1 returning `+upstreamColumns, id, a.Actor, reason))
 		if e != nil {
 			return e
 		}
+		if e = bumpAffinityEpochForUpstream(ctx, tx, id); e != nil {
+			return e
+		}
 		out.Models = before.Models
 		return nil
 	})

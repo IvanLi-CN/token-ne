@@ -133,6 +133,7 @@ func (a *API) deleteModel(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
 	w.WriteHeader(204)
 }
 
@@ -146,6 +147,7 @@ func (a *API) archiveModel(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
 	w.WriteHeader(204)
 }
 
@@ -172,5 +174,6 @@ func (a *API) purgeModel(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
 	w.WriteHeader(204)
 }

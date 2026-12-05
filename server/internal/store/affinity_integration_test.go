@@ -273,10 +273,32 @@ func TestArchivedUpstreamAffinityIntegration(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	epochBefore, e := s.AffinityManualEpoch(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
 	if _, e := s.ArchiveUpstream(ctx, upstreamA, new("test"), Audit{
 		Actor: "tester", Action: "upstream.archive", TargetType: "upstream", TargetID: &upstreamA,
 	}); e != nil {
 		t.Fatal(e)
+	}
+	epochAfter, e := s.AffinityManualEpoch(ctx)
+	if e != nil || epochAfter <= epochBefore {
+		t.Fatalf("archive did not invalidate affinity epoch: %d -> %d, %v", epochBefore, epochAfter, e)
+	}
+	page, e := s.AffinitySnapshot(ctx, "", 100)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, key := range page.Keys {
+		if key.Fallback != nil && key.Fallback.UpstreamID == upstreamA {
+			t.Fatalf("prewarm exposed archived fallback: %+v", key)
+		}
+		for _, binding := range key.Exacts {
+			if binding.UpstreamID == upstreamA {
+				t.Fatalf("prewarm exposed archived exact binding: %+v", binding)
+			}
+		}
 	}
 
 	tx, e := s.Pool.Begin(ctx)

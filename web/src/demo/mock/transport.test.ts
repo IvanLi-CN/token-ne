@@ -436,6 +436,11 @@ describe("demo mock transport", () => {
       false,
     );
 
+    const seeded = archived.data[0].id;
+    expect((await fetch(`/api/upstreams/${seeded}/restore`, { method: "POST" })).status).toBe(204);
+    expect((await get(`/upstreams/${seeded}/model-policy`)).status).toBe(200);
+    expect((await fetch(`/api/upstreams/${seeded}`, { method: "DELETE" })).status).toBe(204);
+
     const target = state.upstreams[0];
     expect((await fetch(`/api/upstreams/${target.id}`, { method: "DELETE" })).status).toBe(204);
     const afterArchive = await (await get("/upstreams?state=archived")).json();
