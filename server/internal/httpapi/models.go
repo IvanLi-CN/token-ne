@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
@@ -137,31 +136,8 @@ func (a *API) deleteModel(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-// archiveReason decodes the optional {reason} body shared by the explicit
-// archive/restore/purge actions. An absent body is allowed; DELETE carries no
-// reason at all.
-func archiveReason(w http.ResponseWriter, r *http.Request) (*string, bool) {
-	if r.Body == nil || r.ContentLength == 0 {
-		return nil, true
-	}
-	var body struct {
-		Reason *string `json:"reason"`
-	}
-	if !decode(w, r, &body) {
-		return nil, false
-	}
-	if body.Reason == nil {
-		return nil, true
-	}
-	reason := strings.TrimSpace(*body.Reason)
-	if reason == "" {
-		return nil, true
-	}
-	return &reason, true
-}
-
 func (a *API) archiveModel(w http.ResponseWriter, r *http.Request) {
-	reason, ok := archiveReason(w, r)
+	reason, ok := readLifecycleReason(w, r)
 	if !ok {
 		return
 	}
@@ -174,7 +150,7 @@ func (a *API) archiveModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) restoreModel(w http.ResponseWriter, r *http.Request) {
-	reason, ok := archiveReason(w, r)
+	reason, ok := readLifecycleReason(w, r)
 	if !ok {
 		return
 	}
@@ -187,7 +163,7 @@ func (a *API) restoreModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) purgeModel(w http.ResponseWriter, r *http.Request) {
-	reason, ok := archiveReason(w, r)
+	reason, ok := readLifecycleReason(w, r)
 	if !ok {
 		return
 	}

@@ -318,6 +318,7 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 	mustExec("delete from model_route_rules where id=$1", blockRouteID)
 	mustExec("delete from model_prices where model_id=$1", modelID)
 	mustExec("delete from conversation_affinity_fallbacks where downstream_key_id=$1", keyID)
+	mustExec("delete from conversation_affinity_bindings where downstream_key_id=$1 and prompt_cache_key='arc-prompt' and source='manual_seed'", keyID)
 	if err = s.PurgeUpstream(ctx, upstreamID, new("cleanup"), Audit{
 		Actor: "tester", Action: "upstream.purge", TargetType: "upstream", TargetID: &upstreamID,
 	}); err != nil {

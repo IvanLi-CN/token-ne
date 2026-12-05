@@ -296,6 +296,13 @@ where id=$1 and archived_at is null returning `+routeColumns, id, a.Actor, reaso
 func (s *Store) RestoreRoute(ctx context.Context, id string, reason *string, a Audit) (ModelRoute, error) {
 	var out ModelRoute
 	e := s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
+		var scope *string
+		if e := tx.QueryRow(ctx, "select upstream_id::text from model_route_rules where id=$1", id).Scan(&scope); e != nil {
+			return normalize(e)
+		}
+		if e := lockRouteScope(ctx, tx, scope); e != nil {
+			return e
+		}
 		before, e := scanRoute(tx.QueryRow(ctx, "select "+routeColumns+" from model_route_rules where id=$1 for update", id))
 		if e != nil {
 			return e

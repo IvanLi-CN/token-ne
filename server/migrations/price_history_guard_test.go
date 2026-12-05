@@ -134,7 +134,7 @@ func TestPriceHistoryGuard(t *testing.T) {
 		t.Fatalf("rollback 00034: %v", err)
 	}
 	var cascade string
-	if err := db.QueryRowContext(ctx, `select confdeltype from pg_constraint where conname='price_timeline_segments_price_revision_fk'`).Scan(&cascade); err != nil {
+	if err := db.QueryRowContext(ctx, `select confdeltype from pg_constraint where conname='price_timeline_segments_price_revision_id_fkey'`).Scan(&cascade); err != nil {
 		t.Fatalf("cascade FK after rollback: %v", err)
 	}
 	if cascade != "c" {

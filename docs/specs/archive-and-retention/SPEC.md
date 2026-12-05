@@ -25,7 +25,7 @@
 
 ### REQ-ARC-001 Archive semantics
 
-- Archive MUST 写入 `archived_at/by/reason`，MUST NOT 改变 `enabled`，MUST NOT 删除子表。
+- Archive MUST 写入 `archived_at/by/reason`，MUST NOT 改变 `enabled`，MUST NOT 删除可恢复的持久子表；唯一例外是使未完成 auth flows 失效（允许删除未消费的 flow 行）。
 - Archive MUST 允许存在 live 依赖；live 查询 MUST 过滤归档实体，依赖它的路径 MUST fail closed，MUST NOT 直连、静默回退或改用其他实体。
 - 对同一实体重复 Archive MUST 幂等；对活跃实体 Restore MUST 返回 `409`；对不存在实体返回 `404`。
 - Restore MUST 只清除 `archived_at/by/reason`；MUST 保留 `enabled` 与子表；单独归档的子项 MUST 保持归档。

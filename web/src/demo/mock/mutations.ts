@@ -289,6 +289,8 @@ function liveUpstream(archived: UpstreamTrash): Upstream {
     first_byte_timeout_ms: archived.first_byte_timeout_ms,
     idle_timeout_ms: archived.idle_timeout_ms,
     models: archived.models,
+    wire_protocol: archived.wire_protocol,
+    source: archived.source,
     api_key_hint: archived.api_key_hint,
     capabilities_revision: archived.capabilities_revision,
     created_at: archived.created_at,
@@ -394,7 +396,9 @@ export function updateEgressProxy(
 
 /** 被上游引用时删除失败：与真实 API 一样返回带字段路径的 409。 */
 export function egressReferences(state: DemoState, id: string): Upstream[] {
-  return state.upstreams.filter((upstream) => upstream.egress_proxy_id === id);
+  return [...state.upstreams, ...state.archivedUpstreams].filter(
+    (upstream) => upstream.egress_proxy_id === id,
+  );
 }
 
 export function removeEgressProxy(state: DemoState, id: string): boolean {

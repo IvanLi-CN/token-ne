@@ -130,7 +130,7 @@ func (a *API) archiveKey(w http.ResponseWriter, r *http.Request) {
 	if !validUUID(w, r, "key_id") {
 		return
 	}
-	reason, ok := archiveReason(w, r)
+	reason, ok := readLifecycleReason(w, r)
 	if !ok {
 		return
 	}
@@ -146,7 +146,7 @@ func (a *API) restoreKey(w http.ResponseWriter, r *http.Request) {
 	if !validUUID(w, r, "key_id") {
 		return
 	}
-	reason, ok := archiveReason(w, r)
+	reason, ok := readLifecycleReason(w, r)
 	if !ok {
 		return
 	}
@@ -162,7 +162,7 @@ func (a *API) purgeKey(w http.ResponseWriter, r *http.Request) {
 	if !validUUID(w, r, "key_id") {
 		return
 	}
-	reason, ok := archiveReason(w, r)
+	reason, ok := readLifecycleReason(w, r)
 	if !ok {
 		return
 	}
