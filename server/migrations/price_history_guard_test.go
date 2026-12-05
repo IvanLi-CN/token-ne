@@ -129,4 +129,25 @@ func TestPriceHistoryGuard(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatalf("commit cleanup: %v", err)
 	}
+
+	if _, err := provider.DownTo(ctx, 33); err != nil {
+		t.Fatalf("rollback 00034: %v", err)
+	}
+	var cascade string
+	if err := db.QueryRowContext(ctx, `select confdeltype from pg_constraint where conname='price_timeline_segments_price_revision_fk'`).Scan(&cascade); err != nil {
+		t.Fatalf("cascade FK after rollback: %v", err)
+	}
+	if cascade != "c" {
+		t.Fatalf("rollback did not restore cascade: %s", cascade)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("reapply 00034: %v", err)
+	}
+	var restrict string
+	if err := db.QueryRowContext(ctx, `select confdeltype from pg_constraint where conname='price_timeline_segments_price_revision_fk'`).Scan(&restrict); err != nil {
+		t.Fatalf("restrict FK after reapply: %v", err)
+	}
+	if restrict != "r" {
+		t.Fatalf("reapply did not restore restrict: %s", restrict)
+	}
 }

@@ -132,7 +132,7 @@
 
 - 新增列 MUST 为 nullable，MUST NOT 回填历史行；`archived_at`/`retired_at` 为 null 表示 live。
 - `model_route_rules` MUST 使用 partial unique；`upstreams.name`、`upstreams_hub_key_id_idx`、`downstream_api_keys.key_sha256`、`proxy_subscriptions.name/url_fingerprint`、`admin_users.username`、`egress_proxies.name/node_key` MUST 在归档/退役期间保持唯一。
-- 迁移 MUST 按 PR 拆分：价格 guard、upstream 回收站、models/keys、egress/subscriptions/routes、bindings/admin + retention。
+- 迁移 MUST 按 PR 拆分：价格 guard、upstream 回收站、models/keys、egress/subscriptions/routes、bindings/admin、retention scheduled task。
 - 每个 PR MUST 自带 migration test 和 store integration test；涉及 HTTP API 的 PR MUST 自带 API contract test；涉及 UI 的 PR MUST 自带 UI test；MUST NOT 在 goose 事务内使用 `CREATE INDEX CONCURRENTLY`。
 - Inputs: 迁移、测试、OpenAPI。
 - Outputs: 可回滚的 schema、可验证的行为。

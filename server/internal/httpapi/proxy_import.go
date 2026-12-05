@@ -115,7 +115,8 @@ func (a *API) importProxyNodes(w http.ResponseWriter, r *http.Request) {
 			details := []Detail{}
 			for i, key := range keys {
 				if retired[key] {
-					details = append(details, Detail{Path: fmt.Sprintf("content[%d]", i), Reason: "node identity belongs to a retired profile; purge it before importing"})
+					node := nodes[i]
+					details = append(details, Detail{Path: "content", Reason: fmt.Sprintf("node %q (line %d) belongs to a retired profile; purge it before importing", node.Name, node.Line)})
 				}
 			}
 			fail(w, r, 409, "egress_profile_retired", "a retired profile still owns an imported node identity", details)

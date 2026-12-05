@@ -1,9 +1,13 @@
 package migrations
 
 import (
+	"context"
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 // TestEgressRouteLifecycleMigration pins the schema facts the store and HTTP
@@ -43,5 +47,68 @@ func TestEgressRouteLifecycleMigration(t *testing.T) {
 	}
 	if !strings.Contains(down, "create unique index model_route_rules_scope_position") {
 		t.Error("down migration must restore the unconditional route-position index")
+	}
+}
+
+// TestEgressRouteLifecycleMigrationDB exercises 00037 against PostgreSQL:
+// the partial index permits one archived and one live rule at the same
+// position, and the Down path removes archived rows before restoring the
+// unconditional unique index.
+func TestEgressRouteLifecycleMigrationDB(t *testing.T) {
+	base := envDatabaseURL(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	db, cleanup := scratchDatabase(t, ctx, base)
+	defer cleanup()
+	provider := migrationProvider(t, db)
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	modelID := "route-lifecycle-" + uuid.NewString()[:8]
+	if _, err := db.ExecContext(ctx, `insert into models(model_id,enabled) values($1,true)`, modelID); err != nil {
+		t.Fatalf("insert model: %v", err)
+	}
+	archivedID, liveID := uuid.NewString(), uuid.NewString()
+	if _, err := db.ExecContext(ctx, `
+insert into model_route_rules(id,pattern,match_type,target_model_id,position,enabled,archived_at)
+values($1,'archived-rule','exact',$2,1,true,now())`, archivedID, modelID); err != nil {
+		t.Fatalf("insert archived rule: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+insert into model_route_rules(id,pattern,match_type,target_model_id,position,enabled)
+values($1,'live-rule','exact',$2,1,true)`, liveID, modelID); err != nil {
+		t.Fatalf("insert live rule at the same position: %v", err)
+	}
+
+	if _, err := provider.DownTo(ctx, 36); err != nil {
+		t.Fatalf("rollback 00037: %v", err)
+	}
+	var archivedCount, liveCount int
+	if err := db.QueryRowContext(ctx, `select count(*) from model_route_rules where id=$1`, archivedID).Scan(&archivedCount); err != nil {
+		t.Fatalf("count archived rule: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `select count(*) from model_route_rules where id=$1`, liveID).Scan(&liveCount); err != nil {
+		t.Fatalf("count live rule: %v", err)
+	}
+	if archivedCount != 0 || liveCount != 1 {
+		t.Fatalf("rollback rules = archived %d live %d", archivedCount, liveCount)
+	}
+	var indexDef string
+	if err := db.QueryRowContext(ctx, `select indexdef from pg_indexes where schemaname='public' and tablename='model_route_rules' and indexname='model_route_rules_scope_position'`).Scan(&indexDef); err != nil {
+		t.Fatalf("rollback route index: %v", err)
+	}
+	if strings.Contains(indexDef, "WHERE") {
+		t.Fatalf("rollback kept a partial route index: %s", indexDef)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("reapply 00037: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `select indexdef from pg_indexes where schemaname='public' and tablename='model_route_rules' and indexname='model_route_rules_scope_position'`).Scan(&indexDef); err != nil {
+		t.Fatalf("reapply route index: %v", err)
+	}
+	if !strings.Contains(indexDef, "WHERE") {
+		t.Fatalf("reapply did not restore the partial route index: %s", indexDef)
 	}
 }

@@ -57,8 +57,11 @@ select u.id::text,
  (select count(*) from model_route_rules r where r.upstream_id=u.id),
  (select count(*) from model_prices p where p.upstream_id=u.id),
  (select ep.name from egress_proxies ep where ep.id=u.egress_proxy_id),
- (select count(*) from conversation_affinity_fallbacks f where f.upstream_id=u.id)
-   + (select count(*) from conversation_affinity_bindings b where b.upstream_id=u.id and b.source='manual_seed')
+ (select count(*) from (
+   select f.downstream_key_id,f.prompt_cache_key from conversation_affinity_fallbacks f where f.upstream_id=u.id
+   union
+   select b.downstream_key_id,b.prompt_cache_key from conversation_affinity_bindings b where b.upstream_id=u.id and b.source='manual_seed'
+ ) manual)
 from upstreams u where u.id=any($1::uuid[])`, ids)
 	if e != nil {
 		return nil, e

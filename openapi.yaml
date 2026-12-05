@@ -270,8 +270,6 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
-        "409":
-          $ref: "#/components/responses/AdminConflict"
         "413":
           $ref: "#/components/responses/AdminPayloadTooLarge"
         "422":
@@ -307,6 +305,8 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
         "413":
           $ref: "#/components/responses/AdminPayloadTooLarge"
         "422":
@@ -3326,6 +3326,8 @@ paths:
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
         "413":
           $ref: "#/components/responses/AdminPayloadTooLarge"
         "422":
@@ -7457,6 +7459,9 @@ components:
         downstream_key_name:
           type: [string, "null"]
           description: 下游 Key 的显示名称；Key 已删除或导入历史不返回。
+        downstream_key_archived:
+          type: boolean
+          description: 该历史行对应的下游 Key 当前是否已归档；名称与 Key 标识仍保留用于展示。
         source:
           type: string
           description: 用量事件来源。`gateway` 表示网关实时上报；历史导入为 `<source-prefix>-<源标识>`（例如 `codex-monitor-proxy`）。

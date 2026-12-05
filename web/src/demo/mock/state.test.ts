@@ -137,6 +137,9 @@ describe("proxy subscription scheduling", () => {
     const state = createDemoState("proxy", "default", share);
     const retention = state.scheduledTasks.find((row) => row.kind === "retention.prune");
     expect(retention).toMatchObject({ cron_expression: "*/10 * * * *", interval_seconds: 600 });
+    const delta = new Date(retention?.next_run_at ?? 0).getTime() - Date.now();
+    expect(delta).toBeGreaterThan(0);
+    expect(delta).toBeLessThanOrEqual(600_000 + 1_000);
     expect(updateDemoScheduledTaskSchedule(state, "retention.prune", "*/5 * * * *")).toMatchObject({
       cron_expression: "*/5 * * * *",
       interval_seconds: 300,

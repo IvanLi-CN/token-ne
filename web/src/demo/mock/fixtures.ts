@@ -394,6 +394,8 @@ export function nextDemoCronAt(expression: string, from: Date = new Date()): Dat
   switch (expression) {
     case "*/5 * * * *":
       return advanceMinutes(5);
+    case "*/10 * * * *":
+      return advanceMinutes(10);
     case "*/15 * * * *":
       return advanceMinutes(15);
     case "*/30 * * * *":

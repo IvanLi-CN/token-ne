@@ -86,4 +86,20 @@ select archived_at,archived_by,archive_reason from upstreams where id=$1`, first
 	}
 	requireUnique("archived name stays reserved", insert(second, "archive-reserved", "hub-other"), "upstreams_name_key")
 	requireUnique("archived HUB key stays reserved", insert(second, "archive-other", "hub-reserved"), "upstreams_hub_key_id_idx")
+
+	if _, err := provider.DownTo(ctx, 34); err != nil {
+		t.Fatalf("rollback 00035: %v", err)
+	}
+	for _, column := range []string{"archived_at", "archived_by", "archive_reason"} {
+		var count int
+		if err := db.QueryRowContext(ctx, `select count(*) from information_schema.columns where table_schema='public' and table_name='upstreams' and column_name=$1`, column).Scan(&count); err != nil {
+			t.Fatalf("column %s after rollback: %v", column, err)
+		}
+		if count != 0 {
+			t.Fatalf("upstreams.%s survived rollback", column)
+		}
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("reapply 00035: %v", err)
+	}
 }

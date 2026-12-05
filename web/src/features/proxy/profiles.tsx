@@ -385,7 +385,7 @@ export function ProfileSection() {
                 <DangerAction
                   label="退役"
                   title={`退役 ${proxy.name}？`}
-                  description="该订阅节点已从订阅移除且未被上游绑定；退役后不再参与刷新、路由和端口分配，节点身份与凭据保留。只能永久删除（Purge），不可恢复。"
+                  description="该订阅节点已从订阅移除且未被上游绑定；退役后不再参与刷新、路由和端口分配，节点身份与凭据保留。Web 暂不提供恢复或永久删除，需要时通过 API/CLI 执行 Purge，退役不可恢复。"
                   action={async () => {
                     await egressApi.remove(proxy.id);
                     await refresh();
@@ -396,7 +396,7 @@ export function ProfileSection() {
                 <DangerAction
                   label="退役"
                   title={`退役 ${proxy.name}？`}
-                  description="退役后该出站代理从 Xray 期望状态、端口分配和上游候选中移除；仍被上游绑定时绑定保留，绑定上游 fail closed 且不会回退直连。名称、节点身份和凭据保留，只能永久删除（Purge），不可恢复。"
+                  description="退役后该出站代理从 Xray 期望状态、端口分配和上游候选中移除；仍被上游绑定时绑定保留，绑定上游 fail closed 且不会回退直连。名称、节点身份和凭据保留；Web 暂不提供恢复或永久删除，需要时通过 API/CLI 执行 Purge，退役不可恢复。"
                   action={async () => {
                     await egressApi.remove(proxy.id);
                     await refresh();

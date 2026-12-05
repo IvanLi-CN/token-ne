@@ -361,7 +361,7 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 	}
 	exact, e := scanAffinityBinding(tx.QueryRow(ctx, `select b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
  from conversation_affinity_bindings b join upstreams u on u.id=b.upstream_id
-where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 for update of b`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID))
+where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$3 and u.archived_at is null for update of b`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID))
 	if e != nil {
 		return AffinityObserveResult{}, e
 	}
@@ -424,7 +424,10 @@ where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$
 		// resolved. The target must still be live at insert time, or the
 		// observation becomes an unknown binding instead of resurrecting it.
 		tag, e := tx.Exec(ctx, `insert into conversation_affinity_bindings(downstream_key_id,prompt_cache_key,resolved_model_id,requested_model,upstream_id,source)
-select $1,$2,$3,$4,u.id,$6 from upstreams u where u.id=$5 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.RequestedModel, o.UpstreamID, source)
+select $1,$2,$3,$4,u.id,$6 from upstreams u where u.id=$5 and u.archived_at is null
+on conflict(downstream_key_id,prompt_cache_key,resolved_model_id) do update
+set upstream_id=excluded.upstream_id,requested_model=excluded.requested_model,source=excluded.source,
+    generation=conversation_affinity_bindings.generation+1,updated_at=now(),last_used_at=now()`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.RequestedModel, o.UpstreamID, source)
 		if e != nil {
 			return AffinityObserveResult{}, e
 		}

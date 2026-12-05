@@ -293,10 +293,10 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 	}); err != nil {
 		t.Fatal(err)
 	}
-	mustExec(`insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key,epoch) values($1,'arc-manual',1)`, keyID)
-	mustExec(`insert into conversation_affinity_fallbacks(downstream_key_id,prompt_cache_key,upstream_id) values($1,'arc-manual',$2)`, keyID, upstreamID)
+	mustExec(`insert into conversation_affinity_fallbacks(downstream_key_id,prompt_cache_key,upstream_id) values($1,'arc-prompt',$2)`, keyID, upstreamID)
+	mustExec(`update conversation_affinity_bindings set source='manual_seed' where downstream_key_id=$1 and prompt_cache_key='arc-prompt'`, keyID)
 	if trash = archivedItem(); trash.ExternalReferenceCount != 3 {
-		t.Fatalf("manual affinity did not raise the external reference count: %+v", trash)
+		t.Fatalf("duplicate manual affinity changed the external reference count: %+v", trash)
 	}
 	var conflict *ReferenceConflict
 	err = s.PurgeUpstream(ctx, upstreamID, new("cleanup"), Audit{

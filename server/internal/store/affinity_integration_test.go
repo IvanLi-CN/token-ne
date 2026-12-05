@@ -293,6 +293,18 @@ func TestArchivedUpstreamAffinityIntegration(t *testing.T) {
 		t.Fatalf("archived affinity resolved: %+v %v", resolved, e)
 	}
 
+	// A fresh core must be able to replace the archived exact binding instead
+	// of repeatedly reporting a generation conflict for the stale row.
+	recovered, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instances[1], RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		PromptCacheKey: prompt, ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamB, ObservedEpoch: resolved.Epoch, AffinitySource: "fresh", CompleteSuccess: true,
+	})
+	if e != nil || !recovered.Applied || recovered.Reason != "created" || recovered.Exact == nil ||
+		recovered.Exact.UpstreamID != upstreamB || recovered.Exact.Source != "automatic" {
+		t.Fatalf("fresh observe replaced archived exact: %+v %v", recovered, e)
+	}
+
 	// A success on the live upstream must not echo the archived fallback back
 	// to the core, which is the ObserveAffinity fallback query path.
 	fallbackResolved, e := s.ResolveAffinity(ctx, keyID, fallbackPrompt, modelID)

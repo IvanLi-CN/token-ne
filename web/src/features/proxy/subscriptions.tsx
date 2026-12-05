@@ -418,7 +418,7 @@ export function SubscriptionSection() {
                           <DangerAction
                             label="退役"
                             title={`退役订阅 ${subscription.name}？`}
-                            description="将退役订阅和它的全部节点；仍有节点被上游绑定时绑定保留，绑定上游 fail closed。名称、节点身份和凭据保留，只能永久删除（Purge），不可恢复。"
+                            description="将退役订阅和它的全部节点；仍有节点被上游绑定时绑定保留，绑定上游 fail closed。名称、节点身份和凭据保留；Web 暂不提供恢复或永久删除，需要时通过 API/CLI 执行 Purge，退役不可恢复。"
                             action={async () => {
                               await proxySubscriptionsApi.remove(subscription.id);
                               await refresh();

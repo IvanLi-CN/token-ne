@@ -100,6 +100,9 @@ func TestUpstreamArchiveHTTPContract(t *testing.T) {
 	if w = bearer("/api/upstreams?state=all"); w.Code != 403 {
 		t.Fatalf("system key state=all: %d %s", w.Code, w.Body.String())
 	}
+	if w = bearer("/api/upstreams?state=archived"); w.Code != 403 {
+		t.Fatalf("system key state=archived: %d %s", w.Code, w.Body.String())
+	}
 	if w = bearer("/api/upstreams"); w.Code != 200 || !strings.Contains(w.Body.String(), "active-upstream") {
 		t.Fatalf("system key active list: %d %s", w.Code, w.Body.String())
 	}

@@ -285,7 +285,7 @@ const usagePriceQuery = `select coalesce((
 
 const usageReferenceQuery = `select
  array(select event_id::text from usage_events where event_id=any($1::text[]::uuid[])),
- array(select id::text from downstream_api_keys where id=any($2::text[]::uuid[]) and archived_at is null),
+ array(select id::text from downstream_api_keys where id=any($2::text[]::uuid[])),
  coalesce((select jsonb_object_agg(id::text,name) from upstreams where id=any($3::text[]::uuid[])), '{}'),
  array(select version from core_versions where version=any($4::text[]))`
 

@@ -30,12 +30,13 @@ func (a *API) listUpstreams(w http.ResponseWriter, r *http.Request) {
 		state = store.UpstreamStateActive
 	}
 	switch state {
-	case store.UpstreamStateActive, store.UpstreamStateArchived:
-	case store.UpstreamStateAll:
-		// The full list includes archived rows and stays administrator-only; a
-		// scoped System API Key keeps the live default.
+	case store.UpstreamStateActive:
+	case store.UpstreamStateArchived, store.UpstreamStateAll:
+		// Both the recycle-bin list and the full list expose archived rows, so
+		// they stay administrator-only; a scoped System API Key keeps the live
+		// default.
 		if _, ok := systemPrincipal(r); ok {
-			fail(w, r, 403, "forbidden", "state=all requires an administrator session", nil)
+			fail(w, r, 403, "forbidden", "archived upstreams require an administrator session", nil)
 			return
 		}
 	default:

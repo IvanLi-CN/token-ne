@@ -143,6 +143,8 @@ type RequestSummary struct {
 	// gateway; the name is joined for display and is empty for a deleted key.
 	DownstreamKeyID   *string `json:"downstream_key_id"`
 	DownstreamKeyName *string `json:"downstream_key_name"`
+	// DownstreamKeyArchived marks history whose key has since been archived.
+	DownstreamKeyArchived bool `json:"downstream_key_archived"`
 	// Source distinguishes gateway events from imported history.
 	Source string `json:"source"`
 	// RequestCount is 1 for gateway events and N for an imported hourly rollup
@@ -460,7 +462,7 @@ func (s *Store) UsageSources(ctx context.Context) ([]UsageSource, error) {
 
 const requestColumns = `u.event_id::text,u.request_id,u.occurred_at,u.endpoint,u.requested_model,u.resolved_model,
 u.price_revision_id,u.upstream_model,u.upstream_id::text,u.egress_mode,u.egress_proxy_id::text,u.stream,u.http_status,u.outcome,u.attempt_count,u.ttft_ms,u.duration_ms,u.prompt_cache_key,up.name,coalesce(up.archived_at is not null,false),
-u.downstream_key_id::text,k.name,u.source,u.total_tokens,u.cost_usd::float8,
+u.downstream_key_id::text,k.name,coalesce(k.archived_at is not null,false),u.source,u.total_tokens,u.cost_usd::float8,
 u.affinity_source,u.affinity_epoch,u.affinity_generation,u.affinity_upstream_id::text,
 coalesce(u.request_bytes_downstream,u.request_bytes),u.request_bytes_decoded,u.request_bytes_upstream,
 u.request_content_encoding_downstream,u.request_content_encoding_upstream,
@@ -476,7 +478,7 @@ const requestFrom = `from usage_events u left join upstreams up on up.id=u.upstr
 func (v *RequestSummary) fields() []any {
 	return []any{&v.EventID, &v.RequestID, &v.OccurredAt, &v.Endpoint, &v.RequestedModel, &v.ResolvedModel,
 		&v.PriceRevisionID, &v.UpstreamModel, &v.UpstreamID, &v.EgressMode, &v.EgressProxyID, &v.Stream, &v.HTTPStatus, &v.Outcome, &v.AttemptCount, &v.TTFT, &v.Duration, &v.PromptCacheKey,
-		&v.UpstreamName, &v.UpstreamArchived, &v.DownstreamKeyID, &v.DownstreamKeyName, &v.Source, &v.TotalTokens, &v.CostUSD,
+		&v.UpstreamName, &v.UpstreamArchived, &v.DownstreamKeyID, &v.DownstreamKeyName, &v.DownstreamKeyArchived, &v.Source, &v.TotalTokens, &v.CostUSD,
 		&v.AffinitySource, &v.AffinityEpoch, &v.AffinityGeneration, &v.AffinityUpstreamID,
 		&v.RequestBytesDownstream, &v.RequestBytesDecoded, &v.RequestBytesUpstream,
 		&v.RequestContentEncodingDownstream, &v.RequestContentEncodingUpstream,

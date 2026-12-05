@@ -824,7 +824,7 @@ export function ModelRouteScopePanel({
                     <DangerAction
                       label="归档"
                       title={`归档规则 ${route.pattern}？`}
-                      description="归档后该规则不再参与解析、预览和 core 快照；位置保留，原位置被占用时恢复返回 409。归档规则可恢复，不进入回收站页面。"
+                      description="归档后该规则不再参与解析、预览和 core 快照；位置保留，原位置被占用时恢复返回 409。归档规则可通过 API/CLI 恢复，不进入回收站页面。"
                       action={async () => {
                         await modelRoutesApi.remove(route.id);
                         await refresh();

@@ -537,11 +537,14 @@ values($1,$2,$3,'usage:8080','running')`, instance, versionID, "usage-"+suffix);
 			InputTokens: &input, OutputTokens: &output, TextInputTokens: &input, TextOutputTokens: &output,
 		}
 	}
-	_, err := s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{makeEvent(events[0], archivedKey, activeModel)}})
-	if err == nil || !strings.Contains(err.Error(), "downstream key is not registered") {
-		t.Fatalf("archived key ingest = %v, want reference rejection", err)
+	result, err := s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{makeEvent(events[0], archivedKey, activeModel)}})
+	if err != nil {
+		t.Fatalf("archived key ingest: %v", err)
 	}
-	result, err := s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{makeEvent(events[1], activeKey, archivedModel)}})
+	if len(result.Inserted) != 1 || result.Inserted[0].DownstreamKeyID == nil || *result.Inserted[0].DownstreamKeyID != archivedKey {
+		t.Fatalf("archived key attribution = %+v", result.Inserted)
+	}
+	result, err = s.IngestUsage(ctx, usage.Batch{Instance: instance, Events: []usage.Event{makeEvent(events[1], activeKey, archivedModel)}})
 	if err != nil {
 		t.Fatalf("archived model ingest: %v", err)
 	}

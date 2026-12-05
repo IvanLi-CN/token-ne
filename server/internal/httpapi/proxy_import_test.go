@@ -4,6 +4,11 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/google/uuid"
 )
 
 const importVLESS = "vless://11111111-1111-4111-8111-111111111111@proxy.example.com:443?encryption=none&security=reality&type=tcp&sni=www.example.com&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd&flow=xtls-rprx-vision#Tokyo%20A\n"
@@ -50,6 +55,29 @@ func TestProxyImportRejectsEmpty(t *testing.T) {
 	body, _ := json.Marshal(map[string]string{"content": "not-a-node\n"})
 	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(body)); w.Code != 422 || !strings.Contains(w.Body.String(), "proxy_import_empty") {
 		t.Fatalf("empty import: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProxyImportRejectsRetiredNodeIdentity(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	nodes, issues := proxyimport.Parse(importVLESS)
+	if len(nodes) != 1 || len(issues) != 0 {
+		t.Fatalf("parse fixture: nodes=%d issues=%v", len(nodes), issues)
+	}
+	now := time.Now().UTC()
+	e.repo.proxies[uuid.NewString()] = store.EgressProxy{
+		ID: uuid.NewString(), Name: "retired-identity", Source: "manual",
+		NodeKey: proxyimport.Identity(nodes[0]), RetiredAt: &now,
+	}
+	body, _ := json.Marshal(map[string]string{"content": importVLESS})
+	w := request(e.h, e.cfg, e.cookie, "POST", "/api/proxy-imports", string(body))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_retired") ||
+		!strings.Contains(w.Body.String(), `"path":"content"`) || !strings.Contains(w.Body.String(), "line 1") {
+		t.Fatalf("retired import: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/proxy-imports", "POST", w)
+	if len(e.repo.order) != 0 {
+		t.Fatal("retired import wrote profiles")
 	}
 }
 
