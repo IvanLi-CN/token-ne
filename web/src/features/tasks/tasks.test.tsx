@@ -86,6 +86,27 @@ const recalcBatch = {
   ],
 };
 
+const planTasks = [
+  {
+    task_type: "proxy.subscription.refresh",
+    label: "订阅更新",
+    group_key: "proxy",
+    group_label: "代理",
+    lane: "scheduled",
+    triggerable: true,
+    trigger_params: [],
+  },
+  {
+    task_type: "pricing.recalc",
+    label: "费用重算",
+    group_key: "system",
+    group_label: "系统",
+    lane: "scheduled",
+    triggerable: true,
+    trigger_params: [],
+  },
+];
+
 function response(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), {
     status,
@@ -115,6 +136,7 @@ afterEach(() => {
 describe("scheduled tasks page", () => {
   it("shows the task, subject and manual run result", async () => {
     const fetch = vi.fn((url: string, init: RequestInit = {}) => {
+      if (url === "/api/plan-tasks") return Promise.resolve(response({ items: planTasks }));
       if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
       if (url === "/api/pricing/recalc/batches") return Promise.resolve(response({ data: [] }));
       if (url === "/api/proxy-subscriptions")
@@ -169,6 +191,7 @@ describe("scheduled tasks page", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) => {
+        if (url === "/api/plan-tasks") return Promise.resolve(response({ items: planTasks }));
         if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
         if (url === "/api/proxy-subscriptions")
           return Promise.resolve(response({ data: [subscription] }));
@@ -190,6 +213,7 @@ describe("scheduled tasks page", () => {
 
   it("edits a task cron from the task page", async () => {
     const fetch = vi.fn((url: string, init: RequestInit = {}) => {
+      if (url === "/api/plan-tasks") return Promise.resolve(response({ items: planTasks }));
       if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
       if (url === "/api/pricing/recalc/batches") return Promise.resolve(response({ data: [] }));
       if (url === "/api/proxy-subscriptions")
@@ -223,6 +247,7 @@ describe("scheduled tasks page", () => {
   });
   it("lists correction recalculation tasks with a detail link", async () => {
     const fetch = vi.fn((url: string, init: RequestInit = {}) => {
+      if (url === "/api/plan-tasks") return Promise.resolve(response({ items: planTasks }));
       if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
       if (url === "/api/pricing/recalc/batches")
         return Promise.resolve(response({ data: [recalcBatch] }));
@@ -243,8 +268,7 @@ describe("scheduled tasks page", () => {
     expect(link.getAttribute("href")).toBe("/system/tasks/recalc/recalc-1");
     expect(screen.getAllByText(/归属更正/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getAllByRole("button", { name: "立即运行 费用重算" })[0]);
-    fireEvent.click((await screen.findAllByRole("menuitem", { name: "立即运行" }))[0]);
-    const dialog = await screen.findByRole("dialog", { name: "立即运行费用重算？" });
+    const dialog = await screen.findByRole("dialog", { name: "费用重算参数" });
     fireEvent.click(within(dialog).getByRole("button", { name: "创建重算批次" }));
     await waitFor(() =>
       expect(

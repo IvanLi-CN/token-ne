@@ -130,7 +130,8 @@
 - Apply and undo responses MUST include `recalc_batch_id` when a recalculation batch was created.
 - The correction dialog MUST show the recalculation progress after apply, allow closing to run in the background, and link to the task detail page.
 - `系统 -> 计划任务` MUST expose a 费用重算 task type and show correction-origin recalculation batches inside the shared execution-record list, with links to a detail page with progress, counters, and failure state.
-- The 费用重算 task type MUST offer an explicit run action using the price-timeline manual recalculation parameters: one or more models or all models, optional half-open time range, and force. Confirmation MUST precede batch creation; see [`../price-timeline/SPEC.md`](../price-timeline/SPEC.md) `REQ-PTL-004`、`REQ-PTL-008`.
+- The 费用重算 task type MUST be supplied by `GET /api/plan-tasks`; its label, group, and triggerability MUST come from that catalogue.
+- Its immediate-run action MUST use the price-timeline manual recalculation parameters: one or more models or all models, optional half-open time range, and force. Confirmation MUST be an anchored popover on the task card, NEVER a modal dialog; see [`../price-timeline/SPEC.md`](../price-timeline/SPEC.md) `REQ-PTL-004`、`REQ-PTL-008`.
 - Correction history rows with a `recalc_batch_id` MUST link to the corresponding task detail.
 
 ## Verification

@@ -324,7 +324,9 @@ func TestProxySubscriptionCRUD(t *testing.T) {
 	}
 	contract(t, "/api/proxy-subscriptions", "GET", w)
 	id := strings.Split(strings.Split(w.Body.String(), `"id":"`)[1], `"`)[0]
-	if w = request(h, cfg, cookie, "GET", "/api/plan-tasks", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"label":"订阅更新"`) {
+	if w = request(h, cfg, cookie, "GET", "/api/plan-tasks", ""); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"label":"订阅更新"`) ||
+		!strings.Contains(w.Body.String(), `"task_type":"pricing.recalc"`) {
 		t.Fatalf("plan task catalogue: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/plan-tasks", "GET", w)

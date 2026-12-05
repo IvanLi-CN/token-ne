@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, Settings2 } from "lucide-react";
 import { type FormEvent, Fragment, useState } from "react";
 import { Link } from "react-router";
-import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Button, Spinner, StatusBadge, Switch } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
@@ -36,9 +35,6 @@ const statusLabels: Record<string, string> = {
   failed: "失败",
   cancelled: "已取消",
 };
-
-const fallbackTaskLabel = "订阅更新";
-const fallbackGroupLabel = "代理";
 
 const triggerLabels: Record<string, string> = {
   scheduled: "计划",
@@ -231,36 +227,165 @@ function RunTaskControl({
   );
 }
 
+function RecalcRunControl({ onCreated }: { onCreated: () => void }) {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [allModels, setAllModels] = useState(true);
+  const [modelIDs, setModelIDs] = useState("");
+  const [fromAt, setFromAt] = useState("");
+  const [toAt, setToAt] = useState("");
+  const [force, setForce] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<unknown>();
+
+  async function submit() {
+    if (pending) return;
+    const models = modelIDs
+      .split(/[,\s]+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (!allModels && models.length === 0) {
+      setError(new Error("请至少选择一个模型，或改为全部模型"));
+      return;
+    }
+    if (fromAt && toAt && new Date(fromAt) >= new Date(toAt)) {
+      setError(new Error("结束时间必须晚于开始时间"));
+      return;
+    }
+    setPending(true);
+    setError(undefined);
+    try {
+      await pricesApi.recalc({
+        all_models: allModels,
+        models: allModels ? undefined : models,
+        from_at: fromAt ? new Date(fromAt).toISOString() : null,
+        to_at: toAt ? new Date(toAt).toISOString() : null,
+        force,
+      });
+      await client.invalidateQueries({ queryKey: queryKeys.recalcBatches });
+      setOpen(false);
+      onCreated();
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!pending) setOpen(next);
+      }}
+    >
+      <Popover.Trigger asChild>
+        <Button variant="secondary" ghost icon aria-label="立即运行 费用重算" title="立即运行">
+          <Play size={14} aria-hidden="true" />
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          role="dialog"
+          aria-label="费用重算参数"
+          side="bottom"
+          align="end"
+          sideOffset={6}
+          className="task-run-menu task-recalc-menu"
+        >
+          <p className="font-medium">立即运行费用重算</p>
+          <p className="muted text-xs">按当前价格时间轴创建批次；参数与价格页的重算面板一致。</p>
+          <div className="flex items-center justify-between gap-3">
+            <span>全部模型</span>
+            <Switch
+              checked={allModels}
+              label="全部模型"
+              onChange={setAllModels}
+              disabled={pending}
+            />
+          </div>
+          {!allModels && (
+            <Field label="模型 ID" hint="多个模型用逗号或空格分隔">
+              <input
+                className="input rounded-xl"
+                value={modelIDs}
+                onChange={(event) => setModelIDs(event.target.value)}
+                disabled={pending}
+                placeholder="model-a, model-b"
+              />
+            </Field>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="开始时间">
+              <input
+                className="input rounded-xl"
+                type="datetime-local"
+                value={fromAt}
+                onChange={(event) => setFromAt(event.target.value)}
+                disabled={pending}
+              />
+            </Field>
+            <Field label="结束时间">
+              <input
+                className="input rounded-xl"
+                type="datetime-local"
+                value={toAt}
+                onChange={(event) => setToAt(event.target.value)}
+                disabled={pending}
+              />
+            </Field>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span>强制重算</span>
+            <Switch checked={force} label="强制重算" onChange={setForce} disabled={pending} />
+          </div>
+          {error ? <p className="field-error text-xs">{errorMessage(error)}</p> : null}
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setOpen(false)} disabled={pending}>
+              取消
+            </Button>
+            <Button onClick={() => void submit()} disabled={pending}>
+              {pending ? "创建中…" : "创建重算批次"}
+            </Button>
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 function TaskList({
   tasks,
   selectedKey,
   subjectName,
   taskLabel,
-  groupLabel,
+  groupFor,
   triggerable,
   headingId,
   onSelect,
   onRun,
   onConfigure,
+  onRecalcCreated,
   busy,
 }: {
   tasks: ScheduledTask[];
   selectedKey?: string;
   subjectName: (task: ScheduledTask) => string;
   taskLabel: (task: ScheduledTask) => string;
-  groupLabel: string;
+  groupFor: (task: ScheduledTask) => string;
   triggerable: (task: ScheduledTask) => boolean;
   headingId: string;
   onSelect: (task: ScheduledTask) => void;
   onRun: (task: ScheduledTask) => void;
   onConfigure: (task: ScheduledTask) => void;
+  onRecalcCreated: () => void;
   busy?: string;
 }) {
   const { zone } = useBusinessTimezone();
-  const groups = [
-    { label: groupLabel, tasks: tasks.filter((task) => task.key !== recalcTaskKey) },
-    { label: "系统", tasks: tasks.filter((task) => task.key === recalcTaskKey) },
-  ].filter((group) => group.tasks.length > 0);
+  const groupLabels = [...new Set(tasks.map(groupFor))];
+  const groups = groupLabels
+    .map((label) => ({ label, tasks: tasks.filter((task) => groupFor(task) === label) }))
+    .filter((group) => group.tasks.length > 0);
   function renderTask(task: ScheduledTask) {
     const selected = task.key === selectedKey;
     const systemTask = task.key === recalcTaskKey;
@@ -321,14 +446,17 @@ function TaskList({
                 </Button>
               </Tooltip>
             )}
-            {triggerable(task) && (
-              <RunTaskControl
-                task={task}
-                label={taskLabel(task)}
-                busy={Boolean(busy)}
-                onRun={onRun}
-              />
-            )}
+            {triggerable(task) &&
+              (systemTask ? (
+                <RecalcRunControl onCreated={onRecalcCreated} />
+              ) : (
+                <RunTaskControl
+                  task={task}
+                  label={taskLabel(task)}
+                  busy={Boolean(busy)}
+                  onRun={onRun}
+                />
+              ))}
           </div>
         </div>
       </li>
@@ -480,10 +608,8 @@ function ExecutionRecords({
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <strong className="text-sm">
-                        {task ? taskLabel(task) : fallbackTaskLabel}
-                      </strong>
-                      <span className="muted text-xs">{task ? subjectName(task) : "全部订阅"}</span>
+                      <strong className="text-sm">{task ? taskLabel(task) : run.task_key}</strong>
+                      <span className="muted text-xs">{task ? subjectName(task) : "—"}</span>
                       <StatusBadge tone={statusTone[run.status] ?? "neutral"}>
                         {statusLabels[run.status] ?? run.status}
                       </StatusBadge>
@@ -602,14 +728,6 @@ export function ScheduledTasksSection() {
   const [editing, setEditing] = useState<ScheduledTask>();
   const [selectedKey, setSelectedKey] = useState<string>();
   const [statusFilter, setStatusFilter] = useState("all");
-  const [recalcOpen, setRecalcOpen] = useState(false);
-  const [recalcPending, setRecalcPending] = useState(false);
-  const [recalcError, setRecalcError] = useState<unknown>();
-  const [recalcAllModels, setRecalcAllModels] = useState(true);
-  const [recalcModels, setRecalcModels] = useState("");
-  const [recalcFrom, setRecalcFrom] = useState("");
-  const [recalcTo, setRecalcTo] = useState("");
-  const [recalcForce, setRecalcForce] = useState(false);
   const tasks = useQuery({
     queryKey: queryKeys.scheduledTasks,
     queryFn: ({ signal }) => scheduledTasksApi.list(signal),
@@ -634,13 +752,12 @@ export function ScheduledTasksSection() {
   });
   const planTaskFor = (task: ScheduledTask): PlanTaskType | undefined =>
     planTasks.data?.find((plan) => plan.task_type === task.kind);
-  const taskLabel = (task: ScheduledTask): string =>
-    task.key === recalcTaskKey ? "费用重算" : (planTaskFor(task)?.label ?? fallbackTaskLabel);
-  const groupLabel = planTasks.data?.[0]?.group_label ?? fallbackGroupLabel;
-  const triggerable = (task: ScheduledTask): boolean =>
-    task.key === recalcTaskKey ? true : (planTaskFor(task)?.triggerable ?? true);
+  const taskLabel = (task: ScheduledTask): string => planTaskFor(task)?.label ?? task.key;
+  const groupFor = (task: ScheduledTask): string =>
+    planTaskFor(task)?.group_label ?? planTaskFor(task)?.group_key ?? "";
+  const triggerable = (task: ScheduledTask): boolean => planTaskFor(task)?.triggerable ?? false;
   const subjectName = (task: ScheduledTask): string => {
-    if (task.key === recalcTaskKey) return "系统";
+    if (task.key === recalcTaskKey) return groupFor(task);
     if (!task.subject_id) return "全部订阅";
     return subscriptions.data?.find((row) => row.id === task.subject_id)?.name ?? task.subject_id;
   };
@@ -664,11 +781,6 @@ export function ScheduledTasksSection() {
   }
   async function run(task: ScheduledTask) {
     if (busy) return;
-    if (task.key === recalcTaskKey) {
-      setRecalcError(undefined);
-      setRecalcOpen(true);
-      return;
-    }
     setBusy(task.key);
     setFeedback(undefined);
     try {
@@ -686,39 +798,6 @@ export function ScheduledTasksSection() {
       setBusy(undefined);
     }
   }
-  async function runRecalc() {
-    if (recalcPending) return;
-    const models = recalcModels
-      .split(/[,\s]+/)
-      .map((value) => value.trim())
-      .filter(Boolean);
-    if (!recalcAllModels && models.length === 0) {
-      setRecalcError(new Error("请至少选择一个模型，或改为全部模型"));
-      return;
-    }
-    if (recalcFrom && recalcTo && new Date(recalcFrom) >= new Date(recalcTo)) {
-      setRecalcError(new Error("结束时间必须晚于开始时间"));
-      return;
-    }
-    setRecalcPending(true);
-    setRecalcError(undefined);
-    try {
-      await pricesApi.recalc({
-        all_models: recalcAllModels,
-        models: recalcAllModels ? undefined : models,
-        from_at: recalcFrom ? new Date(recalcFrom).toISOString() : null,
-        to_at: recalcTo ? new Date(recalcTo).toISOString() : null,
-        force: recalcForce,
-      });
-      setRecalcOpen(false);
-      await refreshQueries();
-      setFeedback("已创建费用重算批次。");
-    } catch (failure) {
-      setRecalcError(failure);
-    } finally {
-      setRecalcPending(false);
-    }
-  }
   return (
     <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
       <div className="hidden lg:block">
@@ -728,12 +807,16 @@ export function ScheduledTasksSection() {
             selectedKey={activeKey}
             subjectName={subjectName}
             taskLabel={taskLabel}
-            groupLabel={groupLabel}
+            groupFor={groupFor}
             triggerable={triggerable}
             headingId="tasks-heading-desktop"
             onSelect={(task) => setSelectedKey(selectedKey === task.key ? undefined : task.key)}
             onRun={(task) => void run(task)}
             onConfigure={setEditing}
+            onRecalcCreated={() => {
+              void refreshQueries();
+              setFeedback("已创建费用重算批次。");
+            }}
             busy={busy}
           />
         )}
@@ -774,12 +857,16 @@ export function ScheduledTasksSection() {
               selectedKey={activeKey}
               subjectName={subjectName}
               taskLabel={taskLabel}
-              groupLabel={groupLabel}
+              groupFor={groupFor}
               triggerable={triggerable}
               headingId="tasks-heading-mobile"
               onSelect={(task) => setSelectedKey(selectedKey === task.key ? undefined : task.key)}
               onRun={(task) => void run(task)}
               onConfigure={setEditing}
+              onRecalcCreated={() => {
+                void refreshQueries();
+                setFeedback("已创建费用重算批次。");
+              }}
               busy={busy}
             />
           )}
@@ -801,70 +888,6 @@ export function ScheduledTasksSection() {
           }}
         />
       )}
-      <ConfirmDialog
-        open={recalcOpen}
-        onOpenChange={(open) => {
-          if (!recalcPending) setRecalcOpen(open);
-        }}
-        title="立即运行费用重算？"
-        description="按当前价格时间轴创建一个费用重算批次；任务会在后台排队执行。"
-        confirmLabel="创建重算批次"
-        pending={recalcPending}
-        error={errorMessage(recalcError)}
-        onConfirm={() => void runRecalc()}
-      >
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3">
-            <span>全部模型</span>
-            <Switch
-              checked={recalcAllModels}
-              label="全部模型"
-              onChange={setRecalcAllModels}
-              disabled={recalcPending}
-            />
-          </div>
-          {!recalcAllModels && (
-            <Field label="模型 ID" hint="多个模型用逗号或空格分隔">
-              <input
-                className="input rounded-xl"
-                value={recalcModels}
-                onChange={(event) => setRecalcModels(event.target.value)}
-                disabled={recalcPending}
-                placeholder="model-a, model-b"
-              />
-            </Field>
-          )}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="开始时间">
-              <input
-                className="input rounded-xl"
-                type="datetime-local"
-                value={recalcFrom}
-                onChange={(event) => setRecalcFrom(event.target.value)}
-                disabled={recalcPending}
-              />
-            </Field>
-            <Field label="结束时间">
-              <input
-                className="input rounded-xl"
-                type="datetime-local"
-                value={recalcTo}
-                onChange={(event) => setRecalcTo(event.target.value)}
-                disabled={recalcPending}
-              />
-            </Field>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span>强制重算（包含无法按当前区段定价的事件）</span>
-            <Switch
-              checked={recalcForce}
-              label="强制重算"
-              onChange={setRecalcForce}
-              disabled={recalcPending}
-            />
-          </div>
-        </div>
-      </ConfirmDialog>
     </div>
   );
 }
