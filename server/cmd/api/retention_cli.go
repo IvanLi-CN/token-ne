@@ -15,8 +15,9 @@ import (
 
 const retentionUsage = "usage: api retention prune [--batch N] [--max-batches N]"
 
-// retentionCommand runs bounded usage and audit pruning once. Scheduling is an
-// external cron contract; the API never prunes on startup or in the background.
+// retentionCommand runs bounded usage and audit pruning once. The API's built-in
+// retention.prune scheduled task owns the cadence; this command is the manual /
+// break-glass entry point and is never required for a default deployment.
 func retentionCommand(args []string) error {
 	if len(args) == 0 || args[0] != "prune" {
 		return errors.New(retentionUsage)

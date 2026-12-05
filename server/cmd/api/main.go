@@ -25,6 +25,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/live"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
+	"github.com/IvanLi-CN/token-ne/server/internal/retention"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/IvanLi-CN/token-ne/server/internal/version"
 	"github.com/IvanLi-CN/token-ne/server/internal/xray"
@@ -180,10 +181,21 @@ func main() {
 	go repo.RunPricingRecalc(serviceCtx, 2*time.Second)
 	go pruneAffinity(serviceCtx, repo)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry}
+	retentionService := &retention.Service{Store: repo}
 	schedulerDone := make(chan struct{})
+	var schedulerWG sync.WaitGroup
+	schedulerWG.Add(2)
 	go func() {
-		defer close(schedulerDone)
+		defer schedulerWG.Done()
 		subscriptionService.RunScheduler(schedulerCtx, 30*time.Second)
+	}()
+	go func() {
+		defer schedulerWG.Done()
+		retentionService.RunScheduler(schedulerCtx, 30*time.Second)
+	}()
+	go func() {
+		schedulerWG.Wait()
+		close(schedulerDone)
 	}()
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.

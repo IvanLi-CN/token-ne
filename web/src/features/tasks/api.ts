@@ -2,7 +2,7 @@ import { apiRequest } from "../../lib/api";
 import { listData } from "../models/api";
 import type { ProxySubscriptionRun } from "../proxy/api";
 
-/** Durable scheduler row; the first release only has proxy subscription refreshes. */
+/** Durable scheduler row shared by every built-in task kind. */
 export interface ScheduledTask {
   key: string;
   kind: string;
