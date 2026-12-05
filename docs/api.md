@@ -131,7 +131,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `GET/POST /api/proxy-subscriptions` 列出或创建订阅；`GET/PUT/DELETE /api/proxy-subscriptions/{id}` 读取、更新或删除；`POST /api/proxy-subscriptions/{id}/refresh` 立即刷新；`GET /api/proxy-subscriptions/{id}/url` 显式回显完整 URL；`POST /api/proxy-subscriptions/validate` 抓取并解析候选 URL，返回脱敏预览，不写库。
 - 订阅响应包含 `name`、脱敏 URL、`has_url`、`cron_expression`、兼容 `interval_seconds`、`enabled`、`last_refresh_at`、`last_success_at`、`last_error`、`consecutive_failures`、`next_run_at`、节点计数和最近运行。`cron_expression` 与计划任务共享同一行并按 UTC 解释；`next_run_at` 是该订阅下一次参与计划刷新的时间，订阅停用、全局任务停用或没有下一次计划时为 `null`。停用单条订阅只让它跳过计划刷新，全局任务仍保留。脱敏 URL 保留 scheme、host 和端口；完整 URL 只在 `GET /api/proxy-subscriptions/{id}/url` 的显式回显请求中返回，列表/详情不返回。
 - 手动刷新响应返回 `{run, subscription}`：`run` 含 `id`、`trigger=manual`、`status`、开始/结束时间、发现/新增/更新/消失/拒绝计数和安全错误消息；`subscription` 是更新后的脱敏订阅。订阅行刷新只刷新该订阅，handler 使用 60 秒执行预算；抓取仍受 10 秒超时约束。租约属于全局任务，任一订阅或全局运行在途时返回 `409 proxy_subscription_running`。手动刷新不会改变全局 cron 计划，包括已到期但尚未被批量任务领取的槽位。
-- `GET /api/plan-tasks` 返回服务端计划任务类型目录（`task_type`、`label`、`group_key`、`group_label`、`lane`、`triggerable`、`trigger_params`），前端标签和分组不得写死；当前目录只有一项 `proxy.subscription.refresh`，label 为「订阅更新」。
+- `GET /api/plan-tasks` 返回服务端计划任务类型目录（`task_type`、`label`、`group_key`、`group_label`、`lane`、`triggerable`、`trigger_params`），前端标签和分组不得写死；当前目录包含 `proxy.subscription.refresh`（「订阅更新」）与 `pricing.recalc`（「费用重算」）；`pricing.recalc` 的 `trigger_params` 为 `all_models`、`models`、`from_at`、`to_at`、`force`，前端标签和分组继续由该目录提供。
 - `GET /api/scheduled-tasks` 返回唯一的全局 `proxy.subscription.refresh` 任务（`subject_id=null`，含 `cron_expression`）；`GET /api/scheduled-task-runs?limit=100` 返回聚合执行记录（默认 100，最多 500）；`GET /api/scheduled-tasks/{key}/runs` 返回该任务记录；`PATCH /api/scheduled-tasks/{key}` 更新五段 UTC cron 频率；`POST /api/scheduled-tasks/{key}/run` 是全局手动运行，一次刷新全部启用订阅并只写一条聚合执行记录；聚合运行失败仍返回 `200` 与 `run.status=failed`，并发冲突返回 `409 proxy_subscription_running`，非订阅刷新任务返回 `422 unsupported_task_kind`。订阅行立即刷新是同一租约下的按订阅手动运行。
 - 计划任务页是全局 `cron_expression` 的唯一编辑入口；订阅页展示该频率。PATCH 只改频率，不改启停或 URL，并同步全部订阅兼容投影。订阅输入只接受名称、URL 和启停；`cron_expression` 与 `interval_seconds` 不在订阅请求中出现，订阅响应中的 `interval_seconds` 是只读兼容投影（相邻匹配最小间隔，clamp 到 300..604800 秒）。订阅行手动刷新和任务手动运行都记录为该全局任务的一次 `manual` 执行；订阅行刷新不改变下一次 cron 时间，任务页的全局手动运行只消费它自己覆盖的已到期槽位。
 - `GET /api/proxy-subscriptions/{id}/url` 返回 `{url}` 完整 URL，仅用于管理员显式显示或复制；响应不可缓存并写审计，日志、审计、指标和错误仍不得包含 URL。
@@ -160,11 +160,19 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
 - 价格按 `occurred_at` 的时间轴区段选择；保存价格不直接改写历史费用，历史费用由异步重算任务按修订与费用比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，接口与批次契约见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
 
+### 模型归属更正
+
+- `POST /api/usage/model-attribution-corrections/preview` 接收 `{event_ids, model_id}`，只读返回 `selected`、`updated`、`no_op`、`unknown_cost` 与目标模型状态；不写用量、批次或审计。
+- `POST /api/usage/model-attribution-corrections` 接收 `{event_ids, model_id, reason}`，仅允许 1–1000 个 `source='gateway'` 事件；在同一事务中改写 `resolved_model`，写入一条 `usage_model_attribution_corrections` 批次（单表 JSONB `items`）和一条审计摘要，并创建 origin 为 `correction` 的异步价格重算批次；响应返回 `recalc_batch_id`。费用由重算任务最终写入，apply 事务不直接改写 `cost_usd`/`price_revision_id`。
+- `GET /api/usage/model-attribution-corrections` 返回批次摘要（不含 `items`）；`GET /api/usage/model-attribution-corrections/{batch_id}` 返回含 `items` 的详情；`POST /api/usage/model-attribution-corrections/{batch_id}/undo` 整批撤销，恢复每条记录的旧模型并创建新的异步重算批次。当前模型已被后续更正改变时返回 `409 correction_conflict`，事件被 30 天保留策略清理时返回 `409 event_pruned`。
+- 导入历史不参与更正；更正批次永久保留，不建到 `usage_events` 的外键，也不提供逐事件反查索引。统计、请求筛选和费用重算继续读 `usage_events.resolved_model`。
+- 更正/撤销创建的异步费用重算批次通过 `GET /api/pricing/recalc/batches/{batch_id}` 查询，`origin=correction`；Web 在更正对话框显示进度，并在 `系统 -> 计划任务` 列出批次、链接到任务详情。
+
 ## 用量聚合
 
 - `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比直接用 `cached_input_tokens / input_tokens` 计算。
 - `cost_usd` 只累加成本已知的请求；成本覆盖率用 `cost_known_requests` 与 `cost_unknown_requests` 给出，二者之和为 `requests`。成功率同理：`success_requests` 与 `failure_requests` 覆盖全部请求，总览的 `success_rate` 由二者之比得出。
-- `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
+- `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。`model` 按 `coalesce(resolved_model, requested_model)` 分组；`resolved_model` 为空的导入行回退请求名，不合并为单一 `unknown`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
 - 延迟字段分两个作用域：`duration_ms` 与 `ttft_ms` 从请求进入网关起算，`attempt_ttfb_ms` 与 `attempt_duration_ms` 从产生终态的那次上游尝试起算。`ttft_ms` 只在流式请求上存在。请求详情同时返回 `upstream_ttfb_ms` 与 `upstream_duration_ms` 兼容别名，数值与 `attempt_*` 相同。
 - `p50_ttft_ms`、`p95_ttft_ms` 只统计 `ttft_ms` 非空的事件（`ttft_samples`），其中包含已产生首增量但最终失败的流式请求；它不是全部请求的端到端分位数。
 - 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。`avg_ttft_ms` 与 `avg_attempts` 同样在无样本时为 `null`，实时页与总览共用这两个读数。
@@ -183,7 +191,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 分页与幂等
 
-- 请求列表和审计列表使用游标：`cursor` + `limit`，返回 `next_cursor`。
+- 请求列表和审计列表使用游标：`cursor` + `limit`，返回 `next_cursor`。请求列表的 `limit` 最多 1000，审计列表最多 200。
 - 管理写操作没有通用 `Idempotency-Key`；部署/切换由状态机和互斥锁保证。
 - 用量摄入以 `event_id` 幂等；同一 `request_id` 允许多条事件。
 - 核心配置以 `revision` 幂等。

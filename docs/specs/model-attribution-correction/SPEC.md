@@ -26,18 +26,19 @@
 - The target model MUST exist in `models`; its `enabled` state MUST NOT block a correction.
 - Every selected event MUST exist and have `source='gateway'`; imported rows MUST be rejected. A missing event ID MUST reject the whole batch.
 - A no-op event whose current `resolved_model` already equals the target MUST be skipped and MUST NOT create a **Correction item**. A batch with no effective event MUST fail with `422`.
-- The apply MUST be one transaction. It MUST lock the selected events, record the old `resolved_model`, `cost_usd`, and `price_revision_id`, rewrite `resolved_model` to the target, and recompute `cost_usd` and `price_revision_id` for the event's `occurred_at`.
-- Cost MUST use the same precedence as ingest and recalculation: a covering upstream override wins, otherwise the global price segment applies. A covering segment with a missing required rate yields `cost_usd = null` with that segment's revision; no covering segment yields both `cost_usd = null` and `price_revision_id = null`. `null` means unknown, never `0`.
+- The apply MUST be one transaction. It MUST lock the selected events, record the old `resolved_model`, `cost_usd`, and `price_revision_id`, and rewrite `resolved_model` to the target. It MUST NOT rewrite `cost_usd` or `price_revision_id` synchronously.
+- The apply MUST enqueue one pricing recalculation batch with origin `correction` for the target model over the selected events' time range, and return its `recalc_batch_id`.
+- Recalculation MUST use the same cost precedence as ingest: a covering upstream override wins, otherwise the global price segment applies. A covering segment with a missing required rate yields `cost_usd = null` with that segment's revision; no covering segment yields both `cost_usd = null` and `price_revision_id = null`. `null` means unknown, never `0`.
 - The apply MUST NOT change `requested_model`, `upstream_model`, token counters, `occurred_at`, `upstream_id`, `source`, or any other usage fact.
 - The apply MUST write exactly one **Correction batch** row and one summary `audit_events` fact in the same transaction.
-- Outputs: batch ID and counts for selected, updated, no-op, and updated-with-unknown-cost events.
+- Outputs: batch ID, `recalc_batch_id`, and counts for selected, updated, no-op, and updated-with-unknown-cost events.
 - covers: `../../prd.md#fr-22-模型管理与用量归因`, `../../prd.md#fr-9-用量与延迟核算`
 
 ### REQ-MAC-002
 
 - A **Correction batch** MUST be exactly one row in `usage_model_attribution_corrections`, with `id`, `actor`, `reason`, `target_model`, `status`, `event_count`, `items`, `created_at`, `undone_at`, and `undone_by`.
 - `status` MUST be `applied` or `undone`. The row's status MAY transition from `applied` to `undone`; its **Correction items** MUST NOT be mutated after commit.
-- `items` MUST be a JSON array of **Correction item** objects. Each item MUST contain `event_id`, `old_model` (nullable), `new_model`, `old_cost` (decimal string or null), `old_revision_id` (UUID string or null), `new_cost` (decimal string or null), and `new_revision_id` (UUID string or null).
+- `items` MUST be a JSON array of **Correction item** objects. Each item MUST contain `event_id`, `old_model` (nullable), `new_model`, `old_cost` (decimal string or null), `old_revision_id` (UUID string or null), `new_cost` (decimal string or null), and `new_revision_id` (UUID string or null). With asynchronous repricing, `new_cost` and `new_revision_id` are null at apply time; the authoritative current cost remains on `usage_events` and is visible through the recalculation task.
 - The system MUST NOT create a per-event correction row or a per-event reverse index in this phase.
 - **Correction batches** MUST be permanent. Their items MUST be immutable; the batch status MAY transition from `applied` to `undone` once. The existing usage and audit prune jobs MUST NOT delete them.
 - `items` MUST NOT have a foreign key to `usage_events`. A batch MUST survive usage retention, model deletion, and upstream deletion.
@@ -50,9 +51,9 @@
 - Undo MUST be one transaction and MUST lock the batch row and every selected event.
 - For every **Correction item**, the event MUST still exist. If any event was removed by usage retention, undo MUST fail with `409 event_pruned` and MUST change nothing.
 - For every **Correction item**, the event's current `resolved_model` MUST be `IS NOT DISTINCT FROM` the item's `new_model`. If any event differs, undo MUST fail with `409 correction_conflict`, list the conflicting event IDs, and MUST change nothing.
-- On success, undo MUST restore `resolved_model = old_model` (nullable), recompute `cost_usd` and `price_revision_id` from the restored model at `occurred_at`, and set the batch status to `undone` with `undone_at` and `undone_by`.
+- On success, undo MUST restore `resolved_model = old_model` (nullable), enqueue a correction-origin pricing recalculation batch for the restored models over the batch's event time range, and set the batch status to `undone` with `undone_at` and `undone_by`.
 - If `old_model` is `null`, cost selection MUST fall back to `requested_model`. If `old_model` is non-null, undo MUST NOT require that model to still exist; its retained price timeline is used.
-- Undo MUST NOT restore the stored `old_cost` or `old_revision_id` blindly. Those values are audit references only; the restored cost MUST be recomputed under the current event-time price timeline.
+- Undo MUST NOT restore the stored `old_cost` or `old_revision_id` blindly. Those values are audit references only; the restored cost MUST be recomputed asynchronously under the current event-time price timeline.
 - Undo MUST write one summary `audit_events` fact and MUST keep the original items.
 - A second undo MUST fail with `409 correction_already_undone`. Undo of an undo and redo are out of scope.
 - covers: `../../prd.md#fr-22-模型管理与用量归因`, `../../prd.md#fr-20-价格管理`
@@ -88,7 +89,7 @@
 
 - The request list MUST allow selecting `source='gateway'` rows for a **Model attribution correction**. Imported rows MUST be disabled and MUST NOT be selectable.
 - Selection MUST support the current page and a cross-page selected-ID set. One batch MUST NOT exceed 1000 events.
-- The bulk action MUST open a dialog with target model (existing system models, enabled state shown), required reason, preview counts, and an explicit confirmation.
+- The bulk action MUST open a dialog with a searchable target model picker (existing system models, enabled state shown), required reason, preview counts, and an explicit confirmation.
 - A correction history surface MUST list batches, show their items, and offer batch undo with confirmation.
 - `correction_conflict`, `event_pruned`, and `correction_already_undone` MUST be rendered with the affected event IDs or counts.
 - After apply or undo, the UI MUST invalidate request, overview, timeseries, breakdown, and stats queries.
@@ -116,13 +117,22 @@
 
 ### REQ-MAC-010
 
-- The migration MUST add only the `usage_model_attribution_corrections` table and its indexes. It MUST NOT add columns to `usage_events`, backfill existing rows, or rewrite existing usage facts.
+- The migration MUST add only the `usage_model_attribution_corrections` table, its `recalc_batch_id` link/index, and the `correction` origin allowance on `pricing_recalc_batches`. It MUST NOT add columns to `usage_events`, backfill existing rows, or rewrite existing usage facts.
 - The existing `usage_events_resolved_model_time` index MUST remain and MUST continue to serve request filters, breakdowns, and recalculation selection.
 - Core and `/internal/v1` MUST NOT change.
 - Deleting a model MUST remain allowed under its existing rules. A correction target MUST exist at apply time; undo MAY restore a deleted model name.
 - **Correction batches** MUST survive model deletion and usage retention. Usage retention MAY delete corrected events after 30 days; undo after that MUST fail with `event_pruned`.
 - `audit_events` retention (90 days) MUST NOT be required for undo.
 - covers: `../../prd.md#fr-22-模型管理与用量归因`, `../../prd.md#fr-9-用量与延迟核算`
+
+### REQ-MAC-011
+
+- Apply and undo responses MUST include `recalc_batch_id` when a recalculation batch was created.
+- The correction dialog MUST show the recalculation progress after apply, allow closing to run in the background, and link to the task detail page.
+- `系统 -> 计划任务` MUST expose a 费用重算 task type and show correction-origin recalculation batches inside the shared execution-record list, with links to a detail page with progress, counters, and failure state.
+- The 费用重算 task type MUST be supplied by `GET /api/plan-tasks`; its label, group, and triggerability MUST come from that catalogue.
+- Its immediate-run action MUST use the price-timeline manual recalculation parameters: one or more models or all models, optional half-open time range, and force. Confirmation MUST be an anchored popover on the task card, NEVER a modal dialog; see [`../price-timeline/SPEC.md`](../price-timeline/SPEC.md) `REQ-PTL-004`、`REQ-PTL-008`.
+- Correction history rows with a `recalc_batch_id` MUST link to the corresponding task detail.
 
 ## Verification
 
@@ -180,13 +190,28 @@
 - covers: `REQ-MAC-010`
 - Pass condition: the migration adds only the correction table; `usage_events` schema and indexes are unchanged; core and `/internal/v1` are untouched; correction rows survive usage prune and model deletion; undo after event prune returns `event_pruned`.
 
+### VER-MAC-011
+
+- Method: store/HTTP tests assert the recalc batch is created with origin `correction`; Web tests assert the dialog shows progress, closes to background, and the task page lists/detail-links the batch.
+- covers: `REQ-MAC-011`
+- Pass condition: attribution commits without a synchronous cost rewrite; the recalc task is visible and pollable; no-op or invalid batches create no task.
+
 ## Related ADRs
 
 - [ADR 0035：模型归属更正原地改写事件并保留单表审计](../../adr/0035-audited-model-attribution-correction.md)
+- [ADR 0038：模型归属更正使用异步费用重算](../../adr/0038-async-correction-recalculation.md)
 
 ## Visual Evidence
 
-- None
+- ![请求页更正对话框：已选 1 条、目标模型、原因与预览计数](./assets/requests-correction-dialog.png)
+- ![更正记录：已应用批次、目标模型、原因与撤销入口](./assets/requests-correction-history.png)
+- ![撤销确认：整批撤销并重算费用](./assets/requests-correction-undo.png)
+- ![撤销后的更正记录：状态为已撤销，审计保留](./assets/requests-correction-undone.png)
+- ![更正对话框：目标系统模型支持搜索过滤](./assets/correction-model-search.png)
+- ![更正对话框：模型归属已更正，显示异步费用重算进度](./assets/correction-recalc-progress.png)
+- ![计划任务页：费用重算任务与共享执行记录](./assets/recalc-tasks-list.png)
+- ![费用重算任务：立即运行支持模型、时间范围与 force 参数](./assets/recalc-run-parameters.png)
+- ![费用重算任务详情：进度、计数与模型区段](./assets/recalc-task-detail.png)
 
 ## References
 

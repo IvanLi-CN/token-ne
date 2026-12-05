@@ -27,6 +27,7 @@ import SystemProxyEgressPage from "../pages/system/proxy/egress";
 import SystemProxyImportPage from "../pages/system/proxy/import";
 import SystemProxySubscriptionPage from "../pages/system/proxy/subscription";
 import SystemTasksPage from "../pages/system/tasks";
+import RecalcTaskPage from "../pages/system/tasks/recalc";
 import SystemAPIKeysPage from "../pages/system-api-keys";
 import SystemModelsPage from "../pages/system-models";
 import SystemModelEditPage from "../pages/system-models/edit";
@@ -113,6 +114,7 @@ export const routes: RouteObject[] = [
           { path: "proxy/egress/:proxy_id/edit", Component: SystemProxyEgressPage },
           { path: "proxy/import", Component: SystemProxyImportPage },
           { path: "tasks", Component: SystemTasksPage },
+          { path: "tasks/recalc/:batch_id", Component: RecalcTaskPage },
           { path: "features", Component: FeaturesPage },
           { path: "models", Component: SystemModelsPage },
           { path: "models/:model_id/edit", Component: SystemModelEditPage },

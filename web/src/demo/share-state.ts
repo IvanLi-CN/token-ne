@@ -18,7 +18,7 @@ export type PersonaId = (typeof personas)[number];
 export const networks = ["instant", "slow"] as const;
 export type NetworkId = (typeof networks)[number];
 
-export const datasetVariants = ["full", "sparse"] as const;
+export const datasetVariants = ["full", "sparse", "bulk"] as const;
 export type DatasetVariant = (typeof datasetVariants)[number];
 
 export interface ShareState {

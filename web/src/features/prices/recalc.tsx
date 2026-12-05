@@ -20,6 +20,12 @@ function batchTone(batch: RecalcBatch) {
   return statusTone[batch.status as keyof typeof statusTone] ?? "neutral";
 }
 
+const originLabel: Record<string, string> = {
+  auto: "自动",
+  manual: "手动",
+  correction: "归属更正",
+};
+
 function progress(batch: RecalcBatch) {
   const jobs = batch.jobs ?? [];
   return jobs.reduce(
@@ -171,7 +177,7 @@ export function RecalcPanel() {
                   </StatusBadge>
                   <code className="text-xs">{batch.id.slice(0, 8)}</code>
                   <span className="muted text-xs">
-                    {batch.origin === "auto" ? "自动" : "手动"} · {formatTime(batch.created_at)}
+                    {originLabel[batch.origin] ?? batch.origin} · {formatTime(batch.created_at)}
                   </span>
                   {batch.all_models && <span className="muted text-xs">全部模型</span>}
                   {!batch.all_models && batch.requested_models.length > 0 && (

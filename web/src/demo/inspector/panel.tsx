@@ -184,7 +184,7 @@ export function InspectorPanel({ runtime }: { runtime: DemoRuntime }) {
               aria-pressed={state.share.data === data}
               onClick={() => runtime.setShare({ data })}
             >
-              {data === "full" ? "完整" : "稀疏"}
+              {data === "full" ? "完整" : data === "sparse" ? "稀疏" : "1000 行"}
             </button>
           ))}
         </div>

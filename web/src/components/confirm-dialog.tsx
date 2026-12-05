@@ -12,6 +12,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   error,
   errorId,
+  actions,
   confirmLabel = "确认",
   open,
   onOpenChange,
@@ -26,6 +27,8 @@ export function ConfirmDialog({
   confirmDisabled?: boolean;
   error?: string;
   errorId?: string;
+  /** Replaces the default cancel/confirm row, e.g. for background progress. */
+  actions?: ReactNode;
   confirmLabel?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -65,16 +68,20 @@ export function ConfirmDialog({
               {error}
             </p>
           )}
-          <div className="dialog-actions">
-            <Dialog.Close asChild>
-              <Button variant="secondary" disabled={pending}>
-                取消
+          {actions ? (
+            <div className="dialog-actions">{actions}</div>
+          ) : (
+            <div className="dialog-actions">
+              <Dialog.Close asChild>
+                <Button variant="secondary" disabled={pending}>
+                  取消
+                </Button>
+              </Dialog.Close>
+              <Button variant="danger" disabled={pending || confirmDisabled} onClick={onConfirm}>
+                {pending ? "处理中…" : confirmLabel}
               </Button>
-            </Dialog.Close>
-            <Button variant="danger" disabled={pending || confirmDisabled} onClick={onConfirm}>
-              {pending ? "处理中…" : confirmLabel}
-            </Button>
-          </div>
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

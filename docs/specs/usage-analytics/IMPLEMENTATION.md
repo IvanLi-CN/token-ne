@@ -24,7 +24,7 @@
 | `REQ-STAT-010` | `PruneUsage` 只删 `source = 'gateway'` | 真实数据库待验证 |
 | `REQ-STAT-011` | 聚合返回九个维度、成本覆盖、成败计数、p50 与样本数 | `httpapi/contract_test.go` |
 | `REQ-STAT-012` | `web/src/pages/stats/`、`app/router.tsx`、`app/system-nav.ts` | `web` 构建与类型检查 |
-| `REQ-STAT-013` | `web/src/features/stats/` 五个面板 | 无组件测试，靠既有 166 项测试与构建 |
+| `REQ-STAT-013` | `web/src/features/stats/` 五个面板；`UsageBreakdown` 的 `model` 分组使用 `coalesce(resolved_model, requested_model)` | 无组件测试，靠既有测试与构建 |
 | `REQ-STAT-014` | `EmptyRange` 与 `—` 占位符 | 无组件测试 |
 | `REQ-STAT-015` | 口径统一在 `features/stats/derive.ts` | 无独立一致性测试 |
 

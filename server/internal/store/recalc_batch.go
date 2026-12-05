@@ -21,7 +21,7 @@ func (s *Store) EnqueuePricingRecalc(ctx context.Context, a Audit, origin string
 
 //nolint:gocognit // batch creation resolves global and upstream targets in one atomic enqueue.
 func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, batchID, actor, origin string, modelIDs []string, all bool, from, to *time.Time, force bool) (string, error) {
-	if origin != "auto" && origin != "manual" {
+	if origin != "auto" && origin != "manual" && origin != "correction" {
 		origin = "manual"
 	}
 	if from != nil && to != nil && !from.Before(*to) {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DataTable } from "./data-table";
 
 afterEach(cleanup);
@@ -47,5 +47,40 @@ describe("DataTable states", () => {
     );
     expect(screen.getByRole("heading", { name: "还没有记录" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "创建记录" })).toBeTruthy();
+  });
+
+  it("windows long virtualized tables", () => {
+    const many = Array.from({ length: 1000 }, (_, index) => ({
+      id: `row-${index}`,
+      name: `Row ${index}`,
+    }));
+    render(
+      <DataTable
+        caption="长表"
+        columns={columns}
+        rows={many}
+        rowKey={(row) => row.id}
+        virtualization={{ rowHeight: 52 }}
+      />,
+    );
+    expect(screen.getByText("Row 0")).toBeTruthy();
+    expect(screen.queryByText("Row 999")).toBeNull();
+    expect(screen.getByRole("table").getAttribute("aria-rowcount")).toBe("1001");
+  });
+
+  it("toggles selection from a row pointer gesture", () => {
+    const onToggle = vi.fn();
+    render(
+      <DataTable
+        caption="可选表"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        selection={{ selected: new Set(), onToggle }}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByText("Alpha"));
+    expect(onToggle).toHaveBeenCalledWith("a", true);
+    fireEvent.pointerUp(window);
   });
 });

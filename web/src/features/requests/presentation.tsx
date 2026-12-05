@@ -46,7 +46,15 @@ export const requestColumns: Column<RequestSummary>[] = [
       </time>
     ),
   },
-  { key: "model", header: "模型", cell: (row) => row.requested_model ?? "—" },
+  {
+    key: "model",
+    header: "模型",
+    cell: (row) => (
+      <span title={row.requested_model ?? undefined}>
+        {row.resolved_model ?? row.requested_model ?? "—"}
+      </span>
+    ),
+  },
   {
     key: "upstream",
     header: "上游",

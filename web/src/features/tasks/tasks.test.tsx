@@ -61,6 +61,52 @@ const manyRuns = Array.from({ length: 15 }, (_, index) => ({
   finished_at: `2026-11-22T00:${String(index).padStart(2, "0")}:01Z`,
 }));
 
+const recalcBatch = {
+  id: "recalc-1",
+  origin: "correction" as const,
+  requested_models: ["demo-model"],
+  all_models: false,
+  force: false,
+  status: "running" as const,
+  created_at: timestamp,
+  updated_at: timestamp,
+  jobs: [
+    {
+      id: "job-1",
+      batch_id: "recalc-1",
+      model_id: "demo-model",
+      force: false,
+      target_version: 1,
+      status: "running" as const,
+      scanned: 1,
+      updated: 1,
+      skipped: 0,
+      unknown: 0,
+    },
+  ],
+};
+
+const planTasks = [
+  {
+    task_type: "proxy.subscription.refresh",
+    label: "订阅更新",
+    group_key: "proxy",
+    group_label: "代理",
+    lane: "scheduled",
+    triggerable: true,
+    trigger_params: [],
+  },
+  {
+    task_type: "pricing.recalc",
+    label: "费用重算",
+    group_key: "system",
+    group_label: "系统",
+    lane: "scheduled",
+    triggerable: true,
+    trigger_params: [],
+  },
+];
+
 function response(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), {
     status,
@@ -90,7 +136,9 @@ afterEach(() => {
 describe("scheduled tasks page", () => {
   it("shows the task, subject and manual run result", async () => {
     const fetch = vi.fn((url: string, init: RequestInit = {}) => {
+      if (url === "/api/plan-tasks") return Promise.resolve(response({ items: planTasks }));
       if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
+      if (url === "/api/pricing/recalc/batches") return Promise.resolve(response({ data: [] }));
       if (url === "/api/proxy-subscriptions")
         return Promise.resolve(response({ data: [subscription] }));
       if (url.startsWith("/api/scheduled-task-runs"))
@@ -143,6 +191,7 @@ describe("scheduled tasks page", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) => {
+        if (url === "/api/plan-tasks") return Promise.resolve(response({ items: planTasks }));
         if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
         if (url === "/api/proxy-subscriptions")
           return Promise.resolve(response({ data: [subscription] }));
@@ -164,7 +213,9 @@ describe("scheduled tasks page", () => {
 
   it("edits a task cron from the task page", async () => {
     const fetch = vi.fn((url: string, init: RequestInit = {}) => {
+      if (url === "/api/plan-tasks") return Promise.resolve(response({ items: planTasks }));
       if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
+      if (url === "/api/pricing/recalc/batches") return Promise.resolve(response({ data: [] }));
       if (url === "/api/proxy-subscriptions")
         return Promise.resolve(response({ data: [subscription] }));
       if (url.startsWith("/api/scheduled-task-runs"))
@@ -193,5 +244,40 @@ describe("scheduled tasks page", () => {
         body: JSON.stringify({ cron_expression: "*/10 * * * *" }),
       }),
     );
+  });
+  it("lists correction recalculation tasks with a detail link", async () => {
+    const fetch = vi.fn((url: string, init: RequestInit = {}) => {
+      if (url === "/api/plan-tasks") return Promise.resolve(response({ items: planTasks }));
+      if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
+      if (url === "/api/pricing/recalc/batches")
+        return Promise.resolve(response({ data: [recalcBatch] }));
+      if (url === "/api/pricing/recalc" && init.method === "POST")
+        return Promise.resolve(response(recalcBatch, 202));
+      if (url === "/api/proxy-subscriptions")
+        return Promise.resolve(response({ data: [subscription] }));
+      if (url.startsWith("/api/scheduled-task-runs"))
+        return Promise.resolve(response({ data: [run] }));
+      return Promise.resolve(
+        response({ error: { code: "not_found", message: "no fixture" } }, 404),
+      );
+    });
+    vi.stubGlobal("fetch", fetch);
+    mount();
+    expect((await screen.findAllByText("费用重算")).length).toBeGreaterThan(0);
+    const link = await screen.findByRole("link", { name: "查看进度" });
+    expect(link.getAttribute("href")).toBe("/system/tasks/recalc/recalc-1");
+    expect(screen.getAllByText(/归属更正/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "立即运行 费用重算" })[0]);
+    const dialog = await screen.findByRole("group", { name: "费用重算参数" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建重算批次" }));
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.some(
+          ([url, init]) =>
+            url === "/api/pricing/recalc" && (init as RequestInit | undefined)?.method === "POST",
+        ),
+      ).toBe(true),
+    );
+    expect(await screen.findByText("已创建费用重算批次。")).toBeTruthy();
   });
 });
