@@ -52,7 +52,7 @@ describe("general settings", () => {
     expect((picker as HTMLInputElement).value).toBe("Europe/Berlin");
     expect((picker as HTMLInputElement).selectionStart).toBe(0);
     expect((picker as HTMLInputElement).selectionEnd).toBe("Europe/Berlin".length);
-    expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
+    expect(screen.getByRole("option", { name: /Europe\/Berlin/, selected: true })).toBeTruthy();
 
     // Arrow keys move the virtual focus through the open list.
     const beforeArrow = picker.getAttribute("aria-activedescendant");
@@ -71,7 +71,7 @@ describe("general settings", () => {
     // Reopening shows the saved value again and drops the previous filter.
     fireEvent.click(picker);
     expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
-    expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
+    expect(screen.getByRole("option", { name: /Asia\/Shanghai/, selected: true })).toBeTruthy();
 
     // Closing with the chevron drops the typed filter.
     fireEvent.change(picker, { target: { value: "Asia" } });
@@ -120,7 +120,7 @@ describe("general settings", () => {
     expect(await screen.findByDisplayValue("US/Pacific")).toBeTruthy();
   });
 
-  it("brings the current value into view when it opens", async () => {
+  it("scrolls the list to the current value when it opens", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string) =>
@@ -134,18 +134,13 @@ describe("general settings", () => {
           : Promise.resolve(response({}, 404)),
       ),
     );
-    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
     render(
       <AppProviders client={createQueryClient()}>
         <GeneralSettingsCard />
       </AppProviders>,
     );
     fireEvent.click(await screen.findByRole("combobox", { name: "业务时区" }));
-    await waitFor(() => {
-      const targets = scrollIntoView.mock.contexts.filter(
-        (node): node is Element => node instanceof Element,
-      );
-      expect(targets.some((node) => node.getAttribute("data-selected") === "true")).toBe(true);
-    });
+    const list = await screen.findByRole("listbox");
+    await waitFor(() => expect(list.scrollTop).toBeGreaterThan(0));
   });
 });

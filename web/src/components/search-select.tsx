@@ -7,7 +7,9 @@ import {
   Input,
   ListBox,
   ListBoxItem,
+  ListLayout,
   Popover,
+  Virtualizer,
 } from "react-aria-components";
 
 export interface SearchSelectOption {
@@ -15,6 +17,11 @@ export interface SearchSelectOption {
   label?: string;
   note?: string;
 }
+
+/** Row metrics for the virtualized list; keep in sync with `.multi-select-option`. */
+const ROW_SIZE = 34;
+const ROW_GAP = 1;
+const ROW_STRIDE = ROW_SIZE + ROW_GAP;
 
 /**
  * Single-select combobox for option lists too long to scan, built on React
@@ -60,6 +67,7 @@ export function SearchSelect({
       <ComboBoxField
         inputRef={inputRef}
         id={id}
+        value={value}
         options={options}
         placeholder={placeholder}
         emptyText={emptyText}
@@ -72,12 +80,14 @@ export function SearchSelect({
 function ComboBoxField({
   inputRef,
   id,
+  value,
   options,
   placeholder,
   emptyText,
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   id?: string;
+  value: string;
   options: SearchSelectOption[];
   placeholder: string;
   emptyText: string;
@@ -85,12 +95,17 @@ function ComboBoxField({
   const state = useContext(ComboBoxStateContext);
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const open = state?.isOpen ?? false;
+  const selectedIndex = options.findIndex((option) => option.value === value);
+  const selectedIndexRef = useRef(selectedIndex);
+  useEffect(() => {
+    selectedIndexRef.current = selectedIndex;
+  });
   useEffect(() => {
     if (!open || !listEl) return;
     // RAC focuses the selected key on open but can skip bringing it into view,
     // so scroll the current value into the list once the popover has laid out.
     const frame = requestAnimationFrame(() => {
-      listEl.querySelector('[data-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+      listEl.scrollTop = Math.max(0, selectedIndexRef.current) * ROW_STRIDE;
     });
     return () => cancelAnimationFrame(frame);
   }, [open, listEl]);
@@ -124,24 +139,26 @@ function ComboBoxField({
         <ChevronDown size={16} aria-hidden="true" />
       </AriaButton>
       <Popover className="multi-select-content search-select-popover" offset={4}>
-        <ListBox
-          ref={setListEl}
-          className="multi-select-list"
-          renderEmptyState={() => <p className="multi-select-empty">{emptyText}</p>}
-        >
-          {options.map((option) => (
-            <ListBoxItem
-              key={option.value}
-              id={option.value}
-              textValue={option.label ?? option.value}
-              className="multi-select-option search-select-option"
-            >
-              <span className="multi-select-option-label">{option.label ?? option.value}</span>
-              {option.note && <small className="muted">{option.note}</small>}
-              <Check size={14} className="multi-select-option-check" aria-hidden="true" />
-            </ListBoxItem>
-          ))}
-        </ListBox>
+        <Virtualizer layout={ListLayout} layoutOptions={{ rowSize: ROW_SIZE, gap: ROW_GAP }}>
+          <ListBox
+            ref={setListEl}
+            className="multi-select-list"
+            renderEmptyState={() => <p className="multi-select-empty">{emptyText}</p>}
+          >
+            {options.map((option) => (
+              <ListBoxItem
+                key={option.value}
+                id={option.value}
+                textValue={option.label ?? option.value}
+                className="multi-select-option search-select-option"
+              >
+                <span className="multi-select-option-label">{option.label ?? option.value}</span>
+                {option.note && <small className="muted">{option.note}</small>}
+                <Check size={14} className="multi-select-option-check" aria-hidden="true" />
+              </ListBoxItem>
+            ))}
+          </ListBox>
+        </Virtualizer>
       </Popover>
     </>
   );
