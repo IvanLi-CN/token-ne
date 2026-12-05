@@ -268,7 +268,7 @@ describe("scheduled tasks page", () => {
     expect(link.getAttribute("href")).toBe("/system/tasks/recalc/recalc-1");
     expect(screen.getAllByText(/归属更正/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getAllByRole("button", { name: "立即运行 费用重算" })[0]);
-    const dialog = await screen.findByRole("dialog", { name: "费用重算参数" });
+    const dialog = await screen.findByRole("group", { name: "费用重算参数" });
     fireEvent.click(within(dialog).getByRole("button", { name: "创建重算批次" }));
     await waitFor(() =>
       expect(

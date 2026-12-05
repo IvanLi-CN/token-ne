@@ -286,7 +286,7 @@ function RecalcRunControl({ onCreated }: { onCreated: () => void }) {
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
-          role="dialog"
+          role="group"
           aria-label="费用重算参数"
           side="bottom"
           align="end"
