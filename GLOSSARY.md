@@ -272,13 +272,25 @@ _Avoid_: Affinity key, conversation key, session hash
 一次请求终态使用的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空（`null`），其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。
 _Avoid_: Routing reason, sticky kind, cache status
 
-**Price profile**:
-一个全局默认或上游作用域的价格档案，按**Price timeline** 生效；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。
-_Avoid_: Price quote, cost history, tariff
+**Price ledger** (价格台账):
+一个可被多个系统模型共享的价格身份，拥有全局价格时间轴与零到多个上游覆盖时间轴；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。模型通过 **Price ledger binding** 引用它。
+_Avoid_: 价格档案, Price profile, cost history, tariff
+
+**Price ledger binding** (价格台账绑定):
+系统模型到价格台账的多对一绑定；每个系统模型恰好绑定一个台账，一个台账可被多个模型引用。改绑只影响新事件计价，不改写历史费用。
+_Avoid_: Price mapping, model price
+
+**Price profile** (价格档案, legacy):
+旧实现中按 `(model_id, upstream_id)` 持有的价格集合；由 **Price ledger** 取代，仅用于历史文档与兼容读取。
+_Avoid_: 用“价格档案”指代新的共享实体
+
+**Price source mapping** (价格源映射):
+价格台账到受控价格源行 `(source_id, source_model_id)` 的多对一映射；一个台账至多一个映射，一个源行可被多个台账引用。映射只用于报价生成与源价填入，不是运行时计价外键。
+_Avoid_: Price binding, quote target
 
 **Price quote**:
-由受控第三方价格源标准化得到、带来源和匹配方式的候选价格；必须经过审核或明确的安全批量规则才能应用。
-_Avoid_: Effective price, price profile
+由受控第三方价格源标准化得到、带来源和匹配方式的候选价格；目标是价格台账的全局或上游覆盖时间轴，必须经过审核或明确的安全批量规则才能应用。
+_Avoid_: Effective price, Price ledger
 
 **Price revision**:
 一条不可变的计价快照；由有效时间轴编辑创建，可被 **Price segment** 引用并由后续报价应用复用；用量事件记录当时使用的它；改价本身不直接改写历史费用，费用重算由独立任务执行。
@@ -289,11 +301,11 @@ _Avoid_: Product version, price source
 _Avoid_: Price import, price update, quote cache
 
 **Price revision baseline**:
-报价生成时记下的目标价格修订与目标价格时间轴版本；应用前必须与目标当前修订和当前时间轴版本一致（生成时目标不存在则时间轴版本为 `null` 且应用前仍不存在；目标档案存在但当前段为未定价空洞时，修订为 `null` 而时间轴版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。
+报价生成时记下的目标价格台账的当前价格修订与时间轴版本；应用前必须与目标当前修订和当前时间轴版本一致（生成时目标不存在则时间轴版本为 `null` 且应用前仍不存在；目标台账存在但当前段为未定价空洞时，修订为 `null` 而时间轴版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。
 _Avoid_: Current price, expected price, version
 
 **Price timeline** (价格时间轴):
-一个价格档案的有序价格区段集合；每个区段把一段半开时间映射到一条价格修订。全局默认与每个上游覆盖各自维护时间轴。
+一个价格台账在全局或某个上游作用域下的有序价格区段集合；每个区段把一段半开时间映射到一条价格修订。同一台账的全局默认与每个上游覆盖各自维护时间轴。
 _Avoid_: Price history, schedule, tariff list
 
 **Price segment** (价格区段):
@@ -301,7 +313,7 @@ _Avoid_: Price history, schedule, tariff list
 _Avoid_: Price period, validity row, tier
 
 **Unpriced gap** (未定价空洞):
-有效价格档案在某个时点没有可用区段的时间范围；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时用量费用未知（`null`），不是 `0`。首段之前不自动外推。
+有效价格台账在某个时点没有可用区段的时间范围；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时用量费用未知（`null`），不是 `0`。首段之前不自动外推。
 _Avoid_: Free period, zero price, missing tier
 
 **Price timeline version** (价格时间轴版本):
