@@ -50,7 +50,14 @@ func (f *fakeTx) Exec(_ context.Context, q string, args ...any) (pgconn.CommandT
 }
 func (f *fakeTx) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
 	f.queries = append(f.queries, q)
-	return f.row
+	switch {
+	case strings.Contains(q, "select exists(select 1 from upstreams"):
+		return boolRow(true)
+	case strings.Contains(q, "from unnest("):
+		return fakeRowErr{pgx.ErrNoRows}
+	default:
+		return f.row
+	}
 }
 func (f *fakeTx) Query(_ context.Context, q string, _ ...any) (pgx.Rows, error) {
 	f.queries = append(f.queries, q)
@@ -149,8 +156,15 @@ func TestUpstreamReplacementRollback(t *testing.T) {
 	if !errors.Is(e, ErrReference) || tx.commit || !tx.rollback {
 		t.Fatal("invalid replacement must roll back")
 	}
-	if len(tx.queries) != 3 || !strings.HasPrefix(tx.queries[1], "delete from upstream_models") || !strings.HasPrefix(tx.queries[2], "insert into upstream_models") {
-		t.Fatal("capabilities must be replaced within the parent transaction")
+	if len(tx.queries) != 6 || !strings.Contains(tx.queries[1], "select exists(select 1 from upstreams") ||
+		!strings.Contains(tx.queries[2], "from unnest(") || !strings.Contains(tx.queries[3], "update upstream_models") ||
+		!strings.Contains(tx.queries[4], "update upstream_models") || !strings.HasPrefix(tx.queries[5], "insert into upstream_models") {
+		t.Fatalf("capabilities must be replaced within the parent transaction: %v", tx.queries)
+	}
+	for _, query := range tx.queries {
+		if strings.Contains(query, "delete from upstream_models") {
+			t.Fatal("bindings must be tombstoned, never deleted")
+		}
 	}
 }
 func TestNormalize(t *testing.T) {

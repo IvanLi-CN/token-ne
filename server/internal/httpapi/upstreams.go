@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -22,7 +25,48 @@ func (a *API) listUpstreams(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "validation_failed", "invalid source filter", detail("source", "must be manual, hub_companion or system_api_key"))
 		return
 	}
-	v, e := a.repo.Upstreams(r.Context())
+	state := r.URL.Query().Get("state")
+	if state == "" {
+		state = store.UpstreamStateActive
+	}
+	switch state {
+	case store.UpstreamStateActive:
+	case store.UpstreamStateArchived, store.UpstreamStateAll:
+		// Both the recycle-bin list and the full list expose archived rows, so
+		// they stay administrator-only; a scoped System API Key keeps the live
+		// default.
+		if _, ok := systemPrincipal(r); ok {
+			fail(w, r, 403, "forbidden", "archived upstreams require an administrator session", nil)
+			return
+		}
+	default:
+		fail(w, r, 422, "validation_failed", "invalid state filter", detail("state", "must be active, archived or all"))
+		return
+	}
+	if state == store.UpstreamStateArchived {
+		trash, e := a.repo.ArchivedUpstreams(r.Context())
+		if e != nil {
+			storageError(w, r, e, "")
+			return
+		}
+		if source != "" {
+			filtered := trash[:0]
+			for _, u := range trash {
+				if u.Source.Type == source {
+					filtered = append(filtered, u)
+				}
+			}
+			trash = filtered
+		}
+		views, e := a.decorateUpstreamTrash(r.Context(), trash)
+		if e != nil {
+			writeUpstreamError(w, r, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"data": views})
+		return
+	}
+	v, e := a.repo.UpstreamsByState(r.Context(), state)
 	if e != nil {
 		storageError(w, r, e, "")
 		return
@@ -47,7 +91,13 @@ func (a *API) getUpstream(w http.ResponseWriter, r *http.Request) {
 	if !validUUID(w, r, "upstream_id") {
 		return
 	}
-	v, e := a.repo.Upstream(r.Context(), r.PathValue("upstream_id"))
+	var v store.Upstream
+	var e error
+	if r.URL.Query().Get("include_archived") == "true" {
+		v, e = a.repo.UpstreamIncludingArchived(r.Context(), r.PathValue("upstream_id"))
+	} else {
+		v, e = a.repo.Upstream(r.Context(), r.PathValue("upstream_id"))
+	}
 	if e != nil {
 		storageError(w, r, e, "")
 		return
@@ -256,11 +306,105 @@ func (a *API) deleteUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("upstream_id")
-	if e := a.repo.Delete(r.Context(), "upstream", id, auditFor(r, "upstream.delete", "upstream", id)); e != nil {
+	if _, e := a.repo.ArchiveUpstream(r.Context(), id, nil, auditFor(r, "upstream.archive", "upstream", id)); e != nil {
 		storageError(w, r, e, "")
 		return
 	}
 	w.WriteHeader(204)
+}
+
+func (a *API) archiveUpstream(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "upstream_id") {
+		return
+	}
+	reason, ok := readArchiveReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("upstream_id")
+	if _, e := a.repo.ArchiveUpstream(r.Context(), id, reason, auditFor(r, "upstream.archive", "upstream", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a *API) restoreUpstream(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "upstream_id") {
+		return
+	}
+	reason, ok := readArchiveReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("upstream_id")
+	if _, e := a.repo.RestoreUpstream(r.Context(), id, reason, auditFor(r, "upstream.restore", "upstream", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a *API) purgeUpstream(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "upstream_id") {
+		return
+	}
+	reason, ok := readArchiveReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("upstream_id")
+	if e := a.repo.PurgeUpstream(r.Context(), id, reason, auditFor(r, "upstream.purge", "upstream", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// readArchiveReason accepts an absent body or {"reason": "..."} for the
+// explicit archive actions. DELETE archives without a reason and never calls it.
+func readArchiveReason(w http.ResponseWriter, r *http.Request) (*string, bool) {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil, true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	b, e := io.ReadAll(r.Body)
+	if e != nil {
+		var max *http.MaxBytesError
+		if errors.As(e, &max) {
+			fail(w, r, 413, "payload_too_large", "request exceeds 1 MiB", nil)
+		} else {
+			fail(w, r, 400, "malformed_request", "cannot read request", nil)
+		}
+		return nil, false
+	}
+	if len(strings.TrimSpace(string(b))) == 0 {
+		return nil, true
+	}
+	ct, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if e != nil || ct != "application/json" {
+		fail(w, r, 400, "malformed_request", "Content-Type must be application/json", nil)
+		return nil, false
+	}
+	var body struct {
+		Reason *string `json:"reason"`
+	}
+	if e = json.Unmarshal(b, &body); e != nil || body.Reason == nil {
+		if body.Reason == nil && e == nil {
+			return nil, true
+		}
+		fail(w, r, 400, "malformed_request", "request must be a JSON object", nil)
+		return nil, false
+	}
+	reason := strings.TrimSpace(*body.Reason)
+	if reason == "" {
+		return nil, true
+	}
+	if utf8.RuneCountInString(reason) > 1024 {
+		fail(w, r, 422, "validation_failed", "archive reason is too long", detail("reason", "maximum length is 1024"))
+		return nil, false
+	}
+	return &reason, true
 }
 
 // Resolve and verify at dial time, pinning the dial to the checked IP to prevent DNS rebinding.

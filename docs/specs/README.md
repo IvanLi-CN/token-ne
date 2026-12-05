@@ -47,5 +47,6 @@
 |price-timeline|active|控制面与 Web 已实现，core 无需变更；重算按 job 级游标|`price-timeline/SPEC.md`|-|每个模型与上游覆盖的价格区段时间轴、事件时点计价与异步历史费用重算|
 |core-usage-pipeline|active|未开始；需求契约已落|`core-usage-pipeline/SPEC.md`|-|记账挂载先于流量、配置拉取兜底、`spool.attached` 可观测性与启动时序|
 |cores-management|active|已实现；本地验证通过，视觉证据待确认|`cores-management/SPEC.md`|-|Cores 管理页信息架构、版本/实例合并列表、部署摘要与详情页|
+|archive-and-retention|active|已实现：价格历史 guard、upstream/models/keys 归档、egress/subscriptions/routes 退役归档、bindings/admin 生命周期与显式保留期|`archive-and-retention/SPEC.md`|-|Archive/Retire/Purge 语义、上游回收站、live 过滤、不可变价格历史与运维保留|
 |model-attribution-correction|active|未开始；需求契约已落|`model-attribution-correction/SPEC.md`|-|历史用量记录的系统模型归属更正、单表 JSONB 审计与整批撤销|
 |request-detail|active|已实现；单元/集成测试与构建通过，待真实环境验证|`request-detail/SPEC.md`|-|请求详情深链、上游错误 code/type/message 持久化与抽屉展示|

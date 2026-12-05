@@ -13,6 +13,7 @@ var (
 	ErrLeaseLost              = errors.New("scheduled task lease lost")
 	ErrEgressProfileDuplicate = errors.New("egress profile identity already exists")
 	ErrEgressProfileManaged   = errors.New("subscription egress profile is managed")
+	ErrEgressProfileRetired   = errors.New("egress profile identity belongs to a retired profile")
 	ErrReference              = errors.New("invalid reference")
 	ErrPriceProfileLocked     = errors.New("price profile locked")
 )
@@ -27,6 +28,11 @@ type Admin struct {
 	Username       string `json:"username"`
 	PasswordHash   string `json:"-"`
 	SessionVersion int    `json:"-"`
+	// Archive keeps the administrator row and its OIDC identity recoverable.
+	// ArchivedAt is null for every live administrator.
+	ArchivedAt    *time.Time `json:"-"`
+	ArchivedBy    *string    `json:"-"`
+	ArchiveReason *string    `json:"-"`
 }
 type Billing struct {
 	Input         *float64    `json:"input_usd_per_mtok"`
@@ -65,6 +71,11 @@ type Model struct {
 	BillingState  *PriceRevisionState `json:"billing_state,omitempty"`
 	BillingLocked *bool               `json:"billing_locked,omitempty"`
 	ConfirmLocked *bool               `json:"confirm_locked,omitempty"`
+	// Archive keeps the model row and its price/usage facts recoverable.
+	// ArchivedAt is null for every live row.
+	ArchivedAt    *time.Time `json:"archived_at"`
+	ArchivedBy    *string    `json:"archived_by"`
+	ArchiveReason *string    `json:"archive_reason"`
 	// BillingProvided distinguishes a metadata-only PUT from a request that
 	// explicitly carried billing. It is never accepted from JSON.
 	BillingProvided *bool            `json:"-"`
@@ -130,6 +141,14 @@ type UpstreamSource struct {
 	Imported         bool     `json:"imported,omitempty"`
 }
 
+// Upstream lifecycle states accepted by the list query. Active is the default;
+// all is reserved for the administrator session.
+const (
+	UpstreamStateActive   = "active"
+	UpstreamStateArchived = "archived"
+	UpstreamStateAll      = "all"
+)
+
 type Upstream struct {
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
@@ -159,6 +178,22 @@ type Upstream struct {
 	// WireProtocol fixes the OpenAI wire format the upstream speaks; nil keeps
 	// the downstream endpoint's protocol and the existing pass-through path.
 	WireProtocol *string `json:"wire_protocol"`
+	// Archive keeps the row recoverable. ArchivedAt is null for every live row;
+	// archived rows stay out of live reads until an explicit restore.
+	ArchivedAt    *time.Time `json:"archived_at"`
+	ArchivedBy    *string    `json:"archived_by"`
+	ArchiveReason *string    `json:"archive_reason"`
+}
+
+// UpstreamTrash is the recycle-bin projection. The counts describe the rows a
+// restore keeps and a purge must either remove or refuse to cross.
+type UpstreamTrash struct {
+	Upstream
+	BindingCount           int     `json:"binding_count"`
+	RouteCount             int     `json:"route_count"`
+	PriceOverrideCount     int     `json:"price_override_count"`
+	EgressProxyName        *string `json:"egress_proxy_name"`
+	ExternalReferenceCount int     `json:"external_reference_count"`
 }
 type Key struct {
 	ID          string     `json:"id"`
@@ -171,6 +206,11 @@ type Key struct {
 	LastUsed    *time.Time `json:"last_used_at"`
 	Hash        []byte     `json:"-"`
 	Plaintext   string     `json:"plaintext_key,omitempty"`
+	// Archive keeps the key row, its hash and its affinity rows recoverable.
+	// ArchivedAt is null for every live row.
+	ArchivedAt    *time.Time `json:"archived_at"`
+	ArchivedBy    *string    `json:"archived_by"`
+	ArchiveReason *string    `json:"archive_reason"`
 }
 type SystemAPIKey struct {
 	ID        string     `json:"id"`
@@ -267,6 +307,9 @@ type EgressProxy struct {
 	HasCredentials bool            `json:"has_credentials"`
 	Created        time.Time       `json:"created_at"`
 	Updated        time.Time       `json:"updated_at"`
+	RetiredAt      *time.Time      `json:"-"`
+	RetiredBy      *string         `json:"-"`
+	RetireReason   *string         `json:"-"`
 	Ciphertext     []byte          `json:"-"`
 	Nonce          []byte          `json:"-"`
 }
@@ -296,6 +339,9 @@ type ProxySubscription struct {
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	Created             time.Time  `json:"created_at"`
 	Updated             time.Time  `json:"updated_at"`
+	RetiredAt           *time.Time `json:"-"`
+	RetiredBy           *string    `json:"-"`
+	RetireReason        *string    `json:"-"`
 }
 
 // ScheduledTask is one durable recurring task. NextRunAt is null while the
@@ -351,14 +397,28 @@ type Repository interface {
 	ConsumeAuthFlow(context.Context, string, time.Time) error
 	Models(context.Context) ([]Model, error)
 	Model(context.Context, string) (Model, error)
+	ModelIncludingArchived(context.Context, string) (Model, error)
 	SaveModel(context.Context, Model, bool, Audit) (Model, error)
+	ArchiveModel(context.Context, string, *string, Audit) (Model, error)
+	RestoreModel(context.Context, string, *string, Audit) (Model, error)
+	PurgeModel(context.Context, string, *string, Audit) error
 	Delete(context.Context, string, string, Audit) error
 	Upstreams(context.Context) ([]Upstream, error)
 	Upstream(context.Context, string) (Upstream, error)
+	ArchivedUpstreams(context.Context) ([]UpstreamTrash, error)
+	UpstreamsByState(context.Context, string) ([]Upstream, error)
+	UpstreamIncludingArchived(context.Context, string) (Upstream, error)
+	ArchiveUpstream(context.Context, string, *string, Audit) (Upstream, error)
+	RestoreUpstream(context.Context, string, *string, Audit) (Upstream, error)
+	PurgeUpstream(context.Context, string, *string, Audit) error
 	SaveUpstream(context.Context, Upstream, bool, Audit) (Upstream, error)
 	Keys(context.Context) ([]Key, error)
 	Key(context.Context, string) (Key, error)
+	KeyIncludingArchived(context.Context, string) (Key, error)
 	SaveKey(context.Context, Key, bool, Audit) (Key, error)
+	ArchiveKey(context.Context, string, *string, Audit) (Key, error)
+	RestoreKey(context.Context, string, *string, Audit) (Key, error)
+	PurgeKey(context.Context, string, *string, Audit) error
 	Audits(context.Context, *Cursor, int) ([]Audit, error)
 	RecordAudit(context.Context, Audit) error
 	StreamUsageInjection(context.Context) (bool, error)
@@ -374,7 +434,8 @@ type Repository interface {
 	EgressProxies(context.Context) ([]EgressProxy, error)
 	EgressProxy(context.Context, string) (EgressProxy, error)
 	SaveEgressProxy(context.Context, EgressProxy, bool, PortRange, Audit) (EgressProxy, error)
-	DeleteEgressProxy(context.Context, string, Audit) error
+	RetireEgressProxy(context.Context, string, *string, Audit) (EgressProxy, error)
+	PurgeEgressProxy(context.Context, string, *string, Audit) error
 	SetEgressProxyState(context.Context, string, EgressProxyState, Audit) error
 	EgressProxyCredential(context.Context, string, []byte) (json.RawMessage, error)
 }

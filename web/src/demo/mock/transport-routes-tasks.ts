@@ -5,6 +5,7 @@ import {
   createProxySubscription,
   proxySubscriptionBound,
   refreshProxySubscription,
+  refreshRetentionTask,
   refreshSubscriptionTask,
   removeProxySubscription,
   updateDemoScheduledTaskSchedule,
@@ -150,6 +151,15 @@ export const taskRoutes: Route[] = [
             triggerable: true,
             trigger_params: [],
           },
+          {
+            task_type: "retention.prune",
+            label: "保留期清理",
+            group_key: "system",
+            group_label: "系统",
+            lane: "scheduled",
+            triggerable: true,
+            trigger_params: [],
+          },
         ],
       }),
   },
@@ -176,7 +186,10 @@ export const taskRoutes: Route[] = [
       const key = decodeURIComponent(call.path.split("/")[2]);
       const task = state.scheduledTasks.find((row) => row.key === key);
       if (!task) return notFound("计划任务");
-      const result = refreshSubscriptionTask(state);
+      const result =
+        task.kind === "retention.prune"
+          ? refreshRetentionTask(state)
+          : refreshSubscriptionTask(state);
       return result ? { response: json(result), label: "运行计划任务" } : notFound("计划任务");
     },
   },

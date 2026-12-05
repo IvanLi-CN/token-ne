@@ -57,6 +57,20 @@ export interface Upstream extends UpstreamInput {
   created_at: string;
   updated_at: string;
 }
+/** 回收站行：归档字段与子表/引用计数只在 state=archived 列表返回。 */
+export interface UpstreamTrash extends Upstream {
+  archived_at: string | null;
+  archived_by: string | null;
+  archive_reason: string | null;
+  binding_count: number;
+  route_count: number;
+  price_override_count: number;
+  egress_proxy_name: string | null;
+  external_reference_count: number;
+}
+export interface UpstreamArchiveActionInput {
+  reason?: string | null;
+}
 export interface UpstreamUpdate extends UpstreamInput {
   api_key?: string | null;
   capabilities_revision?: number;
@@ -69,13 +83,19 @@ export interface TestResult {
 }
 export const upstreamsApi = {
   list: (signal?: AbortSignal) => listData<Upstream>("/upstreams", signal),
+  listArchived: (signal?: AbortSignal) =>
+    listData<UpstreamTrash>("/upstreams?state=archived", signal),
   get: (id: string) => apiRequest<Upstream>(`/upstreams/${encodeURIComponent(id)}`),
   create: (body: UpstreamInput & { api_key: string }) =>
     apiRequest<Upstream>("/upstreams", { method: "POST", body }),
   update: (id: string, body: UpstreamUpdate) =>
     apiRequest<Upstream>(`/upstreams/${encodeURIComponent(id)}`, { method: "PUT", body }),
-  remove: (id: string) =>
-    apiRequest<void>(`/upstreams/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  archive: (id: string, body?: UpstreamArchiveActionInput) =>
+    apiRequest<void>(`/upstreams/${encodeURIComponent(id)}/archive`, { method: "POST", body }),
+  restore: (id: string, body?: UpstreamArchiveActionInput) =>
+    apiRequest<void>(`/upstreams/${encodeURIComponent(id)}/restore`, { method: "POST", body }),
+  purge: (id: string, body?: UpstreamArchiveActionInput) =>
+    apiRequest<void>(`/upstreams/${encodeURIComponent(id)}/purge`, { method: "POST", body }),
   /** 读取上游 `GET /v1/models`；不写库。编辑态传 `upstream_id` 复用已保存的密钥。 */
   fetchModels: (body: {
     base_url: string;

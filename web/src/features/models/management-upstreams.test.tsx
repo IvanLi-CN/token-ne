@@ -468,7 +468,7 @@ describe("upstreams management", () => {
   it("returns to the list with a notice when an edit link names a missing upstream", async () => {
     modelFetch();
     mountUpstreams("/upstreams/missing-upstream/edit");
-    expect(await screen.findByText(/该上游不存在或已被删除/)).toBeTruthy();
+    expect(await screen.findByText(/该上游不存在或已归档/)).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("heading", { name: "上游连接" })).toBeTruthy());
   });
   it("adds an unknown upstream model with a same-name system model and creates it on save", async () => {
@@ -565,13 +565,13 @@ describe("upstreams management", () => {
       ),
     ).toBe(true);
   });
-  it("fetches the current binding set before disabling and confirms deletion effects", async () => {
+  it("fetches the current binding set before disabling and archives with recoverable wording", async () => {
     const current = {
       ...upstream,
       models: [{ ...upstream.models[0], upstream_model_id: "current" }],
     };
     const fetch = mock((url, init) =>
-      init?.method === "DELETE"
+      init?.method === "POST" && url.endsWith("/archive")
         ? response(null, 204)
         : init?.method === "PUT" || url === "/api/upstreams/upstream-1"
           ? response(current)
@@ -585,11 +585,16 @@ describe("upstreams management", () => {
     expect(
       JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)),
     ).toMatchObject({ enabled: false, models: [{ upstream_model_id: "current" }] });
-    fireEvent.click(screen.getByRole("button", { name: "删除" }));
-    expect(screen.getByText(/将同时删除 1 个上游模型，用量历史保留/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "归档" }));
+    expect(screen.getByText(/配置与绑定保留/)).toBeTruthy();
+    expect(screen.getByText(/可在回收站恢复/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "确认" }));
     await waitFor(() =>
-      expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true),
+      expect(
+        fetch.mock.calls.some(
+          ([url, init]) => url === "/api/upstreams/upstream-1/archive" && init?.method === "POST",
+        ),
+      ).toBe(true),
     );
   });
   it("saves the upstream model binding without retaining the secret", async () => {

@@ -19,6 +19,7 @@ import type {
   EgressProxyTestResult,
   Upstream,
   UpstreamInput,
+  UpstreamTrash,
   UpstreamUpdate,
 } from "../../features/upstreams/api";
 import type { AuthSettings, Billing, Feature, UpstreamPolicy } from "../../lib/api";
@@ -27,7 +28,10 @@ import { buildScheduledTasks, buildSpool, globalCron, nextDemoCronAt } from "./f
 import type { DemoState } from "./state-types";
 
 function syncScheduledTasks(state: DemoState, cron: string = globalCron(state)): void {
-  state.scheduledTasks = buildScheduledTasks(state.proxySubscriptions, cron);
+  const retention = state.scheduledTasks.find((task) => task.kind === "retention.prune");
+  state.scheduledTasks = buildScheduledTasks(state.proxySubscriptions, cron).map((task) =>
+    task.kind === "retention.prune" && retention ? retention : task,
+  );
 }
 
 export function recordMutation(
@@ -242,9 +246,69 @@ export function updateUpstream(
   return next;
 }
 
-export function removeUpstream(state: DemoState, id: string): boolean {
-  if (!state.upstreams.some((upstream) => upstream.id === id)) return false;
+// Archive keeps the row and its policy, moves it out of live reads, and records
+// the same fields the production trash projection returns. Repeating it is
+// idempotent.
+export function archiveUpstream(state: DemoState, id: string, reason?: string | null): boolean {
+  const current = state.upstreams.find((upstream) => upstream.id === id);
+  if (!current) return state.archivedUpstreams.some((upstream) => upstream.id === id);
+  const now = new Date().toISOString();
+  const egress = current.egress_proxy_id
+    ? state.egressProxies.find((proxy) => proxy.id === current.egress_proxy_id)
+    : undefined;
+  const archived: UpstreamTrash = {
+    ...current,
+    archived_at: now,
+    archived_by: "演示管理员",
+    archive_reason: reason ?? null,
+    binding_count: current.models.length,
+    route_count: 0,
+    price_override_count: 0,
+    egress_proxy_name: egress?.name ?? null,
+    external_reference_count: 0,
+  };
   state.upstreams = state.upstreams.filter((upstream) => upstream.id !== id);
+  state.archivedUpstreams = [
+    archived,
+    ...state.archivedUpstreams.filter((upstream) => upstream.id !== id),
+  ];
+  return true;
+}
+
+function liveUpstream(archived: UpstreamTrash): Upstream {
+  return {
+    id: archived.id,
+    name: archived.name,
+    kind: archived.kind,
+    base_url: archived.base_url,
+    auth_style: archived.auth_style,
+    enabled: archived.enabled,
+    egress_proxy_id: archived.egress_proxy_id,
+    request_compression_algorithm: archived.request_compression_algorithm,
+    connect_timeout_ms: archived.connect_timeout_ms,
+    first_byte_timeout_ms: archived.first_byte_timeout_ms,
+    idle_timeout_ms: archived.idle_timeout_ms,
+    models: archived.models,
+    wire_protocol: archived.wire_protocol,
+    source: archived.source,
+    api_key_hint: archived.api_key_hint,
+    capabilities_revision: archived.capabilities_revision,
+    created_at: archived.created_at,
+    updated_at: archived.updated_at,
+  };
+}
+
+export function restoreUpstream(state: DemoState, id: string): boolean {
+  const archived = state.archivedUpstreams.find((upstream) => upstream.id === id);
+  if (!archived) return false;
+  state.archivedUpstreams = state.archivedUpstreams.filter((upstream) => upstream.id !== id);
+  state.upstreams = [...state.upstreams, liveUpstream(archived)];
+  return true;
+}
+
+export function purgeUpstream(state: DemoState, id: string): boolean {
+  if (!state.archivedUpstreams.some((upstream) => upstream.id === id)) return false;
+  state.archivedUpstreams = state.archivedUpstreams.filter((upstream) => upstream.id !== id);
   state.policies = state.policies.filter((policy) => policy.upstream_id !== id);
   return true;
 }
@@ -332,7 +396,9 @@ export function updateEgressProxy(
 
 /** 被上游引用时删除失败：与真实 API 一样返回带字段路径的 409。 */
 export function egressReferences(state: DemoState, id: string): Upstream[] {
-  return state.upstreams.filter((upstream) => upstream.egress_proxy_id === id);
+  return [...state.upstreams, ...state.archivedUpstreams].filter(
+    (upstream) => upstream.egress_proxy_id === id,
+  );
 }
 
 export function removeEgressProxy(state: DemoState, id: string): boolean {
@@ -446,6 +512,20 @@ export function updateDemoScheduledTaskSchedule(
   if (!task) return undefined;
   const interval = cronApproxSeconds(cron);
   const nextAt = nextDemoCronAt(cron).toISOString();
+  if (task.kind === "retention.prune") {
+    state.scheduledTasks = state.scheduledTasks.map((row) =>
+      row.key === key
+        ? {
+            ...row,
+            interval_seconds: interval,
+            cron_expression: cron,
+            next_run_at: row.enabled ? nextAt : null,
+            updated_at: new Date().toISOString(),
+          }
+        : row,
+    );
+    return state.scheduledTasks.find((row) => row.key === key);
+  }
   state.proxySubscriptions = state.proxySubscriptions.map((row) => ({
     ...row,
     interval_seconds: interval,
@@ -575,6 +655,37 @@ export function refreshSubscriptionTask(
   syncScheduledTasks(state);
   const task = state.scheduledTasks[0];
   return task ? { run, task } : undefined;
+}
+
+export function refreshRetentionTask(
+  state: DemoState,
+): { run: ProxySubscriptionRun; task: ScheduledTask } | undefined {
+  const task = state.scheduledTasks.find((row) => row.kind === "retention.prune");
+  if (!task) return undefined;
+  const now = new Date();
+  const finished = new Date(now.getTime() + 500).toISOString();
+  const run: ProxySubscriptionRun = {
+    id: nextFixtureId(state, "run"),
+    task_key: "retention.prune",
+    trigger: "manual",
+    status: "succeeded",
+    started_at: now.toISOString(),
+    finished_at: finished,
+    summary: { usage_events: 0, audit_events: 0, batches: 1 },
+    error: null,
+  };
+  const updated: ScheduledTask = {
+    ...task,
+    last_started_at: run.started_at,
+    last_finished_at: finished,
+    last_status: "succeeded",
+    last_error: null,
+    consecutive_failures: 0,
+    updated_at: finished,
+  };
+  state.scheduledTaskRuns = [run, ...state.scheduledTaskRuns].slice(0, 100);
+  state.scheduledTasks = state.scheduledTasks.map((row) => (row.key === task.key ? updated : row));
+  return { run, task: updated };
 }
 
 export function createSystemAPIKey(

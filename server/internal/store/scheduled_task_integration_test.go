@@ -28,7 +28,10 @@ func TestScheduledTaskCronPersistenceIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = f.store.DeleteProxySubscription(context.Background(), saved.ID, f.audit)
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = f.store.RetireProxySubscription(cleanup, saved.ID, nil, f.audit)
+		_ = f.store.PurgeProxySubscription(cleanup, saved.ID, nil, f.audit)
 	})
 	key := ProxySubscriptionTaskKey()
 	var taskCount int

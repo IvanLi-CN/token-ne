@@ -5,7 +5,7 @@ import type { ProxySubscription, ProxySubscriptionRun } from "../../features/pro
 import type { RequestSummary } from "../../features/requests/api";
 import type { SystemAPIKey } from "../../features/system-api-keys/api";
 import type { ScheduledTask } from "../../features/tasks/api";
-import type { EgressProxy, Upstream } from "../../features/upstreams/api";
+import type { EgressProxy, Upstream, UpstreamTrash } from "../../features/upstreams/api";
 import type {
   AdminUser,
   AuthConfig,
@@ -54,6 +54,8 @@ export interface DemoState {
   };
   models: Model[];
   upstreams: Upstream[];
+  /** Archived upstreams are a separate collection so live reads never see them. */
+  archivedUpstreams: UpstreamTrash[];
   egressProxies: EgressProxy[];
   /** 每个档案的凭据身份令牌；明文从不进入列表投影。 */
   egressCredentialTokens: Record<string, unknown>;

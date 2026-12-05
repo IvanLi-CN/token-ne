@@ -209,6 +209,28 @@ describe("application router", () => {
     expect(router.state.location.pathname).toBe("/upstreams/new");
     expect(document.title).toBe("Upstreams · token-ne");
   });
+  it("serves the upstream recycle bin at its deployed route", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url === "/api/upstreams?state=archived"
+            ? response({ data: [] })
+            : url === "/api/version"
+              ? response({
+                  version: "9.9.9",
+                  commit: "abcdef1234567",
+                  built_at: "2026-11-22T00:00:00Z",
+                })
+              : response(admin),
+        ),
+      ),
+    );
+    const router = mount("/upstreams/trash");
+    expect(await screen.findByText("回收站为空")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/upstreams/trash");
+    expect(document.title).toBe("上游回收站 · token-ne");
+  });
   it("renders the system settings subpage inside the system layout", async () => {
     vi.stubGlobal(
       "fetch",
@@ -320,6 +342,7 @@ describe("shared boundaries", () => {
   }
   it("only inherits a section title for known routes", () => {
     expect(pageTitleFor("/upstreams/new")).toBe("Upstreams");
+    expect(pageTitleFor("/upstreams/trash")).toBe("上游回收站");
     expect(pageTitleFor("/upstreams/9b39c7da/edit")).toBe("Upstreams");
     expect(pageTitleFor("/upstreams/9b39c7da")).toBe("页面未找到");
     expect(pageTitleFor("/system/cores/deployments")).toBe("部署记录");

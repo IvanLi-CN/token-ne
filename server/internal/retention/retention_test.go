@@ -1,0 +1,266 @@
+package retention
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+type fakeStore struct {
+	task       store.ScheduledTask
+	claimOK    bool
+	claimErr   error
+	dueTasks   []store.ScheduledTask
+	dueErr     error
+	startErr   error
+	usage      []int64
+	audit      []int64
+	usageErr   error
+	auditErr   error
+	renewErr   error
+	usageCalls int
+	auditCalls int
+	renewCalls int
+	started    []string
+	runID      string
+	runStatus  string
+	runSummary any
+	runErr     *string
+	finishArgs struct {
+		key            string
+		success        bool
+		lastError      *string
+		next           *time.Time
+		token          *time.Time
+		preserveEdited bool
+		audit          store.Audit
+	}
+	finishCalls int
+}
+
+func (f *fakeStore) ClaimDueScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error) {
+	if f.dueErr != nil {
+		return store.ScheduledTask{}, false, f.dueErr
+	}
+	if len(f.dueTasks) == 0 {
+		return store.ScheduledTask{}, false, nil
+	}
+	task := f.dueTasks[0]
+	f.dueTasks = f.dueTasks[1:]
+	return task, true, nil
+}
+
+func (f *fakeStore) ClaimScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error) {
+	return f.task, f.claimOK, f.claimErr
+}
+
+func (f *fakeStore) ScheduledTask(context.Context, string) (store.ScheduledTask, error) {
+	return f.task, nil
+}
+
+func (f *fakeStore) StartScheduledTaskRun(_ context.Context, key, trigger string) (store.ScheduledTaskRun, error) {
+	if f.startErr != nil {
+		return store.ScheduledTaskRun{}, f.startErr
+	}
+	f.started = append(f.started, trigger)
+	return store.ScheduledTaskRun{ID: "run-1", TaskKey: key, Trigger: trigger, Status: "running", StartedAt: time.Now().UTC()}, nil
+}
+
+func (f *fakeStore) FinishScheduledTaskRun(_ context.Context, runID, status string, summary any, errMessage *string) error {
+	f.runID, f.runStatus, f.runSummary, f.runErr = runID, status, summary, errMessage
+	return nil
+}
+
+func (f *fakeStore) FinishScheduledTask(_ context.Context, key string, success bool, lastError *string, next *time.Time, token *time.Time, preserveEdited bool, audit store.Audit) error {
+	f.finishCalls++
+	f.finishArgs.key = key
+	f.finishArgs.success = success
+	f.finishArgs.lastError = lastError
+	f.finishArgs.next = next
+	f.finishArgs.token = token
+	f.finishArgs.preserveEdited = preserveEdited
+	f.finishArgs.audit = audit
+	return nil
+}
+
+func (f *fakeStore) RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error {
+	f.renewCalls++
+	return f.renewErr
+}
+
+func (f *fakeStore) PruneUsage(context.Context, time.Time, int) (int64, error) {
+	if f.usageErr != nil {
+		return 0, f.usageErr
+	}
+	value := f.next(f.usage, f.usageCalls)
+	f.usageCalls++
+	return value, nil
+}
+
+func (f *fakeStore) PruneAudit(context.Context, time.Time, int) (int64, error) {
+	if f.auditErr != nil {
+		return 0, f.auditErr
+	}
+	value := f.next(f.audit, f.auditCalls)
+	f.auditCalls++
+	return value, nil
+}
+
+func (f *fakeStore) BusinessTimezone(context.Context) (string, bool, error) {
+	return "", false, nil
+}
+
+func (f *fakeStore) next(values []int64, index int) int64 {
+	if index >= len(values) {
+		return 0
+	}
+	return values[index]
+}
+
+func scheduledTask() store.ScheduledTask {
+	started := time.Now().UTC().Add(-time.Minute)
+	next := time.Now().UTC().Add(5 * time.Minute)
+	return store.ScheduledTask{
+		Key: TaskKey, Kind: TaskKind, IntervalSeconds: 600, CronExpression: DefaultCron,
+		Enabled: true, NextRunAt: &next, LastStartedAt: &started,
+	}
+}
+
+func TestScheduledRunPrunesAndSchedulesNext(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, usage: []int64{1000, 500, 0}, audit: []int64{1000, 0}}
+	service := &Service{Store: fake}
+
+	run, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != "succeeded" || fake.runStatus != "succeeded" || fake.runID != "run-1" {
+		t.Fatalf("run = %+v, finished = %q", run, fake.runStatus)
+	}
+	if fake.usageCalls != 3 || fake.auditCalls != 3 {
+		t.Fatalf("prune calls usage=%d audit=%d, want 3 each", fake.usageCalls, fake.auditCalls)
+	}
+	if fake.renewCalls != 3 {
+		t.Fatalf("renew calls = %d, want 3", fake.renewCalls)
+	}
+	var summary map[string]any
+	if err := json.Unmarshal(run.Summary, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary["usage_events"] != float64(1500) || summary["audit_events"] != float64(1000) || summary["batches"] != float64(3) {
+		t.Fatalf("summary = %v", summary)
+	}
+	if !fake.finishArgs.success || !fake.finishArgs.preserveEdited {
+		t.Fatalf("task finish = success=%v preserve=%v", fake.finishArgs.success, fake.finishArgs.preserveEdited)
+	}
+	if fake.finishArgs.next == nil || !fake.finishArgs.next.After(time.Now()) || fake.finishArgs.next.Minute()%10 != 0 {
+		t.Fatalf("next run = %v, want the next ten-minute cron slot", fake.finishArgs.next)
+	}
+	audit := fake.finishArgs.audit
+	if audit.Actor != "scheduler" || audit.Action != "retention.prune" || audit.TargetType != "scheduled_task" ||
+		audit.TargetID == nil || *audit.TargetID != TaskKey {
+		t.Fatalf("audit = %+v", audit)
+	}
+}
+
+func TestManualRunPreservesSchedule(t *testing.T) {
+	task := scheduledTask()
+	originalNext := *task.NextRunAt
+	fake := &fakeStore{task: task, claimOK: true, usage: []int64{0}, audit: []int64{0}}
+	service := &Service{Store: fake}
+
+	run, err := service.RunManual(context.Background(), store.Audit{Actor: "admin@example.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != "succeeded" || len(fake.started) != 1 || fake.started[0] != "manual" {
+		t.Fatalf("run = %+v started=%v", run, fake.started)
+	}
+	if !fake.finishArgs.success || !fake.finishArgs.preserveEdited {
+		t.Fatalf("manual finish = success=%v preserve=%v", fake.finishArgs.success, fake.finishArgs.preserveEdited)
+	}
+	if fake.finishArgs.next == nil || !fake.finishArgs.next.Equal(originalNext) {
+		t.Fatalf("manual run moved next_run_at: got %v want %v", fake.finishArgs.next, originalNext)
+	}
+	if fake.finishArgs.audit.Actor != "admin@example.test" {
+		t.Fatalf("manual audit actor = %q", fake.finishArgs.audit.Actor)
+	}
+}
+
+func TestManualRunBusyReturnsErrRunning(t *testing.T) {
+	fake := &fakeStore{task: scheduledTask(), claimOK: false}
+	service := &Service{Store: fake}
+
+	if _, err := service.RunManual(context.Background(), store.Audit{Actor: "admin"}); !errors.Is(err, ErrRunning) {
+		t.Fatalf("err = %v, want ErrRunning", err)
+	}
+	if fake.usageCalls != 0 || fake.startErr != nil || len(fake.started) != 0 {
+		t.Fatal("busy lease still started a run")
+	}
+}
+
+func TestPartialFailureRecordsFailedRunAndTask(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, usage: []int64{10}, auditErr: errors.New("audit storage down")}
+	service := &Service{Store: fake}
+
+	_, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil || !strings.Contains(err.Error(), "prune audit") {
+		t.Fatalf("err = %v", err)
+	}
+	if fake.runStatus != "failed" || fake.runErr == nil || !strings.Contains(*fake.runErr, "prune audit") {
+		t.Fatalf("run status=%q err=%v", fake.runStatus, fake.runErr)
+	}
+	if fake.finishArgs.success || fake.finishArgs.lastError == nil || !strings.Contains(*fake.finishArgs.lastError, "prune audit") {
+		t.Fatalf("task finish success=%v err=%v", fake.finishArgs.success, fake.finishArgs.lastError)
+	}
+	if fake.finishArgs.preserveEdited {
+		t.Fatal("scheduled failure must not preserve an operator edit")
+	}
+	if fake.finishArgs.next == nil || !fake.finishArgs.next.After(time.Now()) {
+		t.Fatalf("failure next run = %v", fake.finishArgs.next)
+	}
+	summary, ok := fake.runSummary.(map[string]any)
+	if !ok || summary["usage_events"] != int64(10) || summary["batches"] != 0 {
+		t.Fatalf("failure summary = %v", fake.runSummary)
+	}
+}
+
+func TestStartRunFailureFinishesTask(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, startErr: errors.New("insert failed")}
+	service := &Service{Store: fake}
+
+	_, err := service.runOnce(context.Background(), "scheduled", store.Audit{}, task)
+	if err == nil {
+		t.Fatal("start failure was ignored")
+	}
+	if fake.finishCalls != 1 || fake.finishArgs.success || fake.finishArgs.lastError == nil {
+		t.Fatalf("task finish = %+v", fake.finishArgs)
+	}
+	if fake.finishArgs.preserveEdited {
+		t.Fatal("scheduled start failure must not preserve an operator edit")
+	}
+	if fake.finishArgs.next == nil || !fake.finishArgs.next.After(time.Now()) {
+		t.Fatalf("failure next run = %v", fake.finishArgs.next)
+	}
+}
+
+func TestSchedulerRunsDueTask(t *testing.T) {
+	task := scheduledTask()
+	fake := &fakeStore{task: task, dueTasks: []store.ScheduledTask{task}}
+	service := &Service{Store: fake}
+	service.runDue(context.Background())
+	if len(fake.started) != 1 || fake.started[0] != "scheduled" {
+		t.Fatalf("started = %v", fake.started)
+	}
+	if fake.runStatus != "succeeded" || !fake.finishArgs.success {
+		t.Fatalf("run=%q finish=%v", fake.runStatus, fake.finishArgs.success)
+	}
+}

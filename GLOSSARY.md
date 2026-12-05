@@ -548,6 +548,34 @@ _Avoid_: Production demo switch, embedded demo bundle
 demo 中只修改内存模型、立即在正式 UI 回显并在 Inspector 标记为模拟的写操作。
 _Avoid_: Fake write, dry-run request
 
+**Archive** (归档):
+将实体从 live 读取中移除但保留实体、配置和引用的可恢复操作；在提供回收站的实体上由 **Recycle bin** 呈现，**Restore** 撤销，**Purge** 才是不可恢复删除。
+_Avoid_: Soft delete, deleted, archived spec
+
+**Recycle bin** (回收站):
+控制面中已 **Archive** 实体的集合视图；第一版只覆盖 **Upstream**，其余可归档实体只提供 API/CLI **Restore**；不是独立持久实体，也不改变 **Archive** 的引用与唯一性语义。
+_Avoid_: Trash can, deleted items, backup
+
+**Restore** (恢复):
+清除 **Archive** 状态，使实体及其保留配置重新参与 live 读取；不重建已 **Purge** 的实体，也不恢复已撤销的 **System API Key**。
+_Avoid_: Undelete, recover, rollback
+
+**Purge** (永久删除):
+物理删除已 **Archive** 或已 **Retire** 实体的操作；不可恢复；外部引用会阻止 **Purge**（返回 409），实体自有子表由 **Purge** 显式删除。
+_Avoid_: Hard delete, destroy, force delete
+
+**Retire** (退役):
+将实体从 live 读取中移除并保留其历史归因的不可恢复操作；不是 **Archive**，不进入 **Recycle bin**，只能由 **Purge** 删除，且仅指 `egress_proxies`/`proxy_subscriptions` 的不可恢复移除，核心实例的退役与自动销毁不适用本词。
+_Avoid_: Archive, soft delete, deactivate
+
+**Disable** (停用):
+通过实体的启用状态停止其参与 live 行为；不是 **Archive**，不进入 **Recycle bin**，也不保留“已移除”语义。
+_Avoid_: Archive, delete, soft delete
+
+**Immutable price history** (不可变价格历史):
+由 **Price revision**、**Price timeline**、**Price timeline version** 和 **Price segment** 组成的只追加、不可删除集合；**Price profile** 的当前覆盖缓存不属于该历史。
+_Avoid_: Price version history, price cache, editable history
+
 ### 请求观测
 
 **Request detail** (请求详情):

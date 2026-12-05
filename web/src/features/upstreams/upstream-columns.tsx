@@ -40,7 +40,7 @@ function editable(upstream: Upstream): UpstreamUpdate {
   };
 }
 
-function upstreamSource(upstream: Upstream): {
+export function upstreamSource(upstream: Upstream): {
   label: string;
   tone: "neutral" | "success" | "warning";
   detail?: string;
@@ -254,11 +254,11 @@ export function upstreamColumns({
             }}
           />
           <DangerAction
-            label="删除"
-            title={`删除 ${upstream.name}？`}
-            description={`将同时删除 ${upstream.models.length} 个上游模型，用量历史保留。此操作不可撤销。`}
+            label="归档"
+            title={`归档 ${upstream.name}？`}
+            description="归档后该上游从默认列表、路由与核心快照中移除，配置与绑定保留；可在回收站恢复。"
             action={async () => {
-              await upstreamsApi.remove(upstream.id);
+              await upstreamsApi.archive(upstream.id);
               await refresh();
             }}
           />
