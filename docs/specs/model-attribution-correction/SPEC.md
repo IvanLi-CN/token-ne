@@ -88,7 +88,7 @@
 
 - The request list MUST allow selecting `source='gateway'` rows for a **Model attribution correction**. Imported rows MUST be disabled and MUST NOT be selectable.
 - Selection MUST support the current page and a cross-page selected-ID set. One batch MUST NOT exceed 1000 events.
-- The bulk action MUST open a dialog with target model (existing system models, enabled state shown), required reason, preview counts, and an explicit confirmation.
+- The bulk action MUST open a dialog with a searchable target model picker (existing system models, enabled state shown), required reason, preview counts, and an explicit confirmation.
 - A correction history surface MUST list batches, show their items, and offer batch undo with confirmation.
 - `correction_conflict`, `event_pruned`, and `correction_already_undone` MUST be rendered with the affected event IDs or counts.
 - After apply or undo, the UI MUST invalidate request, overview, timeseries, breakdown, and stats queries.
@@ -190,6 +190,7 @@
 - ![更正记录：已应用批次、目标模型、原因与撤销入口](./assets/requests-correction-history.png)
 - ![撤销确认：整批撤销并重算费用](./assets/requests-correction-undo.png)
 - ![撤销后的更正记录：状态为已撤销，审计保留](./assets/requests-correction-undone.png)
+- ![更正对话框：目标系统模型支持搜索过滤](./assets/correction-model-search.png)
 
 ## References
 

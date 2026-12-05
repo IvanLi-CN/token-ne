@@ -231,6 +231,7 @@ export function DataTable<T>({
 }) {
   const virtual = Boolean(virtualization) && !rowExpansion;
   const scrollRef = useRef<HTMLElement | null>(null);
+  const suppressSelectClickRef = useRef(false);
   const virtualizer = useVirtualizer({
     count: virtual ? rows.length : 0,
     getScrollElement: () => scrollRef.current,
@@ -268,15 +269,15 @@ export function DataTable<T>({
       if (event.pointerType === "touch") return;
       if (target?.closest("button,a,input,select,textarea,label,[role='button']")) return;
     }
-    event.preventDefault();
-    if (selectCell) {
-      const checkbox = target?.closest("input");
-      if (checkbox instanceof HTMLInputElement) checkbox.focus();
-    }
     const key = rowKey(row);
     const value = !selection.selected.has(key);
-    const applied = new Set<string>([key]);
-    selection.onToggle(key, value);
+    const applied = new Set<string>();
+    let moved = false;
+    if (!selectCell) {
+      event.preventDefault();
+      applied.add(key);
+      selection.onToggle(key, value);
+    }
     const applyAt = (clientX: number, clientY: number) => {
       const element = document.elementFromPoint(clientX, clientY);
       const tr = element?.closest<HTMLTableRowElement>("tr[data-row-index]");
@@ -286,6 +287,11 @@ export function DataTable<T>({
       const current = rows[currentIndex];
       if (!current || !(selection.selectable?.(current) ?? true)) return;
       const currentKey = rowKey(current);
+      if (currentIndex !== index && !moved) {
+        moved = true;
+        applied.add(key);
+        selection.onToggle(key, value);
+      }
       if (applied.has(currentKey)) return;
       applied.add(currentKey);
       selection.onToggle(currentKey, value);
@@ -300,6 +306,12 @@ export function DataTable<T>({
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
+      if (moved) {
+        suppressSelectClickRef.current = true;
+        window.setTimeout(() => {
+          suppressSelectClickRef.current = false;
+        }, 0);
+      }
     };
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", end);
@@ -375,7 +387,16 @@ export function DataTable<T>({
                     }}
                   >
                     {selection && (
-                      <td className="table-select-cell" data-select-cell>
+                      <td
+                        className="table-select-cell"
+                        data-select-cell
+                        onClickCapture={(event) => {
+                          if (!suppressSelectClickRef.current) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          suppressSelectClickRef.current = false;
+                        }}
+                      >
                         <RowSelectCheckbox row={row} rowKey={rowKey} selection={selection} />
                       </td>
                     )}

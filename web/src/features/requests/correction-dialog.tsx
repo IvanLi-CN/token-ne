@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Input } from "../../components/primitives";
-import { Select } from "../../components/select";
+import { SearchSelect } from "../../components/search-select";
 import type { Model } from "../models/api";
 import { type ModelAttributionCorrectionApplyResult, requestsApi } from "./api";
 
@@ -73,12 +73,12 @@ export function CorrectionDialog({
       <div className="space-y-4">
         <label className="grid gap-1 text-xs" htmlFor="correction-target-model">
           目标系统模型
-          <Select
+          <SearchSelect
             id="correction-target-model"
             label="目标系统模型"
             value={modelID}
-            onValueChange={setModelID}
-            placeholder="选择系统模型"
+            onChange={setModelID}
+            placeholder="搜索系统模型"
             options={models.map((model) => ({
               value: model.model_id,
               label: `${model.model_id}${model.enabled ? "" : "（停用）"}`,

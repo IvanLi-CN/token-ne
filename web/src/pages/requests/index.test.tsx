@@ -370,6 +370,7 @@ it("selects gateway rows and applies a model attribution correction", async () =
   fireEvent.click(within(batchBar).getByRole("button", { name: "更正模型归属" }));
   const target = await screen.findByRole("combobox", { name: "目标系统模型" });
   fireEvent.click(target);
+  fireEvent.change(target, { target: { value: "mini" } });
   fireEvent.click(await screen.findByRole("option", { name: "gpt-4o-mini" }));
   fireEvent.change(screen.getByLabelText("更正原因"), { target: { value: "wrong binding" } });
   await screen.findByText(/将更新 1 条/);
