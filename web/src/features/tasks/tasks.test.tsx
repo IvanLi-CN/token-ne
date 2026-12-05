@@ -254,6 +254,6 @@ describe("scheduled tasks page", () => {
         ),
       ).toBe(true),
     );
-    expect(await screen.findByText("已创建全量费用重算批次。")).toBeTruthy();
+    expect(await screen.findByText("已创建费用重算批次。")).toBeTruthy();
   });
 });

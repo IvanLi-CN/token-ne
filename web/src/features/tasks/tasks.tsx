@@ -4,14 +4,14 @@ import { Play, Settings2 } from "lucide-react";
 import { type FormEvent, Fragment, useState } from "react";
 import { Link } from "react-router";
 import { ConfirmDialog } from "../../components/confirm-dialog";
-import { Button, Spinner, StatusBadge } from "../../components/primitives";
+import { Button, Spinner, StatusBadge, Switch } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import { pricesApi, type RecalcBatch } from "../../lib/api";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
 import { useBusinessTimezone } from "../../lib/timezone";
-import { ActionGroup, Editor, errorMessage, FormError } from "../models/management";
+import { ActionGroup, Editor, errorMessage, Field, FormError } from "../models/management";
 import { recalcTotals } from "../prices/recalc-progress";
 import { proxySubscriptionsApi } from "../proxy/api";
 import { cronLabel, ScheduleControl } from "../schedule/cron";
@@ -605,6 +605,11 @@ export function ScheduledTasksSection() {
   const [recalcOpen, setRecalcOpen] = useState(false);
   const [recalcPending, setRecalcPending] = useState(false);
   const [recalcError, setRecalcError] = useState<unknown>();
+  const [recalcAllModels, setRecalcAllModels] = useState(true);
+  const [recalcModels, setRecalcModels] = useState("");
+  const [recalcFrom, setRecalcFrom] = useState("");
+  const [recalcTo, setRecalcTo] = useState("");
+  const [recalcForce, setRecalcForce] = useState(false);
   const tasks = useQuery({
     queryKey: queryKeys.scheduledTasks,
     queryFn: ({ signal }) => scheduledTasksApi.list(signal),
@@ -683,13 +688,31 @@ export function ScheduledTasksSection() {
   }
   async function runRecalc() {
     if (recalcPending) return;
+    const models = recalcModels
+      .split(/[,\s]+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (!recalcAllModels && models.length === 0) {
+      setRecalcError(new Error("请至少选择一个模型，或改为全部模型"));
+      return;
+    }
+    if (recalcFrom && recalcTo && new Date(recalcFrom) >= new Date(recalcTo)) {
+      setRecalcError(new Error("结束时间必须晚于开始时间"));
+      return;
+    }
     setRecalcPending(true);
     setRecalcError(undefined);
     try {
-      await pricesApi.recalc({ all_models: true });
+      await pricesApi.recalc({
+        all_models: recalcAllModels,
+        models: recalcAllModels ? undefined : models,
+        from_at: recalcFrom ? new Date(recalcFrom).toISOString() : null,
+        to_at: recalcTo ? new Date(recalcTo).toISOString() : null,
+        force: recalcForce,
+      });
       setRecalcOpen(false);
       await refreshQueries();
-      setFeedback("已创建全量费用重算批次。");
+      setFeedback("已创建费用重算批次。");
     } catch (failure) {
       setRecalcError(failure);
     } finally {
@@ -784,12 +807,64 @@ export function ScheduledTasksSection() {
           if (!recalcPending) setRecalcOpen(open);
         }}
         title="立即运行费用重算？"
-        description="将按当前价格时间轴创建一个全部模型的费用重算批次；任务会在后台排队执行。"
+        description="按当前价格时间轴创建一个费用重算批次；任务会在后台排队执行。"
         confirmLabel="创建重算批次"
         pending={recalcPending}
         error={errorMessage(recalcError)}
         onConfirm={() => void runRecalc()}
-      />
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3">
+            <span>全部模型</span>
+            <Switch
+              checked={recalcAllModels}
+              label="全部模型"
+              onChange={setRecalcAllModels}
+              disabled={recalcPending}
+            />
+          </div>
+          {!recalcAllModels && (
+            <Field label="模型 ID" hint="多个模型用逗号或空格分隔">
+              <input
+                className="input rounded-xl"
+                value={recalcModels}
+                onChange={(event) => setRecalcModels(event.target.value)}
+                disabled={recalcPending}
+                placeholder="model-a, model-b"
+              />
+            </Field>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="开始时间">
+              <input
+                className="input rounded-xl"
+                type="datetime-local"
+                value={recalcFrom}
+                onChange={(event) => setRecalcFrom(event.target.value)}
+                disabled={recalcPending}
+              />
+            </Field>
+            <Field label="结束时间">
+              <input
+                className="input rounded-xl"
+                type="datetime-local"
+                value={recalcTo}
+                onChange={(event) => setRecalcTo(event.target.value)}
+                disabled={recalcPending}
+              />
+            </Field>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span>强制重算（包含无法按当前区段定价的事件）</span>
+            <Switch
+              checked={recalcForce}
+              label="强制重算"
+              onChange={setRecalcForce}
+              disabled={recalcPending}
+            />
+          </div>
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }
