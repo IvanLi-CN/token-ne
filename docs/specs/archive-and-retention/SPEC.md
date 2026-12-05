@@ -118,13 +118,14 @@
 
 ### REQ-ARC-010 Operational retention
 
-- `PruneUsage` 与 `PruneAudit` MUST 有明确调度或外部 cron 契约；MUST NOT 依赖隐式启动清理。
-- `api retention prune [--batch N] [--max-batches N]` MUST 是唯一的运维删除入口：只打开数据库，按有界批量调用 `PruneUsage` 与 `PruneAudit`，循环到两者均返回 0 或达到 `--max-batches`，并输出计数；API 进程 MUST NOT 在启动或后台隐式执行删除。
-- 部署 MUST 通过外部 cron 调用该命令，例如 `*/10 * * * * /app/api retention prune`；仓库不内置隐式定时器。
+- `PruneUsage` 与 `PruneAudit` MUST 由内置 durable scheduled task `retention.prune` 调度；MUST NOT 依赖隐式启动清理，MUST NOT 要求外部 cron 才能满足默认部署。
+- 迁移 MUST seed 单个全局 task：key/kind 为 `retention.prune`、`subject_id=null`、`interval_seconds=600`、`cron_expression=*/10 * * * *`、enabled、`next_run_at=now()`；重复执行迁移 MUST NOT 覆盖运营者编辑的 cron 或 enabled。
+- Task MUST 出现在 `/system/tasks`，MUST 使用既有 lease、run history 与 cron 编辑；手动触发 MUST 与 scheduled run 共享同一 lease，冲突返回 `409`。
+- `api retention prune [--batch N] [--max-batches N]` MAY 保留为手动/break-glass 入口：只打开数据库，按有界批量调用 `PruneUsage` 与 `PruneAudit`，循环到两者均返回 0 或达到 `--max-batches`，并输出计数；它 MUST NOT 是默认部署的调度契约。
 - `core_instances` 的 `state='pruned'` 行、`usage_import_batches`、`price_sync_runs` MUST 永久保留，MUST NOT 添加自动删除；MUST NOT 与实体 Archive/Retire 混用自动清理。
 - 已归档/已退役实体 MUST NOT 自动 Purge；只有管理员显式操作。
 - 价格历史 MUST 永久保留；usage/audit 保留期独立于实体生命周期。
-- Inputs: 调度器、保留期配置。
+- Inputs: 内置 scheduled task、保留期配置、手动触发。
 - Outputs: 有界增长、可解释的保留策略。
 
 ### REQ-ARC-011 Migration and compatibility

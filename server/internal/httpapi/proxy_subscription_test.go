@@ -19,13 +19,15 @@ import (
 
 type subscriptionRepo struct {
 	*egressRepo
-	subs   map[string]store.ProxySubscription
-	tasks  map[string]store.ScheduledTask
-	runs   map[string][]store.ScheduledTaskRun
-	rawURL string
-	urls   map[string]string
-	audits map[string]bool
-	bound  bool
+	subs        map[string]store.ProxySubscription
+	tasks       map[string]store.ScheduledTask
+	runs        map[string][]store.ScheduledTaskRun
+	rawURL      string
+	urls        map[string]string
+	audits      map[string]bool
+	bound       bool
+	pruneUsage  int64
+	pruneAudits int64
 }
 
 func newSubscriptionRepo() *subscriptionRepo {
@@ -273,6 +275,16 @@ func (r *subscriptionRepo) FinishScheduledTask(_ context.Context, key string, su
 
 func (r *subscriptionRepo) RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error {
 	return nil
+}
+
+func (r *subscriptionRepo) PruneUsage(context.Context, time.Time, int) (int64, error) {
+	r.pruneUsage++
+	return 0, nil
+}
+
+func (r *subscriptionRepo) PruneAudit(context.Context, time.Time, int) (int64, error) {
+	r.pruneAudits++
+	return 0, nil
 }
 
 func (r *subscriptionRepo) ClaimScheduledTask(_ context.Context, key string, lease time.Duration) (store.ScheduledTask, bool, error) {

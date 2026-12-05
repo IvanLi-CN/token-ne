@@ -2,6 +2,13 @@
 
 > 这里记录主题局部生命周期、替换、兼容性与必要背景；完整 ADR 取舍保留在 `docs/adr/`。
 
+## 2026-12-05 PR6：保留期清理改为内置 scheduled task
+
+- PR5 把 `api retention prune` 声明为唯一删除入口，却把调度留给外部 cron；默认部署因此没有可运行的保留期契约，也不复用已有的 `scheduled_tasks` lease、run history 和 `/system/tasks` 可编辑性。
+- `00038_retention_scheduled_task.sql` seed 全局 `retention.prune` task（`subject_id=null`、600 秒、`*/10 * * * *`、enabled、`next_run_at=now()`），使用 `on conflict (key) do nothing`，运营者编辑不会被迁移覆盖。
+- `server/internal/retention` 与 proxysub scheduler 并行运行；每次 run 按 1000 行 × 最多 10 批清理 gateway usage 与 audit，写入既有 lease/run history 和 `retention.prune` 审计。手动触发复用同一 lease，冲突返回 `409`；手动运行不移动 `next_run_at`。
+- `api retention prune` 保留为手动/break-glass 入口，不再是默认部署的调度契约。
+
 ## 2026-12-05 PR5：bindings/admin 生命周期与显式保留期
 
 - `upstream_models` 改为 tombstone/revive：编辑器移除 binding 时写 `archived_at/by/reason`，保留 `(upstream_id, upstream_model_id)` PK 与 `(upstream_id, model_id)` 唯一占用；重新添加同一 `model_id` 会 revive 原行，即使 `upstream_model_id` 改变。catalog import 同样 revive 归档 binding，不再把归档行当作 live 冲突。

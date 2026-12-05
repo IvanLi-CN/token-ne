@@ -25,13 +25,24 @@ type planTaskView struct {
 // frontend renders labels and grouping from this response instead of a local
 // task-type literal.
 func (a *API) listPlanTasks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"items": []planTaskView{{
-		TaskType:      "proxy.subscription.refresh",
-		Label:         "订阅更新",
-		GroupKey:      "proxy",
-		GroupLabel:    "代理",
-		Lane:          "scheduled",
-		Triggerable:   true,
-		TriggerParams: []planTaskTriggerParam{},
-	}}})
+	writeJSON(w, 200, map[string]any{"items": []planTaskView{
+		{
+			TaskType:      "proxy.subscription.refresh",
+			Label:         "订阅更新",
+			GroupKey:      "proxy",
+			GroupLabel:    "代理",
+			Lane:          "scheduled",
+			Triggerable:   true,
+			TriggerParams: []planTaskTriggerParam{},
+		},
+		{
+			TaskType:      "retention.prune",
+			Label:         "保留期清理",
+			GroupKey:      "system",
+			GroupLabel:    "系统",
+			Lane:          "scheduled",
+			Triggerable:   true,
+			TriggerParams: []planTaskTriggerParam{},
+		},
+	}})
 }

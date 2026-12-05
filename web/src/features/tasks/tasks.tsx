@@ -518,6 +518,7 @@ export function ScheduledTasksSection() {
   const groupLabel = planTasks.data?.[0]?.group_label ?? fallbackGroupLabel;
   const triggerable = (task: ScheduledTask): boolean => planTaskFor(task)?.triggerable ?? true;
   const subjectName = (task: ScheduledTask): string => {
+    if (task.kind === "retention.prune") return "系统";
     if (!task.subject_id) return "全部订阅";
     return subscriptions.data?.find((row) => row.id === task.subject_id)?.name ?? task.subject_id;
   };
