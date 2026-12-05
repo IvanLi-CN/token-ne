@@ -41,8 +41,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/prices`、`/api/price-sources` 和 `/api/price-sync-runs` 提供上游价格覆盖查询、受控价格源和报价批次管理。
 - `/api/downstream-keys`：下游 Key；明文只在创建和轮换响应出现一次。
 - `/api/cores`：核心版本、实例、部署、权重、排水、prune 和 spool 状态。部署记录在 `weight_history` 中返回每个阶段实际应用的实例权重（`[{at, weights}]`）；旧记录可能缺失该字段。`GET /api/cores/traffic?minutes=15&interval=5` 从既有 `usage_events` 按完成时间返回各 `core_version` 的完成请求数时间桶；长请求在完成时才落桶，不新增高频持久化采样。第二期在 `POST /api/cores/prune` 增加可选 `force`：只删除容器并保留状态目录。
-- `/api/egress-proxies`：出站代理；创建、编辑、启用、停用、测试和删除。出站代理可以是手工创建或由订阅导入；手工出站代理按协议、服务器、端口、传输/TLS 与凭据的规范化身份去重，重复创建返回 `409 egress_profile_duplicate`；凭据创建和更新时接收一次明文，之后只写不读。
-- `/api/proxy-subscriptions`：代理订阅；列表/详情返回保留域名与端口的脱敏 URL，完整 URL 通过显式回显端点读取，按 UTC cron 抓取并刷新来源为 `subscription` 的出站代理。
+- `/api/egress-proxies`：出站代理；创建、编辑、启用、停用、测试和退役；永久删除使用 `POST /api/egress-proxies/{id}/purge`。出站代理可以是手工创建或由订阅导入；手工出站代理按协议、服务器、端口、传输/TLS 与凭据的规范化身份去重，重复创建返回 `409 egress_profile_duplicate`；凭据创建和更新时接收一次明文，之后只写不读。
+- `/api/proxy-subscriptions`：代理订阅；列表/详情返回保留域名与端口的脱敏 URL，完整 URL 通过显式回显端点读取，按业务时区 cron 抓取并刷新来源为 `subscription` 的出站代理；`DELETE` 表示退役，永久删除使用 `POST /api/proxy-subscriptions/{id}/purge`。
 - `/api/proxy-imports`：手工粘贴的 Raw/Base64/Clash 批量导入；预览不写库，提交允许部分成功。
 - `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
 - `/api/events`：认证 SSE 通道；按 topic 下发 snapshot、replay 与 live，见下文“实时接口”。
@@ -81,11 +81,18 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `UpstreamUpdateInput` 强制要求 `capabilities_revision`：缺失返回 `422`、过期返回 `409`，不存在一期兼容分支。全量替换保留留存绑定的目录绑定，客户端重取后显示差异供管理员合并。
 - `GET/PUT /api/upstreams/{upstream_id}/model-policy` 读取或原子替换 `default_action`、`allow_patterns` 和 `deny_patterns`。保存前校验 Glob、重复规则和影响范围。没有策略行的上游返回 `default_action=allow` 和两个空列表，不是 `404`；该响应同时作为编辑表单的初始值。
 - 目录的 `bound_model_id` 为单个全局 ID 或 `null`。目录项或绑定已指向其他目标时返回 `409`。
-- 绑定、路由规则或当前上游价格覆盖阻塞删除 Model；`details[].reason` 指出仍阻塞的上游模型 ID；路由限制或当前价格覆盖阻塞删除 Upstream。阻塞时返回 `409 conflict`，`details[].path` 按 `capabilities[i]`、`route_rules[i]`、`price_overrides[i]` 列出每个引用。删除 Upstream 时级联清理其绑定、目录、策略和同步记录。历史价格修订及用量继续可查。
+
+## 归档、退役与永久删除
+
+- 可归档实体为 `upstreams`、`models`、`downstream-keys` 和 `model-routes`。`DELETE /api/{entity}/{id}` 表示 Archive；显式动作使用 `POST /api/{entity}/{id}/archive|restore|purge`，`archive` 可带 `{reason?}` 并幂等，`restore` 活跃实体返回 `409`，`purge` 未归档实体返回 `409`，不存在实体返回 `404`。
+- `upstreams`：`GET /api/upstreams?state=active|archived|all` 默认 `active`，`state=all` 仅管理员；`GET /api/upstreams/{id}?include_archived=true` 返回归档详情。Archive 保留 bindings、catalog、policies、sync runs 和 automatic affinity；Purge 删除这些自有子表，但价格历史、usage、audit 和 price-source sync marks 保留；route、price override、manual affinity 或 egress binding 存在时 Purge 返回 `409 conflict` 并列出 blocker。
+- `models`：Archive 保留 price revisions/timelines、usage 和 affinity bindings；同 `model_id` 重建会 revive 原行并追加新价格修订。`downstream-keys`：Archive 保留 affinity 与 `key_sha256` 占用；Purge 删除自有 affinity，usage 和 audit 保留。`model-routes`：Archive 使用 partial unique `(scope, position)`；restore 位置被占用或 target 非活跃返回 `409`；Purge 只删除已归档规则。
+- 代理实体：`egress-proxies` 和 `proxy-subscriptions` 的 `DELETE` 表示 Retire，不可恢复；`POST /api/egress-proxies/{id}/purge` 与 `POST /api/proxy-subscriptions/{id}/purge` 永久删除。Retire 保留凭据与 `node_key`、释放 `inbound_port`，并从 live 路由和 Xray 期望状态移除；上游绑定存在时 Purge 返回 `409`。订阅 Retire 同时 Retire 其全部节点，不提供 restore。
+- `admin_users` 生命周期只通过 `api auth admin archive|restore|purge <username> --confirm <username>` CLI，不暴露 HTTP 管理端点。
 
 ## 模型路由 API
 
-- `GET/POST /api/model-routes` 列出或创建规则；`PUT/DELETE /api/model-routes/{route_id}` 更新或删除规则。创建与更新的请求体不能包含 `position` 或 `priority`，否则返回 `400 malformed_request` 并在 `details[].path` 指出该字段：顺序只由重排接口写入。创建时服务端追加到该作用域末尾，更新时位置不变；更新时改变 `upstream_id` 返回 `422`，因为作用域是规则身份的一部分。
+- `GET/POST /api/model-routes` 列出或创建规则；`PUT /api/model-routes/{route_id}` 更新规则，`DELETE` 归档规则；`POST /api/model-routes/{route_id}/restore|purge` 恢复或永久删除。创建与更新的请求体不能包含 `position` 或 `priority`，否则返回 `400 malformed_request` 并在 `details[].path` 指出该字段：顺序只由重排接口写入。创建时服务端追加到该作用域末尾，更新时位置不变；更新时改变 `upstream_id` 返回 `422`，因为作用域是规则身份的一部分。
 - `POST /api/model-routes/reorder` 用 `{upstream_id, route_ids}` 一次提交某作用域的新顺序，返回 `200 {"data": [...]}`，即该作用域重排后的完整列表。`route_ids` 必须恰好覆盖该作用域的全部规则各一次；空列表、重复 ID、非 UUID 或混入其他作用域的规则都返回 `422` 且 `details[].path` 指向 `route_ids`，整段回滚。
 - 规则字段为 `pattern`、`match_type`、`target_model_id`、作用域 `upstream_id`（空表示全局）、`position`、`enabled` 和描述。`glob` 与承接策略使用同一受限 Glob：只允许 `*` 与 `?`，区分大小写，方括号、花括号、反斜线和控制字符非法。`pattern` 不设机器唯一性约束：同作用域内允许重复或重叠，由 `position` 决定生效顺序；`pattern` 等于既有系统模型 ID 也不再视为冲突。
 - `POST /api/model-routes/preview` 接收一个请求模型名，返回解析后的系统模型、命中规则、候选上游和发往上游的模型 ID；解析顺序为上游作用域优先（按 `upstream_id` 升序逐个尝试）、再全局作用域、最后系统模型 ID 兜底；预览不产生配置变更。名称无法解析时仍返回 `200`，`resolved_model`、`matched_rule` 和 `rule_kind` 为 `null`，`candidates` 为空，不返回 `404`。
@@ -112,30 +119,30 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `GET /api/price-sources/{source_id}/models` 返回受控价格源的模型清单、`installed` 状态和 `synced` 同步标记。查询参数：`q`（来源模型 ID 或目标模型名的子串）、`vendor`、`sort=name|released|deprecated`、`order=asc|desc`；无论排序方向，缺失日期固定排在最后。目录开关显示为开当且仅当 `synced` 为真且 `installed` 为真。
 - `POST /api/price-sources/{source_id}/models/install` 接收 `source_model_ids`（1–200 个，去重），写入同步标记并在同一事务内为缺失的行创建 `enabled=false` 的系统模型和一条 `source=price_source` 的初始价格修订，逐条返回 `created` 或 `exists`。已存在的模型和未知的来源行都不会被覆盖；`exists` 行不写标记。
 - `POST /api/price-sources/{source_id}/models/unsync` 接收 `source_model_ids`（1–200 个，去重），只清除同步标记并返回 `cleared` 数量：不删除全局模型，不修改价格修订，不改变 `enabled`。
-- 系统模型的接受状态由 `PUT /api/models/{model_id}` 的 `enabled` 控制，与目录同步标记互相独立；`DELETE /api/models/{model_id}` 删除模型后，对应目录行因为模型缺失而显示为关闭，目录刷新不会按标记重建。
+- 系统模型的接受状态由 `PUT /api/models/{model_id}` 的 `enabled` 控制，与目录同步标记互相独立；`DELETE /api/models/{model_id}` 归档模型后，对应目录行不再计为已安装，目录刷新不会按标记重建；永久删除使用 `POST /api/models/{model_id}/purge`。
 - 该接口只创建系统模型，不创建上游绑定、路由规则或承接策略；名称已被既有系统模型占用时返回 `exists`，未知来源返回 `404`。
 
 ## 出站代理 API
 
-- `GET/POST /api/egress-proxies` 列出或创建出站代理；`GET/PUT/DELETE /api/egress-proxies/{id}` 读取、更新或删除出站代理；`POST /api/egress-proxies/{id}/test` 通过该出站代理访问受控探测目标，返回状态、耗时和错误分类，不返回凭据。
+- `GET/POST /api/egress-proxies` 列出或创建出站代理；`GET/PUT /api/egress-proxies/{id}` 读取或更新；`DELETE` 退役；`POST /api/egress-proxies/{id}/purge` 永久删除；`POST /api/egress-proxies/{id}/test` 通过该出站代理访问受控探测目标，返回状态、耗时和错误分类，不返回凭据。
 - 出站代理字段为名称、来源、协议、服务器、端口、凭据、传输/TLS 选项和管理员期望的启用状态；响应另含 `subscription_id`、`source_name`、`source_state`、`last_seen_at`、`runtime_state`、`swap_phase`、可空的 `inbound_port`、计算后的 `effective_enabled` 和 `has_credentials`。协议限定 HTTP CONNECT、SOCKS5、Shadowsocks（AEAD 与 `2022-blake3-*`）、VMess、VLESS 和 Trojan；传输限定 TCP、WebSocket、gRPC、HTTPUpgrade 和 XHTTP；未知协议、未知传输或未知字段返回 `422`，不做降级猜测。`mode` 和 `extra` 只在 `network=xhttp` 时接受；其他传输携带它们返回 `422`，`extra` 必须是只含闭集字段的 JSON object。
 - 凭据创建和更新时接收一次明文，之后只写不读；API 响应、日志、审计和 core 配置都不出现代理凭据（明文或密文）。core 配置只包含 `socks5h` 端点、出站代理 ID 和有效启用状态。
-- 来源为 `subscription` 的出站代理，`PUT` 必须回传未修改的 `protocol`、`server`、`port`（沿用当前值），仅本地显示名和 `enabled` 可改；提交不同的连接字段返回 `422 egress_profile_read_only`，删除活动订阅节点返回 `409 egress_profile_managed`。`source_state=missing` 且未被上游绑定的节点可单条删除并释放端口；`source_state=missing` 时启用返回 `409 egress_profile_missing`；连接字段由订阅刷新写入。
+- 来源为 `subscription` 的出站代理，`PUT` 必须回传未修改的 `protocol`、`server`、`port`（沿用当前值），仅本地显示名和 `enabled` 可改；提交不同的连接字段返回 `422 egress_profile_read_only`，单条退役活动订阅节点返回 `409 egress_profile_managed`。`source_state=missing` 且未被上游绑定的节点可单条退役并释放端口；`source_state=missing` 时启用返回 `409 egress_profile_missing`；连接字段由订阅刷新写入。
 - 上游写入接受可选 `egress_proxy_id`，为空表示直连。绑定上游的请求、目录同步和测试都经该出站代理发送；代理不可用时上游没有候选，禁止回退直连或其他出站代理。
-- 仍被上游引用的出站代理不能删除，返回 `409`；禁用出站代理不解除绑定，但绑定上游没有候选。删除出站代理不重写历史用量中的 `egress_proxy_id`。
-- 创建或改名时名称重复返回 `409`；手工出站代理的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。从未启用或绑定过、从未分配端口的出站代理 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放。这是 `inbound_port` 由必填整数变为可空、并新增必填来源/运行态字段的破坏性 API 变更；`openapi.yaml` 的 `info.version` 已由 `2.0.0` 提升为 `3.0.0`。
+- 退役允许存在上游绑定；Purge 时仍被上游引用返回 `409`，`details[]` 列出 blocker。禁用出站代理不解除绑定，但绑定上游没有候选。Purge 不重写历史用量中的 `egress_proxy_id`。
+- 创建或改名时名称重复返回 `409`；手工出站代理的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。从未启用或绑定过、从未分配端口的出站代理 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有退役或绑定失败补偿释放才释放。这是 `inbound_port` 由必填整数变为可空、并新增必填来源/运行态字段的破坏性 API 变更；当前 `openapi.yaml` 的 `info.version` 为 `4.0.0`。
 - 启用出站代理前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。出站代理运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一常规写入者；API 无认证，`egress` 内任何容器都可调用。
 
 ## 代理订阅与批量导入 API
 
-- `GET/POST /api/proxy-subscriptions` 列出或创建订阅；`GET/PUT/DELETE /api/proxy-subscriptions/{id}` 读取、更新或删除；`POST /api/proxy-subscriptions/{id}/refresh` 立即刷新；`GET /api/proxy-subscriptions/{id}/url` 显式回显完整 URL；`POST /api/proxy-subscriptions/validate` 抓取并解析候选 URL，返回脱敏预览，不写库。
-- 订阅响应包含 `name`、脱敏 URL、`has_url`、`cron_expression`、兼容 `interval_seconds`、`enabled`、`last_refresh_at`、`last_success_at`、`last_error`、`consecutive_failures`、`next_run_at`、节点计数和最近运行。`cron_expression` 与计划任务共享同一行并按 UTC 解释；`next_run_at` 是该订阅下一次参与计划刷新的时间，订阅停用、全局任务停用或没有下一次计划时为 `null`。停用单条订阅只让它跳过计划刷新，全局任务仍保留。脱敏 URL 保留 scheme、host 和端口；完整 URL 只在 `GET /api/proxy-subscriptions/{id}/url` 的显式回显请求中返回，列表/详情不返回。
+- `GET/POST /api/proxy-subscriptions` 列出或创建订阅；`GET/PUT /api/proxy-subscriptions/{id}` 读取或更新；`DELETE` 退役；`POST /api/proxy-subscriptions/{id}/purge` 永久删除；`POST /api/proxy-subscriptions/{id}/refresh` 立即刷新；`GET /api/proxy-subscriptions/{id}/url` 显式回显完整 URL；`POST /api/proxy-subscriptions/validate` 抓取并解析候选 URL，返回脱敏预览，不写库。
+- 订阅响应包含 `name`、脱敏 URL、`has_url`、`cron_expression`、兼容 `interval_seconds`、`enabled`、`last_refresh_at`、`last_success_at`、`last_error`、`consecutive_failures`、`next_run_at`、节点计数和最近运行。`cron_expression` 与计划任务共享同一行并按业务时区解释；`next_run_at` 是该订阅下一次参与计划刷新的时间，订阅停用、全局任务停用或没有下一次计划时为 `null`。停用单条订阅只让它跳过计划刷新，全局任务仍保留。脱敏 URL 保留 scheme、host 和端口；完整 URL 只在 `GET /api/proxy-subscriptions/{id}/url` 的显式回显请求中返回，列表/详情不返回。
 - 手动刷新响应返回 `{run, subscription}`：`run` 含 `id`、`trigger=manual`、`status`、开始/结束时间、发现/新增/更新/消失/拒绝计数和安全错误消息；`subscription` 是更新后的脱敏订阅。订阅行刷新只刷新该订阅，handler 使用 60 秒执行预算；抓取仍受 10 秒超时约束。租约属于全局任务，任一订阅或全局运行在途时返回 `409 proxy_subscription_running`。手动刷新不会改变全局 cron 计划，包括已到期但尚未被批量任务领取的槽位。
-- `GET /api/plan-tasks` 返回服务端计划任务类型目录（`task_type`、`label`、`group_key`、`group_label`、`lane`、`triggerable`、`trigger_params`），前端标签和分组不得写死；当前目录包含 `proxy.subscription.refresh`（「订阅更新」）与 `pricing.recalc`（「费用重算」）；`pricing.recalc` 的 `trigger_params` 为 `all_models`、`models`、`from_at`、`to_at`、`force`，前端标签和分组继续由该目录提供。
-- `GET /api/scheduled-tasks` 返回唯一的全局 `proxy.subscription.refresh` 任务（`subject_id=null`，含 `cron_expression`）；`GET /api/scheduled-task-runs?limit=100` 返回聚合执行记录（默认 100，最多 500）；`GET /api/scheduled-tasks/{key}/runs` 返回该任务记录；`PATCH /api/scheduled-tasks/{key}` 更新五段 UTC cron 频率；`POST /api/scheduled-tasks/{key}/run` 是全局手动运行，一次刷新全部启用订阅并只写一条聚合执行记录；聚合运行失败仍返回 `200` 与 `run.status=failed`，并发冲突返回 `409 proxy_subscription_running`，非订阅刷新任务返回 `422 unsupported_task_kind`。订阅行立即刷新是同一租约下的按订阅手动运行。
-- 计划任务页是全局 `cron_expression` 的唯一编辑入口；订阅页展示该频率。PATCH 只改频率，不改启停或 URL，并同步全部订阅兼容投影。订阅输入只接受名称、URL 和启停；`cron_expression` 与 `interval_seconds` 不在订阅请求中出现，订阅响应中的 `interval_seconds` 是只读兼容投影（相邻匹配最小间隔，clamp 到 300..604800 秒）。订阅行手动刷新和任务手动运行都记录为该全局任务的一次 `manual` 执行；订阅行刷新不改变下一次 cron 时间，任务页的全局手动运行只消费它自己覆盖的已到期槽位。
+- `GET /api/plan-tasks` 返回服务端计划任务类型目录（`task_type`、`label`、`group_key`、`group_label`、`lane`、`triggerable`、`trigger_params`），前端标签和分组不得写死；当前目录包含 `proxy.subscription.refresh`（「订阅更新」）、`pricing.recalc`（「费用重算」）与 `retention.prune`（「保留期清理」）；`pricing.recalc` 的 `trigger_params` 为 `all_models`、`models`、`from_at`、`to_at`、`force`，`retention.prune` 无 trigger params，前端标签和分组继续由该目录提供。
+- `GET /api/scheduled-tasks` 返回持久化计划任务行（目前为 `proxy.subscription.refresh` 与 `retention.prune`，`subject_id=null`，含 `cron_expression`）；`GET /api/scheduled-task-runs?limit=100` 返回聚合执行记录（默认 100，最多 500）；`GET /api/scheduled-tasks/{key}/runs` 返回该任务记录；`PATCH /api/scheduled-tasks/{key}` 更新五段 cron 频率（按业务时区解释）；`POST /api/scheduled-tasks/{key}/run` 手动运行对应任务：订阅刷新一次刷新全部启用订阅，`retention.prune` 只按有界批量清理保留期数据且不移动 `next_run_at`；聚合运行失败仍返回 `200` 与 `run.status=failed`，订阅刷新并发冲突返回 `409 proxy_subscription_running`，retention 并发冲突返回 `409 retention_running`，未知任务类型返回 `422 unsupported_task_kind`。订阅行立即刷新是同一租约下的按订阅手动运行。
+- 计划任务页是持久化任务 `cron_expression` 的唯一编辑入口；订阅页展示 `proxy.subscription.refresh` 的频率。PATCH 只改频率，不改启停或 URL；订阅刷新任务同步全部订阅兼容投影，`retention.prune` 只更新自身调度。订阅输入只接受名称、URL 和启停；`cron_expression` 与 `interval_seconds` 不在订阅请求中出现，订阅响应中的 `interval_seconds` 是只读兼容投影（相邻匹配最小间隔，clamp 到 300..604800 秒）。订阅行手动刷新和 `proxy.subscription.refresh` 任务手动运行记录为该全局任务的一次 `manual` 执行；`retention.prune` 手动运行记录为该任务自己的 `manual` 执行。订阅行刷新不改变下一次 cron 时间，任务页的全局手动运行只消费它自己覆盖的已到期槽位。
 - `GET /api/proxy-subscriptions/{id}/url` 返回 `{url}` 完整 URL，仅用于管理员显式显示或复制；响应不可缓存并写审计，日志、审计、指标和错误仍不得包含 URL。
-- 同一 URL 指纹重复创建返回 `409 proxy_subscription_url_exists`；任一点被上游绑定时删除返回 `409 proxy_subscription_bound`；已有刷新在途时手动刷新返回 `409 proxy_subscription_running`。创建/更新校验 URL 语法、`http(s)` scheme 和默认 HTTPS 策略，非法时返回 `422 proxy_subscription_url_invalid` 并定位到 `url`；私网地址仍由 `validate` 或刷新抓取检查。
+- 同一 URL 指纹重复创建返回 `409 proxy_subscription_url_exists`；任一点被上游绑定时 Purge 返回 `409 proxy_subscription_bound`；已有刷新在途时手动刷新返回 `409 proxy_subscription_running`。创建/更新校验 URL 语法、`http(s)` scheme 和默认 HTTPS 策略，非法时返回 `422 proxy_subscription_url_invalid` 并定位到 `url`；私网地址仍由 `validate` 或刷新抓取检查。
 - `POST /api/proxy-imports/preview` 接收 `content`，自动识别 Raw、Base64 或 Clash YAML，返回逐行安全摘要；`POST /api/proxy-imports` 提交有效行并返回新增、跳过和拒绝计数。格式识别只在出现 Clash 顶层结构键（如 `proxies`、`proxy-groups`、`proxy-providers`、`rules`）时按 Clash；其他 YAML mapping 或显示名中的 `: ` 不得让 Raw 链接被误判。预览和错误不返回密码、UUID、完整分享链接或 URL。
 - 预览和提交都限制解析条目总数为 500（有效节点加逐条问题）和 2 MiB；超过条目数返回 `422 proxy_import_too_many` 且不返回超大逐条结果，超过体积沿用 `413 payload_too_large`；不得截断。导入条目与手工创建使用同一字段上限：显示名 1–128 字符，服务器 1–255 字符且不含空白或控制字符，超限条目逐条拒绝。单订阅最多解析 1000 个节点；超过时整次刷新失败并保留上次快照，返回 `422 proxy_subscription_too_many_nodes`。无有效条目返回 `422 proxy_import_empty`。手工节点按协议、服务器、端口、传输/TLS 和凭据的规范化身份去重（空凭据对象与缺失凭据等价）；重复行标记 `duplicate` 并跳过，普通手工创建重复身份返回 `409 egress_profile_duplicate`；提交时名称与既有代理冲突的条目逐条标记 `conflict`，不得整体报成存储不可用。
 - 刷新成功时新增节点为停用出站代理、已有节点原地更新、消失节点标记 `missing` 并停用；失败保留上一次成功快照。刷新结果不包含节点凭据。部分节点解析失败在运行摘要中报告；只要至少一个节点可用，刷新继续；零个可用节点返回 `422 proxy_subscription_empty`，格式完全无法识别返回 `422 proxy_subscription_parse_failed`。数据库应用失败返回 `500 proxy_subscription_apply_failed`。抓取/刷新失败的稳定错误在 `details[]` 中带 `path=url` 与不含 URL、token 或凭据的安全 `reason`；字段校验错误带字段路径。
