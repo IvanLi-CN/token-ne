@@ -33,7 +33,7 @@ const statusLabels: Record<string, string> = {
 };
 
 const fallbackTaskLabel = "订阅更新";
-const fallbackGroupLabel = "代理";
+const fallbackGroupLabel = "全部任务";
 
 const triggerLabels: Record<string, string> = {
   scheduled: "计划",
@@ -193,7 +193,7 @@ function TaskList({
       </div>
       <div className="px-4 pb-4">
         {tasks.length === 0 ? (
-          <p className="muted text-sm">创建代理订阅后会自动注册刷新任务。</p>
+          <p className="muted text-sm">暂无持久化任务。</p>
         ) : (
           <div className="flex flex-col gap-2">
             <p className="muted px-2 text-[11px] font-medium">{groupLabel}</p>
@@ -515,7 +515,6 @@ export function ScheduledTasksSection() {
   const planTaskFor = (task: ScheduledTask): PlanTaskType | undefined =>
     planTasks.data?.find((plan) => plan.task_type === task.kind);
   const taskLabel = (task: ScheduledTask): string => planTaskFor(task)?.label ?? fallbackTaskLabel;
-  const groupLabel = planTasks.data?.[0]?.group_label ?? fallbackGroupLabel;
   const triggerable = (task: ScheduledTask): boolean => planTaskFor(task)?.triggerable ?? true;
   const subjectName = (task: ScheduledTask): string => {
     if (task.kind === "retention.prune") return "系统";
@@ -523,6 +522,14 @@ export function ScheduledTasksSection() {
     return subscriptions.data?.find((row) => row.id === task.subject_id)?.name ?? task.subject_id;
   };
   const rows = tasks.data ?? [];
+  const groupLabels = [
+    ...new Set(
+      rows
+        .map((task) => planTaskFor(task)?.group_label)
+        .filter((label): label is string => Boolean(label)),
+    ),
+  ];
+  const groupLabel = groupLabels.length === 1 ? groupLabels[0] : fallbackGroupLabel;
   const selected = selectedKey ? rows.find((task) => task.key === selectedKey) : undefined;
   const activeKey = selected?.key;
   async function refreshQueries(taskKey?: string) {

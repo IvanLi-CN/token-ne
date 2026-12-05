@@ -460,6 +460,23 @@ export function buildScheduledTasks(
       created_at: createdAt,
       updated_at: latest?.updated_at ?? createdAt,
     },
+    {
+      key: "retention.prune",
+      kind: "retention.prune",
+      subject_id: null,
+      interval_seconds: 600,
+      cron_expression: "*/10 * * * *",
+      enabled: true,
+      next_run_at: iso(nextDemoCronAt("*/10 * * * *").getTime()),
+      lease_until: null,
+      last_started_at: null,
+      last_finished_at: null,
+      last_status: null,
+      last_error: null,
+      consecutive_failures: 0,
+      created_at: createdAt,
+      updated_at: createdAt,
+    },
   ];
 }
 

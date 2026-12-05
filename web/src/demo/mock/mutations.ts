@@ -28,7 +28,10 @@ import { buildScheduledTasks, buildSpool, globalCron, nextDemoCronAt } from "./f
 import type { DemoState } from "./state-types";
 
 function syncScheduledTasks(state: DemoState, cron: string = globalCron(state)): void {
-  state.scheduledTasks = buildScheduledTasks(state.proxySubscriptions, cron);
+  const retention = state.scheduledTasks.find((task) => task.kind === "retention.prune");
+  state.scheduledTasks = buildScheduledTasks(state.proxySubscriptions, cron).map((task) =>
+    task.kind === "retention.prune" && retention ? retention : task,
+  );
 }
 
 export function recordMutation(
@@ -505,6 +508,20 @@ export function updateDemoScheduledTaskSchedule(
   if (!task) return undefined;
   const interval = cronApproxSeconds(cron);
   const nextAt = nextDemoCronAt(cron).toISOString();
+  if (task.kind === "retention.prune") {
+    state.scheduledTasks = state.scheduledTasks.map((row) =>
+      row.key === key
+        ? {
+            ...row,
+            interval_seconds: interval,
+            cron_expression: cron,
+            next_run_at: row.enabled ? nextAt : null,
+            updated_at: new Date().toISOString(),
+          }
+        : row,
+    );
+    return state.scheduledTasks.find((row) => row.key === key);
+  }
   state.proxySubscriptions = state.proxySubscriptions.map((row) => ({
     ...row,
     interval_seconds: interval,
@@ -634,6 +651,37 @@ export function refreshSubscriptionTask(
   syncScheduledTasks(state);
   const task = state.scheduledTasks[0];
   return task ? { run, task } : undefined;
+}
+
+export function refreshRetentionTask(
+  state: DemoState,
+): { run: ProxySubscriptionRun; task: ScheduledTask } | undefined {
+  const task = state.scheduledTasks.find((row) => row.kind === "retention.prune");
+  if (!task) return undefined;
+  const now = new Date();
+  const finished = new Date(now.getTime() + 500).toISOString();
+  const run: ProxySubscriptionRun = {
+    id: nextFixtureId(state, "run"),
+    task_key: "retention.prune",
+    trigger: "manual",
+    status: "succeeded",
+    started_at: now.toISOString(),
+    finished_at: finished,
+    summary: { usage_events: 0, audit_events: 0, batches: 1 },
+    error: null,
+  };
+  const updated: ScheduledTask = {
+    ...task,
+    last_started_at: run.started_at,
+    last_finished_at: finished,
+    last_status: "succeeded",
+    last_error: null,
+    consecutive_failures: 0,
+    updated_at: finished,
+  };
+  state.scheduledTaskRuns = [run, ...state.scheduledTaskRuns].slice(0, 100);
+  state.scheduledTasks = state.scheduledTasks.map((row) => (row.key === task.key ? updated : row));
+  return { run, task: updated };
 }
 
 export function createSystemAPIKey(

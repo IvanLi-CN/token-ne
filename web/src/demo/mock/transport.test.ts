@@ -718,7 +718,7 @@ describe("demo mock transport", () => {
     const runsAfter = await (await fetch("/api/scheduled-task-runs")).json();
     restore();
 
-    expect(tasks.data).toHaveLength(1);
+    expect(tasks.data).toHaveLength(2);
     expect(tasks.data[0]).toMatchObject({
       key: "proxy.subscription.refresh",
       cron_expression: "0 * * * *",
@@ -726,6 +726,13 @@ describe("demo mock transport", () => {
       last_status: "succeeded",
       last_error: null,
       consecutive_failures: 0,
+    });
+    expect(tasks.data[1]).toMatchObject({
+      key: "retention.prune",
+      kind: "retention.prune",
+      cron_expression: "*/10 * * * *",
+      interval_seconds: 600,
+      enabled: true,
     });
     expect(runs.data.length).toBeGreaterThan(0);
     expect(taskRuns.data).toHaveLength(runs.data.length);
@@ -742,6 +749,33 @@ describe("demo mock transport", () => {
     expect(result.task).toMatchObject({ cron_expression: "*/5 * * * *", last_status: "succeeded" });
     expect(afterRun.data[0].last_status).toBe("succeeded");
     expect(runsAfter.data[0].id).toBe(result.run.id);
+  });
+
+  it("runs the retention task manually without moving its schedule", async () => {
+    const { restore } = install(createDemoState("proxy"));
+    const before = await (await fetch("/api/scheduled-tasks")).json();
+    const retentionBefore = before.data.find(
+      (row: { key: string }) => row.key === "retention.prune",
+    );
+    const response = await fetch("/api/scheduled-tasks/retention.prune/run", {
+      method: "POST",
+    });
+    const result = await response.json();
+    const after = await (await fetch("/api/scheduled-tasks")).json();
+    restore();
+
+    expect(response.status).toBe(200);
+    expect(result.run).toMatchObject({
+      task_key: "retention.prune",
+      trigger: "manual",
+      status: "succeeded",
+    });
+    expect(result.task.next_run_at).toBe(retentionBefore.next_run_at);
+    expect(after.data.find((row: { key: string }) => row.key === "retention.prune")).toMatchObject({
+      last_status: "succeeded",
+      last_error: null,
+      consecutive_failures: 0,
+    });
   });
 
   it("keeps disabled subscription failures out of the task projection", async () => {

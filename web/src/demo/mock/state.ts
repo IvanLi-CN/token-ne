@@ -60,6 +60,7 @@ export {
   purgeUpstream,
   recordMutation,
   refreshProxySubscription,
+  refreshRetentionTask,
   refreshSubscriptionTask,
   registerVersion,
   removeEgressProxy,
