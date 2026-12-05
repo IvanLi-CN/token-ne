@@ -49,7 +49,13 @@ export function GeneralSettingsCard() {
     );
   }
   const source = settings.data.effective_source.timezone ?? "default";
-  const options = timezoneOptions().map((zone) => ({
+  // The stored zone can be an IANA alias the browser's canonical list omits
+  // (for example `US/Pacific`, or `Etc/UTC` from the container's TZ), so keep
+  // the effective value selectable instead of rendering an empty field.
+  const zones = [...new Set([settings.data.timezone, ...timezoneOptions()])].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const options = zones.map((zone) => ({
     value: zone,
     label: zone,
     note: zoneOffsetLabel(zone),
@@ -73,7 +79,7 @@ export function GeneralSettingsCard() {
         </div>
       </div>
       <div className="grid gap-4 px-6 pb-6">
-        <div className="field max-w-xl">
+        <div className="field max-w-sm">
           <label htmlFor="business-timezone">业务时区</label>
           <SearchSelect
             id="business-timezone"
@@ -85,7 +91,6 @@ export function GeneralSettingsCard() {
               setSaved("");
               save.reset();
             }}
-            searchPlaceholder="搜索地区，例如 Asia/Shanghai"
             disabled={save.isPending}
           />
           <small className="muted">

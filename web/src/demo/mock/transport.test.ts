@@ -67,6 +67,7 @@ describe("demo mock transport", () => {
     const cores = await (await get("/cores")).json();
     const spool = await (await get("/cores/spool")).json();
     const settings = await (await get("/settings/auth")).json();
+    const general = await (await get("/settings/general")).json();
     const dataPlane = await (await get("/data-plane-settings")).json();
     const overview = await (await get(`/overview?${query}`)).json();
     const series = await (await get(`/usage/timeseries?${query}&interval=1h`)).json();
@@ -96,6 +97,10 @@ describe("demo mock transport", () => {
     expect(cores.deployments.length).toBeGreaterThan(0);
     expect(spool.data.length).toBe(cores.instances.length);
     expect(settings.local_login_enabled).toBe(true);
+    expect(general).toEqual({
+      timezone: "Asia/Shanghai",
+      effective_source: { timezone: "environment" },
+    });
     expect(dataPlane.stream_usage_injection).toBe(true);
     expect(overview.requests).toBeGreaterThan(0);
     expect(series.data.length).toBeGreaterThan(0);
@@ -119,6 +124,78 @@ describe("demo mock transport", () => {
     restore();
     expect(response.status).toBe(422);
     expect(payload.error.code).toBe("oidc_unavailable");
+  });
+
+  it("simulates the business timezone save and rejects unknown zones", async () => {
+    const { state, restore } = install(createDemoState("settings"));
+    const put = (body: unknown) =>
+      fetch("/api/settings/general", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const before = await (await fetch("/api/settings/general")).json();
+    // A blank name normalizes to UTC, the same as the API.
+    const blank = await put({ timezone: "" });
+    const blankPayload = await blank.json();
+    const whitespace = await put({ timezone: "   " });
+    const whitespacePayload = await whitespace.json();
+    const saved = await put({ timezone: "Asia/Tokyo" });
+    const payload = await saved.json();
+    const reloaded = await (await fetch("/api/settings/general")).json();
+    const missing = await put({});
+    const missingPayload = await missing.json();
+    const wrongType = await put({ timezone: 123 });
+    const notObject = await put([]);
+    const invalid = await put({ timezone: "Mars/Olympus" });
+    const offset = await put({ timezone: "+05:30" });
+    const invalidPayload = await invalid.json();
+    const afterFailures = await (await fetch("/api/settings/general")).json();
+    restore();
+    expect(before).toEqual({
+      timezone: "Asia/Shanghai",
+      effective_source: { timezone: "environment" },
+    });
+    expect(blank.status).toBe(200);
+    expect(blankPayload).toEqual({
+      timezone: "UTC",
+      effective_source: { timezone: "database" },
+    });
+    expect(whitespace.status).toBe(200);
+    expect(whitespacePayload).toEqual(blankPayload);
+    expect(saved.status).toBe(200);
+    expect(payload).toEqual({
+      timezone: "Asia/Tokyo",
+      effective_source: { timezone: "database" },
+    });
+    expect(reloaded).toEqual(payload);
+    expect(missing.status).toBe(422);
+    expect(missingPayload.error).toMatchObject({
+      code: "validation_failed",
+      message: "required field missing",
+      details: [{ path: "timezone", reason: "is required and cannot be null" }],
+    });
+    // A JSON type error is a malformed request, not a validation rejection.
+    expect(wrongType.status).toBe(400);
+    expect((await wrongType.json()).error.code).toBe("malformed_request");
+    expect(notObject.status).toBe(400);
+    expect(invalid.status).toBe(422);
+    // Intl accepts numeric offsets; the API does not.
+    expect(offset.status).toBe(422);
+    expect(invalidPayload.error.details).toEqual([
+      { path: "timezone", reason: "must be an IANA timezone region name" },
+    ]);
+    // A rejected save must leave the stored zone untouched.
+    expect(afterFailures).toEqual(payload);
+    // Only the three successful saves are recorded, newest first.
+    expect(state.mutations).toHaveLength(3);
+    for (const mutation of state.mutations) {
+      expect(mutation).toMatchObject({
+        method: "PUT",
+        path: "/api/settings/general",
+        label: "保存业务时区",
+      });
+    }
   });
 
   it("rejects feature writes outside the registered control schema", async () => {

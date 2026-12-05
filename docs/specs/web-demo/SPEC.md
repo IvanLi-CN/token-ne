@@ -179,6 +179,12 @@
 
 ![创建抽屉打开时 Inspector 仍可见：场景为创建上游 · /upstreams/new，预设为获取模型列表，菜单同时列出列表空结果、获取模型空结果与获取模型失败；场景与预设两个独立选择器均使用共享 Select，右侧抽屉显示获取结果](./assets/inspector-scene-preset.png)
 
+![设置页“常规”卡片在 demo 中的默认状态：生效来源为环境变量，业务时区为 Asia/Shanghai](./assets/settings-general.png)
+
+![保存业务时区后：生效来源变为数据库，卡片显示已保存业务时区 Asia/Tokyo（UTC+9），保存按钮回到禁用态](./assets/settings-general-saved.png)
+
+![打开业务时区选择器：输入框保留当前值 Asia/Shanghai 并默认全选，列表滚到当前值；按 ↓ 后高亮移到下一项 Asia/Singapore（React Aria 的虚拟焦点），勾选仍在已保存值上](./assets/settings-general-open.png)
+
 ## Related ADRs
 
 - [ADR 0016: Web demo 采用独立构建目标与 mock 运行时](../../adr/0016-web-demo-runtime.md)

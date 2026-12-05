@@ -42,6 +42,7 @@ export type { DeployInput, VersionInput } from "./mutations";
 export {
   allScheduledTaskRuns,
   applyAuthSettings,
+  applyGeneralSettings,
   createdKey,
   createEgressProxy,
   createKey,

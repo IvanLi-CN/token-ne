@@ -129,7 +129,7 @@ export const scenes: Record<SceneId, SceneDefinition> = {
   },
   features: { label: "功能", path: "/system/features", summary: "产品功能开关" },
   prices: { label: "价格", path: "/system/models#prices", summary: "价格档案与价格同步" },
-  settings: { label: "设置", path: "/system/settings", summary: "认证与 OIDC 配置" },
+  settings: { label: "设置", path: "/system/settings", summary: "认证、OIDC 与常规设置" },
   "session-expired": {
     label: "会话过期",
     path: "/",

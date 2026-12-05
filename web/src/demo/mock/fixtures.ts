@@ -12,6 +12,7 @@ import type {
   AuthSettings,
   Billing,
   Feature,
+  GeneralSettings,
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
@@ -725,6 +726,17 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
   });
 }
 
+/** The business zone the demo fixtures are built in. */
+const DEMO_BUSINESS_TIMEZONE = "Asia/Shanghai";
+
+function buildGeneralSettings(): GeneralSettings {
+  // The environment value wins until an operator saves one in the demo.
+  return {
+    timezone: DEMO_BUSINESS_TIMEZONE,
+    effective_source: { timezone: "environment" },
+  };
+}
+
 function buildAuthSettings(now: number): AuthSettings {
   return {
     revision: 4,
@@ -818,6 +830,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
       oidc_login_available: false,
     } satisfies AuthConfig,
     authSettings: buildAuthSettings(now),
+    generalSettings: buildGeneralSettings(),
     features: buildFeatures(),
     dataPlane: {
       stream_usage_injection: true,

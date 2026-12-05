@@ -813,6 +813,29 @@ export function pruneInstances(state: DemoState, ids: string[]): string[] | unde
   return ids;
 }
 
+/**
+ * The demo save mirrors the API contract: a trimmed IANA region name, and a
+ * stored value always reports `database` as its source.
+ */
+export function applyGeneralSettings(
+  state: DemoState,
+  raw: unknown,
+): { reason?: "required" | "invalid" } {
+  // The API treats a missing field as required and a blank string as UTC.
+  if (typeof raw !== "string") return { reason: "required" };
+  const name = raw.trim() === "" ? "UTC" : raw.trim();
+  // Intl also accepts numeric offsets such as `+05:30`; the API only takes IANA
+  // region names, so reject those here instead of answering 200.
+  if (/^[+-]/.test(name)) return { reason: "invalid" };
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: name });
+  } catch {
+    return { reason: "invalid" };
+  }
+  state.generalSettings = { timezone: name, effective_source: { timezone: "database" } };
+  return {};
+}
+
 export function applyAuthSettings(
   state: DemoState,
   input: {

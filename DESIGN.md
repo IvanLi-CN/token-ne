@@ -226,6 +226,7 @@
 
 ## 组件
 
+- 新增交互组件基于现成 UI primitive（Radix、React Aria）实现，不手写键盘导航、焦点管理与 ARIA 状态；可搜索单选用 React Aria 的 ComboBox，普通单选用 Radix Select。既有 `MultiSelect` 尚未迁移，不作为新组件的范式。
 - AppShell：顶部 command bar、内容区、状态 footer；主导航顺序稳定。
 - Button：`icon` 变体只用于无文字按钮，必须同时提供 `aria-label`，外形为正圆；`ghost` 只用于表格或行内的紧凑图标操作。
 - MorphPanel：摘要态与展开态共用语义和焦点；支持键盘展开/关闭、`aria-expanded`/`aria-controls`。
@@ -239,6 +240,7 @@
 - StepTrend：记录区迷你趋势；无轴无网格的台阶线，逐桶 hover 说明。
 - ConfirmDialog：标题、影响说明、取消、确认。
 - ModelSelect：从 `/api/models` 读取，支持 `*` 语义。
+- SearchSelect：单值长列表（如 IANA 时区）的可搜索单选，基于 React Aria 的 ComboBox；输入框就是触发器，弹层为 ListBox，↑/↓ 移动高亮、Enter 选中、Esc 关闭；选中值以纯文本显示而不是 chip，打开时保留当前值并全选，输入即替换；多值才用 chip 形式。
 - BindingEditor：上游模型绑定行编辑，保存时整体提交；路由顺序调整单独整段提交。
 - CoreDeployPanel：阶段、权重、进度、阻塞原因和操作。
 
