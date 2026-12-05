@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from "lucide-react";
-import { type RefObject, useContext, useEffect, useRef } from "react";
+import { type RefObject, useContext, useEffect, useRef, useState } from "react";
 import {
   Button as AriaButton,
   ComboBox,
@@ -83,6 +83,17 @@ function ComboBoxField({
   emptyText: string;
 }) {
   const state = useContext(ComboBoxStateContext);
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const open = state?.isOpen ?? false;
+  useEffect(() => {
+    if (!open || !listEl) return;
+    // RAC focuses the selected key on open but can skip bringing it into view,
+    // so scroll the current value into the list once the popover has laid out.
+    const frame = requestAnimationFrame(() => {
+      listEl.querySelector('[data-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, listEl]);
   const wasOpen = useRef(false);
   useEffect(() => {
     // Only a close transition reverts: a chevron press closes without
@@ -114,6 +125,7 @@ function ComboBoxField({
       </AriaButton>
       <Popover className="multi-select-content search-select-popover" offset={4}>
         <ListBox
+          ref={setListEl}
           className="multi-select-list"
           renderEmptyState={() => <p className="multi-select-empty">{emptyText}</p>}
         >

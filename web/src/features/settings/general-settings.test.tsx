@@ -15,6 +15,7 @@ function response(body: unknown, status = 200) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("general settings", () => {
@@ -117,5 +118,34 @@ describe("general settings", () => {
       </AppProviders>,
     );
     expect(await screen.findByDisplayValue("US/Pacific")).toBeTruthy();
+  });
+
+  it("brings the current value into view when it opens", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) =>
+        url === "/api/settings/general"
+          ? Promise.resolve(
+              response({
+                timezone: "Europe/Berlin",
+                effective_source: { timezone: "environment" },
+              }),
+            )
+          : Promise.resolve(response({}, 404)),
+      ),
+    );
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    render(
+      <AppProviders client={createQueryClient()}>
+        <GeneralSettingsCard />
+      </AppProviders>,
+    );
+    fireEvent.click(await screen.findByRole("combobox", { name: "业务时区" }));
+    await waitFor(() => {
+      const targets = scrollIntoView.mock.contexts.filter(
+        (node): node is Element => node instanceof Element,
+      );
+      expect(targets.some((node) => node.getAttribute("data-selected") === "true")).toBe(true);
+    });
   });
 });
