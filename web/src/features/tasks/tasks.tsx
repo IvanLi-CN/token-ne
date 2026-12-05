@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, Settings2 } from "lucide-react";
 import { type FormEvent, Fragment, useState } from "react";
 import { Link } from "react-router";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Button, Spinner, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
@@ -306,8 +307,8 @@ function TaskList({
                   : "已停用"}
             </span>
           </button>
-          {!systemTask && (
-            <div className="flex shrink-0 items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5">
+            {!systemTask && (
               <Tooltip content="配置任务频率">
                 <Button
                   variant="secondary"
@@ -319,16 +320,16 @@ function TaskList({
                   <Settings2 size={14} aria-hidden="true" />
                 </Button>
               </Tooltip>
-              {triggerable(task) && (
-                <RunTaskControl
-                  task={task}
-                  label={taskLabel(task)}
-                  busy={Boolean(busy)}
-                  onRun={onRun}
-                />
-              )}
-            </div>
-          )}
+            )}
+            {triggerable(task) && (
+              <RunTaskControl
+                task={task}
+                label={taskLabel(task)}
+                busy={Boolean(busy)}
+                onRun={onRun}
+              />
+            )}
+          </div>
         </div>
       </li>
     );
@@ -601,6 +602,9 @@ export function ScheduledTasksSection() {
   const [editing, setEditing] = useState<ScheduledTask>();
   const [selectedKey, setSelectedKey] = useState<string>();
   const [statusFilter, setStatusFilter] = useState("all");
+  const [recalcOpen, setRecalcOpen] = useState(false);
+  const [recalcPending, setRecalcPending] = useState(false);
+  const [recalcError, setRecalcError] = useState<unknown>();
   const tasks = useQuery({
     queryKey: queryKeys.scheduledTasks,
     queryFn: ({ signal }) => scheduledTasksApi.list(signal),
@@ -629,7 +633,7 @@ export function ScheduledTasksSection() {
     task.key === recalcTaskKey ? "费用重算" : (planTaskFor(task)?.label ?? fallbackTaskLabel);
   const groupLabel = planTasks.data?.[0]?.group_label ?? fallbackGroupLabel;
   const triggerable = (task: ScheduledTask): boolean =>
-    task.key === recalcTaskKey ? false : (planTaskFor(task)?.triggerable ?? true);
+    task.key === recalcTaskKey ? true : (planTaskFor(task)?.triggerable ?? true);
   const subjectName = (task: ScheduledTask): string => {
     if (task.key === recalcTaskKey) return "系统";
     if (!task.subject_id) return "全部订阅";
@@ -655,6 +659,11 @@ export function ScheduledTasksSection() {
   }
   async function run(task: ScheduledTask) {
     if (busy) return;
+    if (task.key === recalcTaskKey) {
+      setRecalcError(undefined);
+      setRecalcOpen(true);
+      return;
+    }
     setBusy(task.key);
     setFeedback(undefined);
     try {
@@ -670,6 +679,21 @@ export function ScheduledTasksSection() {
       setFeedback(errorMessage(failure) ?? "运行失败，请重试。");
     } finally {
       setBusy(undefined);
+    }
+  }
+  async function runRecalc() {
+    if (recalcPending) return;
+    setRecalcPending(true);
+    setRecalcError(undefined);
+    try {
+      await pricesApi.recalc({ all_models: true });
+      setRecalcOpen(false);
+      await refreshQueries();
+      setFeedback("已创建全量费用重算批次。");
+    } catch (failure) {
+      setRecalcError(failure);
+    } finally {
+      setRecalcPending(false);
     }
   }
   return (
@@ -754,6 +778,18 @@ export function ScheduledTasksSection() {
           }}
         />
       )}
+      <ConfirmDialog
+        open={recalcOpen}
+        onOpenChange={(open) => {
+          if (!recalcPending) setRecalcOpen(open);
+        }}
+        title="立即运行费用重算？"
+        description="将按当前价格时间轴创建一个全部模型的费用重算批次；任务会在后台排队执行。"
+        confirmLabel="创建重算批次"
+        pending={recalcPending}
+        error={errorMessage(recalcError)}
+        onConfirm={() => void runRecalc()}
+      />
     </div>
   );
 }

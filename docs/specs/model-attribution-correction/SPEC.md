@@ -130,6 +130,7 @@
 - Apply and undo responses MUST include `recalc_batch_id` when a recalculation batch was created.
 - The correction dialog MUST show the recalculation progress after apply, allow closing to run in the background, and link to the task detail page.
 - `系统 -> 计划任务` MUST expose a 费用重算 task type and show correction-origin recalculation batches inside the shared execution-record list, with links to a detail page with progress, counters, and failure state.
+- The 费用重算 task type MUST offer an explicit run action that creates an all-model manual recalculation batch after confirmation.
 - Correction history rows with a `recalc_batch_id` MUST link to the corresponding task detail.
 
 ## Verification

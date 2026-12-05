@@ -222,10 +222,12 @@ describe("scheduled tasks page", () => {
     );
   });
   it("lists correction recalculation tasks with a detail link", async () => {
-    const fetch = vi.fn((url: string) => {
+    const fetch = vi.fn((url: string, init: RequestInit = {}) => {
       if (url === "/api/scheduled-tasks") return Promise.resolve(response({ data: [task] }));
       if (url === "/api/pricing/recalc/batches")
         return Promise.resolve(response({ data: [recalcBatch] }));
+      if (url === "/api/pricing/recalc" && init.method === "POST")
+        return Promise.resolve(response(recalcBatch, 202));
       if (url === "/api/proxy-subscriptions")
         return Promise.resolve(response({ data: [subscription] }));
       if (url.startsWith("/api/scheduled-task-runs"))
@@ -240,5 +242,18 @@ describe("scheduled tasks page", () => {
     const link = await screen.findByRole("link", { name: "查看进度" });
     expect(link.getAttribute("href")).toBe("/system/tasks/recalc/recalc-1");
     expect(screen.getAllByText(/归属更正/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "立即运行 费用重算" })[0]);
+    fireEvent.click((await screen.findAllByRole("menuitem", { name: "立即运行" }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: "立即运行费用重算？" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建重算批次" }));
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.some(
+          ([url, init]) =>
+            url === "/api/pricing/recalc" && (init as RequestInit | undefined)?.method === "POST",
+        ),
+      ).toBe(true),
+    );
+    expect(await screen.findByText("已创建全量费用重算批次。")).toBeTruthy();
   });
 });
