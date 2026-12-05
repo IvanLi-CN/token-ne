@@ -12,7 +12,7 @@ import (
 
 // TestRetentionScheduledTaskMigrationText pins the seeded task contract.
 func TestRetentionScheduledTaskMigrationText(t *testing.T) {
-	b, e := fs.ReadFile(FS, "00038_retention_scheduled_task.sql")
+	b, e := fs.ReadFile(FS, "00039_retention_scheduled_task.sql")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -36,7 +36,7 @@ func TestRetentionScheduledTaskMigrationText(t *testing.T) {
 	}
 }
 
-// TestRetentionScheduledTaskMigration proves 00038 seeds one global task, keeps
+// TestRetentionScheduledTaskMigration proves 00039 seeds one global task, keeps
 // operator edits on a re-run and removes the row and its runs on rollback.
 func TestRetentionScheduledTaskMigration(t *testing.T) {
 	base := envDatabaseURL(t)
@@ -78,7 +78,7 @@ update scheduled_tasks set cron_expression='*/5 * * * *',enabled=false,next_run_
 where key='retention.prune'`); err != nil {
 		t.Fatalf("edit task: %v", err)
 	}
-	b, err := fs.ReadFile(FS, "00038_retention_scheduled_task.sql")
+	b, err := fs.ReadFile(FS, "00039_retention_scheduled_task.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +94,8 @@ select cron_expression,enabled from scheduled_tasks where key='retention.prune'`
 		t.Fatalf("seed overwrote operator edit: cron=%q enabled=%v", cron, enabled)
 	}
 
-	if _, err := provider.DownTo(ctx, 37); err != nil {
-		t.Fatalf("rollback 00038: %v", err)
+	if _, err := provider.DownTo(ctx, 38); err != nil {
+		t.Fatalf("rollback 00039: %v", err)
 	}
 	for _, query := range []string{
 		"select count(*) from scheduled_tasks where key='retention.prune'",
@@ -111,7 +111,7 @@ select cron_expression,enabled from scheduled_tasks where key='retention.prune'`
 	}
 
 	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("reapply 00038: %v", err)
+		t.Fatalf("reapply 00039: %v", err)
 	}
 	if err := db.QueryRowContext(ctx, `
 select kind,subject_id::text,interval_seconds,cron_expression,enabled,next_run_at

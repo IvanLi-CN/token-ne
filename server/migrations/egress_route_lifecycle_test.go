@@ -10,7 +10,7 @@ import (
 // layers rely on: nullable lifecycle columns, the partial route-position index
 // and the unconditional index restored on rollback.
 func TestEgressRouteLifecycleMigration(t *testing.T) {
-	b, e := fs.ReadFile(FS, "00036_egress_route_lifecycle.sql")
+	b, e := fs.ReadFile(FS, "00037_egress_route_lifecycle.sql")
 	if e != nil {
 		t.Fatal(e)
 	}
