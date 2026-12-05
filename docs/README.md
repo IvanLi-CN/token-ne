@@ -76,3 +76,4 @@
 - [ADR 0038：模型归属更正使用异步费用重算](./adr/0038-async-correction-recalculation.md)
 - [ADR 0036：业务时区——KPI 日界、计划任务与进程时区](./adr/0036-business-timezone.md)
 - [ADR 0037：请求详情保留上游结构化错误字段](./adr/0037-upstream-error-detail-persistence.md)
+- [ADR 0039：归档、回收站与不可变价格历史](./adr/0039-archive-recycle-bin-and-immutable-price-history.md)

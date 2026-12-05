@@ -8,7 +8,7 @@ import { createQueryClient } from "../lib/query-client";
 import { demoBasename, demoRoutePath } from "./base-path";
 import { installMockTransport } from "./mock/transport";
 import { createDemoRuntime, type DemoRuntime } from "./runtime";
-import { presetFor } from "./scenes";
+import { presetFor, scenePathMatches } from "./scenes";
 import { mergeUrlState, mirrorUrlState, readUrlState, seedForeignParams } from "./share-state";
 
 let runtime: DemoRuntime | undefined;
@@ -94,6 +94,8 @@ describe("demo share state", () => {
     // Scenes are routes; presets are their child data/mock selections.
     expect(readUrlState("https://demo.invalid/upstreams/new").scene).toBe("upstreams-new");
     expect(readUrlState("https://demo.invalid/upstreams/new").preset).toBe("model-fetch");
+    expect(readUrlState("https://demo.invalid/upstreams/trash").scene).toBe("upstreams");
+    expect(scenePathMatches("upstreams", "/upstreams/trash")).toBe(true);
     expect(readUrlState("https://demo.invalid/upstreams/demo-scene-upstream-1/edit").scene).toBe(
       "upstreams-edit",
     );

@@ -19,13 +19,15 @@ import (
 
 type subscriptionRepo struct {
 	*egressRepo
-	subs   map[string]store.ProxySubscription
-	tasks  map[string]store.ScheduledTask
-	runs   map[string][]store.ScheduledTaskRun
-	rawURL string
-	urls   map[string]string
-	audits map[string]bool
-	bound  bool
+	subs        map[string]store.ProxySubscription
+	tasks       map[string]store.ScheduledTask
+	runs        map[string][]store.ScheduledTaskRun
+	rawURL      string
+	urls        map[string]string
+	audits      map[string]bool
+	bound       bool
+	pruneUsage  int64
+	pruneAudits int64
 }
 
 func newSubscriptionRepo() *subscriptionRepo {
@@ -35,14 +37,16 @@ func newSubscriptionRepo() *subscriptionRepo {
 func (r *subscriptionRepo) ProxySubscriptions(context.Context) ([]store.ProxySubscription, error) {
 	out := []store.ProxySubscription{}
 	for _, p := range r.subs {
-		out = append(out, p)
+		if p.RetiredAt == nil {
+			out = append(out, p)
+		}
 	}
 	return out, nil
 }
 
 func (r *subscriptionRepo) ProxySubscription(_ context.Context, id string) (store.ProxySubscription, error) {
 	p, ok := r.subs[id]
-	if !ok {
+	if !ok || p.RetiredAt != nil {
 		return store.ProxySubscription{}, store.ErrNotFound
 	}
 	return p, nil
@@ -62,7 +66,7 @@ func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.Prox
 		p.Created = time.Now().UTC()
 	} else {
 		old, ok := r.subs[p.ID]
-		if !ok {
+		if !ok || old.RetiredAt != nil {
 			return store.ProxySubscription{}, store.ErrNotFound
 		}
 		p.LastRefreshAt, p.LastSuccessAt, p.LastError, p.ConsecutiveFailures = old.LastRefreshAt, old.LastSuccessAt, old.LastError, old.ConsecutiveFailures
@@ -79,12 +83,43 @@ func (r *subscriptionRepo) SaveProxySubscription(_ context.Context, p store.Prox
 	return p, nil
 }
 
-func (r *subscriptionRepo) DeleteProxySubscription(_ context.Context, id string, _ store.Audit) error {
-	if _, ok := r.subs[id]; !ok {
+func (r *subscriptionRepo) RetireProxySubscription(_ context.Context, id string, reason *string, a store.Audit) (store.ProxySubscription, error) {
+	p, ok := r.subs[id]
+	if !ok {
+		return store.ProxySubscription{}, store.ErrNotFound
+	}
+	if p.RetiredAt != nil {
+		return p, nil
+	}
+	now := time.Now().UTC()
+	p.RetiredAt, p.RetiredBy, p.RetireReason = &now, &a.Actor, reason
+	r.subs[id] = p
+	for proxyID, proxy := range r.proxies {
+		if proxy.SubscriptionID != nil && *proxy.SubscriptionID == id {
+			proxy.RetiredAt, proxy.RetiredBy, proxy.RetireReason = &now, &a.Actor, reason
+			proxy.InboundPort, proxy.HasInboundPort = 0, false
+			proxy.RuntimeState, proxy.SwapPhase, proxy.Effective = "disabled", nil, false
+			r.proxies[proxyID] = proxy
+		}
+	}
+	return p, nil
+}
+
+func (r *subscriptionRepo) PurgeProxySubscription(_ context.Context, id string, _ *string, _ store.Audit) error {
+	p, ok := r.subs[id]
+	if !ok {
 		return store.ErrNotFound
 	}
+	if p.RetiredAt == nil {
+		return store.ErrConflict
+	}
 	if r.bound {
-		return &store.FieldError{Path: "subscription_id", Kind: store.ErrConflict, Reason: "an upstream still binds a subscription node"}
+		return &store.ReferenceConflict{Refs: []store.Reference{{Kind: "upstream_binding", ID: "upstream-1"}}}
+	}
+	for proxyID, proxy := range r.proxies {
+		if proxy.SubscriptionID != nil && *proxy.SubscriptionID == id {
+			delete(r.proxies, proxyID)
+		}
 	}
 	delete(r.subs, id)
 	return nil
@@ -165,6 +200,9 @@ func (r *subscriptionRepo) ProxySubscriptionNodeCounts(_ context.Context, ids []
 }
 
 func (r *subscriptionRepo) ProxySubscriptionURL(_ context.Context, id string, _ []byte) (string, error) {
+	if p, ok := r.subs[id]; !ok || p.RetiredAt != nil {
+		return "", store.ErrNotFound
+	}
 	if value, ok := r.urls[id]; ok {
 		return value, nil
 	}
@@ -237,6 +275,16 @@ func (r *subscriptionRepo) FinishScheduledTask(_ context.Context, key string, su
 
 func (r *subscriptionRepo) RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error {
 	return nil
+}
+
+func (r *subscriptionRepo) PruneUsage(context.Context, time.Time, int) (int64, error) {
+	r.pruneUsage++
+	return 0, nil
+}
+
+func (r *subscriptionRepo) PruneAudit(context.Context, time.Time, int) (int64, error) {
+	r.pruneAudits++
+	return 0, nil
 }
 
 func (r *subscriptionRepo) ClaimScheduledTask(_ context.Context, key string, lease time.Duration) (store.ScheduledTask, bool, error) {
@@ -381,10 +429,22 @@ func TestProxySubscriptionCRUD(t *testing.T) {
 		t.Fatalf("reveal audit missing: %+v", repo.fakeRepo.audits)
 	}
 	if w = request(h, cfg, cookie, "DELETE", "/api/proxy-subscriptions/"+id, ""); w.Code != 204 {
-		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+		t.Fatalf("retire: %d %s", w.Code, w.Body.String())
+	}
+	if repo.subs[id].RetiredAt == nil {
+		t.Fatal("retire did not mark the subscription")
+	}
+	if w = request(h, cfg, cookie, "GET", "/api/proxy-subscriptions/"+id, ""); w.Code != 404 {
+		t.Fatalf("retired detail: %d %s", w.Code, w.Body.String())
+	}
+	if w = request(h, cfg, cookie, "POST", "/api/proxy-subscriptions/"+id+"/purge", `{"reason":"cleanup"}`); w.Code != 204 {
+		t.Fatalf("purge: %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := repo.subs[id]; ok {
+		t.Fatal("purge left the subscription row")
 	}
 	if w = request(h, cfg, cookie, "GET", "/api/scheduled-tasks", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "proxy.subscription.refresh") {
-		t.Fatalf("delete removed global task: %d %s", w.Code, w.Body.String())
+		t.Fatalf("purge removed global task: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -404,7 +464,7 @@ func TestProxySubscriptionFrequencyDetailPath(t *testing.T) {
 	}
 }
 
-func TestProxySubscriptionDeleteRejectsBoundNode(t *testing.T) {
+func TestProxySubscriptionPurgeRejectsBoundNode(t *testing.T) {
 	h, cfg, cookie, repo := newSubscriptionHarness(t)
 	if w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions", `{"name":"XP","url":"https://example.com/sub","enabled":true}`); w.Code != 201 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
@@ -414,11 +474,18 @@ func TestProxySubscriptionDeleteRejectsBoundNode(t *testing.T) {
 		id = key
 	}
 	repo.bound = true
-	if w := request(h, cfg, cookie, "DELETE", "/api/proxy-subscriptions/"+id, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "proxy_subscription_bound") {
-		t.Fatalf("bound delete: %d %s", w.Code, w.Body.String())
+	if w := request(h, cfg, cookie, "DELETE", "/api/proxy-subscriptions/"+id, ""); w.Code != 204 {
+		t.Fatalf("retire bound subscription: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions/"+id+"/purge", ""); w.Code != 409 || !strings.Contains(w.Body.String(), "proxy_subscription_bound") {
+		t.Fatalf("bound purge: %d %s", w.Code, w.Body.String())
 	}
 	if _, ok := repo.subs[id]; !ok {
-		t.Fatal("bound subscription was deleted")
+		t.Fatal("bound subscription was purged")
+	}
+	repo.bound = false
+	if w := request(h, cfg, cookie, "POST", "/api/proxy-subscriptions/"+id+"/purge", ""); w.Code != 204 {
+		t.Fatalf("unblocked purge: %d %s", w.Code, w.Body.String())
 	}
 }
 

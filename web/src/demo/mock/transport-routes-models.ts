@@ -1,13 +1,15 @@
 import type { EgressProxyInput } from "../../features/upstreams/api";
 import { presetFor } from "../scenes";
 import {
+  archiveUpstream,
   createEgressProxy,
   createModel,
   createUpstream,
   egressReferences,
+  purgeUpstream,
   removeEgressProxy,
   removeModel,
-  removeUpstream,
+  restoreUpstream,
   testEgressProxy,
   updateEgressProxy,
   updateModel,
@@ -54,7 +56,16 @@ export const modelRoutes: Route[] = [
   {
     method: "GET",
     pattern: /^\/upstreams$/,
-    handler: (state) => json({ data: state.upstreams }),
+    handler: (state, call) => {
+      switch (call.url.searchParams.get("state")) {
+        case "archived":
+          return json({ data: state.archivedUpstreams });
+        case "all":
+          return json({ data: [...state.upstreams, ...state.archivedUpstreams] });
+        default:
+          return json({ data: state.upstreams });
+      }
+    },
   },
   {
     method: "POST",
@@ -92,8 +103,46 @@ export const modelRoutes: Route[] = [
     pattern: /^\/upstreams\/([^/]+)$/,
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
-      return removeUpstream(state, id)
-        ? { response: new Response(null, { status: 204 }), label: `删除上游 ${id}` }
+      return archiveUpstream(state, id)
+        ? { response: new Response(null, { status: 204 }), label: `归档上游 ${id}` }
+        : notFound("上游");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/upstreams\/([^/]+)\/archive$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const reason = bodyString(call.body, "reason") || null;
+      return archiveUpstream(state, id, reason)
+        ? { response: new Response(null, { status: 204 }), label: `归档上游 ${id}` }
+        : notFound("上游");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/upstreams\/([^/]+)\/restore$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      return restoreUpstream(state, id)
+        ? { response: new Response(null, { status: 204 }), label: `恢复上游 ${id}` }
+        : notFound("上游");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/upstreams\/([^/]+)\/purge$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const archived = state.archivedUpstreams.find((upstream) => upstream.id === id);
+      if (!archived) return notFound("上游");
+      if (archived.external_reference_count > 0) {
+        return failure(409, "upstream_referenced", "上游仍被其他资源引用，不能永久删除。", [
+          { path: "external_references", reason: "仍有外部引用" },
+        ]);
+      }
+      return purgeUpstream(state, id)
+        ? { response: new Response(null, { status: 204 }), label: `永久删除上游 ${id}` }
         : notFound("上游");
     },
   },

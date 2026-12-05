@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
+	"github.com/IvanLi-CN/token-ne/server/internal/retention"
 	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
@@ -125,9 +127,9 @@ func (a *API) updateScheduledTaskSchedule(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, task)
 }
 
-// runScheduledTask is intentionally limited to the only task kind in this
-// release. The task row owns the lease; the subscription refresh service takes
-// that same lease so a scheduled and a manual run cannot overlap.
+// runScheduledTask triggers a supported built-in task. The task row owns the
+// lease; the service takes that same lease so a scheduled and a manual run
+// cannot overlap.
 func (a *API) runScheduledTask(w http.ResponseWriter, r *http.Request) {
 	repo, ok := a.repo.(scheduledTaskRepository)
 	if !ok {
@@ -140,10 +142,17 @@ func (a *API) runScheduledTask(w http.ResponseWriter, r *http.Request) {
 		a.egressError(w, r, err)
 		return
 	}
-	if task.Kind != proxysub.TaskKind {
+	switch task.Kind {
+	case proxysub.TaskKind:
+		a.runProxySubscriptionTask(w, r, repo, key)
+	case retention.TaskKind:
+		a.runRetentionTask(w, r, repo, key)
+	default:
 		fail(w, r, 422, "unsupported_task_kind", "this task kind cannot be triggered manually", nil)
-		return
 	}
+}
+
+func (a *API) runProxySubscriptionTask(w http.ResponseWriter, r *http.Request, repo scheduledTaskRepository, key string) {
 	service, ok := a.subscriptionService()
 	if !ok {
 		fail(w, r, 503, "storage_unavailable", "proxy subscriptions are unavailable", nil)
@@ -171,4 +180,39 @@ func (a *API) runScheduledTask(w http.ResponseWriter, r *http.Request) {
 		result.Run.FinishedAt = &finished
 	}
 	writeJSON(w, 200, map[string]any{"run": result.Run, "task": updated})
+}
+
+func (a *API) runRetentionTask(w http.ResponseWriter, r *http.Request, repo scheduledTaskRepository, key string) {
+	service, ok := a.retentionService()
+	if !ok {
+		fail(w, r, 503, "storage_unavailable", "retention pruning is unavailable", nil)
+		return
+	}
+	ctx, cancel := manualRefreshContextWithTimeout(w, r, manualBatchTimeout)
+	defer cancel()
+	run, err := service.RunManual(ctx, auditFor(r, "retention.prune", "scheduled_task", key))
+	if err != nil {
+		if errors.Is(err, retention.ErrRunning) {
+			fail(w, r, 409, "retention_running", "retention prune is already running", nil)
+			return
+		}
+		if run.ID == "" {
+			a.egressError(w, r, err)
+			return
+		}
+	}
+	updated, queryErr := repo.ScheduledTask(r.Context(), key)
+	if queryErr != nil {
+		a.egressError(w, r, queryErr)
+		return
+	}
+	if err != nil && run.Error == nil {
+		message := err.Error()
+		run.Error = &message
+	}
+	if run.FinishedAt == nil {
+		finished := time.Now().UTC()
+		run.FinishedAt = &finished
+	}
+	writeJSON(w, 200, map[string]any{"run": run, "task": updated})
 }

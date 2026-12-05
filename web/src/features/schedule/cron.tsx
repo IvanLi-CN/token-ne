@@ -28,6 +28,7 @@ export function cronLabel(expression: string | null | undefined, zone?: string):
 export function cronApproxSeconds(expression: string | undefined): number {
   const match: Record<string, number> = {
     "*/5 * * * *": 300,
+    "*/10 * * * *": 600,
     "*/15 * * * *": 900,
     "*/30 * * * *": 1800,
     "0 * * * *": 3600,

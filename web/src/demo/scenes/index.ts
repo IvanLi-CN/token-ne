@@ -424,8 +424,13 @@ function sceneTarget(scene: SceneId): { pattern: string; hash?: string } {
 }
 
 export function scenePathMatches(scene: SceneId, pathname: string, hash = ""): boolean {
+  const path = demoRoutePath(pathname);
+  // The recycle bin is a sub-page of the Upstreams scene, not a separate scene.
+  // Keeping it in the Upstreams family preserves a direct /upstreams/trash link
+  // while the page itself remains a production route.
+  if (scene === "upstreams" && path === "/upstreams/trash") return true;
   const target = sceneTarget(scene);
-  if (!matchPath(target.pattern, demoRoutePath(pathname))) return false;
+  if (!matchPath(target.pattern, path)) return false;
   return target.hash ? hash === `#${target.hash}` : true;
 }
 

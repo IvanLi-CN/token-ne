@@ -56,7 +56,9 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      TEST_DATABASE_URL: postgres://tokenne:tokenne@localhost:5432/tokenne?sslmode=disable
+      # The test-only GUC lets integration cleanup delete price-history fixtures;
+      # application connections never set it.
+      TEST_DATABASE_URL: postgres://tokenne:tokenne@localhost:5432/tokenne?sslmode=disable&options=-c%20token_ne.test_allow_price_history_delete%3Don
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

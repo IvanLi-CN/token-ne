@@ -10,12 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const upstreamColumns = "id::text,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,created_at,updated_at,api_key_ciphertext,api_key_nonce,egress_proxy_id::text,request_compression_algorithm,wire_protocol,source::text"
+const upstreamColumns = "id::text,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,created_at,updated_at,api_key_ciphertext,api_key_nonce,egress_proxy_id::text,request_compression_algorithm,wire_protocol,source::text,archived_at,archived_by,archive_reason"
 
 func scanUpstream(row pgx.Row) (Upstream, error) {
 	var u Upstream
 	var source string
-	e := row.Scan(&u.ID, &u.Name, &u.Kind, &u.BaseURL, &u.AuthStyle, &u.Hint, &u.Enabled, &u.Connect, &u.FirstByte, &u.Idle, &u.Created, &u.Updated, &u.Ciphertext, &u.Nonce, &u.EgressProxyID, &u.RequestCompressionAlgorithm, &u.WireProtocol, &source)
+	e := row.Scan(&u.ID, &u.Name, &u.Kind, &u.BaseURL, &u.AuthStyle, &u.Hint, &u.Enabled, &u.Connect, &u.FirstByte, &u.Idle, &u.Created, &u.Updated, &u.Ciphertext, &u.Nonce, &u.EgressProxyID, &u.RequestCompressionAlgorithm, &u.WireProtocol, &source, &u.ArchivedAt, &u.ArchivedBy, &u.ArchiveReason)
 	if e == nil {
 		if e = json.Unmarshal([]byte(source), &u.Source); e == nil && u.Source.Type == "" {
 			u.Source.Type = "manual"
@@ -26,8 +26,13 @@ func scanUpstream(row pgx.Row) (Upstream, error) {
 	u.Models = []Capability{}
 	return u, normalize(e)
 }
-func (s *Store) capabilities(ctx context.Context, id string) ([]Capability, error) {
-	rows, e := s.Pool.Query(ctx, "select upstream_model_id,model_id,enabled from upstream_models where upstream_id=$1 order by upstream_model_id", id)
+
+type rowQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func capabilitiesFor(ctx context.Context, q rowQuerier, id string) ([]Capability, error) {
+	rows, e := q.Query(ctx, "select upstream_model_id,model_id,enabled from upstream_models where upstream_id=$1 and archived_at is null order by upstream_model_id", id)
 	if e != nil {
 		return nil, e
 	}
@@ -43,14 +48,45 @@ func (s *Store) capabilities(ctx context.Context, id string) ([]Capability, erro
 	return out, rows.Err()
 }
 func (s *Store) Upstream(ctx context.Context, id string) (Upstream, error) {
-	u, e := scanUpstream(s.Pool.QueryRow(ctx, "select "+upstreamColumns+" from upstreams where id=$1", id))
+	return s.upstream(ctx, id, false)
+}
+
+// UpstreamIncludingArchived is the management read for the recycle bin. Every
+// live path uses Upstream instead, so an archived row fails closed.
+func (s *Store) UpstreamIncludingArchived(ctx context.Context, id string) (Upstream, error) {
+	return s.upstream(ctx, id, true)
+}
+
+func (s *Store) upstream(ctx context.Context, id string, includeArchived bool) (Upstream, error) {
+	q := "select " + upstreamColumns + " from upstreams where id=$1"
+	if !includeArchived {
+		q += " and archived_at is null"
+	}
+	u, e := scanUpstream(s.Pool.QueryRow(ctx, q, id))
 	if e == nil {
-		u.Models, e = s.capabilities(ctx, id)
+		u.Models, e = capabilitiesFor(ctx, s.Pool, id)
 	}
 	return u, e
 }
 func (s *Store) Upstreams(ctx context.Context) ([]Upstream, error) {
-	rows, e := s.Pool.Query(ctx, "select "+upstreamColumns+" from upstreams order by created_at,id")
+	return s.UpstreamsByState(ctx, UpstreamStateActive)
+}
+
+// UpstreamsByState lists upstreams for the management view. Active is the
+// default live set; archived is the recycle bin; all is administrator-only at
+// the HTTP boundary.
+func (s *Store) UpstreamsByState(ctx context.Context, state string) ([]Upstream, error) {
+	where := " where archived_at is null"
+	switch state {
+	case "", UpstreamStateActive:
+	case UpstreamStateArchived:
+		where = " where archived_at is not null"
+	case UpstreamStateAll:
+		where = ""
+	default:
+		return nil, &FieldError{Path: "state", Reason: "must be active, archived or all", Kind: ErrReference}
+	}
+	rows, e := s.Pool.Query(ctx, "select "+upstreamColumns+" from upstreams"+where+" order by created_at,id")
 	if e != nil {
 		return nil, e
 	}
@@ -69,7 +105,7 @@ func (s *Store) Upstreams(ctx context.Context) ([]Upstream, error) {
 		return nil, e
 	}
 	for i := range out {
-		out[i].Models, e = s.capabilities(ctx, out[i].ID)
+		out[i].Models, e = capabilitiesFor(ctx, s.Pool, out[i].ID)
 		if e != nil {
 			return nil, e
 		}
@@ -104,11 +140,11 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		// details[].path instead of a bare reference failure.
 		if u.EgressProxyID != nil {
 			var bound bool
-			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where id=$1)", *u.EgressProxyID).Scan(&bound); err != nil {
+			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where id=$1 and retired_at is null)", *u.EgressProxyID).Scan(&bound); err != nil {
 				return err
 			}
 			if !bound {
-				return &FieldError{Path: "egress_proxy_id", Reason: "referenced egress proxy does not exist", Kind: ErrReference}
+				return &FieldError{Path: "egress_proxy_id", Reason: "referenced egress proxy does not exist or is retired", Kind: ErrReference}
 			}
 			if ports != nil {
 				if err := ensureEgressPortTx(ctx, tx, *u.EgressProxyID, *ports); err != nil {
@@ -140,32 +176,31 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, "delete from upstream_models where upstream_id=$1", u.ID); err != nil {
-			return err
-		}
-		for _, c := range models {
-			if _, err = tx.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,$2,$3,$4)", u.ID, c.UpstreamModelID, c.ModelID, c.Enabled); err != nil {
-				return err
-			}
-		}
-		return nil
+		return replaceUpstreamBindings(ctx, tx, u.ID, models, a.Actor)
 	})
 	u.Models = models
 	return u, e
 }
 
-const keyColumns = "id::text,name,key_prefix,enabled,allowed_models,max_inflight,created_at,last_used_at,key_sha256"
+const keyColumns = "id::text,name,key_prefix,enabled,allowed_models,max_inflight,created_at,last_used_at,key_sha256,archived_at,archived_by,archive_reason"
 
 func scanKey(row pgx.Row) (Key, error) {
 	var k Key
-	e := row.Scan(&k.ID, &k.Name, &k.Prefix, &k.Enabled, &k.Allowed, &k.MaxInflight, &k.Created, &k.LastUsed, &k.Hash)
+	e := row.Scan(&k.ID, &k.Name, &k.Prefix, &k.Enabled, &k.Allowed, &k.MaxInflight, &k.Created, &k.LastUsed, &k.Hash,
+		&k.ArchivedAt, &k.ArchivedBy, &k.ArchiveReason)
 	return k, normalize(e)
 }
 func (s *Store) Key(ctx context.Context, id string) (Key, error) {
+	return scanKey(s.Pool.QueryRow(ctx, "select "+keyColumns+" from downstream_api_keys where id=$1 and archived_at is null", id))
+}
+
+// KeyIncludingArchived is the restore/purge diagnostic read. Default reads
+// never return an archived key.
+func (s *Store) KeyIncludingArchived(ctx context.Context, id string) (Key, error) {
 	return scanKey(s.Pool.QueryRow(ctx, "select "+keyColumns+" from downstream_api_keys where id=$1", id))
 }
 func (s *Store) Keys(ctx context.Context) ([]Key, error) {
-	rows, e := s.Pool.Query(ctx, "select "+keyColumns+" from downstream_api_keys order by created_at,id")
+	rows, e := s.Pool.Query(ctx, "select "+keyColumns+" from downstream_api_keys where archived_at is null order by created_at,id")
 	if e != nil {
 		return nil, e
 	}
@@ -183,7 +218,7 @@ func (s *Store) Keys(ctx context.Context) ([]Key, error) {
 func (s *Store) SaveKey(ctx context.Context, k Key, create bool, a Audit) (Key, error) {
 	plain := k.Plaintext
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
-		q := "update downstream_api_keys set name=$2,key_prefix=$3,enabled=$4,allowed_models=$5,max_inflight=$6,key_sha256=$7 where id=$1 returning "
+		q := "update downstream_api_keys set name=$2,key_prefix=$3,enabled=$4,allowed_models=$5,max_inflight=$6,key_sha256=$7 where id=$1 and archived_at is null returning "
 		if create {
 			q = "insert into downstream_api_keys(id,name,key_prefix,enabled,allowed_models,max_inflight,key_sha256) values($1,$2,$3,$4,$5,$6,$7) returning "
 		}

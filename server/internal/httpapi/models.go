@@ -20,7 +20,13 @@ func (a *API) listModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"data": v})
 }
 func (a *API) getModel(w http.ResponseWriter, r *http.Request) {
-	v, e := a.repo.Model(r.Context(), r.PathValue("model_id"))
+	var v store.Model
+	var e error
+	if r.URL.Query().Get("include_archived") == "true" {
+		v, e = a.repo.ModelIncludingArchived(r.Context(), r.PathValue("model_id"))
+	} else {
+		v, e = a.repo.Model(r.Context(), r.PathValue("model_id"))
+	}
 	if e != nil {
 		storageError(w, r, e, "")
 		return
@@ -123,9 +129,51 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 }
 func (a *API) deleteModel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("model_id")
-	if e := a.repo.Delete(r.Context(), "model", id, auditFor(r, "model.delete", "model", id)); e != nil {
+	if _, e := a.repo.ArchiveModel(r.Context(), id, nil, auditFor(r, "model.archive", "model", id)); e != nil {
 		storageError(w, r, e, "")
 		return
 	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
+	w.WriteHeader(204)
+}
+
+func (a *API) archiveModel(w http.ResponseWriter, r *http.Request) {
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("model_id")
+	if _, e := a.repo.ArchiveModel(r.Context(), id, reason, auditFor(r, "model.archive", "model", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
+	w.WriteHeader(204)
+}
+
+func (a *API) restoreModel(w http.ResponseWriter, r *http.Request) {
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("model_id")
+	if _, e := a.repo.RestoreModel(r.Context(), id, reason, auditFor(r, "model.restore", "model", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a *API) purgeModel(w http.ResponseWriter, r *http.Request) {
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("model_id")
+	if e := a.repo.PurgeModel(r.Context(), id, reason, auditFor(r, "model.purge", "model", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
 	w.WriteHeader(204)
 }

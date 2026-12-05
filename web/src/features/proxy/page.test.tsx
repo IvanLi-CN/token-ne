@@ -177,6 +177,7 @@ function base(
         data: overrides.proxies ?? [manualProxy, subscriptionProxy, missingProxy],
       });
     if (url === "/api/upstreams") return response({ data: [upstream] });
+    if (url === "/api/upstreams?state=archived") return response({ data: [] });
     return undefined;
   };
 }
@@ -277,6 +278,50 @@ describe("system proxy page", () => {
     expect(within(await profileRow("XP 主订阅 / 东京 01")).getByText("—")).toBeTruthy();
     // 订阅节点绑定上游可见。
     expect(within(await profileRow("XP 主订阅 / 东京 01")).getByText("Primary")).toBeTruthy();
+  });
+
+  it("labels irreversible proxy removal as retirement", async () => {
+    mock();
+    mount();
+    const manual = await profileRow("Office SOCKS5");
+    expect(within(manual).getByRole("button", { name: "退役" })).toBeTruthy();
+    expect(within(manual).queryByRole("button", { name: "删除" })).toBeNull();
+    const missing = await profileRow("XP 主订阅 / 大阪 03");
+    expect(within(missing).getByRole("button", { name: "退役" })).toBeTruthy();
+    const subscriptions = await screen.findByRole("table", { name: "代理订阅" });
+    const subRow = within(subscriptions)
+      .getAllByRole("row")
+      .find((row) => row.textContent?.includes("XP 主订阅"));
+    if (!subRow) throw new Error("subscription row missing");
+    expect(within(subRow).getByRole("button", { name: "退役" })).toBeTruthy();
+  });
+
+  it("shows archived upstream bindings and blocks missing-node retirement", async () => {
+    mock((url) => {
+      if (url !== "/api/upstreams?state=archived") return undefined;
+      return response({
+        data: [
+          {
+            ...upstream,
+            id: "upstream-archived",
+            name: "Archived",
+            egress_proxy_id: "egress-missing",
+            archived_at: timestamp,
+            archived_by: "admin",
+            archive_reason: null,
+            binding_count: 0,
+            route_count: 0,
+            price_override_count: 0,
+            egress_proxy_name: "XP 主订阅 / 大阪 03",
+            external_reference_count: 0,
+          },
+        ],
+      });
+    });
+    mount();
+    const row = await profileRow("XP 主订阅 / 大阪 03");
+    expect(within(row).getByText("Archived（已归档）")).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "退役" })).toBeNull();
   });
 
   it("reveals and copies the full subscription URL only on demand", async () => {
@@ -528,7 +573,7 @@ describe("system proxy page", () => {
     });
     mount();
     const row = await profileRow("XP 主订阅 / 东京 01");
-    expect(within(row).queryByRole("button", { name: "删除" })).toBeNull();
+    expect(within(row).queryByRole("button", { name: "退役" })).toBeNull();
     fireEvent.click(within(row).getByRole("button", { name: "别名" }));
     const dialog = await screen.findByRole("dialog", { name: "编辑本地别名" });
     // 连接字段只读：没有协议、服务器或端口的可编辑控件。

@@ -17,6 +17,24 @@ func (a *API) listKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"data": v})
 }
+
+func (a *API) getKey(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "key_id") {
+		return
+	}
+	var v store.Key
+	var e error
+	if r.URL.Query().Get("include_archived") == "true" {
+		v, e = a.repo.KeyIncludingArchived(r.Context(), r.PathValue("key_id"))
+	} else {
+		v, e = a.repo.Key(r.Context(), r.PathValue("key_id"))
+	}
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	writeJSON(w, 200, v)
+}
 func (a *API) saveKey(w http.ResponseWriter, r *http.Request) {
 	create := r.Method == "POST"
 	var k store.Key
@@ -101,10 +119,61 @@ func (a *API) deleteKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("key_id")
-	if e := a.repo.Delete(r.Context(), "downstream_key", id, auditFor(r, "downstream_key.delete", "downstream_key", id)); e != nil {
+	if _, e := a.repo.ArchiveKey(r.Context(), id, nil, auditFor(r, "downstream_key.archive", "downstream_key", id)); e != nil {
 		storageError(w, r, e, "")
 		return
 	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
+	w.WriteHeader(204)
+}
+
+func (a *API) archiveKey(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "key_id") {
+		return
+	}
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("key_id")
+	if _, e := a.repo.ArchiveKey(r.Context(), id, reason, auditFor(r, "downstream_key.archive", "downstream_key", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
+	w.WriteHeader(204)
+}
+
+func (a *API) restoreKey(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "key_id") {
+		return
+	}
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("key_id")
+	if _, e := a.repo.RestoreKey(r.Context(), id, reason, auditFor(r, "downstream_key.restore", "downstream_key", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a *API) purgeKey(w http.ResponseWriter, r *http.Request) {
+	if !validUUID(w, r, "key_id") {
+		return
+	}
+	reason, ok := readLifecycleReason(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("key_id")
+	if e := a.repo.PurgeKey(r.Context(), id, reason, auditFor(r, "downstream_key.purge", "downstream_key", id)); e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	a.invalidateAffinity(r.Context(), store.AffinityKey{}, true)
 	w.WriteHeader(204)
 }
 func (a *API) rotateKey(w http.ResponseWriter, r *http.Request) {

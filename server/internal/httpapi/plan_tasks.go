@@ -36,6 +36,15 @@ func (a *API) listPlanTasks(w http.ResponseWriter, r *http.Request) {
 			TriggerParams: []planTaskTriggerParam{},
 		},
 		{
+			TaskType:      "retention.prune",
+			Label:         "保留期清理",
+			GroupKey:      "system",
+			GroupLabel:    "系统",
+			Lane:          "scheduled",
+			Triggerable:   true,
+			TriggerParams: []planTaskTriggerParam{},
+		},
+		{
 			TaskType:    "pricing.recalc",
 			Label:       "费用重算",
 			GroupKey:    "system",

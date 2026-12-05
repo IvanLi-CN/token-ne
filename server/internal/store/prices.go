@@ -177,6 +177,48 @@ func mergeOptionalBilling(current Billing, incoming Billing) Billing {
 }
 func boolean(p *bool) bool { return p != nil && *p }
 
+// createModelRow inserts a new model or revives an archived one with the same
+// model_id. The archived row keeps its created_at and every historical price
+// fact; the new incarnation gets an explicit revision and a new open timeline
+// segment backed by the submitted billing instead of reusing the old current
+// price. A live duplicate is a conflict.
+func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, source string, sourceID *string, locked bool, from time.Time) (string, error) {
+	var archivedAt *time.Time
+	err := tx.QueryRow(ctx, `select archived_at from models where model_id=$1 for update`, m.ID).Scan(&archivedAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", normalize(err)
+	}
+	if err == nil && archivedAt == nil {
+		return "", ErrConflict
+	}
+	revision, err := AppendGlobalRevision(ctx, tx, m.ID, billing, source, sourceID, locked)
+	if err != nil {
+		return "", err
+	}
+	r := roundedBilling(billing)
+	if archivedAt != nil {
+		_, err = tx.Exec(ctx, `
+update models set enabled=$2,kind=$3,shutdown_date=$4::text::date,
+ input_usd_per_mtok=$5,cached_input_usd_per_mtok=$6,output_usd_per_mtok=$7,
+ billing_revision_id=$8,billing_revision_scope='global',
+ archived_at=null,archived_by=null,archive_reason=null,updated_at=now()
+where model_id=$1`,
+			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision)
+	} else {
+		_, err = tx.Exec(ctx, `
+insert into models(model_id,enabled,kind,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope)
+values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global')`,
+			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision)
+	}
+	if err != nil {
+		return "", normalize(err)
+	}
+	if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, revision, from, billing, locked); err != nil {
+		return "", err
+	}
+	return revision, nil
+}
+
 // saveModel runs inside SaveModel's audit transaction. A create appends the
 // initial global revision and inserts the pointer atomically. An update reuses
 // the current revision only when the rounded prices and lock state are
@@ -187,19 +229,7 @@ func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor strin
 	}
 	now := time.Now().UTC()
 	if create {
-		revision, err := AppendGlobalRevision(ctx, tx, m.ID, m.Billing, "manual", nil, boolean(m.BillingLocked))
-		if err != nil {
-			return Model{}, err
-		}
-		r := roundedBilling(m.Billing)
-		_, err = tx.Exec(ctx, `
-insert into models(model_id,enabled,kind,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope)
-values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global')`,
-			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision)
-		if err != nil {
-			return Model{}, normalize(err)
-		}
-		if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, revision, now, m.Billing, boolean(m.BillingLocked)); err != nil {
+		if _, err := createModelRow(ctx, tx, m, m.Billing, "manual", nil, boolean(m.BillingLocked), now); err != nil {
 			return Model{}, err
 		}
 	} else {
@@ -207,7 +237,7 @@ values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global')`,
 		var compatLocked bool
 		var compatUpdated time.Time
 		if err := tx.QueryRow(ctx, `select m.billing_revision_id::text,r.locked,m.updated_at
-from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m`, m.ID).
+from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null for update of m`, m.ID).
 			Scan(&compatRevision, &compatLocked, &compatUpdated); errors.Is(err, pgx.ErrNoRows) {
 			return Model{}, ErrNotFound
 		} else if err != nil {
@@ -257,7 +287,7 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 				return Model{}, err
 			}
 		}
-		tag, err := tx.Exec(ctx, `update models set enabled=$2,kind=$3,shutdown_date=$4::text::date,updated_at=now() where model_id=$1`, m.ID, m.Enabled, m.Kind, m.Shutdown)
+		tag, err := tx.Exec(ctx, `update models set enabled=$2,kind=$3,shutdown_date=$4::text::date,updated_at=now() where model_id=$1 and archived_at is null`, m.ID, m.Enabled, m.Kind, m.Shutdown)
 		if err != nil {
 			return Model{}, normalize(err)
 		}
@@ -327,6 +357,7 @@ select mp.model_id,mp.upstream_id::text,mp.input_usd_per_mtok::float8,mp.cached_
        mp.cached_image_input_usd_per_mtok::float8,mp.image_output_usd_per_mtok::float8,mp.tiers::text,
        mp.locked,r.source,r.source_id,r.id::text,r.created_at,mp.updated_at
 from model_prices mp join price_revisions r on r.id=mp.price_revision_id
+join models m on m.model_id=mp.model_id and m.archived_at is null
 order by mp.model_id,mp.upstream_id`)
 	if err != nil {
 		return nil, err
@@ -411,14 +442,14 @@ func (s *Store) SaveUpstreamPrice(ctx context.Context, modelID, upstreamID strin
 	var profile PriceProfile
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		var modelExists, upstreamExists bool
-		if err := tx.QueryRow(ctx, "select exists(select 1 from models where model_id=$1),exists(select 1 from upstreams where id=$2)", modelID, upstreamID).Scan(&modelExists, &upstreamExists); err != nil {
+		if err := tx.QueryRow(ctx, "select exists(select 1 from models where model_id=$1 and archived_at is null),exists(select 1 from upstreams where id=$2)", modelID, upstreamID).Scan(&modelExists, &upstreamExists); err != nil {
 			return normalize(err)
 		}
 		if !modelExists || !upstreamExists {
 			return ErrNotFound
 		}
 		var one int
-		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", modelID).Scan(&one); err != nil {
+		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 and archived_at is null for update", modelID).Scan(&one); err != nil {
 			return normalize(err)
 		}
 		var compatLocked bool
@@ -513,7 +544,7 @@ func revisionCreatedAt(ctx context.Context, tx pgx.Tx, id string) (t time.Time, 
 func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID string, confirm bool, a Audit) error {
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		var one int
-		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", modelID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 and archived_at is null for update", modelID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
 			return normalize(err)

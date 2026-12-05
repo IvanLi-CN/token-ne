@@ -302,9 +302,14 @@ func hasEnabledImageModel(raw json.RawMessage) (bool, error) {
 // upstream scopes first by ascending id, then the global scope, and position
 // inside each. The array order is the resolution order, so the global scope must
 // not come first even though the schema stores it as the zero-UUID scope key.
-// The unique (scope, position) index makes the order total.
+// The partial unique (scope, position) index makes the order total.
 func (s *Snapshots) modelRoutes(ctx context.Context, tx pgx.Tx) ([]routeRule, error) {
-	rows, e := tx.Query(ctx, `select id::text,pattern,match_type,target_model_id,upstream_id::text,position,enabled,description from model_route_rules where enabled order by (upstream_id is null),upstream_id,position`)
+	rows, e := tx.Query(ctx, `select id::text,pattern,match_type,target_model_id,upstream_id::text,position,enabled,description
+from model_route_rules r
+where enabled and r.archived_at is null
+  and (upstream_id is null or exists(select 1 from upstreams u where u.id=r.upstream_id and u.archived_at is null))
+  and exists(select 1 from models m where m.model_id=r.target_model_id and m.archived_at is null)
+order by (upstream_id is null),upstream_id,position`)
 	if e != nil {
 		return nil, e
 	}
@@ -323,7 +328,9 @@ func (s *Snapshots) modelRoutes(ctx context.Context, tx pgx.Tx) ([]routeRule, er
 // upstreamPolicies publishes every stored row: omitting an upstream means it
 // has no policy row, which is equivalent to default_action=allow.
 func (s *Snapshots) upstreamPolicies(ctx context.Context, tx pgx.Tx) ([]upstreamPolicy, error) {
-	rows, e := tx.Query(ctx, `select upstream_id::text,default_action,allow_patterns,deny_patterns from upstream_model_policies order by upstream_id`)
+	rows, e := tx.Query(ctx, `select p.upstream_id::text,p.default_action,p.allow_patterns,p.deny_patterns
+from upstream_model_policies p join upstreams u on u.id=p.upstream_id
+where u.archived_at is null order by p.upstream_id`)
 	if e != nil {
 		return nil, e
 	}
@@ -424,24 +431,73 @@ func egressEffective(enabled bool, runtimeState string) bool {
 //     are never carried over.
 func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance string, c *configBody) (bool, error) {
 	bound := map[string]bool{}
-	anyBound := false
 	for _, u := range c.Upstreams {
 		if u.EgressProxyID != nil {
 			bound[*u.EgressProxyID] = true
-			anyBound = true
 		}
 	}
-	if !anyBound {
+	if len(bound) == 0 {
 		// No binding: the array stays absent, so a deployment without bindings
 		// publishes byte-identical phase-one bodies.
 		return false, nil
+	}
+	boundIDs := make([]string, 0, len(bound))
+	for id := range bound {
+		boundIDs = append(boundIDs, id)
+	}
+	// A retired profile leaves the Xray desired state and releases its port, so
+	// it cannot be referenced by a snapshot endpoint. The upstream that still
+	// binds it fails closed: it is removed with its relations instead of being
+	// downgraded to direct egress or left dangling.
+	rows, e := tx.Query(ctx, `select id::text from egress_proxies where id = any($1::uuid[]) and retired_at is not null`, boundIDs)
+	if e != nil {
+		return true, e
+	}
+	removed := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			return true, e
+		}
+		for _, u := range c.Upstreams {
+			if u.EgressProxyID != nil && *u.EgressProxyID == id {
+				removed[u.ID] = true
+			}
+		}
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return true, e
+	}
+	if len(removed) > 0 {
+		c.Upstreams = c.filterBoundUpstreams(removed)
+		if c.Capabilities, e = dropUpstreamRelations(c.Capabilities, removed); e != nil {
+			return true, e
+		}
+		c.ModelRoutes = dropUpstreamRoutes(c.ModelRoutes, removed)
+		c.UpstreamPolicies = dropUpstreamPolicies(c.UpstreamPolicies, removed)
+		bound = map[string]bool{}
+		for _, u := range c.Upstreams {
+			if u.EgressProxyID != nil {
+				bound[*u.EgressProxyID] = true
+			}
+		}
+		if len(bound) == 0 {
+			return false, nil
+		}
+		boundIDs = boundIDs[:0]
+		for id := range bound {
+			boundIDs = append(boundIDs, id)
+		}
 	}
 	declared, e := declaredFeatures(ctx, tx, instance)
 	if e != nil {
 		return false, e
 	}
 	if !containsFeature(declared, FeatureEgressProxy) {
-		removed := make(map[string]bool, len(bound))
+		removed = make(map[string]bool, len(bound))
 		for _, u := range c.Upstreams {
 			if u.EgressProxyID != nil {
 				removed[u.ID] = true
@@ -456,11 +512,12 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 		return true, nil
 	}
 
-	rows, e := tx.Query(ctx, `select id::text,enabled,runtime_state,inbound_port from egress_proxies order by id`)
+	rows, e = tx.Query(ctx, `select id::text,enabled,runtime_state,inbound_port from egress_proxies where id = any($1::uuid[]) and retired_at is null order by id`, boundIDs)
 	if e != nil {
 		return true, e
 	}
 	defer rows.Close()
+	seen := make(map[string]bool, len(bound))
 	for rows.Next() {
 		var id, runtimeState string
 		var enabled bool
@@ -471,6 +528,7 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 		if !bound[id] {
 			continue
 		}
+		seen[id] = true
 		if port == nil {
 			// A bound profile must own a port. Returning a partially bound
 			// snapshot would either fail core validation or silently route to a
@@ -482,6 +540,13 @@ func (s *Snapshots) egressSection(ctx context.Context, tx pgx.Tx, instance strin
 	}
 	if e = rows.Err(); e != nil {
 		return true, e
+	}
+	for id := range bound {
+		if !seen[id] {
+			// The foreign key prevents deleting a bound profile, so this is a
+			// corrupt state. Fail closed instead of publishing a dangling binding.
+			return true, fmt.Errorf("bound egress profile %s is missing", id)
+		}
 	}
 	// The contract keys the flag on a non-empty array or any non-null binding;
 	// a binding whose profile row is missing leaves neither, so the snapshot is

@@ -540,7 +540,7 @@ from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID)
 		t.Fatalf("stale phase-two save error = %v, want ErrCapabilitiesRevisionStale", err)
 	}
 	var still int
-	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1", upstreamID).Scan(&still); err != nil {
+	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1 and archived_at is null", upstreamID).Scan(&still); err != nil {
 		t.Fatal(err)
 	}
 	if still != 1 {
@@ -551,10 +551,17 @@ from upstream_models where upstream_id=$1 and model_id=$2`, upstreamID, modelID)
 		t.Fatalf("removal save revision=%d err=%v", revision, err)
 	}
 	var remaining int
-	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1", upstreamID).Scan(&remaining); err != nil {
+	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1 and archived_at is null", upstreamID).Scan(&remaining); err != nil {
 		t.Fatal(err)
 	}
 	if remaining != 0 {
 		t.Fatalf("removed capability count = %d", remaining)
+	}
+	var archived int
+	if err = s.Pool.QueryRow(ctx, "select count(*) from upstream_models where upstream_id=$1 and archived_at is not null", upstreamID).Scan(&archived); err != nil {
+		t.Fatal(err)
+	}
+	if archived != 1 {
+		t.Fatalf("removed capability tombstones = %d, want 1", archived)
 	}
 }
