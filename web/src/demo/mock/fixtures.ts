@@ -5,7 +5,7 @@ import type { RequestSummary } from "../../features/requests/api";
 import { cronApproxSeconds } from "../../features/schedule/cron";
 import type { SystemAPIKey } from "../../features/system-api-keys/api";
 import type { ScheduledTask } from "../../features/tasks/api";
-import type { EgressProxy, Upstream } from "../../features/upstreams/api";
+import type { EgressProxy, Upstream, UpstreamTrash } from "../../features/upstreams/api";
 import type {
   AdminUser,
   AuthConfig,
@@ -171,6 +171,40 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
       capabilities_revision: 2,
       created_at: iso(now - 36 * HOUR),
       updated_at: iso(now - 1 * HOUR),
+    },
+  ];
+}
+
+// One archived row makes the recycle-bin projection visible in the demo without
+// pretending that a live upstream is archived. Counts are synthetic metadata;
+// the archived row itself is not in state.upstreams.
+function buildArchivedUpstreams(now: number): UpstreamTrash[] {
+  return [
+    {
+      id: fixtureId("upstream", 90),
+      name: "Aurora 归档上游",
+      kind: "api_key",
+      base_url: "https://upstream-archived-demo-scene.invalid/v1",
+      auth_style: "bearer",
+      enabled: true,
+      egress_proxy_id: null,
+      request_compression_algorithm: null,
+      connect_timeout_ms: 5000,
+      first_byte_timeout_ms: 30000,
+      idle_timeout_ms: 60000,
+      models: [],
+      api_key_hint: "sk-demo-scene-…7c1d",
+      capabilities_revision: 4,
+      created_at: iso(now - 120 * HOUR),
+      updated_at: iso(now - 20 * HOUR),
+      archived_at: iso(now - 18 * HOUR),
+      archived_by: "演示管理员",
+      archive_reason: "替换为新的区域上游",
+      binding_count: 2,
+      route_count: 0,
+      price_override_count: 1,
+      egress_proxy_name: null,
+      external_reference_count: 0,
     },
   ];
 }
@@ -795,6 +829,7 @@ function buildFeatures(): Feature[] {
 
 export function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: string) {
   const upstreams = scene === "upstreams-new" ? [] : buildUpstreams(now, share.data);
+  const archivedUpstreams = scene === "upstreams-new" ? [] : buildArchivedUpstreams(now);
   const cores = buildCores(now, scene, preset);
   const proxyData = presetFor(scene, preset).proxyData ?? "full";
   const proxySubscriptions = buildProxySubscriptions(now, share.data, proxyData);
@@ -826,6 +861,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
     } satisfies DemoState["dataPlane"],
     models: buildModels(now, share.data),
     upstreams,
+    archivedUpstreams,
     egressProxies,
     egressCredentialTokens: {},
     proxySubscriptions,

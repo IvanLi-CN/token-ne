@@ -346,6 +346,43 @@ describe("demo mock transport", () => {
     restore();
   });
 
+  it("separates archived upstreams from live reads and supports restore and purge", async () => {
+    const { state, restore } = install(createDemoState("upstreams"));
+    const get = (path: string) => fetch(`/api${path}`);
+    const archived = await (await get("/upstreams?state=archived")).json();
+    expect(archived.data).toHaveLength(1);
+    expect(archived.data[0].archived_at).toBeTruthy();
+    expect(archived.data[0].archived_by).toBeTruthy();
+    expect(archived.data[0].binding_count).toBe(2);
+    const live = await (await get("/upstreams")).json();
+    expect(live.data.some((upstream: { id: string }) => upstream.id === archived.data[0].id)).toBe(
+      false,
+    );
+
+    const target = state.upstreams[0];
+    expect((await fetch(`/api/upstreams/${target.id}`, { method: "DELETE" })).status).toBe(204);
+    const afterArchive = await (await get("/upstreams?state=archived")).json();
+    expect(afterArchive.data.some((upstream: { id: string }) => upstream.id === target.id)).toBe(
+      true,
+    );
+    expect((await fetch(`/api/upstreams/${target.id}/restore`, { method: "POST" })).status).toBe(
+      204,
+    );
+    const afterRestore = await (await get("/upstreams")).json();
+    expect(afterRestore.data.some((upstream: { id: string }) => upstream.id === target.id)).toBe(
+      true,
+    );
+
+    expect(
+      (await fetch(`/api/upstreams/${archived.data[0].id}/purge`, { method: "POST" })).status,
+    ).toBe(204);
+    const afterPurge = await (await get("/upstreams?state=archived")).json();
+    expect(
+      afterPurge.data.some((upstream: { id: string }) => upstream.id === archived.data[0].id),
+    ).toBe(false);
+    restore();
+  });
+
   it("never echoes a typed upstream secret", async () => {
     const { restore } = install(createDemoState("upstreams"));
     const secret = "sk-live-should-never-come-back";

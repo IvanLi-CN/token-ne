@@ -19,6 +19,7 @@ import type {
   EgressProxyTestResult,
   Upstream,
   UpstreamInput,
+  UpstreamTrash,
   UpstreamUpdate,
 } from "../../features/upstreams/api";
 import type { AuthSettings, Billing, Feature, UpstreamPolicy } from "../../lib/api";
@@ -242,9 +243,67 @@ export function updateUpstream(
   return next;
 }
 
-export function removeUpstream(state: DemoState, id: string): boolean {
-  if (!state.upstreams.some((upstream) => upstream.id === id)) return false;
+// Archive keeps the row and its policy, moves it out of live reads, and records
+// the same fields the production trash projection returns. Repeating it is
+// idempotent.
+export function archiveUpstream(state: DemoState, id: string, reason?: string | null): boolean {
+  const current = state.upstreams.find((upstream) => upstream.id === id);
+  if (!current) return state.archivedUpstreams.some((upstream) => upstream.id === id);
+  const now = new Date().toISOString();
+  const egress = current.egress_proxy_id
+    ? state.egressProxies.find((proxy) => proxy.id === current.egress_proxy_id)
+    : undefined;
+  const archived: UpstreamTrash = {
+    ...current,
+    archived_at: now,
+    archived_by: "演示管理员",
+    archive_reason: reason ?? null,
+    binding_count: current.models.length,
+    route_count: 0,
+    price_override_count: 0,
+    egress_proxy_name: egress?.name ?? null,
+    external_reference_count: 0,
+  };
   state.upstreams = state.upstreams.filter((upstream) => upstream.id !== id);
+  state.archivedUpstreams = [
+    archived,
+    ...state.archivedUpstreams.filter((upstream) => upstream.id !== id),
+  ];
+  return true;
+}
+
+function liveUpstream(archived: UpstreamTrash): Upstream {
+  return {
+    id: archived.id,
+    name: archived.name,
+    kind: archived.kind,
+    base_url: archived.base_url,
+    auth_style: archived.auth_style,
+    enabled: archived.enabled,
+    egress_proxy_id: archived.egress_proxy_id,
+    request_compression_algorithm: archived.request_compression_algorithm,
+    connect_timeout_ms: archived.connect_timeout_ms,
+    first_byte_timeout_ms: archived.first_byte_timeout_ms,
+    idle_timeout_ms: archived.idle_timeout_ms,
+    models: archived.models,
+    api_key_hint: archived.api_key_hint,
+    capabilities_revision: archived.capabilities_revision,
+    created_at: archived.created_at,
+    updated_at: archived.updated_at,
+  };
+}
+
+export function restoreUpstream(state: DemoState, id: string): boolean {
+  const archived = state.archivedUpstreams.find((upstream) => upstream.id === id);
+  if (!archived) return false;
+  state.archivedUpstreams = state.archivedUpstreams.filter((upstream) => upstream.id !== id);
+  state.upstreams = [...state.upstreams, liveUpstream(archived)];
+  return true;
+}
+
+export function purgeUpstream(state: DemoState, id: string): boolean {
+  if (!state.archivedUpstreams.some((upstream) => upstream.id === id)) return false;
+  state.archivedUpstreams = state.archivedUpstreams.filter((upstream) => upstream.id !== id);
   state.policies = state.policies.filter((policy) => policy.upstream_id !== id);
   return true;
 }
