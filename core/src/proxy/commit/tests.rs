@@ -1,9 +1,13 @@
 use super::body::observed_body;
 use super::usage::response_usage;
-use super::{ForwardingFacts, ForwardingObserver, Observation, Outcome, UsageTokens};
+use super::{
+    ForwardingFacts, ForwardingObserver, Kind, Observation, Outcome, UpstreamErrorDetail,
+    UsageTokens,
+};
 use crate::config::ErrorClass;
 use crate::proxy::sse::{Mode, Scanner};
 use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, StatusCode};
 use futures_util::{StreamExt, stream};
 use serde_json::json;
 use std::sync::{Arc, Mutex, atomic::AtomicU64};
@@ -245,6 +249,9 @@ fn test_facts() -> ForwardingFacts {
         error_class: None,
         error_code: None,
         error_message: None,
+        upstream_error_code: None,
+        upstream_error_type: None,
+        upstream_error_message: None,
     }
 }
 
@@ -314,6 +321,68 @@ fn observation(seen: &Seen) -> Observation {
         observer: Some(capture(seen)),
         live: None,
     }
+}
+
+#[test]
+fn fail_with_upstream_keeps_detail_separate_from_gateway_class() {
+    let seen: Seen = Arc::new(Mutex::new(None));
+    let mut observation = observation(&seen);
+    observation.fail_with_upstream(
+        ErrorClass::UpstreamStreamError,
+        Some(UpstreamErrorDetail {
+            code: Some("gateway_concurrency_limit".into()),
+            kind: Some("rate_limit_error".into()),
+            message: Some("Concurrency limit exceeded for user, please retry later".into()),
+        }),
+    );
+    assert_eq!(
+        observation.facts.error_class,
+        Some(ErrorClass::UpstreamStreamError)
+    );
+    assert_eq!(
+        observation.facts.error_message.as_deref(),
+        Some("upstream stream failed")
+    );
+    assert_eq!(
+        observation.facts.upstream_error_code.as_deref(),
+        Some("gateway_concurrency_limit")
+    );
+    assert_eq!(
+        observation.facts.upstream_error_type.as_deref(),
+        Some("rate_limit_error")
+    );
+}
+
+#[test]
+fn transient_200_json_error_stays_retryable_without_failing_the_request() {
+    let seen: Seen = Arc::new(Mutex::new(None));
+    let mut observation = observation(&seen);
+    let mut prefix = Vec::new();
+    let mut headers = HeaderMap::new();
+    let value = json!({
+        "error": {"code": "server_error", "message": "try again", "type": "server_error"}
+    });
+    let failure = super::gate::apply_inspection(
+        &mut prefix,
+        &mut headers,
+        Some(&value),
+        &mut observation,
+        Kind::Chat,
+        StatusCode::OK,
+        false,
+    )
+    .expect_err("transient 200 error must retry");
+    assert!(failure.retry);
+    assert_eq!(observation.facts.outcome, Outcome::Success);
+    assert_eq!(observation.facts.error_class, None);
+    assert_eq!(
+        observation.facts.upstream_error_code.as_deref(),
+        Some("server_error")
+    );
+    observation.set_upstream_error(None);
+    assert_eq!(observation.facts.upstream_error_code, None);
+    assert_eq!(observation.facts.upstream_error_type, None);
+    assert_eq!(observation.facts.upstream_error_message, None);
 }
 
 /// Reads every chunk the mock upstream sends (the body itself never ends)

@@ -250,7 +250,7 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 	}, true, Audit{Actor: "tester", Action: "model_route.create", TargetType: "model_route"}); !errors.Is(err, ErrReference) {
 		t.Fatalf("route pinned to archived upstream = %v", err)
 	}
-	requests, err := s.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}, Limit: 10, Upstream: &upstreamID})
+	requests, err := s.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}, Limit: 10, Upstreams: []string{upstreamID}})
 	if err != nil {
 		t.Fatal(err)
 	}

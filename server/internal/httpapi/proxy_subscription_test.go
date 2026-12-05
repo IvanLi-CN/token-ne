@@ -175,7 +175,7 @@ func (r *subscriptionRepo) ScheduledTaskRunsAll(_ context.Context, limit int) ([
 	return out, nil
 }
 
-func (r *subscriptionRepo) UpdateScheduledTaskSchedule(_ context.Context, key, cron string, _ store.Audit) (store.ScheduledTask, error) {
+func (r *subscriptionRepo) UpdateScheduledTaskSchedule(_ context.Context, key, cron, _ string, _ store.Audit) (store.ScheduledTask, error) {
 	task, ok := r.tasks[key]
 	if !ok {
 		return store.ScheduledTask{}, store.ErrNotFound

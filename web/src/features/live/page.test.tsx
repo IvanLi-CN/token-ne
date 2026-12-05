@@ -392,8 +392,8 @@ describe("live page", () => {
     });
     expect(await screen.findByText("已暂停 · 新增 2")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "继续" }));
-    expect(await screen.findByRole("button", { name: "查看实时记录 demo-record-2" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "查看实时记录 demo-record-3" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看实时记录 demo-event-3" })).toBeTruthy();
   });
 
   it("resubscribes with record filters", async () => {
@@ -501,12 +501,15 @@ describe("live page", () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
     await screen.findByText("1,840");
-    fireEvent.click(screen.getByRole("button", { name: "查看实时记录 demo-record-0" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看实时记录 demo-event-0" }));
     expect(await screen.findByRole("heading", { name: "实时记录详情" })).toBeTruthy();
     expect(screen.getByText("端点")).toBeTruthy();
     expect(screen.getByText("/v1/chat/completions")).toBeTruthy();
     expect(document.querySelector("pre")).toBeNull();
     expect(document.querySelector("textarea")).toBeNull();
+    expect(screen.getByRole("link", { name: "在“请求”页查看" }).getAttribute("href")).toBe(
+      "/requests?request=demo-record-0",
+    );
   });
 
   it("shows affinity metadata and confirms a fallback clear", async () => {

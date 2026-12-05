@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
@@ -44,11 +45,14 @@ type Store interface {
 	RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error
 	PruneUsage(context.Context, time.Time, int) (int64, error)
 	PruneAudit(context.Context, time.Time, int) (int64, error)
+	BusinessTimezone(context.Context) (string, bool, error)
 }
 
 // Service owns the retention task lifecycle.
 type Service struct {
-	Store Store
+	Store       Store
+	Timezone    string
+	TimezoneSet bool
 }
 
 // RunScheduler claims due retention tasks and prunes until ctx ends.
@@ -111,7 +115,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 
 	run, err := s.Store.StartScheduledTaskRun(ctx, TaskKey, trigger)
 	if err != nil {
-		next := nextRun(task, trigger, false, time.Now())
+		next := nextRun(task, trigger, false, time.Now(), s.zone(ctx))
 		message := "scheduled task run could not be started"
 		_ = s.finishTask(ctx, TaskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
 		return store.ScheduledTaskRun{}, err
@@ -151,7 +155,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	}
 
 	success := firstErr == nil
-	next := nextRun(task, trigger, success, time.Now())
+	next := nextRun(task, trigger, success, time.Now(), s.zone(ctx))
 	summary := map[string]any{
 		"usage_events": usageEvents,
 		"audit_events": auditEvents,
@@ -195,7 +199,15 @@ func bookkeepingContext(ctx context.Context) (context.Context, context.CancelFun
 	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 }
 
-func nextRun(task store.ScheduledTask, trigger string, success bool, now time.Time) *time.Time {
+func (s *Service) zone(ctx context.Context) *time.Location {
+	projection, err := businesstime.Resolve(ctx, s.Store, s.Timezone, s.TimezoneSet)
+	if err != nil {
+		return time.UTC
+	}
+	return projection.Location
+}
+
+func nextRun(task store.ScheduledTask, trigger string, success bool, now time.Time, loc *time.Location) *time.Time {
 	if !task.Enabled {
 		return nil
 	}
@@ -206,7 +218,7 @@ func nextRun(task store.ScheduledTask, trigger string, success bool, now time.Ti
 		value := now.Add(backoff(task.ConsecutiveFailures, time.Duration(task.IntervalSeconds)*time.Second))
 		return &value
 	}
-	if value, err := schedule.Next(task.CronExpression, now); err == nil && !value.IsZero() {
+	if value, err := schedule.Next(task.CronExpression, now, loc); err == nil && !value.IsZero() {
 		return &value
 	}
 	value := now.Add(time.Duration(task.IntervalSeconds) * time.Second)

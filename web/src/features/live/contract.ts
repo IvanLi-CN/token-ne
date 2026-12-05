@@ -97,6 +97,7 @@ export type LiveSummaryTotals = UsageTotals & {
 
 export interface LiveSummaryPayload {
   range?: string;
+  timezone?: string;
   window?: { from: string; to: string };
   totals: LiveSummaryTotals;
   rates?: { tpm?: number | null; spend_per_min?: number | null };

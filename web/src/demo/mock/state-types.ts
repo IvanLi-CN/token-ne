@@ -11,6 +11,7 @@ import type {
   AuthConfig,
   AuthSettings,
   Feature,
+  GeneralSettings,
   PriceTimeline,
   RecalcBatch,
   RuntimeVersion,
@@ -43,6 +44,8 @@ export interface DemoState {
   version: RuntimeVersion;
   authConfig: AuthConfig;
   authSettings: AuthSettings;
+  /** Effective business timezone view; a demo save flips its source to `database`. */
+  generalSettings: GeneralSettings;
   features: Feature[];
   dataPlane: {
     stream_usage_injection: boolean;

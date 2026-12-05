@@ -16,6 +16,10 @@ import (
 type UsageRange struct {
 	From, To time.Time
 	Source   *string
+	// Timezone names the IANA zone used to cut "1d" buckets. Empty keeps the
+	// legacy UTC-aligned buckets. Other intervals stay UTC-aligned: they are
+	// rolling windows, not calendar days.
+	Timezone string
 }
 
 // window renders the window predicate starting at placeholder n, plus the
@@ -88,11 +92,13 @@ type UsageSource struct {
 
 type RequestFilter struct {
 	UsageRange
-	Model, ResolvedModel, Upstream *string
-	DownstreamKey                  *string
-	Status                         *int
+	Models        []string
+	ResolvedModel *string
+	Upstreams     []string
+	DownstreamKey *string
+	Statuses      []int
 	// Outcome filters the terminal result (success, upstream_error, ...);
-	// Status keeps filtering HTTP status for the historical request list.
+	// Statuses keeps filtering HTTP status for the historical request list.
 	Outcome *string
 	Cursor  *Cursor
 	Limit   int
@@ -170,6 +176,9 @@ type RequestDetail struct {
 	ErrorClass             *string `json:"error_class"`
 	ErrorCode              *string `json:"error_code"`
 	ErrorMessage           *string `json:"error_message"`
+	UpstreamErrorCode      *string `json:"upstream_error_code"`
+	UpstreamErrorType      *string `json:"upstream_error_type"`
+	UpstreamErrorMessage   *string `json:"upstream_error_message"`
 	InputTokens            *int64  `json:"input_tokens"`
 	CachedInputTokens      *int64  `json:"cached_input_tokens"`
 	CacheWriteTokens       *int64  `json:"cache_write_tokens"`
@@ -316,12 +325,15 @@ func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval stri
 		return nil, errors.New("unsupported interval")
 	}
 	where, args := r.window(1)
-	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`select date_bin($%d::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
- `, len(args)+1)+usageTotals+` from usage_events where `+where+` group by bucket order by bucket`, append(args, stride)...)
+	query, args, err := bucketQuery(r, interval, stride, where, args)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsagePoint, error) {
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UsagePoint, error) {
 		var p UsagePoint
 		err := row.Scan(append([]any{&p.Bucket}, p.fields()...)...)
 		if err == nil {
@@ -330,6 +342,74 @@ func (s *Store) UsageTimeseries(ctx context.Context, r UsageRange, interval stri
 		p.Bucket = p.Bucket.UTC()
 		return p, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	if interval == "1d" {
+		return fillUsageDayBuckets(points, r)
+	}
+	return points, nil
+}
+
+// dayBucketStarts lists the local midnights covering the half-open [from,to)
+// range. Calendar arithmetic follows loc, so DST days stay one day apart.
+func dayBucketStarts(from, to time.Time, loc *time.Location) []time.Time {
+	local := from.In(loc)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+	days := []time.Time{}
+	for day.Before(to) {
+		days = append(days, day)
+		next := day.In(loc)
+		day = time.Date(next.Year(), next.Month(), next.Day()+1, 0, 0, 0, 0, loc)
+	}
+	return days
+}
+
+// fillUsageDayBuckets emits a zero point for every idle local day. The API
+// otherwise returns only non-empty groups, which would leave the trend chart
+// with missing days once clients stopped synthesizing a UTC grid.
+func fillUsageDayBuckets(points []UsagePoint, r UsageRange) ([]UsagePoint, error) {
+	zone := r.Timezone
+	if zone == "" {
+		zone = "UTC"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, err
+	}
+	byBucket := make(map[int64]UsagePoint, len(points))
+	for _, p := range points {
+		byBucket[p.Bucket.Unix()] = p
+	}
+	out := make([]UsagePoint, 0, len(points))
+	for _, day := range dayBucketStarts(r.From, r.To, loc) {
+		if p, ok := byBucket[day.Unix()]; ok {
+			out = append(out, p)
+			continue
+		}
+		zero := UsagePoint{Bucket: day.UTC()}
+		zero.TotalTokens = json.Number("0")
+		zero.CostUSD = new(float64)
+		out = append(out, zero)
+	}
+	return out, nil
+}
+
+// bucketQuery selects the bucket column and its arguments. Calendar-day
+// buckets follow the business timezone, so a DST day is 23 or 25 hours;
+// rolling intervals keep the epoch-anchored UTC grid.
+func bucketQuery(r UsageRange, interval, stride, where string, args []any) (string, []any, error) {
+	if interval == "1d" {
+		zone := r.Timezone
+		if zone == "" {
+			zone = "UTC"
+		}
+		n := len(args) + 1
+		return fmt.Sprintf(`select date_trunc('day',occurred_at at time zone $%d) at time zone $%d as bucket,
+ `, n, n) + usageTotals + ` from usage_events where ` + where + ` group by bucket order by bucket`, append(args, zone), nil
+	}
+	return fmt.Sprintf(`select date_bin($%d::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
+ `, len(args)+1) + usageTotals + ` from usage_events where ` + where + ` group by bucket order by bucket`, append(args, stride), nil
 }
 
 func (s *Store) UsageBreakdown(ctx context.Context, r UsageRange, group string) ([]UsageGroup, error) {
@@ -414,15 +494,15 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
 	// The window keeps $1/$2 and the source is appended as $10 so the
 	// pre-existing placeholders stay stable.
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+` `+requestFrom+` where occurred_at >= $1 and occurred_at < $2
- and ($3::text is null or requested_model=$3)
+ and (coalesce(cardinality($3::text[]),0) = 0 or requested_model = any($3::text[]))
  and ($9::text is null or resolved_model=$9)
- and ($4::uuid is null or upstream_id=$4)
- and ($5::int is null or http_status=$5)
+ and (coalesce(cardinality($4::uuid[]),0) = 0 or upstream_id = any($4::uuid[]))
+ and (coalesce(cardinality($5::int[]),0) = 0 or http_status = any($5::int[]))
  and ($6::timestamptz is null or (occurred_at,event_id)<($6,$7::uuid))
  and ($10::text is null or u.source=$10)
 	and ($11::uuid is null or downstream_key_id=$11)
 	and ($12::text is null or u.outcome=$12)
-	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Model, f.Upstream, f.Status, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKey, f.Outcome)
+	order by occurred_at desc,event_id desc limit $8`, f.From, f.To, f.Models, f.Upstreams, f.Statuses, before, id, f.Limit, f.ResolvedModel, f.Source, f.DownstreamKey, f.Outcome)
 
 	if err != nil {
 		return nil, err
@@ -437,12 +517,12 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
 
 func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, error) {
 	var v RequestDetail
-	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,input_tokens,cached_input_tokens,
+	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,upstream_error_code,upstream_error_type,upstream_error_message,input_tokens,cached_input_tokens,
  cache_write_tokens,audio_input_tokens,audio_output_tokens,
  image_input_tokens,cached_image_input_tokens,image_output_tokens,
  output_tokens,reasoning_tokens,attempt_ttfb_ms,attempt_duration_ms,
  request_bytes,response_bytes,status_rewritten_from `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
- order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.InputTokens, &v.CachedInputTokens,
+ order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.UpstreamErrorCode, &v.UpstreamErrorType, &v.UpstreamErrorMessage, &v.InputTokens, &v.CachedInputTokens,
 		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens,
 		&v.ImageInputTokens, &v.CachedImageInputTokens, &v.ImageOutputTokens,
 		&v.OutputTokens, &v.ReasoningTokens, &v.AttemptTTFB, &v.AttemptDuration,

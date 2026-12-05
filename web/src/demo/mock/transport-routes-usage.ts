@@ -49,9 +49,9 @@ export const usageRoutes: Route[] = [
     pattern: /^\/requests$/,
     handler: (state, call) => {
       const { from, to } = rangeParams(call.url);
-      const model = call.url.searchParams.get("model");
-      const upstream = call.url.searchParams.get("upstream");
-      const status = asNumber(call.url.searchParams.get("status"));
+      const models = call.url.searchParams.getAll("model");
+      const upstreams = call.url.searchParams.getAll("upstream");
+      const statuses = call.url.searchParams.getAll("status").map((value) => Number(value));
       const limit = asNumber(call.url.searchParams.get("limit")) ?? 50;
       const cursor = call.url.searchParams.get("cursor");
       const offset = asNumber(cursor?.match(/-(\d+)$/)?.[1] ?? null) ?? 0;
@@ -62,9 +62,10 @@ export const usageRoutes: Route[] = [
         return (
           (Number.isNaN(start) || at >= start) &&
           (Number.isNaN(end) || at <= end) &&
-          (!model || row.requested_model === model) &&
-          (!upstream || row.upstream_id === upstream) &&
-          (status === undefined || row.http_status === status)
+          (models.length === 0 || models.includes(row.requested_model ?? "")) &&
+          (upstreams.length === 0 ||
+            (row.upstream_id != null && upstreams.includes(row.upstream_id))) &&
+          (statuses.length === 0 || (row.http_status != null && statuses.includes(row.http_status)))
         );
       });
       const page = filtered.slice(offset, offset + limit);

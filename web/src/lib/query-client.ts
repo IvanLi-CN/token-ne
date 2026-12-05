@@ -5,6 +5,7 @@ export const queryKeys = {
   session: ["auth", "me"] as const,
   authConfig: ["auth", "config"] as const,
   authSettings: ["settings", "auth"] as const,
+  generalSettings: ["settings", "general"] as const,
   features: ["features"] as const,
   version: ["system", "version"] as const,
   overview: (filters: object = {}) => ["overview", filters] as const,

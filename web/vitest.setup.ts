@@ -28,3 +28,8 @@ if (typeof Element !== "undefined" && !Element.prototype.hasPointerCapture) {
   Element.prototype.setPointerCapture = () => {};
   Element.prototype.releasePointerCapture = () => {};
 }
+
+// React Aria resolves meta tags with CSS.escape, which jsdom does not provide.
+if (typeof globalThis.CSS === "undefined") {
+  globalThis.CSS = { escape: (value: string) => value } as unknown as typeof CSS;
+}

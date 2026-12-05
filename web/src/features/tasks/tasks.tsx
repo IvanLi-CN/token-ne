@@ -7,6 +7,7 @@ import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
+import { useBusinessTimezone } from "../../lib/timezone";
 import { ActionGroup, Editor, errorMessage, FormError } from "../models/management";
 import { proxySubscriptionsApi } from "../proxy/api";
 import { cronLabel, ScheduleControl } from "../schedule/cron";
@@ -181,6 +182,7 @@ function TaskList({
   onConfigure: (task: ScheduledTask) => void;
   busy?: string;
 }) {
+  const { zone } = useBusinessTimezone();
   return (
     <section className="surface-card" aria-labelledby={headingId}>
       <div className="panel-heading pb-3">
@@ -235,7 +237,7 @@ function TaskList({
                               : "已停用（无计划）"
                           }
                         >
-                          {subjectName(task)} · {cronLabel(task.cron_expression)} ·{" "}
+                          {subjectName(task)} · {cronLabel(task.cron_expression, zone)} ·{" "}
                           {task.enabled ? nextRunLabel(task.next_run_at) : "已停用（无计划）"}
                         </span>
                       </button>

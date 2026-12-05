@@ -110,7 +110,11 @@ export function seedForeignParams(href: string): void {
 function foreignParams(href: string): Array<[string, string]> {
   const url = new URL(href, "https://demo.invalid");
   return [...url.searchParams.entries()].filter(
-    ([key]) => key !== demoQuery.scene && key !== demoQuery.preset && !key.startsWith("d_"),
+    ([key]) =>
+      key !== demoQuery.scene &&
+      key !== demoQuery.preset &&
+      key !== "request" &&
+      !key.startsWith("d_"),
   );
 }
 

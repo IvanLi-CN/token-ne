@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -27,12 +28,14 @@ type usageRepository interface {
 	UsageSources(context.Context) ([]store.UsageSource, error)
 	UsageRequests(context.Context, store.RequestFilter) ([]store.RequestSummary, error)
 	UsageRequest(context.Context, string) (store.RequestDetail, error)
+	BusinessTimezone(context.Context) (string, bool, error)
 }
 
 type usageAPI struct {
 	repo    usageRepository
 	metrics *metrics.Registry
 	token   string
+	cfg     config.Config
 }
 
 // registerUsage adds usage routes to a management mux.
@@ -41,7 +44,7 @@ func registerUsage(m *http.ServeMux, a *API, registry *metrics.Registry) {
 	if !ok {
 		return
 	}
-	u := usageAPI{repo, registry, a.cfg.CoreControlToken}
+	u := usageAPI{repo, registry, a.cfg.CoreControlToken, a.cfg}
 	m.HandleFunc("POST /internal/v1/usage/batch", withUsageRequestID(u.ingest))
 	m.HandleFunc("GET /api/overview", withUsageRequestID(a.protect(u.overview)))
 	m.HandleFunc("GET /api/usage/timeseries", withUsageRequestID(a.protect(u.timeseries)))
@@ -233,6 +236,14 @@ func (a usageAPI) timeseries(w http.ResponseWriter, r *http.Request) {
 		usageBadQuery(w, r, "interval must be 5m, 1h or 1d")
 		return
 	}
+	if interval == "1d" {
+		projection, err := businesstime.Resolve(r.Context(), a.repo, a.cfg.Timezone, a.cfg.TimezoneSet)
+		if err != nil {
+			businessZoneFailure(w, r, err)
+			return
+		}
+		v.Timezone = projection.Name
+	}
 	out, err := a.repo.UsageTimeseries(r.Context(), v, interval)
 	usageJSON(w, r, usageData[store.UsagePoint]{emptySlice(out)}, err)
 }
@@ -284,12 +295,15 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f := store.RequestFilter{UsageRange: v, Limit: limit + 1, Cursor: cursor}
-	if s := q.Get("model"); s != "" {
+	for _, s := range q["model"] {
+		if s == "" {
+			continue
+		}
 		if !validName(s, 256) || strings.ContainsRune(s, 0) {
 			usageBadQuery(w, r, "invalid model")
 			return
 		}
-		f.Model = &s
+		f.Models = append(f.Models, s)
 	}
 	if s := q.Get("resolved_model"); s != "" {
 		if !validName(s, 256) || strings.ContainsRune(s, 0) {
@@ -298,20 +312,26 @@ func (a usageAPI) requests(w http.ResponseWriter, r *http.Request) {
 		}
 		f.ResolvedModel = &s
 	}
-	if s := q.Get("upstream"); s != "" {
+	for _, s := range q["upstream"] {
+		if s == "" {
+			continue
+		}
 		if !usage.CanonicalUUID(s, false) {
 			usageBadQuery(w, r, "upstream must be a canonical UUID")
 			return
 		}
-		f.Upstream = &s
+		f.Upstreams = append(f.Upstreams, s)
 	}
-	if s := q.Get("status"); s != "" {
+	for _, s := range q["status"] {
+		if s == "" {
+			continue
+		}
 		n, err := strconv.Atoi(s)
 		if err != nil || n < 100 || n > 599 {
 			usageBadQuery(w, r, "status must be between 100 and 599")
 			return
 		}
-		f.Status = &n
+		f.Statuses = append(f.Statuses, n)
 	}
 	if s := q.Get("source"); s != "" {
 		if !validSource(s) {

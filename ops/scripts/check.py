@@ -22,19 +22,33 @@ def yaml(path):
 
 
 def check():
+    # The baseline ships with the optional Xray egress capability. Both coherent
+    # shapes are accepted: xray + egress, or neither. Mixed shapes (for example a
+    # removed service but an egress entry in CORE_NETWORKS) fail.
     compose = yaml('ops/compose.yaml')
     services = compose['services']
-    expected = {'postgres': {'data'}, 'socket-proxy': {'data'},
-                'api': {'edge', 'core-control', 'data'}, 'caddy-init': set(),
-                'caddy': {'edge'}}
+    egress = 'xray' in services
+    if egress:
+        expected = {'postgres': {'data'}, 'socket-proxy': {'data'},
+                    'xray': {'egress'},
+                    'api': {'edge', 'core-control', 'data', 'egress'},
+                    'caddy-init': set(), 'caddy': {'edge'}}
+        network_set = {'edge', 'core-control', 'data', 'egress'}
+        core_networks = '${CORE_NETWORKS:-token_ne_edge,token_ne_core_control,token_ne_egress}'
+    else:
+        expected = {'postgres': {'data'}, 'socket-proxy': {'data'},
+                    'api': {'edge', 'core-control', 'data'},
+                    'caddy-init': set(), 'caddy': {'edge'}}
+        network_set = {'edge', 'core-control', 'data'}
+        core_networks = '${CORE_NETWORKS:-token_ne_edge,token_ne_core_control}'
     require(set(services) == set(expected), 'unexpected Compose services')
-    require(set(compose['networks']) == {'edge', 'core-control', 'data'}, 'network set changed')
-    for name, networks in expected.items():
+    require(set(compose['networks']) == network_set, 'network set changed')
+    for name, service_networks in expected.items():
         service = services[name]
         if name == 'caddy-init':
             require(not service.get('networks') and service.get('network_mode') == 'none', 'caddy-init must not join a network')
         else:
-            require(set(service['networks']) == networks, f'{name}: incorrect networks')
+            require(set(service['networks']) == service_networks, f'{name}: incorrect networks')
             require(not service.get('network_mode'), f'{name}: unsafe host access')
         require(not service.get('privileged'), f'{name}: unsafe host access')
         if name not in {'api', 'caddy'}:
@@ -45,6 +59,21 @@ def check():
     require(services['caddy'].get('cap_drop') == ['ALL'], 'Caddy must drop all capabilities before adding NET_BIND_SERVICE')
     require(services['api']['ports'] == ['127.0.0.1:${METRICS_PORT:-9090}:9090'], 'API may only publish loopback metrics')
     require(services['api']['environment']['CADDY_ADMIN_URL'] == 'unix:///run/caddy/admin.sock', 'API admin must use Unix socket')
+    require(services['api']['environment']['CORE_NETWORKS'] == core_networks, 'CORE_NETWORKS default must match the declared networks')
+    if egress:
+        require(services['xray']['volumes'] == ['./xray/bootstrap.json:/etc/xray/config.json:ro'], 'Xray must only mount its bootstrap config')
+        require(services['api']['depends_on']['xray']['required'] is False, 'xray dependency must stay optional')
+        bootstrap = json.loads((ROOT / 'ops/xray/bootstrap.json').read_text())
+        listen = bootstrap['api']['listen']
+        require(listen == '0.0.0.0:10085', 'Xray api.listen must be 0.0.0.0:10085; isolation comes from egress membership')
+        require('inbounds' not in bootstrap, 'Xray must not declare a static inbound beside api.listen')
+        require([(o.get('tag'), o['protocol']) for o in bootstrap['outbounds']] == [('blocked', 'blackhole')], 'only the blocked blackhole outbound may be declared')
+        require(bootstrap['routing']['rules'] and all(r.get('outboundTag') == 'blocked' for r in bootstrap['routing']['rules']), 'static routing must be non-empty and only target blackhole')
+        require(services['api']['environment']['XRAY_API_URL'] == '${XRAY_API_URL:-xray:10085}', 'XRAY_API_URL must resolve Xray by service name')
+    else:
+        require('xray' not in services['api'].get('depends_on', {}), 'xray dependency must be removed with Xray')
+        leftover = [key for key in services['api']['environment'] if key.startswith('XRAY_') or key == 'EGRESS_PROBE_URL']
+        require(not leftover, 'Xray capability variables must be removed with Xray: ' + ', '.join(leftover))
     for name, service in services.items():
         mounts = service.get('volumes', [])
         require(not any('docker.sock' in m for m in mounts) or name == 'socket-proxy', 'Docker socket escaped proxy')

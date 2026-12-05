@@ -379,7 +379,7 @@ func TestUpstreamPricesAndUsageAttributionIntegration(t *testing.T) {
 			t.Fatalf("resolved_model filter included the strict unresolved event: %+v", row)
 		}
 	}
-	byRequest, err := s.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: from, To: to}, Model: &modelID, Limit: 200})
+	byRequest, err := s.UsageRequests(ctx, RequestFilter{UsageRange: UsageRange{From: from, To: to}, Models: []string{modelID}, Limit: 200})
 	if err != nil || len(byRequest) <= len(byResolved) {
 		t.Fatalf("requested_model filter should include the unresolved event: %d vs %d %v", len(byRequest), len(byResolved), err)
 	}

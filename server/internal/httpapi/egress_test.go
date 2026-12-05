@@ -875,6 +875,23 @@ func TestCheckCoreEgressNetwork(t *testing.T) {
 	}
 }
 
+func TestRunningCoreNetworksTCPUsesConfiguredHost(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/containers/json" || r.URL.Query().Get("all") != "true" {
+			t.Errorf("unexpected request: %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`[{"State":"running","NetworkSettings":{"Networks":{"token_ne_edge":{},"token_ne_egress":{}}}},{"State":"exited","NetworkSettings":{"Networks":{}}}]`))
+	}))
+	defer srv.Close()
+	running, err := runningCoreNetworks(context.Background(), "tcp://"+strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(running) != 1 || !running[0]["token_ne_edge"] || !running[0]["token_ne_egress"] {
+		t.Fatalf("running networks: %v", running)
+	}
+}
+
 // The probe dials the Xray singleton by its Compose service name. A loopback
 // default would silently never leave the API container, so /test would always
 // fail in the deployment this repository ships.

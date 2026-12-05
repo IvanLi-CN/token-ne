@@ -243,8 +243,29 @@ func (e *Engine) List(ctx context.Context) ([]Container, error) {
 	return found, err
 }
 
+// validCoreNetworks accepts the edge and core-control networks plus the optional
+// egress network. The first name also becomes the container network mode; every
+// name is an explicit endpoint, so empty or duplicate names would collapse two
+// endpoints into one without any error.
+func validCoreNetworks(networks []string) bool {
+	if len(networks) < 2 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(networks))
+	for _, name := range networks {
+		if strings.TrimSpace(name) == "" {
+			return false
+		}
+		if _, ok := seen[name]; ok {
+			return false
+		}
+		seen[name] = struct{}{}
+	}
+	return true
+}
+
 func (e *Engine) Create(ctx context.Context, s ContainerSpec) (Container, error) {
-	if !UUID(s.Instance, false) || s.Version == "" || s.Image == "" || s.Name == "" || len(s.Networks) != 2 || !filepath.IsAbs(s.StateHostDir) || s.Project == "" {
+	if !UUID(s.Instance, false) || s.Version == "" || s.Image == "" || s.Name == "" || !validCoreNetworks(s.Networks) || !filepath.IsAbs(s.StateHostDir) || s.Project == "" {
 		return Container{}, ErrInvalid
 	}
 	labels := map[string]string{

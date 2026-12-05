@@ -4,6 +4,7 @@ import { useId, useRef, useState } from "react";
 
 export interface MultiSelectOption {
   value: string;
+  label?: string;
   note?: string;
 }
 
@@ -25,6 +26,7 @@ export function MultiSelect({
   searchPlaceholder = "搜索…",
   emptyText = "没有匹配的选项",
   className = "",
+  contentClassName = "",
 }: {
   label: string;
   options: MultiSelectOption[];
@@ -36,6 +38,7 @@ export function MultiSelect({
   searchPlaceholder?: string;
   emptyText?: string;
   className?: string;
+  contentClassName?: string;
 }) {
   const id = useId();
   const listId = `${id}-list`;
@@ -43,8 +46,12 @@ export function MultiSelect({
   const [open, setOpen] = useState(false);
   const normalized = query.trim().toLowerCase();
   const matches = normalized
-    ? options.filter((option) => option.value.toLowerCase().includes(normalized))
+    ? options.filter((option) =>
+        `${option.label ?? option.value} ${option.note ?? ""}`.toLowerCase().includes(normalized),
+      )
     : options;
+  const labelFor = (value: string) =>
+    options.find((option) => option.value === value)?.label ?? value;
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -72,11 +79,11 @@ export function MultiSelect({
             <span className="multi-select-chips">
               {selected.map((value) => (
                 <span key={value} className="multi-select-chip">
-                  <span className="multi-select-chip-label">{value}</span>
+                  <span className="multi-select-chip-label">{labelFor(value)}</span>
                   <button
                     type="button"
                     className="multi-select-chip-remove"
-                    aria-label={`移除 ${value}`}
+                    aria-label={`移除 ${labelFor(value)}`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onToggle(value);
@@ -95,7 +102,7 @@ export function MultiSelect({
         <Popover.Content
           align="start"
           sideOffset={4}
-          className="multi-select-content"
+          className={`multi-select-content multi-select-popover ${contentClassName}`.trim()}
           aria-label={label}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
@@ -136,7 +143,9 @@ export function MultiSelect({
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => onToggle(option.value)}
                   >
-                    <code className="multi-select-option-label">{option.value}</code>
+                    <code className="multi-select-option-label">
+                      {option.label ?? option.value}
+                    </code>
                     {option.note && <small className="muted">{option.note}</small>}
                     {active && (
                       <Check size={14} className="multi-select-option-check" aria-hidden="true" />

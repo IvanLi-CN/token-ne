@@ -126,9 +126,12 @@
 ### 请求
 
 - 筛选包括时间范围、请求模型名、解析后的全局模型、上游和状态。
+- 模型、上游和 HTTP 状态筛选使用共享 `MultiSelect`，支持搜索与多选；同一字段内为 OR，不同字段为 AND。
 - 表格列：时间、模型、上游、状态、尝试次数、TTFT、总耗时、token、费用。
 - 游标分页；列排序只使用后端支持的字段。
-- 详情抽屉或独立页：用量、尝试、错误分类、错误码、截断消息、原始上游状态、状态码改写来源。
+- 详情抽屉或独立页：用量、尝试、网关错误分类、网关错误码、返回状态、存在时的记录消息、上游错误码/类型/截断消息、原始上游状态与状态码改写来源；网关错误与上游错误分区展示，上游消息标注可能包含敏感内容。
+- 请求详情深链使用 `/requests?request=<request_id>`；从列表打开时 `push` 历史，关闭时若来自列表则后退、直接打开则 `replace` 移除参数；深链不要求请求位于当前列表页或时间窗。
+- Live 记录抽屉的“在‘请求’页查看”直接打开对应请求深链。
 - 不展示请求/响应正文。
 
 ### Upstreams
@@ -223,6 +226,7 @@
 
 ## 组件
 
+- 新增交互组件基于现成 UI primitive（Radix、React Aria）实现，不手写键盘导航、焦点管理与 ARIA 状态；可搜索单选用 React Aria 的 ComboBox，普通单选用 Radix Select。既有 `MultiSelect` 尚未迁移，不作为新组件的范式。
 - AppShell：顶部 command bar、内容区、状态 footer；主导航顺序稳定。
 - Button：`icon` 变体只用于无文字按钮，必须同时提供 `aria-label`，外形为正圆；`ghost` 只用于表格或行内的紧凑图标操作。
 - MorphPanel：摘要态与展开态共用语义和焦点；支持键盘展开/关闭、`aria-expanded`/`aria-controls`。
@@ -236,6 +240,7 @@
 - StepTrend：记录区迷你趋势；无轴无网格的台阶线，逐桶 hover 说明。
 - ConfirmDialog：标题、影响说明、取消、确认。
 - ModelSelect：从 `/api/models` 读取，支持 `*` 语义。
+- SearchSelect：单值长列表（如 IANA 时区）的可搜索单选，基于 React Aria 的 ComboBox；输入框就是触发器，弹层为 ListBox，↑/↓ 移动高亮、Enter 选中、Esc 关闭；选中值以纯文本显示而不是 chip，打开时保留当前值并全选，输入即替换；多值才用 chip 形式。
 - BindingEditor：上游模型绑定行编辑，保存时整体提交；路由顺序调整单独整段提交。
 - CoreDeployPanel：阶段、权重、进度、阻塞原因和操作。
 

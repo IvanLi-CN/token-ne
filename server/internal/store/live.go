@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -203,15 +204,15 @@ func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval strin
 		return nil, errors.New("unsupported interval")
 	}
 	where, args := r.window(1)
-	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`select date_bin($%d::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
- `, len(args)+1)+usageTotals+`,
- coalesce(sum(request_bytes),0),
- coalesce(sum(response_bytes),0)
- from usage_events where `+where+` group by bucket order by bucket`, append(args, stride)...)
+	query, args, err := liveBucketQuery(r, interval, stride, where, args)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveSeriesPoint, error) {
+	rows, err := s.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveSeriesPoint, error) {
 		var p LiveSeriesPoint
 		err := row.Scan(append(append([]any{&p.Bucket}, p.fields()...), &p.UploadBytes, &p.DownloadBytes)...)
 		if err == nil {
@@ -220,6 +221,58 @@ func (s *Store) LiveTimeseries(ctx context.Context, r UsageRange, interval strin
 		p.Bucket = p.Bucket.UTC()
 		return p, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	if interval == "1d" {
+		return fillLiveDayBuckets(points, r)
+	}
+	return points, nil
+}
+
+func fillLiveDayBuckets(points []LiveSeriesPoint, r UsageRange) ([]LiveSeriesPoint, error) {
+	zone := r.Timezone
+	if zone == "" {
+		zone = "UTC"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, err
+	}
+	byBucket := make(map[int64]LiveSeriesPoint, len(points))
+	for _, p := range points {
+		byBucket[p.Bucket.Unix()] = p
+	}
+	out := make([]LiveSeriesPoint, 0, len(points))
+	for _, day := range dayBucketStarts(r.From, r.To, loc) {
+		if p, ok := byBucket[day.Unix()]; ok {
+			out = append(out, p)
+			continue
+		}
+		zero := LiveSeriesPoint{Bucket: day.UTC()}
+		zero.TotalTokens = json.Number("0")
+		zero.CostUSD = new(float64)
+		out = append(out, zero)
+	}
+	return out, nil
+}
+
+// liveBucketQuery mirrors bucketQuery and adds the network byte counters.
+func liveBucketQuery(r UsageRange, interval, stride, where string, args []any) (string, []any, error) {
+	totals := usageTotals + `,
+ coalesce(sum(request_bytes),0),
+ coalesce(sum(response_bytes),0)`
+	if interval == "1d" {
+		zone := r.Timezone
+		if zone == "" {
+			zone = "UTC"
+		}
+		n := len(args) + 1
+		return fmt.Sprintf(`select date_trunc('day',occurred_at at time zone $%d) at time zone $%d as bucket,
+ `, n, n) + totals + ` from usage_events where ` + where + ` group by bucket order by bucket`, append(args, zone), nil
+	}
+	return fmt.Sprintf(`select date_bin($%d::text::interval,occurred_at,'1970-01-01 00:00:00+00'::timestamptz) as bucket,
+ `, len(args)+1) + totals + ` from usage_events where ` + where + ` group by bucket order by bucket`, append(args, stride), nil
 }
 
 // LiveUpstreamStat is the full usage aggregate for one upstream over the

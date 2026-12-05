@@ -1,7 +1,13 @@
 import type { AuthSettingsInput, LoginRequest } from "../../lib/api";
 import { config, login, logout, me } from "./auth";
 import { fixtureId } from "./fixture-kit";
-import { applyAuthSettings, createSystemAPIKey, revokeSystemAPIKey, setFeature } from "./mutations";
+import {
+  applyAuthSettings,
+  applyGeneralSettings,
+  createSystemAPIKey,
+  revokeSystemAPIKey,
+  setFeature,
+} from "./mutations";
 import { failure, json, notFound, type Route } from "./transport-http";
 
 export const authRoutes: Route[] = [
@@ -62,6 +68,39 @@ export const authRoutes: Route[] = [
       });
       if (result.conflict) return failure(409, "revision_conflict", "设置已被其他管理员修改。");
       return { response: json(result.settings), label: "保存认证设置" };
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/settings\/general$/,
+    handler: (state) => json(state.generalSettings),
+  },
+  {
+    method: "PUT",
+    pattern: /^\/settings\/general$/,
+    handler: (state, call) => {
+      const body = call.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return failure(400, "malformed_request", "request must be a JSON object");
+      }
+      const timezone = "timezone" in body ? body.timezone : undefined;
+      if (timezone !== undefined && timezone !== null && typeof timezone !== "string") {
+        return failure(400, "malformed_request", "invalid JSON field type", [
+          { path: "timezone", reason: "invalid field type" },
+        ]);
+      }
+      const result = applyGeneralSettings(state, timezone ?? null);
+      if (result.reason) {
+        if (result.reason === "required") {
+          return failure(422, "validation_failed", "required field missing", [
+            { path: "timezone", reason: "is required and cannot be null" },
+          ]);
+        }
+        return failure(422, "validation_failed", "invalid general settings", [
+          { path: "timezone", reason: "must be an IANA timezone region name" },
+        ]);
+      }
+      return { response: json(state.generalSettings), label: "保存业务时区" };
     },
   },
   {

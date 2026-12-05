@@ -34,6 +34,8 @@ const DEMO_UNAVAILABLE_TOPICS = ["live.errors", "live.egress"] as const;
 
 interface LiveFixture {
   records: LiveRecord[];
+  /** Business zone the day windows are floored in; follows the saved setting. */
+  timezone: string;
   active: LiveActivePayload;
   conversations: LiveConversation[];
   models: LiveModelMetric[];
@@ -82,9 +84,16 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
     const model = models[index % models.length];
     const upstream = upstreams[index % Math.max(1, upstreams.length)];
     const key = keys[recordId % Math.max(1, keys.length)];
-    const success = outcome === "success";
-    const tokens = success ? 320 + ((index * 97) % 2_100) : null;
-    const cost = tokens === null ? null : tokens * 0.0000021;
+    const request = state.requests.length
+      ? state.requests[recordId % state.requests.length]
+      : undefined;
+    const succeeded = request ? request.outcome === "success" : outcome === "success";
+    const tokens = request
+      ? (request.total_tokens ?? null)
+      : succeeded
+        ? 320 + ((index * 97) % 2_100)
+        : null;
+    const cost = request ? (request.cost_usd ?? null) : tokens === null ? null : tokens * 0.0000021;
     const affinitySource: LiveRecord["affinity_source"] =
       recordId % 4 === 0
         ? null
@@ -97,48 +106,81 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       affinitySource === "exact" || affinitySource === "manual" ? 1 + (recordId % 3) : null;
     return {
       event_id: fixtureId("live-event", recordId),
-      request_id: fixtureId("live-request", recordId),
-      occurred_at: iso(now - index * 6_000),
-      endpoint: "/v1/chat/completions",
-      requested_model: model,
-      resolved_model: model,
-      upstream_model: model,
-      upstream_id: upstream?.id ?? null,
-      upstream_name: upstream?.name ?? null,
-      downstream_key_id: key?.id ?? null,
+      request_id: request?.request_id ?? fixtureId("live-request", recordId),
+      occurred_at: request?.occurred_at ?? iso(now - index * 6_000),
+      endpoint: request?.endpoint ?? "/v1/chat/completions",
+      requested_model: request?.requested_model ?? model,
+      resolved_model: request?.resolved_model ?? model,
+      upstream_model: request?.upstream_model ?? model,
+      upstream_id: request?.upstream_id ?? upstream?.id ?? null,
+      upstream_name: request?.upstream_name ?? upstream?.name ?? null,
+      downstream_key_id: request?.downstream_key_id ?? key?.id ?? null,
       prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`,
-      source: instance?.id ?? fixtureId("core", 0),
-      egress_mode: upstream?.egress_proxy_id ? "proxy" : "direct",
-      egress_proxy_id: upstream?.egress_proxy_id ?? null,
+      source: request?.source ?? instance?.id ?? fixtureId("core", 0),
+      egress_mode: request?.egress_mode ?? (upstream?.egress_proxy_id ? "proxy" : "direct"),
+      egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_id ?? null,
       affinity_source: affinitySource,
       affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
       affinity_generation: affinityGeneration,
       affinity_upstream_id:
         affinitySource === "exact" || affinitySource === "manual" ? (upstream?.id ?? null) : null,
-      stream: index % 3 !== 0,
-      http_status: success
-        ? 200
-        : outcome === "upstream_error"
-          ? 502
-          : outcome === "local_error"
-            ? 500
-            : 499,
-      outcome,
-      attempt_count: outcome === "upstream_error" ? 2 + (index % 2) : 1,
-      ttft_ms: success ? 110 + ((index * 37) % 680) : null,
-      duration_ms: success ? 640 + ((index * 53) % 3_200) : null,
-      upstream_ttfb_ms: success ? 85 + ((index * 11) % 240) : null,
-      total_tokens: tokens,
-      input_tokens: tokens === null ? null : Math.round(tokens * 0.6),
-      cached_input_tokens: tokens === null ? null : Math.round(tokens * 0.3),
-      cache_write_tokens: tokens === null ? null : Math.round(tokens * 0.05),
-      output_tokens: tokens === null ? null : Math.round(tokens * 0.4),
-      reasoning_tokens: index % 7 === 0 && tokens !== null ? Math.round(tokens * 0.1) : 0,
-      audio_input_tokens: 0,
-      audio_output_tokens: 0,
-      cost_usd: cost,
-      error_class:
-        outcome === "success"
+      stream: request?.stream ?? index % 3 !== 0,
+      http_status:
+        request?.http_status ??
+        (succeeded
+          ? 200
+          : outcome === "upstream_error"
+            ? 502
+            : outcome === "local_error"
+              ? 500
+              : 499),
+      outcome: request?.outcome ?? outcome,
+      attempt_count: request?.attempt_count ?? (outcome === "upstream_error" ? 2 + (index % 2) : 1),
+      ttft_ms: request?.ttft_ms ?? (succeeded ? 110 + ((index * 37) % 680) : null),
+      duration_ms: request?.duration_ms ?? (succeeded ? 640 + ((index * 53) % 3_200) : null),
+      upstream_ttfb_ms: request
+        ? succeeded
+          ? 85
+          : null
+        : succeeded
+          ? 85 + ((index * 11) % 240)
+          : null,
+      total_tokens: request?.total_tokens ?? tokens,
+      input_tokens: request
+        ? succeeded
+          ? 256
+          : null
+        : tokens === null
+          ? null
+          : Math.round(tokens * 0.6),
+      cached_input_tokens: request
+        ? succeeded
+          ? 176
+          : null
+        : tokens === null
+          ? null
+          : Math.round(tokens * 0.3),
+      cache_write_tokens: request ? null : tokens === null ? null : Math.round(tokens * 0.05),
+      output_tokens: request
+        ? succeeded
+          ? 416
+          : null
+        : tokens === null
+          ? null
+          : Math.round(tokens * 0.4),
+      reasoning_tokens: request
+        ? null
+        : index % 7 === 0 && tokens !== null
+          ? Math.round(tokens * 0.1)
+          : 0,
+      audio_input_tokens: request ? null : 0,
+      audio_output_tokens: request ? null : 0,
+      cost_usd: request?.cost_usd ?? cost,
+      error_class: request
+        ? succeeded
+          ? null
+          : "upstream_http_error"
+        : outcome === "success"
           ? null
           : outcome === "client_disconnected"
             ? "client_disconnected"
@@ -147,10 +189,28 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
               : outcome === "local_error"
                 ? "local_validation_error"
                 : "upstream_http_error",
-      error_code: outcome === "upstream_error" ? "upstream_rate_limited" : null,
-      status_rewritten_from: outcome === "upstream_error" && index % 2 === 0 ? 429 : null,
-      request_bytes: 2_048,
-      response_bytes: success ? 78_000 + ((index * 1_024) % 40_000) : 640,
+      error_code: request
+        ? succeeded
+          ? null
+          : "upstream_rate_limited"
+        : outcome === "upstream_error"
+          ? "upstream_rate_limited"
+          : null,
+      status_rewritten_from: request
+        ? request.http_status === 200
+          ? 429
+          : null
+        : outcome === "upstream_error" && index % 2 === 0
+          ? 429
+          : null,
+      request_bytes: request ? (succeeded ? 2_048 : 512) : 2_048,
+      response_bytes: request
+        ? succeeded
+          ? 38_400
+          : 640
+        : succeeded
+          ? 78_000 + ((index * 1_024) % 40_000)
+          : 640,
     };
   });
 }
@@ -497,28 +557,65 @@ function makeTimeseries(now: number, empty: boolean) {
   return points;
 }
 
+/** Offset of `zone` at `at`, read from the engine's own tz database. */
+function zoneOffsetMs(zone: string, at: number): number {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+    .formatToParts(new Date(at))
+    .find((part) => part.type === "timeZoneName")?.value;
+  const match = /^GMT([+-])(\d{2}):(\d{2})$/.exec(name ?? "");
+  if (!match) return 0;
+  const sign = match[1] === "-" ? -1 : 1;
+  return sign * (Number(match[2]) * 60 + Number(match[3])) * 60_000;
+}
+
+/** Start of the local day containing `at`, pinned to its wall-clock date. */
+function zoneDayStart(zone: string, at: number): number {
+  // Flooring the timestamp with a guessed offset can land on a neighbouring
+  // day when the offset changes near midnight, so pin the wall-clock date.
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(at));
+  const wall = new Map(parts.map((item) => [item.type, item.value]));
+  const wallMidnight = Date.UTC(
+    Number(wall.get("year")),
+    Number(wall.get("month")) - 1,
+    Number(wall.get("day")),
+  );
+  // One refinement, like Go's time.Date: look the offset up at the wall
+  // midnight, then again at the instant that produces. A fixed-point loop
+  // oscillates when the midnight is skipped or repeated.
+  const guess = wallMidnight - zoneOffsetMs(zone, wallMidnight);
+  return wallMidnight - zoneOffsetMs(zone, guess);
+}
+
 function makeSummary(
   range: string,
   now: number,
   empty: boolean,
   activeCount: number,
   keyedActiveCount: number,
+  timezone: string,
 ): LiveSummaryPayload {
   const scale = range === "yesterday" ? 0.86 : range === "24h" ? 1.12 : 1;
   const requests = empty ? 0 : Math.round(1_840 * scale);
-  const day = new Date(now);
-  day.setUTCHours(0, 0, 0, 0);
+  // Floor the day in the operator's business zone. The offset at the boundary
+  // can differ from the one at `now` on a DST day, so settle it on the floor.
+  const day = zoneDayStart(timezone, now);
   const window =
     range === "yesterday"
-      ? { from: iso(day.getTime() - DAY), to: iso(day.getTime()) }
+      ? { from: iso(zoneDayStart(timezone, day - 1)), to: iso(day) }
       : range === "24h"
         ? { from: iso(now - DAY), to: iso(now) }
-        : { from: iso(day.getTime()), to: iso(now) };
+        : { from: iso(day), to: iso(now) };
   const success = empty ? 0 : Math.round(requests * 0.956);
   const failure = requests - success;
   const tokens = empty ? 0 : Math.round(requests * 1_240);
   return {
     range,
+    timezone,
     window,
     totals: {
       requests,
@@ -585,6 +682,7 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
     (record) => record.outcome === "upstream_error" || record.outcome === "local_error",
   ).length;
   return {
+    timezone: state.generalSettings.timezone,
     records,
     active,
     conversations,
@@ -621,6 +719,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
         fixture.records.length === 0,
         fixture.active.records.length,
         fixture.active.records.filter((record) => record.prompt_cache_key).length,
+        fixture.timezone,
       );
     case "live.active":
       return fixture.active;
@@ -814,6 +913,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
             empty,
             empty ? 0 : fixture.active.records.length,
             empty ? 0 : fixture.active.records.filter((record) => record.prompt_cache_key).length,
+            runtime.state.generalSettings.timezone,
           ),
         );
         const conversationLimit =

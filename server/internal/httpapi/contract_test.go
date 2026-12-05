@@ -27,13 +27,19 @@ import (
 func testAPI(t *testing.T) (http.Handler, *fakeRepo, config.Config, *http.Cookie) {
 	t.Helper()
 	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32), AllowPrivateUpstreams: true, LocalLoginEnabled: true, SessionTTLHours: 720, OIDCScopes: []string{"openid", "profile", "email"}, StreamUsageInjection: true}
+	h, f, cookie := testAPIWithConfig(t, cfg)
+	return h, f, cfg, cookie
+}
+
+func testAPIWithConfig(t *testing.T, cfg config.Config) (http.Handler, *fakeRepo, *http.Cookie) {
+	t.Helper()
 	hash, e := auth.HashPassword("password")
 	if e != nil {
 		t.Fatal(e)
 	}
 	f := &fakeRepo{admin: store.Admin{ID: uuid.NewString(), Username: "admin", PasswordHash: hash, SessionVersion: 1}, models: map[string]store.Model{}, upstreams: map[string]store.Upstream{}, keys: map[string]store.Key{}, audits: []store.Audit{}}
 	token, _ := auth.EncodeSession([]byte(cfg.SessionSecret), auth.Session{AdminID: f.admin.ID, Expires: time.Now().Add(time.Hour).Unix(), Version: 1})
-	return NewRouter(cfg, f), f, cfg, &http.Cookie{Name: auth.CookieName, Value: token}
+	return NewRouter(cfg, f), f, &http.Cookie{Name: auth.CookieName, Value: token}
 }
 
 func TestUsageIngestContract(t *testing.T) {
@@ -619,5 +625,25 @@ func TestModelMetadataOnlyLockDoesNotProvideBilling(t *testing.T) {
 	}
 	if repo.lastSavedModel == nil || repo.lastSavedModel.BillingProvided == nil || *repo.lastSavedModel.BillingProvided {
 		t.Fatalf("BillingProvided = %+v", repo.lastSavedModel)
+	}
+}
+
+func TestUsageRequestListAcceptsRepeatedFilters(t *testing.T) {
+	_, repo, cfg, cookie := testAPI(t)
+	h := NewRouterWithUsage(cfg, repo, metrics.New())
+	upstreamA, upstreamB := uuid.NewString(), uuid.NewString()
+	w := request(h, cfg, cookie, "GET", "/api/requests?model=a&model=b&upstream="+upstreamA+"&upstream="+upstreamB+"&status=200&status=503", "")
+	if w.Code != 200 {
+		t.Fatalf("request list: %d %s", w.Code, w.Body.String())
+	}
+	q := repo.requestFilter
+	if len(q.Models) != 2 || q.Models[0] != "a" || q.Models[1] != "b" {
+		t.Fatalf("models = %#v", q.Models)
+	}
+	if len(q.Upstreams) != 2 || q.Upstreams[0] != upstreamA || q.Upstreams[1] != upstreamB {
+		t.Fatalf("upstreams = %#v", q.Upstreams)
+	}
+	if len(q.Statuses) != 2 || q.Statuses[0] != 200 || q.Statuses[1] != 503 {
+		t.Fatalf("statuses = %#v", q.Statuses)
 	}
 }

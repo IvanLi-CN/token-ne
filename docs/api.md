@@ -124,7 +124,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 上游写入接受可选 `egress_proxy_id`，为空表示直连。绑定上游的请求、目录同步和测试都经该出站代理发送；代理不可用时上游没有候选，禁止回退直连或其他出站代理。
 - 仍被上游引用的出站代理不能删除，返回 `409`；禁用出站代理不解除绑定，但绑定上游没有候选。删除出站代理不重写历史用量中的 `egress_proxy_id`。
 - 创建或改名时名称重复返回 `409`；手工出站代理的规范化身份重复返回 `409 egress_profile_duplicate`。首次启用或绑定时分配端口；端口范围耗尽返回 `409 egress_port_exhausted`，且不得留下半启用出站代理。从未启用或绑定过、从未分配端口的出站代理 `inbound_port` 为 `null`；端口一旦分配，停用或解绑后仍保留，只有删除或绑定失败补偿释放才释放。这是 `inbound_port` 由必填整数变为可空、并新增必填来源/运行态字段的破坏性 API 变更；`openapi.yaml` 的 `info.version` 已由 `2.0.0` 提升为 `3.0.0`。
-- 启用出站代理前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。出站代理运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一写入者。
+- 启用出站代理前控制面必须确认目标实例已加入 `egress` 网络；未加入时返回 `409` 并拒绝启用。出站代理运行态由控制面对账 Xray 得到，控制面是 Xray 的唯一常规写入者；API 无认证，`egress` 内任何容器都可调用。
 
 ## 代理订阅与批量导入 API
 
@@ -155,7 +155,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 用量事实同时保留可选 `prompt_cache_key`，用于实时会话聚合与会话亲和键；显式 `prompt_cache_key`/`sticky_key` 缺失时回退请求头 `x-session-id`，去除首尾空白、空串归一化为 `null`、超长截断到 256 字符。它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
 - 用量事实保留可选 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；`affinity_upstream_id` 是首次尝试的绑定目标，不是终态上游。字段全空表示功能开启时无亲和键、请求端点不参与亲和（images/embeddings）或旧核心事件；功能关闭时 chat/responses 为 `disabled`。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 非空时费用模型归属只认它，只有缺失时才使用 `requested_model`；即使 `resolved_model` 已不在当前配置中，只要保留的价格时间轴覆盖该时刻就按它计价；没有覆盖该时刻的价格区段时费用为 `null` 并告警，不得因此丢弃事件。价格时间轴与重算见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
-- `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID。请求列表与详情返回 `request_count`：网关事件为 1，导入的小时 rollup 桶为其代表的请求数；Web 仅对 `rollup:` 小时桶标注“小时汇总桶”，逐条导入行显示普通计数。
+- `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID；`model`、`upstream`、`status` 可重复传递，同一字段内为 OR，不同字段为 AND。请求列表与详情返回 `request_count`：网关事件为 1，导入的小时 rollup 桶为其代表的请求数；Web 仅对 `rollup:` 小时桶标注“小时汇总桶”，逐条导入行显示普通计数。
+- `GET /api/requests/{request_id}` 还返回 `error_message` 与上游结构化错误字段 `upstream_error_code`、`upstream_error_type`、`upstream_error_message`；后者分别截断到 128、128、1024 个字符，只保存上游 `error` 对象，不保存原始响应体。旧 Core、导入历史和非结构化失败为 `null`。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
 - 价格按 `occurred_at` 的时间轴区段选择；保存价格不直接改写历史费用，历史费用由异步重算任务按修订与费用比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，接口与批次契约见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
 

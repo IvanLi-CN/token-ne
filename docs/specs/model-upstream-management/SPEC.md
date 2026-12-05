@@ -94,7 +94,8 @@
 
 - The system MUST attribute each usage event to the requested name, resolved global model, selected upstream model name, upstream, and applied price revision when those values exist.
 - Inputs: a routed request and its terminal usage event.
-- Outputs: an immutable event fact that preserves routing and pricing context without storing request or response bodies.
+- Outputs: an event fact that preserves routing and pricing context without storing request or response bodies; an administrator MAY correct the current model attribution through [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md), which preserves the original values in a durable correction audit.
+- Supersession: the “immutable event fact” clause is amended only for audited model attribution corrections; a correction rewrites `resolved_model`, `cost_usd`, and `price_revision_id` per [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md), while `requested_model`, `upstream_model`, token counters, time, upstream, source, and every other usage fact remain immutable.
 - covers: `../../prd.md#fr-22-模型管理与用量归因`
 
 ### REQ-MUM-010
@@ -157,7 +158,7 @@
 
 - Method: price synchronization and usage-ingestion tests covering scope precedence, manual locks, exact versus normalized matches, missing quotes, partial and repeated apply, atomic apply, and price revision plus price timeline version attribution.
 - covers: `REQ-MUM-007`, `REQ-MUM-008`, `REQ-MUM-009`
-- Pass condition: exact safe matches are batch-applicable. `OpenAI/GPT_4o` matches `gpt-4o` under `normalized`, while `gpt-4o` does not match `gpt-4o-mini`. Normalized or conflicting quotes cannot apply before per-quote review; quotes cannot apply if their target revision or price timeline version changed since generation (including a `null` baseline whose target now exists, a timeline-version-only change without a current-revision change, and a gap baseline whose current segment has gained a price); a quote generated during a gap still applies when the current segment remains a gap; and locked overrides require separate confirmation. Two applies of one run append their revision IDs instead of overwriting the earlier batch. Any non-null current-price compatibility pointer must reference a revision for the same model and upstream scope. Each successful phase-two event retains requested model, resolved global model, upstream model, upstream ID, and the exact price revision used; only a null `resolved_model` uses `requested_model`, a non-null `resolved_model` is never replaced, and a missing segment yields a null cost with a warning without dropping the event. Missing quotes preserve configured prices; quote application itself does not rewrite existing event costs, while the enqueued recalculation follows the price-timeline spec.
+- Pass condition: exact safe matches are batch-applicable. `OpenAI/GPT_4o` matches `gpt-4o` under `normalized`, while `gpt-4o` does not match `gpt-4o-mini`. Normalized or conflicting quotes cannot apply before per-quote review; quotes cannot apply if their target revision or price timeline version changed since generation (including a `null` baseline whose target now exists, a timeline-version-only change without a current-revision change, and a gap baseline whose current segment has gained a price); a quote generated during a gap still applies when the current segment remains a gap; and locked overrides require separate confirmation. Two applies of one run append their revision IDs instead of overwriting the earlier batch. Any non-null current-price compatibility pointer must reference a revision for the same model and upstream scope. Each successful phase-two event retains requested model, resolved global model, upstream model, upstream ID, and the price revision used at ingestion; only a null `resolved_model` uses `requested_model`; a non-null `resolved_model` is never replaced except through the audited model attribution correction path, which may rewrite `resolved_model`, `cost_usd`, and `price_revision_id` while preserving the original values in the correction batch; and a missing segment yields a null cost with a warning without dropping the event. Missing quotes preserve configured prices; quote application itself does not rewrite existing event costs, while the enqueued recalculation follows the price-timeline spec.
 
 ### VER-MUM-004
 
@@ -207,6 +208,7 @@
 - [ADR 0015：目录同步标记与模型接受、删除分离](../../adr/0015-catalog-sync-mark-vs-model-acceptance.md)
 - [ADR 0017：上游模型绑定取代名称覆盖名](../../adr/0017-upstream-model-bindings.md)
 - [ADR 0018：路由按作用域覆盖，顺序即语义](../../adr/0018-scoped-route-order.md)
+- [ADR 0035：模型归属更正原地改写事件并保留单表审计](../../adr/0035-audited-model-attribution-correction.md)
 
 ## Visual Evidence
 

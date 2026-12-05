@@ -111,6 +111,10 @@ func (f *fakeStore) PruneAudit(context.Context, time.Time, int) (int64, error) {
 	return value, nil
 }
 
+func (f *fakeStore) BusinessTimezone(context.Context) (string, bool, error) {
+	return "", false, nil
+}
+
 func (f *fakeStore) next(values []int64, index int) int64 {
 	if index >= len(values) {
 		return 0

@@ -42,6 +42,12 @@ pub struct UsageEvent {
     pub error_class: Option<String>,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_error_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_error_message: Option<String>,
     pub attempt_count: u32,
     pub request_bytes: u64,
     #[serde(default)]
@@ -172,6 +178,12 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         error_class: f.error_class.as_ref().map(|e| e.as_str().into()),
         error_code: f.error_code.as_deref().map(|s| bounded(s, 128)),
         error_message: f.error_message.as_deref().map(|s| bounded(s, 1024)),
+        upstream_error_code: f.upstream_error_code.as_deref().map(|s| bounded(s, 128)),
+        upstream_error_type: f.upstream_error_type.as_deref().map(|s| bounded(s, 128)),
+        upstream_error_message: f
+            .upstream_error_message
+            .as_deref()
+            .map(|s| bounded(s, 1024)),
         attempt_count: f.attempts,
         request_bytes: f.request_bytes as u64,
         request_bytes_downstream: Some(f.request_bytes as u64),

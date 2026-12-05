@@ -39,7 +39,15 @@ func (h *Hub) buildTimeseries(ctx context.Context, p TimeseriesParams) (any, err
 	if !from.Before(to) || to.Sub(from) > 31*24*time.Hour {
 		return nil, errInvalidTimeseries
 	}
-	points, err := h.q.LiveTimeseries(ctx, store.UsageRange{From: from, To: to}, p.Interval)
+	span := store.UsageRange{From: from, To: to}
+	if p.Interval == "1d" {
+		zone, _, zoneErr := h.opts.Zone(ctx)
+		if zoneErr != nil {
+			return nil, zoneErr
+		}
+		span.Timezone = zone
+	}
+	points, err := h.q.LiveTimeseries(ctx, span, p.Interval)
 	if err != nil {
 		return nil, err
 	}

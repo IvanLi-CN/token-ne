@@ -13,6 +13,7 @@ import {
 } from "../../components/primitives";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
+import { useBusinessTimezone } from "../../lib/timezone";
 import { DangerAction, errorMessage } from "../models/management";
 import { cronLabel } from "../schedule/cron";
 import { type ProxySubscription, proxySubscriptionsApi } from "./api";
@@ -232,6 +233,7 @@ function SubscriptionURL({ subscription }: { subscription: ProxySubscription }) 
 }
 
 export function SubscriptionSection() {
+  const { zone } = useBusinessTimezone();
   const client = useQueryClient();
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string>();
@@ -363,7 +365,7 @@ export function SubscriptionSection() {
                       <td>
                         <SubscriptionURL subscription={subscription} />
                       </td>
-                      <td>{cronLabel(subscription.cron_expression)}</td>
+                      <td>{cronLabel(subscription.cron_expression, zone)}</td>
                       <td>
                         <Switch
                           checked={subscription.enabled}

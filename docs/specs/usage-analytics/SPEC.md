@@ -104,6 +104,7 @@
 ### REQ-STAT-013
 
 - 分析页 MUST 呈现：区间摘要与环比、token 构成与缓存占比、模型排名与单位成本、成功失败计数、来源对比。
+- 模型排名 MUST 按 `coalesce(resolved_model, requested_model)` 分组；`resolved_model` 为空的导入行按 `requested_model` 分组，避免导入历史合并为单一未知模型；历史归属更正见 [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md)。
 - covers: `../../prd.md#fr-12-管理-web`
 
 ### REQ-STAT-014
@@ -116,6 +117,12 @@
 
 - 同一指标在总览、分析页与请求详情三处 MUST 口径一致。
 - covers: `../../prd.md#fr-9-用量与延迟核算`
+
+### REQ-STAT-016
+
+- `interval=1d` 的时间序列 MUST 按部署业务时区的本地日界分桶；DST 日可以为 23 或 25 小时。
+- `5m` 与 `1h` MUST 保持 UTC 对齐，它们表达滚动窗口，不随业务时区改变相位。
+- covers: `../../adr/0036-business-timezone.md`
 
 ## Verification
 
@@ -181,7 +188,7 @@
 
 ### VER-STAT-013
 
-- 断言五个面板在给定夹具下都有可读数值，与源数据手工核算一致。
+- 断言五个面板在给定夹具下都有可读数值，与源数据手工核算一致；模型排名夹具包含 `requested_model` 与 `resolved_model` 不同的一行，以及一条 `resolved_model` 为空的导入行，二者分别按系统模型和请求模型呈现，不合并为 `unknown`。
 - covers: `REQ-STAT-013`
 
 ### VER-STAT-014
@@ -194,9 +201,17 @@
 - 同一区间下取三处数值，断言相等。
 - covers: `REQ-STAT-015`
 
+### VER-STAT-016
+
+- 断言 `interval=1d` 的桶起点等于业务时区的本地午夜，且 `5m`/`1h` 的桶仍落在 UTC 网格。
+- covers: `REQ-STAT-016`
+
+
 ## Related ADRs
 
 - [ADR 0019](../../adr/0019-token-dimensions-stored-not-derived.md)
+- [ADR 0035：模型归属更正原地改写事件并保留单表审计](../../adr/0035-audited-model-attribution-correction.md)
+- [ADR 0036：业务时区——KPI 日界、计划任务与进程时区](../../adr/0036-business-timezone.md)
 
 ## Visual Evidence
 

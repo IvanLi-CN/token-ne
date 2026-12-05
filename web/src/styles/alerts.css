@@ -84,6 +84,69 @@
   color: var(--muted);
   font-size: 14px;
 }
+.search-select {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: text;
+}
+.search-select:has(.search-select-input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.search-select[data-disabled] {
+  cursor: not-allowed;
+}
+.search-select-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 10px 38px 10px 12px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--fg);
+  outline: none;
+}
+.search-select-input::placeholder {
+  color: var(--muted);
+}
+.search-select-input:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.search-select-chevron {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.search-select-chevron:hover,
+.search-select-chevron[data-hovered] {
+  background: var(--surface-raised);
+  color: var(--fg);
+}
+.search-select-chevron:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
 .upstream-chip {
   display: inline-flex;
   align-items: center;
@@ -185,13 +248,23 @@
 }
 .multi-select-content {
   z-index: 120;
-  width: var(--radix-popover-trigger-width);
   max-height: 19rem;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
   box-shadow: var(--shadow-popover, 0 18px 40px color-mix(in srgb, var(--fg) 16%, transparent));
+}
+/* The two popover implementations expose the trigger width under different
+   custom properties; each layer sets its own width from the one it has. */
+.multi-select-popover {
+  width: var(--radix-popover-trigger-width);
+}
+.search-select-popover {
+  width: var(--trigger-width);
+}
+.request-filter-menu {
+  min-width: 18rem;
 }
 .multi-select-search-wrap {
   display: flex;
@@ -257,6 +330,16 @@
   padding: 10px 8px;
   color: var(--muted);
   font-size: 13px;
+}
+.multi-select-option[data-focused] {
+  background: var(--surface-raised);
+  outline: none;
+}
+.search-select-option .multi-select-option-check {
+  visibility: hidden;
+}
+.search-select-option[data-selected] .multi-select-option-check {
+  visibility: visible;
 }
 @media (prefers-reduced-motion: reduce) {
   .multi-select-chip-remove {

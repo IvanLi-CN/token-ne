@@ -32,6 +32,14 @@ _Avoid_: Account mapping, user sync
 由管理员在控制面 Web 中修改、持久化并立即生效的运行时配置；与环境变量提供的部署默认值相区分。
 _Avoid_: Environment config, config file
 
+**Business timezone** (业务时区):
+部署级唯一、决定 **KPI day boundary** 与计划任务挂钟时间的 IANA 地区；与 `TZ` 提供的进程时区相区分。
+_Avoid_: User timezone, server timezone, local time
+
+**KPI day boundary** (KPI 日界):
+业务时区的本地 00:00；**Live view** 的今日与昨日窗口按该边界切分，滚动 24 小时不使用该边界。
+_Avoid_: UTC day, 浏览器午夜
+
 **Feature** (功能):
 一个产品能力，有代码实现、稳定 key 和生命周期（`standard` 或 `experimental`）；不是开发阶段、部署阶段、API 兼容模式或流量比例。
 _Avoid_: Phase switch, release gate, migration flag
@@ -324,9 +332,17 @@ _Avoid_: Chunk log, batch status, price segment
 用于选择价格时间轴的模型：`resolved_model` 非空时只认它，否则使用 `requested_model`；非空解析模型不再回退到请求模型。
 _Avoid_: Priced model, effective model, requested model
 
+**Model attribution** (模型归属):
+一条用量事件当前计入计费与统计的 **System model**；通常等于路由解析得到的 **Resolved model**，没有解析模型时回退到请求名；经 **Model attribution correction** 后为更正后的系统模型。
+_Avoid_: Usage attribution, billing model
+
+**Model attribution correction** (模型归属更正):
+管理员对历史用量记录发起的一次有审计、可整批撤销的 **Model attribution** 更正；只改事件当前归属与费用，不改模型配置、绑定、路由规则或原始请求名。
+_Avoid_: Usage attribution correction, model correction, model binding correction, rebinding
+
 **Imported usage bucket** (导入用量桶):
-由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。
-_Avoid_: Usage bucket, rollup table, per-call record
+由外部小时汇总导入的一条 `usage_events` 行，代表一个 `(小时, 来源)` 桶的多次请求；桶级计数在 `request_count`、`success_count`、`failure_count`，不提供单请求明细。Web 在请求列表中标注为“小时汇总桶”。
+_Avoid_: Usage bucket, rollup table, per-call record, Rollup bucket
 
 **Capabilities revision**:
 每个上游绑定集合的单调递增版本；目录导入、绑定和全量绑定替换都递增它，更新请求必须携带读到的版本，过期返回 `409`。
@@ -559,6 +575,24 @@ _Avoid_: Archive, delete, soft delete
 **Immutable price history** (不可变价格历史):
 由 **Price revision**、**Price timeline**、**Price timeline version** 和 **Price segment** 组成的只追加、不可删除集合；**Price profile** 的当前覆盖缓存不属于该历史。
 _Avoid_: Price version history, price cache, editable history
+
+### 请求观测
+
+**Request detail** (请求详情):
+单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
+_Avoid_: Request page, trace view
+
+**Gateway error classification** (网关错误分类):
+**Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于上游原始错误。
+_Avoid_: Upstream error, raw error
+
+**Upstream error detail** (上游错误详情):
+上游响应中结构化 `error` 对象的 `code`、`type` 与截断后的 `message`；用于解释网关错误分类背后的上游原因，不包含原始响应体。
+_Avoid_: Upstream body, raw upstream error
+
+**Request detail deep link** (请求详情深链):
+`/requests?request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。
+_Avoid_: Request permalink, share link
 
 ### HUB Companion
 

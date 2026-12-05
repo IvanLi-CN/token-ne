@@ -8,8 +8,10 @@ export type RequestSummary = {
   occurred_at: string;
   endpoint?: string | null;
   requested_model?: string | null;
+  resolved_model?: string | null;
   upstream_model?: string | null;
   upstream_id?: string | null;
+  upstream_name?: string | null;
   downstream_key_id?: string | null;
   downstream_key_name?: string | null;
   source?: string | null;
@@ -39,6 +41,10 @@ export type RequestSummary = {
 export type RequestDetail = RequestSummary & {
   error_class?: string | null;
   error_code?: string | null;
+  error_message?: string | null;
+  upstream_error_code?: string | null;
+  upstream_error_type?: string | null;
+  upstream_error_message?: string | null;
   input_tokens?: number | null;
   cache_write_tokens?: number | null;
   audio_input_tokens?: number | null;
@@ -71,7 +77,11 @@ export type RequestDetail = RequestSummary & {
   response_compression_mode?: string | null;
   status_rewritten_from?: number | null;
 };
-export type RequestFilters = Window & { model?: string; upstream?: string; status?: string };
+export type RequestFilters = Window & {
+  model?: string[];
+  upstream?: string[];
+  status?: string[];
+};
 
 export const requestsApi = {
   list: async (
@@ -80,7 +90,12 @@ export const requestsApi = {
     signal: AbortSignal,
     limit = 50,
   ) => {
-    const params = new URLSearchParams({ ...filters, limit: String(limit) });
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (filters.from) params.set("from", filters.from);
+    if (filters.to) params.set("to", filters.to);
+    for (const value of filters.model ?? []) params.append("model", value);
+    for (const value of filters.upstream ?? []) params.append("upstream", value);
+    for (const value of filters.status ?? []) params.append("status", value);
     if (cursor) params.set("cursor", cursor);
     const result = await apiRequest<ListResponse<RequestSummary>>(`/requests?${params}`, {
       signal,

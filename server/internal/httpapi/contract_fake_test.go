@@ -30,6 +30,7 @@ type fakeRepo struct {
 	lastSavedModel    *store.Model
 	ingestFn          func(context.Context, usage.Batch) (usage.Result, error)
 	requests          []store.RequestSummary
+	requestFilter     store.RequestFilter
 	overview          store.UsageOverview
 	points            []store.UsagePoint
 	groups            []store.UsageGroup
@@ -38,12 +39,28 @@ type fakeRepo struct {
 	queryErr          error
 	injection         *bool
 	compression       *store.RequestCompressionDefaults
+	businessTimezone  string
 	featureStates     map[string]store.FeatureState
 	coreFeatures      map[string]bool
 	purgeErr          error
 }
 
 func (f *fakeRepo) Ping(context.Context) error { return f.pingErr }
+
+func (f *fakeRepo) BusinessTimezone(context.Context) (string, bool, error) {
+	if f.businessTimezone == "" {
+		return "", false, nil
+	}
+	return f.businessTimezone, true, nil
+}
+
+func (f *fakeRepo) SetBusinessTimezone(_ context.Context, name string, a store.Audit) error {
+	f.businessTimezone = name
+	a.Created = time.Now().UTC()
+	f.audits = append(f.audits, a)
+	return nil
+}
+
 func (f *fakeRepo) StreamUsageInjection(context.Context) (bool, error) {
 	if f.injection == nil {
 		return false, store.ErrNotFound
@@ -145,6 +162,7 @@ func (f *fakeRepo) UsageSources(context.Context) ([]store.UsageSource, error) {
 	return append([]store.UsageSource{}, f.sources...), f.queryErr
 }
 func (f *fakeRepo) UsageRequests(_ context.Context, q store.RequestFilter) ([]store.RequestSummary, error) {
+	f.requestFilter = q
 	if f.queryErr != nil {
 		return nil, f.queryErr
 	}

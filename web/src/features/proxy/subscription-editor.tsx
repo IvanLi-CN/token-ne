@@ -16,6 +16,7 @@ import {
 import { Tooltip } from "../../components/tooltip";
 import { formatTime } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
+import { useBusinessTimezone } from "../../lib/timezone";
 import { errorMessage, Field } from "../models/management";
 import { cronLabel } from "../schedule/cron";
 import { type EgressProxy, egressApi } from "../upstreams/api";
@@ -166,6 +167,7 @@ function SubscriptionForm({
   subscription: ProxySubscription | null;
   initialURL?: string;
 }) {
+  const { zone } = useBusinessTimezone();
   const navigate = useNavigate();
   const client = useQueryClient();
   const [name, setName] = useState(subscription?.name ?? "");
@@ -374,8 +376,8 @@ function SubscriptionForm({
               </div>
               {subscription && (
                 <p className="muted text-xs">
-                  当前全局刷新频率：{cronLabel(subscription.cron_expression)}；由所有订阅共享，请在{" "}
-                  <Link to="/system/tasks">计划任务</Link> 中调整。
+                  当前全局刷新频率：{cronLabel(subscription.cron_expression, zone)}
+                  ；由所有订阅共享，请在 <Link to="/system/tasks">计划任务</Link> 中调整。
                 </p>
               )}
             </div>

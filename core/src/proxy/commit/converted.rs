@@ -35,7 +35,8 @@ impl ConvertedState {
                     observation.semantic();
                 }
                 if scan.error {
-                    observation.fail(ErrorClass::UpstreamStreamError);
+                    observation
+                        .fail_with_upstream(ErrorClass::UpstreamStreamError, scan.error_detail);
                 }
                 observation.facts.usage = scanner.usage;
                 observation.facts.stream_events_seen |= scanner.saw_data;
