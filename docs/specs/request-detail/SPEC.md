@@ -73,6 +73,8 @@
 
 - 请求列表 MUST 提供每页 50、100、200、500、1000 条，默认 50；切换每页数量 MUST 重置游标和已选记录。
 - 有已选记录时 MUST 在视口底部居中显示悬浮批量操作面板，提供更正与清除动作；无选择时 MUST NOT 占位。
+- 请求列表 MUST 支持指针拖动连续选择；触摸拖动 MUST 仅从选择列启动，避免与纵向滚动冲突。
+- 与页面标题重复的表格 caption MUST 视觉隐藏并保留可访问名称，不占列表布局。
 - 超过一屏的请求列表 MUST 使用行级虚拟滚动，只渲染可视窗口与 overscan；表头 MUST 保持可见，行选择与详情操作 MUST 保持可用。
 - `GET /api/requests` 的 `limit` MUST 接受 1–1000；其他游标列表的既有上限 MUST 保持不变。
 - 分页状态 MUST NOT 写入 URL。
@@ -117,7 +119,7 @@
 
 ### VER-RD-007
 
-- Method: Web 测试选择 1000 条并检查请求 URL；DataTable 测试渲染 1000 行并检查窗口化与 `aria-rowcount`；服务端验证 1000 接受、1001 拒绝。
+- Method: Web 测试选择 1000 条并检查请求 URL；DataTable 测试渲染 1000 行并检查窗口化、`aria-rowcount` 与指针选择；服务端验证 1000 接受、1001 拒绝。
 - covers: `REQ-RD-007`
 - Pass condition: 请求 `limit=1000` 生效；长表只渲染可视窗口；其他列表上限不变。
 

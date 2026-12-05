@@ -1,6 +1,13 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: wide tables are keyboard-scrollable.
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ComponentPropsWithoutRef, Fragment, type ReactNode, useEffect, useRef } from "react";
+import {
+  type ComponentPropsWithoutRef,
+  Fragment,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+} from "react";
 import { Button, EmptyState, ErrorState } from "./primitives";
 
 export interface Column<T> {
@@ -251,6 +258,53 @@ export function DataTable<T>({
           return row ? [{ row, index: item.index }] : [];
         })
     : rows.map((row, index) => ({ row, index }));
+  function beginRowDrag(event: ReactPointerEvent<HTMLTableRowElement>, index: number) {
+    if (!selection) return;
+    const row = rows[index];
+    if (!row || !(selection.selectable?.(row) ?? true)) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const selectCell = Boolean(target?.closest("[data-select-cell]"));
+    if (!selectCell) {
+      if (event.pointerType === "touch") return;
+      if (target?.closest("button,a,input,select,textarea,label,[role='button']")) return;
+    }
+    event.preventDefault();
+    if (selectCell) {
+      const checkbox = target?.closest("input");
+      if (checkbox instanceof HTMLInputElement) checkbox.focus();
+    }
+    const key = rowKey(row);
+    const value = !selection.selected.has(key);
+    const applied = new Set<string>([key]);
+    selection.onToggle(key, value);
+    const applyAt = (clientX: number, clientY: number) => {
+      const element = document.elementFromPoint(clientX, clientY);
+      const tr = element?.closest<HTMLTableRowElement>("tr[data-row-index]");
+      if (!tr) return;
+      const currentIndex = Number(tr.dataset.rowIndex);
+      if (!Number.isInteger(currentIndex)) return;
+      const current = rows[currentIndex];
+      if (!current || !(selection.selectable?.(current) ?? true)) return;
+      const currentKey = rowKey(current);
+      if (applied.has(currentKey)) return;
+      applied.add(currentKey);
+      selection.onToggle(currentKey, value);
+    };
+    const move = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== event.pointerId) return;
+      moveEvent.preventDefault();
+      applyAt(moveEvent.clientX, moveEvent.clientY);
+    };
+    const end = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId !== event.pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
   if (loading && !rows.length)
     return <TableSkeleton caption={caption} columns={columns} extraColumns={selection ? 1 : 0} />;
   if (error && !rows.length) return <ErrorState message={error} onRetry={onRetry} />;
@@ -307,36 +361,47 @@ export function DataTable<T>({
                 <td colSpan={columns.length + (selection ? 1 : 0)} style={{ height: virtualTop }} />
               </tr>
             )}
-            {bodyRows.map(({ row, index }) => (
-              <Fragment key={rowKey(row)}>
-                <tr {...rowAttrs?.(row)} aria-rowindex={virtual ? index + 2 : undefined}>
-                  {selection && (
-                    <td>
-                      <RowSelectCheckbox row={row} rowKey={rowKey} selection={selection} />
-                    </td>
-                  )}
-                  {columns.map((column) => (
-                    <td
-                      key={column.key}
-                      style={
-                        column.width || column.minWidth
-                          ? { width: column.width, minWidth: column.minWidth }
-                          : undefined
-                      }
-                    >
-                      {column.cell(row)}
-                    </td>
-                  ))}
-                </tr>
-                {rowExpansion?.isExpanded(row) && (
-                  <tr className="table-expanded-row">
-                    <td colSpan={columns.length + (selection ? 1 : 0)}>
-                      {rowExpansion.render(row)}
-                    </td>
+            {bodyRows.map(({ row, index }) => {
+              const attrs = rowAttrs?.(row);
+              return (
+                <Fragment key={rowKey(row)}>
+                  <tr
+                    {...attrs}
+                    data-row-index={index}
+                    aria-rowindex={virtual ? index + 2 : undefined}
+                    onPointerDown={(event) => {
+                      attrs?.onPointerDown?.(event);
+                      if (!event.defaultPrevented) beginRowDrag(event, index);
+                    }}
+                  >
+                    {selection && (
+                      <td className="table-select-cell" data-select-cell>
+                        <RowSelectCheckbox row={row} rowKey={rowKey} selection={selection} />
+                      </td>
+                    )}
+                    {columns.map((column) => (
+                      <td
+                        key={column.key}
+                        style={
+                          column.width || column.minWidth
+                            ? { width: column.width, minWidth: column.minWidth }
+                            : undefined
+                        }
+                      >
+                        {column.cell(row)}
+                      </td>
+                    ))}
                   </tr>
-                )}
-              </Fragment>
-            ))}
+                  {rowExpansion?.isExpanded(row) && (
+                    <tr className="table-expanded-row">
+                      <td colSpan={columns.length + (selection ? 1 : 0)}>
+                        {rowExpansion.render(row)}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
             {virtual && virtualBottom > 0 && (
               <tr className="table-virtual-spacer">
                 <td

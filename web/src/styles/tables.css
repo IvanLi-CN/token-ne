@@ -85,6 +85,10 @@
   border: 0;
   background: transparent;
 }
+.table-select-cell {
+  touch-action: none;
+  cursor: cell;
+}
 table {
   width: 100%;
   border-collapse: collapse;

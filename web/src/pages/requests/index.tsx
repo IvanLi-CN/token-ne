@@ -293,6 +293,7 @@ export default function RequestsPage() {
           <ManagementTable
             key={`${pageSize}:${cursor ?? "first"}:${rows[0]?.event_id ?? "empty"}`}
             caption={`请求列表 · 第 ${cursors.length} 页`}
+            captionHidden
             rowLabel={(row) => `请求 ${row.request_id}`}
             dense
             stickyLastColumn
