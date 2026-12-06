@@ -208,17 +208,30 @@ fn retry_at(
 /// `error` object. The rewrite path never inspected the body before, so the
 /// upstream detail was always empty for rewritten failures. Returns `None`
 /// without consuming more than the configured inspection limit.
+/// What reading an upstream error body produced: the structured detail, when
+/// the body parsed, and the wire and decoded sizes either way.
+pub(super) struct UpstreamErrorRead {
+    pub detail: Option<crate::proxy::commit::UpstreamErrorDetail>,
+    pub wire_bytes: u64,
+    pub decoded_bytes: u64,
+}
+
+/// Reads the upstream error body once, before the rewritten response replaces
+/// it. The sizes are reported even when the body does not parse, because the
+/// transfer view describes what was transferred, not what parsed.
 async fn read_upstream_error(
     upstream: &mut UpstreamResponse,
     limit: usize,
-) -> Option<crate::proxy::commit::UpstreamErrorDetail> {
+) -> Option<UpstreamErrorRead> {
     let encoding = parse_content_encoding(&upstream.headers).ok()?;
     let mut raw = Vec::new();
+    let mut overflowed = false;
     loop {
         match upstream.body.next().await {
             Ok(Some(bytes)) => {
                 if raw.len() + bytes.len() > limit {
-                    return None;
+                    overflowed = true;
+                    break;
                 }
                 raw.extend_from_slice(&bytes);
             }
@@ -226,9 +239,26 @@ async fn read_upstream_error(
             Err(_) => return None,
         }
     }
-    let decoded = decode_bytes(&raw, encoding, limit).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
-    crate::proxy::sse::upstream_error_detail(Some(&value))
+    let read = UpstreamErrorRead {
+        detail: None,
+        wire_bytes: raw.len() as u64,
+        decoded_bytes: decode_bytes(&raw, encoding, limit)
+            .map(|decoded| decoded.len() as u64)
+            .unwrap_or(0),
+    };
+    if overflowed {
+        return Some(read);
+    }
+    let Ok(decoded) = decode_bytes(&raw, encoding, limit) else {
+        return Some(read);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&decoded) else {
+        return Some(read);
+    };
+    Some(UpstreamErrorRead {
+        detail: crate::proxy::sse::upstream_error_detail(Some(&value)),
+        ..read
+    })
 }
 
 fn rewrite_rule<'a>(

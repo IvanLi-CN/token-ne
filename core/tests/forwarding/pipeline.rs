@@ -883,6 +883,52 @@ async fn rewritten_429_captures_upstream_error_detail() {
     assert_eq!(observed.4, Some(429));
 }
 
+// A normalized upstream error replaces the body the upstream sent, so this is
+// the last point its wire bytes exist. Without them the transfer view reports
+// 未记录 for a response that was in fact read, which is what a 4xx upstream
+// produced on 89% of a production week.
+#[tokio::test]
+async fn normalized_upstream_error_records_wire_bytes() {
+    let (target, _count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS; 3],
+        Some("0"),
+        r#"{"error":{"message":"slow down","type":"rate_limit_error","code":"gateway_concurrency_limit"}}"#,
+        "application/json",
+    )
+    .await;
+    type Observed = (Option<u64>, Option<u64>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let mut downstream = downstream(json!({"model":"gpt-5"}));
+    downstream
+        .headers_mut()
+        .remove("x-token-ne-no-status-rewrite");
+    let response = core_router(
+        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() =
+                    Some((facts.response_bytes_upstream, facts.response_bytes_decoded));
+            },
+        )),
+    )
+    .oneshot(downstream)
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert!(
+        observed.0.is_some_and(|bytes| bytes > 0),
+        "the upstream wire bytes of a normalized error must be recorded, got {:?}",
+        observed.0
+    );
+    assert!(
+        observed.1.is_some_and(|bytes| bytes > 0),
+        "the decoded size of a normalized error must be recorded, got {:?}",
+        observed.1
+    );
+}
+
 // REQ-RD-008: 401/403 map to a fixed 502 on the first attempt; the real
 // upstream status must still be recorded for the failure chain.
 #[tokio::test]

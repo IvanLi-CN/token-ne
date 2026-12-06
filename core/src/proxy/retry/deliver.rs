@@ -1,6 +1,9 @@
 //! Failure settlement and response commit.
 
-use super::{mark_affinity_retry, read_upstream_error, retry_at, setup::Session, terminal_failure};
+use super::{
+    mark_affinity_retry, parse_content_encoding, read_upstream_error, retry_at, setup::Session,
+    terminal_failure,
+};
 use crate::{
     config::ErrorClass,
     live::Phase,
@@ -75,15 +78,26 @@ impl<'a> Session<'a> {
             return AfterFailure::Retry;
         }
         // The rewritten response is synthesized, so this is the last chance to
-        // read the upstream body for its structured error object.
+        // read the upstream body for its structured error object and for the
+        // sizes it transferred: no response body stream remains afterwards, and
+        // the transfer view would otherwise report 未记录 for a response that
+        // was in fact read.
         if let Some(received) = upstream.as_mut()
-            && let Some(detail) = read_upstream_error(
+            && let Some(read) = read_upstream_error(
                 received,
                 self.config.limits.nonstream_inspect_bytes as usize,
             )
             .await
         {
-            observation.set_upstream_error(Some(detail));
+            if read.detail.is_some() {
+                observation.set_upstream_error(read.detail);
+            }
+            observation.facts.response_bytes_upstream = Some(read.wire_bytes);
+            observation.facts.response_bytes_decoded = Some(read.decoded_bytes);
+            observation.facts.response_content_encoding_upstream =
+                parse_content_encoding(&received.headers)
+                    .ok()
+                    .map(|encoding| encoding.as_str().to_owned());
         }
         if let Some(response) = terminal_failure(
             failure,
