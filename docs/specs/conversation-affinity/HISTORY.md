@@ -5,8 +5,10 @@
 ## Lifecycle / Compatibility
 
 - 新增主题，`Lifecycle=active`。
+- 2026-12-06：Live 可见性扩展：有效亲和目标、切换瞬态、每模型 chip、原始 key 详情 URL 与上游亲和计数；5 分钟工作集口径不变。
+- 2026-12-06：深链与隐私协调：详情页与管理 API 直接使用 `(downstream_key_id, prompt_cache_key)` 寻址，不引入指纹、注册表或映射表；新增会话时窗索引；新增 `usage_events.affinity_previous_upstream_id` 记录故障接管旧目标。URL 携带原始 key 是接受的取舍，以访问日志脱敏与 `Referrer-Policy: no-referrer` 缓解。
 - 主版本兼容：配置快照只新增可缺省字段，不改变 `config_schema_version`；旧 core 忽略新字段，新 core 在能力缺失时回退原有稳定候选顺序。
-- 数据兼容：新增四张亲和表（含 observe 幂等表）与 `usage_events` 四个可空列；不迁移历史用量为绑定，不回填旧请求。
+- 数据兼容：新增四张亲和表（含 observe 幂等表）与 `usage_events` 可空亲和列；不迁移历史用量为绑定，不回填旧请求。
 - 发布兼容：控制面只对声明 `conversation_affinity` 的实例下发 `true`；滚动升级期间允许新旧核心混跑。
 
 ## Replacements / Background
