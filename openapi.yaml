@@ -44,7 +44,8 @@ tags:
   - name: system-api-keys
     description: 系统 API Key（管理 API 的 scoped Bearer 凭据）
   - name: downstream
-    description: OpenAI 兼容下游接口
+    description: |
+      OpenAI 兼容下游接口。浏览器 BYOK 客户端可直接跨域调用：/v1 与 /v1/* 在认证前应答 OPTIONS 预检（204，允许 GET/POST/OPTIONS，回显 Access-Control-Request-Headers，Max-Age 600），所有响应附 Access-Control-Allow-Origin: * 与 Access-Control-Expose-Headers；下游只接受 Bearer Key，不使用 Cookie 或 credentials，管理 API 与内部接口不开放跨域。
 
 paths:
   /api/auth/login:
