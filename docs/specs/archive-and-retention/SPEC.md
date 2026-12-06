@@ -17,7 +17,7 @@
 - **Recycle bin**（回收站）：已 **Archive** 实体的集合视图；第一版只覆盖 `upstreams`。
 - **Disable**（停用）：`enabled=false`，停止实体参与 live 行为；不是 **Archive** 或 **Retire**。
 - **Immutable price history**（不可变价格历史）：`price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments` 的只追加、不可删除集合。
-- Supersession: 这些价格表的档案键由 `../price-ledger-binding/SPEC.md` 从 `model_id` 改为 `ledger_id`；只追加、不可删除的语义不变。
+- Supersession: 这些价格表的档案键由 `../price-ledger-binding/SPEC.md` 从 `model_id` 改为 `ledger_id`；`model_prices` 降级为兼容缓存并在迁移后移除，只追加、不可删除的语义不变。
 - Columns: 可归档实体统一 `archived_at timestamptz`、`archived_by text`、`archive_reason text`；可退役实体统一 `retired_at timestamptz`、`retired_by text`、`retire_reason text`。原因字段可选，不参与唯一性、引用或恢复判断。
 - Interfaces: 对提供独立 HTTP 资源的实体，`DELETE /api/{entity}/{id}` 表示 Archive 或 Retire，`POST /api/{entity}/{id}/archive`、`/restore`、`/purge` 提供显式动作和 reason body；`upstream_models` 通过 upstream 编辑接口归档/revive，`admin_users` 通过 `api auth admin archive|restore|purge <username> --confirm <username> [--reason TEXT]` CLI。`GET /api/upstreams?state=active|archived|all`；`GET /api/upstreams/{id}?include_archived=true`；`/upstreams/trash` 页面。
 
@@ -93,7 +93,7 @@
 
 - `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments` MUST 只追加，MUST NOT 提供删除路径。
 - 数据库 MUST 把 `price_timeline_segments.price_revision_id`、`pricing_recalc_segments.price_revision_id`、`price_timeline_versions.timeline_id`、`price_timeline_segments (timeline_id, version)` 的 `on delete cascade` 改为 `restrict`，并安装 DELETE guard trigger。
-- `model_prices` 仍是当前覆盖缓存，MAY 硬删；删除 MUST 截断当前时间轴段但保留历史 revision/segment。
+- `model_prices` 是兼容缓存且迁移后移除；删除缓存行 MUST NOT 修改台账作用域时间轴。上游覆盖的增删改由台账作用域时间轴负责，并保留历史 revision/segment。
 - `usage_events.price_revision_id` MUST 以 `NOT VALID` 建立 FK，并在维护窗口 `VALIDATE`；验证前 MUST 监控悬空值。
 - 完整重算与摄入 MUST 继续从 timeline + revisions 读价；MUST NOT 依赖 `model_prices`。
 - Inputs: 价格编辑、覆盖删除、重算、摄入。

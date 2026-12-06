@@ -27,6 +27,7 @@
 - 新表：`price_quote_targets(quote_run_id, ledger_id, upstream_id nullable, quote_id)`；`price_sync_runs.quotes` 保留 JSONB 快照，但删除保护与审计读取 target 表；旧运行按迁移的 model → ledger 映射回填。
 - `pricing_recalc_batches` 记录 origin `ledger_id` / `upstream_id`；新表 `pricing_recalc_batch_ledgers(batch_id, ledger_id)` 记录批次涉及的全部台账，删除保护按它检查。`pricing_recalc_jobs` 增加 `ledger_id`、`binding_id`、`binding_effective_at`、`binding_next_effective_at`、`ledger_pricing_version`；job 只处理解析到该台账且落在绑定区间内的事件。
 - 台账 `pricing_version` 取代按模型的 `pricing_version` 作为重算取代依据；任一时间轴发布在同一事务递增台账版本并为全部绑定模型排队。`models.pricing_version` 迁移后废弃，不再被写入或读取。
+- `pricing_recalc_jobs.target_version`（`NOT NULL`）由 `ledger_pricing_version` 取代；迁移 MUST 删除或停用旧列，避免新 job 继续写入模型级目标版本。
 - `usage_events` 新增 `price_resolution_state`（`resolved` / `ledger_unresolved` / `unpriced_gap`），由摄取写入，供全量重算选择 `ledger_unresolved` 事件；不新增逐行台账 ID。
 - 迁移 MUST 按 model → ledger 映射回填 `price_quote_targets`、`pricing_recalc_batches.origin ledger_id`、`pricing_recalc_batch_ledgers` 与 `pricing_recalc_jobs.ledger_id`；无法映射的旧行在删除保护中按原 `model_id` join 检查。
 - 台账有历史引用时拒绝硬删，MAY 归档/软删除；不得删除仍被引用的 `price_revisions`、时间轴或绑定区间。

@@ -65,22 +65,22 @@
 
 ### REQ-PSN-005 — 确认界面与候选范围
 
-- The confirmation surface MUST list only **Price update candidates**: models whose **Catalog sync mark** is set, whose global model exists, whose profile is not locked or upstream-scoped, and whose current global price differs from the remote snapshot.
+- The confirmation surface MUST list only **Price update candidates**: mapped ledger scopes whose **Catalog sync mark** is set, whose bound global model exists, whose ledger is not locked, which are not upstream override scopes, and whose current global-scope price differs from the remote snapshot. A shared ledger MUST appear once, with its bound-model count, not once per model.
 - It MUST exclude upstream price overrides, locked profiles, models with no price change, and models whose snapshot price is missing or ambiguous. Locked models MAY be summarized as a non-selectable count.
 - The candidate list MUST show the current price and the proposed price, with a per-row selection column defaulting to selected.
-- The user MUST be able to deselect rows; unselected models MUST keep their current prices.
-- The system MUST NOT use fuzzy matching or similarity; candidate matching MUST use the **Catalog sync mark**'s source model ID and the existing normalization rules.
-- Inputs: remote snapshot, Catalog sync marks, global models, current prices.
-- Outputs: a default-all-selected candidate set and the user's final selection.
+- The user MUST be able to deselect rows; unselected scopes MUST keep their current prices.
+- The system MUST NOT use fuzzy or name matching; a candidate MUST be the ledger scope whose explicit `(source_id, source_model_id)` mapping equals the **Catalog sync mark**'s source row. Scopes without an explicit mapping are not candidates.
+- Inputs: remote snapshot, Catalog sync marks, price ledger source mappings, current scope prices.
+- Outputs: a default-all-selected candidate set of mapped ledger scopes and the user's final selection.
 
 ### REQ-PSN-006 — 手动批准与价格写入
 
 - Applying price updates MUST require an explicit user approval from the confirmation surface; no automatic path may apply prices.
 - The apply MUST reuse the existing price revision and price timeline path: it MUST insert a new revision at the application instant, preserve future and historical segments, and MUST NOT rewrite historical costs.
-- The apply MUST be atomic for the selected set. If any selected target's current revision or timeline version differs from the approval baseline, the whole batch MUST be rejected and the user MUST refresh the snapshot and candidates.
-- Applying an equal price MUST be a no-op for that model.
+- The apply MUST be atomic for the selected set. If any selected scope's current revision, timeline version, or explicit source mapping differs from the approval baseline, the whole batch MUST be rejected and the user MUST refresh the snapshot and candidates.
+- Applying an equal price MUST be a no-op for that scope.
 - Every apply and dismissal MUST write an audit fact; an effective apply MUST follow the existing recalculation behavior.
-- Inputs: snapshot ID, selected model IDs, approval baseline.
+- Inputs: snapshot ID, selected ledger scope IDs, approval baseline (revision, timeline version, mapping identity).
 - Outputs: applied revisions and segments, or a structured stale-baseline rejection; unselected models unchanged.
 
 ### REQ-PSN-007 — 隔离边界

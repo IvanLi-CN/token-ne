@@ -68,7 +68,7 @@
 - A child job MUST carry model, half-open time range, force flag, the target ledger's **Pricing version**, the captured binding interval, status, and per-segment results.
 - Unknown model IDs MUST return `422`; a selected model with no gateway usage completes with zero scanned/updated counts; a model deleted after batch creation is marked `superseded`.
 - Automatic batches MUST be enqueued after any effective timeline change: global price save, upstream override create/update/remove, quote application, insert/remove/drag, and price edit. Lock-only changes, quote fetch, feature switches, and model creation MUST NOT enqueue.
-- A child job MUST select candidate events by `resolved_model = :model OR (resolved_model IS NULL AND requested_model = :model)`, `occurred_at` in range, and `source = 'gateway'`.
+- A child job MUST capture `ledger_id`, `binding_effective_at`, the next binding's effective instant, and the target ledger's **Pricing version** at enqueue, and MUST select candidate events by `resolved_model = :model OR (resolved_model IS NULL AND requested_model = :model)`, `occurred_at` in the job's range **and inside the captured binding interval**, `source = 'gateway'`, and event-time ledger resolution equal to the job's `ledger_id`. Events that resolve to another ledger MUST be skipped, never repriced under this job's ledger.
 - For each event, the job MUST compute the expected segment and revision with the same precedence as ingest: the event's covering upstream override segment when present, otherwise the global segment, from the target timeline snapshot. It MUST update `cost_usd` and `price_revision_id` when the stored revision or cost differs from the expected value.
 - When the expected revision is null, the default MUST preserve the stored cost; `force` MUST set cost and revision to null. A covering segment with a missing required rate also yields an unknown cost.
 - Recalculation MUST NOT be one transaction. It MUST process bounded event batches with short transactions, advance a job-level cursor, and record scanned/updated/skipped/unknown counts on both the job and each recalculation segment result.
@@ -76,7 +76,7 @@
 - A newer target-ledger **Pricing version** MUST supersede a queued or running child at the next batch boundary; the job is marked `superseded` and completed segment results are preserved.
 - Automatic child jobs for the same model and overlapping or adjacent ranges MAY be coalesced while pending; manual child jobs MUST NOT be coalesced.
 - Cancelling a batch MUST cancel pending children; a running child MUST stop at the next event-batch boundary.
-- Inputs: model selection, range, force flag, target pricing version.
+- Inputs: model selection, range, force flag, target ledger pricing version, captured binding interval.
 - Outputs: batches, child jobs, per-segment results, and updated usage costs.
 - covers: `../../prd.md#fr-20-价格管理`, `../../prd.md#fr-22-模型管理与用量归因`
 

@@ -329,11 +329,11 @@ _Avoid_: Automatic price update, auto-apply
 _Avoid_: Notification, alert
 
 **Price update candidate** (价格更新候选):
-开启**Catalog sync mark**、全局模型存在、未锁定、非上游覆盖且当前全局价格与远程价格快照不同的模型；快照价格缺失或歧义时不构成候选。
+开启**Catalog sync mark**、有显式价格源映射、绑定的全局模型存在且未归档、台账未锁定、作用域不是上游覆盖且当前全局作用域价格与远程快照不同的**Price ledger scope**；共享台账只出现一次并带绑定模型数，快照价格缺失或歧义时不构成候选。
 _Avoid_: Quote, changed model
 
 **Price update approval** (价格更新批准):
-用户从**Remote price snapshot**选择**Price update candidate**并确认写入全局模型价格的动作；批准后复用**Price revision**与**Price timeline**。
+用户从**Remote price snapshot**选择**Price update candidate**并确认写入该台账作用域时间轴的动作；批准后复用**Price revision**与**Price timeline**。
 _Avoid_: Auto apply, bulk update
 
 **Price revision baseline**:
