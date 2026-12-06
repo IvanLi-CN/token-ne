@@ -73,22 +73,22 @@ it("renders the five sections in order with the readout above the details", asyn
   const headings = screen.getAllByRole("heading").map((node) => node.textContent);
   expect(headings).toContain("请求与路由");
   expect(headings).toContain("上游与会话亲和");
-  expect(headings).toContain("传输");
+  expect(headings).toContain("请求与响应");
   // A successful request carries no failure chain.
   expect(screen.queryByLabelText("失败因果链")).toBeNull();
   expect(screen.getByText("1,234 ms")).toBeTruthy();
 });
 
-it("shows the transport compression facts of the terminal attempt", async () => {
+it("shows both directions of the exchange with their own compression facts", async () => {
   mount(detail);
-  await screen.findByText("传输");
-  expect(screen.getAllByText("zstd").length).toBeGreaterThanOrEqual(2);
-  expect(screen.getByText("recompressed · 重压缩")).toBeTruthy();
+  await screen.findByText("请求与响应");
+  // Each fact is stated once: the request card owns the request algorithm and
+  // level, the response card owns its own mode.
+  expect(screen.getAllByText("zstd").length).toBe(1);
+  expect(screen.getByText(/zstd · recompressed · 重压缩 · fast · 快/)).toBeTruthy();
   expect(screen.getByText("passthrough · 原样透传")).toBeTruthy();
   expect(screen.getByText("已改写")).toBeTruthy();
-  expect(screen.getByText("fast · 快")).toBeTruthy();
-  expect(screen.getByText("91,520")).toBeTruthy();
-  expect(screen.getAllByText("gzip").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("89.4 KiB")).toBeTruthy();
   expect(screen.getByText("24.1% · 节省 75.9%")).toBeTruthy();
   expect(screen.getByText("42.0% · 节省 58.0%")).toBeTruthy();
 });
@@ -200,7 +200,7 @@ it("labels imported hourly rollups and hides per-request sections", async () => 
   await screen.findByText(/代表 5 个请求/);
   expect(screen.getByText("5（小时汇总桶）")).toBeTruthy();
   expect(screen.queryByLabelText("失败因果链")).toBeNull();
-  expect(screen.queryByText("传输")).toBeNull();
+  expect(screen.queryByText("请求与响应")).toBeNull();
   expect(screen.queryByText("上游与会话亲和")).toBeNull();
 });
 

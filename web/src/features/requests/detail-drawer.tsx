@@ -7,7 +7,14 @@ import { queryKeys } from "../../lib/query-client";
 import { displayBytes } from "../live/format";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { type CostPart, outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
-import { compressionRows } from "./compression";
+import {
+  compressionAlgorithmText,
+  compressionLevelText,
+  compressionModeText,
+  encodingText,
+  requestBodyRewrittenText,
+} from "../../lib/compression";
+import { compressionRatioText } from "./compression";
 import { egressLabel, isRollupBucket, requestCountLabel } from "./presentation";
 
 /**
@@ -394,15 +401,8 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
     );
   }
   const failed = row.outcome !== "success";
-  const firstByte = displayMs(row.attempt_ttfb_ms ?? row.upstream_ttfb_ms);
   const requestBytes = displayBytes(row.request_bytes_downstream ?? row.request_bytes);
   const responseBytes = displayBytes(row.response_bytes_downstream ?? row.response_bytes);
-  const transport = compressionRows(row);
-  // The readout already shows the byte totals; the transport grid keeps the
-  // compression facts that explain them.
-  const transportRows = transport.filter(
-    ([label]) => label !== "下游请求字节" && label !== "下游响应字节",
-  );
   return (
     <>
       <ConclusionStrip row={row} />
@@ -417,12 +417,6 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
         <Metric label="费用" hue="--series-3" primary>
           {displayUSD(row.cost_usd)}
         </Metric>
-        <Metric label="首字节" hue="--series-4">
-          {firstByte}
-        </Metric>
-        <Metric label="上游耗时" hue="--series-4">
-          {displayMs(row.attempt_duration_ms ?? row.upstream_duration_ms)}
-        </Metric>
         <Metric label="请求体" hue="--series-1">
           {requestBytes}
         </Metric>
@@ -433,6 +427,7 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
           {displayNumber(row.attempt_count)}
         </Metric>
       </dl>
+      <TimePhases row={row} />
       <div className="request-detail-body">
         <Section title="请求与路由">
           <dl className="request-detail-facts">
@@ -507,14 +502,8 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
           </dl>
         </Section>
       </div>
-      <Section title="传输" className="request-detail-transport">
-        <dl className="request-detail-facts request-detail-facts-grid">
-          {transportRows.map(([label, content]) => (
-            <Fact key={label} label={label}>
-              {content}
-            </Fact>
-          ))}
-        </dl>
+      <Section title="请求与响应" className="request-detail-transfer-section">
+        <TransferCard row={row} />
       </Section>
     </>
   );

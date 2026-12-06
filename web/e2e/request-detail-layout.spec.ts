@@ -33,7 +33,7 @@ test("drawer fills the viewport and keeps the five sections in order", async ({ 
       ".request-detail-chain",
       ".request-detail-readout",
       ".request-detail-body",
-      ".request-detail-transport",
+      ".request-detail-transfer-section",
     ];
     const found = wanted.map((selector) => node.querySelector(selector));
     if (found.some((el) => el === null)) return found.map((el) => el !== null);
@@ -58,18 +58,19 @@ test("no value is clipped and the longest fixture wraps instead of truncating", 
   expect(clipped).toEqual([]);
 });
 
-test("detail and transport use their documented column counts", async ({ page }) => {
+test("detail hides four-up bounds and the transport grid", async ({ page }) => {
   const drawer = await openDrawer(page, 1440, 900);
   const body = await drawer
     .locator(".request-detail-body")
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  // Four detail groups in one row at desktop width.
+  // Four detail groups in one row at desktop width; the usage section spans the
+  // full width because both proportions must share a scale to be comparable.
   expect(body).toBe(4);
 
-  const transport = await drawer
-    .locator(".request-detail-transport .request-detail-facts")
+  const transfer = await drawer
+    .locator(".request-detail-transfer")
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  expect(transport).toBe(6);
+  expect(transfer).toBe(2);
 
   const metricSize = await drawer
     .locator(".request-detail-metric-value")

@@ -202,19 +202,20 @@
    group reads as one system rather than eight equal labels. */
 .request-detail-readout {
   display: grid;
-  grid-template-columns: repeat(15, minmax(0, 1fr));
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
   padding: 12px;
-  border-bottom: 1px solid var(--border-quiet);
 }
 
 /* Three primaries at full weight, five supporting cells a third of the size:
    the group reads as one answer with evidence under it, not eight tiles. */
 .request-detail-metric.is-primary {
-  grid-column: span 5;
+  grid-column: span 3;
 }
 
+/* Three primaries fill the row; the supporting cells sit in a tighter band
+   under them at a third of the visual weight. */
 .request-detail-metric:not(.is-primary) {
   grid-column: span 3;
 }
@@ -324,12 +325,161 @@
   font-weight: 600;
 }
 
-.request-detail-transport {
-  padding: 4px 0 0;
+/* The request as one time axis. Three phases whose widths are the latencies,
+   because "was the wait before or after the upstream spoke" is the question a
+   slow request raises, and two numbers do not answer it. */
+.request-detail-phases {
+  padding: 10px 12px 0;
 }
 
-/* One label/value pair per grid cell: a fixed label column keeps every value
-   aligned, and long values wrap instead of being clipped. */
+.request-detail-phases-bar {
+  display: flex;
+  height: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-quiet);
+  border-radius: 4px;
+  background: var(--panel);
+}
+
+.request-detail-phases-seg {
+  flex-grow: 0;
+  flex-shrink: 0;
+  min-width: 1px;
+}
+
+.request-detail-phases-seg.is-wait {
+  /* A 45% wash vanished on the light panel, so the waiting phase keeps a solid
+     but quieter fill: it must read as a phase, not as empty track. */
+  background: color-mix(in srgb, var(--series-4) 55%, var(--panel));
+}
+
+.request-detail-phases-seg.is-stream {
+  background: var(--series-4);
+}
+
+.request-detail-phases-seg.is-tail {
+  background: color-mix(in srgb, var(--series-4) 28%, var(--panel));
+}
+
+.request-detail-phases-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request-detail-phases-legend > li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-phases-legend b {
+  color: var(--fg);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.request-detail-phases-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  transform: translateY(-1px);
+}
+
+.request-detail-phases-dot.is-wait {
+  background: color-mix(in srgb, var(--series-4) 55%, var(--panel));
+}
+
+.request-detail-phases-dot.is-stream {
+  background: var(--series-4);
+}
+
+.request-detail-phases-dot.is-ghost {
+  background: var(--border);
+}
+
+/* Request and response are one exchange, so they share a section as two facing
+   columns: what went up, what came back, and what compression did to each. */
+.request-detail-transfer-section {
+  padding-top: 12px;
+}
+
+.request-detail-transfer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  align-items: stretch;
+}
+
+.request-detail-transfer > * {
+  height: 100%;
+}
+
+.request-detail-transfer-dir {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--stat-color) var(--stat-tint), transparent);
+}
+
+.request-detail-transfer-dir[data-dir="up"] {
+  --stat-color: var(--series-5);
+}
+
+.request-detail-transfer-dir[data-dir="down"] {
+  --stat-color: var(--accent);
+}
+
+.request-detail-transfer-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.request-detail-transfer-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-transfer-size {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.request-detail-transfer-ratio {
+  margin: 2px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.request-detail-transfer-meta {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  column-gap: 10px;
+  margin: 0;
+}
+
+.request-detail-transfer-meta dt {
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.request-detail-transfer-meta dd {
+  margin: 0;
+  padding: 2px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .request-detail-facts {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);

@@ -283,7 +283,14 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     response_bytes: succeeded ? REAL.responseBytes : 640,
     request_bytes_downstream: succeeded ? REAL.requestBytes : 512,
     request_bytes_decoded: succeeded ? REAL.requestBytes : 512,
-    request_bytes_upstream: succeeded ? REAL.requestBytes : 512,
+    // Recompressed requests really shrink on the wire: production averages
+    // 935 KB decoded to 275 KB at zstd/recompressed, so the demo must not show
+    // a compression mode beside unchanged bytes.
+    request_bytes_upstream: succeeded
+      ? compressed
+        ? Math.round(REAL.requestBytes * 0.294)
+        : REAL.requestBytes
+      : 512,
     request_content_encoding_downstream: "identity",
     request_content_encoding_upstream: "identity",
     request_compression_algorithm: compressed ? "zstd" : "identity",
