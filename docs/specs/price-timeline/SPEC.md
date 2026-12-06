@@ -33,7 +33,7 @@
 - The Web timeline editor and timeline PUT contract MUST expose each price segment's `valid_from` and an optional `valid_to`; an omitted `valid_to` is derived from the next segment's `valid_from`; the last segment remains open only when omitted. An explicit `valid_to` preserves an internal unpriced gap or a retained final end and MUST NOT overlap the next segment.
 - Web price-start editing MUST use whole-hour boundaries: the start input, drag handles, and “从现在插入新价格” snap to the nearest/next whole hour. Historical starts already stored with finer precision remain readable; they are immutable by default.
 - Historical segments MAY be rewritten only through an explicit `confirm_history=true` timeline PUT. That request MUST create a new timeline version, increment the target ledger's `pricing_version`, and enqueue a forced recalculation for gateway history; the UI MUST require a separate confirmation and explain that imported history is not recalculated.
-- Inputs: profile key and ordered segments with revisions.
+- Inputs: ledger scope key `(ledger_id, upstream_id|null)` and ordered segments with revisions.
 - Outputs: a timeline that maps every covered instant to exactly one revision.
 - covers: `../../prd.md#fr-20-价格管理`
 
@@ -46,7 +46,7 @@
 - Editing the segment that covers "now" MUST default to splitting at now and changing only the new right-hand segment; changing the whole existing segment MUST require an explicit retroactive confirmation.
 - A no-op save or a lock-only change MUST NOT create a timeline version or enqueue recalculation.
 - Publishing a timeline version MUST be atomic, MUST write an audit fact, MUST increment the target ledger's `pricing_version`, and MUST enqueue the automatic recalculation batch for every bound model in the same transaction. The per-model counter is retired; see [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md).
-- Inputs: profile key, expected version, edited segment set, confirmations.
+- Inputs: ledger scope key `(ledger_id, upstream_id|null)`, expected timeline version, edited segment set, confirmations.
 - Outputs: new current timeline version, revision IDs, and recalculation batch ID.
 - covers: `../../prd.md#fr-20-价格管理`
 
@@ -74,7 +74,7 @@
 - When the expected revision is null, the default MUST preserve the stored cost; `force` MUST set cost and revision to null. A covering segment with a missing required rate also yields an unknown cost.
 - Recalculation MUST NOT be one transaction. It MUST process bounded event batches with short transactions, advance a job-level cursor, and record scanned/updated/skipped/unknown counts on both the job and each recalculation segment result.
 - A failure MUST NOT roll back completed event batches; the job is marked `failed`, completed segment rows keep their counters, and retry resumes from a reset cursor.
-- A newer target-ledger **Pricing version** MUST supersede a queued or running child at the next batch boundary; the job is marked `superseded` and completed segment results are preserved.
+- A newer target-ledger **Pricing version** MUST supersede a queued or running child at the next batch boundary only when a newly enqueued job covers that child's captured binding interval; a child whose captured binding interval is not covered MUST continue. A superseded job is marked `superseded` and completed segment results are preserved.
 - Automatic child jobs for the same model and overlapping or adjacent ranges MAY be coalesced while pending; manual child jobs MUST NOT be coalesced.
 - Cancelling a batch MUST cancel pending children; a running child MUST stop at the next event-batch boundary.
 - Inputs: model selection, range, force flag, target ledger pricing version, captured binding interval.

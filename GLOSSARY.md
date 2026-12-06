@@ -357,7 +357,7 @@ _Avoid_: Free period, zero price, missing tier
 _Avoid_: Price revision, edit counter, schedule version
 
 **Pricing version** (计价版本):
-台账级单调递增计数器；该台账任一作用域时间轴发布时在同一事务递增，作为全部绑定模型重算任务的取代依据。它不写入用量行。
+台账级单调递增计数器；该台账任一作用域时间轴发布时在同一事务递增，并在同一事务为全部绑定模型排队重算。它只取代其捕获绑定区间被新 job 覆盖的排队或运行中任务，MUST NOT 仅凭更大的版本取代未覆盖的旧 job；不写入用量行。
 _Avoid_: Price revision, product version, per-row version
 
 **Cost recalculation** (费用重算):

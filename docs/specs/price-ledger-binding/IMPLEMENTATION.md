@@ -16,12 +16,12 @@
 
 ## Schema Naming
 
-- 新表：`price_ledgers(id uuid pk, name text, locked boolean, pricing_version bigint, created_at, updated_at, archived_at, archived_by, archive_reason)`；`UNIQUE(name) WHERE archived_at IS NULL`；`DELETE /api/price-ledgers/{id}` 表示 Archive，硬删只经 `POST /api/price-ledgers/{id}/purge` 且须满足引用检查；归档台账仍可被事件时点解析与全量重算读取。
+- 新表：`price_ledgers(id uuid pk, name text, locked boolean, pricing_version bigint, created_at, updated_at, archived_at, archived_by, archive_reason)`；`UNIQUE(name) WHERE archived_at IS NULL`；`DELETE /api/price-ledgers/{id}` 与 `POST /api/price-ledgers/{id}/archive` 表示 Archive，**不提供** purge/硬删路径（台账时间轴、区段与 `price_revisions` 受不可变价格历史保护）；归档台账仍可被事件时点解析与全量重算读取。
 - 新表：`price_ledger_source_mappings(ledger_id, upstream_id nullable, source_id, source_model_id)`；`(ledger_id, upstream_id)` 唯一（`NULLS NOT DISTINCT`），`(source_id, source_model_id)` 非唯一索引。
-- 新表：`model_price_ledger_bindings(id, model_id, ledger_id, effective_at, released_at, created_at)`，`UNIQUE(model_id, effective_at)`、`UNIQUE(model_id) WHERE released_at IS NULL`；有效区间为 `[effective_at, released_at)`，改绑在同一事务把旧行 `released_at` 置为新绑定的 `effective_at`；事件时点解析与全量重算按该区间。删除模型只写 `released_at`，MUST NOT 删除这些行。`models.price_ledger_id` 与 `models.price_ledger_bound_at` 为当前绑定的冗余快照，均 `NOT NULL`，创建/迁移/改绑时写入。迁移绑定使用 `-infinity` 或模型最早区段开始时刻。
+- 新表：`model_price_ledger_bindings(id, model_id, ledger_id, effective_at, released_at, created_at)`，`UNIQUE(model_id, effective_at)`、`UNIQUE(model_id) WHERE released_at IS NULL`、`CHECK (released_at IS NULL OR released_at > effective_at)`；有效区间为 `[effective_at, released_at)`，改绑在同一事务把旧行 `released_at` 置为新绑定的 `effective_at`；事件时点解析与全量重算按该区间。删除模型只写 `released_at`，MUST NOT 删除这些行。`models.price_ledger_id` 与 `models.price_ledger_bound_at` 为当前绑定的冗余快照，均 `NOT NULL`，创建/迁移/改绑时写入。迁移绑定使用 `-infinity` 或模型最早区段开始时刻。
 - `price_revisions` 的 `model_id` 改为 `ledger_id`（`text` → `uuid`），唯一键与复合外键重建为`(id, ledger_id, scope)` / `(id, ledger_id, scope, upstream_id)`。
-- `models.billing_revision_id` 重建为对 `price_revisions(id, ledger_id)` 的引用，并用 CHECK 约束 `billing_revision_scope = 'global'`；只表示全局作用域当前区段缓存。改绑与任一时间轴发布 MUST 在同一事务把该缓存刷新为绑定台账全局作用域的当前区段，空洞时置 `null`。上游覆盖不写入该列。
-- `price_timelines` 保留表名，`model_id` 改为 `ledger_id`（`text` → `uuid`），`upstream_id` 保留；唯一约束改为按台账作用域。
+- `price_revisions` 增加 `UNIQUE(id, ledger_id)`，作为 `models.billing_revision_id` 的外键目标。`models` 增加 `billing_revision_scope text` 列，与 `billing_revision_id` 同事务写入，并用 CHECK 约束取值为 `'global'`。`models.billing_revision_id` 重建为对 `price_revisions(id, ledger_id)` 的引用；它只表示最近一次改绑或时间轴发布事务写入的全局作用域区段快照，仅作兼容读缓存。改绑与任一时间轴发布 MUST 在同一事务写入该快照，空洞时置 `null`；`billing_state` 的当前修订 MUST 在读取时按时间轴计算。上游覆盖不写入该列。
+- `price_timelines` 保留表名，`model_id` 改为 `ledger_id`（`text` → `uuid`），`upstream_id` 保留；唯一约束改为按台账作用域。未定价空洞无需持久列或伪区段：它就是“现在无区段覆盖”，`pricing_gap=true` 由读取时计算。
 - `price_timeline_versions`、`price_timeline_segments` 保留表名。
 - `model_prices` 降级为兼容缓存并在迁移后移除。
 - 新表：`price_quote_targets(quote_run_id, ledger_id, upstream_id nullable, quote_id)`；`price_sync_runs.quotes` 保留 JSONB 快照，但删除保护与审计读取 target 表；旧运行按迁移的 model → ledger 映射回填。

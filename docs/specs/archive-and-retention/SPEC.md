@@ -91,7 +91,8 @@
 
 ### REQ-ARC-007 Immutable price history
 
-- `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`model_price_ledger_bindings` MUST 只追加，MUST NOT 提供删除路径。
+- `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments` MUST 只追加，MUST NOT 提供删除路径。
+- `model_price_ledger_bindings` MUST 按半开区间 `[effective_at, released_at)` 保留，MUST NOT 删除行；唯一允许的变更是把 `released_at` 置为关闭时刻（改绑、删除模型与 purge 走同一路径）。
 - 数据库 MUST 把 `price_timeline_segments.price_revision_id`、`pricing_recalc_segments.price_revision_id`、`price_timeline_versions.timeline_id`、`price_timeline_segments (timeline_id, version)` 的 `on delete cascade` 改为 `restrict`，并安装 DELETE guard trigger。
 - `model_prices` 是兼容缓存且迁移后移除；删除缓存行 MUST NOT 修改台账作用域时间轴。上游覆盖的增删改由台账作用域时间轴负责，并保留历史 revision/segment。
 - `usage_events.price_revision_id` MUST 以 `NOT VALID` 建立 FK，并在维护窗口 `VALIDATE`；验证前 MUST 监控悬空值。
