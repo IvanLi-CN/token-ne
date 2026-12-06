@@ -77,3 +77,38 @@ it("reports a failed core read instead of a stale version list", async () => {
   expect(await screen.findByText("API: 1.2.3 · abcdef1")).toBeTruthy();
   expect(await screen.findByText("Core: 不可用")).toBeTruthy();
 });
+
+it("counts a version by its weight, not by the instance lifecycle", async () => {
+  stubCores([
+    instance("core-draining", "0.0.3", 25, "draining"),
+    instance("core-stopped", "0.0.2", 0, "stopped"),
+  ]);
+  renderBadge();
+  expect(await screen.findByText("Core: 0.0.3")).toBeTruthy();
+});
+
+it("reports an unavailable API version while the core list still resolves", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string) =>
+      Promise.resolve(
+        new URL(input, "http://test.local").pathname === "/api/version"
+          ? new Response(
+              JSON.stringify({ error: { code: "storage_unavailable", message: "数据库不可用" } }),
+              { status: 503, headers: { "Content-Type": "application/json" } },
+            )
+          : new Response(
+              JSON.stringify({
+                versions: [],
+                instances: [instance("core-a", "0.0.5", 100)],
+                deployments: [],
+              }),
+              { headers: { "Content-Type": "application/json" } },
+            ),
+      ),
+    ),
+  );
+  renderBadge();
+  expect(await screen.findByText("API: 不可用")).toBeTruthy();
+  expect(await screen.findByText("Core: 0.0.5")).toBeTruthy();
+});

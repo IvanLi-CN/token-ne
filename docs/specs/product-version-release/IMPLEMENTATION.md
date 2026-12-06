@@ -14,7 +14,7 @@
   - `REQ-PVR-001`、`REQ-PVR-002`、`REQ-PVR-003`、`REQ-PVR-008`: `ops/release/version_policy.py`、`.github/workflows/release.yml`
   - `REQ-PVR-004`、`REQ-PVR-009`: `core/build.rs`、`server/internal/version`、`core/Dockerfile`、`server/Dockerfile`
   - `REQ-PVR-005`、`REQ-PVR-006`、`REQ-PVR-010`: release workflow 的 web/core/API/publish job、Docker build args 和 latest 通道验证
-  - `REQ-PVR-007`: `server/internal/httpapi/version.go`、`web/src/components/version-badge.tsx`
+  - `REQ-PVR-007`: `server/internal/httpapi/version.go`、`web/src/components/version-badge.tsx`、`web/src/features/cores/model.ts`、`web/src/features/cores/api.ts`
   - `REQ-PVR-011`: `server/internal/cores/runtime.go`、`server/cmd/api/main.go`、`ops/compose.yaml`、`ops/caddy/bootstrap.json`
 - Verification commands:
   - `python3 -m unittest discover -s ops/release -p 'test_*.py'`
@@ -47,7 +47,7 @@ resolve -> tag -> (web, core-image) -> api-image -> publish
 - `server/internal/version` 由 `-ldflags` 注入 `Version`、`Commit`、`BuiltAt`。
 - `server/internal/httpapi` 增加公开 `GET /api/version`。
 - `web/vite.config.ts` 注入 `VITE_APP_VERSION`，构建时生成 `web/dist/version.json`。
-- Web 版本展示读取 `GET /api/version`，不直接使用 `web/package.json`。
+- Web 版本展示读取 `GET /api/version`，不直接使用 `web/package.json`。页脚同时读取 `GET /api/cores`，以前台标签页 20 秒、控制面版本 60 秒的节奏刷新活跃 core 版本；无正权重实例显示 `未接流`，读取失败显示 `不可用`。
 - 开发构建报告 manifest 默认版本；发布构建显示精确 `X.Y.Z`。
 - 控制面以同一构建注入的 `version.Version` 与 commit 登记当前 core 版本，缺少同版本 active/warming 实例时自动创建精确 tag 的部署；控制循环周期性重试，API 重启和滚动版本升级均保持幂等。
 - Compose 不声明 core service；Caddy bootstrap 的 `/v1/*` 路由为空池时 fail-closed 返回 503，核心配置确认后由运行时完整配置接管。
@@ -82,10 +82,8 @@ resolve -> tag -> (web, core-image) -> api-image -> publish
 | `server/internal/httpapi/version.go` | 版本响应 |
 | `server/internal/httpapi/version_test.go` | 版本响应测试 |
 | `web/vite.config.ts` | 注入 `VITE_APP_VERSION` 并生成 `dist/version.json` |
-| `web/src/components/version-badge.tsx` | 页脚运行时版本与活跃 core 版本展示 |
-| `web/src/components/version-badge.test.tsx` | 版本展示测试（含多活跃版本与失败分支） |
-| `web/src/features/cores/model.ts` | `activeVersions`：按正权重聚合活跃 core 版本 |
-| `web/src/pages/overview/index.tsx` | 移除总览页核心运行状态卡 |
+| `web/src/components/version-badge.tsx` | 页脚运行时版本展示 |
+| `web/src/components/version-badge.test.tsx` | 版本展示测试 |
 | `docs/api.md` | 运行时版本接口说明 |
 | `openapi.yaml` | `/api/version` 契约 |
 | `docs/tech-selection.md` | 镜像标签改为精确 `X.Y.Z` |
