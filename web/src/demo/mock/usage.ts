@@ -235,8 +235,11 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   return {
     ...row,
     input_tokens: succeeded ? 256 : null,
+    // 256 input includes 176 cached, so the text share bills at 80.
+    text_input_tokens: succeeded ? 80 : null,
     cached_input_tokens: succeeded ? 176 : null,
     output_tokens: succeeded ? 416 : null,
+    text_output_tokens: succeeded ? 416 : null,
     reasoning_tokens: null,
     attempt_ttfb_ms: succeeded ? 85 : null,
     attempt_duration_ms: succeeded ? 648 : null,
@@ -270,5 +273,21 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     upstream_error_code: row.upstream_error_code ?? null,
     upstream_error_type: row.upstream_error_type ?? null,
     upstream_error_message: row.upstream_error_message ?? null,
+    // Priced so the components add up to the row's cost_usd: the demo bills
+    // every token at 0.000004, so each part is tokens * that rate.
+    cost_parts: succeeded
+      ? {
+          input_text: { tokens: 80, usd: "0.000320" },
+          cached_input: { tokens: 176, usd: "0.000704" },
+          cache_write: { tokens: 0, usd: "0.000000" },
+          output_text: { tokens: 416, usd: "0.001664" },
+          reasoning: { tokens: 0, usd: "0.000000" },
+          audio_input: { tokens: 0, usd: "0.000000" },
+          audio_output: { tokens: 0, usd: "0.000000" },
+          image_input: { tokens: 0, usd: "0.000000" },
+          cached_image_input: { tokens: 0, usd: "0.000000" },
+          image_output: { tokens: 0, usd: "0.000000" },
+        }
+      : null,
   };
 }

@@ -63,8 +63,8 @@ test("detail and transport use their documented column counts", async ({ page })
   const body = await drawer
     .locator(".request-detail-body")
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  // Four detail groups, three across at desktop width.
-  expect(body).toBe(3);
+  // Four detail groups in one row at desktop width.
+  expect(body).toBe(4);
 
   const transport = await drawer
     .locator(".request-detail-transport .request-detail-facts")

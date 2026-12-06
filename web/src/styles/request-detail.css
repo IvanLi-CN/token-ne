@@ -220,12 +220,19 @@
   overflow-wrap: break-word;
 }
 
-/* Four detail groups: three across, the last one wrapping under. */
+/* Four detail groups in one row: a label/value pair is short, so a wide
+   two-column card would leave most of its width empty. */
 .request-detail-body {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px 32px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
   padding: 12px 0 0;
+}
+
+@media (width < 1200px) {
+  .request-detail-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .request-detail-section h3 {
@@ -291,10 +298,6 @@
 
   .request-detail-readout {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .request-detail-body {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .request-detail-facts-grid {

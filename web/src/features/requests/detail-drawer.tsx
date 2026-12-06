@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import { CloseButton, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
-import { outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
+import { type CostPart, outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
 import { compressionRows } from "./compression";
 import { egressLabel, isRollupBucket, requestCountLabel } from "./presentation";
 
@@ -109,9 +109,35 @@ function usageRows(row: RequestDetail): [string, ReactNode][] {
 }
 
 /**
- * Derived from the token split: nothing here is stored, so a reader sees the
- * consequence (throughput, blended price) without doing the arithmetic.
+ * Cost by token component, straight from the billed revision. The order puts
+ * the input chain first because cache hits and cache writes are where a
+ * request's bill usually differs from its token count.
  */
+function costRows(row: RequestDetail): [string, ReactNode][] {
+  const parts = row.cost_parts;
+  if (!parts) return [];
+  const total = Number(row.cost_usd ?? 0);
+  const ordered: [string, CostPart][] = [
+    ["输入文本", parts.input_text],
+    ["缓存读取", parts.cached_input],
+    ["缓存写入", parts.cache_write],
+    ["输出文本", parts.output_text],
+    ["推理", parts.reasoning],
+    ["音频输入", parts.audio_input],
+    ["音频输出", parts.audio_output],
+    ["图片输入", parts.image_input],
+    ["缓存图片", parts.cached_image_input],
+    ["图片输出", parts.image_output],
+  ];
+  const line = (part: CostPart) => {
+    const usd = part.usd == null ? null : Number(part.usd);
+    const share = usd != null && total > 0 ? ` · ${((usd / total) * 100).toFixed(1)}%` : "";
+    return `${part.tokens.toLocaleString("zh-CN")} · ${usd == null ? "—" : displayMoney(usd)}${share}`;
+  };
+  const present = ordered.filter(([, part]) => part.tokens > 0);
+  return present.map(([label, part]) => [label, line(part)]);
+}
+
 function derivedUsageRows(row: RequestDetail): [string, ReactNode][] {
   return [
     ["吞吐", throughputLabel(row.total_tokens, row.duration_ms)],
@@ -347,6 +373,17 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
             ))}
           </dl>
         </Section>
+        {costRows(row).length > 0 ? (
+          <Section title="成本构成">
+            <dl className="request-detail-facts">
+              {costRows(row).map(([label, content]) => (
+                <Fact key={label} label={label}>
+                  {content}
+                </Fact>
+              ))}
+            </dl>
+          </Section>
+        ) : null}
       </div>
       <Section title="传输" className="request-detail-transport">
         <dl className="request-detail-facts request-detail-facts-grid">

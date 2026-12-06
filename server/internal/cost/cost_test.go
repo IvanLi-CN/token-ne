@@ -267,3 +267,56 @@ func TestCalculateImageTierOverlay(t *testing.T) {
 		t.Fatalf("image tier cost = %s", *got)
 	}
 }
+
+// TestBreakdownPartsSumToTotal pins the invariant the drawer relies on: the
+// components it renders add up to the stored total, so a reader never sees a
+// split that contradicts the price they were charged.
+func TestBreakdownPartsSumToTotal(t *testing.T) {
+	textIn, textOut := int64(80), int64(416)
+	input, cached, output := int64(256), int64(176), int64(416)
+	rateIn, rateCached, rateOut := "0.15", "0.075", "0.6"
+	prices := Prices{Input: &rateIn, Cached: &rateCached, Output: &rateOut}
+	usage := Usage{TextInput: &textIn, TextOutput: &textOut, Input: &input, Cached: &cached, Output: &output}
+
+	parts, ok := Breakdown(prices, nil, usage)
+	if !ok {
+		t.Fatal("breakdown refused a priceable usage")
+	}
+	// 80*0.15 + 176*0.075 + 416*0.6 = 274.2 microdollars.
+	if parts.InputText.USD == nil || *parts.InputText.USD != "0.000012" {
+		t.Fatalf("input text part = %v", parts.InputText.USD)
+	}
+	if parts.CachedInput.Tokens != 176 || parts.CachedInput.USD == nil || *parts.CachedInput.USD != "0.000013" {
+		t.Fatalf("cached part = %+v", parts.CachedInput)
+	}
+	total, ok := Calculate(prices, nil, usage)
+	if !ok || total == nil {
+		t.Fatalf("total = %v %v", total, ok)
+	}
+	if got := parts.TotalUSD(); got == nil || *got != *total {
+		t.Fatalf("parts total = %v, Calculate = %v", got, total)
+	}
+}
+
+// TestBreakdownUnpriceableComponentIsNil covers the guard: a component with
+// tokens but no rate must not be reported as a zero-dollar part.
+func TestBreakdownUnpriceableComponentIsNil(t *testing.T) {
+	textIn, textOut := int64(10), int64(10)
+	input, output, write := int64(10), int64(10), int64(500)
+	rate := "1"
+	parts, ok := Breakdown(Prices{Input: &rate, Output: &rate}, nil, Usage{
+		TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output, CacheWrite: &write,
+	})
+	if !ok {
+		t.Fatal("breakdown refused a structurally valid usage")
+	}
+	if parts.CacheWrite.USD != nil {
+		t.Fatalf("rate-less cache write reported as %v", *parts.CacheWrite.USD)
+	}
+	if parts.CacheWrite.Tokens != 500 {
+		t.Fatalf("cache write tokens = %d", parts.CacheWrite.Tokens)
+	}
+	if parts.TotalUSD() != nil {
+		t.Fatal("total stayed known despite an unpriced component")
+	}
+}

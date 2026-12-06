@@ -38,6 +38,27 @@ export type RequestSummary = {
   total_tokens?: number | null;
   cost_usd?: number | null;
 };
+/** One billed token component: how many tokens and what they cost. */
+export type CostPart = {
+  tokens: number;
+  /** Decimal dollars, or null when the revision had no rate for it. */
+  usd: string | null;
+};
+
+/** The request cost split by token component, from the billed revision. */
+export type CostParts = {
+  input_text: CostPart;
+  cached_input: CostPart;
+  cache_write: CostPart;
+  audio_input: CostPart;
+  image_input: CostPart;
+  cached_image_input: CostPart;
+  output_text: CostPart;
+  reasoning: CostPart;
+  audio_output: CostPart;
+  image_output: CostPart;
+};
+
 export type RequestDetail = RequestSummary & {
   error_class?: string | null;
   error_code?: string | null;
@@ -57,6 +78,10 @@ export type RequestDetail = RequestSummary & {
   /** Deprecated aliases kept for older control planes. */
   upstream_ttfb_ms?: number | null;
   upstream_duration_ms?: number | null;
+  /** Tokens billed at the text rates; the detail counters include the rest. */
+  text_input_tokens?: number | null;
+  text_output_tokens?: number | null;
+  cost_parts?: CostParts | null;
   request_bytes?: number | null;
   response_bytes?: number | null;
   // HTTP 压缩事实；导入历史或未声明能力的 core 记录为 null。
