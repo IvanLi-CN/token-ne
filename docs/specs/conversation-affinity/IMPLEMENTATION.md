@@ -52,7 +52,6 @@
 - Live 会话详情当前是本地状态抽屉，尚未迁移为含原始 key 的 URL 页面；原始 key 出现在管理 API 路径、内部协议、Live 列表/记录载荷与详情 URL；访问日志与审计需要脱敏。
 - `(downstream_key_id, prompt_cache_key, occurred_at DESC, event_id DESC)` 索引与 `/api/affinity-bindings/.../requests` 子资源尚未实现；无注册表、无需迁移回填。
 - `GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}` 对无 epoch 行仍返回 `404`、对超过 256 字符的路径值仍返回 `422`；按契约应分别返回 `epoch=0` 空快照与同一归一化后的查找。现有 `affinity_test.go` 断言旧行为，需随 URL 深链实现更新。
-- 现有服务端、OpenAPI 与 Web 仍返回/展示 `prompt_cache_key_fingerprint`（`server/internal/httpapi/affinity.go`、`openapi.yaml`、`web/src/lib/api.ts`、`web/src/features/live/conversation-affinity-parts.tsx`），需随契约移除。
 - `affinity_previous_upstream_id` 尚未写入捕获与摄入校验，`usage-batch` schema、`openapi.yaml`、`docs/api.md` 与 `docs/protocol.md` 需同步。
 - 在途活跃快照尚未携带亲和字段：`affinity_upstream_id`/`affinity_previous_upstream_id` 是首次尝试与前次绑定事实，`affinity_source` 必须是当前值（首次尝试失败后变为 `temporary_failover`），否则切换态在终态前不可见。需要 core 活跃登记表与 `/internal/v1/live` 同步扩展。
 - `live.upstream-detail` 的对话/模型列表与批量指标尚未实现；上游卡片 `affinity_targets` 尚未实现。
@@ -61,7 +60,7 @@
 
 ## Related Changes
 
-- `docs/protocol.md`、`docs/api.md`、`openapi.yaml` 与 `docs/schemas/usage-batch.schema.json` 已同步既有亲和字段与管理接口；`affinity_previous_upstream_id`、`/requests` 子资源与 4.1 移除 `prompt_cache_key_fingerprint` 尚未同步，见 Remaining Gaps。
+- `docs/protocol.md`、`docs/api.md`、`openapi.yaml` 与 `docs/schemas/usage-batch.schema.json` 已同步既有亲和字段与管理接口；`affinity_previous_upstream_id` 与 `/requests` 子资源尚未同步，见 Remaining Gaps。
 
 ## References
 

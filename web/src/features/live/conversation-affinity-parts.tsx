@@ -130,10 +130,6 @@ function AffinityFacts({ data }: { data: ConversationAffinityDetail }) {
         </dd>
       </div>
       <div>
-        <dt>亲和指纹</dt>
-        <dd className="live-mono break-all">{data.prompt_cache_key_fingerprint}</dd>
-      </div>
-      <div>
         <dt>下游 Key</dt>
         <dd className="live-mono break-all">{data.downstream_key_id}</dd>
       </div>

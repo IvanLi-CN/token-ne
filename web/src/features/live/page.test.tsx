@@ -607,7 +607,6 @@ describe("live page", () => {
     let deleteURL = "";
     const detail = {
       downstream_key_id: "demo-key-1",
-      prompt_cache_key_fingerprint: "fp-demo",
       epoch: 4,
       fallback: {
         upstream_id: "demo-upstream-1",

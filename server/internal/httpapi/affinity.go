@@ -57,20 +57,18 @@ func affinityPath(w http.ResponseWriter, r *http.Request) (string, string, bool)
 }
 
 type affinityBindingView struct {
-	DownstreamKeyID           string                  `json:"downstream_key_id"`
-	PromptCacheKeyFingerprint string                  `json:"prompt_cache_key_fingerprint"`
-	Epoch                     int64                   `json:"epoch"`
-	Fallback                  *store.AffinityFallback `json:"fallback"`
-	Bindings                  []store.AffinityBinding `json:"bindings"`
+	DownstreamKeyID string                  `json:"downstream_key_id"`
+	Epoch           int64                   `json:"epoch"`
+	Fallback        *store.AffinityFallback `json:"fallback"`
+	Bindings        []store.AffinityBinding `json:"bindings"`
 }
 
 func affinityView(v store.AffinityDetail) affinityBindingView {
 	return affinityBindingView{
-		DownstreamKeyID:           v.Key.DownstreamKeyID,
-		PromptCacheKeyFingerprint: store.AffinityFingerprint(v.Key.DownstreamKeyID, v.Key.PromptCacheKey),
-		Epoch:                     v.Epoch,
-		Fallback:                  v.Fallback,
-		Bindings:                  v.Bindings,
+		DownstreamKeyID: v.Key.DownstreamKeyID,
+		Epoch:           v.Epoch,
+		Fallback:        v.Fallback,
+		Bindings:        v.Bindings,
 	}
 }
 

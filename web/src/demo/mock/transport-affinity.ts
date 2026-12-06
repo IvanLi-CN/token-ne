@@ -3,7 +3,6 @@ import { failure, json, notFound, type Route } from "./transport-http";
 
 interface DemoAffinityDetail {
   downstream_key_id: string;
-  prompt_cache_key_fingerprint: string;
   epoch: number;
   fallback: {
     upstream_id: string;
@@ -47,10 +46,7 @@ function affinityMutationPath(path: string) {
 
 function affinityIdentity(path: string) {
   const downstream = path.split("/")[2] ?? "demo-downstream";
-  return {
-    downstream_key_id: downstream,
-    prompt_cache_key_fingerprint: `fp-${downstream.slice(-4)}-${affinityPrompt(path).slice(-8)}`,
-  };
+  return { downstream_key_id: downstream };
 }
 
 function affinityBinding(
