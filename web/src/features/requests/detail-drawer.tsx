@@ -81,6 +81,70 @@ function Section({
   );
 }
 
+/**
+ * Token split and money. The readout above only carries the byte totals, so the
+ * dimensions that explain cost live here: cached input is the bulk of a cache
+ * hit, reasoning is billed as output, and the ratio spent/first-byte shows how
+ * much of the latency the upstream actually produced.
+ */
+function usageRows(row: RequestDetail): [string, ReactNode][] {
+  const input = row.input_tokens;
+  const cached = row.cached_input_tokens;
+  const rows: [string, ReactNode][] = [
+    ["输入", displayNumber(input)],
+    ["缓存输入", displayNumber(cached)],
+    ["缓存命中率", cacheHitLabel(input, cached)],
+    ["缓存写入", displayNumber(row.cache_write_tokens)],
+    ["输出", displayNumber(row.output_tokens)],
+    ["推理", displayNumber(row.reasoning_tokens)],
+    ["总 Token", displayNumber(row.total_tokens)],
+    ["费用", displayMoney(row.cost_usd)],
+  ];
+  // Audio dimensions only exist for audio models; a null column would be noise.
+  if (row.audio_input_tokens != null || row.audio_output_tokens != null) {
+    rows.splice(5, 0, ["音频输入", displayNumber(row.audio_input_tokens)]);
+    rows.splice(7, 0, ["音频输出", displayNumber(row.audio_output_tokens)]);
+  }
+  return rows;
+}
+
+/**
+ * Derived from the token split: nothing here is stored, so a reader sees the
+ * consequence (throughput, blended price) without doing the arithmetic.
+ */
+function derivedUsageRows(row: RequestDetail): [string, ReactNode][] {
+  return [
+    ["吞吐", throughputLabel(row.total_tokens, row.duration_ms)],
+    ["千 Token 均价", blendedPriceLabel(row.cost_usd, row.total_tokens)],
+    ["输出占比", shareLabel(row.output_tokens, row.total_tokens)],
+  ];
+}
+
+/** One dimension as a share of the total; null when the total is unknown. */
+function shareLabel(part?: number | null, total?: number | null) {
+  if (part == null || total == null || total <= 0) return "—";
+  return `${((part / total) * 100).toFixed(1)}%`;
+}
+
+/** Tokens per wall-clock second; the denominator is the whole request. */
+function throughputLabel(total?: number | null, durationMs?: number | null) {
+  if (total == null || durationMs == null || durationMs <= 0) return "—";
+  return `${(total / (durationMs / 1000)).toFixed(1)} tok/s`;
+}
+
+/** Blended price per thousand tokens; a null cost means the price was unknown. */
+function blendedPriceLabel(cost?: number | null, total?: number | null) {
+  if (cost == null || total == null || total <= 0) return "—";
+  return displayMoney((cost / total) * 1000);
+}
+
+/** Cached input is part of input, so the rate is cached / input. */
+function cacheHitLabel(input?: number | null, cached?: number | null) {
+  if (input == null || cached == null || input <= 0) return "—";
+  const pct = (cached / input) * 100;
+  return `${pct.toFixed(1)}%`;
+}
+
 function Metric({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="request-detail-metric">
@@ -229,6 +293,11 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
       <div className="request-detail-readout">
         <Metric label="总耗时">{displayMs(row.duration_ms)}</Metric>
         <Metric label="首字节（终态）">{firstByte}</Metric>
+        <Metric label="上游耗时（终态）">
+          {displayMs(row.attempt_duration_ms ?? row.upstream_duration_ms)}
+        </Metric>
+        <Metric label="总 Token">{displayNumber(row.total_tokens)}</Metric>
+        <Metric label="费用">{displayMoney(row.cost_usd)}</Metric>
         <Metric label="请求体">{requestBytes}</Metric>
         <Metric label="响应体">{responseBytes}</Metric>
         <Metric label="尝试">{displayNumber(row.attempt_count)}</Metric>
@@ -239,6 +308,9 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
             <Fact label="端点">
               <code>{value(row.endpoint)}</code>
             </Fact>
+            <Fact label="事件">
+              <code>{value(row.event_id)}</code>
+            </Fact>
             <Fact label="请求模式">
               {row.stream == null ? "—" : row.stream ? "流式" : "非流式"}
             </Fact>
@@ -246,6 +318,7 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
             <Fact label="下游 Key">{row.downstream_key_name ?? row.downstream_key_id}</Fact>
             <Fact label="来源">{row.source}</Fact>
             <Fact label="请求数">{requestCountLabel(row)}</Fact>
+            <Fact label="TTFT（请求级）">{displayMs(row.ttft_ms)}</Fact>
             {row.reasoning_effort ? <Fact label="思考等级">{row.reasoning_effort}</Fact> : null}
           </dl>
         </Section>
@@ -263,6 +336,15 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
             <Fact label="绑定目标">
               <code>{value(row.affinity_upstream_id)}</code>
             </Fact>
+          </dl>
+        </Section>
+        <Section title="用量与费用">
+          <dl className="request-detail-facts">
+            {[...usageRows(row), ...derivedUsageRows(row)].map(([label, content]) => (
+              <Fact key={label} label={label}>
+                {content}
+              </Fact>
+            ))}
           </dl>
         </Section>
       </div>

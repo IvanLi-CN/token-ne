@@ -63,7 +63,8 @@ test("detail and transport use their documented column counts", async ({ page })
   const body = await drawer
     .locator(".request-detail-body")
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  expect(body).toBe(2);
+  // Four detail groups, three across at desktop width.
+  expect(body).toBe(3);
 
   const transport = await drawer
     .locator(".request-detail-transport .request-detail-facts")
@@ -88,7 +89,7 @@ test("the drawer is full-width and single-column below 1024", async ({ page }) =
   const body = await drawer
     .locator(".request-detail-body")
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  expect(body).toBe(1);
+  expect(body).toBe(2);
 });
 
 test("a narrow viewport stacks everything and may scroll", async ({ page }) => {
@@ -104,6 +105,12 @@ test("a narrow viewport stacks everything and may scroll", async ({ page }) => {
 test("a failed request renders the three-segment chain in full", async ({ page }) => {
   const drawer = await openDrawer(page, 1440, 900);
   const chain = drawer.locator(".request-detail-chain");
+  // Token split and money were dropped once when the drawer was rebuilt;
+  // assert the sections and their values instead of trusting a screenshot.
+  const text = await drawer.innerText();
+  for (const label of ["用量与费用", "缓存命中率", "千 Token 均价", "吞吐"]) {
+    expect(text).toContain(label);
+  }
   await expect(chain).toBeVisible();
   const rows = await chain.locator(".request-detail-chain-row").count();
   expect(rows).toBe(3);

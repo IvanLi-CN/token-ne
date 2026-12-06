@@ -196,11 +196,12 @@
   overflow-wrap: break-word;
 }
 
-/* Key metrics: larger than the detail values, five equal readouts. */
+/* Key metrics: larger than the detail values, four across so eight readouts
+   form two tight rows instead of squeezing into one. */
 .request-detail-readout {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
   padding: 16px 0;
   border-bottom: 1px solid var(--border-quiet);
 }
@@ -219,11 +220,12 @@
   overflow-wrap: break-word;
 }
 
+/* Four detail groups: three across, the last one wrapping under. */
 .request-detail-body {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px 32px;
-  padding: 16px 0 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 32px;
+  padding: 12px 0 0;
 }
 
 .request-detail-section h3 {
@@ -242,8 +244,8 @@
    aligned, and long values wrap instead of being clipped. */
 .request-detail-facts {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr);
-  column-gap: 16px;
+  grid-template-columns: 88px minmax(0, 1fr);
+  column-gap: 12px;
   margin: 0;
 }
 
@@ -256,7 +258,7 @@
 }
 
 .request-detail-fact dt {
-  padding: 4px 0;
+  padding: 3px 0;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
@@ -265,8 +267,8 @@
 .request-detail-fact dd {
   min-width: 0;
   margin: 0;
-  padding: 4px 0;
-  font-size: 14px;
+  padding: 3px 0;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: break-word;
 }
@@ -288,11 +290,11 @@
   }
 
   .request-detail-readout {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .request-detail-body {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .request-detail-facts-grid {
@@ -303,6 +305,12 @@
 @media (width < 720px) {
   .request-detail-head {
     padding: 16px;
+  }
+
+  /* Below 720 the two-column detail grid leaves ~140px per value; one
+     column keeps every value readable. */
+  .request-detail-body {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .request-detail-content {
