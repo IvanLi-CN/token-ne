@@ -168,7 +168,10 @@
 
 ## Visual Evidence
 
-- None
+- `./assets/footer-versions-desktop.png`：页脚在 1440px 下显示 `API: 0.0.0-demo · demo-sc` 与 `Core: 1.3.0、1.2.0`。
+- `./assets/footer-versions-mobile.png`：390px 下两字段整体换行，不拆散单个字段。
+- `./assets/footer-versions-narrow.png`：320px 下同样保持两个完整字段。
+- `./assets/overview-without-core-card.png`：总览只剩活动概览、用量分布、最近请求三张卡。
 
 ## References
 
