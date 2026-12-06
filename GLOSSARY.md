@@ -305,7 +305,7 @@ _Avoid_: Product version, price source
 _Avoid_: Price import, price update, quote cache
 
 **Price revision baseline**:
-报价生成时记下的目标价格台账作用域的当前区段修订与时间轴版本；应用前必须与同一作用域的当前修订和当前版本一致（时间轴尚无发布版本时版本为 `null`，应用前仍须无发布版本；作用域存在但当前段为未定价空洞时，修订为 `null` 而版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。
+报价生成时记下的目标价格台账作用域的当前区段修订、时间轴版本与价格源映射身份 `(source_id, source_model_id)`；应用前必须与同一作用域的当前修订、当前版本和当前映射一致（时间轴尚无发布版本时版本为 `null`，应用前仍须无发布版本；作用域存在但当前段为未定价空洞时，修订为 `null` 而版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。映射建立、替换或删除同样使未应用报价过期。
 _Avoid_: Current price, expected price, version
 
 **Price timeline** (价格时间轴):

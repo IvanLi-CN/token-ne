@@ -506,7 +506,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-21 第三方价格获取与快捷同步
 
-> 报价目标、匹配方式（`upstream_exact`/`model_exact`/`normalized`/`none`）、按作用域价格源映射与锁粒度见 [`specs/price-ledger-binding/SPEC.md`](specs/price-ledger-binding/SPEC.md)；本节中按模型生成报价、名称匹配、`price_profile_locked` 与 profile 级锁定的描述由该 spec 取代。
+> 报价目标、匹配方式（`upstream_exact`/`model_exact`/`normalized`/`none`）、按作用域价格源映射与锁粒度见 [`specs/price-ledger-binding/SPEC.md`](specs/price-ledger-binding/SPEC.md)；本节中按模型生成报价、名称匹配与归一化（`normalized` 归一化步骤）、`price_profile_locked` 与 profile 级锁定的描述由该 spec 取代。
 
 - 首版只允许受控内置价格源；不允许管理员直接填写任意 URL。
 - 价格源适配器负责获取、校验、标准化和生成报价；每个报价带源模型 ID、标准化价格、抓取时间、匹配方式和冲突状态。
@@ -515,7 +515,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 快捷同步分为“获取报价 → 生成差异 → 选择应用”三步；精确且无冲突的报价可以批量选择，`normalized` 建议或冲突报价必须逐项确认。
 - 价格源失败、报价缺失或源中删除模型时保留当前价格；不自动清空、置零或覆盖人工锁定价格。
 - 应用选中的变更使用一个 PostgreSQL 事务；应用时刻在目标档案上切分或追加区段，创建或复用不可变 `price_revision_id`，保留未来区段；建议价与当前段相同则不创建 revision 或区段。同步批次记录本批次所有 revision ID；失败整体回滚并记录审计。
-- 报价应用时校验目标当前价格修订与价格时间轴版本仍与生成报价时一致；任一变化即拒绝过期应用并要求重新获取差异。
+- 报价应用时校验目标作用域的当前价格修订、价格时间轴版本与价格源映射身份仍与生成报价时一致；任一变化即拒绝过期应用并要求重新获取差异。
 - 服务器在应用事务中锁定所有目标价格台账作用域与时间轴版本，再比较报价基线，不能只在事务外检查。整批任一目标过期时返回 `409 stale_price_quote`，不应用其他报价。
 - 非等价价的应用成功后在同一事务内入队重算批次；等价价无操作只记录应用结果，不入队重算。
 - 其他拒绝使用可区分的错误码：`409 quote_review_required`、`409 price_profile_locked`、`409 price_run_not_ready`、`422 quote_not_applicable`。部分应用追加到批次的修订集合，不覆盖之前的应用结果。

@@ -32,7 +32,7 @@
 |---|---|---|---|---|---|
 |product-version-release|active|已实现并发布 0.0.3；latest 通道已纳入|`product-version-release/SPEC.md`|-|target-only 手动发布、统一版本、不可变身份与可变部署通道|
 |oidc-admin-login|active|已实现，待实机 Authelia 验证；视觉证据已落盘|`oidc-admin-login/SPEC.md`|-|Authelia 管理面 OIDC、本地登录 break-glass、30 天会话|
-|model-upstream-management|active|已实现；管理 API 始终使用当前契约|`model-upstream-management/SPEC.md`|-|上游模型发现、显式绑定、Glob 路由、白名单/黑名单和价格同步；其中按模型持有全局价格档案的条款由 price-ledger-binding 取代（价格台账共享与绑定亦见该主题）|
+|model-upstream-management|active|已实现；管理 API 始终使用当前契约|`model-upstream-management/SPEC.md`|-|上游模型发现、显式绑定、Glob 路由、白名单/黑名单和价格同步；其中按模型持有价格档案（含上游覆盖）的条款由 price-ledger-binding 取代（价格台账共享与绑定亦见该主题）|
 |web-demo|active|已实现 mock 运行时、独立站点构建与 Inspector；静态托管与 Playwright 配置仍缺|`web-demo/SPEC.md`|-|正式 App/路由的 mock-only 运行时、独立站点构建与 Inspector|
 |egress-proxy|active|已实现控制面、core、Xray 对账、用量归属与订阅扩展；真实 XP/Xray/Compose 端到端验证待部署环境|`egress-proxy/SPEC.md`|-|Xray 单例出站转换、出站代理对账、核心能力门禁；订阅扩展见 proxy-subscription|
 |feature-switches|active|已实现类型化控件、实验性生命周期与生图门禁迁移；真实 PostgreSQL 迁移验证与实验性分区截图待补|`feature-switches/SPEC.md`|-|功能配置中心、功能生命周期、类型化控件、生图门禁与开发阶段开关删除|
