@@ -7,7 +7,7 @@
 - Context: 上游可能同时或分别提供同一个官方模型的不同品质变体；下游用不同名称的系统模型区分它们，但成本必须按官方模型的价格计算。现有价格档案（legacy Price profile）按 `(model_id, upstream_id|null)` 持有，变体只能各自复制价格，报价、审核与重算重复，且无法表达“多个系统模型共享一个官方价”。
 - In scope: 共享价格台账实体；系统模型到台账的多对一绑定；台账作用域到受控价格源行的多对一映射；模型编辑页内的台账选择与内联新建；台账级时间轴、上游覆盖、锁、报价、重算与审计；从按模型档案的迁移。
 - Out of scope: 修改成本公式、core 或 `/internal/v1`；任意远程价格源；自动合并价格相同的台账；源价与现价的对比/差异视图；模型级价格覆盖（需要独立价格时改用独立台账）。
-- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理`、`../../prd.md#fr-21-第三方价格获取与快捷同步` 与 `../../prd.md#fr-22-模型管理与用量归因` 中按 `(model_id, upstream_id|null)` 持有价格档案、在价格区（含清单与上游覆盖）编辑价格、按模型生成报价、名称匹配与归一化、`price_profile_locked` 与 profile 级锁定的描述；取代 `model-upstream-management` 的 `REQ-MUM-007`、`REQ-MUM-008`、`REQ-MUM-011`、`REQ-MUM-012` 中 per-model profile、报价目标、匹配方式与归一化、锁与价格编辑入口条款，`VER-MUM-003` 的 `normalized` 用例随之失效；取代 `price-timeline` 的 `REQ-PTL-001`、`REQ-PTL-005`、`REQ-PTL-006`、`REQ-PTL-007`、`REQ-PTL-008` 中档案键、报价目标、锁粒度与价格编辑入口条款。报价审核、时间轴版本与重算执行机制继续沿用；档案键、锁粒度、报价目标、匹配方式与价格编辑入口按本 spec 改变。
+- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理`、`../../prd.md#fr-21-第三方价格获取与快捷同步` 与 `../../prd.md#fr-22-模型管理与用量归因` 中按 `(model_id, upstream_id|null)` 持有价格档案、在价格区（含清单与上游覆盖）编辑价格、按模型生成报价、名称匹配与归一化、`price_profile_locked` 与 profile 级锁定的描述；取代 `model-upstream-management` 的 `REQ-MUM-007`、`REQ-MUM-008`、`REQ-MUM-011`、`REQ-MUM-012` 中 per-model profile、报价目标、匹配方式与归一化、锁与价格编辑入口条款，`VER-MUM-003` 的 `normalized` 用例随之失效；取代 `price-timeline` 的 `REQ-PTL-001`、`REQ-PTL-005`、`REQ-PTL-006`、`REQ-PTL-007`、`REQ-PTL-008` 中档案键、报价目标、锁粒度与价格编辑入口条款；`api.md` 的“价格 API”一节按台账端点重标，其余按模型端点与 `price_profile_locked` 降级为 pre-ledger 兼容读写。报价审核、时间轴版本与重算执行机制继续沿用；档案键、锁粒度、报价目标、匹配方式与价格编辑入口按本 spec 改变。
 
 ## Terms and Interfaces
 
@@ -18,7 +18,7 @@
 - **Price source mapping** (价格源映射): 价格台账作用域到受控价格源行 `(source_id, source_model_id)` 的多对一映射；一个作用域至多一个映射，一个源行可被多个作用域引用。映射只用于报价生成与源价填入，不是运行时计价外键。
 - **Source fill** (源价填入): 在台账作用域时间轴编辑器中，把映射源行的非空计费维度写入当前草稿的显式动作；不保存、不创建修订、不排队重算，也不提供源价与现价的对比视图；界面只显示已填入/源未提供的项数与未保存状态。
 - **Ledger-scoped override** (台账级上游覆盖): 属于一个价格台账、作用于一个上游的价格时间轴；同一台账的全部绑定模型共享它，锁仍由台账级锁覆盖。
-- Interfaces: 管理 API 位于 `/api`；`GET|POST /api/price-ledgers`、`GET|PATCH|DELETE /api/price-ledgers/{ledger_id}`、`POST /api/price-ledgers/{ledger_id}/archive|restore`（无 purge/硬删路径）、`POST /api/price-ledgers/{ledger_id}/lock`、`POST /api/price-ledgers/{ledger_id}/unlock`、`GET|PUT /api/price-ledgers/{ledger_id}/timeline?upstream_id={id}`、`GET|PUT|DELETE /api/price-ledgers/{ledger_id}/source-mapping?upstream_id={id}`；`PUT /api/models/{model_id}` 接受 `price_ledger_id`，并返回 `price_ledger_bound_at`；改绑生效时刻 MUST 由服务器取提交事务时刻写入，客户端 MUST NOT 指定其他时刻（携带 `binding_effective_at` 时 MUST 等于服务器当前时刻，否则 `422 invalid_binding_effective_at`），且 MUST 严格晚于该模型最近一条绑定行的 `coalesce(released_at, effective_at)`（含已释放行），否则 `422 invalid_binding_effective_at`；`POST /api/price-ledgers/{ledger_id}/restore` 在名称被活跃台账占用时返回 `409 ledger_name_taken`；`GET /api/models` 返回模型绑定的台账摘要；报价与重算载荷使用 `ledger_id` + `upstream_id|null`；锁定错误码为 `price_ledger_locked`，映射源行缺失使用 `quote_not_applicable`，`stale_price_quote` 只表示基线冲突；core 配置与 `/internal/v1` 不变。
+- Interfaces: 管理 API 位于 `/api`；`GET|POST /api/price-ledgers`、`GET|PATCH|DELETE /api/price-ledgers/{ledger_id}`、`POST /api/price-ledgers/{ledger_id}/archive|restore`（无 purge/硬删路径）、`POST /api/price-ledgers/{ledger_id}/lock`、`POST /api/price-ledgers/{ledger_id}/unlock`、`GET|PUT /api/price-ledgers/{ledger_id}/timeline?upstream_id={id}`、`GET|PUT|DELETE /api/price-ledgers/{ledger_id}/source-mapping?upstream_id={id}`；`PUT /api/models/{model_id}` 接受 `price_ledger_id`，并返回 `price_ledger_bound_at`；改绑生效时刻 MUST 由服务器取提交事务时刻写入，客户端 MUST NOT 携带 `binding_effective_at`（携带即 `422 invalid_binding_effective_at`），且服务器写入的时刻 MUST 严格晚于该模型 `effective_at` 最大的绑定行的 `coalesce(released_at, effective_at)`（含已释放行），否则 `422 invalid_binding_effective_at`；`POST /api/models/{model_id}/price-ledger-bindings/backfill`（管理员）接受显式的过去 `effective_at`、目标 `ledger_id` 与 `reason`，用于补写覆盖 `ledger_unresolved` 事件的绑定区间；`POST /api/price-ledgers/{ledger_id}/restore` 在名称被活跃台账占用时返回 `409 ledger_name_taken`；`GET /api/models` 返回模型绑定的台账摘要；报价与重算载荷使用 `ledger_id` + `upstream_id|null`；锁定错误码为 `price_ledger_locked`，映射源行缺失使用 `quote_not_applicable`，`stale_price_quote` 只表示基线冲突；core 配置与 `/internal/v1` 不变。
 
 ## Requirements
 
@@ -28,8 +28,8 @@
 - 台账 MUST NOT 隶属于某个系统模型；删除模型 MUST NOT 删除台账；一个台账 MAY 被零到多个模型绑定。
 - 每个系统模型 MUST 恰好绑定一个价格台账。
 - 创建路径 MUST 定义初始时间轴：没有任何保留台账时，手工创建模型以表单价格作为全局作用域首段；从价格源目录安装模型以快照价格作为全局作用域首段，并把全局作用域映射到被安装的源行；同名模型已存在时，目录安装 MUST NOT 覆盖现价或现有映射，只有 owner 显式确认后才追加新的全局区段或替换映射，并写审计；从上游绑定表单创建预设或在模型编辑页内联新建台账时，MUST NOT 写入任何区段或伪价段（未定价空洞即“现在无区段覆盖”，`pricing_gap=true` 由读取时按无覆盖计算，无需持久列），保存时间轴草稿后才生成首段。已存在的模型 MUST 保留当前绑定，目录安装 MUST NOT 隐式改绑。
-- 重建已删除的同名模型时，系统 MUST 依据绑定审计解析保留的台账并重新绑定，MUST NOT 按名称匹配；若该台账仍存在且未归档，MUST 复用它，且仅在创建时刻无区段覆盖时保持空洞（不写伪价段），MUST NOT 重建首段、MUST NOT 创建同名第二台账、MUST NOT 删除仍服务其他绑定模型的未来区段；若该台账已归档，MUST 新建台账并写审计。目录安装在同名模型已存在时 MUST 复用该模型及其台账，MUST NOT 创建第二个台账。
-- 删除台账 MUST 只表示归档（`archived_at`/`archived_by`/`archive_reason`，与 archive-and-retention 一致），MUST NOT 提供硬删路径：台账自有的 `price_revisions`、时间轴与区段受不可变价格历史保护。归档 MUST 仅在**当前无绑定模型**时允许（仅有绑定历史不阻塞归档），有当前绑定时 MUST 拒绝并列出阻塞模型。归档台账 MUST 保留并可被事件时点解析与全量重算读取；台账名 MUST 只在未归档台账间唯一。`POST /api/price-ledgers/{ledger_id}/restore` MUST 在名称未被活跃台账占用时清除归档；名称已被占用时 MUST 返回 `409 ledger_name_taken` 并保持归档，成功与冲突都必须写审计。
+- 重建已删除的同名模型时，系统 MUST 依据 `model_price_ledger_bindings` 中该 `model_id` 的 `effective_at` 最大行解析保留的台账并重新绑定，MUST NOT 按名称匹配、MUST NOT 依赖审计；若该台账仍存在且未归档，MUST 复用它，且仅在创建时刻无区段覆盖时保持空洞（不写伪价段），MUST NOT 重建首段、MUST NOT 创建同名第二台账、MUST NOT 删除仍服务其他绑定模型的未来区段；若该台账已归档，MUST 新建台账并写审计。模型从归档恢复时若其绑定台账已归档，MUST 新建并绑定一个未归档台账（带未定价空洞）并写审计，MUST NOT 绑定到归档台账。目录安装在同名模型已存在时 MUST 复用该模型及其台账，MUST NOT 创建第二个台账。
+- 删除台账 MUST 只表示归档（`archived_at`/`archived_by`/`archive_reason`，与 archive-and-retention 一致），MUST NOT 提供硬删路径：台账自有的 `price_revisions`、时间轴与区段受不可变价格历史保护。归档 MUST 仅在**当前无未归档绑定模型**时允许（仅有绑定历史、或仅被已归档模型绑定，都不阻塞归档），存在未归档绑定模型时 MUST 拒绝并列出阻塞模型。归档台账 MUST 保留并可被事件时点解析与全量重算读取；台账名 MUST 只在未归档台账间唯一。`POST /api/price-ledgers/{ledger_id}/restore` MUST 在名称未被活跃台账占用时清除归档；名称已被占用时 MUST 返回 `409 ledger_name_taken` 并保持归档，成功与冲突都必须写审计。
 - Inputs: 台账创建、重命名、删除、模型创建、目录安装、上游预设创建、模型绑定、绑定数量、历史引用。
 - Outputs: 台账与绑定事实；每个模型恰好一个台账；创建路径有明确首段或未定价空洞；被引用台账不可硬删。
 - covers: `../../prd.md#fr-20-价格管理`, `../../prd.md#fr-22-模型管理与用量归因`
@@ -82,7 +82,7 @@
 ### REQ-PLB-006
 
 - 全局时间轴与上游覆盖时间轴 MUST 以 `(ledger_id, upstream_id|null)` 为键；同一台账的全部绑定模型共享它们。
-- 锁 MUST 是台账级：同一台账的全局与全部上游覆盖共享一个锁；对任一时间轴改价或应用报价 MUST 要求显式解锁确认；自动同步 MUST 跳过锁定台账。
+- 锁 MUST 是台账级，锁定错误码为 `price_ledger_locked`：同一台账的全局与全部上游覆盖共享一个锁；对任一时间轴改价或应用报价 MUST 要求显式解锁确认；自动同步 MUST 跳过锁定台账。
 - 上游覆盖 MUST 是台账级；某个模型需要不同覆盖或独立锁时 MUST 绑定到另一个台账，MUST NOT 引入模型级覆盖或覆盖级锁。
 - 台账 MUST 拥有一个 `pricing_version` 单调递增计数器；任一时间轴发布 MUST 在同一事务递增它，并在同一事务为全部绑定模型排队重算。新版本 MUST 只取代其捕获绑定区间被新 job 覆盖的排队或运行中任务；绑定区间未被覆盖的旧 job MUST 继续执行，MUST NOT 仅凭更大的台账版本取代。MUST NOT 依赖单个模型的 `pricing_version` fan-out。
 - 绑定历史 MUST 以半开区间 `[effective_at, released_at)` 的持久行保存，同一模型任一时刻 MUST 至多一条 `released_at IS NULL` 的行；改绑 MUST 在同一事务把旧行 `released_at` 置为新绑定的 `effective_at` 并写入新行；删除模型只写 `released_at`，MUST NOT 删除这些行。`models.price_ledger_bound_at` MUST 在模型创建、迁移与每次改绑时写入，MUST NOT 为空。
@@ -93,7 +93,7 @@
 
 ### REQ-PLB-007
 
-- 摄取 MUST 先按 `resolved_model`（为空时使用 `requested_model`）解析模型，再按事件 `occurred_at` 从 `model_price_ledger_bindings` 的保留行解析该时刻生效的台账，最后选择该台账作用域的覆盖区段或全局区段；绑定表 MUST 是事件时点台账解析的唯一权威，审计只提供过程证据，MUST NOT 作为解析输入。MUST NOT 直接用模型当前绑定的台账给更早的事件计价；无法解析事件时点台账时，费用 MUST 为 `null`，并在可查询的解析状态中标记为 `ledger_unresolved`。`ledger_unresolved` 事件保持 `cost_usd=null`，默认与全量重算都 MUST NOT 用当前台账改写它们；要重定价 MUST 先经显式审计动作补写覆盖该时刻的绑定区间（区间切分），再随全量历史重算处理。
+- 摄取 MUST 先按 `resolved_model`（为空时使用 `requested_model`）解析模型，再按事件 `occurred_at` 从 `model_price_ledger_bindings` 的保留行解析该时刻生效的台账，最后选择该台账作用域的覆盖区段或全局区段；绑定表 MUST 是事件时点台账解析的唯一权威，审计只提供过程证据，MUST NOT 作为解析输入。MUST NOT 直接用模型当前绑定的台账给更早的事件计价；无法解析事件时点台账时，费用 MUST 为 `null`，并在可查询的解析状态中标记为 `ledger_unresolved`。`ledger_unresolved` 事件保持 `cost_usd=null`，默认与全量重算都 MUST NOT 用当前台账改写它们；要重定价 MUST 先经显式审计动作补写覆盖该时刻的绑定区间，再随全量历史重算处理。补写 MUST 经 `POST /api/models/{model_id}/price-ledger-bindings/backfill`，MUST 为管理员限定、要求显式过去 `effective_at` 与 `reason`、写 `model_price_ledger_binding.backfill` 审计，并按位置补写：早于最早绑定行时前置一条闭区间行，落在已关闭区间内时切分该区间；补写 MUST NOT 改变当前绑定、`models.price_ledger_id`、`price_ledger_bound_at` 或 `billing_revision_id`；补写后该模型“最近一条绑定行”仍定义为 `effective_at` 最大的行。
 - 重算 MUST 以事件发生时生效的台账绑定为准。每个重算 job MUST 在入队时捕获 `ledger_id`、`binding_effective_at`、下一条绑定的生效时刻与台账 `pricing_version`，并只处理落在该绑定区间内、且解析到该台账的事件；调度延迟或之后改绑 MUST NOT 改变 job 的处理范围。`重算全部历史（含改绑前）` MUST 为该模型每个历史绑定区间（含已关闭区间）各生成一个 job，MUST NOT 只覆盖当前区间。更早事件 MUST 仅在显式 `重算全部历史（含改绑前）` 确认下改写，并记录审计。重算 MUST NOT 把旧台账事件跨台账改写到新台账。
 - `models.billing_revision_id` MUST 只表示**最近一次改绑或时间轴发布事务写入的全局作用域区段快照**，仅作兼容读缓存；上游覆盖 MUST 由台账作用域读取，MUST NOT 写入该列。改绑与任一时间轴发布（含报价应用）MUST 在同一事务写入该快照，空洞时置 `null`。未来区段到点生效时没有写入事务，因此 `billing_state` 的当前修订 MUST 在读取时按时间轴计算，MUST NOT 直接采用该列；MUST NOT 把该列当作事件时点计价的权威来源。`model_prices` MUST 降级为兼容缓存并在迁移后移除；两者 MUST NOT 作为事件时点计价的权威来源。
 - `usage_events` MUST 继续只记录 `price_revision_id`，MUST NOT 新增逐行台账 ID。
@@ -105,7 +105,7 @@
 ### REQ-PLB-008
 
 - 迁移 MUST 为每个现有模型创建一个以模型 ID 命名的台账，把该模型的全局时间轴与上游覆盖迁入，并建立绑定；迁移绑定 MUST 使用 `-infinity` 或该模型最早区段的开始时刻作为 `effective_at`，使迁移前事件仍能解析到该台账。相邻相同价格区段 MAY 保持独立，MUST NOT 自动合并。
-- 迁移 MUST NOT 根据名称猜测源行映射；没有持久化映射的作用域 MUST 保持未映射。
+- 迁移 MUST 为每个现有模型创建台账；MUST 另为仅存在于保留价格历史（`price_revisions`/`price_timelines`）中、已不在 `models` 的 `model_id` 创建归档台账，并把对应历史行映射到该台账，MUST NOT 让不可变历史失去台账归属。迁移 MUST NOT 根据名称猜测源行映射；没有持久化映射的作用域 MUST 保持未映射。
 - 迁移 MUST NOT 自动合并价格相同的台账；合并 MUST 由 owner 显式改绑并删除空台账。
 - 旧模型作用域读取端点 MAY 解析到模型当前绑定的台账以保持兼容；新写入 MUST 使用台账与作用域 ID。
 - 删除模型 MUST 释放当前绑定（保留带生效区间的绑定历史行，供事件时点解析与审计），并保留台账与历史；重建同名模型 MUST 复用并重新绑定仍存在且未归档的台账，台账已归档时 MUST 新建并写审计；删除台账 MUST 遵守 REQ-PLB-001（仅归档）。
@@ -128,13 +128,13 @@
 
 - Method: store/API 测试覆盖台账创建、重命名、删除、模型创建、目录安装、上游预设创建、内联新建、重建同名模型、绑定与历史引用。
 - covers: `REQ-PLB-001`, `REQ-PLB-008`
-- Pass condition: 每个模型恰好一个台账；手工/目录路径写入首段，预设/内联新建路径不写入任何区段或伪价段，`billing_revision_id` 为 `null` 且 `pricing_gap=true` 由读取计算；目录安装遇到同名模型时不覆盖现价或映射；重建同名模型复用未归档的保留台账，台账已归档则新建并写审计；台账无硬删路径，仅当前有绑定模型时归档被拒绝，仅有绑定历史的台账可以归档；`restore` 在名称被占用时返回 `409 ledger_name_taken`；迁移不自动合并。
+- Pass condition: 每个模型恰好一个台账；手工/目录路径写入首段，预设/内联新建路径不写入任何区段或伪价段，`billing_revision_id` 为 `null` 且 `pricing_gap=true` 由读取计算；目录安装遇到同名模型时不覆盖现价或映射；重建同名模型按绑定表 `effective_at` 最大行复用未归档的保留台账，台账已归档则新建并写审计；台账无硬删路径，仅存在未归档绑定模型时归档被拒绝，仅有绑定历史或仅被已归档模型绑定的台账可以归档；`restore` 在名称被占用时返回 `409 ledger_name_taken`；model restore 在绑定台账已归档时新建未归档台账（带空洞）并写审计；迁移为已删除模型的保留历史创建归档台账；迁移不自动合并。
 
 ### VER-PLB-002
 
 - Method: Web 测试覆盖模型编辑页的台账下拉、选择已有台账、只读预览、保存绑定、内联新建、改绑审计与重算范围。
 - covers: `REQ-PLB-002`
-- Pass condition: 已绑定台账的时间轴直接可编辑；切换到另一个台账时只读预览，保存后绑定生效并可编辑；新建台账不跳转并原子创建与绑定；改绑以服务器事务时刻写入生效区间并写入 `billing_revision_id` 快照与 `billing_revision_scope='global'`，空洞时快照为 `null`；客户端指定其他时刻或该时刻不晚于最近一条绑定行（含已释放行）时以 `422 invalid_binding_effective_at` 拒绝；默认重算只覆盖改绑后事件且边界不早于提交时刻；审计记录旧/新台账与生效时刻。
+- Pass condition: 已绑定台账的时间轴直接可编辑；切换到另一个台账时只读预览，保存后绑定生效并可编辑；新建台账不跳转并原子创建与绑定；改绑以服务器事务时刻写入生效区间（同一事务把旧行 `released_at` 置为该时刻）、写入 `billing_revision_id` 快照与 `billing_revision_scope='global'`（空洞时为 `null`）并保持 `price_ledger_bound_at` 非空；客户端携带 `binding_effective_at` 或不晚于 `effective_at` 最大的绑定行（含已释放行）时以 `422 invalid_binding_effective_at` 拒绝；重叠绑定在提交时被排他约束拒绝；指向其他台账或作用域修订的缓存在延迟三列外键上被拒绝；默认重算只覆盖改绑后事件且边界不早于提交时刻；审计记录旧/新台账与生效时刻。
 
 ### VER-PLB-003
 
@@ -158,13 +158,13 @@
 
 - Method: 用量摄取与重算测试覆盖绑定解析、事件时点台账解析、改绑 epoch、跨台账保护、缓存与 core 快照。
 - covers: `REQ-PLB-006`, `REQ-PLB-007`
-- Pass condition: 事件按事件时点生效台账的作用域计价；当前台账不用于更早事件；无法解析时费用为 `null` 且状态为 `ledger_unresolved`，且默认与全量重算都不会用当前台账改写它；覆盖优先于全局；重算 job 只处理入队时捕获的绑定区间；全量历史重算为每个历史绑定区间（含已关闭区间）生成一个 job，需显式确认；未来区段到点生效且无写入事务时，`billing_state.price_revision_id` 按时间轴读取，`models.billing_revision_id` 保持上次写入值；`/internal/v1` 与 core 配置不变。
+- Pass condition: 事件按事件时点生效台账的作用域计价；当前台账不用于更早事件；无法解析时费用为 `null` 且状态为 `ledger_unresolved`，且默认与全量重算都不会用当前台账改写它；覆盖优先于全局；重算 job 只处理入队时捕获的绑定区间；全量历史重算为每个历史绑定区间（含已关闭区间）生成一个 job，需显式确认；前缀补写后 `ledger_unresolved` 事件在补写区间内被重算且补写本身不改当前绑定或缓存；未来区段到点生效且无写入事务时，`billing_state.price_revision_id` 按时间轴读取，`models.billing_revision_id` 保持上次写入值；`/internal/v1` 与 core 配置不变。
 
 ### VER-PLB-007
 
 - Method: 迁移测试覆盖现有模型、时间轴、覆盖、旧端点兼容、删除与重建行为。
 - covers: `REQ-PLB-008`
-- Pass condition: 每个模型迁移后有一个台账与绑定，且迁移绑定能解析迁移前事件；旧读取端点解析到当前台账；删除模型保留台账并保留绑定历史行；重建同名模型复用未归档台账；仅当前有绑定模型的台账归档被拒绝，仅有绑定历史的台账可以归档且归档后仍可被事件时点解析；已被归档再重建的同名模型新建台账；台账不存在硬删路径。
+- Pass condition: 每个模型迁移后有一个台账与绑定，且迁移绑定能解析迁移前事件；旧读取端点解析到当前台账；删除模型保留台账并保留绑定历史行；重建同名模型复用未归档台账；仅绑定到未归档模型的台账归档被拒绝，仅有绑定历史或仅被已归档模型绑定的台账可以归档且归档后仍可被事件时点解析；已被归档再重建的同名模型新建台账；model purge 后重建复用未归档台账；台账不存在硬删路径。
 
 ### VER-PLB-008
 
