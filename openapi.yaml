@@ -470,7 +470,7 @@ paths:
           type: string
           minLength: 1
           maxLength: 256
-          description: URL 编码的 prompt cache key；服务端去除首尾空白后校验，响应只返回指纹。
+          description: URL 编码的 prompt cache key；服务端去除首尾空白后校验，响应不回显该值。
     get:
       tags: [live]
       summary: 读取会话亲和绑定
@@ -8646,10 +8646,9 @@ components:
         last_used_at: { type: string, format: date-time }
     ConversationAffinityDetail:
       type: object
-      required: [downstream_key_id, prompt_cache_key_fingerprint, epoch, fallback, bindings]
+      required: [downstream_key_id, epoch, fallback, bindings]
       properties:
         downstream_key_id: { type: string, format: uuid }
-        prompt_cache_key_fingerprint: { type: string }
         epoch: { type: integer, minimum: 0 }
         fallback:
           oneOf:

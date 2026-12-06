@@ -370,7 +370,6 @@ describe("demo mock transport", () => {
     expect(bound.fallback.upstream_id).toBe(target.id);
     expect(bound.bindings[0].upstream_id).toBe(target.id);
     expect(afterBind).toEqual(bound);
-    expect(afterBind.prompt_cache_key_fingerprint).not.toBe("fp-fallback");
     expect(cleared.fallback).toBeNull();
     expect(
       cleared.bindings.every((binding: { source: string }) => binding.source === "automatic"),

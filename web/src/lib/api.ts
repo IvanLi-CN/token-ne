@@ -739,7 +739,6 @@ export interface ConversationAffinityBinding {
 
 export interface ConversationAffinityDetail {
   downstream_key_id: string;
-  prompt_cache_key_fingerprint: string;
   epoch: number;
   fallback: ConversationAffinityFallback | null;
   bindings: ConversationAffinityBinding[];
