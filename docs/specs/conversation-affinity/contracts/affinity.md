@@ -18,7 +18,7 @@ create table conversation_affinity_epochs (
 );
 ```
 
-亲和键本身就是管理 URL 的寻址键：详情页与 scoped 记录直接使用 `(downstream_key_id, prompt_cache_key)`，不引入指纹、注册表或额外映射表。任何持有归一化亲和键的会话都可解析，包括不在工作集、从未 observe 或没有绑定的会话；工作集与绑定只影响展示数据，不构成解析门槛。无 epoch 行按 `epoch=0` 返回空绑定快照。
+亲和键本身就是管理 URL 的寻址键：详情页与 scoped 记录直接使用 `(downstream_key_id, prompt_cache_key)`，不引入指纹、注册表或额外映射表。任何持有归一化亲和键的会话都可解析，包括不在工作集、从未 observe 或没有绑定的会话；工作集与绑定只影响展示数据，不构成解析门槛。无 epoch 行按 `epoch=0` 返回空绑定快照；只有 `downstream_key_id` 本身不存在时返回 `404`。
 
 ### 1.2 `conversation_affinity_fallbacks`
 

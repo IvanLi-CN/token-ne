@@ -682,8 +682,21 @@ func (s *Store) AffinityDetail(ctx context.Context, downstreamID, prompt string)
 		return AffinityDetail{}, e
 	}
 	d := AffinityDetail{Key: key}
+	// The affinity key itself addresses the conversation, so a key id that does
+	// not exist is the only 404; an existing key with no epoch row reads as
+	// epoch 0 with no fallback and no bindings. The deep link must resolve for a
+	// conversation that has never been observed.
+	var exists bool
+	if e = s.Pool.QueryRow(ctx, `select exists(select 1 from downstream_api_keys where id=$1)`, key.DownstreamKeyID).Scan(&exists); e != nil {
+		return AffinityDetail{}, e
+	}
+	if !exists {
+		return AffinityDetail{}, ErrNotFound
+	}
 	if e = s.Pool.QueryRow(ctx, `select epoch from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey).Scan(&d.Epoch); errors.Is(e, pgx.ErrNoRows) {
-		return d, ErrNotFound
+		d.Epoch = 0
+		d.Bindings = []AffinityBinding{}
+		return d, nil
 	} else if e != nil {
 		return AffinityDetail{}, e
 	}

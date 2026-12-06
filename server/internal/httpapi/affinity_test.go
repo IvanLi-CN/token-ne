@@ -104,8 +104,19 @@ func TestAffinityManagementRoutes(t *testing.T) {
 	longKey.SetPathValue("downstream_key_id", keyID)
 	longKey.SetPathValue("prompt_cache_key", strings.Repeat("x", 257))
 	longW := httptest.NewRecorder()
-	if _, _, ok := affinityPath(longW, longKey); ok || longW.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("long key validation = %d %s", longW.Code, longW.Body.String())
+	// The contract normalises the path segment: an overlong key is truncated to
+	// 256 runes instead of being refused, so it addresses the same row the data
+	// plane would have written.
+	_, longPrompt, ok := affinityPath(longW, longKey)
+	if !ok || len([]rune(longPrompt)) != 256 || longPrompt != strings.Repeat("x", 256) {
+		t.Fatalf("long key normalization = %d %q %s", longW.Code, longPrompt, longW.Body.String())
+	}
+	emptyKey := httptest.NewRequest("GET", "/", nil)
+	emptyKey.SetPathValue("downstream_key_id", keyID)
+	emptyKey.SetPathValue("prompt_cache_key", "  ")
+	emptyW := httptest.NewRecorder()
+	if _, _, ok := affinityPath(emptyW, emptyKey); ok || emptyW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("blank key validation = %d %s", emptyW.Code, emptyW.Body.String())
 	}
 
 	base.featureStates["routing.conversation_affinity"] = store.FeatureState{Key: "routing.conversation_affinity", Value: json.RawMessage(`false`), Revision: 2}
