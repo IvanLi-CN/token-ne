@@ -1,7 +1,6 @@
 import type { ModelAttributionCorrection } from "../../features/requests/api";
 import type { RecalcBatch, SourceModel } from "../../lib/api";
 import { fixtureId } from "./fixture-kit";
-import { recordMutation } from "./mutations";
 import type { DemoState } from "./state-types";
 import {
   asNumber,
@@ -391,10 +390,51 @@ export const usageRoutes: Route[] = [
   },
   {
     method: "POST",
+    pattern: /^\/price-sources\/builtin\/models\/install$/,
+    handler: (_state, call) => {
+      const ids = bodyStrings(call.body, "source_model_ids");
+      const data = ids.map((id) => {
+        const row = priceSourceCatalog.find((item) => item.source_model_id === id);
+        return {
+          source_model_id: id,
+          model_id: row?.model_id ?? id,
+          outcome: row?.installed ? "exists" : "created",
+        };
+      });
+      for (const id of ids) {
+        const row = priceSourceCatalog.find((item) => item.source_model_id === id);
+        if (row) row.installed = true;
+      }
+      return json({ source_id: "builtin", data });
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-sources\/builtin\/models\/unsync$/,
+    handler: (_state, call) => {
+      const ids = bodyStrings(call.body, "source_model_ids");
+      for (const id of ids) {
+        const row = priceSourceCatalog.find((item) => item.source_model_id === id);
+        if (row) row.synced = false;
+      }
+      return json({ cleared: ids.length });
+    },
+  },
+  {
+    method: "POST",
     pattern: /^\/price-snapshots\/refresh$/,
     delayMs: 5000,
-    handler: (state) =>
-      json({ ...state.priceSnapshot, changed: state.preset === "update-available" }),
+    handler: (state) => {
+      const now = new Date().toISOString();
+      const changed = state.preset === "update-available";
+      return json({
+        ...state.priceSnapshot,
+        snapshot: state.priceSnapshot.snapshot
+          ? { ...state.priceSnapshot.snapshot, fetched_at: now, checked_at: now }
+          : null,
+        changed,
+      });
+    },
   },
   {
     method: "GET",
@@ -413,8 +453,7 @@ export const usageRoutes: Route[] = [
       const id = decodeURIComponent(call.path.split("/")[2]);
       const snapshot = state.priceSnapshot.snapshot;
       if (id !== snapshot?.id) return notFound("价格快照");
-      const body = call.body as { quote_ids?: string[] };
-      const selected = new Set(body?.quote_ids ?? []);
+      const selected = new Set(bodyStrings(call.body, "quote_ids"));
       const applied = state.priceSnapshotRun.items
         .filter((quote) => selected.has(quote.id))
         .map((quote) => quote.id);
@@ -432,8 +471,7 @@ export const usageRoutes: Route[] = [
         candidate_count: 0,
         reminder: false,
       };
-      recordMutation(state, "POST", call.path, "应用价格更新");
-      return json(state.priceSnapshotRun);
+      return { response: json(state.priceSnapshotRun), label: "应用价格更新" };
     },
   },
   {
@@ -449,8 +487,7 @@ export const usageRoutes: Route[] = [
         candidate_count: 0,
         reminder: false,
       };
-      recordMutation(state, "POST", call.path, "忽略价格更新");
-      return new Response(null, { status: 204 });
+      return { response: new Response(null, { status: 204 }), label: "忽略价格更新" };
     },
   },
   {

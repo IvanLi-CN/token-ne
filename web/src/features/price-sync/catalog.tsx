@@ -189,8 +189,7 @@ function PriceSourceCard({ feature, autoRefresh }: { feature: Feature; autoRefre
     setFeedbackOpen(true);
     try {
       const state = await pricesApi.refreshSnapshot();
-      client.setQueryData(queryKeys.priceSnapshotState, state);
-      if (state.changed && state.snapshot && state.candidate_count > 0) {
+      if (state.snapshot && state.candidate_count > 0) {
         setFeedback({
           tone: "success",
           title: "发现价格更新",
@@ -211,6 +210,7 @@ function PriceSourceCard({ feature, autoRefresh }: { feature: Feature; autoRefre
           detail: "没有需要批准的价格变化。",
         });
       }
+      await client.invalidateQueries({ queryKey: queryKeys.priceSnapshotState });
     } catch (failure) {
       setFeedback({
         tone: "error",
@@ -276,6 +276,7 @@ function PriceSourceCard({ feature, autoRefresh }: { feature: Feature; autoRefre
                 align="end"
                 sideOffset={8}
                 collisionPadding={8}
+                onOpenAutoFocus={(event) => event.preventDefault()}
               >
                 {feedback && (
                   <>
@@ -435,6 +436,7 @@ function PriceSourceCard({ feature, autoRefresh }: { feature: Feature; autoRefre
       )}
       {openSnapshotId && (
         <PriceSnapshotDrawer
+          key={openSnapshotId}
           snapshotId={openSnapshotId}
           onClose={() => setOpenSnapshotId(undefined)}
           onApplied={async () => {

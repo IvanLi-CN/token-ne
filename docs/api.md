@@ -116,11 +116,20 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `GET /api/prices` 返回上游级覆盖，包含覆盖的当前区段、下一次变更、计价版本、锁定状态和 `pricing_gap`；存在的覆盖但当前区段为空时返回该行且 `billing` 为未知、`pricing_gap=true`，没有覆盖时没有该 `(model_id, upstream_id)` 行；客户端必须结合行是否存在与 `pricing_gap` 判断。`PUT /api/upstreams/{upstream_id}/models/{model_id}/price` 设置覆盖与锁定状态。`DELETE` 在删除时刻截断覆盖时间轴，删除未来区段、保留历史区段供事件时点计价，并触发重算；已锁定档案必须在查询参数里传 `confirm_locked=true`，否则返回 `409 price_profile_locked`。修改或解锁已锁定的档案时 `PUT` 载荷需显式传入同一个字段。
 - 时间轴的锁定/解锁状态切换（包括从 locked 变为 unlocked 的 lock-only 保存）同样需要 `confirm_locked=true`。每个有效的时间轴保存（no-op 与 lock-only 除外）都会递增 `pricing_version`，并在同一事务内自动排队重算批次；响应不返回该批次 ID。
 - 只有价格编辑追加不可变修订；锁定/解锁只更新档案级锁定状态，不创建修订、时间轴版本或重算任务。用量摄入按 `occurred_at` 选择覆盖区段，否则全局区段，并引用该区段的修订 ID；没有区段覆盖该时刻时费用为 `null`。`null` 表示未知，`0` 表示免费。
-- `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集，运行时不联网）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。
+- `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。运行时远程快照使用独立的 `/api/price-snapshots` 接口，见下文。
 
 - `GET /api/price-sync-runs/{run_id}` 返回当前值、建议值、来源、匹配方式、冲突、`base_price_revision_id`、`base_timeline_version` 和基线更新时间。报价的 `upstream_id` 为 `null` 时指向全局默认价格，否则指向该上游的覆盖。
 - 报价保存生成时的目标当前价格修订、目标价格时间轴版本（`base_timeline_version`）和目标档案更新时间；`base_timeline_version` 为 `null` 表示生成时目标档案尚不存在，应用前必须仍不存在；非空时要求时间轴版本一致，且当前段修订必须仍等于生成时的值（生成时当前段为空洞则 `base_price_revision_id=null`，应用时仍须为空洞）。应用事务锁定批次行、目标档案与时间轴版本行后重检基线；当前段修订或时间轴版本任一变化，返回 `409 stale_price_quote` 并整批回滚，要求重新同步。
 - `POST /api/price-sync-runs/{run_id}/apply` 应用显式选择且目标已确定的报价：在应用时刻切分或追加区段，创建或复用修订，保留未来段；建议价与当前段相同的无操作只记录应用结果，不创建 revision 或区段，也不入队重算；其余成功应用把本批修订 ID 追加到批次、更新 `applied_at` 并入队重算批次；不覆盖此前的应用结果。批次同时记录 `applied_quote_ids`，刷新页面后这些行保持不可选。`reviewed_quote_ids` 必须是 `quote_ids` 的子集，并列出所有已选非安全报价。锁定档案仍需以 `force_locked=true` 单独确认；此确认不代替逐项审核。拒绝码：`409 stale_price_quote`、`409 quote_review_required`、`409 price_profile_locked`、`409 price_run_not_ready`、`422 quote_not_applicable`；任一拒绝都不修改价格。
+
+## 远程价格快照 API
+
+- `GET /api/price-snapshots` 返回最新远程价格快照的元数据、保留版本数、未应用候选数和站内提醒状态；快照行不返回。需要 `prices.sync` 已开启。
+- `POST /api/price-snapshots/refresh` 立即抓取固定的 `https://models.dev/api.json`，返回同一投影并附带 `changed`：`true` 表示产生了新版本，`false` 表示内容与最近一版相同。只有新版本会抑制被动提醒；已有未处理候选的提醒保留。远程源不可用返回 `502`，存储或任务记录失败返回 `503`。
+- `GET /api/price-snapshots/{snapshot_id}/updates` 返回该快照对应的价格更新批次；没有候选批次返回 `422 quote_not_applicable`。
+- `POST /api/price-snapshots/{snapshot_id}/apply` 应用选中的候选，复用 `price_sync_runs` 的基线校验、价格时间轴写入与重算入队语义；应用后把快照标记为已审核。请求体与 `/api/price-sync-runs/{run_id}/apply` 相同。
+- `POST /api/price-snapshots/{snapshot_id}/dismiss` 只把快照标记为已审核并清除提醒，不修改价格；成功返回 `204`。
+- 上述五个接口都要求 `prices.sync` 已开启；定时抓取还要求 `prices.auto_refresh` 已开启。`prices.sync` 关闭时返回 `403 feature_disabled`。
 
 ## 价格源模型目录
 

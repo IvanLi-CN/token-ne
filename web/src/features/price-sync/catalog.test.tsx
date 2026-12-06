@@ -170,12 +170,10 @@ describe("price source catalog switches", () => {
     );
     mount();
 
-    const deleted = await screen.findByRole("switch", { name: /保留为全局模型 acme\/deleted/ });
+    const deleted = await screen.findByRole("switch", { name: /开始同步 acme\/deleted/ });
     expect(deleted.getAttribute("aria-checked")).toBe("false");
     expect(
-      screen
-        .getByRole("switch", { name: /不再保留为全局模型 acme\/live/ })
-        .getAttribute("aria-checked"),
+      screen.getByRole("switch", { name: /取消同步标记 acme\/live/ }).getAttribute("aria-checked"),
     ).toBe("true");
 
     toggle(deleted);
@@ -213,7 +211,7 @@ describe("price source catalog switches", () => {
     );
     mount();
 
-    const live = await screen.findByRole("switch", { name: /不再保留为全局模型 acme\/live/ });
+    const live = await screen.findByRole("switch", { name: /取消同步标记 acme\/live/ });
     toggle(live);
 
     await waitFor(() => expect(calls.unsync).toEqual([["acme/live"]]));

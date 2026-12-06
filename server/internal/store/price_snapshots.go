@@ -23,17 +23,25 @@ const PriceSnapshotTaskKey = "prices.snapshot.refresh"
 // PriceSnapshotRow is one normalized remote price row. Only token dimensions
 // provided by the remote source are populated; other dimensions stay unknown.
 type PriceSnapshotRow struct {
-	SourceModelID string     `json:"source_model_id"`
-	Vendor        string     `json:"vendor,omitempty"`
-	ReleasedAt    *time.Time `json:"released_at,omitempty"`
-	Input         *float64   `json:"input_usd_per_mtok"`
-	Cached        *float64   `json:"cached_input_usd_per_mtok"`
-	CacheWrite    *float64   `json:"cache_write_usd_per_mtok"`
-	Output        *float64   `json:"output_usd_per_mtok"`
+	SourceModelID string      `json:"source_model_id"`
+	Vendor        string      `json:"vendor,omitempty"`
+	ReleasedAt    *time.Time  `json:"released_at,omitempty"`
+	Input         *float64    `json:"input_usd_per_mtok"`
+	Cached        *float64    `json:"cached_input_usd_per_mtok"`
+	CacheWrite    *float64    `json:"cache_write_usd_per_mtok"`
+	AudioIn       *float64    `json:"audio_input_usd_per_mtok"`
+	AudioOut      *float64    `json:"audio_output_usd_per_mtok"`
+	Reasoning     *float64    `json:"reasoning_usd_per_mtok"`
+	Output        *float64    `json:"output_usd_per_mtok"`
+	Tiers         []PriceTier `json:"tiers,omitempty"`
 }
 
 func (r PriceSnapshotRow) billing() Billing {
-	return Billing{Input: r.Input, Cached: r.Cached, CacheWrite: r.CacheWrite, Output: r.Output}
+	return Billing{
+		Input: r.Input, Cached: r.Cached, CacheWrite: r.CacheWrite,
+		AudioIn: r.AudioIn, AudioOut: r.AudioOut, Reasoning: r.Reasoning, Output: r.Output,
+		Tiers: r.Tiers,
+	}
 }
 
 // PriceSnapshot is one retained remote price version.
@@ -255,6 +263,13 @@ func createPriceSnapshotRun(ctx context.Context, tx pgx.Tx, sourceID string, row
 	for _, row := range rows {
 		bySource[row.SourceModelID] = row
 	}
+	byNormalized := make(map[string]PriceSnapshotRow, len(rows))
+	for _, row := range rows {
+		key := pricesource.Normalize(row.SourceModelID)
+		if _, exists := byNormalized[key]; !exists {
+			byNormalized[key] = row
+		}
+	}
 	query := `
 select m.model_id,s.source_model_id,m.billing_revision_id::text,
        r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,
@@ -265,7 +280,7 @@ select m.model_id,s.source_model_id,m.billing_revision_id::text,
 from price_source_sync_marks s
 join models m on m.model_id=s.model_id
 join price_revisions r on r.id=m.billing_revision_id
-where s.source_id='builtin'
+where s.source_id='builtin' and m.archived_at is null
 order by m.model_id`
 	rowsDB, err := tx.Query(ctx, query)
 	if err != nil {
@@ -284,6 +299,11 @@ order by m.model_id`
 			return nil, normalize(err)
 		}
 		row, ok := bySource[sourceModelID]
+		matchMethod := pricesource.MatchModelExact
+		if !ok {
+			row, ok = byNormalized[pricesource.Normalize(sourceModelID)]
+			matchMethod = pricesource.MatchNormalized
+		}
 		if !ok || locked {
 			continue
 		}
@@ -303,7 +323,7 @@ order by m.model_id`
 			ModelID:             modelID,
 			UpstreamID:          nil,
 			SourceModelID:       &sourceModelID,
-			MatchMethod:         pricesource.MatchModelExact,
+			MatchMethod:         matchMethod,
 			Status:              pricesource.StatusSafe,
 			Locked:              false,
 			BasePriceRevisionID: &revision,

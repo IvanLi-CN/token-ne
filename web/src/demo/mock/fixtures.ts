@@ -891,11 +891,11 @@ function buildPriceSnapshot(now: number, preset: string) {
     base_price_revision_id: "5f2c9a31-4444-4d5e-8f60-000000000004",
     base_timeline_version: 1,
     base_updated_at: iso(now - 24 * HOUR),
-    current: { input_usd_per_mtok: 0.6, cached_input_usd_per_mtok: 0.12, output_usd_per_mtok: 2.2 },
+    current: { input_usd_per_mtok: 3, cached_input_usd_per_mtok: 0.3, output_usd_per_mtok: 15 },
     proposed: {
-      input_usd_per_mtok: 0.7,
-      cached_input_usd_per_mtok: 0.14,
-      output_usd_per_mtok: 2.5,
+      input_usd_per_mtok: 3.5,
+      cached_input_usd_per_mtok: 0.35,
+      output_usd_per_mtok: 16.5,
     },
   };
   const run: PriceSyncRun = {

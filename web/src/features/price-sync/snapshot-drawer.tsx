@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DataTable } from "../../components/data-table";
 import { FieldFailure } from "../../components/field-errors";
 import { Button, EmptyState, ErrorState, Spinner } from "../../components/primitives";
@@ -25,9 +25,11 @@ export function PriceSnapshotDrawer({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
+  const seeded = useRef(false);
 
   useEffect(() => {
-    if (!updates.data) return;
+    if (!updates.data || seeded.current) return;
+    seeded.current = true;
     const applied = new Set(updates.data.applied_quote_ids);
     setSelected(
       new Set(
@@ -48,6 +50,8 @@ export function PriceSnapshotDrawer({
         client.invalidateQueries({ queryKey: queryKeys.priceSnapshotState }),
         client.invalidateQueries({ queryKey: queryKeys.prices }),
         client.invalidateQueries({ queryKey: queryKeys.models }),
+        client.invalidateQueries({ queryKey: queryKeys.recalcBatches }),
+        client.invalidateQueries({ queryKey: ["price-timeline"] }),
         client.invalidateQueries({ queryKey: ["price-source-catalog"] }),
       ]);
       await onApplied();

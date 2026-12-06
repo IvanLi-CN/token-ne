@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -91,4 +93,119 @@ func TestPriceSnapshotEndpointsRequirePriceSync(t *testing.T) {
 		t.Fatalf("snapshot state gate: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/price-snapshots", "GET", w)
+}
+
+func TestPriceSnapshotEndpointsKeepPendingReminder(t *testing.T) {
+	h, fake, cfg, cookie := priceSyncTestAPI(t)
+	snapshotID := uuid.NewString()
+	now := time.Now().UTC()
+	fake.snapshotState = store.PriceSnapshotState{
+		Snapshot:       &store.PriceSnapshot{ID: snapshotID, SourceID: store.PriceSnapshotSourceID, FetchedAt: now, CheckedAt: now},
+		CandidateCount: 2, Retained: 1, Reminder: true,
+	}
+	setSnapshotRefresher(t, pricesnapshot.FetchResult{Snapshot: *fake.snapshotState.Snapshot, Changed: false, State: fake.snapshotState})
+
+	w := request(h, cfg, cookie, "POST", "/api/price-snapshots/refresh", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("unchanged refresh: %d %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Reminder       bool `json:"reminder"`
+		CandidateCount int  `json:"candidate_count"`
+		Changed        bool `json:"changed"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Changed || !body.Reminder || body.CandidateCount != 2 {
+		t.Fatalf("unchanged refresh body = %+v", body)
+	}
+
+	setSnapshotRefresher(t, pricesnapshot.FetchResult{Snapshot: *fake.snapshotState.Snapshot, Changed: true, State: fake.snapshotState})
+	w = request(h, cfg, cookie, "POST", "/api/price-snapshots/refresh", "")
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"reminder":true`) {
+		t.Fatalf("changed refresh: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestPriceSnapshotRefreshErrors(t *testing.T) {
+	h, _, cfg, cookie := priceSyncTestAPI(t)
+
+	SetPriceSnapshotRefresher(nil)
+	if w := request(h, cfg, cookie, "POST", "/api/price-snapshots/refresh", ""); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("missing refresher: %d %s", w.Code, w.Body.String())
+	}
+
+	setSnapshotRefresherError(t, fmt.Errorf("remote: %w", pricesnapshot.ErrFetch))
+	w := request(h, cfg, cookie, "POST", "/api/price-snapshots/refresh", "")
+	if w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "remote:") {
+		t.Fatalf("fetch error: %d %s", w.Code, w.Body.String())
+	}
+
+	setSnapshotRefresherError(t, errors.New("db down"))
+	w = request(h, cfg, cookie, "POST", "/api/price-snapshots/refresh", "")
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "db down") {
+		t.Fatalf("storage error: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestPriceSnapshotRoutesRequirePriceSync(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{"GET", "/api/price-snapshots", ""},
+		{"POST", "/api/price-snapshots/refresh", ""},
+		{"GET", "/api/price-snapshots/" + uuid.NewString() + "/updates", ""},
+		{"POST", "/api/price-snapshots/" + uuid.NewString() + "/apply", `{"quote_ids":["q"]}`},
+		{"POST", "/api/price-snapshots/" + uuid.NewString() + "/dismiss", ""},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			h, fake, cfg, cookie := priceSyncTestAPI(t)
+			fake.featureStates["prices.sync"] = store.FeatureState{Key: "prices.sync", Value: json.RawMessage(`false`), Revision: 2}
+			w := request(h, cfg, cookie, tc.method, tc.path, tc.body)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("gate: %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestPriceSnapshotRouteErrors(t *testing.T) {
+	h, fake, cfg, cookie := priceSyncTestAPI(t)
+	fake.snapshotRun = samplePriceRun()
+	missing := uuid.NewString()
+
+	for _, tc := range []struct {
+		name, method, path, body string
+		status                   int
+	}{
+		{"updates bad uuid", "GET", "/api/price-snapshots/not-a-uuid/updates", "", 400},
+		{"dismiss bad uuid", "POST", "/api/price-snapshots/not-a-uuid/dismiss", "", 400},
+		{"apply bad uuid", "POST", "/api/price-snapshots/not-a-uuid/apply", `{"quote_ids":["q"]}`, 400},
+		{"apply empty", "POST", "/api/price-snapshots/" + missing + "/apply", `{"quote_ids":[]}`, 422},
+		{"apply duplicate", "POST", "/api/price-snapshots/" + missing + "/apply", `{"quote_ids":["q","q"]}`, 422},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := request(h, cfg, cookie, tc.method, tc.path, tc.body)
+			if w.Code != tc.status {
+				t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func setSnapshotRefresher(t *testing.T, result pricesnapshot.FetchResult) {
+	t.Helper()
+	SetPriceSnapshotRefresher(func(context.Context, string) (pricesnapshot.FetchResult, error) {
+		return result, nil
+	})
+	t.Cleanup(func() { SetPriceSnapshotRefresher(nil) })
+}
+
+func setSnapshotRefresherError(t *testing.T, err error) {
+	t.Helper()
+	SetPriceSnapshotRefresher(func(context.Context, string) (pricesnapshot.FetchResult, error) {
+		return pricesnapshot.FetchResult{}, err
+	})
+	t.Cleanup(func() { SetPriceSnapshotRefresher(nil) })
 }

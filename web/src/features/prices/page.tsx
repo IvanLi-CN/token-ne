@@ -41,9 +41,7 @@ function PriceSections() {
       <div className="panel-heading">
         <div>
           <h2>价格</h2>
-          <p className="muted">
-            全局默认价格在清单中维护；这里维护上游覆盖、价格源、报价差异与应用。
-          </p>
+          <p className="muted">全局默认价格在清单中维护；这里维护上游覆盖、价格源与价格更新。</p>
         </div>
       </div>
       <PriceSourceCatalogSection />

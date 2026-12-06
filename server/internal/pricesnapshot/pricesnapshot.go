@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -55,6 +54,24 @@ type Store interface {
 	BusinessTimezone(context.Context) (string, bool, error)
 }
 
+// ErrFetch identifies a failure to retrieve or validate the remote payload; all
+// other refresher errors come from bookkeeping or storage.
+var ErrFetch = errors.New("price snapshot fetch failed")
+
+// Error is a stable, credential-free fetch failure.
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func (e *Error) Unwrap() error { return ErrFetch }
+
+func fetchError(code, message string) error {
+	return &Error{Code: code, Message: message}
+}
+
 // Service owns remote fetching and snapshot scheduling.
 type Service struct {
 	Store       Store
@@ -76,11 +93,31 @@ type modelsDevModel struct {
 	Name        string `json:"name"`
 	ReleaseDate string `json:"release_date"`
 	Cost        struct {
-		Input      *float64 `json:"input"`
-		Output     *float64 `json:"output"`
-		CacheRead  *float64 `json:"cache_read"`
-		CacheWrite *float64 `json:"cache_write"`
+		Input           *float64        `json:"input"`
+		Output          *float64        `json:"output"`
+		CacheRead       *float64        `json:"cache_read"`
+		CacheWrite      *float64        `json:"cache_write"`
+		Reasoning       *float64        `json:"reasoning"`
+		InputAudio      *float64        `json:"input_audio"`
+		OutputAudio     *float64        `json:"output_audio"`
+		ContextOver200k *modelsDevCost  `json:"context_over_200k"`
+		Tiers           []modelsDevTier `json:"tiers"`
 	} `json:"cost"`
+}
+
+type modelsDevCost struct {
+	Input      *float64 `json:"input"`
+	Output     *float64 `json:"output"`
+	CacheRead  *float64 `json:"cache_read"`
+	CacheWrite *float64 `json:"cache_write"`
+}
+
+type modelsDevTier struct {
+	modelsDevCost
+	Tier struct {
+		Type string `json:"type"`
+		Size int64  `json:"size"`
+	} `json:"tier"`
 }
 
 type modelsDevProvider struct {
@@ -103,7 +140,7 @@ func (s *Service) refresh(ctx context.Context, trigger string, claimed *store.Sc
 	rows, hash, fetchedAt, err := s.fetch(ctx)
 	if err != nil {
 		message := err.Error()
-		_ = s.Store.FinishScheduledTaskRun(ctx, run.ID, "failed", map[string]any{}, &message)
+		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
 		if claimed != nil {
 			s.finishTask(ctx, claimed, false, &message)
 		}
@@ -120,7 +157,7 @@ func (s *Service) refresh(ctx context.Context, trigger string, claimed *store.Sc
 	snapshot, changed, err := s.Store.SavePriceSnapshot(ctx, store.PriceSnapshotSourceID, hash, fetchedAt, rows, audit)
 	if err != nil {
 		message := err.Error()
-		_ = s.Store.FinishScheduledTaskRun(ctx, run.ID, "failed", map[string]any{}, &message)
+		_ = s.finishRun(ctx, run.ID, "failed", map[string]any{}, &message)
 		if claimed != nil {
 			s.finishTask(ctx, claimed, false, &message)
 		}
@@ -130,13 +167,26 @@ func (s *Service) refresh(ctx context.Context, trigger string, claimed *store.Sc
 	if err != nil {
 		state = store.PriceSnapshotState{Snapshot: &snapshot}
 	}
-	_ = s.Store.FinishScheduledTaskRun(ctx, run.ID, "succeeded", map[string]any{
+	_ = s.finishRun(ctx, run.ID, "succeeded", map[string]any{
 		"changed": changed, "retained": state.Retained, "candidates": state.CandidateCount,
 	}, nil)
 	if claimed != nil {
 		s.finishTask(ctx, claimed, true, nil)
 	}
 	return FetchResult{Snapshot: snapshot, Changed: changed, State: state}, nil
+}
+
+// bookkeepingContext keeps run/task bookkeeping alive after the request or
+// scheduler context is cancelled, so an interrupted refresh cannot strand a
+// `running` run or its task lease.
+func bookkeepingContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
+func (s *Service) finishRun(ctx context.Context, runID, status string, summary any, errMessage *string) error {
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	return s.Store.FinishScheduledTaskRun(writeCtx, runID, status, summary, errMessage)
 }
 
 func (s *Service) finishTask(ctx context.Context, task *store.ScheduledTask, success bool, lastError *string) {
@@ -148,7 +198,9 @@ func (s *Service) finishTask(ctx context.Context, task *store.ScheduledTask, suc
 	}
 	taskKey := store.PriceSnapshotTaskKey
 	audit := store.Audit{Actor: "scheduler", Action: "scheduled_task.run", TargetType: "scheduled_task", TargetID: &taskKey}
-	_ = s.Store.FinishScheduledTask(ctx, task.Key, success, lastError, &next, task.LastStartedAt, false, audit)
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	_ = s.Store.FinishScheduledTask(writeCtx, task.Key, success, lastError, &next, task.LastStartedAt, false, audit)
 }
 
 func (s *Service) nextRun(ctx context.Context, task *store.ScheduledTask) *time.Time {
@@ -271,22 +323,26 @@ func (s *Service) fetch(ctx context.Context) ([]store.PriceSnapshotRow, string, 
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, "", time.Time{}, fmt.Errorf("remote price source unavailable: %w", err)
+		return nil, "", time.Time{}, fetchError("price_snapshot_fetch_failed", "remote price source unavailable")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, "", time.Time{}, fmt.Errorf("remote price source returned %s", response.Status)
+		return nil, "", time.Time{}, fetchError("price_snapshot_fetch_failed", "remote price source returned an unexpected status")
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, MaxBodyBytes+1))
 	if err != nil {
-		return nil, "", time.Time{}, err
+		return nil, "", time.Time{}, fetchError("price_snapshot_fetch_failed", "remote price source response could not be read")
 	}
 	if len(body) > MaxBodyBytes {
-		return nil, "", time.Time{}, errors.New("remote price source response is too large")
+		return nil, "", time.Time{}, fetchError("price_snapshot_payload_too_large", "remote price source response is too large")
 	}
 	rows, err := parse(body)
 	if err != nil {
-		return nil, "", time.Time{}, err
+		var fetchErr *Error
+		if errors.As(err, &fetchErr) {
+			return nil, "", time.Time{}, fetchErr
+		}
+		return nil, "", time.Time{}, fetchError("price_snapshot_payload_invalid", "remote price source payload is invalid")
 	}
 	hash, err := Hash(rows)
 	if err != nil {
@@ -298,7 +354,7 @@ func (s *Service) fetch(ctx context.Context) ([]store.PriceSnapshotRow, string, 
 func parse(body []byte) ([]store.PriceSnapshotRow, error) {
 	var providers map[string]modelsDevProvider
 	if err := json.Unmarshal(body, &providers); err != nil {
-		return nil, fmt.Errorf("remote price source payload is invalid: %w", err)
+		return nil, fetchError("price_snapshot_payload_invalid", "remote price source payload is invalid")
 	}
 	rows := []store.PriceSnapshotRow{}
 	for providerID, provider := range providers {
@@ -312,7 +368,11 @@ func parse(body []byte) ([]store.PriceSnapshotRow, error) {
 				Input:         model.Cost.Input,
 				Cached:        model.Cost.CacheRead,
 				CacheWrite:    model.Cost.CacheWrite,
+				AudioIn:       model.Cost.InputAudio,
+				AudioOut:      model.Cost.OutputAudio,
+				Reasoning:     model.Cost.Reasoning,
 				Output:        model.Cost.Output,
+				Tiers:         snapshotTiers(model.Cost.Tiers, model.Cost.ContextOver200k),
 			}
 			if model.ReleaseDate != "" {
 				if value, err := time.Parse("2006-01-02", model.ReleaseDate); err == nil {
@@ -323,10 +383,39 @@ func parse(body []byte) ([]store.PriceSnapshotRow, error) {
 		}
 	}
 	if len(rows) == 0 {
-		return nil, errors.New("remote price source contains no usable first-party rows")
+		return nil, fetchError("price_snapshot_payload_invalid", "remote price source contains no usable first-party rows")
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].SourceModelID < rows[j].SourceModelID })
 	return rows, nil
+}
+
+// snapshotTiers maps models.dev's context tiers into the canonical tier shape.
+// `context_over_200k` is a legacy single-tier spelling of the same idea.
+func snapshotTiers(tiers []modelsDevTier, over200k *modelsDevCost) []store.PriceTier {
+	out := make([]store.PriceTier, 0, len(tiers)+1)
+	for _, tier := range tiers {
+		if tier.Tier.Type != "context" || tier.Tier.Size <= 0 {
+			continue
+		}
+		out = append(out, store.PriceTier{
+			ThresholdTokens: tier.Tier.Size,
+			Input:           tier.Input,
+			Cached:          tier.CacheRead,
+			CacheWrite:      tier.CacheWrite,
+			Output:          tier.Output,
+		})
+	}
+	if over200k != nil {
+		out = append(out, store.PriceTier{
+			ThresholdTokens: 200_000,
+			Input:           over200k.Input,
+			Cached:          over200k.CacheRead,
+			CacheWrite:      over200k.CacheWrite,
+			Output:          over200k.Output,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ThresholdTokens < out[j].ThresholdTokens })
+	return out
 }
 
 // Hash returns the canonical content hash used for snapshot comparison.

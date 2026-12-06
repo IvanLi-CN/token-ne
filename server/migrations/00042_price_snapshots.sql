@@ -17,8 +17,6 @@ create table price_snapshots (
 create index price_snapshots_latest on price_snapshots (source_id, fetched_at desc, created_at desc);
 -- Content hashes may repeat after an intermediate version (A -> B -> A);
 -- only the latest-hash comparison decides whether a fetch is a new version.
-create index price_snapshots_content on price_snapshots (source_id, content_hash);
-
 -- The task starts disabled: only the prices.auto_refresh feature activates it.
 -- Cron is daily at 03:00 in the configured business timezone.
 insert into scheduled_tasks(key, kind, subject_id, interval_seconds, cron_expression, enabled, next_run_at)

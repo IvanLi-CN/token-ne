@@ -85,15 +85,27 @@ func (p priceSnapshotAPI) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := refresher(r.Context(), "manual")
 	if err != nil {
-		fail(w, r, 502, "price_snapshot_refresh_failed", err.Error(), nil)
+		if errors.Is(err, pricesnapshot.ErrFetch) {
+			message := "remote price source is unavailable"
+			var fetchErr *pricesnapshot.Error
+			if errors.As(err, &fetchErr) && fetchErr.Message != "" {
+				message = fetchErr.Message
+			}
+			fail(w, r, 502, "price_snapshot_refresh_failed", message, nil)
+			return
+		}
+		storageError(w, r, err, "")
 		return
 	}
 	if result.State.Snapshot != nil {
 		result.State.Snapshot.Rows = nil
 	}
-	// A manual refresh opens the confirmation drawer directly; it must not
-	// create a passive reminder even when the new snapshot has candidates.
-	result.State.Reminder = false
+	// A manual refresh opens the confirmation drawer directly instead of raising
+	// a new passive reminder. An already-pending snapshot keeps its reminder so
+	// its candidates stay reachable when the remote content did not change.
+	if result.Changed {
+		result.State.Reminder = false
+	}
 	writeJSON(w, 200, struct {
 		store.PriceSnapshotState
 		Changed bool `json:"changed"`

@@ -309,7 +309,7 @@ _Avoid_: Price import, price update, quote cache
 _Avoid_: Automatic price update, auto-apply
 
 **Price update reminder** (价格更新提醒):
-远程价格快照与上一版本不同且存在**Price update candidate**时，在价格模块内显示的站内提醒；应用或显式忽略后清除。
+最新远程价格快照存在未应用且未忽略的**Price update candidate**、且 `prices.auto_refresh` 开启时，在价格模块内显示的站内提醒；应用或显式忽略后清除。
 _Avoid_: Notification, alert
 
 **Price update candidate** (价格更新候选):

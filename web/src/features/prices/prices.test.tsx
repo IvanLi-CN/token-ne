@@ -513,7 +513,7 @@ describe("prices surface", () => {
     expect(await screen.findByText("已是最新")).toBeTruthy();
   });
 
-  it("does not reopen candidates when the remote snapshot is unchanged", async () => {
+  it("reopens existing candidates when the remote snapshot is unchanged", async () => {
     mock((url, init) => {
       if (url === "/api/price-snapshots/refresh" && init.method === "POST")
         return response({ ...snapshotState, reminder: false, changed: false });
@@ -522,8 +522,7 @@ describe("prices surface", () => {
     mount();
     await screen.findAllByText("内置价目表");
     fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
-    expect(await screen.findByText("已是最新")).toBeTruthy();
-    expect(screen.queryByText("确认价格更新")).toBeNull();
+    expect(await screen.findByText("确认价格更新")).toBeTruthy();
   });
 
   it("hides the reminder when auto refresh is off but still opens the manual drawer", async () => {

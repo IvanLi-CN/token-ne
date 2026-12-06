@@ -2439,6 +2439,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PriceSyncRun"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -2505,6 +2507,8 @@ paths:
       responses:
         "204":
           description: 已忽略
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":

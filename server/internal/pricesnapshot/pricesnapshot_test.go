@@ -45,6 +45,48 @@ func TestParseRejectsUnusablePayloads(t *testing.T) {
 	}
 }
 
+func TestParseKeepsTiersAndExtraTokenDimensions(t *testing.T) {
+	body := []byte(`{
+		"google": {"models": {"gemini": {"cost": {
+			"input": 1, "output": 4, "cache_read": 0.1, "cache_write": 1.25,
+			"reasoning": 5, "input_audio": 2, "output_audio": 3,
+			"tiers": [{"input": 2, "output": 8, "cache_read": 0.2, "tier": {"type": "context", "size": 200000}}]
+		}}}}
+	}`)
+	rows, err := parse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := rows[0]
+	if row.Reasoning == nil || *row.Reasoning != 5 || row.AudioIn == nil || *row.AudioIn != 2 || row.AudioOut == nil || *row.AudioOut != 3 {
+		t.Fatalf("extra dimensions = %+v", row)
+	}
+	if len(row.Tiers) != 1 || row.Tiers[0].ThresholdTokens != 200000 || row.Tiers[0].Input == nil || *row.Tiers[0].Input != 2 {
+		t.Fatalf("tiers = %+v", row.Tiers)
+	}
+
+	base, err := Hash([]store.PriceSnapshotRow{row})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Tiers[0].Input = new(9.0)
+	tierChanged, err := Hash([]store.PriceSnapshotRow{row})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base == tierChanged {
+		t.Fatal("tier-only change did not change the hash")
+	}
+}
+
+func TestSnapshotTiersAcceptsContextOver200k(t *testing.T) {
+	input := 4.0
+	tiers := snapshotTiers(nil, &modelsDevCost{Input: &input})
+	if len(tiers) != 1 || tiers[0].ThresholdTokens != 200000 || tiers[0].Input == nil || *tiers[0].Input != 4 {
+		t.Fatalf("tiers = %+v", tiers)
+	}
+}
+
 func TestHashChangesWithContent(t *testing.T) {
 	input := 2.5
 	rows := []store.PriceSnapshotRow{{SourceModelID: "openai/gpt-4o", Input: &input}}

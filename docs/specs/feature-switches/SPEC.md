@@ -251,7 +251,7 @@
 
 - `./assets/feature-center.png`: 系统 → 功能，`prices.sync` 开启。
 - `./assets/feature-center-off.png`: 系统 → 功能，关闭后入口与开关仍存在。
-- 价格源卡片的远程快照更新、自动更新价格源开关、站内提醒与确认抽屉截图待实现后重新生成；现有 `prices-sync*.png` 为旧界面基线，不作为本主题当前证据。
+- 价格源卡片的远程快照更新、自动更新价格源开关、站内提醒与确认抽屉截图待重新生成；现有 `prices-sync*.png` 为旧界面基线，不作为本主题当前证据。
 
 ## References
 

@@ -16,10 +16,10 @@
 - **Local snapshot** (本地快照): 最近一次成功保存的远程价格快照，是版本比较的基线；不是内置价目表。
 - **Catalog sync mark** (目录同步标记): 目录行上“希望该来源模型保持为全局模型”的持久事实；价格更新候选匹配使用其来源模型 ID。
 - **Auto price refresh** (自动更新价格源): `prices.auto_refresh` 功能；激活定时抓取与站内提醒，不自动修改模型价格。
-- **Price update reminder** (价格更新提醒): 新远程快照与本地快照不同且存在**Price update candidate**时，在价格模块内显示的站内提醒。
-- **Price update candidate** (价格更新候选): 开启**Catalog sync mark**、全局模型存在、未锁定、非上游覆盖且当前全局价格与远程快照不同的模型；快照价格缺失或歧义时不构成候选。
+- **Price update reminder** (价格更新提醒): 最新**Remote price snapshot**存在未应用且未忽略的**Price update candidate**、且 `prices.auto_refresh` 开启时，在价格模块内显示的站内提醒；手动刷新不新增被动提醒，但不会抹掉已有提醒。
+- **Price update candidate** (价格更新候选): 开启**Catalog sync mark**、全局模型存在且未归档、未锁定、非上游覆盖且当前全局价格与远程快照不同的模型；快照价格缺失或歧义时不构成候选。
 - **Price update approval** (价格更新批准): 用户从确认界面选择**Price update candidate**并确认写入全局模型价格的动作。
-- Interfaces: `POST /api/price-snapshots/refresh`、`GET /api/price-snapshots`、`GET /api/price-snapshots/{snapshot_id}/updates`、`POST /api/price-snapshots/{snapshot_id}/apply`、`POST /api/price-snapshots/{snapshot_id}/dismiss`、`GET|PUT /api/features/prices.auto_refresh`，以及计划任务 key `prices.snapshot.refresh`。
+- Interfaces: `POST /api/price-snapshots/refresh`、`GET /api/price-snapshots`、`GET /api/price-snapshots/{snapshot_id}/updates`、`POST /api/price-snapshots/{snapshot_id}/apply`、`POST /api/price-snapshots/{snapshot_id}/dismiss`、`GET /api/features`、`PUT /api/features/{key}`，以及计划任务 key `prices.snapshot.refresh`。
 
 ## Requirements
 
