@@ -1,6 +1,6 @@
 import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
 import type { RequestDetail, RequestSummary } from "../../features/requests/api";
-import { REAL, realUsd } from "./fixtures";
+import { REAL, realUsd } from "./real-sample";
 import { fixtureId } from "./state";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
