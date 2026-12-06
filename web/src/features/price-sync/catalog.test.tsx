@@ -56,6 +56,7 @@ function mount() {
 function catalogHandler(
   rows: SourceModel[],
   calls: { install: string[][]; unsync: string[][] },
+  options: { reminder?: boolean; autoRefresh?: boolean } = {},
 ): Handler {
   return (url, init) => {
     if (url === "/api/features") {
@@ -81,9 +82,9 @@ function catalogHandler(
             description: "定时抓取远程价格快照并提醒；不会自动修改模型价格。",
             lifecycle: "standard",
             control: { type: "toggle" },
-            value: true,
+            value: options.autoRefresh ?? true,
             default_value: false,
-            enabled: true,
+            enabled: options.autoRefresh ?? true,
             source: "database",
             revision: 1,
             default_enabled: false,
@@ -98,7 +99,22 @@ function catalogHandler(
       });
     }
     if (url === "/api/price-snapshots")
-      return response({ snapshot: null, candidate_count: 0, retained: 0, reminder: false });
+      return response({
+        snapshot: options.reminder
+          ? {
+              id: "snapshot-1",
+              source_id: "models.dev",
+              content_hash: "hash-1",
+              fetched_at: timestamp,
+              checked_at: timestamp,
+              run_id: "run-1",
+              dismissed_at: null,
+            }
+          : null,
+        candidate_count: options.reminder ? 2 : 0,
+        retained: options.reminder ? 1 : 0,
+        reminder: options.reminder ?? false,
+      });
     if (url.startsWith("/api/price-sources/builtin/models/install") && init.method === "POST") {
       const body = JSON.parse(String(init.body)) as { source_model_ids: string[] };
       calls.install.push(body.source_model_ids);
@@ -274,5 +290,47 @@ describe("price source catalog switches", () => {
     mount();
 
     expect(await screen.findByText("正在加载价格同步设置。")).toBeTruthy();
+  });
+
+  it("shows the reminder only when auto refresh is enabled", async () => {
+    mock(catalogHandler([], { install: [], unsync: [] }, { reminder: true }));
+    mount();
+    expect(await screen.findByText(/检测到 2 个模型有价格更新/)).toBeTruthy();
+  });
+
+  it("hides the reminder when auto refresh is off", async () => {
+    mock(catalogHandler([], { install: [], unsync: [] }, { reminder: true, autoRefresh: false }));
+    mount();
+    await screen.findAllByText("内置价目表");
+    expect(screen.queryByText(/检测到 2 个模型有价格更新/)).toBeNull();
+  });
+
+  it("keeps the controls and explanation when price sync is disabled", async () => {
+    mock((url) => {
+      if (url === "/api/features")
+        return response({
+          data: [
+            {
+              key: "prices.sync",
+              name: "价格同步",
+              description: "价格同步",
+              lifecycle: "standard",
+              control: { type: "toggle" },
+              value: false,
+              default_value: false,
+              enabled: false,
+              source: "database",
+              revision: 1,
+              default_enabled: false,
+              local_surface: "/system/models#prices",
+            },
+          ],
+        });
+      return undefined;
+    });
+    mount();
+    expect(await screen.findByText(/价格同步已关闭/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "更新数据源" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("switch", { name: "开启 价格同步" })).toBeTruthy();
   });
 });

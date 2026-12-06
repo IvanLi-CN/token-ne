@@ -405,7 +405,7 @@ export const usageRoutes: Route[] = [
         const row = priceSourceCatalog.find((item) => item.source_model_id === id);
         if (row) row.installed = true;
       }
-      return json({ source_id: "builtin", data });
+      return json({ source_id: "builtin", data }, 201);
     },
   },
   {
@@ -417,7 +417,7 @@ export const usageRoutes: Route[] = [
         const row = priceSourceCatalog.find((item) => item.source_model_id === id);
         if (row) row.synced = false;
       }
-      return json({ cleared: ids.length });
+      return json({ source_id: "builtin", cleared: ids.length });
     },
   },
   {

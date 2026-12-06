@@ -381,6 +381,7 @@ describe("prices surface", () => {
       );
       expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ quote_ids: [snapshotQuote.id] });
     });
+    await waitFor(() => expect(screen.queryByText("确认价格更新")).toBeNull());
   });
 
   it("requires confirmation before modifying a locked upstream profile", async () => {
