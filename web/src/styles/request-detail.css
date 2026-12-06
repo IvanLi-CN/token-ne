@@ -437,81 +437,121 @@
   background: var(--border);
 }
 
-/* Request and response are one exchange, so they share a section as two facing
-   columns: what went up, what came back, and what compression did to each. */
-.request-detail-transfer-section {
-  padding-top: 8px;
-}
-
+/* Four legs of one exchange, each direction a row: the wire size and its
+   encoding on the left, the same body after the gateway re-encoded it on the
+   right, and the gateway's own compression between them. */
 .request-detail-transfer {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 24px;
-  align-items: stretch;
+  gap: 10px;
 }
 
-.request-detail-transfer > * {
-  height: 100%;
+.request-detail-legs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 0 16px;
+  /* Each leg sizes to its own facts: stretching the sparser one to match left
+     a half-empty card beside a full one. */
+  align-items: start;
 }
 
-.request-detail-transfer-dir {
-  padding: 12px 14px;
+.request-detail-flow-title {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.request-detail-leg {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 10px 12px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--stat-color) var(--stat-tint), transparent);
 }
 
-.request-detail-transfer-dir[data-dir="up"] {
+.request-detail-legs[data-flow="request"] .request-detail-leg {
   --stat-color: var(--series-5);
 }
 
-.request-detail-transfer-dir[data-dir="down"] {
+.request-detail-legs[data-flow="response"] .request-detail-leg {
   --stat-color: var(--accent);
 }
 
-.request-detail-transfer-head {
+.request-detail-leg-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
 }
 
-.request-detail-transfer-label {
+.request-detail-leg-label {
   color: var(--muted);
   font-size: 12px;
 }
 
-.request-detail-transfer-size {
-  font-size: 22px;
+.request-detail-leg-size {
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
 
-.request-detail-transfer-ratio {
-  margin: 2px 0 8px;
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.request-detail-transfer-meta {
+.request-detail-leg-meta {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) 72px minmax(0, 1fr);
-  column-gap: 10px 18px;
+  grid-template-columns: 60px minmax(0, 1fr);
+  column-gap: 10px;
   margin: 0;
 }
 
-.request-detail-transfer-meta dt {
-  padding: 2px 0;
+.request-detail-leg-meta dt {
+  padding: 1px 0;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
 }
 
-.request-detail-transfer-meta dd {
+.request-detail-leg-meta dd {
   margin: 0;
-  padding: 2px 0;
+  padding: 1px 0;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+/* The ratio sits between the two legs it compares, on the axis of the transfer. */
+.request-detail-ratio {
+  align-self: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.request-detail-ratio.is-saved {
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success);
+}
+
+.request-detail-ratio.is-grown {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+}
+
+.request-detail-ratio.is-even,
+.request-detail-ratio.is-unknown {
+  background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
+  color: var(--muted);
+}
+
+@media (width < 1024px) {
+  .request-detail-legs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px 0;
+  }
+
+  .request-detail-ratio {
+    justify-self: start;
+  }
 }
 
 .request-detail-facts {

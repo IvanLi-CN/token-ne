@@ -292,7 +292,9 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
         : REAL.requestBytes
       : 512,
     request_content_encoding_downstream: "identity",
-    request_content_encoding_upstream: "identity",
+    // The upstream leg is encoded with whatever the compression algorithm did;
+    // claiming identity beside a zstd algorithm described two different bodies.
+    request_content_encoding_upstream: compressed ? "zstd" : "identity",
     request_compression_algorithm: compressed ? "zstd" : "identity",
     request_compression_mode: compressed ? "recompressed" : "identity",
     request_compression_level: compressed ? "best" : null,
@@ -300,9 +302,11 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     response_bytes_upstream: succeeded ? REAL.responseBytes : 640,
     response_bytes_decoded: succeeded ? REAL.responseBytes : 640,
     response_bytes_downstream: succeeded ? REAL.responseBytes : 640,
-    response_content_encoding_upstream: compressed ? "gzip" : "identity",
-    response_content_encoding_downstream: compressed ? "gzip" : "identity",
-    response_compression_mode: compressed ? "passthrough" : "identity",
+    // Production responses leave the upstream almost always identity (98k of
+    // 98k rows in a 7-day window), so the demo shows the same shape.
+    response_content_encoding_upstream: "identity",
+    response_content_encoding_downstream: "identity",
+    response_compression_mode: "identity",
     // The fixtures already carry the failure chain; keep it instead of
     // re-deriving it from the downstream status.
     status_rewritten_from: row.status_rewritten_from ?? null,

@@ -79,18 +79,37 @@ it("renders the five sections in order with the readout above the details", asyn
   expect(screen.getByText("1,234 ms")).toBeTruthy();
 });
 
-it("shows both directions of the exchange with their own compression facts", async () => {
+it("shows the four legs of the exchange with their own facts", async () => {
   mount(detail);
   await screen.findByText("请求与响应");
-  // Each fact is stated once: the request card owns the request algorithm and
-  // level, the response card owns its own mode.
-  expect(screen.getAllByText("zstd").length).toBe(1);
-  expect(screen.getByText(/zstd · recompressed · 重压缩 · fast · 快/)).toBeTruthy();
-  expect(screen.getByText("passthrough · 原样透传")).toBeTruthy();
+  // One leg per hop, in order, and no fact stated twice.
+  expect(screen.getByText("客户端 → 网关")).toBeTruthy();
+  expect(screen.getByText("网关 → 上游")).toBeTruthy();
+  expect(screen.getByText("上游 → 网关")).toBeTruthy();
+  expect(screen.getByText("网关 → 客户端")).toBeTruthy();
+  // The upstream leg states the encoding, the algorithm and the mode; the
+  // downstream leg was identity, so zstd appears on the upstream leg only.
+  expect(screen.getAllByText("zstd").length).toBe(3);
+  expect(screen.getByText("recompressed · 重压缩")).toBeTruthy();
+  expect(screen.getByText("fast · 快")).toBeTruthy();
   expect(screen.getByText("已改写")).toBeTruthy();
-  expect(screen.getByText("89.4 KiB")).toBeTruthy();
-  expect(screen.getByText("24.1% · 节省 75.9%")).toBeTruthy();
-  expect(screen.getByText("42.0% · 节省 58.0%")).toBeTruthy();
+});
+
+it("reports the compression each hop saved, and 未记录 when a leg is absent", async () => {
+  mount({
+    ...detail,
+    request_bytes_downstream: 6_144,
+    request_bytes_upstream: 1_480,
+    request_bytes_decoded: 6_144,
+    response_bytes_upstream: null,
+    response_bytes_decoded: null,
+    response_bytes_downstream: 38_400,
+  });
+  await screen.findByText("请求与响应");
+  // 6,144 -> 1,480 is a 76% saving, reported to the whole percent.
+  expect(screen.getByText("网关压缩 省 76%")).toBeTruthy();
+  // The response leg has no upstream bytes, so its rate cannot be claimed.
+  expect(screen.getByText("网关压缩 未记录")).toBeTruthy();
 });
 
 it("hides empty detail values instead of printing a dash-less blank", async () => {
