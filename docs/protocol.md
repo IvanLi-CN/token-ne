@@ -529,6 +529,7 @@ Idempotency-Key: <batch_id>
 - `duration_ms`、`ttft_ms`、`attempt_ttfb_ms`、`attempt_duration_ms` 是两组测量区间，不是“上游/下游”两侧的对应物：无前缀字段从请求进入网关起算，带 `attempt_` 前缀的两个延迟字段从产生终态的那次上游尝试起算。`ttft_ms` 止于下游收到首个语义增量，`attempt_ttfb_ms` 止于上游首字节。`attempt_ttfb_ms` 为空表示终态尝试在收到上游响应头前失败（连接、DNS、TLS、首字节超时或请求整体 deadline 中止），或事件根本没有发起上游尝试（`attempt_count=0`）；非流式请求也可以有值。
 - `upstream_ttfb_ms` 与 `upstream_duration_ms` 是 `attempt_ttfb_ms` 与 `attempt_duration_ms` 的兼容别名。核心在同一事件中双写两套字段且值相等；控制面优先 `attempt_*`，只收到旧字段时按旧字段摄入，两者同时存在且不相等返回 `422`。旧字段在主版本提升时删除。
 - `rewritten_code` 可空，非空时不超过 128 个字符，记录状态改写规则产出的下游错误码；透传响应、固定本地映射与旧 Core 为 `null`，`outcome=success` 时必须为空。
+- `reasoning_effort` 可空，非空时不超过 64 个字符，记录客户端请求的思考等级；旧 Core 与未声明该字段的请求为 `null`。
 - `status_rewritten_from` 在存在真实上游 HTTP 状态且该状态与 `http_status` 不同时非空，覆盖改写规则命中以及 `401`/`403`、编码/协议错误、`1xx`/`3xx` 映射为 `502` 的本地合成状态；非空时 `http_status` 必须与它不同且在 100 到 599 之间。`error_class` 为 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`local_validation_error`、`aborted` 时必须为 `null`；控制面不重新执行改写策略。
 
 ## 兼容规则

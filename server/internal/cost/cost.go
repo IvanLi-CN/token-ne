@@ -44,21 +44,18 @@ type Usage struct {
 	ImageIn, CachedImageIn, ImageOut *int64
 }
 
-// Calculate returns decimal USD rounded to the nearest microdollar.
-// Missing prices matter only for token categories with nonzero usage.
-// Missing input or output counts leave the cost unknown but are not an error.
-// Missing text dimensions leave the usage unpriceable: no safe subtraction
-// exists for the separate-counter shape, so refusing beats guessing.
-// The applicable tier is the highest threshold at or below the prompt size.
-// The boolean reports whether the usage was priceable. With both totals and
-// both text dimensions present it only turns false for a negative counter or a
-// cost beyond the numeric(14,6) range.
 // Part is one billed token component and its share of the request cost.
 type Part struct {
 	Tokens int64 `json:"tokens"`
 	// USD is the component cost in decimal dollars, or nil when the component
 	// has no rate or the whole usage is unpriceable.
 	USD *string `json:"usd"`
+
+	// exact is the unrounded component cost, nil when the component is not
+	// priceable. Every total is summed from these, never from the rounded USD
+	// strings: rounding each component and adding the results drifts from the
+	// single rounding the stored total was written with.
+	exact *big.Rat
 }
 
 // Parts is the same accounting Calculate performs, kept split by token
@@ -71,23 +68,32 @@ type Parts struct {
 	OutputText, Reasoning, AudioOutput, ImageOutput Part
 }
 
-// TotalUSD adds every part; it stays nil when any priced component is missing.
+// TotalUSD adds every part and rounds the sum once, matching Calculate. It
+// stays nil when any priced component is missing, or when the sum is out of
+// the storage range.
 func (p Parts) TotalUSD() *string {
-	var sum big.Rat
+	sum, ok := p.exactTotal()
+	if !ok {
+		return nil
+	}
+	return microUSD(sum)
+}
+
+// exactTotal adds the unrounded component costs. It reports false when a
+// component with nonzero tokens has no rate: a partial sum must never be
+// presented as the whole.
+func (p Parts) exactTotal() (*big.Rat, bool) {
+	sum := new(big.Rat)
 	for _, part := range p.list() {
-		if part.USD == nil {
+		if part.exact == nil {
 			if part.Tokens == 0 {
 				continue
 			}
-			return nil
+			return nil, false
 		}
-		rate, ok := new(big.Rat).SetString(*part.USD)
-		if !ok {
-			return nil
-		}
-		sum.Add(&sum, rate)
+		sum.Add(sum, part.exact)
 	}
-	return microUSD(&sum)
+	return sum, true
 }
 
 func (p Parts) list() []Part {
@@ -95,18 +101,38 @@ func (p Parts) list() []Part {
 		p.CachedImageInput, p.OutputText, p.Reasoning, p.AudioOutput, p.ImageOutput}
 }
 
-// microUSD rounds a dollar amount to the microdollar the storage column holds.
+// microUSD rounds a dollar amount to the microdollar the storage column holds,
+// or nil when the value does not fit it.
 func microUSD(sum *big.Rat) *string {
+	value, ok := roundMicroUSD(sum)
+	if !ok {
+		return nil
+	}
+	return value
+}
+
+// roundMicroUSD rounds half-up to the microdollar and reports whether the
+// result fits the numeric(14,6) storage column.
+func roundMicroUSD(sum *big.Rat) (*string, bool) {
 	scaled := new(big.Rat).Mul(sum, big.NewRat(1_000_000, 1))
 	half := new(big.Int).Quo(scaled.Denom(), big.NewInt(2))
 	rounded := new(big.Int).Quo(new(big.Int).Add(scaled.Num(), half), scaled.Denom())
 	if rounded.Cmp(big.NewInt(99_999_999_999_999)) > 0 {
-		return nil
+		return nil, false
 	}
 	value := new(big.Rat).SetFrac(rounded, big.NewInt(1_000_000)).FloatString(6)
-	return &value
+	return &value, true
 }
 
+// Calculate returns decimal USD rounded to the nearest microdollar.
+// Missing prices matter only for token categories with nonzero usage.
+// Missing input or output counts leave the cost unknown but are not an error.
+// Missing text dimensions leave the usage unpriceable: no safe subtraction
+// exists for the separate-counter shape, so refusing beats guessing.
+// The applicable tier is the highest threshold at or below the prompt size.
+// The boolean reports whether the usage was priceable. With both totals and
+// both text dimensions present it only turns false for a negative counter or a
+// cost beyond the numeric(14,6) range.
 func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 	if u.Input == nil || u.Output == nil {
 		return nil, true
@@ -118,13 +144,18 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 	if !ok {
 		return nil, false
 	}
-	for _, part := range parts.list() {
-		if part.Tokens != 0 && part.USD == nil {
-			// A billed component without a rate leaves the total unknown.
-			return nil, true
-		}
+	sum, priceable := parts.exactTotal()
+	if !priceable {
+		// A billed component without a rate leaves the total unknown.
+		return nil, true
 	}
-	return parts.TotalUSD(), true
+	// Round the exact sum once. The stored total must not move when the split is
+	// added, so it never passes through the rounded parts.
+	value, ok := roundMicroUSD(sum)
+	if !ok {
+		return nil, false
+	}
+	return value, true
 }
 
 // Breakdown mirrors Calculate component by component. A component with tokens
@@ -160,7 +191,7 @@ func Breakdown(base Prices, tiers []Tier, u Usage) (Parts, bool) {
 		cachedText = max(cached-cachedImageIn, 0)
 	}
 	part := func(tokens int64, price *string) Part {
-		return Part{Tokens: tokens, USD: partUSD(tokens, price)}
+		return partUSD(tokens, price)
 	}
 	return Parts{
 		InputText:        part(textInput, prices.Input),
@@ -178,20 +209,21 @@ func Breakdown(base Prices, tiers []Tier, u Usage) (Parts, bool) {
 
 // partUSD prices one component; a zero-token component is free rather than
 // unknown, which is why the caller checks tokens before trusting a nil USD.
-func partUSD(tokens int64, price *string) *string {
+// USD is rounded for display; exact keeps the unrounded value the totals use.
+func partUSD(tokens int64, price *string) Part {
 	if tokens == 0 {
 		zero := "0.000000"
-		return &zero
+		return Part{USD: &zero, exact: new(big.Rat)}
 	}
 	if price == nil {
-		return nil
+		return Part{Tokens: tokens}
 	}
 	rate, ok := new(big.Rat).SetString(*price)
 	if !ok {
-		return nil
+		return Part{Tokens: tokens}
 	}
 	rate.Mul(rate, big.NewRat(tokens, 1_000_000))
-	return microUSD(rate)
+	return Part{Tokens: tokens, USD: microUSD(rate), exact: rate}
 }
 
 // tieredPrices applies only the highest threshold at or below the prompt size.

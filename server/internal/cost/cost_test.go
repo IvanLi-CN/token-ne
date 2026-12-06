@@ -282,19 +282,68 @@ func TestBreakdownPartsSumToTotal(t *testing.T) {
 	if !ok {
 		t.Fatal("breakdown refused a priceable usage")
 	}
-	// 80*0.15 + 176*0.075 + 416*0.6 = 274.2 microdollars.
+	// 80*0.15 + 176*0.075 + 416*0.6 = 274.8 microdollars.
 	if parts.InputText.USD == nil || *parts.InputText.USD != "0.000012" {
 		t.Fatalf("input text part = %v", parts.InputText.USD)
 	}
 	if parts.CachedInput.Tokens != 176 || parts.CachedInput.USD == nil || *parts.CachedInput.USD != "0.000013" {
 		t.Fatalf("cached part = %+v", parts.CachedInput)
 	}
-	total, ok := Calculate(prices, nil, usage)
-	if !ok || total == nil {
-		t.Fatalf("total = %v %v", total, ok)
+	if parts.OutputText.USD == nil || *parts.OutputText.USD != "0.000250" {
+		t.Fatalf("output text part = %v", parts.OutputText.USD)
 	}
-	if got := parts.TotalUSD(); got == nil || *got != *total {
-		t.Fatalf("parts total = %v, Calculate = %v", got, total)
+	total, ok := Calculate(prices, nil, usage)
+	if !ok || total == nil || *total != "0.000275" {
+		t.Fatalf("total = %v %v, want 0.000275", total, ok)
+	}
+	if got := parts.TotalUSD(); got == nil || *got != "0.000275" {
+		t.Fatalf("parts total = %v, want 0.000275", got)
+	}
+}
+
+// TestCalculateRoundsTheExactSumOnce pins the invariant every stored cost
+// depends on: the total is the exact sum rounded once, not the sum of the
+// rounded components. One token in and three out at 0.15/mtok is exactly 0.6
+// microdollars, which rounds to 1; each component on its own rounds to 0, so a
+// split-then-add total would report 0.000000 and move a stored cost.
+func TestCalculateRoundsTheExactSumOnce(t *testing.T) {
+	textIn, textOut := int64(1), int64(3)
+	in, out := int64(1), int64(3)
+	rate := "0.15"
+	prices := Prices{Input: &rate, Output: &rate}
+	usage := Usage{TextInput: &textIn, TextOutput: &textOut, Input: &in, Output: &out}
+
+	parts, ok := Breakdown(prices, nil, usage)
+	if !ok {
+		t.Fatal("breakdown refused a priceable usage")
+	}
+	if parts.InputText.USD == nil || *parts.InputText.USD != "0.000000" {
+		t.Fatalf("input text part = %v", parts.InputText.USD)
+	}
+	if parts.OutputText.USD == nil || *parts.OutputText.USD != "0.000000" {
+		t.Fatalf("output text part = %v", parts.OutputText.USD)
+	}
+	if got := parts.TotalUSD(); got == nil || *got != "0.000001" {
+		t.Fatalf("parts total = %v, want the once-rounded 0.000001", got)
+	}
+	total, ok := Calculate(prices, nil, usage)
+	if !ok || total == nil || *total != "0.000001" {
+		t.Fatalf("total = %v %v, want 0.000001", total, ok)
+	}
+}
+
+// TestCalculateRejectsACostBeyondTheStorageColumn pins the boolean the ingest,
+// recalc and attribution callers read as a hard failure. An out-of-range cost
+// must not come back as merely unknown, or the event is stored costless instead
+// of rejected.
+func TestCalculateRejectsACostBeyondTheStorageColumn(t *testing.T) {
+	tokens := int64(2_000_000)
+	rate := "99999999.999999"
+	prices := Prices{Input: &rate, Output: &rate}
+	usage := Usage{TextInput: &tokens, TextOutput: &tokens, Input: &tokens, Output: &tokens}
+	total, ok := Calculate(prices, nil, usage)
+	if ok || total != nil {
+		t.Fatalf("out-of-range cost = %v %v, want nil false", total, ok)
 	}
 }
 

@@ -36,8 +36,9 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
     // the upstream 429 for the failure chain and records the rewrite code.
     const httpStatus = failed ? 503 : limited ? 503 : 200;
     const outcome = failed ? "upstream_error" : limited ? "upstream_error" : "success";
-    // 197,698 tokens at 92% cache is the median shape, not a round demo number.
-    const totalTokens = failed ? null : REAL.input + REAL.output + index;
+    // REAL.total is 197,698 at 92% cache: the median production shape, and the
+    // same sum the detail's own token dimensions add up to.
+    const totalTokens = failed ? null : REAL.total;
     return {
       event_id: fixtureId("event", index),
       request_id: fixtureId("request", index),
@@ -78,17 +79,7 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
       ttft_ms: failed ? null : REAL.ttft + (index % 5) * 900,
       duration_ms: failed ? REAL.failedDuration : REAL.duration + (index % 7) * 1_500,
       total_tokens: totalTokens,
-      cost_usd:
-        totalTokens === null
-          ? null
-          : Number(
-              (
-                (REAL.textInput * REAL.rateInput +
-                  REAL.cached * REAL.rateCached +
-                  REAL.output * REAL.rateOutput) /
-                1_000_000
-              ).toFixed(6),
-            ),
+      cost_usd: totalTokens === null ? null : REAL.cost,
     };
   });
 }

@@ -752,4 +752,14 @@
   .request-detail-facts-grid {
     grid-template-columns: 88px minmax(0, 1fr);
   }
+
+  /* `.is-split` and `.request-detail-facts-inline` outrank the bare rule above,
+     so they need their own collapse: a four-track split leaves roughly 57px per
+     value column at 390px and wraps every few characters, which is exactly what
+     the one-column override above is meant to prevent. */
+  .request-detail-facts-inline,
+  .request-detail-facts.is-split {
+    grid-template-columns: 88px minmax(0, 1fr);
+    column-gap: 12px;
+  }
 }

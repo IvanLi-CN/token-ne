@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: `REQ-RD-001`…`REQ-RD-012` 已实现；布局契约由 Playwright 在 1440×900、1000×800、390×844 下验证
+- Implementation: `REQ-RD-001`…`REQ-RD-012` 已实现；布局契约由 Playwright 在 1440×900、1000×900、390×844 下验证（`web/e2e/request-detail-layout.spec.ts`）
 - Lifecycle: active
 - Catalog note: 历史行不回填；`rewritten_code` 与 `reasoning_effort` 随迁移 `00043`/`00044` 落地
 
@@ -18,7 +18,7 @@
   - `REQ-RD-010`…`REQ-RD-012`：`web/src/features/requests/detail-drawer.tsx`、`web/src/styles/request-detail.css`、`web/src/demo/mock/{fixtures,usage}.ts`、`web/src/features/live/panels-records.tsx`、`web/src/features/live/panels-signals.tsx`、`web/e2e/request-detail-layout.spec.ts`、`core/src/proxy/body.rs`、`core/src/server.rs`、`core/src/proxy/usage.rs`、`server/migrations/00044_usage_reasoning_effort.sql`、`server/internal/{usage/event.go,store/usage_ingest.go,store/usage_query.go}`。
   - `REQ-RD-007`：`web/src/pages/requests/index.tsx`、`web/src/components/data-table.tsx`、`server/internal/httpapi/usage_routes.go`、`server/internal/httpapi/validation.go`、`openapi.yaml`、`docs/api.md`；测试在 `web/src/pages/requests/index.test.tsx`、`web/src/components/data-table.test.tsx`、`server/internal/httpapi/validation_test.go`、`server/internal/httpapi/contract_test.go`。
 - Verification commands: `cd core && cargo test && make -C .. lint-core`；`cd server && go test ./... && go vet ./...`；`cd web && bun run typecheck && bun run lint && bun run test && bun run build`；`cd web && bun run test:e2e`（Playwright：`web/e2e/request-detail-layout.spec.ts`）。
-- Rollout facts: 先部署 API 与迁移 `00033`，再部署 Core；旧 Core 的事件保持新字段为 `null`。v1 摄入忽略未知字段，因此新 Core 先于 API 不会导致摄入失败。
+- Rollout facts: 先部署 API 与迁移 `00033`、`00043`、`00044`，再部署 Core；旧 Core 的事件保持这些字段为 `null`。v1 摄入忽略未知字段，因此新 Core 先于 API 不会导致摄入失败。
 
 ## Coverage / rollout summary
 

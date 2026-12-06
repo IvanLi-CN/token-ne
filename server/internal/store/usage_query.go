@@ -602,7 +602,11 @@ func breakdownParts(base cost.Prices, rawTiers []byte, row RequestDetail) *CostP
 		ImageIn: row.ImageInputTokens, CachedImageIn: row.CachedImageInputTokens,
 		ImageOut: row.ImageOutputTokens,
 	})
-	if !ok {
+	// A structurally valid breakdown can still fail to reproduce the stored
+	// total: a dangling price revision leaves every rate null, and a component
+	// with tokens but no rate leaves it partially priced. Returning such a split
+	// would render every component as free beside an unknown total.
+	if !ok || parts.TotalUSD() == nil {
 		return nil
 	}
 	return &CostParts{

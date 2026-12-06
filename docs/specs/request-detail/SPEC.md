@@ -90,12 +90,12 @@
 ### REQ-RD-008
 
 - Core MUST 在重试耗尽并生成改写响应之前读取上游响应体，解析结构化 `error` 对象并写入 **Upstream error detail** 三个字段。
-- 存在真实上游 HTTP 状态且下游状态与之不同时，Core MUST 把上游状态写入 `status_rewritten_from`；MUST 覆盖改写规则、401/403 映射 502、编码/协议映射 502 与 1xx/3xx 映射 502；状态未改变或未收到上游响应时 MUST 留空。
+- 存在真实上游 HTTP 状态且下游状态与之不同时，Core MUST 把上游状态写入 `status_rewritten_from`；MUST 覆盖改写规则、401/403 映射 502、编码/协议映射 502 与 1xx/3xx 映射 502。状态未改变、未收到上游响应，或失败类别为传输类（连接、DNS、TLS、首字节/空闲超时）与本地校验/中止时 MUST 留空，即使已收到上游响应头。
 - 覆盖范围 MUST 包含 408、429、500、502、503、504 的可重试状态，以及映射为 502 的 401/403。
 - 读取上限 MUST 沿用 `limits.nonstream_inspect_bytes`（当前 1 MiB）；超出上限、读取超时、非 JSON 或缺少结构化 `error` 对象时 MUST 放弃解析并保持 **Upstream error detail** 三个字段为 `null`。
-- 读取发生时，Core MUST 一并写入 `response_bytes_upstream`、`response_bytes_decoded` 与 `response_content_encoding_upstream`；这三项描述传输了什么，不是解析出了什么，因此超出上限、读取截断或响应体非 JSON 时，已读到的线上字节 MUST 照常写入。编码头无法解析或读取本身失败时三项保持 `null`。
+- 读取发生时，Core MUST 一并写入 `response_bytes_upstream`、`response_bytes_decoded` 与 `response_content_encoding_upstream`。`response_bytes_upstream` 描述传输了什么而不是解析出了什么：超出上限时，触发上限的那个分块也已传输，MUST 照常计入，MUST NOT 只记已接受的前缀。`response_bytes_decoded` 仅在响应体确实被解码时写入；截断或解码失败时为 `null`，MUST NOT 用 0 代替。编码头无法解析或读取本身失败时三项保持 `null`。
 - 改写响应是本地合成的，此后不再有上游响应体可观测；该处是这三项最后可得的时机。
-- 解析 MUST NOT 延长改写响应的既有超时预算；读取失败 MUST NOT 改变网关分类或下游状态。
+- 读取 MUST 走与转发相同的上游 body 读取器，其 idle 超时与请求 deadline 就是读取上界，因此 MUST NOT 延长改写响应的既有超时预算；读取失败 MUST NOT 改变网关分类或下游状态。
 - Core MUST NOT 持久化原始响应体、响应头或请求体；截断规则沿用 REQ-RD-002。
 
 ### REQ-RD-009
@@ -109,15 +109,16 @@
 
 ### REQ-RD-010
 
-- 视口宽度 ≥720px 时，抽屉宽度 MUST 为 `min(1600px, calc(100vw - 64px))`；<720px MUST 全屏。在 1440×900 视口下，全部内容 MUST 可见，抽屉 MUST NOT 出现纵向滚动。
-- 单请求详情 MUST 按「结论条 / 失败链 / 关键指标 / 明细 / 传输」分区，顺序固定；**Imported usage bucket** MUST 改用 REQ-RD-011 的紧凑布局，不受本节分区约束。
-- 关键指标 MUST 以等宽 readout 展示总耗时、首字节、请求体、响应体与尝试次数，字号 MUST 大于明细值。
+- 视口宽度 ≥1024px 时，抽屉宽度 MUST 为 `min(1600px, calc(100vw - 64px))`，<1024px MUST 全屏。在 1440×900 视口下，全部内容 MUST 可见，抽屉 MUST NOT 出现纵向滚动。
+- 单请求详情 MUST 按「结论条 / 失败链 / 关键指标 / 传输 / 明细」分区，顺序固定；**Imported usage bucket** MUST 改用 REQ-RD-011 的紧凑布局，不受本节分区约束。
+- 关键指标 MUST 以等宽 readout 展示总耗时、总 Token、费用、请求体、响应体、尝试次数、缓存命中率与输出速率，字号 MUST 大于明细值。
+- 时间轴 MUST 在总耗时、终态尝试的首字节耗时与上游耗时三项都存在时渲染：阶段条按等待首字节、上游生成与回传收尾分段，图例给出等待首字节、上游生成、下游首个增量与总计。任一前提缺失时 MUST 不渲染该分区。
 - 明细 MUST 使用两栏对齐的「标签-值」列表：请求与路由一栏，上游与会话亲和一栏；标签列固定宽度，值左对齐。
 - 请求与响应 MUST 按四段展开：客户端 → 网关、网关 → 上游、上游 → 网关、网关 → 客户端；每段 MUST 展示线上字节与编码。
 - 解码后体积 MUST 仅在该段确实被解码过时展示；identity 段的线上字节即解码后字节，重复展示会读成两个事实。
 - 压缩率 MUST 按同一段 body 的线上字节比对（下游请求 ↔ 请求上游、上游响应 ↔ 响应下游），取整到 1%，不因重写调整。
 - 该段缺失（旧 core 或未记录）时 MUST 显示「未记录」，MUST NOT 用 0 或破折号代替。
-- 四段在 ≥1024px 每方向一行三栏（段、比率、段）；<1024px MUST 改为每行一组。
+- 四段 MUST 分成请求与响应两张卡，每张卡内的两跳各占一行；行内 ≥1024px 为「段名 / 线上字节 / 编码与压缩 / 比率」四栏，<1024px MUST 改为每行一组。
 - 值 MUST NOT 截断、MUST NOT 使用省略号；长值 MUST 换行。
 - 失败链 MUST 以三行竖排展示上游、网关、下游三段；上游段与网关段的错误码与消息、下游段的错误码与状态 MUST 全文可见。
 - 同一事实 MUST 只在一个明细区渲染；关键指标 MAY 以汇总形式重述明细数值。
@@ -188,9 +189,9 @@
 
 ### VER-RD-008
 
-- Method: Core 单元测试用 401/403、408、429、500、502、503、504 响应体 fixture 覆盖改写路径解析、超限、非 JSON、超时与字段截断；用可注入时钟断言读取与改写响应共用的 deadline 未被延长；断言 401/403 写入 502 且 `status_rewritten_from` 为 401/403；用 forwarding observer 断言改写错误同时记录非零的 `response_bytes_upstream` 与 `response_bytes_decoded`。
+- Method: Core 转发测试覆盖 401/403（固定 502 并采集上游错误码）、429（改写 503 并采集上游错误对象）、非 JSON body（字段保持 `null`）、不可解码 body（不记录解码体积）、超限 body（线上字节仍非零、不记录解码体积）、直通分支（opt-out 的 429/5xx 保留上游状态与 body），以及 2xx 后 body 停滞的传输类失败（不写入 `status_rewritten_from`）。
 - covers: `REQ-RD-008`
-- Pass condition: 408/429/500/502/504 改写后为 503 且 401/403 为 502；上游字段写入事件；408/429/500/502/504 与 401/403 记录原始上游状态，503→503 恒等映射保持 `null`；原始 body 不进入事件；读取失败时字段为 `null` 且网关分类不变；读取超时不超过原 deadline；改写错误的上游字节与解码字节均非空。
+- Pass condition: 改写响应对应 503 或 502；上游字段与原始上游状态写入事件；原始 body 不进入事件；读取失败时字段为 `null`；传输类失败不写入 `status_rewritten_from`；超限读取的线上字节非零；直通分支的 body 完整到达客户端。
 
 ### VER-RD-009
 
@@ -200,9 +201,9 @@
 
 ### VER-RD-010
 
-- Method: 浏览器布局测试（Playwright，非 jsdom）用 1024 字符 ASCII 上游消息与 128 字符错误码的最差 fixture，按视口分别断言：1440×900 断言 2 列明细、3 列传输、宽度 `min(1600px, 100vw - 64px)`，且内容 `scrollHeight ≤ clientHeight`；1920×1080 断言宽度封顶 1600px 与同样的栅格；1100×800 只断言 2 列明细与 3 列传输，不断言无纵向滚动；1000×800 与 800×900 断言单列明细与单组传输；390×844 断言全屏单列且允许纵向滚动。每档都断言分区顺序、失败链三段全文可见、所有值 `scrollWidth ≤ clientWidth`、关键指标字号大于明细值。jsdom 组件测试只保留分区文案与「未记录」断言。
+- Method: 浏览器布局测试（Playwright，非 jsdom）用 demo 数据在 1440×900、1000×900 与 390×844 三档断言：1440×900 断言抽屉宽度为 `min(1600px, 100vw - 64px)`、五段分区顺序、内容不纵向滚动、2 列明细、两张传输卡同高、每跳四栏，且关键指标字号大于明细值；1000×900 与 390×844 断言抽屉全宽、明细单列。三档都断言所有值 `scrollWidth ≤ clientWidth`，并要求实际渲染的值超过 20 个（空抽屉不算通过）。失败链专用用例断言三段、上游 502 与下游 503 全文可见，并断言 Token/费用比例图例至少出现一项。jsdom 组件测试只保留分区文案与「未记录」断言。
 - covers: `REQ-RD-010`
-- Pass condition: 各档宽度的宽度、栅格列数与字号关系符合所在断点的契约；1440×900 下内容不滚动；无截断、无省略号；失败链全文可见；同一事实不在两个明细区重复。
+- Pass condition: 各档的宽度、栅格列数与字号关系符合所在断点的契约；1440×900 下内容不滚动；无截断、无省略号；失败链全文可见；同一事实不在两个明细区重复。
 
 ### VER-RD-011
 
@@ -225,6 +226,7 @@
 
 ![请求详情抽屉：失败因果链、关键指标与两栏明细（1440×900）](./assets/detail-drawer-desktop.png)
 ![请求详情抽屉：窄屏全屏单列（390×844）](./assets/detail-drawer-mobile.png)
+![实时记录共用同一抽屉：四段交换与压缩率](./assets/detail-drawer-live.png)
 ![请求筛选支持搜索与多选](./assets/request-filters-multiselect.png)
 ![请求列表分页器支持每页 1000 条与虚拟滚动](./assets/request-page-size-1000.png)
 ![请求列表批量操作悬浮面板](./assets/request-batch-action-bar.png)

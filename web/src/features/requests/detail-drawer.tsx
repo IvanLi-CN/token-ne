@@ -561,7 +561,12 @@ function LegRow({
   rateLabel?: string;
 }) {
   const detail = legDetail(leg);
-  const compression = [encodingText(leg.encoding), detail].filter(Boolean).join(" · ");
+  // An unrecorded encoding contributes nothing here, so the cell below turns the
+  // empty phrase into 未记录: `encodingText`'s em dash would read as "not
+  // applicable" for a body that was simply never observed.
+  const compression = [leg.encoding == null ? null : encodingText(leg.encoding), detail]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div className="request-detail-leg">
       <span className="request-detail-leg-name">{leg.label}</span>
@@ -569,7 +574,7 @@ function LegRow({
         {leg.bytes == null ? <em className="muted">未记录</em> : displayBytes(leg.bytes)}
       </span>
       <span className="request-detail-leg-compression">
-        {compression || <span className="muted">—</span>}
+        {compression || <em className="muted">未记录</em>}
       </span>
       <span className="request-detail-leg-rate">
         {rate ? (

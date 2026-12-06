@@ -213,7 +213,10 @@ fn retry_at(
 pub(super) struct UpstreamErrorRead {
     pub detail: Option<crate::proxy::commit::UpstreamErrorDetail>,
     pub wire_bytes: u64,
-    pub decoded_bytes: u64,
+    /// Decoded size, present only when the body was actually decoded: a body
+    /// that overflowed the inspection limit is truncated, and a decode error is
+    /// not a decode to zero bytes, so neither may report a size.
+    pub decoded_bytes: Option<u64>,
 }
 
 /// Reads the upstream error body once, before the rewritten response replaces
@@ -225,10 +228,16 @@ async fn read_upstream_error(
 ) -> Option<UpstreamErrorRead> {
     let encoding = parse_content_encoding(&upstream.headers).ok()?;
     let mut raw = Vec::new();
+    let mut wire_bytes = 0u64;
     let mut overflowed = false;
     loop {
         match upstream.body.next().await {
             Ok(Some(bytes)) => {
+                // Count every chunk the upstream delivered, including one that
+                // does not fit the inspection limit: the leg did transfer it,
+                // and summing only the accepted prefix would report 0 B for a
+                // body that was read, where the rule is 未记录.
+                wire_bytes += bytes.len() as u64;
                 if raw.len() + bytes.len() > limit {
                     overflowed = true;
                     break;
@@ -239,25 +248,28 @@ async fn read_upstream_error(
             Err(_) => return None,
         }
     }
-    let read = UpstreamErrorRead {
-        detail: None,
-        wire_bytes: raw.len() as u64,
-        decoded_bytes: decode_bytes(&raw, encoding, limit)
-            .map(|decoded| decoded.len() as u64)
-            .unwrap_or(0),
-    };
     if overflowed {
-        return Some(read);
+        return Some(UpstreamErrorRead {
+            detail: None,
+            wire_bytes,
+            decoded_bytes: None,
+        });
     }
     let Ok(decoded) = decode_bytes(&raw, encoding, limit) else {
-        return Some(read);
+        return Some(UpstreamErrorRead {
+            detail: None,
+            wire_bytes,
+            decoded_bytes: None,
+        });
     };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&decoded) else {
-        return Some(read);
-    };
+    let decoded_bytes = Some(decoded.len() as u64);
+    let detail = serde_json::from_slice::<serde_json::Value>(&decoded)
+        .ok()
+        .and_then(|value| crate::proxy::sse::upstream_error_detail(Some(&value)));
     Some(UpstreamErrorRead {
-        detail: crate::proxy::sse::upstream_error_detail(Some(&value)),
-        ..read
+        detail,
+        wire_bytes,
+        decoded_bytes,
     })
 }
 
@@ -333,7 +345,12 @@ fn terminal_failure(
         );
         if let Some(original) = upstream_status {
             headers.insert("x-token-ne-upstream-status", HeaderValue::from(original));
-            observation.facts.status_rewritten_from = (original != rule.status).then_some(original);
+            // A transport or local failure that arrives after the response
+            // headers still reports no upstream status: the control plane
+            // drops an event that claims one for those classes.
+            observation.facts.status_rewritten_from = (original != rule.status
+                && failure.class.has_upstream_response())
+            .then_some(original);
         }
         observation.facts.rewritten_code = Some(rule.code.clone());
         let preserved = rule
@@ -351,9 +368,13 @@ fn terminal_failure(
         None
     } else {
         // Fixed local mappings still terminate with a synthesized status; keep
-        // the real upstream status when it differs from what the client sees.
+        // the real upstream status when it differs from what the client sees,
+        // but only for a failure that can have received one: a transport or
+        // local failure reports no upstream status even when response headers
+        // arrived, because claiming one makes the control plane drop the event.
         if let Some(upstream) = upstream_status
             && upstream != failure.status.as_u16()
+            && failure.class.has_upstream_response()
         {
             observation.facts.status_rewritten_from = Some(upstream);
         }

@@ -22,6 +22,7 @@
         "http_status": 200,
         "status_rewritten_from": null,
         "rewritten_code": null,
+        "reasoning_effort": null,
         "outcome": "success",
         "error_class": null,
         "error_code": null,

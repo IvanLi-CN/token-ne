@@ -7,14 +7,20 @@ import type { Page } from "@playwright/test";
  * no-truncation rule. Fixtures come from the demo runtime.
  */
 
-// index 2 is the first failed sample (index % 4 === 2); fixture ids are 1-based.
-const REQUEST_ID = "demo-scene-request-3";
+// fixture ids are 1-based; index 0 is a success and index 2 the first failure
+// (index % 4 === 2).
+const SUCCESS_REQUEST_ID = "demo-scene-request-1";
+const FAILED_REQUEST_ID = "demo-scene-request-3";
 
-async function openDrawer(page: Page, width: number, height: number) {
+async function openDrawer(page: Page, width: number, height: number, id = FAILED_REQUEST_ID) {
   await page.setViewportSize({ width, height });
-  await page.goto("/requests?request=" + REQUEST_ID);
+  await page.goto("/requests?request=" + id);
   const drawer = page.locator(".request-detail-drawer");
   await expect(drawer).toBeVisible();
+  // The shell renders with a spinner while the detail query is pending, so wait
+  // for real content: an empty drawer makes every overflow check below pass
+  // vacuously against an empty NodeList.
+  await expect(drawer.locator(".request-detail-readout")).toBeVisible();
   return drawer;
 }
 
@@ -42,21 +48,40 @@ test("drawer fills the viewport and keeps the five sections in order", async ({ 
     return tops.every((top, i) => i === 0 || top >= tops[i - 1]! - 1);
   });
   expect(order).toBe(true);
+
+  // REQ-RD-010: at 1440×900 every section is visible without vertical scroll.
+  const content = await drawer.evaluate((node) => {
+    const scroller = node.querySelector(".request-detail-content")!;
+    return { scroll: scroller.scrollHeight, client: scroller.clientHeight };
+  });
+  expect(content.scroll, "1440×900 must not scroll").toBeLessThanOrEqual(content.client + 1);
 });
 
 test("no value is clipped and the longest fixture wraps instead of truncating", async ({
   page,
 }) => {
-  const drawer = await openDrawer(page, 1440, 900);
-  const clipped = await drawer.evaluate((node) => {
-    const targets = node.querySelectorAll(
-      ".request-detail-fact dd, .request-detail-chain-row b, .request-detail-chain-detail, .request-detail-metric-value, .request-detail-leg-size",
-    );
-    return [...targets]
-      .filter((el) => el.scrollWidth > el.clientWidth + 1)
-      .map((el) => el.textContent?.slice(0, 40) ?? "");
-  });
-  expect(clipped).toEqual([]);
+  // Every tier, not just the widest: the tightest value columns are the ones
+  // that clip, and the narrow tiers are where they live.
+  for (const [width, height] of [
+    [1440, 900],
+    [1000, 900],
+    [390, 844],
+  ] as const) {
+    const drawer = await openDrawer(page, width, height);
+    const { count, clipped } = await drawer.evaluate((node) => {
+      const targets = node.querySelectorAll(
+        ".request-detail-fact dd, .request-detail-chain-row b, .request-detail-chain-detail, .request-detail-metric-value, .request-detail-leg-size",
+      );
+      return {
+        count: targets.length,
+        clipped: [...targets]
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.textContent?.slice(0, 40) ?? ""),
+      };
+    });
+    expect(count, `values rendered at ${width}x${height}`).toBeGreaterThan(20);
+    expect(clipped, `clipped values at ${width}x${height}`).toEqual([]);
+  }
 });
 
 test("detail blocks and the transfer cards use their documented columns", async ({ page }) => {
@@ -120,12 +145,6 @@ test("a narrow viewport stacks everything and may scroll", async ({ page }) => {
 test("a failed request renders the three-segment chain in full", async ({ page }) => {
   const drawer = await openDrawer(page, 1440, 900);
   const chain = drawer.locator(".request-detail-chain");
-  // Token split and money were dropped once when the drawer was rebuilt;
-  // assert the sections and their values instead of trusting a screenshot.
-  const text = await drawer.innerText();
-  for (const label of ["用量与费用", "缓存命中率", "缓存节省", "输出速率", "Token 呢"]) {
-    expect(text).toContain(label);
-  }
   await expect(chain).toBeVisible();
   const rows = await chain.locator(".request-detail-chain-row").count();
   expect(rows).toBe(3);
@@ -141,4 +160,23 @@ test("a failed request renders the three-segment chain in full", async ({ page }
     .evaluate((node) => node.textContent ?? "");
   expect(downstream).toContain("503");
   expect(downstream).toContain("upstream_unavailable");
+  // A failure that produced no tokens still renders the usage section, and
+  // must not invent a money split for a request that was never billed.
+  const text = await drawer.innerText();
+  expect(text).toContain("用量与费用");
+  expect(text).toContain("Token 呢");
+});
+
+test("a successful request renders the token and cost split with values", async ({ page }) => {
+  const drawer = await openDrawer(page, 1440, 900, SUCCESS_REQUEST_ID);
+  const text = await drawer.innerText();
+  // Token split and money were dropped once when the drawer was rebuilt;
+  // assert the sections and their values instead of trusting a screenshot.
+  for (const label of ["用量与费用", "缓存命中率", "缓存节省", "输出速率", "Token 呢", "钱呢"]) {
+    expect(text).toContain(label);
+  }
+  // The captions above are static strings. Require the split itself to carry
+  // numbers, or a dropped cost_parts would still satisfy the loop.
+  expect(await drawer.locator(".request-detail-proportion-legend li").count()).toBeGreaterThan(0);
+  expect(text).toMatch(/\d+(?:\.\d+)?\s*%/);
 });

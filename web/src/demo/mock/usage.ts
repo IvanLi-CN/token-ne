@@ -276,9 +276,12 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     upstream_ttfb_ms: succeeded ? DEMO_TIMING.ttfb : null,
     upstream_duration_ms: succeeded ? DEMO_TIMING.attempt : null,
     ttft_ms: succeeded ? DEMO_TIMING.ttft : null,
-    duration_ms: succeeded ? DEMO_TIMING.total : null,
-    total_tokens: succeeded ? DEMO_TOKENS.input + DEMO_TOKENS.output : null,
-    cost_usd: succeeded ? DEMO_COST_TOTAL : null,
+    // A failed or limited row still carries the wall clock, tokens and cost its
+    // own list row shows; nulling them made the drawer report a recorded
+    // duration as 未记录 for the only failed fixture.
+    duration_ms: succeeded ? DEMO_TIMING.total : (row.duration_ms ?? null),
+    total_tokens: succeeded ? DEMO_TOKENS.input + DEMO_TOKENS.output : (row.total_tokens ?? null),
+    cost_usd: succeeded ? DEMO_COST_TOTAL : (row.cost_usd ?? null),
     request_bytes: succeeded ? REAL.requestBytes : 512,
     response_bytes: succeeded ? REAL.responseBytes : 640,
     request_bytes_downstream: succeeded ? REAL.requestBytes : 512,

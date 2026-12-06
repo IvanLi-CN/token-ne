@@ -119,7 +119,7 @@ it("reports the compression each hop saved, and 未记录 when a leg is absent",
   expect(screen.getAllByText("未记录").length).toBe(1);
 });
 
-it("hides empty detail values instead of printing a dash-less blank", async () => {
+it("renders a transport leg with no recorded facts as 未记录", async () => {
   mount({
     ...detail,
     request_bytes_decoded: null,
@@ -137,9 +137,17 @@ it("hides empty detail values instead of printing a dash-less blank", async () =
     response_compression_mode: null,
   });
   await screen.findByText("请求与路由");
-  expect(screen.queryByText("传输压缩")).toBeNull();
-  // Missing rows render an em dash rather than a blank cell.
-  expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+  // REQ-RD-010: a leg whose encoding was never recorded says so. An em dash
+  // would read as "not applicable" for a body that was not observed.
+  const transfer = document.querySelector(".request-detail-transfer-section") as HTMLElement;
+  const encodings = [...transfer.querySelectorAll(".request-detail-leg-compression")];
+  expect(encodings).toHaveLength(4);
+  expect(encodings.map((cell) => cell.textContent)).toEqual([
+    "未记录",
+    "未记录",
+    "未记录",
+    "未记录",
+  ]);
 });
 
 it("renders the failure chain with an upstream segment that has data", async () => {

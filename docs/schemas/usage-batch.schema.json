@@ -114,6 +114,10 @@
           "type": ["string", "null"],
           "maxLength": 128
         },
+        "reasoning_effort": {
+          "type": ["string", "null"],
+          "maxLength": 64
+        },
         "outcome": {
           "enum": [
             "success",

@@ -29,7 +29,17 @@ export const REAL = {
   rateOutput: 1.2,
 } as const;
 
-/** Microdollar-rounded dollars, the shape the usage API returns. */
+/**
+ * Microdollar-rounded dollars, the shape the usage API returns.
+ *
+ * The price revisions carry at most six decimals, so scaling the rate to whole
+ * microdollars keeps every operand an integer and makes the half-up rounding
+ * exact. Rounding the binary double instead is not equivalent: `1_015 × 0.3` is
+ * exactly 304.5 microdollars, which the API rounds up to 305, so the parts must
+ * not come out one microdollar short of the total.
+ */
 export function realUsd(tokens: number, ratePerMtok: number) {
-  return ((tokens * ratePerMtok) / 1_000_000).toFixed(6);
+  const scaled = tokens * Math.round(ratePerMtok * 1_000_000);
+  const micros = Math.floor((scaled + 500_000) / 1_000_000);
+  return (micros / 1_000_000).toFixed(6);
 }
