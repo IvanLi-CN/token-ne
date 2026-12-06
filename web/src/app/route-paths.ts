@@ -10,6 +10,8 @@ export const deployedRoutePaths = [
   "/",
   "/login",
   "/live",
+  "/live/conversations/:downstream_key_id/:prompt_cache_key",
+  "/live/upstreams/:upstream_id",
   "/stats",
   "/requests",
   "/models",

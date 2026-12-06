@@ -754,6 +754,17 @@ function affinityPath(key: ConversationAffinityKey, suffix = "") {
 }
 
 export const conversationAffinityApi = {
+  /**
+   * Scoped call history of one conversation. The affinity key travels as path
+   * segments only, never as a query parameter, header or body: the URL of a
+   * conversation deep link already carries the raw key, so a second copy would
+   * leak it into logs, proxies and `Referer`-style telemetry for no gain.
+   */
+  requestsPath: (key: ConversationAffinityKey, cursor: string | null, limit: number) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (cursor) params.set("cursor", cursor);
+    return `${affinityPath(key, "/requests")}?${params}` as `/${string}`;
+  },
   get: (key: ConversationAffinityKey, signal?: AbortSignal) =>
     apiRequest<ConversationAffinityDetail>(affinityPath(key), { signal }),
   bind: (key: ConversationAffinityKey, upstreamId: string) =>

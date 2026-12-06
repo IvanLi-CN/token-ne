@@ -1,0 +1,177 @@
+import type { LiveRecord } from "../../features/live/contract";
+import { fixtureId, iso } from "./fixture-kit";
+import type { DemoState } from "./state-types";
+
+/** Every affinity source the card renders, including the two failover states. */
+const AFFINITY_SOURCES: Array<LiveRecord["affinity_source"]> = [
+  null,
+  "exact",
+  "manual",
+  "fresh",
+  "temporary_failover",
+  "fault_failover",
+];
+
+const outcomes = [
+  "success",
+  "success",
+  "success",
+  "success",
+  "upstream_error",
+  "success",
+  "client_disconnected",
+  "success",
+  "local_error",
+  "aborted",
+] as const;
+
+/**
+ * Deterministic demo records. The scoped-history mock reads the same rows, so
+ * a conversation's stored history and its live tail carry identical ids.
+ */
+export function demoLiveRecords(
+  state: DemoState,
+  now: number,
+  count: number,
+  startId = 0,
+): LiveRecord[] {
+  const models = state.models.length
+    ? state.models.map((model) => model.model_id)
+    : ["demo-scene-model-1"];
+  const upstreams = state.upstreams;
+  const keys = state.keys;
+  const instance = state.cores.instances[0];
+  return Array.from({ length: count }, (_, index) => {
+    const recordId = startId + index;
+    const outcome = outcomes[index % outcomes.length];
+    const model = models[index % models.length];
+    const upstream = upstreams[index % Math.max(1, upstreams.length)];
+    const key = keys[recordId % Math.max(1, keys.length)];
+    const request = state.requests.length
+      ? state.requests[recordId % state.requests.length]
+      : undefined;
+    const succeeded = request ? request.outcome === "success" : outcome === "success";
+    const tokens = request
+      ? (request.total_tokens ?? null)
+      : succeeded
+        ? 320 + ((index * 97) % 2_100)
+        : null;
+    const cost = request ? (request.cost_usd ?? null) : tokens === null ? null : tokens * 0.0000021;
+    const affinitySource = AFFINITY_SOURCES[recordId % AFFINITY_SOURCES.length];
+    const affinityBound = affinitySource === "exact" || affinitySource === "manual";
+    const affinityGeneration = affinityBound ? 1 + (recordId % 3) : null;
+    return {
+      event_id: fixtureId("live-event", recordId),
+      request_id: request?.request_id ?? fixtureId("live-request", recordId),
+      occurred_at: request?.occurred_at ?? iso(now - index * 6_000),
+      endpoint: request?.endpoint ?? "/v1/chat/completions",
+      requested_model: request?.requested_model ?? model,
+      resolved_model: request?.resolved_model ?? model,
+      upstream_model: request?.upstream_model ?? model,
+      // The record's own upstream, not the request fixture's: the affinity
+      // snapshot targets every enabled upstream, so borrowing the request
+      // row's two-upstream pool would leave the other upstreams with no calls
+      // at all and every upstream detail page showing honest zeros.
+      upstream_id: upstream?.id ?? null,
+      upstream_name: upstream?.name ?? null,
+      downstream_key_id: request?.downstream_key_id ?? key?.id ?? null,
+      prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`,
+      source: request?.source ?? instance?.id ?? fixtureId("core", 0),
+      egress_mode: request?.egress_mode ?? (upstream?.egress_proxy_id ? "proxy" : "direct"),
+      egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_id ?? null,
+      affinity_source: affinitySource,
+      affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
+      affinity_generation: affinityGeneration,
+      affinity_upstream_id:
+        affinityBound ||
+        affinitySource === "temporary_failover" ||
+        affinitySource === "fault_failover"
+          ? (upstream?.id ?? null)
+          : null,
+      stream: request?.stream ?? index % 3 !== 0,
+      http_status:
+        request?.http_status ??
+        (succeeded
+          ? 200
+          : outcome === "upstream_error"
+            ? 502
+            : outcome === "local_error"
+              ? 500
+              : 499),
+      outcome: request?.outcome ?? outcome,
+      attempt_count: request?.attempt_count ?? (outcome === "upstream_error" ? 2 + (index % 2) : 1),
+      ttft_ms: request?.ttft_ms ?? (succeeded ? 110 + ((index * 37) % 680) : null),
+      // A failed call still has wall-clock duration and a first upstream byte:
+      // only TTFT stays absent, so the upstream detail metrics keep a real
+      // sample instead of rendering 0 of 0 for every row.
+      duration_ms: request?.duration_ms ?? 640 + ((index * 53) % 3_200),
+      upstream_ttfb_ms: 85 + ((index * 11) % 240),
+      total_tokens: request?.total_tokens ?? tokens,
+      input_tokens: request
+        ? succeeded
+          ? 256
+          : null
+        : tokens === null
+          ? null
+          : Math.round(tokens * 0.6),
+      cached_input_tokens: request
+        ? succeeded
+          ? 176
+          : null
+        : tokens === null
+          ? null
+          : Math.round(tokens * 0.3),
+      cache_write_tokens: request ? null : tokens === null ? null : Math.round(tokens * 0.05),
+      output_tokens: request
+        ? succeeded
+          ? 416
+          : null
+        : tokens === null
+          ? null
+          : Math.round(tokens * 0.4),
+      reasoning_tokens: request
+        ? null
+        : index % 7 === 0 && tokens !== null
+          ? Math.round(tokens * 0.1)
+          : 0,
+      audio_input_tokens: request ? null : 0,
+      audio_output_tokens: request ? null : 0,
+      cost_usd: request?.cost_usd ?? cost,
+      error_class: request
+        ? succeeded
+          ? null
+          : "upstream_http_error"
+        : outcome === "success"
+          ? null
+          : outcome === "client_disconnected"
+            ? "client_disconnected"
+            : outcome === "aborted"
+              ? "aborted"
+              : outcome === "local_error"
+                ? "local_validation_error"
+                : "upstream_http_error",
+      error_code: request
+        ? succeeded
+          ? null
+          : "upstream_rate_limited"
+        : outcome === "upstream_error"
+          ? "upstream_rate_limited"
+          : null,
+      status_rewritten_from: request
+        ? request.http_status === 200
+          ? 429
+          : null
+        : outcome === "upstream_error" && index % 2 === 0
+          ? 429
+          : null,
+      request_bytes: request ? (succeeded ? 2_048 : 512) : 2_048,
+      response_bytes: request
+        ? succeeded
+          ? 38_400
+          : 640
+        : succeeded
+          ? 78_000 + ((index * 1_024) % 40_000)
+          : 640,
+    };
+  });
+}

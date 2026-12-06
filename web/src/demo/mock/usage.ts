@@ -147,7 +147,8 @@ function totals(rows: RequestSummary[]): Totals {
   return rows.reduce(addRow, emptyTotals());
 }
 
-function percentile(values: number[], ratio: number): number | null {
+/** Nearest-rank percentile; also used by the upstream-detail metrics. */
+export function percentile(values: number[], ratio: number): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((left, right) => left - right);
   const index = Math.min(sorted.length - 1, Math.ceil(sorted.length * ratio) - 1);

@@ -27,22 +27,14 @@ import type {
 import type { DemoRuntime } from "../runtime";
 import { transportFacts, transportOf } from "./fixture-kit";
 import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
+import { demoLiveRecords } from "./live-records";
+import { upstreamDetailPage } from "./live-upstream-detail";
 import { type DemoState, fixtureId } from "./state";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const DEMO_UNAVAILABLE_TOPICS = ["live.errors", "live.egress"] as const;
-
-/** Every affinity source the card renders, including the two failover states. */
-const AFFINITY_SOURCES: Array<LiveRecord["affinity_source"]> = [
-  null,
-  "exact",
-  "manual",
-  "fresh",
-  "temporary_failover",
-  "fault_failover",
-];
 
 interface LiveFixture {
   records: LiveRecord[];
@@ -691,7 +683,7 @@ function makeSummary(
 function buildFixture(state: DemoState, preset: string, now: number): LiveFixture {
   const empty = preset === "empty";
   const many = preset === "many-conversations";
-  const records = empty ? [] : makeRecords(state, now, many ? 180 : 60);
+  const records = empty ? [] : demoLiveRecords(state, now, many ? 180 : 60);
   const active = makeActive(records, now, empty || preset === "core-unreachable");
   const conversations = empty ? [] : makeConversations(records, now, state);
   const serviceFailures = records.filter(
@@ -781,6 +773,14 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
       return fixture.system;
     case "live.upstreams":
       return { upstreams: fixture.upstreams, captured_at: fixture.capturedAt };
+    case "live.upstream-detail":
+      return upstreamDetailPage({
+        params,
+        records: fixture.records,
+        conversations: fixture.conversations,
+        capturedAt: fixture.capturedAt,
+        dayStart: zoneDayStart(fixture.timezone, now),
+      });
     case "live.timeseries":
       return {
         metric: "requests",
@@ -892,7 +892,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       // New in-flight and completed events keep the working set and records live.
       const tick = () => {
         const at = Date.now();
-        const latest = makeRecords(runtime.state, at, 1, recordSequence++)[0];
+        const latest = demoLiveRecords(runtime.state, at, 1, recordSequence++)[0];
         fixture.records = [latest, ...fixture.records].slice(0, 200);
         fixture.active = makeActive(
           fixture.records,
@@ -907,7 +907,8 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       const recordsTick = () => {
         const at = Date.now();
         frame("live.records", "live", {
-          records: preset === "empty" ? [] : makeRecords(runtime.state, at, 1, recordSequence++),
+          records:
+            preset === "empty" ? [] : demoLiveRecords(runtime.state, at, 1, recordSequence++),
           next_cursor: fixtureId("live-cursor", 1),
         } satisfies LiveRecordsPayload);
         schedule(recordsTick, 3_000);

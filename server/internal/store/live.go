@@ -302,6 +302,144 @@ func (s *Store) LiveUpstreamStats(ctx context.Context, now time.Time) ([]LiveUps
 	})
 }
 
+// LiveUpstreamLatency is one latency window of an upstream-detail row. A nil
+// figure means the window held no sample: callers render unknown, never zero.
+type LiveUpstreamLatency struct {
+	TTFTAvgMS     *float64
+	TTFTP95MS     *float64
+	TTFBAvgMS     *float64
+	TTFBP95MS     *float64
+	DurationAvgMS *float64
+	DurationP95MS *float64
+}
+
+// LiveUpstreamUsageTotals is the aggregate every upstream-detail row carries.
+// Every figure counts only terminal rows whose upstream_id is the requested
+// upstream; the totals cover the business day that starts at dayStart, while
+// M5 covers the five minutes before now.
+type LiveUpstreamUsageTotals struct {
+	Requests          int64
+	SuccessRequests   int64
+	FailureRequests   int64
+	TotalTokens       int64
+	CachedInputTokens int64
+	CostUSD           *float64
+	LastAt            *time.Time
+	M5                LiveUpstreamLatency
+	Today             LiveUpstreamLatency
+}
+
+// LiveUpstreamConversationUsage is one conversation row's aggregate: all of
+// the conversation's calls that landed on the requested upstream, whatever
+// model served them.
+type LiveUpstreamConversationUsage struct {
+	DownstreamKeyID string
+	PromptCacheKey  string
+	LiveUpstreamUsageTotals
+}
+
+// LiveUpstreamModelUsage is one model row's aggregate of the requested
+// upstream's calls.
+type LiveUpstreamModelUsage struct {
+	Model string
+	LiveUpstreamUsageTotals
+}
+
+// liveUpstreamUsageColumns is the aggregate list both upstream-detail queries
+// share. $1 is the upstream, $2 the business-day start and $3 the request
+// time; the m5 window is derived from $3 so one scan feeds both windows.
+// PostgreSQL infers a bare parameter used in arithmetic as interval, so every
+// timestamp is cast at its use site.
+const liveUpstreamUsageColumns = `coalesce(sum(request_count) filter (where occurred_at >= $2::timestamptz),0),
+ coalesce(sum(success_count) filter (where occurred_at >= $2::timestamptz),0),
+ coalesce(sum(failure_count) filter (where occurred_at >= $2::timestamptz),0),
+ coalesce(sum(total_tokens) filter (where occurred_at >= $2::timestamptz),0),
+ coalesce(sum(cached_input_tokens) filter (where occurred_at >= $2::timestamptz),0),
+ (sum(cost_usd) filter (where occurred_at >= $2::timestamptz))::float8,
+ max(occurred_at) filter (where occurred_at >= $2::timestamptz),
+ avg(ttft_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_cont(0.95) within group (order by ttft_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ avg(attempt_ttfb_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_cont(0.95) within group (order by attempt_ttfb_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ avg(duration_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_cont(0.95) within group (order by duration_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ avg(ttft_ms) filter (where occurred_at >= $2::timestamptz),
+ percentile_cont(0.95) within group (order by ttft_ms) filter (where occurred_at >= $2::timestamptz),
+ avg(attempt_ttfb_ms) filter (where occurred_at >= $2::timestamptz),
+ percentile_cont(0.95) within group (order by attempt_ttfb_ms) filter (where occurred_at >= $2::timestamptz),
+ avg(duration_ms) filter (where occurred_at >= $2::timestamptz),
+ percentile_cont(0.95) within group (order by duration_ms) filter (where occurred_at >= $2::timestamptz)`
+
+// fields lists the scan targets matching liveUpstreamUsageColumns in order.
+func (v *LiveUpstreamUsageTotals) fields() []any {
+	return []any{&v.Requests, &v.SuccessRequests, &v.FailureRequests, &v.TotalTokens, &v.CachedInputTokens,
+		&v.CostUSD, &v.LastAt,
+		&v.M5.TTFTAvgMS, &v.M5.TTFTP95MS, &v.M5.TTFBAvgMS, &v.M5.TTFBP95MS, &v.M5.DurationAvgMS, &v.M5.DurationP95MS,
+		&v.Today.TTFTAvgMS, &v.Today.TTFTP95MS, &v.Today.TTFBAvgMS, &v.Today.TTFBP95MS, &v.Today.DurationAvgMS, &v.Today.DurationP95MS}
+}
+
+func (v *LiveUpstreamUsageTotals) normalize() {
+	if v.LastAt != nil {
+		u := v.LastAt.UTC()
+		v.LastAt = &u
+	}
+}
+
+// LiveUpstreamConversations aggregates one page of conversations for one
+// upstream, one row per affinity key, counting every call that landed on that
+// upstream. keys is the page's affinity-key set; an empty page reads nothing.
+func (s *Store) LiveUpstreamConversations(ctx context.Context, upstreamID string, keys []AffinityKey, now, dayStart time.Time) ([]LiveUpstreamConversationUsage, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	downstream := make([]string, 0, len(keys))
+	prompts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		downstream = append(downstream, k.DownstreamKeyID)
+		prompts = append(prompts, k.PromptCacheKey)
+	}
+	rows, err := s.Pool.Query(ctx, `select downstream_key_id::text,prompt_cache_key,
+ `+liveUpstreamUsageColumns+`
+ from usage_events
+ where upstream_id = $1::uuid
+  and occurred_at >= least($2::timestamptz,$3::timestamptz - interval '5 minutes') and occurred_at < $3::timestamptz
+  and (downstream_key_id::text,prompt_cache_key) in (select d,p from unnest($4::text[],$5::text[]) as k(d,p))
+ group by 1,2`, upstreamID, dayStart, now, downstream, prompts)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveUpstreamConversationUsage, error) {
+		var v LiveUpstreamConversationUsage
+		err := row.Scan(append([]any{&v.DownstreamKeyID, &v.PromptCacheKey}, v.fields()...)...)
+		v.normalize()
+		return v, err
+	})
+}
+
+// LiveUpstreamModels aggregates one page of models for one upstream, one row
+// per model. models is the page's model set; an empty page reads nothing.
+func (s *Store) LiveUpstreamModels(ctx context.Context, upstreamID string, models []string, now, dayStart time.Time) ([]LiveUpstreamModelUsage, error) {
+	if len(models) == 0 {
+		return nil, nil
+	}
+	rows, err := s.Pool.Query(ctx, `select coalesce(resolved_model,requested_model),
+ `+liveUpstreamUsageColumns+`
+ from usage_events
+ where upstream_id = $1::uuid
+  and occurred_at >= least($2::timestamptz,$3::timestamptz - interval '5 minutes') and occurred_at < $3::timestamptz
+  and coalesce(resolved_model,requested_model) = any($4::text[])
+ group by 1`, upstreamID, dayStart, now, models)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveUpstreamModelUsage, error) {
+		var v LiveUpstreamModelUsage
+		err := row.Scan(append([]any{&v.Model}, v.fields()...)...)
+		v.normalize()
+		return v, err
+	})
+}
+
 // LiveCandidate is one upstream-model binding for a resolved model with the
 // eligibility inputs the live routing view needs. Policy and proxy state are
 // applied by the live package so the candidate vocabulary stays in one place.

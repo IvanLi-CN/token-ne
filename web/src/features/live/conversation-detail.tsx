@@ -1,0 +1,405 @@
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useCallback, useState } from "react";
+import { Link, useParams } from "react-router";
+import { Alert, PageHeader, Spinner, StatusBadge } from "../../components/primitives";
+import {
+  ApiError,
+  apiRequest,
+  type ConversationAffinityDetail,
+  type ConversationAffinityKey,
+  conversationAffinityApi,
+} from "../../lib/api";
+import { queryKeys } from "../../lib/query-client";
+import { keysApi } from "../keys/api";
+import { displayMoney, displayNumber, displayTime } from "../overview/usage";
+import { LiveProvider, type LiveTopicView, useLiveTopic } from "./context";
+import type {
+  LiveConversation,
+  LiveConversationsPayload,
+  LiveRecord,
+  LiveTopicSpec,
+} from "./contract";
+import { useConversationAffinity } from "./conversation-affinity-data";
+import { ConversationAffinityBody } from "./conversation-affinity-parts";
+import {
+  AFFINITY_NO_INFO,
+  AFFINITY_UNASSIGNED,
+  affinityTooltip,
+  ConversationAffinitySummary,
+} from "./conversation-affinity-summary";
+import { ScopedRecords } from "./scoped-records";
+import { LiveSection } from "./ui";
+import { UpstreamChip } from "./upstream-label";
+
+const MAX_PROMPT_CACHE_KEY = 256;
+/**
+ * Structural check for a path id. Ids are opaque (the demo uses readable
+ * fixture ids), so this rejects separators and whitespace rather than assuming
+ * a UUID shape the server never promised.
+ */
+const ROUTE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+/** Shared with the upstream detail page: a path id is either usable or not. */
+export function routeIdIsValid(value: string | null | undefined): value is string {
+  return typeof value === "string" && ROUTE_ID.test(value);
+}
+
+/** The server's normalization of a prompt cache key (REQ-LIVE-006). */
+export function normalizePromptCacheKey(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const truncated = trimmed.slice(0, MAX_PROMPT_CACHE_KEY).trim();
+  return truncated === "" ? null : truncated;
+}
+
+export type ConversationRoute =
+  | { key: ConversationAffinityKey; unavailable: null }
+  | { key: null; unavailable: string };
+
+/**
+ * The conversation URL carries the normalized raw key (REQ-LIVE-027), so a
+ * value the server would normalize differently names no conversation: it is
+ * reported as unavailable instead of resolving to a neighbour.
+ */
+export function conversationRoute(
+  downstreamKeyId: string | null | undefined,
+  encodedPromptCacheKey: string | null | undefined,
+): ConversationRoute {
+  if (!routeIdIsValid(downstreamKeyId))
+    return { key: null, unavailable: "地址里的下游 Key 标识无效或缺失。" };
+  const prompt = encodedPromptCacheKey ?? "";
+  const normalized = normalizePromptCacheKey(prompt);
+  if (normalized === null) return { key: null, unavailable: "地址里没有可用的 prompt 缓存 Key。" };
+  if (normalized !== prompt)
+    return {
+      key: null,
+      unavailable: "地址必须携带归一化后的 prompt 缓存 Key（去首尾空白，最长 256 字符）。",
+    };
+  if (prompt === "." || prompt === "..")
+    return { key: null, unavailable: "该 prompt 缓存 Key 不能作为路径地址。" };
+  return {
+    key: { downstream_key_id: downstreamKeyId, prompt_cache_key: prompt },
+    unavailable: null,
+  };
+}
+
+function UnavailableConversation({ message, children }: { message: string; children?: ReactNode }) {
+  return (
+    <>
+      <PageHeader title="会话详情" description="该地址无法定位到一个会话。" />
+      <Alert title="会话不可用" tone="warning">
+        <p>{message}</p>
+        {children ?? (
+          <p>
+            <Link to="/live?view=conversations">返回实时会话列表</Link>
+          </p>
+        )}
+      </Alert>
+    </>
+  );
+}
+
+function conversationTopics(
+  key: ConversationAffinityKey,
+  tailLimit: 20 | 50 | 100,
+): LiveTopicSpec[] {
+  return [
+    {
+      name: "live.records",
+      params: { limit: tailLimit, filters: { downstream_key: key.downstream_key_id } },
+    },
+    // The working set is the only live source for this conversation: the
+    // resolution of "still in the working set" must be the same snapshot as
+    // the list this URL was opened from (REQ-LIVE-026).
+    { name: "live.conversations", params: { limit: 100, sort: "last_invocation" } },
+    { name: "live.upstreams" },
+  ];
+}
+
+/**
+ * `/live/conversations/:downstream_key_id/:prompt_cache_key` (REQ-LIVE-027).
+ *
+ * The page is directly addressable: affinity, scoped records and the live tail
+ * all come from the URL, never from drawer or list state.
+ */
+export default function ConversationDetailPage() {
+  const params = useParams<{ downstream_key_id: string; prompt_cache_key: string }>();
+  const route = conversationRoute(params.downstream_key_id, params.prompt_cache_key);
+  const [tailLimit, setTailLimit] = useState<20 | 50 | 100>(50);
+  const keys = useQuery({
+    queryKey: queryKeys.keys,
+    queryFn: ({ signal }) => keysApi.list(signal),
+    staleTime: 30_000,
+    enabled: route.key !== null,
+  });
+
+  if (!route.key) return <UnavailableConversation message={route.unavailable} />;
+  const key = route.key;
+  if (keys.isPending)
+    return (
+      <>
+        <PageHeader title="会话详情" />
+        <Spinner label="正在校验下游 Key" />
+      </>
+    );
+  if (keys.isError)
+    return (
+      <UnavailableConversation
+        message={`无法读取下游 Key 目录：${
+          keys.error instanceof Error ? keys.error.message : "未知错误"
+        }`}
+      />
+    );
+  if (!keys.data.some((entry) => entry.id === key.downstream_key_id))
+    return <UnavailableConversation message="该下游 Key 不存在或已删除，无法定位这个会话。" />;
+
+  return (
+    <LiveProvider topics={conversationTopics(key, tailLimit)}>
+      <PageHeader
+        title="会话详情"
+        eyebrow="实时"
+        description={key.prompt_cache_key}
+        actions={<Link to="/live?view=conversations">返回会话列表</Link>}
+      />
+      <ConversationDetail affinityKey={key} tailLimit={tailLimit} onTailLimit={setTailLimit} />
+    </LiveProvider>
+  );
+}
+
+async function listConversationRequests(
+  key: ConversationAffinityKey,
+  cursor: string | null,
+  signal: AbortSignal,
+  limit: number,
+): Promise<{ records: LiveRecord[]; next_cursor: string | null }> {
+  const result = await apiRequest<{ records?: LiveRecord[]; next_cursor?: string | null }>(
+    conversationAffinityApi.requestsPath(key, cursor, limit),
+    { signal },
+  );
+  if (!Array.isArray(result?.records))
+    throw new ApiError(502, "invalid_response", "会话调用记录接口返回的数据格式无效。");
+  return { records: result.records, next_cursor: result.next_cursor ?? null };
+}
+
+function WorkingSetSection({
+  conversation,
+  conversations,
+}: {
+  conversation: LiveConversation | null;
+  conversations: LiveTopicView<LiveConversationsPayload>;
+}) {
+  const capturedAt = conversations.payload?.captured_at ?? null;
+  const badge = conversation ? (
+    <StatusBadge tone="success">在工作集中</StatusBadge>
+  ) : conversations.payload ? (
+    <StatusBadge tone="neutral">已离开工作集</StatusBadge>
+  ) : (
+    <StatusBadge tone="warning">未知</StatusBadge>
+  );
+  return (
+    <LiveSection
+      id="conversation-working-set"
+      title="工作集状态"
+      description="工作集只覆盖在途请求与最近 5 分钟完成事件；离开窗口后本页只保留历史调用。"
+      controls={
+        <div className="flex flex-wrap items-center gap-2">
+          {badge}
+          {conversations.unavailable ? (
+            <span className="muted text-xs">{conversations.unavailable.message}</span>
+          ) : null}
+        </div>
+      }
+    >
+      {conversation ? (
+        <dl className="live-conversation-facts">
+          <div>
+            <dt>请求</dt>
+            <dd>
+              {displayNumber(conversation.requests)}{" "}
+              <span className="muted">
+                / 成功 {displayNumber(conversation.success_requests)} · 失败{" "}
+                {displayNumber(conversation.failure_requests)}
+              </span>
+            </dd>
+          </div>
+          <div>
+            <dt>Token</dt>
+            <dd>{displayNumber(conversation.total_tokens)}</dd>
+          </div>
+          <div>
+            <dt>费用</dt>
+            <dd>{displayMoney(conversation.cost_usd)}</dd>
+          </div>
+          <div>
+            <dt>模型</dt>
+            <dd className="live-mono">{(conversation.models ?? []).join("、") || "—"}</dd>
+          </div>
+          <div>
+            <dt>首末调用</dt>
+            <dd className="text-xs">
+              {conversation.first_at ? displayTime(conversation.first_at) : "—"} ～{" "}
+              {conversation.last_at ? displayTime(conversation.last_at) : "—"}
+            </dd>
+          </div>
+        </dl>
+      ) : (
+        <p className="muted">
+          {conversations.payload
+            ? "该会话已离开工作集，不再展示实时卡片统计；下方的调用记录仍是历史事实。"
+            : "工作集快照尚未到达，无法判断该会话是否仍在工作集中。"}
+        </p>
+      )}
+      {capturedAt ? (
+        <p className="muted text-xs">工作集快照时间 {displayTime(capturedAt)}</p>
+      ) : null}
+    </LiveSection>
+  );
+}
+
+/**
+ * Effective affinity target of the live snapshot, or — once the conversation
+ * left the working set — the binding table. An unbound conversation is 待分配,
+ * which is a state, not a broken link (REQ-LIVE-027).
+ */
+function EffectiveAffinity({
+  live,
+  detail,
+  loading,
+}: {
+  live: LiveConversation | null;
+  detail: ConversationAffinityDetail | undefined;
+  loading: boolean;
+}) {
+  if (live) {
+    const summary = affinityTooltip(live.affinity);
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="muted text-xs">当前有效亲和目标</span>
+          <ConversationAffinitySummary affinity={live.affinity} />
+        </div>
+        {summary.rows.length > 0 ? (
+          <dl className="live-facts">
+            {summary.rows.map((row) => (
+              <div key={row.model}>
+                <dt className="live-mono">{row.model}</dt>
+                <dd>
+                  <span className={row.unavailable ? "muted" : undefined}>{row.target}</span>
+                  {row.change ? <span className="muted"> · 切换 {row.change}</span> : null}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="muted text-sm">{summary.note ?? AFFINITY_NO_INFO}</p>
+        )}
+      </div>
+    );
+  }
+  if (loading && !detail) return <Spinner label="正在读取亲和状态" />;
+  const bindings = detail?.bindings ?? [];
+  const fallback = detail?.fallback ?? null;
+  if (bindings.length === 0 && !fallback)
+    return (
+      <p className="muted text-sm">
+        当前有效亲和目标：{AFFINITY_UNASSIGNED}。该会话没有 epoch 行，也没有模型级精确桶或
+        fallback；下一次成功调用会建立自动绑定。
+      </p>
+    );
+  return (
+    <div className="space-y-3">
+      <p className="muted text-xs">当前有效亲和目标（按精确桶 → fallback 解析）</p>
+      <dl className="live-facts">
+        {bindings.map((binding) => (
+          <div key={binding.resolved_model_id}>
+            <dt className="live-mono">{binding.resolved_model_id}</dt>
+            <dd>
+              <UpstreamChip
+                id={binding.upstream_id}
+                name={binding.upstream_name}
+                label="精确桶目标"
+              />
+            </dd>
+          </div>
+        ))}
+        {bindings.length === 0 && fallback ? (
+          <div>
+            <dt>fallback</dt>
+            <dd>
+              <UpstreamChip
+                id={fallback.upstream_id}
+                name={fallback.upstream_name}
+                label="Fallback 目标"
+              />
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+    </div>
+  );
+}
+
+function ConversationDetail({
+  affinityKey,
+  tailLimit,
+  onTailLimit,
+}: {
+  affinityKey: ConversationAffinityKey;
+  tailLimit: 20 | 50 | 100;
+  onTailLimit: (next: 20 | 50 | 100) => void;
+}) {
+  const conversations = useLiveTopic("live.conversations");
+  // `open` is always true here: on a deep link the panel *is* the page, so the
+  // bind / clear / reset operations never depend on drawer state.
+  const affinity = useConversationAffinity({
+    downstreamKeyId: affinityKey.downstream_key_id,
+    promptCacheKey: affinityKey.prompt_cache_key,
+    open: true,
+  });
+  const live =
+    conversations.payload?.conversations.find(
+      (entry) =>
+        entry.downstream_key_id === affinityKey.downstream_key_id &&
+        entry.prompt_cache_key === affinityKey.prompt_cache_key,
+    ) ?? null;
+  const loadHistory = useCallback(
+    (cursor: string | null, signal: AbortSignal, limit: number) =>
+      listConversationRequests(affinityKey, cursor, signal, limit),
+    [affinityKey],
+  );
+  const matches = useCallback(
+    (record: LiveRecord) =>
+      record.downstream_key_id === affinityKey.downstream_key_id &&
+      record.prompt_cache_key === affinityKey.prompt_cache_key,
+    [affinityKey],
+  );
+
+  return (
+    <div className="live-page space-y-4">
+      <WorkingSetSection conversation={live} conversations={conversations} />
+      <LiveSection
+        id="conversation-affinity"
+        title="会话亲和"
+        description="绑定优先：精确桶 → fallback → 待分配。绑定与 reset 直接作用于本地址的亲和键。"
+      >
+        <div className="space-y-4">
+          <EffectiveAffinity live={live} detail={affinity.data} loading={affinity.loading} />
+          <ConversationAffinityBody affinity={affinity} />
+        </div>
+      </LiveSection>
+      <ScopedRecords
+        key={`${affinityKey.downstream_key_id}|${affinityKey.prompt_cache_key}`}
+        id="conversation-records"
+        limit={tailLimit}
+        onLimit={onTailLimit}
+        matches={matches}
+        loadHistory={loadHistory}
+        title="调用记录"
+        description="按该会话的 (下游 Key, prompt 缓存 Key) 直接过滤；首屏 50 条，游标加载更早。"
+        emptyTitle="该会话还没有调用记录"
+        emptyDescription="历史查询按本页地址的亲和键过滤；实时尾部只显示仍在 live.records 窗口内的调用。"
+      />
+    </div>
+  );
+}

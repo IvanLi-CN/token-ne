@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LiveFrame, LiveTopicSpec } from "../../features/live/contract";
+import type {
+  LiveFrame,
+  LiveTopicSpec,
+  LiveUpstreamDetailPayload,
+} from "../../features/live/contract";
 import { createDemoRuntime } from "../runtime";
-import { presetsFor, scenes } from "../scenes";
+import { presetsFor, sceneForPath, scenes } from "../scenes";
 import { readUrlState } from "../share-state";
 import { createDemoLiveTransport } from "./live";
 
@@ -22,6 +26,14 @@ function collect(runtime: ReturnType<typeof createDemoRuntime>, topics: LiveTopi
 }
 
 describe("demo live channel", () => {
+  it("addresses each detail page as a scene of its own", () => {
+    expect(sceneForPath("/live/conversations/demo-scene-key-1/demo-scene-cache-2")).toBe(
+      "live-conversation",
+    );
+    expect(sceneForPath("/live/upstreams/demo-scene-upstream-3")).toBe("live-upstream");
+    expect(sceneForPath("/live")).toBe("live");
+  });
+
   it("registers a /live scene with the eight required presets", () => {
     expect(scenes.live.path).toBe("/live");
     expect(presetsFor("live").map((preset) => preset.id)).toEqual([
@@ -50,6 +62,43 @@ describe("demo live channel", () => {
     const records = frames[1].payload as { records: unknown[] };
     expect(records.records.length).toBeGreaterThan(0);
     handle.close();
+  });
+
+  it("answers the upstream detail topic for a demo upstream and for an unknown id", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live-upstream");
+    const known = collect(runtime, [
+      {
+        name: "live.upstream-detail",
+        params: { upstream_id: "demo-scene-upstream-3", section: "conversations", limit: 20 },
+      },
+    ]);
+    vi.advanceTimersByTime(50);
+    const page = known.frames[0].payload as LiveUpstreamDetailPayload;
+    expect(known.frames[0].type).toBe("snapshot");
+    expect(page.upstream_id).toBe("demo-scene-upstream-3");
+    expect(page.section).toBe("conversations");
+    expect(page.limit).toBe(20);
+    expect((page.conversations ?? []).length).toBeGreaterThan(0);
+    // One batched metrics row per row of the page, never a per-row query.
+    expect(page.metrics?.length).toBe(page.conversations?.length);
+    known.handle.close();
+
+    // An id nothing binds is an empty section, not a topic error: the page
+    // resolves existence against the upstream directory instead.
+    const unknown = collect(runtime, [
+      {
+        name: "live.upstream-detail",
+        params: { upstream_id: "demo-scene-missing", section: "models", limit: 20 },
+      },
+    ]);
+    vi.advanceTimersByTime(50);
+    const empty = unknown.frames[0].payload as LiveUpstreamDetailPayload;
+    expect(unknown.frames[0].type).toBe("snapshot");
+    expect(empty.models).toEqual([]);
+    expect(empty.has_more).toBe(false);
+    expect(empty.next_cursor).toBeNull();
+    unknown.handle.close();
   });
 
   it("floors the KPI day in the saved business zone", () => {

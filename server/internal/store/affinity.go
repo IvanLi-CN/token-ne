@@ -113,6 +113,9 @@ type AffinityStore interface {
 type AffinityAdmin interface {
 	AffinityStore
 	AffinityDetail(context.Context, string, string) (AffinityDetail, error)
+	// AffinityRequests reads one conversation's recorded requests. It is a
+	// management read, not part of the core-facing protocol surface.
+	AffinityRequests(context.Context, string, string, string, int) (AffinityRequestPage, error)
 	BindAffinityFallback(context.Context, string, string, string, Audit) (AffinityDetail, error)
 	ClearAffinityFallback(context.Context, string, string, Audit) (AffinityDetail, error)
 	ResetAffinity(context.Context, string, string, Audit) (AffinityDetail, error)

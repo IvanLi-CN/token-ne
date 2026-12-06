@@ -1,5 +1,8 @@
+import type { LiveRecord } from "../../features/live/contract";
+import { fixtureId } from "./fixture-kit";
+import { demoLiveRecords } from "./live-records";
 import type { DemoState } from "./state-types";
-import { failure, json, notFound, type Route } from "./transport-http";
+import { asNumber, failure, json, notFound, type Route } from "./transport-http";
 
 interface DemoAffinityDetail {
   downstream_key_id: string;
@@ -134,6 +137,39 @@ function affinityDetail(state: DemoState, path: string): DemoAffinityDetail | nu
   return defaultAffinityDetail(state, path);
 }
 
+/** Rows generated per scoped-history request; wide enough to page with a cursor. */
+const HISTORY_RECORDS = 2_400;
+
+/**
+ * Stored calls of the URL's affinity key. They come from the same generator as
+ * the live tail, so a record that is both stored and live deduplicates by id.
+ */
+function conversationHistory(
+  state: DemoState,
+  path: string,
+  limit: number,
+  offset: number,
+): { records: LiveRecord[]; next_cursor: string | null } {
+  const downstream = decodeURIComponent(path.split("/")[2] ?? "");
+  // The route path ends with `/requests`, and the affinity key is the segment
+  // before it.
+  const prompt = affinityPrompt(path.replace(/\/requests$/, ""));
+  const records = demoLiveRecords(state, Date.now(), HISTORY_RECORDS, 0)
+    .filter(
+      (record) => record.downstream_key_id === downstream && record.prompt_cache_key === prompt,
+    )
+    .sort(
+      (left, right) =>
+        right.occurred_at.localeCompare(left.occurred_at) ||
+        right.event_id.localeCompare(left.event_id),
+    );
+  return {
+    records: records.slice(offset, offset + limit),
+    next_cursor:
+      offset + limit < records.length ? fixtureId("affinity-cursor", offset + limit) : null,
+  };
+}
+
 function bindAffinity(state: DemoState, path: string, body: unknown) {
   const input = (body ?? {}) as { upstream_id?: string };
   const upstream = state.upstreams.find(
@@ -198,6 +234,16 @@ function resetAffinity(state: DemoState, path: string) {
 }
 
 export const affinityRoutes: Route[] = [
+  {
+    method: "GET",
+    pattern: /^\/affinity-bindings\/[^/]+\/[^/]+\/requests$/,
+    handler: (state, call) => {
+      const limit = asNumber(call.url.searchParams.get("limit")) ?? 50;
+      const offset =
+        asNumber(call.url.searchParams.get("cursor")?.match(/-(\d+)$/)?.[1] ?? null) ?? 0;
+      return json(conversationHistory(state, call.path, limit, offset));
+    },
+  },
   {
     method: "GET",
     pattern: /^\/affinity-bindings\/[^/]+\/[^/]+$/,

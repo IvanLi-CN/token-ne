@@ -56,6 +56,69 @@ export const emptyRecordFilters: RecordsFilterState = {
   source: "",
 };
 
+/**
+ * Row definition of a call record, shared by the live records table and every
+ * scoped history list (conversation and upstream details), so a record looks
+ * the same wherever it is listed. The caller supplies the detail action
+ * because focus restoration stays with whichever list owns the drawer.
+ */
+export function liveRecordColumns(
+  onOpen: (record: LiveRecord, trigger: HTMLButtonElement | null) => void,
+): Column<LiveRecord>[] {
+  return [
+    {
+      key: "time",
+      header: "时间",
+      cell: (row) => (
+        <time dateTime={row.occurred_at} className="tabular-nums">
+          {displayTime(row.occurred_at)}
+        </time>
+      ),
+    },
+    { key: "model", header: "模型", cell: (row) => row.requested_model ?? "—" },
+    { key: "resolved", header: "解析后", cell: (row) => row.resolved_model ?? "—" },
+    {
+      key: "upstream",
+      header: "上游",
+      cell: (row) => <UpstreamLabel id={row.upstream_id} name={row.upstream_name} />,
+    },
+    {
+      key: "status",
+      header: "状态",
+      cell: (row) => (
+        <StatusBadge tone={outcomeTone(row.outcome)}>
+          {row.http_status != null ? `${row.http_status} · ` : ""}
+          {outcomeLabels[row.outcome] ?? "未知状态"}
+        </StatusBadge>
+      ),
+    },
+    {
+      key: "key",
+      header: "下游 Key",
+      cell: (row) => row.downstream_key_name ?? row.downstream_key_id ?? "—",
+    },
+    { key: "source", header: "来源", cell: (row) => row.source ?? "—" },
+    { key: "attempts", header: "尝试", cell: (row) => displayNumber(row.attempt_count) },
+    { key: "ttft", header: "TTFT", cell: (row) => displayMs(row.ttft_ms) },
+    { key: "duration", header: "总耗时", cell: (row) => displayMs(row.duration_ms) },
+    { key: "tokens", header: "Token", cell: (row) => displayNumber(row.total_tokens) },
+    { key: "cost", header: "费用", cell: (row) => displayMoney(row.cost_usd) },
+    {
+      key: "detail",
+      header: "详情",
+      cell: (row) => (
+        <Button
+          variant="secondary"
+          aria-label={`查看实时记录 ${row.event_id}`}
+          onClick={(event) => onOpen(row, event.currentTarget)}
+        >
+          查看
+        </Button>
+      ),
+    },
+  ];
+}
+
 export function RecordsSection({
   limit,
   onLimit,

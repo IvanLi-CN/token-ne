@@ -1,0 +1,454 @@
+// @vitest-environment jsdom
+import { QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createQueryClient } from "../../lib/query-client";
+import type { LiveConversation, LiveFrame, LiveRecord, LiveTopicSpec } from "./contract";
+import ConversationDetailPage, {
+  conversationRoute,
+  normalizePromptCacheKey,
+} from "./conversation-detail";
+import type { LiveStreamOptions, OpenLiveStream } from "./transport";
+import { resetLiveTransport, setLiveTransport } from "./transport";
+
+const DOWNSTREAM_KEY_ID = "demo-key-1";
+const PROMPT_CACHE_KEY = "demo-cache-9";
+const CONVERSATION_PATH = `/live/conversations/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}`;
+
+/** One clock for the whole file, so page 1 and page 2 share a timeline. */
+const RECORD_EPOCH = Date.now();
+
+function record(index: number, overrides: Partial<LiveRecord> = {}): LiveRecord {
+  return {
+    event_id: `demo-event-${index}`,
+    request_id: `demo-record-${index}`,
+    occurred_at: new Date(RECORD_EPOCH - index * 1_000).toISOString(),
+    requested_model: "atlas-1",
+    resolved_model: "atlas-1",
+    upstream_id: "demo-upstream-1",
+    upstream_name: "演示上游",
+    downstream_key_id: DOWNSTREAM_KEY_ID,
+    downstream_key_name: "演示 Key",
+    prompt_cache_key: PROMPT_CACHE_KEY,
+    source: "demo-core-1",
+    http_status: 200,
+    outcome: "success",
+    attempt_count: 1,
+    ttft_ms: 120,
+    duration_ms: 900,
+    total_tokens: 300,
+    cost_usd: 0.0006,
+    ...overrides,
+  };
+}
+
+function conversation(): LiveConversation {
+  return {
+    key: `${DOWNSTREAM_KEY_ID}|${PROMPT_CACHE_KEY}`,
+    downstream_key_id: DOWNSTREAM_KEY_ID,
+    prompt_cache_key: PROMPT_CACHE_KEY,
+    models: ["atlas-1"],
+    requests: 3,
+    success_requests: 3,
+    failure_requests: 0,
+    total_tokens: 900,
+    cost_usd: 0.0018,
+    first_at: new Date(Date.now() - 60_000).toISOString(),
+    last_at: new Date().toISOString(),
+    affinity: [
+      {
+        model: "atlas-1",
+        effective_upstream_id: "demo-upstream-1",
+        effective_upstream_name: "演示上游",
+        source: "exact",
+        generation: 4,
+      },
+    ],
+  };
+}
+
+interface MockLive {
+  open: OpenLiveStream;
+  calls: LiveStreamOptions[];
+  push: (frame: LiveFrame) => void;
+}
+
+function mockLive(handler: (spec: LiveTopicSpec) => unknown | null): MockLive {
+  const calls: LiveStreamOptions[] = [];
+  let current: LiveStreamOptions | null = null;
+  const open: OpenLiveStream = (options) => {
+    calls.push(options);
+    current = options;
+    queueMicrotask(() => {
+      options.onOpen?.();
+      for (const spec of options.topics) {
+        const payload = handler(spec);
+        if (payload === null) continue;
+        options.onFrame({
+          type: "snapshot",
+          topic: spec.name,
+          cursor: `${spec.name}:1`,
+          payload,
+        });
+      }
+    });
+    return { close() {} };
+  };
+  return {
+    open,
+    calls,
+    push(frame) {
+      current?.onFrame(frame);
+    },
+  };
+}
+
+function conversationLive(conversations: LiveConversation[], tail: LiveRecord[] = []): MockLive {
+  return mockLive((spec) => {
+    if (spec.name === "live.conversations")
+      return { captured_at: new Date().toISOString(), has_more: false, conversations };
+    if (spec.name === "live.records") return { records: tail, next_cursor: null };
+    if (spec.name === "live.upstreams")
+      return {
+        upstreams: [
+          {
+            id: "demo-upstream-1",
+            name: "演示上游",
+            enabled: true,
+            bound_models: 1,
+            windows: {
+              m5: { requests: 1, success: 1, failure: 0 },
+              h1: { requests: 2, success: 2, failure: 0 },
+            },
+          },
+        ],
+      };
+    return null;
+  });
+}
+
+interface HttpHandlers {
+  keys?: Array<{ id: string }>;
+  affinity?: (pathname: string, init?: RequestInit) => Response | undefined;
+  history?: (url: URL) => Response;
+  features?: unknown[];
+}
+
+function stubFetch(handlers: HttpHandlers = {}) {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://token-ne.invalid");
+      const method = (init?.method ?? "GET").toUpperCase();
+      calls.push(`${method} ${url.pathname}${url.search}`);
+      if (url.pathname === "/api/downstream-keys")
+        return Response.json({ data: handlers.keys ?? [{ id: DOWNSTREAM_KEY_ID }] });
+      if (url.pathname.startsWith("/api/affinity-bindings/")) {
+        if (url.pathname.endsWith("/requests"))
+          return handlers.history?.(url) ?? Response.json({ records: [], next_cursor: null });
+        return (
+          handlers.affinity?.(url.pathname, init) ??
+          Response.json(
+            { error: { code: "not_found", message: "conversation affinity not found" } },
+            { status: 404 },
+          )
+        );
+      }
+      if (url.pathname === "/api/features")
+        return Response.json({
+          data: handlers.features ?? [{ key: "routing.conversation_affinity", enabled: true }],
+        });
+      if (url.pathname.startsWith("/api/upstreams"))
+        return Response.json({
+          data: [{ id: "demo-upstream-1", name: "演示上游", enabled: true }],
+        });
+      return Response.json({ data: [] });
+    }),
+  );
+  return calls;
+}
+
+function renderConversation(path: string, live: MockLive) {
+  setLiveTransport(live.open);
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <QueryClientProvider client={createQueryClient()}>
+        <Routes>
+          <Route path="/live" element={<p>工作集会话列表</p>} />
+          <Route
+            path="/live/conversations/:downstream_key_id/:prompt_cache_key"
+            element={<ConversationDetailPage />}
+          />
+        </Routes>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  resetLiveTransport();
+  vi.unstubAllGlobals();
+});
+
+describe("conversation route key", () => {
+  it("accepts the normalized key and rejects everything else", () => {
+    expect(conversationRoute(DOWNSTREAM_KEY_ID, PROMPT_CACHE_KEY)).toEqual({
+      key: { downstream_key_id: DOWNSTREAM_KEY_ID, prompt_cache_key: PROMPT_CACHE_KEY },
+      unavailable: null,
+    });
+    expect(conversationRoute(DOWNSTREAM_KEY_ID, "demo-cache-9 ").key).toBeNull();
+    expect(conversationRoute(DOWNSTREAM_KEY_ID, "  ").key).toBeNull();
+    expect(conversationRoute("bad id", PROMPT_CACHE_KEY).key).toBeNull();
+    expect(conversationRoute(undefined, PROMPT_CACHE_KEY).key).toBeNull();
+    expect(conversationRoute(DOWNSTREAM_KEY_ID, undefined).key).toBeNull();
+    expect(conversationRoute(DOWNSTREAM_KEY_ID, "..").key).toBeNull();
+    expect(conversationRoute(DOWNSTREAM_KEY_ID, "x".repeat(300)).key).toBeNull();
+    expect(normalizePromptCacheKey(`${"x".repeat(300)}`)).toHaveLength(256);
+    expect(normalizePromptCacheKey("  spaced  ")).toBe("spaced");
+    expect(normalizePromptCacheKey("   ")).toBeNull();
+  });
+});
+
+describe("conversation detail page", () => {
+  it("opens the entity named by the URL and never falls back to the list", async () => {
+    const calls = stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 3,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [record(1), record(2)], next_cursor: null }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([conversation()]));
+    expect(await screen.findByRole("heading", { name: "会话详情" })).toBeTruthy();
+    expect((await screen.findAllByText(PROMPT_CACHE_KEY)).length).toBeGreaterThan(0);
+    expect(screen.queryByText("工作集会话列表")).toBeNull();
+    expect(await screen.findByText("在工作集中")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看实时记录 demo-event-2" })).toBeTruthy();
+    expect(
+      calls.some((call) =>
+        call.includes(
+          `GET /api/affinity-bindings/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}/requests`,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("renders the unavailable state for a malformed address instead of a list", async () => {
+    const calls = stubFetch();
+    renderConversation(
+      `/live/conversations/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}%20`,
+      conversationLive([conversation()]),
+    );
+    expect(await screen.findByText("会话不可用")).toBeTruthy();
+    expect(screen.getByText(/归一化后的 prompt 缓存 Key/)).toBeTruthy();
+    expect(calls.some((call) => call.includes("/requests"))).toBe(false);
+    expect(screen.queryByText("工作集会话列表")).toBeNull();
+  });
+
+  it("renders the unavailable state for an unknown downstream key", async () => {
+    stubFetch({ keys: [{ id: "demo-key-2" }] });
+    renderConversation(CONVERSATION_PATH, conversationLive([conversation()]));
+    expect(await screen.findByText("该下游 Key 不存在或已删除，无法定位这个会话。")).toBeTruthy();
+    expect(screen.getByText("会话不可用")).toBeTruthy();
+    expect(screen.queryByText("工作集会话列表")).toBeNull();
+  });
+
+  it("appends older history pages without duplicating a row", async () => {
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 3,
+          fallback: null,
+          bindings: [],
+        }),
+      history: (url) =>
+        url.searchParams.get("cursor") === null
+          ? Response.json({ records: [record(1), record(2)], next_cursor: "cursor-1" })
+          : Response.json({ records: [record(2), record(3)], next_cursor: null }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([]));
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "加载更早" }));
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-3" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "查看实时记录 demo-event-2" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "查看实时记录 demo-event-1" })).toHaveLength(1);
+    expect(screen.getByText(/已到最早/)).toBeTruthy();
+    // The merged list keeps the server's `occurred_at DESC` order.
+    expect(
+      screen
+        .getAllByRole("button", { name: /查看实时记录/ })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "查看实时记录 demo-event-1",
+      "查看实时记录 demo-event-2",
+      "查看实时记录 demo-event-3",
+    ]);
+  });
+
+  it("deduplicates the live tail against history and admits a capped tail", async () => {
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 3,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [record(1)], next_cursor: null }),
+    });
+    const live = conversationLive([]);
+    renderConversation(CONVERSATION_PATH, live);
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "100" }));
+    await waitFor(() =>
+      expect(
+        live.calls.at(-1)?.topics.find((topic) => topic.name === "live.records")?.params?.limit,
+      ).toBe(100),
+    );
+    live.push({
+      type: "live",
+      topic: "live.records",
+      cursor: "live.records:2",
+      payload: {
+        records: Array.from({ length: 120 }, (_, index) =>
+          record(index, { event_id: `tail-event-${index}`, request_id: `demo-record-${index}` }),
+        ),
+        next_cursor: null,
+      },
+    });
+    // The engine keeps the newest 100 rows, so the tail is a sample.
+    expect(await screen.findByText(/可能不完整/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "查看实时记录 tail-event-0" })).toHaveLength(1);
+    // `demo-record-1` is both stored and live: it must appear once.
+    expect(screen.getAllByRole("button", { name: "查看实时记录 tail-event-1" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "查看实时记录 demo-event-1" })).toBeNull();
+  });
+
+  it("shows 待分配 when the conversation has no epoch row", async () => {
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 0,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [], next_cursor: null }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([]));
+    expect((await screen.findAllByText(/待分配/)).length).toBeGreaterThan(0);
+    expect(screen.getByText("已离开工作集")).toBeTruthy();
+    expect(screen.queryByText("首末调用")).toBeNull();
+  });
+
+  it("keeps the raw prompt cache key out of everything but the addressed path", async () => {
+    const promptCacheKey = "demo cache/9";
+    const encoded = encodeURIComponent(promptCacheKey);
+    const calls = stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 2,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [record(1)], next_cursor: "cursor-1" }),
+    });
+    renderConversation(`/live/conversations/${DOWNSTREAM_KEY_ID}/${encoded}`, conversationLive([]));
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "加载更早" }));
+    await waitFor(() => expect(calls.some((call) => call.includes("cursor=cursor-1"))).toBe(true));
+    const historyCalls = calls.filter((call) => call.includes("/api/affinity-bindings/"));
+    expect(historyCalls.length).toBeGreaterThan(1);
+    for (const call of historyCalls) {
+      const [method, target] = call.split(" ");
+      expect(method).toBe("GET");
+      expect(target?.startsWith(`/api/affinity-bindings/${DOWNSTREAM_KEY_ID}/${encoded}`)).toBe(
+        true,
+      );
+      expect(target).not.toContain(promptCacheKey);
+      const url = new URL(target ?? "http://token-ne.invalid", "http://token-ne.invalid");
+      for (const [name, value] of url.searchParams) {
+        expect(["cursor", "limit"]).toContain(name);
+        expect(value).not.toContain(promptCacheKey);
+      }
+    }
+    expect(calls.filter((call) => call.includes(promptCacheKey)).length).toBe(0);
+  });
+
+  it("writes through the affinity API on a directly opened URL", async () => {
+    let reset = 0;
+    const calls = stubFetch({
+      affinity: (pathname, init) => {
+        if (init?.method === "POST" && pathname.endsWith("/reset")) {
+          reset += 1;
+          return Response.json({
+            downstream_key_id: DOWNSTREAM_KEY_ID,
+            epoch: 6,
+            fallback: null,
+            bindings: [],
+          });
+        }
+        return Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 5,
+          fallback: {
+            upstream_id: "demo-upstream-1",
+            upstream_name: "演示上游",
+            updated_at: new Date().toISOString(),
+          },
+          bindings: [],
+        });
+      },
+      history: () => Response.json({ records: [], next_cursor: null }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([]));
+    expect(await screen.findByText("会话亲和")).toBeTruthy();
+    expect(await screen.findByText("人工")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重置会话" }));
+    const confirm = (await screen.findAllByRole("button", { name: "重置" })).at(-1);
+    if (!confirm) throw new Error("missing 重置 confirmation");
+    fireEvent.click(confirm);
+    await waitFor(() => expect(reset).toBe(1));
+    expect(calls).toContain(
+      `POST /api/affinity-bindings/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}/reset`,
+    );
+  });
+
+  it("disables every write operation when conversation affinity is off", async () => {
+    stubFetch({
+      features: [{ key: "routing.conversation_affinity", enabled: false }],
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 5,
+          fallback: {
+            upstream_id: "demo-upstream-1",
+            upstream_name: "演示上游",
+            updated_at: new Date().toISOString(),
+          },
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [], next_cursor: null }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([]));
+    expect(await screen.findByText("会话亲和已关闭")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "绑定到上游" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByRole("button", { name: "清除 fallback" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect((screen.getByRole("button", { name: "重置会话" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+});

@@ -614,6 +614,61 @@ paths:
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
 
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/requests:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找，空白或含 NUL 返回 422。响应不回显该值。
+    get:
+      tags: [live]
+      summary: 读取会话的请求记录
+      operationId: listConversationRequests
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          description: 上一页返回的 next_cursor；不透明，服务端用它携带 occurred_at 与 event_id，因此同一 occurred_at 内的分页不丢行也不重复行。
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: 单页记录数；缺省 50，大于 100 时按 100 返回。
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: 该会话的请求记录，按 occurred_at、event_id 双降序；行形状与请求列表一致，不含请求或响应正文。亲和键不存在 epoch 行或尚无记录时返回空数组。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationRequestRecords"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
   /api/models:
     get:
       tags: [models]
@@ -8727,3 +8782,15 @@ components:
         bindings:
           type: array
           items: { $ref: "#/components/schemas/ConversationAffinityBinding" }
+    ConversationRequestRecords:
+      type: object
+      required: [records, next_cursor]
+      properties:
+        records:
+          type: array
+          description: 该会话的请求记录，按 occurred_at、event_id 双降序；无记录时为空数组。
+          items:
+            $ref: "#/components/schemas/RequestSummary"
+        next_cursor:
+          type: [string, "null"]
+          description: 下一页游标；最后一页为 null。不透明，编码 occurred_at 与 event_id。

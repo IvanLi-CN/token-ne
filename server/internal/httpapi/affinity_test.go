@@ -18,10 +18,15 @@ import (
 
 type affinityRepo struct {
 	*fakeRepo
-	detail    store.AffinityDetail
-	detailErr error
-	bindErr   error
-	audit     store.Audit
+	detail     store.AffinityDetail
+	detailErr  error
+	bindErr    error
+	audit      store.Audit
+	records    store.AffinityRequestPage
+	recordsErr error
+	cursor     string
+	limit      int
+	reads      int
 }
 
 func (r *affinityRepo) ResolveAffinity(context.Context, string, string, string) (store.AffinityResolution, error) {
@@ -38,6 +43,11 @@ func (r *affinityRepo) AffinitySnapshot(context.Context, string, int) (store.Aff
 
 func (r *affinityRepo) AffinityDetail(context.Context, string, string) (store.AffinityDetail, error) {
 	return r.detail, r.detailErr
+}
+
+func (r *affinityRepo) AffinityRequests(_ context.Context, _, _, cursor string, limit int) (store.AffinityRequestPage, error) {
+	r.cursor, r.limit, r.reads = cursor, limit, r.reads+1
+	return r.records, r.recordsErr
 }
 
 func (r *affinityRepo) BindAffinityFallback(_ context.Context, _, _, _ string, a store.Audit) (store.AffinityDetail, error) {
@@ -171,4 +181,100 @@ func TestAffinitySurfaceReportsStorageCapabilityGap(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "storage_unavailable") {
 		t.Fatalf("missing AffinityAdmin = %d %s", w.Code, w.Body.String())
 	}
+}
+
+// TestAffinityRequestRecordsRoute covers the conversation record page. The
+// affinity key addresses the conversation, so a key without records is a valid
+// empty page and only an unknown downstream key id is a 404.
+func TestAffinityRequestRecordsRoute(t *testing.T) {
+	hash, e := auth.HashPassword("password")
+	if e != nil {
+		t.Fatal(e)
+	}
+	keyID := uuid.NewString()
+	base := &fakeRepo{
+		admin: store.Admin{ID: uuid.NewString(), Username: "admin", PasswordHash: hash, SessionVersion: 1},
+		featureStates: map[string]store.FeatureState{
+			"routing.conversation_affinity": {Key: "routing.conversation_affinity", Value: json.RawMessage(`false`), Revision: 1},
+		},
+	}
+	repo := &affinityRepo{fakeRepo: base}
+	cfg := config.Config{PublicOrigin: "https://admin.example", SessionSecret: strings.Repeat("s", 32), MasterKey: make([]byte, 32), LocalLoginEnabled: true, SessionTTLHours: 720}
+	token, _ := auth.EncodeSession([]byte(cfg.SessionSecret), auth.Session{AdminID: base.admin.ID, Expires: time.Now().Add(time.Hour).Unix(), Version: 1})
+	cookie := &http.Cookie{Name: auth.CookieName, Value: token}
+	h := NewRouterWithUsageAndEgressAndAffinity(cfg, repo, metrics.New(), EgressOptions{}, nil)
+	const spec = "/api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/requests"
+	target := "/api/affinity-bindings/" + keyID + "/conv/requests"
+
+	if w := request(h, cfg, nil, "GET", target, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous = %d %s", w.Code, w.Body.String())
+	}
+
+	// An existing key that never recorded a request is an empty page, and the
+	// records stay readable while the affinity feature is disabled.
+	repo.records = store.AffinityRequestPage{Records: []store.RequestSummary{}}
+	w := request(h, cfg, cookie, "GET", target, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"records":[]`) || !strings.Contains(w.Body.String(), `"next_cursor":null`) {
+		t.Fatalf("empty page = %d %s", w.Code, w.Body.String())
+	}
+	contract(t, spec, "GET", w)
+
+	// A page carries the request-list summary and the page size the client asked
+	// for, and no request or response body.
+	occurred := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	repo.records = store.AffinityRequestPage{
+		Records:    []store.RequestSummary{{EventID: uuid.NewString(), RequestID: "req-" + keyID[:8], OccurredAt: occurred, Outcome: "success", RequestCount: 1}},
+		NextCursor: "opaque-page-cursor",
+	}
+	w = request(h, cfg, cookie, "GET", target+"?limit=7", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("records = %d %s", w.Code, w.Body.String())
+	}
+	contract(t, spec, "GET", w)
+	if repo.limit != 7 || repo.cursor != "" {
+		t.Fatalf("forwarded page = limit %d cursor %q", repo.limit, repo.cursor)
+	}
+	var page struct {
+		Records    []map[string]json.RawMessage `json:"records"`
+		NextCursor *string                      `json:"next_cursor"`
+	}
+	if e := json.Unmarshal(w.Body.Bytes(), &page); e != nil {
+		t.Fatal(e)
+	}
+	if len(page.Records) != 1 || page.NextCursor == nil || *page.NextCursor != "opaque-page-cursor" {
+		t.Fatalf("page = %s", w.Body.String())
+	}
+	for _, field := range []string{"body", "request_body", "response_body", "messages"} {
+		if _, ok := page.Records[0][field]; ok {
+			t.Fatalf("record carries a body field: %s", field)
+		}
+	}
+
+	// A limit that is not a page size is refused before the store is reached.
+	reads := repo.reads
+	for _, raw := range []string{"0", "-1", "abc", "1.5"} {
+		if w := request(h, cfg, cookie, "GET", target+"?limit="+raw, ""); w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("limit=%s = %d %s", raw, w.Code, w.Body.String())
+		}
+	}
+	if repo.reads != reads {
+		t.Fatal("an invalid limit reached the store")
+	}
+
+	// A cursor this endpoint never minted is a request problem, not a storage
+	// failure.
+	repo.recordsErr = &store.FieldError{Path: "cursor", Reason: "must be a cursor returned by this endpoint"}
+	w = request(h, cfg, cookie, "GET", target+"?cursor=not-a-cursor", "")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"cursor"`) {
+		t.Fatalf("malformed cursor = %d %s", w.Code, w.Body.String())
+	}
+	contract(t, spec, "GET", w)
+
+	// Only an unknown downstream key id is a 404.
+	repo.recordsErr = store.ErrNotFound
+	w = request(h, cfg, cookie, "GET", target, "")
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unknown key = %d %s", w.Code, w.Body.String())
+	}
+	contract(t, spec, "GET", w)
 }

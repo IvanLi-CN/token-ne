@@ -20,6 +20,7 @@ export const liveTopicNames = [
   "live.system",
   "live.upstreams",
   "live.timeseries",
+  "live.upstream-detail",
 ] as const;
 
 export type LiveTopicName = (typeof liveTopicNames)[number];
@@ -332,6 +333,63 @@ export interface LiveUpstreamsPayload {
   captured_at?: string | null;
 }
 
+/** Latency block of one upstream-detail row; every value may be unknown. */
+export interface UpstreamDetailLatency {
+  ttft_avg_ms?: number | null;
+  ttft_p95_ms?: number | null;
+  ttfb_avg_ms?: number | null;
+  ttfb_p95_ms?: number | null;
+  duration_avg_ms?: number | null;
+  duration_p95_ms?: number | null;
+}
+
+/** One batched metrics row: a conversation or a model of this upstream. */
+export interface UpstreamDetailMetrics {
+  scope: "conversation" | "model";
+  /** Conversation key (`ck:<downstream_key_id>:<prompt_cache_key>`) or model name. */
+  key: string;
+  m5: UpstreamDetailLatency;
+  today: UpstreamDetailLatency;
+}
+
+export interface UpstreamDetailConversation {
+  key: string;
+  downstream_key_id?: string | null;
+  prompt_cache_key?: string | null;
+  models: string[];
+  requests: number;
+  success_requests: number;
+  failure_requests: number;
+  total_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  cost_usd?: number | null;
+  last_at?: string | null;
+}
+
+export interface UpstreamDetailModel {
+  model: string;
+  requests: number;
+  total_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  cost_usd?: number | null;
+  last_at?: string | null;
+}
+
+export type UpstreamDetailSection = "conversations" | "models";
+
+export interface LiveUpstreamDetailPayload {
+  captured_at?: string | null;
+  upstream_id: string;
+  section: UpstreamDetailSection;
+  limit: number;
+  next_cursor?: string | null;
+  has_more?: boolean;
+  truncated?: number;
+  conversations?: UpstreamDetailConversation[];
+  models?: UpstreamDetailModel[];
+  metrics?: UpstreamDetailMetrics[];
+}
+
 export interface LiveSpool {
   /** False when a serving core reports no usage spool; null means unknown. */
   attached?: boolean | null;
@@ -375,6 +433,7 @@ export type LiveTopicPayloads = {
   "live.system": LiveSystemPayload;
   "live.upstreams": LiveUpstreamsPayload;
   "live.timeseries": LiveTimeseriesPayload;
+  "live.upstream-detail": LiveUpstreamDetailPayload;
 };
 
 export function isLiveTopicName(value: string): value is LiveTopicName {

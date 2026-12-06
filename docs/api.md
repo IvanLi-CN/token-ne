@@ -38,7 +38,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/settings/auth`：管理员认证设置；`PUT` 使用 `revision` 前置条件，client secret 只写不读。OIDC 配置首次保存后以数据库为准，环境变量仅在该部署从未保存时生效。
 - `/api/version`：公开的 API 运行时版本、commit 和构建时间；不承载产品功能状态。Web 页脚消费版本值。
 - `/api/features`：认证后读取已注册产品功能及有效状态、来源与 revision；`PUT /api/features/{key}` 接收 `enabled` 和 `expected_revision`，冲突返回 `409`，未知 key 返回 `404`，写审计。`prices.sync` 关闭时，价格源目录、报价批次和应用端点返回 `403 feature_disabled`。
-- `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`：GET 读取单会话亲和绑定；`/fallback` 的 PUT/DELETE 绑定或清除会话级 fallback；`/reset` POST 完整 reset。路径段按数据面同一规则归一化（去首尾空白、截断到 256 字符），空值或含 NUL 返回 `422`；`downstream_key_id` 不存在返回 `404`，无 epoch 行返回 `epoch=0` 的空快照，因此详情页可由亲和键直接深链。目标只能来自现有上游选择器。`routing.conversation_affinity` 关闭时 GET 仍可只读，写操作返回 `403 feature_disabled`。
+- `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`：GET 读取单会话亲和绑定；`/requests` GET 返回该会话的请求记录；`/fallback` 的 PUT/DELETE 绑定或清除会话级 fallback；`/reset` POST 完整 reset。路径段按数据面同一规则归一化（去首尾空白、截断到 256 字符），空值或含 NUL 返回 `422`；`downstream_key_id` 不存在返回 `404`，无 epoch 行返回 `epoch=0` 的空快照，因此详情页可由亲和键直接深链。目标只能来自现有上游选择器。`routing.conversation_affinity` 关闭时 GET 仍可只读，写操作返回 `403 feature_disabled`。
+- `GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests` 返回该会话的请求记录 `{records, next_cursor}`，按 `occurred_at`、`event_id` 双降序。`cursor` 是不透明游标并同时编码两者，因此同一 `occurred_at` 内的分页既不丢行也不重复行；`limit` 缺省 50、超过 100 按 100 返回，游标非法返回 `422`。只有 `downstream_key_id` 不存在返回 `404`；键存在但没有记录时返回 `200` 和空 `records`（`next_cursor` 为 `null`）。行形状与 `GET /api/requests` 一致，不含请求或响应正文。
 - `/api/models`：系统模型；`model_id` 是公开名，实体包含启用、计费和 `shutdown_date`，不含任何上游命名或映射字段。
 - `/api/model-routes`：模型名称路由规则；每条规则归属一个作用域（全局，或某个上游）并带作用域内顺序，规则解析到系统模型，支持精确和 Glob。另提供 `/api/model-routes/reorder` 一次性提交某作用域的新顺序。
 - `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。上游接受可选 `wire_protocol`（`openai_chat_completions` 或 `openai_responses`）；`null` 或缺失表示沿用下游端点协议。只要仍有未声明 `protocol_conversion` 的服务中 core，写入非空值返回 `409 core_feature_unavailable`。上游还接受 `image_max_attempts`（生图尝试预算，1–10，默认 1，只影响图像端点；`PUT` 不保留旧值，省略或为 `null` 返回 `422 validation_failed`）；只要仍有未声明 `image_attempt_budget` 的服务中 core，写入大于 1 的值返回 `409 core_feature_unavailable`。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
@@ -222,7 +223,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 分页与幂等
 
-- 请求列表和审计列表使用游标：`cursor` + `limit`，返回 `next_cursor`。请求列表的 `limit` 最多 1000，审计列表最多 200。
+- 请求列表、会话记录列表和审计列表使用游标：`cursor` + `limit`，返回 `next_cursor`。请求列表的 `limit` 最多 1000，会话记录列表最多 100，审计列表最多 200。
 - 管理写操作没有通用 `Idempotency-Key`；部署/切换由状态机和互斥锁保证。
 - 用量摄入以 `event_id` 幂等；同一 `request_id` 允许多条事件。
 - 核心配置以 `revision` 幂等。
