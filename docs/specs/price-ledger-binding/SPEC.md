@@ -174,7 +174,7 @@
 
 ## Related ADRs
 
-- [共享价格台账与按作用域映射](../../adr/0039-shared-price-ledgers.md)
+- [共享价格台账与按作用域映射](../../adr/0040-shared-price-ledgers.md)
 
 ## Visual Evidence
 

@@ -18,7 +18,7 @@
 - 重算 job 在入队时捕获台账、绑定区间与台账 `pricing_version`，调度延迟或之后改绑不改变处理范围。
 - 报价基线包含价格源映射身份；映射建立、替换或删除会使未应用报价过期。
 - 台账有历史用量、报价、重算或绑定历史引用时禁止硬删；保留 `price_revisions`、时间轴与绑定区间，必要时归档/软删除。删除模型后重建同名模型复用保留的台账；台账已被硬删时新建并写审计。
-- 决策记录见 [ADR 0039](../../adr/0039-shared-price-ledgers.md)。
+- 决策记录见 [ADR 0040](../../adr/0040-shared-price-ledgers.md)。
 
 ## Replacements / Background
 
@@ -29,7 +29,7 @@
 
 ## Related Changes
 
-- ADR 0039: 共享价格台账与按作用域价格源映射。
+- ADR 0040: 共享价格台账与按作用域价格源映射。
 
 ## References
 
