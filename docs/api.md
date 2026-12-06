@@ -22,6 +22,14 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点只执行一次上游尝试，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
 
+### 浏览器跨域（CORS）
+
+`/v1` 与 `/v1/*` 支持浏览器 BYOK 客户端跨域调用。下游认证只接受 `Authorization: Bearer`，不读取 Cookie，因此 CORS 固定使用 `Access-Control-Allow-Origin: *`，不启用 credentials：
+
+- `OPTIONS` 预检在认证前返回 `204`；`Access-Control-Allow-Methods` 为 `GET, POST, OPTIONS`，`Access-Control-Allow-Headers` 回显浏览器请求的头（没有请求头时至少允许 `authorization, content-type`），预检结果缓存 600 秒。
+- 普通响应，包括 `401`、`403`、`429` 等错误，同样带 `Access-Control-Allow-Origin: *`；`Access-Control-Expose-Headers` 暴露 `x-request-id`、`Retry-After` 和 `x-token-ne-*` 诊断头。
+- 不校验 `Origin` 白名单：下游 Key 是唯一凭证，允许任意网页携带自己的 Key 调用；管理 API `/api/*` 与内部 `/internal/*` 不开放跨域，管理员会话和同源写校验保持不变。
+
 ## 管理 API
 
 管理 API 默认使用会话 Cookie，Cookie 写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块提供 scoped `System API Key`：脚本或自动化以 Bearer 直接调用指定的管理端点，Bearer 请求跳过同源校验；系统 API Key 管理端点仍只接受管理员会话 Cookie。路径和操作：
@@ -108,15 +116,24 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `GET /api/prices` 返回上游级覆盖，包含覆盖的当前区段、下一次变更、计价版本、锁定状态和 `pricing_gap`；存在的覆盖但当前区段为空时返回该行且 `billing` 为未知、`pricing_gap=true`，没有覆盖时没有该 `(model_id, upstream_id)` 行；客户端必须结合行是否存在与 `pricing_gap` 判断。`PUT /api/upstreams/{upstream_id}/models/{model_id}/price` 设置覆盖与锁定状态。`DELETE` 在删除时刻截断覆盖时间轴，删除未来区段、保留历史区段供事件时点计价，并触发重算；已锁定档案必须在查询参数里传 `confirm_locked=true`，否则返回 `409 price_profile_locked`。修改或解锁已锁定的档案时 `PUT` 载荷需显式传入同一个字段。
 - 时间轴的锁定/解锁状态切换（包括从 locked 变为 unlocked 的 lock-only 保存）同样需要 `confirm_locked=true`。每个有效的时间轴保存（no-op 与 lock-only 除外）都会递增 `pricing_version`，并在同一事务内自动排队重算批次；响应不返回该批次 ID。
 - 只有价格编辑追加不可变修订；锁定/解锁只更新档案级锁定状态，不创建修订、时间轴版本或重算任务。用量摄入按 `occurred_at` 选择覆盖区段，否则全局区段，并引用该区段的修订 ID；没有区段覆盖该时刻时费用为 `null`。`null` 表示未知，`0` 表示免费。
-- `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集，运行时不联网）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。
+- `GET /api/price-sources` 返回受控内置源（`builtin`，仓库内嵌数据集）；`POST /api/price-sources/{source_id}/sync` 生成报价批次并返回 `202`，不直接覆盖价格。两者都需要 `prices.sync` 已开启。运行时远程快照使用独立的 `/api/price-snapshots` 接口，见下文。
 
 - `GET /api/price-sync-runs/{run_id}` 返回当前值、建议值、来源、匹配方式、冲突、`base_price_revision_id`、`base_timeline_version` 和基线更新时间。报价的 `upstream_id` 为 `null` 时指向全局默认价格，否则指向该上游的覆盖。
 - 报价保存生成时的目标当前价格修订、目标价格时间轴版本（`base_timeline_version`）和目标档案更新时间；`base_timeline_version` 为 `null` 表示生成时目标档案尚不存在，应用前必须仍不存在；非空时要求时间轴版本一致，且当前段修订必须仍等于生成时的值（生成时当前段为空洞则 `base_price_revision_id=null`，应用时仍须为空洞）。应用事务锁定批次行、目标档案与时间轴版本行后重检基线；当前段修订或时间轴版本任一变化，返回 `409 stale_price_quote` 并整批回滚，要求重新同步。
 - `POST /api/price-sync-runs/{run_id}/apply` 应用显式选择且目标已确定的报价：在应用时刻切分或追加区段，创建或复用修订，保留未来段；建议价与当前段相同的无操作只记录应用结果，不创建 revision 或区段，也不入队重算；其余成功应用把本批修订 ID 追加到批次、更新 `applied_at` 并入队重算批次；不覆盖此前的应用结果。批次同时记录 `applied_quote_ids`，刷新页面后这些行保持不可选。`reviewed_quote_ids` 必须是 `quote_ids` 的子集，并列出所有已选非安全报价。锁定档案仍需以 `force_locked=true` 单独确认；此确认不代替逐项审核。拒绝码：`409 stale_price_quote`、`409 quote_review_required`、`409 price_profile_locked`、`409 price_run_not_ready`、`422 quote_not_applicable`；任一拒绝都不修改价格。
 
+## 远程价格快照 API
+
+- `GET /api/price-snapshots` 返回最新远程价格快照的元数据、保留版本数、未应用候选数和站内提醒状态；快照行不返回。需要 `prices.sync` 已开启。快照被审核后未应用候选不再计入该投影，需要新的内容版本才会重新生成候选。
+- `POST /api/price-snapshots/refresh` 立即抓取固定的 `https://models.dev/api.json`，返回同一投影并附带 `changed`：`true` 表示产生了新版本，`false` 表示内容与最近一版相同。只有新版本会抑制被动提醒；已有未处理候选的提醒保留。`reminder` 仅在 `prices.auto_refresh` 已开启且存在未应用候选时为真；`prices.auto_refresh` 关闭时恒为 `false`。远程源不可用返回 `502`，存储或任务记录失败返回 `503`。
+- `GET /api/price-snapshots/{snapshot_id}/updates` 返回该快照对应的价格更新批次；没有候选批次返回 `422 quote_not_applicable`。
+- `POST /api/price-snapshots/{snapshot_id}/apply` 应用选中的候选，复用 `price_sync_runs` 的基线校验、价格时间轴写入与重算入队语义；应用后把快照标记为已审核；未选中的候选随审核一起关闭，不会再次出现在该快照的投影中。请求体与 `/api/price-sync-runs/{run_id}/apply` 相同。
+- `POST /api/price-snapshots/{snapshot_id}/dismiss` 只把快照标记为已审核并清除提醒，不修改价格；成功返回 `204`。
+- 上述五个接口都要求 `prices.sync` 已开启；定时抓取还要求 `prices.auto_refresh` 已开启。`prices.sync` 关闭时返回 `403 feature_disabled`。
+
 ## 价格源模型目录
 
-- `GET /api/price-sources/{source_id}/models` 返回受控价格源的模型清单、`installed` 状态和 `synced` 同步标记。查询参数：`q`（来源模型 ID 或目标模型名的子串）、`vendor`、`sort=name|released|deprecated`、`order=asc|desc`；无论排序方向，缺失日期固定排在最后。目录开关显示为开当且仅当 `synced` 为真且 `installed` 为真。
+- `GET /api/price-sources/{source_id}/models` 返回受控价格源的模型清单、`installed` 状态和 `synced` 同步标记。查询参数：`q`（来源模型 ID 或目标模型名的子串）、`vendor`；结果保持内嵌数据集顺序。目录开关显示为开当且仅当 `synced` 为真且 `installed` 为真。
 - `POST /api/price-sources/{source_id}/models/install` 接收 `source_model_ids`（1–200 个，去重），写入同步标记并在同一事务内为缺失的行创建 `enabled=false` 的系统模型和一条 `source=price_source` 的初始价格修订，逐条返回 `created` 或 `exists`。已存在的模型和未知的来源行都不会被覆盖；`exists` 行不写标记。
 - `POST /api/price-sources/{source_id}/models/unsync` 接收 `source_model_ids`（1–200 个，去重），只清除同步标记并返回 `cleared` 数量：不删除全局模型，不修改价格修订，不改变 `enabled`。
 - 系统模型的接受状态由 `PUT /api/models/{model_id}` 的 `enabled` 控制，与目录同步标记互相独立；`DELETE /api/models/{model_id}` 归档模型后，对应目录行不再计为已安装，目录刷新不会按标记重建；永久删除使用 `POST /api/models/{model_id}/purge`。

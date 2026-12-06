@@ -26,6 +26,7 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/httpapi"
 	"github.com/IvanLi-CN/token-ne/server/internal/live"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
+	"github.com/IvanLi-CN/token-ne/server/internal/pricesnapshot"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
 	"github.com/IvanLi-CN/token-ne/server/internal/retention"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -185,9 +186,11 @@ func main() {
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry,
 		Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
 	retentionService := &retention.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
+	snapshotService := &pricesnapshot.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
+	httpapi.SetPriceSnapshotRefresher(snapshotService.Refresh)
 	schedulerDone := make(chan struct{})
 	var schedulerWG sync.WaitGroup
-	schedulerWG.Add(2)
+	schedulerWG.Add(3)
 	go func() {
 		defer schedulerWG.Done()
 		subscriptionService.RunScheduler(schedulerCtx, 30*time.Second)
@@ -195,6 +198,10 @@ func main() {
 	go func() {
 		defer schedulerWG.Done()
 		retentionService.RunScheduler(schedulerCtx, 30*time.Second)
+	}()
+	go func() {
+		defer schedulerWG.Done()
+		snapshotService.RunScheduler(schedulerCtx, 30*time.Second)
 	}()
 	go func() {
 		schedulerWG.Wait()

@@ -35,6 +35,15 @@ export const modelRoutes: Route[] = [
     },
   },
   {
+    method: "GET",
+    pattern: /^\/models\/([^/]+)$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const model = state.models.find((row) => row.model_id === id);
+      return model ? json(model) : notFound("模型");
+    },
+  },
+  {
     method: "PUT",
     pattern: /^\/models\/([^/]+)$/,
     handler: (state, call) => {

@@ -13,6 +13,9 @@ import type {
   Billing,
   Feature,
   GeneralSettings,
+  PriceQuote,
+  PriceSnapshotState,
+  PriceSyncRun,
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
@@ -20,6 +23,7 @@ import { type ProxyPresetData, presetFor, type SceneId } from "../scenes";
 import type { PersonaId, ShareState } from "../share-state";
 import { fixtureId, fixturePrefix, iso } from "./fixture-kit";
 import { buildCores, buildSpool } from "./fixtures-cores";
+import { buildPriceSourceCatalog } from "./fixtures-prices";
 import type { DemoState } from "./state-types";
 
 export { buildSpool };
@@ -842,6 +846,20 @@ function buildFeatures(): Feature[] {
       local_surface: "/system/models#prices",
     },
     {
+      key: "prices.auto_refresh",
+      name: "自动更新价格源",
+      description: "定时抓取远程价格快照并在存在可更新模型时站内提醒；不会自动修改模型价格。",
+      lifecycle: "standard",
+      control: { type: "toggle" },
+      value: true,
+      default_value: false,
+      enabled: true,
+      source: "database",
+      revision: 1,
+      default_enabled: false,
+      local_surface: "/system/models#prices",
+    },
+    {
       key: "images.generate",
       name: "生图",
       description: "开放 OpenAI Images 端点并允许图像模型出现在 /v1/models。",
@@ -858,6 +876,55 @@ function buildFeatures(): Feature[] {
       remove_after: "2027-06-30",
     },
   ];
+}
+
+function buildPriceSnapshot(now: number, preset: string) {
+  const fetchedAt = iso(now - 2 * HOUR);
+  const updated = preset === "update-available";
+  const quote: PriceQuote = {
+    id: "demo-snapshot-quote-1",
+    model_id: "demo-scene-atlas",
+    upstream_id: null,
+    source_model_id: "zhipuai/glm-5.3",
+    match_method: "model_exact",
+    status: "safe",
+    locked: false,
+    base_price_revision_id: "5f2c9a31-4444-4d5e-8f60-000000000004",
+    base_timeline_version: 1,
+    base_updated_at: iso(now - 24 * HOUR),
+    current: { input_usd_per_mtok: 3, cached_input_usd_per_mtok: 0.3, output_usd_per_mtok: 15 },
+    proposed: {
+      input_usd_per_mtok: 3.5,
+      cached_input_usd_per_mtok: 0.35,
+      output_usd_per_mtok: 16.5,
+    },
+  };
+  const run: PriceSyncRun = {
+    id: "demo-snapshot-run-1",
+    source_id: "models.dev",
+    state: "ready",
+    fetched_at: fetchedAt,
+    applied_at: null,
+    price_revision_ids: [],
+    applied_quote_ids: [],
+    error: null,
+    items: [quote],
+  };
+  const state: PriceSnapshotState = {
+    snapshot: {
+      id: "demo-snapshot-1",
+      source_id: "models.dev",
+      content_hash: "demo-snapshot-hash",
+      fetched_at: fetchedAt,
+      checked_at: fetchedAt,
+      run_id: run.id,
+      dismissed_at: null,
+    },
+    candidate_count: updated ? 1 : 0,
+    retained: 1,
+    reminder: updated,
+  };
+  return { priceSnapshot: state, priceSnapshotRun: run };
 }
 
 export function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: string) {
@@ -879,6 +946,8 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
     }
   }
   return {
+    ...buildPriceSnapshot(now, preset),
+    priceSourceCatalog: buildPriceSourceCatalog(),
     version: buildVersion(now),
     authConfig: {
       local_login_enabled: true,

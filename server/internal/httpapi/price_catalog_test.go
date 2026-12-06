@@ -1,35 +1,38 @@
 package httpapi
 
 import (
+	"reflect"
 	"testing"
-	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
-// Missing dates must sort last in both directions; the page default is desc.
-func TestCompareSourceModelKeepsMissingDatesLast(t *testing.T) {
-	early := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	late := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-	dated := store.SourceModel{SourceModelID: "a", ReleasedAt: &early}
-	newer := store.SourceModel{SourceModelID: "b", ReleasedAt: &late}
-	undated := store.SourceModel{SourceModelID: "c"}
-
-	for _, tc := range []struct {
-		name string
-		a, b store.SourceModel
-	}{
-		{"undated first", undated, dated},
-		{"undated second", dated, undated},
-	} {
-		if order, missing := compareSourceModel(tc.a, tc.b, "released"); missing == 0 || order != 0 {
-			t.Fatalf("%s: order=%d missing=%d", tc.name, order, missing)
+// The handler uses filterCatalogRows for the catalog list; filtering must not
+// reorder the embedded dataset rows.
+func TestFilterCatalogRowsPreservesDatasetOrder(t *testing.T) {
+	rows := []store.SourceModel{
+		{SourceModelID: "zeta/model", ModelID: "zeta/model", Vendor: "Zeta"},
+		{SourceModelID: "acme/model-b", ModelID: "acme/model-b", Vendor: "Acme"},
+		{SourceModelID: "acme/model-a", ModelID: "acme/model-a", Vendor: "Acme"},
+	}
+	ids := func(rows []store.SourceModel) []string {
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row.SourceModelID)
 		}
+		return out
 	}
-	if _, missing := compareSourceModel(undated, undated, "released"); missing != 0 {
-		t.Fatalf("two undated rows reported a bias: %d", missing)
+
+	if got, want := ids(filterCatalogRows(rows, "", "")), []string{"zeta/model", "acme/model-b", "acme/model-a"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unfiltered order = %v, want %v", got, want)
 	}
-	if order, missing := compareSourceModel(dated, newer, "released"); missing != 0 || order != -1 {
-		t.Fatalf("dated ordering = %d/%d", order, missing)
+	if got, want := ids(filterCatalogRows(rows, "model-a", "")), []string{"acme/model-a"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("search result = %v, want %v", got, want)
+	}
+	if got, want := ids(filterCatalogRows(rows, "", "Acme")), []string{"acme/model-b", "acme/model-a"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("vendor result = %v, want %v", got, want)
+	}
+	if got := filterCatalogRows(rows, "no-match", ""); len(got) != 0 {
+		t.Fatalf("no-match result = %v, want empty", ids(got))
 	}
 }

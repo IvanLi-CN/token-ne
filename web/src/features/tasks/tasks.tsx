@@ -758,7 +758,7 @@ export function ScheduledTasksSection() {
   const triggerable = (task: ScheduledTask): boolean => planTaskFor(task)?.triggerable ?? false;
   const subjectName = (task: ScheduledTask): string => {
     if (task.key === recalcTaskKey) return groupFor(task);
-    if (task.kind === "retention.prune") return "系统";
+    if (task.kind === "retention.prune" || task.kind === "prices.snapshot.refresh") return "系统";
     if (!task.subject_id) return "全部订阅";
     return subscriptions.data?.find((row) => row.id === task.subject_id)?.name ?? task.subject_id;
   };

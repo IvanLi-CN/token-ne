@@ -48,14 +48,14 @@ flowchart LR
     Browser["管理员浏览器"] --> TLS
 ```
 
-Caddy 只负责项目内 HTTP 路由和加权转发；TLS 终止、证书和公网域名由宿主上的外部反向代理负责。Caddy 管理面使用 `/run/caddy/admin.sock` Unix socket，只与 API 共享；PostgreSQL 和 Docker socket 只在 `data` 网络，核心控制接口只在 `core-control` 网络；core 不加入 `data`。出站代理启用时，core 通过 `egress` 网络访问 Xray 的 SOCKS5 入站；Xray API 与 core 同处 `egress`，其无认证接口的可达范围由该网络成员决定。
+Caddy 只负责项目内 HTTP 路由和加权转发；TLS 终止、证书和公网域名由宿主上的外部反向代理负责。`/v1` 与 `/v1/*` 的 CORS 预检和响应头由核心处理，Caddy 只透传；管理 API 与内部接口不开放跨域。Caddy 管理面使用 `/run/caddy/admin.sock` Unix socket，只与 API 共享；PostgreSQL 和 Docker socket 只在 `data` 网络，核心控制接口只在 `core-control` 网络；core 不加入 `data`。出站代理启用时，core 通过 `egress` 网络访问 Xray 的 SOCKS5 入站；Xray API 与 core 同处 `egress`，其无认证接口的可达范围由该网络成员决定。
 
 ## 组件职责
 
 | 组件 | 语言/镜像 | 职责 | 不负责 |
 | --- | --- | --- | --- |
 | Caddy | `caddy:2.11.9-alpine` | 项目内 HTTP 入口、`/v1/*` 加权转发、健康检查、SSE 刷新、管理 API 被 Go 调用 | 不终止 TLS（默认）、不解析请求体、不做模型改写、不做内容重试 |
-| Rust 核心 | 自建镜像 | 下游认证、模型映射、上游候选选择、会话亲和缓存与绑定解析、出站代理选择、提交前重试、SSE 解析、用量提取、透传、排水、核心私有 usage spool、活跃快照、内部运行指标 | 不直连数据库、不管理容器、不读取控制面状态目录；内部 `/metrics` 仅供调试，不作为外部抓取合同 |
+| Rust 核心 | 自建镜像 | 下游认证、下游 CORS 预检与响应头、模型映射、上游候选选择、会话亲和缓存与绑定解析、出站代理选择、提交前重试、SSE 解析、用量提取、透传、排水、核心私有 usage spool、活跃快照、内部运行指标 | 不直连数据库、不管理容器、不读取控制面状态目录；内部 `/metrics` 仅供调试，不作为外部抓取合同 |
 | Go 控制面 | 自建镜像 | 管理 API、Web 静态站点、用量摄入、PostgreSQL、会话亲和绑定存储与失效推送、Caddy 协调、Docker 编排、出站代理、代理订阅抓取/解析/刷新、计划任务与 Xray 对账、实时 SSE 广播、Prometheus 指标 | 不转发 `/v1/*` 请求，不读取或重放核心 spool，不终止上游 TLS |
 | Xray | `ghcr.io/xtls/xray-core` 固定版本或 digest | 单例出站代理转换器；通过 gRPC API 接收出站代理，提供内部 SOCKS5 入站，按 `inboundTag -> outboundTag` 路由到第三方代理协议 | 不处理下游请求、不终止上游 TLS、不解析或注入上游 API Key、不保存出站代理事实、不发布宿主端口 |
 | PostgreSQL | `postgres:19.0-alpine` | 全局模型、上游绑定、出站代理、代理订阅、计划任务、下游 Key、核心版本/实例/部署、会话亲和绑定、用量事实、审计 | 不承载代理转发；仅会话亲和 cache miss 的 resolve 是有界同步读取，失败时降级 |
@@ -104,6 +104,12 @@ Internet
 - `xray` 是同一 Compose 文件声明的服务，生命周期由 Compose 管理；控制面不创建、删除或重启 Xray 容器。Xray 不发布宿主端口，不加入 `edge` 或 `data`；gRPC API 监听 `0.0.0.0:10085`，在 `egress` 网络内可达，core 也在这个网络上。
 
 ## 请求流程
+
+### 浏览器跨域
+
+浏览器 BYOK 客户端直接以 `Authorization: Bearer <下游 Key>` 调用 `/v1/*`。核心在认证中间件之前回答 `OPTIONS` 预检：返回 `204`，允许 `GET, POST, OPTIONS`，回显 `Access-Control-Request-Headers`，预检缓存 600 秒。非预检响应（包括 `401`、`403`、`429` 和上游错误）都会附加 `Access-Control-Allow-Origin: *` 与 `Access-Control-Expose-Headers`，让网页能读取错误和诊断头。
+
+下游不读取 Cookie，也不使用 `Access-Control-Allow-Credentials`，因此固定通配 Origin 不会把管理员会话暴露给其他站点；管理 API `/api/*` 和内部 `/internal/*` 不经过这层 CORS。若外部 TLS 反向代理额外添加 CORS 头，必须避免与核心重复设置 `Access-Control-Allow-Origin`。
 
 ### 非流式请求
 

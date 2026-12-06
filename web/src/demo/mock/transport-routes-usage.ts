@@ -1,6 +1,7 @@
 import type { ModelAttributionCorrection } from "../../features/requests/api";
 import type { RecalcBatch } from "../../lib/api";
 import { fixtureId } from "./fixture-kit";
+import { createModel } from "./mutations";
 import type { DemoState } from "./state-types";
 import {
   asNumber,
@@ -296,8 +297,146 @@ export const usageRoutes: Route[] = [
   {
     method: "GET",
     pattern: /^\/price-sources\/builtin\/models$/,
-    handler: () =>
-      json({ source_id: "builtin", fetched_at: new Date().toISOString(), vendors: [], data: [] }),
+    handler: (state, call) => {
+      const q = (call.url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const vendor = call.url.searchParams.get("vendor") ?? "";
+      const data = state.priceSourceCatalog.filter(
+        (row) =>
+          (!q ||
+            row.source_model_id.toLowerCase().includes(q) ||
+            row.model_id.toLowerCase().includes(q)) &&
+          (!vendor || row.vendor === vendor),
+      );
+      return json({
+        source_id: "builtin",
+        fetched_at: "2026-11-25T00:00:00Z",
+        vendors: [...new Set(state.priceSourceCatalog.map((row) => row.vendor))],
+        data,
+      });
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/price-snapshots$/,
+    handler: (state) => json(state.priceSnapshot),
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-sources\/builtin\/models\/install$/,
+    handler: (state, call) => {
+      const ids = bodyStrings(call.body, "source_model_ids");
+      const data = ids.map((id) => {
+        const row = state.priceSourceCatalog.find((item) => item.source_model_id === id);
+        if (!row) return { source_model_id: id, model_id: id, outcome: "conflict" as const };
+        const exists = state.models.some((model) => model.model_id === row.model_id);
+        if (!exists) {
+          createModel(state, {
+            model_id: row.model_id,
+            enabled: false,
+            shutdown_date: null,
+            billing: row.billing,
+          });
+        }
+        row.installed = true;
+        row.synced = true;
+        return {
+          source_model_id: id,
+          model_id: row.model_id,
+          outcome: exists ? ("exists" as const) : ("created" as const),
+        };
+      });
+      return {
+        response: json({ source_id: "builtin", data }, 201),
+        label: "安装价格源模型",
+      };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-sources\/builtin\/models\/unsync$/,
+    handler: (state, call) => {
+      const ids = bodyStrings(call.body, "source_model_ids");
+      for (const id of ids) {
+        const row = state.priceSourceCatalog.find((item) => item.source_model_id === id);
+        if (row) row.synced = false;
+      }
+      return {
+        response: json({ source_id: "builtin", cleared: ids.length }),
+        label: "取消价格源同步",
+      };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-snapshots\/refresh$/,
+    delayMs: 5000,
+    handler: (state) => {
+      const now = new Date().toISOString();
+      const changed = state.preset === "update-available";
+      const snapshot = state.priceSnapshot.snapshot
+        ? { ...state.priceSnapshot.snapshot, fetched_at: now, checked_at: now }
+        : null;
+      state.priceSnapshot = {
+        ...state.priceSnapshot,
+        snapshot,
+        reminder: changed ? false : state.priceSnapshot.reminder,
+      };
+      return json({ ...state.priceSnapshot, changed });
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/price-snapshots\/([^/]+)\/updates$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      return id === state.priceSnapshot.snapshot?.id
+        ? json(state.priceSnapshotRun)
+        : notFound("价格快照");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-snapshots\/([^/]+)\/apply$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const snapshot = state.priceSnapshot.snapshot;
+      if (id !== snapshot?.id) return notFound("价格快照");
+      const selected = new Set(bodyStrings(call.body, "quote_ids"));
+      const applied = state.priceSnapshotRun.items
+        .filter((quote) => selected.has(quote.id))
+        .map((quote) => quote.id);
+      const now = new Date().toISOString();
+      state.priceSnapshotRun = {
+        ...state.priceSnapshotRun,
+        state: "applied",
+        applied_at: now,
+        applied_quote_ids: [...new Set([...state.priceSnapshotRun.applied_quote_ids, ...applied])],
+        price_revision_ids: applied.length ? ["demo-price-revision-1"] : [],
+      };
+      state.priceSnapshot = {
+        ...state.priceSnapshot,
+        snapshot: { ...snapshot, dismissed_at: now },
+        candidate_count: 0,
+        reminder: false,
+      };
+      return { response: json(state.priceSnapshotRun), label: "应用价格更新" };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-snapshots\/([^/]+)\/dismiss$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const snapshot = state.priceSnapshot.snapshot;
+      if (id !== snapshot?.id) return notFound("价格快照");
+      state.priceSnapshot = {
+        ...state.priceSnapshot,
+        snapshot: { ...snapshot, dismissed_at: new Date().toISOString() },
+        candidate_count: 0,
+        reminder: false,
+      };
+      return { response: new Response(null, { status: 204 }), label: "忽略价格更新" };
+    },
   },
   {
     method: "GET",

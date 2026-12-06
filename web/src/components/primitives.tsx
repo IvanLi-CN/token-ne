@@ -85,10 +85,12 @@ export function Alert({
   title,
   tone = "error",
   children,
+  actions,
 }: {
   title: string;
   tone?: "error" | "warning" | "success";
   children: ReactNode;
+  actions?: ReactNode;
 }) {
   const Icon = tone === "success" ? CircleCheck : tone === "warning" ? TriangleAlert : CircleAlert;
   return (
@@ -98,6 +100,7 @@ export function Alert({
         <p className="alert-title">{title}</p>
         <div className="alert-body">{children}</div>
       </div>
+      {actions && <div className="alert-actions">{actions}</div>}
     </div>
   );
 }

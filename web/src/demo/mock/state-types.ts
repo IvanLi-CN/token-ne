@@ -12,9 +12,12 @@ import type {
   AuthSettings,
   Feature,
   GeneralSettings,
+  PriceSnapshotState,
+  PriceSyncRun,
   PriceTimeline,
   RecalcBatch,
   RuntimeVersion,
+  SourceModel,
   UpstreamPolicy,
 } from "../../lib/api";
 import type { RequestCompressionAlgorithm, RequestCompressionLevel } from "../../lib/compression";
@@ -47,6 +50,9 @@ export interface DemoState {
   /** Effective business timezone view; a demo save flips its source to `database`. */
   generalSettings: GeneralSettings;
   features: Feature[];
+  priceSnapshot: PriceSnapshotState;
+  priceSnapshotRun: PriceSyncRun;
+  priceSourceCatalog: SourceModel[];
   dataPlane: {
     stream_usage_injection: boolean;
     default_request_compression_algorithm: RequestCompressionAlgorithm;
