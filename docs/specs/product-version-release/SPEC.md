@@ -132,7 +132,7 @@
 
 ### VER-PVR-007
 
-- Method: Web 组件测试与浏览器检查。
+- Method: Web 组件测试（fake timer 断言 60 秒 / 20 秒轮询间隔）与浏览器检查（前台标签页 Network 面板观察 `/api/version` 约 60 秒、`/api/cores` 约 20 秒重复请求，标签页隐藏时停止）。
 - covers: `REQ-PVR-007`
 - Pass condition: UI 显示 API 运行时版本；不会读取旧的 package manifest 版本；两个活跃 core 版本同时出现，零权重与已清理实例不出现；前台停留超过 60 秒后控制面版本、超过 20 秒后活跃 core 版本会重新读取。
 
@@ -168,7 +168,7 @@
 
 ## Visual Evidence
 
-- `./assets/footer-versions-desktop.png`：页脚在 1440px 下显示 `API: 0.0.0-demo · demo-sc` 与 `Core: 1.3.0、1.2.0`。
+- `./assets/footer-versions-desktop.png`：页脚在 1440px 视口下显示 `API: 0.0.0-demo · demo-sc` 与 `Core: 1.3.0、1.2.0`。
 - `./assets/footer-versions-mobile.png`：390px 下两字段整体换行，不拆散单个字段。
 - `./assets/footer-versions-narrow.png`：320px 下同样保持两个完整字段。
 - `./assets/overview-without-core-card.png`：总览只剩活动概览、用量分布、最近请求三张卡。

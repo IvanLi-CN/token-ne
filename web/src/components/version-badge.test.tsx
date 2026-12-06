@@ -44,6 +44,7 @@ function renderBadge() {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it("shows the runtime version returned by the control plane", async () => {
@@ -86,6 +87,39 @@ it("reports a failed core read instead of the version it last saw", async () => 
     await client.refetchQueries({ queryKey: queryKeys.cores });
   });
   await waitFor(() => expect(screen.getByText("Core: 不可用")).toBeTruthy());
+});
+
+it("re-reads the API version and the cores on their own cadences", async () => {
+  vi.useFakeTimers();
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string) => {
+      const { pathname } = new URL(input, "http://test.local");
+      calls.push(pathname);
+      return Promise.resolve(
+        pathname === "/api/version"
+          ? json(runtime)
+          : json({ versions: [], instances: [instance("core-a", "0.0.5", 100)], deployments: [] }),
+      );
+    }),
+  );
+  renderBadge();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const count = (pathname: string) => calls.filter((call) => call === pathname).length;
+  expect([count("/api/version"), count("/api/cores")]).toEqual([1, 1]);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+  });
+  expect([count("/api/version"), count("/api/cores")]).toEqual([1, 2]);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(40_000);
+  });
+  expect([count("/api/version"), count("/api/cores")]).toEqual([2, 4]);
 });
 
 it("reports an unavailable core list before it ever reads one", async () => {
