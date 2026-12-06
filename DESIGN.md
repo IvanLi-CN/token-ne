@@ -102,7 +102,6 @@
 - 指标卡：请求数、成功率、token、费用、p95 延迟、p95 TTFT。
 - 趋势图：请求量、Token、费用，单指标切换；几何见「视觉令牌」。
 - 分布：按模型、按上游。
-- 核心摘要：版本、实例数、权重、异常状态。
 - 空数据时显示“当前范围没有请求”，不显示伪造的零值图。
 
 ### 实时
@@ -231,7 +230,7 @@
 ## 组件
 
 - 新增交互组件基于现成 UI primitive（Radix、React Aria）实现，不手写键盘导航、焦点管理与 ARIA 状态；可搜索单选用 React Aria 的 ComboBox，普通单选用 Radix Select。既有 `MultiSelect` 尚未迁移，不作为新组件的范式。
-- AppShell：顶部 command bar、内容区、状态 footer；主导航顺序稳定。
+- AppShell：顶部 command bar、内容区、状态 footer；主导航顺序稳定。状态 footer 以 `API: <version> · <sha7>` 与 `Core: <versions>` 两个并列字段显示控制面版本和当前持有正权重的全部 core 版本（多个版本用顿号连接），两者分别按 60 秒（API）与 20 秒（Core）轮询刷新（见 SPEC REQ-PVR-007）；无正权重实例显示 `未接流`，读取失败显示 `不可用`，加载中显示 `…`。总览页不再呈现实例级核心状态；实例明细在 Cores 页与实时页运行态查看。
 - Button：`icon` 变体只用于无文字按钮，必须同时提供 `aria-label`，外形为正圆；`ghost` 只用于表格或行内的紧凑图标操作。
 - MorphPanel：摘要态与展开态共用语义和焦点；支持键盘展开/关闭、`aria-expanded`/`aria-controls`。
 - CommandPalette：从命令入口 morph 成可搜索面板；Escape 关闭并把焦点还给触发元素。
