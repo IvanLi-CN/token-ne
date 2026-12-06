@@ -5,7 +5,7 @@ import type { RequestSummary } from "../../features/requests/api";
 import { cronApproxSeconds } from "../../features/schedule/cron";
 import type { SystemAPIKey } from "../../features/system-api-keys/api";
 import type { ScheduledTask } from "../../features/tasks/api";
-import type { EgressProxy, Upstream } from "../../features/upstreams/api";
+import type { EgressProxy, Upstream, UpstreamTrash } from "../../features/upstreams/api";
 import type {
   AdminUser,
   AuthConfig,
@@ -13,6 +13,9 @@ import type {
   Billing,
   Feature,
   GeneralSettings,
+  PriceQuote,
+  PriceSnapshotState,
+  PriceSyncRun,
   RuntimeVersion,
   UpstreamPolicy,
 } from "../../lib/api";
@@ -20,6 +23,7 @@ import { type ProxyPresetData, presetFor, type SceneId } from "../scenes";
 import type { PersonaId, ShareState } from "../share-state";
 import { fixtureId, fixturePrefix, iso } from "./fixture-kit";
 import { buildCores, buildSpool } from "./fixtures-cores";
+import { buildPriceSourceCatalog } from "./fixtures-prices";
 import type { DemoState } from "./state-types";
 
 export { buildSpool };
@@ -172,6 +176,40 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
       capabilities_revision: 2,
       created_at: iso(now - 36 * HOUR),
       updated_at: iso(now - 1 * HOUR),
+    },
+  ];
+}
+
+// One archived row makes the recycle-bin projection visible in the demo without
+// pretending that a live upstream is archived. Counts are synthetic metadata;
+// the archived row itself is not in state.upstreams.
+function buildArchivedUpstreams(now: number): UpstreamTrash[] {
+  return [
+    {
+      id: fixtureId("upstream", 90),
+      name: "Aurora 归档上游",
+      kind: "api_key",
+      base_url: "https://upstream-archived-demo-scene.invalid/v1",
+      auth_style: "bearer",
+      enabled: true,
+      egress_proxy_id: null,
+      request_compression_algorithm: null,
+      connect_timeout_ms: 5000,
+      first_byte_timeout_ms: 30000,
+      idle_timeout_ms: 60000,
+      models: [],
+      api_key_hint: "sk-demo-scene-…7c1d",
+      capabilities_revision: 4,
+      created_at: iso(now - 120 * HOUR),
+      updated_at: iso(now - 20 * HOUR),
+      archived_at: iso(now - 18 * HOUR),
+      archived_by: "演示管理员",
+      archive_reason: "替换为新的区域上游",
+      binding_count: 2,
+      route_count: 0,
+      price_override_count: 1,
+      egress_proxy_name: null,
+      external_reference_count: 0,
     },
   ];
 }
@@ -360,6 +398,8 @@ export function nextDemoCronAt(expression: string, from: Date = new Date()): Dat
   switch (expression) {
     case "*/5 * * * *":
       return advanceMinutes(5);
+    case "*/10 * * * *":
+      return advanceMinutes(10);
     case "*/15 * * * *":
       return advanceMinutes(15);
     case "*/30 * * * *":
@@ -426,6 +466,23 @@ export function buildScheduledTasks(
       consecutive_failures: consecutive,
       created_at: createdAt,
       updated_at: latest?.updated_at ?? createdAt,
+    },
+    {
+      key: "retention.prune",
+      kind: "retention.prune",
+      subject_id: null,
+      interval_seconds: 600,
+      cron_expression: "*/10 * * * *",
+      enabled: true,
+      next_run_at: iso(nextDemoCronAt("*/10 * * * *").getTime()),
+      lease_until: null,
+      last_started_at: null,
+      last_finished_at: null,
+      last_status: null,
+      last_error: null,
+      consecutive_failures: 0,
+      created_at: createdAt,
+      updated_at: createdAt,
     },
   ];
 }
@@ -862,6 +919,20 @@ function buildFeatures(): Feature[] {
       local_surface: "/system/models#prices",
     },
     {
+      key: "prices.auto_refresh",
+      name: "自动更新价格源",
+      description: "定时抓取远程价格快照并在存在可更新模型时站内提醒；不会自动修改模型价格。",
+      lifecycle: "standard",
+      control: { type: "toggle" },
+      value: true,
+      default_value: false,
+      enabled: true,
+      source: "database",
+      revision: 1,
+      default_enabled: false,
+      local_surface: "/system/models#prices",
+    },
+    {
       key: "images.generate",
       name: "生图",
       description: "开放 OpenAI Images 端点并允许图像模型出现在 /v1/models。",
@@ -880,8 +951,58 @@ function buildFeatures(): Feature[] {
   ];
 }
 
+function buildPriceSnapshot(now: number, preset: string) {
+  const fetchedAt = iso(now - 2 * HOUR);
+  const updated = preset === "update-available";
+  const quote: PriceQuote = {
+    id: "demo-snapshot-quote-1",
+    model_id: "demo-scene-atlas",
+    upstream_id: null,
+    source_model_id: "zhipuai/glm-5.3",
+    match_method: "model_exact",
+    status: "safe",
+    locked: false,
+    base_price_revision_id: "5f2c9a31-4444-4d5e-8f60-000000000004",
+    base_timeline_version: 1,
+    base_updated_at: iso(now - 24 * HOUR),
+    current: { input_usd_per_mtok: 3, cached_input_usd_per_mtok: 0.3, output_usd_per_mtok: 15 },
+    proposed: {
+      input_usd_per_mtok: 3.5,
+      cached_input_usd_per_mtok: 0.35,
+      output_usd_per_mtok: 16.5,
+    },
+  };
+  const run: PriceSyncRun = {
+    id: "demo-snapshot-run-1",
+    source_id: "models.dev",
+    state: "ready",
+    fetched_at: fetchedAt,
+    applied_at: null,
+    price_revision_ids: [],
+    applied_quote_ids: [],
+    error: null,
+    items: [quote],
+  };
+  const state: PriceSnapshotState = {
+    snapshot: {
+      id: "demo-snapshot-1",
+      source_id: "models.dev",
+      content_hash: "demo-snapshot-hash",
+      fetched_at: fetchedAt,
+      checked_at: fetchedAt,
+      run_id: run.id,
+      dismissed_at: null,
+    },
+    candidate_count: updated ? 1 : 0,
+    retained: 1,
+    reminder: updated,
+  };
+  return { priceSnapshot: state, priceSnapshotRun: run };
+}
+
 export function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: string) {
   const upstreams = scene === "upstreams-new" ? [] : buildUpstreams(now, share.data);
+  const archivedUpstreams = scene === "upstreams-new" ? [] : buildArchivedUpstreams(now);
   const cores = buildCores(now, scene, preset);
   const proxyData = presetFor(scene, preset).proxyData ?? "full";
   const proxySubscriptions = buildProxySubscriptions(now, share.data, proxyData);
@@ -898,6 +1019,8 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
     }
   }
   return {
+    ...buildPriceSnapshot(now, preset),
+    priceSourceCatalog: buildPriceSourceCatalog(),
     version: buildVersion(now),
     authConfig: {
       local_login_enabled: true,
@@ -914,6 +1037,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
     } satisfies DemoState["dataPlane"],
     models: buildModels(now, share.data),
     upstreams,
+    archivedUpstreams,
     egressProxies,
     egressCredentialTokens: {},
     proxySubscriptions,
@@ -921,7 +1045,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
     proxySubscriptionURLs: filterProxySubscriptionURLs(proxySubscriptions),
     proxyRuns: buildProxyRuns(now, proxyData),
     scheduledTaskRuns: buildTaskRuns(buildProxyRuns(now, proxyData)),
-    policies: buildPolicies(upstreams, now),
+    policies: buildPolicies([...upstreams, ...archivedUpstreams], now),
     keys: buildKeys(now, share.data),
     systemAPIKeys: buildSystemAPIKeys(now, share.data),
     cores,

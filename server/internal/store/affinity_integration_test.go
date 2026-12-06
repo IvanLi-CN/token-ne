@@ -239,3 +239,128 @@ func TestConversationAffinityIntegration(t *testing.T) {
 		t.Fatalf("manual epoch pruned: %d %v", epochs, e)
 	}
 }
+
+// TestArchivedUpstreamAffinityIntegration proves a stale core cannot observe
+// success for an archived upstream or receive its archived fallback/exact row.
+func TestArchivedUpstreamAffinityIntegration(t *testing.T) {
+	s, keyID, modelID, upstreamA := affinityIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var upstreamB string
+	if e := s.Pool.QueryRow(ctx, `select id::text from upstreams where name like 'aff-b-%' order by created_at desc limit 1`).Scan(&upstreamB); e != nil {
+		t.Fatal(e)
+	}
+	prompt := "conv-archived"
+	fallbackPrompt := "conv-archived-fallback"
+	stalePrompt := "conv-archived-target"
+	instances := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from conversation_affinity_observations where instance_id=any($1::uuid[])`, instances)
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from audit_events where target_id=$1`, upstreamA)
+	})
+	// Seed one exact binding and two fallbacks before the upstream is archived.
+	if _, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instances[0], RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		PromptCacheKey: prompt, ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
+	}); e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range []string{prompt, fallbackPrompt} {
+		if _, e := s.BindAffinityFallback(ctx, keyID, p, upstreamA, Audit{Actor: "admin", Action: "affinity.bind", Payload: []byte(`{}`)}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	epochBefore, e := s.AffinityManualEpoch(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.ArchiveUpstream(ctx, upstreamA, new("test"), Audit{
+		Actor: "tester", Action: "upstream.archive", TargetType: "upstream", TargetID: &upstreamA,
+	}); e != nil {
+		t.Fatal(e)
+	}
+	epochAfter, e := s.AffinityManualEpoch(ctx)
+	if e != nil || epochAfter <= epochBefore {
+		t.Fatalf("archive did not invalidate affinity epoch: %d -> %d, %v", epochBefore, epochAfter, e)
+	}
+	page, e := s.AffinitySnapshot(ctx, "", 100)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, key := range page.Keys {
+		if key.Fallback != nil && key.Fallback.UpstreamID == upstreamA {
+			t.Fatalf("prewarm exposed archived fallback: %+v", key)
+		}
+		for _, binding := range key.Exacts {
+			if binding.UpstreamID == upstreamA {
+				t.Fatalf("prewarm exposed archived exact binding: %+v", binding)
+			}
+		}
+	}
+
+	tx, e := s.Pool.Begin(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	state, e := readAffinityState(ctx, tx, AffinityKey{DownstreamKeyID: keyID, PromptCacheKey: prompt}, modelID)
+	tx.Rollback(ctx)
+	if e != nil || state.Fallback != nil || state.Binding != nil {
+		t.Fatalf("readAffinityState exposed archived affinity: %+v %v", state, e)
+	}
+	resolved, e := s.ResolveAffinity(ctx, keyID, prompt, modelID)
+	if e != nil || resolved.Fallback != nil || resolved.Exact != nil {
+		t.Fatalf("archived affinity resolved: %+v %v", resolved, e)
+	}
+
+	// A fresh core must be able to replace the archived exact binding instead
+	// of repeatedly reporting a generation conflict for the stale row.
+	recovered, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instances[1], RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		PromptCacheKey: prompt, ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamB, ObservedEpoch: resolved.Epoch, AffinitySource: "fresh", CompleteSuccess: true,
+	})
+	if e != nil || !recovered.Applied || recovered.Reason != "created" || recovered.Exact == nil ||
+		recovered.Exact.UpstreamID != upstreamB || recovered.Exact.Source != "automatic" {
+		t.Fatalf("fresh observe replaced archived exact: %+v %v", recovered, e)
+	}
+
+	// A success on the live upstream must not echo the archived fallback back
+	// to the core, which is the ObserveAffinity fallback query path.
+	fallbackResolved, e := s.ResolveAffinity(ctx, keyID, fallbackPrompt, modelID)
+	if e != nil || fallbackResolved.Fallback != nil || fallbackResolved.Exact != nil {
+		t.Fatalf("archived fallback resolved: %+v %v", fallbackResolved, e)
+	}
+	created, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instances[1], RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		PromptCacheKey: fallbackPrompt, ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamB, ObservedEpoch: fallbackResolved.Epoch, AffinitySource: "fresh", CompleteSuccess: true,
+	})
+	if e != nil || !created.Applied || created.Reason != "created" || created.Fallback != nil ||
+		created.Exact == nil || created.Exact.UpstreamID != upstreamB {
+		t.Fatalf("live observe after archive: %+v %v", created, e)
+	}
+
+	// A stale core reporting the archived target must fail closed and must not
+	// create an automatic binding back to it. A fresh prompt proves the target
+	// guard rather than an existing exact-binding conflict.
+	stale, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instances[2], RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		PromptCacheKey: stalePrompt, ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
+	})
+	if e != nil || stale.Applied || stale.Reason != "unknown_binding" {
+		t.Fatalf("archived observe: %+v %v", stale, e)
+	}
+	var automatic int
+	if e := s.Pool.QueryRow(ctx, `select count(*) from conversation_affinity_bindings
+ where downstream_key_id=$1 and prompt_cache_key=$2 and upstream_id=$3 and source='automatic'`, keyID, stalePrompt, upstreamA).Scan(&automatic); e != nil {
+		t.Fatal(e)
+	}
+	if automatic != 0 {
+		t.Fatalf("automatic binding to archived upstream = %d", automatic)
+	}
+
+}

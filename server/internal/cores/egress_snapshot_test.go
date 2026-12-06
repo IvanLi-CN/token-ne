@@ -30,6 +30,8 @@ type egressWorld struct {
 	inbound     int
 	inboundNull bool
 	bound       bool
+	retired     bool
+	missing     bool
 }
 
 // egressDB serves both the routing/policy queries and the egress projection.
@@ -49,6 +51,18 @@ func egressDB(world egressWorld, declared []string) *fakeDB {
 	baseRows := db.rows
 	db.rows = func(q string, args []any) [][]any {
 		if strings.Contains(q, "from egress_proxies") {
+			if world.missing {
+				return nil
+			}
+			if strings.Contains(q, "retired_at is not null") {
+				if world.retired {
+					return [][]any{{world.proxyID}}
+				}
+				return nil
+			}
+			if world.retired {
+				return nil
+			}
 			var port any = world.inbound
 			if world.inboundNull {
 				port = nil
@@ -65,6 +79,86 @@ func TestEgressSnapshotRejectsBoundProfileWithoutPort(t *testing.T) {
 	s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080"}
 	if _, err := s.Build(context.Background(), uuid.NewString(), false); err == nil || !strings.Contains(err.Error(), "has no inbound port") {
 		t.Fatalf("bound profile without port built a snapshot: %v", err)
+	}
+}
+
+// A retired profile releases its port and leaves the Xray desired state, so a
+// snapshot cannot carry its endpoint. The bound upstream must fail closed: it
+// is removed with its relations instead of falling back to direct egress.
+func TestSnapshotEgressDropsUpstreamBoundToRetiredProfile(t *testing.T) {
+	db := egressDB(egressWorld{proxyID: egressProfileID, proxyState: "disabled", inboundNull: true, bound: true, retired: true}, []string{"egress_proxy"})
+	snapshot := buildEgressSnapshot(t, db)
+	body := egressBody(t, snapshot.Body)
+	if len(body.Upstreams) != 0 || len(body.Proxies) != 0 || len(body.Capabilities) != 0 {
+		t.Fatalf("retired-bound upstream survived: %+v", body)
+	}
+	if body.Features["egress_proxy"] {
+		t.Fatal("retired-bound snapshot still declares egress_proxy")
+	}
+}
+
+// A bound profile row that disappears must fail closed instead of publishing a
+// dangling egress binding.
+func TestSnapshotEgressRejectsMissingBoundProfile(t *testing.T) {
+	db := egressDB(egressWorld{proxyID: egressProfileID, bound: true, missing: true}, egressDeclared)
+	s := Snapshots{DB: db, Master: make([]byte, 32), Token: "token", BaseURL: "http://api:8080"}
+	if _, err := s.Build(context.Background(), uuid.NewString(), false); err == nil || !strings.Contains(err.Error(), "bound egress profile") {
+		t.Fatalf("missing bound profile built a snapshot: %v", err)
+	}
+}
+
+// A retired sibling must not remove the live binding's endpoint or relations.
+// This is also the restored-upstream case: the upstream is present in the
+// candidate body and its retired profile must fail closed without poisoning
+// the other live binding.
+func TestEgressSectionKeepsLiveSiblingWhenProfileRetired(t *testing.T) {
+	retiredProxy, liveProxy := "0193f0c2-7b1a-7c3e-9f00-0000000000f1", "0193f0c2-7b1a-7c3e-9f00-0000000000f2"
+	retiredUpstream, liveUpstream := "0193f0c2-7b1a-7c3e-9f00-0000000000f3", "0193f0c2-7b1a-7c3e-9f00-0000000000f4"
+	db := &fakeDB{}
+	db.row = func(q string, _ []any) fakeRow {
+		if strings.Contains(q, "control_status->'features'") {
+			return fakeRow{values: []any{json.RawMessage(`["egress_proxy"]`)}}
+		}
+		return fakeRow{err: pgx.ErrNoRows}
+	}
+	db.rows = func(q string, _ []any) [][]any {
+		switch {
+		case strings.Contains(q, "retired_at is not null"):
+			return [][]any{{retiredProxy}}
+		case strings.Contains(q, "from egress_proxies"):
+			return [][]any{{liveProxy, true, "ready", 15002}}
+		default:
+			return nil
+		}
+	}
+	c := &configBody{
+		Features: map[string]bool{},
+		Upstreams: []boundUpstream{
+			{upstream: upstream{ID: retiredUpstream}, EgressProxyID: &retiredProxy},
+			{upstream: upstream{ID: liveUpstream}, EgressProxyID: &liveProxy},
+		},
+		Capabilities: json.RawMessage(`[{"upstream_id":"` + retiredUpstream + `"},{"upstream_id":"` + liveUpstream + `"}]`),
+		ModelRoutes: []routeRule{
+			{ID: "r1", UpstreamID: &retiredUpstream},
+			{ID: "r2", UpstreamID: &liveUpstream},
+		},
+		UpstreamPolicies: []upstreamPolicy{
+			{UpstreamID: retiredUpstream},
+			{UpstreamID: liveUpstream},
+		},
+	}
+	changed, err := (&Snapshots{}).egressSection(context.Background(), &fakeTx{db: db}, "instance", c)
+	if err != nil || !changed {
+		t.Fatalf("egressSection = %v %v", changed, err)
+	}
+	if len(c.Upstreams) != 1 || c.Upstreams[0].ID != liveUpstream || len(c.EgressProxies) != 1 || c.EgressProxies[0].ID != liveProxy {
+		t.Fatalf("partial retirement projection = %+v / %+v", c.Upstreams, c.EgressProxies)
+	}
+	if !strings.Contains(string(c.Capabilities), liveUpstream) || strings.Contains(string(c.Capabilities), retiredUpstream) {
+		t.Fatalf("capabilities after partial retirement = %s", c.Capabilities)
+	}
+	if len(c.ModelRoutes) != 1 || c.ModelRoutes[0].ID != "r2" || len(c.UpstreamPolicies) != 1 || c.UpstreamPolicies[0].UpstreamID != liveUpstream {
+		t.Fatalf("relations after partial retirement = %+v / %+v", c.ModelRoutes, c.UpstreamPolicies)
 	}
 }
 

@@ -20,6 +20,7 @@ type fakeRepo struct {
 	authFlows         []store.AuthFlow
 	models            map[string]store.Model
 	upstreams         map[string]store.Upstream
+	trash             map[string]store.UpstreamTrash
 	keys              map[string]store.Key
 	systemKeys        map[string]store.SystemAPIKey
 	audits            []store.Audit
@@ -41,6 +42,7 @@ type fakeRepo struct {
 	businessTimezone  string
 	featureStates     map[string]store.FeatureState
 	coreFeatures      map[string]bool
+	purgeErr          error
 }
 
 func (f *fakeRepo) Ping(context.Context) error { return f.pingErr }
@@ -202,11 +204,21 @@ func (f *fakeRepo) InvalidateSession(_ context.Context, id string, a store.Audit
 func (f *fakeRepo) Models(context.Context) ([]store.Model, error) {
 	out := []store.Model{}
 	for _, m := range f.models {
+		if m.ArchivedAt != nil {
+			continue
+		}
 		out = append(out, m)
 	}
 	return out, nil
 }
 func (f *fakeRepo) Model(_ context.Context, id string) (store.Model, error) {
+	m, ok := f.models[id]
+	if !ok || m.ArchivedAt != nil {
+		return m, store.ErrNotFound
+	}
+	return m, nil
+}
+func (f *fakeRepo) ModelIncludingArchived(_ context.Context, id string) (store.Model, error) {
 	m, ok := f.models[id]
 	if !ok {
 		return m, store.ErrNotFound
@@ -217,10 +229,18 @@ func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a st
 	if f.saveModelErr != nil {
 		return m, f.saveModelErr
 	}
-	if _, ok := f.models[m.ID]; ok && create {
-		return m, store.ErrConflict
+	if existing, ok := f.models[m.ID]; ok {
+		if create {
+			if existing.ArchivedAt == nil {
+				return m, store.ErrConflict
+			}
+			m.Created = existing.Created
+			m.ArchivedAt, m.ArchivedBy, m.ArchiveReason = nil, nil, nil
+		}
 	}
-	m.Created = time.Now().UTC()
+	if m.Created.IsZero() {
+		m.Created = time.Now().UTC()
+	}
 	m.Updated = m.Created
 	if m.BillingState == nil {
 		m.BillingState = &store.PriceRevisionState{
@@ -233,19 +253,159 @@ func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a st
 	f.audits = append(f.audits, a)
 	return m, nil
 }
-func (f *fakeRepo) Upstreams(context.Context) ([]store.Upstream, error) {
+func (f *fakeRepo) ArchiveModel(_ context.Context, id string, reason *string, a store.Audit) (store.Model, error) {
+	if f.deleteErr != nil {
+		return store.Model{}, f.deleteErr
+	}
+	m, ok := f.models[id]
+	if !ok {
+		return m, store.ErrNotFound
+	}
+	if m.ArchivedAt == nil {
+		now := time.Now().UTC()
+		actor := a.Actor
+		m.ArchivedAt, m.ArchivedBy, m.ArchiveReason = &now, &actor, reason
+		f.models[id] = m
+	}
+	f.audits = append(f.audits, a)
+	return m, nil
+}
+func (f *fakeRepo) RestoreModel(_ context.Context, id string, _ *string, a store.Audit) (store.Model, error) {
+	if f.deleteErr != nil {
+		return store.Model{}, f.deleteErr
+	}
+	m, ok := f.models[id]
+	if !ok {
+		return m, store.ErrNotFound
+	}
+	if m.ArchivedAt == nil {
+		return m, store.ErrConflict
+	}
+	m.ArchivedAt, m.ArchivedBy, m.ArchiveReason = nil, nil, nil
+	f.models[id] = m
+	f.audits = append(f.audits, a)
+	return m, nil
+}
+func (f *fakeRepo) PurgeModel(_ context.Context, id string, _ *string, a store.Audit) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	m, ok := f.models[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if m.ArchivedAt == nil {
+		return store.ErrConflict
+	}
+	delete(f.models, id)
+	f.audits = append(f.audits, a)
+	return nil
+}
+func (f *fakeRepo) Upstreams(ctx context.Context) ([]store.Upstream, error) {
+	return f.UpstreamsByState(ctx, store.UpstreamStateActive)
+}
+func (f *fakeRepo) UpstreamsByState(_ context.Context, state string) ([]store.Upstream, error) {
+	if state == "" {
+		state = store.UpstreamStateActive
+	}
+	if state != store.UpstreamStateActive && state != store.UpstreamStateArchived && state != store.UpstreamStateAll {
+		return nil, &store.FieldError{Path: "state", Reason: "must be active, archived or all", Kind: store.ErrReference}
+	}
 	out := []store.Upstream{}
 	for _, u := range f.upstreams {
+		archived := u.ArchivedAt != nil
+		if state == store.UpstreamStateActive && archived || state == store.UpstreamStateArchived && !archived {
+			continue
+		}
 		out = append(out, u)
+	}
+	return out, nil
+}
+func (f *fakeRepo) ArchivedUpstreams(_ context.Context) ([]store.UpstreamTrash, error) {
+	out := []store.UpstreamTrash{}
+	for _, u := range f.upstreams {
+		if u.ArchivedAt == nil {
+			continue
+		}
+		item, ok := f.trash[u.ID]
+		if !ok {
+			item = store.UpstreamTrash{Upstream: u}
+		} else {
+			item.Upstream = u
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
 func (f *fakeRepo) Upstream(_ context.Context, id string) (store.Upstream, error) {
 	u, ok := f.upstreams[id]
+	if !ok || u.ArchivedAt != nil {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	return u, nil
+}
+func (f *fakeRepo) UpstreamIncludingArchived(_ context.Context, id string) (store.Upstream, error) {
+	u, ok := f.upstreams[id]
 	if !ok {
 		return u, store.ErrNotFound
 	}
 	return u, nil
+}
+
+func fakeUpstreamAudit(reason *string, before store.Upstream) json.RawMessage {
+	payload := map[string]any{"before": before}
+	if reason != nil {
+		payload["reason"] = *reason
+	}
+	raw, _ := json.Marshal(payload)
+	return raw
+}
+
+func (f *fakeRepo) ArchiveUpstream(_ context.Context, id string, reason *string, a store.Audit) (store.Upstream, error) {
+	u, ok := f.upstreams[id]
+	if !ok {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	a.Payload = fakeUpstreamAudit(reason, u)
+	if u.ArchivedAt == nil {
+		now := time.Now().UTC()
+		u.ArchivedAt, u.ArchivedBy, u.ArchiveReason = &now, &a.Actor, reason
+		f.upstreams[id] = u
+	}
+	f.audits = append(f.audits, a)
+	return u, nil
+}
+
+func (f *fakeRepo) RestoreUpstream(_ context.Context, id string, reason *string, a store.Audit) (store.Upstream, error) {
+	u, ok := f.upstreams[id]
+	if !ok {
+		return store.Upstream{}, store.ErrNotFound
+	}
+	a.Payload = fakeUpstreamAudit(reason, u)
+	if u.ArchivedAt == nil {
+		return store.Upstream{}, store.ErrConflict
+	}
+	u.ArchivedAt, u.ArchivedBy, u.ArchiveReason = nil, nil, nil
+	f.upstreams[id] = u
+	f.audits = append(f.audits, a)
+	return u, nil
+}
+
+func (f *fakeRepo) PurgeUpstream(_ context.Context, id string, reason *string, a store.Audit) error {
+	u, ok := f.upstreams[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	a.Payload = fakeUpstreamAudit(reason, u)
+	if u.ArchivedAt == nil {
+		return store.ErrConflict
+	}
+	if f.purgeErr != nil {
+		return f.purgeErr
+	}
+	delete(f.upstreams, id)
+	f.audits = append(f.audits, a)
+	return nil
 }
 func (f *fakeRepo) SaveUpstream(_ context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
 	if u.Source.Type == "" {
@@ -329,12 +489,23 @@ func (f *fakeRepo) CapabilitiesRevisions(_ context.Context, ids []string) (map[s
 func (f *fakeRepo) Keys(context.Context) ([]store.Key, error) {
 	out := []store.Key{}
 	for _, k := range f.keys {
+		if k.ArchivedAt != nil {
+			continue
+		}
 		k.Plaintext = ""
 		out = append(out, k)
 	}
 	return out, nil
 }
 func (f *fakeRepo) Key(_ context.Context, id string) (store.Key, error) {
+	k, ok := f.keys[id]
+	if !ok || k.ArchivedAt != nil {
+		return k, store.ErrNotFound
+	}
+	k.Plaintext = ""
+	return k, nil
+}
+func (f *fakeRepo) KeyIncludingArchived(_ context.Context, id string) (store.Key, error) {
 	k, ok := f.keys[id]
 	if !ok {
 		return k, store.ErrNotFound
@@ -349,6 +520,56 @@ func (f *fakeRepo) SaveKey(_ context.Context, k store.Key, create bool, a store.
 	f.keys[k.ID] = k
 	f.audits = append(f.audits, a)
 	return k, nil
+}
+func (f *fakeRepo) ArchiveKey(_ context.Context, id string, reason *string, a store.Audit) (store.Key, error) {
+	if f.deleteErr != nil {
+		return store.Key{}, f.deleteErr
+	}
+	k, ok := f.keys[id]
+	if !ok {
+		return k, store.ErrNotFound
+	}
+	if k.ArchivedAt == nil {
+		now := time.Now().UTC()
+		actor := a.Actor
+		k.ArchivedAt, k.ArchivedBy, k.ArchiveReason = &now, &actor, reason
+		f.keys[id] = k
+	}
+	k.Plaintext = ""
+	f.audits = append(f.audits, a)
+	return k, nil
+}
+func (f *fakeRepo) RestoreKey(_ context.Context, id string, _ *string, a store.Audit) (store.Key, error) {
+	if f.deleteErr != nil {
+		return store.Key{}, f.deleteErr
+	}
+	k, ok := f.keys[id]
+	if !ok {
+		return k, store.ErrNotFound
+	}
+	if k.ArchivedAt == nil {
+		return k, store.ErrConflict
+	}
+	k.ArchivedAt, k.ArchivedBy, k.ArchiveReason = nil, nil, nil
+	k.Plaintext = ""
+	f.keys[id] = k
+	f.audits = append(f.audits, a)
+	return k, nil
+}
+func (f *fakeRepo) PurgeKey(_ context.Context, id string, _ *string, a store.Audit) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	k, ok := f.keys[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if k.ArchivedAt == nil {
+		return store.ErrConflict
+	}
+	delete(f.keys, id)
+	f.audits = append(f.audits, a)
+	return nil
 }
 func (f *fakeRepo) Delete(_ context.Context, kind, id string, a store.Audit) error {
 	if f.deleteErr != nil {

@@ -19,7 +19,7 @@ const egressAllocationLock = 4927816044
 // held by a live profile. The API answers it with 409.
 var ErrEgressPortExhausted = errors.New("egress proxy port range is exhausted")
 
-const egressColumns = "id::text,name,source,subscription_id::text,node_key,source_name,source_state,last_seen_at,protocol,server,port,transport::text,tls::text,enabled,runtime_state,swap_phase,inbound_port,last_error,created_at,updated_at,credentials_ciphertext,credentials_nonce"
+const egressColumns = "id::text,name,source,subscription_id::text,node_key,source_name,source_state,last_seen_at,protocol,server,port,transport::text,tls::text,enabled,runtime_state,swap_phase,inbound_port,last_error,created_at,updated_at,retired_at,retired_by,retire_reason,credentials_ciphertext,credentials_nonce"
 
 // egressEffective is the computed routing eligibility: the admin enabled the
 // profile and its runtime state still has a live routed outbound. During a swap
@@ -46,6 +46,7 @@ func scanEgressProxy(row pgx.Row) (EgressProxy, error) {
 	e := row.Scan(&p.ID, &p.Name, &p.Source, &p.SubscriptionID, &nodeKey, &p.SourceName, &p.SourceState, &p.LastSeenAt,
 		&p.Protocol, &p.Server, &p.Port, &transport, &tlsOptions,
 		&p.Enabled, &p.RuntimeState, &p.SwapPhase, &inboundPort, &p.LastError, &p.Created, &p.Updated,
+		&p.RetiredAt, &p.RetiredBy, &p.RetireReason,
 		&p.Ciphertext, &p.Nonce)
 	if e == nil {
 		if nodeKey != nil {
@@ -58,13 +59,13 @@ func scanEgressProxy(row pgx.Row) (EgressProxy, error) {
 			p.HasInboundPort = true
 		}
 		p.HasCredentials = len(p.Ciphertext) > 0
-		p.Effective = egressEffective(p.Enabled, p.SourceState, p.RuntimeState)
+		p.Effective = p.RetiredAt == nil && egressEffective(p.Enabled, p.SourceState, p.RuntimeState)
 	}
 	return p, normalize(e)
 }
 
 func (s *Store) EgressProxies(ctx context.Context) ([]EgressProxy, error) {
-	rows, e := s.Pool.Query(ctx, "select "+egressColumns+" from egress_proxies order by created_at,id")
+	rows, e := s.Pool.Query(ctx, "select "+egressColumns+" from egress_proxies where retired_at is null order by created_at,id")
 	if e != nil {
 		return nil, e
 	}
@@ -81,7 +82,30 @@ func (s *Store) EgressProxies(ctx context.Context) ([]EgressProxy, error) {
 }
 
 func (s *Store) EgressProxy(ctx context.Context, id string) (EgressProxy, error) {
-	return scanEgressProxy(s.Pool.QueryRow(ctx, "select "+egressColumns+" from egress_proxies where id=$1", id))
+	return scanEgressProxy(s.Pool.QueryRow(ctx, "select "+egressColumns+" from egress_proxies where id=$1 and retired_at is null", id))
+}
+
+// RetiredEgressNodeKeys reports which of the supplied node identities still
+// belong to a retired profile. The import path checks this before writing any
+// node, so a retired identity is a 409 until an explicit purge.
+func (s *Store) RetiredEgressNodeKeys(ctx context.Context, keys []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	rows, e := s.Pool.Query(ctx, "select distinct node_key from egress_proxies where retired_at is not null and node_key = any($1::text[])", keys)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if e = rows.Scan(&key); e != nil {
+			return nil, e
+		}
+		out[key] = true
+	}
+	return out, rows.Err()
 }
 
 // SaveEgressProxy creates or updates one profile. Creation allocates a stable
@@ -95,9 +119,27 @@ func (s *Store) SaveEgressProxy(ctx context.Context, p EgressProxy, create bool,
 	}
 	transport, tlsOptions := jsonObject(string(p.Transport)), jsonObject(string(p.TLS))
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
+		if !create {
+			var retired bool
+			if err := tx.QueryRow(ctx, "select retired_at is not null from egress_proxies where id=$1 for update", p.ID).Scan(&retired); err != nil {
+				return normalize(err)
+			}
+			if retired {
+				return ErrNotFound
+			}
+		}
 		if create && p.NodeKey != "" {
 			// Resolve node identity before display name so an idempotent re-import
 			// is classified as duplicate instead of a name conflict.
+			var retired bool
+			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where node_key=$2 and retired_at is not null and id<>$1)", p.ID, p.NodeKey).Scan(&retired); err != nil {
+				return err
+			}
+			if retired {
+				// The node_key stays reserved until an explicit purge; recreating it
+				// would silently undo the retirement.
+				return ErrEgressProfileRetired
+			}
 			var duplicate bool
 			if err := tx.QueryRow(ctx, "select exists(select 1 from egress_proxies where source='manual' and node_key=$2 and id<>$1)", p.ID, p.NodeKey).Scan(&duplicate); err != nil {
 				return err
@@ -185,7 +227,7 @@ update egress_proxies set name=$2,
   node_key=case when source='manual' and $13 <> '' then $13 else node_key end,
   runtime_state=case when $11 and source='manual' then 'swapping' else runtime_state end,
   swap_phase=case when $11 and source='manual' then null else swap_phase end
-where id=$1 returning `+egressColumns,
+where id=$1 and retired_at is null returning `+egressColumns,
 			p.ID, p.Name, p.Protocol, p.Server, p.Port, string(transport), string(tlsOptions), p.Ciphertext, p.Nonce, p.Enabled, swap, nullablePort(p), p.NodeKey))
 		return err
 	})
@@ -207,7 +249,7 @@ func allocateEgressPort(ctx context.Context, tx pgx.Tx, ports PortRange) (int, b
 	var port int
 	err := tx.QueryRow(ctx, `
 select g.port from generate_series($1::int,$2::int) as g(port)
-where not exists (select 1 from egress_proxies p where p.inbound_port=g.port)
+where not exists (select 1 from egress_proxies p where p.inbound_port=g.port and p.retired_at is null)
 order by g.port limit 1`, ports.Min, ports.Max).Scan(&port)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, ErrEgressPortExhausted
@@ -218,31 +260,83 @@ order by g.port limit 1`, ports.Min, ports.Max).Scan(&port)
 	return port, true, nil
 }
 
-// DeleteEgressProxy refuses to delete a profile that an upstream still binds.
-// The foreign key already RESTRICTs the row; reporting the binding here keeps
-// the answer a 409 with a field path instead of a bare constraint violation.
-// Historical usage keeps its egress_proxy_id: usage_events has no foreign key.
-func (s *Store) DeleteEgressProxy(ctx context.Context, id string, a Audit) error {
-	return s.mutate(ctx, a, func(tx pgx.Tx) error {
-		var source, sourceState string
-		if err := tx.QueryRow(ctx, "select source,source_state from egress_proxies where id=$1 for update", id).Scan(&source, &sourceState); err != nil {
-			return normalize(err)
+// egressLifecyclePayload records stable, non-secret profile metadata for a
+// retire or purge audit row. Credentials and the third-party address never
+// enter it.
+func egressLifecyclePayload(reason *string, before EgressProxy) json.RawMessage {
+	payload := map[string]any{
+		"id": before.ID, "name": before.Name, "source": before.Source, "source_state": before.SourceState,
+		"enabled": before.Enabled, "has_credentials": before.HasCredentials,
+	}
+	if before.SubscriptionID != nil {
+		payload["subscription_id"] = *before.SubscriptionID
+	}
+	if before.RetiredAt != nil {
+		payload["retired_at"] = *before.RetiredAt
+	}
+	if reason != nil {
+		payload["reason"] = *reason
+	}
+	raw, _ := json.Marshal(payload)
+	return raw
+}
+
+// RetireEgressProxy removes a profile from live routing without deleting it.
+// The row keeps its name, node_key, enabled flag and credentials, so identity
+// and usage attribution survive; the inbound port is released and the runtime
+// projection is forced to disabled. A subscription-managed node may only be
+// retired individually once the subscription no longer reports it as active:
+// retiring the subscription is the supported bulk path. Repeating the call is
+// idempotent.
+func (s *Store) RetireEgressProxy(ctx context.Context, id string, reason *string, a Audit) (EgressProxy, error) {
+	var out EgressProxy
+	e := s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
+		before, e := scanEgressProxy(tx.QueryRow(ctx, "select "+egressColumns+" from egress_proxies where id=$1 for update", id))
+		if e != nil {
+			return e
 		}
-		if source == "subscription" && sourceState != "missing" {
+		a.Payload = egressLifecyclePayload(reason, before)
+		if before.RetiredAt != nil {
+			out = before
+			return nil
+		}
+		if before.Source == "subscription" && before.SourceState != "missing" {
 			return ErrEgressProfileManaged
+		}
+		out, e = scanEgressProxy(tx.QueryRow(ctx, `
+update egress_proxies set retired_at=now(),retired_by=$2,retire_reason=$3,
+  inbound_port=null,runtime_state='disabled',swap_phase=null,updated_at=now()
+where id=$1 and retired_at is null returning `+egressColumns, id, a.Actor, reason))
+		return e
+	})
+	return out, e
+}
+
+// PurgeEgressProxy permanently deletes a retired profile. An upstream binding
+// is an external reference and blocks it with the full list; historical usage
+// keeps its egress_proxy_id because usage_events has no foreign key.
+func (s *Store) PurgeEgressProxy(ctx context.Context, id string, reason *string, a Audit) error {
+	return s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
+		before, e := scanEgressProxy(tx.QueryRow(ctx, "select "+egressColumns+" from egress_proxies where id=$1 for update", id))
+		if e != nil {
+			return e
+		}
+		a.Payload = egressLifecyclePayload(reason, before)
+		if before.RetiredAt == nil {
+			return ErrConflict
 		}
 		rows, e := tx.Query(ctx, "select id::text from upstreams where egress_proxy_id=$1 order by id", id)
 		if e != nil {
 			return e
 		}
-		refs := []string{}
+		refs := []Reference{}
 		for rows.Next() {
 			var ref string
 			if e = rows.Scan(&ref); e != nil {
 				rows.Close()
 				return e
 			}
-			refs = append(refs, ref)
+			refs = append(refs, Reference{Kind: "upstream_binding", ID: ref})
 		}
 		e = rows.Err()
 		rows.Close()
@@ -250,7 +344,7 @@ func (s *Store) DeleteEgressProxy(ctx context.Context, id string, a Audit) error
 			return e
 		}
 		if len(refs) > 0 {
-			return &FieldError{Path: "egress_proxy_id", Reason: "upstream " + refs[0] + " still binds this profile", Kind: ErrConflict}
+			return &ReferenceConflict{Refs: refs}
 		}
 		tag, e := tx.Exec(ctx, "delete from egress_proxies where id=$1", id)
 		if e == nil && tag.RowsAffected() == 0 {
@@ -258,7 +352,7 @@ func (s *Store) DeleteEgressProxy(ctx context.Context, id string, a Audit) error
 		}
 		// A binding can land between the check and the delete; keep it a conflict.
 		if errors.Is(normalize(e), ErrReference) {
-			return &FieldError{Path: "egress_proxy_id", Reason: "an upstream still binds this profile", Kind: ErrConflict}
+			return ErrConflict
 		}
 		return e
 	})
@@ -269,8 +363,15 @@ func (s *Store) SetEgressProxyState(ctx context.Context, id string, state Egress
 	return s.mutate(ctx, a, func(tx pgx.Tx) error {
 		tag, e := tx.Exec(ctx, `
 update egress_proxies set runtime_state=$2,swap_phase=$3,last_error=$4,updated_at=now()
-where id=$1`, id, state.RuntimeState, state.SwapPhase, state.LastError)
+where id=$1 and retired_at is null`, id, state.RuntimeState, state.SwapPhase, state.LastError)
 		if e == nil && tag.RowsAffected() == 0 {
+			var retired bool
+			if err := tx.QueryRow(ctx, "select retired_at is not null from egress_proxies where id=$1", id).Scan(&retired); err != nil {
+				return normalize(err)
+			}
+			if retired {
+				return nil
+			}
 			return ErrNotFound
 		}
 		return e
@@ -312,7 +413,7 @@ func ensureEgressPortTx(ctx context.Context, tx pgx.Tx, id string, ports PortRan
 		return err
 	}
 	var current *int
-	if err := tx.QueryRow(ctx, "select inbound_port from egress_proxies where id=$1 for update", id).Scan(&current); err != nil {
+	if err := tx.QueryRow(ctx, "select inbound_port from egress_proxies where id=$1 and retired_at is null for update", id).Scan(&current); err != nil {
 		return normalize(err)
 	}
 	if current != nil {
@@ -322,7 +423,7 @@ func ensureEgressPortTx(ctx context.Context, tx pgx.Tx, id string, ports PortRan
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "update egress_proxies set inbound_port=$2,updated_at=now() where id=$1", id, port)
+	_, err = tx.Exec(ctx, "update egress_proxies set inbound_port=$2,updated_at=now() where id=$1 and retired_at is null", id, port)
 	return err
 }
 

@@ -5,6 +5,7 @@
 ## Lifecycle / Compatibility
 
 - 主题新增，当前生命周期为 `active`。
+- 用户可见的价格更新入口由 `price-snapshots` 主题的远程快照手动批准流程替换；本主题的报价应用、基线与时间轴写入继续作为内部契约。
 - 本主题取代 `docs/prd.md` 中“价格历史、按时间段重算历史费用”在 out-of-scope 中的条款，以及 `docs/prd.md#fr-20-价格管理` 中“价格修改只影响后续用量、已有 `cost_usd` 不重算”的规则。
 - 本主题同时取代 `docs/specs/model-upstream-management/SPEC.md` 中 `REQ-MUM-007` 的“改价不重算历史费用”与 `REQ-MUM-008` 仅按修订基线拒绝过期报价的条款；价格档案内容、作用域优先级、报价审核和锁定确认仍沿用原契约。
 - core 与 `/internal/v1` 契约不变；时间轴、报价基线和重算全部在控制面。

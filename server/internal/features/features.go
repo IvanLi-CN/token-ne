@@ -56,6 +56,7 @@ type Definition struct {
 
 const (
 	PriceSync            = "prices.sync"
+	PriceAutoRefresh     = "prices.auto_refresh"
 	ConversationAffinity = "routing.conversation_affinity"
 	ImagesGenerate       = "images.generate"
 )
@@ -64,7 +65,16 @@ var registry = []Definition{
 	{
 		Key:          PriceSync,
 		Name:         "价格同步",
-		Description:  "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
+		Description:  "管理价格源目录与远程价格快照；价格更新必须手动批准。",
+		Lifecycle:    Standard,
+		Control:      Control{Type: Toggle},
+		DefaultValue: false,
+		LocalSurface: "/system/models#prices",
+	},
+	{
+		Key:          PriceAutoRefresh,
+		Name:         "自动更新价格源",
+		Description:  "定时抓取远程价格快照并在存在可更新模型时站内提醒；不会自动修改模型价格。",
 		Lifecycle:    Standard,
 		Control:      Control{Type: Toggle},
 		DefaultValue: false,

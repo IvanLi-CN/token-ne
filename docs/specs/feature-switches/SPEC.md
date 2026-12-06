@@ -5,8 +5,8 @@
 ## Context and Scope
 
 - Context: token-ne needs product features whose values are visible and editable in one central surface, including temporary experimental capabilities that must be removed after validation, without making feature availability depend on an invisible deployment setting.
-- In scope: the system feature configuration center, a code-defined feature registry with dot-separated keys and two lifecycles (`standard` and `experimental`), typed controls (`toggle`, `select`, `number`), the persisted value and its audit, the `prices.sync` feature, the experimental `images.generate` feature, the stable local control in the System → 模型 price section, removal of the development-stage contract switch, and migration of existing price-sync and image gates.
-- Out of scope: gray releases, percentage rollout, per-key or per-tenant feature cohorts, hidden deployment overrides, performance governance, global control of data-plane settings, authentication settings, arbitrary feature creation from the UI, feature dependency graphs, and feature-driven visibility of navigation entries, routes, or settings surfaces.
+- In scope: the system feature configuration center, a code-defined feature registry with dot-separated keys and two lifecycles (`standard` and `experimental`), typed controls (`toggle`, `select`, `number`), the persisted value and its audit, the `prices.sync` feature, the `prices.auto_refresh` feature, the experimental `images.generate` feature, the stable local controls in the System → 模型 price section, removal of the development-stage contract switch, and migration of existing price-sync and image gates.
+- Out of scope: gray releases, percentage rollout, per-key or per-tenant feature cohorts, hidden deployment overrides, performance governance, global control of data-plane settings, authentication settings, arbitrary feature creation from the UI, general feature dependency graphs beyond the explicit `prices.auto_refresh` → `prices.sync` dependency, and feature-driven visibility of navigation entries, routes, or settings surfaces.
 
 ## Terms and Interfaces
 
@@ -18,9 +18,10 @@
 - **Feature configuration center** (功能配置中心): the System → 功能 surface that lists every registered feature and its effective state.
 - **Local control** (本地控件): a control rendered in the module that owns a feature. It reads and writes the same value as the center; it is not a second-level gate.
 - **Effective state** (有效状态): the stored value, or the feature's default when no value has been stored, together with its source (`database` or `default`).
-- **Price sync** (价格同步): the controlled price-source catalog plus quote generation, diff review, and application workflow. It is toggled by the `prices.sync` feature.
+- **Price sync** (价格同步): the controlled price-source catalog plus remote price-snapshot update, in-app reminder, and manual approval workflow. It is toggled by `prices.sync`; scheduled fetch and reminders are controlled by `prices.auto_refresh`.
+- **Auto price refresh** (自动更新价格源): the scheduled remote price-snapshot fetch and in-app reminder capability. It is toggled by the `prices.auto_refresh` feature, depends on `prices.sync`, and never applies model prices.
 - **Development-stage switch** (开发阶段开关): a switch that changes API contracts or Web surfaces according to a release phase. This topic forbids it.
-- Interfaces: `GET /api/features`, `PUT /api/features/{key}`, the System → 功能 page, and the stable 价格同步 card in the System → 模型 price section.
+- Interfaces: `GET /api/features`, `PUT /api/features/{key}`, the System → 功能 page, and the stable 价格同步 and 自动更新价格源 local controls in the System → 模型 price-source card.
 
 ## Requirements
 
@@ -40,6 +41,7 @@
 - A feature record MUST carry a stable key, display label, description, lifecycle, control schema, default value, and optional local-surface declaration. An experimental record MUST also carry an owner, exit criteria, and removal deadline. The key MUST follow the dot-separated feature-key convention.
 - The database MUST store only the feature value, revision, update time, and actor; it MUST NOT store feature metadata.
 - `prices.sync` MUST remain a registered standard feature, labeled 价格同步, defaulting to disabled, with a local control in the System → 模型 price section.
+- `prices.auto_refresh` MUST be a registered standard feature, labeled 自动更新价格源, defaulting to disabled, with a local control in the System → 模型 price-source card. It MUST depend on `prices.sync` and MUST NOT activate its scheduled task or reminder while `prices.sync` is disabled.
 - `images.generate` MUST be registered as an experimental feature, defaulting to disabled, with no local control.
 - Inputs: compiled feature registry and persisted state.
 - Outputs: every listed feature has a code implementation; no administrator can create a feature that has no behavior.
@@ -59,7 +61,7 @@
 
 - While a feature is registered, its control MUST NOT change the existence of navigation entries, routes, settings cards, or the control itself. Deleting a completed experimental feature removes the feature and its control together.
 - The System → 功能 page MUST remain reachable regardless of every feature's state.
-- The System → 模型 price section and its 价格同步 card MUST remain reachable regardless of `prices.sync`.
+- The System → 模型 price-source card and its 价格同步 and 自动更新价格源 controls MUST remain reachable regardless of feature state; a disabled control MUST explain why it is inactive.
 - A disabled feature MAY hide or replace the feature's own content, but MUST leave a stable entry that explains the disabled state and offers the control.
 - Inputs: any feature state.
 - Outputs: users can always find and change the control from both the center and the declared local surface.
@@ -77,9 +79,9 @@
 
 ### REQ-FEAT-006 — 价格同步本地开关
 
-- The System → 模型 price section MUST render a stable 价格同步 card whose switch reads and writes the same state as the center.
-- When enabled, the card MUST expose the controlled price-source catalog and the quote generation, diff review, and application workflow.
-- When disabled, the card MUST replace those controls with an explanation of the disabled state and MUST keep the switch available.
+- The System → 模型 price-source card MUST render a stable 价格同步 local control whose switch reads and writes the same state as the center.
+- When enabled, the price-source card MUST expose the controlled price-source catalog and the remote price-snapshot update, reminder, and manual approval workflow defined by [`../price-snapshots/SPEC.md`](../price-snapshots/SPEC.md).
+- When disabled, the price-source card MUST replace those controls with an explanation of the disabled state and MUST keep the switch available in the card heading.
 - The local switch MUST NOT introduce a second-level state; enabling in one surface MUST be visible in the other without a reload-triggered divergence.
 - Inputs: `prices.sync` effective state and user actions.
 - Outputs: a stable local entry and a single shared state.
@@ -87,20 +89,21 @@
 
 ### REQ-FEAT-007 — 价格同步关闭时的服务端行为
 
-- While `prices.sync` is disabled, every price-source catalog, quote-run, and quote-application endpoint MUST return `403 feature_disabled` with `feature=prices.sync`.
+- While `prices.sync` is disabled, every price-source catalog, quote-run, quote-application, and price-snapshot endpoint MUST return `403 feature_disabled` with `feature=prices.sync`.
+- While `prices.sync` is disabled, `prices.auto_refresh` MUST be ineffective: its scheduled task MUST be paused and no reminder MAY be produced. Re-enabling `prices.sync` MUST restore the stored auto-refresh value without running a missed fetch immediately.
 - Manual global and upstream price-profile reads and writes MUST remain available.
-- Closing the feature MUST preserve price-source sync marks, quote runs, applied revisions, and price history. Re-enabling MUST restore access to the preserved data.
+- Closing the feature MUST preserve catalog sync marks, quote runs, applied revisions, and price history. Re-enabling MUST restore access to the preserved data.
 - Closing the feature MUST NOT alter core configuration, routing, model bindings, or usage attribution.
-- Inputs: HTTP requests under `/api/price-sources`, `/api/price-sync-runs`, and the price-sync portions of upstream/model management.
+- Inputs: HTTP requests under `/api/price-sources`, `/api/price-sync-runs`, `/api/price-snapshots`, and the price-sync portions of upstream/model management.
 - Outputs: structured refusal while disabled; complete data after re-enable; unaffected manual price management.
 - covers: `../../prd.md#fr-27-系统功能配置中心`
 
 ### REQ-FEAT-008 — 既有价格同步数据的迁移
 
-- On first upgrade, the system MUST initialize `prices.sync` to enabled when the deployment already has a price-source sync mark or a price-sync run; otherwise it MUST initialize it to disabled.
+- On first upgrade, the system MUST initialize `prices.sync` to enabled when the deployment already has a catalog sync mark or a price-sync run; otherwise it MUST initialize it to disabled.
 - A new deployment with no stored feature state MUST report `prices.sync=false` and source `default`.
 - The migration MUST be atomic with the first feature-state read or schema migration, and MUST NOT overwrite an explicitly stored value.
-- Inputs: existing price-source marks, price-sync runs, and stored feature state.
+- Inputs: existing catalog sync marks, price-sync runs, and stored feature state.
 - Outputs: current price-sync users keep the feature after upgrading; fresh deployments start disabled.
 - covers: `../../prd.md#fr-27-系统功能配置中心`
 
@@ -160,6 +163,16 @@
 - Outputs: one visible, global image gate; no hidden environment override after migration.
 - covers: `../../prd.md#fr-23-配置发布与兼容性`, `../../prd.md#fr-29-生图能力`
 
+### REQ-FEAT-015 — 自动更新价格源本地开关
+
+- The System → 模型 price-source card MUST render a stable 自动更新价格源 local control whose switch reads and writes the same state as the center.
+- When enabled and `prices.sync` is enabled, the control MUST activate the remote price-snapshot scheduled task and the in-app price update reminder defined by [`../price-snapshots/SPEC.md`](../price-snapshots/SPEC.md); it MUST NOT auto-apply model prices.
+- When disabled, the scheduled task MUST pause and reminders MUST stop; the manual 更新数据源 action MUST remain available while `prices.sync` is enabled.
+- The control MUST NOT introduce a second-level state; enabling or disabling in one surface MUST be visible in the other without a reload-triggered divergence.
+- Inputs: `prices.auto_refresh` effective state, `prices.sync` effective state, user actions.
+- Outputs: a stable local entry, one shared state, and a task/reminder state that matches both features.
+- covers: `../../prd.md#fr-32-远程价格快照与手动价格更新`
+
 ## Verification
 
 ### VER-FEAT-001
@@ -178,7 +191,7 @@
 
 - Method: Web tests for the center and the price-section card.
 - covers: `REQ-FEAT-004`, `REQ-FEAT-005`, `REQ-FEAT-006`
-- Pass condition: the System → 功能 entry, the System → 模型 page, the 价格同步 card, and its switch remain present in both enabled and disabled states; changing either switch updates the other; disabling replaces only the feature content.
+- Pass condition: the System → 功能 entry, the System → 模型 page, the 价格同步 control, and its switch remain present in both enabled and disabled states; changing either switch updates the other; disabling replaces only the feature content inside the price-source card.
 
 ### VER-FEAT-004
 
@@ -220,19 +233,25 @@
 
 - Method: Configuration, gateway, and model-list tests with `images.generate` disabled and enabled.
 - covers: `REQ-FEAT-014`
-- Pass condition: default is disabled and MUST NOT change any core's weight; disabled image endpoints return `403 feature_disabled` without an upstream call; `/v1/models` omits image models while disabled, including from non-declaring core snapshots; enabling publishes `features.images=true` for a declaring, schema-compatible core and exposes image models, while a core without the `images` capability stays at weight zero when an enabled image model exists; deleting the feature makes image generation ungated for declaring, schema-compatible cores while a non-declaring core stays at weight zero in an image-capable deployment, and a chat-only deployment keeps its weights; a stored value is not changed by the legacy environment variable, which only warns; while the feature is registered, deployment templates and documentation describe the variable only as a one-time migration seed; after the feature is deleted the variable is removed from deployment templates and documentation.
+- Pass condition: default is disabled and MUST NOT change any core's weight; disabled image endpoints return `403 feature_disabled` without an upstream call; `/v1/models` omits image models while disabled, including from non-declaring core snapshots; enabling publishes `features.images=true` for a declaring, schema-compatible core and exposes image models, while a core without the `images` capability stays at weight zero when an enabled image model exists; deleting the feature makes image generation ungated for declaring, schema-compatible cores while a non-declaring core stays at weight zero in an image-capable deployment, and a chat-only deployment keeps its weights; a stored value is not changed by the legacy environment variable, which only warns; whi…
+
+### VER-FEAT-011
+
+- Method: Web and scheduler tests across `prices.sync` and `prices.auto_refresh` states.
+- covers: `REQ-FEAT-015`
+- Pass condition: auto-refresh is ineffective while `prices.sync` is off; enabling it activates the scheduled task and reminder; disabling pauses the task and stops reminders; manual update remains available with auto-refresh off; toggling does not run the task immediately; no price is applied without manual approval.
 
 ## Related ADRs
 
 - [`../../adr/0021-feature-switches-are-product-capabilities.md`](../../adr/0021-feature-switches-are-product-capabilities.md)
 - [`../../adr/0033-feature-lifecycle-and-typed-controls.md`](../../adr/0033-feature-lifecycle-and-typed-controls.md)
+- [`../../adr/0037-runtime-price-snapshots.md`](../../adr/0037-runtime-price-snapshots.md)
 
 ## Visual Evidence
 
 - `./assets/feature-center.png`: 系统 → 功能，`prices.sync` 开启。
 - `./assets/feature-center-off.png`: 系统 → 功能，关闭后入口与开关仍存在。
-- `./assets/prices-sync.png`: 系统 → 模型的价格区稳定“价格同步”卡片，开启时显示价格源与报价区域。
-- `./assets/prices-sync-off.png`: 系统 → 模型的价格区关闭后保留同一入口，手工价格档案仍可用。
+- 价格源卡片的远程快照更新、自动更新价格源开关、站内提醒与确认抽屉截图待重新生成；现有 `prices-sync*.png` 为旧界面基线，不作为本主题当前证据。
 
 ## References
 

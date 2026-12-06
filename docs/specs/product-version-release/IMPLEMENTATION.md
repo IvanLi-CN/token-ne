@@ -14,7 +14,7 @@
   - `REQ-PVR-001`、`REQ-PVR-002`、`REQ-PVR-003`、`REQ-PVR-008`: `ops/release/version_policy.py`、`.github/workflows/release.yml`
   - `REQ-PVR-004`、`REQ-PVR-009`: `core/build.rs`、`server/internal/version`、`core/Dockerfile`、`server/Dockerfile`
   - `REQ-PVR-005`、`REQ-PVR-006`、`REQ-PVR-010`: release workflow 的 web/core/API/publish job、Docker build args 和 latest 通道验证
-  - `REQ-PVR-007`: `server/internal/httpapi/version.go`、`web/src/components/version-badge.tsx`
+  - `REQ-PVR-007`: `server/internal/httpapi/version.go`、`web/src/components/version-badge.tsx`、`web/src/features/cores/model.ts`、`web/src/features/cores/api.ts`
   - `REQ-PVR-011`: `server/internal/cores/runtime.go`、`server/cmd/api/main.go`、`ops/compose.yaml`、`ops/caddy/bootstrap.json`
 - Verification commands:
   - `python3 -m unittest discover -s ops/release -p 'test_*.py'`
@@ -47,7 +47,7 @@ resolve -> tag -> (web, core-image) -> api-image -> publish
 - `server/internal/version` 由 `-ldflags` 注入 `Version`、`Commit`、`BuiltAt`。
 - `server/internal/httpapi` 增加公开 `GET /api/version`。
 - `web/vite.config.ts` 注入 `VITE_APP_VERSION`，构建时生成 `web/dist/version.json`。
-- Web 版本展示读取 `GET /api/version`，不直接使用 `web/package.json`。
+- Web 版本展示读取 `GET /api/version`，不直接使用 `web/package.json`。页脚同时读取 `GET /api/cores`；前台标签页内活跃 core 版本每 20 秒、控制面版本每 60 秒重读；无正权重实例显示 `未接流`，读取失败显示 `不可用`，加载中显示 `…`。
 - 开发构建报告 manifest 默认版本；发布构建显示精确 `X.Y.Z`。
 - 控制面以同一构建注入的 `version.Version` 与 commit 登记当前 core 版本，缺少同版本 active/warming 实例时自动创建精确 tag 的部署；控制循环周期性重试，API 重启和滚动版本升级均保持幂等。
 - Compose 不声明 core service；Caddy bootstrap 的 `/v1/*` 路由为空池时 fail-closed 返回 503，核心配置确认后由运行时完整配置接管。

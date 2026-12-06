@@ -141,7 +141,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 			reason = "timeline published"
 		}
 		var one int
-		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 for update", modelID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, "select 1 from models where model_id=$1 and archived_at is null for update", modelID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
 			return normalize(err)
@@ -152,7 +152,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return normalize(err)
 			}
-		} else if err := tx.QueryRow(ctx, `select r.locked from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1`, modelID).Scan(&compatLocked); err != nil {
+		} else if err := tx.QueryRow(ctx, `select r.locked from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null`, modelID).Scan(&compatLocked); err != nil {
 			return normalize(err)
 		}
 		var timelineID, scope string

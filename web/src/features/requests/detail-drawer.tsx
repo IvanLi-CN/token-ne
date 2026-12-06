@@ -78,6 +78,16 @@ function displayUSD(amount: number | null | undefined) {
   return displayMoney(amount, amount < 0.01 ? 6 : 4);
 }
 
+/** A value whose subject may have been archived; the badge keeps that visible. */
+function archivedValue(text: ReactNode, archived?: boolean | null) {
+  return (
+    <span className="request-detail-archived">
+      {text}
+      {archived ? <StatusBadge tone="neutral">已归档</StatusBadge> : null}
+    </span>
+  );
+}
+
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="request-detail-fact">
@@ -698,7 +708,12 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
               {row.stream == null ? "—" : row.stream ? "流式" : "非流式"}
             </Fact>
             <Fact label="出站方式">{egressLabel(row)}</Fact>
-            <Fact label="下游 Key">{row.downstream_key_name ?? row.downstream_key_id}</Fact>
+            <Fact label="下游 Key">
+              {archivedValue(
+                value(row.downstream_key_name ?? row.downstream_key_id),
+                row.downstream_key_archived,
+              )}
+            </Fact>
             <Fact label="来源">{row.source}</Fact>
             <Fact label="请求数">{requestCountLabel(row)}</Fact>
             <Fact label="TTFT（请求级）">{displayMs(row.ttft_ms)}</Fact>
@@ -710,9 +725,17 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
             <Fact label="请求模型">{row.requested_model}</Fact>
             <Fact label="解析后模型">{row.resolved_model}</Fact>
             <Fact label="上游模型">{row.upstream_model}</Fact>
-            <Fact label="上游标识">
-              <code>{value(row.upstream_id)}</code>
+            <Fact label="上游">
+              {archivedValue(
+                row.upstream_name ?? <code>{value(row.upstream_id)}</code>,
+                row.upstream_archived,
+              )}
             </Fact>
+            {row.upstream_name ? (
+              <Fact label="上游标识">
+                <code>{value(row.upstream_id)}</code>
+              </Fact>
+            ) : null}
             <Fact label="亲和来源">{row.affinity_source}</Fact>
             <Fact label="纪元">{displayNumber(row.affinity_epoch)}</Fact>
             <Fact label="Generation">{displayNumber(row.affinity_generation)}</Fact>

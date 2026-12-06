@@ -119,6 +119,9 @@ export default function UpstreamsPage() {
             <p className="muted">候选按上游稳定升序尝试；测试不会自动改变启用状态。</p>
           </div>
           <div className="panel-controls">
+            <Link className="button button-secondary rounded-xl" to="/upstreams/trash">
+              回收站
+            </Link>
             <Link className="button button-secondary rounded-xl" to="/system/proxy">
               出站代理
             </Link>
@@ -132,7 +135,7 @@ export default function UpstreamsPage() {
         </div>
         {missingNotice && (
           <p role="status" className="px-5 pb-4 text-sm text-[var(--warning)]">
-            该上游不存在或已被删除，已返回上游列表。
+            该上游不存在或已归档，已返回上游列表；归档的上游可在回收站恢复。
           </p>
         )}
         {batch || batchError ? (

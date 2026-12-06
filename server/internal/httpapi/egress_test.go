@@ -47,7 +47,9 @@ func (r *egressRepo) EgressProxies(context.Context) ([]store.EgressProxy, error)
 	defer r.mu.Unlock()
 	out := []store.EgressProxy{}
 	for _, id := range r.order {
-		out = append(out, r.proxies[id])
+		if p := r.proxies[id]; p.RetiredAt == nil {
+			out = append(out, p)
+		}
 	}
 	return out, nil
 }
@@ -56,7 +58,7 @@ func (r *egressRepo) EgressProxy(_ context.Context, id string) (store.EgressProx
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, ok := r.proxies[id]
-	if !ok {
+	if !ok || p.RetiredAt != nil {
 		return store.EgressProxy{}, store.ErrNotFound
 	}
 	return p, nil
@@ -71,6 +73,9 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 	}
 	r.ports = ports
 	for _, other := range r.proxies {
+		if create && other.ID != p.ID && other.NodeKey != "" && p.NodeKey != "" && other.NodeKey == p.NodeKey && other.RetiredAt != nil {
+			return store.EgressProxy{}, store.ErrEgressProfileRetired
+		}
 		if create && other.ID != p.ID && other.Source == "manual" && p.NodeKey != "" && other.NodeKey == p.NodeKey {
 			return store.EgressProxy{}, store.ErrEgressProfileDuplicate
 		}
@@ -98,7 +103,7 @@ func (r *egressRepo) SaveEgressProxy(_ context.Context, p store.EgressProxy, cre
 		r.order = append(r.order, p.ID)
 	} else {
 		old, ok := r.proxies[p.ID]
-		if !ok {
+		if !ok || old.RetiredAt != nil {
 			return store.EgressProxy{}, store.ErrNotFound
 		}
 		p.Source, p.SourceState = old.Source, old.SourceState
@@ -145,16 +150,43 @@ func (r *egressRepo) freePort() int {
 	return 0
 }
 
-func (r *egressRepo) DeleteEgressProxy(_ context.Context, id string, a store.Audit) error {
+func (r *egressRepo) RetireEgressProxy(_ context.Context, id string, reason *string, a store.Audit) (store.EgressProxy, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lastAudit = a
-	if _, ok := r.proxies[id]; !ok {
+	p, ok := r.proxies[id]
+	if !ok {
+		return store.EgressProxy{}, store.ErrNotFound
+	}
+	if p.RetiredAt != nil {
+		return p, nil
+	}
+	if p.Source == "subscription" && p.SourceState != "missing" {
+		return store.EgressProxy{}, store.ErrEgressProfileManaged
+	}
+	now := time.Now().UTC()
+	p.RetiredAt, p.RetiredBy, p.RetireReason = &now, &a.Actor, reason
+	p.InboundPort, p.HasInboundPort = 0, false
+	p.RuntimeState, p.SwapPhase = "disabled", nil
+	p.Effective = false
+	r.proxies[id] = p
+	return p, nil
+}
+
+func (r *egressRepo) PurgeEgressProxy(_ context.Context, id string, _ *string, a store.Audit) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lastAudit = a
+	p, ok := r.proxies[id]
+	if !ok {
 		return store.ErrNotFound
+	}
+	if p.RetiredAt == nil {
+		return store.ErrConflict
 	}
 	for _, u := range r.upstreams {
 		if u.EgressProxyID != nil && *u.EgressProxyID == id {
-			return &store.FieldError{Path: "egress_proxy_id", Kind: store.ErrConflict, Reason: "upstream " + u.ID + " still binds this profile"}
+			return &store.ReferenceConflict{Refs: []store.Reference{{Kind: "upstream_binding", ID: u.ID}}}
 		}
 	}
 	delete(r.proxies, id)
@@ -166,6 +198,22 @@ func (r *egressRepo) DeleteEgressProxy(_ context.Context, id string, a store.Aud
 	}
 	r.order = filtered
 	return nil
+}
+
+func (r *egressRepo) RetiredEgressNodeKeys(_ context.Context, keys []string) (map[string]bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	want := map[string]bool{}
+	for _, key := range keys {
+		want[key] = true
+	}
+	out := map[string]bool{}
+	for _, p := range r.proxies {
+		if p.RetiredAt != nil && p.NodeKey != "" && want[p.NodeKey] {
+			out[p.NodeKey] = true
+		}
+	}
+	return out, nil
 }
 
 func (r *egressRepo) SetEgressProxyState(_ context.Context, id string, state store.EgressProxyState, _ store.Audit) error {
@@ -206,8 +254,8 @@ func (r *egressRepo) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u store.U
 func (r *egressRepo) hasProxy(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, ok := r.proxies[id]
-	return ok
+	p, ok := r.proxies[id]
+	return ok && p.RetiredAt == nil
 }
 
 func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create bool, a store.Audit) (store.Upstream, error) {
@@ -216,9 +264,9 @@ func (r *egressRepo) SaveUpstream(ctx context.Context, u store.Upstream, create 
 			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_id", Kind: store.ErrReference, Reason: "must be a UUID"}
 		}
 		r.mu.Lock()
-		_, ok := r.proxies[*u.EgressProxyID]
+		p, ok := r.proxies[*u.EgressProxyID]
 		r.mu.Unlock()
-		if !ok {
+		if !ok || p.RetiredAt != nil {
 			return store.Upstream{}, &store.FieldError{Path: "egress_proxy_id", Kind: store.ErrReference, Reason: "referenced egress proxy does not exist"}
 		}
 	}
@@ -229,7 +277,7 @@ func (r *egressRepo) EnsureEgressPort(_ context.Context, id string, ports store.
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p, ok := r.proxies[id]
-	if !ok {
+	if !ok || p.RetiredAt != nil {
 		return store.ErrNotFound
 	}
 	if p.HasInboundPort {
@@ -252,14 +300,6 @@ func (r *egressRepo) EnsureEgressPort(_ context.Context, id string, ports store.
 		return nil
 	}
 	return store.ErrEgressPortExhausted
-}
-
-// Delete handles the egress kind so the shared delete path stays in one place.
-func (r *egressRepo) Delete(ctx context.Context, kind, id string, a store.Audit) error {
-	if kind == "egress_proxy" {
-		return r.DeleteEgressProxy(ctx, id, a)
-	}
-	return r.fakeRepo.Delete(ctx, kind, id, a)
 }
 
 type egressHarness struct {
@@ -363,17 +403,30 @@ func TestEgressProxyCRUD(t *testing.T) {
 
 	w = request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+id, "")
 	if w.Code != 204 || w.Body.Len() != 0 {
-		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+		t.Fatalf("retire: %d %s", w.Code, w.Body.String())
 	}
-	if e.repo.lastAudit.Action != "egress_proxy.delete" {
-		t.Fatalf("delete audit: %+v", e.repo.lastAudit)
+	if e.repo.lastAudit.Action != "egress_proxy.retire" {
+		t.Fatalf("retire audit: %+v", e.repo.lastAudit)
 	}
-	if w = request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+id, ""); w.Code != 404 {
-		t.Fatalf("delete twice: %d %s", w.Code, w.Body.String())
+	if w = request(e.h, e.cfg, e.cookie, "GET", "/api/egress-proxies/"+id, ""); w.Code != 404 {
+		t.Fatalf("retired profile detail: %d %s", w.Code, w.Body.String())
+	}
+	if w = request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+id, ""); w.Code != 204 {
+		t.Fatalf("retire twice: %d %s", w.Code, w.Body.String())
+	}
+	if w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies/"+id+"/purge", `{"reason":"cleanup"}`); w.Code != 204 || w.Body.Len() != 0 {
+		t.Fatalf("purge: %d %s", w.Code, w.Body.String())
+	}
+	if e.repo.lastAudit.Action != "egress_proxy.purge" {
+		t.Fatalf("purge audit: %+v", e.repo.lastAudit)
+	}
+	contract(t, "/api/egress-proxies/{proxy_id}/purge", "POST", w)
+	if w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies/"+id+"/purge", ""); w.Code != 404 {
+		t.Fatalf("purge twice: %d %s", w.Code, w.Body.String())
 	}
 }
 
-func TestMissingSubscriptionNodeCanBeDeleted(t *testing.T) {
+func TestMissingSubscriptionNodeCanBeRetired(t *testing.T) {
 	e := newEgressHarness(t, EgressOptions{})
 	missing := store.EgressProxy{ID: uuid.NewString(), Name: "missing-node", Protocol: "socks5", Server: "proxy.example.com", Port: 1080,
 		Transport: json.RawMessage(`{}`), TLS: json.RawMessage(`{}`), Source: "subscription", SourceState: "missing"}
@@ -382,10 +435,10 @@ func TestMissingSubscriptionNodeCanBeDeleted(t *testing.T) {
 	e.repo.proxies[missing.ID] = missing
 	e.repo.proxies[active.ID] = active
 	if w := request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+active.ID, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_managed") {
-		t.Fatalf("active subscription delete: %d %s", w.Code, w.Body.String())
+		t.Fatalf("active subscription retire: %d %s", w.Code, w.Body.String())
 	}
 	if w := request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+missing.ID, ""); w.Code != 204 {
-		t.Fatalf("missing subscription delete: %d %s", w.Code, w.Body.String())
+		t.Fatalf("missing subscription retire: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -482,12 +535,33 @@ func TestEgressProxyConflicts(t *testing.T) {
 	upstreamID := uuid.NewString()
 	e.repo.upstreams[upstreamID] = store.Upstream{ID: upstreamID, Name: "bound", EgressProxyID: &id}
 	w = request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+id, "")
-	if w.Code != 409 || !strings.Contains(w.Body.String(), `"path":"egress_proxy_id"`) {
-		t.Fatalf("delete referenced: %d %s", w.Code, w.Body.String())
+	if w.Code != 204 {
+		t.Fatalf("retire referenced: %d %s", w.Code, w.Body.String())
 	}
 	contract(t, "/api/egress-proxies/{proxy_id}", "DELETE", w)
+	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies/"+id+"/purge", "")
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"path":"references[0]"`) {
+		t.Fatalf("purge referenced: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/egress-proxies/{proxy_id}/purge", "POST", w)
 
 	delete(e.repo.upstreams, upstreamID)
+	if w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies/"+id+"/purge", ""); w.Code != 204 {
+		t.Fatalf("unblocked purge: %d %s", w.Code, w.Body.String())
+	}
+	// Re-importing a retired node identity is a 409 until the row is purged.
+	created := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"retired-key"`))
+	if created.Code != 201 {
+		t.Fatalf("create retired-key profile: %d %s", created.Code, created.Body.String())
+	}
+	retiredID := strings.Split(strings.Split(created.Body.String(), `"id":"`)[1], `"`)[0]
+	if w = request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+retiredID, ""); w.Code != 204 {
+		t.Fatalf("retire retired-key profile: %d %s", w.Code, w.Body.String())
+	}
+	if w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"retired-key-2"`)); w.Code != 409 || !strings.Contains(w.Body.String(), "egress_profile_retired") {
+		t.Fatalf("re-import retired identity: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/egress-proxies", "POST", w)
 	e.repo.exhaust = true
 	w = request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody(`,"name":"second","server":"second.example.com"`))
 	if w.Code != 201 {
@@ -899,4 +973,19 @@ func credentialsFor(t *testing.T, protocol string) xray.Credentials {
 	}
 	t.Fatalf("unknown protocol %q", protocol)
 	return xray.Credentials{}
+}
+
+func TestUpstreamTransportFailsClosedForRetiredProfile(t *testing.T) {
+	e := newEgressHarness(t, EgressOptions{})
+	if w := request(e.h, e.cfg, e.cookie, "POST", "/api/egress-proxies", egressBody("")); w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	id := e.repo.order[0]
+	if w := request(e.h, e.cfg, e.cookie, "DELETE", "/api/egress-proxies/"+id, ""); w.Code != 204 {
+		t.Fatalf("retire: %d %s", w.Code, w.Body.String())
+	}
+	a := newAPI(e.cfg, e.repo)
+	if _, err := a.upstreamTransport(context.Background(), store.Upstream{ID: uuid.NewString(), EgressProxyID: &id}); !errors.Is(err, errEgressUnavailable) {
+		t.Fatalf("retired binding transport = %v, want errEgressUnavailable", err)
+	}
 }

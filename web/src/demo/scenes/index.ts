@@ -56,7 +56,7 @@ export const demoSubscriptionId = "demo-scene-subscription-1";
 export const demoEgressId = "demo-scene-egress-1";
 
 export const scenes: Record<SceneId, SceneDefinition> = {
-  overview: { label: "总览", path: "/", summary: "用量、趋势与核心状态" },
+  overview: { label: "总览", path: "/", summary: "用量、趋势与最近请求" },
   live: { label: "实时", path: "/live", summary: "实时通道、在途请求与运行态" },
   requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
   models: { label: "模型", path: "/system/models", summary: "系统模型清单与启停" },
@@ -250,6 +250,12 @@ const plain: PresetDefinition = {
   summary: "场景的默认数据与 mock 行为",
 };
 
+const priceUpdates: PresetDefinition = {
+  id: "update-available",
+  label: "有价格更新",
+  summary: "远程快照有 1 个可更新模型；价格源卡片显示站内提醒，确认抽屉默认全选",
+};
+
 const proxyPlain: PresetDefinition = {
   id: "default",
   label: "默认全量",
@@ -393,7 +399,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   "proxy-import": [plain],
   tasks: [plain],
   features: [plain],
-  prices: [plain],
+  prices: [plain, priceUpdates],
   settings: [plain],
   "session-expired": [plain],
 };
@@ -424,8 +430,13 @@ function sceneTarget(scene: SceneId): { pattern: string; hash?: string } {
 }
 
 export function scenePathMatches(scene: SceneId, pathname: string, hash = ""): boolean {
+  const path = demoRoutePath(pathname);
+  // The recycle bin is a sub-page of the Upstreams scene, not a separate scene.
+  // Keeping it in the Upstreams family preserves a direct /upstreams/trash link
+  // while the page itself remains a production route.
+  if (scene === "upstreams" && path === "/upstreams/trash") return true;
   const target = sceneTarget(scene);
-  if (!matchPath(target.pattern, demoRoutePath(pathname))) return false;
+  if (!matchPath(target.pattern, path)) return false;
   return target.hash ? hash === `#${target.hash}` : true;
 }
 

@@ -77,7 +77,7 @@ _Avoid_: Feature ID, route path, underscored key
 _Avoid_: Models page, Prices page, model catalog page
 
 **Price sync** (价格同步):
-受控价格源目录、报价生成、差异审核与应用流程；由 `prices.sync` 功能开关控制。
+受控价格源目录、价格快照更新、手动批准与应用流程；由 `prices.sync` 控制，定时抓取和提醒由 `prices.auto_refresh` 控制。
 _Avoid_: Price import, automatic price update
 
 **Core image repository**:
@@ -185,7 +185,7 @@ _Avoid_: Upstream model binding, model route, public model list
 _Avoid_: Upstream model name override, capability flag
 
 **Catalog sync mark**:
-所有者对某个目录项的意图：该源模型应保持为全局模型；它独立于目录存在性、全局模型是否存在以及模型是否被接受。
+所有者对某个目录项的意图：该源模型应保持为全局模型；它独立于目录存在性、全局模型是否存在以及模型是否被接受；价格更新候选匹配使用其来源模型 ID。
 _Avoid_: Binding, installed flag, enabled state
 
 **Resolved model**:
@@ -272,12 +272,28 @@ _Avoid_: Affinity key, conversation key, session hash
 一次请求终态使用的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空（`null`），其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。
 _Avoid_: Routing reason, sticky kind, cache status
 
+**Price source** (价格源):
+提供模型价格数据的来源；内置价目表是随发布内嵌的只读快照，远程价格快照是运行时从固定源抓取的只读副本。
+_Avoid_: Data source, price feed, tariff API
+
+**Price source snapshot** (价格源快照):
+一个**Price source**在特定版本下的只读模型价格集合，带版本与获取时间；内置价目表和远程价格快照都是价格源快照。
+_Avoid_: Live price, upstream catalog, price cache
+
+**Built-in price list** (内置价目表):
+随服务版本内嵌的只读价格源快照，用于目录浏览和安装模型；不从远程价格快照构建，也不被远程价格快照替代。
+_Avoid_: Remote snapshot, price feed
+
+**Remote price snapshot** (远程价格快照):
+运行时从固定远程价格源抓取、最多保留 3 个不同版本的只读价格快照；只用于快速设置模型价格，不参与计费、路由或其他系统功能。
+_Avoid_: Built-in price list, live price, price cache
+
 **Price profile**:
 一个全局默认或上游作用域的价格档案，按**Price timeline** 生效；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。
 _Avoid_: Price quote, cost history, tariff
 
 **Price quote**:
-由受控第三方价格源标准化得到、带来源和匹配方式的候选价格；必须经过审核或明确的安全批量规则才能应用。
+由受控价格源标准化得到、带来源和匹配方式的候选价格；价格更新流程只在内部用它确定无歧义的批准候选。
 _Avoid_: Effective price, price profile
 
 **Price revision**:
@@ -287,6 +303,22 @@ _Avoid_: Product version, price source
 **Price sync run**:
 一次受控价格源获取及其规范化报价的审核批次；状态为 `running`、`ready`、`applied` 或 `failed`，首次成功应用后为 `applied` 且仍可继续应用剩余报价。批次记录本批全部修订 ID，不从报价直接改写价格。
 _Avoid_: Price import, price update, quote cache
+
+**Auto price refresh** (自动更新价格源):
+由 `prices.auto_refresh` 控制、依赖 `prices.sync` 的定时抓取能力；只激活远程价格快照的定时任务和价格更新提醒，不自动修改模型价格。
+_Avoid_: Automatic price update, auto-apply
+
+**Price update reminder** (价格更新提醒):
+最新远程价格快照存在未应用且未忽略的**Price update candidate**、且 `prices.auto_refresh` 开启时，由定时抓取产生的站内提醒；手动刷新不新增被动提醒，但不会抹掉已有提醒；应用或显式忽略后清除。
+_Avoid_: Notification, alert
+
+**Price update candidate** (价格更新候选):
+开启**Catalog sync mark**、全局模型存在、未锁定、非上游覆盖且当前全局价格与远程价格快照不同的模型；快照价格缺失或歧义时不构成候选。
+_Avoid_: Quote, changed model
+
+**Price update approval** (价格更新批准):
+用户从**Remote price snapshot**选择**Price update candidate**并确认写入全局模型价格的动作；批准后复用**Price revision**与**Price timeline**。
+_Avoid_: Auto apply, bulk update
 
 **Price revision baseline**:
 报价生成时记下的目标价格修订与目标价格时间轴版本；应用前必须与目标当前修订和当前时间轴版本一致（生成时目标不存在则时间轴版本为 `null` 且应用前仍不存在；目标档案存在但当前段为未定价空洞时，修订为 `null` 而时间轴版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。
@@ -547,6 +579,34 @@ _Avoid_: Production demo switch, embedded demo bundle
 **Simulated mutation**:
 demo 中只修改内存模型、立即在正式 UI 回显并在 Inspector 标记为模拟的写操作。
 _Avoid_: Fake write, dry-run request
+
+**Archive** (归档):
+将实体从 live 读取中移除但保留实体、配置和引用的可恢复操作；在提供回收站的实体上由 **Recycle bin** 呈现，**Restore** 撤销，**Purge** 才是不可恢复删除。
+_Avoid_: Soft delete, deleted, archived spec
+
+**Recycle bin** (回收站):
+控制面中已 **Archive** 实体的集合视图；第一版只覆盖 **Upstream**，其余可归档实体只提供 API/CLI **Restore**；不是独立持久实体，也不改变 **Archive** 的引用与唯一性语义。
+_Avoid_: Trash can, deleted items, backup
+
+**Restore** (恢复):
+清除 **Archive** 状态，使实体及其保留配置重新参与 live 读取；不重建已 **Purge** 的实体，也不恢复已撤销的 **System API Key**。
+_Avoid_: Undelete, recover, rollback
+
+**Purge** (永久删除):
+物理删除已 **Archive** 或已 **Retire** 实体的操作；不可恢复；外部引用会阻止 **Purge**（返回 409），实体自有子表由 **Purge** 显式删除。
+_Avoid_: Hard delete, destroy, force delete
+
+**Retire** (退役):
+将实体从 live 读取中移除并保留其历史归因的不可恢复操作；不是 **Archive**，不进入 **Recycle bin**，只能由 **Purge** 删除，且仅指 `egress_proxies`/`proxy_subscriptions` 的不可恢复移除，核心实例的退役与自动销毁不适用本词。
+_Avoid_: Archive, soft delete, deactivate
+
+**Disable** (停用):
+通过实体的启用状态停止其参与 live 行为；不是 **Archive**，不进入 **Recycle bin**，也不保留“已移除”语义。
+_Avoid_: Archive, delete, soft delete
+
+**Immutable price history** (不可变价格历史):
+由 **Price revision**、**Price timeline**、**Price timeline version** 和 **Price segment** 组成的只追加、不可删除集合；**Price profile** 的当前覆盖缓存不属于该历史。
+_Avoid_: Price version history, price cache, editable history
 
 ### 请求观测
 

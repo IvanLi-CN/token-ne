@@ -134,8 +134,17 @@ where t.model_id=$1 and t.upstream_id is not distinct from $2::uuid`, modelID, u
 	return t, nil
 }
 
-// PriceTimeline reads the current version of one model scope.
+// PriceTimeline reads the current version of one live model scope. Archived
+// models keep their timeline for history and revive, but default price reads
+// do not expose it.
 func (s *Store) PriceTimeline(ctx context.Context, modelID string, upstreamID *string) (PriceTimeline, error) {
+	var live bool
+	if err := s.Pool.QueryRow(ctx, "select exists(select 1 from models where model_id=$1 and archived_at is null)", modelID).Scan(&live); err != nil {
+		return PriceTimeline{}, normalize(err)
+	}
+	if !live {
+		return PriceTimeline{}, ErrNotFound
+	}
 	return readTimeline(ctx, s.Pool, modelID, upstreamID)
 }
 
@@ -253,6 +262,13 @@ type TimelineState struct {
 // for one model. The recalc worker uses the raw segments so adjacent identical
 // prices still map to the revision that was effective at the event time.
 func (s *Store) ModelTimelineStates(ctx context.Context, modelID string) ([]TimelineState, error) {
+	var live bool
+	if err := s.Pool.QueryRow(ctx, `select exists(select 1 from models where model_id=$1 and archived_at is null)`, modelID).Scan(&live); err != nil {
+		return nil, normalize(err)
+	}
+	if !live {
+		return nil, ErrNotFound
+	}
 	rows, err := s.Pool.Query(ctx, `select upstream_id::text
 from price_timelines where model_id=$1 order by upstream_id nulls first`, modelID)
 	if err != nil {
@@ -295,7 +311,7 @@ from price_timelines where model_id=$1 order by upstream_id nulls first`, modelI
 		var revisionID string
 		var createdAt time.Time
 		if err := s.Pool.QueryRow(ctx, `select m.billing_revision_id::text,r.created_at
-from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1`, modelID).Scan(&revisionID, &createdAt); err != nil {
+from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null`, modelID).Scan(&revisionID, &createdAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return out, nil
 			}

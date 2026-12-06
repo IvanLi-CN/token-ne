@@ -15,6 +15,7 @@ import {
   type EgressProxyInput,
   egressApi,
   type Upstream,
+  type UpstreamTrash,
   upstreamsApi,
 } from "../upstreams/api";
 import {
@@ -156,8 +157,14 @@ export function ProfileSection() {
     queryFn: ({ signal }) => egressApi.list(signal),
   });
   const upstreams = useQuery({
-    queryKey: queryKeys.upstreams,
-    queryFn: ({ signal }) => upstreamsApi.list(signal),
+    queryKey: queryKeys.upstreamsIncludingArchived,
+    queryFn: async ({ signal }) => {
+      const [live, archived] = await Promise.all([
+        upstreamsApi.list(signal),
+        upstreamsApi.listArchived(signal),
+      ]);
+      return [...live, ...archived];
+    },
   });
   const subscriptions = useQuery({
     queryKey: queryKeys.proxySubscriptions,
@@ -219,7 +226,12 @@ export function ProfileSection() {
       setBusy(undefined);
     }
   }
-  const boundUpstreams = (proxy: EgressProxy): Upstream[] =>
+  type BoundUpstream = Upstream | UpstreamTrash;
+  const upstreamLabel = (upstream: BoundUpstream): string =>
+    "archived_at" in upstream && upstream.archived_at !== null
+      ? `${upstream.name}（已归档）`
+      : upstream.name;
+  const boundUpstreams = (proxy: EgressProxy): BoundUpstream[] =>
     (upstreams.data ?? []).filter((upstream) => upstream.egress_proxy_id === proxy.id);
   const columns: Column<EgressProxy>[] = [
     {
@@ -315,7 +327,7 @@ export function ProfileSection() {
         ) : (
           <ul className="m-0 list-none p-0">
             {rows.map((upstream) => (
-              <li key={upstream.id}>{upstream.name}</li>
+              <li key={upstream.id}>{upstreamLabel(upstream)}</li>
             ))}
           </ul>
         );
@@ -337,7 +349,7 @@ export function ProfileSection() {
         const subscription = proxy.source === "subscription";
         const bindingText = upstreams.isSuccess
           ? affected.length
-            ? `受影响上游：${affected.map((upstream) => upstream.name).join("、")}。`
+            ? `受影响上游：${affected.map(upstreamLabel).join("、")}。`
             : "当前没有上游绑定该出站代理。"
           : "绑定信息尚未加载，无法确认受影响上游；请稍后重试。";
         return (
@@ -383,9 +395,9 @@ export function ProfileSection() {
               )}
               {missing && !affected.length && upstreams.isSuccess && (
                 <DangerAction
-                  label="删除"
-                  title={`删除 ${proxy.name}？`}
-                  description="该订阅节点已从订阅移除且未被上游绑定；删除后释放其端口，重新出现时会按新节点创建。此操作不可撤销。"
+                  label="退役"
+                  title={`退役 ${proxy.name}？`}
+                  description="该订阅节点已从订阅移除且未被上游绑定；退役后不再参与刷新、路由和端口分配，节点身份与凭据保留。Web 暂不提供恢复或永久删除，需要时通过 API/CLI 执行 Purge，退役不可恢复。"
                   action={async () => {
                     await egressApi.remove(proxy.id);
                     await refresh();
@@ -394,9 +406,9 @@ export function ProfileSection() {
               )}
               {!subscription && (
                 <DangerAction
-                  label="删除"
-                  title={`删除 ${proxy.name}？`}
-                  description="删除后该出站代理的出站与入站被移除；仍被上游引用时由 API 返回 409。此操作不可撤销。"
+                  label="退役"
+                  title={`退役 ${proxy.name}？`}
+                  description="退役后该出站代理从 Xray 期望状态、端口分配和上游候选中移除；仍被上游绑定时绑定保留，绑定上游 fail closed 且不会回退直连。名称、节点身份和凭据保留；Web 暂不提供恢复或永久删除，需要时通过 API/CLI 执行 Purge，退役不可恢复。"
                   action={async () => {
                     await egressApi.remove(proxy.id);
                     await refresh();
@@ -405,7 +417,7 @@ export function ProfileSection() {
               )}
             </ActionGroup>
             {affected.length > 0 && (
-              <p className="muted text-xs">{`绑定：${affected.map((upstream) => upstream.name).join("、")}`}</p>
+              <p className="muted text-xs">{`绑定：${affected.map(upstreamLabel).join("、")}`}</p>
             )}
           </div>
         );

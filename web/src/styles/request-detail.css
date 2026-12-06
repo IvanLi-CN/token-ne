@@ -575,6 +575,14 @@
   overflow-wrap: break-word;
 }
 
+/* A subject that was archived keeps its value and gains a badge, so the value
+   is never mistaken for a live one. */
+.request-detail-archived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .request-detail-fact dd code {
   font-family: var(--mono);
   font-size: 12px;

@@ -219,7 +219,7 @@
 ## Related ADRs
 
 - [ADR 0037: 请求详情保留上游结构化错误字段](../../adr/0037-upstream-error-detail-persistence.md)
-- [ADR 0039: 改写路径保留上游错误并持久化改写结果](../../adr/0039-rewrite-path-upstream-error-and-rewritten-code.md)
+- [ADR 0040: 改写路径保留上游错误并持久化改写结果](../../adr/0040-rewrite-path-upstream-error-and-rewritten-code.md)
 
 ## Visual Evidence
 

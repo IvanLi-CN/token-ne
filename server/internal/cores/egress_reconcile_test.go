@@ -126,7 +126,8 @@ func (d *egressStoreDB) Query(_ context.Context, q string, _ ...any) (pgx.Rows, 
 		}
 		data = append(data, []any{p.ID, p.Name, source, p.SubscriptionID, p.NodeKey, p.SourceName, state, p.LastSeenAt,
 			p.Protocol, p.Server, p.Port, string(p.Transport), string(p.TLS),
-			p.Enabled, p.RuntimeState, swapPhase, inboundPort, p.LastError, p.Created, p.Updated, p.Ciphertext, p.Nonce})
+			p.Enabled, p.RuntimeState, swapPhase, inboundPort, p.LastError, p.Created, p.Updated,
+			p.RetiredAt, p.RetiredBy, p.RetireReason, p.Ciphertext, p.Nonce})
 	}
 	return &fakeRows{data: data}, nil
 }
@@ -218,6 +219,9 @@ func newRevisionHarness(world egressWorld) *revisionHarness {
 	db.rows = func(q string, _ []any) [][]any {
 		if strings.Contains(q, "from egress_proxies") {
 			h.egressQuery = q
+			if strings.Contains(q, "retired_at is not null") {
+				return nil
+			}
 			return [][]any{{h.world.proxyID, h.world.enabled, h.world.proxyState, h.world.inbound}}
 		}
 		return nil

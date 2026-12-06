@@ -6,6 +6,7 @@ import {
   createEgressProxy,
   createProxySubscription,
   previewProxyImport,
+  refreshRetentionTask,
   removeEgressProxy,
   updateDemoScheduledTaskSchedule,
   updateEgressProxy,
@@ -130,6 +131,29 @@ describe("proxy subscription scheduling", () => {
         (row) => row.cron_expression === "*/5 * * * *" && row.interval_seconds === 300,
       ),
     ).toBe(true);
+  });
+
+  it("keeps the retention task on its own cadence", () => {
+    const state = createDemoState("proxy", "default", share);
+    const retention = state.scheduledTasks.find((row) => row.kind === "retention.prune");
+    expect(retention).toMatchObject({ cron_expression: "*/10 * * * *", interval_seconds: 600 });
+    const delta = new Date(retention?.next_run_at ?? 0).getTime() - Date.now();
+    expect(delta).toBeGreaterThan(0);
+    expect(delta).toBeLessThanOrEqual(600_000 + 1_000);
+    expect(updateDemoScheduledTaskSchedule(state, "retention.prune", "*/5 * * * *")).toMatchObject({
+      cron_expression: "*/5 * * * *",
+      interval_seconds: 300,
+    });
+    expect(state.proxySubscriptions.every((row) => row.cron_expression === "0 * * * *")).toBe(true);
+    createProxySubscription(state, {
+      name: "demo-scene-retention-independent",
+      url: "https://retention.demo-scene.invalid/api/subscribe",
+      enabled: true,
+    });
+    expect(
+      state.scheduledTasks.find((row) => row.kind === "retention.prune")?.cron_expression,
+    ).toBe("*/5 * * * *");
+    expect(refreshRetentionTask(state)?.run.task_key).toBe("retention.prune");
   });
 });
 
