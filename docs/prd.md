@@ -506,7 +506,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-21 第三方价格获取与快捷同步
 
-> 报价目标、按作用域价格源映射与锁粒度见 [`specs/price-ledger-binding/SPEC.md`](specs/price-ledger-binding/SPEC.md)；本节中按模型生成报价与 profile 级锁定的描述由该 spec 取代。
+> 报价目标、匹配方式（`upstream_exact`/`model_exact`/`normalized`/`none`）、按作用域价格源映射与锁粒度见 [`specs/price-ledger-binding/SPEC.md`](specs/price-ledger-binding/SPEC.md)；本节中按模型生成报价、名称匹配、`price_profile_locked` 与 profile 级锁定的描述由该 spec 取代。
 
 - 首版只允许受控内置价格源；不允许管理员直接填写任意 URL。
 - 价格源适配器负责获取、校验、标准化和生成报价；每个报价带源模型 ID、标准化价格、抓取时间、匹配方式和冲突状态。
@@ -524,7 +524,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-22 模型管理与用量归因
 
-> 价格台账绑定与模型编辑页价格入口见 [`specs/price-ledger-binding/SPEC.md`](specs/price-ledger-binding/SPEC.md)；本节中在系统 → 模型价格区编辑全局价格、按模型持有价格档案的描述由该 spec 取代。
+> 价格台账绑定与模型编辑页价格入口见 [`specs/price-ledger-binding/SPEC.md`](specs/price-ledger-binding/SPEC.md)；本节中在系统 → 模型清单或价格区（含上游覆盖）编辑价格、按模型持有价格档案的描述由该 spec 取代。
 
 - 系统 → 模型页面提供全局 Model（系统模型预设）、绑定摘要、全局作用域路由规则、价格档案和报价应用；Upstreams 页面提供上游模型绑定、目录、导入、承接策略和出站代理绑定。
 - 所有目录同步、导入/绑定、策略变更、路由变更、价格报价获取、价格应用和出站代理变更都记录审计。

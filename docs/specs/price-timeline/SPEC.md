@@ -7,7 +7,7 @@
 - Context: 控制面当前用“摄入时的当前价格”计算用量费用，并只在用量事实里记录 `price_revision_id`。延迟到达、回放、旧版本和上游覆盖删除后的历史事件可能命中错误价格；外部导入的小时 rollup 是 `usage_events` 的桶行，不是单请求事实，不能按本地价格逐条重算。
 - In scope: 全局默认与每个上游覆盖的价格时间轴；按开始位置插入、移除和拖动区段；事件时点计价；异步全量历史费用重算；手动单模型、多模型和全部模型批次；每区段结果与审计；当前价格 API；报价、价格同步与锁定交互；旧 `price_revisions` 到时间轴的迁移。
 - Out of scope: 给 `usage_events` 增加逐行价格版本或计费模型列；默认重算导入历史；新增 rollup 表；修改 core 的转发或计费逻辑；段级锁定；任意远程价格源；按区域、批处理或按张图片的非标准计价。
-- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理` 与 `model-upstream-management` 中“改价不重算历史费用”的条款；价格档案内容、作用域优先级、报价审核和锁定确认仍沿用原契约。报价目标、锁粒度与价格编辑入口由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代；时间轴版本与重算执行机制继续沿用。
+- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理` 与 `model-upstream-management` 中“改价不重算历史费用”的条款；价格档案内容、作用域优先级、报价审核和锁定确认仍沿用原契约。档案键（`(model_id, upstream_id|null)` → `(ledger_id, upstream_id|null)`）、报价目标、锁粒度与价格编辑入口由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代；时间轴版本与重算执行机制继续沿用。
 
 ## Terms and Interfaces
 

@@ -16,14 +16,17 @@
 
 ## Schema Naming
 
-- 新表：`price_ledgers`。
+- 新表：`price_ledgers(id uuid pk, name text unique, locked boolean, pricing_version bigint, created_at, updated_at)`。
 - 新表：`price_ledger_source_mappings(ledger_id, upstream_id nullable, source_id, source_model_id)`；`(ledger_id, upstream_id)` 唯一（`NULLS NOT DISTINCT`），`(source_id, source_model_id)` 非唯一索引。
-- `models` 新增 `price_ledger_id` 外键与 `price_ledger_bound_at`（binding effective instant）；绑定历史写审计，不单独建 binding 表。
+- 新表：`model_price_ledger_bindings(id, model_id, ledger_id, effective_at, created_at)`；保留每次绑定的生效区间，是事件时点台账解析与全量历史重算的依据。`models.price_ledger_id` 与 `models.price_ledger_bound_at` 为当前绑定的冗余快照，均 `NOT NULL`，创建/迁移时写入。绑定表保留 `ledger_id` 引用，台账删除保护按它与其他引用表检查。
+- `price_revisions` 的 `model_id` 改为 `ledger_id`（`text` → `uuid`），唯一键与复合外键重建为`(id, ledger_id, scope)` / `(id, ledger_id, scope, upstream_id)`。
+- `models.billing_revision_id` 重建为对 `price_revisions(id, ledger_id, scope)` 的引用，只表示全局作用域当前区段缓存；上游覆盖不写入该列。
 - `price_timelines` 保留表名，`model_id` 改为 `ledger_id`（`text` → `uuid`），`upstream_id` 保留；唯一约束改为按台账作用域。
-- `price_timeline_versions`、`price_timeline_segments`、`price_revisions` 保留表名。
-- `model_prices` 降级为兼容缓存并在迁移后移除；`models.billing_revision_id` 保留为当前区段缓存。
-- 报价载荷使用 `ledger_id` + `upstream_id`；`price_sync_runs` 保留表名，旧运行记录只读兼容。
-- `pricing_recalc_batches` 记录 origin `ledger_id` / `upstream_id`，供删除引用检查与审计；全量历史重算从绑定审计解析事件时点的台账。
+- `price_timeline_versions`、`price_timeline_segments` 保留表名。
+- `model_prices` 降级为兼容缓存并在迁移后移除。
+- 新表：`price_quote_targets(quote_run_id, ledger_id, upstream_id nullable, quote_id)`；`price_sync_runs.quotes` 保留 JSONB 快照，但删除保护与审计读取 target 表；旧运行按迁移的 model → ledger 映射回填。
+- `pricing_recalc_batches` 记录 origin `ledger_id` / `upstream_id`；新表 `pricing_recalc_batch_ledgers(batch_id, ledger_id)` 记录批次涉及的全部台账，删除保护按它检查；`pricing_recalc_jobs` 增加 `ledger_id`。
+- 台账 `pricing_version` 取代按模型的 `pricing_version` 作为重算取代依据；任一时间轴发布在同一事务递增台账版本并为全部绑定模型排队。
 - 台账有历史引用时拒绝硬删，MAY 归档/软删除；不得删除仍被引用的 `price_revisions` 或时间轴。
 
 ## Coverage / rollout summary
@@ -32,9 +35,9 @@
 
 ## Remaining Gaps
 
-- 共享价格台账、按作用域映射与模型绑定尚未建立。
+- 共享价格台账、按作用域映射、绑定历史表与模型绑定尚未建立。
 - 模型编辑页的台账下拉、只读预览、内联新建与源价填入尚未实现。
-- 作用域级报价、台账级锁、绑定模型重算 fan-out 与改绑 epoch 尚未实现。
+- 作用域级报价、台账级锁、台账 `pricing_version`、绑定模型重算 fan-out 与改绑 epoch 尚未实现。
 - 从按模型档案到共享台账的迁移、删除历史保护与重建复用尚未实现。
 
 ## Related Changes

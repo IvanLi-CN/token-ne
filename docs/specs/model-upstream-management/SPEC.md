@@ -7,7 +7,7 @@
 - Context: token-ne needs to discover models exposed by OpenAI-compatible upstreams, decide which global models each upstream may serve, resolve aliases through exact and Glob name routing, and manage prices without allowing discovery or external quotes to change production traffic implicitly.
 - In scope: upstream model catalog synchronization, explicit import and binding, upstream allow/deny policy, exact and Glob model-name routing, global and upstream-scoped prices, third-party price quote review, configuration publication, usage attribution, and owner-facing management surfaces.
 - Out of scope: OAuth account pools, non-OpenAI protocol translation, automatic health scoring, arbitrary remote price-source URLs, historical cost recalculation, and multi-tenant authorization.
-- Supersession: 价格档案的共享与绑定、报价目标、锁粒度与价格编辑入口由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代；本 spec 其余条款继续有效。
+- Supersession: 价格档案的共享与绑定、报价目标、匹配方式（`upstream_exact`/`model_exact`/`normalized`/`none`）与归一化条款、锁粒度与价格编辑入口由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代；`VER-MUM-003` 的 `normalized` 用例随之失效；本 spec 其余条款继续有效。
 
 ## Terms and Interfaces
 
