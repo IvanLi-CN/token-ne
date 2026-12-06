@@ -82,8 +82,10 @@ resolve -> tag -> (web, core-image) -> api-image -> publish
 | `server/internal/httpapi/version.go` | 版本响应 |
 | `server/internal/httpapi/version_test.go` | 版本响应测试 |
 | `web/vite.config.ts` | 注入 `VITE_APP_VERSION` 并生成 `dist/version.json` |
-| `web/src/components/version-badge.tsx` | 页脚运行时版本展示 |
-| `web/src/components/version-badge.test.tsx` | 版本展示测试 |
+| `web/src/components/version-badge.tsx` | 页脚运行时版本与活跃 core 版本展示 |
+| `web/src/components/version-badge.test.tsx` | 版本展示测试（含多活跃版本与失败分支） |
+| `web/src/features/cores/model.ts` | `activeVersions`：按正权重聚合活跃 core 版本 |
+| `web/src/pages/overview/index.tsx` | 移除总览页核心运行状态卡 |
 | `docs/api.md` | 运行时版本接口说明 |
 | `openapi.yaml` | `/api/version` 契约 |
 | `docs/tech-selection.md` | 镜像标签改为精确 `X.Y.Z` |

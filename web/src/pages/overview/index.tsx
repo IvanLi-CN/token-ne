@@ -3,14 +3,7 @@ import { Activity } from "lucide-react";
 import { type CSSProperties, lazy, Suspense, useRef, useState } from "react";
 import { Link } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
-import {
-  EmptyState,
-  ErrorState,
-  PageTitle,
-  Spinner,
-  StatusBadge,
-} from "../../components/primitives";
-import { coresApi, coresPolling, instanceTone } from "../../features/cores/api";
+import { EmptyState, ErrorState, PageTitle, Spinner } from "../../components/primitives";
 import { MetricControl } from "../../features/overview/metric-control";
 import type { Metric } from "../../features/overview/metrics";
 import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
@@ -102,11 +95,6 @@ export default function OverviewPage() {
     queryKey: [...queryKeys.overview(range), "series"],
     queryFn: ({ signal }) => usageApi.series(window, interval, signal),
     ...polling,
-  });
-  const cores = useQuery({
-    queryKey: queryKeys.cores,
-    queryFn: ({ signal }) => coresApi.list(signal),
-    ...coresPolling,
   });
   const recent = useQuery({
     queryKey: [...queryKeys.requests(range), "recent"],
@@ -200,48 +188,6 @@ export default function OverviewPage() {
         <div className="grid items-start gap-4 px-6 pb-6 lg:grid-cols-2 [&>*]:min-w-0">
           <Breakdown range={range} group="model" />
           <Breakdown range={range} group="upstream" />
-        </div>
-      </section>
-      <section className="surface-card" aria-labelledby="overview-cores">
-        <div className="panel-heading">
-          <h2 id="overview-cores">核心运行状态</h2>
-          <Link className="button button-secondary" to="/system/cores">
-            管理核心
-          </Link>
-        </div>
-        <div className="px-6 pb-6">
-          {cores.isPending ? (
-            <Spinner label="正在加载核心状态" />
-          ) : cores.isError ? (
-            <ErrorState message={cores.error.message} onRetry={() => void cores.refetch()} />
-          ) : cores.data.instances.length === 0 ? (
-            <EmptyState title="暂无核心实例">可在 Cores 页面登记版本和部署。</EmptyState>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {cores.data.instances.map((instance) => (
-                <article
-                  key={instance.id}
-                  className="min-w-0 border-t border-[var(--border-quiet)] pt-4 sm:[&:nth-child(-n+2)]:border-t-0 sm:[&:nth-child(-n+2)]:pt-0 xl:[&:nth-child(-n+3)]:border-t-0 xl:[&:nth-child(-n+3)]:pt-0"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-semibold break-all">{instance.version}</h3>
-                    <StatusBadge tone={instanceTone(instance.state)}>{instance.state}</StatusBadge>
-                  </div>
-                  <p className="muted my-2 text-xs break-all">{instance.container_name}</p>
-                  <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums">
-                    <div>
-                      <dt className="muted">权重</dt>
-                      <dd>{displayNumber(instance.weight)}</dd>
-                    </div>
-                    <div>
-                      <dt className="muted">在途请求</dt>
-                      <dd>{displayNumber(instance.inflight)}</dd>
-                    </div>
-                  </dl>
-                </article>
-              ))}
-            </div>
-          )}
         </div>
       </section>
       <section className="surface-card" aria-labelledby="overview-recent">

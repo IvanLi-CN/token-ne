@@ -228,10 +228,3 @@ export const coresApi = {
 };
 
 export const coresPolling = { refetchInterval: 20_000, refetchIntervalInBackground: false };
-
-export function instanceTone(state: string) {
-  if (state === "failed" || state === "blocked") return "error";
-  if (state === "running" || state === "ready") return "success";
-  if (state === "draining" || state === "pending") return "warning";
-  return "neutral";
-}

@@ -61,8 +61,10 @@
 ### REQ-PVR-007
 
 - Web UI MUST 提供稳定的运行时版本查看位点，并 MUST 使用控制面运行时值作为展示真相。
-- Inputs: `GET /api/version`。
-- Outputs: 页脚或设置页显示 canonical version 与 short commit；core 实例版本继续独立展示。
+- 同一页脚位点 MUST 列出当前持有正权重实例的全部 core 版本；滚动升级期间有多个活跃版本时 MUST 全部显示，MUST NOT 只显示其中一个或把零权重、已清理实例算作运行中。
+- 该位点 MUST 准实时刷新控制面版本与活跃 core 版本，页面长时间停留后 MUST NOT 继续显示已被替换的版本。
+- Inputs: `GET /api/version`、`GET /api/cores`。
+- Outputs: 页脚或设置页以 `API:` 与 `Core:` 两个并列字段分别显示 canonical version 与 short commit、以及活跃 core 版本集合；core 实例明细继续在 Cores 页展示。
 
 ### REQ-PVR-008
 
@@ -132,7 +134,7 @@
 
 - Method: Web 组件测试与浏览器检查。
 - covers: `REQ-PVR-007`
-- Pass condition: UI 显示 API 运行时版本；不会读取旧的 package manifest 版本。
+- Pass condition: UI 显示 API 运行时版本；不会读取旧的 package manifest 版本；两个活跃 core 版本同时出现，零权重与已清理实例不出现。
 
 ### VER-PVR-008
 
