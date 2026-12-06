@@ -159,10 +159,29 @@ function costRows(row: RequestDetail): [string, ReactNode][] {
 
 function derivedUsageRows(row: RequestDetail): [string, ReactNode][] {
   return [
-    ["吞吐", throughputLabel(row.total_tokens, row.duration_ms)],
-    ["千 Token 均价", blendedPriceLabel(row.cost_usd, row.total_tokens)],
-    ["输出占比", shareLabel(row.output_tokens, row.total_tokens)],
+    ["输出速率", throughputLabel(row.output_tokens, row.duration_ms)],
+    ["缓存占比", shareLabel(row.cached_input_tokens, row.total_tokens)],
+    // What the cached tokens would have cost at the input rate, less what they
+    // did cost. This is the one number that says whether caching paid off.
+    ["缓存节省", cacheSavingLabel(row)],
   ];
+}
+
+/**
+ * The saving is derived from the same two components the split shows, so it can
+ * never claim more than the request actually saved.
+ */
+function cacheSavingLabel(row: RequestDetail) {
+  const parts = row.cost_parts;
+  if (!parts || parts.cached_input.tokens === 0 || parts.cached_input.usd == null) return "—";
+  const cachedTokens = parts.cached_input.tokens;
+  const textTokens = parts.input_text.tokens;
+  const textUsd = Number(parts.input_text.usd);
+  if (textTokens <= 0 || textUsd <= 0) return "—";
+  const inputRate = textUsd / textTokens;
+  const saved = inputRate * cachedTokens - Number(parts.cached_input.usd);
+  if (saved <= 0) return "—";
+  return displayUSD(saved);
 }
 
 /** One dimension as a share of the total; null when the total is unknown. */
@@ -171,16 +190,14 @@ function shareLabel(part?: number | null, total?: number | null) {
   return `${((part / total) * 100).toFixed(1)}%`;
 }
 
-/** Tokens per wall-clock second; the denominator is the whole request. */
-function throughputLabel(total?: number | null, durationMs?: number | null) {
-  if (total == null || durationMs == null || durationMs <= 0) return "—";
-  return `${(total / (durationMs / 1000)).toFixed(1)} tok/s`;
-}
-
-/** Blended price per thousand tokens; a null cost means the price was unknown. */
-function blendedPriceLabel(cost?: number | null, total?: number | null) {
-  if (cost == null || total == null || total <= 0) return "—";
-  return displayMoney((cost / total) * 1000);
+/**
+ * Generation rate, not total throughput. A cached prompt of 197k tokens that
+ * yields 587 reads as 16k tok/s if the prompt is counted as produced work; the
+ * only rate an operator can compare across requests is output per second.
+ */
+function throughputLabel(output?: number | null, durationMs?: number | null) {
+  if (output == null || durationMs == null || durationMs <= 0) return "—";
+  return `${(output / (durationMs / 1000)).toFixed(1)} tok/s`;
 }
 
 /** Cached input is part of input, so the rate is cached / input. */

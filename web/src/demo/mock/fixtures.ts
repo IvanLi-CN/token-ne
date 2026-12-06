@@ -688,6 +688,38 @@ function buildSystemAPIKeys(now: number, variant: ShareState["data"]): SystemAPI
   return variant === "sparse" ? rows.slice(0, 1) : rows;
 }
 
+/**
+ * Production magnitudes, taken from one real successful request
+ * (01a24b61-ab9b-7059-b46e-46fdfaae0bf2 on the live deployment) so the demo
+ * shows the numbers an operator actually sees: prompt caching carries most of
+ * the input, output is a few hundred tokens, and a long prompt takes ~12 s.
+ * The billed rates are that request's own price revision.
+ */
+export const REAL = {
+  input: 197_111,
+  cached: 196_096,
+  textInput: 1_015,
+  output: 587,
+  reasoning: 1,
+  total: 197_698,
+  ttft: 6_494,
+  duration: 11_850,
+  attemptTtfb: 6_465,
+  attempt: 11_821,
+  requestBytes: 1_024_312,
+  responseBytes: 46_294,
+  cost: 0.002382,
+  failedDuration: 9_982,
+  rateInput: 0.3,
+  rateCached: 0.007,
+  rateOutput: 1.2,
+} as const;
+
+/** Microdollar-rounded dollars, the shape the usage API returns. */
+export function realUsd(tokens: number, ratePerMtok: number) {
+  return ((tokens * ratePerMtok) / 1_000_000).toFixed(6);
+}
+
 function buildRequests(now: number, variant: ShareState["data"]): RequestSummary[] {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const start = Math.max(midnight, now - 6 * HOUR);
@@ -708,7 +740,8 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
     // the upstream 429 for the failure chain and records the rewrite code.
     const httpStatus = failed ? 503 : limited ? 503 : 200;
     const outcome = failed ? "upstream_error" : limited ? "upstream_error" : "success";
-    const totalTokens = failed ? null : 480 + index * 73;
+    // 197,698 tokens at 92% cache is the median shape, not a round demo number.
+    const totalTokens = failed ? null : REAL.input + REAL.output + index;
     return {
       event_id: fixtureId("event", index),
       request_id: fixtureId("request", index),
@@ -747,10 +780,23 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
           : null,
       reasoning_effort: index % 3 === 0 ? "high" : null,
       attempt_count: failed ? 3 : limited ? 2 : 1,
-      ttft_ms: failed ? null : 120 + index * 9,
-      duration_ms: failed ? 2100 : 620 + index * 41,
+      // Magnitudes come from production medians over 137k successful gateway
+      // requests: ~139k input tokens (92% cache hits), 354 output, 10.8 s wall
+      // clock, 6.6 s to first byte.
+      ttft_ms: failed ? null : REAL.ttft + (index % 5) * 900,
+      duration_ms: failed ? REAL.failedDuration : REAL.duration + (index % 7) * 1_500,
       total_tokens: totalTokens,
-      cost_usd: totalTokens === null ? null : Number((totalTokens * 0.000004).toFixed(6)),
+      cost_usd:
+        totalTokens === null
+          ? null
+          : Number(
+              (
+                (REAL.textInput * REAL.rateInput +
+                  REAL.cached * REAL.rateCached +
+                  REAL.output * REAL.rateOutput) /
+                1_000_000
+              ).toFixed(6),
+            ),
     };
   });
 }

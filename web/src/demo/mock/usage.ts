@@ -1,5 +1,6 @@
 import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
 import type { RequestDetail, RequestSummary } from "../../features/requests/api";
+import { REAL, realUsd } from "./fixtures";
 import { fixtureId } from "./state";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
@@ -230,30 +231,31 @@ export function sources(rows: RequestSummary[]): UsageSource[] {
 }
 
 /**
- * One consistent success sample. The token split, the totals, the money and
- * the timings are all derived from these numbers, so the drawer can never show
- * a total that contradicts its own parts.
+ * The demo's success sample mirrors one real production request (see REAL in
+ * fixtures.ts): 197k prompt tokens of which 196k are cache hits, 587 output
+ * tokens, 11.8 s wall clock. Nothing here is rounded to a demo-friendly number.
  */
-const DEMO_TOKENS = { input: 256, cached: 176, output: 416 } as const;
-const DEMO_TIMING = { ttfb: 85, ttft: 120, attempt: 648, total: 812 } as const;
+const DEMO_TOKENS = { input: REAL.input, cached: REAL.cached, output: REAL.output } as const;
+const DEMO_TIMING = {
+  ttfb: REAL.attemptTtfb,
+  ttft: REAL.ttft,
+  attempt: REAL.attempt,
+  total: REAL.duration,
+} as const;
 
-// USD per million tokens: a cheap cached read and a pricier output rate.
-const DEMO_RATES = { input: 0.15, cached: 0.075, output: 0.6 } as const;
+const DEMO_COST_PARTS = {
+  inputText: realUsd(REAL.textInput, REAL.rateInput),
+  cached: realUsd(REAL.cached, REAL.rateCached),
+  output: realUsd(REAL.output - REAL.reasoning, REAL.rateOutput),
+  reasoning: realUsd(REAL.reasoning, REAL.rateOutput),
+} as const;
 
-/** Microdollar-rounded decimal dollars, the shape the API returns. */
-function usd(tokens: number, ratePerMtok: number) {
-  return ((tokens * ratePerMtok) / 1_000_000).toFixed(6);
-}
-
-const DEMO_COST = {
-  inputText: usd(DEMO_TOKENS.input - DEMO_TOKENS.cached, DEMO_RATES.input),
-  cached: usd(DEMO_TOKENS.cached, DEMO_RATES.cached),
-  output: usd(DEMO_TOKENS.output, DEMO_RATES.output),
-  get total() {
-    const sum = Number(this.inputText) + Number(this.cached) + Number(this.output);
-    return Number(sum.toFixed(6));
-  },
-};
+/** Sum of the billed parts, so the total can never disagree with them. */
+const DEMO_COST_TOTAL: number = Number(
+  Object.values(DEMO_COST_PARTS)
+    .reduce((acc, part) => acc + Number(part), 0)
+    .toFixed(6),
+);
 
 export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
@@ -262,11 +264,11 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     ...row,
     input_tokens: succeeded ? DEMO_TOKENS.input : null,
     // Cached input is part of input, so the text share is the remainder.
-    text_input_tokens: succeeded ? DEMO_TOKENS.input - DEMO_TOKENS.cached : null,
+    text_input_tokens: succeeded ? REAL.textInput : null,
     cached_input_tokens: succeeded ? DEMO_TOKENS.cached : null,
     output_tokens: succeeded ? DEMO_TOKENS.output : null,
-    text_output_tokens: succeeded ? DEMO_TOKENS.output : null,
-    reasoning_tokens: null,
+    text_output_tokens: succeeded ? DEMO_TOKENS.output - REAL.reasoning : null,
+    reasoning_tokens: succeeded ? REAL.reasoning : null,
     // The attempt starts after the request enters the gateway, so it can never
     // outlast the request itself. The request also ends at the last byte.
     attempt_ttfb_ms: succeeded ? DEMO_TIMING.ttfb : null,
@@ -276,21 +278,21 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     ttft_ms: succeeded ? DEMO_TIMING.ttft : null,
     duration_ms: succeeded ? DEMO_TIMING.total : null,
     total_tokens: succeeded ? DEMO_TOKENS.input + DEMO_TOKENS.output : null,
-    cost_usd: succeeded ? DEMO_COST.total : null,
-    request_bytes: succeeded ? 2_048 : 512,
-    response_bytes: succeeded ? 38_400 : 640,
-    request_bytes_downstream: succeeded ? 2_048 : 512,
-    request_bytes_decoded: compressed ? 6_144 : succeeded ? 2_048 : 512,
-    request_bytes_upstream: succeeded ? 2_048 : 512,
-    request_content_encoding_downstream: compressed ? "gzip" : "identity",
-    request_content_encoding_upstream: compressed ? "gzip" : "identity",
-    request_compression_algorithm: compressed ? "gzip" : "identity",
-    request_compression_mode: compressed ? "passthrough" : "identity",
-    request_compression_level: null,
+    cost_usd: succeeded ? DEMO_COST_TOTAL : null,
+    request_bytes: succeeded ? REAL.requestBytes : 512,
+    response_bytes: succeeded ? REAL.responseBytes : 640,
+    request_bytes_downstream: succeeded ? REAL.requestBytes : 512,
+    request_bytes_decoded: succeeded ? REAL.requestBytes : 512,
+    request_bytes_upstream: succeeded ? REAL.requestBytes : 512,
+    request_content_encoding_downstream: "identity",
+    request_content_encoding_upstream: "identity",
+    request_compression_algorithm: compressed ? "zstd" : "identity",
+    request_compression_mode: compressed ? "recompressed" : "identity",
+    request_compression_level: compressed ? "best" : null,
     request_body_rewritten: false,
-    response_bytes_upstream: succeeded ? 38_400 : 640,
-    response_bytes_decoded: compressed ? 91_520 : succeeded ? 38_400 : 640,
-    response_bytes_downstream: succeeded ? 38_400 : 640,
+    response_bytes_upstream: succeeded ? REAL.responseBytes : 640,
+    response_bytes_decoded: succeeded ? REAL.responseBytes : 640,
+    response_bytes_downstream: succeeded ? REAL.responseBytes : 640,
     response_content_encoding_upstream: compressed ? "gzip" : "identity",
     response_content_encoding_downstream: compressed ? "gzip" : "identity",
     response_compression_mode: compressed ? "passthrough" : "identity",
@@ -307,11 +309,11 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     upstream_error_message: row.upstream_error_message ?? null,
     cost_parts: succeeded
       ? {
-          input_text: { tokens: DEMO_TOKENS.input - DEMO_TOKENS.cached, usd: DEMO_COST.inputText },
-          cached_input: { tokens: DEMO_TOKENS.cached, usd: DEMO_COST.cached },
+          input_text: { tokens: REAL.textInput, usd: DEMO_COST_PARTS.inputText },
+          cached_input: { tokens: DEMO_TOKENS.cached, usd: DEMO_COST_PARTS.cached },
           cache_write: { tokens: 0, usd: "0.000000" },
-          output_text: { tokens: DEMO_TOKENS.output, usd: DEMO_COST.output },
-          reasoning: { tokens: 0, usd: "0.000000" },
+          output_text: { tokens: DEMO_TOKENS.output - REAL.reasoning, usd: DEMO_COST_PARTS.output },
+          reasoning: { tokens: REAL.reasoning, usd: DEMO_COST_PARTS.reasoning },
           audio_input: { tokens: 0, usd: "0.000000" },
           audio_output: { tokens: 0, usd: "0.000000" },
           image_input: { tokens: 0, usd: "0.000000" },
