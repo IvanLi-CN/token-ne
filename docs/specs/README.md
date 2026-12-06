@@ -38,12 +38,12 @@
 |feature-switches|active|已实现类型化控件、实验性生命周期与生图门禁迁移；真实 PostgreSQL 迁移验证与实验性分区截图待补|`feature-switches/SPEC.md`|-|功能配置中心、功能生命周期、类型化控件、生图门禁与开发阶段开关删除|
 |usage-analytics|active|已实现迁移、成本去减法、历史导入与 /stats 分析页；真实数据库回填待验证|`usage-analytics/SPEC.md`|-|token 维度独立存储、成本去减法、参考项目历史迁移与独立分析页|
 |proxy-subscription|active|已实现控制面、三种格式导入、订阅刷新、全局计划任务与 UI；真实 XP/Xray/Compose 端到端验证待部署环境|`proxy-subscription/SPEC.md`|-|XP 三种格式导入、订阅计划刷新、延迟端口分配、XHTTP/XMUX 与系统 → 代理|
-|realtime-dashboard|active|未开始；需求契约已落|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界|
+|realtime-dashboard|active|基础实时页与长列表虚拟化已部分实现；亲和快照与详情页待实现|`realtime-dashboard/SPEC.md`|-|单 SSE 通道、core 活跃快照、工作集、完整实时面板、时效与降级边界|
 |image-generation|active|核心、控制面与 Web 已实现；`00022` 迁移与 e2e 已通过 CI，`00031` 迁移待验证；`images.generate` 门禁已实现，真实上游生图待实机验证|`image-generation/SPEC.md`|-|OpenAI Images API 与 Responses image tool、图像 token 维度与价格列、生图功能门禁|
 |hub-companion|active|已实现控制面、Web 与 userscript；真实 HUB Spike 待验证|`hub-companion/SPEC.md`|-|可选 userscript 浏览器伴生客户端：HUB 市场检索、Key 生命周期、上游快捷创建；System API Key 与上游 source|
 |http-compression|active|core、控制面与 Web 已实现；DB 集成测试待 CI|`http-compression/SPEC.md`|-|按上游请求压缩、上游响应解码、上下游字节与算法观测|
 |protocol-conversion|active|核心、控制面与 Web 已实现；实机验证待办|`protocol-conversion/SPEC.md`|-|OpenAI Responses 与 Chat Completions 双向转换、候选分组、工具结果媒体外提与用量归因|
-|conversation-affinity|active|已实现存储、core 路由/缓存、内部协议与 Live 控制；部署验证待办|`conversation-affinity/SPEC.md`|-|控制面持久化绑定、core 缓存、两级亲和、确定性排序与 Live 单会话人工控制|
+|conversation-affinity|active|基础亲和链路已实现；详情深链、scoped 记录与 Live 亲和可见性待实现|`conversation-affinity/SPEC.md`|-|控制面持久化绑定、core 缓存、两级亲和、确定性排序与 Live 单会话人工控制|
 |price-timeline|active|控制面与 Web 已实现，core 无需变更；重算按 job 级游标|`price-timeline/SPEC.md`|-|每个模型与上游覆盖的价格区段时间轴、事件时点计价与异步历史费用重算|
 |core-usage-pipeline|active|未开始；需求契约已落|`core-usage-pipeline/SPEC.md`|-|记账挂载先于流量、配置拉取兜底、`spool.attached` 可观测性与启动时序|
 |cores-management|active|已实现；本地验证通过，视觉证据待确认|`cores-management/SPEC.md`|-|Cores 管理页信息架构、版本/实例合并列表、部署摘要与详情页|

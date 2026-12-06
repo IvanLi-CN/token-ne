@@ -3,7 +3,6 @@ import { failure, json, notFound, type Route } from "./transport-http";
 
 interface DemoAffinityDetail {
   downstream_key_id: string;
-  prompt_cache_key_fingerprint: string;
   epoch: number;
   fallback: {
     upstream_id: string;
@@ -47,10 +46,7 @@ function affinityMutationPath(path: string) {
 
 function affinityIdentity(path: string) {
   const downstream = path.split("/")[2] ?? "demo-downstream";
-  return {
-    downstream_key_id: downstream,
-    prompt_cache_key_fingerprint: `fp-${downstream.slice(-4)}-${affinityPrompt(path).slice(-8)}`,
-  };
+  return { downstream_key_id: downstream };
 }
 
 function affinityBinding(
@@ -76,7 +72,8 @@ function affinityBinding(
 /**
  * Every demo conversation gets a deterministic affinity shape so the drawer
  * exercises manual fallback, automatic exact, multi-model bindings and a fresh
- * conversation without making the list itself noisy.
+ * conversation without making the list itself noisy. A fresh conversation
+ * resolves to an empty snapshot, matching the management API.
  */
 function defaultAffinityDetail(state: DemoState, path: string): DemoAffinityDetail | null {
   const prompt = affinityPrompt(path);
@@ -85,9 +82,12 @@ function defaultAffinityDetail(state: DemoState, path: string): DemoAffinityDeta
   if (upstreams.length === 0 || models.length === 0) return null;
   const suffix = Number(prompt.match(/(\d+)$/)?.[1] ?? prompt.length);
   const variant = ((suffix % 4) + 4) % 4;
-  if (variant === 3) return null;
-  const target = upstreams[(Math.max(suffix, 1) - 1) % upstreams.length];
   const identity = affinityIdentity(path);
+  // The affinity key addresses the conversation, so a conversation with no
+  // binding yet reads as epoch 0 with no fallback and no bindings rather than
+  // as a missing resource.
+  if (variant === 3) return { ...identity, epoch: 0, fallback: null, bindings: [] };
+  const target = upstreams[(Math.max(suffix, 1) - 1) % upstreams.length];
   const epoch = 3 + (suffix % 5);
   if (variant === 0) {
     return {

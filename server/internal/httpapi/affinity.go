@@ -9,6 +9,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/usage"
 )
 
 func registerAffinity(m *http.ServeMux, a *API) {
@@ -49,7 +50,13 @@ func (a *API) affinityBefore(w http.ResponseWriter, r *http.Request, key, prompt
 func affinityPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	key := r.PathValue("downstream_key_id")
 	prompt := strings.TrimSpace(r.PathValue("prompt_cache_key"))
-	if reach := len([]rune(prompt)); reach < 1 || reach > 256 || strings.ContainsRune(prompt, 0) {
+	// The affinity contracts normalise the key before lookup instead of
+	// refusing it, so an overlong URL segment addresses the same row the data
+	// plane would have written. An empty or NUL-bearing value has no row to
+	// address.
+	if normalized := usage.NormalizePromptCacheKey(&prompt); normalized != nil {
+		prompt = *normalized
+	} else {
 		fail(w, r, 422, "validation_failed", "invalid prompt cache key", detail("prompt_cache_key", "must contain 1 to 256 characters without NUL"))
 		return "", "", false
 	}
@@ -57,20 +64,18 @@ func affinityPath(w http.ResponseWriter, r *http.Request) (string, string, bool)
 }
 
 type affinityBindingView struct {
-	DownstreamKeyID           string                  `json:"downstream_key_id"`
-	PromptCacheKeyFingerprint string                  `json:"prompt_cache_key_fingerprint"`
-	Epoch                     int64                   `json:"epoch"`
-	Fallback                  *store.AffinityFallback `json:"fallback"`
-	Bindings                  []store.AffinityBinding `json:"bindings"`
+	DownstreamKeyID string                  `json:"downstream_key_id"`
+	Epoch           int64                   `json:"epoch"`
+	Fallback        *store.AffinityFallback `json:"fallback"`
+	Bindings        []store.AffinityBinding `json:"bindings"`
 }
 
 func affinityView(v store.AffinityDetail) affinityBindingView {
 	return affinityBindingView{
-		DownstreamKeyID:           v.Key.DownstreamKeyID,
-		PromptCacheKeyFingerprint: store.AffinityFingerprint(v.Key.DownstreamKeyID, v.Key.PromptCacheKey),
-		Epoch:                     v.Epoch,
-		Fallback:                  v.Fallback,
-		Bindings:                  v.Bindings,
+		DownstreamKeyID: v.Key.DownstreamKeyID,
+		Epoch:           v.Epoch,
+		Fallback:        v.Fallback,
+		Bindings:        v.Bindings,
 	}
 }
 

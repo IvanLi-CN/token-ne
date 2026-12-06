@@ -256,10 +256,13 @@ func (h *Hub) buildRecords(ctx context.Context, p RecordsParams) (any, error) {
 }
 
 type Conversation struct {
-	Key               string                 `json:"key"`
-	DownstreamKeyID   *string                `json:"downstream_key_id"`
-	PromptCacheKey    *string                `json:"prompt_cache_key"`
-	Models            []string               `json:"models"`
+	Key             string   `json:"key"`
+	DownstreamKeyID *string  `json:"downstream_key_id"`
+	PromptCacheKey  *string  `json:"prompt_cache_key"`
+	Models          []string `json:"models"`
+	// Affinity is null when this tick's snapshot could not be built and [] when
+	// the conversation carries no model affinity information.
+	Affinity          []ConversationAffinity `json:"affinity"`
 	Requests          int64                  `json:"requests"`
 	SuccessRequests   int64                  `json:"success_requests"`
 	FailureRequests   int64                  `json:"failure_requests"`
@@ -282,6 +285,7 @@ type SparklinePoint struct {
 }
 
 type ConversationsPayload struct {
+	CapturedAt    time.Time      `json:"captured_at"`
 	Conversations []Conversation `json:"conversations"`
 	HasMore       bool           `json:"has_more"`
 }
@@ -293,6 +297,7 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	if err != nil {
 		return nil, err
 	}
+	snap := h.affinitySnapshotFor(ctx, now)
 	buckets := 5
 	start := now.Truncate(time.Minute).Add(-time.Duration(buckets-1) * time.Minute)
 	aggs := map[string]*conversationAgg{}
@@ -384,8 +389,15 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 		if recent == nil {
 			recent = []store.RequestSummary{}
 		}
+		affinity := []ConversationAffinity{}
+		if snap == nil {
+			affinity = nil
+		} else if entries, ok := snap.byConversation[a.key]; ok {
+			affinity = entries
+		}
 		list = append(list, Conversation{
 			Key: a.key, DownstreamKeyID: a.downstream, PromptCacheKey: a.prompt, Models: models,
+			Affinity: affinity,
 			Requests: a.requests, SuccessRequests: a.success, FailureRequests: a.failure,
 			TotalTokens: a.total, InputTokens: a.input, CachedInputTokens: a.cached,
 			CacheWriteTokens: a.write, OutputTokens: a.output, ReasoningTokens: a.reasoning,
@@ -411,7 +423,11 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 			return list[i].LastAt.After(list[j].LastAt)
 		}
 	})
-	out := ConversationsPayload{Conversations: list, HasMore: len(list) > p.Limit}
+	captured := h.affinityCapturedAt(now)
+	if snap != nil {
+		captured = snap.capturedAt
+	}
+	out := ConversationsPayload{CapturedAt: captured, Conversations: list, HasMore: len(list) > p.Limit}
 	if len(list) > p.Limit {
 		out.Conversations = list[:p.Limit]
 	}

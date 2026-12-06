@@ -181,19 +181,25 @@ type UpstreamWindows struct {
 }
 
 type UpstreamCard struct {
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Enabled       bool            `json:"enabled"`
-	EgressProxyID *string         `json:"egress_proxy_id"`
-	RuntimeState  *string         `json:"runtime_state"`
-	BoundModels   int             `json:"bound_models"`
-	Windows       UpstreamWindows `json:"windows"`
-	LastError     *string         `json:"last_error"`
-	LastTest      *ProbeView      `json:"last_test"`
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Enabled       bool    `json:"enabled"`
+	EgressProxyID *string `json:"egress_proxy_id"`
+	RuntimeState  *string `json:"runtime_state"`
+	BoundModels   int     `json:"bound_models"`
+	// AffinityConversations and AffinityModels come from the same tick's
+	// working-set snapshot. Both stay null when that snapshot is unavailable:
+	// the card shows unknown instead of zero.
+	AffinityConversations *int            `json:"affinity_conversations"`
+	AffinityModels        []string        `json:"affinity_models"`
+	Windows               UpstreamWindows `json:"windows"`
+	LastError             *string         `json:"last_error"`
+	LastTest              *ProbeView      `json:"last_test"`
 }
 
 type UpstreamsPayload struct {
-	Upstreams []UpstreamCard `json:"upstreams"`
+	CapturedAt time.Time      `json:"captured_at"`
+	Upstreams  []UpstreamCard `json:"upstreams"`
 }
 
 // maxUpstreams bounds the working-set upstream view.
@@ -201,6 +207,8 @@ const maxUpstreams = 200
 
 func (h *Hub) buildUpstreams(ctx context.Context) (any, error) {
 	now := h.now()
+	snap := h.affinitySnapshotFor(ctx, now)
+	counts := snap.upstreamCounts()
 	upstreams, err := h.q.Upstreams(ctx)
 	if err != nil {
 		return nil, err
@@ -235,9 +243,25 @@ func (h *Hub) buildUpstreams(ctx context.Context) (any, error) {
 		if u.EgressProxyID != nil {
 			state = runtime[*u.EgressProxyID]
 		}
+		var affinityConversations *int
+		var affinityModels []string
+		if snap != nil {
+			count := 0
+			affinityModels = []string{}
+			if c := counts[u.ID]; c != nil {
+				count = c.conversations
+				affinityModels = make([]string, 0, len(c.models))
+				for model := range c.models {
+					affinityModels = append(affinityModels, model)
+				}
+				sort.Strings(affinityModels)
+			}
+			affinityConversations = &count
+		}
 		out.Upstreams = append(out.Upstreams, UpstreamCard{
 			ID: u.ID, Name: u.Name, Enabled: u.Enabled, EgressProxyID: u.EgressProxyID,
 			RuntimeState: state, BoundModels: bound,
+			AffinityConversations: affinityConversations, AffinityModels: affinityModels,
 			Windows: UpstreamWindows{
 				M5: UpstreamWindow{Requests: stat.M5Requests, Success: stat.M5Success, Failure: stat.M5Failure},
 				H1: UpstreamWindow{Requests: stat.H1Requests, Success: stat.H1Success, Failure: stat.H1Failure},
@@ -249,6 +273,11 @@ func (h *Hub) buildUpstreams(ctx context.Context) (any, error) {
 			break
 		}
 	}
+	captured := h.affinityCapturedAt(now)
+	if snap != nil {
+		captured = snap.capturedAt
+	}
+	out.CapturedAt = captured
 	return out, nil
 }
 

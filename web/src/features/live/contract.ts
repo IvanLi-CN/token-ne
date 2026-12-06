@@ -225,11 +225,34 @@ export interface LiveConversation {
   last_at?: string;
   recent?: LiveRecord[];
   sparkline?: Array<{ bucket: string; requests: number }>;
+  /** Per-model effective affinity target. `null` means the snapshot could not
+   * be built; `[]` means the conversation carries no affinity key. */
+  affinity?: ConversationAffinity[] | null;
 }
 
 export interface LiveConversationsPayload {
   conversations: LiveConversation[];
   has_more: boolean;
+  /** Hub tick that produced every affinity summary in this frame. */
+  captured_at?: string | null;
+}
+
+export interface ConversationAffinitySwitch {
+  from_upstream_id?: string | null;
+  from_upstream_name?: string | null;
+  to_upstream_id?: string | null;
+  to_upstream_name?: string | null;
+  reason: "temporary_failover" | "fault_failover";
+}
+
+/** One model's effective affinity target inside a live conversation. */
+export interface ConversationAffinity {
+  model: string;
+  effective_upstream_id?: string | null;
+  effective_upstream_name?: string | null;
+  source: "exact" | "manual_seed" | "fallback" | "fresh";
+  generation?: number | null;
+  switch?: ConversationAffinitySwitch | null;
 }
 
 export interface LiveModelMetric {
@@ -356,10 +379,16 @@ export interface LiveUpstreamCard {
   windows: { m5: LiveUpstreamWindow; h1: LiveUpstreamWindow };
   last_error?: string | null;
   last_test?: { ok: boolean; at?: string | null; error_class?: string | null } | null;
+  /** Conversations in the 5-minute working set whose effective target is this
+   * upstream for at least one model. One conversation may count for several. */
+  affinity_conversations?: number | null;
+  /** Deduplicated models of those conversations. */
+  affinity_models?: string[] | null;
 }
 
 export interface LiveUpstreamsPayload {
   upstreams: LiveUpstreamCard[];
+  captured_at?: string | null;
 }
 
 export interface LiveSpool {
