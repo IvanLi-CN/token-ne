@@ -933,3 +933,94 @@ async fn image_models_are_hidden_until_the_image_feature_is_enabled() {
         assert_eq!(ids.contains(&"text-embedding-3-small"), enabled);
     }
 }
+
+// Browser BYOK clients cannot send Authorization on a preflight. The data plane
+// must answer OPTIONS before authentication and attach the CORS header to both
+// success and error responses, while leaving management and internal routes
+// same-origin.
+#[tokio::test]
+async fn browser_cors_covers_the_downstream_entry_only() {
+    let app = router(ServerState::new(configured(), "control".into()));
+    let preflight = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/v1/chat/completions")
+                .header("origin", "https://web.example")
+                .header("access-control-request-method", "POST")
+                .header(
+                    "access-control-request-headers",
+                    "authorization, content-type, x-stainless-lang",
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+    assert_eq!(preflight.headers()["access-control-allow-origin"], "*");
+    assert_eq!(
+        preflight.headers()["access-control-allow-methods"],
+        "GET, POST, OPTIONS"
+    );
+    assert_eq!(
+        preflight.headers()["access-control-allow-headers"],
+        "authorization, content-type, x-stainless-lang"
+    );
+    assert_eq!(preflight.headers()["access-control-max-age"], "600");
+
+    let unauthorized = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions")
+                .header("origin", "https://web.example")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"model":"gpt-5","messages":[]}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(unauthorized.headers()["access-control-allow-origin"], "*");
+    assert!(
+        unauthorized
+            .headers()
+            .contains_key("access-control-expose-headers")
+    );
+
+    let catalog = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/models")
+                .header("origin", "https://web.example")
+                .header("authorization", "Bearer test-key")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(catalog.status(), StatusCode::OK);
+    assert_eq!(catalog.headers()["access-control-allow-origin"], "*");
+
+    let internal = app
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/internal/v1/config")
+                .header("origin", "https://web.example")
+                .header("authorization", "Bearer control")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !internal
+            .headers()
+            .contains_key("access-control-allow-origin")
+    );
+}
