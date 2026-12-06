@@ -22,6 +22,14 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点只执行一次上游尝试，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
 
+### 浏览器跨域（CORS）
+
+`/v1` 与 `/v1/*` 支持浏览器 BYOK 客户端跨域调用。下游认证只接受 `Authorization: Bearer`，不读取 Cookie，因此 CORS 固定使用 `Access-Control-Allow-Origin: *`，不启用 credentials：
+
+- `OPTIONS` 预检在认证前返回 `204`；`Access-Control-Allow-Methods` 为 `GET, POST, OPTIONS`，`Access-Control-Allow-Headers` 回显浏览器请求的头（没有请求头时至少允许 `authorization, content-type`），预检结果缓存 600 秒。
+- 普通响应，包括 `401`、`403`、`429` 等错误，同样带 `Access-Control-Allow-Origin: *`；`Access-Control-Expose-Headers` 暴露 `x-request-id`、`Retry-After` 和 `x-token-ne-*` 诊断头。
+- 不校验 `Origin` 白名单：下游 Key 是唯一凭证，允许任意网页携带自己的 Key 调用；管理 API `/api/*` 与内部 `/internal/*` 不开放跨域，管理员会话和同源写校验保持不变。
+
 ## 管理 API
 
 管理 API 默认使用会话 Cookie，Cookie 写请求校验 `Origin` 与 `Sec-Fetch-Site`。系统模块提供 scoped `System API Key`：脚本或自动化以 Bearer 直接调用指定的管理端点，Bearer 请求跳过同源校验；系统 API Key 管理端点仍只接受管理员会话 Cookie。路径和操作：
