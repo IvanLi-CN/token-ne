@@ -672,6 +672,12 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
         <Metric label="尝试" hue="--series-5">
           {displayNumber(row.attempt_count)}
         </Metric>
+        <Metric label="缓存命中率" hue="--series-2">
+          {cacheHitLabel(row.input_tokens, row.cached_input_tokens)}
+        </Metric>
+        <Metric label="输出速率" hue="--series-4">
+          {throughputLabel(row.output_tokens, row.duration_ms)}
+        </Metric>
       </dl>
       <div className="request-detail-flow">
         <TimePhases row={row} />
@@ -743,13 +749,9 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
             ) : null}
           </div>
           <dl className="request-detail-facts request-detail-facts-inline">
-            <Fact label="缓存命中率">
-              <b>{cacheHitLabel(row.input_tokens, row.cached_input_tokens)}</b>
-            </Fact>
             <Fact label="缓存节省">
               <b>{cacheSavingLabel(row)}</b>
             </Fact>
-            <Fact label="输出速率">{throughputLabel(row.output_tokens, row.duration_ms)}</Fact>
           </dl>
         </Section>
       </div>

@@ -202,7 +202,7 @@
    group reads as one system rather than eight equal labels. */
 .request-detail-readout {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(15, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
   padding: 10px 12px 4px;
@@ -210,11 +210,14 @@
 
 /* Three primaries at full weight, five supporting cells a third of the size:
    the group reads as one answer with evidence under it, not eight tiles. */
-/* Three primaries and three supporting cells share one row: six columns, so the
-   band never wraps and leaves a half-empty second line. */
-.request-detail-metric.is-primary,
+/* Three primaries take the top row between them; five supporting facts take the
+   shorter row under it, which is the same 15-column sum. */
+.request-detail-metric.is-primary {
+  grid-column: span 5;
+}
+
 .request-detail-metric:not(.is-primary) {
-  grid-column: span 2;
+  grid-column: span 3;
 }
 
 .request-detail-metric {
@@ -263,17 +266,6 @@
 .request-detail-metric.is-primary .request-detail-metric-value {
   font-size: 26px;
   letter-spacing: -0.02em;
-}
-
-@media (width < 1024px) {
-  /* Five supporting cells no longer fit a single row beside the primaries. */
-  .request-detail-metric.is-primary {
-    grid-column: span 5;
-  }
-
-  .request-detail-metric:not(.is-primary) {
-    grid-column: span 5;
-  }
 }
 
 @media (width < 720px) {
