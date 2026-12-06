@@ -48,4 +48,4 @@
 |core-usage-pipeline|active|未开始；需求契约已落|`core-usage-pipeline/SPEC.md`|-|记账挂载先于流量、配置拉取兜底、`spool.attached` 可观测性与启动时序|
 |cores-management|active|已实现；本地验证通过，视觉证据待确认|`cores-management/SPEC.md`|-|Cores 管理页信息架构、版本/实例合并列表、部署摘要与详情页|
 |model-attribution-correction|active|已实现；本地检查通过，PostgreSQL 集成测试待 CI|`model-attribution-correction/SPEC.md`|-|历史用量记录的系统模型归属更正、单表 JSONB 审计与整批撤销|
-|request-detail|active|已实现；单元/集成测试与构建通过，待真实环境验证|`request-detail/SPEC.md`|-|请求详情深链、上游错误 code/type/message 持久化与抽屉展示|
+|request-detail|active|部分实现；REQ-RD-001/003/006/007 已落地，002/004/005 部分，008–012 待实现|`request-detail/SPEC.md`|-|请求详情深链、上游错误 code/type/message 持久化与抽屉展示|

@@ -7358,6 +7358,7 @@ components:
               description: 写回下游的响应体线上字节；兼容别名，等于 response_bytes_downstream。
             status_rewritten_from:
               type: [integer, "null"]
+              description: 真实上游 HTTP 状态；仅在与 http_status 不同时记录，覆盖改写规则与 401/403、编码/协议、1xx/3xx 映射为 502 的本地合成状态；传输类失败（连接、DNS、TLS、首字节/空闲超时）与本地错误/中止时为 null，即使已收到上游响应头。
             price_source:
               type: [string, "null"]
             price_source_id:
