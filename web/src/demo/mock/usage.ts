@@ -229,6 +229,32 @@ export function sources(rows: RequestSummary[]): UsageSource[] {
   return [...groups.values()].sort((left, right) => right.requests - left.requests);
 }
 
+/**
+ * One consistent success sample. The token split, the totals, the money and
+ * the timings are all derived from these numbers, so the drawer can never show
+ * a total that contradicts its own parts.
+ */
+const DEMO_TOKENS = { input: 256, cached: 176, output: 416 } as const;
+const DEMO_TIMING = { ttfb: 85, ttft: 120, attempt: 648, total: 812 } as const;
+
+// USD per million tokens: a cheap cached read and a pricier output rate.
+const DEMO_RATES = { input: 0.15, cached: 0.075, output: 0.6 } as const;
+
+/** Microdollar-rounded decimal dollars, the shape the API returns. */
+function usd(tokens: number, ratePerMtok: number) {
+  return ((tokens * ratePerMtok) / 1_000_000).toFixed(6);
+}
+
+const DEMO_COST = {
+  inputText: usd(DEMO_TOKENS.input - DEMO_TOKENS.cached, DEMO_RATES.input),
+  cached: usd(DEMO_TOKENS.cached, DEMO_RATES.cached),
+  output: usd(DEMO_TOKENS.output, DEMO_RATES.output),
+  get total() {
+    const sum = Number(this.inputText) + Number(this.cached) + Number(this.output);
+    return Number(sum.toFixed(6));
+  },
+};
+
 export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
   const compressed = succeeded && row.upstream_id === fixtureId("upstream", 0);
