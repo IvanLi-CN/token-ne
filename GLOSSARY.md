@@ -621,7 +621,7 @@ _Avoid_: Archive, soft delete, deactivate
 _Avoid_: Archive, delete, soft delete
 
 **Immutable price history** (不可变价格历史):
-由 **Price revision**、**Price timeline**、**Price timeline version** 和 **Price segment** 组成的只追加、不可删除集合；**Price profile** 的当前覆盖缓存不属于该历史。
+由 **Price revision**、**Price timeline**、**Price timeline version** 和 **Price segment** 组成的只追加、不可删除集合；**Price ledger scope** 的当前价格缓存（`models.billing` 与 `billing_revision_id`）不属于该历史。
 _Avoid_: Price version history, price cache, editable history
 
 ### 请求观测

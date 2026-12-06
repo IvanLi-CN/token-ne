@@ -59,7 +59,7 @@
 - A manual refresh MUST open the confirmation surface directly and MUST NOT create a passive reminder.
 - A manual refresh with no snapshot change MUST report `已是最新` without creating a version or opening an empty confirmation surface.
 - The reminder MUST persist until the user applies at least one selected price update or explicitly dismisses the snapshot. Dismissal MUST mark the snapshot reviewed without deleting it or changing prices.
-- When the snapshot differs only in non-candidate models, the system MUST NOT create a reminder; the version may still be stored.
+- When the snapshot differs only in non-candidate scopes, the system MUST NOT create a reminder; the version may still be stored.
 - Inputs: new snapshot, previous local snapshot, current candidate set, user action.
 - Outputs: a visible reminder, a reviewed snapshot, or no reminder.
 
@@ -81,7 +81,7 @@
 - Applying an equal price MUST be a no-op for that scope.
 - Every apply and dismissal MUST write an audit fact; an effective apply MUST follow the existing recalculation behavior.
 - Inputs: snapshot ID, selected ledger scope IDs, approval baseline (revision, timeline version, mapping identity).
-- Outputs: applied revisions and segments, or a structured stale-baseline rejection; unselected models unchanged.
+- Outputs: applied revisions and segments, or a structured stale-baseline rejection; unselected scopes unchanged and the models bound to them keep their current prices.
 
 ### REQ-PSN-007 — 隔离边界
 
@@ -127,7 +127,7 @@
 
 - Method: Web and HTTP tests for candidate filtering, default selection, deselection, apply, and stale baselines.
 - covers: `REQ-PSN-005`, `REQ-PSN-006`
-- Pass condition: only synced, installed global models with price changes are listed; locked, missing, ambiguous, unchanged, and upstream-override rows are excluded; all candidates are selected by default; deselected models keep current prices; an apply creates revisions and segments at the application instant; a stale baseline rejects the whole batch; no automatic apply path exists.
+- Pass condition: only synced, mapped ledger scopes whose bound global model is installed and not archived and whose price changed are listed; a shared ledger appears once with its bound-model count; locked, missing, ambiguous, unchanged, and upstream-override scopes are excluded; all candidates are selected by default; deselected scopes and their bound models keep current prices; an apply creates revisions and segments at the application instant; a stale baseline, including a changed source mapping, rejects the whole batch; no automatic apply path exists.
 
 ### VER-PSN-005
 

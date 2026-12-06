@@ -5,12 +5,12 @@
 ## Context and Scope
 
 - Context: 控制面的可管理实体长期用 `DELETE` 直接移除行，误删后配置、绑定和审计上下文不可恢复；代理实体又持有凭据、端口和订阅身份，不能靠“重建”保证归因。价格修订和时间轴是重算与计费的不可变事实，却仍以 `on delete cascade` 暴露误删风险。
-- In scope: `upstreams`、`models`、`downstream_api_keys`、`model_route_rules`、`upstream_models`、`admin_users` 的归档与恢复；`egress_proxies`、`proxy_subscriptions` 的退役；所有实体的永久删除边界；上游回收站 API 与 UI；live 读取过滤；价格历史不可删；删除审计；运维保留期。
+- In scope: `upstreams`、`models`、`downstream_api_keys`、`model_route_rules`、`upstream_models`、`admin_users`、`price_ledgers` 的归档与恢复；`egress_proxies`、`proxy_subscriptions` 的退役；所有实体的永久删除边界；上游回收站 API 与 UI；live 读取过滤；价格历史不可删；删除审计；运维保留期。
 - Out of scope: 自动过期 purge、批量恢复/purge、代理实体的 restore、价格历史 purge、把 `Disable` 当删除、改变路由/计费/亲和的业务规则、跨实体级联 purge。
 
 ## Terms and Interfaces
 
-- **Archive**（归档）：可恢复移除；保留实体、配置和引用，live 读取忽略它。可归档实体为 `upstreams`、`models`、`downstream_api_keys`、`model_route_rules`、`upstream_models`、`admin_users`。
+- **Archive**（归档）：可恢复移除；保留实体、配置和引用，live 读取忽略它。可归档实体为 `upstreams`、`models`、`downstream_api_keys`、`model_route_rules`、`upstream_models`、`admin_users`、`price_ledgers`。`price_ledgers` 的归档 MUST NOT 提供 purge/硬删路径；归档台账 MUST 排除在模型绑定、报价与编辑选择之外，但仍 MUST 可被事件时点解析与全量重算读取。
 - **Retire**（退役）：不可恢复移除；保留实体和历史归因，live 读取忽略它，只能 **Purge**。可退役实体为 `egress_proxies`、`proxy_subscriptions`。
 - **Purge**（永久删除）：物理删除已归档/已退役实体；检查外部引用，删除实体自有子表；不可恢复。
 - **Restore**（恢复）：只清除 **Archive** 状态；不适用于 **Retire**。
@@ -51,7 +51,8 @@
 - Purge MUST 只允许手动触发；MUST NOT 自动过期。
 - Purge MUST 只作用于已 Archive 或已 Retire 的实体；对活跃实体 MUST 返回 `409`。
 - Purge MUST 检查外部引用并返回 `409`，`details` MUST 列出每个 blocker；MUST NOT 静默级联外部引用。
-- Purge MUST 删除实体自有子表：key → affinity epochs/fallbacks/bindings；subscription → 其 egress nodes；upstream → bindings/catalog/policies/sync runs 和 automatic affinity；model → affinity bindings；admin → system keys/OIDC identities/auth flows。admin purge 前 MUST 把 `auth_settings.updated_by` 置空或阻止。model purge MUST 保留并释放 `model_price_ledger_bindings` 的生效区间（写 `released_at`，不删除行），供事件时点台账解析与审计使用。
+- Purge MUST 删除实体自有子表：key → affinity epochs/fallbacks/bindings；subscription → 其 egress nodes；upstream → bindings/catalog/policies/sync runs 和 automatic affinity；model → affinity bindings；admin → system keys/OIDC identities/auth flows。admin purge 前 MUST 把 `auth_settings.updated_by` 置空或阻止。model purge MUST 保留并释放 `model_price_ledger_bindings` 的生效区间（写 `released_at`，不删除行），供事件时点台账解析与审计使用。`price_ledgers` MUST NOT 提供 purge 路径。
+- Model Archive MUST 保留当前绑定与 `models.price_ledger_id`（归档不是删除，不写 `released_at`）；只有 model Purge 释放绑定。Model Restore 时若绑定台账已归档，MUST 新建并绑定一个未归档台账（带未定价空洞）并写审计，MUST NOT 绑定到归档台账。`price_ledgers` 的归档以“无未归档绑定模型”为条件，归档模型不阻塞。
 - `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`model_price_ledger_bindings`、`usage_events`、`audit_events`、`price_source_sync_marks` MUST NOT 随实体 Purge。
 - Inputs: 永久删除请求、实体状态、外部引用。
 - Outputs: 删除结果、自有子表计数、审计事实、blocker 列表。

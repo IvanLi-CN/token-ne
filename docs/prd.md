@@ -154,7 +154,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 | 价格源映射 | 台账作用域到受控价格源行的显式映射；只用于报价与源价填入，不是运行时计价外键。 |
 | 价格报价 | 由受控第三方源标准化得到、带来源和匹配方式的候选价格；应用前需要审核。 |
 | 价格修订 | 一条不可变的计价快照；由有效时间轴编辑创建，可被价格区段引用并由后续报价应用复用；用量事件记录当时使用的它；改价不直接改写历史费用，费用重算由异步任务执行。 |
-| 价格时间轴 | 全局默认或上游覆盖的有序生效区段；区段把半开时间映射到一条价格修订。 |
+| 价格时间轴 | 一个价格台账作用域（`(ledger_id, upstream_id|null)`）的有序生效区段；区段把半开时间映射到一条价格修订。 |
 | 价格区段 | 左闭右开 `[valid_from, valid_to)` 的生效区间，引用一条价格修订；同一时间轴内区段不重叠，允许未定价空洞。 |
 | 计费归属模型 | 用于选择价格时间轴的模型；`resolved_model` 非空时只认它，否则使用 `requested_model`。 |
 | 费用重算 | 按价格时间轴异步重写指定模型与时间范围内 `usage_events.cost_usd` 和 `price_revision_id` 的过程。 |
@@ -511,7 +511,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-21 第三方价格获取与快捷同步
 
-> 报价目标、匹配方式（`upstream_exact`/`model_exact`/`normalized`/`none`）、按作用域价格源映射与锁粒度见 [`specs/price-ledger-binding/SPEC.md`](specs/price-ledger-binding/SPEC.md)；本节中按模型生成报价、名称匹配与归一化（`normalized` 归一化步骤）、`price_profile_locked` 与 profile 级锁定的描述由该 spec 取代。
+> 报价目标、匹配方式（仅 `explicit`）、按作用域价格源映射与锁粒度见 [`specs/price-ledger-binding/SPEC.md`](specs/price-ledger-binding/SPEC.md)；本节中按模型生成报价、`upstream_exact`/`model_exact`/`normalized` 名称匹配与归一化步骤、`price_profile_locked` 与 profile 级锁定的描述由该 spec 取代。
 
 - 用户可见入口由 FR-32 的远程价格快照手动批准流程承担；本节以下报价匹配、基线校验与时间轴写入规则作为内部契约。
 - 价格更新只允许受控来源：内置价目表按发布期构建；远程价格快照只允许固定的 models.dev 源，不允许管理员直接填写任意 URL。

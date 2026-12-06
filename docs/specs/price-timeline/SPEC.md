@@ -24,8 +24,8 @@
 
 ### REQ-PTL-001
 
-- The system MUST maintain one price timeline per `(model_id, upstream_id|null)` price profile.
-- A **Price segment** MUST be half-open `[valid_from, valid_to)`, reference exactly one `price_revision` whose billing/tiers are immutable (lock is profile metadata), and MUST NOT overlap another segment of the same timeline.
+- The system MUST maintain one price timeline per `(ledger_id, upstream_id|null)` ledger scope.
+- A **Price segment** MUST be half-open `[valid_from, valid_to)`, reference exactly one `price_revision` whose billing/tiers are immutable (lock is ledger-level metadata), and MUST NOT overlap another segment of the same timeline.
 - Segment gaps MUST be allowed. An event is in an **Unpriced gap** only when the effective profile has no covering segment: a covering upstream override wins, otherwise the global timeline applies, and only a global-timeline gap or a covering segment with a missing required rate yields `cost_usd = null`, never `0`.
 - The last segment MAY have `valid_to = null`; the period before the first segment MUST NOT be extrapolated.
 - Future segments MUST be allowed and MUST NOT affect the current price until their `valid_from`.
@@ -65,7 +65,7 @@
 
 - Recalculation MUST run asynchronously from a persistent queue with one running child job globally; all other child jobs MUST queue.
 - A manual request MUST create one **Recalculation batch**. The default scope MUST create one child job per selected model over its current binding interval; the selector MUST support one model, multiple models, and all models, and `all_models` MUST snapshot the current model list at creation.
-- An explicit `重算全部历史（含改绑前）` request MUST capture every binding interval of each selected model and fan out one child job per `(model, ledger interval)`, so events before the current `binding_effective_at` are repriced under the ledger that was in effect at their `occurred_at`; it MUST require the ledger-binding confirmation and write audit, and MUST NOT reprice events under a ledger they do not resolve to.
+- An explicit `重算全部历史（含改绑前）` request MUST capture every binding interval of each selected model and fan out one child job per `(model, ledger interval)`, so events before the current `binding_effective_at` are repriced under the ledger that was in effect at their `occurred_at`; it MUST require the ledger-binding confirmation and write audit, and MUST NOT reprice events under a ledger they do not resolve to. Events still marked `ledger_unresolved` are selected only after an audited binding backfill gives them a covering interval; until then they stay `null` and MUST NOT be repriced under the current ledger.
 - A child job MUST carry model, half-open time range, force flag, the target ledger's **Pricing version**, the captured binding interval, status, and per-segment results.
 - Unknown model IDs MUST return `422`; a selected model with no gateway usage completes with zero scanned/updated counts; a model deleted after batch creation is marked `superseded`.
 - Automatic batches MUST be enqueued after any effective timeline change: global price save, upstream override create/update/remove, quote application, insert/remove/drag, and price edit. Lock-only changes, quote fetch, feature switches, and model creation MUST NOT enqueue.
@@ -75,7 +75,7 @@
 - Recalculation MUST NOT be one transaction. It MUST process bounded event batches with short transactions, advance a job-level cursor, and record scanned/updated/skipped/unknown counts on both the job and each recalculation segment result.
 - A failure MUST NOT roll back completed event batches; the job is marked `failed`, completed segment rows keep their counters, and retry resumes from a reset cursor.
 - A newer target-ledger **Pricing version** MUST supersede a queued or running child at the next batch boundary only when a newly enqueued job covers that child's captured binding interval; a child whose captured binding interval is not covered MUST continue. A superseded job is marked `superseded` and completed segment results are preserved.
-- Automatic child jobs for the same model and overlapping or adjacent ranges MAY be coalesced while pending; manual child jobs MUST NOT be coalesced.
+- Automatic child jobs MAY be coalesced while pending only when they share the same captured `ledger_id` and binding interval and have overlapping or adjacent ranges; manual child jobs MUST NOT be coalesced.
 - Cancelling a batch MUST cancel pending children; a running child MUST stop at the next event-batch boundary.
 - Inputs: model selection, range, force flag, target ledger pricing version, captured binding interval.
 - Outputs: batches, child jobs, per-segment results, and updated usage costs.
@@ -172,13 +172,13 @@
 
 - Method: recalculation integration tests covering the single-worker queue, batch and child creation, single/multiple/all model selection, skipped reasons, revision comparison, gap and force behavior, per-segment results, retry, cancellation, restart, and supersession.
 - covers: `REQ-PTL-004`
-- Pass condition: only one child job runs at a time; a multi-model request creates one child per model under one batch; `all_models` snapshots the model list; unknown IDs return `422`; no-usage completes with zero counts and deleted models are superseded; only revision or cost mismatches are updated; a gap preserves the stored cost unless `force`; completed segments survive failure; a newer pricing version marks the job `superseded` while completed segment results remain; a cancelled batch stops pending children and lets the running child finish its current event batch.
+- Pass condition: only one child job runs at a time; a multi-model request creates one child per model under one batch; `all_models` snapshots the model list; unknown IDs return `422`; no-usage completes with zero counts and deleted models are superseded; only revision or cost mismatches are updated; a gap preserves the stored cost unless `force`; completed segments survive failure; a newer pricing version supersedes a pending child only when a newly enqueued job covers its captured binding interval, and an uncovered child continues; full history fans out one child per historical binding interval; a child skips events that resolve to another ledger; coalesced children share one captured ledger and interval; a cancelled batch stops pending children and lets the running child finish its current event batch.
 
 ### VER-PTL-005
 
 - Method: HTTP contract tests for model and price responses, current segment selection, gap state, next change, pricing version, and pointer-cache behavior.
 - covers: `REQ-PTL-005`
-- Pass condition: `billing` is the segment covering now; a gap returns unknown billing with `pricing_gap=true`; `next_change_at` is the next segment start; `pricing_version` and `segment_count` are present; changing a compatibility pointer does not change event-time pricing.
+- Pass condition: `billing` is the segment covering now; a gap returns unknown billing with `pricing_gap=true`; `next_change_at` is the next segment start; `pricing_version` equals the bound ledger's counter and `segment_count` equals that ledger's global-scope segment count (override counts reported separately); changing a compatibility pointer does not change event-time pricing.
 
 ### VER-PTL-006
 
