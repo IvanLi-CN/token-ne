@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -188,6 +189,16 @@ func TestConversationAffinityIntegration(t *testing.T) {
 	detail, e := s.AffinityDetail(ctx, keyID, "conv")
 	if e != nil || detail.Epoch != cleared.Epoch+1 || detail.Fallback != nil || len(detail.Bindings) != 0 {
 		t.Fatalf("reset detail: %+v %v", detail, e)
+	}
+	// A conversation that has never been observed still resolves: the affinity
+	// key addresses it, so the deep link reads epoch 0 with no bindings instead
+	// of a 404.
+	unseen, e := s.AffinityDetail(ctx, keyID, "conv-never-observed")
+	if e != nil || unseen.Epoch != 0 || unseen.Fallback != nil || len(unseen.Bindings) != 0 {
+		t.Fatalf("unobserved detail: %+v %v", unseen, e)
+	}
+	if _, e := s.AffinityDetail(ctx, uuid.NewString(), "conv"); !errors.Is(e, ErrNotFound) {
+		t.Fatalf("unknown key id = %v, want ErrNotFound", e)
 	}
 	if _, e := s.Pool.Exec(ctx, `insert into conversation_affinity_epochs(downstream_key_id,prompt_cache_key) values($1,'conv-fresh')`, keyID); e != nil {
 		t.Fatal(e)
