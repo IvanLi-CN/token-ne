@@ -56,7 +56,7 @@ export const demoSubscriptionId = "demo-scene-subscription-1";
 export const demoEgressId = "demo-scene-egress-1";
 
 export const scenes: Record<SceneId, SceneDefinition> = {
-  overview: { label: "总览", path: "/", summary: "用量、趋势与核心状态" },
+  overview: { label: "总览", path: "/", summary: "用量、趋势与最近请求" },
   live: { label: "实时", path: "/live", summary: "实时通道、在途请求与运行态" },
   requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
   models: { label: "模型", path: "/system/models", summary: "系统模型清单与启停" },

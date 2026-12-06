@@ -67,3 +67,13 @@ export function deploymentTone(state: string) {
   if (state === "rolled_back") return "warning";
   return "neutral";
 }
+
+/**
+ * Versions actually serving traffic, newest first: an instance must hold a
+ * positive weight to count, so a warming or fully drained replica never shows.
+ */
+export function activeVersions(instances: Instance[]) {
+  return [...new Set(instances.filter((row) => row.weight > 0).map((row) => row.version))].sort(
+    compareVersionsDesc,
+  );
+}

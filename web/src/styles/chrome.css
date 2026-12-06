@@ -248,6 +248,12 @@
 .system-footer > span:first-child {
   margin-right: auto;
 }
+.version-badge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-variant-numeric: tabular-nums;
+}
 .logout-error,
 .field-error {
   color: var(--error);
