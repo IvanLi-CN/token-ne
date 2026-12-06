@@ -563,20 +563,22 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
         <Metric label="费用" hue="--series-3" primary>
           {displayUSD(row.cost_usd)}
         </Metric>
-        <Metric label="请求体" hue="--series-1">
-          {requestBytes}
-        </Metric>
-        <Metric label="响应体" hue="--series-1">
-          {responseBytes}
+        <Metric label="请求体 / 响应体" hue="--series-1">
+          {requestBytes} / {responseBytes}
         </Metric>
         <Metric label="尝试" hue="--series-5">
           {displayNumber(row.attempt_count)}
         </Metric>
       </dl>
-      <TimePhases row={row} />
+      <div className="request-detail-flow">
+        <TimePhases row={row} />
+        <Section title="请求与响应" className="request-detail-transfer-section">
+          <TransferCard row={row} />
+        </Section>
+      </div>
       <div className="request-detail-body">
         <Section title="请求与路由">
-          <dl className="request-detail-facts">
+          <dl className="request-detail-facts is-split">
             <Fact label="端点">
               <code>{value(row.endpoint)}</code>
             </Fact>
@@ -595,7 +597,7 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
           </dl>
         </Section>
         <Section title="上游与会话亲和">
-          <dl className="request-detail-facts">
+          <dl className="request-detail-facts is-split">
             <Fact label="请求模型">{row.requested_model}</Fact>
             <Fact label="解析后模型">{row.resolved_model}</Fact>
             <Fact label="上游模型">{row.upstream_model}</Fact>
@@ -648,9 +650,6 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
           </dl>
         </Section>
       </div>
-      <Section title="请求与响应" className="request-detail-transfer-section">
-        <TransferCard row={row} />
-      </Section>
     </>
   );
 }

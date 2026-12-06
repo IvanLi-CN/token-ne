@@ -68,8 +68,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 24px;
-  padding: 12px 0;
+  gap: 8px 24px;
+  padding: 8px 0;
 }
 
 .request-detail-conclusion-lead {
@@ -202,26 +202,23 @@
    group reads as one system rather than eight equal labels. */
 .request-detail-readout {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
-  padding: 12px;
+  padding: 10px 12px 4px;
 }
 
 /* Three primaries at full weight, five supporting cells a third of the size:
    the group reads as one answer with evidence under it, not eight tiles. */
-.request-detail-metric.is-primary {
-  grid-column: span 3;
-}
-
-/* Three primaries fill the row; the supporting cells sit in a tighter band
-   under them at a third of the visual weight. */
+/* Three primaries and three supporting cells share one row: six columns, so the
+   band never wraps and leaves a half-empty second line. */
+.request-detail-metric.is-primary,
 .request-detail-metric:not(.is-primary) {
-  grid-column: span 3;
+  grid-column: span 2;
 }
 
 .request-detail-metric {
-  padding: 12px 14px;
+  padding: 10px 14px;
   border-radius: 10px;
 }
 
@@ -264,8 +261,8 @@
 }
 
 .request-detail-metric.is-primary .request-detail-metric-value {
-  font-size: 30px;
-  letter-spacing: -0.03em;
+  font-size: 26px;
+  letter-spacing: -0.02em;
 }
 
 @media (width < 1024px) {
@@ -304,32 +301,54 @@
 
 /* Four detail groups in one row: a label/value pair is short, so a wide
    two-column card would leave most of its width empty. */
+/* Two fact blocks side by side, the usage pair across both, the transfer pair
+   across both. Every cell is filled: the previous four-column grid left two
+   entire columns empty beside the two fact blocks. */
 .request-detail-body {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px 24px;
-  padding: 12px 0 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 32px;
+  padding: 8px 0 0;
 }
 
-@media (width < 1200px) {
+@media (width < 1024px) {
   .request-detail-body {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 .request-detail-section h3 {
-  margin: 0 0 4px;
-  padding-top: 12px;
+  margin: 0 0 2px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-quiet);
   font-size: 12px;
   font-weight: 600;
+}
+
+/* The time axis and the byte exchange answer the two halves of "why was this
+   slow and expensive", so they share one row instead of each spending a full
+   one: the axis is a single bar and the cards are a single line of facts. */
+/* A time axis needs the full width to be readable — its phases are the widths.
+   The transfer cards sit under it in the same band, since both answer "why was
+   this slow and expensive". */
+.request-detail-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 0;
+  padding-bottom: 4px;
+}
+
+@media (width < 1024px) {
+  .request-detail-flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* The request as one time axis. Three phases whose widths are the latencies,
    because "was the wait before or after the upstream spoke" is the question a
    slow request raises, and two numbers do not answer it. */
 .request-detail-phases {
-  padding: 10px 12px 0;
+  padding: 8px 12px 0;
 }
 
 .request-detail-phases-bar {
@@ -378,6 +397,21 @@
   font-size: 12px;
 }
 
+/* Inside the shared row the axis is a block with its own heading, matching the
+   transfer section beside it. */
+.request-detail-flow .request-detail-phases {
+  padding: 8px 0 0;
+  border-bottom: 0;
+}
+
+.request-detail-flow .request-detail-phases h3 {
+  margin: 0 0 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-quiet);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .request-detail-phases-legend b {
   color: var(--fg);
   font-size: 13px;
@@ -406,7 +440,7 @@
 /* Request and response are one exchange, so they share a section as two facing
    columns: what went up, what came back, and what compression did to each. */
 .request-detail-transfer-section {
-  padding-top: 12px;
+  padding-top: 8px;
 }
 
 .request-detail-transfer {
@@ -461,8 +495,8 @@
 
 .request-detail-transfer-meta {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  column-gap: 10px;
+  grid-template-columns: 72px minmax(0, 1fr) 72px minmax(0, 1fr);
+  column-gap: 10px 18px;
   margin: 0;
 }
 
@@ -482,9 +516,16 @@
 
 .request-detail-facts {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: 80px minmax(0, 1fr);
   column-gap: 12px;
   margin: 0;
+}
+
+/* Each detail block is a half-width card, so its pairs read two-up: one column
+   of label/value per half, which is the density a 1550px drawer can carry. */
+.request-detail-facts.is-split {
+  grid-template-columns: 80px minmax(0, 1fr) 80px minmax(0, 1fr);
+  column-gap: 12px 28px;
 }
 
 .request-detail-facts-grid {
@@ -496,7 +537,7 @@
 }
 
 .request-detail-fact dt {
-  padding: 3px 0;
+  padding: 2px 0;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
@@ -505,7 +546,7 @@
 .request-detail-fact dd {
   min-width: 0;
   margin: 0;
-  padding: 3px 0;
+  padding: 2px 0;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: break-word;
@@ -610,10 +651,19 @@
   text-align: right;
 }
 
-/* The three consequences of the split, inline under the legend. */
+/* The three consequences of the split, three across so the row fills the width
+   instead of stacking in the left half under a half-width legend. */
 .request-detail-facts-inline {
-  grid-template-columns: 88px minmax(0, 1fr);
-  margin-top: 12px;
+  grid-template-columns: repeat(3, auto minmax(0, 1fr));
+  column-gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-quiet);
+}
+
+/* Each consequence reads as one phrase: label then value, groups far apart. */
+.request-detail-facts-inline .request-detail-fact dd {
+  margin-right: 32px;
 }
 
 .request-detail-link {

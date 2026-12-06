@@ -24,7 +24,8 @@ test("drawer fills the viewport and keeps the five sections in order", async ({ 
   expect(box).not.toBeNull();
   // min(1600px, 100vw - 64px) at 1440 is 1376.
   expect(Math.round(box!.width)).toBe(1376);
-  // Five sections, fixed order: 结论条 / 失败链 / 关键指标 / 明细 / 传输.
+  // Fixed order: conclusion, failure chain, readout, the flow band (time axis +
+  // exchange), then the detail groups. A missing section fails the order check.
   // A section missing from the DOM would silently pass a "exists" check, so
   // compare document order instead.
   const order = await drawer.evaluate((node) => {
@@ -32,8 +33,8 @@ test("drawer fills the viewport and keeps the five sections in order", async ({ 
       ".request-detail-conclusion",
       ".request-detail-chain",
       ".request-detail-readout",
+      ".request-detail-flow",
       ".request-detail-body",
-      ".request-detail-transfer-section",
     ];
     const found = wanted.map((selector) => node.querySelector(selector));
     if (found.some((el) => el === null)) return found.map((el) => el !== null);
@@ -58,14 +59,14 @@ test("no value is clipped and the longest fixture wraps instead of truncating", 
   expect(clipped).toEqual([]);
 });
 
-test("detail hides four-up bounds and the transport grid", async ({ page }) => {
+test("detail blocks and the transfer cards use their documented columns", async ({ page }) => {
   const drawer = await openDrawer(page, 1440, 900);
   const body = await drawer
     .locator(".request-detail-body")
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  // Four detail groups in one row at desktop width; the usage section spans the
-  // full width because both proportions must share a scale to be comparable.
-  expect(body).toBe(4);
+  // Two fact blocks share the row; the usage section spans both because its two
+  // proportions must share a scale to be comparable.
+  expect(body).toBe(2);
 
   const transfer = await drawer
     .locator(".request-detail-transfer")
@@ -83,14 +84,14 @@ test("detail hides four-up bounds and the transport grid", async ({ page }) => {
   expect(metricSize).toBeGreaterThan(factSize);
 });
 
-test("the drawer is full-width and single-column below 1024", async ({ page }) => {
+test("the drawer is full-width and stacks detail below 1024", async ({ page }) => {
   const drawer = await openDrawer(page, 1000, 900);
   const box = await drawer.boundingBox();
   expect(Math.round(box!.width)).toBe(1000);
   const body = await drawer
     .locator(".request-detail-body")
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  expect(body).toBe(2);
+  expect(body).toBe(1);
 });
 
 test("a narrow viewport stacks everything and may scroll", async ({ page }) => {
