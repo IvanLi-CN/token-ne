@@ -115,6 +115,9 @@ pub struct UsageEvent {
     /// local mappings. Bounded like other codes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewritten_code: Option<String>,
+    /// Reasoning effort requested by the client; absent when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
 }
 
 impl UsageEvent {
@@ -189,6 +192,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
             .as_deref()
             .map(|s| bounded(s, 1024)),
         rewritten_code: f.rewritten_code.as_deref().map(|s| bounded(s, 128)),
+        reasoning_effort: f.reasoning_effort.as_deref().map(|s| bounded(s, 64)),
         attempt_count: f.attempts,
         request_bytes: f.request_bytes as u64,
         request_bytes_downstream: Some(f.request_bytes as u64),

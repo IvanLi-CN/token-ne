@@ -7,7 +7,7 @@
 - 新主题，Lifecycle 为 `active`。
 - 新字段为可空列，旧 Core 与历史行保持 `null`；下游错误契约不变。
 - v1 摄入协议忽略未知字段，新 Core 向旧 API 发送新字段不会导致摄入失败。
-- 2026-12 布局锁定：请求详情固定为结论条 / 失败链 / 关键指标 / 明细 / 传输五段（`REQ-RD-010`，尚未实现）；思考等级 `reasoning_effort` 已列入规范，尚未实现（`REQ-RD-012`）。
+- 2026-12 布局锁定：请求详情固定为结论条 / 失败链 / 关键指标 / 明细 / 传输五段（`REQ-RD-010`，已实现）；思考等级 `reasoning_effort` 已随迁移 `00037` 落地（`REQ-RD-012`）。
 - 2026-12 规范扩展：改写路径采集 **Upstream error detail** 并新增可空 `rewritten_code`（`REQ-RD-008`/`REQ-RD-009`，已实现，迁移 `00036`）；历史行保持 `null`，下游错误契约不变。
 
 ## Replacements / Background

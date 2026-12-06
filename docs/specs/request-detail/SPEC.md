@@ -217,6 +217,8 @@
 
 ## Visual Evidence
 
+![请求详情抽屉：失败因果链、关键指标与两栏明细（1440×900）](./assets/detail-drawer-desktop.png)
+![请求详情抽屉：窄屏全屏单列（390×844）](./assets/detail-drawer-mobile.png)
 ![请求筛选支持搜索与多选](./assets/request-filters-multiselect.png)
 ![请求列表分页器支持每页 1000 条与虚拟滚动](./assets/request-page-size-1000.png)
 ![请求列表批量操作悬浮面板](./assets/request-batch-action-bar.png)

@@ -77,6 +77,7 @@ fn facts() -> ForwardingFacts {
         status: Some(200),
         status_rewritten_from: None,
         rewritten_code: None,
+        reasoning_effort: None,
         request_bytes: 0,
         request_bytes_decoded: None,
         request_bytes_upstream: None,
@@ -386,4 +387,18 @@ fn assemble_omits_rewrite_code_without_a_rewrite() {
     facts.status = Some(200);
     let event = assemble(&facts, "instance");
     assert_eq!(event.rewritten_code, None);
+}
+
+#[test]
+fn assemble_records_reasoning_effort() {
+    let mut facts = facts();
+    facts.reasoning_effort = Some("h".repeat(120));
+    let event = assemble(&facts, "instance");
+    assert_eq!(event.reasoning_effort.as_ref().unwrap().chars().count(), 64);
+}
+
+#[test]
+fn assemble_omits_reasoning_effort_when_absent() {
+    let event = assemble(&facts(), "instance");
+    assert_eq!(event.reasoning_effort, None);
 }

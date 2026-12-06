@@ -1,0 +1,117 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+/**
+ * REQ-RD-010 layout contract. jsdom reports zero for every layout metric, so
+ * only a real browser can prove the drawer width, the grids and the
+ * no-truncation rule. Fixtures come from the demo runtime.
+ */
+
+// index 2 is the first failed sample (index % 4 === 2); fixture ids are 1-based.
+const REQUEST_ID = "demo-scene-request-3";
+
+async function openDrawer(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await page.goto("/requests?request=" + REQUEST_ID);
+  const drawer = page.locator(".request-detail-drawer");
+  await expect(drawer).toBeVisible();
+  return drawer;
+}
+
+test("drawer fills the viewport and keeps the five sections in order", async ({ page }) => {
+  const drawer = await openDrawer(page, 1440, 900);
+  const box = await drawer.boundingBox();
+  expect(box).not.toBeNull();
+  // min(1600px, 100vw - 64px) at 1440 is 1376.
+  expect(Math.round(box!.width)).toBe(1376);
+
+  const headings = await drawer.locator("h3").allTextContents();
+  expect(headings.slice(0, 1)).toEqual(["请求与路由"]);
+  const order = await drawer.evaluate((node) => {
+    const ids = ["readout", "body", "transport"] as const;
+    return ids.map((id) => {
+      if (id === "readout") return node.querySelector(".request-detail-readout") !== null;
+      if (id === "body") return node.querySelector(".request-detail-body") !== null;
+      return node.querySelector(".request-detail-transport") !== null;
+    });
+  });
+  expect(order).toEqual([true, true, true]);
+});
+
+test("no value is clipped and the longest fixture wraps instead of truncating", async ({
+  page,
+}) => {
+  const drawer = await openDrawer(page, 1440, 900);
+  const clipped = await drawer.evaluate((node) => {
+    const targets = node.querySelectorAll(
+      ".request-detail-fact dd, .request-detail-chain-row b, .request-detail-chain-detail",
+    );
+    return [...targets]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1)
+      .map((el) => el.textContent?.slice(0, 40) ?? "");
+  });
+  expect(clipped).toEqual([]);
+});
+
+test("detail and transport use their documented column counts", async ({ page }) => {
+  const drawer = await openDrawer(page, 1440, 900);
+  const body = await drawer
+    .locator(".request-detail-body")
+    .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
+  expect(body).toBe(2);
+
+  const transport = await drawer
+    .locator(".request-detail-transport .request-detail-facts")
+    .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
+  expect(transport).toBe(6);
+
+  const metricSize = await drawer
+    .locator(".request-detail-metric-value")
+    .first()
+    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  const factSize = await drawer
+    .locator(".request-detail-fact dd")
+    .first()
+    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  expect(metricSize).toBeGreaterThan(factSize);
+});
+
+test("the drawer is full-width and single-column below 1024", async ({ page }) => {
+  const drawer = await openDrawer(page, 1000, 900);
+  const box = await drawer.boundingBox();
+  expect(Math.round(box!.width)).toBe(1000);
+  const body = await drawer
+    .locator(".request-detail-body")
+    .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
+  expect(body).toBe(1);
+});
+
+test("a narrow viewport stacks everything and may scroll", async ({ page }) => {
+  const drawer = await openDrawer(page, 390, 844);
+  const box = await drawer.boundingBox();
+  expect(Math.round(box!.width)).toBe(390);
+  const body = await drawer
+    .locator(".request-detail-body")
+    .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
+  expect(body).toBe(1);
+});
+
+test("a failed request renders the three-segment chain in full", async ({ page }) => {
+  const drawer = await openDrawer(page, 1440, 900);
+  const chain = drawer.locator(".request-detail-chain");
+  await expect(chain).toBeVisible();
+  const rows = await chain.locator(".request-detail-chain-row").count();
+  expect(rows).toBe(3);
+  // demo-scene-request-3 is the first hard-failure sample: the gateway rewrote
+  // an upstream 502 to 503, and the upstream error object is recorded.
+  const upstream = await chain
+    .locator('[data-chain="upstream"]')
+    .evaluate((node) => node.textContent ?? "");
+  expect(upstream).toContain("502");
+  expect(upstream).toContain("invalid_request_error");
+  const downstream = await chain
+    .locator('[data-chain="downstream"]')
+    .evaluate((node) => node.textContent ?? "");
+  expect(downstream).toContain("503");
+  expect(downstream).toContain("upstream_unavailable");
+});

@@ -1,15 +1,18 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import { CloseButton, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { type RequestDetail, requestsApi } from "./api";
-import { compressionRows, hasCompressionFacts } from "./compression";
-import { egressLabel, isRollupBucket, RequestStatus, requestCountLabel } from "./presentation";
+import { compressionRows } from "./compression";
+import { egressLabel, isRollupBucket, requestCountLabel } from "./presentation";
 
-// Local text for gateway error classes. Upstream messages are displayed
-// separately as untrusted provider text and never drive local copy.
+/**
+ * Local copy for gateway error classes. Upstream messages are shown separately
+ * as untrusted provider text and never drive local copy.
+ */
 const errorSummaries: Record<string, string> = {
   connect_error: "无法连接上游。",
   dns_error: "上游 DNS 查询失败。",
@@ -24,82 +27,237 @@ const errorSummaries: Record<string, string> = {
   aborted: "请求已中止。",
   unknown: "转发失败，原因未分类。",
 };
+
+/**
+ * Failures that never received an upstream HTTP response. Their downstream
+ * status is synthesized locally, so showing it as the upstream status would
+ * invent the first segment of the chain.
+ */
+const noUpstreamResponse: Record<string, true> = {
+  connect_error: true,
+  dns_error: true,
+  tls_error: true,
+  first_byte_timeout: true,
+  idle_timeout: true,
+  local_validation_error: true,
+  aborted: true,
+};
+
+const NOT_RECORDED = "未记录";
+
 function errorSummary(code?: string | null) {
   return code && Object.hasOwn(errorSummaries, code) ? errorSummaries[code] : "—";
 }
-function Details({
+
+function value(children: ReactNode) {
+  return children == null || children === "" ? "—" : children;
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="request-detail-fact">
+      <dt>{label}</dt>
+      <dd>{value(children)}</dd>
+    </div>
+  );
+}
+
+function Section({
   title,
-  rows,
   children,
+  className,
 }: {
   title: string;
-  rows: [string, ReactNode][];
-  children?: ReactNode;
+  children: ReactNode;
+  className?: string;
 }) {
   return (
-    <section className="border-t border-[var(--border-quiet)] pt-4 first:border-t-0 first:pt-0">
-      <h3 className="mb-3 font-semibold">{title}</h3>
-      <dl className="grid grid-cols-2 gap-4">
-        {rows.map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <dt className="muted text-xs">{label}</dt>
-            <dd className="mt-1 break-all tabular-nums">{value ?? "—"}</dd>
-          </div>
-        ))}
-      </dl>
+    <section
+      className={className ? `request-detail-section ${className}` : "request-detail-section"}
+    >
+      <h3>{title}</h3>
       {children}
     </section>
   );
 }
 
-function hasUpstreamError(row: RequestDetail) {
-  return Boolean(
-    row.upstream_error_code ||
-      row.upstream_error_type ||
-      row.upstream_error_message ||
-      row.status_rewritten_from != null,
+function Metric({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="request-detail-metric">
+      <div className="request-detail-metric-label">{label}</div>
+      <div className="request-detail-metric-value">{value(children)}</div>
+    </div>
   );
 }
 
-function requestRows(row: RequestDetail, rollup: boolean): [string, ReactNode][] {
-  const entry = (label: string, value: ReactNode): [string, ReactNode] => [label, value];
-  const rows: [string, ReactNode][] = [
-    entry("时间", displayTime(row.occurred_at)),
-    entry("状态", <RequestStatus key="status" row={row} />),
-  ];
-  if (!rollup) {
-    rows.push(entry("端点", row.endpoint), entry("尝试次数", row.attempt_count));
-  }
-  rows.push(
-    entry("请求数", requestCountLabel(row)),
-    entry("请求模型", row.requested_model),
-    entry("解析后模型", row.resolved_model),
-    entry("上游模型", row.upstream_model),
-    entry("上游标识", row.upstream_id),
+/**
+ * The failure chain renders one row per segment: what the upstream said, how
+ * the gateway classified the failure, and what the client finally received.
+ * A segment without data says 未记录 instead of inventing a value.
+ */
+function FailureChain({ row }: { row: RequestDetail }) {
+  const silent = row.error_class ? noUpstreamResponse[row.error_class] === true : false;
+  const upstreamStatus = row.status_rewritten_from ?? (silent ? null : (row.http_status ?? null));
+  return (
+    <section className="request-detail-chain" aria-label="失败因果链">
+      <div className="request-detail-chain-row" data-chain="upstream">
+        <span className="request-detail-chain-hop">上游</span>
+        <b>{upstreamStatus == null ? NOT_RECORDED : upstreamStatus}</b>
+        <span className="request-detail-chain-detail">
+          {row.upstream_error_code || row.upstream_error_type ? (
+            <>
+              <code>{value(row.upstream_error_code)}</code>
+              {row.upstream_error_type ? <code>{row.upstream_error_type}</code> : null}
+            </>
+          ) : (
+            <span className="muted">{NOT_RECORDED}</span>
+          )}
+        </span>
+      </div>
+      <div className="request-detail-chain-row" data-chain="gateway">
+        <span className="request-detail-chain-hop">网关</span>
+        <b>{value(row.error_class)}</b>
+        <span className="request-detail-chain-detail">
+          <span>{errorSummary(row.error_class)}</span>
+          {row.error_code ? <code>{row.error_code}</code> : null}
+          {row.error_message ? <span className="muted">{row.error_message}</span> : null}
+        </span>
+      </div>
+      <div className="request-detail-chain-row" data-chain="downstream">
+        <span className="request-detail-chain-hop">下游</span>
+        <b>{value(row.http_status)}</b>
+        <span className="request-detail-chain-detail">
+          {row.rewritten_code ? <code>{row.rewritten_code}</code> : null}
+        </span>
+      </div>
+      {row.upstream_error_message ? (
+        <p className="request-detail-upstream-message">
+          <span className="muted">上游原文（可能包含敏感内容）</span>
+          {row.upstream_error_message}
+        </p>
+      ) : null}
+    </section>
   );
-  if (!rollup) {
-    rows.push(
-      entry("出站方式", egressLabel(row)),
-      entry("请求模式", row.stream == null ? "—" : row.stream ? "流式" : "非流式"),
+}
+
+function compactRows(row: RequestDetail): [string, ReactNode][] {
+  return [
+    ["时间", displayTime(row.occurred_at)],
+    ["来源", row.source ?? "—"],
+    ["请求数", requestCountLabel(row)],
+    ["模型", value(row.resolved_model ?? row.requested_model)],
+    ["总 Token", displayNumber(row.total_tokens)],
+    ["费用", displayMoney(row.cost_usd)],
+  ];
+}
+
+function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
+  if (rollup) {
+    return (
+      <div className="request-detail-body">
+        <Section title="小时汇总桶">
+          <dl className="request-detail-facts">
+            {compactRows(row).map(([label, content]) => (
+              <Fact key={label} label={label}>
+                {content}
+              </Fact>
+            ))}
+          </dl>
+        </Section>
+      </div>
     );
   }
-  return rows;
+  const failed = row.outcome !== "success";
+  const firstByte = displayMs(row.attempt_ttfb_ms ?? row.upstream_ttfb_ms);
+  const requestBytes = displayNumber(row.request_bytes_downstream ?? row.request_bytes);
+  const responseBytes = displayNumber(row.response_bytes_downstream ?? row.response_bytes);
+  const transport = compressionRows(row);
+  // The readout already shows the byte totals; the transport grid keeps the
+  // compression facts that explain them.
+  const transportRows = transport.filter(
+    ([label]) => label !== "下游请求字节" && label !== "下游响应字节",
+  );
+  return (
+    <>
+      {failed ? <FailureChain row={row} /> : null}
+      <div className="request-detail-readout">
+        <Metric label="总耗时">{displayMs(row.duration_ms)}</Metric>
+        <Metric label="首字节（终态）">{firstByte}</Metric>
+        <Metric label="请求体">{requestBytes}</Metric>
+        <Metric label="响应体">{responseBytes}</Metric>
+        <Metric label="尝试">{displayNumber(row.attempt_count)}</Metric>
+      </div>
+      <div className="request-detail-body">
+        <Section title="请求与路由">
+          <dl className="request-detail-facts">
+            <Fact label="端点">
+              <code>{value(row.endpoint)}</code>
+            </Fact>
+            <Fact label="请求模式">
+              {row.stream == null ? "—" : row.stream ? "流式" : "非流式"}
+            </Fact>
+            <Fact label="出站方式">{egressLabel(row)}</Fact>
+            <Fact label="下游 Key">{row.downstream_key_name ?? row.downstream_key_id}</Fact>
+            <Fact label="来源">{row.source}</Fact>
+            <Fact label="请求数">{requestCountLabel(row)}</Fact>
+            {row.reasoning_effort ? <Fact label="思考等级">{row.reasoning_effort}</Fact> : null}
+          </dl>
+        </Section>
+        <Section title="上游与会话亲和">
+          <dl className="request-detail-facts">
+            <Fact label="请求模型">{row.requested_model}</Fact>
+            <Fact label="解析后模型">{row.resolved_model}</Fact>
+            <Fact label="上游模型">{row.upstream_model}</Fact>
+            <Fact label="上游标识">
+              <code>{value(row.upstream_id)}</code>
+            </Fact>
+            <Fact label="亲和来源">{row.affinity_source}</Fact>
+            <Fact label="纪元">{displayNumber(row.affinity_epoch)}</Fact>
+            <Fact label="Generation">{displayNumber(row.affinity_generation)}</Fact>
+            <Fact label="绑定目标">
+              <code>{value(row.affinity_upstream_id)}</code>
+            </Fact>
+          </dl>
+        </Section>
+      </div>
+      <Section title="传输" className="request-detail-transport">
+        <dl className="request-detail-facts request-detail-facts-grid">
+          {transportRows.map(([label, content]) => (
+            <Fact key={label} label={label}>
+              {content}
+            </Fact>
+          ))}
+        </dl>
+      </Section>
+    </>
+  );
 }
 
 export function RequestDrawer({
   id,
   onClose,
   onRestoreFocus,
+  title = "请求详情",
+  fallback,
+  requestLink = false,
 }: {
   id: string;
   onClose: () => void;
   onRestoreFocus: () => void;
+  title?: string;
+  /** Live rows already carry the metadata they streamed; render those when the
+   * detail endpoint is unavailable instead of showing a spinner forever. */
+  fallback?: RequestDetail;
+  /** Live entry: deep-link to the request page for the same request. */
+  requestLink?: boolean;
 }) {
   const detail = useQuery({
     queryKey: queryKeys.request(id),
     queryFn: ({ signal }) => requestsApi.detail(id, signal),
+    retry: false,
+    staleTime: 5_000,
   });
-  const row = detail.data;
+  const row = detail.data ?? fallback;
   const rollup = row ? isRollupBucket(row) : false;
   return (
     <Dialog.Root
@@ -111,115 +269,49 @@ export function RequestDrawer({
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
-          className="fixed inset-y-0 right-0 z-[90] w-full max-w-[640px] overflow-y-auto border-l border-border bg-surface px-5 py-6 text-fg shadow-xl sm:px-6"
+          className="request-detail-drawer"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             onRestoreFocus();
           }}
         >
-          <div className="pr-12">
-            <Dialog.Title className="text-xl">请求详情</Dialog.Title>
-            <Dialog.Description className="muted mt-1 break-all font-mono text-xs">
-              {id}
-            </Dialog.Description>
-            {row && rollup && (
-              <p className="muted mt-2 flex items-center gap-2 text-xs">
-                <StatusBadge tone="neutral">小时汇总桶</StatusBadge>
-                代表 {displayNumber(row.request_count)} 个请求
-              </p>
-            )}
+          <div className="request-detail-head">
+            <div className="request-detail-heading">
+              <Dialog.Title className="request-detail-title">{title}</Dialog.Title>
+              <Dialog.Description className="request-detail-id">{id}</Dialog.Description>
+              {row && rollup ? (
+                <p className="request-detail-badge">
+                  <StatusBadge tone="neutral">小时汇总桶</StatusBadge>
+                  代表 {displayNumber(row.request_count)} 个请求
+                </p>
+              ) : null}
+            </div>
+            <Dialog.Close asChild>
+              <CloseButton />
+            </Dialog.Close>
           </div>
-          <Dialog.Close asChild>
-            <CloseButton className="absolute top-4 right-4" />
-          </Dialog.Close>
-          <div className="mt-5 space-y-4">
-            {detail.isPending ? (
+          <div className="request-detail-content">
+            {!row && detail.isPending ? (
               <Spinner label="正在加载请求详情" />
-            ) : detail.isError ? (
+            ) : !row && detail.isError ? (
               <ErrorState message={detail.error.message} onRetry={() => void detail.refetch()} />
-            ) : (
-              row && (
-                <>
-                  <Details title="请求与尝试" rows={requestRows(row, rollup)} />
-                  {!rollup && (
-                    <Details
-                      title="延迟"
-                      rows={[
-                        ["TTFT（请求级）", displayMs(row.ttft_ms)],
-                        ["总耗时", displayMs(row.duration_ms)],
-                        [
-                          "首字节（终态尝试）",
-                          displayMs(row.attempt_ttfb_ms ?? row.upstream_ttfb_ms),
-                        ],
-                        [
-                          "上游耗时（终态尝试）",
-                          displayMs(row.attempt_duration_ms ?? row.upstream_duration_ms),
-                        ],
-                      ]}
-                    />
-                  )}
-                  <Details
-                    title="用量"
-                    rows={[
-                      ["输入 Token", displayNumber(row.input_tokens)],
-                      ["缓存写入 Token", displayNumber(row.cache_write_tokens)],
-                      ["音频输入 Token", displayNumber(row.audio_input_tokens)],
-                      ["音频输出 Token", displayNumber(row.audio_output_tokens)],
-                      ["缓存输入 Token", displayNumber(row.cached_input_tokens)],
-                      ["输出 Token", displayNumber(row.output_tokens)],
-                      ["推理 Token", displayNumber(row.reasoning_tokens)],
-                      ["总 Token", displayNumber(row.total_tokens)],
-                      ["费用", displayMoney(row.cost_usd)],
-                      ["请求字节", displayNumber(row.request_bytes)],
-                      ["响应字节", displayNumber(row.response_bytes)],
-                    ]}
-                  />
-                  {hasCompressionFacts(row) && (
-                    <Details title="传输压缩" rows={compressionRows(row)} />
-                  )}
-                  {!rollup && (
-                    <Details
-                      title="会话亲和"
-                      rows={[
-                        ["来源", row.affinity_source ?? "—"],
-                        ["纪元", displayNumber(row.affinity_epoch)],
-                        ["Generation", displayNumber(row.affinity_generation)],
-                        ["首次绑定目标", row.affinity_upstream_id],
-                      ]}
-                    />
-                  )}
-                  <Details
-                    title="网关错误"
-                    rows={[
-                      ["摘要", errorSummary(row.error_class)],
-                      ["分类", row.error_class],
-                      ["错误码", row.error_code],
-                      ["记录消息", row.error_message],
-                      ["返回状态", row.http_status],
-                    ]}
-                  />
-                  {!rollup && hasUpstreamError(row) && (
-                    <Details
-                      title="上游错误"
-                      rows={[
-                        ["上游状态（改写前）", row.status_rewritten_from],
-                        ["错误码", row.upstream_error_code],
-                        ["类型", row.upstream_error_type],
-                      ]}
-                    >
-                      {row.upstream_error_message && (
-                        <div className="mt-3">
-                          <p className="muted text-xs">消息（上游原文，可能包含敏感内容）</p>
-                          <p className="mt-1 whitespace-pre-wrap break-all text-sm">
-                            {row.upstream_error_message}
-                          </p>
-                        </div>
-                      )}
-                    </Details>
-                  )}
-                </>
-              )
-            )}
+            ) : row ? (
+              <>
+                {detail.isError ? (
+                  <p className="muted request-detail-stale">
+                    详情接口不可用，以下为实时行已有字段。
+                  </p>
+                ) : null}
+                <DetailBody row={row} rollup={rollup} />
+                {requestLink && row.request_id ? (
+                  <p className="muted request-detail-link">
+                    <Link to={`/requests?request=${encodeURIComponent(row.request_id)}`}>
+                      在“请求”页查看
+                    </Link>
+                  </p>
+                ) : null}
+              </>
+            ) : null}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

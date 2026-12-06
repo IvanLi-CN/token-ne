@@ -427,9 +427,11 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
             )}
           </section>
           <p className="muted mt-5 text-xs">
-            <Link to={`/requests?model=${encodeURIComponent(decision.model ?? "")}`}>
-              在“请求”页继续查看
-            </Link>
+            {decision.request_id ? (
+              <Link to={`/requests?request=${encodeURIComponent(decision.request_id)}`}>
+                在“请求”页继续查看
+              </Link>
+            ) : null}
           </p>
         </Dialog.Content>
       </Dialog.Portal>

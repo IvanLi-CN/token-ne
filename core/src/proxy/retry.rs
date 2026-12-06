@@ -39,6 +39,8 @@ pub(crate) struct ForwardRequest<'a> {
     pub started: Instant,
     pub observer: Option<ForwardingObserver>,
     pub prompt_cache_key: Option<String>,
+    /// Reasoning effort requested by the client; display metadata only.
+    pub reasoning_effort: Option<String>,
     /// Affinity decision captured before the first attempt. Absent when the
     /// feature is off or the request carries no conversation key.
     pub affinity: Option<crate::affinity::Selection>,

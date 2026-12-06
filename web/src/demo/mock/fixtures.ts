@@ -701,7 +701,9 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
     const at = now - Math.round((span * (index + 1)) / (count + 1));
     const failed = index % 4 === 2;
     const limited = index % 7 === 3;
-    const httpStatus = failed ? 503 : limited ? 429 : 200;
+    // The gateway rewrites upstream failures to 503; the limited sample keeps
+    // the upstream 429 for the failure chain and records the rewrite code.
+    const httpStatus = failed ? 503 : limited ? 503 : 200;
     const outcome = failed ? "upstream_error" : limited ? "upstream_error" : "success";
     const totalTokens = failed ? null : 480 + index * 73;
     return {
@@ -719,6 +721,27 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
       stream: index % 2 === 0,
       http_status: httpStatus,
       outcome,
+      status_rewritten_from: failed ? 502 : limited ? 429 : null,
+      rewritten_code: failed ? "upstream_unavailable" : limited ? "upstream_rate_limited" : null,
+      error_class: failed ? "upstream_http_error" : limited ? "upstream_http_error" : null,
+      error_code: failed ? "upstream_http_error" : limited ? "upstream_http_error" : null,
+      error_message: failed
+        ? "upstream returned an error status"
+        : limited
+          ? "upstream returned an error status"
+          : null,
+      upstream_error_code: failed
+        ? "invalid_request_error"
+        : limited
+          ? "rate_limit_exceeded"
+          : null,
+      upstream_error_type: failed ? "invalid_request_error" : limited ? "rate_limit_error" : null,
+      upstream_error_message: failed
+        ? "演示：上游拒绝了该请求体"
+        : limited
+          ? "演示：超出并发配额，请稍后重试"
+          : null,
+      reasoning_effort: index % 3 === 0 ? "high" : null,
       attempt_count: failed ? 3 : limited ? 2 : 1,
       ttft_ms: failed ? null : 120 + index * 9,
       duration_ms: failed ? 2100 : 620 + index * 41,

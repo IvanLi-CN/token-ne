@@ -67,7 +67,9 @@ type Event struct {
 	UpstreamErrorMessage *string `json:"upstream_error_message"`
 	// RewrittenCode is the status rewrite rule code returned downstream. It is
 	// null for pass-through responses, fixed local mappings and old cores.
-	RewrittenCode     *string `json:"rewritten_code"`
+	RewrittenCode *string `json:"rewritten_code"`
+	// ReasoningEffort is the effort the client asked for; display metadata only.
+	ReasoningEffort   *string `json:"reasoning_effort"`
 	AttemptCount      int     `json:"attempt_count"`
 	TextInputTokens   *int64  `json:"text_input_tokens"`
 	TextOutputTokens  *int64  `json:"text_output_tokens"`
@@ -361,6 +363,7 @@ func (e Event) validateTextFields() (string, string) {
 		{"upstream_error_code", e.UpstreamErrorCode, 0, 128}, {"upstream_error_type", e.UpstreamErrorType, 0, 128},
 		{"upstream_error_message", e.UpstreamErrorMessage, 0, 1024},
 		{"rewritten_code", e.RewrittenCode, 0, 128},
+		{"reasoning_effort", e.ReasoningEffort, 0, 64},
 	} {
 		if v.value != nil {
 			n := utf8.RuneCountInString(*v.value)

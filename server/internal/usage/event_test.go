@@ -240,3 +240,41 @@ func TestDecodeRejectsStatusRewriteForLocalFailure(t *testing.T) {
 		t.Fatalf("local failure must not claim an upstream status: %#v", p)
 	}
 }
+
+func TestDecodeReasoningEffort(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	decode := func(mutate func(map[string]any)) (Batch, *Problem) {
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(eventFixture), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		event := envelope["payload"].(map[string]any)["events"].([]any)[0].(map[string]any)
+		mutate(event)
+		body, _ := json.Marshal(envelope)
+		return Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	}
+	batch, p := decode(func(e map[string]any) {
+		e["reasoning_effort"] = "high"
+	})
+	if p != nil {
+		t.Fatalf("valid reasoning effort rejected: %#v", p)
+	}
+	if got := batch.Events[0].ReasoningEffort; got == nil || *got != "high" {
+		t.Fatalf("reasoning effort not decoded: %#v", batch.Events[0].ReasoningEffort)
+	}
+	_, p = decode(func(e map[string]any) {
+		e["reasoning_effort"] = strings.Repeat("e", 65)
+	})
+	if p == nil || p.Status != 422 || p.Path != "events[0].reasoning_effort" {
+		t.Fatalf("overlong reasoning effort path: %#v", p)
+	}
+	batch, p = decode(func(e map[string]any) {
+		e["reasoning_effort"] = ""
+	})
+	if p != nil {
+		t.Fatalf("empty reasoning effort must be accepted: %#v", p)
+	}
+	if got := batch.Events[0].ReasoningEffort; got == nil || *got != "" {
+		t.Fatalf("empty reasoning effort must round-trip as empty: %#v", batch.Events[0].ReasoningEffort)
+	}
+}

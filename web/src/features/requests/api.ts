@@ -76,6 +76,8 @@ export type RequestDetail = RequestSummary & {
   response_content_encoding_downstream?: string | null;
   response_compression_mode?: string | null;
   status_rewritten_from?: number | null;
+  rewritten_code?: string | null;
+  reasoning_effort?: string | null;
 };
 export type RequestFilters = Window & {
   model?: string[];

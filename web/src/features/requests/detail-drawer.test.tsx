@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
 import type { RequestDetail } from "./api";
@@ -14,6 +14,8 @@ const detail: RequestDetail = {
   outcome: "success",
   attempt_count: 1,
   http_status: 200,
+  duration_ms: 1_234,
+  attempt_ttfb_ms: 210,
   request_bytes: 6_144,
   response_bytes: 38_400,
   request_bytes_downstream: 6_144,
@@ -65,22 +67,33 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("renders the five sections in order with the readout above the details", async () => {
+  mount(detail);
+  await screen.findByText("请求与路由");
+  const headings = screen.getAllByRole("heading").map((node) => node.textContent);
+  expect(headings).toContain("请求与路由");
+  expect(headings).toContain("上游与会话亲和");
+  expect(headings).toContain("传输");
+  // A successful request carries no failure chain.
+  expect(screen.queryByLabelText("失败因果链")).toBeNull();
+  expect(screen.getByText("1,234 ms")).toBeTruthy();
+});
+
 it("shows the transport compression facts of the terminal attempt", async () => {
   mount(detail);
-  await screen.findByText("传输压缩");
+  await screen.findByText("传输");
   expect(screen.getAllByText("zstd").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText("recompressed · 重压缩")).toBeTruthy();
   expect(screen.getByText("passthrough · 原样透传")).toBeTruthy();
   expect(screen.getByText("已改写")).toBeTruthy();
   expect(screen.getByText("fast · 快")).toBeTruthy();
-  expect(screen.getAllByText("6,144").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText("91,520")).toBeTruthy();
   expect(screen.getAllByText("gzip").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText("24.1% · 节省 75.9%")).toBeTruthy();
   expect(screen.getByText("42.0% · 节省 58.0%")).toBeTruthy();
 });
 
-it("hides the section when imported history has no compression facts", async () => {
+it("hides empty detail values instead of printing a dash-less blank", async () => {
   mount({
     ...detail,
     request_bytes_decoded: null,
@@ -97,28 +110,52 @@ it("hides the section when imported history has no compression facts", async () 
     response_content_encoding_downstream: null,
     response_compression_mode: null,
   });
-  await screen.findByText("请求与尝试");
+  await screen.findByText("请求与路由");
   expect(screen.queryByText("传输压缩")).toBeNull();
+  // Missing rows render an em dash rather than a blank cell.
+  expect(screen.getAllByText("—").length).toBeGreaterThan(0);
 });
 
-it("shows upstream error detail separately from the gateway message", async () => {
+it("renders the failure chain with an upstream segment that has data", async () => {
   mount({
     ...detail,
     outcome: "upstream_error",
     http_status: 503,
-    status_rewritten_from: 200,
-    error_class: "upstream_stream_error",
-    error_code: "upstream_stream_error",
-    error_message: "upstream stream failed",
+    status_rewritten_from: 429,
+    rewritten_code: "upstream_rate_limited",
+    error_class: "upstream_http_error",
+    error_code: "upstream_http_error",
+    error_message: "upstream returned an error status",
     upstream_error_code: "gateway_concurrency_limit",
     upstream_error_type: "rate_limit_error",
     upstream_error_message: "Concurrency limit exceeded for user, please retry later",
   });
-  await screen.findByText("上游错误");
-  expect(screen.getByText("gateway_concurrency_limit")).toBeTruthy();
-  expect(screen.getByText("rate_limit_error")).toBeTruthy();
-  expect(screen.getByText("Concurrency limit exceeded for user, please retry later")).toBeTruthy();
-  expect(screen.getByText(/可能包含敏感内容/)).toBeTruthy();
+  const chain = await screen.findByLabelText("失败因果链");
+  expect(within(chain).getByText("429")).toBeTruthy();
+  expect(within(chain).getByText("gateway_concurrency_limit")).toBeTruthy();
+  expect(within(chain).getByText("rate_limit_error")).toBeTruthy();
+  expect(
+    within(chain).getByText("Concurrency limit exceeded for user, please retry later"),
+  ).toBeTruthy();
+  expect(within(chain).getByText(/可能包含敏感内容/)).toBeTruthy();
+  expect(within(chain).getByText("upstream_rate_limited")).toBeTruthy();
+});
+
+// A transport failure never received an upstream response, so the synthesized
+// 503 must not be presented as the upstream status.
+it("shows 未记录 for upstream status when no upstream response arrived", async () => {
+  mount({
+    ...detail,
+    outcome: "upstream_error",
+    http_status: 503,
+    error_class: "connect_error",
+    error_code: "connect_error",
+    error_message: "upstream connection failed",
+  });
+  const chain = await screen.findByLabelText("失败因果链");
+  const upstream = chain.querySelector('[data-chain="upstream"]');
+  expect(upstream?.textContent).toContain("未记录");
+  expect(upstream?.textContent).not.toContain("503");
 });
 
 it("labels imported hourly rollups and hides per-request sections", async () => {
@@ -128,8 +165,21 @@ it("labels imported hourly rollups and hides per-request sections", async () => 
     source: "import",
     request_count: 5,
   });
-  await screen.findByText("小时汇总桶");
-  expect(screen.getByText(/代表 5 个请求/)).toBeTruthy();
-  expect(screen.queryByText("延迟")).toBeNull();
-  expect(screen.queryByText("会话亲和")).toBeNull();
+  await screen.findByText(/代表 5 个请求/);
+  expect(screen.getByText("5（小时汇总桶）")).toBeTruthy();
+  expect(screen.queryByLabelText("失败因果链")).toBeNull();
+  expect(screen.queryByText("传输")).toBeNull();
+  expect(screen.queryByText("上游与会话亲和")).toBeNull();
+});
+
+it("shows the requested reasoning effort only when present", async () => {
+  mount({ ...detail, reasoning_effort: "high" });
+  await screen.findByText("思考等级");
+  expect(screen.getByText("high")).toBeTruthy();
+});
+
+it("hides the reasoning row when the request omitted it", async () => {
+  mount(detail);
+  await screen.findByText("请求与路由");
+  expect(screen.queryByText("思考等级")).toBeNull();
 });

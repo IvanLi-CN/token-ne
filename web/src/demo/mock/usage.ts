@@ -1,5 +1,5 @@
 import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
-import type { RequestSummary } from "../../features/requests/api";
+import type { RequestDetail, RequestSummary } from "../../features/requests/api";
 import { fixtureId } from "./state";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
@@ -229,7 +229,7 @@ export function sources(rows: RequestSummary[]): UsageSource[] {
   return [...groups.values()].sort((left, right) => right.requests - left.requests);
 }
 
-export function requestDetail(row: RequestSummary) {
+export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
   const compressed = succeeded && row.upstream_id === fixtureId("upstream", 0);
   return {
@@ -259,18 +259,16 @@ export function requestDetail(row: RequestSummary) {
     response_content_encoding_upstream: compressed ? "gzip" : "identity",
     response_content_encoding_downstream: compressed ? "gzip" : "identity",
     response_compression_mode: compressed ? "passthrough" : "identity",
-    status_rewritten_from: row.http_status === 200 ? 429 : null,
-    error_class: succeeded ? null : "upstream_http_error",
-    error_code: succeeded ? null : "upstream_rate_limited",
-    error_message: succeeded ? null : "upstream returned an error status",
-    upstream_error_code: succeeded
-      ? null
-      : row.http_status === 429
-        ? "rate_limit_exceeded"
-        : "gateway_concurrency_limit",
-    upstream_error_type: succeeded ? null : "rate_limit_error",
-    upstream_error_message: succeeded
-      ? null
-      : "Concurrency limit exceeded for user, please retry later",
+    // The fixtures already carry the failure chain; keep it instead of
+    // re-deriving it from the downstream status.
+    status_rewritten_from: row.status_rewritten_from ?? null,
+    rewritten_code: row.rewritten_code ?? null,
+    reasoning_effort: row.reasoning_effort ?? null,
+    error_class: row.error_class ?? (succeeded ? null : "upstream_http_error"),
+    error_code: row.error_code ?? (succeeded ? null : "upstream_http_error"),
+    error_message: row.error_message ?? (succeeded ? null : "upstream returned an error status"),
+    upstream_error_code: row.upstream_error_code ?? null,
+    upstream_error_type: row.upstream_error_type ?? null,
+    upstream_error_message: row.upstream_error_message ?? null,
   };
 }
