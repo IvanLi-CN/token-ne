@@ -228,9 +228,11 @@ it("shows the cost split with each component's share of the bill", async () => {
       image_output: { tokens: 0, usd: "0.000000" },
     },
   });
-  await screen.findByText("成本构成");
+  // Both proportions live in one section now: tokens on one side, money on
+  // the other, drawn as bars so the two are directly comparable.
+  await screen.findByText("Token 去了哪里");
+  expect(screen.getByText("钱花在了哪里")).toBeTruthy();
   const text = document.body.textContent ?? "";
-  // 416 output tokens carry the largest share; 80 input text the smallest.
   expect(text).toContain("输出文本");
   expect(text).toContain("90.9%");
   expect(text).toContain("输入文本");

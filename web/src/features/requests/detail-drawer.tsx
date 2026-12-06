@@ -101,10 +101,10 @@ function Section({
 }
 
 /**
- * Token split and money. The readout above only carries the byte totals, so the
- * dimensions that explain cost live here: cached input is the bulk of a cache
- * hit, reasoning is billed as output, and the ratio spent/first-byte shows how
- * much of the latency the upstream actually produced.
+ * Token composition as one stacked bar, the same device the stats page uses for
+ * the same question. A list of eight label/value pairs made the reader do the
+ * comparison; the bar answers "where did the 197k tokens go" in one look, and
+ * the legend under it keeps every exact number.
  */
 function usageRows(row: RequestDetail): [string, ReactNode][] {
   const input = row.input_tokens;
@@ -127,10 +127,30 @@ function usageRows(row: RequestDetail): [string, ReactNode][] {
   return rows;
 }
 
+function costSlices(row: RequestDetail): Slice[] {
+  const parts = row.cost_parts;
+  if (!parts) return [];
+  const usd = (part: CostPart) => (part.usd == null ? 0 : Number(part.usd));
+  return [
+    { key: "cached", label: "缓存读取", tokens: usd(parts.cached_input), hue: "--series-2" },
+    { key: "text_in", label: "输入文本", tokens: usd(parts.input_text), hue: "--series-5" },
+    { key: "write", label: "缓存写入", tokens: usd(parts.cache_write), hue: "--series-1" },
+    { key: "output", label: "输出文本", tokens: usd(parts.output_text), hue: "--accent" },
+    { key: "reasoning", label: "推理", tokens: usd(parts.reasoning), hue: "--series-3" },
+    {
+      key: "image",
+      label: "图片",
+      tokens: usd(parts.image_input) + usd(parts.cached_image_input) + usd(parts.image_output),
+      hue: "--warning",
+    },
+  ].filter((slice) => slice.tokens > 0);
+}
+
 /**
- * Cost by token component, straight from the billed revision. The order puts
- * the input chain first because cache hits and cache writes are where a
- * request's bill usually differs from its token count.
+ * A proportional bar plus its legend. The bar carries the comparison the reader
+ * came for; the legend keeps the exact figure and its share, so no precision is
+ * traded for the picture. Segments below 0.4% keep a visible sliver instead of
+ * vanishing, and the smallest one is listed in the title.
  */
 function costRows(row: RequestDetail): [string, ReactNode][] {
   const parts = row.cost_parts;
@@ -157,16 +177,6 @@ function costRows(row: RequestDetail): [string, ReactNode][] {
   return present.map(([label, part]) => [label, line(part)]);
 }
 
-function derivedUsageRows(row: RequestDetail): [string, ReactNode][] {
-  return [
-    ["输出速率", throughputLabel(row.output_tokens, row.duration_ms)],
-    ["缓存占比", shareLabel(row.cached_input_tokens, row.total_tokens)],
-    // What the cached tokens would have cost at the input rate, less what they
-    // did cost. This is the one number that says whether caching paid off.
-    ["缓存节省", cacheSavingLabel(row)],
-  ];
-}
-
 /**
  * The saving is derived from the same two components the split shows, so it can
  * never claim more than the request actually saved.
@@ -182,12 +192,6 @@ function cacheSavingLabel(row: RequestDetail) {
   const saved = inputRate * cachedTokens - Number(parts.cached_input.usd);
   if (saved <= 0) return "—";
   return displayUSD(saved);
-}
-
-/** One dimension as a share of the total; null when the total is unknown. */
-function shareLabel(part?: number | null, total?: number | null) {
-  if (part == null || total == null || total <= 0) return "—";
-  return `${((part / total) * 100).toFixed(1)}%`;
 }
 
 /**
@@ -434,26 +438,43 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
             </Fact>
           </dl>
         </Section>
-        <Section title="用量与费用">
-          <dl className="request-detail-facts">
-            {[...usageRows(row), ...derivedUsageRows(row)].map(([label, content]) => (
-              <Fact key={label} label={label}>
-                {content}
-              </Fact>
-            ))}
+        <Section title="用量与费用" className="request-detail-usage">
+          <div className="request-detail-proportion-pair">
+            <div>
+              <p className="request-detail-proportion-caption">Token 去了哪里</p>
+              <Proportion
+                slices={tokenSlices(row)}
+                total={row.total_tokens ?? 0}
+                format={displayTokens}
+                ariaLabel={`Token 构成：${tokenSlices(row)
+                  .map((slice) => `${slice.label} ${displayTokens(slice.tokens)}`)
+                  .join("，")}`}
+              />
+            </div>
+            {costSlices(row).length > 0 ? (
+              <div>
+                <p className="request-detail-proportion-caption">钱花在了哪里</p>
+                <Proportion
+                  slices={costSlices(row)}
+                  total={Number(row.cost_usd ?? 0)}
+                  format={displayUSD}
+                  ariaLabel={`成本构成：${costSlices(row)
+                    .map((slice) => `${slice.label} ${displayUSD(slice.tokens)}`)
+                    .join("，")}`}
+                />
+              </div>
+            ) : null}
+          </div>
+          <dl className="request-detail-facts request-detail-facts-inline">
+            <Fact label="缓存命中率">
+              <b>{cacheHitLabel(row.input_tokens, row.cached_input_tokens)}</b>
+            </Fact>
+            <Fact label="缓存节省">
+              <b>{cacheSavingLabel(row)}</b>
+            </Fact>
+            <Fact label="输出速率">{throughputLabel(row.output_tokens, row.duration_ms)}</Fact>
           </dl>
         </Section>
-        {costRows(row).length > 0 ? (
-          <Section title="成本构成">
-            <dl className="request-detail-facts">
-              {costRows(row).map(([label, content]) => (
-                <Fact key={label} label={label}>
-                  {content}
-                </Fact>
-              ))}
-            </dl>
-          </Section>
-        ) : null}
       </div>
       <Section title="传输" className="request-detail-transport">
         <dl className="request-detail-facts request-detail-facts-grid">

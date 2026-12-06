@@ -81,6 +81,9 @@ export type RequestDetail = RequestSummary & {
   /** Tokens billed at the text rates; the detail counters include the rest. */
   text_input_tokens?: number | null;
   text_output_tokens?: number | null;
+  image_input_tokens?: number | null;
+  cached_image_input_tokens?: number | null;
+  image_output_tokens?: number | null;
   cost_parts?: CostParts | null;
   request_bytes?: number | null;
   response_bytes?: number | null;
