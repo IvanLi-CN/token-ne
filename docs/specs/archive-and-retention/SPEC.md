@@ -17,6 +17,7 @@
 - **Recycle bin**（回收站）：已 **Archive** 实体的集合视图；第一版只覆盖 `upstreams`。
 - **Disable**（停用）：`enabled=false`，停止实体参与 live 行为；不是 **Archive** 或 **Retire**。
 - **Immutable price history**（不可变价格历史）：`price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments` 的只追加、不可删除集合。
+- Supersession: 这些价格表的档案键由 `../price-ledger-binding/SPEC.md` 从 `model_id` 改为 `ledger_id`；只追加、不可删除的语义不变。
 - Columns: 可归档实体统一 `archived_at timestamptz`、`archived_by text`、`archive_reason text`；可退役实体统一 `retired_at timestamptz`、`retired_by text`、`retire_reason text`。原因字段可选，不参与唯一性、引用或恢复判断。
 - Interfaces: 对提供独立 HTTP 资源的实体，`DELETE /api/{entity}/{id}` 表示 Archive 或 Retire，`POST /api/{entity}/{id}/archive`、`/restore`、`/purge` 提供显式动作和 reason body；`upstream_models` 通过 upstream 编辑接口归档/revive，`admin_users` 通过 `api auth admin archive|restore|purge <username> --confirm <username> [--reason TEXT]` CLI。`GET /api/upstreams?state=active|archived|all`；`GET /api/upstreams/{id}?include_archived=true`；`/upstreams/trash` 页面。
 

@@ -7,7 +7,7 @@
 - Context: 内置价目表是随服务版本发布的只读数据集，无法在运行时反映远程价格变化。所有者需要一个独立的远程价格快照来快速设置模型价格，但不能让抓取自动改变计费价格，也不能把内置价目表改成外部构建。
 - In scope: 固定远程源的价格快照抓取；快照版本比较与最近 3 个不同版本的保留；由 `prices.auto_refresh` 控制的定时抓取；价格模块内的站内提醒；只针对开启同步且存在价格变化的全局模型的手动批准与应用；审计与失败保留。
 - Out of scope: 从外部数据源构建内置价目表；管理员填写任意 URL；自动应用价格；上游覆盖价格；计费、路由、模型目录或其他模块读取远程快照；历史费用重算语义变更；按次与 1 小时缓存写入等 models.dev 未提供的维度。
-- Supersession: 本 spec 仅对价格更新补充 `../model-upstream-management/SPEC.md` 的“运行时不联网”边界；内置价目表仍按发布期构建，目录浏览、安装与同步标记继续适用 `REQ-MUM-013`。
+- Supersession: 本 spec 仅对价格更新补充 `../model-upstream-management/SPEC.md` 的“运行时不联网”边界；内置价目表仍按发布期构建，目录浏览、安装与同步标记继续适用 `REQ-MUM-013`。 全局模型价格的写入目标是模型绑定价格台账的全局作用域，价格档案键与报价目标由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代。
 
 ## Terms and Interfaces
 
