@@ -3,10 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router";
 import { CloseButton, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
-import { queryKeys } from "../../lib/query-client";
-import { displayBytes } from "../live/format";
-import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
-import { type CostPart, outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
 import {
   compressionAlgorithmText,
   compressionLevelText,
@@ -14,6 +10,10 @@ import {
   encodingText,
   requestBodyRewrittenText,
 } from "../../lib/compression";
+import { queryKeys } from "../../lib/query-client";
+import { displayBytes } from "../live/format";
+import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { type CostPart, outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
 import { compressionRatioText } from "./compression";
 import { egressLabel, isRollupBucket, requestCountLabel } from "./presentation";
 
@@ -382,6 +382,152 @@ function compactRows(row: RequestDetail): [string, ReactNode][] {
     ["总 Token", displayTokens(row.total_tokens)],
     ["费用", displayUSD(row.cost_usd)],
   ];
+}
+
+/**
+ * The request as one time axis: the gateway starts, the upstream answers with a
+ * first byte, and the last byte ends it. Drawing the phases against the total
+ * makes the only question worth asking — was the wait before or after the
+ * upstream spoke — answerable without subtracting two numbers.
+ *
+ * The attempt window cannot be placed exactly, because attempt_ttfb_ms measures
+ * from the attempt's own start. It is drawn to keep both measured points (the
+ * upstream first byte and the upstream duration) true; when the attempt started
+ * later than the gateway, that left offset is unknown and the bar starts at
+ * zero rather than claiming a position.
+ */
+function TimePhases({ row }: { row: RequestDetail }) {
+  const total = row.duration_ms ?? 0;
+  const ttft = row.ttft_ms;
+  const upstreamTtfb = row.attempt_ttfb_ms ?? row.upstream_ttfb_ms;
+  const upstreamTotal = row.attempt_duration_ms ?? row.upstream_duration_ms;
+  if (total <= 0 || upstreamTtfb == null || upstreamTotal == null) return null;
+
+  const pct = (value: number) => `${Math.min(100, Math.max(0, (value / total) * 100))}%`;
+  // The attempt ends before the response is fully relayed, so a non-zero tail is
+  // real: serialization and delivery after the upstream closed.
+  const tail = Math.max(0, total - upstreamTotal);
+  return (
+    <div className="request-detail-phases">
+      <div
+        className="request-detail-phases-bar"
+        role="img"
+        aria-label={`总耗时 ${displayMs(total)}：等待首字节 ${displayMs(upstreamTtfb)}，上游生成 ${displayMs(Math.max(0, upstreamTotal - upstreamTtfb))}`}
+      >
+        <span
+          className="request-detail-phases-seg is-wait"
+          style={{ flex: `0 0 ${pct(upstreamTtfb)}` }}
+          title={`等待首字节 ${displayMs(upstreamTtfb)}`}
+        />
+        <span
+          className="request-detail-phases-seg is-stream"
+          style={{ flex: `0 0 ${pct(Math.max(0, upstreamTotal - upstreamTtfb))}` }}
+          title={`上游生成 ${displayMs(Math.max(0, upstreamTotal - upstreamTtfb))}`}
+        />
+        {tail > 0 ? (
+          <span
+            className="request-detail-phases-seg is-tail"
+            style={{ flex: `0 0 ${pct(tail)}` }}
+            title={`回传与收尾 ${displayMs(tail)}`}
+          />
+        ) : null}
+      </div>
+      <ul className="request-detail-phases-legend">
+        <li>
+          <span className="request-detail-phases-dot is-wait" />
+          等待首字节
+          <b>{displayMs(upstreamTtfb)}</b>
+        </li>
+        <li>
+          <span className="request-detail-phases-dot is-stream" />
+          上游生成
+          <b>{displayMs(Math.max(0, upstreamTotal - upstreamTtfb))}</b>
+        </li>
+        {ttft != null ? (
+          <li>
+            <span className="request-detail-phases-dot is-ghost" />
+            下游首个增量
+            <b>{displayMs(ttft)}</b>
+          </li>
+        ) : null}
+        <li>
+          <span className="request-detail-phases-dot is-ghost" />
+          总计
+          <b>{displayMs(total)}</b>
+        </li>
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Bytes on the wire in both directions. A request and its response are one
+ * exchange, so they share a card: what went up, what came back, and what the
+ * compression did to each — the three numbers an operator needs to explain a
+ * slow or expensive call.
+ */
+function TransferCard({ row }: { row: RequestDetail }) {
+  const dirs = [
+    {
+      key: "up",
+      label: "请求",
+      down: row.request_bytes_downstream ?? row.request_bytes,
+      decode: row.request_bytes_decoded,
+      wire: row.request_bytes_upstream,
+      text: compressionRatioText(row.request_bytes_upstream, row.request_bytes_decoded),
+      encoding: row.request_content_encoding_upstream,
+      algorithm: row.request_compression_algorithm,
+      mode: row.request_compression_mode,
+      level: row.request_compression_level,
+      rewritten: row.request_body_rewritten,
+    },
+    {
+      key: "down",
+      label: "响应",
+      down: row.response_bytes_downstream ?? row.response_bytes,
+      decode: row.response_bytes_decoded,
+      wire: row.response_bytes_upstream,
+      text: compressionRatioText(row.response_bytes_upstream, row.response_bytes_decoded),
+      encoding: row.response_content_encoding_upstream,
+      algorithm: null,
+      mode: row.response_compression_mode,
+      level: null,
+      rewritten: null,
+    },
+  ];
+  return (
+    <div className="request-detail-transfer">
+      {dirs.map((dir) => (
+        <div key={dir.key} className="request-detail-transfer-dir" data-dir={dir.key}>
+          <div className="request-detail-transfer-head">
+            <span className="request-detail-transfer-label">{dir.label}</span>
+            <span className="request-detail-transfer-size tabular-nums">
+              {displayBytes(dir.down)}
+            </span>
+          </div>
+          <p className="request-detail-transfer-ratio">{dir.text}</p>
+          <dl className="request-detail-transfer-meta">
+            <Fact label="线上字节">{displayBytes(dir.wire)}</Fact>
+            <Fact label="解码后">{displayBytes(dir.decode)}</Fact>
+            {dir.encoding ? <Fact label="编码">{encodingText(dir.encoding)}</Fact> : null}
+            {dir.algorithm ? (
+              <Fact label="压缩">
+                {compressionAlgorithmText(dir.algorithm)}
+                {dir.mode ? ` · ${compressionModeText(dir.mode)}` : ""}
+                {dir.level ? ` · ${compressionLevelText(dir.level)}` : ""}
+              </Fact>
+            ) : null}
+            {dir.mode && !dir.algorithm ? (
+              <Fact label="压缩模式">{compressionModeText(dir.mode)}</Fact>
+            ) : null}
+            {dir.rewritten != null ? (
+              <Fact label="请求体改写">{requestBodyRewrittenText(dir.rewritten)}</Fact>
+            ) : null}
+          </dl>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
