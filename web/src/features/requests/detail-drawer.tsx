@@ -467,8 +467,12 @@ function TimePhases({ row }: { row: RequestDetail }) {
  */
 /** One leg of the exchange: the wire size, its encoding, and the size the
  * gateway actually handled when it decoded that leg. */
+/**
+ * One hop of the exchange. Four hops share the same five facts, so they are
+ * drawn as a table rather than as cards: a card per hop spent two thirds of its
+ * width on one line, and the row had to grow to its tallest member.
+ */
 type Leg = {
-  key: string;
   label: string;
   bytes: number | null | undefined;
   encoding: string | null | undefined;
@@ -478,47 +482,53 @@ type Leg = {
   mode?: string | null;
   level?: string | null;
   rewritten?: boolean | null;
+  /** The hop whose size this one is compared against, when one applies. */
+  rateFrom?: number | null;
+  rateLabel?: string;
 };
 
 /**
- * What a leg cost on the wire, versus what the gateway had to handle after
- * decoding. The second number is shown only when the gateway actually decoded
- * the leg: an identity body is already its own decoded size, and repeating it
- * would read as two facts.
+ * A leg's decoded size is shown only when the gateway actually unpacked it: an
+ * identity body is already its own decoded size, and printing both reads as two
+ * facts rather than one.
  */
 function legDecoded(leg: Leg): number | null {
   if (leg.decoded == null) return null;
-  // Only a non-identity wire encoding hides bytes the gateway had to unpack.
   const encoded = leg.encoding != null && leg.encoding !== "identity";
   return encoded ? leg.decoded : null;
 }
 
-/**
- * The exchange as two legs per direction: the client's bytes against what the
- * gateway sent upstream, and the upstream's bytes against what the client
- * received. The ratio is wire-to-wire on the same body, so it is the gateway's
- * own compression and nothing else — a rewritten body changes both sides and
- * would otherwise show up as a phantom saving.
- */
-function Ratio({ from, to, label }: { from: number | null; to: number | null; label: string }) {
+/** What compression saved on this hop, to the whole percent, or why it cannot. */
+function rateLabel(leg: Leg): { text: string; tone: string } | null {
+  const from = leg.rateFrom;
+  const to = leg.bytes;
+  if (leg.rateLabel == null) return null;
   if (from == null || to == null || from <= 0) {
-    return <span className="request-detail-ratio is-unknown">{label} 未记录</span>;
+    return { text: "未记录", tone: "is-unknown" };
   }
-  // The rate is what compression saved, to the whole percent. When either leg
-  // was rewritten the two sizes differ for a reason other than compression, but
-  // the gateway's own record is what an operator can act on, so it is reported
-  // as measured rather than adjusted.
+  // Measured wire-to-wire on the same body. A rewritten body changes both ends,
+  // and the gateway's own record is what an operator can act on, so the result
+  // is reported as measured rather than adjusted.
   const saved = Math.round((1 - to / from) * 100);
-  const tone = saved > 0 ? "is-saved" : saved < 0 ? "is-grown" : "is-even";
-  return (
-    <span className={`request-detail-ratio ${tone}`}>
-      {label} {saved > 0 ? `省 ${saved}%` : saved < 0 ? `多 ${-saved}%` : "无变化"}
-    </span>
-  );
+  if (saved > 0) return { text: `省 ${saved}%`, tone: "is-saved" };
+  if (saved < 0) return { text: `多 ${-saved}%`, tone: "is-grown" };
+  return { text: "无变化", tone: "is-even" };
 }
 
-function LegCell({ leg }: { leg: Leg }) {
+function legDetail(leg: Leg): string {
+  const parts: string[] = [];
+  if (leg.algorithm) parts.push(compressionAlgorithmText(leg.algorithm));
+  if (leg.mode) parts.push(compressionModeText(leg.mode));
+  if (leg.level) parts.push(compressionLevelText(leg.level));
   const decoded = legDecoded(leg);
+  if (decoded != null) parts.push(`解码后 ${displayBytes(decoded)}`);
+  if (leg.rewritten != null) parts.push(requestBodyRewrittenText(leg.rewritten));
+  return parts.join(" · ");
+}
+
+function LegRow({ leg }: { leg: Leg }) {
+  const rate = rateLabel(leg);
+  const detail = legDetail(leg);
   return (
     <div className="request-detail-leg" data-leg={leg.key}>
       <div className="request-detail-leg-head">
@@ -540,61 +550,68 @@ function LegCell({ leg }: { leg: Leg }) {
 }
 
 /**
- * Four legs of one request. The upstream response leg is missing on 41% of
- * production traffic, because a converted or error-normalized response never
- * exposes its upstream bytes; that leg says 未记录 rather than a dash that
- * would read as zero.
+ * Four legs, two per direction, as one aligned table. The upstream response leg
+ * is missing on a large share of production traffic — a converted or
+ * error-normalized response reports it only since the error path was fixed —
+ * so that cell says 未记录 rather than a dash that would read as zero.
  */
 function TransferCard({ row }: { row: RequestDetail }) {
   const requestDown: Leg = {
-    key: "req-down",
     label: "客户端 → 网关",
     bytes: row.request_bytes_downstream ?? row.request_bytes,
     encoding: row.request_content_encoding_downstream,
     decoded: row.request_bytes_decoded,
   };
   const requestUp: Leg = {
-    key: "req-up",
     label: "网关 → 上游",
     bytes: row.request_bytes_upstream,
     encoding: row.request_content_encoding_upstream,
-    // The decoded size describes the body the gateway read, not the one it
-    // re-encoded on the way out; repeating it here would read as a second fact.
     decoded: null,
     algorithm: row.request_compression_algorithm,
     mode: row.request_compression_mode,
     level: row.request_compression_level,
     rewritten: row.request_body_rewritten,
+    rateFrom: requestDown.bytes,
+    rateLabel: "网关压缩",
   };
   const responseUp: Leg = {
-    key: "res-up",
     label: "上游 → 网关",
     bytes: row.response_bytes_upstream,
     encoding: row.response_content_encoding_upstream,
     decoded: row.response_bytes_decoded,
   };
   const responseDown: Leg = {
-    key: "res-down",
     label: "网关 → 客户端",
     bytes: row.response_bytes_downstream ?? row.response_bytes,
     encoding: row.response_content_encoding_downstream,
     decoded: null,
     mode: row.response_compression_mode,
+    rateFrom: responseUp.bytes,
+    rateLabel: "网关压缩",
   };
+  const groups: [string, Leg[]][] = [
+    ["请求", [requestDown, requestUp]],
+    ["响应", [responseUp, responseDown]],
+  ];
   return (
     <div className="request-detail-transfer">
-      <div className="request-detail-legs" data-flow="request">
-        <span className="request-detail-flow-title">请求</span>
-        <LegCell leg={requestDown} />
-        <Ratio from={requestDown.bytes ?? null} to={requestUp.bytes ?? null} label="网关压缩" />
-        <LegCell leg={requestUp} />
+      <div className="request-detail-transfer-head" aria-hidden="true">
+        <span>段</span>
+        <span>线上字节</span>
+        <span>编码</span>
+        <span>网关压缩</span>
+        <span>细节</span>
       </div>
-      <div className="request-detail-legs" data-flow="response">
-        <span className="request-detail-flow-title">响应</span>
-        <LegCell leg={responseUp} />
-        <Ratio from={responseUp.bytes ?? null} to={responseDown.bytes ?? null} label="网关压缩" />
-        <LegCell leg={responseDown} />
-      </div>
+      {groups.map(([direction, legs]) => (
+        <div className="request-detail-transfer-group" key={direction}>
+          <span className="request-detail-transfer-direction">{direction}</span>
+          <div className="request-detail-transfer-grid">
+            {legs.map((leg) => (
+              <LegRow key={leg.label} leg={leg} />
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

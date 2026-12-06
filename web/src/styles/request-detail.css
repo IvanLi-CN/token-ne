@@ -437,92 +437,80 @@
   background: var(--border);
 }
 
-/* Four legs of one exchange, each direction a row: the wire size and its
-   encoding on the left, the same body after the gateway re-encoded it on the
-   right, and the gateway's own compression between them. */
+/* Four legs as one aligned table. The shared column template is what makes the
+   directions comparable: a card per hop spent two thirds of its width on one
+   line and forced the row to the height of its tallest member. */
 .request-detail-transfer {
+  --leg-columns: minmax(96px, 0.9fr) 92px 76px 88px minmax(0, 2.6fr);
   display: grid;
-  gap: 10px;
+  gap: 6px;
 }
 
-.request-detail-legs {
+.request-detail-transfer-head,
+.request-detail-transfer-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 0 16px;
-  /* Each leg sizes to its own facts: stretching the sparser one to match left
-     a half-empty card beside a full one. */
-  align-items: start;
+  grid-template-columns: var(--leg-columns);
+  gap: 0 12px;
+  align-items: baseline;
 }
 
-.request-detail-flow-title {
-  grid-column: 1 / -1;
+.request-detail-transfer-head {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.request-detail-transfer-group {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 0 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-quiet);
+}
+
+.request-detail-transfer-direction {
+  padding-top: 3px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
 }
 
-.request-detail-leg {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--stat-color) var(--stat-tint), transparent);
+.request-detail-transfer-grid {
+  row-gap: 2px;
 }
 
-.request-detail-legs[data-flow="request"] .request-detail-leg {
-  --stat-color: var(--series-5);
-}
-
-.request-detail-legs[data-flow="response"] .request-detail-leg {
-  --stat-color: var(--accent);
-}
-
-.request-detail-leg-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.request-detail-leg-label {
+.request-detail-leg-name {
   color: var(--muted);
   font-size: 12px;
 }
 
 .request-detail-leg-size {
-  font-size: 20px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: -0.02em;
 }
 
-.request-detail-leg-meta {
-  display: grid;
-  grid-template-columns: 60px minmax(0, 1fr);
-  column-gap: 10px;
-  margin: 0;
-}
-
-.request-detail-leg-meta dt {
-  padding: 1px 0;
-  color: var(--muted);
+.request-detail-leg-size em {
   font-size: 12px;
-  white-space: nowrap;
+  font-weight: 400;
+  font-style: normal;
 }
 
-.request-detail-leg-meta dd {
-  margin: 0;
-  padding: 1px 0;
+.request-detail-leg-encoding,
+.request-detail-leg-detail {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-/* The ratio sits between the two legs it compares, on the axis of the transfer. */
+.request-detail-leg-detail {
+  color: color-mix(in srgb, var(--fg) 60%, var(--muted));
+}
+
+/* The rate belongs to the hop it produced, so it sits in that row's own cell
+   rather than in a column of its own between two cards. */
 .request-detail-ratio {
-  align-self: center;
-  padding: 4px 10px;
+  padding: 2px 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -544,13 +532,22 @@
 }
 
 @media (width < 1024px) {
-  .request-detail-legs {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px 0;
+  /* Below this the five columns cannot hold their content, so each hop becomes
+     its own block and the header row drops. */
+  .request-detail-transfer-head {
+    display: none;
   }
 
-  .request-detail-ratio {
-    justify-self: start;
+  .request-detail-transfer-grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .request-detail-leg-encoding,
+  .request-detail-leg-rate,
+  .request-detail-leg-detail {
+    grid-column: 1 / -1;
+    padding-left: 0;
   }
 }
 

@@ -106,10 +106,12 @@ it("reports the compression each hop saved, and 未记录 when a leg is absent",
     response_bytes_downstream: 38_400,
   });
   await screen.findByText("请求与响应");
-  // 6,144 -> 1,480 is a 76% saving, reported to the whole percent.
-  expect(screen.getByText("网关压缩 省 76%")).toBeTruthy();
-  // The response leg has no upstream bytes, so its rate cannot be claimed.
-  expect(screen.getByText("网关压缩 未记录")).toBeTruthy();
+  // 6,144 -> 1,480 is a 76% saving, reported to the whole percent. The column
+  // header carries the label, so the chip states only the result.
+  expect(screen.getByText("省 76%")).toBeTruthy();
+  // The response upstream leg has no bytes, so both its size and its rate say
+  // 未记录 rather than a dash that would read as zero.
+  expect(screen.getAllByText("未记录").length).toBeGreaterThanOrEqual(2);
 });
 
 it("hides empty detail values instead of printing a dash-less blank", async () => {
