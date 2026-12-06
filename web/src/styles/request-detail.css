@@ -260,7 +260,11 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
   line-height: 1.15;
-  overflow-wrap: break-word;
+  /* A currency or byte value broken mid-digits reads as a different number
+     ("US$0.0023" over "81"), so a readout stays on one line. The cells are
+     sized for the longest value production produces; the layout e2e asserts
+     nothing overflows. */
+  white-space: nowrap;
 }
 
 .request-detail-metric.is-primary .request-detail-metric-value {
@@ -281,7 +285,12 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .request-detail-metric.is-primary,
+  /* A primary carries the money and the biggest counts, so it keeps the full
+     width the phone has; the supporting facts pair up beneath it. */
+  .request-detail-metric.is-primary {
+    grid-column: 1 / -1;
+  }
+
   .request-detail-metric:not(.is-primary) {
     grid-column: auto;
   }
@@ -485,6 +494,7 @@
   font-size: 15px;
   font-weight: 600;
   text-align: right;
+  white-space: nowrap;
 }
 
 .request-detail-leg-size em {
@@ -528,7 +538,7 @@
   }
 
   .request-detail-leg {
-    grid-template-columns: minmax(88px, auto) 76px minmax(0, 1fr);
+    grid-template-columns: minmax(88px, auto) minmax(84px, auto) minmax(0, 1fr);
     gap: 2px 10px;
   }
 

@@ -50,7 +50,7 @@ test("no value is clipped and the longest fixture wraps instead of truncating", 
   const drawer = await openDrawer(page, 1440, 900);
   const clipped = await drawer.evaluate((node) => {
     const targets = node.querySelectorAll(
-      ".request-detail-fact dd, .request-detail-chain-row b, .request-detail-chain-detail",
+      ".request-detail-fact dd, .request-detail-chain-row b, .request-detail-chain-detail, .request-detail-metric-value, .request-detail-leg-size",
     );
     return [...targets]
       .filter((el) => el.scrollWidth > el.clientWidth + 1)
