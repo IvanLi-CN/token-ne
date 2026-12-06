@@ -1,6 +1,6 @@
 //! Failure settlement and response commit.
 
-use super::{mark_affinity_retry, retry_at, setup::Session, terminal_failure};
+use super::{mark_affinity_retry, read_upstream_error, retry_at, setup::Session, terminal_failure};
 use crate::{
     config::ErrorClass,
     live::Phase,
@@ -73,6 +73,17 @@ impl<'a> Session<'a> {
             *upstream = None;
             sleep_until(at).await;
             return AfterFailure::Retry;
+        }
+        // The rewritten response is synthesized, so this is the last chance to
+        // read the upstream body for its structured error object.
+        if let Some(received) = upstream.as_mut()
+            && let Some(detail) = read_upstream_error(
+                received,
+                self.config.limits.nonstream_inspect_bytes as usize,
+            )
+            .await
+        {
+            observation.set_upstream_error(Some(detail));
         }
         if let Some(response) = terminal_failure(
             failure,

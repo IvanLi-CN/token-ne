@@ -11,6 +11,7 @@ use super::{
     routing::Candidate,
 };
 use crate::{
+    compression::{decode_bytes, parse_content_encoding},
     config::{Config, ErrorClass, Model, Retry, RewriteResponse, StatusRewrite, ValidationOptions},
     live::ActiveGuard,
     server::api_error,
@@ -131,8 +132,10 @@ fn mark_affinity_retry(observation: &mut commit::Observation, _status: Option<u1
 fn classify_response(response: &UpstreamResponse, retry: &Retry) -> Option<Failure> {
     let status = response.status;
     let failure = match status.as_u16() {
-        300..=399 | 100..=199 => Failure::fixed(StatusCode::BAD_GATEWAY, PROTOCOL_ERROR),
-        401 | 403 => Failure::fixed(StatusCode::BAD_GATEWAY, "upstream_auth_failed"),
+        s @ (300..=399 | 100..=199) => {
+            Failure::fixed_from(StatusCode::BAD_GATEWAY, PROTOCOL_ERROR, s)
+        }
+        s @ (401 | 403) => Failure::fixed_from(StatusCode::BAD_GATEWAY, "upstream_auth_failed", s),
         _ if response
             .headers
             .get_all(axum::http::header::CONTENT_ENCODING)
@@ -142,7 +145,11 @@ fn classify_response(response: &UpstreamResponse, retry: &Retry) -> Option<Failu
         {
             Failure {
                 retry: !protected(status.as_u16()),
-                ..Failure::fixed(StatusCode::BAD_GATEWAY, "upstream_encoding_error")
+                ..Failure::fixed_from(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_encoding_error",
+                    status.as_u16(),
+                )
             }
         }
         s @ (408 | 429 | 500 | 502 | 503 | 504) if retry.retry_statuses.contains(&s) => Failure {
@@ -151,6 +158,7 @@ fn classify_response(response: &UpstreamResponse, retry: &Retry) -> Option<Failu
             status: StatusCode::from_u16(s).expect("known status"),
             class: ErrorClass::UpstreamHttpError,
             code: attempt::UNAVAILABLE,
+            upstream: Some(s),
         },
         _ => return None,
     };
@@ -192,6 +200,33 @@ fn retry_at(
     };
     let at = Instant::now() + backoff.max(hinted);
     (at < deadline).then_some(at)
+}
+
+/// Reads a bounded slice of the upstream error body and parses its structured
+/// `error` object. The rewrite path never inspected the body before, so the
+/// upstream detail was always empty for rewritten failures. Returns `None`
+/// without consuming more than the configured inspection limit.
+async fn read_upstream_error(
+    upstream: &mut UpstreamResponse,
+    limit: usize,
+) -> Option<crate::proxy::commit::UpstreamErrorDetail> {
+    let encoding = parse_content_encoding(&upstream.headers).ok()?;
+    let mut raw = Vec::new();
+    loop {
+        match upstream.body.next().await {
+            Ok(Some(bytes)) => {
+                if raw.len() + bytes.len() > limit {
+                    return None;
+                }
+                raw.extend_from_slice(&bytes);
+            }
+            Ok(None) => break,
+            Err(_) => return None,
+        }
+    }
+    let decoded = decode_bytes(&raw, encoding, limit).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
+    crate::proxy::sse::upstream_error_detail(Some(&value))
 }
 
 fn rewrite_rule<'a>(
@@ -239,6 +274,9 @@ fn terminal_failure(
 ) -> Option<Response> {
     observation.fail(failure.class.clone());
     let original = status.map(|s| s.as_u16());
+    // A synthesized status must still explain which upstream status caused it,
+    // including fixed local mappings that never go through a rewrite rule.
+    let upstream_status = original.or(failure.upstream);
     if let Some(rule) = rewrite_rule(&config.status_rewrite, failure, original, opt_out) {
         let status = StatusCode::from_u16(rule.status).expect("validated rewrite status");
         let kind = if original == Some(429) || rule.code == "upstream_rate_limited" {
@@ -261,10 +299,11 @@ fn terminal_failure(
             "x-token-ne-retryable",
             HeaderValue::from_static(if rule.retryable { "true" } else { "false" }),
         );
-        if let Some(original) = original {
+        if let Some(original) = upstream_status {
             headers.insert("x-token-ne-upstream-status", HeaderValue::from(original));
             observation.facts.status_rewritten_from = (original != rule.status).then_some(original);
         }
+        observation.facts.rewritten_code = Some(rule.code.clone());
         let preserved = rule
             .preserve_retry_after
             .unwrap_or(true)
@@ -279,6 +318,13 @@ fn terminal_failure(
     } else if failure.rewrite && status.is_some_and(|s| !s.is_success() && s == failure.status) {
         None
     } else {
+        // Fixed local mappings still terminate with a synthesized status; keep
+        // the real upstream status when it differs from what the client sees.
+        if let Some(upstream) = upstream_status
+            && upstream != failure.status.as_u16()
+        {
+            observation.facts.status_rewritten_from = Some(upstream);
+        }
         Some(api_error(failure.status, failure.code))
     }
 }

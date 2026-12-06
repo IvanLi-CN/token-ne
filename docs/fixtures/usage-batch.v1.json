@@ -21,6 +21,7 @@
         "stream": true,
         "http_status": 200,
         "status_rewritten_from": null,
+        "rewritten_code": null,
         "outcome": "success",
         "error_class": null,
         "error_code": null,

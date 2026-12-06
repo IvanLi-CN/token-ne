@@ -110,6 +110,10 @@
           "minimum": 100,
           "maximum": 599
         },
+        "rewritten_code": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
         "outcome": {
           "enum": [
             "success",

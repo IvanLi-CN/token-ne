@@ -111,6 +111,10 @@ pub struct UsageEvent {
     pub upstream_ttfb_ms: Option<u64>,
     pub upstream_duration_ms: Option<u64>,
     pub status_rewritten_from: Option<u16>,
+    /// Rewrite rule code emitted downstream; absent for pass-through and fixed
+    /// local mappings. Bounded like other codes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewritten_code: Option<String>,
 }
 
 impl UsageEvent {
@@ -184,6 +188,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
             .upstream_error_message
             .as_deref()
             .map(|s| bounded(s, 1024)),
+        rewritten_code: f.rewritten_code.as_deref().map(|s| bounded(s, 128)),
         attempt_count: f.attempts,
         request_bytes: f.request_bytes as u64,
         request_bytes_downstream: Some(f.request_bytes as u64),

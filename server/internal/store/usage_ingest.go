@@ -126,7 +126,7 @@ func (u *UsageInserter) IngestUsage(ctx context.Context, batch usage.Batch) (usa
 const usageInsert = `
 insert into usage_events (
  event_id, request_id, occurred_at, core_version, core_instance, downstream_key_id, upstream_id,
- endpoint, requested_model, resolved_model, upstream_model, stream, http_status, status_rewritten_from, outcome,
+ endpoint, requested_model, resolved_model, upstream_model, stream, http_status, status_rewritten_from, rewritten_code, outcome,
  error_class, error_code, error_message, upstream_error_code, upstream_error_type, upstream_error_message,
  attempt_count, text_input_tokens, text_output_tokens, input_tokens, cached_input_tokens,
  cache_write_tokens, audio_input_tokens, audio_output_tokens, output_tokens,
@@ -143,7 +143,7 @@ insert into usage_events (
 )
 select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  e.downstream_key_id, e.upstream_id, e.endpoint, e.requested_model, e.resolved_model,
- e.upstream_model, e.stream, e.http_status, e.status_rewritten_from, e.outcome,
+ e.upstream_model, e.stream, e.http_status, e.status_rewritten_from, e.rewritten_code, e.outcome,
  e.error_class, e.error_code, e.error_message, e.upstream_error_code, e.upstream_error_type, e.upstream_error_message, e.attempt_count,
  e.text_input_tokens, e.text_output_tokens, e.input_tokens, e.cached_input_tokens,
  e.cache_write_tokens, e.audio_input_tokens, e.audio_output_tokens, e.output_tokens,
@@ -168,7 +168,7 @@ select e.event_id, e.request_id, e.occurred_at, e.core_version, e.core_instance,
  from jsonb_to_recordset($1::jsonb) as e (
  event_id uuid, request_id text, occurred_at timestamptz, core_version text, core_instance text,
  downstream_key_id uuid, upstream_id uuid, endpoint text, requested_model text, resolved_model text, upstream_model text,
- stream boolean, http_status int, status_rewritten_from int, outcome text, error_class text,
+ stream boolean, http_status int, status_rewritten_from int, rewritten_code text, outcome text, error_class text,
  error_code text, error_message text, upstream_error_code text, upstream_error_type text, upstream_error_message text,
  attempt_count int, text_input_tokens bigint, text_output_tokens bigint,
  input_tokens bigint, cached_input_tokens bigint,

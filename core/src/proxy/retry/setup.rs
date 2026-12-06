@@ -76,6 +76,7 @@ impl<'a> Session<'a> {
                 attempts: 0,
                 status: None,
                 status_rewritten_from: None,
+                rewritten_code: None,
                 request_bytes: body.len(),
                 request_bytes_decoded: Some(body.decoded_len() as u64),
                 request_bytes_upstream: None,

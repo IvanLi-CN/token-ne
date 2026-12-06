@@ -63,6 +63,9 @@ pub struct ForwardingFacts {
     pub attempts: u32,
     pub status: Option<u16>,
     pub status_rewritten_from: Option<u16>,
+    /// Code emitted by the status rewrite rule; absent for pass-through and
+    /// for fixed local mappings, which keep their own gateway code.
+    pub rewritten_code: Option<String>,
     pub request_bytes: usize,
     pub request_bytes_decoded: Option<u64>,
     pub request_bytes_upstream: Option<u64>,

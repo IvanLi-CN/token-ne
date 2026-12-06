@@ -65,14 +65,17 @@ type Event struct {
 	UpstreamErrorCode    *string `json:"upstream_error_code"`
 	UpstreamErrorType    *string `json:"upstream_error_type"`
 	UpstreamErrorMessage *string `json:"upstream_error_message"`
-	AttemptCount         int     `json:"attempt_count"`
-	TextInputTokens      *int64  `json:"text_input_tokens"`
-	TextOutputTokens     *int64  `json:"text_output_tokens"`
-	InputTokens          *int64  `json:"input_tokens"`
-	CachedInputTokens    *int64  `json:"cached_input_tokens"`
-	CacheWriteTokens     *int64  `json:"cache_write_tokens"`
-	AudioInputTokens     *int64  `json:"audio_input_tokens"`
-	AudioOutputTokens    *int64  `json:"audio_output_tokens"`
+	// RewrittenCode is the status rewrite rule code returned downstream. It is
+	// null for pass-through responses, fixed local mappings and old cores.
+	RewrittenCode     *string `json:"rewritten_code"`
+	AttemptCount      int     `json:"attempt_count"`
+	TextInputTokens   *int64  `json:"text_input_tokens"`
+	TextOutputTokens  *int64  `json:"text_output_tokens"`
+	InputTokens       *int64  `json:"input_tokens"`
+	CachedInputTokens *int64  `json:"cached_input_tokens"`
+	CacheWriteTokens  *int64  `json:"cache_write_tokens"`
+	AudioInputTokens  *int64  `json:"audio_input_tokens"`
+	AudioOutputTokens *int64  `json:"audio_output_tokens"`
 	// Image token dimensions are independent of the text dimensions. Image
 	// input excludes cached image input, so each dimension bills at its own
 	// rate. cached_image_input_tokens stays null when the provider reports no
@@ -357,6 +360,7 @@ func (e Event) validateTextFields() (string, string) {
 		{"error_code", e.ErrorCode, 0, 128}, {"error_message", e.ErrorMessage, 0, 1024},
 		{"upstream_error_code", e.UpstreamErrorCode, 0, 128}, {"upstream_error_type", e.UpstreamErrorType, 0, 128},
 		{"upstream_error_message", e.UpstreamErrorMessage, 0, 1024},
+		{"rewritten_code", e.RewrittenCode, 0, 128},
 	} {
 		if v.value != nil {
 			n := utf8.RuneCountInString(*v.value)
@@ -396,6 +400,8 @@ func (e Event) validateErrorFields() (string, string) {
 	}
 	if e.Outcome == "success" {
 		switch {
+		case present(e.RewrittenCode):
+			return "rewritten_code", "success cannot carry a rewritten code"
 		case present(e.UpstreamErrorCode):
 			return "upstream_error_code", "success cannot carry upstream error detail"
 		case present(e.UpstreamErrorType):
@@ -460,7 +466,8 @@ func (e Event) validateStatusRewrite() (string, string) {
 		}
 		if e.ErrorClass != nil {
 			switch *e.ErrorClass {
-			case "connect_error", "dns_error", "tls_error", "first_byte_timeout", "idle_timeout":
+			case "connect_error", "dns_error", "tls_error", "first_byte_timeout", "idle_timeout",
+				"local_validation_error", "aborted":
 				return "status_rewritten_from", "cannot rewrite a status without an upstream HTTP error"
 			}
 		}

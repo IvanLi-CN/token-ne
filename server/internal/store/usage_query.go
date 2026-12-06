@@ -189,13 +189,16 @@ type RequestDetail struct {
 	AttemptTTFB            *int    `json:"attempt_ttfb_ms"`
 	AttemptDuration        *int    `json:"attempt_duration_ms"`
 	// Deprecated v1 aliases, always equal to the attempt_* fields.
-	UpstreamTTFB        *int    `json:"upstream_ttfb_ms"`
-	UpstreamDuration    *int    `json:"upstream_duration_ms"`
-	RequestBytes        *int64  `json:"request_bytes"`
-	ResponseBytes       *int64  `json:"response_bytes"`
-	StatusRewrittenFrom *int    `json:"status_rewritten_from"`
-	PriceSource         *string `json:"price_source"`
-	PriceSourceID       *string `json:"price_source_id"`
+	UpstreamTTFB        *int   `json:"upstream_ttfb_ms"`
+	UpstreamDuration    *int   `json:"upstream_duration_ms"`
+	RequestBytes        *int64 `json:"request_bytes"`
+	ResponseBytes       *int64 `json:"response_bytes"`
+	StatusRewrittenFrom *int   `json:"status_rewritten_from"`
+	// RewrittenCode is the status rewrite rule code emitted downstream; null
+	// for pass-through responses, fixed local mappings and old cores.
+	RewrittenCode *string `json:"rewritten_code"`
+	PriceSource   *string `json:"price_source"`
+	PriceSourceID *string `json:"price_source_id"`
 }
 
 // usageTotals is the single column list every usage aggregate selects, in the
@@ -518,12 +521,12 @@ func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, err
  cache_write_tokens,audio_input_tokens,audio_output_tokens,
  image_input_tokens,cached_image_input_tokens,image_output_tokens,
  output_tokens,reasoning_tokens,attempt_ttfb_ms,attempt_duration_ms,
- request_bytes,response_bytes,status_rewritten_from `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
+ request_bytes,response_bytes,status_rewritten_from,rewritten_code `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
  order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.UpstreamErrorCode, &v.UpstreamErrorType, &v.UpstreamErrorMessage, &v.InputTokens, &v.CachedInputTokens,
 		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens,
 		&v.ImageInputTokens, &v.CachedImageInputTokens, &v.ImageOutputTokens,
 		&v.OutputTokens, &v.ReasoningTokens, &v.AttemptTTFB, &v.AttemptDuration,
-		&v.RequestBytes, &v.ResponseBytes, &v.StatusRewrittenFrom)...)
+		&v.RequestBytes, &v.ResponseBytes, &v.StatusRewrittenFrom, &v.RewrittenCode)...)
 	v.OccurredAt = v.OccurredAt.UTC()
 	if err != nil {
 		return v, normalize(err)

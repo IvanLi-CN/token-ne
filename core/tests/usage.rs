@@ -76,6 +76,7 @@ fn facts() -> ForwardingFacts {
         attempts: 1,
         status: Some(200),
         status_rewritten_from: None,
+        rewritten_code: None,
         request_bytes: 0,
         request_bytes_decoded: None,
         request_bytes_upstream: None,
@@ -364,4 +365,25 @@ fn spool_append_failure_counts_a_dropped_event() {
     let observer = usage_client::observer(state.instance_id.clone(), spool.clone());
     observer(&facts());
     assert_eq!(spool.stats().unwrap().dropped_total, 1);
+}
+
+#[test]
+fn assemble_records_rewrite_rule_code() {
+    let mut facts = facts();
+    facts.outcome = Outcome::UpstreamError;
+    facts.status = Some(503);
+    facts.status_rewritten_from = Some(429);
+    facts.rewritten_code = Some("r".repeat(200));
+
+    let event = assemble(&facts, "instance");
+    assert_eq!(event.status_rewritten_from, Some(429));
+    assert_eq!(event.rewritten_code.as_ref().unwrap().chars().count(), 128);
+}
+
+#[test]
+fn assemble_omits_rewrite_code_without_a_rewrite() {
+    let mut facts = facts();
+    facts.status = Some(200);
+    let event = assemble(&facts, "instance");
+    assert_eq!(event.rewritten_code, None);
 }
