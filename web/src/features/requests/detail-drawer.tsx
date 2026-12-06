@@ -106,25 +106,22 @@ function Section({
  * comparison; the bar answers "where did the 197k tokens go" in one look, and
  * the legend under it keeps every exact number.
  */
-function usageRows(row: RequestDetail): [string, ReactNode][] {
-  const input = row.input_tokens;
-  const cached = row.cached_input_tokens;
-  const rows: [string, ReactNode][] = [
-    ["输入", displayTokens(input)],
-    ["缓存输入", displayTokens(cached)],
-    ["缓存命中率", cacheHitLabel(input, cached)],
-    ["缓存写入", displayTokens(row.cache_write_tokens)],
-    ["输出", displayTokens(row.output_tokens)],
-    ["推理", displayTokens(row.reasoning_tokens)],
-    ["总 Token", displayTokens(row.total_tokens)],
-    ["费用", displayUSD(row.cost_usd)],
-  ];
-  // Audio dimensions only exist for audio models; a null column would be noise.
-  if (row.audio_input_tokens != null || row.audio_output_tokens != null) {
-    rows.splice(5, 0, ["音频输入", displayTokens(row.audio_input_tokens)]);
-    rows.splice(7, 0, ["音频输出", displayTokens(row.audio_output_tokens)]);
-  }
-  return rows;
+type Slice = { key: string; label: string; tokens: number; hue: string };
+
+function tokenSlices(row: RequestDetail): Slice[] {
+  const textInput =
+    row.text_input_tokens ??
+    (row.input_tokens == null || row.cached_input_tokens == null
+      ? null
+      : row.input_tokens - row.cached_input_tokens);
+  return [
+    { key: "cached", label: "缓存读取", tokens: row.cached_input_tokens ?? 0, hue: "--series-2" },
+    { key: "text_in", label: "输入文本", tokens: textInput ?? 0, hue: "--series-5" },
+    { key: "write", label: "缓存写入", tokens: row.cache_write_tokens ?? 0, hue: "--series-1" },
+    { key: "audio_in", label: "音频输入", tokens: row.audio_input_tokens ?? 0, hue: "--series-4" },
+    { key: "image_in", label: "图片输入", tokens: row.image_input_tokens ?? 0, hue: "--series-3" },
+    { key: "output", label: "输出", tokens: row.output_tokens ?? 0, hue: "--accent" },
+  ].filter((slice) => slice.tokens > 0);
 }
 
 function costSlices(row: RequestDetail): Slice[] {
@@ -137,6 +134,12 @@ function costSlices(row: RequestDetail): Slice[] {
     { key: "write", label: "缓存写入", tokens: usd(parts.cache_write), hue: "--series-1" },
     { key: "output", label: "输出文本", tokens: usd(parts.output_text), hue: "--accent" },
     { key: "reasoning", label: "推理", tokens: usd(parts.reasoning), hue: "--series-3" },
+    {
+      key: "audio",
+      label: "音频",
+      tokens: usd(parts.audio_input) + usd(parts.audio_output),
+      hue: "--series-4",
+    },
     {
       key: "image",
       label: "图片",
@@ -152,29 +155,57 @@ function costSlices(row: RequestDetail): Slice[] {
  * traded for the picture. Segments below 0.4% keep a visible sliver instead of
  * vanishing, and the smallest one is listed in the title.
  */
-function costRows(row: RequestDetail): [string, ReactNode][] {
-  const parts = row.cost_parts;
-  if (!parts) return [];
-  const total = Number(row.cost_usd ?? 0);
-  const ordered: [string, CostPart][] = [
-    ["输入文本", parts.input_text],
-    ["缓存读取", parts.cached_input],
-    ["缓存写入", parts.cache_write],
-    ["输出文本", parts.output_text],
-    ["推理", parts.reasoning],
-    ["音频输入", parts.audio_input],
-    ["音频输出", parts.audio_output],
-    ["图片输入", parts.image_input],
-    ["缓存图片", parts.cached_image_input],
-    ["图片输出", parts.image_output],
-  ];
-  const line = (part: CostPart) => {
-    const usd = part.usd == null ? null : Number(part.usd);
-    const share = usd != null && total > 0 ? ` · ${((usd / total) * 100).toFixed(1)}%` : "";
-    return `${displayTokens(part.tokens)} · ${usd == null ? "—" : displayUSD(usd)}${share}`;
-  };
-  const present = ordered.filter(([, part]) => part.tokens > 0);
-  return present.map(([label, part]) => [label, line(part)]);
+function Proportion({
+  slices,
+  total,
+  format,
+  ariaLabel,
+}: {
+  slices: Slice[];
+  total: number;
+  format: (tokens: number) => string;
+  ariaLabel: string;
+}) {
+  if (slices.length === 0 || total <= 0) return null;
+  return (
+    <div className="request-detail-proportion">
+      <div className="request-detail-proportion-bar" role="img" aria-label={ariaLabel}>
+        {slices.map((slice) => {
+          const share = slice.tokens / total;
+          return (
+            <span
+              key={slice.key}
+              title={`${slice.label} ${(share * 100).toFixed(1)}%`}
+              style={{
+                flexGrow: Math.max(share, 0.004),
+                background: `var(${slice.hue})`,
+              }}
+            />
+          );
+        })}
+      </div>
+      <ul className="request-detail-proportion-legend">
+        {slices.map((slice) => {
+          const share = slice.tokens / total;
+          return (
+            <li key={slice.key} className={share < 0.001 ? "is-trace" : undefined}>
+              <span
+                className="request-detail-proportion-dot"
+                style={{ background: `var(${slice.hue})` }}
+              />
+              <span className="request-detail-proportion-label">{slice.label}</span>
+              <span className="request-detail-proportion-value tabular-nums">
+                {format(slice.tokens)}
+              </span>
+              <span className="request-detail-proportion-share tabular-nums">
+                {(share * 100).toFixed(1)}%
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 /**
