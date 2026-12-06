@@ -18,7 +18,7 @@
 - **Price source mapping** (价格源映射): 价格台账作用域到受控价格源行 `(source_id, source_model_id)` 的多对一映射；一个作用域至多一个映射，一个源行可被多个作用域引用。映射只用于报价生成与源价填入，不是运行时计价外键。
 - **Source fill** (源价填入): 在台账作用域时间轴编辑器中，把映射源行的非空计费维度写入当前草稿的显式动作；不保存、不创建修订、不排队重算，也不提供源价与现价的对比视图；界面只显示已填入/源未提供的项数与未保存状态。
 - **Ledger-scoped override** (台账级上游覆盖): 属于一个价格台账、作用于一个上游的价格时间轴；同一台账的全部绑定模型共享它，锁仍由台账级锁覆盖。
-- Interfaces: 管理 API 位于 `/api`；`GET|POST /api/price-ledgers`、`PATCH|DELETE /api/price-ledgers/{ledger_id}`、`POST /api/price-ledgers/{ledger_id}/lock`、`POST /api/price-ledgers/{ledger_id}/unlock`、`GET|PUT /api/price-ledgers/{ledger_id}/timeline?upstream_id={id}`、`GET|PUT|DELETE /api/price-ledgers/{ledger_id}/source-mapping?upstream_id={id}`；`PUT /api/models/{model_id}` 接受 `price_ledger_id` 并返回 `price_ledger_bound_at`；`GET /api/models` 返回模型绑定的台账摘要；报价与重算载荷使用 `ledger_id` + `upstream_id|null`；锁定错误码为 `price_ledger_locked`，映射源行缺失使用 `quote_not_applicable`，`stale_price_quote` 只表示基线冲突；core 配置与 `/internal/v1` 不变。
+- Interfaces: 管理 API 位于 `/api`；`GET|POST /api/price-ledgers`、`GET|PATCH|DELETE /api/price-ledgers/{ledger_id}`、`POST /api/price-ledgers/{ledger_id}/archive|restore|purge`、`POST /api/price-ledgers/{ledger_id}/lock`、`POST /api/price-ledgers/{ledger_id}/unlock`、`GET|PUT /api/price-ledgers/{ledger_id}/timeline?upstream_id={id}`、`GET|PUT|DELETE /api/price-ledgers/{ledger_id}/source-mapping?upstream_id={id}`；`PUT /api/models/{model_id}` 接受 `price_ledger_id` 与可选 `binding_effective_at`（缺省为服务器当前时刻，晚于当前时刻 MUST 拒绝）并返回 `price_ledger_bound_at`；`GET /api/models` 返回模型绑定的台账摘要；报价与重算载荷使用 `ledger_id` + `upstream_id|null`；锁定错误码为 `price_ledger_locked`，映射源行缺失使用 `quote_not_applicable`，`stale_price_quote` 只表示基线冲突；core 配置与 `/internal/v1` 不变。
 
 ## Requirements
 
@@ -28,8 +28,8 @@
 - 台账 MUST NOT 隶属于某个系统模型；删除模型 MUST NOT 删除台账；一个台账 MAY 被零到多个模型绑定。
 - 每个系统模型 MUST 恰好绑定一个价格台账。
 - 创建路径 MUST 定义初始时间轴：没有任何保留台账时，手工创建模型以表单价格作为全局作用域首段；从价格源目录安装模型以快照价格作为全局作用域首段，并把全局作用域映射到被安装的源行；同名模型已存在时，目录安装 MUST NOT 覆盖现价或现有映射，只有 owner 显式确认后才追加新的全局区段或替换映射，并写审计；从上游绑定表单创建预设或在模型编辑页内联新建台账时，MUST 创建显式的未定价空洞（`pricing_gap=true`），MUST NOT 发明价格或写入零价段，保存时间轴草稿后才生成首段。已存在的模型 MUST 保留当前绑定，目录安装 MUST NOT 隐式改绑。
-- 重建已删除的同名模型时，系统 MUST 依据绑定审计解析保留的台账并重新绑定，MUST NOT 按名称匹配；若绑定审计解析出的台账仍存在，MUST 复用它并追加创建时刻的价格区段或显式空洞，MUST NOT 重建首段、MUST NOT 创建同名第二台账；若该台账已被硬删或归档，MUST 新建台账并写审计。目录安装在同名模型已存在时 MUST 复用该模型及其台账，MUST NOT 创建第二个台账。
-- 删除台账 MUST 仅在无绑定模型且无历史用量、报价、重算或绑定历史引用时允许硬删；存在引用时 MUST 拒绝硬删，并 MAY 归档/软删除；MUST NOT 删除仍被引用的 `price_revisions`、时间轴或绑定区间。
+- 重建已删除的同名模型时，系统 MUST 依据绑定审计解析保留的台账并重新绑定，MUST NOT 按名称匹配；若该台账仍存在，MUST 复用它，且仅在创建时刻无区段覆盖时追加显式空洞，MUST NOT 重建首段、MUST NOT 创建同名第二台账、MUST NOT 删除仍服务其他绑定模型的未来区段；若该台账已归档，MUST 新建台账并写审计。目录安装在同名模型已存在时 MUST 复用该模型及其台账，MUST NOT 创建第二个台账。
+- 删除台账 MUST 仅在无绑定模型、无历史用量、报价、重算或绑定历史引用，且其自身时间轴、区段与 `price_revisions` 均无保留义务时允许硬删；否则 MUST 拒绝硬删并归档（`archived_at`/`archived_by`/`archive_reason`，与 archive-and-retention 一致）。归档台账 MUST 保留并可被事件时点解析与全量重算读取；台账名 MUST 只在未归档台账间唯一。硬删不可达时，重建分支只保留归档情形。MUST NOT 删除仍被引用的 `price_revisions`、时间轴或绑定区间。
 - Inputs: 台账创建、重命名、删除、模型创建、目录安装、上游预设创建、模型绑定、绑定数量、历史引用。
 - Outputs: 台账与绑定事实；每个模型恰好一个台账；创建路径有明确首段或未定价空洞；被引用台账不可硬删。
 - covers: `../../prd.md#fr-20-价格管理`, `../../prd.md#fr-22-模型管理与用量归因`
@@ -84,8 +84,8 @@
 - 全局时间轴与上游覆盖时间轴 MUST 以 `(ledger_id, upstream_id|null)` 为键；同一台账的全部绑定模型共享它们。
 - 锁 MUST 是台账级：同一台账的全局与全部上游覆盖共享一个锁；对任一时间轴改价或应用报价 MUST 要求显式解锁确认；自动同步 MUST 跳过锁定台账。
 - 上游覆盖 MUST 是台账级；某个模型需要不同覆盖或独立锁时 MUST 绑定到另一个台账，MUST NOT 引入模型级覆盖或覆盖级锁。
-- 台账 MUST 拥有一个 `pricing_version` 单调递增计数器；任一时间轴发布 MUST 在同一事务递增它，并在同一事务为全部绑定模型排队重算；排队或运行中的重算任务以该版本判断取代，MUST NOT 依赖单个模型的 `pricing_version` fan-out。
-- 绑定历史 MUST 以带生效区间的持久行保存；`models.price_ledger_bound_at` MUST 在模型创建、迁移与每次改绑时写入，MUST NOT 为空。
+- 台账 MUST 拥有一个 `pricing_version` 单调递增计数器；任一时间轴发布 MUST 在同一事务递增它，并在同一事务为全部绑定模型排队重算。新版本 MUST 只取代其捕获绑定区间被新 job 覆盖的排队或运行中任务；绑定区间未被覆盖的旧 job MUST 继续执行，MUST NOT 仅凭更大的台账版本取代。MUST NOT 依赖单个模型的 `pricing_version` fan-out。
+- 绑定历史 MUST 以半开区间 `[effective_at, released_at)` 的持久行保存，同一模型任一时刻 MUST 至多一条 `released_at IS NULL` 的行；改绑 MUST 在同一事务把旧行 `released_at` 置为新绑定的 `effective_at` 并写入新行；删除模型只写 `released_at`，MUST NOT 删除这些行。`models.price_ledger_bound_at` MUST 在模型创建、迁移与每次改绑时写入，MUST NOT 为空。
 - 编辑共享台账价格 MUST 在界面列出受影响模型，并在保存后排队重算；历史事件 MUST NOT 自动改写。
 - Inputs: 台账、作用域、锁状态、绑定模型集合、价格编辑。
 - Outputs: 台账级时间轴与覆盖、受影响模型列表、重算批次。
@@ -95,7 +95,7 @@
 
 - 摄取 MUST 先按 `resolved_model`（为空时使用 `requested_model`）解析模型，再按事件 `occurred_at` 从绑定历史解析该时刻生效的台账，最后选择该台账作用域的覆盖区段或全局区段。MUST NOT 直接用模型当前绑定的台账给更早的事件计价；无法解析事件时点台账时，费用 MUST 为 `null`，并在可查询的解析状态中标记为 `ledger_unresolved`，供全量重算选择。
 - 重算 MUST 以事件发生时生效的台账绑定为准。每个重算 job MUST 在入队时捕获 `ledger_id`、`binding_effective_at`、下一条绑定的生效时刻与台账 `pricing_version`，并只处理落在该绑定区间内、且解析到该台账的事件；调度延迟或之后改绑 MUST NOT 改变 job 的处理范围。更早事件 MUST 仅在显式 `重算全部历史（含改绑前）` 确认下改写，并记录审计。重算 MUST NOT 把旧台账事件跨台账改写到新台账。
-- `models.billing_revision_id` MUST 只表示模型绑定台账的全局作用域当前区段缓存；上游覆盖 MUST 由台账作用域读取，MUST NOT 写入该列。改绑 MUST 在同一事务把该缓存刷新为新台账全局作用域的当前区段，空洞时置 `null`；MUST NOT 保留旧台账的修订。`model_prices` MUST 降级为兼容缓存并在迁移后移除；两者 MUST NOT 作为事件时点计价的权威来源。
+- `models.billing_revision_id` MUST 只表示模型绑定台账的全局作用域当前区段缓存；上游覆盖 MUST 由台账作用域读取，MUST NOT 写入该列。改绑与任一时间轴发布（含报价应用）MUST 在同一事务把该缓存刷新为绑定台账全局作用域的当前区段，空洞时置 `null`；MUST NOT 保留旧台账或旧区段的修订。`model_prices` MUST 降级为兼容缓存并在迁移后移除；两者 MUST NOT 作为事件时点计价的权威来源。
 - `usage_events` MUST 继续只记录 `price_revision_id`，MUST NOT 新增逐行台账 ID。
 - core 配置与 `/internal/v1` MUST 保持不变。
 - Inputs: 用量事件、模型绑定、binding effective instant、台账作用域时间轴、上游作用域。
@@ -152,7 +152,7 @@
 
 - Method: 报价与重算集成测试覆盖作用域级报价、无映射不报价、基线冲突、台账级锁、台账 `pricing_version` 取代与绑定模型 fan-out。
 - covers: `REQ-PLB-005`, `REQ-PLB-006`
-- Pass condition: 每个作用域每次同步至多一条报价；无映射不生成报价且无名称回退；修订、时间轴版本或映射任一变化返回 `stale_price_quote`；锁定台账自动同步跳过；应用后一个批次包含全部绑定模型的 job；新的台账版本使兄弟模型排队任务被取代。
+- Pass condition: 每个作用域每次同步至多一条报价；无映射不生成报价且无名称回退；修订、时间轴版本或映射任一变化返回 `stale_price_quote`；锁定台账自动同步跳过；应用后一个批次包含全部绑定模型的 job；新的台账版本只取代绑定区间被覆盖的排队任务，未覆盖的旧 job 继续执行。
 
 ### VER-PLB-006
 
@@ -174,7 +174,7 @@
 
 ## Related ADRs
 
-- [共享价格台账与按作用域映射](../../adr/0040-shared-price-ledgers.md)
+- [共享价格台账与按作用域价格源映射](../../adr/0040-shared-price-ledgers.md)
 
 ## Visual Evidence
 

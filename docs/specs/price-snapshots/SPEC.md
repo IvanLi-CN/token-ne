@@ -17,8 +17,8 @@
 - **Catalog sync mark** (目录同步标记): 目录行上“希望该来源模型保持为全局模型”的持久事实；价格更新候选匹配使用其来源模型 ID。
 - **Auto price refresh** (自动更新价格源): `prices.auto_refresh` 功能；激活定时抓取与站内提醒，不自动修改模型价格。
 - **Price update reminder** (价格更新提醒): 最新**Remote price snapshot**存在未应用且未忽略的**Price update candidate**、且 `prices.auto_refresh` 开启时，在价格模块内显示的站内提醒；手动刷新不新增被动提醒，但不会抹掉已有提醒。
-- **Price update candidate** (价格更新候选): 开启**Catalog sync mark**、全局模型存在且未归档、未锁定、非上游覆盖且当前全局价格与远程快照不同的模型；快照价格缺失或歧义时不构成候选。
-- **Price update approval** (价格更新批准): 用户从确认界面选择**Price update candidate**并确认写入全局模型价格的动作。
+- **Price update candidate** (价格更新候选): 开启**Catalog sync mark**、绑定的全局模型存在且未归档、**Price ledger**（作用域）未锁定、非上游覆盖、有显式价格源映射且当前全局作用域价格与远程快照不同的台账作用域；共享台账只出现一次并带绑定模型数；快照价格缺失或歧义时不构成候选。
+- **Price update approval** (价格更新批准): 用户从确认界面选择**Price update candidate**并确认写入该台账作用域时间轴的动作。
 - Interfaces: `POST /api/price-snapshots/refresh`、`GET /api/price-snapshots`、`GET /api/price-snapshots/{snapshot_id}/updates`、`POST /api/price-snapshots/{snapshot_id}/apply`、`POST /api/price-snapshots/{snapshot_id}/dismiss`、`GET /api/features`、`PUT /api/features/{key}`，以及计划任务 key `prices.snapshot.refresh`。
 
 ## Requirements
@@ -65,8 +65,8 @@
 
 ### REQ-PSN-005 — 确认界面与候选范围
 
-- The confirmation surface MUST list only **Price update candidates**: mapped ledger scopes whose **Catalog sync mark** is set, whose bound global model exists, whose ledger is not locked, which are not upstream override scopes, and whose current global-scope price differs from the remote snapshot. A shared ledger MUST appear once, with its bound-model count, not once per model.
-- It MUST exclude upstream price overrides, locked profiles, models with no price change, and models whose snapshot price is missing or ambiguous. Locked models MAY be summarized as a non-selectable count.
+- The confirmation surface MUST list only **Price update candidates**: mapped ledger scopes whose **Catalog sync mark** is set, whose bound global model exists and is not archived (a ledger bound only to archived models is not a candidate), whose ledger is not locked, which are not upstream override scopes, and whose current global-scope price differs from the remote snapshot. A shared ledger MUST appear once, with its bound-model count, not once per model.
+- It MUST exclude upstream price overrides, locked ledgers, scopes with no price change, and scopes whose snapshot price is missing or ambiguous. Locked ledgers MAY be summarized as a non-selectable count.
 - The candidate list MUST show the current price and the proposed price, with a per-row selection column defaulting to selected.
 - The user MUST be able to deselect rows; unselected scopes MUST keep their current prices.
 - The system MUST NOT use fuzzy or name matching; a candidate MUST be the ledger scope whose explicit `(source_id, source_model_id)` mapping equals the **Catalog sync mark**'s source row. Scopes without an explicit mapping are not candidates.

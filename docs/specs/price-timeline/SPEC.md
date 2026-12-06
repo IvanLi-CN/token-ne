@@ -18,7 +18,7 @@
 - **Pricing version**: 台账级单调递增计数器，用于判断重算任务是否被新编辑取代；台账任一作用域发布时在同一事务递增，并在同一事务为全部绑定模型排队重算。`models.pricing_version` 不再写入或读取；细节见 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md)。
 - **Billing model**: 选择价格时间轴的模型；`resolved_model` 非空时只认它，否则用 `requested_model`；历史事件可经 [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md) 的模型归属更正改写 `resolved_model`；费用由本 spec 的异步重算批次按事件时点规则修正。
 - **Cost recalculation** / **Recalculation batch** / **Recalculation job** / **Recalculation segment result**: 异步费用重写的执行单元与结果粒度。
-- Interfaces: `GET /api/models`、`GET /api/prices`、`GET|PUT /api/models/{model_id}/price-timeline`、`GET|PUT /api/upstreams/{upstream_id}/models/{model_id}/price-timeline`、`POST /api/pricing/recalc`、`GET /api/pricing/recalc/batches`、`GET /api/pricing/recalc/batches/{batch_id}`、取消与重试端点。core 的 `/internal/v1` 契约不变。
+- Interfaces: `GET /api/models`、`GET /api/prices`、`GET|PUT /api/price-ledgers/{ledger_id}/timeline?upstream_id={id}`（写入契约）、`GET /api/models/{model_id}/price-timeline`、`GET /api/upstreams/{upstream_id}/models/{model_id}/price-timeline`（兼容读取，解析到模型绑定台账）、`POST /api/pricing/recalc`、`GET /api/pricing/recalc/batches`、`GET /api/pricing/recalc/batches/{batch_id}`、取消与重试端点。core 的 `/internal/v1` 契约不变。
 
 ## Requirements
 
@@ -64,7 +64,8 @@
 ### REQ-PTL-004
 
 - Recalculation MUST run asynchronously from a persistent queue with one running child job globally; all other child jobs MUST queue.
-- A manual request MUST create one **Recalculation batch** with one child job per selected model. The selector MUST support one model, multiple models, and all models; `all_models` MUST snapshot the current model list at creation.
+- A manual request MUST create one **Recalculation batch**. The default scope MUST create one child job per selected model over its current binding interval; the selector MUST support one model, multiple models, and all models, and `all_models` MUST snapshot the current model list at creation.
+- An explicit `重算全部历史（含改绑前）` request MUST capture every binding interval of each selected model and fan out one child job per `(model, ledger interval)`, so events before the current `binding_effective_at` are repriced under the ledger that was in effect at their `occurred_at`; it MUST require the ledger-binding confirmation and write audit, and MUST NOT reprice events under a ledger they do not resolve to.
 - A child job MUST carry model, half-open time range, force flag, the target ledger's **Pricing version**, the captured binding interval, status, and per-segment results.
 - Unknown model IDs MUST return `422`; a selected model with no gateway usage completes with zero scanned/updated counts; a model deleted after batch creation is marked `superseded`.
 - Automatic batches MUST be enqueued after any effective timeline change: global price save, upstream override create/update/remove, quote application, insert/remove/drag, and price edit. Lock-only changes, quote fetch, feature switches, and model creation MUST NOT enqueue.
@@ -83,7 +84,7 @@
 ### REQ-PTL-005
 
 - `GET /api/models` MUST return the segment covering now as `billing`; when no segment covers now, the billing values MUST be unknown and `pricing_gap` MUST be true.
-- Model `billing_state` MUST expose the bound ledger's `pricing_version` and `segment_count`, `effective_from` when a segment covers now, and `next_change_at` when a future segment exists, in addition to the current revision, source, lock, and timestamps; gap responses omit `effective_from`.
+- Model `billing_state` MUST expose the bound ledger's `pricing_version` and the bound ledger's **global scope's** `segment_count` (override timeline counts are reported separately), `effective_from` when a segment covers now, and `next_change_at` when a future segment exists, in addition to the current revision, source, lock, and timestamps; gap responses omit `effective_from`.
 - `GET /api/prices` MUST return the same current-segment and next-change fields for upstream overrides.
 - The price timeline MUST be the authoritative read path for current and event-time pricing; `models.billing_revision_id` and `model_prices.price_revision_id` MUST become compatibility caches, not the source of event-time price selection.
 - Core configuration and `/internal/v1` MUST remain unchanged.
@@ -181,7 +182,7 @@
 
 ### VER-PTL-006
 
-- Method: price-sync tests for quote baselines, timeline-version mismatch, apply-at-now, future preservation, equal-price no-op, profile locks, and automatic batch enqueue.
+- Method: price-sync tests for quote baselines, timeline-version mismatch, apply-at-now, future preservation, equal-price no-op, ledger locks, and automatic batch enqueue.
 - covers: `REQ-PTL-006`
 - Pass condition: a changed timeline version, current segment, or source mapping returns `stale_price_quote`; applying a quote splits at the application instant and preserves future segments; an equal price creates no revision or segment and enqueues no batch; a locked ledger requires confirmation; a successful effective apply writes one audit fact and one batch.
 

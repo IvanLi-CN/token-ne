@@ -51,8 +51,8 @@
 - Purge MUST 只允许手动触发；MUST NOT 自动过期。
 - Purge MUST 只作用于已 Archive 或已 Retire 的实体；对活跃实体 MUST 返回 `409`。
 - Purge MUST 检查外部引用并返回 `409`，`details` MUST 列出每个 blocker；MUST NOT 静默级联外部引用。
-- Purge MUST 删除实体自有子表：key → affinity epochs/fallbacks/bindings；subscription → 其 egress nodes；upstream → bindings/catalog/policies/sync runs 和 automatic affinity；model → affinity bindings；admin → system keys/OIDC identities/auth flows。admin purge 前 MUST 把 `auth_settings.updated_by` 置空或阻止。
-- `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`usage_events`、`audit_events`、`price_source_sync_marks` MUST NOT 随实体 Purge。
+- Purge MUST 删除实体自有子表：key → affinity epochs/fallbacks/bindings；subscription → 其 egress nodes；upstream → bindings/catalog/policies/sync runs 和 automatic affinity；model → affinity bindings；admin → system keys/OIDC identities/auth flows。admin purge 前 MUST 把 `auth_settings.updated_by` 置空或阻止。model purge MUST 保留并释放 `model_price_ledger_bindings` 的生效区间（写 `released_at`，不删除行），供事件时点台账解析与审计使用。
+- `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`model_price_ledger_bindings`、`usage_events`、`audit_events`、`price_source_sync_marks` MUST NOT 随实体 Purge。
 - Inputs: 永久删除请求、实体状态、外部引用。
 - Outputs: 删除结果、自有子表计数、审计事实、blocker 列表。
 
@@ -91,7 +91,7 @@
 
 ### REQ-ARC-007 Immutable price history
 
-- `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments` MUST 只追加，MUST NOT 提供删除路径。
+- `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`model_price_ledger_bindings` MUST 只追加，MUST NOT 提供删除路径。
 - 数据库 MUST 把 `price_timeline_segments.price_revision_id`、`pricing_recalc_segments.price_revision_id`、`price_timeline_versions.timeline_id`、`price_timeline_segments (timeline_id, version)` 的 `on delete cascade` 改为 `restrict`，并安装 DELETE guard trigger。
 - `model_prices` 是兼容缓存且迁移后移除；删除缓存行 MUST NOT 修改台账作用域时间轴。上游覆盖的增删改由台账作用域时间轴负责，并保留历史 revision/segment。
 - `usage_events.price_revision_id` MUST 以 `NOT VALID` 建立 FK，并在维护窗口 `VALIDATE`；验证前 MUST 监控悬空值。
