@@ -6,7 +6,7 @@
 
 - Implementation: 基础亲和链路已实现；Live 可见性扩展待实现
 - Lifecycle: active
-- Catalog note: 绑定表、内部协议、core LRU 缓存、失效推送、功能开关与 Live 抽屉均已落地；部署后的多 core 收敛仍需环境验证；每模型 chip、切换瞬态、详情页 URL 与上游亲和统计已纳入需求，尚未实现。
+- Catalog note: 绑定表、内部协议、core LRU 缓存、失效推送、功能开关与 Live 抽屉均已落地；部署后的多 core 收敛仍需环境验证；每模型 chip、切换瞬态与上游亲和统计已随实时主题落地，会话详情 URL 与 scoped 调用记录仍待实现。
 
 ## Implementation Coverage
 
@@ -28,9 +28,9 @@
 | REQ-AFF-014 | 部分实现 | `usage_events` 现有四列、摄入校验、请求详情与 Live 记录展示；`affinity_previous_upstream_id` 未落地，切换旧目标暂不可观测。 |
 | REQ-AFF-015 | 部分实现 | 现有 Live 会话卡片入口与抽屉；展示 fallback 来源/更新时间、精确桶/来源/generation/last_used；绑定、清除、reset 均二次确认，功能关闭时只读。详情页、URL 深链与调用记录区域待实现。 |
 | REQ-AFF-016 | 部分实现 | 内部端点复用控制面 Token/协议头；审计与日志不含正文。详情 URL 携带原始 key 与 `Referrer-Policy` 尚未落地，访问日志脱敏需复核。 |
-| REQ-AFF-017 | 未实现 | 计划在 5 分钟工作集快照中下发每模型有效目标与切换态，新增会话卡片多 chip、tooltip、上游亲和计数/模型目标与虚拟列表。 |
+| REQ-AFF-017 | 已实现 | 5 分钟工作集亲和快照在 `internal/live` 每 tick 生成，按精确桶→fallback→待分配解析每模型有效目标，并用最近终态尝试推导 `temporary_failover`/`fault_failover`；`live.conversations[].affinity[]`、`live.upstreams.{affinity_conversations,affinity_models}` 与共享 `captured_at` 已下发，会话卡片渲染每模型 chip 与每模型一行 tooltip，上游卡片显示亲和对话数/模型。长列表沿用窗口化虚拟列表。 |
 
-- Requirement coverage: 13 / 17 已实现；3 部分实现（REQ-AFF-014、REQ-AFF-015、REQ-AFF-016）；1 未实现（REQ-AFF-017）；0 阻塞。
+- Requirement coverage: 14 / 17 已实现；3 部分实现（REQ-AFF-014、REQ-AFF-015、REQ-AFF-016）；0 未实现；0 阻塞。
 - Verification commands:
   - `cd core && cargo test`
   - `cd core && cargo test key_aliases_prefer_body_then_headers_and_bound_at_256`
@@ -55,7 +55,7 @@
 - 在途活跃快照尚未携带亲和字段：`affinity_upstream_id`/`affinity_previous_upstream_id` 是首次尝试与前次绑定事实，`affinity_source` 必须是当前值（首次尝试失败后变为 `temporary_failover`），否则切换态在终态前不可见。需要 core 活跃登记表与 `/internal/v1/live` 同步扩展。
 - `live.upstream-detail` 的对话/模型列表与批量指标尚未实现；上游卡片 `affinity_targets` 尚未实现。
 
-- 每模型 chip、切换瞬态与上游亲和计数尚未实现；会话列表已窗口化，模型/记录长列表仍需虚拟化。
+- 会话详情页与 scoped 调用记录尚未实现；每模型 chip、切换瞬态与上游亲和计数已落地，模型/记录长列表仍需虚拟化。
 
 ## Related Changes
 
