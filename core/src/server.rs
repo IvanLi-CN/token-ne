@@ -159,7 +159,7 @@ fn apply_cors(headers: &mut HeaderMap, requested: Option<&HeaderValue>, prefligh
     headers.insert(
         header::ACCESS_CONTROL_EXPOSE_HEADERS,
         HeaderValue::from_static(
-            "x-request-id, retry-after, x-token-ne-attempts, x-token-ne-upstream, x-token-ne-upstream-status, x-token-ne-retryable",
+            "x-request-id, retry-after, x-token-ne-attempts, x-token-ne-upstream, x-token-ne-upstream-status, x-token-ne-retryable, x-token-ne-converter",
         ),
     );
     if !preflight {

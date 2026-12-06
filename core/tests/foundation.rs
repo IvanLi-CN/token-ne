@@ -969,6 +969,12 @@ async fn browser_cors_covers_the_downstream_entry_only() {
         "authorization, content-type, x-stainless-lang"
     );
     assert_eq!(preflight.headers()["access-control-max-age"], "600");
+    // A diagnostic header that is emitted but not listed here is invisible to a
+    // browser client, so the exact expose list is part of the contract.
+    assert_eq!(
+        preflight.headers()["access-control-expose-headers"],
+        "x-request-id, retry-after, x-token-ne-attempts, x-token-ne-upstream, x-token-ne-upstream-status, x-token-ne-retryable, x-token-ne-converter"
+    );
 
     let unauthorized = app
         .clone()
