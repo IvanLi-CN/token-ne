@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { CloseButton, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
+import { displayBytes } from "../live/format";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { type CostPart, outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
 import { compressionRows } from "./compression";
@@ -53,6 +54,24 @@ function value(children: ReactNode) {
   return children == null || children === "" ? "—" : children;
 }
 
+/**
+ * Token counts span four orders of magnitude across models, so a fixed integer
+ * reads as a wall of digits. Scale to k/M and keep the exact value in the title
+ * so the rounding is never the only thing a reader can see.
+ */
+function displayTokens(tokens: number | null | undefined) {
+  if (tokens == null) return "—";
+  if (Math.abs(tokens) < 1_000) return tokens.toLocaleString("zh-CN");
+  if (Math.abs(tokens) < 1_000_000) return `${(tokens / 1_000).toFixed(1)}k`;
+  return `${(tokens / 1_000_000).toFixed(2)}M`;
+}
+
+/** Money spans $0.000001 to $10, so the precision follows the magnitude. */
+function displayUSD(amount: number | null | undefined) {
+  if (amount == null) return "—";
+  return displayMoney(amount, amount < 0.01 ? 6 : 4);
+}
+
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="request-detail-fact">
@@ -91,19 +110,19 @@ function usageRows(row: RequestDetail): [string, ReactNode][] {
   const input = row.input_tokens;
   const cached = row.cached_input_tokens;
   const rows: [string, ReactNode][] = [
-    ["输入", displayNumber(input)],
-    ["缓存输入", displayNumber(cached)],
+    ["输入", displayTokens(input)],
+    ["缓存输入", displayTokens(cached)],
     ["缓存命中率", cacheHitLabel(input, cached)],
-    ["缓存写入", displayNumber(row.cache_write_tokens)],
-    ["输出", displayNumber(row.output_tokens)],
-    ["推理", displayNumber(row.reasoning_tokens)],
-    ["总 Token", displayNumber(row.total_tokens)],
-    ["费用", displayMoney(row.cost_usd)],
+    ["缓存写入", displayTokens(row.cache_write_tokens)],
+    ["输出", displayTokens(row.output_tokens)],
+    ["推理", displayTokens(row.reasoning_tokens)],
+    ["总 Token", displayTokens(row.total_tokens)],
+    ["费用", displayUSD(row.cost_usd)],
   ];
   // Audio dimensions only exist for audio models; a null column would be noise.
   if (row.audio_input_tokens != null || row.audio_output_tokens != null) {
-    rows.splice(5, 0, ["音频输入", displayNumber(row.audio_input_tokens)]);
-    rows.splice(7, 0, ["音频输出", displayNumber(row.audio_output_tokens)]);
+    rows.splice(5, 0, ["音频输入", displayTokens(row.audio_input_tokens)]);
+    rows.splice(7, 0, ["音频输出", displayTokens(row.audio_output_tokens)]);
   }
   return rows;
 }
@@ -132,7 +151,7 @@ function costRows(row: RequestDetail): [string, ReactNode][] {
   const line = (part: CostPart) => {
     const usd = part.usd == null ? null : Number(part.usd);
     const share = usd != null && total > 0 ? ` · ${((usd / total) * 100).toFixed(1)}%` : "";
-    return `${part.tokens.toLocaleString("zh-CN")} · ${usd == null ? "—" : displayMoney(usd)}${share}`;
+    return `${displayTokens(part.tokens)} · ${usd == null ? "—" : displayUSD(usd)}${share}`;
   };
   const present = ordered.filter(([, part]) => part.tokens > 0);
   return present.map(([label, part]) => [label, line(part)]);
@@ -281,8 +300,8 @@ function compactRows(row: RequestDetail): [string, ReactNode][] {
     ["来源", row.source ?? "—"],
     ["请求数", requestCountLabel(row)],
     ["模型", value(row.resolved_model ?? row.requested_model)],
-    ["总 Token", displayNumber(row.total_tokens)],
-    ["费用", displayMoney(row.cost_usd)],
+    ["总 Token", displayTokens(row.total_tokens)],
+    ["费用", displayUSD(row.cost_usd)],
   ];
 }
 
@@ -304,8 +323,8 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
   }
   const failed = row.outcome !== "success";
   const firstByte = displayMs(row.attempt_ttfb_ms ?? row.upstream_ttfb_ms);
-  const requestBytes = displayNumber(row.request_bytes_downstream ?? row.request_bytes);
-  const responseBytes = displayNumber(row.response_bytes_downstream ?? row.response_bytes);
+  const requestBytes = displayBytes(row.request_bytes_downstream ?? row.request_bytes);
+  const responseBytes = displayBytes(row.response_bytes_downstream ?? row.response_bytes);
   const transport = compressionRows(row);
   // The readout already shows the byte totals; the transport grid keeps the
   // compression facts that explain them.
@@ -322,8 +341,8 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
         <Metric label="上游耗时（终态）">
           {displayMs(row.attempt_duration_ms ?? row.upstream_duration_ms)}
         </Metric>
-        <Metric label="总 Token">{displayNumber(row.total_tokens)}</Metric>
-        <Metric label="费用">{displayMoney(row.cost_usd)}</Metric>
+        <Metric label="总 Token">{displayTokens(row.total_tokens)}</Metric>
+        <Metric label="费用">{displayUSD(row.cost_usd)}</Metric>
         <Metric label="请求体">{requestBytes}</Metric>
         <Metric label="响应体">{responseBytes}</Metric>
         <Metric label="尝试">{displayNumber(row.attempt_count)}</Metric>

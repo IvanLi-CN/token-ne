@@ -234,17 +234,23 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const compressed = succeeded && row.upstream_id === fixtureId("upstream", 0);
   return {
     ...row,
-    input_tokens: succeeded ? 256 : null,
-    // 256 input includes 176 cached, so the text share bills at 80.
-    text_input_tokens: succeeded ? 80 : null,
-    cached_input_tokens: succeeded ? 176 : null,
-    output_tokens: succeeded ? 416 : null,
-    text_output_tokens: succeeded ? 416 : null,
+    input_tokens: succeeded ? DEMO_TOKENS.input : null,
+    // Cached input is part of input, so the text share is the remainder.
+    text_input_tokens: succeeded ? DEMO_TOKENS.input - DEMO_TOKENS.cached : null,
+    cached_input_tokens: succeeded ? DEMO_TOKENS.cached : null,
+    output_tokens: succeeded ? DEMO_TOKENS.output : null,
+    text_output_tokens: succeeded ? DEMO_TOKENS.output : null,
     reasoning_tokens: null,
-    attempt_ttfb_ms: succeeded ? 85 : null,
-    attempt_duration_ms: succeeded ? 648 : null,
-    upstream_ttfb_ms: succeeded ? 85 : null,
-    upstream_duration_ms: succeeded ? 648 : null,
+    // The attempt starts after the request enters the gateway, so it can never
+    // outlast the request itself. The request also ends at the last byte.
+    attempt_ttfb_ms: succeeded ? DEMO_TIMING.ttfb : null,
+    attempt_duration_ms: succeeded ? DEMO_TIMING.attempt : null,
+    upstream_ttfb_ms: succeeded ? DEMO_TIMING.ttfb : null,
+    upstream_duration_ms: succeeded ? DEMO_TIMING.attempt : null,
+    ttft_ms: succeeded ? DEMO_TIMING.ttft : null,
+    duration_ms: succeeded ? DEMO_TIMING.total : null,
+    total_tokens: succeeded ? DEMO_TOKENS.input + DEMO_TOKENS.output : null,
+    cost_usd: succeeded ? DEMO_COST.total : null,
     request_bytes: succeeded ? 2_048 : 512,
     response_bytes: succeeded ? 38_400 : 640,
     request_bytes_downstream: succeeded ? 2_048 : 512,
@@ -273,14 +279,12 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     upstream_error_code: row.upstream_error_code ?? null,
     upstream_error_type: row.upstream_error_type ?? null,
     upstream_error_message: row.upstream_error_message ?? null,
-    // Priced so the components add up to the row's cost_usd: the demo bills
-    // every token at 0.000004, so each part is tokens * that rate.
     cost_parts: succeeded
       ? {
-          input_text: { tokens: 80, usd: "0.000320" },
-          cached_input: { tokens: 176, usd: "0.000704" },
+          input_text: { tokens: DEMO_TOKENS.input - DEMO_TOKENS.cached, usd: DEMO_COST.inputText },
+          cached_input: { tokens: DEMO_TOKENS.cached, usd: DEMO_COST.cached },
           cache_write: { tokens: 0, usd: "0.000000" },
-          output_text: { tokens: 416, usd: "0.001664" },
+          output_text: { tokens: DEMO_TOKENS.output, usd: DEMO_COST.output },
           reasoning: { tokens: 0, usd: "0.000000" },
           audio_input: { tokens: 0, usd: "0.000000" },
           audio_output: { tokens: 0, usd: "0.000000" },

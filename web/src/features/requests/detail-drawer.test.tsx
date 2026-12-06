@@ -209,17 +209,17 @@ it("labels imported hourly rollups and hides per-request sections", async () => 
 it("shows the cost split with each component's share of the bill", async () => {
   mount({
     ...detail,
-    cost_usd: 0.002688,
+    cost_usd: 0.000275,
     input_tokens: 256,
     text_input_tokens: 80,
     cached_input_tokens: 176,
     output_tokens: 416,
     text_output_tokens: 416,
     cost_parts: {
-      input_text: { tokens: 80, usd: "0.000320" },
-      cached_input: { tokens: 176, usd: "0.000704" },
+      input_text: { tokens: 80, usd: "0.000012" },
+      cached_input: { tokens: 176, usd: "0.000013" },
       cache_write: { tokens: 0, usd: "0.000000" },
-      output_text: { tokens: 416, usd: "0.001664" },
+      output_text: { tokens: 416, usd: "0.000250" },
       reasoning: { tokens: 0, usd: "0.000000" },
       audio_input: { tokens: 0, usd: "0.000000" },
       audio_output: { tokens: 0, usd: "0.000000" },
@@ -232,9 +232,9 @@ it("shows the cost split with each component's share of the bill", async () => {
   const text = document.body.textContent ?? "";
   // 416 output tokens carry the largest share; 80 input text the smallest.
   expect(text).toContain("输出文本");
-  expect(text).toContain("61.9%");
+  expect(text).toContain("90.9%");
   expect(text).toContain("输入文本");
-  expect(text).toContain("11.9%");
+  expect(text).toContain("4.4%");
   // A zero-token component is not rendered at all.
   expect(text).not.toContain("音频输入");
 });
