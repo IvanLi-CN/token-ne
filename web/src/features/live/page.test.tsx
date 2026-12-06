@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainSections, pageTitleFor } from "../../app/system-nav";
 import { createQueryClient } from "../../lib/query-client";
@@ -325,16 +325,12 @@ function renderLivePage(
   setLiveTransport(transport.open);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      const method = (init?.method ?? "GET").toUpperCase();
       if (url.includes("/api/affinity-bindings"))
-        return (
-          affinity?.(method, url) ??
-          Response.json(
-            { error: { code: "not_found", message: "conversation affinity not found" } },
-            { status: 404 },
-          )
+        return Response.json(
+          { error: { code: "not_found", message: "conversation affinity not found" } },
+          { status: 404 },
         );
       if (url.includes("/api/upstreams") || url.includes("/api/egress-proxies"))
         return Response.json({
@@ -345,10 +341,19 @@ function renderLivePage(
       return Response.json({ data: [] });
     }),
   );
+  // The detail pages are separate routes: a card navigates to them instead of
+  // opening a component-local dialog (REQ-LIVE-025/027).
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/live"]}>
       <QueryClientProvider client={createQueryClient()}>
-        <LivePage />
+        <Routes>
+          <Route path="/live" element={<LivePage />} />
+          <Route
+            path="/live/conversations/:downstream_key_id/:prompt_cache_key"
+            element={<p>会话详情页</p>}
+          />
+          <Route path="/live/upstreams/:upstream_id" element={<p>上游详情页</p>} />
+        </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -576,6 +581,10 @@ describe("live page", () => {
     expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();
     expect(screen.getByText(/140 次 · 成功 131 · 失败 9/)).toBeTruthy();
     expect(screen.getAllByText(/通过/).length).toBeGreaterThan(0);
+    // The card opens the upstream detail page instead of filtering records in
+    // place, so its label names the destination (REQ-LIVE-025).
+    fireEvent.click(screen.getByRole("button", { name: "打开上游 演示上游 详情" }));
+    expect(await screen.findByText("上游详情页")).toBeTruthy();
   });
 
   // The routing decision opens its own drawer, and its only way out is the
@@ -611,28 +620,9 @@ describe("live page", () => {
     );
   });
 
-  it("shows affinity metadata and confirms a fallback clear", async () => {
+  it("keeps the card's affinity chips and deep-links the affinity action", async () => {
     const transport = mockTransport(basePayloads());
-    let deleted = false;
-    let deleteURL = "";
-    const detail = {
-      downstream_key_id: "demo-key-1",
-      epoch: 4,
-      fallback: {
-        upstream_id: "demo-upstream-1",
-        upstream_name: "演示上游",
-        updated_at: new Date().toISOString(),
-      },
-      bindings: [],
-    };
-    renderLivePage(transport, (method, url) => {
-      if (method === "DELETE") {
-        deleted = true;
-        deleteURL = url;
-        return Response.json({ ...detail, epoch: 5, fallback: null });
-      }
-      return Response.json(detail);
-    });
+    renderLivePage(transport);
     await screen.findByText("1,840");
     const conversations = transport.calls[0]?.topics.find(
       (topic) => topic.name === "live.conversations",
@@ -645,19 +635,10 @@ describe("live page", () => {
     expect(chips.querySelector(".upstream-chip-label")?.textContent).toBe("演示上游");
     expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBe("atlas-1 · 演示上游");
     expect(screen.queryByText(/下游 Key demo-key-1/)).toBeNull();
+    // 亲和 is a page, not a dialog: the panel lives on the addressable detail
+    // page, so a refresh or a shared link restores the same view (REQ-LIVE-029).
     fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
-    // Exact name: the card's chip row is also a button whose label mentions 亲和.
     fireEvent.click(await screen.findByRole("button", { name: "亲和" }));
-    expect(await screen.findByRole("heading", { name: "会话亲和" })).toBeTruthy();
-    // The drawer loads its own detail now that the card no longer pre-fetches it.
-    expect(await screen.findByText("人工")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "清除 fallback" }));
-    expect(await screen.findByRole("heading", { name: "清除会话 fallback" })).toBeTruthy();
-    expect(deleted).toBe(false);
-    const confirm = screen.getAllByRole("button", { name: "清除 fallback" }).at(-1);
-    if (!confirm) throw new Error("missing clear confirmation");
-    fireEvent.click(confirm);
-    await waitFor(() => expect(deleted).toBe(true));
-    expect(deleteURL).toContain("/api/affinity-bindings/demo-key-1/demo-cache-0/fallback");
+    expect(await screen.findByText("会话详情页")).toBeTruthy();
   });
 });

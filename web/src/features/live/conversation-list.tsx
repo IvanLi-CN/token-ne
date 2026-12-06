@@ -26,13 +26,11 @@ export function ConversationList({
   hasMore,
   limit,
   onLoadMore,
-  onOpenAffinity,
 }: {
   conversations: LiveConversation[];
   hasMore: boolean;
   limit: number;
   onLoadMore: () => void;
-  onOpenAffinity: (conversation: LiveConversation) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -135,11 +133,7 @@ export function ConversationList({
               }}
             >
               {row.items.map((conversation) => (
-                <ConversationCard
-                  key={conversation.key}
-                  conversation={conversation}
-                  onOpenAffinity={onOpenAffinity}
-                />
+                <ConversationCard key={conversation.key} conversation={conversation} />
               ))}
             </div>
           );

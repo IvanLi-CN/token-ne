@@ -1,4 +1,3 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { RotateCcw, Unlink } from "lucide-react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Alert, Button, Spinner, StatusBadge } from "../../components/primitives";
@@ -7,22 +6,6 @@ import type { ConversationAffinityDetail } from "../../lib/api";
 import { displayTime } from "../overview/usage";
 import { type AffinityController, affinityErrorMessage } from "./conversation-affinity-data";
 import { UpstreamChip } from "./upstream-label";
-
-export function ConversationAffinityHeader({ promptCacheKey }: { promptCacheKey?: string | null }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="min-w-0">
-        <Dialog.Title className="text-xl">会话亲和</Dialog.Title>
-        <Dialog.Description className="muted mt-1 break-all font-mono text-xs">
-          {promptCacheKey}
-        </Dialog.Description>
-      </div>
-      <Dialog.Close asChild>
-        <Button variant="secondary">关闭</Button>
-      </Dialog.Close>
-    </div>
-  );
-}
 
 export function ConversationAffinityBody({ affinity }: { affinity: AffinityController }) {
   return (

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createMemoryRouter, type RouteObject, RouterProvider, useParams } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveConversation } from "./contract";
 import { ConversationCard } from "./panels-performance";
 
@@ -10,7 +11,10 @@ import { ConversationCard } from "./panels-performance";
  * page, not on the card (REQ-LIVE-010).
  */
 
-function conversation(affinity: LiveConversation["affinity"]): LiveConversation {
+function conversation(
+  affinity: LiveConversation["affinity"],
+  overrides: Partial<LiveConversation> = {},
+): LiveConversation {
   return {
     key: "ck:demo-key-1:demo-cache-7",
     downstream_key_id: "demo-key-1",
@@ -26,13 +30,28 @@ function conversation(affinity: LiveConversation["affinity"]): LiveConversation 
     last_at: new Date().toISOString(),
     recent: [],
     sparkline: [],
+    ...overrides,
   };
 }
 
+/** Shows the raw route parameters so a test sees the decoded key, not a URL. */
+function DetailProbe() {
+  const params = useParams();
+  return <p>{`会话详情页 ${params.downstream_key_id}|${params.prompt_cache_key}`}</p>;
+}
+
+function mount(card: LiveConversation) {
+  const routes: RouteObject[] = [
+    { path: "/", element: <ConversationCard conversation={card} /> },
+    { path: "/live/conversations/:downstream_key_id/:prompt_cache_key", element: <DetailProbe /> },
+  ];
+  const router = createMemoryRouter(routes, { initialEntries: ["/"] });
+  const rendered = render(<RouterProvider router={router} />);
+  return { router, ...rendered };
+}
+
 function card(affinity: LiveConversation["affinity"]) {
-  return render(
-    <ConversationCard conversation={conversation(affinity)} onOpenAffinity={() => {}} />,
-  );
+  return mount(conversation(affinity));
 }
 
 function visibleChipLabels(container: HTMLElement) {
@@ -41,8 +60,18 @@ function visibleChipLabels(container: HTMLElement) {
   );
 }
 
+function stubClipboard(writeText: (text: string) => Promise<void>) {
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+}
+
 describe("ConversationCard affinity", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(window.navigator, "clipboard");
+  });
 
   it("drops the downstream key and model list from the card", () => {
     const { container } = card([
@@ -115,5 +144,88 @@ describe("ConversationCard affinity", () => {
     unmount();
     const empty = card([]);
     expect(visibleChipLabels(empty.container)).toEqual(["无亲和信息"]);
+  });
+});
+
+describe("ConversationCard navigation", () => {
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(window.navigator, "clipboard");
+  });
+
+  it("opens the detail page from the card, including its encoded key segment", async () => {
+    const { router } = mount(conversation([], { prompt_cache_key: "demo cache/7" }));
+    const cardLink = screen.getByRole("link", { name: "打开会话 demo cache/7 详情" });
+    fireEvent.click(cardLink);
+    expect(await screen.findByText("会话详情页 demo-key-1|demo cache/7")).toBeTruthy();
+    // The raw key stays one encoded segment: it is never spliced into the path.
+    expect(router.state.location.pathname).toBe("/live/conversations/demo-key-1/demo%20cache%2F7");
+  });
+
+  it("navigates on keyboard activation of the card", async () => {
+    const entered = mount(conversation([]));
+    fireEvent.keyDown(screen.getByRole("link", { name: /打开会话/ }), { key: "Enter" });
+    expect(await screen.findByText("会话详情页 demo-key-1|demo-cache-7")).toBeTruthy();
+    entered.unmount();
+    mount(conversation([]));
+    fireEvent.keyDown(screen.getByRole("link", { name: /打开会话/ }), { key: " " });
+    expect(await screen.findByText("会话详情页 demo-key-1|demo-cache-7")).toBeTruthy();
+  });
+
+  it("leaves navigation to the card's own controls", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    stubClipboard(writeText);
+    const { router } = mount(
+      conversation(
+        [
+          {
+            model: "atlas-1",
+            effective_upstream_id: "up-1",
+            effective_upstream_name: "上游一号",
+            source: "exact",
+            generation: 2,
+          },
+        ],
+        { recent: [] },
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "各模型的有效亲和目标" }));
+    expect(router.state.location.pathname).toBe("/");
+
+    fireEvent.click(screen.getByRole("button", { name: /展开最近调用/ }));
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.getByRole("button", { name: /收起最近调用/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制会话键" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("demo-cache-7"));
+    expect(router.state.location.pathname).toBe("/");
+    expect(await screen.findByText("已复制会话键。")).toBeTruthy();
+
+    // 亲和 is the one menu entry that moves the page: the panel lives on the
+    // detail page (REQ-LIVE-029).
+    fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
+    fireEvent.click(await screen.findByRole("button", { name: "亲和" }));
+    expect(await screen.findByText("会话详情页 demo-key-1|demo-cache-7")).toBeTruthy();
+  });
+
+  it("renders no link and disables 亲和 without an affinity key", async () => {
+    const { container } = mount(
+      conversation([], { downstream_key_id: null, prompt_cache_key: "demo-cache-7" }),
+    );
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(container.querySelector(".live-conversation")?.getAttribute("tabindex")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
+    const affinity = (await screen.findByRole("button", { name: "亲和" })) as HTMLButtonElement;
+    expect(affinity.disabled).toBe(true);
+    // Nothing navigated: the card stays on the list it belongs to.
+    expect(screen.queryByText(/会话详情页/)).toBeNull();
+  });
+
+  it("disables 复制会话键 when the card carries no prompt cache key", async () => {
+    mount(conversation([], { downstream_key_id: "demo-key-1", prompt_cache_key: null }));
+    fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
+    const copy = (await screen.findByRole("button", { name: "复制会话键" })) as HTMLButtonElement;
+    expect(copy.disabled).toBe(true);
   });
 });

@@ -19,6 +19,7 @@ import type {
   UpstreamDetailSection,
 } from "./contract";
 import { routeIdIsValid } from "./conversation-detail";
+import { conversationDetailPath } from "./detail-paths";
 import { ScopedRecords } from "./scoped-records";
 import { LiveSection, TopicGate } from "./ui";
 
@@ -123,17 +124,16 @@ function MetricCell({ latency }: { latency: UpstreamDetailLatency | undefined })
 
 function ConversationCell({ row }: { row: UpstreamDetailConversation }) {
   const key = row.prompt_cache_key;
-  if (key && row.downstream_key_id)
+  const path = conversationDetailPath(row);
+  // A conversation without an affinity key has no detail page to link to, so
+  // it renders as plain text instead of a broken address (REQ-LIVE-027).
+  if (path) {
     return (
-      <Link
-        className="live-mono break-all"
-        to={`/live/conversations/${encodeURIComponent(row.downstream_key_id)}/${encodeURIComponent(key)}`}
-      >
+      <Link className="live-mono break-all" to={path}>
         {key}
       </Link>
     );
-  // A conversation without a downstream key has no affinity key, so it has no
-  // detail page to link to (REQ-LIVE-027).
+  }
   return <span className="live-mono break-all">{key ?? row.key}</span>;
 }
 

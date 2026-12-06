@@ -1,6 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronDown, ChevronRight, MoreVertical, Network } from "lucide-react";
-import { useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Copy, MoreVertical, Network } from "lucide-react";
+import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
@@ -10,9 +11,9 @@ import { outcomeLabel, outcomeTone } from "../requests/api";
 import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveConversation, LiveModelMetric } from "./contract";
-import { ConversationAffinityDialog } from "./conversation-affinity";
 import { ConversationAffinitySummary } from "./conversation-affinity-summary";
 import { ConversationList } from "./conversation-list";
+import { conversationDetailPath, upstreamDetailPath } from "./detail-paths";
 import { egressStateMeta } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 
@@ -225,26 +226,55 @@ function TokenBreakdown({ conversation }: { conversation: LiveConversation }) {
   );
 }
 
-export function ConversationCard({
-  conversation,
-  onOpenAffinity,
-}: {
-  conversation: LiveConversation;
-  onOpenAffinity: (conversation: LiveConversation) => void;
-}) {
+export function ConversationCard({ conversation }: { conversation: LiveConversation }) {
+  const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const moreRef = useRef<HTMLButtonElement>(null);
   const recent = conversation.recent ?? [];
-  const affinityKey =
-    conversation.downstream_key_id && conversation.prompt_cache_key
-      ? {
-          downstream_key_id: conversation.downstream_key_id,
-          prompt_cache_key: conversation.prompt_cache_key,
-        }
-      : null;
+  const detailPath = conversationDetailPath(conversation);
+  const promptCacheKey = conversation.prompt_cache_key ?? null;
+
+  const openDetail = () => {
+    if (detailPath) navigate(detailPath);
+  };
+  // The card is one link, but the chips row, the menu and the expander own
+  // their clicks; only a click on the card body itself navigates (REQ-LIVE-010).
+  const openFromCard = (event: MouseEvent<HTMLElement>) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("button, a, input, select, textarea, [role='menu']")) return;
+    openDetail();
+  };
+  const openFromKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openDetail();
+  };
+  const copyPromptCacheKey = () => {
+    setMoreOpen(false);
+    if (!promptCacheKey) return;
+    const written = navigator.clipboard?.writeText(promptCacheKey);
+    if (!written) {
+      setCopyState("failed");
+      return;
+    }
+    void written.then(
+      () => setCopyState("copied"),
+      () => setCopyState("failed"),
+    );
+  };
+
   return (
-    <article className="live-conversation">
+    <article
+      className={`live-conversation${detailPath ? " is-navigable" : ""}`}
+      role={detailPath ? "link" : undefined}
+      tabIndex={detailPath ? 0 : undefined}
+      aria-label={detailPath ? `打开会话 ${promptCacheKey} 详情` : undefined}
+      onClick={detailPath ? openFromCard : undefined}
+      onKeyDown={detailPath ? openFromKey : undefined}
+    >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="live-mono truncate" title={conversation.key}>
@@ -268,33 +298,28 @@ export function ConversationCard({
                   aria-label="更多会话操作"
                   title="更多会话操作"
                 >
-                  <MoreVertical size={14} aria-hidden="true" />
-                </Button>
-              </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Content
-                  className="conversation-actions-content"
-                  align="end"
-                  sideOffset={6}
-                  aria-label="会话操作"
+                  <Network size={14} aria-hidden="true" />
+                  亲和
+                </button>
+                <button
+                  type="button"
+                  className="conversation-action"
+                  disabled={promptCacheKey === null}
+                  onClick={copyPromptCacheKey}
                 >
-                  <button
-                    type="button"
-                    className="conversation-action"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      onOpenAffinity(conversation);
-                    }}
-                  >
-                    <Network size={14} aria-hidden="true" />
-                    亲和
-                  </button>
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
-          )}
+                  <Copy size={14} aria-hidden="true" />
+                  复制会话键
+                </button>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
         </div>
       </div>
+      {copyState === "idle" ? null : (
+        <p className="muted text-xs" role="status">
+          {copyState === "copied" ? "已复制会话键。" : "复制失败，请手动选择会话键。"}
+        </p>
+      )}
       <dl className="live-conversation-facts">
         <div>
           <dt>请求</dt>
@@ -368,7 +393,6 @@ export function WorkingSetSection({
   onSort,
   limit,
   onLimit,
-  onFilterUpstream,
   preview = false,
   onOpenFull,
 }: {
@@ -376,15 +400,14 @@ export function WorkingSetSection({
   onSort: (next: SortKey) => void;
   limit: number;
   onLimit: (next: number) => void;
-  onFilterUpstream: (upstreamId: string) => void;
   preview?: boolean;
   onOpenFull?: () => void;
 }) {
+  const navigate = useNavigate();
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
   const liveUpstreams = useLiveTopic("live.upstreams");
   const [view, setView] = useState<"conversations" | "upstreams">("conversations");
-  const [affinityTarget, setAffinityTarget] = useState<LiveConversation | null>(null);
   const activeView = preview ? "conversations" : view;
 
   const allConversations = conversations.payload?.conversations ?? [];
@@ -456,11 +479,7 @@ export function WorkingSetSection({
                 {preview ? (
                   <div className="live-conversation-grid">
                     {shownConversations.map((conversation) => (
-                      <ConversationCard
-                        key={conversation.key}
-                        conversation={conversation}
-                        onOpenAffinity={setAffinityTarget}
-                      />
+                      <ConversationCard key={conversation.key} conversation={conversation} />
                     ))}
                   </div>
                 ) : (
@@ -469,7 +488,6 @@ export function WorkingSetSection({
                     hasMore={conversations.payload?.has_more ?? false}
                     limit={limit}
                     onLoadMore={() => onLimit(Math.min(100, limit + 20))}
-                    onOpenAffinity={setAffinityTarget}
                   />
                 )}
               </div>
@@ -492,8 +510,8 @@ export function WorkingSetSection({
                       type="button"
                       key={upstream.id}
                       className="live-upstream-card"
-                      onClick={() => onFilterUpstream(upstream.id)}
-                      aria-label={`筛选上游 ${upstream.name} 的实时记录`}
+                      onClick={() => navigate(upstreamDetailPath(upstream.id))}
+                      aria-label={`打开上游 ${upstream.name} 详情`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -571,14 +589,6 @@ export function WorkingSetSection({
             )}
           </TopicGate>
         )}
-        <ConversationAffinityDialog
-          downstreamKeyId={affinityTarget?.downstream_key_id ?? ""}
-          promptCacheKey={affinityTarget?.prompt_cache_key ?? ""}
-          open={affinityTarget !== null}
-          onOpenChange={(open) => {
-            if (!open) setAffinityTarget(null);
-          }}
-        />
       </>
     </LiveSection>
   );

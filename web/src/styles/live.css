@@ -354,6 +354,16 @@
 .live-conversation > * {
   min-width: 0;
 }
+.live-conversation.is-navigable {
+  cursor: pointer;
+}
+.live-conversation.is-navigable:hover {
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--border-quiet));
+}
+.live-conversation.is-navigable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .live-conversation-virtual {
   position: relative;
   width: 100%;

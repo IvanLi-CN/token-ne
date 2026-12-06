@@ -109,16 +109,6 @@ export default function LivePage() {
     },
   ];
 
-  const filterUpstream = (upstreamId: string) => {
-    setFilters({ ...emptyRecordFilters, upstream: upstreamId });
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    window.setTimeout(() => {
-      document
-        .getElementById("live-records")
-        ?.scrollIntoView({ behavior: reduce ? "auto" : "smooth" });
-    }, 0);
-  };
-
   return (
     <>
       <PageTitle title="实时" />
@@ -146,7 +136,6 @@ export default function LivePage() {
           onErrorScope={setErrorScope}
           routingWindow={routingWindow}
           onRoutingWindow={setRoutingWindow}
-          onFilterUpstream={filterUpstream}
         />
       </LiveProvider>
     </>
@@ -176,7 +165,6 @@ function LiveBody({
   onErrorScope,
   routingWindow,
   onRoutingWindow,
-  onFilterUpstream,
 }: {
   view: LiveView;
   onView: (next: LiveView) => void;
@@ -200,7 +188,6 @@ function LiveBody({
   onErrorScope: (next: ErrorScope) => void;
   routingWindow: RoutingWindow;
   onRoutingWindow: (next: RoutingWindow) => void;
-  onFilterUpstream: (upstreamId: string) => void;
 }) {
   return (
     <div className="live-page">
@@ -247,7 +234,6 @@ function LiveBody({
               onSort={onConversationSort}
               limit={conversationLimit}
               onLimit={onConversationLimit}
-              onFilterUpstream={onFilterUpstream}
             />
             <RecordsPreview onOpenFull={() => onView("records")} />
           </>
@@ -258,7 +244,6 @@ function LiveBody({
             onSort={onConversationSort}
             limit={conversationLimit}
             onLimit={onConversationLimit}
-            onFilterUpstream={onFilterUpstream}
           />
         ) : null}
         {view === "records" ? (
