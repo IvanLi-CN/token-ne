@@ -32,7 +32,7 @@
 |---|---|---|---|---|---|
 |product-version-release|active|已实现并发布 0.0.3；latest 通道已纳入|`product-version-release/SPEC.md`|-|target-only 手动发布、统一版本、不可变身份与可变部署通道|
 |oidc-admin-login|active|已实现，待实机 Authelia 验证；视觉证据已落盘|`oidc-admin-login/SPEC.md`|-|Authelia 管理面 OIDC、本地登录 break-glass、30 天会话|
-|model-upstream-management|active|已实现；管理 API 始终使用当前契约|`model-upstream-management/SPEC.md`|-|上游模型发现、显式绑定、Glob 路由、白名单/黑名单和价格同步|
+|model-upstream-management|active|已实现；管理 API 始终使用当前契约|`model-upstream-management/SPEC.md`|-|上游模型发现、显式绑定、Glob 路由、白名单/黑名单和价格同步；其中按模型持有价格档案（含上游覆盖）的条款由 price-ledger-binding 取代（价格台账共享与绑定亦见该主题）|
 |web-demo|active|已实现 mock 运行时、独立站点构建与 Inspector；静态托管与 Playwright 配置仍缺|`web-demo/SPEC.md`|-|正式 App/路由的 mock-only 运行时、独立站点构建与 Inspector|
 |egress-proxy|active|已实现控制面、core、Xray 对账、用量归属与订阅扩展；真实 XP/Xray/Compose 端到端验证待部署环境|`egress-proxy/SPEC.md`|-|Xray 单例出站转换、出站代理对账、核心能力门禁；订阅扩展见 proxy-subscription|
 |feature-switches|active|已实现类型化控件、实验性生命周期与生图门禁迁移；真实 PostgreSQL 迁移验证与实验性分区截图待补|`feature-switches/SPEC.md`|-|功能配置中心、功能生命周期、类型化控件、生图门禁与开发阶段开关删除|
@@ -44,10 +44,11 @@
 |http-compression|active|core、控制面与 Web 已实现；DB 集成测试待 CI|`http-compression/SPEC.md`|-|按上游请求压缩、上游响应解码、上下游字节与算法观测|
 |protocol-conversion|active|核心、控制面与 Web 已实现；实机验证待办|`protocol-conversion/SPEC.md`|-|OpenAI Responses 与 Chat Completions 双向转换、候选分组、工具结果媒体外提与用量归因|
 |conversation-affinity|active|已实现存储、core 路由/缓存、内部协议与 Live 控制；部署验证待办|`conversation-affinity/SPEC.md`|-|控制面持久化绑定、core 缓存、两级亲和、确定性排序与 Live 单会话人工控制|
-|price-timeline|active|控制面与 Web 已实现，core 无需变更；重算按 job 级游标|`price-timeline/SPEC.md`|-|每个模型与上游覆盖的价格区段时间轴、事件时点计价与异步历史费用重算|
+|price-timeline|active|控制面与 Web 已实现，core 无需变更；重算按 job 级游标|`price-timeline/SPEC.md`|-|每个价格台账作用域（全局与上游覆盖）的价格区段时间轴、事件时点计价与异步历史费用重算；per-model 档案键、报价目标、锁粒度与价格编辑入口由 price-ledger-binding 取代；时间轴版本与重算执行机制沿用|
 |core-usage-pipeline|active|未开始；需求契约已落|`core-usage-pipeline/SPEC.md`|-|记账挂载先于流量、配置拉取兜底、`spool.attached` 可观测性与启动时序|
 |cores-management|active|已实现；本地验证通过，视觉证据待确认|`cores-management/SPEC.md`|-|Cores 管理页信息架构、版本/实例合并列表、部署摘要与详情页|
 |archive-and-retention|active|已实现：价格历史 guard、upstream/models/keys 归档、egress/subscriptions/routes 退役归档、bindings/admin 生命周期与显式保留期|`archive-and-retention/SPEC.md`|-|Archive/Retire/Purge 语义、上游回收站、live 过滤、不可变价格历史与运维保留|
 |model-attribution-correction|active|已实现；本地检查通过，PostgreSQL 集成测试待 CI|`model-attribution-correction/SPEC.md`|-|历史用量记录的系统模型归属更正、单表 JSONB 审计与整批撤销|
 |request-detail|active|已实现；单元/集成测试与构建通过，待真实环境验证|`request-detail/SPEC.md`|-|请求详情深链、上游错误 code/type/message 持久化与抽屉展示|
+|price-ledger-binding|active|未开始；需求契约已落|`price-ledger-binding/SPEC.md`|-|共享价格台账、模型多对一绑定、按作用域价格源映射与模型编辑页内联新建|
 |price-snapshots|active|已实现；本地验证通过，视觉证据待补|`price-snapshots/SPEC.md`|-|固定远程源价格快照、最近 3 版保留、定时抓取、站内提醒与手动批准|

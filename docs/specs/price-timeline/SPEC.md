@@ -7,15 +7,15 @@
 - Context: 控制面当前用“摄入时的当前价格”计算用量费用，并只在用量事实里记录 `price_revision_id`。延迟到达、回放、旧版本和上游覆盖删除后的历史事件可能命中错误价格；外部导入的小时 rollup 是 `usage_events` 的桶行，不是单请求事实，不能按本地价格逐条重算。
 - In scope: 全局默认与每个上游覆盖的价格时间轴；按开始位置插入、移除和拖动区段；事件时点计价；异步全量历史费用重算；手动单模型、多模型和全部模型批次；每区段结果与审计；当前价格 API；报价、价格同步与锁定交互；旧 `price_revisions` 到时间轴的迁移。
 - Out of scope: 给 `usage_events` 增加逐行价格版本或计费模型列；默认重算导入历史；新增 rollup 表；修改 core 的转发或计费逻辑；段级锁定；任意远程价格源；按区域、批处理或按张图片的非标准计价。
-- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理` 与 `model-upstream-management` 中“改价不重算历史费用”的条款；价格档案内容、作用域优先级、报价审核和锁定确认仍沿用原契约。
+- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理` 与 `model-upstream-management` 中“改价不重算历史费用”的条款；价格档案内容、作用域优先级、报价审核和锁定确认仍沿用原契约。档案键（`(model_id, upstream_id|null)` → `(ledger_id, upstream_id|null)`）、报价目标、锁粒度、价格编辑入口与模型级 `pricing_version`（改为台账级，重算 job 直接携带台账版本，不再写入模型级版本）由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代；时间轴版本与重算执行机制继续沿用。
 
 ## Terms and Interfaces
 
-- **Price profile**: 一个全局默认或上游作用域的价格档案，按价格时间轴生效。
-- **Price timeline** / **Price segment**: 一个价格档案的有序生效区段；区段是左闭右开的时间区间，引用一条价格修订（billing/tiers 不可变；lock 为档案级元数据）。
-- **Unpriced gap**: 有效价格档案没有可用区段覆盖的时间；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时费用未知（`null`），不是 `0`。
+- **Price profile** (legacy): 旧的 per-model 价格档案，由 **Price ledger** / **Price ledger scope** 取代；仅用于迁移与兼容读取。
+- **Price timeline** / **Price segment**: 一个价格台账作用域的有序生效区段；区段是左闭右开的时间区间，引用一条价格修订（billing/tiers 不可变；lock 为台账级元数据）。
+- **Unpriced gap**: 有效价格台账作用域没有可用区段覆盖的时间；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时费用未知（`null`），不是 `0`。
 - **Price timeline version**: 一次有效编辑产生的不可变区段集合快照；当前版本指向最新快照。
-- **Pricing version**: 模型级单调递增计数器，用于判断重算任务是否被新编辑取代。
+- **Pricing version**: 台账级单调递增计数器，用于判断重算任务是否被新编辑取代；台账任一作用域发布时在同一事务递增，并在同一事务为全部绑定模型排队重算。`models.pricing_version` 不再写入或读取；细节见 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md)。
 - **Billing model**: 选择价格时间轴的模型；`resolved_model` 非空时只认它，否则用 `requested_model`；历史事件可经 [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md) 的模型归属更正改写 `resolved_model`；费用由本 spec 的异步重算批次按事件时点规则修正。
 - **Cost recalculation** / **Recalculation batch** / **Recalculation job** / **Recalculation segment result**: 异步费用重写的执行单元与结果粒度。
 - Interfaces: `GET /api/models`、`GET /api/prices`、`GET|PUT /api/models/{model_id}/price-timeline`、`GET|PUT /api/upstreams/{upstream_id}/models/{model_id}/price-timeline`、`POST /api/pricing/recalc`、`GET /api/pricing/recalc/batches`、`GET /api/pricing/recalc/batches/{batch_id}`、取消与重试端点。core 的 `/internal/v1` 契约不变。
@@ -32,7 +32,7 @@
 - `valid_from` and `valid_to` MUST be stored as UTC `timestamptz`; the UI MUST display the browser-local timezone at minute precision.
 - The Web timeline editor and timeline PUT contract MUST expose each price segment's `valid_from` and an optional `valid_to`; an omitted `valid_to` is derived from the next segment's `valid_from`; the last segment remains open only when omitted. An explicit `valid_to` preserves an internal unpriced gap or a retained final end and MUST NOT overlap the next segment.
 - Web price-start editing MUST use whole-hour boundaries: the start input, drag handles, and “从现在插入新价格” snap to the nearest/next whole hour. Historical starts already stored with finer precision remain readable; they are immutable by default.
-- Historical segments MAY be rewritten only through an explicit `confirm_history=true` timeline PUT. That request MUST create a new timeline version, increment `pricing_version`, and enqueue a forced recalculation for gateway history; the UI MUST require a separate confirmation and explain that imported history is not recalculated.
+- Historical segments MAY be rewritten only through an explicit `confirm_history=true` timeline PUT. That request MUST create a new timeline version, increment the target ledger's `pricing_version`, and enqueue a forced recalculation for gateway history; the UI MUST require a separate confirmation and explain that imported history is not recalculated.
 - Inputs: profile key and ordered segments with revisions.
 - Outputs: a timeline that maps every covered instant to exactly one revision.
 - covers: `../../prd.md#fr-20-价格管理`
@@ -45,7 +45,7 @@
 - Editing a segment's prices MUST append or reuse an immutable price revision with the edited billing; reused revisions may retain their original source attribution.
 - Editing the segment that covers "now" MUST default to splitting at now and changing only the new right-hand segment; changing the whole existing segment MUST require an explicit retroactive confirmation.
 - A no-op save or a lock-only change MUST NOT create a timeline version or enqueue recalculation.
-- Publishing a timeline version MUST be atomic, MUST write an audit fact, MUST increment `pricing_version`, and MUST enqueue the automatic recalculation batch in the same transaction.
+- Publishing a timeline version MUST be atomic, MUST write an audit fact, MUST increment the target ledger's `pricing_version`, and MUST enqueue the automatic recalculation batch for every bound model in the same transaction. The per-model counter is retired; see [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md).
 - Inputs: profile key, expected version, edited segment set, confirmations.
 - Outputs: new current timeline version, revision IDs, and recalculation batch ID.
 - covers: `../../prd.md#fr-20-价格管理`
@@ -65,25 +65,25 @@
 
 - Recalculation MUST run asynchronously from a persistent queue with one running child job globally; all other child jobs MUST queue.
 - A manual request MUST create one **Recalculation batch** with one child job per selected model. The selector MUST support one model, multiple models, and all models; `all_models` MUST snapshot the current model list at creation.
-- A child job MUST carry model, half-open time range, force flag, target **Pricing version**, status, and per-segment results.
+- A child job MUST carry model, half-open time range, force flag, the target ledger's **Pricing version**, the captured binding interval, status, and per-segment results.
 - Unknown model IDs MUST return `422`; a selected model with no gateway usage completes with zero scanned/updated counts; a model deleted after batch creation is marked `superseded`.
 - Automatic batches MUST be enqueued after any effective timeline change: global price save, upstream override create/update/remove, quote application, insert/remove/drag, and price edit. Lock-only changes, quote fetch, feature switches, and model creation MUST NOT enqueue.
-- A child job MUST select candidate events by `resolved_model = :model OR (resolved_model IS NULL AND requested_model = :model)`, `occurred_at` in range, and `source = 'gateway'`.
+- A child job MUST capture `ledger_id`, `binding_effective_at`, the next binding's effective instant, and the target ledger's **Pricing version** at enqueue, and MUST select candidate events by `resolved_model = :model OR (resolved_model IS NULL AND requested_model = :model)`, `occurred_at` in the job's range **and inside the captured binding interval**, `source = 'gateway'`, and event-time ledger resolution equal to the job's `ledger_id`. Events that resolve to another ledger MUST be skipped, never repriced under this job's ledger.
 - For each event, the job MUST compute the expected segment and revision with the same precedence as ingest: the event's covering upstream override segment when present, otherwise the global segment, from the target timeline snapshot. It MUST update `cost_usd` and `price_revision_id` when the stored revision or cost differs from the expected value.
 - When the expected revision is null, the default MUST preserve the stored cost; `force` MUST set cost and revision to null. A covering segment with a missing required rate also yields an unknown cost.
 - Recalculation MUST NOT be one transaction. It MUST process bounded event batches with short transactions, advance a job-level cursor, and record scanned/updated/skipped/unknown counts on both the job and each recalculation segment result.
 - A failure MUST NOT roll back completed event batches; the job is marked `failed`, completed segment rows keep their counters, and retry resumes from a reset cursor.
-- A newer **Pricing version** MUST supersede a queued or running child at the next batch boundary; the job is marked `superseded` and completed segment results are preserved.
+- A newer target-ledger **Pricing version** MUST supersede a queued or running child at the next batch boundary; the job is marked `superseded` and completed segment results are preserved.
 - Automatic child jobs for the same model and overlapping or adjacent ranges MAY be coalesced while pending; manual child jobs MUST NOT be coalesced.
 - Cancelling a batch MUST cancel pending children; a running child MUST stop at the next event-batch boundary.
-- Inputs: model selection, range, force flag, target pricing version.
+- Inputs: model selection, range, force flag, target ledger pricing version, captured binding interval.
 - Outputs: batches, child jobs, per-segment results, and updated usage costs.
 - covers: `../../prd.md#fr-20-价格管理`, `../../prd.md#fr-22-模型管理与用量归因`
 
 ### REQ-PTL-005
 
 - `GET /api/models` MUST return the segment covering now as `billing`; when no segment covers now, the billing values MUST be unknown and `pricing_gap` MUST be true.
-- Model `billing_state` MUST expose `pricing_version` and `segment_count`, `effective_from` when a segment covers now, and `next_change_at` when a future segment exists, in addition to the current revision, source, lock, and timestamps; gap responses omit `effective_from`.
+- Model `billing_state` MUST expose the bound ledger's `pricing_version` and `segment_count`, `effective_from` when a segment covers now, and `next_change_at` when a future segment exists, in addition to the current revision, source, lock, and timestamps; gap responses omit `effective_from`.
 - `GET /api/prices` MUST return the same current-segment and next-change fields for upstream overrides.
 - The price timeline MUST be the authoritative read path for current and event-time pricing; `models.billing_revision_id` and `model_prices.price_revision_id` MUST become compatibility caches, not the source of event-time price selection.
 - Core configuration and `/internal/v1` MUST remain unchanged.
@@ -93,10 +93,10 @@
 
 ### REQ-PTL-006
 
-- A quote baseline MUST include the target profile's timeline version and current segment revision; either change MUST cause `409 stale_price_quote`.
+- A quote baseline MUST include the target ledger scope's timeline version, current segment revision, and source-mapping identity; any change MUST cause `409 stale_price_quote`. Ledger-scoped quoting and mapping identity are governed by [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md).
 - Applying a quote MUST create or reuse a revision and append or split a segment at the application instant, preserving future segments.
 - Applying a quote whose price equals the current segment MUST NOT create a new revision or segment; it MUST record the application result.
-- Locks MUST remain profile-level. Timeline edits and quote application on a locked profile MUST require explicit confirmation; automatic sync MUST skip locked profiles.
+- Locks MUST be ledger-level: the global timeline and every upstream override of one ledger share one lock. Timeline edits and quote application on a locked ledger MUST require explicit confirmation; automatic sync MUST skip locked ledgers. See [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md).
 - An effective quote application that appends or splits a segment MUST write an audit fact and enqueue the automatic recalculation batch; an equal-price no-op MUST only record the application result.
 - Inputs: quote run, selected quote IDs, reviewed quote IDs, force-locked flag.
 - Outputs: applied timeline version, revision IDs, and recalculation batch.
@@ -183,7 +183,7 @@
 
 - Method: price-sync tests for quote baselines, timeline-version mismatch, apply-at-now, future preservation, equal-price no-op, profile locks, and automatic batch enqueue.
 - covers: `REQ-PTL-006`
-- Pass condition: a changed timeline version or current segment returns `stale_price_quote`; applying a quote splits at the application instant and preserves future segments; an equal price creates no revision or segment and enqueues no batch; a locked profile requires confirmation; a successful effective apply writes one audit fact and one batch.
+- Pass condition: a changed timeline version, current segment, or source mapping returns `stale_price_quote`; applying a quote splits at the application instant and preserves future segments; an equal price creates no revision or segment and enqueues no batch; a locked ledger requires confirmation; a successful effective apply writes one audit fact and one batch.
 
 ### VER-PTL-007
 

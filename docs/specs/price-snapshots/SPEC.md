@@ -7,7 +7,7 @@
 - Context: 内置价目表是随服务版本发布的只读数据集，无法在运行时反映远程价格变化。所有者需要一个独立的远程价格快照来快速设置模型价格，但不能让抓取自动改变计费价格，也不能把内置价目表改成外部构建。
 - In scope: 固定远程源的价格快照抓取；快照版本比较与最近 3 个不同版本的保留；由 `prices.auto_refresh` 控制的定时抓取；价格模块内的站内提醒；只针对开启同步且存在价格变化的全局模型的手动批准与应用；审计与失败保留。
 - Out of scope: 从外部数据源构建内置价目表；管理员填写任意 URL；自动应用价格；上游覆盖价格；计费、路由、模型目录或其他模块读取远程快照；历史费用重算语义变更；按次与 1 小时缓存写入等 models.dev 未提供的维度。
-- Supersession: 本 spec 仅对价格更新补充 `../model-upstream-management/SPEC.md` 的“运行时不联网”边界；内置价目表仍按发布期构建，目录浏览、安装与同步标记继续适用 `REQ-MUM-013`。
+- Supersession: 本 spec 仅对价格更新补充 `../model-upstream-management/SPEC.md` 的“运行时不联网”边界；内置价目表仍按发布期构建，目录浏览、安装与同步标记继续适用 `REQ-MUM-013`。 全局模型价格的写入目标是模型绑定价格台账的全局作用域，价格档案键与报价目标由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代。
 
 ## Terms and Interfaces
 
@@ -65,22 +65,22 @@
 
 ### REQ-PSN-005 — 确认界面与候选范围
 
-- The confirmation surface MUST list only **Price update candidates**: models whose **Catalog sync mark** is set, whose global model exists, whose profile is not locked or upstream-scoped, and whose current global price differs from the remote snapshot.
+- The confirmation surface MUST list only **Price update candidates**: mapped ledger scopes whose **Catalog sync mark** is set, whose bound global model exists, whose ledger is not locked, which are not upstream override scopes, and whose current global-scope price differs from the remote snapshot. A shared ledger MUST appear once, with its bound-model count, not once per model.
 - It MUST exclude upstream price overrides, locked profiles, models with no price change, and models whose snapshot price is missing or ambiguous. Locked models MAY be summarized as a non-selectable count.
 - The candidate list MUST show the current price and the proposed price, with a per-row selection column defaulting to selected.
-- The user MUST be able to deselect rows; unselected models MUST keep their current prices.
-- The system MUST NOT use fuzzy matching or similarity; candidate matching MUST use the **Catalog sync mark**'s source model ID and the existing normalization rules.
-- Inputs: remote snapshot, Catalog sync marks, global models, current prices.
-- Outputs: a default-all-selected candidate set and the user's final selection.
+- The user MUST be able to deselect rows; unselected scopes MUST keep their current prices.
+- The system MUST NOT use fuzzy or name matching; a candidate MUST be the ledger scope whose explicit `(source_id, source_model_id)` mapping equals the **Catalog sync mark**'s source row. Scopes without an explicit mapping are not candidates.
+- Inputs: remote snapshot, Catalog sync marks, price ledger source mappings, current scope prices.
+- Outputs: a default-all-selected candidate set of mapped ledger scopes and the user's final selection.
 
 ### REQ-PSN-006 — 手动批准与价格写入
 
 - Applying price updates MUST require an explicit user approval from the confirmation surface; no automatic path may apply prices.
 - The apply MUST reuse the existing price revision and price timeline path: it MUST insert a new revision at the application instant, preserve future and historical segments, and MUST NOT rewrite historical costs.
-- The apply MUST be atomic for the selected set. If any selected target's current revision or timeline version differs from the approval baseline, the whole batch MUST be rejected and the user MUST refresh the snapshot and candidates.
-- Applying an equal price MUST be a no-op for that model.
+- The apply MUST be atomic for the selected set. If any selected scope's current revision, timeline version, or explicit source mapping differs from the approval baseline, the whole batch MUST be rejected and the user MUST refresh the snapshot and candidates.
+- Applying an equal price MUST be a no-op for that scope.
 - Every apply and dismissal MUST write an audit fact; an effective apply MUST follow the existing recalculation behavior.
-- Inputs: snapshot ID, selected model IDs, approval baseline.
+- Inputs: snapshot ID, selected ledger scope IDs, approval baseline (revision, timeline version, mapping identity).
 - Outputs: applied revisions and segments, or a structured stale-baseline rejection; unselected models unchanged.
 
 ### REQ-PSN-007 — 隔离边界
