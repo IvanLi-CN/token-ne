@@ -26,11 +26,14 @@ export function PriceSnapshotDrawer({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const seeded = useRef(false);
+  const appliedIDs = new Set(updates.data?.applied_quote_ids ?? []);
 
   useEffect(() => {
-    if (!updates.data || seeded.current) return;
-    seeded.current = true;
+    if (!updates.data) return;
     const applied = new Set(updates.data.applied_quote_ids);
+    setSelected((current) => new Set([...current].filter((id) => !applied.has(id))));
+    if (seeded.current) return;
+    seeded.current = true;
     setSelected(
       new Set(
         updates.data.items
@@ -117,8 +120,8 @@ export function PriceSnapshotDrawer({
                   <input
                     type="checkbox"
                     aria-label={`选择 ${quote.model_id}`}
-                    checked={selected.has(quote.id)}
-                    disabled={pending || quote.proposed == null}
+                    checked={selected.has(quote.id) && !appliedIDs.has(quote.id)}
+                    disabled={pending || quote.proposed == null || appliedIDs.has(quote.id)}
                     onChange={() => toggle(quote)}
                   />
                 ),

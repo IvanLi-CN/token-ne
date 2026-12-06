@@ -514,6 +514,33 @@ describe("prices surface", () => {
     expect(await screen.findByText("已是最新")).toBeTruthy();
   });
 
+  it("keeps the drawer and selection when the snapshot apply is rejected", async () => {
+    mock((url, init) =>
+      url === "/api/price-snapshots/snapshot-1/apply" && init.method === "POST"
+        ? response(
+            {
+              error: {
+                code: "stale_price_quote",
+                message: "报价基线已过期",
+                request_id: "req-stale",
+                details: [],
+              },
+            },
+            409,
+          )
+        : base()(url, init),
+    );
+    mount();
+    await screen.findAllByText("内置价目表");
+    fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
+    await screen.findByText("确认价格更新");
+    const applyButton = await screen.findByRole("button", { name: /应用选中价格/ });
+    fireEvent.click(applyButton);
+    expect(await screen.findByText(/报价基线已过期/)).toBeTruthy();
+    expect(screen.getByText("确认价格更新")).toBeTruthy();
+    expect((screen.getByLabelText("选择 example") as HTMLInputElement).checked).toBe(true);
+  });
+
   it("reopens existing candidates when the remote snapshot is unchanged", async () => {
     mock((url, init) => {
       if (url === "/api/price-snapshots/refresh" && init.method === "POST")

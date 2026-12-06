@@ -40,6 +40,7 @@ type priceSnapshotRepository interface {
 	PriceSnapshotUpdates(context.Context, string) (store.PriceSyncRun, error)
 	ApplyPriceSnapshot(context.Context, string, store.PriceSyncApplyInput, store.Audit) (store.PriceSyncRun, error)
 	DismissPriceSnapshot(context.Context, string, store.Audit) error
+	FeatureStates(context.Context) (map[string]store.FeatureState, error)
 }
 
 type priceSnapshotAPI struct {
@@ -71,10 +72,33 @@ func (p priceSnapshotAPI) state(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, err, "")
 		return
 	}
+	if state.Reminder {
+		states, err := p.repo.FeatureStates(r.Context())
+		if err != nil {
+			storageError(w, r, err, "")
+			return
+		}
+		if !featureEnabled(states, features.PriceAutoRefresh) {
+			state.Reminder = false
+		}
+	}
 	if state.Snapshot != nil {
 		state.Snapshot.Rows = nil
 	}
 	writeJSON(w, 200, state)
+}
+
+func featureEnabled(states map[string]store.FeatureState, key string) bool {
+	definition, ok := features.Lookup(key)
+	if !ok || definition.Control.Type != features.Toggle {
+		return false
+	}
+	raw := states[key].Value
+	if len(raw) == 0 {
+		raw, _ = features.DefaultRaw(definition)
+	}
+	enabled, err := features.DecodeBool(definition, raw)
+	return err == nil && enabled
 }
 
 func (p priceSnapshotAPI) refresh(w http.ResponseWriter, r *http.Request) {
