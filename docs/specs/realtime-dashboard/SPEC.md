@@ -16,6 +16,9 @@
 - `Active snapshot`（活跃快照）：某个 **Core** 当前在途请求的有界只读列表；属于瞬时观测，不持久化。
 - `Working set`（工作集）：在途请求与最近 5 分钟完成事件的集合。
 - `Live conversation`（实时会话）：共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体。
+- `Affinity summary`（亲和摘要）：**Live conversation** 每个模型的 **Effective affinity target**、绑定来源与 **Affinity switch** 瞬态；只来自 5 分钟工作集快照与当前绑定快照，不包含历史会话。
+- `Effective affinity target`（有效亲和目标）：该会话模型绑定优先的展示目标；精确桶优先，否则 fallback，否则“待分配”。它是展示与亲和统计口径，不是本次尝试的实际上游。
+- `Affinity switch`（亲和切换）：自动精确桶的目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover` 或 `fault_failover` 的瞬态；下一次终态尝试回到精确桶目标（故障接管则为新绑定目标）时结束。
 - `Data freshness`（数据新鲜度）：事件发生到出现在 **Live view** 之间的时效；以最后事件时间、摄入延迟和连接状态表达。
 - `Live channel`（实时通道）：已认证的单一 SSE 连接，按 topic 下发 snapshot、replay 与 live 更新。
 - Interfaces: `GET /api/events`（SSE）、`GET /internal/v1/live`（core 活跃快照）、`usage_events.prompt_cache_key`、`/live` 前端路由、`/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`、`/live/upstreams/:id`、`GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`、`live.upstream-detail`（上游详情的对话/模型页与 3×4 批量指标）、`live.conversations` 与 `live.upstreams` 的亲和摘要字段、demo runtime 的 `/api/events` mock。
@@ -122,8 +125,12 @@
 
 ### REQ-LIVE-010
 
-- **Working set** MUST 以卡片展示：会话键、下游 Key、涉及模型、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用。
-- 卡片 MUST 可展开/收起最近调用；MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100。
+- **Working set** MUST 以卡片展示：会话键、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 tooltip 与详情页可读。
+- 每个涉及模型 MUST 有一个亲和 chip；chip 可见文本 MUST 只显示该模型的 **Effective affinity target** 上游名，重复上游名 MUST 允许；chip MUST 按模型名升序排列，`title`/`aria-label` MUST 带模型名。状态优先级：亲和快照为 `null` 时显示“未知”；`affinity` 为空数组时显示“无亲和信息”；无精确桶且无 fallback 时显示“待分配”；`effective_upstream_name` 为 `null`、目标不可路由或已归档时显示“不可用”，MUST NOT 冒充普通上游名。
+- 会话卡片元数据区 MUST 支持指针悬浮与键盘聚焦显示 tooltip；tooltip MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 tooltip 内使用 chip；目标不可用 MUST 在 tooltip 说明“不可用”及实际去向（如有切换）。
+- **Affinity switch** MUST 只在自动精确桶的目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束，`fault_failover` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 保持最短 3 秒可见以避免闪烁；`fault_failover` MUST 使用“绑定失效 → new”的警示语义，MUST NOT 冒充正常切换；fallback 与 `manual_seed` 是硬约束，MUST NOT 显示切换。
+- 整卡点击 MUST 打开会话详情页；卡片内“更多”按钮 MUST 保留为快捷操作入口，至少提供“亲和”和“复制会话键”；展开最近调用按钮 MUST 阻止卡片导航。`downstream_key_id` 或 `prompt_cache_key` 缺失的会话 MUST NOT 导航、MUST 禁用“亲和”入口，MUST NOT 生成 `/null` 链接。
+- 卡片 MUST 可展开/收起最近调用；MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
 - 无会话时 MUST 说明原因；统计尚未就绪时 MUST 显示 pending，MUST NOT 显示空卡片或零值。
 - 会话 MUST 只来自 **Working set**；离开窗口后 MUST 从实时视图移除，MUST NOT 保留为历史列表。
 - Inputs: 活跃快照、最近完成事件、`prompt_cache_key`、当前亲和绑定快照。
