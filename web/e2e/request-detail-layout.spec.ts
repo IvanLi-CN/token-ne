@@ -110,7 +110,7 @@ test("a failed request renders the three-segment chain in full", async ({ page }
   // Token split and money were dropped once when the drawer was rebuilt;
   // assert the sections and their values instead of trusting a screenshot.
   const text = await drawer.innerText();
-  for (const label of ["用量与费用", "缓存命中率", "缓存节省", "输出速率", "Token 去了哪里"]) {
+  for (const label of ["用量与费用", "缓存命中率", "缓存节省", "输出速率", "Token 呢"]) {
     expect(text).toContain(label);
   }
   await expect(chain).toBeVisible();

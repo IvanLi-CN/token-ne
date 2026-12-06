@@ -615,7 +615,7 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
         <Section title="用量与费用" className="request-detail-usage">
           <div className="request-detail-proportion-pair">
             <div>
-              <p className="request-detail-proportion-caption">Token 去了哪里</p>
+              <p className="request-detail-proportion-caption">Token 呢</p>
               <Proportion
                 slices={tokenSlices(row)}
                 total={row.total_tokens ?? 0}
@@ -627,7 +627,7 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
             </div>
             {costSlices(row).length > 0 ? (
               <div>
-                <p className="request-detail-proportion-caption">钱花在了哪里</p>
+                <p className="request-detail-proportion-caption">钱呢</p>
                 <Proportion
                   slices={costSlices(row)}
                   total={Number(row.cost_usd ?? 0)}

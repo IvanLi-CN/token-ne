@@ -230,8 +230,8 @@ it("shows the cost split with each component's share of the bill", async () => {
   });
   // Both proportions live in one section now: tokens on one side, money on
   // the other, drawn as bars so the two are directly comparable.
-  await screen.findByText("Token 去了哪里");
-  expect(screen.getByText("钱花在了哪里")).toBeTruthy();
+  await screen.findByText("Token 呢");
+  expect(screen.getByText("钱呢")).toBeTruthy();
   const text = document.body.textContent ?? "";
   expect(text).toContain("输出文本");
   expect(text).toContain("90.9%");
