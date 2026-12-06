@@ -78,11 +78,13 @@ test("detail blocks and the transfer cards use their documented columns", async 
   ]);
   expect(Math.round(requestBox!.y)).toBe(Math.round(responseBox!.y));
   expect(requestBox!.width).toBeCloseTo(responseBox!.width, 0);
+  // Both hops of a direction share one four-column row: name, size, encoding,
+  // and the compression rate that acted on it.
   const leg = await drawer
     .locator(".request-detail-leg")
     .first()
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  expect(leg).toBe(3);
+  expect(leg).toBe(4);
 
   const metricSize = await drawer
     .locator(".request-detail-metric-value")

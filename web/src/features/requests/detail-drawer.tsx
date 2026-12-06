@@ -526,7 +526,8 @@ function legDetail(leg: Leg): string {
   if (leg.algorithm && leg.algorithm !== leg.encoding) {
     parts.push(compressionAlgorithmText(leg.algorithm));
   }
-  if (leg.mode) parts.push(compressionModeText(leg.mode));
+  // A mode equal to the encoding says the same thing twice.
+  if (leg.mode && leg.mode !== leg.encoding) parts.push(compressionModeText(leg.mode));
   if (leg.level) parts.push(compressionLevelText(leg.level));
   const decoded = legDecoded(leg);
   if (decoded != null) parts.push(`解码后 ${displayBytes(decoded)}`);
@@ -534,8 +535,21 @@ function legDetail(leg: Leg): string {
   return parts.join(" · ");
 }
 
-/** One hop of one direction: where it went, what it cost, how it was encoded. */
-function LegRow({ leg }: { leg: Leg }) {
+/**
+ * One hop of one direction: where it went, what it cost, how it was encoded.
+ * The compression the gateway then applied rides at the right of the hop it
+ * acted on, because that is the body it changed.
+ */
+function LegRow({
+  leg,
+  rate,
+  rateLabel,
+}: {
+  leg: Leg;
+  rate?: { text: string; tone: string } | null;
+  /** Names the comparison, because the chip lives on the hop it acted on. */
+  rateLabel?: string;
+}) {
   const detail = legDetail(leg);
   const compression = [encodingText(leg.encoding), detail].filter(Boolean).join(" · ");
   return (
@@ -546,6 +560,13 @@ function LegRow({ leg }: { leg: Leg }) {
       </span>
       <span className="request-detail-leg-compression">
         {compression || <span className="muted">—</span>}
+      </span>
+      <span className="request-detail-leg-rate">
+        {rate ? (
+          <span className={`request-detail-ratio ${rate.tone}`}>
+            {rateLabel} {rate.text}
+          </span>
+        ) : null}
       </span>
     </div>
   );
@@ -598,26 +619,13 @@ function TransferCard({ row }: { row: RequestDetail }) {
   ];
   return (
     <div className="request-detail-transfer">
-      {cards.map(({ key, label, from, to }) => {
-        const rate = rateLabel(to);
-        return (
-          <section className="request-detail-transfer-dir" data-dir={key} key={key}>
-            <h4 className="request-detail-transfer-title">{label}</h4>
-            <LegRow leg={from} />
-            <p className="request-detail-hop">
-              <span className="request-detail-hop-arrow" aria-hidden="true">
-                ↓
-              </span>
-              {rate ? (
-                <span className={`request-detail-ratio ${rate.tone}`}>
-                  {to.rateLabel} {rate.text}
-                </span>
-              ) : null}
-            </p>
-            <LegRow leg={to} />
-          </section>
-        );
-      })}
+      {cards.map(({ key, label, from, to }) => (
+        <section className="request-detail-transfer-dir" data-dir={key} key={key}>
+          <h4 className="request-detail-transfer-title">{label}</h4>
+          <LegRow leg={from} rate={rateLabel(to)} rateLabel={to.rateLabel} />
+          <LegRow leg={to} />
+        </section>
+      ))}
     </div>
   );
 }
@@ -655,8 +663,11 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
         <Metric label="费用" hue="--series-3" primary>
           {displayUSD(row.cost_usd)}
         </Metric>
-        <Metric label="请求体 / 响应体" hue="--series-1">
-          {requestBytes} / {responseBytes}
+        <Metric label="请求体" hue="--series-1">
+          {requestBytes}
+        </Metric>
+        <Metric label="响应体" hue="--series-1">
+          {responseBytes}
         </Metric>
         <Metric label="尝试" hue="--series-5">
           {displayNumber(row.attempt_count)}
