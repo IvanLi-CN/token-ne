@@ -63,6 +63,75 @@
   font-size: 12px;
 }
 
+/* Conclusion strip: the verdict first, then model chain, upstream and time. */
+.request-detail-conclusion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  padding: 12px 0;
+}
+
+.request-detail-conclusion-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.request-detail-conclusion-status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.request-detail-conclusion-status code {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.request-detail-conclusion-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 32px;
+  margin: 0;
+  min-width: 0;
+}
+
+.request-detail-conclusion-facts > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.request-detail-conclusion-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-conclusion-facts dd {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: break-word;
+}
+
+.request-detail-conclusion-facts code {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* Failure chain: three stacked rows, each showing a whole segment. */
 .request-detail-chain {
   display: grid;

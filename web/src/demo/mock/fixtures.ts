@@ -695,6 +695,9 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
   const count = variant === "sparse" ? 6 : variant === "bulk" ? 1000 : 24;
   const models = ["demo-scene-atlas", "demo-scene-atlas-mini"];
   const upstreams = [fixtureId("upstream", 0), fixtureId("upstream", 1)];
+  // Names match buildUpstreams so the conclusion strip can show the routed
+  // upstream instead of falling back to its id.
+  const upstreamNames = ["Atlas 演示上游", "Orion 备用上游"];
   // 用量事实保留产生终态那次尝试的出站档案，与上游绑定一致。
   const egressProxies = [fixtureId("egress", 0), fixtureId("egress", 1)];
   return Array.from({ length: count }, (_, index) => {
@@ -716,6 +719,7 @@ function buildRequests(now: number, variant: ShareState["data"]): RequestSummary
       source: "gateway",
       upstream_model: models[index % models.length].replace("demo-scene-", ""),
       upstream_id: upstreams[index % upstreams.length],
+      upstream_name: upstreamNames[index % upstreamNames.length],
       egress_mode: "proxy",
       egress_proxy_id: egressProxies[index % egressProxies.length],
       stream: index % 2 === 0,

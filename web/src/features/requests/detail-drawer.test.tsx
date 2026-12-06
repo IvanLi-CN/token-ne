@@ -158,6 +158,38 @@ it("shows 未记录 for upstream status when no upstream response arrived", asyn
   expect(upstream?.textContent).not.toContain("503");
 });
 
+// The strip is the first section, so a reader sees the verdict before the
+// sections that explain it.
+it("leads with the conclusion, status and rewritten code", async () => {
+  mount({
+    ...detail,
+    requested_model: "demo-scene-atlas",
+    resolved_model: "atlas-mini",
+    upstream_name: "三水按量",
+    outcome: "upstream_error",
+    http_status: 503,
+    rewritten_code: "upstream_rate_limited",
+    error_class: "upstream_http_error",
+  });
+  const conclusion = await screen.findByLabelText("结论");
+  expect(within(conclusion).getByText("上游错误")).toBeTruthy();
+  expect(within(conclusion).getByText("503")).toBeTruthy();
+  expect(within(conclusion).getByText("upstream_rate_limited")).toBeTruthy();
+  expect(within(conclusion).getByText("demo-scene-atlas")).toBeTruthy();
+  expect(within(conclusion).getByText("atlas-mini")).toBeTruthy();
+  expect(within(conclusion).getByText("三水按量")).toBeTruthy();
+  expect(within(conclusion).getByText("时间")).toBeTruthy();
+});
+
+// Success still gets a strip: the verdict and the routing facts are the answer
+// for a request that did not fail.
+it("shows the conclusion for a successful request without a failure chain", async () => {
+  mount(detail);
+  const conclusion = await screen.findByLabelText("结论");
+  expect(within(conclusion).getByText("成功")).toBeTruthy();
+  expect(screen.queryByLabelText("失败因果链")).toBeNull();
+});
+
 it("labels imported hourly rollups and hides per-request sections", async () => {
   mount({
     ...detail,

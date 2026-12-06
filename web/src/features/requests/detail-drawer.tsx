@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import { CloseButton, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
-import { type RequestDetail, requestsApi } from "./api";
+import { outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
 import { compressionRows } from "./compression";
 import { egressLabel, isRollupBucket, requestCountLabel } from "./presentation";
 
@@ -87,6 +87,51 @@ function Metric({ label, children }: { label: string; children: ReactNode }) {
       <div className="request-detail-metric-label">{label}</div>
       <div className="request-detail-metric-value">{value(children)}</div>
     </div>
+  );
+}
+
+/**
+ * The conclusion strip is the first thing the drawer shows: what happened, to
+ * which model, through which upstream, and when. It restates facts that the
+ * sections below own in full, so a reader can stop here when the answer is
+ * "the upstream rejected it".
+ */
+function ConclusionStrip({ row }: { row: RequestDetail }) {
+  // 上游 means the routed upstream, not the model name; fall back to its id
+  // rather than passing upstream_model off as the account.
+  const up = row.upstream_name ?? row.upstream_id;
+  return (
+    <section className="request-detail-conclusion" aria-label="结论">
+      <div className="request-detail-conclusion-lead">
+        <StatusBadge tone={outcomeTone(row.outcome)}>{outcomeLabel(row.outcome)}</StatusBadge>
+        <span className="request-detail-conclusion-status">
+          {row.http_status == null ? NOT_RECORDED : row.http_status}
+          {row.rewritten_code ? <code>{row.rewritten_code}</code> : null}
+        </span>
+      </div>
+      <dl className="request-detail-conclusion-facts">
+        <div>
+          <dt>模型</dt>
+          <dd>
+            <code>{value(row.requested_model)}</code>
+            {row.resolved_model && row.resolved_model !== row.requested_model ? (
+              <>
+                <span aria-hidden="true"> → </span>
+                <code>{row.resolved_model}</code>
+              </>
+            ) : null}
+          </dd>
+        </div>
+        <div>
+          <dt>上游</dt>
+          <dd>{value(up)}</dd>
+        </div>
+        <div>
+          <dt>时间</dt>
+          <dd>{value(displayTime(row.occurred_at))}</dd>
+        </div>
+      </dl>
+    </section>
   );
 }
 
@@ -179,6 +224,7 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
   );
   return (
     <>
+      <ConclusionStrip row={row} />
       {failed ? <FailureChain row={row} /> : null}
       <div className="request-detail-readout">
         <Metric label="总耗时">{displayMs(row.duration_ms)}</Metric>

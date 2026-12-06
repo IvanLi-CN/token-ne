@@ -24,18 +24,23 @@ test("drawer fills the viewport and keeps the five sections in order", async ({ 
   expect(box).not.toBeNull();
   // min(1600px, 100vw - 64px) at 1440 is 1376.
   expect(Math.round(box!.width)).toBe(1376);
-
-  const headings = await drawer.locator("h3").allTextContents();
-  expect(headings.slice(0, 1)).toEqual(["请求与路由"]);
+  // Five sections, fixed order: 结论条 / 失败链 / 关键指标 / 明细 / 传输.
+  // A section missing from the DOM would silently pass a "exists" check, so
+  // compare document order instead.
   const order = await drawer.evaluate((node) => {
-    const ids = ["readout", "body", "transport"] as const;
-    return ids.map((id) => {
-      if (id === "readout") return node.querySelector(".request-detail-readout") !== null;
-      if (id === "body") return node.querySelector(".request-detail-body") !== null;
-      return node.querySelector(".request-detail-transport") !== null;
-    });
+    const wanted = [
+      ".request-detail-conclusion",
+      ".request-detail-chain",
+      ".request-detail-readout",
+      ".request-detail-body",
+      ".request-detail-transport",
+    ];
+    const found = wanted.map((selector) => node.querySelector(selector));
+    if (found.some((el) => el === null)) return found.map((el) => el !== null);
+    const tops = found.map((el) => el!.getBoundingClientRect().top);
+    return tops.every((top, i) => i === 0 || top >= tops[i - 1]! - 1);
   });
-  expect(order).toEqual([true, true, true]);
+  expect(order).toBe(true);
 });
 
 test("no value is clipped and the longest fixture wraps instead of truncating", async ({
