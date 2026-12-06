@@ -1,6 +1,7 @@
 import type { ModelAttributionCorrection } from "../../features/requests/api";
-import type { RecalcBatch, SourceModel } from "../../lib/api";
+import type { RecalcBatch } from "../../lib/api";
 import { fixtureId } from "./fixture-kit";
+import { createModel } from "./mutations";
 import type { DemoState } from "./state-types";
 import {
   asNumber,
@@ -19,75 +20,6 @@ import {
   summarize,
   timeseries,
 } from "./usage";
-
-const priceSourceCatalog: SourceModel[] = [
-  {
-    source_model_id: "zhipuai/glm-5.3",
-    vendor: "Zhipu AI",
-    released_at: "2026-09-12T00:00:00Z",
-    deprecated_at: null,
-    model_id: "demo-scene-atlas",
-    installed: true,
-    synced: true,
-    billing: {
-      input_usd_per_mtok: 0.6,
-      cached_input_usd_per_mtok: 0.12,
-      cache_write_usd_per_mtok: null,
-      audio_input_usd_per_mtok: null,
-      audio_output_usd_per_mtok: null,
-      reasoning_usd_per_mtok: null,
-      image_input_usd_per_mtok: null,
-      cached_image_input_usd_per_mtok: null,
-      image_output_usd_per_mtok: null,
-      output_usd_per_mtok: 2.2,
-      tiers: [],
-    },
-  },
-  {
-    source_model_id: "zhipuai/glm-5.3-flash",
-    vendor: "Zhipu AI",
-    released_at: "2026-09-12T00:00:00Z",
-    deprecated_at: null,
-    model_id: "demo-scene-atlas-mini",
-    installed: true,
-    synced: true,
-    billing: {
-      input_usd_per_mtok: 0.1,
-      cached_input_usd_per_mtok: 0.02,
-      cache_write_usd_per_mtok: null,
-      audio_input_usd_per_mtok: null,
-      audio_output_usd_per_mtok: null,
-      reasoning_usd_per_mtok: null,
-      image_input_usd_per_mtok: null,
-      cached_image_input_usd_per_mtok: null,
-      image_output_usd_per_mtok: null,
-      output_usd_per_mtok: 0.4,
-      tiers: [],
-    },
-  },
-  {
-    source_model_id: "openai/gpt-4o-mini",
-    vendor: "OpenAI",
-    released_at: "2024-07-18T00:00:00Z",
-    deprecated_at: null,
-    model_id: "gpt-4o-mini",
-    installed: false,
-    synced: false,
-    billing: {
-      input_usd_per_mtok: 0.15,
-      cached_input_usd_per_mtok: 0.075,
-      cache_write_usd_per_mtok: null,
-      audio_input_usd_per_mtok: null,
-      audio_output_usd_per_mtok: null,
-      reasoning_usd_per_mtok: null,
-      image_input_usd_per_mtok: null,
-      cached_image_input_usd_per_mtok: null,
-      image_output_usd_per_mtok: null,
-      output_usd_per_mtok: 0.6,
-      tiers: [],
-    },
-  },
-];
 
 function createCorrectionRecalc(state: DemoState, models: string[]): string {
   const now = new Date().toISOString();
@@ -365,10 +297,10 @@ export const usageRoutes: Route[] = [
   {
     method: "GET",
     pattern: /^\/price-sources\/builtin\/models$/,
-    handler: (_state, call) => {
+    handler: (state, call) => {
       const q = (call.url.searchParams.get("q") ?? "").trim().toLowerCase();
       const vendor = call.url.searchParams.get("vendor") ?? "";
-      const data = priceSourceCatalog.filter(
+      const data = state.priceSourceCatalog.filter(
         (row) =>
           (!q ||
             row.source_model_id.toLowerCase().includes(q) ||
@@ -378,7 +310,7 @@ export const usageRoutes: Route[] = [
       return json({
         source_id: "builtin",
         fetched_at: "2026-11-25T00:00:00Z",
-        vendors: [...new Set(priceSourceCatalog.map((row) => row.vendor))],
+        vendors: [...new Set(state.priceSourceCatalog.map((row) => row.vendor))],
         data,
       });
     },
@@ -391,33 +323,47 @@ export const usageRoutes: Route[] = [
   {
     method: "POST",
     pattern: /^\/price-sources\/builtin\/models\/install$/,
-    handler: (_state, call) => {
+    handler: (state, call) => {
       const ids = bodyStrings(call.body, "source_model_ids");
       const data = ids.map((id) => {
-        const row = priceSourceCatalog.find((item) => item.source_model_id === id);
+        const row = state.priceSourceCatalog.find((item) => item.source_model_id === id);
+        if (!row) return { source_model_id: id, model_id: id, outcome: "conflict" as const };
+        const exists = state.models.some((model) => model.model_id === row.model_id);
+        if (!exists) {
+          createModel(state, {
+            model_id: row.model_id,
+            enabled: false,
+            shutdown_date: null,
+            billing: row.billing,
+          });
+        }
+        row.installed = true;
+        row.synced = true;
         return {
           source_model_id: id,
-          model_id: row?.model_id ?? id,
-          outcome: row?.installed ? "exists" : "created",
+          model_id: row.model_id,
+          outcome: exists ? ("exists" as const) : ("created" as const),
         };
       });
-      for (const id of ids) {
-        const row = priceSourceCatalog.find((item) => item.source_model_id === id);
-        if (row) row.installed = true;
-      }
-      return json({ source_id: "builtin", data }, 201);
+      return {
+        response: json({ source_id: "builtin", data }, 201),
+        label: "安装价格源模型",
+      };
     },
   },
   {
     method: "POST",
     pattern: /^\/price-sources\/builtin\/models\/unsync$/,
-    handler: (_state, call) => {
+    handler: (state, call) => {
       const ids = bodyStrings(call.body, "source_model_ids");
       for (const id of ids) {
-        const row = priceSourceCatalog.find((item) => item.source_model_id === id);
+        const row = state.priceSourceCatalog.find((item) => item.source_model_id === id);
         if (row) row.synced = false;
       }
-      return json({ source_id: "builtin", cleared: ids.length });
+      return {
+        response: json({ source_id: "builtin", cleared: ids.length }),
+        label: "取消价格源同步",
+      };
     },
   },
   {
@@ -427,13 +373,15 @@ export const usageRoutes: Route[] = [
     handler: (state) => {
       const now = new Date().toISOString();
       const changed = state.preset === "update-available";
-      return json({
+      const snapshot = state.priceSnapshot.snapshot
+        ? { ...state.priceSnapshot.snapshot, fetched_at: now, checked_at: now }
+        : null;
+      state.priceSnapshot = {
         ...state.priceSnapshot,
-        snapshot: state.priceSnapshot.snapshot
-          ? { ...state.priceSnapshot.snapshot, fetched_at: now, checked_at: now }
-          : null,
-        changed,
-      });
+        snapshot,
+        reminder: changed ? false : state.priceSnapshot.reminder,
+      };
+      return json({ ...state.priceSnapshot, changed });
     },
   },
   {

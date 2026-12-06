@@ -264,11 +264,16 @@ func createPriceSnapshotRun(ctx context.Context, tx pgx.Tx, sourceID string, row
 		bySource[row.SourceModelID] = row
 	}
 	byNormalized := make(map[string]PriceSnapshotRow, len(rows))
+	ambiguous := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		key := pricesource.Normalize(row.SourceModelID)
-		if _, exists := byNormalized[key]; !exists {
-			byNormalized[key] = row
+		if existing, exists := byNormalized[key]; exists {
+			if !sameBilling(existing.billing(), row.billing()) {
+				ambiguous[key] = true
+			}
+			continue
 		}
+		byNormalized[key] = row
 	}
 	query := `
 select m.model_id,s.source_model_id,m.billing_revision_id::text,
@@ -301,8 +306,11 @@ order by m.model_id`
 		row, ok := bySource[sourceModelID]
 		matchMethod := pricesource.MatchModelExact
 		if !ok {
-			row, ok = byNormalized[pricesource.Normalize(sourceModelID)]
-			matchMethod = pricesource.MatchNormalized
+			key := pricesource.Normalize(sourceModelID)
+			if !ambiguous[key] {
+				row, ok = byNormalized[key]
+				matchMethod = pricesource.MatchNormalized
+			}
 		}
 		if !ok || locked {
 			continue

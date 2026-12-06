@@ -23,6 +23,7 @@ import { type ProxyPresetData, presetFor, type SceneId } from "../scenes";
 import type { PersonaId, ShareState } from "../share-state";
 import { fixtureId, fixturePrefix, iso } from "./fixture-kit";
 import { buildCores, buildSpool } from "./fixtures-cores";
+import { buildPriceSourceCatalog } from "./fixtures-prices";
 import type { DemoState } from "./state-types";
 
 export { buildSpool };
@@ -946,6 +947,7 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
   }
   return {
     ...buildPriceSnapshot(now, preset),
+    priceSourceCatalog: buildPriceSourceCatalog(),
     version: buildVersion(now),
     authConfig: {
       local_login_enabled: true,

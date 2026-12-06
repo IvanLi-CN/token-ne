@@ -124,10 +124,10 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 远程价格快照 API
 
-- `GET /api/price-snapshots` 返回最新远程价格快照的元数据、保留版本数、未应用候选数和站内提醒状态；快照行不返回。需要 `prices.sync` 已开启。
-- `POST /api/price-snapshots/refresh` 立即抓取固定的 `https://models.dev/api.json`，返回同一投影并附带 `changed`：`true` 表示产生了新版本，`false` 表示内容与最近一版相同。只有新版本会抑制被动提醒；已有未处理候选的提醒保留。远程源不可用返回 `502`，存储或任务记录失败返回 `503`。
+- `GET /api/price-snapshots` 返回最新远程价格快照的元数据、保留版本数、未应用候选数和站内提醒状态；快照行不返回。需要 `prices.sync` 已开启。快照被审核后未应用候选不再计入该投影，需要新的内容版本才会重新生成候选。
+- `POST /api/price-snapshots/refresh` 立即抓取固定的 `https://models.dev/api.json`，返回同一投影并附带 `changed`：`true` 表示产生了新版本，`false` 表示内容与最近一版相同。只有新版本会抑制被动提醒；已有未处理候选的提醒保留。`reminder` 仅在 `prices.auto_refresh` 已开启且存在未应用候选时为真；`prices.auto_refresh` 关闭时恒为 `false`。远程源不可用返回 `502`，存储或任务记录失败返回 `503`。
 - `GET /api/price-snapshots/{snapshot_id}/updates` 返回该快照对应的价格更新批次；没有候选批次返回 `422 quote_not_applicable`。
-- `POST /api/price-snapshots/{snapshot_id}/apply` 应用选中的候选，复用 `price_sync_runs` 的基线校验、价格时间轴写入与重算入队语义；应用后把快照标记为已审核。请求体与 `/api/price-sync-runs/{run_id}/apply` 相同。
+- `POST /api/price-snapshots/{snapshot_id}/apply` 应用选中的候选，复用 `price_sync_runs` 的基线校验、价格时间轴写入与重算入队语义；应用后把快照标记为已审核；未选中的候选随审核一起关闭，不会再次出现在该快照的投影中。请求体与 `/api/price-sync-runs/{run_id}/apply` 相同。
 - `POST /api/price-snapshots/{snapshot_id}/dismiss` 只把快照标记为已审核并清除提醒，不修改价格；成功返回 `204`。
 - 上述五个接口都要求 `prices.sync` 已开启；定时抓取还要求 `prices.auto_refresh` 已开启。`prices.sync` 关闭时返回 `403 feature_disabled`。
 

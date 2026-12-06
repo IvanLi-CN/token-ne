@@ -89,6 +89,38 @@ describe("demo price snapshots", () => {
     }
   });
 
+  it("installs and unsyncs catalog rows against the demo state", async () => {
+    const { state, restore } = install(createDemoState("models"));
+    const installed = await (
+      await fetch("/api/price-sources/builtin/models/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_model_ids: ["openai/gpt-4o-mini"] }),
+      })
+    ).json();
+    const list = await (await fetch("/api/price-sources/builtin/models")).json();
+    const row = list.data.find(
+      (item: { source_model_id: string }) => item.source_model_id === "openai/gpt-4o-mini",
+    );
+    const model = state.models.find((item) => item.model_id === "gpt-4o-mini");
+    await fetch("/api/price-sources/builtin/models/unsync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_model_ids: ["openai/gpt-4o-mini"] }),
+    });
+    const after = await (await fetch("/api/price-sources/builtin/models")).json();
+    const cleared = after.data.find(
+      (item: { source_model_id: string }) => item.source_model_id === "openai/gpt-4o-mini",
+    );
+    restore();
+    expect(installed.data[0].outcome).toBe("created");
+    expect(row.installed).toBe(true);
+    expect(row.synced).toBe(true);
+    expect(model).toMatchObject({ model_id: "gpt-4o-mini", enabled: false });
+    expect(cleared.synced).toBe(false);
+    expect(cleared.installed).toBe(true);
+  });
+
   it("dismisses the price update reminder preset", async () => {
     const { state, restore } = install(createDemoState("prices", "update-available"));
     const dismissed = await fetch("/api/price-snapshots/demo-snapshot-1/dismiss", {

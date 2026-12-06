@@ -135,6 +135,10 @@ func (s *Service) refresh(ctx context.Context, trigger string, claimed *store.Sc
 	defer s.mu.Unlock()
 	run, err := s.Store.StartScheduledTaskRun(ctx, store.PriceSnapshotTaskKey, trigger)
 	if err != nil {
+		if claimed != nil {
+			message := "scheduled task run could not be started"
+			s.finishTask(ctx, claimed, false, &message)
+		}
 		return FetchResult{}, err
 	}
 	rows, hash, fetchedAt, err := s.fetch(ctx)
@@ -200,7 +204,7 @@ func (s *Service) finishTask(ctx context.Context, task *store.ScheduledTask, suc
 	audit := store.Audit{Actor: "scheduler", Action: "scheduled_task.run", TargetType: "scheduled_task", TargetID: &taskKey}
 	writeCtx, cancel := bookkeepingContext(ctx)
 	defer cancel()
-	_ = s.Store.FinishScheduledTask(writeCtx, task.Key, success, lastError, &next, task.LastStartedAt, false, audit)
+	_ = s.Store.FinishScheduledTask(writeCtx, task.Key, success, lastError, &next, task.LastStartedAt, success, audit)
 }
 
 func (s *Service) nextRun(ctx context.Context, task *store.ScheduledTask) *time.Time {
@@ -406,13 +410,22 @@ func snapshotTiers(tiers []modelsDevTier, over200k *modelsDevCost) []store.Price
 		})
 	}
 	if over200k != nil {
-		out = append(out, store.PriceTier{
-			ThresholdTokens: 200_000,
-			Input:           over200k.Input,
-			Cached:          over200k.CacheRead,
-			CacheWrite:      over200k.CacheWrite,
-			Output:          over200k.Output,
-		})
+		duplicate := false
+		for _, tier := range out {
+			if tier.ThresholdTokens == 200_000 {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			out = append(out, store.PriceTier{
+				ThresholdTokens: 200_000,
+				Input:           over200k.Input,
+				Cached:          over200k.CacheRead,
+				CacheWrite:      over200k.CacheWrite,
+				Output:          over200k.Output,
+			})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ThresholdTokens < out[j].ThresholdTokens })
 	return out

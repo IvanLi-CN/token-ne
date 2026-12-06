@@ -17,6 +17,7 @@ import type {
   PriceTimeline,
   RecalcBatch,
   RuntimeVersion,
+  SourceModel,
   UpstreamPolicy,
 } from "../../lib/api";
 import type { RequestCompressionAlgorithm, RequestCompressionLevel } from "../../lib/compression";
@@ -51,6 +52,7 @@ export interface DemoState {
   features: Feature[];
   priceSnapshot: PriceSnapshotState;
   priceSnapshotRun: PriceSyncRun;
+  priceSourceCatalog: SourceModel[];
   dataPlane: {
     stream_usage_injection: boolean;
     default_request_compression_algorithm: RequestCompressionAlgorithm;
