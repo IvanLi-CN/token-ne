@@ -67,7 +67,7 @@ func (s *Store) PriceSourceCatalog(ctx context.Context, sourceID string) (PriceS
 		targets = append(targets, entry.TargetModelID())
 	}
 	installed := make(map[string]bool, len(targets))
-	rows, err := s.Pool.Query(ctx, "select model_id from models where model_id = any($1)", targets)
+	rows, err := s.Pool.Query(ctx, "select model_id from models where model_id = any($1) and archived_at is null", targets)
 	if err != nil {
 		return PriceSourceCatalog{}, err
 	}
@@ -181,7 +181,7 @@ func ensureSourceModel(ctx context.Context, tx pgx.Tx, sourceID string, entry pr
 	target := entry.TargetModelID()
 	out := SourceModelInstall{SourceModelID: entry.SourceModelID, ModelID: target}
 	var exists bool
-	if err := tx.QueryRow(ctx, "select exists(select 1 from models where model_id=$1)", target).Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, "select exists(select 1 from models where model_id=$1 and archived_at is null)", target).Scan(&exists); err != nil {
 		return out, err
 	}
 	if exists {
@@ -195,16 +195,7 @@ func ensureSourceModel(ctx context.Context, tx pgx.Tx, sourceID string, entry pr
 		ImageIn: entry.ImageIn, CachedImageIn: entry.CachedImageIn, ImageOut: entry.ImageOut,
 		Tiers: catalogTiers(entry.Tiers),
 	}
-	revision, err := AppendGlobalRevision(ctx, tx, target, billing, "price_source", &sourceID, false)
-	if err != nil {
-		return out, err
-	}
-	if _, err = tx.Exec(ctx, `
-insert into models(model_id,enabled,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope)
-values($1,false,null,$2,$3,$4,$5,'global')`, target, billing.Input, billing.Cached, billing.Output, revision); err != nil {
-		return out, normalize(err)
-	}
-	if _, err := ensureTimelineForNewModel(ctx, tx, target, revision, time.Now().UTC(), billing, false); err != nil {
+	if _, err := createModelRow(ctx, tx, Model{ID: target, Enabled: false, Kind: "chat"}, billing, "price_source", &sourceID, false, time.Now().UTC()); err != nil {
 		return out, err
 	}
 	out.Outcome = "created"

@@ -269,7 +269,7 @@ const usagePriceQuery = `select coalesce((
         from price_timelines t where t.model_id=m.model_id and t.upstream_id is not null
       ) x),'{}'::jsonb)))
   from (
-    select m.model_id,m.billing_revision_id from models m
+    select m.model_id,m.billing_revision_id from models m where m.archived_at is null
     union all
     select t.model_id,(
       select s.price_revision_id from price_timeline_segments s

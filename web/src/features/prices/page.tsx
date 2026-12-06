@@ -5,9 +5,7 @@ import { modelsApi } from "../models/api";
 import { errorMessage } from "../models/management";
 import { PriceSourceCatalogSection } from "../price-sync/catalog";
 import { upstreamsApi } from "../upstreams/api";
-import { PriceSyncFeatureCard } from "./feature";
 import { PriceProfilesSection } from "./profiles";
-import { PriceQuotesSection } from "./quotes";
 
 function PriceSections() {
   const client = useQueryClient();
@@ -43,15 +41,10 @@ function PriceSections() {
       <div className="panel-heading">
         <div>
           <h2>价格</h2>
-          <p className="muted">
-            全局默认价格在清单中维护；这里维护上游覆盖、价格源、报价差异与应用。
-          </p>
+          <p className="muted">全局默认价格在清单中维护；这里维护上游覆盖、价格源与价格更新。</p>
         </div>
       </div>
-      <PriceSyncFeatureCard>
-        <PriceSourceCatalogSection />
-        <PriceQuotesSection models={models.data} upstreams={upstreams.data} onApplied={refresh} />
-      </PriceSyncFeatureCard>
+      <PriceSourceCatalogSection />
       <PriceProfilesSection
         models={models.data}
         profiles={profiles.data}

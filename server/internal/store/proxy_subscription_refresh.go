@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxyimport"
@@ -33,6 +34,7 @@ type existingSubscriptionProfile struct {
 	Ciphertext  []byte
 	Nonce       []byte
 	SourceState string
+	RetiredAt   *time.Time
 }
 
 func canonicalJSONText(raw string) string {
@@ -55,25 +57,30 @@ func (s *Store) ApplyProxySubscriptionRefresh(ctx context.Context, subscriptionI
 	result := ProxySubscriptionRefreshResult{Discovered: len(nodes), Rejected: rejected}
 	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
 		var subscriptionName string
-		if err := tx.QueryRow(ctx, "select name from proxy_subscriptions where id=$1 for update", subscriptionID).Scan(&subscriptionName); err != nil {
+		if err := tx.QueryRow(ctx, "select name from proxy_subscriptions where id=$1 and retired_at is null for update", subscriptionID).Scan(&subscriptionName); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `
 select id::text,node_key,enabled,protocol,server,port,transport::text,tls::text,
-  credentials_ciphertext,credentials_nonce,source_state
+  credentials_ciphertext,credentials_nonce,source_state,retired_at
 from egress_proxies where subscription_id=$1 for update`, subscriptionID)
 		if err != nil {
 			return err
 		}
 		existing := map[string]existingSubscriptionProfile{}
+		retiredKeys := map[string]bool{}
 		for rows.Next() {
 			var p existingSubscriptionProfile
 			if err := rows.Scan(&p.ID, &p.NodeKey, &p.Enabled, &p.Protocol, &p.Server, &p.Port, &p.Transport, &p.TLS,
-				&p.Ciphertext, &p.Nonce, &p.SourceState); err != nil {
+				&p.Ciphertext, &p.Nonce, &p.SourceState, &p.RetiredAt); err != nil {
 				rows.Close()
 				return err
 			}
 			if p.NodeKey != nil {
+				if p.RetiredAt != nil {
+					retiredKeys[*p.NodeKey] = true
+					continue
+				}
 				existing[*p.NodeKey] = p
 			}
 		}
@@ -91,6 +98,11 @@ from egress_proxies where subscription_id=$1 for update`, subscriptionID)
 				sourceName = node.Name
 			}
 			seen[key] = true
+			if retiredKeys[key] {
+				// Retirement is irreversible: a refresh never revives a retired
+				// node, even when the subscription still lists it.
+				continue
+			}
 			transport := jsonString(node.Transport)
 			tlsOptions := jsonString(node.TLS)
 			old, ok := existing[key]
@@ -137,7 +149,7 @@ update egress_proxies set
   runtime_state=case when $9 and enabled then 'swapping' else runtime_state end,
   swap_phase=case when $9 and enabled then null else swap_phase end,
   updated_at=now()
-where id=$1`, old.ID, node.Protocol, node.Server, node.Port, transport, tlsOptions, ciphertext, nonce, changed, sourceName)
+where id=$1 and retired_at is null`, old.ID, node.Protocol, node.Server, node.Port, transport, tlsOptions, ciphertext, nonce, changed, sourceName)
 			if err != nil {
 				return err
 			}

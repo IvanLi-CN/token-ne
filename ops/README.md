@@ -16,7 +16,9 @@
 
 网络名固定为 `token_ne_edge`、`token_ne_core_control`、`token_ne_data`、`token_ne_egress`，动态核心使用相同网络。不要在同一 Docker daemon 上并行部署使用相同网络名的独立项目。核心不能加入 `data`，不能挂载数据库、Docker socket 或 Caddy 管理目录；API 不挂载核心状态目录。socket-proxy 即使只读挂载 Docker socket，允许的 Docker API 写操作仍有宿主级权限，不能发布其端口。
 
-Caddy 管理面仅监听 `/run/caddy/admin.sock`，通过卷与 API 共享，不监听网络管理端口。API 与 Caddy 都固定为 UID/GID `65532:65532`；`caddy-init` 在启动前把三个 Caddy 卷 chown 给该 UID，避免 Caddy 重建 socket 后权限回退。Caddy 先丢弃全部 capabilities，仅加回 `NET_BIND_SERVICE` 以绑定容器内 80。bootstrap 首先终止 `/internal` 与 `/internal/*` 并返回 404，然后在没有受控 core 时让 `/v1/*` 返回 503；控制面完成首个 core 的配置确认后，才把 `/v1/*` 切到动态核心池，`/api/*` 与健康路径始终转发到 API，其余路径交给 API 的静态站点。`token-ne-deny-internal`、`token-ne-v1`、`token-ne-v1-proxy`、`token-ne-api`、`token-ne-spa` 是稳定 ID。后续完整配置由控制面协调器替换；有 autosave 时 Caddy 使用 `--resume`，所以修改 bootstrap 不会覆盖已有部署配置，运行时还必须核对生效配置与受控实例状态。
+后续完整配置由控制面协调器替换；有 autosave 时 Caddy 使用 `--resume`，所以修改 bootstrap 不会覆盖已有部署配置，运行时还必须核对生效配置与受控实例状态。
+
+`/v1` 与 `/v1/*` 支持浏览器 BYOK 客户端跨域：核心在认证前返回 `OPTIONS` 预检，并给所有下游响应附加 `Access-Control-Allow-Origin: *`；下游只接受 Bearer Key，不使用 Cookie 或 credentials，`/api/*` 与 `/internal/*` 不参与这层 CORS。Caddy 和外部 TLS 反向代理只透传这些头，不得再叠加一份 `Access-Control-Allow-*`，否则浏览器会因重复头拒绝响应。
 
 ## 环境变量
 
@@ -135,7 +137,7 @@ docker compose --env-file ops/.env -f ops/compose.yaml config --quiet
 - [ ] 用宿主绝对路径预建核心状态根目录，权限 `0700`，并确认控制面创建的动态实例目录可写；env 与 Prometheus credentials 文件权限 `0600` 且不入库。
 - [ ] 在允许 Docker 的目标主机执行 `docker info` 与 Compose config 检查；随后按 PostgreSQL 健康 → API 迁移/管理员引导与健康 → Caddy 配置加载 → 核心配置拉取/受控确认的顺序启动；socket-proxy 先于 API 启动。
 - [ ] 核对运行时 Caddy 配置和 autosave：无 TCP admin；`/internal/*` 返回 404；无已控制核心时 `/v1/*` 应为 503，只有完成控制记录的 ready 核心才能接流量。
-- [ ] 从公网入口验证 `/api/*`、静态站点和 `/v1/*`；验证 SSE 逐块到达、长流在配置重载时不中断；验证核心不能连接数据库或 socket-proxy。这些均为运行验证，离线脚本没有执行。
+- [ ] 从公网入口验证 `/api/*`、静态站点和 `/v1/*`；用 `curl -X OPTIONS` 或浏览器控制台确认 `/v1/*` 预检返回 `204` 且带 CORS 头；验证 SSE 逐块到达、长流在配置重载时不中断；验证核心不能连接数据库或 socket-proxy。这些均为运行验证，离线脚本没有执行。
 - [ ] 验证指标端口无令牌/错误令牌被拒绝、正确 Bearer Token 可抓取；导入仪表盘检查数据，观察请求错误、延迟、TTFT、版本和实例状态；审阅日志脱敏及审计记录。
 - [ ] 升级遵循 [升级 Runbook](../docs/runbooks/upgrade.md)：记录版本/digest/权重/revision/配置哈希/spool，分阶段观察新版本，不混用全版本错误率；排水先移除流量，最后实例使用 503，等待在途与 spool 清零后再清理。
 

@@ -9,8 +9,9 @@ import (
 )
 
 // TestDeleteReportsBlockingReferences covers the contract in docs/api.md: a
-// delete blocked by route rules, overrides or capabilities returns 409 with
-// every reference listed, instead of a 422 reference error.
+// hard delete blocked by route rules, overrides or capabilities returns 409
+// with every reference listed. Upstream DELETE now archives instead, and the
+// purge action reports the blockers.
 func TestDeleteReportsBlockingReferences(t *testing.T) {
 	h, repo, cfg, cookie := testAPI(t)
 	repo.deleteErr = &store.ReferenceConflict{Refs: []store.Reference{
@@ -18,16 +19,35 @@ func TestDeleteReportsBlockingReferences(t *testing.T) {
 		{Kind: "route_rule", ID: "auth-fast"},
 		{Kind: "price_override", ID: "0f7a2a48-7b4c-4c56-b12a-9e1e5c6d3e62"},
 	}}
-	for _, path := range []string{"/api/models/gpt-4o", "/api/upstreams/" + uuid.NewString()} {
-		w := request(h, cfg, cookie, "DELETE", path, "")
-		if w.Code != 409 {
-			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+	w := request(h, cfg, cookie, "DELETE", "/api/models/gpt-4o", "")
+	if w.Code != 409 {
+		t.Fatalf("model delete: %d %s", w.Code, w.Body.String())
+	}
+	for _, want := range []string{"capabilities[0]", "route_rules[0]", "price_overrides[0]"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("model delete missing %s: %s", want, w.Body.String())
 		}
-		body := w.Body.String()
-		for _, want := range []string{"capabilities[0]", "route_rules[0]", "price_overrides[0]"} {
-			if !strings.Contains(body, want) {
-				t.Fatalf("%s missing %s: %s", path, want, body)
-			}
+	}
+
+	id := uuid.NewString()
+	repo.upstreams[id] = store.Upstream{ID: id, Name: "referenced-upstream", Source: store.UpstreamSource{Type: "manual"}}
+	if w = request(h, cfg, cookie, "DELETE", "/api/upstreams/"+id, ""); w.Code != 204 {
+		t.Fatalf("upstream archive: %d %s", w.Code, w.Body.String())
+	}
+	if repo.upstreams[id].ArchivedAt == nil {
+		t.Fatal("upstream DELETE did not archive the row")
+	}
+	repo.purgeErr = &store.ReferenceConflict{Refs: []store.Reference{
+		{Kind: "route_rule", ID: "auth-fast"},
+		{Kind: "price_override", ID: "0f7a2a48-7b4c-4c56-b12a-9e1e5c6d3e62"},
+	}}
+	w = request(h, cfg, cookie, "POST", "/api/upstreams/"+id+"/purge", "")
+	if w.Code != 409 {
+		t.Fatalf("upstream purge: %d %s", w.Code, w.Body.String())
+	}
+	for _, want := range []string{"route_rules[0]", "price_overrides[0]"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("purge missing %s: %s", want, w.Body.String())
 		}
 	}
 }

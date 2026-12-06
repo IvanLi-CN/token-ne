@@ -14,7 +14,7 @@ use axum::{
     Json, Router,
     body::Body,
     extract::{Path, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -90,7 +90,8 @@ pub fn router(state: ServerState) -> Router {
         // 核心 /metrics 只发布在独立内部端口，不能随数据面端口暴露。
         .merge(downstream)
         .fallback(unknown_endpoint)
-        .method_not_allowed_fallback(unknown_endpoint);
+        .method_not_allowed_fallback(unknown_endpoint)
+        .layer(middleware::from_fn(cors));
     public
         .merge(internal)
         .layer(middleware::from_fn(request_id))
@@ -118,6 +119,70 @@ async fn request_id(mut req: Request, next: Next) -> Response {
     let mut response = next.run(req).await;
     response.headers_mut().insert("x-request-id", id);
     response
+}
+
+/// Browser BYOK clients call `/v1/*` from arbitrary origins. Downstream auth is
+/// bearer-only, so a wildcard origin cannot expose a cookie session. Preflight
+/// runs before `authenticate`; every other response, including 401/429 errors,
+/// gets the CORS header so the browser can read the error.
+async fn cors(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    if path != "/v1" && !path.starts_with("/v1/") {
+        return next.run(req).await;
+    }
+    if !req.headers().contains_key(header::ORIGIN) {
+        return next.run(req).await;
+    }
+    let requested = req
+        .headers()
+        .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        .cloned();
+    let preflight = req.method() == Method::OPTIONS
+        && req
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
+    if preflight {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        apply_cors(response.headers_mut(), requested.as_ref(), true);
+        return response;
+    }
+    let mut response = next.run(req).await;
+    apply_cors(response.headers_mut(), requested.as_ref(), false);
+    response
+}
+
+fn apply_cors(headers: &mut HeaderMap, requested: Option<&HeaderValue>, preflight: bool) {
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static(
+            "x-request-id, retry-after, x-token-ne-attempts, x-token-ne-upstream, x-token-ne-upstream-status, x-token-ne-retryable, x-token-ne-converter",
+        ),
+    );
+    if !preflight {
+        return;
+    }
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        requested
+            .cloned()
+            .unwrap_or_else(|| HeaderValue::from_static("authorization, content-type")),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_MAX_AGE,
+        HeaderValue::from_static("600"),
+    );
+    headers.insert(
+        header::VARY,
+        HeaderValue::from_static("Access-Control-Request-Headers"),
+    );
 }
 fn bearer(req: &Request) -> Option<&str> {
     let mut values = req.headers().get_all(header::AUTHORIZATION).iter();

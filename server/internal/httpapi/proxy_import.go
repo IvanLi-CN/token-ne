@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -94,6 +96,33 @@ func (a *API) importProxyNodes(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "proxy_import_empty", "proxy import contains no valid nodes", nil)
 		return
 	}
+	// A retired node_key stays reserved until an explicit purge. Check the whole
+	// batch before writing anything so one retired identity cannot leave a
+	// partially applied import behind.
+	if repo, ok := a.repo.(interface {
+		RetiredEgressNodeKeys(context.Context, []string) (map[string]bool, error)
+	}); ok {
+		keys := make([]string, len(nodes))
+		for i, node := range nodes {
+			keys[i] = proxyimport.Identity(node)
+		}
+		retired, err := repo.RetiredEgressNodeKeys(r.Context(), keys)
+		if err != nil {
+			a.egressError(w, r, err)
+			return
+		}
+		if len(retired) > 0 {
+			details := []Detail{}
+			for i, key := range keys {
+				if retired[key] {
+					node := nodes[i]
+					details = append(details, Detail{Path: "content", Reason: fmt.Sprintf("node %q (line %d) belongs to a retired profile; purge it before importing", node.Name, node.Line)})
+				}
+			}
+			fail(w, r, 409, "egress_profile_retired", "a retired profile still owns an imported node identity", details)
+			return
+		}
+	}
 	view := proxyImportView{Format: string(format), Entries: proxyImportEntries(nodes, issues)}
 	for _, issue := range issues {
 		if issue.Code == proxyimport.CodeDuplicate {
@@ -179,6 +208,8 @@ func proxyImportTooMany(nodes []proxyimport.Node, issues []proxyimport.Issue) bo
 func importSaveError(err error) (string, string) {
 	var field *store.FieldError
 	switch {
+	case errors.Is(err, store.ErrEgressProfileRetired):
+		return "conflict", "node identity belongs to a retired profile; purge it before importing"
 	case errors.As(err, &field) && errors.Is(field, store.ErrConflict):
 		return "conflict", field.Path + ": " + field.Reason
 	case errors.As(err, &field):

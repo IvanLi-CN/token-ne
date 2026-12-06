@@ -218,8 +218,8 @@ insert into models(model_id,enabled,billing_revision_id) select m.model_id,m.ena
 			t.Fatalf("failed reorder mutated positions: %v", positions)
 		}
 
-		// A non-tail delete leaves a gap; reordering the survivors must still work.
-		if err := s.DeleteRoute(ctx, b.ID, audit("model_route.delete")); err != nil {
+		// A non-tail archive leaves a gap; reordering the survivors must still work.
+		if _, err := s.ArchiveRoute(ctx, b.ID, nil, audit("model_route.archive")); err != nil {
 			t.Fatal(err)
 		}
 		afterDelete, err := s.ReorderRoutes(ctx, upstream, []string{c.ID, a.ID}, audit("model_route.reorder"))
@@ -334,26 +334,72 @@ insert into models(model_id,enabled,billing_revision_id) select m.model_id,m.ena
 		}
 	})
 
-	t.Run("delete and audit", func(t *testing.T) {
-		saved := save(t, ModelRoute{Pattern: "delete-" + suffix, MatchType: "exact", TargetModelID: modelC, Enabled: true})
-		if err := s.DeleteRoute(ctx, saved.ID, audit("model_route.delete")); err != nil {
-			t.Fatal(err)
+	t.Run("archive restore purge and audit", func(t *testing.T) {
+		saved := save(t, ModelRoute{Pattern: "archive-" + suffix, MatchType: "exact", TargetModelID: modelC, Enabled: true})
+		archived, err := s.ArchiveRoute(ctx, saved.ID, nil, audit("model_route.archive"))
+		if err != nil || archived.ArchivedAt == nil || archived.ArchivedBy == nil {
+			t.Fatalf("archive: %+v %v", archived, err)
 		}
-		if err := s.DeleteRoute(ctx, saved.ID, audit("model_route.delete")); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("double delete: %v", err)
+		if again, err := s.ArchiveRoute(ctx, saved.ID, nil, audit("model_route.archive")); err != nil || again.ArchivedAt == nil {
+			t.Fatalf("idempotent archive: %+v %v", again, err)
 		}
-		rows, err := s.Audits(ctx, nil, 20)
+		rows, err := s.Routes(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		found := false
 		for _, row := range rows {
-			if row.Action == "model_route.delete" && row.Actor == "tester" && row.TargetType == "model_route" {
-				found = true
+			if row.ID == saved.ID {
+				t.Fatal("archived rule stayed in the live list")
 			}
 		}
-		if !found {
-			t.Fatal("route mutation did not write an audit fact")
+		if preview, err := s.PreviewRoute(ctx, saved.Pattern); err != nil || preview.MatchedRule != nil {
+			t.Fatalf("archived rule still resolved: %+v %v", preview, err)
+		}
+		// The partial unique index lets a new live rule take the archived slot.
+		occupier := save(t, ModelRoute{Pattern: "occupier-" + suffix, MatchType: "exact", TargetModelID: modelC, Enabled: true})
+		if occupier.Position != archived.Position {
+			t.Fatalf("new rule position = %d, archived = %d", occupier.Position, archived.Position)
+		}
+		var field *FieldError
+		if _, err = s.RestoreRoute(ctx, saved.ID, nil, audit("model_route.restore")); !errors.As(err, &field) || field.Path != "position" || !errors.Is(err, ErrConflict) {
+			t.Fatalf("restore into an occupied position = %v", err)
+		}
+		if _, err = s.ArchiveRoute(ctx, occupier.ID, nil, audit("model_route.archive")); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := s.RestoreRoute(ctx, saved.ID, nil, audit("model_route.restore"))
+		if err != nil || restored.ArchivedAt != nil || restored.Position != archived.Position {
+			t.Fatalf("restore: %+v %v", restored, err)
+		}
+		if _, err = s.RestoreRoute(ctx, saved.ID, nil, audit("model_route.restore")); !errors.Is(err, ErrConflict) {
+			t.Fatalf("restore of a live rule = %v, want ErrConflict", err)
+		}
+		if err = s.PurgeRoute(ctx, saved.ID, nil, audit("model_route.purge")); !errors.Is(err, ErrConflict) {
+			t.Fatalf("purge of a live rule = %v, want ErrConflict", err)
+		}
+		if _, err = s.ArchiveRoute(ctx, saved.ID, nil, audit("model_route.archive")); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.PurgeRoute(ctx, saved.ID, nil, audit("model_route.purge")); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.PurgeRoute(ctx, saved.ID, nil, audit("model_route.purge")); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("double purge: %v", err)
+		}
+		audits, err := s.Audits(ctx, nil, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]bool{}
+		for _, row := range audits {
+			if row.Actor == "tester" && row.TargetType == "model_route" {
+				found[row.Action] = true
+			}
+		}
+		for _, action := range []string{"model_route.archive", "model_route.restore", "model_route.purge"} {
+			if !found[action] {
+				t.Fatalf("missing audit action %s", action)
+			}
 		}
 	})
 }

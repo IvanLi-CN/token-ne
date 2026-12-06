@@ -474,7 +474,7 @@ function TaskList({
       </div>
       <div className="px-4 pb-4">
         {tasks.length === 0 ? (
-          <p className="muted text-sm">创建代理订阅后会自动注册刷新任务。</p>
+          <p className="muted text-sm">暂无持久化任务。</p>
         ) : (
           <div className="flex flex-col gap-3">
             {groups.map((group) => (
@@ -758,6 +758,7 @@ export function ScheduledTasksSection() {
   const triggerable = (task: ScheduledTask): boolean => planTaskFor(task)?.triggerable ?? false;
   const subjectName = (task: ScheduledTask): string => {
     if (task.key === recalcTaskKey) return groupFor(task);
+    if (task.kind === "retention.prune" || task.kind === "prices.snapshot.refresh") return "系统";
     if (!task.subject_id) return "全部订阅";
     return subscriptions.data?.find((row) => row.id === task.subject_id)?.name ?? task.subject_id;
   };

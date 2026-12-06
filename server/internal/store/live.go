@@ -334,11 +334,12 @@ func (s *Store) LiveRoutingCandidates(ctx context.Context, models []string) (map
 		return out, nil
 	}
 	rows, err := s.Pool.Query(ctx, `select m.model_id,m.upstream_id::text,m.upstream_model_id,m.enabled,u.enabled,
- u.egress_proxy_id::text,coalesce(ep.enabled,true),
- coalesce(ep.enabled and ep.runtime_state in ('ready','swapping'),true),coalesce(ep.runtime_state,'')
+ u.egress_proxy_id::text,coalesce(ep.enabled,true) and ep.retired_at is null,
+ coalesce(ep.enabled and ep.runtime_state in ('ready','swapping'),true) and ep.retired_at is null,coalesce(ep.runtime_state,'')
  from upstream_models m join upstreams u on u.id=m.upstream_id
+ join models lm on lm.model_id=m.model_id and lm.archived_at is null
  left join egress_proxies ep on ep.id=u.egress_proxy_id
- where m.model_id = any($1::text[])
+ where m.model_id = any($1::text[]) and m.archived_at is null and u.archived_at is null
  order by m.upstream_id,m.upstream_model_id`, models)
 	if err != nil {
 		return nil, err

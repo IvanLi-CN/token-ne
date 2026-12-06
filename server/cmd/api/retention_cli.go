@@ -1,0 +1,79 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/config"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+const retentionUsage = "usage: api retention prune [--batch N] [--max-batches N]"
+
+// retentionCommand runs bounded usage and audit pruning once. The API's built-in
+// retention.prune scheduled task owns the cadence; this command is the manual /
+// break-glass entry point and is never required for a default deployment.
+func retentionCommand(args []string) error {
+	if len(args) == 0 || args[0] != "prune" {
+		return errors.New(retentionUsage)
+	}
+	batch, maxBatches, e := parseRetentionArgs(args[1:])
+	if e != nil {
+		return e
+	}
+	cfg, e := config.LoadForAdminCLI()
+	if e != nil {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	repo, e := store.Open(ctx, cfg.DatabaseURL)
+	if e != nil {
+		return e
+	}
+	defer repo.Close()
+	now := time.Now().UTC()
+	var usage, audit int64
+	for range maxBatches {
+		u, err := repo.PruneUsage(ctx, now, batch)
+		if err != nil {
+			return fmt.Errorf("prune usage: %w", err)
+		}
+		a, err := repo.PruneAudit(ctx, now, batch)
+		if err != nil {
+			return fmt.Errorf("prune audit: %w", err)
+		}
+		usage += u
+		audit += a
+		if u == 0 && a == 0 {
+			break
+		}
+	}
+	fmt.Printf("usage_events pruned: %d\naudit_events pruned: %d\n", usage, audit)
+	return nil
+}
+
+func parseRetentionArgs(args []string) (int, int, error) {
+	fs := flag.NewFlagSet("retention prune", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	batch := fs.Int("batch", 1000, "rows per table per batch")
+	maxBatches := fs.Int("max-batches", 10, "maximum batches per table")
+	if e := fs.Parse(args); e != nil {
+		return 0, 0, e
+	}
+	if fs.NArg() != 0 {
+		return 0, 0, errors.New("unexpected arguments: " + strings.Join(fs.Args(), " "))
+	}
+	if *batch < 1 || *batch > 10000 {
+		return 0, 0, errors.New("--batch must be between 1 and 10000")
+	}
+	if *maxBatches < 1 {
+		return 0, 0, errors.New("--max-batches must be at least 1")
+	}
+	return *batch, *maxBatches, nil
+}

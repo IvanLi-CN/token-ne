@@ -75,7 +75,28 @@ function requestRows(row: RequestDetail, rollup: boolean): [string, ReactNode][]
     entry("请求模型", row.requested_model),
     entry("解析后模型", row.resolved_model),
     entry("上游模型", row.upstream_model),
-    entry("上游标识", row.upstream_id),
+    entry(
+      "上游",
+      row.upstream_archived ? (
+        <span className="inline-flex items-center gap-2">
+          {row.upstream_name ?? row.upstream_id ?? "—"}
+          <StatusBadge tone="neutral">已归档</StatusBadge>
+        </span>
+      ) : (
+        (row.upstream_name ?? row.upstream_id)
+      ),
+    ),
+    entry(
+      "下游 Key",
+      row.downstream_key_archived ? (
+        <span className="inline-flex items-center gap-2">
+          {row.downstream_key_name ?? row.downstream_key_id ?? "—"}
+          <StatusBadge tone="neutral">已归档</StatusBadge>
+        </span>
+      ) : (
+        (row.downstream_key_name ?? row.downstream_key_id)
+      ),
+    ),
   );
   if (!rollup) {
     rows.push(

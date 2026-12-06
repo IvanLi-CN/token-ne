@@ -1,0 +1,240 @@
+// Package retention runs the built-in retention pruning task. Pruning deletes
+// bounded batches of gateway usage and audit events; the durable scheduled
+// task owns the cadence, lease and run history.
+package retention
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
+	"github.com/IvanLi-CN/token-ne/server/internal/schedule"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
+)
+
+const (
+	// TaskKey is the single global retention task.
+	TaskKey = "retention.prune"
+	// TaskKind is the scheduler kind claimed by this service.
+	TaskKind = "retention.prune"
+	// DefaultCron is the seeded cadence: every ten minutes.
+	DefaultCron = "*/10 * * * *"
+	// Lease bounds one pruning run before another process may retry.
+	Lease = 10 * time.Minute
+	// Batch bounds one PruneUsage or PruneAudit call.
+	Batch = 1000
+	// MaxBatches bounds one run so a backlog cannot hold the lease forever.
+	MaxBatches = 10
+)
+
+// ErrRunning is returned when another run still holds the retention lease.
+var ErrRunning = errors.New("retention prune is already running")
+
+// Store is the persistence surface the retention service needs.
+type Store interface {
+	ClaimDueScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error)
+	ClaimScheduledTask(context.Context, string, time.Duration) (store.ScheduledTask, bool, error)
+	ScheduledTask(context.Context, string) (store.ScheduledTask, error)
+	StartScheduledTaskRun(context.Context, string, string) (store.ScheduledTaskRun, error)
+	FinishScheduledTaskRun(context.Context, string, string, any, *string) error
+	FinishScheduledTask(context.Context, string, bool, *string, *time.Time, *time.Time, bool, store.Audit) error
+	RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error
+	PruneUsage(context.Context, time.Time, int) (int64, error)
+	PruneAudit(context.Context, time.Time, int) (int64, error)
+	BusinessTimezone(context.Context) (string, bool, error)
+}
+
+// Service owns the retention task lifecycle.
+type Service struct {
+	Store       Store
+	Timezone    string
+	TimezoneSet bool
+}
+
+// RunScheduler claims due retention tasks and prunes until ctx ends.
+func (s *Service) RunScheduler(ctx context.Context, tick time.Duration) {
+	if tick <= 0 {
+		tick = 30 * time.Second
+	}
+	timer := time.NewTicker(tick)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			s.runDue(ctx)
+		}
+	}
+}
+
+func (s *Service) runDue(ctx context.Context) {
+	for {
+		task, ok, err := s.Store.ClaimDueScheduledTask(ctx, TaskKind, Lease)
+		if err != nil {
+			slog.Warn("scheduled retention prune could not claim its task", "error", err)
+			return
+		}
+		if !ok {
+			return
+		}
+		audit := store.Audit{Actor: "scheduler"}
+		if _, err := s.runOnce(ctx, "scheduled", audit, task); err != nil {
+			slog.Warn("scheduled retention prune failed", "error", err)
+		}
+	}
+}
+
+// RunManual runs the exact retention task once. A concurrent scheduled or
+// manual run returns ErrRunning.
+func (s *Service) RunManual(ctx context.Context, audit store.Audit) (store.ScheduledTaskRun, error) {
+	task, ok, err := s.Store.ClaimScheduledTask(ctx, TaskKey, Lease)
+	if err != nil {
+		return store.ScheduledTaskRun{}, err
+	}
+	if !ok {
+		return store.ScheduledTaskRun{}, ErrRunning
+	}
+	return s.runOnce(ctx, "manual", audit, task)
+}
+
+func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit, task store.ScheduledTask) (store.ScheduledTaskRun, error) {
+	audit.ID = ""
+	audit.Action = "retention.prune"
+	audit.TargetType = "scheduled_task"
+	targetID := TaskKey
+	audit.TargetID = &targetID
+	audit.Payload, _ = json.Marshal(map[string]string{"trigger": trigger})
+	if trigger == "scheduled" {
+		audit.Actor = "scheduler"
+	}
+
+	run, err := s.Store.StartScheduledTaskRun(ctx, TaskKey, trigger)
+	if err != nil {
+		next := nextRun(task, trigger, false, time.Now(), s.zone(ctx))
+		message := "scheduled task run could not be started"
+		_ = s.finishTask(ctx, TaskKey, false, &message, next, task.LastStartedAt, trigger != "scheduled", audit)
+		return store.ScheduledTaskRun{}, err
+	}
+
+	now := time.Now().UTC()
+	var usageEvents, auditEvents int64
+	batches := 0
+	var firstErr error
+	for batches < MaxBatches {
+		if err := ctx.Err(); err != nil {
+			firstErr = fmt.Errorf("retention prune was interrupted: %w", err)
+			break
+		}
+		if task.LastStartedAt != nil {
+			if err := s.renewLease(ctx, TaskKey, Lease, *task.LastStartedAt); err != nil {
+				firstErr = fmt.Errorf("retention prune lease was lost: %w", err)
+				break
+			}
+		}
+		usage, err := s.Store.PruneUsage(ctx, now, Batch)
+		if err != nil {
+			firstErr = fmt.Errorf("prune usage: %w", err)
+			break
+		}
+		usageEvents += usage
+		auditCount, err := s.Store.PruneAudit(ctx, now, Batch)
+		if err != nil {
+			firstErr = fmt.Errorf("prune audit: %w", err)
+			break
+		}
+		auditEvents += auditCount
+		batches++
+		if usage == 0 && auditCount == 0 {
+			break
+		}
+	}
+
+	success := firstErr == nil
+	next := nextRun(task, trigger, success, time.Now(), s.zone(ctx))
+	summary := map[string]any{
+		"usage_events": usageEvents,
+		"audit_events": auditEvents,
+		"batches":      batches,
+	}
+	var lastError *string
+	if firstErr != nil {
+		message := firstErr.Error()
+		lastError = &message
+	}
+	status := map[bool]string{true: "succeeded", false: "failed"}[success]
+	_ = s.finishRun(ctx, run.ID, status, summary, lastError)
+	_ = s.finishTask(ctx, TaskKey, success, lastError, next, task.LastStartedAt, success || trigger != "scheduled", audit)
+	run.Status = status
+	run.Summary, _ = json.Marshal(summary)
+	run.Error = lastError
+	return run, firstErr
+}
+
+func (s *Service) finishRun(ctx context.Context, runID, status string, summary any, errMessage *string) error {
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	return s.Store.FinishScheduledTaskRun(writeCtx, runID, status, summary, errMessage)
+}
+
+func (s *Service) finishTask(ctx context.Context, key string, success bool, lastError *string, next *time.Time, token *time.Time, preserveEdited bool, audit store.Audit) error {
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	return s.Store.FinishScheduledTask(writeCtx, key, success, lastError, next, token, preserveEdited, audit)
+}
+
+func (s *Service) renewLease(ctx context.Context, key string, lease time.Duration, token time.Time) error {
+	writeCtx, cancel := bookkeepingContext(ctx)
+	defer cancel()
+	return s.Store.RenewScheduledTaskLease(writeCtx, key, lease, token)
+}
+
+// bookkeepingContext keeps the run and task records alive after a request
+// deadline so a timed-out manual run does not leave the lease stuck.
+func bookkeepingContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
+func (s *Service) zone(ctx context.Context) *time.Location {
+	projection, err := businesstime.Resolve(ctx, s.Store, s.Timezone, s.TimezoneSet)
+	if err != nil {
+		return time.UTC
+	}
+	return projection.Location
+}
+
+func nextRun(task store.ScheduledTask, trigger string, success bool, now time.Time, loc *time.Location) *time.Time {
+	if !task.Enabled {
+		return nil
+	}
+	if trigger != "scheduled" {
+		return task.NextRunAt
+	}
+	if !success {
+		value := now.Add(backoff(task.ConsecutiveFailures, time.Duration(task.IntervalSeconds)*time.Second))
+		return &value
+	}
+	if value, err := schedule.Next(task.CronExpression, now, loc); err == nil && !value.IsZero() {
+		return &value
+	}
+	value := now.Add(time.Duration(task.IntervalSeconds) * time.Second)
+	return &value
+}
+
+func backoff(failures int, interval time.Duration) time.Duration {
+	delay := 30 * time.Second
+	switch {
+	case failures >= 2:
+		delay = 10 * time.Minute
+	case failures >= 1:
+		delay = 2 * time.Minute
+	}
+	if interval > 0 && delay > interval {
+		return interval
+	}
+	return delay
+}

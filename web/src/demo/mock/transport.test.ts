@@ -423,6 +423,48 @@ describe("demo mock transport", () => {
     restore();
   });
 
+  it("separates archived upstreams from live reads and supports restore and purge", async () => {
+    const { state, restore } = install(createDemoState("upstreams"));
+    const get = (path: string) => fetch(`/api${path}`);
+    const archived = await (await get("/upstreams?state=archived")).json();
+    expect(archived.data).toHaveLength(1);
+    expect(archived.data[0].archived_at).toBeTruthy();
+    expect(archived.data[0].archived_by).toBeTruthy();
+    expect(archived.data[0].binding_count).toBe(2);
+    const live = await (await get("/upstreams")).json();
+    expect(live.data.some((upstream: { id: string }) => upstream.id === archived.data[0].id)).toBe(
+      false,
+    );
+
+    const seeded = archived.data[0].id;
+    expect((await fetch(`/api/upstreams/${seeded}/restore`, { method: "POST" })).status).toBe(204);
+    expect((await get(`/upstreams/${seeded}/model-policy`)).status).toBe(200);
+    expect((await fetch(`/api/upstreams/${seeded}`, { method: "DELETE" })).status).toBe(204);
+
+    const target = state.upstreams[0];
+    expect((await fetch(`/api/upstreams/${target.id}`, { method: "DELETE" })).status).toBe(204);
+    const afterArchive = await (await get("/upstreams?state=archived")).json();
+    expect(afterArchive.data.some((upstream: { id: string }) => upstream.id === target.id)).toBe(
+      true,
+    );
+    expect((await fetch(`/api/upstreams/${target.id}/restore`, { method: "POST" })).status).toBe(
+      204,
+    );
+    const afterRestore = await (await get("/upstreams")).json();
+    expect(afterRestore.data.some((upstream: { id: string }) => upstream.id === target.id)).toBe(
+      true,
+    );
+
+    expect(
+      (await fetch(`/api/upstreams/${archived.data[0].id}/purge`, { method: "POST" })).status,
+    ).toBe(204);
+    const afterPurge = await (await get("/upstreams?state=archived")).json();
+    expect(
+      afterPurge.data.some((upstream: { id: string }) => upstream.id === archived.data[0].id),
+    ).toBe(false);
+    restore();
+  });
+
   it("never echoes a typed upstream secret", async () => {
     const { restore } = install(createDemoState("upstreams"));
     const secret = "sk-live-should-never-come-back";
@@ -758,7 +800,7 @@ describe("demo mock transport", () => {
     const runsAfter = await (await fetch("/api/scheduled-task-runs")).json();
     restore();
 
-    expect(tasks.data).toHaveLength(1);
+    expect(tasks.data).toHaveLength(2);
     expect(tasks.data[0]).toMatchObject({
       key: "proxy.subscription.refresh",
       cron_expression: "0 * * * *",
@@ -766,6 +808,13 @@ describe("demo mock transport", () => {
       last_status: "succeeded",
       last_error: null,
       consecutive_failures: 0,
+    });
+    expect(tasks.data[1]).toMatchObject({
+      key: "retention.prune",
+      kind: "retention.prune",
+      cron_expression: "*/10 * * * *",
+      interval_seconds: 600,
+      enabled: true,
     });
     expect(runs.data.length).toBeGreaterThan(0);
     expect(taskRuns.data).toHaveLength(runs.data.length);
@@ -782,6 +831,33 @@ describe("demo mock transport", () => {
     expect(result.task).toMatchObject({ cron_expression: "*/5 * * * *", last_status: "succeeded" });
     expect(afterRun.data[0].last_status).toBe("succeeded");
     expect(runsAfter.data[0].id).toBe(result.run.id);
+  });
+
+  it("runs the retention task manually without moving its schedule", async () => {
+    const { restore } = install(createDemoState("proxy"));
+    const before = await (await fetch("/api/scheduled-tasks")).json();
+    const retentionBefore = before.data.find(
+      (row: { key: string }) => row.key === "retention.prune",
+    );
+    const response = await fetch("/api/scheduled-tasks/retention.prune/run", {
+      method: "POST",
+    });
+    const result = await response.json();
+    const after = await (await fetch("/api/scheduled-tasks")).json();
+    restore();
+
+    expect(response.status).toBe(200);
+    expect(result.run).toMatchObject({
+      task_key: "retention.prune",
+      trigger: "manual",
+      status: "succeeded",
+    });
+    expect(result.task.next_run_at).toBe(retentionBefore.next_run_at);
+    expect(after.data.find((row: { key: string }) => row.key === "retention.prune")).toMatchObject({
+      last_status: "succeeded",
+      last_error: null,
+      consecutive_failures: 0,
+    });
   });
 
   it("keeps disabled subscription failures out of the task projection", async () => {

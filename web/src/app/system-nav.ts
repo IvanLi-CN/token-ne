@@ -73,6 +73,7 @@ const pageTitles: Record<string, string> = {
   "/stats": "统计",
   "/requests": "请求",
   "/upstreams": "Upstreams",
+  "/upstreams/trash": "上游回收站",
   "/keys": "Downstream Keys",
   "/system": "系统",
   "/system/models": "模型",

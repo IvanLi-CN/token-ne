@@ -26,7 +26,9 @@ import (
 	"github.com/IvanLi-CN/token-ne/server/internal/httpapi"
 	"github.com/IvanLi-CN/token-ne/server/internal/live"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
+	"github.com/IvanLi-CN/token-ne/server/internal/pricesnapshot"
 	"github.com/IvanLi-CN/token-ne/server/internal/proxysub"
+	"github.com/IvanLi-CN/token-ne/server/internal/retention"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/IvanLi-CN/token-ne/server/internal/version"
 	"github.com/IvanLi-CN/token-ne/server/internal/xray"
@@ -34,8 +36,15 @@ import (
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "auth" {
-		if err := authLocalLogin(os.Args[2:]); err != nil {
+		if err := authCommand(os.Args[2:]); err != nil {
 			slog.Error("authentication command failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "retention" {
+		if err := retentionCommand(os.Args[2:]); err != nil {
+			slog.Error("retention command failed", "error", err)
 			os.Exit(1)
 		}
 		return
@@ -176,10 +185,27 @@ func main() {
 	go pruneAffinity(serviceCtx, repo)
 	subscriptionService := &proxysub.Service{Store: repo, MasterKey: cfg.MasterKey, AllowPrivate: cfg.AllowPrivateUpstreams, Metrics: registry,
 		Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
+	retentionService := &retention.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
+	snapshotService := &pricesnapshot.Service{Store: repo, Timezone: cfg.Timezone, TimezoneSet: cfg.TimezoneSet}
+	httpapi.SetPriceSnapshotRefresher(snapshotService.Refresh)
 	schedulerDone := make(chan struct{})
+	var schedulerWG sync.WaitGroup
+	schedulerWG.Add(3)
 	go func() {
-		defer close(schedulerDone)
+		defer schedulerWG.Done()
 		subscriptionService.RunScheduler(schedulerCtx, 30*time.Second)
+	}()
+	go func() {
+		defer schedulerWG.Done()
+		retentionService.RunScheduler(schedulerCtx, 30*time.Second)
+	}()
+	go func() {
+		defer schedulerWG.Done()
+		snapshotService.RunScheduler(schedulerCtx, 30*time.Second)
+	}()
+	go func() {
+		schedulerWG.Wait()
+		close(schedulerDone)
 	}()
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.

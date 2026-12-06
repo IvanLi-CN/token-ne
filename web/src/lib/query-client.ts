@@ -21,6 +21,8 @@ export const queryKeys = {
     ["live", "affinity", downstream, prompt] as const,
   models: ["models"] as const,
   upstreams: ["upstreams"] as const,
+  upstreamsTrash: ["upstreams", "trash"] as const,
+  upstreamsIncludingArchived: ["upstreams", "including-archived"] as const,
   egressProxies: ["egress-proxies"] as const,
   proxySubscriptions: ["proxy-subscriptions"] as const,
   proxySubscriptionURL: (id: string) => ["proxy-subscription-url", id] as const,
@@ -34,9 +36,11 @@ export const queryKeys = {
   prices: ["prices"] as const,
   recalcBatches: ["pricing-recalc-batches"] as const,
   priceSources: ["price-sources"] as const,
-  priceSourceCatalog: (sourceId: string, q: string, vendor: string, sort: string, order: string) =>
-    ["price-source-catalog", sourceId, q, vendor, sort, order] as const,
-  priceRun: (runId: string) => ["price-sync-runs", runId] as const,
+  priceSourceCatalog: (sourceId: string, q: string, vendor: string) =>
+    ["price-source-catalog", sourceId, q, vendor] as const,
+  priceSnapshotState: ["price-snapshots"] as const,
+  priceSnapshotUpdates: (snapshotId: string) => ["price-snapshots", snapshotId, "updates"] as const,
+
   keys: ["downstream-keys"] as const,
   systemAPIKeys: ["system-api-keys"] as const,
   cores: ["cores"] as const,

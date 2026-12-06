@@ -35,6 +35,7 @@
 - [核心升级与回滚 Runbook](./runbooks/upgrade.md)：多版本切换、状态码策略和配置紧急恢复的操作步骤。
 - [历史用量导入 Runbook](./runbooks/usage-import.md)：三种数据源的覆盖边界、可叠加去重、占位前端与 PUBLIC_ORIGIN 两个构建/部署坑、token 口径与校验不变量。
 - [状态码改写策略示例](./examples/status-rewrite.yaml)：第一版 YAML 规则文件示例。
+- [浏览器 BYOK 接入示例](./examples/browser-byok.md)：网页直接以用户 Key 调用 `/v1/*` 的 CORS、流式与 SDK 写法，以及部署侧排查。
 
 ## 架构决策记录
 
@@ -76,3 +77,4 @@
 - [ADR 0038：模型归属更正使用异步费用重算](./adr/0038-async-correction-recalculation.md)
 - [ADR 0036：业务时区——KPI 日界、计划任务与进程时区](./adr/0036-business-timezone.md)
 - [ADR 0037：请求详情保留上游结构化错误字段](./adr/0037-upstream-error-detail-persistence.md)
+- [ADR 0039：归档、回收站与不可变价格历史](./adr/0039-archive-recycle-bin-and-immutable-price-history.md)
