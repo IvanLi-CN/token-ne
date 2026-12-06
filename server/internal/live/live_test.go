@@ -33,6 +33,8 @@ type fakeQueries struct {
 	series        []store.LiveSeriesPoint
 	upstreamStats []store.LiveUpstreamStat
 	candidates    map[string][]store.LiveCandidate
+	affinity      map[store.AffinityKey]store.AffinitySnapshotKey
+	affinityErr   error
 	filter        store.RequestFilter
 	err           error
 }
@@ -78,6 +80,23 @@ func (f *fakeQueries) EgressProxies(context.Context) ([]store.EgressProxy, error
 }
 func (f *fakeQueries) Upstreams(context.Context) ([]store.Upstream, error) {
 	return append([]store.Upstream{}, f.upstreams...), f.err
+}
+func (f *fakeQueries) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
+	if f.affinityErr != nil {
+		return nil, f.affinityErr
+	}
+	out := make(map[store.AffinityKey]store.AffinitySnapshotKey, len(keys))
+	for _, key := range keys {
+		if key.DownstreamKeyID == "" || key.PromptCacheKey == "" {
+			continue
+		}
+		state, ok := f.affinity[key]
+		if !ok {
+			state = store.AffinitySnapshotKey{AffinityKey: key}
+		}
+		out[key] = state
+	}
+	return out, nil
 }
 
 type fakePeer struct {
@@ -835,5 +854,199 @@ func TestSummaryDayBoundaryFollowsBusinessTimezone(t *testing.T) {
 	}
 	if out.Timezone != "Asia/Shanghai" || !out.Window.From.Equal(todayFrom) {
 		t.Fatalf("summary timezone/window = %q %s", out.Timezone, out.Window.From)
+	}
+}
+
+// One tick's affinity snapshot is binding-first: exact buckets and manual
+// seeds keep their target and generation, a fallback covers a conversation
+// without an exact bucket, and a model with neither is fresh. The newest
+// terminal attempt adds a switch only for the two failover sources.
+func TestConversationAffinitySnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	const (
+		upA    = "0193f0c2-7b1a-7c3e-9f00-0000000000a1"
+		upB    = "0193f0c2-7b1a-7c3e-9f00-0000000000a2"
+		upC    = "0193f0c2-7b1a-7c3e-9f00-0000000000a3"
+		upGone = "0193f0c2-7b1a-7c3e-9f00-0000000000a4"
+	)
+	str := func(v string) *string { return &v }
+	event := func(at int, downstream, prompt, model string, source *string, target *string) store.LiveEvent {
+		return store.LiveEvent{RequestSummary: store.RequestSummary{
+			EventID: "ev-" + model, RequestID: "req-" + model,
+			OccurredAt: now.Add(-time.Duration(at) * time.Second), Outcome: "success", AttemptCount: 1,
+			PromptCacheKey: &prompt, DownstreamKeyID: &downstream, ResolvedModel: &model,
+			UpstreamID: target, AffinitySource: source, AffinityUpstreamID: target,
+		}}
+	}
+	// Newest attempt first: one event per (conversation, model).
+	events := []store.LiveEvent{
+		event(1, "d1", "p1", "m1", str("exact"), str(upA)),
+		event(2, "d2", "p2", "m2", str("manual"), str(upA)),
+		event(3, "d3", "p3", "m3", str("fresh"), nil),
+		event(4, "d4", "p4", "m4", str("fresh"), nil),
+		event(5, "d5", "p5", "m5", str("exact"), str(upGone)),
+		event(6, "d6", "p6", "m6", str("temporary_failover"), str(upB)),
+		event(7, "d7", "p7", "m7", str("fault_failover"), str(upC)),
+		event(8, "d8", "p8", "m8", str("exact"), str(upA)),
+		event(9, "d8", "p8", "m9", str("exact"), str(upB)),
+		event(10, "", "p10", "m10", str("fresh"), nil),
+		// One conversation, two models, the same upstream: the counter must
+		// count the conversation once.
+		event(11, "d11", "p11", "m1b", str("exact"), str(upA)),
+		event(12, "d11", "p11", "m1c", str("exact"), str(upA)),
+	}
+	exact := func(model, upstream, source string, generation int64) store.AffinityBinding {
+		return store.AffinityBinding{ResolvedModelID: model, RequestedModel: model, UpstreamID: upstream, Source: source, Generation: generation}
+	}
+	f := &fakeQueries{
+		events: events,
+		upstreams: []store.Upstream{
+			{ID: upA, Name: "up-a"}, {ID: upB, Name: "up-b"}, {ID: upC, Name: "up-c"},
+		},
+		affinity: map[store.AffinityKey]store.AffinitySnapshotKey{
+			{DownstreamKeyID: "d1", PromptCacheKey: "p1"}: {Epoch: 3, Exacts: []store.AffinityBinding{exact("m1", upA, "automatic", 2)}},
+			{DownstreamKeyID: "d2", PromptCacheKey: "p2"}: {Epoch: 4, Exacts: []store.AffinityBinding{exact("m2", upA, "manual_seed", 5)}},
+			{DownstreamKeyID: "d3", PromptCacheKey: "p3"}: {Epoch: 1, Fallback: &store.AffinityFallback{UpstreamID: upB, UpstreamName: "up-b"}},
+			{DownstreamKeyID: "d5", PromptCacheKey: "p5"}: {Epoch: 2, Exacts: []store.AffinityBinding{exact("m5", upGone, "automatic", 1)}},
+			{DownstreamKeyID: "d6", PromptCacheKey: "p6"}: {Epoch: 5, Exacts: []store.AffinityBinding{exact("m6", upA, "automatic", 3)}},
+			{DownstreamKeyID: "d8", PromptCacheKey: "p8"}: {Epoch: 6, Exacts: []store.AffinityBinding{
+				exact("m8", upA, "automatic", 1), exact("m9", upB, "automatic", 1),
+			}},
+			{DownstreamKeyID: "d11", PromptCacheKey: "p11"}: {Epoch: 7, Exacts: []store.AffinityBinding{
+				exact("m1b", upA, "automatic", 1), exact("m1c", upA, "automatic", 1),
+			}},
+		},
+	}
+	// A conversation seen only as an in-flight record has no affinity key row:
+	// the snapshot is available, so it renders as "no affinity information".
+	active := ActivePayload{Records: []cores.ActiveRecord{{
+		RequestID: "req-orphan", InstanceID: "inst", Phase: "requesting", StartedAt: now,
+		PromptCacheKey: str("p9"), DownstreamKeyID: str("d9"), ResolvedModel: str("m9b"),
+	}}}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+
+	payload, uerr := h.buildConversations(context.Background(), ConversationsParams{Limit: 50, Sort: "last_invocation"}, active)
+	if uerr != nil {
+		t.Fatalf("conversations unavailable: %+v", uerr)
+	}
+	out := payload.(ConversationsPayload)
+	conversationAt := func(key string) Conversation {
+		for _, c := range out.Conversations {
+			if c.Key == key {
+				return c
+			}
+		}
+		t.Fatalf("conversation %s missing: %+v", key, out.Conversations)
+		return Conversation{}
+	}
+	affinityFor := func(key, model string) ConversationAffinity {
+		for _, a := range conversationAt(key).Affinity {
+			if a.Model == model {
+				return a
+			}
+		}
+		t.Fatalf("no affinity for %s/%s: %+v", key, model, conversationAt(key).Affinity)
+		return ConversationAffinity{}
+	}
+	key := func(downstream, prompt string) string { return "ck:" + downstream + ":" + prompt }
+
+	if a := affinityFor(key("d1", "p1"), "m1"); a.Source != "exact" || a.EffectiveUpstreamID == nil || *a.EffectiveUpstreamID != upA ||
+		a.EffectiveUpstreamName == nil || *a.EffectiveUpstreamName != "up-a" || a.Generation == nil || *a.Generation != 2 || a.Switch != nil {
+		t.Fatalf("exact affinity = %+v", a)
+	}
+	if a := affinityFor(key("d2", "p2"), "m2"); a.Source != "manual_seed" || a.Generation == nil || *a.Generation != 5 || a.Switch != nil {
+		t.Fatalf("manual seed affinity = %+v", a)
+	}
+	if a := affinityFor(key("d3", "p3"), "m3"); a.Source != "fallback" || a.EffectiveUpstreamID == nil || *a.EffectiveUpstreamID != upB ||
+		a.EffectiveUpstreamName == nil || *a.EffectiveUpstreamName != "up-b" || a.Generation != nil || a.Switch != nil {
+		t.Fatalf("fallback affinity = %+v", a)
+	}
+	if a := affinityFor(key("d4", "p4"), "m4"); a.Source != "fresh" || a.EffectiveUpstreamID != nil ||
+		a.EffectiveUpstreamName != nil || a.Generation != nil || a.Switch != nil {
+		t.Fatalf("fresh affinity = %+v", a)
+	}
+	// An archived upstream keeps its id but loses its name.
+	if a := affinityFor(key("d5", "p5"), "m5"); a.Source != "exact" || a.EffectiveUpstreamID == nil ||
+		*a.EffectiveUpstreamID != upGone || a.EffectiveUpstreamName != nil || a.Generation == nil {
+		t.Fatalf("archived target affinity = %+v", a)
+	}
+	if a := affinityFor(key("d6", "p6"), "m6"); a.Source != "exact" || a.EffectiveUpstreamID == nil || *a.EffectiveUpstreamID != upA ||
+		a.Switch == nil || a.Switch.Reason != "temporary_failover" ||
+		a.Switch.FromUpstreamID == nil || *a.Switch.FromUpstreamID != upA ||
+		a.Switch.FromUpstreamName == nil || *a.Switch.FromUpstreamName != "up-a" ||
+		a.Switch.ToUpstreamID == nil || *a.Switch.ToUpstreamID != upB ||
+		a.Switch.ToUpstreamName == nil || *a.Switch.ToUpstreamName != "up-b" {
+		t.Fatalf("temporary failover affinity = %+v", a)
+	}
+	if a := affinityFor(key("d7", "p7"), "m7"); a.Source != "fresh" || a.EffectiveUpstreamID != nil ||
+		a.Switch == nil || a.Switch.Reason != "fault_failover" || a.Switch.FromUpstreamID != nil || a.Switch.FromUpstreamName != nil ||
+		a.Switch.ToUpstreamID == nil || *a.Switch.ToUpstreamID != upC || a.Switch.ToUpstreamName == nil || *a.Switch.ToUpstreamName != "up-c" {
+		t.Fatalf("fault failover affinity = %+v", a)
+	}
+	// Two models of one conversation, sorted by model, and neither switched.
+	c8 := conversationAt(key("d8", "p8"))
+	if len(c8.Affinity) != 2 || c8.Affinity[0].Model != "m8" || c8.Affinity[1].Model != "m9" ||
+		c8.Affinity[0].Switch != nil || c8.Affinity[1].Switch != nil {
+		t.Fatalf("multi-model affinity = %+v", c8.Affinity)
+	}
+	if orphan := conversationAt(key("d9", "p9")); orphan.Affinity == nil || len(orphan.Affinity) != 0 {
+		t.Fatalf("record-only conversation affinity = %+v", orphan.Affinity)
+	}
+	// A conversation without a downstream key has no affinity key at all, so it
+	// reports no affinity information instead of an unassigned target.
+	if keyless := conversationAt(key("", "p10")); keyless.Affinity == nil || len(keyless.Affinity) != 0 {
+		t.Fatalf("keyless conversation affinity = %+v", keyless.Affinity)
+	}
+
+	// Both topics of one tick share the snapshot and its captured_at.
+	upPayload, uerr := h.buildUpstreams(context.Background())
+	if uerr != nil {
+		t.Fatalf("upstreams unavailable: %+v", uerr)
+	}
+	cards := upPayload.(UpstreamsPayload)
+	if cards.CapturedAt.IsZero() || !cards.CapturedAt.Equal(out.CapturedAt) {
+		t.Fatalf("captured_at mismatch: conversations=%s upstreams=%s", out.CapturedAt, cards.CapturedAt)
+	}
+	byID := map[string]UpstreamCard{}
+	for _, c := range cards.Upstreams {
+		byID[c.ID] = c
+	}
+	if c := byID[upA]; c.AffinityConversations == nil || *c.AffinityConversations != 5 || strings.Join(c.AffinityModels, ",") != "m1,m1b,m1c,m2,m6,m8,m9" {
+		t.Fatalf("upstream A counters = %+v", c)
+	}
+	// One conversation (d8/p8) counts for both A and B, and its whole model set
+	// joins the counted conversations of each upstream.
+	if c := byID[upB]; c.AffinityConversations == nil || *c.AffinityConversations != 2 || strings.Join(c.AffinityModels, ",") != "m3,m8,m9" {
+		t.Fatalf("upstream B counters = %+v", c)
+	}
+	if c := byID[upC]; c.AffinityConversations == nil || *c.AffinityConversations != 0 || c.AffinityModels == nil || len(c.AffinityModels) != 0 {
+		t.Fatalf("upstream C counters = %+v", c)
+	}
+
+	// An unbuildable snapshot is unknown everywhere, never zero.
+	f.affinityErr = context.DeadlineExceeded
+	broken := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	if payload, uerr := broken.buildConversations(context.Background(), ConversationsParams{Limit: 50, Sort: "last_invocation"}, active); uerr != nil {
+		t.Fatal(uerr)
+	} else {
+		unknown := payload.(ConversationsPayload)
+		for _, c := range unknown.Conversations {
+			if c.Affinity != nil {
+				t.Fatalf("conversation %s affinity = %+v, want null", c.Key, c.Affinity)
+			}
+		}
+		raw, _ := json.Marshal(unknown)
+		if !strings.Contains(string(raw), `"affinity":null`) {
+			t.Fatalf("affinity must serialize as null: %s", raw)
+		}
+	}
+	if payload, uerr := broken.buildUpstreams(context.Background()); uerr != nil {
+		t.Fatal(uerr)
+	} else {
+		for _, c := range payload.(UpstreamsPayload).Upstreams {
+			if c.AffinityConversations != nil || c.AffinityModels != nil {
+				t.Fatalf("upstream %s counters = %+v, want null", c.ID, c)
+			}
+		}
 	}
 }

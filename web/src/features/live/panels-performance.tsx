@@ -1,23 +1,20 @@
 import * as Popover from "@radix-ui/react-popover";
-import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, MoreVertical, Network } from "lucide-react";
 import { useRef, useState } from "react";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
-import { conversationAffinityApi } from "../../lib/api";
-import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { outcomeLabel, outcomeTone } from "../requests/api";
 import { AdaptiveValue } from "./adaptive-value";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveConversation, LiveModelMetric } from "./contract";
 import { ConversationAffinityDialog } from "./conversation-affinity";
+import { ConversationAffinitySummary } from "./conversation-affinity-summary";
 import { ConversationList } from "./conversation-list";
 import { egressStateMeta } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
-import { UpstreamChip } from "./upstream-label";
 
 export type SortKey = "last_invocation" | "cost" | "tokens" | "created_at";
 const sortOptions: Array<{ value: SortKey; label: string }> = [
@@ -246,21 +243,6 @@ export function ConversationCard({
           prompt_cache_key: conversation.prompt_cache_key,
         }
       : null;
-  const affinity = useQuery({
-    queryKey: affinityKey
-      ? queryKeys.conversationAffinity(affinityKey.downstream_key_id, affinityKey.prompt_cache_key)
-      : ["live", "affinity", "card", "missing"],
-    queryFn: ({ signal }) => {
-      if (!affinityKey) throw new Error("affinity key is unavailable");
-      return conversationAffinityApi.get(affinityKey, signal);
-    },
-    // A card-level fetch for every visible conversation would turn a 100-row
-    // page into 100 authenticated requests. Load it only after interaction.
-    enabled: affinityKey !== null && moreOpen,
-    retry: false,
-    staleTime: 30_000,
-  });
-  const fallback = affinity.data?.fallback ?? null;
   return (
     <article className="live-conversation">
       <div className="flex items-center justify-between gap-3">
@@ -268,15 +250,7 @@ export function ConversationCard({
           <h3 className="live-mono truncate" title={conversation.key}>
             {conversation.prompt_cache_key ?? conversation.key}
           </h3>
-          <p className="muted mt-1 text-xs">
-            下游 Key {conversation.downstream_key_id ?? "未知"} · 模型{" "}
-            {conversation.models.length > 0 ? conversation.models.join("、") : "—"}
-          </p>
-          {fallback && (
-            <div className="mt-1">
-              <UpstreamChip id={fallback.upstream_id} name={fallback.upstream_name} />
-            </div>
-          )}
+          <ConversationAffinitySummary affinity={conversation.affinity} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <StatusBadge tone={conversation.failure_requests > 0 ? "warning" : "success"}>
@@ -546,6 +520,18 @@ export function WorkingSetSection({
                         <div>
                           <dt>绑定模型</dt>
                           <dd>{upstream.bound_models}</dd>
+                        </div>
+                        <div>
+                          <dt>亲和对话</dt>
+                          <dd>
+                            {upstream.affinity_conversations ?? 0}
+                            {upstream.affinity_models && upstream.affinity_models.length > 0 && (
+                              <span className="muted">
+                                {" "}
+                                · {upstream.affinity_models.join("、")}
+                              </span>
+                            )}
+                          </dd>
                         </div>
                         <div>
                           <dt>最近 5m</dt>

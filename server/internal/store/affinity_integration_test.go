@@ -375,3 +375,76 @@ func TestArchivedUpstreamAffinityIntegration(t *testing.T) {
 	}
 
 }
+
+// AffinityStatesFor is the live hub's once-per-tick batch read. It must answer
+// for every requested pair even when no row exists, and it must keep archived
+// targets visible with an empty name instead of dropping the row.
+func TestAffinityStatesForIntegration(t *testing.T) {
+	s, keyID, modelID, upstreamA := affinityIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var upstreamB string
+	if e := s.Pool.QueryRow(ctx, `select id::text from upstreams where name like 'aff-b-%' order by created_at desc limit 1`).Scan(&upstreamB); e != nil {
+		t.Fatal(e)
+	}
+	if states, e := s.AffinityStatesFor(ctx, nil); e != nil || len(states) != 0 {
+		t.Fatalf("empty input: %+v %v", states, e)
+	}
+	// Duplicate pairs collapse and an empty side is dropped, but every
+	// surviving pair reads epoch 0 with no fallback when it has no row.
+	unseen := AffinityKey{DownstreamKeyID: keyID, PromptCacheKey: "states-unseen"}
+	states, e := s.AffinityStatesFor(ctx, []AffinityKey{unseen, unseen, {DownstreamKeyID: "", PromptCacheKey: "x"}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if entry, ok := states[unseen]; !ok || entry.Epoch != 0 || entry.Fallback != nil || len(entry.Exacts) != 0 {
+		t.Fatalf("unseen key: %+v", states)
+	}
+	if len(states) != 1 {
+		t.Fatalf("dedupe/drop: %+v", states)
+	}
+	liveFallback := AffinityKey{DownstreamKeyID: keyID, PromptCacheKey: "states-live-fallback"}
+	archivedFallback := AffinityKey{DownstreamKeyID: keyID, PromptCacheKey: "states-archived-fallback"}
+	for _, pair := range []struct {
+		key        AffinityKey
+		upstreamID string
+	}{{liveFallback, upstreamB}, {archivedFallback, upstreamA}} {
+		if _, e := s.BindAffinityFallback(ctx, pair.key.DownstreamKeyID, pair.key.PromptCacheKey, pair.upstreamID, Audit{Actor: "test", Action: "affinity.bind", Payload: []byte(`{}`)}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	exactKey := AffinityKey{DownstreamKeyID: keyID, PromptCacheKey: "states-archived-exact"}
+	instance := uuid.NewString()
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from conversation_affinity_observations where instance_id=$1`, instance)
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from audit_events where target_id=$1`, upstreamA)
+	})
+	if _, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instance, RequestID: uuid.NewString(), DownstreamKeyID: exactKey.DownstreamKeyID,
+		PromptCacheKey: exactKey.PromptCacheKey, ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, ObservedEpoch: 0, AffinitySource: "fresh", CompleteSuccess: true,
+	}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.ArchiveUpstream(ctx, upstreamA, new("test"), Audit{
+		Actor: "tester", Action: "upstream.archive", TargetType: "upstream", TargetID: &upstreamA,
+	}); e != nil {
+		t.Fatal(e)
+	}
+	states, e = s.AffinityStatesFor(ctx, []AffinityKey{liveFallback, archivedFallback, exactKey})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if f := states[liveFallback].Fallback; f == nil || f.UpstreamID != upstreamB || f.UpstreamName == "" {
+		t.Fatalf("live fallback: %+v", states[liveFallback])
+	}
+	if f := states[archivedFallback].Fallback; f == nil || f.UpstreamID != upstreamA || f.UpstreamName != "" {
+		t.Fatalf("archived fallback: %+v", states[archivedFallback])
+	}
+	exacts := states[exactKey].Exacts
+	if len(exacts) != 1 || exacts[0].ResolvedModelID != modelID || exacts[0].UpstreamID != upstreamA || exacts[0].UpstreamName != "" {
+		t.Fatalf("archived exact: %+v", states[exactKey])
+	}
+}

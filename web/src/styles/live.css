@@ -374,6 +374,84 @@
 .live-conversation h3 {
   font-size: 14px;
 }
+/* Per-model affinity chips. The row is the tooltip trigger, so it stays
+   focusable for keyboard users and holds no text of its own. */
+.affinity-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.affinity-chips:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.affinity-chip {
+  font-weight: 500;
+}
+.affinity-chip-unassigned,
+.affinity-chip-unavailable,
+.affinity-chip-unknown,
+.affinity-chip-no-info {
+  border-color: var(--border-quiet);
+  background: color-mix(in srgb, var(--surface-raised) 40%, transparent);
+  color: var(--muted);
+}
+.affinity-chip-switch {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+}
+.affinity-chip-switch-fault {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  color: var(--warning);
+}
+.affinity-tooltip {
+  min-width: 220px;
+  max-width: 360px;
+}
+.affinity-tooltip-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.affinity-tooltip-rows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.affinity-tooltip-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.affinity-tooltip-row dt {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.affinity-tooltip-row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+.affinity-change {
+  color: var(--primary);
+}
+.affinity-change-fault {
+  color: var(--warning);
+  font-weight: 600;
+}
 .live-conversation-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -36,6 +36,11 @@ type Hub struct {
 	skipped  atomic.Uint64
 	probeMu  sync.Mutex
 	probes   map[string]ProbeView
+
+	// aff caches one working-set affinity snapshot per hub tick so
+	// live.conversations and live.upstreams publish the same captured_at.
+	affMu sync.Mutex
+	aff   *affinityTick
 }
 
 type conn struct {

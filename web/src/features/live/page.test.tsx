@@ -104,9 +104,19 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           last_at: new Date().toISOString(),
           recent: [record(0)],
           sparkline: [{ bucket: new Date().toISOString(), requests: 2 }],
+          affinity: [
+            {
+              model: "atlas-1",
+              effective_upstream_id: "demo-upstream-1",
+              effective_upstream_name: "演示上游",
+              source: "exact",
+              generation: 4,
+            },
+          ],
         },
       ],
       has_more: false,
+      captured_at: new Date().toISOString(),
     },
     "live.models": {
       models: [
@@ -629,11 +639,18 @@ describe("live page", () => {
     );
     expect(conversations?.params?.sort).toBe("last_invocation");
     fireEvent.click(screen.getByRole("tab", { name: "会话" }));
-    expect(await screen.findByText(/下游 Key demo-key-1 · 模型 atlas-1/)).toBeTruthy();
+    // The card carries the affinity chip only: neither the downstream key nor
+    // the model list belongs on its main information line.
+    const chips = await screen.findByRole("button", { name: "各模型的有效亲和目标" });
+    expect(chips.querySelector(".upstream-chip-label")?.textContent).toBe("演示上游");
+    expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBe("atlas-1 · 演示上游");
+    expect(screen.queryByText(/下游 Key demo-key-1/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
-    fireEvent.click(await screen.findByRole("button", { name: /亲和/ }));
+    // Exact name: the card's chip row is also a button whose label mentions 亲和.
+    fireEvent.click(await screen.findByRole("button", { name: "亲和" }));
     expect(await screen.findByRole("heading", { name: "会话亲和" })).toBeTruthy();
-    expect(screen.getByText("人工")).toBeTruthy();
+    // The drawer loads its own detail now that the card no longer pre-fetches it.
+    expect(await screen.findByText("人工")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "清除 fallback" }));
     expect(await screen.findByRole("heading", { name: "清除会话 fallback" })).toBeTruthy();
     expect(deleted).toBe(false);

@@ -26,12 +26,23 @@ import type {
 } from "../../features/live/transport";
 import type { DemoRuntime } from "../runtime";
 import { transportFacts, transportOf } from "./fixture-kit";
+import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
 import { type DemoState, fixtureId } from "./state";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const DEMO_UNAVAILABLE_TOPICS = ["live.errors", "live.egress"] as const;
+
+/** Every affinity source the card renders, including the two failover states. */
+const AFFINITY_SOURCES: Array<LiveRecord["affinity_source"]> = [
+  null,
+  "exact",
+  "manual",
+  "fresh",
+  "temporary_failover",
+  "fault_failover",
+];
 
 interface LiveFixture {
   records: LiveRecord[];
@@ -45,6 +56,8 @@ interface LiveFixture {
   egress: EgressProfileRuntime[];
   system: LiveSystemPayload;
   upstreams: LiveUpstreamCard[];
+  /** Hub tick the affinity summaries and upstream counters were built for. */
+  capturedAt: string;
   timeseries: Array<{
     bucket: string;
     requests: number;
@@ -95,16 +108,9 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
         ? 320 + ((index * 97) % 2_100)
         : null;
     const cost = request ? (request.cost_usd ?? null) : tokens === null ? null : tokens * 0.0000021;
-    const affinitySource: LiveRecord["affinity_source"] =
-      recordId % 4 === 0
-        ? null
-        : recordId % 4 === 1
-          ? "exact"
-          : recordId % 4 === 2
-            ? "manual"
-            : "fresh";
-    const affinityGeneration =
-      affinitySource === "exact" || affinitySource === "manual" ? 1 + (recordId % 3) : null;
+    const affinitySource = AFFINITY_SOURCES[recordId % AFFINITY_SOURCES.length];
+    const affinityBound = affinitySource === "exact" || affinitySource === "manual";
+    const affinityGeneration = affinityBound ? 1 + (recordId % 3) : null;
     return {
       event_id: fixtureId("live-event", recordId),
       request_id: request?.request_id ?? fixtureId("live-request", recordId),
@@ -126,7 +132,11 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
       affinity_generation: affinityGeneration,
       affinity_upstream_id:
-        affinitySource === "exact" || affinitySource === "manual" ? (upstream?.id ?? null) : null,
+        affinityBound ||
+        affinitySource === "temporary_failover" ||
+        affinitySource === "fault_failover"
+          ? (upstream?.id ?? null)
+          : null,
       stream: request?.stream ?? index % 3 !== 0,
       http_status:
         request?.http_status ??
@@ -228,7 +238,11 @@ function makeActive(records: LiveRecord[], now: number, empty: boolean): LiveAct
   };
 }
 
-function makeConversations(records: LiveRecord[], now: number): LiveConversation[] {
+function makeConversations(
+  records: LiveRecord[],
+  now: number,
+  state: DemoState,
+): LiveConversation[] {
   const groups = new Map<string, LiveRecord[]>();
   for (const record of records) {
     // The conversation view only presents real prompt-key conversations;
@@ -254,6 +268,7 @@ function makeConversations(records: LiveRecord[], now: number): LiveConversation
       downstream_key_id: first.downstream_key_id ?? null,
       prompt_cache_key: first.prompt_cache_key ?? null,
       models: [...new Set(rows.map((row) => row.resolved_model ?? row.requested_model ?? "—"))],
+      affinity: demoConversationAffinity(rows, state),
       requests: rows.length,
       success_requests: success.length,
       failure_requests: rows.length - success.length,
@@ -678,7 +693,7 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
   const many = preset === "many-conversations";
   const records = empty ? [] : makeRecords(state, now, many ? 180 : 60);
   const active = makeActive(records, now, empty || preset === "core-unreachable");
-  const conversations = empty ? [] : makeConversations(records, now);
+  const conversations = empty ? [] : makeConversations(records, now, state);
   const serviceFailures = records.filter(
     (record) => record.outcome === "upstream_error" || record.outcome === "local_error",
   ).length;
@@ -687,12 +702,13 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
     records,
     active,
     conversations,
+    capturedAt: iso(now),
     models: empty ? [] : makeModels(records, now),
     errors: makeErrors(records, serviceFailures),
     routing: empty ? [] : makeRouting(records, state, preset),
     egress: makeEgress(state, now, preset),
     system: makeSystem(state, now, preset),
-    upstreams: makeUpstreams(state, now, preset),
+    upstreams: withAffinityCounts(makeUpstreams(state, now, preset), conversations),
     timeseries: makeTimeseries(now, empty),
   };
 }
@@ -737,6 +753,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
       return {
         conversations: fixture.conversations.slice(0, limit),
         has_more: fixture.conversations.length > limit,
+        captured_at: fixture.capturedAt,
       };
     }
     case "live.models":
@@ -763,7 +780,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
     case "live.system":
       return fixture.system;
     case "live.upstreams":
-      return { upstreams: fixture.upstreams };
+      return { upstreams: fixture.upstreams, captured_at: fixture.capturedAt };
     case "live.timeseries":
       return {
         metric: "requests",
@@ -924,10 +941,11 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
               | undefined
           )?.limit ?? 20;
         const limitedLimit = typeof conversationLimit === "number" ? conversationLimit : 20;
-        const conversations = empty ? [] : makeConversations(fixture.records, at);
+        const conversations = empty ? [] : makeConversations(fixture.records, at, runtime.state);
         frame("live.conversations", "live", {
           conversations: conversations.slice(0, limitedLimit),
           has_more: conversations.length > limitedLimit,
+          captured_at: iso(at),
         });
         frame("live.models", "live", {
           models: empty ? [] : makeModels(fixture.records, at),
@@ -951,7 +969,11 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
           lanes: makeLanes(routingDecisions),
         });
         frame("live.upstreams", "live", {
-          upstreams: makeUpstreams(runtime.state, at, preset),
+          upstreams: withAffinityCounts(
+            makeUpstreams(runtime.state, at, preset),
+            empty ? [] : makeConversations(fixture.records, at, runtime.state),
+          ),
+          captured_at: iso(at),
         });
         schedule(aggregateTick, 5_000);
       };

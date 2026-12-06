@@ -25,6 +25,7 @@ type Queries interface {
 	LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error)
 	EgressProxies(context.Context) ([]store.EgressProxy, error)
 	Upstreams(context.Context) ([]store.Upstream, error)
+	AffinityStatesFor(context.Context, []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error)
 }
 
 // Peer reads one core's bounded active snapshot. cores.Client implements it.
