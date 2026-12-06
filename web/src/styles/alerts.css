@@ -37,9 +37,19 @@
 }
 .alert-content {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
+}
+.alert-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  align-self: center;
 }
 .alert .alert-title {
   margin: 0;
@@ -60,6 +70,16 @@
   margin: 0;
   color: inherit;
   line-height: inherit;
+}
+@media (max-width: 640px) {
+  .alert {
+    flex-wrap: wrap;
+  }
+  .alert-actions {
+    width: 100%;
+    margin-left: 0;
+    align-self: stretch;
+  }
 }
 
 .multi-select-trigger {

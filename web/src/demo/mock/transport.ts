@@ -38,6 +38,7 @@ export function installMockTransport(state: DemoState, onMutation?: () => void):
     if (state.share.network === "slow") await new Promise((resolve) => setTimeout(resolve, 400));
     const route = routes.find((entry) => entry.method === method && entry.pattern.test(path));
     if (!route) return unmapped(path, method);
+    if (route.delayMs) await new Promise((resolve) => setTimeout(resolve, route.delayMs));
     const result = route.handler(state, { method, path, url, body: parseBody(init) });
     if (result instanceof Response) return result;
     if (method !== "GET") {

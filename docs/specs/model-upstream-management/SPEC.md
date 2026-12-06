@@ -7,6 +7,7 @@
 - Context: token-ne needs to discover models exposed by OpenAI-compatible upstreams, decide which global models each upstream may serve, resolve aliases through exact and Glob name routing, and manage prices without allowing discovery or external quotes to change production traffic implicitly.
 - In scope: upstream model catalog synchronization, explicit import and binding, upstream allow/deny policy, exact and Glob model-name routing, global and upstream-scoped prices, third-party price quote review, configuration publication, usage attribution, and owner-facing management surfaces.
 - Out of scope: OAuth account pools, non-OpenAI protocol translation, automatic health scoring, arbitrary remote price-source URLs, historical cost recalculation, and multi-tenant authorization.
+- Supersession: 价格更新的固定远程快照由 [`../price-snapshots/SPEC.md`](../price-snapshots/SPEC.md) 定义；本 spec 的“arbitrary remote price-source URLs”仍指管理员自定义 URL，内置价目表仍按发布期构建。
 
 ## Terms and Interfaces
 
@@ -85,9 +86,10 @@
 
 - The system MUST treat third-party price synchronization as a reviewable quote workflow rather than an unconditional overwrite.
 - Inputs: a controlled price source, normalized quotes, explicit mappings, and a selected set of changes.
-- Outputs: a diff containing current value, proposed value, source, match method, and conflict state; exact safe matches may be batch-applied, normalized suggestions and conflicts require explicit selection, missing source rows preserve existing prices, and manual locks are not overwritten by ordinary sync. Match methods are `explicit`, `upstream_exact`, `model_exact`, `normalized`, and `none`; `normalized` is deterministic name normalization, not similarity matching.
+- Outputs: a diff containing current value, proposed value, source, match method, and conflict state for internal matching; the user-visible approval surface lists only unambiguous synced candidates, while conflicts, missing source rows, and ambiguous prices are excluded from selection. Missing or unchanged source rows preserve existing prices, and manual locks are not overwritten by ordinary sync. Match methods are `explicit`, `upstream_exact`, `model_exact`, `normalized`, and `none`; `normalized` is deterministic name normalization, not similarity matching.
 - Normalization: `normalized` compares two names only after lowercasing, trimming, dropping one leading `vendor/` segment, mapping `_` and `.` to `-`, and collapsing repeated `-`. Identical normalized forms match; no edit distance, token similarity, or stop-word removal is permitted.
 - Concurrency: every quote captures the target profile's current segment revision and price timeline version at generation; a null revision means there was no current segment: either the profile did not exist (timeline version also null) or it was in an unpriced gap (timeline version non-null). Applying a quote whose target revision or timeline version changed since generation MUST fail without modifying current prices; see [`../price-timeline/SPEC.md`](../price-timeline/SPEC.md).
+- Supersession: 用户可见的“获取报价”入口由 [`../price-snapshots/SPEC.md`](../price-snapshots/SPEC.md) 的远程快照手动批准流程替换；本节报价匹配、基线校验与时间轴写入继续作为该流程的内部契约。
 - covers: `../../prd.md#fr-21-第三方价格获取与快捷同步`
 
 ### REQ-MUM-009
@@ -119,11 +121,13 @@
 - Outputs: the System → 模型 list renders acceptance as a switch, shows binding counts and deletion gated by binding references; the same page's route section shows the global route list with a drag handle and preview results; its price section shows current value, proposed value, base revision, scope and lock state, and distinguishes `stale_price_quote`, `quote_review_required`, `price_profile_locked`, and `quote_not_applicable` with distinct next actions; Upstreams shows the latest sync state, stale items, a binding list (each item naming both an upstream model and a system model with a switch), that upstream's own route rules in a drag-reorderable list, and the effective policy; no weight control appears on that surface.
 - covers: `../../prd.md#fr-22-模型管理与用量归因`
 
+- Supersession: 用户可见的价格更新入口由 [`../price-snapshots/SPEC.md`](../price-snapshots/SPEC.md) 的远程快照手动批准流程定义；本节的 current/proposed/base/rejection 事实保留为内部 API 契约，不再要求独立用户可见审核面。
+
 ### REQ-MUM-013
 
-- The system MUST expose the controlled price-source catalog as its own surface whose per-row sync switch installs rows as global models without making turning it off destructive.
-- Inputs: a controlled source ID, an optional name query, a vendor filter, a sort field (`name`, `released`, `deprecated`), an order, and per-row switch actions, including a dragged run of them.
-- Outputs: rows carrying the source model ID, vendor, release and deprecation dates, the ten prices, the target global model ID, whether that model exists, and whether the row is marked synced; rows without a date sort last. Turning a switch on persists the sync mark and ensures the global model exists: it creates a disabled model with its initial `source=price_source` revision in one transaction, or reports `created` or `exists`; an existing model is never overwritten. Route patterns no longer reserve names, so no install is rejected for a name a rule matches; `conflict` remains only for a `source_model_id` absent from the embedded dataset, and that row is skipped without touching the rest of the batch. Turning it off clears only the mark: nothing is deleted, repriced, or disabled. A displayed switch is on exactly when the mark is set and the target global model exists. One dragged run submits one batch request and reports one outcome per row. Catalog refresh, filtering, and sorting never change a model's price, acceptance, or the mark.
+- The system MUST expose the controlled price-source catalog within the System → 模型 price-source card, whose per-row sync switch installs rows as global models without making turning it off destructive.
+- Inputs: a controlled source ID, an optional name query, a vendor filter, and per-row switch actions, including a dragged run of them.
+- Outputs: rows carrying the source model ID, vendor, release and deprecation dates, the ten prices, the target global model ID, whether that model exists, and whether the row is marked synced; rows are returned in the embedded dataset order, and filtering preserves that order. Turning a switch on persists the sync mark and ensures the global model exists: it creates a disabled model with its initial `source=price_source` revision in one transaction, or reports `created` or `exists`; an existing model is never overwritten. Route patterns no longer reserve names, so no install is rejected for a name a rule matches; `conflict` remains only for a `source_model_id` absent from the embedded dataset, and that row is skipped without touching the rest of the batch. Turning it off clears only the mark: nothing is deleted, repriced, or disabled. A displayed switch is on exactly when the mark is set and the target global model exists. One dragged run submits one batch request and reports one outcome per row. Catalog refresh and filtering never change a model's price, acceptance, or the mark.
 - covers: `../../prd.md#fr-24-价格源模型目录`
 
 ### REQ-MUM-014
@@ -176,13 +180,15 @@
 
 - Method: Web component tests plus visual evidence for the System → 模型 list, route and price surfaces plus Upstreams.
 - covers: `REQ-MUM-012`
-- Pass condition: every binding item renders both its upstream model and its system model; a half-filled item blocks saving, an item whose system model is missing renders unavailable, and saving creates that missing disabled preset; duplicate patterns render an advisory instead of blocking the save; a reorder submits the scope's complete id list in one request; a preview reports a system-model fallback as resolved with no matched rule and only renders 404 for a name that resolves to nothing; an upstream without a policy renders `allow` with empty lists; a catalog view renders the latest run state and stale markers; a price run renders current and proposed values with the base revision and renders each rejection code with a distinct next action; a locked profile requires the confirmation step before the mutation is sent. No surface names a model mapping or shows weight or priority.
+- Pass condition: every binding item renders both its upstream model and its system model; a half-filled item blocks saving, an item whose system model is missing renders unavailable, and saving creates that missing disabled preset; duplicate patterns render an advisory instead of blocking the save; a reorder submits the scope's complete id list in one request; a preview reports a system-model fallback as resolved with no matched rule and only renders 404 for a name that resolves to nothing; an upstream without a policy renders `allow` with empty lists; a catalog view renders the latest run state and stale markers; the price-snapshot drawer renders current and proposed values; the internal price-run API records the base revision and returns each rejection code with its mapped next action; a locked profile requires the confirmation step before the mutation is sent. No surface names a model mapping or shows weight or priority.
+
+- Supersession: 用户可见的价格更新确认面由 [`../price-snapshots/SPEC.md`](../price-snapshots/SPEC.md) 的确认抽屉接管；本节的 price-run 事实与拒绝码验证保留为内部 API 契约。
 
 ### VER-MUM-007
 
-- Method: store integration tests over the embedded snapshot, HTTP contract tests for the catalog list, install and unsync endpoints, and Web component tests for filtering, ordering, single and dragged switch runs.
+- Method: store integration tests over the embedded snapshot, HTTP contract tests for the catalog list, install and unsync endpoints, and Web component tests for filtering, single and dragged switch runs.
 - covers: `REQ-MUM-013`
-- Pass condition: the catalog reports vendors and dates; a name query and a vendor filter narrow the rows; release and deprecation ordering are deterministic with missing dates last; switching two rows on creates two disabled models each with an initial revision and one response; switching an existing row on reports `exists` without touching its price or acceptance; switching a row off keeps the model, its price revision and `enabled` unchanged and only clears the mark; a displayed switch is off when the mark is set but the model is absent; a name already held by an existing model reports `exists` and creates nothing.
+- Pass condition: the catalog reports vendors and dates; a name query and a vendor filter narrow the rows and preserve the embedded dataset order; switching two rows on creates two disabled models each with an initial revision and one response; switching an existing row on reports `exists` without touching its price or acceptance; switching a row off keeps the model, its price revision and `enabled` unchanged and only clears the mark; a displayed switch is off when the mark is set but the model is absent; a name already held by an existing model reports `exists` and creates nothing.
 
 ### VER-MUM-008
 

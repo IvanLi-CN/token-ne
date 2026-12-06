@@ -43,6 +43,8 @@ export interface Route {
   method: string;
   pattern: RegExp;
   handler: Handler;
+  /** Simulated network latency for the demo inspector. */
+  delayMs?: number;
 }
 
 export function json(body: unknown, status = 200): Response {

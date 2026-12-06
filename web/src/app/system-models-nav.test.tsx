@@ -62,9 +62,18 @@ function install() {
     if (url === "/api/upstreams") return Promise.resolve(response({ data: [] }));
     if (url === "/api/prices") return Promise.resolve(response({ data: [] }));
     if (url === "/api/price-sources") return Promise.resolve(response({ data: [] }));
+    if (url === "/api/price-snapshots")
+      return Promise.resolve(
+        response({ snapshot: null, candidate_count: 0, retained: 0, reminder: false }),
+      );
     if (url.startsWith("/api/price-sources/"))
       return Promise.resolve(
-        response({ source_id: "builtin", fetched_at: timestamp, vendors: [], data: [] }),
+        response({
+          source_id: "builtin",
+          fetched_at: timestamp,
+          vendors: [],
+          data: [],
+        }),
       );
     if (url === "/api/model-routes") return Promise.resolve(response({ data: [] }));
     return Promise.resolve(response({ data: [] }));
@@ -110,7 +119,7 @@ describe("model navigation", () => {
     install();
     mount();
     await screen.findByRole("heading", { name: "模型" });
-    expect(await screen.findByRole("heading", { name: "价格同步" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "价格源" })).toBeTruthy();
   });
 
   it("redirects the old model and price paths into the system page", async () => {

@@ -490,6 +490,38 @@ export interface PriceApplyInput {
   reviewed_quote_ids?: string[];
 }
 
+export interface PriceSnapshotRow {
+  source_model_id: string;
+  vendor?: string;
+  released_at?: string | null;
+  input_usd_per_mtok: number | null;
+  cached_input_usd_per_mtok: number | null;
+  cache_write_usd_per_mtok: number | null;
+  output_usd_per_mtok: number | null;
+}
+
+export interface PriceSnapshot {
+  id: string;
+  source_id: string;
+  content_hash: string;
+  fetched_at: string;
+  checked_at: string;
+  run_id: string | null;
+  dismissed_at: string | null;
+  rows?: PriceSnapshotRow[];
+}
+
+export interface PriceSnapshotState {
+  snapshot: PriceSnapshot | null;
+  candidate_count: number;
+  retained: number;
+  reminder: boolean;
+}
+
+export interface PriceSnapshotRefresh extends PriceSnapshotState {
+  changed: boolean;
+}
+
 async function readList<T>(path: `/${string}`, signal?: AbortSignal): Promise<T[]> {
   const result = await apiRequest<ListResponse<T>>(path, { signal });
   if (!Array.isArray(result.data)) throw new ApiError(502, "invalid_response", "列表响应格式无效");
@@ -592,16 +624,22 @@ export const pricesApi = {
       method: "POST",
     }),
   sources: (signal?: AbortSignal) => readList<PriceSource>("/price-sources", signal),
-  syncSource: (sourceId: string) =>
-    apiRequest<PriceSyncRun>(`/price-sources/${encodeURIComponent(sourceId)}/sync`, {
-      method: "POST",
+  snapshotState: (signal?: AbortSignal) =>
+    apiRequest<PriceSnapshotState>("/price-snapshots", { signal }),
+  refreshSnapshot: () =>
+    apiRequest<PriceSnapshotRefresh>("/price-snapshots/refresh", { method: "POST" }),
+  snapshotUpdates: (snapshotId: string, signal?: AbortSignal) =>
+    apiRequest<PriceSyncRun>(`/price-snapshots/${encodeURIComponent(snapshotId)}/updates`, {
+      signal,
     }),
-  run: (runId: string, signal?: AbortSignal) =>
-    apiRequest<PriceSyncRun>(`/price-sync-runs/${encodeURIComponent(runId)}`, { signal }),
-  apply: (runId: string, body: PriceApplyInput) =>
-    apiRequest<PriceSyncRun>(`/price-sync-runs/${encodeURIComponent(runId)}/apply`, {
+  applySnapshot: (snapshotId: string, body: PriceApplyInput) =>
+    apiRequest<PriceSyncRun>(`/price-snapshots/${encodeURIComponent(snapshotId)}/apply`, {
       method: "POST",
       body,
+    }),
+  dismissSnapshot: (snapshotId: string) =>
+    apiRequest<void>(`/price-snapshots/${encodeURIComponent(snapshotId)}/dismiss`, {
+      method: "POST",
     }),
   updateProfile: (upstreamId: string, modelId: string, body: PriceProfileInput) =>
     apiRequest<PriceProfile>(
@@ -651,8 +689,6 @@ export interface PriceSourceInstall {
 export interface PriceSourceCatalogQuery {
   q?: string;
   vendor?: string;
-  sort?: "name" | "released" | "deprecated";
-  order?: "asc" | "desc";
 }
 
 export const priceSourceCatalogApi = {
@@ -660,8 +696,6 @@ export const priceSourceCatalogApi = {
     const params = new URLSearchParams();
     if (query.q) params.set("q", query.q);
     if (query.vendor) params.set("vendor", query.vendor);
-    if (query.sort) params.set("sort", query.sort);
-    if (query.order) params.set("order", query.order);
     const suffix = params.size ? `?${params.toString()}` : "";
     return apiRequest<PriceSourceCatalog>(
       `/price-sources/${encodeURIComponent(sourceId)}/models${suffix}`,

@@ -250,6 +250,12 @@ const plain: PresetDefinition = {
   summary: "场景的默认数据与 mock 行为",
 };
 
+const priceUpdates: PresetDefinition = {
+  id: "update-available",
+  label: "有价格更新",
+  summary: "远程快照有 1 个可更新模型；价格源卡片显示站内提醒，确认抽屉默认全选",
+};
+
 const proxyPlain: PresetDefinition = {
   id: "default",
   label: "默认全量",
@@ -393,7 +399,7 @@ export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   "proxy-import": [plain],
   tasks: [plain],
   features: [plain],
-  prices: [plain],
+  prices: [plain, priceUpdates],
   settings: [plain],
   "session-expired": [plain],
 };

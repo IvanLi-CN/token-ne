@@ -2372,6 +2372,153 @@ paths:
           $ref: "#/components/responses/AdminInternal"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/price-snapshots:
+    get:
+      tags: [prices]
+      summary: 查看远程价格快照状态
+      operationId: getPriceSnapshotState
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 最新快照、保留版本数、候选数与站内提醒状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceSnapshotState"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/price-snapshots/refresh:
+    post:
+      tags: [prices]
+      summary: 立即抓取远程价格快照
+      operationId: refreshPriceSnapshot
+      description: 只抓取固定远程源并生成待批准候选；不会自动修改模型价格。
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 抓取后的快照状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceSnapshotRefresh"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "502":
+          description: 远程价格源不可用或返回无效数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminError"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/price-snapshots/{snapshot_id}/updates:
+    parameters:
+      - $ref: "#/components/parameters/SnapshotId"
+    get:
+      tags: [prices]
+      summary: 查看快照的价格更新候选
+      operationId: getPriceSnapshotUpdates
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: 待批准的价格更新批次
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceSyncRun"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/price-snapshots/{snapshot_id}/apply:
+    parameters:
+      - $ref: "#/components/parameters/SnapshotId"
+    post:
+      tags: [prices]
+      summary: 应用选中的快照价格更新
+      operationId: applyPriceSnapshot
+      description: 只修改用户选中的模型价格；应用后快照标记为已审核，未选中的候选保持当前价格。
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PriceApplyInput"
+      responses:
+        "200":
+          description: 已应用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceSyncRun"
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "409":
+          $ref: "#/components/responses/AdminConflict"
+        "413":
+          $ref: "#/components/responses/AdminPayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/price-snapshots/{snapshot_id}/dismiss:
+    parameters:
+      - $ref: "#/components/parameters/SnapshotId"
+    post:
+      tags: [prices]
+      summary: 忽略快照提醒
+      operationId: dismissPriceSnapshot
+      description: 只关闭站内提醒，不修改任何价格。
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: 已忽略
+        "400":
+          $ref: "#/components/responses/AdminBadRequest"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
   /api/price-sources/{source_id}/models:
     parameters:
       - $ref: "#/components/parameters/SourceId"
@@ -2392,16 +2539,6 @@ paths:
           schema:
             type: string
             maxLength: 128
-        - name: sort
-          in: query
-          schema:
-            type: string
-            enum: [name, released, deprecated]
-        - name: order
-          in: query
-          schema:
-            type: string
-            enum: [asc, desc]
       responses:
         "200":
           description: 价格源模型清单
@@ -4998,6 +5135,13 @@ components:
       schema:
         type: string
         format: uuid
+    SnapshotId:
+      name: snapshot_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     KeyId:
       name: key_id
       in: path
@@ -6394,6 +6538,56 @@ components:
         last_synced_at:
           type: [string, "null"]
           format: date-time
+    PriceSnapshot:
+      type: object
+      required: [id, source_id, content_hash, fetched_at, checked_at, run_id, dismissed_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        source_id:
+          type: string
+          maxLength: 128
+        content_hash:
+          type: string
+        fetched_at:
+          type: string
+          format: date-time
+        checked_at:
+          type: string
+          format: date-time
+        run_id:
+          type: [string, "null"]
+          format: uuid
+        dismissed_at:
+          type: [string, "null"]
+          format: date-time
+    PriceSnapshotState:
+      type: object
+      required: [snapshot, candidate_count, retained, reminder]
+      properties:
+        snapshot:
+          anyOf:
+            - $ref: "#/components/schemas/PriceSnapshot"
+            - type: "null"
+        candidate_count:
+          type: integer
+          minimum: 0
+        retained:
+          type: integer
+          minimum: 0
+          maximum: 3
+        reminder:
+          type: boolean
+    PriceSnapshotRefresh:
+      allOf:
+        - $ref: "#/components/schemas/PriceSnapshotState"
+        - type: object
+          required: [changed]
+          properties:
+            changed:
+              type: boolean
+              description: 本次抓取是否产生新的快照版本；false 时前端应显示“已是最新”。
     PriceSyncRun:
       type: object
       required: [id, source_id, state, items, price_revision_ids, applied_quote_ids]
