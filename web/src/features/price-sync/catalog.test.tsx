@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceModel } from "../../lib/api";
 import { createQueryClient } from "../../lib/query-client";
@@ -34,7 +34,7 @@ function response(body: unknown, status = 200) {
   });
 }
 
-type Handler = (url: string, init: RequestInit) => Response | undefined;
+type Handler = (url: string, init: RequestInit) => Response | Promise<Response> | undefined;
 
 function mock(handler?: Handler) {
   const fetch = vi.fn((url: string, init: RequestInit = {}) =>
@@ -58,11 +58,47 @@ function catalogHandler(
   calls: { install: string[][]; unsync: string[][] },
 ): Handler {
   return (url, init) => {
+    if (url === "/api/features") {
+      return response({
+        data: [
+          {
+            key: "prices.sync",
+            name: "价格同步",
+            description: "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
+            lifecycle: "standard",
+            control: { type: "toggle" },
+            value: true,
+            default_value: false,
+            enabled: true,
+            source: "database",
+            revision: 1,
+            default_enabled: false,
+            local_surface: "/system/models#prices",
+          },
+          {
+            key: "prices.auto_refresh",
+            name: "自动更新价格源",
+            description: "定时抓取远程价格快照并提醒；不会自动修改模型价格。",
+            lifecycle: "standard",
+            control: { type: "toggle" },
+            value: true,
+            default_value: false,
+            enabled: true,
+            source: "database",
+            revision: 1,
+            default_enabled: false,
+            local_surface: "/system/models#prices",
+          },
+        ],
+      });
+    }
     if (url === "/api/price-sources") {
       return response({
         data: [{ id: "builtin", name: "内置价目表", enabled: true, last_synced_at: null }],
       });
     }
+    if (url === "/api/price-snapshots")
+      return response({ snapshot: null, candidate_count: 0, retained: 0, reminder: false });
     if (url.startsWith("/api/price-sources/builtin/models/install") && init.method === "POST") {
       const body = JSON.parse(String(init.body)) as { source_model_ids: string[] };
       calls.install.push(body.source_model_ids);
@@ -134,10 +170,12 @@ describe("price source catalog switches", () => {
     );
     mount();
 
-    const deleted = await screen.findByRole("switch", { name: /开始同步 acme\/deleted/ });
+    const deleted = await screen.findByRole("switch", { name: /保留为全局模型 acme\/deleted/ });
     expect(deleted.getAttribute("aria-checked")).toBe("false");
     expect(
-      screen.getByRole("switch", { name: /停止同步 acme\/live/ }).getAttribute("aria-checked"),
+      screen
+        .getByRole("switch", { name: /不再保留为全局模型 acme\/live/ })
+        .getAttribute("aria-checked"),
     ).toBe("true");
 
     toggle(deleted);
@@ -175,7 +213,7 @@ describe("price source catalog switches", () => {
     );
     mount();
 
-    const live = await screen.findByRole("switch", { name: /停止同步 acme\/live/ });
+    const live = await screen.findByRole("switch", { name: /不再保留为全局模型 acme\/live/ });
     toggle(live);
 
     await waitFor(() => expect(calls.unsync).toEqual([["acme/live"]]));
@@ -184,5 +222,59 @@ describe("price source catalog switches", () => {
       ([, init]) => (init as RequestInit)?.method === "DELETE",
     );
     expect(deletes).toEqual([]);
+  });
+
+  it("renders the price sync switch inside the merged card heading", async () => {
+    const calls = { install: [] as string[][], unsync: [] as string[][] };
+    mock(catalogHandler([sourceModel({})], calls));
+    mount();
+
+    const toggle = await screen.findByRole("switch", { name: "关闭 价格同步" });
+    const card = toggle.closest("section");
+    expect(card).toBeTruthy();
+    expect(within(card as HTMLElement).getByRole("heading", { name: "价格源" })).toBeTruthy();
+    expect(
+      within(card as HTMLElement).getByRole("button", { name: "筛选与批量操作" }),
+    ).toBeTruthy();
+    expect(within(card as HTMLElement).getByLabelText("搜索模型")).toBeTruthy();
+    expect(
+      await within(card as HTMLElement).findByRole("list", { name: "价格源模型" }),
+    ).toBeTruthy();
+  });
+
+  it("explains when the price sync feature is not registered", async () => {
+    mock((url) => (url === "/api/features" ? response({ data: [] }) : undefined));
+    mount();
+
+    expect(await screen.findByText("价格同步不可用")).toBeTruthy();
+  });
+
+  it("surfaces a feature load error with retry", async () => {
+    mock((url) =>
+      url === "/api/features"
+        ? response(
+            {
+              error: {
+                code: "internal_error",
+                message: "功能加载失败",
+                request_id: "test",
+                details: [],
+              },
+            },
+            500,
+          )
+        : undefined,
+    );
+    mount();
+
+    expect(await screen.findByText(/功能加载失败/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
+  });
+
+  it("shows the feature loading state", async () => {
+    mock((url) => (url === "/api/features" ? new Promise<Response>(() => {}) : undefined));
+    mount();
+
+    expect(await screen.findByText("正在加载价格同步设置。")).toBeTruthy();
   });
 });

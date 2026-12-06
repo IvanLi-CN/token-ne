@@ -25,6 +25,13 @@ type priceSyncFake struct {
 	lastRunID  string
 	lastApply  store.PriceSyncApplyInput
 	lastAudit  store.Audit
+
+	snapshotState     store.PriceSnapshotState
+	snapshotRun       store.PriceSyncRun
+	snapshotErr       error
+	lastSnapshotID    string
+	lastSnapshotApply store.PriceSyncApplyInput
+	lastSnapshotAudit store.Audit
 }
 
 func (f *priceSyncFake) PriceSources(context.Context) ([]store.PriceSource, error) {
@@ -53,6 +60,34 @@ func (f *priceSyncFake) ApplyPriceSyncRun(_ context.Context, runID string, in st
 		return store.PriceSyncRun{}, f.applyErr
 	}
 	return f.run, nil
+}
+
+func (f *priceSyncFake) PriceSnapshotState(context.Context, string) (store.PriceSnapshotState, error) {
+	if f.snapshotErr != nil {
+		return store.PriceSnapshotState{}, f.snapshotErr
+	}
+	return f.snapshotState, nil
+}
+
+func (f *priceSyncFake) PriceSnapshotUpdates(_ context.Context, snapshotID string) (store.PriceSyncRun, error) {
+	f.lastSnapshotID = snapshotID
+	if f.snapshotErr != nil {
+		return store.PriceSyncRun{}, f.snapshotErr
+	}
+	return f.snapshotRun, nil
+}
+
+func (f *priceSyncFake) ApplyPriceSnapshot(_ context.Context, snapshotID string, in store.PriceSyncApplyInput, a store.Audit) (store.PriceSyncRun, error) {
+	f.lastSnapshotID, f.lastSnapshotApply, f.lastSnapshotAudit = snapshotID, in, a
+	if f.snapshotErr != nil {
+		return store.PriceSyncRun{}, f.snapshotErr
+	}
+	return f.snapshotRun, nil
+}
+
+func (f *priceSyncFake) DismissPriceSnapshot(_ context.Context, snapshotID string, a store.Audit) error {
+	f.lastSnapshotID, f.lastSnapshotAudit = snapshotID, a
+	return f.snapshotErr
 }
 
 func priceSyncTestAPI(t *testing.T) (http.Handler, *priceSyncFake, config.Config, *http.Cookie) {

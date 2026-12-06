@@ -1,6 +1,7 @@
 import type { ModelAttributionCorrection } from "../../features/requests/api";
-import type { RecalcBatch } from "../../lib/api";
+import type { RecalcBatch, SourceModel } from "../../lib/api";
 import { fixtureId } from "./fixture-kit";
+import { recordMutation } from "./mutations";
 import type { DemoState } from "./state-types";
 import {
   asNumber,
@@ -19,6 +20,75 @@ import {
   summarize,
   timeseries,
 } from "./usage";
+
+const priceSourceCatalog: SourceModel[] = [
+  {
+    source_model_id: "zhipuai/glm-5.3",
+    vendor: "Zhipu AI",
+    released_at: "2026-09-12T00:00:00Z",
+    deprecated_at: null,
+    model_id: "demo-scene-atlas",
+    installed: true,
+    synced: true,
+    billing: {
+      input_usd_per_mtok: 0.6,
+      cached_input_usd_per_mtok: 0.12,
+      cache_write_usd_per_mtok: null,
+      audio_input_usd_per_mtok: null,
+      audio_output_usd_per_mtok: null,
+      reasoning_usd_per_mtok: null,
+      image_input_usd_per_mtok: null,
+      cached_image_input_usd_per_mtok: null,
+      image_output_usd_per_mtok: null,
+      output_usd_per_mtok: 2.2,
+      tiers: [],
+    },
+  },
+  {
+    source_model_id: "zhipuai/glm-5.3-flash",
+    vendor: "Zhipu AI",
+    released_at: "2026-09-12T00:00:00Z",
+    deprecated_at: null,
+    model_id: "demo-scene-atlas-mini",
+    installed: true,
+    synced: true,
+    billing: {
+      input_usd_per_mtok: 0.1,
+      cached_input_usd_per_mtok: 0.02,
+      cache_write_usd_per_mtok: null,
+      audio_input_usd_per_mtok: null,
+      audio_output_usd_per_mtok: null,
+      reasoning_usd_per_mtok: null,
+      image_input_usd_per_mtok: null,
+      cached_image_input_usd_per_mtok: null,
+      image_output_usd_per_mtok: null,
+      output_usd_per_mtok: 0.4,
+      tiers: [],
+    },
+  },
+  {
+    source_model_id: "openai/gpt-4o-mini",
+    vendor: "OpenAI",
+    released_at: "2024-07-18T00:00:00Z",
+    deprecated_at: null,
+    model_id: "gpt-4o-mini",
+    installed: false,
+    synced: false,
+    billing: {
+      input_usd_per_mtok: 0.15,
+      cached_input_usd_per_mtok: 0.075,
+      cache_write_usd_per_mtok: null,
+      audio_input_usd_per_mtok: null,
+      audio_output_usd_per_mtok: null,
+      reasoning_usd_per_mtok: null,
+      image_input_usd_per_mtok: null,
+      cached_image_input_usd_per_mtok: null,
+      image_output_usd_per_mtok: null,
+      output_usd_per_mtok: 0.6,
+      tiers: [],
+    },
+  },
+];
 
 function createCorrectionRecalc(state: DemoState, models: string[]): string {
   const now = new Date().toISOString();
@@ -296,8 +366,92 @@ export const usageRoutes: Route[] = [
   {
     method: "GET",
     pattern: /^\/price-sources\/builtin\/models$/,
-    handler: () =>
-      json({ source_id: "builtin", fetched_at: new Date().toISOString(), vendors: [], data: [] }),
+    handler: (_state, call) => {
+      const q = (call.url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const vendor = call.url.searchParams.get("vendor") ?? "";
+      const data = priceSourceCatalog.filter(
+        (row) =>
+          (!q ||
+            row.source_model_id.toLowerCase().includes(q) ||
+            row.model_id.toLowerCase().includes(q)) &&
+          (!vendor || row.vendor === vendor),
+      );
+      return json({
+        source_id: "builtin",
+        fetched_at: "2026-11-25T00:00:00Z",
+        vendors: [...new Set(priceSourceCatalog.map((row) => row.vendor))],
+        data,
+      });
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/price-snapshots$/,
+    handler: (state) => json(state.priceSnapshot),
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-snapshots\/refresh$/,
+    delayMs: 5000,
+    handler: (state) =>
+      json({ ...state.priceSnapshot, changed: state.preset === "update-available" }),
+  },
+  {
+    method: "GET",
+    pattern: /^\/price-snapshots\/([^/]+)\/updates$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      return id === state.priceSnapshot.snapshot?.id
+        ? json(state.priceSnapshotRun)
+        : notFound("价格快照");
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-snapshots\/([^/]+)\/apply$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const snapshot = state.priceSnapshot.snapshot;
+      if (id !== snapshot?.id) return notFound("价格快照");
+      const body = call.body as { quote_ids?: string[] };
+      const selected = new Set(body?.quote_ids ?? []);
+      const applied = state.priceSnapshotRun.items
+        .filter((quote) => selected.has(quote.id))
+        .map((quote) => quote.id);
+      const now = new Date().toISOString();
+      state.priceSnapshotRun = {
+        ...state.priceSnapshotRun,
+        state: "applied",
+        applied_at: now,
+        applied_quote_ids: [...new Set([...state.priceSnapshotRun.applied_quote_ids, ...applied])],
+        price_revision_ids: applied.length ? ["demo-price-revision-1"] : [],
+      };
+      state.priceSnapshot = {
+        ...state.priceSnapshot,
+        snapshot: { ...snapshot, dismissed_at: now },
+        candidate_count: 0,
+        reminder: false,
+      };
+      recordMutation(state, "POST", call.path, "应用价格更新");
+      return json(state.priceSnapshotRun);
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/price-snapshots\/([^/]+)\/dismiss$/,
+    handler: (state, call) => {
+      const id = decodeURIComponent(call.path.split("/")[2]);
+      const snapshot = state.priceSnapshot.snapshot;
+      if (id !== snapshot?.id) return notFound("价格快照");
+      state.priceSnapshot = {
+        ...state.priceSnapshot,
+        snapshot: { ...snapshot, dismissed_at: new Date().toISOString() },
+        candidate_count: 0,
+        reminder: false,
+      };
+      recordMutation(state, "POST", call.path, "忽略价格更新");
+      return new Response(null, { status: 204 });
+    },
   },
   {
     method: "GET",

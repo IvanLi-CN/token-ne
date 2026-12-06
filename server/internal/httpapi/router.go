@@ -132,6 +132,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	registerPricingRecalc(m, a)
 	registerPriceSync(m, a)
 	registerPriceCatalog(m, a)
+	registerPriceSnapshots(m, a)
 	m.HandleFunc("GET /api/upstreams", a.access("upstreams:read", a.listUpstreams))
 	m.HandleFunc("POST /api/upstreams", a.access("upstreams:write", a.saveUpstream))
 	m.HandleFunc("GET /api/upstreams/{upstream_id}", a.protect(a.getUpstream))

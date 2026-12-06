@@ -100,6 +100,7 @@
 - An effective quote application that appends or splits a segment MUST write an audit fact and enqueue the automatic recalculation batch; an equal-price no-op MUST only record the application result.
 - Inputs: quote run, selected quote IDs, reviewed quote IDs, force-locked flag.
 - Outputs: applied timeline version, revision IDs, and recalculation batch.
+- Supersession: 用户可见的价格更新入口由 [`../price-snapshots/SPEC.md`](../price-snapshots/SPEC.md) 定义；本节的报价应用、基线与时间轴写入继续作为该流程的内部契约。
 - covers: `../../prd.md#fr-21-第三方价格获取与快捷同步`
 
 ### REQ-PTL-007

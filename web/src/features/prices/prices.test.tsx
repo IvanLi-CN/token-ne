@@ -66,12 +66,26 @@ const source = {
   enabled: true,
   last_synced_at: null,
 };
-const safe = {
-  id: "quote-safe",
+const snapshotState = {
+  snapshot: {
+    id: "snapshot-1",
+    source_id: "models.dev",
+    content_hash: "hash-1",
+    fetched_at: timestamp,
+    checked_at: timestamp,
+    run_id: "snapshot-run-1",
+    dismissed_at: null,
+  },
+  candidate_count: 1,
+  retained: 1,
+  reminder: true,
+};
+const snapshotQuote = {
+  id: "snapshot-quote-1",
   model_id: "example",
   upstream_id: null,
-  source_model_id: "gpt-4o",
-  match_method: "explicit" as const,
+  source_model_id: "openai/gpt-4o",
+  match_method: "model_exact" as const,
   status: "safe" as const,
   locked: false,
   base_price_revision_id: "rev-global-0001",
@@ -80,51 +94,16 @@ const safe = {
   current: { input_usd_per_mtok: 1, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 2 },
   proposed: { input_usd_per_mtok: 2, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 3 },
 };
-const review = {
-  id: "quote-review",
-  model_id: "example",
-  upstream_id: "upstream-1",
-  source_model_id: "OpenAI/GPT_4o",
-  match_method: "normalized" as const,
-  status: "needs_review" as const,
-  locked: false,
-  base_price_revision_id: null,
-  base_timeline_version: null,
-  base_updated_at: null,
-  current: null,
-  proposed: { input_usd_per_mtok: 4, cached_input_usd_per_mtok: null, output_usd_per_mtok: 8 },
-};
-const conflict = {
-  id: "quote-conflict",
-  model_id: "other",
-  upstream_id: "upstream-1",
-  source_model_id: "other",
-  match_method: "upstream_exact" as const,
-  status: "conflict" as const,
-  locked: true,
-  base_price_revision_id: "rev-upstream-01",
-  base_timeline_version: 1,
-  base_updated_at: timestamp,
-  current: { input_usd_per_mtok: 5, cached_input_usd_per_mtok: 1, output_usd_per_mtok: 10 },
-  proposed: { input_usd_per_mtok: 6, cached_input_usd_per_mtok: 1, output_usd_per_mtok: 12 },
-};
-const run: PriceSyncRun = {
-  id: "run-1",
-  source_id: source.id,
+const snapshotRun: PriceSyncRun = {
+  id: "snapshot-run-1",
+  source_id: "models.dev",
   state: "ready",
   fetched_at: timestamp,
   applied_at: null,
   price_revision_ids: [],
   applied_quote_ids: [],
   error: null,
-  items: [safe, review, conflict],
-};
-const appliedRun: PriceSyncRun = {
-  ...run,
-  state: "applied",
-  applied_at: timestamp,
-  price_revision_ids: ["rev-new-0001"],
-  applied_quote_ids: [safe.id],
+  items: [snapshotQuote],
 };
 function response(body: unknown, status = 200) {
   return status === 204
@@ -141,7 +120,7 @@ function version() {
     built_at: timestamp,
   };
 }
-function features(enabled = true) {
+function features(enabled = true, autoEnabled = enabled) {
   return {
     data: [
       {
@@ -158,10 +137,24 @@ function features(enabled = true) {
         default_enabled: false,
         local_surface: "/prices",
       },
+      {
+        key: "prices.auto_refresh",
+        name: "自动更新价格源",
+        description: "定时抓取远程价格快照并提醒；不会自动修改模型价格。",
+        lifecycle: "standard",
+        control: { type: "toggle" },
+        value: autoEnabled,
+        default_value: false,
+        enabled: autoEnabled,
+        source: "database",
+        revision: 1,
+        default_enabled: false,
+        local_surface: "/prices",
+      },
     ],
   };
 }
-type Handler = (url: string, init: RequestInit) => Response | undefined;
+type Handler = (url: string, init: RequestInit) => Response | Promise<Response> | undefined;
 function mock(handler: Handler) {
   const fetch = vi.fn((url: string, init: RequestInit = {}) =>
     Promise.resolve(
@@ -183,27 +176,33 @@ function mock(handler: Handler) {
   return fetch;
 }
 function base(): Handler {
-  return (url) => {
+  return (url, init) => {
     if (url === "/api/version") return response(version());
     if (url === "/api/features") return response(features());
     if (url === "/api/models") return response({ data: [model] });
     if (url === "/api/upstreams") return response({ data: [upstream] });
     if (url === "/api/prices") return response({ data: [profile] });
     if (url === "/api/price-sources") return response({ data: [source] });
+    if (url.startsWith("/api/price-sources/builtin/models"))
+      return response({
+        source_id: "builtin",
+        fetched_at: timestamp,
+        vendors: [],
+        data: [],
+      });
+    if (url === "/api/price-snapshots") return response(snapshotState);
+    if (url === "/api/price-snapshots/refresh" && init.method === "POST")
+      return response({ ...snapshotState, changed: true });
+    if (url === "/api/price-snapshots/snapshot-1/updates") return response(snapshotRun);
+    if (url === "/api/price-snapshots/snapshot-1/apply" && init.method === "POST")
+      return response({ ...snapshotRun, state: "applied", applied_quote_ids: [snapshotQuote.id] });
+    if (url === "/api/price-snapshots/snapshot-1/dismiss" && init.method === "POST")
+      return response(null, 204);
     if (url === "/api/pricing/recalc/batches") return response({ data: [] });
     return undefined;
   };
 }
-function syncHandler(after: Handler): Handler {
-  return (url, init) => {
-    if (init.method === "POST" && url === `/api/price-sources/${source.id}/sync`)
-      return response(run, 202);
-    if (url === `/api/price-sync-runs/${run.id}`) return response(run);
-    return after(url, init);
-  };
-}
-function mount() {
-  const client = createQueryClient();
+function mount(client = createQueryClient()) {
   client.setDefaultOptions({ queries: { retry: false }, mutations: { retry: false } });
   const router = createMemoryRouter([{ path: "/", Component: PricesPage }], {
     initialEntries: ["/"],
@@ -214,14 +213,6 @@ function mount() {
     </QueryClientProvider>,
   );
   return { client, router };
-}
-async function openRun() {
-  mount();
-  await screen.findAllByText("内置价目表");
-  fireEvent.click(screen.getByRole("button", { name: "获取报价" }));
-  const panel = await screen.findByRole("region", { name: "报价批次" });
-  await within(panel).findByText("显式映射");
-  return panel;
 }
 afterEach(() => {
   cleanup();
@@ -374,51 +365,22 @@ describe("prices surface", () => {
     expect(body.segments[1].valid_to).toBeNull();
   });
 
-  it("renders a quote run with current and proposed values, match method and base revision", async () => {
-    mock(syncHandler(base()));
-    const panel = await openRun();
-    expect(within(panel).getAllByText("安全").length).toBeGreaterThan(0);
-    expect(within(panel).getAllByText("需审核").length).toBeGreaterThan(0);
-    expect(within(panel).getAllByText("冲突").length).toBeGreaterThan(0);
-    expect(within(panel).getByText("标准化建议")).toBeTruthy();
-    expect(within(panel).getAllByText("输入 $1.00").length).toBeGreaterThan(0);
-    expect(within(panel).getAllByText("输入 $2.00").length).toBeGreaterThan(0);
-    expect(within(panel).getAllByText("生成时不存在").length).toBeGreaterThan(0);
-    expect(within(panel).getAllByText("rev-glob").length).toBeGreaterThan(0);
-  });
-
-  it.each([
-    ["stale_price_quote", 409, "报价基线已过期（stale_price_quote）", "重新获取报价并审核新的差异"],
-    ["quote_review_required", 409, "非安全报价未逐项审核（quote_review_required）", "勾选“已审核”"],
-    ["price_profile_locked", 409, "目标价格档案已锁定（price_profile_locked）", "覆盖已锁定档案"],
-    ["quote_not_applicable", 422, "报价不适用（quote_not_applicable）", "取消选择"],
-    ["price_run_not_ready", 409, "批次尚未就绪（price_run_not_ready）", "刷新批次状态"],
-  ])("renders %s with its own next action", async (code, status, title, nextAction) => {
-    mock((url, init) =>
-      init.method === "POST" && url === `/api/price-sync-runs/${run.id}/apply`
-        ? response(
-            {
-              error: {
-                code,
-                message: title,
-                request_id: "req-apply",
-                details: [],
-              },
-            },
-            status as number,
-          )
-        : syncHandler(base())(url, init),
-    );
+  it("refreshes the snapshot and applies selected prices from the drawer", async () => {
+    const fetchMock = mock(base());
     mount();
     await screen.findAllByText("内置价目表");
-    fireEvent.click(screen.getByRole("button", { name: "获取报价" }));
-    const panel = await screen.findByRole("region", { name: "报价批次" });
-    fireEvent.click(await within(panel).findByRole("button", { name: /应用选中报价（1）/ }));
-    const dialog = await screen.findByRole("dialog", { name: "应用价格报价？" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "应用报价" }));
-    const alert = await within(panel).findByRole("alert");
-    expect(alert.textContent).toContain(title);
-    expect(alert.textContent).toContain(nextAction);
+    fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
+    expect(await screen.findByText("确认价格更新")).toBeTruthy();
+    const checkbox = (await screen.findByLabelText("选择 example")) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "应用选中价格（1）" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url) === "/api/price-snapshots/snapshot-1/apply" && init?.method === "POST",
+      );
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ quote_ids: [snapshotQuote.id] });
+    });
   });
 
   it("requires confirmation before modifying a locked upstream profile", async () => {
@@ -487,74 +449,92 @@ describe("prices surface", () => {
     expect(String(call?.[0])).toContain("confirm_locked=true");
   });
 
-  it("applies selected safe quotes and shows the appended revisions", async () => {
-    const fetchMock = mock((url, init) =>
-      init.method === "POST" && url === `/api/price-sync-runs/${run.id}/apply`
-        ? response(appliedRun)
-        : syncHandler(base())(url, init),
-    );
+  it("dismisses the snapshot reminder without changing prices", async () => {
+    const fetchMock = mock(base());
     mount();
-    await screen.findAllByText("内置价目表");
-    fireEvent.click(screen.getByRole("button", { name: "获取报价" }));
-    const panel = await screen.findByRole("region", { name: "报价批次" });
-    fireEvent.click(await within(panel).findByRole("button", { name: /应用选中报价（1）/ }));
-    const dialog = await screen.findByRole("dialog", { name: "应用价格报价？" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "应用报价" }));
-    await waitFor(() => expect(within(panel).getByText(/批次修订 ID 共 1 个/)).toBeTruthy());
-    const call = fetchMock.mock.calls.find(
-      ([, init]) => init?.method === "POST" && String(init?.body).includes("quote_ids"),
-    );
-    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
-      quote_ids: [safe.id],
-      reviewed_quote_ids: [],
+    expect(await screen.findByText(/检测到 1 个模型有价格更新/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "忽略" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url) === "/api/price-snapshots/snapshot-1/dismiss" && init?.method === "POST",
+      );
+      expect(call).toBeTruthy();
     });
   });
 
-  it("keeps an already applied quote unselectable and marks it", async () => {
-    mock((url, init) =>
-      init.method === "POST" && url === `/api/price-sync-runs/${run.id}/apply`
-        ? response(appliedRun)
-        : syncHandler(base())(url, init),
-    );
-    mount();
-    await screen.findAllByText("内置价目表");
-    fireEvent.click(screen.getByRole("button", { name: "获取报价" }));
-    const panel = await screen.findByRole("region", { name: "报价批次" });
-    fireEvent.click(await within(panel).findByRole("button", { name: /应用选中报价（1）/ }));
-    const dialog = await screen.findByRole("dialog", { name: "应用价格报价？" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "应用报价" }));
-    await waitFor(() => expect(within(panel).getByText(/批次修订 ID 共 1 个/)).toBeTruthy());
-    expect(within(panel).getAllByText("已应用").length).toBeGreaterThan(0);
-    const checkbox = within(panel).getByLabelText(`选择报价 ${safe.id}`) as HTMLInputElement;
-    expect(checkbox.disabled).toBe(true);
-    expect(checkbox.checked).toBe(false);
-    fireEvent.click(within(panel).getByRole("button", { name: "选择全部安全报价" }));
-    expect((within(panel).getByLabelText(`选择报价 ${safe.id}`) as HTMLInputElement).checked).toBe(
-      false,
-    );
-  });
-
-  it("marks a conflict without a proposal as manual-only", async () => {
+  it("reports when a refresh finds no new snapshot", async () => {
     mock((url, init) => {
-      if (url === `/api/price-sync-runs/${run.id}`)
+      if (url === "/api/price-snapshots/refresh" && init.method === "POST")
         return response({
-          ...run,
-          items: [{ ...conflict, proposed: null, current: conflict.current }],
+          ...snapshotState,
+          candidate_count: 0,
+          reminder: false,
+          snapshot: null,
+          changed: false,
         });
-      if (init.method === "POST" && url === `/api/price-sources/${source.id}/sync`)
-        return response(run, 202);
       return base()(url, init);
     });
     mount();
     await screen.findAllByText("内置价目表");
-    fireEvent.click(screen.getByRole("button", { name: "获取报价" }));
-    const panel = await screen.findByRole("region", { name: "报价批次" });
-    expect(
-      await within(panel).findByText("多个来源价格不一致，无法自动应用；请手工维护价格。"),
-    ).toBeTruthy();
-    expect(
-      (within(panel).getByLabelText(`选择报价 ${conflict.id}`) as HTMLInputElement).disabled,
-    ).toBe(true);
+    fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
+    expect(await screen.findByText("已是最新")).toBeTruthy();
+  });
+
+  it("shows a loading button and status popover while refreshing", async () => {
+    let release!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    mock((url, init) =>
+      url === "/api/price-snapshots/refresh" && init.method === "POST"
+        ? pending
+        : base()(url, init),
+    );
+    mount();
+    await screen.findAllByText("内置价目表");
+    fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
+    expect(await screen.findByText("正在更新数据源")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "更新中…" }).getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByRole("button", { name: "关闭" })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("正在更新数据源")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "更新中…" }));
+    expect(await screen.findByText("正在更新数据源")).toBeTruthy();
+    release(
+      response({
+        ...snapshotState,
+        candidate_count: 0,
+        reminder: false,
+        snapshot: null,
+        changed: false,
+      }),
+    );
+    expect(await screen.findByText("已是最新")).toBeTruthy();
+  });
+
+  it("does not reopen candidates when the remote snapshot is unchanged", async () => {
+    mock((url, init) => {
+      if (url === "/api/price-snapshots/refresh" && init.method === "POST")
+        return response({ ...snapshotState, reminder: false, changed: false });
+      return base()(url, init);
+    });
+    mount();
+    await screen.findAllByText("内置价目表");
+    fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
+    expect(await screen.findByText("已是最新")).toBeTruthy();
+    expect(screen.queryByText("确认价格更新")).toBeNull();
+  });
+
+  it("hides the reminder when auto refresh is off but still opens the manual drawer", async () => {
+    mock((url, init) =>
+      url === "/api/features" ? response(features(true, false)) : base()(url, init),
+    );
+    mount();
+    await screen.findAllByText("内置价目表");
+    expect(screen.queryByText(/检测到 1 个模型有价格更新/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
+    expect(await screen.findByText("确认价格更新")).toBeTruthy();
   });
 
   it("stays an embedded section and surfaces upstream failures with a retry", async () => {
@@ -585,7 +565,8 @@ describe("prices surface", () => {
       url === "/api/features" ? response(features(false)) : base()(url, init),
     );
     mount();
-    expect(await screen.findByRole("heading", { name: "价格同步" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "价格源" })).toBeTruthy();
+    expect(await screen.findByRole("switch", { name: "开启 价格同步" })).toBeTruthy();
     expect(await screen.findByText(/价格同步已关闭/)).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "价格档案" })).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/price-sources")).toBe(false);

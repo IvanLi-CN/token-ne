@@ -12,6 +12,8 @@ import type {
   AuthSettings,
   Feature,
   GeneralSettings,
+  PriceSnapshotState,
+  PriceSyncRun,
   PriceTimeline,
   RecalcBatch,
   RuntimeVersion,
@@ -47,6 +49,8 @@ export interface DemoState {
   /** Effective business timezone view; a demo save flips its source to `database`. */
   generalSettings: GeneralSettings;
   features: Feature[];
+  priceSnapshot: PriceSnapshotState;
+  priceSnapshotRun: PriceSyncRun;
   dataPlane: {
     stream_usage_injection: boolean;
     default_request_compression_algorithm: RequestCompressionAlgorithm;

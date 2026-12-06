@@ -323,6 +323,11 @@ const priceRun = {
     },
   ],
 };
+const snapshotRun = {
+  ...priceRun,
+  source_id: "models.dev",
+  items: [priceRun.items[0]],
+};
 const keys = [
   {
     id: "fixture-key",
@@ -346,6 +351,7 @@ const keys = [
   },
 ];
 const search = new URLSearchParams(location.search);
+const syncOff = search.get("sync") === "off";
 const version = {
   version: "0.2.0-fixture",
   commit: "fixture0cafe",
@@ -373,6 +379,39 @@ window.fetch = async (input, init) => {
   if (url === "/api/version") return json(version);
   if (url === "/api/auth/me") return json({ id: "fixture-admin", username: "operator" });
   if (method === "GET") {
+    if (url === "/api/features")
+      return json({
+        data: [
+          {
+            key: "prices.sync",
+            name: "价格同步",
+            description: "从受控价格源获取报价，审核差异并应用到全局或上游价格档案。",
+            lifecycle: "standard",
+            control: { type: "toggle" },
+            value: !syncOff,
+            default_value: false,
+            enabled: !syncOff,
+            source: "database",
+            revision: 1,
+            default_enabled: false,
+            local_surface: "/system/models#prices",
+          },
+          {
+            key: "prices.auto_refresh",
+            name: "自动更新价格源",
+            description: "定时抓取远程价格快照并在存在可更新模型时站内提醒；不会自动修改模型价格。",
+            lifecycle: "standard",
+            control: { type: "toggle" },
+            value: true,
+            default_value: false,
+            enabled: true,
+            source: "database",
+            revision: 1,
+            default_enabled: false,
+            local_surface: "/system/models#prices",
+          },
+        ],
+      });
     if (url === "/api/models") return json({ data: modelsState });
     if (url === "/api/upstreams") return json({ data: upstreamsState });
     const upstream = /^\/api\/upstreams\/([^/]+)$/.exec(url);
@@ -383,6 +422,22 @@ window.fetch = async (input, init) => {
     if (url === "/api/model-routes") return json({ data: routeRules });
     if (url === "/api/prices") return json({ data: priceProfiles });
     if (url === "/api/price-sources") return json({ data: priceSources });
+    if (url === "/api/price-snapshots")
+      return json({
+        snapshot: {
+          id: "snapshot-1",
+          source_id: "models.dev",
+          content_hash: "fixture-hash",
+          fetched_at: timestamp,
+          checked_at: timestamp,
+          run_id: priceRun.id,
+          dismissed_at: null,
+        },
+        candidate_count: 1,
+        retained: 1,
+        reminder: true,
+      });
+    if (url === "/api/price-snapshots/snapshot-1/updates") return json(snapshotRun);
     const sourceModels = /^\/api\/price-sources\/([^/?]+)\/models(?:\?.*)?$/.exec(url);
     if (sourceModels)
       return json({
@@ -536,6 +591,31 @@ window.fetch = async (input, init) => {
     routeRules = routeRules.filter((rule) => rule.id !== routeUpdate[1]);
     return new Response(null, { status: 204 });
   }
+  if (url === "/api/price-snapshots/refresh")
+    return json({
+      snapshot: {
+        id: "snapshot-1",
+        source_id: "models.dev",
+        content_hash: "fixture-hash",
+        fetched_at: timestamp,
+        checked_at: timestamp,
+        run_id: priceRun.id,
+        dismissed_at: null,
+      },
+      candidate_count: 1,
+      retained: 1,
+      reminder: false,
+      changed: true,
+    });
+  if (url === "/api/price-snapshots/snapshot-1/apply")
+    return json({
+      ...snapshotRun,
+      state: "applied",
+      applied_at: "2026-11-22T00:05:00Z",
+      price_revision_ids: ["cafe0001-cccc-4fd7-8ae8-00000000000c"],
+      applied_quote_ids: ["quote-safe"],
+    });
+  if (url === "/api/price-snapshots/snapshot-1/dismiss") return new Response(null, { status: 204 });
   if (url === "/api/price-sources/builtin/sync") return json(priceRun, 202);
   if (url === `/api/price-sync-runs/${priceRun.id}/apply`) {
     const failure = search.get("apply");

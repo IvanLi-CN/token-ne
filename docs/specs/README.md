@@ -50,3 +50,4 @@
 |archive-and-retention|active|已实现：价格历史 guard、upstream/models/keys 归档、egress/subscriptions/routes 退役归档、bindings/admin 生命周期与显式保留期|`archive-and-retention/SPEC.md`|-|Archive/Retire/Purge 语义、上游回收站、live 过滤、不可变价格历史与运维保留|
 |model-attribution-correction|active|已实现；本地检查通过，PostgreSQL 集成测试待 CI|`model-attribution-correction/SPEC.md`|-|历史用量记录的系统模型归属更正、单表 JSONB 审计与整批撤销|
 |request-detail|active|已实现；单元/集成测试与构建通过，待真实环境验证|`request-detail/SPEC.md`|-|请求详情深链、上游错误 code/type/message 持久化与抽屉展示|
+|price-snapshots|active|已实现；本地验证通过，视觉证据待补|`price-snapshots/SPEC.md`|-|固定远程源价格快照、最近 3 版保留、定时抓取、站内提醒与手动批准|

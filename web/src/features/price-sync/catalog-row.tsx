@@ -123,7 +123,7 @@ export function CatalogRow({ row, checked, busy, onStart, onExtend, onToggle }: 
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={`${checked ? "停止同步" : "开始同步"} ${row.source_model_id}`}
+        aria-label={`${checked ? "不再保留为全局模型" : "保留为全局模型"} ${row.source_model_id}`}
         className={`switch${checked ? " is-on" : ""}`}
         disabled={busy}
         onPointerDown={(event) => {

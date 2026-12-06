@@ -171,6 +171,9 @@
   justify-self: start;
   margin-top: 0;
 }
+.price-source-controls .switch {
+  margin-top: 0;
+}
 .switch-thumb {
   width: 1.125rem;
   height: 1.125rem;
@@ -416,4 +419,41 @@
   .recalc-progress-track > span {
     transition: none;
   }
+}
+.price-update-popover {
+  z-index: 120;
+  width: min(22rem, calc(100vw - 2rem));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-popover, 0 18px 40px color-mix(in srgb, var(--fg) 16%, transparent));
+  color: var(--fg);
+  font-size: 13px;
+}
+.price-update-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.price-update-status strong {
+  font-size: 13px;
+}
+.price-update-status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.price-update-status.is-success .price-update-status-dot {
+  background: var(--success);
+}
+.price-update-status.is-error .price-update-status-dot {
+  background: var(--error);
+}
+.price-update-popover p {
+  margin: 6px 0 10px;
+  color: var(--muted);
+  line-height: 1.5;
 }

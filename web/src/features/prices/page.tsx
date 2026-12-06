@@ -5,9 +5,7 @@ import { modelsApi } from "../models/api";
 import { errorMessage } from "../models/management";
 import { PriceSourceCatalogSection } from "../price-sync/catalog";
 import { upstreamsApi } from "../upstreams/api";
-import { PriceSyncFeatureCard } from "./feature";
 import { PriceProfilesSection } from "./profiles";
-import { PriceQuotesSection } from "./quotes";
 
 function PriceSections() {
   const client = useQueryClient();
@@ -48,10 +46,7 @@ function PriceSections() {
           </p>
         </div>
       </div>
-      <PriceSyncFeatureCard>
-        <PriceSourceCatalogSection />
-        <PriceQuotesSection models={models.data} upstreams={upstreams.data} onApplied={refresh} />
-      </PriceSyncFeatureCard>
+      <PriceSourceCatalogSection />
       <PriceProfilesSection
         models={models.data}
         profiles={profiles.data}

@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
@@ -40,9 +38,9 @@ func registerPriceCatalog(m *http.ServeMux, a *API) {
 	m.HandleFunc("POST /api/price-sources/{source_id}/models/unsync", a.protect(a.requireFeature(features.PriceSync, p.unsync)))
 }
 
-// list serves the source catalog with the filtering and ordering the owner page
-// needs. Filtering and sorting stay in the handler because the snapshot is a
-// bounded, already-loaded slice.
+// list serves the source catalog with the filtering the owner page needs.
+// Filtering stays in the handler because the snapshot is a bounded,
+// already-loaded slice.
 func (p priceCatalogAPI) list(w http.ResponseWriter, r *http.Request) {
 	sourceID := r.PathValue("source_id")
 	if !validName(sourceID, 128) {
@@ -57,28 +55,7 @@ func (p priceCatalogAPI) list(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	search := strings.ToLower(strings.TrimSpace(query.Get("q")))
 	vendor := strings.TrimSpace(query.Get("vendor"))
-	rows := make([]store.SourceModel, 0, len(catalog.Data))
-	for _, row := range catalog.Data {
-		if vendor != "" && row.Vendor != vendor {
-			continue
-		}
-		if search != "" && !strings.Contains(strings.ToLower(row.SourceModelID), search) && !strings.Contains(strings.ToLower(row.ModelID), search) {
-			continue
-		}
-		rows = append(rows, row)
-	}
-	field := query.Get("sort")
-	descending := query.Get("order") == "desc"
-	sort.SliceStable(rows, func(i, j int) bool {
-		order, missing := compareSourceModel(rows[i], rows[j], field)
-		if missing != 0 {
-			return missing < 0
-		}
-		if descending {
-			return order > 0
-		}
-		return order < 0
-	})
+	rows := filterCatalogRows(catalog.Data, search, vendor)
 	writeJSON(w, 200, map[string]any{
 		"source_id":  catalog.SourceID,
 		"fetched_at": catalog.FetchedAt,
@@ -87,35 +64,20 @@ func (p priceCatalogAPI) list(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// compareSourceModel orders by the requested field with a stable tie-break.
-// Missing dates always sort last so an unknown release never leads the list.
-// The second result is a missing-date bias that callers apply before the
-// direction, so `desc` cannot move undated rows to the front.
-func compareSourceModel(a, b store.SourceModel, field string) (order, missing int) {
-	var av, bv *time.Time
-	switch field {
-	case "released":
-		av, bv = a.ReleasedAt, b.ReleasedAt
-	case "deprecated":
-		av, bv = a.DeprecatedAt, b.DeprecatedAt
-	default:
-		return strings.Compare(a.SourceModelID, b.SourceModelID), 0
-	}
-	switch {
-	case av == nil && bv == nil:
-	case av == nil:
-		return 0, 1
-	case bv == nil:
-		return 0, -1
-	default:
-		if !av.Equal(*bv) {
-			if av.Before(*bv) {
-				return -1, 0
-			}
-			return 1, 0
+// filterCatalogRows applies the catalog search and vendor filters without
+// reordering: rows keep the embedded dataset order.
+func filterCatalogRows(rows []store.SourceModel, search, vendor string) []store.SourceModel {
+	filtered := make([]store.SourceModel, 0, len(rows))
+	for _, row := range rows {
+		if vendor != "" && row.Vendor != vendor {
+			continue
 		}
+		if search != "" && !strings.Contains(strings.ToLower(row.SourceModelID), search) && !strings.Contains(strings.ToLower(row.ModelID), search) {
+			continue
+		}
+		filtered = append(filtered, row)
 	}
-	return strings.Compare(a.SourceModelID, b.SourceModelID), 0
+	return filtered
 }
 
 // install creates the selected source rows as global models. The response names
