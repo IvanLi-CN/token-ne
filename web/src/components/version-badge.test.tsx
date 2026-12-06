@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createQueryClient } from "../lib/query-client";
+import { createQueryClient, queryKeys } from "../lib/query-client";
 import { VersionBadge } from "./version-badge";
 
 const runtime = { version: "1.2.3", commit: "abcdef123456", built_at: "2026-11-22T10:00:00Z" };
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 
 function instance(id: string, version: string, weight: number, state = "running") {
   return { id, version, container_name: id, weight, state, inflight: 0 };
@@ -26,11 +32,13 @@ function stubCores(instances: unknown[]) {
 }
 
 function renderBadge() {
+  const client = createQueryClient();
   render(
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       <VersionBadge />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 afterEach(() => {
@@ -57,19 +65,37 @@ it("lists every core version that holds traffic, newest first", async () => {
   expect(await screen.findByText("Core: 0.0.5、0.0.3")).toBeTruthy();
 });
 
-it("reports a failed core read instead of a stale version list", async () => {
+it("reports a failed core read instead of the version it last saw", async () => {
+  let failing = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string) => {
+      if (new URL(input, "http://test.local").pathname === "/api/version")
+        return Promise.resolve(json(runtime));
+      return Promise.resolve(
+        failing
+          ? json({ error: { code: "storage_unavailable", message: "数据库不可用" } }, 503)
+          : json({ versions: [], instances: [instance("core-a", "0.0.5", 100)], deployments: [] }),
+      );
+    }),
+  );
+  const client = renderBadge();
+  expect(await screen.findByText("Core: 0.0.5")).toBeTruthy();
+  failing = true;
+  await act(async () => {
+    await client.refetchQueries({ queryKey: queryKeys.cores });
+  });
+  await waitFor(() => expect(screen.getByText("Core: 不可用")).toBeTruthy());
+});
+
+it("reports an unavailable core list before it ever reads one", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn((input: string) =>
       Promise.resolve(
         new URL(input, "http://test.local").pathname === "/api/version"
-          ? new Response(JSON.stringify(runtime), {
-              headers: { "Content-Type": "application/json" },
-            })
-          : new Response(
-              JSON.stringify({ error: { code: "storage_unavailable", message: "数据库不可用" } }),
-              { status: 503, headers: { "Content-Type": "application/json" } },
-            ),
+          ? json(runtime)
+          : json({ error: { code: "storage_unavailable", message: "数据库不可用" } }, 503),
       ),
     ),
   );
