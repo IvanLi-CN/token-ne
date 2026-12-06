@@ -196,28 +196,101 @@
   overflow-wrap: break-word;
 }
 
-/* Key metrics: larger than the detail values, four across so eight readouts
-   form two tight rows instead of squeezing into one. */
+/* Key metrics in the same tinted-strip language the page already uses for its
+   own stats: a wash of the metric's data hue and a 3px bar above it. The hue
+   carries the family (latency / tokens / money / bytes / attempts), so the
+   group reads as one system rather than eight equal labels. */
 .request-detail-readout {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px 24px;
-  padding: 16px 0;
+  grid-template-columns: repeat(15, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
   border-bottom: 1px solid var(--border-quiet);
 }
 
-.request-detail-metric-label {
-  color: var(--muted);
-  font-size: 12px;
+/* Three primaries at full weight, five supporting cells a third of the size:
+   the group reads as one answer with evidence under it, not eight tiles. */
+.request-detail-metric.is-primary {
+  grid-column: span 5;
+}
+
+.request-detail-metric:not(.is-primary) {
+  grid-column: span 3;
+}
+
+.request-detail-metric {
+  padding: 12px 14px;
+  border-radius: 10px;
+}
+
+/* The three facts a request exists to answer carry the hue and the size. The
+   supporting five stay quiet, so the group has a peak instead of eight equals. */
+.request-detail-metric.is-primary {
+  /* The shared --stat-tint is 9% in light and 15% in dark; the drawer sits on
+     --panel rather than --surface, so it needs a touch more to read as a cell. */
+  background: color-mix(
+    in srgb,
+    var(--stat-color, var(--primary)) calc(var(--stat-tint) * 1.6),
+    transparent
+  );
+}
+
+.request-detail-metric::before {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 3px;
+  margin-bottom: 10px;
+  border-radius: 2px;
+  background: var(--stat-color, var(--border));
+  opacity: 0.45;
+}
+
+.request-detail-metric.is-primary::before {
+  background: var(--stat-color, var(--primary));
+  opacity: 1;
 }
 
 .request-detail-metric-value {
-  margin-top: 4px;
-  font-size: 20px;
+  margin: 6px 0 0;
+  font-size: 18px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+  line-height: 1.15;
   overflow-wrap: break-word;
+}
+
+.request-detail-metric.is-primary .request-detail-metric-value {
+  font-size: 30px;
+  letter-spacing: -0.03em;
+}
+
+@media (width < 1024px) {
+  /* Five supporting cells no longer fit a single row beside the primaries. */
+  .request-detail-metric.is-primary {
+    grid-column: span 5;
+  }
+
+  .request-detail-metric:not(.is-primary) {
+    grid-column: span 5;
+  }
+}
+
+@media (width < 720px) {
+  .request-detail-readout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .request-detail-metric.is-primary,
+  .request-detail-metric:not(.is-primary) {
+    grid-column: auto;
+  }
+
+  .request-detail-metric.is-primary .request-detail-metric-value {
+    font-size: 24px;
+  }
 }
 
 /* Four detail groups in one row: a label/value pair is short, so a wide
@@ -286,6 +359,17 @@
   overflow-wrap: anywhere;
 }
 
+.request-detail-metric dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-metric.is-primary dt {
+  /* 12px on a tinted cell: full ink keeps the label above AA and ties it to
+     the value it names. */
+  color: var(--fg);
+}
+
 .request-detail-link {
   margin: 16px 0 0;
   font-size: 12px;
@@ -294,10 +378,6 @@
 @media (width < 1024px) {
   .request-detail-drawer {
     width: 100%;
-  }
-
-  .request-detail-readout {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .request-detail-facts-grid {

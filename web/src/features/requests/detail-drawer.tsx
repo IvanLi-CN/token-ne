@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router";
 import { CloseButton, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
 import { queryKeys } from "../../lib/query-client";
@@ -190,11 +190,31 @@ function cacheHitLabel(input?: number | null, cached?: number | null) {
   return `${pct.toFixed(1)}%`;
 }
 
-function Metric({ label, children }: { label: string; children: ReactNode }) {
+/**
+ * One readout cell in the page's own stats-strip language: a tinted cell with a
+ * 3px hue bar, where the hue is a data role (2 tokens, 3 cost, 4 latency), not
+ * decoration. The rest of the app already speaks this; the drawer did not.
+ */
+function Metric({
+  label,
+  hue,
+  primary = false,
+  children,
+}: {
+  label: string;
+  /** CSS variable for the metric family, e.g. "--series-2". */
+  hue?: string;
+  /** The few facts a request exists to answer stay at full size and hue. */
+  primary?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="request-detail-metric">
-      <div className="request-detail-metric-label">{label}</div>
-      <div className="request-detail-metric-value">{value(children)}</div>
+    <div
+      className={primary ? "request-detail-metric is-primary" : "request-detail-metric"}
+      style={hue ? ({ "--stat-color": `var(${hue})` } as CSSProperties) : undefined}
+    >
+      <dt>{label}</dt>
+      <dd className="request-detail-metric-value">{value(children)}</dd>
     </div>
   );
 }
@@ -335,18 +355,32 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
     <>
       <ConclusionStrip row={row} />
       {failed ? <FailureChain row={row} /> : null}
-      <div className="request-detail-readout">
-        <Metric label="总耗时">{displayMs(row.duration_ms)}</Metric>
-        <Metric label="首字节（终态）">{firstByte}</Metric>
-        <Metric label="上游耗时（终态）">
+      <dl className="request-detail-readout">
+        <Metric label="总耗时" hue="--series-4" primary>
+          {displayMs(row.duration_ms)}
+        </Metric>
+        <Metric label="总 Token" hue="--series-2" primary>
+          {displayTokens(row.total_tokens)}
+        </Metric>
+        <Metric label="费用" hue="--series-3" primary>
+          {displayUSD(row.cost_usd)}
+        </Metric>
+        <Metric label="首字节" hue="--series-4">
+          {firstByte}
+        </Metric>
+        <Metric label="上游耗时" hue="--series-4">
           {displayMs(row.attempt_duration_ms ?? row.upstream_duration_ms)}
         </Metric>
-        <Metric label="总 Token">{displayTokens(row.total_tokens)}</Metric>
-        <Metric label="费用">{displayUSD(row.cost_usd)}</Metric>
-        <Metric label="请求体">{requestBytes}</Metric>
-        <Metric label="响应体">{responseBytes}</Metric>
-        <Metric label="尝试">{displayNumber(row.attempt_count)}</Metric>
-      </div>
+        <Metric label="请求体" hue="--series-1">
+          {requestBytes}
+        </Metric>
+        <Metric label="响应体" hue="--series-1">
+          {responseBytes}
+        </Metric>
+        <Metric label="尝试" hue="--series-5">
+          {displayNumber(row.attempt_count)}
+        </Metric>
+      </dl>
       <div className="request-detail-body">
         <Section title="请求与路由">
           <dl className="request-detail-facts">
