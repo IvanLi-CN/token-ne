@@ -92,7 +92,9 @@
 - Core MUST 在重试耗尽并生成改写响应之前读取上游响应体，解析结构化 `error` 对象并写入 **Upstream error detail** 三个字段。
 - 存在真实上游 HTTP 状态且下游状态与之不同时，Core MUST 把上游状态写入 `status_rewritten_from`；MUST 覆盖改写规则、401/403 映射 502、编码/协议映射 502 与 1xx/3xx 映射 502；状态未改变或未收到上游响应时 MUST 留空。
 - 覆盖范围 MUST 包含 408、429、500、502、503、504 的可重试状态，以及映射为 502 的 401/403。
-- 读取上限 MUST 沿用 `limits.nonstream_inspect_bytes`（当前 1 MiB）；超出上限、读取超时、非 JSON 或缺少结构化 `error` 对象时 MUST 放弃解析并保持三个字段为 `null`。
+- 读取上限 MUST 沿用 `limits.nonstream_inspect_bytes`（当前 1 MiB）；超出上限、读取超时、非 JSON 或缺少结构化 `error` 对象时 MUST 放弃解析并保持 **Upstream error detail** 三个字段为 `null`。
+- 读取发生时，Core MUST 一并写入 `response_bytes_upstream`、`response_bytes_decoded` 与 `response_content_encoding_upstream`；这三项描述传输了什么，不是解析出了什么，因此超出上限、读取截断或响应体非 JSON 时，已读到的线上字节 MUST 照常写入。编码头无法解析或读取本身失败时三项保持 `null`。
+- 改写响应是本地合成的，此后不再有上游响应体可观测；该处是这三项最后可得的时机。
 - 解析 MUST NOT 延长改写响应的既有超时预算；读取失败 MUST NOT 改变网关分类或下游状态。
 - Core MUST NOT 持久化原始响应体、响应头或请求体；截断规则沿用 REQ-RD-002。
 
@@ -111,7 +113,11 @@
 - 单请求详情 MUST 按「结论条 / 失败链 / 关键指标 / 明细 / 传输」分区，顺序固定；**Imported usage bucket** MUST 改用 REQ-RD-011 的紧凑布局，不受本节分区约束。
 - 关键指标 MUST 以等宽 readout 展示总耗时、首字节、请求体、响应体与尝试次数，字号 MUST 大于明细值。
 - 明细 MUST 使用两栏对齐的「标签-值」列表：请求与路由一栏，上游与会话亲和一栏；标签列固定宽度，值左对齐。
-- 传输 MUST 在 ≥1024px 使用三列「标签-值」栅格；<1024px MUST 改为每行一组。
+- 请求与响应 MUST 按四段展开：客户端 → 网关、网关 → 上游、上游 → 网关、网关 → 客户端；每段 MUST 展示线上字节与编码。
+- 解码后体积 MUST 仅在该段确实被解码过时展示；identity 段的线上字节即解码后字节，重复展示会读成两个事实。
+- 压缩率 MUST 按同一段 body 的线上字节比对（下游请求 ↔ 请求上游、上游响应 ↔ 响应下游），取整到 1%，不因重写调整。
+- 该段缺失（旧 core 或未记录）时 MUST 显示「未记录」，MUST NOT 用 0 或破折号代替。
+- 四段在 ≥1024px 每方向一行三栏（段、比率、段）；<1024px MUST 改为每行一组。
 - 值 MUST NOT 截断、MUST NOT 使用省略号；长值 MUST 换行。
 - 失败链 MUST 以三行竖排展示上游、网关、下游三段；上游段与网关段的错误码与消息、下游段的错误码与状态 MUST 全文可见。
 - 同一事实 MUST 只在一个明细区渲染；关键指标 MAY 以汇总形式重述明细数值。
@@ -182,9 +188,9 @@
 
 ### VER-RD-008
 
-- Method: Core 单元测试用 401/403、408、429、500、502、503、504 响应体 fixture 覆盖改写路径解析、超限、非 JSON、超时与字段截断；用可注入时钟断言读取与改写响应共用的 deadline 未被延长；断言 401/403 写入 502 且 `status_rewritten_from` 为 401/403。
+- Method: Core 单元测试用 401/403、408、429、500、502、503、504 响应体 fixture 覆盖改写路径解析、超限、非 JSON、超时与字段截断；用可注入时钟断言读取与改写响应共用的 deadline 未被延长；断言 401/403 写入 502 且 `status_rewritten_from` 为 401/403；用 forwarding observer 断言改写错误同时记录非零的 `response_bytes_upstream` 与 `response_bytes_decoded`。
 - covers: `REQ-RD-008`
-- Pass condition: 408/429/500/502/504 改写后为 503 且 401/403 为 502；上游字段写入事件；408/429/500/502/504 与 401/403 记录原始上游状态，503→503 恒等映射保持 `null`；原始 body 不进入事件；读取失败时字段为 `null` 且网关分类不变；读取超时不超过原 deadline。
+- Pass condition: 408/429/500/502/504 改写后为 503 且 401/403 为 502；上游字段写入事件；408/429/500/502/504 与 401/403 记录原始上游状态，503→503 恒等映射保持 `null`；原始 body 不进入事件；读取失败时字段为 `null` 且网关分类不变；读取超时不超过原 deadline；改写错误的上游字节与解码字节均非空。
 
 ### VER-RD-009
 
