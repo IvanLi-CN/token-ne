@@ -273,7 +273,7 @@ _Avoid_: Affinity key, conversation key, session hash
 _Avoid_: Routing reason, sticky kind, cache status
 
 **Price ledger** (价格台账):
-一个可被多个系统模型共享的价格身份，拥有全局价格时间轴与零到多个上游覆盖时间轴；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。模型通过 **Price ledger binding** 引用它，计价按 **Price ledger scope** 进行；锁是台账级元数据。
+一个可被多个系统模型共享的价格身份，拥有一个全局价格时间轴与零到多个上游覆盖时间轴；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。模型通过 **Price ledger binding** 引用它，计价按 **Price ledger scope** 进行；锁与 **Pricing version** 是台账级元数据。
 _Avoid_: 价格档案, Price profile, cost history, tariff
 
 **Price ledger binding** (价格台账绑定):
@@ -325,7 +325,7 @@ _Avoid_: Free period, zero price, missing tier
 _Avoid_: Price revision, edit counter, schedule version
 
 **Pricing version** (计价版本):
-模型级单调递增计数器；该模型的任一全局或上游价格时间轴发生有效变化时递增，用于判断排队或运行中的重算任务是否已被新编辑取代。它不写入用量行。
+台账级单调递增计数器；该台账任一作用域时间轴发布时在同一事务递增，作为全部绑定模型重算任务的取代依据。它不写入用量行。
 _Avoid_: Price revision, product version, per-row version
 
 **Cost recalculation** (费用重算):

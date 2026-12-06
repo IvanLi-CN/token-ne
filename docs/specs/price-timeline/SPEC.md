@@ -7,7 +7,7 @@
 - Context: 控制面当前用“摄入时的当前价格”计算用量费用，并只在用量事实里记录 `price_revision_id`。延迟到达、回放、旧版本和上游覆盖删除后的历史事件可能命中错误价格；外部导入的小时 rollup 是 `usage_events` 的桶行，不是单请求事实，不能按本地价格逐条重算。
 - In scope: 全局默认与每个上游覆盖的价格时间轴；按开始位置插入、移除和拖动区段；事件时点计价；异步全量历史费用重算；手动单模型、多模型和全部模型批次；每区段结果与审计；当前价格 API；报价、价格同步与锁定交互；旧 `price_revisions` 到时间轴的迁移。
 - Out of scope: 给 `usage_events` 增加逐行价格版本或计费模型列；默认重算导入历史；新增 rollup 表；修改 core 的转发或计费逻辑；段级锁定；任意远程价格源；按区域、批处理或按张图片的非标准计价。
-- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理` 与 `model-upstream-management` 中“改价不重算历史费用”的条款；价格档案内容、作用域优先级、报价审核和锁定确认仍沿用原契约。档案键（`(model_id, upstream_id|null)` → `(ledger_id, upstream_id|null)`）、报价目标、锁粒度与价格编辑入口由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代；时间轴版本与重算执行机制继续沿用。
+- Supersession: 本 spec 取代 `../../prd.md#fr-20-价格管理` 与 `model-upstream-management` 中“改价不重算历史费用”的条款；价格档案内容、作用域优先级、报价审核和锁定确认仍沿用原契约。档案键（`(model_id, upstream_id|null)` → `(ledger_id, upstream_id|null)`）、报价目标、锁粒度、价格编辑入口与模型级 `pricing_version`（改为台账级并 fan-out 到全部绑定模型）由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代；时间轴版本与重算执行机制继续沿用。
 
 ## Terms and Interfaces
 
@@ -15,7 +15,7 @@
 - **Price timeline** / **Price segment**: 一个价格档案的有序生效区段；区段是左闭右开的时间区间，引用一条价格修订（billing/tiers 不可变；lock 为档案级元数据）。
 - **Unpriced gap**: 有效价格档案没有可用区段覆盖的时间；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时费用未知（`null`），不是 `0`。
 - **Price timeline version**: 一次有效编辑产生的不可变区段集合快照；当前版本指向最新快照。
-- **Pricing version**: 模型级单调递增计数器，用于判断重算任务是否被新编辑取代。
+- **Pricing version**: 台账级单调递增计数器，用于判断重算任务是否被新编辑取代；台账任一作用域发布时在同一事务递增，并 fan-out 到全部绑定模型。模型级版本由 [`../price-ledger-binding/SPEC.md`](../price-ledger-binding/SPEC.md) 取代。
 - **Billing model**: 选择价格时间轴的模型；`resolved_model` 非空时只认它，否则用 `requested_model`；历史事件可经 [`../model-attribution-correction/SPEC.md`](../model-attribution-correction/SPEC.md) 的模型归属更正改写 `resolved_model`；费用由本 spec 的异步重算批次按事件时点规则修正。
 - **Cost recalculation** / **Recalculation batch** / **Recalculation job** / **Recalculation segment result**: 异步费用重写的执行单元与结果粒度。
 - Interfaces: `GET /api/models`、`GET /api/prices`、`GET|PUT /api/models/{model_id}/price-timeline`、`GET|PUT /api/upstreams/{upstream_id}/models/{model_id}/price-timeline`、`POST /api/pricing/recalc`、`GET /api/pricing/recalc/batches`、`GET /api/pricing/recalc/batches/{batch_id}`、取消与重试端点。core 的 `/internal/v1` 契约不变。
