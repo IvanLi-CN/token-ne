@@ -87,12 +87,14 @@ it("shows the four legs of the exchange with their own facts", async () => {
   expect(screen.getByText("网关 → 上游")).toBeTruthy();
   expect(screen.getByText("上游 → 网关")).toBeTruthy();
   expect(screen.getByText("网关 → 客户端")).toBeTruthy();
-  // The upstream leg states the encoding, the algorithm and the mode; the
-  // downstream leg was identity, so zstd appears on the upstream leg only.
-  expect(screen.getAllByText("zstd").length).toBe(3);
-  expect(screen.getByText("recompressed · 重压缩")).toBeTruthy();
-  expect(screen.getByText("fast · 快")).toBeTruthy();
-  expect(screen.getByText("已改写")).toBeTruthy();
+  // Each encoding is stated once, in its own cell; the algorithm, mode and
+  // level of the upstream hop share its detail cell.
+  expect(screen.getAllByText("zstd").length).toBe(2);
+  expect(screen.getByText("zstd · recompressed · 重压缩 · fast · 快 · 已改写")).toBeTruthy();
+  // The response upstream leg was gzip and decoded, so its decoded size shows;
+  // its downstream leg was not decoded, so it must not repeat the size.
+  expect(screen.getByText("解码后 89.4 KiB")).toBeTruthy();
+  expect(screen.getByText("passthrough · 原样透传")).toBeTruthy();
 });
 
 it("reports the compression each hop saved, and 未记录 when a leg is absent", async () => {

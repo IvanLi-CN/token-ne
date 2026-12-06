@@ -530,22 +530,19 @@ function LegRow({ leg }: { leg: Leg }) {
   const rate = rateLabel(leg);
   const detail = legDetail(leg);
   return (
-    <div className="request-detail-leg" data-leg={leg.key}>
-      <div className="request-detail-leg-head">
-        <span className="request-detail-leg-label">{leg.label}</span>
-        <span className="request-detail-leg-size tabular-nums">{displayBytes(leg.bytes)}</span>
-      </div>
-      <dl className="request-detail-leg-meta">
-        <Fact label="编码">{encodingText(leg.encoding)}</Fact>
-        {decoded != null ? <Fact label="解码后">{displayBytes(decoded)}</Fact> : null}
-        {leg.algorithm ? <Fact label="算法">{compressionAlgorithmText(leg.algorithm)}</Fact> : null}
-        {leg.mode ? <Fact label="模式">{compressionModeText(leg.mode)}</Fact> : null}
-        {leg.level ? <Fact label="级别">{compressionLevelText(leg.level)}</Fact> : null}
-        {leg.rewritten != null ? (
-          <Fact label="改写">{requestBodyRewrittenText(leg.rewritten)}</Fact>
-        ) : null}
-      </dl>
-    </div>
+    <>
+      <span className="request-detail-leg-name">{leg.label}</span>
+      <span className="request-detail-leg-size tabular-nums">
+        {leg.bytes == null ? <em className="muted">未记录</em> : displayBytes(leg.bytes)}
+      </span>
+      <span className="request-detail-leg-encoding">{encodingText(leg.encoding)}</span>
+      <span className="request-detail-leg-rate">
+        {rate ? <span className={`request-detail-ratio ${rate.tone}`}>{rate.text}</span> : null}
+      </span>
+      <span className="request-detail-leg-detail">
+        {detail || <span className="muted">—</span>}
+      </span>
+    </>
   );
 }
 
