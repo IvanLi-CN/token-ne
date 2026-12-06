@@ -68,14 +68,21 @@ test("detail blocks and the transfer cards use their documented columns", async 
   // proportions must share a scale to be comparable.
   expect(body).toBe(2);
 
-  // Four legs share one column template: name, size, encoding, rate, detail.
-  const groups = await drawer.locator(".request-detail-transfer-group").count();
-  expect(groups).toBe(2);
-  const legs = await drawer
-    .locator(".request-detail-transfer-grid")
+  // One card per direction. They share a row, and each hop inside them is the
+  // same three columns, which is what makes the four hops comparable.
+  const cards = await drawer.locator(".request-detail-transfer-dir");
+  expect(await cards.count()).toBe(2);
+  const [requestBox, responseBox] = await Promise.all([
+    cards.nth(0).boundingBox(),
+    cards.nth(1).boundingBox(),
+  ]);
+  expect(Math.round(requestBox!.y)).toBe(Math.round(responseBox!.y));
+  expect(requestBox!.width).toBeCloseTo(responseBox!.width, 0);
+  const leg = await drawer
+    .locator(".request-detail-leg")
     .first()
     .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  expect(legs).toBe(5);
+  expect(leg).toBe(3);
 
   const metricSize = await drawer
     .locator(".request-detail-metric-value")

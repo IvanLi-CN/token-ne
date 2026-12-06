@@ -495,7 +495,11 @@ type Leg = {
 function legDecoded(leg: Leg): number | null {
   if (leg.decoded == null) return null;
   const encoded = leg.encoding != null && leg.encoding !== "identity";
-  return encoded ? leg.decoded : null;
+  if (!encoded) return null;
+  // A decoded size equal to the wire size means nothing was unpacked on this
+  // hop; printing both would state a single fact twice.
+  if (leg.bytes != null && leg.decoded === leg.bytes) return null;
+  return leg.decoded;
 }
 
 /** What compression saved on this hop, to the whole percent, or why it cannot. */
@@ -515,9 +519,13 @@ function rateLabel(leg: Leg): { text: string; tone: string } | null {
   return { text: "无变化", tone: "is-even" };
 }
 
+/** The facts a leg carries beyond its encoding, in one scannable phrase. */
 function legDetail(leg: Leg): string {
   const parts: string[] = [];
-  if (leg.algorithm) parts.push(compressionAlgorithmText(leg.algorithm));
+  // A hop whose algorithm is its encoding says nothing twice.
+  if (leg.algorithm && leg.algorithm !== leg.encoding) {
+    parts.push(compressionAlgorithmText(leg.algorithm));
+  }
   if (leg.mode) parts.push(compressionModeText(leg.mode));
   if (leg.level) parts.push(compressionLevelText(leg.level));
   const decoded = legDecoded(leg);
@@ -526,31 +534,29 @@ function legDetail(leg: Leg): string {
   return parts.join(" · ");
 }
 
+/** One hop of one direction: where it went, what it cost, how it was encoded. */
 function LegRow({ leg }: { leg: Leg }) {
-  const rate = rateLabel(leg);
   const detail = legDetail(leg);
+  const compression = [encodingText(leg.encoding), detail].filter(Boolean).join(" · ");
   return (
-    <>
+    <div className="request-detail-leg">
       <span className="request-detail-leg-name">{leg.label}</span>
       <span className="request-detail-leg-size tabular-nums">
         {leg.bytes == null ? <em className="muted">未记录</em> : displayBytes(leg.bytes)}
       </span>
-      <span className="request-detail-leg-encoding">{encodingText(leg.encoding)}</span>
-      <span className="request-detail-leg-rate">
-        {rate ? <span className={`request-detail-ratio ${rate.tone}`}>{rate.text}</span> : null}
+      <span className="request-detail-leg-compression">
+        {compression || <span className="muted">—</span>}
       </span>
-      <span className="request-detail-leg-detail">
-        {detail || <span className="muted">—</span>}
-      </span>
-    </>
+    </div>
   );
 }
 
 /**
- * Four legs, two per direction, as one aligned table. The upstream response leg
- * is missing on a large share of production traffic — a converted or
- * error-normalized response reports it only since the error path was fixed —
- * so that cell says 未记录 rather than a dash that would read as zero.
+ * Four legs as two cards, one per direction. The compression a hop applied sits
+ * on the step between its two legs, which is where it happens: the gateway
+ * receives one body and sends another. Cards rather than a flat table because
+ * the two directions are the pair being compared, and the tint is what makes
+ * that pair readable at a glance.
  */
 function TransferCard({ row }: { row: RequestDetail }) {
   const requestDown: Leg = {
@@ -586,29 +592,32 @@ function TransferCard({ row }: { row: RequestDetail }) {
     rateFrom: responseUp.bytes,
     rateLabel: "网关压缩",
   };
-  const groups: [string, Leg[]][] = [
-    ["请求", [requestDown, requestUp]],
-    ["响应", [responseUp, responseDown]],
+  const cards: { key: string; label: string; from: Leg; to: Leg }[] = [
+    { key: "request", label: "请求", from: requestDown, to: requestUp },
+    { key: "response", label: "响应", from: responseUp, to: responseDown },
   ];
   return (
     <div className="request-detail-transfer">
-      <div className="request-detail-transfer-head" aria-hidden="true">
-        <span>段</span>
-        <span>线上字节</span>
-        <span>编码</span>
-        <span>网关压缩</span>
-        <span>细节</span>
-      </div>
-      {groups.map(([direction, legs]) => (
-        <div className="request-detail-transfer-group" key={direction}>
-          <span className="request-detail-transfer-direction">{direction}</span>
-          <div className="request-detail-transfer-grid">
-            {legs.map((leg) => (
-              <LegRow key={leg.label} leg={leg} />
-            ))}
-          </div>
-        </div>
-      ))}
+      {cards.map(({ key, label, from, to }) => {
+        const rate = rateLabel(to);
+        return (
+          <section className="request-detail-transfer-dir" data-dir={key} key={key}>
+            <h4 className="request-detail-transfer-title">{label}</h4>
+            <LegRow leg={from} />
+            <p className="request-detail-hop">
+              <span className="request-detail-hop-arrow" aria-hidden="true">
+                ↓
+              </span>
+              {rate ? (
+                <span className={`request-detail-ratio ${rate.tone}`}>
+                  {to.rateLabel} {rate.text}
+                </span>
+              ) : null}
+            </p>
+            <LegRow leg={to} />
+          </section>
+        );
+      })}
     </div>
   );
 }

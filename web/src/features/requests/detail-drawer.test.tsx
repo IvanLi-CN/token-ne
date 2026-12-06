@@ -21,7 +21,9 @@ const detail: RequestDetail = {
   request_bytes_downstream: 6_144,
   request_bytes_decoded: 6_144,
   request_bytes_upstream: 1_480,
-  request_content_encoding_downstream: "zstd",
+  // The client sent an identity body and the gateway compressed it on the way
+  // out, which is the shape production shows: 1,310,947 decoded to 324,640.
+  request_content_encoding_downstream: "identity",
   request_content_encoding_upstream: "zstd",
   request_compression_algorithm: "zstd",
   request_compression_mode: "recompressed",
@@ -87,14 +89,14 @@ it("shows the four legs of the exchange with their own facts", async () => {
   expect(screen.getByText("网关 → 上游")).toBeTruthy();
   expect(screen.getByText("上游 → 网关")).toBeTruthy();
   expect(screen.getByText("网关 → 客户端")).toBeTruthy();
-  // Each encoding is stated once, in its own cell; the algorithm, mode and
-  // level of the upstream hop share its detail cell.
-  expect(screen.getAllByText("zstd").length).toBe(2);
+  // A hop's encoding and its compression facts share one phrase, and a hop whose
+  // algorithm is its encoding does not state it twice.
+  expect(screen.getByText("identity")).toBeTruthy();
   expect(screen.getByText("zstd · recompressed · 重压缩 · fast · 快 · 已改写")).toBeTruthy();
-  // The response upstream leg was gzip and decoded, so its decoded size shows;
-  // its downstream leg was not decoded, so it must not repeat the size.
-  expect(screen.getByText("解码后 89.4 KiB")).toBeTruthy();
-  expect(screen.getByText("passthrough · 原样透传")).toBeTruthy();
+  // The response upstream leg was gzip and decoded, so its decoded size shows in
+  // the same phrase; the downstream leg repeats neither.
+  expect(screen.getByText("gzip · 解码后 89.4 KiB")).toBeTruthy();
+  expect(screen.getByText("gzip · passthrough · 原样透传")).toBeTruthy();
 });
 
 it("reports the compression each hop saved, and 未记录 when a leg is absent", async () => {
@@ -108,12 +110,13 @@ it("reports the compression each hop saved, and 未记录 when a leg is absent",
     response_bytes_downstream: 38_400,
   });
   await screen.findByText("请求与响应");
-  // 6,144 -> 1,480 is a 76% saving, reported to the whole percent. The column
-  // header carries the label, so the chip states only the result.
-  expect(screen.getByText("省 76%")).toBeTruthy();
+  // 6,144 -> 1,480 is a 76% saving, reported to the whole percent.
+  expect(screen.getByText("网关压缩 省 76%")).toBeTruthy();
   // The response upstream leg has no bytes, so both its size and its rate say
   // 未记录 rather than a dash that would read as zero.
-  expect(screen.getAllByText("未记录").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("网关压缩 未记录")).toBeTruthy();
+  // The size cell of the missing leg says 未记录 rather than a dash or a zero.
+  expect(screen.getAllByText("未记录").length).toBe(1);
 });
 
 it("hides empty detail values instead of printing a dash-less blank", async () => {

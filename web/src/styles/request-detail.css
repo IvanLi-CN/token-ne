@@ -437,56 +437,54 @@
   background: var(--border);
 }
 
-/* Four legs as one aligned table. The shared column template is what makes the
-   directions comparable: a card per hop spent two thirds of its width on one
-   line and forced the row to the height of its tallest member. */
+/* Two cards, one per direction. Each holds the hop in and the hop out, with the
+   compression the gateway applied sitting on the step between them — that is
+   where it happens: one body arrives, another leaves. */
 .request-detail-transfer {
-  --leg-columns: minmax(96px, 0.9fr) 92px 76px 88px minmax(0, 2.6fr);
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
-.request-detail-transfer-head,
-.request-detail-transfer-grid {
+.request-detail-transfer-dir {
   display: grid;
-  grid-template-columns: var(--leg-columns);
+  align-content: start;
+  padding: 10px 14px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--stat-color) var(--stat-tint), transparent);
+}
+
+.request-detail-transfer-dir[data-dir="request"] {
+  --stat-color: var(--series-5);
+}
+
+.request-detail-transfer-dir[data-dir="response"] {
+  --stat-color: var(--accent);
+}
+
+.request-detail-transfer-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Name, the size it cost, and how that body was compressed. */
+.request-detail-leg {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) 84px minmax(0, 1fr);
   gap: 0 12px;
   align-items: baseline;
 }
 
-.request-detail-transfer-head {
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.02em;
-}
-
-.request-detail-transfer-group {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
-  gap: 0 10px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border-quiet);
-}
-
-.request-detail-transfer-direction {
-  padding-top: 3px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.request-detail-transfer-grid {
-  row-gap: 2px;
-}
-
 .request-detail-leg-name {
-  color: var(--muted);
+  color: color-mix(in srgb, var(--fg) 35%, var(--muted));
   font-size: 12px;
 }
 
 .request-detail-leg-size {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
+  text-align: right;
 }
 
 .request-detail-leg-size em {
@@ -495,20 +493,30 @@
   font-style: normal;
 }
 
-.request-detail-leg-encoding,
-.request-detail-leg-detail {
+.request-detail-leg-compression {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.request-detail-leg-detail {
-  color: color-mix(in srgb, var(--fg) 60%, var(--muted));
+/* The step between the two hops: an arrow and what it cost. */
+.request-detail-hop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 6px 12px;
+  padding-left: 8px;
+  border-left: 1px solid color-mix(in srgb, var(--stat-color) 40%, transparent);
+  min-height: 18px;
 }
 
-/* The rate belongs to the hop it produced, so it sits in that row's own cell
-   rather than in a column of its own between two cards. */
+.request-detail-hop-arrow {
+  color: color-mix(in srgb, var(--stat-color) 70%, var(--muted));
+  font-size: 11px;
+  line-height: 1;
+}
+
 .request-detail-ratio {
-  padding: 2px 8px;
+  padding: 1px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -516,38 +524,29 @@
 }
 
 .request-detail-ratio.is-saved {
-  background: color-mix(in srgb, var(--success) 16%, transparent);
+  background: color-mix(in srgb, var(--success) 18%, transparent);
   color: var(--success);
 }
 
 .request-detail-ratio.is-grown {
-  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
   color: var(--warning);
 }
 
 .request-detail-ratio.is-even,
 .request-detail-ratio.is-unknown {
-  background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
-  color: var(--muted);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: color-mix(in srgb, var(--fg) 30%, var(--muted));
 }
 
 @media (width < 1024px) {
-  /* Below this the five columns cannot hold their content, so each hop becomes
-     its own block and the header row drops. */
-  .request-detail-transfer-head {
-    display: none;
+  .request-detail-transfer {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .request-detail-transfer-grid {
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 2px;
-  }
-
-  .request-detail-leg-encoding,
-  .request-detail-leg-rate,
-  .request-detail-leg-detail {
-    grid-column: 1 / -1;
-    padding-left: 0;
+  .request-detail-leg {
+    grid-template-columns: minmax(88px, auto) 76px minmax(0, 1fr);
+    gap: 0 10px;
   }
 }
 
