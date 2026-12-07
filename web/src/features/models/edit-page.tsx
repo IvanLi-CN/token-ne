@@ -209,8 +209,8 @@ export default function SystemModelEditPage() {
               </div>
             </div>
             <form onSubmit={saveMetadata} className="flex flex-col gap-5 px-5 pb-5">
-              <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-                <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+                <div className="flex w-full max-w-md flex-col gap-2">
                   <span className="text-sm">价格台账</span>
                   <LedgerPicker
                     ledgers={ledgers.data ?? []}
@@ -244,19 +244,21 @@ export default function SystemModelEditPage() {
                 </div>
                 <aside
                   aria-label="绑定状态"
-                  className="flex flex-col gap-3 rounded-xl border border-[var(--border)] p-4"
+                  className="flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-[var(--border)] p-4"
                 >
                   <span className="text-sm">绑定状态</span>
-                  <dl className="grid gap-2 text-xs">
-                    <div className="flex items-baseline justify-between gap-3">
+                  <dl className="grid gap-3 text-xs sm:grid-cols-3">
+                    <div className="flex min-w-0 flex-col gap-1">
                       <dt className="muted">当前台账</dt>
-                      <dd>{boundLedgerId ? (boundName ?? boundLedgerId) : "未绑定"}</dd>
+                      <dd className="truncate">
+                        {boundLedgerId ? (boundName ?? boundLedgerId) : "未绑定"}
+                      </dd>
                     </div>
-                    <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex min-w-0 flex-col gap-1">
                       <dt className="muted">生效时刻</dt>
-                      <dd>{boundLedgerId ? formatTime(boundAt) : "—"}</dd>
+                      <dd className="truncate">{boundLedgerId ? formatTime(boundAt) : "—"}</dd>
                     </div>
-                    <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex min-w-0 flex-col gap-1">
                       <dt className="muted">共享模型</dt>
                       <dd>{affectedModels.length} 个</dd>
                     </div>
