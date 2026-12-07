@@ -1,6 +1,9 @@
 //! Failure settlement and response commit.
 
-use super::{mark_affinity_retry, retry_at, setup::Session, terminal_failure, uncharged_failure};
+use super::{
+    mark_affinity_retry, parse_content_encoding, read_upstream_error, retry_at, setup::Session,
+    terminal_failure, uncharged_failure,
+};
 use crate::{
     config::ErrorClass,
     live::Phase,
@@ -88,6 +91,33 @@ impl<'a> Session<'a> {
             self.opt_out,
             observation,
         ) {
+            // The synthesized response replaces the upstream one, so this is
+            // the last chance to read the upstream body for its structured
+            // error object and for the sizes it transferred: no response body
+            // stream remains afterwards, and the transfer view would otherwise
+            // report 未记录 for a response that was in fact read.
+            //
+            // Reading must not happen on the pass-through branch below: an
+            // opted-out (or rewriting-disabled) retry-exhausted 4xx/5xx keeps
+            // its upstream status and body, and draining it here would turn a
+            // 429 into a 502 or empty a 5xx.
+            if let Some(received) = upstream.as_mut()
+                && let Some(read) = read_upstream_error(
+                    received,
+                    self.config.limits.nonstream_inspect_bytes as usize,
+                )
+                .await
+            {
+                if read.detail.is_some() {
+                    observation.set_upstream_error(read.detail);
+                }
+                observation.facts.response_bytes_upstream = Some(read.wire_bytes);
+                observation.facts.response_bytes_decoded = read.decoded_bytes;
+                observation.facts.response_content_encoding_upstream =
+                    parse_content_encoding(&received.headers)
+                        .ok()
+                        .map(|encoding| encoding.as_str().to_owned());
+            }
             return AfterFailure::Respond(response);
         }
         AfterFailure::Commit

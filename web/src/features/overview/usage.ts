@@ -57,14 +57,22 @@ export function requireRows<T>(result: { data: T[] }) {
 
 export const displayNumber = (value: number | null | undefined) =>
   value == null ? "—" : value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
-export const displayMoney = (value: number | null | undefined) =>
+
+export const displayMoney = (
+  value: number | null | undefined,
+  /** Fixed decimals; omitted keeps the legacy variable precision. */
+  digits?: number,
+) =>
   value == null
     ? "—"
     : value.toLocaleString("zh-CN", {
         style: "currency",
         currency: "USD",
-        maximumFractionDigits: 6,
+        ...(digits == null
+          ? { maximumFractionDigits: 6 }
+          : { minimumFractionDigits: digits, maximumFractionDigits: digits }),
       });
+
 export const displayMs = (value: number | null | undefined) =>
   value == null ? "—" : `${displayNumber(value)} ms`;
 export const displayTime = (value: string | null | undefined, timeZone?: string) =>

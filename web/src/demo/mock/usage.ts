@@ -1,5 +1,6 @@
 import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
-import type { RequestSummary } from "../../features/requests/api";
+import type { RequestDetail, RequestSummary } from "../../features/requests/api";
+import { REAL, realUsd } from "./real-sample";
 import { fixtureId } from "./state";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
@@ -229,48 +230,110 @@ export function sources(rows: RequestSummary[]): UsageSource[] {
   return [...groups.values()].sort((left, right) => right.requests - left.requests);
 }
 
-export function requestDetail(row: RequestSummary) {
+/**
+ * The demo's success sample mirrors one real production request (see REAL in
+ * fixtures.ts): 197k prompt tokens of which 196k are cache hits, 587 output
+ * tokens, 11.8 s wall clock. Nothing here is rounded to a demo-friendly number.
+ */
+const DEMO_TOKENS = { input: REAL.input, cached: REAL.cached, output: REAL.output } as const;
+const DEMO_TIMING = {
+  ttfb: REAL.attemptTtfb,
+  ttft: REAL.ttft,
+  attempt: REAL.attempt,
+  total: REAL.duration,
+} as const;
+
+const DEMO_COST_PARTS = {
+  inputText: realUsd(REAL.textInput, REAL.rateInput),
+  cached: realUsd(REAL.cached, REAL.rateCached),
+  output: realUsd(REAL.output - REAL.reasoning, REAL.rateOutput),
+  reasoning: realUsd(REAL.reasoning, REAL.rateOutput),
+} as const;
+
+/** Sum of the billed parts, so the total can never disagree with them. */
+const DEMO_COST_TOTAL: number = Number(
+  Object.values(DEMO_COST_PARTS)
+    .reduce((acc, part) => acc + Number(part), 0)
+    .toFixed(6),
+);
+
+export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
   const compressed = succeeded && row.upstream_id === fixtureId("upstream", 0);
   return {
     ...row,
-    input_tokens: succeeded ? 256 : null,
-    cached_input_tokens: succeeded ? 176 : null,
-    output_tokens: succeeded ? 416 : null,
-    reasoning_tokens: null,
-    attempt_ttfb_ms: succeeded ? 85 : null,
-    attempt_duration_ms: succeeded ? 648 : null,
-    upstream_ttfb_ms: succeeded ? 85 : null,
-    upstream_duration_ms: succeeded ? 648 : null,
-    request_bytes: succeeded ? 2_048 : 512,
-    response_bytes: succeeded ? 38_400 : 640,
-    request_bytes_downstream: succeeded ? 2_048 : 512,
-    request_bytes_decoded: compressed ? 6_144 : succeeded ? 2_048 : 512,
-    request_bytes_upstream: succeeded ? 2_048 : 512,
-    request_content_encoding_downstream: compressed ? "gzip" : "identity",
-    request_content_encoding_upstream: compressed ? "gzip" : "identity",
-    request_compression_algorithm: compressed ? "gzip" : "identity",
-    request_compression_mode: compressed ? "passthrough" : "identity",
-    request_compression_level: null,
+    input_tokens: succeeded ? DEMO_TOKENS.input : null,
+    // Cached input is part of input, so the text share is the remainder.
+    text_input_tokens: succeeded ? REAL.textInput : null,
+    cached_input_tokens: succeeded ? DEMO_TOKENS.cached : null,
+    output_tokens: succeeded ? DEMO_TOKENS.output : null,
+    text_output_tokens: succeeded ? DEMO_TOKENS.output - REAL.reasoning : null,
+    reasoning_tokens: succeeded ? REAL.reasoning : null,
+    // The attempt starts after the request enters the gateway, so it can never
+    // outlast the request itself. The request also ends at the last byte.
+    attempt_ttfb_ms: succeeded ? DEMO_TIMING.ttfb : null,
+    attempt_duration_ms: succeeded ? DEMO_TIMING.attempt : null,
+    upstream_ttfb_ms: succeeded ? DEMO_TIMING.ttfb : null,
+    upstream_duration_ms: succeeded ? DEMO_TIMING.attempt : null,
+    ttft_ms: succeeded ? DEMO_TIMING.ttft : null,
+    // A failed or limited row still carries the wall clock, tokens and cost its
+    // own list row shows; nulling them made the drawer report a recorded
+    // duration as 未记录 for the only failed fixture.
+    duration_ms: succeeded ? DEMO_TIMING.total : (row.duration_ms ?? null),
+    total_tokens: succeeded ? DEMO_TOKENS.input + DEMO_TOKENS.output : (row.total_tokens ?? null),
+    cost_usd: succeeded ? DEMO_COST_TOTAL : (row.cost_usd ?? null),
+    request_bytes: succeeded ? REAL.requestBytes : 512,
+    response_bytes: succeeded ? REAL.responseBytes : 640,
+    request_bytes_downstream: succeeded ? REAL.requestBytes : 512,
+    request_bytes_decoded: succeeded ? REAL.requestBytes : 512,
+    // Recompressed requests really shrink on the wire: production averages
+    // 935 KB decoded to 275 KB at zstd/recompressed, so the demo must not show
+    // a compression mode beside unchanged bytes.
+    request_bytes_upstream: succeeded
+      ? compressed
+        ? Math.round(REAL.requestBytes * 0.294)
+        : REAL.requestBytes
+      : 512,
+    request_content_encoding_downstream: "identity",
+    // The upstream leg is encoded with whatever the compression algorithm did;
+    // claiming identity beside a zstd algorithm described two different bodies.
+    request_content_encoding_upstream: compressed ? "zstd" : "identity",
+    request_compression_algorithm: compressed ? "zstd" : "identity",
+    request_compression_mode: compressed ? "recompressed" : "identity",
+    request_compression_level: compressed ? "best" : null,
     request_body_rewritten: false,
-    response_bytes_upstream: succeeded ? 38_400 : 640,
-    response_bytes_decoded: compressed ? 91_520 : succeeded ? 38_400 : 640,
-    response_bytes_downstream: succeeded ? 38_400 : 640,
-    response_content_encoding_upstream: compressed ? "gzip" : "identity",
-    response_content_encoding_downstream: compressed ? "gzip" : "identity",
-    response_compression_mode: compressed ? "passthrough" : "identity",
-    status_rewritten_from: row.http_status === 200 ? 429 : null,
-    error_class: succeeded ? null : "upstream_http_error",
-    error_code: succeeded ? null : "upstream_rate_limited",
-    error_message: succeeded ? null : "upstream returned an error status",
-    upstream_error_code: succeeded
-      ? null
-      : row.http_status === 429
-        ? "rate_limit_exceeded"
-        : "gateway_concurrency_limit",
-    upstream_error_type: succeeded ? null : "rate_limit_error",
-    upstream_error_message: succeeded
-      ? null
-      : "Concurrency limit exceeded for user, please retry later",
+    response_bytes_upstream: succeeded ? REAL.responseBytes : 640,
+    response_bytes_decoded: succeeded ? REAL.responseBytes : 640,
+    response_bytes_downstream: succeeded ? REAL.responseBytes : 640,
+    // Production responses leave the upstream almost always identity (98k of
+    // 98k rows in a 7-day window), so the demo shows the same shape.
+    response_content_encoding_upstream: "identity",
+    response_content_encoding_downstream: "identity",
+    response_compression_mode: "identity",
+    // The fixtures already carry the failure chain; keep it instead of
+    // re-deriving it from the downstream status.
+    status_rewritten_from: row.status_rewritten_from ?? null,
+    rewritten_code: row.rewritten_code ?? null,
+    reasoning_effort: row.reasoning_effort ?? null,
+    error_class: row.error_class ?? (succeeded ? null : "upstream_http_error"),
+    error_code: row.error_code ?? (succeeded ? null : "upstream_http_error"),
+    error_message: row.error_message ?? (succeeded ? null : "upstream returned an error status"),
+    upstream_error_code: row.upstream_error_code ?? null,
+    upstream_error_type: row.upstream_error_type ?? null,
+    upstream_error_message: row.upstream_error_message ?? null,
+    cost_parts: succeeded
+      ? {
+          input_text: { tokens: REAL.textInput, usd: DEMO_COST_PARTS.inputText },
+          cached_input: { tokens: DEMO_TOKENS.cached, usd: DEMO_COST_PARTS.cached },
+          cache_write: { tokens: 0, usd: "0.000000" },
+          output_text: { tokens: DEMO_TOKENS.output - REAL.reasoning, usd: DEMO_COST_PARTS.output },
+          reasoning: { tokens: REAL.reasoning, usd: DEMO_COST_PARTS.reasoning },
+          audio_input: { tokens: 0, usd: "0.000000" },
+          audio_output: { tokens: 0, usd: "0.000000" },
+          image_input: { tokens: 0, usd: "0.000000" },
+          cached_image_input: { tokens: 0, usd: "0.000000" },
+          image_output: { tokens: 0, usd: "0.000000" },
+        }
+      : null,
   };
 }

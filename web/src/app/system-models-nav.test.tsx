@@ -182,7 +182,7 @@ describe("model navigation", () => {
     await screen.findByRole("heading", { name: "新增代理订阅" });
     await waitFor(() => expect(subscriptionLink.getAttribute("aria-current")).toBe("location"));
     fireEvent.click(screen.getByRole("button", { name: "打开导航菜单" }));
-    const drawer = await screen.findByRole("dialog", { name: "token-ne" });
+    const drawer = await screen.findByRole("dialog", { name: "导航" });
     expect(within(drawer).getByRole("link", { name: "订阅" }).getAttribute("aria-current")).toBe(
       "location",
     );

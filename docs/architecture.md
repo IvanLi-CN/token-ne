@@ -14,6 +14,8 @@
 ## 命名约定
 
 - 项目与仓库：`token-ne`。当前 Orca worktree 分支名 `IvanLi-CN/cutlassfish` 是工具生成的工作分支，不是产品名或远程仓库名。
+- 展示名：`Token ne`（英文）。界面只显示标记，不显示名称；名称只用于浏览器标签标题等非品牌面。React 界面文案从 `web/src/app/brand.ts` 的 `PRODUCT_NAME` 读取，预渲染的 `<title>` 由构建期字面量给出（`web/index.html` 与 `web/vite.config.ts`）。中文名 `Token 呢` 只用于仓库与文档；界面上出现的 `Token 呢` 字样属于具体页面文案（如请求明细的比例说明），与产品名无关。
+- 以下代码与部署标识仍用 `token-ne` / `token_ne_`，不随展示名变化。
 - 远程仓库：`github.com:IvanLi-CN/token-ne.git`。
 - 指标前缀：`token_ne_`。
 - 镜像、容器、Caddy ID：`token-ne-*`。
@@ -97,7 +99,7 @@ Internet
 - 可选 `CADDY_TLS_MODE=auto` 时，Caddy 额外监听 443 并由 Go 生成自动 HTTPS 配置；该模式需要额外的 Compose 端口映射。
 - `api` 的 8080 只在 Compose 网络内；9090 通过 `127.0.0.1:${METRICS_PORT:-9090}` 映射给外部 Prometheus，不经过 Caddy。若 Prometheus 在另一台主机，改为绑定受控私网/VPN 地址。
 - `postgres` 不发布端口。
-- 核心容器不发布端口，只加入 Docker 用户网络；Caddy 通过容器 DNS 名访问。容器名中的版本会做 DNS 安全化处理（非字母数字替换为 `-`），例如版本 `0.0.5` 实例名为 `token-ne-core-0-0-5-<deployment>-1`。启用出站代理的部署，核心额外加入 `egress` 网络，并通过 `socks5h://xray:<port>` 访问 Xray；未启用该能力时核心不加入该网络。
+- 核心容器不发布端口，只加入 Docker 用户网络；Caddy 通过容器 DNS 名访问。容器名中的版本会做 DNS 安全化处理（非字母数字替换为 `-`），例如版本 `X.Y.Z` 实例名为 `token-ne-core-X-Y-Z-<deployment>-1`。启用出站代理的部署，核心额外加入 `egress` 网络，并通过 `socks5h://xray:<port>` 访问 Xray；未启用该能力时核心不加入该网络。
 - Compose 不声明 core service；控制面以自身发布产品版本登记相同版本的 core，并通过 Docker API 创建精确版本或 digest 的实例。新实例完成配置确认前 Caddy 不会将流量发给它。
 - 每个核心实例挂载独立状态目录：加密配置缓存和核心私有 usage spool 都在该目录；控制面不挂载该目录用于读取或重放，只通过 heartbeat/status 观察 spool 摘要。
 - 网络基础为 `edge`（Caddy HTTP、API、核心）、`core-control`（API、核心）、`data`（API、PostgreSQL、socket-proxy）；默认在同一 Compose 文件中声明 `egress`（Xray、核心、API）。不需要出站代理时按 `ops/README.md` 的清单删除 `xray` 服务、`egress` 网络、`api` 的 `depends_on.xray`/`XRAY_*`/`EGRESS_PROBE_URL` 与 `egress` 成员，并把 `CORE_NETWORKS` 改回两网。Caddy 管理面走 API 与 Caddy 共享的 Unix socket，不在任何网络上；核心不加入 `data`，因此无法触达 Caddy 管理面、Docker socket 或数据库；Xray API 与 core 同在 `egress`，是可显式接受的暴露面。

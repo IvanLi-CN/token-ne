@@ -61,8 +61,10 @@
 ### REQ-PVR-007
 
 - Web UI MUST 提供稳定的运行时版本查看位点，并 MUST 使用控制面运行时值作为展示真相。
-- Inputs: `GET /api/version`。
-- Outputs: 页脚或设置页显示 canonical version 与 short commit；core 实例版本继续独立展示。
+- 同一位点 MUST 列出全部 **Active version**（至少一个实例持有正权重）；滚动升级期间有多个活跃版本时 MUST 全部显示，MUST NOT 只显示其中一个。活跃判定 MUST 以权重为准，MUST NOT 引入实例生命周期状态判断；零权重实例（含已排水、已清理）MUST NOT 计入。
+- 该位点 MUST 在前台标签页内于 60 秒内反映控制面版本变化、于 20 秒内反映活跃 core 版本变化；页面长时间停留后 MUST NOT 继续显示已被替换的版本。
+- Inputs: `GET /api/version`、`GET /api/cores`。
+- Outputs: 页脚或设置页以 `API:` 与 `Core:` 两个并列字段分别显示 canonical version 与 short commit、以及活跃 core 版本集合；core 实例明细继续在 Cores 页与实时页运行态展示。
 
 ### REQ-PVR-008
 
@@ -130,9 +132,9 @@
 
 ### VER-PVR-007
 
-- Method: Web 组件测试与浏览器检查。
+- Method: Web 组件测试（fake timer 断言 60 秒 / 20 秒轮询间隔）与浏览器检查（前台标签页 Network 面板观察 `/api/version` 约 60 秒、`/api/cores` 约 20 秒重复请求，标签页隐藏时停止）。
 - covers: `REQ-PVR-007`
-- Pass condition: UI 显示 API 运行时版本；不会读取旧的 package manifest 版本。
+- Pass condition: UI 显示 API 运行时版本；不会读取旧的 package manifest 版本；两个活跃 core 版本同时出现，零权重与已清理实例不出现；前台停留超过 60 秒后控制面版本、超过 20 秒后活跃 core 版本会重新读取。
 
 ### VER-PVR-008
 
@@ -166,7 +168,10 @@
 
 ## Visual Evidence
 
-- None
+- `./assets/footer-versions-desktop.png`：页脚在 1440px 视口下显示 `API: 0.0.0-demo · demo-sc` 与 `Core: 1.3.0、1.2.0`。
+- `./assets/footer-versions-mobile.png`：390px 下两字段整体换行，不拆散单个字段。
+- `./assets/footer-versions-narrow.png`：320px 下同样保持两个完整字段。
+- `./assets/overview-without-core-card.png`：总览只剩活动概览、用量分布、最近请求三张卡。
 
 ## References
 

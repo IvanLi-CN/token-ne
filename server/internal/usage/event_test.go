@@ -182,3 +182,99 @@ func TestDecodeUpstreamErrorDetail(t *testing.T) {
 		t.Fatalf("success with upstream detail must be rejected: %#v", p)
 	}
 }
+
+func TestDecodeRewrittenCode(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	decode := func(mutate func(map[string]any)) (Batch, *Problem) {
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(eventFixture), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		event := envelope["payload"].(map[string]any)["events"].([]any)[0].(map[string]any)
+		mutate(event)
+		body, _ := json.Marshal(envelope)
+		return Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	}
+	batch, p := decode(func(e map[string]any) {
+		e["outcome"] = "upstream_error"
+		e["error_class"] = "upstream_http_error"
+		e["http_status"] = 503
+		e["status_rewritten_from"] = 429
+		e["rewritten_code"] = "upstream_rate_limited"
+	})
+	if p != nil {
+		t.Fatalf("valid rewritten code rejected: %#v", p)
+	}
+	if got := batch.Events[0].RewrittenCode; got == nil || *got != "upstream_rate_limited" {
+		t.Fatalf("rewritten code not decoded: %#v", batch.Events[0].RewrittenCode)
+	}
+	_, p = decode(func(e map[string]any) {
+		e["rewritten_code"] = strings.Repeat("c", 129)
+	})
+	if p == nil || p.Status != 422 || p.Path != "events[0].rewritten_code" {
+		t.Fatalf("overlong rewritten code path: %#v", p)
+	}
+	_, p = decode(func(e map[string]any) {
+		e["rewritten_code"] = "upstream_rate_limited"
+	})
+	if p == nil || p.Status != 422 || p.Path != "events[0].rewritten_code" {
+		t.Fatalf("success with rewritten code must be rejected: %#v", p)
+	}
+}
+
+func TestDecodeRejectsStatusRewriteForLocalFailure(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(eventFixture), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	event := envelope["payload"].(map[string]any)["events"].([]any)[0].(map[string]any)
+	event["outcome"] = "local_error"
+	event["attempt_count"] = 0
+	event["http_status"] = 503
+	event["status_rewritten_from"] = 500
+	event["error_class"] = "local_validation_error"
+	body, _ := json.Marshal(envelope)
+	_, p := Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	if p == nil || p.Status != 422 || p.Path != "events[0].status_rewritten_from" {
+		t.Fatalf("local failure must not claim an upstream status: %#v", p)
+	}
+}
+
+func TestDecodeReasoningEffort(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	decode := func(mutate func(map[string]any)) (Batch, *Problem) {
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(eventFixture), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		event := envelope["payload"].(map[string]any)["events"].([]any)[0].(map[string]any)
+		mutate(event)
+		body, _ := json.Marshal(envelope)
+		return Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	}
+	batch, p := decode(func(e map[string]any) {
+		e["reasoning_effort"] = "high"
+	})
+	if p != nil {
+		t.Fatalf("valid reasoning effort rejected: %#v", p)
+	}
+	if got := batch.Events[0].ReasoningEffort; got == nil || *got != "high" {
+		t.Fatalf("reasoning effort not decoded: %#v", batch.Events[0].ReasoningEffort)
+	}
+	_, p = decode(func(e map[string]any) {
+		e["reasoning_effort"] = strings.Repeat("e", 65)
+	})
+	if p == nil || p.Status != 422 || p.Path != "events[0].reasoning_effort" {
+		t.Fatalf("overlong reasoning effort path: %#v", p)
+	}
+	batch, p = decode(func(e map[string]any) {
+		e["reasoning_effort"] = ""
+	})
+	if p != nil {
+		t.Fatalf("empty reasoning effort must be accepted: %#v", p)
+	}
+	if got := batch.Events[0].ReasoningEffort; got == nil || *got != "" {
+		t.Fatalf("empty reasoning effort must round-trip as empty: %#v", batch.Events[0].ReasoningEffort)
+	}
+}

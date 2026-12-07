@@ -387,9 +387,6 @@ th {
     padding: 10px 16px;
     gap: 8px;
   }
-  .brand-name {
-    font-size: 17px;
-  }
   .command-open kbd,
   .theme-control-label {
     display: none;
@@ -496,18 +493,12 @@ th {
     min-height: 40px;
   }
 }
-@media (max-width: 600px) {
-  .brand-name {
-    display: none;
-  }
-}
 @media (max-width: 359px) {
   .command-brand {
     display: none;
   }
 }
 @media (max-width: 479px) {
-  .brand-name,
   .command-open > span:nth-child(2) {
     display: none;
   }
