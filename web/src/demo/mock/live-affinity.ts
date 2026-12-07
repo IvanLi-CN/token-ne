@@ -23,8 +23,12 @@ export function demoConversationAffinity(
     ...new Set(rows.map((row) => row.resolved_model ?? row.requested_model ?? "—")),
   ].sort();
   const upstreams = state.upstreams.filter((upstream) => upstream.enabled);
+  // Same phase as the drawer: rotating on the variant's own modulus would tie
+  // each upstream to one variant class and leave half of them with no bindings.
   const target =
-    upstreams.length > 0 ? upstreams[(Math.max(suffix, 1) - 1) % upstreams.length] : undefined;
+    upstreams.length > 0
+      ? upstreams[(Math.max(suffix, 1) + Math.floor(suffix / 4)) % upstreams.length]
+      : undefined;
   const fallback = variant === 1 || variant === 3 ? undefined : target;
   const bound = new Map<
     string,

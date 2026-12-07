@@ -27,11 +27,17 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  /* The detail pages carry their sections as links rather than tab buttons. */
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 .live-view-tab:hover {
   color: var(--fg);
 }
-.live-view-tab[aria-selected="true"] {
+.live-view-tab[aria-selected="true"],
+.live-view-tab[aria-current="page"],
+.live-view-tab[aria-current="true"] {
   color: var(--fg);
   background: var(--surface-raised);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 8%, transparent);

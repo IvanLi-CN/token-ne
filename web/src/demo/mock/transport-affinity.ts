@@ -90,7 +90,10 @@ function defaultAffinityDetail(state: DemoState, path: string): DemoAffinityDeta
   // binding yet reads as epoch 0 with no fallback and no bindings rather than
   // as a missing resource.
   if (variant === 3) return { ...identity, epoch: 0, fallback: null, bindings: [] };
-  const target = upstreams[(Math.max(suffix, 1) - 1) % upstreams.length];
+  // Rotate the upstream on a different phase than the variant, which follows
+  // `suffix % 4`: a parity-based pick left one upstream with only the variants
+  // that bind a single model, so its detail page read as empty.
+  const target = upstreams[(Math.max(suffix, 1) + Math.floor(suffix / 4)) % upstreams.length];
   const epoch = 3 + (suffix % 5);
   if (variant === 0) {
     return {
