@@ -78,8 +78,21 @@ alter table price_timelines alter column ledger_id set not null;
 
 -- The compatibility cache keeps its model and upstream keys but no longer
 -- chains into the model-keyed revision identity.
-alter table model_prices
-  drop constraint if exists model_prices_price_revision_id_model_id_scope_upstream_id_fkey;
+do $$
+declare c text;
+begin
+  for c in
+    select conname from pg_constraint
+    where conrelid = 'model_prices'::regclass and contype = 'f'
+      and confrelid = 'price_revisions'::regclass
+  loop
+    execute format('alter table model_prices drop constraint %I', c);
+  end loop;
+end $$;
+
+-- The models compatibility FK is one of the objects that depend on the
+-- model-keyed revision identity, so it must go first.
+alter table models drop constraint if exists models_billing_revision_scope;
 
 alter table price_revisions
   drop constraint if exists price_revisions_id_model_id_scope_key,
@@ -124,8 +137,6 @@ alter table models
 drop trigger if exists models_fill_billing_revision on models;
 drop function if exists fill_models_billing_revision();
 alter table models alter column billing_revision_id drop not null;
-
-alter table models drop constraint if exists models_billing_revision_scope;
 
 alter table models
   add constraint models_billing_revision_scope
