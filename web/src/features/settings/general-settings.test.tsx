@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe("general settings", () => {
-  it("searches regions and saves the chosen business timezone", async () => {
+  it("opens the panel, searches regions and saves the chosen business timezone", async () => {
     let saved: unknown;
     vi.stubGlobal(
       "fetch",
@@ -36,62 +36,38 @@ describe("general settings", () => {
         );
       }),
     );
-    const { container } = render(
+    render(
       <AppProviders client={createQueryClient()}>
         <GeneralSettingsCard />
       </AppProviders>,
     );
-    await screen.findByDisplayValue("Europe/Berlin");
+    const picker = await screen.findByRole("combobox", { name: "业务时区" });
+    expect(picker.textContent).toBe("Europe/Berlin");
     expect(screen.getByText("环境变量")).toBeTruthy();
     expect(screen.getByLabelText("业务时区")).toBeTruthy();
-    const picker = screen.getByRole("combobox", { name: "业务时区" });
 
-    // Opening keeps the current value in the field and selects it, so typing
-    // replaces it the way a native combobox does.
+    // 触发器只显示当前值；搜索框在弹层里，打开时列出完整集合。
     fireEvent.click(picker);
-    expect((picker as HTMLInputElement).value).toBe("Europe/Berlin");
-    expect((picker as HTMLInputElement).selectionStart).toBe(0);
-    expect((picker as HTMLInputElement).selectionEnd).toBe("Europe/Berlin".length);
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("option", { name: /Europe\/Berlin/, selected: true })).toBeTruthy();
+    expect(screen.getByLabelText("搜索时区")).toBeTruthy();
 
-    // Arrow keys move the virtual focus through the open list.
-    const beforeArrow = picker.getAttribute("aria-activedescendant");
-    fireEvent.keyDown(picker, { key: "ArrowDown" });
-    const afterArrow = picker.getAttribute("aria-activedescendant");
-    expect(afterArrow).not.toBe(beforeArrow);
-    expect(document.getElementById(afterArrow as string)?.getAttribute("role")).toBe("option");
-
-    // Typing replaces the selected value and filters the list.
-    fireEvent.change(picker, { target: { value: "Asia/Shang" } });
+    // 面板内搜索过滤列表，选中后回写触发器。
+    const search = screen.getByLabelText("搜索时区");
+    fireEvent.change(search, { target: { value: "Asia/Shang" } });
     expect(screen.getAllByRole("option")).toHaveLength(1);
-    fireEvent.keyDown(picker, { key: "ArrowDown" });
-    fireEvent.keyDown(picker, { key: "Enter" });
-    expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
+    fireEvent.click(screen.getByRole("option", { name: /Asia\/Shanghai/ }));
+    expect(picker.textContent).toBe("Asia/Shanghai");
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
 
-    // Reopening shows the saved value again and drops the previous filter.
+    // 重新打开：上次的搜索被丢掉，列表回到完整集合，当前值仍选中。
     fireEvent.click(picker);
-    expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
+    expect(picker.textContent).toBe("Asia/Shanghai");
     expect(screen.getByRole("option", { name: /Asia\/Shanghai/, selected: true })).toBeTruthy();
-
-    // Closing with the chevron drops the typed filter.
-    fireEvent.change(picker, { target: { value: "Asia" } });
-    // The open popover marks the trigger button aria-hidden, so query the DOM.
-    const chevron = container.querySelector(".search-select-chevron");
-    if (!(chevron instanceof HTMLButtonElement)) throw new Error("chevron missing");
-    fireEvent.pointerDown(chevron, { pointerId: 1, pointerType: "mouse", button: 0 });
-    fireEvent.pointerUp(chevron, { pointerId: 1, pointerType: "mouse", button: 0 });
-    expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
-    expect(picker.getAttribute("aria-expanded")).toBe("false");
-
-    // Typing into a focused but closed field keeps the character, and Escape
-    // then closes and restores the committed value.
-    fireEvent.focusIn(picker);
-    fireEvent.change(picker, { target: { value: "Asia" } });
-    expect((picker as HTMLInputElement).value).toBe("Asia");
-    fireEvent.keyDown(picker, { key: "Escape" });
-    expect((picker as HTMLInputElement).value).toBe("Asia/Shanghai");
-    expect(picker.getAttribute("aria-expanded")).toBe("false");
+    expect((screen.getByLabelText("搜索时区") as HTMLInputElement).value).toBe("");
+    fireEvent.keyDown(screen.getByLabelText("搜索时区"), { key: "Escape" });
     expect(screen.queryByRole("listbox")).toBeNull();
+    expect(picker.textContent).toBe("Asia/Shanghai");
     fireEvent.click(screen.getByRole("button", { name: "保存业务时区" }));
 
     await waitFor(() => expect(saved).toEqual({ timezone: "Asia/Shanghai" }));
@@ -117,30 +93,9 @@ describe("general settings", () => {
         <GeneralSettingsCard />
       </AppProviders>,
     );
-    expect(await screen.findByDisplayValue("US/Pacific")).toBeTruthy();
-  });
-
-  it("scrolls the list to the current value when it opens", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((url: string) =>
-        url === "/api/settings/general"
-          ? Promise.resolve(
-              response({
-                timezone: "Europe/Berlin",
-                effective_source: { timezone: "environment" },
-              }),
-            )
-          : Promise.resolve(response({}, 404)),
-      ),
-    );
-    render(
-      <AppProviders client={createQueryClient()}>
-        <GeneralSettingsCard />
-      </AppProviders>,
-    );
-    fireEvent.click(await screen.findByRole("combobox", { name: "业务时区" }));
-    const list = await screen.findByRole("listbox");
-    await waitFor(() => expect(list.scrollTop).toBeGreaterThan(0));
+    // 触发器只显示当前值；搜索框在弹层里，选项来自面板而非触发器本体。
+    const picker = await screen.findByRole("combobox", { name: "业务时区" });
+    expect(picker.textContent).toBe("US/Pacific");
+    expect(picker.tagName).toBe("BUTTON");
   });
 });

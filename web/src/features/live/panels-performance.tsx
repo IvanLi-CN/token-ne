@@ -290,7 +290,7 @@ export function ConversationCard({
                   variant="secondary"
                   ghost
                   icon
-                  className="conversation-more-button"
+                  className="button-compact"
                   aria-label="更多会话操作"
                   title="更多会话操作"
                 >

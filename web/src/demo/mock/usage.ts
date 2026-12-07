@@ -1,7 +1,7 @@
 import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
 import type { RequestDetail, RequestSummary } from "../../features/requests/api";
+import { transportOf } from "./fixture-kit";
 import { REAL, realUsd } from "./real-sample";
-import { fixtureId } from "./state";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
 export type DemoInterval = keyof typeof intervalMs;
@@ -18,6 +18,7 @@ interface Totals {
   text_input_tokens: number;
   cached_input_tokens: number;
   cached_input_tokens_paired: number;
+  input_tokens_paired: number;
   cache_write_tokens: number;
   audio_input_tokens: number;
   output_tokens: number;
@@ -27,20 +28,41 @@ interface Totals {
 }
 
 /**
- * The fixture rows carry only a total, so the split is a deterministic shape
- * (60% input of which half is cached, 40% output) rather than a real measurement.
+ * The row's own token dimensions when the event recorded them; otherwise a
+ * deterministic shape (60% input of which half is cached, 40% output) so a
+ * window built only from totals still reads as data rather than zeros.
+ *
+ * `input_tokens` is inclusive: the cached and written tokens are its details,
+ * so the text dimension is what is left after both, matching ADR 0019 and the
+ * importer. `paired` marks a row that recorded both counters, the only rows the
+ * cache rate may divide (REQ-RTC-009).
  */
 function tokenSplit(row: RequestSummary) {
-  const total = row.total_tokens ?? 0;
-  const input = Math.round(total * 0.6);
-  const cached = Math.round(input * 0.5);
+  if (row.input_tokens == null) {
+    const total = row.total_tokens ?? 0;
+    const input = Math.round(total * 0.6);
+    const cached = Math.round(input * 0.5);
+    return {
+      input,
+      textInput: input - cached,
+      cached,
+      cacheWrite: 0,
+      output: total - input,
+      // A row that never recorded a counter is not a pair: it stays out of the
+      // cache-rate numerator and denominator alike.
+      paired: false,
+    };
+  }
+  const input = row.input_tokens;
+  const cached = row.cached_input_tokens ?? null;
+  const cacheWrite = row.cache_write_tokens ?? 0;
   return {
     input,
-    // `input` is inclusive: the text dimension is what is left after the
-    // cached part, matching ADR 0019 and the importer.
-    textInput: input - cached,
-    cached,
-    output: total - input,
+    textInput: Math.max(0, input - (cached ?? 0) - cacheWrite),
+    cached: cached ?? 0,
+    cacheWrite,
+    output: row.output_tokens ?? Math.max(0, (row.total_tokens ?? input) - input),
+    paired: cached != null,
   };
 }
 
@@ -57,6 +79,7 @@ function emptyTotals(): Totals {
     text_input_tokens: 0,
     cached_input_tokens: 0,
     cached_input_tokens_paired: 0,
+    input_tokens_paired: 0,
     cache_write_tokens: 0,
     audio_input_tokens: 0,
     output_tokens: 0,
@@ -70,6 +93,8 @@ function addRow(sum: Totals, row: RequestSummary): Totals {
   const split = tokenSplit(row);
   const succeeded = row.outcome === "success";
   const known = row.cost_usd != null;
+  // 缓存占比成对：只有两个计数同时已知的行才计入分子与分母。
+  const paired = split.paired;
   return {
     requests: sum.requests + 1,
     total_tokens: sum.total_tokens + (row.total_tokens ?? 0),
@@ -81,13 +106,15 @@ function addRow(sum: Totals, row: RequestSummary): Totals {
     input_tokens: sum.input_tokens + split.input,
     text_input_tokens: sum.text_input_tokens + split.textInput,
     cached_input_tokens: sum.cached_input_tokens + split.cached,
-    cached_input_tokens_paired: sum.cached_input_tokens_paired + split.cached,
-    cache_write_tokens: sum.cache_write_tokens,
+    cached_input_tokens_paired: sum.cached_input_tokens_paired + (paired ? split.cached : 0),
+    input_tokens_paired: sum.input_tokens_paired + (paired ? split.input : 0),
+    cache_write_tokens: sum.cache_write_tokens + split.cacheWrite,
     audio_input_tokens: sum.audio_input_tokens,
     output_tokens: sum.output_tokens + split.output,
-    // The fixture shape carries no reasoning, so text output is the whole output.
-    text_output_tokens: sum.text_output_tokens + split.output,
-    reasoning_tokens: sum.reasoning_tokens,
+    // 推理 token 计在 output 内，文本输出是扣掉推理后的部分。
+    text_output_tokens:
+      sum.text_output_tokens + Math.max(0, split.output - (row.reasoning_tokens ?? 0)),
+    reasoning_tokens: sum.reasoning_tokens + (row.reasoning_tokens ?? 0),
     audio_output_tokens: sum.audio_output_tokens,
   };
 }
@@ -259,7 +286,6 @@ const DEMO_COST_TOTAL: number = Number(
 
 export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
-  const compressed = succeeded && row.upstream_id === fixtureId("upstream", 0);
   return {
     ...row,
     input_tokens: succeeded ? DEMO_TOKENS.input : null,
@@ -284,32 +310,8 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     cost_usd: succeeded ? DEMO_COST_TOTAL : (row.cost_usd ?? null),
     request_bytes: succeeded ? REAL.requestBytes : 512,
     response_bytes: succeeded ? REAL.responseBytes : 640,
-    request_bytes_downstream: succeeded ? REAL.requestBytes : 512,
-    request_bytes_decoded: succeeded ? REAL.requestBytes : 512,
-    // Recompressed requests really shrink on the wire: production averages
-    // 935 KB decoded to 275 KB at zstd/recompressed, so the demo must not show
-    // a compression mode beside unchanged bytes.
-    request_bytes_upstream: succeeded
-      ? compressed
-        ? Math.round(REAL.requestBytes * 0.294)
-        : REAL.requestBytes
-      : 512,
-    request_content_encoding_downstream: "identity",
-    // The upstream leg is encoded with whatever the compression algorithm did;
-    // claiming identity beside a zstd algorithm described two different bodies.
-    request_content_encoding_upstream: compressed ? "zstd" : "identity",
-    request_compression_algorithm: compressed ? "zstd" : "identity",
-    request_compression_mode: compressed ? "recompressed" : "identity",
-    request_compression_level: compressed ? "best" : null,
-    request_body_rewritten: false,
-    response_bytes_upstream: succeeded ? REAL.responseBytes : 640,
-    response_bytes_decoded: succeeded ? REAL.responseBytes : 640,
-    response_bytes_downstream: succeeded ? REAL.responseBytes : 640,
-    // Production responses leave the upstream almost always identity (98k of
-    // 98k rows in a 7-day window), so the demo shows the same shape.
-    response_content_encoding_upstream: "identity",
-    response_content_encoding_downstream: "identity",
-    response_compression_mode: "identity",
+    // 列表行与抽屉同口径：行上已带回传输事实时以它为准。
+    ...transportOf(row),
     // The fixtures already carry the failure chain; keep it instead of
     // re-deriving it from the downstream status.
     status_rewritten_from: row.status_rewritten_from ?? null,

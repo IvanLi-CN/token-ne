@@ -471,8 +471,12 @@ button.live-upstream-card:hover {
   border-bottom: 1px solid var(--border-quiet);
   padding-bottom: 14px;
 }
-.live-filter-bar .input {
-  min-width: 140px;
+/* 六个筛选字段等宽：输入框的固有宽度、下拉按钮的内容宽度都不能决定布局。
+   右侧的按钮与「列」保持内容宽度。 */
+.live-filter-bar label,
+.live-filter-bar > .grid {
+  flex: 1 1 10rem;
+  min-width: 10rem;
 }
 .live-record-trend {
   display: flex;

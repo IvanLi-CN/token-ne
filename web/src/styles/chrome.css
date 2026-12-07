@@ -71,7 +71,6 @@
   min-width: 0;
 }
 .range-control {
-  padding: 4px;
   gap: 6px;
 }
 .range-control button {
@@ -79,7 +78,6 @@
   align-items: center;
   justify-content: center;
   min-width: 40px;
-  min-height: 40px;
   max-width: 128px;
   padding: 0 14px;
   font-size: 12px;
@@ -275,12 +273,18 @@
 .input {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: 40px;
   background: var(--surface);
   color: var(--fg);
   border: 1px solid var(--control-border);
   border-radius: var(--radius-control);
   padding: 10px 12px;
+}
+/* 单行控件钉住行框：页面继承的 21px 行高会把它撑到 42–43px，
+   多行控件（textarea.input）不受影响。 */
+input.input,
+.select-trigger {
+  line-height: 18px;
 }
 .input[aria-invalid="true"] {
   border-color: var(--error);
@@ -338,7 +342,7 @@
 }
 .login-panel form > .button {
   width: 100%;
-  min-height: 44px;
+  min-height: 40px;
 }
 .login-footnote {
   margin-top: 24px;

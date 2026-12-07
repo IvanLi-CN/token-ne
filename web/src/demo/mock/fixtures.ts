@@ -20,7 +20,15 @@ import type {
 } from "../../lib/api";
 import { type ProxyPresetData, presetFor, type SceneId } from "../scenes";
 import type { PersonaId, ShareState } from "../share-state";
-import { fixtureId, fixturePrefix, iso } from "./fixture-kit";
+import {
+  atlasUpstream,
+  auroraUpstream,
+  fixtureId,
+  fixturePrefix,
+  iso,
+  lyraUpstream,
+  orionUpstream,
+} from "./fixture-kit";
 import { buildCores, buildSpool } from "./fixtures-cores";
 import { buildPriceSourceCatalog } from "./fixtures-prices";
 import { buildRequests } from "./request-samples";
@@ -94,14 +102,14 @@ function buildModels(now: number, variant: ShareState["data"]): Model[] {
 
 function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
   const primary: Upstream = {
-    id: fixtureId("upstream", 0),
-    name: "Atlas 演示上游",
+    id: atlasUpstream.id,
+    name: atlasUpstream.name,
     kind: "api_key",
     base_url: "https://upstream-demo-scene.invalid/v1",
     auth_style: "bearer",
     enabled: true,
     egress_proxy_id: fixtureId("egress", 0),
-    request_compression_algorithm: "gzip",
+    request_compression_algorithm: atlasUpstream.algorithm,
     connect_timeout_ms: 5000,
     first_byte_timeout_ms: 30000,
     idle_timeout_ms: 60000,
@@ -126,14 +134,14 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
   return [
     primary,
     {
-      id: fixtureId("upstream", 1),
-      name: "Orion 备用上游",
+      id: orionUpstream.id,
+      name: orionUpstream.name,
       kind: "api_key",
       base_url: "https://upstream-backup-demo-scene.invalid/v1",
       auth_style: "api_key",
       enabled: false,
       egress_proxy_id: fixtureId("egress", 1),
-      request_compression_algorithm: null,
+      request_compression_algorithm: orionUpstream.algorithm,
       connect_timeout_ms: 8000,
       first_byte_timeout_ms: 45000,
       idle_timeout_ms: 60000,
@@ -150,13 +158,14 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
       updated_at: iso(now - 2 * HOUR),
     },
     {
-      id: fixtureId("upstream", 2),
-      name: "Lyra 演示上游",
+      id: lyraUpstream.id,
+      name: lyraUpstream.name,
       kind: "api_key",
       base_url: "https://upstream-lyra-demo-scene.invalid/v1",
       auth_style: "bearer",
       enabled: true,
       egress_proxy_id: null,
+      request_compression_algorithm: lyraUpstream.algorithm,
       connect_timeout_ms: 5000,
       first_byte_timeout_ms: 30000,
       idle_timeout_ms: 60000,
@@ -186,14 +195,14 @@ function buildUpstreams(now: number, variant: ShareState["data"]): Upstream[] {
 function buildArchivedUpstreams(now: number): UpstreamTrash[] {
   return [
     {
-      id: fixtureId("upstream", 90),
-      name: "Aurora 归档上游",
+      id: auroraUpstream.id,
+      name: auroraUpstream.name,
       kind: "api_key",
       base_url: "https://upstream-archived-demo-scene.invalid/v1",
       auth_style: "bearer",
       enabled: true,
       egress_proxy_id: null,
-      request_compression_algorithm: null,
+      request_compression_algorithm: auroraUpstream.algorithm,
       connect_timeout_ms: 5000,
       first_byte_timeout_ms: 30000,
       idle_timeout_ms: 60000,

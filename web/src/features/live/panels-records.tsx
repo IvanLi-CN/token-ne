@@ -1,18 +1,30 @@
+import { useQuery } from "@tanstack/react-query";
 import { Pause, Play } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { ColumnSettings } from "../../components/column-settings";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, Input, StatusBadge } from "../../components/primitives";
+import { SearchSelect } from "../../components/search-select";
 import { Select } from "../../components/select";
 import { StepTrend } from "../../components/time-series-chart";
-import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
-import { outcomeTone, type RequestDetail } from "../requests/api";
+import { queryKeys } from "../../lib/query-client";
+import { keysApi } from "../keys/api";
+import { modelsApi } from "../models/api";
+import { displayMoney, displayNumber, displayTime } from "../overview/usage";
+import type { RequestDetail } from "../requests/api";
+import { useColumnPreference } from "../requests/column-preference";
 import { RequestDrawer } from "../requests/detail-drawer";
+import {
+  fixedRecordColumns,
+  recordColumnSettingsItems,
+  resolveRecordColumns,
+} from "../requests/record-columns";
+import { upstreamsApi } from "../upstreams/api";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveRecord } from "./contract";
 import { recordsTrend } from "./derive";
 import { outcomeLabels } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
-import { UpstreamLabel } from "./upstream-label";
 
 type TrendMetric = "requests" | "tokens" | "cost";
 const recordTrendHues: Record<TrendMetric, string> = {
@@ -67,6 +79,45 @@ export function RecordsSection({
   const announced = useRef<number | null>(null);
   const initialized = useRef(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const upstreams = useQuery({
+    queryKey: queryKeys.upstreams,
+    queryFn: ({ signal }) => upstreamsApi.list(signal),
+  });
+  const keys = useQuery({
+    queryKey: queryKeys.keys,
+    queryFn: ({ signal }) => keysApi.list(signal),
+  });
+  const models = useQuery({
+    queryKey: queryKeys.models,
+    queryFn: ({ signal }) => modelsApi.list(signal),
+  });
+  // 名称是展示值；记录 ID 只参与搜索，key_prefix 作为可读的 key 值展示。
+  // 每个列表都以空值项开头，单项筛选才可以单独清掉（与「全部状态」同一形态）。
+  const upstreamOptions = [
+    { value: "", label: "全部上游" },
+    ...(upstreams.data ?? []).map((upstream) => ({
+      value: upstream.id,
+      label: upstream.name,
+      keywords: upstream.id,
+    })),
+  ];
+  const keyOptions = [
+    { value: "", label: "全部 Key" },
+    ...(keys.data ?? []).map((key) => ({
+      value: key.id,
+      label: key.name,
+      note: key.key_prefix,
+      keywords: key.id,
+    })),
+  ];
+  // 请求模型与解析后模型都从系统模型列表里选。
+  const modelOptions = [
+    { value: "", label: "全部模型" },
+    ...(models.data ?? []).map((model) => ({
+      value: model.model_id,
+      label: model.model_id,
+    })),
+  ];
   const allRows = topic.payload?.records ?? [];
   const visible = paused && frozen ? frozen : allRows;
   const frozenIds = new Set((frozen ?? []).map((record) => record.event_id));
@@ -90,72 +141,36 @@ export function RecordsSection({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const next: RecordsFilterState = {
-      model: String(form.get("model") ?? "").trim(),
-      resolved_model: String(form.get("resolved_model") ?? "").trim(),
-      upstream: String(form.get("upstream") ?? "").trim(),
+      // 模型、解析后模型、上游与下游 Key 都是可搜索下拉：提交选中的值，
+      // 上游与下游 Key 提交的是记录 ID，不是输入框文本。
+      model: draft.model,
+      resolved_model: draft.resolved_model,
+      upstream: draft.upstream,
       status: String(form.get("status") ?? ""),
-      downstream_key: String(form.get("downstream_key") ?? "").trim(),
+      downstream_key: draft.downstream_key,
       source: String(form.get("source") ?? "").trim(),
     };
     setDraft(next);
     onFilters(next);
   };
 
-  const columns: Column<LiveRecord>[] = [
-    {
-      key: "time",
-      header: "时间",
-      cell: (row) => (
-        <time dateTime={row.occurred_at} className="tabular-nums">
-          {displayTime(row.occurred_at)}
-        </time>
-      ),
-    },
-    { key: "model", header: "模型", cell: (row) => row.requested_model ?? "—" },
-    { key: "resolved", header: "解析后", cell: (row) => row.resolved_model ?? "—" },
-    {
-      key: "upstream",
-      header: "上游",
-      cell: (row) => <UpstreamLabel id={row.upstream_id} name={row.upstream_name} />,
-    },
-    {
-      key: "status",
-      header: "状态",
-      cell: (row) => (
-        <StatusBadge tone={outcomeTone(row.outcome)}>
-          {row.http_status != null ? `${row.http_status} · ` : ""}
-          {outcomeLabels[row.outcome] ?? "未知状态"}
-        </StatusBadge>
-      ),
-    },
-    {
-      key: "key",
-      header: "下游 Key",
-      cell: (row) => row.downstream_key_name ?? row.downstream_key_id ?? "—",
-    },
-    { key: "source", header: "来源", cell: (row) => row.source ?? "—" },
-    { key: "attempts", header: "尝试", cell: (row) => displayNumber(row.attempt_count) },
-    { key: "ttft", header: "TTFT", cell: (row) => displayMs(row.ttft_ms) },
-    { key: "duration", header: "总耗时", cell: (row) => displayMs(row.duration_ms) },
-    { key: "tokens", header: "Token", cell: (row) => displayNumber(row.total_tokens) },
-    { key: "cost", header: "费用", cell: (row) => displayMoney(row.cost_usd) },
-    {
-      key: "detail",
-      header: "详情",
-      cell: (row) => (
-        <Button
-          variant="secondary"
-          aria-label={`查看实时记录 ${row.event_id}`}
-          onClick={(event) => {
-            trigger.current = event.currentTarget;
-            setSelected(row);
-          }}
-        >
-          查看
-        </Button>
-      ),
-    },
-  ];
+  const columnPreference = useColumnPreference("live.records");
+  const columns: Column<LiveRecord>[] = resolveRecordColumns(
+    "live.records",
+    columnPreference.preference,
+    (row) => (
+      <Button
+        variant="secondary"
+        aria-label={`查看实时记录 ${row.event_id}`}
+        onClick={(event) => {
+          trigger.current = event.currentTarget;
+          setSelected(row);
+        }}
+      >
+        查看
+      </Button>
+    ),
+  );
 
   return (
     <>
@@ -165,6 +180,8 @@ export function RecordsSection({
         description="记录来自终态用量事件；默认 50 条。暂停只冻结列表，新记录继续累计计数并保留。"
         controls={
           <div className="flex flex-wrap items-center gap-2">
+            {/* 说明性文字在左，操作控件（条数、暂停）在右端。 */}
+            <CachedSnapshotNote view={topic} state={state} />
             <fieldset className="segmented-control range-control">
               <legend className="visually-hidden">记录条数</legend>
               {([20, 50, 100] as const).map((value) => (
@@ -201,7 +218,6 @@ export function RecordsSection({
             <StatusBadge tone={paused ? "warning" : "neutral"}>
               {paused ? `已暂停 · 新增 ${newCount}` : `${allRows.length} 条`}
             </StatusBadge>
-            <CachedSnapshotNote view={topic} state={state} />
           </div>
         }
       >
@@ -219,29 +235,41 @@ export function RecordsSection({
           >
             <label className="grid gap-1 text-xs" htmlFor="live-filter-model">
               模型
-              <Input
+              <SearchSelect
                 id="live-filter-model"
-                name="model"
-                defaultValue={draft.model}
-                placeholder="请求模型"
+                label="模型"
+                value={draft.model}
+                options={modelOptions}
+                onChange={(value) => setDraft((current) => ({ ...current, model: value }))}
+                placeholder="全部模型"
+                searchPlaceholder="搜索模型"
+                emptyText="没有匹配的模型"
               />
             </label>
             <label className="grid gap-1 text-xs" htmlFor="live-filter-resolved">
               解析后模型
-              <Input
+              <SearchSelect
                 id="live-filter-resolved"
-                name="resolved_model"
-                defaultValue={draft.resolved_model}
-                placeholder="全局模型"
+                label="解析后模型"
+                value={draft.resolved_model}
+                options={modelOptions}
+                onChange={(value) => setDraft((current) => ({ ...current, resolved_model: value }))}
+                placeholder="全部模型"
+                searchPlaceholder="搜索模型"
+                emptyText="没有匹配的模型"
               />
             </label>
             <label className="grid gap-1 text-xs" htmlFor="live-filter-upstream">
               上游
-              <Input
+              <SearchSelect
                 id="live-filter-upstream"
-                name="upstream"
-                defaultValue={draft.upstream}
-                placeholder="上游 ID"
+                label="上游"
+                value={draft.upstream}
+                options={upstreamOptions}
+                onChange={(value) => setDraft((current) => ({ ...current, upstream: value }))}
+                placeholder="全部上游"
+                searchPlaceholder="搜索名称或 ID"
+                emptyText="没有匹配的上游"
               />
             </label>
             <div className="grid gap-1 text-xs">
@@ -256,11 +284,15 @@ export function RecordsSection({
             </div>
             <label className="grid gap-1 text-xs" htmlFor="live-filter-key">
               下游 Key
-              <Input
+              <SearchSelect
                 id="live-filter-key"
-                name="downstream_key"
-                defaultValue={draft.downstream_key}
-                placeholder="Key ID"
+                label="下游 Key"
+                value={draft.downstream_key}
+                options={keyOptions}
+                onChange={(value) => setDraft((current) => ({ ...current, downstream_key: value }))}
+                placeholder="全部 Key"
+                searchPlaceholder="搜索名称、ID 或 key 值"
+                emptyText="没有匹配的 Key"
               />
             </label>
             <label className="grid gap-1 text-xs" htmlFor="live-filter-source">
@@ -276,6 +308,16 @@ export function RecordsSection({
             <Button type="reset" variant="secondary">
               清空
             </Button>
+            <div className="ml-auto">
+              <ColumnSettings
+                label="实时记录 列设置"
+                items={recordColumnSettingsItems("live.records", columnPreference.preference)}
+                hidden={columnPreference.preference.hidden}
+                onToggle={columnPreference.toggle}
+                onReorder={columnPreference.reorder}
+                onReset={columnPreference.reset}
+              />
+            </div>
           </form>
           <div className="live-record-trend">
             <span className="muted text-xs">最近 10 分钟记录序列</span>
@@ -342,50 +384,22 @@ export function RecordsPreview({ onOpenFull }: { onOpenFull: () => void }) {
   const [selected, setSelected] = useState<LiveRecord | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const rows = (topic.payload?.records ?? []).slice(0, 5);
-  const columns: Column<LiveRecord>[] = [
-    {
-      key: "time",
-      header: "时间",
-      cell: (row) => (
-        <time dateTime={row.occurred_at} className="tabular-nums">
-          {displayTime(row.occurred_at)}
-        </time>
-      ),
-    },
-    { key: "model", header: "模型", cell: (row) => row.requested_model ?? "—" },
-    {
-      key: "upstream",
-      header: "上游",
-      cell: (row) => <UpstreamLabel id={row.upstream_id} name={row.upstream_name} />,
-    },
-    {
-      key: "status",
-      header: "状态",
-      cell: (row) => (
-        <StatusBadge tone={outcomeTone(row.outcome)}>
-          {row.http_status != null ? `${row.http_status} · ` : ""}
-          {outcomeLabels[row.outcome] ?? "未知状态"}
-        </StatusBadge>
-      ),
-    },
-    { key: "tokens", header: "Token", cell: (row) => displayNumber(row.total_tokens) },
-    {
-      key: "detail",
-      header: "详情",
-      cell: (row) => (
-        <Button
-          variant="secondary"
-          aria-label={`查看实时记录 ${row.event_id}`}
-          onClick={(event) => {
-            trigger.current = event.currentTarget;
-            setSelected(row);
-          }}
-        >
-          查看
-        </Button>
-      ),
-    },
-  ];
+  const columns: Column<LiveRecord>[] = fixedRecordColumns(
+    "live.records",
+    ["time", "model", "upstream", "status", "tokens", "detail"],
+    (row) => (
+      <Button
+        variant="secondary"
+        aria-label={`查看实时记录 ${row.event_id}`}
+        onClick={(event) => {
+          trigger.current = event.currentTarget;
+          setSelected(row);
+        }}
+      >
+        查看
+      </Button>
+    ),
+  );
 
   return (
     <>

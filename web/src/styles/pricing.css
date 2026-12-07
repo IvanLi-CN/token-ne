@@ -20,7 +20,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  min-height: 2.5rem;
+  /* 与 .input / .multi-select-trigger / .search-select 同高：控制台的表单控件一律 40px，窄屏才放大到 44px。 */
+  min-height: 40px;
   text-align: left;
   cursor: pointer;
 }
@@ -128,12 +129,12 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
 }
-/* Keep short controls (notably switches) centered in the same 44px control
+/* Keep short controls (notably switches) centered in the same 40px control
    row as inputs, regardless of the field's own label/hint height. */
 .field-control {
   display: grid;
   align-content: center;
-  min-height: 44px;
+  min-height: 40px;
 }
 .switch {
   display: inline-flex;

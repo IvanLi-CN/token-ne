@@ -86,6 +86,7 @@ export function GeneralSettingsCard() {
             label="业务时区"
             value={draft}
             options={options}
+            searchPlaceholder="搜索时区"
             onChange={(value) => {
               setDraft(value);
               setSaved("");

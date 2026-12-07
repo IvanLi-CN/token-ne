@@ -25,6 +25,7 @@ import type {
   OpenLiveStream,
 } from "../../features/live/transport";
 import type { DemoRuntime } from "../runtime";
+import { transportFacts, transportOf } from "./fixture-kit";
 import { type DemoState, fixtureId } from "./state";
 
 const MINUTE = 60_000;
@@ -114,7 +115,9 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       upstream_model: request?.upstream_model ?? model,
       upstream_id: request?.upstream_id ?? upstream?.id ?? null,
       upstream_name: request?.upstream_name ?? upstream?.name ?? null,
+      upstream_archived: request?.upstream_archived ?? false,
       downstream_key_id: request?.downstream_key_id ?? key?.id ?? null,
+      downstream_key_name: request?.downstream_key_name ?? key?.name ?? null,
       prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`,
       source: request?.source ?? instance?.id ?? fixtureId("core", 0),
       egress_mode: request?.egress_mode ?? (upstream?.egress_proxy_id ? "proxy" : "direct"),
@@ -138,48 +141,39 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
       attempt_count: request?.attempt_count ?? (outcome === "upstream_error" ? 2 + (index % 2) : 1),
       ttft_ms: request?.ttft_ms ?? (succeeded ? 110 + ((index * 37) % 680) : null),
       duration_ms: request?.duration_ms ?? (succeeded ? 640 + ((index * 53) % 3_200) : null),
-      upstream_ttfb_ms: request
-        ? succeeded
-          ? 85
-          : null
-        : succeeded
-          ? 85 + ((index * 11) % 240)
-          : null,
       total_tokens: request?.total_tokens ?? tokens,
       input_tokens: request
-        ? succeeded
-          ? 256
-          : null
+        ? (request.input_tokens ?? null)
         : tokens === null
           ? null
           : Math.round(tokens * 0.6),
       cached_input_tokens: request
-        ? succeeded
-          ? 176
-          : null
+        ? (request.cached_input_tokens ?? null)
         : tokens === null
           ? null
           : Math.round(tokens * 0.3),
-      cache_write_tokens: request ? null : tokens === null ? null : Math.round(tokens * 0.05),
+      cache_write_tokens: request
+        ? (request.cache_write_tokens ?? null)
+        : tokens === null
+          ? null
+          : Math.round(tokens * 0.05),
       output_tokens: request
-        ? succeeded
-          ? 416
-          : null
+        ? (request.output_tokens ?? null)
         : tokens === null
           ? null
           : Math.round(tokens * 0.4),
       reasoning_tokens: request
-        ? null
-        : index % 7 === 0 && tokens !== null
-          ? Math.round(tokens * 0.1)
-          : 0,
+        ? (request.reasoning_tokens ?? null)
+        : tokens === null
+          ? null
+          : index % 7 === 0
+            ? Math.round(tokens * 0.1)
+            : 0,
       audio_input_tokens: request ? null : 0,
       audio_output_tokens: request ? null : 0,
       cost_usd: request?.cost_usd ?? cost,
       error_class: request
-        ? succeeded
-          ? null
-          : "upstream_http_error"
+        ? (request.error_class ?? null)
         : outcome === "success"
           ? null
           : outcome === "client_disconnected"
@@ -190,27 +184,19 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
                 ? "local_validation_error"
                 : "upstream_http_error",
       error_code: request
-        ? succeeded
-          ? null
-          : "upstream_rate_limited"
+        ? (request.error_code ?? null)
         : outcome === "upstream_error"
           ? "upstream_rate_limited"
           : null,
-      status_rewritten_from: request
-        ? request.http_status === 200
-          ? 429
-          : null
-        : outcome === "upstream_error" && index % 2 === 0
-          ? 429
-          : null,
-      request_bytes: request ? (succeeded ? 2_048 : 512) : 2_048,
-      response_bytes: request
-        ? succeeded
-          ? 38_400
-          : 640
-        : succeeded
-          ? 78_000 + ((index * 1_024) % 40_000)
-          : 640,
+      // 实时话题发的是同一个 RequestSummary：有请求行的记录直接抄过来，
+      // 没有的按上游启用的请求压缩自己算一份。
+      ...(request
+        ? transportOf(request)
+        : transportFacts(
+            succeeded ? 2_048 : 512,
+            succeeded ? 78_000 + ((index * 1_024) % 40_000) : 640,
+            upstream?.request_compression_algorithm ?? null,
+          )),
     };
   });
 }
@@ -319,6 +305,17 @@ function makeModels(records: LiveRecord[], now: number): LiveModelMetric[] {
   });
 }
 
+/**
+ * `status_rewritten_from` 是尝试事件上的事实：上游返回的原始状态被网关改写了
+ * (usage/event.go)，请求行与实时行都不携带它 (REQ-RTC-011)，demo 因此按行自身
+ * 能观察到的东西复现同一分布：成功的行来自一次被改写成 200 的上游 429，
+ * 失败的行里重试过的那些是改写成终态的 429。
+ */
+function rewrittenFrom(record: LiveRecord): number | null {
+  if (record.outcome === "success") return record.http_status === 200 ? 429 : null;
+  return record.attempt_count > 1 ? 429 : null;
+}
+
 type ErrorScopeKey = "service" | "client" | "abort" | "all";
 
 function inScope(record: LiveRecord, scope: ErrorScopeKey): boolean {
@@ -348,7 +345,7 @@ function makeErrors(records: LiveRecord[], serviceCount: number): LiveFixture["e
       total_failures: rows.length,
       actionable_failure_rate: totals.all === 0 ? null : Math.min(1, serviceCount / totals.all),
       attempt_count: rows.reduce((sum, row) => sum + row.attempt_count, 0),
-      rewritten_count: rows.filter((row) => row.status_rewritten_from != null).length,
+      rewritten_count: rows.filter((row) => rewrittenFrom(row) != null).length,
       top: [...byReason.entries()]
         .map(([reason, count]) => ({ reason, count }))
         .sort((left, right) => right.count - left.count)
@@ -376,7 +373,7 @@ function makeRouting(records: LiveRecord[], state: DemoState, preset: string): R
       upstream_model: record.upstream_model,
       attempt: index === 3 ? 2 : 1,
       retry_reason: index === 3 ? "status_rewritten_429" : null,
-      status_rewritten_from: record.status_rewritten_from,
+      status_rewritten_from: rewrittenFrom(record),
       egress_mode: record.egress_mode,
       result: record.outcome,
       candidates: upstreams.slice(0, 3).map((candidate, candidateIndex) => ({
@@ -624,8 +621,12 @@ function makeSummary(
       success_rate: requests === 0 ? null : success / requests,
       total_tokens: tokens,
       input_tokens: Math.round(tokens * 0.6),
-      text_input_tokens: Math.round(tokens * 0.3),
+      // 文本输入是含明细的总量减掉缓存读与缓存写 (ADR 0019)。
+      text_input_tokens: Math.round(tokens * 0.25),
       cached_input_tokens: Math.round(tokens * 0.3),
+      // 合成窗口里每一行都记了两个计数，成对口径与全量合计相等。
+      cached_input_tokens_paired: Math.round(tokens * 0.3),
+      input_tokens_paired: Math.round(tokens * 0.6),
       cache_write_tokens: Math.round(tokens * 0.05),
       output_tokens: Math.round(tokens * 0.4),
       text_output_tokens: Math.round(tokens * 0.35),

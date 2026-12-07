@@ -5,6 +5,8 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainSections, pageTitleFor } from "../../app/system-nav";
 import { createQueryClient } from "../../lib/query-client";
+import type { DownstreamKey } from "../keys/api";
+import type { Upstream } from "../upstreams/api";
 import type { LiveFrame, LiveRecord, LiveTopicName } from "./contract";
 import LivePage from "./page";
 import type { LiveStreamOptions, OpenLiveStream } from "./transport";
@@ -30,14 +32,11 @@ function record(index: number): LiveRecord {
     attempt_count: 1,
     ttft_ms: 180,
     duration_ms: 1_200,
-    upstream_ttfb_ms: 90,
     total_tokens: 420,
     input_tokens: 240,
     cached_input_tokens: 100,
     output_tokens: 180,
     cost_usd: 0.0009,
-    request_bytes: 2_048,
-    response_bytes: 81_920,
   };
 }
 
@@ -310,6 +309,7 @@ function mockTransport(
 function renderLivePage(
   transport: MockTransport,
   affinity?: (method: string, url: string) => Response,
+  lists?: { upstreams?: Upstream[]; keys?: DownstreamKey[]; models?: Array<{ model_id: string }> },
 ) {
   window.history.replaceState(null, "", "/");
   setLiveTransport(transport.open);
@@ -327,7 +327,11 @@ function renderLivePage(
           )
         );
       if (url.includes("/api/upstreams") || url.includes("/api/egress-proxies"))
-        return Response.json({ data: [] });
+        return Response.json({
+          data: url.includes("/api/upstreams") ? (lists?.upstreams ?? []) : [],
+        });
+      if (url.includes("/api/downstream-keys")) return Response.json({ data: lists?.keys ?? [] });
+      if (url.includes("/api/models")) return Response.json({ data: lists?.models ?? [] });
       return Response.json({ data: [] });
     }),
   );
@@ -398,10 +402,12 @@ describe("live page", () => {
 
   it("resubscribes with record filters", async () => {
     const transport = mockTransport(basePayloads());
-    renderLivePage(transport);
+    renderLivePage(transport, undefined, { models: [{ model_id: "atlas-1" }] });
     await screen.findByText("1,840");
     fireEvent.click(screen.getByRole("tab", { name: "记录" }));
-    fireEvent.change(screen.getByLabelText("模型"), { target: { value: "atlas-1" } });
+    // 模型筛选也是带面板内搜索的下拉。
+    fireEvent.click(await screen.findByRole("combobox", { name: "模型" }));
+    fireEvent.click(await screen.findByRole("option", { name: "atlas-1" }));
     fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
     await waitFor(() => expect(transport.calls.length).toBeGreaterThan(1));
     const latest = transport.calls[transport.calls.length - 1];
@@ -410,6 +416,71 @@ describe("live page", () => {
       expect.objectContaining({
         limit: 50,
         filters: expect.objectContaining({ model: "atlas-1" }),
+      }),
+    );
+  });
+
+  it("记录筛选的上游与下游 Key 是可搜索下拉，提交的是记录 ID", async () => {
+    const transport = mockTransport(basePayloads());
+    const upstream: Upstream = {
+      id: "demo-scene-upstream-2",
+      name: "Orion 备用上游",
+      kind: "api_key",
+      base_url: "https://upstream.invalid/v1",
+      auth_style: "bearer",
+      enabled: true,
+      models: [],
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    const key: DownstreamKey = {
+      id: "demo-scene-key-2",
+      name: "demo-scene-review",
+      key_prefix: "tne_demo_scene_rev_b81c",
+      enabled: true,
+      allowed_models: ["*"],
+      max_inflight: 8,
+      created_at: new Date().toISOString(),
+    };
+    const otherKey: DownstreamKey = {
+      id: "demo-scene-key-9",
+      name: "demo-scene-other",
+      key_prefix: "tne_demo_other_zzzz",
+      enabled: true,
+      allowed_models: ["*"],
+      max_inflight: 8,
+      created_at: new Date().toISOString(),
+    };
+    renderLivePage(transport, undefined, { upstreams: [upstream], keys: [key, otherKey] });
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+    // 用 key 值（key_prefix）搜索，命中的是 demo-scene-review。
+    const keyField = await screen.findByRole("combobox", { name: "下游 Key" });
+    fireEvent.click(keyField);
+    // 选项来自 /api/downstream-keys：等两份 key 都加载出来再搜，
+    // 空值项（全部 Key）从一开始就在，不能拿它当加载完成的信号。
+    await screen.findByRole("option", { name: /demo-scene-other/ });
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    fireEvent.change(screen.getByLabelText("搜索名称、ID 或 key 值"), {
+      target: { value: "tne_demo_scene_rev" },
+    });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.click(await screen.findByRole("option", { name: /demo-scene-review/ }));
+    expect(keyField.textContent).toBe("demo-scene-review");
+    const upstreamField = screen.getByRole("combobox", { name: "上游" });
+    fireEvent.click(upstreamField);
+    fireEvent.click(await screen.findByRole("option", { name: /Orion 备用上游/ }));
+    expect(upstreamField.textContent).toBe("Orion 备用上游");
+    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+    await waitFor(() => expect(transport.calls.length).toBeGreaterThan(1));
+    const latest = transport.calls[transport.calls.length - 1];
+    const records = latest.topics.find((topic) => topic.name === "live.records");
+    expect(records?.params).toEqual(
+      expect.objectContaining({
+        filters: expect.objectContaining({
+          downstream_key: "demo-scene-key-2",
+          upstream: "demo-scene-upstream-2",
+        }),
       }),
     );
   });

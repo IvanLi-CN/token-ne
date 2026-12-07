@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { ColumnSettings } from "../../components/column-settings";
 import { MultiSelect } from "../../components/multi-select";
 import { Button, PageTitle } from "../../components/primitives";
 import { Select } from "../../components/select";
@@ -16,10 +17,14 @@ import { ManagementTable } from "../../features/models/management-table";
 import { RangeControl, rangeWindow, type TimeRange } from "../../features/overview/time-range";
 import { displayNumber } from "../../features/overview/usage";
 import { type RequestFilters, requestsApi } from "../../features/requests/api";
+import { useColumnPreference } from "../../features/requests/column-preference";
 import { CorrectionDialog } from "../../features/requests/correction-dialog";
 import { CorrectionHistory } from "../../features/requests/correction-history";
 import { RequestDrawer } from "../../features/requests/detail-drawer";
-import { requestColumns } from "../../features/requests/presentation";
+import {
+  recordColumnSettingsItems,
+  resolveRecordColumns,
+} from "../../features/requests/record-columns";
 import { upstreamsApi } from "../../features/upstreams/api";
 import { queryKeys } from "../../lib/query-client";
 
@@ -70,6 +75,7 @@ export default function RequestsPage() {
   const [pageSize, setPageSize] = useState(50);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [correctionOpen, setCorrectionOpen] = useState(false);
+  const columnPreference = useColumnPreference("requests");
   const trigger = useRef<HTMLButtonElement | null>(null);
   const listHeading = useRef<HTMLHeadingElement | null>(null);
   const previousSelected = useRef<string | null>(null);
@@ -92,6 +98,17 @@ export default function RequestsPage() {
     queryFn: ({ signal }) => requestsApi.list(filters, cursor, signal, pageSize),
   });
   const rows = list.isSuccess ? list.data.data : [];
+  const columns = resolveRecordColumns("requests", columnPreference.preference, (row) => (
+    <Button
+      variant="secondary"
+      aria-label={`查看请求 ${row.request_id}`}
+      onClick={(event) => {
+        openRequest(row.request_id, event.currentTarget);
+      }}
+    >
+      查看
+    </Button>
+  ));
   const modelsList = models.data ?? [];
   const success = rows.filter((row) => row.outcome === "success").length;
   const stats: Array<[label: string, value: number, color: string]> = [
@@ -289,6 +306,16 @@ export default function RequestsPage() {
             <Button type="reset" variant="secondary">
               清空筛选
             </Button>
+            <div className="ml-auto">
+              <ColumnSettings
+                label="请求记录 列设置"
+                items={recordColumnSettingsItems("requests", columnPreference.preference)}
+                hidden={columnPreference.preference.hidden}
+                onToggle={columnPreference.toggle}
+                onReorder={columnPreference.reorder}
+                onReset={columnPreference.reset}
+              />
+            </div>
           </form>
           <ManagementTable
             key={`${pageSize}:${cursor ?? "first"}:${rows[0]?.event_id ?? "empty"}`}
@@ -318,24 +345,7 @@ export default function RequestsPage() {
                 />
               </div>
             }
-            columns={[
-              ...requestColumns,
-              {
-                key: "detail",
-                header: "详情",
-                cell: (row) => (
-                  <Button
-                    variant="secondary"
-                    aria-label={`查看请求 ${row.request_id}`}
-                    onClick={(event) => {
-                      openRequest(row.request_id, event.currentTarget);
-                    }}
-                  >
-                    查看
-                  </Button>
-                ),
-              },
-            ]}
+            columns={columns}
             rows={rows}
             rowKey={(row) => row.event_id}
             loading={list.isPending}

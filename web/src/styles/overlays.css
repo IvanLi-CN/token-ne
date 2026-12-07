@@ -114,7 +114,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 44px;
+  min-height: 40px;
   padding: 10px;
   color: var(--fg);
   text-decoration: none;
@@ -136,7 +136,7 @@
   border: 1px solid var(--border);
   border-radius: 7px;
   padding: 8px;
-  min-height: 44px;
+  min-height: 40px;
   font-size: 12px;
 }
 .pin-toggle[aria-pressed="true"] {
