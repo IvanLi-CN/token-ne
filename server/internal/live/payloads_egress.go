@@ -212,6 +212,9 @@ type UpstreamCard struct {
 type UpstreamsPayload struct {
 	CapturedAt time.Time      `json:"captured_at"`
 	Upstreams  []UpstreamCard `json:"upstreams"`
+	// WorkingSetTruncated reports a truncated working set: the affinity counters
+	// and model lists then describe part of the window, not all of it.
+	WorkingSetTruncated bool `json:"working_set_truncated"`
 }
 
 // maxUpstreams bounds the working-set upstream view.
@@ -305,6 +308,7 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 		captured = snap.capturedAt
 	}
 	out.CapturedAt = captured
+	out.WorkingSetTruncated = snap != nil && snap.truncated
 	return out, nil
 }
 

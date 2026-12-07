@@ -100,8 +100,12 @@ func (f *fakeQueries) UsageRequests(_ context.Context, filter store.RequestFilte
 func (f *fakeQueries) LiveInstances(context.Context) ([]store.LiveInstance, error) {
 	return append([]store.LiveInstance{}, f.instances...), f.err
 }
-func (f *fakeQueries) LiveEvents(context.Context, time.Time, time.Time, int) ([]store.LiveEvent, error) {
-	return append([]store.LiveEvent{}, f.events...), f.err
+func (f *fakeQueries) LiveEvents(_ context.Context, _, _ time.Time, limit int) ([]store.LiveEvent, error) {
+	events := f.events
+	if len(events) > limit {
+		events = events[:limit]
+	}
+	return append([]store.LiveEvent{}, events...), f.err
 }
 func (f *fakeQueries) LiveFreshness(context.Context, time.Time) (store.LiveFreshness, error) {
 	return f.freshness, f.err
@@ -124,6 +128,57 @@ func (f *fakeQueries) LiveRoutingCandidates(context.Context, []string) (map[stri
 func (f *fakeQueries) EgressProxies(context.Context) ([]store.EgressProxy, error) {
 	return append([]store.EgressProxy{}, f.proxies...), f.err
 }
+
+// A window that holds more terminal events than one tick reads must say so:
+// the counters and the memberships below describe part of it, and a caller may
+// not read an absent conversation as one that left the working set.
+func TestWorkingSetTruncationIsReported(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	const upA = "0193f0c2-7b1a-7c3e-9f00-0000000000b1"
+	downstream, prompt, model := "d-trunc", "p-trunc", "m-trunc"
+	ptr := func(v string) *string { return &v }
+	events := make([]store.LiveEvent, 0, workingSetEventLimit+1)
+	for i := 0; i <= workingSetEventLimit; i++ {
+		events = append(events, store.LiveEvent{RequestSummary: store.RequestSummary{
+			EventID: "ev-trunc", RequestID: "req-trunc",
+			OccurredAt: now.Add(-time.Second), Outcome: "success", AttemptCount: 1,
+			PromptCacheKey: &prompt, DownstreamKeyID: &downstream, ResolvedModel: &model,
+			UpstreamID: ptr(upA), AffinitySource: ptr("exact"),
+		}})
+	}
+	f := &fakeQueries{
+		events:    events,
+		upstreams: []store.Upstream{{ID: upA, Name: "up-a"}},
+		affinity: map[store.AffinityKey]store.AffinitySnapshotKey{
+			{DownstreamKeyID: downstream, PromptCacheKey: prompt}: {
+				Epoch: 1,
+				Exacts: []store.AffinityBinding{{
+					ResolvedModelID: model, RequestedModel: model, UpstreamID: upA, Source: "automatic", Generation: 1,
+				}},
+			},
+		},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, uerr := h.buildConversations(context.Background(), ConversationsParams{Limit: 50, Sort: "last_invocation"}, ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("conversations unavailable: %+v", uerr)
+	}
+	if out := payload.(ConversationsPayload); !out.WorkingSetTruncated {
+		t.Fatalf("conversation truncation = false, want true")
+	}
+	if payload, uerr := h.buildUpstreams(context.Background(), ActivePayload{}); uerr != nil {
+		t.Fatalf("upstreams unavailable: %+v", uerr)
+	} else if out := payload.(UpstreamsPayload); !out.WorkingSetTruncated {
+		t.Fatalf("upstream truncation = false, want true")
+	}
+	params := UpstreamDetailParams{UpstreamID: upA, Section: "conversations", Limit: 20}
+	if payload, uerr := h.buildUpstreamDetail(context.Background(), params, ActivePayload{}); uerr != nil {
+		t.Fatalf("upstream detail unavailable: %+v", uerr)
+	} else if out := payload.(UpstreamDetailPayload); !out.WorkingSetTruncated {
+		t.Fatalf("detail truncation = false, want true")
+	}
+}
+
 func (f *fakeQueries) Upstreams(context.Context) ([]store.Upstream, error) {
 	return append([]store.Upstream{}, f.upstreams...), f.err
 }

@@ -67,16 +67,20 @@ type UpstreamDetailMetric struct {
 // requested section carries rows; metrics covers that page's rows in one batch
 // and drops from its end into Truncated when the frame budget is exceeded.
 type UpstreamDetailPayload struct {
-	CapturedAt    time.Time                    `json:"captured_at"`
-	UpstreamID    string                       `json:"upstream_id"`
-	Section       string                       `json:"section"`
-	Limit         int                          `json:"limit"`
-	NextCursor    *string                      `json:"next_cursor"`
-	HasMore       bool                         `json:"has_more"`
-	Truncated     int                          `json:"truncated"`
-	Conversations []UpstreamDetailConversation `json:"conversations,omitempty"`
-	Models        []UpstreamDetailModel        `json:"models,omitempty"`
-	Metrics       []UpstreamDetailMetric       `json:"metrics"`
+	CapturedAt time.Time `json:"captured_at"`
+	UpstreamID string    `json:"upstream_id"`
+	Section    string    `json:"section"`
+	Limit      int       `json:"limit"`
+	NextCursor *string   `json:"next_cursor"`
+	HasMore    bool      `json:"has_more"`
+	Truncated  int       `json:"truncated"`
+	// WorkingSetTruncated reports a truncated working set, so the membership of
+	// this page describes part of it; Truncated above counts metrics dropped to
+	// stay inside the frame budget instead.
+	WorkingSetTruncated bool                         `json:"working_set_truncated"`
+	Conversations       []UpstreamDetailConversation `json:"conversations,omitempty"`
+	Models              []UpstreamDetailModel        `json:"models,omitempty"`
+	Metrics             []UpstreamDetailMetric       `json:"metrics"`
 }
 
 // upstreamDetailCursor is the opaque per-section page cursor: the section it
@@ -197,6 +201,7 @@ func (h *Hub) buildUpstreamDetail(ctx context.Context, p UpstreamDetailParams, a
 	out := UpstreamDetailPayload{
 		CapturedAt: snap.capturedAt, UpstreamID: p.UpstreamID, Section: p.Section,
 		Limit: p.Limit, Metrics: []UpstreamDetailMetric{},
+		WorkingSetTruncated: snap.truncated,
 	}
 	if p.Section == "models" {
 		if err := h.buildUpstreamDetailModels(ctx, p, models, now, dayStart, &out); err != nil {

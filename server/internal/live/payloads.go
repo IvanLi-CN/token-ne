@@ -288,14 +288,22 @@ type ConversationsPayload struct {
 	CapturedAt    time.Time      `json:"captured_at"`
 	Conversations []Conversation `json:"conversations"`
 	HasMore       bool           `json:"has_more"`
+	// WorkingSetTruncated reports that the 5-minute window held more terminal
+	// events than one tick reads, so the list describes part of the working set
+	// and an absent conversation cannot be called absent.
+	WorkingSetTruncated bool `json:"working_set_truncated"`
 }
 
 func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, active ActivePayload) (any, error) {
 	now := h.now()
 	from := now.Add(-5 * time.Minute)
-	events, err := h.q.LiveEvents(ctx, from, now, 2000)
+	events, err := h.q.LiveEvents(ctx, from, now, workingSetEventLimit+1)
 	if err != nil {
 		return nil, err
+	}
+	truncated := len(events) > workingSetEventLimit
+	if truncated {
+		events = events[:workingSetEventLimit]
 	}
 	snap := h.affinitySnapshotFor(ctx, now, active)
 	buckets := 5
@@ -427,7 +435,10 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	if snap != nil {
 		captured = snap.capturedAt
 	}
-	out := ConversationsPayload{CapturedAt: captured, Conversations: list, HasMore: len(list) > p.Limit}
+	out := ConversationsPayload{
+		CapturedAt: captured, Conversations: list, HasMore: len(list) > p.Limit,
+		WorkingSetTruncated: truncated,
+	}
 	if len(list) > p.Limit {
 		out.Conversations = list[:p.Limit]
 	}

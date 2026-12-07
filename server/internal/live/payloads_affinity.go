@@ -41,6 +41,9 @@ type AffinitySwitch struct {
 type affinitySnapshot struct {
 	capturedAt     time.Time
 	byConversation map[string][]ConversationAffinity
+	// truncated reports that the terminal window held more events than one
+	// tick reads, so the counters and memberships below describe a part of it.
+	truncated bool
 }
 
 // affinityTick memoizes one snapshot per tick. A build failure is cached as a
@@ -83,14 +86,23 @@ func (h *Hub) affinityCapturedAt(now time.Time) time.Time {
 	return now.Truncate(affinityWindow)
 }
 
+// workingSetEventLimit bounds the terminal events one tick reads. The read asks
+// for one row more: a full answer means the window was cut, and the payloads
+// carry that fact instead of counting a truncated window as the whole truth.
+const workingSetEventLimit = 2000
+
 // buildAffinitySnapshot reads the tick's working set — the in-flight requests
 // and the 5-minute terminal events — and the affinity buckets for the
 // conversations they name. It returns nil when either read fails, so both
 // topics show unknown instead of a fabricated summary.
 func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time, active ActivePayload) *affinitySnapshot {
-	events, err := h.q.LiveEvents(ctx, now.Add(-5*time.Minute), now, 2000)
+	events, err := h.q.LiveEvents(ctx, now.Add(-5*time.Minute), now, workingSetEventLimit+1)
 	if err != nil {
 		return nil
+	}
+	truncated := len(events) > workingSetEventLimit
+	if truncated {
+		events = events[:workingSetEventLimit]
 	}
 	upstreams, err := h.q.Upstreams(ctx)
 	if err != nil {
@@ -173,6 +185,7 @@ func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time, active A
 	snap := &affinitySnapshot{
 		capturedAt:     h.affinityCapturedAt(now),
 		byConversation: make(map[string][]ConversationAffinity, len(order)),
+		truncated:      truncated,
 	}
 	for _, key := range order {
 		g := groups[key]
