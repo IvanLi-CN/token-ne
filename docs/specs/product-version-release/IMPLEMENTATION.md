@@ -1,12 +1,12 @@
 # 产品版本发布实现状态
 
-> 当前有效规范仍以 `./SPEC.md` 为准；这里记录实现覆盖、交付进度与 rollout 相关事实，避免这些细节散落到 PR / Git 历史里。
+> 当前有效规范仍以 `./SPEC.md` 为准；这里记录实现覆盖、交付进度与 rollout 机制，避免这些细节散落到 PR / Git 历史里。具体发布版本不属于本文档：版本真相是 tag、GitHub Release 与镜像 digest。
 
 ## Current Status
 
-- Implementation: 已实现并发布至 0.0.5；本变更新增的同版本核心自动部署尚未发布
+- Implementation: 已实现；同版本核心自动部署已实现
 - Lifecycle: active
-- Catalog note: release workflow 已产生 `v0.0.1` 至 `v0.0.5`；latest 通道在 publish job 中更新
+- Catalog note: release workflow 在 publish job 中更新 `latest` 部署通道
 
 ## Implementation Coverage
 
@@ -22,7 +22,7 @@
   - `cd server && go test ./...`
   - `cd web && bun run typecheck && bun run lint && bun run test && VITE_APP_VERSION=9.9.9 bun run build`
   - `bun --no-install <skills>/bin/spec_contract_check.ts --path docs/specs/product-version-release/SPEC.md`
-- Rollout facts: `v0.0.1` 至 `v0.0.5` 已发布；101 当前控制面为 `0.0.5`，活动核心为 `0.0.3`。本代码尚未发布或应用到 101。`latest` 是控制面部署通道，不作为 core 实例身份。
+- Rollout facts: 发布由 `.github/workflows/release.yml` 的 target-only 手动入口触发；版本真相是 tag、GitHub Release 与镜像 digest，本文件不记录具体发布版本。`latest` 是控制面部署通道，不作为 core 实例身份；动态 core 由控制面按自身构建版本登记并部署同版本精确镜像。
 
 ## Planned Implementation
 
@@ -94,7 +94,7 @@ resolve -> tag -> (web, core-image) -> api-image -> publish
 
 ## Coverage / rollout summary
 
-- 101 当前运行控制面 0.0.5、动态核心 0.0.3；本代码变更尚未发布或应用到 101。
+- 101 为生产实例：控制面跟随 `latest` 通道更新，动态 core 由控制面按自身构建版本自动登记并部署同版本精确镜像。
 - 无新增 release identity；本变更只改变运行时 core 选择与部署方式。
 
 ## Remaining Gaps
