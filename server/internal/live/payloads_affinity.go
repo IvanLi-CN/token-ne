@@ -277,17 +277,22 @@ func conversationAffinity(model string, state store.AffinitySnapshotKey, newest 
 		out.EffectiveUpstreamName = upstreamName(names, target)
 		out.Source = "fallback"
 	}
-	out.Switch = affinitySwitch(newest, names)
+	// A switch is a deviation from a binding, so a manual seed and a fallback —
+	// hard constraints — never report one (REQ-AFF-017), while an automatic
+	// bucket and a conversation whose binding is gone both can.
+	if out.Source != "manual_seed" && out.Source != "fallback" {
+		out.Switch = affinitySwitch(newest, names, exact)
+	}
 	return out
 }
 
 // affinitySwitch derives the observed failover from the newest terminal attempt
-// alone. The attempt's real upstream is the switch's to target and its affinity
-// target is the binding its first attempt used; the stored binding row is never
-// consulted, because a failover may already have overwritten it. Only
-// temporary_failover and fault_failover surface, and only a real deviation
-// does: an attempt that stayed on its binding is no switch.
-func affinitySwitch(newest store.LiveEvent, names map[string]string) *AffinitySwitch {
+// and the bucket that currently stands. The attempt's real upstream is the
+// switch's to target; the from target is the bucket, because that is the target
+// a deviation is measured against, and because the same bucket no longer
+// differing is exactly how a switch ends. Only temporary_failover and
+// fault_failover surface, and only a real deviation does.
+func affinitySwitch(newest store.LiveEvent, names map[string]string, binding *store.AffinityBinding) *AffinitySwitch {
 	if newest.AffinitySource == nil {
 		return nil
 	}
@@ -304,20 +309,24 @@ func affinitySwitch(newest store.LiveEvent, names map[string]string) *AffinitySw
 		Reason: reason,
 	}
 	if reason == "temporary_failover" {
-		// The binding still stands, and the event names the target the first
-		// attempt used: a detour away from it is the switch, while an attempt
-		// back on it ends one.
-		from := newest.AffinityUpstreamID
-		if from == nil || *from == "" || *from == *to {
+		// The binding still stands: without one there is nothing to deviate from,
+		// and a bucket that has caught up with the attempt ends the switch.
+		if binding == nil || binding.UpstreamID == "" || binding.UpstreamID == *to {
 			return nil
 		}
-		binding := *from
-		out.FromUpstreamID = &binding
-		out.FromUpstreamName = upstreamName(names, binding)
+		from := binding.UpstreamID
+		out.FromUpstreamID = &from
+		out.FromUpstreamName = upstreamName(names, from)
+		return out
 	}
 	// fault_failover's from target is usage_events.affinity_previous_upstream_id,
 	// which no summary carries yet: the old binding is gone, and the source
 	// alone states the deviation, so only the reason and the new target render.
+	// Once the takeover has written that target into the bucket the switch is
+	// over, even though the fault is still the newest attempt (REQ-AFF-017).
+	if binding != nil && binding.UpstreamID == *to {
+		return nil
+	}
 	return out
 }
 

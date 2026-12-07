@@ -128,6 +128,22 @@ func TestAffinityManagementRoutes(t *testing.T) {
 	if _, _, ok := affinityPath(emptyW, emptyKey); ok || emptyW.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("blank key validation = %d %s", emptyW.Code, emptyW.Body.String())
 	}
+	trimmedKey := httptest.NewRequest("GET", "/", nil)
+	trimmedKey.SetPathValue("downstream_key_id", keyID)
+	trimmedKey.SetPathValue("prompt_cache_key", "  conv  ")
+	trimmedW := httptest.NewRecorder()
+	// The path segment is normalized exactly like the data plane's ingest, so
+	// surrounding whitespace addresses the row the core wrote, not a neighbour.
+	if _, trimmed, ok := affinityPath(trimmedW, trimmedKey); !ok || trimmed != "conv" {
+		t.Fatalf("trim normalization = %d %q %s", trimmedW.Code, trimmed, trimmedW.Body.String())
+	}
+	nulKey := httptest.NewRequest("GET", "/", nil)
+	nulKey.SetPathValue("downstream_key_id", keyID)
+	nulKey.SetPathValue("prompt_cache_key", "con\x00v")
+	nulW := httptest.NewRecorder()
+	if _, _, ok := affinityPath(nulW, nulKey); ok || nulW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("NUL key validation = %d %s", nulW.Code, nulW.Body.String())
+	}
 
 	base.featureStates["routing.conversation_affinity"] = store.FeatureState{Key: "routing.conversation_affinity", Value: json.RawMessage(`false`), Revision: 2}
 	if w := do("GET", path, ""); w.Code != http.StatusOK {
@@ -226,12 +242,14 @@ func TestAffinityRequestRecordsRoute(t *testing.T) {
 		Records:    []store.RequestSummary{{EventID: uuid.NewString(), RequestID: "req-" + keyID[:8], OccurredAt: occurred, Outcome: "success", RequestCount: 1}},
 		NextCursor: "opaque-page-cursor",
 	}
-	w = request(h, cfg, cookie, "GET", target+"?limit=7", "")
+	w = request(h, cfg, cookie, "GET", target+"?limit=7&cursor=page-2", "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("records = %d %s", w.Code, w.Body.String())
 	}
 	contract(t, spec, "GET", w)
-	if repo.limit != 7 || repo.cursor != "" {
+	// Both page parameters reach the store: dropping the cursor would silently
+	// break “load older” while every other case here stays green.
+	if repo.limit != 7 || repo.cursor != "page-2" {
 		t.Fatalf("forwarded page = limit %d cursor %q", repo.limit, repo.cursor)
 	}
 	var page struct {

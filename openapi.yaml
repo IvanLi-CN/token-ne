@@ -650,7 +650,7 @@ paths:
             default: 50
       responses:
         "200":
-          description: 该会话的请求记录，按 occurred_at、event_id 双降序；行形状与请求列表一致，不含请求或响应正文。亲和键不存在 epoch 行或尚无记录时返回空数组。
+          description: 该会话的请求记录，按 occurred_at、event_id 双降序；行形状与请求列表一致，不含请求或响应正文。只有 downstream_key_id 不存在时返回 404；键存在但没有记录时返回 200 与空 records（next_cursor 为 null），与是否存在 epoch 行无关。
           content:
             application/json:
               schema:

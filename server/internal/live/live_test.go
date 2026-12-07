@@ -947,6 +947,14 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 		event(14, "d12", "p12", "m12", str("temporary_failover"), str(upB), str(upA)),
 		// A failover that never left its binding is no detour.
 		event(15, "d13", "p13", "m13", str("temporary_failover"), str(upA), str(upA)),
+		// A fault whose takeover already wrote the new target into the bucket.
+		event(16, "d16", "p16", "m16", str("fault_failover"), str(upB), nil),
+		// A hard manual seed and a fallback under a fault: neither is a deviation.
+		event(17, "d14", "p14", "m14", str("fault_failover"), str(upB), nil),
+		event(18, "d15", "p15", "m15", str("fault_failover"), str(upB), nil),
+		// The event's own first-attempt target is stale: the switch is measured
+		// against the bucket, which now stands elsewhere.
+		event(19, "d17", "p17", "m17", str("temporary_failover"), str(upB), str(upA)),
 	}
 	exact := func(model, upstream, source string, generation int64) store.AffinityBinding {
 		return store.AffinityBinding{ResolvedModelID: model, RequestedModel: model, UpstreamID: upstream, Source: source, Generation: generation}
@@ -970,6 +978,10 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 			}},
 			{DownstreamKeyID: "d12", PromptCacheKey: "p12"}: {Epoch: 8, Exacts: []store.AffinityBinding{exact("m12", upA, "automatic", 1)}},
 			{DownstreamKeyID: "d13", PromptCacheKey: "p13"}: {Epoch: 9, Exacts: []store.AffinityBinding{exact("m13", upA, "automatic", 1)}},
+			{DownstreamKeyID: "d16", PromptCacheKey: "p16"}: {Epoch: 10, Exacts: []store.AffinityBinding{exact("m16", upB, "automatic", 2)}},
+			{DownstreamKeyID: "d14", PromptCacheKey: "p14"}: {Epoch: 11, Exacts: []store.AffinityBinding{exact("m14", upA, "manual_seed", 4)}},
+			{DownstreamKeyID: "d15", PromptCacheKey: "p15"}: {Epoch: 12, Fallback: &store.AffinityFallback{UpstreamID: upB, UpstreamName: "up-b"}},
+			{DownstreamKeyID: "d17", PromptCacheKey: "p17"}: {Epoch: 13, Exacts: []store.AffinityBinding{exact("m17", upC, "automatic", 3)}},
 		},
 	}
 	// A conversation seen only as an in-flight record is still part of the tick's
@@ -1047,6 +1059,27 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 	if a := affinityFor(key("d13", "p13"), "m13"); a.Source != "exact" || a.EffectiveUpstreamID == nil || *a.EffectiveUpstreamID != upA || a.Switch != nil {
 		t.Fatalf("stayed-on-binding affinity = %+v", a)
 	}
+	// A hard constraint never reports a switch, even while a fault is the newest
+	// attempt: a manual seed and a fallback are not deviations (REQ-AFF-017).
+	if a := affinityFor(key("d14", "p14"), "m14"); a.Source != "manual_seed" || a.Switch != nil {
+		t.Fatalf("manual seed under fault = %+v", a)
+	}
+	if a := affinityFor(key("d15", "p15"), "m15"); a.Source != "fallback" || a.Switch != nil {
+		t.Fatalf("fallback under fault = %+v", a)
+	}
+	// The takeover wrote the attempt's target into the bucket: the fault is over
+	// even though that attempt is still the newest one.
+	if a := affinityFor(key("d16", "p16"), "m16"); a.Source != "exact" || a.EffectiveUpstreamID == nil ||
+		*a.EffectiveUpstreamID != upB || a.Switch != nil {
+		t.Fatalf("replaced-bucket affinity = %+v", a)
+	}
+	// The deviation is measured from the bucket's target, not from the event's
+	// own first-attempt field, which a later rebind leaves stale.
+	if a := affinityFor(key("d17", "p17"), "m17"); a.Switch == nil || a.Switch.Reason != "temporary_failover" ||
+		a.Switch.FromUpstreamID == nil || *a.Switch.FromUpstreamID != upC ||
+		a.Switch.ToUpstreamID == nil || *a.Switch.ToUpstreamID != upB {
+		t.Fatalf("bucket-relative switch = %+v", a)
+	}
 	// Two models of one conversation, sorted by model, and neither switched.
 	c8 := conversationAt(key("d8", "p8"))
 	if len(c8.Affinity) != 2 || c8.Affinity[0].Model != "m8" || c8.Affinity[1].Model != "m9" ||
@@ -1078,15 +1111,18 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 	for _, c := range cards.Upstreams {
 		byID[c.ID] = c
 	}
-	if c := byID[upA]; c.AffinityConversations == nil || *c.AffinityConversations != 7 || strings.Join(c.AffinityModels, ",") != "m1,m12,m13,m1b,m1c,m2,m6,m8,m9" {
+	if c := byID[upA]; c.AffinityConversations == nil || *c.AffinityConversations != 8 || strings.Join(c.AffinityModels, ",") != "m1,m12,m13,m14,m1b,m1c,m2,m6,m8,m9" {
 		t.Fatalf("upstream A counters = %+v", c)
 	}
 	// One conversation (d8/p8) counts for both A and B, and its whole model set
-	// joins the counted conversations of each upstream.
-	if c := byID[upB]; c.AffinityConversations == nil || *c.AffinityConversations != 2 || strings.Join(c.AffinityModels, ",") != "m3,m8,m9" {
+	// joins the counted conversations of each upstream; d15's fallback and d16's
+	// replaced bucket both stand on B.
+	if c := byID[upB]; c.AffinityConversations == nil || *c.AffinityConversations != 4 || strings.Join(c.AffinityModels, ",") != "m15,m16,m3,m8,m9" {
 		t.Fatalf("upstream B counters = %+v", c)
 	}
-	if c := byID[upC]; c.AffinityConversations == nil || *c.AffinityConversations != 0 || c.AffinityModels == nil || len(c.AffinityModels) != 0 {
+	// d17's bucket stands on C while its newest attempt landed elsewhere: the
+	// bucket is the effective target, so the conversation counts for C.
+	if c := byID[upC]; c.AffinityConversations == nil || *c.AffinityConversations != 1 || strings.Join(c.AffinityModels, ",") != "m17" {
 		t.Fatalf("upstream C counters = %+v", c)
 	}
 
@@ -1127,22 +1163,28 @@ func TestAffinitySwitchDerivation(t *testing.T) {
 	const (
 		upA = "0193f0c2-7b1a-7c3e-9f00-0000000000a1"
 		upB = "0193f0c2-7b1a-7c3e-9f00-0000000000a2"
+		upC = "0193f0c2-7b1a-7c3e-9f00-0000000000a3"
 	)
-	names := map[string]string{upA: "up-a", upB: "up-b"}
+	names := map[string]string{upA: "up-a", upB: "up-b", upC: "up-c"}
 	event := func(source, actual, binding *string) store.LiveEvent {
 		return store.LiveEvent{RequestSummary: store.RequestSummary{
 			UpstreamID: actual, AffinitySource: source, AffinityUpstreamID: binding,
 		}}
 	}
-	cases := []struct {
-		name       string
-		source     *string
-		actual     *string
+	type switchCase struct {
+		name   string
+		source *string
+		actual *string
+		// binding is the event's own first-attempt field; bucket overrides the
+		// binding that currently stands, which is what a deviation is measured
+		// against (absent means the two coincide).
 		binding    *string
+		bucket     *string
 		wantReason string
 		wantFrom   *string
 		wantTo     *string
-	}{
+	}
+	cases := []switchCase{
 		// No source at all, and every non-failover source, stays silent even when
 		// the attempt and the binding disagree.
 		{name: "no source", source: nil, actual: new(upB), binding: new(upA)},
@@ -1163,6 +1205,12 @@ func TestAffinitySwitchDerivation(t *testing.T) {
 		{name: "fault failover", source: new("fault_failover"), actual: new(upB), binding: nil,
 			wantReason: "fault_failover", wantTo: new(upB)},
 		{name: "fault failover without actual upstream", source: new("fault_failover"), actual: nil, binding: nil},
+		// The standing bucket decides both the from target and whether a switch
+		// still exists: the event's own field can be stale after a rebind, and a
+		// takeover that already wrote the attempt's target ends the fault.
+		{name: "temporary failover against a moved bucket", source: new("temporary_failover"), actual: new(upB), binding: new(upA), bucket: new(upC),
+			wantReason: "temporary_failover", wantFrom: new(upC), wantTo: new(upB)},
+		{name: "fault failover already replaced the bucket", source: new("fault_failover"), actual: new(upB), binding: nil, bucket: new(upB)},
 	}
 	same := func(a, b *string) bool {
 		if a == nil || b == nil {
@@ -1178,7 +1226,15 @@ func TestAffinitySwitchDerivation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := affinitySwitch(event(tc.source, tc.actual, tc.binding), names)
+			standing := tc.bucket
+			if standing == nil {
+				standing = tc.binding
+			}
+			var bucket *store.AffinityBinding
+			if standing != nil {
+				bucket = &store.AffinityBinding{UpstreamID: *standing, Source: "automatic", Generation: 1}
+			}
+			got := affinitySwitch(event(tc.source, tc.actual, tc.binding), names, bucket)
 			if tc.wantReason == "" {
 				if got != nil {
 					t.Fatalf("switch = %s from %s to %s, want nil", got.Reason, show(got.FromUpstreamID), show(got.ToUpstreamID))
