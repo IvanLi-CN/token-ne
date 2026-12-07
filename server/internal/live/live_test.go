@@ -41,12 +41,15 @@ type fakeQueries struct {
 
 	conversationUsage []store.LiveUpstreamConversationUsage
 	modelUsage        []store.LiveUpstreamModelUsage
-	detailCalls       int
-	detailUpstreamID  string
-	detailNow         time.Time
-	detailDayStart    time.Time
-	detailKeys        []store.AffinityKey
-	detailModels      []string
+	// affinityCalls counts the tick builds of the working-set snapshot: the hub
+	// builds it once per tick, however many topics carry it.
+	affinityCalls    int
+	detailCalls      int
+	detailUpstreamID string
+	detailNow        time.Time
+	detailDayStart   time.Time
+	detailKeys       []store.AffinityKey
+	detailModels     []string
 }
 
 // The upstream-detail aggregate is one batched read per built page: the fake
@@ -74,6 +77,12 @@ func (f *fakeQueries) detailCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.detailCalls
+}
+
+func (f *fakeQueries) affinityCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.affinityCalls
 }
 
 func (f *fakeQueries) UsageOverview(context.Context, store.UsageRange) (store.UsageOverview, error) {
@@ -119,6 +128,9 @@ func (f *fakeQueries) Upstreams(context.Context) ([]store.Upstream, error) {
 	return append([]store.Upstream{}, f.upstreams...), f.err
 }
 func (f *fakeQueries) AffinityStatesFor(_ context.Context, keys []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error) {
+	f.mu.Lock()
+	f.affinityCalls++
+	f.mu.Unlock()
 	if f.affinityErr != nil {
 		return nil, f.affinityErr
 	}
@@ -955,9 +967,21 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 		// The event's own first-attempt target is stale: the switch is measured
 		// against the bucket, which now stands elsewhere.
 		event(19, "d17", "p17", "m17", str("temporary_failover"), str(upB), str(upA)),
+		// An exact bucket and a conversation fallback both name a target: the
+		// model's own binding wins.
+		event(20, "d18", "p18", "m18", str("exact"), str(upA), str(upA)),
+		// Two buckets could match this model: one as its requested model, the other
+		// as its resolved one. The resolved one is the card's target.
+		event(21, "d20", "p20", "m20y", str("exact"), str(upB), str(upB)),
 	}
 	exact := func(model, upstream, source string, generation int64) store.AffinityBinding {
 		return store.AffinityBinding{ResolvedModelID: model, RequestedModel: model, UpstreamID: upstream, Source: source, Generation: generation}
+	}
+	// binding is one exact bucket whose resolved and requested models differ: the
+	// store keys a bucket by the resolved model, and a conversation whose event
+	// only carried a requested model must still find it.
+	binding := func(resolved, requested, upstream string, generation int64) store.AffinityBinding {
+		return store.AffinityBinding{ResolvedModelID: resolved, RequestedModel: requested, UpstreamID: upstream, Source: "automatic", Generation: generation}
 	}
 	f := &fakeQueries{
 		events: events,
@@ -982,14 +1006,33 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 			{DownstreamKeyID: "d14", PromptCacheKey: "p14"}: {Epoch: 11, Exacts: []store.AffinityBinding{exact("m14", upA, "manual_seed", 4)}},
 			{DownstreamKeyID: "d15", PromptCacheKey: "p15"}: {Epoch: 12, Fallback: &store.AffinityFallback{UpstreamID: upB, UpstreamName: "up-b"}},
 			{DownstreamKeyID: "d17", PromptCacheKey: "p17"}: {Epoch: 13, Exacts: []store.AffinityBinding{exact("m17", upC, "automatic", 3)}},
+			// A conversation fallback stands next to the model's own exact bucket.
+			{DownstreamKeyID: "d18", PromptCacheKey: "p18"}: {Epoch: 14,
+				Exacts:   []store.AffinityBinding{exact("m18", upA, "automatic", 6)},
+				Fallback: &store.AffinityFallback{UpstreamID: upB, UpstreamName: "up-b"}},
+			// The bucket is keyed by the resolved model, and this conversation only
+			// ever carries the requested one.
+			{DownstreamKeyID: "d19", PromptCacheKey: "p19"}: {Epoch: 15, Exacts: []store.AffinityBinding{binding("m19r", "m19q", upA, 11)}},
+			// M20y is one bucket's requested model and another bucket's resolved one.
+			{DownstreamKeyID: "d20", PromptCacheKey: "p20"}: {Epoch: 16, Exacts: []store.AffinityBinding{
+				binding("m20x", "m20y", upA, 12), binding("m20y", "m20z", upB, 13),
+			}},
 		},
 	}
 	// A conversation seen only as an in-flight record is still part of the tick's
 	// working set: it gets its own affinity entry, unbound here.
-	active := ActivePayload{Records: []cores.ActiveRecord{{
-		RequestID: "req-orphan", InstanceID: "inst", Phase: "requesting", StartedAt: now,
-		PromptCacheKey: str("p9"), DownstreamKeyID: str("d9"), ResolvedModel: str("m9b"),
-	}}}
+	active := ActivePayload{Records: []cores.ActiveRecord{
+		{
+			RequestID: "req-orphan", InstanceID: "inst", Phase: "requesting", StartedAt: now,
+			PromptCacheKey: str("p9"), DownstreamKeyID: str("d9"), ResolvedModel: str("m9b"),
+		},
+		// In flight and carrying only the requested model, whose bucket is keyed by
+		// a different resolved model.
+		{
+			RequestID: "req-requested", InstanceID: "inst", Phase: "requesting", StartedAt: now,
+			PromptCacheKey: str("p19"), DownstreamKeyID: str("d19"), RequestedModel: str("m19q"),
+		},
+	}}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
 
 	payload, uerr := h.buildConversations(context.Background(), ConversationsParams{Limit: 50, Sort: "last_invocation"}, active)
@@ -1080,6 +1123,28 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 		a.Switch.ToUpstreamID == nil || *a.Switch.ToUpstreamID != upB {
 		t.Fatalf("bucket-relative switch = %+v", a)
 	}
+	// The exact bucket outranks the conversation fallback: swapping the two
+	// resolution branches would resolve this card to B while the model's own
+	// binding stands on A.
+	if a := affinityFor(key("d18", "p18"), "m18"); a.Source != "exact" || a.EffectiveUpstreamID == nil ||
+		*a.EffectiveUpstreamID != upA || a.EffectiveUpstreamName == nil || *a.EffectiveUpstreamName != "up-a" ||
+		a.Generation == nil || *a.Generation != 6 || a.Switch != nil {
+		t.Fatalf("exact over fallback affinity = %+v", a)
+	}
+	// A bucket keyed by a different resolved model still resolves a conversation
+	// whose event only carried the requested model.
+	if a := affinityFor(key("d19", "p19"), "m19q"); a.Source != "exact" || a.EffectiveUpstreamID == nil ||
+		*a.EffectiveUpstreamID != upA || a.EffectiveUpstreamName == nil || *a.EffectiveUpstreamName != "up-a" ||
+		a.Generation == nil || *a.Generation != 11 || a.Switch != nil {
+		t.Fatalf("requested-model affinity = %+v", a)
+	}
+	// When both lookups could match, the resolved-model bucket is the target; the
+	// other one names this model only as its requested model.
+	if a := affinityFor(key("d20", "p20"), "m20y"); a.Source != "exact" || a.EffectiveUpstreamID == nil ||
+		*a.EffectiveUpstreamID != upB || a.EffectiveUpstreamName == nil || *a.EffectiveUpstreamName != "up-b" ||
+		a.Generation == nil || *a.Generation != 13 || a.Switch != nil {
+		t.Fatalf("resolved-model precedence = %+v", a)
+	}
 	// Two models of one conversation, sorted by model, and neither switched.
 	c8 := conversationAt(key("d8", "p8"))
 	if len(c8.Affinity) != 2 || c8.Affinity[0].Model != "m8" || c8.Affinity[1].Model != "m9" ||
@@ -1111,13 +1176,16 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 	for _, c := range cards.Upstreams {
 		byID[c.ID] = c
 	}
-	if c := byID[upA]; c.AffinityConversations == nil || *c.AffinityConversations != 8 || strings.Join(c.AffinityModels, ",") != "m1,m12,m13,m14,m1b,m1c,m2,m6,m8,m9" {
+	// d18's fallback is not its target and d19 is only in flight, and both count
+	// for A through their exact bucket.
+	if c := byID[upA]; c.AffinityConversations == nil || *c.AffinityConversations != 10 || strings.Join(c.AffinityModels, ",") != "m1,m12,m13,m14,m18,m19q,m1b,m1c,m2,m6,m8,m9" {
 		t.Fatalf("upstream A counters = %+v", c)
 	}
 	// One conversation (d8/p8) counts for both A and B, and its whole model set
 	// joins the counted conversations of each upstream; d15's fallback and d16's
-	// replaced bucket both stand on B.
-	if c := byID[upB]; c.AffinityConversations == nil || *c.AffinityConversations != 4 || strings.Join(c.AffinityModels, ",") != "m15,m16,m3,m8,m9" {
+	// replaced bucket both stand on B, as does d20's resolved-model bucket. d18's
+	// fallback does not: its exact bucket stands on A, so m18 never reaches B.
+	if c := byID[upB]; c.AffinityConversations == nil || *c.AffinityConversations != 5 || strings.Join(c.AffinityModels, ",") != "m15,m16,m20y,m3,m8,m9" {
 		t.Fatalf("upstream B counters = %+v", c)
 	}
 	// d17's bucket stands on C while its newest attempt landed elsewhere: the
@@ -1159,6 +1227,9 @@ func TestConversationAffinitySnapshot(t *testing.T) {
 // first attempt used is the from target, and the stored binding row is never
 // consulted. Only the two failover sources may switch, and only a real
 // deviation does.
+// Every row is an event's affinity_source, so manual_seed and fallback —
+// binding sources, not event sources — are not cases here; the hard-constraint
+// coverage lives in TestConversationAffinitySnapshot.
 func TestAffinitySwitchDerivation(t *testing.T) {
 	const (
 		upA = "0193f0c2-7b1a-7c3e-9f00-0000000000a1"
@@ -1191,8 +1262,6 @@ func TestAffinitySwitchDerivation(t *testing.T) {
 		{name: "fresh", source: new("fresh"), actual: new(upB), binding: new(upA)},
 		{name: "exact", source: new("exact"), actual: new(upB), binding: new(upA)},
 		{name: "manual", source: new("manual"), actual: new(upB), binding: new(upA)},
-		{name: "manual_seed", source: new("manual_seed"), actual: new(upB), binding: new(upA)},
-		{name: "fallback", source: new("fallback"), actual: new(upB), binding: new(upA)},
 		{name: "disabled", source: new("disabled"), actual: new(upB), binding: new(upA)},
 		// A temporary failover is a detour only when it left its binding.
 		{name: "temporary failover", source: new("temporary_failover"), actual: new(upB), binding: new(upA),
@@ -1211,6 +1280,12 @@ func TestAffinitySwitchDerivation(t *testing.T) {
 		{name: "temporary failover against a moved bucket", source: new("temporary_failover"), actual: new(upB), binding: new(upA), bucket: new(upC),
 			wantReason: "temporary_failover", wantFrom: new(upC), wantTo: new(upB)},
 		{name: "fault failover already replaced the bucket", source: new("fault_failover"), actual: new(upB), binding: nil, bucket: new(upB)},
+		// A standing bucket that already names the attempt's target ends either
+		// failover, while a fault whose bucket moved elsewhere still is one: the
+		// fault is over only once that target is the binding.
+		{name: "temporary failover whose bucket names the target", source: new("temporary_failover"), actual: new(upB), binding: nil, bucket: new(upB)},
+		{name: "fault failover against an unrelated bucket", source: new("fault_failover"), actual: new(upB), binding: new(upA), bucket: new(upC),
+			wantReason: "fault_failover", wantTo: new(upB)},
 	}
 	same := func(a, b *string) bool {
 		if a == nil || b == nil {
@@ -1529,8 +1604,28 @@ func upstreamDetailBinding(model, upstream string) store.AffinityBinding {
 // a truncation test can rely on the entry's byte size.
 func upstreamDetailLatency(base float64) store.LiveUpstreamLatency {
 	return store.LiveUpstreamLatency{
-		TTFTAvgMS: new(base), TTFTP95MS: new(base * 2), TTFBAvgMS: new(base / 2), TTFBP95MS: new(base),
-		DurationAvgMS: new(base * 10), DurationP95MS: new(base * 20),
+		TTFTAvgMS: new(base), TTFTP95MS: new(base + 1), TTFBAvgMS: new(base + 2), TTFBP95MS: new(base + 3),
+		DurationAvgMS: new(base + 4), DurationP95MS: new(base + 5),
+	}
+}
+
+// upstreamDetailWantWindow is the window upstreamDetailLatency(base) renders as:
+// all six figures distinct, so a dropped or transposed field cannot pass as
+// another one's value.
+func upstreamDetailWantWindow(base float64) UpstreamDetailMetricWindow {
+	return UpstreamDetailMetricWindow{
+		TTFTAvgMS: new(base), TTFTP95MS: new(base + 1), TTFBAvgMS: new(base + 2), TTFBP95MS: new(base + 3),
+		DurationAvgMS: new(base + 4), DurationP95MS: new(base + 5),
+	}
+}
+
+// checkUpstreamDetailWindow asserts every one of the six figures, each against
+// its own distinct value.
+func checkUpstreamDetailWindow(t *testing.T, label string, got UpstreamDetailMetricWindow, base float64) {
+	t.Helper()
+	want := upstreamDetailWantWindow(base)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s window = %+v, want %+v", label, got, want)
 	}
 }
 
@@ -1557,9 +1652,9 @@ func upstreamDetailModelUsage(model string, requests int64, at time.Time) store.
 }
 
 // The conversation list is the tick snapshot's membership for one upstream:
-// a conversation that targets the upstream appears even without a call, one
-// that switched away does not, and the row counters come only from the calls
-// the store attributed to that upstream.
+// a conversation that targets the upstream appears even without a call — in
+// flight only included — one that switched away does not, and the row counters
+// come only from the calls the store attributed to that upstream.
 func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	const (
@@ -1583,14 +1678,21 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 			{DownstreamKeyID: "d2", PromptCacheKey: "p2"}: {Exacts: []store.AffinityBinding{upstreamDetailBinding("m2", upA)}},
 			{DownstreamKeyID: "d3", PromptCacheKey: "p3"}: {Exacts: []store.AffinityBinding{upstreamDetailBinding("m3", upB)}},
 			{DownstreamKeyID: "d5", PromptCacheKey: "p5"}: {Exacts: []store.AffinityBinding{upstreamDetailBinding("m5", upA)}},
+			// Only in flight, and bound: an in-flight record is a working-set member
+			// of the upstream it targets, with no call of its own yet.
+			{DownstreamKeyID: "d6", PromptCacheKey: "p6"}: {Exacts: []store.AffinityBinding{upstreamDetailBinding("m6", upA)}},
 		},
 		conversationUsage: []store.LiveUpstreamConversationUsage{upstreamDetailConversationUsage("d1", "p1", 4, lastAt)},
 		modelUsage:        []store.LiveUpstreamModelUsage{upstreamDetailModelUsage("m1", 4, lastAt)},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
 	ctx := context.Background()
+	active := ActivePayload{Records: []cores.ActiveRecord{{
+		RequestID: "req-d6", InstanceID: "inst", Phase: "requesting", StartedAt: now,
+		PromptCacheKey: new("p6"), DownstreamKeyID: new("d6"), ResolvedModel: new("m6"),
+	}}}
 
-	payload, err := h.buildUpstreamDetail(ctx, UpstreamDetailParams{UpstreamID: upA, Section: "conversations", Limit: 50}, ActivePayload{})
+	payload, err := h.buildUpstreamDetail(ctx, UpstreamDetailParams{UpstreamID: upA, Section: "conversations", Limit: 50}, active)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1605,8 +1707,9 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 	for _, row := range out.Conversations {
 		keys = append(keys, row.Key)
 	}
-	// d3 is bound to B and d4 is bound to nothing, so neither is a member of A.
-	if strings.Join(keys, ",") != "ck:d1:p1,ck:d2:p2,ck:d5:p5" {
+	// d3 is bound to B and d4 is bound to nothing, so neither is a member of A;
+	// d6 targets A and is only in flight, so it is one.
+	if strings.Join(keys, ",") != "ck:d1:p1,ck:d2:p2,ck:d5:p5,ck:d6:p6" {
 		t.Fatalf("conversation membership = %v", keys)
 	}
 	// The batched aggregate is asked for exactly those members' affinity keys,
@@ -1615,6 +1718,7 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 		{DownstreamKeyID: "d1", PromptCacheKey: "p1"},
 		{DownstreamKeyID: "d2", PromptCacheKey: "p2"},
 		{DownstreamKeyID: "d5", PromptCacheKey: "p5"},
+		{DownstreamKeyID: "d6", PromptCacheKey: "p6"},
 	}
 	if !reflect.DeepEqual(f.detailKeys, wantKeys) {
 		t.Fatalf("aggregate affinity keys = %+v, want %+v", f.detailKeys, wantKeys)
@@ -1639,23 +1743,21 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 		second.PromptCacheKey == nil || *second.PromptCacheKey != "p2" {
 		t.Fatalf("idle row = %+v", second)
 	}
-	if len(out.Metrics) != 3 || out.Metrics[0].Scope != "conversation" || out.Metrics[0].Key != "ck:d1:p1" {
+	if len(out.Metrics) != 4 || out.Metrics[0].Scope != "conversation" || out.Metrics[0].Key != "ck:d1:p1" ||
+		out.Metrics[3].Scope != "conversation" || out.Metrics[3].Key != "ck:d6:p6" {
 		t.Fatalf("conversation metrics = %+v", out.Metrics)
 	}
-	m5, today := out.Metrics[0].M5, out.Metrics[0].Today
-	if m5.DurationAvgMS == nil || *m5.DurationAvgMS != 1205 || m5.TTFTP95MS == nil || *m5.TTFTP95MS != 241 ||
-		today.DurationP95MS == nil || *today.DurationP95MS != 2610 || today.TTFTAvgMS == nil || *today.TTFTAvgMS != 130.5 {
-		t.Fatalf("metric windows = %+v %+v", m5, today)
-	}
-	// The idle conversation's model has no call, so all six figures of both
-	// windows stay null.
-	if idle := out.Metrics[1]; idle.Key != "ck:d2:p2" ||
-		idle.M5 != (UpstreamDetailMetricWindow{}) || idle.Today != (UpstreamDetailMetricWindow{}) {
-		t.Fatalf("idle metric = %+v", idle)
-	}
-	if failedOver := out.Metrics[2]; failedOver.Key != "ck:d5:p5" ||
-		failedOver.M5 != (UpstreamDetailMetricWindow{}) || failedOver.Today != (UpstreamDetailMetricWindow{}) {
-		t.Fatalf("failed-over metric = %+v", failedOver)
+	// All six figures of both windows, each carrying its own value: a dropped or
+	// transposed metric cannot pass as another one's number.
+	checkUpstreamDetailWindow(t, "called conversation m5", out.Metrics[0].M5, 120.5)
+	checkUpstreamDetailWindow(t, "called conversation today", out.Metrics[0].Today, 130.5)
+	// A member with no call to this upstream keeps all six figures of both windows
+	// null, never zero: the idle conversation, the one that switched away, and the
+	// one that is only in flight.
+	for _, idle := range []UpstreamDetailMetric{out.Metrics[1], out.Metrics[2], out.Metrics[3]} {
+		if idle.M5 != (UpstreamDetailMetricWindow{}) || idle.Today != (UpstreamDetailMetricWindow{}) {
+			t.Fatalf("metric of uncalled member %s = %+v", idle.Key, idle)
+		}
 	}
 	// The failed-over conversation keeps its A row, but the call that went to B
 	// is not counted for A.
@@ -1664,8 +1766,23 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 		strings.Join(failedOver.Models, ",") != "m5" {
 		t.Fatalf("failed-over row = %+v", failedOver)
 	}
+	// The in-flight-only member keeps its row with zeros, with the key parts the
+	// page needs for the conversation detail URL, and with its model.
+	if inFlight := out.Conversations[3]; inFlight.Key != "ck:d6:p6" || inFlight.Requests != 0 ||
+		inFlight.TotalTokens != 0 || inFlight.CostUSD != nil || inFlight.LastAt != nil ||
+		inFlight.DownstreamKeyID == nil || *inFlight.DownstreamKeyID != "d6" ||
+		inFlight.PromptCacheKey == nil || *inFlight.PromptCacheKey != "p6" ||
+		strings.Join(inFlight.Models, ",") != "m6" {
+		t.Fatalf("in-flight row = %+v", inFlight)
+	}
 
-	payload, err = h.buildUpstreamDetail(ctx, UpstreamDetailParams{UpstreamID: upA, Section: "models", Limit: 50}, ActivePayload{})
+	// The models builder overwrites the same fake fields, so a sentinel proves the
+	// second aggregate is asked for this page's upstream instead of whatever id
+	// the conversation batch left behind: a wrong or empty id would zero every
+	// model row while the page still rendered.
+	convDayStart := f.detailDayStart
+	f.detailUpstreamID, f.detailDayStart = "sentinel", time.Time{}
+	payload, err = h.buildUpstreamDetail(ctx, UpstreamDetailParams{UpstreamID: upA, Section: "models", Limit: 50}, active)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1673,11 +1790,19 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 	if f.detailCallCount() != 2 {
 		t.Fatalf("model page issued %d aggregate calls in total, want 2", f.detailCallCount())
 	}
-	if len(models.Models) != 3 || models.Models[0].Model != "m1" || models.Models[1].Model != "m2" || models.Models[2].Model != "m5" {
+	if f.detailUpstreamID != upA {
+		t.Fatalf("model aggregate upstream = %q, want %q", f.detailUpstreamID, upA)
+	}
+	// Both sections cut today the same way: the business day of the same instant.
+	if !f.detailDayStart.Equal(convDayStart) || !f.detailDayStart.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("model aggregate day start = %s, want the conversation batch's %s", f.detailDayStart, convDayStart)
+	}
+	if len(models.Models) != 4 || models.Models[0].Model != "m1" || models.Models[1].Model != "m2" ||
+		models.Models[2].Model != "m5" || models.Models[3].Model != "m6" {
 		t.Fatalf("model membership = %+v", models.Models)
 	}
 	// The model aggregate is asked for exactly that page's models, in order.
-	if wantModels := []string{"m1", "m2", "m5"}; !reflect.DeepEqual(f.detailModels, wantModels) {
+	if wantModels := []string{"m1", "m2", "m5", "m6"}; !reflect.DeepEqual(f.detailModels, wantModels) {
 		t.Fatalf("aggregate models = %+v, want %+v", f.detailModels, wantModels)
 	}
 	if !f.detailNow.Equal(now) {
@@ -1692,23 +1817,48 @@ func TestUpstreamDetailMembershipFollowsAffinitySnapshot(t *testing.T) {
 	if models.Models[2].Requests != 0 || models.Models[2].CostUSD != nil || models.Models[2].LastAt != nil {
 		t.Fatalf("failed-over model row = %+v", models.Models[2])
 	}
-	if len(models.Metrics) != 3 || models.Metrics[0].Scope != "model" || models.Metrics[0].Key != "m1" {
+	if len(models.Metrics) != 4 || models.Metrics[0].Scope != "model" || models.Metrics[0].Key != "m1" {
 		t.Fatalf("model metrics = %+v", models.Metrics)
 	}
-	if models.Metrics[0].M5.DurationAvgMS == nil || *models.Metrics[0].M5.DurationAvgMS != 1205 {
-		t.Fatalf("model metric window = %+v", models.Metrics[0].M5)
+	checkUpstreamDetailWindow(t, "called model m5", models.Metrics[0].M5, 120.5)
+	checkUpstreamDetailWindow(t, "called model today", models.Metrics[0].Today, 130.5)
+	for _, idle := range models.Metrics[1:] {
+		if idle.M5 != (UpstreamDetailMetricWindow{}) || idle.Today != (UpstreamDetailMetricWindow{}) {
+			t.Fatalf("model metric of uncalled model %s = %+v", idle.Key, idle)
+		}
 	}
-	// Every topic of one tick publishes the same captured_at, so the detail page
-	// and the conversation list share this tick's snapshot rather than each
-	// rebuilding one.
-	convPayload, err := h.buildConversations(ctx, ConversationsParams{Limit: 50, Sort: "last_invocation"}, ActivePayload{})
+	// Every topic of one tick publishes the same captured_at, so the detail page,
+	// the conversation list and the upstream cards share this tick's snapshot
+	// rather than each rebuilding one.
+	convPayload, err := h.buildConversations(ctx, ConversationsParams{Limit: 50, Sort: "last_invocation"}, active)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conversations := convPayload.(ConversationsPayload)
-	if conversations.CapturedAt.IsZero() || !conversations.CapturedAt.Equal(out.CapturedAt) || !conversations.CapturedAt.Equal(models.CapturedAt) {
-		t.Fatalf("captured_at mismatch: conversations=%s detail=%s models=%s",
-			conversations.CapturedAt, out.CapturedAt, models.CapturedAt)
+	upPayload, err := h.buildUpstreams(ctx, active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstreams := upPayload.(UpstreamsPayload)
+	if conversations.CapturedAt.IsZero() || !conversations.CapturedAt.Equal(out.CapturedAt) ||
+		!conversations.CapturedAt.Equal(models.CapturedAt) || !models.CapturedAt.Equal(upstreams.CapturedAt) {
+		t.Fatalf("captured_at mismatch: conversations=%s detail=%s models=%s upstreams=%s",
+			conversations.CapturedAt, out.CapturedAt, models.CapturedAt, upstreams.CapturedAt)
+	}
+	// The in-flight member counts for its upstream card like any other member.
+	byID := map[string]UpstreamCard{}
+	for _, c := range upstreams.Upstreams {
+		byID[c.ID] = c
+	}
+	if c := byID[upA]; c.AffinityConversations == nil || *c.AffinityConversations != 4 ||
+		strings.Join(c.AffinityModels, ",") != "m1,m2,m5,m6" {
+		t.Fatalf("upstream A counters = %+v", c)
+	}
+	// ... and one tick builds the snapshot once. A frozen clock alone reaches
+	// equal captured_at even with the per-tick memoization gone, while four
+	// topics rebuilding the working set four times is exactly that defect.
+	if got := f.affinityCallCount(); got != 1 {
+		t.Fatalf("working-set snapshot builds = %d, want 1 for one tick", got)
 	}
 }
 
@@ -1789,6 +1939,37 @@ func TestUpstreamDetailPaginationUsesPerSectionCursor(t *testing.T) {
 	if len(tail.Models) != 5 || tail.HasMore || tail.NextCursor != nil || tail.Models[4].Model != "my" {
 		t.Fatalf("last model page = %+v", tail.Models)
 	}
+
+	// A section holding exactly one page's worth is the last page: has_more
+	// reports a key beyond the page, not a full page, so a mutant deriving it
+	// from len(page) == limit would strand a cursor here.
+	const exact = 20
+	exactEvents := make([]store.LiveEvent, 0, exact)
+	exactAffinity := map[store.AffinityKey]store.AffinitySnapshotKey{}
+	for i := range exact {
+		downstream := "d" + string(rune('a'+i))
+		model := "m" + string(rune('a'+i))
+		exactEvents = append(exactEvents, upstreamDetailEvent(now, downstream, "p", model, upA, "exact", new(upA)))
+		exactAffinity[store.AffinityKey{DownstreamKeyID: downstream, PromptCacheKey: "p"}] =
+			store.AffinitySnapshotKey{Exacts: []store.AffinityBinding{upstreamDetailBinding(model, upA)}}
+	}
+	exactHub := NewHub(Options{Queries: &fakeQueries{
+		events: exactEvents, affinity: exactAffinity, upstreams: []store.Upstream{{ID: upA, Name: "up-a"}},
+	}, Now: func() time.Time { return now }})
+	for _, section := range []string{"conversations", "models"} {
+		page, uerr := exactHub.buildUpstreamDetail(ctx, UpstreamDetailParams{UpstreamID: upA, Section: section, Limit: exact}, ActivePayload{})
+		if uerr != nil {
+			t.Fatalf("%s page: %+v", section, uerr)
+		}
+		out := page.(UpstreamDetailPayload)
+		rows := len(out.Conversations)
+		if section == "models" {
+			rows = len(out.Models)
+		}
+		if rows != exact || out.HasMore || out.NextCursor != nil {
+			t.Fatalf("exactly full %s page = %d rows has_more=%v cursor=%v", section, rows, out.HasMore, out.NextCursor)
+		}
+	}
 }
 
 func TestUpstreamDetailInvalidParamsProduceInvalidFrame(t *testing.T) {
@@ -1853,10 +2034,11 @@ func TestUpstreamDetailTodayUsesBusinessTimezone(t *testing.T) {
 	if !f.detailDayStart.Equal(want) || !f.detailDayStart.Equal(time.Date(2026, 12, 6, 16, 0, 0, 0, time.UTC)) {
 		t.Fatalf("day start = %s, want %s", f.detailDayStart, want)
 	}
-	if len(out.Metrics) != 1 || out.Metrics[0].M5.DurationAvgMS == nil || *out.Metrics[0].M5.DurationAvgMS != 1205 ||
-		out.Metrics[0].Today.DurationAvgMS == nil || *out.Metrics[0].Today.DurationAvgMS != 1305 {
+	if len(out.Metrics) != 1 {
 		t.Fatalf("metric windows = %+v", out.Metrics)
 	}
+	checkUpstreamDetailWindow(t, "m5", out.Metrics[0].M5, 120.5)
+	checkUpstreamDetailWindow(t, "today", out.Metrics[0].Today, 130.5)
 	if out.Conversations[0].Requests != 2 || out.CapturedAt.IsZero() {
 		t.Fatalf("row = %+v captured_at=%s", out.Conversations[0], out.CapturedAt)
 	}
@@ -1946,38 +2128,101 @@ func TestUpstreamDetailTruncatesMetricsAtFrameBudget(t *testing.T) {
 	}
 }
 
-// An upstream that no longer exists is an empty section, not a topic error,
-// and it never queries the aggregates.
+// An upstream id outside the catalogue is not a topic error. No conversation
+// targets it: an empty section that never queries the aggregates. One that a
+// live bucket still targets is not empty: its rows stay, with the archived id
+// and no resolvable name.
 func TestUpstreamDetailUnknownUpstreamIsEmptySection(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	const upA = "0193f0c2-7b1a-7c3e-9f00-0000000000a1"
+	const (
+		upA    = "0193f0c2-7b1a-7c3e-9f00-0000000000a1"
+		upGone = "0193f0c2-7b1a-7c3e-9f00-0000000000ff"
+		upNone = "0193f0c2-7b1a-7c3e-9f00-0000000000fe"
+	)
 	f := &fakeQueries{
-		events:    []store.LiveEvent{upstreamDetailEvent(now, "d1", "p1", "m1", upA, "exact", new(upA))},
+		events: []store.LiveEvent{
+			upstreamDetailEvent(now, "d1", "p1", "m1", upA, "exact", new(upA)),
+			// The bucket names an upstream the catalogue no longer holds, so the
+			// working set still targets it.
+			upstreamDetailEvent(now, "d2", "p2", "m2", upGone, "exact", new(upGone)),
+		},
 		upstreams: []store.Upstream{{ID: upA, Name: "up-a"}},
 		affinity: map[store.AffinityKey]store.AffinitySnapshotKey{
 			{DownstreamKeyID: "d1", PromptCacheKey: "p1"}: {Exacts: []store.AffinityBinding{upstreamDetailBinding("m1", upA)}},
+			{DownstreamKeyID: "d2", PromptCacheKey: "p2"}: {Exacts: []store.AffinityBinding{upstreamDetailBinding("m2", upGone)}},
 		},
 	}
 	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
-	payload, err := h.buildUpstreamDetail(context.Background(), UpstreamDetailParams{
-		UpstreamID: "0193f0c2-7b1a-7c3e-9f00-0000000000ff", Section: "conversations", Limit: 50,
-	}, ActivePayload{})
+	ctx := context.Background()
+
+	// An id no conversation targets is an empty section: nothing is bound to it,
+	// so no aggregate is read either.
+	payload, err := h.buildUpstreamDetail(ctx, UpstreamDetailParams{UpstreamID: upNone, Section: "conversations", Limit: 50}, ActivePayload{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := payload.(UpstreamDetailPayload)
-	if len(out.Conversations) != 0 || out.HasMore || out.NextCursor != nil || len(out.Metrics) != 0 {
-		t.Fatalf("empty section = %+v", out)
+	empty := payload.(UpstreamDetailPayload)
+	if len(empty.Conversations) != 0 || empty.HasMore || empty.NextCursor != nil || len(empty.Metrics) != 0 {
+		t.Fatalf("empty section = %+v", empty)
 	}
 	if f.detailCallCount() != 0 {
 		t.Fatalf("empty section issued %d aggregate calls, want 0", f.detailCallCount())
 	}
-	raw, err := json.Marshal(out)
+	raw, err := json.Marshal(empty)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(raw), `"next_cursor":null`) || !strings.Contains(string(raw), `"has_more":false`) {
 		t.Fatalf("empty section frame = %s", raw)
+	}
+
+	// An upstream that left the catalogue but still carries live bindings is the
+	// other case: the working set decides membership, so its conversation rows
+	// stay and keep the id they were bound to, while the catalogue has no name.
+	payload, err = h.buildUpstreamDetail(ctx, UpstreamDetailParams{UpstreamID: upGone, Section: "conversations", Limit: 50}, ActivePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := payload.(UpstreamDetailPayload)
+	if removed.UpstreamID != upGone || len(removed.Conversations) != 1 || removed.Conversations[0].Key != "ck:d2:p2" ||
+		len(removed.Metrics) != 1 || removed.Metrics[0].Key != "ck:d2:p2" {
+		t.Fatalf("removed upstream section = %+v", removed)
+	}
+	if f.detailUpstreamID != upGone || f.detailCallCount() != 1 {
+		t.Fatalf("removed upstream aggregate = %q after %d calls", f.detailUpstreamID, f.detailCallCount())
+	}
+	row := removed.Conversations[0]
+	if row.DownstreamKeyID == nil || *row.DownstreamKeyID != "d2" || row.PromptCacheKey == nil || *row.PromptCacheKey != "p2" ||
+		strings.Join(row.Models, ",") != "m2" || row.Requests != 0 || row.CostUSD != nil {
+		t.Fatalf("removed upstream row = %+v", row)
+	}
+	payload, err = h.buildUpstreamDetail(ctx, UpstreamDetailParams{UpstreamID: upGone, Section: "models", Limit: 50}, ActivePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removedModels := payload.(UpstreamDetailPayload)
+	if len(removedModels.Models) != 1 || removedModels.Models[0].Model != "m2" || removedModels.Models[0].Requests != 0 {
+		t.Fatalf("removed upstream models = %+v", removedModels.Models)
+	}
+	// The card keeps the removed id so the target stays visible, and reports no
+	// name because the catalogue cannot resolve one.
+	convPayload, err := h.buildConversations(ctx, ConversationsParams{Limit: 50, Sort: "last_invocation"}, ActivePayload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range convPayload.(ConversationsPayload).Conversations {
+		if c.Key != "ck:d2:p2" {
+			continue
+		}
+		found = true
+		if len(c.Affinity) != 1 || c.Affinity[0].EffectiveUpstreamID == nil || *c.Affinity[0].EffectiveUpstreamID != upGone ||
+			c.Affinity[0].EffectiveUpstreamName != nil || c.Affinity[0].Source != "exact" {
+			t.Fatalf("removed upstream card = %+v", c.Affinity)
+		}
+	}
+	if !found {
+		t.Fatal("conversation ck:d2:p2 missing from the card list")
 	}
 }
 

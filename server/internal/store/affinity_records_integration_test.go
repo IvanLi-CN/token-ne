@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +14,10 @@ import (
 )
 
 // TestAffinityRequestRecordsPagingIntegration walks one conversation's recorded
-// requests two rows at a time. Two of the three events share occurred_at, so the
+// requests two rows at a time. Three of the four events share occurred_at, so a
 // page boundary falls inside one timestamp: every event must appear exactly
-// once, and the newest page must hold both events of the shared timestamp.
+// once, and only the tie-break on event_id lands that boundary's rows on the
+// right pages.
 func TestAffinityRequestRecordsPagingIntegration(t *testing.T) {
 	s, keyID, _, _ := affinityIntegrationStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -25,8 +27,8 @@ func TestAffinityRequestRecordsPagingIntegration(t *testing.T) {
 	prompt := "records-" + suffix
 	base := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Microsecond)
 	older := base.Add(-time.Minute)
-	events := make([]usage.Event, 0, 3)
-	for i, at := range []time.Time{base, base, older} {
+	events := make([]usage.Event, 0, 4)
+	for i, at := range []time.Time{base, base, base, older} {
 		event := testEvent(instance, version, "records-"+suffix, nil, 10, 0, 10)
 		event.RequestID = fmt.Sprintf("affinity-records-%s-%d", suffix, i)
 		event.OccurredAt = at
@@ -35,6 +37,10 @@ func TestAffinityRequestRecordsPagingIntegration(t *testing.T) {
 		ingestOne(t, ctx, s, instance, event)
 		events = append(events, event)
 	}
+	// The three events of the shared timestamp, in the keyset's own order, so the
+	// expectations do not depend on which ids the generator minted.
+	shared := []string{events[0].EventID, events[1].EventID, events[2].EventID}
+	sort.Sort(sort.Reverse(sort.StringSlice(shared)))
 	ids := make([]string, 0, len(events))
 	for _, event := range events {
 		ids = append(ids, event.EventID)
@@ -78,12 +84,8 @@ func TestAffinityRequestRecordsPagingIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	newest, second := events[0].EventID, events[1].EventID
-	if newest < second {
-		newest, second = second, newest
-	}
 	if len(first.Records) != 2 || first.NextCursor == "" ||
-		first.Records[0].EventID != newest || first.Records[1].EventID != second ||
+		first.Records[0].EventID != shared[0] || first.Records[1].EventID != shared[1] ||
 		!first.Records[0].OccurredAt.Equal(base) || !first.Records[1].OccurredAt.Equal(base) {
 		t.Fatalf("first page = %+v", first)
 	}
@@ -94,7 +96,13 @@ func TestAffinityRequestRecordsPagingIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(last.Records) != 1 || last.Records[0].EventID != events[2].EventID || last.NextCursor != "" {
+	// The second page starts inside the shared timestamp: with the event_id
+	// tie-break gone from the keyset predicate this row is skipped (or the cursor
+	// row repeats), so the boundary is exactly what this page rests on.
+	if len(last.Records) != 2 || last.Records[0].EventID != shared[2] ||
+		!last.Records[0].OccurredAt.Equal(base) ||
+		last.Records[1].EventID != events[3].EventID || !last.Records[1].OccurredAt.Equal(older) ||
+		last.NextCursor != "" {
 		t.Fatalf("last page = %+v", last)
 	}
 
