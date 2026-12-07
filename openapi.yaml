@@ -628,7 +628,7 @@ paths:
         schema:
           type: string
           minLength: 1
-          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找，空白或含 NUL 返回 422。响应不回显该值。
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找，空白或含 NUL 返回 422。记录行按既有 RequestSummary 携带归一化后的 prompt_cache_key（契约 §4.5 / REQ-AFF-016）。
     get:
       tags: [live]
       summary: 读取会话的请求记录
@@ -643,11 +643,10 @@ paths:
             type: string
         - name: limit
           in: query
-          description: 单页记录数；缺省 50，大于 100 时按 100 返回。
+          description: 单页记录数；缺省 50，大于 100 时按 100 返回（服务端截断，不报错）。
           schema:
             type: integer
             minimum: 1
-            maximum: 100
             default: 50
       responses:
         "200":
