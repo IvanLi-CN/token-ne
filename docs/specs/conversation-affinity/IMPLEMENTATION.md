@@ -4,9 +4,9 @@
 
 ## Current Status
 
-- Implementation: 基础亲和链路已实现；Live 可见性扩展待实现
+- Implementation: 亲和链路、Live 可见性与详情页均已实现；`fault_failover` 的 `from` 与长列表虚拟化见 Remaining Gaps
 - Lifecycle: active
-- Catalog note: 绑定表、内部协议、core LRU 缓存、失效推送、功能开关与 Live 抽屉均已落地；部署后的多 core 收敛仍需环境验证；每模型 chip、切换瞬态与上游亲和统计已随实时主题落地，会话详情 URL 与 scoped 调用记录仍待实现。
+- Catalog note: 绑定表、内部协议、core LRU 缓存、失效推送、功能开关与 Live 抽屉均已落地；部署后的多 core 收敛仍需环境验证；每模型 chip、切换瞬态、上游亲和统计、会话详情 URL 与 scoped 调用记录均已随实时主题落地。
 
 ## Implementation Coverage
 
@@ -26,11 +26,11 @@
 | REQ-AFF-012 | 已实现 | 每日分轮清理 30 天 `automatic` 精确桶与 7 天 observe 幂等账本；fallback/manual_seed 不自动清理；上游删除自动桶可级联、人工引用返回 409。 |
 | REQ-AFF-013 | 已实现 | `routing.conversation_affinity` 默认启用；core `/meta` 声明能力；快照下发 feature 与 manual epoch；关闭时保留数据。 |
 | REQ-AFF-014 | 部分实现 | `usage_events` 现有四列、摄入校验、请求详情与 Live 记录展示；`affinity_previous_upstream_id` 未落地，切换旧目标暂不可观测。 |
-| REQ-AFF-015 | 已实现 | Live 会话卡片入口、抽屉与可深链详情页（`/live/conversations/:downstream_key_id/:prompt_cache_key`）；展示有效目标与切换、纪元、fallback 来源/更新时间、精确桶/来源/generation/last_used；绑定、清除、reset 在深链上同样可用并二次确认，功能关闭时只读；scoped 调用记录首屏 50、游标更早，实时尾部本地匹配。整卡导航与“复制会话键”菜单项仍待办（见实时主题）。 |
+| REQ-AFF-015 | 已实现 | Live 会话卡片入口、抽屉与可深链详情页（`/live/conversations/:downstream_key_id/:prompt_cache_key`）；展示有效目标与切换、纪元、fallback 来源/更新时间、精确桶/来源/generation/last_used；绑定、清除、reset 在深链上同样可用并二次确认，功能关闭时只读；scoped 调用记录首屏 50、游标更早，实时尾部本地匹配。整卡导航与“复制会话键”菜单项已随实时主题落地。 |
 | REQ-AFF-016 | 部分实现 | 内部端点复用控制面 Token/协议头；审计与日志不含正文；详情页已加文档级 `no-referrer`，管理 API 路径段沿用同一归一化。响应头形式的 `Referrer-Policy`、访问日志脱敏复核与审计字段仍未完成。 |
-| REQ-AFF-017 | 已实现 | 5 分钟工作集亲和快照在 `internal/live` 每 tick 生成，按精确桶→fallback→待分配解析每模型有效目标，并用最近终态尝试推导 `temporary_failover`/`fault_failover`；`live.conversations[].affinity[]`、`live.upstreams.{affinity_conversations,affinity_models}` 与共享 `captured_at` 已下发，会话卡片渲染每模型 chip 与每模型一行 tooltip，上游卡片显示亲和对话数/模型。长列表沿用窗口化虚拟列表。 |
+| REQ-AFF-017 | 部分实现 | 5 分钟工作集亲和快照在 `internal/live` 每 tick 生成，按精确桶→fallback→待分配解析每模型有效目标，并用最近终态尝试推导 `temporary_failover`/`fault_failover`；`live.conversations[].affinity[]`、`live.upstreams.{affinity_conversations,affinity_models}` 与共享 `captured_at` 已下发，会话卡片渲染每模型 chip 与每模型一行 tooltip，上游卡片显示亲和对话数/模型。未完成：`fault_failover` 的 `from`（契约要求取 `affinity_previous_upstream_id`，该列尚未写入）与「长列表 MUST NOT 一次性挂载全部记录行」（实时记录表仍全量渲染，见实时主题 REQ-LIVE-030）。 |
 
-- Requirement coverage: 15 / 17 已实现；2 部分实现（REQ-AFF-014、REQ-AFF-016）；0 未实现；0 阻塞。
+- Requirement coverage: 14 / 17 已实现；3 部分实现（REQ-AFF-014、REQ-AFF-016、REQ-AFF-017）；0 未实现；0 阻塞。
 - Verification commands:
   - `cd core && cargo test`
   - `cd core && cargo test key_aliases_prefer_body_then_headers_and_bound_at_256`
@@ -56,10 +56,11 @@
 - 上游卡片 `affinity_targets` 尚未实现（当前用 `affinity_conversations`/`affinity_models`）。
 
 - 每模型 chip、切换瞬态、会话详情页、scoped 调用记录与上游亲和计数已落地；实时页部分历史列表仍未虚拟化。
+- `fault_failover` 的切换 `from` 依赖 `usage_events.affinity_previous_upstream_id`（契约已定，捕获、摄入校验与在途快照字段均未落地），当前前端以“绑定失效 → new”呈现，不回推已被覆盖的绑定行。
 
 ## Related Changes
 
-- `docs/protocol.md`、`docs/api.md`、`openapi.yaml` 与 `docs/schemas/usage-batch.schema.json` 已同步既有亲和字段与管理接口；`affinity_previous_upstream_id` 与 `/requests` 子资源尚未同步，见 Remaining Gaps。
+- `docs/protocol.md`、`docs/api.md`、`openapi.yaml` 与 `docs/schemas/usage-batch.schema.json` 已同步既有亲和字段与管理接口；`affinity_previous_upstream_id` 尚未同步，见 Remaining Gaps。
 
 ## References
 
