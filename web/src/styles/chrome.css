@@ -39,11 +39,15 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-@media (max-width: 720px) {
+/* The shell drops its content padding to 16px per side at 767px, which no
+   longer leaves room to hang the control, so it returns to the flow there. */
+@media (max-width: 767px) {
   .page-back {
     position: static;
     transform: none;
-    margin-right: 6px;
+    width: 32px;
+    height: 36px;
+    margin-right: 0;
   }
 }
 .page-eyebrow {
