@@ -147,7 +147,7 @@
 
 ### VER-RTC-002
 
-- Method: 页面测试断言首次访问的表头序列。
+- Method: 单元测试（`web/src/features/requests/column-preference.test.ts`）断言默认表头序列。
 - covers: `REQ-RTC-003`
 - Pass condition: **Request log** 与 **Live records** 的默认表头与变更前逐列一致；新增列默认不出现。
 
@@ -177,7 +177,7 @@
 
 ### VER-RTC-007
 
-- Method: `cache_rate` 与体积/压缩比渲染的单元测试（缺失、0、正常三态）。
+- Method: `cache_rate` 单元测试（缺失、0、正常三态）；体积与压缩比走浏览器核对，与详情抽屉同口径。
 - covers: `REQ-RTC-009`, `REQ-RTC-010`
 - Pass condition: 缺失与 0 显示 `—`；正常值等于 `cached_input_tokens / input_tokens`；窗口 KPI 与行级列同口径（缓存计数缺失的记录不按 0 同时进入分子与分母）；压缩比文案与抽屉一致。
 
@@ -189,7 +189,7 @@
 
 ## Related ADRs
 
-- [ADR 0040: 记录表列偏好保存在浏览器侧并由共享列注册表服务](../../adr/0040-record-table-column-preferences.md)
+- [ADR 0043: 记录表列偏好保存在浏览器侧并由共享列注册表服务](../../adr/0043-record-table-column-preferences.md)
 
 ## Visual Evidence
 

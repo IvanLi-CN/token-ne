@@ -231,7 +231,7 @@
 
 ## 组件
 
-- 新增交互组件基于现成 UI primitive（Radix、React Aria）实现；可搜索单选用「按钮触发器 + 弹层内搜索框」的单选（`components/search-select.tsx`：触发器只显示当前值与箭头，搜索与列表都在面板里），普通单选用 Radix Select。控件的焦点与 ARIA 状态由 primitive 提供，只对触发器做必要的键盘补强。
+- 新增交互组件基于现成 UI primitive（Radix、React Aria）实现；可搜索单选用「按钮触发器 + 弹层内搜索框」的单选（`web/src/components/search-select.tsx`：触发器只显示当前值与箭头，搜索与列表都在面板里），普通单选用 Radix Select。Radix Popover 只提供定位、关闭与焦点管理，没有可搜索列表的变体，因此该组件的 select-only combobox/listbox ARIA 与方向键由组件自己实现并需单独评审。
 - AppShell：顶部 command bar、内容区、状态 footer；主导航顺序稳定。状态 footer 以 `API: <version> · <sha7>` 与 `Core: <versions>` 两个并列字段显示控制面版本和当前持有正权重的全部 core 版本（多个版本用顿号连接），两者分别按 60 秒（API）与 20 秒（Core）轮询刷新（见 SPEC REQ-PVR-007）；无正权重实例显示 `未接流`，读取失败显示 `不可用`，加载中显示 `…`。总览页不再呈现实例级核心状态；实例明细在 Cores 页与实时页运行态查看。
 - BrandMark：界面只呈现标记本身，不显示项目名或字标（含顶栏与登录页）；标记由调色板自着色（`--primary` 主形、`--accent` 强调段），随主题切换，**不使用底板、描边或圆角容器**；顶栏 32px（≤359px 隐藏，此时标记由导航抽屉标题行承担）、导航抽屉 24px、登录页 48px、Demo Inspector 20px，只允许等比缩放，不得单独加粗或压缩。标记链接到总览，必须保留可访问名（`aria-label="返回总览"`，与主导航的「总览」区分）；抽屉标题行的标记是装饰性的（`aria-hidden`），名称由「导航」标题给出。项目名 `Token ne` 只用于浏览器标签标题，并从 `web/src/app/brand.ts` 的 `PRODUCT_NAME` 读取；预渲染标题由构建期字面量给出，其余界面文案不得硬编码名称。
 - Button：`icon` 变体只用于无文字按钮，必须同时提供 `aria-label`，外形为正圆；`ghost` 只用于表格或行内的紧凑图标操作。

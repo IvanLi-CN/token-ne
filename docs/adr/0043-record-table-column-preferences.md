@@ -1,4 +1,4 @@
-# ADR 0040: 记录表列偏好保存在浏览器侧并由共享列注册表服务
+# ADR 0043: 记录表列偏好保存在浏览器侧并由共享列注册表服务
 
 Status: Accepted.
 
@@ -13,7 +13,7 @@ Status: Accepted.
 - 列定义收敛为单一注册表（`web/src/features/requests/record-columns.tsx`）：每列声明 key、标题、渲染器与可用表，同一 key 只有一个渲染器；两张记录表都从它构造列数组，`DataTable`/`Column<T>` 契约不变。
 - 列偏好是 **Column preference**：可见性 + 顺序（唯一一条跨分组的线性序列），存在 `localStorage` 的 `token-ne.table-columns.v1`，按 `tableId`（`requests`、`live.records`）分区；读取时按注册表修剪未知/重复/不可用 key，缺省回落默认；提供「恢复默认」。
 - 偏好按表独立：两表可用列不同、使用场景不同（历史区间检索 vs 滚动窗口），共用的是列语义与注册表，不是偏好值。
-- 默认可见列集与顺序逐列等于变更前，新增列默认隐藏；上游列单元格由记录 ID 改为目录名（ID 进 tooltip，归档行加行内标记），这是本次唯一的单元格可见变化；`detail` 固定末位且不可隐藏/移动，`time` 不可隐藏，至少保留一个可见数据列。
+- 默认可见列集与顺序逐列等于变更前，新增列默认隐藏；上游列单元格由记录 ID 改为目录名（ID 进 tooltip，归档行加行内标记），下游 Key 列在 Key 已归档时同样加行内标记，这是本次仅有的两处单元格可见变化；`detail` 固定末位且不可隐藏/移动，`time` 不可隐藏，至少保留一个可见数据列。
 - 设置面板用 Radix Popover + 多选复选列表（非 `Switch`）+ 排序；拖拽不是唯一路径，必须提供键盘可达的上移/下移。
 - 服务端把 5 个 token 维度与 `error_class`/`error_code` 提升到列表载荷，取代 "token 维度只留在 `RequestDetail`" 的约定；**Cache hit rate** 是派生列不落库，行级与 `/stats` 窗口级共用同一定义（两者同时已知才计入，缺失不补零）。
 - 明确不做：列宽与行密度、表头排序、列预设、表格导出、服务端/账号级偏好同步、把 `Request detail` 的传输与尝试细节提升为列。

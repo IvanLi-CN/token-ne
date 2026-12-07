@@ -30,7 +30,7 @@
 ## Remaining Gaps
 
 - 视觉证据已采集并落盘，所有者已确认（`SPEC.md` 的 `## Visual Evidence`）。
-- CI 的 server / contracts 作业用 `postgres:19` 服务跑同一套集成测试；本地另有临时 PostgreSQL 18 实例的完整包集核对。
+- CI 的 server / closure 作业用 `postgres:19` 服务跑同一套集成测试；本地另有临时 PostgreSQL 18 实例的完整包集核对。
 - 有意未做：列宽与行密度、表头排序、列预设、表格导出、服务端/账号级偏好同步。
 
 ## Related Changes
