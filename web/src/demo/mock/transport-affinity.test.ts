@@ -1,7 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
+import { demoAffinityPlan } from "./live-affinity";
 import { createDemoState } from "./state";
 import { installMockTransport } from "./transport";
+
+interface DemoAffinityDetailJson {
+  epoch: number;
+  fallback: { upstream_id: string } | null;
+  bindings: Array<{
+    resolved_model_id: string;
+    source: string;
+    generation: number;
+    upstream_id: string;
+  }>;
+}
 
 const install = (scene: Parameters<typeof createDemoState>[0] = "live-conversation") => {
   const state = createDemoState(scene);

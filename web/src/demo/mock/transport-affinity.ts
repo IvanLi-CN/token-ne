@@ -1,5 +1,6 @@
 import type { LiveRecord } from "../../features/live/contract";
 import { fixtureId } from "./fixture-kit";
+import { demoAffinityPlan } from "./live-affinity";
 import { demoLiveRecords } from "./live-records";
 import type { DemoState } from "./state-types";
 import { asNumber, failure, json, notFound, type Route } from "./transport-http";
@@ -75,53 +76,38 @@ function affinityBinding(
 /**
  * Every demo conversation gets a deterministic affinity shape so the drawer
  * exercises manual fallback, automatic exact, multi-model bindings and a fresh
- * conversation without making the list itself noisy. A fresh conversation
- * resolves to an empty snapshot, matching the management API.
+ * conversation without making the list itself noisy. It is the *same* plan the
+ * working-set card renders (`demoAffinityPlan`), so a card and this drawer can
+ * never disagree about which model a bucket names, which upstream owns it, or
+ * whether the conversation has an epoch row at all; the drawer only adds the
+ * timestamps the card does not carry. A fresh conversation resolves to an
+ * empty snapshot, matching the management API.
  */
 function defaultAffinityDetail(state: DemoState, path: string): DemoAffinityDetail | null {
   const prompt = affinityPrompt(path);
   const upstreams = state.upstreams.filter((upstream) => upstream.enabled);
   const models = state.models.filter((model) => model.enabled);
   if (upstreams.length === 0 || models.length === 0) return null;
-  const suffix = Number(prompt.match(/(\d+)$/)?.[1] ?? prompt.length);
-  const variant = ((suffix % 4) + 4) % 4;
+  const plan = demoAffinityPlan(state, prompt);
   const identity = affinityIdentity(path);
-  // The affinity key addresses the conversation, so a conversation with no
-  // binding yet reads as epoch 0 with no fallback and no bindings rather than
-  // as a missing resource.
-  if (variant === 3) return { ...identity, epoch: 0, fallback: null, bindings: [] };
-  // Rotate the upstream on a different phase than the variant, which follows
-  // `suffix % 4`: a parity-based pick left one upstream with only the variants
-  // that bind a single model, so its detail page read as empty.
-  const target = upstreams[(Math.max(suffix, 1) + Math.floor(suffix / 4)) % upstreams.length];
-  const epoch = 3 + (suffix % 5);
-  if (variant === 0) {
-    return {
-      ...identity,
-      epoch,
-      fallback: {
-        upstream_id: target.id,
-        upstream_name: target.name,
-        updated_at: new Date(Date.now() - 7 * 60 * 1000).toISOString(),
-      },
-      bindings: [affinityBinding(target, models[0], "manual_seed", 2, 1)],
-    };
-  }
-  if (variant === 1) {
-    return {
-      ...identity,
-      epoch,
-      fallback: null,
-      bindings: [
-        affinityBinding(target, models[Math.min(1, models.length - 1)], "automatic", 1, suffix),
-      ],
-    };
-  }
-  const bindings = models
-    .slice(0, 2)
-    .map((model, index) =>
-      affinityBinding(target, model, "manual_seed", 2 + index, suffix + index),
-    );
+  const target = plan.target;
+  // Bindings only exist when the plan has a target; without one the
+  // conversation reads as the empty snapshot rather than a fabricated row.
+  const bindings = target
+    ? plan.bindings.flatMap((binding, index) => {
+        const model = models.find((candidate) => candidate.model_id === binding.model);
+        if (!model) return [];
+        return [
+          affinityBinding(
+            target,
+            model,
+            binding.source === "manual_seed" ? "manual_seed" : "automatic",
+            binding.generation,
+            plan.suffix + index,
+          ),
+        ];
+      })
+    : [];
   return {
     ...identity,
     epoch,
@@ -168,8 +154,10 @@ function conversationHistory(
     );
   return {
     records: records.slice(offset, offset + limit),
+    // `fixtureId` numbers from 1, so this string decodes to `offset + limit`;
+    // minting `offset + limit` decoded one past the boundary and skipped a row.
     next_cursor:
-      offset + limit < records.length ? fixtureId("affinity-cursor", offset + limit) : null,
+      offset + limit < records.length ? fixtureId("affinity-cursor", offset + limit - 1) : null,
   };
 }
 

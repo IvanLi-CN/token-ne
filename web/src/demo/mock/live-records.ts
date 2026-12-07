@@ -45,7 +45,11 @@ export function demoLiveRecords(
     const recordId = startId + index;
     const outcome = outcomes[index % outcomes.length];
     const model = models[index % models.length];
-    const upstream = upstreams[index % Math.max(1, upstreams.length)];
+    // Key every per-event choice off the global `recordId`, never the batch
+    // index: the live tail generates one record at a time (index 0), so an
+    // index-keyed pick would land every tail event on the first upstream and
+    // name a different upstream than the same event's stored history row.
+    const upstream = upstreams[recordId % Math.max(1, upstreams.length)];
     const key = keys[recordId % Math.max(1, keys.length)];
     const request = state.requests.length
       ? state.requests[recordId % state.requests.length]
@@ -62,7 +66,11 @@ export function demoLiveRecords(
     const affinityGeneration = affinityBound ? 1 + (recordId % 3) : null;
     return {
       event_id: fixtureId("live-event", recordId),
-      request_id: request?.request_id ?? fixtureId("live-request", recordId),
+      // Identity is minted per event, not borrowed from the request pool: a
+      // pooled id repeats every `state.requests.length` rows, so unrelated
+      // events shared one id and the scoped-history merge collapsed them. The
+      // pool still supplies the pooled row's field values, never its identity.
+      request_id: fixtureId("live-request", recordId),
       occurred_at: request?.occurred_at ?? iso(now - index * 6_000),
       endpoint: request?.endpoint ?? "/v1/chat/completions",
       requested_model: request?.requested_model ?? model,

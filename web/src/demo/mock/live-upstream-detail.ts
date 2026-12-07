@@ -26,14 +26,11 @@ function sumOrNull(values: Array<number | null | undefined>): number | null {
   return known.length === 0 ? null : known.reduce((total, value) => total + value, 0);
 }
 
-function latestAt(rows: LiveRecord[], fallback?: string | null): string | null {
-  return (
-    rows.reduce<string | null>(
-      (latest, row) => (latest === null || row.occurred_at > latest ? row.occurred_at : latest),
-      null,
-    ) ??
-    fallback ??
-    null
+/** Newest of the rows' own calls; `null` when this scope has no call at all. */
+function latestAt(rows: LiveRecord[]): string | null {
+  return rows.reduce<string | null>(
+    (latest, row) => (latest === null || row.occurred_at > latest ? row.occurred_at : latest),
+    null,
   );
 }
 
@@ -147,20 +144,22 @@ export function upstreamDetailPage({
       total_tokens: sumOrNull(member.landed.map((record) => record.total_tokens)),
       cached_input_tokens: sumOrNull(member.landed.map((record) => record.cached_input_tokens)),
       cost_usd: sumOrNull(member.landed.map((record) => record.cost_usd)),
-      last_at: latestAt(member.landed, member.conversation.last_at),
+      // A row that landed nothing here has no time of its own: the
+      // conversation's overall last call may belong to another upstream, and
+      // reporting it here would attribute that call to this one (REQ-LIVE-028).
+      last_at: latestAt(member.landed),
     };
   });
 
-  const memberKeys = new Set(members.map((member) => member.conversation.key));
-  const modelRows: UpstreamDetailModel[] = [...new Set(members.flatMap((member) => member.models))]
+  // The model aggregate filters by `upstream_id` alone, exactly like the
+  // server: gating it on the snapshot's member set under-counted, and it also
+  // dropped every call with a null prompt key (which belongs to no
+  // conversation, so no member key ever matched it).
+  const upstreamRecords = records.filter((record) => record.upstream_id === upstreamId);
+  const modelRows: UpstreamDetailModel[] = [...new Set(upstreamRecords.map(modelNameOf))]
     .sort()
     .map((model) => {
-      const landed = records.filter(
-        (record) =>
-          record.upstream_id === upstreamId &&
-          memberKeys.has(conversationKeyOf(record)) &&
-          modelNameOf(record) === model,
-      );
+      const landed = upstreamRecords.filter((record) => modelNameOf(record) === model);
       return {
         model,
         requests: landed.length,
@@ -174,17 +173,17 @@ export function upstreamDetailPage({
   const allRows = section === "models" ? modelRows : conversationRows;
   const pageConversations = conversationRows.slice(offset, offset + limit);
   const pageModels = modelRows.slice(offset, offset + limit);
+  // `fixtureId` numbers from 1, so the string decodes to one more than the
+  // index handed in: the value that means "next offset" is `offset + limit - 1`
+  // (`offset + limit` skipped the row at every page boundary).
   const next =
-    offset + limit < allRows.length ? fixtureId("upstream-detail-cursor", offset + limit) : null;
+    offset + limit < allRows.length
+      ? fixtureId("upstream-detail-cursor", offset + limit - 1)
+      : null;
   const metrics: UpstreamDetailMetrics[] =
     section === "models"
       ? pageModels.map((row) => {
-          const landed = records.filter(
-            (record) =>
-              record.upstream_id === upstreamId &&
-              memberKeys.has(conversationKeyOf(record)) &&
-              modelNameOf(record) === row.model,
-          );
+          const landed = upstreamRecords.filter((record) => modelNameOf(record) === row.model);
           return {
             scope: "model" as const,
             key: row.model,
