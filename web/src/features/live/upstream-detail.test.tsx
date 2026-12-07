@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
@@ -215,26 +215,57 @@ afterEach(() => {
 });
 
 describe("upstream detail page", () => {
-  it("opens the upstream named by the URL with metric hierarchy and its own cursor", async () => {
+  it("opens the upstream named by the URL, keeps 最近 5 分钟 before 今日 and one row one line", async () => {
     const live = upstreamLive();
     stubFetch();
     renderUpstream(UPSTREAM_PATH, live);
     expect(await screen.findByRole("heading", { name: "演示上游" })).toBeTruthy();
     expect(screen.queryByText("工作集会话列表")).toBeNull();
     expect(await screen.findByRole("link", { name: "demo-scene-cache-9" })).toBeTruthy();
+    // Back returns to the 上游 grid the card came from, and the label names that
+    // destination instead of the conversation grid (REQ-LIVE-029).
+    const back = screen.getByRole("link", { name: "返回上游列表" });
+    expect(back.getAttribute("href")).toBe("/live?view=conversations&work_set=upstreams");
     expect(screen.getByRole("link", { name: "demo-scene-cache-9" }).getAttribute("href")).toBe(
       "/live/conversations/demo-scene-key-2/demo-scene-cache-9",
     );
-    // Duration leads, TTFT follows, upstream TTFB is auxiliary: all three are
-    // labelled per window, for the 5-minute and the today block.
-    expect(screen.getAllByText("总耗时").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText("TTFT").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText("上游 TTFB").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText(/1,200 ms/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/3,300 ms/).length).toBeGreaterThan(0);
     expect(latestTopic(live, "live.upstream-detail")?.params).toEqual(
       expect.objectContaining({ upstream_id: UPSTREAM_ID, section: "conversations", limit: 20 }),
     );
+
+    const table = screen.getByRole("table", { name: "上游对话" });
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent?.trim() ?? "");
+    // The 5-minute window is its own column and precedes today (REQ-LIVE-028).
+    expect(headers.indexOf("今日")).toBeGreaterThan(headers.indexOf("最近 5 分钟"));
+    const row = within(table).getByRole("link", { name: "demo-scene-cache-9" }).closest("tr");
+    const cells = within(row as HTMLElement).getAllByRole("cell");
+    const m5 = cells[headers.indexOf("最近 5 分钟")];
+    const today = cells[headers.indexOf("今日")];
+    // Each window keeps its own numbers: swapping the two columns cannot pass.
+    expect(m5.textContent).toContain("1,200 ms");
+    expect(m5.textContent).not.toContain("3,300 ms");
+    expect(today.textContent).toContain("3,300 ms");
+    expect(today.textContent).not.toContain("1,200 ms");
+    // 总耗时 leads, TTFT follows, 上游 TTFB is auxiliary; only the primary
+    // value carries the emphasis that says so.
+    expect([...m5.querySelectorAll("dt")].map((node) => node.textContent)).toEqual([
+      "总耗时",
+      "TTFT",
+      "上游 TTFB",
+    ]);
+    const emphasis = [...m5.querySelectorAll("dd")];
+    expect(emphasis[0].className).toContain("font-medium");
+    expect(emphasis[0].className).toContain("text-sm");
+    expect(emphasis[1].className).not.toContain("font-medium");
+    expect(emphasis[2].className).toContain("muted");
+    // A virtualized row is one fixed line: the long key and the model list are
+    // clamped, and the full value stays in `title` (SPEC.md:335).
+    const key = within(table).getByRole("link", { name: "demo-scene-cache-9" });
+    expect(key.className).toContain("line-clamp-1");
+    expect(key.getAttribute("title")).toBe("demo-scene-cache-9");
+    expect(cells[headers.indexOf("模型")].textContent?.trim()).toBe("atlas-1");
   });
 
   it("addresses 对话 / 模型 / 记录 through the section query", async () => {
@@ -274,6 +305,42 @@ describe("upstream detail page", () => {
     expect(screen.getByText("地址里的上游标识无效或缺失。")).toBeTruthy();
   });
 
+  it("renders a bound-but-idle conversation as 0 and — instead of a fabricated metric", async () => {
+    // Members of the 5-minute snapshot that took no call in this window still
+    // appear; their numbers are the real 0 or an explicit — (REQ-LIVE-028).
+    const live = upstreamLive({
+      conversations: [
+        {
+          ...conversationRow(4),
+          requests: 0,
+          success_requests: 0,
+          failure_requests: 0,
+          total_tokens: 0,
+          cached_input_tokens: 0,
+          cost_usd: null,
+          last_at: null,
+        },
+      ],
+      metrics: [],
+    });
+    stubFetch();
+    renderUpstream(UPSTREAM_PATH, live);
+    const table = await screen.findByRole("table", { name: "上游对话" });
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent?.trim() ?? "");
+    const row = within(table).getByRole("link", { name: "demo-scene-cache-4" }).closest("tr");
+    const cells = within(row as HTMLElement).getAllByRole("cell");
+    expect(cells[headers.indexOf("请求")].textContent?.replace(/\s+/g, " ")).toBe(
+      "0 / 成功 0 · 失败 0",
+    );
+    expect(cells[headers.indexOf("费用")].textContent).toBe("—");
+    expect(cells[headers.indexOf("最近调用")].textContent).toBe("—");
+    // No batched metrics row for an idle conversation: 未知, never a zero.
+    expect(cells[headers.indexOf("最近 5 分钟")].textContent).toBe("—");
+    expect(cells[headers.indexOf("今日")].textContent).toBe("—");
+  });
+
   it("appends older rows through the section cursor without duplicating one", async () => {
     const live = upstreamLive({
       conversations: Array.from({ length: 25 }, (_, index) => conversationRow(index)),
@@ -309,14 +376,32 @@ describe("upstream detail page", () => {
 
   it("keeps the record list on the upstream's own filter", async () => {
     const live = upstreamLive({ tail: [record(1)] });
-    stubFetch({
-      history: () =>
-        Response.json({ data: [record(3, "demo-scene-upstream-2")], next_cursor: null }),
+    // A server that honours the filter: without this page's upstream id the
+    // history answers with another upstream's row, so a dropped or redirected
+    // filter shows in the recorded call and in the row on screen.
+    const calls = stubFetch({
+      history: (url) =>
+        Response.json({
+          data: [
+            url.searchParams.get("upstream") === UPSTREAM_ID
+              ? record(3)
+              : record(3, "demo-scene-upstream-2"),
+          ],
+          next_cursor: null,
+        }),
     });
     renderUpstream(`${UPSTREAM_PATH}?section=records`, live);
     expect(await screen.findByRole("heading", { name: "记录" })).toBeTruthy();
-    // Both halves of the section are addressed by the upstream: the stored
-    // history through the request filter, the tail through the subscription.
+    // The stored history carries this page's upstream literally.
+    await waitFor(() =>
+      expect(calls.some((call) => call.startsWith("GET /api/requests?"))).toBe(true),
+    );
+    const history = calls.find((call) => call.startsWith("GET /api/requests?"));
+    const url = new URL(`http://token-ne.invalid${history?.slice("GET ".length) ?? ""}`);
+    expect(url.searchParams.get("upstream")).toBe(UPSTREAM_ID);
+    expect(url.searchParams.get("limit")).toBe("50");
+    // Both halves of the section are addressed by the upstream: the history row
+    // the filter admitted plus the tail the subscription matches locally.
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-3" })).toBeTruthy();
     expect(latestTopic(live, "live.records")?.params?.filters).toEqual({ upstream: UPSTREAM_ID });

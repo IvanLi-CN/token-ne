@@ -7,7 +7,7 @@ import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "../requests/api";
 import { upstreamsApi } from "../upstreams/api";
-import { BackToConversations } from "./back-link";
+import { BackToUpstreams, upstreamWorkSetPath } from "./back-link";
 import { LiveProvider, useLiveTopic } from "./context";
 import type {
   LiveRecord,
@@ -48,12 +48,12 @@ function UnavailableUpstream({ message }: { message: string }) {
       <PageHeader
         title="上游详情"
         description="该地址无法定位到一个上游。"
-        back={<BackToConversations />}
+        back={<BackToUpstreams />}
       />
       <Alert title="上游不可用" tone="warning">
         <p>{message}</p>
         <p>
-          <Link to="/live?view=conversations">返回实时会话列表</Link>
+          <Link to={upstreamWorkSetPath}>返回实时上游列表</Link>
         </p>
       </Alert>
     </>
@@ -132,14 +132,21 @@ function ConversationCell({ row }: { row: UpstreamDetailConversation }) {
   const path = conversationDetailPath(row);
   // A conversation without an affinity key has no detail page to link to, so
   // it renders as plain text instead of a broken address (REQ-LIVE-027).
+  // One line per row either way: the table virtualizes at a fixed row height
+  // and never measures, so a wrapped 256-char key would drift the spacers and
+  // clip; the full value stays in `title` (SPEC.md:335).
   if (path) {
     return (
-      <Link className="live-mono break-all" to={path}>
+      <Link className="live-mono break-all line-clamp-1" to={path} title={key ?? row.key}>
         {key}
       </Link>
     );
   }
-  return <span className="live-mono break-all">{key ?? row.key}</span>;
+  return (
+    <span className="live-mono break-all line-clamp-1" title={key ?? row.key}>
+      {key ?? row.key}
+    </span>
+  );
 }
 
 function conversationColumns(
@@ -150,7 +157,16 @@ function conversationColumns(
     {
       key: "models",
       header: "模型",
-      cell: (row) => <span className="live-mono">{(row.models ?? []).join("、") || "—"}</span>,
+      cell: (row) => {
+        // The list length varies per row; clamped to one line for the same
+        // fixed-row-height reason as the conversation cell, full list in `title`.
+        const models = (row.models ?? []).join("、");
+        return (
+          <span className="live-mono break-all line-clamp-1" title={models || undefined}>
+            {models || "—"}
+          </span>
+        );
+      },
     },
     {
       key: "requests",
@@ -269,7 +285,7 @@ export default function UpstreamDetailPage() {
         title={upstream.name}
         eyebrow="实时 · 上游详情"
         description={upstreamId}
-        back={<BackToConversations />}
+        back={<BackToUpstreams />}
       />
       <div className="live-page space-y-4">
         <nav className="live-view-tabs" aria-label="上游详情分区">

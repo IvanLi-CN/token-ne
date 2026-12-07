@@ -1,4 +1,5 @@
 import { ArrowRight, Server } from "lucide-react";
+import { useId } from "react";
 import { Tooltip } from "../../components/tooltip";
 import type { ConversationAffinity } from "./contract";
 
@@ -176,17 +177,29 @@ export function ConversationAffinitySummary({
 }) {
   const chips = affinityChips(affinity);
   const body = affinityTooltip(affinity);
+  // A `<button>` renders its descendants as presentational, so the per-chip
+  // text below can only reach assistive tech through the row's description:
+  // point the control at those same nodes instead of restating them
+  // (REQ-LIVE-010).
+  const describedBy = useId();
   return (
     <Tooltip side="bottom" align="start" content={<AffinityTooltipBody affinity={body} />}>
-      <button type="button" className="affinity-chips" aria-label="各模型的有效亲和目标">
-        {chips.map((chip) => (
+      <button
+        type="button"
+        className="affinity-chips"
+        aria-label="各模型的有效亲和目标"
+        aria-describedby={chips.map((_, index) => `${describedBy}-${index}`).join(" ")}
+      >
+        {chips.map((chip, index) => (
           <span
             key={`${chip.model}-${chip.state}`}
             className={`upstream-chip affinity-chip affinity-chip-${chip.state}`}
             title={chip.title}
           >
             <Server size={12} aria-hidden="true" />
-            <span className="sr-only">{chip.title}</span>
+            <span className="sr-only" id={`${describedBy}-${index}`}>
+              {chip.title}
+            </span>
             {chip.from && (
               <>
                 <span className="upstream-chip-label">{chip.from}</span>

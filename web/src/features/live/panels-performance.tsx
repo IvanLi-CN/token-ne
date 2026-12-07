@@ -1,7 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown, ChevronRight, Copy, MoreVertical, Network } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { type KeyboardEvent, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
@@ -9,6 +9,7 @@ import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { outcomeLabel, outcomeTone } from "../requests/api";
 import { AdaptiveValue } from "./adaptive-value";
+import { WORK_SET_PARAM, WORK_SET_UPSTREAMS } from "./back-link";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveConversation, LiveModelMetric } from "./contract";
 import { ConversationAffinitySummary } from "./conversation-affinity-summary";
@@ -239,14 +240,11 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
   const openDetail = () => {
     if (detailPath) navigate(detailPath);
   };
-  // The card is one link, but the chips row, the menu and the expander own
-  // their clicks; only a click on the card body itself navigates (REQ-LIVE-010).
-  const openFromCard = (event: MouseEvent<HTMLElement>) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest("button, a, input, select, textarea, [role='menu']")) return;
-    openDetail();
-  };
-  const openFromKey = (event: KeyboardEvent<HTMLElement>) => {
+  // The card is one link plus its controls: the link is the whole-card hit
+  // target and the chips row, the menu and the expander live outside it, so no
+  // link contains an interactive descendant (REQ-LIVE-010, REQ-LIVE-018). The
+  // anchor carries the pointer path; this handler covers the keyboard.
+  const openFromKey = (event: KeyboardEvent<HTMLAnchorElement>) => {
     if (event.target !== event.currentTarget) return;
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
@@ -267,15 +265,18 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
   };
 
   return (
-    <article
-      className={`live-conversation${detailPath ? " is-navigable" : ""}`}
-      role={detailPath ? "link" : undefined}
-      tabIndex={detailPath ? 0 : undefined}
-      aria-label={detailPath ? `打开会话 ${promptCacheKey} 详情` : undefined}
-      onClick={detailPath ? openFromCard : undefined}
-      onKeyDown={detailPath ? openFromKey : undefined}
-    >
-      <div className="flex items-center justify-between gap-3">
+    // `relative` is the containing block of the stretched link below: without
+    // it the link would cover whatever ancestor happens to be positioned.
+    <article className={`live-conversation${detailPath ? " is-navigable" : ""} relative`}>
+      {detailPath && (
+        <Link
+          to={detailPath}
+          className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--accent)]"
+          aria-label={`打开会话 ${promptCacheKey} 详情`}
+          onKeyDown={openFromKey}
+        />
+      )}
+      <div className="relative z-10 flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="live-mono truncate" title={conversation.key}>
             {conversation.prompt_cache_key ?? conversation.key}
@@ -355,6 +356,7 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
       <Sparkline points={conversation.sparkline ?? []} />
       <Button
         variant="secondary"
+        className="relative z-10"
         aria-expanded={expanded}
         aria-controls={`conversation-${conversation.key}`}
         onClick={() => setExpanded((value) => !value)}
@@ -407,8 +409,33 @@ export function WorkingSetSection({
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
   const liveUpstreams = useLiveTopic("live.upstreams");
-  const [view, setView] = useState<"conversations" | "upstreams">("conversations");
+  // The 会话/上游 grid is part of the address, so 上游详情 can return to the grid
+  // its card came from and a shared `/live` URL restores it (REQ-LIVE-029).
+  const [view, setViewState] = useState<"conversations" | "upstreams">(() =>
+    new URLSearchParams(window.location.search).get(WORK_SET_PARAM) === WORK_SET_UPSTREAMS
+      ? "upstreams"
+      : "conversations",
+  );
+  const setView = (next: "conversations" | "upstreams") => {
+    setViewState(next);
+    const params = new URLSearchParams(window.location.search);
+    if (next === "conversations") params.delete(WORK_SET_PARAM);
+    else params.set(WORK_SET_PARAM, next);
+    const search = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+    );
+  };
   const activeView = preview ? "conversations" : view;
+
+  // REQ-LIVE-026: both topics publish the same hub tick. A number from one tick
+  // must not be shown beside a number from another, and a tick missing on
+  // either side is 未知 too.
+  const conversationsTick = conversations.payload?.captured_at ?? null;
+  const upstreamsTick = liveUpstreams.payload?.captured_at ?? null;
+  const affinityAligned = conversationsTick !== null && conversationsTick === upstreamsTick;
 
   const allConversations = conversations.payload?.conversations ?? [];
   const shownConversations = preview ? allConversations.slice(0, 4) : allConversations;
@@ -506,13 +533,20 @@ export function WorkingSetSection({
                     ? egressStateMeta[upstream.runtime_state]
                     : undefined;
                   return (
-                    <button
-                      type="button"
+                    <article
                       key={upstream.id}
-                      className="live-upstream-card"
-                      onClick={() => navigate(upstreamDetailPath(upstream.id))}
-                      aria-label={`打开上游 ${upstream.name} 详情`}
+                      className="live-upstream-card relative cursor-pointer hover:border-[color:var(--primary)]"
                     >
+                      {/* The card's own hit target is this control and the
+                          亲和对话 trigger below is its sibling: no interactive
+                          content is nested inside a control (REQ-LIVE-018,
+                          REQ-LIVE-025). */}
+                      <button
+                        type="button"
+                        className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
+                        aria-label={`打开上游 ${upstream.name} 详情`}
+                        onClick={() => navigate(upstreamDetailPath(upstream.id))}
+                      />
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <h3 className="truncate">{upstream.name}</h3>
@@ -542,9 +576,11 @@ export function WorkingSetSection({
                         <div>
                           <dt>亲和对话</dt>
                           <dd>
-                            {/* A null counter means the tick snapshot was unavailable:
-                                the contract forbids showing it as a real zero. */}
-                            {upstream.affinity_conversations == null ? (
+                            {/* A null counter means the tick snapshot was
+                                unavailable, and a counter from another hub tick
+                                must not sit beside this page's cards: neither is
+                                a real zero (REQ-LIVE-025, REQ-LIVE-026). */}
+                            {upstream.affinity_conversations == null || !affinityAligned ? (
                               "未知"
                             ) : (
                               <Tooltip
@@ -576,7 +612,14 @@ export function WorkingSetSection({
                                   </div>
                                 }
                               >
-                                <span>
+                                {/* A real control: the per-model targets stay
+                                    reachable by keyboard, not by hover alone
+                                    (REQ-LIVE-018, REQ-LIVE-025). */}
+                                <button
+                                  type="button"
+                                  className="relative z-10 cursor-pointer appearance-none border-0 bg-transparent p-0 text-left font-[family-name:inherit] text-[length:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
+                                  aria-label={`亲和对话 ${upstream.affinity_conversations} 个；查看各模型的有效目标`}
+                                >
                                   {upstream.affinity_conversations}
                                   {upstream.affinity_models &&
                                     upstream.affinity_models.length > 0 && (
@@ -585,7 +628,7 @@ export function WorkingSetSection({
                                         · {upstream.affinity_models.join("、")}
                                       </span>
                                     )}
-                                </span>
+                                </button>
                               </Tooltip>
                             )}
                           </dd>
@@ -621,7 +664,7 @@ export function WorkingSetSection({
                           </dd>
                         </div>
                       </dl>
-                    </button>
+                    </article>
                   );
                 })}
               </div>
