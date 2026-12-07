@@ -4,15 +4,20 @@
 
 ## Current Status
 
-- Implementation: 未开始
+- Implementation: 已实现核心范围；schema、store、管理 API、模型编辑页与价格区已接通，服务端全量测试在真实 PostgreSQL 上通过
 - Lifecycle: active
 - Catalog note: 共享价格台账、模型多对一绑定、按作用域价格源映射与模型编辑页内联新建。
 
 ## Implementation Coverage
 
-- Requirement coverage: `REQ-PLB-001` 到 `REQ-PLB-009` 尚未实现；现有 `model-upstream-management` 与 `price-timeline` 仍按模型作用域运行。
-- Verification commands: 待实现后补充；`SPEC.md` 的 `VER-PLB-001` 到 `VER-PLB-008` 是验收边界。
-- Rollout facts: 无；本主题当前是需求契约，尚未进入实现或迁移。
+- `REQ-PLB-001` / `REQ-PLB-008`: `server/migrations/00046_price_ledgers.sql` 建台账、绑定与作用域键，逐模型回填台账并保留历史；`server/internal/store/prices.go` 的 `createModelRow` 建台账 → 空时间轴 → 开放绑定 → 修订，无价路径保持未定价空洞。
+- `REQ-PLB-002` / `REQ-PLB-003`: `web/src/features/models/ledger-picker.tsx` 提供台账下拉与内联新建，`edit-page.tsx` 负责只读预览与可编辑切换；`web/src/features/prices/source-fill.tsx` 实现源价填入与摘要。
+- `REQ-PLB-004` / `REQ-PLB-005`: `server/internal/store/price_quotes.go`、`price_quotes_apply.go` 与 `server/internal/pricesource/pricesource.go` 只对显式映射的作用域生成 `explicit` 报价，基线含映射身份。
+- `REQ-PLB-006`: `server/internal/store/ledger.go`、`timeline.go`、`timeline_write.go` 以 `(ledger_id, upstream_id|null)` 维护时间轴与台账级锁，发布时同事务递增台账 `pricing_version` 并为绑定模型排队。
+- `REQ-PLB-007`: `server/internal/store/usage_ingest.go` 按事件时点从绑定历史解析台账，`recalc.go` / `recalc_batch.go` 的 job 携带绑定区间与台账版本。
+- `REQ-PLB-009`: 审计动作写入 `audit_events`，绑定审计含旧/新台账与 `binding_effective_at`。
+- Verification commands: `cd server && TEST_DATABASE_URL=... go test -p 1 ./...`；`cd web && bun run typecheck && bun run test && bun run lint`。`SPEC.md` 的 `VER-PLB-001` 到 `VER-PLB-008` 是验收边界，现由既有 store/cores/httpapi 集成测试覆盖。
+- Rollout facts: 无；迁移随服务启动执行。
 
 ## Schema Naming
 
@@ -36,14 +41,14 @@
 
 ## Coverage / rollout summary
 
-- 当前尚未记录额外 rollout 事实。
+- 迁移 `00046_price_ledgers.sql` 在真实 PostgreSQL 上通过正向与回滚测试（`server/migrations`）。
+- 服务端 `go test -p 1 ./...` 在真实 PostgreSQL 上全绿；Web 类型检查、单元测试与 lint 通过。
 
 ## Remaining Gaps
 
-- 共享价格台账、按作用域映射、绑定历史表与模型绑定尚未建立。
-- 模型编辑页的台账下拉、只读预览、内联新建与源价填入尚未实现。
-- 作用域级报价、台账级锁、台账 `pricing_version`、绑定模型重算 fan-out 与改绑 epoch 尚未实现。
-- 从按模型档案到共享台账的迁移、删除历史保护与重建复用尚未实现。
+- `VER-PLB-001` 到 `VER-PLB-008` 没有同名测试用例；覆盖来自既有集成测试，后续若拆分会改变现有断言。
+- 真实部署环境（迁移执行、旧数据回填、价格同步实跑）尚未验证。
+- 模型清单的台账摘要目前只显示名称与价格摘要，未做额外分组。
 
 ## Related Changes
 
