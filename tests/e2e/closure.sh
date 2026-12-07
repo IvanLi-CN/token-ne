@@ -239,9 +239,13 @@ jq -e --arg m "$MODEL_ID" '.candidates | any(.upstream_id != null and .upstream_
 
 echo "closure: setting the price and applying a reviewed quote"
 expect_code "$(call PUT "/api/models/$MODEL_ID" "{\"enabled\":true,\"billing\":{\"input_usd_per_mtok\":0.9,\"cached_input_usd_per_mtok\":0.4,\"output_usd_per_mtok\":4.5}}" "$TMP/price.json")" 200 "set global price" "$TMP/price.json"
+# Quotes exist only for scopes with an explicit source mapping.
+LEDGER_ID="$(jq -r '.price_ledger_id // empty' "$TMP/price.json")"
+[[ -n "$LEDGER_ID" ]] || fail "model has no price ledger: $(cat "$TMP/price.json")"
+expect_code "$(call PUT "/api/price-ledgers/$LEDGER_ID/source-mapping" "{\"source_id\":\"builtin\",\"source_model_id\":\"gpt-4o-mini\"}" "$TMP/mapping.json")" 200 "map ledger to source row" "$TMP/mapping.json"
 expect_code "$(call POST /api/price-sources/builtin/sync "" "$TMP/pricerun.json")" 202 "price source sync" "$TMP/pricerun.json"
 PRICE_RUN_ID="$(jq -r '.id' "$TMP/pricerun.json")"
-QUOTE_ID="$(jq -r --arg m "$MODEL_ID" '.items[] | select(.model_id == $m and .upstream_id == null and .status == "safe") | .id' "$TMP/pricerun.json" | head -1)"
+QUOTE_ID="$(jq -r --arg l "$LEDGER_ID" '.items[] | select(.ledger_id == $l and .upstream_id == null and .status == "safe") | .id' "$TMP/pricerun.json" | head -1)"
 [[ -n "$QUOTE_ID" ]] || fail "no safe quote for $MODEL_ID: $(cat "$TMP/pricerun.json")"
 expect_code "$(call POST "/api/price-sync-runs/$PRICE_RUN_ID/apply" "{\"quote_ids\":[\"$QUOTE_ID\"]}" "$TMP/apply.json")" 200 "apply quote" "$TMP/apply.json"
 APPLIED_REVISION="$(jq -r '.price_revision_ids[0] // empty' "$TMP/apply.json")"
