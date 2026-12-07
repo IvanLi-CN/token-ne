@@ -466,7 +466,8 @@ export function fixedRecordColumns(
   // 固定列集（概览预览等）：不读取列偏好，只借用注册表的渲染器。
   const byKey = new Map(recordColumnsForTable(table).map((spec) => [spec.key, spec]));
   return keys.map((key) => {
-    const spec = byKey.get(key) as RecordColumnSpec;
+    const spec = byKey.get(key);
+    if (!spec) throw new Error(`record column ${key} is not available for ${table}`);
     return {
       key,
       header: spec.header,

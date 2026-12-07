@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   COLUMN_PREFERENCE_KEY,
@@ -6,6 +7,7 @@ import {
   defaultColumnPreference,
   normalizeColumnPreference,
   readColumnPreference,
+  useColumnPreference,
   visibleKeys,
   writeColumnPreference,
 } from "./column-preference";
@@ -191,6 +193,27 @@ describe("列偏好持久化", () => {
     expect(hiddenOnly.order).toHaveLength(defaults.order.length);
     expect(hiddenOnly.hidden).toEqual(["cost", ...defaults.hidden]);
     expect(hiddenOnly.hidden).not.toContain("attempts");
+
+    // 别的表才有的 key 在本表不可用:即使出现在偏好里也要丢掉。
+    localStorage.setItem(
+      COLUMN_PREFERENCE_KEY,
+      JSON.stringify({ "live.records": { order: ["requests", "time"], hidden: ["requests"] } }),
+    );
+    const livePreference = readColumnPreference("live.records");
+    expect(livePreference.order).not.toContain("requests");
+    expect(livePreference.hidden).not.toContain("requests");
+  });
+
+  it("reorder 把列移到目标位置并写回存储", () => {
+    const { result } = renderHook(() => useColumnPreference("requests"));
+
+    act(() => result.current.reorder("time", "model"));
+    expect(result.current.preference.order.slice(0, 2)).toEqual(["model", "time"]);
+
+    act(() => result.current.reorder("attempts", "model"));
+    expect(result.current.preference.order.slice(0, 2)).toEqual(["attempts", "model"]);
+
+    expect(readColumnPreference("requests").order).toEqual(result.current.preference.order);
   });
 
   it("损坏或陌生的取值回落默认", () => {

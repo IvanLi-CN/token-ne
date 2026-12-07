@@ -308,8 +308,8 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     duration_ms: row.duration_ms ?? (succeeded ? DEMO_TIMING.total : null),
     total_tokens: succeeded ? DEMO_TOKENS.input + DEMO_TOKENS.output : (row.total_tokens ?? null),
     cost_usd: succeeded ? DEMO_COST_TOTAL : (row.cost_usd ?? null),
-    request_bytes: succeeded ? REAL.requestBytes : 512,
-    response_bytes: succeeded ? REAL.responseBytes : 640,
+    request_bytes: row.request_bytes_downstream ?? null,
+    response_bytes: row.response_bytes_downstream ?? null,
     // 列表行与抽屉同口径：行上已带回传输事实时以它为准。
     ...transportOf(row),
     // The fixtures already carry the failure chain; keep it instead of

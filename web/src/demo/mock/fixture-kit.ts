@@ -1,7 +1,6 @@
 import type { CompressionFacts } from "../../features/requests/api";
 import {
   defaultRequestCompressionAlgorithm,
-  defaultRequestCompressionLevel,
   type RequestCompressionAlgorithm,
 } from "../../lib/compression";
 import type { DemoState } from "./state-types";
@@ -114,7 +113,7 @@ export function transportFacts(
     request_content_encoding_upstream: encoding,
     request_compression_algorithm: effective,
     request_compression_mode: "passthrough",
-    request_compression_level: defaultRequestCompressionLevel,
+    request_compression_level: null,
     request_body_rewritten: false,
     response_bytes_upstream: response,
     response_bytes_decoded: Math.round(response * 2.4),

@@ -344,7 +344,8 @@ function makeErrors(records: LiveRecord[], serviceCount: number): LiveFixture["e
       total_failures: rows.length,
       actionable_failure_rate: totals.all === 0 ? null : Math.min(1, serviceCount / totals.all),
       attempt_count: rows.reduce((sum, row) => sum + row.attempt_count, 0),
-      rewritten_count: rows.filter((row) => rewrittenFrom(row) != null).length,
+      // 重试后的失败是网关改写客户端状态码的那批;失败行的原始状态不在列表载荷里。
+      rewritten_count: rows.filter((row) => row.attempt_count > 1).length,
       top: [...byReason.entries()]
         .map(([reason, count]) => ({ reason, count }))
         .sort((left, right) => right.count - left.count)

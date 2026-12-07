@@ -166,5 +166,5 @@ export function useColumnPreference(table: RecordTableId) {
     setPreference(defaultColumnPreference(table));
   }, [table]);
 
-  return { preference, toggle, reorder, reset, visible: visibleKeys(preference) };
+  return { preference, toggle, reorder, reset };
 }
