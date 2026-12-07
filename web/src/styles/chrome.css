@@ -29,7 +29,6 @@
 }
 .page-back:hover {
   color: var(--fg);
-  background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
 }
 .page-back:focus-visible {
   outline: 2px solid var(--accent);

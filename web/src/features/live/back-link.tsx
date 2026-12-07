@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { Link } from "react-router";
 
 /**
@@ -14,7 +14,7 @@ export function BackToConversations() {
       aria-label="返回会话列表"
       title="返回会话列表"
     >
-      <ArrowLeft size={18} aria-hidden="true" />
+      <ChevronLeft size={20} strokeWidth={1.75} aria-hidden="true" />
     </Link>
   );
 }
