@@ -10,7 +10,7 @@ Status: Accepted.
 
 ## Decision
 
-- 按「失败是否可能已计费」重新划界，而不是按端点划界。**Uncharged failure**（连接/DNS/TLS 失败，或上游状态落在快照 `retry.retry_statuses` 内，默认 `408`/`429`/`500`/`502`/`503`/`504`）可以在**同一 Candidate 内**重试；**Billing-uncertain failure**（首字节超时、空闲超时、提交前 SSE 错误、`200` 但 body 是错误对象）一律不重试。
+- 按「失败是否可能已计费」重新划界，而不是按端点划界。**Uncharged failure**（未收到上游响应头时的连接/DNS/TLS 失败，或上游状态落在快照 `retry.retry_statuses` 内，默认 `408`/`429`/`500`/`502`/`503`/`504`）可以在**同一 Candidate 内**重试；**Billing-uncertain failure**（首字节超时、空闲超时、提交前 SSE 错误、`200` 但 body 是错误对象）一律不重试。
 - 次数上限成为上游级字段 `image_max_attempts`（`1–10`，默认 `1`），只影响图像端点，`1` 等于今天的行为。它随配置快照下发，并要求 core 声明能力 `image_attempt_budget`：未声明该能力的 core 在服务时，控制面拒绝写入大于 `1` 的值并返回 `409 core_feature_unavailable`，避免老 core 静默忽略后管理端误以为已开启。
 - 失败类别白名单固定在代码里，状态白名单沿用快照的 `retry.retry_statuses`；不新增功能开关，紧急止血靠把预算设为 `1`。
 - 整条请求仍受 `request_max_duration_ms` 约束；重试沿用既有退避与 `Retry-After` 处理，不引入生图专属退避。

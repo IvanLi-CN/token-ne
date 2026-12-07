@@ -20,7 +20,7 @@
 
 Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`；其他字段按原语义透传。错误形状和状态码见 [`errors.md`](./errors.md)。
 
-生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点在同一候选内只重试未计费失败（连接/DNS/TLS 失败，或上游以快照可重试状态集合 `retry.retry_statuses` 中的状态码拒绝，默认 `408`/`429`/`500`/`502`/`503`/`504`），次数由上游级 `image_max_attempts`（1–10，默认 1）限制，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
+生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点在同一候选内只重试未计费失败（未收到上游响应头时的连接/DNS/TLS 失败，或上游以快照可重试状态集合 `retry.retry_statuses` 中的状态码拒绝，默认 `408`/`429`/`500`/`502`/`503`/`504`），次数由上游级 `image_max_attempts`（1–10，默认 1）限制，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
 
 ### 浏览器跨域（CORS）
 
