@@ -111,8 +111,10 @@ func microUSD(sum *big.Rat) *string {
 	return value
 }
 
-// roundMicroUSD rounds half-up to the microdollar and reports whether the
-// result fits the numeric(14,6) storage column.
+// roundMicroUSD rounds to the nearest microdollar and reports whether the result
+// fits the numeric(14,6) storage column. The division truncates toward zero, so
+// a tie rounds away from zero for a positive sum and toward zero for a negative
+// one; a negative rate is accepted upstream, so the asymmetry is reachable.
 func roundMicroUSD(sum *big.Rat) (*string, bool) {
 	scaled := new(big.Rat).Mul(sum, big.NewRat(1_000_000, 1))
 	half := new(big.Int).Quo(scaled.Denom(), big.NewInt(2))
@@ -190,20 +192,17 @@ func Breakdown(base Prices, tiers []Tier, u Usage) (Parts, bool) {
 	if cachedImageIn > 0 {
 		cachedText = max(cached-cachedImageIn, 0)
 	}
-	part := func(tokens int64, price *string) Part {
-		return partUSD(tokens, price)
-	}
 	return Parts{
-		InputText:        part(textInput, prices.Input),
-		CachedInput:      part(cachedText, prices.Cached),
-		CacheWrite:       part(write, prices.CacheWrite),
-		AudioInput:       part(audioIn, prices.AudioIn),
-		ImageInput:       part(imageIn, prices.ImageIn),
-		CachedImageInput: part(cachedImageIn, prices.CachedImageIn),
-		OutputText:       part(textOutput, prices.Output),
-		Reasoning:        part(reasoning, reasoningPrice),
-		AudioOutput:      part(audioOut, prices.AudioOut),
-		ImageOutput:      part(imageOut, prices.ImageOut),
+		InputText:        partUSD(textInput, prices.Input),
+		CachedInput:      partUSD(cachedText, prices.Cached),
+		CacheWrite:       partUSD(write, prices.CacheWrite),
+		AudioInput:       partUSD(audioIn, prices.AudioIn),
+		ImageInput:       partUSD(imageIn, prices.ImageIn),
+		CachedImageInput: partUSD(cachedImageIn, prices.CachedImageIn),
+		OutputText:       partUSD(textOutput, prices.Output),
+		Reasoning:        partUSD(reasoning, reasoningPrice),
+		AudioOutput:      partUSD(audioOut, prices.AudioOut),
+		ImageOutput:      partUSD(imageOut, prices.ImageOut),
 	}, true
 }
 
