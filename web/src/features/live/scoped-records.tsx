@@ -35,6 +35,13 @@ type HistoryLoader = (
 
 /** The server's `occurred_at DESC, event_id DESC` order, applied to the merge. */
 function compareRecords(left: LiveRecord, right: LiveRecord): number {
+  // RFC3339Nano omits a zero fraction, so `…:00Z` compares greater than
+  // `…:00.5Z` lexicographically; the instant decides first and the raw string
+  // only breaks a tie the parse cannot (two spellings of one instant).
+  const leftAt = Date.parse(left.occurred_at);
+  const rightAt = Date.parse(right.occurred_at);
+  if (Number.isFinite(leftAt) && Number.isFinite(rightAt) && leftAt !== rightAt)
+    return rightAt - leftAt;
   const byTime = right.occurred_at.localeCompare(left.occurred_at);
   return byTime !== 0 ? byTime : right.event_id.localeCompare(left.event_id);
 }
@@ -43,8 +50,9 @@ function compareRecords(left: LiveRecord, right: LiveRecord): number {
  * Scoped call records: the first history page plus a locally matched live tail
  * (REQ-LIVE-027, REQ-LIVE-028). History pages come straight from the address
  * the caller was opened with — the conversation key or the upstream filter —
- * and the tail is reconciled with them by `request_id` so a record that is both
- * stored and in flight appears once.
+ * and the tail is reconciled with them by `event_id` so an event that is both
+ * stored and in flight appears once; one `request_id` may carry several events
+ * and none of them is dropped over the shared id (REQ-LIVE-027).
  */
 export function ScopedRecords({
   id,
@@ -116,8 +124,8 @@ export function ScopedRecords({
     const seen = new Set<string>();
     const rows: LiveRecord[] = [];
     for (const record of rawTail) {
-      if (!matches(record) || seen.has(record.request_id)) continue;
-      seen.add(record.request_id);
+      if (!matches(record) || seen.has(record.event_id)) continue;
+      seen.add(record.event_id);
       rows.push(record);
       if (rows.length === LIVE_TAIL_CAP) break;
     }
@@ -127,10 +135,10 @@ export function ScopedRecords({
   const rows = useMemo(() => {
     const seen = new Set<string>();
     const merged: LiveRecord[] = [];
-    // The tail wins a duplicate: it is the same request with fresher fields.
+    // The tail wins a duplicate: it is the same event with fresher fields.
     for (const record of [...tailRows, ...historyRows]) {
-      if (seen.has(record.request_id)) continue;
-      seen.add(record.request_id);
+      if (seen.has(record.event_id)) continue;
+      seen.add(record.event_id);
       merged.push(record);
     }
     return merged.sort(compareRecords);
@@ -139,7 +147,7 @@ export function ScopedRecords({
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
   const headRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    const head = rows[0]?.request_id ?? null;
+    const head = rows[0]?.event_id ?? null;
     const previous = headRef.current;
     headRef.current = head;
     if (previous === null || previous === head) return;
@@ -147,7 +155,7 @@ export function ScopedRecords({
     if (!host || host.scrollTop <= 0) return;
     // Compensate the insert so a live record never yanks a reading user back
     // to the top of the list (REQ-LIVE-030).
-    const index = rows.findIndex((row) => row.request_id === previous);
+    const index = rows.findIndex((row) => row.event_id === previous);
     if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
   }, [rows]);
 
@@ -216,7 +224,7 @@ export function ScopedRecords({
               captionHidden
               columns={columns}
               rows={rows}
-              rowKey={(row) => row.request_id}
+              rowKey={(row) => row.event_id}
               loading={loading && !loadedOnce}
               emptyTitle={emptyTitle}
               emptyDescription={emptyDescription}
@@ -245,7 +253,7 @@ export function ScopedRecords({
           </div>
           <p className="muted text-xs">
             排序 occurred_at DESC, event_id DESC；历史按本页地址过滤，实时尾部按本地 key
-            匹配后与历史按 request_id 去重。
+            匹配后与历史按 event_id 去重：同一 request_id 下的多个事件都会保留。
           </p>
         </div>
       </LiveSection>

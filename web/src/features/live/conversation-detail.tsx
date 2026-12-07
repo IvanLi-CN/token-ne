@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Alert, PageHeader, Spinner, StatusBadge } from "../../components/primitives";
@@ -9,8 +8,6 @@ import {
   type ConversationAffinityKey,
   conversationAffinityApi,
 } from "../../lib/api";
-import { queryKeys } from "../../lib/query-client";
-import { keysApi } from "../keys/api";
 import { displayMoney, displayNumber, displayTime } from "../overview/usage";
 import { BackToConversations } from "./back-link";
 import { LiveProvider, type LiveTopicView, useLiveTopic } from "./context";
@@ -147,45 +144,23 @@ export default function ConversationDetailPage() {
   const params = useParams<{ downstream_key_id: string; prompt_cache_key: string }>();
   const route = conversationRoute(params.downstream_key_id, params.prompt_cache_key);
   const [tailLimit, setTailLimit] = useState<20 | 50 | 100>(50);
-  const keys = useQuery({
-    queryKey: queryKeys.keys,
-    queryFn: ({ signal }) => keysApi.list(signal),
-    staleTime: 30_000,
-    enabled: route.key !== null,
-  });
 
   if (!route.key) return <UnavailableConversation message={route.unavailable} />;
   const key = route.key;
-  if (keys.isPending)
-    return (
-      <>
-        <PageHeader title="会话详情" />
-        <Spinner label="正在校验下游 Key" />
-      </>
-    );
-  if (keys.isError)
-    return (
-      <UnavailableConversation
-        message={`无法读取下游 Key 目录：${
-          keys.error instanceof Error ? keys.error.message : "未知错误"
-        }`}
-      />
-    );
-  if (!keys.data.some((entry) => entry.id === key.downstream_key_id))
-    return <UnavailableConversation message="该下游 Key 不存在或已删除，无法定位这个会话。" />;
-
   return (
     <LiveProvider topics={conversationTopics(key, tailLimit)}>
-      <PageHeader
-        title="会话详情"
-        eyebrow="实时"
-        description={key.prompt_cache_key}
-        back={<BackToConversations />}
-      />
       <ConversationDetail affinityKey={key} tailLimit={tailLimit} onTailLimit={setTailLimit} />
     </LiveProvider>
   );
 }
+
+/**
+ * The 404 of the affinity detail is the page's existence check. The key list
+ * excludes archived rows, so a pre-check against it would reject a key the
+ * affinity endpoints still serve; the detail endpoint answers for an archived
+ * key and only 404s a key that no longer exists.
+ */
+const MISSING_KEY_MESSAGE = "该下游 Key 不存在或已删除，无法定位这个会话。";
 
 async function listConversationRequests(
   key: ConversationAffinityKey,
@@ -404,8 +379,18 @@ function ConversationDetail({
     [affinityKey],
   );
 
+  // The affinity detail answers only for a key that exists, so its 404 is the
+  // one state that says the addressed conversation cannot exist at all.
+  if (affinity.isNotFound) return <UnavailableConversation message={MISSING_KEY_MESSAGE} />;
+
   return (
     <div className="live-page space-y-4">
+      <PageHeader
+        title="会话详情"
+        eyebrow="实时"
+        description={affinityKey.prompt_cache_key}
+        back={<BackToConversations />}
+      />
       <nav className="live-view-tabs" aria-label="会话详情分区">
         {sections.map((entry) => (
           <Link

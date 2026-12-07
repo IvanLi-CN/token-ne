@@ -365,6 +365,48 @@ describe("upstream detail page", () => {
     expect(restarted).not.toHaveProperty("cursor");
   });
 
+  it("refreshes the page it already holds instead of freezing at the first frame", async () => {
+    // The topic re-emits the same current (cursor, limit) with a fresh
+    // captured_at every few seconds: the answered page carries the new rows and
+    // metrics and must replace the stored one, not be dropped as a duplicate.
+    const live = upstreamLive();
+    stubFetch();
+    renderUpstream(UPSTREAM_PATH, live);
+    expect(await screen.findByText("1,200 ms")).toBeTruthy();
+    const refreshed = conversationRow(9);
+    live.push({
+      type: "live",
+      topic: "live.upstream-detail",
+      cursor: "live.upstream-detail:2",
+      payload: {
+        captured_at: new Date().toISOString(),
+        upstream_id: UPSTREAM_ID,
+        section: "conversations",
+        limit: 20,
+        next_cursor: null,
+        has_more: false,
+        truncated: 0,
+        conversations: [{ ...refreshed, requests: 9, total_tokens: 4_200 }],
+        metrics: [metricsFor("conversation", refreshed.key, latency({ duration_avg_ms: 7_700 }))],
+      },
+    });
+    expect(await screen.findByText("7,700 ms")).toBeTruthy();
+    expect(screen.queryByText("1,200 ms")).toBeNull();
+    // The replacement stays one page: the row is updated, not appended.
+    expect(screen.getAllByRole("link", { name: "demo-scene-cache-9" })).toHaveLength(1);
+    expect(await screen.findByText("1 行")).toBeTruthy();
+    const table = screen.getByRole("table", { name: "上游对话" });
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent?.trim() ?? "");
+    const row = within(table).getByRole("link", { name: "demo-scene-cache-9" }).closest("tr");
+    const cells = within(row as HTMLElement).getAllByRole("cell");
+    expect(cells[headers.indexOf("请求")].textContent?.replace(/\s+/g, " ")).toBe(
+      "9 / 成功 3 · 失败 1",
+    );
+    expect(cells[headers.indexOf("Token")].textContent).toBe("4,200");
+  });
+
   it("counts only calls that actually landed on this upstream", async () => {
     const live = upstreamLive({ tail: [record(1), record(2, "demo-scene-upstream-2")] });
     stubFetch();

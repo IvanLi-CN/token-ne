@@ -287,12 +287,37 @@ describe("conversation detail page", () => {
     expect(screen.queryByText("工作集会话列表")).toBeNull();
   });
 
-  it("renders the unavailable state for an unknown downstream key", async () => {
-    stubFetch({ keys: [{ id: "demo-key-2" }] });
+  it("renders the unavailable state when the affinity detail 404s the key", async () => {
+    // The key's existence is the affinity detail's own answer: its default
+    // handler here replies 404 for a key that no longer exists.
+    const calls = stubFetch({ keys: [{ id: "demo-key-2" }] });
     renderConversation(CONVERSATION_PATH, conversationLive([conversation()]));
     expect(await screen.findByText("该下游 Key 不存在或已删除，无法定位这个会话。")).toBeTruthy();
     expect(screen.getByText("会话不可用")).toBeTruthy();
+    expect(calls).toContain(`GET /api/affinity-bindings/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}`);
+    expect(calls.some((call) => call.startsWith("GET /api/downstream-keys"))).toBe(false);
     expect(screen.queryByText("工作集会话列表")).toBeNull();
+  });
+
+  it("resolves an archived key that the key list no longer returns", async () => {
+    // The keys directory excludes archived rows, so it cannot decide existence;
+    // the affinity endpoints check the key without that filter.
+    const calls = stubFetch({
+      keys: [{ id: "demo-key-2" }],
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 2,
+          fallback: null,
+          bindings: [],
+        }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([conversation()]));
+    expect(await screen.findByText("会话亲和")).toBeTruthy();
+    expect(screen.queryByText("会话不可用")).toBeNull();
+    expect(screen.queryByText("该下游 Key 不存在或已删除，无法定位这个会话。")).toBeNull();
+    // The directory is never consulted, so an archived key cannot be rejected.
+    expect(calls.some((call) => call.startsWith("GET /api/downstream-keys"))).toBe(false);
   });
 
   it("appends older history pages without duplicating a row", async () => {
@@ -328,7 +353,7 @@ describe("conversation detail page", () => {
     ]);
   });
 
-  it("deduplicates the live tail against history and admits a capped tail", async () => {
+  it("admits a capped tail and keeps one row per event", async () => {
     stubFetch({
       affinity: () =>
         Response.json({
@@ -362,9 +387,84 @@ describe("conversation detail page", () => {
     // The engine keeps the newest 100 rows, so the tail is a sample.
     expect(await screen.findByText(/可能不完整/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "查看实时记录 tail-event-0" })).toHaveLength(1);
-    // `demo-record-1` is both stored and live: it must appear once.
+    // `demo-record-1` is both stored and live as two different events: sharing
+    // the request_id drops neither of them (REQ-LIVE-027).
     expect(screen.getAllByRole("button", { name: "查看实时记录 tail-event-1" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "查看实时记录 demo-event-1" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "查看实时记录 demo-event-1" })).toHaveLength(1);
+  });
+
+  it("keys the merged rows by event, so one request_id can carry two", async () => {
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 3,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [record(1)], next_cursor: null }),
+    });
+    const live = conversationLive([]);
+    renderConversation(RECORDS_PATH, live);
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
+    // The same event, re-delivered by the tail with fresher fields.
+    live.push({
+      type: "live",
+      topic: "live.records",
+      cursor: "live.records:2",
+      payload: {
+        records: [record(1, { http_status: 502, outcome: "upstream_error" })],
+        next_cursor: null,
+      },
+    });
+    // One event stays one row, and the tail's copy is the one shown.
+    const stored = await screen.findByRole("button", { name: "查看实时记录 demo-event-1" });
+    expect(await within(stored.closest("tr") as HTMLElement).findByText(/上游错误/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /查看实时记录/ })).toHaveLength(1);
+    // A second event under the same request_id is a row of its own.
+    live.push({
+      type: "live",
+      topic: "live.records",
+      cursor: "live.records:3",
+      payload: {
+        records: [record(2, { event_id: "tail-event-1", request_id: "demo-record-1" })],
+        next_cursor: null,
+      },
+    });
+    expect(await screen.findByRole("button", { name: "查看实时记录 tail-event-1" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /查看实时记录/ })).toHaveLength(2);
+  });
+
+  it("sorts a whole-second row after a later fractional one", async () => {
+    // RFC3339Nano omits a zero fraction, so the raw strings compare `…:00Z`
+    // above `…:00.5Z`; the instants decide the order (REQ-LIVE-027).
+    const instant = "2026-01-01T00:00:00";
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 3,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () =>
+        Response.json({
+          records: [
+            record(0, { event_id: "event-whole", occurred_at: `${instant}Z` }),
+            record(0, { event_id: "event-fractional", occurred_at: `${instant}.500Z` }),
+          ],
+          next_cursor: null,
+        }),
+    });
+    renderConversation(RECORDS_PATH, conversationLive([]));
+    expect(
+      await screen.findByRole("button", { name: "查看实时记录 event-fractional" }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("button", { name: /查看实时记录/ })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["查看实时记录 event-fractional", "查看实时记录 event-whole"]);
   });
 
   it("shows 待分配 when the conversation has no epoch row", async () => {

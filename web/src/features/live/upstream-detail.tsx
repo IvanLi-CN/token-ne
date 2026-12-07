@@ -92,6 +92,26 @@ function metricsIndex(pages: UpstreamDetailMetrics[][]): Map<string, UpstreamDet
 }
 
 /**
+ * Ingest one answered page into the pages already read. The same
+ * `(cursor, limit)` is re-emitted every few seconds answering the same request,
+ * so a page that is already present is replaced in place — rows, metrics and
+ * `next` — instead of being discarded as a duplicate; every other page keeps
+ * the order and the values it was read with.
+ */
+function mergePage<Row>(
+  pages: Array<CollectedPage<Row>>,
+  page: CollectedPage<Row>,
+): Array<CollectedPage<Row>> {
+  const index = pages.findIndex(
+    (existing) => existing.cursor === page.cursor && existing.limit === page.limit,
+  );
+  if (index === -1) return [...pages, page];
+  const next = pages.slice();
+  next[index] = page;
+  return next;
+}
+
+/**
  * Latency block of one 对话/模型 row. Total duration leads, TTFT follows, and
  * upstream TTFB is auxiliary, matching REQ-LIVE-028's hierarchy.
  */
@@ -421,46 +441,27 @@ function UpstreamDetailSections({
     const cursor = request.cursors[payload.section];
     const metrics = payload.metrics ?? [];
     if (payload.section === "models") {
-      const rows = payload.models ?? [];
-      setCollection((current) => {
-        const pages = current.models;
-        if (pages.some((page) => page.cursor === cursor && page.limit === payload.limit))
-          return current;
-        return {
-          ...current,
-          models: [
-            ...pages,
-            {
-              cursor,
-              limit: payload.limit,
-              rows,
-              metrics,
-              next: payload.next_cursor ?? null,
-            },
-          ],
-        };
-      });
+      const page: CollectedPage<UpstreamDetailModel> = {
+        cursor,
+        limit: payload.limit,
+        rows: payload.models ?? [],
+        metrics,
+        next: payload.next_cursor ?? null,
+      };
+      setCollection((current) => ({ ...current, models: mergePage(current.models, page) }));
       return;
     }
-    const rows = payload.conversations ?? [];
-    setCollection((current) => {
-      const pages = current.conversations;
-      if (pages.some((page) => page.cursor === cursor && page.limit === payload.limit))
-        return current;
-      return {
-        ...current,
-        conversations: [
-          ...pages,
-          {
-            cursor,
-            limit: payload.limit,
-            rows,
-            metrics,
-            next: payload.next_cursor ?? null,
-          },
-        ],
-      };
-    });
+    const page: CollectedPage<UpstreamDetailConversation> = {
+      cursor,
+      limit: payload.limit,
+      rows: payload.conversations ?? [],
+      metrics,
+      next: payload.next_cursor ?? null,
+    };
+    setCollection((current) => ({
+      ...current,
+      conversations: mergePage(current.conversations, page),
+    }));
   }, [detail.payload]);
 
   const conversationRows = useMemo(
