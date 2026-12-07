@@ -3,7 +3,7 @@
 ## 设计原则
 
 - **数据面与控制面分离**：`/v1/*` 请求只经过 Caddy、Rust 核心，以及绑定出站代理时的 Xray；PostgreSQL、Go API、Docker 和 Caddy 管理面都不在请求热路径上。唯一例外是会话亲和 cache miss 的 `resolve`：core 本地缓存缺失时才同步读取一次，默认 500 ms 截止，失败按 Affinity rank 降级，绑定命中不访问控制面。Xray API 只在配置和对账时使用。
-- **提交前可重试，提交后只透传**：重试的边界是“是否已经向下游写出首个响应字节/语义增量”，不是“上游是否失败”。
+- **提交前可重试，提交后只透传**：重试的边界是“是否已经向下游写出首个响应字节/语义增量”，不是“上游是否失败”；唯一例外是生图端点，它在提交前还要按失败类别区分未计费失败与计费不确定失败（见“提交前判定”）。
 - **版本是部署单元，实例是流量单元**：一个核心版本可以有多个实例；Caddy 权重作用在实例上。
 - **配置是快照，不是数据库连接**：核心拿到一份完整、可校验、可缓存的配置快照；控制面不可用时继续用快照服务。
 - **单一事实来源**：PostgreSQL 保存业务事实和控制面管理的期望状态；第一期状态码改写文件是显式外部输入，必须随部署备份；Caddy 和 Docker 是执行器；Prometheus 只保存指标，不保存计费事实。
@@ -185,10 +185,12 @@ stateDiagram-v2
     Authenticating --> Routing: 通过
     Routing --> Rejected: 无匹配路由
     Routing --> Attempting: 有候选
-    Attempting --> Retryable: 连接失败/首字节超时/可重试状态/提交前错误事件
+    Attempting --> Retryable: 文本：连接失败/首字节超时/可重试状态/提交前错误事件
+    Attempting --> Retryable: 生图：连接/DNS/TLS 失败或可重试状态
     Attempting --> Committed: 可提交响应
-    Retryable --> Attempting: 仍有候选且次数 < 3
-    Retryable --> Failed: 候选耗尽
+    Retryable --> Attempting: 文本：仍有候选且次数 < 3
+    Retryable --> Attempting: 生图：同一候选的未计费失败且预算未耗尽
+    Retryable --> Failed: 候选耗尽/预算耗尽
     Committed --> Streaming: 流式
     Committed --> Completed: 非流式
     Streaming --> Completed: 上游结束
@@ -251,7 +253,7 @@ core/src/
 6. **尝试**：构造上游 URL、认证头、透传头；未绑定代理时直连，绑定代理时使用该出站代理的 SOCKS5h 客户端经 Xray 发送。绑定代理时 `connect_timeout_ms` 覆盖 SOCKS5 握手和经隧道完成的上游 TLS 握手；等待响应头；分类状态。
 7. **提交闸门**：
    - 非流式：文本端点在 1 MiB、图像端点在 `image_nonstream_inspect_bytes` 内缓冲并检查；通过后提交状态、头和缓冲；剩余体继续透传。
-   - 流式：增量解析 SSE；在首个语义增量前不提交；错误事件触发重试；增量到达后提交。需要协议转换时逐个上游事件转换为下游协议事件并立即写出；无需转换时按下游 `Accept-Encoding` 透传原始字节或解码后输出。图像 partial/completed 事件本身即语义增量。
+   - 流式：增量解析 SSE；在首个语义增量前不提交；文本端点的错误事件触发重试，生图端点的提交前错误事件不重试（见“提交前判定”）；增量到达后提交。需要协议转换时逐个上游事件转换为下游协议事件并立即写出；无需转换时按下游 `Accept-Encoding` 透传原始字节或解码后输出。图像 partial/completed 事件本身即语义增量。
 8. **旁路提取**：在转发的线上字节上做独立解码/计数副本，提取 usage、模型、事件类型；透传路径不改变原始字节，解码路径扫描解码后的字节。图像 completed 事件和 Responses `tool_usage.image_gen` 的文本/图像 token 分开记录。
 9. **终态**：记录状态、错误、TTFT、TTFB、耗时、字节数、`egress_mode` 和 `egress_proxy_id`；组装用量事件；进入有界上报队列。
 10. **排水**：收到排水中标记或 SIGTERM 后停止接受新请求；等待在途归零；超时后强制退出并记录。
@@ -261,18 +263,20 @@ core/src/
 **可重试**：
 
 - 连接失败、TLS 失败、DNS 失败。
-- 连接超时、首字节超时。
+- 连接超时（归入 `connect_error`/`dns_error`）、文本端点的首字节超时。
 - HTTP `408`、`429`、`500`、`502`、`503`、`504`。
-- 流式 200 后、首个语义增量前出现 `type=error`、`response.failed` 或等价错误事件。
-- 非流式 200 后、缓冲上限内出现顶层 `error` 对象，且错误码属于 `server_error`、`rate_limit_exceeded`、`overloaded`。
+- 文本端点：流式 200 后、首个语义增量前出现 `type=error`、`response.failed` 或等价错误事件。
+- 文本端点：非流式 200 后、缓冲上限内出现顶层 `error` 对象，且错误码属于 `server_error`、`rate_limit_exceeded`、`overloaded`。
 
 **不可重试**：
 
 - `400`、`401`、`403`、`404`、`409`、`422` 等请求/认证/模型错误。
 - 已提交任意响应字节。
 - 客户端断开。
-- 同一上游已在本请求中尝试过。
-- 尝试次数达到 3。
+- 文本端点：同一上游已在本请求中尝试过。
+- 文本端点：尝试次数达到 3。
+
+**生图端点**：可重试集合收窄为连接/DNS/TLS 失败与快照可重试状态集合（`retry.retry_statuses`，默认 `408`/`429`/`500`/`502`/`503`/`504`）；首字节超时、空闲超时、提交前 SSE 错误与缓冲内 `error` 对象一律不重试；次数上限来自上游级生图尝试预算，且不得切换到其他候选。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。
 
 ### SSE 解析
 
@@ -326,7 +330,7 @@ core/src/
 | `image_sse_event_bytes` | 64 MiB | 生图 SSE 单行/单事件上限 |
 | `shutdown_grace_ms` | 1 800 000 | SIGTERM 后等待在途归零 |
 
-文本超时值可以按上游覆盖；生图首字节/空闲超时只读快照内 image 限额。控制面推送配置时做范围校验。
+文本超时值可以按上游覆盖；生图首字节/空闲超时只读快照内 image 限额，生图尝试预算按上游的 `image_max_attempts` 覆盖。控制面推送配置时做范围校验。
 
 连接出站代理的 TCP/TLS 握手使用 `connect_timeout_ms`；首字节超时从上游请求写出后开始计。代理自身不可用不改变这些超时语义。
 
@@ -349,7 +353,8 @@ core/src/
     "status_rewrite": true,
     "http_compression": true,
     "egress_proxy": true,
-    "images": false
+    "images": false,
+    "image_attempt_budget": true
   },
   "request_compression_level": "balanced",
   "downstream_keys": [
@@ -385,6 +390,7 @@ core/src/
       "connect_timeout_ms": 10000,
       "first_byte_timeout_ms": 90000,
       "idle_timeout_ms": 300000,
+      "image_max_attempts": 3,
       "egress_proxy_id": "0193f0c2-7b1a-7c3e-9f00-000000000008",
       "request_compression_algorithm": "gzip",
       "enabled": true

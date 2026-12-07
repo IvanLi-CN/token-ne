@@ -5,7 +5,7 @@
 ## Context and Scope
 
 - Context: Images API 与 Responses `image_generation` tool 已属于数据面契约，但能力是否开放由实验性功能 `images.generate` 控制；功能默认关闭，且不得由界面不可见的部署设置替代。图像模型、图像 token 与按维度计费是本主题同时承载的契约。
-- In scope: OpenAI Images API 的 generations 与 edits（JSON 与 multipart、普通与 SSE 响应）、Responses API 的 `image_generation` tool 兼容、图像 token 的独立持久化与按维度计价、图像端点的模型路由、请求体改写、重试、限额、超时、可观测性、公开契约、图像模型分类，以及 `images.generate` 功能关闭时与删除后的模型列表和端点行为。
+- In scope: OpenAI Images API 的 generations 与 edits（JSON 与 multipart、普通与 SSE 响应）、Responses API 的 `image_generation` tool 兼容、图像 token 的独立持久化与按维度计价、图像端点的模型路由、请求体改写、重试与上游级尝试预算、限额、超时、可观测性、公开契约、图像模型分类，以及 `images.generate` 功能关闭时与删除后的模型列表和端点行为。
 - Out of scope: 已退役的 `/v1/images/variations`、非 OpenAI 兼容协议（Stability、Midjourney、厂商原生生成接口）、图像资产的存储或 CDN、管理 Web 的模态筛选与展示、无 usage 端点的按张计价、视频生成。
 
 ## Terms and Interfaces
@@ -17,6 +17,8 @@
 - **Retired variation endpoint**：`/v1/images/variations`；OpenAI 契约已把该端点标记为退役并定义 `410`。
 - **Image feature gate**：实验性功能 `images.generate`；它决定两个图像端点是否可用，并决定 `/v1/models` 是否列出图像模型。
 - **Image model classification**：系统模型上稳定的图像模型标记，例如 `kind=image`；它不依赖显示名称，用于 `/v1/models` 过滤与端点适配。
+- **Attempt budget**（尝试预算）：某个上游允许图像端点对同一候选发起的最大上游尝试次数，含第一次；`1` 表示不重试。
+- **Uncharged failure / billing-uncertain failure**：失败是否可能已经产生上游计费的两个互斥类别；前者可在同一候选内重试，后者不得重试。
 - Interfaces: core 数据面路由、`images.generate` 功能状态、配置快照 `features.images`、`usage_events` 的图像 token 列、价格修订与价格覆盖的 image 价格列、`/api/prices` 与 `/api/upstreams` 的管理响应、`openapi.yaml` 的下游契约。
 
 ## Requirements
@@ -129,11 +131,16 @@
 
 ### REQ-IMG-011 — 生图重试语义
 
-- An image endpoint MUST perform exactly one upstream attempt and MUST NOT retry another candidate after the request body has been written or any response byte has been received.
+- An image endpoint MUST perform its first upstream attempt against one candidate and MUST NOT switch to a different candidate within the same request.
+- It MAY perform additional attempts against that same candidate only when all of the following hold: the failure is an uncharged failure, the candidate's image attempt budget is not exhausted, and the request deadline (`request_max_duration_ms`) will not pass before the next attempt starts.
+- An uncharged failure MUST be exactly one of: a transport failure classified as `connect_error`, `dns_error` or `tls_error`; or an upstream HTTP response whose status is in the snapshot's retryable status set (`retry_statuses`, default `408`, `429`, `500`, `502`, `503`, `504`).
+- A billing-uncertain failure MUST NOT be retried: `first_byte_timeout`, `idle_timeout`, `upstream_stream_error`, and a `200` response whose body carries an error object.
+- The split between the two classes is a documented assumption, not an observation: whether an upstream charged a failed attempt is recorded nowhere in this system. Requirements, the PRD and the downstream documentation MUST state it as an assumption.
 - A failed image attempt MUST return the existing normalized error or upstream status; status rewriting MUST NOT turn a failed generation into a synthetic success.
-- Inputs: upstream transport failure or non-success response.
-- Outputs: one attempt, one terminal response.
-- covers: `../../prd.md#fr-8-提交前拦截与重试`
+- Retry spacing MUST reuse the existing pre-commit retry schedule (backoff 100 ms/300 ms, `Retry-After` clamped to 2 s); image endpoints MUST NOT introduce a separate backoff.
+- Inputs: upstream transport failure, non-success response, the candidate's image attempt budget and the request deadline.
+- Outputs: between one and the budget number of attempts against one candidate, then exactly one terminal response.
+- covers: `../../prd.md#fr-8-提交前拦截与重试`, `../../prd.md#fr-29-生图能力`
 
 ### REQ-IMG-012 — 生图限额与超时
 
@@ -171,6 +178,18 @@
 - Inputs: upstream response.
 - Outputs: byte-identical body for successful image responses.
 - covers: `../../prd.md#fr-29-生图能力`
+
+### REQ-IMG-016 — 生图尝试预算
+
+- An upstream MUST carry an image attempt budget: an integer between `1` and `10`, defaulting to `1`, exposed on the upstream create and update contract and in the upstream editor of the management Web.
+- A budget of `1` MUST mean exactly one upstream attempt; a budget above `1` MUST be the maximum number of attempts allowed by `REQ-IMG-011` and MUST NOT be read as a promise to retry that many times.
+- The control plane MUST reject values outside `1`–`10` with `422 validation_failed` and MUST enforce the same range in its own storage.
+- The configuration snapshot MUST carry the budget per upstream, except that a snapshot built for a core which does not declare `image_attempt_budget` MUST carry `1` or omit the field, because omission means `1`. While such a core is in service, the control plane MUST refuse a budget above `1` with `409 core_feature_unavailable` instead of publishing a value that core would silently ignore.
+- The budget MUST NOT change the behavior of chat, responses or embeddings requests; those keep using the snapshot-wide retry attempt limit.
+- A create request that omits the budget MUST default to `1`; an update request that omits or nulls it MUST be rejected with `422 validation_failed` (the handler's required-field rule), because an upstream update never preserves the previous value.
+- Inputs: upstream create/update body, stored upstream row, configuration snapshot, core capability declaration.
+- Outputs: a persisted per-upstream budget, or a structured `422`/`409`.
+- covers: `../../prd.md#fr-8-提交前拦截与重试`, `../../prd.md#fr-23-配置发布与兼容性`
 
 ## Verification
 
@@ -236,9 +255,9 @@
 
 ### VER-IMG-011
 
-- Method: Fake upstream that accepts the first request and returns a retryable failure, with a second candidate configured.
+- Method: Fake upstream that returns a retryable failure, plus a second candidate that would succeed; one run at the default budget, one run with a budget of `3`, and one run whose first attempt ends in a first-byte timeout.
 - covers: `REQ-IMG-011`
-- Pass condition: exactly one upstream call is observed and the terminal response is the normalized failure or original status.
+- Pass condition: at the default budget exactly one upstream call is observed and the terminal response is the normalized failure; at budget `3` exactly three calls are observed against the same upstream and the terminal response is the successful one; the second candidate is never called; the first-byte-timeout run performs exactly one attempt.
 
 ### VER-IMG-012
 
@@ -264,6 +283,12 @@
 - covers: `REQ-IMG-015`
 - Pass condition: bodies are byte-identical for successful responses; only gateway headers and permitted error normalization differ.
 
+### VER-IMG-016
+
+- Method: API, storage, snapshot and Web editor tests for the image attempt budget: `0`, `1`, `10` and `11`, a create request that omits the value, an update request that omits it, an update request that nulls it, an update request whose value has the wrong JSON type, with a core that declares the `image_attempt_budget` capability and one that does not.
+- covers: `REQ-IMG-016`
+- Pass condition: `0` and `11` are rejected with `422`, `1` and `10` persist and round-trip through create, update and read, a create that omits the budget stores `1`, an update that omits or nulls it is rejected with `422`, a wrong JSON type is rejected with `400 malformed_request`, the upstream editor renders the field with the `1`–`10` range, the snapshot carries the value per upstream, a value above `1` is refused with `409` while a non-declaring core is in service and is published once it is gone, and chat requests keep using the existing snapshot-wide retry attempt limit.
+
 ## Related ADRs
 
 - [`../../adr/0003-core-config-and-usage-boundary.md`](../../adr/0003-core-config-and-usage-boundary.md)
@@ -271,6 +296,7 @@
 - [`../../adr/0017-upstream-model-bindings.md`](../../adr/0017-upstream-model-bindings.md)
 - [`../../adr/0019-token-dimensions-stored-not-derived.md`](../../adr/0019-token-dimensions-stored-not-derived.md)
 - [`../../adr/0033-feature-lifecycle-and-typed-controls.md`](../../adr/0033-feature-lifecycle-and-typed-controls.md)
+- [`../../adr/0042-image-endpoint-uncharged-failure-retry.md`](../../adr/0042-image-endpoint-uncharged-failure-retry.md)
 
 ## Visual Evidence
 
