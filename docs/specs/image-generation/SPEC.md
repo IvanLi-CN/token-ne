@@ -296,7 +296,7 @@
 - [`../../adr/0017-upstream-model-bindings.md`](../../adr/0017-upstream-model-bindings.md)
 - [`../../adr/0019-token-dimensions-stored-not-derived.md`](../../adr/0019-token-dimensions-stored-not-derived.md)
 - [`../../adr/0033-feature-lifecycle-and-typed-controls.md`](../../adr/0033-feature-lifecycle-and-typed-controls.md)
-- [`../../adr/0040-image-endpoint-uncharged-failure-retry.md`](../../adr/0040-image-endpoint-uncharged-failure-retry.md)
+- [`../../adr/0042-image-endpoint-uncharged-failure-retry.md`](../../adr/0042-image-endpoint-uncharged-failure-retry.md)
 
 ## Visual Evidence
 
