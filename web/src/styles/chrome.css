@@ -7,6 +7,39 @@
 .page-heading {
   min-width: 0;
 }
+.page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+/* The back control hangs in the left gutter so the title stays on the content
+   edge; below the gutter width it falls back into the row. */
+.page-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-left: -44px;
+  border-radius: 999px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.page-back:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
+}
+.page-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (max-width: 720px) {
+  .page-back {
+    margin-left: 0;
+  }
+}
 .page-eyebrow {
   display: block;
   color: var(--muted);

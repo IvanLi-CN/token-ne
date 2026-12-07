@@ -7,6 +7,7 @@ import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "../requests/api";
 import { upstreamsApi } from "../upstreams/api";
+import { BackToConversations } from "./back-link";
 import { LiveProvider, useLiveTopic } from "./context";
 import type {
   LiveRecord,
@@ -44,7 +45,11 @@ function topicSectionFor(section: UpstreamSection): UpstreamDetailSection {
 function UnavailableUpstream({ message }: { message: string }) {
   return (
     <>
-      <PageHeader title="上游详情" description="该地址无法定位到一个上游。" />
+      <PageHeader
+        title="上游详情"
+        description="该地址无法定位到一个上游。"
+        back={<BackToConversations />}
+      />
       <Alert title="上游不可用" tone="warning">
         <p>{message}</p>
         <p>
@@ -264,7 +269,7 @@ export default function UpstreamDetailPage() {
         title={upstream.name}
         eyebrow="实时 · 上游详情"
         description={upstreamId}
-        actions={<Link to="/live?view=conversations">返回会话列表</Link>}
+        back={<BackToConversations />}
       />
       <div className="live-page space-y-4">
         <nav className="live-view-tabs" aria-label="上游详情分区">

@@ -12,6 +12,7 @@ import {
 import { queryKeys } from "../../lib/query-client";
 import { keysApi } from "../keys/api";
 import { displayMoney, displayNumber, displayTime } from "../overview/usage";
+import { BackToConversations } from "./back-link";
 import { LiveProvider, type LiveTopicView, useLiveTopic } from "./context";
 import type {
   LiveConversation,
@@ -87,7 +88,11 @@ export function conversationRoute(
 function UnavailableConversation({ message, children }: { message: string; children?: ReactNode }) {
   return (
     <>
-      <PageHeader title="会话详情" description="该地址无法定位到一个会话。" />
+      <PageHeader
+        title="会话详情"
+        description="该地址无法定位到一个会话。"
+        back={<BackToConversations />}
+      />
       <Alert title="会话不可用" tone="warning">
         <p>{message}</p>
         {children ?? (
@@ -160,7 +165,7 @@ export default function ConversationDetailPage() {
         title="会话详情"
         eyebrow="实时"
         description={key.prompt_cache_key}
-        actions={<Link to="/live?view=conversations">返回会话列表</Link>}
+        back={<BackToConversations />}
       />
       <ConversationDetail affinityKey={key} tailLimit={tailLimit} onTailLimit={setTailLimit} />
     </LiveProvider>
