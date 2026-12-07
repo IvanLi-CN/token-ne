@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// TestAffinityRequestRecordsMigration proves 00043 ships the keyset index the
+// TestAffinityRequestRecordsMigration proves 00045 ships the keyset index the
 // conversation record route pages on: the four columns in the order the read
 // compares them, surviving a rollback and a reapply, and re-running the file is
 // a no-op.
@@ -38,7 +38,7 @@ where schemaname='public' and tablename='usage_events' and indexname='usage_even
 		t.Fatalf("index definition = %q", definition)
 	}
 
-	b, err := fs.ReadFile(FS, "00043_affinity_request_records.sql")
+	b, err := fs.ReadFile(FS, "00045_affinity_request_records.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ where schemaname='public' and tablename='usage_events' and indexname='usage_even
 	}
 
 	if _, err := provider.DownTo(ctx, 42); err != nil {
-		t.Fatalf("rollback 00043: %v", err)
+		t.Fatalf("rollback 00045: %v", err)
 	}
 	var count int
 	if err := db.QueryRowContext(ctx, `select count(*) from pg_indexes where schemaname='public' and indexname='usage_events_affinity_time'`).Scan(&count); err != nil {
@@ -62,7 +62,7 @@ where schemaname='public' and tablename='usage_events' and indexname='usage_even
 	}
 
 	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("reapply 00043: %v", err)
+		t.Fatalf("reapply 00045: %v", err)
 	}
 	if definition := indexDefinition(); !strings.Contains(definition, "(downstream_key_id, prompt_cache_key, occurred_at DESC, event_id DESC)") {
 		t.Fatalf("reapplied index definition = %q", definition)
