@@ -231,10 +231,11 @@
 
 ## 组件
 
-- 新增交互组件基于现成 UI primitive（Radix、React Aria）实现，不手写键盘导航、焦点管理与 ARIA 状态；可搜索单选用 React Aria 的 ComboBox，普通单选用 Radix Select。既有 `MultiSelect` 尚未迁移，不作为新组件的范式。
+- 新增交互组件基于现成 UI primitive（Radix、React Aria）实现；可搜索单选用「按钮触发器 + 弹层内搜索框」的单选（`components/search-select.tsx`：触发器只显示当前值与箭头，搜索与列表都在面板里），普通单选用 Radix Select。控件的焦点与 ARIA 状态由 primitive 提供，只对触发器做必要的键盘补强。
 - AppShell：顶部 command bar、内容区、状态 footer；主导航顺序稳定。状态 footer 以 `API: <version> · <sha7>` 与 `Core: <versions>` 两个并列字段显示控制面版本和当前持有正权重的全部 core 版本（多个版本用顿号连接），两者分别按 60 秒（API）与 20 秒（Core）轮询刷新（见 SPEC REQ-PVR-007）；无正权重实例显示 `未接流`，读取失败显示 `不可用`，加载中显示 `…`。总览页不再呈现实例级核心状态；实例明细在 Cores 页与实时页运行态查看。
 - BrandMark：界面只呈现标记本身，不显示项目名或字标（含顶栏与登录页）；标记由调色板自着色（`--primary` 主形、`--accent` 强调段），随主题切换，**不使用底板、描边或圆角容器**；顶栏 32px（≤359px 隐藏，此时标记由导航抽屉标题行承担）、导航抽屉 24px、登录页 48px、Demo Inspector 20px，只允许等比缩放，不得单独加粗或压缩。标记链接到总览，必须保留可访问名（`aria-label="返回总览"`，与主导航的「总览」区分）；抽屉标题行的标记是装饰性的（`aria-hidden`），名称由「导航」标题给出。项目名 `Token ne` 只用于浏览器标签标题，并从 `web/src/app/brand.ts` 的 `PRODUCT_NAME` 读取；预渲染标题由构建期字面量给出，其余界面文案不得硬编码名称。
 - Button：`icon` 变体只用于无文字按钮，必须同时提供 `aria-label`，外形为正圆；`ghost` 只用于表格或行内的紧凑图标操作。
+- 控件外高：桌面端默认尺寸的表单控件与按钮一律 40px（`.input`、`MultiSelect`、`SearchSelect`、`Select`、`.button` 同高）；分段控件的项 32px（容器 40px）、紧凑图标按钮 32px、行内图标动作 24px 是这三处刻意的例外；44px 只用于窄屏放大触控命中区（媒体查询内，或只渲染在窄屏的卡片与移动导航）。
 - MorphPanel：摘要态与展开态共用语义和焦点；支持键盘展开/关闭、`aria-expanded`/`aria-controls`。
 - CommandPalette：从命令入口 morph 成可搜索面板；Escape 关闭并把焦点还给触发元素。
 - AdaptiveMetric：指标摘要可展开为图表或说明，不伪造数据。
@@ -246,7 +247,7 @@
 - StepTrend：记录区迷你趋势；无轴无网格的台阶线，逐桶 hover 说明。
 - ConfirmDialog：标题、影响说明、取消、确认。
 - ModelSelect：从 `/api/models` 读取，支持 `*` 语义。
-- SearchSelect：单值长列表（如 IANA 时区）的可搜索单选，基于 React Aria 的 ComboBox；输入框就是触发器，弹层为 ListBox，↑/↓ 移动高亮、Enter 选中、Esc 关闭；选中值以纯文本显示而不是 chip，打开时保留当前值并全选，输入即替换；多值才用 chip 形式。
+- SearchSelect：单值长列表（IANA 时区、上游、下游 Key、模型）的可搜索单选；触发器是按钮（`role="combobox"`，显示当前值或占位符 + 箭头），搜索框与选项都在弹层里，打开时聚焦搜索框，点击或 Enter 选中，Esc 关闭，关闭即丢弃本次搜索；搜索匹配名称、备注与不可见关键词，因此记录 ID 与 key 值也能命中；选中值以纯文本显示而不是 chip，多值才用 chip 形式。
 - BindingEditor：上游模型绑定行编辑，保存时整体提交；路由顺序调整单独整段提交。
 - CoreDeployPanel：阶段、权重、进度、阻塞原因和操作。
 

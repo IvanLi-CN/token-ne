@@ -642,6 +642,18 @@ _Avoid_: Price version history, price cache, editable history
 单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
 _Avoid_: Request page, trace view
 
+**Request log** (请求记录):
+按时间区间检索历史用量记录的控制面页面；每行是一条可打开的 **Request detail**，记录既包含网关事件，也包含 **Imported usage bucket**。
+_Avoid_: Usage list, request history page, request table
+
+**Live records** (实时记录):
+**Live view** 中的「记录」视图，展示实时流中的终态用量记录；与 **Request log** 共用列语义，但只覆盖滚动窗口，不做历史区间分析。
+_Avoid_: realtime log, live request list
+
+**Cache hit rate** (缓存命中率):
+**Cached input tokens** 占 **Input tokens** 的比例；分子与分母必须来自同一批记录，任一计数缺失时该比例未知，不按 0 计入。
+_Avoid_: Cache rate, 缓存率, hit ratio
+
 **Gateway error classification** (网关错误分类):
 **Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于 **Upstream error detail**。
 _Avoid_: Upstream error, raw error
@@ -661,6 +673,10 @@ _Avoid_: Rewritten status, downstream error
 **Request detail deep link** (请求详情深链):
 `/requests?request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。
 _Avoid_: Request permalink, share link
+
+**Column preference** (列偏好):
+**Request log** 与 **Live records** 的列可见性与列顺序；保存在浏览器侧、按表独立，不写入分享链接，也不随账号同步。
+_Avoid_: Column config, table settings, 自定义列, user layout
 
 ### HUB Companion
 
