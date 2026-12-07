@@ -28,6 +28,7 @@ import {
   affinityTooltip,
   ConversationAffinitySummary,
 } from "./conversation-affinity-summary";
+import { decodePromptCacheKeySegment } from "./detail-paths";
 import { ScopedRecords } from "./scoped-records";
 import { LiveSection } from "./ui";
 import { UpstreamChip } from "./upstream-label";
@@ -81,7 +82,9 @@ export function conversationRoute(
 ): ConversationRoute {
   if (!routeIdIsValid(downstreamKeyId))
     return { key: null, unavailable: "地址里的下游 Key 标识无效或缺失。" };
-  const prompt = encodedPromptCacheKey ?? "";
+  const prompt = decodePromptCacheKeySegment(encodedPromptCacheKey);
+  if (prompt === null)
+    return { key: null, unavailable: "地址里的 prompt 缓存 Key 缺少合法的百分号编码。" };
   const normalized = normalizePromptCacheKey(prompt);
   if (normalized === null) return { key: null, unavailable: "地址里没有可用的 prompt 缓存 Key。" };
   if (normalized !== prompt)
@@ -202,14 +205,16 @@ async function listConversationRequests(
 function WorkingSetSection({
   conversation,
   conversations,
+  capped,
 }: {
   conversation: LiveConversation | null;
   conversations: LiveTopicView<LiveConversationsPayload>;
+  capped: boolean;
 }) {
   const capturedAt = conversations.payload?.captured_at ?? null;
   const badge = conversation ? (
     <StatusBadge tone="success">在工作集中</StatusBadge>
-  ) : conversations.payload ? (
+  ) : conversations.payload && !capped ? (
     <StatusBadge tone="neutral">已离开工作集</StatusBadge>
   ) : (
     <StatusBadge tone="warning">未知</StatusBadge>
@@ -263,7 +268,9 @@ function WorkingSetSection({
       ) : (
         <p className="muted">
           {conversations.payload
-            ? "该会话已离开工作集，不再展示实时卡片统计；下方的调用记录仍是历史事实。"
+            ? capped
+              ? "工作集快照只返回了前 100 个会话，无法确认该会话是否仍在工作集中；下方的调用记录仍是历史事实。"
+              : "该会话已离开工作集，不再展示实时卡片统计；下方的调用记录仍是历史事实。"
             : "工作集快照尚未到达，无法判断该会话是否仍在工作集中。"}
         </p>
       )}
@@ -382,6 +389,9 @@ function ConversationDetail({
         entry.downstream_key_id === affinityKey.downstream_key_id &&
         entry.prompt_cache_key === affinityKey.prompt_cache_key,
     ) ?? null;
+  // The working-set subscription is capped: an absent conversation means "not
+  // in the returned rows" unless the payload delivered the whole working set.
+  const capped = conversations.payload?.has_more === true;
   const loadHistory = useCallback(
     (cursor: string | null, signal: AbortSignal, limit: number) =>
       listConversationRequests(affinityKey, cursor, signal, limit),
@@ -409,7 +419,7 @@ function ConversationDetail({
           </Link>
         ))}
       </nav>
-      <WorkingSetSection conversation={live} conversations={conversations} />
+      <WorkingSetSection conversation={live} conversations={conversations} capped={capped} />
       {section === "affinity" ? (
         <LiveSection
           id="conversation-affinity"

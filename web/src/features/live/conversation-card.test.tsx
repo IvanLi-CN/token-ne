@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { createMemoryRouter, type RouteObject, RouterProvider, useParams } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveConversation } from "./contract";
+import { decodePromptCacheKeySegment } from "./detail-paths";
 import { ConversationCard } from "./panels-performance";
 
 /**
@@ -34,10 +35,15 @@ function conversation(
   };
 }
 
-/** Shows the raw route parameters so a test sees the decoded key, not a URL. */
+/**
+ * Shows the raw route parameters so a test sees the key the page would use. The
+ * route decodes the same extra layer `conversationRoute` does, because the
+ * router hands over an already once-decoded segment.
+ */
 function DetailProbe() {
   const params = useParams();
-  return <p>{`会话详情页 ${params.downstream_key_id}|${params.prompt_cache_key}`}</p>;
+  const prompt = decodePromptCacheKeySegment(params.prompt_cache_key);
+  return <p>{`会话详情页 ${params.downstream_key_id}|${prompt ?? "—"}`}</p>;
 }
 
 function mount(card: LiveConversation) {
@@ -158,8 +164,11 @@ describe("ConversationCard navigation", () => {
     const cardLink = screen.getByRole("link", { name: "打开会话 demo cache/7 详情" });
     fireEvent.click(cardLink);
     expect(await screen.findByText("会话详情页 demo-key-1|demo cache/7")).toBeTruthy();
-    // The raw key stays one encoded segment: it is never spliced into the path.
-    expect(router.state.location.pathname).toBe("/live/conversations/demo-key-1/demo%20cache%2F7");
+    // The key stays one segment, encoded twice: the router rewrites a captured
+    // `%2F` back to `/`, so one layer alone would splice the key into the path.
+    expect(router.state.location.pathname).toBe(
+      "/live/conversations/demo-key-1/demo%2520cache%252F7",
+    );
   });
 
   it("navigates on keyboard activation of the card", async () => {

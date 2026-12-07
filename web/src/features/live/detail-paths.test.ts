@@ -1,6 +1,10 @@
 import { matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
-import { conversationDetailPath, upstreamDetailPath } from "./detail-paths";
+import {
+  conversationDetailPath,
+  decodePromptCacheKeySegment,
+  upstreamDetailPath,
+} from "./detail-paths";
 
 const ROUTES = [{ path: "/live/conversations/:downstream_key_id/:prompt_cache_key" }];
 
@@ -8,7 +12,8 @@ const ROUTES = [{ path: "/live/conversations/:downstream_key_id/:prompt_cache_ke
 function roundTrip(prompt: string) {
   const href = conversationDetailPath({ downstream_key_id: "dk-1", prompt_cache_key: prompt });
   if (href === null) return null;
-  return matchRoutes(ROUTES, href)?.[0]?.params?.prompt_cache_key ?? null;
+  const param = matchRoutes(ROUTES, href)?.[0]?.params?.prompt_cache_key ?? null;
+  return decodePromptCacheKeySegment(param);
 }
 
 describe("conversation detail path", () => {
@@ -26,16 +31,20 @@ describe("conversation detail path", () => {
     }
   });
 
-  it("refuses keys whose segment cannot decode back to itself", () => {
-    // A literal %2F survives encoding but not the router's decode: the link
-    // would open a different conversation than the one it names.
-    expect(
-      conversationDetailPath({ downstream_key_id: "dk-1", prompt_cache_key: "a%2Fb" }),
-    ).toBeNull();
-    expect(
-      conversationDetailPath({ downstream_key_id: "dk-1", prompt_cache_key: "a%2fb" }),
-    ).toBeNull();
-    // The URL parser collapses these before the route ever sees them.
+  it("round-trips keys that carry the router's own escape", () => {
+    // React Router rewrites a captured `%2F` back to `/`, so the second
+    // encoding layer is what keeps these naming the conversation they came from.
+    for (const prompt of ["a%2Fb", "a%2fb", "a%2Fb/c", "100%", "%252F"]) {
+      expect(roundTrip(prompt), prompt).toBe(prompt);
+    }
+  });
+
+  it("refuses a malformed escape instead of guessing", () => {
+    expect(decodePromptCacheKeySegment("%zz")).toBeNull();
+    expect(decodePromptCacheKeySegment(null)).toBeNull();
+  });
+
+  it("refuses only the segments the URL parser collapses", () => {
     expect(conversationDetailPath({ downstream_key_id: "dk-1", prompt_cache_key: "." })).toBeNull();
     expect(
       conversationDetailPath({ downstream_key_id: "dk-1", prompt_cache_key: ".." }),

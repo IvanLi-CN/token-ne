@@ -109,10 +109,18 @@ function mockLive(handler: (spec: LiveTopicSpec) => unknown | null): MockLive {
   };
 }
 
-function conversationLive(conversations: LiveConversation[], tail: LiveRecord[] = []): MockLive {
+function conversationLive(
+  conversations: LiveConversation[],
+  tail: LiveRecord[] = [],
+  options: { hasMore?: boolean } = {},
+): MockLive {
   return mockLive((spec) => {
     if (spec.name === "live.conversations")
-      return { captured_at: new Date().toISOString(), has_more: false, conversations };
+      return {
+        captured_at: new Date().toISOString(),
+        has_more: options.hasMore ?? false,
+        conversations,
+      };
     if (spec.name === "live.records") return { records: tail, next_cursor: null };
     if (spec.name === "live.upstreams")
       return {
@@ -376,6 +384,22 @@ describe("conversation detail page", () => {
     expect(screen.queryByText("首末调用")).toBeNull();
   });
 
+  it("reports the working set as unknown when its snapshot is capped", async () => {
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 0,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [], next_cursor: null }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([], [], { hasMore: true }));
+    expect((await screen.findAllByText("未知")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("已离开工作集")).toBeNull();
+  });
+
   it("keeps the raw prompt cache key out of everything but the addressed path", async () => {
     const promptCacheKey = "demo cache/9";
     const encoded = encodeURIComponent(promptCacheKey);
@@ -411,6 +435,11 @@ describe("conversation detail page", () => {
         expect(value).not.toContain(promptCacheKey);
       }
     }
+    // The tail filters server-side by downstream key: the raw prompt cache key
+    // never reaches a subscription parameter (REQ-LIVE-027).
+    const topics = live.calls.at(-1)?.topics ?? [];
+    expect(topics.length).toBeGreaterThan(0);
+    for (const spec of topics) expect(JSON.stringify(spec)).not.toContain(promptCacheKey);
     expect(calls.filter((call) => call.includes(promptCacheKey)).length).toBe(0);
   });
 
