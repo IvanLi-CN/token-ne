@@ -151,3 +151,97 @@ func TestUsageRequestsMultiValueFiltersIntegration(t *testing.T) {
 		t.Fatalf("empty filters = %d rows", len(rows))
 	}
 }
+
+// The record tables read per-row token dimensions and error attribution from
+// the list payload, and the cache rate divides two identically filtered totals.
+func TestUsageRequestsCarryTokenDimensionsAndPairedTotalsIntegration(t *testing.T) {
+	ctx, s := priceTestStore(t)
+	suffix := uuid.NewString()[:8]
+	instance, version := registerUsageSource(t, ctx, s, suffix)
+	cleanPriceState(t, ctx, s, []string{}, nil, instance, version)
+
+	// Instant of its own: the sibling overview test seeds this same future offset.
+	now := time.Now().UTC().Add(6 * time.Hour)
+	model := "usage-dimensions-" + suffix
+	gateway := testEvent(instance, version, model, nil, 100, 40, 60)
+	gateway.OccurredAt = now.Add(-time.Minute)
+	gateway.Outcome = "upstream_error"
+	gateway.ErrorClass = ptr("upstream_stream_error")
+	gateway.ErrorCode = ptr("conversion_failed")
+	gateway.CacheWriteTokens = int64p(15)
+	gateway.ReasoningTokens = int64p(5)
+	ingestOne(t, ctx, s, instance, gateway)
+
+	// Imported history keeps every unknown dimension null. The two rows split
+	// the unknown sides so neither can join the paired cache rate.
+	importedInput, importedCached := "imported-input-"+suffix, "imported-cached-"+suffix
+	if _, err := s.Pool.Exec(ctx, `
+insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,requested_model,outcome,source,request_count,input_tokens)
+values($1,$2,$3,$4,$5,$6,'success',$7,1,1000)`,
+		uuid.NewString(), importedInput, now.Add(-30*time.Second), version, instance, model, "imported-"+suffix); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `
+insert into usage_events(event_id,request_id,occurred_at,core_version,core_instance,requested_model,outcome,source,request_count,cached_input_tokens)
+values($1,$2,$3,$4,$5,$6,'success',$7,1,200)`,
+		uuid.NewString(), importedCached, now.Add(-20*time.Second), version, instance, model, "imported-"+suffix); err != nil {
+		t.Fatal(err)
+	}
+
+	window := UsageRange{From: now.Add(-2 * time.Minute), To: now.Add(time.Minute)}
+	rows, err := s.UsageRequests(ctx, RequestFilter{UsageRange: window, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byRequest := map[string]RequestSummary{}
+	for _, row := range rows {
+		byRequest[row.RequestID] = row
+	}
+	got, ok := byRequest[gateway.RequestID]
+	if !ok {
+		t.Fatalf("gateway row missing: %+v", rows)
+	}
+	if got.InputTokens == nil || *got.InputTokens != 100 || got.CachedInputTokens == nil || *got.CachedInputTokens != 40 ||
+		got.CacheWriteTokens == nil || *got.CacheWriteTokens != 15 || got.OutputTokens == nil || *got.OutputTokens != 60 ||
+		got.ReasoningTokens == nil || *got.ReasoningTokens != 5 {
+		t.Fatalf("gateway dimensions = %+v", got)
+	}
+	if got.ErrorClass == nil || *got.ErrorClass != "upstream_stream_error" || got.ErrorCode == nil || *got.ErrorCode != "conversion_failed" {
+		t.Fatalf("gateway attribution = %+v", got)
+	}
+	// Imported history records one side of a counter pair without the other;
+	// every dimension the row never observed stays null instead of zero.
+	for _, tc := range []struct {
+		id     string
+		input  *int64
+		cached *int64
+	}{
+		{importedInput, int64p(1000), nil},
+		{importedCached, nil, int64p(200)},
+	} {
+		row, ok := byRequest[tc.id]
+		if !ok {
+			t.Fatalf("imported row %s missing: %+v", tc.id, rows)
+		}
+		if row.InputTokens == nil != (tc.input == nil) || row.InputTokens != nil && *row.InputTokens != *tc.input {
+			t.Fatalf("imported row %s input = %v, want %v", tc.id, row.InputTokens, tc.input)
+		}
+		if row.CachedInputTokens == nil != (tc.cached == nil) || row.CachedInputTokens != nil && *row.CachedInputTokens != *tc.cached {
+			t.Fatalf("imported row %s cached = %v, want %v", tc.id, row.CachedInputTokens, tc.cached)
+		}
+		if row.CacheWriteTokens != nil || row.OutputTokens != nil || row.ReasoningTokens != nil || row.ErrorClass != nil || row.ErrorCode != nil {
+			t.Fatalf("imported row %s must keep unobserved dimensions null: %+v", tc.id, row)
+		}
+	}
+
+	overview, err := s.UsageOverview(ctx, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.InputTokens != 1100 || overview.CachedInputTokens != 240 {
+		t.Fatalf("unpaired totals changed: input %d cached %d", overview.InputTokens, overview.CachedInputTokens)
+	}
+	if overview.InputTokensPaired != 100 || overview.CachedInputTokensPaired != 40 {
+		t.Fatalf("paired totals = input %d cached %d", overview.InputTokensPaired, overview.CachedInputTokensPaired)
+	}
+}

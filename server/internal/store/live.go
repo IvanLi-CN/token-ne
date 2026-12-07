@@ -73,14 +73,7 @@ func (s *Store) ServingCoresDeclare(ctx context.Context, feature string) (bool, 
 // inventing a parallel shape.
 type LiveEvent struct {
 	RequestSummary
-	ErrorClass          *string
-	ErrorCode           *string
 	StatusRewrittenFrom *int
-	InputTokens         *int64
-	CachedInputTokens   *int64
-	CacheWriteTokens    *int64
-	OutputTokens        *int64
-	ReasoningTokens     *int64
 }
 
 // LiveEvents returns the bounded terminal window that feeds conversations,
@@ -91,8 +84,7 @@ func (s *Store) LiveEvents(ctx context.Context, from, to time.Time, limit int) (
 		return nil, errors.New("live event limit must be between 1 and 5000")
 	}
 	rows, err := s.Pool.Query(ctx, `select `+requestColumns+`,
- u.error_class,u.error_code,u.status_rewritten_from,u.input_tokens,u.cached_input_tokens,
- u.cache_write_tokens,u.output_tokens,u.reasoning_tokens
+ u.status_rewritten_from
  `+requestFrom+` where occurred_at >= $1 and occurred_at < $2
  order by occurred_at desc,event_id desc limit $3`, from, to, limit)
 	if err != nil {
@@ -100,9 +92,7 @@ func (s *Store) LiveEvents(ctx context.Context, from, to time.Time, limit int) (
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LiveEvent, error) {
 		var v LiveEvent
-		err := row.Scan(append(v.fields(),
-			&v.ErrorClass, &v.ErrorCode, &v.StatusRewrittenFrom, &v.InputTokens, &v.CachedInputTokens,
-			&v.CacheWriteTokens, &v.OutputTokens, &v.ReasoningTokens)...)
+		err := row.Scan(append(v.fields(), &v.StatusRewrittenFrom)...)
 		v.OccurredAt = v.OccurredAt.UTC()
 		return v, err
 	})

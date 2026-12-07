@@ -48,15 +48,19 @@ type UsageTotals struct {
 	// CachedInputTokensPaired restricts the cached counter to rows that also
 	// recorded input_tokens, so a cache rate divides two identical row sets.
 	CachedInputTokensPaired int64 `json:"cached_input_tokens_paired"`
-	CacheWriteTokens        int64 `json:"cache_write_tokens"`
-	AudioInputTokens        int64 `json:"audio_input_tokens"`
-	OutputTokens            int64 `json:"output_tokens"`
-	TextOutputTokens        int64 `json:"text_output_tokens"`
-	ReasoningTokens         int64 `json:"reasoning_tokens"`
-	AudioOutputTokens       int64 `json:"audio_output_tokens"`
-	ImageInputTokens        int64 `json:"image_input_tokens"`
-	CachedImageInputTokens  int64 `json:"cached_image_input_tokens"`
-	ImageOutputTokens       int64 `json:"image_output_tokens"`
+	// InputTokensPaired is the matching denominator: it restricts the input
+	// total to rows that also recorded cached_input_tokens, so the rate divides
+	// two identical row sets instead of one known side by one unknown side.
+	InputTokensPaired      int64 `json:"input_tokens_paired"`
+	CacheWriteTokens       int64 `json:"cache_write_tokens"`
+	AudioInputTokens       int64 `json:"audio_input_tokens"`
+	OutputTokens           int64 `json:"output_tokens"`
+	TextOutputTokens       int64 `json:"text_output_tokens"`
+	ReasoningTokens        int64 `json:"reasoning_tokens"`
+	AudioOutputTokens      int64 `json:"audio_output_tokens"`
+	ImageInputTokens       int64 `json:"image_input_tokens"`
+	CachedImageInputTokens int64 `json:"cached_image_input_tokens"`
+	ImageOutputTokens      int64 `json:"image_output_tokens"`
 }
 
 type UsageOverview struct {
@@ -152,10 +156,20 @@ type RequestSummary struct {
 	// RequestCount is 1 for gateway events and N for an imported hourly rollup
 	// bucket; it is the source of the request totals.
 	RequestCount int64 `json:"request_count"`
-	// TotalTokens and CostUSD are the row's totals. The token dimensions stay on
-	// RequestDetail; the request list and the live trend need only these two.
+	// TotalTokens and CostUSD are the row's totals.
 	TotalTokens *int64   `json:"total_tokens"`
 	CostUSD     *float64 `json:"cost_usd"`
+	// The per-row token dimensions and the error attribution ride on the list
+	// payload so the record tables can show a cache rate and an error class
+	// without a detail fetch. Every field is nullable: imported history and old
+	// cores recorded nothing, and unknown stays unknown instead of becoming zero.
+	InputTokens       *int64  `json:"input_tokens"`
+	CachedInputTokens *int64  `json:"cached_input_tokens"`
+	CacheWriteTokens  *int64  `json:"cache_write_tokens"`
+	OutputTokens      *int64  `json:"output_tokens"`
+	ReasoningTokens   *int64  `json:"reasoning_tokens"`
+	ErrorClass        *string `json:"error_class"`
+	ErrorCode         *string `json:"error_code"`
 	// Transport compression facts of the terminal attempt. Every field is
 	// nullable: imported history and phase-one cores have no observation.
 	RequestBytesDownstream            *int64  `json:"request_bytes_downstream"`
@@ -177,26 +191,19 @@ type RequestSummary struct {
 
 type RequestDetail struct {
 	RequestSummary
-	ErrorClass           *string `json:"error_class"`
-	ErrorCode            *string `json:"error_code"`
 	ErrorMessage         *string `json:"error_message"`
 	UpstreamErrorCode    *string `json:"upstream_error_code"`
 	UpstreamErrorType    *string `json:"upstream_error_type"`
 	UpstreamErrorMessage *string `json:"upstream_error_message"`
-	InputTokens          *int64  `json:"input_tokens"`
 	// TextInputTokens/TextOutputTokens are the tokens billed at the text rates;
 	// the detail counters include the cached, audio, image and reasoning parts.
 	TextInputTokens        *int64 `json:"text_input_tokens"`
 	TextOutputTokens       *int64 `json:"text_output_tokens"`
-	CachedInputTokens      *int64 `json:"cached_input_tokens"`
-	CacheWriteTokens       *int64 `json:"cache_write_tokens"`
 	AudioInputTokens       *int64 `json:"audio_input_tokens"`
 	AudioOutputTokens      *int64 `json:"audio_output_tokens"`
 	ImageInputTokens       *int64 `json:"image_input_tokens"`
 	CachedImageInputTokens *int64 `json:"cached_image_input_tokens"`
 	ImageOutputTokens      *int64 `json:"image_output_tokens"`
-	OutputTokens           *int64 `json:"output_tokens"`
-	ReasoningTokens        *int64 `json:"reasoning_tokens"`
 	AttemptTTFB            *int   `json:"attempt_ttfb_ms"`
 	AttemptDuration        *int   `json:"attempt_duration_ms"`
 	// Deprecated v1 aliases, always equal to the attempt_* fields.
@@ -248,11 +255,15 @@ const usageTotals = `coalesce(sum(request_count),0),
  coalesce(sum(failure_count),0),
  coalesce(sum(input_tokens),0),
  coalesce(sum(text_input_tokens),0),
- -- The cache rate needs both sides over the same rows. Imported history that
- -- predates the dimension columns records a cached counter with no input total,
- -- so a plain sum(cached) over every row would sit above sum(input) and yield a
- -- rate above 100%. This sum covers only rows that also recorded the input.
+ -- The cache rate needs numerator and denominator over the same rows: rows
+ -- where BOTH counters are known. Imported history that predates the
+ -- dimension columns records one side without the other, so a plain
+ -- sum(cached) over every row would sit above sum(input) and yield a rate
+ -- above 100%. These two sums therefore take the same filter.
+ -- above 100%. Each sum therefore ignores the rows whose own column is null,
+ -- which leaves exactly the both-known intersection in both aggregates.
  coalesce(sum(cached_input_tokens) filter (where input_tokens is not null),0),
+ coalesce(sum(input_tokens) filter (where cached_input_tokens is not null),0),
  coalesce(sum(cached_input_tokens),0),
  coalesce(sum(cache_write_tokens),0),
  coalesce(sum(audio_input_tokens),0),
@@ -267,7 +278,7 @@ const usageTotals = `coalesce(sum(request_count),0),
 // fields lists the scan targets matching usageTotals column by column.
 func (t *UsageTotals) fields() []any {
 	return []any{&t.Requests, &t.TotalTokens, &t.CostUSD, &t.CostKnownRequests, &t.SuccessRequests,
-		&t.FailureRequests, &t.InputTokens, &t.TextInputTokens, &t.CachedInputTokensPaired, &t.CachedInputTokens,
+		&t.FailureRequests, &t.InputTokens, &t.TextInputTokens, &t.CachedInputTokensPaired, &t.InputTokensPaired, &t.CachedInputTokens,
 		&t.CacheWriteTokens, &t.AudioInputTokens,
 		&t.OutputTokens, &t.TextOutputTokens, &t.ReasoningTokens, &t.AudioOutputTokens,
 		&t.ImageInputTokens, &t.CachedImageInputTokens, &t.ImageOutputTokens}
@@ -498,7 +509,8 @@ coalesce(u.request_bytes_downstream,u.request_bytes),u.request_bytes_decoded,u.r
 u.request_content_encoding_downstream,u.request_content_encoding_upstream,
 u.request_compression_algorithm,u.request_compression_mode,u.request_compression_level,u.request_body_rewritten,
 u.response_bytes_upstream,u.response_bytes_decoded,coalesce(u.response_bytes_downstream,u.response_bytes),
-u.response_content_encoding_upstream,u.response_content_encoding_downstream,u.response_compression_mode,u.request_count`
+u.response_content_encoding_upstream,u.response_content_encoding_downstream,u.response_compression_mode,u.request_count,
+u.input_tokens,u.cached_input_tokens,u.cache_write_tokens,u.output_tokens,u.reasoning_tokens,u.error_class,u.error_code`
 
 // requestFrom carries the catalogue joins every request query needs for the
 // trailing `up.name` and `k.name` columns in requestColumns.
@@ -514,7 +526,8 @@ func (v *RequestSummary) fields() []any {
 		&v.RequestContentEncodingDownstream, &v.RequestContentEncodingUpstream,
 		&v.RequestCompressionAlgorithm, &v.RequestCompressionMode, &v.RequestCompressionLevel, &v.RequestBodyRewritten,
 		&v.ResponseBytesUpstream, &v.ResponseBytesDecoded, &v.ResponseBytesDownstream,
-		&v.ResponseContentEncodingUpstream, &v.ResponseContentEncodingDownstream, &v.ResponseCompressionMode, &v.RequestCount}
+		&v.ResponseContentEncodingUpstream, &v.ResponseContentEncodingDownstream, &v.ResponseCompressionMode, &v.RequestCount,
+		&v.InputTokens, &v.CachedInputTokens, &v.CacheWriteTokens, &v.OutputTokens, &v.ReasoningTokens, &v.ErrorClass, &v.ErrorCode}
 }
 
 func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSummary, error) {
@@ -552,20 +565,20 @@ func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, err
 	var base cost.Prices
 	var rawTiers []byte
 	var revisionUsable bool
-	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,upstream_error_code,upstream_error_type,upstream_error_message,text_input_tokens,text_output_tokens,input_tokens,cached_input_tokens,
- cache_write_tokens,audio_input_tokens,audio_output_tokens,
+	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_message,upstream_error_code,upstream_error_type,upstream_error_message,text_input_tokens,text_output_tokens,
+ audio_input_tokens,audio_output_tokens,
  image_input_tokens,cached_image_input_tokens,image_output_tokens,
- output_tokens,reasoning_tokens,attempt_ttfb_ms,attempt_duration_ms,
+ attempt_ttfb_ms,attempt_duration_ms,
 request_bytes,response_bytes,status_rewritten_from,rewritten_code,reasoning_effort,
 pr.input_usd_per_mtok::text,pr.cached_input_usd_per_mtok::text,pr.output_usd_per_mtok::text,
 pr.cache_write_usd_per_mtok::text,pr.audio_input_usd_per_mtok::text,pr.audio_output_usd_per_mtok::text,
 pr.reasoning_usd_per_mtok::text,pr.image_input_usd_per_mtok::text,
 pr.cached_image_input_usd_per_mtok::text,pr.image_output_usd_per_mtok::text,
  pr.tiers,u.price_revision_id is not null `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
- order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.UpstreamErrorCode, &v.UpstreamErrorType, &v.UpstreamErrorMessage, &v.TextInputTokens, &v.TextOutputTokens, &v.InputTokens, &v.CachedInputTokens,
-		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens,
+ order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorMessage, &v.UpstreamErrorCode, &v.UpstreamErrorType, &v.UpstreamErrorMessage, &v.TextInputTokens, &v.TextOutputTokens,
+		&v.AudioInputTokens, &v.AudioOutputTokens,
 		&v.ImageInputTokens, &v.CachedImageInputTokens, &v.ImageOutputTokens,
-		&v.OutputTokens, &v.ReasoningTokens, &v.AttemptTTFB, &v.AttemptDuration,
+		&v.AttemptTTFB, &v.AttemptDuration,
 		&v.RequestBytes, &v.ResponseBytes, &v.StatusRewrittenFrom, &v.RewrittenCode, &v.ReasoningEffort,
 		&base.Input, &base.Cached, &base.Output, &base.CacheWrite, &base.AudioIn, &base.AudioOut,
 		&base.Reasoning, &base.ImageIn, &base.CachedImageIn, &base.ImageOut,
