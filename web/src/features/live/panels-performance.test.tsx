@@ -267,3 +267,27 @@ describe("upstream grid windowing", () => {
     for (const item of mounted) expect(item.getAttribute("aria-setsize")).toBe("60");
   });
 });
+
+describe("working-set truncation", () => {
+  it("renders 未知 while the read of the window was cut", async () => {
+    // A truncated read means the counters cover part of the window: they are
+    // unknown, not a smaller true number (REQ-LIVE-025, REQ-LIVE-026).
+    window.history.replaceState(null, "", "/live?work_set=upstreams");
+    renderWorkSet(
+      mockLive({
+        "live.conversations": {
+          conversations: [conversation()],
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": {
+          upstreams: [upstream({ affinity_conversations: 3 })],
+          captured_at: TICK,
+          working_set_truncated: true,
+        },
+      }),
+    );
+    expect(await screen.findByRole("list", { name: "上游" })).toBeTruthy();
+    expect(affinityFact()).toBe("亲和对话未知");
+  });
+});

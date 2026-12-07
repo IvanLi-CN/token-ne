@@ -112,13 +112,14 @@ function mockLive(handler: (spec: LiveTopicSpec) => unknown | null): MockLive {
 function conversationLive(
   conversations: LiveConversation[],
   tail: LiveRecord[] = [],
-  options: { hasMore?: boolean } = {},
+  options: { hasMore?: boolean; workingSetTruncated?: boolean } = {},
 ): MockLive {
   return mockLive((spec) => {
     if (spec.name === "live.conversations")
       return {
         captured_at: new Date().toISOString(),
         has_more: options.hasMore ?? false,
+        working_set_truncated: options.workingSetTruncated ?? false,
         conversations,
       };
     if (spec.name === "live.records") return { records: tail, next_cursor: null };
@@ -496,6 +497,22 @@ describe("conversation detail page", () => {
       history: () => Response.json({ records: [], next_cursor: null }),
     });
     renderConversation(CONVERSATION_PATH, conversationLive([], [], { hasMore: true }));
+    expect((await screen.findAllByText("未知")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("已离开工作集")).toBeNull();
+  });
+
+  it("reports the working set as unknown when the tick read was cut", async () => {
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 0,
+          fallback: null,
+          bindings: [],
+        }),
+      history: () => Response.json({ records: [], next_cursor: null }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([], [], { workingSetTruncated: true }));
     expect((await screen.findAllByText("未知")).length).toBeGreaterThan(0);
     expect(screen.queryByText("已离开工作集")).toBeNull();
   });

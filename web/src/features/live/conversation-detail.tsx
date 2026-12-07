@@ -244,7 +244,7 @@ function WorkingSetSection({
         <p className="muted">
           {conversations.payload
             ? capped
-              ? "工作集快照只返回了前 100 个会话，无法确认该会话是否仍在工作集中；下方的调用记录仍是历史事实。"
+              ? "工作集快照未能完整覆盖该会话（超出列表上限或读取被截断），无法确认它是否仍在工作集中；下方的调用记录仍是历史事实。"
               : "该会话已离开工作集，不再展示实时卡片统计；下方的调用记录仍是历史事实。"
             : "工作集快照尚未到达，无法判断该会话是否仍在工作集中。"}
         </p>
@@ -364,9 +364,14 @@ function ConversationDetail({
         entry.downstream_key_id === affinityKey.downstream_key_id &&
         entry.prompt_cache_key === affinityKey.prompt_cache_key,
     ) ?? null;
-  // The working-set subscription is capped: an absent conversation means "not
-  // in the returned rows" unless the payload delivered the whole working set.
-  const capped = conversations.payload?.has_more === true;
+
+  // The membership is unsettled when the subscription is capped or when the
+  // tick's own read was cut: an absent conversation then means "not in the rows
+  // we saw", not "it left the working set".
+  const capped =
+    conversations.payload?.has_more === true ||
+    conversations.payload?.working_set_truncated === true;
+
   const loadHistory = useCallback(
     (cursor: string | null, signal: AbortSignal, limit: number) =>
       listConversationRequests(affinityKey, cursor, signal, limit),

@@ -493,7 +493,9 @@ export function WorkingSetSection({
   const conversationsTick = conversations.payload?.captured_at ?? null;
   const upstreamsTick = liveUpstreams.payload?.captured_at ?? null;
   const affinityAligned = conversationsTick !== null && conversationsTick === upstreamsTick;
-
+  // A cut working set makes the counters describe part of the window: they are
+  // unknown, not a smaller true number (REQ-LIVE-025, REQ-LIVE-026).
+  const countsSettled = affinityAligned && liveUpstreams.payload?.working_set_truncated !== true;
   // REQ-LIVE-030: the upstream grid mounts only the rows in view. The host is
   // measured like the conversation list, so the 1/2/3/4-card contract holds.
   const upstreams = liveUpstreams.payload?.upstreams ?? [];
@@ -588,7 +590,7 @@ export function WorkingSetSection({
                 在 Upstreams 中创建上游后，这里会显示启用状态、代理运行态与最近流量。
               </EmptyState>
             ) : (
-              <UpstreamGrid upstreams={upstreams} affinityAligned={affinityAligned} />
+              <UpstreamGrid upstreams={upstreams} countsSettled={countsSettled} />
             )}
           </TopicGate>
         )}
@@ -603,10 +605,10 @@ export function WorkingSetSection({
  */
 function UpstreamGrid({
   upstreams,
-  affinityAligned,
+  countsSettled,
 }: {
   upstreams: LiveUpstreamCard[];
-  affinityAligned: boolean;
+  countsSettled: boolean;
 }) {
   const navigate = useNavigate();
   const upstreamGrid = useUpstreamGrid(upstreams);
@@ -687,7 +689,7 @@ function UpstreamGrid({
                                 unavailable, and a counter from another hub tick
                                 must not sit beside this page's cards: neither is
                                 a real zero (REQ-LIVE-025, REQ-LIVE-026). */}
-                        {upstream.affinity_conversations == null || !affinityAligned ? (
+                        {upstream.affinity_conversations == null || !countsSettled ? (
                           "未知"
                         ) : (
                           <Tooltip

@@ -177,6 +177,8 @@ export interface LiveConversationsPayload {
   has_more: boolean;
   /** Hub tick that produced every affinity summary in this frame. */
   captured_at?: string | null;
+  /** The tick's five-minute read was cut: the list holds part of the window. */
+  working_set_truncated?: boolean;
 }
 
 export interface ConversationAffinitySwitch {
@@ -341,6 +343,8 @@ export interface LiveUpstreamAffinityTarget {
 export interface LiveUpstreamsPayload {
   upstreams: LiveUpstreamCard[];
   captured_at?: string | null;
+  /** The tick's five-minute read was cut, so the counters cover part of it. */
+  working_set_truncated?: boolean;
 }
 
 /** Latency block of one upstream-detail row; every value may be unknown. */
@@ -395,6 +399,8 @@ export interface LiveUpstreamDetailPayload {
   next_cursor?: string | null;
   has_more?: boolean;
   truncated?: number;
+  /** The tick's five-minute read was cut, so the membership is partial. */
+  working_set_truncated?: boolean;
   conversations?: UpstreamDetailConversation[];
   models?: UpstreamDetailModel[];
   metrics?: UpstreamDetailMetrics[];
