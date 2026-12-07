@@ -78,6 +78,7 @@ alter table price_timelines alter column ledger_id set not null;
 
 -- The compatibility cache keeps its model and upstream keys but no longer
 -- chains into the model-keyed revision identity.
+-- +goose StatementBegin
 do $$
 declare c text;
 begin
@@ -89,6 +90,7 @@ begin
     execute format('alter table model_prices drop constraint %I', c);
   end loop;
 end $$;
+-- +goose StatementEnd
 
 -- The models compatibility FK is one of the objects that depend on the
 -- model-keyed revision identity, so it must go first.
