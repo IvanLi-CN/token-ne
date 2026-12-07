@@ -416,7 +416,7 @@ func TestUpstreamRevisionHTTP(t *testing.T) {
 	if upstream.CapabilitiesRevision == nil || *upstream.CapabilitiesRevision != 2 {
 		t.Fatalf("revision after import = %v", upstream.CapabilitiesRevision)
 	}
-	base := `{"name":"p4-http-caps-` + suffix + `","kind":"api_key","base_url":"` + server.URL + `","auth_style":"bearer","api_key":null,"enabled":true,"models":[{"upstream_model_id":"caps-raw","model_id":"` + target + `","enabled":true}]`
+	base := `{"name":"p4-http-caps-` + suffix + `","kind":"api_key","base_url":"` + server.URL + `","auth_style":"bearer","api_key":null,"enabled":true,"image_max_attempts":1,"models":[{"upstream_model_id":"caps-raw","model_id":"` + target + `","enabled":true}]`
 	w = request(env.router, env.cfg, env.cookie, "PUT", "/api/upstreams/"+upstreamID, base+`}`)
 	if w.Code != 422 {
 		t.Fatalf("missing revision: %d %s", w.Code, w.Body.String())
@@ -489,7 +489,7 @@ func TestUpstreamAlwaysReturnsCapabilitiesRevisionHTTP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "capabilities_revision") {
 		t.Fatalf("list without revision: %d %s", w.Code, w.Body.String())
 	}
-	body := `{"name":"p4-http-caps-` + uuid.NewString()[:8] + `","kind":"api_key","base_url":"` + server.URL + `","auth_style":"bearer","api_key":null,"enabled":true,"models":[]}`
+	body := `{"name":"p4-http-caps-` + uuid.NewString()[:8] + `","kind":"api_key","base_url":"` + server.URL + `","auth_style":"bearer","api_key":null,"enabled":true,"image_max_attempts":1,"models":[]}`
 	w = request(env.router, env.cfg, env.cookie, "PUT", "/api/upstreams/"+upstreamID, body)
 	if w.Code != 422 || !strings.Contains(w.Body.String(), "capabilities_revision") {
 		t.Fatalf("update without revision: %d %s", w.Code, w.Body.String())

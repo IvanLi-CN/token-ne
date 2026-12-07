@@ -45,7 +45,7 @@ func TestBoundUpstreamsRouteThroughTheirProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	up := store.Upstream{ID: uuid.NewString(), Name: "bound-upstream", Kind: "api_key", BaseURL: "http://" + target.Host,
-		AuthStyle: "bearer", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000,
+		AuthStyle: "bearer", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000, ImageMaxAttempts: 1,
 		Ciphertext: key, Nonce: nonce, EgressProxyID: &profileID}
 	repo.upstreams[up.ID] = up
 
@@ -109,7 +109,7 @@ func TestUpstreamTestUsesTheBoundProfile(t *testing.T) {
 		Server: "proxy.example.test", Port: 1080, Enabled: true, Effective: true, RuntimeState: "ready", InboundPort: recorder.port}
 	key, nonce, _ := auth.Encrypt(make([]byte, 32), "upstream-key")
 	up := store.Upstream{ID: uuid.NewString(), Name: "bound", Kind: "api_key", BaseURL: "http://" + target.Host,
-		AuthStyle: "bearer", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000,
+		AuthStyle: "bearer", Enabled: true, Connect: 5000, FirstByte: 5000, Idle: 5000, ImageMaxAttempts: 1,
 		Ciphertext: key, Nonce: nonce, EgressProxyID: &profileID}
 	repo.upstreams[up.ID] = up
 

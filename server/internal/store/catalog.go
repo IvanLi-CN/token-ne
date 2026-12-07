@@ -581,6 +581,11 @@ func (s *Store) SaveUpstreamPhaseTwoWithPort(ctx context.Context, u Upstream, ex
 }
 
 func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected int64, ports *PortRange, a Audit) (Upstream, int64, error) {
+	// The column is not-null with a floor of 1; an unset budget means the
+	// contract default, exactly as on create.
+	if u.ImageMaxAttempts == 0 {
+		u.ImageMaxAttempts = 1
+	}
 	models := u.Models
 	var revision int64
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
@@ -614,8 +619,8 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 				}
 			}
 		}
-		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,api_key_ciphertext=$11,api_key_nonce=$12,egress_proxy_id=$13,request_compression_algorithm=$14,wire_protocol=$15,capabilities_revision=capabilities_revision+1,updated_at=now() where id=$1"
-		if _, err := tx.Exec(ctx, q, u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.Ciphertext, u.Nonce, u.EgressProxyID,
+		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,image_max_attempts=$11,api_key_ciphertext=$12,api_key_nonce=$13,egress_proxy_id=$14,request_compression_algorithm=$15,wire_protocol=$16,capabilities_revision=capabilities_revision+1,updated_at=now() where id=$1"
+		if _, err := tx.Exec(ctx, q, u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.ImageMaxAttempts, u.Ciphertext, u.Nonce, u.EgressProxyID,
 			u.RequestCompressionAlgorithm, u.WireProtocol); err != nil {
 			return normalize(err)
 		}

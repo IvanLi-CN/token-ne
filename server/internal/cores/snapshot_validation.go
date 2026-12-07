@@ -61,6 +61,7 @@ var upstreamFieldSet = map[string]bool{
 	"connect_timeout_ms": true, "first_byte_timeout_ms": true, "idle_timeout_ms": true, "egress_proxy_id": true,
 	"request_compression_algorithm": true,
 	"wire_protocol":                 true,
+	"image_max_attempts":            true,
 }
 
 type snapshotRoute struct {
@@ -140,6 +141,9 @@ func ValidateSnapshot(body []byte) error {
 		return err
 	}
 	if err := validateProtocols(envelope); err != nil {
+		return err
+	}
+	if err := validateImageAttemptBudget(envelope); err != nil {
 		return err
 	}
 	if err := validatePolicyRules(policies, upstreams); err != nil {
@@ -400,6 +404,30 @@ func validateProtocols(envelope snapshotEnvelope) error {
 	return nil
 }
 
+// validateImageAttemptBudget mirrors the core's rule for the per-upstream image
+// attempt budget: the value is an integer inside the contract range, and a
+// value above 1 requires features.image_attempt_budget in the same body. A core
+// that ignored the field would retry image endpoints once while the
+// administrator believes a larger budget is in force.
+func validateImageAttemptBudget(envelope snapshotEnvelope) error {
+	active, _ := featureTrue(envelope.Features, FeatureImageAttemptBudget)
+	for i, item := range envelope.Upstreams {
+		raw, ok := item["image_max_attempts"]
+		if !ok {
+			continue
+		}
+		path := fmt.Sprintf("upstreams[%d].image_max_attempts", i)
+		var attempts int
+		if explicitNullJSON(raw) || json.Unmarshal(raw, &attempts) != nil || attempts < 1 || attempts > 10 {
+			return snapshotReject(path, "must be an integer between 1 and 10")
+		}
+		if attempts > 1 && !active {
+			return snapshotReject(path, "feature must be true when an upstream allows more than one image attempt")
+		}
+	}
+	return nil
+}
+
 // validateEgress mirrors the core's egress rules so the publisher never sends a
 // snapshot the target core answers with 422. Paths are the ones the contract
 // names: egress_proxies[<i>].<field> for a bad entry, egress_proxies for a
@@ -627,6 +655,9 @@ func validateSchemaOneEnvelope(envelope snapshotEnvelope) error {
 		upstreams[u.ID] = true
 	}
 	if err := validateSnapshotCompression(envelope); err != nil {
+		return err
+	}
+	if err := validateImageAttemptBudget(envelope); err != nil {
 		return err
 	}
 	return nil

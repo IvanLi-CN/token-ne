@@ -52,9 +52,11 @@ type coreFeatureRepository interface {
 }
 
 // requireCoreFeature writes the 409 the contract names and reports whether the
-// caller may continue. A repository without the surface is a server capability
-// gap, never a silent admission.
-func (a *API) requireCoreFeature(w http.ResponseWriter, r *http.Request, feature string) bool {
+// caller may continue. field is the request field whose value needs the
+// capability, so the details point at the value the administrator must change.
+// A repository without the surface is a server capability gap, never a silent
+// admission.
+func (a *API) requireCoreFeature(w http.ResponseWriter, r *http.Request, feature, field string) bool {
 	repo, ok := a.repo.(coreFeatureRepository)
 	if !ok {
 		fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
@@ -67,7 +69,7 @@ func (a *API) requireCoreFeature(w http.ResponseWriter, r *http.Request, feature
 	}
 	if !declared {
 		fail(w, r, 409, "core_feature_unavailable", "a serving core does not support this feature",
-			detail("wire_protocol", "every serving core must declare "+feature))
+			detail(field, "every serving core must declare "+feature))
 		return false
 	}
 	return true
@@ -386,7 +388,7 @@ func (a *API) fetchModelsFromInput(w http.ResponseWriter, r *http.Request) {
 	// with keep the fetch bounded.
 	u := store.Upstream{
 		Name: "fetch", Kind: "api_key", BaseURL: body.BaseURL, AuthStyle: body.AuthStyle,
-		Connect: 10000, FirstByte: 90000, Idle: 300000,
+		Connect: 10000, FirstByte: 90000, Idle: 300000, ImageMaxAttempts: 1,
 	}
 	key := ""
 	if body.APIKey != nil {

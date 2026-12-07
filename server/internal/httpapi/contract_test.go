@@ -468,7 +468,7 @@ func TestAdminOpenAPIContracts(t *testing.T) {
 	}
 	run("GET", "/api/upstreams", "/api/upstreams", "", 200)
 	run("GET", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", "", 200)
-	run("PUT", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":1}`, 200)
+	run("PUT", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":1,"image_max_attempts":1}`, 200)
 	if len(f.upstreams[u.ID].Models) != 0 {
 		t.Fatal("capabilities not replaced")
 	}
@@ -552,7 +552,7 @@ func TestUpstreamProbe(t *testing.T) {
 	h, f, cfg, cookie := testAPI(t)
 	cipher, nonce, _ := auth.Encrypt(cfg.MasterKey, "probe-secret")
 	id := uuid.NewString()
-	f.upstreams[id] = store.Upstream{ID: id, Name: "probe", Kind: "api_key", BaseURL: up.URL + "/step_plan/v1", AuthStyle: "bearer", Connect: 1000, FirstByte: 1000, Idle: 1000, Models: []store.Capability{}, Ciphertext: cipher, Nonce: nonce}
+	f.upstreams[id] = store.Upstream{ID: id, Name: "probe", Kind: "api_key", BaseURL: up.URL + "/step_plan/v1", AuthStyle: "bearer", Connect: 1000, FirstByte: 1000, Idle: 1000, ImageMaxAttempts: 1, Models: []store.Capability{}, Ciphertext: cipher, Nonce: nonce}
 	w := request(h, cfg, cookie, "POST", "/api/upstreams/"+id+"/test", "")
 	if w.Code != 200 || seen != 1 {
 		t.Fatalf("probe %d %s requests=%d", w.Code, w.Body.String(), seen)
@@ -665,5 +665,88 @@ func TestUsageRequestListAcceptsThousandLimit(t *testing.T) {
 	w = request(h, cfg, cookie, "GET", "/api/requests?limit=1001", "")
 	if w.Code != 400 {
 		t.Fatalf("request list limit 1001: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// REQ-IMG-016: the image attempt budget is per upstream. A create that omits it
+// stores the default of 1, an update must name it, the value is range-checked
+// with the field path, and a value above 1 is refused while a serving core
+// cannot enforce it.
+func TestUpstreamImageMaxAttemptsContract(t *testing.T) {
+	h, f, cfg, cookie := testAPI(t)
+	const base = `,"kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","api_key":"secret-value-1234","enabled":true,"models":[]`
+	create := func(name, extra string) *httptest.ResponseRecorder {
+		return request(h, cfg, cookie, "POST", "/api/upstreams", `{"name":"`+name+`"`+base+extra+`}`)
+	}
+	update := func(id, extra string) *httptest.ResponseRecorder {
+		return request(h, cfg, cookie, "PUT", "/api/upstreams/"+id, `{"name":"budget"`+base+`,"capabilities_revision":1`+extra+`}`)
+	}
+
+	w := create("default-budget", "")
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"image_max_attempts":1`) {
+		t.Fatalf("create without budget: %d %s", w.Code, w.Body.String())
+	}
+	var created store.Upstream
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	if f.upstreams[created.ID].ImageMaxAttempts != 1 {
+		t.Fatalf("stored budget = %d, want 1", f.upstreams[created.ID].ImageMaxAttempts)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		extra  string
+		status int
+		field  string
+	}{
+		{"null", `,"image_max_attempts":null`, 422, "image_max_attempts"},
+		{"zero", `,"image_max_attempts":0`, 422, "image_max_attempts"},
+		{"above range", `,"image_max_attempts":11`, 422, "image_max_attempts"},
+		{"wrong type", `,"image_max_attempts":"3"`, 400, ""},
+	} {
+		w = create(tc.name, tc.extra)
+		if w.Code != tc.status || tc.field != "" && !strings.Contains(w.Body.String(), `"path":"`+tc.field+`"`) {
+			t.Fatalf("%s budget: %d %s", tc.name, w.Code, w.Body.String())
+		}
+	}
+
+	w = create("ten", `,"image_max_attempts":10`)
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"image_max_attempts":10`) {
+		t.Fatalf("create with 10: %d %s", w.Code, w.Body.String())
+	}
+	var ten store.Upstream
+	_ = json.Unmarshal(w.Body.Bytes(), &ten)
+	if w = request(h, cfg, cookie, "GET", "/api/upstreams/"+ten.ID, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"image_max_attempts":10`) {
+		t.Fatalf("read back 10: %d %s", w.Code, w.Body.String())
+	}
+
+	// An update never preserves the previous budget, so the field is required.
+	w = update(ten.ID, "")
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"image_max_attempts"`) {
+		t.Fatalf("update without budget: %d %s", w.Code, w.Body.String())
+	}
+	w = update(ten.ID, `,"image_max_attempts":null`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"image_max_attempts"`) {
+		t.Fatalf("update with null budget: %d %s", w.Code, w.Body.String())
+	}
+	w = update(ten.ID, `,"image_max_attempts":2`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"image_max_attempts":2`) || f.upstreams[ten.ID].ImageMaxAttempts != 2 {
+		t.Fatalf("update to 2: %d %s", w.Code, w.Body.String())
+	}
+
+	// A serving core without the capability blocks every write above 1 on both
+	// verbs, while the default of 1 stays writable.
+	f.coreFeatures = map[string]bool{store.FeatureImageAttemptBudget: false}
+	w = update(ten.ID, `,"image_max_attempts":3`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"code":"core_feature_unavailable"`) || !strings.Contains(w.Body.String(), `"path":"image_max_attempts"`) {
+		t.Fatalf("gated update: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/upstreams/{upstream_id}", "PUT", w)
+	w = create("gated-create", `,"image_max_attempts":3`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"code":"core_feature_unavailable"`) {
+		t.Fatalf("gated create: %d %s", w.Code, w.Body.String())
+	}
+	w = update(ten.ID, `,"image_max_attempts":1`)
+	if w.Code != 200 || f.upstreams[ten.ID].ImageMaxAttempts != 1 {
+		t.Fatalf("budget 1 must stay writable: %d %s", w.Code, w.Body.String())
 	}
 }

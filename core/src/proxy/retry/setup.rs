@@ -124,25 +124,33 @@ impl<'a> Session<'a> {
             .headers
             .get("x-token-ne-no-status-rewrite")
             .is_some_and(|value| value == "1");
-        let mut seen_upstreams: Vec<&str> = Vec::new();
-        // 生图请求只允许一次上游尝试；人工 fallback/manual_seed 同样是硬约束。
-        let attempts = if image || hard_affinity {
-            1
-        } else {
-            config.retry.max_attempts.min(3) as usize
-        };
-        let candidates = candidates
-            .into_iter()
-            .filter(|candidate: &Candidate<'_>| {
-                if seen_upstreams.contains(&candidate.upstream.id.as_str()) {
-                    false
-                } else {
-                    seen_upstreams.push(&candidate.upstream.id);
-                    true
+        // 人工 fallback/manual_seed 是硬约束：只允许一次上游尝试。
+        let candidates = if hard_affinity {
+            candidates.into_iter().take(1).collect::<Vec<_>>()
+        } else if image {
+            // 生图只在同一候选内重试，候选自身携带尝试预算；永不切换候选。
+            match candidates.into_iter().next() {
+                Some(candidate) => {
+                    vec![candidate; candidate.upstream.image_max_attempts as usize]
                 }
-            })
-            .take(attempts)
-            .collect::<Vec<_>>();
+                None => Vec::new(),
+            }
+        } else {
+            let attempts = config.retry.max_attempts.min(3) as usize;
+            let mut seen_upstreams: Vec<&str> = Vec::new();
+            candidates
+                .into_iter()
+                .filter(|candidate: &Candidate<'_>| {
+                    if seen_upstreams.contains(&candidate.upstream.id.as_str()) {
+                        false
+                    } else {
+                        seen_upstreams.push(&candidate.upstream.id);
+                        true
+                    }
+                })
+                .take(attempts)
+                .collect::<Vec<_>>()
+        };
         let session = Session {
             parts,
             body,
