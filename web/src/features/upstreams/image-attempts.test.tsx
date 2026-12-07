@@ -122,7 +122,7 @@ describe("upstream image attempt budget", () => {
     mount("/upstreams/upstream-1/edit");
     const dialog = await editorDialog();
     const field = screen.getByLabelText("生图尝试上限") as HTMLInputElement;
-    expect(dialog.contains(field)).toBe(true);
+    expect(dialog).toBe(screen.getByRole("dialog", { name: "编辑上游" }));
     expect(field.type).toBe("number");
     expect(field.getAttribute("min")).toBe("1");
     expect(field.getAttribute("max")).toBe("10");

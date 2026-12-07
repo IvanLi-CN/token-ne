@@ -103,13 +103,16 @@ func TestSnapshotImageAttemptBudgetCapabilityGate(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		declared []string
+		attempts int
 		want     bool
+		wantRaw  string
 	}{
-		{"declaring core", append(append([]string{}, coreFeaturesOnly...), FeatureImageAttemptBudget), true},
-		{"non-declaring core", coreFeaturesOnly, false},
+		{"declaring core", append(append([]string{}, coreFeaturesOnly...), FeatureImageAttemptBudget), 3, true, "3"},
+		{"declaring core with the default budget", append(append([]string{}, coreFeaturesOnly...), FeatureImageAttemptBudget), 1, true, "1"},
+		{"non-declaring core", coreFeaturesOnly, 3, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			snapshot := buildBudgetSnapshot(t, tc.declared, 3)
+			snapshot := buildBudgetSnapshot(t, tc.declared, tc.attempts)
 			var body struct {
 				Features  map[string]bool              `json:"features"`
 				Upstreams []map[string]json.RawMessage `json:"upstreams"`
@@ -122,8 +125,8 @@ func TestSnapshotImageAttemptBudgetCapabilityGate(t *testing.T) {
 				t.Fatalf("image_max_attempts present = %v, want %v: %s", present, tc.want, snapshot.Body)
 			}
 			if tc.want {
-				if string(raw) != "3" {
-					t.Fatalf("budget = %s, want 3", raw)
+				if string(raw) != tc.wantRaw {
+					t.Fatalf("budget = %s, want %s", raw, tc.wantRaw)
 				}
 				if !body.Features[FeatureImageAttemptBudget] {
 					t.Fatalf("declaring core lost the capability flag: %s", snapshot.Body)

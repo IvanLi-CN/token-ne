@@ -949,6 +949,64 @@ async fn image_200_error_body_never_retries_even_with_budget() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
+/// REQ-IMG-011：收到 200 后 body 传输中断属于计费不确定失败，预算大于 1 也不重试。
+#[tokio::test]
+async fn image_mid_body_transport_error_never_retries_even_with_budget() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            async {
+                // 先送一个 chunk，让客户端确实收到 200 响应头与部分 body，再中断连接：
+                // 这才是「上游已进入生成边界」的计费不确定失败。
+                let stream = futures_util::stream::unfold(0, |step| async move {
+                    match step {
+                        0 => Some((
+                            Ok::<_, std::io::Error>(Bytes::from_static(b"{\"created\":1,")),
+                            1,
+                        )),
+                        1 => {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                            Some((
+                                Err(std::io::Error::new(
+                                    std::io::ErrorKind::ConnectionReset,
+                                    "reset after headers",
+                                )),
+                                2,
+                            ))
+                        }
+                        _ => None,
+                    }
+                });
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    Body::from_stream(stream),
+                )
+            }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["features"]["image_attempt_budget"] = json!(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    f["upstreams"][0]["image_max_attempts"] = json!(3);
+    let app = core_router(ServerState::new(apply(&f), "control".into()));
+    let response = app
+        .oneshot(request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "1");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test]
 async fn image_idle_timeout_uses_the_image_limit() {
     let target = serve(Router::new().route(
