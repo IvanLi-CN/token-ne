@@ -211,7 +211,7 @@
 
 - 亲和入口 MUST 仅在存在归一化 `prompt_cache_key` 与下游 Key 时可用；无 key 的请求 MUST NOT 进入 Live conversation 网格，因此不显示该入口。
 - Live 工作集的会话详情 MUST 是可由 URL 直接打开的页面，路径 `/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`；`encodedPromptCacheKey` 是归一化原始值的 URL 编码。
-- 只要会话存在归一化 `prompt_cache_key` 与下游 Key，就 MUST 提供详情链接；不设注册门槛，也不分成功/失败会话。
+- 只要会话存在归一化 `prompt_cache_key` 与下游 Key，就 MUST 提供详情链接（仅 `.` 与 `..` 除外，它们无法作为路径段）；不设注册门槛，也不分成功/失败会话。
 - 会话详情 MUST 提供“亲和”区域，展示该 **Affinity key** 的 fallback（目标、来源、更新时间）、各模型精确桶（目标、来源、generation、`last_used_at`）、目标上游名称、**Binding epoch**、**Effective affinity target** 与 **Affinity switch**；无 epoch 行、无 fallback 且无精确桶时 MUST 显示“待分配”，MUST NOT 因为缺少 epoch 行而拒绝深链。
 - 会话详情 MUST 提供该会话的 scoped 调用记录区域；记录口径、分页与实时追加由实时主题定义，本主题只要求入口可达且不伪造亲和事实。
 - 管理员 MUST 能绑定到现有上游、清除 fallback、执行完整 reset；绑定使用现有上游选择器，MUST NOT 允许输入任意 URL 或任意上游 ID。
@@ -240,7 +240,7 @@
 ### REQ-AFF-017 — Live 亲和可见性
 
 - 每个 Live conversation 的每个涉及模型 MUST 暴露 **Effective affinity target**：精确桶优先，否则 fallback，否则“待分配”；目标 MUST 解析为当前上游显示名，归档或缺失上游 MUST 显示为不可用；快照不可用时 MUST 暴露为“未知”，MUST NOT 冒充“待分配”或 `0`。
-- 会话卡片 MUST 每个模型一个 chip；chip 可见文本 MUST 只显示上游名，重复允许；顺序 MUST 按模型名升序；`title`/`aria-label` MUST 带模型名；无绑定显示“待分配”。
+- 会话卡片 MUST 每个模型一个 chip；chip 可见文本 MUST 显示该模型的有效目标上游名；**Affinity switch** 瞬态例外，显示 `旧目标 → 新目标`（`fault_failover` 为 `绑定失效 → 新目标`），重复允许；顺序 MUST 按模型名升序；`title`/`aria-label` MUST 带模型名；无绑定显示“待分配”；会话有亲和键但没有任何模型亲和信息时 MUST 显示“无亲和信息”，MUST NOT 显示“待分配”（`affinity: null` 与 `[]` 必须区分）。
 - 元数据区悬浮/聚焦 MUST 显示 tooltip，每模型一行，包含模型、有效目标与 **Affinity switch**；tooltip MUST NOT 使用 chip。
 - **Affinity switch** MUST 只在自动精确桶目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束；`fault_failover` MUST 用旧绑定目标作为 `from`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 最短展示 3 秒；`fault_failover` MUST 使用“绑定失效 → new”警示；fallback 与 `manual_seed` MUST NOT 显示切换。
 - `fault_failover` 的旧绑定目标 MUST 来自用量事件的前置上游字段或短时切换状态，MUST NOT 从已被覆盖的绑定行反推。
