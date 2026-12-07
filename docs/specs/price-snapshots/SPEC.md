@@ -77,11 +77,11 @@
 
 - Applying price updates MUST require an explicit user approval from the confirmation surface; no automatic path may apply prices.
 - The apply MUST reuse the existing price revision and price timeline path: it MUST insert a new revision at the application instant, preserve future and historical segments, and MUST NOT rewrite historical costs.
-- The apply MUST be atomic for the selected set, and MUST read each selected ledger's lock and archive state inside the approval transaction after locking the target ledger and timeline rows. If any selected ledger is locked, the whole batch MUST be rejected with `409 price_ledger_locked` unless the user explicitly confirms the unlock; if any selected ledger is archived, the whole batch MUST be rejected as stale. If any selected scope's current revision, timeline version, or explicit source mapping differs from the approval baseline, the whole batch MUST be rejected with `409 stale_price_quote` and the user MUST refresh the snapshot and candidates.
+- The apply MUST be atomic for the selected set, and MUST read each selected ledger's lock and archive state inside the approval transaction after locking the target ledger and timeline rows. If any selected ledger is locked, the whole batch MUST be rejected with `409 price_ledger_locked` unless the user explicitly confirms the unlock; if any selected ledger is archived, the whole batch MUST be rejected with `422 quote_not_applicable`. If any selected scope's current revision, timeline version, or explicit source mapping differs from the approval baseline, the whole batch MUST be rejected with `409 stale_price_quote` and the user MUST refresh the snapshot and candidates.
 - Applying an equal price MUST be a no-op for that scope.
 - Every apply and dismissal MUST write an audit fact; an effective apply MUST follow the existing recalculation behavior.
-- Inputs: snapshot ID, selected ledger scope IDs, approval baseline (revision, timeline version, mapping identity), and each selected ledger's locked/archived state read inside the transaction.
-- Outputs: applied revisions and segments; or `409 stale_price_quote` on a stale baseline or archived ledger and `409 price_ledger_locked` on a locked ledger without explicit unlock; unselected scopes unchanged and the models bound to them keep their current prices.
+- Inputs: snapshot ID, selected ledger scope IDs, approval baseline (revision, timeline version, mapping identity), each selected ledger's locked/archived state read inside the transaction, and the explicit `confirm_locked` unlock confirmation carried by the request when a selected ledger became locked after listing (the drawer MUST offer that confirmation for the post-listing race).
+- Outputs: applied revisions and segments; or `409 stale_price_quote` on a stale baseline, `422 quote_not_applicable` on an archived ledger, and `409 price_ledger_locked` on a locked ledger without explicit `confirm_locked`; unselected scopes unchanged and the models bound to them keep their current prices.
 
 ### REQ-PSN-007 — 隔离边界
 
@@ -127,7 +127,7 @@
 
 - Method: Web and HTTP tests for candidate filtering, default selection, deselection, apply, and stale baselines.
 - covers: `REQ-PSN-005`, `REQ-PSN-006`
-- Pass condition: only synced, mapped ledger scopes whose bound global model is installed and not archived and whose price changed are listed; a shared ledger appears once with its bound-model count; locked, missing, ambiguous, unchanged, and upstream-override scopes are excluded; all candidates are selected by default; deselected scopes and their bound models keep current prices; an apply creates revisions and segments at the application instant; a stale baseline, including a changed source mapping, rejects the whole batch with `409 stale_price_quote`; a ledger locked or archived after listing rejects the batch (`409 price_ledger_locked` / stale) unless the unlock is explicitly confirmed; no automatic apply path exists.
+- Pass condition: only synced, mapped ledger scopes whose bound global model is installed and not archived and whose price changed are listed; a shared ledger appears once with its bound-model count; locked, missing, ambiguous, unchanged, and upstream-override scopes are excluded; all candidates are selected by default; deselected scopes and their bound models keep current prices; an apply creates revisions and segments at the application instant; a stale baseline, including a changed source mapping, rejects the whole batch with `409 stale_price_quote`; a ledger locked after listing rejects the batch with `409 price_ledger_locked` unless `confirm_locked` is sent, and a ledger archived after listing rejects it with `422 quote_not_applicable`; no automatic apply path exists.
 
 ### VER-PSN-005
 

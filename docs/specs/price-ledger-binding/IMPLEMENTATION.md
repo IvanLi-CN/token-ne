@@ -30,9 +30,9 @@
 - REQ-PLB-009 的审计动作写入 `audit_events`：`price_ledger.create|rename|archive|restore|lock|unlock`、`price_ledger.source_mapping.set|delete`、`price_ledger.timeline.publish`、`model.price_ledger.bind`（payload 含 operator、model_id、旧/新 `ledger_id`、`binding_effective_at`、结果）、`price_quote.apply`、`pricing.recalc.enqueue`、`pricing.recalc.all_history.confirm`、`model_price_ledger_binding.backfill`；审计只作过程证据，事件时点解析与全量重算读取绑定表。
 - 台账 `pricing_version` 取代按模型的 `pricing_version` 作为重算取代依据；任一时间轴发布在同一事务递增台账版本并为全部绑定模型排队。取代只作用于绑定区间被新 job 覆盖的排队或运行中任务。`models.pricing_version` 迁移后废弃，不再被写入或读取。
 - `pricing_recalc_jobs.target_version`（`NOT NULL`）由 `ledger_pricing_version` 取代；迁移 MUST 删除该列并重建 `pricing_recalc_jobs`（或保留列但 `DROP NOT NULL` 并停止读写），新 job MUST NOT 写入模型级目标版本。
-- `usage_events` 新增 `price_resolution_state`（`resolved` / `ledger_unresolved` / `unpriced_gap`），由摄取写入，供可观测与审计补写绑定后的全量重算选择 `ledger_unresolved` 事件；补写前它们不属于任何 job 的处理范围；不新增逐行台账 ID。
+- `usage_events` 新增 `price_resolution_state`（`resolved` / `ledger_unresolved` / `unpriced_gap`），由摄取写入，供可观测与审计补写绑定后的全量重算选择 `ledger_unresolved` 事件；补写前它们不属于任何 job 的处理范围；每次成功写入 `cost_usd`/`price_revision_id` 的摄取或重算 MUST 在同一条更新里把状态写为 `resolved`（空洞为 `unpriced_gap`）；不新增逐行台账 ID。
 - 迁移 MUST 按 model → ledger 映射回填 `price_quote_targets`、`pricing_recalc_batches.origin ledger_id`、`pricing_recalc_batch_ledgers` 与 `pricing_recalc_jobs.ledger_id`；无法映射的旧行在删除保护中按原 `model_id` join 检查。
-- 台账有历史引用时拒绝硬删，MAY 归档/软删除；不得删除仍被引用的 `price_revisions`、时间轴或绑定区间。
+- 台账 MUST NOT 提供硬删路径，只能归档（`archived_at`）；不得删除仍被引用的 `price_revisions`、时间轴或绑定区间。
 
 ## Coverage / rollout summary
 

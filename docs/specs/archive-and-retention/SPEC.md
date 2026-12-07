@@ -104,7 +104,7 @@
 ### REQ-ARC-008 API contract
 
 - `DELETE /api/{entity}/{id}` 对提供独立 HTTP 资源的可归档实体 MUST 表示 Archive，对代理实体 MUST 表示 Retire；响应 `204`。
-- `POST /api/{entity}/{id}/archive`、`/restore`、`/purge` 对提供独立 HTTP 资源、且有 purge 路径的可归档实体 MUST 接收 `{reason?}`；对这些实体，`POST /archive` 与 `DELETE` 等价，`DELETE` 不携带 reason；代理实体的 `DELETE` 表示 Retire，不存在 `POST /archive`。
+- `POST /api/{entity}/{id}/archive`、`/restore` 对提供独立 HTTP 资源的可归档实体 MUST 接收 `{reason?}`；`/purge` 仅对有 purge 路径的实体存在并同样 MUST 接收 `{reason?}`；对这些实体，`POST /archive` 与 `DELETE` 等价，`DELETE` 不携带 reason；代理实体的 `DELETE` 表示 Retire，不存在 `POST /archive`。
 - Archive MUST 幂等；Restore 活跃实体 `409`；Purge 未归档/未退役实体 `409`；Purge 有外部引用 `409`；不存在实体 `404`。
 - HTTP Archive/Restore/Purge MUST 仅允许管理员会话；MUST NOT 扩大 System API Key scope。`admin_users` 的归档/恢复/purge MUST 只通过受控 CLI，不暴露 HTTP 端点；CLI 不受 HTTP 会话约束，但 MUST 要求显式确认并写审计。
 - OpenAPI MUST 从 `3.0.0` 升到 `4.0.0`，并明确 `DELETE` 的可恢复/退役语义。
