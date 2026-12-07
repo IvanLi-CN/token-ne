@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainSections, pageTitleFor } from "../../app/system-nav";
 import { createQueryClient } from "../../lib/query-client";
@@ -41,6 +41,9 @@ function record(index: number): LiveRecord {
 }
 
 function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
+  // One tick feeds both topics, so their `captured_at` must agree
+  // (contracts/live-events.md:43).
+  const capturedAt = new Date().toISOString();
   return {
     "live.summary": {
       range: "today",
@@ -116,7 +119,7 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
         },
       ],
       has_more: false,
-      captured_at: new Date().toISOString(),
+      captured_at: capturedAt,
     },
     "live.models": {
       models: [
@@ -262,6 +265,7 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           last_test: { ok: true, at: new Date().toISOString(), error_class: null },
         },
       ],
+      captured_at: capturedAt,
     },
     "live.timeseries": {
       metric: "requests",
@@ -328,19 +332,26 @@ function mockTransport(
 
 function renderLivePage(
   transport: MockTransport,
-  affinity?: (method: string, url: string) => Response,
+  entryOrAffinity: string | string[] | ((method: string, url: string) => Response) = "/live",
   lists?: { upstreams?: Upstream[]; keys?: DownstreamKey[]; models?: Array<{ model_id: string }> },
 ) {
-  window.history.replaceState(null, "", "/");
+  const affinity = typeof entryOrAffinity === "function" ? entryOrAffinity : undefined;
+  const initialEntry = typeof entryOrAffinity === "function" ? "/live" : entryOrAffinity;
+  const entries = Array.isArray(initialEntry) ? initialEntry : [initialEntry];
+  window.history.replaceState(null, "", entries[entries.length - 1]);
   setLiveTransport(transport.open);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
       if (url.includes("/api/affinity-bindings"))
-        return Response.json(
-          { error: { code: "not_found", message: "conversation affinity not found" } },
-          { status: 404 },
+        return (
+          affinity?.(method, url) ??
+          Response.json(
+            { error: { code: "not_found", message: "conversation affinity not found" } },
+            { status: 404 },
+          )
         );
       if (url.includes("/api/upstreams") || url.includes("/api/egress-proxies"))
         return Response.json({
@@ -352,21 +363,27 @@ function renderLivePage(
     }),
   );
   // The detail pages are separate routes: a card navigates to them instead of
-  // opening a component-local dialog (REQ-LIVE-025/027).
-  return render(
-    <MemoryRouter initialEntries={["/live"]}>
-      <QueryClientProvider client={createQueryClient()}>
-        <Routes>
-          <Route path="/live" element={<LivePage />} />
-          <Route
-            path="/live/conversations/:downstream_key_id/:prompt_cache_key"
-            element={<p>会话详情页</p>}
-          />
-          <Route path="/live/upstreams/:upstream_id" element={<p>上游详情页</p>} />
-        </Routes>
-      </QueryClientProvider>
-    </MemoryRouter>,
+  // opening a component-local dialog (REQ-LIVE-025/027). The router is returned
+  // so a case can read the address bar the page shares its state through.
+  const router = createMemoryRouter(
+    [
+      { path: "/live", element: <LivePage /> },
+      {
+        path: "/live/conversations/:downstream_key_id/:prompt_cache_key",
+        element: <p>会话详情页</p>,
+      },
+      { path: "/live/upstreams/:upstream_id", element: <p>上游详情页</p> },
+    ],
+    { initialEntries: entries },
   );
+  return {
+    router,
+    ...render(
+      <QueryClientProvider client={createQueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 afterEach(() => {
