@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { BrandMark } from "../../components/brand-mark";
 import { Button, Input, Spinner } from "../../components/primitives";
 import { authApi, type LoginRequest } from "../../lib/api";
 import { safeReturnPath } from "../../lib/guards";
@@ -39,9 +40,8 @@ export default function LoginPage() {
       <div className="login-container">
         <p className="wordmark">
           <span className="brand-mark" aria-hidden="true">
-            t/n
-          </span>{" "}
-          token-ne
+            <BrandMark size={48} />
+          </span>
         </p>
         <section className="surface-card login-panel" aria-labelledby="login-title">
           <h1 id="login-title">管理员登录</h1>

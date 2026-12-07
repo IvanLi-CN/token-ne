@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
+import { BrandMark } from "../../components/brand-mark";
 import { Button, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
 import type { DemoRuntime } from "../runtime";
@@ -70,7 +71,7 @@ export function InspectorPanel({ runtime }: { runtime: DemoRuntime }) {
         aria-label="打开 demo Inspector"
         onClick={() => choose(defaultLayoutFor(window.innerWidth))}
       >
-        <span aria-hidden="true">t/n</span>
+        <BrandMark size={20} />
         <span className="demo-bubble-badge">simulated</span>
       </button>
     );
@@ -85,7 +86,7 @@ export function InspectorPanel({ runtime }: { runtime: DemoRuntime }) {
       <header className="demo-inspector-head">
         <div className="demo-inspector-title">
           <span className="demo-brand-mark" aria-hidden="true">
-            t/n
+            <BrandMark size={20} />
           </span>
           <div>
             <h2>Demo Inspector</h2>

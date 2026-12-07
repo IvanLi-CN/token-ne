@@ -14,6 +14,8 @@
 ## 命名约定
 
 - 项目与仓库：`token-ne`。当前 Orca worktree 分支名 `IvanLi-CN/cutlassfish` 是工具生成的工作分支，不是产品名或远程仓库名。
+- 展示名：`Token ne`（英文）。界面只显示标记，不显示名称；名称只用于浏览器标签标题等非品牌面，并从 `web/src/app/brand.ts` 的 `PRODUCT_NAME` 读取。中文写法 `Token 呢` 只用于仓库与文档。
+- 以下代码与部署标识仍用 `token-ne` / `token_ne_`，不随展示名变化。
 - 远程仓库：`github.com:IvanLi-CN/token-ne.git`。
 - 指标前缀：`token_ne_`。
 - 镜像、容器、Caddy ID：`token-ne-*`。

@@ -75,13 +75,7 @@ body:has(.demo-inspector-rail) .login-layout {
 .demo-brand-mark {
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
   flex: none;
-  border-radius: 10px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-weight: 600;
 }
 
 .demo-inspector-badges {
