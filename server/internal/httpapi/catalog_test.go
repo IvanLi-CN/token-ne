@@ -283,7 +283,8 @@ func TestUpstreamCatalogImportHTTP(t *testing.T) {
 	}
 	var model store.Model
 	catalogJSON(t, w, &model)
-	if model.Enabled || model.BillingState == nil || model.BillingState.PriceRevisionID == "" || model.BillingState.Source != "manual" {
+	// REQ-PLB-001: an import without a price leaves an explicit unpriced gap.
+	if model.Enabled || model.BillingState == nil || model.BillingState.PriceRevisionID != "" || !model.PricingGap {
 		t.Fatalf("imported model = %+v", model)
 	}
 

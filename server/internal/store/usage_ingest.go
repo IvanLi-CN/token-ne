@@ -237,12 +237,14 @@ const usagePriceQuery = `select jsonb_build_object(
         order by effective_at) as intervals
       from model_price_ledger_bindings
       where model_id=any($1::text[])
+        and model_id in (select model_id from models where archived_at is null)
       group by model_id
     ) bm),'{}'::jsonb),
   'Ledgers',coalesce((
     select jsonb_object_agg(l.id::text, jsonb_build_object(
       'Segments',coalesce((
         select jsonb_agg(jsonb_build_object(
+        'ValidFrom',s.valid_from,'ValidTo',s.valid_to,
         'Input',sr.input_usd_per_mtok::text,'Cached',sr.cached_input_usd_per_mtok::text,
         'CacheWrite',sr.cache_write_usd_per_mtok::text,'AudioIn',sr.audio_input_usd_per_mtok::text,
         'AudioOut',sr.audio_output_usd_per_mtok::text,'Reasoning',sr.reasoning_usd_per_mtok::text,
@@ -271,6 +273,7 @@ const usagePriceQuery = `select jsonb_build_object(
         from (
           select t.upstream_id,
             (select jsonb_agg(jsonb_build_object(
+        'ValidFrom',s.valid_from,'ValidTo',s.valid_to,
         'Input',sr.input_usd_per_mtok::text,'Cached',sr.cached_input_usd_per_mtok::text,
         'CacheWrite',sr.cache_write_usd_per_mtok::text,'AudioIn',sr.audio_input_usd_per_mtok::text,
         'AudioOut',sr.audio_output_usd_per_mtok::text,'Reasoning',sr.reasoning_usd_per_mtok::text,
@@ -296,7 +299,7 @@ const usagePriceQuery = `select jsonb_build_object(
           from price_timelines t where t.ledger_id=l.id and t.upstream_id is not null
         ) x),'{}'::jsonb)))
     from price_ledgers l
-    where l.id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))),'{}'::jsonb))`
+    where l.id in (select b2.ledger_id from model_price_ledger_bindings b2 join models m2 on m2.model_id=b2.model_id where b2.model_id=any($1::text[]) and m2.archived_at is null)),'{}'::jsonb))`
 
 const usageReferenceQuery = `select
  array(select event_id::text from usage_events where event_id=any($1::text[]::uuid[])),

@@ -371,8 +371,26 @@ alter table models
 
 alter table models validate constraint models_billing_revision_scope;
 
+-- Ledger models may sit in an explicit unpriced gap with no compatibility
+-- revision. The legacy schema requires one, so materialize an all-null
+-- revision per gap model before restoring NOT NULL.
+with m as (
+  select model_id from models where billing_revision_id is null
+), ins as (
+  insert into price_revisions(id, model_id, scope, source, locked)
+  select gen_random_uuid(), model_id, 'global', 'manual', false from m
+  returning id, model_id
+)
+update models set billing_revision_id = ins.id, billing_revision_scope = 'global'
+from ins where models.model_id = ins.model_id;
+
+-- The scope foreign key is deferred; flush its pending trigger events before
+-- altering the table again.
+set constraints all immediate;
+
 alter table models alter column billing_revision_id set not null;
 
+-- +goose StatementBegin
 create or replace function fill_models_billing_revision() returns trigger
 language plpgsql as $$
 begin
@@ -385,6 +403,7 @@ begin
   return new;
 end;
 $$;
+-- +goose StatementEnd
 
 create trigger models_fill_billing_revision
   before insert or update on models

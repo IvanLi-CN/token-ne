@@ -167,8 +167,12 @@ where b.origin='auto' and j.model_id=$1 and j.status='running'`, modelID).Scan(&
 		if ledgerID != "" {
 			ledgerArg = ledgerID
 		}
-		if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,ledger_id,ledger_pricing_version,binding_effective_at,status)
-values($1,$2,$3,$4,$5,$6,$7,$8,now(),'queued')`, uuid.NewString(), batchID, modelID, jobFrom, to, jobForce, ledgerArg, version); err != nil {
+		if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,ledger_id,ledger_pricing_version,binding_effective_at,binding_next_effective_at,status)
+values($1,$2,$3,$4,$5,$6,$7,$8,
+  coalesce((select b.effective_at from model_price_ledger_bindings b where b.model_id=$3 and b.released_at is null),now()),
+  (select min(n.effective_at) from model_price_ledger_bindings n
+     where n.model_id=$3 and n.effective_at > coalesce((select b2.effective_at from model_price_ledger_bindings b2 where b2.model_id=$3 and b2.released_at is null),now())),
+  'queued')`, uuid.NewString(), batchID, modelID, jobFrom, to, jobForce, ledgerArg, version); err != nil {
 			return "", normalize(err)
 		}
 	}

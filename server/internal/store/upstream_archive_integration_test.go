@@ -85,7 +85,7 @@ func TestUpstreamArchiveLifecycleIntegration(t *testing.T) {
 		cleanupArchiveState(cleanupCtx)
 	})
 
-	testModel(t, ctx, s, modelID, Billing{})
+	testModel(t, ctx, s, modelID, Billing{Input: price(1), Output: price(2)})
 	mustExec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := s.Pool.Exec(ctx, query, args...); err != nil {
