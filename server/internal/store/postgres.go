@@ -159,7 +159,7 @@ func (s *Store) InvalidateSession(ctx context.Context, id string, a Audit) error
 	})
 }
 
-const modelColumns = "m.model_id,m.enabled,m.kind,to_char(m.shutdown_date,'YYYY-MM-DD'),r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,r.tiers::text,m.created_at,m.updated_at,r.source,r.source_id,r.locked,r.id::text,r.created_at,m.archived_at,m.archived_by,m.archive_reason,m.price_ledger_id::text,m.price_ledger_bound_at,(select count(*) from price_timelines t where t.ledger_id=m.price_ledger_id and t.upstream_id is not null),(select count(*) from price_ledger_source_mappings sm where sm.ledger_id=m.price_ledger_id)"
+const modelColumns = "m.model_id,m.enabled,m.kind,to_char(m.shutdown_date,'YYYY-MM-DD'),r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,coalesce(r.tiers::text,'[]'),m.created_at,m.updated_at,coalesce(r.source,'manual'),r.source_id,coalesce(r.locked,false),coalesce(r.id::text,''),coalesce(r.created_at,m.created_at),m.archived_at,m.archived_by,m.archive_reason,m.price_ledger_id::text,m.price_ledger_bound_at,(select count(*) from price_timelines t where t.ledger_id=m.price_ledger_id and t.upstream_id is not null),(select count(*) from price_ledger_source_mappings sm where sm.ledger_id=m.price_ledger_id)"
 
 func scanModel(row pgx.Row) (Model, error) {
 	var m Model
@@ -188,7 +188,7 @@ func (s *Store) ModelIncludingArchived(ctx context.Context, id string) (Model, e
 }
 
 func (s *Store) model(ctx context.Context, id string, includeArchived bool) (Model, error) {
-	query := "select " + modelColumns + " from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1"
+	query := "select " + modelColumns + " from models m left join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1"
 	if !includeArchived {
 		query += " and m.archived_at is null"
 	}
@@ -202,7 +202,7 @@ func (s *Store) model(ctx context.Context, id string, includeArchived bool) (Mod
 	return m, nil
 }
 func (s *Store) Models(ctx context.Context) ([]Model, error) {
-	rows, e := s.Pool.Query(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.archived_at is null order by m.model_id")
+	rows, e := s.Pool.Query(ctx, "select "+modelColumns+" from models m left join price_revisions r on r.id=m.billing_revision_id where m.archived_at is null order by m.model_id")
 	if e != nil {
 		return nil, e
 	}

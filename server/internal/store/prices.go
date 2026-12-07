@@ -300,8 +300,8 @@ func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor strin
 		var compatRevision string
 		var compatLocked bool
 		var compatUpdated time.Time
-		if err := tx.QueryRow(ctx, `select m.billing_revision_id::text,r.locked,m.updated_at
-from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null for update of m`, m.ID).
+		if err := tx.QueryRow(ctx, `select coalesce(m.billing_revision_id::text,''),coalesce(r.locked,false),m.updated_at
+from models m left join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null for update of m`, m.ID).
 			Scan(&compatRevision, &compatLocked, &compatUpdated); errors.Is(err, pgx.ErrNoRows) {
 			return Model{}, ErrNotFound
 		} else if err != nil {
@@ -359,7 +359,7 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 			return Model{}, ErrNotFound
 		}
 	}
-	out, err := scanModel(tx.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", m.ID))
+	out, err := scanModel(tx.QueryRow(ctx, "select "+modelColumns+" from models m left join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", m.ID))
 	if err != nil {
 		return Model{}, err
 	}
@@ -400,7 +400,7 @@ where mp.model_id=$1 and mp.upstream_id=$2`, modelID, upstreamArg).Scan(&revisio
 		return ErrNotFound
 	}
 	err = tx.QueryRow(ctx, `select billing_revision_id::text,r.created_at
-from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m`, modelID).Scan(&revisionID, &createdAt)
+from models m left join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m`, modelID).Scan(&revisionID, &createdAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}

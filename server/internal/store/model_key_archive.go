@@ -12,7 +12,7 @@ import (
 // archive state is deliberately not filtered: callers decide whether a live or
 // archived row is acceptable for their action.
 func modelInTx(ctx context.Context, tx pgx.Tx, id string) (Model, error) {
-	m, e := scanModel(tx.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m", id))
+	m, e := scanModel(tx.QueryRow(ctx, "select "+modelColumns+" from models m left join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m", id))
 	if e != nil {
 		return m, e
 	}

@@ -63,7 +63,7 @@ func TestDeleteReportsReferencesIntegration(t *testing.T) {
 	}
 	if _, e = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
 b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'-infinity'::timestamptz from l),
-r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l)
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id)
 insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
 select $1,true,r.id,l.id,'-infinity'::timestamptz from r,l`, modelID); e != nil {
 		t.Fatalf("insert model: %v", e)
@@ -162,7 +162,7 @@ func TestModelCreateIgnoresRoutePatternsIntegration(t *testing.T) {
 	})
 	if _, e = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
 b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'-infinity'::timestamptz from l),
-r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l)
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id)
 insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
 select $1,true,r.id,l.id,'-infinity'::timestamptz from r,l`, target); e != nil {
 		t.Fatalf("insert target model: %v", e)
