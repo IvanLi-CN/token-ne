@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Pause, Play } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ColumnSettings } from "../../components/column-settings";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, Input, StatusBadge } from "../../components/primitives";
@@ -27,6 +27,8 @@ import { outcomeLabels } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
 
 type TrendMetric = "requests" | "tokens" | "cost";
+/** Measured single-line row height of the records table (REQ-LIVE-030). */
+const RECORD_ROW_HEIGHT = 52;
 const recordTrendHues: Record<TrendMetric, string> = {
   requests: "var(--series-1, var(--primary))",
   tokens: "var(--series-2, var(--primary))",
@@ -181,8 +183,23 @@ export function RecordsSection({
       label: model.model_id,
     })),
   ];
-  const allRows = topic.payload?.records ?? [];
-  const visible = paused && frozen ? frozen : allRows;
+  const scrollHostRef = useRef<HTMLDivElement | null>(null);
+  const headRef = useRef<string | null>(null);
+  const records = topic.payload?.records;
+  const allRows = useMemo(() => records ?? [], [records]);
+  const visible = useMemo(() => (paused && frozen ? frozen : allRows), [paused, frozen, allRows]);
+  useLayoutEffect(() => {
+    const head = visible[0]?.event_id ?? null;
+    const previous = headRef.current;
+    headRef.current = head;
+    if (previous === null || previous === head) return;
+    const host = scrollHostRef.current?.querySelector<HTMLElement>(".table-virtual-scroll");
+    if (!host || host.scrollTop <= 0) return;
+    // Compensate the head insert so a live record never yanks a reading user
+    // back to the top of the windowed table (REQ-LIVE-030).
+    const index = visible.findIndex((record) => record.event_id === previous);
+    if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
+  }, [visible]);
   const frozenIds = new Set((frozen ?? []).map((record) => record.event_id));
   const newCount =
     paused && frozen ? allRows.filter((record) => !frozenIds.has(record.event_id)).length : 0;
@@ -412,20 +429,23 @@ export function RecordsSection({
             </p>
           )}
           <TopicGate view={topic} label="正在等待实时记录">
-            <DataTable
-              caption="实时记录"
-              captionHidden
-              columns={columns}
-              rows={visible}
-              rowKey={(row) => row.event_id}
-              emptyTitle="当前筛选没有实时记录"
-              emptyDescription="调整筛选条件，或等待新的终态事件。实时记录不显示请求正文或请求头。"
-              stickyLastColumn
-              rowAttrs={(row) => ({
-                onClick: () => setSelected(row),
-                style: { cursor: "pointer" },
-              })}
-            />
+            <div ref={scrollHostRef}>
+              <DataTable
+                caption="实时记录"
+                captionHidden
+                columns={columns}
+                rows={visible}
+                rowKey={(row) => row.event_id}
+                emptyTitle="当前筛选没有实时记录"
+                emptyDescription="调整筛选条件，或等待新的终态事件。实时记录不显示请求正文或请求头。"
+                stickyLastColumn
+                virtualization={{ rowHeight: RECORD_ROW_HEIGHT }}
+                rowAttrs={(row) => ({
+                  onClick: () => setSelected(row),
+                  style: { cursor: "pointer" },
+                })}
+              />
+            </div>
           </TopicGate>
         </div>
       </LiveSection>
