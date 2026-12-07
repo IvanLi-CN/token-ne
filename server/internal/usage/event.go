@@ -141,11 +141,12 @@ func EventProblem(index int, field, reason string) *Problem {
 const PromptCacheKeyMaxRunes = 256
 
 // NormalizePromptCacheKey turns the optional metadata into what the schema
-// accepts. Callers never reject a request over this field: an empty or
-// NUL-bearing value becomes absent, and an overlong value keeps its first 256
-// runes. The affinity management API applies the same normalization before
+// accepts: an empty or NUL-bearing value becomes absent, and an overlong value
+// keeps its first 256 runes. Usage ingest never rejects an event over this
+// field. The affinity management API applies the same normalization before
 // looking a conversation up, so a long URL segment addresses the same row the
-// data plane would write.
+// data plane would write — and there a nil result is a 422, because a blank key
+// addresses no row.
 func NormalizePromptCacheKey(v *string) *string {
 	if v == nil {
 		return nil

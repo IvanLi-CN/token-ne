@@ -123,18 +123,15 @@ func (s *Store) AffinityRequests(ctx context.Context, downstreamID, prompt, curs
 		page.Records = records[:limit]
 		page.NextCursor = affinityRequestCursor(records[limit-1])
 	}
-	if len(page.Records) == 0 {
-		// An empty page has two causes: the conversation has no records yet, or
-		// the downstream key does not exist. They are told apart here, and only
-		// the second one is a 404, so a never-observed conversation is a valid
-		// empty page rather than a missing resource.
-		var exists bool
-		if e := s.Pool.QueryRow(ctx, `select exists(select 1 from downstream_api_keys where id=$1)`, key.DownstreamKeyID).Scan(&exists); e != nil {
-			return AffinityRequestPage{}, e
-		}
-		if !exists {
-			return AffinityRequestPage{}, ErrNotFound
-		}
+	// The key is checked on every page, not only an empty one: a purged key keeps
+	// its usage rows (they carry no cascading foreign key), so a non-empty page
+	// must still report the missing key exactly as the detail endpoint does.
+	var exists bool
+	if e := s.Pool.QueryRow(ctx, `select exists(select 1 from downstream_api_keys where id=$1)`, key.DownstreamKeyID).Scan(&exists); e != nil {
+		return AffinityRequestPage{}, e
+	}
+	if !exists {
+		return AffinityRequestPage{}, ErrNotFound
 	}
 	return page, nil
 }

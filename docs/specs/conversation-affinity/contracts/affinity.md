@@ -348,10 +348,11 @@ alter table usage_events
   add column affinity_upstream_id uuid null,
   add column affinity_previous_upstream_id uuid null;
 
-create index usage_events_affinity_key_time
-  on usage_events (downstream_key_id, prompt_cache_key, occurred_at desc, event_id desc)
-  where prompt_cache_key is not null;
+create index usage_events_affinity_time
+  on usage_events (downstream_key_id, prompt_cache_key, occurred_at desc, event_id desc);
 ```
+
+索引不设 `where prompt_cache_key is not null`：§4.5 的查询用参数化等值过滤该列，而部分索引能否被规划器采用取决于它能否证明参数非空（generic plan 下可能证不出），因此这里选择一定能支撑该查询的全量索引，代价是也为 `prompt_cache_key` 为空的行维护条目。
 
 - 五个字段均可空；未启用、无亲和键或旧 core 事件保持 `null`。功能关闭优先记为 `disabled`；`disabled` 时 epoch/generation 也为空，`fresh` 时 generation 为空但 epoch 可携带观察令牌。`affinity_upstream_id` 是首次尝试的绑定目标（精确桶或 fallback），不是终态上游；fresh、fault_failover 与 disabled 时为空；fault_failover 的首次尝试不使用绑定目标。
 - `affinity_previous_upstream_id` 只在 `affinity_source=fault_failover` 时记录故障接管前的旧绑定目标（无论接管请求是否完成替换），其他来源为 `null`；它使 Live 能重建 `old → new`，不依赖已被覆盖的绑定行。该字段与 `affinity_upstream_id` 都不参与路由、计费或权限。

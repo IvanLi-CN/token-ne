@@ -326,6 +326,16 @@ export interface LiveUpstreamCard {
   affinity_conversations?: number | null;
   /** Deduplicated models of those conversations. */
   affinity_models?: string[] | null;
+  /** One row per (model, effective target) among those conversations. `null`
+   * means the snapshot was unavailable and MUST render as unknown, never 0. */
+  affinity_targets?: LiveUpstreamAffinityTarget[] | null;
+}
+
+export interface LiveUpstreamAffinityTarget {
+  model: string;
+  effective_upstream_id?: string | null;
+  effective_upstream_name?: string | null;
+  conversation_count: number;
 }
 
 export interface LiveUpstreamsPayload {

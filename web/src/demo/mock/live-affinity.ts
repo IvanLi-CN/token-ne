@@ -81,12 +81,25 @@ export function demoConversationAffinity(
   });
 }
 
-/** Conversations whose effective target is this upstream for at least one model. */
+/**
+ * Conversations whose effective target is this upstream for at least one model,
+ * plus one `affinity_targets` row per (model, effective target) seen among them
+ * (REQ-LIVE-025). A model whose effective target differs per conversation splits
+ * into two rows, and a 待分配 model keeps a null target.
+ */
 export function withAffinityCounts(
   upstreams: LiveUpstreamCard[],
   conversations: LiveConversation[],
 ): LiveUpstreamCard[] {
-  const byUpstream = new Map<string, { conversations: Set<string>; models: Set<string> }>();
+  type Target = LiveUpstreamCard["affinity_targets"];
+  const byUpstream = new Map<
+    string,
+    {
+      conversations: Set<string>;
+      models: Set<string>;
+      targets: Map<string, { target: string | null; name: string | null; count: number }>;
+    }
+  >();
   for (const conversation of conversations) {
     for (const entry of conversation.affinity ?? []) {
       const id = entry.effective_upstream_id;
@@ -94,18 +107,45 @@ export function withAffinityCounts(
       const bucket = byUpstream.get(id) ?? {
         conversations: new Set<string>(),
         models: new Set<string>(),
+        targets: new Map(),
       };
       bucket.conversations.add(conversation.key);
       for (const model of conversation.models) bucket.models.add(model);
+      for (const member of conversation.affinity ?? []) {
+        const key = `${member.model}|${member.effective_upstream_id ?? ""}`;
+        const row = bucket.targets.get(key) ?? {
+          target: member.effective_upstream_id ?? null,
+          name: member.effective_upstream_name ?? null,
+          count: 0,
+        };
+        row.count += 1;
+        bucket.targets.set(key, row);
+      }
       byUpstream.set(id, bucket);
     }
   }
   return upstreams.map((upstream) => {
     const bucket = byUpstream.get(upstream.id);
+    const targets = [...(bucket?.targets ?? new Map()).entries()]
+      .map(([key, row]) => {
+        const [model] = key.split("|");
+        return {
+          model,
+          effective_upstream_id: row.target,
+          effective_upstream_name: row.name,
+          conversation_count: row.count,
+        };
+      })
+      .sort((left, right) =>
+        left.model === right.model
+          ? String(left.effective_upstream_id).localeCompare(String(right.effective_upstream_id))
+          : left.model.localeCompare(right.model),
+      );
     return {
       ...upstream,
       affinity_conversations: bucket?.conversations.size ?? 0,
       affinity_models: [...(bucket?.models ?? [])].sort(),
+      affinity_targets: targets as Target,
     };
   });
 }

@@ -248,6 +248,16 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
             m5: { requests: 12, success: 11, failure: 1 },
             h1: { requests: 140, success: 131, failure: 9 },
           },
+          affinity_conversations: 3,
+          affinity_models: ["atlas-1"],
+          affinity_targets: [
+            {
+              model: "atlas-1",
+              effective_upstream_id: "demo-upstream-1",
+              effective_upstream_name: "演示上游",
+              conversation_count: 3,
+            },
+          ],
           last_error: "upstream_http_error",
           last_test: { ok: true, at: new Date().toISOString(), error_class: null },
         },
@@ -579,6 +589,9 @@ describe("live page", () => {
     fireEvent.click(screen.getByRole("button", { name: "上游" }));
     expect(await screen.findByText("演示上游")).toBeTruthy();
     expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();
+    // The affinity counter names the conversations and their models; the value
+    // and its model list sit in separate nodes, so read the fact row whole.
+    expect(screen.getByText("亲和对话").parentElement?.textContent).toContain("3 · atlas-1");
     expect(screen.getByText(/140 次 · 成功 131 · 失败 9/)).toBeTruthy();
     expect(screen.getAllByText(/通过/).length).toBeGreaterThan(0);
     // The card opens the upstream detail page instead of filtering records in
@@ -603,6 +616,25 @@ describe("live page", () => {
     expect(
       within(drawer).getByRole("link", { name: "在“请求”页继续查看" }).getAttribute("href"),
     ).toBe("/requests?request=demo-record-0");
+  });
+
+  it("shows an unavailable affinity counter as unknown instead of zero", async () => {
+    const payloads = basePayloads();
+    const upstreams = payloads["live.upstreams"] as { upstreams: Array<Record<string, unknown>> };
+    upstreams.upstreams[0] = {
+      ...upstreams.upstreams[0],
+      affinity_conversations: null,
+      affinity_models: null,
+      affinity_targets: null,
+    };
+    renderLivePage(mockTransport(payloads));
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    fireEvent.click(screen.getByRole("button", { name: "上游" }));
+    expect(await screen.findByText("演示上游")).toBeTruthy();
+    const facts = screen.getByText("亲和对话").parentElement;
+    expect(facts?.textContent).toContain("未知");
+    expect(screen.queryByText(/^0 · /)).toBeNull();
   });
 
   it("opens a metadata-only record drawer", async () => {

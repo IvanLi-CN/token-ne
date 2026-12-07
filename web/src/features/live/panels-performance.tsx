@@ -542,12 +542,51 @@ export function WorkingSetSection({
                         <div>
                           <dt>亲和对话</dt>
                           <dd>
-                            {upstream.affinity_conversations ?? 0}
-                            {upstream.affinity_models && upstream.affinity_models.length > 0 && (
-                              <span className="muted">
-                                {" "}
-                                · {upstream.affinity_models.join("、")}
-                              </span>
+                            {/* A null counter means the tick snapshot was unavailable:
+                                the contract forbids showing it as a real zero. */}
+                            {upstream.affinity_conversations == null ? (
+                              "未知"
+                            ) : (
+                              <Tooltip
+                                content={
+                                  <div className="affinity-tooltip">
+                                    <p className="affinity-tooltip-title">各模型的有效目标</p>
+                                    <dl className="affinity-tooltip-rows">
+                                      {(upstream.affinity_targets ?? []).map((row) => (
+                                        <div
+                                          key={`${row.model}|${row.effective_upstream_id ?? ""}`}
+                                          className="affinity-tooltip-row"
+                                        >
+                                          <dt className="live-mono">{row.model}</dt>
+                                          <dd>
+                                            <span
+                                              className={
+                                                row.effective_upstream_name ? undefined : "muted"
+                                              }
+                                            >
+                                              {row.effective_upstream_name ?? "待分配"}
+                                            </span>
+                                            <span className="muted">
+                                              {row.conversation_count} 个会话
+                                            </span>
+                                          </dd>
+                                        </div>
+                                      ))}
+                                    </dl>
+                                  </div>
+                                }
+                              >
+                                <span>
+                                  {upstream.affinity_conversations}
+                                  {upstream.affinity_models &&
+                                    upstream.affinity_models.length > 0 && (
+                                      <span className="muted">
+                                        {" "}
+                                        · {upstream.affinity_models.join("、")}
+                                      </span>
+                                    )}
+                                </span>
+                              </Tooltip>
                             )}
                           </dd>
                         </div>

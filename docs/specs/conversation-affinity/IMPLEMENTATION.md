@@ -53,7 +53,7 @@
 - `(downstream_key_id, prompt_cache_key, occurred_at DESC, event_id DESC)` 索引（`00043`）与 `/api/affinity-bindings/.../requests` 子资源已实现；无注册表、无需迁移回填。
 - `affinity_previous_upstream_id` 尚未写入捕获与摄入校验，`usage-batch` schema、`openapi.yaml`、`docs/api.md` 与 `docs/protocol.md` 需同步。
 - 在途活跃快照尚未携带亲和字段：`affinity_upstream_id`/`affinity_previous_upstream_id` 是首次尝试与前次绑定事实，`affinity_source` 必须是当前值（首次尝试失败后变为 `temporary_failover`），否则切换态在终态前不可见。需要 core 活跃登记表与 `/internal/v1/live` 同步扩展。
-- 上游卡片 `affinity_targets` 尚未实现（当前用 `affinity_conversations`/`affinity_models`）。
+- `fault_failover` 的切换 `from` 依赖 `usage_events.affinity_previous_upstream_id`（契约已定，列、捕获与摄入校验未落地），当前该侧为 `null`，前端以“绑定失效 → new”呈现。
 
 - 每模型 chip、切换瞬态、会话详情页、scoped 调用记录与上游亲和计数已落地；实时页部分历史列表仍未虚拟化。
 - `fault_failover` 的切换 `from` 依赖 `usage_events.affinity_previous_upstream_id`（契约已定，捕获、摄入校验与在途快照字段均未落地），当前前端以“绑定失效 → new”呈现，不回推已被覆盖的绑定行。

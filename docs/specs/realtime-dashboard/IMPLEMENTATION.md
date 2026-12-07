@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: 基础实时页已实现；亲和可见性与详情页扩展待实现
+- Implementation: 实时页、亲和可见性、会话/上游详情页与 scoped 记录均已实现；剩余项见 Remaining Gaps
 - Lifecycle: active
 - Catalog note: `/live`、单一认证 SSE、core 活跃快照、500ms 轮询、250ms/1s/5s 合并窗口、`prompt_cache_key` 元数据与 demo 场景均已落地；REQ-LIVE-013 已返回亲和字段，亲和候选排序与当前绑定重算仍待实现；5 分钟工作集亲和快照、每模型 chip/tooltip、上游亲和计数、会话/上游可深链详情页、scoped 调用记录与 `live.upstream-detail` 已落地；响应头级 `Referrer-Policy` 与原始 key 的日志/审计脱敏仍待补。
 
@@ -36,14 +36,14 @@
 | REQ-LIVE-022 | 已实现 | 多实例按 `request_id` 去重、保留 `instance_id`；不可达实例显示 unknown 与心跳年龄且不计活跃；在途/排队/并行会话分别计数。 |
 | REQ-LIVE-023 | 已实现 | core `/internal/v1/meta` 声明 `live_snapshot`；控制面仅向声明能力的实例请求 `/internal/v1/live`，旧 core 继续服务与上报。 |
 | REQ-LIVE-024 | 已实现 | SSE、快照、详情抽屉、`usage_events`、spool 与请求详情均只含元数据；测试断言无正文。 |
-| REQ-LIVE-025 | 已实现 | `live.upstreams` 用完整 `usage_events` 聚合 5m/1h 请求、成功、失败与最后错误；卡片显示启用状态、代理运行态、绑定模型数、最近测试（控制面内存）与同一 tick 快照的亲和对话数/模型列表；点击卡片打开 `/live/upstreams/:id`。 |
-| REQ-LIVE-026 | 已实现 | live hub 每 tick 生成一份 5 分钟工作集亲和快照（`payloads_affinity.go`），按 `(conversation, model)` 解析精确桶→fallback→待分配，并按最近终态尝试推导 `temporary_failover`/`fault_failover` 切换；`live.conversations[].affinity[]` 与 `live.upstreams.{affinity_conversations,affinity_models}` 共用该快照与 `captured_at`，构建失败时 `affinity` 为 `null`。存储侧新增 `AffinityStatesFor` 批量读取（两条有界查询），前端不再逐卡请求亲和接口。 |
+| REQ-LIVE-025 | 已实现 | `live.upstreams` 用完整 `usage_events` 聚合 5m/1h 请求、成功、失败与最后错误；卡片显示启用状态、代理运行态、绑定模型数、最近测试（控制面内存）与同一 tick 快照的亲和对话数、模型列表与每模型有效目标/计入会话数（`affinity_targets`）；快照不可用时这些字段为 `null`，卡片显示未知而不是 0；点击卡片打开 `/live/upstreams/:id`。 |
+| REQ-LIVE-026 | 部分实现 | live hub 每 tick 生成一份 5 分钟工作集亲和快照（`payloads_affinity.go`），按 `(conversation, model)` 解析精确桶→fallback→待分配，并按最近终态尝试的 `affinity_source`、`affinity_upstream_id` 与实际上游 `upstream_id` 推导切换：`temporary_failover` 的 `from` 是绑定目标、`to` 是实际上游，回到绑定即结束；`fault_failover` 的 `from` 为 `affinity_previous_upstream_id`，该列尚未捕获，因此当前为 `null`，前端按“绑定失效 → new”呈现。`live.conversations[].affinity[]`、`live.upstreams.{affinity_conversations,affinity_models,affinity_targets}` 与共享 `captured_at` 已下发，构建失败时这些字段为 `null`（前端显示未知，不显示 0），前端不逐卡请求亲和接口。 |
 | REQ-LIVE-027 | 部分实现 | `/live/conversations/:downstream_key_id/:prompt_cache_key` 可深链：工作集状态与卡片统计（离开工作集即停止）、亲和面板（有效目标与切换、纪元、fallback、模型级绑定、待分配）与直接可用的绑定/清除/reset（功能关闭时只读）。scoped 记录首屏 50、游标更早、`occurred_at DESC, event_id DESC`，历史经 `GET /api/affinity-bindings/{key}/{prompt}/requests`（复合 keyset 游标 + `00043` 索引），实时尾部订阅 `live.records`（`filters.downstream_key`）本地匹配、按 `request_id` 去重、100 条上限并标注“可能不完整”。文档级 `no-referrer` 已加；响应头形式的 `Referrer-Policy`、访问日志与审计对原始 key 的脱敏仍待办（属服务端，见 Remaining Gaps）。 |
 | REQ-LIVE-028 | 已实现 | `/live/upstreams/:id` 与 `?section=conversations\|models\|records` 可深链、刷新恢复；对话/模型成员来自每 tick 工作集亲和快照，行内与指标只计 `usage_events.upstream_id = :id`（切走的调用不计，无调用显示 0/—）；`live.upstream-detail` 按 section 独立游标（20/50/100）批量返回每页行的 `m5` 与 `today` 六项指标，`today` 用业务时区切分，超帧预算从末尾丢弃并计 `truncated`；记录区复用实时记录行与详情抽屉（实时尾部 + 上游筛选历史）；三张列表均为窗口化；未知或已归档 id 经上游目录判定为显式不可用。 |
 | REQ-LIVE-029 | 部分实现 | 会话/上游详情及其 section 由路径与查询参数唯一指定，刷新、前进/后退与直接粘贴均可恢复；无效或未知 id 显示明确不可用态；卡片与上游卡片点击、“更多 → 亲和”均导航到可寻址页面（原会话亲和抽屉已删除）。实时页的实时记录详情抽屉仍为组件内弹窗，未纳入 URL。 |
-| REQ-LIVE-030 | 部分实现 | 会话列表已用 `useWindowVirtualizer` 实现窗口化；实时记录表、模型性能表、路由决策、出站代理、上游卡片网格与实例列表仍全量渲染，待引入虚拟列表并保持焦点与滚动锚点。上游详情的对话/模型/记录列表待随 REQ-LIVE-028 一并实现。 |
+| REQ-LIVE-030 | 部分实现 | 会话列表已用 `useWindowVirtualizer` 实现窗口化；实时记录表、模型性能表、路由决策、出站代理、上游卡片网格与实例列表仍全量渲染，待引入虚拟列表并保持焦点与滚动锚点。上游详情的对话/模型/记录三张列表与 scoped 记录已窗口化。 |
 
-- Requirement coverage: 25 / 30 已实现；5 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；0 未实现；0 阻塞。
+- Requirement coverage: 24 / 30 已实现；6 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-026、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；0 未实现；0 阻塞。
 - Verification commands（均在本工作树实际执行）：
   - `cd core && cargo test` — 通过。
   - `cd server && go test ./...` — 通过。
@@ -70,12 +70,12 @@
 - 路由候选状态由当前配置、绑定与代理运行态推导，不是决策发生时的历史快照；没有为实时视图新增决策历史表。
 - 会话亲和的 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id` 已接入实时读模型；亲和候选排序与当前绑定重算尚未实现，当前仍展示稳定候选顺序。
 - 会话详情页缺少响应头形式的 `Referrer-Policy`、访问日志与审计对原始 key 的脱敏（当前只有文档级 `no-referrer`）；实时页的实时记录详情抽屉仍是组件内弹窗，未纳入 URL。
-- 虚拟化仅覆盖会话列表；模型性能表、路由决策、出站代理、上游卡片网格、实例列表与实时记录表仍需窗口化。
-- `live.records` 当前只有 5 分钟窗口与 20/50/100 档；会话详情页需要新增 `/api/affinity-bindings/.../requests` 历史分页，实时尾部用 `filters.downstream_key` 订阅后本地匹配。上游详情页复用 upstream 过滤并支持加载更早。
+- 虚拟化覆盖会话列表、上游详情的对话/模型/记录三张列表与 scoped 记录；模型性能表、路由决策、出站代理、上游卡片网格、实例列表与实时页的实时记录表仍需窗口化。
+- `live.records` 仍只有 5 分钟窗口与 20/50/100 档；会话详情页的历史分页走 `/api/affinity-bindings/.../requests`（复合 keyset 游标与 `00043` 索引），实时尾部用 `filters.downstream_key` 订阅后本地匹配，`request_id` 去重并以 100 条为上限标注“可能不完整”。
 - 在途活跃快照尚未携带首次尝试的亲和字段。
 - 会话详情 URL 含原始 `prompt_cache_key`；前端 `Referrer-Policy`、访问日志脱敏与审计脱敏尚未实现。
-- `live.upstream-detail` topic（对话/模型页与 3×4 批量指标）尚未实现；`live.upstreams` 的 `affinity_targets` 尚未实现。
-- `openapi.yaml` 与 `docs/api.md` 尚未登记 `/api/affinity-bindings/.../requests`、`affinity_previous_upstream_id` 与新增的 Live 载荷字段；实现时同步。
+- `fault_failover` 的切换 `from` 依赖 `usage_events.affinity_previous_upstream_id`（契约已定，列、捕获与摄入校验未落地），当前该侧为 `null`，前端以“绑定失效 → new”呈现。
+- `affinity_previous_upstream_id` 尚未在 `openapi.yaml`、`docs/api.md`、`docs/protocol.md` 与 usage-batch schema 中登记（列本身未落地）；Live SSE 载荷由 `contracts/live-events.md` 承载，不进 openapi。
 - egress/upstream 最近测试结果按设计只存在于控制面内存，重启后显示未知。
 - 仓库内没有 Playwright 全链路栈；视觉证据来自 demo 静态构建。
 
