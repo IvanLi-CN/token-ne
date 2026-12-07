@@ -754,6 +754,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     }
     let resolution_model = resolution.model.model_id.clone();
     let prompt_cache_key = body.affinity_key(&parts.headers);
+    let reasoning_effort = body.reasoning_effort();
     let requested_model = body.model().to_owned();
     let affinity = match (&state.affinity, prompt_cache_key.as_deref()) {
         (Some(runtime), Some(key))
@@ -813,6 +814,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         candidates,
         started: auth.started,
         observer: state.forwarding_observer,
+        reasoning_effort,
         prompt_cache_key,
         affinity,
         affinity_eligible,
@@ -933,6 +935,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
     }
     let prompt_cache_key = body.affinity_key(&parts.headers);
+    let reasoning_effort = body.reasoning_effort();
     let request_id = parts
         .headers
         .get("x-request-id")
@@ -958,6 +961,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         candidates,
         started: auth.started,
         observer: state.forwarding_observer,
+        reasoning_effort,
         prompt_cache_key,
         affinity: None,
         affinity_eligible: false,

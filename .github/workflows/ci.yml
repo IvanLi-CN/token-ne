@@ -172,6 +172,32 @@ jobs:
       - run: bun run build:demo
         working-directory: web
 
+  # The drawer's layout contract (REQ-RD-010) needs a real browser: jsdom reports
+  # zero for every layout metric, so only Playwright can prove the drawer width,
+  # the grids and the no-truncation rule. Blocking on purpose - a layout
+  # regression is invisible to every other check in this workflow.
+  web-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+        working-directory: web
+      # Keyed on the lockfile so a Playwright upgrade re-downloads the browsers.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+      - run: bunx playwright install --with-deps chromium
+        working-directory: web
+      - run: bun run test:e2e
+        working-directory: web
+
   userscript:
     runs-on: ubuntu-latest
     steps:

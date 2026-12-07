@@ -183,6 +183,10 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 非空时费用模型归属只认它，只有缺失时才使用 `requested_model`；即使 `resolved_model` 已不在当前配置中，只要保留的价格时间轴覆盖该时刻就按它计价；没有覆盖该时刻的价格区段时费用为 `null` 并告警，不得因此丢弃事件。价格时间轴与重算见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID；`model`、`upstream`、`status` 可重复传递，同一字段内为 OR，不同字段为 AND。请求列表与详情返回 `request_count`：网关事件为 1，导入的小时 rollup 桶为其代表的请求数；Web 仅对 `rollup:` 小时桶标注“小时汇总桶”，逐条导入行显示普通计数。
 - `GET /api/requests/{request_id}` 还返回 `error_message` 与上游结构化错误字段 `upstream_error_code`、`upstream_error_type`、`upstream_error_message`；后者分别截断到 128、128、1024 个字符，只保存上游 `error` 对象，不保存原始响应体。旧 Core、导入历史和非结构化失败为 `null`。
+- `GET /api/requests/{request_id}` 返回的 `status_rewritten_from` 是真实上游 HTTP 状态，只在它与 `http_status` 不同时非空，覆盖改写规则命中以及 `401`/`403`、编码/协议错误、`1xx`/`3xx` 映射为 `502` 的本地合成状态；`error_class` 为传输类（连接、DNS、TLS、首字节/空闲超时）或本地错误/中止时为 `null`，即使已收到上游响应头。
+- `GET /api/requests/{request_id}` 返回的 `rewritten_code` 是状态改写规则产出的下游错误码；透传响应、固定本地映射（如 `401`/`403` → `502 upstream_auth_failed`）与旧 Core 为 `null`。
+- `GET /api/requests/{request_id}` 还返回 `reasoning_effort`：客户端请求的思考等级，最多 64 个字符；旧 Core、导入历史与未声明该字段的请求为 `null`。
+- `GET /api/requests/{request_id}` 在存在可用价格事实时返回 `cost_parts`：按计费 Token 分量（输入文本、缓存输入、缓存写入、音频输入、图像输入、缓存图像输入、输出文本、推理、音频输出、图像输出）拆分的 `{tokens, usd}`，各分项 `usd` 之和等于 `cost_usd`；导入历史与缺价行省略该字段。明细同时返回 `text_input_tokens` 与 `text_output_tokens`，供费用分项与 Token 总量比对。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
 - 价格按 `occurred_at` 的时间轴区段选择；保存价格不直接改写历史费用，历史费用由异步重算任务按修订与费用比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，接口与批次契约见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
 

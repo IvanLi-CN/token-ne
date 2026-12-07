@@ -153,7 +153,7 @@
 - 路由视图 MUST 按解析后模型展示候选上游、实际选中上游、尝试序号、重试原因、状态码改写与出站方式。
 - MUST 提供 15m/1h/6h/24h 窗口与最多 100 条决策记录；MUST 显示候选可用、禁用、代理不可用三种状态。
 - 路由视图 MUST NOT 引入账号池、权重或健康评分语义；当前实现按上游 ID 与上游模型 ID 稳定升序展示候选，亲和候选排序与当前绑定重算为待实现要求。历史决策的候选顺序是当前重算，MUST NOT 被宣称成决策时快照。
-- 点击决策 MUST 打开对应请求的元数据详情。
+- 点击决策 MUST 打开路由决策抽屉；抽屉 MUST 保留候选、尝试与重试上下文，并提供 `/requests?request=<request_id>` 入口。
 - Inputs: 活跃快照的尝试状态、终态事件的尝试字段、`downstream_key_id`、`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`、已持久化的 `prompt_cache_key`（与亲和键同一归一化值）、解析后模型、当前 fallback/精确桶（含 epoch，用于重算绑定优先与 Affinity rank）、上游与代理资格。
 - Outputs: 模型/上游泳道时间线与决策记录列表。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -348,9 +348,9 @@
 
 ### VER-LIVE-013
 
-- Method: 构造多候选、重试、状态码改写与代理不可用的决策，切换四档窗口。
+- Method: 构造多候选、重试、状态码改写与代理不可用的决策，切换四档窗口；点击决策断言抽屉保留候选与尝试上下文，且入口指向 `/requests?request=<request_id>`。
 - covers: `REQ-LIVE-013`
-- Pass condition: 泳道与记录顺序符合 FR-6，状态与尝试正确，无账号池字段。
+- Pass condition: 泳道与记录顺序符合 FR-6，状态与尝试正确，无账号池字段；决策抽屉与深链入口符合契约。
 
 ### VER-LIVE-014
 

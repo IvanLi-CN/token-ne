@@ -125,11 +125,12 @@ it("uses opaque cursors, returns to page one on filter change, and separates gat
   mount("/requests");
   fireEvent.click(await screen.findByRole("button", { name: "查看请求 req-1" }));
   const dialog = await screen.findByRole("dialog", { name: "请求详情" });
-  expect(await within(dialog).findByText("429")).toBeTruthy();
-  expect(within(dialog).getByText("42")).toBeTruthy();
-  expect(within(dialog).getByText("upstream returned an error status")).toBeTruthy();
-  expect(within(dialog).getByText("credential=secret-value")).toBeTruthy();
-  expect(within(dialog).getByText(/可能包含敏感内容/)).toBeTruthy();
+  const chain = await within(dialog).findByLabelText("失败因果链");
+  expect(within(chain).getByText("429")).toBeTruthy();
+  expect(within(chain).getByText("rate_limit_exceeded")).toBeTruthy();
+  expect(within(chain).getByText("upstream returned an error status")).toBeTruthy();
+  expect(within(chain).getByText("credential=secret-value")).toBeTruthy();
+  expect(within(chain).getByText(/可能包含敏感内容/)).toBeTruthy();
   expect(within(dialog).queryByText("hidden-body")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

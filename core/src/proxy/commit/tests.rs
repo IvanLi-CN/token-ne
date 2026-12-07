@@ -218,6 +218,8 @@ fn test_facts() -> ForwardingFacts {
         attempts: 1,
         status: Some(200),
         status_rewritten_from: None,
+        rewritten_code: None,
+        reasoning_effort: None,
         request_bytes: 0,
         request_bytes_decoded: None,
         request_bytes_upstream: None,

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/IvanLi-CN/token-ne/server/internal/cost"
 )
 
 // UsageRange is the occurred_at window shared by every usage query. Source,
@@ -175,32 +177,60 @@ type RequestSummary struct {
 
 type RequestDetail struct {
 	RequestSummary
-	ErrorClass             *string `json:"error_class"`
-	ErrorCode              *string `json:"error_code"`
-	ErrorMessage           *string `json:"error_message"`
-	UpstreamErrorCode      *string `json:"upstream_error_code"`
-	UpstreamErrorType      *string `json:"upstream_error_type"`
-	UpstreamErrorMessage   *string `json:"upstream_error_message"`
-	InputTokens            *int64  `json:"input_tokens"`
-	CachedInputTokens      *int64  `json:"cached_input_tokens"`
-	CacheWriteTokens       *int64  `json:"cache_write_tokens"`
-	AudioInputTokens       *int64  `json:"audio_input_tokens"`
-	AudioOutputTokens      *int64  `json:"audio_output_tokens"`
-	ImageInputTokens       *int64  `json:"image_input_tokens"`
-	CachedImageInputTokens *int64  `json:"cached_image_input_tokens"`
-	ImageOutputTokens      *int64  `json:"image_output_tokens"`
-	OutputTokens           *int64  `json:"output_tokens"`
-	ReasoningTokens        *int64  `json:"reasoning_tokens"`
-	AttemptTTFB            *int    `json:"attempt_ttfb_ms"`
-	AttemptDuration        *int    `json:"attempt_duration_ms"`
+	ErrorClass           *string `json:"error_class"`
+	ErrorCode            *string `json:"error_code"`
+	ErrorMessage         *string `json:"error_message"`
+	UpstreamErrorCode    *string `json:"upstream_error_code"`
+	UpstreamErrorType    *string `json:"upstream_error_type"`
+	UpstreamErrorMessage *string `json:"upstream_error_message"`
+	InputTokens          *int64  `json:"input_tokens"`
+	// TextInputTokens/TextOutputTokens are the tokens billed at the text rates;
+	// the detail counters include the cached, audio, image and reasoning parts.
+	TextInputTokens        *int64 `json:"text_input_tokens"`
+	TextOutputTokens       *int64 `json:"text_output_tokens"`
+	CachedInputTokens      *int64 `json:"cached_input_tokens"`
+	CacheWriteTokens       *int64 `json:"cache_write_tokens"`
+	AudioInputTokens       *int64 `json:"audio_input_tokens"`
+	AudioOutputTokens      *int64 `json:"audio_output_tokens"`
+	ImageInputTokens       *int64 `json:"image_input_tokens"`
+	CachedImageInputTokens *int64 `json:"cached_image_input_tokens"`
+	ImageOutputTokens      *int64 `json:"image_output_tokens"`
+	OutputTokens           *int64 `json:"output_tokens"`
+	ReasoningTokens        *int64 `json:"reasoning_tokens"`
+	AttemptTTFB            *int   `json:"attempt_ttfb_ms"`
+	AttemptDuration        *int   `json:"attempt_duration_ms"`
 	// Deprecated v1 aliases, always equal to the attempt_* fields.
-	UpstreamTTFB        *int    `json:"upstream_ttfb_ms"`
-	UpstreamDuration    *int    `json:"upstream_duration_ms"`
-	RequestBytes        *int64  `json:"request_bytes"`
-	ResponseBytes       *int64  `json:"response_bytes"`
-	StatusRewrittenFrom *int    `json:"status_rewritten_from"`
-	PriceSource         *string `json:"price_source"`
-	PriceSourceID       *string `json:"price_source_id"`
+	UpstreamTTFB        *int   `json:"upstream_ttfb_ms"`
+	UpstreamDuration    *int   `json:"upstream_duration_ms"`
+	RequestBytes        *int64 `json:"request_bytes"`
+	ResponseBytes       *int64 `json:"response_bytes"`
+	StatusRewrittenFrom *int   `json:"status_rewritten_from"`
+	// RewrittenCode is the status rewrite rule code emitted downstream; null
+	// for pass-through responses, fixed local mappings and old cores.
+	RewrittenCode *string `json:"rewritten_code"`
+	// ReasoningEffort is null for old cores and requests that omit it.
+	ReasoningEffort *string `json:"reasoning_effort"`
+	PriceSource     *string `json:"price_source"`
+	PriceSourceID   *string `json:"price_source_id"`
+	// CostParts splits the stored total by token component using the price
+	// revision the event was billed with. It is empty when the event has no
+	// revision or the stored use is not priceable.
+	CostParts *CostParts `json:"cost_parts,omitempty"`
+}
+
+// CostParts is one request's money split by token component; every USD value
+// is a decimal dollar string, and Tokens counts the billed component.
+type CostParts struct {
+	InputText        cost.Part `json:"input_text"`
+	CachedInput      cost.Part `json:"cached_input"`
+	CacheWrite       cost.Part `json:"cache_write"`
+	AudioInput       cost.Part `json:"audio_input"`
+	ImageInput       cost.Part `json:"image_input"`
+	CachedImageInput cost.Part `json:"cached_image_input"`
+	OutputText       cost.Part `json:"output_text"`
+	Reasoning        cost.Part `json:"reasoning"`
+	AudioOutput      cost.Part `json:"audio_output"`
+	ImageOutput      cost.Part `json:"image_output"`
 }
 
 // usageTotals is the single column list every usage aggregate selects, in the
@@ -519,23 +549,73 @@ func (s *Store) UsageRequests(ctx context.Context, f RequestFilter) ([]RequestSu
 
 func (s *Store) UsageRequest(ctx context.Context, id string) (RequestDetail, error) {
 	var v RequestDetail
-	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,upstream_error_code,upstream_error_type,upstream_error_message,input_tokens,cached_input_tokens,
+	var base cost.Prices
+	var rawTiers []byte
+	var revisionUsable bool
+	err := s.Pool.QueryRow(ctx, `select `+requestColumns+`,pr.source,pr.source_id,error_class,error_code,error_message,upstream_error_code,upstream_error_type,upstream_error_message,text_input_tokens,text_output_tokens,input_tokens,cached_input_tokens,
  cache_write_tokens,audio_input_tokens,audio_output_tokens,
  image_input_tokens,cached_image_input_tokens,image_output_tokens,
  output_tokens,reasoning_tokens,attempt_ttfb_ms,attempt_duration_ms,
- request_bytes,response_bytes,status_rewritten_from `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
- order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.UpstreamErrorCode, &v.UpstreamErrorType, &v.UpstreamErrorMessage, &v.InputTokens, &v.CachedInputTokens,
+request_bytes,response_bytes,status_rewritten_from,rewritten_code,reasoning_effort,
+pr.input_usd_per_mtok::text,pr.cached_input_usd_per_mtok::text,pr.output_usd_per_mtok::text,
+pr.cache_write_usd_per_mtok::text,pr.audio_input_usd_per_mtok::text,pr.audio_output_usd_per_mtok::text,
+pr.reasoning_usd_per_mtok::text,pr.image_input_usd_per_mtok::text,
+pr.cached_image_input_usd_per_mtok::text,pr.image_output_usd_per_mtok::text,
+ pr.tiers,u.price_revision_id is not null `+requestFrom+` left join price_revisions pr on pr.id=u.price_revision_id where request_id=$1
+ order by occurred_at desc,event_id desc limit 1`, id).Scan(append(v.fields(), &v.PriceSource, &v.PriceSourceID, &v.ErrorClass, &v.ErrorCode, &v.ErrorMessage, &v.UpstreamErrorCode, &v.UpstreamErrorType, &v.UpstreamErrorMessage, &v.TextInputTokens, &v.TextOutputTokens, &v.InputTokens, &v.CachedInputTokens,
 		&v.CacheWriteTokens, &v.AudioInputTokens, &v.AudioOutputTokens,
 		&v.ImageInputTokens, &v.CachedImageInputTokens, &v.ImageOutputTokens,
 		&v.OutputTokens, &v.ReasoningTokens, &v.AttemptTTFB, &v.AttemptDuration,
-		&v.RequestBytes, &v.ResponseBytes, &v.StatusRewrittenFrom)...)
+		&v.RequestBytes, &v.ResponseBytes, &v.StatusRewrittenFrom, &v.RewrittenCode, &v.ReasoningEffort,
+		&base.Input, &base.Cached, &base.Output, &base.CacheWrite, &base.AudioIn, &base.AudioOut,
+		&base.Reasoning, &base.ImageIn, &base.CachedImageIn, &base.ImageOut,
+		&rawTiers, &revisionUsable)...)
 	v.OccurredAt = v.OccurredAt.UTC()
 	if err != nil {
 		return v, normalize(err)
 	}
 	v.UpstreamTTFB = v.AttemptTTFB
 	v.UpstreamDuration = v.AttemptDuration
+	if revisionUsable {
+		// The stored total came from this revision, so splitting with it keeps the
+		// parts and the total on the same price facts.
+		v.CostParts = breakdownParts(base, rawTiers, v)
+	}
 	return v, nil
+}
+
+// breakdownParts splits one stored row using the revision it was billed with.
+// A row with a stored total but no price facts keeps a nil breakdown rather
+// than a zeroed one, because zero dollars would read as a free request.
+func breakdownParts(base cost.Prices, rawTiers []byte, row RequestDetail) *CostParts {
+	var tiers []cost.Tier
+	if len(rawTiers) > 0 {
+		if err := json.Unmarshal(rawTiers, &tiers); err != nil {
+			tiers = nil
+		}
+	}
+	parts, ok := cost.Breakdown(base, tiers, cost.Usage{
+		TextInput: row.TextInputTokens, TextOutput: row.TextOutputTokens,
+		Input: row.InputTokens, Cached: row.CachedInputTokens, CacheWrite: row.CacheWriteTokens,
+		AudioIn: row.AudioInputTokens, AudioOut: row.AudioOutputTokens,
+		Reasoning: row.ReasoningTokens, Output: row.OutputTokens,
+		ImageIn: row.ImageInputTokens, CachedImageIn: row.CachedImageInputTokens,
+		ImageOut: row.ImageOutputTokens,
+	})
+	// A structurally valid breakdown can still fail to reproduce the stored
+	// total: a dangling price revision leaves every rate null, and a component
+	// with tokens but no rate leaves it partially priced. Returning such a split
+	// would render every component as free beside an unknown total.
+	if !ok || parts.TotalUSD() == nil {
+		return nil
+	}
+	return &CostParts{
+		InputText: parts.InputText, CachedInput: parts.CachedInput,
+		CacheWrite: parts.CacheWrite, AudioInput: parts.AudioInput,
+		ImageInput: parts.ImageInput, CachedImageInput: parts.CachedImageInput,
+		OutputText: parts.OutputText, Reasoning: parts.Reasoning,
+		AudioOutput: parts.AudioOutput, ImageOutput: parts.ImageOutput,
+	}
 }
 
 // PruneUsage and PruneAudit delete one bounded batch. Scheduling belongs to

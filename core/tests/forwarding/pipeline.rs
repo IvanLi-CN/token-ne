@@ -509,6 +509,124 @@ async fn retry_after_is_preserved_on_rewritten_429() {
 }
 
 #[tokio::test]
+async fn opted_out_429_reaches_the_client_with_its_body() {
+    let (target, count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS; 3],
+        Some("0"),
+        r#"{"error":{"message":"busy","type":"rate_limit_error","code":"rate_limit_exceeded"}}"#,
+        "application/json",
+    )
+    .await;
+    // The default downstream() opts out of status rewriting, so once the retries
+    // are exhausted the upstream 429 is the response: same status, same body.
+    let response = respond(
+        core_router(ServerState::new(configured(target), "control".into())),
+        json!({"model":"gpt-5"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "rate_limit_exceeded");
+    assert_eq!(count.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn opted_out_5xx_reaches_the_client_with_its_body() {
+    let (target, count) = retrying_target(
+        vec![StatusCode::SERVICE_UNAVAILABLE; 3],
+        None,
+        r#"{"error":{"message":"down","type":"server_error","code":"overloaded"}}"#,
+        "application/json",
+    )
+    .await;
+    // Same rule as the 429 case: without a matching rewrite rule the upstream
+    // 5xx is the response, so its body must survive the retry loop.
+    let response = respond(
+        core_router(ServerState::new(configured(target), "control".into())),
+        json!({"model":"gpt-5"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "overloaded");
+    assert_eq!(count.load(Ordering::SeqCst), 3);
+}
+
+// REQ-RD-008 / docs/errors.md: a transport failure that never received a
+// usable upstream body must not claim an upstream HTTP status. The control
+// plane rejects that combination with a 422 and the core drops the event, so
+// the failure would vanish from usage entirely.
+#[tokio::test]
+async fn mid_body_timeout_on_a_2xx_records_no_upstream_status() {
+    let target =
+        upstream(Router::new().route(
+            "/v1/chat/completions",
+            post(|| async {
+                let first = futures_util::stream::once(async {
+                    Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b"{\"ok\":"))
+                });
+                let stream = futures_util::StreamExt::chain(
+                    first,
+                    futures_util::stream::pending::<
+                        Result<axum::body::Bytes, std::convert::Infallible>,
+                    >(),
+                );
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    Body::from_stream(stream),
+                )
+            }),
+        ))
+        .await;
+    type Observed = (Option<u16>, Option<String>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let app = core_router(
+        ServerState::new(
+            configured_with(target, |config| {
+                // Every candidate must time out quickly: a retry moves to the
+                // next upstream, and the default five-minute idle would
+                // otherwise stall the test on the second attempt.
+                for upstream in config["upstreams"].as_array_mut().unwrap() {
+                    upstream["idle_timeout_ms"] = json!(100);
+                }
+            }),
+            "control".into(),
+        )
+        .with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some((
+                    facts.status_rewritten_from,
+                    facts
+                        .error_class
+                        .as_ref()
+                        .map(|class| class.as_str().to_owned()),
+                ));
+            },
+        )),
+    );
+    let response = app
+        .oneshot(downstream(json!({"model":"gpt-5"})))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert_eq!(
+        observed.1.as_deref(),
+        Some("idle_timeout"),
+        "the stalled body must be an idle timeout: {observed:?}"
+    );
+    assert_eq!(
+        observed.0, None,
+        "a transport failure must not claim an upstream status"
+    );
+}
+
+#[tokio::test]
 async fn bad_request_is_not_retried_and_normalizes_error_shape() {
     let (target, count) = retrying_target(
         vec![StatusCode::BAD_REQUEST],
@@ -831,4 +949,286 @@ async fn retries_rewrite_the_mapped_model_on_every_attempt() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["x-token-ne-attempts"], "2");
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
+}
+
+// REQ-RD-008: the rewrite path must capture the upstream structured error,
+// because the synthesized 503 never exposes the upstream body to the client.
+#[tokio::test]
+async fn rewritten_429_captures_upstream_error_detail() {
+    let (target, _count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS; 3],
+        Some("0"),
+        r#"{"error":{"message":"slow down","type":"rate_limit_error","code":"gateway_concurrency_limit"}}"#,
+        "application/json",
+    )
+    .await;
+    type Observed = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<u16>,
+        Option<u16>,
+    );
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let mut downstream = downstream(json!({"model":"gpt-5"}));
+    downstream
+        .headers_mut()
+        .remove("x-token-ne-no-status-rewrite");
+    let response = core_router(
+        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some((
+                    facts.upstream_error_code.clone(),
+                    facts.upstream_error_type.clone(),
+                    facts.upstream_error_message.clone(),
+                    facts.status,
+                    facts.status_rewritten_from,
+                ));
+            },
+        )),
+    )
+    .oneshot(downstream)
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert_eq!(observed.0.as_deref(), Some("gateway_concurrency_limit"));
+    assert_eq!(observed.1.as_deref(), Some("rate_limit_error"));
+    assert_eq!(observed.2.as_deref(), Some("slow down"));
+    assert_eq!(observed.3, Some(503));
+    assert_eq!(observed.4, Some(429));
+}
+
+// A normalized upstream error replaces the body the upstream sent, so this is
+// the last point its wire bytes exist. Without them the transfer view reports
+// 未记录 for a response that was in fact read, which is what a 4xx upstream
+// produced on 89% of a production week.
+#[tokio::test]
+async fn normalized_upstream_error_records_wire_bytes() {
+    let (target, _count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS; 3],
+        Some("0"),
+        r#"{"error":{"message":"slow down","type":"rate_limit_error","code":"gateway_concurrency_limit"}}"#,
+        "application/json",
+    )
+    .await;
+    type Observed = (Option<u64>, Option<u64>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let mut downstream = downstream(json!({"model":"gpt-5"}));
+    downstream
+        .headers_mut()
+        .remove("x-token-ne-no-status-rewrite");
+    let response = core_router(
+        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() =
+                    Some((facts.response_bytes_upstream, facts.response_bytes_decoded));
+            },
+        )),
+    )
+    .oneshot(downstream)
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert!(
+        observed.0.is_some_and(|bytes| bytes > 0),
+        "the upstream wire bytes of a normalized error must be recorded, got {:?}",
+        observed.0
+    );
+    assert!(
+        observed.1.is_some_and(|bytes| bytes > 0),
+        "the decoded size of a normalized error must be recorded, got {:?}",
+        observed.1
+    );
+}
+
+// REQ-RD-008: a body that cannot be decoded must not report a decoded size.
+// `0 B` would read as a successful decode to zero, which the transfer view
+// presents as a real fact about the leg.
+#[tokio::test]
+async fn undecodable_upstream_error_body_reports_no_decoded_size() {
+    const BODY: &str = "not gzip at all";
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                [
+                    (header::CONTENT_TYPE, "application/json"),
+                    (header::CONTENT_ENCODING, "gzip"),
+                ],
+                BODY,
+            )
+                .into_response()
+        }),
+    ))
+    .await;
+    type Observed = (Option<u64>, Option<u64>, Option<String>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let mut downstream = downstream(json!({"model":"gpt-5"}));
+    downstream
+        .headers_mut()
+        .remove("x-token-ne-no-status-rewrite");
+    let response = core_router(
+        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some((
+                    facts.response_bytes_upstream,
+                    facts.response_bytes_decoded,
+                    facts.upstream_error_code.clone(),
+                ));
+            },
+        )),
+    )
+    .oneshot(downstream)
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert_eq!(
+        observed.0,
+        Some(BODY.len() as u64),
+        "the wire body was transferred"
+    );
+    assert_eq!(observed.1, None, "a failed decode is not a decode to zero");
+    assert_eq!(
+        observed.2, None,
+        "an undecodable body yields no structured detail"
+    );
+}
+
+// REQ-RD-008 and REQ-RD-010: the byte facts describe what the upstream actually
+// transferred, so a chunk past the inspection limit still counts. Summing only
+// the accepted prefix reports 0 B for a body that was read, which the transfer
+// view would show as a real zero-size leg.
+#[tokio::test]
+async fn overflowing_upstream_error_body_still_counts_its_bytes() {
+    const BODY: &str = "{\"error\":{\"message\":\"0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\",\"type\":\"rate_limit_error\",\"code\":\"rate_limit_exceeded\"}}";
+    let (target, _count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS; 3],
+        Some("0"),
+        BODY,
+        "application/json",
+    )
+    .await;
+    type Observed = (Option<u64>, Option<u64>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let mut downstream = downstream(json!({"model":"gpt-5"}));
+    downstream
+        .headers_mut()
+        .remove("x-token-ne-no-status-rewrite");
+    let response = core_router(
+        ServerState::new(
+            configured_with(target, |config| {
+                // Below the body size, so the read overflows on its first chunk.
+                config["limits"]["nonstream_inspect_bytes"] = json!(8);
+            }),
+            "control".into(),
+        )
+        .with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() =
+                    Some((facts.response_bytes_upstream, facts.response_bytes_decoded));
+            },
+        )),
+    )
+    .oneshot(downstream)
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert!(
+        observed.0.is_some_and(|bytes| bytes > 8),
+        "a chunk past the inspection limit still counts as transferred, got {:?}",
+        observed.0
+    );
+    assert_eq!(
+        observed.1, None,
+        "a truncated body was never decoded in full"
+    );
+}
+
+// REQ-RD-008: 401/403 map to a fixed 502 on the first attempt; the real
+// upstream status must still be recorded for the failure chain.
+#[tokio::test]
+async fn upstream_auth_failure_records_original_status() {
+    let (target, count) = retrying_target(
+        vec![StatusCode::UNAUTHORIZED],
+        None,
+        r#"{"error":{"message":"bad key","type":"invalid_request_error","code":"invalid_api_key"}}"#,
+        "application/json",
+    )
+    .await;
+    type Observed = (Option<u16>, Option<u16>, Option<String>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let response = core_router(
+        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some((
+                    facts.status,
+                    facts.status_rewritten_from,
+                    facts.upstream_error_code.clone(),
+                ));
+            },
+        )),
+    )
+    .oneshot(downstream(json!({"model":"gpt-5"})))
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert_eq!(observed.0, Some(502));
+    assert_eq!(observed.1, Some(401));
+    assert_eq!(observed.2.as_deref(), Some("invalid_api_key"));
+}
+
+// REQ-RD-008: a non-JSON upstream error body must not fabricate detail and
+// must not change the rewritten status.
+#[tokio::test]
+async fn rewritten_non_json_upstream_body_keeps_fields_null() {
+    let (target, _count) = retrying_target(
+        vec![StatusCode::SERVICE_UNAVAILABLE; 3],
+        None,
+        "not json",
+        "text/plain",
+    )
+    .await;
+    type Observed = (Option<String>, Option<u16>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    let mut downstream = downstream(json!({"model":"gpt-5"}));
+    downstream
+        .headers_mut()
+        .remove("x-token-ne-no-status-rewrite");
+    let response = core_router(
+        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some((
+                    facts.upstream_error_code.clone(),
+                    facts.status_rewritten_from,
+                ));
+            },
+        )),
+    )
+    .oneshot(downstream)
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert_eq!(observed.0, None);
+    // 503 -> 503 is an identity mapping, so no rewrite provenance is recorded.
+    assert_eq!(observed.1, None);
 }

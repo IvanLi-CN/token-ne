@@ -234,6 +234,7 @@ async fn converted_buffered(
             code: "not_acceptable",
             retry: false,
             rewrite: false,
+            upstream: None,
         });
     }
     let mut decoder = match stream_decoder(encoding) {
@@ -373,6 +374,7 @@ fn prepare_stream(
             code: "not_acceptable",
             retry: false,
             rewrite: false,
+            upstream: None,
         });
     }
     let decoder = if forward_raw {

@@ -1,0 +1,765 @@
+/* Shared request-detail drawer. It is one surface for both the request list and
+   the live records panel, so the layout lives here instead of in either page. */
+
+.request-detail-drawer {
+  position: fixed;
+  inset-block: 0;
+  right: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  width: min(1600px, calc(100vw - 64px));
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: -24px 0 60px -40px rgb(16 32 44 / 45%);
+}
+
+.request-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 24px 12px;
+}
+
+.request-detail-heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.request-detail-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.request-detail-id {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.request-detail-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-content {
+  flex: 1;
+  min-height: 0;
+  padding: 0 24px 20px;
+  overflow: auto;
+}
+
+.request-detail-stale {
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+
+/* Conclusion strip: the verdict first, then model chain, upstream and time. */
+.request-detail-conclusion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  padding: 8px 0;
+}
+
+.request-detail-conclusion-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.request-detail-conclusion-status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.request-detail-conclusion-status code {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.request-detail-conclusion-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 32px;
+  margin: 0;
+  min-width: 0;
+}
+
+.request-detail-conclusion-facts > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.request-detail-conclusion-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-conclusion-facts dd {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: break-word;
+}
+
+.request-detail-conclusion-facts code {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* Failure chain: three stacked rows, each showing a whole segment. */
+.request-detail-chain {
+  display: grid;
+  gap: 2px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--error) 5%, var(--panel));
+}
+
+.request-detail-chain-row {
+  display: grid;
+  grid-template-columns: 48px auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding: 4px 0 4px 12px;
+  border-left: 3px solid var(--border);
+}
+
+.request-detail-chain-row[data-chain="upstream"] {
+  border-left-color: var(--warning);
+}
+
+.request-detail-chain-row[data-chain="downstream"] {
+  border-left-color: var(--error);
+}
+
+.request-detail-chain-hop {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-chain-row b {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.request-detail-chain-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: break-word;
+}
+
+.request-detail-chain-detail code {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.request-detail-upstream-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 8px 0 0 15px;
+  border-top: 1px solid var(--border-quiet);
+  font-size: 12px;
+  overflow-wrap: break-word;
+}
+
+/* Key metrics in the same tinted-strip language the page already uses for its
+   own stats: a wash of the metric's data hue and a 3px bar above it. The hue
+   carries the family (latency / tokens / money / bytes / attempts), so the
+   group reads as one system rather than eight equal labels. */
+.request-detail-readout {
+  display: grid;
+  grid-template-columns: repeat(15, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px 4px;
+}
+
+/* Three primaries at full weight, five supporting cells a third of the size:
+   the group reads as one answer with evidence under it, not eight tiles. */
+/* Three primaries take the top row between them; five supporting facts take the
+   shorter row under it, which is the same 15-column sum. */
+.request-detail-metric.is-primary {
+  grid-column: span 5;
+}
+
+.request-detail-metric:not(.is-primary) {
+  grid-column: span 3;
+}
+
+.request-detail-metric {
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+
+/* The three facts a request exists to answer carry the hue and the size. The
+   supporting five stay quiet, so the group has a peak instead of eight equals. */
+.request-detail-metric.is-primary {
+  /* The shared --stat-tint is 9% in light and 15% in dark; the drawer sits on
+     --panel rather than --surface, so it needs a touch more to read as a cell. */
+  background: color-mix(
+    in srgb,
+    var(--stat-color, var(--primary)) calc(var(--stat-tint) * 1.6),
+    transparent
+  );
+}
+
+.request-detail-metric::before {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 3px;
+  margin-bottom: 10px;
+  border-radius: 2px;
+  background: var(--stat-color, var(--border));
+  opacity: 0.45;
+}
+
+.request-detail-metric.is-primary::before {
+  background: var(--stat-color, var(--primary));
+  opacity: 1;
+}
+
+.request-detail-metric-value {
+  margin: 6px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  /* A currency or byte value broken mid-digits reads as a different number
+     ("US$0.0023" over "81"), so a readout stays on one line. The cells are
+     sized for the longest value production produces; the layout e2e asserts
+     nothing overflows. */
+  white-space: nowrap;
+}
+
+.request-detail-metric.is-primary .request-detail-metric-value {
+  font-size: 26px;
+  letter-spacing: -0.02em;
+}
+
+@media (width < 720px) {
+  .request-detail-usage {
+    grid-column: auto;
+  }
+
+  .request-detail-proportion-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .request-detail-readout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* A primary carries the money and the biggest counts, so it keeps the full
+     width the phone has; the supporting facts pair up beneath it. */
+  .request-detail-metric.is-primary {
+    grid-column: 1 / -1;
+  }
+
+  .request-detail-metric:not(.is-primary) {
+    grid-column: auto;
+  }
+
+  .request-detail-metric.is-primary .request-detail-metric-value {
+    font-size: 24px;
+  }
+}
+
+/* Four detail groups in one row: a label/value pair is short, so a wide
+   two-column card would leave most of its width empty. */
+/* Two fact blocks side by side, the usage pair across both, the transfer pair
+   across both. Every cell is filled: the previous four-column grid left two
+   entire columns empty beside the two fact blocks. */
+.request-detail-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 32px;
+  padding: 8px 0 0;
+}
+
+@media (width < 1024px) {
+  .request-detail-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.request-detail-section h3 {
+  margin: 0 0 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-quiet);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* The time axis and the byte exchange answer the two halves of "why was this
+   slow and expensive", so they share one row instead of each spending a full
+   one: the axis is a single bar and the cards are a single line of facts. */
+/* A time axis needs the full width to be readable — its phases are the widths.
+   The transfer cards sit under it in the same band, since both answer "why was
+   this slow and expensive". */
+.request-detail-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 0;
+  padding-bottom: 4px;
+}
+
+@media (width < 1024px) {
+  .request-detail-flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The request as one time axis. Three phases whose widths are the latencies,
+   because "was the wait before or after the upstream spoke" is the question a
+   slow request raises, and two numbers do not answer it. */
+.request-detail-phases {
+  padding: 8px 12px 0;
+}
+
+.request-detail-phases-bar {
+  display: flex;
+  height: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-quiet);
+  border-radius: 4px;
+  background: var(--panel);
+}
+
+.request-detail-phases-seg {
+  flex-grow: 0;
+  flex-shrink: 0;
+  min-width: 1px;
+}
+
+.request-detail-phases-seg.is-wait {
+  /* A 45% wash vanished on the light panel, so the waiting phase keeps a solid
+     but quieter fill: it must read as a phase, not as empty track. */
+  background: color-mix(in srgb, var(--series-4) 55%, var(--panel));
+}
+
+.request-detail-phases-seg.is-stream {
+  background: var(--series-4);
+}
+
+.request-detail-phases-seg.is-tail {
+  background: color-mix(in srgb, var(--series-4) 28%, var(--panel));
+}
+
+.request-detail-phases-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request-detail-phases-legend > li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Inside the shared row the axis is a block with its own heading, matching the
+   transfer section beside it. */
+.request-detail-flow .request-detail-phases {
+  padding: 8px 0 0;
+  border-bottom: 0;
+}
+
+.request-detail-flow .request-detail-phases h3 {
+  margin: 0 0 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-quiet);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.request-detail-phases-legend b {
+  color: var(--fg);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.request-detail-phases-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  transform: translateY(-1px);
+}
+
+.request-detail-phases-dot.is-wait {
+  background: color-mix(in srgb, var(--series-4) 55%, var(--panel));
+}
+
+.request-detail-phases-dot.is-stream {
+  background: var(--series-4);
+}
+
+.request-detail-phases-dot.is-ghost {
+  background: var(--border);
+}
+
+/* Two cards, one per direction. Each holds the hop in and the hop out, with the
+   compression the gateway applied sitting on the step between them — that is
+   where it happens: one body arrives, another leaves. */
+.request-detail-transfer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.request-detail-transfer-dir {
+  display: grid;
+  align-content: start;
+  padding: 10px 14px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--stat-color) var(--stat-tint), transparent);
+}
+
+.request-detail-transfer-dir[data-dir="request"] {
+  --stat-color: var(--series-5);
+}
+
+.request-detail-transfer-dir[data-dir="response"] {
+  --stat-color: var(--accent);
+}
+
+.request-detail-transfer-title {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Name, the size it cost, how that body was encoded, and — on the hop the
+   gateway re-encoded — what compression did to it. */
+.request-detail-leg {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) 84px minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+
+/* The second hop left the gateway rather than arrived at it, so a hairline
+   marks the turnaround. */
+.request-detail-leg + .request-detail-leg {
+  border-top: 1px solid color-mix(in srgb, var(--stat-color) 25%, transparent);
+}
+
+.request-detail-leg-name {
+  color: color-mix(in srgb, var(--fg) 35%, var(--muted));
+  font-size: 12px;
+}
+
+.request-detail-leg-size {
+  font-size: 15px;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.request-detail-leg-size em {
+  font-size: 12px;
+  font-weight: 400;
+  font-style: normal;
+}
+
+.request-detail-leg-compression {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.request-detail-ratio {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.request-detail-ratio.is-saved {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+}
+
+.request-detail-ratio.is-grown {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning);
+}
+
+.request-detail-ratio.is-even,
+.request-detail-ratio.is-unknown {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: color-mix(in srgb, var(--fg) 30%, var(--muted));
+}
+
+@media (width < 1024px) {
+  .request-detail-transfer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .request-detail-leg {
+    grid-template-columns: minmax(88px, auto) minmax(84px, auto) minmax(0, 1fr);
+    gap: 2px 10px;
+  }
+
+  .request-detail-leg-rate {
+    grid-column: 2 / -1;
+  }
+}
+
+.request-detail-facts {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  column-gap: 12px;
+  margin: 0;
+}
+
+/* Each detail block is a half-width card, so its pairs read two-up: one column
+   of label/value per half, which is the density a 1550px drawer can carry. */
+.request-detail-facts.is-split {
+  grid-template-columns: 80px minmax(0, 1fr) 80px minmax(0, 1fr);
+  column-gap: 12px 28px;
+}
+
+.request-detail-facts-grid {
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.request-detail-fact {
+  display: contents;
+}
+
+.request-detail-fact dt {
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.request-detail-fact dd {
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+
+/* A subject that was archived keeps its value and gains a badge, so the value
+   is never mistaken for a live one. */
+.request-detail-archived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.request-detail-fact dd code {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.request-detail-metric dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-metric.is-primary dt {
+  /* 12px on a tinted cell: full ink keeps the label above AA and ties it to
+     the value it names. */
+  color: var(--fg);
+}
+
+/* Usage and cost answer one question from two sides, so they share a section
+   that spans the detail grid; side by side the two bars are directly comparable. */
+.request-detail-usage {
+  grid-column: 1 / -1;
+}
+
+.request-detail-proportion-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 32px;
+}
+
+.request-detail-proportion-caption {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* One proportional bar plus its legend: the bar answers "where did it go" in a
+   glance, the legend keeps every exact figure. The same device the stats page
+   uses for the same question. */
+.request-detail-proportion {
+  margin: 8px 0 0;
+}
+
+.request-detail-proportion-bar {
+  display: flex;
+  height: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border-quiet);
+  border-radius: 999px;
+}
+
+.request-detail-proportion-bar > span {
+  flex-basis: 0;
+  min-width: 2px;
+}
+
+.request-detail-proportion-legend {
+  display: grid;
+  gap: 4px 0;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request-detail-proportion-legend > li {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto 44px;
+  gap: 8px;
+  align-items: baseline;
+}
+
+/* A component under a tenth of a percent is kept for completeness but must not
+   read as a comparable slice. */
+.request-detail-proportion-legend > li.is-trace {
+  opacity: 0.55;
+}
+
+.request-detail-proportion-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  transform: translateY(-1px);
+}
+
+.request-detail-proportion-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.request-detail-proportion-value {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.request-detail-proportion-share {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+/* The three consequences of the split, three across so the row fills the width
+   instead of stacking in the left half under a half-width legend. */
+.request-detail-facts-inline {
+  grid-template-columns: repeat(3, auto minmax(0, 1fr));
+  column-gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-quiet);
+}
+
+/* Each consequence reads as one phrase: label then value, groups far apart. */
+.request-detail-facts-inline .request-detail-fact dd {
+  margin-right: 32px;
+}
+
+.request-detail-link {
+  margin: 16px 0 0;
+  font-size: 12px;
+}
+
+@media (width < 1024px) {
+  .request-detail-drawer {
+    width: 100%;
+  }
+
+  .request-detail-facts-grid {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+}
+
+@media (width < 720px) {
+  .request-detail-head {
+    padding: 16px;
+  }
+
+  /* Below 720 the two-column detail grid leaves ~140px per value; one
+     column keeps every value readable. */
+  .request-detail-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .request-detail-content {
+    padding: 0 16px 16px;
+  }
+
+  .request-detail-chain-row {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .request-detail-chain-detail {
+    grid-column: 2;
+  }
+
+  .request-detail-facts {
+    grid-template-columns: 88px minmax(0, 1fr);
+  }
+
+  .request-detail-facts-grid {
+    grid-template-columns: 88px minmax(0, 1fr);
+  }
+
+  /* `.is-split` and `.request-detail-facts-inline` outrank the bare rule above,
+     so they need their own collapse: a four-track split leaves roughly 57px per
+     value column at 390px and wraps every few characters, which is exactly what
+     the one-column override above is meant to prevent. */
+  .request-detail-facts-inline,
+  .request-detail-facts.is-split {
+    grid-template-columns: 88px minmax(0, 1fr);
+    column-gap: 12px;
+  }
+}

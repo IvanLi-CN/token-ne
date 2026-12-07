@@ -47,9 +47,9 @@
 - 可重试的 429 改写为 `503 upstream_rate_limited`。
 - 可重试的 5xx、连接、DNS、TLS、首字节/空闲超时、提交前 SSE 错误改写为 `503 upstream_unavailable`。
 - 返回 `Retry-After` 和 `x-token-ne-retryable: true`；`x-token-ne-upstream-status` 只在存在真实上游 HTTP 状态时附加。
-- 原始上游状态写入 usage event 的 `status_rewritten_from`；连接/DNS/TLS/超时等尚未收到上游响应的失败写 `null`，不得伪造 sentinel。
+- 存在真实上游 HTTP 状态且下游状态与之不同时，原始上游状态写入 usage event 的 `status_rewritten_from`；这覆盖改写规则命中、`401`/`403` 映射 `502`、编码/协议错误映射 `502`、`1xx`/`3xx` 映射 `502`。`error_class` 为 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`local_validation_error`、`aborted` 时写 `null`（即使已收到上游响应头），不得伪造 sentinel。
 - 已提交的流不改写状态码。
-- 本地合成的 `502 upstream_auth_failed`、`502 upstream_encoding_error`、`502 upstream_protocol_error` 在候选耗尽后保持 502 和原 code，不再改写为 503，也不带 `x-token-ne-retryable`。
+- 本地合成的 `502 upstream_auth_failed`、`502 upstream_encoding_error`、`502 upstream_protocol_error` 在终态保持 502 和原 code，不改写为 503，也不带 `x-token-ne-retryable`；真实上游状态与之不同时由 `status_rewritten_from` 记录，相同时为空。
 
 ### 上游 4xx
 
