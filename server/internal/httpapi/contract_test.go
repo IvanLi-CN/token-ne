@@ -801,8 +801,8 @@ func TestUsageRequestListCarriesTokenDimensions(t *testing.T) {
 	}
 	contract(t, "/api/requests", "GET", w)
 
-	// The window KPI divides two equally filtered totals: a row with only one
-	// counter known enters neither side.
+	// The paired totals are serialized under these names; the pairing itself is
+	// proven by the store integration test, not by this fake repository.
 	repo.overview = store.UsageOverview{UsageTotals: store.UsageTotals{Requests: 10, CachedInputTokensPaired: 350, InputTokensPaired: 850}}
 	w = request(h, cfg, cookie, "GET", "/api/overview", "")
 	if !strings.Contains(w.Body.String(), `"cached_input_tokens_paired":350`) || !strings.Contains(w.Body.String(), `"input_tokens_paired":850`) {

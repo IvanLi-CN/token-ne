@@ -477,6 +477,8 @@ button.live-upstream-card:hover {
 .live-filter-bar > .grid {
   flex: 1 1 10rem;
   min-width: 10rem;
+  /* 换行后单独落在新行上的字段也保持六分之一宽，不吞掉整行。 */
+  max-width: calc((100% - 50px) / 6);
 }
 .live-record-trend {
   display: flex;

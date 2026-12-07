@@ -5,8 +5,8 @@ import { StatusBadge } from "../../components/primitives";
 import { UpstreamLabel } from "../live/upstream-label";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { formatRate } from "../stats/derive";
-import { outcomeLabel, outcomeTone, type RequestSummary } from "./api";
-import { egressLabel, requestCountLabel } from "./presentation";
+import type { RequestSummary } from "./api";
+import { egressLabel, RequestStatus, requestCountLabel } from "./presentation";
 
 /**
  * 记录表的唯一列来源：请求记录页与实时记录视图都从这里构造列数组，
@@ -104,11 +104,10 @@ export const recordColumns: readonly RecordColumnSpec[] = [
     defaultVisible: both,
     cell: (row) => (
       <span className="inline-flex min-w-0 items-center gap-2">
-        <UpstreamLabel
-          id={row.upstream_id}
-          name={row.upstream_name}
-          className="block max-w-40 truncate"
-        />
+        {/* 名称与回退的 ID 都要被截断：UUID 比名称长得多。 */}
+        <span className="block max-w-40 truncate">
+          <UpstreamLabel id={row.upstream_id} name={row.upstream_name} />
+        </span>
         {row.upstream_archived && <StatusBadge tone="neutral">已归档</StatusBadge>}
       </span>
     ),
@@ -127,12 +126,7 @@ export const recordColumns: readonly RecordColumnSpec[] = [
     group: "identity",
     tables: both,
     defaultVisible: both,
-    cell: (row) => (
-      <StatusBadge tone={outcomeTone(row.outcome)}>
-        {row.http_status != null ? `${row.http_status} · ` : ""}
-        {outcomeLabel(row.outcome)}
-      </StatusBadge>
-    ),
+    cell: (row) => <RequestStatus row={row} />,
   },
   {
     key: "key",
@@ -455,7 +449,6 @@ export function recordColumnSettingsItems(
   }));
 }
 
-/** 固定列集（概览预览等）：不读取列偏好，只借用注册表的渲染器。 */
 /** 把注册表的渲染器绑定到具体表：调用方拿到的仍是单行参数的 Column。 */
 const bindCell =
   (spec: RecordColumnSpec, table: RecordTableId) =>

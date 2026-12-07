@@ -68,7 +68,14 @@ describe("列设置面板", () => {
   it("拖拽把列放到目标位置", () => {
     const { onReorder } = openSettings();
     const rows = screen.getAllByRole("listitem");
-    fireEvent.drop(rows[0], { dataTransfer: { getData: () => "cost" } });
+    // 真走一次 dragStart → drop：setData 坏掉时这里会失败。
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+    };
+    fireEvent.dragStart(rows[2], { dataTransfer });
+    fireEvent.drop(rows[0], { dataTransfer });
     expect(onReorder).toHaveBeenCalledWith("cost", "time");
     fireEvent.drop(rows[0], { dataTransfer: { getData: () => "time" } });
     expect(onReorder).toHaveBeenCalledTimes(1);

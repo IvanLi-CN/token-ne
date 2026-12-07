@@ -245,13 +245,10 @@
   background: var(--surface);
   box-shadow: var(--shadow-popover, 0 18px 40px color-mix(in srgb, var(--fg) 16%, transparent));
 }
-/* The two popover implementations expose the trigger width under different
-   custom properties; each layer sets its own width from the one it has. */
 .multi-select-popover {
   width: var(--radix-popover-trigger-width);
 }
 .search-select-popover {
-  width: var(--radix-popover-trigger-width);
   /* 选项行是「名称 + 备注」，触发框很窄时（例如实时记录的筛选行）
      按触发宽度定宽会把两段文字挤成多行并被虚拟行高裁掉。 */
   min-width: min(22rem, calc(100vw - 1.5rem));

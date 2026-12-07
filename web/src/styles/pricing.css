@@ -20,7 +20,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  /* 与 .input / .multi-select-trigger / .search-select 同高：控制台的表单控件一律 40px，窄屏才放大到 44px。 */
+  /* 与 .input / .multi-select-trigger / .search-select-trigger 同高：控制台默认尺寸的表单控件一律 40px。 */
   min-height: 40px;
   text-align: left;
   cursor: pointer;

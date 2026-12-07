@@ -160,7 +160,7 @@ func TestUsageRequestsCarryTokenDimensionsAndPairedTotalsIntegration(t *testing.
 	instance, version := registerUsageSource(t, ctx, s, suffix)
 	cleanPriceState(t, ctx, s, []string{}, nil, instance, version)
 
-	// Instant of its own: the sibling overview test seeds this same future offset.
+	// A unique future offset: rows a sibling test leaves behind cannot enter this window.
 	now := time.Now().UTC().Add(6 * time.Hour)
 	model := "usage-dimensions-" + suffix
 	gateway := testEvent(instance, version, model, nil, 100, 40, 60)

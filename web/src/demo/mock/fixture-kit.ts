@@ -46,24 +46,6 @@ export const upstreamCatalogue = [
 
 export const [atlasUpstream, orionUpstream, lyraUpstream, auroraUpstream] = upstreamCatalogue;
 
-/**
- * Token dimensions for a row whose total is known. `input_tokens` is inclusive
- * (ADR 0019): cached and written tokens are its details and reasoning sits
- * inside output. Input and output complement the total from the same shape the
- * window aggregate derives, so a window equals the sum of its rows.
- */
-export function tokenDimensions(total: number, index: number) {
-  const input = Math.round(total * 0.6);
-  const output = total - input;
-  return {
-    input,
-    cached: Math.round(input * 0.5),
-    cacheWrite: index % 5 === 0 ? Math.round(input * 0.3) : 0,
-    output,
-    reasoning: index % 3 === 0 ? Math.round(output * 0.25) : 0,
-  };
-}
-
 /** A row's transport facts with every key present; null means the core never observed it. */
 export type TransportFacts = Required<CompressionFacts>;
 

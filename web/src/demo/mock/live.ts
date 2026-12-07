@@ -169,8 +169,6 @@ function makeRecords(state: DemoState, now: number, count: number, startId = 0):
           : index % 7 === 0
             ? Math.round(tokens * 0.1)
             : 0,
-      audio_input_tokens: request ? null : 0,
-      audio_output_tokens: request ? null : 0,
       cost_usd: request?.cost_usd ?? cost,
       error_class: request
         ? (request.error_class ?? null)

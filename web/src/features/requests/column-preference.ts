@@ -74,7 +74,7 @@ export function normalizeColumnPreference(table: RecordTableId, stored: unknown)
   for (const key of fallback.order) {
     if (order.includes(key)) continue;
     order.push(key);
-    if (storedOrder && fallback.hidden.includes(key)) pushHidden(key);
+    if (fallback.hidden.includes(key)) pushHidden(key);
   }
   return { order, hidden };
 }

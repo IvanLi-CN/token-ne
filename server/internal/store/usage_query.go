@@ -259,7 +259,6 @@ const usageTotals = `coalesce(sum(request_count),0),
  -- where BOTH counters are known. Imported history that predates the
  -- dimension columns records one side without the other, so a plain
  -- sum(cached) over every row would sit above sum(input) and yield a rate
- -- above 100%. These two sums therefore take the same filter.
  -- above 100%. Each sum therefore ignores the rows whose own column is null,
  -- which leaves exactly the both-known intersection in both aggregates.
  coalesce(sum(cached_input_tokens) filter (where input_tokens is not null),0),

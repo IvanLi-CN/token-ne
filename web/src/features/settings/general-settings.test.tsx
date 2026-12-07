@@ -65,9 +65,17 @@ describe("general settings", () => {
     expect(picker.textContent).toBe("Asia/Shanghai");
     expect(screen.getByRole("option", { name: /Asia\/Shanghai/, selected: true })).toBeTruthy();
     expect((screen.getByLabelText("搜索时区") as HTMLInputElement).value).toBe("");
+    // 关闭也要丢掉搜索：先把当前值过滤掉，Escape 关闭后再重开。
+    fireEvent.change(screen.getByLabelText("搜索时区"), { target: { value: "Europe" } });
+    expect(screen.queryByRole("option", { name: /Asia\/Shanghai/ })).toBeNull();
     fireEvent.keyDown(screen.getByLabelText("搜索时区"), { key: "Escape" });
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(picker.textContent).toBe("Asia/Shanghai");
+    fireEvent.click(picker);
+    expect((screen.getByLabelText("搜索时区") as HTMLInputElement).value).toBe("");
+    expect(screen.getByRole("option", { name: /Europe\/Berlin/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Asia\/Shanghai/, selected: true })).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText("搜索时区"), { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "保存业务时区" }));
 
     await waitFor(() => expect(saved).toEqual({ timezone: "Asia/Shanghai" }));

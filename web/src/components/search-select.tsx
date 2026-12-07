@@ -72,6 +72,11 @@ export function SearchSelect({
     setCursor(0);
     setOpen(false);
   };
+  // 打开时把光标放回当前值：否则按 Enter 会把选择改成列表第一项。
+  const seedCursor = () => {
+    const index = options.findIndex((option) => option.value === value);
+    setCursor(Math.max(index, 0));
+  };
 
   return (
     <Popover.Root
@@ -83,7 +88,7 @@ export function SearchSelect({
           setQuery("");
           return;
         }
-        setCursor(0);
+        seedCursor();
       }}
     >
       <Popover.Trigger asChild>
@@ -99,7 +104,7 @@ export function SearchSelect({
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown") {
               event.preventDefault();
-              setCursor(0);
+              seedCursor();
               setOpen(true);
             }
           }}
@@ -141,10 +146,15 @@ export function SearchSelect({
               onKeyDown={(event) => {
                 if (event.key === "ArrowDown") {
                   event.preventDefault();
-                  setCursor(Math.min(activeCursor + 1, Math.max(matches.length - 1, 0)));
+                  const next = Math.min(activeCursor + 1, Math.max(matches.length - 1, 0));
+                  setCursor(next);
+                  // 列表可能比弹层高：键盘光标移出可视区时把它带进来。
+                  document.getElementById(optionId(next))?.scrollIntoView?.({ block: "nearest" });
                 } else if (event.key === "ArrowUp") {
                   event.preventDefault();
-                  setCursor(Math.max(activeCursor - 1, 0));
+                  const next = Math.max(activeCursor - 1, 0);
+                  setCursor(next);
+                  document.getElementById(optionId(next))?.scrollIntoView?.({ block: "nearest" });
                 } else if (event.key === "Enter") {
                   event.preventDefault();
                   commit(matches[activeCursor]);
@@ -164,6 +174,7 @@ export function SearchSelect({
                     id={optionId(index)}
                     type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={isSelected}
                     data-focused={index === activeCursor ? true : undefined}
                     className="multi-select-option search-select-option"
