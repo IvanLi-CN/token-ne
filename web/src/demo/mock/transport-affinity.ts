@@ -110,12 +110,14 @@ function defaultAffinityDetail(state: DemoState, path: string): DemoAffinityDeta
     : [];
   return {
     ...identity,
-    epoch,
-    fallback: {
-      upstream_id: target.id,
-      upstream_name: target.name,
-      updated_at: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
-    },
+    epoch: plan.epoch,
+    fallback: plan.fallback
+      ? {
+          upstream_id: plan.fallback.id,
+          upstream_name: plan.fallback.name,
+          updated_at: new Date(Date.now() - 7 * 60 * 1000).toISOString(),
+        }
+      : null,
     bindings,
   };
 }

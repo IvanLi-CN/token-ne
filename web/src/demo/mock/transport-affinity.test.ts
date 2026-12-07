@@ -56,4 +56,69 @@ describe("demo affinity mock transport", () => {
     expect(empty.records).toEqual([]);
     expect(empty.next_cursor).toBeNull();
   });
+
+  it("walks a conversation's whole history exactly once, row by row", async () => {
+    const { restore } = install();
+    const base = "/api/affinity-bindings/demo-scene-key-1/demo-scene-cache-2/requests";
+    const records: Array<{ event_id: string; request_id: string }> = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page += 1) {
+      const suffix = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
+      const payload: {
+        records: Array<{ event_id: string; request_id: string }>;
+        next_cursor?: string | null;
+      } = await (await fetch(`${base}?limit=5${suffix}`)).json();
+      records.push(...payload.records);
+      cursor = payload.next_cursor ?? null;
+      if (cursor === null) break;
+    }
+    restore();
+
+    // A skipped boundary row would make the walk short; a repeated one would
+    // make it long or duplicate an event.
+    expect(records).toHaveLength(30);
+    expect(new Set(records.map((record) => record.event_id)).size).toBe(30);
+    // The scoped-history merge dedupes by `request_id`, so a pooled id would
+    // collapse this 30-row history to a handful of visible rows.
+    expect(new Set(records.map((record) => record.request_id)).size).toBe(30);
+  });
+
+  it("builds the drawer's detail from the same plan the card renders", async () => {
+    const { state, restore } = install();
+    const prompts = [
+      "demo-scene-cache-0",
+      "demo-scene-cache-1",
+      "demo-scene-cache-2",
+      "demo-scene-cache-3",
+      "demo-scene-cache-7",
+    ];
+    const details: DemoAffinityDetailJson[] = [];
+    for (const prompt of prompts) {
+      details.push(await (await fetch(`/api/affinity-bindings/demo-scene-key-1/${prompt}`)).json());
+    }
+    restore();
+
+    prompts.forEach((prompt, index) => {
+      const plan = demoAffinityPlan(state, prompt);
+      const detail = details[index];
+      expect(detail.epoch).toBe(plan.epoch);
+      expect(detail.fallback?.upstream_id ?? null).toBe(plan.fallback?.id ?? null);
+      expect(
+        detail.bindings.map((binding) => ({
+          model: binding.resolved_model_id,
+          source: binding.source,
+          generation: binding.generation,
+        })),
+      ).toEqual(
+        plan.bindings.map((binding) => ({
+          model: binding.model,
+          source: binding.source === "manual_seed" ? "manual_seed" : "automatic",
+          generation: binding.generation,
+        })),
+      );
+      for (const binding of detail.bindings) {
+        expect(binding.upstream_id).toBe(plan.target?.id ?? null);
+      }
+    });
+  });
 });

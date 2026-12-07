@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
 import { LiveProvider } from "./context";
+import type { LiveFrame, LiveRecord } from "./contract";
 import { emptyRecordFilters, RecordsSection } from "./panels-records";
 import type { LiveStreamOptions, OpenLiveStream } from "./transport";
 import { resetLiveTransport, setLiveTransport } from "./transport";

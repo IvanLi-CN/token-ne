@@ -413,10 +413,8 @@ describe("conversation detail page", () => {
         }),
       history: () => Response.json({ records: [record(1)], next_cursor: "cursor-1" }),
     });
-    renderConversation(
-      `/live/conversations/${DOWNSTREAM_KEY_ID}/${encoded}?section=records`,
-      conversationLive([]),
-    );
+    const live = conversationLive([]);
+    renderConversation(`/live/conversations/${DOWNSTREAM_KEY_ID}/${encoded}?section=records`, live);
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "加载更早" }));
     await waitFor(() => expect(calls.some((call) => call.includes("cursor=cursor-1"))).toBe(true));
@@ -509,5 +507,80 @@ describe("conversation detail page", () => {
     expect((screen.getByRole("button", { name: "重置会话" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
+  });
+
+  it("sends no DELETE until the clear-fallback confirmation is accepted", async () => {
+    let clears = 0;
+    const calls = stubFetch({
+      affinity: (pathname, init) => {
+        if (init?.method === "DELETE" && pathname.endsWith("/fallback")) {
+          clears += 1;
+          return Response.json({
+            downstream_key_id: DOWNSTREAM_KEY_ID,
+            epoch: 6,
+            fallback: null,
+            bindings: [],
+          });
+        }
+        return Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 5,
+          fallback: {
+            upstream_id: "demo-upstream-1",
+            upstream_name: "演示上游",
+            updated_at: new Date().toISOString(),
+          },
+          bindings: [],
+        });
+      },
+      history: () => Response.json({ records: [], next_cursor: null }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([]));
+    expect(await screen.findByText("人工")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "清除 fallback" }));
+    // Opening the confirmation is not consent: nothing is written yet.
+    expect(clears).toBe(0);
+    expect(calls.some((call) => call.startsWith("DELETE "))).toBe(false);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "清除 fallback" }));
+    await waitFor(() => expect(clears).toBe(1));
+    expect(calls).toContain(
+      `DELETE /api/affinity-bindings/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}/fallback`,
+    );
+  });
+
+  it("renders a demo conversation's whole history instead of collapsing it by id", async () => {
+    const runtime = createDemoRuntime("live-conversation");
+    const restore = installMockTransport(runtime.state);
+    try {
+      setLiveTransport(createDemoLiveTransport(runtime));
+      render(
+        <MemoryRouter
+          initialEntries={[
+            `/live/conversations/demo-scene-key-1/demo-scene-cache-2?section=records`,
+          ]}
+        >
+          <QueryClientProvider client={createQueryClient()}>
+            <Routes>
+              <Route path="/live" element={<p>工作集会话列表</p>} />
+              <Route
+                path="/live/conversations/:downstream_key_id/:prompt_cache_key"
+                element={<ConversationDetailPage />}
+              />
+            </Routes>
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+      // The demo history holds 30 rows for this conversation; a request id
+      // shared by three of them would leave only three rendered after the merge.
+      const rows = await screen.findAllByRole(
+        "button",
+        { name: /查看实时记录/ },
+        { timeout: 5000 },
+      );
+      expect(rows.length).toBeGreaterThan(3);
+    } finally {
+      restore();
+    }
   });
 });

@@ -690,4 +690,138 @@ describe("live page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "亲和" }));
     expect(await screen.findByText("会话详情页")).toBeTruthy();
   });
+
+  it("restores a shared URL's records filters, sort and windows", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(
+      transport,
+      "/live?view=records&status=failed&upstream=demo-upstream-1&sort=cost&kpi_range=yesterday&error_scope=client&routing_window=6h",
+    );
+    // A copied link must open the same filtered list, not just the same tab.
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-0" })).toBeTruthy();
+    const topics = transport.calls[0]?.topics ?? [];
+    expect(topics.find((topic) => topic.name === "live.records")?.params).toEqual(
+      expect.objectContaining({
+        limit: 50,
+        filters: expect.objectContaining({ status: "failed", upstream: "demo-upstream-1" }),
+      }),
+    );
+    expect(topics.find((topic) => topic.name === "live.conversations")?.params).toEqual(
+      expect.objectContaining({ sort: "cost" }),
+    );
+    expect(topics.find((topic) => topic.name === "live.summary")?.params).toEqual(
+      expect.objectContaining({ range: "yesterday" }),
+    );
+    expect(topics.find((topic) => topic.name === "live.errors")?.params).toEqual(
+      expect.objectContaining({ scope: "client" }),
+    );
+    expect(topics.find((topic) => topic.name === "live.routing")?.params).toEqual(
+      expect.objectContaining({ window: "6h" }),
+    );
+    // The controls read the same state back out of the address bar.
+    expect((screen.getByLabelText("上游") as HTMLInputElement).value).toBe("demo-upstream-1");
+    expect(document.querySelector<HTMLInputElement>('input[name="status"]')?.value).toBe("failed");
+
+    // A default value is written as absent, so the URL stays clean.
+    fireEvent.click(screen.getByRole("tab", { name: "概览" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("view")).toBeNull(),
+    );
+    const shared = new URLSearchParams(router.state.location.search);
+    for (const key of ["upstream", "status", "sort", "kpi_range", "error_scope", "routing_window"])
+      expect(shared.get(key), key).not.toBeNull();
+    // The conversation sort is the URL's, too.
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect((await screen.findByLabelText("会话排序")).textContent).toBe("费用");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+
+    // Applying a filter writes it back, keeping the rest of the shared state.
+    fireEvent.change(screen.getByLabelText("来源"), { target: { value: "gateway" } });
+    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("source")).toBe("gateway"),
+    );
+    const applied = new URLSearchParams(router.state.location.search);
+    expect(applied.get("status")).toBe("failed");
+    expect(applied.get("upstream")).toBe("demo-upstream-1");
+    expect(applied.get("sort")).toBe("cost");
+    await waitFor(() => {
+      const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
+      expect(records?.params).toEqual(
+        expect.objectContaining({ filters: expect.objectContaining({ source: "gateway" }) }),
+      );
+    });
+
+    // Clearing the form drops every filter key from the URL.
+    fireEvent.click(screen.getByRole("button", { name: "清空" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("status")).toBeNull(),
+    );
+    const cleared = new URLSearchParams(router.state.location.search);
+    for (const key of ["model", "resolved_model", "upstream", "status", "downstream_key", "source"])
+      expect(cleared.get(key), key).toBeNull();
+  });
+
+  it("restores the filtered records list on Back and Forward", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(transport, [
+      "/live?view=records&status=failed&upstream=demo-upstream-1",
+      "/live",
+    ]);
+    expect(await screen.findByText("1,840")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "记录" }).getAttribute("aria-selected")).toBe("false");
+    // Back lands on the shared, filtered URL: the page reads it again instead
+    // of keeping the mount-time view in component state.
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "记录" }).getAttribute("aria-selected")).toBe("true"),
+    );
+    expect((screen.getByLabelText("上游") as HTMLInputElement).value).toBe("demo-upstream-1");
+    await waitFor(() => {
+      const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
+      expect(records?.params).toEqual(
+        expect.objectContaining({
+          filters: expect.objectContaining({ status: "failed", upstream: "demo-upstream-1" }),
+        }),
+      );
+    });
+    // Forward returns to the clean default URL.
+    await act(async () => {
+      await router.navigate(1);
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "概览" }).getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(new URLSearchParams(router.state.location.search).get("view")).toBeNull();
+    await waitFor(() => {
+      const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
+      expect(records?.params).toEqual(
+        expect.objectContaining({ filters: expect.objectContaining({ status: "", upstream: "" }) }),
+      );
+    });
+  });
+
+  it("leaves the missing conversation unnamed when the working set is capped", async () => {
+    const base = basePayloads();
+    const conversations = base["live.conversations"] as { captured_at: string };
+    const transport = mockTransport({
+      ...base,
+      // `has_more` says the payload is incomplete while the conversation the
+      // viewer came for is absent: today the page shows the empty state and
+      // claims nothing about the missing row.
+      "live.conversations": {
+        conversations: [],
+        has_more: true,
+        captured_at: conversations.captured_at,
+      },
+    });
+    renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect(await screen.findByText("当前没有实时会话")).toBeTruthy();
+    // No partial list is implied over an empty one.
+    expect(screen.queryByText(/继续加载/)).toBeNull();
+  });
 });
