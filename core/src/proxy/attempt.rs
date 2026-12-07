@@ -13,6 +13,9 @@ pub(super) struct Failure {
     pub code: &'static str,
     pub retry: bool,
     pub rewrite: bool,
+    /// Real upstream HTTP status when the gateway synthesizes a different
+    /// downstream status. `None` for transport failures and pass-through.
+    pub upstream: Option<u16>,
 }
 
 impl Failure {
@@ -23,6 +26,7 @@ impl Failure {
             code: UNAVAILABLE,
             retry: true,
             rewrite: true,
+            upstream: None,
         }
     }
 
@@ -33,6 +37,16 @@ impl Failure {
             code,
             retry: false,
             rewrite: false,
+            upstream: None,
+        }
+    }
+
+    /// A synthesized downstream status that still knows the real upstream one;
+    /// the usage event records it in `status_rewritten_from`.
+    pub fn fixed_from(status: StatusCode, code: &'static str, upstream: u16) -> Self {
+        Self {
+            upstream: Some(upstream),
+            ..Self::fixed(status, code)
         }
     }
 
@@ -43,6 +57,7 @@ impl Failure {
             code: UNAVAILABLE,
             retry: false,
             rewrite: false,
+            upstream: None,
         }
     }
 }

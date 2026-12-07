@@ -5,20 +5,21 @@
 ## Context and Scope
 
 - Context: 控制面的可管理实体长期用 `DELETE` 直接移除行，误删后配置、绑定和审计上下文不可恢复；代理实体又持有凭据、端口和订阅身份，不能靠“重建”保证归因。价格修订和时间轴是重算与计费的不可变事实，却仍以 `on delete cascade` 暴露误删风险。
-- In scope: `upstreams`、`models`、`downstream_api_keys`、`model_route_rules`、`upstream_models`、`admin_users` 的归档与恢复；`egress_proxies`、`proxy_subscriptions` 的退役；所有实体的永久删除边界；上游回收站 API 与 UI；live 读取过滤；价格历史不可删；删除审计；运维保留期。
+- In scope: `upstreams`、`models`、`downstream_api_keys`、`model_route_rules`、`upstream_models`、`admin_users`、`price_ledgers` 的归档与恢复；`egress_proxies`、`proxy_subscriptions` 的退役；所有实体的永久删除边界；上游回收站 API 与 UI；live 读取过滤；价格历史不可删；删除审计；运维保留期。
 - Out of scope: 自动过期 purge、批量恢复/purge、代理实体的 restore、价格历史 purge、把 `Disable` 当删除、改变路由/计费/亲和的业务规则、跨实体级联 purge。
 
 ## Terms and Interfaces
 
-- **Archive**（归档）：可恢复移除；保留实体、配置和引用，live 读取忽略它。可归档实体为 `upstreams`、`models`、`downstream_api_keys`、`model_route_rules`、`upstream_models`、`admin_users`。
+- **Archive**（归档）：可恢复移除；保留实体、配置和引用，live 读取忽略它。可归档实体为 `upstreams`、`models`、`downstream_api_keys`、`model_route_rules`、`upstream_models`、`admin_users`、`price_ledgers`。`price_ledgers` 的归档 MUST NOT 提供 purge/硬删路径；归档台账 MUST 排除在模型绑定、报价与编辑选择之外，但仍 MUST 可被事件时点解析与全量重算读取。
 - **Retire**（退役）：不可恢复移除；保留实体和历史归因，live 读取忽略它，只能 **Purge**。可退役实体为 `egress_proxies`、`proxy_subscriptions`。
 - **Purge**（永久删除）：物理删除已归档/已退役实体；检查外部引用，删除实体自有子表；不可恢复。
 - **Restore**（恢复）：只清除 **Archive** 状态；不适用于 **Retire**。
 - **Recycle bin**（回收站）：已 **Archive** 实体的集合视图；第一版只覆盖 `upstreams`。
 - **Disable**（停用）：`enabled=false`，停止实体参与 live 行为；不是 **Archive** 或 **Retire**。
 - **Immutable price history**（不可变价格历史）：`price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments` 的只追加、不可删除集合。
+- Supersession: 这些价格表的档案键由 `../price-ledger-binding/SPEC.md` 从 `model_id` 改为 `ledger_id`；`model_prices` 降级为兼容缓存并在迁移后移除，只追加、不可删除的语义不变。
 - Columns: 可归档实体统一 `archived_at timestamptz`、`archived_by text`、`archive_reason text`；可退役实体统一 `retired_at timestamptz`、`retired_by text`、`retire_reason text`。原因字段可选，不参与唯一性、引用或恢复判断。
-- Interfaces: 对提供独立 HTTP 资源的实体，`DELETE /api/{entity}/{id}` 表示 Archive 或 Retire，`POST /api/{entity}/{id}/archive`、`/restore`、`/purge` 提供显式动作和 reason body；`upstream_models` 通过 upstream 编辑接口归档/revive，`admin_users` 通过 `api auth admin archive|restore|purge <username> --confirm <username> [--reason TEXT]` CLI。`GET /api/upstreams?state=active|archived|all`；`GET /api/upstreams/{id}?include_archived=true`；`/upstreams/trash` 页面。
+- Interfaces: 对提供独立 HTTP 资源的实体，`DELETE /api/{entity}/{id}` 表示 Archive 或 Retire，`POST /api/{entity}/{id}/archive`、`/restore`、`/purge` 提供显式动作和 reason body（`price_ledgers` 除外，它 MUST NOT 提供 purge 路径，`POST /api/price-ledgers/{id}/purge` MUST 返回 `404`/`405`）；`upstream_models` 通过 upstream 编辑接口归档/revive，`admin_users` 通过 `api auth admin archive|restore|purge <username> --confirm <username> [--reason TEXT]` CLI。`GET /api/upstreams?state=active|archived|all`；`GET /api/upstreams/{id}?include_archived=true`；`/upstreams/trash` 页面。
 
 
 ## Requirements
@@ -50,8 +51,9 @@
 - Purge MUST 只允许手动触发；MUST NOT 自动过期。
 - Purge MUST 只作用于已 Archive 或已 Retire 的实体；对活跃实体 MUST 返回 `409`。
 - Purge MUST 检查外部引用并返回 `409`，`details` MUST 列出每个 blocker；MUST NOT 静默级联外部引用。
-- Purge MUST 删除实体自有子表：key → affinity epochs/fallbacks/bindings；subscription → 其 egress nodes；upstream → bindings/catalog/policies/sync runs 和 automatic affinity；model → affinity bindings；admin → system keys/OIDC identities/auth flows。admin purge 前 MUST 把 `auth_settings.updated_by` 置空或阻止。
-- `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`usage_events`、`audit_events`、`price_source_sync_marks` MUST NOT 随实体 Purge。
+- Purge MUST 删除实体自有子表：key → affinity epochs/fallbacks/bindings；subscription → 其 egress nodes；upstream → bindings/catalog/policies/sync runs 和 automatic affinity；model → affinity bindings；admin → system keys/OIDC identities/auth flows。admin purge 前 MUST 把 `auth_settings.updated_by` 置空或阻止。model purge MUST 保留并释放 `model_price_ledger_bindings` 的生效区间（写 `released_at`，不删除行），供事件时点台账解析与审计使用。`price_ledgers` MUST NOT 提供 purge 路径。
+- Model Archive MUST 保留当前绑定与 `models.price_ledger_id`（归档不是删除，不写 `released_at`）；只有 model Purge 释放绑定。Model Restore 时若绑定台账已归档，MUST 新建并绑定一个未归档台账（带未定价空洞）并写审计，MUST NOT 绑定到归档台账。`price_ledgers` 的归档以“无未归档绑定模型”为条件，归档模型保留的绑定不阻塞；归档台账 MUST NOT 作为新绑定目标。
+- `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments`、`model_price_ledger_bindings`、`usage_events`、`audit_events`、`price_source_sync_marks` MUST NOT 随实体 Purge。
 - Inputs: 永久删除请求、实体状态、外部引用。
 - Outputs: 删除结果、自有子表计数、审计事实、blocker 列表。
 
@@ -71,7 +73,7 @@
 
 ### REQ-ARC-005 Other archivable entities
 
-- `models`: Archive MUST 保留 `price_revisions`、`price_timelines`、`usage_events` 和 affinity bindings；同 `model_id` 重建 MUST revive 原行，MUST NOT 创建重复行或静默复用旧 timeline。
+- `models`: Archive MUST 保留 `price_revisions`、`price_timelines`、`usage_events` 和 affinity bindings；同 `model_id` 重建 MUST revive 原行，MUST NOT 创建重复行；重建按 `../price-ledger-binding/SPEC.md` 的 `REQ-PLB-001` 执行：按 `model_price_ledger_bindings` 中 `effective_at` 最大行重新绑定保留的未归档台账，MUST NOT 重建首段（仅在创建时刻无区段覆盖时保持空洞），台账已归档时新建未归档台账并写审计。
 - `downstream_api_keys`: Archive MUST 保留 affinity；`key_sha256` MUST 保持占用；core snapshot、认证和列表 MUST 排除归档 key；Restore MUST NOT 恢复已删除的 affinity 行，归档期间保留的 affinity 行原样恢复。
 - `model_route_rules`: Archive MUST 使用 partial unique `(scope, position) where archived_at is null`；Restore MUST 回到原 position，位置被占用 MUST 返回 `409`，不得自动追加；target model/upstream 必须活跃，否则 `409`。
 - `upstream_models`: 只做内部归档/revive-by-PK，不提供独立回收站；Restore MUST 要求 upstream 与 model 都活跃，否则 `409`；replace-set MUST tombstone 移除项并在重新添加时 revive。
@@ -82,7 +84,7 @@
 
 ### REQ-ARC-006 Live read filtering
 
-- 所有 live 读取路径 MUST 过滤 `archived_at`/`retired_at`，至少覆盖 core snapshot、路由解析、usage ingest、catalog 存在性检查、重算模型列表、egress 列表与端口分配、proxy subscription refresh。
+- 所有 live 读取路径 MUST 过滤 `archived_at`/`retired_at`，至少覆盖 core snapshot、路由解析、usage ingest、catalog 存在性检查、重算模型列表、egress 列表与端口分配、proxy subscription refresh、台账绑定选择、报价生成与价格更新候选；归档台账 MUST 仍可被事件时点解析与全量重算读取。
 - 归档/退役实体 MUST NOT 出现在 `/v1/models`、候选、认证、Xray 期望状态或管理列表的默认结果中。
 - 历史展示 MAY 保留归档/退役实体的原名；usage 列表/详情 MUST 暴露 `upstream_archived`、`downstream_key_archived` 布尔值，前端用 muted badge 标记。
 - Inputs: 实体状态、查询路径。
@@ -91,8 +93,9 @@
 ### REQ-ARC-007 Immutable price history
 
 - `price_revisions`、`price_timelines`、`price_timeline_versions`、`price_timeline_segments` MUST 只追加，MUST NOT 提供删除路径。
+- `model_price_ledger_bindings` MUST 按半开区间 `[effective_at, released_at)` 保留，MUST NOT 删除行；唯一允许的变更是把 `released_at` 置为关闭时刻（改绑与 model purge 走同一路径；Model Archive MUST NOT 写 `released_at`）。
 - 数据库 MUST 把 `price_timeline_segments.price_revision_id`、`pricing_recalc_segments.price_revision_id`、`price_timeline_versions.timeline_id`、`price_timeline_segments (timeline_id, version)` 的 `on delete cascade` 改为 `restrict`，并安装 DELETE guard trigger。
-- `model_prices` 仍是当前覆盖缓存，MAY 硬删；删除 MUST 截断当前时间轴段但保留历史 revision/segment。
+- `model_prices` 是兼容缓存且迁移后移除；删除缓存行 MUST NOT 修改台账作用域时间轴。上游覆盖的增删改由台账作用域时间轴负责，并保留历史 revision/segment。
 - `usage_events.price_revision_id` MUST 以 `NOT VALID` 建立 FK，并在维护窗口 `VALIDATE`；验证前 MUST 监控悬空值。
 - 完整重算与摄入 MUST 继续从 timeline + revisions 读价；MUST NOT 依赖 `model_prices`。
 - Inputs: 价格编辑、覆盖删除、重算、摄入。
@@ -101,7 +104,7 @@
 ### REQ-ARC-008 API contract
 
 - `DELETE /api/{entity}/{id}` 对提供独立 HTTP 资源的可归档实体 MUST 表示 Archive，对代理实体 MUST 表示 Retire；响应 `204`。
-- `POST /api/{entity}/{id}/archive`、`/restore`、`/purge` 对提供独立 HTTP 资源的可归档实体 MUST 接收 `{reason?}`；对这些实体，`POST /archive` 与 `DELETE` 等价，`DELETE` 不携带 reason；代理实体的 `DELETE` 表示 Retire，不存在 `POST /archive`。
+- `POST /api/{entity}/{id}/archive`、`/restore` 对提供独立 HTTP 资源的可归档实体 MUST 接收 `{reason?}`；`/purge` 仅对有 purge 路径的实体存在并同样 MUST 接收 `{reason?}`；对这些实体，`POST /archive` 与 `DELETE` 等价，`DELETE` 不携带 reason；代理实体的 `DELETE` 表示 Retire，不存在 `POST /archive`。
 - Archive MUST 幂等；Restore 活跃实体 `409`；Purge 未归档/未退役实体 `409`；Purge 有外部引用 `409`；不存在实体 `404`。
 - HTTP Archive/Restore/Purge MUST 仅允许管理员会话；MUST NOT 扩大 System API Key scope。`admin_users` 的归档/恢复/purge MUST 只通过受控 CLI，不暴露 HTTP 端点；CLI 不受 HTTP 会话约束，但 MUST 要求显式确认并写审计。
 - OpenAPI MUST 从 `3.0.0` 升到 `4.0.0`，并明确 `DELETE` 的可恢复/退役语义。
@@ -146,6 +149,7 @@
 - 归档 upstream_models 后：replace-set 不产生重复行；restore 要求两端活跃。
 - 归档 admin 后：会话失效、system keys 撤销、OIDC identities 保留、最后一个 admin 不可归档；restore 不恢复 keys；CLI 的 archive/restore/purge 均有审计与确认。
 - 价格 guard：DELETE revision/timeline/version/segment 被拒绝；DELETE model_prices 成功；重算与摄入仍正确。
+- 台账生命周期：归档台账被排除在绑定选择、报价生成与价格更新候选之外，但仍可被事件时点解析与全量重算读取；model archive 保留绑定且 `released_at` 为 `null`；model purge 释放绑定；model restore 在绑定台账已归档时新建台账（带空洞）并写审计；`POST /api/price-ledgers/{id}/purge` 返回 `404`/`405`。
 - 迁移测试：nullable 列、partial unique、FK restrict、DELETE trigger、usage FK `NOT VALID` 均通过。
 - OpenAPI 4.0.0 契约测试覆盖 Archive/Retire/Restore/Purge 的 `204`/`409`/`404`。
 

@@ -50,6 +50,9 @@ pub struct ForwardingFacts {
     pub downstream_key_id: String,
     /// Optional realtime conversation key; metadata only.
     pub prompt_cache_key: Option<String>,
+    /// Reasoning effort the client requested; null when omitted or for cores
+    /// that never recorded it.
+    pub reasoning_effort: Option<String>,
     pub endpoint: String,
     pub requested_model: String,
     /// 名称路由后的全局 Model ID；路由在转发前已完成，因此与 attempt 数无关。
@@ -63,6 +66,9 @@ pub struct ForwardingFacts {
     pub attempts: u32,
     pub status: Option<u16>,
     pub status_rewritten_from: Option<u16>,
+    /// Code emitted by the status rewrite rule; absent for pass-through and
+    /// for fixed local mappings, which keep their own gateway code.
+    pub rewritten_code: Option<String>,
     pub request_bytes: usize,
     pub request_bytes_decoded: Option<u64>,
     pub request_bytes_upstream: Option<u64>,

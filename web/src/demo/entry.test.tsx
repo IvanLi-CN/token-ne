@@ -25,7 +25,9 @@ it("keeps a request deep link through the demo boot navigation", async () => {
   ({ demoRuntime: runtime } = await import("./entry"));
 
   expect(await screen.findByRole("dialog", { name: "请求详情" }, { timeout: 5000 })).toBeTruthy();
-  expect(await screen.findByText("gateway_concurrency_limit")).toBeTruthy();
+  // The fixture keeps its own upstream error object; the drawer renders it in
+  // the upstream segment of the failure chain.
+  expect(await screen.findAllByText("invalid_request_error")).not.toHaveLength(0);
 
   fireEvent.click(screen.getByRole("button", { name: "关闭" }));
   await waitFor(() => {

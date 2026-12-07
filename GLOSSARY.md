@@ -284,6 +284,22 @@ _Avoid_: Affinity key, conversation key, session hash
 一次请求终态使用的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空（`null`），其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。
 _Avoid_: Routing reason, sticky kind, cache status
 
+**Price ledger** (价格台账):
+一个可被多个系统模型共享的价格身份，拥有一个全局价格时间轴与零到多个上游覆盖时间轴；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。模型通过 **Price ledger binding** 引用它，计价按 **Price ledger scope** 进行；锁与 **Pricing version** 是台账级元数据。
+_Avoid_: 价格档案, Price profile, cost history, tariff
+
+**Price ledger binding** (价格台账绑定):
+系统模型到价格台账的多对一绑定；每个系统模型恰好绑定一个台账，一个台账可被多个模型引用。改绑记录 binding effective instant，自该时刻起（含）影响事件计价，不改写历史费用。
+_Avoid_: Price mapping, model price
+
+**Price ledger scope** (价格台账作用域):
+一个价格台账在全局或某个上游覆盖下的计价范围，键为 `(ledger_id, upstream_id|null)`；每个作用域拥有独立的价格时间轴、报价基线与至多一个价格源映射。
+_Avoid_: Price profile scope, timeline scope
+
+**Price profile** (价格档案, legacy):
+旧实现中按 `(model_id, upstream_id|null)` 持有的价格集合；由 **Price ledger** 取代，仅用于历史文档与兼容读取。
+_Avoid_: 用“价格档案”指代新的共享实体
+
 **Price source** (价格源):
 提供模型价格数据的来源；内置价目表是随发布内嵌的只读快照，远程价格快照是运行时从固定源抓取的只读副本。
 _Avoid_: Data source, price feed, tariff API
@@ -300,13 +316,13 @@ _Avoid_: Remote snapshot, price feed
 运行时从固定远程价格源抓取、最多保留 3 个不同版本的只读价格快照；只用于快速设置模型价格，不参与计费、路由或其他系统功能。
 _Avoid_: Built-in price list, live price, price cache
 
-**Price profile**:
-一个全局默认或上游作用域的价格档案，按**Price timeline** 生效；包含全部计费 token 维度与上下文阶梯，单位为 USD / 一百万 tokens；`null` 表示未知，`0` 表示免费。
-_Avoid_: Price quote, cost history, tariff
+**Price source mapping** (价格源映射):
+价格台账作用域到受控价格源行 `(source_id, source_model_id)` 的多对一映射；一个作用域至多一个映射，一个源行可被多个作用域引用。映射只用于报价生成与源价填入，不是运行时计价外键。
+_Avoid_: Price binding, quote target
 
 **Price quote**:
-由受控价格源标准化得到、带来源和匹配方式的候选价格；价格更新流程只在内部用它确定无歧义的批准候选。
-_Avoid_: Effective price, price profile
+由受控价格源标准化得到、带来源和匹配方式的候选价格；目标是价格台账作用域的时间轴，必须经过审核或明确的安全批量规则才能应用。价格更新流程也用它确定无歧义的批准候选。
+_Avoid_: Effective price, Price ledger
 
 **Price revision**:
 一条不可变的计价快照；由有效时间轴编辑创建，可被 **Price segment** 引用并由后续报价应用复用；用量事件记录当时使用的它；改价本身不直接改写历史费用，费用重算由独立任务执行。
@@ -325,19 +341,19 @@ _Avoid_: Automatic price update, auto-apply
 _Avoid_: Notification, alert
 
 **Price update candidate** (价格更新候选):
-开启**Catalog sync mark**、全局模型存在、未锁定、非上游覆盖且当前全局价格与远程价格快照不同的模型；快照价格缺失或歧义时不构成候选。
+开启**Catalog sync mark**、有显式价格源映射、绑定的全局模型存在且未归档、台账未锁定、作用域不是上游覆盖且当前全局作用域价格与远程快照不同的**Price ledger scope**；共享台账只出现一次并带绑定模型数，快照价格缺失或歧义时不构成候选。
 _Avoid_: Quote, changed model
 
 **Price update approval** (价格更新批准):
-用户从**Remote price snapshot**选择**Price update candidate**并确认写入全局模型价格的动作；批准后复用**Price revision**与**Price timeline**。
+用户从**Remote price snapshot**选择**Price update candidate**并确认写入该台账作用域时间轴的动作；批准后复用**Price revision**与**Price timeline**。
 _Avoid_: Auto apply, bulk update
 
 **Price revision baseline**:
-报价生成时记下的目标价格修订与目标价格时间轴版本；应用前必须与目标当前修订和当前时间轴版本一致（生成时目标不存在则时间轴版本为 `null` 且应用前仍不存在；目标档案存在但当前段为未定价空洞时，修订为 `null` 而时间轴版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。
+报价生成时记下的目标价格台账作用域的当前区段修订、时间轴版本与价格源映射身份 `(source_id, source_model_id)`；应用前必须与同一作用域的当前修订、当前版本和当前映射一致（时间轴尚无发布版本时版本为 `null`，应用前仍须无发布版本；作用域存在但当前段为未定价空洞时，修订为 `null` 而版本非空，应用前仍须为空洞），否则整批以 `stale_price_quote` 拒绝。映射建立、替换或删除同样使未应用报价过期。
 _Avoid_: Current price, expected price, version
 
 **Price timeline** (价格时间轴):
-一个价格档案的有序价格区段集合；每个区段把一段半开时间映射到一条价格修订。全局默认与每个上游覆盖各自维护时间轴。
+一个价格台账作用域的有序价格区段集合；每个区段把一段半开时间映射到一条价格修订。同一台账的全局默认与每个上游覆盖各自维护时间轴。
 _Avoid_: Price history, schedule, tariff list
 
 **Price segment** (价格区段):
@@ -345,7 +361,7 @@ _Avoid_: Price history, schedule, tariff list
 _Avoid_: Price period, validity row, tier
 
 **Unpriced gap** (未定价空洞):
-有效价格档案在某个时点没有可用区段的时间范围；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时用量费用未知（`null`），不是 `0`。首段之前不自动外推。
+有效价格台账作用域在某个时点没有可用区段的时间范围；上游覆盖空洞回落到全局时间轴，只有全局也无覆盖（或覆盖区段缺少必需费率）时用量费用未知（`null`），不是 `0`。首段之前不自动外推。
 _Avoid_: Free period, zero price, missing tier
 
 **Price timeline version** (价格时间轴版本):
@@ -353,7 +369,7 @@ _Avoid_: Free period, zero price, missing tier
 _Avoid_: Price revision, edit counter, schedule version
 
 **Pricing version** (计价版本):
-模型级单调递增计数器；该模型的任一全局或上游价格时间轴发生有效变化时递增，用于判断排队或运行中的重算任务是否已被新编辑取代。它不写入用量行。
+台账级单调递增计数器；该台账任一作用域时间轴发布时在同一事务递增，并在同一事务为全部绑定模型排队重算。它只取代其捕获绑定区间被新 job 覆盖的排队或运行中任务，MUST NOT 仅凭更大的版本取代未覆盖的旧 job；不写入用量行。
 _Avoid_: Price revision, product version, per-row version
 
 **Cost recalculation** (费用重算):
@@ -617,7 +633,7 @@ _Avoid_: Archive, soft delete, deactivate
 _Avoid_: Archive, delete, soft delete
 
 **Immutable price history** (不可变价格历史):
-由 **Price revision**、**Price timeline**、**Price timeline version** 和 **Price segment** 组成的只追加、不可删除集合；**Price profile** 的当前覆盖缓存不属于该历史。
+由 **Price revision**、**Price timeline**、**Price timeline version** 和 **Price segment** 组成的只追加、不可删除集合；**Price ledger scope** 的当前价格缓存（`models.billing` 与 `billing_revision_id`）不属于该历史。
 _Avoid_: Price version history, price cache, editable history
 
 ### 请求观测
@@ -627,12 +643,20 @@ _Avoid_: Price version history, price cache, editable history
 _Avoid_: Request page, trace view
 
 **Gateway error classification** (网关错误分类):
-**Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于上游原始错误。
+**Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于 **Upstream error detail**。
 _Avoid_: Upstream error, raw error
 
 **Upstream error detail** (上游错误详情):
 上游响应中结构化 `error` 对象的 `code`、`type` 与截断后的 `message`；用于解释网关错误分类背后的上游原因，不包含原始响应体。
 _Avoid_: Upstream body, raw upstream error
+
+**Failure chain** (失败因果链):
+一次转发失败的三段因果序列：**Upstream error detail**、**Gateway error classification** 与 **Rewrite outcome**；三段合起来解释客户端最终收到该结果的原因。
+_Avoid_: Error sections, error group
+
+**Rewrite outcome** (改写结果):
+客户端最终收到的下游状态与错误码；命中状态改写规则时错误码来自规则，本地固定映射（401/403、编码/协议、1xx/3xx 映射为 502）时状态与错误码由映射决定且无改写错误码，其余情况沿用原始上游状态且无改写错误码；与上游状态、**Gateway error classification** 是不同层次的事实。
+_Avoid_: Rewritten status, downstream error
 
 **Request detail deep link** (请求详情深链):
 `/requests?request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。

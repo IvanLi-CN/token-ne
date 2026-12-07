@@ -1,16 +1,12 @@
-import * as Dialog from "@radix-ui/react-dialog";
-import { useQuery } from "@tanstack/react-query";
 import { Pause, Play } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, Input, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { StepTrend } from "../../components/time-series-chart";
-import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
-import { outcomeTone, requestsApi } from "../requests/api";
-import { compressionRows, hasCompressionFacts } from "../requests/compression";
+import { outcomeTone, type RequestDetail } from "../requests/api";
+import { RequestDrawer } from "../requests/detail-drawer";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveRecord } from "./contract";
 import { recordsTrend } from "./derive";
@@ -435,24 +431,8 @@ export function RecordsPreview({ onOpenFull }: { onOpenFull: () => void }) {
   );
 }
 
-function DetailGroup({ title, rows }: { title: string; rows: Array<[string, ReactNode]> }) {
-  return (
-    <section className="border-t border-[var(--border-quiet)] pt-4 first:border-t-0 first:pt-0">
-      <h3 className="mb-3 font-semibold">{title}</h3>
-      <dl className="grid grid-cols-2 gap-4">
-        {rows.map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <dt className="muted text-xs">{label}</dt>
-            <dd className="mt-1 break-all tabular-nums">{value ?? "—"}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
 export function LiveRecordDrawer({
-  record: row,
+  record,
   onClose,
   onRestoreFocus,
 }: {
@@ -460,140 +440,17 @@ export function LiveRecordDrawer({
   onClose: () => void;
   onRestoreFocus: () => void;
 }) {
-  // The live row carries the metadata the terminal event exposed; the
-  // details endpoint fills token dimensions, bytes and error fields. When it
-  // is unavailable (for example a demo-only synthetic record) the row still
-  // renders without inventing values.
-  const detail = useQuery({
-    queryKey: queryKeys.request(row.request_id),
-    queryFn: ({ signal }) => requestsApi.detail(row.request_id, signal),
-    retry: false,
-    staleTime: 5_000,
-  });
-  const record = detail.data ? { ...row, ...detail.data } : row;
+  // The live row already carries what the terminal event exposed; the shared
+  // drawer fills token dimensions, bytes and error fields from the detail
+  // endpoint and falls back to the row when that endpoint is unavailable.
   return (
-    <Dialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content
-          className="fixed inset-y-0 right-0 z-[90] w-full max-w-[640px] overflow-y-auto border-l border-border bg-surface px-5 py-6 text-fg shadow-xl sm:px-6"
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            onRestoreFocus();
-          }}
-        >
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <Dialog.Title className="text-xl">实时记录详情</Dialog.Title>
-              <Dialog.Description className="muted mt-1 break-all font-mono text-xs">
-                {record.request_id}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <Button variant="secondary">关闭</Button>
-            </Dialog.Close>
-          </div>
-          <div className="mt-5 space-y-4">
-            <DetailGroup
-              title="请求与尝试"
-              rows={[
-                ["时间", displayTime(record.occurred_at)],
-                ["端点", record.endpoint ?? "—"],
-                ["请求模型", record.requested_model ?? "—"],
-                ["解析后模型", record.resolved_model ?? "—"],
-                ["上游模型", record.upstream_model ?? "—"],
-                [
-                  "上游",
-                  <UpstreamLabel
-                    key="upstream"
-                    id={record.upstream_id}
-                    name={record.upstream_name}
-                  />,
-                ],
-                ["尝试次数", displayNumber(record.attempt_count)],
-                [
-                  "状态",
-                  <StatusBadge key="status" tone={outcomeTone(record.outcome)}>
-                    {outcomeLabels[record.outcome] ?? "未知状态"}
-                  </StatusBadge>,
-                ],
-                ["HTTP 状态", displayNumber(record.http_status)],
-                [
-                  "状态码改写",
-                  record.status_rewritten_from == null
-                    ? "—"
-                    : `${record.status_rewritten_from} → ${record.http_status ?? "—"}`,
-                ],
-              ]}
-            />
-            <DetailGroup
-              title="延迟"
-              rows={[
-                ["TTFT", displayMs(record.ttft_ms)],
-                ["总耗时", displayMs(record.duration_ms)],
-                ["上游 TTFB", displayMs(record.upstream_ttfb_ms)],
-              ]}
-            />
-            <DetailGroup
-              title="用量"
-              rows={[
-                ["总 Token", displayNumber(record.total_tokens)],
-                ["输入 Token", displayNumber(record.input_tokens)],
-                ["缓存读", displayNumber(record.cached_input_tokens)],
-                ["缓存写", displayNumber(record.cache_write_tokens)],
-                ["输出 Token", displayNumber(record.output_tokens)],
-                ["推理 Token", displayNumber(record.reasoning_tokens)],
-                ["费用", displayMoney(record.cost_usd)],
-                ["请求字节", displayNumber(record.request_bytes)],
-                ["响应字节", displayNumber(record.response_bytes)],
-              ]}
-            />
-            {hasCompressionFacts(record) && (
-              <DetailGroup title="传输压缩" rows={compressionRows(record)} />
-            )}
-            <DetailGroup
-              title="错误与出站"
-              rows={[
-                ["结果分类", outcomeLabels[record.outcome] ?? record.outcome],
-                ["错误分类", record.error_class ?? "—"],
-                ["错误码", record.error_code ?? "—"],
-                [
-                  "出站方式",
-                  record.egress_mode === "proxy"
-                    ? "代理"
-                    : record.egress_mode === "direct"
-                      ? "直连"
-                      : "—",
-                ],
-                ["代理档案", record.egress_proxy_id ?? "—"],
-                ["下游 Key", record.downstream_key_name ?? record.downstream_key_id ?? "—"],
-                ["Prompt 缓存 Key", record.prompt_cache_key ?? "—"],
-                ["来源", record.source ?? "—"],
-                ["亲和来源", record.affinity_source ?? "—"],
-                ["亲和纪元", displayNumber(record.affinity_epoch)],
-                ["亲和 Generation", displayNumber(record.affinity_generation)],
-                ["亲和首次目标", record.affinity_upstream_id ?? "—"],
-              ]}
-            />
-            <p className="muted text-xs">
-              详情只展示元数据，不包含请求/响应正文或请求头。
-              {record.request_id && (
-                <Link
-                  className="ml-2"
-                  to={`/requests?request=${encodeURIComponent(record.request_id)}`}
-                >
-                  在“请求”页查看
-                </Link>
-              )}
-            </p>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <RequestDrawer
+      id={record.request_id}
+      title="实时记录详情"
+      onClose={onClose}
+      onRestoreFocus={onRestoreFocus}
+      fallback={record as unknown as RequestDetail}
+      requestLink
+    />
   );
 }

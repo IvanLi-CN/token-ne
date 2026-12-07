@@ -297,6 +297,25 @@ impl ErrorClass {
             ErrorClass::Unknown => "unknown",
         }
     }
+
+    /// Whether a failure of this class can carry a real upstream HTTP status.
+    /// `status_rewritten_from` describes an upstream status that was actually
+    /// received, so a transport, local or aborted failure must leave it unset
+    /// even when response headers arrived first. The control plane rejects the
+    /// combination with a 422 and the gateway drops the rejected event, so
+    /// writing it for these classes would lose the failure from usage.
+    pub fn has_upstream_response(&self) -> bool {
+        !matches!(
+            self,
+            ErrorClass::ConnectError
+                | ErrorClass::DnsError
+                | ErrorClass::TlsError
+                | ErrorClass::FirstByteTimeout
+                | ErrorClass::IdleTimeout
+                | ErrorClass::LocalValidationError
+                | ErrorClass::Aborted
+        )
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RewriteResponse {

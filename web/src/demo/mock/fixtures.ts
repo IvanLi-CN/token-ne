@@ -1,7 +1,6 @@
 import type { DownstreamKey } from "../../features/keys/api";
 import type { Model } from "../../features/models/api";
 import type { ProxySubscription, ProxySubscriptionRun } from "../../features/proxy/api";
-import type { RequestSummary } from "../../features/requests/api";
 import { cronApproxSeconds } from "../../features/schedule/cron";
 import type { SystemAPIKey } from "../../features/system-api-keys/api";
 import type { ScheduledTask } from "../../features/tasks/api";
@@ -24,6 +23,7 @@ import type { PersonaId, ShareState } from "../share-state";
 import { fixtureId, fixturePrefix, iso } from "./fixture-kit";
 import { buildCores, buildSpool } from "./fixtures-cores";
 import { buildPriceSourceCatalog } from "./fixtures-prices";
+import { buildRequests } from "./request-samples";
 import type { DemoState } from "./state-types";
 
 export { buildSpool };
@@ -743,46 +743,6 @@ function buildSystemAPIKeys(now: number, variant: ShareState["data"]): SystemAPI
     },
   ];
   return variant === "sparse" ? rows.slice(0, 1) : rows;
-}
-
-function buildRequests(now: number, variant: ShareState["data"]): RequestSummary[] {
-  const midnight = new Date(now).setHours(0, 0, 0, 0);
-  const start = Math.max(midnight, now - 6 * HOUR);
-  const span = Math.max(now - start, 5 * MINUTE);
-  const count = variant === "sparse" ? 6 : variant === "bulk" ? 1000 : 24;
-  const models = ["demo-scene-atlas", "demo-scene-atlas-mini"];
-  const upstreams = [fixtureId("upstream", 0), fixtureId("upstream", 1)];
-  // 用量事实保留产生终态那次尝试的出站档案，与上游绑定一致。
-  const egressProxies = [fixtureId("egress", 0), fixtureId("egress", 1)];
-  return Array.from({ length: count }, (_, index) => {
-    const at = now - Math.round((span * (index + 1)) / (count + 1));
-    const failed = index % 4 === 2;
-    const limited = index % 7 === 3;
-    const httpStatus = failed ? 503 : limited ? 429 : 200;
-    const outcome = failed ? "upstream_error" : limited ? "upstream_error" : "success";
-    const totalTokens = failed ? null : 480 + index * 73;
-    return {
-      event_id: fixtureId("event", index),
-      request_id: fixtureId("request", index),
-      occurred_at: iso(at),
-      endpoint: index % 3 === 0 ? "/v1/responses" : "/v1/chat/completions",
-      requested_model: models[index % models.length],
-      resolved_model: models[index % models.length],
-      source: "gateway",
-      upstream_model: models[index % models.length].replace("demo-scene-", ""),
-      upstream_id: upstreams[index % upstreams.length],
-      egress_mode: "proxy",
-      egress_proxy_id: egressProxies[index % egressProxies.length],
-      stream: index % 2 === 0,
-      http_status: httpStatus,
-      outcome,
-      attempt_count: failed ? 3 : limited ? 2 : 1,
-      ttft_ms: failed ? null : 120 + index * 9,
-      duration_ms: failed ? 2100 : 620 + index * 41,
-      total_tokens: totalTokens,
-      cost_usd: totalTokens === null ? null : Number((totalTokens * 0.000004).toFixed(6)),
-    };
-  });
 }
 
 /** The business zone the demo fixtures are built in. */

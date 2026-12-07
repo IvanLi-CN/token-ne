@@ -44,6 +44,86 @@ type Usage struct {
 	ImageIn, CachedImageIn, ImageOut *int64
 }
 
+// Part is one billed token component and its share of the request cost.
+type Part struct {
+	Tokens int64 `json:"tokens"`
+	// USD is the component cost in decimal dollars, or nil when the component
+	// has no rate or the whole usage is unpriceable.
+	USD *string `json:"usd"`
+
+	// exact is the unrounded component cost, nil when the component is not
+	// priceable. Every total is summed from these, never from the rounded USD
+	// strings: rounding each component and adding the results drifts from the
+	// single rounding the stored total was written with.
+	exact *big.Rat
+}
+
+// Parts is the same accounting Calculate performs, kept split by token
+// component so a reader can see where the money went. Input is the sum of the
+// input side (text, cached, cache write, audio, image) and Output the sum of
+// the output side, so the two still add up to Calculate's total.
+type Parts struct {
+	InputText, CachedInput, CacheWrite, AudioInput  Part
+	ImageInput, CachedImageInput                    Part
+	OutputText, Reasoning, AudioOutput, ImageOutput Part
+}
+
+// TotalUSD adds every part and rounds the sum once, matching Calculate. It
+// stays nil when any priced component is missing, or when the sum is out of
+// the storage range.
+func (p Parts) TotalUSD() *string {
+	sum, ok := p.exactTotal()
+	if !ok {
+		return nil
+	}
+	return microUSD(sum)
+}
+
+// exactTotal adds the unrounded component costs. It reports false when a
+// component with nonzero tokens has no rate: a partial sum must never be
+// presented as the whole.
+func (p Parts) exactTotal() (*big.Rat, bool) {
+	sum := new(big.Rat)
+	for _, part := range p.list() {
+		if part.exact == nil {
+			if part.Tokens == 0 {
+				continue
+			}
+			return nil, false
+		}
+		sum.Add(sum, part.exact)
+	}
+	return sum, true
+}
+
+func (p Parts) list() []Part {
+	return []Part{p.InputText, p.CachedInput, p.CacheWrite, p.AudioInput, p.ImageInput,
+		p.CachedImageInput, p.OutputText, p.Reasoning, p.AudioOutput, p.ImageOutput}
+}
+
+// microUSD rounds a dollar amount to the microdollar the storage column holds,
+// or nil when the value does not fit it.
+func microUSD(sum *big.Rat) *string {
+	value, ok := roundMicroUSD(sum)
+	if !ok {
+		return nil
+	}
+	return value
+}
+
+// roundMicroUSD rounds half-up to the microdollar and reports whether the
+// result fits the numeric(14,6) storage column.
+func roundMicroUSD(sum *big.Rat) (*string, bool) {
+	scaled := new(big.Rat).Mul(sum, big.NewRat(1_000_000, 1))
+	half := new(big.Int).Quo(scaled.Denom(), big.NewInt(2))
+	rounded := new(big.Int).Quo(new(big.Int).Add(scaled.Num(), half), scaled.Denom())
+	if rounded.Cmp(big.NewInt(99_999_999_999_999)) > 0 {
+		return nil, false
+	}
+	value := new(big.Rat).SetFrac(rounded, big.NewInt(1_000_000)).FloatString(6)
+	return &value, true
+}
+
 // Calculate returns decimal USD rounded to the nearest microdollar.
 // Missing prices matter only for token categories with nonzero usage.
 // Missing input or output counts leave the cost unknown but are not an error.
@@ -60,42 +140,94 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 	if u.TextInput == nil || u.TextOutput == nil {
 		return nil, false
 	}
-	input, textInput, textOutput, output := *u.Input, *u.TextInput, *u.TextOutput, *u.Output
-	cached, write, audioIn, audioOut, reasoning := int64(0), int64(0), int64(0), int64(0), int64(0)
-	imageIn, cachedImageIn, imageOut := int64(0), int64(0), int64(0)
-	if u.Cached != nil {
-		cached = *u.Cached
-	}
-	if u.CacheWrite != nil {
-		write = *u.CacheWrite
-	}
-	if u.AudioIn != nil {
-		audioIn = *u.AudioIn
-	}
-	if u.AudioOut != nil {
-		audioOut = *u.AudioOut
-	}
-	if u.Reasoning != nil {
-		reasoning = *u.Reasoning
-	}
-	if u.ImageIn != nil {
-		imageIn = *u.ImageIn
-	}
-	if u.CachedImageIn != nil {
-		cachedImageIn = *u.CachedImageIn
-	}
-	if u.ImageOut != nil {
-		imageOut = *u.ImageOut
-	}
-	if textInput < 0 || textOutput < 0 || cached < 0 || write < 0 || audioIn < 0 || audioOut < 0 || reasoning < 0 || output < 0 ||
-		imageIn < 0 || cachedImageIn < 0 || imageOut < 0 {
+	parts, ok := Breakdown(base, tiers, u)
+	if !ok {
 		return nil, false
 	}
+	sum, priceable := parts.exactTotal()
+	if !priceable {
+		// A billed component without a rate leaves the total unknown.
+		return nil, true
+	}
+	// Round the exact sum once. The stored total must not move when the split is
+	// added, so it never passes through the rounded parts.
+	value, ok := roundMicroUSD(sum)
+	if !ok {
+		return nil, false
+	}
+	return value, true
+}
 
-	// Apply only the highest threshold at or below the prompt size. Stored
-	// tiers are normally ascending, but the manual write path does not
-	// guarantee it, and applying several tiers in array order would charge a
-	// lower threshold last.
+// Breakdown mirrors Calculate component by component. A component with tokens
+// but no applicable rate reports a nil USD, which TotalUSD turns into an
+// unknown total, so a caller never sees a partial sum presented as the whole.
+func Breakdown(base Prices, tiers []Tier, u Usage) (Parts, bool) {
+	if u.Input == nil || u.Output == nil || u.TextInput == nil || u.TextOutput == nil {
+		return Parts{}, false
+	}
+	input, textInput, textOutput, output := *u.Input, *u.TextInput, *u.TextOutput, *u.Output
+	count := func(v *int64) int64 {
+		if v == nil {
+			return 0
+		}
+		return *v
+	}
+	cached, write := count(u.Cached), count(u.CacheWrite)
+	audioIn, audioOut, reasoning := count(u.AudioIn), count(u.AudioOut), count(u.Reasoning)
+	imageIn, cachedImageIn, imageOut := count(u.ImageIn), count(u.CachedImageIn), count(u.ImageOut)
+	if textInput < 0 || textOutput < 0 || cached < 0 || write < 0 || audioIn < 0 ||
+		audioOut < 0 || reasoning < 0 || output < 0 || imageIn < 0 || cachedImageIn < 0 || imageOut < 0 {
+		return Parts{}, false
+	}
+	prices := tieredPrices(base, tiers, input)
+	reasoningPrice := prices.Reasoning
+	if reasoningPrice == nil {
+		reasoningPrice = prices.Output
+	}
+	// The cached total is inclusive and cached image input is its image
+	// partition; bill only the non-image remainder at the text rate.
+	cachedText := cached
+	if cachedImageIn > 0 {
+		cachedText = max(cached-cachedImageIn, 0)
+	}
+	part := func(tokens int64, price *string) Part {
+		return partUSD(tokens, price)
+	}
+	return Parts{
+		InputText:        part(textInput, prices.Input),
+		CachedInput:      part(cachedText, prices.Cached),
+		CacheWrite:       part(write, prices.CacheWrite),
+		AudioInput:       part(audioIn, prices.AudioIn),
+		ImageInput:       part(imageIn, prices.ImageIn),
+		CachedImageInput: part(cachedImageIn, prices.CachedImageIn),
+		OutputText:       part(textOutput, prices.Output),
+		Reasoning:        part(reasoning, reasoningPrice),
+		AudioOutput:      part(audioOut, prices.AudioOut),
+		ImageOutput:      part(imageOut, prices.ImageOut),
+	}, true
+}
+
+// partUSD prices one component; a zero-token component is free rather than
+// unknown, which is why the caller checks tokens before trusting a nil USD.
+// USD is rounded for display; exact keeps the unrounded value the totals use.
+func partUSD(tokens int64, price *string) Part {
+	if tokens == 0 {
+		zero := "0.000000"
+		return Part{USD: &zero, exact: new(big.Rat)}
+	}
+	if price == nil {
+		return Part{Tokens: tokens}
+	}
+	rate, ok := new(big.Rat).SetString(*price)
+	if !ok {
+		return Part{Tokens: tokens}
+	}
+	rate.Mul(rate, big.NewRat(tokens, 1_000_000))
+	return Part{Tokens: tokens, USD: microUSD(rate), exact: rate}
+}
+
+// tieredPrices applies only the highest threshold at or below the prompt size.
+func tieredPrices(base Prices, tiers []Tier, input int64) Prices {
 	prices := base
 	applied := int64(-1)
 	for _, tier := range tiers {
@@ -110,66 +242,7 @@ func Calculate(base Prices, tiers []Tier, u Usage) (*string, bool) {
 			ImageIn: tier.ImageIn, CachedImageIn: tier.CachedImageIn, ImageOut: tier.ImageOut,
 		})
 	}
-
-	// Providers without a separate reasoning rate bill reasoning as output.
-	reasoningPrice := prices.Reasoning
-	if reasoningPrice == nil {
-		reasoningPrice = prices.Output
-	}
-	var sum big.Rat
-	// cached_input_tokens is the inclusive cached total; cached image input is
-	// its image partition. Bill only the non-image cached remainder at the text
-	// cached rate, otherwise the same tokens are charged twice (and an
-	// image-only price profile would report unknown cost). If tool usage reports
-	// more cached image tokens than the base total, charge none of the base
-	// cached input as text rather than double-billing that image partition.
-	cachedText := cached
-	if cachedImageIn > 0 {
-		cachedText = cached - cachedImageIn
-		if cachedText < 0 {
-			cachedText = 0
-		}
-	}
-	for _, part := range []struct {
-		tokens int64
-		price  *string
-	}{
-		{textInput, prices.Input},
-		{cachedText, prices.Cached},
-		{write, prices.CacheWrite},
-		{audioIn, prices.AudioIn},
-		{textOutput, prices.Output},
-		{audioOut, prices.AudioOut},
-		{reasoning, reasoningPrice},
-		// Image tokens only ever bill at image rates. A nonzero image dimension
-		// without its own rate leaves the cost unknown instead of falling back to
-		// a text rate or charging zero.
-		{imageIn, prices.ImageIn},
-		{cachedImageIn, prices.CachedImageIn},
-		{imageOut, prices.ImageOut},
-	} {
-		if part.tokens == 0 {
-			continue
-		}
-		if part.price == nil {
-			return nil, true
-		}
-		rate, ok := new(big.Rat).SetString(*part.price)
-		if !ok {
-			return nil, true
-		}
-		// Dollar/token = dollar/million tokens / one million.
-		rate.Mul(rate, big.NewRat(part.tokens, 1_000_000))
-		sum.Add(&sum, rate)
-	}
-	scaled := new(big.Rat).Mul(&sum, big.NewRat(1_000_000, 1))
-	half := new(big.Int).Quo(scaled.Denom(), big.NewInt(2))
-	rounded := new(big.Int).Quo(new(big.Int).Add(scaled.Num(), half), scaled.Denom())
-	if rounded.Cmp(big.NewInt(99_999_999_999_999)) > 0 {
-		return nil, false
-	}
-	value := new(big.Rat).SetFrac(rounded, big.NewInt(1_000_000)).FloatString(6)
-	return &value, true
+	return prices
 }
 
 // overlay fills each unset tier rate from the base profile, so a tier that only

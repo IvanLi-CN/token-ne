@@ -8188,6 +8188,9 @@ components:
               type: [string, "null"]
             input_tokens:
               type: [integer, "null"]
+            text_input_tokens:
+              type: [integer, "null"]
+              description: 按文本费率计费的输入 Token；与 cached_input_tokens 之和不超过 input_tokens。
             image_input_tokens:
               type: [integer, "null"]
             cached_input_tokens:
@@ -8202,6 +8205,9 @@ components:
               type: [integer, "null"]
             output_tokens:
               type: [integer, "null"]
+            text_output_tokens:
+              type: [integer, "null"]
+              description: 按文本费率计费的输出 Token；不含 reasoning_tokens。
             image_output_tokens:
               type: [integer, "null"]
             reasoning_tokens:
@@ -8228,10 +8234,53 @@ components:
               description: 写回下游的响应体线上字节；兼容别名，等于 response_bytes_downstream。
             status_rewritten_from:
               type: [integer, "null"]
+              description: 真实上游 HTTP 状态；仅在与 http_status 不同时记录，覆盖改写规则与 401/403、编码/协议、1xx/3xx 映射为 502 的本地合成状态；传输类失败（连接、DNS、TLS、首字节/空闲超时）与本地错误/中止时为 null，即使已收到上游响应头。
+            rewritten_code:
+              type: [string, "null"]
+              description: 状态改写规则产出的下游错误码；透传响应、固定本地映射与旧 Core 为 null。
+            reasoning_effort:
+              type: [string, "null"]
+              description: 客户端请求的思考等级；旧 Core、导入历史与未声明该字段的请求为 null，最多 64 个字符。
+            cost_parts:
+              $ref: "#/components/schemas/CostParts"
             price_source:
               type: [string, "null"]
             price_source_id:
               type: [string, "null"]
+    CostParts:
+      type: object
+      description: 一次请求的费用按计费 Token 分量拆分；各分项的 usd 之和等于 cost_usd。仅当该行带可用价格事实时出现，导入历史与缺价行会省略该字段。
+      properties:
+        input_text:
+          $ref: "#/components/schemas/CostPart"
+        cached_input:
+          $ref: "#/components/schemas/CostPart"
+        cache_write:
+          $ref: "#/components/schemas/CostPart"
+        audio_input:
+          $ref: "#/components/schemas/CostPart"
+        image_input:
+          $ref: "#/components/schemas/CostPart"
+        cached_image_input:
+          $ref: "#/components/schemas/CostPart"
+        output_text:
+          $ref: "#/components/schemas/CostPart"
+        reasoning:
+          $ref: "#/components/schemas/CostPart"
+        audio_output:
+          $ref: "#/components/schemas/CostPart"
+        image_output:
+          $ref: "#/components/schemas/CostPart"
+    CostPart:
+      type: object
+      required: [tokens, usd]
+      properties:
+        tokens:
+          type: integer
+          description: 该分量的 Token 数；零 Token 分量的 usd 为 0。
+        usd:
+          type: [string, "null"]
+          description: 该分量的费用，十进制美元保留 6 位小数；该分量有 Token 但无适用费率时为 null，此时总和不可知。
     AuditEvent:
       type: object
       required: [id, actor, action, target_type, created_at]
