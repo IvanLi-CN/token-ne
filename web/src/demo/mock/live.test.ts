@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  LiveConversation,
   LiveFrame,
   LiveTopicSpec,
   LiveUpstreamDetailPayload,
@@ -9,6 +10,7 @@ import { createDemoRuntime } from "../runtime";
 import { presetsFor, sceneForPath, scenes } from "../scenes";
 import { readUrlState } from "../share-state";
 import { createDemoLiveTransport } from "./live";
+import { installMockTransport } from "./transport";
 
 afterEach(() => {
   vi.useRealTimers();

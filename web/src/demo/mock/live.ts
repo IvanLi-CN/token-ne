@@ -30,6 +30,7 @@ import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
 import { demoLiveRecords } from "./live-records";
 import { upstreamDetailPage } from "./live-upstream-detail";
 import { type DemoState, fixtureId } from "./state";
+import { rememberedAffinity } from "./transport-affinity";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -260,7 +261,14 @@ function makeConversations(
       downstream_key_id: first.downstream_key_id ?? null,
       prompt_cache_key: first.prompt_cache_key ?? null,
       models: [...new Set(rows.map((row) => row.resolved_model ?? row.requested_model ?? "—"))],
-      affinity: demoConversationAffinity(rows, state),
+      // A demo bind / clear / reset lives in the transport's affinity memory;
+      // the frame reads it through the same key, or the card would show the plan
+      // the just-written epoch already replaced.
+      affinity: demoConversationAffinity(
+        rows,
+        state,
+        rememberedAffinity(state, first.downstream_key_id, first.prompt_cache_key),
+      ),
       requests: rows.length,
       success_requests: success.length,
       failure_requests: rows.length - success.length,
@@ -892,7 +900,12 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       // New in-flight and completed events keep the working set and records live.
       const tick = () => {
         const at = Date.now();
-        const latest = demoLiveRecords(runtime.state, at, 1, recordSequence++)[0];
+        const [minted] = demoLiveRecords(runtime.state, at, 1, recordSequence++);
+        // A tail row is what just happened. The generator borrows the pooled
+        // request's own time, and that pool's newest sample is older than the
+        // working set's five-minute window, so every window the live views cut
+        // would stay empty. The tick names the event's own instant instead.
+        const latest = { ...minted, occurred_at: iso(at) };
         fixture.records = [latest, ...fixture.records].slice(0, 200);
         fixture.active = makeActive(
           fixture.records,
@@ -976,6 +989,23 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
           ),
           captured_at: iso(at),
         });
+        // A detail page's 5-minute window has to age with the tick: answering
+        // the topic only at subscribe time froze it, exactly unlike the same
+        // snapshot the hub rebuilds for every subscribed topic.
+        for (const topic of options.topics) {
+          if (topic.name !== "live.upstream-detail") continue;
+          frame(
+            "live.upstream-detail",
+            "live",
+            upstreamDetailPage({
+              params: topic.params as Record<string, unknown> | undefined,
+              records: fixture.records,
+              conversations,
+              capturedAt: iso(at),
+              dayStart: zoneDayStart(runtime.state.generalSettings.timezone, at),
+            }),
+          );
+        }
         schedule(aggregateTick, 5_000);
       };
       schedule(aggregateTick, 5_000);

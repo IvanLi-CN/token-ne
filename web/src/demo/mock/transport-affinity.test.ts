@@ -121,4 +121,31 @@ describe("demo affinity mock transport", () => {
       }
     });
   });
+
+  it("refuses an unknown downstream key instead of an empty page", async () => {
+    const { restore } = install();
+    const response = await fetch(
+      "/api/affinity-bindings/demo-scene-key-9/demo-scene-cache-2/requests?limit=5",
+    );
+    restore();
+
+    expect(response.status).toBe(404);
+    const payload = await response.json();
+    expect(payload.error.code).toBe("not_found");
+  });
+
+  it("rejects a cursor it never minted instead of restarting the walk", async () => {
+    const { restore } = install();
+    const response = await fetch(
+      "/api/affinity-bindings/demo-scene-key-1/demo-scene-cache-2/requests?limit=5&cursor=not-a-cursor",
+    );
+    restore();
+
+    expect(response.status).toBe(422);
+    const payload = await response.json();
+    expect(payload.error.code).toBe("validation_failed");
+    expect(payload.error.details).toEqual([
+      { path: "cursor", reason: "must be a cursor returned by this endpoint" },
+    ]);
+  });
 });

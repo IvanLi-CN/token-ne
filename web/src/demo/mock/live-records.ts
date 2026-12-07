@@ -1,5 +1,6 @@
 import type { LiveRecord } from "../../features/live/contract";
 import { fixtureId, iso } from "./fixture-kit";
+import { type DemoAffinityPlan, demoAffinityPlan } from "./live-affinity";
 import type { DemoState } from "./state-types";
 
 /** Every affinity source the card renders, including the two failover states. */
@@ -11,6 +12,18 @@ const AFFINITY_SOURCES: Array<LiveRecord["affinity_source"]> = [
   "temporary_failover",
   "fault_failover",
 ];
+
+/**
+ * Two records are seeded to carry the card's affinity switches. Both ids are
+ * 1 mod 12, which puts their conversation on the plan's automatic `exact`
+ * bucket for the model they carry, while the call itself landed on the other
+ * upstream — exactly the deviation REQ-LIVE-010 renders as `old → new` and
+ * `绑定失效 → new`. Every other record keeps the plain source cycle.
+ */
+const FAILOVER_SEED: Record<number, LiveRecord["affinity_source"]> = {
+  1: "temporary_failover",
+  13: "fault_failover",
+};
 
 const outcomes = [
   "success",
@@ -41,6 +54,16 @@ export function demoLiveRecords(
   const upstreams = state.upstreams;
   const keys = state.keys;
   const instance = state.cores.instances[0];
+  // A record's affinity facts are read from its conversation's plan, so the
+  // plan is computed once per prompt key instead of once per record.
+  const plans = new Map<string, DemoAffinityPlan>();
+  const planFor = (prompt: string): DemoAffinityPlan => {
+    const cached = plans.get(prompt);
+    if (cached) return cached;
+    const plan = demoAffinityPlan(state, prompt);
+    plans.set(prompt, plan);
+    return plan;
+  };
   return Array.from({ length: count }, (_, index) => {
     const recordId = startId + index;
     const outcome = outcomes[index % outcomes.length];
@@ -83,7 +106,7 @@ export function demoLiveRecords(
       upstream_id: upstream?.id ?? null,
       upstream_name: upstream?.name ?? null,
       downstream_key_id: request?.downstream_key_id ?? key?.id ?? null,
-      prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`,
+      prompt_cache_key: prompt,
       source: request?.source ?? instance?.id ?? fixtureId("core", 0),
       egress_mode: request?.egress_mode ?? (upstream?.egress_proxy_id ? "proxy" : "direct"),
       egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_id ?? null,

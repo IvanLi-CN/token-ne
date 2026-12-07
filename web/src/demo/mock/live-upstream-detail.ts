@@ -9,7 +9,7 @@ import type {
   UpstreamDetailSection,
 } from "../../features/live/contract";
 import { fixtureId } from "./fixture-kit";
-import { percentile } from "./usage";
+import { continuousPercentile } from "./usage";
 
 const FIVE_MINUTES = 5 * 60_000;
 const LIMITS = [20, 50, 100];
@@ -46,11 +46,11 @@ function metricBlock(rows: LiveRecord[]): UpstreamDetailLatency {
       : Math.round(values.reduce((total, value) => total + value, 0) / values.length);
   return {
     ttft_avg_ms: average(ttft),
-    ttft_p95_ms: percentile(ttft, 0.95),
+    ttft_p95_ms: continuousPercentile(ttft, 0.95),
     ttfb_avg_ms: average(ttfb),
-    ttfb_p95_ms: percentile(ttfb, 0.95),
+    ttfb_p95_ms: continuousPercentile(ttfb, 0.95),
     duration_avg_ms: average(duration),
-    duration_p95_ms: percentile(duration, 0.95),
+    duration_p95_ms: continuousPercentile(duration, 0.95),
   };
 }
 
@@ -61,6 +61,7 @@ function conversationKeyOf(record: LiveRecord): string {
 
 interface Member {
   conversation: LiveConversation;
+  /** Every model of the conversation, whatever upstream each one served. */
   models: string[];
   /** Calls that actually landed on this upstream, never the conversation total. */
   landed: LiveRecord[];
@@ -80,15 +81,9 @@ function membersOf(
         (record) =>
           record.upstream_id === upstreamId && conversationKeyOf(record) === conversation.key,
       );
-      const bound = (conversation.affinity ?? [])
-        .filter((entry) => entry.effective_upstream_id === upstreamId)
-        .map((entry) => entry.model);
-      const models = [
-        ...new Set([
-          ...bound,
-          ...landed.map((record) => record.resolved_model ?? record.requested_model ?? "—"),
-        ]),
-      ].sort();
+      // The server reads a member's models from the tick's affinity snapshot,
+      // so a model that served another upstream is still part of the row.
+      const models = [...new Set((conversation.affinity ?? []).map((entry) => entry.model))].sort();
       return { conversation, models, landed };
     });
 }
@@ -159,7 +154,7 @@ export function upstreamDetailPage({
   const modelRows: UpstreamDetailModel[] = [...new Set(upstreamRecords.map(modelNameOf))]
     .sort()
     .map((model) => {
-      const landed = upstreamRecords.filter((record) => modelNameOf(record) === model);
+      const landed = landedByModel.get(model) ?? [];
       return {
         model,
         requests: landed.length,
@@ -183,7 +178,7 @@ export function upstreamDetailPage({
   const metrics: UpstreamDetailMetrics[] =
     section === "models"
       ? pageModels.map((row) => {
-          const landed = upstreamRecords.filter((record) => modelNameOf(record) === row.model);
+          const landed = landedByModel.get(row.model) ?? [];
           return {
             scope: "model" as const,
             key: row.model,

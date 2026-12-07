@@ -147,12 +147,27 @@ function totals(rows: RequestSummary[]): Totals {
   return rows.reduce(addRow, emptyTotals());
 }
 
-/** Nearest-rank percentile; also used by the upstream-detail metrics. */
+/** Nearest-rank percentile; the requests page's rule. */
 export function percentile(values: number[], ratio: number): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((left, right) => left - right);
   const index = Math.min(sorted.length - 1, Math.ceil(sorted.length * ratio) - 1);
   return sorted[Math.max(index, 0)];
+}
+
+/**
+ * Continuous-interpolation percentile (`percentile_cont`), the rule the server
+ * cuts the upstream-detail metrics with: the rank lands between two rows and
+ * the value is interpolated, so 640/3837 at p95 reads 3677.15 instead of the
+ * nearest row's 3837.
+ */
+export function continuousPercentile(values: number[], ratio: number): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((left, right) => left - right);
+  const rank = ratio * (sorted.length - 1);
+  const lower = Math.floor(rank);
+  const upper = sorted[Math.min(sorted.length - 1, lower + 1)];
+  return sorted[lower] + (upper - sorted[lower]) * (rank - lower);
 }
 
 export function summarize(

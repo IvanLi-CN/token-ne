@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { demoAffinityPlan } from "./live-affinity";
 import { demoLiveRecords } from "./live-records";
 import { createDemoState } from "./state";
 

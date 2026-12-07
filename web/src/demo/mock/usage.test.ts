@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RequestDetail, RequestSummary } from "../../features/requests/api";
-import { requestDetail } from "./usage";
+import { continuousPercentile, percentile, requestDetail } from "./usage";
 
 /**
  * The demo drawer is a design surface, so its numbers must add up: a split that
@@ -72,5 +72,27 @@ describe("requestDetail fixture", () => {
     expect(rejected.input_tokens).toBeNull();
     // The wall clock it did measure survives, so the readout is not blank.
     expect(rejected.duration_ms).toBe(9_982);
+  });
+});
+
+/**
+ * The upstream-detail p95s are cut the way PostgreSQL's `percentile_cont` cuts
+ * them, not the way the requests page's nearest-rank `percentile_disc` does:
+ * with two rows the two rules disagree, and only one of them is what production
+ * would have returned for the same rows.
+ */
+describe("demo percentile rules", () => {
+  const rows = [640, 3_837];
+
+  it("interpolates between rows for the upstream-detail metrics", () => {
+    expect(continuousPercentile(rows, 0.95)).toBeCloseTo(3_677.15, 6);
+    // The nearest-rank rule would have reported the upper row instead.
+    expect(percentile(rows, 0.95)).toBe(3_837);
+  });
+
+  it("keeps the boundaries exact", () => {
+    expect(continuousPercentile(rows, 0)).toBe(640);
+    expect(continuousPercentile(rows, 1)).toBe(3_837);
+    expect(continuousPercentile([], 0.95)).toBeNull();
   });
 });

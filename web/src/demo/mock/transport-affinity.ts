@@ -1,6 +1,6 @@
 import type { LiveRecord } from "../../features/live/contract";
-import { fixtureId } from "./fixture-kit";
-import { demoAffinityPlan } from "./live-affinity";
+import { fixtureId, fixturePrefix } from "./fixture-kit";
+import { type DemoAffinityMutation, demoAffinityPlan } from "./live-affinity";
 import { demoLiveRecords } from "./live-records";
 import type { DemoState } from "./state-types";
 import { asNumber, failure, json, notFound, type Route } from "./transport-http";
@@ -128,6 +128,29 @@ function affinityDetail(state: DemoState, path: string): DemoAffinityDetail | nu
   return defaultAffinityDetail(state, path);
 }
 
+/** The API path of one conversation, encoded exactly like the drawer's fetch. */
+function affinityDetailPath(downstreamKeyID: string, promptCacheKey: string): string {
+  return `/affinity-bindings/${encodeURIComponent(downstreamKeyID)}/${encodeURIComponent(promptCacheKey)}`;
+}
+
+/**
+ * The mutation a demo write left for one conversation, or `null` when the plan
+ * still stands. The live frame overlays it so the card cannot show the target
+ * the just-written epoch replaced.
+ */
+export function rememberedAffinity(
+  state: DemoState,
+  downstreamKeyID: string | null | undefined,
+  promptCacheKey: string | null | undefined,
+): DemoAffinityMutation | null {
+  if (!downstreamKeyID || !promptCacheKey) return null;
+  // Every other frame asks for the same memory, so an untouched demo must not
+  // pay for building a path per conversation.
+  const memory = affinityMemoryFor(state);
+  if (memory.size === 0) return null;
+  return memory.get(affinityDetailPath(downstreamKeyID, promptCacheKey)) ?? null;
+}
+
 /** Rows generated per scoped-history request; wide enough to page with a cursor. */
 const HISTORY_RECORDS = 2_400;
 
@@ -161,6 +184,19 @@ function conversationHistory(
     next_cursor:
       offset + limit < records.length ? fixtureId("affinity-cursor", offset + limit - 1) : null,
   };
+}
+
+/**
+ * The 1-based `<prefix>-affinity-cursor-<n>` a page minted decodes to its next
+ * offset, or to `null` for a cursor this endpoint never minted: restarting the
+ * walk silently would drop or repeat rows.
+ */
+function cursorOffset(cursor: string | null): number | null {
+  if (cursor === null || cursor === "") return 0;
+  const prefix = `${fixturePrefix}-affinity-cursor-`;
+  if (!cursor.startsWith(prefix)) return null;
+  const raw = cursor.slice(prefix.length);
+  return /^\d+$/.test(raw) ? Number(raw) : null;
 }
 
 function bindAffinity(state: DemoState, path: string, body: unknown) {
@@ -232,8 +268,17 @@ export const affinityRoutes: Route[] = [
     pattern: /^\/affinity-bindings\/[^/]+\/[^/]+\/requests$/,
     handler: (state, call) => {
       const limit = asNumber(call.url.searchParams.get("limit")) ?? 50;
-      const offset =
-        asNumber(call.url.searchParams.get("cursor")?.match(/-(\d+)$/)?.[1] ?? null) ?? 0;
+      // The documented contract: only an unknown downstream key is a 404, an
+      // existing key without records is an empty 200 page, and a cursor this
+      // endpoint never minted is a 422 rather than a silent restart.
+      const downstream = decodeURIComponent(call.path.split("/")[2] ?? "");
+      if (!state.keys.some((key) => key.id === downstream)) return notFound("下游 Key");
+      const offset = cursorOffset(call.url.searchParams.get("cursor"));
+      if (offset === null) {
+        return failure(422, "validation_failed", "游标不是本接口签发的不透明游标。", [
+          { path: "cursor", reason: "must be a cursor returned by this endpoint" },
+        ]);
+      }
       return json(conversationHistory(state, call.path, limit, offset));
     },
   },
