@@ -21,7 +21,7 @@
 ## Remaining Gaps
 
 - 价格源图像费率填充、历史导入的图像 token 字段与真实上游生图仍待验证；Web 请求/用量页仍只展示文本/音频维度。
-- 生图重试的 fake-upstream 验证、上游是否计费的假设核对，以及新上游字段 `00043` 的迁移验证仍待补。
+- 生图重试的 fake-upstream 验证、上游是否计费的假设核对，以及新上游字段迁移（`00045_image_max_attempts.sql`）的迁移验证仍待补；合并前需复核该编号仍未被 main 占用。
 - 文档面已按本规格更新：`docs/schemas/config.schema.json`（`features.image_attempt_budget`、`upstreams[].image_max_attempts` 与 `≥2 ⇒ 能力为 true` 的 `if/then` 绑定）与 `docs/protocol.md`（能力清单、字段规则、校验范围）。代码仍待落：`server/internal/cores/snapshot_validation.go` 的 `upstreamFieldSet`（当前会拒绝该字段并报 `unknown upstream field`）、快照发布路径、`core/src/config/types.rs` 的快照 `Upstream` 结构与 `Features` 布尔（不新增则字段在反序列化时被静默丢弃、能力永不声明）、`core/src/config/validate.rs` 与 `core/src/telemetry.rs`（`FEATURES` 不新增则该能力无人声明，409 门禁永不解除）、`server/internal/httpapi/{validation,upstreams}.go`（范围校验、更新必填与 409 能力门禁）、`server/internal/store/{types,resources,catalog}.go` 与 Web 上游表单。
 
 ## Related Changes
