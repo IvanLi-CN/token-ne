@@ -13,7 +13,8 @@ import { AdaptiveValue } from "./adaptive-value";
 import { WORK_SET_PARAM, WORK_SET_UPSTREAMS } from "./back-link";
 import { useLive, useLiveTopic } from "./context";
 import type { LiveConversation, LiveModelMetric, LiveUpstreamCard } from "./contract";
-import { ConversationAffinitySummary } from "./conversation-affinity-summary";
+
+import { ConversationAffinitySummary, targetLabel } from "./conversation-affinity-summary";
 import { ConversationList } from "./conversation-list";
 import { conversationDetailPath, upstreamDetailPath } from "./detail-paths";
 import { egressStateMeta } from "./format";
@@ -278,14 +279,19 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
           onKeyDown={openFromKey}
         />
       )}
-      <div className="relative z-10 flex items-center justify-between gap-3">
+      {/* Only the interactive clusters sit above the stretched link; the title
+          and the badge stay under it, so clicking the conversation name opens
+          the detail page like the rest of the card (REQ-LIVE-010). */}
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="live-mono truncate" title={conversation.key}>
             {conversation.prompt_cache_key ?? conversation.key}
           </h3>
-          <ConversationAffinitySummary affinity={conversation.affinity} />
+          <div className="relative z-10">
+            <ConversationAffinitySummary affinity={conversation.affinity} />
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="relative z-10 flex shrink-0 items-center gap-2">
           <StatusBadge tone={conversation.failure_requests > 0 ? "warning" : "success"}>
             {conversation.failure_requests > 0 ? "含失败" : "全部成功"}
           </StatusBadge>
@@ -701,7 +707,10 @@ function UpstreamGrid({
                                             row.effective_upstream_name ? undefined : "muted"
                                           }
                                         >
-                                          {row.effective_upstream_name ?? "待分配"}
+                                          {targetLabel(
+                                            row.effective_upstream_name,
+                                            row.effective_upstream_id,
+                                          )}
                                         </span>
                                         <span className="muted">
                                           {row.conversation_count} 个会话

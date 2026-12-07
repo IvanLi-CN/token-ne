@@ -51,7 +51,8 @@ export interface AffinityTooltip {
 }
 
 /** A target the server could not name is archived, deleted or unroutable. */
-function targetLabel(name?: string | null, id?: string | null) {
+
+export function targetLabel(name?: string | null, id?: string | null) {
   if (name != null && name !== "") return name;
   return id != null && id !== "" ? AFFINITY_UNAVAILABLE : AFFINITY_UNASSIGNED;
 }

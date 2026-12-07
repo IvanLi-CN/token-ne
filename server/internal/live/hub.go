@@ -37,8 +37,9 @@ type Hub struct {
 	probeMu  sync.Mutex
 	probes   map[string]ProbeView
 
-	// aff caches one working-set affinity snapshot per hub tick so
-	// live.conversations and live.upstreams publish the same captured_at.
+	// aff caches one working-set affinity snapshot per publish window so
+	// live.conversations and live.upstreams publish the same captured_at however
+	// their per-topic refresh phases interleave.
 	affMu sync.Mutex
 	aff   *affinityTick
 }

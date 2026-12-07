@@ -350,6 +350,10 @@ type LiveUpstreamModelUsage struct {
 // time; the m5 window is derived from $3 so one scan feeds both windows.
 // PostgreSQL infers a bare parameter used in arithmetic as interval, so every
 // timestamp is cast at its use site.
+//
+// The p95 columns are nearest-rank (`percentile_disc`), the same rule the KPI
+// summary and the requests page use: one window must not report two different
+// p95 values for the same samples.
 const liveUpstreamUsageColumns = `coalesce(sum(request_count) filter (where occurred_at >= $2::timestamptz),0),
  coalesce(sum(success_count) filter (where occurred_at >= $2::timestamptz),0),
  coalesce(sum(failure_count) filter (where occurred_at >= $2::timestamptz),0),
@@ -358,17 +362,17 @@ const liveUpstreamUsageColumns = `coalesce(sum(request_count) filter (where occu
  (sum(cost_usd) filter (where occurred_at >= $2::timestamptz))::float8,
  max(occurred_at) filter (where occurred_at >= $2::timestamptz),
  avg(ttft_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
- percentile_cont(0.95) within group (order by ttft_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_disc(0.95) within group (order by ttft_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
  avg(attempt_ttfb_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
- percentile_cont(0.95) within group (order by attempt_ttfb_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_disc(0.95) within group (order by attempt_ttfb_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
  avg(duration_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
- percentile_cont(0.95) within group (order by duration_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_disc(0.95) within group (order by duration_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
  avg(ttft_ms) filter (where occurred_at >= $2::timestamptz),
- percentile_cont(0.95) within group (order by ttft_ms) filter (where occurred_at >= $2::timestamptz),
+ percentile_disc(0.95) within group (order by ttft_ms) filter (where occurred_at >= $2::timestamptz),
  avg(attempt_ttfb_ms) filter (where occurred_at >= $2::timestamptz),
- percentile_cont(0.95) within group (order by attempt_ttfb_ms) filter (where occurred_at >= $2::timestamptz),
+ percentile_disc(0.95) within group (order by attempt_ttfb_ms) filter (where occurred_at >= $2::timestamptz),
  avg(duration_ms) filter (where occurred_at >= $2::timestamptz),
- percentile_cont(0.95) within group (order by duration_ms) filter (where occurred_at >= $2::timestamptz)`
+ percentile_disc(0.95) within group (order by duration_ms) filter (where occurred_at >= $2::timestamptz)`
 
 // fields lists the scan targets matching liveUpstreamUsageColumns in order.
 func (v *LiveUpstreamUsageTotals) fields() []any {
