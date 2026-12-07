@@ -81,7 +81,12 @@ export function AppShell() {
                 aria-describedby="mobile-navigation-description"
               >
                 <div className="drawer-heading">
-                  <Dialog.Title>导航</Dialog.Title>
+                  <div className="drawer-heading-title">
+                    <span className="brand-mark" aria-hidden="true">
+                      <BrandMark size={24} />
+                    </span>
+                    <Dialog.Title>导航</Dialog.Title>
+                  </div>
                   <Dialog.Close asChild>
                     <CloseButton label="关闭导航菜单" />
                   </Dialog.Close>
