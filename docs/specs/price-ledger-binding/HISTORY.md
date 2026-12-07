@@ -19,7 +19,7 @@
 - 报价基线包含价格源映射身份；映射建立、替换或删除会使未应用报价过期。
 - 2026-12-07 收敛：`models.billing_revision_id` 在未定价空洞时改为可空（兼容读缓存），迁移删除旧 `models_fill_billing_revision` 触发器与 `NOT NULL`；绑定行加半开区间、非重叠排他约束与相等拒绝；台账只归档不硬删，并新增 `restore` 与名称冲突；`重算全部历史（含改绑前）` 按历史绑定区间 fan-out。
 - 台账不提供硬删路径，只支持归档（`price_revisions`、时间轴与区段受不可变价格历史保护）；归档台账保留并可被事件时点解析与全量重算读取。删除模型后重建同名模型复用未归档的保留台账；台账已归档时新建并写审计。
-- 决策记录见 [ADR 0040](../../adr/0040-shared-price-ledgers.md)。
+- 决策记录见 [ADR 0041](../../adr/0041-shared-price-ledgers.md)。
 
 ## Replacements / Background
 
@@ -30,7 +30,7 @@
 
 ## Related Changes
 
-- ADR 0040: 共享价格台账与按作用域价格源映射。
+- ADR 0041: 共享价格台账与按作用域价格源映射。
 
 ## References
 

@@ -277,7 +277,7 @@ _Avoid_: Routing reason, sticky kind, cache status
 _Avoid_: 价格档案, Price profile, cost history, tariff
 
 **Price ledger binding** (价格台账绑定):
-系统模型到价格台账的多对一绑定；每个系统模型恰好绑定一个台账，一个台账可被多个模型引用。改绑记录 binding effective instant，只影响该时刻之后的事件计价，不改写历史费用。
+系统模型到价格台账的多对一绑定；每个系统模型恰好绑定一个台账，一个台账可被多个模型引用。改绑记录 binding effective instant，自该时刻起（含）影响事件计价，不改写历史费用。
 _Avoid_: Price mapping, model price
 
 **Price ledger scope** (价格台账作用域):

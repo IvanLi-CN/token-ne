@@ -47,7 +47,7 @@
 
 ## Related Changes
 
-- ADR 0040: 共享价格台账与按作用域价格源映射。
+- ADR 0041: 共享价格台账与按作用域价格源映射。
 
 ## References
 

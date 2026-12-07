@@ -73,7 +73,7 @@
 
 ### REQ-ARC-005 Other archivable entities
 
-- `models`: Archive MUST 保留 `price_revisions`、`price_timelines`、`usage_events` 和 affinity bindings；同 `model_id` 重建 MUST revive 原行，MUST NOT 创建重复行或静默复用旧 timeline。
+- `models`: Archive MUST 保留 `price_revisions`、`price_timelines`、`usage_events` 和 affinity bindings；同 `model_id` 重建 MUST revive 原行，MUST NOT 创建重复行；重建按 `../price-ledger-binding/SPEC.md` 的 `REQ-PLB-001` 执行：按 `model_price_ledger_bindings` 中 `effective_at` 最大行重新绑定保留的未归档台账，MUST NOT 重建首段（仅在创建时刻无区段覆盖时保持空洞），台账已归档时新建未归档台账并写审计。
 - `downstream_api_keys`: Archive MUST 保留 affinity；`key_sha256` MUST 保持占用；core snapshot、认证和列表 MUST 排除归档 key；Restore MUST NOT 恢复已删除的 affinity 行，归档期间保留的 affinity 行原样恢复。
 - `model_route_rules`: Archive MUST 使用 partial unique `(scope, position) where archived_at is null`；Restore MUST 回到原 position，位置被占用 MUST 返回 `409`，不得自动追加；target model/upstream 必须活跃，否则 `409`。
 - `upstream_models`: 只做内部归档/revive-by-PK，不提供独立回收站；Restore MUST 要求 upstream 与 model 都活跃，否则 `409`；replace-set MUST tombstone 移除项并在重新添加时 revive。
