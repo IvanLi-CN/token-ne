@@ -15,6 +15,8 @@ import { resetLiveTransport, setLiveTransport } from "./transport";
 const DOWNSTREAM_KEY_ID = "demo-key-1";
 const PROMPT_CACHE_KEY = "demo-cache-9";
 const CONVERSATION_PATH = `/live/conversations/${DOWNSTREAM_KEY_ID}/${PROMPT_CACHE_KEY}`;
+/** The same conversation, opened on the records section. */
+const RECORDS_PATH = `${CONVERSATION_PATH}?section=records`;
 
 /** One clock for the whole file, so page 1 and page 2 share a timeline. */
 const RECORD_EPOCH = Date.now();
@@ -224,7 +226,7 @@ describe("conversation detail page", () => {
         }),
       history: () => Response.json({ records: [record(1), record(2)], next_cursor: null }),
     });
-    renderConversation(CONVERSATION_PATH, conversationLive([conversation()]));
+    renderConversation(RECORDS_PATH, conversationLive([conversation()]));
     expect(await screen.findByRole("heading", { name: "会话详情" })).toBeTruthy();
     expect((await screen.findAllByText(PROMPT_CACHE_KEY)).length).toBeGreaterThan(0);
     expect(screen.queryByText("工作集会话列表")).toBeNull();
@@ -238,6 +240,28 @@ describe("conversation detail page", () => {
         ),
       ),
     ).toBe(true);
+  });
+
+  it("groups the page into URL-addressable sections", async () => {
+    stubFetch({
+      affinity: () =>
+        Response.json({
+          downstream_key_id: DOWNSTREAM_KEY_ID,
+          epoch: 0,
+          fallback: null,
+          bindings: [],
+        }),
+    });
+    renderConversation(CONVERSATION_PATH, conversationLive([]));
+    // The default section is the affinity one, and the tab names the state.
+    expect(await screen.findByText("会话亲和")).toBeTruthy();
+    expect(screen.queryByText("调用记录")).toBeNull();
+    expect(screen.getByRole("link", { name: "亲和" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "记录" }).getAttribute("aria-current")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "记录" }));
+    expect(await screen.findByText("调用记录")).toBeTruthy();
+    expect(screen.queryByText("会话亲和")).toBeNull();
+    expect(screen.getByRole("link", { name: "记录" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("renders the unavailable state for a malformed address instead of a list", async () => {
@@ -274,7 +298,7 @@ describe("conversation detail page", () => {
           ? Response.json({ records: [record(1), record(2)], next_cursor: "cursor-1" })
           : Response.json({ records: [record(2), record(3)], next_cursor: null }),
     });
-    renderConversation(CONVERSATION_PATH, conversationLive([]));
+    renderConversation(RECORDS_PATH, conversationLive([]));
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "加载更早" }));
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-3" })).toBeTruthy();
@@ -305,7 +329,7 @@ describe("conversation detail page", () => {
       history: () => Response.json({ records: [record(1)], next_cursor: null }),
     });
     const live = conversationLive([]);
-    renderConversation(CONVERSATION_PATH, live);
+    renderConversation(RECORDS_PATH, live);
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "100" }));
     await waitFor(() =>
@@ -362,7 +386,10 @@ describe("conversation detail page", () => {
         }),
       history: () => Response.json({ records: [record(1)], next_cursor: "cursor-1" }),
     });
-    renderConversation(`/live/conversations/${DOWNSTREAM_KEY_ID}/${encoded}`, conversationLive([]));
+    renderConversation(
+      `/live/conversations/${DOWNSTREAM_KEY_ID}/${encoded}?section=records`,
+      conversationLive([]),
+    );
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "加载更早" }));
     await waitFor(() => expect(calls.some((call) => call.includes("cursor=cursor-1"))).toBe(true));

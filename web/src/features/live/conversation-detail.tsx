@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { Alert, PageHeader, Spinner, StatusBadge } from "../../components/primitives";
 import {
   ApiError,
@@ -52,6 +52,18 @@ export function normalizePromptCacheKey(value: string | null | undefined): strin
   if (trimmed === "") return null;
   const truncated = trimmed.slice(0, MAX_PROMPT_CACHE_KEY).trim();
   return truncated === "" ? null : truncated;
+}
+
+/** Visible sections of the conversation page, mirrored by the URL. */
+type ConversationSection = "affinity" | "records";
+
+const sections: Array<{ id: ConversationSection; label: string; summary: string }> = [
+  { id: "affinity", label: "亲和", summary: "该会话的有效目标、绑定与人工操作" },
+  { id: "records", label: "记录", summary: "该会话的作用域历史与实时尾部" },
+];
+
+function sectionFromParam(value: string | null): ConversationSection {
+  return value === "records" ? "records" : "affinity";
 }
 
 export type ConversationRoute =
@@ -354,6 +366,8 @@ function ConversationDetail({
   tailLimit: 20 | 50 | 100;
   onTailLimit: (next: 20 | 50 | 100) => void;
 }) {
+  const [searchParams] = useSearchParams();
+  const section = sectionFromParam(searchParams.get("section"));
   const conversations = useLiveTopic("live.conversations");
   // `open` is always true here: on a deep link the panel *is* the page, so the
   // bind / clear / reset operations never depend on drawer state.
@@ -382,29 +396,45 @@ function ConversationDetail({
 
   return (
     <div className="live-page space-y-4">
+      <nav className="live-view-tabs" aria-label="会话详情分区">
+        {sections.map((entry) => (
+          <Link
+            key={entry.id}
+            to={`?section=${entry.id}`}
+            className="live-view-tab"
+            aria-current={section === entry.id ? "page" : undefined}
+            title={entry.summary}
+          >
+            {entry.label}
+          </Link>
+        ))}
+      </nav>
       <WorkingSetSection conversation={live} conversations={conversations} />
-      <LiveSection
-        id="conversation-affinity"
-        title="会话亲和"
-        description="绑定优先：精确桶 → fallback → 待分配。绑定与 reset 直接作用于本地址的亲和键。"
-      >
-        <div className="space-y-4">
-          <EffectiveAffinity live={live} detail={affinity.data} loading={affinity.loading} />
-          <ConversationAffinityBody affinity={affinity} />
-        </div>
-      </LiveSection>
-      <ScopedRecords
-        key={`${affinityKey.downstream_key_id}|${affinityKey.prompt_cache_key}`}
-        id="conversation-records"
-        limit={tailLimit}
-        onLimit={onTailLimit}
-        matches={matches}
-        loadHistory={loadHistory}
-        title="调用记录"
-        description="按该会话的 (下游 Key, prompt 缓存 Key) 直接过滤；首屏 50 条，游标加载更早。"
-        emptyTitle="该会话还没有调用记录"
-        emptyDescription="历史查询按本页地址的亲和键过滤；实时尾部只显示仍在 live.records 窗口内的调用。"
-      />
+      {section === "affinity" ? (
+        <LiveSection
+          id="conversation-affinity"
+          title="会话亲和"
+          description="绑定优先：精确桶 → fallback → 待分配。绑定与 reset 直接作用于本地址的亲和键。"
+        >
+          <div className="space-y-4">
+            <EffectiveAffinity live={live} detail={affinity.data} loading={affinity.loading} />
+            <ConversationAffinityBody affinity={affinity} />
+          </div>
+        </LiveSection>
+      ) : (
+        <ScopedRecords
+          key={`${affinityKey.downstream_key_id}|${affinityKey.prompt_cache_key}`}
+          id="conversation-records"
+          limit={tailLimit}
+          onLimit={onTailLimit}
+          matches={matches}
+          loadHistory={loadHistory}
+          title="调用记录"
+          description="按该会话的 (下游 Key, prompt 缓存 Key) 直接过滤；首屏 50 条，游标加载更早。"
+          emptyTitle="该会话还没有调用记录"
+          emptyDescription="历史查询按本页地址的亲和键过滤；实时尾部只显示仍在 live.records 窗口内的调用。"
+        />
+      )}
     </div>
   );
 }
