@@ -541,7 +541,7 @@ export function PriceTimelineDrawer({
               <Button variant="secondary" onClick={resetViewport} disabled={pending}>
                 重置视图
               </Button>
-              <div className="flex items-center gap-2 rounded-lg border border-[var(--warning)] px-2 py-1">
+              <div className="flex items-center gap-2">
                 <Switch
                   checked={historyMode}
                   label="允许改写历史"
