@@ -178,7 +178,7 @@ const upstreamDetailFrameHeadroom = 4096
 // metrics of that page's rows batched in one query. An upstream that no longer
 // exists is not an error: the snapshot binds nothing to it, so the requested
 // section comes back empty rather than failing the topic.
-func (h *Hub) buildUpstreamDetail(ctx context.Context, p UpstreamDetailParams) (any, error) {
+func (h *Hub) buildUpstreamDetail(ctx context.Context, p UpstreamDetailParams, active ActivePayload) (any, error) {
 	now := h.now()
 	_, loc, err := h.opts.Zone(ctx)
 	if err != nil {
@@ -187,7 +187,7 @@ func (h *Hub) buildUpstreamDetail(ctx context.Context, p UpstreamDetailParams) (
 	// Today is cut in the deployment business timezone, exactly like the KPI
 	// summary day.
 	dayStart, _ := summaryWindow("today", now, loc)
-	snap := h.affinitySnapshotFor(ctx, now)
+	snap := h.affinitySnapshotFor(ctx, now, active)
 	if snap == nil {
 		// Without this tick's working set the membership is unknown; an empty
 		// list would be a fabricated answer instead.

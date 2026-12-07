@@ -357,7 +357,7 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 	case TimeseriesParams:
 		v, err = h.buildTimeseries(ctx, p)
 	case UpstreamDetailParams:
-		v, err = h.buildUpstreamDetail(ctx, p)
+		v, err = h.buildUpstreamDetail(ctx, p, active)
 	case emptyParams:
 		switch s.Name {
 		case "live.active":
@@ -369,7 +369,7 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 		case "live.system":
 			v, err = h.buildSystem(ctx, active)
 		case "live.upstreams":
-			v, err = h.buildUpstreams(ctx)
+			v, err = h.buildUpstreams(ctx, active)
 		default:
 			return nil, unavailable("unknown_topic", "unknown live topic")
 		}

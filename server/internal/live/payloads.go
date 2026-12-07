@@ -297,7 +297,7 @@ func (h *Hub) buildConversations(ctx context.Context, p ConversationsParams, act
 	if err != nil {
 		return nil, err
 	}
-	snap := h.affinitySnapshotFor(ctx, now)
+	snap := h.affinitySnapshotFor(ctx, now, active)
 	buckets := 5
 	start := now.Truncate(time.Minute).Add(-time.Duration(buckets-1) * time.Minute)
 	aggs := map[string]*conversationAgg{}

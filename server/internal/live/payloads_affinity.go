@@ -24,8 +24,9 @@ type ConversationAffinity struct {
 }
 
 // AffinitySwitch is the newest terminal attempt's observed failover for one
-// (conversation, model) pair. fault_failover carries no from target: the old
-// binding is gone and must not be reconstructed.
+// (conversation, model) pair: to is where that attempt really went, from is the
+// binding target its first attempt used. A fault_failover carries no from
+// target: the old binding is gone and must not be reconstructed.
 type AffinitySwitch struct {
 	FromUpstreamID   *string `json:"from_upstream_id"`
 	FromUpstreamName *string `json:"from_upstream_name"`
@@ -49,16 +50,17 @@ type affinityTick struct {
 	snap *affinitySnapshot
 }
 
-// affinitySnapshotFor returns this tick's snapshot, building it once. The hub
-// is the only caller, and it never runs per conversation card.
-func (h *Hub) affinitySnapshotFor(ctx context.Context, now time.Time) *affinitySnapshot {
+// affinitySnapshotFor returns this tick's snapshot, building it once from the
+// tick's working set. Every topic of a tick passes the same in-flight payload,
+// and the hub is the only caller, so it never runs per conversation card.
+func (h *Hub) affinitySnapshotFor(ctx context.Context, now time.Time, active ActivePayload) *affinitySnapshot {
 	tick := now.Truncate(h.opts.Tick)
 	h.affMu.Lock()
 	defer h.affMu.Unlock()
 	if h.aff != nil && h.aff.tick.Equal(tick) {
 		return h.aff.snap
 	}
-	snap := h.buildAffinitySnapshot(ctx, now)
+	snap := h.buildAffinitySnapshot(ctx, now, active)
 	h.aff = &affinityTick{tick: tick, snap: snap}
 	return snap
 }
@@ -69,10 +71,11 @@ func (h *Hub) affinityCapturedAt(now time.Time) time.Time {
 	return now.Truncate(h.opts.Tick)
 }
 
-// buildAffinitySnapshot reads the 5-minute terminal events and the affinity
-// buckets for the conversations they name. It returns nil when either read
-// fails, so both topics show unknown instead of a fabricated summary.
-func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time) *affinitySnapshot {
+// buildAffinitySnapshot reads the tick's working set — the in-flight requests
+// and the 5-minute terminal events — and the affinity buckets for the
+// conversations they name. It returns nil when either read fails, so both
+// topics show unknown instead of a fabricated summary.
+func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time, active ActivePayload) *affinitySnapshot {
 	events, err := h.q.LiveEvents(ctx, now.Add(-5*time.Minute), now, 2000)
 	if err != nil {
 		return nil
@@ -87,11 +90,44 @@ func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time) *affinit
 	}
 	type group struct {
 		affKey store.AffinityKey
-		models []string
+		models map[string]bool
+		// newest holds the newest terminal attempt per model. An in-flight record
+		// never enters it: it states no affinity source, so it cannot decide a
+		// switch, whether by raising or by ending one.
 		newest map[string]store.LiveEvent
 	}
 	groups := map[string]*group{}
-	order := make([]string, 0, len(events))
+	order := make([]string, 0, len(events)+len(active.Records))
+	get := func(key string, affKey store.AffinityKey) *group {
+		g := groups[key]
+		if g == nil {
+			g = &group{affKey: affKey, models: map[string]bool{}, newest: map[string]store.LiveEvent{}}
+			groups[key] = g
+			order = append(order, key)
+		}
+		return g
+	}
+	// The working set is the in-flight requests plus the last five minutes of
+	// terminal events, so an in-flight record seeds its (conversation, model)
+	// groups first: a conversation whose only attempt is still running still has
+	// a card, and a model of a known conversation is not dropped until it
+	// finishes. An in-flight record carries no affinity fields yet, so seeding
+	// only names the model; the store's bindings resolve its target.
+	for i := range active.Records {
+		r := &active.Records[i]
+		prompt, ok := normalizedPromptKey(r.PromptCacheKey)
+		if !ok || r.DownstreamKeyID == nil || *r.DownstreamKeyID == "" {
+			// Without a downstream key there is no affinity key, so the card has
+			// no affinity information to show rather than an unassigned target.
+			continue
+		}
+		model, ok := conversationModel(r.ResolvedModel, r.RequestedModel)
+		if !ok {
+			continue
+		}
+		key := conversationKey(r.DownstreamKeyID, &prompt, r.RequestID)
+		get(key, store.AffinityKey{DownstreamKeyID: *r.DownstreamKeyID, PromptCacheKey: prompt}).models[model] = true
+	}
 	for _, e := range events {
 		prompt, ok := normalizedPromptKey(e.PromptCacheKey)
 		if !ok {
@@ -102,24 +138,16 @@ func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time) *affinit
 			// no affinity information to show rather than an unassigned target.
 			continue
 		}
-		model, ok := conversationModel(e)
+		model, ok := conversationModel(e.ResolvedModel, e.RequestedModel)
 		if !ok {
 			continue
 		}
 		key := conversationKey(e.DownstreamKeyID, &prompt, e.RequestID)
-		g := groups[key]
-		if g == nil {
-			g = &group{
-				affKey: store.AffinityKey{DownstreamKeyID: *e.DownstreamKeyID, PromptCacheKey: prompt},
-				newest: map[string]store.LiveEvent{},
-			}
-			groups[key] = g
-			order = append(order, key)
-		}
+		g := get(key, store.AffinityKey{DownstreamKeyID: *e.DownstreamKeyID, PromptCacheKey: prompt})
+		g.models[model] = true
 		// Events arrive newest first, so the first sighting is the latest attempt.
 		if _, seen := g.newest[model]; !seen {
 			g.newest[model] = e
-			g.models = append(g.models, model)
 		}
 	}
 	keys := make([]store.AffinityKey, 0, len(order))
@@ -136,9 +164,13 @@ func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time) *affinit
 	}
 	for _, key := range order {
 		g := groups[key]
-		sort.Strings(g.models)
-		list := make([]ConversationAffinity, 0, len(g.models))
-		for _, model := range g.models {
+		models := make([]string, 0, len(g.models))
+		for model := range g.models {
+			models = append(models, model)
+		}
+		sort.Strings(models)
+		list := make([]ConversationAffinity, 0, len(models))
+		for _, model := range models {
 			list = append(list, conversationAffinity(model, states[g.affKey], g.newest[model], names))
 		}
 		snap.byConversation[key] = list
@@ -146,16 +178,39 @@ func (h *Hub) buildAffinitySnapshot(ctx context.Context, now time.Time) *affinit
 	return snap
 }
 
+// upstreamAffinityTarget is one counted (model, effective target) row of an
+// upstream's affinity breakdown: the target the counted conversations resolved
+// that model to, its catalogue name (nil for an archived or unroutable target),
+// and how many of those conversations landed on it. A nil id is 待分配.
+type upstreamAffinityTarget struct {
+	model string
+	id    *string
+	name  *string
+	count int
+}
+
+// affinityTargetKey identifies one breakdown row: a model plus the id of the
+// target it resolved to in the counted conversations. The empty id is 待分配,
+// which keeps its own row apart from every real target.
+type affinityTargetKey struct {
+	model string
+	id    string
+}
+
 // upstreamAffinityCount is one upstream's slice of the snapshot: the distinct
-// conversations that target it and the deduplicated union of their models.
+// conversations that target it, the deduplicated union of their models, and one
+// row per (model, effective target) seen among those conversations.
 type upstreamAffinityCount struct {
 	conversations int
 	models        map[string]bool
+	targets       map[affinityTargetKey]*upstreamAffinityTarget
 }
 
 // upstreamCounts rolls the snapshot up per upstream. A conversation counts
 // once for an upstream when at least one of its models targets it, and one
-// conversation may count for several upstreams.
+// conversation may count for several upstreams. Each counted conversation
+// contributes a row for every model it has, so one model may split across the
+// targets it resolved to in different counted conversations.
 func (s *affinitySnapshot) upstreamCounts() map[string]*upstreamAffinityCount {
 	out := map[string]*upstreamAffinityCount{}
 	if s == nil {
@@ -171,12 +226,27 @@ func (s *affinitySnapshot) upstreamCounts() map[string]*upstreamAffinityCount {
 		for id := range targets {
 			c := out[id]
 			if c == nil {
-				c = &upstreamAffinityCount{models: map[string]bool{}}
+				c = &upstreamAffinityCount{models: map[string]bool{}, targets: map[affinityTargetKey]*upstreamAffinityTarget{}}
 				out[id] = c
 			}
 			c.conversations++
 			for _, a := range affinities {
 				c.models[a.Model] = true
+				key := affinityTargetKey{model: a.Model}
+				if a.EffectiveUpstreamID != nil {
+					key.id = *a.EffectiveUpstreamID
+				}
+				row := c.targets[key]
+				if row == nil {
+					row = &upstreamAffinityTarget{model: a.Model}
+					if key.id != "" {
+						target := key.id
+						row.id = &target
+						row.name = a.EffectiveUpstreamName
+					}
+					c.targets[key] = row
+				}
+				row.count++
 			}
 		}
 	}
@@ -189,7 +259,6 @@ func (s *affinitySnapshot) upstreamCounts() map[string]*upstreamAffinityCount {
 func conversationAffinity(model string, state store.AffinitySnapshotKey, newest store.LiveEvent, names map[string]string) ConversationAffinity {
 	exact := exactBindingFor(state, model)
 	out := ConversationAffinity{Model: model, Source: "fresh"}
-	var automatic *string
 	switch {
 	case exact != nil:
 		target := exact.UpstreamID
@@ -199,7 +268,6 @@ func conversationAffinity(model string, state store.AffinitySnapshotKey, newest 
 			out.Source = "manual_seed"
 		} else {
 			out.Source = "exact"
-			automatic = &target
 		}
 		generation := exact.Generation
 		out.Generation = &generation
@@ -209,13 +277,17 @@ func conversationAffinity(model string, state store.AffinitySnapshotKey, newest 
 		out.EffectiveUpstreamName = upstreamName(names, target)
 		out.Source = "fallback"
 	}
-	out.Switch = affinitySwitch(automatic, newest, names)
+	out.Switch = affinitySwitch(newest, names)
 	return out
 }
 
-// affinitySwitch derives the observed failover from the newest terminal
-// attempt. Only temporary_failover and fault_failover ever surface.
-func affinitySwitch(automatic *string, newest store.LiveEvent, names map[string]string) *AffinitySwitch {
+// affinitySwitch derives the observed failover from the newest terminal attempt
+// alone. The attempt's real upstream is the switch's to target and its affinity
+// target is the binding its first attempt used; the stored binding row is never
+// consulted, because a failover may already have overwritten it. Only
+// temporary_failover and fault_failover surface, and only a real deviation
+// does: an attempt that stayed on its binding is no switch.
+func affinitySwitch(newest store.LiveEvent, names map[string]string) *AffinitySwitch {
 	if newest.AffinitySource == nil {
 		return nil
 	}
@@ -223,30 +295,30 @@ func affinitySwitch(automatic *string, newest store.LiveEvent, names map[string]
 	if reason != "temporary_failover" && reason != "fault_failover" {
 		return nil
 	}
-	to := newest.AffinityUpstreamID
-	if to == nil || *to == "" {
-		to = newest.UpstreamID
-	}
+	to := newest.UpstreamID
 	if to == nil || *to == "" {
 		return nil
 	}
-	if reason == "temporary_failover" {
-		// The binding still stands; only report a detour away from the
-		// automatic exact target.
-		if automatic == nil || *automatic == *to {
-			return nil
-		}
-		from := *automatic
-		return &AffinitySwitch{
-			FromUpstreamID: &from, FromUpstreamName: upstreamName(names, from),
-			ToUpstreamID: to, ToUpstreamName: upstreamName(names, *to),
-			Reason: reason,
-		}
-	}
-	return &AffinitySwitch{
+	out := &AffinitySwitch{
 		ToUpstreamID: to, ToUpstreamName: upstreamName(names, *to),
 		Reason: reason,
 	}
+	if reason == "temporary_failover" {
+		// The binding still stands, and the event names the target the first
+		// attempt used: a detour away from it is the switch, while an attempt
+		// back on it ends one.
+		from := newest.AffinityUpstreamID
+		if from == nil || *from == "" || *from == *to {
+			return nil
+		}
+		binding := *from
+		out.FromUpstreamID = &binding
+		out.FromUpstreamName = upstreamName(names, binding)
+	}
+	// fault_failover's from target is usage_events.affinity_previous_upstream_id,
+	// which no summary carries yet: the old binding is gone, and the source
+	// alone states the deviation, so only the reason and the new target render.
+	return out
 }
 
 // exactBindingFor finds the model's exact bucket. A binding is keyed by the
@@ -266,14 +338,15 @@ func exactBindingFor(state store.AffinitySnapshotKey, model string) *store.Affin
 	return nil
 }
 
-// conversationModel is the conversation-level model of an event: the resolved
-// model when the core resolved one, otherwise the requested model.
-func conversationModel(e store.LiveEvent) (string, bool) {
-	if e.ResolvedModel != nil && *e.ResolvedModel != "" {
-		return *e.ResolvedModel, true
+// conversationModel is the conversation-level model of one attempt — a
+// terminal event or an in-flight record: the resolved model when the core
+// resolved one, otherwise the requested model.
+func conversationModel(resolved, requested *string) (string, bool) {
+	if resolved != nil && *resolved != "" {
+		return *resolved, true
 	}
-	if e.RequestedModel != nil && *e.RequestedModel != "" {
-		return *e.RequestedModel, true
+	if requested != nil && *requested != "" {
+		return *requested, true
 	}
 	return "", false
 }
