@@ -84,9 +84,27 @@ export function demoLiveRecords(
         ? 320 + ((index * 97) % 2_100)
         : null;
     const cost = request ? (request.cost_usd ?? null) : tokens === null ? null : tokens * 0.0000021;
-    const affinitySource = AFFINITY_SOURCES[recordId % AFFINITY_SOURCES.length];
-    const affinityBound = affinitySource === "exact" || affinitySource === "manual";
-    const affinityGeneration = affinityBound ? 1 + (recordId % 3) : null;
+    // REQ-AFF-014: only a request that carries an affinity key carries affinity
+    // facts; a record without one leaves every affinity field null.
+    const prompt = recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`;
+    const plan = prompt === null ? null : planFor(prompt);
+    const affinitySource =
+      plan === null
+        ? null
+        : (FAILOVER_SEED[recordId] ?? AFFINITY_SOURCES[recordId % AFFINITY_SOURCES.length]);
+    const binding = plan?.bindings.find(
+      (candidate) => candidate.model === (request?.resolved_model ?? model),
+    );
+    // `affinity_upstream_id` is the first attempt's binding target, read from
+    // the conversation's own plan — never the terminal upstream. A takeover
+    // starts without one (REQ-AFF-014).
+    const bindingTarget = binding ? (plan?.target?.id ?? null) : null;
+    const affinityUpstreamID =
+      affinitySource === "exact" ||
+      affinitySource === "manual" ||
+      affinitySource === "temporary_failover"
+        ? bindingTarget
+        : null;
     return {
       event_id: fixtureId("live-event", recordId),
       // Identity is minted per event, not borrowed from the request pool: a
@@ -112,13 +130,11 @@ export function demoLiveRecords(
       egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_id ?? null,
       affinity_source: affinitySource,
       affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
-      affinity_generation: affinityGeneration,
-      affinity_upstream_id:
-        affinityBound ||
-        affinitySource === "temporary_failover" ||
-        affinitySource === "fault_failover"
-          ? (upstream?.id ?? null)
-          : null,
+      // The demo claims no observed bucket generation, so the field stays null
+      // rather than inventing a token the server never captured.
+      affinity_generation: null,
+      affinity_upstream_id: affinityUpstreamID,
+      affinity_previous_upstream_id: affinitySource === "fault_failover" ? bindingTarget : null,
       stream: request?.stream ?? index % 3 !== 0,
       http_status:
         request?.http_status ??

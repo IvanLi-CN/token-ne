@@ -282,4 +282,87 @@ describe("demo live channel", () => {
     expect(payload.has_more).toBe(true);
     handle.close();
   });
+
+  it("renders both affinity switches on the working set", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "active");
+    const { frames, handle } = collect(runtime, [
+      { name: "live.conversations", params: { limit: 20 } },
+    ]);
+    vi.advanceTimersByTime(50);
+    const payload = frames[0].payload as { conversations: LiveConversation[] };
+    handle.close();
+    const affinityOf = (key: string) =>
+      payload.conversations.find((conversation) => conversation.key === key)?.affinity?.[0];
+
+    // The seeded conversation keeps an automatic exact bucket while its newest
+    // attempt left it: the chip renders `old → new` against that bucket.
+    const temporary = affinityOf("demo-scene-key-2|demo-scene-cache-1");
+    expect(temporary?.source).toBe("exact");
+    expect(temporary?.switch?.reason).toBe("temporary_failover");
+    expect(temporary?.switch?.from_upstream_id).toBe(temporary?.effective_upstream_id);
+
+    // The takeover names the target it left instead of falling back to 绑定失效.
+    const fault = affinityOf("demo-scene-key-2|demo-scene-cache-13");
+    expect(fault?.switch?.reason).toBe("fault_failover");
+    expect(fault?.switch?.from_upstream_id).toBe(fault?.effective_upstream_id);
+    expect(fault?.switch?.to_upstream_id).not.toBe(fault?.effective_upstream_id);
+  });
+
+  it("re-emits the upstream detail topic on every tick", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "active");
+    const { frames, handle } = collect(runtime, [
+      {
+        name: "live.upstream-detail",
+        params: { upstream_id: "demo-scene-upstream-1", section: "models", limit: 20 },
+      },
+    ]);
+    vi.advanceTimersByTime(50);
+    const framesOfTopic = () => frames.filter((frame) => frame.topic === "live.upstream-detail");
+    const first = framesOfTopic()[0].payload as LiveUpstreamDetailPayload;
+    vi.advanceTimersByTime(5_000);
+    const detail = framesOfTopic();
+    handle.close();
+
+    expect(detail.length).toBeGreaterThan(1);
+    expect(detail[detail.length - 1].type).toBe("live");
+    const second = detail[detail.length - 1].payload as LiveUpstreamDetailPayload;
+    // The window ages with the tick instead of staying frozen at subscribe time.
+    expect(Date.parse(second.captured_at ?? "")).toBeGreaterThan(
+      Date.parse(first.captured_at ?? ""),
+    );
+    const window = (page: LiveUpstreamDetailPayload) => page.metrics?.map((entry) => entry.m5);
+    expect(window(second)).not.toEqual(window(first));
+    // The tick's own call is inside the five-minute window, so the block carries
+    // real readings where the frozen snapshot had none.
+    expect(window(second)?.some((m5) => m5.duration_avg_ms !== null)).toBe(true);
+  });
+
+  it("reads a demo affinity write back into the conversation frame", async () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "active");
+    const restore = installMockTransport(runtime.state);
+    const written = await (
+      await fetch("/api/affinity-bindings/demo-scene-key-1/demo-scene-cache-2/fallback", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upstream_id: "demo-scene-upstream-3" }),
+      })
+    ).json();
+    const { frames, handle } = collect(runtime, [
+      { name: "live.conversations", params: { limit: 20 } },
+    ]);
+    vi.advanceTimersByTime(50);
+    restore();
+    const payload = frames[0].payload as { conversations: LiveConversation[] };
+    handle.close();
+
+    const conversation = payload.conversations.find(
+      (entry) => entry.key === "demo-scene-key-1|demo-scene-cache-2",
+    );
+    expect(written.fallback.upstream_id).toBe("demo-scene-upstream-3");
+    // The card, the frame and the API read the state the write left behind.
+    expect(conversation?.affinity?.[0].effective_upstream_id).toBe(written.fallback.upstream_id);
+  });
 });

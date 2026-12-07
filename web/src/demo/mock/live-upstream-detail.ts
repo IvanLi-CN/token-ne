@@ -146,12 +146,20 @@ export function upstreamDetailPage({
     };
   });
 
-  // The model aggregate filters by `upstream_id` alone, exactly like the
-  // server: gating it on the snapshot's member set under-counted, and it also
-  // dropped every call with a null prompt key (which belongs to no
-  // conversation, so no member key ever matched it).
-  const upstreamRecords = records.filter((record) => record.upstream_id === upstreamId);
-  const modelRows: UpstreamDetailModel[] = [...new Set(upstreamRecords.map(modelNameOf))]
+  // The rows are the member conversations' model set — the server takes them
+  // from the tick's snapshot, not from what landed here — while each row's
+  // figures count every call of that model on this upstream, member or not: a
+  // call in no conversation has no row of its own, and a member model that
+  // never landed here keeps a row with honest zeros (REQ-LIVE-028).
+  const landedByModel = new Map<string, LiveRecord[]>();
+  for (const record of records) {
+    if (record.upstream_id !== upstreamId) continue;
+    const model = modelNameOf(record);
+    const landed = landedByModel.get(model);
+    if (landed) landed.push(record);
+    else landedByModel.set(model, [record]);
+  }
+  const modelRows: UpstreamDetailModel[] = [...new Set(members.flatMap((member) => member.models))]
     .sort()
     .map((model) => {
       const landed = landedByModel.get(model) ?? [];

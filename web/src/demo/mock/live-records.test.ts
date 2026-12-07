@@ -38,3 +38,57 @@ describe("demo live record identity", () => {
     }
   });
 });
+
+/**
+ * A record's affinity fields answer two questions the card reads: which bucket
+ * the first attempt used, and which target a takeover left behind. They must
+ * never be the upstream that happened to answer last.
+ */
+describe("demo live record affinity", () => {
+  const state = createDemoState("live");
+  const batch = demoLiveRecords(state, NOW, 60, 0);
+
+  it("carries no affinity facts on a record without an affinity key", () => {
+    const keyless = batch.filter((record) => record.prompt_cache_key === null);
+    expect(keyless.length).toBeGreaterThan(0);
+    for (const record of keyless) {
+      expect(record.affinity_source).toBeNull();
+      expect(record.affinity_epoch).toBeNull();
+      expect(record.affinity_generation).toBeNull();
+      expect(record.affinity_upstream_id).toBeNull();
+      expect(record.affinity_previous_upstream_id).toBeNull();
+    }
+  });
+
+  it("binds a temporary failover to the bucket it deviated from", () => {
+    const bound = batch.filter(
+      (record) =>
+        record.affinity_source === "temporary_failover" && record.affinity_upstream_id !== null,
+    );
+    expect(bound.length).toBeGreaterThan(0);
+    for (const record of bound) {
+      const plan = demoAffinityPlan(state, record.prompt_cache_key ?? "");
+      expect(record.affinity_upstream_id).toBe(plan.target?.id);
+      // The attempt itself left that bucket, which is what renders as a switch.
+      expect(record.upstream_id).not.toBe(plan.target?.id);
+      expect(record.affinity_previous_upstream_id).toBeNull();
+    }
+  });
+
+  it("records the old target only on a fault takeover", () => {
+    const takeovers = batch.filter((record) => record.affinity_source === "fault_failover");
+    expect(takeovers.length).toBeGreaterThan(0);
+    const seeded = takeovers.filter((record) => record.affinity_previous_upstream_id !== null);
+    expect(seeded.length).toBeGreaterThan(0);
+    for (const record of seeded) {
+      const plan = demoAffinityPlan(state, record.prompt_cache_key ?? "");
+      // A takeover starts from a bucket that is gone, so it claims none.
+      expect(record.affinity_upstream_id).toBeNull();
+      expect(record.affinity_previous_upstream_id).toBe(plan.target?.id);
+    }
+    for (const record of batch) {
+      if (record.affinity_source === "fault_failover") continue;
+      expect(record.affinity_previous_upstream_id).toBeNull();
+    }
+  });
+});
