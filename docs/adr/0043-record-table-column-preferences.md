@@ -4,7 +4,7 @@ Status: Accepted.
 
 ## Context
 
-**Request log** 与 **Live records** 是两张同源数据（`store.RequestSummary`）的记录表，却各自维护列数组：请求记录的列导出在 `web/src/features/requests/presentation.tsx`，实时记录的列内联在 `web/src/features/live/panels-records.tsx`。结果同一语义的列在两张表里渲染成不同东西（模型有/无解析后回退、状态用两套 outcome 文案、上游一处显示目录名一处显示 UUID），使用方也无法按自己的工作流选列或调顺序。
+**Request log** 与 **Live records** 是两张同源数据（`store.RequestSummary`）的记录表，却各自维护列数组：请求记录的列导出在 `web/src/features/requests/presentation.tsx`，实时记录的列内联在 `web/src/features/live/panels-records.tsx`。结果同一语义的列在两张表里渲染成不同东西（模型有/无解析后回退、上游一处显示目录名一处显示 UUID），使用方也无法按自己的工作流选列或调顺序。
 
 同时，逐行「缓存命中率」与「错误分类」所需字段被有意留在详情层：`server/internal/store/usage_query.go` 里写着 "The token dimensions stay on RequestDetail; the request list and the live trend need only these two."。只做前端的列开关，只会得到一批永远显示 `—` 的死列。
 
@@ -16,7 +16,7 @@ Status: Accepted.
 - 默认可见列集与顺序逐列等于变更前，新增列默认隐藏；上游列单元格由记录 ID 改为目录名（ID 进 tooltip，归档行加行内标记），下游 Key 列在 Key 已归档时同样加行内标记，这是本次仅有的两处单元格可见变化；`detail` 固定末位且不可隐藏/移动，`time` 不可隐藏，至少保留一个可见数据列。
 - 设置面板用 Radix Popover + 多选复选列表（非 `Switch`）+ 排序；拖拽不是唯一路径，必须提供键盘可达的上移/下移。
 - 服务端把 5 个 token 维度与 `error_class`/`error_code` 提升到列表载荷，取代 "token 维度只留在 `RequestDetail`" 的约定；**Cache hit rate** 是派生列不落库，行级与 `/stats` 窗口级共用同一定义（两者同时已知才计入，缺失不补零）。
-- 明确不做：列宽与行密度、表头排序、列预设、表格导出、服务端/账号级偏好同步、把 `Request detail` 专属的压缩算法/模式/级别、编码、改写标记、上游 TTFB 与尝试耗时提升为列（字节与压缩比已是记录表列）。
+- 明确不做：列宽与行密度、表头排序、列预设、表格导出、服务端/账号级偏好同步、把详情抽屉展示的压缩算法/模式/级别、编码、改写标记、上游 TTFB 与尝试耗时提升为列（字节与压缩比已是记录表列）。
 
 ## Considered Options
 
@@ -33,7 +33,7 @@ Status: Accepted.
 
 - 两张记录表共享同一列语义，上游等列的渲染口径不再分叉；**Request log** 的上游列不再显示 UUID。
 - 使用方可以按成本、性能或排查视角自组列；偏好即时生效且不触碰服务端。
-- 列表载荷补齐 token 维度与错误字段后，记录表第一次具备逐行成本与失败归因能力。
+- 列表载荷补齐 token 维度与错误字段后，记录表第一次具备逐行缓存命中率与 token 构成、以及失败归因能力。
 
 负面：
 

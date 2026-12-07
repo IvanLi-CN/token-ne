@@ -23,14 +23,14 @@
 
 ## Coverage / rollout summary
 
-- 全部 `REQ-RTC-*` 已实现；`VER-RTC-001`–`VER-RTC-008` 由上述测试与本地浏览器核对覆盖。
+- 全部 `REQ-RTC-*` 已实现；`VER-RTC-001`–`VER-RTC-008` 由上述测试与本地浏览器核对覆盖；下游 Key 的已归档行内标记暂无 demo 样本，由代码路径保证、未纳入浏览器核对。
 - 浏览器实机核对：两张表的默认表头逐列等于变更前；隐藏/启用列即时生效且写入 `token-ne.table-columns.v1`；恢复默认清空分区；窄屏（600px）卡片字段与可见列同集合；概览页「最近请求」预览保持固定四列不受偏好影响；上游列显示目录名（ID 在 tooltip）。
 - 服务端本地用临时 PostgreSQL 18 跑过完整包集：`TEST_DATABASE_URL=… go test -p 1 -count=1 ./...` → 25 个包全部通过（含新增的列表载荷集成测试）。
 
 ## Remaining Gaps
 
 - 视觉证据已采集并落盘，所有者已确认（`SPEC.md` 的 `## Visual Evidence`）。
-- CI 的 server / closure 作业用 `postgres:19` 服务跑同一套集成测试；本地另有临时 PostgreSQL 18 实例的完整包集核对。
+- CI 的 server 作业用 `postgres:19` 跑完整集成测试；closure 作业用同一镜像跑端到端 closure 脚本；本地另有临时 PostgreSQL 18 实例的完整包集核对。
 - 有意未做：列宽与行密度、表头排序、列预设、表格导出、服务端/账号级偏好同步。
 
 ## Related Changes

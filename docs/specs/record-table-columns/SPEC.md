@@ -6,7 +6,7 @@
 
 - Context: **Request log** 与 **Live records** 两张记录表的列集各写在各处，列宽、顺序和可见性都不由使用者控制；同一语义的列在两张表里渲染口径已经分叉（模型、状态、上游），**Request log** 的上游列甚至只显示上游 ID 而不显示目录名。用量记录里已有、但列表载荷未携带的证据（token 维度、错误分类）使「缓存命中率」「错误分类」这类高价值列无法出现。
 - In scope: 两表共用的列注册表、列可见性与顺序的浏览器侧偏好、列设置面板与可访问性、窄屏卡片模式跟随、`Request log` 上游列显示名修复、列表载荷的 token 维度与错误字段扩展、Web 类型与服务端载荷对齐。
-- Out of scope: 列宽与行密度自定义；表头排序（只允许后端支持的字段）；列预设；表格导出；服务端/账号级偏好同步；`Request detail` 专属字段（上游 TTFB、尝试耗时、压缩算法/模式/级别/编码、改写标记）提升为列；新增候选列以外的列。
+- Out of scope: 列宽与行密度自定义；表头排序（只允许后端支持的字段）；列预设；表格导出；服务端/账号级偏好同步；把详情抽屉展示的压缩算法/模式/级别、编码、改写标记、上游 TTFB 与尝试耗时提升为列；新增候选列以外的列。
 
 ## Terms and Interfaces
 
@@ -70,11 +70,11 @@
 | `request_id` | 请求 ID | 两表 | 隐藏 |
 | `prompt_cache_key` | 缓存键 | 两表 | 隐藏 |
 | `detail` | 详情 | 两表 | 可见 |
-| 上游 / 下游 Key 的已归档状态 MUST 以行内标记呈现，MUST NOT 单独成列。
+- 上游 / 下游 Key 的已归档状态 MUST 以行内标记呈现，MUST NOT 单独成列。
 
 ### REQ-RTC-003
 
-- 首次访问的默认可见列与顺序 MUST 与本次变更前逐列一致：**Request log** 为 时间、模型、上游、状态、出站、请求数、尝试、TTFT、总耗时、Token、费用、详情；**Live records** 为 时间、模型、解析后、上游、状态、下游 Key、来源、尝试、TTFT、总耗时、Token、费用、详情。
+- 首次访问的默认可见列与顺序 MUST 是：**Request log** 为 时间、模型、上游、状态、出站、请求数、尝试、TTFT、总耗时、Token、费用、详情；**Live records** 为 时间、模型、解析后、上游、状态、下游 Key、来源、尝试、TTFT、总耗时、Token、费用、详情。
 - 新增列 MUST 默认隐藏。
 - `detail` MUST 固定在末位，MUST NOT 被隐藏或移动；`time` MUST NOT 被隐藏。
 - 偏好 MUST 至少保留一个可见数据列；不满足时 MUST 拒绝该次隐藏操作并给出可读提示。
@@ -130,12 +130,12 @@
 
 ### REQ-RTC-011
 
-- Web 类型 MUST 以服务端实际载荷为准：`LiveRecord` MUST NOT 保留实时话题从不发送的字段（如 `upstream_ttfb_ms`），`RequestDetail` MUST 补齐 `image_input_tokens`、`cached_image_input_tokens`、`image_output_tokens`、`price_source`、`price_source_id`。
+- Web 类型 MUST 以服务端实际载荷为准：`LiveRecord` MUST NOT 保留实时话题从不发送的字段（如 `upstream_ttfb_ms`），`RequestDetail` MUST 补齐 `price_source`、`price_source_id`（`image_*` 已在既有类型中）。
 - 界面 MUST NOT 保留对从不填充字段的读取。
 
 ### REQ-RTC-012
 
-- `DataTable`、`Column<T>` 与其既有 props MUST 保持向后兼容；本主题只新增注册表、偏好模块与设置面板。
+- `DataTable`、`Column<T>` 与其既有 props MUST 保持向后兼容；本主题对 `DataTable`/`Column<T>` 只新增列注册表、偏好模块与设置面板（载荷扩展见 REQ-RTC-008/REQ-RTC-011）。
 
 ## Verification
 
@@ -149,7 +149,7 @@
 
 - Method: 单元测试（`web/src/features/requests/column-preference.test.ts`）断言默认表头序列。
 - covers: `REQ-RTC-003`
-- Pass condition: **Request log** 与 **Live records** 的默认表头与变更前逐列一致；新增列默认不出现。
+- Pass condition: **Request log** 与 **Live records** 的默认表头与默认列清单逐列一致；新增列默认不出现。
 
 ### VER-RTC-003
 
