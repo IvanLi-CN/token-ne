@@ -160,6 +160,18 @@ _Avoid_: Native candidate, passthrough candidate
 需要 **Protocol conversion** 的 **Candidate**：声明了与 **Downstream protocol** 不同的 **Upstream wire protocol**。
 _Avoid_: Converting candidate, bridged candidate
 
+**Uncharged failure** (未计费失败):
+系统按失败类别判定「几乎不可能已经产生上游计费」的失败，也是生图端点唯一允许在同一 **Candidate** 内自动重试的类别；该判定是假设，上游是否已经扣费不可观测。
+_Avoid_: 可重试失败, 免费失败, 安全失败
+
+**Billing-uncertain failure** (计费不确定失败):
+上游可能已经开始生成、因而可能已经计费的一切失败；生图端点不得自动重试它，因为上游是否已经扣费无法观测。
+_Avoid_: 可疑失败, 超时失败, 已计费失败
+
+**Attempt budget** (尝试预算):
+生图端点对同一 **Candidate** 允许发起的最大上游尝试次数，含第一次；它由 **Upstream** 配置，`1` 表示不重试。文本端点不使用它，仍按快照内的重试次数上限。
+_Avoid_: 重试次数, max retries, retry count
+
 **System model**:
 系统全局模型列表项，由用户手工配置（「系统模型预设」）；它的 `model_id` 是下游请求与 `/v1/models` 使用的名字，并携带接受状态（`enabled`）和计费信息；不按上游拆分。计费、权限和用量归因都以系统模型为准。
 _Avoid_: Global model, model preset, upstream model

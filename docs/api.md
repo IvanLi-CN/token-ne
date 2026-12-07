@@ -20,7 +20,7 @@
 
 Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`；其他字段按原语义透传。错误形状和状态码见 [`errors.md`](./errors.md)。
 
-生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点只执行一次上游尝试，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
+生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点在同一候选内只重试未计费失败（连接/DNS/TLS 失败，或上游以快照可重试状态集合 `retry_statuses` 中的状态码拒绝，默认 `408`/`429`/`500`/`502`/`503`/`504`），次数由上游级 `image_max_attempts`（1–10，默认 1）限制，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
 
 ### 浏览器跨域（CORS）
 
@@ -41,7 +41,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`：GET 读取单会话亲和绑定；`/fallback` 的 PUT/DELETE 绑定或清除会话级 fallback；`/reset` POST 完整 reset。目标只能来自现有上游选择器。`routing.conversation_affinity` 关闭时 GET 仍可只读，写操作返回 `403 feature_disabled`。
 - `/api/models`：系统模型；`model_id` 是公开名，实体包含启用、计费和 `shutdown_date`，不含任何上游命名或映射字段。
 - `/api/model-routes`：模型名称路由规则；每条规则归属一个作用域（全局，或某个上游）并带作用域内顺序，规则解析到系统模型，支持精确和 Glob。另提供 `/api/model-routes/reorder` 一次性提交某作用域的新顺序。
-- `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。上游接受可选 `wire_protocol`（`openai_chat_completions` 或 `openai_responses`）；`null` 或缺失表示沿用下游端点协议。只要仍有未声明 `protocol_conversion` 的服务中 core，写入非空值返回 `409 core_feature_unavailable`。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
+- `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。上游接受可选 `wire_protocol`（`openai_chat_completions` 或 `openai_responses`）；`null` 或缺失表示沿用下游端点协议。只要仍有未声明 `protocol_conversion` 的服务中 core，写入非空值返回 `409 core_feature_unavailable`。上游还接受 `image_max_attempts`（生图尝试预算，1–10，默认 1，只影响图像端点；`PUT` 不保留旧值，省略或为 `null` 返回 `422 validation_failed`）；只要仍有未声明 `image_attempt_budget` 的服务中 core，写入大于 1 的值返回 `409 core_feature_unavailable`。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
 - `/api/upstreams/{id}/models/*` 提供目录查询、同步和绑定。
 - `/api/upstreams/models/fetch` 与 `/api/upstreams/{id}/models/sync` 跳过上游 `GET /v1/models` 返回的空或重复模型 ID；传输错误、非 2xx、malformed JSON 或全部条目均不可用时仍整体失败，避免坏 provider 伪造 stale 目录。
 - `/api/upstreams/{id}/model-policy`：该上游针对系统模型的默认动作、白名单和黑名单。

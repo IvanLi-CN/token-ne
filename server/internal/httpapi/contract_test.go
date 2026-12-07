@@ -365,13 +365,17 @@ func TestUpstreamUpdateInputSchema(t *testing.T) {
 	components := spec["components"].(map[string]any)
 	schema := map[string]any{"$ref": "#/components/schemas/UpstreamUpdateInput"}
 	base := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[]}`
-	withRevision := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":3}`
+	attemptsOnly := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"image_max_attempts":1}`
+	revisionOnly := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":3}`
+	withRevision := `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":3,"image_max_attempts":1}`
 	for _, tc := range []struct {
 		name  string
 		raw   string
 		valid bool
 	}{
-		{"missing revision", base, false},
+		{"missing revision", attemptsOnly, false},
+		{"missing revision and attempts", base, false},
+		{"missing image attempts", revisionOnly, false},
 		{"with revision", withRevision, true},
 	} {
 		doc := map[string]any{"components": components, "allOf": []any{schema}}

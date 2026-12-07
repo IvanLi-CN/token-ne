@@ -137,6 +137,27 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "required": ["upstreams"],
+        "properties": {
+          "upstreams": {
+            "contains": {
+              "required": ["image_max_attempts"],
+              "properties": { "image_max_attempts": { "minimum": 2 } }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "features": {
+            "required": ["image_attempt_budget"],
+            "properties": { "image_attempt_budget": { "const": true } }
+          }
+        }
+      }
     }
   ],
   "$comment": "Publisher and core semantic validation rejects duplicate upstream_policies entries by upstream_id, duplicate egress_proxies ids, dangling upstream egress_proxy_id references, dangling model/upstream references, invalid full-string Glob patterns, and unknown modelRoute/upstreamPolicy/egressProxy fields. Only * and ? are wildcard operators; brackets, braces, backslash, and control characters are invalid. When model_name_routing, upstream_model_policy, or egress_proxy is absent or false, its corresponding fields must be absent or empty/null. Route, policy, and egress proxy object schemas reject unknown fields because silently ignoring a misspelled routing or egress-security field is unsafe. Third-party proxy protocol, server address and credentials never appear in the core snapshot.",
@@ -167,6 +188,7 @@
         "egress_proxy": { "type": "boolean" },
         "images": { "type": "boolean" },
         "conversation_affinity": { "type": "boolean" },
+        "image_attempt_budget": { "type": "boolean" },
         "http_compression": { "type": "boolean" },
         "protocol_conversion": { "type": "boolean" }
       },
@@ -277,6 +299,7 @@
         "connect_timeout_ms": { "type": "integer", "minimum": 100 },
         "first_byte_timeout_ms": { "type": "integer", "minimum": 100 },
         "idle_timeout_ms": { "type": "integer", "minimum": 100 },
+        "image_max_attempts": { "type": "integer", "minimum": 1, "maximum": 10, "default": 1 },
         "egress_proxy_id": {
           "type": ["string", "null"],
           "format": "uuid",

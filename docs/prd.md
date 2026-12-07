@@ -101,7 +101,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - Responses API 的 `image_generation` tool 兼容。
 - 文本与图像 token 的独立计量；图像输入、缓存图像输入和图像输出的独立价格维度。
 - 生图请求复用模型解析、别名、下游 Key 权限、上游承接策略、绑定改名和出站代理绑定；图片不参与会话亲和，候选按稳定上游顺序。
-- 生图端点的单次尝试语义、独立请求体上限与超时、指标以及日志脱敏。
+- 生图端点的未计费失败重试语义与上游级尝试预算、独立请求体上限与超时、指标以及日志脱敏。
 - 生图能力是独立能力范围，默认关闭；通过实验性功能 `images.generate` 开启，目标 core 在 `/internal/v1/meta` 声明 `images` 能力且配置 schema 兼容后才分配生图流量；功能关闭时不改变实例权重，开启或删除后在存在已启用图像模型时未声明能力的旧 core 保持权重 0。
 
 ### 不包含
@@ -269,7 +269,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-8 提交前拦截与重试
 
-除生图端点外，以下重试规则适用于 chat、responses 与 embeddings 请求；生图端点只执行一次上游尝试。
+除生图端点外，以下重试规则适用于 chat、responses 与 embeddings 请求；生图端点在同一候选内只重试未计费失败，次数由上游级生图尝试预算限制。
 
 - 连接失败、连接超时、首字节超时、DNS/TLS 失败：允许重试。
 - HTTP 状态 `408`、`429`、`500`、`502`、`503`、`504`：在未提交时允许重试。
@@ -289,9 +289,9 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 配置文件变更每 5 秒检查；有效变更自动发布，无效变更保留上一份有效策略并告警；上一份有效策略持久化到 `system_state`，控制面重启后复用。
 - 文件缺失或无效时优先复用已持久化的有效策略；仅在从未加载过有效策略时使用内置安全默认，不阻止网关启动。
 - 规则按顺序匹配，`never_rewrite` 和 `after_commit` 是硬保护。
-- 生图端点只执行一次上游尝试：连接失败、首字节超时或可重试状态都不得切换到其他候选；状态码改写不得把失败的生成结果改写成成功。
+- 生图端点只对未计费失败在**同一候选内**重试，不切换到其他候选：连接/DNS/TLS 失败，或上游以快照可重试状态集合（`retry_statuses`，默认 `408`/`429`/`500`/`502`/`503`/`504`）中的状态码拒绝时允许重试；首字节超时、空闲超时、提交前 SSE 错误与 `200` 但 body 是错误对象一律不重试。次数上限由上游级 `image_max_attempts`（1–10，默认 1）给出，并受 `request_max_duration_ms` 约束；状态码改写不得把失败的生成结果改写成成功。写入大于 1 的值需要 core 声明 `image_attempt_budget` 能力，否则返回 `409 core_feature_unavailable`。该划分是假设而不是保证：上游是否已经扣费在本系统中不可观测。
 
-**验收**：mock 上游首次返回 503、第二次返回 200 时，下游只看到一次 200；重试耗尽后的上游 429/503 对下游呈现为 503 且带 `Retry-After`；上游 400/404 保持原状态；已提交 SSE 不被改写；修改 YAML/JSON 后无需重启核心即可生效；无效文件保留上一份有效策略并告警。
+**验收**：mock 上游首次返回 503、第二次返回 200 时，下游只看到一次 200；重试耗尽后的上游 429/503 对下游呈现为 503 且带 `Retry-After`；上游 400/404 保持原状态；已提交 SSE 不被改写；修改 YAML/JSON 后无需重启核心即可生效；无效文件保留上一份有效策略并告警；生图端点在默认预算下 mock 上游只收到一次调用，预算为 3 且前两次返回 503 时同一上游收到三次调用且下游只看到一次 200。
 
 ### FR-9 用量与延迟核算
 
@@ -539,7 +539,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - Core 执行路由和策略并上报解析后的全局 Model。控制面维护目录、报价、价格修订和审计事实，在用量摄入时关联价格修订。
 - 出站代理属于 core 必须执行的安全语义。不支持 `egress_proxy` 的 core 不能接收绑定代理的上游配置：快照必须省略绑定代理的上游及其 `upstream_models` 关系，不得把 `egress_proxy_id` 置空后保留该上游。当部署中存在绑定代理的上游时，它不能获得正权重。控制面不得把 `egress_proxy_id` 降级为直连或静默忽略。
 - 生图能力由实验性功能 `images.generate` 控制，默认关闭；core 在 `/internal/v1/meta` 的 `features` 中声明 `images`，配置快照使用同名布尔键。功能存在且关闭时，控制面只发布 `features.images=false`，不改变实例权重；对未声明 `images` 的实例，控制面还必须从快照中省略已启用的图像模型，避免旧 core 的 `/v1/models` 泄露。功能存在且开启时，只在 core 声明该能力并 schema 兼容时发布 `features.images=true`；在包含至少一个已启用图像模型的部署中，未声明能力的 core 保持权重 0。功能删除后，声明该能力且 schema 兼容的 core 直接获得 `true`，不再读取功能状态；在包含至少一个已启用图像模型的部署中，未声明能力的 core 仍保持权重 0；没有已启用图像模型的纯文本部署不因功能删除改变权重。`IMAGE_GENERATION_ENABLED` 只作为一次性迁移种子，之后只告警并忽略；部署模板与文档必须在该功能删除后删除该变量。新增的 feature 与限额字段保持附加兼容，破坏性形状变更才提升配置 schema 版本。
-- 生图端点拥有独立、可配置的请求体上限、首字节超时和空闲超时；默认为 128 MiB、300 秒和 300 秒，发布前校验并写入快照。
+- 生图端点拥有独立、可配置的请求体上限、首字节超时和空闲超时；默认为 128 MiB、300 秒和 300 秒，发布前校验并写入快照。上游级生图尝试预算 `image_max_attempts`（1–10，默认 1）同样随快照发布，并且只在所有服务中 core 声明 `image_attempt_budget` 能力时才允许大于 1。
 
 **验收**：旧 core 在包含第二期路由、策略或代理绑定的部署中保持权重 0；生图功能开启或删除时，不支持生图能力的旧 core 在包含已启用图像模型的部署中保持权重 0；生图功能关闭时不改变任何实例权重，且未声明 `images` 的实例快照不包含已启用的图像模型。兼容 core 应用同一 revision 后才接收流量；控制面和 core 对路由、策略、代理字段校验失败时返回带路径的错误；不支持代理的 core 不会收到绑定代理的上游并直连；不支持生图能力的 core 不会收到生图流量。
 
@@ -646,12 +646,12 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 图像 usage 按 `input_tokens_details.{text_tokens,image_tokens}` 与 `output_tokens_details.{text_tokens,image_tokens}` 分开解析，图像输入、缓存图像输入和图像输出独立存储；流式 `completed` 事件没有 `output_tokens_details` 时，顶层 `output_tokens` 作为图像输出 token、文本输出为 0；非流式缺少明细时同样回退到顶层 `output_tokens`。文本维度不包含图像 token，任何维度不得用总量相减得到。
 - 价格档案支持 `image_input_usd_per_mtok`、`cached_image_input_usd_per_mtok` 和 `image_output_usd_per_mtok`；成本按每个维度自己的费率计算；非零图像维度缺价时费用为 `null` 并计入未知成本，不得回退到文本费率或 0。价格值通过现有价格修订、上游覆盖和价格源同步配置。
 - `/v1/responses` 的 `image_generation` tool 保持透明；基础 usage 从 `response.completed.response.usage` 提取，图像工具 token 从 `response.completed.response.tool_usage.image_gen` 提取（`input_tokens_details`、`output_tokens_details`、`cached_tokens_details.cached_image_tokens`）；`output_tokens_details` 缺失时以 `output_tokens` 作为图像输出，`tool_usage` 缺失时图像维度保持 `null`，图像事件不得被误判为上游错误。
-- 生图端点只执行一次上游尝试，不得在同一请求内切换到其他候选；失败按现有错误契约返回，状态码改写不得把失败生成改写为成功。
+- 生图端点在同一候选内只重试未计费失败，不得切换到其他候选，次数上限来自上游级生图尝试预算（见 FR-8）；失败按现有错误契约返回，状态码改写不得把失败生成改写为成功。
 - 配置快照新增 `features.images`，默认关闭；功能存在且关闭时只发布 `features.images=false`、不改变实例权重，两个生图端点在解析请求体前返回 `403 feature_disabled` 并带 `feature=images.generate`，不访问上游，且未声明 `images` 的实例快照不包含已启用的图像模型，`/v1/models` 不返回图像模型；功能删除后，声明该能力且 schema 兼容的 core 生图无条件开启，在包含至少一个已启用图像模型的部署中未声明能力的 core 保持权重 0，没有已启用图像模型的部署不受影响。生图端点拥有独立的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限，默认 128 MiB、300 秒、300 秒、64 MiB 和 64 MiB。
 - 核心指标使用 `images` 端点标签；日志、审计和指标不得记录 prompt、图像字节、base64、文件名或 mask 内容。
 - `openapi.yaml` 与下游文档必须定义 generations、edits、SSE 响应、错误形状和 variations 的 `410`；成功的生图响应保持字节透传。
 
-**验收**：开启 `images.generate` 后，generations 与 edits 的 multipart/JSON、流式/非流式请求都能到达绑定上游且只改写 `model`；关闭时两个端点返回 `403 feature_disabled`，`/v1/models` 不返回图像模型且不访问上游；多图、JSON `images`、mask 与文件名保持不变；variations 返回 `410`；图像与文本 token 分别入库并按各自价格计费，缺图像价格时费用为 `null`；Responses image tool 的基础 usage 与 `tool_usage.image_gen` 均被正确记录；生图失败只尝试一次；prompt、图像和 base64 不出现在日志。
+**验收**：开启 `images.generate` 后，generations 与 edits 的 multipart/JSON、流式/非流式请求都能到达绑定上游且只改写 `model`；关闭时两个端点返回 `403 feature_disabled`，`/v1/models` 不返回图像模型且不访问上游；多图、JSON `images`、mask 与文件名保持不变；variations 返回 `410`；图像与文本 token 分别入库并按各自价格计费，缺图像价格时费用为 `null`；Responses image tool 的基础 usage 与 `tool_usage.image_gen` 均被正确记录；生图失败默认只尝试一次，调高上游级预算后只对未计费失败额外尝试同一上游；prompt、图像和 base64 不出现在日志。
 
 ### FR-30 代理订阅、批量导入与计划刷新
 
@@ -785,7 +785,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - [ ] `/v1/images/generations` 与 `/v1/images/edits` 的流式和非流式请求成功；上游按绑定的上游模型 ID 收到 `model`。
 - [ ] 多图与 JSON edits 的图片、mask 与文件名不变，仅 `model` 被改写；`/v1/images/variations` 返回 `410`。
 - [ ] 图文混合用量的图像 token 独立入库并按图像费率计费；缺图像费率时费用为 `null`。
-- [ ] Responses `image_generation` tool 的 usage 被正确记录；生图失败只尝试一次上游。
+- [ ] Responses `image_generation` tool 的 usage 被正确记录；生图失败默认只尝试一次上游，调高上游级预算后只对未计费失败额外尝试同一上游。
 - [ ] 上游按绑定的上游模型 ID 原样收到 `model`；系统模型未启用时返回 404。
 - [ ] 上游首次 503、重试成功；提交后断开不重试。
 - [ ] 请求页能看到 token、TTFT、总耗时、上游和尝试次数。

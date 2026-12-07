@@ -45,7 +45,8 @@
 ### 重试耗尽后的改写
 
 - 可重试的 429 改写为 `503 upstream_rate_limited`。
-- 可重试的 5xx、连接、DNS、TLS、首字节/空闲超时、提交前 SSE 错误改写为 `503 upstream_unavailable`。
+- 文本端点可重试的 5xx、连接、DNS、TLS、首字节/空闲超时、提交前 SSE 错误改写为 `503 upstream_unavailable`。
+- 无论是否发生过重试，生图端点的终态失败都按本节规则改写：未计费失败（连接/DNS/TLS 失败，或快照可重试状态集合中的状态码）在同一候选内重试后仍失败时照常改写；计费不确定失败中的首字节超时、空闲超时与提交前 SSE 错误不重试，同样改写为 `503 upstream_unavailable`，并与其它可重试失败一样带 `x-token-ne-retryable: true`——网关自己不重试是计费假设的取舍，下游是否重发整张图由下游决定。`200` 但 body 是错误对象是例外：默认策略下没有规则匹配它（`upstream_status` 只允许 `408`/`429`/`5xx`，因此只有自定义 `error_class: [upstream_http_error]` 规则能匹配到它），按现有行为返回不带 `x-token-ne-retryable` 和 `Retry-After` 的 `503 upstream_unavailable`。`x-token-ne-attempts` 反映实际尝试次数。「未计费」是按失败类别作出的假设，上游是否已经扣费在本系统中不可观测。
 - 返回 `Retry-After` 和 `x-token-ne-retryable: true`；`x-token-ne-upstream-status` 只在存在真实上游 HTTP 状态时附加。
 - 原始上游状态写入 usage event 的 `status_rewritten_from`；连接/DNS/TLS/超时等尚未收到上游响应的失败写 `null`，不得伪造 sentinel。
 - 已提交的流不改写状态码。
@@ -81,7 +82,7 @@
 | 403 | `forbidden` | 同源/CSRF 校验失败 |
 | 404 | `not_found` | 对象不存在 |
 | 409 | `conflict` | 引用未清理、版本冲突、部署进行中、出站代理名称重复或目标实例未加入代理网络 |
-| 409 | `core_feature_unavailable` | 服务中的 core 未声明写入配置所需的 `protocol_conversion` 能力 |
+| 409 | `core_feature_unavailable` | 服务中的 core 未声明写入配置所需的能力（`protocol_conversion`；或生图重试的 `image_attempt_budget`，写入大于 1 时） |
 | 409 | `spool_not_drained` | prune 时实例未取得排水后的 spool 清零证明 |
 | 413 | `payload_too_large` | 请求体、批量导入内容或订阅响应过大 |
 | 422 | `validation_failed` | 字段、范围、引用或重复 ID 错误 |
