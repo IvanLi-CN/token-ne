@@ -361,6 +361,38 @@
               "affinity_upstream_id": { "type": "string" }
             }
           }
+        },
+        {
+          "if": {
+            "required": ["outcome"],
+            "properties": { "outcome": { "const": "success" } }
+          },
+          "then": {
+            "properties": { "rewritten_code": { "type": "null" } }
+          }
+        },
+        {
+          "if": {
+            "required": ["status_rewritten_from"],
+            "properties": { "status_rewritten_from": { "type": "integer" } }
+          },
+          "then": {
+            "properties": {
+              "error_class": {
+                "not": {
+                  "enum": [
+                    "connect_error",
+                    "dns_error",
+                    "tls_error",
+                    "first_byte_timeout",
+                    "idle_timeout",
+                    "local_validation_error",
+                    "aborted"
+                  ]
+                }
+              }
+            }
+          }
         }
       ]
     }

@@ -664,6 +664,11 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
   const failed = row.outcome !== "success";
   const requestBytes = displayBytes(row.request_bytes_downstream ?? row.request_bytes);
   const responseBytes = displayBytes(row.response_bytes_downstream ?? row.response_bytes);
+  // Each cost part is rounded to the microdollar on its own, so their sum can sit
+  // a few microdollars away from the stored total. Scaling the bar by the parts'
+  // own sum keeps the legend at 100% instead of letting it read 100.0% twice.
+  const money = costSlices(row);
+  const moneyTotal = money.reduce((sum, slice) => sum + slice.tokens, 0);
   return (
     <>
       <ConclusionStrip row={row} />
@@ -741,12 +746,22 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
                 <code>{value(row.upstream_id)}</code>
               </Fact>
             ) : null}
-            <Fact label="亲和来源">{row.affinity_source}</Fact>
-            <Fact label="纪元">{displayNumber(row.affinity_epoch)}</Fact>
-            <Fact label="Generation">{displayNumber(row.affinity_generation)}</Fact>
-            <Fact label="绑定目标">
-              <code>{value(row.affinity_upstream_id)}</code>
-            </Fact>
+            {row.affinity_source == null &&
+            row.affinity_epoch == null &&
+            row.affinity_generation == null &&
+            row.affinity_upstream_id == null ? (
+              // REQ-RD-010: an empty group is one line, not a column of dashes.
+              <Fact label="会话亲和">{NOT_RECORDED}</Fact>
+            ) : (
+              <>
+                <Fact label="亲和来源">{row.affinity_source}</Fact>
+                <Fact label="纪元">{displayNumber(row.affinity_epoch)}</Fact>
+                <Fact label="Generation">{displayNumber(row.affinity_generation)}</Fact>
+                <Fact label="绑定目标">
+                  <code>{value(row.affinity_upstream_id)}</code>
+                </Fact>
+              </>
+            )}
           </dl>
         </Section>
         <Section title="用量与费用" className="request-detail-usage">
@@ -762,14 +777,14 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
                   .join("，")}`}
               />
             </div>
-            {costSlices(row).length > 0 ? (
+            {money.length > 0 ? (
               <div>
                 <p className="request-detail-proportion-caption">钱呢</p>
                 <Proportion
-                  slices={costSlices(row)}
-                  total={Number(row.cost_usd ?? 0)}
+                  slices={money}
+                  total={moneyTotal}
                   format={displayUSD}
-                  ariaLabel={`成本构成：${costSlices(row)
+                  ariaLabel={`成本构成：${money
                     .map((slice) => `${slice.label} ${displayUSD(slice.tokens)}`)
                     .join("，")}`}
                 />

@@ -626,6 +626,103 @@ async fn mid_body_timeout_on_a_2xx_records_no_upstream_status() {
     );
 }
 
+// The class gate sits on two write sites. The opt-out stall test above settles
+// through terminal_failure's else branch because the shipped policy has no rule
+// for a transport class; this one injects such a rule so a matched failure takes
+// the *rewrite* branch, which is the other site and the one no test reached.
+#[tokio::test]
+async fn mid_body_timeout_with_a_matching_rule_records_no_upstream_status() {
+    let target =
+        upstream(Router::new().route(
+            "/v1/chat/completions",
+            post(|| async {
+                let first = futures_util::stream::once(async {
+                    Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b"{\"ok\":"))
+                });
+                let stream = futures_util::StreamExt::chain(
+                    first,
+                    futures_util::stream::pending::<
+                        Result<axum::body::Bytes, std::convert::Infallible>,
+                    >(),
+                );
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    Body::from_stream(stream),
+                )
+            }),
+        ))
+        .await;
+    type Observed = (Option<u16>, Option<String>, Option<String>);
+    let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
+    let sink = captured.clone();
+    // Dropping the opt-out is what lets a rule match, so the failure settles
+    // through the rewrite branch rather than the else branch.
+    let mut downstream = downstream(json!({"model":"gpt-5"}));
+    downstream
+        .headers_mut()
+        .remove("x-token-ne-no-status-rewrite");
+    let app = core_router(
+        ServerState::new(
+            configured_with(target, |config| {
+                for upstream in config["upstreams"].as_array_mut().unwrap() {
+                    upstream["idle_timeout_ms"] = json!(100);
+                }
+                // The fixture has rules for 429 and 408/5xx only, so a stall on
+                // a 2xx reaches no rule. This one matches the class alone, which
+                // is what routes the failure through the rewrite branch.
+                config["status_rewrite"]["rules"] = json!([{
+                    "id": "stalled-body",
+                    "match": {
+                        "committed": false,
+                        "retry_exhausted": true,
+                        "error_class": ["idle_timeout"],
+                    },
+                    "response": {
+                        "status": 503,
+                        "code": "upstream_unavailable",
+                        "message": "stalled",
+                        "retryable": true,
+                    },
+                }]);
+            }),
+            "control".into(),
+        )
+        .with_forwarding_observer(Arc::new(
+            move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
+                *sink.lock().unwrap() = Some((
+                    facts.status_rewritten_from,
+                    facts
+                        .error_class
+                        .as_ref()
+                        .map(|class| class.as_str().to_owned()),
+                    facts.rewritten_code.clone(),
+                ));
+            },
+        )),
+    );
+    let response = app.oneshot(downstream).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
+    let observed = captured.lock().unwrap().take().expect("observer called");
+    assert_eq!(
+        observed.1.as_deref(),
+        Some("idle_timeout"),
+        "the stalled body must be an idle timeout: {observed:?}"
+    );
+    assert_eq!(
+        observed.0, None,
+        "the rewrite branch must not claim an upstream status either"
+    );
+    // A matched rule is what makes this the rewrite branch; the else branch
+    // never sets the code.
+    assert_eq!(
+        observed.2.as_deref(),
+        Some("upstream_unavailable"),
+        "{observed:?}"
+    );
+}
+
 #[tokio::test]
 async fn bad_request_is_not_retried_and_normalizes_error_shape() {
     let (target, count) = retrying_target(
@@ -1195,7 +1292,8 @@ async fn upstream_auth_failure_records_original_status() {
 }
 
 // REQ-RD-008: a non-JSON upstream error body must not fabricate detail and
-// must not change the rewritten status.
+// must not change the rewritten status. The wire size is asserted too, because
+// both nulls hold trivially when nothing reads the body at all.
 #[tokio::test]
 async fn rewritten_non_json_upstream_body_keeps_fields_null() {
     let (target, _count) = retrying_target(
@@ -1205,7 +1303,7 @@ async fn rewritten_non_json_upstream_body_keeps_fields_null() {
         "text/plain",
     )
     .await;
-    type Observed = (Option<String>, Option<u16>);
+    type Observed = (Option<String>, Option<u16>, Option<u64>);
     let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
     let sink = captured.clone();
     let mut downstream = downstream(json!({"model":"gpt-5"}));
@@ -1218,6 +1316,7 @@ async fn rewritten_non_json_upstream_body_keeps_fields_null() {
                 *sink.lock().unwrap() = Some((
                     facts.upstream_error_code.clone(),
                     facts.status_rewritten_from,
+                    facts.response_bytes_upstream,
                 ));
             },
         )),
@@ -1231,4 +1330,9 @@ async fn rewritten_non_json_upstream_body_keeps_fields_null() {
     assert_eq!(observed.0, None);
     // 503 -> 503 is an identity mapping, so no rewrite provenance is recorded.
     assert_eq!(observed.1, None);
+    assert_eq!(
+        observed.2,
+        Some("not json".len() as u64),
+        "the unparsable body was still read and measured"
+    );
 }

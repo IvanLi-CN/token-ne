@@ -48,6 +48,7 @@
 - 可重试的 5xx、连接、DNS、TLS、首字节/空闲超时、提交前 SSE 错误改写为 `503 upstream_unavailable`。
 - 返回 `Retry-After` 和 `x-token-ne-retryable: true`；`x-token-ne-upstream-status` 只在存在真实上游 HTTP 状态时附加。
 - 存在真实上游 HTTP 状态且下游状态与之不同时，原始上游状态写入 usage event 的 `status_rewritten_from`；这覆盖改写规则命中、`401`/`403` 映射 `502`、编码/协议错误映射 `502`、`1xx`/`3xx` 映射 `502`。`error_class` 为 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`local_validation_error`、`aborted` 时写 `null`（即使已收到上游响应头），不得伪造 sentinel。
+- 改写规则命中时，规则自身的 `code` 写入 usage event 的 `rewritten_code`；透传与固定本地映射（`upstream_auth_failed`/`upstream_encoding_error`/`upstream_protocol_error`）保持 `null`，`outcome=success` 时也必须为空。旧 Core 与导入历史为 `null`。
 - 已提交的流不改写状态码。
 - 本地合成的 `502 upstream_auth_failed`、`502 upstream_encoding_error`、`502 upstream_protocol_error` 在终态保持 502 和原 code，不改写为 503，也不带 `x-token-ne-retryable`；真实上游状态与之不同时由 `status_rewritten_from` 记录，相同时为空。
 

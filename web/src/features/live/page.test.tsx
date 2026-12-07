@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainSections, pageTitleFor } from "../../app/system-nav";
@@ -495,6 +495,24 @@ describe("live page", () => {
     expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();
     expect(screen.getByText(/140 次 · 成功 131 · 失败 9/)).toBeTruthy();
     expect(screen.getAllByText(/通过/).length).toBeGreaterThan(0);
+  });
+
+  // The routing decision opens its own drawer, and its only way out is the
+  // request page. It used to point at the removed `/requests?model=` filter, so
+  // this pins the deep link and the context the drawer keeps.
+  it("opens the routing decision drawer with its request deep link", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+    fireEvent.click(await screen.findByRole("button", { name: "查看路由决策 demo-record-0" }));
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByRole("heading", { name: "路由决策" })).toBeTruthy();
+    // The decision's own context survives in the drawer.
+    expect(within(drawer).getByText("候选上游")).toBeTruthy();
+    expect(
+      within(drawer).getByRole("link", { name: "在“请求”页继续查看" }).getAttribute("href"),
+    ).toBe("/requests?request=demo-record-0");
   });
 
   it("opens a metadata-only record drawer", async () => {
