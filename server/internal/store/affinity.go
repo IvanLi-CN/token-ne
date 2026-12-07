@@ -692,6 +692,11 @@ func (s *Store) AffinityStatesFor(ctx context.Context, keys []AffinityKey) (map[
 		if key.DownstreamKeyID == "" || key.PromptCacheKey == "" {
 			continue
 		}
+		// `unnest($1::uuid[])` rejects the whole array over one malformed id, so a
+		// value the core should never send is skipped rather than poisoning the batch.
+		if _, err := uuid.Parse(key.DownstreamKeyID); err != nil {
+			continue
+		}
 		if _, seen := out[key]; seen {
 			continue
 		}

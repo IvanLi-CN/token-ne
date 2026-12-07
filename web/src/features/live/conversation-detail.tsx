@@ -48,7 +48,8 @@ export function normalizePromptCacheKey(value: string | null | undefined): strin
   if (value == null) return null;
   const trimmed = value.trim();
   if (trimmed === "") return null;
-  const truncated = trimmed.slice(0, MAX_PROMPT_CACHE_KEY).trim();
+  // Runes, not UTF-16 units: the server truncates the same way.
+  const truncated = Array.from(trimmed).slice(0, MAX_PROMPT_CACHE_KEY).join("").trim();
   return truncated === "" ? null : truncated;
 }
 
@@ -297,6 +298,9 @@ function EffectiveAffinity({
     );
   }
   if (loading && !detail) return <Spinner label="正在读取亲和状态" />;
+  // A failed read is not an empty epoch: the affinity body reports the error,
+  // and this summary must not assert 待分配 for a state it never read.
+  if (!detail) return null;
   const bindings = detail?.bindings ?? [];
   const fallback = detail?.fallback ?? null;
   if (bindings.length === 0 && !fallback)

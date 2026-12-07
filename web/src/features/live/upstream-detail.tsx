@@ -543,6 +543,9 @@ function UpstreamDetailSections({
             ))}
           </fieldset>
           <StatusBadge tone="neutral">{rows} 行</StatusBadge>
+          {detail.payload?.working_set_truncated ? (
+            <StatusBadge tone="warning">工作集不完整</StatusBadge>
+          ) : null}
           {detail.payload?.truncated ? (
             <StatusBadge tone="warning">已截断 {detail.payload.truncated} 行</StatusBadge>
           ) : null}

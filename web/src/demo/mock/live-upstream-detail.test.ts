@@ -175,9 +175,9 @@ describe("demo upstream detail aggregate", () => {
     });
   });
 
-  it("cuts the p95 with the interpolation the server uses", () => {
-    // Two rows a whole percentile rule apart: `percentile_cont` reads 3677.15
-    // where the nearest-rank rule would have read the upper row's 3837.
+  it("cuts the p95 with the nearest-rank rule the server uses", () => {
+    // Two rows a whole percentile rule apart: the nearest-rank rule reads the
+    // upper row's 3837, matching the server's `percentile_disc`.
     const slow = liveRecord(1, { duration_ms: 3_837, ttft_ms: 3_837 });
     const fast = liveRecord(2, {
       prompt_cache_key: slow.prompt_cache_key,
@@ -193,8 +193,8 @@ describe("demo upstream detail aggregate", () => {
       dayStart: CAPTURED_MS - 86_400_000,
     });
     const m5 = payload.metrics?.find((entry) => entry.key === conversation.key)?.m5;
-    expect(m5?.ttft_p95_ms).toBeCloseTo(3_677.15, 6);
-    expect(m5?.duration_p95_ms).toBeCloseTo(3_677.15, 6);
+    expect(m5?.ttft_p95_ms).toBe(3_837);
+    expect(m5?.duration_p95_ms).toBe(3_837);
     expect(m5?.duration_avg_ms).toBe(Math.round((3_837 + 640) / 2));
   });
 

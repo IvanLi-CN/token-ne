@@ -113,7 +113,7 @@ func (a *API) affinityRequests(w http.ResponseWriter, r *http.Request) {
 	if raw := q.Get("limit"); raw != "" {
 		n, e := strconv.Atoi(raw)
 		if e != nil || n < 1 {
-			fail(w, r, 422, "validation_failed", "invalid limit", detail("limit", "must be an integer between 1 and 100"))
+			fail(w, r, 422, "validation_failed", "invalid limit", detail("limit", "must be a positive integer; values above 100 are capped"))
 			return
 		}
 		limit = n

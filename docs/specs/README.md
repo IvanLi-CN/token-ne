@@ -43,7 +43,7 @@
 |hub-companion|active|已实现控制面、Web 与 userscript；真实 HUB Spike 待验证|`hub-companion/SPEC.md`|-|可选 userscript 浏览器伴生客户端：HUB 市场检索、Key 生命周期、上游快捷创建；System API Key 与上游 source|
 |http-compression|active|core、控制面与 Web 已实现；DB 集成测试待 CI|`http-compression/SPEC.md`|-|按上游请求压缩、上游响应解码、上下游字节与算法观测|
 |protocol-conversion|active|核心、控制面与 Web 已实现；实机验证待办|`protocol-conversion/SPEC.md`|-|OpenAI Responses 与 Chat Completions 双向转换、候选分组、工具结果媒体外提与用量归因|
-|conversation-affinity|active|亲和链路、Live 多 chip、详情页深链、scoped 记录与上游亲和统计已实现；访问日志脱敏与审计字段待补|`conversation-affinity/SPEC.md`|-|控制面持久化绑定、core 缓存、两级亲和、确定性排序与 Live 单会话人工控制|
+|conversation-affinity|active|亲和链路、Live 多 chip、详情页深链、scoped 记录与上游亲和统计已实现；响应头级 `Referrer-Policy` 与访问日志脱敏待补|`conversation-affinity/SPEC.md`|-|控制面持久化绑定、core 缓存、两级亲和、确定性排序与 Live 单会话人工控制|
 |price-timeline|active|控制面与 Web 已实现，core 无需变更；重算按 job 级游标|`price-timeline/SPEC.md`|-|每个价格台账作用域（全局与上游覆盖）的价格区段时间轴、事件时点计价与异步历史费用重算；per-model 档案键、报价目标、锁粒度与价格编辑入口由 price-ledger-binding 取代；时间轴版本与重算执行机制沿用|
 |core-usage-pipeline|active|未开始；需求契约已落|`core-usage-pipeline/SPEC.md`|-|记账挂载先于流量、配置拉取兜底、`spool.attached` 可观测性与启动时序|
 |cores-management|active|已实现；本地验证通过，视觉证据待确认|`cores-management/SPEC.md`|-|Cores 管理页信息架构、版本/实例合并列表、部署摘要与详情页|

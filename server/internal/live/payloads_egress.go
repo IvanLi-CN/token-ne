@@ -169,6 +169,10 @@ const maxEgressProfiles = 200
 // single-frame budget.
 const maxEgressFrameBytes = 240 << 10
 
+// maxUpstreamsFrameBytes applies the same envelope headroom to live.upstreams,
+// whose affinity breakdowns scale with the working set, not just card count.
+const maxUpstreamsFrameBytes = 240 << 10
+
 type UpstreamWindow struct {
 	Requests int64 `json:"requests"`
 	Success  int64 `json:"success"`
@@ -215,6 +219,9 @@ type UpstreamsPayload struct {
 	// WorkingSetTruncated reports a truncated working set: the affinity counters
 	// and model lists then describe part of the window, not all of it.
 	WorkingSetTruncated bool `json:"working_set_truncated"`
+	// AffinityTruncated reports that affinity breakdowns were dropped to keep the
+	// frame inside the byte budget; those cards read as unknown, never as zero.
+	AffinityTruncated bool `json:"affinity_truncated,omitempty"`
 }
 
 // maxUpstreams bounds the working-set upstream view.
@@ -309,6 +316,25 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 	}
 	out.CapturedAt = captured
 	out.WorkingSetTruncated = snap != nil && snap.truncated
+	// The count cap alone is not a byte cap: affinity breakdowns can push the
+	// frame past the hub limit, which drops the whole topic. Drop trailing
+	// cards' breakdowns to null (unknown) before giving up.
+	for {
+		raw, err := json.Marshal(out)
+		if err != nil || len(raw) <= maxUpstreamsFrameBytes || len(out.Upstreams) == 0 {
+			break
+		}
+		last := &out.Upstreams[len(out.Upstreams)-1]
+		if last.AffinityConversations != nil || last.AffinityModels != nil || last.AffinityTargets != nil {
+			last.AffinityConversations = nil
+			last.AffinityModels = nil
+			last.AffinityTargets = nil
+			out.AffinityTruncated = true
+			continue
+		}
+		out.Upstreams = out.Upstreams[:len(out.Upstreams)-1]
+		out.AffinityTruncated = true
+	}
 	return out, nil
 }
 

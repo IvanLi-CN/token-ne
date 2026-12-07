@@ -88,13 +88,19 @@ export function demoLiveRecords(
     // facts; a record without one leaves every affinity field null.
     const prompt = recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`;
     const plan = prompt === null ? null : planFor(prompt);
-    const affinitySource =
-      plan === null
-        ? null
-        : (FAILOVER_SEED[recordId] ?? AFFINITY_SOURCES[recordId % AFFINITY_SOURCES.length]);
     const binding = plan?.bindings.find(
       (candidate) => candidate.model === (request?.resolved_model ?? model),
     );
+    const cycled = AFFINITY_SOURCES[recordId % AFFINITY_SOURCES.length];
+    const claimsBinding =
+      cycled === "exact" || cycled === "manual" || cycled === "temporary_failover";
+    // A source that names a binding must have one: usage ingest rejects
+    // exact/manual/temporary_failover with `attempt_count > 0` and no target,
+    // and the card's own plan reports such a conversation as fresh.
+    const affinitySource =
+      plan === null
+        ? null
+        : (FAILOVER_SEED[recordId] ?? (claimsBinding && !binding ? "fresh" : cycled));
     // `affinity_upstream_id` is the first attempt's binding target, read from
     // the conversation's own plan — never the terminal upstream. A takeover
     // starts without one (REQ-AFF-014).

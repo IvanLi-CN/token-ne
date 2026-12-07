@@ -9,7 +9,7 @@ import type {
   UpstreamDetailSection,
 } from "../../features/live/contract";
 import { fixtureId } from "./fixture-kit";
-import { continuousPercentile } from "./usage";
+import { percentile } from "./usage";
 
 const FIVE_MINUTES = 5 * 60_000;
 const LIMITS = [20, 50, 100];
@@ -46,11 +46,11 @@ function metricBlock(rows: LiveRecord[]): UpstreamDetailLatency {
       : Math.round(values.reduce((total, value) => total + value, 0) / values.length);
   return {
     ttft_avg_ms: average(ttft),
-    ttft_p95_ms: continuousPercentile(ttft, 0.95),
+    ttft_p95_ms: percentile(ttft, 0.95),
     ttfb_avg_ms: average(ttfb),
-    ttfb_p95_ms: continuousPercentile(ttfb, 0.95),
+    ttfb_p95_ms: percentile(ttfb, 0.95),
     duration_avg_ms: average(duration),
-    duration_p95_ms: continuousPercentile(duration, 0.95),
+    duration_p95_ms: percentile(duration, 0.95),
   };
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RequestDetail, RequestSummary } from "../../features/requests/api";
-import { continuousPercentile, percentile, requestDetail } from "./usage";
+import { percentile, requestDetail } from "./usage";
 
 /**
  * The demo drawer is a design surface, so its numbers must add up: a split that
@@ -76,23 +76,20 @@ describe("requestDetail fixture", () => {
 });
 
 /**
- * The upstream-detail p95s are cut the way PostgreSQL's `percentile_cont` cuts
- * them, not the way the requests page's nearest-rank `percentile_disc` does:
- * with two rows the two rules disagree, and only one of them is what production
- * would have returned for the same rows.
+ * The upstream-detail p95s use the same nearest-rank rule the server's
+ * `percentile_disc` applies: one window must not report two different p95
+ * values for the same samples.
  */
 describe("demo percentile rules", () => {
   const rows = [640, 3_837];
 
-  it("interpolates between rows for the upstream-detail metrics", () => {
-    expect(continuousPercentile(rows, 0.95)).toBeCloseTo(3_677.15, 6);
-    // The nearest-rank rule would have reported the upper row instead.
+  it("reports the nearest row, like the server's percentile_disc", () => {
     expect(percentile(rows, 0.95)).toBe(3_837);
   });
 
   it("keeps the boundaries exact", () => {
-    expect(continuousPercentile(rows, 0)).toBe(640);
-    expect(continuousPercentile(rows, 1)).toBe(3_837);
-    expect(continuousPercentile([], 0.95)).toBeNull();
+    expect(percentile(rows, 0)).toBe(640);
+    expect(percentile(rows, 1)).toBe(3_837);
+    expect(percentile([], 0.95)).toBeNull();
   });
 });

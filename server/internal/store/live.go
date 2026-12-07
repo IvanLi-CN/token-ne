@@ -362,17 +362,17 @@ const liveUpstreamUsageColumns = `coalesce(sum(request_count) filter (where occu
  (sum(cost_usd) filter (where occurred_at >= $2::timestamptz))::float8,
  max(occurred_at) filter (where occurred_at >= $2::timestamptz),
  avg(ttft_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
- percentile_disc(0.95) within group (order by ttft_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_disc(0.95) within group (order by ttft_ms::float8) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
  avg(attempt_ttfb_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
- percentile_disc(0.95) within group (order by attempt_ttfb_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_disc(0.95) within group (order by attempt_ttfb_ms::float8) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
  avg(duration_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
- percentile_disc(0.95) within group (order by duration_ms) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
+ percentile_disc(0.95) within group (order by duration_ms::float8) filter (where occurred_at >= $3::timestamptz - interval '5 minutes'),
  avg(ttft_ms) filter (where occurred_at >= $2::timestamptz),
- percentile_disc(0.95) within group (order by ttft_ms) filter (where occurred_at >= $2::timestamptz),
+ percentile_disc(0.95) within group (order by ttft_ms::float8) filter (where occurred_at >= $2::timestamptz),
  avg(attempt_ttfb_ms) filter (where occurred_at >= $2::timestamptz),
- percentile_disc(0.95) within group (order by attempt_ttfb_ms) filter (where occurred_at >= $2::timestamptz),
+ percentile_disc(0.95) within group (order by attempt_ttfb_ms::float8) filter (where occurred_at >= $2::timestamptz),
  avg(duration_ms) filter (where occurred_at >= $2::timestamptz),
- percentile_disc(0.95) within group (order by duration_ms) filter (where occurred_at >= $2::timestamptz)`
+ percentile_disc(0.95) within group (order by duration_ms::float8) filter (where occurred_at >= $2::timestamptz)`
 
 // fields lists the scan targets matching liveUpstreamUsageColumns in order.
 func (v *LiveUpstreamUsageTotals) fields() []any {

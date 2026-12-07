@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, Copy, MoreVertical, Network } from "lucide-react";
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
@@ -341,7 +341,7 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
         </div>
         <div>
           <dt>Token</dt>
-          <dd>
+          <dd className="relative z-10">
             <Tooltip content={<TokenBreakdown conversation={conversation} />}>
               <span>
                 <AdaptiveValue value={conversation.total_tokens} />
@@ -400,7 +400,7 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
 
 const UPSTREAM_CARD_MIN_WIDTH = 300;
 const GRID_GAP = 14;
-const MODEL_ROW_HEIGHT = 52;
+const MODEL_ROW_HEIGHT = 38;
 /** A stable row estimate for the upstream grid; each mounted row is measured. */
 const UPSTREAM_ROW_HEIGHT = 236;
 
@@ -468,21 +468,18 @@ export function WorkingSetSection({
   const liveUpstreams = useLiveTopic("live.upstreams");
   // The 会话/上游 grid is part of the address, so 上游详情 can return to the grid
   // its card came from and a shared `/live` URL restores it (REQ-LIVE-029).
-  const [view, setViewState] = useState<"conversations" | "upstreams">(() =>
-    new URLSearchParams(window.location.search).get(WORK_SET_PARAM) === WORK_SET_UPSTREAMS
-      ? "upstreams"
-      : "conversations",
-  );
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view =
+    searchParams.get(WORK_SET_PARAM) === WORK_SET_UPSTREAMS ? "upstreams" : "conversations";
   const setView = (next: "conversations" | "upstreams") => {
-    setViewState(next);
-    const params = new URLSearchParams(window.location.search);
-    if (next === "conversations") params.delete(WORK_SET_PARAM);
-    else params.set(WORK_SET_PARAM, next);
-    const search = params.toString();
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        if (next === "conversations") params.delete(WORK_SET_PARAM);
+        else params.set(WORK_SET_PARAM, next);
+        return params;
+      },
+      { replace: true },
     );
   };
   const activeView = preview ? "conversations" : view;

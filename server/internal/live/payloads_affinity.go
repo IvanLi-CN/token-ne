@@ -46,8 +46,9 @@ type affinitySnapshot struct {
 	truncated bool
 }
 
-// affinityTick memoizes one snapshot per tick. A build failure is cached as a
-// nil snapshot: the contract renders that as unknown, never as zero.
+// affinityTick memoizes one snapshot per publish window. Only a successful
+// build is stored: a failed build is retried by the next topic of the same
+// window, and a nil snapshot renders as unknown, never as zero.
 type affinityTick struct {
 	tick time.Time
 	snap *affinitySnapshot

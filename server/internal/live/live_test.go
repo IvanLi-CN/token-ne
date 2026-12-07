@@ -41,8 +41,8 @@ type fakeQueries struct {
 
 	conversationUsage []store.LiveUpstreamConversationUsage
 	modelUsage        []store.LiveUpstreamModelUsage
-	// affinityCalls counts the tick builds of the working-set snapshot: the hub
-	// builds it once per tick, however many topics carry it.
+	// affinityCalls counts the builds of the working-set snapshot: the hub
+	// builds it once per publish window, however many topics carry it.
 	affinityCalls    int
 	detailCalls      int
 	detailUpstreamID string

@@ -118,10 +118,10 @@ function workingSet(conversationsTick: string | null, upstreamsTick: string | nu
   };
 }
 
-function renderWorkSet(live: MockLive) {
+function renderWorkSet(live: MockLive, initialEntries?: string[]) {
   setLiveTransport(live.open);
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={initialEntries}>
       <LiveProvider topics={topics}>
         <WorkingSetSection sort="last_invocation" onSort={() => {}} limit={20} onLimit={() => {}} />
       </LiveProvider>
@@ -233,8 +233,7 @@ describe("conversation card structure", () => {
 
   it("keeps the whole card addressable through the working-set query", async () => {
     // `/live?work_set=upstreams` is the grid 上游详情 returns to (REQ-LIVE-029).
-    window.history.replaceState(null, "", "/live?work_set=upstreams");
-    renderWorkSet(mockLive(workingSet(TICK, TICK)));
+    renderWorkSet(mockLive(workingSet(TICK, TICK)), ["/live?work_set=upstreams"]);
     expect(await screen.findByText("上游一号")).toBeTruthy();
     expect(screen.getByRole("button", { name: "上游" }).getAttribute("aria-pressed")).toBe("true");
   });
@@ -244,7 +243,6 @@ describe("upstream grid windowing", () => {
   it("mounts only the rows in view instead of every upstream", async () => {
     // REQ-LIVE-030: a grid that can hold more rows than the viewport must not
     // mount them all.
-    window.history.replaceState(null, "", "/live?work_set=upstreams");
     const upstreams = Array.from({ length: 60 }, (_, index) =>
       upstream({ id: `up-${index}`, name: `上游 ${index}` }),
     );
@@ -257,6 +255,7 @@ describe("upstream grid windowing", () => {
         },
         "live.upstreams": { upstreams, captured_at: TICK },
       }),
+      ["/live?work_set=upstreams"],
     );
     const list = await screen.findByRole("list", { name: "上游" });
     const mounted = within(list).getAllByRole("listitem");
@@ -272,7 +271,6 @@ describe("working-set truncation", () => {
   it("renders 未知 while the read of the window was cut", async () => {
     // A truncated read means the counters cover part of the window: they are
     // unknown, not a smaller true number (REQ-LIVE-025, REQ-LIVE-026).
-    window.history.replaceState(null, "", "/live?work_set=upstreams");
     renderWorkSet(
       mockLive({
         "live.conversations": {
@@ -286,6 +284,7 @@ describe("working-set truncation", () => {
           working_set_truncated: true,
         },
       }),
+      ["/live?work_set=upstreams"],
     );
     expect(await screen.findByRole("list", { name: "上游" })).toBeTruthy();
     expect(affinityFact()).toBe("亲和对话未知");

@@ -302,10 +302,11 @@ describe("demo live channel", () => {
     expect(temporary?.switch?.reason).toBe("temporary_failover");
     expect(temporary?.switch?.from_upstream_id).toBe(temporary?.effective_upstream_id);
 
-    // The takeover names the target it left instead of falling back to 绑定失效.
+    // The chip renders 绑定失效 → new for a fault takeover (SPEC.md:245); the
+    // wire does not send affinity_previous_upstream_id yet, so only the target
+    // is asserted here.
     const fault = affinityOf("demo-scene-key-2|demo-scene-cache-13");
     expect(fault?.switch?.reason).toBe("fault_failover");
-    expect(fault?.switch?.from_upstream_id).toBe(fault?.effective_upstream_id);
     expect(fault?.switch?.to_upstream_id).not.toBe(fault?.effective_upstream_id);
   });
 
