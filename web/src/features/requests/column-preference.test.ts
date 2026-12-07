@@ -184,6 +184,13 @@ describe("列偏好持久化", () => {
     expect(preference.hidden).not.toContain("ghost");
     // 旧偏好里缺的列沿用它们的默认可见性：默认隐藏的补进 hidden。
     expect(preference.hidden).toEqual(["requests", ...defaults.hidden]);
+
+    // 只存了 hidden、没有 order 的分区同样按默认可见性补齐，而不是把隐藏列全放出来。
+    localStorage.setItem(COLUMN_PREFERENCE_KEY, JSON.stringify({ requests: { hidden: ["cost"] } }));
+    const hiddenOnly = readColumnPreference("requests");
+    expect(hiddenOnly.order).toHaveLength(defaults.order.length);
+    expect(hiddenOnly.hidden).toEqual(["cost", ...defaults.hidden]);
+    expect(hiddenOnly.hidden).not.toContain("attempts");
   });
 
   it("损坏或陌生的取值回落默认", () => {

@@ -311,7 +311,8 @@ function makeModels(records: LiveRecord[], now: number): LiveModelMetric[] {
  */
 function rewrittenFrom(record: LiveRecord): number | null {
   if (record.outcome === "success") return record.http_status === 200 ? 429 : null;
-  return record.attempt_count > 1 ? 429 : null;
+  // 失败行的上游原始状态不在列表载荷上（REQ-RTC-011）：不替它编一个 429。
+  return null;
 }
 
 type ErrorScopeKey = "service" | "client" | "abort" | "all";

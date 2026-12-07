@@ -78,7 +78,7 @@ export const recordColumns: readonly RecordColumnSpec[] = [
     tables: both,
     defaultVisible: both,
     // 实时记录同一行还显示「解析后」，所以「模型」保持请求模型的口径；
-    // 请求记录没有那一列，仍以解析后模型为主、请求模型放在 tooltip 里。
+    // 请求记录默认不显示「解析后」那一列，仍以解析后模型为主、请求模型放在 tooltip 里。
     cell: (row, table) =>
       table === "requests" ? (
         <span title={row.requested_model ?? undefined}>
@@ -136,7 +136,10 @@ export const recordColumns: readonly RecordColumnSpec[] = [
     defaultVisible: ["live.records"],
     cell: (row) => (
       <span className="inline-flex min-w-0 items-center gap-2">
-        <span className="block max-w-40 truncate">
+        <span
+          className="block max-w-40 truncate"
+          title={row.downstream_key_name ?? row.downstream_key_id ?? undefined}
+        >
           {row.downstream_key_name ?? row.downstream_key_id ?? "—"}
         </span>
         {row.downstream_key_archived && <StatusBadge tone="neutral">已归档</StatusBadge>}

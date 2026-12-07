@@ -5,7 +5,7 @@
 ## Lifecycle / Compatibility
 
 - 新增主题，`Lifecycle=active`，无被替代 spec。
-- **Request log** 与 **Live records** 的列均由本主题的注册表定义，替代此前各自的内联列数组；两表的行数据契约（`RequestSummary` / `LiveRecord`）保持向后兼容，只是新增可空字段。
+- **Request log** 与 **Live records** 的列均由本主题的注册表定义，替代此前各自的内联列数组；API 载荷只新增可空字段；Web 的 `LiveRecord` 收敛为 `RequestSummary` 并删除实时话题从未发送的字段。
 - 列偏好只存浏览器 `localStorage` 的 `token-ne.table-columns.v1`：清除浏览器数据即失去偏好，属预期行为；不做迁移与账号级同步。
 
 ## Replacements / Background

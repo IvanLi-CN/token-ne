@@ -89,7 +89,8 @@
   width: 100%;
   min-height: 40px;
   min-width: 0;
-  padding: 7px 10px;
+  /* 选中 chip 时内容高 24.8px：6px 内边距 + 2px 边框让两种状态都恰好夹在 40px。 */
+  padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);

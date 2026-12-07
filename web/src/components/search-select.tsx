@@ -126,6 +126,16 @@ export function SearchSelect({
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             searchRef.current?.focus();
+            // 选中项可能不在可视区：打开后把它带进视野。
+            const selectedIndex = Math.max(
+              options.findIndex((option) => option.value === value),
+              0,
+            );
+            requestAnimationFrame(() => {
+              document
+                .getElementById(optionId(selectedIndex))
+                ?.scrollIntoView?.({ block: "nearest" });
+            });
           }}
         >
           <div className="multi-select-search-wrap">
@@ -134,7 +144,7 @@ export function SearchSelect({
               ref={searchRef}
               type="search"
               aria-label={searchPlaceholder}
-              aria-controls={listId}
+              aria-controls={matches.length > 0 ? listId : undefined}
               aria-activedescendant={matches.length > 0 ? optionId(activeCursor) : undefined}
               className="multi-select-search"
               placeholder={searchPlaceholder}
@@ -142,8 +152,13 @@ export function SearchSelect({
               onChange={(event) => {
                 setQuery(event.target.value);
                 setCursor(0);
+                // 过滤后列表变短：滚动位置也回到顶部，否则高亮行可能在可视区外。
+                const list = document.getElementById(listId);
+                if (list) list.scrollTop = 0;
               }}
               onKeyDown={(event) => {
+                // 输入法组字时的 Enter/方向键属于候选词选择，不能提交或移动光标。
+                if (event.nativeEvent.isComposing) return;
                 if (event.key === "ArrowDown") {
                   event.preventDefault();
                   const next = Math.min(activeCursor + 1, Math.max(matches.length - 1, 0));

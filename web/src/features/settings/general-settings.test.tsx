@@ -75,6 +75,12 @@ describe("general settings", () => {
     expect((screen.getByLabelText("搜索时区") as HTMLInputElement).value).toBe("");
     expect(screen.getByRole("option", { name: /Europe\/Berlin/ })).toBeTruthy();
     expect(screen.getByRole("option", { name: /Asia\/Shanghai/, selected: true })).toBeTruthy();
+    // 打开时光标落在当前值上，方向键移动的是同一条 activedescendant。
+    const reopened = screen.getByLabelText("搜索时区");
+    const seeded = reopened.getAttribute("aria-activedescendant");
+    expect(seeded && document.getElementById(seeded)?.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(reopened, { key: "ArrowDown" });
+    expect(reopened.getAttribute("aria-activedescendant")).not.toBe(seeded);
     fireEvent.keyDown(screen.getByLabelText("搜索时区"), { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "保存业务时区" }));
 

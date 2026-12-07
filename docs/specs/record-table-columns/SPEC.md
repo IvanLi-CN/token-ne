@@ -93,7 +93,7 @@
 - 面板 MUST 使用多选复选列表（原生 checkbox）表达可见性，MUST NOT 使用 `Switch`（`Switch` 只表达单个开关）。
 - 面板 MUST 支持调整列顺序，且拖拽 MUST NOT 是唯一路径：MUST 提供键盘可达的上移/下移操作。
 - 行内的上移/下移 MUST 使用行内小图标动作（24px、无边框无底色，悬停或聚焦才提亮）并成对紧贴显示，MUST NOT 使用 32px/40px 的正圆图标按钮；禁用态降低不透明度而不是隐藏。
-- 面板 MUST 用「身份 / 用量与费用 / 性能 / 传输与压缩 / 排查」标签标注每一列；顺序 MUST 仍是唯一一条跨分组的线性序列，分组 MUST NOT 进入持久化结构。
+- 面板 MUST 用「身份 / 用量与费用 / 性能 / 传输与压缩 / 排查」标签标注每一个可配置列（固定末位的详情列不参与配置）；顺序 MUST 仍是唯一一条跨分组的线性序列，分组 MUST NOT 进入持久化结构。
 - 面板 MUST 提供「恢复默认」。
 - 所有图标按钮 MUST 带 `aria-label`；打开、勾选、排序、恢复默认 MUST 全部键盘可达。
 
@@ -159,7 +159,7 @@
 
 ### VER-RTC-004
 
-- Method: 交互测试：勾选隐藏列、拖拽换序、键盘上移、尝试隐藏全部数据列。
+- Method: 交互测试（勾选隐藏列、拖拽换序、键盘上移、尝试隐藏全部数据列）+ 浏览器核对 600px 卡片。
 - covers: `REQ-RTC-003`, `REQ-RTC-005`, `REQ-RTC-006`
 - Pass condition: 表头与行单元格同步增减/换序；`detail` 无法移动或隐藏；`time` 无法隐藏；最后一个数据列无法隐藏；窄屏卡片字段同集合。
 
@@ -171,15 +171,15 @@
 
 ### VER-RTC-006
 
-- Method: `server/internal/store` 的列表载荷测试、OpenAPI 契约测试与 live 话题载荷测试。
+- Method: `server/internal/store` 的列表载荷测试与 OpenAPI 契约测试；实时话题直接序列化同一份 `RequestSummary`，由类型契约保证。
 - covers: `REQ-RTC-008`, `REQ-RTC-011`
-- Pass condition: 列表与实时载荷携带新字段；历史行为 `null`；OpenAPI 与 Web 类型一致。
+- Pass condition: 列表载荷携带新字段；历史行为 `null`；OpenAPI 与 Web 类型一致。
 
 ### VER-RTC-007
 
-- Method: `cache_rate` 单元测试（缺失、0、正常三态）；体积与压缩比走浏览器核对，与详情抽屉同口径。
+- Method: `cache_rate` 单元测试（缺失、0、正常三态）；体积与压缩比走浏览器核对（压缩比 = 上游字节 ÷ 解码后字节，见 REQ-RTC-010；抽屉展示的是网关两跳之间的变化，两者不要求文案一致）。
 - covers: `REQ-RTC-009`, `REQ-RTC-010`
-- Pass condition: 缺失与 0 显示 `—`；正常值等于 `cached_input_tokens / input_tokens`；窗口 KPI 与行级列同口径（缓存计数缺失的记录不按 0 同时进入分子与分母）；压缩比文案与抽屉一致。
+- Pass condition: 缺失与 0 显示 `—`；正常值等于 `cached_input_tokens / input_tokens`；窗口 KPI 与行级列同口径（缓存计数缺失的记录不按 0 同时进入分子与分母）；压缩比按 REQ-RTC-010 的口径显示，缺失或解码后为 0 时 `—`。
 
 ### VER-RTC-008
 

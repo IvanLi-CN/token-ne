@@ -60,8 +60,9 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
       upstream_id: upstream.id,
       upstream_name: upstream.name,
       upstream_archived: upstream.archived,
-      egress_mode: "proxy",
-      egress_proxy_id: egressProxies[index % egressProxies.length],
+      // 归档上游在绑定里是直连，出站档案必须跟着上游走。
+      egress_mode: upstream.archived ? "direct" : "proxy",
+      egress_proxy_id: upstream.archived ? null : egressProxies[index % egressProxies.length],
       stream: index % 2 === 0,
       http_status: httpStatus,
       outcome,

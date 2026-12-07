@@ -18,7 +18,7 @@
   - `REQ-RTC-009`：窗口口径在 `server/internal/store/usage_query.go`（新增成对输入总量）与 `web/src/features/stats/derive.ts`；行级口径在 `record-columns.tsx` 的 `cacheRateLabel`。
   - `REQ-RTC-010`：`record-columns.tsx` 自带 `compressionRatioText`（上游字节 ÷ 解码后字节）；压缩词汇在 `web/src/lib/compression.ts`。demo 行由 `web/src/demo/mock/fixture-kit.ts` 的传输事实统一生成与详情共享。
   - `REQ-RTC-012`：`web/src/components/data-table.tsx` 与其 props 未改动。
-- Verification commands: `cd web && bun run typecheck && bun run lint && bun run test && bun run build`；`cd server && go build ./... && go vet ./... && go test ./internal/store/ ./internal/httpapi/ ./internal/live/`（集成测试需 `TEST_DATABASE_URL`）；`bun --no-install skills/bin/spec_contract_check.ts --path docs/specs/record-table-columns/SPEC.md`。
+- Verification commands: `cd web && bun run typecheck && bun run lint && bun run test && bun run build`；`cd server && go build ./... && go vet ./... && go test ./internal/store/ ./internal/httpapi/ ./internal/live/`（集成测试需 `TEST_DATABASE_URL`）；`bun --no-install <skills>/bin/spec_contract_check.ts --path docs/specs/record-table-columns/SPEC.md`。
 - Rollout facts: 纯增字段变更，API 与 Web 可独立上线；Web 先于 API 时新增列显示 `—`，旧 Core 事件的新字段为 `null`。列偏好只存在浏览器，清除站点数据即回到默认。
 
 ## Coverage / rollout summary

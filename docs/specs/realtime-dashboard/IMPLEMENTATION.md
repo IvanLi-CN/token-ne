@@ -20,7 +20,7 @@
 | REQ-LIVE-006 | 已实现 | `prompt_cache_key` 空串归一化、256 字符截断、迁移 `00020`、会话键 `(downstream_key_id, prompt_cache_key)`；显式键缺失时回退 OMP 的 `x-session-id`；两者均缺失的请求不进入会话列表，只在在途/记录视图中出现。 |
 | REQ-LIVE-007 | 已实现 | KPI 比较覆盖请求数、成功/失败数、成功率、Token、费用、TPM、每分钟花费、平均 TTFT、P50/P95 TTFT、P50/P95 延迟、平均尝试、缓存读/写；在途/排队/并行会话没有持久化历史基线，明确返回 `null` 而不是伪造 0%。 |
 | REQ-LIVE-008 | 已实现 | 活动图五类指标、网络速率与累计字节、在途时间线、24h×10m 与 7d×1h 热图；图表均有文字摘要或数据表。 |
-| REQ-LIVE-009 | 已实现 | 20/50/100 档、暂停/继续与新增计数、六类筛选、迷你趋势；上游与下游 Key 为可搜索下拉（`web/src/components/search-select.tsx` 的 `keywords` 通道支持按记录 ID/key 值搜索），提交所选记录 ID，`page.test.tsx` 断言 topic 参数；抽屉读取 `/api/requests/{id}` 补齐 token、字节、错误字段，不显示正文。 |
+| REQ-LIVE-009 | 已实现 | 20/50/100 档、暂停/继续与新增计数、六类筛选、迷你趋势；上游与下游 Key 为可搜索下拉（`search-select` 合并名称、备注与关键词：记录 ID 走 `keywords`，key 前缀走 `note`），提交所选记录 ID，`page.test.tsx` 断言 topic 参数；抽屉读取 `/api/requests/{id}` 补齐 token、字节、错误字段，不显示正文。 |
 | REQ-LIVE-010 | 已实现 | 会话卡片、展开最近调用、四种排序、20 条分页至 100 上限、空态说明。 |
 | REQ-LIVE-011 | 已实现 | 按 `resolved_model` 聚合成功且 token 可用的请求；简单/详细模式、排序、墙钟并集说明。 |
 | REQ-LIVE-012 | 已实现 | Top8+其他、service/client/abort/all 范围、可操作失败率、尝试与状态码改写计数；客户端断开不计为服务错误。 |
