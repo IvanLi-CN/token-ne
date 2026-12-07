@@ -71,6 +71,7 @@
 - 会话亲和的 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id` 已接入实时读模型；亲和候选排序与当前绑定重算尚未实现，当前仍展示稳定候选顺序。
 - 会话详情页缺少响应头形式的 `Referrer-Policy`、访问日志与审计对原始 key 的脱敏（当前只有文档级 `no-referrer`）；实时页的实时记录详情抽屉仍是组件内弹窗，未纳入 URL。
 - 虚拟化覆盖会话列表（含行语义）、实时记录表、模型性能表、上游卡片网格、上游详情的对话/模型/记录三张列表与 scoped 记录；路由决策、出站代理与实例列表仍全量渲染。
+- 列表分页档位（20/50/100）是 SSE topic 参数的一部分：改档会改变订阅键并重开全部 topic（会话、上游、上游详情），触发额外快照；按固定 limit 订阅、前端切片尚未实现。
 - `live.records` 仍只有 5 分钟窗口与 20/50/100 档；会话详情页的历史分页走 `/api/affinity-bindings/.../requests`（复合 keyset 游标与 `00045` 索引），实时尾部用 `filters.downstream_key` 订阅后本地匹配，`request_id` 去重并以 100 条为上限标注“可能不完整”。
 - 在途活跃快照尚未携带首次尝试的亲和字段。
 - 会话详情 URL 含原始 `prompt_cache_key`；前端 `Referrer-Policy`、访问日志脱敏与审计脱敏尚未实现。
