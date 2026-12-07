@@ -159,7 +159,7 @@ func (s *Store) InvalidateSession(ctx context.Context, id string, a Audit) error
 	})
 }
 
-const modelColumns = "m.model_id,m.enabled,m.kind,to_char(m.shutdown_date,'YYYY-MM-DD'),r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,r.tiers::text,m.created_at,m.updated_at,r.source,r.source_id,r.locked,r.id::text,r.created_at,m.archived_at,m.archived_by,m.archive_reason"
+const modelColumns = "m.model_id,m.enabled,m.kind,to_char(m.shutdown_date,'YYYY-MM-DD'),r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,r.tiers::text,m.created_at,m.updated_at,r.source,r.source_id,r.locked,r.id::text,r.created_at,m.archived_at,m.archived_by,m.archive_reason,m.price_ledger_id::text,m.price_ledger_bound_at,(select count(*) from price_timelines t where t.ledger_id=m.price_ledger_id and t.upstream_id is not null),(select count(*) from price_ledger_source_mappings sm where sm.ledger_id=m.price_ledger_id)"
 
 func scanModel(row pgx.Row) (Model, error) {
 	var m Model
@@ -170,7 +170,8 @@ func scanModel(row pgx.Row) (Model, error) {
 		&m.Billing.ImageIn, &m.Billing.CachedImageIn, &m.Billing.ImageOut,
 		&tiers, &m.Created, &m.Updated,
 		&state.Source, &state.SourceID, &state.Locked, &state.PriceRevisionID, &state.RevisionCreatedAt,
-		&m.ArchivedAt, &m.ArchivedBy, &m.ArchiveReason)
+		&m.ArchivedAt, &m.ArchivedBy, &m.ArchiveReason,
+		&m.PriceLedgerID, &m.PriceLedgerBoundAt, &m.LedgerOverrideCount, &m.LedgerMappingCount)
 	m.Billing.Tiers = unmarshalTiers([]byte(tiers))
 	state.UpdatedAt = m.Updated
 	m.BillingState = &state
@@ -245,9 +246,11 @@ func (s *Store) attachModelTimelines(ctx context.Context, models []Model) error 
 	for i := range models {
 		ids = append(ids, models[i].ID)
 	}
-	rows, err := tx.Query(ctx, `select t.id::text,t.model_id,t.scope,t.current_version,coalesce(m.pricing_version,1)
-from price_timelines t left join models m on m.model_id=t.model_id
-where t.upstream_id is null and t.model_id=any($1::text[])`, ids)
+	rows, err := tx.Query(ctx, `select t.id::text,b.model_id,t.scope,t.current_version,l.pricing_version
+from model_price_ledger_bindings b
+join price_timelines t on t.ledger_id=b.ledger_id and t.upstream_id is null
+join price_ledgers l on l.id=b.ledger_id
+where b.released_at is null and b.model_id=any($1::text[])`, ids)
 	if err != nil {
 		return err
 	}
@@ -270,7 +273,8 @@ where t.upstream_id is null and t.model_id=any($1::text[])`, ids)
 from price_timeline_segments s
 join price_timelines t on t.id=s.timeline_id
 join price_revisions r on r.id=s.price_revision_id
-where t.upstream_id is null and t.model_id=any($1::text[]) and s.version=t.current_version
+join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.released_at is null and b.model_id=any($1::text[])
+where t.upstream_id is null and s.version=t.current_version
 order by s.timeline_id,s.valid_from,s.id`, ids)
 	if err != nil {
 		return err

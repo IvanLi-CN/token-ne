@@ -39,26 +39,29 @@ type RecalcBatch struct {
 // RecalcJob is one model's slice of a batch. Segments record the per-price
 // window result the Web panel renders.
 type RecalcJob struct {
-	ID            string          `json:"id"`
-	BatchID       string          `json:"batch_id"`
-	ModelID       string          `json:"model_id"`
-	FromAt        *time.Time      `json:"from_at,omitempty"`
-	ToAt          *time.Time      `json:"to_at,omitempty"`
-	Force         bool            `json:"force"`
-	TargetVersion int64           `json:"target_version"`
-	Status        string          `json:"status"`
-	Scanned       int64           `json:"scanned"`
-	Updated       int64           `json:"updated"`
-	Skipped       int64           `json:"skipped"`
-	Unknown       int64           `json:"unknown"`
-	Error         *string         `json:"error,omitempty"`
-	CursorAt      *time.Time      `json:"-"`
-	CursorEventID *string         `json:"-"`
-	StartedAt     *time.Time      `json:"started_at,omitempty"`
-	FinishedAt    *time.Time      `json:"finished_at,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
-	Segments      []RecalcSegment `json:"segments,omitempty"`
+	ID                     string          `json:"id"`
+	BatchID                string          `json:"batch_id"`
+	ModelID                string          `json:"model_id"`
+	FromAt                 *time.Time      `json:"from_at,omitempty"`
+	ToAt                   *time.Time      `json:"to_at,omitempty"`
+	Force                  bool            `json:"force"`
+	LedgerPricingVersion   int64           `json:"ledger_pricing_version"`
+	LedgerID               *string         `json:"ledger_id,omitempty"`
+	BindingEffectiveAt     *time.Time      `json:"binding_effective_at,omitempty"`
+	BindingNextEffectiveAt *time.Time      `json:"binding_next_effective_at,omitempty"`
+	Status                 string          `json:"status"`
+	Scanned                int64           `json:"scanned"`
+	Updated                int64           `json:"updated"`
+	Skipped                int64           `json:"skipped"`
+	Unknown                int64           `json:"unknown"`
+	Error                  *string         `json:"error,omitempty"`
+	CursorAt               *time.Time      `json:"-"`
+	CursorEventID          *string         `json:"-"`
+	StartedAt              *time.Time      `json:"started_at,omitempty"`
+	FinishedAt             *time.Time      `json:"finished_at,omitempty"`
+	CreatedAt              time.Time       `json:"created_at"`
+	UpdatedAt              time.Time       `json:"updated_at"`
+	Segments               []RecalcSegment `json:"segments,omitempty"`
 }
 
 // RecalcSegment is one timeline interval and the counters for events that
@@ -81,12 +84,12 @@ type RecalcSegment struct {
 	FinishedAt      *time.Time `json:"finished_at,omitempty"`
 }
 
-const recalcJobColumns = `id::text,batch_id::text,model_id,from_at,to_at,force,target_version,status,
+const recalcJobColumns = `id::text,batch_id::text,model_id,from_at,to_at,force,ledger_id::text,ledger_pricing_version,binding_effective_at,binding_next_effective_at,status,
 scanned,updated,skipped,unknown,error,cursor_at,cursor_event_id::text,started_at,finished_at,created_at,updated_at`
 
 func scanRecalcJob(row pgx.Row) (RecalcJob, error) {
 	var j RecalcJob
-	err := row.Scan(&j.ID, &j.BatchID, &j.ModelID, &j.FromAt, &j.ToAt, &j.Force, &j.TargetVersion, &j.Status,
+	err := row.Scan(&j.ID, &j.BatchID, &j.ModelID, &j.FromAt, &j.ToAt, &j.Force, &j.LedgerID, &j.LedgerPricingVersion, &j.BindingEffectiveAt, &j.BindingNextEffectiveAt, &j.Status,
 		&j.Scanned, &j.Updated, &j.Skipped, &j.Unknown, &j.Error, &j.CursorAt, &j.CursorEventID,
 		&j.StartedAt, &j.FinishedAt, &j.CreatedAt, &j.UpdatedAt)
 	return j, normalize(err)
@@ -285,14 +288,14 @@ func segmentKey(seg TimelineSegment) string {
 
 func (s *Store) checkRecalcTarget(ctx context.Context, job RecalcJob) error {
 	var version int64
-	err := s.Pool.QueryRow(ctx, "select pricing_version from models where model_id=$1 and archived_at is null", job.ModelID).Scan(&version)
+	err := s.Pool.QueryRow(ctx, ledgerVersionForModel, job.ModelID).Scan(&version)
 	if errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
 		return s.finishRecalcJob(ctx, job, "superseded")
 	}
 	if err != nil {
 		return err
 	}
-	if version != job.TargetVersion {
+	if version != job.LedgerPricingVersion {
 		return s.finishRecalcJob(ctx, job, "superseded")
 	}
 	return nil
@@ -346,13 +349,13 @@ func (s *Store) finishRecalcJob(ctx context.Context, job RecalcJob, status strin
 	err := s.mutate(ctx, audit, func(tx pgx.Tx) error {
 		if status == "completed" {
 			var pricingVersion int64
-			if err := tx.QueryRow(ctx, `select pricing_version from models where model_id=$1 and archived_at is null for update`, job.ModelID).Scan(&pricingVersion); err != nil {
+			if err := tx.QueryRow(ctx, ledgerVersionForModelForUpdate, job.ModelID).Scan(&pricingVersion); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errRecalcSuperseded
 				}
 				return err
 			}
-			if pricingVersion != job.TargetVersion {
+			if pricingVersion != job.LedgerPricingVersion {
 				return errRecalcSuperseded
 			}
 		}
@@ -512,7 +515,16 @@ where source='gateway' and ((resolved_model is not null and resolved_model=$1) o
   and ($2::timestamptz is null or occurred_at >= $2)
   and ($3::timestamptz is null or occurred_at < $3)
   and ($4::timestamptz is null or occurred_at > $4 or (occurred_at = $4 and event_id > $5::uuid))
-order by occurred_at,event_id limit 500`, job.ModelID, job.FromAt, job.ToAt, cursorAt, cursorID)
+  and ($6::timestamptz is null or occurred_at >= $6)
+  and ($7::timestamptz is null or occurred_at < $7)
+  and ($8::uuid is null or exists (
+      select 1 from model_price_ledger_bindings b
+      where b.model_id=coalesce(usage_events.resolved_model, usage_events.requested_model)
+        and b.ledger_id=$8
+        and b.effective_at <= usage_events.occurred_at
+        and (b.released_at is null or b.released_at > usage_events.occurred_at)))
+order by occurred_at,event_id limit 500`, job.ModelID, job.FromAt, job.ToAt, cursorAt, cursorID,
+		job.BindingEffectiveAt, job.BindingNextEffectiveAt, job.LedgerID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -640,14 +652,17 @@ func (s *Store) applyRecalcBatch(ctx context.Context, jobID string, events []rec
 		return errRecalcSuperseded
 	}
 	var pricingVersion int64
-	if err := tx.QueryRow(ctx, `select m.pricing_version
-from models m join pricing_recalc_jobs j on j.model_id=m.model_id where j.id=$1 and m.archived_at is null`, jobID).Scan(&pricingVersion); err != nil {
+	if err := tx.QueryRow(ctx, `select l.pricing_version
+from pricing_recalc_jobs j
+join model_price_ledger_bindings b on b.model_id=j.model_id and b.released_at is null
+join price_ledgers l on l.id=b.ledger_id
+where j.id=$1`, jobID).Scan(&pricingVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errRecalcSuperseded
 		}
 		return normalize(err)
 	}
-	if pricingVersion != job.TargetVersion {
+	if pricingVersion != job.LedgerPricingVersion {
 		return errRecalcSuperseded
 	}
 	for _, u := range updates {
@@ -691,13 +706,13 @@ func (s *Store) writeRecalcSegmentTotals(ctx context.Context, job RecalcJob, ind
 		return errRecalcStopped
 	}
 	var pricingVersion int64
-	if err := tx.QueryRow(ctx, `select pricing_version from models where model_id=$1 and archived_at is null`, job.ModelID).Scan(&pricingVersion); err != nil {
+	if err := tx.QueryRow(ctx, ledgerVersionForModel, job.ModelID).Scan(&pricingVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errRecalcSuperseded
 		}
 		return err
 	}
-	if pricingVersion != job.TargetVersion {
+	if pricingVersion != job.LedgerPricingVersion {
 		return errRecalcSuperseded
 	}
 	for _, seg := range index {

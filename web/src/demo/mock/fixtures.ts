@@ -22,6 +22,7 @@ import { type ProxyPresetData, presetFor, type SceneId } from "../scenes";
 import type { PersonaId, ShareState } from "../share-state";
 import { fixtureId, fixturePrefix, iso } from "./fixture-kit";
 import { buildCores, buildSpool } from "./fixtures-cores";
+import { buildLedgerFixtures, demoLedgerIds } from "./fixtures-ledgers";
 import { buildPriceSourceCatalog } from "./fixtures-prices";
 import { buildRequests } from "./request-samples";
 import type { DemoState } from "./state-types";
@@ -52,14 +53,16 @@ export function personaUsername(persona: PersonaId): string {
 
 function buildModels(now: number, variant: ShareState["data"]): Model[] {
   const timelineStart = Math.floor((now - 72 * HOUR) / HOUR) * HOUR;
-  const rows: Array<[string, string, boolean, Billing]> = [
-    ["demo-scene-atlas", "atlas-1", true, usd(3, 15)],
-    ["demo-scene-atlas-mini", "atlas-mini-1", true, usd(0.6, 2.4)],
-    ["demo-scene-orion", "orion-2", variant !== "sparse", usd(5, 20)],
+  const rows: Array<[string, string, boolean, Billing, string]> = [
+    ["demo-scene-atlas", "atlas-1", true, usd(3, 15), demoLedgerIds.shared],
+    ["demo-scene-atlas-mini", "atlas-mini-1", true, usd(3, 15), demoLedgerIds.shared],
+    ["demo-scene-orion", "orion-2", variant !== "sparse", usd(5, 20), demoLedgerIds.single],
   ];
-  return rows.map(([modelId, upstreamModel, enabled, prices]) => ({
+  return rows.map(([modelId, upstreamModel, enabled, prices, ledgerId]) => ({
     model_id: modelId,
     enabled,
+    price_ledger_id: ledgerId,
+    price_ledger_bound_at: iso(timelineStart),
     default_upstream_model: upstreamModel === modelId ? null : upstreamModel,
     shutdown_date: null,
     billing: prices,
@@ -889,6 +892,8 @@ function buildPriceSnapshot(now: number, preset: string) {
 
 export function buildFixtures(now: number, scene: SceneId, share: ShareState, preset: string) {
   const upstreams = scene === "upstreams-new" ? [] : buildUpstreams(now, share.data);
+  const models = buildModels(now, share.data);
+  const ledgerFixtures = buildLedgerFixtures(now, upstreams, models);
   const archivedUpstreams = scene === "upstreams-new" ? [] : buildArchivedUpstreams(now);
   const cores = buildCores(now, scene, preset);
   const proxyData = presetFor(scene, preset).proxyData ?? "full";
@@ -922,7 +927,8 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
       default_request_compression_algorithm: "identity",
       default_request_compression_level: "balanced",
     } satisfies DemoState["dataPlane"],
-    models: buildModels(now, share.data),
+    ...ledgerFixtures,
+    models,
     upstreams,
     archivedUpstreams,
     egressProxies,

@@ -18,6 +18,7 @@ var (
 	ErrQuoteReviewRequired = errors.New("quote review required")
 	ErrPriceRunNotReady    = errors.New("price run not ready")
 	ErrQuoteNotApplicable  = errors.New("quote not applicable")
+	ErrPriceLedgerLocked   = errors.New("price ledger locked")
 )
 
 // PriceSource is one controlled source exposed to the management API.
@@ -28,16 +29,20 @@ type PriceSource struct {
 	LastSyncedAt *time.Time `json:"last_synced_at"`
 }
 
-// PriceQuote is one generated price suggestion. A nil UpstreamID targets the
-// model's global default; otherwise it targets one upstream override.
+// PriceQuote is one generated price suggestion for one ledger scope. A nil
+// UpstreamID targets the ledger's global scope; otherwise it targets one
+// ledger-level upstream override. The scope identity is (LedgerID, UpstreamID);
+// quotes are never generated per bound model.
 type PriceQuote struct {
 	ID                  string     `json:"id"`
-	ModelID             string     `json:"model_id"`
+	LedgerID            string     `json:"ledger_id"`
 	UpstreamID          *string    `json:"upstream_id"`
+	SourceID            string     `json:"source_id"`
 	SourceModelID       *string    `json:"source_model_id"`
 	MatchMethod         string     `json:"match_method"`
 	Status              string     `json:"status"`
 	Locked              bool       `json:"locked"`
+	BoundModelCount     int        `json:"bound_model_count,omitempty"`
 	BasePriceRevisionID *string    `json:"base_price_revision_id"`
 	BaseTimelineVersion *int64     `json:"base_timeline_version"`
 	BaseUpdatedAt       *time.Time `json:"base_updated_at"`
@@ -59,7 +64,7 @@ type PriceSyncRun struct {
 }
 
 // PriceSyncApplyInput is the selected and explicitly reviewed subset of one
-// run. ForceLocked confirms locked profiles only; it never substitutes for
+// run. ForceLocked confirms locked ledgers only; it never substitutes for
 // per-quote review.
 type PriceSyncApplyInput struct {
 	QuoteIDs         []string
@@ -192,7 +197,7 @@ on conflict (id) do update set state='failed',fetched_at=excluded.fetched_at,err
 	if err = adapter.Validate(dataset); err != nil {
 		return fail(err)
 	}
-	targets, err := loadPriceTargets(ctx, tx)
+	targets, err := loadPriceTargets(ctx, tx, sourceID)
 	if err != nil {
 		return fail(err)
 	}
@@ -209,6 +214,9 @@ on conflict (id) do update set state='failed',fetched_at=excluded.fetched_at,err
 		return fail(err)
 	}
 	run.State, run.FetchedAt, run.Items = "ready", &now, items
+	if err = insertQuoteTargets(ctx, tx, runID, items); err != nil {
+		return fail(err)
+	}
 	if _, err = tx.Exec(ctx, "update price_sync_runs set state='ready',fetched_at=$2,quotes=$3 where id=$1", runID, now, raw); err != nil {
 		return fail(err)
 	}
@@ -248,8 +256,9 @@ func pricesourceBilling(b Billing) pricesource.Billing {
 func storeQuote(q pricesource.Quote) PriceQuote {
 	out := PriceQuote{
 		ID:                  uuid.NewString(),
-		ModelID:             q.ModelID,
+		LedgerID:            q.LedgerID,
 		UpstreamID:          q.UpstreamID,
+		SourceID:            q.SourceID,
 		SourceModelID:       q.SourceModelID,
 		MatchMethod:         q.MatchMethod,
 		Status:              q.Status,
@@ -293,11 +302,37 @@ func quotedBilling(b *pricesource.Billing) *Billing {
 	return out
 }
 
-func targetKey(modelID string, upstreamID *string) string {
-	if upstreamID == nil {
-		return modelID + "\x00"
+// insertQuoteTargets persists the authoritative scope identity and baseline of
+// every generated quote. The JSONB snapshot stays reviewable, but apply reads
+// these rows instead of trusting the snapshot.
+func insertQuoteTargets(ctx context.Context, tx pgx.Tx, runID string, items []PriceQuote) error {
+	for _, q := range items {
+		var upstreamArg, sourceIDArg, sourceModelIDArg any
+		if q.UpstreamID != nil {
+			upstreamArg = *q.UpstreamID
+		}
+		if q.SourceID != "" {
+			sourceIDArg = q.SourceID
+		}
+		if q.SourceModelID != nil {
+			sourceModelIDArg = *q.SourceModelID
+		}
+		if _, err := tx.Exec(ctx, `
+insert into price_quote_targets(id,quote_run_id,ledger_id,upstream_id,quote_id,
+  baseline_revision_id,baseline_timeline_version,baseline_source_id,baseline_source_model_id)
+values($1,$2,$3,$4,$5,$6,$7,$8,$9)`, uuid.NewString(), runID, q.LedgerID, upstreamArg, q.ID,
+			q.BasePriceRevisionID, q.BaseTimelineVersion, sourceIDArg, sourceModelIDArg); err != nil {
+			return normalize(err)
+		}
 	}
-	return modelID + "\x00" + *upstreamID
+	return nil
+}
+
+func targetKey(ledgerID string, upstreamID *string) string {
+	if upstreamID == nil {
+		return ledgerID + "\x00"
+	}
+	return ledgerID + "\x00" + *upstreamID
 }
 
 func upstreamKey(q PriceQuote) string {
@@ -307,13 +342,6 @@ func upstreamKey(q PriceQuote) string {
 	return *q.UpstreamID
 }
 
-func upstreamTargetKey(t pricesource.Target) string {
-	if t.UpstreamID == nil {
-		return ""
-	}
-	return *t.UpstreamID
-}
-
 func containsString(items []string, value string) bool {
 	for _, item := range items {
 		if item == value {
@@ -321,19 +349,6 @@ func containsString(items []string, value string) bool {
 		}
 	}
 	return false
-}
-
-func uniqueStrings(items []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if item == "" || seen[item] {
-			continue
-		}
-		seen[item] = true
-		out = append(out, item)
-	}
-	return out
 }
 
 func validateQuoteBilling(b Billing) string {
@@ -400,8 +415,8 @@ func rejectionCode(err error) string {
 		return "stale_price_quote"
 	case errors.Is(err, ErrQuoteReviewRequired):
 		return "quote_review_required"
-	case errors.Is(err, ErrPriceProfileLocked):
-		return "price_profile_locked"
+	case errors.Is(err, ErrPriceLedgerLocked):
+		return "price_ledger_locked"
 	case errors.Is(err, ErrPriceRunNotReady):
 		return "price_run_not_ready"
 	case errors.Is(err, ErrQuoteNotApplicable):

@@ -85,6 +85,14 @@ type Model struct {
 	CurrentPrice    *TimelineSegment `json:"current_price,omitempty"`
 	NextChange      *time.Time       `json:"next_change,omitempty"`
 	PricingGap      bool             `json:"pricing_gap"`
+	// PriceLedgerID and PriceLedgerBoundAt report the model's current shared
+	// ledger binding. They are written by the binding mutation, never by JSON.
+	PriceLedgerID      *string    `json:"price_ledger_id,omitempty"`
+	PriceLedgerBoundAt *time.Time `json:"price_ledger_bound_at,omitempty"`
+	// The ledger summary lets the model list show a shared ledger once without
+	// loading every scope.
+	LedgerOverrideCount int `json:"ledger_override_count"`
+	LedgerMappingCount  int `json:"ledger_mapping_count"`
 }
 
 // PriceRevisionState is the immutable revision currently published for a
@@ -399,6 +407,7 @@ type Repository interface {
 	Model(context.Context, string) (Model, error)
 	ModelIncludingArchived(context.Context, string) (Model, error)
 	SaveModel(context.Context, Model, bool, Audit) (Model, error)
+	BindModelToLedger(context.Context, string, string, Audit) (time.Time, error)
 	ArchiveModel(context.Context, string, *string, Audit) (Model, error)
 	RestoreModel(context.Context, string, *string, Audit) (Model, error)
 	PurgeModel(context.Context, string, *string, Audit) error

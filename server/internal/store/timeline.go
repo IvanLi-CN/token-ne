@@ -47,8 +47,11 @@ type TimelineSegment struct {
 // NextChange are derived from the segments at read time; PricingGap means no
 // segment covers now.
 type PriceTimeline struct {
-	ID             string            `json:"id"`
-	ModelID        string            `json:"model_id"`
+	ID       string `json:"id"`
+	LedgerID string `json:"ledger_id,omitempty"`
+	// ModelID is empty for a ledger scope read: the timeline belongs to the
+	// ledger and is shared by every model bound to it.
+	ModelID        string            `json:"model_id,omitempty"`
 	UpstreamID     *string           `json:"upstream_id"`
 	Scope          string            `json:"scope"`
 	Version        int64             `json:"version"`
@@ -112,16 +115,19 @@ order by s.valid_from,s.id`, timelineID, version)
 	return out, rows.Err()
 }
 
-func readTimeline(ctx context.Context, q timelineQueryer, modelID string, upstreamID *string) (PriceTimeline, error) {
+// readLedgerTimeline reads one ledger scope. Ledgers are the owning identity
+// of a timeline after the shared-ledger refactor; model-scoped callers resolve
+// their binding first.
+func readLedgerTimeline(ctx context.Context, q timelineQueryer, ledgerID string, upstreamID *string) (PriceTimeline, error) {
 	var t PriceTimeline
 	var upstreamArg any
 	if upstreamID != nil {
 		upstreamArg = *upstreamID
 	}
-	err := q.QueryRow(ctx, `select t.id::text,t.model_id,t.upstream_id::text,t.scope,t.current_version,coalesce(m.pricing_version,1)
-from price_timelines t left join models m on m.model_id=t.model_id
-where t.model_id=$1 and t.upstream_id is not distinct from $2::uuid`, modelID, upstreamArg).
-		Scan(&t.ID, &t.ModelID, &t.UpstreamID, &t.Scope, &t.Version, &t.PricingVersion)
+	err := q.QueryRow(ctx, `select t.id::text,t.ledger_id::text,t.upstream_id::text,t.scope,t.current_version,l.pricing_version
+from price_timelines t join price_ledgers l on l.id=t.ledger_id
+where t.ledger_id=$1 and t.upstream_id is not distinct from $2::uuid`, ledgerID, upstreamArg).
+		Scan(&t.ID, &t.LedgerID, &t.UpstreamID, &t.Scope, &t.Version, &t.PricingVersion)
 	if err != nil {
 		return t, normalize(err)
 	}
@@ -132,6 +138,29 @@ where t.model_id=$1 and t.upstream_id is not distinct from $2::uuid`, modelID, u
 	t.Segments = mergeTimelineSegments(raw)
 	deriveTimelineWindow(&t, time.Now().UTC())
 	return t, nil
+}
+
+func readTimeline(ctx context.Context, q timelineQueryer, modelID string, upstreamID *string) (PriceTimeline, error) {
+	ledgerID, err := currentLedgerID(ctx, q, modelID)
+	if err != nil {
+		return PriceTimeline{}, err
+	}
+	if ledgerID == "" {
+		return PriceTimeline{}, ErrNotFound
+	}
+	t, err := readLedgerTimeline(ctx, q, ledgerID, upstreamID)
+	if err != nil {
+		return t, err
+	}
+	t.ModelID = modelID
+	return t, nil
+}
+
+// LedgerTimeline reads the current version of one ledger scope. It is the
+// read path of the ledger-scoped timeline endpoints; the model-scoped
+// endpoints resolve a model's current ledger first.
+func (s *Store) LedgerTimeline(ctx context.Context, ledgerID string, upstreamID *string) (PriceTimeline, error) {
+	return readLedgerTimeline(ctx, s.Pool, ledgerID, upstreamID)
 }
 
 // PriceTimeline reads the current version of one live model scope. Archived
@@ -217,20 +246,20 @@ func attachTimeline(m *Model, t *PriceTimeline) {
 // price (for example an override deleted from the old compatibility row while
 // its history remains).
 func (s *Store) PriceTimelines(ctx context.Context) ([]PriceTimeline, error) {
-	rows, err := s.Pool.Query(ctx, `select t.model_id,t.upstream_id::text
-from price_timelines t order by t.model_id,t.upstream_id nulls first`)
+	rows, err := s.Pool.Query(ctx, `select t.ledger_id::text,t.upstream_id::text
+from price_timelines t order by t.ledger_id,t.upstream_id nulls first`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	type key struct {
-		model    string
+		ledger   string
 		upstream *string
 	}
 	keys := []key{}
 	for rows.Next() {
 		var k key
-		if err := rows.Scan(&k.model, &k.upstream); err != nil {
+		if err := rows.Scan(&k.ledger, &k.upstream); err != nil {
 			return nil, err
 		}
 		keys = append(keys, k)
@@ -242,7 +271,7 @@ from price_timelines t order by t.model_id,t.upstream_id nulls first`)
 	rows.Close()
 	out := make([]PriceTimeline, 0, len(keys))
 	for _, k := range keys {
-		t, err := readTimeline(ctx, s.Pool, k.model, k.upstream)
+		t, err := readLedgerTimeline(ctx, s.Pool, k.ledger, k.upstream)
 		if err != nil {
 			return nil, err
 		}
@@ -269,8 +298,15 @@ func (s *Store) ModelTimelineStates(ctx context.Context, modelID string) ([]Time
 	if !live {
 		return nil, ErrNotFound
 	}
+	ledgerID, err := currentLedgerID(ctx, s.Pool, modelID)
+	if err != nil {
+		return nil, err
+	}
+	if ledgerID == "" {
+		return nil, ErrNotFound
+	}
 	rows, err := s.Pool.Query(ctx, `select upstream_id::text
-from price_timelines where model_id=$1 order by upstream_id nulls first`, modelID)
+from price_timelines where ledger_id=$1 order by upstream_id nulls first`, ledgerID)
 	if err != nil {
 		return nil, err
 	}
@@ -606,9 +642,10 @@ func appendUpstreamRevisionWithSource(ctx context.Context, tx pgx.Tx, modelID, u
 	}
 	var returned string
 	err = tx.QueryRow(ctx, `
-insert into price_revisions(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
+insert into price_revisions(id,ledger_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
   image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,source_id,locked,scope)
-values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'upstream') returning id::text`,
+select $1,b.ledger_id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'upstream'
+from model_price_ledger_bindings b where b.model_id=$2 and b.released_at is null returning id::text`,
 		append([]any{id, modelID, upstreamID}, append(roundedBilling(b).params(), tiers, source, sourceID, locked)...)...).Scan(&returned)
 	return returned, normalize(err)
 }
@@ -686,7 +723,7 @@ func ensureTimeline(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *
 		upstreamArg = *upstreamID
 	}
 	var id string
-	err := tx.QueryRow(ctx, `select id::text from price_timelines where model_id=$1 and upstream_id is not distinct from $2::uuid for update`, modelID, upstreamArg).Scan(&id)
+	err := tx.QueryRow(ctx, `select t.id::text from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, upstreamArg).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
@@ -694,7 +731,7 @@ func ensureTimeline(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *
 		return "", normalize(err)
 	}
 	id = uuid.NewString()
-	if _, err = tx.Exec(ctx, `insert into price_timelines(id,model_id,upstream_id,scope,current_version) values($1,$2,$3,$4,1)`, id, modelID, upstreamArg, scope); err != nil {
+	if _, err = tx.Exec(ctx, `insert into price_timelines(id,ledger_id,upstream_id,scope,current_version) select $1,b.ledger_id,$3,$4,1 from model_price_ledger_bindings b where b.model_id=$2 and b.released_at is null`, id, modelID, upstreamArg, scope); err != nil {
 		return "", normalize(err)
 	}
 	if _, err = tx.Exec(ctx, `insert into price_timeline_versions(timeline_id,version,reason) values($1,1,'initial')`, id); err != nil {

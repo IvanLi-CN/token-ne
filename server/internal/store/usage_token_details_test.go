@@ -94,8 +94,7 @@ func TestUsagePricesImageDimensionsIndependently(t *testing.T) {
 		return result, tx
 	}
 
-	priced, tx := ingest(`{"gpt-5":{"Input":"1","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"2",` +
-		`"ImageIn":"10","CachedImageIn":"3","ImageOut":"40"}}`)
+	priced, tx := ingest(`{"Bindings":{"gpt-5":[{"LedgerID":"ledger-1","EffectiveAt":"0001-01-01T00:00:00Z","ReleasedAt":null}]},"Ledgers":{"ledger-1":{"Input":"1","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"2","ImageIn":"10","CachedImageIn":"3","ImageOut":"40"}}}`)
 	// 100*1 + 50*2 + 1000*10 + 200*3 + 300*40 = 22800 microdollars.
 	if priced.Inserted[0].Cost == nil || *priced.Inserted[0].Cost != "0.022800" {
 		t.Fatalf("image cost = %v, want 0.022800", priced.Inserted[0].Cost)
@@ -114,8 +113,8 @@ func TestUsagePricesImageDimensionsIndependently(t *testing.T) {
 		name string
 		json string
 	}{
-		{"missing image rates", `{"gpt-5":{"Input":"1","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"2"}}`},
-		{"missing cached image rate", `{"gpt-5":{"Input":"1","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"2","ImageIn":"10","ImageOut":"40"}}`},
+		{"missing image rates", `{"Bindings":{"gpt-5":[{"LedgerID":"ledger-1","EffectiveAt":"0001-01-01T00:00:00Z","ReleasedAt":null}]},"Ledgers":{"ledger-1":{"Input":"1","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"2"}}}`},
+		{"missing cached image rate", `{"Bindings":{"gpt-5":[{"LedgerID":"ledger-1","EffectiveAt":"0001-01-01T00:00:00Z","ReleasedAt":null}]},"Ledgers":{"ledger-1":{"Input":"1","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"2","ImageIn":"10","ImageOut":"40"}}}`},
 	} {
 		result, _ := ingest(tc.json)
 		if cost := result.Inserted[0].Cost; cost != nil {

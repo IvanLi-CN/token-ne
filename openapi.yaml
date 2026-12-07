@@ -2668,7 +2668,7 @@ paths:
       tags: [prices]
       summary: 应用选中的价格报价
       operationId: applyPriceSyncRun
-      description: 可能的拒绝码：`409 stale_price_quote`（目标价格已变化）、`409 quote_review_required`（非安全报价未逐项审核）、`409 price_profile_locked`（锁定档案未单独确认）、`409 price_run_not_ready`（批次已失败或仍在获取）、`422 quote_not_applicable`（缺失报价或未能解析目标）。任一拒绝均不修改任何价格，批次保持可重试状态。
+      description: 可能的拒绝码：`409 stale_price_quote`（作用域修订、时间轴版本或显式源映射已变化）、`409 quote_review_required`（非安全报价未逐项审核）、`409 price_ledger_locked`（锁定台账未单独确认）、`409 price_run_not_ready`（批次已失败或仍在获取）、`422 quote_not_applicable`（缺失报价、台账已归档或作用域无映射）。任一拒绝均不修改任何价格，批次保持可重试状态。
       security:
         - cookieAuth: []
       requestBody:
@@ -6626,22 +6626,27 @@ components:
             $ref: "#/components/schemas/PriceQuote"
     PriceQuote:
       type: object
-      required: [id, model_id, upstream_id, source_model_id, match_method, status, locked, base_price_revision_id, base_timeline_version, base_updated_at, current, proposed]
+      required: [id, ledger_id, upstream_id, source_id, source_model_id, match_method, status, locked, base_price_revision_id, base_timeline_version, base_updated_at, current, proposed]
       properties:
         id:
           type: string
-        model_id:
+        ledger_id:
           type: string
-          maxLength: 256
+          format: uuid
+          description: 报价所属价格台账；报价按 `(ledger_id, upstream_id)` 作用域生成，不按绑定模型生成。
         upstream_id:
           type: [string, "null"]
           format: uuid
+        source_id:
+          type: string
+          maxLength: 128
+          description: 该作用域显式价格源映射的源 ID；报价只按该映射的源行匹配，不做名称回退。
         source_model_id:
           type: [string, "null"]
           maxLength: 256
         match_method:
           type: string
-          enum: [explicit, upstream_exact, model_exact, normalized, none]
+          enum: [explicit, none]
         status:
           type: string
           enum: [safe, needs_review, conflict, missing, ignored]
@@ -6683,7 +6688,7 @@ components:
           uniqueItems: true
           items:
             type: string
-      description: 控制面要求每个被选中的非安全报价都出现在 `reviewed_quote_ids` 中，且该列表必须是 `quote_ids` 的子集；应用事务锁定批次、目标档案和对应时间轴版本后，重检 `base_timeline_version`、`base_price_revision_id` 与目标存在性/空洞状态，任一变化就整批拒绝。`force_locked` 只单独确认锁定档案，不代替逐项审核。成功后按报价切分或追加区段、创建或复用修订，记录 `applied_quote_ids`、追加本批 `price_revision_ids`、更新 `applied_at` 并入队重算；相同价格的无操作只记录应用结果。拒绝时批次保持 `ready`，不覆盖之前的应用结果。
+      description: 控制面要求每个被选中的非安全报价都出现在 `reviewed_quote_ids` 中，且该列表必须是 `quote_ids` 的子集；应用事务锁定批次、目标台账作用域和对应时间轴版本后，重检 `base_timeline_version`、`base_price_revision_id` 与显式源映射身份 `(source_id, source_model_id)`，任一变化或映射被删除就整批以 `409 stale_price_quote` 拒绝；台账已归档或作用域无映射时以 `422 quote_not_applicable` 拒绝。`force_locked` 只单独确认锁定台账，不代替逐项审核。成功后按报价切分或追加区段、创建或复用修订，记录 `applied_quote_ids`、追加本批 `price_revision_ids`、更新 `applied_at` 并为应用时绑定的全部模型入队一个重算批次；相同价格的无操作只记录应用结果。拒绝时批次保持 `ready`，不覆盖之前的应用结果。
     PriceSourceCatalog:
       type: object
       required: [source_id, fetched_at, vendors, data]

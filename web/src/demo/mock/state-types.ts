@@ -12,11 +12,14 @@ import type {
   AuthSettings,
   Feature,
   GeneralSettings,
+  Ledger,
+  LedgerScopeSummary,
   PriceSnapshotState,
   PriceSyncRun,
   PriceTimeline,
   RecalcBatch,
   RuntimeVersion,
+  SourceMapping,
   SourceModel,
   UpstreamPolicy,
 } from "../../lib/api";
@@ -35,6 +38,14 @@ export interface CoresSnapshot {
   versions: Version[];
   instances: Instance[];
   deployments: Deployment[];
+}
+
+/**
+ * A ledger timeline names its owning ledger, exactly like `store.PriceTimeline`;
+ * the Web projection omits the field, so the demo carries it explicitly.
+ */
+export interface DemoLedgerTimeline extends PriceTimeline {
+  ledger_id: string;
 }
 
 export interface DemoState {
@@ -80,6 +91,14 @@ export interface DemoState {
   corrections: ModelAttributionCorrection[];
   timelines: Record<string, PriceTimeline>;
   recalcBatches: RecalcBatch[];
+  /** Shared price ledgers; archived rows stay in the collection for restore. */
+  priceLedgers: Ledger[];
+  /** One scope summary list per ledger: the global scope plus overrides. */
+  ledgerScopes: Record<string, LedgerScopeSummary[]>;
+  /** One at-most-one source mapping list per ledger scope. */
+  ledgerMappings: Record<string, SourceMapping[]>;
+  /** Ledger-scope timelines keyed by `ledgerTimelineKey(ledger_id, upstream_id)`. */
+  ledgerTimelines: Record<string, DemoLedgerTimeline>;
   mutations: MutationRecord[];
   bootAt: number;
   /** Monotonic counter behind create-time ids: a delete never frees an id. */

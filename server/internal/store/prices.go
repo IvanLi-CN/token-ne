@@ -35,9 +35,10 @@ func AppendGlobalRevision(ctx context.Context, tx pgx.Tx, modelID string, b Bill
 	}
 	var returned string
 	err = tx.QueryRow(ctx, `
-insert into price_revisions(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
+insert into price_revisions(id,ledger_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
   image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,source_id,locked,scope)
-values($1,$2,null,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'global') returning id::text`,
+select $1,b.ledger_id,null,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'global'
+from model_price_ledger_bindings b where b.model_id=$2 and b.released_at is null returning id::text`,
 		append([]any{id, modelID}, append(roundedBilling(b).params(), tiers, source, sourceID, locked)...)...).Scan(&returned)
 	return returned, normalize(err)
 }
@@ -50,9 +51,10 @@ func appendUpstreamRevision(ctx context.Context, tx pgx.Tx, modelID, upstreamID 
 	}
 	var returned string
 	err = tx.QueryRow(ctx, `
-insert into price_revisions(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
+insert into price_revisions(id,ledger_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
   image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,source_id,locked,scope)
-values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'manual',null,$15,'upstream') returning id::text`,
+select $1,b.ledger_id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'manual',null,$15,'upstream'
+from model_price_ledger_bindings b where b.model_id=$2 and b.released_at is null returning id::text`,
 		append([]any{id, modelID, upstreamID}, append(roundedBilling(b).params(), tiers, locked)...)...).Scan(&returned)
 	return returned, normalize(err)
 }

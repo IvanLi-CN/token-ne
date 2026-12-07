@@ -62,8 +62,8 @@ func writeTimelineVersionForce(ctx context.Context, tx pgx.Tx, timelineID, model
 	if _, err := tx.Exec(ctx, `update price_timelines set current_version=$2,updated_at=now() where id=$1`, timelineID, next); err != nil {
 		return 0, normalize(err)
 	}
-	if _, err := tx.Exec(ctx, `update models set pricing_version=pricing_version+1 where model_id=$1`, modelID); err != nil {
-		return 0, normalize(err)
+	if err := bumpLedgerPricingVersion(ctx, tx, modelID); err != nil {
+		return 0, err
 	}
 	return next, nil
 }
@@ -76,8 +76,8 @@ func writeEmptyTimelineVersion(ctx context.Context, tx pgx.Tx, timelineID, model
 	if _, err := tx.Exec(ctx, `update price_timelines set current_version=$2,updated_at=now() where id=$1`, timelineID, next); err != nil {
 		return 0, normalize(err)
 	}
-	if _, err := tx.Exec(ctx, `update models set pricing_version=pricing_version+1 where model_id=$1`, modelID); err != nil {
-		return 0, normalize(err)
+	if err := bumpLedgerPricingVersion(ctx, tx, modelID); err != nil {
+		return 0, err
 	}
 	return next, nil
 }
@@ -153,7 +153,11 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				return normalize(err)
 			}
 		} else if err := tx.QueryRow(ctx, `select r.locked from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null`, modelID).Scan(&compatLocked); err != nil {
-			return normalize(err)
+			// A freshly created ledger starts as an unpriced gap: the model has
+			// no compatibility revision yet, which is not an error here.
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return normalize(err)
+			}
 		}
 		var timelineID, scope string
 		var current int64
@@ -161,7 +165,7 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		if upstreamID != nil {
 			upstreamArg = *upstreamID
 		}
-		err := tx.QueryRow(ctx, `select id::text,scope,current_version from price_timelines where model_id=$1 and upstream_id is not distinct from $2::uuid for update`, modelID, upstreamArg).
+		err := tx.QueryRow(ctx, `select t.id::text,t.scope,t.current_version from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, upstreamArg).
 			Scan(&timelineID, &scope, &current)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -357,7 +361,7 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 	if upstreamID != nil {
 		upstreamArg = *upstreamID
 	}
-	err := tx.QueryRow(ctx, `select id::text,current_version from price_timelines where model_id=$1 and upstream_id is not distinct from $2::uuid for update`, modelID, upstreamArg).Scan(&timelineID, &current)
+	err := tx.QueryRow(ctx, `select t.id::text,t.current_version from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, upstreamArg).Scan(&timelineID, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		revision, err := appendTimelineRevision(ctx, tx, modelID, upstreamID, b, "manual", nil, locked)
 		if err != nil {
@@ -370,8 +374,8 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 		segs := []TimelineSegment{{
 			ValidFrom: now, PriceRevisionID: revision, Source: "manual", Locked: locked, Billing: b,
 		}}
-		if _, err := tx.Exec(ctx, `update models set pricing_version=pricing_version+1 where model_id=$1`, modelID); err != nil {
-			return normalize(err)
+		if err := bumpLedgerPricingVersion(ctx, tx, modelID); err != nil {
+			return err
 		}
 		if err := applyCompatibilityPrice(ctx, tx, modelID, upstreamID, segs, now); err != nil {
 			return err
@@ -470,7 +474,7 @@ func immediateInputs(raw []TimelineSegment, now time.Time, b Billing, locked boo
 func truncateOverrideAtNow(ctx context.Context, tx pgx.Tx, modelID, upstreamID string, confirm bool, actor string) error {
 	var timelineID string
 	var current int64
-	err := tx.QueryRow(ctx, `select id::text,current_version from price_timelines where model_id=$1 and upstream_id=$2 for update`, modelID, upstreamID).Scan(&timelineID, &current)
+	err := tx.QueryRow(ctx, `select t.id::text,t.current_version from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null where t.upstream_id=$2 for update of t`, modelID, upstreamID).Scan(&timelineID, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}

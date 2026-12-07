@@ -129,6 +129,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("POST /api/models/{model_id}/purge", a.protect(a.purgeModel))
 	registerPrices(m, a)
 	registerPriceTimelines(m, a)
+	registerPriceLedgers(m, a)
 	registerPricingRecalc(m, a)
 	registerPriceSync(m, a)
 	registerPriceCatalog(m, a)

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/google/uuid"
 )
 
 func (a *API) listModels(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +74,27 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if _, ok := body["binding_effective_at"]; ok {
+		fail(w, r, 422, "invalid_binding_effective_at", "the binding instant is server supplied", nil)
+		return
+	}
+	ledgerID := ""
+	if v, ok := body["price_ledger_id"]; ok {
+		if string(v) == "null" || string(v) == `""` {
+			fail(w, r, 422, "validation_failed", "invalid ledger", detail("price_ledger_id", "must be a uuid"))
+			return
+		}
+		var raw string
+		if json.Unmarshal(v, &raw) != nil {
+			fail(w, r, 422, "validation_failed", "invalid ledger", detail("price_ledger_id", "must be a uuid"))
+			return
+		}
+		if _, e := uuid.Parse(raw); e != nil {
+			fail(w, r, 422, "validation_failed", "invalid ledger", detail("price_ledger_id", "must be a uuid"))
+			return
+		}
+		ledgerID = raw
+	}
 	billingProvided := create
 	if _, ok := body["billing"]; ok {
 		billingProvided = true
@@ -125,7 +147,24 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	writeJSON(w, status, a.modelView(v))
+	view := a.modelView(v)
+	if ledgerID != "" {
+		boundAt, be := a.repo.BindModelToLedger(r.Context(), v.ID, ledgerID, auditFor(r, "model.price_ledger.bind", "model", v.ID))
+		if be != nil {
+			switch {
+			case errors.Is(be, store.ErrLedgerArchived):
+				fail(w, r, 409, "price_ledger_archived", "the ledger is archived", nil)
+			case errors.Is(be, store.ErrInvalidBindingEffective):
+				fail(w, r, 422, "invalid_binding_effective_at", "invalid binding effective instant", nil)
+			default:
+				storageError(w, r, be, "")
+			}
+			return
+		}
+		view.PriceLedgerID = &ledgerID
+		view.PriceLedgerBoundAt = &boundAt
+	}
+	writeJSON(w, status, view)
 }
 func (a *API) deleteModel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("model_id")

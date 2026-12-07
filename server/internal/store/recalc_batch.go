@@ -156,11 +156,19 @@ where b.origin='auto' and j.model_id=$1 and j.status='running'`, modelID).Scan(&
 			}
 		}
 		var version int64
-		if err := tx.QueryRow(ctx, "select pricing_version from models where model_id=$1 and archived_at is null", modelID).Scan(&version); err != nil {
+		if err := tx.QueryRow(ctx, ledgerVersionForModel, modelID).Scan(&version); err != nil {
 			return "", normalize(err)
 		}
-		if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,target_version,status)
-values($1,$2,$3,$4,$5,$6,$7,'queued')`, uuid.NewString(), batchID, modelID, jobFrom, to, jobForce, version); err != nil {
+		ledgerID, _, _, err := resolveLedgerAt(ctx, tx, modelID, time.Now().UTC())
+		if err != nil {
+			return "", err
+		}
+		var ledgerArg any
+		if ledgerID != "" {
+			ledgerArg = ledgerID
+		}
+		if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,ledger_id,ledger_pricing_version,binding_effective_at,status)
+values($1,$2,$3,$4,$5,$6,$7,$8,now(),'queued')`, uuid.NewString(), batchID, modelID, jobFrom, to, jobForce, ledgerArg, version); err != nil {
 			return "", normalize(err)
 		}
 	}
@@ -172,8 +180,18 @@ func enqueueAutoRecalc(ctx context.Context, tx pgx.Tx, actor, modelID string, fo
 	return enqueueAutoRecalcFrom(ctx, tx, actor, modelID, nil, force)
 }
 
+// enqueueAutoRecalcFrom enqueues the automatic recalculation of one publish. A
+// ledger prices every model bound to it, so the batch carries one job per bound
+// model rather than only the model whose editor triggered the change.
 func enqueueAutoRecalcFrom(ctx context.Context, tx pgx.Tx, actor, modelID string, from *time.Time, force bool) error {
-	_, err := enqueuePricingRecalc(ctx, tx, uuid.NewString(), actor, "auto", []string{modelID}, false, from, nil, force)
+	models, err := boundModelsOfLedger(ctx, tx, modelID)
+	if err != nil {
+		return err
+	}
+	if len(models) == 0 {
+		models = []string{modelID}
+	}
+	_, err = enqueuePricingRecalc(ctx, tx, uuid.NewString(), actor, "auto", models, false, from, nil, force)
 	return err
 }
 
@@ -391,7 +409,9 @@ select id from pricing_recalc_jobs where batch_id=$1 and status in ('failed','ca
 		}
 		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='queued',cursor_at=null,cursor_event_id=null,
 error=null,started_at=null,finished_at=null,scanned=0,updated=0,skipped=0,unknown=0,
-target_version=coalesce((select m.pricing_version from models m where m.model_id=pricing_recalc_jobs.model_id and m.archived_at is null),target_version),updated_at=now()
+ledger_pricing_version=coalesce((select l.pricing_version
+  from price_ledgers l join model_price_ledger_bindings b on b.ledger_id=l.id
+  where b.model_id=pricing_recalc_jobs.model_id and b.released_at is null),ledger_pricing_version),updated_at=now()
 where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID)
 		if err != nil {
 			return normalize(err)

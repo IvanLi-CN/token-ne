@@ -4,11 +4,20 @@ import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure } from "../../components/field-errors";
 import { Money } from "../../components/price";
 import { Button, StatusBadge, Switch } from "../../components/primitives";
-import { ApiError, type PriceTimeline, type PriceTimelineInput, pricesApi } from "../../lib/api";
+import {
+  ApiError,
+  type Billing,
+  type PriceTimeline,
+  type PriceTimelineInput,
+  priceLedgersApi,
+  pricesApi,
+  type SourceModel,
+} from "../../lib/api";
 import { formatHour } from "../../lib/format";
 import { queryKeys } from "../../lib/query-client";
 import { ActionGroup, Editor, errorMessage, Field } from "../models/management";
-import { priceFields, sourceLabels } from "./profiles";
+import { priceFields, sourceLabels } from "./fields";
+import { SourceFillControl, type SourceFillSummary } from "./source-fill";
 import {
   billingValue,
   cloneSegment,
@@ -66,23 +75,61 @@ function clampDraftStart({
   return iso(Math.min(Math.max(snapped, lower), upper));
 }
 
-// biome-ignore lint/complexity/noExcessiveLinesPerFunction: the drawer owns one draft state machine and its confirmation paths.
+/**
+ * Writes a source row's non-null dimensions into one draft segment. A `null`
+ * source dimension is unknown, so the draft keeps its own value.
+ */
+function withSourceBilling(
+  segments: DraftSegment[],
+  index: number,
+  billing: Billing,
+): { segments: DraftSegment[]; filled: number; missing: number } {
+  const source = billing as unknown as Record<string, number | null | undefined>;
+  const provided = priceFields.filter(([key]) => source[key] != null);
+  const next = segments.map(cloneSegment);
+  const target = next[index];
+  if (target) {
+    const fields = target as unknown as Record<string, number | null>;
+    for (const [key] of provided) fields[key] = source[key] ?? null;
+  }
+  return {
+    segments: next,
+    filled: provided.length,
+    missing: priceFields.length - provided.length,
+  };
+}
+
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction lint/complexity/noExcessiveCognitiveComplexity: the drawer owns one draft state machine and its confirmation paths.
 export function PriceTimelineDrawer({
   modelId,
   upstreamId,
+  ledgerId,
+  affectedModels,
+  ledgerLocked,
+  onLedgerLockChange,
   title,
   onClose,
   inline,
   onSaved,
   onDirtyChange,
+  readOnly = false,
 }: {
   modelId: string;
   upstreamId?: string;
+  /** The ledger the model is bound to; source mapping and fill act on it. */
+  ledgerId?: string;
+  /** Every model bound to the ledger; a publish queues their recalculation. */
+  affectedModels?: string[];
+  /** Ledger-level lock; it covers the global scope and every upstream override. */
+  ledgerLocked?: boolean;
+  onLedgerLockChange?: () => Promise<void>;
   title: string;
   onClose?: () => void;
   inline?: boolean;
   onSaved: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Preview the bound ledger's timeline without accepting draft edits. */
+  readOnly?: boolean;
 }) {
   const client = useQueryClient();
   const query = useQuery({
@@ -103,6 +150,11 @@ export function PriceTimelineDrawer({
   const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false);
   const [reason, setReason] = useState("Web 时间轴编辑");
   const [notice, setNotice] = useState<string>();
+  const [fill, setFill] = useState<SourceFillSummary>();
+  const [mappingError, setMappingError] = useState<unknown>();
+  const [lockConfirm, setLockConfirm] = useState<boolean | null>(null);
+  const [lockPending, setLockPending] = useState(false);
+  const [lockError, setLockError] = useState<unknown>();
   const pendingHistory = useRef(false);
   const [viewport, setViewport] = useState(defaultViewport);
   const initialized = useRef(false);
@@ -139,8 +191,12 @@ export function PriceTimelineDrawer({
   const selectedFuture = selectedStart !== null && selectedStart >= now;
   // Only a newly inserted draft, a future segment, or an explicit history
   // edit is writable. An existing current segment is immutable at its start.
-  const canEditBilling = historyMode || selectedFuture || selectedSegment?.draft === true;
+  const canEditBilling =
+    !readOnly && (historyMode || selectedFuture || selectedSegment?.draft === true);
+  // Read-only preview and in-flight saves freeze every write control.
+  const editDisabled = pending || readOnly;
   const canRemove =
+    !readOnly &&
     selectedSegment !== undefined &&
     segments.length > 1 &&
     (historyMode || selectedFuture || selectedSegment.draft === true);
@@ -317,6 +373,47 @@ export function PriceTimelineDrawer({
     setDirty(true);
   }
 
+  // Source fill writes the chosen row's non-null dimensions into the selected
+  // draft and records the scope mapping. It never saves a timeline, creates a
+  // revision or queues a recalculation; missing dimensions keep the draft value.
+  function applySource(sourceId: string, row: SourceModel) {
+    if (readOnly || selected === null || !canEditBilling) return;
+    const applied = withSourceBilling(segments, selected, row.billing);
+    setSegments(applied.segments);
+    setDirty(true);
+    setFill({
+      sourceModelId: row.source_model_id,
+      filled: applied.filled,
+      missing: applied.missing,
+    });
+    setMappingError(undefined);
+    if (!ledgerId) return;
+    void priceLedgersApi
+      .setMapping(ledgerId, upstreamId ?? null, {
+        source_id: sourceId,
+        source_model_id: row.source_model_id,
+      })
+      .then(() => client.invalidateQueries({ queryKey: ["price-ledgers"] }))
+      .catch(setMappingError);
+  }
+
+  // The ledger lock covers every scope; it is not a per-segment flag.
+  async function applyLedgerLock() {
+    if (!ledgerId || lockConfirm === null || lockPending) return;
+    setLockPending(true);
+    setLockError(undefined);
+    try {
+      if (lockConfirm) await priceLedgersApi.lock(ledgerId);
+      else await priceLedgersApi.unlock(ledgerId);
+      setLockConfirm(null);
+      await onLedgerLockChange?.();
+    } catch (failure) {
+      setLockError(failure);
+    } finally {
+      setLockPending(false);
+    }
+  }
+
   async function save(confirm: boolean, confirmHistory: boolean) {
     if (pending) return;
     const sorted = [...segments].sort((a, b) => (ms(a.valid_from) ?? 0) - (ms(b.valid_from) ?? 0));
@@ -381,6 +478,7 @@ export function PriceTimelineDrawer({
         setNotice("已排队重算");
       }
       window.setTimeout(() => setNotice(undefined), 4000);
+      await client.invalidateQueries({ queryKey: ["price-ledgers"] });
       await onSaved();
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "price_profile_locked") {
@@ -400,7 +498,7 @@ export function PriceTimelineDrawer({
   }
 
   const description =
-    "每个价格只设置开始位置；结束由下一价格的开始决定，最后一个价格保持开放。默认历史只读；开启“允许改写历史”后可拖动历史开始位置，保存后生成新版本并强制重算该模型的历史网关费用。";
+    "每个价格只设置开始位置；结束由下一价格的开始决定，最后一个价格保持开放。时间轴属于共享价格台账，发布后为全部绑定模型排队重算。默认历史只读；开启“允许改写历史”后可拖动历史开始位置。";
   const content = (
     <>
       <div className="flex flex-col gap-5">
@@ -415,6 +513,11 @@ export function PriceTimelineDrawer({
         )}
         {!query.isPending && !query.isError && (
           <>
+            {readOnly && (
+              <p className="text-xs text-[var(--warning)]" role="status">
+                只读预览：下方是模型已绑定台账的时间轴。保存模型元数据、绑定新台账后，该台账的时间轴才可编辑。
+              </p>
+            )}
             <TimelineStrip
               segments={segments}
               selected={selected}
@@ -423,12 +526,13 @@ export function PriceTimelineDrawer({
               onDragState={setDragging}
               onViewportChange={(start, end) => setViewport({ start, end })}
               allowHistory={historyMode}
+              readOnly={readOnly}
               now={now}
               windowStart={windowStart}
               windowEnd={windowEnd}
             />
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" onClick={insertAtNow} disabled={pending || dragging}>
+              <Button variant="secondary" onClick={insertAtNow} disabled={editDisabled || dragging}>
                 从现在插入新价格
               </Button>
               <Button variant="secondary" onClick={removeSelected} disabled={pending || !canRemove}>
@@ -442,7 +546,7 @@ export function PriceTimelineDrawer({
                   checked={historyMode}
                   label="允许改写历史"
                   onChange={setHistoryMode}
-                  disabled={pending}
+                  disabled={editDisabled}
                 />
                 <span className="text-xs">允许改写历史</span>
               </div>
@@ -459,7 +563,12 @@ export function PriceTimelineDrawer({
             </div>
             {historyMode && (
               <p className="text-xs text-[var(--warning)]">
-                历史编辑已开启：保存会改写已发生区段，并强制重算该模型的网关历史费用。导入历史不参与。
+                历史编辑已开启：保存会改写已发生区段，并强制重算绑定模型的网关历史费用。导入历史不参与。
+              </p>
+            )}
+            {affectedModels && affectedModels.length > 0 && (
+              <p className="muted text-xs">
+                受影响模型：{affectedModels.join("、")}（发布时间轴后为它们排队重算）
               </p>
             )}
             <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">
@@ -536,6 +645,14 @@ export function PriceTimelineDrawer({
                         </span>
                       )}
                     </div>
+                    <SourceFillControl
+                      ledgerId={ledgerId}
+                      disabled={editDisabled || !canEditBilling}
+                      fill={fill}
+                      dirty={dirty}
+                      onPick={applySource}
+                    />
+                    <FieldFailure error={mappingError} />
                     <Field label="开始" hint="结束位置由下一价格的开始决定">
                       <input
                         className="input rounded-xl"
@@ -573,17 +690,15 @@ export function PriceTimelineDrawer({
                       ))}
                     </div>
                     <div className="flex items-center justify-between gap-3">
-                      <span>锁定整个价格档案（所有区段）</span>
+                      <span>锁定整个价格台账（全局与全部上游覆盖）</span>
                       <Switch
-                        checked={segments.every((seg) => seg.locked)}
-                        label="锁定整个价格档案（所有区段）"
-                        onChange={(next) => {
-                          setSegments(segments.map((seg) => ({ ...seg, locked: next })));
-                          setDirty(true);
-                        }}
-                        disabled={pending || (!canEditBilling && !selectedCurrent)}
+                        checked={ledgerLocked ?? false}
+                        label="锁定整个价格台账"
+                        onChange={setLockConfirm}
+                        disabled={editDisabled || !ledgerId || ledgerLocked === undefined}
                       />
                     </div>
+                    <FieldFailure error={lockError} />
                     {!canEditBilling && selectedCurrent && (
                       <p className="muted text-xs">
                         当前区段的历史部分不可改写。使用“从现在插入新价格”创建新区段，再编辑新区段。
@@ -599,23 +714,26 @@ export function PriceTimelineDrawer({
                   className="input rounded-xl"
                   value={reason}
                   maxLength={200}
+                  disabled={readOnly}
                   onChange={(event) => setReason(event.target.value)}
                 />
               </Field>
               <FieldFailure error={error} />
               {notice && <p className="text-xs text-[var(--success)]">{notice}</p>}
               <ActionGroup>
-                <Button
-                  className="rounded-xl"
-                  type="button"
-                  disabled={pending || !dirty || segments.length === 0}
-                  onClick={() => {
-                    if (historyMode) setHistoryConfirmOpen(true);
-                    else void save(false, false);
-                  }}
-                >
-                  {pending ? "保存中…" : "发布时间轴"}
-                </Button>
+                {!readOnly && (
+                  <Button
+                    className="rounded-xl"
+                    type="button"
+                    disabled={pending || !dirty || segments.length === 0}
+                    onClick={() => {
+                      if (historyMode) setHistoryConfirmOpen(true);
+                      else void save(false, false);
+                    }}
+                  >
+                    {pending ? "保存中…" : "发布时间轴"}
+                  </Button>
+                )}
                 <Button
                   variant="secondary"
                   onClick={() => {
@@ -626,7 +744,7 @@ export function PriceTimelineDrawer({
                 >
                   重新加载
                 </Button>
-                <RecalcModelButton modelId={modelId} disabled={pending || dirty} />
+                <RecalcModelButton modelId={modelId} disabled={editDisabled || dirty} />
               </ActionGroup>
             </div>
           </>
@@ -662,7 +780,7 @@ export function PriceTimelineDrawer({
           }
         }}
         title="改写历史价格？"
-        description={`${affectedRange} 保存后会改写已发生区段并强制重算该模型来自网关的完整历史费用；导入历史不参与本地重算。`}
+        description={`${affectedRange} 保存后会改写已发生区段并强制重算绑定模型来自网关的完整历史费用；导入历史不参与本地重算。`}
         pending={pending}
         error={errorMessage(error)}
         confirmLabel="确认改写历史"
@@ -681,6 +799,24 @@ export function PriceTimelineDrawer({
           setReloadConfirmOpen(false);
           void reloadTimeline();
         }}
+      />
+      <ConfirmDialog
+        open={lockConfirm !== null}
+        onOpenChange={(open) => {
+          if (open || lockPending) return;
+          setLockConfirm(null);
+          setLockError(undefined);
+        }}
+        title={lockConfirm ? "锁定整个价格台账？" : "解锁整个价格台账？"}
+        description={
+          lockConfirm
+            ? "锁定后自动价格同步会跳过该台账；修改时间轴或应用报价需要显式确认。历史价格与模型绑定不变。"
+            : "解锁后自动价格同步可以再次更新该台账的作用域。历史价格与模型绑定不变。"
+        }
+        pending={lockPending}
+        error={errorMessage(lockError)}
+        confirmLabel={lockConfirm ? "锁定台账" : "解锁台账"}
+        onConfirm={() => void applyLedgerLock()}
       />
     </>
   );

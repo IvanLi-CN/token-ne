@@ -1,5 +1,5 @@
 import type { Billing } from "../../lib/api";
-import { formatPrice, formatTime } from "../../lib/format";
+import { formatPrice } from "../../lib/format";
 
 export function BillingCell({ billing }: { billing: Billing | null | undefined }) {
   if (!billing) return <span className="muted">无价格</span>;
@@ -28,34 +28,6 @@ export function BillingCell({ billing }: { billing: Billing | null | undefined }
           {formatPrice(tier.input_usd_per_mtok)} / 出 {formatPrice(tier.output_usd_per_mtok)}
         </span>
       ))}
-    </div>
-  );
-}
-
-export function RevisionCell({
-  revisionId,
-  createdAt,
-  timelineVersion,
-}: {
-  revisionId: string | null;
-  createdAt: string | null;
-  timelineVersion?: number | null;
-}) {
-  if (!revisionId) {
-    const absent = timelineVersion === null;
-    return (
-      <div>
-        <span className="muted">{absent ? "生成时不存在" : "生成时处于未定价空洞"}</span>
-        <div className="muted text-xs">
-          {absent ? "应用前目标必须仍不存在" : "应用前目标仍须为空洞"}
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div>
-      <code className="text-xs break-all">{revisionId.slice(0, 8)}</code>
-      <div className="muted text-xs">{formatTime(createdAt)}</div>
     </div>
   );
 }
