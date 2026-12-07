@@ -12,12 +12,14 @@ import {
   useNavigation,
 } from "react-router";
 import { AccountMenu } from "../components/account-menu";
+import { BrandMark } from "../components/brand-mark";
 import { CommandPanel } from "../components/command-panel";
 import { Button, CloseButton, Spinner } from "../components/primitives";
 import { Tooltip } from "../components/tooltip";
 import { VersionBadge } from "../components/version-badge";
 import { type AdminUser, authApi } from "../lib/api";
 import { useAdaptiveState } from "./adaptive-state";
+import { PRODUCT_NAME } from "./brand";
 import { mainSections, pageTitleFor, systemChildActive, systemSections } from "./system-nav";
 import { useTheme } from "./theme";
 
@@ -48,7 +50,7 @@ export function AppShell() {
     visit(location.pathname);
   }, [location.pathname, visit]);
   useEffect(() => {
-    document.title = `${pageTitleFor(location.pathname)} · token-ne`;
+    document.title = `${pageTitleFor(location.pathname)} · ${PRODUCT_NAME}`;
     document.getElementById("page-title")?.focus();
   }, [location.pathname]);
   return (
@@ -79,7 +81,12 @@ export function AppShell() {
                 aria-describedby="mobile-navigation-description"
               >
                 <div className="drawer-heading">
-                  <Dialog.Title>token-ne</Dialog.Title>
+                  <div className="drawer-heading-title">
+                    <span className="brand-mark" aria-hidden="true">
+                      <BrandMark size={24} />
+                    </span>
+                    <Dialog.Title>导航</Dialog.Title>
+                  </div>
                   <Dialog.Close asChild>
                     <CloseButton label="关闭导航菜单" />
                   </Dialog.Close>
@@ -155,11 +162,10 @@ export function AppShell() {
               </Dialog.Content>
             </Dialog.Portal>
           </Dialog.Root>
-          <NavLink className="command-brand" to="/" aria-label="token-ne 总览">
+          <NavLink className="command-brand" to="/" aria-label="返回总览">
             <span className="brand-mark" aria-hidden="true">
-              t/n
+              <BrandMark />
             </span>
-            <span className="brand-name">token-ne</span>
           </NavLink>
           <nav className="command-nav" aria-label="主导航">
             {sections.map((section) => (
@@ -214,7 +220,7 @@ export function AppShell() {
         <Outlet />
       </main>
       <footer className="system-footer">
-        <span>token-ne · 控制面</span>
+        <span>控制面</span>
         <VersionBadge />
       </footer>
     </div>

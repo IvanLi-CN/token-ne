@@ -207,7 +207,7 @@ describe("application router", () => {
     const router = mount("/upstreams/new");
     await screen.findByRole("dialog", { name: "创建上游" });
     expect(router.state.location.pathname).toBe("/upstreams/new");
-    expect(document.title).toBe("Upstreams · token-ne");
+    expect(document.title).toBe("Upstreams · Token ne");
   });
   it("serves the upstream recycle bin at its deployed route", async () => {
     vi.stubGlobal(
@@ -229,7 +229,7 @@ describe("application router", () => {
     const router = mount("/upstreams/trash");
     expect(await screen.findByText("回收站为空")).toBeTruthy();
     expect(router.state.location.pathname).toBe("/upstreams/trash");
-    expect(document.title).toBe("上游回收站 · token-ne");
+    expect(document.title).toBe("上游回收站 · Token ne");
   });
   it("renders the system settings subpage inside the system layout", async () => {
     vi.stubGlobal(
@@ -243,7 +243,7 @@ describe("application router", () => {
     const router = mount("/system/settings");
     await screen.findByRole("heading", { name: "系统" });
     expect(router.state.location.pathname).toBe("/system/settings");
-    expect(document.title).toBe("设置 · token-ne");
+    expect(document.title).toBe("设置 · Token ne");
     expect(screen.getByRole("link", { name: "系统" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "设置" }).getAttribute("aria-current")).toBe("page");
     const tree = screen.getByRole("navigation", { name: "系统子导航" });
@@ -479,7 +479,7 @@ describe("shared boundaries", () => {
     const trigger = screen.getByRole("button", { name: "打开导航菜单" });
     fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    const drawer = screen.getByRole("dialog", { name: "token-ne" });
+    const drawer = screen.getByRole("dialog", { name: "导航" });
     expect(drawer.id).toBe(trigger.getAttribute("aria-controls"));
     fireEvent.click(within(drawer).getByRole("link", { name: "模型" }));
     await screen.findByRole("heading", { name: "模型" });
@@ -506,7 +506,7 @@ describe("shared boundaries", () => {
       value: scrollIntoView,
     });
     fireEvent.click(screen.getByRole("button", { name: "打开导航菜单" }));
-    const drawer = screen.getByRole("dialog", { name: "token-ne" });
+    const drawer = screen.getByRole("dialog", { name: "导航" });
     expect(within(drawer).getByRole("link", { name: "系统" })).toBeTruthy();
     expect(within(drawer).getByRole("link", { name: "Cores" }).getAttribute("aria-current")).toBe(
       "page",
@@ -532,7 +532,7 @@ describe("shared boundaries", () => {
       expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "打开导航菜单" }));
-    const settingsDrawer = screen.getByRole("dialog", { name: "token-ne" });
+    const settingsDrawer = screen.getByRole("dialog", { name: "导航" });
     fireEvent.click(within(settingsDrawer).getByRole("link", { name: "设置" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/system/settings"));
   });

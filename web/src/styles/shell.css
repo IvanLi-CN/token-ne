@@ -48,20 +48,12 @@
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  height: 40px;
-  width: 40px;
-  border: 1px solid color-mix(in srgb, var(--primary) 25%, var(--border));
-  border-radius: 12px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-weight: 700;
-  font-size: 17px;
-  letter-spacing: -0.1em;
 }
-.brand-name {
-  font-size: 20px;
-  font-weight: 650;
-  letter-spacing: -0.035em;
+.brand-mark-svg .mark-main {
+  fill: var(--primary);
+}
+.brand-mark-svg .mark-accent {
+  fill: var(--accent);
 }
 .command-nav,
 .segmented-control {
