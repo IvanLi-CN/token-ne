@@ -24,12 +24,6 @@
   background: color-mix(in srgb, var(--fill) 86%, #000000);
   color: var(--on-fill);
 }
-.brand-mark {
-  background: var(--fill);
-  border-color: transparent;
-  color: var(--on-fill);
-  border-radius: 14px;
-}
 .surface-card {
   border-color: transparent;
   box-shadow: 0 14px 36px color-mix(in srgb, var(--primary) 9%, transparent);

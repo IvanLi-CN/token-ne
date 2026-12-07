@@ -29,7 +29,7 @@ const entrySwap = (entry: string, title: string, robots: string) => ({
     handler(html: string, ctx: { path: string }) {
       const swapped = html
         .replace(entryMarker, entry)
-        .replace("<title>token-ne</title>", `<title>${title}</title>`)
+        .replace("<title>Token ne</title>", `<title>${title}</title>`)
         .replace("__robots__", robots);
       // `index.html` is the only document whose swap the build depends on; the
       // visual-test fixtures go through here too and own their own entry.
@@ -56,7 +56,7 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       entrySwap(
         demo ? "/src/demo/entry.tsx" : "/src/main.tsx",
-        demo ? "token-ne demo" : "token-ne",
+        demo ? "Token ne demo" : "Token ne",
         demo ? "noindex" : "index, follow",
       ),
       // The demo is the only build that gets routed documents: production is

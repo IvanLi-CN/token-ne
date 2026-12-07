@@ -1007,7 +1007,7 @@ paths:
       tags: [upstreams]
       summary: 更新上游并原子替换模型能力集合
       operationId: updateUpstream
-      description: 必须携带 capabilities_revision；缺失返回 422，过期返回 409。
+      description: 必须携带 capabilities_revision 与 image_max_attempts；缺失返回 422，capabilities_revision 过期返回 409。
       security:
         - cookieAuth: []
       requestBody:
@@ -6825,6 +6825,12 @@ components:
           type: integer
           minimum: 100
           maximum: 3600000
+        image_max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 1
+          description: 该上游允许图像端点对同一候选发起的最大上游尝试次数，含首次；1 表示不重试。创建时省略按 1；更新时必须显式给出该字段，省略或为 null 返回 422（不会保留旧值，与 `api_key` 不同）。写入大于 1 的值需要所有服务中 core 声明 `image_attempt_budget`，否则管理 API 返回 409 core_feature_unavailable。
         egress_proxy_id:
           type: [string, "null"]
           format: uuid
@@ -6925,6 +6931,12 @@ components:
           type: integer
           minimum: 100
           maximum: 3600000
+        image_max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 1
+          description: 该上游允许图像端点对同一候选发起的最大上游尝试次数，含首次；1 表示不重试。创建时省略按 1；更新时必须显式给出该字段，省略或为 null 返回 422（不会保留旧值，与 `api_key` 不同）。写入大于 1 的值需要所有服务中 core 声明 `image_attempt_budget`，否则返回 409 core_feature_unavailable。
         egress_proxy_id:
           type: [string, "null"]
           format: uuid
@@ -6945,7 +6957,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/UpstreamInput"
         - type: object
-          required: [capabilities_revision]
+          required: [capabilities_revision, image_max_attempts]
           properties:
             capabilities_revision:
               type: integer
