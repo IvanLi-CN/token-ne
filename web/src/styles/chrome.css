@@ -8,22 +8,27 @@
   min-width: 0;
 }
 .page-title-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
-/* The back control hangs in the left gutter so the title stays on the content
-   edge; below the gutter width it falls back into the row. */
+/* The back control hangs in the gutter: pinned to the content edge and offset
+   back by its own width, so it never shifts the title. Tall and narrow, close
+   to the title. Below the gutter width it falls back into the row. */
 .page-back {
-  flex: none;
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-left: -44px;
-  border-radius: 999px;
+  width: 24px;
+  height: 44px;
+  margin-right: 4px;
+  border-radius: 8px;
   color: var(--muted);
   text-decoration: none;
 }
@@ -36,7 +41,9 @@
 }
 @media (max-width: 720px) {
   .page-back {
-    margin-left: 0;
+    position: static;
+    transform: none;
+    margin-right: 6px;
   }
 }
 .page-eyebrow {

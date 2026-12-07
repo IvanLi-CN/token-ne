@@ -14,7 +14,7 @@ export function BackToConversations() {
       aria-label="返回会话列表"
       title="返回会话列表"
     >
-      <ChevronLeft size={20} strokeWidth={1.75} aria-hidden="true" />
+      <ChevronLeft size={20} strokeWidth={2.5} aria-hidden="true" />
     </Link>
   );
 }
