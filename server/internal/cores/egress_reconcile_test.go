@@ -568,8 +568,11 @@ func TestMixedFleetGetsTheShapeEachCoreDeclares(t *testing.T) {
 		v2Instance, declared, v2Version, "c2-"+suffix, "core2-"+suffix, "core2-"+suffix+":8080"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Pool.Exec(ctx, `with r as (insert into price_revisions(id,model_id,scope,source,locked) values(gen_random_uuid(),$1,'global','manual',false) returning id)
-insert into models(model_id,enabled,billing_revision_id) select $1,true,id from r`, modelID); err != nil {
+	if _, err = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'-infinity'::timestamptz from l),
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l)
+insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
+select $1,true,r.id,l.id,'-infinity'::timestamptz from r,l`, modelID); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -578,9 +581,13 @@ insert into models(model_id,enabled,billing_revision_id) select $1,true,id from 
 		for _, step := range []string{
 			"delete from core_instances where id in ('" + v1Instance + "','" + v2Instance + "')",
 			"delete from core_versions where id in ('" + v1Version + "','" + v2Version + "')",
+			"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
+			"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
+			"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
 			"delete from models where model_id='" + modelID + "'",
 			// The model points at this revision; it can only go once the model is gone.
-			"delete from price_revisions where model_id='" + modelID + "'",
+			"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
+			"with b as (delete from model_price_ledger_bindings where model_id='" + modelID + "' returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)",
 		} {
 			if _, execErr := s.Pool.Exec(cleanupCtx, step); execErr != nil {
 				t.Logf("cleanup %q: %v", step, execErr)

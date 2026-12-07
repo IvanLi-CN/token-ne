@@ -666,8 +666,9 @@ func appendTimelineRevision(ctx context.Context, tx pgx.Tx, modelID string, upst
 func ensureTimelineForNewModel(ctx context.Context, tx pgx.Tx, modelID string, revisionID string, from time.Time, billing Billing, locked bool) (string, error) {
 	var timelineID string
 	var current int64
-	err := tx.QueryRow(ctx, `select id::text,current_version from price_timelines
-where model_id=$1 and upstream_id is null for update`, modelID).Scan(&timelineID, &current)
+	err := tx.QueryRow(ctx, `select t.id::text,t.current_version from price_timelines t
+join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null
+where t.upstream_id is null for update of t`, modelID).Scan(&timelineID, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ensureTimeline(ctx, tx, modelID, nil, revisionID, from)
 	}

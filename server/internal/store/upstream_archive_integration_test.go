@@ -69,11 +69,12 @@ func TestUpstreamArchiveLifecycleIntegration(t *testing.T) {
 			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
 			{"delete from model_route_rules where id=any($1::uuid[])", []any{[]string{routeID, blockRouteID}}},
 			{"delete from model_prices where model_id=$1", []any{modelID}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timelines where model_id=$1", []any{modelID}},
+			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", []any{modelID}},
+			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", []any{modelID}},
+			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
-			{"delete from price_revisions where model_id=$1", []any{modelID}},
+			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", []any{modelID}},
+			{"with b as (delete from model_price_ledger_bindings where model_id=$1 returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{modelID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 			{"delete from egress_proxies where id=$1", []any{egressID}},
 			{"delete from core_instances where id=$1", []any{instance}},
@@ -121,9 +122,10 @@ values($1,$2,now(),$3,$4,$5,$6,'/v1/chat/completions',$7,false,'success')`,
 values($1,$2,'exact',$3,null,0,true)`, routeID, "arc-global-"+suffix, modelID)
 	mustExec(`insert into model_route_rules(id,pattern,match_type,target_model_id,upstream_id,position,enabled)
 values($1,$2,'exact',$3,$4,0,true)`, blockRouteID, "arc-block-"+suffix, modelID, upstreamID)
-	mustExec(`insert into price_timelines(id,model_id,upstream_id,scope,current_version) values($1,$2,$3,'upstream',1)`, timelineID, modelID, upstreamID)
-	mustExec(`with r as (insert into price_revisions(id,model_id,upstream_id,scope,source,locked)
-  values(gen_random_uuid(),$1,$2,'upstream','manual',false) returning id)
+	mustExec(`insert into price_timelines(id,ledger_id,upstream_id,scope,current_version)
+select $1,b.ledger_id,$3,'upstream',1 from model_price_ledger_bindings b where b.model_id=$2 and b.released_at is null`, timelineID, modelID, upstreamID)
+	mustExec(`with r as (insert into price_revisions(id,ledger_id,upstream_id,scope,source,locked)
+  select gen_random_uuid(),b.ledger_id,$2,'upstream','manual',false from model_price_ledger_bindings b where b.model_id=$1 and b.released_at is null returning id)
 insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_random_uuid(),$1,$2,id from r`, modelID, upstreamID)
 	mustExec(`insert into price_source_sync_marks(source_id,source_model_id,model_id) values($1,$2,$3)`, "arc-src-"+suffix, "arc-sm-"+suffix, modelID)
 
@@ -346,7 +348,7 @@ insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_r
 		t.Fatalf("history after purge = usage:%d marks:%d timeline:%d, want 1 each", usageCount, marksCount, timelineCount)
 	}
 	var revisions int
-	if err := s.Pool.QueryRow(ctx, "select count(*) from price_revisions where model_id=$1", modelID).Scan(&revisions); err != nil {
+	if err := s.Pool.QueryRow(ctx, "select count(*) from price_revisions r join model_price_ledger_bindings b on b.ledger_id=r.ledger_id where b.model_id=$1", modelID).Scan(&revisions); err != nil {
 		t.Fatal(err)
 	}
 	if revisions < 2 {

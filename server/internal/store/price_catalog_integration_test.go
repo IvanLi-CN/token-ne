@@ -69,8 +69,12 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
 		for _, id := range cleanupModels {
-			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id=$1", id)
+			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", id)
+			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", id)
+			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", id)
 			_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", id)
+			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", id)
+			_, _ = s.Pool.Exec(cleanupCtx, "with b as (delete from model_price_ledger_bindings where model_id=$1 returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", id)
 		}
 	})
 	audit := Audit{Actor: "tester", Action: "price.source.install", Payload: []byte(`{}`)}
@@ -125,11 +129,23 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 		if _, err := s.Pool.Exec(cleanupCtx, "delete from model_route_rules where pattern=$1", freeTarget); err != nil {
 			t.Logf("cleanup route rule %q: %v", freeTarget, err)
 		}
-		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id=$1", freeTarget); err != nil {
+		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", freeTarget); err != nil {
+			t.Logf("cleanup installed timeline segments %q: %v", freeTarget, err)
+		}
+		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", freeTarget); err != nil {
+			t.Logf("cleanup installed timeline versions %q: %v", freeTarget, err)
+		}
+		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", freeTarget); err != nil {
 			t.Logf("cleanup installed timeline %q: %v", freeTarget, err)
 		}
 		if _, err := s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", freeTarget); err != nil {
 			t.Logf("cleanup installed model %q: %v", freeTarget, err)
+		}
+		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", freeTarget); err != nil {
+			t.Logf("cleanup installed revisions %q: %v", freeTarget, err)
+		}
+		if _, err := s.Pool.Exec(cleanupCtx, "with b as (delete from model_price_ledger_bindings where model_id=$1 returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", freeTarget); err != nil {
+			t.Logf("cleanup installed ledger %q: %v", freeTarget, err)
 		}
 	})
 	installed, e := s.InstallPriceSourceModels(ctx, "builtin", []string{free}, audit)

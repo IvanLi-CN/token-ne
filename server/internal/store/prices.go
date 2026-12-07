@@ -179,6 +179,40 @@ func mergeOptionalBilling(current Billing, incoming Billing) Billing {
 }
 func boolean(p *bool) bool { return p != nil && *p }
 
+// billingIsEmpty reports whether a caller supplied no price dimension at all.
+func billingIsEmpty(b Billing) bool {
+	for _, v := range []*float64{b.Input, b.Cached, b.CacheWrite, b.AudioIn, b.AudioOut,
+		b.Reasoning, b.Output, b.ImageIn, b.CachedImageIn, b.ImageOut} {
+		if v != nil {
+			return false
+		}
+	}
+	return len(b.Tiers) == 0
+}
+
+// ledgerForModelCreate resolves the ledger a new model incarnation belongs to.
+// Re-creating a deleted model reuses the retained ledger recorded by its newest
+// binding, so historical events keep resolving there; only a model whose
+// ledger was purged or archived gets a fresh, model-named ledger.
+func ledgerForModelCreate(ctx context.Context, tx pgx.Tx, modelID string) (string, error) {
+	var id string
+	err := tx.QueryRow(ctx, `select l.id::text
+from price_ledgers l join model_price_ledger_bindings b on b.ledger_id=l.id
+where b.model_id=$1 and l.archived_at is null
+order by b.effective_at desc limit 1`, modelID).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", normalize(err)
+	}
+	id = uuid.NewString()
+	if _, err := tx.Exec(ctx, `insert into price_ledgers(id,name) values($1,$2)`, id, modelID); err != nil {
+		return "", normalize(err)
+	}
+	return id, nil
+}
+
 // createModelRow inserts a new model or revives an archived one with the same
 // model_id. The archived row keeps its created_at and every historical price
 // fact; the new incarnation gets an explicit revision and a new open timeline
@@ -193,9 +227,33 @@ func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, so
 	if err == nil && archivedAt == nil {
 		return "", ErrConflict
 	}
-	revision, err := AppendGlobalRevision(ctx, tx, m.ID, billing, source, sourceID, locked)
+	ledger, err := ledgerForModelCreate(ctx, tx, m.ID)
 	if err != nil {
 		return "", err
+	}
+	if _, err := ensureLedgerTimeline(ctx, tx, ledger); err != nil {
+		return "", err
+	}
+	// A revived model still carries the open binding of its archived
+	// incarnation; close it at the creation instant before opening the new one.
+	if _, err := tx.Exec(ctx, `update model_price_ledger_bindings set released_at=$2
+where model_id=$1 and released_at is null`, m.ID, from); err != nil {
+		return "", normalize(err)
+	}
+	if _, err := tx.Exec(ctx, `insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at)
+values($1,$2,$3,$4)`, uuid.NewString(), m.ID, ledger, from); err != nil {
+		return "", normalize(err)
+	}
+	// A zero billing object means the caller did not supply a price at all
+	// (upstream preset, inline ledger create). REQ-PLB-001 requires an explicit
+	// unpriced gap there, not a revision whose every rate is unknown.
+	var revision *string
+	if !billingIsEmpty(billing) {
+		id, err := AppendGlobalRevision(ctx, tx, m.ID, billing, source, sourceID, locked)
+		if err != nil {
+			return "", err
+		}
+		revision = &id
 	}
 	r := roundedBilling(billing)
 	if archivedAt != nil {
@@ -203,22 +261,26 @@ func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, so
 update models set enabled=$2,kind=$3,shutdown_date=$4::text::date,
  input_usd_per_mtok=$5,cached_input_usd_per_mtok=$6,output_usd_per_mtok=$7,
  billing_revision_id=$8,billing_revision_scope='global',
+ price_ledger_id=$9,price_ledger_bound_at=$10,
  archived_at=null,archived_by=null,archive_reason=null,updated_at=now()
 where model_id=$1`,
-			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision)
+			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision, ledger, from)
 	} else {
 		_, err = tx.Exec(ctx, `
-insert into models(model_id,enabled,kind,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope)
-values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global')`,
-			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision)
+insert into models(model_id,enabled,kind,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope,price_ledger_id,price_ledger_bound_at)
+values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global',$9,$10)`,
+			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision, ledger, from)
 	}
 	if err != nil {
 		return "", normalize(err)
 	}
-	if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, revision, from, billing, locked); err != nil {
+	if revision == nil {
+		return "", nil
+	}
+	if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, *revision, from, billing, locked); err != nil {
 		return "", err
 	}
-	return revision, nil
+	return *revision, nil
 }
 
 // saveModel runs inside SaveModel's audit transaction. A create appends the

@@ -77,8 +77,12 @@ func (e *catalogHTTPEnv) cleanup(t *testing.T) {
 			{"delete from model_route_rules where pattern = any($1::text[])", []any{e.patterns}},
 			{"delete from model_prices where model_id = any($1::text[])", []any{e.models}},
 			{"delete from upstreams where id = any($1::text[]::uuid[])", []any{e.upstream}},
+			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id = any($1::text[]))", []any{e.models}},
+			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id = any($1::text[]))", []any{e.models}},
+			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id = any($1::text[]))", []any{e.models}},
 			{"delete from models where model_id = any($1::text[])", []any{e.models}},
-			{"delete from price_revisions where model_id = any($1::text[])", []any{e.models}},
+			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id = any($1::text[]))", []any{e.models}},
+			{"with b as (delete from model_price_ledger_bindings where model_id = any($1::text[]) returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{e.models}},
 		} {
 			if _, err := e.store.Pool.Exec(cleanupCtx, step.sql, step.args...); err != nil {
 				t.Logf("cleanup %q: %v", step.sql, err)

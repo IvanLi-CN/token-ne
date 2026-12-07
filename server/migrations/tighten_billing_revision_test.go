@@ -59,7 +59,7 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 				Scan(&revisionID, &scope, &source, &locked, &upstreamNull, &input, &cached, &output); err != nil {
 				t.Fatalf("model %s backfilled revision: %v", want.model, err)
 			}
-			if err := db.QueryRowContext(ctx, "select count(*) from price_revisions where model_id=$1", want.model).Scan(&count); err != nil {
+			if err := db.QueryRowContext(ctx, "select count(*) from price_revisions r join models m on m.billing_revision_id = r.id where m.model_id=$1", want.model).Scan(&count); err != nil {
 				t.Fatal(err)
 			}
 			if revisionID == "" || count != 1 || scope != "global" || source != "manual" || locked || !upstreamNull {
@@ -81,7 +81,7 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 			t.Fatalf("down migration must drop NOT NULL, is_nullable=%s", nullable)
 		}
 		var count int
-		if err := db.QueryRowContext(ctx, "select count(*) from price_revisions where model_id=$1", modelA).Scan(&count); err != nil {
+		if err := db.QueryRowContext(ctx, "select count(*) from price_revisions r join models m on m.billing_revision_id = r.id where m.model_id=$1", modelA).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
 		if count != 1 {
@@ -164,8 +164,10 @@ func TestLegacyWriterAfterTighten(t *testing.T) {
 	db, cleanup := scratchDatabase(t, ctx, base)
 	defer cleanup()
 	provider := migrationProvider(t, db)
-	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
+	// 00046 drops the fill trigger, so the legacy-writer contract is checked at
+	// the migration that introduced it rather than against the latest schema.
+	if _, err := provider.UpTo(ctx, 7); err != nil {
+		t.Fatalf("migrate to 00007: %v", err)
 	}
 
 	modelID := "p7-late-" + uuid.NewString()[:8]

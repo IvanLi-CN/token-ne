@@ -36,10 +36,13 @@ func TestDeleteReportsReferencesIntegration(t *testing.T) {
 		for _, statement := range []string{
 			"delete from model_route_rules where id='" + routeID + "'",
 			"delete from model_prices where model_id='" + modelID + "'",
-			"delete from price_timelines where model_id='" + modelID + "'",
+			"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
+			"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
+			"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
 			"delete from upstream_models where model_id='" + modelID + "'",
 			"delete from models where model_id='" + modelID + "'",
-			"delete from price_revisions where model_id='" + modelID + "'",
+			"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
+			"with b as (delete from model_price_ledger_bindings where model_id='" + modelID + "' returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)",
 			"delete from upstreams where id in ('" + upstreamA + "','" + upstreamB + "')",
 		} {
 			_, _ = s.Pool.Exec(ctx, statement)
@@ -58,8 +61,11 @@ func TestDeleteReportsReferencesIntegration(t *testing.T) {
 			t.Fatalf("insert upstream: %v", e)
 		}
 	}
-	if _, e = s.Pool.Exec(ctx, `with r as (insert into price_revisions(id,model_id,scope,source,locked) values(gen_random_uuid(),$1,'global','manual',false) returning id)
-insert into models(model_id,enabled,billing_revision_id) select $1,true,id from r`, modelID); e != nil {
+	if _, e = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'-infinity'::timestamptz from l),
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l)
+insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
+select $1,true,r.id,l.id,'-infinity'::timestamptz from r,l`, modelID); e != nil {
 		t.Fatalf("insert model: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,$2,$2,true)", upstreamA, modelID); e != nil {
@@ -68,7 +74,8 @@ insert into models(model_id,enabled,billing_revision_id) select $1,true,id from 
 	if _, e = s.Pool.Exec(ctx, "insert into model_route_rules(id,pattern,match_type,target_model_id,upstream_id,position,enabled) values($1,$2,'exact',$3,$4,10,true)", routeID, "alias-"+suffix, modelID, upstreamB); e != nil {
 		t.Fatalf("insert route: %v", e)
 	}
-	if _, e = s.Pool.Exec(ctx, `with r as (insert into price_revisions(id,model_id,upstream_id,scope,source,locked) values(gen_random_uuid(),$1,$2,'upstream','manual',false) returning id)
+	if _, e = s.Pool.Exec(ctx, `with r as (insert into price_revisions(id,ledger_id,upstream_id,scope,source,locked)
+select gen_random_uuid(),b.ledger_id,$2,'upstream','manual',false from model_price_ledger_bindings b where b.model_id=$1 and b.released_at is null returning id)
 insert into model_prices(id,model_id,upstream_id,price_revision_id) select gen_random_uuid(),$1,$2,id from r`, modelID, upstreamB); e != nil {
 		t.Fatalf("insert price override: %v", e)
 	}
@@ -143,15 +150,21 @@ func TestModelCreateIgnoresRoutePatternsIntegration(t *testing.T) {
 		// also leaks a row into every later run on a shared test database.
 		for _, step := range []string{
 			"delete from model_route_rules where id='" + routeID + "'",
-			"delete from price_timelines where model_id in ('" + target + "','" + alias + "')",
+			"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id in ('" + target + "','" + alias + "'))",
+			"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id in ('" + target + "','" + alias + "'))",
+			"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "'))",
 			"delete from models where model_id in ('" + target + "','" + alias + "')",
-			"delete from price_revisions where model_id in ('" + target + "','" + alias + "')",
+			"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "'))",
+			"with b as (delete from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "') returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)",
 		} {
 			_, _ = s.Pool.Exec(cleanupCtx, step)
 		}
 	})
-	if _, e = s.Pool.Exec(ctx, `with r as (insert into price_revisions(id,model_id,scope,source,locked) values(gen_random_uuid(),$1,'global','manual',false) returning id)
-insert into models(model_id,enabled,billing_revision_id) select $1,true,id from r`, target); e != nil {
+	if _, e = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'-infinity'::timestamptz from l),
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l)
+insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
+select $1,true,r.id,l.id,'-infinity'::timestamptz from r,l`, target); e != nil {
 		t.Fatalf("insert target model: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, "insert into model_route_rules(id,pattern,match_type,target_model_id,position,enabled) values($1,$2,'glob',$3,0,true)", routeID, alias, target); e != nil {

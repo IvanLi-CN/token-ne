@@ -80,12 +80,13 @@ func TestModelArchiveRestorePurgeIntegration(t *testing.T) {
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
 			{"delete from model_route_rules where id=$1", []any{routeID}},
 			{"delete from model_prices where model_id=$1", []any{modelID}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timelines where model_id=$1", []any{modelID}},
+			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", []any{modelID}},
+			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", []any{modelID}},
+			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", []any{modelID}},
 			{"delete from upstream_models where model_id=$1", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
-			{"delete from price_revisions where model_id=$1", []any{modelID}},
+			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", []any{modelID}},
+			{"with b as (delete from model_price_ledger_bindings where model_id=$1 returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{modelID}},
 			{"delete from price_source_sync_marks where model_id=$1", []any{modelID}},
 			{"delete from downstream_api_keys where id=$1", []any{keyID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
@@ -154,7 +155,7 @@ values($1,$2,now(),'archive-test','archive-test',$3,$4,'/v1/chat/completions',$5
 		"select count(*) from upstream_models where model_id=$1",
 		"select count(*) from model_route_rules where target_model_id=$1",
 		"select count(*) from model_prices where model_id=$1",
-		"select count(*) from price_timelines where model_id=$1",
+		"select count(*) from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1",
 		"select count(*) from conversation_affinity_bindings where resolved_model_id=$1",
 	} {
 		var count int
@@ -228,8 +229,8 @@ values($1,$2,now(),'archive-test','archive-test',$3,$4,'/v1/chat/completions',$5
 		t.Fatalf("purged model read = %v, want not found", err)
 	}
 	for _, query := range []string{
-		"select count(*) from price_revisions where model_id=$1",
-		"select count(*) from price_timelines where model_id=$1",
+		"select count(*) from price_revisions r join model_price_ledger_bindings b on b.ledger_id=r.ledger_id where b.model_id=$1",
+		"select count(*) from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1",
 	} {
 		var count int
 		if err := s.Pool.QueryRow(ctx, query, modelID).Scan(&count); err != nil {
@@ -280,11 +281,12 @@ func TestModelRecreateRevivesArchivedRowIntegration(t *testing.T) {
 		defer done()
 		for _, statement := range []string{
 			"delete from audit_events where target_id='" + modelID + "'",
-			"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id='" + modelID + "')",
-			"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id='" + modelID + "')",
-			"delete from price_timelines where model_id='" + modelID + "'",
+			"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
+			"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
+			"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
 			"delete from models where model_id='" + modelID + "'",
-			"delete from price_revisions where model_id='" + modelID + "'",
+			"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
+			"with b as (delete from model_price_ledger_bindings where model_id='" + modelID + "' returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)",
 		} {
 			if _, err := s.Pool.Exec(cleanup, statement); err != nil {
 				t.Logf("cleanup %q: %v", statement, err)
@@ -315,10 +317,10 @@ func TestModelRecreateRevivesArchivedRowIntegration(t *testing.T) {
 		t.Fatalf("revived current price = %+v, want submitted billing", revived.CurrentPrice)
 	}
 	var revisions, segments int
-	if err := s.Pool.QueryRow(ctx, "select count(*) from price_revisions where model_id=$1", modelID).Scan(&revisions); err != nil {
+	if err := s.Pool.QueryRow(ctx, "select count(*) from price_revisions r join model_price_ledger_bindings b on b.ledger_id=r.ledger_id where b.model_id=$1", modelID).Scan(&revisions); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Pool.QueryRow(ctx, "select count(*) from price_timeline_segments s join price_timelines t on t.id=s.timeline_id where t.model_id=$1", modelID).Scan(&segments); err != nil {
+	if err := s.Pool.QueryRow(ctx, "select count(*) from price_timeline_segments s join price_timelines t on t.id=s.timeline_id join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1", modelID).Scan(&segments); err != nil {
 		t.Fatal(err)
 	}
 	if revisions < 2 || segments < 2 {
@@ -351,11 +353,12 @@ func TestKeyArchiveRestorePurgeIntegration(t *testing.T) {
 			{"delete from conversation_affinity_fallbacks where downstream_key_id=$1", []any{keyID}},
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
 			{"delete from downstream_api_keys where id=$1", []any{keyID}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timelines where model_id=$1", []any{modelID}},
+			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", []any{modelID}},
+			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", []any{modelID}},
+			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
-			{"delete from price_revisions where model_id=$1", []any{modelID}},
+			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", []any{modelID}},
+			{"with b as (delete from model_price_ledger_bindings where model_id=$1 returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{modelID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 		} {
 			if _, err := s.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
@@ -489,11 +492,12 @@ func TestUsageIngestExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
 		}{
 			{"delete from usage_events where event_id=any($1::text[]::uuid[])", []any{events}},
 			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel, activeKey, archivedKey}}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
 			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"with b as (delete from model_price_ledger_bindings where model_id=any($1::text[]) returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{[]string{activeModel, archivedModel}}},
 			{"delete from downstream_api_keys where id=any($1::text[]::uuid[])", []any{[]string{activeKey, archivedKey}}},
 			{"delete from core_instances where id=$1", []any{instance}},
 			{"delete from core_versions where id=$1", []any{versionID}},
@@ -577,11 +581,12 @@ func TestLiveRoutingCandidatesExcludeArchivedModelsIntegration(t *testing.T) {
 		}{
 			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
 			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
+			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
+			{"with b as (delete from model_price_ledger_bindings where model_id=any($1::text[]) returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{[]string{activeModel, archivedModel}}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 		} {
 			if _, err := s.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
@@ -634,11 +639,12 @@ func TestAffinityExcludesArchivedModelIntegration(t *testing.T) {
 			{"delete from conversation_affinity_fallbacks where downstream_key_id=$1", []any{keyID}},
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
 			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{modelID}}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timelines where model_id=$1", []any{modelID}},
+			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", []any{modelID}},
+			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1)", []any{modelID}},
+			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
-			{"delete from price_revisions where model_id=$1", []any{modelID}},
+			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", []any{modelID}},
+			{"with b as (delete from model_price_ledger_bindings where model_id=$1 returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{modelID}},
 			{"delete from downstream_api_keys where id=$1", []any{keyID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 		} {

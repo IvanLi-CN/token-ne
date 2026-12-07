@@ -56,7 +56,18 @@ where schemaname='public' and tablename=$1 and indexname=$2`, index.table, index
 	}
 
 	modelID := "archive-model-" + uuid.NewString()[:8]
-	if _, err := db.ExecContext(ctx, `insert into models(model_id,enabled) values($1,true)`, modelID); err != nil {
+	ledgerID := uuid.NewString()
+	if _, err := db.ExecContext(ctx, `insert into price_ledgers(id,name) values($1,$2)`, ledgerID, modelID); err != nil {
+		t.Fatalf("insert ledger: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at)
+values(gen_random_uuid(),$1,$2,'-infinity'::timestamptz)`, modelID, ledgerID); err != nil {
+		t.Fatalf("insert ledger binding: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+insert into models(model_id,enabled,price_ledger_id,price_ledger_bound_at)
+values($1,true,$2,'-infinity'::timestamptz)`, modelID, ledgerID); err != nil {
 		t.Fatalf("insert model: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
@@ -97,7 +108,9 @@ where id=$1`, keyID); err != nil {
 			t.Fatalf("%s: constraint = %s, want %s", label, pgErr.ConstraintName, constraint)
 		}
 	}
-	_, err := db.ExecContext(ctx, `insert into models(model_id,enabled) values($1,true)`, modelID)
+	_, err := db.ExecContext(ctx, `
+insert into models(model_id,enabled,price_ledger_id,price_ledger_bound_at)
+values($1,true,$2,'-infinity'::timestamptz)`, modelID, ledgerID)
 	requireUnique("archived model ID stays reserved", err, "models_pkey")
 
 	_, err = db.ExecContext(ctx, `insert into downstream_api_keys(id,name,key_prefix,key_sha256) values($1,'other','tn-', $2)`, uuid.NewString(), hash)
