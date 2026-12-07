@@ -6,74 +6,121 @@ import type {
 } from "../../features/live/contract";
 import type { DemoState } from "./state";
 
+export interface DemoAffinityBinding {
+  model: string;
+  source: "exact" | "manual_seed";
+  generation: number;
+}
+
+export interface DemoAffinityPlan {
+  /** Seed of the conversation's shape: the trailing number of its cache key. */
+  suffix: number;
+  /** Enabled upstream the buckets point at; absent when nothing can bind. */
+  target?: DemoState["upstreams"][number];
+  fallback?: DemoState["upstreams"][number];
+  bindings: DemoAffinityBinding[];
+  /** 0 is "no epoch row": the conversation has nothing bound yet. */
+  epoch: number;
+}
+
 /**
- * the card and the affinity drawer must agree, so both derive the same
- * deterministic shape from the conversation's trailing number; the switch comes
- * from the newest record's affinity source, the way the hub derives it from
- * terminal events.
+ * Deterministic affinity shape of one demo conversation. It is shared by the
+ * working-set card and the affinity detail API so they cannot disagree about
+ * which model a bucket names, which upstream owns it, or whether the
+ * conversation has an epoch row at all (REQ-LIVE-010/027).
+ */
+export function demoAffinityPlan(state: DemoState, promptCacheKey: string): DemoAffinityPlan {
+  const upstreams = state.upstreams.filter((upstream) => upstream.enabled);
+  const catalogue = state.models.filter((model) => model.enabled).map((model) => model.model_id);
+  const suffix = Number(promptCacheKey.match(/(\d+)$/)?.[1] ?? promptCacheKey.length);
+  const variant = ((suffix % 4) + 4) % 4;
+  if (upstreams.length === 0 || catalogue.length === 0) return { suffix, bindings: [], epoch: 0 };
+  // Rotate the upstream on a different phase than the variant, which follows
+  // `suffix % 4`: a parity-based pick left one upstream with only the variants
+  // that bind a single model, so its detail page read as empty.
+  const target = upstreams[(Math.max(suffix, 1) + Math.floor(suffix / 4)) % upstreams.length];
+  // A conversation with no epoch row reads as epoch 0 with no fallback and no
+  // bindings rather than as a missing resource.
+  if (variant === 3) return { suffix, target, bindings: [], epoch: 0 };
+  const manual = (model: string, index: number): DemoAffinityBinding => ({
+    model,
+    source: "manual_seed",
+    generation: 2 + index,
+  });
+  const epoch = 3 + (suffix % 5);
+  if (variant === 0)
+    return { suffix, target, fallback: target, bindings: [manual(catalogue[0], 0)], epoch };
+  if (variant === 1)
+    return {
+      suffix,
+      target,
+      bindings: [
+        { model: catalogue[Math.min(1, catalogue.length - 1)], source: "exact", generation: 1 },
+      ],
+      epoch,
+    };
+  return {
+    suffix,
+    target,
+    fallback: target,
+    bindings: catalogue.slice(0, 2).map(manual),
+    epoch,
+  };
+}
+
+/**
+ * The card's per-model summary of the same plan. The newest terminal event per
+ * model only contributes an affinity switch: the binding decides the target,
+ * and fallback/manual_seed are hard constraints (REQ-AFF-017).
  */
 export function demoConversationAffinity(
   rows: LiveRecord[],
   state: DemoState,
 ): ConversationAffinity[] {
   const prompt = rows[0]?.prompt_cache_key ?? "";
-  const suffix = Number(prompt.match(/(\d+)$/)?.[1] ?? prompt.length);
-  const variant = ((suffix % 4) + 4) % 4;
   const models = [
     ...new Set(rows.map((row) => row.resolved_model ?? row.requested_model ?? "—")),
   ].sort();
-  const upstreams = state.upstreams.filter((upstream) => upstream.enabled);
-  // Same phase as the drawer: rotating on the variant's own modulus would tie
-  // each upstream to one variant class and leave half of them with no bindings.
-  const target =
-    upstreams.length > 0
-      ? upstreams[(Math.max(suffix, 1) + Math.floor(suffix / 4)) % upstreams.length]
-      : undefined;
-  const fallback = variant === 1 || variant === 3 ? undefined : target;
-  const bound = new Map<
-    string,
-    {
-      upstream: DemoState["upstreams"][number];
-      source: "exact" | "manual_seed";
-      generation: number;
-    }
-  >();
-  if (target) {
-    if (variant === 0) {
-      bound.set(models[0], { upstream: target, source: "manual_seed", generation: 2 });
-    }
-    if (variant === 1 && models.length > 1) {
-      bound.set(models[1], { upstream: target, source: "exact", generation: 1 });
-    }
-    if (variant === 2) {
-      models.slice(0, 2).forEach((model, index) => {
-        bound.set(model, { upstream: target, source: "manual_seed", generation: 2 + index });
-      });
-    }
-  }
+  const plan = demoAffinityPlan(state, prompt);
   return models.map((model) => {
-    const exact = bound.get(model);
-    const effective = exact?.upstream ?? fallback;
+    const bound = plan.bindings.find((binding) => binding.model === model);
+    const effective = bound ? plan.target : plan.fallback;
     const entry: ConversationAffinity = {
       model,
       effective_upstream_id: effective?.id ?? null,
       effective_upstream_name: effective?.name ?? null,
-      source: exact ? exact.source : fallback ? "fallback" : "fresh",
-      generation: exact?.generation ?? null,
+      source: bound ? bound.source : plan.fallback ? "fallback" : "fresh",
+      generation: bound?.generation ?? null,
     };
     const newest = rows.find((row) => (row.resolved_model ?? row.requested_model) === model);
+    // The attempt is looked up in the full catalogue: a failover destination is
+    // often a disabled upstream, which the binding pool never contains.
+    const attempt = state.upstreams.find((upstream) => upstream.id === newest?.upstream_id);
     const source = newest?.affinity_source;
-    if (source === "temporary_failover" || source === "fault_failover") {
-      const to = upstreams.find(
-        (upstream) => upstream.id === (newest?.affinity_upstream_id ?? newest?.upstream_id),
+    if (attempt && source === "fault_failover") {
+      // The old target comes from the event, never from the replaced binding.
+      const previous = state.upstreams.find(
+        (upstream) => upstream.id === newest?.affinity_previous_upstream_id,
       );
-      if (to && to.id !== effective?.id) {
+      if (attempt.id !== effective?.id) {
         entry.switch = {
-          from_upstream_id: source === "fault_failover" ? null : (effective?.id ?? null),
-          from_upstream_name: source === "fault_failover" ? null : (effective?.name ?? null),
-          to_upstream_id: to.id,
-          to_upstream_name: to.name,
-          reason: source,
+          from_upstream_id: previous?.id ?? null,
+          from_upstream_name: previous?.name ?? null,
+          to_upstream_id: attempt.id,
+          to_upstream_name: attempt.name,
+          reason: "fault_failover",
+        };
+      }
+    } else if (attempt && source === "temporary_failover" && bound?.source === "exact") {
+      // Only the automatic exact bucket can be temporarily overridden: fallback
+      // and manual_seed are hard constraints and never produce a switch.
+      if (attempt.id !== effective?.id) {
+        entry.switch = {
+          from_upstream_id: effective?.id ?? null,
+          from_upstream_name: effective?.name ?? null,
+          to_upstream_id: attempt.id,
+          to_upstream_name: attempt.name,
+          reason: "temporary_failover",
         };
       }
     }
