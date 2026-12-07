@@ -382,6 +382,18 @@
   gap: 14px;
   padding-bottom: 14px;
 }
+.live-upstream-virtual {
+  position: relative;
+  width: 100%;
+}
+.live-upstream-row {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: grid;
+  gap: 14px;
+  padding-bottom: 14px;
+}
 .adaptive-value {
   position: relative;
   display: inline-block;

@@ -1,6 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
+import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, Copy, MoreVertical, Network } from "lucide-react";
-import { type KeyboardEvent, useRef, useState } from "react";
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, EmptyState, StatusBadge } from "../../components/primitives";
@@ -11,7 +12,7 @@ import { outcomeLabel, outcomeTone } from "../requests/api";
 import { AdaptiveValue } from "./adaptive-value";
 import { WORK_SET_PARAM, WORK_SET_UPSTREAMS } from "./back-link";
 import { useLive, useLiveTopic } from "./context";
-import type { LiveConversation, LiveModelMetric } from "./contract";
+import type { LiveConversation, LiveModelMetric, LiveUpstreamCard } from "./contract";
 import { ConversationAffinitySummary } from "./conversation-affinity-summary";
 import { ConversationList } from "./conversation-list";
 import { conversationDetailPath, upstreamDetailPath } from "./detail-paths";
@@ -176,6 +177,7 @@ export function ModelsSection() {
             columns={columns}
             rows={sorted}
             rowKey={(row) => row.model}
+            virtualization={{ rowHeight: MODEL_ROW_HEIGHT }}
             emptyTitle="当前范围没有模型样本"
           />
         )}
@@ -390,6 +392,56 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
   );
 }
 
+const UPSTREAM_CARD_MIN_WIDTH = 300;
+const GRID_GAP = 14;
+const MODEL_ROW_HEIGHT = 52;
+/** A stable row estimate for the upstream grid; each mounted row is measured. */
+const UPSTREAM_ROW_HEIGHT = 236;
+
+/** The 1/2/3/4-card responsive contract, in columns. */
+function upstreamColumnCount(width: number) {
+  if (width <= 0) return 1;
+  return Math.max(1, Math.floor((width + GRID_GAP) / (UPSTREAM_CARD_MIN_WIDTH + GRID_GAP)));
+}
+
+/**
+ * Page-scroll windowing for the upstream grid: the same host measurement and
+ * row estimate the conversation list uses, so offscreen cards stay unmounted
+ * (REQ-LIVE-030).
+ */
+function useUpstreamGrid(upstreams: LiveUpstreamCard[]) {
+  const hostRef = useRef<HTMLUListElement | null>(null);
+  const [width, setWidth] = useState(0);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const update = () => {
+      const element = hostRef.current;
+      if (!element) return;
+      setWidth(element.clientWidth);
+      setScrollMargin(Math.round(element.getBoundingClientRect().top + window.scrollY));
+    };
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(host);
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  const columns = upstreamColumnCount(width);
+  const rowCount = Math.ceil(upstreams.length / columns);
+  const virtualizer = useWindowVirtualizer({
+    count: rowCount,
+    estimateSize: () => UPSTREAM_ROW_HEIGHT,
+    overscan: 2,
+    scrollMargin,
+  });
+  return { hostRef, columns, rowCount, scrollMargin, virtualizer };
+}
+
 export function WorkingSetSection({
   sort,
   onSort,
@@ -405,7 +457,6 @@ export function WorkingSetSection({
   preview?: boolean;
   onOpenFull?: () => void;
 }) {
-  const navigate = useNavigate();
   const state = useLive();
   const conversations = useLiveTopic("live.conversations");
   const liveUpstreams = useLiveTopic("live.upstreams");
@@ -436,6 +487,10 @@ export function WorkingSetSection({
   const conversationsTick = conversations.payload?.captured_at ?? null;
   const upstreamsTick = liveUpstreams.payload?.captured_at ?? null;
   const affinityAligned = conversationsTick !== null && conversationsTick === upstreamsTick;
+
+  // REQ-LIVE-030: the upstream grid mounts only the rows in view. The host is
+  // measured like the conversation list, so the 1/2/3/4-card contract holds.
+  const upstreams = liveUpstreams.payload?.upstreams ?? [];
 
   const allConversations = conversations.payload?.conversations ?? [];
   const shownConversations = preview ? allConversations.slice(0, 4) : allConversations;
@@ -527,152 +582,194 @@ export function WorkingSetSection({
                 在 Upstreams 中创建上游后，这里会显示启用状态、代理运行态与最近流量。
               </EmptyState>
             ) : (
-              <div className="live-upstream-grid">
-                {(liveUpstreams.payload?.upstreams ?? []).map((upstream) => {
-                  const runtime = upstream.runtime_state
-                    ? egressStateMeta[upstream.runtime_state]
-                    : undefined;
-                  return (
-                    <article
-                      key={upstream.id}
-                      className="live-upstream-card relative cursor-pointer hover:border-[color:var(--primary)]"
-                    >
-                      {/* The card's own hit target is this control and the
-                          亲和对话 trigger below is its sibling: no interactive
-                          content is nested inside a control (REQ-LIVE-018,
-                          REQ-LIVE-025). */}
-                      <button
-                        type="button"
-                        className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
-                        aria-label={`打开上游 ${upstream.name} 详情`}
-                        onClick={() => navigate(upstreamDetailPath(upstream.id))}
-                      />
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <h3 className="truncate">{upstream.name}</h3>
-                          <p className="muted text-xs live-mono">{upstream.id}</p>
-                        </div>
-                        <StatusBadge tone={upstream.enabled ? "success" : "neutral"}>
-                          {upstream.enabled ? "已启用" : "已停用"}
-                        </StatusBadge>
-                      </div>
-                      <dl className="live-upstream-facts">
-                        <div>
-                          <dt>出站</dt>
-                          <dd>
-                            {upstream.egress_proxy_id ? (
-                              <StatusBadge tone={runtime?.tone ?? "neutral"}>
-                                {runtime?.label ?? "未知"}
-                              </StatusBadge>
-                            ) : (
-                              "直连"
-                            )}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>绑定模型</dt>
-                          <dd>{upstream.bound_models}</dd>
-                        </div>
-                        <div>
-                          <dt>亲和对话</dt>
-                          <dd>
-                            {/* A null counter means the tick snapshot was
-                                unavailable, and a counter from another hub tick
-                                must not sit beside this page's cards: neither is
-                                a real zero (REQ-LIVE-025, REQ-LIVE-026). */}
-                            {upstream.affinity_conversations == null || !affinityAligned ? (
-                              "未知"
-                            ) : (
-                              <Tooltip
-                                content={
-                                  <div className="affinity-tooltip">
-                                    <p className="affinity-tooltip-title">各模型的有效目标</p>
-                                    <dl className="affinity-tooltip-rows">
-                                      {(upstream.affinity_targets ?? []).map((row) => (
-                                        <div
-                                          key={`${row.model}|${row.effective_upstream_id ?? ""}`}
-                                          className="affinity-tooltip-row"
-                                        >
-                                          <dt className="live-mono">{row.model}</dt>
-                                          <dd>
-                                            <span
-                                              className={
-                                                row.effective_upstream_name ? undefined : "muted"
-                                              }
-                                            >
-                                              {row.effective_upstream_name ?? "待分配"}
-                                            </span>
-                                            <span className="muted">
-                                              {row.conversation_count} 个会话
-                                            </span>
-                                          </dd>
-                                        </div>
-                                      ))}
-                                    </dl>
-                                  </div>
-                                }
-                              >
-                                {/* A real control: the per-model targets stay
-                                    reachable by keyboard, not by hover alone
-                                    (REQ-LIVE-018, REQ-LIVE-025). */}
-                                <button
-                                  type="button"
-                                  className="relative z-10 cursor-pointer appearance-none border-0 bg-transparent p-0 text-left font-[family-name:inherit] text-[length:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
-                                  aria-label={`亲和对话 ${upstream.affinity_conversations} 个；查看各模型的有效目标`}
-                                >
-                                  {upstream.affinity_conversations}
-                                  {upstream.affinity_models &&
-                                    upstream.affinity_models.length > 0 && (
-                                      <span className="muted">
-                                        {" "}
-                                        · {upstream.affinity_models.join("、")}
-                                      </span>
-                                    )}
-                                </button>
-                              </Tooltip>
-                            )}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>最近 5m</dt>
-                          <dd>
-                            {upstream.windows.m5.requests} 次 · 成功 {upstream.windows.m5.success} ·
-                            失败 {upstream.windows.m5.failure}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>最近 1h</dt>
-                          <dd>
-                            {upstream.windows.h1.requests} 次 · 成功 {upstream.windows.h1.success} ·
-                            失败 {upstream.windows.h1.failure}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>最后错误</dt>
-                          <dd className="text-xs">{upstream.last_error ?? "—"}</dd>
-                        </div>
-                        <div>
-                          <dt>最近测试</dt>
-                          <dd className="text-xs">
-                            {upstream.last_test
-                              ? `${upstream.last_test.ok ? "通过" : "失败"} · ${
-                                  upstream.last_test.at
-                                    ? displayTime(upstream.last_test.at)
-                                    : "时间未知"
-                                }`
-                              : "未知"}
-                          </dd>
-                        </div>
-                      </dl>
-                    </article>
-                  );
-                })}
-              </div>
+              <UpstreamGrid upstreams={upstreams} affinityAligned={affinityAligned} />
             )}
           </TopicGate>
         )}
       </>
     </LiveSection>
+  );
+}
+
+/**
+ * The upstream grid, windowed: only the rows in view are mounted, and the
+ * host is measured so the 1/2/3/4-card contract still holds (REQ-LIVE-030).
+ */
+function UpstreamGrid({
+  upstreams,
+  affinityAligned,
+}: {
+  upstreams: LiveUpstreamCard[];
+  affinityAligned: boolean;
+}) {
+  const navigate = useNavigate();
+  const upstreamGrid = useUpstreamGrid(upstreams);
+  return (
+    <ul
+      ref={upstreamGrid.hostRef}
+      aria-label="上游"
+      className="live-upstream-virtual"
+      style={{ height: upstreamGrid.virtualizer.getTotalSize() }}
+    >
+      {upstreamGrid.virtualizer.getVirtualItems().map((virtualRow) => (
+        <li
+          key={virtualRow.key}
+          aria-setsize={upstreamGrid.rowCount}
+          aria-posinset={virtualRow.index + 1}
+          data-index={virtualRow.index}
+          ref={upstreamGrid.virtualizer.measureElement}
+          className="live-upstream-row"
+          style={{
+            transform: `translateY(${virtualRow.start - upstreamGrid.scrollMargin}px)`,
+            gridTemplateColumns: `repeat(${upstreamGrid.columns}, minmax(0, 1fr))`,
+          }}
+        >
+          {upstreams
+            .slice(
+              virtualRow.index * upstreamGrid.columns,
+              (virtualRow.index + 1) * upstreamGrid.columns,
+            )
+            .map((upstream) => {
+              const runtime = upstream.runtime_state
+                ? egressStateMeta[upstream.runtime_state]
+                : undefined;
+              return (
+                <article
+                  key={upstream.id}
+                  className="live-upstream-card relative cursor-pointer hover:border-[color:var(--primary)]"
+                >
+                  {/* The card's own hit target is this control and the
+                          亲和对话 trigger below is its sibling: no interactive
+                          content is nested inside a control (REQ-LIVE-018,
+                          REQ-LIVE-025). */}
+                  <button
+                    type="button"
+                    className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
+                    aria-label={`打开上游 ${upstream.name} 详情`}
+                    onClick={() => navigate(upstreamDetailPath(upstream.id))}
+                  />
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="truncate">{upstream.name}</h3>
+                      <p className="muted text-xs live-mono">{upstream.id}</p>
+                    </div>
+                    <StatusBadge tone={upstream.enabled ? "success" : "neutral"}>
+                      {upstream.enabled ? "已启用" : "已停用"}
+                    </StatusBadge>
+                  </div>
+                  <dl className="live-upstream-facts">
+                    <div>
+                      <dt>出站</dt>
+                      <dd>
+                        {upstream.egress_proxy_id ? (
+                          <StatusBadge tone={runtime?.tone ?? "neutral"}>
+                            {runtime?.label ?? "未知"}
+                          </StatusBadge>
+                        ) : (
+                          "直连"
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>绑定模型</dt>
+                      <dd>{upstream.bound_models}</dd>
+                    </div>
+                    <div>
+                      <dt>亲和对话</dt>
+                      <dd>
+                        {/* A null counter means the tick snapshot was
+                                unavailable, and a counter from another hub tick
+                                must not sit beside this page's cards: neither is
+                                a real zero (REQ-LIVE-025, REQ-LIVE-026). */}
+                        {upstream.affinity_conversations == null || !affinityAligned ? (
+                          "未知"
+                        ) : (
+                          <Tooltip
+                            content={
+                              <div className="affinity-tooltip">
+                                <p className="affinity-tooltip-title">各模型的有效目标</p>
+                                <dl className="affinity-tooltip-rows">
+                                  {(upstream.affinity_targets ?? []).map((row) => (
+                                    <div
+                                      key={`${row.model}|${row.effective_upstream_id ?? ""}`}
+                                      className="affinity-tooltip-row"
+                                    >
+                                      <dt className="live-mono">{row.model}</dt>
+                                      <dd>
+                                        <span
+                                          className={
+                                            row.effective_upstream_name ? undefined : "muted"
+                                          }
+                                        >
+                                          {row.effective_upstream_name ?? "待分配"}
+                                        </span>
+                                        <span className="muted">
+                                          {row.conversation_count} 个会话
+                                        </span>
+                                      </dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                              </div>
+                            }
+                          >
+                            {/* A real control: the per-model targets stay
+                                    reachable by keyboard, not by hover alone
+                                    (REQ-LIVE-018, REQ-LIVE-025). */}
+                            <button
+                              type="button"
+                              className="relative z-10 cursor-pointer appearance-none border-0 bg-transparent p-0 text-left font-[family-name:inherit] text-[length:inherit] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--primary)]"
+                              aria-label={`亲和对话 ${upstream.affinity_conversations} 个；查看各模型的有效目标`}
+                            >
+                              {upstream.affinity_conversations}
+                              {upstream.affinity_models && upstream.affinity_models.length > 0 && (
+                                <span className="muted">
+                                  {" "}
+                                  · {upstream.affinity_models.join("、")}
+                                </span>
+                              )}
+                            </button>
+                          </Tooltip>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>最近 5m</dt>
+                      <dd>
+                        {upstream.windows.m5.requests} 次 · 成功 {upstream.windows.m5.success} ·
+                        失败 {upstream.windows.m5.failure}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>最近 1h</dt>
+                      <dd>
+                        {upstream.windows.h1.requests} 次 · 成功 {upstream.windows.h1.success} ·
+                        失败 {upstream.windows.h1.failure}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>最后错误</dt>
+                      <dd className="text-xs">{upstream.last_error ?? "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>最近测试</dt>
+                      <dd className="text-xs">
+                        {upstream.last_test
+                          ? `${upstream.last_test.ok ? "通过" : "失败"} · ${
+                              upstream.last_test.at
+                                ? displayTime(upstream.last_test.at)
+                                : "时间未知"
+                            }`
+                          : "未知"}
+                      </dd>
+                    </div>
+                  </dl>
+                </article>
+              );
+            })}
+        </li>
+      ))}
+    </ul>
   );
 }
 

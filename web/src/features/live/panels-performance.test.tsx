@@ -239,3 +239,31 @@ describe("conversation card structure", () => {
     expect(screen.getByRole("button", { name: "上游" }).getAttribute("aria-pressed")).toBe("true");
   });
 });
+
+describe("upstream grid windowing", () => {
+  it("mounts only the rows in view instead of every upstream", async () => {
+    // REQ-LIVE-030: a grid that can hold more rows than the viewport must not
+    // mount them all.
+    window.history.replaceState(null, "", "/live?work_set=upstreams");
+    const upstreams = Array.from({ length: 60 }, (_, index) =>
+      upstream({ id: `up-${index}`, name: `上游 ${index}` }),
+    );
+    renderWorkSet(
+      mockLive({
+        "live.conversations": {
+          conversations: [conversation()],
+          has_more: false,
+          captured_at: TICK,
+        },
+        "live.upstreams": { upstreams, captured_at: TICK },
+      }),
+    );
+    const list = await screen.findByRole("list", { name: "上游" });
+    const mounted = within(list).getAllByRole("listitem");
+    expect(mounted.length).toBeGreaterThan(0);
+    expect(mounted.length).toBeLessThan(60);
+    // Every mounted row still reports the full row count, and the host reserves
+    // the space for all of them while holding only the window (REQ-LIVE-030).
+    for (const item of mounted) expect(item.getAttribute("aria-setsize")).toBe("60");
+  });
+});
