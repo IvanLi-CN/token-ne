@@ -17,7 +17,7 @@
 - **Retired variation endpoint**：`/v1/images/variations`；OpenAI 契约已把该端点标记为退役并定义 `410`。
 - **Image feature gate**：实验性功能 `images.generate`；它决定两个图像端点是否可用，并决定 `/v1/models` 是否列出图像模型。
 - **Image model classification**：系统模型上稳定的图像模型标记，例如 `kind=image`；它不依赖显示名称，用于 `/v1/models` 过滤与端点适配。
-- **Image attempt budget**（生图尝试预算）：某个上游允许图像端点对同一候选发起的最大上游尝试次数，含第一次；`1` 表示不重试。
+- **Attempt budget**（尝试预算）：某个上游允许图像端点对同一候选发起的最大上游尝试次数，含第一次；`1` 表示不重试。
 - **Uncharged failure / billing-uncertain failure**：失败是否可能已经产生上游计费的两个互斥类别；前者可在同一候选内重试，后者不得重试。
 - Interfaces: core 数据面路由、`images.generate` 功能状态、配置快照 `features.images`、`usage_events` 的图像 token 列、价格修订与价格覆盖的 image 价格列、`/api/prices` 与 `/api/upstreams` 的管理响应、`openapi.yaml` 的下游契约。
 
@@ -184,7 +184,7 @@
 - An upstream MUST carry an image attempt budget: an integer between `1` and `10`, defaulting to `1`, exposed on the upstream create and update contract and in the upstream editor of the management Web.
 - A budget of `1` MUST mean exactly one upstream attempt; a budget above `1` MUST be the maximum number of attempts allowed by `REQ-IMG-011` and MUST NOT be read as a promise to retry that many times.
 - The control plane MUST reject values outside `1`–`10` with `422 validation_failed` and MUST enforce the same range in its own storage.
-- The configuration snapshot MUST carry the budget per upstream. While a core that does not declare the `image_attempt_budget` capability is in service, the control plane MUST refuse a budget above `1` with `409 core_feature_unavailable` instead of publishing a value that core would silently ignore.
+- The configuration snapshot MUST carry the budget per upstream, except that a snapshot built for a core which does not declare `image_attempt_budget` MUST carry `1` or omit the field, because omission means `1`. While such a core is in service, the control plane MUST refuse a budget above `1` with `409 core_feature_unavailable` instead of publishing a value that core would silently ignore.
 - The budget MUST NOT change the behavior of chat, responses or embeddings requests; those keep using the snapshot-wide retry attempt limit.
 - A create request that omits the budget MUST default to `1`; an update request that omits or nulls it MUST be rejected with `422 validation_failed` (the handler's required-field rule), because an upstream update never preserves the previous value.
 - Inputs: upstream create/update body, stored upstream row, configuration snapshot, core capability declaration.

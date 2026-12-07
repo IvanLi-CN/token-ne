@@ -495,7 +495,7 @@ Idempotency-Key: <batch_id>
 - `upstreams[].egress_proxy_id` 非空时必须引用同一快照中的 `egress_proxies[]`，否则返回 `422`。被禁用代理绑定的上游可以留在配置中，但不得进入候选；core 不得把缺失、禁用或不可用的代理降级为直连，也不得改用其他出站代理。`egress_proxies` 是快照的完整函数，省略某项表示当前没有上游绑定该代理，不能沿用上一份快照；仍被绑定的不可用出站代理必须保留并设置 `enabled=false`。
 - `upstreams[]` 继续允许未知字段以保持前向兼容，因此 `egressProxyId` 之类的拼写错误不会被 JSON Schema 拒绝，而会被当作直连语义。控制面在生成快照前必须按封闭字段集校验上游对象并拒绝这类键；core 只承认 `egress_proxy_id`。
 - `upstreams[].wire_protocol` 只允许 `openai_chat_completions` 或 `openai_responses`；非空时 `features.protocol_conversion` 必须为 `true`。未声明该能力的核心不得收到非空值。
-- `upstreams[].image_max_attempts` 只影响图像端点：图像请求用它替代 `retry.max_attempts` 作为同一候选的尝试上限，并沿用同一快照的 `retry_statuses` 作为可重试状态判定。只有声明 `image_attempt_budget` 的实例才能收到大于 `1` 的值（`features.image_attempt_budget=true`）；能力缺失或为 `false` 时快照必须把该值置为 `1` 或不携带，快照内 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `upstreams[<index>].image_max_attempts`。存在未声明该能力的服务中实例时，控制面拒绝写入大于 `1` 的值（管理 API 返回 `409 core_feature_unavailable`）；管理 API 的更新不保留旧值，省略或为 `null` 返回 `422 validation_failed`，创建时省略按 `1`。该字段是不改变 `config_schema_version` 的增量可选字段。
+- `upstreams[].image_max_attempts` 只影响图像端点：图像请求用它替代 `retry.max_attempts` 作为同一候选的尝试上限，并沿用同一快照的 `retry.retry_statuses` 作为可重试状态判定。只有声明 `image_attempt_budget` 的实例才能收到大于 `1` 的值（`features.image_attempt_budget=true`）；能力缺失或为 `false` 时快照必须把该值置为 `1` 或不携带，快照内 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `upstreams[<index>].image_max_attempts`。存在未声明该能力的服务中实例时，控制面拒绝写入大于 `1` 的值（管理 API 返回 `409 core_feature_unavailable`）；管理 API 的更新不保留旧值，省略或为 `null` 返回 `422 validation_failed`，创建时省略按 `1`。该字段是不改变 `config_schema_version` 的增量可选字段。
 - `upstreams[].base_url` 必须是 `https`（开发模式可显式放开），规范格式不含隐式版本段，不能包含用户名/密码，不能指向 loopback、link-local、私网或元数据地址；历史末尾 `/v1` 后缀由 core 兼容剥离。
 - `upstreams[].auth_style` 只允许 `bearer`、`api_key`；未知值拒绝。
 - `models[].model_id` 非空且全局唯一；不接受任何上游命名或映射字段；`kind` 可选，只允许 `chat` 或 `image`，缺省按 `chat` 处理，只用于端点适配、`/v1/models` 过滤与能力判断；计费字段为非负数或 `null`；`shutdown_date` 为 `date` 或 `null`；`created_at` 为 Unix 秒整数或 `null`，用于 `/v1/models` 的 `created`。
@@ -504,7 +504,7 @@ Idempotency-Key: <batch_id>
 - `upstream_policies[]` 按 `upstream_id` 唯一，`default_action` 取 `allow` 或 `deny`。两个列表分别校验受限 Glob 语法及去重。发布方必须为每个存在策略行的上游导出一条策略；快照是控制面当前状态的完整函数，省略某个上游的策略表示该上游当前没有策略，核心不得沿用上一份快照中的策略，也不得继续沿用已清空的黑名单。没有策略行的上游等价于 `default_action=allow` 且两个列表为空。
 - 模型启用不代表有候选；候选只来自启用的 `upstream_models`。
 - `downstream_keys[].sha256` 必须是 64 位十六进制；同一个哈希不能重复；`allowed_models` 为空表示无模型，`["*"]` 表示全部。
-- `retry.max_attempts` 1 到 10；`retry_statuses` 只允许已知 HTTP 状态。
+- `retry.max_attempts` 1 到 10；`retry.retry_statuses` 只允许已知 HTTP 状态。
 - `upstreams[].image_max_attempts` 1 到 10；缺失按 `1`。
 - `status_rewrite.schema_version` 必须是控制面支持的策略版本。
 - `status_rewrite.rules[].match` 至少包含 `upstream_status` 或 `error_class` 之一；`upstream_status` 只允许 `408`、`429` 和 `5xx`；`error_class` 只允许协议定义的错误分类，但 `upstream_soft_error` 在响应结束后才结算，不得用于状态码改写匹配；`committed` 必须为 `false`，`retry_exhausted` 必须为 `true`。
