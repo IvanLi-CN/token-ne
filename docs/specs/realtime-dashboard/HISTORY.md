@@ -6,7 +6,7 @@
 
 - 2026-12-01：新增主题，`Lifecycle=active`。
 - 2026-12-06：亲和可见性扩展纳入本主题：5 分钟工作集亲和快照、每模型 chip、会话/上游详情页、URL 深链与长列表虚拟化；上游卡片点击从就地筛选记录改为进入详情页。
-- 2026-12-07：详情页落地：`/live/conversations/:downstream_key_id/:prompt_cache_key` 与 `/live/upstreams/:id`（`?section=conversations|models|records`）可深链、可刷新；scoped 调用记录用 `GET /api/affinity-bindings/.../requests`（复合 keyset 游标 + `00045` 索引）与 `live.records` 实时尾部；上游详情由 `live.upstream-detail` 提供对话/模型分页与 3×4 批量指标；文档级 `no-referrer`。
+- 2026-12-07：详情页落地：`/live/conversations/:downstream_key_id/:prompt_cache_key` 与 `/live/upstreams/:id`（`?section=conversations|models|records`）可深链、可刷新；scoped 调用记录用 `GET /api/affinity-bindings/.../requests`（复合 keyset 游标 + `00046` 索引）与 `live.records` 实时尾部；上游详情由 `live.upstream-detail` 提供对话/模型分页与 3×4 批量指标；文档级 `no-referrer`。
 - 2026-12-07：评审回合落地：实时页筛选/排序入 URL、实时记录表与模型性能表窗口化、上游卡片网格窗口化（会话列表补行语义）、两 topic 的 `captured_at` 对账、卡片导航不再用 `role=link` 包裹按钮、上游亲和 tooltip 改为可聚焦控件、上游详情返回上游网格、上游详情长文本单元格单行截断、任意归一化 `prompt_cache_key` 形态可深链（路径段双层编码，路由解一层、页面解一层；`.` 与 `..` 除外），以及上游详情的过滤/层级用例重写。仍未实现：路由决策/出站代理/实例列表窗口化、响应头级 `Referrer-Policy`、记录详情抽屉 URL 化、`affinity_previous_upstream_id` 列。
 - 2026-12-06：亲和可见性落地：`live.conversations[].affinity[]` 与 `live.upstreams.{affinity_conversations,affinity_models}` 由每 tick 的 5 分钟工作集快照生成并共享 `captured_at`；会话卡片改为每模型亲和 chip + 每模型一行 tooltip，移除主信息行的下游 Key/模型列表与逐卡亲和请求；上游卡片显示亲和对话数/模型。
 - 2026-12-06：范围协调：PRD FR-28 原先“不提供会话历史页”改为“不提供可搜索的会话历史页或无锚点的跨会话列表”，并显式允许单一会话/单一上游的 scoped 调用记录（含更早记录）、会话/上游详情页，以及上游详情内锚定该上游的 5 分钟工作集对话/模型列表；上游详情的今日指标属于独立历史聚合，不进入 5 分钟亲和快照。5 分钟工作集口径不变。

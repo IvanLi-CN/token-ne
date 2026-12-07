@@ -50,7 +50,7 @@
 - LRU 的 `16 MiB` 预算是按 key 与绑定字符串估算，不包含 HashMap 容器本身开销；预算边界以实测为准。
 - 观测队列 worker 顺序发送；控制面高延迟时依赖队列/字节上限丢弃，不提供批处理或优先级。
 - 原始 key 出现在管理 API 路径、内部协议、Live 列表/记录载荷与详情 URL；详情页只有文档级 `no-referrer`，响应头级策略、访问日志脱敏与审计字段仍待服务端补齐。
-- `(downstream_key_id, prompt_cache_key, occurred_at DESC, event_id DESC)` 索引（`00045`）与 `/api/affinity-bindings/.../requests` 子资源已实现；无注册表、无需迁移回填。
+- `(downstream_key_id, prompt_cache_key, occurred_at DESC, event_id DESC)` 索引（`00046`）与 `/api/affinity-bindings/.../requests` 子资源已实现；无注册表、无需迁移回填。
 - `affinity_previous_upstream_id` 尚未写入捕获与摄入校验，`usage-batch` schema、`openapi.yaml`、`docs/api.md` 与 `docs/protocol.md` 需同步。
 - 在途活跃快照尚未携带亲和字段：`affinity_upstream_id`/`affinity_previous_upstream_id` 是首次尝试与前次绑定事实，`affinity_source` 必须是当前值（首次尝试失败后变为 `temporary_failover`），否则切换态在终态前不可见。需要 core 活跃登记表与 `/internal/v1/live` 同步扩展。
 - `fault_failover` 的切换 `from` 依赖 `usage_events.affinity_previous_upstream_id`（契约已定，列、捕获与摄入校验未落地），当前该侧为 `null`，前端以“绑定失效 → new”呈现。
