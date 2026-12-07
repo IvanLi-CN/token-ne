@@ -249,7 +249,7 @@ export function PageHeader({
   back?: ReactNode;
 }) {
   return (
-    <header className="page-header">
+    <header className={back ? "page-header page-header--back" : "page-header"}>
       <div className="page-heading">
         <span className="page-eyebrow">{eyebrow ?? sectionLabels[title] ?? "系统"}</span>
         <div className="page-title-row">

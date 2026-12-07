@@ -8,6 +8,17 @@ import type { LiveConversation } from "./contract";
  * the document policy that keeps it out of `Referer` is in `web/index.html`.
  */
 
+/**
+ * Keys whose path segment cannot be decoded back to itself. WHATWG URL parsing
+ * collapses dot segments (so `.` and `..` never reach the route), and the
+ * router decodes a segment before matching, which turns a literal `%2F` into a
+ * separator — a link that would resolve to a different conversation. Callers
+ * render plain text instead of an address they cannot honour.
+ */
+function representablePromptKey(prompt: string) {
+  return prompt !== "." && prompt !== ".." && !/%2f/i.test(prompt);
+}
+
 export function conversationDetailPath(
   conversation: Pick<LiveConversation, "downstream_key_id" | "prompt_cache_key">,
 ): string | null {
@@ -15,6 +26,7 @@ export function conversationDetailPath(
   // A conversation without both parts has no affinity key and therefore no
   // detail page; callers must not render a `/null` link (REQ-LIVE-010).
   if (!downstream || !prompt) return null;
+  if (!representablePromptKey(prompt)) return null;
   return `/live/conversations/${encodeURIComponent(downstream)}/${encodeURIComponent(prompt)}`;
 }
 

@@ -7,7 +7,9 @@
 .page-heading {
   min-width: 0;
 }
-.page-title-row {
+/* Only the headings that carry a back control change layout; every other page
+   keeps a plain title row and its content edge untouched. */
+.page-header--back .page-title-row {
   position: relative;
   display: flex;
   align-items: center;
@@ -17,7 +19,7 @@
 /* The back control hangs in the gutter: pinned to the content edge and offset
    back by its own width, so it never shifts the title. Tall and narrow, close
    to the title. Below the gutter width it falls back into the row. */
-.page-back {
+.page-header--back .page-back {
   position: absolute;
   top: 50%;
   right: 100%;
@@ -44,15 +46,15 @@
    column of the heading, so the eyebrow, the title and the description keep one
    left edge instead of the title being pushed right by the control. */
 @media (max-width: 767px) {
-  .page-heading {
+  .page-header--back .page-heading {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     column-gap: 8px;
   }
-  .page-title-row {
+  .page-header--back .page-title-row {
     display: contents;
   }
-  .page-back {
+  .page-header--back .page-back {
     position: static;
     transform: none;
     grid-column: 1;
@@ -62,9 +64,9 @@
     height: 36px;
     margin-right: 0;
   }
-  .page-eyebrow,
-  .page-title-row > h1,
-  .page-heading > p {
+  .page-header--back .page-eyebrow,
+  .page-header--back .page-title-row > h1,
+  .page-header--back .page-heading > p {
     grid-column: 2;
   }
 }
