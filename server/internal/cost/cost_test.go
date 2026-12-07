@@ -267,3 +267,105 @@ func TestCalculateImageTierOverlay(t *testing.T) {
 		t.Fatalf("image tier cost = %s", *got)
 	}
 }
+
+// TestBreakdownPartsSumToTotal pins the invariant the drawer relies on: the
+// components it renders add up to the stored total, so a reader never sees a
+// split that contradicts the price they were charged.
+func TestBreakdownPartsSumToTotal(t *testing.T) {
+	textIn, textOut := int64(80), int64(416)
+	input, cached, output := int64(256), int64(176), int64(416)
+	rateIn, rateCached, rateOut := "0.15", "0.075", "0.6"
+	prices := Prices{Input: &rateIn, Cached: &rateCached, Output: &rateOut}
+	usage := Usage{TextInput: &textIn, TextOutput: &textOut, Input: &input, Cached: &cached, Output: &output}
+
+	parts, ok := Breakdown(prices, nil, usage)
+	if !ok {
+		t.Fatal("breakdown refused a priceable usage")
+	}
+	// 80*0.15 + 176*0.075 + 416*0.6 = 274.8 microdollars.
+	if parts.InputText.USD == nil || *parts.InputText.USD != "0.000012" {
+		t.Fatalf("input text part = %v", parts.InputText.USD)
+	}
+	if parts.CachedInput.Tokens != 176 || parts.CachedInput.USD == nil || *parts.CachedInput.USD != "0.000013" {
+		t.Fatalf("cached part = %+v", parts.CachedInput)
+	}
+	if parts.OutputText.USD == nil || *parts.OutputText.USD != "0.000250" {
+		t.Fatalf("output text part = %v", parts.OutputText.USD)
+	}
+	total, ok := Calculate(prices, nil, usage)
+	if !ok || total == nil || *total != "0.000275" {
+		t.Fatalf("total = %v %v, want 0.000275", total, ok)
+	}
+	if got := parts.TotalUSD(); got == nil || *got != "0.000275" {
+		t.Fatalf("parts total = %v, want 0.000275", got)
+	}
+}
+
+// TestCalculateRoundsTheExactSumOnce pins the invariant every stored cost
+// depends on: the total is the exact sum rounded once, not the sum of the
+// rounded components. One token in and three out at 0.15/mtok is exactly 0.6
+// microdollars, which rounds to 1; each component on its own rounds to 0, so a
+// split-then-add total would report 0.000000 and move a stored cost.
+func TestCalculateRoundsTheExactSumOnce(t *testing.T) {
+	textIn, textOut := int64(1), int64(3)
+	in, out := int64(1), int64(3)
+	rate := "0.15"
+	prices := Prices{Input: &rate, Output: &rate}
+	usage := Usage{TextInput: &textIn, TextOutput: &textOut, Input: &in, Output: &out}
+
+	parts, ok := Breakdown(prices, nil, usage)
+	if !ok {
+		t.Fatal("breakdown refused a priceable usage")
+	}
+	if parts.InputText.USD == nil || *parts.InputText.USD != "0.000000" {
+		t.Fatalf("input text part = %v", parts.InputText.USD)
+	}
+	if parts.OutputText.USD == nil || *parts.OutputText.USD != "0.000000" {
+		t.Fatalf("output text part = %v", parts.OutputText.USD)
+	}
+	if got := parts.TotalUSD(); got == nil || *got != "0.000001" {
+		t.Fatalf("parts total = %v, want the once-rounded 0.000001", got)
+	}
+	total, ok := Calculate(prices, nil, usage)
+	if !ok || total == nil || *total != "0.000001" {
+		t.Fatalf("total = %v %v, want 0.000001", total, ok)
+	}
+}
+
+// TestCalculateRejectsACostBeyondTheStorageColumn pins the boolean the ingest,
+// recalc and attribution callers read as a hard failure. An out-of-range cost
+// must not come back as merely unknown, or the event is stored costless instead
+// of rejected.
+func TestCalculateRejectsACostBeyondTheStorageColumn(t *testing.T) {
+	tokens := int64(2_000_000)
+	rate := "99999999.999999"
+	prices := Prices{Input: &rate, Output: &rate}
+	usage := Usage{TextInput: &tokens, TextOutput: &tokens, Input: &tokens, Output: &tokens}
+	total, ok := Calculate(prices, nil, usage)
+	if ok || total != nil {
+		t.Fatalf("out-of-range cost = %v %v, want nil false", total, ok)
+	}
+}
+
+// TestBreakdownUnpriceableComponentIsNil covers the guard: a component with
+// tokens but no rate must not be reported as a zero-dollar part.
+func TestBreakdownUnpriceableComponentIsNil(t *testing.T) {
+	textIn, textOut := int64(10), int64(10)
+	input, output, write := int64(10), int64(10), int64(500)
+	rate := "1"
+	parts, ok := Breakdown(Prices{Input: &rate, Output: &rate}, nil, Usage{
+		TextInput: &textIn, TextOutput: &textOut, Input: &input, Output: &output, CacheWrite: &write,
+	})
+	if !ok {
+		t.Fatal("breakdown refused a structurally valid usage")
+	}
+	if parts.CacheWrite.USD != nil {
+		t.Fatalf("rate-less cache write reported as %v", *parts.CacheWrite.USD)
+	}
+	if parts.CacheWrite.Tokens != 500 {
+		t.Fatalf("cache write tokens = %d", parts.CacheWrite.Tokens)
+	}
+	if parts.TotalUSD() != nil {
+		t.Fatal("total stayed known despite an unpriced component")
+	}
+}

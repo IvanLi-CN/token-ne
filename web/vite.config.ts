@@ -119,6 +119,9 @@ export default defineConfig(({ mode }) => {
       setupFiles: ["./vitest.setup.ts"],
       testTimeout: 20_000,
       hookTimeout: 20_000,
+      // The Playwright layout harness runs in a real browser; vitest must not
+      // try to execute it.
+      exclude: ["e2e/**", "node_modules/**"],
     },
   };
 });

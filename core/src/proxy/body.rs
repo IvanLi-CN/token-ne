@@ -71,6 +71,23 @@ impl RequestBody {
             .and_then(normalize_prompt_cache_key)
     }
 
+    /// Reasoning effort the client asked for, as metadata only. Accepts the
+    /// chat shape and the Responses `reasoning.effort` shape; missing,
+    /// non-string and empty values are absent, over-long values are truncated.
+    pub fn reasoning_effort(&self) -> Option<String> {
+        let raw = self
+            .value
+            .get("reasoning_effort")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                self.value
+                    .get("reasoning")
+                    .and_then(|reasoning| reasoning.get("effort"))
+                    .and_then(Value::as_str)
+            })?;
+        normalize_reasoning_effort(raw)
+    }
+
     /// Update the parsed snapshot in place, then serialize once for this candidate.
     pub(super) fn rewrite_for_attempt(
         &mut self,
@@ -92,6 +109,13 @@ impl RequestBody {
     }
 }
 
+/// Reasoning effort is display-only metadata; empty values are absent and the
+/// cap keeps a hostile client from bloating the usage row and the drawer.
+pub fn normalize_reasoning_effort(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.chars().take(64).collect())
+}
+
 pub fn normalize_prompt_cache_key(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.chars().take(256).collect())
 }
@@ -103,6 +127,27 @@ mod tests {
 
     fn parse(value: serde_json::Value) -> RequestBody {
         RequestBody::parse(Bytes::from(serde_json::to_vec(&value).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn reasoning_effort_accepts_chat_and_responses_shapes() {
+        let chat = parse(serde_json::json!({"model":"m","reasoning_effort":" high "}));
+        assert_eq!(chat.reasoning_effort().as_deref(), Some("high"));
+
+        let responses = parse(serde_json::json!({"model":"m","reasoning":{"effort":"low"}}));
+        assert_eq!(responses.reasoning_effort().as_deref(), Some("low"));
+
+        let missing = parse(serde_json::json!({"model":"m"}));
+        assert_eq!(missing.reasoning_effort(), None);
+
+        let empty = parse(serde_json::json!({"model":"m","reasoning_effort":"   "}));
+        assert_eq!(empty.reasoning_effort(), None);
+
+        let numeric = parse(serde_json::json!({"model":"m","reasoning_effort":7}));
+        assert_eq!(numeric.reasoning_effort(), None);
+
+        let long = parse(serde_json::json!({"model":"m","reasoning_effort":"e".repeat(120)}));
+        assert_eq!(long.reasoning_effort().unwrap().chars().count(), 64);
     }
 
     #[test]
@@ -329,6 +374,12 @@ impl ProxyBody {
     pub fn prompt_cache_key(&self) -> Option<String> {
         match &self.kind {
             ProxyKind::Json(body) => body.prompt_cache_key(),
+            ProxyKind::Multipart(_) => None,
+        }
+    }
+    pub fn reasoning_effort(&self) -> Option<String> {
+        match &self.kind {
+            ProxyKind::Json(body) => body.reasoning_effort(),
             ProxyKind::Multipart(_) => None,
         }
     }

@@ -39,7 +39,8 @@ export function displayBytes(value: number | null | undefined): string {
   if (value == null) return "—";
   if (value < 1_024) return `${value} B`;
   if (value < 1_048_576) return `${(value / 1_024).toFixed(1)} KiB`;
-  return `${(value / 1_048_576).toFixed(2)} MiB`;
+  if (value < 1_073_741_824) return `${(value / 1_048_576).toFixed(2)} MiB`;
+  return `${(value / 1_073_741_824).toFixed(2)} GiB`;
 }
 
 export function displayRate(value: number | null | undefined): string {

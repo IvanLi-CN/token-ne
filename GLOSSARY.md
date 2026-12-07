@@ -615,12 +615,20 @@ _Avoid_: Price version history, price cache, editable history
 _Avoid_: Request page, trace view
 
 **Gateway error classification** (网关错误分类):
-**Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于上游原始错误。
+**Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于 **Upstream error detail**。
 _Avoid_: Upstream error, raw error
 
 **Upstream error detail** (上游错误详情):
 上游响应中结构化 `error` 对象的 `code`、`type` 与截断后的 `message`；用于解释网关错误分类背后的上游原因，不包含原始响应体。
 _Avoid_: Upstream body, raw upstream error
+
+**Failure chain** (失败因果链):
+一次转发失败的三段因果序列：**Upstream error detail**、**Gateway error classification** 与 **Rewrite outcome**；三段合起来解释客户端最终收到该结果的原因。
+_Avoid_: Error sections, error group
+
+**Rewrite outcome** (改写结果):
+客户端最终收到的下游状态与错误码；命中状态改写规则时错误码来自规则，本地固定映射（401/403、编码/协议、1xx/3xx 映射为 502）时状态与错误码由映射决定且无改写错误码，其余情况沿用原始上游状态且无改写错误码；与上游状态、**Gateway error classification** 是不同层次的事实。
+_Avoid_: Rewritten status, downstream error
 
 **Request detail deep link** (请求详情深链):
 `/requests?request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。

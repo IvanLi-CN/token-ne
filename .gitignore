@@ -18,6 +18,8 @@
 /web/node_modules/
 /web/dist/
 /web/dist-demo/
+/web/test-results/
+/web/playwright-report/
 /web/.vite/
 /web/coverage/
 *.tsbuildinfo
