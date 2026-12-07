@@ -71,7 +71,7 @@
 - 会话亲和的 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id` 已接入实时读模型；亲和候选排序与当前绑定重算尚未实现，当前仍展示稳定候选顺序。
 - 会话详情页缺少响应头形式的 `Referrer-Policy`、访问日志与审计对原始 key 的脱敏（当前只有文档级 `no-referrer`）；实时页的实时记录详情抽屉仍是组件内弹窗，未纳入 URL。
 - 虚拟化覆盖会话列表（含行语义）、实时记录表、模型性能表、上游卡片网格、上游详情的对话/模型/记录三张列表与 scoped 记录；路由决策、出站代理与实例列表仍全量渲染。
-- 工作集与亲和快照各读一次 5 分钟窗口、上限 2000 条终态事件，两个载荷都不暴露是否触及上限：终端事件率长期高于约 6.7/s 时窗口最早一段被静默丢弃，亲和对话数/模型列表会少算，且 `has_more` 仍为 `false`，会话详情页会因此把仍在工作的会话显示为已离开工作集。需要读取 2001 条或由 store 返回完整性标记，并把该标记下发到 `live.conversations`/`live.upstreams`/`live.upstream-detail`。
+- 工作集与亲和快照各读一次 5 分钟窗口、上限 2000 条终态事件；读取多取一条以识别是否触及上限，`live.conversations`、`live.upstreams` 与 `live.upstream-detail` 的 `working_set_truncated` 表达该事实，前端据此把亲和计数与工作集成员判定显示为未知，而不是少算的数字或“已离开工作集”（已实现）。
 - 列表分页档位（20/50/100）是 SSE topic 参数的一部分：改档会改变订阅键并重开全部 topic（会话、上游、上游详情），触发额外快照；按固定 limit 订阅、前端切片尚未实现。
 - `live.records` 仍只有 5 分钟窗口与 20/50/100 档；会话详情页的历史分页走 `/api/affinity-bindings/.../requests`（复合 keyset 游标与 `00045` 索引），实时尾部用 `filters.downstream_key` 订阅后本地匹配，`request_id` 去重并以 100 条为上限标注“可能不完整”。
 - 在途活跃快照尚未携带首次尝试的亲和字段。
