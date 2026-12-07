@@ -40,14 +40,32 @@
   outline-offset: 2px;
 }
 /* The shell drops its content padding to 16px per side at 767px, which no
-   longer leaves room to hang the control, so it returns to the flow there. */
+   longer leaves room to hang the control. It returns to the flow as a left
+   column of the heading, so the eyebrow, the title and the description keep one
+   left edge instead of the title being pushed right by the control. */
 @media (max-width: 767px) {
+  .page-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 8px;
+  }
+  .page-title-row {
+    display: contents;
+  }
   .page-back {
     position: static;
     transform: none;
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    align-self: center;
     width: 32px;
     height: 36px;
     margin-right: 0;
+  }
+  .page-eyebrow,
+  .page-title-row > h1,
+  .page-heading > p {
+    grid-column: 2;
   }
 }
 .page-eyebrow {
