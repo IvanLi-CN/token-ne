@@ -235,7 +235,7 @@ describe("model edit page", () => {
     expect(await screen.findByRole("heading", { name: "价格时间轴" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: "从现在插入新价格" })).toBeTruthy();
     expect(await screen.findByText(/受影响模型：example/)).toBeTruthy();
-    expect(screen.getByLabelText("模型 ID")).toHaveProperty("value", "example");
+    expect(screen.getByText("example", { selector: "code" })).toBeTruthy();
     const list = await openPicker();
     const first = within(list).getByRole("option", { name: /共享 A/ });
     expect(first.textContent).toContain("builtin / openai/gpt-4o");
@@ -286,7 +286,8 @@ describe("model edit page", () => {
     });
     expect(state.ledger).toBe("ledger-b");
     expect(await screen.findByText(/已保存绑定，生效于/)).toBeTruthy();
-    expect(await screen.findByText(/当前绑定：共享 B/)).toBeTruthy();
+    const bindingB = await screen.findByRole("complementary", { name: "绑定状态" });
+    expect(within(bindingB).getByText("共享 B")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "发布时间轴" })).toBeTruthy();
     await waitFor(() => expect(screen.getByLabelText("输入价格")).toHaveProperty("value", "9"));
   });
@@ -310,7 +311,8 @@ describe("model edit page", () => {
       });
     });
     expect(await screen.findByText(/已创建并绑定价格台账「共享 C」/)).toBeTruthy();
-    expect(await screen.findByText(/当前绑定：共享 C/)).toBeTruthy();
+    const bindingC = await screen.findByRole("complementary", { name: "绑定状态" });
+    expect(within(bindingC).getByText("共享 C")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "价格时间轴" })).toBeTruthy();
     expect(screen.getAllByText("当前无生效价格").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "发布时间轴" })).toBeTruthy();

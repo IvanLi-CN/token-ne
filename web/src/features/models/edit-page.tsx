@@ -10,7 +10,7 @@ import { queryKeys } from "../../lib/query-client";
 import { PriceTimelineDrawer } from "../prices/timeline";
 import { type ModelUpdateInput, modelsApi } from "./api";
 import { LedgerPicker } from "./ledger-picker";
-import { Field, FormError } from "./management";
+import { FormError } from "./management";
 
 /** Shared cache prefix: the picker and the price region read the same ledgers. */
 const ledgerKeys = { all: ["price-ledgers"] as const, list: ["price-ledgers", "list"] as const };
@@ -179,29 +179,38 @@ export default function SystemModelEditPage() {
       {model.isPending && <p className="muted">正在读取模型…</p>}
       {model.data && (
         <div className="flex flex-col gap-6">
-          <section className="surface-card p-5">
+          <section className="surface-card">
             <div className="panel-heading">
               <div>
-                <h2>模型元数据</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2>模型元数据</h2>
+                  {modelId && (
+                    <span className="inline-flex items-center gap-2">
+                      <span className="visually-hidden">模型 ID</span>
+                      <code className="rounded-md border border-[var(--border)] px-2 py-0.5 text-xs text-[var(--muted)]">
+                        {modelId}
+                      </code>
+                    </span>
+                  )}
+                </div>
                 <p className="muted">
                   选择一个价格台账只改变草稿绑定；保存时提交绑定，服务器写入绑定生效时刻。
                 </p>
               </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {ledgerChanged && <StatusBadge tone="warning">未保存绑定</StatusBadge>}
+                <span className="text-sm">启用模型</span>
+                <Switch
+                  checked={enabledValue}
+                  label="启用模型"
+                  disabled={pending}
+                  onChange={setEnabled}
+                />
+              </div>
             </div>
-            <form onSubmit={saveMetadata} className="flex flex-col gap-5">
-              <div className="grid gap-5 sm:grid-cols-2">
-                <Field label="模型 ID">
-                  <input className="input rounded-xl" value={modelId} readOnly />
-                </Field>
-                <Field label="启用模型">
-                  <Switch
-                    checked={enabledValue}
-                    label="启用模型"
-                    disabled={pending}
-                    onChange={setEnabled}
-                  />
-                </Field>
-                <div className="flex flex-col gap-2 sm:col-span-2">
+            <form onSubmit={saveMetadata} className="flex flex-col gap-5 px-5 pb-5">
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+                <div className="flex flex-col gap-2">
                   <span className="text-sm">价格台账</span>
                   <LedgerPicker
                     ledgers={ledgers.data ?? []}
@@ -226,16 +235,6 @@ export default function SystemModelEditPage() {
                       </Button>
                     </div>
                   )}
-                  <p className="muted text-xs">
-                    {boundLedgerId
-                      ? `当前绑定：${boundName ?? boundLedgerId} · 绑定于 ${formatTime(boundAt)}`
-                      : "该模型尚未绑定价格台账。"}
-                    {ledgerChanged && (
-                      <span className="ml-2">
-                        <StatusBadge tone="warning">未保存绑定</StatusBadge>
-                      </span>
-                    )}
-                  </p>
                   {ledgerChanged && (
                     <p className="text-xs text-[var(--warning)]">
                       {`已选择「${draftName ?? ledgerId}」：保存模型元数据后绑定才生效，下方时间轴在此之前只读。`}
@@ -243,6 +242,29 @@ export default function SystemModelEditPage() {
                   )}
                   {notice && <p className="text-xs text-[var(--success)]">{notice}</p>}
                 </div>
+                <aside
+                  aria-label="绑定状态"
+                  className="flex flex-col gap-3 rounded-xl border border-[var(--border)] p-4"
+                >
+                  <span className="text-sm">绑定状态</span>
+                  <dl className="grid gap-2 text-xs">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="muted">当前台账</dt>
+                      <dd>{boundLedgerId ? (boundName ?? boundLedgerId) : "未绑定"}</dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="muted">生效时刻</dt>
+                      <dd>{boundLedgerId ? formatTime(boundAt) : "—"}</dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="muted">共享模型</dt>
+                      <dd>{affectedModels.length} 个</dd>
+                    </div>
+                  </dl>
+                  {ledgerChanged && (
+                    <p className="text-xs text-[var(--warning)]">{`草稿：${draftName ?? ledgerId}`}</p>
+                  )}
+                </aside>
               </div>
               {creating && (
                 <div className="flex flex-col gap-2 rounded-xl border border-[var(--border)] p-3">
