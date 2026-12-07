@@ -49,6 +49,7 @@
 - 无论是否发生过重试，生图端点的终态失败都按本节规则改写：未计费失败（连接/DNS/TLS 失败，或快照可重试状态集合中的状态码）在同一候选内重试后仍失败时照常改写；计费不确定失败中的首字节超时、空闲超时与提交前 SSE 错误不重试，同样改写为 `503 upstream_unavailable`，并与其它可重试失败一样带 `x-token-ne-retryable: true`——网关自己不重试是计费假设的取舍，下游是否重发整张图由下游决定。`200` 但 body 是错误对象是例外：默认策略下没有规则匹配它（`upstream_status` 只允许 `408`/`429`/`5xx`，因此只有自定义 `error_class: [upstream_http_error]` 规则能匹配到它），按现有行为返回不带 `x-token-ne-retryable` 和 `Retry-After` 的 `503 upstream_unavailable`。`x-token-ne-attempts` 反映实际尝试次数。「未计费」是按失败类别作出的假设，上游是否已经扣费在本系统中不可观测。
 - 返回 `Retry-After` 和 `x-token-ne-retryable: true`；`x-token-ne-upstream-status` 只在存在真实上游 HTTP 状态时附加。
 - 存在真实上游 HTTP 状态且下游状态与之不同时，原始上游状态写入 usage event 的 `status_rewritten_from`；这覆盖改写规则命中、`401`/`403` 映射 `502`、编码/协议错误映射 `502`、`1xx`/`3xx` 映射 `502`。`error_class` 为 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`local_validation_error`、`aborted` 时写 `null`（即使已收到上游响应头），不得伪造 sentinel。
+- 改写规则命中时，规则自身的 `code` 写入 usage event 的 `rewritten_code`；透传与固定本地映射（`upstream_auth_failed`/`upstream_encoding_error`/`upstream_protocol_error`）保持 `null`，`outcome=success` 时也必须为空。旧 Core 与导入历史为 `null`。
 - 已提交的流不改写状态码。
 - 本地合成的 `502 upstream_auth_failed`、`502 upstream_encoding_error`、`502 upstream_protocol_error` 在终态保持 502 和原 code，不改写为 503，也不带 `x-token-ne-retryable`；真实上游状态与之不同时由 `status_rewritten_from` 记录，相同时为空。
 

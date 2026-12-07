@@ -49,4 +49,28 @@ describe("requestDetail fixture", () => {
     expect(ttfb).toBeLessThanOrEqual(attempt);
     expect(ttft).toBeLessThanOrEqual(total);
   });
+
+  // A rejected request produced nothing, so it must not report a total or a
+  // cost without the dimensions and the split that explain them: the drawer
+  // would render a token total beside an empty bar.
+  it("leaves a rejected row without tokens, cost or a split", () => {
+    const rejected = requestDetail({
+      ...successRow,
+      request_id: "demo-scene-request-4",
+      outcome: "upstream_error",
+      http_status: 503,
+      status_rewritten_from: 429,
+      rewritten_code: "upstream_rate_limited",
+      total_tokens: null,
+      cost_usd: null,
+      ttft_ms: null,
+      duration_ms: 9_982,
+    }) as RequestDetail;
+    expect(rejected.total_tokens).toBeNull();
+    expect(rejected.cost_usd).toBeNull();
+    expect(rejected.cost_parts ?? null).toBeNull();
+    expect(rejected.input_tokens).toBeNull();
+    // The wall clock it did measure survives, so the readout is not blank.
+    expect(rejected.duration_ms).toBe(9_982);
+  });
 });

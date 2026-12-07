@@ -655,7 +655,7 @@ _Avoid_: Upstream body, raw upstream error
 _Avoid_: Error sections, error group
 
 **Rewrite outcome** (改写结果):
-客户端最终收到的下游状态与错误码；命中状态改写规则时错误码来自规则，本地固定映射（401/403、编码/协议、1xx/3xx 映射为 502）时状态与错误码由映射决定且无改写错误码，其余情况沿用原始上游状态且无改写错误码；与上游状态、**Gateway error classification** 是不同层次的事实。
+客户端最终收到的下游状态与错误码，来源有三：命中状态改写规则时状态与错误码来自规则；本地固定映射（401/403、编码/协议、1xx/3xx 映射为 502）与无上游响应的传输/本地失败按固定映射合成状态；透传时沿用原始上游状态。三者中只有改写规则命中会带改写错误码；与上游状态、**Gateway error classification** 是不同层次的事实。
 _Avoid_: Rewritten status, downstream error
 
 **Request detail deep link** (请求详情深链):

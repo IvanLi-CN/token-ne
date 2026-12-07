@@ -14,7 +14,8 @@ ADR 0037 建立了 **Upstream error detail** 的采集边界，但只在 SSE 扫
 
 ## Decision
 
-- Core 在 `terminal_failure` 生成改写响应之前读取上游响应体，上限沿用 `limits.nonstream_inspect_bytes`；解析结构化 `error` 对象并写入 `upstream_error_code`、`upstream_error_type`、`upstream_error_message`，截断与隐私边界沿用 ADR 0037。
+- Core 在 `after_failure` 中先让 `terminal_failure` 决定是否合成响应，**仅当它返回合成响应时**才读取上游响应体；透传分支（客户端 `x-token-ne-no-status-rewrite`、改写关闭、无规则命中）不读取，否则会把仍要交给客户端的 body 抽干，429 会变成 502、5xx 会变空。读取上限沿用 `limits.nonstream_inspect_bytes`；解析结构化 `error` 对象并写入 `upstream_error_code`、`upstream_error_type`、`upstream_error_message`，截断与隐私边界沿用 ADR 0037。
+- `status_rewritten_from` 仅在失败类别确实收到上游 HTTP 状态时写入；传输类（连接、DNS、TLS、首字节/空闲超时）与本地校验/中止类别即使已收到响应头也留空，否则控制面以 422 丢弃整个事件。
 - `usage_events` 新增可空 `rewritten_code`；仅在响应被改写时写入改写规则的 `code`。
 - 读取超限、超时、非 JSON 或缺少结构化 `error` 对象时放弃解析，三个字段保持 `null`，网关分类与下游状态不变。
 - 不持久化原始响应体、响应头或请求体；历史行不回填。
@@ -36,5 +37,6 @@ ADR 0037 建立了 **Upstream error detail** 的采集边界，但只在 SSE 扫
 
 - `docs/adr/0037-upstream-error-detail-persistence.md`
 - `docs/specs/request-detail/SPEC.md`
+- `core/src/proxy/retry/deliver.rs`
 - `core/src/proxy/retry.rs`
 - `core/src/proxy/sse.rs`

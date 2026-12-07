@@ -36,9 +36,10 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
     // the upstream 429 for the failure chain and records the rewrite code.
     const httpStatus = failed ? 503 : limited ? 503 : 200;
     const outcome = failed ? "upstream_error" : limited ? "upstream_error" : "success";
-    // REAL.total is 197,698 at 92% cache: the median production shape, and the
-    // same sum the detail's own token dimensions add up to.
-    const totalTokens = failed ? null : REAL.total;
+    // Only a success generated anything: a 429 rewrite and a 502 rewrite were
+    // both rejected upstream, so they carry no tokens and no cost. REAL.total is
+    // 197,698 at 99.5% cache, the same sum the detail's dimensions add up to.
+    const totalTokens = outcome === "success" ? REAL.total : null;
     return {
       event_id: fixtureId("event", index),
       request_id: fixtureId("request", index),
@@ -73,9 +74,9 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
           : null,
       reasoning_effort: index % 3 === 0 ? "high" : null,
       attempt_count: failed ? 3 : limited ? 2 : 1,
-      // Magnitudes come from production medians over 137k successful gateway
-      // requests: ~139k input tokens (92% cache hits), 354 output, 10.8 s wall
-      // clock, 6.6 s to first byte.
+      // Magnitudes come from one real successful request: 197.1k input tokens
+      // (99.5% cache hits), 587 output, 11.9 s wall clock, 6.5 s to first byte.
+      // Varied per row so the list is not one shape repeated.
       ttft_ms: failed ? null : REAL.ttft + (index % 5) * 900,
       duration_ms: failed ? REAL.failedDuration : REAL.duration + (index % 7) * 1_500,
       total_tokens: totalTokens,

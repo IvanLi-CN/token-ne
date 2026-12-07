@@ -268,10 +268,12 @@ func TestCalculateImageTierOverlay(t *testing.T) {
 	}
 }
 
-// TestBreakdownPartsSumToTotal pins the invariant the drawer relies on: the
-// components it renders add up to the stored total, so a reader never sees a
-// split that contradicts the price they were charged.
-func TestBreakdownPartsSumToTotal(t *testing.T) {
+// TestBreakdownPartsAreRoundedPerComponent pins the display contract: each
+// component is rounded to the microdollar on its own, while the stored total is
+// the exact sum rounded once. The parts can therefore sit a few microdollars
+// away from the total, and TestCalculateRoundsTheExactSumOnce is the case where
+// they do; this fixture has no drift, which is why both read 0.000275 here.
+func TestBreakdownPartsAreRoundedPerComponent(t *testing.T) {
 	textIn, textOut := int64(80), int64(416)
 	input, cached, output := int64(256), int64(176), int64(416)
 	rateIn, rateCached, rateOut := "0.15", "0.075", "0.6"
