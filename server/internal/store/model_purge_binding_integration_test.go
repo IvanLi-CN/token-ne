@@ -33,12 +33,7 @@ func TestModelPurgeArchivedBindingIntegration(t *testing.T) {
 			{"delete from audit_events where target_id=any($1::text[])", []any{models}},
 			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
-			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=any($1::text[]))", []any{models}},
-			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=any($1::text[]))", []any{models}},
-			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))", []any{models}},
 			{"delete from models where model_id=any($1::text[])", []any{models}},
-			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))", []any{models}},
-			{"with b as (delete from model_price_ledger_bindings where model_id=any($1::text[]) returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{models}},
 		} {
 			if _, err := s.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
 				t.Logf("cleanup %q: %v", step.sql, err)

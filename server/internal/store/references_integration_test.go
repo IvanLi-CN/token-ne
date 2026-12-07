@@ -36,13 +36,8 @@ func TestDeleteReportsReferencesIntegration(t *testing.T) {
 		for _, statement := range []string{
 			"delete from model_route_rules where id='" + routeID + "'",
 			"delete from model_prices where model_id='" + modelID + "'",
-			"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
-			"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
-			"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
 			"delete from upstream_models where model_id='" + modelID + "'",
 			"delete from models where model_id='" + modelID + "'",
-			"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
-			"with b as (delete from model_price_ledger_bindings where model_id='" + modelID + "' returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)",
 			"delete from upstreams where id in ('" + upstreamA + "','" + upstreamB + "')",
 		} {
 			_, _ = s.Pool.Exec(ctx, statement)
@@ -150,12 +145,7 @@ func TestModelCreateIgnoresRoutePatternsIntegration(t *testing.T) {
 		// also leaks a row into every later run on a shared test database.
 		for _, step := range []string{
 			"delete from model_route_rules where id='" + routeID + "'",
-			"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id in ('" + target + "','" + alias + "'))",
-			"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id in ('" + target + "','" + alias + "'))",
-			"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "'))",
 			"delete from models where model_id in ('" + target + "','" + alias + "')",
-			"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "'))",
-			"with b as (delete from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "') returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)",
 		} {
 			_, _ = s.Pool.Exec(cleanupCtx, step)
 		}

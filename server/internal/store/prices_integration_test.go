@@ -55,12 +55,7 @@ func cleanPriceState(t *testing.T, ctx context.Context, s *Store, models []strin
 		}{
 			{"delete from usage_events where core_instance=$1", []any{instance}},
 			{"delete from model_prices where model_id=any($1::text[])", []any{models}},
-			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=any($1::text[]))", []any{models}},
-			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=any($1::text[]))", []any{models}},
-			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))", []any{models}},
 			{"delete from models where model_id=any($1::text[])", []any{models}},
-			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=any($1::text[]))", []any{models}},
-			{"with b as (delete from model_price_ledger_bindings where model_id=any($1::text[]) returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{models}},
 			{"delete from upstreams where id=any($1::text[]::uuid[])", []any{upstreams}},
 			{"delete from core_instances where id=$1", []any{instance}},
 			{"delete from core_versions where version=$1", []any{version}},

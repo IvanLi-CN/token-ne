@@ -38,12 +38,7 @@ func TestUpstreamPoliciesIntegration(t *testing.T) {
 			{"delete from model_route_rules where target_model_id = any($1::text[])", models},
 			{"delete from upstream_model_policies where upstream_id = any($1::uuid[])", upstreams},
 			{"delete from upstream_models where upstream_id = any($1::uuid[])", upstreams},
-			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id = any($1::text[]))", models},
-			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id = any($1::text[]))", models},
-			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id = any($1::text[]))", models},
 			{"delete from models where model_id = any($1::text[])", models},
-			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id = any($1::text[]))", models},
-			{"with b as (delete from model_price_ledger_bindings where model_id = any($1::text[]) returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", models},
 			{"delete from upstreams where id = any($1::uuid[])", upstreams},
 		} {
 			if _, execErr := s.Pool.Exec(cleanupCtx, step.statement, step.arg); execErr != nil {
@@ -57,7 +52,7 @@ func TestUpstreamPoliciesIntegration(t *testing.T) {
 	if _, e = s.Pool.Exec(ctx, `with m(model_id) as (values($1),($2)),
 l as (insert into price_ledgers(id,name) select gen_random_uuid(),model_id from m returning id,name),
 b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),l.name,l.id,'-infinity'::timestamptz from l),
-r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id)
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id,ledger_id)
 insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
 select m.model_id,true,r.id,l.id,'-infinity'::timestamptz from m join l on l.name=m.model_id join r on r.ledger_id=l.id`, modelA, modelX); e != nil {
 		t.Fatalf("insert models: %v", e)

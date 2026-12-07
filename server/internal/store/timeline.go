@@ -491,8 +491,9 @@ func applyProfileLockOnly(ctx context.Context, tx pgx.Tx, modelID string, upstre
 	if upstreamID != nil {
 		upstreamArg = *upstreamID
 	}
-	err := tx.QueryRow(ctx, `select id::text,current_version from price_timelines
-where model_id=$1 and upstream_id is not distinct from $2::uuid for update`, modelID, upstreamArg).Scan(&timelineID, &current)
+	err := tx.QueryRow(ctx, `select t.id::text,t.current_version from price_timelines t
+join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null
+where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, upstreamArg).Scan(&timelineID, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

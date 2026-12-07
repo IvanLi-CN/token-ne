@@ -581,13 +581,8 @@ select $1,true,r.id,l.id,'-infinity'::timestamptz from r,l`, modelID); err != ni
 		for _, step := range []string{
 			"delete from core_instances where id in ('" + v1Instance + "','" + v2Instance + "')",
 			"delete from core_versions where id in ('" + v1Version + "','" + v2Version + "')",
-			"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
-			"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id='" + modelID + "')",
-			"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
 			"delete from models where model_id='" + modelID + "'",
 			// The model points at this revision; it can only go once the model is gone.
-			"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id='" + modelID + "')",
-			"with b as (delete from model_price_ledger_bindings where model_id='" + modelID + "' returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)",
 		} {
 			if _, execErr := s.Pool.Exec(cleanupCtx, step); execErr != nil {
 				t.Logf("cleanup %q: %v", step, execErr)

@@ -22,12 +22,7 @@ func catalogCleanup(t *testing.T, ctx context.Context, s *Store, upstreams, mode
 			{"delete from model_route_rules where pattern = any($1::text[])", []any{patterns}},
 			{"delete from model_prices where model_id = any($1::text[])", []any{models}},
 			{"delete from upstreams where id = any($1::text[]::uuid[])", []any{upstreams}},
-			{"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id = any($1::text[]))", []any{models}},
-			{"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id = any($1::text[]))", []any{models}},
-			{"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id = any($1::text[]))", []any{models}},
 			{"delete from models where model_id = any($1::text[])", []any{models}},
-			{"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id = any($1::text[]))", []any{models}},
-			{"with b as (delete from model_price_ledger_bindings where model_id = any($1::text[]) returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", []any{models}},
 		} {
 			if _, err := s.Pool.Exec(cleanupCtx, step.sql, step.args...); err != nil {
 				t.Logf("cleanup %q: %v", step.sql, err)
@@ -350,22 +345,17 @@ func TestCatalogImportIntegration(t *testing.T) {
 	if err = s.Pool.QueryRow(ctx, "select enabled,billing_revision_id::text from models where model_id=$1", target).Scan(&enabled, &billingRevision); err != nil {
 		t.Fatal(err)
 	}
-	if enabled || billingRevision == nil {
+	// REQ-PLB-001: an upstream-preset import supplies no price, so the new
+	// ledger starts as an explicit unpriced gap instead of an all-null revision.
+	if enabled || billingRevision != nil {
 		t.Fatalf("created model enabled=%v billing_revision=%v", enabled, billingRevision)
 	}
 	model, err := s.Model(ctx, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model.BillingState == nil || model.BillingState.PriceRevisionID == "" || model.BillingState.Source != "manual" || model.Enabled {
+	if model.BillingState == nil || model.BillingState.PriceRevisionID != "" || !model.PricingGap || model.Enabled {
 		t.Fatalf("created model response state = %+v", model)
-	}
-	var scope, source string
-	if err = s.Pool.QueryRow(ctx, "select scope,source from price_revisions where id=$1", model.BillingState.PriceRevisionID).Scan(&scope, &source); err != nil {
-		t.Fatal(err)
-	}
-	if scope != "global" || source != "manual" {
-		t.Fatalf("initial revision scope=%q source=%q", scope, source)
 	}
 
 	var capabilityName string
