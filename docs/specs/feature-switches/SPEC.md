@@ -5,7 +5,7 @@
 ## Context and Scope
 
 - Context: token-ne needs product features whose values are visible and editable in one central surface, including temporary experimental capabilities that must be removed after validation, without making feature availability depend on an invisible deployment setting.
-- In scope: the system feature configuration center, a code-defined feature registry with dot-separated keys and two lifecycles (`standard` and `experimental`), typed controls (`toggle`, `select`, `number`), the persisted value and its audit, the `prices.sync` feature, the `prices.auto_refresh` feature, the experimental `images.generate` feature, the stable local controls in the System → 模型 price section, removal of the development-stage contract switch, and migration of existing price-sync and image gates.
+- In scope: the system feature configuration center, a code-defined feature registry with dot-separated keys and two lifecycles (`standard` and `experimental`), typed controls (`toggle`, `select`, `number`), the persisted value and its audit, the `prices.sync` feature, the `prices.auto_refresh` feature, the experimental `images.generate` feature, the `routing.route_trace` feature, the stable local controls in the System → 模型 price section, removal of the development-stage contract switch, and migration of existing price-sync and image gates.
 - Out of scope: gray releases, percentage rollout, per-key or per-tenant feature cohorts, hidden deployment overrides, performance governance, global control of data-plane settings, authentication settings, arbitrary feature creation from the UI, general feature dependency graphs beyond the explicit `prices.auto_refresh` → `prices.sync` dependency, and feature-driven visibility of navigation entries, routes, or settings surfaces.
 
 ## Terms and Interfaces
@@ -43,6 +43,7 @@
 - `prices.sync` MUST remain a registered standard feature, labeled 价格同步, defaulting to disabled, with a local control in the System → 模型 price section.
 - `prices.auto_refresh` MUST be a registered standard feature, labeled 自动更新价格源, defaulting to disabled, with a local control in the System → 模型 price-source card. It MUST depend on `prices.sync` and MUST NOT activate its scheduled task or reminder while `prices.sync` is disabled.
 - `images.generate` MUST be registered as an experimental feature, defaulting to disabled, with no local control.
+- `routing.route_trace` MUST be a registered standard feature, labeled 路由轨迹, defaulting to enabled, with no local control; it gates attempt, route, and rejection recording plus the trace read surfaces defined by [`../route-trace/SPEC.md`](../route-trace/SPEC.md).
 - Inputs: compiled feature registry and persisted state.
 - Outputs: every listed feature has a code implementation; no administrator can create a feature that has no behavior.
 - covers: `../../prd.md#fr-27-系统功能配置中心`

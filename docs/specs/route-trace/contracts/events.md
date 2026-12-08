@@ -1,0 +1,111 @@
+# 路由轨迹事件契约
+
+本文件固定 usage event 与 live SSE 载荷的增量。HTTP 读面见 `./http-apis.md`，存储见 `./db.md`。
+
+## Usage event 增量
+
+usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `null`/空数组处理，不得伪造。
+
+```json
+{
+  "attempts": [
+    {
+      "attempt_index": 1,
+      "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+      "upstream_model": "gpt-5-2026-xx",
+      "egress_mode": "direct",
+      "egress_proxy_id": null,
+      "started_at": "2026-12-08T12:00:00.120Z",
+      "ttfb_ms": 380,
+      "duration_ms": 5000,
+      "http_status": 503,
+      "error_class": "upstream_http_error",
+      "error_code": "upstream_unavailable",
+      "retry": true,
+      "terminal": false
+    }
+  ],
+  "route_trace": {
+    "requested_model": "gpt-5-codex",
+    "resolved_model": "gpt-5.1",
+    "resolution": {
+      "rule_id": "0193f0c2-7b1a-7c3e-9f00-000000000010",
+      "scope": "global",
+      "position": 3,
+      "match": "glob"
+    },
+    "affinity": {
+      "source": "exact",
+      "epoch": 4,
+      "generation": 7,
+      "target_upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+      "hard": false,
+      "blocked": false
+    },
+    "candidates": [
+      {
+        "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+        "upstream_model": "gpt-5-2026-xx",
+        "order": 1,
+        "state": "available"
+      }
+    ],
+    "excluded": [
+      {
+        "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000006",
+        "upstream_model": "gpt-5-2026-xx",
+        "reason": "policy_denied"
+      }
+    ],
+    "truncated": false
+  }
+}
+```
+
+- `attempt_index` 从 1 开始且连续；每个请求 1–10 次。
+- `started_at` 是尝试开始时间；`ttfb_ms`/`duration_ms` 未知时为 `null`。
+- `http_status` 只在收到上游响应头时非空；传输失败为 `null`。
+- `retry=true` 表示这次尝试之后确实发起了下一次尝试；终态尝试必须为 `false`。
+- `terminal=true` 只允许出现在最后一次尝试，且其 `upstream_id`/`egress_mode`/`egress_proxy_id` 必须与终态事件一致。
+- `route_trace.candidates` 是实际尝试顺序；`excluded` 是被资格过滤掉、从未进入尝试顺序的绑定。两者各最多 8 条；字符串最多 64 字符，`upstream_model` 最多 128。
+- `route_trace` 与 `attempts` 合并序列化后最多 8 KiB；超出时截断并置 `truncated=true`，不得静默丢弃整个字段。
+
+## 枚举
+
+- `resolution.scope`: `upstream` | `global` | `model_id`
+- `resolution.match`: `exact` | `glob` | `model_id`
+- `candidate.state`: `available` | `disabled` | `proxy_unavailable` | `protocol_demoted`
+- `excluded.reason`: `scope_excluded` | `policy_denied` | `binding_disabled` | `upstream_disabled` | `proxy_unavailable` | `protocol_mismatch`
+- `attempt.error_class`: 与现有 usage event 的 `error_class` 同一封闭词表（`connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`upstream_soft_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`）。
+- `affinity.source`: 与现有 `affinity_source` 同一词表；没有亲和键或功能关闭时为 `null`。
+
+## 能力与功能
+
+- core `/meta` 的 `features` 数组增加 `route_trace`；配置快照用 `features.route_trace` 布尔键标记启用。
+- 控制面功能 `routing.route_trace`：标准生命周期，显示名“路由轨迹”，默认 `true`，无依赖，无本地控件。
+- 关闭时，控制面向声明能力的 core 发布 `features.route_trace=false`；core 停止上报 `attempts`/`route_trace`/拒绝事实。控制面保留已存事实，重新启用后恢复可见。
+- 未声明 `route_trace` 的 core 继续服务；控制面不得要求其字段，也不得向其发布 `true`。
+- 配置快照的 `usage` 增加 `rejection_budget_per_minute`（默认 60，范围 1–600）与 `rejection_burst`（默认 120，范围 1–1200）；由 core 执行。
+
+## 实时载荷
+
+`live.routing` 的 `RoutingDecision` 增加摘要字段：
+
+```json
+{
+  "trace_source": "recorded",
+  "candidate_count": 3,
+  "first_retry_error": "upstream_http_error"
+}
+```
+
+- `trace_source`: `recorded` | `recomputed` | `missing` | `closed`；功能关闭时 MUST 为 `closed`，优先于其他值；功能启用时，`recorded` 表示有记录快照，`recomputed` 表示无快照且已重算（仅旧事件、旧 core），`missing` 表示无快照且未重算；`missing` 与 `closed` 都要求 `candidates` MUST 为空数组，分别显示“未记录”与“已关闭”，MUST NOT 伪造候选。
+- `first_retry_error` 是第一次触发重试的失败分类；没有重试时为 `null`。它修复现有“成功重试时 `retry_reason` 为空”的行为。
+- 完整 `attempts`/`route_trace` 不在列表帧中返回，按 `request_id` 从请求详情读取。
+- `live.upstream-detail` 的对话/模型行增加可选 `touched_requests`：该行涉及、至少一次尝试命中该上游的请求数；现有 `requests` 仍是终态命中数。
+
+## 兼容
+
+- v1 摄入忽略未知字段；新 core 先于 API 部署不会导致摄入失败。
+- 旧 core 事件缺少 `attempts`/`route_trace` 时按 `null`/空数组摄入。
+- 功能关闭时，core 不再发送新字段；控制面保留已存事实但轨迹专用端点返回 `403 feature_disabled`，通用请求详情返回空轨迹字段。

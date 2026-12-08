@@ -682,6 +682,34 @@ _Avoid_: Price version history, price cache, editable history
 单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
 _Avoid_: Request page, trace view
 
+**Request** (请求):
+一次下游调用，对应一条终态用量记录。
+_Avoid_: Call, invocation, API request
+
+**Attempt** (尝试):
+一个 **Request** 内对某个 **Candidate** 发起的一次上游 HTTP 发送；一个请求可以有多次尝试，只有 **Terminal attempt** 进入用量与计费。
+_Avoid_: Try, retry, request
+
+**Terminal attempt** (终态尝试):
+产生下游响应的那次 **Attempt**；控制面的终态用量记录只描述它。
+_Avoid_: Final try, last attempt
+
+**Route trace** (路由轨迹):
+一个 **Request** 的解析、候选、排序、**Attempt** 序列与终态的只读因果视图；每个字段必须标明是记录值、重算值还是未记录。
+_Avoid_: Routing graph, decision tree, trace log
+
+**Rejected request** (拒绝请求):
+在任何 **Attempt** 之前被拒绝的下游调用；没有终态用量记录，不参与用量、费用与请求 KPI。
+_Avoid_: Failed request, blocked request
+
+**Touched upstream** (经过上游):
+至少收到一个 **Request** 的一次 **Attempt** 的上游；与 **Terminal attempt** 的上游区分。
+_Avoid_: Attempted upstream, candidate upstream
+
+**Trace provenance** (轨迹来源):
+**Route trace** 字段的来源：记录值、按当前配置重算、或未记录；三者不得在展示上混淆。功能关闭时轨迹读面显示“已关闭”；这是功能状态，不是字段来源。
+_Avoid_: Data quality, confidence
+
 **Request log** (请求记录):
 按时间区间检索历史用量记录的控制面页面；每行是一条可打开的 **Request detail**，记录既包含网关事件，也包含 **Imported usage bucket**。
 _Avoid_: Usage list, request history page, request table
