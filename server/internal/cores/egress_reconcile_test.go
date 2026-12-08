@@ -553,8 +553,8 @@ func TestMixedFleetGetsTheShapeEachCoreDeclares(t *testing.T) {
 	v1Instance, v2Instance := uuid.NewString(), uuid.NewString()
 	v1Version, v2Version := uuid.NewString(), uuid.NewString()
 	modelID := "mix-" + suffix
-	if _, err = s.Pool.Exec(ctx, "insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,$2,'image',1,1,1),($3,$4,'image',1,2,2)",
-		v1Version, "v1-"+suffix, v2Version, "v2-"+suffix); err != nil {
+	if _, err = s.Pool.Exec(ctx, "insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,$2,'image',1,1,1),($3,$4,'image',1,3,3)",
+		v1Version, "v1-"+suffix, v2Version, "v3-"+suffix); err != nil {
 		t.Fatal(err)
 	}
 	// Declare every capability the snapshot may carry. The shared test database can
@@ -600,7 +600,7 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 	}
 	newer, err := snapshots.Build(ctx, v2Instance, false)
 	if err != nil {
-		t.Fatalf("build for the schema 2 core: %v", err)
+		t.Fatalf("build for the schema 3 core: %v", err)
 	}
 	if older.Schema != 1 || newer.Schema != SchemaCurrent {
 		t.Fatalf("shapes = %d and %d", older.Schema, newer.Schema)
@@ -630,6 +630,6 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 		t.Fatalf("schema 1 body rejected by its own validator: %v", err)
 	}
 	if err = ValidateSnapshot(newer.Body); err != nil {
-		t.Fatalf("schema 2 body rejected: %v", err)
+		t.Fatalf("schema 3 body rejected: %v", err)
 	}
 }

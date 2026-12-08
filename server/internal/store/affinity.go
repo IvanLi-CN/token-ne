@@ -679,9 +679,12 @@ func (s *Store) affinityBindings(ctx context.Context, key AffinityKey) ([]Affini
 	out := []AffinityBinding{}
 	for rows.Next() {
 		var b AffinityBinding
-		if e := rows.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &b.Created, &b.Updated, &b.LastUsed); e != nil {
+		var recent []byte
+		if e := rows.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.Created, &b.Updated, &b.LastUsed); e != nil {
 			return nil, e
 		}
+		b.RecentUpstreams = []string{}
+		_ = json.Unmarshal(recent, &b.RecentUpstreams)
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -921,9 +924,12 @@ func affinityDetailTx(ctx context.Context, tx pgx.Tx, key AffinityKey) (Affinity
 	d.Bindings = []AffinityBinding{}
 	for rows.Next() {
 		var b AffinityBinding
-		if e := rows.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &b.Created, &b.Updated, &b.LastUsed); e != nil {
+		var recent []byte
+		if e := rows.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.Created, &b.Updated, &b.LastUsed); e != nil {
 			return AffinityDetail{}, e
 		}
+		b.RecentUpstreams = []string{}
+		_ = json.Unmarshal(recent, &b.RecentUpstreams)
 		d.Bindings = append(d.Bindings, b)
 	}
 	return d, rows.Err()
