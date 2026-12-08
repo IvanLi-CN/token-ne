@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure } from "../../components/field-errors";
@@ -670,16 +669,26 @@ export function PriceTimelineDrawer({
                     <div className="relative">
                       {/* The divider folds into an arrow that points back at the
                           selected segment this editor writes into. */}
+                      {/* The border stays the only vertical line: it is pixel
+                          snapped, while an SVG stub is not, so drawing the rule
+                          twice leaves a one-pixel step. The arrow only adds its
+                          two arms and tucks their ends into the border. */}
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute -left-6 top-2.5 hidden -translate-x-1/2 lg:block"
+                        className="pointer-events-none absolute -left-[32.5px] top-2 hidden h-6 w-[9px] text-[var(--border)] lg:block"
                       >
-                        <span className="absolute top-1/2 left-1/2 h-[9px] w-[6px] -translate-x-1/2 -translate-y-1/2 bg-[var(--card-bg)]" />
-                        <ChevronLeft
-                          size={14}
-                          strokeWidth={1.5}
-                          className="relative text-[var(--border)]"
-                        />
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 9 24"
+                          className="h-full w-full"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1"
+                          strokeLinecap="butt"
+                          strokeLinejoin="miter"
+                        >
+                          <path d="M7.5 5 L1 12 L7.5 19" />
+                        </svg>
                       </span>
                       <SourceFillControl
                         ledgerId={ledgerId}
