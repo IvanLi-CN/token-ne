@@ -1364,3 +1364,188 @@ async fn rewritten_non_json_upstream_body_keeps_fields_null() {
         "the unparsable body was still read and measured"
     );
 }
+
+fn schema_three_tiers(config: &mut Value, tiers: [&str; 3], urls: [&str; 3]) {
+    config["config_schema_version"] = 3.into();
+    for i in 0..3 {
+        config["upstreams"][i]["tier"] = tiers[i].into();
+        config["upstreams"][i]["enabled"] = (!matches!(tiers[i], "blocked" | "disabled")).into();
+        config["upstreams"][i]["base_url"] = urls[i].into();
+    }
+}
+
+#[tokio::test]
+async fn tier_order_prefers_primary_before_standard_and_last_resort() {
+    let (primary, primary_count) =
+        retrying_target(vec![], None, r#"{"id":"primary"}"#, "application/json").await;
+    let (standard, standard_count) =
+        retrying_target(vec![], None, r#"{"id":"standard"}"#, "application/json").await;
+    let (last, last_count) =
+        retrying_target(vec![], None, r#"{"id":"last"}"#, "application/json").await;
+    let response = core_router(ServerState::new(
+        configured_with(primary.clone(), |config| {
+            schema_three_tiers(
+                config,
+                ["primary", "standard", "last_resort"],
+                [primary.as_str(), standard.as_str(), last.as_str()],
+            );
+        }),
+        "control".into(),
+    ))
+    .oneshot(downstream(json!({"model":"gpt-5"})))
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(primary_count.load(Ordering::SeqCst), 1);
+    assert_eq!(standard_count.load(Ordering::SeqCst), 0);
+    assert_eq!(last_count.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn blocked_and_disabled_tiers_never_become_candidates() {
+    let (blocked, blocked_count) =
+        retrying_target(vec![], None, r#"{"id":"blocked"}"#, "application/json").await;
+    let (standard, standard_count) =
+        retrying_target(vec![], None, r#"{"id":"standard"}"#, "application/json").await;
+    let (disabled, disabled_count) =
+        retrying_target(vec![], None, r#"{"id":"disabled"}"#, "application/json").await;
+    let response = core_router(ServerState::new(
+        configured_with(blocked.clone(), |config| {
+            schema_three_tiers(
+                config,
+                ["blocked", "standard", "disabled"],
+                [blocked.as_str(), standard.as_str(), disabled.as_str()],
+            );
+        }),
+        "control".into(),
+    ))
+    .oneshot(downstream(json!({"model":"gpt-5"})))
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(blocked_count.load(Ordering::SeqCst), 0);
+    assert_eq!(standard_count.load(Ordering::SeqCst), 1);
+    assert_eq!(disabled_count.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn automatic_429_cooldown_skips_the_cooling_candidate() {
+    let (first, first_count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS],
+        Some("5"),
+        r#"{"error":{"message":"slow down","type":"rate_limit_error","code":"rate_limit_exceeded"}}"#,
+        "application/json",
+    )
+    .await;
+    let (second, second_count) = retrying_target(
+        vec![],
+        None,
+        r#"{"id":"ok","usage":{"total_tokens":1}}"#,
+        "application/json",
+    )
+    .await;
+    let router = core_router(ServerState::new(
+        configured_with(first.clone(), |config| {
+            config["upstreams"][0]["base_url"] = first.as_str().into();
+            config["upstreams"][1]["base_url"] = second.as_str().into();
+            config["upstreams"].as_array_mut().unwrap().truncate(2);
+            config["upstream_models"]
+                .as_array_mut()
+                .unwrap()
+                .truncate(3);
+            config["retry"]["respect_retry_after"] = false.into();
+        }),
+        "control".into(),
+    ));
+    let first_response = router
+        .clone()
+        .oneshot(downstream(json!({"model":"gpt-5"})))
+        .await
+        .unwrap();
+    let status = first_response.status();
+    let body = to_bytes(first_response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "body={}",
+        String::from_utf8_lossy(&body)
+    );
+    assert_eq!(first_count.load(Ordering::SeqCst), 1);
+    assert_eq!(second_count.load(Ordering::SeqCst), 1);
+    let second_response = router
+        .oneshot(downstream(json!({"model":"gpt-5"})))
+        .await
+        .unwrap();
+    assert_eq!(second_response.status(), StatusCode::OK);
+    assert_eq!(first_count.load(Ordering::SeqCst), 1);
+    assert_eq!(second_count.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn all_cooling_candidates_return_429_with_retry_after() {
+    let (first, first_count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS; 2],
+        Some("5"),
+        r#"{"error":{"message":"first","type":"rate_limit_error","code":"rate_limit_exceeded"}}"#,
+        "application/json",
+    )
+    .await;
+    let (second, second_count) = retrying_target(
+        vec![StatusCode::TOO_MANY_REQUESTS; 2],
+        Some("7"),
+        r#"{"error":{"message":"second","type":"rate_limit_error","code":"rate_limit_exceeded"}}"#,
+        "application/json",
+    )
+    .await;
+    let state = configured_with(first.clone(), |config| {
+        config["upstreams"][0]["base_url"] = first.as_str().into();
+        config["upstreams"][1]["base_url"] = second.as_str().into();
+        config["upstreams"].as_array_mut().unwrap().truncate(2);
+        config["upstream_models"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(3);
+        config["retry"]["respect_retry_after"] = false.into();
+    });
+    let router = core_router(ServerState::new(state.clone(), "control".into()));
+    let first_response = router
+        .clone()
+        .oneshot(downstream(json!({"model":"gpt-5"})))
+        .await
+        .unwrap();
+    let status = first_response.status();
+    let body = to_bytes(first_response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "body={}",
+        String::from_utf8_lossy(&body)
+    );
+    assert_eq!(first_count.load(Ordering::SeqCst), 1);
+    assert_eq!(second_count.load(Ordering::SeqCst), 1);
+    assert!(
+        state
+            .ratelimit
+            .cooling("0193f0c2-7b1a-7c3e-9f00-000000000004", "gpt-5"),
+        "the first upstream should be cooling"
+    );
+    assert!(
+        state
+            .ratelimit
+            .cooling("0193f0c2-7b1a-7c3e-9f00-000000000005", "gpt-5"),
+        "the second upstream should be cooling"
+    );
+    let second_response = router
+        .oneshot(downstream(json!({"model":"gpt-5"})))
+        .await
+        .unwrap();
+    assert_eq!(second_response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        second_response
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .is_some()
+    );
+    assert_eq!(first_count.load(Ordering::SeqCst), 1);
+    assert_eq!(second_count.load(Ordering::SeqCst), 1);
+}

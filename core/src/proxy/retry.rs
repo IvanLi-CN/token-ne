@@ -99,9 +99,6 @@ impl<'a> Session<'a> {
                 Delivery::Ready(committed) => {
                     let count = observation.facts.attempts;
                     let id = observation.facts.upstream_id.clone();
-                    if let Some(upstream) = id.as_deref() {
-                        self.ratelimit.clear(upstream, &self.model.model_id);
-                    }
                     let mut response = (*committed).into_response(observation);
                     add_headers(&mut response, count, id.as_deref());
                     if let Some(conversion) = conversion {

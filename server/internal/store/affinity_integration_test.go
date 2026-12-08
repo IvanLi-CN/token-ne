@@ -118,6 +118,9 @@ func TestConversationAffinityIntegration(t *testing.T) {
 		replaced.Exact.UpstreamID != upstreamB || replaced.Exact.Generation != created.Exact.Generation+1 {
 		t.Fatalf("automatic replacement: %+v %v", replaced, e)
 	}
+	if len(replaced.Exact.RecentUpstreams) != 2 || replaced.Exact.RecentUpstreams[0] != upstreamB || replaced.Exact.RecentUpstreams[1] != upstreamA {
+		t.Fatalf("replacement recent upstreams: %+v", replaced.Exact.RecentUpstreams)
+	}
 	bound, e := s.BindAffinityFallback(ctx, keyID, "conv", upstreamB, Audit{Actor: "admin", Action: "affinity.bind", Payload: []byte(`{}`)})
 	if e != nil || bound.Epoch != 1 || bound.Fallback == nil || bound.Fallback.UpstreamID != upstreamB ||
 		len(bound.Bindings) != 1 || bound.Bindings[0].Source != "manual_seed" || bound.Bindings[0].UpstreamID != upstreamB {
