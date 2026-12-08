@@ -128,18 +128,17 @@ export function UpstreamConnectionSection({
           />
         </Field>
       )}
-      <div className="field">
-        <span>上游档位</span>
-        <Select
+      <SegmentedField
+        label="上游档位"
+        hint="主力优先，普通次之，兜底只在主力/普通不可用时进入；禁入保留目录同步但不参与路由；关闭停止批量目录同步。"
+      >
+        <SegmentedControl
           label="上游档位"
           value={tier}
-          onValueChange={(next) => onTierChange(next as UpstreamTier)}
           options={tierOptions}
+          onChange={(next) => onTierChange(next as UpstreamTier)}
         />
-        <small className="muted">
-          主力优先，普通次之，兜底只在主力/普通不可用时进入；禁入保留目录同步但不参与路由；关闭停止批量目录同步。
-        </small>
-      </div>
+      </SegmentedField>
     </section>
   );
 }

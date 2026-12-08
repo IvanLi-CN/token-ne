@@ -62,8 +62,8 @@ describe("models management", () => {
       expect(screen.queryByRole("table", { name: caption })).toBeNull();
       if (editRole === "button") {
         fireEvent.click(edits[0]);
-        expect(await screen.findByRole("dialog")).toBeTruthy();
-        fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+        const dialog = await screen.findByRole("dialog");
+        fireEvent.click(within(dialog).getAllByRole("button", { name: "关闭" })[0]);
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       } else {
         expect(edits[0].getAttribute("href")).toBe("/system/models/example/edit");
