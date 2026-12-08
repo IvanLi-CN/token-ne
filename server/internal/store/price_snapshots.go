@@ -255,38 +255,42 @@ returning id::text`, sourceID)
 	return snapshot, true, nil
 }
 
-// createPriceSnapshotRun builds a ready quote run for the synced global models
-// whose current price differs from the snapshot. It returns nil when no model
-// needs approval.
+// createPriceSnapshotRun builds a ready quote run for the mapped global ledger
+// scopes whose current price differs from the snapshot. A candidate is a ledger
+// scope, never a model: a shared ledger appears once, and a scope without an
+// explicit (source_id, source_model_id) mapping is not a candidate. It returns
+// nil when no scope needs approval.
 func createPriceSnapshotRun(ctx context.Context, tx pgx.Tx, sourceID string, rows []PriceSnapshotRow, now time.Time) (*string, error) {
 	bySource := make(map[string]PriceSnapshotRow, len(rows))
 	for _, row := range rows {
 		bySource[row.SourceModelID] = row
 	}
-	byNormalized := make(map[string]PriceSnapshotRow, len(rows))
-	ambiguous := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		key := pricesource.Normalize(row.SourceModelID)
-		if existing, exists := byNormalized[key]; exists {
-			if !sameBilling(existing.billing(), row.billing()) {
-				ambiguous[key] = true
-			}
-			continue
-		}
-		byNormalized[key] = row
-	}
 	query := `
-select m.model_id,s.source_model_id,m.billing_revision_id::text,
+select distinct on (l.id)
+       l.id::text,sm.source_id,m.source_model_id,
+       (select count(*)
+          from model_price_ledger_bindings b
+          join models mo on mo.model_id=b.model_id and mo.archived_at is null
+         where b.ledger_id=l.id and b.released_at is null) as bound_models,
+       t.current_version,r.id::text,coalesce(r.locked,false),coalesce(r.created_at,l.updated_at),
        r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,
        r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,
        r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,
-       r.image_output_usd_per_mtok::float8,r.tiers::text,r.locked,m.updated_at,
-       (select current_version from price_timelines t where t.model_id=m.model_id and t.upstream_id is null)
-from price_source_sync_marks s
-join models m on m.model_id=s.model_id
-join price_revisions r on r.id=m.billing_revision_id
-where s.source_id='builtin' and m.archived_at is null
-order by m.model_id`
+       r.image_output_usd_per_mtok::float8,r.tiers::text
+from price_source_sync_marks sm
+join price_ledger_source_mappings m
+  on m.source_id=sm.source_id and m.source_model_id=sm.source_model_id and m.upstream_id is null
+join price_ledgers l on l.id=m.ledger_id and l.archived_at is null and not l.locked
+left join price_timelines t on t.ledger_id=l.id and t.upstream_id is null
+left join price_timeline_segments s on s.timeline_id=t.id and s.version=t.current_version
+  and s.valid_from <= now() and (s.valid_to is null or s.valid_to > now())
+left join price_revisions r on r.id=s.price_revision_id
+where sm.source_id='builtin'
+  and exists (
+    select 1 from model_price_ledger_bindings b
+    join models mo on mo.model_id=b.model_id and mo.archived_at is null
+    where b.ledger_id=l.id and b.released_at is null)
+order by l.id,m.source_model_id`
 	rowsDB, err := tx.Query(ctx, query)
 	if err != nil {
 		return nil, normalize(err)
@@ -294,47 +298,52 @@ order by m.model_id`
 	defer rowsDB.Close()
 	quotes := []PriceQuote{}
 	for rowsDB.Next() {
-		var modelID, sourceModelID, revision, tiers string
+		var ledgerID, sourceIDValue, sourceModelID string
 		var input, cached, write, audioIn, audioOut, reasoning, output, imageIn, cachedImageIn, imageOut *float64
-		var locked bool
+		var revision, tiers *string
+		var boundModels int
 		var updated time.Time
 		var timelineVersion *int64
-		if err = rowsDB.Scan(&modelID, &sourceModelID, &revision, &input, &cached, &write, &audioIn, &audioOut,
-			&reasoning, &output, &imageIn, &cachedImageIn, &imageOut, &tiers, &locked, &updated, &timelineVersion); err != nil {
+		var revisionLocked bool
+		if err = rowsDB.Scan(&ledgerID, &sourceIDValue, &sourceModelID, &boundModels, &timelineVersion, &revision, &revisionLocked, &updated,
+			&input, &cached, &write, &audioIn, &audioOut, &reasoning, &output, &imageIn, &cachedImageIn, &imageOut, &tiers); err != nil {
 			return nil, normalize(err)
 		}
 		row, ok := bySource[sourceModelID]
-		matchMethod := pricesource.MatchModelExact
 		if !ok {
-			key := pricesource.Normalize(sourceModelID)
-			if !ambiguous[key] {
-				row, ok = byNormalized[key]
-				matchMethod = pricesource.MatchNormalized
-			}
-		}
-		if !ok || locked {
 			continue
 		}
-		current := Billing{
-			Input: input, Cached: cached, CacheWrite: write,
-			AudioIn: audioIn, AudioOut: audioOut, Reasoning: reasoning, Output: output,
-			ImageIn: imageIn, CachedImageIn: cachedImageIn, ImageOut: imageOut,
-			Tiers: catalogTiers(sourceTiers(tiers)),
+		current := Billing{}
+		if revision != nil {
+			current = Billing{
+				Input: input, Cached: cached, CacheWrite: write,
+				AudioIn: audioIn, AudioOut: audioOut, Reasoning: reasoning, Output: output,
+				ImageIn: imageIn, CachedImageIn: cachedImageIn, ImageOut: imageOut,
+				Tiers: catalogTiers(sourceTiers(*tiers)),
+			}
 		}
 		proposed := mergePreservingBilling(current, row.billing())
 		if sameBilling(current, proposed) {
 			continue
 		}
 		quoteID := uuid.NewString()
+		status := pricesource.StatusSafe
+		if revisionLocked {
+			// A revision-level lock still needs explicit confirmation; do not
+			// present it as a safe batch candidate.
+			status = pricesource.StatusConflict
+		}
 		quote := PriceQuote{
 			ID:                  quoteID,
-			ModelID:             modelID,
+			LedgerID:            ledgerID,
 			UpstreamID:          nil,
+			SourceID:            sourceIDValue,
 			SourceModelID:       &sourceModelID,
-			MatchMethod:         matchMethod,
-			Status:              pricesource.StatusSafe,
-			Locked:              false,
-			BasePriceRevisionID: &revision,
+			MatchMethod:         pricesource.MatchExplicit,
+			Status:              status,
+			Locked:              revisionLocked,
+			BoundModelCount:     boundModels,
+			BasePriceRevisionID: revision,
 			BaseTimelineVersion: timelineVersion,
 			BaseUpdatedAt:       &updated,
 			Current:             &current,
@@ -357,6 +366,9 @@ order by m.model_id`
 insert into price_sync_runs(id,source_id,state,fetched_at,quotes)
 values($1,$2,'ready',$3,$4::jsonb)`, runID, sourceID, now, string(raw)); err != nil {
 		return nil, normalize(err)
+	}
+	if err = insertQuoteTargets(ctx, tx, runID, quotes); err != nil {
+		return nil, err
 	}
 	return &runID, nil
 }

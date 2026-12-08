@@ -13,12 +13,13 @@
 - 改绑记录 binding effective instant，并写入带生效区间的绑定历史表；默认 `重算历史` 只处理改绑后事件，改绑前事件需要显式全量重算确认并写审计。
 - 摄取按事件 `occurred_at` 从绑定历史解析事件时点台账，而不是直接用模型当前绑定的台账；无法解析时费用为 `null` 并标记可全量重算。
 - 台账新增 `pricing_version`，取代按模型的版本作为重算取代依据；任一时间轴发布在同一事务递增台账版本并为全部绑定模型排队。取代只作用于绑定区间被新 job 覆盖的任务。
-- 报价与重算引用通过 `price_quote_targets`、`pricing_recalc_batch_ledgers` 和 job 的 `ledger_id` 可查，供删除保护使用；旧运行按迁移的 model → ledger 映射回填。
+- 台账没有硬删路径，`DELETE` 语义是归档；归档在存在未归档绑定模型时拒绝并列出阻塞模型。报价与重算引用通过 `price_quote_targets` 与 job 的 `ledger_id` 可查；旧运行按迁移的 model → ledger 映射回填。
 - 迁移绑定使用 `-infinity` 或最早区段开始时刻，使迁移前事件仍能解析到台账；绑定历史行在删除模型时只标记 `released_at`，不删除。
 - 重算 job 在入队时捕获台账、绑定区间与台账 `pricing_version`，调度延迟或之后改绑不改变处理范围。
 - 报价基线包含价格源映射身份；映射建立、替换或删除会使未应用报价过期。
 - 2026-12-07 收敛：`models.billing_revision_id` 在未定价空洞时改为可空（兼容读缓存），迁移删除旧 `models_fill_billing_revision` 触发器与 `NOT NULL`；绑定行加半开区间、非重叠排他约束与相等拒绝；台账只归档不硬删，并新增 `restore` 与名称冲突；`重算全部历史（含改绑前）` 按历史绑定区间 fan-out。
 - 台账不提供硬删路径，只支持归档（`price_revisions`、时间轴与区段受不可变价格历史保护）；归档台账保留并可被事件时点解析与全量重算读取。删除模型后重建同名模型复用未归档的保留台账；台账已归档时新建并写审计。
+- 台账时间轴只提供只读端点；写入统一走模型作用域的 `price-timeline`，在同一事务内按模型当前绑定解析台账并 fan-out 重算，避免出现两套写路径。
 - 决策记录见 [ADR 0041](../../adr/0041-shared-price-ledgers.md)。
 
 ## Replacements / Background

@@ -141,18 +141,18 @@ func priceRunError(w http.ResponseWriter, r *http.Request, e error) {
 	switch {
 	case errors.Is(e, store.ErrStalePriceQuote):
 		fail(w, r, 409, "stale_price_quote", "a target price changed since quote generation",
-			detail("base_price_revision_id", "target revision no longer matches the quote baseline"))
+			detail("base_price_revision_id", "scope revision, timeline version, or source mapping no longer matches the quote baseline"))
 	case errors.Is(e, store.ErrQuoteReviewRequired):
 		fail(w, r, 409, "quote_review_required", "non-safe quotes require per-quote review",
 			detail("reviewed_quote_ids", "must be a subset of quote_ids and cover every selected non-safe quote"))
-	case errors.Is(e, store.ErrPriceProfileLocked):
-		fail(w, r, 409, "price_profile_locked", "a selected price profile is locked",
-			detail("force_locked", "explicit confirmation required for locked profiles"))
+	case errors.Is(e, store.ErrPriceLedgerLocked):
+		fail(w, r, 409, "price_ledger_locked", "a selected price ledger is locked",
+			detail("force_locked", "explicit confirmation required for locked ledgers"))
 	case errors.Is(e, store.ErrPriceRunNotReady):
 		fail(w, r, 409, "price_run_not_ready", "price sync run is not ready", nil)
 	case errors.Is(e, store.ErrQuoteNotApplicable):
 		fail(w, r, 422, "quote_not_applicable", "a selected quote has no applicable target",
-			detail("quote_ids", "select only safe, reviewed, or applicable conflict quotes with a concrete target"))
+			detail("quote_ids", "select only safe, reviewed, or applicable conflict quotes whose ledger scope is mapped and not archived"))
 	default:
 		storageError(w, r, e, "")
 	}

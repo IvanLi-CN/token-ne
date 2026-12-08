@@ -465,7 +465,7 @@ select model_id from upstream_models where upstream_id=$1 and catalog_model_id=$
 		if modelExists {
 			return out, ErrTargetModelExists
 		}
-		if _, err := createModelRow(ctx, tx, Model{ID: in.ModelID, Enabled: false, Kind: "chat"}, Billing{}, "manual", nil, false, time.Now().UTC()); err != nil {
+		if _, err := createModelRow(ctx, tx, Model{ID: in.ModelID, Enabled: false, Kind: "chat"}, Billing{}, "manual", nil, false, nil, time.Now().UTC()); err != nil {
 			return out, err
 		}
 		var capabilityExists bool

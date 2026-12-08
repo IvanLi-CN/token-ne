@@ -78,7 +78,6 @@ func (e *catalogHTTPEnv) cleanup(t *testing.T) {
 			{"delete from model_prices where model_id = any($1::text[])", []any{e.models}},
 			{"delete from upstreams where id = any($1::text[]::uuid[])", []any{e.upstream}},
 			{"delete from models where model_id = any($1::text[])", []any{e.models}},
-			{"delete from price_revisions where model_id = any($1::text[])", []any{e.models}},
 		} {
 			if _, err := e.store.Pool.Exec(cleanupCtx, step.sql, step.args...); err != nil {
 				t.Logf("cleanup %q: %v", step.sql, err)
@@ -284,7 +283,8 @@ func TestUpstreamCatalogImportHTTP(t *testing.T) {
 	}
 	var model store.Model
 	catalogJSON(t, w, &model)
-	if model.Enabled || model.BillingState == nil || model.BillingState.PriceRevisionID == "" || model.BillingState.Source != "manual" {
+	// REQ-PLB-001: an import without a price leaves an explicit unpriced gap.
+	if model.Enabled || model.BillingState == nil || model.BillingState.PriceRevisionID != "" || !model.PricingGap {
 		t.Fatalf("imported model = %+v", model)
 	}
 

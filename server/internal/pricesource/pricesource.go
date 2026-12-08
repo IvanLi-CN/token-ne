@@ -1,5 +1,5 @@
 // Package pricesource implements the controlled price-source boundary: fetch,
-// validate, normalize, and turn a versioned dataset into reviewable quotes.
+// validate, and turn a versioned dataset into reviewable quotes.
 // There is deliberately no network path and no administrator-supplied URL.
 package pricesource
 
@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +20,8 @@ const (
 	BuiltinID   = "builtin"
 	BuiltinName = "内置价目表"
 
-	MatchExplicit      = "explicit"
-	MatchUpstreamExact = "upstream_exact"
-	MatchModelExact    = "model_exact"
-	MatchNormalized    = "normalized"
-	MatchNone          = "none"
+	MatchExplicit = "explicit"
+	MatchNone     = "none"
 
 	StatusSafe        = "safe"
 	StatusNeedsReview = "needs_review"
@@ -137,26 +133,29 @@ type Info struct {
 	Enabled bool
 }
 
-// Target is one price profile the source may quote. UpstreamID nil means the
-// model's global default; otherwise it is the upstream-scoped override.
-// Names are the source-visible aliases for this target, used only for
-// deterministic normalized suggestions.
+// Target is one ledger scope the source may quote. UpstreamID nil means the
+// ledger's global scope; otherwise it is the upstream override scope. The
+// explicit source mapping (SourceID, SourceModelID) is the only match input:
+// there is no name, alias, or normalized fallback.
 type Target struct {
-	ModelID         string
+	LedgerID        string
 	UpstreamID      *string
 	RevisionID      *string
 	TimelineVersion *int64
 	UpdatedAt       *time.Time
 	Locked          bool
 	Current         *Billing
-	Names           []string
+	SourceID        string
+	SourceModelID   string
 }
 
-// Quote is one generated price suggestion. It carries the target profile
-// identity and baseline captured at generation time.
+// Quote is one generated price suggestion for one ledger scope. SourceModelID
+// is the explicitly mapped source row; when the dataset lacks that row the
+// quote is missing and carries no proposed price.
 type Quote struct {
-	ModelID             string
+	LedgerID            string
 	UpstreamID          *string
+	SourceID            string
 	SourceModelID       *string
 	MatchMethod         string
 	Status              string
@@ -174,7 +173,6 @@ type Adapter interface {
 	Sources() []Info
 	Fetch(sourceID string) (Dataset, error)
 	Validate(Dataset) error
-	Normalize(string) string
 	Quotes(Dataset, []Target) ([]Quote, error)
 }
 
@@ -195,10 +193,6 @@ func (Builtin) Fetch(sourceID string) (Dataset, error) {
 
 func (Builtin) Validate(d Dataset) error {
 	return validateDataset(d)
-}
-
-func (Builtin) Normalize(name string) string {
-	return Normalize(name)
 }
 
 func (Builtin) Quotes(d Dataset, targets []Target) ([]Quote, error) {
@@ -239,34 +233,6 @@ func loadBuiltin() (Dataset, error) {
 		builtinData = d
 	})
 	return builtinData, builtinErr
-}
-
-// Normalize applies exactly the REQ-MUM-008 steps: lowercase, trim, drop one
-// leading vendor/ segment, map _ and . to -, and collapse repeated -. No edit
-// distance, token similarity, or stop-word removal is performed.
-func Normalize(name string) string {
-	s := strings.ToLower(strings.TrimSpace(name))
-	if i := strings.IndexByte(s, '/'); i > 0 {
-		s = s[i+1:]
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	dash := false
-	for _, r := range s {
-		if r == '_' || r == '.' {
-			r = '-'
-		}
-		if r == '-' {
-			if dash {
-				continue
-			}
-			dash = true
-		} else {
-			dash = false
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 func validateDataset(d Dataset) error {
@@ -342,8 +308,9 @@ func generateQuotes(d Dataset, targets []Target) []Quote {
 	quotes := make([]Quote, len(targets))
 	for ti, t := range targets {
 		q := Quote{
-			ModelID:             t.ModelID,
+			LedgerID:            t.LedgerID,
 			UpstreamID:          t.UpstreamID,
+			SourceID:            t.SourceID,
 			MatchMethod:         MatchNone,
 			Status:              StatusMissing,
 			Locked:              t.Locked,
@@ -352,9 +319,8 @@ func generateQuotes(d Dataset, targets []Target) []Quote {
 			BaseUpdatedAt:       t.UpdatedAt,
 			Current:             cloneBilling(t.Current),
 		}
-		method, chosen := exactMatches(d.Models, t)
+		method, chosen := explicitMatches(d.Models, t)
 		if len(chosen) > 0 {
-			sort.Slice(chosen, func(a, b int) bool { return chosen[a].SourceModelID < chosen[b].SourceModelID })
 			q.SourceModelID = new(chosen[0].SourceModelID)
 			q.MatchMethod = method
 			same := samePrices(chosen)
@@ -375,101 +341,33 @@ func generateQuotes(d Dataset, targets []Target) []Quote {
 			quotes[ti] = q
 			continue
 		}
-
-		normalized := normalizedMatchesFor(d.Models, t)
-		if len(normalized) > 0 {
-			sort.Slice(normalized, func(a, b int) bool { return normalized[a].SourceModelID < normalized[b].SourceModelID })
-			q.SourceModelID = new(normalized[0].SourceModelID)
-			q.MatchMethod = MatchNormalized
-			same := samePrices(normalized)
-			proposed := mergeBilling(t.Current, normalized[0].billing())
-			if same {
-				q.Proposed = &proposed
-			}
-			switch {
-			case !same:
-				q.Status = StatusConflict
-			case sameBilling(t.Current, proposed):
-				q.Status = StatusIgnored
-			case t.Locked:
-				q.Status = StatusConflict
-			default:
-				q.Status = StatusNeedsReview
-			}
+		// A scope without an explicit dataset row keeps the initialized missing
+		// quote. The mapping identity is still part of the quote baseline.
+		if t.SourceModelID != "" {
+			q.SourceModelID = new(t.SourceModelID)
 		}
-		// Unmatched targets keep the initialized missing quote.
 		quotes[ti] = q
 	}
 	return quotes
 }
 
-func exactMatches(entries []Entry, t Target) (string, []Entry) {
-	bestTier := 99
-	var best []Entry
-	method := MatchNone
+// explicitMatches resolves a scope only through its explicit source mapping.
+// A dataset row matches when its source_model_id equals the mapped row; there
+// is no model-id, alias, or normalized fallback.
+func explicitMatches(entries []Entry, t Target) (string, []Entry) {
+	if t.SourceModelID == "" {
+		return MatchNone, nil
+	}
+	chosen := []Entry{}
 	for _, e := range entries {
-		tier := 99
-		switch {
-		case t.UpstreamID == nil && e.ExplicitModelID != nil && *e.ExplicitModelID == t.ModelID:
-			tier = 0
-		case t.UpstreamID == nil && e.SourceModelID == t.ModelID:
-			tier = 2
-		case t.UpstreamID != nil && matchesAny(e.SourceModelID, t.Names):
-			tier = 1
-		}
-		if tier == 99 {
-			continue
-		}
-		if tier < bestTier {
-			bestTier, best = tier, []Entry{e}
-		} else if tier == bestTier {
-			best = append(best, e)
+		if e.SourceModelID == t.SourceModelID {
+			chosen = append(chosen, e)
 		}
 	}
-	switch bestTier {
-	case 0:
-		method = MatchExplicit
-	case 1:
-		method = MatchUpstreamExact
-	case 2:
-		method = MatchModelExact
+	if len(chosen) == 0 {
+		return MatchNone, nil
 	}
-	return method, best
-}
-
-func normalizedMatchesFor(entries []Entry, t Target) []Entry {
-	out := []Entry{}
-	for _, e := range entries {
-		if e.ExplicitModelID != nil {
-			continue
-		}
-		norm := Normalize(e.SourceModelID)
-		if norm == "" {
-			continue
-		}
-		if normalizedMatches(norm, t) {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-func normalizedMatches(norm string, t Target) bool {
-	for _, name := range t.Names {
-		if Normalize(name) == norm {
-			return true
-		}
-	}
-	return false
-}
-
-func matchesAny(value string, names []string) bool {
-	for _, name := range names {
-		if name == value {
-			return true
-		}
-	}
-	return false
+	return MatchExplicit, chosen
 }
 
 func samePrices(entries []Entry) bool {
