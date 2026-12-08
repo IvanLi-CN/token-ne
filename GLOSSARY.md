@@ -240,6 +240,14 @@ _Avoid_: All-model sticky route, default route, group binding
 由 **Affinity key** 与解析后的系统模型组成的精确 **Sticky binding**；优先于 **Conversation fallback binding**。
 _Avoid_: Model route, capability, account-model binding
 
+**Effective affinity target** (有效亲和目标):
+某个会话模型绑定优先的展示目标：**Conversation-model binding** 优先，否则 **Conversation fallback binding**，否则“待分配”；它是展示与亲和统计口径，不是本次尝试的实际上游，也不改变路由规则。
+_Avoid_: Current route, selected upstream, binding target
+
+**Affinity switch** (亲和切换):
+自动精确桶目标与最近一次实际尝试的上游不一致，且来源为 **Temporary binding failure** 或 **Fault failover** 的瞬态；`temporary_failover` 在下一次终态尝试回到精确桶目标时结束，`fault_failover` 在绑定替换完成或下一次终态尝试回到新绑定目标时结束；fallback 与 **Manual seed** 不产生切换。
+_Avoid_: Failover, migration, rebind
+
 **Binding epoch** (绑定代际):
 每个 **Affinity key** 的单调版本，由人工绑定、清除 fallback 或完整 reset 推进；用于拒绝旧请求复活过期绑定。
 _Avoid_: Revision, generation, config version
@@ -275,10 +283,6 @@ _Avoid_: Sticky store, local database, cache of truth
 **Affinity prewarm** (亲和预热):
 **Core** 启动后分页读取有界绑定快照并填充 **Affinity cache** 的过程；不阻塞 readiness。
 _Avoid_: Warm start, eager load, sync
-
-**Affinity fingerprint** (亲和指纹):
-控制面按当前算法版本从原始亲和键算出的展示与日志标识；不用于路由匹配或 **Affinity cache** 查找。
-_Avoid_: Affinity key, conversation key, session hash
 
 **Affinity source** (亲和来源):
 一次请求终态使用的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空（`null`），其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。

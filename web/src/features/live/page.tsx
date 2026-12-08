@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { useSearchParams } from "react-router";
 import { PageTitle } from "../../components/primitives";
 import { LiveProvider } from "./context";
 import type { LiveTopicSpec } from "./contract";
@@ -12,7 +13,6 @@ import {
   LiveStatusStrip,
 } from "./panels-overview";
 import {
-  emptyRecordFilters,
   ModelsSection,
   type RecordsFilterState,
   RecordsPreview,
@@ -28,6 +28,7 @@ import {
 } from "./panels-signals";
 
 type TimelineWindow = "5m" | "15m" | "1h";
+const timelineWindows: readonly TimelineWindow[] = ["5m", "15m", "1h"];
 type ConversationSort = "last_invocation" | "cost" | "tokens" | "created_at";
 type RoutingWindow = "15m" | "1h" | "6h" | "24h";
 type LiveView = "overview" | "conversations" | "records" | "insights" | "operations";
@@ -40,47 +41,85 @@ const liveViews: Array<{ id: LiveView; label: string; summary: string }> = [
   { id: "operations", label: "运行态", summary: "数据链、路由、出站代理与核心" },
 ];
 
-function normalizeLiveView(value: string | null): LiveView {
-  return value === "conversations" ||
-    value === "records" ||
-    value === "insights" ||
-    value === "operations"
-    ? value
-    : "overview";
+/** An absent or unknown value falls back to the default (REQ-LIVE-029). */
+function readLiveParam<T extends string>(
+  params: URLSearchParams,
+  key: string,
+  values: readonly T[],
+  fallback: T,
+): T {
+  const raw = params.get(key);
+  return values.find((value) => value === raw) ?? fallback;
 }
+
+const liveViewIds = liveViews.map((item) => item.id);
+const kpiRanges: readonly KpiRange[] = ["today", "yesterday", "24h"];
+const activityMetrics: readonly ActivityMetric[] = ["requests", "tokens", "cost", "network"];
+const heatmapMetrics: readonly HeatmapMetric[] = ["requests", "tokens", "cost"];
+const errorScopes: readonly ErrorScope[] = ["service", "client", "abort", "all"];
+const routingWindows: readonly RoutingWindow[] = ["15m", "1h", "6h", "24h"];
+const conversationSorts: readonly ConversationSort[] = [
+  "last_invocation",
+  "cost",
+  "tokens",
+  "created_at",
+];
+
 /**
  * `/live` (FR-28). The page owns every topic parameter so a control change is
  * one `setTopics` call: the engine reopens the single SSE channel and all
  * regions receive a fresh snapshot. Chart-only switches stay local.
  */
 export default function LivePage() {
-  // The demo runtime mirrors foreign query keys into the address bar without
-  // notifying the router, so the live view reads and writes the URL directly.
-  const [view, setViewState] = useState<LiveView>(() =>
-    normalizeLiveView(new URLSearchParams(window.location.search).get("view")),
+  // Filters, sort and the window controls are shareable state (REQ-LIVE-029),
+  // so they derive from the router's search params instead of component state:
+  // a copied URL, a refresh and Back/Forward restore the same filtered, sorted
+  // list. A value equal to its default is dropped, so an untouched page keeps a
+  // clean `/live` URL.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const updateParams = useCallback(
+    (changes: Record<string, string | null>) => {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          for (const [key, value] of Object.entries(changes)) {
+            if (value === null || value === "") next.delete(key);
+            else next.set(key, value);
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
   );
-  const setView = (next: LiveView) => {
-    setViewState(next);
-    const params = new URLSearchParams(window.location.search);
-    if (next === "overview") params.delete("view");
-    else params.set("view", next);
-    const search = params.toString();
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
-    );
+  const setParam = (key: string, value: string, fallback: string) =>
+    updateParams({ [key]: value === fallback ? null : value });
+
+  const view = readLiveParam(searchParams, "view", liveViewIds, "overview");
+  const kpiRange = readLiveParam(searchParams, "kpi_range", kpiRanges, "today");
+  const activityMetric = readLiveParam(searchParams, "activity", activityMetrics, "requests");
+  const heatmapMetric = readLiveParam(searchParams, "heatmap", heatmapMetrics, "requests");
+  const errorScope = readLiveParam(searchParams, "error_scope", errorScopes, "service");
+  const routingWindow = readLiveParam(searchParams, "routing_window", routingWindows, "1h");
+  const conversationSort = readLiveParam(
+    searchParams,
+    "sort",
+    conversationSorts,
+    "last_invocation",
+  );
+  // The records filter names stay the ones the topic contract already uses.
+  const filters: RecordsFilterState = {
+    model: searchParams.get("model") ?? "",
+    resolved_model: searchParams.get("resolved_model") ?? "",
+    upstream: searchParams.get("upstream") ?? "",
+    status: searchParams.get("status") ?? "",
+    downstream_key: searchParams.get("downstream_key") ?? "",
+    source: searchParams.get("source") ?? "",
   };
-  const [kpiRange, setKpiRange] = useState<KpiRange>("today");
-  const [activityMetric, setActivityMetric] = useState<ActivityMetric>("requests");
-  const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>("requests");
-  const [timelineWindow, setTimelineWindow] = useState<TimelineWindow>("15m");
+  const timelineWindow = readLiveParam(searchParams, "timeline_window", timelineWindows, "15m");
   const [recordsLimit, setRecordsLimit] = useState<20 | 50 | 100>(50);
-  const [filters, setFilters] = useState<RecordsFilterState>(emptyRecordFilters);
-  const [conversationSort, setConversationSort] = useState<ConversationSort>("last_invocation");
   const [conversationLimit, setConversationLimit] = useState(20);
-  const [errorScope, setErrorScope] = useState<ErrorScope>("service");
-  const [routingWindow, setRoutingWindow] = useState<RoutingWindow>("1h");
   // The server defaults `to` to now, so a long-lived page keeps receiving new
   // buckets instead of freezing on the mount time.
   const [seriesFrom] = useState(() => Date.now() - 7 * 24 * HOUR);
@@ -109,44 +148,33 @@ export default function LivePage() {
     },
   ];
 
-  const filterUpstream = (upstreamId: string) => {
-    setFilters({ ...emptyRecordFilters, upstream: upstreamId });
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    window.setTimeout(() => {
-      document
-        .getElementById("live-records")
-        ?.scrollIntoView({ behavior: reduce ? "auto" : "smooth" });
-    }, 0);
-  };
-
   return (
     <>
       <PageTitle title="实时" />
       <LiveProvider topics={topics}>
         <LiveBody
           view={view}
-          onView={setView}
+          onView={(next) => setParam("view", next, "overview")}
           kpiRange={kpiRange}
-          onKpiRange={setKpiRange}
+          onKpiRange={(next) => setParam("kpi_range", next, "today")}
           activityMetric={activityMetric}
-          onActivityMetric={setActivityMetric}
+          onActivityMetric={(next) => setParam("activity", next, "requests")}
           heatmapMetric={heatmapMetric}
-          onHeatmapMetric={setHeatmapMetric}
+          onHeatmapMetric={(next) => setParam("heatmap", next, "requests")}
           timelineWindow={timelineWindow}
-          onTimelineWindow={setTimelineWindow}
+          onTimelineWindow={(next) => setParam("timeline_window", next, "15m")}
           recordsLimit={recordsLimit}
           onRecordsLimit={setRecordsLimit}
           filters={filters}
-          onFilters={setFilters}
+          onFilters={(next) => updateParams({ ...next })}
           conversationSort={conversationSort}
-          onConversationSort={setConversationSort}
+          onConversationSort={(next) => setParam("sort", next, "last_invocation")}
           conversationLimit={conversationLimit}
           onConversationLimit={setConversationLimit}
           errorScope={errorScope}
-          onErrorScope={setErrorScope}
+          onErrorScope={(next) => setParam("error_scope", next, "service")}
           routingWindow={routingWindow}
-          onRoutingWindow={setRoutingWindow}
-          onFilterUpstream={filterUpstream}
+          onRoutingWindow={(next) => setParam("routing_window", next, "1h")}
         />
       </LiveProvider>
     </>
@@ -176,7 +204,6 @@ function LiveBody({
   onErrorScope,
   routingWindow,
   onRoutingWindow,
-  onFilterUpstream,
 }: {
   view: LiveView;
   onView: (next: LiveView) => void;
@@ -200,7 +227,6 @@ function LiveBody({
   onErrorScope: (next: ErrorScope) => void;
   routingWindow: RoutingWindow;
   onRoutingWindow: (next: RoutingWindow) => void;
-  onFilterUpstream: (upstreamId: string) => void;
 }) {
   return (
     <div className="live-page">
@@ -247,7 +273,6 @@ function LiveBody({
               onSort={onConversationSort}
               limit={conversationLimit}
               onLimit={onConversationLimit}
-              onFilterUpstream={onFilterUpstream}
             />
             <RecordsPreview onOpenFull={() => onView("records")} />
           </>
@@ -258,7 +283,6 @@ function LiveBody({
             onSort={onConversationSort}
             limit={conversationLimit}
             onLimit={onConversationLimit}
-            onFilterUpstream={onFilterUpstream}
           />
         ) : null}
         {view === "records" ? (

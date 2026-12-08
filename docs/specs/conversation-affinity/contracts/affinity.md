@@ -18,6 +18,8 @@ create table conversation_affinity_epochs (
 );
 ```
 
+亲和键本身就是管理 URL 的寻址键：详情页与 scoped 记录直接使用 `(downstream_key_id, prompt_cache_key)`，不引入指纹、注册表或额外映射表。任何持有归一化亲和键的会话都可解析，包括不在工作集、从未 observe 或没有绑定的会话；工作集与绑定只影响展示数据，不构成解析门槛。无 epoch 行按 `epoch=0` 返回空绑定快照；只有 `downstream_key_id` 本身不存在时返回 `404`。
+
 ### 1.2 `conversation_affinity_fallbacks`
 
 会话级人工回退绑定；自动路由不得写入。
@@ -269,7 +271,6 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
 ```json
 {
   "downstream_key_id": "uuid",
-  "prompt_cache_key_fingerprint": "string",
   "epoch": 3,
   "fallback": {
     "upstream_id": "uuid",
@@ -292,7 +293,7 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
 }
 ```
 
-`fallback` 可为 `null`；`bindings` 为空数组时不得省略。响应不含原始 `prompt_cache_key`，只含当前算法版本的指纹。
+`fallback` 可为 `null`；`bindings` 为空数组时不得省略。响应不回显原始 `prompt_cache_key`；页面已从自己的 URL 持有该值，不需要服务端重复返回。
 
 功能关闭时该 GET 仍可返回既有绑定用于只读查看；4.2–4.4 的写操作必须返回 `403 feature_disabled`。
 
@@ -308,15 +309,15 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
 
 删除 fallback 与全部精确桶。成功返回 4.1 的快照。
 
-三个写操作均要求管理员会话、二次确认由 Web 负责，并写审计：
+4.2–4.4 的写操作均要求管理员会话、二次确认由 Web 负责，并写审计：
 
-管理与内部 HTTP 访问日志 MUST 对 `prompt_cache_key` 路径/查询参数做脱敏或省略；管理响应只返回指纹，不返回原始 key。
+管理与内部 HTTP 访问日志 MUST 对 `prompt_cache_key` 路径/查询参数做脱敏或省略；绑定快照响应不回显原始 key（记录接口除外，见 4.5）。
 
 ```json
 {
   "action": "affinity.bind|affinity.clear_fallback|affinity.reset",
   "target": "affinity_binding",
-  "target_id": "sha256 fingerprint",
+  "target_id": "base64url(SHA-256(domain || len-prefixed ids)[0..16])",
   "detail": {
     "upstream_id": "uuid|null",
     "epoch_before": 3,
@@ -326,7 +327,15 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
 }
 ```
 
-审计不得包含原始 `prompt_cache_key`。
+审计不得包含原始 `prompt_cache_key`；审计 `target_id` 只是现有 audit 散列，不用于 URL、绑定主键或缓存键。
+
+### 4.5 `GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`
+
+返回该会话的用量记录页，供 Live 会话详情页使用；查询参数 `cursor`（可选，opaque base64url）与 `limit`（默认 50，最大 100），排序为 `occurred_at DESC, event_id DESC`，游标必须同时编码两者，保证同一时间戳的记录不丢不重。只读，要求管理员会话。
+
+响应 `{records:[RequestSummary], next_cursor}`；记录行与 `GET /api/requests` 同构。Live 实时尾部由页面订阅 `live.records`，用 `filters.downstream_key` 缩减后按自身 URL 里的 `prompt_cache_key` 本地匹配。
+
+该查询 MUST 有 `(downstream_key_id, prompt_cache_key, occurred_at DESC, event_id DESC)` 索引支撑；索引随本契约的迁移引入。
 
 ## 5. 用量字段
 
@@ -336,10 +345,18 @@ alter table usage_events
     check (affinity_source in ('fresh','exact','manual','fault_failover','temporary_failover','disabled')),
   add column affinity_epoch bigint null,
   add column affinity_generation bigint null,
-  add column affinity_upstream_id uuid null;
+  add column affinity_upstream_id uuid null,
+  add column affinity_previous_upstream_id uuid null;
+
+create index usage_events_affinity_time
+  on usage_events (downstream_key_id, prompt_cache_key, occurred_at desc, event_id desc);
 ```
 
-- 四个字段均可空；未启用、无亲和键或旧 core 事件保持 `null`。功能关闭优先记为 `disabled`；`disabled` 时 epoch/generation 也为空，`fresh` 时 generation 为空但 epoch 可携带观察令牌。`affinity_upstream_id` 是首次尝试的绑定目标（精确桶或 fallback），不是终态上游；fresh、fault_failover 与 disabled 时为空；fault_failover 的首次尝试不使用绑定目标。
+索引不设 `where prompt_cache_key is not null`：§4.5 的查询用参数化等值过滤该列，而部分索引能否被规划器采用取决于它能否证明参数非空（generic plan 下可能证不出），因此这里选择一定能支撑该查询的全量索引，代价是也为 `prompt_cache_key` 为空的行维护条目。
+
+- 五个字段均可空；未启用、无亲和键或旧 core 事件保持 `null`。功能关闭优先记为 `disabled`；`disabled` 时 epoch/generation 也为空，`fresh` 时 generation 为空但 epoch 可携带观察令牌。`affinity_upstream_id` 是首次尝试的绑定目标（精确桶或 fallback），不是终态上游；fresh、fault_failover 与 disabled 时为空；fault_failover 的首次尝试不使用绑定目标。
+- `affinity_previous_upstream_id` 只在 `affinity_source=fault_failover` 时记录故障接管前的旧绑定目标（无论接管请求是否完成替换），其他来源为 `null`；它使 Live 能重建 `old → new`，不依赖已被覆盖的绑定行。该字段与 `affinity_upstream_id` 都不参与路由、计费或权限。
+- `affinity_previous_upstream_id` 由 **Core** 从本次请求解析到的绑定目标填入（resolve 响应、缓存或预热快照中的精确桶），即首次尝试前的绑定事实；故障接管时该目标已不在候选集合，因此不会作为本次尝试目标。持久化只由 usage 事件摄入；只读的在途活跃快照 MUST 携带 `affinity_source`、`affinity_upstream_id` 与 `affinity_previous_upstream_id`（无亲和时为 `null`），供切换态在终态前可见。
 - `usage-batch` schema 接受缺失、`null` 与合法枚举；其他值按单条事件拒绝并定位字段，但不因为字段缺失拒绝整条事件。
 - 字段不参与费用、权限、模型解析或聚合分母。
 
@@ -360,22 +377,22 @@ rank_key(affinity_key, resolved_model_id, upstream_id) =
 - 按 16 字节无符号大端升序排序；相同值按 `upstream_id` 字典序升序决胜。
 - 输入只允许上述四个值；不得加入权重、配置顺序、实例 ID、随机数或时钟。
 
-### 6.1 亲和指纹
+### 6.1 亲和键寻址
 
-```
-fingerprint_v1(downstream_key_id, prompt_cache_key) =
-  base64url_no_pad(
-    SHA-256(
-      "token-ne/affinity-fingerprint/v1" ||
-      length_prefixed(downstream_key_id) ||
-      length_prefixed(prompt_cache_key)
-    )[0..16]
-  )
-```
+亲和键 `(downstream_key_id, prompt_cache_key)` 就是管理 URL 的寻址键：详情页用 `/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`，管理 API 用 `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`。
 
-指纹只用于管理界面、审计与日志；不得作为绑定主键、缓存键、内部 API 匹配值或用量归因依据。算法版本变化只改变展示分组，不改变已存绑定。
+- `encodedPromptCacheKey` 是归一化原始值的 URL 编码；256 字符上限适用于归一化原始值，URL 编码后的路径段可以更长。服务端收到后先做同一归一化再查表。
+- 亲和键不得参与候选资格、计费或权限判断；它用于绑定主键、内部 API、Affinity rank、管理寻址、用量筛选与 Live 会话键。
+- 不引入指纹、哈希映射或额外注册表；不存在算法版本，也没有“旧链接失效”的升级问题。
+- 管理 API 路径段按单层 URL 编码，Live 页面路径段按双层编码（路由先解一层、页面再解一层），两者指向同一归一化亲和键；页面刷新、后退与分享均直接可用。
 
-## 7. Core 缓存
+## 7. 日志与审计脱敏
+
+- 访问日志与审计 MUST 对 `prompt_cache_key` 路径段/查询参数脱敏（例如 `****last8` 或省略），MUST NOT 记录完整值。
+- 审计 `target_id` 使用现有 audit 散列 `AffinityFingerprint(downstream_key_id, prompt_cache_key)`：域分隔、长度前缀的 SHA-256，取前 16 字节并 base64url 编码。该散列只用于审计关联与上游删除冲突的引用标识，MUST NOT 用于 URL、绑定主键或缓存键。
+- 浏览器地址栏、浏览器历史与 Referer 会包含原始 key；这是本方案接受的取舍，因此详情页 MUST NOT 向第三方资源发送 Referer，MUST 设置 `Referrer-Policy: no-referrer` 或等价策略。
+
+## 8. Core 缓存
 
 - 缓存条目键：`(downstream_key_id, prompt_cache_key, resolved_model_id)`；每个条目保存 epoch、可选 fallback 与该模型的可选精确桶。一个会话可有多个模型条目。
 - resolve 结果只替换 fallback、epoch 与本次 `resolved_model_id` 的条目；`stale_epoch` 或 `clear_all` 才清空该亲和键下所有模型条目。

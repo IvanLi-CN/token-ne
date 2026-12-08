@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainSections, pageTitleFor } from "../../app/system-nav";
 import { createQueryClient } from "../../lib/query-client";
@@ -41,6 +41,9 @@ function record(index: number): LiveRecord {
 }
 
 function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
+  // One tick feeds both topics, so their `captured_at` must agree
+  // (contracts/live-events.md:43).
+  const capturedAt = new Date().toISOString();
   return {
     "live.summary": {
       range: "today",
@@ -104,9 +107,19 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
           last_at: new Date().toISOString(),
           recent: [record(0)],
           sparkline: [{ bucket: new Date().toISOString(), requests: 2 }],
+          affinity: [
+            {
+              model: "atlas-1",
+              effective_upstream_id: "demo-upstream-1",
+              effective_upstream_name: "演示上游",
+              source: "exact",
+              generation: 4,
+            },
+          ],
         },
       ],
       has_more: false,
+      captured_at: capturedAt,
     },
     "live.models": {
       models: [
@@ -238,10 +251,21 @@ function basePayloads(): Partial<Record<LiveTopicName, unknown>> {
             m5: { requests: 12, success: 11, failure: 1 },
             h1: { requests: 140, success: 131, failure: 9 },
           },
+          affinity_conversations: 3,
+          affinity_models: ["atlas-1"],
+          affinity_targets: [
+            {
+              model: "atlas-1",
+              effective_upstream_id: "demo-upstream-1",
+              effective_upstream_name: "演示上游",
+              conversation_count: 3,
+            },
+          ],
           last_error: "upstream_http_error",
           last_test: { ok: true, at: new Date().toISOString(), error_class: null },
         },
       ],
+      captured_at: capturedAt,
     },
     "live.timeseries": {
       metric: "requests",
@@ -306,12 +330,29 @@ function mockTransport(
   };
 }
 
+function demoUpstream(id: string, name: string): Upstream {
+  return {
+    id,
+    name,
+    kind: "api_key",
+    base_url: "https://upstream.invalid/v1",
+    auth_style: "bearer",
+    enabled: true,
+    models: [],
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
 function renderLivePage(
   transport: MockTransport,
-  affinity?: (method: string, url: string) => Response,
+  entryOrAffinity: string | string[] | ((method: string, url: string) => Response) = "/live",
   lists?: { upstreams?: Upstream[]; keys?: DownstreamKey[]; models?: Array<{ model_id: string }> },
 ) {
-  window.history.replaceState(null, "", "/");
+  const affinity = typeof entryOrAffinity === "function" ? entryOrAffinity : undefined;
+  const initialEntry = typeof entryOrAffinity === "function" ? "/live" : entryOrAffinity;
+  const entries = Array.isArray(initialEntry) ? initialEntry : [initialEntry];
+  window.history.replaceState(null, "", entries[entries.length - 1]);
   setLiveTransport(transport.open);
   vi.stubGlobal(
     "fetch",
@@ -335,13 +376,28 @@ function renderLivePage(
       return Response.json({ data: [] });
     }),
   );
-  return render(
-    <MemoryRouter>
-      <QueryClientProvider client={createQueryClient()}>
-        <LivePage />
-      </QueryClientProvider>
-    </MemoryRouter>,
+  // The detail pages are separate routes: a card navigates to them instead of
+  // opening a component-local dialog (REQ-LIVE-025/027). The router is returned
+  // so a case can read the address bar the page shares its state through.
+  const router = createMemoryRouter(
+    [
+      { path: "/live", element: <LivePage /> },
+      {
+        path: "/live/conversations/:downstream_key_id/:prompt_cache_key",
+        element: <p>会话详情页</p>,
+      },
+      { path: "/live/upstreams/:upstream_id", element: <p>上游详情页</p> },
+    ],
+    { initialEntries: entries },
   );
+  return {
+    router,
+    ...render(
+      <QueryClientProvider client={createQueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 afterEach(() => {
@@ -564,8 +620,15 @@ describe("live page", () => {
     fireEvent.click(screen.getByRole("button", { name: "上游" }));
     expect(await screen.findByText("演示上游")).toBeTruthy();
     expect(screen.getByText(/12 次 · 成功 11 · 失败 1/)).toBeTruthy();
+    // The affinity counter names the conversations and their models; the value
+    // and its model list sit in separate nodes, so read the fact row whole.
+    expect(screen.getByText("亲和对话").parentElement?.textContent).toContain("3 · atlas-1");
     expect(screen.getByText(/140 次 · 成功 131 · 失败 9/)).toBeTruthy();
     expect(screen.getAllByText(/通过/).length).toBeGreaterThan(0);
+    // The card opens the upstream detail page instead of filtering records in
+    // place, so its label names the destination (REQ-LIVE-025).
+    fireEvent.click(screen.getByRole("button", { name: "打开上游 演示上游 详情" }));
+    expect(await screen.findByText("上游详情页")).toBeTruthy();
   });
 
   // The routing decision opens its own drawer, and its only way out is the
@@ -586,6 +649,25 @@ describe("live page", () => {
     ).toBe("/requests?request=demo-record-0");
   });
 
+  it("shows an unavailable affinity counter as unknown instead of zero", async () => {
+    const payloads = basePayloads();
+    const upstreams = payloads["live.upstreams"] as { upstreams: Array<Record<string, unknown>> };
+    upstreams.upstreams[0] = {
+      ...upstreams.upstreams[0],
+      affinity_conversations: null,
+      affinity_models: null,
+      affinity_targets: null,
+    };
+    renderLivePage(mockTransport(payloads));
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    fireEvent.click(screen.getByRole("button", { name: "上游" }));
+    expect(await screen.findByText("演示上游")).toBeTruthy();
+    const facts = screen.getByText("亲和对话").parentElement;
+    expect(facts?.textContent).toContain("未知");
+    expect(screen.queryByText(/^0 · /)).toBeNull();
+  });
+
   it("opens a metadata-only record drawer", async () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
@@ -601,47 +683,167 @@ describe("live page", () => {
     );
   });
 
-  it("shows affinity metadata and confirms a fallback clear", async () => {
+  it("keeps the card's affinity chips and deep-links the affinity action", async () => {
     const transport = mockTransport(basePayloads());
-    let deleted = false;
-    let deleteURL = "";
-    const detail = {
-      downstream_key_id: "demo-key-1",
-      prompt_cache_key_fingerprint: "fp-demo",
-      epoch: 4,
-      fallback: {
-        upstream_id: "demo-upstream-1",
-        upstream_name: "演示上游",
-        updated_at: new Date().toISOString(),
-      },
-      bindings: [],
-    };
-    renderLivePage(transport, (method, url) => {
-      if (method === "DELETE") {
-        deleted = true;
-        deleteURL = url;
-        return Response.json({ ...detail, epoch: 5, fallback: null });
-      }
-      return Response.json(detail);
-    });
+    renderLivePage(transport);
     await screen.findByText("1,840");
     const conversations = transport.calls[0]?.topics.find(
       (topic) => topic.name === "live.conversations",
     );
     expect(conversations?.params?.sort).toBe("last_invocation");
     fireEvent.click(screen.getByRole("tab", { name: "会话" }));
-    expect(await screen.findByText(/下游 Key demo-key-1 · 模型 atlas-1/)).toBeTruthy();
+    // The card carries the affinity chip only: neither the downstream key nor
+    // the model list belongs on its main information line.
+    const chips = await screen.findByRole("button", { name: "各模型的有效亲和目标" });
+    expect(chips.querySelector(".upstream-chip-label")?.textContent).toBe("演示上游");
+    expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBe("atlas-1 · 演示上游");
+    expect(screen.queryByText(/下游 Key demo-key-1/)).toBeNull();
+    // 亲和 is a page, not a dialog: the panel lives on the addressable detail
+    // page, so a refresh or a shared link restores the same view (REQ-LIVE-029).
     fireEvent.click(screen.getByRole("button", { name: "更多会话操作" }));
-    fireEvent.click(await screen.findByRole("button", { name: /亲和/ }));
-    expect(await screen.findByRole("heading", { name: "会话亲和" })).toBeTruthy();
-    expect(screen.getByText("人工")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "清除 fallback" }));
-    expect(await screen.findByRole("heading", { name: "清除会话 fallback" })).toBeTruthy();
-    expect(deleted).toBe(false);
-    const confirm = screen.getAllByRole("button", { name: "清除 fallback" }).at(-1);
-    if (!confirm) throw new Error("missing clear confirmation");
-    fireEvent.click(confirm);
-    await waitFor(() => expect(deleted).toBe(true));
-    expect(deleteURL).toContain("/api/affinity-bindings/demo-key-1/demo-cache-0/fallback");
+    fireEvent.click(await screen.findByRole("button", { name: "亲和" }));
+    expect(await screen.findByText("会话详情页")).toBeTruthy();
+  });
+
+  it("restores a shared URL's records filters, sort and windows", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(
+      transport,
+      "/live?view=records&status=failed&upstream=demo-upstream-1&sort=cost&kpi_range=yesterday&error_scope=client&routing_window=6h",
+      { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
+    );
+    // A copied link must open the same filtered list, not just the same tab.
+    expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-0" })).toBeTruthy();
+    const topics = transport.calls[0]?.topics ?? [];
+    expect(topics.find((topic) => topic.name === "live.records")?.params).toEqual(
+      expect.objectContaining({
+        limit: 50,
+        filters: expect.objectContaining({ status: "failed", upstream: "demo-upstream-1" }),
+      }),
+    );
+    expect(topics.find((topic) => topic.name === "live.conversations")?.params).toEqual(
+      expect.objectContaining({ sort: "cost" }),
+    );
+    expect(topics.find((topic) => topic.name === "live.summary")?.params).toEqual(
+      expect.objectContaining({ range: "yesterday" }),
+    );
+    expect(topics.find((topic) => topic.name === "live.errors")?.params).toEqual(
+      expect.objectContaining({ scope: "client" }),
+    );
+    expect(topics.find((topic) => topic.name === "live.routing")?.params).toEqual(
+      expect.objectContaining({ window: "6h" }),
+    );
+    // The controls read the same state back out of the address bar.
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "上游" }).textContent).toContain("演示上游"),
+    );
+    expect(
+      document.querySelector<HTMLInputElement>('input[type="hidden"][name="status"]')?.value,
+    ).toBe("failed");
+
+    // A default value is written as absent, so the URL stays clean.
+    fireEvent.click(screen.getByRole("tab", { name: "概览" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("view")).toBeNull(),
+    );
+    const shared = new URLSearchParams(router.state.location.search);
+    for (const key of ["upstream", "status", "sort", "kpi_range", "error_scope", "routing_window"])
+      expect(shared.get(key), key).not.toBeNull();
+    // The conversation sort is the URL's, too.
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect((await screen.findByLabelText("会话排序")).textContent).toBe("费用");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+
+    // Applying a filter writes it back, keeping the rest of the shared state.
+    fireEvent.change(screen.getByLabelText("来源"), { target: { value: "gateway" } });
+    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("source")).toBe("gateway"),
+    );
+    const applied = new URLSearchParams(router.state.location.search);
+    expect(applied.get("status")).toBe("failed");
+    expect(applied.get("upstream")).toBe("demo-upstream-1");
+    expect(applied.get("sort")).toBe("cost");
+    await waitFor(() => {
+      const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
+      expect(records?.params).toEqual(
+        expect.objectContaining({ filters: expect.objectContaining({ source: "gateway" }) }),
+      );
+    });
+
+    // Clearing the form drops every filter key from the URL.
+    fireEvent.click(screen.getByRole("button", { name: "清空" }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("status")).toBeNull(),
+    );
+    const cleared = new URLSearchParams(router.state.location.search);
+    for (const key of ["model", "resolved_model", "upstream", "status", "downstream_key", "source"])
+      expect(cleared.get(key), key).toBeNull();
+  });
+
+  it("restores the filtered records list on Back and Forward", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(
+      transport,
+      ["/live?view=records&status=failed&upstream=demo-upstream-1", "/live"],
+      { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
+    );
+    expect(await screen.findByText("1,840")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "记录" }).getAttribute("aria-selected")).toBe("false");
+    // Back lands on the shared, filtered URL: the page reads it again instead
+    // of keeping the mount-time view in component state.
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "记录" }).getAttribute("aria-selected")).toBe("true"),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "上游" }).textContent).toContain("演示上游"),
+    );
+    await waitFor(() => {
+      const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
+      expect(records?.params).toEqual(
+        expect.objectContaining({
+          filters: expect.objectContaining({ status: "failed", upstream: "demo-upstream-1" }),
+        }),
+      );
+    });
+    // Forward returns to the clean default URL.
+    await act(async () => {
+      await router.navigate(1);
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "概览" }).getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(new URLSearchParams(router.state.location.search).get("view")).toBeNull();
+    await waitFor(() => {
+      const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
+      expect(records?.params).toEqual(
+        expect.objectContaining({ filters: expect.objectContaining({ status: "", upstream: "" }) }),
+      );
+    });
+  });
+
+  it("leaves the missing conversation unnamed when the working set is capped", async () => {
+    const base = basePayloads();
+    const conversations = base["live.conversations"] as { captured_at: string };
+    const transport = mockTransport({
+      ...base,
+      // `has_more` says the payload is incomplete while the conversation the
+      // viewer came for is absent: today the page shows the empty state and
+      // claims nothing about the missing row.
+      "live.conversations": {
+        conversations: [],
+        has_more: true,
+        captured_at: conversations.captured_at,
+      },
+    });
+    renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "会话" }));
+    expect(await screen.findByText("当前没有实时会话")).toBeTruthy();
+    // No partial list is implied over an empty one.
+    expect(screen.queryByText(/继续加载/)).toBeNull();
   });
 });

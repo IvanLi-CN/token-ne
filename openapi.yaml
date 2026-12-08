@@ -469,8 +469,7 @@ paths:
         schema:
           type: string
           minLength: 1
-          maxLength: 256
-          description: URL 编码的 prompt cache key；服务端去除首尾空白后校验，响应只返回指纹。
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找，空白或含 NUL 返回 422。响应不回显该值。
     get:
       tags: [live]
       summary: 读取会话亲和绑定
@@ -508,7 +507,7 @@ paths:
         schema:
           type: string
           minLength: 1
-          maxLength: 256
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找。
     put:
       tags: [live]
       summary: 绑定或修复会话 fallback
@@ -588,7 +587,7 @@ paths:
         schema:
           type: string
           minLength: 1
-          maxLength: 256
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找。
     post:
       tags: [live]
       summary: 重置会话亲和
@@ -602,6 +601,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/requests:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找，空白或含 NUL 返回 422。记录行按既有 RequestSummary 携带归一化后的 prompt_cache_key（契约 §4.5 / REQ-AFF-016）。
+    get:
+      tags: [live]
+      summary: 读取会话的请求记录
+      operationId: listConversationRequests
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          description: 上一页返回的 next_cursor；不透明，服务端用它携带 occurred_at 与 event_id，因此同一 occurred_at 内的分页不丢行也不重复行。
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: 单页记录数；缺省 50，大于 100 时按 100 返回（服务端截断，不报错）。
+          schema:
+            type: integer
+            minimum: 1
+            default: 50
+      responses:
+        "200":
+          description: 该会话的请求记录，按 occurred_at、event_id 双降序；行形状与请求列表一致，不含请求或响应正文。只有 downstream_key_id 不存在时返回 404；键存在但没有记录时返回 200 与空 records（next_cursor 为 null），与是否存在 epoch 行无关。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationRequestRecords"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -8717,10 +8770,9 @@ components:
         last_used_at: { type: string, format: date-time }
     ConversationAffinityDetail:
       type: object
-      required: [downstream_key_id, prompt_cache_key_fingerprint, epoch, fallback, bindings]
+      required: [downstream_key_id, epoch, fallback, bindings]
       properties:
         downstream_key_id: { type: string, format: uuid }
-        prompt_cache_key_fingerprint: { type: string }
         epoch: { type: integer, minimum: 0 }
         fallback:
           oneOf:
@@ -8729,3 +8781,15 @@ components:
         bindings:
           type: array
           items: { $ref: "#/components/schemas/ConversationAffinityBinding" }
+    ConversationRequestRecords:
+      type: object
+      required: [records, next_cursor]
+      properties:
+        records:
+          type: array
+          description: 该会话的请求记录，按 occurred_at、event_id 双降序；无记录时为空数组。
+          items:
+            $ref: "#/components/schemas/RequestSummary"
+        next_cursor:
+          type: [string, "null"]
+          description: 下一页游标；最后一页为 null。不透明，编码 occurred_at 与 event_id。

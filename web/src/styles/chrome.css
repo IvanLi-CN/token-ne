@@ -7,6 +7,69 @@
 .page-heading {
   min-width: 0;
 }
+/* Only the headings that carry a back control change layout; every other page
+   keeps a plain title row and its content edge untouched. */
+.page-header--back .page-title-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+/* The back control hangs in the gutter: pinned to the content edge and offset
+   back by its own width, so it never shifts the title. Tall and narrow, close
+   to the title. Below the gutter width it falls back into the row. */
+.page-header--back .page-back {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 44px;
+  margin-right: 4px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.page-back:hover {
+  color: var(--fg);
+}
+.page-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* The shell drops its content padding to 16px per side at 767px, which no
+   longer leaves room to hang the control. It returns to the flow as a left
+   column of the heading, so the eyebrow, the title and the description keep one
+   left edge instead of the title being pushed right by the control. */
+@media (max-width: 767px) {
+  .page-header--back .page-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 8px;
+  }
+  .page-header--back .page-title-row {
+    display: contents;
+  }
+  .page-header--back .page-back {
+    position: static;
+    transform: none;
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    align-self: center;
+    width: 32px;
+    height: 36px;
+    margin-right: 0;
+  }
+  .page-header--back .page-eyebrow,
+  .page-header--back .page-title-row > h1,
+  .page-header--back .page-heading > p {
+    grid-column: 2;
+  }
+}
 .page-eyebrow {
   display: block;
   color: var(--muted);

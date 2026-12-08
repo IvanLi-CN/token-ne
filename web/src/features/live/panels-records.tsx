@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Pause, Play } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ColumnSettings } from "../../components/column-settings";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, Input, StatusBadge } from "../../components/primitives";
@@ -10,8 +10,8 @@ import { StepTrend } from "../../components/time-series-chart";
 import { queryKeys } from "../../lib/query-client";
 import { keysApi } from "../keys/api";
 import { modelsApi } from "../models/api";
-import { displayMoney, displayNumber, displayTime } from "../overview/usage";
-import type { RequestDetail } from "../requests/api";
+import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { outcomeTone, type RequestDetail } from "../requests/api";
 import { useColumnPreference } from "../requests/column-preference";
 import { RequestDrawer } from "../requests/detail-drawer";
 import {
@@ -25,8 +25,11 @@ import type { LiveRecord } from "./contract";
 import { recordsTrend } from "./derive";
 import { outcomeLabels } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
+import { UpstreamLabel } from "./upstream-label";
 
 type TrendMetric = "requests" | "tokens" | "cost";
+/** Measured single-line row height of the records table (REQ-LIVE-030). */
+const RECORD_ROW_HEIGHT = 52;
 const recordTrendHues: Record<TrendMetric, string> = {
   requests: "var(--series-1, var(--primary))",
   tokens: "var(--series-2, var(--primary))",
@@ -55,6 +58,69 @@ export const emptyRecordFilters: RecordsFilterState = {
   downstream_key: "",
   source: "",
 };
+
+/**
+ * Row definition of a call record, shared by the live records table and every
+ * scoped history list (conversation and upstream details), so a record looks
+ * the same wherever it is listed. The caller supplies the detail action
+ * because focus restoration stays with whichever list owns the drawer.
+ */
+export function liveRecordColumns(
+  onOpen: (record: LiveRecord, trigger: HTMLButtonElement | null) => void,
+): Column<LiveRecord>[] {
+  return [
+    {
+      key: "time",
+      header: "时间",
+      cell: (row) => (
+        <time dateTime={row.occurred_at} className="tabular-nums">
+          {displayTime(row.occurred_at)}
+        </time>
+      ),
+    },
+    { key: "model", header: "模型", cell: (row) => row.requested_model ?? "—" },
+    { key: "resolved", header: "解析后", cell: (row) => row.resolved_model ?? "—" },
+    {
+      key: "upstream",
+      header: "上游",
+      cell: (row) => <UpstreamLabel id={row.upstream_id} name={row.upstream_name} />,
+    },
+    {
+      key: "status",
+      header: "状态",
+      cell: (row) => (
+        <StatusBadge tone={outcomeTone(row.outcome)}>
+          {row.http_status != null ? `${row.http_status} · ` : ""}
+          {outcomeLabels[row.outcome] ?? "未知状态"}
+        </StatusBadge>
+      ),
+    },
+    {
+      key: "key",
+      header: "下游 Key",
+      cell: (row) => row.downstream_key_name ?? row.downstream_key_id ?? "—",
+    },
+    { key: "source", header: "来源", cell: (row) => row.source ?? "—" },
+    { key: "attempts", header: "尝试", cell: (row) => displayNumber(row.attempt_count) },
+    { key: "ttft", header: "TTFT", cell: (row) => displayMs(row.ttft_ms) },
+    { key: "duration", header: "总耗时", cell: (row) => displayMs(row.duration_ms) },
+    { key: "tokens", header: "Token", cell: (row) => displayNumber(row.total_tokens) },
+    { key: "cost", header: "费用", cell: (row) => displayMoney(row.cost_usd) },
+    {
+      key: "detail",
+      header: "详情",
+      cell: (row) => (
+        <Button
+          variant="secondary"
+          aria-label={`查看实时记录 ${row.event_id}`}
+          onClick={(event) => onOpen(row, event.currentTarget)}
+        >
+          查看
+        </Button>
+      ),
+    },
+  ];
+}
 
 export function RecordsSection({
   limit,
@@ -118,8 +184,23 @@ export function RecordsSection({
       label: model.model_id,
     })),
   ];
-  const allRows = topic.payload?.records ?? [];
-  const visible = paused && frozen ? frozen : allRows;
+  const scrollHostRef = useRef<HTMLDivElement | null>(null);
+  const headRef = useRef<string | null>(null);
+  const records = topic.payload?.records;
+  const allRows = useMemo(() => records ?? [], [records]);
+  const visible = useMemo(() => (paused && frozen ? frozen : allRows), [paused, frozen, allRows]);
+  useLayoutEffect(() => {
+    const head = visible[0]?.event_id ?? null;
+    const previous = headRef.current;
+    headRef.current = head;
+    if (previous === null || previous === head) return;
+    const host = scrollHostRef.current?.querySelector<HTMLElement>(".table-virtual-scroll");
+    if (!host || host.scrollTop <= 0) return;
+    // Compensate the head insert so a live record never yanks a reading user
+    // back to the top of the windowed table (REQ-LIVE-030).
+    const index = visible.findIndex((record) => record.event_id === previous);
+    if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
+  }, [visible]);
   const frozenIds = new Set((frozen ?? []).map((record) => record.event_id));
   const newCount =
     paused && frozen ? allRows.filter((record) => !frozenIds.has(record.event_id)).length : 0;
@@ -349,20 +430,23 @@ export function RecordsSection({
             </p>
           )}
           <TopicGate view={topic} label="正在等待实时记录">
-            <DataTable
-              caption="实时记录"
-              captionHidden
-              columns={columns}
-              rows={visible}
-              rowKey={(row) => row.event_id}
-              emptyTitle="当前筛选没有实时记录"
-              emptyDescription="调整筛选条件，或等待新的终态事件。实时记录不显示请求正文或请求头。"
-              stickyLastColumn
-              rowAttrs={(row) => ({
-                onClick: () => setSelected(row),
-                style: { cursor: "pointer" },
-              })}
-            />
+            <div ref={scrollHostRef}>
+              <DataTable
+                caption="实时记录"
+                captionHidden
+                columns={columns}
+                rows={visible}
+                rowKey={(row) => row.event_id}
+                emptyTitle="当前筛选没有实时记录"
+                emptyDescription="调整筛选条件，或等待新的终态事件。实时记录不显示请求正文或请求头。"
+                stickyLastColumn
+                virtualization={{ rowHeight: RECORD_ROW_HEIGHT }}
+                rowAttrs={(row) => ({
+                  onClick: () => setSelected(row),
+                  style: { cursor: "pointer" },
+                })}
+              />
+            </div>
           </TopicGate>
         </div>
       </LiveSection>

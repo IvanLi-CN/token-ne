@@ -15,17 +15,18 @@ import (
 // topicNames is the closed topic registry. Anything else is answered with an
 // unavailable frame instead of closing the connection.
 var topicNames = map[string]bool{
-	"live.summary":       true,
-	"live.active":        true,
-	"live.records":       true,
-	"live.conversations": true,
-	"live.models":        true,
-	"live.errors":        true,
-	"live.routing":       true,
-	"live.egress":        true,
-	"live.system":        true,
-	"live.upstreams":     true,
-	"live.timeseries":    true,
+	"live.summary":         true,
+	"live.active":          true,
+	"live.records":         true,
+	"live.conversations":   true,
+	"live.models":          true,
+	"live.errors":          true,
+	"live.routing":         true,
+	"live.egress":          true,
+	"live.system":          true,
+	"live.upstreams":       true,
+	"live.timeseries":      true,
+	"live.upstream-detail": true,
 }
 
 type SummaryParams struct {
@@ -67,6 +68,15 @@ type TimeseriesParams struct {
 	To       *time.Time `json:"to,omitempty"`
 }
 
+// UpstreamDetailParams addresses one section page of an upstream detail page.
+// Cursor is the already decoded last key of the previous page, so an empty or
+// absent value asks for the first page.
+type UpstreamDetailParams struct {
+	UpstreamID string  `json:"upstream_id"`
+	Section    string  `json:"section"`
+	Limit      int     `json:"limit"`
+	Cursor     *string `json:"cursor,omitempty"`
+}
 type emptyParams struct{}
 
 func parseSpec(name string, raw json.RawMessage) spec {
@@ -206,6 +216,32 @@ func parseParams(name string, raw json.RawMessage) (any, []byte, *Unavailable) {
 			return invalid("timeseries window must not exceed 31 days")
 		}
 		v = p
+	case "live.upstream-detail":
+		p := UpstreamDetailParams{Limit: 50}
+		if err := decodeParams(raw, &p); err != nil {
+			return invalid("invalid live.upstream-detail params")
+		}
+		if !validUUID(p.UpstreamID) {
+			return invalid("upstream_id must be a canonical UUID")
+		}
+		switch p.Section {
+		case "conversations", "models":
+		default:
+			return invalid("section must be conversations or models")
+		}
+		if p.Limit != 20 && p.Limit != 50 && p.Limit != 100 {
+			return invalid("limit must be 20, 50 or 100")
+		}
+		if p.Cursor != nil && *p.Cursor == "" {
+			p.Cursor = nil
+		} else if p.Cursor != nil {
+			key, uerr := decodeUpstreamDetailCursor(p.Section, *p.Cursor)
+			if uerr != nil {
+				return nil, nil, uerr
+			}
+			p.Cursor = &key
+		}
+		v = p
 	default:
 		p := emptyParams{}
 		if err := decodeParams(raw, &p); err != nil {
@@ -281,8 +317,9 @@ func refreshInterval(name string) time.Duration {
 		return time.Second
 	default:
 		// Terminal totals are merged on the five-second window: summary,
-		// records, conversations, models, errors, routing, egress, upstreams
-		// and the system strip all read persisted or polled terminal state.
+		// records, conversations, models, errors, routing, egress, upstreams,
+		// the upstream detail page and the system strip all read persisted or
+		// polled terminal state.
 		return 5 * time.Second
 	}
 }
@@ -319,6 +356,8 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 		v, err = h.buildRouting(ctx, p)
 	case TimeseriesParams:
 		v, err = h.buildTimeseries(ctx, p)
+	case UpstreamDetailParams:
+		v, err = h.buildUpstreamDetail(ctx, p, active)
 	case emptyParams:
 		switch s.Name {
 		case "live.active":
@@ -330,7 +369,7 @@ func (h *Hub) build(ctx context.Context, s spec, active ActivePayload) (json.Raw
 		case "live.system":
 			v, err = h.buildSystem(ctx, active)
 		case "live.upstreams":
-			v, err = h.buildUpstreams(ctx)
+			v, err = h.buildUpstreams(ctx, active)
 		default:
 			return nil, unavailable("unknown_topic", "unknown live topic")
 		}

@@ -39,14 +39,16 @@ Accept: text/event-stream
 
 - `live.summary`：`{range, timezone, window:{from,to}, totals:{requests, success_requests, failure_requests, success_rate, total_tokens, cost_usd, cost_known_requests, cost_unknown_requests, p50_ttft_ms, p95_ttft_ms, p50_latency_ms, p95_latency_ms, avg_ttft_ms, avg_attempts, ttft_samples, latency_samples, ...token_dimensions}, rates:{tpm, spend_per_min}, active:{inflight, queued, parallel_conversations}, comparisons:{requests, success_requests, failure_requests, success_rate, total_tokens, cost_usd, tpm, spend_per_min, avg_ttft_ms, p50_ttft_ms, p95_ttft_ms, p50_latency_ms, p95_latency_ms, avg_attempts, cached_input_tokens, cache_write_tokens, inflight, queued, parallel_conversations}}`。比较值是相对前一等长窗口的变化比例；基线窗口没有数据或该 KPI 没有历史基线（在途/排队/并行会话）时为 `null`。`params` 为 `{range:"today|yesterday|24h"}`；`today`/`yesterday` 的 `window` 按 `timezone` 的本地午夜切分，`24h` 为滚动窗口。前端 MUST 直接采用服务端 `window`，MUST NOT 自行按浏览器时区重算日界。
 - `live.active`：`{captured_at, overflow, instances:[{instance_id, state, weight, inflight, config_revision, heartbeat_age_ms, live_supported}], records:[ActiveRecord]}`。
-- `live.records`：`{records:[RequestSummary], next_cursor}`；`params` 为 `{limit:20|50|100, filters:{model?, resolved_model?, upstream?, status?, downstream_key?, source?}}`。`status` 匹配终态 `outcome`；空字符串等于未提供该筛选项。
-- `live.conversations`：`{conversations:[Conversation], has_more}`；`params` 为 `{limit, sort:"last_invocation|cost|tokens|created_at"}`。
+- `live.records`：`{records:[RequestSummary], next_cursor}`；`params` 为 `{limit:20|50|100, filters:{model?, resolved_model?, upstream?, status?, downstream_key?, source?}}`。`status` 匹配终态 `outcome`；空字符串等于未提供该筛选项。`live.records` 保留 `prompt_cache_key`（已认证管理员）：会话卡片的“复制会话键”与会话详情页的实时尾部本地匹配都依赖它；订阅侧应带 `filters.downstream_key` 缩减。
+- `live.conversations`：`{captured_at, working_set_truncated:bool, conversations:[Conversation], has_more}`；`params` 为 `{limit, sort:"last_invocation|cost|tokens|created_at"}`。`captured_at` 是亲和摘要与工作集聚合共用的 hub tick 时间；同一 tick 发布的 `live.conversations` 与 `live.upstreams` MUST 携带相同 `captured_at`；跨 tick 帧不得混用，前端按 REQ-LIVE-026 显示“未知”或对齐后再展示。`affinity` 为 `null` 表示快照不可用，必须与 `[]`（无亲和信息）区分。
 - `live.models`：`{models:[{model, requests, tpm, streaming_requests, avg_response_ms, avg_ttft_ms, wall_clock_ms, cumulative_ms, parallelism}]}`。
 - `live.errors`：`{scope, total_failures, actionable_failure_rate, attempt_count, rewritten_count, top:[{reason, count}]}`；`params` 为 `{scope:"service|client|abort|all"}`。
 - `live.routing`：`{decisions:[RoutingDecision], lanes:[{model, upstream_id, upstream_name, upstream_model, decisions, successes, failures, first_at, last_at}]}`；`params` 为 `{window:"15m|1h|6h|24h", limit}`。`RoutingDecision` 额外带 `candidates:[{upstream_id, upstream_name, upstream_model, state:"available|disabled|proxy_unavailable", selected, reason}]`；候选当前按上游 ID 与上游模型 ID 稳定升序展示；亲和候选排序与当前绑定重算待实现。历史决策的排序是当前重算，不是决策时快照。`upstream_name` 来自上游目录，已删除的上游为 `null`。
 - `live.egress`：`{profiles:[{id, name, runtime_state, effective_enabled, bound_upstreams, last_test:{ok,at,error_class}|null, last_error, affected_upstreams:[{id,name}], windows:{m5,h1,h24,d7}, trend:[{bucket, direct, proxy}]}], truncated:int}`；`profiles` 最多 200 条，按 degraded、bound、有效启用、其余 profile 排序；序列化结果必须留在单帧字节预算内，超出时从末尾丢弃并计入 `truncated`。`last_test` 仅存在于控制面内存，重启后为 `null`；`affected_upstreams` 在出站代理不可用时列出没有候选的上游；`trend` 覆盖最近 7 天、按 6 小时聚合。
 - `live.system`：`{last_event_at, ingest_lag_ms, spool:{attached, unacked_events, bytes, oldest_unacked_at}, instances:[{instance_id, state, weight, heartbeat_age_ms, config_revision, inflight, live_supported, spool_attached}], connection:{status, last_message_at, skipped}, active_overflow}`。`attached` 为 `false` 表示有在服务的 core 未挂载 usage spool；`null` 表示尚未有实例上报该字段。
-- `live.upstreams`：`{upstreams:[{id, name, enabled, egress_proxy_id, runtime_state, bound_models, windows:{m5:{requests,success,failure}, h1:{requests,success,failure}}, last_error, last_test:{ok,at,error_class}|null}]}`；计数来自完整用量聚合，`last_test` 来自控制面内存。
+- `live.upstreams`：`{captured_at, working_set_truncated:bool, affinity_truncated?:bool, upstreams:[{id, name, enabled, egress_proxy_id, runtime_state, bound_models, affinity_conversations:integer|null, affinity_models:[string]|null, affinity_targets:[{model, effective_upstream_id:uuid|null, effective_upstream_name:string|null, conversation_count}]|null, windows:{m5:{requests,success,failure}, h1:{requests,success,failure}}, last_error, last_test:{ok,at,error_class}|null}]}`；计数来自完整用量聚合，`last_test` 来自控制面内存；`affinity_conversations`、`affinity_models` 与 `affinity_targets` 来自同一 5 分钟工作集亲和快照，按会话去重且允许同一会话计入多个上游；`affinity_targets` 一行一个 `(model, effective_upstream_id)`，同一模型有多个有效目标时拆成多行，`effective_upstream_id` 可为 `null`（待分配），`conversation_count` 是计入本卡片且该模型有效目标等于该行的会话数；值为 `null` 表示快照不可用，必须显示“未知”，不得用 `0`/`[]` 代替。计数来自工作集快照（最多 2000 条终态事件；超出时所在载荷的 `working_set_truncated` 为 true，计数按未知呈现），不依赖 `live.conversations` 的 `limit` 或 `sort`。
+`affinity_truncated` 为 true 表示为了把单帧控制在字节预算内，尾部卡片的亲和明细已被丢弃：这些卡片的 `affinity_conversations`/`affinity_models`/`affinity_targets` 为 `null`（未知，不是“快照不可用”）；卡片本身只有在所有明细都已丢弃后才会被移出列表，此时同样为 true。
+- `live.upstream-detail`：`{captured_at, upstream_id, section, limit, next_cursor, has_more, truncated, working_set_truncated:bool, conversations?:[{key, downstream_key_id, prompt_cache_key, models:[string], requests, success_requests, failure_requests, total_tokens, cached_input_tokens, cost_usd, last_at}], models?:[{model, requests, total_tokens, cached_input_tokens, cost_usd, last_at}], metrics?:[{scope:"conversation"|"model", key, m5:{ttft_avg_ms, ttft_p95_ms, ttfb_avg_ms, ttfb_p95_ms, duration_avg_ms, duration_p95_ms}, today:{...}}]}`；`params` 为 `{upstream_id, section:"conversations"|"models", limit:20|50|100, cursor?}`。`truncated` 是本次指标因帧预算丢弃的行数，`working_set_truncated` 表示 5 分钟工作集本身被截断（成员与计数不完整），两者 MUST 区分；`scope:"model"` 时 `key` 为模型名，`scope:"conversation"` 时 `key` 为 `ck:<downstream_key_id>:<prompt_cache_key>`。对话与模型列表只取 5 分钟工作集亲和快照（决定列表成员），但其行内聚合 `requests`、`success_requests`、`failure_requests`、`total_tokens`、`cached_input_tokens`、`cost_usd` 与 `last_at` MUST 同样只统计 `usage_events.upstream_id = :upstream_id` 的调用，切换走的调用不计入；无实际调用的行显示 0 或 `null`。两者各自独立游标分页，`has_more` 与 `next_cursor` 对应所请求的 section；`metrics` 按该页行批量返回，超过单帧字节预算时从末尾丢弃并计入 `truncated`，MUST NOT 逐行查询。`metrics` 只统计 `usage_events.upstream_id = :upstream_id` 的调用，`today` 按业务时区切分。`conversations[]` 的 `downstream_key_id` 与 `prompt_cache_key` 供页面构造会话详情 URL；`key` 是展示用的复合键 `ck:<downstream_key_id>:<prompt_cache_key>`。记录区使用 `live.records` 的 `filters.upstream` 取实时尾部，历史分页使用 `GET /api/requests?upstream=...&cursor=...`。
 - `live.timeseries`：`{metric, points:[{bucket, requests, total_tokens, cost_usd, upload_bytes, download_bytes}]}`；`params` 为 `{metric:"requests|tokens|cost|network", interval:"5m|1h|1d", from, to}`。
 
 ## 共享记录
@@ -71,13 +73,22 @@ Accept: text/event-stream
   "response_bytes": 0,
   "egress_mode": "direct|proxy|null",
   "egress_proxy_id": "uuid|null",
-  "error_class": "string|null"
+  "error_class": "string|null",
+  "affinity_source": "fresh|exact|manual|fault_failover|temporary_failover|disabled|null",
+  "affinity_upstream_id": "uuid|null",
+  "affinity_previous_upstream_id": "uuid|null"
 }
 ```
 
 控制面可能在消失且尚未终态的记录上加 `unknown:true`，表示 5 秒宽限期内状态未知；core 从不发送该字段。
 
-`RequestSummary` 与现有 `GET /api/requests` 行一致，并带 `prompt_cache_key`、只读的 `upstream_name`（目录显示名；导入历史或已删除上游为 `null`）、`downstream_key_id`/`downstream_key_name`（下游 Key；Key 已删除时为 `null`）、`source`（`gateway` 表示实时上报；历史导入为 `<source-prefix>-<源标识>`）、`total_tokens`、`cost_usd`、`affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`。`prompt_cache_key` 与 **Affinity key** 使用同一归一化值（trim、空串 null、截断 256，再 trim 截断引入的尾部空白）；控制面读取边界也必须做同一归一化后聚合，可作为实时路由重算输入。`Conversation`：
+`affinity_source`、`affinity_upstream_id` 与 `affinity_previous_upstream_id` 描述首次尝试的绑定来源与目标；未参与亲和、旧 core 或尚未尝试时为 `null`。`fault_failover` 的 `affinity_upstream_id` 为空，旧目标放在 `affinity_previous_upstream_id`。
+
+`RequestSummary` 与现有 `GET /api/requests` 行一致，并带 `prompt_cache_key`、只读的 `upstream_name`（目录显示名；导入历史或已删除上游为 `null`）、`downstream_key_id`/`downstream_key_name`（下游 Key；Key 已删除时为 `null`）、`source`（`gateway` 表示实时上报；历史导入为 `<source-prefix>-<源标识>`）、`total_tokens`、`cost_usd`、`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id` 与可空 `affinity_previous_upstream_id`（仅 `fault_failover` 事件携带）。`prompt_cache_key` 与 **Affinity key** 使用同一归一化值（trim、空串 null、截断 256，再 trim 截断引入的尾部空白）；控制面读取边界也必须做同一归一化后聚合，可作为实时路由重算输入。
+
+`live.records` 面向已认证管理员，保留 `prompt_cache_key`：会话卡片的“复制会话键”与会话详情页的实时尾部本地匹配都依赖它；详情页从自身 URL 取得同一个值，不需要服务端另行下发。
+
+`Conversation`：
 
 ```json
 {
@@ -85,6 +96,22 @@ Accept: text/event-stream
   "downstream_key_id": "uuid|null",
   "prompt_cache_key": "string",
   "models": ["string"],
+  "affinity": [
+    {
+      "model": "string",
+      "effective_upstream_id": "uuid|null",
+      "effective_upstream_name": "string|null",
+      "source": "exact|manual_seed|fallback|fresh",
+      "generation": 2,
+      "switch": {
+        "from_upstream_id": "uuid|null",
+        "from_upstream_name": "string|null",
+        "to_upstream_id": "uuid",
+        "to_upstream_name": "string|null",
+        "reason": "temporary_failover|fault_failover"
+      }
+    }
+  ],
   "requests": 0,
   "success_requests": 0,
   "failure_requests": 0,
@@ -101,6 +128,14 @@ Accept: text/event-stream
   "sparkline": [{ "bucket": "date-time", "requests": 0 }]
 }
 ```
+
+会话详情 URL 直接使用 `(downstream_key_id, prompt_cache_key)`，没有派生标识或映射表。`downstream_key_id` 为 `null` 的会话没有亲和键，MUST NOT 提供详情链接。
+
+`affinity` 可为 `null`，表示该 tick 的亲和快照不可用；此时会话卡片的亲和 chip、工具提示与上游计数必须显示“未知”，不得显示“待分配”或 `0`。`affinity` 为空数组表示快照可用但该会话没有任何模型亲和信息，此时 chip 必须显示“无亲和信息”。
+
+`affinity[]` 每个涉及模型一项，按 `model` 升序；`source=fresh` 表示“待分配”，此时 `effective_upstream_id` 为 `null`；`source=manual_seed` 表示人工种子精确桶；`generation` 只在精确桶（`exact`/`manual_seed`）时存在，fallback/fresh 为 `null`。`effective_upstream_id` 是绑定优先的展示目标：精确桶 → fallback → `null`（待分配）；绑定目标不可路由时仍显示该目标，并另以 `switch` 或不可用标记说明本次实际去向，不得静默改写成 failover 目标。
+
+`switch` 只在自动精确桶目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时出现。`temporary_failover` 的 `from` 是本次绑定目标、`to` 是本次实际上游；`fault_failover` 的 `from` 取 `affinity_previous_upstream_id`，该列尚未捕获，因此当前为 `null`，前端按“绑定失效 → new”呈现。`temporary_failover` 在绑定不变的前提下由下一次回到精确桶目标的终态尝试结束；`fault_failover` 以 `affinity_previous_upstream_id` 作为 `from_upstream_id`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束。绑定行已被覆盖时不得反推旧目标。fallback 与 `manual_seed` 是硬约束，不产生 `switch`。
 
 `RoutingDecision`：
 

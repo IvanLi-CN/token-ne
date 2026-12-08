@@ -25,9 +25,10 @@
 - **Temporary binding failure**（临时绑定失败）：绑定目标仍在候选集合内但本次失败并切换候选；不改写绑定。
 - **Affinity cache**（亲和缓存）：**Core** 本地有界 LRU；不是权威源。
 - **Affinity prewarm**（亲和预热）：**Core** 启动后分页读取绑定快照填充缓存的过程。
-- **Affinity fingerprint**（亲和指纹）：控制面按当前算法版本从原始亲和键算出的展示与日志标识；不参与路由匹配或缓存查找。
 - **Affinity source**（亲和来源）：一次请求终态的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空，其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。
-- Interfaces: `features.conversation_affinity` 与 `affinity_manual_epoch` 配置字段、`/internal/v1/meta` 的 `conversation_affinity` 能力、内部 resolve/observe/invalidate/snapshot 端点、`usage_events.affinity_*` 列、`/api/affinity-bindings` 管理接口、Live 会话详情抽屉。
+- **Effective affinity target**（有效亲和目标）：该会话模型绑定优先的展示目标；精确桶优先，否则 fallback，否则“待分配”。它是展示与亲和统计口径，不是本次尝试的实际上游；本次去向由 **Affinity source**、**Affinity switch** 与不可用标记表达。
+- **Affinity switch**（亲和切换）：自动精确桶目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover` 或 `fault_failover` 的瞬态；下一次终态尝试回到精确桶目标（故障接管则为新绑定目标）时结束，`temporary_failover` 不改写绑定。
+- Interfaces: `features.conversation_affinity` 与 `affinity_manual_epoch` 配置字段、`/internal/v1/meta` 的 `conversation_affinity` 能力、内部 resolve/observe/invalidate/snapshot 端点、`usage_events.affinity_*` 列、`/api/affinity-bindings` 管理接口与 `/requests` 子资源、Live 会话卡片/上游卡片亲和摘要、Live 会话详情页。
 
 ## Requirements
 
@@ -38,8 +39,8 @@
 - `x-session-id` MUST 仅作为最后回退：上述来源均无有效值时使用；显式 `prompt_cache_key`、`sticky_key` 或对应请求头存在时 MUST NOT 使用。
 - 取到的值 MUST 去除首尾空白；空串视为缺失；超过 256 字符 MUST 截断到 256 字符。缺失时 MUST NOT 启用亲和，并保持原有稳定候选顺序。
 - **Core** MUST 把最终归一化值写入 `usage_events.prompt_cache_key` 与 **Live conversation** 键；该值同时用于亲和匹配和实时路由重算，缺失时为 `null`。
-- **Core** 与控制面之间 MUST 传递原始 `prompt_cache_key` 值；MUST NOT 用哈希、指纹或算法版本派生的对话键做匹配。
-- 控制面 MAY 用当前算法版本计算 **Affinity fingerprint** 供界面和日志展示；该指纹 MUST NOT 进入内部匹配、缓存键或绑定表主键。
+- **Core** 与控制面之间 MUST 传递原始 `prompt_cache_key` 值；MUST NOT 用哈希或任何派生键做匹配。
+- 管理 URL 与详情页 MUST 直接使用 `(downstream_key_id, prompt_cache_key)` 寻址；MUST NOT 引入指纹、映射表或注册时机。
 - 亲和 MUST 只作用于 `POST /v1/chat/completions` 与 `POST /v1/responses`；图片、embeddings 与其他端点 MUST 保持原有路由。
 - Inputs: 请求体、请求头、`downstream_key_id`、解析后的系统模型 ID。
 - Outputs: 可为空的亲和键与精确桶键。
@@ -193,14 +194,15 @@
 
 ### REQ-AFF-014 — 用量观测
 
-- `usage_events` MUST 新增可空 `affinity_source`、可空整数 `affinity_epoch`、`affinity_generation` 与可空 `affinity_upstream_id`；缺失或未使用亲和时 MUST 为 `null`。
+- `usage_events` MUST 新增可空 `affinity_source`、可空整数 `affinity_epoch`、`affinity_generation`、可空 `affinity_upstream_id` 与可空 `affinity_previous_upstream_id`；缺失或未使用亲和时 MUST 为 `null`。
 - `affinity_source` 在功能关闭且请求为 chat/responses 时 MUST 为 `disabled`，该优先级高于“没有亲和键”；不参与亲和的端点、没有亲和键或旧核心未产生该字段时 MUST 为 `null`；其他情况 MUST 只取 `fresh`、`exact`、`manual`、`fault_failover`、`temporary_failover` 之一。
 - `affinity_upstream_id` MUST 表示首次尝试的绑定目标（精确桶或 fallback），MUST NOT 用终态上游替代；`fresh`、`fault_failover` 与 `disabled` 时 MUST 为空（故障接管首次尝试不使用绑定目标）。
+- `affinity_previous_upstream_id` MUST 只在 `fault_failover` 时记录故障接管前的旧绑定目标（无论接管请求是否完成替换），其他来源 MUST 为空；Live 的切换展示 MUST 使用该字段或其等价的短时状态，MUST NOT 从已被覆盖的绑定行反推。
 - `disabled` 时 `affinity_epoch` 与 `affinity_generation` MUST 为空；`fresh` 时 `affinity_generation` MUST 为空，但 MAY 携带 `affinity_epoch` 作为观察令牌。
 - 控制面摄入 MUST 接受缺失字段，MUST NOT 因亲和字段拒绝整条事件；字段 MUST NOT 参与费用、权限或模型解析。
 - Live 记录与请求详情 MUST 展示亲和来源与观察令牌；会话详情 MUST 展示 fallback、各模型精确桶、来源、`last_used_at` 与 **Binding epoch**。
 - 指标 MUST 至少覆盖：缓存命中/缺失、负缓存命中、resolve 延迟与失败、observe 拒绝与冲突、预热行数与耗时、缓存条目数与驱逐数、失效推送失败数、`affinity_manual_unknown`。
-- 日志、指标、审计与 demo 数据 MUST NOT 记录请求/响应正文、密钥、下游 Key 明文、真实上游地址或原始亲和键；亲和日志与审计使用指纹，界面可复用既有 Live 会话标识。
+- 日志、指标、审计与 demo 数据 MUST NOT 记录请求/响应正文、密钥、下游 Key 明文或真实上游地址；审计对 `prompt_cache_key` 做脱敏处理，界面可复用既有 Live 会话标识。
 - Inputs: 请求终态、绑定状态、缓存统计。
 - Outputs: 可解释每次请求亲和来源的持久字段、界面读数与指标。
 - covers: `../../prd.md#fr-31-会话亲和`
@@ -208,25 +210,46 @@
 ### REQ-AFF-015 — Live 会话人工控制
 
 - 亲和入口 MUST 仅在存在归一化 `prompt_cache_key` 与下游 Key 时可用；无 key 的请求 MUST NOT 进入 Live conversation 网格，因此不显示该入口。
-- Live 工作集的会话详情 MUST 提供“亲和”区域，展示该 **Affinity key** 的 fallback（目标、来源、更新时间）、各模型精确桶（目标、来源、generation、`last_used_at`）与目标上游名称。
+- Live 工作集的会话详情 MUST 是可由 URL 直接打开的页面，路径 `/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`；`encodedPromptCacheKey` 是归一化原始值的 URL 编码。
+- 只要会话存在归一化 `prompt_cache_key` 与下游 Key，就 MUST 提供详情链接（仅 `.` 与 `..` 除外，它们无法作为路径段）；不设注册门槛，也不分成功/失败会话。
+- 会话详情 MUST 提供“亲和”区域，展示该 **Affinity key** 的 fallback（目标、来源、更新时间）、各模型精确桶（目标、来源、generation、`last_used_at`）、目标上游名称、**Binding epoch**、**Effective affinity target** 与 **Affinity switch**；无 epoch 行、无 fallback 且无精确桶时 MUST 显示“待分配”，MUST NOT 因为缺少 epoch 行而拒绝深链。
+- 会话详情 MUST 提供该会话的 scoped 调用记录区域；记录口径、分页与实时追加由实时主题定义，本主题只要求入口可达且不伪造亲和事实。
 - 管理员 MUST 能绑定到现有上游、清除 fallback、执行完整 reset；绑定使用现有上游选择器，MUST NOT 允许输入任意 URL 或任意上游 ID。
+- 详情页持有 `downstreamKeyId + prompt_cache_key` 时 MUST 能完成三种写操作，直接使用 4.2–4.4 的现有写接口。
 - 功能关闭时详情 MAY 以只读方式展示既有绑定，但 MUST 显示关闭状态，并 MUST 禁用绑定、清除与 reset 操作。
 - 危险操作 MUST 二次确认，并说明“绑定会覆盖该对话所有模型”“清除保留现有精确桶”“完整 reset 会删除全部亲和”三种影响范围。
 - 操作成功后 MUST 刷新详情与相关缓存；失败 MUST 显示服务端错误，MUST NOT 伪造成功。
-- 页面 MUST NOT 提供批量绑定、独立事件页、历史对话搜索或跨会话列表。
+- 页面 MUST NOT 提供批量绑定、独立亲和事件页、历史对话搜索或跨会话亲和列表。
 - Inputs: Live 会话身份、绑定 API、管理员确认。
-- Outputs: 单会话的可读亲和状态与人工操作入口。
+- Outputs: 可深链的单会话亲和状态、调用记录入口与人工操作入口。
 - covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-016 — 安全与边界
 
 - 亲和子系统 MUST NOT 保存或读取请求/响应正文、prompt 前缀、Authorization、上游密钥或下游 Key 明文。
-- 原始 `prompt_cache_key` MUST 只用于绑定主键、内部/管理 API、用量字段与既有 Live 会话标识；亲和详情、审计、日志与指标 MUST 使用 **Affinity fingerprint** 或上游 ID，管理 API 路径必须在访问日志中脱敏。
+- 原始 `prompt_cache_key` MUST 只用于绑定主键、内部 API、**Affinity rank**、管理寻址、用量字段与筛选、Live 会话键。
+- 会话详情 URL 会出现在浏览器历史、Referer 与访问日志中；这是接受的取舍。访问日志与审计 MUST 对路径段脱敏，MUST NOT 记录完整值；详情页 MUST 禁止向外发送 Referer（`Referrer-Policy: no-referrer` 或等价策略）。
+- 绑定快照接口（4.1）MUST NOT 回显原始 `prompt_cache_key`；记录接口返回的 `RequestSummary` 可以携带该字段（与 `GET /api/requests` 同构，已是既有行为），但页面已从自身 URL 持有该值，不依赖回显。
 - 内部 resolve/observe/snapshot/invalidate 端点 MUST 使用现有控制面 Token、协议版本头与请求 ID 头认证；MUST NOT 对外暴露。
-- 管理绑定 API MUST 使用管理员会话认证并写审计事实，记录操作者、亲和键指纹、目标上游、旧 epoch 与新 epoch；MUST NOT 记录原始 key。
+- 管理绑定 API MUST 使用管理员会话认证并写审计事实，记录操作者、脱敏后的亲和键标识、目标上游、旧 epoch 与新 epoch；MUST NOT 记录原始 key。
 - 功能 MUST NOT 改变候选资格、Key 权限、模型解析、计费、用量归因、重试预算或出站代理选择；它只改变候选尝试顺序与绑定事实。
 - Inputs: 内部与管理请求、审计写入。
 - Outputs: 受限的数据面访问与可追溯的人工操作。
+- covers: `../../prd.md#fr-31-会话亲和`
+
+### REQ-AFF-017 — Live 亲和可见性
+
+- 每个 Live conversation 的每个涉及模型 MUST 暴露 **Effective affinity target**：精确桶优先，否则 fallback，否则“待分配”；目标 MUST 解析为当前上游显示名，归档或缺失上游 MUST 显示为不可用；快照不可用时 MUST 暴露为“未知”，MUST NOT 冒充“待分配”或 `0`。
+- 会话卡片 MUST 每个模型一个 chip；chip 可见文本 MUST 显示该模型的有效目标上游名；**Affinity switch** 瞬态例外，显示 `旧目标 → 新目标`（`fault_failover` 在旧目标可得时为 `旧绑定目标 → 新目标`，不可得时为 `绑定失效 → 新目标`），重复允许；顺序 MUST 按模型名升序；`title`/`aria-label` MUST 带模型名；无绑定显示“待分配”；会话有亲和键但没有任何模型亲和信息时 MUST 显示“无亲和信息”，MUST NOT 显示“待分配”（`affinity: null` 与 `[]` 必须区分）。
+- 元数据区悬浮/聚焦 MUST 显示 tooltip，每模型一行，包含模型、有效目标与 **Affinity switch**；tooltip MUST NOT 使用 chip。
+- **Affinity switch** MUST 只在自动精确桶目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束；`fault_failover` MUST 在旧目标可得时用旧绑定目标作为 `from`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；旧目标不可得（`affinity_previous_upstream_id` 尚未捕获）时 MUST 使用“绑定失效 → new”警示；前端 MAY 最短展示 3 秒；fallback 与 `manual_seed` MUST NOT 显示切换。
+- `fault_failover` 的旧绑定目标 MUST 来自用量事件的前置上游字段或短时切换状态，MUST NOT 从已被覆盖的绑定行反推；该字段尚未落地时按上一条回退为“绑定失效”。
+- 上游卡片的亲和对话数 MUST 在 5 分钟工作集快照内按“至少一个模型的有效目标是该上游”的会话去重计数；同一会话 MAY 计入多个上游；fallback 算有效目标；无绑定不计；模型列表取去重集合。
+- 所有亲和摘要 MUST 来自同一 tick 的 5 分钟工作集快照；会话与上游两个 topic MUST 发布同一 `captured_at`；上游计数 MUST NOT 依赖会话列表的 `limit` 或 `sort`；MUST NOT 为每张卡片单独 resolve，MUST NOT 把工作集外的历史绑定带入计数。
+- 会话详情 URL MUST 使用 `(downstream_key_id, prompt_cache_key)`；该键用于绑定主键、内部 API、**Affinity rank**、管理寻址、用量筛选与 Live 会话键，MUST NOT 参与候选资格、计费或权限判断。
+- 长列表 MUST 使用虚拟列表；MUST NOT 一次性挂载全部会话、模型或记录行。
+- Inputs: 5 分钟工作集、绑定快照、上游目录、最近终态/在途尝试。
+- Outputs: 每模型 chip、切换瞬态、上游亲和计数与可深链的会话详情。
 - covers: `../../prd.md#fr-31-会话亲和`
 
 ## Verification
@@ -311,21 +334,27 @@
 
 ### VER-AFF-014
 
-- Method: 用量 schema 与界面测试：六种来源、缺失字段、拒绝非法枚举、Live/详情展示与指标。
+- Method: 用量 schema 与界面测试：六种来源、缺失字段、拒绝非法枚举、Live/详情展示与指标；构造 `fault_failover` 事件验证 `affinity_previous_upstream_id` 写入与展示。
 - covers: `REQ-AFF-014`
-- Pass condition: 字段可空且向后兼容；来源可解释；无敏感数据。
+- Pass condition: 字段可空且向后兼容；来源可解释；`fault_failover` 旧目标可观测且其他来源为空；无敏感数据。
 
 ### VER-AFF-015
 
-- Method: Web 测试与浏览器流程：打开会话详情、绑定、清除、reset、失败回显、二次确认。
+- Method: Web 测试与浏览器流程：直接打开含编码原始 key 的 URL、刷新恢复；分别验证仍有工作集条目和已离开工作集的会话；绑定、清除、reset、失败回显、二次确认与调用记录入口。
 - covers: `REQ-AFF-015`
-- Pass condition: 三种操作语义与确认文案正确；无批量入口；失败不伪造成功。
+- Pass condition: 含全失败、从未 observe 的会话也能打开详情；详情可恢复；离开工作集后三种写操作仍可用；三种操作语义与确认文案正确；无批量入口；失败不伪造成功。
 
 ### VER-AFF-016
 
-- Method: 安全扫描与审计检查：搜索内部端点暴露、日志与指标标签、管理审计记录。
+- Method: 安全扫描与审计检查：搜索内部端点暴露、日志与指标标签、管理审计记录；扫描查询 URL、Referer、访问日志与 `Referrer-Policy`。
 - covers: `REQ-AFF-016`
-- Pass condition: 内部端点需要控制面 Token；公开输出无正文、密钥、下游 Key 明文；审计只含指纹。
+- Pass condition: 内部端点需要控制面 Token；公开输出无正文或密钥；访问日志与审计无完整 `prompt_cache_key`；`Referrer-Policy` 阻止外泄；4.1 绑定快照不回显原始 key（4.5 记录接口按既有 `RequestSummary` 行为允许携带）。
+
+### VER-AFF-017
+
+- Method: 构造多模型会话、重复上游、精确桶/fallback/待分配、归档上游、无 epoch 行会话、temporary/fault failover 与工作集外绑定；检查 chip、tooltip、切换态与上游计数。
+- covers: `REQ-AFF-017`
+- Pass condition: chip 可见文本只含上游名（`Affinity switch` 例外：`旧目标 → 新目标`，旧目标不可得时为 `绑定失效 → 新目标`）且按模型名排序、tooltip 每模型一行、归档上游显示不可用、无 epoch 行显示待分配、快照不可用显示未知且 `affinity: []` 显示无亲和信息、切换只在自动 failover 出现、fallback/manual_seed 不切换、上游计数按 5 分钟快照去重且允许重叠、长列表虚拟化。
 
 ## Related ADRs
 

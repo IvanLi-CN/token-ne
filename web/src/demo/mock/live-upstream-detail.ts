@@ -1,0 +1,225 @@
+import type {
+  LiveConversation,
+  LiveRecord,
+  LiveUpstreamDetailPayload,
+  UpstreamDetailConversation,
+  UpstreamDetailLatency,
+  UpstreamDetailMetrics,
+  UpstreamDetailModel,
+  UpstreamDetailSection,
+} from "../../features/live/contract";
+import { fixtureId } from "./fixture-kit";
+import type { DemoRecord } from "./live-records";
+import { percentile } from "./usage";
+
+const FIVE_MINUTES = 5 * 60_000;
+const LIMITS = [20, 50, 100];
+
+/** Cursor shape shared with the requests mock: `<prefix>-<offset>`. */
+function cursorOffset(cursor: string | null): number {
+  const match = cursor?.match(/-(\d+)$/);
+  return match ? Number(match[1]) : 0;
+}
+
+/** Sum of the known readings, or `null` when every reading is unknown. */
+function sumOrNull(values: Array<number | null | undefined>): number | null {
+  const known = values.filter((value): value is number => value != null);
+  return known.length === 0 ? null : known.reduce((total, value) => total + value, 0);
+}
+
+/** Newest of the rows' own calls; `null` when this scope has no call at all. */
+function latestAt(rows: LiveRecord[]): string | null {
+  return rows.reduce<string | null>(
+    (latest, row) => (latest === null || row.occurred_at > latest ? row.occurred_at : latest),
+    null,
+  );
+}
+
+function metricBlock(rows: LiveRecord[]): UpstreamDetailLatency {
+  const readings = (value: (row: LiveRecord) => number | null | undefined) =>
+    rows.map(value).filter((item): item is number => item != null);
+  const ttft = readings((row) => row.ttft_ms);
+  const ttfb = readings((row) => (row as DemoRecord).upstream_ttfb_ms);
+  const duration = readings((row) => row.duration_ms);
+  const average = (values: number[]) =>
+    values.length === 0
+      ? null
+      : Math.round(values.reduce((total, value) => total + value, 0) / values.length);
+  return {
+    ttft_avg_ms: average(ttft),
+    ttft_p95_ms: percentile(ttft, 0.95),
+    ttfb_avg_ms: average(ttfb),
+    ttfb_p95_ms: percentile(ttfb, 0.95),
+    duration_avg_ms: average(duration),
+    duration_p95_ms: percentile(duration, 0.95),
+  };
+}
+
+/** `Conversation.key` of the live snapshot, as the record carries it. */
+function conversationKeyOf(record: LiveRecord): string {
+  return `${record.downstream_key_id ?? "none"}|${record.prompt_cache_key ?? ""}`;
+}
+
+interface Member {
+  conversation: LiveConversation;
+  /** Every model of the conversation, whatever upstream each one served. */
+  models: string[];
+  /** Calls that actually landed on this upstream, never the conversation total. */
+  landed: LiveRecord[];
+}
+
+function membersOf(
+  conversations: LiveConversation[],
+  records: LiveRecord[],
+  upstreamId: string,
+): Member[] {
+  return conversations
+    .filter((conversation) =>
+      (conversation.affinity ?? []).some((entry) => entry.effective_upstream_id === upstreamId),
+    )
+    .map((conversation) => {
+      const landed = records.filter(
+        (record) =>
+          record.upstream_id === upstreamId && conversationKeyOf(record) === conversation.key,
+      );
+      // The server reads a member's models from the tick's affinity snapshot,
+      // so a model that served another upstream is still part of the row.
+      const models = [...new Set((conversation.affinity ?? []).map((entry) => entry.model))].sort();
+      return { conversation, models, landed };
+    });
+}
+
+function modelNameOf(record: LiveRecord): string {
+  return record.resolved_model ?? record.requested_model ?? "—";
+}
+
+/**
+ * Demo payload of `live.upstream-detail`. Membership comes from the same
+ * 5-minute affinity snapshot as `live.conversations`, while every aggregate and
+ * metric counts only calls whose `upstream_id` is this upstream (REQ-LIVE-028).
+ */
+export function upstreamDetailPage({
+  params,
+  records,
+  conversations,
+  capturedAt,
+  dayStart,
+}: {
+  params: Record<string, unknown> | undefined;
+  records: LiveRecord[];
+  conversations: LiveConversation[];
+  capturedAt: string;
+  /** Business-zone day start the `today` block is cut at (REQ-LIVE-028). */
+  dayStart: number;
+}): LiveUpstreamDetailPayload {
+  const upstreamId = typeof params?.upstream_id === "string" ? params.upstream_id : "";
+  const section: UpstreamDetailSection = params?.section === "models" ? "models" : "conversations";
+  const limitParam = params?.limit;
+  const limit =
+    typeof limitParam === "number" && LIMITS.includes(limitParam) ? limitParam : LIMITS[0];
+  const offset = cursorOffset(typeof params?.cursor === "string" ? params.cursor : null);
+  const capturedAtMs = Date.parse(capturedAt);
+  const inWindow = (rows: LiveRecord[]) =>
+    metricBlock(
+      rows.filter((record) => capturedAtMs - Date.parse(record.occurred_at) <= FIVE_MINUTES),
+    );
+  const today = (rows: LiveRecord[]) =>
+    metricBlock(rows.filter((record) => Date.parse(record.occurred_at) >= dayStart));
+
+  const members = membersOf(conversations, records, upstreamId);
+  const conversationRows: UpstreamDetailConversation[] = members.map((member) => {
+    // The server's totals only cover the business day that starts at dayStart;
+    // a local-day sample before that boundary must not inflate the row.
+    const landed = member.landed.filter((record) => Date.parse(record.occurred_at) >= dayStart);
+    const failed = landed.filter((record) => record.outcome !== "success").length;
+    return {
+      key: member.conversation.key,
+      downstream_key_id: member.conversation.downstream_key_id ?? null,
+      prompt_cache_key: member.conversation.prompt_cache_key ?? null,
+      models: member.models,
+      requests: landed.length,
+      success_requests: landed.length - failed,
+      failure_requests: failed,
+      total_tokens: sumOrNull(landed.map((record) => record.total_tokens)) ?? 0,
+      cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)) ?? 0,
+      cost_usd: sumOrNull(landed.map((record) => record.cost_usd)),
+      // A row that landed nothing here has no time of its own: the
+      // conversation's overall last call may belong to another upstream, and
+      // reporting it here would attribute that call to this one (REQ-LIVE-028).
+      last_at: latestAt(landed),
+    };
+  });
+
+  // The rows are the member conversations' model set — the server takes them
+  // from the tick's snapshot, not from what landed here — while each row's
+  // figures count every call of that model on this upstream, member or not: a
+  // call in no conversation has no row of its own, and a member model that
+  // never landed here keeps a row with honest zeros (REQ-LIVE-028).
+  const landedByModel = new Map<string, LiveRecord[]>();
+  for (const record of records) {
+    if (record.upstream_id !== upstreamId) continue;
+    if (Date.parse(record.occurred_at) < dayStart) continue;
+    const model = modelNameOf(record);
+    const landed = landedByModel.get(model);
+    if (landed) landed.push(record);
+    else landedByModel.set(model, [record]);
+  }
+  const modelRows: UpstreamDetailModel[] = [...new Set(members.flatMap((member) => member.models))]
+    .sort()
+    .map((model) => {
+      const landed = landedByModel.get(model) ?? [];
+      return {
+        model,
+        requests: landed.length,
+        total_tokens: sumOrNull(landed.map((record) => record.total_tokens)) ?? 0,
+        cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)) ?? 0,
+        cost_usd: sumOrNull(landed.map((record) => record.cost_usd)),
+        last_at: latestAt(landed),
+      };
+    });
+
+  const allRows = section === "models" ? modelRows : conversationRows;
+  const pageConversations = conversationRows.slice(offset, offset + limit);
+  const pageModels = modelRows.slice(offset, offset + limit);
+  // `fixtureId` numbers from 1, so the string decodes to one more than the
+  // index handed in: the value that means "next offset" is `offset + limit - 1`
+  // (`offset + limit` skipped the row at every page boundary).
+  const next =
+    offset + limit < allRows.length
+      ? fixtureId("upstream-detail-cursor", offset + limit - 1)
+      : null;
+  const metrics: UpstreamDetailMetrics[] =
+    section === "models"
+      ? pageModels.map((row) => {
+          const landed = landedByModel.get(row.model) ?? [];
+          return {
+            scope: "model" as const,
+            key: row.model,
+            m5: inWindow(landed),
+            today: today(landed),
+          };
+        })
+      : pageConversations.map((row) => {
+          const landed = records.filter(
+            (record) => record.upstream_id === upstreamId && conversationKeyOf(record) === row.key,
+          );
+          return {
+            scope: "conversation" as const,
+            key: row.key,
+            m5: inWindow(landed),
+            today: today(landed),
+          };
+        });
+
+  return {
+    captured_at: capturedAt,
+    upstream_id: upstreamId,
+    section,
+    limit,
+    next_cursor: next,
+    has_more: next !== null,
+    truncated: 0,
+    ...(section === "models" ? { models: pageModels } : { conversations: pageConversations }),
+    metrics,
+  };
+}

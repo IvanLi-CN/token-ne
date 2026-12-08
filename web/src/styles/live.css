@@ -27,11 +27,17 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  /* The detail pages carry their sections as links rather than tab buttons. */
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 .live-view-tab:hover {
   color: var(--fg);
 }
-.live-view-tab[aria-selected="true"] {
+.live-view-tab[aria-selected="true"],
+.live-view-tab[aria-current="page"],
+.live-view-tab[aria-current="true"] {
   color: var(--fg);
   background: var(--surface-raised);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 8%, transparent);
@@ -354,11 +360,29 @@
 .live-conversation > * {
   min-width: 0;
 }
+.live-conversation.is-navigable {
+  cursor: pointer;
+}
+.live-conversation.is-navigable:hover {
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--border-quiet));
+}
 .live-conversation-virtual {
   position: relative;
   width: 100%;
 }
 .live-conversation-row {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: grid;
+  gap: 14px;
+  padding-bottom: 14px;
+}
+.live-upstream-virtual {
+  position: relative;
+  width: 100%;
+}
+.live-upstream-row {
   position: absolute;
   inset-inline: 0;
   top: 0;
@@ -373,6 +397,84 @@
 }
 .live-conversation h3 {
   font-size: 14px;
+}
+/* Per-model affinity chips. The row is the tooltip trigger, so it stays
+   focusable for keyboard users and holds no text of its own. */
+.affinity-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.affinity-chips:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.affinity-chip {
+  font-weight: 500;
+}
+.affinity-chip-unassigned,
+.affinity-chip-unavailable,
+.affinity-chip-unknown,
+.affinity-chip-no-info {
+  border-color: var(--border-quiet);
+  background: color-mix(in srgb, var(--surface-raised) 40%, transparent);
+  color: var(--muted);
+}
+.affinity-chip-switch {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+}
+.affinity-chip-switch-fault {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  color: var(--warning);
+}
+.affinity-tooltip {
+  min-width: 220px;
+  max-width: 360px;
+}
+.affinity-tooltip-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.affinity-tooltip-rows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.affinity-tooltip-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.affinity-tooltip-row dt {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.affinity-tooltip-row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+.affinity-change {
+  color: var(--primary);
+}
+.affinity-change-fault {
+  color: var(--warning);
+  font-weight: 600;
 }
 .live-conversation-facts {
   display: grid;

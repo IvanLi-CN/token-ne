@@ -180,6 +180,13 @@
   background: color-mix(in oklab, var(--accent) 18%, transparent);
   outline: none;
 }
+.conversation-action:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.conversation-action:disabled:hover {
+  background: transparent;
+}
 .upstream-chip-label {
   overflow: hidden;
   text-overflow: ellipsis;

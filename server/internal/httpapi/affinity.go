@@ -5,22 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/usage"
 )
 
 func registerAffinity(m *http.ServeMux, a *API) {
 	if _, ok := a.repo.(store.AffinityAdmin); !ok {
 		registerUnavailable(m, a,
 			"GET /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}",
+			"GET /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/requests",
 			"PUT /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback",
 			"DELETE /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback",
 			"POST /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/reset")
 		return
 	}
 	m.HandleFunc("GET /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}", a.protect(a.affinityDetail))
+	m.HandleFunc("GET /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/requests", a.protect(a.affinityRequests))
 	m.HandleFunc("PUT /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", a.protect(a.requireFeature(features.ConversationAffinity, a.bindAffinityFallback)))
 	m.HandleFunc("DELETE /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/fallback", a.protect(a.requireFeature(features.ConversationAffinity, a.clearAffinityFallback)))
 	m.HandleFunc("POST /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/reset", a.protect(a.requireFeature(features.ConversationAffinity, a.resetAffinity)))
@@ -49,7 +53,13 @@ func (a *API) affinityBefore(w http.ResponseWriter, r *http.Request, key, prompt
 func affinityPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	key := r.PathValue("downstream_key_id")
 	prompt := strings.TrimSpace(r.PathValue("prompt_cache_key"))
-	if reach := len([]rune(prompt)); reach < 1 || reach > 256 || strings.ContainsRune(prompt, 0) {
+	// The affinity contracts normalise the key before lookup instead of
+	// refusing it, so an overlong URL segment addresses the same row the data
+	// plane would have written. An empty or NUL-bearing value has no row to
+	// address.
+	if normalized := usage.NormalizePromptCacheKey(&prompt); normalized != nil {
+		prompt = *normalized
+	} else {
 		fail(w, r, 422, "validation_failed", "invalid prompt cache key", detail("prompt_cache_key", "must contain 1 to 256 characters without NUL"))
 		return "", "", false
 	}
@@ -57,20 +67,18 @@ func affinityPath(w http.ResponseWriter, r *http.Request) (string, string, bool)
 }
 
 type affinityBindingView struct {
-	DownstreamKeyID           string                  `json:"downstream_key_id"`
-	PromptCacheKeyFingerprint string                  `json:"prompt_cache_key_fingerprint"`
-	Epoch                     int64                   `json:"epoch"`
-	Fallback                  *store.AffinityFallback `json:"fallback"`
-	Bindings                  []store.AffinityBinding `json:"bindings"`
+	DownstreamKeyID string                  `json:"downstream_key_id"`
+	Epoch           int64                   `json:"epoch"`
+	Fallback        *store.AffinityFallback `json:"fallback"`
+	Bindings        []store.AffinityBinding `json:"bindings"`
 }
 
 func affinityView(v store.AffinityDetail) affinityBindingView {
 	return affinityBindingView{
-		DownstreamKeyID:           v.Key.DownstreamKeyID,
-		PromptCacheKeyFingerprint: store.AffinityFingerprint(v.Key.DownstreamKeyID, v.Key.PromptCacheKey),
-		Epoch:                     v.Epoch,
-		Fallback:                  v.Fallback,
-		Bindings:                  v.Bindings,
+		DownstreamKeyID: v.Key.DownstreamKeyID,
+		Epoch:           v.Epoch,
+		Fallback:        v.Fallback,
+		Bindings:        v.Bindings,
 	}
 }
 
@@ -85,6 +93,49 @@ func (a *API) affinityDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, affinityView(v))
+}
+
+// affinityRecordsView is the recorded-request page of one conversation. The
+// rows are the same shape as the request list, so the client can render them
+// with the table it already has; no body ever appears here.
+type affinityRecordsView struct {
+	Records    []store.RequestSummary `json:"records"`
+	NextCursor *string                `json:"next_cursor"`
+}
+
+func (a *API) affinityRequests(w http.ResponseWriter, r *http.Request) {
+	key, prompt, ok := affinityPath(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit := 0
+	if raw := q.Get("limit"); raw != "" {
+		n, e := strconv.Atoi(raw)
+		if e != nil || n < 1 {
+			fail(w, r, 422, "validation_failed", "invalid limit", detail("limit", "must be a positive integer; values above 100 are capped"))
+			return
+		}
+		limit = n
+	}
+	page, e := a.affinityAdmin().AffinityRequests(r.Context(), key, prompt, q.Get("cursor"), limit)
+	if e != nil {
+		// The store refuses a cursor it never minted and a malformed affinity
+		// key with a field error; both are request problems, not storage
+		// failures.
+		var field *store.FieldError
+		if errors.As(e, &field) {
+			fail(w, r, 422, "validation_failed", "invalid "+strings.ReplaceAll(field.Path, "_", " "), detail(field.Path, field.Reason))
+			return
+		}
+		storageError(w, r, e, "")
+		return
+	}
+	out := affinityRecordsView{Records: emptySlice(page.Records)}
+	if page.NextCursor != "" {
+		out.NextCursor = &page.NextCursor
+	}
+	writeJSON(w, 200, out)
 }
 
 func (a *API) bindAffinityFallback(w http.ResponseWriter, r *http.Request) {

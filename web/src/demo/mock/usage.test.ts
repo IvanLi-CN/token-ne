@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RequestDetail, RequestSummary } from "../../features/requests/api";
-import { requestDetail } from "./usage";
+import { percentile, requestDetail } from "./usage";
 
 /**
  * The demo drawer is a design surface, so its numbers must add up: a split that
@@ -72,5 +72,24 @@ describe("requestDetail fixture", () => {
     expect(rejected.input_tokens).toBeNull();
     // The wall clock it did measure survives, so the readout is not blank.
     expect(rejected.duration_ms).toBe(9_982);
+  });
+});
+
+/**
+ * The upstream-detail p95s use the same nearest-rank rule the server's
+ * `percentile_disc` applies: one window must not report two different p95
+ * values for the same samples.
+ */
+describe("demo percentile rules", () => {
+  const rows = [640, 3_837];
+
+  it("reports the nearest row, like the server's percentile_disc", () => {
+    expect(percentile(rows, 0.95)).toBe(3_837);
+  });
+
+  it("keeps the boundaries exact", () => {
+    expect(percentile(rows, 0)).toBe(640);
+    expect(percentile(rows, 1)).toBe(3_837);
+    expect(percentile([], 0.95)).toBeNull();
   });
 });

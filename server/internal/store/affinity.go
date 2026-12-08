@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/usage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -113,6 +114,9 @@ type AffinityStore interface {
 type AffinityAdmin interface {
 	AffinityStore
 	AffinityDetail(context.Context, string, string) (AffinityDetail, error)
+	// AffinityRequests reads one conversation's recorded requests. It is a
+	// management read, not part of the core-facing protocol surface.
+	AffinityRequests(context.Context, string, string, string, int) (AffinityRequestPage, error)
 	BindAffinityFallback(context.Context, string, string, string, Audit) (AffinityDetail, error)
 	ClearAffinityFallback(context.Context, string, string, Audit) (AffinityDetail, error)
 	ResetAffinity(context.Context, string, string, Audit) (AffinityDetail, error)
@@ -675,6 +679,104 @@ func (s *Store) affinityBindingsFor(ctx context.Context, page []affinitySnapshot
 	return out, rows.Err()
 }
 
+// AffinityStatesFor loads the epoch, fallback and exact buckets for keys a
+// caller already holds. The live hub calls it once per tick; it must never be
+// called per conversation card. Every requested pair gets an entry: a pair with
+// no row reads epoch 0 with no fallback. Unlike affinityBindingsFor, the exact
+// buckets keep archived upstreams and models visible (with an empty name), so a
+// live card can still show an unavailable target instead of losing the row.
+func (s *Store) AffinityStatesFor(ctx context.Context, keys []AffinityKey) (map[AffinityKey]AffinitySnapshotKey, error) {
+	out := make(map[AffinityKey]AffinitySnapshotKey, len(keys))
+	downstream := make([]string, 0, len(keys))
+	prompts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key.DownstreamKeyID == "" || key.PromptCacheKey == "" {
+			continue
+		}
+		// `unnest($1::uuid[])` parses with PostgreSQL's uuid grammar, so the guard
+		// matches it: a value the core should never send (non-canonical or urn form)
+		// is skipped rather than poisoning the whole batch.
+		if !usage.CanonicalUUID(key.DownstreamKeyID, false) {
+			continue
+		}
+		if _, seen := out[key]; seen {
+			continue
+		}
+		out[key] = AffinitySnapshotKey{AffinityKey: key}
+		downstream = append(downstream, key.DownstreamKeyID)
+		prompts = append(prompts, key.PromptCacheKey)
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	rows, e := s.Pool.Query(ctx, `select k.downstream_key_id::text,k.prompt_cache_key,coalesce(e.epoch,0),f.upstream_id::text,coalesce(u.name,''),f.updated_at
+ from unnest($1::uuid[],$2::text[]) as k(downstream_key_id,prompt_cache_key)
+ left join conversation_affinity_epochs e on e.downstream_key_id=k.downstream_key_id and e.prompt_cache_key=k.prompt_cache_key
+ left join conversation_affinity_fallbacks f on f.downstream_key_id=k.downstream_key_id and f.prompt_cache_key=k.prompt_cache_key
+ left join upstreams u on u.id=f.upstream_id and u.archived_at is null`, downstream, prompts)
+	if e != nil {
+		return nil, e
+	}
+	for rows.Next() {
+		var key AffinityKey
+		var epoch int64
+		var upstreamID, upstreamName *string
+		var updated *time.Time
+		if e := rows.Scan(&key.DownstreamKeyID, &key.PromptCacheKey, &epoch, &upstreamID, &upstreamName, &updated); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		state := out[key]
+		state.AffinityKey = key
+		state.Epoch = epoch
+		if upstreamID != nil {
+			name := ""
+			if upstreamName != nil {
+				name = *upstreamName
+			}
+			fallback := &AffinityFallback{UpstreamID: *upstreamID, UpstreamName: name}
+			if updated != nil {
+				fallback.Updated = *updated
+			}
+			state.Fallback = fallback
+		}
+		out[key] = state
+	}
+	if e := rows.Err(); e != nil {
+		rows.Close()
+		return nil, e
+	}
+	rows.Close()
+	rows, e = s.Pool.Query(ctx, `select b.downstream_key_id::text,b.prompt_cache_key,b.resolved_model_id,b.requested_model,b.upstream_id::text,coalesce(u.name,''),b.source,b.generation,b.created_at,b.updated_at,b.last_used_at
+ from conversation_affinity_bindings b
+ left join upstreams u on u.id=b.upstream_id and u.archived_at is null
+ left join models m on m.model_id=b.resolved_model_id and m.archived_at is null
+ join unnest($1::uuid[],$2::text[]) as k(downstream_key_id,prompt_cache_key)
+   on b.downstream_key_id=k.downstream_key_id and b.prompt_cache_key=k.prompt_cache_key
+ order by b.downstream_key_id,b.prompt_cache_key,b.resolved_model_id`, downstream, prompts)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key AffinityKey
+		var b AffinityBinding
+		if e := rows.Scan(&key.DownstreamKeyID, &key.PromptCacheKey, &b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &b.Created, &b.Updated, &b.LastUsed); e != nil {
+			return nil, e
+		}
+		state, ok := out[key]
+		if !ok {
+			continue
+		}
+		state.Exacts = append(state.Exacts, b)
+		out[key] = state
+	}
+	if e := rows.Err(); e != nil {
+		return nil, e
+	}
+	return out, nil
+}
+
 // AffinityDetail returns one conversation without requiring the feature.
 func (s *Store) AffinityDetail(ctx context.Context, downstreamID, prompt string) (AffinityDetail, error) {
 	key, e := affinityPair(downstreamID, prompt)
@@ -682,8 +784,21 @@ func (s *Store) AffinityDetail(ctx context.Context, downstreamID, prompt string)
 		return AffinityDetail{}, e
 	}
 	d := AffinityDetail{Key: key}
+	// The affinity key itself addresses the conversation, so a key id that does
+	// not exist is the only 404; an existing key with no epoch row reads as
+	// epoch 0 with no fallback and no bindings. The deep link must resolve for a
+	// conversation that has never been observed.
+	var exists bool
+	if e = s.Pool.QueryRow(ctx, `select exists(select 1 from downstream_api_keys where id=$1)`, key.DownstreamKeyID).Scan(&exists); e != nil {
+		return AffinityDetail{}, e
+	}
+	if !exists {
+		return AffinityDetail{}, ErrNotFound
+	}
 	if e = s.Pool.QueryRow(ctx, `select epoch from conversation_affinity_epochs where downstream_key_id=$1 and prompt_cache_key=$2`, key.DownstreamKeyID, key.PromptCacheKey).Scan(&d.Epoch); errors.Is(e, pgx.ErrNoRows) {
-		return d, ErrNotFound
+		d.Epoch = 0
+		d.Bindings = []AffinityBinding{}
+		return d, nil
 	} else if e != nil {
 		return AffinityDetail{}, e
 	}
