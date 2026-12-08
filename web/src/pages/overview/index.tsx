@@ -15,7 +15,7 @@ import {
   usageApi,
 } from "../../features/overview/usage";
 import { requestsApi } from "../../features/requests/api";
-import { requestColumns } from "../../features/requests/presentation";
+import { fixedRecordColumns } from "../../features/requests/record-columns";
 import { queryKeys } from "../../lib/query-client";
 import { useBusinessTimezone } from "../../lib/timezone";
 
@@ -201,7 +201,7 @@ export default function OverviewPage() {
           <DataTable
             caption="最近请求记录"
             captionHidden
-            columns={requestColumns.slice(0, 4)}
+            columns={fixedRecordColumns("requests", ["time", "model", "upstream", "status"])}
             rows={recent.data?.data ?? []}
             rowKey={(row) => row.event_id}
             loading={recent.isPending}

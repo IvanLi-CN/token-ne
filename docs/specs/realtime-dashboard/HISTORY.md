@@ -12,6 +12,7 @@
 
 - owner 明确要求参考 codex-vibe-monitor 的 Dashboard 与 Live 完整实现实时界面，并必须使用 SSE 保证时效。
 - 现有总览与统计以 60 秒轮询读取终态聚合；用量事件只在请求终态产生，核心只暴露 `inflight` 计数，因此逐条在途与工作集没有数据来源。
+- 2026-12-07：实时记录筛选的模型、解析后模型、上游与下游 Key 由自由文本改为可搜索下拉（模型按模型 ID，上游按名称或记录 ID，Key 按名称、记录 ID 或 key 值；上游与 Key 提交所选记录 ID）；共享的 `SearchSelect` 增加不展示的关键词通道，使 ID 可搜而不弄脏输入框，列表都带空值项，单项筛选可以单独清掉。同时把筛选行六个字段统一为同宽同高：控制台桌面端默认尺寸的表单控件与按钮外高一律 40px，原先 `.input`、`.multi-select-trigger` 等写死的 44px 已清退，44px 只保留在窄屏媒体查询与只渲染于窄屏的控件里；分段控件为容器 40px、项 32px。
 - 设计结论：新增 `/live` 页面；单一 SSE 通道；core 有界活跃快照 + 控制面 500ms 差量聚合；可选 `prompt_cache_key` 元数据；不采集正文。
 - 传输与数据面取舍见 [ADR 0022](../../adr/0022-live-sse-with-core-active-snapshot.md)；会话元数据边界见 [ADR 0023](../../adr/0023-live-conversation-metadata-only.md)。
 

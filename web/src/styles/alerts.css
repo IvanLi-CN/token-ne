@@ -87,9 +87,10 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   min-width: 0;
-  padding: 7px 10px;
+  /* 选中 chip 时内容高 24.8px：6px 内边距 + 2px 边框让两种状态都恰好夹在 40px。 */
+  padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -104,68 +105,38 @@
   color: var(--muted);
   font-size: 14px;
 }
-.search-select {
-  position: relative;
+/* 触发器是按钮（不是搜索框），搜索框在弹层里。尺寸对齐 .input。 */
+.search-select-trigger {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: 40px;
+  /* 与 .input 一致的单行行框：否则继承的行高会把触发器撑高一像素。 */
+  line-height: 16px;
+  padding: 10px 12px;
   border: 1px solid var(--control-border);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--fg);
-  cursor: text;
-}
-.search-select:has(.search-select-input:focus-visible) {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-.search-select[data-disabled] {
-  cursor: not-allowed;
-}
-.search-select-input {
-  width: 100%;
-  min-width: 0;
-  min-height: 42px;
-  padding: 10px 38px 10px 12px;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: var(--fg);
-  outline: none;
-}
-.search-select-input::placeholder {
-  color: var(--muted);
-}
-.search-select-input:disabled {
-  color: var(--muted);
-  cursor: not-allowed;
-}
-.search-select-chevron {
-  position: absolute;
-  top: 50%;
-  right: 8px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
+  text-align: left;
   cursor: pointer;
-  transform: translateY(-50%);
 }
-.search-select-chevron:hover,
-.search-select-chevron[data-hovered] {
-  background: var(--surface-raised);
-  color: var(--fg);
+/* 触发器是原生按钮：悬停、焦点与禁用都走伪类，不再是 React Aria 的 data-* 属性。 */
+.search-select-trigger:hover:not(:disabled) {
+  border-color: var(--border);
 }
-.search-select-chevron:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
+.search-select-trigger:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.search-select-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .upstream-chip {
   display: inline-flex;
@@ -275,13 +246,13 @@
   background: var(--surface);
   box-shadow: var(--shadow-popover, 0 18px 40px color-mix(in srgb, var(--fg) 16%, transparent));
 }
-/* The two popover implementations expose the trigger width under different
-   custom properties; each layer sets its own width from the one it has. */
 .multi-select-popover {
   width: var(--radix-popover-trigger-width);
 }
 .search-select-popover {
-  width: var(--trigger-width);
+  /* 选项行是「名称 + 备注」，触发框很窄时（例如实时记录的筛选行）
+     按触发宽度定宽会把两段文字挤成多行并被虚拟行高裁掉。 */
+  min-width: min(22rem, calc(100vw - 1.5rem));
 }
 .request-filter-menu {
   min-width: 18rem;
@@ -341,6 +312,22 @@
   flex: none;
   font-size: 11px;
 }
+/* 虚拟列表按固定行高排布，可搜索下拉的选项行必须保持单行：超出部分省略而不是换行。
+   写在基础规则之后，保持特异性递增。 */
+.search-select-popover .multi-select-option-label {
+  /* 名称是身份，先保全它；实在过长才省略，并给备注留出位置。 */
+  min-width: 8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-select-popover .multi-select-option .muted {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .multi-select-option-check {
   flex: none;
   margin-left: auto;
@@ -354,12 +341,6 @@
 .multi-select-option[data-focused] {
   background: var(--surface-raised);
   outline: none;
-}
-.search-select-option .multi-select-option-check {
-  visibility: hidden;
-}
-.search-select-option[data-selected] .multi-select-option-check {
-  visibility: visible;
 }
 @media (prefers-reduced-motion: reduce) {
   .multi-select-chip-remove {

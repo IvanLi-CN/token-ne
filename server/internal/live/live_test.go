@@ -404,8 +404,7 @@ func TestAllTopicsBuild(t *testing.T) {
 		overview: store.UsageOverview{UsageTotals: store.UsageTotals{Requests: 2, TotalTokens: json.Number("100"), CostKnownRequests: 2}},
 		requests: []store.RequestSummary{{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: now, PromptCacheKey: &key, ResolvedModel: &model}},
 		events: []store.LiveEvent{{
-			RequestSummary: store.RequestSummary{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: now, Outcome: "success", AttemptCount: 1, PromptCacheKey: &key, ResolvedModel: &model, Duration: intPtr(100), TTFT: intPtr(20), DownstreamKeyID: new(string), TotalTokens: &tokens, CostUSD: &cost},
-			InputTokens:    &tokens,
+			RequestSummary: store.RequestSummary{EventID: "0193f0c2-7b1a-7c3e-9f00-000000000001", RequestID: "req", OccurredAt: now, Outcome: "success", AttemptCount: 1, PromptCacheKey: &key, ResolvedModel: &model, Duration: intPtr(100), TTFT: intPtr(20), DownstreamKeyID: new(string), TotalTokens: &tokens, CostUSD: &cost, InputTokens: &tokens},
 		}},
 		freshness: store.LiveFreshness{LastEventAt: &now, IngestLagMS: floatPtr(12)},
 		egress:    []store.LiveEgressStat{{Mode: "proxy", M5: 1}},

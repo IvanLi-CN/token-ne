@@ -6,13 +6,15 @@ const day = 86_400_000;
 /**
  * `cached_input / input`, both over the same rows.
  *
- * Imported history before the dimension columns has a cached counter but no
- * input total. The server therefore sends `cached_input_tokens_paired`, which
- * sums the cache only for rows that recorded input, and this divides it by the
- * matching input total. A window where no row recorded input has no rate at all.
+ * Imported history before the dimension columns has a cached counter with no
+ * input total, and an upstream that never reports cache details records an
+ * input total with no cached counter. The server therefore sends both paired
+ * totals, `cached_input_tokens_paired` and `input_tokens_paired`, covering
+ * exactly the rows that recorded both counters. A window where none of them did
+ * has no rate at all, and unknown stays unknown instead of counting as zero.
  */
 export function cacheHitRate(totals: UsageTotals): number | null {
-  const input = totals.input_tokens ?? 0;
+  const input = totals.input_tokens_paired ?? 0;
   const cached = totals.cached_input_tokens_paired ?? 0;
   if (input === 0) return null;
   return cached / input;

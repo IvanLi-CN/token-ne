@@ -6,6 +6,7 @@
  * that distinction: unknown renders as "—", never as a fabricated zero.
  */
 import type { UsageTotals } from "../overview/usage";
+import type { RequestSummary } from "../requests/api";
 
 export const liveTopicNames = [
   "live.summary",
@@ -135,71 +136,11 @@ export interface LiveActivePayload {
   records: ActiveRecord[];
 }
 
-/** `RequestSummary` plus the fields the live contract adds. */
-export interface LiveRecord {
-  event_id: string;
-  request_id: string;
-  occurred_at: string;
-  endpoint?: string | null;
-  requested_model?: string | null;
-  resolved_model?: string | null;
-  upstream_model?: string | null;
-  upstream_id?: string | null;
-  upstream_name?: string | null;
-  downstream_key_id?: string | null;
-  downstream_key_name?: string | null;
-  prompt_cache_key?: string | null;
-  source?: string | null;
-  egress_mode?: "direct" | "proxy" | null;
-  egress_proxy_id?: string | null;
-  affinity_source?:
-    | "fresh"
-    | "exact"
-    | "manual"
-    | "fault_failover"
-    | "temporary_failover"
-    | "disabled"
-    | null;
-  affinity_epoch?: number | null;
-  affinity_generation?: number | null;
-  affinity_upstream_id?: string | null;
-  stream?: boolean | null;
-  http_status?: number | null;
-  outcome: string;
-  attempt_count: number;
-  ttft_ms?: number | null;
-  duration_ms?: number | null;
-  upstream_ttfb_ms?: number | null;
-  total_tokens?: number | null;
-  input_tokens?: number | null;
-  cached_input_tokens?: number | null;
-  cache_write_tokens?: number | null;
-  audio_input_tokens?: number | null;
-  output_tokens?: number | null;
-  reasoning_tokens?: number | null;
-  audio_output_tokens?: number | null;
-  cost_usd?: number | null;
-  error_class?: string | null;
-  error_code?: string | null;
-  status_rewritten_from?: number | null;
-  request_bytes?: number | null;
-  response_bytes?: number | null;
-  request_bytes_downstream?: number | null;
-  request_bytes_decoded?: number | null;
-  request_bytes_upstream?: number | null;
-  request_content_encoding_downstream?: string | null;
-  request_content_encoding_upstream?: string | null;
-  request_compression_algorithm?: string | null;
-  request_compression_mode?: string | null;
-  request_compression_level?: string | null;
-  request_body_rewritten?: boolean | null;
-  response_bytes_upstream?: number | null;
-  response_bytes_decoded?: number | null;
-  response_bytes_downstream?: number | null;
-  response_content_encoding_upstream?: string | null;
-  response_content_encoding_downstream?: string | null;
-  response_compression_mode?: string | null;
-}
+/**
+ * 实时记录话题发送的就是请求列表载荷本身（同一个 `store.RequestSummary`），
+ * 不额外增加字段；这里保留名字只是为了让实时面板的语义可读。
+ */
+export type LiveRecord = RequestSummary;
 
 export interface LiveRecordsPayload {
   records: LiveRecord[];

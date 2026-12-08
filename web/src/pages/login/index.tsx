@@ -115,7 +115,7 @@ export default function LoginPage() {
           )}
           {config.isSuccess && oidcAvailable && (
             <a
-              className="button button-primary mt-5 flex min-h-11 w-full items-center justify-center rounded-xl"
+              className="button button-primary mt-5 flex min-h-10 w-full items-center justify-center rounded-xl"
               href={`/api/auth/oidc/start?returnTo=${encodeURIComponent(returnTo)}`}
             >
               使用 OIDC 登录

@@ -181,6 +181,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 用量事实同时保留可选 `prompt_cache_key`，用于实时会话聚合与会话亲和键；显式 `prompt_cache_key`/`sticky_key` 缺失时回退请求头 `x-session-id`，去除首尾空白、空串归一化为 `null`、超长截断到 256 字符。它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
 - 用量事实保留可选 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；`affinity_upstream_id` 是首次尝试的绑定目标，不是终态上游。字段全空表示功能开启时无亲和键、请求端点不参与亲和（images/embeddings）或旧核心事件；功能关闭时 chat/responses 为 `disabled`。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 非空时费用模型归属只认它，只有缺失时才使用 `requested_model`；即使 `resolved_model` 已不在当前配置中，只要保留的价格时间轴覆盖该时刻就按它计价；没有覆盖该时刻的价格区段时费用为 `null` 并告警，不得因此丢弃事件。价格时间轴与重算见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
+- `GET /api/requests` 的列表载荷同时返回每行的 token 维度 `input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`output_tokens`、`reasoning_tokens` 与错误归因 `error_class`、`error_code`，记录表无需再取详情即可展示缓存命中率与错误分类；事件从未观察到这些维度时为 `null`，导入历史与旧 Core 不会被回填。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID；`model`、`upstream`、`status` 可重复传递，同一字段内为 OR，不同字段为 AND。请求列表与详情返回 `request_count`：网关事件为 1，导入的小时 rollup 桶为其代表的请求数；Web 仅对 `rollup:` 小时桶标注“小时汇总桶”，逐条导入行显示普通计数。
 - `GET /api/requests/{request_id}` 还返回 `error_message` 与上游结构化错误字段 `upstream_error_code`、`upstream_error_type`、`upstream_error_message`；后者分别截断到 128、128、1024 个字符，只保存上游 `error` 对象，不保存原始响应体。旧 Core、导入历史和非结构化失败为 `null`。
 - `GET /api/requests/{request_id}` 返回的 `status_rewritten_from` 是真实上游 HTTP 状态，只在它与 `http_status` 不同时非空，覆盖改写规则命中以及 `401`/`403`、编码/协议错误、`1xx`/`3xx` 映射为 `502` 的本地合成状态；`error_class` 为传输类（连接、DNS、TLS、首字节/空闲超时）或本地错误/中止时为 `null`，即使已收到上游响应头。
@@ -200,7 +201,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 用量聚合
 
-- `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比直接用 `cached_input_tokens / input_tokens` 计算。
+- `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比按成对口径计算：`cached_input_tokens_paired / input_tokens_paired`，分子与分母只覆盖两个计数同时已知的记录，任一侧未知的行不计入分子也不计入分母；`cached_input_tokens` 与 `input_tokens` 仍是各自全量的合计。
 - `cost_usd` 只累加成本已知的请求；成本覆盖率用 `cost_known_requests` 与 `cost_unknown_requests` 给出，二者之和为 `requests`。成功率同理：`success_requests` 与 `failure_requests` 覆盖全部请求，总览的 `success_rate` 由二者之比得出。
 - `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。`model` 按 `coalesce(resolved_model, requested_model)` 分组；`resolved_model` 为空的导入行回退请求名，不合并为单一 `unknown`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
 - 延迟字段分两个作用域：`duration_ms` 与 `ttft_ms` 从请求进入网关起算，`attempt_ttfb_ms` 与 `attempt_duration_ms` 从产生终态的那次上游尝试起算。`ttft_ms` 只在流式请求上存在。请求详情同时返回 `upstream_ttfb_ms` 与 `upstream_duration_ms` 兼容别名，数值与 `attempt_*` 相同。
