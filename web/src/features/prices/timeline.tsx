@@ -666,14 +666,30 @@ export function PriceTimelineDrawer({
                         当前区段已生效，其历史部分不可改写：先「从现在插入新价格」建立新区段，或开启「允许改写历史」后再编辑，价格源填入才会启用。
                       </p>
                     )}
-                    <SourceFillControl
-                      ledgerId={ledgerId}
-                      modelId={modelId}
-                      disabled={editDisabled || !canEditBilling}
-                      fill={fill}
-                      dirty={dirty}
-                      onPick={applySource}
-                    />
+                    <div className="relative">
+                      {/* The divider folds into an arrow that points back at the
+                          selected segment this editor writes into. */}
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 12 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.25"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="pointer-events-none absolute -left-[28px] top-3 hidden h-4 w-3 bg-[var(--card-bg)] text-[var(--border)] lg:block"
+                      >
+                        <path d="M10 1 L3 8 L10 15" />
+                      </svg>
+                      <SourceFillControl
+                        ledgerId={ledgerId}
+                        modelId={modelId}
+                        disabled={editDisabled || !canEditBilling}
+                        fill={fill}
+                        dirty={dirty}
+                        onPick={applySource}
+                      />
+                    </div>
                     <FieldFailure error={mappingError} />
                     <Field label="开始" hint="结束位置由下一价格的开始决定">
                       <input
