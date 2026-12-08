@@ -181,7 +181,7 @@ func loadCorrectionEvents(ctx context.Context, q correctionQueryer, ids []string
 	return out, missing, nil
 }
 
-func loadCorrectionPrices(ctx context.Context, q correctionQueryer, models []string) (map[string]priceProfile, error) {
+func loadCorrectionPrices(ctx context.Context, q correctionQueryer, models []string) (priceSnapshot, error) {
 	unique := make([]string, 0, len(models))
 	seen := map[string]bool{}
 	for _, model := range models {
@@ -191,28 +191,31 @@ func loadCorrectionPrices(ctx context.Context, q correctionQueryer, models []str
 		}
 	}
 	if len(unique) == 0 {
-		return map[string]priceProfile{}, nil
+		return priceSnapshot{}, nil
 	}
 	var raw []byte
 	if err := q.QueryRow(ctx, usagePriceQuery, unique).Scan(&raw); err != nil {
-		return nil, normalize(err)
+		return priceSnapshot{}, normalize(err)
 	}
-	out := map[string]priceProfile{}
+	out := priceSnapshot{}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+		return priceSnapshot{}, err
 	}
 	return out, nil
 }
 
-func correctionCost(prices map[string]priceProfile, modelID string, e correctionEvent) (*string, *string, bool, error) {
+// correctionCost prices one corrected event under the ledger that was in
+// effect at its instant, so a correction never borrows the model's current
+// ledger. An unresolvable instant stays unknown.
+func correctionCost(snapshot priceSnapshot, modelID string, e correctionEvent) (*string, *string, bool, error) {
 	if modelID == "" {
 		return nil, nil, true, nil
 	}
-	price, ok := prices[modelID]
-	if !ok {
+	ledger, resolved := snapshot.ledgerAt(modelID, e.OccurredAt)
+	if !resolved {
 		return nil, nil, true, nil
 	}
-	effective, covered := price.effectiveAt(e.OccurredAt, e.UpstreamID)
+	effective, covered := ledger.effectiveAt(e.OccurredAt, e.UpstreamID)
 	if !covered {
 		return nil, nil, true, nil
 	}

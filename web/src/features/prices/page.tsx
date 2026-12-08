@@ -1,14 +1,12 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { pricesApi } from "../../lib/api";
+import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "../../lib/query-client";
 import { modelsApi } from "../models/api";
 import { errorMessage } from "../models/management";
 import { PriceSourceCatalogSection } from "../price-sync/catalog";
 import { upstreamsApi } from "../upstreams/api";
-import { PriceProfilesSection } from "./profiles";
+import { PriceLedgerScopesSection } from "./ledger-scopes";
 
 function PriceSections() {
-  const client = useQueryClient();
   const models = useQuery({
     queryKey: queryKeys.models,
     queryFn: ({ signal }) => modelsApi.list(signal),
@@ -17,46 +15,31 @@ function PriceSections() {
     queryKey: queryKeys.upstreams,
     queryFn: ({ signal }) => upstreamsApi.list(signal),
   });
-  const profiles = useQuery({
-    queryKey: queryKeys.prices,
-    queryFn: ({ signal }) => pricesApi.list(signal),
-  });
-  const refresh = async () => {
-    await Promise.all([
-      client.invalidateQueries({ queryKey: queryKeys.prices }),
-      client.invalidateQueries({ queryKey: queryKeys.models }),
-      client.invalidateQueries({ queryKey: queryKeys.recalcBatches }),
-      client.invalidateQueries({ queryKey: ["price-timeline"] }),
-    ]);
-  };
   const error = models.isError
     ? errorMessage(models.error)
     : upstreams.isError
       ? errorMessage(upstreams.error)
-      : profiles.isError
-        ? errorMessage(profiles.error)
-        : undefined;
+      : undefined;
   return (
     <section id="prices" className="anchor-card flex flex-col gap-6">
       <div className="panel-heading">
         <div>
           <h2>价格</h2>
-          <p className="muted">全局默认价格在清单中维护；这里维护上游覆盖、价格源与价格更新。</p>
+          <p className="muted">
+            价格按共享台账作用域只读展示；价格与时间轴的编辑在模型编辑页的台账编辑器中完成。
+          </p>
         </div>
       </div>
       <PriceSourceCatalogSection />
-      <PriceProfilesSection
+      <PriceLedgerScopesSection
         models={models.data}
-        profiles={profiles.data}
         upstreams={upstreams.data}
-        loading={models.isPending || profiles.isPending}
+        loading={models.isPending || upstreams.isPending}
         error={error}
         onRetry={() => {
           void models.refetch();
-          void profiles.refetch();
           void upstreams.refetch();
         }}
-        onChanged={refresh}
       />
     </section>
   );

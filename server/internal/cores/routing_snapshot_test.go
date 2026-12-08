@@ -331,8 +331,11 @@ func TestSnapshotRoutingIntegration(t *testing.T) {
 	if _, err = s.Pool.Exec(ctx, "insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint) values($1,$2,'https://example.test',$3,$4,'hint')", upstreamID, "snapshot-upstream-"+suffix, []byte("cipher"), make([]byte, 12)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Pool.Exec(ctx, `with r as (insert into price_revisions(id,model_id,scope,source,locked) values(gen_random_uuid(),$1,'global','manual',false) returning id)
-insert into models(model_id,enabled,billing_revision_id) select $1,false,id from r`, modelID); err != nil {
+	if _, err = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'0001-01-01 00:00:00+00'::timestamptz from l),
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id)
+insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
+select $1,false,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelID); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -345,6 +348,7 @@ insert into models(model_id,enabled,billing_revision_id) select $1,false,id from
 			"delete from core_instances where id='" + instance + "'",
 			"delete from core_versions where id='" + version + "'",
 			"delete from models where model_id='" + modelID + "'",
+			"delete from model_price_ledger_bindings where model_id='" + modelID + "'",
 			"delete from upstreams where id='" + upstreamID + "'",
 		} {
 			if _, execErr := s.Pool.Exec(cleanupCtx, step); execErr != nil {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/google/uuid"
 )
 
 func (a *API) listModels(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +74,27 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if _, ok := body["binding_effective_at"]; ok {
+		fail(w, r, 422, "invalid_binding_effective_at", "the binding instant is server supplied", nil)
+		return
+	}
+	ledgerID := ""
+	if v, ok := body["price_ledger_id"]; ok {
+		if string(v) == "null" || string(v) == `""` {
+			fail(w, r, 422, "validation_failed", "invalid ledger", detail("price_ledger_id", "must be a uuid"))
+			return
+		}
+		var raw string
+		if json.Unmarshal(v, &raw) != nil {
+			fail(w, r, 422, "validation_failed", "invalid ledger", detail("price_ledger_id", "must be a uuid"))
+			return
+		}
+		if _, e := uuid.Parse(raw); e != nil {
+			fail(w, r, 422, "validation_failed", "invalid ledger", detail("price_ledger_id", "must be a uuid"))
+			return
+		}
+		ledgerID = raw
+	}
 	billingProvided := create
 	if _, ok := body["billing"]; ok {
 		billingProvided = true
@@ -116,13 +138,24 @@ func (a *API) saveModel(w http.ResponseWriter, r *http.Request) {
 	}
 	audi := auditFor(r, action, "model", m.ID)
 	audi.Payload, _ = json.Marshal(m)
-	v, e := a.repo.SaveModel(r.Context(), m, create, audi)
+	var ledgerPtr *string
+	if ledgerID != "" {
+		ledgerPtr = &ledgerID
+	}
+	v, e := a.repo.SaveModelWithLedger(r.Context(), m, create, ledgerPtr, audi)
 	if e != nil {
-		if errors.Is(e, store.ErrPriceProfileLocked) {
+		switch {
+		case errors.Is(e, store.ErrPriceLedgerLocked):
+			fail(w, r, 409, "price_ledger_locked", "price ledger is locked", detail("confirm_locked", "explicit confirmation required"))
+		case errors.Is(e, store.ErrPriceProfileLocked):
 			fail(w, r, 409, "price_profile_locked", "price profile is locked", detail("confirm_locked", "explicit confirmation required"))
-			return
+		case errors.Is(e, store.ErrLedgerArchived):
+			fail(w, r, 409, "price_ledger_archived", "the ledger is archived", nil)
+		case errors.Is(e, store.ErrInvalidBindingEffective):
+			fail(w, r, 422, "invalid_binding_effective_at", "invalid binding effective instant", nil)
+		default:
+			storageError(w, r, e, "")
 		}
-		storageError(w, r, e, "")
 		return
 	}
 	writeJSON(w, status, a.modelView(v))

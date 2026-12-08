@@ -122,8 +122,8 @@ func samplePriceRun() store.PriceSyncRun {
 		ID: uuid.NewString(), SourceID: "builtin", State: "ready", FetchedAt: &now,
 		PriceRevisionIDs: []string{}, AppliedQuoteIDs: []string{},
 		Items: []store.PriceQuote{{
-			ID: uuid.NewString(), ModelID: "gpt-4o-mini", SourceModelID: new("gpt-4o-mini"),
-			MatchMethod: "model_exact", Status: "safe", BasePriceRevisionID: &revision, BaseUpdatedAt: &now,
+			ID: uuid.NewString(), LedgerID: uuid.NewString(), SourceID: "builtin", SourceModelID: new("gpt-4o-mini"),
+			MatchMethod: "explicit", Status: "safe", BasePriceRevisionID: &revision, BaseUpdatedAt: &now,
 			Current:  &store.Billing{Input: new(1.0), Cached: new(0.5), Output: new(2.0)},
 			Proposed: &store.Billing{Input: new(0.15), Cached: new(0.075), Output: new(0.6)},
 		}},
@@ -195,7 +195,7 @@ func TestPriceSyncEndpointErrors(t *testing.T) {
 	}{
 		{"stale", store.ErrStalePriceQuote, 409, "stale_price_quote"},
 		{"review", store.ErrQuoteReviewRequired, 409, "quote_review_required"},
-		{"locked", store.ErrPriceProfileLocked, 409, "price_profile_locked"},
+		{"locked", store.ErrPriceLedgerLocked, 409, "price_ledger_locked"},
 		{"not ready", store.ErrPriceRunNotReady, 409, "price_run_not_ready"},
 		{"not applicable", store.ErrQuoteNotApplicable, 422, "quote_not_applicable"},
 		{"missing run", store.ErrNotFound, 404, "not_found"},

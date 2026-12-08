@@ -13,6 +13,7 @@ import {
   displayPercent,
   egressStateMeta,
   errorScopeLabels,
+  instanceInflightKnown,
   outcomeLabels,
 } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
@@ -630,7 +631,9 @@ export function CoresSection() {
                   </div>
                   <div>
                     <dt>在途</dt>
-                    <dd>{displayNumber(instance.inflight)}</dd>
+                    <dd>
+                      {instanceInflightKnown(instance) ? displayNumber(instance.inflight) : "未知"}
+                    </dd>
                   </div>
                   <div>
                     <dt>配置 revision</dt>

@@ -32,6 +32,7 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 	modelC := "p2-c-" + suffix
 	modelD := "p2-d-" + suffix
 	revisionA, revisionB := uuid.NewString(), uuid.NewString()
+	ledgerA, ledgerB, ledgerD := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	models := []string{modelA, modelB, modelC, modelD}
 	catalogItem := "vendor/catalog-" + suffix
 
@@ -48,9 +49,7 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 			{"delete from upstream_model_catalog where upstream_id = $1", upstreamID},
 			{"delete from upstream_model_sync_runs where upstream_id = $1", upstreamID},
 			{"delete from upstream_model_policies where upstream_id = $1", upstreamID},
-			{"delete from price_timelines where model_id = any($1::text[])", models},
 			{"delete from models where model_id = any($1::text[])", models},
-			{"delete from price_revisions where model_id = any($1::text[])", models},
 			{"delete from upstreams where id = $1", upstreamID},
 		} {
 			if _, execErr := s.Pool.Exec(cleanupCtx, step.statement, step.arg); execErr != nil {
@@ -62,10 +61,19 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 	if _, e = s.Pool.Exec(ctx, "insert into upstreams(id,name,base_url,api_key_ciphertext,api_key_nonce,api_key_hint) values($1,$2,'https://example.test',$3,$4,'hint')", upstreamID, "p2-upstream-"+suffix, []byte("cipher"), make([]byte, 12)); e != nil {
 		t.Fatalf("insert upstream: %v", e)
 	}
-	if _, e = s.Pool.Exec(ctx, "insert into price_revisions(id,model_id,source,locked,scope) values($1,$2,'manual',false,'global'),($3,$4,'manual',false,'global')", revisionA, modelA, revisionB, modelB); e != nil {
+	if _, e = s.Pool.Exec(ctx, "insert into price_ledgers(id,name) values($1,$2),($3,$4),($5,$6)", ledgerA, modelA, ledgerB, modelB, ledgerD, modelD); e != nil {
+		t.Fatalf("insert ledgers: %v", e)
+	}
+	if _, e = s.Pool.Exec(ctx, `insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) values
+ (gen_random_uuid(),$1,$2,'0001-01-01 00:00:00+00'::timestamptz),(gen_random_uuid(),$3,$4,'0001-01-01 00:00:00+00'::timestamptz),(gen_random_uuid(),$5,$6,'0001-01-01 00:00:00+00'::timestamptz)`,
+		modelA, ledgerA, modelB, ledgerB, modelD, ledgerD); e != nil {
+		t.Fatalf("insert ledger bindings: %v", e)
+	}
+	if _, e = s.Pool.Exec(ctx, "insert into price_revisions(id,ledger_id,source,locked,scope) values($1,$2,'manual',false,'global'),($3,$4,'manual',false,'global')", revisionA, ledgerA, revisionB, ledgerB); e != nil {
 		t.Fatalf("insert revisions: %v", e)
 	}
-	if _, e = s.Pool.Exec(ctx, "insert into models(model_id,billing_revision_id) values($1,$2),($3,$4)", modelA, revisionA, modelB, revisionB); e != nil {
+	if _, e = s.Pool.Exec(ctx, `insert into models(model_id,billing_revision_id,price_ledger_id,price_ledger_bound_at) values
+ ($1,$2,$3,'0001-01-01 00:00:00+00'::timestamptz),($4,$5,$6,'0001-01-01 00:00:00+00'::timestamptz)`, modelA, revisionA, ledgerA, modelB, revisionB, ledgerB); e != nil {
 		t.Fatalf("insert models: %v", e)
 	}
 
@@ -119,7 +127,7 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 			{"model_route_rules", "upstream_id", "uuid", "", true},
 			{"model_route_rules", "position", "int4", "", false},
 			{"model_route_rules", "enabled", "bool", "true", false},
-			{"price_revisions", "model_id", "text", "", false},
+			{"price_revisions", "ledger_id", "uuid", "", false},
 			{"price_revisions", "upstream_id", "uuid", "", true},
 			{"price_revisions", "source", "text", "", false},
 			{"price_revisions", "locked", "bool", "", false},
@@ -139,8 +147,10 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 			{"price_sync_runs", "applied_at", "timestamptz", "", true},
 			{"upstreams", "capabilities_revision", "int8", "1", false},
 			{"upstream_models", "catalog_model_id", "text", "", true},
-			{"models", "billing_revision_id", "uuid", "", false},
+			{"models", "billing_revision_id", "uuid", "", true},
 			{"models", "billing_revision_scope", "text", "global", false},
+			{"models", "price_ledger_id", "uuid", "", false},
+			{"models", "price_ledger_bound_at", "timestamptz", "", false},
 			{"usage_events", "resolved_model", "text", "", true},
 			{"usage_events", "price_revision_id", "uuid", "", true},
 		}
@@ -258,8 +268,10 @@ from pg_constraint c where c.contype='f' and c.connamespace='public'::regnamespa
 		}{
 			{"upstream_model_catalog(upstream_id,last_sync_id)", "upstream_model_sync_runs", "upstream_id,id", true},
 			{"upstream_models(upstream_id,catalog_model_id)", "upstream_model_catalog", "upstream_id,upstream_model_id", true},
-			{"models(billing_revision_id,model_id,billing_revision_scope)", "price_revisions", "id,model_id,scope", true},
-			{"model_prices(price_revision_id,model_id,scope,upstream_id)", "price_revisions", "id,model_id,scope,upstream_id", false},
+			{"models(billing_revision_id,price_ledger_id,billing_revision_scope)", "price_revisions", "id,ledger_id,scope", true},
+			{"models(price_ledger_id)", "price_ledgers", "id", false},
+			{"price_revisions(ledger_id)", "price_ledgers", "id", false},
+			{"model_prices(price_revision_id)", "price_revisions", "id", false},
 		}
 		for _, w := range want {
 			got, ok := found[w.key]
@@ -308,22 +320,31 @@ from pg_constraint c where c.contype='f' and c.connamespace='public'::regnamespa
 	})
 
 	t.Run("billing revision scope", func(t *testing.T) {
-		_, e = s.Pool.Exec(ctx, "insert into models(model_id,billing_revision_id) values($1,$2)", modelC, revisionA)
+		_, e = s.Pool.Exec(ctx, "insert into models(model_id,billing_revision_id,price_ledger_id,price_ledger_bound_at) values($1,$2,$3,'0001-01-01 00:00:00+00'::timestamptz)", modelC, revisionA, ledgerB)
 		requirePgError(t, e, "23503", "models_billing_revision_scope")
 	})
 
 	t.Run("billing revision completion", func(t *testing.T) {
-		// 00007's trigger supplies the pointer for a phase-one insert, so the
-		// NOT NULL invariant holds without breaking rolling writers.
-		if _, e = s.Pool.Exec(ctx, "insert into models(model_id,input_usd_per_mtok) values($1,0.75)", modelD); e != nil {
+		// 00047 drops the fill trigger: a model bound to a ledger may keep the
+		// compatibility pointer null, which is the gap state, instead of forging a
+		// manual revision for a price it never had.
+		if _, e = s.Pool.Exec(ctx, `insert into models(model_id,price_ledger_id,price_ledger_bound_at)
+values($1,$2,'0001-01-01 00:00:00+00'::timestamptz)`, modelD, ledgerD); e != nil {
 			t.Fatalf("insert model without revision: %v", e)
 		}
-		var revisionID, price string
-		if e = s.Pool.QueryRow(ctx, `select m.billing_revision_id::text, r.input_usd_per_mtok::text from models m join price_revisions r on r.id = m.billing_revision_id where m.model_id = $1`, modelD).Scan(&revisionID, &price); e != nil {
-			t.Fatalf("model %s billing revision after completion: %v", modelD, e)
+		var revisionID *string
+		if e = s.Pool.QueryRow(ctx, "select billing_revision_id::text from models where model_id=$1", modelD).Scan(&revisionID); e != nil {
+			t.Fatalf("model %s billing revision after insert: %v", modelD, e)
 		}
-		if revisionID == "" || price != "0.750000" {
-			t.Fatalf("model %s billing revision %q price %q, want non-empty revision with price 0.750000", modelD, revisionID, price)
+		if revisionID != nil {
+			t.Fatalf("model %s billing revision = %q, want a gap", modelD, *revisionID)
+		}
+		var revisions int
+		if e = s.Pool.QueryRow(ctx, "select count(*) from price_revisions where ledger_id=$1", ledgerD).Scan(&revisions); e != nil {
+			t.Fatalf("model %s ledger revisions: %v", modelD, e)
+		}
+		if revisions != 0 {
+			t.Fatalf("model %s ledger revisions = %d, want no forged revision", modelD, revisions)
 		}
 	})
 

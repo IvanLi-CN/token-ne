@@ -51,7 +51,7 @@ export function PriceSnapshotDrawer({
       await pricesApi.applySnapshot(snapshotId, { quote_ids: [...selected] });
       await Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.priceSnapshotState }),
-        client.invalidateQueries({ queryKey: queryKeys.prices }),
+        client.invalidateQueries({ queryKey: ["price-ledgers"] }),
         client.invalidateQueries({ queryKey: queryKeys.models }),
         client.invalidateQueries({ queryKey: queryKeys.recalcBatches }),
         client.invalidateQueries({ queryKey: ["price-timeline"] }),
@@ -119,7 +119,7 @@ export function PriceSnapshotDrawer({
                 cell: (quote) => (
                   <input
                     type="checkbox"
-                    aria-label={`选择 ${quote.model_id}`}
+                    aria-label={`选择 ${quote.ledger_name || quote.ledger_id}`}
                     checked={selected.has(quote.id) && !appliedIDs.has(quote.id)}
                     disabled={pending || quote.proposed == null || appliedIDs.has(quote.id)}
                     onChange={() => toggle(quote)}
@@ -128,10 +128,10 @@ export function PriceSnapshotDrawer({
               },
               {
                 key: "target",
-                header: "模型",
+                header: "价格台账",
                 cell: (quote) => (
                   <div>
-                    <code>{quote.model_id}</code>
+                    <code>{quote.ledger_name || quote.ledger_id}</code>
                     {quote.source_model_id && (
                       <div className="muted text-xs">来源模型 {quote.source_model_id}</div>
                     )}

@@ -373,7 +373,7 @@ function makeSystem(state: DemoState, now: number, preset: string): LiveSystemPa
     const unreachable = preset === "core-unreachable" && index === 0;
     return {
       instance_id: instance.id,
-      state: unreachable ? "unreachable" : instance.state,
+      state: unreachable ? "unknown" : instance.state,
       weight: instance.weight,
       inflight: unreachable ? undefined : instance.inflight,
       config_revision: instance.config_revision_applied ?? 12,
@@ -384,7 +384,7 @@ function makeSystem(state: DemoState, now: number, preset: string): LiveSystemPa
   if (instances.length === 0)
     instances.push({
       instance_id: fixtureId("core", 0),
-      state: preset === "core-unreachable" ? "unreachable" : "running",
+      state: preset === "core-unreachable" ? "unknown" : "running",
       weight: 100,
       inflight: 3,
       config_revision: 12,

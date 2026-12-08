@@ -4,6 +4,7 @@ import { affinityRoutes } from "./transport-affinity";
 import { parseBody, type Route, unmapped } from "./transport-http";
 import { authRoutes } from "./transport-routes-auth";
 import { coreRoutes } from "./transport-routes-cores";
+import { ledgerRoutes } from "./transport-routes-ledgers";
 import { modelRoutes } from "./transport-routes-models";
 import { pricingRoutes } from "./transport-routes-pricing";
 import { taskRoutes } from "./transport-routes-tasks";
@@ -14,6 +15,7 @@ const routes: Route[] = [
   ...authRoutes,
   ...usageRoutes,
   ...modelRoutes,
+  ...ledgerRoutes,
   ...pricingRoutes,
   ...taskRoutes,
   ...coreRoutes,
