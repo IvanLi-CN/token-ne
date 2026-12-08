@@ -675,9 +675,17 @@ export function PriceTimelineDrawer({
                           or bends the line. */}
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute -left-[33.75px] top-2.5 hidden text-[var(--border)] lg:block"
+                        className="pointer-events-none absolute -left-[33.25px] top-2.5 hidden lg:block"
                       >
-                        <ChevronLeft size={14} strokeWidth={1.5} />
+                        {/* Break the rule between the two arm ends so the
+                            arrowhead replaces that stretch: --<-- */}
+                        <span className="absolute top-[3.5px] left-[9.25px] h-[7px] w-[3px] -translate-x-1/2 bg-[var(--card-bg)]" />
+                        <ChevronLeft
+                          size={14}
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                          className="relative text-[var(--border)]"
+                        />
                       </span>
                       <SourceFillControl
                         ledgerId={ledgerId}
