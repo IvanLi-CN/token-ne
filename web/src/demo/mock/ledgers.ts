@@ -196,6 +196,42 @@ export function syncLedgerFromModelTimeline(state: DemoState, modelId: string) {
   state.ledgerScopes[ledgerId] = previous
     ? scopes.map((scope) => (scope.upstream_id === null ? row : scope))
     : [row, ...scopes];
+  // Every bound model serves the ledger's global scope; mirror the publish so
+  // the siblings do not keep the old derived timeline.
+  state.models = state.models.map((candidate) => {
+    if (candidate.price_ledger_id !== ledgerId) return candidate;
+    return {
+      ...candidate,
+      current_price: current,
+      next_change: saved.next_change ?? null,
+      pricing_gap: saved.pricing_gap,
+      timeline_version: saved.version,
+      billing: current
+        ? billingOf(current)
+        : {
+            input_usd_per_mtok: null,
+            cached_input_usd_per_mtok: null,
+            output_usd_per_mtok: null,
+          },
+      billing_state: {
+        ...(candidate.billing_state ?? {
+          source: "manual" as const,
+          source_id: null,
+          locked: false,
+          price_revision_id: "",
+          revision_created_at: at,
+          updated_at: at,
+        }),
+        locked: ledger.locked,
+        price_revision_id: current?.price_revision_id ?? "",
+        effective_from: current?.valid_from ?? null,
+        next_change_at: saved.next_change ?? null,
+        segment_count: saved.segments.length,
+        pricing_version: ledger.pricing_version,
+        updated_at: at,
+      },
+    };
+  });
 }
 
 /** Replace one scope's source mapping; prices stay untouched. */

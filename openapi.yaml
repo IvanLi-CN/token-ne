@@ -2432,7 +2432,6 @@ paths:
       operationId: listPriceLedgers
       security:
         - cookieAuth: []
-        - systemApiKeyAuth: []
       parameters:
         - name: state
           in: query
@@ -2465,7 +2464,6 @@ paths:
       operationId: createPriceLedger
       security:
         - cookieAuth: []
-        - systemApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -2539,7 +2537,7 @@ paths:
         "404":
           description: 台账不存在。
         "409":
-          description: 名称已被其他未归档台账占用（ledger_name_taken）。
+          description: 名称已被其他未归档台账占用（ledger_name_taken）；台账已归档（price_ledger_archived）。
         "422":
           description: 名称不合法。
     delete:
@@ -2597,15 +2595,13 @@ paths:
       security:
         - cookieAuth: []
         - systemApiKeyAuth: []
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ArchiveReason"
       responses:
-        "204":
+        "200":
           description: 已恢复。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceLedger"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -2625,8 +2621,12 @@ paths:
         - cookieAuth: []
         - systemApiKeyAuth: []
       responses:
-        "204":
+        "200":
           description: 已锁定；同一台账的全部作用域共享该锁。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceLedger"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -2644,8 +2644,12 @@ paths:
         - cookieAuth: []
         - systemApiKeyAuth: []
       responses:
-        "204":
+        "200":
           description: 已解锁。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceLedger"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -7232,7 +7236,8 @@ components:
           maxLength: 256
         match_method:
           type: string
-          enum: [explicit, none]
+          description: 新报价只产生 explicit 或 none；历史批次可能保留 upstream_exact、model_exact 或 normalized。
+          enum: [explicit, none, upstream_exact, model_exact, normalized]
         status:
           type: string
           enum: [safe, needs_review, conflict, missing, ignored]

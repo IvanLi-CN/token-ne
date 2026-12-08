@@ -253,22 +253,54 @@ from price_quote_targets where quote_run_id=$1`, runID)
 // scope and returns its current state.
 func lockQuoteScopes(ctx context.Context, tx pgx.Tx, selected []PriceQuote, targets map[string]priceQuoteTarget) (map[string]ledgerScopeState, error) {
 	states := make(map[string]ledgerScopeState, len(selected))
+	type scope struct {
+		ledger   string
+		upstream *string
+	}
+	scopes := make([]scope, 0, len(selected))
+	seen := make(map[string]bool, len(selected))
 	for _, q := range selected {
 		key := targetKey(q.LedgerID, q.UpstreamID)
-		if _, ok := states[key]; ok {
+		if seen[key] {
 			continue
 		}
-		s, err := lockLedgerScope(ctx, tx, targets[q.ID].LedgerID, targets[q.ID].UpstreamID)
+		seen[key] = true
+		scopes = append(scopes, scope{targets[q.ID].LedgerID, targets[q.ID].UpstreamID})
+	}
+	// A batch can touch several ledgers; lock them in one deterministic order so
+	// two concurrent applies cannot deadlock on the same pair.
+	sort.Slice(scopes, func(i, j int) bool {
+		if scopes[i].ledger != scopes[j].ledger {
+			return scopes[i].ledger < scopes[j].ledger
+		}
+		return scopeUpstreamKey(scopes[i].upstream) < scopeUpstreamKey(scopes[j].upstream)
+	})
+	for _, sc := range scopes {
+		s, err := lockLedgerScope(ctx, tx, sc.ledger, sc.upstream)
 		if err != nil {
 			return nil, err
 		}
-		states[key] = s
+		states[targetKey(sc.ledger, sc.upstream)] = s
 	}
 	return states, nil
 }
 
+func scopeUpstreamKey(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
+}
+
 func lockLedgerScope(ctx context.Context, tx pgx.Tx, ledgerID string, upstreamID *string) (ledgerScopeState, error) {
 	var s ledgerScopeState
+	// Model price saves hold the models row before publishing a timeline
+	// version; lock the bound models first so the orders cannot deadlock.
+	if _, err := tx.Exec(ctx, `select model_id from models
+where model_id in (select model_id from model_price_ledger_bindings where ledger_id=$1 and released_at is null)
+for update`, ledgerID); err != nil {
+		return s, normalize(err)
+	}
 	var upstreamArg any
 	if upstreamID != nil {
 		upstreamArg = *upstreamID
@@ -380,12 +412,15 @@ func mergePreservingBilling(current Billing, proposed Billing) Billing {
 // compatibility snapshot is refreshed in the same transaction; upstream
 // overrides never write that column.
 func appendLedgerQuotedRevision(ctx context.Context, tx pgx.Tx, sourceID string, q PriceQuote, s ledgerScopeState) (string, error) {
+	// A forced apply must not drop a lock that the gate just confirmed: the new
+	// revision inherits both the ledger lock and the covering revision lock.
+	locked := s.locked || s.revisionLocked
 	b := mergePreservingBilling(s.billing, *q.Proposed)
-	revision, err := appendLedgerRevision(ctx, tx, q.LedgerID, q.UpstreamID, b, "price_source", &sourceID, s.locked)
+	revision, err := appendLedgerRevision(ctx, tx, q.LedgerID, q.UpstreamID, b, "price_source", &sourceID, locked)
 	if err != nil {
 		return "", err
 	}
-	if err := appendLedgerQuoteTimeline(ctx, tx, q.LedgerID, q.UpstreamID, revision, b, s.locked, "price_source", sourceID); err != nil {
+	if err := appendLedgerQuoteTimeline(ctx, tx, q.LedgerID, q.UpstreamID, revision, b, locked, "price_source", sourceID); err != nil {
 		return "", err
 	}
 	return revision, nil
@@ -447,7 +482,7 @@ func appendLedgerQuoteTimeline(ctx context.Context, tx pgx.Tx, ledgerID string, 
 	if upstreamID == nil {
 		return refreshBoundModelGlobalSnapshot(ctx, tx, ledgerID, revisionID, b)
 	}
-	return nil
+	return refreshBoundUpstreamSnapshot(ctx, tx, ledgerID, *upstreamID, revisionID, b, locked)
 }
 
 // ensureLedgerScopeTimeline locks the scope timeline, creating an empty one when
@@ -540,6 +575,44 @@ func writeLedgerTimelineVersion(ctx context.Context, tx pgx.Tx, timelineID, ledg
 
 // refreshBoundModelGlobalSnapshot writes the compatibility snapshot the ledger
 // global scope requires. Upstream overrides never write models.billing_revision_id.
+// refreshBoundUpstreamSnapshot mirrors an override publish into the legacy
+// model_prices rows of every live model bound to the ledger.
+func refreshBoundUpstreamSnapshot(ctx context.Context, tx pgx.Tx, ledgerID, upstreamID, revisionID string, b Billing, locked bool) error {
+	v := roundedBilling(b)
+	tiers, err := marshalTiers(b.Tiers)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+insert into model_prices(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,
+  audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
+  image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,locked,price_revision_id,updated_at)
+select gen_random_uuid(),b.model_id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,'price_source',$14,$15,now()
+from model_price_ledger_bindings b
+join models m on m.model_id=b.model_id and m.archived_at is null
+where b.ledger_id=$1 and b.released_at is null
+on conflict (model_id,upstream_id) do update set
+  input_usd_per_mtok=excluded.input_usd_per_mtok,cached_input_usd_per_mtok=excluded.cached_input_usd_per_mtok,
+  cache_write_usd_per_mtok=excluded.cache_write_usd_per_mtok,audio_input_usd_per_mtok=excluded.audio_input_usd_per_mtok,
+  audio_output_usd_per_mtok=excluded.audio_output_usd_per_mtok,reasoning_usd_per_mtok=excluded.reasoning_usd_per_mtok,
+  output_usd_per_mtok=excluded.output_usd_per_mtok,image_input_usd_per_mtok=excluded.image_input_usd_per_mtok,
+  cached_image_input_usd_per_mtok=excluded.cached_image_input_usd_per_mtok,image_output_usd_per_mtok=excluded.image_output_usd_per_mtok,
+  tiers=excluded.tiers,source=excluded.source,locked=excluded.locked,price_revision_id=excluded.price_revision_id,updated_at=now()`,
+		ledgerID, upstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
+		v.imageIn, v.cachedImageIn, v.imageOut, tiers, locked, revisionID)
+	return normalize(err)
+}
+
+// clearBoundUpstreamSnapshot removes the compatibility rows when a shared
+// ledger's override scope becomes an unpriced gap.
+func clearBoundUpstreamSnapshot(ctx context.Context, tx pgx.Tx, ledgerID, upstreamID string) error {
+	_, err := tx.Exec(ctx, `delete from model_prices mp
+using model_price_ledger_bindings b
+where mp.model_id=b.model_id and mp.upstream_id=$2 and b.ledger_id=$1 and b.released_at is null`,
+		ledgerID, upstreamID)
+	return normalize(err)
+}
+
 func refreshBoundModelGlobalSnapshot(ctx context.Context, tx pgx.Tx, ledgerID, revisionID string, b Billing) error {
 	v := roundedBilling(b)
 	_, err := tx.Exec(ctx, `

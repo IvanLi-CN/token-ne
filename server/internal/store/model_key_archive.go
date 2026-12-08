@@ -115,6 +115,13 @@ where model_id=$1`, id)
 		if ledgerArchived != nil {
 			// REQ-PLB-001: a restored model may not stay bound to an archived
 			// ledger; give it a fresh ledger with an unpriced gap.
+			var taken bool
+			if e := tx.QueryRow(ctx, `select exists(select 1 from price_ledgers where name=$1 and archived_at is null)`, id).Scan(&taken); e != nil {
+				return normalize(e)
+			}
+			if taken {
+				return ErrLedgerNameTaken
+			}
 			newID := uuid.NewString()
 			if _, e := tx.Exec(ctx, `insert into price_ledgers(id,name) values($1,$2)`, newID, id); e != nil {
 				return normalize(e)
@@ -125,14 +132,19 @@ where model_id=$1`, id)
 			if e := bindModel(ctx, tx, id, newID); e != nil {
 				return e
 			}
+			var boundAt time.Time
+			if e := tx.QueryRow(ctx, `select price_ledger_bound_at from models where model_id=$1`, id).Scan(&boundAt); e != nil {
+				return normalize(e)
+			}
 			target := id
 			if e := writeAudit(ctx, tx, Audit{
 				Actor: a.Actor, Action: "model.price_ledger.bind", TargetType: "model", TargetID: &target,
 				Payload: priceAuditPayload(map[string]any{
-					"model_id":       id,
-					"from_ledger_id": ledgerID,
-					"to_ledger_id":   newID,
-					"result":         "rebound_after_restore",
+					"model_id":             id,
+					"from_ledger_id":       ledgerID,
+					"to_ledger_id":         newID,
+					"binding_effective_at": boundAt,
+					"result":               "rebound_after_restore",
 				}),
 			}); e != nil {
 				return e

@@ -171,15 +171,28 @@ where b.origin='auto' and j.model_id=$1 and j.status='running'`, modelID).Scan(&
 			return "", err
 		}
 		if len(intervals) == 0 {
-			if origin == "auto" {
-				continue
-			}
-			return "", ErrNotFound
+			// The requested window can end before this model's first binding
+			// interval (attribution correction onto a newer model). That is an
+			// empty range, not a missing model.
+			continue
 		}
 		for _, iv := range intervals {
 			if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,ledger_id,ledger_pricing_version,binding_effective_at,binding_next_effective_at,status)
 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued')`,
 				uuid.NewString(), batchID, modelID, jobFrom, to, jobForce, iv.ledgerID, iv.version, iv.effective, iv.next); err != nil {
+				return "", normalize(err)
+			}
+		}
+	}
+	if len(ids) > 0 {
+		var jobs int
+		if err := tx.QueryRow(ctx, `select count(*) from pricing_recalc_jobs where batch_id=$1`, batchID).Scan(&jobs); err != nil {
+			return "", normalize(err)
+		}
+		if jobs == 0 {
+			// Every requested model had an empty range; close the batch instead
+			// of leaving it queued forever.
+			if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='completed',updated_at=now() where id=$1`, batchID); err != nil {
 				return "", normalize(err)
 			}
 		}
@@ -473,11 +486,15 @@ select id from pricing_recalc_jobs where batch_id=$1 and status in ('failed','ca
 		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs j
 set status='queued',cursor_at=null,cursor_event_id=null,
   error=null,started_at=null,finished_at=null,scanned=0,updated=0,skipped=0,unknown=0,
-  ledger_id=b.ledger_id,
-  ledger_pricing_version=l.pricing_version,
-  binding_effective_at=b.effective_at,
-  binding_next_effective_at=(select min(n.effective_at) from model_price_ledger_bindings n
-    where n.model_id=j.model_id and n.effective_at > b.effective_at),
+  -- A ranged job keeps the binding interval it was enqueued for; only an
+  -- open-ended job follows the model's current binding on retry.
+  ledger_id=case when j.from_at is null then b.ledger_id else j.ledger_id end,
+  ledger_pricing_version=case when j.from_at is null then l.pricing_version else j.ledger_pricing_version end,
+  binding_effective_at=case when j.from_at is null then b.effective_at else j.binding_effective_at end,
+  binding_next_effective_at=case when j.from_at is null then
+    (select min(n.effective_at) from model_price_ledger_bindings n
+      where n.model_id=j.model_id and n.effective_at > b.effective_at)
+    else j.binding_next_effective_at end,
   updated_at=now()
 from model_price_ledger_bindings b
 join price_ledgers l on l.id=b.ledger_id

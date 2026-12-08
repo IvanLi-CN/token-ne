@@ -455,7 +455,13 @@ export interface PriceSource {
   last_synced_at: string | null;
 }
 export type QuoteStatus = "safe" | "needs_review" | "conflict" | "missing" | "ignored";
-export type QuoteMatchMethod = "explicit" | "none";
+/** 新报价只产生 explicit/none；历史批次仍可能返回已退役的匹配方式。 */
+export type QuoteMatchMethod =
+  | "explicit"
+  | "none"
+  | "upstream_exact"
+  | "model_exact"
+  | "normalized";
 export interface PriceQuote {
   id: string;
   ledger_id: string;

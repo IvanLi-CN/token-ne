@@ -228,6 +228,7 @@ export function PriceLedgerScopesSection({
                       <button
                         type="button"
                         className="button button-secondary"
+                        aria-label={`编辑 ${upstreamName(row.scope.upstream_id)} 覆盖`}
                         onClick={() => setEditing(row)}
                       >
                         编辑覆盖
@@ -256,7 +257,10 @@ export function PriceLedgerScopesSection({
           affectedModels={(models ?? [])
             .filter((model) => model.price_ledger_id === editing.ledger.ledger_id)
             .map((model) => model.model_id)}
-          ledgerLocked={editing.ledger.locked}
+          ledgerLocked={
+            list.find((item) => item.ledger_id === editing.ledger.ledger_id)?.locked ??
+            editing.ledger.locked
+          }
           title={`${upstreamName(editing.scope.upstream_id)} · ${editing.ledger.name}`}
           onLedgerLockChange={async () => {
             await client.invalidateQueries({ queryKey: ["price-ledgers"] });
@@ -266,6 +270,7 @@ export function PriceLedgerScopesSection({
               client.invalidateQueries({ queryKey: ["price-ledgers"] }),
               client.invalidateQueries({ queryKey: ["models"] }),
               client.invalidateQueries({ queryKey: ["price-timeline"] }),
+              client.invalidateQueries({ queryKey: ["pricing-recalc-batches"] }),
             ]);
           }}
           onClose={() => setEditing(null)}

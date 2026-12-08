@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/google/uuid"
@@ -113,7 +114,7 @@ func (p priceLedgerAPI) create(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in, "name") {
 		return
 	}
-	if strings.TrimSpace(in.Name) == "" || len(in.Name) > 256 {
+	if strings.TrimSpace(in.Name) == "" || utf8.RuneCountInString(in.Name) > 256 {
 		fail(w, r, 422, "validation_failed", "invalid ledger name", detail("name", "must contain 1 to 256 characters"))
 		return
 	}
@@ -138,7 +139,7 @@ func (p priceLedgerAPI) rename(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in, "name") {
 		return
 	}
-	if strings.TrimSpace(in.Name) == "" || len(in.Name) > 256 {
+	if strings.TrimSpace(in.Name) == "" || utf8.RuneCountInString(in.Name) > 256 {
 		fail(w, r, 422, "validation_failed", "invalid ledger name", detail("name", "must contain 1 to 256 characters"))
 		return
 	}
@@ -241,6 +242,10 @@ func (p priceLedgerAPI) listMappings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, e := p.repo.Ledger(r.Context(), id); e != nil {
+		p.ledgerError(w, r, e)
+		return
+	}
 	v, e := p.repo.SourceMappings(r.Context(), id)
 	if e != nil {
 		p.ledgerError(w, r, e)
@@ -273,6 +278,10 @@ func (p priceLedgerAPI) putMapping(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, e := p.repo.Ledger(r.Context(), id); e != nil {
+		p.ledgerError(w, r, e)
+		return
+	}
 	var in sourceMappingInput
 	if !decode(w, r, &in, "source_id", "source_model_id") {
 		return
@@ -300,6 +309,10 @@ func (p priceLedgerAPI) putMapping(w http.ResponseWriter, r *http.Request) {
 func (p priceLedgerAPI) deleteMapping(w http.ResponseWriter, r *http.Request) {
 	id, ok := p.ledgerID(w, r)
 	if !ok {
+		return
+	}
+	if _, e := p.repo.Ledger(r.Context(), id); e != nil {
+		p.ledgerError(w, r, e)
 		return
 	}
 	upstreamID, ok := p.scopeUpstream(w, r)

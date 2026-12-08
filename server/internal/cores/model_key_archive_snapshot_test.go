@@ -47,6 +47,7 @@ func TestSnapshotExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
 			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
 			{"delete from model_route_rules where id=any($1::text[]::uuid[])", []any{[]string{activeRoute, archivedRoute}}},
 			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel, bindingModel}}},
+			{"delete from model_price_ledger_bindings where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel, bindingModel}}},
 			{"delete from downstream_api_keys where id=any($1::text[]::uuid[])", []any{[]string{activeKey, archivedKey}}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 			{"delete from system_state where key in ('core_config_generation','core_config_generation:'||$1)", []any{instance}},

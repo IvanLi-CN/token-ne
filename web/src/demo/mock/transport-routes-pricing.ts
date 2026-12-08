@@ -1,5 +1,5 @@
 import { fixturePrefix, nextFixtureId } from "./fixture-kit";
-import { syncLedgerFromModelTimeline } from "./ledgers";
+import { syncLedgerFromModelTimeline, upsertMapping } from "./ledgers";
 import type { DemoState } from "./state-types";
 import { failure, json, notFound, type Route } from "./transport-http";
 
@@ -62,6 +62,7 @@ export const pricingRoutes: Route[] = [
         expected_version?: number;
         confirm_locked?: boolean;
         confirm_history?: boolean;
+        source_mapping?: { source_id: string; source_model_id: string };
         segments?: Array<
           Record<string, unknown> & {
             valid_from?: string;
@@ -255,6 +256,16 @@ export const pricingRoutes: Route[] = [
       } as unknown as typeof timeline;
       const updatedAt = new Date().toISOString();
       state.timelines[id] = nextTimeline;
+      if (model.price_ledger_id && body.source_mapping) {
+        upsertMapping(
+          state,
+          model.price_ledger_id,
+          null,
+          body.source_mapping.source_id,
+          body.source_mapping.source_model_id,
+        );
+      }
+      syncLedgerFromModelTimeline(state, id);
       state.recalcBatches = [
         {
           id: `${fixturePrefix}-recalc-${state.recalcBatches.length + 1}`,

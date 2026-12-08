@@ -582,6 +582,7 @@ select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelI
 			"delete from core_instances where id in ('" + v1Instance + "','" + v2Instance + "')",
 			"delete from core_versions where id in ('" + v1Version + "','" + v2Version + "')",
 			"delete from models where model_id='" + modelID + "'",
+			"delete from model_price_ledger_bindings where model_id='" + modelID + "'",
 			// The model points at this revision; it can only go once the model is gone.
 		} {
 			if _, execErr := s.Pool.Exec(cleanupCtx, step); execErr != nil {

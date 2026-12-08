@@ -78,7 +78,7 @@ with r as (
   values(gen_random_uuid(),$1,'global','manual',false) returning id
 )
 insert into models(model_id,enabled,billing_revision_id,pricing_version)
-select $1,true,id,7 from r`, modelID); e != nil {
+select $1,true,id,9 from r`, modelID); e != nil {
 		t.Fatalf("seed model: %v", e)
 	}
 	if _, e = db.ExecContext(ctx, `
@@ -88,6 +88,13 @@ insert into pricing_recalc_batches(id,origin,requested_models,status) values($1,
 	if _, e = db.ExecContext(ctx, `
 insert into pricing_recalc_jobs(id,batch_id,model_id,target_version,status) values($1,$2,$3,7,'queued')`, jobID, batchID, modelID); e != nil {
 		t.Fatalf("seed job: %v", e)
+	}
+	quoteRunID, quoteRevision := uuid.NewString(), uuid.NewString()
+	if _, e = db.ExecContext(ctx, `
+insert into price_sync_runs(id,source_id,state,quotes) values($1,'builtin','ready',$2::jsonb)`, quoteRunID,
+		`[{"id":"quote-1","model_id":"`+modelID+`","upstream_id":null,"base_price_revision_id":"`+quoteRevision+
+			`","base_timeline_version":3,"source_model_id":"gpt-4o-mini"}]`); e != nil {
+		t.Fatalf("seed quote run: %v", e)
 	}
 
 	if _, e = provider.Up(ctx); e != nil {
@@ -112,5 +119,29 @@ insert into pricing_recalc_jobs(id,batch_id,model_id,target_version,status) valu
 	}
 	if jobVersion != 7 {
 		t.Fatalf("migrated ledger_pricing_version = %d, want the captured 7", jobVersion)
+	}
+	var ledgerID string
+	if e = db.QueryRowContext(ctx, "select price_ledger_id::text from models where model_id=$1", modelID).Scan(&ledgerID); e != nil {
+		t.Fatalf("read model ledger: %v", e)
+	}
+	var jobLedger string
+	if e = db.QueryRowContext(ctx, "select ledger_id::text from pricing_recalc_jobs where id=$1", jobID).Scan(&jobLedger); e != nil {
+		t.Fatalf("read job ledger: %v", e)
+	}
+	if jobLedger != ledgerID {
+		t.Fatalf("job ledger = %s, want %s", jobLedger, ledgerID)
+	}
+	var targetLedger, quoteID, upstream, revision, sourceID, sourceModel string
+	var targetVersion int64
+	if e = db.QueryRowContext(ctx, `
+select ledger_id::text, quote_id, coalesce(upstream_id::text,''), coalesce(baseline_revision_id::text,''),
+       coalesce(baseline_timeline_version,0), coalesce(baseline_source_id,''), coalesce(baseline_source_model_id,'')
+from price_quote_targets where quote_run_id=$1`, quoteRunID).
+		Scan(&targetLedger, &quoteID, &upstream, &revision, &targetVersion, &sourceID, &sourceModel); e != nil {
+		t.Fatalf("read quote target: %v", e)
+	}
+	if targetLedger != ledgerID || quoteID != "quote-1" || upstream != "" || revision != quoteRevision ||
+		targetVersion != 3 || sourceID != "builtin" || sourceModel != "gpt-4o-mini" {
+		t.Fatalf("quote target = %s %s %q %s %d %s %s", targetLedger, quoteID, upstream, revision, targetVersion, sourceID, sourceModel)
 	}
 }

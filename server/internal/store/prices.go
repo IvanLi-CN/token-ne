@@ -194,7 +194,23 @@ func billingIsEmpty(b Billing) bool {
 // Re-creating a deleted model reuses the retained ledger recorded by its newest
 // binding, so historical events keep resolving there; only a model whose
 // ledger was purged or archived gets a fresh, model-named ledger.
-func ledgerForModelCreate(ctx context.Context, tx pgx.Tx, modelID string) (string, bool, error) {
+func ledgerForModelCreate(ctx context.Context, tx pgx.Tx, modelID string, preferred *string) (string, bool, error) {
+	if preferred != nil {
+		// A create that names an existing ledger must not mint a model-ID ledger
+		// and then immediately rebind away from it.
+		var archived *time.Time
+		err := tx.QueryRow(ctx, `select archived_at from price_ledgers where id=$1 for update`, *preferred).Scan(&archived)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, ErrNotFound
+		}
+		if err != nil {
+			return "", false, normalize(err)
+		}
+		if archived != nil {
+			return "", false, ErrLedgerArchived
+		}
+		return *preferred, false, nil
+	}
 	var id string
 	var archived *time.Time
 	err := tx.QueryRow(ctx, `select l.id::text,l.archived_at
@@ -206,6 +222,13 @@ order by b.effective_at desc limit 1`, modelID).Scan(&id, &archived)
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", false, normalize(err)
+	}
+	var taken bool
+	if err := tx.QueryRow(ctx, `select exists(select 1 from price_ledgers where name=$1 and archived_at is null)`, modelID).Scan(&taken); err != nil {
+		return "", false, normalize(err)
+	}
+	if taken {
+		return "", false, ErrLedgerNameTaken
 	}
 	id = uuid.NewString()
 	if _, err := tx.Exec(ctx, `insert into price_ledgers(id,name) values($1,$2)`, id, modelID); err != nil {
@@ -219,7 +242,7 @@ order by b.effective_at desc limit 1`, modelID).Scan(&id, &archived)
 // fact; the new incarnation gets an explicit revision and a new open timeline
 // segment backed by the submitted billing instead of reusing the old current
 // price. A live duplicate is a conflict.
-func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, source string, sourceID *string, locked bool, from time.Time) (string, error) {
+func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, source string, sourceID *string, locked bool, preferredLedger *string, from time.Time) (string, error) {
 	var archivedAt *time.Time
 	err := tx.QueryRow(ctx, `select archived_at from models where model_id=$1 for update`, m.ID).Scan(&archivedAt)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -228,7 +251,7 @@ func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, so
 	if err == nil && archivedAt == nil {
 		return "", ErrConflict
 	}
-	ledger, freshLedger, err := ledgerForModelCreate(ctx, tx, m.ID)
+	ledger, freshLedger, err := ledgerForModelCreate(ctx, tx, m.ID, preferredLedger)
 	if err != nil {
 		return "", err
 	}
@@ -312,13 +335,13 @@ values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global',$9,$10)`,
 // initial global revision and inserts the pointer atomically. An update reuses
 // the current revision only when the rounded prices and lock state are
 // unchanged; any price or lock transition appends a new immutable revision.
-func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor string) (Model, error) {
+func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor string, preferredLedger *string) (Model, error) {
 	if m.Kind == "" {
 		m.Kind = "chat"
 	}
 	now := time.Now().UTC()
 	if create {
-		if _, err := createModelRow(ctx, tx, m, m.Billing, "manual", nil, boolean(m.BillingLocked), now); err != nil {
+		if _, err := createModelRow(ctx, tx, m, m.Billing, "manual", nil, boolean(m.BillingLocked), preferredLedger, now); err != nil {
 			return Model{}, err
 		}
 	} else {
@@ -661,10 +684,12 @@ func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID str
 		if lockErr != nil {
 			return lockErr
 		}
+		// The ledger lock covers every scope, including an override that was
+		// saved while the ledger was still unlocked.
+		if ledgerLocked && !confirm {
+			return ErrPriceLedgerLocked
+		}
 		if compatLocked && !confirm {
-			if ledgerLocked {
-				return ErrPriceLedgerLocked
-			}
 			return ErrPriceProfileLocked
 		}
 		if err := truncateOverrideAtNow(ctx, tx, modelID, upstreamID, confirm, a.Actor); err == nil || !errors.Is(err, ErrNotFound) {
@@ -679,9 +704,6 @@ func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID str
 			return normalize(err)
 		}
 		if locked && !confirm {
-			if ledgerLocked {
-				return ErrPriceLedgerLocked
-			}
 			return ErrPriceProfileLocked
 		}
 		tag, err := tx.Exec(ctx, "delete from model_prices where model_id=$1 and upstream_id=$2", modelID, upstreamID)

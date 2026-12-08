@@ -16,7 +16,7 @@ func TestExplicitMappingIsTheOnlyMatch(t *testing.T) {
 	}
 	quotes, err := Builtin{}.Quotes(d, []Target{
 		{LedgerID: "ledger-exact", SourceID: "test", SourceModelID: "OpenAI/GPT_4o"},
-		{LedgerID: "ledger-name", SourceID: "test", SourceModelID: "gpt-4o-mini"},
+		{LedgerID: "ledger-name", SourceID: "test", SourceModelID: "openai/gpt_4o"},
 		{LedgerID: "ledger-empty", SourceID: "test"},
 	})
 	if err != nil {

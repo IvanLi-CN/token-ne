@@ -307,7 +307,6 @@ export function TimelineStrip({
       {[...visible]
         .sort((a, b) => a.seg.uid.localeCompare(b.seg.uid))
         .map(({ seg, index }) => {
-          if (readOnly) return null;
           const start = ms(seg.valid_from);
           if (start === null || start < windowStart) return null;
           const blockStart = Math.max(start, windowStart);

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -322,7 +321,6 @@ func generateQuotes(d Dataset, targets []Target) []Quote {
 		}
 		method, chosen := explicitMatches(d.Models, t)
 		if len(chosen) > 0 {
-			sort.Slice(chosen, func(a, b int) bool { return chosen[a].SourceModelID < chosen[b].SourceModelID })
 			q.SourceModelID = new(chosen[0].SourceModelID)
 			q.MatchMethod = method
 			same := samePrices(chosen)

@@ -283,6 +283,8 @@ export function PriceTimelineDrawer({
   async function reloadTimeline() {
     const fresh = await query.refetch();
     if (fresh.data) loadTimeline(fresh.data);
+    setFill(undefined);
+    setMappingDraft(undefined);
     setError(undefined);
   }
 

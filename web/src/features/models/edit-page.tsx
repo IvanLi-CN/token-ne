@@ -150,16 +150,24 @@ export default function SystemModelEditPage() {
         client.setQueryData(["model", modelId], fresh);
         setBoundAt(fresh.price_ledger_bound_at ?? undefined);
       } else {
+        // The binding committed; keep the cached model consistent with it so a
+        // failed follow-up read cannot surface as an unsaved draft.
+        client.setQueryData(
+          ["model", modelId],
+          (prev: Awaited<ReturnType<typeof modelsApi.get>> | undefined) =>
+            prev ? { ...prev, price_ledger_id: created.ledger_id } : prev,
+        );
         setBoundAt(undefined);
       }
-      await client.resetQueries({ queryKey: ["price-timeline", modelId] });
       setLedgerId(fresh?.price_ledger_id ?? created.ledger_id);
+      await client.resetQueries({ queryKey: ["price-timeline", modelId] });
       setCreating(false);
       setNewName("");
       setNotice(`已创建并绑定价格台账「${created.name}」`);
       await Promise.all([
         client.invalidateQueries({ queryKey: ledgerKeys.all }),
         client.invalidateQueries({ queryKey: ["models"] }),
+        client.invalidateQueries({ queryKey: ["model", modelId] }),
         client.invalidateQueries({ queryKey: ["price-timeline", modelId] }),
       ]);
     } catch (failure) {

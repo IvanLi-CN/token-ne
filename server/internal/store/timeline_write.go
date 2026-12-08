@@ -98,8 +98,11 @@ func applyCompatibilityPrice(ctx context.Context, tx pgx.Tx, modelID string, ups
 	}
 	if chosen == nil {
 		if upstreamID != nil {
-			_, err := tx.Exec(ctx, `delete from model_prices where model_id=$1 and upstream_id=$2`, modelID, *upstreamID)
-			return normalize(err)
+			ledgerID, err := ledgerForModel(ctx, tx, modelID)
+			if err != nil {
+				return err
+			}
+			return clearBoundUpstreamSnapshot(ctx, tx, ledgerID, *upstreamID)
 		}
 		// A global gap clears the compatibility pointer of every model bound to
 		// the shared ledger, not only the one being edited.
@@ -112,10 +115,6 @@ from model_price_ledger_bindings b
 where b.ledger_id=$1 and b.released_at is null and m.model_id=b.model_id`, ledgerID)
 		return normalize(err)
 	}
-	tiers, err := marshalTiers(chosen.Tiers)
-	if err != nil {
-		return err
-	}
 	if upstreamID == nil {
 		ledgerID, err := ledgerForModel(ctx, tx, modelID)
 		if err != nil {
@@ -123,21 +122,11 @@ where b.ledger_id=$1 and b.released_at is null and m.model_id=b.model_id`, ledge
 		}
 		return refreshBoundModelGlobalSnapshot(ctx, tx, ledgerID, chosen.PriceRevisionID, chosen.Billing)
 	}
-	v := roundedBilling(chosen.Billing)
-	_, err = tx.Exec(ctx, `insert into model_prices(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,
-  audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
-  image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,locked,price_revision_id,updated_at)
-values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,now())
-on conflict (model_id,upstream_id) do update set
-  input_usd_per_mtok=excluded.input_usd_per_mtok,cached_input_usd_per_mtok=excluded.cached_input_usd_per_mtok,
-  cache_write_usd_per_mtok=excluded.cache_write_usd_per_mtok,audio_input_usd_per_mtok=excluded.audio_input_usd_per_mtok,
-  audio_output_usd_per_mtok=excluded.audio_output_usd_per_mtok,reasoning_usd_per_mtok=excluded.reasoning_usd_per_mtok,
-  output_usd_per_mtok=excluded.output_usd_per_mtok,image_input_usd_per_mtok=excluded.image_input_usd_per_mtok,
-  cached_image_input_usd_per_mtok=excluded.cached_image_input_usd_per_mtok,image_output_usd_per_mtok=excluded.image_output_usd_per_mtok,
-  tiers=excluded.tiers,source=excluded.source,locked=excluded.locked,price_revision_id=excluded.price_revision_id,updated_at=now()`,
-		uuid.NewString(), modelID, *upstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
-		v.imageIn, v.cachedImageIn, v.imageOut, tiers, chosen.Source, chosen.Locked, chosen.PriceRevisionID)
-	return normalize(err)
+	ledgerID, err := ledgerForModel(ctx, tx, modelID)
+	if err != nil {
+		return err
+	}
+	return refreshBoundUpstreamSnapshot(ctx, tx, ledgerID, *upstreamID, chosen.PriceRevisionID, chosen.Billing, chosen.Locked)
 }
 
 // SourceMappingInput is the scope mapping a source fill publishes together with
@@ -145,6 +134,31 @@ on conflict (model_id,upstream_id) do update set
 type SourceMappingInput struct {
 	SourceID      string
 	SourceModelID string
+}
+
+// persistSourceMapping writes the scope mapping a source fill publishes with
+// its draft. The mapping is a real mutation even when the segments are
+// unchanged, so no-op and lock-only saves must persist it too.
+func persistSourceMapping(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, mapping *SourceMappingInput, a *Audit) error {
+	if mapping == nil {
+		return nil
+	}
+	var ledgerID string
+	if err := tx.QueryRow(ctx, `select ledger_id::text from model_price_ledger_bindings where model_id=$1 and released_at is null`, modelID).Scan(&ledgerID); err != nil {
+		return normalize(err)
+	}
+	if err := setSourceMappingTx(ctx, tx, ledgerID, upstreamID, mapping.SourceID, mapping.SourceModelID); err != nil {
+		return err
+	}
+	// One audit fact for the publish; a source fill is a draft action and never
+	// writes its own audit.
+	a.Payload = priceAuditPayload(map[string]any{
+		"model_id":        modelID,
+		"upstream_id":     upstreamID,
+		"source_id":       mapping.SourceID,
+		"source_model_id": mapping.SourceModelID,
+	})
+	return nil
 }
 
 // SavePriceTimeline replaces the editable part of a timeline. It refuses to
@@ -214,6 +228,9 @@ where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, ups
 		}
 		cur := mergeTimelineSegments(raw)
 		if sameTimelineInputs(segs, cur) {
+			if err := persistSourceMapping(ctx, tx, modelID, upstreamID, mapping, &a); err != nil {
+				return err
+			}
 			out, err = readTimeline(ctx, tx, modelID, upstreamID)
 			return err
 		}
@@ -224,6 +241,9 @@ where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, ups
 				}
 			}
 			if err := applyTimelineLockOnly(ctx, tx, modelID, upstreamID, raw, segs, now); err != nil {
+				return err
+			}
+			if err := persistSourceMapping(ctx, tx, modelID, upstreamID, mapping, &a); err != nil {
 				return err
 			}
 			out, err = readTimeline(ctx, tx, modelID, upstreamID)
@@ -371,22 +391,8 @@ where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, ups
 		if err := enqueueAutoRecalcFrom(ctx, tx, a.Actor, modelID, forceFrom, confirmHistory); err != nil {
 			return err
 		}
-		if mapping != nil {
-			var ledgerID string
-			if err := tx.QueryRow(ctx, `select ledger_id::text from model_price_ledger_bindings where model_id=$1 and released_at is null`, modelID).Scan(&ledgerID); err != nil {
-				return normalize(err)
-			}
-			if err := setSourceMappingTx(ctx, tx, ledgerID, upstreamID, mapping.SourceID, mapping.SourceModelID); err != nil {
-				return err
-			}
-			// One audit fact for the publish; a source fill is a draft action
-			// and never writes its own audit.
-			a.Payload = priceAuditPayload(map[string]any{
-				"model_id":        modelID,
-				"upstream_id":     upstreamID,
-				"source_id":       mapping.SourceID,
-				"source_model_id": mapping.SourceModelID,
-			})
+		if err := persistSourceMapping(ctx, tx, modelID, upstreamID, mapping, &a); err != nil {
+			return err
 		}
 		out, err = readTimeline(ctx, tx, modelID, upstreamID)
 		return err

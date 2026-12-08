@@ -298,6 +298,14 @@ alter table models
 
 alter table models add column pricing_version bigint not null default 1 check (pricing_version > 0);
 
+-- Restore the model-level counter the pre-ledger recalc worker compares with a
+-- job's captured target_version; leaving it at 1 would supersede every queued
+-- job after a rollback.
+update models m
+set pricing_version = l.pricing_version
+from price_ledgers l
+where l.id = m.price_ledger_id;
+
 alter table models drop column if exists price_ledger_id, drop column if exists price_ledger_bound_at;
 
 -- Down is exact only while each ledger still maps to one model and keeps its
@@ -309,7 +317,8 @@ alter table price_revisions add column model_id text;
 alter table price_timelines add column model_id text;
 
 update price_revisions r
-set model_id = l.name
+set model_id = l.name,
+    locked = case when r.upstream_id is null then l.locked else r.locked end
 from price_ledgers l
 where l.id = r.ledger_id;
 

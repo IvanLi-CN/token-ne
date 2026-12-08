@@ -325,7 +325,7 @@ from pg_constraint c where c.contype='f' and c.connamespace='public'::regnamespa
 	})
 
 	t.Run("billing revision completion", func(t *testing.T) {
-		// 00046 drops the fill trigger: a model bound to a ledger may keep the
+		// 00047 drops the fill trigger: a model bound to a ledger may keep the
 		// compatibility pointer null, which is the gap state, instead of forging a
 		// manual revision for a price it never had.
 		if _, e = s.Pool.Exec(ctx, `insert into models(model_id,price_ledger_id,price_ledger_bound_at)

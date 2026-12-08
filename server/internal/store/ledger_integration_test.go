@@ -35,6 +35,14 @@ func TestSharedLedgerServesEveryBoundModelIntegration(t *testing.T) {
 	if _, err := s.BindModelToLedger(ctx, second, ledgerID, audit); err != nil {
 		t.Fatalf("bind second model: %v", err)
 	}
+	var intervals, open int
+	if err := s.Pool.QueryRow(ctx, `select count(*), count(*) filter (where released_at is null)
+from model_price_ledger_bindings where model_id=$1`, second).Scan(&intervals, &open); err != nil {
+		t.Fatal(err)
+	}
+	if intervals != 2 || open != 1 {
+		t.Fatalf("bindings = %d rows, %d open, want 2 rows and exactly one open interval", intervals, open)
+	}
 
 	models, err := s.Models(ctx)
 	if err != nil {

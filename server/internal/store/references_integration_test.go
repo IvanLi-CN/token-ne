@@ -140,12 +140,17 @@ func TestModelCreateIgnoresRoutePatternsIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		// models.billing_revision_id references price_revisions, so the model has to
-		// go before the revision it was billed against; leaving the revision behind
-		// also leaks a row into every later run on a shared test database.
+		// models.billing_revision_id references price_revisions, so the models
+		// have to go before the revisions they were billed against; the ledger
+		// and binding rows have no FK to models and must be removed explicitly.
 		for _, step := range []string{
+			"delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id in ('" + target + "','" + alias + "'))",
+			"delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id in ('" + target + "','" + alias + "'))",
+			"delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "'))",
 			"delete from model_route_rules where id='" + routeID + "'",
 			"delete from models where model_id in ('" + target + "','" + alias + "')",
+			"delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "'))",
+			"with b as (delete from model_price_ledger_bindings where model_id in ('" + target + "','" + alias + "') returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)",
 		} {
 			_, _ = s.Pool.Exec(cleanupCtx, step)
 		}

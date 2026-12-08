@@ -195,7 +195,7 @@ func ensureSourceModel(ctx context.Context, tx pgx.Tx, sourceID string, entry pr
 		ImageIn: entry.ImageIn, CachedImageIn: entry.CachedImageIn, ImageOut: entry.ImageOut,
 		Tiers: catalogTiers(entry.Tiers),
 	}
-	if _, err := createModelRow(ctx, tx, Model{ID: target, Enabled: false, Kind: "chat"}, billing, "price_source", &sourceID, false, time.Now().UTC()); err != nil {
+	if _, err := createModelRow(ctx, tx, Model{ID: target, Enabled: false, Kind: "chat"}, billing, "price_source", &sourceID, false, nil, time.Now().UTC()); err != nil {
 		return out, err
 	}
 	// REQ-PLB-001: a catalog install maps the installed ledger's global scope to

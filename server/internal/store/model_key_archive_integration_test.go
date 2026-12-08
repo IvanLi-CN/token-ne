@@ -81,6 +81,7 @@ func TestModelArchiveRestorePurgeIntegration(t *testing.T) {
 			{"delete from model_route_rules where id=$1", []any{routeID}},
 			{"delete from model_prices where model_id=$1", []any{modelID}},
 			{"delete from upstream_models where model_id=$1", []any{modelID}},
+			{"delete from model_price_ledger_bindings where model_id=$1", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
 			{"delete from downstream_api_keys where id=$1", []any{keyID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
@@ -288,6 +289,7 @@ func TestModelRecreateRevivesArchivedRowIntegration(t *testing.T) {
 		defer done()
 		for _, statement := range []string{
 			"delete from audit_events where target_id='" + modelID + "'",
+			"delete from model_price_ledger_bindings where model_id='" + modelID + "'",
 			"delete from models where model_id='" + modelID + "'",
 		} {
 			if _, err := s.Pool.Exec(cleanup, statement); err != nil {

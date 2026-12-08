@@ -272,7 +272,7 @@ select distinct on (l.id)
           from model_price_ledger_bindings b
           join models mo on mo.model_id=b.model_id and mo.archived_at is null
          where b.ledger_id=l.id and b.released_at is null) as bound_models,
-       t.current_version,r.id::text,coalesce(r.created_at,l.updated_at),
+       t.current_version,r.id::text,coalesce(r.locked,false),coalesce(r.created_at,l.updated_at),
        r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,
        r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,
        r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,
@@ -304,7 +304,8 @@ order by l.id,m.source_model_id`
 		var boundModels int
 		var updated time.Time
 		var timelineVersion *int64
-		if err = rowsDB.Scan(&ledgerID, &sourceIDValue, &sourceModelID, &boundModels, &timelineVersion, &revision, &updated,
+		var revisionLocked bool
+		if err = rowsDB.Scan(&ledgerID, &sourceIDValue, &sourceModelID, &boundModels, &timelineVersion, &revision, &revisionLocked, &updated,
 			&input, &cached, &write, &audioIn, &audioOut, &reasoning, &output, &imageIn, &cachedImageIn, &imageOut, &tiers); err != nil {
 			return nil, normalize(err)
 		}
@@ -326,6 +327,12 @@ order by l.id,m.source_model_id`
 			continue
 		}
 		quoteID := uuid.NewString()
+		status := pricesource.StatusSafe
+		if revisionLocked {
+			// A revision-level lock still needs explicit confirmation; do not
+			// present it as a safe batch candidate.
+			status = pricesource.StatusConflict
+		}
 		quote := PriceQuote{
 			ID:                  quoteID,
 			LedgerID:            ledgerID,
@@ -333,8 +340,8 @@ order by l.id,m.source_model_id`
 			SourceID:            sourceIDValue,
 			SourceModelID:       &sourceModelID,
 			MatchMethod:         pricesource.MatchExplicit,
-			Status:              pricesource.StatusSafe,
-			Locked:              false,
+			Status:              status,
+			Locked:              revisionLocked,
 			BoundModelCount:     boundModels,
 			BasePriceRevisionID: revision,
 			BaseTimelineVersion: timelineVersion,

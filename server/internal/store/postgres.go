@@ -326,7 +326,7 @@ func (s *Store) SaveModel(ctx context.Context, m Model, create bool, a Audit) (M
 // snapshot instead of the one written by the save.
 func (s *Store) SaveModelWithLedger(ctx context.Context, m Model, create bool, ledgerID *string, a Audit) (Model, error) {
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
-		saved, err := saveModel(ctx, tx, m, create, a.Actor)
+		saved, err := saveModel(ctx, tx, m, create, a.Actor, ledgerID)
 		if err != nil {
 			return err
 		}
@@ -337,6 +337,11 @@ func (s *Store) SaveModelWithLedger(ctx context.Context, m Model, create bool, l
 		var previousLedger *string
 		if err := tx.QueryRow(ctx, `select price_ledger_id::text from models where model_id=$1`, m.ID).Scan(&previousLedger); err != nil {
 			return normalize(err)
+		}
+		// Echoing the current ledger is not a rebind: do not close and reopen the
+		// interval or write a binding audit for an unchanged value.
+		if previousLedger != nil && *previousLedger == *ledgerID {
+			return nil
 		}
 		if err := bindModelChecked(ctx, tx, m.ID, *ledgerID); err != nil {
 			return err

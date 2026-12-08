@@ -132,6 +132,9 @@ type CreateLedgerInput struct {
 func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput, a Audit) (Ledger, error) {
 	var out Ledger
 	err := s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, in.Name); err != nil {
+			return normalize(err)
+		}
 		var exists bool
 		if err := tx.QueryRow(ctx, `select exists(select 1 from price_ledgers where name=$1 and archived_at is null)`, in.Name).Scan(&exists); err != nil {
 			return normalize(err)
@@ -185,27 +188,37 @@ where b.model_id=$1 and b.released_at is null`, modelID).Scan(&locked)
 }
 
 func bindModel(ctx context.Context, tx pgx.Tx, modelID, ledgerID string) error {
+	// Serialize rebinds of one model before reading its newest interval, so a
+	// concurrent transaction cannot open a second interval behind this one.
+	if _, err := tx.Exec(ctx, `select 1 from models where model_id=$1 for update`, modelID); err != nil {
+		return normalize(err)
+	}
 	var latest time.Time
-	var latestReleased *time.Time
-	err := tx.QueryRow(ctx, `select effective_at, released_at from model_price_ledger_bindings
-where model_id=$1 order by effective_at desc limit 1`, modelID).Scan(&latest, &latestReleased)
+	err := tx.QueryRow(ctx, `select coalesce(released_at, effective_at) from model_price_ledger_bindings
+where model_id=$1 order by effective_at desc limit 1`, modelID).Scan(&latest)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// first binding for this model
 	case err != nil:
 		return normalize(err)
 	}
-	if _, err := tx.Exec(ctx, `update model_price_ledger_bindings set released_at=now() where model_id=$1 and released_at is null`, modelID); err != nil {
+	// clock_timestamp(), not now(): the instant must be strictly later than the
+	// newest committed interval even when this transaction started earlier.
+	var at time.Time
+	if err := tx.QueryRow(ctx, `select clock_timestamp()`).Scan(&at); err != nil {
 		return normalize(err)
 	}
-	if err := tx.QueryRow(ctx, `select now()`).Scan(&latest); err != nil {
+	if !latest.IsZero() && !at.After(latest) {
+		return ErrInvalidBindingEffective
+	}
+	if _, err := tx.Exec(ctx, `update model_price_ledger_bindings set released_at=$2 where model_id=$1 and released_at is null`, modelID, at); err != nil {
 		return normalize(err)
 	}
 	if _, err := tx.Exec(ctx, `insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) values($1,$2,$3,$4)`,
-		uuid.NewString(), modelID, ledgerID, latest); err != nil {
+		uuid.NewString(), modelID, ledgerID, at); err != nil {
 		return normalize(err)
 	}
-	if _, err := tx.Exec(ctx, `update models set price_ledger_id=$2, price_ledger_bound_at=$3 where model_id=$1`, modelID, ledgerID, latest); err != nil {
+	if _, err := tx.Exec(ctx, `update models set price_ledger_id=$2, price_ledger_bound_at=$3 where model_id=$1`, modelID, ledgerID, at); err != nil {
 		return normalize(err)
 	}
 	// The compatibility pointer is a snapshot of the bound ledger's global
@@ -396,6 +409,9 @@ func (s *Store) RenameLedger(ctx context.Context, id, name string, a Audit) erro
 		if archived != nil {
 			return ErrLedgerArchived
 		}
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, name); err != nil {
+			return normalize(err)
+		}
 		var taken bool
 		if err := tx.QueryRow(ctx, `select exists(select 1 from price_ledgers where name=$1 and archived_at is null and id<>$2)`, name, id).Scan(&taken); err != nil {
 			return normalize(err)
@@ -468,6 +484,9 @@ func (s *Store) RestoreLedger(ctx context.Context, id string, a Audit) error {
 		if archived == nil {
 			return nil
 		}
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1, 0))`, name); err != nil {
+			return normalize(err)
+		}
 		var taken bool
 		if err := tx.QueryRow(ctx, `select exists(select 1 from price_ledgers where name=$1 and archived_at is null and id<>$2)`, name, id).Scan(&taken); err != nil {
 			return normalize(err)
@@ -484,7 +503,14 @@ func (s *Store) RestoreLedger(ctx context.Context, id string, a Audit) error {
 // and every upstream override of the ledger.
 func (s *Store) SetLedgerLock(ctx context.Context, id string, locked bool, a Audit) error {
 	return s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `update price_ledgers set locked=$2, updated_at=now() where id=$1 and archived_at is null`, id, locked)
+		var archived *time.Time
+		if err := tx.QueryRow(ctx, `select archived_at from price_ledgers where id=$1 for update`, id).Scan(&archived); err != nil {
+			return normalize(err)
+		}
+		if archived != nil {
+			return ErrLedgerArchived
+		}
+		_, err := tx.Exec(ctx, `update price_ledgers set locked=$2, updated_at=now() where id=$1`, id, locked)
 		return normalize(err)
 	})
 }
@@ -493,6 +519,11 @@ func (s *Store) SetLedgerLock(ctx context.Context, id string, locked bool, a Aud
 // transaction instant; a client-supplied instant is rejected by the API layer.
 // bindModelChecked rejects an archived ledger and then opens the binding.
 func bindModelChecked(ctx context.Context, tx pgx.Tx, modelID, ledgerID string) error {
+	// Lock the model before the ledger: model saves already take the model row
+	// first, and the reverse order here would create an ABBA deadlock.
+	if _, err := tx.Exec(ctx, `select 1 from models where model_id=$1 for update`, modelID); err != nil {
+		return normalize(err)
+	}
 	var archived *time.Time
 	if err := tx.QueryRow(ctx, `select archived_at from price_ledgers where id=$1 for update`, ledgerID).Scan(&archived); err != nil {
 		return normalize(err)
