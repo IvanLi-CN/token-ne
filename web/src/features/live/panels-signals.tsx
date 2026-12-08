@@ -630,7 +630,9 @@ export function CoresSection() {
                   </div>
                   <div>
                     <dt>在途</dt>
-                    <dd>{displayNumber(instance.inflight)}</dd>
+                    <dd>
+                      {instance.state === "unknown" ? "未知" : displayNumber(instance.inflight)}
+                    </dd>
                   </div>
                   <div>
                     <dt>配置 revision</dt>

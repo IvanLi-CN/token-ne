@@ -224,7 +224,8 @@ export function FreshnessSection() {
                       <p className="live-mono truncate">{instance.instance_id}</p>
                       <p className="muted text-xs">
                         {instance.state ?? "状态未知"} · 权重 {displayNumber(instance.weight)} ·
-                        在途 {displayNumber(instance.inflight)}
+                        在途{" "}
+                        {instance.state === "unknown" ? "未知" : displayNumber(instance.inflight)}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs">
