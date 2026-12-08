@@ -668,6 +668,87 @@ describe("live page", () => {
     expect(screen.queryByText(/^0 · /)).toBeNull();
   });
 
+  it("shows unknown inflight for cores the hub cannot poll", async () => {
+    const payloads = basePayloads();
+    const system = payloads["live.system"] as Record<string, unknown> & {
+      instances: Array<Record<string, unknown>>;
+    };
+    system.instances = [
+      {
+        instance_id: "core-running",
+        state: "running",
+        weight: 100,
+        inflight: 3,
+        live_supported: true,
+        config_revision: 12,
+        heartbeat_age_ms: 1_000,
+        spool_attached: true,
+      },
+      {
+        instance_id: "core-old",
+        state: "running",
+        weight: 100,
+        inflight: 0,
+        live_supported: false,
+        config_revision: 11,
+        heartbeat_age_ms: 1_000,
+        spool_attached: true,
+      },
+      {
+        instance_id: "core-draining",
+        state: "draining",
+        weight: 0,
+        inflight: 0,
+        live_supported: true,
+        config_revision: 13,
+        heartbeat_age_ms: 1_000,
+        spool_attached: true,
+      },
+      {
+        instance_id: "core-unknown",
+        state: "unknown",
+        weight: 100,
+        inflight: 0,
+        live_supported: true,
+        config_revision: 14,
+        heartbeat_age_ms: 9_000,
+        spool_attached: true,
+      },
+    ];
+    renderLivePage(mockTransport(payloads));
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "运行态" }));
+
+    const freshness = (await screen.findByRole("heading", { name: "数据新鲜度" })).closest(
+      "section",
+    );
+    expect(freshness).not.toBeNull();
+    const freshnessView = within(freshness as HTMLElement);
+    for (const id of ["core-old", "core-draining", "core-unknown"]) {
+      const row = freshnessView.getByText(id).nextElementSibling;
+      expect(row?.textContent).toContain("在途 未知");
+    }
+    expect(freshnessView.getByText("core-running").nextElementSibling?.textContent).toContain(
+      "在途 3",
+    );
+
+    const cores = (await screen.findByRole("heading", { name: "核心状态" })).closest("section");
+    expect(cores).not.toBeNull();
+    const coresView = within(cores as HTMLElement);
+    for (const id of ["core-old", "core-draining", "core-unknown"]) {
+      const card = coresView.getByText(id).closest("article");
+      expect(card).not.toBeNull();
+      expect(within(card as HTMLElement).getByText("在途").parentElement?.textContent).toContain(
+        "未知",
+      );
+    }
+    const runningCard = coresView.getByText("core-running").closest("article");
+    expect(runningCard).not.toBeNull();
+    expect(
+      within(runningCard as HTMLElement).getByText("在途").parentElement?.textContent,
+    ).toContain("3");
+  });
+
   it("opens a metadata-only record drawer", async () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);

@@ -6,7 +6,7 @@
 
 - Implementation: 实时页、亲和可见性、会话/上游详情页与 scoped 记录均已实现；剩余项见 Remaining Gaps
 - Lifecycle: active
-- Catalog note: `/live`、单一认证 SSE、core 活跃快照、500ms 轮询、250ms/1s/5s 合并窗口、`prompt_cache_key` 元数据与 demo 场景均已落地；REQ-LIVE-013 已返回亲和字段，亲和候选排序与当前绑定重算仍待实现；5 分钟工作集亲和快照、每模型 chip/tooltip、上游亲和计数、会话/上游可深链详情页、scoped 调用记录与 `live.upstream-detail` 已落地；响应头级 `Referrer-Policy` 与原始 key 的日志/审计脱敏仍待补。 评审回合已补齐：实时页筛选/排序进 URL、实时记录表与模型性能表窗口化、上游卡片网格窗口化（会话列表加行语义）、两 topic 的 `captured_at` 对账、卡片不再用 `role=link` 包裹按钮、上游亲和 tooltip 可键盘聚焦、上游详情返回上游网格、上游详情长文本单元格单行截断、任意 `prompt_cache_key` 形态可深链；仍未实现：路由决策/出站代理/实例列表的窗口化、响应头级 `Referrer-Policy`、记录详情抽屉的 URL 化。
+- Catalog note: `/live`、单一认证 SSE、core 活跃快照、500ms 轮询、250ms/1s/2s 合并窗口、`prompt_cache_key` 元数据与 demo 场景均已落地；REQ-LIVE-013 已返回亲和字段，亲和候选排序与当前绑定重算仍待实现；5 分钟工作集亲和快照、每模型 chip/tooltip、上游亲和计数、会话/上游可深链详情页、scoped 调用记录与 `live.upstream-detail` 已落地；响应头级 `Referrer-Policy` 与原始 key 的日志/审计脱敏仍待补。 评审回合已补齐：实时页筛选/排序进 URL、实时记录表与模型性能表窗口化、上游卡片网格窗口化（会话列表加行语义）、两 topic 的 `captured_at` 对账、卡片不再用 `role=link` 包裹按钮、上游亲和 tooltip 可键盘聚焦、上游详情返回上游网格、上游详情长文本单元格单行截断、任意 `prompt_cache_key` 形态可深链；仍未实现：路由决策/出站代理/实例列表的窗口化、响应头级 `Referrer-Policy`、记录详情抽屉的 URL 化。
 
 ## Implementation Coverage
 
@@ -28,12 +28,12 @@
 | REQ-LIVE-014 | 已实现 | 控制面内存保留最近一次 `/api/egress-proxies/{id}/test` 结果；退化或未就绪出站代理返回 `affected_upstreams`，Web 列出受影响上游并显示最近测试。进程重启后测试结果回到未知，不做持久化。 |
 | REQ-LIVE-015 | 已实现 | 新鲜度条含最后事件、摄入延迟、spool、实例心跳/revision/在途、SSE 状态、跳过帧、活跃溢出，并链接 Cores 与请求页；缺失显示未知。 |
 | REQ-LIVE-016 | 已实现 | 每区域独立 loading/empty/error/retry；topic 不可用只影响该区域；401 显示会话失效并停止自动重连。 |
-| REQ-LIVE-017 | 已实现 | 合并窗口为 active 250ms、timeseries 1s、终态总量 5s；轮询仍为 500ms，刷新独立于轮询；单帧 256KB、16 topic、32 连接、丢弃计数与列表硬上限均实现。`refreshInterval` 有契约测试。 |
+| REQ-LIVE-017 | 已实现 | 合并窗口为 active 250ms、timeseries 1s、终态总量 2s；轮询仍为 500ms，刷新独立于轮询；单帧 256KB、16 topic、32 连接、丢弃计数与列表硬上限均实现。`refreshInterval` 有契约测试。 |
 | REQ-LIVE-018 | 已实现 | 键盘可达、可见焦点、`aria-live` 播报、图表文字替代、`prefers-reduced-motion` 处理；状态同时使用文字与形状。 |
 | REQ-LIVE-019 | 已实现 | `/api/events` 复用管理员会话中间件并拒绝跨源；401 停止重连；事件与 demo 数据不含正文、请求头或凭据。 |
 | REQ-LIVE-020 | 已实现 | demo `/live` 场景与八个预设；mock 在首次渲染前安装、未知 topic fail-closed；`live.test.ts` 覆盖场景、快照、不可用与空序列；视觉证据覆盖默认活跃页、路由候选/泳道与代理退化预设。 |
 | REQ-LIVE-021 | 已实现 | 实时状态只在控制面内存；本主题不新增自己的持久化字段（既有 `usage_events.prompt_cache_key` 除外），无实时表；重启从 core 快照与已落库终态重建。亲和字段已接入读模型，REQ-LIVE-013 的排序与当前绑定重算为部分实现。 |
-| REQ-LIVE-022 | 已实现 | 多实例按 `request_id` 去重、保留 `instance_id`；不可达实例显示 unknown 与心跳年龄且不计活跃；在途/排队/并行会话分别计数。 |
+| REQ-LIVE-022 | 已实现 | 多实例按 `request_id` 去重、保留 `instance_id`；不可达实例显示 unknown 与心跳年龄且不计活跃；在途/排队/并行会话分别计数。在途包含活跃快照溢出，未知记录不计入实例在途。 |
 | REQ-LIVE-023 | 已实现 | core `/internal/v1/meta` 声明 `live_snapshot`；控制面仅向声明能力的实例请求 `/internal/v1/live`，旧 core 继续服务与上报。 |
 | REQ-LIVE-024 | 已实现 | SSE、快照、详情抽屉、`usage_events`、spool 与请求详情均只含元数据；测试断言无正文。 |
 | REQ-LIVE-025 | 已实现 | `live.upstreams` 用完整 `usage_events` 聚合 5m/1h 请求、成功、失败与最后错误；卡片显示启用状态、代理运行态、绑定模型数、最近测试（控制面内存）与同一 tick 快照的亲和对话数、模型列表与每模型有效目标/计入会话数（`affinity_targets`）；快照不可用时这些字段为 `null`，卡片显示未知而不是 0；点击卡片打开 `/live/upstreams/:id`。 |
@@ -60,7 +60,7 @@
 
 ## Coverage / rollout summary
 
-- 控制面每 500ms 轮询可达且声明能力的 core，按 `request_id` 合并；topic 刷新按 250ms/1s/5s 独立合并。
+- 控制面每 500ms 轮询可达且声明能力的 core，按 `request_id` 合并；topic 刷新按 250ms/1s/2s 独立合并。
 - 实时页把事件与快照错误限制在各自区域；404/401/不可用不会清空已可用区域。
 - 演示站为独立构建产物 `web/dist-demo`，不进入 API 镜像。
 

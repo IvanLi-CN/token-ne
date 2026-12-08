@@ -414,6 +414,15 @@ type SystemPayload struct {
 	ActiveOverflow int              `json:"active_overflow"`
 }
 
+// reportedState prefers the hub poll's view (which marks an unreachable
+// eligible instance unknown) over the last persisted instance row.
+func reportedState(i store.LiveInstance, reported map[string]ActiveInstance) string {
+	if instance, ok := reported[i.ID]; ok && instance.State != "" {
+		return instance.State
+	}
+	return i.State
+}
+
 func (h *Hub) buildSystem(ctx context.Context, active ActivePayload) (any, error) {
 	now := h.now()
 	instances, err := h.q.LiveInstances(ctx)
@@ -424,9 +433,20 @@ func (h *Hub) buildSystem(ctx context.Context, active ActivePayload) (any, error
 	if err != nil {
 		return nil, err
 	}
-	inflight := map[string]int{}
-	for _, r := range active.Records {
-		inflight[r.InstanceID]++
+	inflight := make(map[string]int, len(active.Instances))
+	reported := make(map[string]ActiveInstance, len(active.Instances))
+	for _, instance := range active.Instances {
+		reported[instance.InstanceID] = instance
+		inflight[instance.InstanceID] = instance.Inflight
+	}
+	if len(active.Instances) == 0 {
+		// Before the first poll the hub has no per-instance counts; derive
+		// them from the records, excluding the unknown grace window.
+		for _, r := range active.Records {
+			if !r.Unknown {
+				inflight[r.InstanceID]++
+			}
+		}
 	}
 	out := SystemPayload{
 		LastEventAt: freshness.LastEventAt, IngestLagMS: freshness.IngestLagMS,
@@ -458,7 +478,7 @@ func (h *Hub) buildSystem(ctx context.Context, active ActivePayload) (any, error
 			}
 		}
 		out.Instances = append(out.Instances, SystemInstance{
-			InstanceID: i.ID, State: i.State, Weight: i.Weight, HeartbeatAgeMS: heartbeatAge(i.HeartbeatAt, now),
+			InstanceID: i.ID, State: reportedState(i, reported), Weight: i.Weight, HeartbeatAgeMS: heartbeatAge(i.HeartbeatAt, now),
 			ConfigRevision: i.Revision, Inflight: inflight[i.ID], LiveSupported: i.LiveSupported,
 			SpoolAttached: i.SpoolAttached,
 		})

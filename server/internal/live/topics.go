@@ -309,6 +309,11 @@ func decodeParams(raw json.RawMessage, dst any) error {
 	return nil
 }
 
+// terminalRefresh is the merge window for topics backed by persisted terminal
+// state. The core usage sender wakes at most every two seconds when idle, so a
+// shorter window would mostly rebuild the same rows.
+const terminalRefresh = 2 * time.Second
+
 func refreshInterval(name string) time.Duration {
 	switch name {
 	case "live.active":
@@ -316,11 +321,11 @@ func refreshInterval(name string) time.Duration {
 	case "live.timeseries":
 		return time.Second
 	default:
-		// Terminal totals are merged on the five-second window: summary,
+		// Terminal totals are merged on the two-second window: summary,
 		// records, conversations, models, errors, routing, egress, upstreams,
 		// the upstream detail page and the system strip all read persisted or
 		// polled terminal state.
-		return 5 * time.Second
+		return terminalRefresh
 	}
 }
 

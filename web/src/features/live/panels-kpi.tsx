@@ -190,16 +190,19 @@ export function KpiSection({
                 label="在途"
                 value={<AdaptiveValue value={payload.active?.inflight} />}
                 comparison={comparisons.inflight}
+                hint="含活跃快照溢出"
               />
               <Readout
                 label="排队"
                 value={<AdaptiveValue value={payload.active?.queued} />}
                 comparison={comparisons.queued}
+                hint="尚未发出首次上游尝试的请求"
               />
               <Readout
                 label="并行会话"
                 value={<AdaptiveValue value={payload.active?.parallel_conversations} />}
                 comparison={comparisons.parallel_conversations}
+                hint="有在途请求的实时会话数"
               />
               <Readout
                 label="平均 TTFT"

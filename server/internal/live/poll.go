@@ -11,8 +11,7 @@ import (
 )
 
 // ActiveInstance is one core as the live view reports it. Inflight is the
-// number of deduplicated records attributed to the instance, not a second
-// counter from the core.
+// instance's deduplicated non-unknown records plus the core-reported overflow.
 type ActiveInstance struct {
 	InstanceID     string `json:"instance_id"`
 	State          string `json:"state"`
@@ -26,10 +25,13 @@ type ActiveInstance struct {
 // ActivePayload is the merged in-flight view. Records are deduplicated by
 // request_id across instances and bounded by the hub's active cap.
 type ActivePayload struct {
-	CapturedAt time.Time            `json:"captured_at"`
-	Overflow   int                  `json:"overflow"`
-	Instances  []ActiveInstance     `json:"instances"`
-	Records    []cores.ActiveRecord `json:"records"`
+	CapturedAt time.Time `json:"captured_at"`
+	// Overflow counts active records the bounded snapshot omitted: core-reported
+	// displacement plus hub truncation of non-unknown records. Unknown grace
+	// records are not active and are not counted.
+	Overflow  int                  `json:"overflow"`
+	Instances []ActiveInstance     `json:"instances"`
+	Records   []cores.ActiveRecord `json:"records"`
 }
 
 type missingRecord struct {
@@ -104,6 +106,7 @@ func (h *Hub) applyPoll(results []pollResult, now time.Time) {
 	responded := map[string]bool{}
 	merged := map[string]cores.ActiveRecord{}
 	overflow := 0
+	overflowByInstance := map[string]int{}
 
 	for _, r := range results {
 		if r.ok {
@@ -121,6 +124,7 @@ func (h *Hub) applyPoll(results []pollResult, now time.Time) {
 			current[r.inst.ID] = seen
 			responded[r.inst.ID] = true
 			overflow += r.active.Overflow
+			overflowByInstance[r.inst.ID] += r.active.Overflow
 		}
 		state := r.inst.State
 		if !r.ok && eligible(r.inst) {
@@ -178,18 +182,25 @@ func (h *Hub) applyPoll(results []pollResult, now time.Time) {
 		return records[i].StartedAt.After(records[j].StartedAt)
 	})
 	if len(records) > h.opts.MaxActive {
-		overflow += len(records) - h.opts.MaxActive
+		// Unknown grace records are not active; dropping one must not inflate
+		// the in-flight KPI through overflow.
+		for _, record := range records[h.opts.MaxActive:] {
+			if !record.Unknown {
+				overflow++
+			}
+		}
 		records = records[:h.opts.MaxActive]
 	}
 
 	perInstance := map[string]int{}
-	for _, record := range records {
+	for _, record := range merged {
 		if !record.Unknown {
 			perInstance[record.InstanceID]++
 		}
 	}
 	for i := range payload.Instances {
-		payload.Instances[i].Inflight = perInstance[payload.Instances[i].InstanceID]
+		id := payload.Instances[i].InstanceID
+		payload.Instances[i].Inflight = perInstance[id] + overflowByInstance[id]
 	}
 	sortInstances(payload.Instances)
 	payload.Records = records
