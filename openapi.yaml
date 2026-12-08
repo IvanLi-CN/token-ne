@@ -8249,7 +8249,7 @@ components:
               type: [string, "null"]
     CostParts:
       type: object
-      description: 一次请求的费用按计费 Token 分量拆分；各分项的 usd 之和等于 cost_usd。仅当该行带可用价格事实时出现，导入历史与缺价行会省略该字段。
+      description: 一次请求的费用按计费 Token 分量拆分。每个分项的 usd 各自按微美元四舍五入，而 cost_usd 是精确和的一次舍入，因此分项与总额最多相差几个微美元。仅当该行带可用价格事实时出现，导入历史与缺价行会省略该字段。
       properties:
         input_text:
           $ref: "#/components/schemas/CostPart"
@@ -8280,7 +8280,7 @@ components:
           description: 该分量的 Token 数；零 Token 分量的 usd 为 0。
         usd:
           type: [string, "null"]
-          description: 该分量的费用，十进制美元保留 6 位小数；该分量有 Token 但无适用费率时为 null，此时总和不可知。
+          description: 该分量的费用，十进制美元保留 6 位小数。分项出现时该值必有：服务端遇到无法计价的分项就整体省略 cost_parts，因此不会返回 null。
     AuditEvent:
       type: object
       required: [id, actor, action, target_type, created_at]

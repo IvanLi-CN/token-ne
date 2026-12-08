@@ -116,7 +116,10 @@ it("reports the compression each hop saved, and 未记录 when a leg is absent",
   // 未记录 rather than a dash that would read as zero.
   expect(screen.getByText("网关压缩 未记录")).toBeTruthy();
   // The size cell of the missing leg says 未记录 rather than a dash or a zero.
-  expect(screen.getAllByText("未记录").length).toBe(1);
+  // Scoped to the transfer card: other sections may say 未记录 for their own
+  // reasons, and this asserts the leg's size cell specifically.
+  const transfer = document.querySelector(".request-detail-transfer-section") as HTMLElement;
+  expect(within(transfer).getAllByText("未记录").length).toBe(1);
 });
 
 it("renders a transport leg with no recorded facts as 未记录", async () => {
@@ -175,21 +178,48 @@ it("renders the failure chain with an upstream segment that has data", async () 
   expect(within(chain).getByText("upstream_rate_limited")).toBeTruthy();
 });
 
-// A transport failure never received an upstream response, so the synthesized
-// 503 must not be presented as the upstream status.
-it("shows 未记录 for upstream status when no upstream response arrived", async () => {
+// Every class that never received an upstream response must say so: the
+// synthesized downstream status is not the upstream one.
+it.each([
+  "connect_error",
+  "dns_error",
+  "tls_error",
+  "first_byte_timeout",
+  "idle_timeout",
+  "local_validation_error",
+  "aborted",
+])("shows 未记录 for %s, which never received an upstream response", async (errorClass) => {
   mount({
     ...detail,
     outcome: "upstream_error",
     http_status: 503,
-    error_class: "connect_error",
-    error_code: "connect_error",
-    error_message: "upstream connection failed",
+    error_class: errorClass,
+    error_code: errorClass,
+    error_message: "upstream unavailable",
   });
   const chain = await screen.findByLabelText("失败因果链");
   const upstream = chain.querySelector('[data-chain="upstream"]');
   expect(upstream?.textContent).toContain("未记录");
   expect(upstream?.textContent).not.toContain("503");
+});
+
+// The opposite direction: a 401 mapped to a fixed 502 still shows the real
+// upstream status, not the one the client received.
+it("shows the upstream status a rewrite hid, not the rewritten one", async () => {
+  mount({
+    ...detail,
+    outcome: "upstream_error",
+    http_status: 502,
+    status_rewritten_from: 401,
+    error_class: "upstream_http_error",
+    error_code: "upstream_auth_failed",
+    upstream_error_code: "invalid_api_key",
+    rewritten_code: null,
+  });
+  const chain = await screen.findByLabelText("失败因果链");
+  const upstream = chain.querySelector('[data-chain="upstream"]');
+  expect(upstream?.textContent).toContain("401");
+  expect(upstream?.textContent).not.toContain("502");
 });
 
 // The strip is the first section, so a reader sees the verdict before the
@@ -273,6 +303,25 @@ it("shows the cost split with each component's share of the bill", async () => {
   expect(text).toContain("4.4%");
   // A zero-token component is not rendered at all.
   expect(text).not.toContain("音频输入");
+});
+
+// REQ-RD-010: a group whose every value is absent says so once, instead of
+// printing one dash per field.
+it("collapses a group with no affinity facts into one line", async () => {
+  mount(detail);
+  await screen.findByText("上游与会话亲和");
+  expect(screen.getByText("会话亲和")).toBeTruthy();
+  expect(screen.queryByText("亲和来源")).toBeNull();
+  expect(screen.queryByText("Generation")).toBeNull();
+});
+
+it("shows the affinity facts when the request carried them", async () => {
+  mount({ ...detail, affinity_source: "exact", affinity_epoch: 0, affinity_generation: 5 });
+  await screen.findByText("上游与会话亲和");
+  expect(screen.getByText("亲和来源")).toBeTruthy();
+  expect(screen.getByText("exact")).toBeTruthy();
+  expect(screen.getByText("Generation")).toBeTruthy();
+  expect(screen.queryByText("会话亲和")).toBeNull();
 });
 
 it("shows the requested reasoning effort only when present", async () => {
