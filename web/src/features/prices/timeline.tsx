@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure } from "../../components/field-errors";
@@ -669,18 +670,17 @@ export function PriceTimelineDrawer({
                     <div className="relative">
                       {/* The divider folds into an arrow that points back at the
                           selected segment this editor writes into. */}
-                      <svg
+                      <span
                         aria-hidden="true"
-                        viewBox="0 0 12 16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.25"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="pointer-events-none absolute -left-[28px] top-3 hidden h-4 w-3 bg-[var(--card-bg)] text-[var(--border)] lg:block"
+                        className="pointer-events-none absolute -left-6 top-2.5 hidden -translate-x-1/2 lg:block"
                       >
-                        <path d="M10 1 L3 8 L10 15" />
-                      </svg>
+                        <span className="absolute top-1/2 left-1/2 h-[9px] w-[6px] -translate-x-1/2 -translate-y-1/2 bg-[var(--card-bg)]" />
+                        <ChevronLeft
+                          size={14}
+                          strokeWidth={1.5}
+                          className="relative text-[var(--border)]"
+                        />
+                      </span>
                       <SourceFillControl
                         ledgerId={ledgerId}
                         modelId={modelId}
