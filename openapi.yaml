@@ -7387,7 +7387,7 @@ components:
           type: string
     Upstream:
       type: object
-      required: [id, name, kind, base_url, auth_style, enabled, capabilities_revision, models, source, created_at, updated_at]
+      required: [id, name, kind, base_url, auth_style, enabled, tier, capabilities_revision, models, source, created_at, updated_at]
       properties:
         id:
           type: string
@@ -7409,6 +7409,10 @@ components:
           type: [string, "null"]
         enabled:
           type: boolean
+        tier:
+          type: string
+          enum: [primary, standard, last_resort, blocked, disabled]
+          description: 手工路由档位。`enabled` 是管理/目录同步标志：`blocked` 仍为 true 但不参与路由，`disabled` 为 false；核心快照的 `enabled` 按可路由档位派生。
         connect_timeout_ms:
           type: integer
           minimum: 100
@@ -7494,7 +7498,7 @@ components:
           description: 归档/恢复/永久删除的原因；写入审计。
     UpstreamInput:
       type: object
-      required: [name, kind, base_url, auth_style, enabled, models]
+      required: [name, kind, base_url, auth_style, models]
       properties:
         name:
           type: string
@@ -7515,6 +7519,10 @@ components:
           description: 创建时必填；更新时为空表示保留原 Key
         enabled:
           type: boolean
+        tier:
+          type: string
+          enum: [primary, standard, last_resort, blocked, disabled]
+          description: 手工路由档位；`tier` 与 `enabled` 至少给出一个。省略 `tier` 时按 `enabled` 兼容映射（true→standard，false→disabled）。
         connect_timeout_ms:
           type: integer
           minimum: 100

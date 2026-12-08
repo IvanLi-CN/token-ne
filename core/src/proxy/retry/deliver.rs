@@ -1,8 +1,8 @@
 //! Failure settlement and response commit.
 
 use super::{
-    mark_affinity_retry, parse_content_encoding, read_upstream_error, retry_at, setup::Session,
-    terminal_failure, uncharged_failure,
+    mark_affinity_retry, parse_content_encoding, read_upstream_error, retry_after, retry_at,
+    setup::Session, terminal_failure, uncharged_failure,
 };
 use crate::{
     config::ErrorClass,
@@ -34,6 +34,21 @@ pub(super) enum Delivery {
 }
 
 impl<'a> Session<'a> {
+    fn note_rate_limit(
+        &self,
+        status: Option<u16>,
+        hint: Option<&HeaderValue>,
+        observation: &Observation,
+    ) {
+        if status != Some(429) {
+            return;
+        }
+        if let Some(upstream) = observation.facts.upstream_id.as_deref() {
+            self.ratelimit
+                .mark_429(upstream, &self.model.model_id, hint.and_then(retry_after));
+        }
+    }
+
     /// 重试条件成立时标记亲和性并返回应等待到的时刻。
     fn retry_schedule(
         &mut self,
@@ -48,7 +63,7 @@ impl<'a> Session<'a> {
         } else {
             failure.retry
         };
-        if !retryable || self.candidates.peek().is_none() {
+        if !retryable {
             return None;
         }
         let at = retry_at(
@@ -57,7 +72,16 @@ impl<'a> Session<'a> {
             retry_after,
             self.deadline,
         )?;
-        mark_affinity_retry(observation, status);
+        if !self.cursor.plan_retry(failure) {
+            return None;
+        }
+        let switched = self
+            .cursor
+            .pending_upstream()
+            .is_some_and(|next| observation.facts.upstream_id.as_deref() != Some(next));
+        if switched {
+            mark_affinity_retry(observation, status);
+        }
         Some(at)
     }
 
@@ -72,6 +96,11 @@ impl<'a> Session<'a> {
             .as_ref()
             .and_then(|response| response.headers.get(header::RETRY_AFTER))
             .cloned();
+        self.note_rate_limit(
+            status.map(|status| status.as_u16()),
+            retry_after.as_ref(),
+            observation,
+        );
         let schedule = self.retry_schedule(
             failure,
             retry_after.as_ref(),
@@ -131,6 +160,7 @@ impl<'a> Session<'a> {
     ) -> Delivery {
         let status = received.status;
         let retry_after = received.headers.get(header::RETRY_AFTER).cloned();
+        self.note_rate_limit(Some(status.as_u16()), retry_after.as_ref(), observation);
         let normalize = status.is_client_error();
         let kind = match conversion {
             Some(Direction::ResponsesToChat) => Kind::Chat,
@@ -154,6 +184,11 @@ impl<'a> Session<'a> {
         .await
         {
             Gate::Ready(ready) => {
+                if status.is_success()
+                    && let Some(upstream) = observation.facts.upstream_id.as_deref()
+                {
+                    self.ratelimit.clear(upstream, &self.model.model_id);
+                }
                 observation.facts.status = Some(status.as_u16());
                 observation.live_update(|record| record.phase = Phase::Responding);
                 Delivery::Ready(ready)

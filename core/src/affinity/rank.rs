@@ -1,4 +1,5 @@
 use super::model::{Resolution, Selection, Source};
+use crate::config::UpstreamTier;
 use crate::proxy::routing::Candidate;
 use axum::http::HeaderMap;
 use serde_json::Value;
@@ -33,9 +34,81 @@ pub(super) fn rank_key(
     key
 }
 
-/// Exact bindings win, then a manual fallback. Without a binding every
-/// candidate is ranked by the contract hash; a manual target is a hard
-/// constraint and must not fail over.
+fn recent_index(recent: &[String], candidate: &Candidate<'_>) -> usize {
+    recent
+        .iter()
+        .position(|id| id == &candidate.upstream.id)
+        .unwrap_or(usize::MAX)
+}
+
+/// Higher tiers first, then last_resort. Within each group the conversation's
+/// recent successes win, then the tier, then the deterministic affinity hash.
+/// `blocked` and `disabled` never reach this function because they are not
+/// candidates.
+fn order(
+    candidates: &mut [Candidate<'_>],
+    resolution: &Resolution,
+    downstream_key_id: &str,
+    prompt_cache_key: &str,
+    resolved_model_id: &str,
+) {
+    candidates.sort_by(|a, b| {
+        let a_resort = a.upstream.tier() == UpstreamTier::LastResort;
+        let b_resort = b.upstream.tier() == UpstreamTier::LastResort;
+        a_resort
+            .cmp(&b_resort)
+            .then_with(|| {
+                recent_index(&resolution.recent_upstreams, a)
+                    .cmp(&recent_index(&resolution.recent_upstreams, b))
+            })
+            .then_with(|| a.upstream.tier().rank().cmp(&b.upstream.tier().rank()))
+            .then_with(|| {
+                rank_key(
+                    downstream_key_id,
+                    prompt_cache_key,
+                    resolved_model_id,
+                    &a.upstream.id,
+                )
+                .cmp(&rank_key(
+                    downstream_key_id,
+                    prompt_cache_key,
+                    resolved_model_id,
+                    &b.upstream.id,
+                ))
+            })
+            .then_with(|| a.upstream.id.cmp(&b.upstream.id))
+    });
+}
+
+fn has_higher_tier(candidates: &[Candidate<'_>]) -> bool {
+    candidates
+        .iter()
+        .any(|candidate| candidate.upstream.tier() != UpstreamTier::LastResort)
+}
+
+fn selection(
+    resolution: &Resolution,
+    source: Source,
+    exact_generation: Option<u64>,
+    target_upstream_id: Option<String>,
+    hard: bool,
+    blocked: bool,
+) -> Selection {
+    Selection {
+        epoch: resolution.epoch,
+        source,
+        exact_generation,
+        target_upstream_id,
+        hard,
+        blocked,
+    }
+}
+
+/// Exact bindings win, then a manual fallback. A last_resort exact binding is
+/// deferred while any primary/standard candidate exists; the deferral is
+/// reported as fault failover so a success can rebind through the existing
+/// observation path. Without a binding every candidate is ranked by tier, the
+/// conversation's recent successes and the contract hash.
 pub fn rank(
     candidates: &mut Vec<Candidate<'_>>,
     resolution: &Resolution,
@@ -48,43 +121,49 @@ pub fn rank(
             .iter()
             .position(|candidate| candidate.upstream.id == binding.upstream_id)
     {
-        let candidate = candidates.remove(index);
-        candidates.insert(0, candidate);
         let manual = binding.source == "manual_seed";
-        candidates.sort_by(|a, b| {
-            rank_key(
+        let last_resort = candidates[index].upstream.tier() == UpstreamTier::LastResort;
+        if !manual && last_resort && has_higher_tier(candidates) {
+            // A last-resort binding must not hold traffic while a primary or
+            // standard candidate is available. Keep the generation token so a
+            // complete success can replace the old binding.
+            order(
+                candidates,
+                resolution,
                 downstream_key_id,
                 prompt_cache_key,
                 resolved_model_id,
-                &a.upstream.id,
-            )
-            .cmp(&rank_key(
-                downstream_key_id,
-                prompt_cache_key,
-                resolved_model_id,
-                &b.upstream.id,
-            ))
-            .then_with(|| a.upstream.id.cmp(&b.upstream.id))
-        });
-        if let Some(index) = candidates
-            .iter()
-            .position(|candidate| candidate.upstream.id == binding.upstream_id)
-        {
-            let candidate = candidates.remove(index);
-            candidates.insert(0, candidate);
+            );
+            return selection(
+                resolution,
+                Source::FaultFailover,
+                Some(binding.generation),
+                None,
+                false,
+                false,
+            );
         }
-        return Selection {
-            epoch: resolution.epoch,
-            source: if manual {
+        let candidate = candidates.remove(index);
+        order(
+            candidates,
+            resolution,
+            downstream_key_id,
+            prompt_cache_key,
+            resolved_model_id,
+        );
+        candidates.insert(0, candidate);
+        return selection(
+            resolution,
+            if manual {
                 Source::Manual
             } else {
                 Source::Exact
             },
-            exact_generation: Some(binding.generation),
-            target_upstream_id: Some(binding.upstream_id.clone()),
-            hard: manual,
-            blocked: false,
-        };
+            Some(binding.generation),
+            Some(binding.upstream_id.clone()),
+            manual,
+            false,
+        );
     }
     if let Some(binding) = &resolution.exact
         && binding.source != "manual_seed"
@@ -92,41 +171,33 @@ pub fn rank(
         // The automatic exact target is not routable. This is fault failover,
         // not a fallback recovery: rank the remaining candidates fresh and
         // replace the exact bucket only after a complete success.
-        candidates.sort_by(|a, b| {
-            rank_key(
-                downstream_key_id,
-                prompt_cache_key,
-                resolved_model_id,
-                &a.upstream.id,
-            )
-            .cmp(&rank_key(
-                downstream_key_id,
-                prompt_cache_key,
-                resolved_model_id,
-                &b.upstream.id,
-            ))
-            .then_with(|| a.upstream.id.cmp(&b.upstream.id))
-        });
-        return Selection {
-            epoch: resolution.epoch,
-            source: Source::FaultFailover,
-            exact_generation: Some(binding.generation),
-            target_upstream_id: None,
-            hard: false,
-            blocked: false,
-        };
+        order(
+            candidates,
+            resolution,
+            downstream_key_id,
+            prompt_cache_key,
+            resolved_model_id,
+        );
+        return selection(
+            resolution,
+            Source::FaultFailover,
+            Some(binding.generation),
+            None,
+            false,
+            false,
+        );
     }
     if let Some(binding) = &resolution.exact
         && binding.source == "manual_seed"
     {
-        return Selection {
-            epoch: resolution.epoch,
-            source: Source::Manual,
-            exact_generation: Some(binding.generation),
-            target_upstream_id: Some(binding.upstream_id.clone()),
-            hard: true,
-            blocked: true,
-        };
+        return selection(
+            resolution,
+            Source::Manual,
+            Some(binding.generation),
+            Some(binding.upstream_id.clone()),
+            true,
+            true,
+        );
     }
     if let Some(fallback) = &resolution.fallback {
         if let Some(index) = candidates
@@ -134,48 +205,40 @@ pub fn rank(
             .position(|candidate| candidate.upstream.id == fallback.upstream_id)
         {
             let candidate = candidates.remove(index);
+            order(
+                candidates,
+                resolution,
+                downstream_key_id,
+                prompt_cache_key,
+                resolved_model_id,
+            );
             candidates.insert(0, candidate);
-            return Selection {
-                epoch: resolution.epoch,
-                source: Source::Manual,
-                exact_generation: None,
-                target_upstream_id: Some(fallback.upstream_id.clone()),
-                hard: true,
-                blocked: false,
-            };
+            return selection(
+                resolution,
+                Source::Manual,
+                None,
+                Some(fallback.upstream_id.clone()),
+                true,
+                false,
+            );
         }
-        return Selection {
-            epoch: resolution.epoch,
-            source: Source::Manual,
-            exact_generation: None,
-            target_upstream_id: Some(fallback.upstream_id.clone()),
-            hard: true,
-            blocked: true,
-        };
+        return selection(
+            resolution,
+            Source::Manual,
+            None,
+            Some(fallback.upstream_id.clone()),
+            true,
+            true,
+        );
     }
-    candidates.sort_by(|a, b| {
-        rank_key(
-            downstream_key_id,
-            prompt_cache_key,
-            resolved_model_id,
-            &a.upstream.id,
-        )
-        .cmp(&rank_key(
-            downstream_key_id,
-            prompt_cache_key,
-            resolved_model_id,
-            &b.upstream.id,
-        ))
-        .then_with(|| a.upstream.id.cmp(&b.upstream.id))
-    });
-    Selection {
-        epoch: resolution.epoch,
-        source: Source::Fresh,
-        exact_generation: None,
-        target_upstream_id: None,
-        hard: false,
-        blocked: false,
-    }
+    order(
+        candidates,
+        resolution,
+        downstream_key_id,
+        prompt_cache_key,
+        resolved_model_id,
+    );
+    selection(resolution, Source::Fresh, None, None, false, false)
 }
 
 /// Alias and header fallback order is fixed: explicit body fields win, then the

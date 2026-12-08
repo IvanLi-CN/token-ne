@@ -590,7 +590,10 @@ async fn apply_config(State(state): State<ServerState>, req: Request) -> Respons
         );
     }
     if value.get("protocol_version").and_then(Value::as_u64) != Some(1)
-        || value.get("config_schema_version").and_then(Value::as_u64) != Some(2)
+        || !matches!(
+            value.get("config_schema_version").and_then(Value::as_u64),
+            Some(2 | 3)
+        )
     {
         return control_json_error(
             &request_id,
@@ -617,7 +620,7 @@ async fn apply_config(State(state): State<ServerState>, req: Request) -> Respons
                 "protocol_version": 1,
                 "instance_id": applied.config.instance_id,
                 "applied_revision": applied.config.revision,
-                "config_schema_version": 2,
+                "config_schema_version": applied.config.config_schema_version,
                 "signature_state": signature_state,
             }))
             .into_response()
@@ -756,7 +759,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     let prompt_cache_key = body.affinity_key(&parts.headers);
     let reasoning_effort = body.reasoning_effort();
     let requested_model = body.model().to_owned();
-    let affinity = match (&state.affinity, prompt_cache_key.as_deref()) {
+    let affinity_resolution = match (&state.affinity, prompt_cache_key.as_deref()) {
         (Some(runtime), Some(key))
             if affinity_eligible && config.features.conversation_affinity =>
         {
@@ -773,16 +776,34 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             )
             .await
             .unwrap_or_default();
-            Some(affinity::rank(
-                &mut candidates,
-                &resolution,
-                &config.downstream_keys[auth.key_index].id,
-                key,
-                &resolution_model,
-            ))
+            if let Some(target) = resolution.manual_target()
+                && state.core.ratelimit.cooling(target, &resolution_model)
+            {
+                return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
+            }
+            Some((resolution, key.to_owned()))
         }
         _ => None,
     };
+    let had_candidates = !candidates.is_empty();
+    candidates.retain(|candidate| {
+        !state
+            .core
+            .ratelimit
+            .cooling(&candidate.upstream.id, &resolution_model)
+    });
+    if candidates.is_empty() && had_candidates {
+        return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
+    }
+    let affinity = affinity_resolution.map(|(resolution, key)| {
+        affinity::rank(
+            &mut candidates,
+            &resolution,
+            &config.downstream_keys[auth.key_index].id,
+            &key,
+            &resolution_model,
+        )
+    });
     if affinity.as_ref().is_some_and(|selection| selection.blocked) {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
     }
@@ -811,6 +832,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         options: &state.core.options.validation,
         model: resolution.model,
         key_id: &config.downstream_keys[auth.key_index].id,
+        ratelimit: &state.core.ratelimit,
         candidates,
         started: auth.started,
         observer: state.forwarding_observer,
@@ -922,7 +944,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
     let endpoint = routing::Endpoint::of(parts.uri.path());
-    let candidates = routing::candidates_for(
+    let mut candidates = routing::candidates_for(
         config,
         &resolution.model.model_id,
         resolution.upstream_id,
@@ -933,6 +955,21 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
             .is_empty()
     {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
+    }
+    let had_candidates = !candidates.is_empty();
+    candidates.retain(|candidate| {
+        !state
+            .core
+            .ratelimit
+            .cooling(&candidate.upstream.id, &resolution.model.model_id)
+    });
+    if candidates.is_empty() && had_candidates {
+        return rate_limited(
+            state
+                .core
+                .ratelimit
+                .earliest_for_model(&resolution.model.model_id),
+        );
     }
     let prompt_cache_key = body.affinity_key(&parts.headers);
     let reasoning_effort = body.reasoning_effort();
@@ -958,6 +995,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         options: &state.core.options.validation,
         model: resolution.model,
         key_id: &config.downstream_keys[auth.key_index].id,
+        ratelimit: &state.core.ratelimit,
         candidates,
         started: auth.started,
         observer: state.forwarding_observer,
@@ -987,6 +1025,19 @@ async fn unknown_endpoint() -> Response {
         "unknown_endpoint",
     )
 }
+/// Local admission or upstream-rate-limit refusal. `Retry-After` is only sent
+/// when a cooldown is known; the body keeps the stable OpenAI error shape.
+fn rate_limited(retry_after: Option<Duration>) -> Response {
+    let mut response = api_error(StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded");
+    if let Some(delay) = retry_after {
+        let seconds = delay.as_secs().max(1).to_string();
+        if let Ok(value) = HeaderValue::from_str(&seconds) {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+    }
+    response
+}
+
 pub fn api_error(status: StatusCode, code: &str) -> Response {
     let kind = match status.as_u16() {
         400 | 406 | 413 => "invalid_request_error",

@@ -13,13 +13,13 @@
 | 版本 | 作用 | 当前值 |
 | --- | --- | --- |
 | `protocol_version` | 线协议、端点、信封、错误格式 | `1` |
-| `config_schema_version` | 配置快照字段和语义 | `2` |
+| `config_schema_version` | 配置快照字段和语义 | `3` |
 
-`config_schema_version` 为 `2` 的原因是第一阶段到第二阶段的字段替换不是增量的：`model_routes[]` 用 `position` 取代了 `priority`，`upstream_models[]` 从 `upstream_model_name`/`priority`/`weight` 改成必需的 `upstream_model_id`。
+`config_schema_version` 为 `3`：v2 用 `position` 取代了 `model_routes[]` 的 `priority`，并把 `upstream_models[]` 改成必需的 `upstream_model_id`；v3 增加 `upstreams[].tier`，并把快照的 `upstreams[].enabled` 固定为该档位是否可路由。
 
-控制面同时支持 `[1, 2]`：它按每个实例声明的 `config_schema_min/max` 渲染，取双方都懂的最新一版（`docs/adr/0006` 的「schema 有交集」）。因此滚动升级期间两代核心可以同时接流量，不需要停机整体切换。
+控制面同时支持 `[1, 3]`：它按每个实例声明的 `config_schema_min/max` 渲染，取双方都懂的最新一版（`docs/adr/0006` 的「schema 有交集」）。schema 2 核心只在部署中所有上游都是 `standard`/`disabled` 时接收等价快照；否则该实例保持权重 0，避免把 `last_resort` 当普通候选或忽略 `blocked`。
 
-对声明范围为 `1` 的核心，控制面渲染旧字段形状，并**不发送 `model_routes[]`**。两代核心对同一组规则的解析方式不同（`1` 用「精确优先于 Glob + `priority` + 上游只缩小候选」，`2` 用「作用域优先 + 顺序首命中 + 锁定上游」），翻译过去会让同一请求在混编期内落到不同模型上。改为不发送后，未命中的请求名在旧核心上返回 `404`——这是可见且可回滚的失败，而不是静默的错误路由。该实例升级到 `2` 后路由立即生效。
+对声明范围为 `1` 的核心，控制面渲染旧字段形状，并**不发送 `model_routes[]`**。两代核心对同一组规则的解析方式不同（`1` 用「精确优先于 Glob + `priority` + 上游只缩小候选」，`2` 用「作用域优先 + 顺序首命中 + 锁定上游」），翻译过去会让同一请求在混编期内落到不同模型上。改为不发送后，未命中的请求名在旧核心上返回 `404`——这是可见且可回滚的失败，而不是静默的错误路由。该实例升级到 `2` 或 `3` 后路由立即生效。
 
 `upstream_policies[]` 在两代之间**原样发送**：字段集相同，`policy_allows` 的实现一行未改，语义一致。删掉它只会让策略静默失效，把原本被拒绝的上游模型重新暴露给请求——这是安全回退，不属于兼容协商的范围。旧核心需要 `features.upstream_model_policy` 为 `true` 才能携带该数组，控制面据此渲染。
 
@@ -163,7 +163,7 @@ X-Token-Ne-Config-Signature: <optional hmac>
   "protocol_version": 1,
   "instance_id": "0193f0c2-7b1a-7c3e-9f00-000000000002",
   "applied_revision": 43,
-  "config_schema_version": 2,
+  "config_schema_version": 3,
   "signature_state": "valid"
 }
 ```
@@ -393,7 +393,7 @@ Idempotency-Key: <batch_id>
 ```json
 {
   "protocol_version": 1,
-  "config_schema_version": 2,
+  "config_schema_version": 3,
   "instance_id": "0193f0c2-7b1a-7c3e-9f00-000000000002",
   "revision": 43,
   "issued_at": "2026-11-21T09:00:00Z",
@@ -494,6 +494,7 @@ Idempotency-Key: <batch_id>
 - `egress_proxies[].id` 必须唯一，且 schema 与语义校验都要求规范小写 UUID（`format` 在此仅作注解，因此必须带 pattern）；`endpoint` 只允许 `socks5h://<host>:<port>`，主机部分为 DNS 名或带方括号的 IP 字面量，不能包含用户名、密码、路径、查询或片段；对象拒绝未知字段。出站代理总数只由控制面分配的入站端口范围约束，schema 不设固定上限。核心必须以远端 DNS 语义连接该 SOCKS5 端点，不能预先解析上游域名。`enabled` 是控制面计算后的有效路由资格：管理员启用、`source_state=active`，且运行态为 `ready`，或处于 `swapping` 且路由指向已存在出站时为 `true`；`pending`、`degraded`、`missing` 或禁用时为 `false`。控制面应保留仍被上游引用的不可用出站代理项，避免悬空引用；运行态恢复后通过新 revision 将 `enabled` 置回 `true`。
 - `upstreams[].egress_proxy_id` 非空时必须引用同一快照中的 `egress_proxies[]`，否则返回 `422`。被禁用代理绑定的上游可以留在配置中，但不得进入候选；core 不得把缺失、禁用或不可用的代理降级为直连，也不得改用其他出站代理。`egress_proxies` 是快照的完整函数，省略某项表示当前没有上游绑定该代理，不能沿用上一份快照；仍被绑定的不可用出站代理必须保留并设置 `enabled=false`。
 - `upstreams[]` 继续允许未知字段以保持前向兼容，因此 `egressProxyId` 之类的拼写错误不会被 JSON Schema 拒绝，而会被当作直连语义。控制面在生成快照前必须按封闭字段集校验上游对象并拒绝这类键；core 只承认 `egress_proxy_id`。
+- `upstreams[].tier` 在 schema 3 必填，只允许 `primary`、`standard`、`last_resort`、`blocked`、`disabled`；快照的 `upstreams[].enabled` 必须等于该档位是否可路由（`primary`/`standard`/`last_resort` 为 `true`，`blocked`/`disabled` 为 `false`）。schema 2 快照不得携带 `tier`；控制面只在全部上游为 `standard`/`disabled` 时向 schema 2 核心发布等价快照，否则该核心保持权重 0。
 - `upstreams[].wire_protocol` 只允许 `openai_chat_completions` 或 `openai_responses`；非空时 `features.protocol_conversion` 必须为 `true`。未声明该能力的核心不得收到非空值。
 - `upstreams[].image_max_attempts` 只影响图像端点：图像请求用它替代 `retry.max_attempts` 作为同一候选的尝试上限，并沿用同一快照的 `retry.retry_statuses` 作为可重试状态判定。只有声明 `image_attempt_budget` 的实例才能收到大于 `1` 的值（`features.image_attempt_budget=true`）；能力缺失或为 `false` 时快照必须把该值置为 `1` 或不携带，快照内 feature 与字段不一致由核心返回 `422 validation_failed`，路径指向 `upstreams[<index>].image_max_attempts`。存在未声明该能力的服务中实例时，控制面拒绝写入大于 `1` 的值（管理 API 返回 `409 core_feature_unavailable`）；管理 API 的更新不保留旧值，省略或为 `null` 返回 `422 validation_failed`，创建时省略按 `1`。该字段是不改变 `config_schema_version` 的增量可选字段。
 - `upstreams[].base_url` 必须是 `https`（开发模式可显式放开），规范格式不含隐式版本段，不能包含用户名/密码，不能指向 loopback、link-local、私网或元数据地址；历史末尾 `/v1` 后缀由 core 兼容剥离。

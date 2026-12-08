@@ -578,13 +578,17 @@ describe("upstreams management", () => {
           : undefined,
     );
     mountUpstreams();
-    fireEvent.click(await screen.findByRole("button", { name: "禁用" }));
+    fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
     expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "确认" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(
       JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)),
-    ).toMatchObject({ enabled: false, models: [{ upstream_model_id: "current" }] });
+    ).toMatchObject({
+      enabled: false,
+      tier: "disabled",
+      models: [{ upstream_model_id: "current" }],
+    });
     fireEvent.click(screen.getByRole("button", { name: "归档" }));
     expect(screen.getByText(/配置与绑定保留/)).toBeTruthy();
     expect(screen.getByText(/可在回收站恢复/)).toBeTruthy();

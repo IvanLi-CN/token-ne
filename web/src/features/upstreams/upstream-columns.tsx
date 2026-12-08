@@ -16,6 +16,7 @@ import {
   type EgressProxy,
   type TestResult,
   type Upstream,
+  type UpstreamTier,
   type UpstreamUpdate,
   upstreamsApi,
 } from "./api";
@@ -23,13 +24,15 @@ import { upstreamEgressLabel } from "./egress";
 import { timeouts } from "./upstream-editor";
 
 function editable(upstream: Upstream): UpstreamUpdate {
+  const tier = upstream.tier ?? (upstream.enabled ? "standard" : "disabled");
   return {
     name: upstream.name,
     kind: upstream.kind,
     base_url: upstream.base_url,
     auth_style: upstream.auth_style,
     wire_protocol: upstream.wire_protocol ?? null,
-    enabled: upstream.enabled,
+    enabled: tier !== "disabled",
+    tier,
     egress_proxy_id: upstream.egress_proxy_id ?? null,
     request_compression_algorithm: upstream.request_compression_algorithm ?? null,
     models: upstream.models,
@@ -41,6 +44,22 @@ function editable(upstream: Upstream): UpstreamUpdate {
     ),
   };
 }
+
+const tierLabels: Record<UpstreamTier, string> = {
+  primary: "主力",
+  standard: "普通",
+  last_resort: "兜底",
+  blocked: "禁入",
+  disabled: "关闭",
+};
+
+const tierTones: Record<UpstreamTier, "success" | "warning" | "error" | "neutral"> = {
+  primary: "success",
+  standard: "neutral",
+  last_resort: "warning",
+  blocked: "warning",
+  disabled: "error",
+};
 
 export function upstreamSource(upstream: Upstream): {
   label: string;
@@ -171,14 +190,17 @@ export function upstreamColumns({
     {
       key: "enabled",
       header: "状态",
-      cell: (upstream) => (
-        <div>
-          <StatusBadge tone={upstream.enabled ? "neutral" : "warning"}>
-            {upstream.enabled ? "启用" : "禁用"}
-          </StatusBadge>
-          <p className="muted text-xs">更新于 {formatTime(upstream.updated_at)}</p>
-        </div>
-      ),
+      cell: (upstream) => {
+        const tier = upstream.tier ?? (upstream.enabled ? "standard" : "disabled");
+        return (
+          <div>
+            <StatusBadge tone={tierTones[tier as UpstreamTier] ?? "neutral"}>
+              {tierLabels[tier as UpstreamTier] ?? tier}
+            </StatusBadge>
+            <p className="muted text-xs">更新于 {formatTime(upstream.updated_at)}</p>
+          </div>
+        );
+      },
     },
     {
       key: "egress",
@@ -239,18 +261,24 @@ export function upstreamColumns({
             目录与策略
           </Button>
           <DangerAction
-            label={upstream.enabled ? "禁用" : "启用"}
-            title={`${upstream.enabled ? "禁用" : "启用"} ${upstream.name}？`}
-            description={`禁用后该上游停止接收新请求。${
+            label={upstream.tier === "disabled" ? "恢复为普通" : "关闭"}
+            title={`${upstream.tier === "disabled" ? "恢复" : "关闭"} ${upstream.name}？`}
+            description={`${
+              upstream.tier === "disabled"
+                ? "恢复后重新参与批量目录同步。"
+                : "关闭后停止批量目录同步。"
+            }${
               upstream.egress_proxy_id
                 ? "出站代理绑定保留；代理不可用时该上游没有候选，不会回退直连。"
                 : ""
             }`}
             action={async () => {
               const current = await upstreamsApi.get(upstream.id);
+              const tier = current.tier ?? (current.enabled ? "standard" : "disabled");
               await upstreamsApi.update(upstream.id, {
                 ...editable(current),
-                enabled: !upstream.enabled,
+                enabled: tier === "disabled",
+                tier: tier === "disabled" ? "standard" : "disabled",
               });
               await refresh();
             }}

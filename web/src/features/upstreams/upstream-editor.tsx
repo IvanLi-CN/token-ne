@@ -14,6 +14,7 @@ import {
   type Upstream,
   type UpstreamDraft,
   type UpstreamInput,
+  type UpstreamTier,
   upstreamsApi,
   type WireProtocol,
 } from "./api";
@@ -95,7 +96,9 @@ export function UpstreamEditor({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const [revision, setRevision] = useState(upstream?.capabilities_revision);
-  const [state, setState] = useState({ enabled: upstream?.enabled ?? true });
+  const [tier, setTier] = useState<UpstreamTier>(
+    upstream?.tier ?? (upstream?.enabled === false ? "disabled" : "standard"),
+  );
   const [reloadNote, setReloadNote] = useState("");
   const [leaving, setLeaving] = useState(false);
   // Clear dirty before the route change so the Editor's blocker does not ask a
@@ -158,7 +161,7 @@ export function UpstreamEditor({
     const body = buildUpstreamBody(data, {
       capabilities,
       wireProtocol,
-      enabled: state.enabled,
+      tier,
       egressProxyId,
       compressionAlgorithm: requestCompression.algorithm,
       revision,
@@ -243,8 +246,11 @@ export function UpstreamEditor({
                 setWireProtocol(next);
                 setDirty(true);
               }}
-              enabled={state.enabled}
-              onEnabledChange={(next) => setState({ enabled: next })}
+              tier={tier}
+              onTierChange={(next) => {
+                setTier(next);
+                setDirty(true);
+              }}
               onConnectionChange={invalidateFetch}
             />
             <UpstreamTimeoutsSection upstream={upstream} />

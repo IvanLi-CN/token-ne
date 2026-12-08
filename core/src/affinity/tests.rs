@@ -16,6 +16,7 @@ fn upstream(id: &str) -> Upstream {
         auth_style: AuthStyle::Bearer,
         api_key: "key".into(),
         enabled: true,
+        tier: None,
         connect_timeout_ms: None,
         first_byte_timeout_ms: None,
         idle_timeout_ms: None,
@@ -55,6 +56,7 @@ fn automatic(_model: &str) -> Resolution {
             generation: 1,
             source: "automatic".into(),
         }),
+        recent_upstreams: Vec::new(),
     }
 }
 
@@ -65,6 +67,7 @@ fn manual(_model: &str) -> Resolution {
             upstream_id: "00000000-0000-0000-0000-0000000000a2".into(),
         }),
         exact: None,
+        recent_upstreams: Vec::new(),
     }
 }
 
@@ -160,6 +163,7 @@ fn epoch_is_monotonic_and_fences_stale_cache_writes() {
             generation: 3,
             source: "automatic".into(),
         }),
+        recent_upstreams: Vec::new(),
     };
     let older = Resolution {
         epoch: 8,
@@ -169,6 +173,7 @@ fn epoch_is_monotonic_and_fences_stale_cache_writes() {
             generation: 2,
             source: "automatic".into(),
         }),
+        recent_upstreams: Vec::new(),
     };
     runtime.store_prewarm(cache_key("a"), newer, 8);
     runtime.store_prewarm(cache_key("a"), older, 8);
@@ -280,6 +285,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
             upstream_id: upstreams[1].id.clone(),
         }),
         exact: None,
+        recent_upstreams: Vec::new(),
     };
     let selection = rank(&mut candidates, &manual, "downstream", "prompt", "model");
     assert!(selection.hard);
@@ -294,6 +300,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
             generation: 7,
             source: "automatic".into(),
         }),
+        recent_upstreams: Vec::new(),
     };
     let selection = rank(&mut candidates, &exact, "downstream", "prompt", "model");
     assert_eq!(selection.exact_generation, Some(7));
@@ -308,6 +315,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
             generation: 3,
             source: "manual_seed".into(),
         }),
+        recent_upstreams: Vec::new(),
     };
     let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
     let selection = rank(
@@ -349,6 +357,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
             generation: 9,
             source: "automatic".into(),
         }),
+        recent_upstreams: Vec::new(),
     };
     let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
     let selection = rank(&mut candidates, &fault, "downstream", "prompt", "model");
@@ -356,4 +365,171 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
     assert_eq!(selection.exact_generation, Some(9));
     assert!(!selection.hard);
     assert_eq!(selection.target_upstream_id, None);
+}
+
+fn upstream_tier(id: &str, tier: crate::config::UpstreamTier) -> Upstream {
+    let mut upstream = upstream(id);
+    upstream.enabled = tier.routable();
+    upstream.tier = Some(tier);
+    upstream
+}
+
+#[test]
+fn tier_order_precedes_the_hash_and_last_resort_is_last() {
+    use crate::config::UpstreamTier;
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::LastResort,
+    );
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::Primary,
+    );
+    let standard = upstream_tier(
+        "00000000-0000-0000-0000-000000000003",
+        UpstreamTier::Standard,
+    );
+    let upstreams = [&last, &primary, &standard];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let selection = rank(
+        &mut candidates,
+        &Resolution::default(),
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert_eq!(selection.source, Source::Fresh);
+    assert_eq!(candidates[0].upstream.id, primary.id);
+    assert_eq!(candidates[1].upstream.id, standard.id);
+    assert_eq!(candidates[2].upstream.id, last.id);
+}
+
+#[test]
+fn recent_upstream_wins_within_the_higher_tier() {
+    use crate::config::UpstreamTier;
+    let first = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Standard,
+    );
+    let second = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::Standard,
+    );
+    let upstreams = [&first, &second];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        recent_upstreams: vec![second.id.clone()],
+        ..Resolution::default()
+    };
+    let selection = rank(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert_eq!(selection.source, Source::Fresh);
+    assert_eq!(candidates[0].upstream.id, second.id);
+}
+
+#[test]
+fn last_resort_binding_yields_to_a_higher_tier() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: last.id.clone(),
+            generation: 4,
+            source: "automatic".into(),
+        }),
+        ..Resolution::default()
+    };
+    let selection = rank(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert_eq!(selection.source, Source::FaultFailover);
+    assert_eq!(selection.target_upstream_id, None);
+    assert_eq!(candidates[0].upstream.id, primary.id);
+}
+
+#[test]
+fn manual_last_resort_binding_stays_hard() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: last.id.clone(),
+            generation: 4,
+            source: "manual_seed".into(),
+        }),
+        ..Resolution::default()
+    };
+    let selection = rank(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert!(selection.hard);
+    assert_eq!(selection.source, Source::Manual);
+    assert_eq!(candidates[0].upstream.id, last.id);
+}
+
+#[test]
+fn automatic_exact_ignores_the_fallback_for_manual_cooldown_checks() {
+    let resolution = Resolution {
+        epoch: 1,
+        fallback: Some(Fallback {
+            upstream_id: "fallback".into(),
+        }),
+        exact: Some(Binding {
+            upstream_id: "exact".into(),
+            generation: 1,
+            source: "automatic".into(),
+        }),
+        recent_upstreams: Vec::new(),
+    };
+    assert_eq!(resolution.manual_target(), None);
+
+    let manual = Resolution {
+        exact: Some(Binding {
+            upstream_id: "pinned".into(),
+            generation: 1,
+            source: "manual_seed".into(),
+        }),
+        ..resolution
+    };
+    assert_eq!(manual.manual_target(), Some("pinned"));
+
+    let fallback = Resolution {
+        exact: None,
+        fallback: Some(Fallback {
+            upstream_id: "fallback".into(),
+        }),
+        ..manual
+    };
+    assert_eq!(fallback.manual_target(), Some("fallback"));
 }

@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/modelglob"
+	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
 // SnapshotDetail is one field-level reason a configuration snapshot is
@@ -58,6 +59,7 @@ var proxyFieldSet = map[string]bool{"id": true, "endpoint": true, "enabled": tru
 // publisher must reject it instead.
 var upstreamFieldSet = map[string]bool{
 	"id": true, "name": true, "base_url": true, "auth_style": true, "api_key": true, "enabled": true,
+	"tier":               true,
 	"connect_timeout_ms": true, "first_byte_timeout_ms": true, "idle_timeout_ms": true, "egress_proxy_id": true,
 	"request_compression_algorithm": true,
 	"wire_protocol":                 true,
@@ -119,6 +121,9 @@ func ValidateSnapshot(body []byte) error {
 	if err := validateSchemaTwoFields(envelope); err != nil {
 		return err
 	}
+	if err := validateUpstreamTiers(envelope); err != nil {
+		return err
+	}
 	if err := requireRoutingFeatures(envelope); err != nil {
 		return err
 	}
@@ -150,6 +155,38 @@ func ValidateSnapshot(body []byte) error {
 		return err
 	}
 	return validateRouteRules(routes, models, upstreams)
+}
+
+// validateUpstreamTiers keeps schema 2 byte-compatible and makes schema 3's
+// tier authoritative. The snapshot's `enabled` is the core's routability flag,
+// so blocked and disabled are false while last_resort is true.
+func validateUpstreamTiers(envelope snapshotEnvelope) error {
+	for i, item := range envelope.Upstreams {
+		base := fmt.Sprintf("upstreams[%d]", i)
+		var u struct {
+			Enabled bool    `json:"enabled"`
+			Tier    *string `json:"tier"`
+		}
+		if err := unmarshalObject(item, &u); err != nil {
+			return snapshotReject(base, "invalid upstream field type")
+		}
+		if envelope.Schema < 3 {
+			if u.Tier != nil {
+				return snapshotReject(base+".tier", "a pre-schema-3 snapshot must not carry a tier")
+			}
+			continue
+		}
+		if u.Tier == nil {
+			return snapshotReject(base+".tier", "a schema 3 snapshot must carry a tier")
+		}
+		if !store.ValidTier(*u.Tier) {
+			return snapshotReject(base+".tier", "must be primary, standard, last_resort, blocked or disabled")
+		}
+		if u.Enabled != store.TierRoutable(*u.Tier) {
+			return snapshotReject(base+".enabled", "must match the tier's routability")
+		}
+	}
+	return nil
 }
 
 // validateSchemaTwoFields rejects the fields a schema 2 reader would ignore or

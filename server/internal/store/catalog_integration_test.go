@@ -187,10 +187,10 @@ func TestCatalogSyncBatchAndRowLockIntegration(t *testing.T) {
 	disabledID := addUpstream(t, ctx, s, "p4-batch-off-"+suffix)
 	lockID := addUpstream(t, ctx, s, "p4-batch-lock-"+suffix)
 	catalogCleanup(t, ctx, s, []string{busyID, idleID, disabledID, lockID}, nil, nil)
-	if _, err := s.Pool.Exec(ctx, "update upstreams set enabled=false where id=$1", disabledID); err != nil {
+	if _, err := s.Pool.Exec(ctx, "update upstreams set tier='disabled', enabled=false where id=$1", disabledID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Pool.Exec(ctx, "update upstreams set enabled=false where id=$1", lockID); err != nil {
+	if _, err := s.Pool.Exec(ctx, "update upstreams set tier='disabled', enabled=false where id=$1", lockID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -227,7 +227,7 @@ func TestCatalogSyncBatchAndRowLockIntegration(t *testing.T) {
 	if busyRun.ID == *idle.RunID {
 		t.Fatal("batch reuse of an existing run id")
 	}
-	if _, err = s.Pool.Exec(ctx, "update upstreams set enabled=true where id=$1", lockID); err != nil {
+	if _, err = s.Pool.Exec(ctx, "update upstreams set tier='standard', enabled=true where id=$1", lockID); err != nil {
 		t.Fatal(err)
 	}
 

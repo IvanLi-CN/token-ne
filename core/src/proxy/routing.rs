@@ -123,20 +123,23 @@ pub fn candidates<'a>(
             config
                 .upstreams
                 .iter()
-                .find(|u| u.id == r.upstream_id && u.enabled && egress::routable(config, u))
+                .find(|u| u.id == r.upstream_id && u.routable() && egress::routable(config, u))
                 .map(|u| Candidate {
                     upstream: u,
                     capability: r,
                 })
         })
         .collect();
-    // 绑定不带优先级和权重：候选按上游 ID 与上游模型 ID 的稳定升序逐个尝试。
+    // 档位是唯一的手工顺序；同档位内保持上游 ID 与上游模型 ID 的稳定升序。
+    // 亲和目标、MRU 与 Affinity rank 在请求级再调整顺序。
     pool.sort_by(|a, b| {
         (
+            a.upstream.tier().rank(),
             a.upstream.id.as_str(),
             a.capability.upstream_model_id.as_str(),
         )
             .cmp(&(
+                b.upstream.tier().rank(),
                 b.upstream.id.as_str(),
                 b.capability.upstream_model_id.as_str(),
             ))
@@ -195,7 +198,7 @@ pub fn candidates_for<'a>(
     pool
 }
 
-/// `/v1/models` 只列出至少存在一个通过绑定、上游启用和承接策略的候选的模型。
+/// `/v1/models` 只列出至少存在一个通过绑定、上游档位和承接策略的候选的模型。
 pub fn visible_models<'a>(config: &'a Config, key: &DownstreamKey) -> Vec<&'a Model> {
     config
         .models
@@ -209,7 +212,7 @@ pub fn visible_models<'a>(config: &'a Config, key: &DownstreamKey) -> Vec<&'a Mo
                         && r.enabled
                         && policy_allows(config, &r.upstream_id, &m.model_id)
                         && config.upstreams.iter().any(|u| {
-                            u.id == r.upstream_id && u.enabled && egress::routable(config, u)
+                            u.id == r.upstream_id && u.routable() && egress::routable(config, u)
                         })
                 })
         })

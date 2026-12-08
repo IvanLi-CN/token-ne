@@ -32,6 +32,10 @@ pub struct Resolution {
     pub(super) fallback: Option<Fallback>,
     #[serde(default)]
     pub(super) exact: Option<Binding>,
+    /// Bounded most-recently-successful upstream list for this affinity key and
+    /// resolved model. The control plane owns the truth; cores only read it.
+    #[serde(default)]
+    pub recent_upstreams: Vec<String>,
 }
 
 impl Resolution {
@@ -39,6 +43,15 @@ impl Resolution {
         self.exact
             .as_ref()
             .map(|binding| (binding.upstream_id.as_str(), binding.generation))
+    }
+    /// A manual fallback or manual_seed target is a hard constraint: cooling it
+    pub fn manual_target(&self) -> Option<&str> {
+        if let Some(exact) = &self.exact {
+            return (exact.source == "manual_seed").then_some(exact.upstream_id.as_str());
+        }
+        self.fallback
+            .as_ref()
+            .map(|fallback| fallback.upstream_id.as_str())
     }
     pub(super) fn is_empty(&self) -> bool {
         self.fallback.is_none() && self.exact.is_none()

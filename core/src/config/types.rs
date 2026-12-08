@@ -106,6 +106,36 @@ pub enum AuthStyle {
     Bearer,
     ApiKey,
 }
+
+/// Manual routing tier for one upstream. The order is the automatic candidate
+/// order: primary, standard, last_resort. blocked and disabled never become
+/// candidates; blocked keeps catalog sync, disabled stops it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamTier {
+    Primary,
+    #[default]
+    Standard,
+    LastResort,
+    Blocked,
+    Disabled,
+}
+
+impl UpstreamTier {
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Primary => 0,
+            Self::Standard => 1,
+            Self::LastResort => 2,
+            Self::Blocked => 3,
+            Self::Disabled => 4,
+        }
+    }
+
+    pub fn routable(self) -> bool {
+        matches!(self, Self::Primary | Self::Standard | Self::LastResort)
+    }
+}
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestCompressionAlgorithm {
@@ -160,6 +190,10 @@ pub struct Upstream {
     pub auth_style: AuthStyle,
     pub api_key: String,
     pub enabled: bool,
+    /// Canonical tier. Schema 2 snapshots omit it and fall back to `enabled`;
+    /// schema 3 snapshots always carry it.
+    #[serde(default)]
+    pub tier: Option<UpstreamTier>,
     pub connect_timeout_ms: Option<u64>,
     pub first_byte_timeout_ms: Option<u64>,
     pub idle_timeout_ms: Option<u64>,
@@ -172,6 +206,20 @@ pub struct Upstream {
     /// 该上游允许图像端点对同一候选发起的最大尝试次数，含首次；1 表示不重试。
     #[serde(default = "default_image_max_attempts")]
     pub image_max_attempts: u32,
+}
+
+impl Upstream {
+    pub fn tier(&self) -> UpstreamTier {
+        self.tier.unwrap_or(if self.enabled {
+            UpstreamTier::Standard
+        } else {
+            UpstreamTier::Disabled
+        })
+    }
+
+    pub fn routable(&self) -> bool {
+        self.tier().routable()
+    }
 }
 fn default_image_max_attempts() -> u32 {
     1
