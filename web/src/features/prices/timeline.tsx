@@ -587,8 +587,8 @@ export function PriceTimelineDrawer({
                 受影响模型：{affectedModels.join("、")}（发布时间轴后为它们排队重算）
               </p>
             )}
-            <div className="grid items-start gap-6 lg:grid-cols-[1fr_1.1fr]">
-              <section className="flex min-w-0 flex-col gap-2">
+            <div className="grid items-start gap-6 lg:grid-cols-[1fr_1.1fr] lg:gap-0">
+              <section className="flex min-w-0 flex-col gap-2 lg:pr-6">
                 <h3 className="font-medium">区段</h3>
                 <div className="flex max-h-72 flex-col gap-2 overflow-auto">
                   {segments.map((seg, index) => {
@@ -632,7 +632,7 @@ export function PriceTimelineDrawer({
                   })}
                 </div>
               </section>
-              <section className="flex min-w-0 flex-col gap-2">
+              <section className="flex min-w-0 flex-col gap-2 lg:border-l lg:border-[var(--border)] lg:pl-6">
                 <h3 className="font-medium">选中区段</h3>
                 {!selectedSegment ? (
                   <p className="muted text-sm">
@@ -716,7 +716,7 @@ export function PriceTimelineDrawer({
                 )}
               </section>
             </div>
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-5">
               <Field label="发布说明">
                 <input
                   className="input rounded-xl"
