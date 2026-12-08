@@ -33,11 +33,7 @@ func TestModelPurgeArchivedBindingIntegration(t *testing.T) {
 			{"delete from audit_events where target_id=any($1::text[])", []any{models}},
 			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{models}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{models}},
-			{"delete from price_timelines where model_id=any($1::text[])", []any{models}},
 			{"delete from models where model_id=any($1::text[])", []any{models}},
-			{"delete from price_revisions where model_id=any($1::text[])", []any{models}},
 		} {
 			if _, err := s.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
 				t.Logf("cleanup %q: %v", step.sql, err)

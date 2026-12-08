@@ -18,9 +18,7 @@ func TestDimensionedProfileMetadataSaveIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		for _, sql := range []string{
 			"delete from model_prices where model_id=$1",
-			"delete from price_timelines where model_id=$1",
 			"delete from models where model_id=$1",
-			"delete from price_revisions where model_id=$1",
 		} {
 			if _, err := s.Pool.Exec(ctx, sql, modelID); err != nil {
 				t.Logf("cleanup %q: %v", sql, err)

@@ -15,6 +15,7 @@ const models = [
     model_id: "chat-pro",
     enabled: true,
     shutdown_date: null,
+    price_ledger_id: "c1d2e3f4-1111-4a2b-9c3d-000000000021",
     billing: {
       input_usd_per_mtok: 2.5,
       cached_input_usd_per_mtok: 0.5,
@@ -38,6 +39,7 @@ const models = [
     model_id: "embed-small",
     enabled: true,
     shutdown_date: "2027-02-01",
+    price_ledger_id: "d2e3f4a5-2222-4b3c-8d4e-000000000022",
     billing: {
       input_usd_per_mtok: null,
       cached_input_usd_per_mtok: null,
@@ -215,24 +217,78 @@ const policies: Record<string, unknown> = {
     deny_patterns: ["chat-*"],
   },
 };
-const priceProfiles = [
+const priceLedgers = [
   {
-    model_id: "chat-pro",
-    upstream_id: primaryId,
-    input_usd_per_mtok: 3,
-    cached_input_usd_per_mtok: 0.75,
-    output_usd_per_mtok: 12,
-    image_input_usd_per_mtok: 5,
-    cached_image_input_usd_per_mtok: 1.25,
-    image_output_usd_per_mtok: 36,
-    source: "manual",
-    source_id: null,
+    ledger_id: "c1d2e3f4-1111-4a2b-9c3d-000000000021",
+    name: "chat-pro",
     locked: true,
-    price_revision_id: "e1f2a3b4-9999-4ca4-9db5-000000000009",
-    revision_created_at: timestamp,
+    pricing_version: 6,
+    created_at: timestamp,
     updated_at: timestamp,
+    archived_at: null,
+    bound_model_count: 1,
+    scope_count: 2,
+    mapping_count: 1,
+    global_scope: {
+      upstream_id: null,
+      scope: "global",
+      current: { input_usd_per_mtok: 2.5, cached_input_usd_per_mtok: 0.5, output_usd_per_mtok: 10 },
+      price_revision_id: "5f2c9a31-4444-4d5e-8f60-000000000004",
+      locked: true,
+      source_id: "builtin",
+      source_model_id: "gpt-4o-mini",
+      updated_at: timestamp,
+    },
+  },
+  {
+    ledger_id: "d2e3f4a5-2222-4b3c-8d4e-000000000022",
+    name: "embed-small",
+    locked: false,
+    pricing_version: 2,
+    created_at: timestamp,
+    updated_at: timestamp,
+    archived_at: null,
+    bound_model_count: 1,
+    scope_count: 1,
+    mapping_count: 0,
+    global_scope: {
+      upstream_id: null,
+      scope: "global",
+      current: null,
+      price_revision_id: null,
+      locked: false,
+      source_id: null,
+      source_model_id: null,
+      updated_at: null,
+    },
   },
 ];
+const priceLedgerDetails = {
+  [priceLedgers[0].ledger_id]: {
+    ledger: priceLedgers[0],
+    scopes: [
+      priceLedgers[0].global_scope,
+      {
+        upstream_id: primaryId,
+        scope: "upstream",
+        current: {
+          input_usd_per_mtok: 3,
+          cached_input_usd_per_mtok: 0.75,
+          output_usd_per_mtok: 12,
+        },
+        price_revision_id: "e1f2a3b4-9999-4ca4-9db5-000000000009",
+        locked: true,
+        source_id: null,
+        source_model_id: null,
+        updated_at: timestamp,
+      },
+    ],
+  },
+  [priceLedgers[1].ledger_id]: {
+    ledger: priceLedgers[1],
+    scopes: [priceLedgers[1].global_scope],
+  },
+};
 const priceSources = [
   { id: "builtin", name: "内置价目表", enabled: true, last_synced_at: "2026-11-20T00:00:00Z" },
 ];
@@ -248,8 +304,10 @@ const priceRun = {
   items: [
     {
       id: "quote-safe",
-      model_id: "chat-pro",
+      ledger_id: "c1d2e3f4-1111-4a2b-9c3d-000000000021",
+      ledger_name: "Chat Pro 台账",
       upstream_id: null,
+      source_id: "builtin",
       source_model_id: "gpt-4o",
       match_method: "explicit",
       status: "safe",
@@ -272,10 +330,12 @@ const priceRun = {
     },
     {
       id: "quote-review",
-      model_id: "embed-small",
+      ledger_id: "c1d2e3f4-1111-4a2b-9c3d-000000000022",
+      ledger_name: "Embed Small 台账",
       upstream_id: null,
+      source_id: "builtin",
       source_model_id: "OpenAI/Text_Embedding.3-Small",
-      match_method: "normalized",
+      match_method: "explicit",
       status: "needs_review",
       locked: false,
       base_price_revision_id: null,
@@ -289,10 +349,12 @@ const priceRun = {
     },
     {
       id: "quote-conflict",
-      model_id: "chat-pro",
+      ledger_id: "c1d2e3f4-1111-4a2b-9c3d-000000000021",
+      ledger_name: "Chat Pro 台账",
       upstream_id: primaryId,
+      source_id: "builtin",
       source_model_id: "provider-chat-v2",
-      match_method: "upstream_exact",
+      match_method: "explicit",
       status: "conflict",
       locked: true,
       base_price_revision_id: "e1f2a3b4-9999-4ca4-9db5-000000000010",
@@ -306,8 +368,10 @@ const priceRun = {
     },
     {
       id: "quote-missing",
-      model_id: "embed-legacy",
+      ledger_id: "c1d2e3f4-1111-4a2b-9c3d-000000000023",
+      ledger_name: "Embed Legacy 台账",
       upstream_id: null,
+      source_id: "builtin",
       source_model_id: null,
       match_method: "none",
       status: "missing",
@@ -420,7 +484,12 @@ window.fetch = async (input, init) => {
       if (found) return json(found);
     }
     if (url === "/api/model-routes") return json({ data: routeRules });
-    if (url === "/api/prices") return json({ data: priceProfiles });
+    if (url === "/api/price-ledgers") return json({ data: priceLedgers });
+    const ledgerDetail = /^\/api\/price-ledgers\/([^/?]+)$/.exec(url);
+    if (ledgerDetail) {
+      const detail = priceLedgerDetails[ledgerDetail[1] as keyof typeof priceLedgerDetails];
+      if (detail) return json(detail);
+    }
     if (url === "/api/price-sources") return json({ data: priceSources });
     if (url === "/api/price-snapshots")
       return json({

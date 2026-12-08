@@ -28,6 +28,8 @@ const model = {
     revision_created_at: timestamp,
     updated_at: timestamp,
   },
+  price_ledger_id: "8b6a1f3c-1111-4a2b-9c3d-000000000010",
+  price_ledger_bound_at: timestamp,
   created_at: timestamp,
   updated_at: timestamp,
 };
@@ -44,21 +46,44 @@ const upstream = {
   created_at: timestamp,
   updated_at: timestamp,
 };
-const profile = {
-  model_id: "example",
-  upstream_id: "upstream-1",
-  input_usd_per_mtok: 3,
-  cached_input_usd_per_mtok: 0,
-  output_usd_per_mtok: 6,
-  image_input_usd_per_mtok: 4,
-  cached_image_input_usd_per_mtok: 2,
-  image_output_usd_per_mtok: 10,
-  source: "manual" as const,
-  source_id: null,
+const ledgerId = "8b6a1f3c-1111-4a2b-9c3d-000000000010";
+const ledger = {
+  ledger_id: ledgerId,
+  name: "共享 GPT-4o",
   locked: true,
-  price_revision_id: "rev-upstream-01",
-  revision_created_at: timestamp,
+  pricing_version: 7,
+  created_at: timestamp,
   updated_at: timestamp,
+  archived_at: null,
+  bound_model_count: 2,
+  scope_count: 2,
+  mapping_count: 1,
+  global_scope: {
+    upstream_id: null,
+    scope: "global" as const,
+    current: { input_usd_per_mtok: 1, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 2 },
+    price_revision_id: "rev-global-0001",
+    locked: true,
+    source_id: "builtin",
+    source_model_id: "openai/gpt-4o",
+    updated_at: timestamp,
+  },
+};
+const ledgerDetail = {
+  ledger,
+  scopes: [
+    ledger.global_scope,
+    {
+      upstream_id: "upstream-1",
+      scope: "upstream" as const,
+      current: { input_usd_per_mtok: 3, cached_input_usd_per_mtok: 0, output_usd_per_mtok: 6 },
+      price_revision_id: "rev-upstream-01",
+      locked: true,
+      source_id: null,
+      source_model_id: null,
+      updated_at: timestamp,
+    },
+  ],
 };
 const source = {
   id: "builtin",
@@ -82,10 +107,12 @@ const snapshotState = {
 };
 const snapshotQuote = {
   id: "snapshot-quote-1",
-  model_id: "example",
+  ledger_id: "ledger-example",
+  ledger_name: "示例台账",
   upstream_id: null,
+  source_id: "builtin",
   source_model_id: "openai/gpt-4o",
-  match_method: "model_exact" as const,
+  match_method: "explicit" as const,
   status: "safe" as const,
   locked: false,
   base_price_revision_id: "rev-global-0001",
@@ -181,7 +208,8 @@ function base(): Handler {
     if (url === "/api/features") return response(features());
     if (url === "/api/models") return response({ data: [model] });
     if (url === "/api/upstreams") return response({ data: [upstream] });
-    if (url === "/api/prices") return response({ data: [profile] });
+    if (url === "/api/price-ledgers") return response({ data: [ledger] });
+    if (url === `/api/price-ledgers/${ledgerId}`) return response(ledgerDetail);
     if (url === "/api/price-sources") return response({ data: [source] });
     if (url.startsWith("/api/price-sources/builtin/models"))
       return response({
@@ -221,20 +249,27 @@ afterEach(() => {
 });
 
 describe("prices surface", () => {
-  it("renders global and upstream scope with lock, source and revision", async () => {
+  it("renders one read-only row per ledger scope with ledger-level lock and version", async () => {
     mock(base());
     mount();
-    expect(await screen.findByText("全局默认")).toBeTruthy();
+    expect(await screen.findByText("共享 GPT-4o")).toBeTruthy();
+    expect(screen.getByText("全局")).toBeTruthy();
     expect(screen.getByText("上游覆盖")).toBeTruthy();
     expect(screen.getByText("Primary")).toBeTruthy();
-    expect(screen.getAllByText("已锁定")).toHaveLength(2);
-    expect(screen.getAllByText("手工")).toHaveLength(2);
+    // Lock and pricing_version are ledger-level: exactly one badge per ledger.
+    expect(screen.getAllByText("已锁定")).toHaveLength(1);
+    expect(screen.getByText(/计价 v7/)).toBeTruthy();
+    expect(screen.getByText(/绑定模型 2/)).toBeTruthy();
+    expect(screen.getByText("builtin / openai/gpt-4o")).toBeTruthy();
+    expect(screen.getByText("未映射价格源")).toBeTruthy();
     expect(screen.getByText("rev-glob")).toBeTruthy();
     expect(screen.getByText("rev-upst")).toBeTruthy();
-    expect(screen.getByText("图像 入/缓存/出")).toBeTruthy();
-    expect(screen.getAllByText(/\$8\.00/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/\$10\.00/).length).toBeGreaterThan(0);
-    const editLink = screen.getByRole("link", { name: "编辑模型与时间轴" });
+    expect(screen.getByText("$3.00")).toBeTruthy();
+    expect(screen.getByText("$6.00")).toBeTruthy();
+    // The region is read-only: no per-row price editor and no add-override entry.
+    expect(screen.queryByRole("button", { name: "新增上游覆盖" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "移除覆盖" })).toBeNull();
+    const editLink = screen.getByRole("link", { name: "编辑台账时间轴" });
     expect(editLink.getAttribute("href")).toBe("/system/models/example/edit");
   });
 
@@ -304,74 +339,13 @@ describe("prices surface", () => {
     await waitFor(() => expect(calls).toEqual(["/api/pricing/recalc/batches/batch-failed/retry"]));
   });
 
-  it("opens the timeline drawer, splits the current segment, and publishes a new version", async () => {
-    const preciseStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const currentSegment = {
-      id: "segment-1",
-      valid_from: preciseStart,
-      valid_to: null,
-      price_revision_id: "rev-global-0001",
-      source: "manual",
-      locked: false,
-      input_usd_per_mtok: 1,
-      cached_input_usd_per_mtok: 0,
-      output_usd_per_mtok: 2,
-    };
-    const timeline = {
-      id: "timeline-1",
-      model_id: "example",
-      upstream_id: null,
-      scope: "global",
-      version: 1,
-      segments: [currentSegment],
-      current: currentSegment,
-      next_change: null,
-      pricing_gap: false,
-    };
-    const fetch = mock((url, init) => {
-      if (url === "/api/models/example/price-timeline" && init.method === "PUT") {
-        return response({ ...timeline, version: 2, segments: timeline.segments });
-      }
-      if (url === "/api/models/example/price-timeline") return response(timeline);
-      return base()(url, init);
-    });
-    mount();
-    await screen.findByText("全局默认");
-    fireEvent.click(screen.getAllByRole("button", { name: "时间轴" })[0]);
-    expect(await screen.findByText("从现在插入新价格")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "拖动价格开始时间" })).toBeNull();
-    fireEvent.click(screen.getByRole("switch", { name: "允许改写历史" }));
-    expect(screen.getByRole("button", { name: "拖动价格开始时间" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("switch", { name: "允许改写历史" }));
-    expect(screen.queryByRole("button", { name: "拖动价格开始时间" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "从现在插入新价格" }));
-    await waitFor(() => expect(screen.getAllByText("当前").length).toBeGreaterThan(0));
-    fireEvent.click(screen.getByRole("button", { name: "发布时间轴" }));
-    await waitFor(() => {
-      const call = fetch.mock.calls.find(
-        ([url, init]) => url === "/api/models/example/price-timeline" && init?.method === "PUT",
-      );
-      expect(call).toBeTruthy();
-    });
-    const put = fetch.mock.calls.find(
-      ([url, init]) => url === "/api/models/example/price-timeline" && init?.method === "PUT",
-    );
-    const body = JSON.parse(String(put?.[1]?.body));
-    expect(body.expected_version).toBe(1);
-    expect(body.segments).toHaveLength(2);
-    expect(body.segments[0].valid_from).toBe(preciseStart);
-    expect(body.segments[1].valid_from).toBeTruthy();
-    expect(body.segments[0].valid_to).toBeNull();
-    expect(body.segments[1].valid_to).toBeNull();
-  });
-
   it("refreshes the snapshot and applies selected prices from the drawer", async () => {
     const fetchMock = mock(base());
     mount();
     await screen.findAllByText("内置价目表");
     fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
     expect(await screen.findByText("确认价格更新")).toBeTruthy();
-    const checkbox = (await screen.findByLabelText("选择 example")) as HTMLInputElement;
+    const checkbox = (await screen.findByLabelText("选择 示例台账")) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "应用选中价格（1）" }));
     await waitFor(() => {
@@ -382,72 +356,6 @@ describe("prices surface", () => {
       expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ quote_ids: [snapshotQuote.id] });
     });
     await waitFor(() => expect(screen.queryByText("确认价格更新")).toBeNull());
-  });
-
-  it("requires confirmation before modifying a locked upstream profile", async () => {
-    const fetchMock = mock((url, init) =>
-      url === `/api/upstreams/${upstream.id}/models/${profile.model_id}/price` &&
-      init.method === "PUT"
-        ? response({ ...profile, input_usd_per_mtok: 9 })
-        : base()(url, init),
-    );
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-    fireEvent.change(await screen.findByLabelText("输入价格"), { target: { value: "9" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存价格" }));
-    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
-    const dialog = await screen.findByRole("dialog", { name: "修改已锁定的上游价格？" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认修改锁定价格" }));
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true),
-    );
-    const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
-    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
-      input_usd_per_mtok: 9,
-      cached_input_usd_per_mtok: 0,
-      output_usd_per_mtok: 6,
-      image_input_usd_per_mtok: 4,
-      cached_image_input_usd_per_mtok: 2,
-      image_output_usd_per_mtok: 10,
-      locked: true,
-      confirm_locked: true,
-    });
-  });
-
-  it("returns focus to the first price input after cancelling the lock confirmation", async () => {
-    mock(base());
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-    const price = await screen.findByLabelText("输入价格");
-    fireEvent.change(price, { target: { value: "9" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存价格" }));
-    const dialog = await screen.findByRole("dialog", { name: "修改已锁定的上游价格？" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "修改已锁定的上游价格？" })).toBeNull(),
-    );
-    await waitFor(() => expect(document.activeElement).toBe(price));
-  });
-
-  it("removes a locked override only after confirmation and sends confirm_locked", async () => {
-    const fetchMock = mock((url, init) =>
-      url.startsWith(`/api/upstreams/${upstream.id}/models/${profile.model_id}/price`) &&
-      init.method === "DELETE"
-        ? response(null, 204)
-        : base()(url, init),
-    );
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "移除覆盖" }));
-    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
-    const dialog = await screen.findByRole("dialog", {
-      name: "移除 example 的上游价格覆盖？",
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "移除覆盖" }));
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true),
-    );
-    const call = fetchMock.mock.calls.find(([, init]) => init?.method === "DELETE");
-    expect(String(call?.[0])).toContain("confirm_locked=true");
   });
 
   it("dismisses the snapshot reminder without changing prices", async () => {
@@ -538,7 +446,7 @@ describe("prices surface", () => {
     fireEvent.click(applyButton);
     expect(await screen.findByText(/报价基线已过期/)).toBeTruthy();
     expect(screen.getByText("确认价格更新")).toBeTruthy();
-    expect((screen.getByLabelText("选择 example") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("选择 示例台账") as HTMLInputElement).checked).toBe(true);
   });
 
   it("reopens existing candidates when the remote snapshot is unchanged", async () => {
@@ -587,7 +495,7 @@ describe("prices surface", () => {
     expect(screen.getAllByRole("button", { name: "重试" }).length).toBeGreaterThan(0);
   });
 
-  it("keeps the stable entry and manual profiles when price sync is off", async () => {
+  it("keeps the stable entry and ledger scopes when price sync is off", async () => {
     const fetchMock = mock((url, init) =>
       url === "/api/features" ? response(features(false)) : base()(url, init),
     );
@@ -595,7 +503,8 @@ describe("prices surface", () => {
     expect(await screen.findByRole("heading", { name: "价格源" })).toBeTruthy();
     expect(await screen.findByRole("switch", { name: "开启 价格同步" })).toBeTruthy();
     expect(await screen.findByText(/价格同步已关闭/)).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "价格档案" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "价格台账作用域" })).toBeTruthy();
+    expect(await screen.findByText("共享 GPT-4o")).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/price-sources")).toBe(false);
   });
 });

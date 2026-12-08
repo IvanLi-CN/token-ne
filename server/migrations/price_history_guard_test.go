@@ -60,14 +60,16 @@ func TestPriceHistoryGuard(t *testing.T) {
 
 	revisionID, timelineID, segmentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	modelID := "guard-" + uuid.NewString()[:8]
+	ledgerID := uuid.NewString()
 	mustExec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := conn.ExecContext(ctx, query, args...); err != nil {
 			t.Fatalf("exec %q: %v", query, err)
 		}
 	}
-	mustExec(`insert into price_revisions(id,model_id,source,locked,scope) values($1,$2,'manual',false,'global')`, revisionID, modelID)
-	mustExec(`insert into price_timelines(id,model_id,upstream_id,scope,current_version) values($1,$2,null,'global',1)`, timelineID, modelID)
+	mustExec(`insert into price_ledgers(id,name) values($1,$2)`, ledgerID, modelID)
+	mustExec(`insert into price_revisions(id,ledger_id,source,locked,scope) values($1,$2,'manual',false,'global')`, revisionID, ledgerID)
+	mustExec(`insert into price_timelines(id,ledger_id,upstream_id,scope,current_version) values($1,$2,null,'global',1)`, timelineID, ledgerID)
 	mustExec(`insert into price_timeline_versions(timeline_id,version) values($1,1)`, timelineID)
 	mustExec(`insert into price_timeline_segments(id,timeline_id,version,valid_from,price_revision_id) values($1,$2,1,now(),$3)`, segmentID, timelineID, revisionID)
 

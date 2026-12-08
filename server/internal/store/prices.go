@@ -35,9 +35,10 @@ func AppendGlobalRevision(ctx context.Context, tx pgx.Tx, modelID string, b Bill
 	}
 	var returned string
 	err = tx.QueryRow(ctx, `
-insert into price_revisions(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
+insert into price_revisions(id,ledger_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
   image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,source_id,locked,scope)
-values($1,$2,null,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'global') returning id::text`,
+select $1,b.ledger_id,null,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'global'
+from model_price_ledger_bindings b where b.model_id=$2 and b.released_at is null returning id::text`,
 		append([]any{id, modelID}, append(roundedBilling(b).params(), tiers, source, sourceID, locked)...)...).Scan(&returned)
 	return returned, normalize(err)
 }
@@ -50,9 +51,10 @@ func appendUpstreamRevision(ctx context.Context, tx pgx.Tx, modelID, upstreamID 
 	}
 	var returned string
 	err = tx.QueryRow(ctx, `
-insert into price_revisions(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
+insert into price_revisions(id,ledger_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
   image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,source_id,locked,scope)
-values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'manual',null,$15,'upstream') returning id::text`,
+select $1,b.ledger_id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'manual',null,$15,'upstream'
+from model_price_ledger_bindings b where b.model_id=$2 and b.released_at is null returning id::text`,
 		append([]any{id, modelID, upstreamID}, append(roundedBilling(b).params(), tiers, locked)...)...).Scan(&returned)
 	return returned, normalize(err)
 }
@@ -177,12 +179,70 @@ func mergeOptionalBilling(current Billing, incoming Billing) Billing {
 }
 func boolean(p *bool) bool { return p != nil && *p }
 
+// billingIsEmpty reports whether a caller supplied no price dimension at all.
+func billingIsEmpty(b Billing) bool {
+	for _, v := range []*float64{b.Input, b.Cached, b.CacheWrite, b.AudioIn, b.AudioOut,
+		b.Reasoning, b.Output, b.ImageIn, b.CachedImageIn, b.ImageOut} {
+		if v != nil {
+			return false
+		}
+	}
+	return len(b.Tiers) == 0
+}
+
+// ledgerForModelCreate resolves the ledger a new model incarnation belongs to.
+// Re-creating a deleted model reuses the retained ledger recorded by its newest
+// binding, so historical events keep resolving there; only a model whose
+// ledger was purged or archived gets a fresh, model-named ledger.
+func ledgerForModelCreate(ctx context.Context, tx pgx.Tx, modelID string, preferred *string) (string, bool, error) {
+	if preferred != nil {
+		// A create that names an existing ledger must not mint a model-ID ledger
+		// and then immediately rebind away from it.
+		var archived *time.Time
+		err := tx.QueryRow(ctx, `select archived_at from price_ledgers where id=$1 for update`, *preferred).Scan(&archived)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, ErrNotFound
+		}
+		if err != nil {
+			return "", false, normalize(err)
+		}
+		if archived != nil {
+			return "", false, ErrLedgerArchived
+		}
+		return *preferred, false, nil
+	}
+	var id string
+	var archived *time.Time
+	err := tx.QueryRow(ctx, `select l.id::text,l.archived_at
+from price_ledgers l join model_price_ledger_bindings b on b.ledger_id=l.id
+where b.model_id=$1
+order by b.effective_at desc limit 1`, modelID).Scan(&id, &archived)
+	if err == nil && archived == nil {
+		return id, false, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, normalize(err)
+	}
+	var taken bool
+	if err := tx.QueryRow(ctx, `select exists(select 1 from price_ledgers where name=$1 and archived_at is null)`, modelID).Scan(&taken); err != nil {
+		return "", false, normalize(err)
+	}
+	if taken {
+		return "", false, ErrLedgerNameTaken
+	}
+	id = uuid.NewString()
+	if _, err := tx.Exec(ctx, `insert into price_ledgers(id,name) values($1,$2)`, id, modelID); err != nil {
+		return "", false, normalize(err)
+	}
+	return id, true, nil
+}
+
 // createModelRow inserts a new model or revives an archived one with the same
 // model_id. The archived row keeps its created_at and every historical price
 // fact; the new incarnation gets an explicit revision and a new open timeline
 // segment backed by the submitted billing instead of reusing the old current
 // price. A live duplicate is a conflict.
-func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, source string, sourceID *string, locked bool, from time.Time) (string, error) {
+func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, source string, sourceID *string, locked bool, preferredLedger *string, from time.Time) (string, error) {
 	var archivedAt *time.Time
 	err := tx.QueryRow(ctx, `select archived_at from models where model_id=$1 for update`, m.ID).Scan(&archivedAt)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -191,9 +251,37 @@ func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, so
 	if err == nil && archivedAt == nil {
 		return "", ErrConflict
 	}
-	revision, err := AppendGlobalRevision(ctx, tx, m.ID, billing, source, sourceID, locked)
+	ledger, freshLedger, err := ledgerForModelCreate(ctx, tx, m.ID, preferredLedger)
 	if err != nil {
 		return "", err
+	}
+	if _, err := ensureLedgerTimeline(ctx, tx, ledger); err != nil {
+		return "", err
+	}
+	// A revived model still carries the open binding of its archived
+	// incarnation; close it at the creation instant before opening the new one.
+	if _, err := tx.Exec(ctx, `update model_price_ledger_bindings set released_at=$2
+where model_id=$1 and released_at is null`, m.ID, from); err != nil {
+		return "", normalize(err)
+	}
+	if _, err := tx.Exec(ctx, `insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at)
+values($1,$2,$3,$4)`, uuid.NewString(), m.ID, ledger, from); err != nil {
+		return "", normalize(err)
+	}
+	// A zero billing object means the caller did not supply a price at all
+	// (upstream preset, inline ledger create). REQ-PLB-001 requires an explicit
+	// unpriced gap there, not a revision whose every rate is unknown.
+	// A reused ledger is shared with other models: publishing the form billing
+	// into its global timeline would reprice every one of them and, because the
+	// helper truncates, delete future segments they still need. Only a fresh
+	// ledger receives the submitted first segment.
+	var revision *string
+	if freshLedger && !billingIsEmpty(billing) {
+		id, err := AppendGlobalRevision(ctx, tx, m.ID, billing, source, sourceID, locked)
+		if err != nil {
+			return "", err
+		}
+		revision = &id
 	}
 	r := roundedBilling(billing)
 	if archivedAt != nil {
@@ -201,43 +289,67 @@ func createModelRow(ctx context.Context, tx pgx.Tx, m Model, billing Billing, so
 update models set enabled=$2,kind=$3,shutdown_date=$4::text::date,
  input_usd_per_mtok=$5,cached_input_usd_per_mtok=$6,output_usd_per_mtok=$7,
  billing_revision_id=$8,billing_revision_scope='global',
+ price_ledger_id=$9,price_ledger_bound_at=$10,
  archived_at=null,archived_by=null,archive_reason=null,updated_at=now()
 where model_id=$1`,
-			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision)
+			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision, ledger, from)
 	} else {
 		_, err = tx.Exec(ctx, `
-insert into models(model_id,enabled,kind,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope)
-values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global')`,
-			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision)
+insert into models(model_id,enabled,kind,shutdown_date,input_usd_per_mtok,cached_input_usd_per_mtok,output_usd_per_mtok,billing_revision_id,billing_revision_scope,price_ledger_id,price_ledger_bound_at)
+values($1,$2,$3,$4::text::date,$5,$6,$7,$8,'global',$9,$10)`,
+			m.ID, m.Enabled, m.Kind, m.Shutdown, r.input, r.cached, r.output, revision, ledger, from)
 	}
 	if err != nil {
 		return "", normalize(err)
 	}
-	if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, revision, from, billing, locked); err != nil {
+	if freshLedger {
+		if revision == nil {
+			return "", nil
+		}
+		if _, err := ensureTimelineForNewModel(ctx, tx, m.ID, *revision, from, billing, locked); err != nil {
+			return "", err
+		}
+		return *revision, nil
+	}
+	// Reused ledger: keep its timeline untouched and point the compatibility
+	// cache at the ledger's current global revision (null inside a gap).
+	current, err := currentGlobalRevisionID(ctx, tx, ledger)
+	if err != nil {
 		return "", err
 	}
-	return revision, nil
+	if current == nil {
+		_, err = tx.Exec(ctx, `update models set billing_revision_id=null where model_id=$1`, m.ID)
+	} else {
+		_, err = tx.Exec(ctx, `update models set billing_revision_id=$2 where model_id=$1`, m.ID, *current)
+	}
+	if err != nil {
+		return "", normalize(err)
+	}
+	if current == nil {
+		return "", nil
+	}
+	return *current, nil
 }
 
 // saveModel runs inside SaveModel's audit transaction. A create appends the
 // initial global revision and inserts the pointer atomically. An update reuses
 // the current revision only when the rounded prices and lock state are
 // unchanged; any price or lock transition appends a new immutable revision.
-func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor string) (Model, error) {
+func saveModel(ctx context.Context, tx pgx.Tx, m Model, create bool, actor string, preferredLedger *string) (Model, error) {
 	if m.Kind == "" {
 		m.Kind = "chat"
 	}
 	now := time.Now().UTC()
 	if create {
-		if _, err := createModelRow(ctx, tx, m, m.Billing, "manual", nil, boolean(m.BillingLocked), now); err != nil {
+		if _, err := createModelRow(ctx, tx, m, m.Billing, "manual", nil, boolean(m.BillingLocked), preferredLedger, now); err != nil {
 			return Model{}, err
 		}
 	} else {
 		var compatRevision string
 		var compatLocked bool
 		var compatUpdated time.Time
-		if err := tx.QueryRow(ctx, `select m.billing_revision_id::text,r.locked,m.updated_at
-from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null for update of m`, m.ID).
+		if err := tx.QueryRow(ctx, `select coalesce(m.billing_revision_id::text,''),coalesce(r.locked,false),m.updated_at
+from models m left join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null for update of m`, m.ID).
 			Scan(&compatRevision, &compatLocked, &compatUpdated); errors.Is(err, pgx.ErrNoRows) {
 			return Model{}, ErrNotFound
 		} else if err != nil {
@@ -275,7 +387,14 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 		if current == nil || (compatRevision != current.PriceRevisionID && compatUpdated.After(current.ValidFrom)) {
 			gateLocked = compatLocked
 		}
-		if gateLocked && changed && !boolean(m.ConfirmLocked) {
+		ledgerLocked, err := ledgerLockedTx(ctx, tx, m.ID)
+		if err != nil {
+			return Model{}, err
+		}
+		if (gateLocked || ledgerLocked) && changed && !boolean(m.ConfirmLocked) {
+			if ledgerLocked {
+				return Model{}, ErrPriceLedgerLocked
+			}
 			return Model{}, ErrPriceProfileLocked
 		}
 		if !priceChanged && lockChanged {
@@ -295,7 +414,7 @@ from models m join price_revisions r on r.id=m.billing_revision_id where m.model
 			return Model{}, ErrNotFound
 		}
 	}
-	out, err := scanModel(tx.QueryRow(ctx, "select "+modelColumns+" from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", m.ID))
+	out, err := scanModel(tx.QueryRow(ctx, "select "+modelColumns+" from models m left join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1", m.ID))
 	if err != nil {
 		return Model{}, err
 	}
@@ -336,7 +455,7 @@ where mp.model_id=$1 and mp.upstream_id=$2`, modelID, upstreamArg).Scan(&revisio
 		return ErrNotFound
 	}
 	err = tx.QueryRow(ctx, `select billing_revision_id::text,r.created_at
-from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m`, modelID).Scan(&revisionID, &createdAt)
+from models m left join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 for update of m`, modelID).Scan(&revisionID, &createdAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -508,7 +627,14 @@ from model_prices where model_id=$1 and upstream_id=$2 for update`, modelID, ups
 		if compatErr == nil && currentSeg == nil {
 			gateLocked = compatLocked
 		}
-		if gateLocked && changed && !confirm {
+		ledgerLocked, lockErr := ledgerLockedTx(ctx, tx, modelID)
+		if lockErr != nil {
+			return fmt.Errorf("read ledger lock: %w", lockErr)
+		}
+		if (gateLocked || ledgerLocked) && changed && !confirm {
+			if ledgerLocked {
+				return ErrPriceLedgerLocked
+			}
 			return ErrPriceProfileLocked
 		}
 		if !priceChanged && lockChanged {
@@ -553,6 +679,15 @@ func (s *Store) DeleteUpstreamPrice(ctx context.Context, modelID, upstreamID str
 		err := tx.QueryRow(ctx, "select locked from model_prices where model_id=$1 and upstream_id=$2 for update", modelID, upstreamID).Scan(&compatLocked)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return normalize(err)
+		}
+		ledgerLocked, lockErr := ledgerLockedTx(ctx, tx, modelID)
+		if lockErr != nil {
+			return lockErr
+		}
+		// The ledger lock covers every scope, including an override that was
+		// saved while the ledger was still unlocked.
+		if ledgerLocked && !confirm {
+			return ErrPriceLedgerLocked
 		}
 		if compatLocked && !confirm {
 			return ErrPriceProfileLocked

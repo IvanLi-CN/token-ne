@@ -1,5 +1,6 @@
 import type { EgressProxyInput } from "../../features/upstreams/api";
 import { presetFor } from "../scenes";
+import { bindModelToLedger } from "./ledgers";
 import {
   archiveUpstream,
   createEgressProxy,
@@ -48,8 +49,30 @@ export const modelRoutes: Route[] = [
     pattern: /^\/models\/([^/]+)$/,
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
-      const updated = updateModel(state, id, call.body as Parameters<typeof updateModel>[2]);
-      return updated ? { response: json(updated), label: `更新模型 ${id}` } : notFound("模型");
+      const body = call.body as
+        | (Parameters<typeof updateModel>[2] & { price_ledger_id?: string })
+        | undefined;
+      if (!body || typeof body !== "object") {
+        return failure(400, "malformed_request", "invalid field type");
+      }
+      const ledgerId = body?.price_ledger_id;
+      if (ledgerId !== undefined) {
+        if (ledgerId === "") {
+          return failure(422, "validation_failed", "invalid ledger", [
+            { path: "price_ledger_id", reason: "must be a ledger id" },
+          ]);
+        }
+        const ledger = state.priceLedgers.find((row) => row.ledger_id === ledgerId);
+        if (!ledger) return notFound("价格台账");
+        if (ledger.archived_at) {
+          return failure(409, "price_ledger_archived", "the ledger is archived");
+        }
+      }
+      const updated = updateModel(state, id, body);
+      if (!updated) return notFound("模型");
+      if (ledgerId !== undefined) bindModelToLedger(state, id, ledgerId);
+      const bound = state.models.find((model) => model.model_id === id) ?? updated;
+      return { response: json(bound), label: `更新模型 ${id}` };
     },
   },
   {

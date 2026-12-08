@@ -72,7 +72,15 @@ func enqueuePricingRecalc(ctx context.Context, tx pgx.Tx, batchID, actor, origin
 			return "", err
 		}
 		if len(found) != len(ids) {
-			return "", ErrNotFound
+			// The automatic fan-out list is derived from the ledger's bindings,
+			// not from the caller's selection: a model archived or purged in
+			// between must not roll back an unrelated price publish.
+			if origin != "auto" {
+				return "", ErrNotFound
+			}
+			if len(found) == 0 {
+				return "", nil
+			}
 		}
 		ids = found
 	}
@@ -155,16 +163,89 @@ where b.origin='auto' and j.model_id=$1 and j.status='running'`, modelID).Scan(&
 				}
 			}
 		}
-		var version int64
-		if err := tx.QueryRow(ctx, "select pricing_version from models where model_id=$1 and archived_at is null", modelID).Scan(&version); err != nil {
+		// A ranged job (attribution correction, history rewrite) must cover
+		// every binding interval the range touches; a job pinned to the open
+		// binding would silently skip events priced by an older ledger.
+		intervals, err := recalcIntervals(ctx, tx, modelID, jobFrom, to)
+		if err != nil {
+			return "", err
+		}
+		if len(intervals) == 0 {
+			// The requested window can end before this model's first binding
+			// interval (attribution correction onto a newer model). That is an
+			// empty range, not a missing model.
+			continue
+		}
+		for _, iv := range intervals {
+			if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,ledger_id,ledger_pricing_version,binding_effective_at,binding_next_effective_at,status)
+values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued')`,
+				uuid.NewString(), batchID, modelID, jobFrom, to, jobForce, iv.ledgerID, iv.version, iv.effective, iv.next); err != nil {
+				return "", normalize(err)
+			}
+		}
+	}
+	if len(ids) > 0 {
+		var jobs int
+		if err := tx.QueryRow(ctx, `select count(*) from pricing_recalc_jobs where batch_id=$1`, batchID).Scan(&jobs); err != nil {
 			return "", normalize(err)
 		}
-		if _, err := tx.Exec(ctx, `insert into pricing_recalc_jobs(id,batch_id,model_id,from_at,to_at,force,target_version,status)
-values($1,$2,$3,$4,$5,$6,$7,'queued')`, uuid.NewString(), batchID, modelID, jobFrom, to, jobForce, version); err != nil {
-			return "", normalize(err)
+		if jobs == 0 {
+			// Every requested model had an empty range; close the batch instead
+			// of leaving it queued forever.
+			if _, err := tx.Exec(ctx, `update pricing_recalc_batches set status='completed',updated_at=now() where id=$1`, batchID); err != nil {
+				return "", normalize(err)
+			}
 		}
 	}
 	return batchID, nil
+}
+
+// recalcInterval is one binding interval captured by a recalculation job.
+type recalcInterval struct {
+	ledgerID  string
+	version   int64
+	effective time.Time
+	next      *time.Time
+}
+
+// recalcIntervals returns the binding intervals a job must cover. Without a
+// range the job follows the model's current open binding; with one it spans
+// every interval the range overlaps, so a rebind does not hide older events.
+func recalcIntervals(ctx context.Context, tx pgx.Tx, modelID string, from, to *time.Time) ([]recalcInterval, error) {
+	var rows pgx.Rows
+	var err error
+	if from == nil {
+		rows, err = tx.Query(ctx, `select b.ledger_id::text,l.pricing_version,b.effective_at,
+  (select min(n.effective_at) from model_price_ledger_bindings n where n.model_id=b.model_id and n.effective_at > b.effective_at)
+from model_price_ledger_bindings b
+join price_ledgers l on l.id=b.ledger_id
+where b.model_id=$1 and b.released_at is null`, modelID)
+	} else {
+		rows, err = tx.Query(ctx, `select b.ledger_id::text,l.pricing_version,b.effective_at,
+  coalesce(b.released_at,(select min(n.effective_at) from model_price_ledger_bindings n where n.model_id=b.model_id and n.effective_at > b.effective_at))
+from model_price_ledger_bindings b
+join price_ledgers l on l.id=b.ledger_id
+where b.model_id=$1
+  and coalesce(b.released_at,'infinity'::timestamptz) > coalesce($2::timestamptz,'-infinity'::timestamptz)
+  and ($3::timestamptz is null or b.effective_at < $3::timestamptz)
+order by b.effective_at`, modelID, from, to)
+	}
+	if err != nil {
+		return nil, normalize(err)
+	}
+	defer rows.Close()
+	out := []recalcInterval{}
+	for rows.Next() {
+		var iv recalcInterval
+		if err := rows.Scan(&iv.ledgerID, &iv.version, &iv.effective, &iv.next); err != nil {
+			return nil, normalize(err)
+		}
+		out = append(out, iv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, normalize(err)
+	}
+	return out, nil
 }
 
 // enqueueAutoRecalc is the in-transaction hook used after a timeline write.
@@ -172,8 +253,18 @@ func enqueueAutoRecalc(ctx context.Context, tx pgx.Tx, actor, modelID string, fo
 	return enqueueAutoRecalcFrom(ctx, tx, actor, modelID, nil, force)
 }
 
+// enqueueAutoRecalcFrom enqueues the automatic recalculation of one publish. A
+// ledger prices every model bound to it, so the batch carries one job per bound
+// model rather than only the model whose editor triggered the change.
 func enqueueAutoRecalcFrom(ctx context.Context, tx pgx.Tx, actor, modelID string, from *time.Time, force bool) error {
-	_, err := enqueuePricingRecalc(ctx, tx, uuid.NewString(), actor, "auto", []string{modelID}, false, from, nil, force)
+	models, err := boundModelsOfLedger(ctx, tx, modelID)
+	if err != nil {
+		return err
+	}
+	if len(models) == 0 {
+		models = []string{modelID}
+	}
+	_, err = enqueuePricingRecalc(ctx, tx, uuid.NewString(), actor, "auto", models, false, from, nil, force)
 	return err
 }
 
@@ -389,10 +480,26 @@ func (s *Store) RetryRecalcBatch(ctx context.Context, batchID string, a Audit) (
 select id from pricing_recalc_jobs where batch_id=$1 and status in ('failed','cancelled','superseded'))`, batchID); err != nil {
 			return normalize(err)
 		}
-		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs set status='queued',cursor_at=null,cursor_event_id=null,
-error=null,started_at=null,finished_at=null,scanned=0,updated=0,skipped=0,unknown=0,
-target_version=coalesce((select m.pricing_version from models m where m.model_id=pricing_recalc_jobs.model_id and m.archived_at is null),target_version),updated_at=now()
-where batch_id=$1 and status in ('failed','cancelled','superseded')`, batchID)
+		// A retry re-captures the whole binding identity, not only the version:
+		// after a rebind the old ledger and interval would otherwise be priced
+		// with the new ledger's revisions.
+		tag, err := tx.Exec(ctx, `update pricing_recalc_jobs j
+set status='queued',cursor_at=null,cursor_event_id=null,
+  error=null,started_at=null,finished_at=null,scanned=0,updated=0,skipped=0,unknown=0,
+  -- A ranged job keeps the binding interval it was enqueued for; only an
+  -- open-ended job follows the model's current binding on retry.
+  ledger_id=case when j.from_at is null then b.ledger_id else j.ledger_id end,
+  ledger_pricing_version=case when j.from_at is null then l.pricing_version else j.ledger_pricing_version end,
+  binding_effective_at=case when j.from_at is null then b.effective_at else j.binding_effective_at end,
+  binding_next_effective_at=case when j.from_at is null then
+    (select min(n.effective_at) from model_price_ledger_bindings n
+      where n.model_id=j.model_id and n.effective_at > b.effective_at)
+    else j.binding_next_effective_at end,
+  updated_at=now()
+from model_price_ledger_bindings b
+join price_ledgers l on l.id=b.ledger_id
+where j.batch_id=$1 and j.status in ('failed','cancelled','superseded')
+  and b.model_id=j.model_id and b.released_at is null`, batchID)
 		if err != nil {
 			return normalize(err)
 		}

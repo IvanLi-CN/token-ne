@@ -193,10 +193,10 @@ func (t *usageTxFake) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
 	switch {
 	case strings.Contains(q, "exists(select 1 from core_instances"):
 		return usageRow{values: []any{true}}
-	case strings.Contains(q, "jsonb_object_agg(m.model_id"):
+	case strings.Contains(q, "jsonb_object_agg(bm.model_id"):
 		data := t.priceJSON
 		if data == nil {
-			data = []byte(`{"gpt-5":{"Input":"0","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"0"}}`)
+			data = []byte(`{"Bindings":{"gpt-5":[{"LedgerID":"ledger-1","EffectiveAt":"0001-01-01T00:00:00Z","ReleasedAt":null}]},"Ledgers":{"ledger-1":{"Input":"0","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"0"}}}`)
 		}
 		return usageRow{values: []any{data}}
 	case strings.Contains(q, "array(select event_id"):
