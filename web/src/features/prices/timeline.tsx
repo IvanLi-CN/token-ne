@@ -695,14 +695,19 @@ export function PriceTimelineDrawer({
                         </Field>
                       ))}
                     </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span>锁定整个价格台账（全局与全部上游覆盖）</span>
-                      <Switch
-                        checked={ledgerLocked ?? false}
-                        label="锁定整个价格台账"
-                        onChange={setLockConfirm}
-                        disabled={editDisabled || !ledgerId || ledgerLocked === undefined}
-                      />
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm">台账锁定</span>
+                        <Switch
+                          checked={ledgerLocked ?? false}
+                          label="台账锁定"
+                          onChange={setLockConfirm}
+                          disabled={editDisabled || !ledgerId || ledgerLocked === undefined}
+                        />
+                      </div>
+                      <p className="muted text-xs">
+                        作用于整个价格台账：全局与全部上游覆盖。锁定后，改价或应用报价都需要先解锁确认；解锁不会改动价格。
+                      </p>
                     </div>
                     <FieldFailure error={lockError} />
                   </div>
