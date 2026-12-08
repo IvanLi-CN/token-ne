@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure } from "../../components/field-errors";
@@ -668,17 +667,25 @@ export function PriceTimelineDrawer({
                   <span
                     aria-hidden="true"
                     className="pointer-events-none absolute hidden lg:block"
-                    style={{ top: arrowTop - 7, left: -8.25 }}
+                    style={{ top: arrowTop - 7, left: -8.5 }}
                   >
                     {/* Break the rule between the two arm ends so the arrowhead
                         replaces that stretch: --<-- */}
-                    <span className="absolute top-[3.5px] left-[8.75px] h-[7px] w-[3px] -translate-x-1/2 bg-[var(--card-bg)]" />
-                    <ChevronLeft
-                      size={14}
-                      strokeWidth={1.5}
-                      strokeLinecap="round"
+                    <span className="absolute top-0 left-[9px] h-[14px] w-[3px] -translate-x-1/2 bg-[var(--card-bg)]" />
+                    <svg
+                      aria-hidden="true"
+                      width="10"
+                      height="14"
+                      viewBox="0 0 10 14"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1"
+                      strokeLinecap="butt"
+                      strokeLinejoin="miter"
                       className="relative text-[var(--border)]"
-                    />
+                    >
+                      <path d="M9 0 L0 7 L9 14" />
+                    </svg>
                   </span>
                 )}
                 {!selectedSegment ? (
