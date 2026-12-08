@@ -652,6 +652,7 @@ export function PriceTimelineDrawer({
                     )}
                     <SourceFillControl
                       ledgerId={ledgerId}
+                      modelId={modelId}
                       disabled={editDisabled || !canEditBilling}
                       fill={fill}
                       dirty={dirty}

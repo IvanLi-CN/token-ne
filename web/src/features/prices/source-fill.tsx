@@ -1,3 +1,4 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { FieldFailure } from "../../components/field-errors";
@@ -15,12 +16,14 @@ export type SourceFillSummary = { sourceModelId: string; filled: number; missing
  */
 export function SourceFillControl({
   ledgerId,
+  modelId,
   disabled,
   fill,
   dirty,
   onPick,
 }: {
   ledgerId?: string;
+  modelId?: string;
   disabled?: boolean;
   fill?: SourceFillSummary;
   dirty: boolean;
@@ -30,12 +33,8 @@ export function SourceFillControl({
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="secondary"
-          onClick={() => setOpen((value) => !value)}
-          disabled={disabled || !ledgerId}
-        >
-          {open ? "收起价格源" : "从价格源填入"}
+        <Button variant="secondary" onClick={() => setOpen(true)} disabled={disabled || !ledgerId}>
+          从价格源填入
         </Button>
         {fill && (
           <span className="muted text-xs">
@@ -46,7 +45,33 @@ export function SourceFillControl({
         {fill && dirty && <StatusBadge tone="warning">未保存</StatusBadge>}
       </div>
       {!ledgerId && <p className="muted text-xs">模型尚未返回绑定台账，无法设置价格源映射。</p>}
-      {open && ledgerId && <SourceFillPanel disabled={disabled} onPick={onPick} />}
+      {ledgerId && (
+        <Dialog.Root open={open} onOpenChange={setOpen}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="dialog-overlay" />
+            <Dialog.Content className="dialog-content">
+              <Dialog.Title>从价格源填入</Dialog.Title>
+              <Dialog.Description>
+                {modelId ? `系统模型 ${modelId}：` : ""}
+                选中一行后把该行非空的计费维度写入当前草稿，并把该作用域的价格源映射设为该行。不会保存、不会创建价格修订，也不会排队重算。
+              </Dialog.Description>
+              <SourceFillPanel
+                initialQuery={modelId ?? ""}
+                disabled={disabled}
+                onPick={(sourceId, row) => {
+                  onPick(sourceId, row);
+                  setOpen(false);
+                }}
+              />
+              <div className="dialog-actions">
+                <Dialog.Close asChild>
+                  <Button variant="secondary">关闭</Button>
+                </Dialog.Close>
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
     </>
   );
 }
@@ -57,9 +82,11 @@ export function SourceFillControl({
  * and records the scope mapping. The panel never saves a timeline or a price.
  */
 export function SourceFillPanel({
+  initialQuery = "",
   disabled,
   onPick,
 }: {
+  initialQuery?: string;
   disabled?: boolean;
   onPick: (sourceId: string, row: SourceModel) => void;
 }) {
@@ -68,7 +95,9 @@ export function SourceFillPanel({
     queryFn: ({ signal }) => pricesApi.sources(signal),
   });
   const [sourceId, setSourceId] = useState("builtin");
-  const [q, setQ] = useState("");
+  // Seed the search with the model being edited so the catalog opens on the
+  // rows that likely carry its official price; the operator can still clear it.
+  const [q, setQ] = useState(initialQuery);
   const [vendor, setVendor] = useState("");
 
   useEffect(() => {
@@ -87,13 +116,7 @@ export function SourceFillPanel({
   const vendors = catalog.data?.vendors ?? [];
 
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-[var(--border)] p-4">
-      <div>
-        <h4 className="font-medium">从价格源填入</h4>
-        <p className="muted text-xs">
-          选中一行后把该行非空的计费维度写入当前草稿，并把该作用域的价格源映射设为该行。不会保存、不会创建价格修订，也不会排队重算；源未提供的维度保留草稿原值。
-        </p>
-      </div>
+    <div className="mt-3 flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="grid gap-1 text-sm">
           <span className="muted">价格源</span>
