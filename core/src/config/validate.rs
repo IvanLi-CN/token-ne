@@ -171,6 +171,7 @@ impl Config {
         self.validate_downstream_keys()?;
         self.validate_models()?;
         self.validate_upstreams(options)?;
+        self.validate_image_attempt_budget()?;
         self.validate_egress_proxies()?;
         self.validate_upstream_models()?;
         self.validate_routing_capabilities()?;
@@ -545,6 +546,19 @@ impl Config {
             DAY_MS,
             "limits.shutdown_grace_ms",
         )
+    }
+
+    /// 生图尝试预算：范围 1–10，且大于 1 的值必须由 `features.image_attempt_budget` 守护。
+    fn validate_image_attempt_budget(&self) -> Result<()> {
+        for (i, upstream) in self.upstreams.iter().enumerate() {
+            let path = format!("upstreams[{i}].image_max_attempts");
+            range(upstream.image_max_attempts.into(), 1, 10, &path)?;
+            require(
+                upstream.image_max_attempts == 1 || self.features.image_attempt_budget,
+                &path,
+            )?;
+        }
+        Ok(())
     }
 
     /// 出站代理是安全语义：能力标记必须守护字段，id 必须唯一且规范，绑定不能悬空。

@@ -210,7 +210,7 @@ get_json "/api/upstreams/$UPSTREAM_ID" "$TMP/upstream-after-import.json"
 CAPS_REV="$(jq -r '.capabilities_revision' "$TMP/upstream-after-import.json")"
 jq -e --arg m "$MODEL_ID" '.models | any(.model_id == $m and .upstream_model_id == "mock-model")' "$TMP/upstream-after-import.json" >/dev/null || fail "catalog binding did not keep the upstream model ID"
 # Imported capabilities start disabled; enabling one is an explicit revisioned edit.
-UPDATED="$(jq -c --arg m "$MODEL_ID" --arg rev "$CAPS_REV" '{name,kind,base_url,auth_style,enabled,capabilities_revision:($rev|tonumber),models:[{upstream_model_id:"mock-model",model_id:$m,enabled:true}]}' "$TMP/upstream-after-import.json")"
+UPDATED="$(jq -c --arg m "$MODEL_ID" --arg rev "$CAPS_REV" '{name,kind,base_url,auth_style,enabled,capabilities_revision:($rev|tonumber),image_max_attempts:(.image_max_attempts // 1),models:[{upstream_model_id:"mock-model",model_id:$m,enabled:true}]}' "$TMP/upstream-after-import.json")"
 expect_code "$(call PUT "/api/upstreams/$UPSTREAM_ID" "$UPDATED" "$TMP/upstream-enabled.json")" 200 "enable capability" "$TMP/upstream-enabled.json"
 jq -e --arg m "$MODEL_ID" '.models | any(.model_id == $m and .enabled == true)' "$TMP/upstream-enabled.json" >/dev/null || fail "binding not enabled"
 

@@ -62,6 +62,37 @@ fn valid_fixture_and_unknown_fields() {
     f["upstreams"][0]["future"] = json!("ignored");
     assert!(parse(&f).is_ok());
 }
+
+#[test]
+fn image_attempt_budget_requires_the_declared_capability() {
+    // 预算大于 1 必须由 features.image_attempt_budget 守护，路径指向该上游。
+    let mut f = fixture();
+    f["upstreams"][0]["image_max_attempts"] = json!(5);
+    match parse(&f) {
+        Ok(_) => panic!("accepted a budget above 1 without the capability"),
+        Err(error) => assert_eq!(error.0, "upstreams[0].image_max_attempts"),
+    }
+    f["features"]["image_attempt_budget"] = json!(true);
+    let parsed = parse(&f).unwrap();
+    assert_eq!(parsed.upstreams[0].image_max_attempts, 5);
+    assert!(parsed.features.image_attempt_budget);
+
+    // 范围 1–10 独立于能力标记。
+    for value in [0, 11] {
+        let mut f = fixture();
+        f["features"]["image_attempt_budget"] = json!(true);
+        f["upstreams"][0]["image_max_attempts"] = json!(value);
+        match parse(&f) {
+            Ok(_) => panic!("accepted an out-of-range image_max_attempts of {value}"),
+            Err(error) => assert_eq!(error.0, "upstreams[0].image_max_attempts"),
+        }
+    }
+
+    // 缺失按 1，且不需要能力标记。
+    let parsed = parse(&fixture()).unwrap();
+    assert_eq!(parsed.upstreams[0].image_max_attempts, 1);
+    assert!(!parsed.features.image_attempt_budget);
+}
 #[test]
 fn invalid_fixtures() {
     let cases = [

@@ -106,6 +106,7 @@ async function seed() {
     auth_style: current.auth_style,
     enabled: current.enabled,
     capabilities_revision: current.capabilities_revision,
+    image_max_attempts: current.image_max_attempts,
     models: [
       {
         model_id: "gpt-4o-mini",

@@ -19,7 +19,8 @@ func archivedTestUpstream(t *testing.T, id, name string, archived bool) store.Up
 		Enabled: true, Models: []store.Capability{},
 		Source:  store.UpstreamSource{Type: "manual"},
 		Connect: 10000, FirstByte: 90000, Idle: 300000,
-		Created: time.Now().UTC(), Updated: time.Now().UTC(),
+		ImageMaxAttempts: 1,
+		Created:          time.Now().UTC(), Updated: time.Now().UTC(),
 	}
 	if archived {
 		now := time.Now().UTC()

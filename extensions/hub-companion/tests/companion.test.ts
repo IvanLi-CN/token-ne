@@ -197,6 +197,7 @@ describe("Companion create flow", () => {
       connect_timeout_ms: 1200,
       first_byte_timeout_ms: 3000,
       idle_timeout_ms: 4000,
+      image_max_attempts: 3,
     });
     expect(store.getState()?.stage).toBe("upstream_created");
     const create = tokenNeRequests.find(
@@ -210,6 +211,7 @@ describe("Companion create flow", () => {
       connect_timeout_ms: 1200,
       first_byte_timeout_ms: 3000,
       idle_timeout_ms: 4000,
+      image_max_attempts: 3,
       source: { type: "hub_companion", hub_key_id: "key-1" },
     });
   });

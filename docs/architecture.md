@@ -188,7 +188,7 @@ stateDiagram-v2
     Routing --> Rejected: 无匹配路由
     Routing --> Attempting: 有候选
     Attempting --> Retryable: 文本：连接失败/首字节超时/可重试状态/提交前错误事件
-    Attempting --> Retryable: 生图：连接/DNS/TLS 失败或可重试状态
+    Attempting --> Retryable: 生图：未收到上游响应头时的连接/DNS/TLS 失败或可重试状态
     Attempting --> Committed: 可提交响应
     Retryable --> Attempting: 文本：仍有候选且次数 < 3
     Retryable --> Attempting: 生图：同一候选的未计费失败且预算未耗尽
@@ -278,7 +278,7 @@ core/src/
 - 文本端点：同一上游已在本请求中尝试过。
 - 文本端点：尝试次数达到 3。
 
-**生图端点**：可重试集合收窄为连接/DNS/TLS 失败与快照可重试状态集合（`retry.retry_statuses`，默认 `408`/`429`/`500`/`502`/`503`/`504`）；首字节超时、空闲超时、提交前 SSE 错误与缓冲内 `error` 对象一律不重试；次数上限来自上游级生图尝试预算，且不得切换到其他候选。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。
+**生图端点**：可重试集合收窄为未收到上游响应头时的连接/DNS/TLS 失败与快照可重试状态集合（`retry.retry_statuses`，默认 `408`/`429`/`500`/`502`/`503`/`504`）；首字节超时、空闲超时、提交前 SSE 错误与缓冲内 `error` 对象一律不重试；次数上限来自上游级生图尝试预算，且不得切换到其他候选。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。
 
 ### SSE 解析
 
