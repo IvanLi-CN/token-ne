@@ -13,6 +13,7 @@
 - [配置与事件 Schema](./schemas/)：config、usage-batch、heartbeat 和 error JSON Schema；core status 复用 heartbeat 的 `payload` 定义。
 - [Golden fixtures](./fixtures/)：配置、usage、heartbeat、管理错误和 OpenAI 错误样例。
 - [Web 设计规格](../DESIGN.md)：页面、状态、交互、视觉边界和 demo 面。
+- [品牌与发布资产](./assets/brand/README.md)：Logo 源文件、4:5 海报和 1280×640 社交图的用途与尺寸。
 - [技术选型](./tech-selection.md)：版本基线、依赖选择、兼容性门禁和被否决方案。
 - [产品版本发布 Spec](./specs/product-version-release/SPEC.md)：target-only 手动发布、统一版本、不可变身份、latest 部署通道、同版本 core 自动部署和恢复边界。
 - [管理员 OIDC 登录 Spec](./specs/oidc-admin-login/SPEC.md)：Authelia 管理登录、身份绑定、本地登录 break-glass、配置优先级和会话 TTL。
