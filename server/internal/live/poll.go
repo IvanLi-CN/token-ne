@@ -11,8 +11,7 @@ import (
 )
 
 // ActiveInstance is one core as the live view reports it. Inflight is the
-// number of deduplicated records attributed to the instance, not a second
-// counter from the core.
+// instance's deduplicated non-unknown records plus the core-reported overflow.
 type ActiveInstance struct {
 	InstanceID     string `json:"instance_id"`
 	State          string `json:"state"`
@@ -26,10 +25,13 @@ type ActiveInstance struct {
 // ActivePayload is the merged in-flight view. Records are deduplicated by
 // request_id across instances and bounded by the hub's active cap.
 type ActivePayload struct {
-	CapturedAt time.Time            `json:"captured_at"`
-	Overflow   int                  `json:"overflow"`
-	Instances  []ActiveInstance     `json:"instances"`
-	Records    []cores.ActiveRecord `json:"records"`
+	CapturedAt time.Time `json:"captured_at"`
+	// Overflow counts active records the bounded snapshot omitted: core-reported
+	// displacement plus hub truncation of non-unknown records. Unknown grace
+	// records are not active and are not counted.
+	Overflow  int                  `json:"overflow"`
+	Instances []ActiveInstance     `json:"instances"`
+	Records   []cores.ActiveRecord `json:"records"`
 }
 
 type missingRecord struct {
@@ -180,7 +182,13 @@ func (h *Hub) applyPoll(results []pollResult, now time.Time) {
 		return records[i].StartedAt.After(records[j].StartedAt)
 	})
 	if len(records) > h.opts.MaxActive {
-		overflow += len(records) - h.opts.MaxActive
+		// Unknown grace records are not active; dropping one must not inflate
+		// the in-flight KPI through overflow.
+		for _, record := range records[h.opts.MaxActive:] {
+			if !record.Unknown {
+				overflow++
+			}
+		}
 		records = records[:h.opts.MaxActive]
 	}
 

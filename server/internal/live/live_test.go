@@ -572,6 +572,40 @@ func TestPollDeduplicatesAndDropsUnknown(t *testing.T) {
 	}
 }
 
+// The hub cap drops the oldest records first. An unknown grace record in the
+// dropped tail is not active and must not reappear in the in-flight KPI via
+// overflow.
+func TestHubTruncationDoesNotCountUnknownAsInflight(t *testing.T) {
+	now := time.Now().UTC()
+	instance := "0193f0c2-7b1a-7c3e-9f00-000000000053"
+	record := func(id string, age time.Duration) cores.ActiveRecord {
+		return cores.ActiveRecord{RequestID: id, InstanceID: instance, Phase: "requesting", StartedAt: now.Add(-age)}
+	}
+	a, b, c := record("req-a", 3*time.Second), record("req-b", 2*time.Second), record("req-c", time.Second)
+	peer := &fakePeer{}
+	peer.set(instance, cores.LiveActive{InstanceID: instance, CapturedAt: now, Active: []cores.ActiveRecord{a, b, c}})
+	f := &fakeQueries{instances: []store.LiveInstance{{ID: instance, Address: "core:8080", State: "running", LiveSupported: true}}}
+	h := NewHub(Options{Queries: f, Peer: peer, Now: func() time.Time { return now }, MaxActive: 2})
+	h.poll(context.Background())
+
+	// A disappears without a terminal event and becomes an unknown grace
+	// record. It is the oldest, so the cap drops it again.
+	peer.set(instance, cores.LiveActive{InstanceID: instance, CapturedAt: now, Active: []cores.ActiveRecord{b, c}})
+	h.poll(context.Background())
+	active := h.Active()
+	if active.Overflow != 0 {
+		t.Fatalf("overflow = %d, want 0 when only an unknown record is truncated", active.Overflow)
+	}
+	if got := activeCounts(active); got.Inflight != 2 {
+		t.Fatalf("inflight = %d, want 2", got.Inflight)
+	}
+	for _, inst := range active.Instances {
+		if inst.InstanceID == instance && inst.Inflight != 2 {
+			t.Fatalf("instance inflight = %d, want 2", inst.Inflight)
+		}
+	}
+}
+
 // Every contract topic renders a payload with the current fixtures; a missing
 // implementation would surface as an unavailable frame.
 func TestAllTopicsBuild(t *testing.T) {

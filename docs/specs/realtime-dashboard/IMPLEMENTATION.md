@@ -6,7 +6,7 @@
 
 - Implementation: 实时页、亲和可见性、会话/上游详情页与 scoped 记录均已实现；剩余项见 Remaining Gaps
 - Lifecycle: active
-- Catalog note: `/live`、单一认证 SSE、core 活跃快照、500ms 轮询、250ms/1s/5s 合并窗口、`prompt_cache_key` 元数据与 demo 场景均已落地；REQ-LIVE-013 已返回亲和字段，亲和候选排序与当前绑定重算仍待实现；5 分钟工作集亲和快照、每模型 chip/tooltip、上游亲和计数、会话/上游可深链详情页、scoped 调用记录与 `live.upstream-detail` 已落地；响应头级 `Referrer-Policy` 与原始 key 的日志/审计脱敏仍待补。 评审回合已补齐：实时页筛选/排序进 URL、实时记录表与模型性能表窗口化、上游卡片网格窗口化（会话列表加行语义）、两 topic 的 `captured_at` 对账、卡片不再用 `role=link` 包裹按钮、上游亲和 tooltip 可键盘聚焦、上游详情返回上游网格、上游详情长文本单元格单行截断、任意 `prompt_cache_key` 形态可深链；仍未实现：路由决策/出站代理/实例列表的窗口化、响应头级 `Referrer-Policy`、记录详情抽屉的 URL 化。
+- Catalog note: `/live`、单一认证 SSE、core 活跃快照、500ms 轮询、250ms/1s/2s 合并窗口、`prompt_cache_key` 元数据与 demo 场景均已落地；REQ-LIVE-013 已返回亲和字段，亲和候选排序与当前绑定重算仍待实现；5 分钟工作集亲和快照、每模型 chip/tooltip、上游亲和计数、会话/上游可深链详情页、scoped 调用记录与 `live.upstream-detail` 已落地；响应头级 `Referrer-Policy` 与原始 key 的日志/审计脱敏仍待补。 评审回合已补齐：实时页筛选/排序进 URL、实时记录表与模型性能表窗口化、上游卡片网格窗口化（会话列表加行语义）、两 topic 的 `captured_at` 对账、卡片不再用 `role=link` 包裹按钮、上游亲和 tooltip 可键盘聚焦、上游详情返回上游网格、上游详情长文本单元格单行截断、任意 `prompt_cache_key` 形态可深链；仍未实现：路由决策/出站代理/实例列表的窗口化、响应头级 `Referrer-Policy`、记录详情抽屉的 URL 化。
 
 ## Implementation Coverage
 
@@ -60,7 +60,7 @@
 
 ## Coverage / rollout summary
 
-- 控制面每 500ms 轮询可达且声明能力的 core，按 `request_id` 合并；topic 刷新按 250ms/1s/5s 独立合并。
+- 控制面每 500ms 轮询可达且声明能力的 core，按 `request_id` 合并；topic 刷新按 250ms/1s/2s 独立合并。
 - 实时页把事件与快照错误限制在各自区域；404/401/不可用不会清空已可用区域。
 - 演示站为独立构建产物 `web/dist-demo`，不进入 API 镜像。
 

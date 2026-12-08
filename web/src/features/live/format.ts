@@ -13,6 +13,21 @@ export const liveStatusMeta: Record<
   unauthorized: { label: "会话失效", tone: "error" },
 };
 
+/**
+ * Inflight is only known for a live-capable core that the hub actually polls
+ * (running or warming). Old, draining and unreachable cores must render
+ * unknown instead of a fabricated zero.
+ */
+export function instanceInflightKnown(instance: {
+  state?: string;
+  live_supported?: boolean;
+}): boolean {
+  return (
+    instance.live_supported !== false &&
+    (instance.state === "running" || instance.state === "warming")
+  );
+}
+
 export function displayAgo(at: number | null, now: number): string {
   if (at === null) return "未知";
   const age = Math.max(0, now - at);
