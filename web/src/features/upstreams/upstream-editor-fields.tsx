@@ -1,6 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { ErrorState, Spinner, Switch } from "../../components/primitives";
+import { ErrorState, Spinner } from "../../components/primitives";
 import { SegmentedControl, SegmentedField } from "../../components/segmented";
 import { Select } from "../../components/select";
 import {
@@ -11,7 +11,7 @@ import {
 } from "../../lib/compression";
 import type { DataPlaneSettings } from "../cores/api";
 import { errorMessage, Field } from "../models/management";
-import type { EgressProxy, Upstream, UpstreamDraft, WireProtocol } from "./api";
+import type { EgressProxy, Upstream, UpstreamDraft, UpstreamTier, WireProtocol } from "./api";
 import { egressAvailable, egressUnavailableReason } from "./egress";
 
 const compressionAlgorithmChoices: Record<(typeof requestCompressionAlgorithms)[number], string> = {
@@ -28,14 +28,22 @@ export const timeouts = [
   ["idle_timeout_ms", "空闲超时（ms）", 3600000, 300000],
 ] as const;
 
+const tierOptions: { value: UpstreamTier; label: string }[] = [
+  { value: "primary", label: "主力" },
+  { value: "standard", label: "普通" },
+  { value: "last_resort", label: "兜底" },
+  { value: "blocked", label: "禁入" },
+  { value: "disabled", label: "关闭" },
+];
+
 export function UpstreamConnectionSection({
   upstream,
   draft,
   lockConnection,
   wireProtocol,
   onWireProtocolChange,
-  enabled,
-  onEnabledChange,
+  tier,
+  onTierChange,
   onConnectionChange,
 }: {
   upstream: Upstream | null;
@@ -43,8 +51,8 @@ export function UpstreamConnectionSection({
   lockConnection: boolean;
   wireProtocol: WireProtocol | "";
   onWireProtocolChange: (next: WireProtocol | "") => void;
-  enabled: boolean;
-  onEnabledChange: (next: boolean) => void;
+  tier: UpstreamTier;
+  onTierChange: (next: UpstreamTier) => void;
   onConnectionChange: () => void;
 }) {
   return (
@@ -121,9 +129,16 @@ export function UpstreamConnectionSection({
         </Field>
       )}
       <div className="field">
-        <span>启用上游</span>
-        <input type="hidden" name="enabled" value={enabled ? "on" : ""} readOnly />
-        <Switch checked={enabled} label="启用上游" onChange={onEnabledChange} />
+        <span>上游档位</span>
+        <Select
+          label="上游档位"
+          value={tier}
+          onValueChange={(next) => onTierChange(next as UpstreamTier)}
+          options={tierOptions}
+        />
+        <small className="muted">
+          主力优先，普通次之，兜底只在主力/普通不可用时进入；禁入保留目录同步但不参与路由；关闭停止批量目录同步。
+        </small>
       </div>
     </section>
   );

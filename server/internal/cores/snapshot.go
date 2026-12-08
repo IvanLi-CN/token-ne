@@ -165,15 +165,16 @@ type upstreamPolicy struct {
 }
 
 type upstream struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	BaseURL   string `json:"base_url"`
-	AuthStyle string `json:"auth_style"`
-	Key       string `json:"api_key"`
-	Enabled   bool   `json:"enabled"`
-	Connect   int    `json:"connect_timeout_ms"`
-	FirstByte int    `json:"first_byte_timeout_ms"`
-	Idle      int    `json:"idle_timeout_ms"`
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	BaseURL   string  `json:"base_url"`
+	AuthStyle string  `json:"auth_style"`
+	Key       string  `json:"api_key"`
+	Enabled   bool    `json:"enabled"`
+	Tier      *string `json:"tier,omitempty"`
+	Connect   int     `json:"connect_timeout_ms"`
+	FirstByte int     `json:"first_byte_timeout_ms"`
+	Idle      int     `json:"idle_timeout_ms"`
 	// ImageMaxAttempts is nil when the snapshot carries no budget, which the wire
 	// reads as one attempt. A core that does not declare image_attempt_budget is
 	// always sent nil so it never receives a value it would silently ignore.

@@ -171,6 +171,7 @@ impl Config {
         self.validate_downstream_keys()?;
         self.validate_models()?;
         self.validate_upstreams(options)?;
+        self.validate_upstream_tiers()?;
         self.validate_image_attempt_budget()?;
         self.validate_egress_proxies()?;
         self.validate_upstream_models()?;
@@ -184,7 +185,7 @@ impl Config {
 
     fn validate_identity(&self, instance: &str) -> Result<()> {
         require(
-            self.protocol_version == 1 && self.config_schema_version == 2,
+            self.protocol_version == 1 && matches!(self.config_schema_version, 2 | 3),
             "config_schema_version",
         )?;
         canonical_uuid(&self.instance_id, "instance_id")?;
@@ -305,6 +306,27 @@ impl Config {
                 || self.upstreams.iter().all(|u| u.wire_protocol.is_none()),
             "features.protocol_conversion",
         )
+    }
+
+    /// Schema 3 makes the tier canonical and keeps `enabled` as the core's
+    /// routability flag: blocked and disabled are both false, last_resort is
+    /// true. Schema 2 has no tier and keeps the old boolean meaning.
+    fn validate_upstream_tiers(&self) -> Result<()> {
+        for (i, upstream) in self.upstreams.iter().enumerate() {
+            let path = format!("upstreams[{i}].tier");
+            match self.config_schema_version {
+                2 => require(upstream.tier.is_none(), &path)?,
+                3 => {
+                    require(upstream.tier.is_some(), &path)?;
+                    require(
+                        upstream.enabled == upstream.routable(),
+                        &format!("upstreams[{i}].enabled"),
+                    )?;
+                }
+                _ => unreachable!("identity already rejected the schema"),
+            }
+        }
+        Ok(())
     }
 
     fn validate_upstream_models(&self) -> Result<()> {

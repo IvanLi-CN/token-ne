@@ -1,4 +1,5 @@
 mod deliver;
+mod plan;
 mod prepare;
 mod setup;
 
@@ -14,6 +15,7 @@ use crate::{
     compression::{decode_bytes, parse_content_encoding},
     config::{Config, ErrorClass, Model, Retry, RewriteResponse, StatusRewrite, ValidationOptions},
     live::ActiveGuard,
+    ratelimit::RateLimiter,
     server::api_error,
 };
 use axum::{
@@ -35,6 +37,7 @@ pub(crate) struct ForwardRequest<'a> {
     pub options: &'a ValidationOptions,
     pub model: &'a Model,
     pub key_id: &'a str,
+    pub ratelimit: &'a RateLimiter,
     pub candidates: Vec<Candidate<'a>>,
     pub started: Instant,
     pub observer: Option<ForwardingObserver>,
@@ -62,7 +65,7 @@ pub(crate) async fn forward(request: ForwardRequest<'_>) -> Response {
 impl<'a> Session<'a> {
     async fn run(mut self, mut observation: Observation) -> Response {
         let mut response = loop {
-            let Some(candidate) = self.candidates.next() else {
+            let Some(candidate) = self.cursor.next() else {
                 observation.fail(ErrorClass::LocalValidationError);
                 observation.set_upstream_error(None);
                 break api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
@@ -96,6 +99,9 @@ impl<'a> Session<'a> {
                 Delivery::Ready(committed) => {
                     let count = observation.facts.attempts;
                     let id = observation.facts.upstream_id.clone();
+                    if let Some(upstream) = id.as_deref() {
+                        self.ratelimit.clear(upstream, &self.model.model_id);
+                    }
                     let mut response = (*committed).into_response(observation);
                     add_headers(&mut response, count, id.as_deref());
                     if let Some(conversion) = conversion {
@@ -134,10 +140,14 @@ fn mark_affinity_retry(observation: &mut commit::Observation, _status: Option<u1
 fn classify_response(response: &UpstreamResponse, retry: &Retry) -> Option<Failure> {
     let status = response.status;
     let failure = match status.as_u16() {
-        s @ (300..=399 | 100..=199) => {
-            Failure::fixed_from(StatusCode::BAD_GATEWAY, PROTOCOL_ERROR, s)
-        }
-        s @ (401 | 403) => Failure::fixed_from(StatusCode::BAD_GATEWAY, "upstream_auth_failed", s),
+        s @ (300..=399 | 100..=199) => Failure {
+            retry: true,
+            ..Failure::fixed_from(StatusCode::BAD_GATEWAY, PROTOCOL_ERROR, s)
+        },
+        s @ (401 | 403) => Failure {
+            retry: true,
+            ..Failure::fixed_from(StatusCode::BAD_GATEWAY, "upstream_auth_failed", s)
+        },
         _ if response
             .headers
             .get_all(axum::http::header::CONTENT_ENCODING)
@@ -185,11 +195,16 @@ fn uncharged_failure(failure: &Failure, status: Option<u16>, retry_statuses: &[u
     {
         return true;
     }
-    // 只有分类器标记可重试、且上游状态落在快照集合内（非 2xx）才重复尝试：
-    // 本地协议错误与 2xx 携带错误对象都不是上游返回的可重试状态。
+    // 只有分类器标记可重试、且上游状态是非 2xx 才重复尝试。401/403/1xx/3xx
+    // 也属于未计费失败；429/5xx 继续由快照的可重试状态集合决定。
     failure.retry
-        && status
-            .is_some_and(|status| !(200..300).contains(&status) && retry_statuses.contains(&status))
+        && status.is_some_and(|status| {
+            !(200..300).contains(&status)
+                && (status == 401
+                    || status == 403
+                    || (100..=399).contains(&status)
+                    || retry_statuses.contains(&status))
+        })
 }
 
 fn retry_after(value: &HeaderValue) -> Option<Duration> {

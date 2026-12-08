@@ -165,6 +165,9 @@ type Upstream struct {
 	Masked    string `json:"api_key_masked"`
 	LastFour  string `json:"api_key_last_four"`
 	Enabled   bool   `json:"enabled"`
+	// Tier is the canonical manual routing tier. Enabled remains the
+	// management/catalog flag: blocked keeps syncing, disabled stops.
+	Tier      string `json:"tier"`
 	Connect   int    `json:"connect_timeout_ms"`
 	FirstByte int    `json:"first_byte_timeout_ms"`
 	Idle      int    `json:"idle_timeout_ms"`

@@ -354,6 +354,14 @@ func (r *Runtime) Admit(ctx context.Context, instances []instanceRow) ([]caddy.B
 			errorsSeen = append(errorsSeen, fmt.Errorf("%w: %s enables image generation but the core does not declare %s", ErrFeature, i.ID, FeatureImages))
 			continue
 		}
+		// A schema 2 reader would treat last_resort as an ordinary candidate and
+		// ignore blocked. Keep it out of the pool while the deployment uses tiers
+		// it cannot express; a zero-weight instance may still receive the degraded
+		// v2 snapshot.
+		if snapshot.TierGated && i.Weight > 0 {
+			errorsSeen = append(errorsSeen, fmt.Errorf("%w: %s cannot express upstream tiers", ErrFeature, i.ID))
+			continue
+		}
 		if e = r.applySnapshot(ctx, i, snapshot, status); e != nil {
 			errorsSeen = append(errorsSeen, e)
 			continue

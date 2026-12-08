@@ -28,8 +28,8 @@
 | 406 | `invalid_request_error` | `not_acceptable` | 下游显式拒绝 identity，且响应无法以任何下游可接受的编码交付（含上游 identity 或错误体需归一化为 identity） |
 | 410 | `invalid_request_error` | `endpoint_retired` | `/v1/images/variations` 已按 OpenAI 契约退役，不转发上游 |
 | 413 | `invalid_request_error` | `payload_too_large` | 请求体超过上限 |
-| 429 | `rate_limit_error` | `rate_limit_exceeded` | 本地并发或背压限制 |
-| 502 | `server_error` | `upstream_auth_failed` | 上游 401/403 |
+| 429 | `rate_limit_error` | `rate_limit_exceeded` | 本地并发、背压限制，或所有候选处于 **Rate-limit cooldown**；带已知 `Retry-After` |
+| 502 | `server_error` | `upstream_auth_failed` | 上游 401/403；候选级可重试，终态仍 502 |
 | 502 | `server_error` | `upstream_encoding_error` | 上游返回不支持或无法解码的压缩编码 |
 | 502 | `server_error` | `upstream_protocol_error` | 上游响应无法按协议解析且不能透传 |
 | 503 | `rate_limit_error` | `upstream_rate_limited` | 重试耗尽的 429 |
@@ -44,9 +44,10 @@
 
 ### 重试耗尽后的改写
 
-- 可重试的 429 改写为 `503 upstream_rate_limited`。
+- 可重试的 429 改写为 `503 upstream_rate_limited`；`429` 同时按 `(upstream, model)` 进入 core 本地 **Rate-limit cooldown**，冷却期内该候选不参与选路。
+- `401`/`403`/`1xx`/`3xx` 是候选级可重试失败：有亲和目标时原地重试一次后换渠道，无亲和时直接换候选；终态仍为 `502 upstream_auth_failed` / `502 upstream_protocol_error`，不参与状态码改写。
 - 文本端点可重试的 5xx、连接、DNS、TLS、首字节/空闲超时、提交前 SSE 错误改写为 `503 upstream_unavailable`。
-- 无论是否发生过重试，生图端点的终态失败都按本节规则改写：未计费失败（未收到上游响应头时的连接/DNS/TLS 失败，或快照可重试状态集合中的状态码）在同一候选内重试后仍失败时照常改写；计费不确定失败中的首字节超时、空闲超时、收到响应头后的传输中断与提交前 SSE 错误不重试，同样改写为 `503 upstream_unavailable`，并与其它可重试失败一样带 `x-token-ne-retryable: true`——网关自己不重试是计费假设的取舍，下游是否重发整张图由下游决定。`200` 但 body 是错误对象是例外：默认策略下没有规则匹配它（`upstream_status` 只允许 `408`/`429`/`5xx`，因此只有自定义 `error_class: [upstream_http_error]` 规则能匹配到它），按现有行为返回不带 `x-token-ne-retryable` 和 `Retry-After` 的 `503 upstream_unavailable`。`x-token-ne-attempts` 反映实际尝试次数。「未计费」是按失败类别作出的假设，上游是否已经扣费在本系统中不可观测。
+- 无论是否发生过重试，生图端点的终态失败都按本节规则改写：未计费失败（未收到上游响应头时的连接/DNS/TLS 失败，或状态码为 `401`/`403`/`1xx`/`3xx`，或落在快照可重试状态集合内）在同一候选内重试后仍失败时照常改写；计费不确定失败中的首字节超时、空闲超时、收到响应头后的传输中断与提交前 SSE 错误不重试，同样改写为 `503 upstream_unavailable`，并与其它可重试失败一样带 `x-token-ne-retryable: true`——网关自己不重试是计费假设的取舍，下游是否重发整张图由下游决定。`200` 但 body 是错误对象是例外：默认策略下没有规则匹配它（`upstream_status` 只允许 `408`/`429`/`5xx`，因此只有自定义 `error_class: [upstream_http_error]` 规则能匹配到它），按现有行为返回不带 `x-token-ne-retryable` 和 `Retry-After` 的 `503 upstream_unavailable`。`x-token-ne-attempts` 反映实际尝试次数。「未计费」是按失败类别作出的假设，上游是否已经扣费在本系统中不可观测。
 - 返回 `Retry-After` 和 `x-token-ne-retryable: true`；`x-token-ne-upstream-status` 只在存在真实上游 HTTP 状态时附加。
 - 存在真实上游 HTTP 状态且下游状态与之不同时，原始上游状态写入 usage event 的 `status_rewritten_from`；这覆盖改写规则命中、`401`/`403` 映射 `502`、编码/协议错误映射 `502`、`1xx`/`3xx` 映射 `502`。`error_class` 为 `connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`local_validation_error`、`aborted` 时写 `null`（即使已收到上游响应头），不得伪造 sentinel。
 - 改写规则命中时，规则自身的 `code` 写入 usage event 的 `rewritten_code`；透传与固定本地映射（`upstream_auth_failed`/`upstream_encoding_error`/`upstream_protocol_error`）保持 `null`，`outcome=success` 时也必须为空。旧 Core 与导入历史为 `null`。
@@ -56,7 +57,7 @@
 ### 上游 4xx
 
 - 上游 `400`、`404`、`409`、`422` 默认透传状态；OpenAI 错误体按标准形状归一化后输出：缺失的 `param`/`code` 补 `null`，未知 `type` 保留原文并记录告警。
-- 上游 `401`/`403` 不向上游泄漏凭据语义，映射为 `502 upstream_auth_failed`。
+- 上游 `401`/`403` 不向上游泄漏凭据语义，映射为 `502 upstream_auth_failed`；它们是候选级可重试失败，不是终态短路。
 - 上游 4xx 体不是 JSON 或没有 `error` 对象时，不透传伪造结构，返回 `502 upstream_protocol_error`。
 
 ## 管理 API 错误

@@ -108,6 +108,10 @@ _Avoid_: Client protocol, inbound format
 token-ne 转发到的上游服务及其 API Key 凭据；它的请求/响应线格式由可选的 **Upstream wire protocol** 决定，未声明时沿用 **Downstream protocol** 与下游路径。
 _Avoid_: Provider, backend, target
 
+**Upstream tier** (上游档位):
+**Upstream** 的手工路由档位：`primary`（主力）、`standard`（普通）、`last_resort`（兜底）、`blocked`（禁入）、`disabled`（关闭）。`blocked` 保留目录同步但不参与自动路由；`disabled` 停止批量目录同步。
+_Avoid_: Priority, weight, health score
+
 **Usage spool**:
 由一个 core 实例独占的追加式本地日志，保存尚未被控制面持久确认的用量事件；控制面只通过状态接口观察它，从不读取其文件。
 _Avoid_: WAL, queue, shared spool
@@ -149,7 +153,7 @@ _Avoid_: Attachment, image part
 _Avoid_: Inline image, relocated attachment
 
 **Candidate** (候选):
-某个 **System model** 在一次请求中可以尝试的一条上游与 **Upstream model binding** 组合。
+某个 **System model** 在一次请求中可以尝试的一条上游与 **Upstream model binding** 组合；候选的 **Upstream tier** 决定自动路由顺序。
 _Avoid_: Option, route target, capability
 
 **Protocol-matched candidate**:
@@ -169,8 +173,16 @@ _Avoid_: 可重试失败, 免费失败, 安全失败
 _Avoid_: 可疑失败, 超时失败, 已计费失败
 
 **Attempt budget** (尝试预算):
-生图端点对同一 **Candidate** 允许发起的最大上游尝试次数，含第一次；它由 **Upstream** 配置，`1` 表示不重试。文本端点不使用它，仍按快照内的重试次数上限。
+一次请求允许发起的上游尝试次数，含第一次。文本端点默认 3 次，存在 **Upstream tier** 为 `last_resort` 的候选时 4 次；生图端点由 **Upstream** 的 `image_max_attempts` 配置，`1` 表示不重试。
 _Avoid_: 重试次数, max retries, retry count
+
+**In-place retry** (原地重试):
+在切换到其他候选之前，对当前亲和目标再次发起同一请求的尝试；只用于文本端点与生图的未计费失败，不改变绑定。
+_Avoid_: Same-upstream retry, local retry, sticky retry
+
+**Rate-limit cooldown** (限流冷却):
+**Core** 收到上游 `429` 后按 `(upstream, model)` 记录的本地冷却窗口；窗口内该候选不参与选路，成功后清除。它只表达限流信号，不是通用健康熔断。
+_Avoid_: Circuit breaker, health score, ban
 
 **System model**:
 系统全局模型列表项，由用户手工配置（「系统模型预设」）；它的 `model_id` 是下游请求与 `/v1/models` 使用的名字，并携带接受状态（`enabled`）和计费信息；不按上游拆分。计费、权限和用量归因都以系统模型为准。
@@ -240,12 +252,16 @@ _Avoid_: All-model sticky route, default route, group binding
 由 **Affinity key** 与解析后的系统模型组成的精确 **Sticky binding**；优先于 **Conversation fallback binding**。
 _Avoid_: Model route, capability, account-model binding
 
+**Last-resort binding** (兜底绑定):
+自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；只要还有主力/普通候选可用就被忽略，只有这些档位不可用时才用于选路。
+_Avoid_: Fallback binding, conversation fallback, manual fallback
+
 **Effective affinity target** (有效亲和目标):
 某个会话模型绑定优先的展示目标：**Conversation-model binding** 优先，否则 **Conversation fallback binding**，否则“待分配”；它是展示与亲和统计口径，不是本次尝试的实际上游，也不改变路由规则。
 _Avoid_: Current route, selected upstream, binding target
 
 **Affinity switch** (亲和切换):
-自动精确桶目标与最近一次实际尝试的上游不一致，且来源为 **Temporary binding failure** 或 **Fault failover** 的瞬态；`temporary_failover` 在下一次终态尝试回到精确桶目标时结束，`fault_failover` 在绑定替换完成或下一次终态尝试回到新绑定目标时结束；fallback 与 **Manual seed** 不产生切换。
+自动精确桶目标与最近一次实际尝试的上游不一致，且来源为 **Temporary binding failure** 或 **Fault failover** 的瞬态；`temporary_failover` 在下一次终态尝试回到精确桶目标时结束，若切换后的上游完整成功并按 **Failover rebinding** 改写绑定，则按新绑定解释；`fault_failover` 在绑定替换完成或下一次终态尝试回到新绑定目标时结束；fallback 与 **Manual seed** 不产生切换。
 _Avoid_: Failover, migration, rebind
 
 **Binding epoch** (绑定代际):
@@ -261,8 +277,12 @@ _Avoid_: Binding version, row version, epoch
 _Avoid_: Manual sticky, manual model binding, copied binding
 
 **Affinity rank** (亲和排序):
-按 **Affinity key** 对当前候选集合计算出的稳定、确定性全序；决定 **Fresh assignment** 的首选，以及绑定失败后的剩余尝试顺序。
+按 **Affinity key** 对候选计算出的稳定、确定性全序；在兜底分组、**Recent upstream** 与主力/普通档位之后决定 **Fresh assignment** 的首选与剩余候选顺序。
 _Avoid_: Priority, weight, random order
+
+**Recent upstream (MRU)** (最近上游):
+某个 **Affinity key** 与解析模型最近完整成功过的上游的有界列表，用于失败切换时优先选择缓存可能命中的上游；它不改变候选资格、权限或计费。
+_Avoid_: History, sticky list, cache hint
 
 **Fresh assignment** (新分配):
 没有可用 **Sticky binding** 时的确定性候选排序结果；在完整成功前不持久化为绑定。
@@ -273,8 +293,12 @@ _Avoid_: Random assignment, fallback, first match
 _Avoid_: Retry, sticky escape
 
 **Temporary binding failure** (临时绑定失败):
-自动 **Conversation-model binding** 的目标仍在候选集合内，但本次请求失败并切换到其他候选；该失败不改写绑定。人工 fallback 或 `manual_seed` 的同类失败按硬约束返回失败，不切换其他候选。
+自动 **Conversation-model binding** 的目标仍在候选集合内，但本次请求失败并切换到其他候选；本次失败本身不立即改写绑定，若切换后的上游完整成功则按 **Failover rebinding** 改写。人工 fallback 或 **Manual seed** 的同类失败按硬约束返回失败，不切换其他候选。
 _Avoid_: Fault failover, rebind, sticky failure
+
+**Failover rebinding** (故障接管换绑):
+自动绑定目标失败并切换到其他上游后，该次请求完整成功时把精确绑定改写为成功上游的行为；人工绑定与 **Manual seed** 不参与。
+_Avoid_: Temporary failover rewrite, sticky migration, auto pin
 
 **Affinity cache** (亲和缓存):
 **Core** 本地有界 LRU，保存从控制面读取的 **Sticky binding** 与短时缺失标记；不是权威源。

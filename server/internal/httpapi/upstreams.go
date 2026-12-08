@@ -122,7 +122,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	// A create that omits the image attempt budget takes 1; an update must name
 	// it explicitly, so the default only covers the create path.
 	body.ImageMaxAttempts = 1
-	required := []string{"name", "kind", "base_url", "auth_style", "enabled", "models"}
+	required := []string{"name", "kind", "base_url", "auth_style", "models"}
 	if create {
 		required = append(required, "api_key")
 	} else if !validUUID(w, r, "upstream_id") {
@@ -143,11 +143,15 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	if !decodeObject(w, r, obj, raw, &body, required, nil) {
 		return
 	}
+	if !validTierInput(w, r, obj, body.Tier) {
+		return
+	}
 	if !create && (body.CapabilitiesRevision == nil || *body.CapabilitiesRevision < 1) {
 		fail(w, r, 422, "validation_failed", "capabilities revision is invalid", detail("capabilities_revision", "must be at least 1"))
 		return
 	}
 	u := body.Upstream
+	u.Tier, u.Enabled = store.NormalizeTier(u.Tier, u.Enabled)
 	if create {
 		source, d := deriveUpstreamSource(r, body.Source)
 		if len(d) > 0 {
@@ -321,6 +325,24 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, status, view)
 }
+
+// validTierInput keeps the old `enabled` client compatible without letting an
+// omitted pair silently mean disabled. The tier itself is validated only when
+// present; omission derives it from enabled in store.NormalizeTier.
+func validTierInput(w http.ResponseWriter, r *http.Request, obj map[string]json.RawMessage, tier string) bool {
+	_, hasTier := obj["tier"]
+	_, hasEnabled := obj["enabled"]
+	if !hasTier && !hasEnabled {
+		fail(w, r, 422, "validation_failed", "tier or enabled is required", detail("tier", "tier or enabled is required"))
+		return false
+	}
+	if hasTier && !store.ValidTier(tier) {
+		fail(w, r, 422, "validation_failed", "invalid upstream tier", detail("tier", "must be primary, standard, last_resort, blocked or disabled"))
+		return false
+	}
+	return true
+}
+
 func (a *API) deleteUpstream(w http.ResponseWriter, r *http.Request) {
 	if !validUUID(w, r, "upstream_id") {
 		return

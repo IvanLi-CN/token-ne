@@ -80,12 +80,12 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 路由规则只能指向系统模型，不能直接指向裸上游模型名。
 - 上游策略按全局 Model ID 使用完整字符串 Glob；deny 命中优先于 allow，未命中时使用 `default_action`，策略不创建绑定。
 - 有效名称：绑定的 `upstream_model_id`（必填），这是唯一的命名转换层；系统模型上不存在第二层映射。
-- 候选必须同时满足 `upstream.enabled`、`upstream_models.enabled`、路由上游限制（如果有）和上游策略。未启用会话亲和或请求没有亲和键时按 `upstream_id`、`upstream_model_id` 升序逐个尝试；启用亲和且有亲和键时，有绑定先尝试绑定目标（自动精确桶失败后按 Affinity rank 尝试剩余候选；人工 fallback/manual_seed 目标不可路由时返回 `503 no_upstream_available`，目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不改写绑定），没有绑定按 Affinity rank 做 fresh 分配。
+- 候选必须同时满足 `upstream.tier` 可路由（`primary`/`standard`/`last_resort`）、`upstream_models.enabled`、路由上游限制（如果有）和上游策略。候选先按兜底分组，再按 `Recent upstream`、主力/普通档位、`Affinity rank`、稳定 ID 排序；兜底候选只在没有未试主力/普通候选时进入。启用亲和且有亲和键时，有绑定先尝试绑定目标；自动精确桶失败后，401/403/1xx/3xx 原地重试一次再换，5xx/connect 在预算最后一次之前保持原地重试；人工 fallback/manual_seed 目标不可路由时返回 `503 no_upstream_available`，目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不改写绑定。`blocked`/`disabled` 不产生候选。
 - 模型启用但没有正权重候选时，配置仍可发布，但 `/v1/models` 隐藏，请求返回 `503 no_upstream_available` 并告警。
 
 ## 上游模型目录与策略 API
 
-- `POST /api/upstreams/{upstream_id}/models/sync` 同步单个上游。`POST /api/upstreams/models/sync` 批量同步启用的上游，为每个启用上游返回 `started` 或 `skipped`；已有运行中同步的上游以 `skipped`、`reason=catalog_sync_running` 返回且不新建 run，个别上游忙碌不会让整批失败。各 run ID 可通过 `GET /api/upstreams/{upstream_id}/model-sync-runs/{run_id}` 查询。目录 GET 的 `latest_run` 是最近一次尝试，`data` 来自最近一次成功同步及其 stale 项。
+- `POST /api/upstreams/{upstream_id}/models/sync` 同步单个上游。`POST /api/upstreams/models/sync` 批量同步非 `disabled` 档位的上游，为每个上游返回 `started` 或 `skipped`；已有运行中同步的上游以 `skipped`、`reason=catalog_sync_running` 返回且不新建 run，个别上游忙碌不会让整批失败。各 run ID 可通过 `GET /api/upstreams/{upstream_id}/model-sync-runs/{run_id}` 查询。目录 GET 的 `latest_run` 是最近一次尝试，`data` 来自最近一次成功同步及其 stale 项。
 - `POST /api/upstreams/{upstream_id}/models/import` 必须带目录项和目标 `model_id`。`create_model` 要求目标 ID 尚不存在，`bind_existing` 要求目标 Model 已存在。导入返回 `model_id`、是否新建绑定和更新后的 `capabilities_revision`。
 - `UpstreamUpdateInput` 强制要求 `capabilities_revision`：缺失返回 `422`、过期返回 `409`，不存在一期兼容分支。全量替换保留留存绑定的目录绑定，客户端重取后显示差异供管理员合并。
 - `GET/PUT /api/upstreams/{upstream_id}/model-policy` 读取或原子替换 `default_action`、`allow_patterns` 和 `deny_patterns`。保存前校验 Glob、重复规则和影响范围。没有策略行的上游返回 `default_action=allow` 和两个空列表，不是 `404`；该响应同时作为编辑表单的初始值。

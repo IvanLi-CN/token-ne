@@ -1269,7 +1269,17 @@ async fn upstream_auth_failure_records_original_status() {
     let captured: Arc<Mutex<Option<Observed>>> = Arc::new(Mutex::new(None));
     let sink = captured.clone();
     let response = core_router(
-        ServerState::new(configured(target), "control".into()).with_forwarding_observer(Arc::new(
+        ServerState::new(
+            configured_with(target, |config| {
+                config["upstreams"].as_array_mut().unwrap().truncate(1);
+                config["upstream_models"]
+                    .as_array_mut()
+                    .unwrap()
+                    .truncate(1);
+            }),
+            "control".into(),
+        )
+        .with_forwarding_observer(Arc::new(
             move |facts: &token_ne_core::proxy::commit::ForwardingFacts| {
                 *sink.lock().unwrap() = Some((
                     facts.status,
@@ -1289,6 +1299,24 @@ async fn upstream_auth_failure_records_original_status() {
     assert_eq!(observed.0, Some(502));
     assert_eq!(observed.1, Some(401));
     assert_eq!(observed.2.as_deref(), Some("invalid_api_key"));
+}
+
+#[tokio::test]
+async fn upstream_auth_failure_switches_to_the_next_candidate() {
+    let (target, count) = retrying_target(
+        vec![StatusCode::UNAUTHORIZED],
+        None,
+        r#"{"id":"ok","usage":{"total_tokens":1}}"#,
+        "application/json",
+    )
+    .await;
+    let response = core_router(ServerState::new(configured(target), "control".into()))
+        .oneshot(downstream(json!({"model":"gpt-5"})))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    let _ = to_bytes(response.into_body(), 1024).await.unwrap();
 }
 
 // REQ-RD-008: a non-JSON upstream error body must not fabricate detail and

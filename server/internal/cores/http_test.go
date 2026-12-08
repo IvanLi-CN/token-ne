@@ -59,7 +59,7 @@ func TestCoreClientStrictAcknowledgement(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer secret" || !UUID(r.Header.Get(RequestHeader), true) || r.Header.Get(InstanceHeader) != id {
 			t.Error("missing control headers")
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"protocol_version": 1, "instance_id": id, "applied_revision": 2, "config_schema_version": 2, "signature_state": "off"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"protocol_version": 1, "instance_id": id, "applied_revision": 2, "config_schema_version": SchemaCurrent, "signature_state": "off"})
 	}))
 	defer srv.Close()
 	c := NewClient("secret")

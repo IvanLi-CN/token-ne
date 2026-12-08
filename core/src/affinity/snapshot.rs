@@ -36,6 +36,8 @@ pub(super) struct SnapshotBinding {
     pub(super) generation: u64,
     #[serde(default)]
     pub(super) source: String,
+    #[serde(default)]
+    pub(super) recent_upstreams: Vec<String>,
 }
 
 pub(super) struct ObserveJob {

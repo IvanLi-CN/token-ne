@@ -198,12 +198,13 @@ describe("upstream image attempt budget", () => {
       return base()(url, init);
     });
     mount("/upstreams");
-    fireEvent.click(await screen.findByRole("button", { name: "禁用" }));
+    fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
     fireEvent.click(await screen.findByRole("button", { name: "确认" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body && "image_max_attempts" in body).toBe(true);
     expect(body?.image_max_attempts).toBe(4);
     expect(body?.enabled).toBe(false);
+    expect(body?.tier).toBe("disabled");
   });
 });
 
@@ -220,7 +221,7 @@ describe("buildUpstreamBody image_max_attempts", () => {
   const context = {
     capabilities: [],
     wireProtocol: "" as const,
-    enabled: true,
+    tier: "standard" as const,
     egressProxyId: "",
     compressionAlgorithm: "",
     revision: 1,
