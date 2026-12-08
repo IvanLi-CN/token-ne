@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { FieldFailure } from "../../components/field-errors";
 import { Money } from "../../components/price";
@@ -140,6 +140,11 @@ export function PriceTimelineDrawer({
   const [segments, setSegments] = useState<DraftSegment[]>([]);
   const [version, setVersion] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
+  // The arrow hangs on the divider level with the selected row, so its centre
+  // is measured from the row rather than pinned to a guessed offset.
+  const editorRef = useRef<HTMLElement | null>(null);
+  const selectedRowRef = useRef<HTMLButtonElement | null>(null);
+  const [arrowTop, setArrowTop] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [pending, setPending] = useState(false);
@@ -498,6 +503,26 @@ export function PriceTimelineDrawer({
     }
   }
 
+  // Re-measure when the selection or the row count changes, even though the
+  // body only reads refs: that is the whole point of the dependency.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure on selection change
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    const row = selectedRowRef.current;
+    if (!editor || !row) {
+      setArrowTop(null);
+      return;
+    }
+    const update = () => {
+      const rowBox = row.getBoundingClientRect();
+      const editorBox = editor.getBoundingClientRect();
+      setArrowTop(rowBox.top + rowBox.height / 2 - editorBox.top);
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [selected, segments.length]);
+
   const description =
     "每个价格只设置开始位置；结束由下一价格的开始决定，最后一个价格保持开放。时间轴属于共享价格台账，发布后为全部绑定模型排队重算。默认历史只读；开启“允许改写历史”后可拖动历史开始位置。";
   const content = (
@@ -600,6 +625,7 @@ export function PriceTimelineDrawer({
                       <button
                         type="button"
                         key={seg.uid}
+                        ref={selected === index ? selectedRowRef : undefined}
                         className={`rounded-lg border p-2 text-left text-xs ${
                           selected === index ? "border-[var(--accent)]" : "border-[var(--border)]"
                         }`}
@@ -633,8 +659,28 @@ export function PriceTimelineDrawer({
                   })}
                 </div>
               </section>
-              <section className="flex min-w-0 flex-col gap-2 lg:border-l lg:border-[var(--border)] lg:pl-6">
+              <section
+                ref={editorRef}
+                className="relative flex min-w-0 flex-col gap-2 lg:border-l lg:border-[var(--border)] lg:pl-6"
+              >
                 <h3 className="font-medium">选中区段</h3>
+                {arrowTop !== null && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute hidden lg:block"
+                    style={{ top: arrowTop - 7, left: -8.25 }}
+                  >
+                    {/* Break the rule between the two arm ends so the arrowhead
+                        replaces that stretch: --<-- */}
+                    <span className="absolute top-[3.5px] left-[8.75px] h-[7px] w-[3px] -translate-x-1/2 bg-[var(--card-bg)]" />
+                    <ChevronLeft
+                      size={14}
+                      strokeWidth={1.5}
+                      strokeLinecap="round"
+                      className="relative text-[var(--border)]"
+                    />
+                  </span>
+                )}
                 {!selectedSegment ? (
                   <p className="muted text-sm">
                     选择一个区段查看价格；历史区段在未开启“允许改写历史”时只读。
@@ -667,35 +713,14 @@ export function PriceTimelineDrawer({
                         当前区段已生效，其历史部分不可改写：先「从现在插入新价格」建立新区段，或开启「允许改写历史」后再编辑，价格源填入才会启用。
                       </p>
                     )}
-                    <div className="relative">
-                      {/* The divider folds into an arrow that points back at the
-                          selected segment this editor writes into. */}
-                      {/* The rule stays one straight border; the arrow is a
-                          separate marker that sits beside it and never splits
-                          or bends the line. */}
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -left-[33.25px] top-2.5 hidden lg:block"
-                      >
-                        {/* Break the rule between the two arm ends so the
-                            arrowhead replaces that stretch: --<-- */}
-                        <span className="absolute top-[3.5px] left-[9.25px] h-[7px] w-[3px] -translate-x-1/2 bg-[var(--card-bg)]" />
-                        <ChevronLeft
-                          size={14}
-                          strokeWidth={1.5}
-                          strokeLinecap="round"
-                          className="relative text-[var(--border)]"
-                        />
-                      </span>
-                      <SourceFillControl
-                        ledgerId={ledgerId}
-                        modelId={modelId}
-                        disabled={editDisabled || !canEditBilling}
-                        fill={fill}
-                        dirty={dirty}
-                        onPick={applySource}
-                      />
-                    </div>
+                    <SourceFillControl
+                      ledgerId={ledgerId}
+                      modelId={modelId}
+                      disabled={editDisabled || !canEditBilling}
+                      fill={fill}
+                      dirty={dirty}
+                      onPick={applySource}
+                    />
                     <FieldFailure error={mappingError} />
                     <Field label="开始" hint="结束位置由下一价格的开始决定">
                       <input
