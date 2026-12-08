@@ -645,6 +645,11 @@ export function PriceTimelineDrawer({
                         </span>
                       )}
                     </div>
+                    {!canEditBilling && (
+                      <p className="muted text-xs">
+                        当前区段已生效，其历史部分不可改写：先「从现在插入新价格」建立新区段，或开启「允许改写历史」后再编辑，价格源填入才会启用。
+                      </p>
+                    )}
                     <SourceFillControl
                       ledgerId={ledgerId}
                       disabled={editDisabled || !canEditBilling}
@@ -699,11 +704,6 @@ export function PriceTimelineDrawer({
                       />
                     </div>
                     <FieldFailure error={lockError} />
-                    {!canEditBilling && selectedCurrent && (
-                      <p className="muted text-xs">
-                        当前区段的历史部分不可改写。使用“从现在插入新价格”创建新区段，再编辑新区段。
-                      </p>
-                    )}
                   </div>
                 )}
               </div>
