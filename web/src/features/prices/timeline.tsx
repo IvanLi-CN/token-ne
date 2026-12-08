@@ -513,6 +513,22 @@ export function PriceTimelineDrawer({
         )}
         {!query.isPending && !query.isError && (
           <>
+            {/* Lock is ledger metadata: it belongs above the timeline, not in a
+                segment form. */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-col gap-1">
+                <span className="text-sm">台账锁定</span>
+                <p className="muted text-xs">
+                  作用于整个价格台账：全局与全部上游覆盖。锁定后，改价或应用报价都需要先解锁确认；解锁不会改动价格。
+                </p>
+              </div>
+              <Switch
+                checked={ledgerLocked ?? false}
+                label="台账锁定"
+                onChange={setLockConfirm}
+                disabled={editDisabled || !ledgerId || ledgerLocked === undefined}
+              />
+            </div>
             {readOnly && (
               <p className="text-xs text-[var(--warning)]" role="status">
                 只读预览：下方是模型已绑定台账的时间轴。保存模型元数据、绑定新台账后，该台账的时间轴才可编辑。
@@ -694,20 +710,6 @@ export function PriceTimelineDrawer({
                           />
                         </Field>
                       ))}
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-sm">台账锁定</span>
-                        <Switch
-                          checked={ledgerLocked ?? false}
-                          label="台账锁定"
-                          onChange={setLockConfirm}
-                          disabled={editDisabled || !ledgerId || ledgerLocked === undefined}
-                        />
-                      </div>
-                      <p className="muted text-xs">
-                        作用于整个价格台账：全局与全部上游覆盖。锁定后，改价或应用报价都需要先解锁确认；解锁不会改动价格。
-                      </p>
                     </div>
                     <FieldFailure error={lockError} />
                   </div>
