@@ -10,8 +10,8 @@ import { StepTrend } from "../../components/time-series-chart";
 import { queryKeys } from "../../lib/query-client";
 import { keysApi } from "../keys/api";
 import { modelsApi } from "../models/api";
-import { displayMoney, displayNumber, displayTime } from "../overview/usage";
-import type { RequestDetail } from "../requests/api";
+import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { outcomeTone, type RequestDetail } from "../requests/api";
 import { useColumnPreference } from "../requests/column-preference";
 import { RequestDrawer } from "../requests/detail-drawer";
 import {
@@ -25,6 +25,7 @@ import type { LiveRecord } from "./contract";
 import { recordsTrend } from "./derive";
 import { outcomeLabels } from "./format";
 import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
+import { UpstreamLabel } from "./upstream-label";
 
 type TrendMetric = "requests" | "tokens" | "cost";
 /** Measured single-line row height of the records table (REQ-LIVE-030). */

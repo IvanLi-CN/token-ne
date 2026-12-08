@@ -56,12 +56,15 @@ export type RequestSummary = CompressionFacts & {
   affinity_epoch?: number | null;
   affinity_generation?: number | null;
   affinity_upstream_id?: string | null;
+  /** Old target of a fault takeover; only `fault_failover` carries one. */
+  affinity_previous_upstream_id?: string | null;
   stream?: boolean | null;
   http_status?: number | null;
   outcome: string;
   attempt_count: number;
   ttft_ms?: number | null;
   duration_ms?: number | null;
+  upstream_ttfb_ms?: number | null;
   total_tokens?: number | null;
   cost_usd?: number | null;
   input_tokens?: number | null;

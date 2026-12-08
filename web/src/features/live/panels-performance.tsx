@@ -295,17 +295,37 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
           <StatusBadge tone={conversation.failure_requests > 0 ? "warning" : "success"}>
             {conversation.failure_requests > 0 ? "含失败" : "全部成功"}
           </StatusBadge>
-          {affinityKey && (
-            <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
-              <Popover.Trigger asChild>
-                <Button
-                  ref={moreRef}
-                  variant="secondary"
-                  ghost
-                  icon
-                  className="button-compact"
-                  aria-label="更多会话操作"
-                  title="更多会话操作"
+          <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
+            <Popover.Trigger asChild>
+              <Button
+                ref={moreRef}
+                variant="secondary"
+                ghost
+                icon
+                className="button-compact"
+                aria-label="更多会话操作"
+                title="更多会话操作"
+              >
+                <MoreVertical size={14} aria-hidden="true" />
+              </Button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                className="conversation-actions-content"
+                align="end"
+                sideOffset={6}
+                aria-label="会话操作"
+              >
+                {/* The affinity panel is the detail page: one address, no
+                      component-local dialog to lose on refresh (REQ-LIVE-029). */}
+                <button
+                  type="button"
+                  className="conversation-action"
+                  disabled={detailPath === null}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    openDetail();
+                  }}
                 >
                   <Network size={14} aria-hidden="true" />
                   亲和

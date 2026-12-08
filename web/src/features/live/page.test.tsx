@@ -330,6 +330,20 @@ function mockTransport(
   };
 }
 
+function demoUpstream(id: string, name: string): Upstream {
+  return {
+    id,
+    name,
+    kind: "api_key",
+    base_url: "https://upstream.invalid/v1",
+    auth_style: "bearer",
+    enabled: true,
+    models: [],
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
 function renderLivePage(
   transport: MockTransport,
   entryOrAffinity: string | string[] | ((method: string, url: string) => Response) = "/live",
@@ -696,6 +710,7 @@ describe("live page", () => {
     const { router } = renderLivePage(
       transport,
       "/live?view=records&status=failed&upstream=demo-upstream-1&sort=cost&kpi_range=yesterday&error_scope=client&routing_window=6h",
+      { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
     );
     // A copied link must open the same filtered list, not just the same tab.
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-0" })).toBeTruthy();
@@ -719,8 +734,12 @@ describe("live page", () => {
       expect.objectContaining({ window: "6h" }),
     );
     // The controls read the same state back out of the address bar.
-    expect((screen.getByLabelText("上游") as HTMLInputElement).value).toBe("demo-upstream-1");
-    expect(document.querySelector<HTMLInputElement>('input[name="status"]')?.value).toBe("failed");
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "上游" }).textContent).toContain("演示上游"),
+    );
+    expect(
+      document.querySelector<HTMLInputElement>('input[type="hidden"][name="status"]')?.value,
+    ).toBe("failed");
 
     // A default value is written as absent, so the URL stays clean.
     fireEvent.click(screen.getByRole("tab", { name: "概览" }));
@@ -764,10 +783,11 @@ describe("live page", () => {
 
   it("restores the filtered records list on Back and Forward", async () => {
     const transport = mockTransport(basePayloads());
-    const { router } = renderLivePage(transport, [
-      "/live?view=records&status=failed&upstream=demo-upstream-1",
-      "/live",
-    ]);
+    const { router } = renderLivePage(
+      transport,
+      ["/live?view=records&status=failed&upstream=demo-upstream-1", "/live"],
+      { upstreams: [demoUpstream("demo-upstream-1", "演示上游")] },
+    );
     expect(await screen.findByText("1,840")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "记录" }).getAttribute("aria-selected")).toBe("false");
     // Back lands on the shared, filtered URL: the page reads it again instead
@@ -778,7 +798,9 @@ describe("live page", () => {
     await waitFor(() =>
       expect(screen.getByRole("tab", { name: "记录" }).getAttribute("aria-selected")).toBe("true"),
     );
-    expect((screen.getByLabelText("上游") as HTMLInputElement).value).toBe("demo-upstream-1");
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "上游" }).textContent).toContain("演示上游"),
+    );
     await waitFor(() => {
       const records = transport.calls.at(-1)?.topics.find((topic) => topic.name === "live.records");
       expect(records?.params).toEqual(
