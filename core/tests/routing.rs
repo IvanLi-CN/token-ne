@@ -582,7 +582,8 @@ fn telemetry_declares_phase_two_features() {
             "images",
             "conversation_affinity",
             "http_compression",
-            "protocol_conversion"
+            "protocol_conversion",
+            "image_attempt_budget"
         ]
     );
 }

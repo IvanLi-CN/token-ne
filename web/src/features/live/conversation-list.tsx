@@ -26,15 +26,13 @@ export function ConversationList({
   hasMore,
   limit,
   onLoadMore,
-  onOpenAffinity,
 }: {
   conversations: LiveConversation[];
   hasMore: boolean;
   limit: number;
   onLoadMore: () => void;
-  onOpenAffinity: (conversation: LiveConversation) => void;
 }) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
+  const hostRef = useRef<HTMLUListElement | null>(null);
   const [width, setWidth] = useState(0);
   const [scrollMargin, setScrollMargin] = useState(0);
   const anchorRef = useRef<{ key: string; start: number } | null>(null);
@@ -115,7 +113,7 @@ export function ConversationList({
 
   return (
     <div className="space-y-3">
-      <div
+      <ul
         ref={hostRef}
         className="live-conversation-virtual"
         style={{ height: virtualizer.getTotalSize() }}
@@ -124,8 +122,10 @@ export function ConversationList({
           const row = rows[item.index];
           if (!row) return null;
           return (
-            <div
+            <li
               key={item.key}
+              aria-setsize={rows.length}
+              aria-posinset={item.index + 1}
               data-index={item.index}
               ref={virtualizer.measureElement}
               className="live-conversation-row"
@@ -135,16 +135,12 @@ export function ConversationList({
               }}
             >
               {row.items.map((conversation) => (
-                <ConversationCard
-                  key={conversation.key}
-                  conversation={conversation}
-                  onOpenAffinity={onOpenAffinity}
-                />
+                <ConversationCard key={conversation.key} conversation={conversation} />
               ))}
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
       <p className="muted text-xs" role="status">
         {conversations.length} 条 · 上限 100
         {hasMore ? " · 向下滚动继续加载" : " · 已加载全部"}

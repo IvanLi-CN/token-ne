@@ -10,6 +10,8 @@ import { demoRoutePath } from "../base-path";
 export const sceneIds = [
   "overview",
   "live",
+  "live-conversation",
+  "live-upstream",
   "requests",
   "models",
   "models-edit",
@@ -52,12 +54,29 @@ export interface SceneDefinition {
 
 /** Matches `fixtureId("upstream", 0)`; the edit scene needs a concrete URL. */
 export const demoUpstreamId = "demo-scene-upstream-1";
+/**
+ * Upstream the demo's 5-minute affinity buckets actually target, so the detail
+ * scene has conversations and models to show.
+ */
+export const demoDetailUpstreamId = "demo-scene-upstream-3";
 export const demoSubscriptionId = "demo-scene-subscription-1";
 export const demoEgressId = "demo-scene-egress-1";
 
 export const scenes: Record<SceneId, SceneDefinition> = {
   overview: { label: "总览", path: "/", summary: "用量、趋势与最近请求" },
   live: { label: "实时", path: "/live", summary: "实时通道、在途请求与运行态" },
+  "live-conversation": {
+    label: "会话详情",
+    path: "/live/conversations/demo-scene-key-1/demo-scene-cache-2",
+    match: "/live/conversations/:downstream_key_id/:prompt_cache_key",
+    summary: "深链会话：亲和、作用域调用记录与实时尾部",
+  },
+  "live-upstream": {
+    label: "上游详情",
+    path: `/live/upstreams/${demoDetailUpstreamId}`,
+    match: "/live/upstreams/:upstream_id",
+    summary: "上游详情：对话、模型与记录三个 URL 分区",
+  },
   requests: { label: "请求", path: "/requests", summary: "含失败样本的请求列表" },
   models: { label: "模型", path: "/system/models", summary: "系统模型清单与启停" },
   "models-edit": {
@@ -367,6 +386,8 @@ const coresThreeActive: PresetDefinition = {
 export const presets: Record<SceneId, readonly PresetDefinition[]> = {
   overview: [plain],
   live: livePresets,
+  "live-conversation": [plain],
+  "live-upstream": [plain],
   requests: [plain],
   models: [plain],
   "models-edit": [plain],

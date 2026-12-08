@@ -2,7 +2,31 @@ import { ApiError, apiRequest, type ListResponse } from "../../lib/api";
 import type { Window } from "../overview/time-range";
 import { requireRows } from "../overview/usage";
 
-export type RequestSummary = {
+// 请求列表与实时记录共用同一份载荷：行内 token 维度与错误字段随行返回，
+// 记录表才能不经详情请求就给出缓存命中率与失败归因。传输事实来自列表列清单。
+/**
+ * HTTP 压缩事实：列表与详情载荷共用的那一组字段；导入历史或未声明能力的
+ * core 记录为 null，界面显示 `—` 而不是补零。
+ */
+export type CompressionFacts = {
+  request_bytes_downstream?: number | null;
+  request_bytes_decoded?: number | null;
+  request_bytes_upstream?: number | null;
+  request_content_encoding_downstream?: string | null;
+  request_content_encoding_upstream?: string | null;
+  request_compression_algorithm?: string | null;
+  request_compression_mode?: string | null;
+  request_compression_level?: string | null;
+  request_body_rewritten?: boolean | null;
+  response_bytes_upstream?: number | null;
+  response_bytes_decoded?: number | null;
+  response_bytes_downstream?: number | null;
+  response_content_encoding_upstream?: string | null;
+  response_content_encoding_downstream?: string | null;
+  response_compression_mode?: string | null;
+};
+
+export type RequestSummary = CompressionFacts & {
   event_id: string;
   request_id: string;
   occurred_at: string;
@@ -13,6 +37,7 @@ export type RequestSummary = {
   upstream_id?: string | null;
   upstream_name?: string | null;
   upstream_archived?: boolean;
+  prompt_cache_key?: string | null;
   downstream_key_id?: string | null;
   downstream_key_name?: string | null;
   downstream_key_archived?: boolean;
@@ -31,6 +56,8 @@ export type RequestSummary = {
   affinity_epoch?: number | null;
   affinity_generation?: number | null;
   affinity_upstream_id?: string | null;
+  /** Old target of a fault takeover; only `fault_failover` carries one. */
+  affinity_previous_upstream_id?: string | null;
   stream?: boolean | null;
   http_status?: number | null;
   outcome: string;
@@ -39,6 +66,13 @@ export type RequestSummary = {
   duration_ms?: number | null;
   total_tokens?: number | null;
   cost_usd?: number | null;
+  input_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  cache_write_tokens?: number | null;
+  output_tokens?: number | null;
+  reasoning_tokens?: number | null;
+  error_class?: string | null;
+  error_code?: string | null;
 };
 /** One billed token component: how many tokens and what they cost. */
 export type CostPart = {
@@ -62,19 +96,15 @@ export type CostParts = {
 };
 
 export type RequestDetail = RequestSummary & {
-  error_class?: string | null;
-  error_code?: string | null;
   error_message?: string | null;
   upstream_error_code?: string | null;
   upstream_error_type?: string | null;
   upstream_error_message?: string | null;
-  input_tokens?: number | null;
-  cache_write_tokens?: number | null;
   audio_input_tokens?: number | null;
   audio_output_tokens?: number | null;
-  cached_input_tokens?: number | null;
-  output_tokens?: number | null;
-  reasoning_tokens?: number | null;
+  image_input_tokens?: number | null;
+  cached_image_input_tokens?: number | null;
+  image_output_tokens?: number | null;
   attempt_ttfb_ms?: number | null;
   attempt_duration_ms?: number | null;
   /** Deprecated aliases kept for older control planes. */
@@ -83,31 +113,14 @@ export type RequestDetail = RequestSummary & {
   /** Tokens billed at the text rates; the detail counters include the rest. */
   text_input_tokens?: number | null;
   text_output_tokens?: number | null;
-  image_input_tokens?: number | null;
-  cached_image_input_tokens?: number | null;
-  image_output_tokens?: number | null;
   cost_parts?: CostParts | null;
   request_bytes?: number | null;
   response_bytes?: number | null;
-  // HTTP 压缩事实；导入历史或未声明能力的 core 记录为 null。
-  request_bytes_downstream?: number | null;
-  request_bytes_decoded?: number | null;
-  request_bytes_upstream?: number | null;
-  request_content_encoding_downstream?: string | null;
-  request_content_encoding_upstream?: string | null;
-  request_compression_algorithm?: string | null;
-  request_compression_mode?: string | null;
-  request_compression_level?: string | null;
-  request_body_rewritten?: boolean | null;
-  response_bytes_upstream?: number | null;
-  response_bytes_decoded?: number | null;
-  response_bytes_downstream?: number | null;
-  response_content_encoding_upstream?: string | null;
-  response_content_encoding_downstream?: string | null;
-  response_compression_mode?: string | null;
   status_rewritten_from?: number | null;
   rewritten_code?: string | null;
   reasoning_effort?: string | null;
+  price_source?: string | null;
+  price_source_id?: string | null;
 };
 export type RequestFilters = Window & {
   model?: string[];

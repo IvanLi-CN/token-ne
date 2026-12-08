@@ -50,6 +50,7 @@ export interface CreateUpstreamInput {
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;
+  image_max_attempts?: number;
 }
 
 const errorBodySchema = z.object({
@@ -308,6 +309,9 @@ export class TokenNeClient {
       body.first_byte_timeout_ms = input.first_byte_timeout_ms;
     }
     if (input.idle_timeout_ms !== undefined) body.idle_timeout_ms = input.idle_timeout_ms;
+    if (input.image_max_attempts !== undefined) {
+      body.image_max_attempts = input.image_max_attempts;
+    }
     const response = await this.send({
       url: `${this.base()}/api/upstreams`,
       method: "POST",

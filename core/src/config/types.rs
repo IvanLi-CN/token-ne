@@ -52,6 +52,9 @@ pub struct Features {
     /// 上游线协议转换能力；非空 `wire_protocol` 依赖该标记。
     #[serde(default)]
     pub protocol_conversion: bool,
+    /// 生图尝试预算能力；未声明的核心只能收到 `image_max_attempts` 为 1 的快照。
+    #[serde(default)]
+    pub image_attempt_budget: bool,
     #[serde(default)]
     pub conversation_affinity: bool,
 }
@@ -166,6 +169,12 @@ pub struct Upstream {
     pub egress_proxy_id: Option<String>,
     #[serde(default)]
     pub request_compression_algorithm: RequestCompressionAlgorithm,
+    /// 该上游允许图像端点对同一候选发起的最大尝试次数，含首次；1 表示不重试。
+    #[serde(default = "default_image_max_attempts")]
+    pub image_max_attempts: u32,
+}
+fn default_image_max_attempts() -> u32 {
+    1
 }
 #[derive(Clone, Serialize, Deserialize)]
 /// 出站代理绑定。冻结为封闭字段集：拼错的出站安全字段不能被静默忽略。

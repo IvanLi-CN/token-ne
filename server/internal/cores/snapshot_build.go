@@ -128,6 +128,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		Connect   int     `json:"connect_timeout_ms"`
 		FirstByte int     `json:"first_byte_timeout_ms"`
 		Idle      int     `json:"idle_timeout_ms"`
+		Attempts  *int    `json:"image_max_attempts"`
 		Cipher    string  `json:"cipher"`
 		Nonce     string  `json:"nonce"`
 		Proxy     *string `json:"egress_proxy_id"`
@@ -140,7 +141,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
  (select coalesce(jsonb_agg(jsonb_build_object('model_id',model_id,'enabled',enabled,'kind',kind,'shutdown_date',to_char(shutdown_date,'YYYY-MM-DD'),
   'created_at',extract(epoch from created_at)::bigint,
   'billing',jsonb_build_object('input_usd_per_mtok',input_usd_per_mtok,'cached_input_usd_per_mtok',cached_input_usd_per_mtok,'output_usd_per_mtok',output_usd_per_mtok)) order by model_id),'[]') from models where archived_at is null),
-	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,'wire_protocol',wire_protocol,
+	 (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'base_url',base_url,'auth_style',auth_style,'enabled',enabled,'connect_timeout_ms',connect_timeout_ms,'first_byte_timeout_ms',first_byte_timeout_ms,'idle_timeout_ms',idle_timeout_ms,'image_max_attempts',image_max_attempts,'egress_proxy_id',egress_proxy_id,'request_compression_algorithm',request_compression_algorithm,'wire_protocol',wire_protocol,
   'cipher',encode(api_key_ciphertext,'base64'),'nonce',encode(api_key_nonce,'base64')) order by id),'[]') from upstreams where archived_at is null),
  (select coalesce(jsonb_agg(jsonb_build_object('upstream_id',m.upstream_id,'model_id',m.model_id,'upstream_model_id',m.upstream_model_id,'enabled',m.enabled) order by m.upstream_id,m.upstream_model_id),'[]') from upstream_models m join upstreams u on u.id=m.upstream_id join models lm on lm.model_id=m.model_id and lm.archived_at is null where u.archived_at is null and m.archived_at is null)`).Scan(&c.Keys, &c.Models, &entries, &c.Capabilities)
 	if e != nil {
@@ -183,7 +184,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 			return Snapshot{}, errors.New("decrypt core upstream credential")
 		}
 		c.Upstreams = append(c.Upstreams, boundUpstream{
-			upstream:                    upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: v.Enabled, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle, WireProtocol: v.Protocol},
+			upstream:                    upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: v.Enabled, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle, ImageMaxAttempts: v.Attempts, WireProtocol: v.Protocol},
 			EgressProxyID:               v.Proxy,
 			RequestCompressionAlgorithm: v.Algorithm,
 		})
@@ -193,6 +194,9 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		return Snapshot{}, e
 	}
 	if e = s.httpCompressionSection(ctx, tx, instance, &c); e != nil {
+		return Snapshot{}, e
+	}
+	if e = s.imageAttemptBudgetSection(ctx, tx, instance, &c); e != nil {
 		return Snapshot{}, e
 	}
 	if e = s.protocolSection(ctx, tx, instance, &c); e != nil {

@@ -240,6 +240,14 @@ _Avoid_: All-model sticky route, default route, group binding
 由 **Affinity key** 与解析后的系统模型组成的精确 **Sticky binding**；优先于 **Conversation fallback binding**。
 _Avoid_: Model route, capability, account-model binding
 
+**Effective affinity target** (有效亲和目标):
+某个会话模型绑定优先的展示目标：**Conversation-model binding** 优先，否则 **Conversation fallback binding**，否则“待分配”；它是展示与亲和统计口径，不是本次尝试的实际上游，也不改变路由规则。
+_Avoid_: Current route, selected upstream, binding target
+
+**Affinity switch** (亲和切换):
+自动精确桶目标与最近一次实际尝试的上游不一致，且来源为 **Temporary binding failure** 或 **Fault failover** 的瞬态；`temporary_failover` 在下一次终态尝试回到精确桶目标时结束，`fault_failover` 在绑定替换完成或下一次终态尝试回到新绑定目标时结束；fallback 与 **Manual seed** 不产生切换。
+_Avoid_: Failover, migration, rebind
+
 **Binding epoch** (绑定代际):
 每个 **Affinity key** 的单调版本，由人工绑定、清除 fallback 或完整 reset 推进；用于拒绝旧请求复活过期绑定。
 _Avoid_: Revision, generation, config version
@@ -275,10 +283,6 @@ _Avoid_: Sticky store, local database, cache of truth
 **Affinity prewarm** (亲和预热):
 **Core** 启动后分页读取有界绑定快照并填充 **Affinity cache** 的过程；不阻塞 readiness。
 _Avoid_: Warm start, eager load, sync
-
-**Affinity fingerprint** (亲和指纹):
-控制面按当前算法版本从原始亲和键算出的展示与日志标识；不用于路由匹配或 **Affinity cache** 查找。
-_Avoid_: Affinity key, conversation key, session hash
 
 **Affinity source** (亲和来源):
 一次请求终态使用的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空（`null`），其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。
@@ -642,6 +646,18 @@ _Avoid_: Price version history, price cache, editable history
 单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
 _Avoid_: Request page, trace view
 
+**Request log** (请求记录):
+按时间区间检索历史用量记录的控制面页面；每行是一条可打开的 **Request detail**，记录既包含网关事件，也包含 **Imported usage bucket**。
+_Avoid_: Usage list, request history page, request table
+
+**Live records** (实时记录):
+**Live view** 中的「记录」视图，展示实时流中的终态用量记录；与 **Request log** 共用列语义，但只覆盖滚动窗口，不做历史区间分析。
+_Avoid_: realtime log, live request list
+
+**Cache hit rate** (缓存命中率):
+**Cached input tokens** 占 **Input tokens** 的比例；分子与分母必须来自同一批记录，任一计数缺失时该比例未知，不按 0 计入。
+_Avoid_: Cache rate, 缓存率, hit ratio
+
 **Gateway error classification** (网关错误分类):
 **Core** 对转发失败的结构化归类，由 `error_class`、`error_code` 与固定安全消息组成；描述网关如何失败，不等同于 **Upstream error detail**。
 _Avoid_: Upstream error, raw error
@@ -655,12 +671,16 @@ _Avoid_: Upstream body, raw upstream error
 _Avoid_: Error sections, error group
 
 **Rewrite outcome** (改写结果):
-客户端最终收到的下游状态与错误码；命中状态改写规则时错误码来自规则，本地固定映射（401/403、编码/协议、1xx/3xx 映射为 502）时状态与错误码由映射决定且无改写错误码，其余情况沿用原始上游状态且无改写错误码；与上游状态、**Gateway error classification** 是不同层次的事实。
+客户端最终收到的下游状态与错误码，来源有三：命中状态改写规则时状态与错误码来自规则；本地固定映射（401/403、编码/协议、1xx/3xx 映射为 502）与无上游响应的传输/本地失败按固定映射合成状态；透传时沿用原始上游状态。三者中只有改写规则命中会带改写错误码；与上游状态、**Gateway error classification** 是不同层次的事实。
 _Avoid_: Rewritten status, downstream error
 
 **Request detail deep link** (请求详情深链):
 `/requests?request=<request_id>` 形式的 URL 状态；打开时直接展示对应 **Request detail** 抽屉，不要求请求位于当前列表页或时间窗。
 _Avoid_: Request permalink, share link
+
+**Column preference** (列偏好):
+**Request log** 与 **Live records** 的列可见性与列顺序；保存在浏览器侧、按表独立，不写入分享链接，也不随账号同步。
+_Avoid_: Column config, table settings, 自定义列, user layout
 
 ### HUB Companion
 

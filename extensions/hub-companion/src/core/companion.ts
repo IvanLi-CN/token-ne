@@ -57,6 +57,7 @@ export interface UpstreamHandoffDraft {
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;
+  image_max_attempts?: number;
 }
 
 function asCompanionError(error: unknown, source: "hub" | "tokenne" | "flow"): CompanionError {
@@ -381,6 +382,7 @@ export class Companion {
         connect_timeout_ms: draft.connect_timeout_ms,
         first_byte_timeout_ms: draft.first_byte_timeout_ms,
         idle_timeout_ms: draft.idle_timeout_ms,
+        image_max_attempts: draft.image_max_attempts,
         source: {
           type: "hub_companion",
           hub_key_id: key.id,

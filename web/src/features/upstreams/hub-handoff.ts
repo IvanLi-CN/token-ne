@@ -24,6 +24,7 @@ interface HubHandoffSubmit {
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;
+  image_max_attempts?: number;
 }
 
 interface HandoffPending {
@@ -177,6 +178,7 @@ export function useHubHandoff(createMatch: boolean) {
       connect_timeout_ms: body.connect_timeout_ms,
       first_byte_timeout_ms: body.first_byte_timeout_ms,
       idle_timeout_ms: body.idle_timeout_ms,
+      image_max_attempts: body.image_max_attempts ?? 1,
     };
     const { promise, resolve, reject } = (() => {
       let resolve!: () => void;

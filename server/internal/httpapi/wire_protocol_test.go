@@ -55,13 +55,13 @@ func TestUpstreamWireProtocolRequiresCoreFeature(t *testing.T) {
 	id := upstreamIDFromBody(t, w)
 
 	// The same update is rejected while the fleet cannot enforce it.
-	w = request(h, cfg, cookie, "PUT", "/api/upstreams/"+id, `{"name":"inherit"`+wireProtocolBase+`,"wire_protocol":"openai_chat_completions","capabilities_revision":1}`)
+	w = request(h, cfg, cookie, "PUT", "/api/upstreams/"+id, `{"name":"inherit"`+wireProtocolBase+`,"wire_protocol":"openai_chat_completions","capabilities_revision":1,"image_max_attempts":1}`)
 	if w.Code != 409 || !strings.Contains(w.Body.String(), `"code":"core_feature_unavailable"`) {
 		t.Fatalf("gated update: %d %s", w.Code, w.Body.String())
 	}
 
 	f.coreFeatures[store.FeatureProtocolConversion] = true
-	w = request(h, cfg, cookie, "PUT", "/api/upstreams/"+id, `{"name":"inherit"`+wireProtocolBase+`,"wire_protocol":"openai_chat_completions","capabilities_revision":1}`)
+	w = request(h, cfg, cookie, "PUT", "/api/upstreams/"+id, `{"name":"inherit"`+wireProtocolBase+`,"wire_protocol":"openai_chat_completions","capabilities_revision":1,"image_max_attempts":1}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"wire_protocol":"openai_chat_completions"`) {
 		t.Fatalf("open gate update: %d %s", w.Code, w.Body.String())
 	}

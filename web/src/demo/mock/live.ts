@@ -25,7 +25,11 @@ import type {
   OpenLiveStream,
 } from "../../features/live/transport";
 import type { DemoRuntime } from "../runtime";
+import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
+import { demoLiveRecords } from "./live-records";
+import { upstreamDetailPage } from "./live-upstream-detail";
 import { type DemoState, fixtureId } from "./state";
+import { rememberedAffinity } from "./transport-affinity";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -44,6 +48,8 @@ interface LiveFixture {
   egress: EgressProfileRuntime[];
   system: LiveSystemPayload;
   upstreams: LiveUpstreamCard[];
+  /** Hub tick the affinity summaries and upstream counters were built for. */
+  capturedAt: string;
   timeseries: Array<{
     bucket: string;
     requests: number;
@@ -56,163 +62,6 @@ interface LiveFixture {
 
 function iso(at: number) {
   return new Date(at).toISOString();
-}
-
-const outcomes = [
-  "success",
-  "success",
-  "success",
-  "success",
-  "upstream_error",
-  "success",
-  "client_disconnected",
-  "success",
-  "local_error",
-  "aborted",
-] as const;
-
-function makeRecords(state: DemoState, now: number, count: number, startId = 0): LiveRecord[] {
-  const models = state.models.length
-    ? state.models.map((model) => model.model_id)
-    : ["demo-scene-model-1"];
-  const upstreams = state.upstreams;
-  const keys = state.keys;
-  const instance = state.cores.instances[0];
-  return Array.from({ length: count }, (_, index) => {
-    const recordId = startId + index;
-    const outcome = outcomes[index % outcomes.length];
-    const model = models[index % models.length];
-    const upstream = upstreams[index % Math.max(1, upstreams.length)];
-    const key = keys[recordId % Math.max(1, keys.length)];
-    const request = state.requests.length
-      ? state.requests[recordId % state.requests.length]
-      : undefined;
-    const succeeded = request ? request.outcome === "success" : outcome === "success";
-    const tokens = request
-      ? (request.total_tokens ?? null)
-      : succeeded
-        ? 320 + ((index * 97) % 2_100)
-        : null;
-    const cost = request ? (request.cost_usd ?? null) : tokens === null ? null : tokens * 0.0000021;
-    const affinitySource: LiveRecord["affinity_source"] =
-      recordId % 4 === 0
-        ? null
-        : recordId % 4 === 1
-          ? "exact"
-          : recordId % 4 === 2
-            ? "manual"
-            : "fresh";
-    const affinityGeneration =
-      affinitySource === "exact" || affinitySource === "manual" ? 1 + (recordId % 3) : null;
-    return {
-      event_id: fixtureId("live-event", recordId),
-      request_id: request?.request_id ?? fixtureId("live-request", recordId),
-      occurred_at: request?.occurred_at ?? iso(now - index * 6_000),
-      endpoint: request?.endpoint ?? "/v1/chat/completions",
-      requested_model: request?.requested_model ?? model,
-      resolved_model: request?.resolved_model ?? model,
-      upstream_model: request?.upstream_model ?? model,
-      upstream_id: request?.upstream_id ?? upstream?.id ?? null,
-      upstream_name: request?.upstream_name ?? upstream?.name ?? null,
-      downstream_key_id: request?.downstream_key_id ?? key?.id ?? null,
-      prompt_cache_key: recordId % 4 === 0 ? null : `demo-scene-cache-${recordId % 80}`,
-      source: request?.source ?? instance?.id ?? fixtureId("core", 0),
-      egress_mode: request?.egress_mode ?? (upstream?.egress_proxy_id ? "proxy" : "direct"),
-      egress_proxy_id: request?.egress_proxy_id ?? upstream?.egress_proxy_id ?? null,
-      affinity_source: affinitySource,
-      affinity_epoch: affinitySource === null ? null : 3 + (recordId % 5),
-      affinity_generation: affinityGeneration,
-      affinity_upstream_id:
-        affinitySource === "exact" || affinitySource === "manual" ? (upstream?.id ?? null) : null,
-      stream: request?.stream ?? index % 3 !== 0,
-      http_status:
-        request?.http_status ??
-        (succeeded
-          ? 200
-          : outcome === "upstream_error"
-            ? 502
-            : outcome === "local_error"
-              ? 500
-              : 499),
-      outcome: request?.outcome ?? outcome,
-      attempt_count: request?.attempt_count ?? (outcome === "upstream_error" ? 2 + (index % 2) : 1),
-      ttft_ms: request?.ttft_ms ?? (succeeded ? 110 + ((index * 37) % 680) : null),
-      duration_ms: request?.duration_ms ?? (succeeded ? 640 + ((index * 53) % 3_200) : null),
-      upstream_ttfb_ms: request
-        ? succeeded
-          ? 85
-          : null
-        : succeeded
-          ? 85 + ((index * 11) % 240)
-          : null,
-      total_tokens: request?.total_tokens ?? tokens,
-      input_tokens: request
-        ? succeeded
-          ? 256
-          : null
-        : tokens === null
-          ? null
-          : Math.round(tokens * 0.6),
-      cached_input_tokens: request
-        ? succeeded
-          ? 176
-          : null
-        : tokens === null
-          ? null
-          : Math.round(tokens * 0.3),
-      cache_write_tokens: request ? null : tokens === null ? null : Math.round(tokens * 0.05),
-      output_tokens: request
-        ? succeeded
-          ? 416
-          : null
-        : tokens === null
-          ? null
-          : Math.round(tokens * 0.4),
-      reasoning_tokens: request
-        ? null
-        : index % 7 === 0 && tokens !== null
-          ? Math.round(tokens * 0.1)
-          : 0,
-      audio_input_tokens: request ? null : 0,
-      audio_output_tokens: request ? null : 0,
-      cost_usd: request?.cost_usd ?? cost,
-      error_class: request
-        ? succeeded
-          ? null
-          : "upstream_http_error"
-        : outcome === "success"
-          ? null
-          : outcome === "client_disconnected"
-            ? "client_disconnected"
-            : outcome === "aborted"
-              ? "aborted"
-              : outcome === "local_error"
-                ? "local_validation_error"
-                : "upstream_http_error",
-      error_code: request
-        ? succeeded
-          ? null
-          : "upstream_rate_limited"
-        : outcome === "upstream_error"
-          ? "upstream_rate_limited"
-          : null,
-      status_rewritten_from: request
-        ? request.http_status === 200
-          ? 429
-          : null
-        : outcome === "upstream_error" && index % 2 === 0
-          ? 429
-          : null,
-      request_bytes: request ? (succeeded ? 2_048 : 512) : 2_048,
-      response_bytes: request
-        ? succeeded
-          ? 38_400
-          : 640
-        : succeeded
-          ? 78_000 + ((index * 1_024) % 40_000)
-          : 640,
-    };
-  });
 }
 
 function makeActive(records: LiveRecord[], now: number, empty: boolean): LiveActivePayload {
@@ -244,7 +93,11 @@ function makeActive(records: LiveRecord[], now: number, empty: boolean): LiveAct
   };
 }
 
-function makeConversations(records: LiveRecord[], now: number): LiveConversation[] {
+function makeConversations(
+  records: LiveRecord[],
+  now: number,
+  state: DemoState,
+): LiveConversation[] {
   const groups = new Map<string, LiveRecord[]>();
   for (const record of records) {
     // The conversation view only presents real prompt-key conversations;
@@ -270,6 +123,14 @@ function makeConversations(records: LiveRecord[], now: number): LiveConversation
       downstream_key_id: first.downstream_key_id ?? null,
       prompt_cache_key: first.prompt_cache_key ?? null,
       models: [...new Set(rows.map((row) => row.resolved_model ?? row.requested_model ?? "—"))],
+      // A demo bind / clear / reset lives in the transport's affinity memory;
+      // the frame reads it through the same key, or the card would show the plan
+      // the just-written epoch already replaced.
+      affinity: demoConversationAffinity(
+        rows,
+        state,
+        rememberedAffinity(state, first.downstream_key_id, first.prompt_cache_key),
+      ),
       requests: rows.length,
       success_requests: success.length,
       failure_requests: rows.length - success.length,
@@ -319,6 +180,18 @@ function makeModels(records: LiveRecord[], now: number): LiveModelMetric[] {
   });
 }
 
+/**
+ * `status_rewritten_from` 是尝试事件上的事实：上游返回的原始状态被网关改写了
+ * (usage/event.go)，请求行与实时行都不携带它 (REQ-RTC-011)，demo 因此按行自身
+ * 能观察到的东西复现同一分布：成功的行来自一次被改写成 200 的上游 429，
+ * 失败的行里重试过的那些是改写成终态的 429。
+ */
+function rewrittenFrom(record: LiveRecord): number | null {
+  if (record.outcome === "success") return record.http_status === 200 ? 429 : null;
+  // 失败行的上游原始状态不在列表载荷上（REQ-RTC-011）：不替它编一个 429。
+  return null;
+}
+
 type ErrorScopeKey = "service" | "client" | "abort" | "all";
 
 function inScope(record: LiveRecord, scope: ErrorScopeKey): boolean {
@@ -348,7 +221,8 @@ function makeErrors(records: LiveRecord[], serviceCount: number): LiveFixture["e
       total_failures: rows.length,
       actionable_failure_rate: totals.all === 0 ? null : Math.min(1, serviceCount / totals.all),
       attempt_count: rows.reduce((sum, row) => sum + row.attempt_count, 0),
-      rewritten_count: rows.filter((row) => row.status_rewritten_from != null).length,
+      // 重试后的失败是网关改写客户端状态码的那批;失败行的原始状态不在列表载荷里。
+      rewritten_count: rows.filter((row) => row.attempt_count > 1).length,
       top: [...byReason.entries()]
         .map(([reason, count]) => ({ reason, count }))
         .sort((left, right) => right.count - left.count)
@@ -376,7 +250,7 @@ function makeRouting(records: LiveRecord[], state: DemoState, preset: string): R
       upstream_model: record.upstream_model,
       attempt: index === 3 ? 2 : 1,
       retry_reason: index === 3 ? "status_rewritten_429" : null,
-      status_rewritten_from: record.status_rewritten_from,
+      status_rewritten_from: rewrittenFrom(record),
       egress_mode: record.egress_mode,
       result: record.outcome,
       candidates: upstreams.slice(0, 3).map((candidate, candidateIndex) => ({
@@ -624,8 +498,12 @@ function makeSummary(
       success_rate: requests === 0 ? null : success / requests,
       total_tokens: tokens,
       input_tokens: Math.round(tokens * 0.6),
-      text_input_tokens: Math.round(tokens * 0.3),
+      // 文本输入是含明细的总量减掉缓存读与缓存写 (ADR 0019)。
+      text_input_tokens: Math.round(tokens * 0.25),
       cached_input_tokens: Math.round(tokens * 0.3),
+      // 合成窗口里每一行都记了两个计数，成对口径与全量合计相等。
+      cached_input_tokens_paired: Math.round(tokens * 0.3),
+      input_tokens_paired: Math.round(tokens * 0.6),
       cache_write_tokens: Math.round(tokens * 0.05),
       output_tokens: Math.round(tokens * 0.4),
       text_output_tokens: Math.round(tokens * 0.35),
@@ -675,9 +553,9 @@ function makeSummary(
 function buildFixture(state: DemoState, preset: string, now: number): LiveFixture {
   const empty = preset === "empty";
   const many = preset === "many-conversations";
-  const records = empty ? [] : makeRecords(state, now, many ? 180 : 60);
+  const records = empty ? [] : demoLiveRecords(state, now, many ? 180 : 60);
   const active = makeActive(records, now, empty || preset === "core-unreachable");
-  const conversations = empty ? [] : makeConversations(records, now);
+  const conversations = empty ? [] : makeConversations(records, now, state);
   const serviceFailures = records.filter(
     (record) => record.outcome === "upstream_error" || record.outcome === "local_error",
   ).length;
@@ -686,12 +564,13 @@ function buildFixture(state: DemoState, preset: string, now: number): LiveFixtur
     records,
     active,
     conversations,
+    capturedAt: iso(now),
     models: empty ? [] : makeModels(records, now),
     errors: makeErrors(records, serviceFailures),
     routing: empty ? [] : makeRouting(records, state, preset),
     egress: makeEgress(state, now, preset),
     system: makeSystem(state, now, preset),
-    upstreams: makeUpstreams(state, now, preset),
+    upstreams: withAffinityCounts(makeUpstreams(state, now, preset), conversations),
     timeseries: makeTimeseries(now, empty),
   };
 }
@@ -736,6 +615,7 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
       return {
         conversations: fixture.conversations.slice(0, limit),
         has_more: fixture.conversations.length > limit,
+        captured_at: fixture.capturedAt,
       };
     }
     case "live.models":
@@ -762,7 +642,15 @@ function payloadFor(topic: LiveTopicSpec, fixture: LiveFixture, now: number): un
     case "live.system":
       return fixture.system;
     case "live.upstreams":
-      return { upstreams: fixture.upstreams };
+      return { upstreams: fixture.upstreams, captured_at: fixture.capturedAt };
+    case "live.upstream-detail":
+      return upstreamDetailPage({
+        params,
+        records: fixture.records,
+        conversations: fixture.conversations,
+        capturedAt: fixture.capturedAt,
+        dayStart: zoneDayStart(fixture.timezone, now),
+      });
     case "live.timeseries":
       return {
         metric: "requests",
@@ -874,7 +762,12 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       // New in-flight and completed events keep the working set and records live.
       const tick = () => {
         const at = Date.now();
-        const latest = makeRecords(runtime.state, at, 1, recordSequence++)[0];
+        const [minted] = demoLiveRecords(runtime.state, at, 1, recordSequence++);
+        // A tail row is what just happened. The generator borrows the pooled
+        // request's own time, and that pool's newest sample is older than the
+        // working set's five-minute window, so every window the live views cut
+        // would stay empty. The tick names the event's own instant instead.
+        const latest = { ...minted, occurred_at: iso(at) };
         fixture.records = [latest, ...fixture.records].slice(0, 200);
         fixture.active = makeActive(
           fixture.records,
@@ -889,7 +782,8 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
       const recordsTick = () => {
         const at = Date.now();
         frame("live.records", "live", {
-          records: preset === "empty" ? [] : makeRecords(runtime.state, at, 1, recordSequence++),
+          records:
+            preset === "empty" ? [] : demoLiveRecords(runtime.state, at, 1, recordSequence++),
           next_cursor: fixtureId("live-cursor", 1),
         } satisfies LiveRecordsPayload);
         schedule(recordsTick, 3_000);
@@ -923,10 +817,11 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
               | undefined
           )?.limit ?? 20;
         const limitedLimit = typeof conversationLimit === "number" ? conversationLimit : 20;
-        const conversations = empty ? [] : makeConversations(fixture.records, at);
+        const conversations = empty ? [] : makeConversations(fixture.records, at, runtime.state);
         frame("live.conversations", "live", {
           conversations: conversations.slice(0, limitedLimit),
           has_more: conversations.length > limitedLimit,
+          captured_at: iso(at),
         });
         frame("live.models", "live", {
           models: empty ? [] : makeModels(fixture.records, at),
@@ -950,8 +845,26 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
           lanes: makeLanes(routingDecisions),
         });
         frame("live.upstreams", "live", {
-          upstreams: makeUpstreams(runtime.state, at, preset),
+          upstreams: withAffinityCounts(makeUpstreams(runtime.state, at, preset), conversations),
+          captured_at: iso(at),
         });
+        // A detail page's 5-minute window has to age with the tick: answering
+        // the topic only at subscribe time froze it, exactly unlike the same
+        // snapshot the hub rebuilds for every subscribed topic.
+        for (const topic of options.topics) {
+          if (topic.name !== "live.upstream-detail") continue;
+          frame(
+            "live.upstream-detail",
+            "live",
+            upstreamDetailPage({
+              params: topic.params as Record<string, unknown> | undefined,
+              records: fixture.records,
+              conversations,
+              capturedAt: iso(at),
+              dayStart: zoneDayStart(runtime.state.generalSettings.timezone, at),
+            }),
+          );
+        }
         schedule(aggregateTick, 5_000);
       };
       schedule(aggregateTick, 5_000);

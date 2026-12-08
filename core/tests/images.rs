@@ -321,6 +321,91 @@ async fn retryable_image_failure_is_not_retried_on_the_second_candidate() {
     assert_eq!(second_calls.load(Ordering::SeqCst), 0);
 }
 
+/// REQ-IMG-016：预算 1 等于今天的行为，恰好一次上游调用。
+#[tokio::test]
+async fn image_budget_one_attempts_once() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            async { (StatusCode::SERVICE_UNAVAILABLE, "busy") }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["features"]["image_attempt_budget"] = json!(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    f["upstreams"][0]["image_max_attempts"] = json!(1);
+    let app = core_router(ServerState::new(apply(&f), "control".into()));
+    let response = app
+        .oneshot(request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "1");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// REQ-IMG-011：未计费失败在同一候选内重试到预算上限，候选永不切换。
+#[tokio::test]
+async fn image_budget_retries_the_same_candidate_until_success() {
+    let first_calls = Arc::new(AtomicUsize::new(0));
+    let second_calls = Arc::new(AtomicUsize::new(0));
+    let first = first_calls.clone();
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            let index = first.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if index < 2 {
+                    (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response()
+                } else {
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        r#"{"created":1,"data":[]}"#,
+                    )
+                        .into_response()
+                }
+            }
+        }),
+    ))
+    .await;
+    let second = second_calls.clone();
+    let fallback = serve(Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            second.fetch_add(1, Ordering::SeqCst);
+            async { (StatusCode::OK, r#"{"data":[]}"#) }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["features"]["image_attempt_budget"] = json!(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    f["upstreams"][0]["image_max_attempts"] = json!(3);
+    add_second_candidate(&mut f, &fallback);
+    let app = core_router(ServerState::new(apply(&f), "control".into()));
+    let response = app
+        .oneshot(request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "3");
+    assert_eq!(first_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(second_calls.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn multipart_edits_preserve_every_part_and_rewrite_only_model() {
     let captured = Arc::new(Mutex::new(None));
@@ -787,8 +872,9 @@ async fn image_error_event_is_not_recorded_as_success() {
     assert_ne!(events[0].outcome, "success");
 }
 
+/// REQ-IMG-011：首字节超时是计费不确定失败，即使预算大于 1 也不重试。
 #[tokio::test]
-async fn image_first_byte_timeout_is_a_single_attempt_failure() {
+async fn image_first_byte_timeout_never_retries_even_with_budget() {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();
     let target = serve(Router::new().route(
@@ -807,7 +893,9 @@ async fn image_first_byte_timeout_is_a_single_attempt_failure() {
     ))
     .await;
     let mut f = image_config(true);
+    f["features"]["image_attempt_budget"] = json!(true);
     f["upstreams"][0]["base_url"] = target.into();
+    f["upstreams"][0]["image_max_attempts"] = json!(3);
     f["limits"]["image_first_byte_timeout_ms"] = 20.into();
     let app = core_router(ServerState::new(apply(&f), "control".into()));
     let response = app
@@ -821,6 +909,101 @@ async fn image_first_byte_timeout_is_a_single_attempt_failure() {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = body_json(response).await;
     assert_eq!(body["error"]["code"], "upstream_unavailable");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// REQ-IMG-011：200 携带错误对象是计费不确定失败，即使预算大于 1 也不重试。
+#[tokio::test]
+async fn image_200_error_body_never_retries_even_with_budget() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            async {
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    r#"{"error":{"message":"overloaded","type":"server_error","code":"server_error"}}"#,
+                )
+            }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["features"]["image_attempt_budget"] = json!(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    f["upstreams"][0]["image_max_attempts"] = json!(3);
+    let app = core_router(ServerState::new(apply(&f), "control".into()));
+    let response = app
+        .oneshot(request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "1");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// REQ-IMG-011：收到 200 后 body 传输中断属于计费不确定失败，预算大于 1 也不重试。
+#[tokio::test]
+async fn image_mid_body_transport_error_never_retries_even_with_budget() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let target = serve(Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            async {
+                // 先送一个 chunk，让客户端确实收到 200 响应头与部分 body，再中断连接：
+                // 这才是「上游已进入生成边界」的计费不确定失败。
+                let stream = futures_util::stream::unfold(0, |step| async move {
+                    match step {
+                        0 => Some((
+                            Ok::<_, std::io::Error>(Bytes::from_static(b"{\"created\":1,")),
+                            1,
+                        )),
+                        1 => {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                            Some((
+                                Err(std::io::Error::new(
+                                    std::io::ErrorKind::ConnectionReset,
+                                    "reset after headers",
+                                )),
+                                2,
+                            ))
+                        }
+                        _ => None,
+                    }
+                });
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    Body::from_stream(stream),
+                )
+            }
+        }),
+    ))
+    .await;
+    let mut f = image_config(true);
+    f["features"]["image_attempt_budget"] = json!(true);
+    f["upstreams"][0]["base_url"] = target.into();
+    f["upstreams"][0]["image_max_attempts"] = json!(3);
+    let app = core_router(ServerState::new(apply(&f), "control".into()));
+    let response = app
+        .oneshot(request(
+            "/v1/images/generations",
+            "application/json",
+            json_body(&json!({"model": "gpt-image-1", "prompt": "draw"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["x-token-ne-attempts"], "1");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 

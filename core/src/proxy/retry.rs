@@ -171,6 +171,27 @@ fn protected(status: u16) -> bool {
     matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
 }
 
+/// 生图重试只允许未计费失败：未收到任何上游响应的传输失败（connect/dns/tls），
+/// 或状态落在快照的可重试状态集内。首字节/空闲超时、流错误、以及 200 携带错误
+/// 对象均不可重试。
+fn uncharged_failure(failure: &Failure, status: Option<u16>, retry_statuses: &[u16]) -> bool {
+    // 只有尚未收到响应头才是纯传输失败。收到响应后 body 传输中断同样被分类为
+    // connect_error，但上游已经进入可能计费的生成边界，必须按计费不确定处理。
+    if status.is_none()
+        && matches!(
+            failure.class,
+            ErrorClass::ConnectError | ErrorClass::DnsError | ErrorClass::TlsError
+        )
+    {
+        return true;
+    }
+    // 只有分类器标记可重试、且上游状态落在快照集合内（非 2xx）才重复尝试：
+    // 本地协议错误与 2xx 携带错误对象都不是上游返回的可重试状态。
+    failure.retry
+        && status
+            .is_some_and(|status| !(200..300).contains(&status) && retry_statuses.contains(&status))
+}
+
 fn retry_after(value: &HeaderValue) -> Option<Duration> {
     let text = value.to_str().ok()?.trim();
     if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {

@@ -119,15 +119,28 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	body.Connect = 10000
 	body.FirstByte = 90000
 	body.Idle = 300000
+	// A create that omits the image attempt budget takes 1; an update must name
+	// it explicitly, so the default only covers the create path.
+	body.ImageMaxAttempts = 1
 	required := []string{"name", "kind", "base_url", "auth_style", "enabled", "models"}
 	if create {
 		required = append(required, "api_key")
 	} else if !validUUID(w, r, "upstream_id") {
 		return
 	} else {
-		required = append(required, "capabilities_revision")
+		required = append(required, "capabilities_revision", "image_max_attempts")
 	}
-	if !decode(w, r, &body, required...) {
+	obj, raw, ok := readObject(w, r)
+	if !ok {
+		return
+	}
+	// JSON null decodes into an int as a no-op, which would leave the pre-seeded
+	// default in place instead of failing, so it is rejected explicitly.
+	if value, present := obj["image_max_attempts"]; present && string(value) == "null" {
+		fail(w, r, 422, "validation_failed", "field cannot be null", detail("image_max_attempts", "cannot be null"))
+		return
+	}
+	if !decodeObject(w, r, obj, raw, &body, required, nil) {
 		return
 	}
 	if !create && (body.CapabilitiesRevision == nil || *body.CapabilitiesRevision < 1) {
@@ -163,7 +176,14 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	// A non-null wire protocol is only meaningful to a core that knows the
 	// converter. Reject the save while any serving core lacks the capability so a
 	// legacy core can never publish or serve the upstream with the wrong shape.
-	if u.WireProtocol != nil && !a.requireCoreFeature(w, r, store.FeatureProtocolConversion) {
+	if u.WireProtocol != nil && !a.requireCoreFeature(w, r, store.FeatureProtocolConversion, "wire_protocol") {
+		return
+	}
+	// A budget above 1 only means anything to a core that retries image endpoints
+	// on uncharged failures. Reject the write while any serving core lacks the
+	// capability so the administrator cannot believe retries are on while the
+	// fleet ignores the budget.
+	if u.ImageMaxAttempts > 1 && !a.requireCoreFeature(w, r, store.FeatureImageAttemptBudget, "image_max_attempts") {
 		return
 	}
 	u.BaseURL = normalizeUpstreamBaseURL(u.BaseURL)

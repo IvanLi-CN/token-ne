@@ -172,7 +172,7 @@
 ### REQ-HUB-014
 
 - profile 固定或导入 Key 选定后，HUB Companion MUST 在新窗口打开 token-ne `/upstreams/new?hub_handoff=<id>`；MUST NOT 把 HUB LLM Key 放入 URL、GM 存储或日志。
-- HUB Companion MUST 通过 `postMessage` 向 token-ne origin 发送名称、Base URL、HUB LLM Key 明文、模型候选和空绑定；token-ne 页面 MUST 以 cookie 会话加载管理 UI，让用户在页面内选择模型、出站和超时，并校验 HUB origin、`window.opener` 和 handoff ID。
+- HUB Companion MUST 通过 `postMessage` 向 token-ne origin 发送名称、Base URL、HUB LLM Key 明文、模型候选和空绑定；token-ne 页面 MUST 以 cookie 会话加载管理 UI，让用户在页面内选择模型、出站、超时和生图尝试上限，并校验 HUB origin、`window.opener` 和 handoff ID。
 - 用户在 token-ne 页面保存时，页面 MUST 只把上游配置回传父窗口；HUB Companion MUST 用 System API Key 和 `source.type=hub_companion` 创建上游。成功后页面关闭并完成流程；用户取消或关闭页面时，HUB Companion MUST 归档本次创建的 HUB LLM Key。
 - 弹窗被阻止、父窗口不可用、消息 origin/source/ID 不匹配或创建失败时 MUST 显式报错；MUST NOT 静默创建未关联上游或遗留未归档 Key。
 - Inputs: HUB Companion 内存中的 Key 明文、HUB `/v1/models` 候选、token-ne 页面配置。

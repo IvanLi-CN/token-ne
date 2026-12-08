@@ -209,7 +209,7 @@ func TestUsageQueryResponseShapes(t *testing.T) {
 	repo.groups = []store.UsageGroup{{Key: "model-a", UsageTotals: totals, CostPerMillionTokens: new(166.67)}}
 	repo.sources = []store.UsageSource{{Source: "core", Requests: 4, FirstOccurredAt: at, LastOccurredAt: at}}
 	dims := []string{"cost_known_requests", "cost_unknown_requests", "success_requests", "failure_requests",
-		"input_tokens", "text_input_tokens", "cached_input_tokens", "cache_write_tokens", "audio_input_tokens",
+		"input_tokens", "text_input_tokens", "cached_input_tokens", "cached_input_tokens_paired", "input_tokens_paired", "cache_write_tokens", "audio_input_tokens",
 		"output_tokens", "text_output_tokens", "reasoning_tokens", "audio_output_tokens"}
 	dimsWith := func(extra ...string) []string {
 		return append(append([]string{}, dims...), extra...)
@@ -468,7 +468,7 @@ func TestAdminOpenAPIContracts(t *testing.T) {
 	}
 	run("GET", "/api/upstreams", "/api/upstreams", "", 200)
 	run("GET", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", "", 200)
-	run("PUT", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":1}`, 200)
+	run("PUT", "/api/upstreams/"+u.ID, "/api/upstreams/{upstream_id}", `{"name":"upstream-a","kind":"api_key","base_url":"https://api.example/v1","auth_style":"bearer","api_key":null,"enabled":true,"models":[],"capabilities_revision":1,"image_max_attempts":1}`, 200)
 	if len(f.upstreams[u.ID].Models) != 0 {
 		t.Fatal("capabilities not replaced")
 	}
@@ -552,7 +552,7 @@ func TestUpstreamProbe(t *testing.T) {
 	h, f, cfg, cookie := testAPI(t)
 	cipher, nonce, _ := auth.Encrypt(cfg.MasterKey, "probe-secret")
 	id := uuid.NewString()
-	f.upstreams[id] = store.Upstream{ID: id, Name: "probe", Kind: "api_key", BaseURL: up.URL + "/step_plan/v1", AuthStyle: "bearer", Connect: 1000, FirstByte: 1000, Idle: 1000, Models: []store.Capability{}, Ciphertext: cipher, Nonce: nonce}
+	f.upstreams[id] = store.Upstream{ID: id, Name: "probe", Kind: "api_key", BaseURL: up.URL + "/step_plan/v1", AuthStyle: "bearer", Connect: 1000, FirstByte: 1000, Idle: 1000, ImageMaxAttempts: 1, Models: []store.Capability{}, Ciphertext: cipher, Nonce: nonce}
 	w := request(h, cfg, cookie, "POST", "/api/upstreams/"+id+"/test", "")
 	if w.Code != 200 || seen != 1 {
 		t.Fatalf("probe %d %s requests=%d", w.Code, w.Body.String(), seen)
@@ -665,5 +665,147 @@ func TestUsageRequestListAcceptsThousandLimit(t *testing.T) {
 	w = request(h, cfg, cookie, "GET", "/api/requests?limit=1001", "")
 	if w.Code != 400 {
 		t.Fatalf("request list limit 1001: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// REQ-IMG-016: the image attempt budget is per upstream. A create that omits it
+// stores the default of 1, an update must name it, the value is range-checked
+// with the field path, and a value above 1 is refused while a serving core
+// cannot enforce it.
+func TestUpstreamImageMaxAttemptsContract(t *testing.T) {
+	h, f, cfg, cookie := testAPI(t)
+	const base = `,"kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","api_key":"secret-value-1234","enabled":true,"models":[]`
+	create := func(name, extra string) *httptest.ResponseRecorder {
+		return request(h, cfg, cookie, "POST", "/api/upstreams", `{"name":"`+name+`"`+base+extra+`}`)
+	}
+	update := func(id, extra string) *httptest.ResponseRecorder {
+		return request(h, cfg, cookie, "PUT", "/api/upstreams/"+id, `{"name":"budget"`+base+`,"capabilities_revision":1`+extra+`}`)
+	}
+
+	w := create("default-budget", "")
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"image_max_attempts":1`) {
+		t.Fatalf("create without budget: %d %s", w.Code, w.Body.String())
+	}
+	var created store.Upstream
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	if f.upstreams[created.ID].ImageMaxAttempts != 1 {
+		t.Fatalf("stored budget = %d, want 1", f.upstreams[created.ID].ImageMaxAttempts)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		extra  string
+		status int
+		field  string
+	}{
+		{"null", `,"image_max_attempts":null`, 422, "image_max_attempts"},
+		{"zero", `,"image_max_attempts":0`, 422, "image_max_attempts"},
+		{"above range", `,"image_max_attempts":11`, 422, "image_max_attempts"},
+		{"wrong type", `,"image_max_attempts":"3"`, 400, ""},
+	} {
+		w = create(tc.name, tc.extra)
+		if w.Code != tc.status || tc.field != "" && !strings.Contains(w.Body.String(), `"path":"`+tc.field+`"`) {
+			t.Fatalf("%s budget: %d %s", tc.name, w.Code, w.Body.String())
+		}
+	}
+
+	w = create("ten", `,"image_max_attempts":10`)
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"image_max_attempts":10`) {
+		t.Fatalf("create with 10: %d %s", w.Code, w.Body.String())
+	}
+	var ten store.Upstream
+	_ = json.Unmarshal(w.Body.Bytes(), &ten)
+	if w = request(h, cfg, cookie, "GET", "/api/upstreams/"+ten.ID, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"image_max_attempts":10`) {
+		t.Fatalf("read back 10: %d %s", w.Code, w.Body.String())
+	}
+
+	// An update never preserves the previous budget, so the field is required.
+	w = update(ten.ID, "")
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"image_max_attempts"`) {
+		t.Fatalf("update without budget: %d %s", w.Code, w.Body.String())
+	}
+	w = update(ten.ID, `,"image_max_attempts":null`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"image_max_attempts"`) {
+		t.Fatalf("update with null budget: %d %s", w.Code, w.Body.String())
+	}
+	w = update(ten.ID, `,"image_max_attempts":2`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"image_max_attempts":2`) || f.upstreams[ten.ID].ImageMaxAttempts != 2 {
+		t.Fatalf("update to 2: %d %s", w.Code, w.Body.String())
+	}
+
+	// A serving core without the capability blocks every write above 1 on both
+	// verbs, while the default of 1 stays writable.
+	f.coreFeatures = map[string]bool{store.FeatureImageAttemptBudget: false}
+	w = update(ten.ID, `,"image_max_attempts":3`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"code":"core_feature_unavailable"`) || !strings.Contains(w.Body.String(), `"path":"image_max_attempts"`) {
+		t.Fatalf("gated update: %d %s", w.Code, w.Body.String())
+	}
+	contract(t, "/api/upstreams/{upstream_id}", "PUT", w)
+	w = create("gated-create", `,"image_max_attempts":3`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"code":"core_feature_unavailable"`) {
+		t.Fatalf("gated create: %d %s", w.Code, w.Body.String())
+	}
+	w = update(ten.ID, `,"image_max_attempts":1`)
+	if w.Code != 200 || f.upstreams[ten.ID].ImageMaxAttempts != 1 {
+		t.Fatalf("budget 1 must stay writable: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// The record tables read the per-row token dimensions and error attribution
+// from the list payload; a row that never observed them stays null instead of
+// collapsing to zero.
+func TestUsageRequestListCarriesTokenDimensions(t *testing.T) {
+	_, repo, cfg, cookie := testAPI(t)
+	h := NewRouterWithUsage(cfg, repo, metrics.New())
+	at := time.Now().UTC().Truncate(time.Second)
+	input, cached, write, output, reasoning := int64(100), int64(40), int64(15), int64(60), int64(5)
+	// Distinct values: a swap of error_class and error_code must fail this test.
+	class, code := "upstream_stream_error", "conversion_failed"
+	repo.requests = []store.RequestSummary{
+		{EventID: uuid.NewString(), RequestID: "gateway", OccurredAt: at, Outcome: "upstream_error", AttemptCount: 1, RequestCount: 1,
+			InputTokens: &input, CachedInputTokens: &cached, CacheWriteTokens: &write, OutputTokens: &output, ReasoningTokens: &reasoning,
+			ErrorClass: &class, ErrorCode: &code},
+		{EventID: uuid.NewString(), RequestID: "imported", OccurredAt: at.Add(-time.Second), Outcome: "success", AttemptCount: 1, RequestCount: 5, Source: "imported-history"},
+	}
+	w := request(h, cfg, cookie, "GET", "/api/requests?limit=10&from="+url.QueryEscape(at.Add(-time.Hour).Format(time.RFC3339))+"&to="+url.QueryEscape(at.Add(time.Second).Format(time.RFC3339)), "")
+	if w.Code != 200 {
+		t.Fatalf("request list: %d %s", w.Code, w.Body.String())
+	}
+	dimensions := []string{"input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens", "error_class", "error_code"}
+	var page struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]map[string]any{}
+	for _, row := range page.Data {
+		id, _ := row["request_id"].(string)
+		rows[id] = row
+	}
+	if got := rows["gateway"]; got == nil {
+		t.Fatalf("gateway row missing: %s", w.Body.String())
+	} else if got["input_tokens"] != float64(100) || got["cached_input_tokens"] != float64(40) ||
+		got["cache_write_tokens"] != float64(15) || got["output_tokens"] != float64(60) || got["reasoning_tokens"] != float64(5) ||
+		got["error_class"] != "upstream_stream_error" || got["error_code"] != "conversion_failed" {
+		t.Fatalf("gateway dimensions = %#v", got)
+	}
+	if got := rows["imported"]; got == nil {
+		t.Fatalf("imported row missing: %s", w.Body.String())
+	} else {
+		for _, key := range dimensions {
+			if value, ok := got[key]; !ok || value != nil {
+				t.Fatalf("imported row %s = %#v, want null", key, value)
+			}
+		}
+	}
+	contract(t, "/api/requests", "GET", w)
+
+	// The paired totals are serialized under these names; the pairing itself is
+	// proven by the store integration test, not by this fake repository.
+	repo.overview = store.UsageOverview{UsageTotals: store.UsageTotals{Requests: 10, CachedInputTokensPaired: 350, InputTokensPaired: 850}}
+	w = request(h, cfg, cookie, "GET", "/api/overview", "")
+	if !strings.Contains(w.Body.String(), `"cached_input_tokens_paired":350`) || !strings.Contains(w.Body.String(), `"input_tokens_paired":850`) {
+		t.Fatalf("overview paired totals: %s", w.Body.String())
 	}
 }

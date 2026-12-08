@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <!-- Conversation deep links carry the raw prompt cache key in the path, so
+         the document must not disclose them through `Referer`. This is the
+         document-level default; a `Referrer-Policy` response header is
+         stronger, because a meta policy only covers this document. -->
+    <meta name="referrer" content="no-referrer" />
     <meta name="robots" content="__robots__" />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />

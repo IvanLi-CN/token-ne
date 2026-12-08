@@ -1,6 +1,7 @@
-import type { ModelAttributionCorrection } from "../../features/requests/api";
+import type { ModelAttributionCorrection, RequestDetail } from "../../features/requests/api";
 import type { RecalcBatch } from "../../lib/api";
 import { fixtureId } from "./fixture-kit";
+import { demoLiveRecords } from "./live-records";
 import { createModel } from "./mutations";
 import type { DemoState } from "./state-types";
 import {
@@ -59,6 +60,24 @@ function bodyStrings(body: unknown, key: string): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
+}
+
+/**
+ * Detail of a live record. Its id is minted by the record generator
+ * (`demo-scene-live-request-<n>`), so it is not in `state.requests` and the
+ * drawer would otherwise 404. Rebuilding the single record from the same
+ * generator keeps the drawer's identity and fields identical to the list row,
+ * and only a genuine live id round-trips back to itself.
+ */
+function liveRequestDetail(state: DemoState, id: string): RequestDetail | null {
+  const match = /-(\d+)$/.exec(id);
+  if (!match) return null;
+  // The generator numbers its ids from 1; a 0 or an out-of-range index is not
+  // one it ever minted.
+  const index = Number(match[1]);
+  if (!Number.isSafeInteger(index) || index < 1) return null;
+  const record = demoLiveRecords(state, Date.now(), 1, index - 1)[0];
+  return record && record.request_id === id ? (record as unknown as RequestDetail) : null;
 }
 
 function correctionSummary(batch: ModelAttributionCorrection) {
@@ -280,7 +299,9 @@ export const usageRoutes: Route[] = [
     handler: (state, call) => {
       const id = decodeURIComponent(call.path.split("/")[2]);
       const row = state.requests.find((item) => item.request_id === id);
-      return row ? json(requestDetail(row)) : notFound("请求记录");
+      if (row) return json(requestDetail(row));
+      const live = liveRequestDetail(state, id);
+      return live ? json(live) : notFound("请求记录");
     },
   },
   {

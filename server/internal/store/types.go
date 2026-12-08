@@ -23,6 +23,12 @@ var (
 // query and the management API agree without importing the core server.
 const FeatureProtocolConversion = "protocol_conversion"
 
+// FeatureImageAttemptBudget is the core capability that gates publishing an
+// upstream image_max_attempts above 1. A core without it retries image
+// endpoints at most once, so the control plane refuses the write instead of
+// publishing a budget that core would silently ignore.
+const FeatureImageAttemptBudget = "image_attempt_budget"
+
 type Admin struct {
 	ID             string `json:"id"`
 	Username       string `json:"username"`
@@ -158,24 +164,28 @@ const (
 )
 
 type Upstream struct {
-	ID         string         `json:"id"`
-	Name       string         `json:"name"`
-	Kind       string         `json:"kind"`
-	BaseURL    string         `json:"base_url"`
-	AuthStyle  string         `json:"auth_style"`
-	Hint       string         `json:"api_key_hint"`
-	Masked     string         `json:"api_key_masked"`
-	LastFour   string         `json:"api_key_last_four"`
-	Enabled    bool           `json:"enabled"`
-	Connect    int            `json:"connect_timeout_ms"`
-	FirstByte  int            `json:"first_byte_timeout_ms"`
-	Idle       int            `json:"idle_timeout_ms"`
-	Models     []Capability   `json:"models"`
-	Source     UpstreamSource `json:"source"`
-	Created    time.Time      `json:"created_at"`
-	Updated    time.Time      `json:"updated_at"`
-	Ciphertext []byte         `json:"-"`
-	Nonce      []byte         `json:"-"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	BaseURL   string `json:"base_url"`
+	AuthStyle string `json:"auth_style"`
+	Hint      string `json:"api_key_hint"`
+	Masked    string `json:"api_key_masked"`
+	LastFour  string `json:"api_key_last_four"`
+	Enabled   bool   `json:"enabled"`
+	Connect   int    `json:"connect_timeout_ms"`
+	FirstByte int    `json:"first_byte_timeout_ms"`
+	Idle      int    `json:"idle_timeout_ms"`
+	// ImageMaxAttempts bounds the attempts the image endpoints may make against
+	// this upstream, including the first; 1 disables retries. The column is
+	// not-null with a 1-10 range and a default of 1.
+	ImageMaxAttempts int            `json:"image_max_attempts"`
+	Models           []Capability   `json:"models"`
+	Source           UpstreamSource `json:"source"`
+	Created          time.Time      `json:"created_at"`
+	Updated          time.Time      `json:"updated_at"`
+	Ciphertext       []byte         `json:"-"`
+	Nonce            []byte         `json:"-"`
 	// EgressProxyID binds the upstream to one egress profile; nil is direct
 	// egress. Disabling the profile keeps the binding: the upstream simply has
 	// no candidate.

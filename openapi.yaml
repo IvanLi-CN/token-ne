@@ -469,8 +469,7 @@ paths:
         schema:
           type: string
           minLength: 1
-          maxLength: 256
-          description: URL 编码的 prompt cache key；服务端去除首尾空白后校验，响应只返回指纹。
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找，空白或含 NUL 返回 422。响应不回显该值。
     get:
       tags: [live]
       summary: 读取会话亲和绑定
@@ -508,7 +507,7 @@ paths:
         schema:
           type: string
           minLength: 1
-          maxLength: 256
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找。
     put:
       tags: [live]
       summary: 绑定或修复会话 fallback
@@ -588,7 +587,7 @@ paths:
         schema:
           type: string
           minLength: 1
-          maxLength: 256
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找。
     post:
       tags: [live]
       summary: 重置会话亲和
@@ -602,6 +601,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConversationAffinityDetail"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+        "500":
+          $ref: "#/components/responses/AdminInternal"
+        "503":
+          $ref: "#/components/responses/AdminStorageUnavailable"
+
+  /api/affinity-bindings/{downstream_key_id}/{prompt_cache_key}/requests:
+    parameters:
+      - name: downstream_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: prompt_cache_key
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          description: URL 编码的 prompt cache key；服务端去除首尾空白、截断到 256 字符后查找，空白或含 NUL 返回 422。记录行按既有 RequestSummary 携带归一化后的 prompt_cache_key（契约 §4.5 / REQ-AFF-016）。
+    get:
+      tags: [live]
+      summary: 读取会话的请求记录
+      operationId: listConversationRequests
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          description: 上一页返回的 next_cursor；不透明，服务端用它携带 occurred_at 与 event_id，因此同一 occurred_at 内的分页不丢行也不重复行。
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: 单页记录数；缺省 50，大于 100 时按 100 返回（服务端截断，不报错）。
+          schema:
+            type: integer
+            minimum: 1
+            default: 50
+      responses:
+        "200":
+          description: 该会话的请求记录，按 occurred_at、event_id 双降序；行形状与请求列表一致，不含请求或响应正文。只有 downstream_key_id 不存在时返回 404；键存在但没有记录时返回 200 与空 records（next_cursor 为 null），与是否存在 epoch 行无关。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationRequestRecords"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
@@ -7962,7 +8015,7 @@ components:
           format: uuid
     UsageTotals:
       type: object
-      required: [requests, total_tokens, cost_usd, cost_known_requests, cost_unknown_requests, success_requests, failure_requests, input_tokens, text_input_tokens, image_input_tokens, cached_input_tokens, cached_image_input_tokens, cached_input_tokens_paired, cache_write_tokens, audio_input_tokens, output_tokens, text_output_tokens, image_output_tokens, reasoning_tokens, audio_output_tokens]
+      required: [requests, total_tokens, cost_usd, cost_known_requests, cost_unknown_requests, success_requests, failure_requests, input_tokens, text_input_tokens, image_input_tokens, cached_input_tokens, cached_image_input_tokens, cached_input_tokens_paired, input_tokens_paired, cache_write_tokens, audio_input_tokens, output_tokens, text_output_tokens, image_output_tokens, reasoning_tokens, audio_output_tokens]
       properties:
         requests:
           type: integer
@@ -7991,7 +8044,10 @@ components:
           type: integer
         cached_input_tokens_paired:
           type: integer
-          description: 仅统计同时记录了 input_tokens 的行的缓存输入合计；缓存命中率用它作为分子，与 input_tokens 同口径。
+          description: 仅统计同时记录了 input_tokens 的行的缓存输入合计；缓存命中率用它作为分子，与 input_tokens_paired 覆盖同一批行。
+        input_tokens_paired:
+          type: integer
+          description: 仅统计同时记录了 cached_input_tokens 的行的输入合计；缓存命中率的分母，任一侧未知的行既不计入分子也不计入分母，没有配对行时为 0。
         cache_write_tokens:
           type: integer
         audio_input_tokens:
@@ -8120,6 +8176,27 @@ components:
           type: [integer, "null"]
         cost_usd:
           type: [number, "null"]
+        input_tokens:
+          type: [integer, "null"]
+          description: 本行的输入 token；列表载荷携带 token 维度，记录表无需再取详情即可展示缓存命中率。导入历史与旧 Core 未记录该维度时为 null。
+        cached_input_tokens:
+          type: [integer, "null"]
+          description: 本行的缓存输入 token；导入历史与旧 Core 未记录该维度时为 null。
+        cache_write_tokens:
+          type: [integer, "null"]
+          description: 本行的缓存写入 token；导入历史与旧 Core 未记录该维度时为 null。
+        output_tokens:
+          type: [integer, "null"]
+          description: 本行的输出 token；导入历史与旧 Core 未记录该维度时为 null。
+        reasoning_tokens:
+          type: [integer, "null"]
+          description: 本行的推理 token；导入历史与旧 Core 未记录该维度时为 null。
+        error_class:
+          type: [string, "null"]
+          description: 本行的错误分类；导入历史、旧 Core 与成功请求为 null。
+        error_code:
+          type: [string, "null"]
+          description: 本行的错误码；导入历史、旧 Core 与成功请求为 null。
         request_bytes_downstream:
           type: [integer, "null"]
           description: 从下游实际读取的请求体线上字节。
@@ -8179,10 +8256,6 @@ components:
         - $ref: "#/components/schemas/RequestSummary"
         - type: object
           properties:
-            error_class:
-              type: [string, "null"]
-            error_code:
-              type: [string, "null"]
             error_message:
               type: [string, "null"]
             upstream_error_code:
@@ -8191,31 +8264,21 @@ components:
               type: [string, "null"]
             upstream_error_message:
               type: [string, "null"]
-            input_tokens:
-              type: [integer, "null"]
             text_input_tokens:
               type: [integer, "null"]
               description: 按文本费率计费的输入 Token；与 cached_input_tokens 之和不超过 input_tokens。
             image_input_tokens:
               type: [integer, "null"]
-            cached_input_tokens:
-              type: [integer, "null"]
             cached_image_input_tokens:
-              type: [integer, "null"]
-            cache_write_tokens:
               type: [integer, "null"]
             audio_input_tokens:
               type: [integer, "null"]
             audio_output_tokens:
               type: [integer, "null"]
-            output_tokens:
-              type: [integer, "null"]
             text_output_tokens:
               type: [integer, "null"]
               description: 按文本费率计费的输出 Token；不含 reasoning_tokens。
             image_output_tokens:
-              type: [integer, "null"]
-            reasoning_tokens:
               type: [integer, "null"]
             attempt_ttfb_ms:
               type: [integer, "null"]
@@ -8254,7 +8317,7 @@ components:
               type: [string, "null"]
     CostParts:
       type: object
-      description: 一次请求的费用按计费 Token 分量拆分；各分项的 usd 之和等于 cost_usd。仅当该行带可用价格事实时出现，导入历史与缺价行会省略该字段。
+      description: 一次请求的费用按计费 Token 分量拆分。每个分项的 usd 各自按微美元四舍五入，而 cost_usd 是精确和的一次舍入，因此分项与总额最多相差几个微美元。仅当该行带可用价格事实时出现，导入历史与缺价行会省略该字段。
       properties:
         input_text:
           $ref: "#/components/schemas/CostPart"
@@ -8285,7 +8348,7 @@ components:
           description: 该分量的 Token 数；零 Token 分量的 usd 为 0。
         usd:
           type: [string, "null"]
-          description: 该分量的费用，十进制美元保留 6 位小数；该分量有 Token 但无适用费率时为 null，此时总和不可知。
+          description: 该分量的费用，十进制美元保留 6 位小数。分项出现时该值必有：服务端遇到无法计价的分项就整体省略 cost_parts，因此不会返回 null。
     AuditEvent:
       type: object
       required: [id, actor, action, target_type, created_at]
@@ -8712,10 +8775,9 @@ components:
         last_used_at: { type: string, format: date-time }
     ConversationAffinityDetail:
       type: object
-      required: [downstream_key_id, prompt_cache_key_fingerprint, epoch, fallback, bindings]
+      required: [downstream_key_id, epoch, fallback, bindings]
       properties:
         downstream_key_id: { type: string, format: uuid }
-        prompt_cache_key_fingerprint: { type: string }
         epoch: { type: integer, minimum: 0 }
         fallback:
           oneOf:
@@ -8724,3 +8786,15 @@ components:
         bindings:
           type: array
           items: { $ref: "#/components/schemas/ConversationAffinityBinding" }
+    ConversationRequestRecords:
+      type: object
+      required: [records, next_cursor]
+      properties:
+        records:
+          type: array
+          description: 该会话的请求记录，按 occurred_at、event_id 双降序；无记录时为空数组。
+          items:
+            $ref: "#/components/schemas/RequestSummary"
+        next_cursor:
+          type: [string, "null"]
+          description: 下一页游标；最后一页为 null。不透明，编码 occurred_at 与 event_id。

@@ -2,7 +2,7 @@
 
 use super::{
     mark_affinity_retry, parse_content_encoding, read_upstream_error, retry_at, setup::Session,
-    terminal_failure,
+    terminal_failure, uncharged_failure,
 };
 use crate::{
     config::ErrorClass,
@@ -42,7 +42,13 @@ impl<'a> Session<'a> {
         status: Option<u16>,
         observation: &mut Observation,
     ) -> Option<Instant> {
-        if self.image || !failure.retry || self.candidates.peek().is_none() {
+        // 生图只在未计费失败上重复同一候选；其余端点沿用失败自身的 retry 标记。
+        let retryable = if self.image {
+            uncharged_failure(failure, status, &self.config.retry.retry_statuses)
+        } else {
+            failure.retry
+        };
+        if !retryable || self.candidates.peek().is_none() {
             return None;
         }
         let at = retry_at(

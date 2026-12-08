@@ -34,6 +34,8 @@ function editable(upstream: Upstream): UpstreamUpdate {
     request_compression_algorithm: upstream.request_compression_algorithm ?? null,
     models: upstream.models,
     capabilities_revision: upstream.capabilities_revision,
+    // The update API requires the field on every PUT; 1 is the stored default.
+    image_max_attempts: upstream.image_max_attempts ?? 1,
     ...Object.fromEntries(
       timeouts.filter(([key]) => upstream[key] !== undefined).map(([key]) => [key, upstream[key]]),
     ),

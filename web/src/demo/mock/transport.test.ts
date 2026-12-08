@@ -365,12 +365,12 @@ describe("demo mock transport", () => {
     restore();
 
     expect(rejected.status).toBe(422);
-    expect(fresh.status).toBe(404);
+    expect(fresh.status).toBe(200); // the key addresses it: epoch-0 snapshot, not a 404
+    expect(await fresh.json()).toMatchObject({ epoch: 0, fallback: null, bindings: [] });
     expect(bound.epoch).toBe(before.epoch + 1);
     expect(bound.fallback.upstream_id).toBe(target.id);
     expect(bound.bindings[0].upstream_id).toBe(target.id);
     expect(afterBind).toEqual(bound);
-    expect(afterBind.prompt_cache_key_fingerprint).not.toBe("fp-fallback");
     expect(cleared.fallback).toBeNull();
     expect(
       cleared.bindings.every((binding: { source: string }) => binding.source === "automatic"),

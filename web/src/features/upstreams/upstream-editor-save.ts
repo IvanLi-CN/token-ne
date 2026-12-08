@@ -104,6 +104,8 @@ export function buildUpstreamBody(
     request_compression_algorithm: requestCompressionAlgorithmOf(compressionAlgorithm),
     models: capabilities,
     capabilities_revision: revision,
+    // The update API always requires the field; an empty input means the default 1.
+    image_max_attempts: Number(data.get("image_max_attempts")) || 1,
     ...Object.fromEntries(
       timeouts.filter(([key]) => data.get(key) !== "").map(([key]) => [key, Number(data.get(key))]),
     ),

@@ -174,6 +174,10 @@ type upstream struct {
 	Connect   int    `json:"connect_timeout_ms"`
 	FirstByte int    `json:"first_byte_timeout_ms"`
 	Idle      int    `json:"idle_timeout_ms"`
+	// ImageMaxAttempts is nil when the snapshot carries no budget, which the wire
+	// reads as one attempt. A core that does not declare image_attempt_budget is
+	// always sent nil so it never receives a value it would silently ignore.
+	ImageMaxAttempts *int `json:"image_max_attempts,omitempty"`
 	// WireProtocol is omitted for nil so a deployment that never declares one
 	// keeps publishing the phase-one upstream shape byte for byte.
 	WireProtocol *string `json:"wire_protocol,omitempty"`
@@ -615,6 +619,33 @@ func (s *Snapshots) protocolSection(ctx context.Context, tx pgx.Tx, instance str
 		return fmt.Errorf("%w: %s carries wire protocols but the core does not declare %s", ErrFeature, instance, FeatureProtocolConversion)
 	}
 	c.Features[FeatureProtocolConversion] = true
+	return nil
+}
+
+// FeatureImageAttemptBudget is the core capability that makes an upstream image
+// attempt budget above 1 meaningful. It mirrors the store constant the
+// management API gates the write with.
+const FeatureImageAttemptBudget = store.FeatureImageAttemptBudget
+
+// imageAttemptBudgetSection is the capability gate for the per-upstream image
+// attempt budget. A core that does not declare image_attempt_budget must not
+// receive a value above 1: omission means one attempt, so the field is dropped
+// and the core keeps its single-attempt behaviour instead of silently ignoring
+// the budget. The management API refuses to store a value above 1 while such a
+// core is serving; this section covers a core that is registered but not
+// serving, which the write gate does not see.
+func (s *Snapshots) imageAttemptBudgetSection(ctx context.Context, tx pgx.Tx, instance string, c *configBody) error {
+	declared, e := declaredFeatures(ctx, tx, instance)
+	if e != nil {
+		return e
+	}
+	if containsFeature(declared, FeatureImageAttemptBudget) {
+		c.Features[FeatureImageAttemptBudget] = true
+		return nil
+	}
+	for i := range c.Upstreams {
+		c.Upstreams[i].ImageMaxAttempts = nil
+	}
 	return nil
 }
 

@@ -42,6 +42,8 @@ export interface UpstreamInput {
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;
+  /** 生图端点对同一上游的尝试上限，含首次；1 表示不重试。更新时必须显式给出。 */
+  image_max_attempts?: number;
   /** 绑定的出站代理；null 或省略表示直连。 */
   egress_proxy_id?: string | null;
   /** 请求压缩策略覆盖；null 表示继承全局默认。 */

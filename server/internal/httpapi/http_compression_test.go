@@ -173,7 +173,7 @@ func TestUpstreamCompressionValidation(t *testing.T) {
 		t.Fatalf("null override became a value: %+v", inherit)
 	}
 
-	invalidUpdate := `{"name":"compressed","kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","enabled":true,"models":[],"capabilities_revision":1,"request_compression_algorithm":"lz4"}`
+	invalidUpdate := `{"name":"compressed","kind":"api_key","base_url":"https://api.example.com","auth_style":"bearer","enabled":true,"models":[],"capabilities_revision":1,"image_max_attempts":1,"request_compression_algorithm":"lz4"}`
 	w = request(h, cfg, cookie, "PUT", "/api/upstreams/"+stored.ID, invalidUpdate)
 	assertValidationPath(t, w.Body.String(), w.Code, "request_compression_algorithm")
 

@@ -1,6 +1,13 @@
 import type { RequestSummary } from "../../features/requests/api";
 import type { ShareState } from "../share-state";
-import { fixtureId, iso } from "./fixture-kit";
+import {
+  auroraUpstream,
+  fixtureId,
+  iso,
+  noTransport,
+  transportFacts,
+  upstreamCatalogue,
+} from "./fixture-kit";
 import { REAL } from "./real-sample";
 
 const HOUR = 3_600_000;
@@ -22,23 +29,25 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
   const span = Math.max(now - start, 5 * MINUTE);
   const count = variant === "sparse" ? 6 : variant === "bulk" ? 1000 : 24;
   const models = ["demo-scene-atlas", "demo-scene-atlas-mini"];
-  const upstreams = [fixtureId("upstream", 0), fixtureId("upstream", 1)];
-  // Names match buildUpstreams so the conclusion strip can show the routed
-  // upstream instead of falling back to its id.
-  const upstreamNames = ["Atlas 演示上游", "Orion 备用上游"];
   // 用量事实保留产生终态那次尝试的出站档案，与上游绑定一致。
   const egressProxies = [fixtureId("egress", 0), fixtureId("egress", 1)];
   return Array.from({ length: count }, (_, index) => {
     const at = now - Math.round((span * (index + 1)) / (count + 1));
+    // Names come from the catalogue that buildUpstreams serves, so the list, the
+    // conclusion strip and the record table agree; one row in eight keeps the
+    // archived upstream so its badge has a sample.
+    const upstream = index % 8 === 5 ? auroraUpstream : upstreamCatalogue[index % 2];
     const failed = index % 4 === 2;
     const limited = index % 7 === 3;
     // The gateway rewrites upstream failures to 503; the limited sample keeps
     // the upstream 429 for the failure chain and records the rewrite code.
     const httpStatus = failed ? 503 : limited ? 503 : 200;
     const outcome = failed ? "upstream_error" : limited ? "upstream_error" : "success";
-    // REAL.total is 197,698 at 92% cache: the median production shape, and the
-    // same sum the detail's own token dimensions add up to.
-    const totalTokens = failed ? null : REAL.total;
+    // Only a success generated anything: a 429 rewrite and a 502 rewrite were
+    // both rejected upstream, so they carry no tokens and no cost. REAL.total is
+    // 197,698 at 99.5% cache, the same sum the detail's dimensions add up to.
+    const succeeded = outcome === "success";
+    const totalTokens = succeeded ? REAL.total : null;
     return {
       event_id: fixtureId("event", index),
       request_id: fixtureId("request", index),
@@ -48,10 +57,12 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
       resolved_model: models[index % models.length],
       source: "gateway",
       upstream_model: models[index % models.length].replace("demo-scene-", ""),
-      upstream_id: upstreams[index % upstreams.length],
-      upstream_name: upstreamNames[index % upstreamNames.length],
-      egress_mode: "proxy",
-      egress_proxy_id: egressProxies[index % egressProxies.length],
+      upstream_id: upstream.id,
+      upstream_name: upstream.name,
+      upstream_archived: upstream.archived,
+      // 归档上游在绑定里是直连，出站档案必须跟着上游走。
+      egress_mode: upstream.archived ? "direct" : "proxy",
+      egress_proxy_id: upstream.archived ? null : egressProxies[index % egressProxies.length],
       stream: index % 2 === 0,
       http_status: httpStatus,
       outcome,
@@ -73,12 +84,29 @@ export function buildRequests(now: number, variant: ShareState["data"]): Request
           : null,
       reasoning_effort: index % 3 === 0 ? "high" : null,
       attempt_count: failed ? 3 : limited ? 2 : 1,
-      // Magnitudes come from production medians over 137k successful gateway
-      // requests: ~139k input tokens (92% cache hits), 354 output, 10.8 s wall
-      // clock, 6.6 s to first byte.
+      // Magnitudes come from one real successful request: 197.1k input tokens
+      // (99.5% cache hits), 587 output, 11.9 s wall clock, 6.5 s to first byte.
+      // Varied per row so the list is not one shape repeated.
       ttft_ms: failed ? null : REAL.ttft + (index % 5) * 900,
       duration_ms: failed ? REAL.failedDuration : REAL.duration + (index % 7) * 1_500,
       total_tokens: totalTokens,
+      // The list payload carries the row's token dimensions (REQ-RTC-008): same
+      // REAL magnitudes the detail drawer derives, so the two never disagree.
+      // A cache write is billed at the text rate, which is why the demo shows 0.
+      input_tokens: succeeded ? REAL.input : null,
+      cached_input_tokens: succeeded ? REAL.cached : null,
+      cache_write_tokens: succeeded ? 0 : null,
+      output_tokens: succeeded ? REAL.output : null,
+      reasoning_tokens: succeeded ? REAL.reasoning : null,
+      // The last row stands for history from a core that observed no transport
+      // facts; every other row carries the terminal attempt's.
+      ...(index === count - 1
+        ? noTransport
+        : transportFacts(
+            succeeded ? REAL.requestBytes : 512,
+            succeeded ? REAL.responseBytes : 640,
+            upstream.algorithm,
+          )),
       cost_usd: totalTokens === null ? null : REAL.cost,
     };
   });

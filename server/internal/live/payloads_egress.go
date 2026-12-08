@@ -169,6 +169,10 @@ const maxEgressProfiles = 200
 // single-frame budget.
 const maxEgressFrameBytes = 240 << 10
 
+// maxUpstreamsFrameBytes applies the same envelope headroom to live.upstreams,
+// whose affinity breakdowns scale with the working set, not just card count.
+const maxUpstreamsFrameBytes = 240 << 10
+
 type UpstreamWindow struct {
 	Requests int64 `json:"requests"`
 	Success  int64 `json:"success"`
@@ -180,27 +184,56 @@ type UpstreamWindows struct {
 	H1 UpstreamWindow `json:"h1"`
 }
 
+// UpstreamAffinityTarget is one (model, effective target) row of an upstream
+// card's affinity breakdown: how many of the card's conversations resolved that
+// model to that target. EffectiveUpstreamID is null for a 待分配 model, and
+// EffectiveUpstreamName is null for an archived or unroutable target.
+type UpstreamAffinityTarget struct {
+	Model                 string  `json:"model"`
+	EffectiveUpstreamID   *string `json:"effective_upstream_id"`
+	EffectiveUpstreamName *string `json:"effective_upstream_name"`
+	ConversationCount     int     `json:"conversation_count"`
+}
+
 type UpstreamCard struct {
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Enabled       bool            `json:"enabled"`
-	EgressProxyID *string         `json:"egress_proxy_id"`
-	RuntimeState  *string         `json:"runtime_state"`
-	BoundModels   int             `json:"bound_models"`
-	Windows       UpstreamWindows `json:"windows"`
-	LastError     *string         `json:"last_error"`
-	LastTest      *ProbeView      `json:"last_test"`
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Enabled       bool    `json:"enabled"`
+	EgressProxyID *string `json:"egress_proxy_id"`
+	RuntimeState  *string `json:"runtime_state"`
+	BoundModels   int     `json:"bound_models"`
+	// AffinityConversations, AffinityModels and AffinityTargets come from the
+	// same tick's working-set snapshot. All three stay null when that snapshot is
+	// unavailable: the card shows unknown instead of zero.
+	AffinityConversations *int                     `json:"affinity_conversations"`
+	AffinityModels        []string                 `json:"affinity_models"`
+	AffinityTargets       []UpstreamAffinityTarget `json:"affinity_targets"`
+	Windows               UpstreamWindows          `json:"windows"`
+	LastError             *string                  `json:"last_error"`
+	LastTest              *ProbeView               `json:"last_test"`
 }
 
 type UpstreamsPayload struct {
-	Upstreams []UpstreamCard `json:"upstreams"`
+	CapturedAt time.Time      `json:"captured_at"`
+	Upstreams  []UpstreamCard `json:"upstreams"`
+	// WorkingSetTruncated reports a truncated working set: the affinity counters
+	// and model lists then describe part of the window, not all of it.
+	WorkingSetTruncated bool `json:"working_set_truncated"`
+	// AffinityTruncated reports that affinity breakdowns were dropped to keep the
+	// frame inside the byte budget; those cards read as unknown, never as zero.
+	AffinityTruncated bool `json:"affinity_truncated,omitempty"`
 }
 
 // maxUpstreams bounds the working-set upstream view.
 const maxUpstreams = 200
 
-func (h *Hub) buildUpstreams(ctx context.Context) (any, error) {
+// buildUpstreams renders the working-set upstream view from this tick's
+// affinity snapshot — the same instance live.conversations reads — so a
+// conversation that is only in flight still counts for its upstream.
+func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, error) {
 	now := h.now()
+	snap := h.affinitySnapshotFor(ctx, now, active)
+	counts := snap.upstreamCounts()
 	upstreams, err := h.q.Upstreams(ctx)
 	if err != nil {
 		return nil, err
@@ -235,9 +268,37 @@ func (h *Hub) buildUpstreams(ctx context.Context) (any, error) {
 		if u.EgressProxyID != nil {
 			state = runtime[*u.EgressProxyID]
 		}
+		var affinityConversations *int
+		var affinityModels []string
+		var affinityTargets []UpstreamAffinityTarget
+		if snap != nil {
+			count := 0
+			affinityModels = []string{}
+			affinityTargets = []UpstreamAffinityTarget{}
+			if c := counts[u.ID]; c != nil {
+				count = c.conversations
+				affinityModels = make([]string, 0, len(c.models))
+				for model := range c.models {
+					affinityModels = append(affinityModels, model)
+				}
+				sort.Strings(affinityModels)
+				affinityTargets = make([]UpstreamAffinityTarget, 0, len(c.targets))
+				for _, row := range c.targets {
+					affinityTargets = append(affinityTargets, UpstreamAffinityTarget{
+						Model: row.model, EffectiveUpstreamID: row.id,
+						EffectiveUpstreamName: row.name, ConversationCount: row.count,
+					})
+				}
+				sort.SliceStable(affinityTargets, func(i, j int) bool {
+					return affinityTargetLess(affinityTargets[i], affinityTargets[j])
+				})
+			}
+			affinityConversations = &count
+		}
 		out.Upstreams = append(out.Upstreams, UpstreamCard{
 			ID: u.ID, Name: u.Name, Enabled: u.Enabled, EgressProxyID: u.EgressProxyID,
 			RuntimeState: state, BoundModels: bound,
+			AffinityConversations: affinityConversations, AffinityModels: affinityModels, AffinityTargets: affinityTargets,
 			Windows: UpstreamWindows{
 				M5: UpstreamWindow{Requests: stat.M5Requests, Success: stat.M5Success, Failure: stat.M5Failure},
 				H1: UpstreamWindow{Requests: stat.H1Requests, Success: stat.H1Success, Failure: stat.H1Failure},
@@ -249,7 +310,57 @@ func (h *Hub) buildUpstreams(ctx context.Context) (any, error) {
 			break
 		}
 	}
+	captured := h.affinityCapturedAt(now)
+	if snap != nil {
+		captured = snap.capturedAt
+	}
+	out.CapturedAt = captured
+	out.WorkingSetTruncated = snap != nil && snap.truncated
+	// The count cap alone is not a byte cap: affinity breakdowns can push the
+	// frame past the hub limit, which drops the whole topic. Drop the
+	// trailing-most breakdown first — an unknown breakdown is recoverable, a
+	// missing card is not — and only shorten the list once none is left.
+	for {
+		raw, err := json.Marshal(out)
+		if err != nil || len(raw) <= maxUpstreamsFrameBytes || len(out.Upstreams) == 0 {
+			break
+		}
+		drop := -1
+		for i := len(out.Upstreams) - 1; i >= 0; i-- {
+			card := &out.Upstreams[i]
+			if card.AffinityConversations != nil || card.AffinityModels != nil || card.AffinityTargets != nil {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			out.Upstreams = out.Upstreams[:len(out.Upstreams)-1]
+			out.AffinityTruncated = true
+			continue
+		}
+		card := &out.Upstreams[drop]
+		card.AffinityConversations = nil
+		card.AffinityModels = nil
+		card.AffinityTargets = nil
+		out.AffinityTruncated = true
+	}
 	return out, nil
+}
+
+// affinityTargetLess orders one upstream's breakdown rows by model, then by
+// effective target, so a model with two targets reads as two adjacent rows and
+// a 待分配 row sorts last.
+func affinityTargetLess(a, b UpstreamAffinityTarget) bool {
+	if a.Model != b.Model {
+		return a.Model < b.Model
+	}
+	switch {
+	case a.EffectiveUpstreamID == nil:
+		return false
+	case b.EffectiveUpstreamID == nil:
+		return true
+	}
+	return *a.EffectiveUpstreamID < *b.EffectiveUpstreamID
 }
 
 // redact removes the profile's third-party address from a runtime error. The

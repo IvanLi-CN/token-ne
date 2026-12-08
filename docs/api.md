@@ -20,7 +20,7 @@
 
 Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`；其他字段按原语义透传。错误形状和状态码见 [`errors.md`](./errors.md)。
 
-生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点在同一候选内只重试未计费失败（连接/DNS/TLS 失败，或上游以快照可重试状态集合 `retry.retry_statuses` 中的状态码拒绝，默认 `408`/`429`/`500`/`502`/`503`/`504`），次数由上游级 `image_max_attempts`（1–10，默认 1）限制，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
+生图端点复用同一套模型解析、Key 权限和上游绑定。`/v1/images/generations` 接收 `application/json`；`/v1/images/edits` 接收 `multipart/form-data` 或 `application/json`，只改写唯一的 `model`，图片、mask、markup 及其文件名按字节或原值透传。两者都支持 `stream=true` 的 SSE；`/v1/images/variations` 返回 `410`。生图端点在同一候选内只重试未计费失败（未收到上游响应头时的连接/DNS/TLS 失败，或上游以快照可重试状态集合 `retry.retry_statuses` 中的状态码拒绝，默认 `408`/`429`/`500`/`502`/`503`/`504`），次数由上游级 `image_max_attempts`（1–10，默认 1）限制，并使用独立配置的请求体上限、首字节超时、空闲超时、非流式检查上限和 SSE 事件上限。「未计费」是按失败类别作出的假设，上游是否已经扣费不可观测。详细语义见 [`prd.md#fr-29-生图能力`](./prd.md#fr-29-生图能力)。
 
 ### 浏览器跨域（CORS）
 
@@ -38,7 +38,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/settings/auth`：管理员认证设置；`PUT` 使用 `revision` 前置条件，client secret 只写不读。OIDC 配置首次保存后以数据库为准，环境变量仅在该部署从未保存时生效。
 - `/api/version`：公开的 API 运行时版本、commit 和构建时间；不承载产品功能状态。Web 页脚消费版本值。
 - `/api/features`：认证后读取已注册产品功能及有效状态、来源与 revision；`PUT /api/features/{key}` 接收 `enabled` 和 `expected_revision`，冲突返回 `409`，未知 key 返回 `404`，写审计。`prices.sync` 关闭时，价格源目录、报价批次和应用端点返回 `403 feature_disabled`。
-- `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`：GET 读取单会话亲和绑定；`/fallback` 的 PUT/DELETE 绑定或清除会话级 fallback；`/reset` POST 完整 reset。目标只能来自现有上游选择器。`routing.conversation_affinity` 关闭时 GET 仍可只读，写操作返回 `403 feature_disabled`。
+- `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}`：GET 读取单会话亲和绑定；`/requests` GET 返回该会话的请求记录；`/fallback` 的 PUT/DELETE 绑定或清除会话级 fallback；`/reset` POST 完整 reset。路径段按数据面同一规则归一化（去首尾空白、截断到 256 字符），空值或含 NUL 返回 `422`；`downstream_key_id` 不存在返回 `404`，无 epoch 行返回 `epoch=0` 的空快照，因此详情页可由亲和键直接深链。目标只能来自现有上游选择器。`routing.conversation_affinity` 关闭时 GET 仍可只读，写操作返回 `403 feature_disabled`。
+- `GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests` 返回该会话的请求记录 `{records, next_cursor}`，按 `occurred_at`、`event_id` 双降序。`cursor` 是不透明游标并同时编码两者，因此同一 `occurred_at` 内的分页既不丢行也不重复行；`limit` 缺省 50、超过 100 按 100 返回，游标非法返回 `422`。只有 `downstream_key_id` 不存在返回 `404`；键存在但没有记录时返回 `200` 和空 `records`（`next_cursor` 为 `null`）。行形状与 `GET /api/requests` 一致，不含请求或响应正文。
 - `/api/models`：系统模型；`model_id` 是公开名，实体包含启用、计费和 `shutdown_date`，不含任何上游命名或映射字段。
 - `/api/model-routes`：模型名称路由规则；每条规则归属一个作用域（全局，或某个上游）并带作用域内顺序，规则解析到系统模型，支持精确和 Glob。另提供 `/api/model-routes/reorder` 一次性提交某作用域的新顺序。
 - `/api/upstreams`：上游；`PUT` 原子替换该上游的 `models` 绑定集合。上游接受可选 `wire_protocol`（`openai_chat_completions` 或 `openai_responses`）；`null` 或缺失表示沿用下游端点协议。只要仍有未声明 `protocol_conversion` 的服务中 core，写入非空值返回 `409 core_feature_unavailable`。上游还接受 `image_max_attempts`（生图尝试预算，1–10，默认 1，只影响图像端点；`PUT` 不保留旧值，省略或为 `null` 返回 `422 validation_failed`）；只要仍有未声明 `image_attempt_budget` 的服务中 core，写入大于 1 的值返回 `409 core_feature_unavailable`。另有 `POST /api/upstreams/models/fetch`：按请求里的 `base_url`、`auth_style`、可选 `api_key` 与可选 `upstream_id` 读取上游 `GET /v1/models`，返回 `{"data": ["模型名"]}`，不写库、不写审计、不回显密钥；未保存的新上游也能先取到候选。密钥只写不读，编辑态表单因此拿不到已保存的密钥：`api_key` 为空时传 `upstream_id` 即复用该上游已保存的密钥、超时和出站代理绑定；传了 `api_key` 则以它为准。密钥只在保存时的 scheme/host/port 上复用，`base_url` 指向其他源且未重输密钥时返回 `422`，不把一家上游的密钥发给另一家。校验与保存上游相同（含私网限制），未知 `upstream_id` 返回 `404`，上游不可达或应答不合法返回 `502`，可重试。
@@ -181,12 +182,13 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - 用量事实同时保留可选 `prompt_cache_key`，用于实时会话聚合与会话亲和键；显式 `prompt_cache_key`/`sticky_key` 缺失时回退请求头 `x-session-id`，去除首尾空白、空串归一化为 `null`、超长截断到 256 字符。它不是正文，也不参与费用或权限计算，摄入不得仅因该字段拒绝事件。
 - 用量事实保留可选 `affinity_source`、`affinity_epoch`、`affinity_generation` 与 `affinity_upstream_id`；`affinity_upstream_id` 是首次尝试的绑定目标，不是终态上游。字段全空表示功能开启时无亲和键、请求端点不参与亲和（images/embeddings）或旧核心事件；功能关闭时 chat/responses 为 `disabled`。
 - `requested_model` 用于还原客户端请求，`resolved_model` 用于权限、统计和费用模型归属，`upstream_model` 用于还原实际发送名称。`resolved_model` 非空时费用模型归属只认它，只有缺失时才使用 `requested_model`；即使 `resolved_model` 已不在当前配置中，只要保留的价格时间轴覆盖该时刻就按它计价；没有覆盖该时刻的价格区段时费用为 `null` 并告警，不得因此丢弃事件。价格时间轴与重算见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
+- `GET /api/requests` 的列表载荷同时返回每行的 token 维度 `input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`output_tokens`、`reasoning_tokens` 与错误归因 `error_class`、`error_code`，记录表无需再取详情即可展示缓存命中率与错误分类；事件从未观察到这些维度时为 `null`，导入历史与旧 Core 不会被回填。
 - `GET /api/requests` 用 `model` 筛选请求名，用 `resolved_model` 筛选解析后的全局 ID；`model`、`upstream`、`status` 可重复传递，同一字段内为 OR，不同字段为 AND。请求列表与详情返回 `request_count`：网关事件为 1，导入的小时 rollup 桶为其代表的请求数；Web 仅对 `rollup:` 小时桶标注“小时汇总桶”，逐条导入行显示普通计数。
 - `GET /api/requests/{request_id}` 还返回 `error_message` 与上游结构化错误字段 `upstream_error_code`、`upstream_error_type`、`upstream_error_message`；后者分别截断到 128、128、1024 个字符，只保存上游 `error` 对象，不保存原始响应体。旧 Core、导入历史和非结构化失败为 `null`。
 - `GET /api/requests/{request_id}` 返回的 `status_rewritten_from` 是真实上游 HTTP 状态，只在它与 `http_status` 不同时非空，覆盖改写规则命中以及 `401`/`403`、编码/协议错误、`1xx`/`3xx` 映射为 `502` 的本地合成状态；`error_class` 为传输类（连接、DNS、TLS、首字节/空闲超时）或本地错误/中止时为 `null`，即使已收到上游响应头。
 - `GET /api/requests/{request_id}` 返回的 `rewritten_code` 是状态改写规则产出的下游错误码；透传响应、固定本地映射（如 `401`/`403` → `502 upstream_auth_failed`）与旧 Core 为 `null`。
 - `GET /api/requests/{request_id}` 还返回 `reasoning_effort`：客户端请求的思考等级，最多 64 个字符；旧 Core、导入历史与未声明该字段的请求为 `null`。
-- `GET /api/requests/{request_id}` 在存在可用价格事实时返回 `cost_parts`：按计费 Token 分量（输入文本、缓存输入、缓存写入、音频输入、图像输入、缓存图像输入、输出文本、推理、音频输出、图像输出）拆分的 `{tokens, usd}`，各分项 `usd` 之和等于 `cost_usd`；导入历史与缺价行省略该字段。明细同时返回 `text_input_tokens` 与 `text_output_tokens`，供费用分项与 Token 总量比对。
+- `GET /api/requests/{request_id}` 在存在可用价格事实时返回 `cost_parts`：按计费 Token 分量（输入文本、缓存输入、缓存写入、音频输入、图像输入、缓存图像输入、输出文本、推理、音频输出、图像输出）拆分的 `{tokens, usd}`。每个分项的 `usd` 按微美元四舍五入，而 `cost_usd` 是精确和的一次舍入，两者最多相差几个微美元，因此不得断言分项之和恒等于 `cost_usd`。导入历史与缺价行省略该字段；明细同时返回 `text_input_tokens` 与 `text_output_tokens`，供费用分项与 Token 总量比对。
 - `/api/overview`、`/api/usage/timeseries`、`/api/usage/breakdown` 和 `/api/requests` 都接受可选 `source` 参数，只统计该来源的事件；取值须满足 `^[a-z0-9._-]{1,64}$`，否则返回 `400`。网关摄入记 `gateway`，历史导入写入 `<前缀>-<源 source>` 形式的标签。
 - 价格按 `occurred_at` 的时间轴区段选择；保存价格不直接改写历史费用，历史费用由异步重算任务按修订与费用比对修正，仅处理 `source='gateway'`，导入历史默认不参与本地重算，接口与批次契约见 [`specs/price-timeline/SPEC.md`](specs/price-timeline/SPEC.md)。
 
@@ -200,7 +202,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 用量聚合
 
-- `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比直接用 `cached_input_tokens / input_tokens` 计算。
+- `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比按成对口径计算：`cached_input_tokens_paired / input_tokens_paired`，分子与分母只覆盖两个计数同时已知的记录，任一侧未知的行不计入分子也不计入分母；`cached_input_tokens` 与 `input_tokens` 仍是各自全量的合计。
 - `cost_usd` 只累加成本已知的请求；成本覆盖率用 `cost_known_requests` 与 `cost_unknown_requests` 给出，二者之和为 `requests`。成功率同理：`success_requests` 与 `failure_requests` 覆盖全部请求，总览的 `success_rate` 由二者之比得出。
 - `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。`model` 按 `coalesce(resolved_model, requested_model)` 分组；`resolved_model` 为空的导入行回退请求名，不合并为单一 `unknown`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
 - 延迟字段分两个作用域：`duration_ms` 与 `ttft_ms` 从请求进入网关起算，`attempt_ttfb_ms` 与 `attempt_duration_ms` 从产生终态的那次上游尝试起算。`ttft_ms` 只在流式请求上存在。请求详情同时返回 `upstream_ttfb_ms` 与 `upstream_duration_ms` 兼容别名，数值与 `attempt_*` 相同。
@@ -221,7 +223,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 ## 分页与幂等
 
-- 请求列表和审计列表使用游标：`cursor` + `limit`，返回 `next_cursor`。请求列表的 `limit` 最多 1000，审计列表最多 200。
+- 请求列表、会话记录列表和审计列表使用游标：`cursor` + `limit`，返回 `next_cursor`。请求列表的 `limit` 最多 1000，会话记录列表最多 100，审计列表最多 200。
 - 管理写操作没有通用 `Idempotency-Key`；部署/切换由状态机和互斥锁保证。
 - 用量摄入以 `event_id` 幂等；同一 `request_id` 允许多条事件。
 - 核心配置以 `revision` 幂等。

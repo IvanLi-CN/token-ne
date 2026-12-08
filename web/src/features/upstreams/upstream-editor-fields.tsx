@@ -146,6 +146,17 @@ export function UpstreamTimeoutsSection({ upstream }: { upstream: Upstream | nul
           />
         </Field>
       ))}
+      <Field label="生图尝试上限" hint="只影响图像端点：同一上游的尝试上限，含首次；1 表示不重试。">
+        <input
+          className="input rounded-xl"
+          type="number"
+          name="image_max_attempts"
+          min={1}
+          max={10}
+          step={1}
+          defaultValue={upstream?.image_max_attempts ?? 1}
+        />
+      </Field>
     </section>
   );
 }

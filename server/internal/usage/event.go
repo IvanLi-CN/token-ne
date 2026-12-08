@@ -140,10 +140,14 @@ func EventProblem(index int, field, reason string) *Problem {
 // are truncated by rune, not byte, so the stored value is still valid UTF-8.
 const PromptCacheKeyMaxRunes = 256
 
-// normalizePromptCacheKey turns the optional metadata into what the schema
-// accepts. The event is never rejected over this field: an empty or NUL-bearing
-// value becomes absent, and an overlong value keeps its first 256 runes.
-func normalizePromptCacheKey(v *string) *string {
+// NormalizePromptCacheKey turns the optional metadata into what the schema
+// accepts: an empty or NUL-bearing value becomes absent, and an overlong value
+// keeps its first 256 runes. Usage ingest never rejects an event over this
+// field. The affinity management API applies the same normalization before
+// looking a conversation up, so a long URL segment addresses the same row the
+// data plane would write — and there a nil result is a 422, because a blank key
+// addresses no row.
+func NormalizePromptCacheKey(v *string) *string {
 	if v == nil {
 		return nil
 	}
@@ -215,7 +219,7 @@ func Decode(body []byte, messageID, batchID, instanceHeader string, now time.Tim
 		// Normalization happens before validation so this optional metadata can
 		// never reject a usage fact: empty and NUL-bearing values become absent,
 		// and an overlong value is truncated rather than refused.
-		e.PromptCacheKey = normalizePromptCacheKey(e.PromptCacheKey)
+		e.PromptCacheKey = NormalizePromptCacheKey(e.PromptCacheKey)
 		for _, name := range []string{"event_id", "request_id", "occurred_at", "outcome", "attempt_count"} {
 			if val := fields[name]; val == nil || string(val) == "null" {
 				return Batch{}, EventProblem(i, name, "is required and cannot be null")

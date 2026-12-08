@@ -21,6 +21,8 @@ export type UsageTotals = {
   cached_input_tokens?: number;
   /** Cached counter restricted to rows that also recorded input_tokens. */
   cached_input_tokens_paired?: number;
+  /** Input counter restricted to rows that also recorded a cached counter; the cache rate divides the paired cached counter by this. */
+  input_tokens_paired?: number;
   cache_write_tokens?: number;
   audio_input_tokens?: number;
   output_tokens?: number;

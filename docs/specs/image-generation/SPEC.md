@@ -133,8 +133,8 @@
 
 - An image endpoint MUST perform its first upstream attempt against one candidate and MUST NOT switch to a different candidate within the same request.
 - It MAY perform additional attempts against that same candidate only when all of the following hold: the failure is an uncharged failure, the candidate's image attempt budget is not exhausted, and the request deadline (`request_max_duration_ms`) will not pass before the next attempt starts.
-- An uncharged failure MUST be exactly one of: a transport failure classified as `connect_error`, `dns_error` or `tls_error`; or an upstream HTTP response whose status is in the snapshot's retryable status set (`retry_statuses`, default `408`, `429`, `500`, `502`, `503`, `504`).
-- A billing-uncertain failure MUST NOT be retried: `first_byte_timeout`, `idle_timeout`, `upstream_stream_error`, and a `200` response whose body carries an error object.
+- An uncharged failure MUST be exactly one of: a transport failure with no upstream response received, classified as `connect_error`, `dns_error` or `tls_error`; or an upstream HTTP response whose status is in the snapshot's retryable status set (`retry.retry_statuses`, default `408`, `429`, `500`, `502`, `503`, `504`).
+- A billing-uncertain failure MUST NOT be retried: `first_byte_timeout`, `idle_timeout`, `upstream_stream_error`, a transport failure raised after any upstream response was received (including a body transfer interrupted mid-stream), and a `200` response whose body carries an error object.
 - The split between the two classes is a documented assumption, not an observation: whether an upstream charged a failed attempt is recorded nowhere in this system. Requirements, the PRD and the downstream documentation MUST state it as an assumption.
 - A failed image attempt MUST return the existing normalized error or upstream status; status rewriting MUST NOT turn a failed generation into a synthetic success.
 - Retry spacing MUST reuse the existing pre-commit retry schedule (backoff 100 ms/300 ms, `Retry-After` clamped to 2 s); image endpoints MUST NOT introduce a separate backoff.
@@ -255,7 +255,7 @@
 
 ### VER-IMG-011
 
-- Method: Fake upstream that returns a retryable failure, plus a second candidate that would succeed; one run at the default budget, one run with a budget of `3`, and one run whose first attempt ends in a first-byte timeout.
+- Method: Fake upstream that returns a retryable failure on the first two attempts and then succeeds, plus a second candidate that would succeed; one run at the default budget, one run with a budget of `3`, and one run whose first attempt ends in a first-byte timeout.
 - covers: `REQ-IMG-011`
 - Pass condition: at the default budget exactly one upstream call is observed and the terminal response is the normalized failure; at budget `3` exactly three calls are observed against the same upstream and the terminal response is the successful one; the second candidate is never called; the first-byte-timeout run performs exactly one attempt.
 

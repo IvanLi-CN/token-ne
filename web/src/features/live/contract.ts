@@ -6,6 +6,7 @@
  * that distinction: unknown renders as "—", never as a fabricated zero.
  */
 import type { UsageTotals } from "../overview/usage";
+import type { RequestSummary } from "../requests/api";
 
 export const liveTopicNames = [
   "live.summary",
@@ -19,6 +20,7 @@ export const liveTopicNames = [
   "live.system",
   "live.upstreams",
   "live.timeseries",
+  "live.upstream-detail",
 ] as const;
 
 export type LiveTopicName = (typeof liveTopicNames)[number];
@@ -135,71 +137,11 @@ export interface LiveActivePayload {
   records: ActiveRecord[];
 }
 
-/** `RequestSummary` plus the fields the live contract adds. */
-export interface LiveRecord {
-  event_id: string;
-  request_id: string;
-  occurred_at: string;
-  endpoint?: string | null;
-  requested_model?: string | null;
-  resolved_model?: string | null;
-  upstream_model?: string | null;
-  upstream_id?: string | null;
-  upstream_name?: string | null;
-  downstream_key_id?: string | null;
-  downstream_key_name?: string | null;
-  prompt_cache_key?: string | null;
-  source?: string | null;
-  egress_mode?: "direct" | "proxy" | null;
-  egress_proxy_id?: string | null;
-  affinity_source?:
-    | "fresh"
-    | "exact"
-    | "manual"
-    | "fault_failover"
-    | "temporary_failover"
-    | "disabled"
-    | null;
-  affinity_epoch?: number | null;
-  affinity_generation?: number | null;
-  affinity_upstream_id?: string | null;
-  stream?: boolean | null;
-  http_status?: number | null;
-  outcome: string;
-  attempt_count: number;
-  ttft_ms?: number | null;
-  duration_ms?: number | null;
-  upstream_ttfb_ms?: number | null;
-  total_tokens?: number | null;
-  input_tokens?: number | null;
-  cached_input_tokens?: number | null;
-  cache_write_tokens?: number | null;
-  audio_input_tokens?: number | null;
-  output_tokens?: number | null;
-  reasoning_tokens?: number | null;
-  audio_output_tokens?: number | null;
-  cost_usd?: number | null;
-  error_class?: string | null;
-  error_code?: string | null;
-  status_rewritten_from?: number | null;
-  request_bytes?: number | null;
-  response_bytes?: number | null;
-  request_bytes_downstream?: number | null;
-  request_bytes_decoded?: number | null;
-  request_bytes_upstream?: number | null;
-  request_content_encoding_downstream?: string | null;
-  request_content_encoding_upstream?: string | null;
-  request_compression_algorithm?: string | null;
-  request_compression_mode?: string | null;
-  request_compression_level?: string | null;
-  request_body_rewritten?: boolean | null;
-  response_bytes_upstream?: number | null;
-  response_bytes_decoded?: number | null;
-  response_bytes_downstream?: number | null;
-  response_content_encoding_upstream?: string | null;
-  response_content_encoding_downstream?: string | null;
-  response_compression_mode?: string | null;
-}
+/**
+ * 实时记录话题发送的就是请求列表载荷本身（同一个 `store.RequestSummary`），
+ * 不额外增加字段；这里保留名字只是为了让实时面板的语义可读。
+ */
+export type LiveRecord = RequestSummary;
 
 export interface LiveRecordsPayload {
   records: LiveRecord[];
@@ -225,11 +167,36 @@ export interface LiveConversation {
   last_at?: string;
   recent?: LiveRecord[];
   sparkline?: Array<{ bucket: string; requests: number }>;
+  /** Per-model effective affinity target. `null` means the snapshot could not
+   * be built; `[]` means the conversation carries no affinity key. */
+  affinity?: ConversationAffinity[] | null;
 }
 
 export interface LiveConversationsPayload {
   conversations: LiveConversation[];
   has_more: boolean;
+  /** Hub tick that produced every affinity summary in this frame. */
+  captured_at?: string | null;
+  /** The tick's five-minute read was cut: the list holds part of the window. */
+  working_set_truncated?: boolean;
+}
+
+export interface ConversationAffinitySwitch {
+  from_upstream_id?: string | null;
+  from_upstream_name?: string | null;
+  to_upstream_id?: string | null;
+  to_upstream_name?: string | null;
+  reason: "temporary_failover" | "fault_failover";
+}
+
+/** One model's effective affinity target inside a live conversation. */
+export interface ConversationAffinity {
+  model: string;
+  effective_upstream_id?: string | null;
+  effective_upstream_name?: string | null;
+  source: "exact" | "manual_seed" | "fallback" | "fresh";
+  generation?: number | null;
+  switch?: ConversationAffinitySwitch | null;
 }
 
 export interface LiveModelMetric {
@@ -356,10 +323,87 @@ export interface LiveUpstreamCard {
   windows: { m5: LiveUpstreamWindow; h1: LiveUpstreamWindow };
   last_error?: string | null;
   last_test?: { ok: boolean; at?: string | null; error_class?: string | null } | null;
+  /** Conversations in the 5-minute working set whose effective target is this
+   * upstream for at least one model. One conversation may count for several. */
+  affinity_conversations?: number | null;
+  /** Deduplicated models of those conversations. */
+  affinity_models?: string[] | null;
+  /** One row per (model, effective target) among those conversations. `null`
+   * means the snapshot was unavailable and MUST render as unknown, never 0. */
+  affinity_targets?: LiveUpstreamAffinityTarget[] | null;
+}
+
+export interface LiveUpstreamAffinityTarget {
+  model: string;
+  effective_upstream_id?: string | null;
+  effective_upstream_name?: string | null;
+  conversation_count: number;
 }
 
 export interface LiveUpstreamsPayload {
   upstreams: LiveUpstreamCard[];
+  captured_at?: string | null;
+  /** The tick's five-minute read was cut, so the counters cover part of it. */
+  working_set_truncated?: boolean;
+}
+
+/** Latency block of one upstream-detail row; every value may be unknown. */
+export interface UpstreamDetailLatency {
+  ttft_avg_ms?: number | null;
+  ttft_p95_ms?: number | null;
+  ttfb_avg_ms?: number | null;
+  ttfb_p95_ms?: number | null;
+  duration_avg_ms?: number | null;
+  duration_p95_ms?: number | null;
+}
+
+/** One batched metrics row: a conversation or a model of this upstream. */
+export interface UpstreamDetailMetrics {
+  scope: "conversation" | "model";
+  /** Conversation key (`ck:<downstream_key_id>:<prompt_cache_key>`) or model name. */
+  key: string;
+  m5: UpstreamDetailLatency;
+  today: UpstreamDetailLatency;
+}
+
+export interface UpstreamDetailConversation {
+  key: string;
+  downstream_key_id?: string | null;
+  prompt_cache_key?: string | null;
+  models: string[];
+  requests: number;
+  success_requests: number;
+  failure_requests: number;
+  total_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  cost_usd?: number | null;
+  last_at?: string | null;
+}
+
+export interface UpstreamDetailModel {
+  model: string;
+  requests: number;
+  total_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  cost_usd?: number | null;
+  last_at?: string | null;
+}
+
+export type UpstreamDetailSection = "conversations" | "models";
+
+export interface LiveUpstreamDetailPayload {
+  captured_at?: string | null;
+  upstream_id: string;
+  section: UpstreamDetailSection;
+  limit: number;
+  next_cursor?: string | null;
+  has_more?: boolean;
+  truncated?: number;
+  /** The tick's five-minute read was cut, so the membership is partial. */
+  working_set_truncated?: boolean;
+  conversations?: UpstreamDetailConversation[];
+  models?: UpstreamDetailModel[];
+  metrics?: UpstreamDetailMetrics[];
 }
 
 export interface LiveSpool {
@@ -405,6 +449,7 @@ export type LiveTopicPayloads = {
   "live.system": LiveSystemPayload;
   "live.upstreams": LiveUpstreamsPayload;
   "live.timeseries": LiveTimeseriesPayload;
+  "live.upstream-detail": LiveUpstreamDetailPayload;
 };
 
 export function isLiveTopicName(value: string): value is LiveTopicName {
