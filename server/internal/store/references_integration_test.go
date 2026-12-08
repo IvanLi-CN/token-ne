@@ -57,10 +57,10 @@ func TestDeleteReportsReferencesIntegration(t *testing.T) {
 		}
 	}
 	if _, e = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
-b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'-infinity'::timestamptz from l),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'0001-01-01 00:00:00+00'::timestamptz from l),
 r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id)
 insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
-select $1,true,r.id,l.id,'-infinity'::timestamptz from r,l`, modelID); e != nil {
+select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelID); e != nil {
 		t.Fatalf("insert model: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,$2,$2,true)", upstreamA, modelID); e != nil {
@@ -151,10 +151,10 @@ func TestModelCreateIgnoresRoutePatternsIntegration(t *testing.T) {
 		}
 	})
 	if _, e = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
-b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'-infinity'::timestamptz from l),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'0001-01-01 00:00:00+00'::timestamptz from l),
 r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id)
 insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
-select $1,true,r.id,l.id,'-infinity'::timestamptz from r,l`, target); e != nil {
+select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, target); e != nil {
 		t.Fatalf("insert target model: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, "insert into model_route_rules(id,pattern,match_type,target_model_id,position,enabled) values($1,$2,'glob',$3,0,true)", routeID, alias, target); e != nil {

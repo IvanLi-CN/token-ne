@@ -1,4 +1,5 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router";
 import { DataTable } from "../../components/data-table";
 import { Money } from "../../components/price";
@@ -9,6 +10,7 @@ import type { Model } from "../models/api";
 import { errorMessage } from "../models/management";
 import type { Upstream } from "../upstreams/api";
 import { RecalcPanel } from "./recalc";
+import { PriceTimelineDrawer } from "./timeline";
 
 type ScopeRow = {
   ledger: Ledger;
@@ -32,9 +34,9 @@ function emptyGlobal(ledger: Ledger): LedgerScopeSummary {
 }
 
 /**
- * Read-only price region: one row per `(ledger, scope)`. Lock and
- * `pricing_version` are ledger-level and appear once in the group's title cell;
- * every edit lives on the model edit page's ledger timeline editor.
+ * One row per `(ledger, scope)`. Lock and `pricing_version` are ledger-level and
+ * appear once in the group's title cell. The global scope is edited on the model
+ * edit page; upstream overrides open the same drawer here.
  */
 export function PriceLedgerScopesSection({
   models,
@@ -49,6 +51,8 @@ export function PriceLedgerScopesSection({
   error: string | undefined;
   onRetry: () => void;
 }) {
+  const client = useQueryClient();
+  const [editing, setEditing] = useState<ScopeRow | null>(null);
   const ledgers = useQuery({
     queryKey: ["price-ledgers", "list"],
     queryFn: ({ signal }) => priceLedgersApi.list(signal),
@@ -59,6 +63,9 @@ export function PriceLedgerScopesSection({
       queryKey: ["price-ledgers", "detail", ledger.ledger_id],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         priceLedgersApi.get(ledger.ledger_id, signal),
+      // The list already carries the global scope; only ledgers with overrides
+      // need their scope list fetched.
+      enabled: ledger.scope_count > 1,
     })),
   });
   const rows: ScopeRow[] = list.flatMap((ledger, index) => {
@@ -102,7 +109,7 @@ export function PriceLedgerScopesSection({
           <div>
             <h2>价格台账作用域</h2>
             <p className="muted">
-              每个作用域一行，只读展示当前价格、价格源映射与修订；锁定与计价版本按台账显示一次。价格与时间轴的编辑在模型编辑页的台账编辑器中完成。
+              每个作用域一行，展示当前价格、价格源映射与修订；锁定与计价版本按台账显示一次。全局时间轴在模型编辑页的台账编辑器中编辑，上游覆盖可在此直接编辑。
             </p>
           </div>
         </div>
@@ -212,24 +219,58 @@ export function PriceLedgerScopesSection({
               {
                 key: "actions",
                 header: "操作",
-                cell: (row) =>
-                  row.first ? (
-                    row.boundModelId ? (
-                      <Link
+                cell: (row) => {
+                  if (!row.boundModelId) {
+                    return <span className="muted text-xs">无绑定模型</span>;
+                  }
+                  if (!row.first) {
+                    return (
+                      <button
+                        type="button"
                         className="button button-secondary"
-                        to={`/system/models/${encodeURIComponent(row.boundModelId)}/edit`}
+                        onClick={() => setEditing(row)}
                       >
-                        编辑台账时间轴
-                      </Link>
-                    ) : (
-                      <span className="muted text-xs">无绑定模型</span>
-                    )
-                  ) : null,
+                        编辑覆盖
+                      </button>
+                    );
+                  }
+                  return (
+                    <Link
+                      className="button button-secondary"
+                      to={`/system/models/${encodeURIComponent(row.boundModelId)}/edit`}
+                    >
+                      编辑台账时间轴
+                    </Link>
+                  );
+                },
               },
             ]}
           />
         </div>
       </section>
+      {editing?.boundModelId && (
+        <PriceTimelineDrawer
+          modelId={editing.boundModelId}
+          upstreamId={editing.scope.upstream_id ?? undefined}
+          ledgerId={editing.ledger.ledger_id}
+          affectedModels={(models ?? [])
+            .filter((model) => model.price_ledger_id === editing.ledger.ledger_id)
+            .map((model) => model.model_id)}
+          ledgerLocked={editing.ledger.locked}
+          title={`${upstreamName(editing.scope.upstream_id)} · ${editing.ledger.name}`}
+          onLedgerLockChange={async () => {
+            await client.invalidateQueries({ queryKey: ["price-ledgers"] });
+          }}
+          onSaved={async () => {
+            await Promise.all([
+              client.invalidateQueries({ queryKey: ["price-ledgers"] }),
+              client.invalidateQueries({ queryKey: ["models"] }),
+              client.invalidateQueries({ queryKey: ["price-timeline"] }),
+            ]);
+          }}
+          onClose={() => setEditing(null)}
+        />
+      )}
       <RecalcPanel />
     </>
   );

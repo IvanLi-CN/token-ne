@@ -73,12 +73,12 @@ func TestEgressRouteLifecycleMigrationDB(t *testing.T) {
 	}
 	if _, err := db.ExecContext(ctx, `
 insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at)
-values(gen_random_uuid(),$1,$2,'-infinity'::timestamptz)`, modelID, ledgerID); err != nil {
+values(gen_random_uuid(),$1,$2,'0001-01-01 00:00:00+00'::timestamptz)`, modelID, ledgerID); err != nil {
 		t.Fatalf("insert ledger binding: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
 insert into models(model_id,enabled,price_ledger_id,price_ledger_bound_at)
-values($1,true,$2,'-infinity'::timestamptz)`, modelID, ledgerID); err != nil {
+values($1,true,$2,'0001-01-01 00:00:00+00'::timestamptz)`, modelID, ledgerID); err != nil {
 		t.Fatalf("insert model: %v", err)
 	}
 	archivedID, liveID := uuid.NewString(), uuid.NewString()

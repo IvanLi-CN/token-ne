@@ -154,7 +154,48 @@ export function bindModelToLedger(state: DemoState, modelId: string, ledgerId: s
     },
   };
   state.models = state.models.map((row) => (row.model_id === modelId ? bound : row));
+  // The saved model timeline belongs to the previous ledger; drop it so the
+  // editor derives the new ledger's global scope instead of serving stale rows.
+  delete state.timelines[modelId];
   return true;
+}
+
+/**
+ * Mirror a model-scope publish into the bound ledger's view: a global publish
+ * changes the ledger's global scope, version and every bound model's price.
+ */
+export function syncLedgerFromModelTimeline(state: DemoState, modelId: string) {
+  const model = state.models.find((row) => row.model_id === modelId);
+  const ledgerId = model?.price_ledger_id;
+  if (!model || !ledgerId) return;
+  const saved = state.timelines[modelId];
+  if (!saved || saved.upstream_id) return;
+  const ledger = state.priceLedgers.find((row) => row.ledger_id === ledgerId);
+  if (!ledger) return;
+  const at = iso(Date.now());
+  ledger.pricing_version += 1;
+  ledger.updated_at = at;
+  state.ledgerTimelines[ledgerTimelineKey(ledgerId, null)] = {
+    ...saved,
+    ledger_id: ledgerId,
+    pricing_version: ledger.pricing_version,
+  } as DemoLedgerTimeline;
+  const scopes = state.ledgerScopes[ledgerId] ?? [];
+  const previous = scopes.find((scope) => scope.upstream_id === null);
+  const current = saved.current ?? null;
+  const row: LedgerScopeSummary = {
+    upstream_id: null,
+    scope: "global",
+    current: current ? billingOf(current) : null,
+    price_revision_id: current?.price_revision_id ?? null,
+    locked: ledger.locked,
+    source_id: previous?.source_id ?? null,
+    source_model_id: previous?.source_model_id ?? null,
+    updated_at: current ? at : null,
+  };
+  state.ledgerScopes[ledgerId] = previous
+    ? scopes.map((scope) => (scope.upstream_id === null ? row : scope))
+    : [row, ...scopes];
 }
 
 /** Replace one scope's source mapping; prices stay untouched. */
@@ -192,189 +233,4 @@ export function removeMapping(state: DemoState, ledgerId: string, upstreamId: st
   state.ledgerScopes[ledgerId] = (state.ledgerScopes[ledgerId] ?? []).map((scope) =>
     scope.upstream_id === upstreamId ? { ...scope, source_id: null, source_model_id: null } : scope,
   );
-}
-
-export type LedgerSegmentDraft = Billing & {
-  valid_from?: string;
-  valid_to?: string | null;
-  locked?: boolean;
-};
-
-export interface LedgerTimelineDraft {
-  expected_version?: number;
-  confirm_locked?: boolean;
-  confirm_history?: boolean;
-  segments?: LedgerSegmentDraft[];
-}
-
-export type LedgerPublishResult =
-  | { ok: true; timeline: DemoLedgerTimeline }
-  | { ok: false; status: number; code: string; message: string };
-
-const BILLING_KEYS = [
-  "input_usd_per_mtok",
-  "cached_input_usd_per_mtok",
-  "cache_write_usd_per_mtok",
-  "audio_input_usd_per_mtok",
-  "audio_output_usd_per_mtok",
-  "reasoning_usd_per_mtok",
-  "output_usd_per_mtok",
-  "image_input_usd_per_mtok",
-  "cached_image_input_usd_per_mtok",
-  "image_output_usd_per_mtok",
-] as const;
-
-function sameBilling(left: Partial<Billing>, right: Partial<Billing>): boolean {
-  return (
-    BILLING_KEYS.every((key) => (left[key] ?? null) === (right[key] ?? null)) &&
-    JSON.stringify(left.tiers ?? []) === JSON.stringify(right.tiers ?? [])
-  );
-}
-
-/** Sorted drafts with a concrete `valid_from`; unusable rows are ignored. */
-function normalizeDrafts(
-  body: LedgerTimelineDraft,
-): Array<LedgerSegmentDraft & { valid_from: string }> {
-  const drafts: Array<LedgerSegmentDraft & { valid_from: string }> = [];
-  for (const segment of Array.isArray(body.segments) ? body.segments : []) {
-    if (typeof segment.valid_from !== "string") continue;
-    const time = Date.parse(segment.valid_from);
-    if (!Number.isFinite(time)) continue;
-    drafts.push({ ...segment, valid_from: new Date(time).toISOString() });
-  }
-  return drafts.sort((left, right) => Date.parse(left.valid_from) - Date.parse(right.valid_from));
-}
-
-/**
- * Publish one ledger scope timeline. It mirrors the ledger-scoped contract:
- * version conflicts, the ledger-level lock and immutable history all reject,
- * and a successful publish bumps both the timeline and the ledger version.
- */
-export function publishLedgerTimeline(
-  state: DemoState,
-  ledger: Ledger,
-  upstreamId: string | null,
-  body: LedgerTimelineDraft,
-): LedgerPublishResult {
-  if (ledger.archived_at) {
-    return {
-      ok: false,
-      status: 409,
-      code: "price_ledger_archived",
-      message: "the ledger is archived",
-    };
-  }
-  const key = ledgerTimelineKey(ledger.ledger_id, upstreamId);
-  const existing =
-    state.ledgerTimelines[key] ??
-    emptyTimeline(
-      ledger.ledger_id,
-      upstreamId,
-      `${fixturePrefix}-ledger-timeline-${ledger.ledger_id}-${upstreamId ?? GLOBAL_SCOPE}`,
-      ledger.pricing_version,
-    );
-  if ((body.expected_version ?? 0) !== existing.version) {
-    return {
-      ok: false,
-      status: 409,
-      code: "price_timeline_conflict",
-      message: "price timeline version is stale",
-    };
-  }
-  if (ledger.locked && body.confirm_locked !== true) {
-    return {
-      ok: false,
-      status: 409,
-      code: "price_ledger_locked",
-      message: "price ledger is locked",
-    };
-  }
-
-  const at = Date.now();
-  const drafts = normalizeDrafts(body);
-  const oldByStart = new Map(existing.segments.map((segment) => [segment.valid_from, segment]));
-  const newStarts = new Set(drafts.map((segment) => segment.valid_from));
-  const historicalChanged =
-    existing.segments.some(
-      (segment) => Date.parse(segment.valid_from) < at && !newStarts.has(segment.valid_from),
-    ) ||
-    drafts.some((segment) => {
-      if (Date.parse(segment.valid_from) >= at) return false;
-      const old = oldByStart.get(segment.valid_from);
-      return !old || !sameBilling(segment, old) || Boolean(segment.locked) !== Boolean(old.locked);
-    });
-  if (historicalChanged && body.confirm_history !== true) {
-    return {
-      ok: false,
-      status: 409,
-      code: "price_history_immutable",
-      message: "price history is immutable",
-    };
-  }
-
-  const segments: PriceTimelineSegment[] = drafts.map((draft, index) => {
-    const next = drafts[index + 1];
-    const explicitEnd = draft.valid_to ? Date.parse(draft.valid_to) : null;
-    const nextStart = next ? Date.parse(next.valid_from) : null;
-    const validTo =
-      explicitEnd !== null &&
-      Number.isFinite(explicitEnd) &&
-      (nextStart === null || explicitEnd < nextStart)
-        ? new Date(explicitEnd).toISOString()
-        : (next?.valid_from ?? null);
-    const old = oldByStart.get(draft.valid_from);
-    const reuse = old && sameBilling(draft, old) && Boolean(draft.locked) === Boolean(old.locked);
-    return {
-      ...draft,
-      id: nextFixtureId(state, "segment"),
-      valid_from: draft.valid_from,
-      valid_to: validTo,
-      price_revision_id:
-        reuse && old?.price_revision_id
-          ? old.price_revision_id
-          : nextFixtureId(state, "price-revision"),
-      source: old?.source ?? "manual",
-      source_id: old?.source_id ?? null,
-      locked: Boolean(draft.locked),
-    };
-  });
-  const current =
-    [...segments]
-      .reverse()
-      .find(
-        (segment) =>
-          Date.parse(segment.valid_from) <= at &&
-          (segment.valid_to === null || Date.parse(segment.valid_to) > at),
-      ) ?? null;
-  const nextChange =
-    segments.find((segment) => Date.parse(segment.valid_from) > at)?.valid_from ?? null;
-  const timeline: DemoLedgerTimeline = {
-    ...existing,
-    version: existing.version + 1,
-    pricing_version: ledger.pricing_version + 1,
-    segments,
-    current,
-    next_change: nextChange,
-    pricing_gap: current === null,
-  };
-  state.ledgerTimelines[key] = timeline;
-  ledger.pricing_version += 1;
-  ledger.updated_at = iso(at);
-
-  const scopes = state.ledgerScopes[ledger.ledger_id] ?? [];
-  const previous = scopes.find((scope) => scope.upstream_id === upstreamId);
-  const scope: LedgerScopeSummary = {
-    upstream_id: upstreamId,
-    scope: upstreamId ? "upstream" : "global",
-    current: current ? billingOf(current) : null,
-    price_revision_id: current?.price_revision_id ?? null,
-    locked: ledger.locked,
-    source_id: previous?.source_id ?? null,
-    source_model_id: previous?.source_model_id ?? null,
-    updated_at: current ? iso(at) : null,
-  };
-  state.ledgerScopes[ledger.ledger_id] = previous
-    ? scopes.map((row) => (row.upstream_id === upstreamId ? scope : row))
-    : [...scopes, scope];
-  return { ok: true, timeline };
 }

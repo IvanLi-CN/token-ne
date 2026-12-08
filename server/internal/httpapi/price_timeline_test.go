@@ -28,7 +28,7 @@ func (f *timelineRecalcFake) PriceTimeline(context.Context, string, *string) (st
 func (f *timelineRecalcFake) PriceTimelines(context.Context) ([]store.PriceTimeline, error) {
 	return nil, nil
 }
-func (f *timelineRecalcFake) SavePriceTimeline(_ context.Context, _ string, _ *string, _ int64, segments []store.TimelineSegmentInput, _ string, _ bool, _ bool, _ store.Audit) (store.PriceTimeline, error) {
+func (f *timelineRecalcFake) SavePriceTimeline(_ context.Context, _ string, _ *string, _ int64, segments []store.TimelineSegmentInput, _ string, _ bool, _ bool, _ *store.SourceMappingInput, _ store.Audit) (store.PriceTimeline, error) {
 	f.saved++
 	f.lastInput = segments
 	return store.PriceTimeline{ID: uuid.NewString(), ModelID: "example", Scope: "global", Version: 1, Segments: []store.TimelineSegment{}}, nil

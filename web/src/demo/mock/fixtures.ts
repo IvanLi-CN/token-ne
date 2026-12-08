@@ -855,10 +855,12 @@ function buildPriceSnapshot(now: number, preset: string) {
   const updated = preset === "update-available";
   const quote: PriceQuote = {
     id: "demo-snapshot-quote-1",
-    model_id: "demo-scene-atlas",
+    ledger_id: demoLedgerIds.shared,
+    ledger_name: "共享演示台账",
     upstream_id: null,
+    source_id: "builtin",
     source_model_id: "zhipuai/glm-5.3",
-    match_method: "model_exact",
+    match_method: "explicit",
     status: "safe",
     locked: false,
     base_price_revision_id: "5f2c9a31-4444-4d5e-8f60-000000000004",

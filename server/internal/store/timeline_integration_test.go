@@ -62,7 +62,7 @@ func TestPriceTimelineEventTimeAndRecalcIntegration(t *testing.T) {
 
 	// Simulate a stale row that predates the timeline repair: the historical
 	// event was attributed to the new revision and a wrong cost.
-	if _, err := s.Pool.Exec(ctx, `update usage_events set cost_usd=9.999,price_revision_id=$2 where event_id=$1`, before.EventID, newRevision); err != nil {
+	if _, err := s.Pool.Exec(ctx, `update usage_events set cost_usd=9.999,price_revision_id=$2,price_resolution_state='ledger_unresolved' where event_id=$1`, before.EventID, newRevision); err != nil {
 		t.Fatal(err)
 	}
 	batchID, err := s.EnqueuePricingRecalc(ctx, priceAudit(), "manual", []string{modelID}, false, nil, nil, false)
@@ -79,6 +79,13 @@ func TestPriceTimelineEventTimeAndRecalcIntegration(t *testing.T) {
 	cost, revision, _, _ = storedEvent(t, ctx, s, before.EventID)
 	if cost == nil || *cost != "0.001950" || revision == nil || *revision != oldRevision {
 		t.Fatalf("recalculated event cost/revision = %s/%s, want 0.001950/%s", displayOptional(cost), displayOptional(revision), oldRevision)
+	}
+	var resolutionState string
+	if err := s.Pool.QueryRow(ctx, "select price_resolution_state from usage_events where event_id=$1", before.EventID).Scan(&resolutionState); err != nil {
+		t.Fatal(err)
+	}
+	if resolutionState != "resolved" {
+		t.Fatalf("recalculated event resolution state = %q, want resolved", resolutionState)
 	}
 
 	// The event after the change keeps the new revision and cost.
@@ -119,7 +126,7 @@ func TestSavePriceTimelineSplitsCurrentAndProtectsHistoryIntegration(t *testing.
 		{ValidFrom: timeline.Current.ValidFrom, ValidTo: &now, Billing: old},
 		{ValidFrom: now, ValidTo: nil, Billing: newBilling},
 	}
-	updated, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "split now", false, false, priceAudit())
+	updated, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "split now", false, false, nil, priceAudit())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,12 +145,12 @@ func TestSavePriceTimelineSplitsCurrentAndProtectsHistoryIntegration(t *testing.
 		{ValidFrom: updated.Segments[0].ValidFrom, ValidTo: updated.Segments[0].ValidTo, Billing: Billing{Input: price(9), Cached: price(0.5), Output: price(2)}},
 		{ValidFrom: updated.Segments[1].ValidFrom, ValidTo: nil, Billing: updated.Segments[1].Billing},
 	}
-	if _, err := s.SavePriceTimeline(ctx, modelID, nil, updated.Version, bad, "rewrite history", false, false, priceAudit()); !errors.Is(err, ErrTimelineHistory) {
+	if _, err := s.SavePriceTimeline(ctx, modelID, nil, updated.Version, bad, "rewrite history", false, false, nil, priceAudit()); !errors.Is(err, ErrTimelineHistory) {
 		t.Fatalf("history rewrite = %v, want ErrTimelineHistory", err)
 	}
 
 	// A stale version is rejected before any write.
-	if _, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "stale", false, false, priceAudit()); !errors.Is(err, ErrTimelineConflict) {
+	if _, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "stale", false, false, nil, priceAudit()); !errors.Is(err, ErrTimelineConflict) {
 		t.Fatalf("stale version = %v, want ErrTimelineConflict", err)
 	}
 }
@@ -174,7 +181,7 @@ func TestSavePriceTimelineAllowsReorderingFutureStartsIntegration(t *testing.T) 
 		{ValidFrom: baseStart, Billing: baseBilling},
 		{ValidFrom: firstFuture, Billing: billingB},
 		{ValidFrom: secondFuture, Billing: billingC},
-	}, "three prices", false, false, priceAudit())
+	}, "three prices", false, false, nil, priceAudit())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +197,7 @@ func TestSavePriceTimelineAllowsReorderingFutureStartsIntegration(t *testing.T) 
 		{ValidFrom: baseStart, Billing: baseBilling},
 		{ValidFrom: reorderedStart, Billing: billingB},
 		{ValidFrom: secondFuture, Billing: billingC},
-	}, "reorder future prices", false, false, priceAudit())
+	}, "reorder future prices", false, false, nil, priceAudit())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,10 +236,10 @@ func TestSavePriceTimelineConfirmedHistoryRewritesAndForcesRecalcIntegration(t *
 	newStart := timeline.Current.ValidFrom.Add(-time.Hour).Truncate(time.Microsecond)
 	input := []TimelineSegmentInput{{ValidFrom: newStart, Billing: timeline.Current.Billing}}
 
-	if _, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "rewrite history", false, false, priceAudit()); !errors.Is(err, ErrTimelineHistory) {
+	if _, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "rewrite history", false, false, nil, priceAudit()); !errors.Is(err, ErrTimelineHistory) {
 		t.Fatalf("unconfirmed history rewrite = %v, want ErrTimelineHistory", err)
 	}
-	updated, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "rewrite history", false, true, priceAudit())
+	updated, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "rewrite history", false, true, nil, priceAudit())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +298,7 @@ func TestPriceTimelineNoOpAndLockOnlyDoNotPublishIntegration(t *testing.T) {
 	for _, seg := range timeline.Segments {
 		input = append(input, TimelineSegmentInput{ValidFrom: seg.ValidFrom, Locked: seg.Locked, Billing: seg.Billing})
 	}
-	same, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "noop", false, false, priceAudit())
+	same, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "noop", false, false, nil, priceAudit())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +309,7 @@ func TestPriceTimelineNoOpAndLockOnlyDoNotPublishIntegration(t *testing.T) {
 	for i := range input {
 		input[i].Locked = !input[i].Locked
 	}
-	locked, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "lock only", true, false, priceAudit())
+	locked, err := s.SavePriceTimeline(ctx, modelID, nil, timeline.Version, input, "lock only", true, false, nil, priceAudit())
 	if err != nil {
 		t.Fatal(err)
 	}

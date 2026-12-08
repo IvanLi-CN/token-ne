@@ -364,7 +364,8 @@ export interface PriceTimelineSegment extends Billing {
 }
 export interface PriceTimeline {
   id: string;
-  model_id: string;
+  ledger_id?: string;
+  model_id?: string;
   upstream_id: string | null;
   scope: "global" | "upstream";
   version: number;
@@ -380,6 +381,8 @@ export interface PriceTimelineInput {
   confirm_locked?: boolean;
   confirm_history?: boolean;
   segments: Array<Billing & { valid_from: string; valid_to?: string | null; locked: boolean }>;
+  /** A source fill's scope mapping, published with the same draft. */
+  source_mapping?: { source_id: string; source_model_id: string };
 }
 export interface PriceProfile extends Billing, PriceRevisionState {
   model_id: string;
@@ -452,20 +455,19 @@ export interface PriceSource {
   last_synced_at: string | null;
 }
 export type QuoteStatus = "safe" | "needs_review" | "conflict" | "missing" | "ignored";
-export type QuoteMatchMethod =
-  | "explicit"
-  | "upstream_exact"
-  | "model_exact"
-  | "normalized"
-  | "none";
+export type QuoteMatchMethod = "explicit" | "none";
 export interface PriceQuote {
   id: string;
-  model_id: string;
+  ledger_id: string;
+  /** Hydrated by the server so review surfaces never show a bare UUID. */
+  ledger_name?: string | null;
   upstream_id: string | null;
+  source_id: string;
   source_model_id: string | null;
   match_method: QuoteMatchMethod;
   status: QuoteStatus;
   locked: boolean;
+  bound_model_count?: number;
   base_price_revision_id: string | null;
   base_timeline_version: number | null;
   base_updated_at: string | null;

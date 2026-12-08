@@ -68,6 +68,7 @@ type ledgerScopeState struct {
 	ledgerExists         bool
 	archived             bool
 	locked               bool
+	revisionLocked       bool
 	timelineVersion      *int64
 	revision             *string
 	billing              Billing
@@ -79,7 +80,7 @@ type ledgerScopeState struct {
 //nolint:gocognit // quote application must keep validation, baseline checks, timeline writes, and audit in one transaction.
 func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApplyInput) (PriceSyncRun, []string, error) {
 	var empty []string
-	run, err := scanPriceRun(tx.QueryRow(ctx, "select "+priceRunColumns+" from price_sync_runs where id=$1 for update", runID))
+	run, err := scanPriceRun(ctx, tx, tx.QueryRow(ctx, "select "+priceRunColumns+" from price_sync_runs where id=$1 for update", runID))
 	if err != nil {
 		return PriceSyncRun{}, empty, err
 	}
@@ -179,7 +180,9 @@ func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApp
 			!sameOptionalString(s.mappingSourceModelID, t.BaseSourceModelID) {
 			return PriceSyncRun{}, empty, ErrStalePriceQuote
 		}
-		if s.locked && !in.ForceLocked {
+		// The ledger lock and the covering revision's lock are independent: the
+		// model API can lock a revision without locking the ledger.
+		if (s.locked || s.revisionLocked) && !in.ForceLocked {
 			return PriceSyncRun{}, empty, ErrPriceLedgerLocked
 		}
 	}
@@ -208,7 +211,7 @@ func applyPriceRun(ctx context.Context, tx pgx.Tx, runID string, in PriceSyncApp
 			appliedLedgers = append(appliedLedgers, q.LedgerID)
 		}
 	}
-	run, err = scanPriceRun(tx.QueryRow(ctx, `
+	run, err = scanPriceRun(ctx, tx, tx.QueryRow(ctx, `
 update price_sync_runs
 set price_revision_ids=price_revision_ids || $2::text[]::uuid[],
     applied_quote_ids=applied_quote_ids || $3::text[],applied_at=now(),state='applied'
@@ -287,6 +290,9 @@ order by s.valid_from desc limit 1`, ledgerID, upstreamArg).Scan(&revision)
 			s.revision = &revision
 			if err := readRevisionBilling(ctx, tx, revision, &s.billing); err != nil {
 				return s, err
+			}
+			if err := tx.QueryRow(ctx, `select locked from price_revisions where id=$1`, revision).Scan(&s.revisionLocked); err != nil {
+				return s, normalize(err)
 			}
 		} else if !errors.Is(segErr, pgx.ErrNoRows) {
 			return s, normalize(segErr)
@@ -587,7 +593,7 @@ order by b.model_id`, ledgerIDs)
 func loadPriceTargets(ctx context.Context, tx pgx.Tx, sourceID string) ([]pricesource.Target, error) {
 	rows, err := tx.Query(ctx, `
 select m.ledger_id::text,m.upstream_id::text,m.source_id,m.source_model_id,
-       l.locked,coalesce(r.created_at,l.updated_at),
+       l.locked,coalesce(r.locked,false),coalesce(r.created_at,l.updated_at),
        t.current_version,r.id::text,
        r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,
        r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,
@@ -611,16 +617,16 @@ order by m.ledger_id,m.upstream_id`, sourceID)
 		var upstreamID, revisionID, tiers *string
 		var input, cached, write, audioIn, audioOut, reasoning, output, imageIn, cachedImageIn, imageOut *float64
 		var updated time.Time
-		var locked bool
+		var locked, revisionLocked bool
 		var timelineVersion *int64
-		if err = rows.Scan(&ledgerID, &upstreamID, &sourceID, &sourceModelID, &locked, &updated,
+		if err = rows.Scan(&ledgerID, &upstreamID, &sourceID, &sourceModelID, &locked, &revisionLocked, &updated,
 			&timelineVersion, &revisionID, &input, &cached, &write, &audioIn, &audioOut, &reasoning,
 			&output, &imageIn, &cachedImageIn, &imageOut, &tiers); err != nil {
 			return nil, normalize(err)
 		}
 		target := pricesource.Target{
 			LedgerID: ledgerID, UpstreamID: upstreamID, RevisionID: revisionID,
-			TimelineVersion: timelineVersion, UpdatedAt: &updated, Locked: locked,
+			TimelineVersion: timelineVersion, UpdatedAt: &updated, Locked: locked || revisionLocked,
 			SourceID: sourceID, SourceModelID: sourceModelID,
 		}
 		if revisionID != nil {

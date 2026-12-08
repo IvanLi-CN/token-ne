@@ -74,6 +74,9 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", id)
 			_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", id)
 			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", id)
+			// The install creates a source mapping that holds the ledger; drop it
+			// before the binding and ledger.
+			_, _ = s.Pool.Exec(cleanupCtx, "delete from price_ledger_source_mappings where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", id)
 			_, _ = s.Pool.Exec(cleanupCtx, "with b as (delete from model_price_ledger_bindings where model_id=$1 returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", id)
 		}
 	})
@@ -137,6 +140,9 @@ func TestPriceSourceCatalogAndInstallIntegration(t *testing.T) {
 		}
 		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", freeTarget); err != nil {
 			t.Logf("cleanup installed timeline %q: %v", freeTarget, err)
+		}
+		if _, err := s.Pool.Exec(cleanupCtx, "delete from price_ledger_source_mappings where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id=$1)", freeTarget); err != nil {
+			t.Logf("cleanup installed mapping %q: %v", freeTarget, err)
 		}
 		if _, err := s.Pool.Exec(cleanupCtx, "delete from models where model_id=$1", freeTarget); err != nil {
 			t.Logf("cleanup installed model %q: %v", freeTarget, err)

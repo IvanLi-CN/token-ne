@@ -107,10 +107,12 @@ const snapshotState = {
 };
 const snapshotQuote = {
   id: "snapshot-quote-1",
-  model_id: "example",
+  ledger_id: "ledger-example",
+  ledger_name: "示例台账",
   upstream_id: null,
+  source_id: "builtin",
   source_model_id: "openai/gpt-4o",
-  match_method: "model_exact" as const,
+  match_method: "explicit" as const,
   status: "safe" as const,
   locked: false,
   base_price_revision_id: "rev-global-0001",
@@ -343,7 +345,7 @@ describe("prices surface", () => {
     await screen.findAllByText("内置价目表");
     fireEvent.click(await screen.findByRole("button", { name: "更新数据源" }));
     expect(await screen.findByText("确认价格更新")).toBeTruthy();
-    const checkbox = (await screen.findByLabelText("选择 example")) as HTMLInputElement;
+    const checkbox = (await screen.findByLabelText("选择 示例台账")) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "应用选中价格（1）" }));
     await waitFor(() => {
@@ -444,7 +446,7 @@ describe("prices surface", () => {
     fireEvent.click(applyButton);
     expect(await screen.findByText(/报价基线已过期/)).toBeTruthy();
     expect(screen.getByText("确认价格更新")).toBeTruthy();
-    expect((screen.getByLabelText("选择 example") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("选择 示例台账") as HTMLInputElement).checked).toBe(true);
   });
 
   it("reopens existing candidates when the remote snapshot is unchanged", async () => {

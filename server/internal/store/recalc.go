@@ -184,7 +184,20 @@ where id=$1 and status='queued' returning started_at`, job.ID).Scan(&startedAt);
 	if err := s.checkRecalcTarget(ctx, job); err != nil {
 		return err
 	}
-	states, err := s.ModelTimelineStates(ctx, job.ModelID)
+	var live bool
+	if err := s.Pool.QueryRow(ctx, `select exists(select 1 from models where model_id=$1 and archived_at is null)`, job.ModelID).Scan(&live); err != nil {
+		return s.failRecalcJob(ctx, job, err)
+	}
+	if !live {
+		return s.finishRecalcJob(ctx, job, "superseded")
+	}
+	var states []TimelineState
+	var err error
+	if job.LedgerID != nil && *job.LedgerID != "" {
+		states, err = s.timelineStatesForLedger(ctx, job.ModelID, *job.LedgerID)
+	} else {
+		states, err = s.ModelTimelineStates(ctx, job.ModelID)
+	}
 	if errors.Is(err, ErrNotFound) {
 		return s.finishRecalcJob(ctx, job, "superseded")
 	}
@@ -287,14 +300,19 @@ func segmentKey(seg TimelineSegment) string {
 }
 
 func (s *Store) checkRecalcTarget(ctx context.Context, job RecalcJob) error {
+	if job.LedgerID == nil || *job.LedgerID == "" {
+		return s.finishRecalcJob(ctx, job, "superseded")
+	}
 	var version int64
-	err := s.Pool.QueryRow(ctx, ledgerVersionForModel, job.ModelID).Scan(&version)
+	err := s.Pool.QueryRow(ctx, `select pricing_version from price_ledgers where id=$1`, *job.LedgerID).Scan(&version)
 	if errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
 		return s.finishRecalcJob(ctx, job, "superseded")
 	}
 	if err != nil {
 		return err
 	}
+	// A rebind must not drop a job for its captured interval: the job prices
+	// with its own ledger, so only that ledger's version can supersede it.
 	if version != job.LedgerPricingVersion {
 		return s.finishRecalcJob(ctx, job, "superseded")
 	}
@@ -348,8 +366,11 @@ func (s *Store) finishRecalcJob(ctx context.Context, job RecalcJob, status strin
 	}
 	err := s.mutate(ctx, audit, func(tx pgx.Tx) error {
 		if status == "completed" {
+			if job.LedgerID == nil || *job.LedgerID == "" {
+				return errRecalcSuperseded
+			}
 			var pricingVersion int64
-			if err := tx.QueryRow(ctx, ledgerVersionForModelForUpdate, job.ModelID).Scan(&pricingVersion); err != nil {
+			if err := tx.QueryRow(ctx, `select pricing_version from price_ledgers where id=$1 for update`, *job.LedgerID).Scan(&pricingVersion); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errRecalcSuperseded
 				}
@@ -654,8 +675,7 @@ func (s *Store) applyRecalcBatch(ctx context.Context, jobID string, events []rec
 	var pricingVersion int64
 	if err := tx.QueryRow(ctx, `select l.pricing_version
 from pricing_recalc_jobs j
-join model_price_ledger_bindings b on b.model_id=j.model_id and b.released_at is null
-join price_ledgers l on l.id=b.ledger_id
+join price_ledgers l on l.id=j.ledger_id
 where j.id=$1`, jobID).Scan(&pricingVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errRecalcSuperseded
@@ -666,7 +686,10 @@ where j.id=$1`, jobID).Scan(&pricingVersion); err != nil {
 		return errRecalcSuperseded
 	}
 	for _, u := range updates {
-		if _, err := tx.Exec(ctx, `update usage_events set cost_usd=$2::numeric,price_revision_id=$3::uuid where event_id=$1 and source='gateway'`, u.ID, u.Cost, u.Revision); err != nil {
+		if _, err := tx.Exec(ctx, `update usage_events
+set cost_usd=$2::numeric,price_revision_id=$3::uuid,
+    price_resolution_state=case when $3::uuid is null then 'unpriced_gap' else 'resolved' end
+where event_id=$1 and source='gateway'`, u.ID, u.Cost, u.Revision); err != nil {
 			return normalize(err)
 		}
 		job.Updated++
@@ -705,8 +728,11 @@ func (s *Store) writeRecalcSegmentTotals(ctx context.Context, job RecalcJob, ind
 	if status != "running" || (job.StartedAt != nil && (startedAt == nil || !startedAt.Equal(*job.StartedAt))) {
 		return errRecalcStopped
 	}
+	if job.LedgerID == nil || *job.LedgerID == "" {
+		return errRecalcSuperseded
+	}
 	var pricingVersion int64
-	if err := tx.QueryRow(ctx, ledgerVersionForModel, job.ModelID).Scan(&pricingVersion); err != nil {
+	if err := tx.QueryRow(ctx, `select pricing_version from price_ledgers where id=$1`, *job.LedgerID).Scan(&pricingVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errRecalcSuperseded
 		}

@@ -19,12 +19,29 @@ type pricedUsage struct {
 	PriceResolutionState string  `json:"price_resolution_state"`
 }
 
+// bindingTime decodes the timestamps the binding query emits. PostgreSQL
+// renders an interval with no lower bound as "-infinity", which time.Time's
+// JSON decoder rejects; every migrated model carries that sentinel.
+type bindingTime struct{ time.Time }
+
+func (t *bindingTime) UnmarshalJSON(data []byte) error {
+	switch string(data) {
+	case `"-infinity"`:
+		t.Time = time.Time{}
+		return nil
+	case `"infinity"`:
+		t.Time = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+		return nil
+	}
+	return t.Time.UnmarshalJSON(data)
+}
+
 // priceBinding is one half-open binding interval of a system model. It is the
 // only authority for resolving the ledger in effect at an event instant.
 type priceBinding struct {
-	LedgerID    string     `json:"LedgerID"`
-	EffectiveAt time.Time  `json:"EffectiveAt"`
-	ReleasedAt  *time.Time `json:"ReleasedAt"`
+	LedgerID    string       `json:"LedgerID"`
+	EffectiveAt bindingTime  `json:"EffectiveAt"`
+	ReleasedAt  *bindingTime `json:"ReleasedAt"`
 }
 
 // priceSnapshot is the ingestion view of shared price ledgers: the binding
@@ -95,7 +112,13 @@ func (s priceSegment) Prices() cost.Prices {
 
 func (p priceProfile) segmentAt(at time.Time) (priceProfile, bool) {
 	if len(p.Segments) == 0 {
-		return p, true
+		if p.Segments == nil {
+			// No segment key at all is the legacy current-price shape used by
+			// pre-timeline fixtures and stored corrections.
+			return p, true
+		}
+		// An explicit empty array is an unpriced gap, not a free price.
+		return priceProfile{}, false
 	}
 	for _, seg := range p.Segments {
 		if !seg.ValidFrom.After(at) && (seg.ValidTo == nil || seg.ValidTo.After(at)) {
@@ -237,7 +260,7 @@ const usagePriceQuery = `select jsonb_build_object(
         order by effective_at) as intervals
       from model_price_ledger_bindings
       where model_id=any($1::text[])
-        and model_id in (select model_id from models where archived_at is null)
+        and model_id not in (select model_id from models where archived_at is not null)
       group by model_id
     ) bm),'{}'::jsonb),
   'Ledgers',coalesce((
@@ -299,7 +322,9 @@ const usagePriceQuery = `select jsonb_build_object(
           from price_timelines t where t.ledger_id=l.id and t.upstream_id is not null
         ) x),'{}'::jsonb)))
     from price_ledgers l
-    where l.id in (select b2.ledger_id from model_price_ledger_bindings b2 join models m2 on m2.model_id=b2.model_id where b2.model_id=any($1::text[]) and m2.archived_at is null)),'{}'::jsonb))`
+    where l.id in (select b2.ledger_id from model_price_ledger_bindings b2
+      where b2.model_id=any($1::text[])
+        and b2.model_id not in (select model_id from models where archived_at is not null))),'{}'::jsonb))`
 
 const usageReferenceQuery = `select
  array(select event_id::text from usage_events where event_id=any($1::text[]::uuid[])),

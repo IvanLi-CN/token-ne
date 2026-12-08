@@ -319,7 +319,20 @@ describe("model edit page", () => {
     expect(router.state.location.pathname).toBe("/system/models/example/edit");
   });
 
-  it("fills the draft from a source row, sets the mapping, and never saves", async () => {
+  it("keeps the current segment read-only until history edits are allowed", async () => {
+    mount();
+    const fill = await screen.findByRole("button", { name: "从价格源填入" });
+    const inputPrice = screen.getByLabelText("输入价格");
+    expect(fill).toHaveProperty("disabled", true);
+    expect(inputPrice).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("switch", { name: "允许改写历史" }));
+    await waitFor(() => {
+      expect(fill).toHaveProperty("disabled", false);
+      expect(inputPrice).toHaveProperty("disabled", false);
+    });
+  });
+
+  it("fills the draft from a source row and publishes the mapping with the timeline", async () => {
     const { calls } = mount();
     fireEvent.click(await screen.findByRole("button", { name: "从现在插入新价格" }));
     fireEvent.click(await screen.findByRole("button", { name: "从价格源填入" }));
@@ -330,23 +343,20 @@ describe("model edit page", () => {
     expect(screen.getByLabelText("输入价格")).toHaveProperty("value", "5");
     expect(screen.getByLabelText("缓存输入价格")).toHaveProperty("value", "0");
     expect(screen.getByLabelText("输出价格")).toHaveProperty("value", "2");
+    // Filling is a draft action: the mapping is not written on its own.
+    expect(calls.some((call) => call.url.includes("/source-mapping"))).toBe(false);
+    expect(calls.some((call) => call.url.includes("/recalc"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "发布时间轴" }));
     await waitFor(() => {
-      const mapping = calls.find(
-        (call) => call.url === "/api/price-ledgers/ledger-a/source-mapping",
+      const put = calls.find(
+        (call) => call.url === "/api/models/example/price-timeline" && call.init?.method === "PUT",
       );
-      expect(mapping?.init?.method).toBe("PUT");
-      expect(JSON.parse(String(mapping?.init?.body))).toEqual({
+      const body = JSON.parse(String(put?.init?.body));
+      expect(body.source_mapping).toEqual({
         source_id: "builtin",
         source_model_id: "openai/gpt-4o",
       });
     });
-    // Filling is a draft action: no timeline publish and no recalculation.
-    expect(
-      calls.some(
-        (call) => call.url === "/api/models/example/price-timeline" && call.init?.method === "PUT",
-      ),
-    ).toBe(false);
-    expect(calls.some((call) => call.url.includes("/recalc"))).toBe(false);
   });
 
   it("publishes the bound ledger's timeline as a separate request", async () => {

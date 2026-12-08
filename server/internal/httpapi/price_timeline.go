@@ -18,7 +18,7 @@ import (
 type priceTimelineRepository interface {
 	PriceTimeline(ctx context.Context, modelID string, upstreamID *string) (store.PriceTimeline, error)
 	PriceTimelines(ctx context.Context) ([]store.PriceTimeline, error)
-	SavePriceTimeline(ctx context.Context, modelID string, upstreamID *string, expectedVersion int64, segments []store.TimelineSegmentInput, reason string, confirm bool, confirmHistory bool, a store.Audit) (store.PriceTimeline, error)
+	SavePriceTimeline(ctx context.Context, modelID string, upstreamID *string, expectedVersion int64, segments []store.TimelineSegmentInput, reason string, confirm bool, confirmHistory bool, mapping *store.SourceMappingInput, a store.Audit) (store.PriceTimeline, error)
 }
 
 type priceTimelineAPI struct {
@@ -123,6 +123,10 @@ func (p priceTimelineAPI) put(w http.ResponseWriter, r *http.Request, modelID st
 		ConfirmLocked   bool           `json:"confirm_locked"`
 		ConfirmHistory  bool           `json:"confirm_history"`
 		Segments        []segmentInput `json:"segments"`
+		SourceMapping   *struct {
+			SourceID      string `json:"source_id"`
+			SourceModelID string `json:"source_model_id"`
+		} `json:"source_mapping"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -172,7 +176,11 @@ func (p priceTimelineAPI) put(w http.ResponseWriter, r *http.Request, modelID st
 		kind = "model_price"
 		target = modelID + "@" + *upstreamID
 	}
-	v, e := p.repo.SavePriceTimeline(r.Context(), modelID, upstreamID, in.ExpectedVersion, segments, in.Reason, in.ConfirmLocked, in.ConfirmHistory,
+	var mapping *store.SourceMappingInput
+	if in.SourceMapping != nil {
+		mapping = &store.SourceMappingInput{SourceID: in.SourceMapping.SourceID, SourceModelID: in.SourceMapping.SourceModelID}
+	}
+	v, e := p.repo.SavePriceTimeline(r.Context(), modelID, upstreamID, in.ExpectedVersion, segments, in.Reason, in.ConfirmLocked, in.ConfirmHistory, mapping,
 		auditFor(r, action, kind, target))
 	if e != nil {
 		priceTimelineError(w, r, e)
@@ -189,6 +197,8 @@ func priceTimelineError(w http.ResponseWriter, r *http.Request, e error) {
 		fail(w, r, 409, "price_history_immutable", "price history is immutable", detail("segments", "only future boundaries and the current segment may change"))
 	case errors.Is(e, store.ErrTimelineInvalid):
 		fail(w, r, 422, "validation_failed", "invalid price timeline", detail("segments", "segments must be sorted, non-overlapping, and non-empty"))
+	case errors.Is(e, store.ErrPriceLedgerLocked):
+		fail(w, r, 409, "price_ledger_locked", "price ledger is locked", detail("confirm_locked", "explicit confirmation required"))
 	case errors.Is(e, store.ErrPriceProfileLocked):
 		fail(w, r, 409, "price_profile_locked", "price profile is locked", detail("confirm_locked", "explicit confirmation required"))
 	default:

@@ -34,8 +34,12 @@ type PriceSource struct {
 // ledger-level upstream override. The scope identity is (LedgerID, UpstreamID);
 // quotes are never generated per bound model.
 type PriceQuote struct {
-	ID                  string     `json:"id"`
-	LedgerID            string     `json:"ledger_id"`
+	ID       string `json:"id"`
+	LedgerID string `json:"ledger_id"`
+	// LedgerName is hydrated on read so the review surface can name the
+	// ledger instead of showing a bare UUID. It is not part of the stored
+	// quote snapshot.
+	LedgerName          string     `json:"ledger_name"`
 	UpstreamID          *string    `json:"upstream_id"`
 	SourceID            string     `json:"source_id"`
 	SourceModelID       *string    `json:"source_model_id"`
@@ -74,7 +78,7 @@ type PriceSyncApplyInput struct {
 
 const priceRunColumns = "id::text,source_id,state,fetched_at,applied_at,quotes,price_revision_ids::text[],applied_quote_ids::text[],error"
 
-func scanPriceRun(row pgx.Row) (PriceSyncRun, error) {
+func scanPriceRun(ctx context.Context, q timelineQueryer, row pgx.Row) (PriceSyncRun, error) {
 	var run PriceSyncRun
 	var raw []byte
 	err := row.Scan(&run.ID, &run.SourceID, &run.State, &run.FetchedAt, &run.AppliedAt,
@@ -91,6 +95,12 @@ func scanPriceRun(row pgx.Row) (PriceSyncRun, error) {
 	if run.Items == nil {
 		run.Items = []PriceQuote{}
 	}
+	if err = hydrateQuoteTargets(ctx, q, run.ID, run.SourceID, run.Items); err != nil {
+		return PriceSyncRun{}, err
+	}
+	if err = hydrateLedgerNames(ctx, q, run.Items); err != nil {
+		return PriceSyncRun{}, err
+	}
 	if run.PriceRevisionIDs == nil {
 		run.PriceRevisionIDs = []string{}
 	}
@@ -98,6 +108,99 @@ func scanPriceRun(row pgx.Row) (PriceSyncRun, error) {
 		run.AppliedQuoteIDs = []string{}
 	}
 	return run, nil
+}
+
+// hydrateQuoteTargets backfills the identity fields that stored runs written
+// before the ledger migration do not carry. The persisted quote JSONB keeps the
+// old shape; price_quote_targets is the migrated authority for its scope.
+func hydrateQuoteTargets(ctx context.Context, q timelineQueryer, runID, sourceID string, items []PriceQuote) error {
+	missing := false
+	for _, it := range items {
+		if it.LedgerID == "" {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return nil
+	}
+	rows, err := q.Query(ctx, `select quote_id::text,ledger_id::text,coalesce(upstream_id::text,'')
+from price_quote_targets where quote_run_id=$1`, runID)
+	if err != nil {
+		return normalize(err)
+	}
+	defer rows.Close()
+	type target struct{ ledger, upstream string }
+	byQuote := map[string]target{}
+	for rows.Next() {
+		var quoteID string
+		var t target
+		if err := rows.Scan(&quoteID, &t.ledger, &t.upstream); err != nil {
+			return normalize(err)
+		}
+		byQuote[quoteID] = t
+	}
+	if err := rows.Err(); err != nil {
+		return normalize(err)
+	}
+	for i := range items {
+		if items[i].LedgerID != "" {
+			continue
+		}
+		t, ok := byQuote[items[i].ID]
+		if !ok {
+			continue
+		}
+		items[i].LedgerID = t.ledger
+		items[i].SourceID = sourceID
+		if items[i].UpstreamID == nil && t.upstream != "" {
+			up := t.upstream
+			items[i].UpstreamID = &up
+		}
+	}
+	return nil
+}
+
+// hydrateLedgerNames fills the display name of every ledger referenced by a
+// run. Stored quote snapshots predate the field, so reads always rehydrate
+// instead of trusting the JSON payload.
+func hydrateLedgerNames(ctx context.Context, q timelineQueryer, items []PriceQuote) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, it := range items {
+		if it.LedgerID != "" && !seen[it.LedgerID] {
+			seen[it.LedgerID] = true
+			ids = append(ids, it.LedgerID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := q.Query(ctx, `select id::text,name from price_ledgers where id=any($1::uuid[])`, ids)
+	if err != nil {
+		return normalize(err)
+	}
+	defer rows.Close()
+	names := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return normalize(err)
+		}
+		names[id] = name
+	}
+	if err := rows.Err(); err != nil {
+		return normalize(err)
+	}
+	for i := range items {
+		if name, ok := names[items[i].LedgerID]; ok {
+			items[i].LedgerName = name
+		}
+	}
+	return nil
 }
 
 // PriceSources lists the controlled sources and the last completed fetch.
@@ -213,6 +316,9 @@ on conflict (id) do update set state='failed',fetched_at=excluded.fetched_at,err
 	if err != nil {
 		return fail(err)
 	}
+	if err = hydrateLedgerNames(ctx, tx, items); err != nil {
+		return fail(err)
+	}
 	run.State, run.FetchedAt, run.Items = "ready", &now, items
 	if err = insertQuoteTargets(ctx, tx, runID, items); err != nil {
 		return fail(err)
@@ -238,7 +344,7 @@ func (s *Store) PriceSyncRun(ctx context.Context, runID string) (PriceSyncRun, e
 	if _, err := uuid.Parse(runID); err != nil {
 		return PriceSyncRun{}, ErrNotFound
 	}
-	return scanPriceRun(s.Pool.QueryRow(ctx, "select "+priceRunColumns+" from price_sync_runs where id=$1", runID))
+	return scanPriceRun(ctx, s.Pool, s.Pool.QueryRow(ctx, "select "+priceRunColumns+" from price_sync_runs where id=$1", runID))
 }
 
 // ApplyPriceSyncRun applies an explicitly selected subset atomically. It locks

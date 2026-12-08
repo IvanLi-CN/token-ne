@@ -419,7 +419,7 @@ func TestSaveUpstreamPricePublishesFromGapIntegration(t *testing.T) {
 	future := time.Now().UTC().Add(24 * time.Hour)
 	if _, err := s.SavePriceTimeline(ctx, modelID, &upstreamID, timeline.Version, []TimelineSegmentInput{
 		{ValidFrom: future, Locked: false, Billing: billing},
-	}, "create gap", false, true, priceAudit()); err != nil {
+	}, "create gap", false, true, nil, priceAudit()); err != nil {
 		t.Fatal(err)
 	}
 	gap, err := s.PriceTimeline(ctx, modelID, &upstreamID)

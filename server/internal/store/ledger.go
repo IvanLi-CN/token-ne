@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -20,7 +19,6 @@ var (
 	ErrLedgerConflict          = errors.New("ledger conflict")
 	ErrInvalidBindingEffective = errors.New("invalid binding effective instant")
 	ErrLedgerArchived          = errors.New("ledger archived")
-	ErrBackfillOutOfRange      = errors.New("backfill instant not in the past")
 )
 
 // LedgerScopeSummary is the read shape for one ledger scope. UpstreamID is nil
@@ -68,16 +66,6 @@ type LedgerBinding struct {
 
 const ledgerColumns = `l.id::text,l.name,l.locked,l.pricing_version,l.created_at,l.updated_at,
 l.archived_at,l.archived_by,l.archive_reason`
-
-// The recalculation layer compares a job's captured target version against the
-// ledger version of the model's open binding.
-const ledgerVersionForModel = `select l.pricing_version
-from price_ledgers l join model_price_ledger_bindings b on b.ledger_id=l.id
-where b.model_id=$1 and b.released_at is null`
-
-const ledgerVersionForModelForUpdate = `select l.pricing_version
-from price_ledgers l join model_price_ledger_bindings b on b.ledger_id=l.id
-where b.model_id=$1 and b.released_at is null for update of l`
 
 const revisionBillingColumns = `input_usd_per_mtok::float8,cached_input_usd_per_mtok::float8,cache_write_usd_per_mtok::float8,
 audio_input_usd_per_mtok::float8,audio_output_usd_per_mtok::float8,reasoning_usd_per_mtok::float8,output_usd_per_mtok::float8,
@@ -159,6 +147,13 @@ func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput, a Audit)
 			return err
 		}
 		if in.BindModelID != nil {
+			var modelExists bool
+			if err := tx.QueryRow(ctx, `select exists(select 1 from models where model_id=$1 and archived_at is null)`, *in.BindModelID).Scan(&modelExists); err != nil {
+				return normalize(err)
+			}
+			if !modelExists {
+				return ErrNotFound
+			}
 			if err := bindModel(ctx, tx, *in.BindModelID, id); err != nil {
 				return err
 			}
@@ -176,6 +171,19 @@ func (s *Store) CreateLedger(ctx context.Context, in CreateLedgerInput, a Audit)
 // bindModel closes the model's open binding and opens a new one at the server
 // transaction instant. The instant is never client supplied; it must be
 // strictly later than the newest existing row of that model.
+// ledgerLockedTx reports whether the model's open ledger is locked. The lock
+// is ledger-level, so it covers the global scope and every upstream override.
+func ledgerLockedTx(ctx context.Context, tx pgx.Tx, modelID string) (bool, error) {
+	var locked bool
+	err := tx.QueryRow(ctx, `select l.locked from price_ledgers l
+join model_price_ledger_bindings b on b.ledger_id=l.id
+where b.model_id=$1 and b.released_at is null`, modelID).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return locked, normalize(err)
+}
+
 func bindModel(ctx context.Context, tx pgx.Tx, modelID, ledgerID string) error {
 	var latest time.Time
 	var latestReleased *time.Time
@@ -270,6 +278,10 @@ func readLedgerScope(ctx context.Context, q timelineQueryer, ledgerID string, up
 	}
 	out.UpstreamID = upstreamID
 	out.Scope = scope
+	// The lock is ledger-level; every scope row reports the same value.
+	if err := q.QueryRow(ctx, `select locked from price_ledgers where id=$1`, ledgerID).Scan(&out.Locked); err != nil {
+		return out, normalize(err)
+	}
 	var revisionID *string
 	var updatedAt *time.Time
 	if err := q.QueryRow(ctx, `select s.price_revision_id::text, s.created_at
@@ -396,19 +408,47 @@ func (s *Store) RenameLedger(ctx context.Context, id, name string, a Audit) erro
 	})
 }
 
+// LedgerBlockers reports the live models that keep a ledger from being archived.
+type LedgerBlockers struct{ Models []string }
+
+func (e *LedgerBlockers) Error() string { return "price ledger still has bound models" }
+
+func (e *LedgerBlockers) Is(target error) bool { return target == ErrLedgerConflict }
+
 // ArchiveLedger archives a ledger. Only a ledger with no unarchived bound model
 // may be archived; history-only bindings and archived models do not block.
 func (s *Store) ArchiveLedger(ctx context.Context, id, reason string, a Audit) error {
 	return s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
-		var blockers int
-		if err := tx.QueryRow(ctx, `select count(*)
-from model_price_ledger_bindings b
-join models m on m.model_id=b.model_id and m.archived_at is null
-where b.ledger_id=$1 and b.released_at is null`, id).Scan(&blockers); err != nil {
+		var archived *time.Time
+		if err := tx.QueryRow(ctx, `select archived_at from price_ledgers where id=$1 for update`, id).Scan(&archived); err != nil {
 			return normalize(err)
 		}
-		if blockers > 0 {
-			return ErrLedgerConflict
+		if archived != nil {
+			// Re-archiving an archived ledger is idempotent.
+			return nil
+		}
+		rows, qerr := tx.Query(ctx, `select b.model_id
+from model_price_ledger_bindings b
+join models m on m.model_id=b.model_id and m.archived_at is null
+where b.ledger_id=$1 and b.released_at is null
+order by b.model_id`, id)
+		if qerr != nil {
+			return normalize(qerr)
+		}
+		defer rows.Close()
+		blockers := []string{}
+		for rows.Next() {
+			var modelID string
+			if err := rows.Scan(&modelID); err != nil {
+				return normalize(err)
+			}
+			blockers = append(blockers, modelID)
+		}
+		if err := rows.Err(); err != nil {
+			return normalize(err)
+		}
+		if len(blockers) > 0 {
+			return &LedgerBlockers{Models: blockers}
 		}
 		_, err := tx.Exec(ctx, `update price_ledgers set archived_at=now(), archived_by=$2, archive_reason=nullif($3,''), updated_at=now()
 where id=$1 and archived_at is null`, id, a.Actor, reason)
@@ -451,92 +491,43 @@ func (s *Store) SetLedgerLock(ctx context.Context, id string, locked bool, a Aud
 
 // BindModelToLedger rebinds one model. The effective instant is the server
 // transaction instant; a client-supplied instant is rejected by the API layer.
+// bindModelChecked rejects an archived ledger and then opens the binding.
+func bindModelChecked(ctx context.Context, tx pgx.Tx, modelID, ledgerID string) error {
+	var archived *time.Time
+	if err := tx.QueryRow(ctx, `select archived_at from price_ledgers where id=$1 for update`, ledgerID).Scan(&archived); err != nil {
+		return normalize(err)
+	}
+	if archived != nil {
+		return ErrLedgerArchived
+	}
+	return bindModel(ctx, tx, modelID, ledgerID)
+}
+
 func (s *Store) BindModelToLedger(ctx context.Context, modelID, ledgerID string, a Audit) (time.Time, error) {
 	var boundAt time.Time
 	err := s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
-		var archived *time.Time
-		if err := tx.QueryRow(ctx, `select archived_at from price_ledgers where id=$1`, ledgerID).Scan(&archived); err != nil {
+		var previousLedger *string
+		if err := tx.QueryRow(ctx, `select price_ledger_id::text from models where model_id=$1`, modelID).Scan(&previousLedger); err != nil {
 			return normalize(err)
 		}
-		if archived != nil {
-			return ErrLedgerArchived
-		}
-		var exists bool
-		if err := tx.QueryRow(ctx, `select exists(select 1 from models where model_id=$1)`, modelID).Scan(&exists); err != nil {
-			return normalize(err)
-		}
-		if !exists {
-			return ErrNotFound
-		}
-		if err := bindModel(ctx, tx, modelID, ledgerID); err != nil {
+		if err := bindModelChecked(ctx, tx, modelID, ledgerID); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `select price_ledger_bound_at from models where model_id=$1`, modelID).Scan(&boundAt)
-	})
-	return boundAt, err
-}
-
-// ResolveLedgerAt returns the ledger in effect for a model at one instant. It
-// is the only resolution authority for ingest and recalculation.
-func resolveLedgerAt(ctx context.Context, q timelineQueryer, modelID string, at time.Time) (string, *time.Time, *time.Time, error) {
-	var ledgerID string
-	var effective *time.Time
-	var next *time.Time
-	err := q.QueryRow(ctx, `select b.ledger_id::text, b.effective_at,
-  lead(b.effective_at) over (order by b.effective_at)
-from model_price_ledger_bindings b
-where b.model_id=$1 and b.effective_at <= $2 and (b.released_at is null or b.released_at > $2)
-order by b.effective_at desc limit 1`, modelID, at).Scan(&ledgerID, &effective, &next)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, nil, nil
-	}
-	if err != nil {
-		return "", nil, nil, normalize(err)
-	}
-	return ledgerID, effective, next, nil
-}
-
-// BackfillBinding writes a past binding interval that covers an unresolved
-// instant. It is administrator-only, audited, and may only reach strictly
-// before the open binding so it never changes the current binding.
-func (s *Store) BackfillBinding(ctx context.Context, modelID, ledgerID string, effectiveAt time.Time, reason string, a Audit) error {
-	if reason == "" {
-		return ErrBackfillOutOfRange
-	}
-	return s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
-		if !effectiveAt.Before(time.Now().UTC()) {
-			return ErrBackfillOutOfRange
-		}
-		var openEffective *time.Time
-		if err := tx.QueryRow(ctx, `select effective_at from model_price_ledger_bindings where model_id=$1 and released_at is null`, modelID).Scan(&openEffective); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, `select price_ledger_bound_at from models where model_id=$1`, modelID).Scan(&boundAt); err != nil {
 			return normalize(err)
 		}
-		if openEffective != nil && !effectiveAt.Before(*openEffective) {
-			return ErrBackfillOutOfRange
-		}
-		var duplicate bool
-		if err := tx.QueryRow(ctx, `select exists(select 1 from model_price_ledger_bindings where model_id=$1 and effective_at=$2)`, modelID, effectiveAt).Scan(&duplicate); err != nil {
-			return normalize(err)
-		}
-		if duplicate {
-			return ErrBackfillOutOfRange
-		}
-		// Close the interval that contains the requested instant, if any, so a
-		// middle backfill splits that interval instead of overlapping it.
-		if _, err := tx.Exec(ctx, `update model_price_ledger_bindings set released_at=$3
-where model_id=$1 and effective_at < $3 and (released_at is null or released_at > $3)`, modelID, effectiveAt, effectiveAt); err != nil {
-			return normalize(err)
-		}
-		var next *time.Time
-		if err := tx.QueryRow(ctx, `select min(effective_at) from model_price_ledger_bindings where model_id=$1 and effective_at > $2`, modelID, effectiveAt).Scan(&next); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return normalize(err)
-		}
-		if _, err := tx.Exec(ctx, `insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at,released_at) values($1,$2,$3,$4,$5)`,
-			uuid.NewString(), modelID, ledgerID, effectiveAt, next); err != nil {
-			return normalize(err)
-		}
+		// REQ-PLB-009: the audit row is the process evidence for a rebind and
+		// must carry the model, both ledgers and the server-written instant.
+		a.Payload = priceAuditPayload(map[string]any{
+			"model_id":             modelID,
+			"from_ledger_id":       previousLedger,
+			"to_ledger_id":         ledgerID,
+			"binding_effective_at": boundAt,
+			"result":               "bound",
+		})
 		return nil
 	})
+	return boundAt, err
 }
 
 // bumpLedgerPricingVersion increments the ledger counter of the ledger a model
@@ -564,24 +555,28 @@ type SourceMapping struct {
 // SetSourceMapping replaces the mapping of one ledger scope. The scope's
 // existing prices are untouched: only applying a quote or saving a timeline
 // draft may create a revision.
-func (s *Store) SetSourceMapping(ctx context.Context, ledgerID string, upstreamID *string, sourceID, sourceModelID string, a Audit) error {
+// setSourceMappingTx writes one scope mapping. Callers own the transaction and
+// the audit fact: a source fill commits with the timeline draft it belongs to.
+func setSourceMappingTx(ctx context.Context, tx pgx.Tx, ledgerID string, upstreamID *string, sourceID, sourceModelID string) error {
 	if sourceID == "" || sourceModelID == "" {
 		return ErrReference
 	}
-	return s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
-		var upstreamArg any
-		if upstreamID != nil {
-			upstreamArg = *upstreamID
-		}
-		if _, err := tx.Exec(ctx, `
+	var upstreamArg any
+	if upstreamID != nil {
+		upstreamArg = *upstreamID
+	}
+	_, err := tx.Exec(ctx, `
 insert into price_ledger_source_mappings(id,ledger_id,upstream_id,source_id,source_model_id)
 values($1,$2,$3,$4,$5)
 on conflict (ledger_id,upstream_id) do update
 set source_id=excluded.source_id, source_model_id=excluded.source_model_id, updated_at=now()`,
-			uuid.NewString(), ledgerID, upstreamArg, sourceID, sourceModelID); err != nil {
-			return normalize(err)
-		}
-		return nil
+		uuid.NewString(), ledgerID, upstreamArg, sourceID, sourceModelID)
+	return normalize(err)
+}
+
+func (s *Store) SetSourceMapping(ctx context.Context, ledgerID string, upstreamID *string, sourceID, sourceModelID string, a Audit) error {
+	return s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
+		return setSourceMappingTx(ctx, tx, ledgerID, upstreamID, sourceID, sourceModelID)
 	})
 }
 
@@ -642,10 +637,4 @@ order by b2.model_id`, modelID)
 		out = append(out, id)
 	}
 	return out, normalize(rows.Err())
-}
-
-// auditLedgerPayload renders the audit payload of a ledger mutation.
-func auditLedgerPayload(fields map[string]any) json.RawMessage {
-	b, _ := json.Marshal(fields)
-	return b
 }

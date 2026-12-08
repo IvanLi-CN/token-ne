@@ -1,10 +1,8 @@
 import type { Ledger } from "../../lib/api";
 import {
   createLedger,
-  type LedgerTimelineDraft,
   ledgerTimelineKey,
   ledgerView,
-  publishLedgerTimeline,
   removeMapping,
   upsertMapping,
 } from "./ledgers";
@@ -241,25 +239,6 @@ export const ledgerRoutes: Route[] = [
       const timeline =
         state.ledgerTimelines[ledgerTimelineKey(ledger.ledger_id, scopeUpstream(call))];
       return timeline ? json(timeline) : notFound("价格时间轴");
-    },
-  },
-  {
-    method: "PUT",
-    pattern: /^\/price-ledgers\/([^/]+)\/timeline$/,
-    handler: (state, call) => {
-      const ledger = findLedger(state, ledgerParam(call.path));
-      if (!ledger) return notFound("价格台账");
-      const result = publishLedgerTimeline(
-        state,
-        ledger,
-        scopeUpstream(call),
-        (call.body ?? {}) as LedgerTimelineDraft,
-      );
-      if (!result.ok) return failure(result.status, result.code, result.message);
-      return {
-        response: json(result.timeline),
-        label: `发布价格台账时间轴 ${ledger.name}`,
-      };
     },
   },
 ];

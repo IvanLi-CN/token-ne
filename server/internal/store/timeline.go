@@ -305,6 +305,13 @@ func (s *Store) ModelTimelineStates(ctx context.Context, modelID string) ([]Time
 	if ledgerID == "" {
 		return nil, ErrNotFound
 	}
+	return s.timelineStatesForLedger(ctx, modelID, ledgerID)
+}
+
+// timelineStatesForLedger reads every timeline of one ledger. A recalculation
+// job must price its events with the ledger it captured, not the model's
+// current binding, so it calls this with the job's ledger id.
+func (s *Store) timelineStatesForLedger(ctx context.Context, modelID, ledgerID string) ([]TimelineState, error) {
 	rows, err := s.Pool.Query(ctx, `select upstream_id::text
 from price_timelines where ledger_id=$1 order by upstream_id nulls first`, ledgerID)
 	if err != nil {
@@ -315,18 +322,17 @@ from price_timelines where ledger_id=$1 order by upstream_id nulls first`, ledge
 	for rows.Next() {
 		var up *string
 		if err := rows.Scan(&up); err != nil {
-			return nil, err
+			return nil, normalize(err)
 		}
 		upstreams = append(upstreams, up)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
+		return nil, normalize(err)
 	}
 	rows.Close()
 	out := make([]TimelineState, 0, len(upstreams))
 	for _, up := range upstreams {
-		t, err := readTimeline(ctx, s.Pool, modelID, up)
+		t, err := readLedgerTimeline(ctx, s.Pool, ledgerID, up)
 		if err != nil {
 			return nil, err
 		}

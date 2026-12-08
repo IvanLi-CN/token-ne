@@ -88,13 +88,20 @@ export default function SystemModelEditPage() {
 
   async function saveMetadata(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || createPending) return;
+    // A binding save remounts the drawer; an unpublished draft would be lost.
+    if (ledgerChanged && timelineDirty) return;
     setPending(true);
     setError(undefined);
     try {
       const body: ModelUpdateInput = { enabled: enabledValue };
       if (ledgerChanged && ledgerId) body.price_ledger_id = ledgerId;
       const updated = await modelsApi.update(modelId, body);
+      if (ledgerChanged) {
+        // The timeline cache is model-keyed, not ledger-keyed. Drop the old
+        // ledger's segments before the keyed drawer remounts.
+        await client.resetQueries({ queryKey: ["price-timeline", modelId] });
+      }
       client.setQueryData(["model", modelId], updated);
       setEnabled(updated.enabled);
       setLedgerId(updated.price_ledger_id ?? undefined);
@@ -105,7 +112,6 @@ export default function SystemModelEditPage() {
             ? `已保存绑定，生效于 ${formatTime(updated.price_ledger_bound_at)}`
             : "已保存绑定",
         );
-        await client.invalidateQueries({ queryKey: ["price-timeline", modelId] });
       }
       await refresh();
     } catch (failure) {
@@ -118,7 +124,11 @@ export default function SystemModelEditPage() {
   // Create and bind in one request: the page stays here and the timeline editor
   // below switches to the new ledger's global scope once the model is refetched.
   async function createLedger() {
-    if (createPending) return;
+    if (createPending || pending) return;
+    if (timelineDirty) {
+      setCreateError(new Error("先发布或放弃当前时间轴草稿再改绑"));
+      return;
+    }
     const name = newName.trim();
     if (!name) {
       setCreateError(new Error("请输入价格台账名称"));
@@ -128,10 +138,22 @@ export default function SystemModelEditPage() {
     setCreateError(undefined);
     try {
       const created = await priceLedgersApi.create({ name, bind_model_id: modelId });
-      const fresh = await modelsApi.get(modelId);
-      client.setQueryData(["model", modelId], fresh);
-      setLedgerId(fresh.price_ledger_id ?? created.ledger_id);
-      setBoundAt(fresh.price_ledger_bound_at ?? undefined);
+      // The binding already committed with this response; a follow-up read
+      // failure must not be reported as a create failure.
+      let fresh: Awaited<ReturnType<typeof modelsApi.get>> | undefined;
+      try {
+        fresh = await modelsApi.get(modelId);
+      } catch {
+        fresh = undefined;
+      }
+      if (fresh) {
+        client.setQueryData(["model", modelId], fresh);
+        setBoundAt(fresh.price_ledger_bound_at ?? undefined);
+      } else {
+        setBoundAt(undefined);
+      }
+      await client.resetQueries({ queryKey: ["price-timeline", modelId] });
+      setLedgerId(fresh?.price_ledger_id ?? created.ledger_id);
       setCreating(false);
       setNewName("");
       setNotice(`已创建并绑定价格台账「${created.name}」`);
@@ -257,9 +279,17 @@ export default function SystemModelEditPage() {
                     </div>
                     <div className="flex min-w-0 flex-col gap-1">
                       <dt className="muted">共享模型</dt>
-                      <dd>{affectedModels.length} 个</dd>
+                      <dd>{models.isError ? "读取失败" : `${affectedModels.length} 个`}</dd>
                     </div>
                   </dl>
+                  {models.isError && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FieldFailure error={models.error} />
+                      <Button variant="secondary" onClick={() => void models.refetch()}>
+                        重试加载模型
+                      </Button>
+                    </div>
+                  )}
                   {ledgerChanged && (
                     <p className="text-xs text-[var(--warning)]">{`草稿：${draftName ?? ledgerId}`}</p>
                   )}
@@ -276,10 +306,10 @@ export default function SystemModelEditPage() {
                       className="input rounded-xl"
                       value={newName}
                       maxLength={256}
-                      disabled={createPending}
+                      disabled={createPending || pending}
                       onChange={(event) => setNewName(event.target.value)}
                       onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-                        if (event.key !== "Enter") return;
+                        if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                         event.preventDefault();
                         void createLedger();
                       }}
@@ -287,7 +317,7 @@ export default function SystemModelEditPage() {
                     <Button
                       type="button"
                       className="rounded-xl"
-                      disabled={createPending || newName.trim() === ""}
+                      disabled={createPending || pending || timelineDirty || newName.trim() === ""}
                       onClick={() => void createLedger()}
                     >
                       {createPending ? "创建中…" : "创建并绑定"}
@@ -295,7 +325,7 @@ export default function SystemModelEditPage() {
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={createPending}
+                      disabled={createPending || pending}
                       onClick={() => {
                         setCreating(false);
                         setNewName("");
@@ -313,7 +343,11 @@ export default function SystemModelEditPage() {
               )}
               <FormError error={error} />
               <div className="dialog-actions">
-                <Button className="rounded-xl" type="submit" disabled={pending || !dirty}>
+                <Button
+                  className="rounded-xl"
+                  type="submit"
+                  disabled={pending || createPending || !dirty || (ledgerChanged && timelineDirty)}
+                >
                   {pending ? "保存中…" : "保存模型元数据"}
                 </Button>
               </div>

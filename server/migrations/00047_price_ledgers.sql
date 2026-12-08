@@ -31,6 +31,10 @@ create temp table _price_ledger_map (
   ledger_id uuid not null
 ) on commit drop;
 
+-- Snapshot and DDL must observe one consistent set of rows: a legacy writer
+-- committing between the map build and the later ALTER would leave NULL keys.
+lock table models, price_revisions, price_timelines in access exclusive mode;
+
 -- One ledger per live model, named after the model, seeded with its global lock
 -- and pricing version.
 with created as (
@@ -114,6 +118,12 @@ alter table price_timelines drop column model_id;
 alter table price_timelines
   add constraint price_timelines_ledger_fkey foreign key (ledger_id) references price_ledgers(id) on delete restrict;
 
+-- model_prices stays as a compatibility cache; its revision pointer must still
+-- reference the immutable revision table.
+alter table model_prices
+  add constraint model_prices_price_revision_fkey
+  foreign key (price_revision_id) references price_revisions(id) on delete restrict;
+
 create unique index price_timelines_one_global
   on price_timelines (ledger_id) where upstream_id is null;
 
@@ -124,7 +134,7 @@ alter table models add column price_ledger_id uuid;
 alter table models add column price_ledger_bound_at timestamptz;
 
 update models m
-set price_ledger_id = p.ledger_id, price_ledger_bound_at = '-infinity'::timestamptz
+set price_ledger_id = p.ledger_id, price_ledger_bound_at = coalesce(m.created_at, now())
 from _price_ledger_map p
 where p.model_id = m.model_id;
 
@@ -175,7 +185,7 @@ alter table model_price_ledger_bindings
 -- Migration bindings reach back before any recorded event, so delayed and
 -- replayed usage still resolves to the ledger that owns its history.
 insert into model_price_ledger_bindings (id, model_id, ledger_id, effective_at, released_at)
-select gen_random_uuid(), m.model_id, m.ledger_id, '-infinity'::timestamptz, null
+select gen_random_uuid(), m.model_id, m.ledger_id, '0001-01-01 00:00:00+00'::timestamptz, null
 from _price_ledger_map m;
 
 create table price_ledger_source_mappings (
@@ -227,27 +237,16 @@ join _price_ledger_map m on m.model_id = q ->> 'model_id'
 where q ? 'id'
 on conflict (quote_run_id, ledger_id, upstream_id) do nothing;
 
-alter table pricing_recalc_batches
-  add column origin_ledger_id uuid,
-  add column origin_upstream_id uuid;
-
-create table pricing_recalc_batch_ledgers (
-  batch_id uuid not null references pricing_recalc_batches(id) on delete cascade,
-  ledger_id uuid not null,
-  primary key (batch_id, ledger_id)
-);
-
 alter table pricing_recalc_jobs
   add column ledger_id uuid,
-  add column binding_id uuid,
   add column binding_effective_at timestamptz,
   add column binding_next_effective_at timestamptz,
   add column ledger_pricing_version bigint;
 
 update pricing_recalc_jobs j
 set ledger_id = m.ledger_id,
-    binding_effective_at = '-infinity'::timestamptz,
-    ledger_pricing_version = 1
+    binding_effective_at = '0001-01-01 00:00:00+00'::timestamptz,
+    ledger_pricing_version = j.target_version
 from _price_ledger_map m
 where m.model_id = j.model_id;
 
@@ -256,23 +255,14 @@ alter table pricing_recalc_jobs drop column target_version;
 create index pricing_recalc_jobs_ledger
   on pricing_recalc_jobs (ledger_id, status);
 
-insert into pricing_recalc_batch_ledgers (batch_id, ledger_id)
-select distinct j.batch_id, j.ledger_id
-from pricing_recalc_jobs j
-where j.ledger_id is not null;
-
-update pricing_recalc_batches b
-set origin_ledger_id = l.ledger_id
-from (
-  select batch_id, min(ledger_id::text)::uuid as ledger_id
-  from pricing_recalc_batch_ledgers
-  group by batch_id
-) l
-where l.batch_id = b.id;
-
 alter table usage_events
-  add column price_resolution_state text not null default 'resolved'
-  check (price_resolution_state in ('resolved', 'ledger_unresolved', 'unpriced_gap'));
+  add column price_resolution_state text not null default 'resolved';
+
+-- NOT VALID keeps the ALTER from scanning the whole append-only table while it
+-- holds ACCESS EXCLUSIVE; existing rows all carry the default.
+alter table usage_events
+  add constraint usage_events_price_resolution_state_check
+  check (price_resolution_state in ('resolved', 'ledger_unresolved', 'unpriced_gap')) not valid;
 
 create index usage_events_unresolved_price
   on usage_events (resolved_model, occurred_at)
@@ -282,13 +272,11 @@ create index usage_events_unresolved_price
 drop index if exists usage_events_unresolved_price;
 alter table usage_events drop column if exists price_resolution_state;
 
-drop table if exists pricing_recalc_batch_ledgers;
-
 alter table pricing_recalc_jobs
   add column target_version bigint not null default 1;
 
 update pricing_recalc_jobs j
-set target_version = coalesce(l.pricing_version, 1)
+set target_version = coalesce(j.ledger_pricing_version, l.pricing_version, 1)
 from price_ledgers l
 where l.id = j.ledger_id;
 
@@ -296,14 +284,9 @@ drop index if exists pricing_recalc_jobs_ledger;
 
 alter table pricing_recalc_jobs
   drop column if exists ledger_id,
-  drop column if exists binding_id,
   drop column if exists binding_effective_at,
   drop column if exists binding_next_effective_at,
   drop column if exists ledger_pricing_version;
-
-alter table pricing_recalc_batches
-  drop column if exists origin_ledger_id,
-  drop column if exists origin_upstream_id;
 
 drop table if exists price_quote_targets;
 drop table if exists price_ledger_source_mappings;
@@ -317,6 +300,9 @@ alter table models add column pricing_version bigint not null default 1 check (p
 
 alter table models drop column if exists price_ledger_id, drop column if exists price_ledger_bound_at;
 
+-- Down is exact only while each ledger still maps to one model and keeps its
+-- name: revisions and timelines are restored through the ledger name, so a
+-- renamed or shared ledger makes the legacy FKs below fail to validate.
 -- The legacy fill trigger is restored after the model-keyed revision identity
 -- is back in place, because its body writes price_revisions.model_id.
 alter table price_revisions add column model_id text;
@@ -357,6 +343,9 @@ create unique index price_timelines_one_global
 
 create unique index price_timelines_one_upstream
   on price_timelines (model_id, upstream_id) where upstream_id is not null;
+
+alter table model_prices
+  drop constraint if exists model_prices_price_revision_fkey;
 
 alter table model_prices
   add constraint model_prices_price_revision_id_model_id_scope_upstream_id_fkey

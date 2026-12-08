@@ -417,6 +417,7 @@ type Repository interface {
 	Model(context.Context, string) (Model, error)
 	ModelIncludingArchived(context.Context, string) (Model, error)
 	SaveModel(context.Context, Model, bool, Audit) (Model, error)
+	SaveModelWithLedger(context.Context, Model, bool, *string, Audit) (Model, error)
 	BindModelToLedger(context.Context, string, string, Audit) (time.Time, error)
 	ArchiveModel(context.Context, string, *string, Audit) (Model, error)
 	RestoreModel(context.Context, string, *string, Audit) (Model, error)

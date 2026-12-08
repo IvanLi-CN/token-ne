@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -94,6 +96,13 @@ func (s *Store) RestoreModel(ctx context.Context, id string, reason *string, a A
 		if before.ArchivedAt == nil {
 			return ErrConflict
 		}
+		var ledgerID string
+		var ledgerArchived *time.Time
+		if e := tx.QueryRow(ctx, `select l.id::text,l.archived_at
+from price_ledgers l join models m on m.price_ledger_id=l.id
+where m.model_id=$1 for update of l`, id).Scan(&ledgerID, &ledgerArchived); e != nil {
+			return normalize(e)
+		}
 		tag, e := tx.Exec(ctx, `
 update models set archived_at=null,archived_by=null,archive_reason=null
 where model_id=$1`, id)
@@ -102,6 +111,32 @@ where model_id=$1`, id)
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
+		}
+		if ledgerArchived != nil {
+			// REQ-PLB-001: a restored model may not stay bound to an archived
+			// ledger; give it a fresh ledger with an unpriced gap.
+			newID := uuid.NewString()
+			if _, e := tx.Exec(ctx, `insert into price_ledgers(id,name) values($1,$2)`, newID, id); e != nil {
+				return normalize(e)
+			}
+			if _, e := ensureLedgerTimeline(ctx, tx, newID); e != nil {
+				return e
+			}
+			if e := bindModel(ctx, tx, id, newID); e != nil {
+				return e
+			}
+			target := id
+			if e := writeAudit(ctx, tx, Audit{
+				Actor: a.Actor, Action: "model.price_ledger.bind", TargetType: "model", TargetID: &target,
+				Payload: priceAuditPayload(map[string]any{
+					"model_id":       id,
+					"from_ledger_id": ledgerID,
+					"to_ledger_id":   newID,
+					"result":         "rebound_after_restore",
+				}),
+			}); e != nil {
+				return e
+			}
 		}
 		out, e = modelInTx(ctx, tx, id)
 		return e
@@ -134,6 +169,11 @@ func (s *Store) PurgeModel(ctx context.Context, id string, reason *string, a Aud
 		// Archived bindings are tombstones owned by the model, not live
 		// references: they leave with the model. A live binding still blocks
 		// above, and a concurrent one trips the foreign key as a 409.
+		// The ledger binding history outlives the model: close the open interval
+		// so the retained ledger stops counting the deleted model as bound.
+		if _, e = tx.Exec(ctx, "update model_price_ledger_bindings set released_at=now() where model_id=$1 and released_at is null", id); e != nil {
+			return e
+		}
 		if _, e = tx.Exec(ctx, "delete from upstream_models where model_id=$1 and archived_at is not null", id); e != nil {
 			return e
 		}

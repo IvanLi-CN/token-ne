@@ -1,4 +1,5 @@
 import { fixturePrefix, nextFixtureId } from "./fixture-kit";
+import { syncLedgerFromModelTimeline } from "./ledgers";
 import type { DemoState } from "./state-types";
 import { failure, json, notFound, type Route } from "./transport-http";
 
@@ -173,6 +174,7 @@ export const pricingRoutes: Route[] = [
           current,
         } as typeof timeline;
         state.timelines[id] = nextTimeline;
+        syncLedgerFromModelTimeline(state, id);
         model.current_price = current as typeof model.current_price;
         const updatedAt = new Date().toISOString();
         model.updated_at = updatedAt;

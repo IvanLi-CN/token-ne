@@ -2425,6 +2425,375 @@ paths:
           $ref: "#/components/responses/AdminInternal"
         "503":
           $ref: "#/components/responses/AdminStorageUnavailable"
+  /api/price-ledgers:
+    get:
+      tags: [prices]
+      summary: 列出价格台账
+      operationId: listPriceLedgers
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      parameters:
+        - name: state
+          in: query
+          required: false
+          description: all 同时返回已归档台账；默认只返回 live 台账。
+          schema:
+            type: string
+            enum: [active, all]
+            default: active
+      responses:
+        "200":
+          description: 价格台账列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PriceLedger"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+    post:
+      tags: [prices]
+      summary: 创建价格台账
+      operationId: createPriceLedger
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PriceLedgerCreateInput"
+      responses:
+        "201":
+          description: 已创建的台账
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceLedger"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: bind_model_id 指向的模型不存在。
+        "409":
+          description: 未归档台账已使用该名称（ledger_name_taken）。
+        "422":
+          description: 名称或模型 ID 不合法。
+  /api/price-ledgers/{ledger_id}:
+    parameters:
+      - $ref: "#/components/parameters/LedgerId"
+    get:
+      tags: [prices]
+      summary: 读取台账及其全部作用域
+      operationId: getPriceLedger
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      responses:
+        "200":
+          description: 台账与作用域
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceLedgerScopeList"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+    patch:
+      tags: [prices]
+      summary: 重命名台账
+      operationId: renamePriceLedger
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PriceLedgerUpdateInput"
+      responses:
+        "200":
+          description: 更新后的台账
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceLedger"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+        "409":
+          description: 名称已被其他未归档台账占用（ledger_name_taken）。
+        "422":
+          description: 名称不合法。
+    delete:
+      tags: [prices]
+      summary: 归档台账
+      operationId: archivePriceLedger
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      responses:
+        "204":
+          description: 已归档；重复归档幂等。
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+        "409":
+          description: 仍有未归档的绑定模型（price_ledger_blocked），`details.models` 以逗号分隔列出模型 ID。
+  /api/price-ledgers/{ledger_id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/LedgerId"
+    post:
+      tags: [prices]
+      summary: 归档台账
+      operationId: archivePriceLedgerExplicit
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveReason"
+      responses:
+        "204":
+          description: 已归档。
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+        "409":
+          description: 仍有未归档的绑定模型（price_ledger_blocked），`details.models` 以逗号分隔列出模型 ID。
+  /api/price-ledgers/{ledger_id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/LedgerId"
+    post:
+      tags: [prices]
+      summary: 恢复已归档台账
+      operationId: restorePriceLedger
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveReason"
+      responses:
+        "204":
+          description: 已恢复。
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+        "409":
+          description: 名称已被其他未归档台账占用（ledger_name_taken）。
+  /api/price-ledgers/{ledger_id}/lock:
+    parameters:
+      - $ref: "#/components/parameters/LedgerId"
+    post:
+      tags: [prices]
+      summary: 锁定台账
+      operationId: lockPriceLedger
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      responses:
+        "204":
+          description: 已锁定；同一台账的全部作用域共享该锁。
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+  /api/price-ledgers/{ledger_id}/unlock:
+    parameters:
+      - $ref: "#/components/parameters/LedgerId"
+    post:
+      tags: [prices]
+      summary: 解锁台账
+      operationId: unlockPriceLedger
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      responses:
+        "204":
+          description: 已解锁。
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+  /api/price-ledgers/{ledger_id}/timeline:
+    parameters:
+      - $ref: "#/components/parameters/LedgerId"
+    get:
+      tags: [prices]
+      summary: 读取台账作用域的时间轴
+      operationId: getPriceLedgerTimeline
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      parameters:
+        - name: upstream_id
+          in: query
+          required: false
+          description: 上游覆盖作用域；省略表示全局作用域。
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 当前版本时间轴
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceTimeline"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminNotFound"
+        "422":
+          $ref: "#/components/responses/AdminValidationFailed"
+  /api/price-ledgers/{ledger_id}/source-mapping:
+    parameters:
+      - $ref: "#/components/parameters/LedgerId"
+    get:
+      tags: [prices]
+      summary: 读取价格源映射
+      operationId: listPriceLedgerSourceMappings
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      parameters:
+        - name: upstream_id
+          in: query
+          required: false
+          description: 只读取该上游覆盖作用域的映射；省略时返回台账全部作用域。
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 作用域映射
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PriceLedgerSourceMapping"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+        "422":
+          description: upstream_id 不是 UUID。
+    put:
+      tags: [prices]
+      summary: 设置作用域价格源映射
+      operationId: setPriceLedgerSourceMapping
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      parameters:
+        - name: upstream_id
+          in: query
+          required: false
+          description: 作用域；省略表示全局作用域。作用域只能通过查询参数指定。
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PriceLedgerSourceMappingInput"
+      responses:
+        "200":
+          description: 更新后的映射列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PriceLedgerSourceMapping"
+        "400":
+          description: 请求体携带了 upstream_id；作用域必须走查询参数。
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+        "422":
+          description: source_id/source_model_id 为空或 upstream_id 不是 UUID。
+    delete:
+      tags: [prices]
+      summary: 删除作用域价格源映射
+      operationId: deletePriceLedgerSourceMapping
+      security:
+        - cookieAuth: []
+        - systemApiKeyAuth: []
+      parameters:
+        - name: upstream_id
+          in: query
+          required: false
+          description: 作用域；省略表示全局作用域。
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: 已删除。
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: 台账不存在。
+        "422":
+          description: upstream_id 不是 UUID。
   /api/price-snapshots:
     get:
       tags: [prices]
@@ -5160,6 +5529,13 @@ components:
         type: string
         minLength: 1
         maxLength: 256
+    LedgerId:
+      name: ledger_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     UpstreamId:
       name: upstream_id
       in: path
@@ -5879,6 +6255,20 @@ components:
           format: date-time
         pricing_gap:
           type: boolean
+        price_ledger_id:
+          type: string
+          format: uuid
+          description: 模型当前绑定的共享价格台账。
+        price_ledger_bound_at:
+          type: [string, "null"]
+          format: date-time
+          description: 当前绑定的生效时刻；迁移台账的无界绑定读作 null。
+        ledger_override_count:
+          type: integer
+          description: 绑定台账的上游覆盖时间轴数量。
+        ledger_mapping_count:
+          type: integer
+          description: 绑定台账的价格源映射数量。
         created_at:
           type: string
           format: date-time
@@ -5920,6 +6310,10 @@ components:
           format: date
         billing:
           $ref: "#/components/schemas/Billing"
+        price_ledger_id:
+          type: string
+          format: uuid
+          description: 创建后在同一事务改绑到该台账；省略时使用模型 ID 命名的初始台账。
     ModelUpdate:
       type: object
       properties:
@@ -5933,6 +6327,10 @@ components:
           format: date
         billing:
           $ref: "#/components/schemas/Billing"
+        price_ledger_id:
+          type: string
+          format: uuid
+          description: 改绑到该台账；生效时刻由服务器取提交事务时刻写入。必须与 enabled/billing 同事务提交。
         billing_locked:
           type: boolean
         confirm_locked:
@@ -6317,15 +6715,20 @@ components:
               type: boolean
     PriceTimeline:
       type: object
-      required: [id, model_id, upstream_id, scope, version, pricing_version, segments, pricing_gap]
+      required: [id, upstream_id, scope, version, pricing_version, segments, pricing_gap]
       properties:
         id:
           type: string
           format: uuid
+        ledger_id:
+          type: string
+          format: uuid
+          description: 台账作用域读取时给出台账 ID；模型作用域读取时可省略。
         model_id:
           type: string
           minLength: 1
           maxLength: 256
+          description: 模型作用域读取时给出模型 ID；台账作用域读取时省略。
         upstream_id:
           type: [string, "null"]
           format: uuid
@@ -6641,6 +7044,136 @@ components:
             changed:
               type: boolean
               description: 本次抓取是否产生新的快照版本；false 时前端应显示“已是最新”。
+    PriceLedgerScope:
+      type: object
+      required: [scope, locked]
+      properties:
+        upstream_id:
+          type: [string, "null"]
+          format: uuid
+          description: 全局作用域为 null。
+        scope:
+          type: string
+          enum: [global, upstream]
+        current:
+          anyOf:
+            - $ref: "#/components/schemas/Billing"
+            - type: "null"
+          description: 覆盖 now 的区段价格；未定价空洞时为 null。
+        price_revision_id:
+          type: [string, "null"]
+          format: uuid
+        locked:
+          type: boolean
+          description: 台账级锁；同一台账的全部作用域共享同一个值。
+        source_id:
+          type: [string, "null"]
+          description: 该作用域显式价格源映射的源 ID。
+        source_model_id:
+          type: [string, "null"]
+          description: 该作用域显式价格源映射的源行。
+        updated_at:
+          type: [string, "null"]
+          format: date-time
+    PriceLedger:
+      type: object
+      required: [ledger_id, name, locked, pricing_version, created_at, updated_at, bound_model_count, scope_count, mapping_count]
+      properties:
+        ledger_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 256
+        locked:
+          type: boolean
+        pricing_version:
+          type: integer
+          minimum: 1
+          description: 台账级单调递增计数器；任一时间轴发布在同一事务递增，并作为绑定模型重算任务的取代依据。
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        archived_at:
+          type: [string, "null"]
+          format: date-time
+        archived_by:
+          type: [string, "null"]
+        archive_reason:
+          type: [string, "null"]
+        bound_model_count:
+          type: integer
+        scope_count:
+          type: integer
+          description: 全局作用域加上全部上游覆盖作用域的数量。
+        mapping_count:
+          type: integer
+        global_scope:
+          $ref: "#/components/schemas/PriceLedgerScope"
+    PriceLedgerScopeList:
+      type: object
+      required: [ledger, scopes]
+      properties:
+        ledger:
+          $ref: "#/components/schemas/PriceLedger"
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/PriceLedgerScope"
+    PriceLedgerCreateInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 256
+        bind_model_id:
+          type: [string, "null"]
+          maxLength: 256
+          description: 在同一事务创建台账并绑定该模型；模型必须存在且未归档。
+    PriceLedgerUpdateInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 256
+    PriceLedgerSourceMapping:
+      type: object
+      required: [ledger_id, source_id, source_model_id, updated_at]
+      properties:
+        ledger_id:
+          type: string
+          format: uuid
+        upstream_id:
+          type: [string, "null"]
+          format: uuid
+        source_id:
+          type: string
+          maxLength: 128
+        source_model_id:
+          type: string
+          maxLength: 256
+        updated_at:
+          type: string
+          format: date-time
+    PriceLedgerSourceMappingInput:
+      type: object
+      required: [source_id, source_model_id]
+      properties:
+        source_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        source_model_id:
+          type: string
+          minLength: 1
+          maxLength: 256
     PriceSyncRun:
       type: object
       required: [id, source_id, state, items, price_revision_ids, applied_quote_ids]
@@ -6705,6 +7238,11 @@ components:
           enum: [safe, needs_review, conflict, missing, ignored]
         locked:
           type: boolean
+        ledger_name:
+          type: string
+          description: 读取时补全的台账显示名。
+        bound_model_count:
+          type: integer
         base_price_revision_id:
           type: [string, "null"]
           format: uuid

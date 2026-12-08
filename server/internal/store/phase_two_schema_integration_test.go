@@ -65,7 +65,7 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 		t.Fatalf("insert ledgers: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, `insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) values
- (gen_random_uuid(),$1,$2,'-infinity'::timestamptz),(gen_random_uuid(),$3,$4,'-infinity'::timestamptz),(gen_random_uuid(),$5,$6,'-infinity'::timestamptz)`,
+ (gen_random_uuid(),$1,$2,'0001-01-01 00:00:00+00'::timestamptz),(gen_random_uuid(),$3,$4,'0001-01-01 00:00:00+00'::timestamptz),(gen_random_uuid(),$5,$6,'0001-01-01 00:00:00+00'::timestamptz)`,
 		modelA, ledgerA, modelB, ledgerB, modelD, ledgerD); e != nil {
 		t.Fatalf("insert ledger bindings: %v", e)
 	}
@@ -73,7 +73,7 @@ func TestPhaseTwoSchemaIntegration(t *testing.T) {
 		t.Fatalf("insert revisions: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, `insert into models(model_id,billing_revision_id,price_ledger_id,price_ledger_bound_at) values
- ($1,$2,$3,'-infinity'::timestamptz),($4,$5,$6,'-infinity'::timestamptz)`, modelA, revisionA, ledgerA, modelB, revisionB, ledgerB); e != nil {
+ ($1,$2,$3,'0001-01-01 00:00:00+00'::timestamptz),($4,$5,$6,'0001-01-01 00:00:00+00'::timestamptz)`, modelA, revisionA, ledgerA, modelB, revisionB, ledgerB); e != nil {
 		t.Fatalf("insert models: %v", e)
 	}
 
@@ -271,6 +271,7 @@ from pg_constraint c where c.contype='f' and c.connamespace='public'::regnamespa
 			{"models(billing_revision_id,price_ledger_id,billing_revision_scope)", "price_revisions", "id,ledger_id,scope", true},
 			{"models(price_ledger_id)", "price_ledgers", "id", false},
 			{"price_revisions(ledger_id)", "price_ledgers", "id", false},
+			{"model_prices(price_revision_id)", "price_revisions", "id", false},
 		}
 		for _, w := range want {
 			got, ok := found[w.key]
@@ -319,7 +320,7 @@ from pg_constraint c where c.contype='f' and c.connamespace='public'::regnamespa
 	})
 
 	t.Run("billing revision scope", func(t *testing.T) {
-		_, e = s.Pool.Exec(ctx, "insert into models(model_id,billing_revision_id,price_ledger_id,price_ledger_bound_at) values($1,$2,$3,'-infinity'::timestamptz)", modelC, revisionA, ledgerB)
+		_, e = s.Pool.Exec(ctx, "insert into models(model_id,billing_revision_id,price_ledger_id,price_ledger_bound_at) values($1,$2,$3,'0001-01-01 00:00:00+00'::timestamptz)", modelC, revisionA, ledgerB)
 		requirePgError(t, e, "23503", "models_billing_revision_scope")
 	})
 
@@ -328,7 +329,7 @@ from pg_constraint c where c.contype='f' and c.connamespace='public'::regnamespa
 		// compatibility pointer null, which is the gap state, instead of forging a
 		// manual revision for a price it never had.
 		if _, e = s.Pool.Exec(ctx, `insert into models(model_id,price_ledger_id,price_ledger_bound_at)
-values($1,$2,'-infinity'::timestamptz)`, modelD, ledgerD); e != nil {
+values($1,$2,'0001-01-01 00:00:00+00'::timestamptz)`, modelD, ledgerD); e != nil {
 			t.Fatalf("insert model without revision: %v", e)
 		}
 		var revisionID *string

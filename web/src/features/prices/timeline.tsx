@@ -156,7 +156,7 @@ export function PriceTimelineDrawer({
   const [reason, setReason] = useState("Web 时间轴编辑");
   const [notice, setNotice] = useState<string>();
   const [fill, setFill] = useState<SourceFillSummary>();
-  const [mappingError, setMappingError] = useState<unknown>();
+  const [mappingDraft, setMappingDraft] = useState<{ sourceId: string; sourceModelId: string }>();
   const [lockConfirm, setLockConfirm] = useState<boolean | null>(null);
   const [lockPending, setLockPending] = useState(false);
   const [lockError, setLockError] = useState<unknown>();
@@ -391,15 +391,10 @@ export function PriceTimelineDrawer({
       filled: applied.filled,
       missing: applied.missing,
     });
-    setMappingError(undefined);
-    if (!ledgerId) return;
-    void priceLedgersApi
-      .setMapping(ledgerId, upstreamId ?? null, {
-        source_id: sourceId,
-        source_model_id: row.source_model_id,
-      })
-      .then(() => client.invalidateQueries({ queryKey: ["price-ledgers"] }))
-      .catch(setMappingError);
+    // The mapping is a draft action: it is published together with the
+    // timeline, never on its own, so discarding the draft leaves no audit or
+    // mapping change behind.
+    setMappingDraft({ sourceId, sourceModelId: row.source_model_id });
   }
 
   // The ledger lock covers every scope; it is not a per-segment flag.
@@ -461,6 +456,9 @@ export function PriceTimelineDrawer({
       confirm_locked: confirm,
       confirm_history: confirmHistory,
       segments: inputs,
+      source_mapping: mappingDraft
+        ? { source_id: mappingDraft.sourceId, source_model_id: mappingDraft.sourceModelId }
+        : undefined,
     };
     setPending(true);
     setError(undefined);
@@ -475,6 +473,7 @@ export function PriceTimelineDrawer({
           : null,
       );
       setDirty(false);
+      setMappingDraft(undefined);
       setConfirmOpen(false);
       setConfirmLocked(false);
       setHistoryConfirmOpen(false);
@@ -486,7 +485,10 @@ export function PriceTimelineDrawer({
       await client.invalidateQueries({ queryKey: ["price-ledgers"] });
       await onSaved();
     } catch (failure) {
-      if (failure instanceof ApiError && failure.code === "price_profile_locked") {
+      if (
+        failure instanceof ApiError &&
+        (failure.code === "price_profile_locked" || failure.code === "price_ledger_locked")
+      ) {
         pendingHistory.current = pendingHistory.current || confirmHistory;
         setHistoryConfirmOpen(false);
         setConfirmLocked(true);
@@ -728,7 +730,6 @@ export function PriceTimelineDrawer({
                       dirty={dirty}
                       onPick={applySource}
                     />
-                    <FieldFailure error={mappingError} />
                     <Field label="开始" hint="结束位置由下一价格的开始决定">
                       <input
                         className="input rounded-xl"

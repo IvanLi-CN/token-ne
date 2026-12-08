@@ -51,10 +51,10 @@ func TestUpstreamPoliciesIntegration(t *testing.T) {
 	}
 	if _, e = s.Pool.Exec(ctx, `with m(model_id) as (values($1),($2)),
 l as (insert into price_ledgers(id,name) select gen_random_uuid(),model_id from m returning id,name),
-b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),l.name,l.id,'-infinity'::timestamptz from l),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),l.name,l.id,'0001-01-01 00:00:00+00'::timestamptz from l),
 r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id,ledger_id)
 insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
-select m.model_id,true,r.id,l.id,'-infinity'::timestamptz from m join l on l.name=m.model_id join r on r.ledger_id=l.id`, modelA, modelX); e != nil {
+select m.model_id,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from m join l on l.name=m.model_id join r on r.ledger_id=l.id`, modelA, modelX); e != nil {
 		t.Fatalf("insert models: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, "insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values($1,'vendor/a',$2,true)", upstreamID, modelA); e != nil {

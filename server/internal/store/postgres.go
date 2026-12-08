@@ -159,7 +159,7 @@ func (s *Store) InvalidateSession(ctx context.Context, id string, a Audit) error
 	})
 }
 
-const modelColumns = "m.model_id,m.enabled,m.kind,to_char(m.shutdown_date,'YYYY-MM-DD'),r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,coalesce(r.tiers::text,'[]'),m.created_at,m.updated_at,coalesce(r.source,'manual'),r.source_id,coalesce(r.locked,false),coalesce(r.id::text,''),coalesce(r.created_at,m.created_at),m.archived_at,m.archived_by,m.archive_reason,m.price_ledger_id::text,m.price_ledger_bound_at,(select count(*) from price_timelines t where t.ledger_id=m.price_ledger_id and t.upstream_id is not null),(select count(*) from price_ledger_source_mappings sm where sm.ledger_id=m.price_ledger_id)"
+const modelColumns = "m.model_id,m.enabled,m.kind,to_char(m.shutdown_date,'YYYY-MM-DD'),r.input_usd_per_mtok::float8,r.cached_input_usd_per_mtok::float8,r.cache_write_usd_per_mtok::float8,r.audio_input_usd_per_mtok::float8,r.audio_output_usd_per_mtok::float8,r.reasoning_usd_per_mtok::float8,r.output_usd_per_mtok::float8,r.image_input_usd_per_mtok::float8,r.cached_image_input_usd_per_mtok::float8,r.image_output_usd_per_mtok::float8,coalesce(r.tiers::text,'[]'),m.created_at,m.updated_at,coalesce(r.source,'manual'),r.source_id,coalesce(r.locked,false),coalesce(r.id::text,''),coalesce(r.created_at,m.created_at),m.archived_at,m.archived_by,m.archive_reason,m.price_ledger_id::text,nullif(m.price_ledger_bound_at,'0001-01-01 00:00:00+00'::timestamptz),(select count(*) from price_timelines t where t.ledger_id=m.price_ledger_id and t.upstream_id is not null),(select count(*) from price_ledger_source_mappings sm where sm.ledger_id=m.price_ledger_id)"
 
 func scanModel(row pgx.Row) (Model, error) {
 	var m Model
@@ -241,7 +241,6 @@ func (s *Store) attachModelTimelines(ctx context.Context, models []Model) error 
 		return err
 	}
 	byModel := map[string]*PriceTimeline{}
-	byID := map[string]*PriceTimeline{}
 	ids := make([]string, 0, len(models))
 	for i := range models {
 		ids = append(ids, models[i].ID)
@@ -261,7 +260,6 @@ where b.released_at is null and b.model_id=any($1::text[])`, ids)
 			return normalize(err)
 		}
 		byModel[t.ModelID] = t
-		byID[t.ID] = t
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -269,28 +267,31 @@ where b.released_at is null and b.model_id=any($1::text[])`, ids)
 	}
 	rows.Close()
 
-	rows, err = tx.Query(ctx, `select s.timeline_id::text,`+timelineSegmentColumns+`
+	// A shared ledger has one global timeline but many bound models. Emit the
+	// segment rows once per bound model and attach them to that model's own
+	// timeline object, so every model sees the full segment set exactly once.
+	rows, err = tx.Query(ctx, `select b.model_id,s.timeline_id::text,`+timelineSegmentColumns+`
 from price_timeline_segments s
 join price_timelines t on t.id=s.timeline_id
 join price_revisions r on r.id=s.price_revision_id
 join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.released_at is null and b.model_id=any($1::text[])
 where t.upstream_id is null and s.version=t.current_version
-order by s.timeline_id,s.valid_from,s.id`, ids)
+order by b.model_id,s.valid_from,s.id`, ids)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
-		var timelineID string
+		var boundModel, timelineID string
 		var seg TimelineSegment
 		var tiers string
-		if err := rows.Scan(&timelineID, &seg.ID, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID, &seg.RevisionCreatedAt,
+		if err := rows.Scan(&boundModel, &timelineID, &seg.ID, &seg.ValidFrom, &seg.ValidTo, &seg.PriceRevisionID, &seg.RevisionCreatedAt,
 			&seg.Input, &seg.Cached, &seg.CacheWrite, &seg.AudioIn, &seg.AudioOut, &seg.Reasoning, &seg.Output,
 			&seg.ImageIn, &seg.CachedImageIn, &seg.ImageOut, &tiers, &seg.Source, &seg.SourceID, &seg.Locked); err != nil {
 			rows.Close()
 			return normalize(err)
 		}
 		seg.Tiers = unmarshalTiers([]byte(tiers))
-		if t := byID[timelineID]; t != nil {
+		if t := byModel[boundModel]; t != nil && t.ID == timelineID {
 			t.Segments = append(t.Segments, seg)
 		}
 	}
@@ -316,10 +317,47 @@ order by s.timeline_id,s.valid_from,s.id`, ids)
 	return tx.Commit(ctx)
 }
 func (s *Store) SaveModel(ctx context.Context, m Model, create bool, a Audit) (Model, error) {
+	return s.SaveModelWithLedger(ctx, m, create, nil, a)
+}
+
+// SaveModelWithLedger saves the model and, when ledgerID is set, rebinds it in
+// the same transaction. A failed bind therefore never leaves a half-applied
+// model behind, and the returned model is re-read with the new ledger's price
+// snapshot instead of the one written by the save.
+func (s *Store) SaveModelWithLedger(ctx context.Context, m Model, create bool, ledgerID *string, a Audit) (Model, error) {
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
-		var err error
-		m, err = saveModel(ctx, tx, m, create, a.Actor)
-		return err
+		saved, err := saveModel(ctx, tx, m, create, a.Actor)
+		if err != nil {
+			return err
+		}
+		m = saved
+		if ledgerID == nil {
+			return nil
+		}
+		var previousLedger *string
+		if err := tx.QueryRow(ctx, `select price_ledger_id::text from models where model_id=$1`, m.ID).Scan(&previousLedger); err != nil {
+			return normalize(err)
+		}
+		if err := bindModelChecked(ctx, tx, m.ID, *ledgerID); err != nil {
+			return err
+		}
+		bound, err := modelInTx(ctx, tx, m.ID)
+		if err != nil {
+			return err
+		}
+		m = bound
+		target := m.ID
+		bindAudit := Audit{
+			Actor: a.Actor, Action: "model.price_ledger.bind", TargetType: "model", TargetID: &target,
+			Payload: priceAuditPayload(map[string]any{
+				"model_id":             m.ID,
+				"from_ledger_id":       previousLedger,
+				"to_ledger_id":         *ledgerID,
+				"binding_effective_at": m.PriceLedgerBoundAt,
+				"result":               "bound",
+			}),
+		}
+		return writeAudit(ctx, tx, bindAudit)
 	})
 	return m, e
 }

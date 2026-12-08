@@ -25,6 +25,7 @@ type priceLedgerRepository interface {
 	SourceMappings(context.Context, string) ([]store.SourceMapping, error)
 	SetSourceMapping(context.Context, string, *string, string, string, store.Audit) error
 	DeleteSourceMapping(context.Context, string, *string, store.Audit) error
+	LedgerTimeline(context.Context, string, *string) (store.PriceTimeline, error)
 }
 
 func registerPriceLedgers(m *http.ServeMux, a *API) {
@@ -40,6 +41,7 @@ func registerPriceLedgers(m *http.ServeMux, a *API) {
 			"POST /api/price-ledgers/{ledger_id}/restore",
 			"POST /api/price-ledgers/{ledger_id}/lock",
 			"POST /api/price-ledgers/{ledger_id}/unlock",
+			"GET /api/price-ledgers/{ledger_id}/timeline",
 			"GET /api/price-ledgers/{ledger_id}/source-mapping",
 			"PUT /api/price-ledgers/{ledger_id}/source-mapping",
 			"DELETE /api/price-ledgers/{ledger_id}/source-mapping")
@@ -55,6 +57,7 @@ func registerPriceLedgers(m *http.ServeMux, a *API) {
 	m.HandleFunc("POST /api/price-ledgers/{ledger_id}/restore", a.protect(p.restore))
 	m.HandleFunc("POST /api/price-ledgers/{ledger_id}/lock", a.protect(p.lock))
 	m.HandleFunc("POST /api/price-ledgers/{ledger_id}/unlock", a.protect(p.unlock))
+	m.HandleFunc("GET /api/price-ledgers/{ledger_id}/timeline", a.protect(p.getTimeline))
 	m.HandleFunc("GET /api/price-ledgers/{ledger_id}/source-mapping", a.protect(p.listMappings))
 	m.HandleFunc("PUT /api/price-ledgers/{ledger_id}/source-mapping", a.protect(p.putMapping))
 	m.HandleFunc("DELETE /api/price-ledgers/{ledger_id}/source-mapping", a.protect(p.deleteMapping))
@@ -215,6 +218,24 @@ func (p priceLedgerAPI) setLock(w http.ResponseWriter, r *http.Request, locked b
 	writeJSON(w, 200, v)
 }
 
+// getTimeline reads one ledger scope without going through a bound model.
+func (p priceLedgerAPI) getTimeline(w http.ResponseWriter, r *http.Request) {
+	id, ok := p.ledgerID(w, r)
+	if !ok {
+		return
+	}
+	upstreamID, ok := p.scopeUpstream(w, r)
+	if !ok {
+		return
+	}
+	v, e := p.repo.LedgerTimeline(r.Context(), id, upstreamID)
+	if e != nil {
+		p.ledgerError(w, r, e)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
 func (p priceLedgerAPI) listMappings(w http.ResponseWriter, r *http.Request) {
 	id, ok := p.ledgerID(w, r)
 	if !ok {
@@ -224,6 +245,19 @@ func (p priceLedgerAPI) listMappings(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		p.ledgerError(w, r, e)
 		return
+	}
+	if r.URL.Query().Has("upstream_id") {
+		upstreamID, ok := p.scopeUpstream(w, r)
+		if !ok {
+			return
+		}
+		scoped := make([]store.SourceMapping, 0, 1)
+		for _, m := range v {
+			if (m.UpstreamID == nil && upstreamID == nil) || (m.UpstreamID != nil && upstreamID != nil && *m.UpstreamID == *upstreamID) {
+				scoped = append(scoped, m)
+			}
+		}
+		v = scoped
 	}
 	writeJSON(w, 200, map[string]any{"data": emptySlice(v)})
 }
@@ -241,6 +275,10 @@ func (p priceLedgerAPI) putMapping(w http.ResponseWriter, r *http.Request) {
 	}
 	var in sourceMappingInput
 	if !decode(w, r, &in, "source_id", "source_model_id") {
+		return
+	}
+	if in.UpstreamID != nil {
+		fail(w, r, 400, "malformed_request", "the scope is a query parameter", detail("upstream_id", "pass the scope as ?upstream_id=<uuid>"))
 		return
 	}
 	upstreamID, ok := p.scopeUpstream(w, r)
@@ -303,8 +341,13 @@ func (p priceLedgerAPI) ledgerError(w http.ResponseWriter, r *http.Request, e er
 	case errors.Is(e, store.ErrLedgerArchived):
 		fail(w, r, 409, "price_ledger_archived", "the ledger is archived", nil)
 	case errors.Is(e, store.ErrLedgerConflict):
+		var blockers *store.LedgerBlockers
+		if errors.As(e, &blockers) && len(blockers.Models) > 0 {
+			fail(w, r, 409, "price_ledger_blocked", "the ledger still has unarchived bound models", detail("models", strings.Join(blockers.Models, ",")))
+			return
+		}
 		fail(w, r, 409, "price_ledger_blocked", "the ledger still has unarchived bound models", detail("reason", "unbind every unarchived model first"))
-	case errors.Is(e, store.ErrInvalidBindingEffective) || errors.Is(e, store.ErrBackfillOutOfRange):
+	case errors.Is(e, store.ErrInvalidBindingEffective):
 		fail(w, r, 422, "invalid_binding_effective_at", "invalid binding effective instant", nil)
 	default:
 		storageError(w, r, e, "")
