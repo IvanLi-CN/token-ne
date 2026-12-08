@@ -197,7 +197,7 @@
 
 ### REQ-LIVE-017
 
-- 控制面 MUST 对 live 更新做合并：活跃快照 250ms、网络速率 1s、终态总量 5s；同一 topic 的帧 MUST 有界，单帧载荷 MUST 不超过 256KB。
+- 控制面 MUST 对 live 更新做合并：活跃快照 250ms、网络速率 1s、终态总量 2s；同一 topic 的帧 MUST 有界，单帧载荷 MUST 不超过 256KB。
 - MUST 限制每条连接的 topic 数与并发连接数；超限 MUST 返回结构化错误或 `unavailable`，MUST NOT 拖垮控制面。
 - 每个 topic MUST 记录丢弃/跳过帧计数并在新鲜度条可见；MUST NOT 静默丢弃。
 - 记录、会话、时间线与决策列表 MUST 使用硬上限；MUST NOT 返回无界数组。

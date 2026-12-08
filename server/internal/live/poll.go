@@ -104,6 +104,7 @@ func (h *Hub) applyPoll(results []pollResult, now time.Time) {
 	responded := map[string]bool{}
 	merged := map[string]cores.ActiveRecord{}
 	overflow := 0
+	overflowByInstance := map[string]int{}
 
 	for _, r := range results {
 		if r.ok {
@@ -121,6 +122,7 @@ func (h *Hub) applyPoll(results []pollResult, now time.Time) {
 			current[r.inst.ID] = seen
 			responded[r.inst.ID] = true
 			overflow += r.active.Overflow
+			overflowByInstance[r.inst.ID] += r.active.Overflow
 		}
 		state := r.inst.State
 		if !r.ok && eligible(r.inst) {
@@ -183,13 +185,14 @@ func (h *Hub) applyPoll(results []pollResult, now time.Time) {
 	}
 
 	perInstance := map[string]int{}
-	for _, record := range records {
+	for _, record := range merged {
 		if !record.Unknown {
 			perInstance[record.InstanceID]++
 		}
 	}
 	for i := range payload.Instances {
-		payload.Instances[i].Inflight = perInstance[payload.Instances[i].InstanceID]
+		id := payload.Instances[i].InstanceID
+		payload.Instances[i].Inflight = perInstance[id] + overflowByInstance[id]
 	}
 	sortInstances(payload.Instances)
 	payload.Records = records

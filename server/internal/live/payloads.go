@@ -193,7 +193,11 @@ func tokensOf(v json.Number) int64 {
 }
 
 func activeCounts(active ActivePayload) ActiveCounts {
-	out := ActiveCounts{}
+	// Records omitted by the bounded snapshot are still in flight; the core
+	// reports them through overflow. Queued and conversation counts remain a
+	// lower bound because an omitted record's phase and conversation key are
+	// unknown.
+	out := ActiveCounts{Inflight: active.Overflow}
 	conversations := map[string]struct{}{}
 	for _, r := range active.Records {
 		// A record that vanished from a core snapshot is shown as unknown but

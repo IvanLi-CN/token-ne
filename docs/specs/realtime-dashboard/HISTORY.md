@@ -5,6 +5,7 @@
 ## Lifecycle / Compatibility
 
 - 2026-12-01：新增主题，`Lifecycle=active`。
+- 2026-12-08：终态 topic 合并窗口从 5s 收紧到 2s，实时概览的 KPI、记录与工作集可见延迟随之下降；在途 KPI 与实例在途计数纳入活跃快照溢出，未知记录不再计入实例在途。
 - 2026-12-06：亲和可见性扩展纳入本主题：5 分钟工作集亲和快照、每模型 chip、会话/上游详情页、URL 深链与长列表虚拟化；上游卡片点击从就地筛选记录改为进入详情页。
 - 2026-12-07：详情页落地：`/live/conversations/:downstream_key_id/:prompt_cache_key` 与 `/live/upstreams/:id`（`?section=conversations|models|records`）可深链、可刷新；scoped 调用记录用 `GET /api/affinity-bindings/.../requests`（复合 keyset 游标 + `00046` 索引）与 `live.records` 实时尾部；上游详情由 `live.upstream-detail` 提供对话/模型分页与 3×4 批量指标；文档级 `no-referrer`。
 - 2026-12-07：评审回合落地：实时页筛选/排序入 URL、实时记录表与模型性能表窗口化、上游卡片网格窗口化（会话列表补行语义）、两 topic 的 `captured_at` 对账、卡片导航不再用 `role=link` 包裹按钮、上游亲和 tooltip 改为可聚焦控件、上游详情返回上游网格、上游详情长文本单元格单行截断、任意归一化 `prompt_cache_key` 形态可深链（路径段双层编码，路由解一层、页面解一层；`.` 与 `..` 除外），以及上游详情的过滤/层级用例重写。仍未实现：路由决策/出站代理/实例列表窗口化、响应头级 `Referrer-Policy`、记录详情抽屉 URL 化、`affinity_previous_upstream_id` 列。
