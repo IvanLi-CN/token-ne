@@ -317,22 +317,31 @@ func (h *Hub) buildUpstreams(ctx context.Context, active ActivePayload) (any, er
 	out.CapturedAt = captured
 	out.WorkingSetTruncated = snap != nil && snap.truncated
 	// The count cap alone is not a byte cap: affinity breakdowns can push the
-	// frame past the hub limit, which drops the whole topic. Drop trailing
-	// cards' breakdowns to null (unknown) before giving up.
+	// frame past the hub limit, which drops the whole topic. Drop the
+	// trailing-most breakdown first — an unknown breakdown is recoverable, a
+	// missing card is not — and only shorten the list once none is left.
 	for {
 		raw, err := json.Marshal(out)
 		if err != nil || len(raw) <= maxUpstreamsFrameBytes || len(out.Upstreams) == 0 {
 			break
 		}
-		last := &out.Upstreams[len(out.Upstreams)-1]
-		if last.AffinityConversations != nil || last.AffinityModels != nil || last.AffinityTargets != nil {
-			last.AffinityConversations = nil
-			last.AffinityModels = nil
-			last.AffinityTargets = nil
+		drop := -1
+		for i := len(out.Upstreams) - 1; i >= 0; i-- {
+			card := &out.Upstreams[i]
+			if card.AffinityConversations != nil || card.AffinityModels != nil || card.AffinityTargets != nil {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			out.Upstreams = out.Upstreams[:len(out.Upstreams)-1]
 			out.AffinityTruncated = true
 			continue
 		}
-		out.Upstreams = out.Upstreams[:len(out.Upstreams)-1]
+		card := &out.Upstreams[drop]
+		card.AffinityConversations = nil
+		card.AffinityModels = nil
+		card.AffinityTargets = nil
 		out.AffinityTruncated = true
 	}
 	return out, nil

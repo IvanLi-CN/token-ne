@@ -80,7 +80,7 @@ export function ScopedRecords({
   const [selected, setSelected] = useState<LiveRecord | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [pages, setPages] = useState<HistoryPage[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loaderRef = useRef(loadHistory);

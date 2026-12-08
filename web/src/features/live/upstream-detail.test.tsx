@@ -263,7 +263,7 @@ describe("upstream detail page", () => {
     // A virtualized row is one fixed line: the long key and the model list are
     // clamped, and the full value stays in `title` (SPEC.md:335).
     const key = within(table).getByRole("link", { name: "demo-scene-cache-9" });
-    expect(key.className).toContain("line-clamp-1");
+    expect(key.className).toContain("block max-w-40 truncate");
     expect(key.getAttribute("title")).toBe("demo-scene-cache-9");
     expect(cells[headers.indexOf("模型")].textContent?.trim()).toBe("atlas-1");
   });

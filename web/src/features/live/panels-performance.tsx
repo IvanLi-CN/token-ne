@@ -574,44 +574,42 @@ export function WorkingSetSection({
         )
       }
     >
-      <>
-        {activeView === "conversations" ? (
-          <TopicGate view={conversations} label="正在等待会话数据">
-            {conversationCount === 0 ? (
-              <EmptyState title="当前没有实时会话" compact>
-                会话来自在途请求与最近 5 分钟完成事件；等待新请求或调整实时记录筛选。
-              </EmptyState>
-            ) : (
-              <div className="space-y-4">
-                {preview ? (
-                  <div className="live-conversation-grid">
-                    {shownConversations.map((conversation) => (
-                      <ConversationCard key={conversation.key} conversation={conversation} />
-                    ))}
-                  </div>
-                ) : (
-                  <ConversationList
-                    conversations={shownConversations}
-                    hasMore={conversations.payload?.has_more ?? false}
-                    limit={limit}
-                    onLoadMore={() => onLimit(Math.min(100, limit + 20))}
-                  />
-                )}
-              </div>
-            )}
-          </TopicGate>
-        ) : (
-          <TopicGate view={liveUpstreams} label="正在等待上游与代理状态">
-            {(liveUpstreams.payload?.upstreams ?? []).length === 0 ? (
-              <EmptyState title="还没有上游" compact>
-                在 Upstreams 中创建上游后，这里会显示启用状态、代理运行态与最近流量。
-              </EmptyState>
-            ) : (
-              <UpstreamGrid upstreams={upstreams} countsSettled={countsSettled} />
-            )}
-          </TopicGate>
-        )}
-      </>
+      {activeView === "conversations" ? (
+        <TopicGate view={conversations} label="正在等待会话数据">
+          {conversationCount === 0 ? (
+            <EmptyState title="当前没有实时会话" compact>
+              会话来自在途请求与最近 5 分钟完成事件；等待新请求或调整实时记录筛选。
+            </EmptyState>
+          ) : (
+            <div className="space-y-4">
+              {preview ? (
+                <div className="live-conversation-grid">
+                  {shownConversations.map((conversation) => (
+                    <ConversationCard key={conversation.key} conversation={conversation} />
+                  ))}
+                </div>
+              ) : (
+                <ConversationList
+                  conversations={shownConversations}
+                  hasMore={conversations.payload?.has_more ?? false}
+                  limit={limit}
+                  onLoadMore={() => onLimit(Math.min(100, limit + 20))}
+                />
+              )}
+            </div>
+          )}
+        </TopicGate>
+      ) : (
+        <TopicGate view={liveUpstreams} label="正在等待上游与代理状态">
+          {(liveUpstreams.payload?.upstreams ?? []).length === 0 ? (
+            <EmptyState title="还没有上游" compact>
+              在 Upstreams 中创建上游后，这里会显示启用状态、代理运行态与最近流量。
+            </EmptyState>
+          ) : (
+            <UpstreamGrid upstreams={upstreams} countsSettled={countsSettled} />
+          )}
+        </TopicGate>
+      )}
     </LiveSection>
   );
 }

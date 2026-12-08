@@ -845,10 +845,7 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
           lanes: makeLanes(routingDecisions),
         });
         frame("live.upstreams", "live", {
-          upstreams: withAffinityCounts(
-            makeUpstreams(runtime.state, at, preset),
-            empty ? [] : makeConversations(fixture.records, at, runtime.state),
-          ),
+          upstreams: withAffinityCounts(makeUpstreams(runtime.state, at, preset), conversations),
           captured_at: iso(at),
         });
         // A detail page's 5-minute window has to age with the tick: answering

@@ -157,13 +157,13 @@ function ConversationCell({ row }: { row: UpstreamDetailConversation }) {
   // clip; the full value stays in `title` (SPEC.md:335).
   if (path) {
     return (
-      <Link className="live-mono break-all line-clamp-1" to={path} title={key ?? row.key}>
+      <Link className="live-mono block max-w-40 truncate" to={path} title={key ?? row.key}>
         {key}
       </Link>
     );
   }
   return (
-    <span className="live-mono break-all line-clamp-1" title={key ?? row.key}>
+    <span className="live-mono block max-w-40 truncate" title={key ?? row.key}>
       {key ?? row.key}
     </span>
   );
@@ -558,7 +558,15 @@ function UpstreamDetailSections({
       }
     >
       <div className="space-y-3">
-        <TopicGate view={detail} label="正在等待上游明细数据">
+        <TopicGate
+          view={
+            (isModels ? collection.models : collection.conversations).length === 0 &&
+            !detail.unavailable
+              ? { ...detail, loading: true }
+              : detail
+          }
+          label="正在等待上游明细数据"
+        >
           {isModels ? (
             <DataTable
               caption="上游模型"
@@ -568,7 +576,7 @@ function UpstreamDetailSections({
               rowKey={(row) => row.model}
               emptyTitle="该上游最近没有模型活动"
               emptyDescription="成员来自最近 5 分钟工作集亲和快照；绑定到该上游但没有实际调用的模型会显示 0 或 —。"
-              virtualization={{ rowHeight: 112 }}
+              virtualization={{ rowHeight: 81 }}
             />
           ) : (
             <DataTable
@@ -579,7 +587,7 @@ function UpstreamDetailSections({
               rowKey={(row) => row.key}
               emptyTitle="该上游最近没有目标会话"
               emptyDescription="成员来自最近 5 分钟工作集亲和快照；绑定到该上游但没有实际调用的会话会显示 0 或 —。"
-              virtualization={{ rowHeight: 112 }}
+              virtualization={{ rowHeight: 81 }}
             />
           )}
           <div className="flex flex-wrap items-center gap-2">

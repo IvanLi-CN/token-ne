@@ -8,10 +8,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestLiveUpstreamConversationsLatencyIntegration pins the p95 scan types and
-// the nearest-rank rule: `percentile_disc` over int columns returns int4, which
-// pgx cannot scan into *float64, so the columns must be cast to float8. A pair
-// of samples (640, 3837) also fixes p95 = 3837, not the interpolated 3677.15.
+// TestLiveUpstreamConversationsLatencyIntegration pins the nearest-rank rule:
+// a pair of samples (640, 3837) must read p95 = 3837, not the interpolated
+// 3677.15. The columns also carry an explicit `::float8` cast so the aggregate
+// type is pinned rather than inferred from the int column.
 func TestLiveUpstreamConversationsLatencyIntegration(t *testing.T) {
 	s, keyID, modelID, upstream := affinityIntegrationStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

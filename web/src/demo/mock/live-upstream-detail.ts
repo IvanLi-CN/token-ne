@@ -9,6 +9,7 @@ import type {
   UpstreamDetailSection,
 } from "../../features/live/contract";
 import { fixtureId } from "./fixture-kit";
+import type { DemoRecord } from "./live-records";
 import { percentile } from "./usage";
 
 const FIVE_MINUTES = 5 * 60_000;
@@ -38,7 +39,7 @@ function metricBlock(rows: LiveRecord[]): UpstreamDetailLatency {
   const readings = (value: (row: LiveRecord) => number | null | undefined) =>
     rows.map(value).filter((item): item is number => item != null);
   const ttft = readings((row) => row.ttft_ms);
-  const ttfb = readings((row) => row.upstream_ttfb_ms);
+  const ttfb = readings((row) => (row as DemoRecord).upstream_ttfb_ms);
   const duration = readings((row) => row.duration_ms);
   const average = (values: number[]) =>
     values.length === 0
@@ -127,22 +128,25 @@ export function upstreamDetailPage({
 
   const members = membersOf(conversations, records, upstreamId);
   const conversationRows: UpstreamDetailConversation[] = members.map((member) => {
-    const failed = member.landed.filter((record) => record.outcome !== "success").length;
+    // The server's totals only cover the business day that starts at dayStart;
+    // a local-day sample before that boundary must not inflate the row.
+    const landed = member.landed.filter((record) => Date.parse(record.occurred_at) >= dayStart);
+    const failed = landed.filter((record) => record.outcome !== "success").length;
     return {
       key: member.conversation.key,
       downstream_key_id: member.conversation.downstream_key_id ?? null,
       prompt_cache_key: member.conversation.prompt_cache_key ?? null,
       models: member.models,
-      requests: member.landed.length,
-      success_requests: member.landed.length - failed,
+      requests: landed.length,
+      success_requests: landed.length - failed,
       failure_requests: failed,
-      total_tokens: sumOrNull(member.landed.map((record) => record.total_tokens)),
-      cached_input_tokens: sumOrNull(member.landed.map((record) => record.cached_input_tokens)),
-      cost_usd: sumOrNull(member.landed.map((record) => record.cost_usd)),
+      total_tokens: sumOrNull(landed.map((record) => record.total_tokens)) ?? 0,
+      cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)) ?? 0,
+      cost_usd: sumOrNull(landed.map((record) => record.cost_usd)),
       // A row that landed nothing here has no time of its own: the
       // conversation's overall last call may belong to another upstream, and
       // reporting it here would attribute that call to this one (REQ-LIVE-028).
-      last_at: latestAt(member.landed),
+      last_at: latestAt(landed),
     };
   });
 
@@ -154,6 +158,7 @@ export function upstreamDetailPage({
   const landedByModel = new Map<string, LiveRecord[]>();
   for (const record of records) {
     if (record.upstream_id !== upstreamId) continue;
+    if (Date.parse(record.occurred_at) < dayStart) continue;
     const model = modelNameOf(record);
     const landed = landedByModel.get(model);
     if (landed) landed.push(record);
@@ -166,8 +171,8 @@ export function upstreamDetailPage({
       return {
         model,
         requests: landed.length,
-        total_tokens: sumOrNull(landed.map((record) => record.total_tokens)),
-        cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)),
+        total_tokens: sumOrNull(landed.map((record) => record.total_tokens)) ?? 0,
+        cached_input_tokens: sumOrNull(landed.map((record) => record.cached_input_tokens)) ?? 0,
         cost_usd: sumOrNull(landed.map((record) => record.cost_usd)),
         last_at: latestAt(landed),
       };

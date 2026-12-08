@@ -47,7 +47,7 @@ export function routeIdIsValid(value: string | null | undefined): value is strin
 export function normalizePromptCacheKey(value: string | null | undefined): string | null {
   if (value == null) return null;
   const trimmed = value.trim();
-  if (trimmed === "") return null;
+  if (trimmed === "" || trimmed.includes("\u0000")) return null;
   // Runes, not UTF-16 units: the server truncates the same way.
   const truncated = Array.from(trimmed).slice(0, MAX_PROMPT_CACHE_KEY).join("").trim();
   return truncated === "" ? null : truncated;

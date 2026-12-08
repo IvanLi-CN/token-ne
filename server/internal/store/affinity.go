@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/usage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -692,9 +693,10 @@ func (s *Store) AffinityStatesFor(ctx context.Context, keys []AffinityKey) (map[
 		if key.DownstreamKeyID == "" || key.PromptCacheKey == "" {
 			continue
 		}
-		// `unnest($1::uuid[])` rejects the whole array over one malformed id, so a
-		// value the core should never send is skipped rather than poisoning the batch.
-		if _, err := uuid.Parse(key.DownstreamKeyID); err != nil {
+		// `unnest($1::uuid[])` parses with PostgreSQL's uuid grammar, so the guard
+		// matches it: a value the core should never send (non-canonical or urn form)
+		// is skipped rather than poisoning the whole batch.
+		if !usage.CanonicalUUID(key.DownstreamKeyID, false) {
 			continue
 		}
 		if _, seen := out[key]; seen {

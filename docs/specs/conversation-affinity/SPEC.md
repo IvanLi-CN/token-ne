@@ -240,7 +240,7 @@
 ### REQ-AFF-017 — Live 亲和可见性
 
 - 每个 Live conversation 的每个涉及模型 MUST 暴露 **Effective affinity target**：精确桶优先，否则 fallback，否则“待分配”；目标 MUST 解析为当前上游显示名，归档或缺失上游 MUST 显示为不可用；快照不可用时 MUST 暴露为“未知”，MUST NOT 冒充“待分配”或 `0`。
-- 会话卡片 MUST 每个模型一个 chip；chip 可见文本 MUST 显示该模型的有效目标上游名；**Affinity switch** 瞬态例外，显示 `旧目标 → 新目标`（`fault_failover` 为 `绑定失效 → 新目标`），重复允许；顺序 MUST 按模型名升序；`title`/`aria-label` MUST 带模型名；无绑定显示“待分配”；会话有亲和键但没有任何模型亲和信息时 MUST 显示“无亲和信息”，MUST NOT 显示“待分配”（`affinity: null` 与 `[]` 必须区分）。
+- 会话卡片 MUST 每个模型一个 chip；chip 可见文本 MUST 显示该模型的有效目标上游名；**Affinity switch** 瞬态例外，显示 `旧目标 → 新目标`（`fault_failover` 在旧目标可得时为 `旧绑定目标 → 新目标`，不可得时为 `绑定失效 → 新目标`），重复允许；顺序 MUST 按模型名升序；`title`/`aria-label` MUST 带模型名；无绑定显示“待分配”；会话有亲和键但没有任何模型亲和信息时 MUST 显示“无亲和信息”，MUST NOT 显示“待分配”（`affinity: null` 与 `[]` 必须区分）。
 - 元数据区悬浮/聚焦 MUST 显示 tooltip，每模型一行，包含模型、有效目标与 **Affinity switch**；tooltip MUST NOT 使用 chip。
 - **Affinity switch** MUST 只在自动精确桶目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束；`fault_failover` MUST 在旧目标可得时用旧绑定目标作为 `from`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；旧目标不可得（`affinity_previous_upstream_id` 尚未捕获）时 MUST 使用“绑定失效 → new”警示；前端 MAY 最短展示 3 秒；fallback 与 `manual_seed` MUST NOT 显示切换。
 - `fault_failover` 的旧绑定目标 MUST 来自用量事件的前置上游字段或短时切换状态，MUST NOT 从已被覆盖的绑定行反推；该字段尚未落地时按上一条回退为“绑定失效”。
@@ -354,7 +354,7 @@
 
 - Method: 构造多模型会话、重复上游、精确桶/fallback/待分配、归档上游、无 epoch 行会话、temporary/fault failover 与工作集外绑定；检查 chip、tooltip、切换态与上游计数。
 - covers: `REQ-AFF-017`
-- Pass condition: chip 只含上游名且按模型名排序、tooltip 每模型一行、归档上游显示不可用、无 epoch 行显示待分配、切换只在自动 failover 出现且能显示旧目标、fallback/manual_seed 不切换、上游计数按 5 分钟快照去重且允许重叠、长列表虚拟化。
+- Pass condition: chip 可见文本只含上游名（`Affinity switch` 例外：`旧目标 → 新目标`，旧目标不可得时为 `绑定失效 → 新目标`）且按模型名排序、tooltip 每模型一行、归档上游显示不可用、无 epoch 行显示待分配、快照不可用显示未知且 `affinity: []` 显示无亲和信息、切换只在自动 failover 出现、fallback/manual_seed 不切换、上游计数按 5 分钟快照去重且允许重叠、长列表虚拟化。
 
 ## Related ADRs
 

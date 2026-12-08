@@ -1,5 +1,5 @@
 import type { LiveRecord } from "../../features/live/contract";
-import { fixtureId, iso } from "./fixture-kit";
+import { fixtureId, iso, transportFacts, transportOf } from "./fixture-kit";
 import { type DemoAffinityPlan, demoAffinityPlan } from "./live-affinity";
 import type { DemoState } from "./state-types";
 
@@ -42,12 +42,15 @@ const outcomes = [
  * Deterministic demo records. The scoped-history mock reads the same rows, so
  * a conversation's stored history and its live tail carry identical ids.
  */
+/** The demo adds a TTFB the live wire never sends (REQ-RTC-011). */
+export type DemoRecord = LiveRecord & { upstream_ttfb_ms?: number | null };
+
 export function demoLiveRecords(
   state: DemoState,
   now: number,
   count: number,
   startId = 0,
-): LiveRecord[] {
+): DemoRecord[] {
   const models = state.models.length
     ? state.models.map((model) => model.model_id)
     : ["demo-scene-model-1"];
@@ -92,15 +95,11 @@ export function demoLiveRecords(
       (candidate) => candidate.model === (request?.resolved_model ?? model),
     );
     const cycled = AFFINITY_SOURCES[recordId % AFFINITY_SOURCES.length];
-    const claimsBinding =
-      cycled === "exact" || cycled === "manual" || cycled === "temporary_failover";
     // A source that names a binding must have one: usage ingest rejects
     // exact/manual/temporary_failover with `attempt_count > 0` and no target,
     // and the card's own plan reports such a conversation as fresh.
     const affinitySource =
-      plan === null
-        ? null
-        : (FAILOVER_SEED[recordId] ?? (claimsBinding && !binding ? "fresh" : cycled));
+      plan === null ? null : binding ? (FAILOVER_SEED[recordId] ?? cycled) : "fresh";
     // `affinity_upstream_id` is the first attempt's binding target, read from
     // the conversation's own plan — never the terminal upstream. A takeover
     // starts without one (REQ-AFF-014).
@@ -210,6 +209,15 @@ export function demoLiveRecords(
         : outcome === "upstream_error"
           ? "upstream_rate_limited"
           : null,
+      // The live topic sends the same RequestSummary: a record with a request
+      // row copies its transport facts, otherwise the demo computes one.
+      ...(request
+        ? transportOf(request)
+        : transportFacts(
+            succeeded ? 2_048 : 512,
+            succeeded ? 78_000 + ((index * 1_024) % 40_000) : 640,
+            upstream?.request_compression_algorithm ?? null,
+          )),
       status_rewritten_from: request
         ? request.http_status === 200
           ? 429

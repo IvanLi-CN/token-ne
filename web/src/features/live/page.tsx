@@ -28,6 +28,7 @@ import {
 } from "./panels-signals";
 
 type TimelineWindow = "5m" | "15m" | "1h";
+const timelineWindows: readonly TimelineWindow[] = ["5m", "15m", "1h"];
 type ConversationSort = "last_invocation" | "cost" | "tokens" | "created_at";
 type RoutingWindow = "15m" | "1h" | "6h" | "24h";
 type LiveView = "overview" | "conversations" | "records" | "insights" | "operations";
@@ -116,7 +117,7 @@ export default function LivePage() {
     downstream_key: searchParams.get("downstream_key") ?? "",
     source: searchParams.get("source") ?? "",
   };
-  const [timelineWindow, setTimelineWindow] = useState<TimelineWindow>("15m");
+  const timelineWindow = readLiveParam(searchParams, "timeline_window", timelineWindows, "15m");
   const [recordsLimit, setRecordsLimit] = useState<20 | 50 | 100>(50);
   const [conversationLimit, setConversationLimit] = useState(20);
   // The server defaults `to` to now, so a long-lived page keeps receiving new
@@ -161,7 +162,7 @@ export default function LivePage() {
           heatmapMetric={heatmapMetric}
           onHeatmapMetric={(next) => setParam("heatmap", next, "requests")}
           timelineWindow={timelineWindow}
-          onTimelineWindow={setTimelineWindow}
+          onTimelineWindow={(next) => setParam("timeline_window", next, "15m")}
           recordsLimit={recordsLimit}
           onRecordsLimit={setRecordsLimit}
           filters={filters}

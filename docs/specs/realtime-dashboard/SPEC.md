@@ -296,11 +296,11 @@
 
 ### REQ-LIVE-027
 
-- 会话详情 MUST 是可由 URL 直接打开的页面，路径 `/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`；`encodedPromptCacheKey` 是归一化原始值的**双层** URL 编码：React Router 匹配前会解一层并把残留的 `%2F` 还原为 `/`，因此页面再解一层，含字面 `%F` 转义的键才不会被解析成另一个会话。URL 含原始 key 是本方案接受的取舍，因此详情页 MUST 禁止向外发送 Referer（`Referrer-Policy: no-referrer` 或等价策略），访问日志 MUST 脱敏。
+- 会话详情 MUST 是可由 URL 直接打开的页面，路径 `/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`；`encodedPromptCacheKey` 是归一化原始值的**双层** URL 编码：React Router 匹配前会解一层并把残留的 `%2F` 还原为 `/`，因此页面再解一层，含字面 `%F` 转义的键才不会被解析成另一个会话。URL 含原始 key 是本方案接受的取舍，因此详情页 MUST 禁止向外发送 Referer（`Referrer-Policy: no-referrer` 或等价策略），访问日志 MUST 脱敏。归一化键为 `.` 或 `..` 时 WHATWG URL 会折叠该段，页面 MUST 不生成该会话的链接并显示不可深链状态。
 - 详情页 MUST 展示该 **Affinity key** 的 fallback（目标、来源、更新时间）、每个模型精确桶（目标、来源、generation、`last_used_at`）、**Binding epoch**、当前 **Effective affinity target** 与 **Affinity switch**；无 epoch 行或未绑定时 MUST 显示“待分配”，MUST NOT 当作无效链接。
 - 详情页 MUST 提供 scoped 调用记录，时间倒序；首屏 50 条，游标加载更早；排序 MUST 为 `occurred_at DESC, event_id DESC`，游标 MUST 编码两者；历史查询 MUST 直接按 URL 中的 `(downstream_key_id, prompt_cache_key)` 过滤，不经过任何映射。
 - 实时尾部 MUST 由页面订阅 `live.records`、带 `filters.downstream_key` 缩减后用自身 URL 里的 `prompt_cache_key` 本地匹配；100 条上限截断时 MUST 显示“可能不完整”，MUST NOT 声称完整。
-- 详情页 MUST 保留绑定、清除 fallback 与完整 reset 操作，并且 MUST 能在直接打开含编码原始 key 的 URL 时完成；写操作直接使用 `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}` 系列接口。`routing.conversation_affinity` 关闭时 MUST 只读并禁用写操作，与服务端 `403 feature_disabled` 一致。
+- 详情页 MUST 保留绑定、清除 fallback 与完整 reset 操作，并且 MUST 能在直接打开含编码原始 key 的 URL 时完成；写操作直接使用 `/api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}` 系列接口，其中 `encodedPromptCacheKey` 是归一化原始值的**一次** URL 编码（管理 API 路径段只解一层，与页面的双层编码不同）。`routing.conversation_affinity` 关闭时 MUST 只读并禁用写操作，与服务端 `403 feature_disabled` 一致。
 - 详情页头部 MUST 标注该会话是否仍在 **Working set**；离开工作集后 MUST NOT 继续展示实时卡片统计，但 MAY 按本条的记录视图读取历史调用。
 - Inputs: 含编码原始 key 的路由、亲和详情 API、用量记录查询、SSE 终态事件。
 - Outputs: 可深链、可刷新、可后退恢复的会话详情页。
