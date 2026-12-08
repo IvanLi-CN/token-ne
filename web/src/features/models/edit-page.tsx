@@ -242,10 +242,7 @@ export default function SystemModelEditPage() {
                   )}
                   {notice && <p className="text-xs text-[var(--success)]">{notice}</p>}
                 </div>
-                <aside
-                  aria-label="绑定状态"
-                  className="flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-[var(--border)] p-4"
-                >
+                <aside aria-label="绑定状态" className="flex min-w-0 flex-1 flex-col gap-3">
                   <span className="text-sm">绑定状态</span>
                   <dl className="grid gap-3 text-xs sm:grid-cols-3">
                     <div className="flex min-w-0 flex-col gap-1">

@@ -587,9 +587,9 @@ export function PriceTimelineDrawer({
                 受影响模型：{affectedModels.join("、")}（发布时间轴后为它们排队重算）
               </p>
             )}
-            <div className="grid items-start gap-4 lg:grid-cols-[1fr_1.1fr]">
-              <div className="rounded-xl border border-[var(--border)] p-4">
-                <h3 className="mb-2 font-medium">区段</h3>
+            <div className="grid items-start gap-6 lg:grid-cols-[1fr_1.1fr]">
+              <section className="flex min-w-0 flex-col gap-2">
+                <h3 className="font-medium">区段</h3>
                 <div className="flex max-h-72 flex-col gap-2 overflow-auto">
                   {segments.map((seg, index) => {
                     const nextStart =
@@ -631,9 +631,9 @@ export function PriceTimelineDrawer({
                     );
                   })}
                 </div>
-              </div>
-              <div className="rounded-xl border border-[var(--border)] p-4">
-                <h3 className="mb-2 font-medium">选中区段</h3>
+              </section>
+              <section className="flex min-w-0 flex-col gap-2">
+                <h3 className="font-medium">选中区段</h3>
                 {!selectedSegment ? (
                   <p className="muted text-sm">
                     选择一个区段查看价格；历史区段在未开启“允许改写历史”时只读。
@@ -714,7 +714,7 @@ export function PriceTimelineDrawer({
                     <FieldFailure error={lockError} />
                   </div>
                 )}
-              </div>
+              </section>
             </div>
             <div className="flex flex-col gap-3">
               <Field label="发布说明">
