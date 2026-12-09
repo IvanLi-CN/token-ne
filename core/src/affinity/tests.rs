@@ -7,6 +7,7 @@ use crate::proxy::routing::Candidate;
 use crate::telemetry::ControlPlane;
 use axum::http::HeaderMap;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 fn upstream(id: &str) -> Upstream {
     Upstream {
@@ -510,6 +511,7 @@ fn last_resort_binding_stays_above_threshold() {
         "prompt",
         "model",
         Some(&prefs),
+        &|_| false,
     );
     assert_eq!(selection.source, Source::Exact);
     assert_eq!(
@@ -549,6 +551,7 @@ fn last_resort_binding_yields_at_the_threshold() {
         "prompt",
         "model",
         Some(&prefs),
+        &|_| false,
     );
     assert_eq!(selection.source, Source::FaultFailover);
     assert_eq!(selection.target_upstream_id, None);
@@ -586,6 +589,7 @@ fn standard_binding_promotes_primary_within_threshold() {
         "prompt",
         "model",
         Some(&prefs),
+        &|_| false,
     );
     assert_eq!(selection.source, Source::TierPreference);
     assert_eq!(selection.target_upstream_id, None);
@@ -624,6 +628,7 @@ fn standard_binding_stays_above_threshold() {
         "prompt",
         "model",
         Some(&prefs),
+        &|_| false,
     );
     assert_eq!(selection.source, Source::Exact);
     assert_eq!(
@@ -663,6 +668,7 @@ fn missing_observation_keeps_legacy_handover_rules() {
         "prompt",
         "model",
         Some(&prefs),
+        &|_| false,
     );
     assert_eq!(selection.source, Source::FaultFailover);
     assert_eq!(candidates[0].upstream.id, primary.id);
@@ -694,6 +700,7 @@ fn missing_observation_keeps_legacy_handover_rules() {
         "prompt",
         "model",
         Some(&prefs),
+        &|_| false,
     );
     assert_eq!(selection.source, Source::Exact);
     assert_eq!(candidates[0].upstream.id, standard.id);
@@ -729,6 +736,7 @@ fn manual_last_resort_binding_stays_hard() {
         "prompt",
         "model",
         Some(&prefs),
+        &|_| false,
     );
     assert!(selection.hard);
     assert_eq!(selection.source, Source::Manual);
@@ -804,4 +812,249 @@ fn observed_tokens_refresh_without_a_generation_bump() {
             .and_then(|binding| binding.last_input_tokens),
         Some(60_000)
     );
+}
+
+fn automatic_binding(upstream_id: &str, tokens: u64) -> Resolution {
+    Resolution {
+        exact: Some(Binding {
+            upstream_id: upstream_id.to_owned(),
+            generation: 4,
+            source: "automatic".into(),
+            last_input_tokens: Some(tokens),
+        }),
+        ..Resolution::default()
+    }
+}
+
+#[test]
+fn faulted_last_resort_binding_hands_over_above_the_threshold() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = automatic_binding(&last.id, 100_001);
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+        &|id| id == last.id,
+    );
+    assert_eq!(selection.source, Source::FaultFailover);
+    assert_eq!(selection.target_upstream_id, None);
+    assert_eq!(candidates[0].upstream.id, primary.id);
+    assert_eq!(candidates[1].upstream.id, last.id);
+}
+
+#[test]
+fn faulted_standard_binding_is_ordered_after_the_other_candidates() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let standard = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::Standard,
+    );
+    let upstreams = [&primary, &standard];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = automatic_binding(&standard.id, 50_001);
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+        &|id| id == standard.id,
+    );
+    assert_eq!(selection.source, Source::FaultFailover);
+    assert_eq!(selection.target_upstream_id, None);
+    assert_eq!(candidates[0].upstream.id, primary.id);
+    assert_eq!(candidates[1].upstream.id, standard.id);
+}
+
+#[test]
+fn faulted_manual_binding_stays_hard() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: last.id.clone(),
+            generation: 4,
+            source: "manual_seed".into(),
+            last_input_tokens: Some(100_001),
+        }),
+        ..Resolution::default()
+    };
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+        &|id| id == last.id,
+    );
+    assert!(selection.hard);
+    assert_eq!(selection.source, Source::Manual);
+    assert_eq!(
+        selection.target_upstream_id.as_deref(),
+        Some(last.id.as_str())
+    );
+    assert_eq!(candidates[0].upstream.id, last.id);
+}
+
+#[test]
+fn candidate_fault_is_scoped_to_the_upstream_and_expires() {
+    let runtime = runtime();
+    let key = cache_key("a");
+    runtime.store(
+        key.clone(),
+        automatic_binding("00000000-0000-0000-0000-0000000000a1", 10_000),
+        None,
+        0,
+    );
+    assert!(!runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a1"));
+    runtime.mark_fault(&key, "00000000-0000-0000-0000-0000000000a2");
+    assert!(!runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a1"));
+    assert!(runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a2"));
+    runtime.mark_fault(&key, "00000000-0000-0000-0000-0000000000a1");
+    assert!(runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a1"));
+    runtime.clear_fault(&key, "00000000-0000-0000-0000-0000000000a1");
+    assert!(!runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a1"));
+    assert!(runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a2"));
+
+    let mut cache = LruCache::new(10, usize::MAX);
+    cache.insert(
+        key.clone(),
+        automatic_binding("00000000-0000-0000-0000-0000000000a1", 10_000),
+        None,
+    );
+    cache.mark_fault(
+        &key,
+        "00000000-0000-0000-0000-0000000000a1",
+        Duration::from_millis(1),
+    );
+    assert!(cache.faulted(&key, "00000000-0000-0000-0000-0000000000a1"));
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(
+        !cache.faulted(&key, "00000000-0000-0000-0000-0000000000a1"),
+        "the fault window expires"
+    );
+}
+
+#[test]
+fn faulted_primary_is_not_promoted() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let standard = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::Standard,
+    );
+    let upstreams = [&primary, &standard];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = automatic_binding(&standard.id, 50_000);
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+        &|id| id == primary.id,
+    );
+    assert_eq!(selection.source, Source::Exact);
+    assert_eq!(
+        selection.target_upstream_id.as_deref(),
+        Some(standard.id.as_str())
+    );
+    assert_eq!(candidates[0].upstream.id, standard.id);
+    assert_eq!(candidates[1].upstream.id, primary.id);
+}
+
+#[test]
+fn faulted_primary_does_not_trigger_last_resort_handover() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = automatic_binding(&last.id, 100_000);
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+        &|id| id == primary.id,
+    );
+    assert_eq!(selection.source, Source::Exact);
+    assert_eq!(
+        selection.target_upstream_id.as_deref(),
+        Some(last.id.as_str())
+    );
+    assert_eq!(candidates[0].upstream.id, last.id);
+    assert_eq!(candidates[1].upstream.id, primary.id);
+}
+
+#[test]
+fn faulted_candidate_is_ordered_last_in_fresh_assignment() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let standard = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::Standard,
+    );
+    let upstreams = [&primary, &standard];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &Resolution::default(),
+        "downstream",
+        "prompt",
+        "model",
+        None,
+        &|id| id == primary.id,
+    );
+    assert_eq!(selection.source, Source::Fresh);
+    assert_eq!(candidates[0].upstream.id, standard.id);
+    assert_eq!(candidates[1].upstream.id, primary.id);
 }

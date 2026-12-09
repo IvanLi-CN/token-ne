@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 pub(super) struct CacheEntry {
     pub(super) resolution: Resolution,
     expires: Option<Instant>,
+    /// Upstreams that failed an attempt for this conversation. The next request
+    /// orders them last and never promotes them over a healthy candidate.
+    faulted: HashMap<String, Instant>,
     bytes: usize,
     seq: u64,
 }
@@ -77,6 +80,7 @@ impl LruCache {
             CacheEntry {
                 resolution,
                 expires: ttl.map(|ttl| Instant::now() + ttl),
+                faulted: HashMap::new(),
                 bytes,
                 seq,
             },
@@ -125,6 +129,40 @@ impl LruCache {
         self.entries.clear();
         self.order.clear();
         self.bytes = 0;
+    }
+
+    /// Mark a candidate upstream as faulted for this conversation.
+    pub(super) fn mark_fault(&mut self, key: &AffinityKey, upstream_id: &str, ttl: Duration) {
+        let Some(entry) = self.entries.get_mut(key) else {
+            return;
+        };
+        let now = Instant::now();
+        entry.faulted.retain(|_, at| *at > now);
+        entry.faulted.insert(upstream_id.to_owned(), now + ttl);
+    }
+
+    /// Whether a candidate is inside its fault window. Expired marks are
+    /// dropped on read so the candidate returns to the normal ranking path.
+    pub(super) fn faulted(&mut self, key: &AffinityKey, upstream_id: &str) -> bool {
+        let now = Instant::now();
+        let Some(entry) = self.entries.get_mut(key) else {
+            return false;
+        };
+        match entry.faulted.get(upstream_id).copied() {
+            Some(at) if at > now => true,
+            Some(_) => {
+                entry.faulted.remove(upstream_id);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Clear one candidate's fault after that upstream completes successfully.
+    pub(super) fn clear_fault(&mut self, key: &AffinityKey, upstream_id: &str) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.faulted.remove(upstream_id);
+        }
     }
 
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&AffinityKey) -> bool) {

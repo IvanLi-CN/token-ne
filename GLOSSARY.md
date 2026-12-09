@@ -261,7 +261,7 @@ _Avoid_: Context length, prompt size, estimated tokens
 _Avoid_: Context limit, tier limit, upgrade threshold
 
 **Last-resort binding** (兜底绑定):
-自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；否则用于选路。
+自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在未故障的主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；否则用于选路。
 _Avoid_: Fallback binding, conversation fallback, manual fallback
 
 **Effective affinity target** (有效亲和目标):
@@ -297,15 +297,19 @@ _Avoid_: History, sticky list, cache hint
 _Avoid_: Random assignment, fallback, first match
 
 **Fault failover** (故障接管):
-自动 **Conversation-model binding** 的目标不在当前候选集合，或目标为 `last_resort`、存在主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时（观测缺失时按旧行为），本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
+自动 **Conversation-model binding** 的目标不在当前候选集合，或目标为 `last_resort`、存在未故障的主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时（观测缺失时按旧行为），或该目标处于 **Candidate fault** 窗口时，本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
 _Avoid_: Retry, sticky escape
+
+**Candidate fault** (候选故障):
+自动 **Conversation-model binding** 的某个候选上游在本次请求的尝试中发生上游故障后，core 本地按亲和键记录的短窗口事实；客户端错误（`400`/`404`/`409`/`422`）不写入。窗口内该候选被排到其余候选之后，故障的精确桶目标按 **Fault failover** 选路，**Tier preference switch** 不得提升故障候选；该候选完整成功或窗口过期后清除。它不是上游健康评分，不改变候选资格、其他会话或人工硬约束。
+_Avoid_: Upstream health, circuit breaker, cooldown
 
 **Temporary binding failure** (临时绑定失败):
 自动 **Conversation-model binding** 的目标仍在候选集合内，但本次请求失败并切换到其他候选；本次失败本身不立即改写绑定，若切换后的上游完整成功则按 **Failover rebinding** 改写。人工 fallback 或 **Manual seed** 的同类失败按硬约束返回失败，不切换其他候选。
 _Avoid_: Fault failover, rebind, sticky failure
 
 **Tier preference switch** (档位偏好切换):
-自动 **Conversation-model binding** 在 **Observed context tokens** 不超过 **Tier handover threshold** 时主动让位给更高 **Upstream tier** 的行为；`standard → primary` 使用 `tier_preference` 来源，成功后按自动绑定路径改写。
+自动 **Conversation-model binding** 在 **Observed context tokens** 不超过 **Tier handover threshold**、且目标档位候选不在 **Candidate fault** 窗口时主动让位给更高 **Upstream tier** 的行为；`standard → primary` 使用 `tier_preference` 来源，成功后按自动绑定路径改写。
 _Avoid_: Tier upgrade, preference failover, manual promotion
 
 **Failover rebinding** (故障接管换绑):

@@ -760,28 +760,26 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
     let reasoning_effort = body.reasoning_effort();
     let requested_model = body.model().to_owned();
     let affinity_resolution = match (&state.affinity, prompt_cache_key.as_deref()) {
-        (Some(runtime), Some(key))
+        (Some(runtime), Some(prompt_cache_key))
             if affinity_eligible && config.features.conversation_affinity =>
         {
             runtime.set_epoch(config.affinity_manual_epoch);
             runtime.ensure_prewarm();
-            let resolution = tokio::time::timeout_at(
-                deadline,
-                runtime.resolve(
-                    &config.downstream_keys[auth.key_index].id,
-                    key,
-                    &resolution.model.model_id,
-                    &requested_model,
-                ),
-            )
-            .await
-            .unwrap_or_default();
+            let key = crate::affinity::AffinityKey {
+                downstream_key_id: config.downstream_keys[auth.key_index].id.clone(),
+                prompt_cache_key: prompt_cache_key.to_owned(),
+                resolved_model_id: resolution_model.clone(),
+            };
+            let resolution =
+                tokio::time::timeout_at(deadline, runtime.resolve(&key, &requested_model))
+                    .await
+                    .unwrap_or_default();
             if let Some(target) = resolution.manual_target()
                 && state.core.ratelimit.cooling(target, &resolution_model)
             {
                 return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
             }
-            Some((resolution, key.to_owned()))
+            Some((resolution, key))
         }
         _ => None,
     };
@@ -796,18 +794,33 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
     }
     let affinity = affinity_resolution.map(|(resolution, key)| {
-        affinity::rank_with_preferences(
+        let faulted = |upstream_id: &str| {
+            state
+                .affinity
+                .as_ref()
+                .is_some_and(|runtime| runtime.faulted(&key, upstream_id))
+        };
+        let selection = affinity::rank_with_preferences(
             &mut candidates,
             &resolution,
             &config.downstream_keys[auth.key_index].id,
-            &key,
+            &key.prompt_cache_key,
             &resolution_model,
             config.affinity_preferences.as_ref(),
-        )
+            &faulted,
+        );
+        (selection, key)
     });
-    if affinity.as_ref().is_some_and(|selection| selection.blocked) {
+    if affinity
+        .as_ref()
+        .is_some_and(|(selection, _)| selection.blocked)
+    {
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
     }
+    let (affinity, affinity_key) = match affinity {
+        Some((selection, key)) => (Some(selection), Some(key)),
+        None => (None, None),
+    };
     // Registration happens once auth and routing have selected a key and model,
     // so a rejected request never appears as in flight. The guard removes the
     // record on every terminal path.
@@ -840,6 +853,8 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         reasoning_effort,
         prompt_cache_key,
         affinity,
+        affinity_key,
+        affinity_runtime: state.affinity.as_deref(),
         affinity_eligible,
         live,
         image: false,
@@ -1003,6 +1018,8 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         reasoning_effort,
         prompt_cache_key,
         affinity: None,
+        affinity_key: None,
+        affinity_runtime: None,
         affinity_eligible: false,
         live,
         image: true,

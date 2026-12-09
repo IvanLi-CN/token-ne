@@ -253,6 +253,7 @@ core/src/
 4. **模型、Key 权限、候选与亲和**：按公开 `model_id` 查找全局模型；模型不存在或禁用返回 404。模型存在后检查 Key 的 `allowed_models`：空数组拒绝所有模型，`["*"]` 允许全部，其他按 `model_id` 精确匹配；不允许返回 403 `model_not_allowed`。候选来自启用的 `upstream_models` 绑定，要求上游档位可路由（primary/standard/last_resort），绑定代理时还要求对应 `egress_proxies[]` 启用且可用。候选先按兜底分组，再按 Recent upstream、主力/普通档位、Affinity rank、稳定 ID 排序；兜底候选只在没有未试主力/普通候选时进入。未启用会话亲和或请求没有亲和键时保持该顺序；启用亲和、请求带亲和键且端点为 `POST /v1/chat/completions` 或 `POST /v1/responses` 时，有绑定先尝试绑定目标，没有绑定按兜底分组、Recent upstream、主力/普通档位、Affinity rank 做 fresh 分配，自动绑定失败后的剩余候选也按同一顺序尝试；图片、embeddings 与其他端点保持稳定上游顺序。人工 fallback 或 `manual_seed` 精确桶是硬约束，目标不可路由时返回 503；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选。
    - 启用会话亲和且请求带亲和键时，core 先读本地缓存；缓存缺失时调用一次内部 resolve。控制面不可用或超时则按兜底分组、Recent upstream、主力/普通档位、Affinity rank 做 fresh 分配继续，不阻塞请求。完整终态成功后异步 observe，不改变响应路径。请求流程图省略这两条控制面流量路径。
    - 自动绑定失败后，401/403/1xx/3xx 原地重试一次再换渠道；5xx/connect 在预算最后一次之前保持原地重试；完整成功后按 **Failover rebinding** 改写绑定；文本预算 3，存在兜底候选时 4。`429` 按 `(upstream, model)` 进入 core 本地冷却，冷却候选不参与选路。
+   - 候选上游在本次请求的尝试中失败后，core 本地按亲和键记录 30 秒 **Candidate fault**；窗口内该候选被排到其余候选之后，档位偏好不提升故障候选；故障的是绑定目标时按故障接管选路。该候选完整成功或窗口过期后清除；标记不改变候选资格，也不是上游健康评分。
 5. **改写与转换**：发往上游的模型 ID = 绑定的 `upstream_model_id`（唯一的命名转换层）；未声明 `wire_protocol` 时替换 `model`、更新 `Content-Length` 并保留其他字段；声明固定线协议时按该协议选择路径并转换请求体，无法表达的字段返回 400 `conversion_unsupported`。流式 Chat 上游默认注入 `include_usage`，客户端已设置同一字段或数据面开关 `stream_usage_injection` 为 `false` 时跳过。
 6. **尝试**：构造上游 URL、认证头、透传头；未绑定代理时直连，绑定代理时使用该出站代理的 SOCKS5h 客户端经 Xray 发送。绑定代理时 `connect_timeout_ms` 覆盖 SOCKS5 握手和经隧道完成的上游 TLS 握手；等待响应头；分类状态。
 7. **提交闸门**：
