@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router";
 import { PageTitle } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import { LiveProvider } from "./context";
 import type { LiveTopicSpec } from "./contract";
 import { type ActivityMetric, type HeatmapMetric, HOUR } from "./derive";
@@ -108,6 +109,7 @@ export default function LivePage() {
     conversationSorts,
     "last_invocation",
   );
+  const terminalOnly = searchParams.get("terminal_only") === "1";
   // The records filter names stay the ones the topic contract already uses.
   const filters: RecordsFilterState = {
     model: searchParams.get("model") ?? "",
@@ -165,6 +167,8 @@ export default function LivePage() {
           onTimelineWindow={(next) => setParam("timeline_window", next, "15m")}
           recordsLimit={recordsLimit}
           onRecordsLimit={setRecordsLimit}
+          terminalOnly={terminalOnly}
+          onTerminalOnly={(next) => setParam("terminal_only", next ? "1" : "", "")}
           filters={filters}
           onFilters={(next) => updateParams({ ...next })}
           conversationSort={conversationSort}
@@ -194,6 +198,8 @@ function LiveBody({
   onTimelineWindow,
   recordsLimit,
   onRecordsLimit,
+  terminalOnly,
+  onTerminalOnly,
   filters,
   onFilters,
   conversationSort,
@@ -217,6 +223,8 @@ function LiveBody({
   onTimelineWindow: (next: TimelineWindow) => void;
   recordsLimit: 20 | 50 | 100;
   onRecordsLimit: (next: 20 | 50 | 100) => void;
+  terminalOnly: boolean;
+  onTerminalOnly: (next: boolean) => void;
   filters: RecordsFilterState;
   onFilters: (next: RecordsFilterState) => void;
   conversationSort: ConversationSort;
@@ -232,19 +240,19 @@ function LiveBody({
     <div className="live-page">
       <div className="live-view-tabs" role="tablist" aria-label="实时视图">
         {liveViews.map((item) => (
-          <button
-            key={item.id}
-            id={`live-tab-${item.id}`}
-            type="button"
-            role="tab"
-            aria-selected={view === item.id}
-            aria-controls={`live-view-${item.id}`}
-            className="live-view-tab"
-            onClick={() => onView(item.id)}
-            title={item.summary}
-          >
-            {item.label}
-          </button>
+          <Tooltip key={item.id} content={item.summary} side="bottom">
+            <button
+              id={`live-tab-${item.id}`}
+              type="button"
+              role="tab"
+              aria-selected={view === item.id}
+              aria-controls={`live-view-${item.id}`}
+              className="live-view-tab"
+              onClick={() => onView(item.id)}
+            >
+              {item.label}
+            </button>
+          </Tooltip>
         ))}
       </div>
       <div
@@ -289,6 +297,8 @@ function LiveBody({
           <RecordsSection
             limit={recordsLimit}
             onLimit={onRecordsLimit}
+            terminalOnly={terminalOnly}
+            onTerminalOnly={onTerminalOnly}
             filters={filters}
             onFilters={onFilters}
           />

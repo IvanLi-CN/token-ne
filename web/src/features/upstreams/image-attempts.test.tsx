@@ -45,6 +45,8 @@ const defaults: DataPlaneSettings = {
   stream_usage_injection: true,
   default_request_compression_algorithm: "deflate",
   default_request_compression_level: "best",
+  affinity_last_resort_max_context_tokens: 100_000,
+  affinity_standard_max_context_tokens: 50_000,
 };
 
 function response(body: unknown, status = 200) {
@@ -198,13 +200,33 @@ describe("upstream image attempt budget", () => {
       return base()(url, init);
     });
     mount("/upstreams");
-    fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
-    fireEvent.click(await screen.findByRole("button", { name: "确认" }));
+    fireEvent.click(await screen.findByRole("button", { name: "切换 Primary 的档位" }));
+    const group = await screen.findByRole("group", { name: "Primary 的档位" });
+    fireEvent.click(within(group).getByRole("button", { name: "关闭" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认关闭" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body && "image_max_attempts" in body).toBe(true);
     expect(body?.image_max_attempts).toBe(4);
     expect(body?.enabled).toBe(false);
     expect(body?.tier).toBe("disabled");
+  });
+
+  it("changes the tier through the popover segmented control", async () => {
+    let body: Record<string, unknown> | undefined;
+    mock((url, init) => {
+      if (url === "/api/upstreams/upstream-1" && init.method === "PUT") {
+        body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return response({ ...upstream, ...body });
+      }
+      return base()(url, init);
+    });
+    mount("/upstreams");
+    fireEvent.click(await screen.findByRole("button", { name: "切换 Primary 的档位" }));
+    const group = await screen.findByRole("group", { name: "Primary 的档位" });
+    fireEvent.click(within(group).getByRole("button", { name: "兜底" }));
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body?.tier).toBe("last_resort");
+    expect(body?.enabled).toBe(true);
   });
 });
 

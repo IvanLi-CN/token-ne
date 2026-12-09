@@ -114,6 +114,7 @@ type configBody struct {
 	IssuedAt                time.Time        `json:"issued_at"`
 	Features                map[string]bool  `json:"features"`
 	AffinityManualEpoch     int64            `json:"affinity_manual_epoch,omitempty"`
+	AffinityPreferences     json.RawMessage  `json:"affinity_preferences,omitempty"`
 	RequestCompressionLevel string           `json:"request_compression_level,omitempty"`
 	Keys                    json.RawMessage  `json:"downstream_keys"`
 	Models                  json.RawMessage  `json:"models"`

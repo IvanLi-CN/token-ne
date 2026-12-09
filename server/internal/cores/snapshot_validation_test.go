@@ -333,3 +333,32 @@ func TestValidateSnapshotTiers(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateSnapshotAffinityPreferences(t *testing.T) {
+	body := func(prefs string) []byte {
+		return []byte(`{"features":{"conversation_affinity":true},"affinity_preferences":` + prefs + `,"models":[],"upstreams":[],"model_routes":[],"upstream_policies":[]}`)
+	}
+	if err := ValidateSnapshot(body(`{"last_resort_max_context_tokens":100000,"standard_max_context_tokens":50000}`)); err != nil {
+		t.Fatalf("valid preferences rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		prefs string
+		path  string
+	}{
+		{`{"last_resort_max_context_tokens":100000}`, "affinity_preferences"},
+		{`{"last_resort_max_context_tokens":9999,"standard_max_context_tokens":50000}`, "affinity_preferences.last_resort_max_context_tokens"},
+		{`{"last_resort_max_context_tokens":100000,"standard_max_context_tokens":10000001}`, "affinity_preferences.standard_max_context_tokens"},
+	} {
+		err := ValidateSnapshot(body(tc.prefs))
+		var rejection *SnapshotValidationError
+		if !errors.As(err, &rejection) || rejection.Details[0].Path != tc.path {
+			t.Fatalf("preferences %s: err=%v", tc.prefs, err)
+		}
+	}
+	missingFeature := []byte(`{"features":{},"affinity_preferences":{"last_resort_max_context_tokens":100000,"standard_max_context_tokens":50000},"models":[],"upstreams":[],"model_routes":[],"upstream_policies":[]}`)
+	err := ValidateSnapshot(missingFeature)
+	var rejection *SnapshotValidationError
+	if !errors.As(err, &rejection) || rejection.Details[0].Path != "affinity_preferences" {
+		t.Fatalf("missing feature: err=%v", err)
+	}
+}

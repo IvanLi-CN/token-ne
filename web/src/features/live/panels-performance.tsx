@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Copy, MoreVertical, Network } from "lucide-r
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
+import { PanelPopover } from "../../components/panel-popover";
 import { Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Select } from "../../components/select";
 import { Tooltip } from "../../components/tooltip";
@@ -195,11 +196,13 @@ function Sparkline({ points }: { points: Array<{ bucket: string; requests: numbe
         <span className="muted text-xs">无活动</span>
       ) : (
         points.map((point) => (
-          <span
+          <Tooltip
             key={point.bucket}
-            title={`${displayTime(point.bucket)} · ${point.requests} 次`}
-            style={{ height: `${Math.max(6, (point.requests / max) * 100)}%` }}
-          />
+            content={`${displayTime(point.bucket)} · ${point.requests} 次`}
+            delayDuration={0}
+          >
+            <span style={{ height: `${Math.max(6, (point.requests / max) * 100)}%` }} />
+          </Tooltip>
         ))
       )}
     </div>
@@ -284,7 +287,7 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
           the detail page like the rest of the card (REQ-LIVE-010). */}
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="live-mono truncate" title={conversation.key}>
+          <h3 className="live-mono truncate">
             {conversation.prompt_cache_key ?? conversation.key}
           </h3>
           <div className="relative z-10">
@@ -296,19 +299,20 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
             {conversation.failure_requests > 0 ? "含失败" : "全部成功"}
           </StatusBadge>
           <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
-            <Popover.Trigger asChild>
-              <Button
-                ref={moreRef}
-                variant="secondary"
-                ghost
-                icon
-                className="button-compact"
-                aria-label="更多会话操作"
-                title="更多会话操作"
-              >
-                <MoreVertical size={14} aria-hidden="true" />
-              </Button>
-            </Popover.Trigger>
+            <Tooltip content="更多会话操作" side="bottom">
+              <Popover.Trigger asChild>
+                <Button
+                  ref={moreRef}
+                  variant="secondary"
+                  ghost
+                  icon
+                  className="button-compact"
+                  aria-label="更多会话操作"
+                >
+                  <MoreVertical size={14} aria-hidden="true" />
+                </Button>
+              </Popover.Trigger>
+            </Tooltip>
             <Popover.Portal>
               <Popover.Content
                 className="conversation-actions-content"
@@ -364,7 +368,7 @@ export function ConversationCard({ conversation }: { conversation: LiveConversat
           <dd className="relative z-10">
             <Tooltip content={<TokenBreakdown conversation={conversation} />}>
               <span>
-                <AdaptiveValue value={conversation.total_tokens} />
+                <AdaptiveValue value={conversation.total_tokens} tooltip={false} />
               </span>
             </Tooltip>
           </dd>
@@ -707,15 +711,16 @@ function UpstreamGrid({
                         {upstream.affinity_conversations == null || !countsSettled ? (
                           "未知"
                         ) : (
-                          <Tooltip
+                          <PanelPopover
+                            label="各模型的有效目标"
                             content={
-                              <div className="affinity-tooltip">
-                                <p className="affinity-tooltip-title">各模型的有效目标</p>
-                                <dl className="affinity-tooltip-rows">
+                              <div className="affinity-panel">
+                                <p className="affinity-panel-title">各模型的有效目标</p>
+                                <dl className="affinity-panel-rows">
                                   {(upstream.affinity_targets ?? []).map((row) => (
                                     <div
                                       key={`${row.model}|${row.effective_upstream_id ?? ""}`}
-                                      className="affinity-tooltip-row"
+                                      className="affinity-panel-row"
                                     >
                                       <dt className="live-mono">{row.model}</dt>
                                       <dd>
@@ -755,7 +760,7 @@ function UpstreamGrid({
                                 </span>
                               )}
                             </button>
-                          </Tooltip>
+                          </PanelPopover>
                         )}
                       </dd>
                     </div>

@@ -338,11 +338,30 @@ tr[aria-grabbed="true"] {
   color: var(--tooltip-fg);
   font-size: 12px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
   box-shadow: 0 8px 24px color-mix(in srgb, #0b152a 35%, transparent);
 }
 .tooltip-arrow {
   fill: var(--tooltip-bg);
   stroke: var(--tooltip-border);
+  stroke-width: 1;
+}
+.panel-popover {
+  z-index: 120;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 32px color-mix(in srgb, #0b152a 18%, transparent);
+}
+.panel-popover-arrow {
+  fill: var(--surface-raised);
+  stroke: var(--border);
   stroke-width: 1;
 }
 kbd {

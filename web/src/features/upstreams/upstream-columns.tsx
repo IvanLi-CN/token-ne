@@ -1,8 +1,12 @@
+import * as Popover from "@radix-ui/react-popover";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { useRef, useState } from "react";
 import type { NavigateFunction } from "react-router";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import type { Column } from "../../components/data-table";
 import { Button, StatusBadge } from "../../components/primitives";
+import { SegmentedControl } from "../../components/segmented";
 import { Tooltip } from "../../components/tooltip";
 import {
   compressionAlgorithmText,
@@ -11,7 +15,7 @@ import {
 } from "../../lib/compression";
 import { formatTime } from "../../lib/format";
 import type { DataPlaneSettings } from "../cores/api";
-import { ActionGroup, DangerAction, FormError } from "../models/management";
+import { ActionGroup, DangerAction, errorMessage, FormError } from "../models/management";
 import {
   type EgressProxy,
   type TestResult,
@@ -21,10 +25,11 @@ import {
   upstreamsApi,
 } from "./api";
 import { upstreamEgressLabel } from "./egress";
+import { tierLabels, tierOptions, tierTones, upstreamTier } from "./tier";
 import { timeouts } from "./upstream-editor";
 
 function editable(upstream: Upstream): UpstreamUpdate {
-  const tier = upstream.tier ?? (upstream.enabled ? "standard" : "disabled");
+  const tier = upstreamTier(upstream);
   return {
     name: upstream.name,
     kind: upstream.kind,
@@ -44,22 +49,6 @@ function editable(upstream: Upstream): UpstreamUpdate {
     ),
   };
 }
-
-const tierLabels: Record<UpstreamTier, string> = {
-  primary: "主力",
-  standard: "普通",
-  last_resort: "兜底",
-  blocked: "禁入",
-  disabled: "关闭",
-};
-
-const tierTones: Record<UpstreamTier, "success" | "warning" | "error" | "neutral"> = {
-  primary: "success",
-  standard: "neutral",
-  last_resort: "warning",
-  blocked: "warning",
-  disabled: "error",
-};
 
 export function upstreamSource(upstream: Upstream): {
   label: string;
@@ -121,6 +110,113 @@ function TestAction({ upstream }: { upstream: Upstream }) {
       )}
       <FormError error={error} />
     </div>
+  );
+}
+
+function TierAction({ upstream, refresh }: { upstream: Upstream; refresh: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const [confirming, setConfirming] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const current = upstreamTier(upstream);
+  async function apply(tier: UpstreamTier): Promise<boolean> {
+    if (pending) return false;
+    setPending(true);
+    setError(undefined);
+    try {
+      const latest = await upstreamsApi.get(upstream.id);
+      await upstreamsApi.update(upstream.id, {
+        ...editable(latest),
+        enabled: tier !== "disabled",
+        tier,
+      });
+      await refresh();
+      setOpen(false);
+      return true;
+    } catch (next) {
+      setError(next);
+      return false;
+    } finally {
+      setPending(false);
+    }
+  }
+  function choose(tier: UpstreamTier) {
+    if (tier === current) return;
+    if (tier === "disabled") {
+      setError(undefined);
+      setOpen(false);
+      setConfirming(true);
+      return;
+    }
+    void apply(tier);
+  }
+  return (
+    <>
+      <Popover.Root
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setError(undefined);
+        }}
+      >
+        <Popover.Trigger asChild>
+          <Button
+            ref={triggerRef}
+            variant="secondary"
+            disabled={pending}
+            aria-label={`切换 ${upstream.name} 的档位`}
+          >
+            档位 <ChevronDown size={14} aria-hidden="true" />
+          </Button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            align="end"
+            sideOffset={6}
+            aria-label={`${upstream.name} 的档位`}
+            className="z-50 w-80 rounded-md border border-[var(--border)] bg-[var(--surface-raised)] p-3 text-sm shadow-lg"
+          >
+            <p className="mb-2 font-medium">上游档位</p>
+            <SegmentedControl
+              label={`${upstream.name} 的档位`}
+              value={current}
+              options={tierOptions}
+              disabled={pending}
+              onChange={(next) => choose(next as UpstreamTier)}
+            />
+            <p className="muted mt-2 text-xs">
+              主力优先，普通次之，兜底只在主力/普通不可用时进入；禁入保留目录同步但不参与路由；关闭停止批量目录同步。
+            </p>
+            {pending && <p className="muted mt-2 text-xs">保存中…</p>}
+            <FormError error={error} />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      <ConfirmDialog
+        open={confirming}
+        restoreFocusTo={triggerRef}
+        onOpenChange={(next) => {
+          setConfirming(next);
+          if (!next) setError(undefined);
+        }}
+        title={`关闭 ${upstream.name}？`}
+        description={`关闭后停止批量目录同步。${
+          upstream.egress_proxy_id
+            ? "出站代理绑定保留；代理不可用时该上游没有候选，不会回退直连。"
+            : ""
+        }`}
+        confirmLabel="确认关闭"
+        pending={pending}
+        error={errorMessage(error)}
+        onConfirm={() => {
+          if (pending) return;
+          void apply("disabled").then((ok) => {
+            if (ok) setConfirming(false);
+          });
+        }}
+      />
+    </>
   );
 }
 
@@ -191,12 +287,10 @@ export function upstreamColumns({
       key: "enabled",
       header: "状态",
       cell: (upstream) => {
-        const tier = upstream.tier ?? (upstream.enabled ? "standard" : "disabled");
+        const tier = upstreamTier(upstream);
         return (
           <div>
-            <StatusBadge tone={tierTones[tier as UpstreamTier] ?? "neutral"}>
-              {tierLabels[tier as UpstreamTier] ?? tier}
-            </StatusBadge>
+            <StatusBadge tone={tierTones[tier]}>{tierLabels[tier]}</StatusBadge>
             <p className="muted text-xs">更新于 {formatTime(upstream.updated_at)}</p>
           </div>
         );
@@ -260,29 +354,7 @@ export function upstreamColumns({
           <Button variant="secondary" onClick={() => onCatalog(upstream)}>
             目录与策略
           </Button>
-          <DangerAction
-            label={upstream.tier === "disabled" ? "恢复为普通" : "关闭"}
-            title={`${upstream.tier === "disabled" ? "恢复" : "关闭"} ${upstream.name}？`}
-            description={`${
-              upstream.tier === "disabled"
-                ? "恢复后重新参与批量目录同步。"
-                : "关闭后停止批量目录同步。"
-            }${
-              upstream.egress_proxy_id
-                ? "出站代理绑定保留；代理不可用时该上游没有候选，不会回退直连。"
-                : ""
-            }`}
-            action={async () => {
-              const current = await upstreamsApi.get(upstream.id);
-              const tier = current.tier ?? (current.enabled ? "standard" : "disabled");
-              await upstreamsApi.update(upstream.id, {
-                ...editable(current),
-                enabled: tier === "disabled",
-                tier: tier === "disabled" ? "standard" : "disabled",
-              });
-              await refresh();
-            }}
-          />
+          <TierAction upstream={upstream} refresh={refresh} />
           <DangerAction
             label="归档"
             title={`归档 ${upstream.name}？`}

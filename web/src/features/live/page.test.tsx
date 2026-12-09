@@ -436,6 +436,23 @@ describe("live page", () => {
     expect(screen.getAllByText("实时").length).toBeGreaterThan(0);
   });
 
+  it("shows one delegated tooltip for heatmap cells without native titles", async () => {
+    const transport = mockTransport(basePayloads());
+    const { container } = renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    await screen.findByRole("heading", { name: "热图" });
+    const cell = container.querySelector<HTMLElement>(".heatmap-grid td[data-tip]");
+    expect(cell).not.toBeNull();
+    expect(container.querySelectorAll(".heatmap-grid td[title]").length).toBe(0);
+    if (!cell) throw new Error("heatmap cell is missing its tooltip label");
+
+    fireEvent.pointerOver(cell, { pointerType: "mouse" });
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip.textContent).toBe(cell.dataset.tip);
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+  });
+
   it("freezes the list on pause, counts new records and keeps them after resume", async () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
@@ -454,6 +471,50 @@ describe("live page", () => {
     fireEvent.click(screen.getByRole("button", { name: "继续" }));
     expect(await screen.findByRole("button", { name: "查看实时记录 demo-event-2" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "查看实时记录 demo-event-3" })).toBeTruthy();
+  });
+
+  it("shows in-flight rows by default and persists terminal-only in the URL", async () => {
+    const transport = mockTransport(basePayloads());
+    const { router } = renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+
+    expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
+    expect(screen.queryByText(/新增 \d+ 条实时请求/)).toBeNull();
+    expect(screen.getByRole("button", { name: "仅终态" }).getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "仅终态" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "仅终态" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      ),
+    );
+    expect(router.state.location.search).toContain("terminal_only=1");
+    expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
+    expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "仅终态" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "仅终态" }).getAttribute("aria-pressed")).toBe(
+        "false",
+      ),
+    );
+    expect(router.state.location.search).not.toContain("terminal_only=1");
+    expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
+    expect(screen.queryByText(/新增 \d+ 条实时请求/)).toBeNull();
+  });
+
+  it("restores terminal-only from the URL on first render", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport, "/live?view=records&terminal_only=1");
+
+    expect(
+      (await screen.findByRole("button", { name: "仅终态" })).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
+    expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
   });
 
   it("resubscribes with record filters", async () => {
@@ -777,7 +838,8 @@ describe("live page", () => {
     // the model list belongs on its main information line.
     const chips = await screen.findByRole("button", { name: "各模型的有效亲和目标" });
     expect(chips.querySelector(".upstream-chip-label")?.textContent).toBe("演示上游");
-    expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBe("atlas-1 · 演示上游");
+    expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBeNull();
+    expect(chips.querySelector(".affinity-chip .sr-only")?.textContent).toBe("atlas-1 · 演示上游");
     expect(screen.queryByText(/下游 Key demo-key-1/)).toBeNull();
     // 亲和 is a page, not a dialog: the panel lives on the addressable detail
     // page, so a refresh or a shared link restores the same view (REQ-LIVE-029).

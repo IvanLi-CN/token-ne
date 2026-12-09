@@ -186,7 +186,7 @@ export interface ConversationAffinitySwitch {
   from_upstream_name?: string | null;
   to_upstream_id?: string | null;
   to_upstream_name?: string | null;
-  reason: "temporary_failover" | "fault_failover";
+  reason: "temporary_failover" | "fault_failover" | "tier_preference";
 }
 
 /** One model's effective affinity target inside a live conversation. */
@@ -251,6 +251,7 @@ export interface RoutingDecision {
     | "manual"
     | "fault_failover"
     | "temporary_failover"
+    | "tier_preference"
     | "disabled"
     | null;
   affinity_epoch?: number | null;

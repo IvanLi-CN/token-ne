@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router";
 import { CloseButton, ErrorState, Spinner, StatusBadge } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import {
   compressionAlgorithmText,
   compressionLevelText,
@@ -169,7 +170,7 @@ function costSlices(row: RequestDetail): Slice[] {
  * A proportional bar plus its legend. The bar carries the comparison the reader
  * came for; the legend keeps the exact figure and its share, so no precision is
  * traded for the picture. Segments below 0.4% keep a visible sliver instead of
- * vanishing, and the smallest one is listed in the title.
+ * vanishing, and the smallest one is listed in the segment tooltip.
  */
 function Proportion({
   slices,
@@ -189,14 +190,18 @@ function Proportion({
         {slices.map((slice) => {
           const share = slice.tokens / total;
           return (
-            <span
+            <Tooltip
               key={slice.key}
-              title={`${slice.label} ${(share * 100).toFixed(1)}%`}
-              style={{
-                flexGrow: Math.max(share, 0.004),
-                background: `var(${slice.hue})`,
-              }}
-            />
+              content={`${slice.label} ${(share * 100).toFixed(1)}%`}
+              delayDuration={0}
+            >
+              <span
+                style={{
+                  flexGrow: Math.max(share, 0.004),
+                  background: `var(${slice.hue})`,
+                }}
+              />
+            </Tooltip>
           );
         })}
       </div>
@@ -423,22 +428,28 @@ function TimePhases({ row }: { row: RequestDetail }) {
         role="img"
         aria-label={`总耗时 ${displayMs(total)}：等待首字节 ${displayMs(upstreamTtfb)}，上游生成 ${displayMs(Math.max(0, upstreamTotal - upstreamTtfb))}`}
       >
-        <span
-          className="request-detail-phases-seg is-wait"
-          style={{ flex: `0 0 ${pct(upstreamTtfb)}` }}
-          title={`等待首字节 ${displayMs(upstreamTtfb)}`}
-        />
-        <span
-          className="request-detail-phases-seg is-stream"
-          style={{ flex: `0 0 ${pct(Math.max(0, upstreamTotal - upstreamTtfb))}` }}
-          title={`上游生成 ${displayMs(Math.max(0, upstreamTotal - upstreamTtfb))}`}
-        />
-        {tail > 0 ? (
+        <Tooltip content={`等待首字节 ${displayMs(upstreamTtfb)}`} delayDuration={0}>
           <span
-            className="request-detail-phases-seg is-tail"
-            style={{ flex: `0 0 ${pct(tail)}` }}
-            title={`回传与收尾 ${displayMs(tail)}`}
+            className="request-detail-phases-seg is-wait"
+            style={{ flex: `0 0 ${pct(upstreamTtfb)}` }}
           />
+        </Tooltip>
+        <Tooltip
+          content={`上游生成 ${displayMs(Math.max(0, upstreamTotal - upstreamTtfb))}`}
+          delayDuration={0}
+        >
+          <span
+            className="request-detail-phases-seg is-stream"
+            style={{ flex: `0 0 ${pct(Math.max(0, upstreamTotal - upstreamTtfb))}` }}
+          />
+        </Tooltip>
+        {tail > 0 ? (
+          <Tooltip content={`回传与收尾 ${displayMs(tail)}`} delayDuration={0}>
+            <span
+              className="request-detail-phases-seg is-tail"
+              style={{ flex: `0 0 ${pct(tail)}` }}
+            />
+          </Tooltip>
         ) : null}
       </div>
       <ul className="request-detail-phases-legend">

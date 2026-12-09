@@ -21,6 +21,7 @@ import type {
   WireProtocol,
 } from "./api";
 import { egressAvailable, egressUnavailableReason } from "./egress";
+import { tierOptions } from "./tier";
 
 const compressionAlgorithmChoices: Record<(typeof requestCompressionAlgorithms)[number], string> = {
   follow: "跟随",
@@ -35,14 +36,6 @@ export const timeouts = [
   ["first_byte_timeout_ms", "首字节超时（ms）", 3600000, 90000],
   ["idle_timeout_ms", "空闲超时（ms）", 3600000, 300000],
 ] as const;
-
-const tierOptions: { value: UpstreamTier; label: string }[] = [
-  { value: "primary", label: "主力" },
-  { value: "standard", label: "普通" },
-  { value: "last_resort", label: "兜底" },
-  { value: "blocked", label: "禁入" },
-  { value: "disabled", label: "关闭" },
-];
 
 /** 预设将写入的字段，用于选择器下方的摘要。 */
 export function presetFieldSummary(preset: ProviderPreset): string[] {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
@@ -12,9 +13,11 @@ import (
 )
 
 const (
-	streamUsageInjectionKey        = "stream_usage_injection"
-	requestCompressionAlgorithmKey = "default_request_compression_algorithm"
-	requestCompressionLevelKey     = "default_request_compression_level"
+	streamUsageInjectionKey               = "stream_usage_injection"
+	requestCompressionAlgorithmKey        = "default_request_compression_algorithm"
+	requestCompressionLevelKey            = "default_request_compression_level"
+	affinityLastResortMaxContextTokensKey = "affinity_last_resort_max_context_tokens"
+	affinityStandardMaxContextTokensKey   = "affinity_standard_max_context_tokens"
 )
 
 // BusinessTimezone returns the stored business timezone override and whether
@@ -140,6 +143,29 @@ func ValidRequestCompressionLevel(v string) bool {
 	return false
 }
 
+// AffinityPreferences is the global automatic tier-handover policy. Both
+// thresholds are observed context token counts, not the current request size.
+type AffinityPreferences struct {
+	LastResortMaxContextTokens int64 `json:"last_resort_max_context_tokens"`
+	StandardMaxContextTokens   int64 `json:"standard_max_context_tokens"`
+}
+
+const (
+	MinAffinityContextTokens = 10_000
+	MaxAffinityContextTokens = 10_000_000
+)
+
+func DefaultAffinityPreferences() AffinityPreferences {
+	return AffinityPreferences{
+		LastResortMaxContextTokens: 100_000,
+		StandardMaxContextTokens:   50_000,
+	}
+}
+
+func ValidAffinityContextTokens(v int64) bool {
+	return v >= MinAffinityContextTokens && v <= MaxAffinityContextTokens
+}
+
 type settingsQueryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
@@ -188,6 +214,43 @@ func RequestCompressionDefaultsInTx(ctx context.Context, tx pgx.Tx) (RequestComp
 	return requestCompressionDefaults(ctx, tx)
 }
 
+// affinityPreferences reads both thresholds from one query handle. Absent rows
+// keep the product defaults, so a deployment that never changed them publishes
+// the 100k/50k policy.
+func affinityPreferences(ctx context.Context, q settingsQueryer) (AffinityPreferences, error) {
+	out := DefaultAffinityPreferences()
+	rows, err := q.Query(ctx, `select key, value #>> '{}' from system_state where key = any($1::text[])`, []string{affinityLastResortMaxContextTokensKey, affinityStandardMaxContextTokensKey})
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, value string
+		if err = rows.Scan(&key, &value); err != nil {
+			return out, err
+		}
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || !ValidAffinityContextTokens(n) {
+			return out, fmt.Errorf("invalid stored %s %q", key, value)
+		}
+		switch key {
+		case affinityLastResortMaxContextTokensKey:
+			out.LastResortMaxContextTokens = n
+		case affinityStandardMaxContextTokensKey:
+			out.StandardMaxContextTokens = n
+		}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AffinityPreferences(ctx context.Context) (AffinityPreferences, error) {
+	return affinityPreferences(ctx, s.Pool)
+}
+
+func AffinityPreferencesInTx(ctx context.Context, tx pgx.Tx) (AffinityPreferences, error) {
+	return affinityPreferences(ctx, tx)
+}
+
 // SetRequestCompressionDefaults persists both global rows and the audit in one
 // transaction.
 func (s *Store) SetRequestCompressionDefaults(ctx context.Context, d RequestCompressionDefaults, a Audit) error {
@@ -204,15 +267,22 @@ func (s *Store) SetRequestCompressionDefaults(ctx context.Context, d RequestComp
 	})
 }
 
-// SetDataPlaneSettings persists the stream switch and any supplied compression
-// defaults in one transaction. Nil compression fields keep their stored value,
-// so concurrent partial updates cannot overwrite each other from a stale read.
-func (s *Store) SetDataPlaneSettings(ctx context.Context, enabled bool, algorithm, level *string, a Audit) error {
+// SetDataPlaneSettings persists the stream switch, any supplied compression
+// defaults, and any supplied affinity thresholds in one transaction. Nil
+// fields keep their stored value, so concurrent partial updates cannot
+// overwrite each other from a stale read.
+func (s *Store) SetDataPlaneSettings(ctx context.Context, enabled bool, algorithm, level *string, affinityLastResort, affinityStandard *int64, a Audit) error {
 	if algorithm != nil && !ValidRequestCompressionAlgorithm(*algorithm) {
 		return &FieldError{Path: "default_request_compression_algorithm", Reason: "must be follow, identity, gzip, deflate or zstd", Kind: ErrReference}
 	}
 	if level != nil && !ValidRequestCompressionLevel(*level) {
 		return &FieldError{Path: "default_request_compression_level", Reason: "must be fast, balanced or best", Kind: ErrReference}
+	}
+	if affinityLastResort != nil && !ValidAffinityContextTokens(*affinityLastResort) {
+		return &FieldError{Path: "affinity_last_resort_max_context_tokens", Reason: "must be between 10000 and 10000000 tokens", Kind: ErrReference}
+	}
+	if affinityStandard != nil && !ValidAffinityContextTokens(*affinityStandard) {
+		return &FieldError{Path: "affinity_standard_max_context_tokens", Reason: "must be between 10000 and 10000000 tokens", Kind: ErrReference}
 	}
 	return s.mutate(ctx, a, func(tx pgx.Tx) error {
 		if _, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::boolean))
@@ -228,6 +298,18 @@ func (s *Store) SetDataPlaneSettings(ctx context.Context, enabled bool, algorith
 		if level != nil {
 			if _, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::text))
  on conflict(key) do update set value=excluded.value, updated_at=now()`, requestCompressionLevelKey, *level); e != nil {
+				return e
+			}
+		}
+		if affinityLastResort != nil {
+			if _, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::bigint))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, affinityLastResortMaxContextTokensKey, *affinityLastResort); e != nil {
+				return e
+			}
+		}
+		if affinityStandard != nil {
+			if _, e := tx.Exec(ctx, `insert into system_state(key,value) values($1,to_jsonb($2::bigint))
+ on conflict(key) do update set value=excluded.value, updated_at=now()`, affinityStandardMaxContextTokensKey, *affinityStandard); e != nil {
 				return e
 			}
 		}

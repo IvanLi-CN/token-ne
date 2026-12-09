@@ -12,13 +12,17 @@
 ## Terms and Interfaces
 
 - `Live view`（实时视图）：`/live` 页面，展示在途请求、近期完成事件与运行态；不承担历史区间分析。
-- `In-flight request`（在途请求）：已进入 **Core**、尚未到达终态的下游请求。
+- `In-flight request`（在途请求）：已进入 **Core**、尚未到达终态的下游请求；注册发生在认证与路由之后，本地拒绝不属于在途请求。
 - `Active snapshot`（活跃快照）：某个 **Core** 当前在途请求的有界只读列表；属于瞬时观测，不持久化。
+- `Live records`（实时记录）：`Live view` 的「记录」视图，默认展示在途请求与最近 5 分钟终态记录；与 `Request log` 共用列语义，但不做历史区间分析。
+- `Terminal record`（终态记录）：已落库的终态用量行；在 `Live records` 中作为非在途行出现，既可能是网关事件，也可能是导入用量桶。
+- `Terminal-only mode`（仅终态模式）：`Live records` 的视图开关，只显示终态记录并隐藏在途请求。
+- `Paused live records`（暂停实时记录）：`Live records` 的视图状态，冻结行集合但不冻结已有行的状态更新；仅因视图筛选不可见的行不标记“状态未知”。
 - `Working set`（工作集）：在途请求与最近 5 分钟完成事件的集合。
 - `Live conversation`（实时会话）：共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体。
 - `Affinity summary`（亲和摘要）：**Live conversation** 每个模型的 **Effective affinity target**、绑定来源与 **Affinity switch** 瞬态；只来自 5 分钟工作集快照与当前绑定快照，不包含历史会话。
 - `Effective affinity target`（有效亲和目标）：该会话模型绑定优先的展示目标；精确桶优先，否则 fallback，否则“待分配”。它是展示与亲和统计口径，不是本次尝试的实际上游。
-- `Affinity switch`（亲和切换）：自动精确桶的目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover` 或 `fault_failover` 的瞬态；下一次终态尝试回到精确桶目标（故障接管则为新绑定目标）时结束。
+- `Affinity switch`（亲和切换）：自动精确桶的目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover`、`fault_failover` 或 `tier_preference` 的瞬态；下一次终态尝试回到精确桶目标（故障接管或档位偏好切换则为新绑定目标）时结束。
 - `Data freshness`（数据新鲜度）：事件发生到出现在 **Live view** 之间的时效；以最后事件时间、摄入延迟和连接状态表达。
 - `Live channel`（实时通道）：已认证的单一 SSE 连接，按 topic 下发 snapshot、replay 与 live 更新。
 - Interfaces: `GET /api/events`（SSE）、`GET /internal/v1/live`（core 活跃快照）、`usage_events.prompt_cache_key`、`/live` 前端路由、`/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`、`/live/upstreams/:id`、`GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`、`live.upstream-detail`（上游详情的对话/模型页与 3×4 批量指标）、`live.conversations` 与 `live.upstreams` 的亲和摘要字段、demo runtime 的 `/api/events` mock。
@@ -113,22 +117,22 @@
 
 ### REQ-LIVE-009
 
-- 实时记录 MUST 支持 20/50/100 条三档，默认 50；新记录 MUST 追加并显示新增计数，MUST 提供暂停/继续，暂停期间 MUST NOT 丢失计数。
-- 列表 MUST 支持模型、解析后模型、上游、状态、下游 Key、来源筛选；筛选变化 MUST 立即重新订阅或重新查询。
+- 实时记录的终态行 MUST 支持 20/50/100 条三档，默认 50；新的终态记录 MUST 追加并显示新增计数；在途行、`terminal_only` 与暂停语义由 REQ-LIVE-031 定义。
+- 列表 MUST 支持模型、解析后模型、上游、状态、下游 Key、来源筛选；筛选变化 MUST 立即重新订阅或重新查询；在途行的筛选由 REQ-LIVE-031 定义。
 - 模型、解析后模型、上游与下游 Key MUST 都是可搜索的下拉选择；触发器 MUST 只显示当前值与箭头，搜索框 MUST 位于下拉面板内而不是触发器本体；搜索 MUST 匹配上游名称或记录 ID、Key 名称或记录 ID 或 key 值（模型按模型 ID），并 MUST 提交所选记录的 ID 而不是输入文本。
-- 点击记录 MUST 打开详情抽屉，显示端点、请求/解析/上游模型、上游、尝试次数、TTFT、总耗时、上游 TTFB、token 维度、费用、结果分类、错误分类/码、状态码改写、字节数与出站方式。
+- 点击终态行 MUST 打开详情抽屉，显示端点、请求/解析/上游模型、上游、尝试次数、TTFT、总耗时、上游 TTFB、token 维度、费用、结果分类、错误分类/码、状态码改写、字节数与出站方式。
 - 详情 MUST NOT 显示请求/响应正文或请求头；MUST 提供跳转到“请求”页的入口。
-- 实时记录区 MUST 提供记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致，样式遵循 `../../../DESIGN.md` 的趋势图几何。
-- Inputs: 用量终态事件、请求明细接口、筛选条件。
+- 实时记录区 MUST 提供终态记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致，样式遵循 `../../../DESIGN.md` 的趋势图几何。
+- Inputs: 用量终态事件、活跃快照、请求明细接口、筛选条件。
 - Outputs: 可暂停的实时列表与元数据详情。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ### REQ-LIVE-010
 
-- **Working set** MUST 以卡片展示：会话键、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 tooltip 与详情页可读。
-- 每个涉及模型 MUST 有一个亲和 chip；chip 可见文本 MUST 只显示该模型的 **Effective affinity target** 上游名（重复上游名 MUST 允许），**Affinity switch** 瞬态例外：切换中的 chip MUST 显示 `old → new`，`fault_failover` 显示 `绑定失效 → new`，MUST NOT 只显示新目标而隐去切换；chip MUST 按模型名升序排列，`title`/`aria-label` MUST 带模型名。状态优先级：亲和快照为 `null` 时显示“未知”；`affinity` 为空数组时显示“无亲和信息”；无精确桶且无 fallback 时显示“待分配”；`effective_upstream_name` 为 `null`、目标不可路由或已归档时显示“不可用”，MUST NOT 冒充普通上游名。
-- 会话卡片元数据区 MUST 支持指针悬浮与键盘聚焦显示 tooltip；tooltip MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 tooltip 内使用 chip；目标不可用 MUST 在 tooltip 说明“不可用”及实际去向（如有切换）。
-- **Affinity switch** MUST 只在自动精确桶的目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束，`fault_failover` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 保持最短 3 秒可见以避免闪烁；`fault_failover` MUST 使用“绑定失效 → new”的警示语义，MUST NOT 冒充正常切换；fallback 与 `manual_seed` 是硬约束，MUST NOT 显示切换。
+- **Working set** MUST 以卡片展示：会话键、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 popover 与详情页可读。
+- 每个涉及模型 MUST 有一个亲和 chip；chip 可见文本 MUST 只显示该模型的 **Effective affinity target** 上游名（重复上游名 MUST 允许），**Affinity switch** 瞬态例外：切换中的 chip MUST 显示 `old → new`，`fault_failover` 显示 `绑定失效 → new`，MUST NOT 只显示新目标而隐去切换；chip MUST 按模型名升序排列，可访问描述（`sr-only` + `aria-describedby`）MUST 带模型名，chip MUST NOT 设置原生 `title`。状态优先级：亲和快照为 `null` 时显示“未知”；`affinity` 为空数组时显示“无亲和信息”；无精确桶且无 fallback 时显示“待分配”；`effective_upstream_name` 为 `null`、目标不可路由或已归档时显示“不可用”，MUST NOT 冒充普通上游名。
+- 会话卡片元数据区 MUST 支持指针悬浮、点击与键盘激活显示 popover；popover MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 popover 内使用 chip；目标不可用 MUST 在 popover 说明“不可用”及实际去向（如有切换）。
+- **Affinity switch** MUST 只在自动精确桶的目标与最近一次实际尝试不一致且来源为 `temporary_failover`、`fault_failover` 或 `tier_preference` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束，`tier_preference` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束，`fault_failover` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 保持最短 3 秒可见以避免闪烁；`fault_failover` MUST 使用“绑定失效 → new”的警示语义，MUST NOT 冒充正常切换；`tier_preference` 使用普通 `old → new` 切换语义；fallback 与 `manual_seed` 是硬约束，MUST NOT 显示切换。
 - 整卡点击 MUST 打开会话详情页；卡片内“更多”按钮 MUST 保留为快捷操作入口，至少提供“亲和”和“复制会话键”；展开最近调用按钮 MUST 阻止卡片导航。`downstream_key_id` 或 `prompt_cache_key` 缺失的会话 MUST NOT 导航、MUST 禁用“亲和”入口，MUST NOT 生成 `/null` 链接。
 - 卡片 MUST 可展开/收起最近调用；MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
 - 无会话时 MUST 说明原因；统计尚未就绪时 MUST 显示 pending，MUST NOT 显示空卡片或零值。
@@ -208,7 +212,7 @@
 ### REQ-LIVE-018
 
 - 所有交互 MUST 可键盘完成；焦点 MUST 可见；暂停、重连、排序、筛选与抽屉 MUST 有可读标签。
-- 连接状态与新增记录 MUST 通过 `aria-live` 播报；图表 MUST 有文字摘要或表格替代。
+- 连接状态与新增记录数量 MUST 通过 `aria-live` 播报；阶段变化 MUST NOT 播报；图表 MUST 有文字摘要或表格替代。
 - `prefers-reduced-motion: reduce` MUST 停用非必要动画与自动滚动；MUST NOT 依赖 hover 表达状态。
 - 状态 MUST 同时使用文字或形状，MUST NOT 只用颜色。
 - Inputs: 键盘、读屏、减少动态效果偏好。
@@ -289,7 +293,7 @@
 - `live.conversations` MUST 携带每模型亲和摘要与 `prompt_cache_key`；`live.upstreams` MUST 携带亲和对话数、模型列表与每模型有效目标；前端 MUST NOT 为每张卡片单独请求亲和接口。只要会话有归一化 `prompt_cache_key` 与下游 Key，就必须提供详情链接。
 - 快照 MUST 由同一 hub tick 在全量工作集上计算一次，再做列表分页；上游计数 MUST NOT 依赖会话 topic 的 `limit` 或 `sort`；两个 topic MUST 发布同一 `captured_at`。时间戳不一致时前端 MUST 显示“未知”或对齐后再展示，MUST NOT 混用两次 tick 的数字。
 - 绑定变更 MUST 通过现有 observe/invalidate 路径推进快照；快照缺失或控制面不可用时 MUST 显示“未知”，MUST NOT 回退到历史绑定或伪造零值。
-- **Affinity switch** MUST 由最近一次终态或在途尝试的 `affinity_source`、`affinity_upstream_id`、`affinity_previous_upstream_id` 与该次尝试实际的 `upstream_id` 推导：`temporary_failover` 的 `from` 为 `affinity_upstream_id`、`to` 为实际上游；`fault_failover` 的 `from` 为 `affinity_previous_upstream_id`、`to` 为实际上游。旧目标 MUST 来自事件字段或短时切换状态，MUST NOT 依赖已被覆盖的绑定行。
+- **Affinity switch** MUST 由最近一次终态或在途尝试的 `affinity_source`、`affinity_upstream_id`、`affinity_previous_upstream_id` 与该次尝试实际的 `upstream_id` 推导：`temporary_failover` 的 `from` 为 `affinity_upstream_id`、`to` 为实际上游；`tier_preference` 的 `from` 为本次绑定目标（若仍可读）、`to` 为实际上游；`fault_failover` 的 `from` 为 `affinity_previous_upstream_id`、`to` 为实际上游。旧目标 MUST 来自事件字段或短时切换状态，MUST NOT 依赖已被覆盖的绑定行。
 - Inputs: 全量 5 分钟工作集聚合、`conversation_affinity_bindings`/`conversation_affinity_fallbacks` 当前快照、最近终态/在途尝试的 `affinity_source`、`affinity_upstream_id`、`affinity_previous_upstream_id` 与实际上游 `upstream_id`、SSE tick。
 - Outputs: 同一 tick 内一致的会话/上游亲和摘要。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -336,6 +340,22 @@
 - 行高变化 MUST 可测量或使用稳定估算；MUST NOT 因虚拟化截断 tooltip、展开行或详情入口。
 - Inputs: 列表数据、视口尺寸、实时插入。
 - Outputs: 有界 DOM 的长列表与稳定的滚动/焦点行为。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-031
+
+- 实时记录 MUST 在同一张表中展示**在途请求**与**终态记录**；在途行 MUST 固定置顶并按 `started_at` 倒序，终态行 MUST 按 `occurred_at` 倒序；在途行与终态行 MUST 按 `request_id` 去重，终态记录优先。
+- 在途请求 MUST 只来自通过认证与路由、进入转发的请求；401/429/404 等本地拒绝 MUST NOT 出现在实时记录，它们也不产生终态用量事件。
+- 「仅终态」开关 MUST 默认关闭；默认态 MUST NOT 写入 `terminal_only`，开启时 MUST 写入 `terminal_only=1`，关闭时 MUST 移除该参数；开启后 MUST 只显示终态行。概览的实时记录预览、会话详情与上游详情的 scoped 记录 MUST 保持只显示终态行。
+- 在途行 MUST 显示开始时间、阶段（`排队中|请求上游|响应中|状态未知`）、尝试次数、已知 TTFT、实时已耗时、`gateway` 来源与下游 Key 名称/ID；Token 与费用 MUST 显示 `—`；MUST NOT 显示请求或响应正文。
+- 筛选 MUST 同时作用于两组：模型、解析后模型、上游、下游 Key 与来源按在途行字段匹配；状态筛选 MUST 只匹配终态 `outcome`，设置后 MUST 强制仅终态并禁用开关，清空后恢复用户的「仅终态」选择。
+- 20/50/100 MUST 只限制终态行；在途组 MUST 最多显示 100 条最新记录，并显示在途总数（含 hub `overflow`）与未显示数；两组总计 MUST 有界，MUST 使用虚拟列表。某条在途行对应的终态记录因终态上限不可见时，该在途行在 5s 宽限后移出列表；暂停期间不按此规则移除，恢复后重新按上限裁剪；MUST NOT 额外补取。
+- 暂停 MUST 冻结行集合但 MUST NOT 冻结已有行的状态更新：暂停后 MUST NOT 出现新行；已有在途行 MUST 继续更新阶段与已耗时，终态到达时 MUST 原地更新为终态行；消失且 5s 内无终态的行 MUST 显示“状态未知”并保留到恢复。暂停期间切换「仅终态」或设置状态筛选 MUST 立即隐藏冻结的在途行，MUST NOT 把仅因筛选不可见的行标成“状态未知”；清除筛选后，仍在冻结集合中的行恢复显示。暂停计数 MUST 按唯一 `request_id`（导入桶按 `event_id`）计 1，冻结行的状态更新 MUST NOT 计数。恢复后 MUST 回到实时合并列表。
+- 点击在途行 MUST 打开轻量在途抽屉，显示请求 ID、实例、下游 Key、模型、上游、阶段、开始/已耗时、TTFT、尝试次数、请求/响应字节、出站方式与错误分类；抽屉 MUST 随活跃快照更新；hub 标记 `unknown` 时 MUST 显示“状态未知”且已耗时为 `—`；终态后已耗时 MUST 使用终态记录的 `duration_ms`，MUST NOT 继续按活跃快照增长，并 MUST 提供跳转到共享请求详情；终态交接后关闭抽屉 MUST 将焦点恢复到当前行或记录区。抽屉 MUST NOT 显示正文或请求头。
+- `aria-live` 对新行 MUST 只播报数量，MUST NOT 播报阶段变化；新增身份 MUST 从未过滤的活跃与终态集合计算，视图筛选导致行重新出现 MUST NOT 计为新增；连接状态仍按 REQ-LIVE-018 播报；迷你趋势 MUST 继续只统计终态记录。
+- 本需求 MUST NOT 新增服务端 topic、持久化字段或 wire 契约变更；Web MUST 组合 `live.active` 与 `live.records`。
+- Inputs: 活跃快照、用量终态事件、筛选条件、`terminal_only` 查询参数。
+- Outputs: 默认含在途行的实时记录列表、仅终态视图、在途抽屉与稳定的暂停语义。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ## Verification
@@ -396,7 +416,7 @@
 
 ### VER-LIVE-010
 
-- Method: 构造多会话工作集，验证每模型 chip（含重复上游名、`待分配`、`title`/`aria-label` 带模型名）、tooltip、切换瞬态、整卡导航、更多菜单、展开最近调用、四种排序与加载更多至上限；构造超过 50 个会话检查虚拟列表。
+- Method: 构造多会话工作集，验证每模型 chip（含重复上游名、`待分配`、可访问描述带模型名、无原生 `title`）、popover、切换瞬态、整卡导航、更多菜单、展开最近调用、四种排序与加载更多至上限；构造超过 50 个会话检查虚拟列表。
 - covers: `REQ-LIVE-010`
 - Pass condition: chip 顺序与模型名一致、重复上游名可区分、`待分配` 有文字且可无障碍读取、切换只在自动 failover 出现、卡片可导航、排序正确、上限 100、离开窗口即移除、DOM 行数有界。
 
@@ -520,10 +540,17 @@
 - covers: `REQ-LIVE-030`
 - Pass condition: 所有超过 50 行的 Live 列表 DOM 行数有界、焦点不丢失、阅读位置不被实时插入拉回、tooltip 与展开行不被截断。
 
+### VER-LIVE-031
+
+- Method: 注入 `live.active` 与 `live.records` 帧，覆盖在途出现、阶段变化、终态替换、5s 未知宽限、筛选、仅终态、20/50/100 与在途 100 条上限、暂停冻结行集合但更新已有行、暂停期间切换仅终态/状态筛选、暂停计数去重、筛选隐藏后重新出现、在途抽屉的 unknown 与终态耗时、终态交接焦点与终态跳转；同时断言概览预览与会话/上游 scoped 记录只显示终态。
+- covers: `REQ-LIVE-031`
+- Pass condition: 默认列表含在途行且置顶；终态按 `request_id` 替换且不闪烁；状态筛选强制仅终态；上限与溢出计数正确且总数=显示+未显示；暂停不新增行但已有行继续更新；暂停期间切换仅终态/状态筛选立即隐藏在途行且不显示“状态未知”；筛选隐藏后重新出现的行不触发新增播报，新增行 `aria-live` 只播报数量；在途抽屉在 hub `unknown` 时显示“状态未知”且已耗时为 `—`，终态后使用终态耗时；终态交接后关闭抽屉焦点仍落在可聚焦元素；概览预览与会话/上游 scoped 记录只显示终态；恢复后回到实时列表；无正文/请求头。
+
 ## Related ADRs
 
 - [ADR 0022](../../adr/0022-live-sse-with-core-active-snapshot.md)
 - [ADR 0023](../../adr/0023-live-conversation-metadata-only.md)
+- [ADR 0047](../../adr/0047-live-records-merge-active-client-side.md)
 
 ## Visual Evidence
 
@@ -533,6 +560,10 @@
 - ![记录区迷你趋势（深色，Token 指标）](./assets/chart-records-dark.png)
 - ![记录区迷你趋势（浅色，请求量指标）](./assets/chart-records-light.png)
 - ![实时记录筛选：上游与下游 Key 是可搜索下拉，选项单行显示名称与 key 值](./assets/live-filter-key-search.png)
+- ![实时记录：在途行置顶、阶段状态与仅终态开关（深色）](./assets/live-records-inflight-dark.png)
+- ![实时记录：同一视图的浅色主题](./assets/live-records-inflight-light.png)
+- ![实时记录：仅终态模式隐藏全部在途行（深色）](./assets/live-records-terminal-only-dark.png)
+- ![在途请求抽屉：阶段、已耗时与实时字段（深色）](./assets/live-records-inflight-drawer-dark.png)
 
 ## References
 

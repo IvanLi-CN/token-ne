@@ -68,14 +68,14 @@ func TestCompressionRoundTripIntegration(t *testing.T) {
 	// The production writer persists both settings groups atomically and only
 	// patches supplied compression fields.
 	want := RequestCompressionDefaults{Algorithm: RequestCompressionZstd, Level: RequestCompressionBest}
-	if err = repo.SetDataPlaneSettings(ctx, streamEnabled, &want.Algorithm, &want.Level, Audit{Actor: "test", Action: "settings.data_plane.update", TargetType: "settings"}); err != nil {
+	if err = repo.SetDataPlaneSettings(ctx, streamEnabled, &want.Algorithm, &want.Level, nil, nil, Audit{Actor: "test", Action: "settings.data_plane.update", TargetType: "settings"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := repo.RequestCompressionDefaults(ctx); got != want {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}
 	deflate := RequestCompressionDeflate
-	if err = repo.SetDataPlaneSettings(ctx, streamEnabled, &deflate, nil, Audit{Actor: "test", Action: "settings.data_plane.update", TargetType: "settings"}); err != nil {
+	if err = repo.SetDataPlaneSettings(ctx, streamEnabled, &deflate, nil, nil, nil, Audit{Actor: "test", Action: "settings.data_plane.update", TargetType: "settings"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := repo.RequestCompressionDefaults(ctx); got.Algorithm != RequestCompressionDeflate || got.Level != want.Level {

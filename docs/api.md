@@ -57,7 +57,7 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 - `/api/overview`、`/api/usage/*`、`/api/requests/*`：用量与请求查询；`/api/usage/sources` 列出已上报用量的来源及时间覆盖。
 - `/api/events`：认证 SSE 通道；按 topic 下发 snapshot、replay 与 live，见下文“实时接口”。
 - `/api/audit`：审计查询。
-- `/api/data-plane-settings`：数据面开关；目前只有 `stream_usage_injection`（默认 `true`），修改写入 `system_state` 并记录审计，下一轮配置快照生效。
+- `/api/data-plane-settings`：数据面开关与默认值；包含 `stream_usage_injection`（默认 `true`）、请求压缩默认值与亲和档位移交阈值 `affinity_last_resort_max_context_tokens`（默认 100000）与 `affinity_standard_max_context_tokens`（默认 50000）。修改写入 `system_state` 并记录审计，下一轮配置快照生效；阈值仅作用于自动精确绑定。
 - `/api/system-api-keys`：系统 API Key；管理员会话创建、列出和撤销，明文只在创建响应出现一次，服务端只保存 SHA-256 哈希。
 - `GET /hub-companion.user.js`：公开的 HUB Companion userscript；按实例 `PUBLIC_ORIGIN`、运行版本和自身 URL 动态生成 `@connect`、`@version`、`@updateURL`，供脚本管理器在线安装。
 - 不提供把目录项直接暴露为下游模型的隐式 API，也不提供任意 URL 价格源。模型是全局实体；上游绑定、目录、路由和价格档案分别拥有独立边界。

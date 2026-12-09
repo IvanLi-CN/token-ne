@@ -39,6 +39,7 @@ type fakeRepo struct {
 	queryErr          error
 	injection         *bool
 	compression       *store.RequestCompressionDefaults
+	affinity          *store.AffinityPreferences
 	businessTimezone  string
 	featureStates     map[string]store.FeatureState
 	coreFeatures      map[string]bool
@@ -82,7 +83,7 @@ func (f *fakeRepo) SetStreamUsageInjection(_ context.Context, enabled bool, a st
 	return nil
 }
 
-func (f *fakeRepo) SetDataPlaneSettings(_ context.Context, enabled bool, algorithm, level *string, a store.Audit) error {
+func (f *fakeRepo) SetDataPlaneSettings(_ context.Context, enabled bool, algorithm, level *string, affinityLastResort, affinityStandard *int64, a store.Audit) error {
 	f.injection = &enabled
 	compression := store.DefaultRequestCompressionDefaults()
 	if f.compression != nil {
@@ -95,9 +96,27 @@ func (f *fakeRepo) SetDataPlaneSettings(_ context.Context, enabled bool, algorit
 		compression.Level = *level
 	}
 	f.compression = &compression
+	affinity := store.DefaultAffinityPreferences()
+	if f.affinity != nil {
+		affinity = *f.affinity
+	}
+	if affinityLastResort != nil {
+		affinity.LastResortMaxContextTokens = *affinityLastResort
+	}
+	if affinityStandard != nil {
+		affinity.StandardMaxContextTokens = *affinityStandard
+	}
+	f.affinity = &affinity
 	a.Created = time.Now().UTC()
 	f.audits = append(f.audits, a)
 	return nil
+}
+
+func (f *fakeRepo) AffinityPreferences(context.Context) (store.AffinityPreferences, error) {
+	if f.affinity == nil {
+		return store.DefaultAffinityPreferences(), nil
+	}
+	return *f.affinity, nil
 }
 
 func (f *fakeRepo) RequestCompressionDefaults(context.Context) (store.RequestCompressionDefaults, error) {

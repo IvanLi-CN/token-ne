@@ -148,10 +148,11 @@
   --series-3: #a06f00;
   --series-4: #c24e2c;
   --series-5: #3a5fa8;
-  /* Tooltips stay dark in both themes: a light bubble reads as a stray panel. */
-  --tooltip-bg: #10202c;
-  --tooltip-fg: #f2f8fd;
-  --tooltip-border: #2c4457;
+  /* Tooltips follow the theme surface: a dark bubble on a light page reads as
+     a stray panel, especially for large hints. */
+  --tooltip-bg: #f8fbfd;
+  --tooltip-fg: #10202c;
+  --tooltip-border: #c8dbe9;
   --mono: "SFMono-Regular", Consolas, monospace;
   --radius-control: 12px;
   --radius-card: 20px;
@@ -272,7 +273,8 @@ select {
 button {
   cursor: pointer;
 }
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.55;
 }

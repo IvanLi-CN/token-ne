@@ -320,6 +320,29 @@
   border: 1px solid color-mix(in srgb, var(--border-quiet) 60%, transparent);
   text-align: center;
 }
+.heatmap-tooltip {
+  position: fixed;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 8px));
+}
+.heatmap-tooltip.is-below {
+  transform: translate(-50%, 8px);
+}
+.heatmap-tooltip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: var(--tooltip-bg);
+}
+.heatmap-tooltip.is-below::after {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: var(--tooltip-bg);
+}
 .live-skeleton {
   display: grid;
   gap: 10px;
@@ -437,31 +460,31 @@
   background: color-mix(in srgb, var(--warning) 12%, var(--surface));
   color: var(--warning);
 }
-.affinity-tooltip {
+.affinity-panel {
   min-width: 220px;
   max-width: 360px;
 }
-.affinity-tooltip-title {
+.affinity-panel-title {
   margin: 0 0 6px;
   font-size: 12px;
   font-weight: 600;
 }
-.affinity-tooltip-rows {
+.affinity-panel-rows {
   display: grid;
   gap: 6px;
   margin: 0;
 }
-.affinity-tooltip-row {
+.affinity-panel-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
-.affinity-tooltip-row dt {
+.affinity-panel-row dt {
   color: var(--muted);
   font-size: 11px;
   overflow-wrap: anywhere;
 }
-.affinity-tooltip-row dd {
+.affinity-panel-row dd {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;

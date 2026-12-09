@@ -254,7 +254,7 @@ func (r *settingsRows) Scan(dst ...any) error {
 func TestSetDataPlaneSettingsWritesOnlySuppliedCompressionFields(t *testing.T) {
 	level := RequestCompressionFast
 	tx := &fakeTx{}
-	if err := (&Store{fakeDB{tx: tx}}).SetDataPlaneSettings(context.Background(), false, nil, &level, Audit{}); err != nil {
+	if err := (&Store{fakeDB{tx: tx}}).SetDataPlaneSettings(context.Background(), false, nil, &level, nil, nil, Audit{}); err != nil {
 		t.Fatal(err)
 	}
 	if !tx.commit {
@@ -277,7 +277,7 @@ func TestSetDataPlaneSettingsWritesOnlySuppliedCompressionFields(t *testing.T) {
 	}
 
 	bad := &fakeTx{}
-	err := (&Store{fakeDB{tx: bad}}).SetDataPlaneSettings(context.Background(), true, nil, ptr("max"), Audit{})
+	err := (&Store{fakeDB{tx: bad}}).SetDataPlaneSettings(context.Background(), true, nil, ptr("max"), nil, nil, Audit{})
 	var field *FieldError
 	if !errors.As(err, &field) || len(bad.queries) != 0 {
 		t.Fatalf("invalid level: err=%v queries=%v", err, bad.queries)
@@ -285,3 +285,46 @@ func TestSetDataPlaneSettingsWritesOnlySuppliedCompressionFields(t *testing.T) {
 }
 
 func ptr[T any](value T) *T { return &value }
+
+func TestAffinityPreferencesDefaultsAndValidation(t *testing.T) {
+	if got := DefaultAffinityPreferences(); got.LastResortMaxContextTokens != 100_000 || got.StandardMaxContextTokens != 50_000 {
+		t.Fatalf("defaults = %+v", got)
+	}
+	for _, value := range []int64{MinAffinityContextTokens, MaxAffinityContextTokens} {
+		if !ValidAffinityContextTokens(value) {
+			t.Fatalf("%d must be valid", value)
+		}
+	}
+	for _, value := range []int64{MinAffinityContextTokens - 1, MaxAffinityContextTokens + 1} {
+		if ValidAffinityContextTokens(value) {
+			t.Fatalf("%d must be rejected", value)
+		}
+	}
+}
+
+func TestSetDataPlaneSettingsPersistsAffinityThresholds(t *testing.T) {
+	last, standard := int64(120_000), int64(60_000)
+	tx := &fakeTx{}
+	if err := (&Store{fakeDB{tx: tx}}).SetDataPlaneSettings(context.Background(), true, nil, nil, &last, &standard, Audit{}); err != nil {
+		t.Fatal(err)
+	}
+	values := make([]string, 0, len(tx.args))
+	for _, arg := range tx.args {
+		if value, ok := arg.(string); ok {
+			values = append(values, value)
+		}
+	}
+	persisted := strings.Join(values, "\n")
+	for _, want := range []string{affinityLastResortMaxContextTokensKey, affinityStandardMaxContextTokensKey} {
+		if !strings.Contains(persisted, want) {
+			t.Fatalf("settings key %q not persisted: %v", want, tx.args)
+		}
+	}
+
+	bad := &fakeTx{}
+	err := (&Store{fakeDB{tx: bad}}).SetDataPlaneSettings(context.Background(), true, nil, nil, ptr(int64(9_999)), nil, Audit{})
+	var field *FieldError
+	if !errors.As(err, &field) || field.Path != "affinity_last_resort_max_context_tokens" || len(bad.queries) != 0 {
+		t.Fatalf("invalid threshold: err=%v queries=%v", err, bad.queries)
+	}
+}
