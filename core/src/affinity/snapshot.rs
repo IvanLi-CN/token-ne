@@ -44,8 +44,6 @@ pub(super) struct SnapshotBinding {
 
 pub(super) struct ObserveJob {
     pub(super) body: Value,
-    /// Upstream that produced the complete success; only its fault clears.
-    pub(super) upstream_id: String,
     pub(super) key: AffinityKey,
     pub(super) bytes: usize,
 }

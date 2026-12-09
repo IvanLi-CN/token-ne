@@ -24,12 +24,12 @@
 - **Observed context tokens**（已观测上下文 token）：某个 **Affinity key** 与解析模型最近一次完整成功请求的 `usage.input` token 数，按精确桶保存；用于档位移交判定，不是本次请求的实时 token 数。
 - **Tier handover threshold**（档位移交阈值）：自动精确桶允许让位给更高 **Upstream tier** 的最大 **Observed context tokens**；兜底与普通各有一个独立阈值。
 - **Tier preference switch**（档位偏好切换）：自动普通精确桶在 **Observed context tokens** 不超过普通阈值、且主力候选不在 **Candidate fault** 窗口时主动让位给主力的行为；来源为 `tier_preference`。
-- **Candidate fault**（候选故障）：自动精确桶的某个候选上游在本次请求的尝试中发生上游故障后，core 本地按亲和键记录的短窗口事实；窗口内该候选被排到其余候选之后，故障的精确桶目标按 **Fault failover** 选路，**Tier preference switch** MUST NOT 提升故障候选；该候选完整成功或窗口过期后清除。它不改变候选资格，也不是上游健康评分。
+- **Candidate fault**（候选故障）：该亲和键的某个候选上游在本次请求的尝试中发生上游故障后，core 本地按亲和键记录的 30 秒短窗口事实；窗口内该候选被排到其余候选之后，故障的自动精确桶目标按 **Fault failover** 选路，**Tier preference switch** MUST NOT 提升故障候选；该候选完整成功或窗口过期后清除。它不改变候选资格，也不是上游健康评分。
 - **Fault failover**（故障接管）：自动绑定目标不在候选集合，或目标为 `last_resort`、存在未故障的主力/普通候选且 **Observed context tokens** 不超过兜底阈值，或该目标处于 **Candidate fault** 窗口时的本次 fresh 选路与成功后的换绑。
 - **Temporary binding failure**（临时绑定失败）：绑定目标仍在候选集合内但本次失败并切换候选；本次失败本身不改写绑定，切换后的上游完整成功时按 **Failover rebinding** 改写。
 - **Failover rebinding**（故障接管换绑）：自动绑定目标失败并切换后，切换后的上游完整成功时把精确绑定改写为成功上游的行为；人工 fallback 与 `manual_seed` 不参与。
 - **Recent upstream**（最近上游）：某个 **Affinity key** 与解析模型最近完整成功过的上游的有界列表（最多 4 个），用于失败切换时优先选择缓存可能命中的上游。
-- **Last-resort binding**（兜底绑定）：自动精确桶指向 `last_resort` 档位上游时的临时绑定；有未故障的主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时让位，否则用于选路。
+- **Last-resort binding**（兜底绑定）：自动精确桶指向 `last_resort` 档位上游时的临时绑定；有未故障的主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时让位；目标处于 **Candidate fault** 窗口时按 **Fault failover** 处理；否则用于选路。
 - **In-place retry**（原地重试）：在切换到其他候选之前，对当前亲和目标再次发起同一请求的尝试；只用于文本端点与生图的未计费失败。
 - **Affinity cache**（亲和缓存）：**Core** 本地有界 LRU；不是权威源。
 - **Affinity prewarm**（亲和预热）：**Core** 启动后分页读取绑定快照填充缓存的过程。
@@ -112,7 +112,7 @@
 
 - 自动精确桶的目标不在当前候选集合，或目标为 `last_resort`、存在未故障的主力/普通候选且 **Observed context tokens** 不超过兜底阈值时，**Core** MUST 把本次视为 **Fault failover**：先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 选路；完整成功后 MUST 用观察令牌替换该精确桶目标并推进 generation；未完整成功时 MUST 保留原绑定。`manual_seed` 精确桶不进入故障接管，目标不可用时 MUST 按人工硬约束返回 `503`。
 - 自动精确桶的目标为 `standard`、存在未故障的主力候选且 **Observed context tokens** 不超过普通阈值时，**Core** MUST 把本次视为 **Tier preference switch**：优先尝试主力候选，旧普通绑定保留为第一顺位回退；完整成功后 MUST 用观察令牌替换该精确桶目标并推进 generation；未完整成功时 MUST 保留原绑定。
-- 自动精确桶的某个候选上游在本次请求的尝试中发生上游故障时，**Core** MUST 在故障窗口内把该候选排到其余候选之后，且 **Tier preference switch** MUST NOT 提升故障候选；故障的是精确桶目标时 MUST 按 **Fault failover** 处理（忽略 **Tier handover threshold**）；该候选完整成功后 MUST 清除其故障窗口，窗口过期后 MUST 恢复正常档位偏好。故障窗口 MUST 按亲和键隔离、仅存在于 core 本地且短时有效；MUST NOT 改变候选资格、重试预算、其他会话的选路或 `manual_seed` 的硬约束。客户端错误（`400`/`404`/`409`/`422`）MUST NOT 写入故障窗口。
+- 该亲和键的某个候选上游在本次请求的尝试中发生上游故障时，**Core** MUST 在 30 秒故障窗口内把该候选排到其余候选之后，且 **Tier preference switch** MUST NOT 提升故障候选；故障的是自动精确桶目标时 MUST 按 **Fault failover** 处理（忽略 **Tier handover threshold**）；该候选完整成功后 MUST 清除其故障窗口，窗口过期后 MUST 恢复正常档位偏好。故障窗口 MUST 按亲和键隔离、仅存在于 core 本地；MUST NOT 改变候选资格、重试预算、其他会话的选路或 `manual_seed` 的硬约束。客户端错误（`400`/`404`/`409`/`422`）MUST NOT 写入故障窗口。
 - 自动精确桶的目标仍在候选集合、但本次尝试失败并切换到其他候选时，**Core** MUST 把本次视为 **Temporary binding failure**：先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 尝试剩余候选；本次失败本身 MUST NOT 改写绑定，切换后的上游完整成功时 MUST 按 **Failover rebinding** 改写。
 - 人工 fallback 或 `manual_seed` 精确桶的目标仍在候选集合、但本次尝试失败时，**Core** MUST 返回该次失败状态，MUST NOT 尝试其他候选，MUST NOT 改写绑定。
 - 使用 fallback 或 `manual_seed` 精确桶的请求 MUST 标记 **Affinity source** 为 `manual`；自动精确桶标记 `exact`；fresh 标记 `fresh`；故障接管标记 `fault_failover`；临时失败切换标记 `temporary_failover`；档位偏好切换标记 `tier_preference`；功能关闭标记 `disabled`。
@@ -272,7 +272,7 @@
 - 阈值 MUST 只作用于自动精确桶；`manual_seed`、fallback、`blocked`、`disabled`、**Fresh assignment** 与失败换绑 MUST NOT 受阈值影响。
 - 判定 MUST 使用当前精确桶的 **Observed context tokens**；边界为 `<=`；观测缺失时 MUST 按 REQ-AFF-003 的旧行为回退。
 - `last_resort` 在存在未故障的主力/普通候选且观测值不超过兜底阈值时 MUST 让位；`standard` 在存在未故障的主力候选且观测值不超过普通阈值时 MUST 升级；超过阈值时 MUST 保持原绑定。
-- **Tier handover threshold** MUST NOT 覆盖 **Candidate fault**：故障候选 MUST NOT 被档位偏好提升；故障的精确桶目标 MUST 先按 REQ-AFF-006 让位，而不是按阈值保留。
+- **Tier handover threshold** MUST NOT 覆盖 **Candidate fault**：故障候选 MUST NOT 被档位偏好提升；故障的自动精确桶目标 MUST 先按 REQ-AFF-006 让位，而不是按阈值保留。
 - **Tier preference switch** MUST 保留观察令牌；完整成功后 MUST 改写自动精确桶；未完整成功时 MUST 保留原绑定。
 - 阈值 MUST 通过增量可选快照字段 `affinity_preferences` 下发，不改变 `config_schema_version`；旧 core 忽略并保持旧行为。
 - 控制面 MUST 在数据面设置 API 暴露两个阈值，支持部分更新、范围校验与审计；旧绑定没有观测值时 MUST 保留旧行为。
@@ -314,9 +314,9 @@
 
 ### VER-AFF-006
 
-- Method: 失败矩阵测试：目标从候选集合移除、目标仍在但连接失败、429/5xx、其他候选成功、客户端取消。
+- Method: 失败矩阵测试：目标从候选集合移除、目标仍在但连接失败、429/5xx、其他候选成功、客户端取消；候选故障窗口内的候选不被提升、故障绑定覆盖阈值、客户端错误不写窗口、完整成功或过期后恢复。
 - covers: `REQ-AFF-006`
-- Pass condition: 只有候选集合外失败触发换绑；候选内失败不改写；来源字段与状态一致。
+- Pass condition: 只有候选集合外失败触发换绑；候选内失败不改写；来源字段与状态一致；故障候选排在健康候选之后且不被档位偏好提升；客户端错误不产生窗口；完整成功或过期后恢复。
 
 ### VER-AFF-007
 

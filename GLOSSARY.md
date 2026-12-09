@@ -301,7 +301,7 @@ _Avoid_: Random assignment, fallback, first match
 _Avoid_: Retry, sticky escape
 
 **Candidate fault** (候选故障):
-自动 **Conversation-model binding** 的某个候选上游在本次请求的尝试中发生上游故障后，core 本地按亲和键记录的短窗口事实；客户端错误（`400`/`404`/`409`/`422`）不写入。窗口内该候选被排到其余候选之后，故障的精确桶目标按 **Fault failover** 选路，**Tier preference switch** 不得提升故障候选；该候选完整成功或窗口过期后清除。它不是上游健康评分，不改变候选资格、其他会话或人工硬约束。
+某亲和键下的某个候选上游在本次请求的尝试中发生上游故障后，core 本地按亲和键记录的短窗口事实；客户端错误（`400`/`404`/`409`/`422`）不写入。窗口内该候选被排到其余候选之后，故障的自动精确桶目标按 **Fault failover** 选路，**Tier preference switch** 不得提升故障候选；该候选完整成功或窗口过期后清除。它不是上游健康评分，不改变候选资格、其他会话或人工硬约束。
 _Avoid_: Upstream health, circuit breaker, cooldown
 
 **Temporary binding failure** (临时绑定失败):

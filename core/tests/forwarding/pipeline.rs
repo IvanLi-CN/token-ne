@@ -1694,3 +1694,99 @@ async fn candidate_fault_overrides_the_tier_preference_after_a_failed_switch() {
         "the faulted binding and the failed primary must be tried after the healthy candidate"
     );
 }
+
+#[tokio::test]
+async fn malformed_client_error_does_not_mark_the_binding() {
+    let hits = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    let failing = counted_target(
+        "failing",
+        hits.clone(),
+        Arc::new(|| StatusCode::UNPROCESSABLE_ENTITY),
+    )
+    .await;
+    let healthy = counted_target("healthy", hits.clone(), Arc::new(|| StatusCode::OK)).await;
+    let spare = counted_target("spare", hits.clone(), Arc::new(|| StatusCode::OK)).await;
+    let control = upstream(
+        Router::new()
+            .route(
+                "/internal/v1/affinity/resolve",
+                post(|| async {
+                    axum::Json(json!({
+                        "epoch": 1,
+                        "fallback": null,
+                        "exact": {
+                            "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+                            "generation": 1,
+                            "source": "automatic",
+                            "last_input_tokens": 10_000
+                        },
+                        "recent_upstreams": []
+                    }))
+                }),
+            )
+            .route(
+                "/internal/v1/affinity/observe",
+                post(|| async {
+                    axum::Json(json!({
+                        "applied": false,
+                        "reason": "not_complete_success",
+                        "epoch": 1,
+                        "fallback": null,
+                        "exact": null,
+                        "recent_upstreams": []
+                    }))
+                }),
+            ),
+    )
+    .await;
+    let runtime = Arc::new(AffinityRuntime::new(
+        ControlPlane::new(&control, "token".into()).unwrap(),
+        INSTANCE.into(),
+    ));
+    runtime.start();
+    let state = configured_with(failing.clone(), |config| {
+        config["config_schema_version"] = 3.into();
+        config["features"]["conversation_affinity"] = true.into();
+        config["affinity_preferences"] = json!({
+            "last_resort_max_context_tokens": 100_000,
+            "standard_max_context_tokens": 50_000
+        });
+        config["retry"]["max_attempts"] = 1.into();
+        schema_three_tiers(
+            config,
+            ["primary", "standard", "last_resort"],
+            [failing.as_str(), healthy.as_str(), spare.as_str()],
+        );
+    });
+    let observer: ForwardingObserver = {
+        let runtime = runtime.clone();
+        Arc::new(move |facts| {
+            runtime.mark_fault_from_facts(facts);
+            runtime.observe(facts);
+        })
+    };
+    let router = core_router(
+        ServerState::new(state, "control".into())
+            .with_affinity(runtime)
+            .with_forwarding_observer(observer),
+    );
+    let body = json!({
+        "model": "gpt-5",
+        "prompt_cache_key": "malformed-client-error",
+        "messages": [{"role": "user", "content": "hi"}]
+    });
+    let first = router
+        .clone()
+        .oneshot(downstream(body.clone()))
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::BAD_GATEWAY);
+    let _ = to_bytes(first.into_body(), 1024).await.unwrap();
+    let second = router.oneshot(downstream(body)).await.unwrap();
+    assert_eq!(second.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        *hits.lock().expect("hits"),
+        ["failing", "failing"],
+        "a malformed client error must not mark the binding as faulted"
+    );
+}

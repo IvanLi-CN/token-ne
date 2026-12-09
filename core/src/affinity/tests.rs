@@ -956,13 +956,33 @@ fn candidate_fault_is_scoped_to_the_upstream_and_expires() {
     cache.mark_fault(
         &key,
         "00000000-0000-0000-0000-0000000000a1",
-        Duration::from_millis(1),
+        Duration::from_millis(60),
     );
     assert!(cache.faulted(&key, "00000000-0000-0000-0000-0000000000a1"));
-    std::thread::sleep(Duration::from_millis(5));
+    std::thread::sleep(Duration::from_millis(100));
     assert!(
         !cache.faulted(&key, "00000000-0000-0000-0000-0000000000a1"),
         "the fault window expires"
+    );
+}
+
+#[test]
+fn rebind_preserves_candidate_faults() {
+    let runtime = runtime();
+    let key = cache_key("m");
+    runtime.store(
+        key.clone(),
+        automatic_binding("00000000-0000-0000-0000-0000000000a1", 10_000),
+        None,
+        0,
+    );
+    runtime.mark_fault(&key, "00000000-0000-0000-0000-0000000000a2");
+    let mut replacement = automatic_binding("00000000-0000-0000-0000-0000000000a1", 10_000);
+    replacement.exact.as_mut().unwrap().generation = 5;
+    runtime.store(key.clone(), replacement, None, 0);
+    assert!(
+        runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a2"),
+        "a superseding rebind must not erase the failed candidate's mark"
     );
 }
 

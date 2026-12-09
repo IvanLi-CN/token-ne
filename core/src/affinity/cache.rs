@@ -69,6 +69,14 @@ impl LruCache {
         resolution: Resolution,
         ttl: Option<Duration>,
     ) {
+        // A replacement is usually a rebind after a successful failover.
+        // Keep the per-candidate fault marks so the failed candidate stays
+        // demoted for the rest of its window.
+        let faulted = self
+            .entries
+            .get(&key)
+            .map(|entry| entry.faulted.clone())
+            .unwrap_or_default();
         self.remove(&key);
         let bytes = entry_bytes(&key, &resolution);
         let seq = self.next_seq;
@@ -80,7 +88,7 @@ impl LruCache {
             CacheEntry {
                 resolution,
                 expires: ttl.map(|ttl| Instant::now() + ttl),
-                faulted: HashMap::new(),
+                faulted,
                 bytes,
                 seq,
             },

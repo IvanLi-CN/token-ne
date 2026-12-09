@@ -110,9 +110,6 @@ impl AffinityRuntime {
                 {
                     Ok(Ok(value)) => {
                         if let Ok(response) = serde_json::from_value::<ObserveResponse>(value) {
-                            // The observation is only sent for a complete success,
-                            // so it clears the fault of the upstream that completed.
-                            runtime.clear_fault(&job.key, &job.upstream_id);
                             if !response.applied
                                 && !matches!(response.reason.as_str(), "not_complete_success")
                             {
@@ -319,31 +316,33 @@ impl AffinityRuntime {
     /// Post-commit failures never pass through the retry loop, so the terminal
     /// observation is their only fault signal.
     pub fn mark_fault_from_facts(&self, facts: &ForwardingFacts) {
-        if facts.outcome != Outcome::UpstreamError
-            || facts.affinity_epoch.is_none()
-            || facts
-                .status
-                .is_some_and(|status| matches!(status, 400 | 404 | 409 | 422))
-        {
-            return;
-        }
-        let Some(terminal) = facts.upstream_id.as_deref() else {
-            return;
-        };
-        let (Some(prompt_cache_key), Some(resolved_model)) = (
+        let (Some(prompt_cache_key), Some(resolved_model), Some(upstream_id)) = (
             facts.prompt_cache_key.as_deref(),
             facts.resolved_model.as_deref(),
+            facts.upstream_id.as_deref(),
         ) else {
             return;
         };
-        self.mark_fault(
-            &AffinityKey {
-                downstream_key_id: facts.downstream_key_id.clone(),
-                prompt_cache_key: prompt_cache_key.to_owned(),
-                resolved_model_id: resolved_model.to_owned(),
-            },
-            terminal,
-        );
+        let key = AffinityKey {
+            downstream_key_id: facts.downstream_key_id.clone(),
+            prompt_cache_key: prompt_cache_key.to_owned(),
+            resolved_model_id: resolved_model.to_owned(),
+        };
+        if facts.outcome == Outcome::Success && facts.status.is_some_and(|status| status < 400) {
+            self.clear_fault(&key, upstream_id);
+            return;
+        }
+        // `facts.status` is the downstream status after a fixed local mapping
+        // or status rewrite. The client-error exclusion must use the real
+        // upstream status when one was recorded.
+        let upstream_status = facts.status_rewritten_from.or(facts.status);
+        if facts.outcome != Outcome::UpstreamError
+            || facts.affinity_epoch.is_none()
+            || upstream_status.is_some_and(|status| matches!(status, 400 | 404 | 409 | 422))
+        {
+            return;
+        }
+        self.mark_fault(&key, upstream_id);
     }
 
     pub(super) fn store_prewarm(
@@ -566,7 +565,6 @@ impl AffinityRuntime {
         }
         let job = ObserveJob {
             body,
-            upstream_id,
             key: AffinityKey {
                 downstream_key_id: facts.downstream_key_id.clone(),
                 prompt_cache_key,
