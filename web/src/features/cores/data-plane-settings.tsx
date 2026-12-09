@@ -11,6 +11,7 @@ import {
 } from "../../lib/compression";
 import { queryKeys } from "../../lib/query-client";
 import { coreError } from "./actions";
+import { AffinityPreferencesSection } from "./affinity-preferences";
 import { coresApi, coresPolling, type DataPlaneSettings } from "./api";
 
 const compressionAlgorithmChoices: Record<
@@ -40,9 +41,10 @@ export function DataPlaneSettingsCard() {
   const [confirming, setConfirming] = useState(false);
   const [receipt, setReceipt] = useState("");
   // null 表示跟随已保存设置；有草稿时开关保存的仍是已保存的压缩默认值。
-  const [draft, setDraft] = useState<Omit<DataPlaneSettings, "stream_usage_injection"> | null>(
-    null,
-  );
+  const [draft, setDraft] = useState<Pick<
+    DataPlaneSettings,
+    "default_request_compression_algorithm" | "default_request_compression_level"
+  > | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const queryClient = useQueryClient();
   const settings = useQuery({
@@ -219,6 +221,11 @@ export function DataPlaneSettingsCard() {
                 </p>
               </div>
             </div>
+            {saved && (
+              <div className="border-t border-[var(--border-quiet)] pt-4">
+                <AffinityPreferencesSection saved={saved} />
+              </div>
+            )}
           </>
         )}
         {(updateSwitch.isError || updateDefaults.isError) && (

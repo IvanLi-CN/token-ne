@@ -195,6 +195,15 @@
       "additionalProperties": true
     },
     "affinity_manual_epoch": { "type": "integer", "minimum": 0 },
+    "affinity_preferences": {
+      "type": "object",
+      "required": ["last_resort_max_context_tokens", "standard_max_context_tokens"],
+      "properties": {
+        "last_resort_max_context_tokens": { "type": "integer", "minimum": 10000, "maximum": 10000000 },
+        "standard_max_context_tokens": { "type": "integer", "minimum": 10000, "maximum": 10000000 }
+      },
+      "additionalProperties": false
+    },
     "downstream_keys": {
       "type": "array",
       "items": { "$ref": "#/$defs/downstreamKey" }

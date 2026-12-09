@@ -37,6 +37,7 @@ type AffinityBinding struct {
 	Source          string    `json:"source"`
 	Generation      int64     `json:"generation"`
 	RecentUpstreams []string  `json:"recent_upstreams"`
+	LastInputTokens *int64    `json:"last_input_tokens,omitempty"`
 	Created         time.Time `json:"created_at"`
 	Updated         time.Time `json:"updated_at"`
 	LastUsed        time.Time `json:"last_used_at"`
@@ -74,6 +75,7 @@ type AffinityObservation struct {
 	ObservedGeneration *int64 `json:"observed_generation"`
 	AffinitySource     string `json:"affinity_source"`
 	CompleteSuccess    bool   `json:"complete_success"`
+	InputTokens        *int64 `json:"input_tokens"`
 }
 
 type AffinityObserveResult struct {
@@ -238,12 +240,12 @@ func scanAffinityFallback(row pgx.Row) (*AffinityFallback, error) {
 	return &f, e
 }
 
-const affinityBindingColumns = "b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.recent_upstreams,b.created_at,b.updated_at,b.last_used_at"
+const affinityBindingColumns = "b.resolved_model_id,b.requested_model,b.upstream_id::text,u.name,b.source,b.generation,b.recent_upstreams,b.last_input_tokens,b.created_at,b.updated_at,b.last_used_at"
 
 func scanAffinityBinding(row pgx.Row) (*AffinityBinding, error) {
 	var b AffinityBinding
 	var recent []byte
-	e := row.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.Created, &b.Updated, &b.LastUsed)
+	e := row.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.LastInputTokens, &b.Created, &b.Updated, &b.LastUsed)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -322,22 +324,35 @@ func (s *Store) ResolveAffinity(ctx context.Context, downstreamID, prompt, model
 	return readAffinityResolution(ctx, s.Pool, key, model)
 }
 
+// validateAffinityObservation checks reference fields before any database read
+// and returns the normalized affinity pair.
+func validateAffinityObservation(o AffinityObservation) (AffinityKey, error) {
+	key, e := affinityPair(o.DownstreamKeyID, o.PromptCacheKey)
+	if e != nil {
+		return AffinityKey{}, e
+	}
+	if _, e = affinityUpstreamID(o.UpstreamID); e != nil {
+		return AffinityKey{}, e
+	}
+	if _, e = uuid.Parse(o.InstanceID); e != nil {
+		return AffinityKey{}, &FieldError{Path: "instance_id", Reason: "must be a UUID", Kind: ErrReference}
+	}
+	if n := utf8.RuneCountInString(o.RequestID); n < 1 || n > 128 || strings.ContainsRune(o.RequestID, 0) {
+		return AffinityKey{}, &FieldError{Path: "request_id", Reason: "must contain 1 to 128 characters", Kind: ErrReference}
+	}
+	if o.InputTokens != nil && *o.InputTokens < 0 {
+		return AffinityKey{}, &FieldError{Path: "input_tokens", Reason: "must be zero or greater", Kind: ErrReference}
+	}
+	return key, nil
+}
+
 // ObserveAffinity applies a core observation using CAS on the exact binding
 // generation. A stale observation is never an error: the caller receives the
 // current state and can mark the conversation for re-resolution.
 func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (AffinityObserveResult, error) {
-	key, e := affinityPair(o.DownstreamKeyID, o.PromptCacheKey)
+	key, e := validateAffinityObservation(o)
 	if e != nil {
 		return AffinityObserveResult{}, e
-	}
-	if _, e = affinityUpstreamID(o.UpstreamID); e != nil {
-		return AffinityObserveResult{}, e
-	}
-	if _, e = uuid.Parse(o.InstanceID); e != nil {
-		return AffinityObserveResult{}, &FieldError{Path: "instance_id", Reason: "must be a UUID", Kind: ErrReference}
-	}
-	if n := utf8.RuneCountInString(o.RequestID); n < 1 || n > 128 || strings.ContainsRune(o.RequestID, 0) {
-		return AffinityObserveResult{}, &FieldError{Path: "request_id", Reason: "must contain 1 to 128 characters", Kind: ErrReference}
 	}
 	// request_id is an opaque correlation token, while the observation table
 	// needs a stable UUID key. Hashing preserves retry idempotency without
@@ -356,7 +371,7 @@ func (s *Store) ObserveAffinity(ctx context.Context, o AffinityObservation) (Aff
 		return AffinityObserveResult{}, &FieldError{Path: "resolved_model_id", Reason: "must not be empty", Kind: ErrReference}
 	}
 	switch o.AffinitySource {
-	case "fresh", "exact", "manual", "temporary_failover", "fault_failover":
+	case "fresh", "exact", "manual", "temporary_failover", "fault_failover", "tier_preference":
 	default:
 		return AffinityObserveResult{}, &FieldError{Path: "affinity_source", Reason: "unknown affinity source", Kind: ErrReference}
 	}
@@ -451,20 +466,20 @@ where b.downstream_key_id=$1 and b.prompt_cache_key=$2 and b.resolved_model_id=$
 				if exact.Source != "automatic" {
 					return finish("generation_conflict")
 				}
-				if o.AffinitySource != "temporary_failover" && o.AffinitySource != "fault_failover" {
+				if o.AffinitySource != "temporary_failover" && o.AffinitySource != "fault_failover" && o.AffinitySource != "tier_preference" {
 					return finish("generation_conflict")
 				}
 				recent := prependRecent(exact.RecentUpstreams, o.UpstreamID)
-				if _, e = tx.Exec(ctx, `update conversation_affinity_bindings set upstream_id=$4, generation=generation+1, recent_upstreams=$5::jsonb, updated_at=now(), last_used_at=now()
-where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.UpstreamID, recentJSON(recent)); e != nil {
+				if _, e = tx.Exec(ctx, `update conversation_affinity_bindings set upstream_id=$4, generation=generation+1, recent_upstreams=$5::jsonb, last_input_tokens=coalesce($6,last_input_tokens), updated_at=now(), last_used_at=now()
+where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.UpstreamID, recentJSON(recent), o.InputTokens); e != nil {
 					return AffinityObserveResult{}, e
 				}
 				result.Applied = true
 				return finish("replaced")
 			}
 			recent := prependRecent(exact.RecentUpstreams, o.UpstreamID)
-			if _, e = tx.Exec(ctx, `update conversation_affinity_bindings set recent_upstreams=$4::jsonb, last_used_at=now()
-where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, recentJSON(recent)); e != nil {
+			if _, e = tx.Exec(ctx, `update conversation_affinity_bindings set recent_upstreams=$4::jsonb, last_input_tokens=coalesce($5,last_input_tokens), last_used_at=now()
+where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, recentJSON(recent), o.InputTokens); e != nil {
 				return AffinityObserveResult{}, e
 			}
 			result.Applied = true
@@ -474,8 +489,8 @@ where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, ke
 				return finish("generation_conflict")
 			}
 			recent := prependRecent(exact.RecentUpstreams, o.UpstreamID)
-			if _, e = tx.Exec(ctx, `update conversation_affinity_bindings set recent_upstreams=$4::jsonb, last_used_at=now()
-where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, recentJSON(recent)); e != nil {
+			if _, e = tx.Exec(ctx, `update conversation_affinity_bindings set recent_upstreams=$4::jsonb, last_input_tokens=coalesce($5,last_input_tokens), last_used_at=now()
+where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, recentJSON(recent), o.InputTokens); e != nil {
 				return AffinityObserveResult{}, e
 			}
 			result.Applied = true
@@ -487,7 +502,7 @@ where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, ke
 		if o.ObservedGeneration != nil {
 			return finish("unknown_binding")
 		}
-		if o.AffinitySource == "fault_failover" {
+		if o.AffinitySource == "fault_failover" || o.AffinitySource == "tier_preference" {
 			return finish("generation_conflict")
 		}
 		fallback, e := scanAffinityFallback(tx.QueryRow(ctx, `select f.upstream_id::text,u.name,f.updated_at from conversation_affinity_fallbacks f join upstreams u on u.id=f.upstream_id where f.downstream_key_id=$1 and f.prompt_cache_key=$2 and u.archived_at is null`, key.DownstreamKeyID, key.PromptCacheKey))
@@ -504,11 +519,11 @@ where downstream_key_id=$1 and prompt_cache_key=$2 and resolved_model_id=$3`, ke
 		// A stale core can report a success for an upstream archived after it
 		// resolved. The target must still be live at insert time, or the
 		// observation becomes an unknown binding instead of resurrecting it.
-		tag, e := tx.Exec(ctx, `insert into conversation_affinity_bindings(downstream_key_id,prompt_cache_key,resolved_model_id,requested_model,upstream_id,source,recent_upstreams)
-select $1,$2,$3,$4,u.id,$6,$7::jsonb from upstreams u where u.id=$5 and u.archived_at is null
+		tag, e := tx.Exec(ctx, `insert into conversation_affinity_bindings(downstream_key_id,prompt_cache_key,resolved_model_id,requested_model,upstream_id,source,recent_upstreams,last_input_tokens)
+select $1,$2,$3,$4,u.id,$6,$7::jsonb,$8 from upstreams u where u.id=$5 and u.archived_at is null
 on conflict(downstream_key_id,prompt_cache_key,resolved_model_id) do update
 set upstream_id=excluded.upstream_id,requested_model=excluded.requested_model,source=excluded.source,
-	    generation=conversation_affinity_bindings.generation+1,recent_upstreams=excluded.recent_upstreams,updated_at=now(),last_used_at=now()`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.RequestedModel, o.UpstreamID, source, recentJSON([]string{o.UpstreamID}))
+	    generation=conversation_affinity_bindings.generation+1,recent_upstreams=excluded.recent_upstreams,last_input_tokens=coalesce(excluded.last_input_tokens,conversation_affinity_bindings.last_input_tokens),updated_at=now(),last_used_at=now()`, key.DownstreamKeyID, key.PromptCacheKey, o.ResolvedModelID, o.RequestedModel, o.UpstreamID, source, recentJSON([]string{o.UpstreamID}), o.InputTokens)
 		if e != nil {
 			return AffinityObserveResult{}, e
 		}

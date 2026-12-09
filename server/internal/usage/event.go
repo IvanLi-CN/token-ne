@@ -325,7 +325,7 @@ func (e Event) validateAffinity() (string, string) {
 	}
 	if e.AffinitySource != nil {
 		switch *e.AffinitySource {
-		case "fresh", "exact", "temporary_failover", "fault_failover", "manual", "disabled":
+		case "fresh", "exact", "temporary_failover", "fault_failover", "tier_preference", "manual", "disabled":
 		default:
 			return "affinity_source", "invalid affinity source"
 		}
@@ -334,8 +334,8 @@ func (e Event) validateAffinity() (string, string) {
 		if e.AffinityEpoch == nil {
 			return "affinity_epoch", "is required when affinity_generation is present"
 		}
-		if !affinitySourceIn(e.AffinitySource, "exact", "manual", "fault_failover", "temporary_failover") {
-			return "affinity_source", "must be exact, manual, fault_failover or temporary_failover with a generation"
+		if !affinitySourceIn(e.AffinitySource, "exact", "manual", "fault_failover", "temporary_failover", "tier_preference") {
+			return "affinity_source", "must be exact, manual, fault_failover, temporary_failover or tier_preference with a generation"
 		}
 	}
 	if e.AffinitySource != nil && *e.AffinitySource == "disabled" && (e.AffinityEpoch != nil || e.AffinityGeneration != nil || e.AffinityUpstreamID != nil) {
@@ -344,7 +344,7 @@ func (e Event) validateAffinity() (string, string) {
 	if e.AffinitySource != nil && *e.AffinitySource == "fresh" && (e.AffinityGeneration != nil || e.AffinityUpstreamID != nil) {
 		return "affinity_source", "fresh affinity must not carry a generation or target"
 	}
-	if e.AffinityUpstreamID != nil && !affinitySourceIn(e.AffinitySource, "exact", "manual", "fault_failover", "temporary_failover") {
+	if e.AffinityUpstreamID != nil && !affinitySourceIn(e.AffinitySource, "exact", "manual", "fault_failover", "temporary_failover", "tier_preference") {
 		return "affinity_source", "must describe the affinity target"
 	}
 	if e.AttemptCount > 0 && e.AffinityUpstreamID == nil && affinitySourceIn(e.AffinitySource, "exact", "manual", "temporary_failover") {

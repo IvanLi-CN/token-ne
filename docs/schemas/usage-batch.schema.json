@@ -59,7 +59,7 @@
         },
         "affinity_source": {
           "type": ["string", "null"],
-          "enum": ["fresh", "exact", "manual", "fault_failover", "temporary_failover", "disabled", null]
+          "enum": ["fresh", "exact", "manual", "fault_failover", "temporary_failover", "tier_preference", "disabled", null]
         },
         "affinity_epoch": { "$ref": "#/$defs/nullableInteger" },
         "affinity_generation": {
@@ -306,7 +306,7 @@
             "required": ["affinity_epoch", "affinity_source"],
             "properties": {
               "affinity_epoch": { "type": "integer" },
-              "affinity_source": { "enum": ["exact", "manual", "fault_failover", "temporary_failover"] }
+              "affinity_source": { "enum": ["exact", "manual", "fault_failover", "temporary_failover", "tier_preference"] }
             }
           }
         },
@@ -343,7 +343,7 @@
           "then": {
             "required": ["affinity_source"],
             "properties": {
-              "affinity_source": { "enum": ["exact", "manual", "fault_failover", "temporary_failover"] }
+              "affinity_source": { "enum": ["exact", "manual", "fault_failover", "temporary_failover", "tier_preference"] }
             }
           }
         },

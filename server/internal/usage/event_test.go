@@ -278,3 +278,12 @@ func TestDecodeReasoningEffort(t *testing.T) {
 		t.Fatalf("empty reasoning effort must round-trip as empty: %#v", batch.Events[0].ReasoningEffort)
 	}
 }
+
+func TestDecodeAcceptsTierPreference(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	body := strings.Replace(eventFixture, `"outcome":"success","attempt_count":1`, `"outcome":"success","attempt_count":1,"affinity_source":"tier_preference","affinity_epoch":1,"affinity_generation":2`, 1)
+	batch, p := Decode([]byte(body), "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	if p != nil || len(batch.Events) != 1 || batch.Events[0].AffinitySource == nil || *batch.Events[0].AffinitySource != "tier_preference" {
+		t.Fatalf("tier preference must be accepted: %#v", p)
+	}
+}

@@ -6068,6 +6068,16 @@ components:
           type: string
           enum: [fast, balanced, best]
           description: 上游请求压缩的全局默认级别，默认 balanced。
+        affinity_last_resort_max_context_tokens:
+          type: integer
+          minimum: 10000
+          maximum: 10000000
+          description: 自动兜底绑定允许让位给普通/主力的最大已观测上下文 token；默认 100000。
+        affinity_standard_max_context_tokens:
+          type: integer
+          minimum: 10000
+          maximum: 10000000
+          description: 自动普通绑定允许升级到主力的最大已观测上下文 token；默认 50000。
     RuntimeVersion:
       type: object
       required: [version, commit, built_at]
@@ -8686,8 +8696,8 @@ components:
           description: 下游请求携带的缓存提示键，用于实时会话聚合与会话亲和键；显式键缺失时回退请求头 x-session-id；去除首尾空白、空串归一化为 null、超长截断 256 字符；不是正文。
         affinity_source:
           type: [string, "null"]
-          enum: [fresh, exact, manual, fault_failover, temporary_failover, disabled, null]
-          description: 终态时使用的亲和来源；仅 chat/responses 参与亲和。功能关闭时这些端点为 disabled（即使请求没有亲和键）；其他端点、功能开启但无亲和键或旧事件为空；temporary_failover 表示首次使用的精确桶在本次请求中失败后切换。
+          enum: [fresh, exact, manual, fault_failover, temporary_failover, tier_preference, disabled, null]
+          description: 终态时使用的亲和来源；仅 chat/responses 参与亲和。功能关闭时这些端点为 disabled（即使请求没有亲和键）；其他端点、功能开启但无亲和键或旧事件为空；temporary_failover 表示首次使用的精确桶在本次请求中失败后切换，tier_preference 表示自动普通绑定按上下文阈值主动升级到主力。
         affinity_epoch:
           type: [integer, "null"]
           minimum: 0
@@ -9321,6 +9331,7 @@ components:
         upstream_name: { type: string }
         source: { type: string, enum: [automatic, manual_seed] }
         generation: { type: integer, minimum: 1 }
+        last_input_tokens: { type: [integer, "null"], minimum: 0 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }

@@ -578,9 +578,11 @@ describe("upstreams management", () => {
           : undefined,
     );
     mountUpstreams();
-    fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
+    fireEvent.click(await screen.findByRole("button", { name: "切换 Primary 的档位" }));
+    const group = await screen.findByRole("group", { name: "Primary 的档位" });
+    fireEvent.click(within(group).getByRole("button", { name: "关闭" }));
     expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认关闭" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(
       JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)),

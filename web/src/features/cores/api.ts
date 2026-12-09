@@ -150,7 +150,12 @@ export interface DataPlaneSettings {
   stream_usage_injection: boolean;
   default_request_compression_algorithm: RequestCompressionAlgorithm;
   default_request_compression_level: RequestCompressionLevel;
+  affinity_last_resort_max_context_tokens: number;
+  affinity_standard_max_context_tokens: number;
 }
+
+export const defaultAffinityLastResortMaxContextTokens = 100_000;
+export const defaultAffinityStandardMaxContextTokens = 50_000;
 
 // 早期控制面只返回 stream_usage_injection；缺失的压缩默认值按契约默认值
 // 展示，避免整个数据面设置卡片因一个新增字段不可用。
@@ -158,7 +163,18 @@ type DataPlaneSettingsResponse = {
   stream_usage_injection: boolean;
   default_request_compression_algorithm?: unknown;
   default_request_compression_level?: unknown;
+  affinity_last_resort_max_context_tokens?: unknown;
+  affinity_standard_max_context_tokens?: unknown;
 };
+
+function affinityTokens(value: unknown, fallback: number): number {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 10_000 &&
+    value <= 10_000_000
+    ? value
+    : fallback;
+}
 
 function normalizeDataPlaneSettings(value: DataPlaneSettingsResponse): DataPlaneSettings {
   return {
@@ -169,6 +185,14 @@ function normalizeDataPlaneSettings(value: DataPlaneSettingsResponse): DataPlane
     default_request_compression_level:
       requestCompressionLevelOf(value.default_request_compression_level) ??
       defaultRequestCompressionLevel,
+    affinity_last_resort_max_context_tokens: affinityTokens(
+      value.affinity_last_resort_max_context_tokens,
+      defaultAffinityLastResortMaxContextTokens,
+    ),
+    affinity_standard_max_context_tokens: affinityTokens(
+      value.affinity_standard_max_context_tokens,
+      defaultAffinityStandardMaxContextTokens,
+    ),
   };
 }
 
@@ -216,7 +240,12 @@ export const coresApi = {
         saved.default_request_compression_algorithm !==
           input.default_request_compression_algorithm) ||
       (input.default_request_compression_level !== undefined &&
-        saved.default_request_compression_level !== input.default_request_compression_level)
+        saved.default_request_compression_level !== input.default_request_compression_level) ||
+      (input.affinity_last_resort_max_context_tokens !== undefined &&
+        saved.affinity_last_resort_max_context_tokens !==
+          input.affinity_last_resort_max_context_tokens) ||
+      (input.affinity_standard_max_context_tokens !== undefined &&
+        saved.affinity_standard_max_context_tokens !== input.affinity_standard_max_context_tokens)
     )
       throw invalid();
     return saved;
