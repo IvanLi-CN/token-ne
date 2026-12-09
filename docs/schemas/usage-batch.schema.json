@@ -343,7 +343,7 @@
           "then": {
             "required": ["affinity_source"],
             "properties": {
-              "affinity_source": { "enum": ["exact", "manual", "fault_failover", "temporary_failover", "tier_preference"] }
+              "affinity_source": { "enum": ["exact", "manual", "temporary_failover"] }
             }
           }
         },

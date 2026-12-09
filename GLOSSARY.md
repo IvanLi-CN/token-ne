@@ -261,7 +261,7 @@ _Avoid_: Context length, prompt size, estimated tokens
 _Avoid_: Context limit, tier limit, upgrade threshold
 
 **Last-resort binding** (兜底绑定):
-自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略，否则用于选路。
+自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；否则用于选路。
 _Avoid_: Fallback binding, conversation fallback, manual fallback
 
 **Effective affinity target** (有效亲和目标):
@@ -297,7 +297,7 @@ _Avoid_: History, sticky list, cache hint
 _Avoid_: Random assignment, fallback, first match
 
 **Fault failover** (故障接管):
-自动 **Conversation-model binding** 的目标不在当前候选集合，或目标为 `last_resort`、存在主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时，本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
+自动 **Conversation-model binding** 的目标不在当前候选集合，或目标为 `last_resort`、存在主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时（观测缺失时按旧行为），本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
 _Avoid_: Retry, sticky escape
 
 **Temporary binding failure** (临时绑定失败):

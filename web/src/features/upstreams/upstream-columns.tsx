@@ -1,7 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { NavigateFunction } from "react-router";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import type { Column } from "../../components/data-table";
@@ -118,6 +118,7 @@ function TierAction({ upstream, refresh }: { upstream: Upstream; refresh: () => 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const [confirming, setConfirming] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const current = upstreamTier(upstream);
   async function apply(tier: UpstreamTier): Promise<boolean> {
     if (pending) return false;
@@ -143,6 +144,7 @@ function TierAction({ upstream, refresh }: { upstream: Upstream; refresh: () => 
   function choose(tier: UpstreamTier) {
     if (tier === current) return;
     if (tier === "disabled") {
+      setError(undefined);
       setOpen(false);
       setConfirming(true);
       return;
@@ -160,6 +162,7 @@ function TierAction({ upstream, refresh }: { upstream: Upstream; refresh: () => 
       >
         <Popover.Trigger asChild>
           <Button
+            ref={triggerRef}
             variant="secondary"
             disabled={pending}
             aria-label={`切换 ${upstream.name} 的档位`}
@@ -191,6 +194,7 @@ function TierAction({ upstream, refresh }: { upstream: Upstream; refresh: () => 
       </Popover.Root>
       <ConfirmDialog
         open={confirming}
+        restoreFocusTo={triggerRef}
         onOpenChange={(next) => {
           setConfirming(next);
           if (!next) setError(undefined);

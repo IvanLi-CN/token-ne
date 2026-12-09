@@ -39,6 +39,7 @@ const compressionLevelChoices: Record<
 // consequences (missing token and cost facts) are silent afterwards.
 export function DataPlaneSettingsCard() {
   const [confirming, setConfirming] = useState(false);
+  const [affinityPending, setAffinityPending] = useState(false);
   const [receipt, setReceipt] = useState("");
   // null 表示跟随已保存设置；有草稿时开关保存的仍是已保存的压缩默认值。
   const [draft, setDraft] = useState<Pick<
@@ -74,7 +75,7 @@ export function DataPlaneSettingsCard() {
       );
     },
   });
-  const busy = updateSwitch.isPending || updateDefaults.isPending;
+  const busy = updateSwitch.isPending || updateDefaults.isPending || affinityPending;
   const algorithm =
     draft?.default_request_compression_algorithm ?? saved?.default_request_compression_algorithm;
   const level =
@@ -223,7 +224,11 @@ export function DataPlaneSettingsCard() {
             </div>
             {saved && (
               <div className="border-t border-[var(--border-quiet)] pt-4">
-                <AffinityPreferencesSection saved={saved} />
+                <AffinityPreferencesSection
+                  saved={saved}
+                  busy={busy}
+                  onPendingChange={setAffinityPending}
+                />
               </div>
             )}
           </>

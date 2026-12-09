@@ -207,7 +207,7 @@ create index conversation_affinity_observations_created
 | `affinity_source == temporary_failover` | `applied=false, reason=temporary_failover` |
 | `observed_epoch != current_epoch` | `applied=false, reason=stale_epoch` |
 | 精确桶存在、`observed_generation == generation`、`affinity_source == fault_failover`、来源为 `automatic` | 替换 `upstream_id`，`generation += 1`；`applied=true, reason=replaced` |
-| 精确桶存在、`observed_generation == generation`、`affinity_source == tier_preference`、来源为 `automatic` | 替换 `upstream_id`，`generation += 1`；`applied=true, reason=replaced` |
+| 精确桶存在、`observed_generation == generation`、`affinity_source == tier_preference`、来源为 `automatic`、目标与当前精确桶不同 | 替换 `upstream_id`，`generation += 1`；`applied=true, reason=replaced` |
 | 精确桶存在、`observed_generation == generation`、`affinity_source == fault_failover`、来源为 `manual_seed` | `applied=false, reason=generation_conflict` |
 | 精确桶存在、`observed_generation == generation`、`affinity_source == tier_preference`、来源为 `manual_seed` | `applied=false, reason=generation_conflict` |
 | 精确桶存在、`observed_generation == null`、目标与当前精确桶相同 | 节流更新 `last_used_at`；`applied=true, reason=confirmed` |
@@ -221,7 +221,7 @@ create index conversation_affinity_observations_created
 
 拒绝响应必须附带当前 `epoch`、`fallback` 与 `exact` 快照，供 core 覆盖缓存。`last_used_at` 仅在该值早于当前时间 1 小时时更新；节流不得跳过创建、确认或替换。
 
-observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一次处理结果，不重复推进 generation 或 `last_used_at`。精确桶来源为 `manual_seed` 时必须拒绝 `fault_failover` 替换（`reason=generation_conflict`），人工硬约束只允许人工改绑或 reset 解除。
+observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一次处理结果，不重复推进 generation 或 `last_used_at`。精确桶来源为 `manual_seed` 时必须拒绝 `fault_failover` 或 `tier_preference` 替换（`reason=generation_conflict`），人工硬约束只允许人工改绑或 reset 解除。
 
 ### 3.3 `GET /internal/v1/affinity/snapshot`
 

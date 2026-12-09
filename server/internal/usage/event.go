@@ -344,7 +344,7 @@ func (e Event) validateAffinity() (string, string) {
 	if e.AffinitySource != nil && *e.AffinitySource == "fresh" && (e.AffinityGeneration != nil || e.AffinityUpstreamID != nil) {
 		return "affinity_source", "fresh affinity must not carry a generation or target"
 	}
-	if e.AffinityUpstreamID != nil && !affinitySourceIn(e.AffinitySource, "exact", "manual", "fault_failover", "temporary_failover", "tier_preference") {
+	if e.AffinityUpstreamID != nil && !affinitySourceIn(e.AffinitySource, "exact", "manual", "temporary_failover") {
 		return "affinity_source", "must describe the affinity target"
 	}
 	if e.AttemptCount > 0 && e.AffinityUpstreamID == nil && affinitySourceIn(e.AffinitySource, "exact", "manual", "temporary_failover") {

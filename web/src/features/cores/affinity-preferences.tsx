@@ -10,7 +10,15 @@ import { coresApi, type DataPlaneSettings } from "./api";
  * Advanced tier-handover thresholds. The values are observed context tokens of
  * the last complete success, not the current request size.
  */
-export function AffinityPreferencesSection({ saved }: { saved: DataPlaneSettings }) {
+export function AffinityPreferencesSection({
+  saved,
+  busy,
+  onPendingChange,
+}: {
+  saved: DataPlaneSettings;
+  busy: boolean;
+  onPendingChange: (pending: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const [lastResort, setLastResort] = useState(saved.affinity_last_resort_max_context_tokens);
   const [standard, setStandard] = useState(saved.affinity_standard_max_context_tokens);
@@ -32,6 +40,7 @@ export function AffinityPreferencesSection({ saved }: { saved: DataPlaneSettings
       setStandard(result.affinity_standard_max_context_tokens);
       setReceipt("已保存亲和档位偏好");
     },
+    onSettled: () => onPendingChange(false),
   });
   const dirty =
     lastResort !== saved.affinity_last_resort_max_context_tokens ||
@@ -53,9 +62,10 @@ export function AffinityPreferencesSection({ saved }: { saved: DataPlaneSettings
         </div>
         <Button
           variant="secondary"
-          disabled={!dirty || save.isPending}
+          disabled={!dirty || busy || save.isPending}
           onClick={() => {
             setReceipt("");
+            onPendingChange(true);
             save.mutate();
           }}
         >
@@ -69,7 +79,7 @@ export function AffinityPreferencesSection({ saved }: { saved: DataPlaneSettings
           hint="不超过此值时，自动兜底绑定让位给普通或主力；超过则保持兜底以保护 prompt cache。"
           value={lastResort}
           onChange={setLastResort}
-          disabled={save.isPending}
+          disabled={busy || save.isPending}
         />
         <TokenThresholdSlider
           id="affinity-standard-threshold"
@@ -77,7 +87,7 @@ export function AffinityPreferencesSection({ saved }: { saved: DataPlaneSettings
           hint="不超过此值时，自动普通绑定升级到主力；超过则保持普通。"
           value={standard}
           onChange={setStandard}
-          disabled={save.isPending}
+          disabled={busy || save.isPending}
         />
       </div>
       {save.isError && (
