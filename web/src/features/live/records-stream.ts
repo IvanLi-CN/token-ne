@@ -1,0 +1,221 @@
+import type { ActiveRecord, LiveRecord } from "./contract";
+
+/** Filters shared by the records form and the client-side active-row filter. */
+export interface RecordsFilterState {
+  model: string;
+  resolved_model: string;
+  upstream: string;
+  status: string;
+  downstream_key: string;
+  source: string;
+}
+
+export const emptyRecordFilters: RecordsFilterState = {
+  model: "",
+  resolved_model: "",
+  upstream: "",
+  status: "",
+  downstream_key: "",
+  source: "",
+};
+
+/** The active group is a live gauge, not a paginated history. */
+export const INFLIGHT_DISPLAY_LIMIT = 100;
+
+export type StreamRow =
+  | {
+      kind: "inflight";
+      key: string;
+      identity: string;
+      record: ActiveRecord;
+    }
+  | {
+      kind: "terminal";
+      key: string;
+      identity: string;
+      record: LiveRecord;
+    };
+
+export interface MergeStreamOptions {
+  terminalOnly: boolean;
+  inflightLimit?: number;
+  /** Hub-reported active records omitted from the snapshot. */
+  overflow?: number;
+}
+
+export interface MergedStream {
+  rows: StreamRow[];
+  inflightShown: number;
+  /** Active rows matching the filters (including unknown-grace rows), plus hub overflow. */
+  inflightTotal: number;
+  /** Rows hidden by the 100-row display cap, plus hub overflow. */
+  inflightHidden: number;
+  terminalCount: number;
+}
+
+function activeStartedAt(record: ActiveRecord): number {
+  if (!record.started_at) return 0;
+  const at = Date.parse(record.started_at);
+  return Number.isNaN(at) ? 0 : at;
+}
+
+function terminalOccurredAt(record: LiveRecord): number {
+  const at = Date.parse(record.occurred_at);
+  return Number.isNaN(at) ? 0 : at;
+}
+
+function activeMatches(record: ActiveRecord, filters: RecordsFilterState): boolean {
+  if (filters.model && record.requested_model !== filters.model) return false;
+  if (filters.resolved_model && record.resolved_model !== filters.resolved_model) return false;
+  if (filters.upstream && record.upstream_id !== filters.upstream) return false;
+  if (filters.downstream_key && record.downstream_key_id !== filters.downstream_key) return false;
+  // An in-flight row is always a gateway event; a source filter for imported
+  // history cannot match it.
+  if (filters.source && filters.source !== "gateway") return false;
+  // Status is a terminal outcome. The caller forces terminal-only mode when
+  // this filter is set, so no active row can match it.
+  if (filters.status) return false;
+  return true;
+}
+
+export function activeRow(record: ActiveRecord): StreamRow {
+  return {
+    kind: "inflight",
+    key: `inflight:${record.request_id}`,
+    identity: record.request_id,
+    record,
+  };
+}
+
+export function terminalRow(record: LiveRecord): StreamRow {
+  return {
+    kind: "terminal",
+    key: `terminal:${record.event_id}`,
+    identity: record.request_id || record.event_id,
+    record,
+  };
+}
+
+/**
+ * Merge the active snapshot with the terminal records. The records topic is
+ * already filtered and capped by the server; only active rows are filtered
+ * here. A terminal row always wins over an active row with the same request id.
+ */
+export function mergeStreamRows(
+  active: readonly ActiveRecord[],
+  terminal: readonly LiveRecord[],
+  filters: RecordsFilterState,
+  options: MergeStreamOptions,
+): MergedStream {
+  const terminalRows = [...terminal].sort((left, right) => {
+    const byTime = terminalOccurredAt(right) - terminalOccurredAt(left);
+    return byTime !== 0 ? byTime : right.event_id.localeCompare(left.event_id);
+  });
+  const terminalIdentities = new Set(
+    terminalRows.map((record) => record.request_id || record.event_id),
+  );
+  const activeLimit = options.inflightLimit ?? INFLIGHT_DISPLAY_LIMIT;
+  const filteredActive = options.terminalOnly
+    ? []
+    : active
+        .filter((record) => activeMatches(record, filters))
+        .sort((left, right) => {
+          const byTime = activeStartedAt(right) - activeStartedAt(left);
+          return byTime !== 0 ? byTime : left.request_id.localeCompare(right.request_id);
+        })
+        .filter((record) => !terminalIdentities.has(record.request_id));
+  const shownActive = filteredActive.slice(0, activeLimit);
+  const overflow = options.overflow ?? 0;
+  return {
+    rows: [...shownActive.map(activeRow), ...terminalRows.map(terminalRow)],
+    inflightShown: shownActive.length,
+    inflightTotal: options.terminalOnly ? 0 : filteredActive.length + overflow,
+    inflightHidden: options.terminalOnly
+      ? 0
+      : Math.max(0, filteredActive.length - activeLimit) + overflow,
+    terminalCount: terminalRows.length,
+  };
+}
+
+export interface FrozenStream {
+  order: string[];
+  identities: Set<string>;
+  rows: Map<string, StreamRow>;
+}
+
+export function freezeStream(rows: readonly StreamRow[]): FrozenStream {
+  return {
+    order: rows.map((row) => row.key),
+    identities: new Set(rows.map((row) => row.identity)),
+    rows: new Map(rows.map((row) => [row.key, row])),
+  };
+}
+
+export interface PausedStream {
+  rows: StreamRow[];
+  newCount: number;
+}
+
+export interface FrozenUpdateOptions {
+  /** Hide frozen in-flight rows because the current view is terminal-only. */
+  dropInflight?: boolean;
+  /** Request ids present in the unfiltered live.active payload. */
+  liveActiveIds?: ReadonlySet<string>;
+  /** All request identities in the unfiltered active+terminal payloads. */
+  allIdentities?: Iterable<string>;
+}
+
+/**
+ * Pause freezes the row set, not the row content: an existing in-flight row
+ * keeps updating and becomes a terminal row in place when its record arrives.
+ * A row that vanished without a terminal record stays as "unknown" until the
+ * user resumes. Rows that appeared after the pause are counted by identity and
+ * not shown.
+ */
+export function updateFrozenStream(
+  frozen: FrozenStream,
+  current: readonly StreamRow[],
+  options: FrozenUpdateOptions = {},
+): PausedStream {
+  const byIdentity = new Map<string, StreamRow>();
+  for (const row of current) {
+    if (!byIdentity.has(row.identity)) byIdentity.set(row.identity, row);
+  }
+  const rows: StreamRow[] = [];
+  for (const key of frozen.order) {
+    const previous = frozen.rows.get(key);
+    if (!previous) continue;
+    const next = byIdentity.get(previous.identity);
+    if (next) {
+      const promoted = { ...next, key: previous.key };
+      rows.push(promoted);
+      // Persist the promoted row: a later tick may no longer carry the
+      // terminal record, and the frozen row must keep the terminal result.
+      frozen.rows.set(key, promoted);
+      continue;
+    }
+    if (previous.kind === "inflight") {
+      if (options.dropInflight) continue;
+      if (options.liveActiveIds?.has(previous.identity)) continue;
+      rows.push({
+        ...previous,
+        record: { ...previous.record, unknown: true },
+      });
+    } else {
+      rows.push(previous);
+    }
+  }
+  const newIdentities = new Set<string>();
+  const identities = options.allIdentities ?? current.map((row) => row.identity);
+  for (const identity of identities) {
+    if (!frozen.identities.has(identity)) newIdentities.add(identity);
+  }
+  return { rows, newCount: newIdentities.size };
+}
+
+export function activeElapsedMs(record: ActiveRecord, now: number): number | null {
+  if (!record.started_at) return null;
+  const started = Date.parse(record.started_at);
+  if (Number.isNaN(started)) return null;
+  return Math.max(0, now - started);
+}

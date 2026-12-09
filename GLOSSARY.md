@@ -601,7 +601,7 @@ _Avoid_: Dashboard, real-time report
 _Avoid_: WebSocket, polling stream, spool replay
 
 **In-flight request** (在途请求):
-已进入**Core**、尚未到达终态的下游请求。
+已进入**Core**、尚未到达终态的下游请求；注册发生在认证与路由之后，本地拒绝不属于在途请求。
 _Avoid_: Active call, running request
 
 **Active snapshot** (活跃快照):
@@ -687,8 +687,20 @@ _Avoid_: Request page, trace view
 _Avoid_: Usage list, request history page, request table
 
 **Live records** (实时记录):
-**Live view** 中的「记录」视图，展示实时流中的终态用量记录；与 **Request log** 共用列语义，但只覆盖滚动窗口，不做历史区间分析。
-_Avoid_: realtime log, live request list
+**Live view** 中的「记录」视图，展示在途请求与最近 5 分钟的终态记录；默认两者都显示，「仅终态模式」只保留终态记录。与 **Request log** 共用列语义，但不做历史区间分析。
+_Avoid_: realtime log, live table
+
+**Terminal record** (终态记录):
+已落库的终态用量行；在**Live records**中作为非在途行出现，既可能是网关事件，也可能是**Imported usage bucket**。
+_Avoid_: Finished row, completed event
+
+**Terminal-only mode** (仅终态模式):
+**Live records**的视图开关：只显示**Terminal record**并隐藏**In-flight request**；不改变数据采集或其他视图。
+_Avoid_: Filter, log mode
+
+**Paused live records** (暂停实时记录):
+**Live records**的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行显示“状态未知”并保留到恢复；仅因视图筛选不可见的行不标记“状态未知”。恢复后回到实时流。
+_Avoid_: Frozen list, stopped stream
 
 **Cache hit rate** (缓存命中率):
 **Cached input tokens** 占 **Input tokens** 的比例；分子与分母必须来自同一批记录，任一计数缺失时该比例未知，不按 0 计入。

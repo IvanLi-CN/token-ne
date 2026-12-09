@@ -4,7 +4,7 @@
 
 ## Current Status
 
-- Implementation: 实时页、亲和可见性、会话/上游详情页与 scoped 记录均已实现；剩余项见 Remaining Gaps
+- Implementation: 实时页、亲和可见性、会话/上游详情页与 scoped 记录均已实现；REQ-LIVE-031（实时记录合并在途行）已实现；剩余项见 Remaining Gaps
 - Lifecycle: active
 - Catalog note: `/live`、单一认证 SSE、core 活跃快照、500ms 轮询、250ms/1s/2s 合并窗口、`prompt_cache_key` 元数据与 demo 场景均已落地；REQ-LIVE-013 已返回亲和字段，亲和候选排序与当前绑定重算仍待实现；5 分钟工作集亲和快照、每模型 chip/popover、上游亲和计数、会话/上游可深链详情页、scoped 调用记录与 `live.upstream-detail` 已落地；响应头级 `Referrer-Policy` 与原始 key 的日志/审计脱敏仍待补。 评审回合已补齐：实时页筛选/排序进 URL、实时记录表与模型性能表窗口化、上游卡片网格窗口化（会话列表加行语义）、两 topic 的 `captured_at` 对账、卡片不再用 `role=link` 包裹按钮、上游亲和 popover 可由键盘激活打开、上游详情返回上游网格、上游详情长文本单元格单行截断、任意 `prompt_cache_key` 形态可深链；仍未实现：路由决策/出站代理/实例列表的窗口化、响应头级 `Referrer-Policy`、记录详情抽屉的 URL 化。
 
@@ -42,15 +42,15 @@
 | REQ-LIVE-028 | 已实现 | `/live/upstreams/:id` 与 `?section=conversations\|models\|records` 可深链、刷新恢复；对话/模型成员来自每 tick 工作集亲和快照，行内与指标只计 `usage_events.upstream_id = :id`（切走的调用不计，无调用显示 0/—）；`live.upstream-detail` 按 section 独立游标（20/50/100）批量返回每页行的 `m5` 与 `today` 六项指标，`today` 用业务时区切分，超帧预算从末尾丢弃并计 `truncated`；记录区复用实时记录行与详情抽屉（实时尾部 + 上游筛选历史）；三张列表均为窗口化；未知或已归档 id 经上游目录判定为显式不可用。 |
 | REQ-LIVE-029 | 部分实现 | 会话/上游详情及其 section 由路径与查询参数唯一指定，刷新、前进/后退与直接粘贴均可恢复；无效或未知 id 显示明确不可用态；卡片与上游卡片点击、“更多 → 亲和”均导航到可寻址页面（原会话亲和抽屉已删除）。实时页的实时记录详情抽屉仍为组件内弹窗，未纳入 URL。 实时页的筛选、会话排序与 KPI/活动/热图/错误/路由窗口已由 URL 承载（默认值不写回），刷新与前后退恢复同一界面；仅实时记录详情抽屉仍为组件内弹窗。 |
 | REQ-LIVE-030 | 部分实现 | 会话列表已用 `useWindowVirtualizer` 实现窗口化；实时记录表、模型性能表与上游卡片网格已窗口化（上游网格按宿主宽度计算 1/2/3/4 列，保留 `aria-setsize`/`aria-posinset`，仅挂载可见行）；路由决策、出站代理与实例列表仍全量渲染。上游详情的对话/模型/记录三张列表与 scoped 记录已窗口化。 |
+| REQ-LIVE-031 | 已实现 | Web 组合 `live.active` + `live.records`：在途行置顶、阶段与实时耗时、`terminal_only=1` 仅终态、状态筛选强制仅终态、20/50/100 只限终态与在途 100 条上限、暂停冻结行集合但更新已有行、暂停期间仅终态/状态筛选隐藏在途行、未过滤身份集计数、在途抽屉的 hub `unknown` 与终态耗时、终态交接焦点回退；`records-stream.test.ts`、`panels-records.test.tsx`、`page.test.tsx` 覆盖合并/去重/暂停/筛选/URL/抽屉；视觉证据见 `docs/specs/realtime-dashboard/assets/live-records-inflight-{dark,light}.png`。 |
 
-- Requirement coverage: 24 / 30 已实现；6 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-026、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；0 未实现；0 阻塞。
-- Verification commands（均在本工作树实际执行）：
-  - `cd core && cargo test` — 通过。
-  - `cd server && go test ./...` — 通过。
-  - `cd web && bun run test` — 30 个测试文件、224 个测试通过。
+- Requirement coverage: 25 / 31 已实现；6 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-026、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；0 未实现；0 阻塞。
+- Verification commands（本次 REQ-LIVE-031 只触及 Web 与文档）：
+  - `cd web && bun run test` — 71 个测试文件、553 个测试通过。
   - `cd web && bun run typecheck` — 通过。
   - `cd web && bun run build` — 通过。
   - `git diff --check` — 通过。
+  - `cd core && cargo test` / `cd server && go test ./...` — 本次未改 core/server，未重跑；沿用主题既有记录。
 - Rollout facts:
   - 迁移 `server/migrations/00020_usage_prompt_cache_key.sql` 仅新增可空 `usage_events.prompt_cache_key`；`usage_events.affinity_*` 列与亲和相关表由 conversation-affinity 迁移单独引入，不属于本主题。
   - `/api/events` 由 `httpapi.LiveRegistrar` 挂载；`live.NewHub` 随进程启动，无独立存储。

@@ -1,6 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Pause, Play } from "lucide-react";
-import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ColumnSettings } from "../../components/column-settings";
 import { type Column, DataTable } from "../../components/data-table";
 import { Button, Input, StatusBadge } from "../../components/primitives";
@@ -12,19 +20,33 @@ import { keysApi } from "../keys/api";
 import { modelsApi } from "../models/api";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { outcomeTone, type RequestDetail } from "../requests/api";
-import { useColumnPreference } from "../requests/column-preference";
+import { type ColumnPreferenceControls, useColumnPreference } from "../requests/column-preference";
 import { RequestDrawer } from "../requests/detail-drawer";
+import { egressLabel } from "../requests/presentation";
 import {
   fixedRecordColumns,
   recordColumnSettingsItems,
   resolveRecordColumns,
 } from "../requests/record-columns";
 import { upstreamsApi } from "../upstreams/api";
-import { useLive, useLiveTopic } from "./context";
-import type { LiveRecord } from "./contract";
-import { recordsTrend } from "./derive";
-import { outcomeLabels } from "./format";
-import { CachedSnapshotNote, LiveSection, TopicGate } from "./ui";
+import { type LiveTopicView, useLive, useLiveTopic } from "./context";
+import type { ActiveRecord, LiveRecord } from "./contract";
+import { recordsTrend, type TrendPoint } from "./derive";
+import { displayBytes, outcomeLabels, phaseMeta } from "./format";
+import { InflightRecordDrawer } from "./inflight-drawer";
+import {
+  activeElapsedMs,
+  activeRow,
+  emptyRecordFilters,
+  type FrozenStream,
+  freezeStream,
+  mergeStreamRows,
+  type RecordsFilterState,
+  type StreamRow,
+  terminalRow,
+  updateFrozenStream,
+} from "./records-stream";
+import { CachedSnapshotNote, LiveSection, TopicGate, TopicSkeleton, TopicUnavailable } from "./ui";
 import { UpstreamLabel } from "./upstream-label";
 
 type TrendMetric = "requests" | "tokens" | "cost";
@@ -41,23 +63,7 @@ const statusOptions = [
   ...Object.entries(outcomeLabels).map(([value, label]) => ({ value, label })),
 ];
 
-export interface RecordsFilterState {
-  model: string;
-  resolved_model: string;
-  upstream: string;
-  status: string;
-  downstream_key: string;
-  source: string;
-}
-
-export const emptyRecordFilters: RecordsFilterState = {
-  model: "",
-  resolved_model: "",
-  upstream: "",
-  status: "",
-  downstream_key: "",
-  source: "",
-};
+export { emptyRecordFilters, type RecordsFilterState } from "./records-stream";
 
 /**
  * Row definition of a call record, shared by the live records table and every
@@ -122,28 +128,376 @@ export function liveRecordColumns(
   ];
 }
 
+type FilterOption = { value: string; label: string; keywords?: string; note?: string };
+
+interface InflightCellContext {
+  now: number;
+  keyNames: Map<string, string>;
+  upstreamNames: Map<string, string>;
+  onOpen: (row: ActiveRecord, element: HTMLButtonElement) => void;
+}
+
+function inflightCell(key: string, row: ActiveRecord, context: InflightCellContext): ReactNode {
+  switch (key) {
+    case "time":
+      return row.started_at ? (
+        <time dateTime={row.started_at} className="tabular-nums" title="开始时间">
+          {displayTime(row.started_at)}
+        </time>
+      ) : (
+        "—"
+      );
+    case "model":
+      return row.requested_model ?? "—";
+    case "resolved":
+      return row.resolved_model ?? "—";
+    case "upstream":
+      return (
+        <UpstreamLabel
+          id={row.upstream_id}
+          name={context.upstreamNames.get(row.upstream_id ?? "")}
+        />
+      );
+    case "upstream_model":
+      return row.upstream_model ?? "—";
+    case "status":
+      return row.unknown ? (
+        <StatusBadge tone="warning">状态未知</StatusBadge>
+      ) : (
+        <StatusBadge tone="neutral">{phaseMeta[row.phase ?? ""]?.label ?? "未知"}</StatusBadge>
+      );
+    case "key":
+      return context.keyNames.get(row.downstream_key_id ?? "") ?? row.downstream_key_id ?? "—";
+    case "source":
+      return "gateway";
+    case "requests":
+      return "1";
+    case "attempts":
+      return displayNumber(row.attempt_count);
+    case "ttft":
+      return displayMs(row.ttft_ms);
+    case "duration":
+      return row.unknown ? "—" : displayMs(activeElapsedMs(row, context.now));
+    case "egress":
+      return egressLabel(row);
+    case "req_bytes_downstream":
+      return displayBytes(row.request_bytes);
+    case "resp_bytes_downstream":
+      return displayBytes(row.response_bytes);
+    case "error_class":
+      return row.error_class ?? "—";
+    case "request_id":
+      return (
+        <code className="block max-w-40 truncate" title={row.request_id}>
+          {row.request_id}
+        </code>
+      );
+    case "prompt_cache_key":
+      return row.prompt_cache_key ? (
+        <code className="block max-w-40 truncate" title={row.prompt_cache_key}>
+          {row.prompt_cache_key}
+        </code>
+      ) : (
+        "—"
+      );
+    case "tokens":
+    case "cost":
+      return "—";
+    case "detail":
+      return (
+        <Button
+          variant="secondary"
+          aria-label={`查看在途请求 ${row.request_id}`}
+          onClick={(event) => context.onOpen(row, event.currentTarget)}
+        >
+          查看
+        </Button>
+      );
+    default:
+      return "—";
+  }
+}
+
+function RecordsControls({
+  topic,
+  state,
+  limit,
+  onLimit,
+  paused,
+  onTogglePause,
+  terminalOnly,
+  statusFiltered,
+  onTerminalOnly,
+  inflightTotal,
+  terminalCount,
+  inflightHidden,
+  newCount,
+}: {
+  topic: LiveTopicView<unknown>;
+  state: { status: string; now: number };
+  limit: number;
+  onLimit: (next: 20 | 50 | 100) => void;
+  paused: boolean;
+  onTogglePause: () => void;
+  terminalOnly: boolean;
+  statusFiltered: boolean;
+  onTerminalOnly: (next: boolean) => void;
+  inflightTotal: number;
+  terminalCount: number;
+  inflightHidden: number;
+  newCount: number;
+}) {
+  const effectiveTerminalOnly = terminalOnly || statusFiltered;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {/* 说明性文字在左，操作控件（条数、暂停、仅终态）在右端。 */}
+      <CachedSnapshotNote view={topic} state={state} />
+      <fieldset className="segmented-control range-control">
+        <legend className="visually-hidden">终态条数</legend>
+        {([20, 50, 100] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={limit === value}
+            onClick={() => onLimit(value)}
+          >
+            {value}
+          </button>
+        ))}
+      </fieldset>
+      <Button variant="secondary" aria-pressed={paused} onClick={onTogglePause}>
+        {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
+        {paused ? "继续" : "暂停"}
+      </Button>
+      <Button
+        variant="secondary"
+        aria-pressed={effectiveTerminalOnly}
+        aria-disabled={statusFiltered || undefined}
+        title={statusFiltered ? "状态筛选仅匹配终态记录" : undefined}
+        onClick={() => {
+          if (!statusFiltered) onTerminalOnly(!terminalOnly);
+        }}
+      >
+        仅终态
+      </Button>
+      <StatusBadge tone={paused ? "warning" : "neutral"}>
+        {paused
+          ? `已暂停 · 新增 ${newCount}`
+          : effectiveTerminalOnly
+            ? `${terminalCount} 终态`
+            : `${inflightTotal} 在途 · ${terminalCount} 终态`}
+      </StatusBadge>
+      {!paused && !effectiveTerminalOnly && inflightHidden > 0 ? (
+        <span className="muted text-xs">另有 {inflightHidden} 条未显示</span>
+      ) : null}
+    </div>
+  );
+}
+
+function RecordsFilters({
+  draft,
+  onDraft,
+  onSubmit,
+  onReset,
+  modelOptions,
+  upstreamOptions,
+  keyOptions,
+  columnPreference,
+}: {
+  draft: RecordsFilterState;
+  onDraft: (next: RecordsFilterState) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onReset: () => void;
+  modelOptions: FilterOption[];
+  upstreamOptions: FilterOption[];
+  keyOptions: FilterOption[];
+  columnPreference: ColumnPreferenceControls;
+}) {
+  return (
+    <form className="live-filter-bar" onSubmit={onSubmit} onReset={onReset}>
+      <label className="grid gap-1 text-xs" htmlFor="live-filter-model">
+        模型
+        <SearchSelect
+          id="live-filter-model"
+          label="模型"
+          value={draft.model}
+          options={modelOptions}
+          onChange={(value) => onDraft({ ...draft, model: value })}
+          placeholder="全部模型"
+          searchPlaceholder="搜索模型"
+          emptyText="没有匹配的模型"
+        />
+      </label>
+      <label className="grid gap-1 text-xs" htmlFor="live-filter-resolved">
+        解析后模型
+        <SearchSelect
+          id="live-filter-resolved"
+          label="解析后模型"
+          value={draft.resolved_model}
+          options={modelOptions}
+          onChange={(value) => onDraft({ ...draft, resolved_model: value })}
+          placeholder="全部模型"
+          searchPlaceholder="搜索模型"
+          emptyText="没有匹配的模型"
+        />
+      </label>
+      <label className="grid gap-1 text-xs" htmlFor="live-filter-upstream">
+        上游
+        <SearchSelect
+          id="live-filter-upstream"
+          label="上游"
+          value={draft.upstream}
+          options={upstreamOptions}
+          onChange={(value) => onDraft({ ...draft, upstream: value })}
+          placeholder="全部上游"
+          searchPlaceholder="搜索名称或 ID"
+          emptyText="没有匹配的上游"
+        />
+      </label>
+      <div className="grid gap-1 text-xs">
+        <span>状态</span>
+        <Select
+          name="status"
+          label="状态筛选"
+          value={draft.status}
+          options={statusOptions}
+          onValueChange={(value) => onDraft({ ...draft, status: value })}
+        />
+      </div>
+      <label className="grid gap-1 text-xs" htmlFor="live-filter-key">
+        下游 Key
+        <SearchSelect
+          id="live-filter-key"
+          label="下游 Key"
+          value={draft.downstream_key}
+          options={keyOptions}
+          onChange={(value) => onDraft({ ...draft, downstream_key: value })}
+          placeholder="全部 Key"
+          searchPlaceholder="搜索名称、ID 或 key 值"
+          emptyText="没有匹配的 Key"
+        />
+      </label>
+      <label className="grid gap-1 text-xs" htmlFor="live-filter-source">
+        来源
+        <Input
+          id="live-filter-source"
+          name="source"
+          defaultValue={draft.source}
+          placeholder="实例或来源"
+        />
+      </label>
+      <Button type="submit">应用筛选</Button>
+      <Button type="reset" variant="secondary">
+        清空
+      </Button>
+      <div className="ml-auto">
+        <ColumnSettings
+          label="实时记录 列设置"
+          items={recordColumnSettingsItems("live.records", columnPreference.preference)}
+          hidden={columnPreference.preference.hidden}
+          onToggle={columnPreference.toggle}
+          onReorder={columnPreference.reorder}
+          onReset={columnPreference.reset}
+        />
+      </div>
+    </form>
+  );
+}
+
+function RecordsTrend({
+  trend,
+  metric,
+  onMetric,
+}: {
+  trend: TrendPoint[];
+  metric: TrendMetric;
+  onMetric: (next: TrendMetric) => void;
+}) {
+  return (
+    <div className="live-record-trend">
+      <span className="muted text-xs">最近 10 分钟终态记录序列</span>
+      <div className="flex items-center gap-1">
+        {(["requests", "tokens", "cost"] as const).map((entry) => (
+          <Button
+            key={entry}
+            variant="secondary"
+            aria-pressed={metric === entry}
+            onClick={() => onMetric(entry)}
+          >
+            {entry === "requests" ? "请求量" : entry === "tokens" ? "Token" : "费用"}
+          </Button>
+        ))}
+      </div>
+      <StepTrend
+        points={trend}
+        color={recordTrendHues[metric]}
+        valueFormatter={(value) => (metric === "cost" ? displayMoney(value) : displayNumber(value))}
+        labelFormatter={(at) => displayTime(new Date(at).toISOString())}
+      />
+      <p className="muted text-xs">迷你趋势与活动图使用同一终态请求/Token/费用口径。</p>
+    </div>
+  );
+}
+
+function RecordsTable({
+  bothLoading,
+  hasAnyPayload,
+  recordsTopic,
+  activeTopic,
+  table,
+}: {
+  bothLoading: boolean;
+  hasAnyPayload: boolean;
+  recordsTopic: LiveTopicView<unknown>;
+  activeTopic: LiveTopicView<unknown>;
+  table: ReactNode;
+}) {
+  if (bothLoading) return <TopicSkeleton label="正在等待实时记录" />;
+  if (hasAnyPayload) {
+    return (
+      <div className="space-y-3">
+        {recordsTopic.unavailable ? (
+          <TopicUnavailable view={recordsTopic} title="终态记录暂不可用" />
+        ) : null}
+        {activeTopic.unavailable ? (
+          <TopicUnavailable view={activeTopic} title="在途请求暂不可用" />
+        ) : null}
+        {table}
+      </div>
+    );
+  }
+  return (
+    <TopicGate view={recordsTopic} label="正在等待实时记录">
+      {table}
+    </TopicGate>
+  );
+}
+
 export function RecordsSection({
   limit,
   onLimit,
   filters,
   onFilters,
+  terminalOnly,
+  onTerminalOnly,
 }: {
   limit: number;
   onLimit: (next: 20 | 50 | 100) => void;
   filters: RecordsFilterState;
   onFilters: (next: RecordsFilterState) => void;
+  terminalOnly: boolean;
+  onTerminalOnly: (next: boolean) => void;
 }) {
   const state = useLive();
   const topic = useLiveTopic("live.records");
-  const { cachedAt } = topic;
+  const activeTopic = useLiveTopic("live.active");
   const [draft, setDraft] = useState(filters);
   const [paused, setPaused] = useState(false);
-  const [frozen, setFrozen] = useState<LiveRecord[] | null>(null);
-  const [selected, setSelected] = useState<LiveRecord | null>(null);
+  const frozenRef = useRef<FrozenStream | null>(null);
+  const [selected, setSelected] = useState<StreamRow | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [trendMetric, setTrendMetric] = useState<TrendMetric>("requests");
-  const announced = useRef<number | null>(null);
-  const initialized = useRef(false);
+  const knownIds = useRef<Set<string> | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const upstreams = useQuery({
     queryKey: queryKeys.upstreams,
@@ -157,6 +511,14 @@ export function RecordsSection({
     queryKey: queryKeys.models,
     queryFn: ({ signal }) => modelsApi.list(signal),
   });
+  const keyNames = useMemo(
+    () => new Map((keys.data ?? []).map((key) => [key.id, key.name])),
+    [keys.data],
+  );
+  const upstreamNames = useMemo(
+    () => new Map((upstreams.data ?? []).map((upstream) => [upstream.id, upstream.name])),
+    [upstreams.data],
+  );
   // 名称是展示值；记录 ID 只参与搜索，key_prefix 作为可读的 key 值展示。
   // 每个列表都以空值项开头，单项筛选才可以单独清掉（与「全部状态」同一形态）。
   const upstreamOptions = [
@@ -186,11 +548,49 @@ export function RecordsSection({
   ];
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
   const headRef = useRef<string | null>(null);
-  const records = topic.payload?.records;
-  const allRows = useMemo(() => records ?? [], [records]);
-  const visible = useMemo(() => (paused && frozen ? frozen : allRows), [paused, frozen, allRows]);
+  const terminalRecords = useMemo(() => topic.payload?.records ?? [], [topic.payload?.records]);
+  const activeRecords = useMemo(
+    () => activeTopic.payload?.records ?? [],
+    [activeTopic.payload?.records],
+  );
+  const overflow = activeTopic.payload?.overflow ?? 0;
+  const activeIds = useMemo(
+    () => new Set(activeRecords.map((record) => record.request_id)),
+    [activeRecords],
+  );
+  const allIdentities = useMemo(() => {
+    const identities = new Set<string>();
+    for (const record of activeRecords) identities.add(record.request_id);
+    for (const record of terminalRecords) identities.add(record.request_id || record.event_id);
+    return identities;
+  }, [activeRecords, terminalRecords]);
+  const statusFiltered = filters.status !== "";
+  const effectiveTerminalOnly = terminalOnly || statusFiltered;
+  const merged = useMemo(
+    () =>
+      mergeStreamRows(activeRecords, terminalRecords, filters, {
+        terminalOnly: effectiveTerminalOnly,
+        overflow,
+      }),
+    [activeRecords, terminalRecords, filters, effectiveTerminalOnly, overflow],
+  );
+  const streamRows = merged.rows;
+  const pausedView = useMemo(
+    () =>
+      paused && frozenRef.current
+        ? updateFrozenStream(frozenRef.current, streamRows, {
+            dropInflight: effectiveTerminalOnly,
+            liveActiveIds: activeIds,
+            allIdentities,
+          })
+        : null,
+    [paused, streamRows, effectiveTerminalOnly, activeIds, allIdentities],
+  );
+  const visible = pausedView ? pausedView.rows : streamRows;
+  const newCount = pausedView?.newCount ?? 0;
+  const trend = recordsTrend(terminalRecords, trendMetric, state.now, 10);
   useLayoutEffect(() => {
-    const head = visible[0]?.event_id ?? null;
+    const head = visible[0]?.key ?? null;
     const previous = headRef.current;
     headRef.current = head;
     if (previous === null || previous === head) return;
@@ -198,25 +598,23 @@ export function RecordsSection({
     if (!host || host.scrollTop <= 0) return;
     // Compensate the head insert so a live record never yanks a reading user
     // back to the top of the windowed table (REQ-LIVE-030).
-    const index = visible.findIndex((record) => record.event_id === previous);
+    const index = visible.findIndex((row) => row.key === previous);
     if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
   }, [visible]);
-  const frozenIds = new Set((frozen ?? []).map((record) => record.event_id));
-  const newCount =
-    paused && frozen ? allRows.filter((record) => !frozenIds.has(record.event_id)).length : 0;
-  const trend = recordsTrend(allRows, trendMetric, state.now, 10);
   useEffect(() => {
-    if (!initialized.current) {
-      if (cachedAt !== null) {
-        initialized.current = true;
-        announced.current = allRows.length;
+    if (knownIds.current === null) {
+      if (topic.payload !== undefined && activeTopic.payload !== undefined) {
+        knownIds.current = new Set(allIdentities);
       }
       return;
     }
-    const added = allRows.length - (announced.current ?? allRows.length);
-    announced.current = allRows.length;
-    if (added > 0) setAnnouncement(`新增 ${added} 条实时记录`);
-  }, [allRows.length, cachedAt]);
+    let added = 0;
+    for (const identity of allIdentities) {
+      if (!knownIds.current.has(identity)) added += 1;
+    }
+    knownIds.current = new Set(allIdentities);
+    if (added > 0 && !paused) setAnnouncement(`新增 ${added} 条实时请求`);
+  }, [allIdentities, paused, topic.payload, activeTopic.payload]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -236,227 +634,165 @@ export function RecordsSection({
   };
 
   const columnPreference = useColumnPreference("live.records");
-  const columns: Column<LiveRecord>[] = resolveRecordColumns(
+  const restoreFocus = () => {
+    const target = trigger.current;
+    if (target?.isConnected) {
+      target.focus();
+      return;
+    }
+    scrollHostRef.current?.querySelector<HTMLElement>("section.table-scroll")?.focus();
+  };
+  const openTerminal = (row: LiveRecord, element?: HTMLButtonElement | null) => {
+    if (element) {
+      trigger.current = element;
+    } else {
+      const tableHost = scrollHostRef.current;
+      const terminalTrigger = tableHost
+        ? Array.from(tableHost.querySelectorAll<HTMLButtonElement>("button")).find(
+            (button) => button.getAttribute("aria-label") === `查看实时记录 ${row.event_id}`,
+          )
+        : undefined;
+      if (terminalTrigger) trigger.current = terminalTrigger;
+    }
+    setSelected(terminalRow(row));
+  };
+  const openInflight = (row: ActiveRecord, element: HTMLButtonElement) => {
+    trigger.current = element;
+    setSelected(activeRow(row));
+  };
+  const inflightContext: InflightCellContext = {
+    now: state.now,
+    keyNames,
+    upstreamNames,
+    onOpen: openInflight,
+  };
+  const terminalColumns = resolveRecordColumns(
     "live.records",
     columnPreference.preference,
     (row) => (
       <Button
         variant="secondary"
         aria-label={`查看实时记录 ${row.event_id}`}
-        onClick={(event) => {
-          trigger.current = event.currentTarget;
-          setSelected(row);
-        }}
+        onClick={(event) => openTerminal(row, event.currentTarget)}
       >
         查看
       </Button>
     ),
   );
+  const columns: Column<StreamRow>[] = terminalColumns.map((column) => ({
+    ...column,
+    cell: (row) =>
+      row.kind === "terminal"
+        ? column.cell(row.record)
+        : inflightCell(column.key, row.record, inflightContext),
+  }));
+  const table = (
+    <div ref={scrollHostRef}>
+      <DataTable
+        caption="实时记录"
+        captionHidden
+        columns={columns}
+        rows={visible}
+        rowKey={(row) => row.key}
+        emptyTitle="当前筛选没有实时记录"
+        emptyDescription="调整筛选条件，或等待新的在途或终态请求。实时记录不显示请求正文或请求头。"
+        stickyLastColumn
+        virtualization={{ rowHeight: RECORD_ROW_HEIGHT }}
+        rowAttrs={(row) => ({
+          onClick: () => setSelected(row),
+          style: { cursor: "pointer" },
+        })}
+      />
+    </div>
+  );
+  const bothLoading = topic.loading && activeTopic.loading;
+  const hasAnyPayload = topic.payload !== undefined || activeTopic.payload !== undefined;
 
   return (
     <>
       <LiveSection
         id="live-records"
         title="实时记录"
-        description="记录来自终态用量事件；默认 50 条。暂停只冻结列表，新记录继续累计计数并保留。"
+        description="默认展示在途请求与最近 5 分钟终态记录；在途行置顶。暂停冻结行集合，已有行继续更新。"
         controls={
-          <div className="flex flex-wrap items-center gap-2">
-            {/* 说明性文字在左，操作控件（条数、暂停）在右端。 */}
-            <CachedSnapshotNote view={topic} state={state} />
-            <fieldset className="segmented-control range-control">
-              <legend className="visually-hidden">记录条数</legend>
-              {([20, 50, 100] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={limit === value}
-                  onClick={() => onLimit(value)}
-                >
-                  {value}
-                </button>
-              ))}
-            </fieldset>
-            <Button
-              variant="secondary"
-              aria-pressed={paused}
-              onClick={() => {
-                if (paused) {
-                  setPaused(false);
-                  setFrozen(null);
-                } else {
-                  setFrozen(allRows);
-                  setPaused(true);
-                }
-              }}
-            >
-              {paused ? (
-                <Play size={14} aria-hidden="true" />
-              ) : (
-                <Pause size={14} aria-hidden="true" />
-              )}
-              {paused ? "继续" : "暂停"}
-            </Button>
-            <StatusBadge tone={paused ? "warning" : "neutral"}>
-              {paused ? `已暂停 · 新增 ${newCount}` : `${allRows.length} 条`}
-            </StatusBadge>
-          </div>
+          <RecordsControls
+            topic={topic}
+            state={state}
+            limit={limit}
+            onLimit={onLimit}
+            paused={paused}
+            onTogglePause={() => {
+              if (paused) {
+                setPaused(false);
+                frozenRef.current = null;
+              } else {
+                frozenRef.current = freezeStream(streamRows);
+                setPaused(true);
+              }
+            }}
+            terminalOnly={terminalOnly}
+            statusFiltered={statusFiltered}
+            onTerminalOnly={onTerminalOnly}
+            inflightTotal={merged.inflightTotal}
+            terminalCount={merged.terminalCount}
+            inflightHidden={merged.inflightHidden}
+            newCount={newCount}
+          />
         }
       >
         <div className="space-y-4">
           <p className="visually-hidden" aria-live="polite" aria-atomic="true">
             {announcement}
           </p>
-          <form
-            className="live-filter-bar"
+          <RecordsFilters
+            draft={draft}
+            onDraft={setDraft}
             onSubmit={submit}
             onReset={() => {
               setDraft(emptyRecordFilters);
               onFilters(emptyRecordFilters);
             }}
-          >
-            <label className="grid gap-1 text-xs" htmlFor="live-filter-model">
-              模型
-              <SearchSelect
-                id="live-filter-model"
-                label="模型"
-                value={draft.model}
-                options={modelOptions}
-                onChange={(value) => setDraft((current) => ({ ...current, model: value }))}
-                placeholder="全部模型"
-                searchPlaceholder="搜索模型"
-                emptyText="没有匹配的模型"
-              />
-            </label>
-            <label className="grid gap-1 text-xs" htmlFor="live-filter-resolved">
-              解析后模型
-              <SearchSelect
-                id="live-filter-resolved"
-                label="解析后模型"
-                value={draft.resolved_model}
-                options={modelOptions}
-                onChange={(value) => setDraft((current) => ({ ...current, resolved_model: value }))}
-                placeholder="全部模型"
-                searchPlaceholder="搜索模型"
-                emptyText="没有匹配的模型"
-              />
-            </label>
-            <label className="grid gap-1 text-xs" htmlFor="live-filter-upstream">
-              上游
-              <SearchSelect
-                id="live-filter-upstream"
-                label="上游"
-                value={draft.upstream}
-                options={upstreamOptions}
-                onChange={(value) => setDraft((current) => ({ ...current, upstream: value }))}
-                placeholder="全部上游"
-                searchPlaceholder="搜索名称或 ID"
-                emptyText="没有匹配的上游"
-              />
-            </label>
-            <div className="grid gap-1 text-xs">
-              <span>状态</span>
-              <Select
-                name="status"
-                label="状态筛选"
-                value={draft.status}
-                options={statusOptions}
-                onValueChange={(value) => setDraft((current) => ({ ...current, status: value }))}
-              />
-            </div>
-            <label className="grid gap-1 text-xs" htmlFor="live-filter-key">
-              下游 Key
-              <SearchSelect
-                id="live-filter-key"
-                label="下游 Key"
-                value={draft.downstream_key}
-                options={keyOptions}
-                onChange={(value) => setDraft((current) => ({ ...current, downstream_key: value }))}
-                placeholder="全部 Key"
-                searchPlaceholder="搜索名称、ID 或 key 值"
-                emptyText="没有匹配的 Key"
-              />
-            </label>
-            <label className="grid gap-1 text-xs" htmlFor="live-filter-source">
-              来源
-              <Input
-                id="live-filter-source"
-                name="source"
-                defaultValue={draft.source}
-                placeholder="实例或来源"
-              />
-            </label>
-            <Button type="submit">应用筛选</Button>
-            <Button type="reset" variant="secondary">
-              清空
-            </Button>
-            <div className="ml-auto">
-              <ColumnSettings
-                label="实时记录 列设置"
-                items={recordColumnSettingsItems("live.records", columnPreference.preference)}
-                hidden={columnPreference.preference.hidden}
-                onToggle={columnPreference.toggle}
-                onReorder={columnPreference.reorder}
-                onReset={columnPreference.reset}
-              />
-            </div>
-          </form>
-          <div className="live-record-trend">
-            <span className="muted text-xs">最近 10 分钟记录序列</span>
-            <div className="flex items-center gap-1">
-              {(["requests", "tokens", "cost"] as const).map((entry) => (
-                <Button
-                  key={entry}
-                  variant="secondary"
-                  aria-pressed={trendMetric === entry}
-                  onClick={() => setTrendMetric(entry)}
-                >
-                  {entry === "requests" ? "请求量" : entry === "tokens" ? "Token" : "费用"}
-                </Button>
-              ))}
-            </div>
-            <StepTrend
-              points={trend}
-              color={recordTrendHues[trendMetric]}
-              valueFormatter={(value) =>
-                trendMetric === "cost" ? displayMoney(value) : displayNumber(value)
-              }
-              labelFormatter={(at) => displayTime(new Date(at).toISOString())}
-            />
-            <p className="muted text-xs">迷你趋势与活动图使用同一请求/Token/费用口径。</p>
-          </div>
+            modelOptions={modelOptions}
+            upstreamOptions={upstreamOptions}
+            keyOptions={keyOptions}
+            columnPreference={columnPreference}
+          />
+          {statusFiltered ? (
+            <p className="muted text-xs">
+              状态筛选仅匹配终态记录；清空状态筛选后恢复“仅终态”选择。
+            </p>
+          ) : null}
+          <RecordsTrend trend={trend} metric={trendMetric} onMetric={setTrendMetric} />
           {paused && (
             <p className="live-cached-note" role="status" aria-live="polite">
-              列表已暂停；期间新增 {newCount} 条，继续后不会丢失。
+              列表已暂停；期间新增 {newCount} 条，已有行继续更新，继续后不会丢失。
             </p>
           )}
-          <TopicGate view={topic} label="正在等待实时记录">
-            <div ref={scrollHostRef}>
-              <DataTable
-                caption="实时记录"
-                captionHidden
-                columns={columns}
-                rows={visible}
-                rowKey={(row) => row.event_id}
-                emptyTitle="当前筛选没有实时记录"
-                emptyDescription="调整筛选条件，或等待新的终态事件。实时记录不显示请求正文或请求头。"
-                stickyLastColumn
-                virtualization={{ rowHeight: RECORD_ROW_HEIGHT }}
-                rowAttrs={(row) => ({
-                  onClick: () => setSelected(row),
-                  style: { cursor: "pointer" },
-                })}
-              />
-            </div>
-          </TopicGate>
+          <RecordsTable
+            bothLoading={bothLoading}
+            hasAnyPayload={hasAnyPayload}
+            recordsTopic={topic}
+            activeTopic={activeTopic}
+            table={table}
+          />
         </div>
       </LiveSection>
-      {selected && (
+      {selected?.kind === "terminal" ? (
         <LiveRecordDrawer
-          record={selected}
+          record={selected.record}
           onClose={() => setSelected(null)}
-          onRestoreFocus={() => trigger.current?.focus()}
+          onRestoreFocus={restoreFocus}
         />
-      )}
+      ) : selected?.kind === "inflight" ? (
+        <InflightRecordDrawer
+          requestId={selected.record.request_id}
+          fallback={selected.record}
+          keyName={keyNames.get(selected.record.downstream_key_id ?? "")}
+          onClose={() => setSelected(null)}
+          onRestoreFocus={restoreFocus}
+          onOpenTerminal={(record) => openTerminal(record)}
+        />
+      ) : null}
     </>
   );
 }
