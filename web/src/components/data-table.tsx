@@ -1,5 +1,5 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: wide tables are keyboard-scrollable.
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
 import {
   type ComponentPropsWithoutRef,
   Fragment,
@@ -262,6 +262,104 @@ export interface TableVirtualization {
   overscan?: number;
 }
 
+/**
+ * Rows the table mounts plus the spacers that keep the full table height.
+ * Element windowing scrolls inside `.table-scroll`; page windowing keeps the
+ * table at its full height and lets the document scroll instead.
+ */
+function useVirtualRows<T>({
+  rows,
+  element,
+  page,
+  rowExpansion,
+  scrollRef,
+}: {
+  rows: T[];
+  element?: TableVirtualization;
+  page?: TableVirtualization;
+  rowExpansion: boolean;
+  scrollRef: RefObject<HTMLElement | null>;
+}) {
+  const elementVirtual = Boolean(element) && !rowExpansion;
+  const pageVirtual = Boolean(page) && !rowExpansion;
+  const virtual = elementVirtual || pageVirtual;
+  const [scrollMargin, setScrollMargin] = useState(0);
+  // Page-scroll windowing: measure the table's offset so the virtual items
+  // line up with the document scroll; re-measure after every render because
+  // filters above the table move it.
+  useLayoutEffect(() => {
+    if (!pageVirtual) return;
+    const host = scrollRef.current;
+    if (!host) return;
+    const update = () => {
+      const current = scrollRef.current;
+      if (!current) return;
+      setScrollMargin(Math.round(current.getBoundingClientRect().top + window.scrollY));
+    };
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(host);
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  });
+  const virtualizer = useVirtualizer({
+    count: elementVirtual ? rows.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => element?.rowHeight ?? 52,
+    overscan: element?.overscan ?? 8,
+    initialRect: { width: 0, height: 600 },
+    enabled: elementVirtual,
+  });
+  const windowVirtualizer = useWindowVirtualizer({
+    count: pageVirtual ? rows.length : 0,
+    estimateSize: () => page?.rowHeight ?? 52,
+    overscan: page?.overscan ?? 8,
+    scrollMargin,
+    enabled: pageVirtual,
+  });
+  const rowHeight = (elementVirtual ? element?.rowHeight : page?.rowHeight) ?? 52;
+  const virtualItems = elementVirtual
+    ? virtualizer.getVirtualItems()
+    : pageVirtual
+      ? windowVirtualizer.getVirtualItems()
+      : [];
+  const waitingForMeasure = virtual && virtualItems.length === 0;
+  const firstVirtual = virtualItems[0];
+  const lastVirtual = virtualItems[virtualItems.length - 1];
+  const virtualTop = waitingForMeasure
+    ? 0
+    : Math.max(0, (firstVirtual?.start ?? 0) - (pageVirtual ? scrollMargin : 0));
+  const virtualBottom = waitingForMeasure
+    ? Math.max(0, (rows.length - Math.min(rows.length, virtualFallbackRows)) * rowHeight)
+    : lastVirtual
+      ? Math.max(
+          0,
+          (elementVirtual ? virtualizer.getTotalSize() : windowVirtualizer.getTotalSize()) -
+            lastVirtual.end +
+            (pageVirtual ? scrollMargin : 0),
+        )
+      : 0;
+  const bodyRows = virtual
+    ? waitingForMeasure
+      ? rows.slice(0, virtualFallbackRows).map((row, index) => ({ row, index }))
+      : virtualItems.flatMap((item) => {
+          const row = rows[item.index];
+          return row ? [{ row, index: item.index }] : [];
+        })
+    : rows.map((row, index) => ({ row, index }));
+  return {
+    virtual,
+    elementVirtual,
+    virtualRangeKey: computeVirtualRangeKey(virtual, virtualItems),
+    virtualTop,
+    virtualBottom,
+    bodyRows,
+  };
+}
+
 function SelectAllCheckbox<T>({
   rows,
   rowKey,
@@ -372,6 +470,7 @@ export function DataTable<T>({
   rowExpansion,
   selection,
   virtualization,
+  windowVirtualization,
   paginationLeading,
   stableColumns = false,
 }: {
@@ -406,6 +505,12 @@ export function DataTable<T>({
   selection?: TableSelection<T>;
   /** Window long tables inside a bounded vertical scroll area. */
   virtualization?: TableVirtualization;
+  /**
+   * Window long tables on the page scroll: the table keeps its full height and
+   * the page scrolls, so only the rows inside the viewport stay mounted. Do not
+   * combine with `virtualization`.
+   */
+  windowVirtualization?: TableVirtualization;
   /** Controls rendered at the leading edge of the table paginator. */
   paginationLeading?: ReactNode;
   /**
@@ -415,7 +520,6 @@ export function DataTable<T>({
    */
   stableColumns?: boolean;
 }) {
-  const virtual = Boolean(virtualization) && !rowExpansion;
   const scrollRef = useRef<HTMLElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const suppressSelectClickRef = useRef(false);
@@ -426,7 +530,14 @@ export function DataTable<T>({
     overscan: virtualization?.overscan ?? 8,
     initialRect: { width: 0, height: 600 },
     enabled: virtual,
-  });
+  const { virtual, elementVirtual, virtualRangeKey, virtualTop, virtualBottom, bodyRows } =
+    useVirtualRows({
+      rows,
+      element: virtualization,
+      page: windowVirtualization,
+      rowExpansion: Boolean(rowExpansion),
+      scrollRef,
+    });
   const rowHeight = virtualization?.rowHeight ?? 52;
   const virtualItems = virtual ? virtualizer.getVirtualItems() : [];
   // Re-measure when the virtualizer's mounted range changes; otherwise a row
@@ -441,23 +552,6 @@ export function DataTable<T>({
     stableColumns,
     virtualRangeKey,
   );
-  const waitingForMeasure = virtual && virtualItems.length === 0;
-  const firstVirtual = virtualItems[0];
-  const lastVirtual = virtualItems[virtualItems.length - 1];
-  const virtualTop = waitingForMeasure ? 0 : (firstVirtual?.start ?? 0);
-  const virtualBottom = waitingForMeasure
-    ? Math.max(0, (rows.length - Math.min(rows.length, virtualFallbackRows)) * rowHeight)
-    : lastVirtual
-      ? Math.max(0, virtualizer.getTotalSize() - lastVirtual.end)
-      : 0;
-  const bodyRows = virtual
-    ? waitingForMeasure
-      ? rows.slice(0, virtualFallbackRows).map((row, index) => ({ row, index }))
-      : virtualItems.flatMap((item) => {
-          const row = rows[item.index];
-          return row ? [{ row, index: item.index }] : [];
-        })
-    : rows.map((row, index) => ({ row, index }));
   function beginRowDrag(event: ReactPointerEvent<HTMLTableRowElement>, index: number) {
     if (!selection) return;
     const row = rows[index];
@@ -545,7 +639,7 @@ export function DataTable<T>({
       )}
       <section
         ref={scrollRef}
-        className={`table-scroll table-scroll-card${stickyLastColumn ? " table-sticky-end" : ""}${virtual ? " table-virtual-scroll" : ""}${stableColumns ? " table-scroll-stable" : ""}`}
+        className={`table-scroll table-scroll-card${stickyLastColumn ? " table-sticky-end" : ""}${elementVirtual ? " table-virtual-scroll" : ""}${stableColumns ? " table-scroll-stable" : ""}`}
         aria-label={caption}
         aria-busy={loading || undefined}
         tabIndex={0}

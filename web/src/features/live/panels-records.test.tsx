@@ -173,17 +173,18 @@ function renderRecords(transport: MockTransport, options?: RecordsRenderOptions)
 }
 
 describe("live records table", () => {
-  it("renders every record in the page flow without an inner scroll container", async () => {
+  it("windows the page-flow table while keeping its full height", async () => {
     const many = Array.from({ length: 100 }, (_, index) => record(index));
     const transport = mockTransport(many);
     renderRecords(transport);
 
     const table = await screen.findByRole("table", { name: "实时记录" });
     expect(screen.getByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
-    expect(screen.getByLabelText("查看实时记录 demo-event-99")).toBeTruthy();
+    expect(screen.queryByLabelText("查看实时记录 demo-event-99")).toBeNull();
+    expect(table.getAttribute("aria-rowcount")).toBe("101");
     expect(document.querySelector(".table-virtual-scroll")).toBeNull();
     expect(document.querySelector(".table-scroll-stable")).toBeTruthy();
-    expect(within(table).getAllByRole("row")).toHaveLength(101);
+    expect(within(table).getAllByRole("row").length).toBeLessThan(101);
   });
 
   it("adopts the first merged snapshot only after both topics arrive", async () => {

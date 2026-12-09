@@ -743,6 +743,7 @@ export function RecordsSection({
         emptyTitle="当前筛选没有实时记录"
         emptyDescription="调整筛选条件，或等待新的在途或终态请求。实时记录不显示请求正文或请求头。"
         stableColumns
+        windowVirtualization={{ rowHeight: RECORD_ROW_HEIGHT }}
         rowAttrs={(row) => ({
           onClick: () => setSelected(row),
           style: { cursor: "pointer" },

@@ -1,3 +1,23 @@
+table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+caption {
+  text-align: left;
+  padding: 16px;
+  font-weight: 600;
+}
+th,
+td {
+  text-align: left;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-quiet);
+}
+th {
+  background: var(--surface-raised);
+  color: var(--muted);
+}
 .empty-state,
 .error-state {
   padding: 32px;
@@ -109,26 +129,6 @@
 .table-select-cell {
   touch-action: none;
   cursor: cell;
-}
-table {
-  width: 100%;
-  border-collapse: collapse;
-  white-space: nowrap;
-}
-caption {
-  text-align: left;
-  padding: 16px;
-  font-weight: 600;
-}
-th,
-td {
-  text-align: left;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border-quiet);
-}
-th {
-  background: var(--surface-raised);
-  color: var(--muted);
 }
 .table-sticky-end th:last-child,
 .table-sticky-end td:last-child {
