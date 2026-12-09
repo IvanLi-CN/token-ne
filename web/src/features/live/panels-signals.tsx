@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import type { Column } from "../../components/data-table";
 import { DataTable } from "../../components/data-table";
 import { Button, EmptyState, StatusBadge } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import { displayNumber, displayTime } from "../overview/usage";
 import { useLive, useLiveTopic } from "./context";
 import type { EgressProfileRuntime, RoutingDecision, RoutingLane } from "./contract";
@@ -86,9 +87,11 @@ export function ErrorsSection({
             <ul className="live-bar-list">
               {top.map((entry) => (
                 <li key={entry.reason}>
-                  <span className="live-bar-label" title={entry.reason}>
-                    {entry.reason.length > 64 ? `${entry.reason.slice(0, 64)}…` : entry.reason}
-                  </span>
+                  <Tooltip content={entry.reason}>
+                    <span className="live-bar-label">
+                      {entry.reason.length > 64 ? `${entry.reason.slice(0, 64)}…` : entry.reason}
+                    </span>
+                  </Tooltip>
                   <span
                     className="live-bar"
                     style={{
@@ -208,23 +211,29 @@ function RoutingLanes({
           );
           return (
             <div key={`${lane.model}-${lane.upstream_id}`} className="live-lane">
-              <span className="live-lane-label" title={`${lane.model} · ${lane.upstream_id}`}>
-                {lane.model} ·{" "}
-                {lane.upstream_name && lane.upstream_name !== ""
-                  ? lane.upstream_name
-                  : lane.upstream_id.slice(0, 8)}
-              </span>
+              <Tooltip content={`${lane.model} · ${lane.upstream_id}`}>
+                <span className="live-lane-label">
+                  {lane.model} ·{" "}
+                  {lane.upstream_name && lane.upstream_name !== ""
+                    ? lane.upstream_name
+                    : lane.upstream_id.slice(0, 8)}
+                </span>
+              </Tooltip>
               <div className="live-lane-track">
                 {rows.map((row) => {
                   const at = Date.parse(row.at);
                   const left = Math.max(0, Math.min(100, ((at - start) / duration) * 100));
                   return (
-                    <span
+                    <Tooltip
                       key={`${row.request_id}-${row.at}`}
-                      className={`live-lane-bar ${row.result === "success" ? "is-responding" : "is-queued"}`}
-                      style={{ left: `${left}%`, width: "2%" }}
-                      title={`${displayTime(row.at)} · 尝试 ${row.attempt ?? 1} · ${outcomeLabels[row.result] ?? row.result}`}
-                    />
+                      content={`${displayTime(row.at)} · 尝试 ${row.attempt ?? 1} · ${outcomeLabels[row.result] ?? row.result}`}
+                      delayDuration={0}
+                    >
+                      <span
+                        className={`live-lane-bar ${row.result === "success" ? "is-responding" : "is-queued"}`}
+                        style={{ left: `${left}%`, width: "2%" }}
+                      />
+                    </Tooltip>
                   );
                 })}
               </div>
@@ -453,12 +462,16 @@ function EgressTrend({ profile }: { profile: EgressProfileRuntime }) {
       {trend.map((point) => {
         const total = (point.direct ?? 0) + (point.proxy ?? 0);
         return (
-          <span
+          <Tooltip
             key={point.bucket}
-            className="live-egress-bar"
-            style={{ height: `${Math.max(4, (total / max) * 100)}%` }}
-            title={`${displayTime(point.bucket)} · 直连 ${point.direct ?? 0} · 代理 ${point.proxy ?? 0}`}
-          />
+            content={`${displayTime(point.bucket)} · 直连 ${point.direct ?? 0} · 代理 ${point.proxy ?? 0}`}
+            delayDuration={0}
+          >
+            <span
+              className="live-egress-bar"
+              style={{ height: `${Math.max(4, (total / max) * 100)}%` }}
+            />
+          </Tooltip>
         );
       })}
       <p className="visually-hidden">

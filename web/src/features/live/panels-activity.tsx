@@ -1,7 +1,9 @@
 import { Activity } from "lucide-react";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "../../components/primitives";
 import { TimeSeriesChart } from "../../components/time-series-chart";
+import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { useLive, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveTimeseriesPoint } from "./contract";
@@ -216,9 +218,9 @@ function Timeline({
         <div className="live-timeline-lanes">
           {[...lanes.entries()].map(([lane, rows]) => (
             <div key={lane} className="live-lane">
-              <span className="live-lane-label" title={lane}>
-                {lane}
-              </span>
+              <Tooltip content={lane}>
+                <span className="live-lane-label">{lane}</span>
+              </Tooltip>
               <div className="live-lane-track">
                 {rows.map((record) => {
                   const { left, width } = position(record);
@@ -226,14 +228,18 @@ function Timeline({
                     ? { label: "状态未知", className: "is-unknown" }
                     : (phaseMeta[record.phase ?? "requesting"] ?? { label: "未知", className: "" });
                   return (
-                    <span
+                    <Tooltip
                       key={record.request_id}
-                      className={`live-lane-bar ${meta.className}`}
-                      style={{ left: `${left}%`, width: `${width}%` }}
-                      title={`${record.request_id} · ${meta.label} · ${record.ttft_ms == null ? "TTFT 未知" : `TTFT ${displayMs(record.ttft_ms)}`}`}
+                      content={`${record.request_id} · ${meta.label} · ${record.ttft_ms == null ? "TTFT 未知" : `TTFT ${displayMs(record.ttft_ms)}`}`}
+                      delayDuration={0}
                     >
-                      {meta.label}
-                    </span>
+                      <span
+                        className={`live-lane-bar ${meta.className}`}
+                        style={{ left: `${left}%`, width: `${width}%` }}
+                      >
+                        {meta.label}
+                      </span>
+                    </Tooltip>
                   );
                 })}
               </div>
@@ -448,6 +454,8 @@ function formatHeatCell(value: number | null, metric: HeatmapMetric): string {
   return metric === "cost" ? displayMoney(value) : displayNumber(value);
 }
 
+type HeatmapTip = { label: string; left: number; top: number; below: boolean };
+
 function HeatmapGrid({
   title,
   cells,
@@ -465,11 +473,32 @@ function HeatmapGrid({
 }) {
   const max = maxValue(cells);
   const rows = Math.ceil(cells.length / columns);
+  const [tip, setTip] = useState<HeatmapTip | null>(null);
+  const showTip = (event: ReactPointerEvent<HTMLTableElement>) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>("td[data-tip]");
+    if (!target) {
+      setTip(null);
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    const half = 148;
+    const left = Math.min(
+      Math.max(rect.left + rect.width / 2, half),
+      Math.max(half, window.innerWidth - half),
+    );
+    const below = rect.top < 120;
+    setTip({
+      label: target.dataset.tip ?? "",
+      left,
+      top: below ? rect.bottom : rect.top,
+      below,
+    });
+  };
   return (
     <div>
       <h3 className="mb-2 text-sm font-semibold">{title}</h3>
-      <div className="table-scroll">
-        <table className="heatmap-grid">
+      <div className="table-scroll" onScroll={() => setTip(null)}>
+        <table className="heatmap-grid" onPointerOver={showTip} onPointerLeave={() => setTip(null)}>
           <caption className="visually-hidden">
             {title} · {metricLabel(metric)}
           </caption>
@@ -494,7 +523,7 @@ function HeatmapGrid({
                   return (
                     <td
                       key={cell.at}
-                      title={label}
+                      data-tip={label}
                       style={{
                         backgroundColor: `color-mix(in srgb, var(--primary) ${Math.round(cellOpacity(cell.value, max) * 100)}%, transparent)`,
                       }}
@@ -509,6 +538,18 @@ function HeatmapGrid({
           </tbody>
         </table>
       </div>
+      {tip
+        ? createPortal(
+            <div
+              className={`tooltip-content heatmap-tooltip${tip.below ? " is-below" : ""}`}
+              role="tooltip"
+              style={{ left: tip.left, top: tip.top }}
+            >
+              {tip.label}
+            </div>,
+            document.body,
+          )
+        : null}
       <details className="text-xs">
         <summary className="muted cursor-pointer">查看 {title} 数值表</summary>
         <div className="table-scroll mt-2 max-h-64 overflow-y-auto">

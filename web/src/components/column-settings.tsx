@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, GripVertical, ListFilter } from "lucide-react";
 import type { DragEvent } from "react";
 import { useState } from "react";
 import { Button } from "./primitives";
+import { Tooltip } from "./tooltip";
 
 export interface ColumnSettingsItem {
   key: string;
@@ -67,6 +68,19 @@ export function ColumnSettings({
             {items.map((item, index) => {
               const visible = !hidden.includes(item.key);
               const locked = item.lockVisible === true || lockedKeys.has(item.key);
+              const lockHint = !item.lockVisible && visible && locked ? "至少保留一个数据列" : null;
+              const rowLabel = (
+                <label className="flex min-w-0 flex-1 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    aria-label={item.header}
+                    checked={visible}
+                    disabled={visible && locked}
+                    onChange={(event) => onToggle(item.key, event.currentTarget.checked)}
+                  />
+                  <span className="truncate">{item.header}</span>
+                </label>
+              );
               return (
                 <li
                   key={item.key}
@@ -79,21 +93,7 @@ export function ColumnSettings({
                   <span className="drag-handle muted" aria-hidden="true">
                     <GripVertical size={14} />
                   </span>
-                  <label className="flex min-w-0 flex-1 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      aria-label={item.header}
-                      checked={visible}
-                      disabled={visible && locked}
-                      // 「固定」行有可见标记；「至少保留一个」是组件对任意入参的兜底，
-                      // 当前注册表里由「时间」的锁定列承担，因此留在 title 里。
-                      title={
-                        !item.lockVisible && visible && locked ? "至少保留一个数据列" : undefined
-                      }
-                      onChange={(event) => onToggle(item.key, event.currentTarget.checked)}
-                    />
-                    <span className="truncate">{item.header}</span>
-                  </label>
+                  {lockHint ? <Tooltip content={lockHint}>{rowLabel}</Tooltip> : rowLabel}
                   {item.lockVisible ? <span className="muted text-xs">固定</span> : null}
                   {item.group ? <span className="muted text-xs">{item.group}</span> : null}
                   {/* 排序是行内小图标动作：无边框小按钮成对紧贴，不是圆形常规控件。 */}

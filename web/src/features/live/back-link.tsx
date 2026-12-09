@@ -1,5 +1,6 @@
 import { ChevronLeft } from "lucide-react";
 import { Link } from "react-router";
+import { Tooltip } from "../../components/tooltip";
 
 /**
  * The working-set 上游 grid lives inside the `conversations` live view; the view
@@ -18,9 +19,11 @@ export const upstreamWorkSetPath = `/live?view=conversations&${WORK_SET_PARAM}=$
  */
 export function BackLink({ to, label }: { to: string; label: string }) {
   return (
-    <Link to={to} className="page-back" aria-label={label} title={label}>
-      <ChevronLeft size={20} strokeWidth={2.5} aria-hidden="true" />
-    </Link>
+    <Tooltip content={label} side="bottom">
+      <Link to={to} className="page-back" aria-label={label}>
+        <ChevronLeft size={20} strokeWidth={2.5} aria-hidden="true" />
+      </Link>
+    </Tooltip>
   );
 }
 

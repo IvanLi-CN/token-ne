@@ -151,7 +151,7 @@ export function KpiSection({
                 value={
                   <Tooltip content={<TokenComposition totals={totals} />}>
                     <span>
-                      <AdaptiveValue value={totals.total_tokens} />
+                      <AdaptiveValue value={totals.total_tokens} tooltip={false} />
                     </span>
                   </Tooltip>
                 }

@@ -40,18 +40,17 @@ function policyAllows(policy: UpstreamPolicy | undefined, modelId: string): bool
 function BillingState({ state }: { state: PriceRevisionState | undefined }) {
   if (!state) return <span className="muted">未返回 billing_state</span>;
   return (
-    <span
-      className="billing-state-row"
-      title={`修订 ${state.price_revision_id} · ${formatTime(state.revision_created_at)}`}
-    >
-      <StatusBadge tone={state.locked ? "warning" : "neutral"}>
-        {state.locked ? "已锁定" : "未锁定"}
-      </StatusBadge>
-      <span className="muted">
-        {sourceLabels[state.source]}
-        {state.source_id ? `（${state.source_id}）` : ""}
+    <Tooltip content={`修订 ${state.price_revision_id} · ${formatTime(state.revision_created_at)}`}>
+      <span className="billing-state-row">
+        <StatusBadge tone={state.locked ? "warning" : "neutral"}>
+          {state.locked ? "已锁定" : "未锁定"}
+        </StatusBadge>
+        <span className="muted">
+          {sourceLabels[state.source]}
+          {state.source_id ? `（${state.source_id}）` : ""}
+        </span>
       </span>
-    </span>
+    </Tooltip>
   );
 }
 

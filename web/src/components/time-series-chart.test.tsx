@@ -50,5 +50,6 @@ describe("trend stroke", () => {
     expect(path?.getAttribute("d")).toContain("Q");
     expect(path?.getAttribute("stroke-linecap")).toBe("round");
     expect(path?.getAttribute("stroke-linejoin")).toBe("round");
+    expect(container.querySelector("title")).toBeNull();
   });
 });
