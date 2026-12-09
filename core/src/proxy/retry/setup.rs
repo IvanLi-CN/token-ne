@@ -1,16 +1,17 @@
 //! Request setup: observation facts, deadline, endpoint and attempt budget.
 
 use super::ForwardRequest;
+use super::plan::AttemptCursor;
 use crate::{
     config::{Config, Model, ValidationOptions},
     proxy::{
         body::ProxyBody,
         commit::{ForwardingFacts, Observation, Outcome},
-        routing::{self, Candidate},
+        routing,
     },
 };
 use axum::http::request::Parts;
-use std::{iter::Peekable, time::Duration, vec::IntoIter};
+use std::time::Duration;
 use tokio::time::Instant;
 
 pub(super) struct Session<'a> {
@@ -19,11 +20,12 @@ pub(super) struct Session<'a> {
     pub(super) config: &'a Config,
     pub(super) options: &'a ValidationOptions,
     pub(super) model: &'a Model,
+    pub(super) ratelimit: &'a crate::ratelimit::RateLimiter,
     pub(super) deadline: Instant,
     pub(super) endpoint: routing::Endpoint,
     pub(super) opt_out: bool,
     pub(super) image: bool,
-    pub(super) candidates: Peekable<IntoIter<Candidate<'a>>>,
+    pub(super) cursor: AttemptCursor<'a>,
 }
 
 impl<'a> Session<'a> {
@@ -35,6 +37,7 @@ impl<'a> Session<'a> {
             options,
             model,
             key_id,
+            ratelimit,
             candidates,
             started,
             observer,
@@ -61,7 +64,6 @@ impl<'a> Session<'a> {
         let affinity_target = affinity
             .as_ref()
             .and_then(|selection| selection.target_upstream_id.clone());
-        let hard_affinity = affinity.as_ref().is_some_and(|selection| selection.hard);
         let observation = Observation {
             facts: ForwardingFacts {
                 request_id: request_id.to_owned(),
@@ -127,44 +129,24 @@ impl<'a> Session<'a> {
             .headers
             .get("x-token-ne-no-status-rewrite")
             .is_some_and(|value| value == "1");
-        // 人工 fallback/manual_seed 是硬约束：只允许一次上游尝试。
-        let candidates = if hard_affinity {
-            candidates.into_iter().take(1).collect::<Vec<_>>()
-        } else if image {
-            // 生图只在同一候选内重试，候选自身携带尝试预算；永不切换候选。
-            match candidates.into_iter().next() {
-                Some(candidate) => {
-                    vec![candidate; candidate.upstream.image_max_attempts as usize]
-                }
-                None => Vec::new(),
-            }
-        } else {
-            let attempts = config.retry.max_attempts.min(3) as usize;
-            let mut seen_upstreams: Vec<&str> = Vec::new();
-            candidates
-                .into_iter()
-                .filter(|candidate: &Candidate<'_>| {
-                    if seen_upstreams.contains(&candidate.upstream.id.as_str()) {
-                        false
-                    } else {
-                        seen_upstreams.push(&candidate.upstream.id);
-                        true
-                    }
-                })
-                .take(attempts)
-                .collect::<Vec<_>>()
-        };
+        let cursor = AttemptCursor::new(
+            candidates,
+            affinity.as_ref(),
+            config.retry.max_attempts,
+            image,
+        );
         let session = Session {
             parts,
             body,
             config,
             options,
             model,
+            ratelimit,
             deadline,
             endpoint,
             opt_out,
             image,
-            candidates: candidates.into_iter().peekable(),
+            cursor,
         };
         (session, observation)
     }

@@ -27,7 +27,10 @@ const (
 	// decode those fields, so Build renders it the older shape and, because the two
 	// shapes resolve routes differently, leaves routing out of that snapshot
 	// entirely (see renderSchemaOne).
-	SchemaCurrent   = 2
+	// SchemaCurrent 3 adds upstreams[].tier. Schema 2 readers keep receiving the
+	// older shape (no tier, enabled as the routability flag); schema 3 makes the
+	// tier authoritative and requires enabled to match its routability.
+	SchemaCurrent   = 3
 	SchemaFloor     = 1
 	MaxSnapshot     = 8 << 20
 	ProtocolHeader  = "X-Token-Ne-Protocol-Version"
@@ -480,6 +483,11 @@ type Snapshot struct {
 	// the images capability must not keep a positive weight in that case, even
 	// though its snapshot carries features.images=false.
 	ImagesEnabled bool
+	// TierGated reports that this core cannot express the deployment's upstream
+	// tiers (schema < 3) and at least one tier is not standard/disabled. It must
+	// not keep a positive weight: a v2 reader would treat last_resort as an
+	// ordinary candidate and ignore blocked.
+	TierGated bool
 }
 
 func (s Snapshot) Matches(status Status) bool {

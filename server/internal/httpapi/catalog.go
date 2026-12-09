@@ -99,6 +99,7 @@ type upstreamView struct {
 func (a *API) decorateUpstreams(ctx context.Context, list []store.Upstream) ([]upstreamView, error) {
 	views := make([]upstreamView, len(list))
 	for i := range list {
+		list[i].Tier, list[i].Enabled = store.NormalizeTier(list[i].Tier, list[i].Enabled)
 		views[i].Upstream = list[i]
 	}
 	repo, ok := a.repo.(capabilitiesRevisionRepository)
@@ -147,7 +148,9 @@ func (a *API) decorateUpstreamTrash(ctx context.Context, list []store.UpstreamTr
 	}
 	views := make([]upstreamTrashView, len(list))
 	for i := range list {
-		views[i] = upstreamTrashView{UpstreamTrash: list[i], CapabilitiesRevision: base[i].CapabilitiesRevision}
+		trash := list[i]
+		trash.Upstream = base[i].Upstream
+		views[i] = upstreamTrashView{UpstreamTrash: trash, CapabilitiesRevision: base[i].CapabilitiesRevision}
 	}
 	return views, nil
 }

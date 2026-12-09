@@ -13,6 +13,8 @@ export interface UpstreamModelFetch {
 /** Default values a demo preset may seed into the create form. */
 export type WireProtocol = "openai_chat_completions" | "openai_responses";
 
+export type UpstreamTier = "primary" | "standard" | "last_resort" | "blocked" | "disabled";
+
 export interface UpstreamDraft {
   name?: string;
   base_url?: string;
@@ -39,6 +41,8 @@ export interface UpstreamInput {
   /** 固定上游线协议；null 或省略表示沿用下游端点协议。 */
   wire_protocol?: WireProtocol | null;
   enabled: boolean;
+  /** 手工路由档位；省略时服务端按 enabled 兼容映射。 */
+  tier?: UpstreamTier;
   connect_timeout_ms?: number;
   first_byte_timeout_ms?: number;
   idle_timeout_ms?: number;

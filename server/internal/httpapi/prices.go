@@ -163,6 +163,10 @@ func (p priceAPI) remove(w http.ResponseWriter, r *http.Request) {
 }
 
 func priceError(w http.ResponseWriter, r *http.Request, e error) {
+	if errors.Is(e, store.ErrPriceLedgerLocked) {
+		fail(w, r, 409, "price_ledger_locked", "price ledger is locked", detail("confirm_locked", "explicit confirmation required"))
+		return
+	}
 	if errors.Is(e, store.ErrPriceProfileLocked) {
 		fail(w, r, 409, "price_profile_locked", "price profile is locked", detail("confirm_locked", "explicit confirmation required"))
 		return

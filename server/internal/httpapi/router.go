@@ -129,6 +129,7 @@ func newRouter(cfg config.Config, repo store.Repository, a *API, registry *metri
 	m.HandleFunc("POST /api/models/{model_id}/purge", a.protect(a.purgeModel))
 	registerPrices(m, a)
 	registerPriceTimelines(m, a)
+	registerPriceLedgers(m, a)
 	registerPricingRecalc(m, a)
 	registerPriceSync(m, a)
 	registerPriceCatalog(m, a)
@@ -275,6 +276,8 @@ func storageError(w http.ResponseWriter, r *http.Request, e error, field string)
 		fail(w, r, 404, "not_found", "resource not found", nil)
 	case errors.As(e, &conflict):
 		fail(w, r, 409, "conflict", "resource is still referenced", referenceDetails(conflict.Refs))
+	case errors.Is(e, store.ErrLedgerNameTaken):
+		fail(w, r, 409, "ledger_name_taken", "an unarchived ledger already uses that name", detail("name", "already in use"))
 	case errors.Is(e, store.ErrConflict):
 		fail(w, r, 409, "conflict", "resource conflicts with an existing resource or reference", nil)
 	case errors.Is(e, store.ErrReference):

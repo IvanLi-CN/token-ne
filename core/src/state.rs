@@ -1,5 +1,6 @@
 use crate::config::{Config, ConfigCache, ConfigError, ValidationOptions};
 use crate::live::{LiveRegistry, LiveSnapshot};
+use crate::ratelimit::RateLimiter;
 use crate::spool::{Spool, SpoolStats};
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
@@ -60,6 +61,9 @@ pub struct CoreState {
     pub options: StateOptions,
     /// In-flight requests for `GET /internal/v1/live`; metadata only.
     pub live: Arc<LiveRegistry>,
+    /// Automatic per-(upstream, model) 429 cooldowns. Core-local and not part
+    /// of the configuration snapshot.
+    pub ratelimit: RateLimiter,
     current: RwLock<Option<Arc<AppliedConfig>>>,
     pub draining: AtomicBool,
     pub inflight: AtomicU64,
@@ -88,6 +92,7 @@ impl CoreState {
             instance_id,
             options,
             live,
+            ratelimit: RateLimiter::new(),
             current: RwLock::new(None),
             draining: AtomicBool::new(false),
             inflight: AtomicU64::new(0),

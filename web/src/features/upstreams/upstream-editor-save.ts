@@ -1,7 +1,13 @@
 import { ApiError } from "../../lib/api";
 import { requestCompressionAlgorithmOf } from "../../lib/compression";
 import { modelsApi } from "../models/api";
-import { type Capability, type UpstreamUpdate, upstreamsApi, type WireProtocol } from "./api";
+import {
+  type Capability,
+  type UpstreamTier,
+  type UpstreamUpdate,
+  upstreamsApi,
+  type WireProtocol,
+} from "./api";
 import { timeouts } from "./upstream-editor-fields";
 
 /** Every upstream model needs its system model; the first gap is named. */
@@ -80,14 +86,14 @@ export function buildUpstreamBody(
   {
     capabilities,
     wireProtocol,
-    enabled,
+    tier,
     egressProxyId,
     compressionAlgorithm,
     revision,
   }: {
     capabilities: Capability[];
     wireProtocol: WireProtocol | "";
-    enabled: boolean;
+    tier: UpstreamTier;
     egressProxyId: string;
     compressionAlgorithm: string;
     revision: number | undefined;
@@ -99,7 +105,9 @@ export function buildUpstreamBody(
     base_url: String(data.get("base_url")),
     auth_style: data.get("auth_style") === "api_key" ? "api_key" : "bearer",
     wire_protocol: wireProtocol || null,
-    enabled,
+    // `enabled` stays the management/catalog flag; blocked keeps syncing.
+    enabled: tier !== "disabled",
+    tier,
     egress_proxy_id: egressProxyId || null,
     request_compression_algorithm: requestCompressionAlgorithmOf(compressionAlgorithm),
     models: capabilities,

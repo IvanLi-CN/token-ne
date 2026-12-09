@@ -159,8 +159,8 @@
 ### REQ-LIVE-013
 
 - 路由视图 MUST 按解析后模型展示候选上游、实际选中上游、尝试序号、重试原因、状态码改写与出站方式。
-- MUST 提供 15m/1h/6h/24h 窗口与最多 100 条决策记录；MUST 显示候选可用、禁用、代理不可用三种状态。
-- 路由视图 MUST NOT 引入账号池、权重或健康评分语义；当前实现按上游 ID 与上游模型 ID 稳定升序展示候选，亲和候选排序与当前绑定重算为待实现要求。历史决策的候选顺序是当前重算，MUST NOT 被宣称成决策时快照。
+- MUST 提供 15m/1h/6h/24h 窗口与最多 100 条决策记录；MUST 显示候选可用、禁入、关闭与代理不可用状态。
+- 路由视图 MUST NOT 引入账号池、权重或健康评分语义；当前实现先按兜底分组，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 与稳定 ID 展示候选。历史决策的候选顺序是当前重算，MUST NOT 被宣称成决策时快照。
 - 点击决策 MUST 打开路由决策抽屉；抽屉 MUST 保留候选、尝试与重试上下文，并提供 `/requests?request=<request_id>` 入口。
 - Inputs: 活跃快照的尝试状态、终态事件的尝试字段、`downstream_key_id`、`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`、已持久化的 `prompt_cache_key`（与亲和键同一归一化值）、解析后模型、当前 fallback/精确桶（含 epoch，用于重算绑定优先与 Affinity rank）、上游与代理资格。
 - Outputs: 模型/上游泳道时间线与决策记录列表。
@@ -197,7 +197,7 @@
 
 ### REQ-LIVE-017
 
-- 控制面 MUST 对 live 更新做合并：活跃快照 250ms、网络速率 1s、终态总量 5s；同一 topic 的帧 MUST 有界，单帧载荷 MUST 不超过 256KB。
+- 控制面 MUST 对 live 更新做合并：活跃快照 250ms、网络速率 1s、终态总量 2s；同一 topic 的帧 MUST 有界，单帧载荷 MUST 不超过 256KB。
 - MUST 限制每条连接的 topic 数与并发连接数；超限 MUST 返回结构化错误或 `unavailable`，MUST NOT 拖垮控制面。
 - 每个 topic MUST 记录丢弃/跳过帧计数并在新鲜度条可见；MUST NOT 静默丢弃。
 - 记录、会话、时间线与决策列表 MUST 使用硬上限；MUST NOT 返回无界数组。
@@ -277,7 +277,7 @@
 - 上游卡片的亲和对话数 MUST 在 5 分钟工作集快照内按“至少一个模型的有效目标是该上游”的会话去重计数；同一会话 MAY 同时计入多个上游；fallback 算有效目标；无精确桶且无 fallback 的会话 MUST NOT 计入任何上游；模型列表 MUST 取这些会话涉及模型的去重集合，每模型 MUST 带该模型的有效目标与计入会话数（`affinity_targets`）。
 - 点击上游卡片 MUST 打开上游详情页，MUST NOT 再把实时记录就地筛选到该上游；详情页负责对话、模型与记录三类视图。
 - 不可用字段 MUST 显示“未知”并附年龄，MUST NOT 显示为零或直连。
-- 上游视图 MUST NOT 引入账号池、分组、配额窗口、健康评分或自动轮换字段。
+- 上游视图 MUST NOT 引入账号池、分组、配额窗口、健康评分或自动轮换字段；MUST 显示手工 **Upstream tier** 与限流冷却剩余时间。
 - Inputs: 上游配置、代理运行态、活跃快照、终态事件、测试结果、5 分钟亲和快照。
 - Outputs: 可定位的上游状态卡片与上游详情入口。
 - covers: `../../prd.md#fr-28-实时管理界面`

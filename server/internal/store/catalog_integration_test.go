@@ -22,9 +22,7 @@ func catalogCleanup(t *testing.T, ctx context.Context, s *Store, upstreams, mode
 			{"delete from model_route_rules where pattern = any($1::text[])", []any{patterns}},
 			{"delete from model_prices where model_id = any($1::text[])", []any{models}},
 			{"delete from upstreams where id = any($1::text[]::uuid[])", []any{upstreams}},
-			{"delete from price_timelines where model_id = any($1::text[])", []any{models}},
 			{"delete from models where model_id = any($1::text[])", []any{models}},
-			{"delete from price_revisions where model_id = any($1::text[])", []any{models}},
 		} {
 			if _, err := s.Pool.Exec(cleanupCtx, step.sql, step.args...); err != nil {
 				t.Logf("cleanup %q: %v", step.sql, err)
@@ -189,10 +187,10 @@ func TestCatalogSyncBatchAndRowLockIntegration(t *testing.T) {
 	disabledID := addUpstream(t, ctx, s, "p4-batch-off-"+suffix)
 	lockID := addUpstream(t, ctx, s, "p4-batch-lock-"+suffix)
 	catalogCleanup(t, ctx, s, []string{busyID, idleID, disabledID, lockID}, nil, nil)
-	if _, err := s.Pool.Exec(ctx, "update upstreams set enabled=false where id=$1", disabledID); err != nil {
+	if _, err := s.Pool.Exec(ctx, "update upstreams set tier='disabled', enabled=false where id=$1", disabledID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Pool.Exec(ctx, "update upstreams set enabled=false where id=$1", lockID); err != nil {
+	if _, err := s.Pool.Exec(ctx, "update upstreams set tier='disabled', enabled=false where id=$1", lockID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -229,7 +227,7 @@ func TestCatalogSyncBatchAndRowLockIntegration(t *testing.T) {
 	if busyRun.ID == *idle.RunID {
 		t.Fatal("batch reuse of an existing run id")
 	}
-	if _, err = s.Pool.Exec(ctx, "update upstreams set enabled=true where id=$1", lockID); err != nil {
+	if _, err = s.Pool.Exec(ctx, "update upstreams set tier='standard', enabled=true where id=$1", lockID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -347,22 +345,17 @@ func TestCatalogImportIntegration(t *testing.T) {
 	if err = s.Pool.QueryRow(ctx, "select enabled,billing_revision_id::text from models where model_id=$1", target).Scan(&enabled, &billingRevision); err != nil {
 		t.Fatal(err)
 	}
-	if enabled || billingRevision == nil {
+	// REQ-PLB-001: an upstream-preset import supplies no price, so the new
+	// ledger starts as an explicit unpriced gap instead of an all-null revision.
+	if enabled || billingRevision != nil {
 		t.Fatalf("created model enabled=%v billing_revision=%v", enabled, billingRevision)
 	}
 	model, err := s.Model(ctx, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model.BillingState == nil || model.BillingState.PriceRevisionID == "" || model.BillingState.Source != "manual" || model.Enabled {
+	if model.BillingState == nil || model.BillingState.PriceRevisionID != "" || !model.PricingGap || model.Enabled {
 		t.Fatalf("created model response state = %+v", model)
-	}
-	var scope, source string
-	if err = s.Pool.QueryRow(ctx, "select scope,source from price_revisions where id=$1", model.BillingState.PriceRevisionID).Scan(&scope, &source); err != nil {
-		t.Fatal(err)
-	}
-	if scope != "global" || source != "manual" {
-		t.Fatalf("initial revision scope=%q source=%q", scope, source)
 	}
 
 	var capabilityName string

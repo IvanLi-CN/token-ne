@@ -62,8 +62,8 @@ func writeTimelineVersionForce(ctx context.Context, tx pgx.Tx, timelineID, model
 	if _, err := tx.Exec(ctx, `update price_timelines set current_version=$2,updated_at=now() where id=$1`, timelineID, next); err != nil {
 		return 0, normalize(err)
 	}
-	if _, err := tx.Exec(ctx, `update models set pricing_version=pricing_version+1 where model_id=$1`, modelID); err != nil {
-		return 0, normalize(err)
+	if err := bumpLedgerPricingVersion(ctx, tx, modelID); err != nil {
+		return 0, err
 	}
 	return next, nil
 }
@@ -76,10 +76,19 @@ func writeEmptyTimelineVersion(ctx context.Context, tx pgx.Tx, timelineID, model
 	if _, err := tx.Exec(ctx, `update price_timelines set current_version=$2,updated_at=now() where id=$1`, timelineID, next); err != nil {
 		return 0, normalize(err)
 	}
-	if _, err := tx.Exec(ctx, `update models set pricing_version=pricing_version+1 where model_id=$1`, modelID); err != nil {
-		return 0, normalize(err)
+	if err := bumpLedgerPricingVersion(ctx, tx, modelID); err != nil {
+		return 0, err
 	}
 	return next, nil
+}
+
+// ledgerForModel resolves the ledger of the model's open binding.
+func ledgerForModel(ctx context.Context, tx pgx.Tx, modelID string) (string, error) {
+	var id string
+	if err := tx.QueryRow(ctx, `select ledger_id::text from model_price_ledger_bindings where model_id=$1 and released_at is null`, modelID).Scan(&id); err != nil {
+		return "", normalize(err)
+	}
+	return id, nil
 }
 
 func applyCompatibilityPrice(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, segs []TimelineSegment, now time.Time) error {
@@ -89,44 +98,67 @@ func applyCompatibilityPrice(ctx context.Context, tx pgx.Tx, modelID string, ups
 	}
 	if chosen == nil {
 		if upstreamID != nil {
-			_, err := tx.Exec(ctx, `delete from model_prices where model_id=$1 and upstream_id=$2`, modelID, *upstreamID)
-			return normalize(err)
+			ledgerID, err := ledgerForModel(ctx, tx, modelID)
+			if err != nil {
+				return err
+			}
+			return clearBoundUpstreamSnapshot(ctx, tx, ledgerID, *upstreamID)
 		}
-		return nil
+		// A global gap clears the compatibility pointer of every model bound to
+		// the shared ledger, not only the one being edited.
+		ledgerID, err := ledgerForModel(ctx, tx, modelID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `update models m set billing_revision_id=null,updated_at=now()
+from model_price_ledger_bindings b
+where b.ledger_id=$1 and b.released_at is null and m.model_id=b.model_id`, ledgerID)
+		return normalize(err)
 	}
-	tiers, err := marshalTiers(chosen.Tiers)
+	if upstreamID == nil {
+		ledgerID, err := ledgerForModel(ctx, tx, modelID)
+		if err != nil {
+			return err
+		}
+		return refreshBoundModelGlobalSnapshot(ctx, tx, ledgerID, chosen.PriceRevisionID, chosen.Billing)
+	}
+	ledgerID, err := ledgerForModel(ctx, tx, modelID)
 	if err != nil {
 		return err
 	}
-	if upstreamID == nil {
-		v := roundedBilling(chosen.Billing)
-		tag, err := tx.Exec(ctx, `update models
-set input_usd_per_mtok=$2,cached_input_usd_per_mtok=$3,output_usd_per_mtok=$4,
-    billing_revision_id=$5,billing_revision_scope='global',updated_at=now()
-where model_id=$1`, modelID, v.input, v.cached, v.output, chosen.PriceRevisionID)
-		if err != nil {
-			return normalize(err)
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
+	return refreshBoundUpstreamSnapshot(ctx, tx, ledgerID, *upstreamID, chosen.PriceRevisionID, chosen.Billing, chosen.Locked)
+}
+
+// SourceMappingInput is the scope mapping a source fill publishes together with
+// its timeline draft. It is never applied on its own.
+type SourceMappingInput struct {
+	SourceID      string
+	SourceModelID string
+}
+
+// persistSourceMapping writes the scope mapping a source fill publishes with
+// its draft. The mapping is a real mutation even when the segments are
+// unchanged, so no-op and lock-only saves must persist it too.
+func persistSourceMapping(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, mapping *SourceMappingInput, a *Audit) error {
+	if mapping == nil {
 		return nil
 	}
-	v := roundedBilling(chosen.Billing)
-	_, err = tx.Exec(ctx, `insert into model_prices(id,model_id,upstream_id,input_usd_per_mtok,cached_input_usd_per_mtok,cache_write_usd_per_mtok,
-  audio_input_usd_per_mtok,audio_output_usd_per_mtok,reasoning_usd_per_mtok,output_usd_per_mtok,
-  image_input_usd_per_mtok,cached_image_input_usd_per_mtok,image_output_usd_per_mtok,tiers,source,locked,price_revision_id,updated_at)
-values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,now())
-on conflict (model_id,upstream_id) do update set
-  input_usd_per_mtok=excluded.input_usd_per_mtok,cached_input_usd_per_mtok=excluded.cached_input_usd_per_mtok,
-  cache_write_usd_per_mtok=excluded.cache_write_usd_per_mtok,audio_input_usd_per_mtok=excluded.audio_input_usd_per_mtok,
-  audio_output_usd_per_mtok=excluded.audio_output_usd_per_mtok,reasoning_usd_per_mtok=excluded.reasoning_usd_per_mtok,
-  output_usd_per_mtok=excluded.output_usd_per_mtok,image_input_usd_per_mtok=excluded.image_input_usd_per_mtok,
-  cached_image_input_usd_per_mtok=excluded.cached_image_input_usd_per_mtok,image_output_usd_per_mtok=excluded.image_output_usd_per_mtok,
-  tiers=excluded.tiers,source=excluded.source,locked=excluded.locked,price_revision_id=excluded.price_revision_id,updated_at=now()`,
-		uuid.NewString(), modelID, *upstreamID, v.input, v.cached, v.write, v.audioIn, v.audioOut, v.reasoning, v.output,
-		v.imageIn, v.cachedImageIn, v.imageOut, tiers, chosen.Source, chosen.Locked, chosen.PriceRevisionID)
-	return normalize(err)
+	var ledgerID string
+	if err := tx.QueryRow(ctx, `select ledger_id::text from model_price_ledger_bindings where model_id=$1 and released_at is null`, modelID).Scan(&ledgerID); err != nil {
+		return normalize(err)
+	}
+	if err := setSourceMappingTx(ctx, tx, ledgerID, upstreamID, mapping.SourceID, mapping.SourceModelID); err != nil {
+		return err
+	}
+	// One audit fact for the publish; a source fill is a draft action and never
+	// writes its own audit.
+	a.Payload = priceAuditPayload(map[string]any{
+		"model_id":        modelID,
+		"upstream_id":     upstreamID,
+		"source_id":       mapping.SourceID,
+		"source_model_id": mapping.SourceModelID,
+	})
+	return nil
 }
 
 // SavePriceTimeline replaces the editable part of a timeline. It refuses to
@@ -134,9 +166,9 @@ on conflict (model_id,upstream_id) do update set
 // price is changed.
 //
 //nolint:gocognit // timeline publication keeps version, lock, history, and recalc decisions atomic.
-func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamID *string, expectedVersion int64, in []TimelineSegmentInput, reason string, confirm bool, confirmHistory bool, a Audit) (PriceTimeline, error) {
+func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamID *string, expectedVersion int64, in []TimelineSegmentInput, reason string, confirm bool, confirmHistory bool, mapping *SourceMappingInput, a Audit) (PriceTimeline, error) {
 	var out PriceTimeline
-	err := s.mutate(ctx, a, func(tx pgx.Tx) error {
+	err := s.mutateWithAudit(ctx, &a, func(tx pgx.Tx) error {
 		if strings.TrimSpace(reason) == "" {
 			reason = "timeline published"
 		}
@@ -153,16 +185,25 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				return normalize(err)
 			}
 		} else if err := tx.QueryRow(ctx, `select r.locked from models m join price_revisions r on r.id=m.billing_revision_id where m.model_id=$1 and m.archived_at is null`, modelID).Scan(&compatLocked); err != nil {
-			return normalize(err)
+			// A freshly created ledger starts as an unpriced gap: the model has
+			// no compatibility revision yet, which is not an error here.
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return normalize(err)
+			}
 		}
 		var timelineID, scope string
 		var current int64
+		var ledgerLocked bool
 		var upstreamArg any
 		if upstreamID != nil {
 			upstreamArg = *upstreamID
 		}
-		err := tx.QueryRow(ctx, `select id::text,scope,current_version from price_timelines where model_id=$1 and upstream_id is not distinct from $2::uuid for update`, modelID, upstreamArg).
-			Scan(&timelineID, &scope, &current)
+		err := tx.QueryRow(ctx, `select t.id::text,t.scope,t.current_version,coalesce(l.locked,false)
+from price_timelines t
+join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null
+left join price_ledgers l on l.id=b.ledger_id
+where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, upstreamArg).
+			Scan(&timelineID, &scope, &current, &ledgerLocked)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -187,6 +228,9 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		}
 		cur := mergeTimelineSegments(raw)
 		if sameTimelineInputs(segs, cur) {
+			if err := persistSourceMapping(ctx, tx, modelID, upstreamID, mapping, &a); err != nil {
+				return err
+			}
 			out, err = readTimeline(ctx, tx, modelID, upstreamID)
 			return err
 		}
@@ -197,6 +241,9 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				}
 			}
 			if err := applyTimelineLockOnly(ctx, tx, modelID, upstreamID, raw, segs, now); err != nil {
+				return err
+			}
+			if err := persistSourceMapping(ctx, tx, modelID, upstreamID, mapping, &a); err != nil {
 				return err
 			}
 			out, err = readTimeline(ctx, tx, modelID, upstreamID)
@@ -232,7 +279,10 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 				}
 			}
 		}
-		if (lockedChanged || compatLocked) && !confirm {
+		if (lockedChanged || compatLocked || ledgerLocked) && !confirm {
+			if ledgerLocked {
+				return ErrPriceLedgerLocked
+			}
 			return ErrPriceProfileLocked
 		}
 		if len(segs) > 0 {
@@ -341,6 +391,9 @@ func (s *Store) SavePriceTimeline(ctx context.Context, modelID string, upstreamI
 		if err := enqueueAutoRecalcFrom(ctx, tx, a.Actor, modelID, forceFrom, confirmHistory); err != nil {
 			return err
 		}
+		if err := persistSourceMapping(ctx, tx, modelID, upstreamID, mapping, &a); err != nil {
+			return err
+		}
 		out, err = readTimeline(ctx, tx, modelID, upstreamID)
 		return err
 	})
@@ -357,7 +410,7 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 	if upstreamID != nil {
 		upstreamArg = *upstreamID
 	}
-	err := tx.QueryRow(ctx, `select id::text,current_version from price_timelines where model_id=$1 and upstream_id is not distinct from $2::uuid for update`, modelID, upstreamArg).Scan(&timelineID, &current)
+	err := tx.QueryRow(ctx, `select t.id::text,t.current_version from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null where t.upstream_id is not distinct from $2::uuid for update of t`, modelID, upstreamArg).Scan(&timelineID, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		revision, err := appendTimelineRevision(ctx, tx, modelID, upstreamID, b, "manual", nil, locked)
 		if err != nil {
@@ -370,8 +423,8 @@ func applyImmediatePrice(ctx context.Context, tx pgx.Tx, modelID string, upstrea
 		segs := []TimelineSegment{{
 			ValidFrom: now, PriceRevisionID: revision, Source: "manual", Locked: locked, Billing: b,
 		}}
-		if _, err := tx.Exec(ctx, `update models set pricing_version=pricing_version+1 where model_id=$1`, modelID); err != nil {
-			return normalize(err)
+		if err := bumpLedgerPricingVersion(ctx, tx, modelID); err != nil {
+			return err
 		}
 		if err := applyCompatibilityPrice(ctx, tx, modelID, upstreamID, segs, now); err != nil {
 			return err
@@ -470,7 +523,7 @@ func immediateInputs(raw []TimelineSegment, now time.Time, b Billing, locked boo
 func truncateOverrideAtNow(ctx context.Context, tx pgx.Tx, modelID, upstreamID string, confirm bool, actor string) error {
 	var timelineID string
 	var current int64
-	err := tx.QueryRow(ctx, `select id::text,current_version from price_timelines where model_id=$1 and upstream_id=$2 for update`, modelID, upstreamID).Scan(&timelineID, &current)
+	err := tx.QueryRow(ctx, `select t.id::text,t.current_version from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id and b.model_id=$1 and b.released_at is null where t.upstream_id=$2 for update of t`, modelID, upstreamID).Scan(&timelineID, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -573,46 +626,4 @@ func (s *Store) timelineSegmentsWithin(ctx context.Context, modelID string, upst
 		out = append(out, seg)
 	}
 	return t, out, nil
-}
-
-// appendRevisionTimeline inserts an already-created revision as the price from
-// now, preserving history and future boundaries. Quote application uses it
-// after creating the immutable revision so the timeline and compatibility row
-// point at the same revision.
-func appendRevisionTimeline(ctx context.Context, tx pgx.Tx, modelID string, upstreamID *string, revisionID string, b Billing, locked bool, actor, source string) error {
-	now := time.Now().UTC()
-	timelineID, err := ensureTimeline(ctx, tx, modelID, upstreamID, revisionID, now)
-	if err != nil {
-		return err
-	}
-	var current int64
-	if err := tx.QueryRow(ctx, `select current_version from price_timelines where id=$1 for update`, timelineID).Scan(&current); err != nil {
-		return normalize(err)
-	}
-	raw, err := readTimelineSegments(ctx, tx, timelineID, current)
-	if err != nil {
-		return err
-	}
-	if err := normalizeTimelineLock(ctx, tx, timelineID, current, locked); err != nil {
-		return err
-	}
-	for i := range raw {
-		raw[i].Locked = locked
-	}
-	next, err := validateTimelineInputs(immediateInputs(raw, now, b, locked), now)
-	if err != nil {
-		return err
-	}
-	version, err := writeTimelineVersionForce(ctx, tx, timelineID, modelID, upstreamID, current, next, actor, "quote applied", source, revisionID, now)
-	if err != nil {
-		return err
-	}
-	updated, err := readTimelineSegments(ctx, tx, timelineID, version)
-	if err != nil {
-		return err
-	}
-	if err := applyCompatibilityPrice(ctx, tx, modelID, upstreamID, mergeTimelineSegments(updated), now); err != nil {
-		return err
-	}
-	return nil
 }

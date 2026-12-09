@@ -63,7 +63,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### 包含
 
-- 上游模型目录同步：控制面从启用上游的 `/v1/models` 获取目录，保存最近成功快照、同步批次和 stale 状态。
+- 上游模型目录同步：控制面从非 `disabled` 档位上游的 `/v1/models` 获取目录，保存最近成功快照、同步批次和 stale 状态。
 - 模型导入与绑定：管理员在上游表单里显式绑定上游模型与系统模型，或把目录项导入为新的系统模型；同步结果不会自动开放流量。
 - 上游承接策略：按全局模型 ID 配置默认允许/拒绝、Glob 白名单和 Glob 黑名单；黑名单优先，策略不创建绑定。
 - 模型名称路由：按作用域内顺序逐条尝试精确或 Glob 规则，把请求名解析为系统模型；上游作用域覆盖全局作用域，未命中回落全局。
@@ -210,7 +210,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 可选 `shutdown_date`，无值时输出 `null`；第一期仅作公告元数据，不改变可见性或路由；
 - 不返回计费、上游、映射或候选信息。
 
-`/v1/models` 只返回全局启用且至少有一个启用候选的模型；候选必须同时满足 `upstream.enabled` 与 `upstream_models.enabled`，第二期还必须通过上游承接策略，并在上游绑定出站代理时要求该出站代理有效资格为启用。按 Key 的 `allowed_models` 过滤；空结果返回 `200` + 空 `data`。`/v1/models/{model}` 返回同一个 `Model` 字段集合；不可见模型返回 404。两个模型接口都不访问上游，也不返回目录项或路由别名。
+`/v1/models` 只返回全局启用且至少有一个可路由候选的模型；候选必须同时满足 `upstream.tier` 为 `primary`/`standard`/`last_resort` 与 `upstream_models.enabled`，第二期还必须通过上游承接策略，并在上游绑定出站代理时要求该出站代理有效资格为启用。按 Key 的 `allowed_models` 过滤；空结果返回 `200` + 空 `data`。`/v1/models/{model}` 返回同一个 `Model` 字段集合；不可见模型返回 404。两个模型接口都不访问上游，也不返回目录项或路由别名。
 
 `/v1/images/variations` 已按 OpenAI 契约退役，返回 `410`；生图请求的字段、流式、用量与计费语义见 FR-29。
 
@@ -247,14 +247,14 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 ### FR-6 上游候选与路由
 
 - 上游模型绑定显式声明 `(upstream_id, upstream_model_id, model_id)`；`upstream_id` + `upstream_model_id` 与 `upstream_id` + `model_id` 各自唯一。
-- 模型候选 = 启用上游 + 启用绑定；绑定出站代理时还要求出站代理的有效资格为启用（管理员启用、来源状态为 `active` 且运行态 `ready`，或 `swapping` 且路由指向已存在出站）。
-- 未启用会话亲和或请求没有亲和键时，候选按上游 ID、上游模型 ID 的稳定升序逐个尝试；启用会话亲和且有亲和键时，有绑定先尝试绑定目标，没有绑定按 FR-31 的 Affinity rank 做 fresh 分配，自动绑定失败后的剩余候选也按 FR-31 的亲和排序尝试。人工 fallback 或 `manual_seed` 目标不可路由时返回 `503 no_upstream_available`，目标可路由但本次尝试失败时返回该次失败状态，不尝试其他候选、不改写绑定。绑定不带优先级和权重。
-- 单个候选要停用时关闭其绑定或禁用其上游。
-- 同一上游在一次请求中最多尝试一次；每次请求最多 3 次尝试。
+- 模型候选 = 可路由档位上游（`primary`/`standard`/`last_resort`）+ 启用绑定；绑定出站代理时还要求出站代理的有效资格为启用（管理员启用、来源状态为 `active` 且运行态 `ready`，或 `swapping` 且路由指向已存在出站）。
+- 候选先按兜底/非兜底分组；`blocked` 与 `disabled` 不进入候选。非兜底组内先按该对话的 **Recent upstream**（最近完整成功的上游），再按主力/普通档位，再按 Affinity rank，最后按上游 ID 与上游模型 ID 稳定升序。兜底候选只在没有未试主力/普通候选时进入；兜底绑定在有主力/普通候选时让位。
+- 单个候选要停用时关闭其绑定，或把上游档位设为 `blocked`/`disabled`；`blocked` 保留目录同步，`disabled` 停止批量目录同步。
+- 有自动亲和绑定时，401/403/1xx/3xx 先原地重试一次再换渠道；5xx/connect 在预算最后一次之前保持原地重试；无亲和时每次换候选。文本端点默认 3 次尝试，存在兜底候选时 4 次；同一上游在一次请求中最多尝试一次（原地重试除外）。人工 fallback 与 `manual_seed` 仍是单次硬约束。
 - 模型存在但没有启用候选时返回 `503 no_upstream_available`，不从其他上游猜测；第二期候选还必须通过上游承接策略，策略拒绝不会绕过绑定；出站代理不可用时也不得回退直连。
-- 第一期不做上游健康评分、自动熔断和配额窗口；只记录失败指标和管理员手动测试。
+- 第一期不做上游健康评分、自动熔断和配额窗口；只记录失败指标和管理员手动测试。`429` 的 **Rate-limit cooldown** 是限流信号，不是健康评分：按 `(upstream, model)` 在 core 本地冷却，成功后清除，不新增上游配置。
 
-**验收**：同一模型可配置两个上游候选；未启用亲和或没有亲和键时按稳定顺序尝试，启用亲和且自动绑定失败后按 FR-31 的亲和排序尝试次选；停用的绑定不被选中；没有候选返回 503。
+**验收**：同一模型可配置主力、普通、兜底三个候选；无亲和时按档位、MRU、Affinity rank 顺序尝试；亲和目标 401/403/1xx/3xx 原地重试一次后换渠道；兜底只在主力/普通未试完时让位；`blocked`/`disabled` 不进入候选；没有候选返回 503。
 
 ### FR-7 上游管理 API
 
@@ -449,8 +449,8 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 ### FR-16 上游模型目录同步
 
-- 控制面从启用上游的 `<base_url>/v1/models` 同步模型目录，不经过 core，也不进入下游请求热路径；上游绑定出站代理时，同步请求经过同一代理，代理不可用则同步失败，不回退直连。
-- 支持单个上游立即同步和批量同步；每次同步保存批次 ID、开始/结束时间、发现数量、结果和错误摘要，耗时由两个时间字段计算。批量同步为每个启用上游返回 `started` 或 `skipped`；已有运行中同步的上游以 `skipped` 跳过且不新建 run，个别上游忙碌不会让整批失败。
+- 控制面从非 `disabled` 档位上游的 `<base_url>/v1/models` 同步模型目录，不经过 core，也不进入下游请求热路径；上游绑定出站代理时，同步请求经过同一代理，代理不可用则同步失败，不回退直连。
+- 支持单个上游立即同步和批量同步；每次同步保存批次 ID、开始/结束时间、发现数量、结果和错误摘要，耗时由两个时间字段计算。批量同步为每个非 `disabled` 档位上游返回 `started` 或 `skipped`；已有运行中同步的上游以 `skipped` 跳过且不新建 run，个别上游忙碌不会让整批失败。
 - 成功同步对目录项执行 upsert，保存 `upstream_model_id`、`object`、`owned_by`、`provider_created`、`first_seen_at`、`last_seen_at` 和 `current_in_latest_sync`。
 - 上游返回错误、超时、非法 JSON 或重复模型 ID 时，本次同步失败并保留上一份成功目录。
 - 成功同步未再次返回的目录项标记 `stale`，不立即删除目录项、停用绑定或改变路由。
@@ -638,7 +638,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 实时页覆盖：数据新鲜度条、今日/昨日/24h KPI、活动趋势、在途时间线、24h×10min 与 7d×1h 热图、模型性能、工作集（会话/上游）双视图、实时记录（20/50/100、暂停、新增计数、筛选）、错误原因、路由与尝试、出站代理运行态、核心状态。
 - 时效验收：新请求出现 p95 ≤1 秒；阶段/TTFT 变化 p95 ≤1 秒；终态记录 p95 ≤5 秒；不可测时显示未知。详情抽屉只展示元数据，不展示正文或请求头。
 - 会话卡片与上游卡片必须显示当前亲和的每模型目标；切换中的目标必须与稳定绑定区分；同一次 tick 的会话与上游统计必须来自同一份 5 分钟工作集快照。长列表必须虚拟化：会话、模型性能、实时记录、上游卡片网格与上游详情列表已窗口化，路由决策、出站代理与实例列表待补。会话卡片的“复制会话键”与会话详情页都直接使用原始 `prompt_cache_key`：卡片取自 SSE 载荷，详情页取自自身 URL。
-- 每 topic 合并窗口为活跃 250ms、网络 1s、终态总量 5s；单帧不超过 256KB；topic 数、并发连接与列表长度必须有硬上限，丢弃/跳过计数可见。
+- 每 topic 合并窗口为活跃 250ms、网络 1s、终态总量 2s；单帧不超过 256KB；topic 数、并发连接与列表长度必须有硬上限，丢弃/跳过计数可见。
 - SSE 只接受管理员会话 Cookie；URL、日志、事件与 demo 数据不得出现 API Key、上游密钥、正文或真实上游地址；未认证返回 401 并停止自动重连。
 - 实时状态只存在于内存；控制面重启后从 core 快照与已落库终态重建，瞬时状态缺失显示未知；本主题不新增自己的持久化字段，除既有 `usage_events.prompt_cache_key` 外只读取 conversation-affinity 拥有的 `usage_events.affinity_*` 列与亲和绑定表。
 - 请求/响应正文留证仍属于后续演进，不得夹带进实时页验收；`usage_events`、spool、请求详情接口和 SSE 都保持正文缺席。
@@ -690,8 +690,8 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 亲和身份使用原始 `(downstream_key_id, prompt_cache_key)`；精确桶再附加解析后的系统模型 ID。`prompt_cache_key` 依次取请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中第一个 trim 后非空的值；以上均缺失时回退请求头 `x-session-id`。不接通用 `session_id`。core 把最终归一化值写入 `usage_events.prompt_cache_key` 与实时会话键，该值同时用于亲和匹配和实时重算；控制面与 core 之间传原始值，不传哈希或派生标识。
 - 支持两级绑定：自动路由只写精确模型桶（首次完整成功）；会话级 fallback 只由人工绑定创建。精确桶优先于 fallback；人工 fallback 与 `manual_seed` 精确桶是硬约束：核心已缓存该绑定时，目标不可路由返回 `503`；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不写绑定。
 - 人工绑定原子写 fallback 并把所有现有精确桶改为同一目标，标记 `manual_seed`；fallback 存在期间只有使用 fallback，或 fresh 成功且目标等于 fallback 目标的请求才物化 `manual_seed`；不同目标不得写绑定。清除 fallback 保留精确桶并转为自动；完整 reset 删除 fallback 与所有精确桶。
-- 有可用绑定时先尝试绑定目标；自动精确桶失败后按确定性亲和排序尝试剩余候选，最多 3 次。自动绑定目标不在候选集合时执行故障接管（fresh 选路，成功后换绑）；目标仍在候选但本次失败时只做临时失败切换，不改写绑定。
-- 有亲和键但没有可用绑定时使用确定性亲和排序做 fresh 分配；该排序必须跨 core、跨配置顺序稳定，只使用候选资格过滤后的上游，不引入权重或优先级。未启用亲和或没有亲和键时保持原有稳定上游顺序。
+- 有可用绑定时先尝试绑定目标；自动精确桶失败后，401/403/1xx/3xx 原地重试一次再换渠道，5xx/connect 在预算最后一次之前保持原地重试；无绑定时每次换候选。文本端点默认 3 次，存在兜底候选时 4 次。自动绑定目标不在候选集合或为兜底档位时执行故障接管；目标仍在候选但本次失败并切换时，完整成功后按 **Failover rebinding** 改写绑定。兜底绑定在有主力/普通候选时让位。
+- 有亲和键但没有可用绑定时按兜底分组、**Recent upstream**、主力/普通档位、**Affinity rank** 做 fresh 分配；该排序跨 core、跨配置顺序稳定，只使用候选资格过滤后的上游，不引入权重或健康评分。控制面在精确绑定上保存最多 4 个 Recent upstream，resolve/observe 带回 core。未启用亲和或没有亲和键时保持档位与稳定上游顺序。
 - core 使用内存 LRU 缓存绑定（默认 10,000 个会话-模型条目/16 MiB），miss 时调用内部 resolve；成功终态异步上报，控制面以 **Binding epoch** 与 **Binding generation** 做 CAS 写入；人工变更通过失效推送和 `affinity_manual_epoch` 配置传播。API 不可用时按 fresh 排序继续，不阻塞请求；resolve 失败且全局 `affinity_manual_epoch > 0` 时记录 `affinity_manual_unknown`。
 - core 启动后异步预热有界绑定快照（人工 fallback 优先，自动绑定按最近使用，最多 10,000 条/16 MiB/5 秒），只填充带精确桶的会话-模型条目，纯 fallback 会话保持惰性；不阻塞 readiness、不落盘。API 在启动时不可用则缓存为空，恢复后重试。
 - 功能开启时，自动精确桶 30 天未使用后清理；fallback 与 fallback 存在期间的 `manual_seed` 不自动清理，清除 fallback 后这些精确桶转为 `automatic` 并重新参与保留期；功能关闭时暂停清理。不把历史 `usage_events.prompt_cache_key` 回填为绑定。用量事件新增可空 `affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`；Live 会话详情仅在存在归一化 `prompt_cache_key` 与下游 Key 时提供单会话人工绑定/清除/reset，无 key 时不显示亲和入口。
@@ -699,7 +699,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 亲和只作用于 `POST /v1/chat/completions` 与 `POST /v1/responses`；不改变候选资格、权限、计费或出站代理；人工 fallback 与 `manual_seed` 硬约束只尝试一次，其余场景保持原重试预算；不引入账号池、健康评分、Redis、磁盘缓存、内容前缀或通用 `session_id` 兜底，仅允许 `x-session-id` 最后回退。
 - 不保存请求/响应正文；日志、指标与审计只使用原始下游 Key ID、模型名、上游 ID 与脱敏后的亲和键散列（审计 `target_id`）；访问日志与审计对 `prompt_cache_key` 脱敏，不记录正文、密钥或下游 Key 明文。未认证访问会话详情时，该地址会作为 `returnTo` 出现在登录链接与 `auth_flows.return_to` 行中，因此访问日志、审计与登录链路日志的脱敏 MUST 覆盖 `returnTo`（明知的取舍）。
 
-**验收**：同一对话模型在多次完整成功后稳定命中同一上游；含原始 `prompt_cache_key` 的会话详情 URL 可直接打开，含从未成功 observe 的会话；自动写入精确桶，人工 fallback 硬约束与清除/reset 语义正确；绑定目标失效时自动故障接管、临时失败不改写绑定；有亲和键但没有绑定时按确定性亲和排序做 fresh 分配；无亲和键或功能关闭时保持原稳定顺序；API 不可用时请求继续且恢复后可重新建立绑定；旧 core 与新 core 混跑不阻塞发布；用量事件能解释每次请求的亲和来源；Live 卡片为每个模型显示有效亲和目标与切换态，深链可直接用 URL 中的原始 `(downstream_key_id, prompt_cache_key)` 完成绑定/清除/reset 并读取 scoped 记录；正文、密钥、下游 Key 明文与完整 `prompt_cache_key` 不出现在管理绑定详情响应、访问日志、审计或指标中；原始 `prompt_cache_key` 只用于绑定主键、内部/管理 API、用量字段、Affinity rank、Live 会话键与管理 URL 寻址。
+**验收**：同一对话模型在多次完整成功后稳定命中同一上游；含原始 `prompt_cache_key` 的会话详情 URL 可直接打开，含从未成功 observe 的会话；自动写入精确桶，人工 fallback 硬约束与清除/reset 语义正确；绑定目标失效时自动故障接管、临时失败成功后按 Failover rebinding 改写绑定；有亲和键但没有绑定时按兜底分组、Recent upstream、主力/普通档位、Affinity rank 做 fresh 分配；无亲和键或功能关闭时保持原稳定顺序；API 不可用时请求继续且恢复后可重新建立绑定；旧 core 与新 core 混跑不阻塞发布；用量事件能解释每次请求的亲和来源；Live 卡片为每个模型显示有效亲和目标与切换态，深链可直接用 URL 中的原始 `(downstream_key_id, prompt_cache_key)` 完成绑定/清除/reset 并读取 scoped 记录；正文、密钥、下游 Key 明文与完整 `prompt_cache_key` 不出现在管理绑定详情响应、访问日志、审计或指标中；原始 `prompt_cache_key` 只用于绑定主键、内部/管理 API、用量字段、Affinity rank、Live 会话键与管理 URL 寻址。
 
 ### FR-32 远程价格快照与手动价格更新
 

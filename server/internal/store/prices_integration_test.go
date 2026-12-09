@@ -55,9 +55,7 @@ func cleanPriceState(t *testing.T, ctx context.Context, s *Store, models []strin
 		}{
 			{"delete from usage_events where core_instance=$1", []any{instance}},
 			{"delete from model_prices where model_id=any($1::text[])", []any{models}},
-			{"delete from price_timelines where model_id=any($1::text[])", []any{models}},
 			{"delete from models where model_id=any($1::text[])", []any{models}},
-			{"delete from price_revisions where model_id=any($1::text[])", []any{models}},
 			{"delete from upstreams where id=any($1::text[]::uuid[])", []any{upstreams}},
 			{"delete from core_instances where id=$1", []any{instance}},
 			{"delete from core_versions where version=$1", []any{version}},
@@ -209,23 +207,26 @@ func TestGlobalPriceRevisionsIntegration(t *testing.T) {
 		t.Fatalf("unlock = %+v", unlocked.BillingState)
 	}
 
-	// Composite foreign keys reject a revision that belongs to another model
-	// or to the upstream scope.
+	// The composite foreign key rejects a revision that belongs to another
+	// ledger or to the upstream scope.
 	revisionForOther := uuid.NewString()
-	if _, err := s.Pool.Exec(ctx, "insert into price_revisions(id,model_id,source,locked,scope) values($1,$2,'manual',false,'global')", revisionForOther, "p6-other-"+suffix); err != nil {
+	otherLedger := uuid.NewString()
+	if _, err := s.Pool.Exec(ctx, "insert into price_ledgers(id,name) values($1,$2)", otherLedger, "p6-other-"+suffix); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, "insert into price_revisions(id,ledger_id,source,locked,scope) values($1,$2,'manual',false,'global')", revisionForOther, otherLedger); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = s.Pool.Exec(context.Background(), "delete from price_timelines where model_id=$1", "p6-other-"+suffix)
-		_, _ = s.Pool.Exec(context.Background(), "delete from price_revisions where model_id=$1", "p6-other-"+suffix)
+		_, _ = s.Pool.Exec(context.Background(), "delete from price_revisions where ledger_id=$1", otherLedger)
+		_, _ = s.Pool.Exec(context.Background(), "delete from price_ledgers where id=$1", otherLedger)
 	})
 	_, err = s.Pool.Exec(ctx, "update models set billing_revision_id=$2 where model_id=$1", modelID, revisionForOther)
 	requirePgCode(t, err, "23503")
-	_, err = s.Pool.Exec(ctx, "insert into model_prices(id,model_id,upstream_id,price_revision_id) values($1,$2,$3,$4)", uuid.NewString(), modelID, upstreamID, revisionForOther)
-	requirePgCode(t, err, "23503")
 
 	upstreamRevision := uuid.NewString()
-	if _, err := s.Pool.Exec(ctx, "insert into price_revisions(id,model_id,upstream_id,source,locked,scope) values($1,$2,$3,'manual',false,'upstream')", upstreamRevision, modelID, upstreamID); err != nil {
+	if _, err := s.Pool.Exec(ctx, `insert into price_revisions(id,ledger_id,upstream_id,source,locked,scope)
+select $1,m.price_ledger_id,$3,'manual',false,'upstream' from models m where m.model_id=$2`, upstreamRevision, modelID, upstreamID); err != nil {
 		t.Fatal(err)
 	}
 	_, err = s.Pool.Exec(ctx, "update models set billing_revision_id=$2 where model_id=$1", modelID, upstreamRevision)
@@ -418,7 +419,7 @@ func TestSaveUpstreamPricePublishesFromGapIntegration(t *testing.T) {
 	future := time.Now().UTC().Add(24 * time.Hour)
 	if _, err := s.SavePriceTimeline(ctx, modelID, &upstreamID, timeline.Version, []TimelineSegmentInput{
 		{ValidFrom: future, Locked: false, Billing: billing},
-	}, "create gap", false, true, priceAudit()); err != nil {
+	}, "create gap", false, true, nil, priceAudit()); err != nil {
 		t.Fatal(err)
 	}
 	gap, err := s.PriceTimeline(ctx, modelID, &upstreamID)

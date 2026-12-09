@@ -553,8 +553,8 @@ func TestMixedFleetGetsTheShapeEachCoreDeclares(t *testing.T) {
 	v1Instance, v2Instance := uuid.NewString(), uuid.NewString()
 	v1Version, v2Version := uuid.NewString(), uuid.NewString()
 	modelID := "mix-" + suffix
-	if _, err = s.Pool.Exec(ctx, "insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,$2,'image',1,1,1),($3,$4,'image',1,2,2)",
-		v1Version, "v1-"+suffix, v2Version, "v2-"+suffix); err != nil {
+	if _, err = s.Pool.Exec(ctx, "insert into core_versions(id,version,image_ref,protocol_version,config_schema_min,config_schema_max) values($1,$2,'image',1,1,1),($3,$4,'image',1,3,3)",
+		v1Version, "v1-"+suffix, v2Version, "v3-"+suffix); err != nil {
 		t.Fatal(err)
 	}
 	// Declare every capability the snapshot may carry. The shared test database can
@@ -568,8 +568,11 @@ func TestMixedFleetGetsTheShapeEachCoreDeclares(t *testing.T) {
 		v2Instance, declared, v2Version, "c2-"+suffix, "core2-"+suffix, "core2-"+suffix+":8080"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Pool.Exec(ctx, `with r as (insert into price_revisions(id,model_id,scope,source,locked) values(gen_random_uuid(),$1,'global','manual',false) returning id)
-insert into models(model_id,enabled,billing_revision_id) select $1,true,id from r`, modelID); err != nil {
+	if _, err = s.Pool.Exec(ctx, `with l as (insert into price_ledgers(id,name) values(gen_random_uuid(),$1) returning id),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),$1,l.id,'0001-01-01 00:00:00+00'::timestamptz from l),
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id)
+insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
+select $1,true,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from r,l`, modelID); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -579,8 +582,8 @@ insert into models(model_id,enabled,billing_revision_id) select $1,true,id from 
 			"delete from core_instances where id in ('" + v1Instance + "','" + v2Instance + "')",
 			"delete from core_versions where id in ('" + v1Version + "','" + v2Version + "')",
 			"delete from models where model_id='" + modelID + "'",
+			"delete from model_price_ledger_bindings where model_id='" + modelID + "'",
 			// The model points at this revision; it can only go once the model is gone.
-			"delete from price_revisions where model_id='" + modelID + "'",
 		} {
 			if _, execErr := s.Pool.Exec(cleanupCtx, step); execErr != nil {
 				t.Logf("cleanup %q: %v", step, execErr)
@@ -597,7 +600,7 @@ insert into models(model_id,enabled,billing_revision_id) select $1,true,id from 
 	}
 	newer, err := snapshots.Build(ctx, v2Instance, false)
 	if err != nil {
-		t.Fatalf("build for the schema 2 core: %v", err)
+		t.Fatalf("build for the schema 3 core: %v", err)
 	}
 	if older.Schema != 1 || newer.Schema != SchemaCurrent {
 		t.Fatalf("shapes = %d and %d", older.Schema, newer.Schema)
@@ -627,6 +630,6 @@ insert into models(model_id,enabled,billing_revision_id) select $1,true,id from 
 		t.Fatalf("schema 1 body rejected by its own validator: %v", err)
 	}
 	if err = ValidateSnapshot(newer.Body); err != nil {
-		t.Fatalf("schema 2 body rejected: %v", err)
+		t.Fatalf("schema 3 body rejected: %v", err)
 	}
 }

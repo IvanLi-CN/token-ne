@@ -87,7 +87,7 @@ func TestPhaseTwoBackfill(t *testing.T) {
 	}
 	for _, w := range want {
 		var count int
-		if e = db.QueryRowContext(ctx, "select count(*) from price_revisions where model_id=$1", w.model).Scan(&count); e != nil {
+		if e = db.QueryRowContext(ctx, "select count(*) from price_revisions r join models m on m.price_ledger_id = r.ledger_id where m.model_id=$1", w.model).Scan(&count); e != nil {
 			t.Fatal(e)
 		}
 		if count != 1 {
@@ -96,7 +96,9 @@ func TestPhaseTwoBackfill(t *testing.T) {
 		var revisionID, scope, source string
 		var locked, upstreamNull bool
 		var input, cached, output *string
-		if e = db.QueryRowContext(ctx, "select id::text, scope, source, locked, upstream_id is null, input_usd_per_mtok::text, cached_input_usd_per_mtok::text, output_usd_per_mtok::text from price_revisions where model_id=$1", w.model).
+		if e = db.QueryRowContext(ctx, `select r.id::text, r.scope, r.source, r.locked, r.upstream_id is null,
+ r.input_usd_per_mtok::text, r.cached_input_usd_per_mtok::text, r.output_usd_per_mtok::text
+from price_revisions r join models m on m.price_ledger_id = r.ledger_id where m.model_id=$1`, w.model).
 			Scan(&revisionID, &scope, &source, &locked, &upstreamNull, &input, &cached, &output); e != nil {
 			t.Fatal(e)
 		}
@@ -112,13 +114,15 @@ func TestPhaseTwoBackfill(t *testing.T) {
 		if got := deref(output); got != w.output {
 			t.Fatalf("model %s output price = %q, want %q", w.model, got, w.output)
 		}
-		var billingID, billingScope, revisionModel, revisionScope string
-		if e = db.QueryRowContext(ctx, "select m.billing_revision_id::text, m.billing_revision_scope, r.model_id, r.scope from models m join price_revisions r on r.id = m.billing_revision_id where m.model_id=$1", w.model).
-			Scan(&billingID, &billingScope, &revisionModel, &revisionScope); e != nil {
+		var billingID, billingScope, ledgerName, revisionScope string
+		if e = db.QueryRowContext(ctx, `select m.billing_revision_id::text, m.billing_revision_scope, l.name, r.scope
+from models m join price_revisions r on r.id = m.billing_revision_id join price_ledgers l on l.id = r.ledger_id
+where m.model_id=$1`, w.model).
+			Scan(&billingID, &billingScope, &ledgerName, &revisionScope); e != nil {
 			t.Fatalf("model %s billing revision: %v", w.model, e)
 		}
-		if billingID != revisionID || revisionModel != w.model || revisionScope != "global" || billingScope != "global" {
-			t.Fatalf("model %s billing revision = %s (%s/%s), want %s (global/global)", w.model, billingID, revisionModel, revisionScope, revisionID)
+		if billingID != revisionID || ledgerName != w.model || revisionScope != "global" || billingScope != "global" {
+			t.Fatalf("model %s billing revision = %s (%s/%s), want %s (global/global)", w.model, billingID, ledgerName, revisionScope, revisionID)
 		}
 	}
 

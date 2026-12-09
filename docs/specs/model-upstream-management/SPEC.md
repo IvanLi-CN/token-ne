@@ -37,7 +37,7 @@
 
 - The system MUST preserve the last successful catalog snapshot when a synchronization attempt fails or returns an invalid response.
 - Inputs: network failure, upstream HTTP failure, malformed JSON, duplicate model IDs, or invalid model fields.
-- Outputs: an addressable sync run with terminal status and error details. A later successful sync marks formerly discovered items it omits as stale. Catalog reads expose the latest run separately from the last successful data. A batch request returns one `started` or `skipped` entry per enabled upstream and never fails because one upstream already has an active run.
+- Outputs: an addressable sync run with terminal status and error details. A later successful sync marks formerly discovered items it omits as stale. Catalog reads expose the latest run separately from the last successful data. A batch request returns one `started` or `skipped` entry per non-`disabled` upstream and never fails because one upstream already has an active run.
 - covers: `../../prd.md#fr-16-上游模型目录同步`
 
 ### REQ-MUM-003
@@ -60,7 +60,7 @@
 
 - The system MUST resolve a requested model name to one and only one system model before checking downstream model permissions and selecting candidates.
 - Inputs: the requested name, the enabled route rules of the request's upstream scope, and the enabled global route rules.
-- Outputs: `requested_model`, `resolved_model`, and the upstream set the binding step later narrows. Resolution tries each enabled upstream's scope in ascending `upstream_id` order, in that scope's stored order, and locks the first matching upstream; when no scope matches it tries the global scope's stored order, and when neither matches it falls back to the system model ID before `404`. Ascending `upstream_id` between scopes is a deterministic tie-break, not a priority. A matching scoped rule whose upstream has no serving enabled binding fails the request with `503` instead of falling back. There is no exact-before-Glob tier, and a system model ID no longer short-circuits resolution. Route Glob patterns use the same restricted language as policies (only `*` and `?`, case-sensitive, brackets, braces, backslash, and control characters rejected). `/v1/models` lists system model IDs.
+- Outputs: `requested_model`, `resolved_model`, and the upstream set the binding step later narrows. Resolution tries each upstream's scope in ascending `upstream_id` order, in that scope's stored order, and locks the first matching upstream; when no scope matches it tries the global scope's stored order, and when neither matches it falls back to the system model ID before `404`. Ascending `upstream_id` between scopes is a deterministic tie-break, not a priority. A matching scoped rule whose upstream has no serving enabled binding fails the request with `503` instead of falling back. There is no exact-before-Glob tier, and a system model ID no longer short-circuits resolution. Route Glob patterns use the same restricted language as policies (only `*` and `?`, case-sensitive, brackets, braces, backslash, and control characters rejected). `/v1/models` lists system model IDs.
 - Uniqueness: the system MUST NOT impose a machine uniqueness or overlap constraint on route patterns. Identical or overlapping patterns are allowed within a scope and are decided by order; the surface may warn but MUST NOT block the save. A pattern equal to an existing system model ID is not a conflict.
 - Order: the surface MUST let the owner drag rules within a scope, and one reorder MUST submit the whole scope's new order atomically through `POST /api/model-routes/reorder` with `{upstream_id, route_ids}`; a partial order after a failure is forbidden. Create appends to its scope's end and update never moves a rule, so `position` is written only by reorder. Because positions turn sparse after a non-tail delete, a reorder MUST clear the scope's current maximum rather than the submitted count before rewriting `0..n-1`.
 - Scope is immutable: an update that names a different `upstream_id` MUST be rejected with a `422` on that field instead of silently moving the rule, which would leave a gap in the source scope and could collide in the target outside that scope's lock.
@@ -69,8 +69,8 @@
 ### REQ-MUM-006
 
 - The system MUST select a candidate only when the global model, upstream, binding, and upstream policy all allow the request.
-- Inputs: a resolved system model, enabled upstreams, bindings, and policy decisions.
-- Outputs: candidates in stable `upstream_id` then `upstream_model_id` ascending order, or `503 no_upstream_available`; a route rule MUST NOT target a raw upstream model without a binding. Billing, downstream key permissions and usage attribution all follow the resolved system model, never the upstream model ID.
+- Inputs: a resolved system model, routable upstreams (`primary`/`standard`/`last_resort`), bindings, and policy decisions.
+- Outputs: candidates in **Upstream tier** then stable `upstream_id`/`upstream_model_id` order, or `503 no_upstream_available`; `blocked` and `disabled` never become candidates. Request-level **Recent upstream** and **Affinity rank** may reorder the eligible set later. A route rule MUST NOT target a raw upstream model without a binding. Billing, downstream key permissions and usage attribution all follow the resolved system model, never the upstream model ID.
 - covers: `../../prd.md#fr-19-模型名称路由`
 
 ### REQ-MUM-007

@@ -4,6 +4,7 @@ pub mod config;
 pub mod glob;
 pub mod live;
 pub mod proxy;
+pub mod ratelimit;
 pub mod server;
 pub mod spool;
 pub mod state;

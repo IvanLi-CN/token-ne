@@ -21,6 +21,7 @@ export function TimelineStrip({
   onDragState,
   onViewportChange,
   allowHistory,
+  readOnly = false,
   now,
   windowStart,
   windowEnd,
@@ -32,6 +33,8 @@ export function TimelineStrip({
   onDragState: (dragging: boolean) => void;
   onViewportChange: (start: number, end: number) => void;
   allowHistory: boolean;
+  /** Preview only: segment starts cannot be dragged. */
+  readOnly?: boolean;
   now: number;
   windowStart: number;
   windowEnd: number;
@@ -118,6 +121,7 @@ export function TimelineStrip({
   }, []);
 
   function begin(event: ReactPointerEvent<HTMLElement>, index: number) {
+    if (readOnly) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     const value = ms(segments[index]?.valid_from);
     if (value === null || (!allowHistory && value < editableFrom)) return;
@@ -320,7 +324,7 @@ export function TimelineStrip({
         })}
       <div className="absolute bottom-1 left-2 text-[10px] text-[var(--muted)]">
         滚轮缩放；按住中键拖动平移；触屏双指缩放/平移。橙线为现在。
-        {allowHistory ? "历史编辑已开启。" : ""}
+        {readOnly ? "只读预览。" : allowHistory ? "历史编辑已开启。" : ""}
       </div>
     </section>
   );

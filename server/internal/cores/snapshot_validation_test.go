@@ -3,6 +3,7 @@ package cores
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -288,5 +289,47 @@ func TestSchemaOneRenderingReproducesTheV2CandidateOrder(t *testing.T) {
 			t.Fatalf("model %s reuses priority %d, so the order is no longer fixed", c.ModelID, c.Priority)
 		}
 		seen[c.ModelID][c.Priority] = true
+	}
+}
+
+func tierSnapshot(schema int, tier string, enabled bool) []byte {
+	tierField := ""
+	if tier != "" {
+		tierField = `,"tier":"` + tier + `"`
+	}
+	enabledField := "false"
+	if enabled {
+		enabledField = "true"
+	}
+	return []byte(`{"config_schema_version":` + strconv.Itoa(schema) + `,"features":{},"models":[],"upstreams":[{"id":"0193f0c2-7b1a-7c3e-9f00-0000000000c1","enabled":` + enabledField + tierField + `}],"model_routes":[],"upstream_policies":[]}`)
+}
+
+func TestValidateSnapshotTiers(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		schema  int
+		tier    string
+		enabled bool
+		want    string
+	}{
+		{"schema 3 standard", 3, "standard", true, ""},
+		{"schema 3 last resort", 3, "last_resort", true, ""},
+		{"schema 3 blocked", 3, "blocked", false, ""},
+		{"schema 3 blocked enabled", 3, "blocked", true, "upstreams[0].enabled"},
+		{"schema 3 missing tier", 3, "", true, "upstreams[0].tier"},
+		{"schema 2 tier", 2, "standard", true, "upstreams[0].tier"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateSnapshot(tierSnapshot(tc.schema, tc.tier, tc.enabled))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("rejected: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want path %s", err, tc.want)
+			}
+		})
 	}
 }

@@ -10,12 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const upstreamColumns = "id::text,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,created_at,updated_at,api_key_ciphertext,api_key_nonce,egress_proxy_id::text,request_compression_algorithm,wire_protocol,source::text,archived_at,archived_by,archive_reason"
+const upstreamColumns = "id::text,name,kind,base_url,auth_style,api_key_hint,enabled,tier,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,created_at,updated_at,api_key_ciphertext,api_key_nonce,egress_proxy_id::text,request_compression_algorithm,wire_protocol,source::text,archived_at,archived_by,archive_reason"
 
 func scanUpstream(row pgx.Row) (Upstream, error) {
 	var u Upstream
 	var source string
-	e := row.Scan(&u.ID, &u.Name, &u.Kind, &u.BaseURL, &u.AuthStyle, &u.Hint, &u.Enabled, &u.Connect, &u.FirstByte, &u.Idle, &u.ImageMaxAttempts, &u.Created, &u.Updated, &u.Ciphertext, &u.Nonce, &u.EgressProxyID, &u.RequestCompressionAlgorithm, &u.WireProtocol, &source, &u.ArchivedAt, &u.ArchivedBy, &u.ArchiveReason)
+	e := row.Scan(&u.ID, &u.Name, &u.Kind, &u.BaseURL, &u.AuthStyle, &u.Hint, &u.Enabled, &u.Tier, &u.Connect, &u.FirstByte, &u.Idle, &u.ImageMaxAttempts, &u.Created, &u.Updated, &u.Ciphertext, &u.Nonce, &u.EgressProxyID, &u.RequestCompressionAlgorithm, &u.WireProtocol, &source, &u.ArchivedAt, &u.ArchivedBy, &u.ArchiveReason)
 	if e == nil {
 		if e = json.Unmarshal([]byte(source), &u.Source); e == nil && u.Source.Type == "" {
 			u.Source.Type = "manual"
@@ -136,11 +136,12 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 	if u.ImageMaxAttempts == 0 {
 		u.ImageMaxAttempts = 1
 	}
+	u.Tier, u.Enabled = NormalizeTier(u.Tier, u.Enabled)
 	models := u.Models
 	e := s.mutate(ctx, a, func(tx pgx.Tx) error {
-		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,image_max_attempts=$11,api_key_ciphertext=$12,api_key_nonce=$13,egress_proxy_id=$14,request_compression_algorithm=$15,wire_protocol=$16,updated_at=now() where id=$1 returning "
+		q := "update upstreams set name=$2,kind=$3,base_url=$4,auth_style=$5,api_key_hint=$6,enabled=$7,connect_timeout_ms=$8,first_byte_timeout_ms=$9,idle_timeout_ms=$10,image_max_attempts=$11,api_key_ciphertext=$12,api_key_nonce=$13,egress_proxy_id=$14,request_compression_algorithm=$15,wire_protocol=$16,tier=$17,updated_at=now() where id=$1 returning "
 		if create {
-			q = "insert into upstreams(id,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,api_key_ciphertext,api_key_nonce,egress_proxy_id,request_compression_algorithm,wire_protocol,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) returning "
+			q = "insert into upstreams(id,name,kind,base_url,auth_style,api_key_hint,enabled,connect_timeout_ms,first_byte_timeout_ms,idle_timeout_ms,image_max_attempts,api_key_ciphertext,api_key_nonce,egress_proxy_id,request_compression_algorithm,wire_protocol,tier,source) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) returning "
 		}
 		// A dangling binding is a field error so the API can answer 422 with
 		// details[].path instead of a bare reference failure.
@@ -173,7 +174,7 @@ func (s *Store) saveUpstream(ctx context.Context, u Upstream, create bool, ports
 			}
 		}
 		source, _ := json.Marshal(u.Source)
-		args := []any{u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.ImageMaxAttempts, u.Ciphertext, u.Nonce, u.EgressProxyID, u.RequestCompressionAlgorithm, u.WireProtocol}
+		args := []any{u.ID, u.Name, u.Kind, u.BaseURL, u.AuthStyle, u.Hint, u.Enabled, u.Connect, u.FirstByte, u.Idle, u.ImageMaxAttempts, u.Ciphertext, u.Nonce, u.EgressProxyID, u.RequestCompressionAlgorithm, u.WireProtocol, u.Tier}
 		if create {
 			args = append(args, source)
 		}

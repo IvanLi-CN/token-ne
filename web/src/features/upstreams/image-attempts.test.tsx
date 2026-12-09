@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
@@ -198,12 +198,37 @@ describe("upstream image attempt budget", () => {
       return base()(url, init);
     });
     mount("/upstreams");
-    fireEvent.click(await screen.findByRole("button", { name: "禁用" }));
+    fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
     fireEvent.click(await screen.findByRole("button", { name: "确认" }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body && "image_max_attempts" in body).toBe(true);
     expect(body?.image_max_attempts).toBe(4);
     expect(body?.enabled).toBe(false);
+    expect(body?.tier).toBe("disabled");
+  });
+});
+
+describe("upstream tier control", () => {
+  it("renders as a segmented control and saves the selected tier", async () => {
+    let body: Record<string, unknown> | undefined;
+    mock((url, init) => {
+      if (url === "/api/upstreams/upstream-1" && init.method === "PUT") {
+        body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return response({ ...upstream, ...body });
+      }
+      return base()(url, init);
+    });
+    mount("/upstreams/upstream-1/edit");
+    await editorDialog();
+    const group = screen.getByRole("group", { name: "上游档位" });
+    expect(within(group).getByRole("button", { name: "普通" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.click(within(group).getByRole("button", { name: "兜底" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body?.tier).toBe("last_resort");
+    expect(body?.enabled).toBe(true);
   });
 });
 
@@ -220,7 +245,7 @@ describe("buildUpstreamBody image_max_attempts", () => {
   const context = {
     capabilities: [],
     wireProtocol: "" as const,
-    enabled: true,
+    tier: "standard" as const,
     egressProxyId: "",
     compressionAlgorithm: "",
     revision: 1,

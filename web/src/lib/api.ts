@@ -364,7 +364,8 @@ export interface PriceTimelineSegment extends Billing {
 }
 export interface PriceTimeline {
   id: string;
-  model_id: string;
+  ledger_id?: string;
+  model_id?: string;
   upstream_id: string | null;
   scope: "global" | "upstream";
   version: number;
@@ -380,6 +381,8 @@ export interface PriceTimelineInput {
   confirm_locked?: boolean;
   confirm_history?: boolean;
   segments: Array<Billing & { valid_from: string; valid_to?: string | null; locked: boolean }>;
+  /** A source fill's scope mapping, published with the same draft. */
+  source_mapping?: { source_id: string; source_model_id: string };
 }
 export interface PriceProfile extends Billing, PriceRevisionState {
   model_id: string;
@@ -452,20 +455,25 @@ export interface PriceSource {
   last_synced_at: string | null;
 }
 export type QuoteStatus = "safe" | "needs_review" | "conflict" | "missing" | "ignored";
+/** 新报价只产生 explicit/none；历史批次仍可能返回已退役的匹配方式。 */
 export type QuoteMatchMethod =
   | "explicit"
+  | "none"
   | "upstream_exact"
   | "model_exact"
-  | "normalized"
-  | "none";
+  | "normalized";
 export interface PriceQuote {
   id: string;
-  model_id: string;
+  ledger_id: string;
+  /** Hydrated by the server so review surfaces never show a bare UUID. */
+  ledger_name?: string | null;
   upstream_id: string | null;
+  source_id: string;
   source_model_id: string | null;
   match_method: QuoteMatchMethod;
   status: QuoteStatus;
   locked: boolean;
+  bound_model_count?: number;
   base_price_revision_id: string | null;
   base_timeline_version: number | null;
   base_updated_at: string | null;
@@ -653,6 +661,142 @@ export const pricesApi = {
     ),
 };
 
+/** One ledger scope: the global scope or one upstream override. */
+export interface LedgerScopeSummary {
+  upstream_id: string | null;
+  scope: "global" | "upstream";
+  current: Billing | null;
+  price_revision_id: string | null;
+  locked: boolean;
+  /** The controlled source row this scope is mapped to, if any. */
+  source_id: string | null;
+  source_model_id: string | null;
+  updated_at: string | null;
+}
+
+/**
+ * A shared pricing identity. Lock and `pricing_version` are ledger-level; the
+ * global scope summary travels with the list so a row can show the price the
+ * ledger actually prices at.
+ */
+export interface Ledger {
+  ledger_id: string;
+  name: string;
+  locked: boolean;
+  pricing_version: number;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+  archived_by?: string | null;
+  archive_reason?: string | null;
+  bound_model_count: number;
+  scope_count: number;
+  mapping_count: number;
+  global_scope?: LedgerScopeSummary | null;
+}
+
+/** `GET /api/price-ledgers/{ledger_id}`: the ledger plus every scope. */
+export interface LedgerDetail {
+  ledger: Ledger;
+  scopes: LedgerScopeSummary[];
+}
+
+export interface LedgerCreateInput {
+  name: string;
+  /** Create the ledger and bind this model in one transaction. */
+  bind_model_id?: string;
+}
+
+/** A scope's at-most-one controlled source row. */
+export interface SourceMapping {
+  ledger_id: string;
+  upstream_id: string | null;
+  source_id: string;
+  source_model_id: string;
+  updated_at: string;
+}
+
+export interface SourceMappingInput {
+  source_id: string;
+  source_model_id: string;
+}
+
+function scopeQuery(upstreamId?: string | null): string {
+  return upstreamId ? `?upstream_id=${encodeURIComponent(upstreamId)}` : "";
+}
+
+/**
+ * Shared price ledgers. A ledger is archived, never purged: its revisions and
+ * timeline segments are immutable price history.
+ */
+export const priceLedgersApi = {
+  list: (signal?: AbortSignal) => readList<Ledger>("/price-ledgers", signal),
+  get: (ledgerId: string, signal?: AbortSignal) =>
+    apiRequest<LedgerDetail>(`/price-ledgers/${encodeURIComponent(ledgerId)}`, { signal }),
+  create: (body: LedgerCreateInput) =>
+    apiRequest<Ledger>("/price-ledgers", { method: "POST", body }),
+  rename: (ledgerId: string, name: string) =>
+    apiRequest<Ledger>(`/price-ledgers/${encodeURIComponent(ledgerId)}`, {
+      method: "PATCH",
+      body: { name },
+    }),
+  /** `DELETE` is archive, not a hard delete. */
+  remove: (ledgerId: string, reason = "") =>
+    apiRequest<void>(`/price-ledgers/${encodeURIComponent(ledgerId)}`, {
+      method: "DELETE",
+      body: { reason },
+    }),
+  archive: (ledgerId: string, reason = "") =>
+    apiRequest<void>(`/price-ledgers/${encodeURIComponent(ledgerId)}/archive`, {
+      method: "POST",
+      body: { reason },
+    }),
+  restore: (ledgerId: string) =>
+    apiRequest<Ledger>(`/price-ledgers/${encodeURIComponent(ledgerId)}/restore`, {
+      method: "POST",
+    }),
+  lock: (ledgerId: string) =>
+    apiRequest<Ledger>(`/price-ledgers/${encodeURIComponent(ledgerId)}/lock`, {
+      method: "POST",
+    }),
+  unlock: (ledgerId: string) =>
+    apiRequest<Ledger>(`/price-ledgers/${encodeURIComponent(ledgerId)}/unlock`, {
+      method: "POST",
+    }),
+  mappings: (ledgerId: string, upstreamId?: string | null, signal?: AbortSignal) =>
+    readList<SourceMapping>(
+      `/price-ledgers/${encodeURIComponent(ledgerId)}/source-mapping${scopeQuery(upstreamId)}`,
+      signal,
+    ),
+  /** Replaces the scope mapping; it never rewrites prices by itself. */
+  setMapping: async (
+    ledgerId: string,
+    upstreamId: string | null | undefined,
+    body: SourceMappingInput,
+  ) => {
+    const result = await apiRequest<ListResponse<SourceMapping>>(
+      `/price-ledgers/${encodeURIComponent(ledgerId)}/source-mapping${scopeQuery(upstreamId)}`,
+      { method: "PUT", body },
+    );
+    if (!Array.isArray(result.data))
+      throw new ApiError(502, "invalid_response", "价格源映射响应格式无效");
+    return result.data;
+  },
+  deleteMapping: (ledgerId: string, upstreamId?: string | null) =>
+    apiRequest<void>(
+      `/price-ledgers/${encodeURIComponent(ledgerId)}/source-mapping${scopeQuery(upstreamId)}`,
+      { method: "DELETE" },
+    ),
+};
+
+export interface PriceSourceCatalog {
+  source_id: string;
+  fetched_at: string;
+  vendors: string[];
+  data: SourceModel[];
+}
+
+/** One controlled source row a ledger scope can be mapped to. */
 export interface SourceModel {
   source_model_id: string;
   vendor: string;
@@ -665,13 +809,6 @@ export interface SourceModel {
   web_search_usd_per_call?: number | null;
   cache_write_1h_usd_per_mtok?: number | null;
   price_note?: string;
-}
-
-export interface PriceSourceCatalog {
-  source_id: string;
-  fetched_at: string;
-  vendors: string[];
-  data: SourceModel[];
 }
 
 export interface SourceModelInstall {

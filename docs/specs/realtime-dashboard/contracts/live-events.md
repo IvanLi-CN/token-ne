@@ -33,7 +33,7 @@ Accept: text/event-stream
 }
 ```
 
-`unavailable` 额外带 `error_code` 与 `message`；`payload` 可以为空。服务端每 15 秒发送 `:\n\n` 注释心跳。控制面每 500ms 轮询 core，topic 刷新按 active 250ms、timeseries 1s、终态总量 5s 合并。每个 topic 独立 replay 环：60 秒、512 帧、1MB；缺口回退 `snapshot`。
+`unavailable` 额外带 `error_code` 与 `message`；`payload` 可以为空。服务端每 15 秒发送 `:\n\n` 注释心跳。控制面每 500ms 轮询 core，topic 刷新按 active 250ms、timeseries 1s、终态总量 2s 合并。每个 topic 独立 replay 环：60 秒、512 帧、1MB；缺口回退 `snapshot`。
 
 ## Topic 载荷
 

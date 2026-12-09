@@ -84,7 +84,7 @@ func (f *fakeTx) Rollback(context.Context) error               { f.rollback = tr
 type upstreamRow struct{}
 
 func (upstreamRow) Scan(dst ...any) error {
-	values := []any{"id", "upstream", "api_key", "https://example.com/v1", "bearer", "1234", true, 10000, 90000, 300000, 1, time.Now(), time.Now(), []byte{1}, []byte{2}, nil, nil, nil, `{"type":"manual"}`}
+	values := []any{"id", "upstream", "api_key", "https://example.com/v1", "bearer", "1234", true, "standard", 10000, 90000, 300000, 1, time.Now(), time.Now(), []byte{1}, []byte{2}, nil, nil, nil, `{"type":"manual"}`}
 	for i, v := range values {
 		switch p := dst[i].(type) {
 		case *string:
@@ -193,10 +193,10 @@ func (t *usageTxFake) QueryRow(_ context.Context, q string, _ ...any) pgx.Row {
 	switch {
 	case strings.Contains(q, "exists(select 1 from core_instances"):
 		return usageRow{values: []any{true}}
-	case strings.Contains(q, "jsonb_object_agg(m.model_id"):
+	case strings.Contains(q, "jsonb_object_agg(bm.model_id"):
 		data := t.priceJSON
 		if data == nil {
-			data = []byte(`{"gpt-5":{"Input":"0","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"0"}}`)
+			data = []byte(`{"Bindings":{"gpt-5":[{"LedgerID":"ledger-1","EffectiveAt":"0001-01-01T00:00:00Z","ReleasedAt":null}]},"Ledgers":{"ledger-1":{"Input":"0","Cached":"0","CacheWrite":"0","AudioIn":"0","AudioOut":"0","Reasoning":"0","Output":"0"}}}`)
 		}
 		return usageRow{values: []any{data}}
 	case strings.Contains(q, "array(select event_id"):

@@ -225,6 +225,15 @@ func (f *fakeRepo) ModelIncludingArchived(_ context.Context, id string) (store.M
 	}
 	return m, nil
 }
+func (f *fakeRepo) SaveModelWithLedger(ctx context.Context, m store.Model, create bool, ledgerID *string, a store.Audit) (store.Model, error) {
+	out, err := f.SaveModel(ctx, m, create, a)
+	if err != nil || ledgerID == nil {
+		return out, err
+	}
+	out.PriceLedgerID = ledgerID
+	return out, nil
+}
+
 func (f *fakeRepo) SaveModel(_ context.Context, m store.Model, create bool, a store.Audit) (store.Model, error) {
 	if f.saveModelErr != nil {
 		return m, f.saveModelErr

@@ -34,8 +34,12 @@ func TestRouteRulesIntegration(t *testing.T) {
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from model_route_rules where target_model_id = any($1)", models)
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from upstream_model_policies where upstream_id = any($1::uuid[])", upstreams)
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from upstream_models where upstream_id = any($1::uuid[])", upstreams)
-		_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where model_id = any($1)", models)
+		_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timeline_segments where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id = any($1))", models)
+		_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timeline_versions where timeline_id in (select t.id from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id = any($1))", models)
+		_, _ = s.Pool.Exec(cleanupCtx, "delete from price_timelines where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id = any($1))", models)
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from models where model_id = any($1)", models)
+		_, _ = s.Pool.Exec(cleanupCtx, "delete from price_revisions where ledger_id in (select ledger_id from model_price_ledger_bindings where model_id = any($1))", models)
+		_, _ = s.Pool.Exec(cleanupCtx, "with b as (delete from model_price_ledger_bindings where model_id = any($1) returning ledger_id) delete from price_ledgers where id in (select ledger_id from b)", models)
 		_, _ = s.Pool.Exec(cleanupCtx, "delete from upstreams where id = any($1::uuid[])", upstreams)
 	})
 	for _, id := range upstreams {
@@ -44,8 +48,11 @@ func TestRouteRulesIntegration(t *testing.T) {
 		}
 	}
 	if _, e = s.Pool.Exec(ctx, `with m(model_id,enabled) as (values($1,true),($2,true),($3,true),($4,false)),
-r as (insert into price_revisions(id,model_id,scope,source,locked) select gen_random_uuid(),model_id,'global','manual',false from m returning model_id,id)
-insert into models(model_id,enabled,billing_revision_id) select m.model_id,m.enabled,r.id from m join r using(model_id)`, modelA, modelB, modelC, modelD); e != nil {
+l as (insert into price_ledgers(id,name) select gen_random_uuid(),model_id from m returning id,name),
+b as (insert into model_price_ledger_bindings(id,model_id,ledger_id,effective_at) select gen_random_uuid(),l.name,l.id,'0001-01-01 00:00:00+00'::timestamptz from l),
+r as (insert into price_revisions(id,ledger_id,scope,source,locked) select gen_random_uuid(),l.id,'global','manual',false from l returning id,ledger_id)
+insert into models(model_id,enabled,billing_revision_id,price_ledger_id,price_ledger_bound_at)
+select m.model_id,m.enabled,r.id,l.id,'0001-01-01 00:00:00+00'::timestamptz from m join l on l.name=m.model_id join r on r.ledger_id=l.id`, modelA, modelB, modelC, modelD); e != nil {
 		t.Fatalf("insert models: %v", e)
 	}
 	if _, e = s.Pool.Exec(ctx, `insert into upstream_models(upstream_id,upstream_model_id,model_id,enabled) values

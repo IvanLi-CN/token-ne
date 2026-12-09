@@ -80,13 +80,9 @@ func TestModelArchiveRestorePurgeIntegration(t *testing.T) {
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
 			{"delete from model_route_rules where id=$1", []any{routeID}},
 			{"delete from model_prices where model_id=$1", []any{modelID}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timelines where model_id=$1", []any{modelID}},
 			{"delete from upstream_models where model_id=$1", []any{modelID}},
+			{"delete from model_price_ledger_bindings where model_id=$1", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
-			{"delete from price_revisions where model_id=$1", []any{modelID}},
-			{"delete from price_source_sync_marks where model_id=$1", []any{modelID}},
 			{"delete from downstream_api_keys where id=$1", []any{keyID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 		} {
@@ -154,7 +150,7 @@ values($1,$2,now(),'archive-test','archive-test',$3,$4,'/v1/chat/completions',$5
 		"select count(*) from upstream_models where model_id=$1",
 		"select count(*) from model_route_rules where target_model_id=$1",
 		"select count(*) from model_prices where model_id=$1",
-		"select count(*) from price_timelines where model_id=$1",
+		"select count(*) from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1",
 		"select count(*) from conversation_affinity_bindings where resolved_model_id=$1",
 	} {
 		var count int
@@ -228,8 +224,8 @@ values($1,$2,now(),'archive-test','archive-test',$3,$4,'/v1/chat/completions',$5
 		t.Fatalf("purged model read = %v, want not found", err)
 	}
 	for _, query := range []string{
-		"select count(*) from price_revisions where model_id=$1",
-		"select count(*) from price_timelines where model_id=$1",
+		"select count(*) from price_revisions r join model_price_ledger_bindings b on b.ledger_id=r.ledger_id where b.model_id=$1",
+		"select count(*) from price_timelines t join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1",
 	} {
 		var count int
 		if err := s.Pool.QueryRow(ctx, query, modelID).Scan(&count); err != nil {
@@ -238,6 +234,19 @@ values($1,$2,now(),'archive-test','archive-test',$3,$4,'/v1/chat/completions',$5
 		if count == 0 {
 			t.Fatalf("%q lost retained history", query)
 		}
+	}
+	var openBindings, releasedBindings int
+	if err := s.Pool.QueryRow(ctx, "select count(*) from model_price_ledger_bindings where model_id=$1 and released_at is null", modelID).Scan(&openBindings); err != nil {
+		t.Fatal(err)
+	}
+	if openBindings != 0 {
+		t.Fatalf("purge left %d open ledger bindings", openBindings)
+	}
+	if err := s.Pool.QueryRow(ctx, "select count(*) from model_price_ledger_bindings where model_id=$1 and released_at is not null", modelID).Scan(&releasedBindings); err != nil {
+		t.Fatal(err)
+	}
+	if releasedBindings == 0 {
+		t.Fatal("purge dropped the ledger binding history")
 	}
 	var retainedUsage int
 	if err := s.Pool.QueryRow(ctx, "select count(*) from usage_events where event_id=$1", eventID).Scan(&retainedUsage); err != nil {
@@ -280,11 +289,8 @@ func TestModelRecreateRevivesArchivedRowIntegration(t *testing.T) {
 		defer done()
 		for _, statement := range []string{
 			"delete from audit_events where target_id='" + modelID + "'",
-			"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id='" + modelID + "')",
-			"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id='" + modelID + "')",
-			"delete from price_timelines where model_id='" + modelID + "'",
+			"delete from model_price_ledger_bindings where model_id='" + modelID + "'",
 			"delete from models where model_id='" + modelID + "'",
-			"delete from price_revisions where model_id='" + modelID + "'",
 		} {
 			if _, err := s.Pool.Exec(cleanup, statement); err != nil {
 				t.Logf("cleanup %q: %v", statement, err)
@@ -308,21 +314,64 @@ func TestModelRecreateRevivesArchivedRowIntegration(t *testing.T) {
 	if revived.ArchivedAt != nil {
 		t.Fatal("revive left archived_at set")
 	}
-	if revived.TimelineVersion <= first.TimelineVersion {
-		t.Fatalf("revive timeline version = %d, want > %d", revived.TimelineVersion, first.TimelineVersion)
+	if revived.TimelineVersion != first.TimelineVersion {
+		t.Fatalf("revive timeline version = %d, want %d: a retained shared ledger must not be republished", revived.TimelineVersion, first.TimelineVersion)
 	}
-	if revived.CurrentPrice == nil || revived.CurrentPrice.Input == nil || *revived.CurrentPrice.Input != 7 {
-		t.Fatalf("revived current price = %+v, want submitted billing", revived.CurrentPrice)
+	if revived.CurrentPrice == nil || revived.CurrentPrice.Input == nil || *revived.CurrentPrice.Input != *first.CurrentPrice.Input {
+		t.Fatalf("revived current price = %+v, want the retained ledger price", revived.CurrentPrice)
 	}
 	var revisions, segments int
-	if err := s.Pool.QueryRow(ctx, "select count(*) from price_revisions where model_id=$1", modelID).Scan(&revisions); err != nil {
+	if err := s.Pool.QueryRow(ctx, "select count(*) from price_revisions r join model_price_ledger_bindings b on b.ledger_id=r.ledger_id where b.model_id=$1", modelID).Scan(&revisions); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Pool.QueryRow(ctx, "select count(*) from price_timeline_segments s join price_timelines t on t.id=s.timeline_id where t.model_id=$1", modelID).Scan(&segments); err != nil {
+	if err := s.Pool.QueryRow(ctx, "select count(*) from price_timeline_segments s join price_timelines t on t.id=s.timeline_id join model_price_ledger_bindings b on b.ledger_id=t.ledger_id where b.model_id=$1", modelID).Scan(&segments); err != nil {
 		t.Fatal(err)
 	}
-	if revisions < 2 || segments < 2 {
-		t.Fatalf("revive revisions=%d segments=%d, want history retained plus new incarnation", revisions, segments)
+	if revisions < 1 || segments < 1 {
+		t.Fatalf("revive lost retained history: revisions=%d segments=%d", revisions, segments)
+	}
+}
+
+// Re-creating an archived model that shares its ledger with another live model
+// must not republish the ledger: the old create path truncated the shared
+// timeline and priced every bound model from the form billing.
+func TestModelRecreateKeepsSharedLedgerTimelineIntegration(t *testing.T) {
+	ctx, s := archiveTestStore(t)
+	suffix := uuid.NewString()[:8]
+	archived := "shared-revive-a-" + suffix
+	live := "shared-revive-b-" + suffix
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		_, _ = s.Pool.Exec(cleanup, "delete from audit_events where target_id=any($1::text[])", []string{archived, live})
+		_, _ = s.Pool.Exec(cleanup, "delete from model_price_ledger_bindings where model_id=any($1::text[])", []string{archived, live})
+		_, _ = s.Pool.Exec(cleanup, "delete from models where model_id=any($1::text[])", []string{archived, live})
+	})
+	created := testModel(t, ctx, s, archived, Billing{Input: price(1), Output: price(2)})
+	if created.PriceLedgerID == nil {
+		t.Fatal("created model has no ledger")
+	}
+	ledgerID := *created.PriceLedgerID
+	testModel(t, ctx, s, live, Billing{})
+	if _, err := s.BindModelToLedger(ctx, live, ledgerID, archiveAudit("model.price_ledger.bind", "model", live)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ArchiveModel(ctx, archived, nil, archiveAudit("model.archive", "model", archived)); err != nil {
+		t.Fatal(err)
+	}
+	revived, err := s.SaveModel(ctx, Model{ID: archived, Enabled: true, Kind: "chat", Billing: Billing{Input: price(7), Output: price(9)}}, true, archiveAudit("model.create", "model", archived))
+	if err != nil {
+		t.Fatalf("revive model: %v", err)
+	}
+	if revived.TimelineVersion != created.TimelineVersion {
+		t.Fatalf("revive republished the shared ledger: %d -> %d", created.TimelineVersion, revived.TimelineVersion)
+	}
+	liveModel, err := s.Model(ctx, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if liveModel.CurrentPrice == nil || liveModel.CurrentPrice.Input == nil || *liveModel.CurrentPrice.Input != 1 {
+		t.Fatalf("shared model price = %+v, want the untouched ledger price 1", liveModel.CurrentPrice)
 	}
 }
 
@@ -351,11 +400,7 @@ func TestKeyArchiveRestorePurgeIntegration(t *testing.T) {
 			{"delete from conversation_affinity_fallbacks where downstream_key_id=$1", []any{keyID}},
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
 			{"delete from downstream_api_keys where id=$1", []any{keyID}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timelines where model_id=$1", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
-			{"delete from price_revisions where model_id=$1", []any{modelID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 		} {
 			if _, err := s.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
@@ -489,11 +534,7 @@ func TestUsageIngestExcludesArchivedModelsAndKeysIntegration(t *testing.T) {
 		}{
 			{"delete from usage_events where event_id=any($1::text[]::uuid[])", []any{events}},
 			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel, activeKey, archivedKey}}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from downstream_api_keys where id=any($1::text[]::uuid[])", []any{[]string{activeKey, archivedKey}}},
 			{"delete from core_instances where id=$1", []any{instance}},
 			{"delete from core_versions where id=$1", []any{versionID}},
@@ -577,11 +618,7 @@ func TestLiveRoutingCandidatesExcludeArchivedModelsIntegration(t *testing.T) {
 		}{
 			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from upstream_models where upstream_id=$1", []any{upstreamID}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=any($1::text[]))", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_timelines where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from models where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
-			{"delete from price_revisions where model_id=any($1::text[])", []any{[]string{activeModel, archivedModel}}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 		} {
 			if _, err := s.Pool.Exec(cleanup, step.sql, step.args...); err != nil {
@@ -634,11 +671,7 @@ func TestAffinityExcludesArchivedModelIntegration(t *testing.T) {
 			{"delete from conversation_affinity_fallbacks where downstream_key_id=$1", []any{keyID}},
 			{"delete from conversation_affinity_epochs where downstream_key_id=$1", []any{keyID}},
 			{"delete from audit_events where target_id=any($1::text[])", []any{[]string{modelID}}},
-			{"delete from price_timeline_segments where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timeline_versions where timeline_id in (select id from price_timelines where model_id=$1)", []any{modelID}},
-			{"delete from price_timelines where model_id=$1", []any{modelID}},
 			{"delete from models where model_id=$1", []any{modelID}},
-			{"delete from price_revisions where model_id=$1", []any{modelID}},
 			{"delete from downstream_api_keys where id=$1", []any{keyID}},
 			{"delete from upstreams where id=$1", []any{upstreamID}},
 		} {
@@ -699,5 +732,50 @@ values($1,$2,$3,$3,$4,'automatic')`, keyID, prompt, modelID, upstreamID); err !=
 		if count != 0 {
 			t.Fatalf("%q = %d, want no archived-model state", query, count)
 		}
+	}
+}
+
+// Restoring a model whose ledger was archived must not leave it bound to the
+// archived ledger; the spec requires a fresh unarchived ledger with a gap.
+func TestRestoreModelRebindsArchivedLedgerIntegration(t *testing.T) {
+	ctx, s := archiveTestStore(t)
+	modelID := "restore-ledger-" + uuid.NewString()[:8]
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		_, _ = s.Pool.Exec(cleanup, "delete from audit_events where target_id=any($1::text[])", []string{modelID})
+		_, _ = s.Pool.Exec(cleanup, "delete from model_price_ledger_bindings where model_id=$1", modelID)
+		_, _ = s.Pool.Exec(cleanup, "delete from models where model_id=$1", modelID)
+	})
+	created := testModel(t, ctx, s, modelID, Billing{Input: price(1), Output: price(2)})
+	if created.PriceLedgerID == nil {
+		t.Fatal("created model has no ledger")
+	}
+	archivedLedger := *created.PriceLedgerID
+	if _, err := s.ArchiveModel(ctx, modelID, nil, archiveAudit("model.archive", "model", modelID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ArchiveLedger(ctx, archivedLedger, "", archiveAudit("price_ledger.archive", "price_ledger", archivedLedger)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RestoreModel(ctx, modelID, nil, archiveAudit("model.restore", "model", modelID)); err != nil {
+		t.Fatalf("restore model: %v", err)
+	}
+	restored, err := s.Model(ctx, modelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.PriceLedgerID == nil || *restored.PriceLedgerID == archivedLedger {
+		t.Fatalf("restored ledger = %v, want a fresh ledger", restored.PriceLedgerID)
+	}
+	var archivedAt *time.Time
+	if err := s.Pool.QueryRow(ctx, "select archived_at from price_ledgers where id=$1", *restored.PriceLedgerID).Scan(&archivedAt); err != nil {
+		t.Fatal(err)
+	}
+	if archivedAt != nil {
+		t.Fatal("restored model is bound to an archived ledger")
+	}
+	if !restored.PricingGap {
+		t.Fatalf("restored model pricing = %+v, want an unpriced gap", restored.CurrentPrice)
 	}
 }

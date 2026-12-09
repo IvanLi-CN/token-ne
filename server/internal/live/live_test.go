@@ -447,6 +447,61 @@ func TestResumeReplayAndGapFallback(t *testing.T) {
 	cancel()
 }
 
+func TestActiveCountsIncludeSnapshotOverflow(t *testing.T) {
+	key := "conv"
+	active := ActivePayload{
+		Overflow: 4,
+		Records: []cores.ActiveRecord{
+			{RequestID: "req-a", DownstreamKeyID: new("key"), PromptCacheKey: &key, Phase: "queued"},
+			{RequestID: "req-b", Phase: "requesting"},
+			{RequestID: "req-c", Phase: "responding", Unknown: true},
+		},
+	}
+	got := activeCounts(active)
+	if got.Inflight != 6 {
+		t.Fatalf("inflight = %d, want visible 2 + overflow 4", got.Inflight)
+	}
+	if got.Queued != 1 || got.ParallelConversations != 1 {
+		t.Fatalf("queued/parallel = %+v, want 1/1", got)
+	}
+}
+
+func TestSystemInflightExcludesUnknownAndUsesReportedState(t *testing.T) {
+	now := time.Now().UTC()
+	instance := "0193f0c2-7b1a-7c3e-9f00-000000000052"
+	f := &fakeQueries{instances: []store.LiveInstance{{ID: instance, Address: "core:8080", State: "running", Weight: 100}}}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	active := ActivePayload{
+		Instances: []ActiveInstance{{InstanceID: instance, State: "unknown", Inflight: 7}},
+		Records: []cores.ActiveRecord{
+			{RequestID: "req-live", InstanceID: instance, Phase: "requesting"},
+			{RequestID: "req-unknown", InstanceID: instance, Phase: "responding", Unknown: true},
+		},
+	}
+	payload, uerr := h.buildSystem(context.Background(), active)
+	if uerr != nil {
+		t.Fatal(uerr)
+	}
+	out := payload.(SystemPayload)
+	if len(out.Instances) != 1 {
+		t.Fatalf("instances = %+v", out.Instances)
+	}
+	if out.Instances[0].State != "unknown" || out.Instances[0].Inflight != 7 {
+		t.Fatalf("instance = %+v, want reported unknown/7", out.Instances[0])
+	}
+
+	// Without a poll snapshot the strip falls back to the visible records and
+	// must not count the unknown grace window as active.
+	payload, uerr = h.buildSystem(context.Background(), ActivePayload{Records: active.Records})
+	if uerr != nil {
+		t.Fatal(uerr)
+	}
+	out = payload.(SystemPayload)
+	if out.Instances[0].State != "running" || out.Instances[0].Inflight != 1 {
+		t.Fatalf("fallback instance = %+v, want running/1", out.Instances[0])
+	}
+}
+
 func TestPollDeduplicatesAndDropsUnknown(t *testing.T) {
 	now := time.Now().UTC()
 	a, b := "0193f0c2-7b1a-7c3e-9f00-00000000000a", "0193f0c2-7b1a-7c3e-9f00-00000000000b"
@@ -471,7 +526,9 @@ func TestPollDeduplicatesAndDropsUnknown(t *testing.T) {
 		t.Fatalf("overflow = %d, want the core overflow", active.Overflow)
 	}
 	for _, inst := range active.Instances {
-		if inst.InstanceID == a && inst.Inflight != 2 || inst.InstanceID == b && inst.Inflight != 1 {
+		// Instance a reported two displaced records; they stay counted even
+		// though they are absent from the bounded snapshot.
+		if inst.InstanceID == a && inst.Inflight != 4 || inst.InstanceID == b && inst.Inflight != 1 {
 			t.Fatalf("instance inflight = %+v", active.Instances)
 		}
 	}
@@ -511,6 +568,40 @@ func TestPollDeduplicatesAndDropsUnknown(t *testing.T) {
 		}
 		if inst.InstanceID == a && inst.Inflight != 1 {
 			t.Fatalf("unknown record must not count as inflight: %+v", inst)
+		}
+	}
+}
+
+// The hub cap drops the oldest records first. An unknown grace record in the
+// dropped tail is not active and must not reappear in the in-flight KPI via
+// overflow.
+func TestHubTruncationDoesNotCountUnknownAsInflight(t *testing.T) {
+	now := time.Now().UTC()
+	instance := "0193f0c2-7b1a-7c3e-9f00-000000000053"
+	record := func(id string, age time.Duration) cores.ActiveRecord {
+		return cores.ActiveRecord{RequestID: id, InstanceID: instance, Phase: "requesting", StartedAt: now.Add(-age)}
+	}
+	a, b, c := record("req-a", 3*time.Second), record("req-b", 2*time.Second), record("req-c", time.Second)
+	peer := &fakePeer{}
+	peer.set(instance, cores.LiveActive{InstanceID: instance, CapturedAt: now, Active: []cores.ActiveRecord{a, b, c}})
+	f := &fakeQueries{instances: []store.LiveInstance{{ID: instance, Address: "core:8080", State: "running", LiveSupported: true}}}
+	h := NewHub(Options{Queries: f, Peer: peer, Now: func() time.Time { return now }, MaxActive: 2})
+	h.poll(context.Background())
+
+	// A disappears without a terminal event and becomes an unknown grace
+	// record. It is the oldest, so the cap drops it again.
+	peer.set(instance, cores.LiveActive{InstanceID: instance, CapturedAt: now, Active: []cores.ActiveRecord{b, c}})
+	h.poll(context.Background())
+	active := h.Active()
+	if active.Overflow != 0 {
+		t.Fatalf("overflow = %d, want 0 when only an unknown record is truncated", active.Overflow)
+	}
+	if got := activeCounts(active); got.Inflight != 2 {
+		t.Fatalf("inflight = %d, want 2", got.Inflight)
+	}
+	for _, inst := range active.Instances {
+		if inst.InstanceID == instance && inst.Inflight != 2 {
+			t.Fatalf("instance inflight = %d, want 2", inst.Inflight)
 		}
 	}
 }
@@ -746,9 +837,9 @@ func TestUpstreamCardsUseFullUsageAggregates(t *testing.T) {
 func TestRefreshIntervalsFollowContract(t *testing.T) {
 	for name, want := range map[string]time.Duration{
 		"live.active": 250 * time.Millisecond, "live.timeseries": time.Second,
-		"live.summary": 5 * time.Second, "live.records": 5 * time.Second,
-		"live.routing": 5 * time.Second, "live.upstreams": 5 * time.Second,
-		"live.upstream-detail": 5 * time.Second,
+		"live.summary": 2 * time.Second, "live.records": 2 * time.Second,
+		"live.routing": 2 * time.Second, "live.upstreams": 2 * time.Second,
+		"live.upstream-detail": 2 * time.Second,
 	} {
 		if got := refreshInterval(name); got != want {
 			t.Fatalf("%s refresh = %s, want %s", name, got, want)

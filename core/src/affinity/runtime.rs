@@ -28,6 +28,8 @@ struct ObserveResponse {
     fallback: Option<Fallback>,
     #[serde(default)]
     exact: Option<Binding>,
+    #[serde(default)]
+    recent_upstreams: Vec<String>,
 }
 
 /// One core-local cache and control-plane client. Manual epochs are global:
@@ -108,10 +110,7 @@ impl AffinityRuntime {
                     Ok(Ok(value)) => {
                         if let Ok(response) = serde_json::from_value::<ObserveResponse>(value) {
                             if !response.applied
-                                && !matches!(
-                                    response.reason.as_str(),
-                                    "not_complete_success" | "temporary_failover"
-                                )
+                                && !matches!(response.reason.as_str(), "not_complete_success")
                             {
                                 runtime.observe_rejected.fetch_add(1, Ordering::Relaxed);
                             }
@@ -119,6 +118,7 @@ impl AffinityRuntime {
                                 epoch: response.epoch,
                                 fallback: response.fallback,
                                 exact: response.exact,
+                                recent_upstreams: response.recent_upstreams,
                             };
                             if response.reason == "stale_epoch" {
                                 runtime.invalidate_key(&job.key);
@@ -426,6 +426,7 @@ impl AffinityRuntime {
                             generation: binding.generation,
                             source: binding.source,
                         }),
+                        recent_upstreams: binding.recent_upstreams,
                     };
                     let stored = self.store_prewarm(
                         AffinityKey {

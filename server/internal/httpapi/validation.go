@@ -83,6 +83,10 @@ func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
 	if !validName(u.Name, 128) {
 		return detail("name", "must contain 1 to 128 characters")
 	}
+	tier, _ := store.NormalizeTier(u.Tier, u.Enabled)
+	if !store.ValidTier(tier) {
+		return detail("tier", "must be primary, standard, last_resort, blocked or disabled")
+	}
 	if u.Kind != "api_key" {
 		return detail("kind", "must be api_key")
 	}
