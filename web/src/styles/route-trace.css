@@ -6,6 +6,19 @@
   gap: 12px;
 }
 
+/* The trace section is a page-level surface; its cards split into two columns
+   only when the section itself is wide enough to keep the attempt rows legible. */
+.route-trace-surface {
+  container-type: inline-size;
+}
+
+@container (min-width: 1080px) {
+  .route-trace-multi {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
 .route-trace-request {
   border: 1px solid var(--border-quiet);
   border-radius: 12px;
