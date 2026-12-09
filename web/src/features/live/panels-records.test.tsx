@@ -232,8 +232,16 @@ describe("live records table", () => {
       y: -100,
       toJSON: () => ({}),
     } as DOMRect);
-    const scrollBy = vi.fn();
+    let pageY = 200;
+    Object.defineProperty(window, "scrollY", { configurable: true, get: () => pageY });
+    const scrollBy = vi.fn((_x: number, y: number) => {
+      pageY += y;
+    });
     vi.stubGlobal("scrollBy", scrollBy);
+    const animate = vi.fn(
+      () => ({ cancel() {}, onfinish: null, oncancel: null }) as unknown as Animation,
+    );
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
 
     act(() => {
       transport.push({
@@ -247,6 +255,9 @@ describe("live records table", () => {
     expect(await screen.findByLabelText("查看实时记录 demo-event--1")).toBeTruthy();
     // One prepended row shifts the page by the measured row height.
     expect(scrollBy).toHaveBeenCalledWith(0, 52);
+    // The page compensation already kept the reading position; the FLIP must
+    // not shift the rows a second time.
+    expect(animate).not.toHaveBeenCalled();
   });
 
   it("spaces a burst of new rows by the insertion gap", async () => {

@@ -287,7 +287,7 @@ export function useInsertionMotion(
 ): void {
   const positions = useRef(new Map<string, number>());
   const versionRef = useRef(releaseVersion);
-  const scrollRef = useRef<number | null>(null);
+  const scrollRef = useRef<{ top: number; page: number } | null>(null);
   const animations = useRef(new Map<HTMLElement, Animation>());
 
   useLayoutEffect(() => {
@@ -296,8 +296,14 @@ export function useInsertionMotion(
     const host = hostRef.current?.querySelector<HTMLElement>(".table-scroll");
     if (!host) return;
     const scrollTop = host.scrollTop;
-    const scrolled = scrollRef.current !== null && scrollRef.current !== scrollTop;
-    scrollRef.current = scrollTop;
+    const pageY = window.scrollY;
+    // Scroll compensation (inner or page) and browser scroll anchoring move
+    // the scroll position in the same commit; the reading position already
+    // stayed put, so skip the FLIP instead of shifting it twice.
+    const scrolled =
+      scrollRef.current !== null &&
+      (scrollRef.current.top !== scrollTop || scrollRef.current.page !== pageY);
+    scrollRef.current = { top: scrollTop, page: pageY };
     const reducedMotion =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;

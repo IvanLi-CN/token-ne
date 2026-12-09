@@ -157,6 +157,11 @@ function useStableColumnWidths(
   const shrinkAtRef = useRef(new Map<string, number>());
   const shrinkTimerRef = useRef<number | null>(null);
   const [measureVersion, setMeasureVersion] = useState(0);
+  // Callers recreate the columns array on every render; only its keys and
+  // fixed widths affect measurement, so key the effect on that signature.
+  const columnsKey = columns
+    .map((column) => `${column.key}:${column.width ?? ""}:${column.minWidth ?? ""}`)
+    .join("|");
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: rows, rangeKey and measureVersion are re-measure triggers; the effect reads the rendered DOM.
   useLayoutEffect(() => {
@@ -183,7 +188,7 @@ function useStableColumnWidths(
       widthsRef.current = measurement.widths;
       setColumnWidths({ widths: measurement.widths, shrinking: measurement.shrinking });
     }
-  }, [columns, enabled, hasSelection, measureVersion, rangeKey, rows]);
+  }, [columnsKey, enabled, hasSelection, measureVersion, rangeKey, rows]);
 
   useEffect(
     () => () => {
@@ -285,8 +290,9 @@ function useVirtualRows<T>({
   const virtual = elementVirtual || pageVirtual;
   const [scrollMargin, setScrollMargin] = useState(0);
   // Page-scroll windowing: measure the table's offset so the virtual items
-  // line up with the document scroll; re-measure after every render because
-  // filters above the table move it.
+  // line up with the document scroll; the section/document observers and
+  // window resizes re-measure it when filters above the table move it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scrollRef is a stable ref; the effect re-measures when pageVirtual toggles or the observed layout changes.
   useLayoutEffect(() => {
     if (!pageVirtual) return;
     const host = scrollRef.current;
@@ -298,13 +304,16 @@ function useVirtualRows<T>({
     };
     update();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    // Observe the section and the document: filters or a paused note above
+    // the table change the document height and move the table's offset.
     observer?.observe(host);
+    observer?.observe(document.documentElement);
     window.addEventListener("resize", update);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", update);
     };
-  });
+  }, [pageVirtual]);
   const virtualizer = useVirtualizer({
     count: elementVirtual ? rows.length : 0,
     getScrollElement: () => scrollRef.current,
