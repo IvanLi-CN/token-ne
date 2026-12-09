@@ -695,7 +695,7 @@ func (s *Store) affinityBindings(ctx context.Context, key AffinityKey) ([]Affini
 	for rows.Next() {
 		var b AffinityBinding
 		var recent []byte
-		if e := rows.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.Created, &b.Updated, &b.LastUsed); e != nil {
+		if e := rows.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.LastInputTokens, &b.Created, &b.Updated, &b.LastUsed); e != nil {
 			return nil, e
 		}
 		b.RecentUpstreams = []string{}
@@ -734,7 +734,7 @@ func (s *Store) affinityBindingsFor(ctx context.Context, page []affinitySnapshot
 		var key AffinityKey
 		var b AffinityBinding
 		var recent []byte
-		if e := rows.Scan(&key.DownstreamKeyID, &key.PromptCacheKey, &b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.Created, &b.Updated, &b.LastUsed); e != nil {
+		if e := rows.Scan(&key.DownstreamKeyID, &key.PromptCacheKey, &b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.LastInputTokens, &b.Created, &b.Updated, &b.LastUsed); e != nil {
 			return nil, e
 		}
 		b.RecentUpstreams = []string{}
@@ -812,7 +812,7 @@ func (s *Store) AffinityStatesFor(ctx context.Context, keys []AffinityKey) (map[
 		return nil, e
 	}
 	rows.Close()
-	rows, e = s.Pool.Query(ctx, `select b.downstream_key_id::text,b.prompt_cache_key,b.resolved_model_id,b.requested_model,b.upstream_id::text,coalesce(u.name,''),b.source,b.generation,b.recent_upstreams,b.created_at,b.updated_at,b.last_used_at
+	rows, e = s.Pool.Query(ctx, `select b.downstream_key_id::text,b.prompt_cache_key,b.resolved_model_id,b.requested_model,b.upstream_id::text,coalesce(u.name,''),b.source,b.generation,b.recent_upstreams,b.last_input_tokens,b.created_at,b.updated_at,b.last_used_at
  from conversation_affinity_bindings b
  left join upstreams u on u.id=b.upstream_id and u.archived_at is null
  left join models m on m.model_id=b.resolved_model_id and m.archived_at is null
@@ -827,7 +827,7 @@ func (s *Store) AffinityStatesFor(ctx context.Context, keys []AffinityKey) (map[
 		var key AffinityKey
 		var b AffinityBinding
 		var recent []byte
-		if e := rows.Scan(&key.DownstreamKeyID, &key.PromptCacheKey, &b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.Created, &b.Updated, &b.LastUsed); e != nil {
+		if e := rows.Scan(&key.DownstreamKeyID, &key.PromptCacheKey, &b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.LastInputTokens, &b.Created, &b.Updated, &b.LastUsed); e != nil {
 			return nil, e
 		}
 		b.RecentUpstreams = []string{}
@@ -940,7 +940,7 @@ func affinityDetailTx(ctx context.Context, tx pgx.Tx, key AffinityKey) (Affinity
 	for rows.Next() {
 		var b AffinityBinding
 		var recent []byte
-		if e := rows.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.Created, &b.Updated, &b.LastUsed); e != nil {
+		if e := rows.Scan(&b.ResolvedModelID, &b.RequestedModel, &b.UpstreamID, &b.UpstreamName, &b.Source, &b.Generation, &recent, &b.LastInputTokens, &b.Created, &b.Updated, &b.LastUsed); e != nil {
 			return AffinityDetail{}, e
 		}
 		b.RecentUpstreams = []string{}
