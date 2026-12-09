@@ -338,6 +338,7 @@ tr[aria-grabbed="true"] {
   color: var(--tooltip-fg);
   font-size: 12px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
   box-shadow: 0 8px 24px color-mix(in srgb, #0b152a 35%, transparent);
 }
 .tooltip-arrow {
@@ -355,6 +356,7 @@ tr[aria-grabbed="true"] {
   color: var(--fg);
   font-size: 12px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
   box-shadow: 0 12px 32px color-mix(in srgb, #0b152a 18%, transparent);
 }
 .panel-popover-arrow {

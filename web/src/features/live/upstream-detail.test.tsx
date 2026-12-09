@@ -265,6 +265,9 @@ describe("upstream detail page", () => {
     const key = within(table).getByRole("link", { name: "demo-scene-cache-9" });
     expect(key.className).toContain("block max-w-40 truncate");
     expect(key.getAttribute("title")).toBeNull();
+    fireEvent.focus(key);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip.textContent).toBe("demo-scene-cache-9");
     expect(cells[headers.indexOf("模型")].textContent?.trim()).toBe("atlas-1");
   });
 

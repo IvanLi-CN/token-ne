@@ -1,5 +1,6 @@
 import { Activity } from "lucide-react";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "../../components/primitives";
 import { TimeSeriesChart } from "../../components/time-series-chart";
 import { Tooltip } from "../../components/tooltip";
@@ -453,6 +454,8 @@ function formatHeatCell(value: number | null, metric: HeatmapMetric): string {
   return metric === "cost" ? displayMoney(value) : displayNumber(value);
 }
 
+type HeatmapTip = { label: string; left: number; top: number; below: boolean };
+
 function HeatmapGrid({
   title,
   cells,
@@ -470,11 +473,32 @@ function HeatmapGrid({
 }) {
   const max = maxValue(cells);
   const rows = Math.ceil(cells.length / columns);
+  const [tip, setTip] = useState<HeatmapTip | null>(null);
+  const showTip = (event: ReactPointerEvent<HTMLTableElement>) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>("td[data-tip]");
+    if (!target) {
+      setTip(null);
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    const half = 148;
+    const left = Math.min(
+      Math.max(rect.left + rect.width / 2, half),
+      Math.max(half, window.innerWidth - half),
+    );
+    const below = rect.top < 120;
+    setTip({
+      label: target.dataset.tip ?? "",
+      left,
+      top: below ? rect.bottom : rect.top,
+      below,
+    });
+  };
   return (
     <div>
       <h3 className="mb-2 text-sm font-semibold">{title}</h3>
-      <div className="table-scroll">
-        <table className="heatmap-grid">
+      <div className="table-scroll" onScroll={() => setTip(null)}>
+        <table className="heatmap-grid" onPointerOver={showTip} onPointerLeave={() => setTip(null)}>
           <caption className="visually-hidden">
             {title} · {metricLabel(metric)}
           </caption>
@@ -497,16 +521,16 @@ function HeatmapGrid({
                   if (!cell) return <td key={`${rowLabel(row)}-${columnLabel(column)}`} />;
                   const label = `${displayTime(new Date(cell.at).toISOString())} · ${formatHeatCell(cell.value, metric)}`;
                   return (
-                    <Tooltip key={cell.at} content={label} delayDuration={0}>
-                      <td
-                        style={{
-                          backgroundColor: `color-mix(in srgb, var(--primary) ${Math.round(cellOpacity(cell.value, max) * 100)}%, transparent)`,
-                        }}
-                      >
-                        <span className="visually-hidden">{label}</span>
-                        <span aria-hidden="true">{cell.value === null ? "—" : ""}</span>
-                      </td>
-                    </Tooltip>
+                    <td
+                      key={cell.at}
+                      data-tip={label}
+                      style={{
+                        backgroundColor: `color-mix(in srgb, var(--primary) ${Math.round(cellOpacity(cell.value, max) * 100)}%, transparent)`,
+                      }}
+                    >
+                      <span className="visually-hidden">{label}</span>
+                      <span aria-hidden="true">{cell.value === null ? "—" : ""}</span>
+                    </td>
                   );
                 })}
               </tr>
@@ -514,6 +538,18 @@ function HeatmapGrid({
           </tbody>
         </table>
       </div>
+      {tip
+        ? createPortal(
+            <div
+              className={`tooltip-content heatmap-tooltip${tip.below ? " is-below" : ""}`}
+              role="tooltip"
+              style={{ left: tip.left, top: tip.top }}
+            >
+              {tip.label}
+            </div>,
+            document.body,
+          )
+        : null}
       <details className="text-xs">
         <summary className="muted cursor-pointer">查看 {title} 数值表</summary>
         <div className="table-scroll mt-2 max-h-64 overflow-y-auto">

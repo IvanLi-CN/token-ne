@@ -245,8 +245,8 @@
 - MetricCard：数值、单位、比较值、说明。
 - TimeSeriesChart：轴、水平网格、台阶线与 tooltip 的共享封装；单指标或同量纲多系列；单系列可选淡渐变面积；tooltip 显示时间点和数值。
 - StepTrend：记录区迷你趋势；无轴无网格的台阶线，逐桶 hover 说明。
-- Tooltip：小的轻提示；表面跟随主题，浅色主题使用浅色 elevated surface，深色主题使用深色 surface，不得在浅色页面强制深色气泡。已由 `Tooltip` 覆盖的触发面 MUST NOT 同时设置原生 `title`；表格截断、图表标记和 SVG 分段也 MUST 使用 `Tooltip`，不用原生 `title` 或 SVG `<title>`。
-- PanelPopover：多行结构化大面板；跟随主题的 elevated surface、边框、阴影与箭头，悬浮、点击或键盘激活，移入面板保持打开，关闭后焦点回到触发元素。大面板 MUST NOT 塞进 Tooltip。
+- Tooltip：小的轻提示与紧凑数值拆分；表面跟随主题，浅色主题使用浅色 elevated surface，深色主题使用深色 surface，不得在浅色页面强制深色气泡。已由 `Tooltip` 覆盖的触发面 MUST NOT 同时设置原生 `title`；表格截断、图表标记和 SVG 分段也 MUST 使用 `Tooltip`，不用原生 `title` 或 SVG `<title>`。
+- PanelPopover：亲和等多模型结构化大面板；跟随主题的 elevated surface、边框、阴影与箭头，悬浮、点击或键盘激活，移入面板保持打开，关闭后焦点回到触发元素。亲和等多模型大面板 MUST NOT 塞进 Tooltip；Token 构成等紧凑数值拆分仍使用 Tooltip。
 - ConfirmDialog：标题、影响说明、取消、确认。
 - ModelSelect：从 `/api/models` 读取，支持 `*` 语义。
 - SearchSelect：单值长列表（IANA 时区、上游、下游 Key、模型）的可搜索单选；触发器是按钮（`role="combobox"`，显示当前值或占位符 + 箭头），搜索框与选项都在弹层里，打开时聚焦搜索框，点击或 Enter 选中，Esc 关闭，关闭即丢弃本次搜索；搜索匹配名称、备注与不可见关键词，因此记录 ID 与 key 值也能命中；选中值以纯文本显示而不是 chip，多值才用 chip 形式。

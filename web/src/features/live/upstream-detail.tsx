@@ -155,7 +155,7 @@ function ConversationCell({ row }: { row: UpstreamDetailConversation }) {
   // it renders as plain text instead of a broken address (REQ-LIVE-027).
   // One line per row either way: the table virtualizes at a fixed row height
   // and never measures, so a wrapped 256-char key would drift the spacers and
-  // clip; the full value stays in `title` (SPEC.md:335).
+  // clip; the full value stays in the tooltip (SPEC.md:335).
   if (path) {
     return (
       <Tooltip content={key ?? row.key}>

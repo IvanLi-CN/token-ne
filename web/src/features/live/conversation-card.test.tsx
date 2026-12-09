@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, type RouteObject, RouterProvider, useParams } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveConversation } from "./contract";
@@ -143,6 +143,27 @@ describe("ConversationCard affinity", () => {
     const chip = container.querySelector(".affinity-chip-switch");
     expect(chip?.getAttribute("title")).toBeNull();
     expect(chip?.querySelector(".sr-only")?.textContent).toBe("atlas-1 · 上游一号 → 上游二号");
+  });
+
+  it("opens the per-model affinity panel from the chip row", async () => {
+    card([
+      {
+        model: "atlas-1",
+        effective_upstream_id: "up-1",
+        effective_upstream_name: "上游一号",
+        source: "exact",
+        generation: 2,
+      },
+    ]);
+    const trigger = screen.getByRole("button", { name: "各模型的有效亲和目标" });
+    fireEvent.pointerOver(trigger, { pointerType: "mouse" });
+    const panel = await screen.findByRole("dialog", { name: "各模型的有效亲和目标" });
+    expect(within(panel).getByText("atlas-1")).toBeTruthy();
+    expect(within(panel).getByText("上游一号")).toBeTruthy();
+
+    // A click on the hover-opened panel pins it instead of toggling it closed.
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog", { name: "各模型的有效亲和目标" })).toBeTruthy();
   });
 
   it("states the degraded cases instead of leaving the row empty", () => {

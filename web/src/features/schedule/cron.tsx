@@ -66,11 +66,17 @@ export function ScheduleControl({
               type="button"
               aria-label={item.label}
               aria-pressed={mode === item.value}
-              onClick={() => {
+              // Keep the preset focusable while disabled so the console
+              // Tooltip can explain it; the click handler is a no-op then.
+              aria-disabled={disabled || undefined}
+              onClick={(event) => {
+                if (disabled) {
+                  event.preventDefault();
+                  return;
+                }
                 setMode(item.value);
                 onChange(item.cron);
               }}
-              disabled={disabled}
             >
               {item.short}
             </button>

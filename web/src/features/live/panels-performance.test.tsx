@@ -179,10 +179,21 @@ describe("upstream card affordances", () => {
 
     // The large per-model panel uses the popover surface, but keeps the
     // original hover affordance (REQ-LIVE-025).
-    fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+    fireEvent.pointerOver(trigger, { pointerType: "mouse" });
     const panel = await screen.findByRole("dialog", { name: "各模型的有效目标" });
     expect(within(panel).getByText("atlas-1")).toBeTruthy();
     expect(within(panel).getByText("上游一号")).toBeTruthy();
+    expect(within(panel).getByText("3 个会话")).toBeTruthy();
+  });
+
+  it("opens the affinity panel from keyboard activation", async () => {
+    await openUpstreamGrid(mockLive(workingSet(TICK, TICK)));
+    const trigger = screen.getByRole("button", { name: "亲和对话 3 个；查看各模型的有效目标" });
+
+    trigger.focus();
+    // Enter/Space on a native button produce the click that opens the panel.
+    fireEvent.click(trigger);
+    const panel = await screen.findByRole("dialog", { name: "各模型的有效目标" });
     expect(within(panel).getByText("3 个会话")).toBeTruthy();
   });
 });

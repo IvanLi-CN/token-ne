@@ -170,7 +170,7 @@ function costSlices(row: RequestDetail): Slice[] {
  * A proportional bar plus its legend. The bar carries the comparison the reader
  * came for; the legend keeps the exact figure and its share, so no precision is
  * traded for the picture. Segments below 0.4% keep a visible sliver instead of
- * vanishing, and the smallest one is listed in the title.
+ * vanishing, and the smallest one is listed in the segment tooltip.
  */
 function Proportion({
   slices,

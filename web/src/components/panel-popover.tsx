@@ -34,15 +34,18 @@ export function PanelPopover({
     }
   };
   const scheduleClose = () => {
+    if (!pointerOpened.current) return;
     clearClose();
     closeTimer.current = window.setTimeout(() => {
       closeTimer.current = null;
+      pointerOpened.current = false;
       setOpen(false);
     }, CLOSE_DELAY_MS);
   };
   const openFromPointer = () => {
-    pointerOpened.current = true;
     clearClose();
+    if (open) return;
+    pointerOpened.current = true;
     setOpen(true);
   };
 
@@ -63,10 +66,12 @@ export function PanelPopover({
         onPointerLeave={(event) => {
           if (event.pointerType !== "touch") scheduleClose();
         }}
-        onClick={() => {
-          // A click or keyboard activation may move focus into the panel; only
-          // a pure hover open suppresses the automatic focus move.
+        onClick={(event) => {
+          // A click on a hover-opened panel pins it instead of letting Radix
+          // toggle it closed. A click on a closed panel still opens it.
+          const hoverOpened = open && pointerOpened.current;
           pointerOpened.current = false;
+          if (hoverOpened) event.preventDefault();
         }}
       >
         {children}

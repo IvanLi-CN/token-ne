@@ -320,6 +320,29 @@
   border: 1px solid color-mix(in srgb, var(--border-quiet) 60%, transparent);
   text-align: center;
 }
+.heatmap-tooltip {
+  position: fixed;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 8px));
+}
+.heatmap-tooltip.is-below {
+  transform: translate(-50%, 8px);
+}
+.heatmap-tooltip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: var(--tooltip-bg);
+}
+.heatmap-tooltip.is-below::after {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: var(--tooltip-bg);
+}
 .live-skeleton {
   display: grid;
   gap: 10px;

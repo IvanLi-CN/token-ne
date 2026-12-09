@@ -358,9 +358,9 @@
 
 ### VER-AFF-017
 
-- Method: 构造多模型会话、重复上游、精确桶/fallback/待分配、归档上游、无 epoch 行会话、temporary/fault failover 与工作集外绑定；检查 chip、tooltip、切换态与上游计数。
+- Method: 构造多模型会话、重复上游、精确桶/fallback/待分配、归档上游、无 epoch 行会话、temporary/fault failover 与工作集外绑定；检查 chip、popover、切换态与上游计数。
 - covers: `REQ-AFF-017`
-- Pass condition: chip 可见文本只含上游名（`Affinity switch` 例外：`旧目标 → 新目标`，旧目标不可得时为 `绑定失效 → 新目标`）且按模型名排序、tooltip 每模型一行、归档上游显示不可用、无 epoch 行显示待分配、快照不可用显示未知且 `affinity: []` 显示无亲和信息、切换只在自动 failover 出现、fallback/manual_seed 不切换、上游计数按 5 分钟快照去重且允许重叠、长列表虚拟化。
+- Pass condition: chip 可见文本只含上游名（`Affinity switch` 例外：`旧目标 → 新目标`，旧目标不可得时为 `绑定失效 → 新目标`）且按模型名排序、popover 每模型一行、归档上游显示不可用、无 epoch 行显示待分配、快照不可用显示未知且 `affinity: []` 显示无亲和信息、切换只在自动 failover 出现、fallback/manual_seed 不切换、上游计数按 5 分钟快照去重且允许重叠、长列表虚拟化。
 
 ## Related ADRs
 

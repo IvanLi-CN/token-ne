@@ -436,6 +436,23 @@ describe("live page", () => {
     expect(screen.getAllByText("实时").length).toBeGreaterThan(0);
   });
 
+  it("shows one delegated tooltip for heatmap cells without native titles", async () => {
+    const transport = mockTransport(basePayloads());
+    const { container } = renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    await screen.findByRole("heading", { name: "热图" });
+    const cell = container.querySelector<HTMLElement>(".heatmap-grid td[data-tip]");
+    expect(cell).not.toBeNull();
+    expect(container.querySelectorAll(".heatmap-grid td[title]").length).toBe(0);
+    if (!cell) throw new Error("heatmap cell is missing its tooltip label");
+
+    fireEvent.pointerOver(cell, { pointerType: "mouse" });
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip.textContent).toBe(cell.dataset.tip);
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+  });
+
   it("freezes the list on pause, counts new records and keeps them after resume", async () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
