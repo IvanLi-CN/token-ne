@@ -523,13 +523,6 @@ export function DataTable<T>({
   const scrollRef = useRef<HTMLElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const suppressSelectClickRef = useRef(false);
-  const virtualizer = useVirtualizer({
-    count: virtual ? rows.length : 0,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => virtualization?.rowHeight ?? 52,
-    overscan: virtualization?.overscan ?? 8,
-    initialRect: { width: 0, height: 600 },
-    enabled: virtual,
   const { virtual, elementVirtual, virtualRangeKey, virtualTop, virtualBottom, bodyRows } =
     useVirtualRows({
       rows,
@@ -538,12 +531,6 @@ export function DataTable<T>({
       rowExpansion: Boolean(rowExpansion),
       scrollRef,
     });
-  const rowHeight = virtualization?.rowHeight ?? 52;
-  const virtualItems = virtual ? virtualizer.getVirtualItems() : [];
-  // Re-measure when the virtualizer's mounted range changes; otherwise a row
-  // scrolled into view can be wider than the columns measured for the previous
-  // window.
-  const virtualRangeKey = computeVirtualRangeKey(virtual, virtualItems);
   const { widths: columnWidths, shrinking: shrinkingColumns } = useStableColumnWidths(
     tableRef,
     columns,
