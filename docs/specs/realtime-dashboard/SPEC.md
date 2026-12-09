@@ -580,9 +580,9 @@
 - ![记录区迷你趋势（深色，Token 指标）](./assets/chart-records-dark.png)
 - ![记录区迷你趋势（浅色，请求量指标）](./assets/chart-records-light.png)
 - ![实时记录筛选：上游与下游 Key 是可搜索下拉，选项单行显示名称与 key 值](./assets/live-filter-key-search.png)
-- ![实时记录：按收到请求时间倒序合并，时间列显示收到时间（深色，快节奏 preset）](./assets/live-records-inflight-dark.png)
-- ![实时记录：同一视图的浅色主题](./assets/live-records-inflight-light.png)
-- ![实时记录：慢节奏 preset 下同一排序与时间列（深色）](./assets/live-records-slow-dark.png)
+- ![实时记录：页面流按收到请求时间倒序合并，整表撑高、无内部纵向滚动条（深色，快节奏 preset）](./assets/live-records-inflight-dark.png)
+- ![实时记录：同一页面流视图的浅色主题](./assets/live-records-inflight-light.png)
+- ![实时记录：慢节奏 preset 下的页面流列表（深色）](./assets/live-records-slow-dark.png)
 - ![实时记录：仅终态模式隐藏全部在途行（深色）](./assets/live-records-terminal-only-dark.png)
 - ![在途请求抽屉：阶段、已耗时与实时字段（深色）](./assets/live-records-inflight-drawer-dark.png)
 
