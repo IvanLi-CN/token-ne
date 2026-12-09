@@ -291,7 +291,9 @@ export function useInsertionMotion(
   const animations = useRef(new Map<HTMLElement, Animation>());
 
   useLayoutEffect(() => {
-    const host = hostRef.current?.querySelector<HTMLElement>(".table-virtual-scroll");
+    // The records table grows with the page; the `.table-scroll` section is
+    // the stable measurement host for both the page-flow and windowed cases.
+    const host = hostRef.current?.querySelector<HTMLElement>(".table-scroll");
     if (!host) return;
     const scrollTop = host.scrollTop;
     const scrolled = scrollRef.current !== null && scrollRef.current !== scrollTop;

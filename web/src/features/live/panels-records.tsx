@@ -619,12 +619,13 @@ export function RecordsSection({
     const previous = headRef.current;
     headRef.current = head;
     if (previous === null || previous === head) return;
-    const host = scrollHostRef.current?.querySelector<HTMLElement>(".table-virtual-scroll");
-    if (!host || host.scrollTop <= 0) return;
-    // Compensate the head insert so a live record never yanks a reading user
-    // back to the top of the windowed table (REQ-LIVE-030).
     const index = visible.findIndex((row) => row.key === previous);
-    if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
+    if (index <= 0) return;
+    const host = scrollHostRef.current;
+    if (!host || host.getBoundingClientRect().top >= 0) return;
+    // The records table grows with the page; compensate a head insert on the
+    // page scroll instead of an inner scroll container (REQ-LIVE-030).
+    window.scrollBy(0, index * RECORD_ROW_HEIGHT);
   }, [visible]);
   useInsertionMotion(scrollHostRef, visible, insertion.releaseVersion);
   useEffect(() => {
@@ -741,7 +742,6 @@ export function RecordsSection({
         rowKey={(row) => row.key}
         emptyTitle="当前筛选没有实时记录"
         emptyDescription="调整筛选条件，或等待新的在途或终态请求。实时记录不显示请求正文或请求头。"
-        virtualization={{ rowHeight: RECORD_ROW_HEIGHT }}
         stableColumns
         rowAttrs={(row) => ({
           onClick: () => setSelected(row),

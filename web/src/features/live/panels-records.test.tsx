@@ -14,6 +14,7 @@ import { resetLiveTransport, setLiveTransport } from "./transport";
 afterEach(() => {
   cleanup();
   resetLiveTransport();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -171,19 +172,17 @@ function renderRecords(transport: MockTransport, options?: RecordsRenderOptions)
   return render(<RecordsHarness options={options} />);
 }
 
-describe("live records table virtualization", () => {
-  it("mounts a bounded window instead of every one of 100 records", async () => {
+describe("live records table", () => {
+  it("renders every record in the page flow without an inner scroll container", async () => {
     const many = Array.from({ length: 100 }, (_, index) => record(index));
     const transport = mockTransport(many);
     renderRecords(transport);
 
     const table = await screen.findByRole("table", { name: "实时记录" });
-    expect(table.getAttribute("aria-rowcount")).toBe("101");
     expect(screen.getByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
-    expect(screen.queryByLabelText("查看实时记录 demo-event-99")).toBeNull();
-    const rows = within(table).getAllByRole("row");
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.length).toBeLessThan(100);
+    expect(screen.getByLabelText("查看实时记录 demo-event-99")).toBeTruthy();
+    expect(document.querySelector(".table-virtual-scroll")).toBeNull();
+    expect(within(table).getAllByRole("row")).toHaveLength(101);
   });
 
   it("adopts the first merged snapshot only after both topics arrive", async () => {
@@ -195,7 +194,7 @@ describe("live records table virtualization", () => {
     expect(screen.getByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
   });
 
-  it("opens the drawer from a row in the windowed table", async () => {
+  it("opens the drawer from a row in the table", async () => {
     const transport = mockTransport([record(0), record(1)]);
     renderRecords(transport);
     const trigger = await screen.findByLabelText("查看实时记录 demo-event-0");
@@ -215,15 +214,24 @@ describe("live records table virtualization", () => {
     expect(time?.getAttribute("datetime")).toBe("2026-01-01T00:00:07.500Z");
   });
 
-  it("keeps the reading position when a new record is inserted at the head", async () => {
+  it("compensates a head insert on the page scroll", async () => {
     const transport = mockTransport([record(0), record(1), record(2)]);
     renderRecords(transport);
     await screen.findByRole("table", { name: "实时记录" });
 
-    const host = document.querySelector<HTMLElement>(".table-virtual-scroll");
-    expect(host).toBeTruthy();
-    if (!host) return;
-    host.scrollTop = 260;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+      top: -100,
+      bottom: 0,
+      left: 0,
+      right: 0,
+      width: 0,
+      height: 100,
+      x: 0,
+      y: -100,
+      toJSON: () => ({}),
+    } as DOMRect);
+    const scrollBy = vi.fn();
+    vi.stubGlobal("scrollBy", scrollBy);
 
     act(() => {
       transport.push({
@@ -235,8 +243,8 @@ describe("live records table virtualization", () => {
     });
 
     expect(await screen.findByLabelText("查看实时记录 demo-event--1")).toBeTruthy();
-    // One prepended row shifts everything by the measured row height.
-    expect(host.scrollTop).toBe(260 + 52);
+    // One prepended row shifts the page by the measured row height.
+    expect(scrollBy).toHaveBeenCalledWith(0, 52);
   });
 
   it("spaces a burst of new rows by the insertion gap", async () => {
