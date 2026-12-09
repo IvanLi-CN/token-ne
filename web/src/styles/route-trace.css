@@ -430,3 +430,38 @@
 .route-trace-compact .request-detail-chain {
   padding: 4px 8px;
 }
+
+/* The request drawer must fit 1440x900 without scrolling. Compact traces keep
+   the retry reason visible but use the same vertical rhythm as the chain. */
+.route-trace-compact .route-trace-compact-details {
+  margin-bottom: 0;
+}
+
+.route-trace-compact .route-trace-attempts {
+  column-gap: 10px;
+  row-gap: 0;
+}
+
+.route-trace-compact .route-trace-attempt-meta {
+  font-size: 0.65rem;
+  line-height: 1.1;
+}
+
+.route-trace-compact .route-trace-terminal {
+  margin-top: 0;
+  padding-top: 2px;
+}
+
+.route-trace-compact .request-detail-chain {
+  gap: 0;
+  padding: 1px 8px;
+}
+
+.route-trace-compact .request-detail-chain-row {
+  padding: 0 0 0 8px;
+}
+
+.route-trace-compact .request-detail-upstream-message {
+  margin: 4px 0 0;
+  padding: 4px 0 0 8px;
+}
