@@ -34,6 +34,7 @@ import type { ActiveRecord, LiveRecord } from "./contract";
 import { recordsTrend, type TrendPoint } from "./derive";
 import { displayBytes, outcomeLabels, phaseMeta } from "./format";
 import { InflightRecordDrawer } from "./inflight-drawer";
+import { useInsertionMotion, useRecordInsertion } from "./records-insertion";
 import {
   activeElapsedMs,
   activeRow,
@@ -42,6 +43,7 @@ import {
   freezeStream,
   mergeStreamRows,
   type RecordsFilterState,
+  recordReceivedAtIso,
   type StreamRow,
   terminalRow,
   updateFrozenStream,
@@ -141,7 +143,7 @@ function inflightCell(key: string, row: ActiveRecord, context: InflightCellConte
   switch (key) {
     case "time":
       return row.started_at ? (
-        <time dateTime={row.started_at} className="tabular-nums" title="开始时间">
+        <time dateTime={row.started_at} className="tabular-nums" title="收到时间">
           {displayTime(row.started_at)}
         </time>
       ) : (
@@ -575,6 +577,29 @@ export function RecordsSection({
     [activeRecords, terminalRecords, filters, effectiveTerminalOnly, overflow],
   );
   const streamRows = merged.rows;
+  // Wait for both topics before the first adoption: the records and active
+  // snapshots arrive as separate frames, and adopting the first one would
+  // release the other topic's initial rows through the insertion queue.
+  const topicsLoading = topic.loading || activeTopic.loading;
+  const hasAnyPayload = topic.payload !== undefined || activeTopic.payload !== undefined;
+  const resetKey = [
+    effectiveTerminalOnly ? "terminal" : "all",
+    limit,
+    filters.model,
+    filters.resolved_model,
+    filters.upstream,
+    filters.status,
+    filters.downstream_key,
+    filters.source,
+    // A reconnect snapshot adopts immediately. `attempts` only changes on a
+    // retry, so the initial open keeps the insertion damping for new rows.
+    state.attempts,
+  ].join("|");
+  const insertion = useRecordInsertion(streamRows, {
+    enabled: !topicsLoading,
+    paused,
+    resetKey,
+  });
   const pausedView = useMemo(
     () =>
       paused && frozenRef.current
@@ -586,7 +611,7 @@ export function RecordsSection({
         : null,
     [paused, streamRows, effectiveTerminalOnly, activeIds, allIdentities],
   );
-  const visible = pausedView ? pausedView.rows : streamRows;
+  const visible = pausedView ? pausedView.rows : insertion.rows;
   const newCount = pausedView?.newCount ?? 0;
   const trend = recordsTrend(terminalRecords, trendMetric, state.now, 10);
   useLayoutEffect(() => {
@@ -594,13 +619,15 @@ export function RecordsSection({
     const previous = headRef.current;
     headRef.current = head;
     if (previous === null || previous === head) return;
-    const host = scrollHostRef.current?.querySelector<HTMLElement>(".table-virtual-scroll");
-    if (!host || host.scrollTop <= 0) return;
-    // Compensate the head insert so a live record never yanks a reading user
-    // back to the top of the windowed table (REQ-LIVE-030).
     const index = visible.findIndex((row) => row.key === previous);
-    if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
+    if (index <= 0) return;
+    const host = scrollHostRef.current;
+    if (!host || host.getBoundingClientRect().top >= 0) return;
+    // The records table grows with the page; compensate a head insert on the
+    // page scroll instead of an inner scroll container (REQ-LIVE-030).
+    window.scrollBy(0, index * RECORD_ROW_HEIGHT);
   }, [visible]);
+  useInsertionMotion(scrollHostRef, visible, insertion.releaseVersion);
   useEffect(() => {
     if (knownIds.current === null) {
       if (topic.payload !== undefined && activeTopic.payload !== undefined) {
@@ -679,12 +706,31 @@ export function RecordsSection({
       </Button>
     ),
   );
+  // These columns render “—” or a short phase for in-flight rows and a longer
+  // terminal value for completed rows. Keep the visible width from collapsing
+  // while the window is mostly in-flight rows.
+  const stableMinWidths: Record<string, string> = {
+    status: "132px",
+    source: "156px",
+    ttft: "90px",
+    tokens: "80px",
+    cost: "120px",
+  };
   const columns: Column<StreamRow>[] = terminalColumns.map((column) => ({
     ...column,
-    cell: (row) =>
-      row.kind === "terminal"
-        ? column.cell(row.record)
-        : inflightCell(column.key, row.record, inflightContext),
+    minWidth: column.minWidth ?? stableMinWidths[column.key],
+    cell: (row) => {
+      if (row.kind === "inflight") return inflightCell(column.key, row.record, inflightContext);
+      if (column.key === "time") {
+        const received = recordReceivedAtIso(row.record);
+        return (
+          <time dateTime={received} className="tabular-nums" title="收到时间">
+            {displayTime(received)}
+          </time>
+        );
+      }
+      return column.cell(row.record);
+    },
   }));
   const table = (
     <div ref={scrollHostRef}>
@@ -696,8 +742,8 @@ export function RecordsSection({
         rowKey={(row) => row.key}
         emptyTitle="当前筛选没有实时记录"
         emptyDescription="调整筛选条件，或等待新的在途或终态请求。实时记录不显示请求正文或请求头。"
-        stickyLastColumn
-        virtualization={{ rowHeight: RECORD_ROW_HEIGHT }}
+        stableColumns
+        windowVirtualization={{ rowHeight: RECORD_ROW_HEIGHT }}
         rowAttrs={(row) => ({
           onClick: () => setSelected(row),
           style: { cursor: "pointer" },
@@ -705,15 +751,12 @@ export function RecordsSection({
       />
     </div>
   );
-  const bothLoading = topic.loading && activeTopic.loading;
-  const hasAnyPayload = topic.payload !== undefined || activeTopic.payload !== undefined;
-
   return (
     <>
       <LiveSection
         id="live-records"
         title="实时记录"
-        description="默认展示在途请求与最近 5 分钟终态记录；在途行置顶。暂停冻结行集合，已有行继续更新。"
+        description="默认展示在途请求与最近 5 分钟终态记录，按收到请求时间倒序。暂停冻结行集合，已有行继续更新。"
         controls={
           <RecordsControls
             topic={topic}
@@ -726,7 +769,7 @@ export function RecordsSection({
                 setPaused(false);
                 frozenRef.current = null;
               } else {
-                frozenRef.current = freezeStream(streamRows);
+                frozenRef.current = freezeStream(visible);
                 setPaused(true);
               }
             }}
@@ -769,7 +812,7 @@ export function RecordsSection({
             </p>
           )}
           <RecordsTable
-            bothLoading={bothLoading}
+            bothLoading={topicsLoading}
             hasAnyPayload={hasAnyPayload}
             recordsTopic={topic}
             activeTopic={activeTopic}

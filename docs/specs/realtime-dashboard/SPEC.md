@@ -336,7 +336,7 @@
 
 ### REQ-LIVE-030
 
-- 会话列表、上游详情的对话/模型/记录列表、实时记录表、模型性能表、路由决策列表、出站代理列表、上游卡片网格与实例列表，以及任何可能超过 50 行的 Live 列表 MUST 使用虚拟列表或窗口化渲染；MUST NOT 一次性挂载全部行。
+- 实时记录表 MUST 随页面自然撑高，MUST NOT 使用内部纵向滚动容器；所有可能超过 50 行的 Live 列表（含实时记录表）MUST 使用虚拟列表或窗口化渲染，MUST NOT 一次性挂载全部行；实时记录表的行数受 20/50/100 与在途 100 条上限约束，窗口化 MUST 基于页面滚动并保持整表总高度等于全部行。
 - 虚拟列表 MUST 保持键盘可达、可见焦点、`aria` 行语义与滚动锚点；实时插入头部时 MUST NOT 把正在阅读的用户拉回顶部。
 - 行高变化 MUST 可测量或使用稳定估算；MUST NOT 因虚拟化截断 tooltip、展开行或详情入口。
 - Inputs: 列表数据、视口尺寸、实时插入。
@@ -345,18 +345,32 @@
 
 ### REQ-LIVE-031
 
-- 实时记录 MUST 在同一张表中展示**在途请求**与**终态记录**；在途行 MUST 固定置顶并按 `started_at` 倒序，终态行 MUST 按 `occurred_at` 倒序；在途行与终态行 MUST 按 `request_id` 去重，终态记录优先。
+- 实时记录 MUST 在同一张表中展示**在途请求**与**终态记录**，并按**收到请求时间**倒序合并排序：在途行使用 `started_at`，终态行使用 `occurred_at - duration_ms`（`duration_ms` 缺失或为 0 时回退 `occurred_at`）；时间列 MUST 显示该收到时间。在途行与终态行 MUST 按 `request_id` 去重，终态记录优先。
 - 在途请求 MUST 只来自通过认证与路由、进入转发的请求；401/429/404 等本地拒绝 MUST NOT 出现在实时记录，它们也不产生终态用量事件。
 - 「仅终态」开关 MUST 默认关闭；默认态 MUST NOT 写入 `terminal_only`，开启时 MUST 写入 `terminal_only=1`，关闭时 MUST 移除该参数；开启后 MUST 只显示终态行。概览的实时记录预览、会话详情与上游详情的 scoped 记录 MUST 保持只显示终态行。
-- 在途行 MUST 显示开始时间、阶段（`排队中|请求上游|响应中|状态未知`）、尝试次数、已知 TTFT、实时已耗时、`gateway` 来源与下游 Key 名称/ID；Token 与费用 MUST 显示 `—`；MUST NOT 显示请求或响应正文。
-- 筛选 MUST 同时作用于两组：模型、解析后模型、上游、下游 Key 与来源按在途行字段匹配；状态筛选 MUST 只匹配终态 `outcome`，设置后 MUST 强制仅终态并禁用开关，清空后恢复用户的「仅终态」选择。
-- 20/50/100 MUST 只限制终态行；在途组 MUST 最多显示 100 条最新记录，并显示在途总数（含 hub `overflow`）与未显示数；两组总计 MUST 有界，MUST 使用虚拟列表。某条在途行对应的终态记录因终态上限不可见时，该在途行在 5s 宽限后移出列表；暂停期间不按此规则移除，恢复后重新按上限裁剪；MUST NOT 额外补取。
+- 在途行 MUST 显示收到时间（`started_at`）、阶段（`排队中|请求上游|响应中|状态未知`）、尝试次数、已知 TTFT、实时已耗时、`gateway` 来源与下游 Key 名称/ID；Token 与费用 MUST 显示 `—`；MUST NOT 显示请求或响应正文。
+- 筛选 MUST 同时作用于在途行与终态行：模型、解析后模型、上游、下游 Key 与来源按在途行字段匹配；状态筛选 MUST 只匹配终态 `outcome`，设置后 MUST 强制仅终态并禁用开关，清空后恢复用户的「仅终态」选择。
+- 20/50/100 MUST 只限制终态行；在途行 MUST 最多显示 100 条最新记录，并显示在途总数（含 hub `overflow`）与未显示数；在途与终态总计 MUST 有界；实时记录表 MUST 随页面自然撑高，MUST NOT 使用内部纵向滚动容器。某条在途行对应的终态记录因终态上限不可见时，该在途行在 5s 宽限后移出列表；暂停期间不按此规则移除，恢复后重新按上限裁剪；MUST NOT 额外补取。
 - 暂停 MUST 冻结行集合但 MUST NOT 冻结已有行的状态更新：暂停后 MUST NOT 出现新行；已有在途行 MUST 继续更新阶段与已耗时，终态到达时 MUST 原地更新为终态行；消失且 5s 内无终态的行 MUST 显示“状态未知”并保留到恢复。暂停期间切换「仅终态」或设置状态筛选 MUST 立即隐藏冻结的在途行，MUST NOT 把仅因筛选不可见的行标成“状态未知”；清除筛选后，仍在冻结集合中的行恢复显示。暂停计数 MUST 按唯一 `request_id`（导入桶按 `event_id`）计 1，冻结行的状态更新 MUST NOT 计数。恢复后 MUST 回到实时合并列表。
 - 点击在途行 MUST 打开轻量在途抽屉，显示请求 ID、实例、下游 Key、模型、上游、阶段、开始/已耗时、TTFT、尝试次数、请求/响应字节、出站方式与错误分类；抽屉 MUST 随活跃快照更新；hub 标记 `unknown` 时 MUST 显示“状态未知”且已耗时为 `—`；终态后已耗时 MUST 使用终态记录的 `duration_ms`，MUST NOT 继续按活跃快照增长，并 MUST 提供跳转到共享请求详情；终态交接后关闭抽屉 MUST 将焦点恢复到当前行或记录区。抽屉 MUST NOT 显示正文或请求头。
 - `aria-live` 对新行 MUST 只播报数量，MUST NOT 播报阶段变化；新增身份 MUST 从未过滤的活跃与终态集合计算，视图筛选导致行重新出现 MUST NOT 计为新增；连接状态仍按 REQ-LIVE-018 播报；迷你趋势 MUST 继续只统计终态记录。
 - 本需求 MUST NOT 新增服务端 topic、持久化字段或 wire 契约变更；Web MUST 组合 `live.active` 与 `live.records`。
 - Inputs: 活跃快照、用量终态事件、筛选条件、`terminal_only` 查询参数。
 - Outputs: 默认含在途行的实时记录列表、仅终态视图、在途抽屉与稳定的暂停语义。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-032
+
+- 实时记录的新行 MUST 以有界节拍逐条插入：同一批到达的多条新行 MUST NOT 在同一帧全部出现；首行 MAY 立即进入，后续行 MUST 按稳定间隔放行。积压 MUST 有上限；超过上限或最旧待放行行等待超过约 1 秒时 MUST 一次性补齐，MUST NOT 让可见列表无限滞后于数据。
+- 插入 MUST 使用先快后慢的入场动效，并推动其下已显示的行同步下移；动效 MUST 只改变 `transform`/`opacity`，MUST NOT 改变行高或虚拟列表的估算高度。`prefers-reduced-motion` 下 MUST NOT 播放动效。
+- 在途行变为终态行时 MUST NOT 让该请求从列表中短暂消失或跳位；替换行放行前 MAY 保留旧在途行占位，放行时 MUST 在原位置替换并播放入场动效。
+- 首次快照、筛选、条数、仅终态切换、暂停恢复与重连快照 MUST 立即采纳当前行集合，MUST NOT 逐条播放插入动效。暂停 MUST 冻结已放行行集合与待放行队列；恢复后 MUST 回到实时流。
+- 已显示行中身份未变的阶段、已耗时与终态字段 MUST 立即更新；在途转终态按上一段保留旧行占位到替换行放行；插入阻尼 MUST NOT 改变新增计数、`aria-live` 播报、在途总数或暂停计数语义。
+- 实时记录的列宽 MUST 保持稳定：新行导致的内容变宽 MAY 立即生效，变窄 MUST 延迟约 1.5 秒后再以短过渡完成；MUST NOT 因每帧新行重新分配全部列宽。在途/终态内容差异大的列 MUST 有宽度下限；列宽总和超出容器时 MAY 横向滚动，MUST NOT 通过压缩列宽裁切内容。
+- Live view 的计时字段 MUST 共用同一个约 500ms 的渲染节拍：已耗时、年龄、倒计时与窗口读数 MUST 在该节拍上一起更新；SSE 帧到达 MUST NOT 单独推进 `now`。节拍 MUST 对齐墙钟边界并自校正；stale/offline 阈值不变。
+- 本需求 MUST NOT 新增服务端 topic、持久化字段或 wire 契约变更。
+- Inputs: 合并后的在途与终态行、筛选/暂停状态、`prefers-reduced-motion`、墙钟。
+- Outputs: 有界、稳定、可被 reduced-motion 关闭的插入动效与统一计时节拍。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ## Verification
@@ -539,13 +553,19 @@
 
 - Method: 构造 100+ 会话/记录/模型/路由决策/代理/上游卡片，检查 DOM 行数、键盘导航、实时头部插入与滚动锚点。
 - covers: `REQ-LIVE-030`
-- Pass condition: 所有超过 50 行的 Live 列表 DOM 行数有界、焦点不丢失、阅读位置不被实时插入拉回、tooltip 与展开行不被截断。
+- Pass condition: 实时记录表随页面撑高、无内部纵向滚动容器且按页面窗口挂载 DOM 行、总高度等于全部行；其余超过 50 行的 Live 列表窗口化且 DOM 行数有界；所有列表焦点不丢失、阅读位置不被实时插入拉回、tooltip 与展开行不被截断。
 
 ### VER-LIVE-031
 
 - Method: 注入 `live.active` 与 `live.records` 帧，覆盖在途出现、阶段变化、终态替换、5s 未知宽限、筛选、仅终态、20/50/100 与在途 100 条上限、暂停冻结行集合但更新已有行、暂停期间切换仅终态/状态筛选、暂停计数去重、筛选隐藏后重新出现、在途抽屉的 unknown 与终态耗时、终态交接焦点与终态跳转；同时断言概览预览与会话/上游 scoped 记录只显示终态。
 - covers: `REQ-LIVE-031`
-- Pass condition: 默认列表含在途行且置顶；终态按 `request_id` 替换且不闪烁；状态筛选强制仅终态；上限与溢出计数正确且总数=显示+未显示；暂停不新增行但已有行继续更新；暂停期间切换仅终态/状态筛选立即隐藏在途行且不显示“状态未知”；筛选隐藏后重新出现的行不触发新增播报，新增行 `aria-live` 只播报数量；在途抽屉在 hub `unknown` 时显示“状态未知”且已耗时为 `—`，终态后使用终态耗时；终态交接后关闭抽屉焦点仍落在可聚焦元素；概览预览与会话/上游 scoped 记录只显示终态；恢复后回到实时列表；无正文/请求头。
+- Pass condition: 默认列表按收到请求时间（在途 `started_at`、终态 `occurred_at - duration_ms`）倒序合并且时间列显示收到时间；终态按 `request_id` 在原位置替换且不闪烁；状态筛选强制仅终态；上限与溢出计数正确且总数=显示+未显示；暂停不新增行但已有行继续更新；暂停期间切换仅终态/状态筛选立即隐藏在途行且不显示“状态未知”；筛选隐藏后重新出现的行不触发新增播报，新增行 `aria-live` 只播报数量；在途抽屉在 hub `unknown` 时显示“状态未知”且已耗时为 `—`，终态后使用终态耗时；终态交接后关闭抽屉焦点仍落在可聚焦元素；概览预览与会话/上游 scoped 记录只显示终态；恢复后回到实时列表；无正文/请求头。
+
+### VER-LIVE-032
+
+- Method: 注入同一帧多条新行、在途转终态、筛选/条数/仅终态切换、暂停/恢复、滚动位置与 reduced-motion；用可控时钟推进 500ms 节拍并核对帧到达与计时字段的顺序。
+- covers: `REQ-LIVE-032`
+- Pass condition: 新行逐条出现且首行立即出现；积压有界并在上限/等待上限后补齐；在途转终态无消失缺口；页面滚动补偿不叠加位移动画；筛选/暂停/重连不逐条播动画；已显示行内容即时更新且计数/播报语义不变；列宽只在内容变宽或延迟变窄后变化并带过渡；500ms 节拍推进所有计时字段，SSE 帧不推进 `now`；reduced-motion 下无动画；无服务端契约变化。
 
 ## Related ADRs
 
@@ -561,8 +581,9 @@
 - ![记录区迷你趋势（深色，Token 指标）](./assets/chart-records-dark.png)
 - ![记录区迷你趋势（浅色，请求量指标）](./assets/chart-records-light.png)
 - ![实时记录筛选：上游与下游 Key 是可搜索下拉，选项单行显示名称与 key 值](./assets/live-filter-key-search.png)
-- ![实时记录：在途行置顶、阶段状态与仅终态开关（深色）](./assets/live-records-inflight-dark.png)
-- ![实时记录：同一视图的浅色主题](./assets/live-records-inflight-light.png)
+- ![实时记录：页面流按收到请求时间倒序合并，整表撑高、无内部纵向滚动条（深色，快节奏 preset）](./assets/live-records-inflight-dark.png)
+- ![实时记录：同一页面流视图的浅色主题](./assets/live-records-inflight-light.png)
+- ![实时记录：慢节奏 preset 下的页面流列表（深色）](./assets/live-records-slow-dark.png)
 - ![实时记录：仅终态模式隐藏全部在途行（深色）](./assets/live-records-terminal-only-dark.png)
 - ![在途请求抽屉：阶段、已耗时与实时字段（深色）](./assets/live-records-inflight-drawer-dark.png)
 

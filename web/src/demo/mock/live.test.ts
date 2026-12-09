@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  ActiveRecord,
   LiveConversation,
   LiveFrame,
   LiveTopicSpec,
   LiveUpstreamDetailPayload,
 } from "../../features/live/contract";
+import { payloadRecords } from "../../features/live/contract";
 import { createDemoRuntime } from "../runtime";
 import { presetsFor, sceneForPath, scenes } from "../scenes";
 import { readUrlState } from "../share-state";
@@ -27,6 +29,13 @@ function collect(runtime: ReturnType<typeof createDemoRuntime>, topics: LiveTopi
   return { frames, handle };
 }
 
+function activeRecords(frame: LiveFrame | undefined): ActiveRecord[] {
+  const payload = frame?.payload;
+  if (!payload || typeof payload !== "object" || !("records" in payload)) return [];
+  const records = payload.records;
+  return Array.isArray(records) ? (records as ActiveRecord[]) : [];
+}
+
 describe("demo live channel", () => {
   it("addresses each detail page as a scene of its own", () => {
     expect(sceneForPath("/live/conversations/demo-scene-key-1/demo-scene-cache-2")).toBe(
@@ -36,10 +45,12 @@ describe("demo live channel", () => {
     expect(sceneForPath("/live")).toBe("live");
   });
 
-  it("registers a /live scene with the eight required presets", () => {
+  it("registers a /live scene with the required presets", () => {
     expect(scenes.live.path).toBe("/live");
     expect(presetsFor("live").map((preset) => preset.id)).toEqual([
       "active",
+      "fast",
+      "slow",
       "empty",
       "stale",
       "offline",
@@ -49,6 +60,54 @@ describe("demo live channel", () => {
       "egress-degraded",
     ]);
     expect(readUrlState("https://demo.invalid/live").scene).toBe("live");
+  });
+
+  it("paces the fast and slow arrival presets differently", () => {
+    vi.useFakeTimers();
+    const fastRuntime = createDemoRuntime("live", "fast");
+    const fast = collect(fastRuntime, [{ name: "live.active" }]);
+    vi.advanceTimersByTime(1_100);
+    const fastFrames = fast.frames.filter((frame) => frame.topic === "live.active").length;
+    fast.handle.close();
+
+    const slowRuntime = createDemoRuntime("live", "slow");
+    const slow = collect(slowRuntime, [{ name: "live.active" }]);
+    vi.advanceTimersByTime(1_100);
+    const slowFrames = slow.frames.filter((frame) => frame.topic === "live.active").length;
+    slow.handle.close();
+
+    expect(fastFrames).toBeGreaterThanOrEqual(2);
+    expect(slowFrames).toBe(1);
+  });
+
+  it("keeps a start time stable and completes the in-flight request with the same id", () => {
+    vi.useFakeTimers();
+    const runtime = createDemoRuntime("live", "fast");
+    const { frames, handle } = collect(runtime, [
+      { name: "live.active" },
+      { name: "live.records", params: { limit: 50 } },
+    ]);
+    vi.advanceTimersByTime(50);
+    vi.advanceTimersByTime(1_000);
+    const liveActive = frames.filter(
+      (frame) => frame.topic === "live.active" && frame.type === "live",
+    );
+    const seeded = activeRecords(liveActive[0])[0];
+    if (!seeded) throw new Error("expected a live active snapshot");
+
+    vi.advanceTimersByTime(500);
+    const later = frames.filter((frame) => frame.topic === "live.active" && frame.type === "live");
+    const same = activeRecords(later.at(-1)).find(
+      (record) => record.request_id === seeded.request_id,
+    );
+    expect(same?.started_at).toBe(seeded.started_at);
+
+    vi.advanceTimersByTime(10_000);
+    const terminal = frames
+      .filter((frame) => frame.topic === "live.records" && frame.type === "live")
+      .flatMap((frame) => payloadRecords(frame.payload));
+    expect(terminal.some((record) => record.request_id === seeded.request_id)).toBe(true);
+    handle.close();
   });
 
   it("emits synthetic snapshots for every subscribed topic", () => {

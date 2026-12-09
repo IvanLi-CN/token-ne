@@ -26,6 +26,7 @@ import type {
 } from "../../features/live/transport";
 import type { DemoRuntime } from "../runtime";
 import { demoConversationAffinity, withAffinityCounts } from "./live-affinity";
+import { createDemoInflightTracker, demoPhase } from "./live-inflight";
 import { demoLiveRecords } from "./live-records";
 import { upstreamDetailPage } from "./live-upstream-detail";
 import { type DemoState, fixtureId } from "./state";
@@ -80,12 +81,12 @@ function makeActive(records: LiveRecord[], now: number, empty: boolean): LiveAct
       resolved_model: record.resolved_model,
       upstream_id: record.upstream_id,
       upstream_model: record.upstream_model,
-      phase: (["queued", "requesting", "responding"] as const)[index % 3],
-      started_at: iso(now - (index * 37_000 + 12_000)),
-      ttft_ms: index % 3 === 2 ? 180 + index * 40 : null,
+      phase: demoPhase(index * 2_000 + 500),
+      started_at: iso(now - (index * 2_000 + 500)),
+      ttft_ms: index >= 2 ? 180 + index * 40 : null,
       attempt_count: index === 4 ? 2 : 1,
       request_bytes: 2_048,
-      response_bytes: index % 3 === 2 ? 24_000 : 0,
+      response_bytes: index >= 2 ? 24_000 : 0,
       egress_mode: record.egress_mode,
       egress_proxy_id: record.egress_proxy_id,
       error_class: index === 4 ? "upstream_http_error" : null,
@@ -759,36 +760,60 @@ export function createDemoLiveTransport(runtime: DemoRuntime): OpenLiveStream {
     }, 20);
 
     if (preset !== "stale" && preset !== "offline") {
-      // New in-flight and completed events keep the working set and records live.
+      // `fast` and `slow` only change the arrival rates. Every preset shares the
+      // same lifecycle so an in-flight row keeps one stable `started_at` until
+      // it completes into a terminal record with the same request id.
+      const rates =
+        preset === "fast"
+          ? { activeMs: 1_000, recordsMs: 3_000, recordsBurst: 2, spawnMs: 1_000 }
+          : preset === "slow"
+            ? { activeMs: 8_000, recordsMs: 8_000, recordsBurst: 1, spawnMs: 8_000 }
+            : { activeMs: 2_000, recordsMs: 3_000, recordsBurst: 1, spawnMs: 2_000 };
+      const activeBlocked = preset === "empty" || preset === "core-unreachable";
+      const tracker = createDemoInflightTracker({
+        state: runtime.state,
+        active: fixture.active,
+        now,
+        spawn: !activeBlocked,
+        spawnMs: rates.spawnMs,
+        nextEventSeq: () => recordSequence++,
+      });
       const tick = () => {
         const at = Date.now();
-        const [minted] = demoLiveRecords(runtime.state, at, 1, recordSequence++);
+        const completed = tracker.advance(at);
+        fixture.active = tracker.active;
+        if (completed.length > 0) {
+          fixture.records = [...completed, ...fixture.records].slice(0, 200);
+          frame("live.records", "live", {
+            records: completed,
+            next_cursor: fixtureId("live-cursor", completed.length),
+          } satisfies LiveRecordsPayload);
+        }
+        frame("live.active", "live", fixture.active);
+        frame("live.system", "live", makeSystem(runtime.state, at, preset));
+        schedule(tick, rates.activeMs);
+      };
+      schedule(tick, rates.activeMs);
+      const recordsTick = () => {
+        const at = Date.now();
+        const count = preset === "empty" ? 0 : rates.recordsBurst;
+        const records = demoLiveRecords(runtime.state, at, count, recordSequence);
+        recordSequence += count;
         // A tail row is what just happened. The generator borrows the pooled
         // request's own time, and that pool's newest sample is older than the
         // working set's five-minute window, so every window the live views cut
         // would stay empty. The tick names the event's own instant instead.
-        const latest = { ...minted, occurred_at: iso(at) };
-        fixture.records = [latest, ...fixture.records].slice(0, 200);
-        fixture.active = makeActive(
-          fixture.records,
-          at,
-          preset === "empty" || preset === "core-unreachable",
-        );
-        frame("live.active", "live", fixture.active);
-        frame("live.system", "live", makeSystem(runtime.state, at, preset));
-        schedule(tick, 2_000);
-      };
-      schedule(tick, 2_000);
-      const recordsTick = () => {
-        const at = Date.now();
+        const stamped = records.map((record) => ({ ...record, occurred_at: iso(at) }));
+        if (stamped.length > 0) {
+          fixture.records = [...stamped, ...fixture.records].slice(0, 200);
+        }
         frame("live.records", "live", {
-          records:
-            preset === "empty" ? [] : demoLiveRecords(runtime.state, at, 1, recordSequence++),
-          next_cursor: fixtureId("live-cursor", 1),
+          records: stamped,
+          next_cursor: stamped.length > 0 ? fixtureId("live-cursor", stamped.length) : null,
         } satisfies LiveRecordsPayload);
-        schedule(recordsTick, 3_000);
+        schedule(recordsTick, rates.recordsMs);
       };
-      schedule(recordsTick, 3_000);
+      schedule(recordsTick, rates.recordsMs);
       const aggregateTick = () => {
         const at = Date.now();
         const empty = preset === "empty";

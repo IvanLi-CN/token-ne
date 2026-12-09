@@ -739,8 +739,16 @@ _Avoid_: Finished row, completed event
 _Avoid_: Filter, log mode
 
 **Paused live records** (暂停实时记录):
-**Live records**的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行显示“状态未知”并保留到恢复；仅因视图筛选不可见的行不标记“状态未知”。恢复后回到实时流。
+**Live records** 的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行显示“状态未知”并保留到恢复；仅因视图筛选不可见的行不标记“状态未知”。恢复后回到实时流。
 _Avoid_: Frozen list, stopped stream
+
+**Live render tick** (实时渲染节拍):
+**Live view** 中统一推进计时字段的渲染节拍；已耗时、年龄、倒计时与窗口读数在同一节拍更新，SSE 帧到达本身不推进它。
+_Avoid_: Frame, SSE frame, polling tick
+
+**Insertion damping** (插入阻尼):
+**Live records** 中新行进入列表的节流规则：新行按显示顺序逐条放行，积压时有界补齐；只影响视觉插入，不改变计数、筛选或暂停语义。
+_Avoid_: Throttle, debounce, batch update
 
 **Cache hit rate** (缓存命中率):
 **Cached input tokens** 占 **Input tokens** 的比例；分子与分母必须来自同一批记录，任一计数缺失时该比例未知，不按 0 计入。
