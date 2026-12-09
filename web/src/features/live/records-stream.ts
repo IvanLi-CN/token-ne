@@ -19,7 +19,7 @@ export const emptyRecordFilters: RecordsFilterState = {
   source: "",
 };
 
-/** The active group is a live gauge, not a paginated history. */
+/** The in-flight set is a live gauge, not a paginated history. */
 export const INFLIGHT_DISPLAY_LIMIT = 100;
 
 export type StreamRow =
@@ -59,9 +59,25 @@ function activeStartedAt(record: ActiveRecord): number {
   return Number.isNaN(at) ? 0 : at;
 }
 
-function terminalOccurredAt(record: LiveRecord): number {
+/**
+ * The gateway receive time of a terminal row. The usage event only carries the
+ * assembly time (`occurred_at`); the measured request duration gives the start.
+ * A missing or zero duration falls back to the assembly time.
+ */
+function terminalReceivedAt(record: LiveRecord): number {
   const at = Date.parse(record.occurred_at);
-  return Number.isNaN(at) ? 0 : at;
+  if (Number.isNaN(at)) return 0;
+  const duration = record.duration_ms;
+  return typeof duration === "number" && Number.isFinite(duration) && duration > 0
+    ? at - duration
+    : at;
+}
+
+/** The receive time of a terminal record as an ISO string, for display. */
+export function recordReceivedAtIso(record: LiveRecord): string {
+  const at = Date.parse(record.occurred_at);
+  if (Number.isNaN(at)) return record.occurred_at;
+  return new Date(terminalReceivedAt(record)).toISOString();
 }
 
 function activeMatches(record: ActiveRecord, filters: RecordsFilterState): boolean {
@@ -96,10 +112,17 @@ export function terminalRow(record: LiveRecord): StreamRow {
   };
 }
 
+function streamReceivedAt(row: StreamRow): number {
+  return row.kind === "inflight" ? activeStartedAt(row.record) : terminalReceivedAt(row.record);
+}
+
 /**
  * Merge the active snapshot with the terminal records. The records topic is
  * already filtered and capped by the server; only active rows are filtered
- * here. A terminal row always wins over an active row with the same request id.
+ * here. Rows are ordered by the gateway receive time: active rows carry
+ * `started_at`; terminal usage records only carry the assembly time, so their
+ * receive time is derived from `occurred_at - duration_ms`. A terminal row
+ * always wins over an active row with the same request id.
  */
 export function mergeStreamRows(
   active: readonly ActiveRecord[],
@@ -107,12 +130,8 @@ export function mergeStreamRows(
   filters: RecordsFilterState,
   options: MergeStreamOptions,
 ): MergedStream {
-  const terminalRows = [...terminal].sort((left, right) => {
-    const byTime = terminalOccurredAt(right) - terminalOccurredAt(left);
-    return byTime !== 0 ? byTime : right.event_id.localeCompare(left.event_id);
-  });
   const terminalIdentities = new Set(
-    terminalRows.map((record) => record.request_id || record.event_id),
+    terminal.map((record) => record.request_id || record.event_id),
   );
   const activeLimit = options.inflightLimit ?? INFLIGHT_DISPLAY_LIMIT;
   const filteredActive = options.terminalOnly
@@ -126,14 +145,18 @@ export function mergeStreamRows(
         .filter((record) => !terminalIdentities.has(record.request_id));
   const shownActive = filteredActive.slice(0, activeLimit);
   const overflow = options.overflow ?? 0;
+  const rows = [...shownActive.map(activeRow), ...terminal.map(terminalRow)].sort((left, right) => {
+    const byTime = streamReceivedAt(right) - streamReceivedAt(left);
+    return byTime !== 0 ? byTime : left.identity.localeCompare(right.identity);
+  });
   return {
-    rows: [...shownActive.map(activeRow), ...terminalRows.map(terminalRow)],
+    rows,
     inflightShown: shownActive.length,
     inflightTotal: options.terminalOnly ? 0 : filteredActive.length + overflow,
     inflightHidden: options.terminalOnly
       ? 0
       : Math.max(0, filteredActive.length - activeLimit) + overflow,
-    terminalCount: terminalRows.length,
+    terminalCount: terminal.length,
   };
 }
 

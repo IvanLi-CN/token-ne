@@ -85,6 +85,14 @@
   border: 0;
   background: transparent;
 }
+/* Measured widths from DataTable: keep a grown column wide for a while and
+   animate the eventual shrink instead of reflowing on every new row. */
+.table-stable-columns {
+  table-layout: fixed;
+}
+.table-stable-columns thead th {
+  transition: width 180ms ease;
+}
 .table-select-cell {
   touch-action: none;
   cursor: cell;
@@ -558,6 +566,9 @@ th {
     animation: none;
   }
   .button {
+    transition: none;
+  }
+  .table-stable-columns thead th {
     transition: none;
   }
 }

@@ -39,10 +39,13 @@ export function displayAgo(at: number | null, now: number): string {
 
 export function displayAge(value: number | null | undefined): string {
   if (value == null) return "未知";
-  if (value < 1_000) return `${Math.round(value)} ms`;
-  if (value < 60_000) return `${(value / 1_000).toFixed(1)} 秒`;
-  if (value < 3_600_000) return `${Math.round(value / 60_000)} 分钟`;
-  return `${(value / 3_600_000).toFixed(1)} 小时`;
+  // A frame can arrive after the render tick that carries `now`; an age is
+  // never negative, so clamp instead of showing "-123 ms".
+  const age = Math.max(0, value);
+  if (age < 1_000) return `${Math.round(age)} ms`;
+  if (age < 60_000) return `${(age / 1_000).toFixed(1)} 秒`;
+  if (age < 3_600_000) return `${Math.round(age / 60_000)} 分钟`;
+  return `${(age / 3_600_000).toFixed(1)} 小时`;
 }
 
 export function displayPercent(value: number | null | undefined): string {

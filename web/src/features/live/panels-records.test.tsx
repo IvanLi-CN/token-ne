@@ -160,6 +160,16 @@ describe("live records table virtualization", () => {
     expect(await screen.findByText("实时记录详情")).toBeTruthy();
   });
 
+  it("shows the gateway receive time on terminal rows", async () => {
+    const transport = mockTransport([
+      record(0, { occurred_at: "2026-01-01T00:00:10.000Z", duration_ms: 2_500 }),
+    ]);
+    renderRecords(transport);
+    const trigger = await screen.findByLabelText("查看实时记录 demo-event-0");
+    const time = trigger.closest("tr")?.querySelector("time");
+    expect(time?.getAttribute("datetime")).toBe("2026-01-01T00:00:07.500Z");
+  });
+
   it("keeps the reading position when a new record is inserted at the head", async () => {
     const transport = mockTransport([record(0), record(1), record(2)]);
     renderRecords(transport);
@@ -182,6 +192,32 @@ describe("live records table virtualization", () => {
     expect(await screen.findByLabelText("查看实时记录 demo-event--1")).toBeTruthy();
     // One prepended row shifts everything by the measured row height.
     expect(host.scrollTop).toBe(260 + 52);
+  });
+
+  it("spaces a burst of new rows by the insertion gap", async () => {
+    const transport = mockTransport([record(0)]);
+    renderRecords(transport);
+    await screen.findByLabelText("查看实时记录 demo-event-0");
+
+    act(() => {
+      transport.push({
+        type: "live",
+        topic: "live.records",
+        cursor: "live.records:2",
+        payload: { records: [record(-1), record(-2), record(-3)] },
+      });
+    });
+
+    // The largest occurred_at is the head row, so -3 is released first.
+    expect(await screen.findByLabelText("查看实时记录 demo-event--3")).toBeTruthy();
+    // The last row is two gaps behind the head; it must not appear with it.
+    expect(screen.queryByLabelText("查看实时记录 demo-event--1")).toBeNull();
+    await waitFor(() => expect(screen.getByLabelText("查看实时记录 demo-event--2")).toBeTruthy(), {
+      timeout: 1_000,
+    });
+    await waitFor(() => expect(screen.getByLabelText("查看实时记录 demo-event--1")).toBeTruthy(), {
+      timeout: 1_000,
+    });
   });
 });
 

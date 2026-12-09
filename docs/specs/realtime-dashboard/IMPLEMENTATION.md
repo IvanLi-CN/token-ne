@@ -42,13 +42,16 @@
 | REQ-LIVE-028 | 已实现 | `/live/upstreams/:id` 与 `?section=conversations\|models\|records` 可深链、刷新恢复；对话/模型成员来自每 tick 工作集亲和快照，行内与指标只计 `usage_events.upstream_id = :id`（切走的调用不计，无调用显示 0/—）；`live.upstream-detail` 按 section 独立游标（20/50/100）批量返回每页行的 `m5` 与 `today` 六项指标，`today` 用业务时区切分，超帧预算从末尾丢弃并计 `truncated`；记录区复用实时记录行与详情抽屉（实时尾部 + 上游筛选历史）；三张列表均为窗口化；未知或已归档 id 经上游目录判定为显式不可用。 |
 | REQ-LIVE-029 | 部分实现 | 会话/上游详情及其 section 由路径与查询参数唯一指定，刷新、前进/后退与直接粘贴均可恢复；无效或未知 id 显示明确不可用态；卡片与上游卡片点击、“更多 → 亲和”均导航到可寻址页面（原会话亲和抽屉已删除）。实时页的实时记录详情抽屉仍为组件内弹窗，未纳入 URL。 实时页的筛选、会话排序与 KPI/活动/热图/错误/路由窗口已由 URL 承载（默认值不写回），刷新与前后退恢复同一界面；仅实时记录详情抽屉仍为组件内弹窗。 |
 | REQ-LIVE-030 | 部分实现 | 会话列表已用 `useWindowVirtualizer` 实现窗口化；实时记录表、模型性能表与上游卡片网格已窗口化（上游网格按宿主宽度计算 1/2/3/4 列，保留 `aria-setsize`/`aria-posinset`，仅挂载可见行）；路由决策、出站代理与实例列表仍全量渲染。上游详情的对话/模型/记录三张列表与 scoped 记录已窗口化。 |
-| REQ-LIVE-031 | 已实现 | Web 组合 `live.active` + `live.records`：在途行置顶、阶段与实时耗时、`terminal_only=1` 仅终态、状态筛选强制仅终态、20/50/100 只限终态与在途 100 条上限、暂停冻结行集合但更新已有行、暂停期间仅终态/状态筛选隐藏在途行、未过滤身份集计数、在途抽屉的 hub `unknown` 与终态耗时、终态交接焦点回退；`records-stream.test.ts`、`panels-records.test.tsx`、`page.test.tsx` 覆盖合并/去重/暂停/筛选/URL/抽屉；视觉证据见 `docs/specs/realtime-dashboard/assets/live-records-inflight-{dark,light}.png`。 |
+| REQ-LIVE-031 | 已实现 | Web 组合 `live.active` + `live.records`:按收到请求时间倒序合并(在途 `started_at`、终态 `occurred_at - duration_ms`)、时间列显示收到时间、阶段与实时耗时、`terminal_only=1` 仅终态、状态筛选强制仅终态、20/50/100 只限终态与在途 100 条上限、暂停冻结行集合但更新已有行、暂停期间仅终态/状态筛选隐藏在途行、未过滤身份集计数、在途抽屉的 hub `unknown` 与终态耗时、终态交接焦点回退;`records-stream.test.ts`、`panels-records.test.tsx`、`page.test.tsx` 覆盖合并/去重/排序/暂停/筛选/URL/抽屉;视觉证据见 `docs/specs/realtime-dashboard/assets/live-records-{inflight-dark,inflight-light,slow-dark}.png`。 |
+| REQ-LIVE-032 | 已实现 | `records-insertion.ts` 以 300ms 间隔逐条放行新行,积压超过 10 条或最旧待放行行等待 1s 时一次性补齐;在途转终态在原位置替换(保留旧行占位到替换行放行),避免闪烁或跳位。`panels-records.tsx` 用 WAAPI FLIP 播放入场与下移,滚动补偿、筛选/条数/仅终态切换、暂停恢复、重连快照与 `prefers-reduced-motion` 下瞬时采纳。`DataTable` 的 `stableColumns` 测量表头与可见行内容宽度,变宽立即生效、变窄延迟 1.5s 并以 180ms 过渡完成;状态/来源/TTFT/Token/费用列有宽度下限,总和超出容器时整表横向滚动且不再使用 sticky 操作列,避免压缩或覆盖内容。`engine.ts` 改为墙钟对齐的 500ms 渲染节拍,SSE 帧只更新 payload、不推进 `now`。`records-insertion.test.ts`、`engine.test.ts`、`panels-records.test.tsx` 覆盖;demo `fast`/`slow` preset 与在途生命周期见 `web/src/demo/mock/live.ts`。 |
 
-- Requirement coverage: 25 / 31 已实现；6 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-026、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；0 未实现；0 阻塞。
-- Verification commands（本次 REQ-LIVE-031 只触及 Web 与文档）：
-  - `cd web && bun run test` — 71 个测试文件、553 个测试通过。
+- Requirement coverage: 26 / 32 已实现；6 部分实现（REQ-LIVE-004、REQ-LIVE-013、REQ-LIVE-026、REQ-LIVE-027、REQ-LIVE-029、REQ-LIVE-030）；0 未实现；0 阻塞。
+- Verification commands（本次 REQ-LIVE-032 只触及 Web 与文档）：
+  - `cd web && bun run test` — 74 个测试文件、581 个测试通过。
   - `cd web && bun run typecheck` — 通过。
+  - `cd web && bun run lint` — 通过（12 条既有 warning，0 error）。
   - `cd web && bun run build` — 通过。
+  - `cd web && bun run build:demo` — 通过（含 `tsc -b`，产物 `web/dist-demo`）。
   - `git diff --check` — 通过。
   - `cd core && cargo test` / `cd server && go test ./...` — 本次未改 core/server，未重跑；沿用主题既有记录。
 - Rollout facts:

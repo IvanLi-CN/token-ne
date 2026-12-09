@@ -5,8 +5,11 @@ import {
   Fragment,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   useEffect,
+  useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import { Button, EmptyState, ErrorState } from "./primitives";
 
@@ -20,6 +23,168 @@ export interface Column<T> {
 
 const skeletonRows = ["sk-1", "sk-2", "sk-3", "sk-4", "sk-5"] as const;
 const virtualFallbackRows = 20;
+/** A grown column keeps its width this long before it may shrink again. */
+const COLUMN_SHRINK_DELAY_MS = 1_500;
+const COLUMN_WIDTH_EPSILON = 1;
+const COLUMN_WIDTH_BUFFER = 4;
+
+/** Rendered width of a cell's contents plus its padding/border chrome. */
+function cellContentWidth(cell: HTMLElement, chrome: number): number {
+  const range = document.createRange();
+  range.selectNodeContents(cell);
+  return range.getBoundingClientRect().width + chrome;
+}
+
+interface StableColumnSpec {
+  key: string;
+  width?: string;
+  minWidth?: string;
+}
+
+interface StableColumnMeasurement {
+  widths: Record<string, number>;
+  changed: boolean;
+  /** Columns whose width decreased in this measurement. */
+  shrinking: Set<string>;
+  /** Earliest pending shrink, or null when no column is waiting to shrink. */
+  nextShrinkAt: number | null;
+}
+
+function measureStableColumns(
+  table: HTMLTableElement,
+  columns: readonly StableColumnSpec[],
+  hasSelection: boolean,
+  current: Record<string, number>,
+  shrinkAt: Map<string, number>,
+  now: number,
+): StableColumnMeasurement {
+  const headerCells = [...table.querySelectorAll<HTMLTableCellElement>("thead th")];
+  if (headerCells.length === 0) {
+    return { widths: current, changed: false, shrinking: new Set(), nextShrinkAt: null };
+  }
+  const dataRows = [...table.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row-index]")];
+  const keys = [...(hasSelection ? ["__select"] : []), ...columns.map((column) => column.key)];
+  const style = window.getComputedStyle(headerCells[0]);
+  const chrome =
+    (Number.parseFloat(style.paddingLeft) || 0) +
+    (Number.parseFloat(style.paddingRight) || 0) +
+    (Number.parseFloat(style.borderLeftWidth) || 0) +
+    (Number.parseFloat(style.borderRightWidth) || 0) +
+    COLUMN_WIDTH_BUFFER;
+  const widths: Record<string, number> = {};
+  const shrinking = new Set<string>();
+  let changed = false;
+  for (let index = 0; index < headerCells.length; index += 1) {
+    const key = keys[index];
+    if (!key) continue;
+    const column = hasSelection ? columns[index - 1] : columns[index];
+    if (column?.width) continue;
+    const floor = Number.parseFloat(column?.minWidth ?? "") || 0;
+    let needed = cellContentWidth(headerCells[index], chrome);
+    for (const row of dataRows) {
+      const cell = row.querySelectorAll<HTMLTableCellElement>("td")[index];
+      if (cell) needed = Math.max(needed, cellContentWidth(cell, chrome));
+    }
+    needed = Math.max(Math.ceil(needed), floor);
+    if (needed <= COLUMN_WIDTH_BUFFER) continue;
+    const previous = current[key] ?? 0;
+    const previousShrinkAt = shrinkAt.get(key) ?? 0;
+    if (previous === 0 || needed > previous + COLUMN_WIDTH_EPSILON) {
+      widths[key] = needed;
+      shrinkAt.set(key, now + COLUMN_SHRINK_DELAY_MS);
+      if (previous !== needed) changed = true;
+    } else if (needed < previous - COLUMN_WIDTH_EPSILON && now >= previousShrinkAt) {
+      widths[key] = needed;
+      shrinking.add(key);
+      shrinkAt.set(key, now + COLUMN_SHRINK_DELAY_MS);
+      changed = true;
+    } else {
+      widths[key] = previous;
+    }
+  }
+  // A few pixels of rounding can push the fixed columns past the scroll
+  // container, and the sticky last column would then cover the column before
+  // it. Shrink the whole set by that tiny overflow; a genuinely wider table
+  // still overflows and scrolls.
+  const total = Object.values(widths).reduce((sum, width) => sum + width, 0);
+  const host = table.closest<HTMLElement>(".table-scroll");
+  const available = host?.clientWidth ?? 0;
+  if (available > 0 && total > available && total - available <= 8) {
+    const scale = available / total;
+    for (const [key, width] of Object.entries(widths)) {
+      const scaled = Math.max(COLUMN_WIDTH_BUFFER, Math.floor(width * scale));
+      if (scaled !== width) {
+        widths[key] = scaled;
+        changed = true;
+      }
+    }
+  }
+  const pending = [...shrinkAt.values()].filter((at) => at > now);
+  return {
+    widths,
+    changed,
+    shrinking,
+    nextShrinkAt: pending.length > 0 ? Math.min(...pending) : null,
+  };
+}
+
+interface StableColumnWidths {
+  widths: Record<string, number>;
+  shrinking: ReadonlySet<string>;
+}
+
+function useStableColumnWidths(
+  tableRef: RefObject<HTMLTableElement | null>,
+  columns: readonly StableColumnSpec[],
+  rows: readonly unknown[],
+  hasSelection: boolean,
+  enabled: boolean,
+): StableColumnWidths {
+  const [columnWidths, setColumnWidths] = useState<StableColumnWidths>({
+    widths: {},
+    shrinking: new Set(),
+  });
+  const widthsRef = useRef<Record<string, number>>({});
+  const shrinkAtRef = useRef(new Map<string, number>());
+  const shrinkTimerRef = useRef<number | null>(null);
+  const [measureVersion, setMeasureVersion] = useState(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rows and measureVersion are re-measure triggers; the effect reads the rendered DOM.
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const table = tableRef.current;
+    if (!table || table.getBoundingClientRect().width === 0) return;
+    const now = Date.now();
+    const measurement = measureStableColumns(
+      table,
+      columns,
+      hasSelection,
+      widthsRef.current,
+      shrinkAtRef.current,
+      now,
+    );
+    if (shrinkTimerRef.current !== null) window.clearTimeout(shrinkTimerRef.current);
+    if (measurement.nextShrinkAt !== null) {
+      shrinkTimerRef.current = window.setTimeout(
+        () => setMeasureVersion((value) => value + 1),
+        measurement.nextShrinkAt - now + 20,
+      );
+    }
+    if (measurement.changed) {
+      widthsRef.current = measurement.widths;
+      setColumnWidths({ widths: measurement.widths, shrinking: measurement.shrinking });
+    }
+  }, [columns, enabled, hasSelection, measureVersion, rows]);
+
+  useEffect(
+    () => () => {
+      if (shrinkTimerRef.current !== null) window.clearTimeout(shrinkTimerRef.current);
+    },
+    [],
+  );
+
+  return columnWidths;
+}
 
 function TableSkeleton({
   caption,
@@ -194,6 +359,7 @@ export function DataTable<T>({
   selection,
   virtualization,
   paginationLeading,
+  stableColumns = false,
 }: {
   caption: string;
   /** Keep the accessible name but drop the visible title when a host heading already names it. */
@@ -228,10 +394,24 @@ export function DataTable<T>({
   virtualization?: TableVirtualization;
   /** Controls rendered at the leading edge of the table paginator. */
   paginationLeading?: ReactNode;
+  /**
+   * Keep measured column widths instead of letting auto layout reflow on every
+   * new row. A column may grow at once but shrinks only after it has been
+   * narrower for `COLUMN_SHRINK_DELAY_MS`; the width change is transitioned.
+   */
+  stableColumns?: boolean;
 }) {
   const virtual = Boolean(virtualization) && !rowExpansion;
   const scrollRef = useRef<HTMLElement | null>(null);
+  const tableRef = useRef<HTMLTableElement | null>(null);
   const suppressSelectClickRef = useRef(false);
+  const { widths: columnWidths, shrinking: shrinkingColumns } = useStableColumnWidths(
+    tableRef,
+    columns,
+    rows,
+    Boolean(selection),
+    stableColumns,
+  );
   const virtualizer = useVirtualizer({
     count: virtual ? rows.length : 0,
     getScrollElement: () => scrollRef.current,
@@ -351,17 +531,46 @@ export function DataTable<T>({
         aria-busy={loading || undefined}
         tabIndex={0}
       >
-        <table aria-rowcount={virtual ? rows.length + 1 : undefined}>
+        <table
+          ref={tableRef}
+          className={
+            stableColumns && Object.keys(columnWidths).length > 0
+              ? "table-stable-columns"
+              : undefined
+          }
+          aria-rowcount={virtual ? rows.length + 1 : undefined}
+        >
           <caption className={captionHidden ? "visually-hidden" : undefined}>{caption}</caption>
           <thead>
             <tr>
               {selection && (
-                <th scope="col">
+                <th
+                  scope="col"
+                  style={
+                    columnWidths.__select
+                      ? {
+                          width: `${columnWidths.__select}px`,
+                          transition: shrinkingColumns.has("__select") ? undefined : "none",
+                        }
+                      : undefined
+                  }
+                >
                   <SelectAllCheckbox rows={rows} rowKey={rowKey} selection={selection} />
                 </th>
               )}
               {columns.map((column) => (
-                <th key={column.key} scope="col">
+                <th
+                  key={column.key}
+                  scope="col"
+                  style={
+                    columnWidths[column.key]
+                      ? {
+                          width: `${columnWidths[column.key]}px`,
+                          transition: shrinkingColumns.has(column.key) ? undefined : "none",
+                        }
+                      : undefined
+                  }
+                >
                   {column.header}
                 </th>
               ))}
