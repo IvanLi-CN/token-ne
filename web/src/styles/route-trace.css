@@ -210,6 +210,39 @@
   margin: 0;
 }
 
+.route-trace-compact-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.route-trace-compact-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.route-trace-compact-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--border-quiet);
+  border-radius: 999px;
+  color: var(--muted);
+}
+
+.route-trace-technical,
+.route-trace-compact-retry {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.route-trace-technical > summary,
+.route-trace-compact-retry > summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  cursor: pointer;
+}
+
 .route-trace-compact-candidates span {
   display: inline-flex;
   align-items: baseline;

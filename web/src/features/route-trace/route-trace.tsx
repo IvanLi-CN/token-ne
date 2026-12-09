@@ -452,22 +452,61 @@ function CompactDecision({ trace }: { trace: RouteTraceRequest }) {
 }
 
 function CompactDetails({ trace }: { trace: RouteTraceRequest }) {
+  const snapshot = trace.route_trace;
+  const decision = snapshot?.resolution?.decision;
+  const resolution = snapshot?.resolution;
+  const affinity = snapshot?.affinity;
   return (
     <details className="route-trace-compact-details">
       <summary className="route-trace-compact-reason">
         <CompactDecision trace={trace} />
       </summary>
-      <TraceDecision trace={trace} />
-      <CompactCandidates trace={trace} />
-      {trace.attempts.map((attempt, index) => {
-        const next = trace.attempts[index + 1];
-        if (!attempt.retry || !next) return null;
-        const nextCode =
-          next.upstream_id === attempt.upstream_id
-            ? "same_candidate"
-            : `candidate_order=${candidateOrder(trace, next) ?? "unknown"}`;
-        return <RetryFacts key={attempt.attempt_index} attempt={attempt} nextCode={nextCode} />;
-      })}
+      <div className="route-trace-compact-body">
+        <div className="route-trace-compact-highlights">
+          <span className="route-trace-compact-chip">
+            规则：
+            {resolution
+              ? `${ruleScopeLabel(resolution.scope)} · ${matchLabel(resolution.match)}`
+              : "未记录"}
+          </span>
+          <span className="route-trace-compact-chip">
+            最近成功：{decision ? (decision.recent_success ? "是" : "否") : "未记录"}
+          </span>
+          <span className="route-trace-compact-chip">
+            档位：{labelOf(tierLabels, decision?.tier ?? snapshot?.candidates[0]?.tier)}
+          </span>
+          {affinity?.generation != null ? (
+            <span className="route-trace-compact-chip">代际：{affinity.generation}</span>
+          ) : null}
+        </div>
+        <CompactCandidates trace={trace} />
+        {trace.attempts.map((attempt, index) => {
+          const next = trace.attempts[index + 1];
+          if (!attempt.retry || !next) return null;
+          const nextCode =
+            next.upstream_id === attempt.upstream_id
+              ? "same_candidate"
+              : `candidate_order=${candidateOrder(trace, next) ?? "unknown"}`;
+          return <CompactRetry key={attempt.attempt_index} attempt={attempt} nextCode={nextCode} />;
+        })}
+        <details className="route-trace-technical">
+          <summary>技术详情</summary>
+          <TraceDecision trace={trace} />
+        </details>
+      </div>
+    </details>
+  );
+}
+
+function CompactRetry({ attempt, nextCode }: { attempt: AttemptFact; nextCode: string }) {
+  return (
+    <details className="route-trace-compact-retry">
+      <summary>
+        <span>重试原因：{labelOf(retryReasonLabels, retryReasonCode(attempt))}</span>
+        <span>上游状态：{attempt.http_status ?? "未收到响应"}</span>
+        <span>下一步：{nextLabel(nextCode)}</span>
+      </summary>
+      <RetryFacts attempt={attempt} nextCode={nextCode} />
     </details>
   );
 }
