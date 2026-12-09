@@ -88,6 +88,7 @@ type snapshotEnvelope struct {
 	Schema                  int                        `json:"config_schema_version"`
 	Features                map[string]json.RawMessage `json:"features"`
 	RequestCompressionLevel json.RawMessage            `json:"request_compression_level"`
+	AffinityPreferences     json.RawMessage            `json:"affinity_preferences"`
 	Models                  []struct {
 		ModelID string `json:"model_id"`
 	} `json:"models"`
@@ -124,6 +125,9 @@ func ValidateSnapshot(body []byte) error {
 	if err := validateUpstreamTiers(envelope); err != nil {
 		return err
 	}
+	if err := validateAffinityPreferences(envelope); err != nil {
+		return err
+	}
 	if err := requireRoutingFeatures(envelope); err != nil {
 		return err
 	}
@@ -155,6 +159,35 @@ func ValidateSnapshot(body []byte) error {
 		return err
 	}
 	return validateRouteRules(routes, models, upstreams)
+}
+
+// validateAffinityPreferences checks the incremental optional tier-handover
+// block. Absence is valid and keeps the pre-preference core behavior.
+func validateAffinityPreferences(envelope snapshotEnvelope) error {
+	raw := envelope.AffinityPreferences
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	if enabled, ok := featureTrue(envelope.Features, FeatureConversationAffinity); !ok || !enabled {
+		return snapshotReject("affinity_preferences", "requires features."+FeatureConversationAffinity+"=true")
+	}
+	var prefs struct {
+		LastResortMaxContextTokens *int64 `json:"last_resort_max_context_tokens"`
+		StandardMaxContextTokens   *int64 `json:"standard_max_context_tokens"`
+	}
+	if err := json.Unmarshal(raw, &prefs); err != nil {
+		return snapshotReject("affinity_preferences", "invalid affinity preferences")
+	}
+	if prefs.LastResortMaxContextTokens == nil || prefs.StandardMaxContextTokens == nil {
+		return snapshotReject("affinity_preferences", "both thresholds are required")
+	}
+	if *prefs.LastResortMaxContextTokens < store.MinAffinityContextTokens || *prefs.LastResortMaxContextTokens > store.MaxAffinityContextTokens {
+		return snapshotReject("affinity_preferences.last_resort_max_context_tokens", "must be between 10000 and 10000000 tokens")
+	}
+	if *prefs.StandardMaxContextTokens < store.MinAffinityContextTokens || *prefs.StandardMaxContextTokens > store.MaxAffinityContextTokens {
+		return snapshotReject("affinity_preferences.standard_max_context_tokens", "must be between 10000 and 10000000 tokens")
+	}
+	return nil
 }
 
 // validateUpstreamTiers keeps schema 2 byte-compatible and makes schema 3's

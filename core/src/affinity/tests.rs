@@ -1,8 +1,8 @@
 use super::cache::LruCache;
 use super::model::Fallback;
 use super::rank::rank_key;
-use super::{AffinityRuntime, Binding, Resolution, Source, key_from, rank};
-use crate::config::{AuthStyle, Upstream, UpstreamModel};
+use super::{AffinityRuntime, Binding, Resolution, Source, key_from, rank, rank_with_preferences};
+use crate::config::{AffinityPreferences, AuthStyle, Upstream, UpstreamModel};
 use crate::proxy::routing::Candidate;
 use crate::telemetry::ControlPlane;
 use axum::http::HeaderMap;
@@ -55,6 +55,7 @@ fn automatic(_model: &str) -> Resolution {
             upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
             generation: 1,
             source: "automatic".into(),
+            last_input_tokens: None,
         }),
         recent_upstreams: Vec::new(),
     }
@@ -162,6 +163,7 @@ fn epoch_is_monotonic_and_fences_stale_cache_writes() {
             upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
             generation: 3,
             source: "automatic".into(),
+            last_input_tokens: None,
         }),
         recent_upstreams: Vec::new(),
     };
@@ -172,6 +174,7 @@ fn epoch_is_monotonic_and_fences_stale_cache_writes() {
             upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
             generation: 2,
             source: "automatic".into(),
+            last_input_tokens: None,
         }),
         recent_upstreams: Vec::new(),
     };
@@ -299,6 +302,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
             upstream_id: upstreams[0].id.clone(),
             generation: 7,
             source: "automatic".into(),
+            last_input_tokens: None,
         }),
         recent_upstreams: Vec::new(),
     };
@@ -314,6 +318,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
             upstream_id: upstreams[1].id.clone(),
             generation: 3,
             source: "manual_seed".into(),
+            last_input_tokens: None,
         }),
         recent_upstreams: Vec::new(),
     };
@@ -336,6 +341,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
             upstream_id: "00000000-0000-0000-0000-0000000000ff".into(),
             generation: 1,
             source: "manual_seed".into(),
+            last_input_tokens: None,
         }),
         ..manual_seed.clone()
     };
@@ -356,6 +362,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
             upstream_id: "00000000-0000-0000-0000-0000000000ff".into(),
             generation: 9,
             source: "automatic".into(),
+            last_input_tokens: None,
         }),
         recent_upstreams: Vec::new(),
     };
@@ -450,6 +457,7 @@ fn last_resort_binding_yields_to_a_higher_tier() {
             upstream_id: last.id.clone(),
             generation: 4,
             source: "automatic".into(),
+            last_input_tokens: None,
         }),
         ..Resolution::default()
     };
@@ -463,6 +471,232 @@ fn last_resort_binding_yields_to_a_higher_tier() {
     assert_eq!(selection.source, Source::FaultFailover);
     assert_eq!(selection.target_upstream_id, None);
     assert_eq!(candidates[0].upstream.id, primary.id);
+}
+
+fn preferences(last_resort: u64, standard: u64) -> AffinityPreferences {
+    AffinityPreferences {
+        last_resort_max_context_tokens: last_resort,
+        standard_max_context_tokens: standard,
+    }
+}
+
+#[test]
+fn last_resort_binding_stays_above_threshold() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: last.id.clone(),
+            generation: 4,
+            source: "automatic".into(),
+            last_input_tokens: Some(100_001),
+        }),
+        ..Resolution::default()
+    };
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+    );
+    assert_eq!(selection.source, Source::Exact);
+    assert_eq!(
+        selection.target_upstream_id.as_deref(),
+        Some(last.id.as_str())
+    );
+    assert_eq!(candidates[0].upstream.id, last.id);
+}
+
+#[test]
+fn last_resort_binding_yields_at_the_threshold() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: last.id.clone(),
+            generation: 4,
+            source: "automatic".into(),
+            last_input_tokens: Some(100_000),
+        }),
+        ..Resolution::default()
+    };
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+    );
+    assert_eq!(selection.source, Source::FaultFailover);
+    assert_eq!(selection.target_upstream_id, None);
+    assert_eq!(candidates[0].upstream.id, primary.id);
+}
+
+#[test]
+fn standard_binding_promotes_primary_within_threshold() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let standard = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::Standard,
+    );
+    let upstreams = [&primary, &standard];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: standard.id.clone(),
+            generation: 5,
+            source: "automatic".into(),
+            last_input_tokens: Some(50_000),
+        }),
+        recent_upstreams: vec![standard.id.clone()],
+        ..Resolution::default()
+    };
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+    );
+    assert_eq!(selection.source, Source::TierPreference);
+    assert_eq!(selection.target_upstream_id, None);
+    assert_eq!(candidates[0].upstream.id, primary.id);
+    assert_eq!(candidates[1].upstream.id, standard.id);
+}
+
+#[test]
+fn standard_binding_stays_above_threshold() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let standard = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::Standard,
+    );
+    let upstreams = [&primary, &standard];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: standard.id.clone(),
+            generation: 5,
+            source: "automatic".into(),
+            last_input_tokens: Some(50_001),
+        }),
+        recent_upstreams: vec![standard.id.clone()],
+        ..Resolution::default()
+    };
+    let prefs = preferences(100_000, 50_000);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+    );
+    assert_eq!(selection.source, Source::Exact);
+    assert_eq!(
+        selection.target_upstream_id.as_deref(),
+        Some(standard.id.as_str())
+    );
+    assert_eq!(candidates[0].upstream.id, standard.id);
+}
+
+#[test]
+fn missing_observation_keeps_legacy_handover_rules() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: last.id.clone(),
+            generation: 4,
+            source: "automatic".into(),
+            last_input_tokens: None,
+        }),
+        ..Resolution::default()
+    };
+    let prefs = preferences(0, 0);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+    );
+    assert_eq!(selection.source, Source::FaultFailover);
+    assert_eq!(candidates[0].upstream.id, primary.id);
+
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let standard = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::Standard,
+    );
+    let upstreams = [&primary, &standard];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let resolution = Resolution {
+        exact: Some(Binding {
+            upstream_id: standard.id.clone(),
+            generation: 5,
+            source: "automatic".into(),
+            last_input_tokens: None,
+        }),
+        ..Resolution::default()
+    };
+    let prefs = preferences(u64::MAX, u64::MAX);
+    let selection = rank_with_preferences(
+        &mut candidates,
+        &resolution,
+        "downstream",
+        "prompt",
+        "model",
+        Some(&prefs),
+    );
+    assert_eq!(selection.source, Source::Exact);
+    assert_eq!(candidates[0].upstream.id, standard.id);
 }
 
 #[test]
@@ -483,15 +717,18 @@ fn manual_last_resort_binding_stays_hard() {
             upstream_id: last.id.clone(),
             generation: 4,
             source: "manual_seed".into(),
+            last_input_tokens: None,
         }),
         ..Resolution::default()
     };
-    let selection = rank(
+    let prefs = preferences(0, 0);
+    let selection = rank_with_preferences(
         &mut candidates,
         &resolution,
         "downstream",
         "prompt",
         "model",
+        Some(&prefs),
     );
     assert!(selection.hard);
     assert_eq!(selection.source, Source::Manual);
@@ -509,6 +746,7 @@ fn automatic_exact_ignores_the_fallback_for_manual_cooldown_checks() {
             upstream_id: "exact".into(),
             generation: 1,
             source: "automatic".into(),
+            last_input_tokens: None,
         }),
         recent_upstreams: Vec::new(),
     };
@@ -519,6 +757,7 @@ fn automatic_exact_ignores_the_fallback_for_manual_cooldown_checks() {
             upstream_id: "pinned".into(),
             generation: 1,
             source: "manual_seed".into(),
+            last_input_tokens: None,
         }),
         ..resolution
     };
@@ -532,4 +771,37 @@ fn automatic_exact_ignores_the_fallback_for_manual_cooldown_checks() {
         ..manual
     };
     assert_eq!(fallback.manual_target(), Some("fallback"));
+}
+
+#[test]
+fn observed_tokens_refresh_without_a_generation_bump() {
+    let runtime = runtime();
+    let resolution = Resolution {
+        epoch: 1,
+        fallback: None,
+        exact: Some(Binding {
+            upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
+            generation: 3,
+            source: "automatic".into(),
+            last_input_tokens: Some(10_000),
+        }),
+        recent_upstreams: Vec::new(),
+    };
+    runtime.store(cache_key("a"), resolution, None, 0);
+    runtime.record_observed_tokens(
+        &cache_key("a"),
+        &Some(Binding {
+            upstream_id: "00000000-0000-0000-0000-0000000000a1".into(),
+            generation: 3,
+            source: "automatic".into(),
+            last_input_tokens: Some(60_000),
+        }),
+    );
+    assert_eq!(
+        runtime
+            .cached(&cache_key("a"))
+            .and_then(|resolution| resolution.exact)
+            .and_then(|binding| binding.last_input_tokens),
+        Some(60_000)
+    );
 }

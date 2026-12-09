@@ -316,14 +316,14 @@ func conversationAffinity(model string, state store.AffinitySnapshotKey, newest 
 // and the bucket that currently stands. The attempt's real upstream is the
 // switch's to target; the from target is the bucket, because that is the target
 // a deviation is measured against, and because the same bucket no longer
-// differing is exactly how a switch ends. Only temporary_failover and
-// fault_failover surface, and only a real deviation does.
+// differing is exactly how a switch ends. Only temporary_failover,
+// fault_failover and tier_preference surface, and only a real deviation does.
 func affinitySwitch(newest store.LiveEvent, names map[string]string, binding *store.AffinityBinding) *AffinitySwitch {
 	if newest.AffinitySource == nil {
 		return nil
 	}
 	reason := *newest.AffinitySource
-	if reason != "temporary_failover" && reason != "fault_failover" {
+	if reason != "temporary_failover" && reason != "fault_failover" && reason != "tier_preference" {
 		return nil
 	}
 	to := newest.UpstreamID
@@ -334,7 +334,7 @@ func affinitySwitch(newest store.LiveEvent, names map[string]string, binding *st
 		ToUpstreamID: to, ToUpstreamName: upstreamName(names, *to),
 		Reason: reason,
 	}
-	if reason == "temporary_failover" {
+	if reason == "temporary_failover" || reason == "tier_preference" {
 		// The binding still stands: without one there is nothing to deviate from,
 		// and a bucket that has caught up with the attempt ends the switch.
 		if binding == nil || binding.UpstreamID == "" || binding.UpstreamID == *to {

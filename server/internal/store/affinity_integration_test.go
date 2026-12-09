@@ -451,3 +451,44 @@ func TestAffinityStatesForIntegration(t *testing.T) {
 		t.Fatalf("archived exact: %+v", states[exactKey])
 	}
 }
+
+func TestConversationAffinityTierPreferenceInputTokens(t *testing.T) {
+	s, keyID, modelID, upstreamA := affinityIntegrationStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var upstreamB string
+	if e := s.Pool.QueryRow(ctx, `select id::text from upstreams where name like 'aff-b-%' order by created_at desc limit 1`).Scan(&upstreamB); e != nil {
+		t.Fatal(e)
+	}
+	instance := uuid.NewString()
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_, _ = s.Pool.Exec(cleanupCtx, `delete from conversation_affinity_observations where instance_id=$1`, instance)
+	})
+	first, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instance, RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		PromptCacheKey: "tier-conv", ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamA, AffinitySource: "fresh", CompleteSuccess: true,
+		InputTokens: ptr(int64(12_000)),
+	})
+	if e != nil || !first.Applied || first.Exact == nil || first.Exact.LastInputTokens == nil || *first.Exact.LastInputTokens != 12_000 {
+		t.Fatalf("first observation: %+v %v", first, e)
+	}
+	second, e := s.ObserveAffinity(ctx, AffinityObservation{
+		InstanceID: instance, RequestID: uuid.NewString(), DownstreamKeyID: keyID,
+		PromptCacheKey: "tier-conv", ResolvedModelID: modelID, RequestedModel: modelID,
+		UpstreamID: upstreamB, ObservedEpoch: 0, ObservedGeneration: &first.Exact.Generation,
+		AffinitySource: "tier_preference", CompleteSuccess: true,
+		InputTokens: ptr(int64(60_000)),
+	})
+	if e != nil || !second.Applied || second.Reason != "replaced" || second.Exact == nil ||
+		second.Exact.UpstreamID != upstreamB || second.Exact.LastInputTokens == nil || *second.Exact.LastInputTokens != 60_000 {
+		t.Fatalf("tier preference replacement: %+v %v", second, e)
+	}
+	resolved, e := s.ResolveAffinity(ctx, keyID, "tier-conv", modelID)
+	if e != nil || resolved.Exact == nil || resolved.Exact.UpstreamID != upstreamB ||
+		resolved.Exact.LastInputTokens == nil || *resolved.Exact.LastInputTokens != 60_000 {
+		t.Fatalf("resolve observed tokens: %+v %v", resolved, e)
+	}
+}

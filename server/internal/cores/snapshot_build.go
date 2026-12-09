@@ -15,6 +15,25 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// fillAffinitySnapshot publishes the manual epoch and global tier thresholds
+// only when the core declares conversation affinity.
+func fillAffinitySnapshot(ctx context.Context, tx pgx.Tx, c *configBody) error {
+	c.Features[FeatureConversationAffinity] = true
+	if e := tx.QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&c.AffinityManualEpoch); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return e
+	}
+	preferences, e := store.AffinityPreferencesInTx(ctx, tx)
+	if e != nil {
+		return e
+	}
+	raw, e := json.Marshal(preferences)
+	if e != nil {
+		return e
+	}
+	c.AffinityPreferences = raw
+	return nil
+}
+
 // Build serializes publication against other builders. PostgreSQL stores the
 // revision and fingerprint, never the decrypted snapshot.
 func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (Snapshot, error) {
@@ -105,8 +124,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	}
 	// 会话亲和是产品能力与核心声明的交集；关闭时核心完全跳过亲和路径。
 	if affinityEnabled && containsFeature(declared, FeatureConversationAffinity) {
-		c.Features[FeatureConversationAffinity] = true
-		if e := tx.QueryRow(ctx, `select coalesce((value #>> '{}')::bigint,0) from system_state where key='affinity_manual_epoch'`).Scan(&c.AffinityManualEpoch); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		if e = fillAffinitySnapshot(ctx, tx, &c); e != nil {
 			return Snapshot{}, e
 		}
 	}

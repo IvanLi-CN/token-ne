@@ -175,17 +175,29 @@ export const coreRoutes: Route[] = [
           before.default_request_compression_algorithm,
         default_request_compression_level:
           body.default_request_compression_level ?? before.default_request_compression_level,
+        affinity_last_resort_max_context_tokens:
+          body.affinity_last_resort_max_context_tokens ??
+          before.affinity_last_resort_max_context_tokens,
+        affinity_standard_max_context_tokens:
+          body.affinity_standard_max_context_tokens ?? before.affinity_standard_max_context_tokens,
       };
       const compressionChanged =
         state.dataPlane.default_request_compression_algorithm !==
           before.default_request_compression_algorithm ||
         state.dataPlane.default_request_compression_level !==
           before.default_request_compression_level;
+      const affinityChanged =
+        state.dataPlane.affinity_last_resort_max_context_tokens !==
+          before.affinity_last_resort_max_context_tokens ||
+        state.dataPlane.affinity_standard_max_context_tokens !==
+          before.affinity_standard_max_context_tokens;
       return {
         response: json(state.dataPlane),
-        label: compressionChanged
-          ? `请求压缩默认值 ${state.dataPlane.default_request_compression_algorithm} + ${state.dataPlane.default_request_compression_level}`
-          : `流式 usage 注入 ${state.dataPlane.stream_usage_injection ? "开启" : "关闭"}`,
+        label: affinityChanged
+          ? "亲和档位偏好已更新"
+          : compressionChanged
+            ? `请求压缩默认值 ${state.dataPlane.default_request_compression_algorithm} + ${state.dataPlane.default_request_compression_level}`
+            : `流式 usage 注入 ${state.dataPlane.stream_usage_injection ? "开启" : "关闭"}`,
       };
     },
   },
