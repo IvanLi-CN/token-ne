@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router";
 import { PageTitle } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
+import { useFeature } from "../features/feature-switch";
 import { LiveProvider } from "./context";
 import type { LiveTopicSpec } from "./contract";
 import { type ActivityMetric, type HeatmapMetric, HOUR } from "./derive";
@@ -25,6 +26,7 @@ import {
   EgressSection,
   type ErrorScope,
   ErrorsSection,
+  RejectionsSection,
   RoutingSection,
 } from "./panels-signals";
 
@@ -236,6 +238,7 @@ function LiveBody({
   routingWindow: RoutingWindow;
   onRoutingWindow: (next: RoutingWindow) => void;
 }) {
+  const routeTraceEnabled = useFeature("routing.route_trace")?.value !== false;
   return (
     <div className="live-page">
       <div className="live-view-tabs" role="tablist" aria-label="实时视图">
@@ -314,6 +317,7 @@ function LiveBody({
           <>
             <FreshnessSection />
             <RoutingSection window={routingWindow} onWindow={onRoutingWindow} />
+            <RejectionsSection window={routingWindow} enabled={routeTraceEnabled} />
             <EgressSection />
             <CoresSection />
           </>

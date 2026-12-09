@@ -1,0 +1,105 @@
+{
+  "protocol_version": 1,
+  "message_id": "0193f0c2-7b1a-7c3e-9f00-000000000006",
+  "sent_at": "2026-11-21T10:00:00Z",
+  "type": "usage_batch",
+  "payload": {
+    "batch_id": "0193f0c2-7b1a-7c3e-9f00-000000000007",
+    "core_instance_id": "0193f0c2-7b1a-7c3e-9f00-000000000002",
+    "events": [
+      {
+        "event_id": "0193f0c2-7b1a-7c3e-9f00-000000000001",
+        "request_id": "req_0193f0c2-7b1a-7c3e-9f00-000000000005",
+        "occurred_at": "2026-11-21T09:59:59Z",
+        "core_version": "0.2.0",
+        "core_instance": "0193f0c2-7b1a-7c3e-9f00-000000000002",
+        "downstream_key_id": "0193f0c2-7b1a-7c3e-9f00-000000000003",
+        "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+        "endpoint": "/v1/chat/completions",
+        "requested_model": "gpt-5",
+        "resolved_model": "gpt-5.1",
+        "upstream_model": "gpt-5-2026-xx",
+        "stream": true,
+        "http_status": 200,
+        "status_rewritten_from": null,
+        "rewritten_code": null,
+        "reasoning_effort": null,
+        "outcome": "success",
+        "error_class": null,
+        "error_code": null,
+        "error_message": null,
+        "attempt_count": 1,
+        "request_bytes": 2048,
+        "response_bytes": 4096,
+        "request_bytes_downstream": 2048,
+        "request_bytes_decoded": 2048,
+        "request_bytes_upstream": 2048,
+        "request_content_encoding_downstream": "identity",
+        "request_content_encoding_upstream": "identity",
+        "request_compression_algorithm": "identity",
+        "request_compression_mode": "identity",
+        "request_compression_level": null,
+        "request_body_rewritten": false,
+        "response_bytes_upstream": 4096,
+        "response_bytes_decoded": 4096,
+        "response_bytes_downstream": 4096,
+        "response_content_encoding_upstream": "identity",
+        "response_content_encoding_downstream": "identity",
+        "response_compression_mode": "identity",
+        "text_input_tokens": 400,
+        "text_output_tokens": 230,
+        "image_input_tokens": null,
+        "cached_image_input_tokens": null,
+        "image_output_tokens": null,
+        "input_tokens": 1200,
+        "cached_input_tokens": 800,
+        "output_tokens": 350,
+        "reasoning_tokens": 120,
+        "total_tokens": 1550,
+        "ttft_ms": 420,
+        "attempt_ttfb_ms": 380,
+        "attempt_duration_ms": 5000,
+        "upstream_ttfb_ms": 380,
+        "duration_ms": 5300,
+        "upstream_duration_ms": 5000,
+        "attempts": [
+          {
+            "attempt_index": 1,
+            "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+            "upstream_model": "gpt-5-2026-xx",
+            "egress_mode": "direct",
+            "egress_proxy_id": null,
+            "started_at": "2026-11-21T09:59:59Z",
+            "ttfb_ms": 380,
+            "duration_ms": 5000,
+            "http_status": 200,
+            "retry": false,
+            "terminal": true
+          }
+        ],
+        "route_trace": {
+          "requested_model": "gpt-5",
+          "resolved_model": "gpt-5.1",
+          "resolution": {
+            "scope": "global",
+            "position": 3,
+            "match": "glob"
+          },
+          "affinity": null,
+          "candidates": [
+            {
+              "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+              "upstream_model": "gpt-5-2026-xx",
+              "tier": "primary",
+              "order": 1,
+              "state": "available",
+              "selected": true
+            }
+          ],
+          "excluded": [],
+          "truncated": false
+        }
+      }
+    ]
+  }
+}

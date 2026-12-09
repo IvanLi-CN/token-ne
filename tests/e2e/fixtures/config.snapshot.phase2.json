@@ -220,6 +220,8 @@
     "batch_max_events": 500,
     "endpoint": "http://127.0.0.1:18090/internal/v1/usage/batch",
     "queue_max_events": 10000,
+    "rejection_budget_per_minute": 60,
+    "rejection_burst": 120,
     "spool": {
       "dir": "/var/lib/token-ne/state/spool",
       "fsync_interval_ms": 1000,

@@ -1,8 +1,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 use token_ne_core::proxy::commit::{ForwardingFacts, Outcome};
+use token_ne_core::proxy::usage::AttemptFact;
+use token_ne_core::proxy::usage::Rejection;
 use token_ne_core::proxy::usage::UsageEvent;
 use token_ne_core::proxy::usage::assemble;
+use token_ne_core::proxy::usage::{RouteCandidate, RouteSnapshot};
 use token_ne_core::spool::Spool;
 use token_ne_core::state::{CoreState, StateOptions};
 use token_ne_core::usage_client;
@@ -74,6 +77,8 @@ fn facts() -> ForwardingFacts {
         affinity_upstream_id: None,
         stream: true,
         attempts: 1,
+        attempt_log: Vec::new(),
+        route_trace: None,
         status: Some(200),
         status_rewritten_from: None,
         rewritten_code: None,
@@ -109,6 +114,220 @@ fn facts() -> ForwardingFacts {
         upstream_error_type: None,
         upstream_error_message: None,
     }
+}
+
+#[test]
+fn assemble_marks_only_the_last_attempt_terminal() {
+    let mut f = facts();
+    f.attempts = 2;
+    f.attempt_log = vec![
+        AttemptFact {
+            attempt_index: 1,
+            upstream_id: "up-1".into(),
+            upstream_model: "m".into(),
+            egress_mode: "direct".into(),
+            egress_proxy_id: None,
+            started_at: "2026-01-01T00:00:00Z".into(),
+            ttfb_ms: Some(10),
+            duration_ms: Some(20),
+            http_status: Some(429),
+            error_class: Some("upstream_rate_limited".into()),
+            error_code: Some("rate_limited".into()),
+            retry: true,
+            terminal: false,
+        },
+        AttemptFact {
+            attempt_index: 2,
+            upstream_id: "up-2".into(),
+            upstream_model: "m".into(),
+            egress_mode: "proxy".into(),
+            egress_proxy_id: Some("proxy-1".into()),
+            started_at: "2026-01-01T00:00:01Z".into(),
+            ttfb_ms: Some(12),
+            duration_ms: Some(34),
+            http_status: Some(200),
+            error_class: None,
+            error_code: None,
+            retry: false,
+            terminal: false,
+        },
+    ];
+    let event = assemble(&f, "instance");
+    assert_eq!(event.attempt_count, 2);
+    assert_eq!(event.attempts.len(), 2);
+    assert!(!event.attempts[0].terminal);
+    assert!(event.attempts[0].retry);
+    assert!(event.attempts[1].terminal);
+    assert_eq!(event.attempts[1].upstream_id, "up-2");
+}
+
+#[test]
+fn assemble_clears_retry_on_the_terminal_attempt() {
+    let mut f = facts();
+    f.attempts = 1;
+    f.attempt_log = vec![AttemptFact {
+        attempt_index: 1,
+        upstream_id: "up-1".into(),
+        upstream_model: "m".into(),
+        egress_mode: "direct".into(),
+        egress_proxy_id: None,
+        started_at: "2026-01-01T00:00:00Z".into(),
+        ttfb_ms: None,
+        duration_ms: Some(20),
+        http_status: Some(503),
+        error_class: Some("upstream_http_error".into()),
+        error_code: Some("unavailable".into()),
+        retry: true,
+        terminal: false,
+    }];
+    let event = assemble(&f, "instance");
+    assert!(event.attempts[0].terminal);
+    assert!(!event.attempts[0].retry);
+}
+
+#[test]
+fn assemble_preserves_route_snapshot() {
+    let mut f = facts();
+    f.route_trace = Some(RouteSnapshot {
+        requested_model: "requested".into(),
+        resolved_model: "resolved".into(),
+        resolution: Some(serde_json::json!({
+            "scope": "global",
+            "position": 3,
+            "match": "glob",
+            "decision": {
+                "code": "affinity_exact_binding",
+                "selected_candidate_order": 1,
+                "selected_upstream_id": "up",
+                "selected_upstream_model": "m",
+                "tier": "primary",
+                "binding_source": "automatic",
+                "binding_generation": 7,
+                "recent_success": true
+            }
+        })),
+        affinity: Some(serde_json::json!({
+            "source": "exact",
+            "epoch": 4,
+            "generation": 7,
+            "target_upstream_id": "up",
+            "binding_source": "automatic",
+            "recent_upstreams": ["up"],
+            "hard": false,
+            "blocked": false
+        })),
+        candidates: vec![RouteCandidate {
+            upstream_id: "up".into(),
+            upstream_model: "m".into(),
+            tier: "primary".into(),
+            order: 1,
+            state: "available".into(),
+            selected: true,
+            reason: None,
+            reason_code: "affinity_exact_binding".into(),
+        }],
+        excluded: Vec::new(),
+        truncated: false,
+    });
+    let event = assemble(&f, "instance");
+    let trace = event.route_trace.as_ref().expect("route trace");
+    assert_eq!(trace.resolved_model, "resolved");
+    assert!(trace.resolution.is_some());
+    assert!(trace.affinity.is_some());
+    assert!(trace.candidates[0].selected);
+    assert_eq!(trace.candidates[0].order, 1);
+    assert_eq!(trace.candidates[0].reason_code, "affinity_exact_binding");
+    assert_eq!(
+        trace.resolution.as_ref().unwrap()["decision"]["code"],
+        "affinity_exact_binding"
+    );
+    let value = serde_json::to_value(&event).unwrap();
+    assert!(value.get("route_trace").is_some());
+    assert_eq!(value["route_trace"]["excluded"], serde_json::json!([]));
+}
+
+#[test]
+fn assemble_fits_attempts_and_route_trace_in_one_budget() {
+    let mut f = facts();
+    f.attempts = 10;
+    f.attempt_log = (1..=10)
+        .map(|index| AttemptFact {
+            attempt_index: index,
+            upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+            upstream_model: "m".repeat(128),
+            egress_mode: "direct".into(),
+            egress_proxy_id: None,
+            started_at: "2026-01-01T00:00:00Z".into(),
+            ttfb_ms: Some(1),
+            duration_ms: Some(2),
+            http_status: Some(503),
+            error_class: Some("upstream_http_error".into()),
+            error_code: Some("e".repeat(128)),
+            retry: index < 10,
+            terminal: index == 10,
+        })
+        .collect();
+    f.route_trace = Some(RouteSnapshot {
+        requested_model: "r".repeat(256),
+        resolved_model: "r".repeat(256),
+        resolution: None,
+        affinity: None,
+        candidates: (1..=8)
+            .map(|index| RouteCandidate {
+                upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+                upstream_model: "m".repeat(128),
+                tier: "primary".into(),
+                order: index,
+                state: "available".into(),
+                selected: index == 1,
+                reason: None,
+                reason_code: "stable_order".into(),
+            })
+            .collect(),
+        excluded: (1..=8)
+            .map(|index| token_ne_core::proxy::usage::RouteExcluded {
+                upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+                upstream_model: "m".repeat(128),
+                reason: "upstream_disabled".into(),
+            })
+            .collect(),
+        truncated: false,
+    });
+    let event = assemble(&f, "instance");
+    let size = serde_json::to_vec(&serde_json::json!({
+        "attempts": event.attempts,
+        "route_trace": event.route_trace,
+    }))
+    .unwrap()
+    .len();
+    assert!(size <= 8192, "trace size was {size}");
+    assert!(event.route_trace.unwrap().truncated);
+}
+
+#[test]
+fn rejection_queue_is_bounded_and_acknowledged() {
+    let state = CoreState::new(
+        "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
+        StateOptions::default(),
+    );
+    for i in 0..105 {
+        state.record_rejection(Rejection {
+            occurred_at: "2026-12-09T00:00:00Z".into(),
+            request_id: format!("req-{i}"),
+            downstream_key_id: None,
+            requested_model: Some("m".into()),
+            endpoint: Some("/v1/chat/completions".into()),
+            reason: "no_upstream_available".into(),
+            detail: None,
+            http_status: 503,
+            count: 1,
+            sampled: false,
+        });
+    }
+    assert_eq!(state.pending_rejections().len(), 100);
+    let sent = state.pending_rejections();
+    state.acknowledge_rejections(&sent[..40]);
+    assert_eq!(state.pending_rejections().len(), 60);
 }
 
 #[test]
@@ -226,7 +445,7 @@ fn assemble_bounds_and_emits_upstream_error_detail() {
 #[tokio::test]
 async fn mock_control_plane_202_ack_503_retry_and_422_isolation() {
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     };
     use token_ne_core::{spool::Spool, usage_client::UsageClient};
@@ -297,6 +516,7 @@ async fn mock_control_plane_202_ack_503_retry_and_422_isolation() {
         "token".into(),
         "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
         spool.clone(),
+        Arc::new(Mutex::new(Vec::new())),
     )
     .unwrap();
     assert!(!client.send_pending().await.unwrap());
@@ -309,6 +529,7 @@ async fn mock_control_plane_202_ack_503_retry_and_422_isolation() {
         "token".into(),
         "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
         spool.clone(),
+        Arc::new(Mutex::new(Vec::new())),
     )
     .unwrap();
     assert!(client.send_pending().await.unwrap());
@@ -401,4 +622,23 @@ fn assemble_records_reasoning_effort() {
 fn assemble_omits_reasoning_effort_when_absent() {
     let event = assemble(&facts(), "instance");
     assert_eq!(event.reasoning_effort, None);
+}
+
+#[test]
+fn assemble_bounds_route_trace_models() {
+    let mut f = facts();
+    f.route_trace = Some(RouteSnapshot {
+        requested_model: "r".repeat(300),
+        resolved_model: "s".repeat(300),
+        resolution: None,
+        affinity: None,
+        candidates: Vec::new(),
+        excluded: Vec::new(),
+        truncated: false,
+    });
+    let event = assemble(&f, "instance");
+    let trace = event.route_trace.expect("route trace");
+    assert_eq!(trace.requested_model.chars().count(), 256);
+    assert_eq!(trace.resolved_model.chars().count(), 256);
+    assert!(trace.truncated);
 }

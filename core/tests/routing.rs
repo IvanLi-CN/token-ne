@@ -243,15 +243,17 @@ fn resolve_follows_scope_then_position_then_model_id() {
     let global = routing::resolve(&config, "gpt-5").unwrap();
     assert_eq!(global.model.model_id, "gpt-5");
     assert_eq!(global.upstream_id, None);
+    assert_eq!(global.rule.scope, "model_id");
+    assert_eq!(global.rule.position, None);
+    assert_eq!(global.rule.match_type, "model_id");
 
     // 更宽但更靠前的 Glob 先命中，后面的精确规则不再参与。
-    assert_eq!(
-        routing::resolve(&config, "chat-fast")
-            .unwrap()
-            .model
-            .model_id,
-        "gpt-5"
-    );
+    let chat = routing::resolve(&config, "chat-fast").unwrap();
+    assert_eq!(chat.model.model_id, "gpt-5");
+    assert_eq!(chat.rule.scope, "global");
+    assert_eq!(chat.rule.position, Some(10));
+    assert_eq!(chat.rule.match_type, "glob");
+    assert!(chat.rule.id.is_some());
     assert_eq!(
         routing::resolve(&config, "chat-4x").unwrap().model.model_id,
         "gpt-5"
@@ -275,6 +277,9 @@ fn resolve_follows_scope_then_position_then_model_id() {
     let scoped = routing::resolve(&config, "restricted").unwrap();
     assert_eq!(scoped.model.model_id, "gpt-4o-mini");
     assert_eq!(scoped.upstream_id, Some(UPSTREAM));
+    assert_eq!(scoped.rule.scope, "upstream");
+    assert_eq!(scoped.rule.position, Some(5));
+    assert_eq!(scoped.rule.match_type, "exact");
 }
 
 #[test]
@@ -417,6 +422,7 @@ async fn alias_requests_check_resolved_model_permissions_and_report_usage() {
         .unwrap()
         .push(capability);
     f["model_routes"] = json!([route("chat-fast", "exact", "gpt-4o-mini", 10, true)]);
+    f["features"]["route_trace"] = true.into();
     // Key 只允许目标全局 Model，不包含别名。
     f["downstream_keys"][0]["allowed_models"] = json!(["gpt-4o-mini"]);
     let state = state(&f);
@@ -458,6 +464,12 @@ async fn alias_requests_check_resolved_model_permissions_and_report_usage() {
         assert_eq!(event.upstream_model.as_deref(), Some("gpt-4o-mini-2026"));
         assert_eq!(event.upstream_id.as_deref(), Some(UPSTREAM));
         assert_eq!(event.outcome, "success");
+        let trace = event.route_trace.as_ref().expect("route trace");
+        assert_eq!(
+            trace.resolution.as_ref().unwrap()["decision"]["code"],
+            "stable_order"
+        );
+        assert_eq!(trace.candidates[0].reason_code, "stable_order");
         assert!(
             serde_json::to_string(event)
                 .unwrap()
@@ -583,7 +595,8 @@ fn telemetry_declares_phase_two_features() {
             "conversation_affinity",
             "http_compression",
             "protocol_conversion",
-            "image_attempt_budget"
+            "image_attempt_budget",
+            "route_trace"
         ]
     );
 }

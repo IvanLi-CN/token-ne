@@ -55,6 +55,8 @@
 | `STREAM_USAGE_INJECTION` | 数据面开关的默认值，默认 `true`；Cores 页保存的选择写入 `system_state` 并优先于此变量 |
 | `IMAGE_GENERATION_ENABLED` | `images.generate` 的首次迁移种子，默认 `false`；仅在功能无数据库记录时写入一次，之后只告警并忽略。功能状态由系统 → 功能管理。 |
 | `IMAGE_MAX_REQUEST_BODY_BYTES`、`IMAGE_FIRST_BYTE_TIMEOUT_MS`、`IMAGE_IDLE_TIMEOUT_MS`、`IMAGE_NONSTREAM_INSPECT_BYTES`、`IMAGE_SSE_EVENT_BYTES` | 生图限额，默认 `134217728`、`300000`、`300000`、`67108864`、`67108864`；控制面加载时校验范围并写入快照 |
+| `REJECTION_BUDGET_PER_MINUTE`、`REJECTION_BURST` | 路由轨迹拒绝预算，默认 `60`、`120`；控制面加载时校验范围并写入快照，由 core 执行 |
+| `USAGE_RETENTION_DAYS`、`ROUTE_REJECTION_RETENTION_DAYS` | 用量与拒绝事实保留天数，默认 `30`、`7`；同时用于内置保留期任务和 `api retention prune` |
 | `CORE_AUTO_PRUNE` | 可选，默认 `true`；`false` 关闭淘汰实例的自动销毁。开关不是门禁公式的一部分：门禁是「部署 `completed`、权重 0、已排水并停止、排水后的 `status` 观测为 spool 清零、且自实例停止与 `completed` 中较晚者起经过宽限期」 |
 | `CORE_AUTO_PRUNE_GRACE_SECONDS` | 可选，默认 `300`；销毁前的宽限期。回滚窗口从淘汰部署 `completed` 起算，到实例容器与状态目录实际删除为止 |
 | `CORE_AUTO_PRUNE_MAX_AGE_SECONDS` | 可选，默认 `86400`；自实例停止起算。超时仍未清零时标记 `cleanup_blocked` 并告警，保留容器与状态目录，停止自动重启与自动重试；事后清零则清除标记并重新进入删除候选 |

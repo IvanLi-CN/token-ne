@@ -45,6 +45,7 @@ type Store interface {
 	RenewScheduledTaskLease(context.Context, string, time.Duration, time.Time) error
 	PruneUsage(context.Context, time.Time, int) (int64, error)
 	PruneAudit(context.Context, time.Time, int) (int64, error)
+	PruneRouteRejections(context.Context, time.Time, int) (int64, error)
 	BusinessTimezone(context.Context) (string, bool, error)
 }
 
@@ -122,7 +123,7 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	}
 
 	now := time.Now().UTC()
-	var usageEvents, auditEvents int64
+	var usageEvents, auditEvents, rejections int64
 	batches := 0
 	var firstErr error
 	for batches < MaxBatches {
@@ -148,8 +149,14 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 			break
 		}
 		auditEvents += auditCount
+		rejectionCount, err := s.Store.PruneRouteRejections(ctx, now, Batch)
+		if err != nil {
+			firstErr = fmt.Errorf("prune route rejections: %w", err)
+			break
+		}
+		rejections += rejectionCount
 		batches++
-		if usage == 0 && auditCount == 0 {
+		if usage == 0 && auditCount == 0 && rejectionCount == 0 {
 			break
 		}
 	}
@@ -157,9 +164,10 @@ func (s *Service) runOnce(ctx context.Context, trigger string, audit store.Audit
 	success := firstErr == nil
 	next := nextRun(task, trigger, success, time.Now(), s.zone(ctx))
 	summary := map[string]any{
-		"usage_events": usageEvents,
-		"audit_events": auditEvents,
-		"batches":      batches,
+		"usage_events":     usageEvents,
+		"audit_events":     auditEvents,
+		"route_rejections": rejections,
+		"batches":          batches,
 	}
 	var lastError *string
 	if firstErr != nil {

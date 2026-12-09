@@ -270,6 +270,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
     );
     assert!(!selection.hard);
     assert_eq!(selection.source, Source::Fresh);
+    assert_eq!(selection.reason_code, "affinity_hash");
     let expected = rank_key("downstream", "prompt", "model", &upstreams[0].id)
         .cmp(&rank_key("downstream", "prompt", "model", &upstreams[1].id))
         .then_with(|| upstreams[0].id.cmp(&upstreams[1].id));
@@ -293,6 +294,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
     let selection = rank(&mut candidates, &manual, "downstream", "prompt", "model");
     assert!(selection.hard);
     assert_eq!(selection.source, Source::Manual);
+    assert_eq!(selection.reason_code, "affinity_manual_fallback");
     assert_eq!(candidates[0].upstream.id, upstreams[1].id);
 
     let exact = Resolution {
@@ -309,6 +311,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
     let selection = rank(&mut candidates, &exact, "downstream", "prompt", "model");
     assert_eq!(selection.exact_generation, Some(7));
     assert!(!selection.hard);
+    assert_eq!(selection.reason_code, "affinity_exact_binding");
     assert_eq!(candidates[0].upstream.id, upstreams[0].id);
 
     let manual_seed = Resolution {
@@ -333,6 +336,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
     assert_eq!(selection.source, Source::Manual);
     assert!(selection.hard);
     assert!(!selection.blocked);
+    assert_eq!(selection.reason_code, "affinity_manual_binding");
     assert_eq!(selection.exact_generation, Some(3));
     assert_eq!(candidates[0].upstream.id, upstreams[1].id);
 
@@ -354,6 +358,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
     );
     assert!(selection.blocked);
     assert_eq!(selection.source, Source::Manual);
+    assert_eq!(selection.reason_code, "affinity_blocked");
 
     let fault = Resolution {
         epoch: 4,
@@ -369,6 +374,7 @@ fn fresh_rank_is_deterministic_and_manual_is_hard() {
     let mut candidates = upstreams.iter().map(candidate).collect::<Vec<_>>();
     let selection = rank(&mut candidates, &fault, "downstream", "prompt", "model");
     assert_eq!(selection.source, Source::FaultFailover);
+    assert_eq!(selection.reason_code, "affinity_fault_failover");
     assert_eq!(selection.exact_generation, Some(9));
     assert!(!selection.hard);
     assert_eq!(selection.target_upstream_id, None);
@@ -406,6 +412,7 @@ fn tier_order_precedes_the_hash_and_last_resort_is_last() {
         "model",
     );
     assert_eq!(selection.source, Source::Fresh);
+    assert_eq!(selection.reason_code, "affinity_tier");
     assert_eq!(candidates[0].upstream.id, primary.id);
     assert_eq!(candidates[1].upstream.id, standard.id);
     assert_eq!(candidates[2].upstream.id, last.id);
@@ -436,6 +443,7 @@ fn recent_upstream_wins_within_the_higher_tier() {
         "model",
     );
     assert_eq!(selection.source, Source::Fresh);
+    assert_eq!(selection.reason_code, "affinity_recent_success");
     assert_eq!(candidates[0].upstream.id, second.id);
 }
 
@@ -588,6 +596,7 @@ fn standard_binding_promotes_primary_within_threshold() {
         Some(&prefs),
     );
     assert_eq!(selection.source, Source::TierPreference);
+    assert_eq!(selection.reason_code, "affinity_tier_preference");
     assert_eq!(selection.target_upstream_id, None);
     assert_eq!(candidates[0].upstream.id, primary.id);
     assert_eq!(candidates[1].upstream.id, standard.id);
@@ -732,7 +741,33 @@ fn manual_last_resort_binding_stays_hard() {
     );
     assert!(selection.hard);
     assert_eq!(selection.source, Source::Manual);
+    assert_eq!(selection.reason_code, "affinity_manual_binding");
     assert_eq!(candidates[0].upstream.id, last.id);
+}
+
+#[test]
+fn fresh_last_resort_exclusion_has_a_structured_code() {
+    use crate::config::UpstreamTier;
+    let primary = upstream_tier(
+        "00000000-0000-0000-0000-000000000001",
+        UpstreamTier::Primary,
+    );
+    let last = upstream_tier(
+        "00000000-0000-0000-0000-000000000002",
+        UpstreamTier::LastResort,
+    );
+    let upstreams = [&primary, &last];
+    let mut candidates = upstreams.iter().map(|u| candidate(u)).collect::<Vec<_>>();
+    let selection = rank(
+        &mut candidates,
+        &Resolution::default(),
+        "downstream",
+        "prompt",
+        "model",
+    );
+    assert_eq!(selection.source, Source::Fresh);
+    assert_eq!(selection.reason_code, "affinity_last_resort_excluded");
+    assert_eq!(candidates[0].upstream.id, primary.id);
 }
 
 #[test]

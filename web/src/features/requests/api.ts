@@ -96,7 +96,87 @@ export type CostParts = {
   image_output: CostPart;
 };
 
+/** One upstream send recorded by the route trace. */
+export type AttemptFact = {
+  attempt_index: number;
+  upstream_id: string;
+  upstream_name?: string | null;
+  upstream_model?: string | null;
+  egress_mode?: "direct" | "proxy" | null;
+  egress_proxy_id?: string | null;
+  http_status?: number | null;
+  error_class?: string | null;
+  error_code?: string | null;
+  retry: boolean;
+  terminal: boolean;
+  ttfb_ms?: number | null;
+  duration_ms?: number | null;
+  started_at: string;
+};
+
+export type RouteCandidate = {
+  upstream_id: string;
+  upstream_model: string;
+  tier?: string;
+  order?: number;
+  state: "available" | "disabled" | "proxy_unavailable" | "protocol_demoted" | string;
+  selected: boolean;
+  reason?: string | null;
+  reason_code?: string;
+};
+
+export type RouteDecisionReason = {
+  code: string;
+  selected_candidate_order: number;
+  selected_upstream_id: string;
+  selected_upstream_model?: string;
+  tier?: string;
+  binding_source?: string | null;
+  binding_generation?: number | null;
+  recent_success?: boolean;
+};
+
+export type RouteResolution = {
+  requested_model?: string | null;
+  resolved_model?: string | null;
+  rule_id?: string | null;
+  scope: "upstream" | "global" | "model_id";
+  position?: number | null;
+  match: "exact" | "glob" | "model_id";
+  decision?: RouteDecisionReason | null;
+};
+
+export type RouteAffinity = {
+  source: string;
+  epoch?: number | null;
+  generation?: number | null;
+  target_upstream_id?: string | null;
+  binding_source?: string | null;
+  recent_upstreams?: string[];
+  hard?: boolean;
+  blocked?: boolean;
+};
+
+export type RouteExcluded = {
+  upstream_id: string;
+  upstream_model: string;
+  reason: string;
+};
+
+export type RouteSnapshot = {
+  requested_model: string;
+  resolved_model: string;
+  resolution?: RouteResolution | null;
+  affinity?: RouteAffinity | null;
+  candidates: RouteCandidate[];
+  excluded?: RouteExcluded[] | null;
+  truncated?: boolean;
+};
+
 export type RequestDetail = RequestSummary & {
+  attempts?: AttemptFact[];
+  route_trace?: RouteSnapshot | null;
+  trace_source?: "recorded" | "recomputed" | "missing" | "closed";
   error_message?: string | null;
   upstream_error_code?: string | null;
   upstream_error_type?: string | null;

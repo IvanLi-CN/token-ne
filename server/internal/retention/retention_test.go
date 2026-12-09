@@ -111,6 +111,10 @@ func (f *fakeStore) PruneAudit(context.Context, time.Time, int) (int64, error) {
 	return value, nil
 }
 
+func (f *fakeStore) PruneRouteRejections(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
 func (f *fakeStore) BusinessTimezone(context.Context) (string, bool, error) {
 	return "", false, nil
 }

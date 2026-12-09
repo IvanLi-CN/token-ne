@@ -682,6 +682,46 @@ _Avoid_: Price version history, price cache, editable history
 单次请求或 **Imported usage bucket** 的用量、延迟、错误与传输事实的只读视图；导入用量桶按聚合口径展示并明确标注，不展示请求或响应正文。
 _Avoid_: Request page, trace view
 
+**Request** (请求):
+一次下游调用，对应一条终态用量记录。
+_Avoid_: Call, invocation, API request
+
+**Attempt** (尝试):
+一个 **Request** 内对某个 **Candidate** 发起的一次上游 HTTP 发送；一个请求可以有多次尝试，只有 **Terminal attempt** 进入用量与计费。
+_Avoid_: Try, retry, request
+
+**Terminal attempt** (终态尝试):
+产生下游响应的那次 **Attempt**；控制面的终态用量记录只描述它。
+_Avoid_: Final try, last attempt
+
+**Route trace** (路由轨迹):
+一个 **Request** 的解析、候选、排序、**Attempt** 序列与终态的只读因果视图；每个字段必须标明是记录值、重算值还是未记录。
+_Avoid_: Routing graph, decision tree, trace log
+
+**Rejected request** (拒绝请求):
+在任何 **Attempt** 之前被拒绝的下游调用；通常没有终态用量记录，不参与用量、费用与请求 KPI。空候选池是例外：它保留既有 `local_error` 终态记录，同时产生一条拒绝事实用于可见性。
+_Avoid_: Failed request, blocked request
+
+**Touched upstream** (经过上游):
+至少收到一个 **Request** 的一次 **Attempt** 的上游；与 **Terminal attempt** 的上游区分。
+_Avoid_: Attempted upstream, candidate upstream
+
+**Trace provenance** (轨迹来源):
+**Route trace** 字段的来源：记录值、按当前配置重算、或未记录；三者不得在展示上混淆。功能关闭时轨迹读面显示“已关闭”；这是功能状态，不是字段来源。
+_Avoid_: Data quality, confidence
+
+**Decision reason code** (决策理由代码):
+路由轨迹中记录首个候选选择依据的封闭代码（如 `affinity_exact_binding`）；必须与规则、亲和、最近成功与档位字段一起展示，不得用自然语言段落替代。
+_Avoid_: Explanation, rationale text
+
+**Candidate reason code** (候选理由代码):
+未被选中的候选相对首个候选的结构化比较代码（如 `no_affinity_binding`、`lower_tier`）；首个候选携带 **Decision reason code**。
+_Avoid_: Alternative note, comparison prose
+
+**Retry reason code** (重试理由代码):
+由失败尝试的 `http_status` 与 `error_class` 推导的封闭代码；必须与这些字段及下一候选顺序一起展示。
+_Avoid_: Retry explanation, retry narrative
+
 **Request log** (请求记录):
 按时间区间检索历史用量记录的控制面页面；每行是一条可打开的 **Request detail**，记录既包含网关事件，也包含 **Imported usage bucket**。
 _Avoid_: Usage list, request history page, request table

@@ -163,10 +163,10 @@
 ### REQ-LIVE-013
 
 - 路由视图 MUST 按解析后模型展示候选上游、实际选中上游、尝试序号、重试原因、状态码改写与出站方式。
-- MUST 提供 15m/1h/6h/24h 窗口与最多 100 条决策记录；MUST 显示候选可用、禁入、关闭与代理不可用状态。
-- 路由视图 MUST NOT 引入账号池、权重或健康评分语义；当前实现先按兜底分组，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 与稳定 ID 展示候选。历史决策的候选顺序是当前重算，MUST NOT 被宣称成决策时快照。
+- MUST 提供 15m/1h/6h/24h 窗口与最多 100 条决策记录；记录快照中的候选状态只有可用与协议降级（`protocol_demoted`），被排除的绑定以 `excluded.reason` 在请求详情展示；重算候选仍可显示禁用与代理不可用。
+- 路由视图 MUST NOT 引入账号池、权重或健康评分语义；`routing.route_trace` 启用且决策带有记录快照时，候选、排除原因与尝试链 MUST 使用记录事实；`routing.route_trace` 关闭时，轨迹专用读面 MUST 显示已关闭状态，MUST NOT 读取已存轨迹事实；仅当功能启用且决策没有记录快照（旧事件、旧 core）时才 MAY 使用按当前配置重算的候选，重算候选 MUST 按上游 ID 与上游模型 ID 稳定升序展示，并 MUST 标注“重算”，MUST NOT 被宣称成决策时快照。契约见 [`../route-trace/SPEC.md`](../route-trace/SPEC.md)。
 - 点击决策 MUST 打开路由决策抽屉；抽屉 MUST 保留候选、尝试与重试上下文，并提供 `/requests?request=<request_id>` 入口。
-- Inputs: 活跃快照的尝试状态、终态事件的尝试字段、`downstream_key_id`、`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`、已持久化的 `prompt_cache_key`（与亲和键同一归一化值）、解析后模型、当前 fallback/精确桶（含 epoch，用于重算绑定优先与 Affinity rank）、上游与代理资格。
+- Inputs: 活跃快照的尝试状态、终态事件的尝试字段、`downstream_key_id`、`affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`、已持久化的 `prompt_cache_key`（与亲和键同一归一化值）、解析后模型、当前绑定、上游与代理资格。
 - Outputs: 模型/上游泳道时间线与决策记录列表。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
@@ -314,10 +314,11 @@
 
 - 上游详情 MUST 是可由 URL 直接打开的页面，路径 `/live/upstreams/:id`，并 MUST 支持“对话 / 模型 / 记录”三个 URL 可寻址的分区。
 - 对话与模型列表 MUST 只来自 5 分钟工作集亲和快照；对话列表 MUST 一行一个会话并在模型列展示该会话涉及模型；模型列表 MUST 一行一个模型；两者 MUST 使用虚拟列表，并各自独立游标分页（`section=conversations|models`，`limit` 20/50/100）。
-- 对话/模型行的聚合与指标 MUST 只统计实际落到该上游的调用（`usage_events.upstream_id = :id`），MUST NOT 统计该会话切换到其他上游的调用；绑定到该上游但本窗口没有实际调用的会话 MAY 出现，指标 MUST 显示 0 或“—”，MUST NOT 伪造用量。
+- 对话/模型行的聚合与指标 MUST 只统计实际落到该上游的调用（`usage_events.upstream_id = :id`），MUST NOT 统计该会话切换到其他上游的调用；绑定到该上游但本窗口没有实际调用的会话 MAY 出现，指标 MUST 显示 0 或“—”，MUST NOT 伪造用量。`touched_requests` 是只读请求计数，可包含在本上游尝试后转出的请求；它 MUST NOT 计入 `requests`、Token、费用或延迟聚合，MUST NOT 改变落地口径。
 - 每个对话/模型 MUST 展示 TTFT、上游 TTFB 与总耗时的最近 5 分钟与今日平均值/P95；今日 MUST 按部署业务时区切分，属于独立历史聚合，MUST NOT 进入 5 分钟亲和快照。
 - 指标布局 MUST 主次分明：总耗时为主，TTFT 次之，上游 TTFB 为辅；MUST NOT 用同权重的大数字堆叠。
 - 记录区 MUST 提供该上游的 scoped 历史 + 实时尾部记录，时间倒序，首屏 50 条，游标加载更早；MUST 复用实时记录的列表行与详情抽屉。
+- 当 `routing.route_trace` 启用时，上游详情 MUST 提供独立的“路由轨迹”区，支持“终态在此 / 经过此上游”两个 URL 可寻址口径；经过口径按请求去重并带 `attempts_here`/`attempts_total`/`relation`；记录区与实时尾部 MUST 保持终态口径；对话/模型聚合仍只统计实际落到该上游的调用。契约见 [`../route-trace/SPEC.md`](../route-trace/SPEC.md)。
 - 每个对话/模型的指标 MUST 经 `live.upstream-detail` 批量返回，MUST NOT 按行触发单独查询；该上游的记录查询 MUST 有 `(upstream_id, occurred_at DESC, event_id DESC)` 或等价索引支撑，MUST NOT 复用会话键索引作为替代。
 - Inputs: 5 分钟亲和快照、`live.upstream-detail` 批量指标、`usage_events` 聚合、上游记录查询、SSE 终态事件。
 - Outputs: 可深链的上游详情页与可对账的对话/模型/记录视图。
@@ -448,9 +449,9 @@
 
 ### VER-LIVE-013
 
-- Method: 构造多候选、重试、状态码改写与代理不可用的决策，断言泳道、候选状态、启发与上游聚合；点击决策断言抽屉保留候选上下文（含「候选上游」分区），且入口指向 `/requests?request=<request_id>`。
+- Method: 构造多候选、重试、状态码改写、代理不可用与 `protocol_demoted` 的决策；构造有记录快照与无记录快照的决策，断言 `trace_source` 与“重算”标注；构造重算候选，断言按上游 ID 与上游模型 ID 稳定升序；构造无快照且不重算的决策，断言 `trace_source=missing`、`candidates=[]` 与“未记录”展示；关闭 `routing.route_trace`，分别构造一条有已存快照和一条功能关闭期间产生的无快照决策，断言两者都显示已关闭、`trace_source=closed`、`candidates=[]` 且不读取已存事实；点击决策断言抽屉保留候选上下文（含「候选上游」分区），且入口指向 `/requests?request=<request_id>`。
 - covers: `REQ-LIVE-013`
-- Pass condition: 泳道与记录顺序符合 FR-6，状态与尝试正确，无账号池字段；决策抽屉与深链入口符合契约。
+- Pass condition: 泳道与记录顺序符合 FR-6；候选状态、`trace_source`、重算标注与稳定顺序正确；`missing` 状态显示空候选与“未记录”；功能关闭时无论是否有快照，`trace_source=closed`、显示已关闭且候选为空；无账号池字段；决策抽屉与深链入口符合契约。
 
 ### VER-LIVE-014
 
