@@ -4,13 +4,13 @@
 
 ## Current Status
 
-- Implementation: 未开始；需求契约与线协议契约已落
+- Implementation: 主链路已实现；逐尝试、决策快照（含排除原因与协议不匹配）、转发前拒绝采集与预算、请求/会话/上游轨迹与读面已落
 - Lifecycle: active
 - Catalog note: 逐尝试、决策快照与拒绝事实独立存储；终态记账不变；功能开关 `routing.route_trace` 默认启用
 
 ## Implementation Coverage
 
-- Requirement coverage: 以下为计划落点，尚未实现。
+- Requirement coverage: 已实现逐尝试事实（core 采集、事件摄入、`request_attempts`、请求详情 `attempts`）、决策快照（`route_trace`、`request_routes`、实时 routing 摘要）、请求/会话/上游轨迹读面与功能开关；以下为落点。
   - `REQ-TRACE-001`、`REQ-TRACE-002`、`REQ-TRACE-003`、`REQ-TRACE-004`：`core/src/proxy/{routing,retry,usage}.rs`、`core/src/server.rs`、`core/src/config`、`core/src/live.rs`；测试计划在 `core/tests/{routing,forwarding,usage}.rs`。
   - `REQ-TRACE-005`、`REQ-TRACE-006`、`REQ-TRACE-008`、`REQ-TRACE-012`：`web/src/features/live/route-trace.tsx`、`web/src/features/requests/detail-drawer.tsx`、`web/src/features/live/{conversation-detail,upstream-detail,panels-signals}.tsx`、`web/src/demo/mock/live.ts`；测试计划在对应 `*.test.tsx` 与 `web/e2e/`。
   - `REQ-TRACE-007`：`server/internal/store/{usage_query,live}.go`、`server/internal/live/{payloads_insights,payloads_upstream_detail,topics}.go`、`server/internal/httpapi/usage_routes.go`、`web/src/features/live/upstream-detail.tsx`。
@@ -26,9 +26,9 @@
 
 ## Remaining Gaps
 
-- core 逐尝试采集、决策快照、拒绝事实与能力声明。
-- 控制面摄入、三张新表、保留期、请求/上游 API 与实时 topic 增量。
-- Web 轨迹组件、四个展示面、功能开关与 demo fixture。
+- 全量 `go test ./...`、真实 PostgreSQL 迁移与保留期验证待补。
+- 实时 routing 对无记录快照的事件仍重算候选；有记录快照时已使用记录候选。
+- `bun run lint` 与 `bun run test:e2e` 全量套件的验证待补。
 - 容量与分区阈值需要在真实 PostgreSQL 上验证。
 
 ## Related Changes

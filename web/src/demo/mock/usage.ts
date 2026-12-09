@@ -1,6 +1,6 @@
 import type { UsageGroup, UsagePoint, UsageSource } from "../../features/overview/usage";
-import type { RequestDetail, RequestSummary } from "../../features/requests/api";
-import { transportOf } from "./fixture-kit";
+import type { AttemptFact, RequestDetail, RequestSummary } from "../../features/requests/api";
+import { iso, transportOf } from "./fixture-kit";
 import { REAL, realUsd } from "./real-sample";
 
 const intervalMs = { "5m": 300_000, "1h": 3_600_000, "1d": 86_400_000 } as const;
@@ -285,6 +285,29 @@ const DEMO_COST_TOTAL: number = Number(
     .toFixed(6),
 );
 
+function demoAttempts(row: RequestSummary & Partial<RequestDetail>): AttemptFact[] {
+  const count = Math.max(1, row.attempt_count ?? 1);
+  return Array.from({ length: count }, (_, index) => {
+    const last = index === count - 1;
+    return {
+      attempt_index: index + 1,
+      upstream_id: row.upstream_id ?? "",
+      upstream_name: row.upstream_name ?? null,
+      upstream_model: row.upstream_model ?? null,
+      egress_mode: row.egress_mode ?? null,
+      egress_proxy_id: row.egress_proxy_id ?? null,
+      http_status: last ? (row.http_status ?? null) : (row.status_rewritten_from ?? 503),
+      error_class: last ? (row.error_class ?? null) : "upstream_http_error",
+      error_code: last ? (row.error_code ?? null) : "upstream_http_error",
+      retry: !last,
+      terminal: last,
+      ttfb_ms: last ? (row.attempt_ttfb_ms ?? null) : 120 + index * 40,
+      duration_ms: last ? (row.attempt_duration_ms ?? null) : 400 + index * 80,
+      started_at: iso(new Date(row.occurred_at).getTime() + index * 1000),
+    };
+  });
+}
+
 export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
   return {
@@ -318,6 +341,28 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     status_rewritten_from: row.status_rewritten_from ?? null,
     rewritten_code: row.rewritten_code ?? null,
     reasoning_effort: row.reasoning_effort ?? null,
+    attempts: demoAttempts(row),
+    route_trace: {
+      requested_model: row.requested_model ?? "unknown",
+      resolved_model: row.resolved_model ?? "unknown",
+      candidates: [
+        {
+          upstream_id: row.upstream_id ?? "",
+          upstream_model: row.upstream_model ?? "",
+          state: "available",
+          selected: true,
+          reason: null,
+        },
+      ],
+      excluded: [
+        {
+          upstream_id: "demo-scene-upstream-2",
+          upstream_model: row.upstream_model ?? "atlas-1",
+          reason: "policy_denied",
+        },
+      ],
+      truncated: false,
+    },
     error_class: row.error_class ?? (succeeded ? null : "upstream_http_error"),
     error_code: row.error_code ?? (succeeded ? null : "upstream_http_error"),
     error_message: row.error_message ?? (succeeded ? null : "upstream returned an error status"),

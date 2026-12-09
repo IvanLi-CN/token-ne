@@ -21,23 +21,24 @@ import (
 )
 
 type fakeQueries struct {
-	mu            sync.Mutex
-	overview      store.UsageOverview
-	requests      []store.RequestSummary
-	instances     []store.LiveInstance
-	events        []store.LiveEvent
-	freshness     store.LiveFreshness
-	egress        []store.LiveEgressStat
-	trend         []store.LiveEgressBucket
-	proxies       []store.EgressProxy
-	upstreams     []store.Upstream
-	series        []store.LiveSeriesPoint
-	upstreamStats []store.LiveUpstreamStat
-	candidates    map[string][]store.LiveCandidate
-	affinity      map[store.AffinityKey]store.AffinitySnapshotKey
-	affinityErr   error
-	filter        store.RequestFilter
-	err           error
+	mu             sync.Mutex
+	overview       store.UsageOverview
+	requests       []store.RequestSummary
+	instances      []store.LiveInstance
+	events         []store.LiveEvent
+	freshness      store.LiveFreshness
+	egress         []store.LiveEgressStat
+	trend          []store.LiveEgressBucket
+	proxies        []store.EgressProxy
+	upstreams      []store.Upstream
+	series         []store.LiveSeriesPoint
+	upstreamStats  []store.LiveUpstreamStat
+	candidates     map[string][]store.LiveCandidate
+	recordedRoutes map[string]store.RecordedRoute
+	affinity       map[store.AffinityKey]store.AffinitySnapshotKey
+	affinityErr    error
+	filter         store.RequestFilter
+	err            error
 
 	conversationUsage []store.LiveUpstreamConversationUsage
 	modelUsage        []store.LiveUpstreamModelUsage
@@ -124,6 +125,9 @@ func (f *fakeQueries) LiveUpstreamStats(context.Context, time.Time) ([]store.Liv
 }
 func (f *fakeQueries) LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error) {
 	return f.candidates, f.err
+}
+func (f *fakeQueries) RecordedRoutes(context.Context, []string) (map[string]store.RecordedRoute, error) {
+	return f.recordedRoutes, f.err
 }
 func (f *fakeQueries) EgressProxies(context.Context) ([]store.EgressProxy, error) {
 	return append([]store.EgressProxy{}, f.proxies...), f.err
@@ -779,6 +783,40 @@ func TestRoutingPayloadIncludesCandidatesAndLanes(t *testing.T) {
 	}
 	if len(out.Lanes) != 1 || out.Lanes[0].Decisions != 2 || out.Lanes[0].Successes != 1 || out.Lanes[0].Failures != 1 {
 		t.Fatalf("lanes = %+v", out.Lanes)
+	}
+}
+
+func TestRoutingUsesRecordedSnapshot(t *testing.T) {
+	now := time.Now().UTC()
+	model := "gpt-5"
+	up := "0193f0c2-7b1a-7c3e-9f00-000000000011"
+	retry := "upstream_http_error"
+	f := &fakeQueries{
+		events: []store.LiveEvent{{RequestSummary: store.RequestSummary{RequestID: "req-r", OccurredAt: now, ResolvedModel: &model, UpstreamID: &up, AttemptCount: 2, Outcome: "upstream_error"}}},
+		recordedRoutes: map[string]store.RecordedRoute{"req-r": {
+			RequestID:       "req-r",
+			Candidates:      []store.RecordedCandidate{{UpstreamID: up, UpstreamModel: "up-a", State: "available", Selected: true}},
+			FirstRetryError: &retry,
+		}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, uerr := h.build(context.Background(), parseSpec("live.routing", json.RawMessage(`{"window":"1h","limit":100}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("routing unavailable: %+v", uerr)
+	}
+	var out RoutingPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Decisions) != 1 {
+		t.Fatalf("decisions = %+v", out.Decisions)
+	}
+	d := out.Decisions[0]
+	if d.TraceSource != "recorded" || d.CandidateCount != 1 || d.FirstRetryError == nil || *d.FirstRetryError != retry {
+		t.Fatalf("recorded summary = %+v", d)
+	}
+	if len(d.Candidates) != 1 || !d.Candidates[0].Selected {
+		t.Fatalf("recorded candidates = %+v", d.Candidates)
 	}
 }
 

@@ -14,6 +14,7 @@ import {
 import { queryKeys } from "../../lib/query-client";
 import { displayBytes } from "../live/format";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
+import { RouteTraceList, traceFromDetail } from "../route-trace/route-trace";
 import { type CostPart, outcomeLabel, outcomeTone, type RequestDetail, requestsApi } from "./api";
 import { egressLabel, isRollupBucket, requestCountLabel } from "./presentation";
 
@@ -683,7 +684,17 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
   return (
     <>
       <ConclusionStrip row={row} />
-      {failed ? <FailureChain row={row} /> : null}
+      {row.attempts?.length ? (
+        <section className="request-detail-trace" aria-label="路由轨迹">
+          <RouteTraceList
+            traces={[traceFromDetail(row)]}
+            compact
+            terminalContent={failed ? <FailureChain row={row} /> : null}
+          />
+        </section>
+      ) : failed ? (
+        <FailureChain row={row} />
+      ) : null}
       <dl className="request-detail-readout">
         <Metric label="总耗时" hue="--series-4" primary>
           {displayMs(row.duration_ms)}

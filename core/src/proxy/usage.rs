@@ -4,6 +4,86 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// One upstream attempt inside a request. Only the terminal attempt feeds
+/// accounting; every attempt is retained for routing observability.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AttemptFact {
+    pub attempt_index: u32,
+    pub upstream_id: String,
+    pub upstream_model: String,
+    pub egress_mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub egress_proxy_id: Option<String>,
+    pub started_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttfb_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    pub retry: bool,
+    pub terminal: bool,
+}
+
+/// One candidate considered when the request was routed. The snapshot is
+/// recorded before the first attempt; later configuration changes must not
+/// rewrite it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RouteCandidate {
+    pub upstream_id: String,
+    pub upstream_model: String,
+    pub state: String,
+    pub selected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RouteExcluded {
+    pub upstream_id: String,
+    pub upstream_model: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RouteSnapshot {
+    pub requested_model: String,
+    pub resolved_model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affinity: Option<serde_json::Value>,
+    pub candidates: Vec<RouteCandidate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<RouteExcluded>,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// A request refused before any upstream attempt. It travels beside usage
+/// events and is never part of terminal accounting.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Rejection {
+    pub occurred_at: String,
+    pub request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downstream_key_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub http_status: u16,
+    pub count: u32,
+    pub sampled: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct UsageEvent {
     pub event_id: String,
@@ -49,6 +129,10 @@ pub struct UsageEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_error_message: Option<String>,
     pub attempt_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<AttemptFact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_trace: Option<RouteSnapshot>,
     pub request_bytes: u64,
     #[serde(default)]
     pub request_bytes_downstream: Option<u64>,
@@ -194,6 +278,14 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         rewritten_code: f.rewritten_code.as_deref().map(|s| bounded(s, 128)),
         reasoning_effort: f.reasoning_effort.as_deref().map(|s| bounded(s, 64)),
         attempt_count: f.attempts,
+        attempts: {
+            let mut attempts = f.attempt_log.clone();
+            if let Some(last) = attempts.last_mut() {
+                last.terminal = true;
+            }
+            attempts
+        },
+        route_trace: f.route_trace.clone(),
         request_bytes: f.request_bytes as u64,
         request_bytes_downstream: Some(f.request_bytes as u64),
         request_bytes_decoded: f.request_bytes_decoded,

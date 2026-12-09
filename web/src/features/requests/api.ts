@@ -96,7 +96,51 @@ export type CostParts = {
   image_output: CostPart;
 };
 
+/** One upstream send recorded by the route trace. */
+export type AttemptFact = {
+  attempt_index: number;
+  upstream_id: string;
+  upstream_name?: string | null;
+  upstream_model?: string | null;
+  egress_mode?: "direct" | "proxy" | null;
+  egress_proxy_id?: string | null;
+  http_status?: number | null;
+  error_class?: string | null;
+  error_code?: string | null;
+  retry: boolean;
+  terminal: boolean;
+  ttfb_ms?: number | null;
+  duration_ms?: number | null;
+  started_at: string;
+};
+
+export type RouteCandidate = {
+  upstream_id: string;
+  upstream_model: string;
+  state: "available" | "disabled" | "proxy_unavailable" | "protocol_demoted" | string;
+  selected: boolean;
+  reason?: string | null;
+};
+
+export type RouteExcluded = {
+  upstream_id: string;
+  upstream_model: string;
+  reason: string;
+};
+
+export type RouteSnapshot = {
+  requested_model: string;
+  resolved_model: string;
+  resolution?: unknown;
+  affinity?: unknown;
+  candidates: RouteCandidate[];
+  excluded: RouteExcluded[];
+  truncated?: boolean;
+};
+
 export type RequestDetail = RequestSummary & {
+  attempts?: AttemptFact[];
+  route_trace?: RouteSnapshot | null;
   error_message?: string | null;
   upstream_error_code?: string | null;
   upstream_error_type?: string | null;

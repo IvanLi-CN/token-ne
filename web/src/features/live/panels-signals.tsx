@@ -1,11 +1,13 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { Column } from "../../components/data-table";
 import { DataTable } from "../../components/data-table";
-import { Button, EmptyState, StatusBadge } from "../../components/primitives";
+import { Alert, Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { displayNumber, displayTime } from "../overview/usage";
+import { routeTraceApi, routeTraceErrorMessage } from "../route-trace/api";
 import { useLive, useLiveTopic } from "./context";
 import type { EgressProfileRuntime, RoutingDecision, RoutingLane } from "./contract";
 import {
@@ -145,6 +147,67 @@ export function ErrorsSection({
           </div>
         )}
       </TopicGate>
+    </LiveSection>
+  );
+}
+
+export function RejectionsSection({ window }: { window: "15m" | "1h" | "6h" | "24h" }) {
+  const rejections = useQuery({
+    queryKey: ["route-rejections", window],
+    queryFn: ({ signal }) => routeTraceApi.rejections(window, signal),
+    refetchInterval: 15_000,
+  });
+  const rows = rejections.data ?? [];
+  return (
+    <LiveSection
+      id="live-rejections"
+      title="转发前拒绝"
+      description="在任何上游尝试之前被拒绝的请求；不进入用量、费用与请求 KPI。"
+    >
+      {rejections.isLoading ? (
+        <p className="muted">正在读取拒绝记录…</p>
+      ) : rejections.isError ? (
+        <Alert title="无法读取拒绝记录" tone="error">
+          <p>{routeTraceErrorMessage(rejections.error)}</p>
+        </Alert>
+      ) : rows.length === 0 ? (
+        <EmptyState title="没有转发前拒绝" compact>
+          <p>该窗口内没有在尝试前被拒绝的请求。</p>
+        </EmptyState>
+      ) : (
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>请求</th>
+              <th>原因</th>
+              <th>状态</th>
+              <th>次数</th>
+              <th>实例</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <td>{displayTime(row.occurred_at)}</td>
+                <td>
+                  <code>{row.request_id}</code>
+                  {row.requested_model ? (
+                    <span className="muted text-xs"> · {row.requested_model}</span>
+                  ) : null}
+                </td>
+                <td>
+                  {row.reason}
+                  {row.detail ? <span className="muted text-xs"> · {row.detail}</span> : null}
+                </td>
+                <td>{row.http_status}</td>
+                <td>{displayNumber(row.count)}</td>
+                <td className="muted text-xs">{row.core_instance}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </LiveSection>
   );
 }
@@ -350,6 +413,13 @@ export function RoutingSection({
   );
 }
 
+const traceSourceLabels: Record<string, string> = {
+  recorded: "记录",
+  recomputed: "重算",
+  missing: "未记录",
+  closed: "已关闭",
+};
+
 function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClose: () => void }) {
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
@@ -389,6 +459,14 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
             <div>
               <dt>尝试序号</dt>
               <dd>{displayNumber(decision.attempt)}</dd>
+            </div>
+            <div>
+              <dt>轨迹来源</dt>
+              <dd>
+                {decision.trace_source
+                  ? (traceSourceLabels[decision.trace_source] ?? decision.trace_source)
+                  : "—"}
+              </dd>
             </div>
             <div>
               <dt>重试原因</dt>

@@ -53,6 +53,7 @@ func registerUsage(m *http.ServeMux, a *API, registry *metrics.Registry) {
 	m.HandleFunc("GET /api/requests", withUsageRequestID(a.protect(u.requests)))
 	m.HandleFunc("GET /api/requests/{request_id}", withUsageRequestID(a.protect(u.request)))
 	registerModelAttributionCorrections(m, a)
+	registerRouteTrace(m, a)
 }
 
 // NewUsageRouter adds usage endpoints to the complete control-plane router.

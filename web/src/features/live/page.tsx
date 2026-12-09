@@ -25,6 +25,7 @@ import {
   EgressSection,
   type ErrorScope,
   ErrorsSection,
+  RejectionsSection,
   RoutingSection,
 } from "./panels-signals";
 
@@ -314,6 +315,7 @@ function LiveBody({
           <>
             <FreshnessSection />
             <RoutingSection window={routingWindow} onWindow={onRoutingWindow} />
+            <RejectionsSection window={routingWindow} />
             <EgressSection />
             <CoresSection />
           </>

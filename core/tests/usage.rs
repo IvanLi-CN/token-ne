@@ -1,8 +1,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 use token_ne_core::proxy::commit::{ForwardingFacts, Outcome};
+use token_ne_core::proxy::usage::AttemptFact;
+use token_ne_core::proxy::usage::Rejection;
 use token_ne_core::proxy::usage::UsageEvent;
 use token_ne_core::proxy::usage::assemble;
+use token_ne_core::proxy::usage::{RouteCandidate, RouteSnapshot};
 use token_ne_core::spool::Spool;
 use token_ne_core::state::{CoreState, StateOptions};
 use token_ne_core::usage_client;
@@ -74,6 +77,8 @@ fn facts() -> ForwardingFacts {
         affinity_upstream_id: None,
         stream: true,
         attempts: 1,
+        attempt_log: Vec::new(),
+        route_trace: None,
         status: Some(200),
         status_rewritten_from: None,
         rewritten_code: None,
@@ -109,6 +114,102 @@ fn facts() -> ForwardingFacts {
         upstream_error_type: None,
         upstream_error_message: None,
     }
+}
+
+#[test]
+fn assemble_marks_only_the_last_attempt_terminal() {
+    let mut f = facts();
+    f.attempts = 2;
+    f.attempt_log = vec![
+        AttemptFact {
+            attempt_index: 1,
+            upstream_id: "up-1".into(),
+            upstream_model: "m".into(),
+            egress_mode: "direct".into(),
+            egress_proxy_id: None,
+            started_at: "2026-01-01T00:00:00Z".into(),
+            ttfb_ms: Some(10),
+            duration_ms: Some(20),
+            http_status: Some(429),
+            error_class: Some("upstream_rate_limited".into()),
+            error_code: Some("rate_limited".into()),
+            retry: true,
+            terminal: false,
+        },
+        AttemptFact {
+            attempt_index: 2,
+            upstream_id: "up-2".into(),
+            upstream_model: "m".into(),
+            egress_mode: "proxy".into(),
+            egress_proxy_id: Some("proxy-1".into()),
+            started_at: "2026-01-01T00:00:01Z".into(),
+            ttfb_ms: Some(12),
+            duration_ms: Some(34),
+            http_status: Some(200),
+            error_class: None,
+            error_code: None,
+            retry: false,
+            terminal: false,
+        },
+    ];
+    let event = assemble(&f, "instance");
+    assert_eq!(event.attempt_count, 2);
+    assert_eq!(event.attempts.len(), 2);
+    assert!(!event.attempts[0].terminal);
+    assert!(event.attempts[0].retry);
+    assert!(event.attempts[1].terminal);
+    assert_eq!(event.attempts[1].upstream_id, "up-2");
+}
+
+#[test]
+fn assemble_preserves_route_snapshot() {
+    let mut f = facts();
+    f.route_trace = Some(RouteSnapshot {
+        requested_model: "requested".into(),
+        resolved_model: "resolved".into(),
+        resolution: None,
+        affinity: None,
+        candidates: vec![RouteCandidate {
+            upstream_id: "up".into(),
+            upstream_model: "m".into(),
+            state: "available".into(),
+            selected: true,
+            reason: None,
+        }],
+        excluded: Vec::new(),
+        truncated: false,
+    });
+    let event = assemble(&f, "instance");
+    let trace = event.route_trace.as_ref().expect("route trace");
+    assert_eq!(trace.resolved_model, "resolved");
+    assert!(trace.candidates[0].selected);
+    let value = serde_json::to_value(&event).unwrap();
+    assert!(value.get("route_trace").is_some());
+}
+
+#[test]
+fn rejection_queue_is_bounded_and_acknowledged() {
+    let state = CoreState::new(
+        "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
+        StateOptions::default(),
+    );
+    for i in 0..105 {
+        state.record_rejection(Rejection {
+            occurred_at: "2026-12-09T00:00:00Z".into(),
+            request_id: format!("req-{i}"),
+            downstream_key_id: None,
+            requested_model: Some("m".into()),
+            endpoint: Some("/v1/chat/completions".into()),
+            reason: "no_upstream_available".into(),
+            detail: None,
+            http_status: 503,
+            count: 1,
+            sampled: false,
+        });
+    }
+    assert_eq!(state.pending_rejections().len(), 100);
+    state.acknowledge_rejections(40);
+    assert_eq!(state.pending_rejections().len(), 60);
 }
 
 #[test]
@@ -226,7 +327,7 @@ fn assemble_bounds_and_emits_upstream_error_detail() {
 #[tokio::test]
 async fn mock_control_plane_202_ack_503_retry_and_422_isolation() {
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     };
     use token_ne_core::{spool::Spool, usage_client::UsageClient};
@@ -297,6 +398,7 @@ async fn mock_control_plane_202_ack_503_retry_and_422_isolation() {
         "token".into(),
         "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
         spool.clone(),
+        Arc::new(Mutex::new(Vec::new())),
     )
     .unwrap();
     assert!(!client.send_pending().await.unwrap());
@@ -309,6 +411,7 @@ async fn mock_control_plane_202_ack_503_retry_and_422_isolation() {
         "token".into(),
         "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
         spool.clone(),
+        Arc::new(Mutex::new(Vec::new())),
     )
     .unwrap();
     assert!(client.send_pending().await.unwrap());

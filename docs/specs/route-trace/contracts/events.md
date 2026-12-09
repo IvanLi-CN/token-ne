@@ -81,6 +81,32 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 
 ## 能力与功能
 
+## 拒绝事实
+
+转发前拒绝不进入 `usage_events`。core 在同一个 usage batch 的顶层 `rejections` 数组上报，控制面只写 `route_rejections`：
+
+```json
+{
+  "rejections": [
+    {
+      "occurred_at": "2026-12-08T12:00:00.120Z",
+      "request_id": "req_0193f0c2-7b1a-7c3e-9f00-000000000005",
+      "downstream_key_id": "0193f0c2-7b1a-7c3e-9f00-000000000002",
+      "requested_model": "gpt-5-codex",
+      "endpoint": "/v1/chat/completions",
+      "reason": "no_upstream_available",
+      "detail": "affinity_target_unavailable",
+      "http_status": 503
+    }
+  ]
+}
+```
+
+- 每个 batch 最多 100 条拒绝；超出按 `rejection_budget_per_minute` / `rejection_burst` 丢弃，`sampled=true` 时 `count` 可大于 1。
+- `reason` 使用稳定词表（如 `model_not_found`、`model_not_allowed`、`no_upstream_available`、`no_compatible_upstream`、`invalid_request`、`payload_too_large`、`feature_disabled`）；`detail` 只放安全短文本。
+- 控制面按 `(core_instance, request_id, occurred_at, reason)` 幂等；旧 core 不发送该数组，控制面不得伪造。
+- 拒绝事实不进入用量、费用、请求 KPI 或上游归属。
+
 - core `/meta` 的 `features` 数组增加 `route_trace`；配置快照用 `features.route_trace` 布尔键标记启用。
 - 控制面功能 `routing.route_trace`：标准生命周期，显示名“路由轨迹”，默认 `true`，无依赖，无本地控件。
 - 关闭时，控制面向声明能力的 core 发布 `features.route_trace=false`；core 停止上报 `attempts`/`route_trace`/拒绝事实。控制面保留已存事实，重新启用后恢复可见。

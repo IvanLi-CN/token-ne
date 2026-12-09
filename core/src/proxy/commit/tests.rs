@@ -216,6 +216,8 @@ fn test_facts() -> ForwardingFacts {
         upstream_model: Some("gpt-5".into()),
         stream: true,
         attempts: 1,
+        attempt_log: Vec::new(),
+        route_trace: None,
         status: Some(200),
         status_rewritten_from: None,
         rewritten_code: None,

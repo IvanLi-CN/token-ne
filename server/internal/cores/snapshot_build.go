@@ -92,16 +92,13 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
-	imagePublish, hideImages, e := s.imageFeature(ctx, tx)
+	routeTraceEnabled, e := s.featureBool(ctx, tx, featuredefs.RouteTrace)
 	if e != nil {
 		return Snapshot{}, e
 	}
-	var declared []string
-	if imagePublish || affinityEnabled {
-		declared, e = declaredFeatures(ctx, tx, instance)
-		if e != nil {
-			return Snapshot{}, e
-		}
+	imagePublish, hideImages, declared, e := s.buildFeatureState(ctx, tx, instance, affinityEnabled, routeTraceEnabled)
+	if e != nil {
+		return Snapshot{}, e
 	}
 	imageBody, imageFirst, imageIdle, imageInspect, imageSSE := s.imageLimits()
 	var hiddenModels map[string]bool
@@ -109,7 +106,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		Retry: json.RawMessage(`{"max_attempts":4,"retry_statuses":[408,429,500,502,503,504],"backoff_ms":[100,300],"respect_retry_after":true,"retry_after_max_ms":2000}`),
 		Limits: json.RawMessage(fmt.Sprintf(`{"max_request_body_bytes":33554432,"max_inflight":512,"per_key_max_inflight":64,"request_max_duration_ms":1800000,"shutdown_grace_ms":1800000,"precommit_buffer_bytes":262144,"nonstream_inspect_bytes":1048576,"image_max_request_body_bytes":%d,"image_first_byte_timeout_ms":%d,"image_idle_timeout_ms":%d,"image_nonstream_inspect_bytes":%d,"image_sse_event_bytes":%d}`,
 			imageBody, imageFirst, imageIdle, imageInspect, imageSSE)),
-		Usage: map[string]any{"endpoint": strings.TrimRight(s.BaseURL, "/") + "/internal/v1/usage/batch", "token": s.Token, "batch_max_events": 500, "queue_max_events": 10000,
+		Usage: map[string]any{"endpoint": strings.TrimRight(s.BaseURL, "/") + "/internal/v1/usage/batch", "token": s.Token, "batch_max_events": 500, "queue_max_events": 10000, "rejection_budget_per_minute": 60, "rejection_burst": 120,
 			"spool": map[string]any{"dir": s.spoolDir(), "max_bytes": int64(8589934592), "min_free_bytes": 1073741824, "max_age_hours": 24, "segment_bytes": 67108864, "fsync_interval_ms": 1000}},
 	}
 	for _, f := range features {
@@ -128,6 +125,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 			return Snapshot{}, e
 		}
 	}
+	applyRouteTraceFeature(&c, routeTraceEnabled, declared)
 	if c.ModelRoutes, e = s.modelRoutes(ctx, tx); e != nil {
 		return Snapshot{}, e
 	}
@@ -310,4 +308,29 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		return Snapshot{}, ErrUnknown
 	}
 	return result, tx.Commit(ctx)
+}
+
+func needsDeclaredFeatures(image, affinity, routeTrace bool) bool {
+	return image || affinity || routeTrace
+}
+
+func (s *Snapshots) buildFeatureState(ctx context.Context, tx pgx.Tx, instance string, affinity, routeTrace bool) (bool, bool, []string, error) {
+	imagePublish, hideImages, err := s.imageFeature(ctx, tx)
+	if err != nil {
+		return false, false, nil, err
+	}
+	var declared []string
+	if needsDeclaredFeatures(imagePublish, affinity, routeTrace) {
+		declared, err = declaredFeatures(ctx, tx, instance)
+		if err != nil {
+			return false, false, nil, err
+		}
+	}
+	return imagePublish, hideImages, declared, nil
+}
+
+func applyRouteTraceFeature(c *configBody, enabled bool, declared []string) {
+	if enabled && containsFeature(declared, FeatureRouteTrace) {
+		c.Features[FeatureRouteTrace] = true
+	}
 }

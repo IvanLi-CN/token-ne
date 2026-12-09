@@ -75,6 +75,15 @@ impl<'a> Session<'a> {
         if !self.cursor.plan_retry(failure) {
             return None;
         }
+        if let Some(last) = observation.facts.attempt_log.last_mut() {
+            last.retry = true;
+            last.duration_ms = observation
+                .attempt_started
+                .map(|t| t.elapsed().as_millis() as u64);
+            if last.ttfb_ms.is_none() {
+                last.ttfb_ms = observation.facts.attempt_ttfb.map(|d| d.as_millis() as u64);
+            }
+        }
         let switched = self
             .cursor
             .pending_upstream()

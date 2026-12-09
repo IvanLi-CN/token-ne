@@ -1,8 +1,14 @@
 use crate::{
-    proxy::commit::ForwardingObserver, proxy::usage::UsageEvent, spool::Spool, state::CoreState,
+    proxy::commit::ForwardingObserver,
+    proxy::usage::{Rejection, UsageEvent},
+    spool::Spool,
+    state::CoreState,
 };
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use uuid::Uuid;
 
 /// Attaches the usage observer for the whole process lifetime. It records every
@@ -56,6 +62,7 @@ pub async fn run_supervisor(
         usage.token.clone(),
         state.instance_id.clone(),
         spool,
+        state.rejections.clone(),
     ) {
         Ok(client) => Arc::new(client),
         Err(error) => {
@@ -72,6 +79,7 @@ pub struct UsageClient {
     token: String,
     instance: String,
     spool: Arc<Spool>,
+    rejections: Arc<Mutex<Vec<Rejection>>>,
 }
 impl UsageClient {
     pub fn new(
@@ -79,6 +87,7 @@ impl UsageClient {
         token: String,
         instance: String,
         spool: Arc<Spool>,
+        rejections: Arc<Mutex<Vec<Rejection>>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             client: reqwest::Client::builder()
@@ -88,6 +97,7 @@ impl UsageClient {
             token,
             instance,
             spool,
+            rejections,
         })
     }
 
@@ -107,9 +117,24 @@ impl UsageClient {
         let _ = self.spool.finalize_ack();
     }
     pub async fn send_pending(&self) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        let rejections = self
+            .rejections
+            .lock()
+            .map(|queue| queue.clone())
+            .unwrap_or_default();
+        let rejections_sent = if rejections.is_empty() {
+            false
+        } else {
+            let accepted = self.post_rejections(&rejections).await?;
+            if accepted && let Ok(mut queue) = self.rejections.lock() {
+                let count = rejections.len().min(queue.len());
+                queue.drain(..count);
+            }
+            accepted
+        };
         let events = self.spool.pending(100)?;
         if events.is_empty() {
-            return Ok(false);
+            return Ok(rejections_sent);
         }
         let seq = events.last().unwrap().0;
         self.spool.record_replay(events.len() as u64);
@@ -121,6 +146,41 @@ impl UsageClient {
                 Ok(true)
             }
             BatchResult::Retained => Ok(false),
+        }
+    }
+    async fn post_rejections(
+        &self,
+        rejections: &[Rejection],
+    ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        let seed = rejections
+            .iter()
+            .map(|r| format!("{}:{}:{}", r.request_id, r.occurred_at, r.reason))
+            .collect::<Vec<_>>()
+            .join(",");
+        let batch_id = Uuid::new_v5(&Uuid::NAMESPACE_OID, seed.as_bytes()).to_string();
+        let message_id = Uuid::now_v7().to_string();
+        let body = json!({"protocol_version":1,"message_id":message_id,"sent_at":chrono::Utc::now().to_rfc3339(),"type":"usage_batch","payload":{"batch_id":batch_id,"core_instance_id":self.instance,"events":[],"rejections":rejections}});
+        let response = self
+            .client
+            .post(&self.url)
+            .bearer_auth(&self.token)
+            .header("x-token-ne-protocol-version", "1")
+            .header("x-token-ne-request-id", message_id)
+            .header("x-token-ne-instance-id", &self.instance)
+            .header("idempotency-key", batch_id)
+            .json(&body)
+            .send()
+            .await?;
+        match response.status().as_u16() {
+            202 => {
+                self.spool.record_send("accepted");
+                Ok(true)
+            }
+            422 => {
+                self.spool.record_send("rejected");
+                Ok(true)
+            }
+            _ => Ok(false),
         }
     }
     async fn post_batch(

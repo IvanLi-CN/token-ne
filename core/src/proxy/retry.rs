@@ -39,6 +39,8 @@ pub(crate) struct ForwardRequest<'a> {
     pub key_id: &'a str,
     pub ratelimit: &'a RateLimiter,
     pub candidates: Vec<Candidate<'a>>,
+    /// Upstream scope from name resolution; `None` means a global rule.
+    pub scope: Option<&'a str>,
     pub started: Instant,
     pub observer: Option<ForwardingObserver>,
     pub prompt_cache_key: Option<String>,

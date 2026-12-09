@@ -1,5 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Alert, PageHeader, Spinner, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import {
@@ -10,6 +11,8 @@ import {
   conversationAffinityApi,
 } from "../../lib/api";
 import { displayMoney, displayNumber, displayTime } from "../overview/usage";
+import { routeTraceApi, routeTraceErrorMessage } from "../route-trace/api";
+import { RouteTraceList } from "../route-trace/route-trace";
 import { BackToConversations } from "./back-link";
 import { LiveProvider, type LiveTopicView, useLiveTopic } from "./context";
 import type {
@@ -55,15 +58,18 @@ export function normalizePromptCacheKey(value: string | null | undefined): strin
 }
 
 /** Visible sections of the conversation page, mirrored by the URL. */
-type ConversationSection = "affinity" | "records";
+type ConversationSection = "affinity" | "route" | "records";
 
 const sections: Array<{ id: ConversationSection; label: string; summary: string }> = [
   { id: "affinity", label: "亲和", summary: "该会话的有效目标、绑定与人工操作" },
+  { id: "route", label: "路由", summary: "该会话最近请求的尝试链与重试原因" },
   { id: "records", label: "记录", summary: "该会话的作用域历史与实时尾部" },
 ];
 
 function sectionFromParam(value: string | null): ConversationSection {
-  return value === "records" ? "records" : "affinity";
+  if (value === "records") return "records";
+  if (value === "route") return "route";
+  return "affinity";
 }
 
 export type ConversationRoute =
@@ -344,6 +350,48 @@ function EffectiveAffinity({
   );
 }
 
+function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAffinityKey }) {
+  const navigate = useNavigate();
+  const traces = useQuery({
+    queryKey: [
+      "route-traces",
+      "conversation",
+      affinityKey.downstream_key_id,
+      affinityKey.prompt_cache_key,
+    ],
+    queryFn: ({ signal }) =>
+      routeTraceApi.traces(
+        {
+          downstream_key_id: affinityKey.downstream_key_id,
+          prompt_cache_key: affinityKey.prompt_cache_key,
+          limit: 20,
+        },
+        signal,
+      ),
+    refetchInterval: 5_000,
+  });
+  return (
+    <LiveSection
+      id="conversation-route"
+      title="路由轨迹"
+      description="最近请求的逐尝试事实；只显示记录到的轨迹，旧请求可能没有轨迹。"
+    >
+      {traces.isLoading ? (
+        <Spinner />
+      ) : traces.isError ? (
+        <Alert title="无法读取路由轨迹" tone="error">
+          <p>{routeTraceErrorMessage(traces.error)}</p>
+        </Alert>
+      ) : (
+        <RouteTraceList
+          traces={traces.data ?? []}
+          onOpenRequest={(id) => navigate(`/requests?request=${encodeURIComponent(id)}`)}
+        />
+      )}
+    </LiveSection>
+  );
+}
+
 function ConversationDetail({
   affinityKey,
   tailLimit,
@@ -426,6 +474,8 @@ function ConversationDetail({
             <ConversationAffinityBody affinity={affinity} />
           </div>
         </LiveSection>
+      ) : section === "route" ? (
+        <ConversationRouteSection affinityKey={affinityKey} />
       ) : (
         <ScopedRecords
           key={`${affinityKey.downstream_key_id}|${affinityKey.prompt_cache_key}`}

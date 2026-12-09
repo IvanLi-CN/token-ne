@@ -191,10 +191,13 @@ type RequestSummary struct {
 
 type RequestDetail struct {
 	RequestSummary
-	ErrorMessage         *string `json:"error_message"`
-	UpstreamErrorCode    *string `json:"upstream_error_code"`
-	UpstreamErrorType    *string `json:"upstream_error_type"`
-	UpstreamErrorMessage *string `json:"upstream_error_message"`
+	// Attempts is the ordered per-attempt routing facts; empty for old cores.
+	Attempts             []AttemptFact `json:"attempts,omitempty"`
+	RouteTrace           *RequestRoute `json:"route_trace,omitempty"`
+	ErrorMessage         *string       `json:"error_message"`
+	UpstreamErrorCode    *string       `json:"upstream_error_code"`
+	UpstreamErrorType    *string       `json:"upstream_error_type"`
+	UpstreamErrorMessage *string       `json:"upstream_error_message"`
 	// TextInputTokens/TextOutputTokens are the tokens billed at the text rates;
 	// the detail counters include the cached, audio, image and reasoning parts.
 	TextInputTokens        *int64 `json:"text_input_tokens"`
@@ -238,6 +241,35 @@ type CostParts struct {
 	Reasoning        cost.Part `json:"reasoning"`
 	AudioOutput      cost.Part `json:"audio_output"`
 	ImageOutput      cost.Part `json:"image_output"`
+}
+
+// AttemptFact is one upstream send inside a request. Only the terminal
+// attempt feeds accounting; the rest explain the routing path.
+type AttemptFact struct {
+	AttemptIndex  int       `json:"attempt_index"`
+	UpstreamID    string    `json:"upstream_id"`
+	UpstreamName  *string   `json:"upstream_name"`
+	UpstreamModel *string   `json:"upstream_model"`
+	EgressMode    *string   `json:"egress_mode"`
+	EgressProxyID *string   `json:"egress_proxy_id"`
+	Status        *int      `json:"http_status"`
+	ErrorClass    *string   `json:"error_class"`
+	ErrorCode     *string   `json:"error_code"`
+	Retry         bool      `json:"retry"`
+	Terminal      bool      `json:"terminal"`
+	TTFB          *int      `json:"ttfb_ms"`
+	Duration      *int      `json:"duration_ms"`
+	StartedAt     time.Time `json:"started_at"`
+}
+
+// RequestRoute is the decision snapshot recorded before the first attempt.
+type RequestRoute struct {
+	RequestedModel string          `json:"requested_model"`
+	ResolvedModel  string          `json:"resolved_model"`
+	Candidates     json.RawMessage `json:"candidates"`
+	Excluded       json.RawMessage `json:"excluded"`
+	Affinity       json.RawMessage `json:"affinity"`
+	Truncated      bool            `json:"truncated"`
 }
 
 // usageTotals is the single column list every usage aggregate selects, in the
@@ -592,6 +624,30 @@ pr.cached_image_input_usd_per_mtok::text,pr.image_output_usd_per_mtok::text,
 		// The stored total came from this revision, so splitting with it keeps the
 		// parts and the total on the same price facts.
 		v.CostParts = breakdownParts(base, rawTiers, v)
+	}
+	rows, err := s.Pool.Query(ctx, `select a.attempt_index,a.upstream_id,up.name,a.upstream_model,a.egress_mode,a.egress_proxy_id,a.status,a.error_class,a.error_code,a.retry,a.is_terminal,a.ttfb_ms,a.duration_ms,a.occurred_at
+from request_attempts a left join upstreams up on up.id=a.upstream_id
+where a.terminal_event_id=$1 order by a.attempt_index`, v.EventID)
+	if err != nil {
+		return v, normalize(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a AttemptFact
+		if err := rows.Scan(&a.AttemptIndex, &a.UpstreamID, &a.UpstreamName, &a.UpstreamModel, &a.EgressMode, &a.EgressProxyID, &a.Status, &a.ErrorClass, &a.ErrorCode, &a.Retry, &a.Terminal, &a.TTFB, &a.Duration, &a.StartedAt); err != nil {
+			return v, err
+		}
+		a.StartedAt = a.StartedAt.UTC()
+		v.Attempts = append(v.Attempts, a)
+	}
+	if err := rows.Err(); err != nil {
+		return v, err
+	}
+	var route RequestRoute
+	if err := s.Pool.QueryRow(ctx, `select resolution->>'requested_model',resolution->>'resolved_model',candidates,excluded,affinity,truncated from request_routes where terminal_event_id=$1`, v.EventID).Scan(&route.RequestedModel, &route.ResolvedModel, &route.Candidates, &route.Excluded, &route.Affinity, &route.Truncated); err == nil {
+		v.RouteTrace = &route
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return v, err
 	}
 	return v, nil
 }

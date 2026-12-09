@@ -39,6 +39,7 @@ impl<'a> Session<'a> {
             key_id,
             ratelimit,
             candidates,
+            scope,
             started,
             observer,
             prompt_cache_key,
@@ -64,6 +65,33 @@ impl<'a> Session<'a> {
         let affinity_target = affinity
             .as_ref()
             .and_then(|selection| selection.target_upstream_id.clone());
+        let route_trace = config.features.route_trace.then(|| {
+            let mut candidates: Vec<_> = candidates
+                .iter()
+                .enumerate()
+                .map(|(index, candidate)| crate::proxy::usage::RouteCandidate {
+                    upstream_id: candidate.upstream.id.clone(),
+                    upstream_model: candidate.capability.upstream_model_id.clone(),
+                    state: "available".to_owned(),
+                    selected: index == 0,
+                    reason: None,
+                })
+                .collect();
+            let mut excluded =
+                routing::exclusions(config, &model.model_id, scope, routing::Endpoint::of(path));
+            let truncated = candidates.len() > 8 || excluded.len() > 8;
+            candidates.truncate(8);
+            excluded.truncate(8);
+            crate::proxy::usage::RouteSnapshot {
+                requested_model: body.model().to_owned(),
+                resolved_model: model.model_id.clone(),
+                resolution: None,
+                affinity: None,
+                candidates,
+                excluded,
+                truncated,
+            }
+        });
         let observation = Observation {
             facts: ForwardingFacts {
                 request_id: request_id.to_owned(),
@@ -78,6 +106,8 @@ impl<'a> Session<'a> {
                 upstream_model: None,
                 stream: body.stream(),
                 attempts: 0,
+                attempt_log: Vec::new(),
+                route_trace,
                 status: None,
                 status_rewritten_from: None,
                 rewritten_code: None,

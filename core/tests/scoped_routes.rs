@@ -1,5 +1,7 @@
 use serde_json::Value;
-use token_ne_core::config::{Config, ValidationOptions};
+use token_ne_core::config::{
+    Config, PolicyAction, UpstreamPolicy, ValidationOptions, WireProtocol,
+};
 use token_ne_core::proxy::routing;
 
 const INSTANCE: &str = "0193f0c2-7b1a-7c3e-9f00-000000000002";
@@ -76,6 +78,43 @@ fn options() -> ValidationOptions {
     ValidationOptions {
         allow_private_upstreams: true,
     }
+}
+
+#[test]
+fn exclusions_record_the_first_filter_reason() {
+    let mut c = config(vec![model("m")], vec![], vec![binding(UPSTREAM, "m", "m")]);
+    c.upstream_models[0].enabled = false;
+    let out = routing::exclusions(&c, "m", None, routing::Endpoint::ChatCompletions);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].reason, "binding_disabled");
+
+    c.upstream_models[0].enabled = true;
+    let out = routing::exclusions(
+        &c,
+        "m",
+        Some("0193f0c2-7b1a-7c3e-9f00-000000000009"),
+        routing::Endpoint::ChatCompletions,
+    );
+    assert_eq!(out[0].reason, "scope_excluded");
+
+    c.upstream_policies.push(UpstreamPolicy {
+        upstream_id: UPSTREAM.into(),
+        default_action: PolicyAction::Allow,
+        allow_patterns: Vec::new(),
+        deny_patterns: vec!["m".into()],
+    });
+    let out = routing::exclusions(&c, "m", None, routing::Endpoint::ChatCompletions);
+    assert_eq!(out[0].reason, "policy_denied");
+
+    c.upstream_policies.clear();
+    c.upstreams[0].enabled = false;
+    let out = routing::exclusions(&c, "m", None, routing::Endpoint::ChatCompletions);
+    assert_eq!(out[0].reason, "upstream_disabled");
+
+    c.upstreams[0].enabled = true;
+    c.upstreams[0].wire_protocol = Some(WireProtocol::OpenaiChatCompletions);
+    let out = routing::exclusions(&c, "m", None, routing::Endpoint::Embeddings);
+    assert_eq!(out[0].reason, "protocol_mismatch");
 }
 
 #[test]

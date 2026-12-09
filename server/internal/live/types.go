@@ -25,6 +25,7 @@ type Queries interface {
 	LiveUpstreamConversations(context.Context, string, []store.AffinityKey, time.Time, time.Time) ([]store.LiveUpstreamConversationUsage, error)
 	LiveUpstreamModels(context.Context, string, []string, time.Time, time.Time) ([]store.LiveUpstreamModelUsage, error)
 	LiveRoutingCandidates(context.Context, []string) (map[string][]store.LiveCandidate, error)
+	RecordedRoutes(context.Context, []string) (map[string]store.RecordedRoute, error)
 	EgressProxies(context.Context) ([]store.EgressProxy, error)
 	Upstreams(context.Context) ([]store.Upstream, error)
 	AffinityStatesFor(context.Context, []store.AffinityKey) (map[store.AffinityKey]store.AffinitySnapshotKey, error)

@@ -19,6 +19,25 @@ type pricedUsage struct {
 	PriceResolutionState string  `json:"price_resolution_state"`
 }
 
+type attemptRow struct {
+	TerminalEventID   string    `json:"terminal_event_id"`
+	RequestID         string    `json:"request_id"`
+	RequestOccurredAt time.Time `json:"request_occurred_at"`
+	AttemptIndex      int       `json:"attempt_index"`
+	OccurredAt        time.Time `json:"occurred_at"`
+	UpstreamID        string    `json:"upstream_id"`
+	UpstreamModel     *string   `json:"upstream_model"`
+	EgressMode        *string   `json:"egress_mode"`
+	EgressProxyID     *string   `json:"egress_proxy_id"`
+	Status            *int      `json:"status"`
+	ErrorClass        *string   `json:"error_class"`
+	ErrorCode         *string   `json:"error_code"`
+	Retry             bool      `json:"retry"`
+	IsTerminal        bool      `json:"is_terminal"`
+	TTFB              *int      `json:"ttfb_ms"`
+	Duration          *int      `json:"duration_ms"`
+}
+
 // bindingTime decodes the timestamps the binding query emits. PostgreSQL
 // renders an interval with no lower bound as "-infinity", which time.Time's
 // JSON decoder rejects; every migrated model carries that sentinel.
@@ -332,6 +351,22 @@ const usageReferenceQuery = `select
  coalesce((select jsonb_object_agg(id::text,name) from upstreams where id=any($3::text[]::uuid[])), '{}'),
  array(select version from core_versions where version=any($4::text[]))`
 
+const attemptsInsert = `
+insert into request_attempts (
+ terminal_event_id, request_id, request_occurred_at, attempt_index, occurred_at,
+ upstream_id, upstream_model, egress_mode, egress_proxy_id, status,
+ error_class, error_code, retry, is_terminal, ttfb_ms, duration_ms
+)
+select a.terminal_event_id, a.request_id, a.request_occurred_at, a.attempt_index, a.occurred_at,
+ a.upstream_id, a.upstream_model, a.egress_mode, a.egress_proxy_id, a.status,
+ a.error_class, a.error_code, a.retry, a.is_terminal, a.ttfb_ms, a.duration_ms
+from jsonb_to_recordset($1::jsonb) as a (
+ terminal_event_id uuid, request_id text, request_occurred_at timestamptz, attempt_index int, occurred_at timestamptz,
+ upstream_id uuid, upstream_model text, egress_mode text, egress_proxy_id uuid, status int,
+ error_class text, error_code text, retry boolean, is_terminal boolean, ttfb_ms int, duration_ms int
+)
+on conflict (terminal_event_id, attempt_index) do nothing`
+
 // IngestUsage returns observations only for rows inserted by a committed transaction.
 func (s *Store) IngestUsage(ctx context.Context, batch usage.Batch) (usage.Result, error) {
 	return ingestUsage(ctx, s.Pool, batch, usagePriceQuery, usageReferenceQuery, usageInsert)
@@ -492,6 +527,22 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 		}
 		result.Duplicates -= len(ids)
 	}
+	attemptRows := buildAttemptRows(result.Inserted)
+	if len(attemptRows) > 0 {
+		data, err := json.Marshal(attemptRows)
+		if err != nil {
+			return usage.Result{}, err
+		}
+		if _, err := tx.Exec(ctx, attemptsInsert, data); err != nil {
+			return usage.Result{}, err
+		}
+	}
+	if err := insertRouteRows(ctx, tx, result.Inserted); err != nil {
+		return usage.Result{}, err
+	}
+	if err := insertRejections(ctx, tx, batch.Instance, batch.Rejections); err != nil {
+		return usage.Result{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return usage.Result{}, err
 	}
@@ -501,4 +552,36 @@ func ingestUsage(ctx context.Context, pool UsagePool, batch usage.Batch, priceQu
 		}
 	}
 	return result, nil
+}
+
+// buildAttemptRows keeps the per-attempt fan-out out of ingestUsage so the
+// transaction function stays within the cognitive-complexity budget.
+func buildAttemptRows(inserted []usage.AcceptedEvent) []attemptRow {
+	rows := make([]attemptRow, 0, len(inserted))
+	for _, obs := range inserted {
+		for _, a := range obs.Event.Attempts {
+			if a.UpstreamID == nil || a.StartedAt == nil {
+				continue
+			}
+			rows = append(rows, attemptRow{
+				TerminalEventID:   obs.Event.EventID,
+				RequestID:         obs.Event.RequestID,
+				RequestOccurredAt: obs.Event.OccurredAt,
+				AttemptIndex:      a.AttemptIndex,
+				OccurredAt:        *a.StartedAt,
+				UpstreamID:        *a.UpstreamID,
+				UpstreamModel:     a.UpstreamModel,
+				EgressMode:        a.EgressMode,
+				EgressProxyID:     a.EgressProxyID,
+				Status:            a.HTTPStatus,
+				ErrorClass:        a.ErrorClass,
+				ErrorCode:         a.ErrorCode,
+				Retry:             a.Retry,
+				IsTerminal:        a.Terminal,
+				TTFB:              a.TTFB,
+				Duration:          a.Duration,
+			})
+		}
+	}
+	return rows
 }

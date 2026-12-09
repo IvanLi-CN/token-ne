@@ -58,6 +58,7 @@ const (
 	PriceSync            = "prices.sync"
 	PriceAutoRefresh     = "prices.auto_refresh"
 	ConversationAffinity = "routing.conversation_affinity"
+	RouteTrace           = "routing.route_trace"
 	ImagesGenerate       = "images.generate"
 )
 
@@ -99,6 +100,14 @@ var registry = []Definition{
 		Control:      Control{Type: Toggle},
 		DefaultValue: true,
 		LocalSurface: "/live",
+	},
+	{
+		Key:          RouteTrace,
+		Name:         "路由轨迹",
+		Description:  "记录每次上游尝试、决策快照与转发前拒绝，并在请求、会话和上游详情中展示。",
+		Lifecycle:    Standard,
+		Control:      Control{Type: Toggle},
+		DefaultValue: true,
 	},
 }
 

@@ -14,6 +14,7 @@ use std::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Instant,
 };
 use subtle::ConstantTimeEq;
 
@@ -83,6 +84,9 @@ pub struct CoreState {
     /// the operator typed a wrong name.
     pub route_table_absent_total: AtomicU64,
     spool: Mutex<Option<Arc<Spool>>>,
+    /// Bounded pre-forward rejection queue; the usage sender drains it.
+    pub rejections: Arc<Mutex<Vec<crate::proxy::usage::Rejection>>>,
+    rejection_bucket: Mutex<(Instant, f64)>,
     pub started_at: DateTime<Utc>,
 }
 impl CoreState {
@@ -103,6 +107,8 @@ impl CoreState {
             model_not_found_total: AtomicU64::new(0),
             route_table_absent_total: AtomicU64::new(0),
             spool: Mutex::new(None),
+            rejections: Arc::new(Mutex::new(Vec::new())),
+            rejection_bucket: Mutex::new((Instant::now(), 120.0)),
             started_at: Utc::now(),
         })
     }
@@ -131,6 +137,44 @@ impl CoreState {
     }
     pub fn spool_attached(&self) -> bool {
         self.spool.lock().map(|s| s.is_some()).unwrap_or(false)
+    }
+    pub fn record_rejection(&self, rejection: crate::proxy::usage::Rejection) {
+        let (budget, burst) = self
+            .snapshot()
+            .map(|snapshot| {
+                (
+                    snapshot.config.usage.rejection_budget_per_minute.max(1),
+                    snapshot.config.usage.rejection_burst.max(1),
+                )
+            })
+            .unwrap_or((60, 120));
+        if let Ok(mut bucket) = self.rejection_bucket.lock() {
+            let now = Instant::now();
+            let elapsed = now.duration_since(bucket.0).as_secs_f64();
+            bucket.1 = (bucket.1 + elapsed * budget as f64 / 60.0).min(burst as f64);
+            bucket.0 = now;
+            if bucket.1 < 1.0 {
+                return;
+            }
+            bucket.1 -= 1.0;
+        }
+        if let Ok(mut queue) = self.rejections.lock()
+            && queue.len() < 100
+        {
+            queue.push(rejection);
+        }
+    }
+    pub fn pending_rejections(&self) -> Vec<crate::proxy::usage::Rejection> {
+        self.rejections
+            .lock()
+            .map(|queue| queue.clone())
+            .unwrap_or_default()
+    }
+    pub fn acknowledge_rejections(&self, count: usize) {
+        if let Ok(mut queue) = self.rejections.lock() {
+            let count = count.min(queue.len());
+            queue.drain(..count);
+        }
     }
     pub fn ready(&self) -> bool {
         self.snapshot().is_some() && !self.draining.load(Ordering::Acquire)

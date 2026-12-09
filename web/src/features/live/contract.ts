@@ -259,6 +259,9 @@ export interface RoutingDecision {
   affinity_upstream_id?: string | null;
   result: string;
   candidates?: RoutingCandidate[];
+  trace_source?: "recorded" | "recomputed" | "missing" | "closed";
+  candidate_count?: number;
+  first_retry_error?: string | null;
 }
 
 export interface LiveRoutingPayload {

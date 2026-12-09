@@ -166,6 +166,43 @@
           "maxLength": 1024
         },
         "attempt_count": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "attempts": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["attempt_index", "upstream_id", "started_at", "retry", "terminal"],
+            "properties": {
+              "attempt_index": { "type": "integer", "minimum": 1, "maximum": 10 },
+              "upstream_id": { "type": "string", "format": "uuid" },
+              "upstream_model": { "type": ["string", "null"], "maxLength": 128 },
+              "egress_mode": { "type": ["string", "null"], "enum": ["direct", "proxy", null] },
+              "egress_proxy_id": { "$ref": "#/$defs/nullableUuid" },
+              "started_at": { "type": "string", "format": "date-time" },
+              "ttfb_ms": { "$ref": "#/$defs/nullableInteger" },
+              "duration_ms": { "$ref": "#/$defs/nullableInteger" },
+              "http_status": { "$ref": "#/$defs/nullableInteger" },
+              "error_class": { "type": ["string", "null"], "maxLength": 64 },
+              "error_code": { "type": ["string", "null"], "maxLength": 64 },
+              "retry": { "type": "boolean" },
+              "terminal": { "type": "boolean" }
+            }
+          }
+        },
+        "route_trace": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "requested_model": { "type": "string", "maxLength": 256 },
+            "resolved_model": { "type": "string", "maxLength": 256 },
+            "resolution": { "type": ["object", "null"] },
+            "affinity": { "type": ["object", "null"] },
+            "candidates": { "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": true } },
+            "excluded": { "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": true } },
+            "truncated": { "type": "boolean" }
+          }
+        },
         "request_bytes": { "$ref": "#/$defs/nullableInteger" },
         "response_bytes": { "$ref": "#/$defs/nullableInteger" },
         "request_bytes_downstream": { "$ref": "#/$defs/nullableInteger" },

@@ -242,6 +242,9 @@ type RoutingDecision struct {
 	AffinityUpstreamID  *string            `json:"affinity_upstream_id"`
 	Result              string             `json:"result"`
 	Candidates          []RoutingCandidate `json:"candidates"`
+	TraceSource         string             `json:"trace_source"`
+	CandidateCount      int                `json:"candidate_count"`
+	FirstRetryError     *string            `json:"first_retry_error"`
 }
 
 type RoutingCandidate struct {
@@ -285,6 +288,14 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 			models = append(models, *e.ResolvedModel)
 		}
 	}
+	requestIDs := make([]string, 0, len(events))
+	for _, e := range events {
+		requestIDs = append(requestIDs, e.RequestID)
+	}
+	recorded, err := h.q.RecordedRoutes(ctx, requestIDs)
+	if err != nil {
+		return nil, err
+	}
 	candidates, err := h.q.LiveRoutingCandidates(ctx, models)
 	if err != nil {
 		return nil, err
@@ -312,8 +323,24 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 		if e.AttemptCount > 1 {
 			reason = e.ErrorClass
 		}
+		var firstRetry *string
+		if e.AttemptCount > 1 {
+			firstRetry = e.ErrorClass
+		}
 		var candidatesFor []RoutingCandidate
-		if e.ResolvedModel != nil {
+		traceSource := "recomputed"
+		if rec, ok := recorded[e.RequestID]; ok {
+			traceSource = "recorded"
+			firstRetry = rec.FirstRetryError
+			candidatesFor = make([]RoutingCandidate, 0, len(rec.Candidates))
+			for _, c := range rec.Candidates {
+				candidatesFor = append(candidatesFor, RoutingCandidate{
+					UpstreamID: c.UpstreamID, UpstreamName: nameOf(&c.UpstreamID),
+					UpstreamModel: c.UpstreamModel, State: c.State,
+					Selected: c.Selected, Reason: c.Reason,
+				})
+			}
+		} else if e.ResolvedModel != nil {
 			for _, c := range candidates[*e.ResolvedModel] {
 				state, detail := routingCandidateState(c)
 				candidatesFor = append(candidatesFor, RoutingCandidate{
@@ -330,7 +357,8 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 			StatusRewrittenFrom: e.StatusRewrittenFrom, EgressMode: e.EgressMode, Result: e.Outcome,
 			AffinitySource: e.AffinitySource, AffinityEpoch: e.AffinityEpoch,
 			AffinityGeneration: e.AffinityGeneration, AffinityUpstreamID: e.AffinityUpstreamID,
-			Candidates: candidatesFor,
+			Candidates: candidatesFor, TraceSource: traceSource,
+			CandidateCount: len(candidatesFor), FirstRetryError: firstRetry,
 		})
 	}
 	out.Lanes = buildRoutingLanes(out.Decisions)

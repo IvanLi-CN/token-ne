@@ -287,3 +287,76 @@ func TestDecodeAcceptsTierPreference(t *testing.T) {
 		t.Fatalf("tier preference must be accepted: %#v", p)
 	}
 }
+
+func TestDecodeAttemptsAndRouteTrace(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	decode := func(mutate func(map[string]any)) (Batch, *Problem) {
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(eventFixture), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		event := envelope["payload"].(map[string]any)["events"].([]any)[0].(map[string]any)
+		event["upstream_id"] = "0193f0c2-7b1a-7c3e-9f00-000000000004"
+		event["attempt_count"] = 1
+		event["attempts"] = []any{map[string]any{
+			"attempt_index": 1, "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+			"upstream_model": "m", "egress_mode": "direct",
+			"started_at": "2026-11-21T09:59:59Z", "retry": false, "terminal": true,
+		}}
+		event["route_trace"] = map[string]any{
+			"requested_model": "m", "resolved_model": "m",
+			"candidates": []any{map[string]any{
+				"upstream_id":    "0193f0c2-7b1a-7c3e-9f00-000000000004",
+				"upstream_model": "m", "state": "available", "selected": true,
+			}},
+			"excluded": []any{},
+		}
+		if mutate != nil {
+			mutate(event)
+		}
+		body, _ := json.Marshal(envelope)
+		return Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	}
+	if _, p := decode(nil); p != nil {
+		t.Fatalf("valid attempts: %#v", p)
+	}
+	if _, p := decode(func(e map[string]any) {
+		e["attempts"].([]any)[0].(map[string]any)["terminal"] = false
+	}); p == nil || p.Path != "events[0].attempts[0].terminal" {
+		t.Fatalf("terminal path: %#v", p)
+	}
+	if _, p := decode(func(e map[string]any) { e["attempt_count"] = 2 }); p == nil || p.Path != "events[0].attempts" {
+		t.Fatalf("count path: %#v", p)
+	}
+}
+
+func TestDecodeRejectionOnlyBatch(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-11-21T10:00:00Z")
+	decode := func(mutate func(map[string]any)) (Batch, *Problem) {
+		var envelope map[string]any
+		if err := json.Unmarshal([]byte(eventFixture), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		payload := envelope["payload"].(map[string]any)
+		payload["events"] = []any{}
+		payload["rejections"] = []any{map[string]any{
+			"occurred_at": "2026-11-21T09:59:59Z", "request_id": "req_r",
+			"reason": "no_upstream_available", "http_status": 503,
+			"requested_model": "m", "endpoint": "/v1/chat/completions",
+		}}
+		if mutate != nil {
+			mutate(payload)
+		}
+		body, _ := json.Marshal(envelope)
+		return Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
+	}
+	batch, p := decode(nil)
+	if p != nil || len(batch.Rejections) != 1 || batch.Rejections[0].Count != 1 {
+		t.Fatalf("rejection batch: %#v %#v", batch, p)
+	}
+	if _, p := decode(func(payload map[string]any) {
+		payload["rejections"].([]any)[0].(map[string]any)["http_status"] = 99
+	}); p == nil || p.Path != "rejections[0].http_status" {
+		t.Fatalf("rejection status path: %#v", p)
+	}
+}

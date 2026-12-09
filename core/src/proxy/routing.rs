@@ -147,6 +147,56 @@ pub fn candidates<'a>(
     pool
 }
 
+/// Bindings that did not reach the candidate pool, with the first reason that
+/// excluded them. Order follows configuration so a recorded snapshot is stable.
+pub fn exclusions(
+    config: &Config,
+    model_id: &str,
+    scope: Option<&str>,
+    endpoint: Endpoint,
+) -> Vec<crate::proxy::usage::RouteExcluded> {
+    let mut out = Vec::new();
+    for binding in config
+        .upstream_models
+        .iter()
+        .filter(|binding| binding.model_id == model_id)
+    {
+        let reason = if scope.is_some_and(|scope| scope != binding.upstream_id) {
+            Some("scope_excluded")
+        } else if !binding.enabled {
+            Some("binding_disabled")
+        } else if !policy_allows(config, &binding.upstream_id, model_id) {
+            Some("policy_denied")
+        } else if !config
+            .upstreams
+            .iter()
+            .any(|upstream| upstream.id == binding.upstream_id && upstream.enabled)
+        {
+            Some("upstream_disabled")
+        } else if !config.upstreams.iter().any(|upstream| {
+            upstream.id == binding.upstream_id && egress::routable(config, upstream)
+        }) {
+            Some("proxy_unavailable")
+        } else if endpoint.protocol().is_none()
+            && config.upstreams.iter().any(|upstream| {
+                upstream.id == binding.upstream_id && upstream.wire_protocol.is_some()
+            })
+        {
+            Some("protocol_mismatch")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            out.push(crate::proxy::usage::RouteExcluded {
+                upstream_id: binding.upstream_id.clone(),
+                upstream_model: binding.upstream_model_id.clone(),
+                reason: reason.to_owned(),
+            });
+        }
+    }
+    out
+}
+
 /// 下游端点要求的线协议。只有 chat 与 responses 参与转换；其余端点只接受未声明固定协议的上游。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Endpoint {

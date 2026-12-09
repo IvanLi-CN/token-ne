@@ -1,0 +1,204 @@
+.route-trace-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.route-trace-request {
+  border: 1px solid var(--border-quiet);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 12px 14px;
+}
+
+.route-trace-request-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.route-trace-request-head b {
+  font-size: 0.95rem;
+}
+
+.route-trace-attempts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.route-trace-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.route-trace-candidate {
+  border: 1px solid var(--border-quiet);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.75rem;
+}
+
+.route-trace-candidate[data-selected="true"] {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.route-trace-candidate[data-excluded="true"] {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.route-trace-attempt {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  padding-bottom: 14px;
+}
+
+.route-trace-attempt:last-child {
+  padding-bottom: 0;
+}
+
+.route-trace-attempt:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 18px;
+  bottom: 0;
+  width: 2px;
+  background: var(--border-quiet);
+}
+
+.route-trace-dot {
+  width: 10px;
+  height: 10px;
+  margin: 5px 0 0 4px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 3px var(--panel);
+}
+
+.route-trace-dot[data-tone="success"] {
+  background: var(--success);
+}
+
+.route-trace-dot[data-tone="warning"] {
+  background: var(--warning);
+}
+
+.route-trace-dot[data-tone="error"] {
+  background: var(--error);
+}
+
+.route-trace-attempt-body {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.route-trace-attempt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.route-trace-attempt-head code,
+.route-trace-attempt-meta code {
+  font-size: 0.75rem;
+}
+
+.route-trace-attempt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.route-trace-terminal {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-quiet);
+}
+
+.route-trace-terminal .request-detail-chain {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .route-trace-attempt {
+    grid-template-columns: 14px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .route-trace-attempt:not(:last-child)::before {
+    left: 6px;
+  }
+
+  .route-trace-dot {
+    margin-left: 2px;
+  }
+}
+
+.route-trace-compact .route-trace-request {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.route-trace-compact .route-trace-request-head {
+  display: none;
+}
+
+.route-trace-compact .route-trace-attempts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.route-trace-compact .route-trace-attempt {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0;
+}
+
+.route-trace-compact .route-trace-attempt::before,
+.route-trace-compact .route-trace-dot {
+  display: none;
+}
+
+.route-trace-compact .route-trace-attempt-body {
+  display: block;
+  min-width: 0;
+}
+
+.route-trace-compact .route-trace-attempt-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.route-trace-compact .route-trace-terminal {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.route-trace-compact .request-detail-chain-row {
+  padding: 2px 0 2px 8px;
+}
+
+.route-trace-compact .request-detail-chain {
+  padding: 4px 8px;
+}

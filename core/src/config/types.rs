@@ -68,6 +68,9 @@ pub struct Features {
     pub image_attempt_budget: bool,
     #[serde(default)]
     pub conversation_affinity: bool,
+    /// 路由轨迹能力开关；控制面只在核心声明且功能启用时发布 true。
+    #[serde(default)]
+    pub route_trace: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {
@@ -400,7 +403,17 @@ pub struct Usage {
     pub token: String,
     pub batch_max_events: u64,
     pub queue_max_events: u64,
+    #[serde(default = "default_rejection_budget")]
+    pub rejection_budget_per_minute: u64,
+    #[serde(default = "default_rejection_burst")]
+    pub rejection_burst: u64,
     pub spool: Spool,
+}
+fn default_rejection_budget() -> u64 {
+    60
+}
+fn default_rejection_burst() -> u64 {
+    120
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Spool {
