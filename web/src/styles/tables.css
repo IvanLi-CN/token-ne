@@ -56,6 +56,19 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
 }
+/* The page-flow records table scrolls horizontally for wide columns. The
+   horizontal `auto` computes the vertical axis to `auto` too; a row's WAAPI
+   translateY would then flash a vertical scrollbar, so clip the vertical
+   overflow while leaving a little room for focus rings and row shadows. */
+.table-scroll-stable {
+  overflow-y: hidden;
+}
+@supports (overflow: clip) {
+  .table-scroll-stable {
+    overflow-y: clip;
+    overflow-clip-margin: 6px;
+  }
+}
 .table-virtual-scroll {
   max-height: min(70vh, 760px);
   overflow-y: auto;

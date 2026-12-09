@@ -545,7 +545,7 @@ export function DataTable<T>({
       )}
       <section
         ref={scrollRef}
-        className={`table-scroll table-scroll-card${stickyLastColumn ? " table-sticky-end" : ""}${virtual ? " table-virtual-scroll" : ""}`}
+        className={`table-scroll table-scroll-card${stickyLastColumn ? " table-sticky-end" : ""}${virtual ? " table-virtual-scroll" : ""}${stableColumns ? " table-scroll-stable" : ""}`}
         aria-label={caption}
         aria-busy={loading || undefined}
         tabIndex={0}

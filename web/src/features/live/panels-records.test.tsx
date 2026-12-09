@@ -182,6 +182,7 @@ describe("live records table", () => {
     expect(screen.getByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
     expect(screen.getByLabelText("查看实时记录 demo-event-99")).toBeTruthy();
     expect(document.querySelector(".table-virtual-scroll")).toBeNull();
+    expect(document.querySelector(".table-scroll-stable")).toBeTruthy();
     expect(within(table).getAllByRole("row")).toHaveLength(101);
   });
 
