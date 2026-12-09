@@ -23,7 +23,8 @@ describe("PanelPopover", () => {
   it("opens on hover and closes after the pointer leaves", async () => {
     const trigger = mount();
     fireEvent.pointerOver(trigger, { pointerType: "mouse" });
-    expect(await screen.findByRole("dialog", { name: "测试面板" })).toBeTruthy();
+    const panel = await screen.findByRole("dialog", { name: "测试面板" });
+    expect(panel.contains(document.activeElement)).toBe(false);
 
     fireEvent.pointerOut(trigger, { pointerType: "mouse" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 1000 });
