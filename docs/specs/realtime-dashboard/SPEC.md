@@ -125,9 +125,9 @@
 
 ### REQ-LIVE-010
 
-- **Working set** MUST 以卡片展示：会话键、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 tooltip 与详情页可读。
-- 每个涉及模型 MUST 有一个亲和 chip；chip 可见文本 MUST 只显示该模型的 **Effective affinity target** 上游名（重复上游名 MUST 允许），**Affinity switch** 瞬态例外：切换中的 chip MUST 显示 `old → new`，`fault_failover` 显示 `绑定失效 → new`，MUST NOT 只显示新目标而隐去切换；chip MUST 按模型名升序排列，`title`/`aria-label` MUST 带模型名。状态优先级：亲和快照为 `null` 时显示“未知”；`affinity` 为空数组时显示“无亲和信息”；无精确桶且无 fallback 时显示“待分配”；`effective_upstream_name` 为 `null`、目标不可路由或已归档时显示“不可用”，MUST NOT 冒充普通上游名。
-- 会话卡片元数据区 MUST 支持指针悬浮与键盘聚焦显示 tooltip；tooltip MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 tooltip 内使用 chip；目标不可用 MUST 在 tooltip 说明“不可用”及实际去向（如有切换）。
+- **Working set** MUST 以卡片展示：会话键、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 popover 与详情页可读。
+- 每个涉及模型 MUST 有一个亲和 chip；chip 可见文本 MUST 只显示该模型的 **Effective affinity target** 上游名（重复上游名 MUST 允许），**Affinity switch** 瞬态例外：切换中的 chip MUST 显示 `old → new`，`fault_failover` 显示 `绑定失效 → new`，MUST NOT 只显示新目标而隐去切换；chip MUST 按模型名升序排列，可访问描述（`sr-only` + `aria-describedby`）MUST 带模型名，chip MUST NOT 设置原生 `title`。状态优先级：亲和快照为 `null` 时显示“未知”；`affinity` 为空数组时显示“无亲和信息”；无精确桶且无 fallback 时显示“待分配”；`effective_upstream_name` 为 `null`、目标不可路由或已归档时显示“不可用”，MUST NOT 冒充普通上游名。
+- 会话卡片元数据区 MUST 支持指针悬浮、点击与键盘激活显示 popover；popover MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 popover 内使用 chip；目标不可用 MUST 在 popover 说明“不可用”及实际去向（如有切换）。
 - **Affinity switch** MUST 只在自动精确桶的目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束，`fault_failover` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 保持最短 3 秒可见以避免闪烁；`fault_failover` MUST 使用“绑定失效 → new”的警示语义，MUST NOT 冒充正常切换；fallback 与 `manual_seed` 是硬约束，MUST NOT 显示切换。
 - 整卡点击 MUST 打开会话详情页；卡片内“更多”按钮 MUST 保留为快捷操作入口，至少提供“亲和”和“复制会话键”；展开最近调用按钮 MUST 阻止卡片导航。`downstream_key_id` 或 `prompt_cache_key` 缺失的会话 MUST NOT 导航、MUST 禁用“亲和”入口，MUST NOT 生成 `/null` 链接。
 - 卡片 MUST 可展开/收起最近调用；MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
@@ -396,7 +396,7 @@
 
 ### VER-LIVE-010
 
-- Method: 构造多会话工作集，验证每模型 chip（含重复上游名、`待分配`、`title`/`aria-label` 带模型名）、tooltip、切换瞬态、整卡导航、更多菜单、展开最近调用、四种排序与加载更多至上限；构造超过 50 个会话检查虚拟列表。
+- Method: 构造多会话工作集，验证每模型 chip（含重复上游名、`待分配`、可访问描述带模型名、无原生 `title`）、popover、切换瞬态、整卡导航、更多菜单、展开最近调用、四种排序与加载更多至上限；构造超过 50 个会话检查虚拟列表。
 - covers: `REQ-LIVE-010`
 - Pass condition: chip 顺序与模型名一致、重复上游名可区分、`待分配` 有文字且可无障碍读取、切换只在自动 failover 出现、卡片可导航、排序正确、上限 100、离开窗口即移除、DOM 行数有界。
 

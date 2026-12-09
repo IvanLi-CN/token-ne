@@ -345,6 +345,23 @@ tr[aria-grabbed="true"] {
   stroke: var(--tooltip-border);
   stroke-width: 1;
 }
+.panel-popover {
+  z-index: 120;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 12px 32px color-mix(in srgb, #0b152a 18%, transparent);
+}
+.panel-popover-arrow {
+  fill: var(--surface-raised);
+  stroke: var(--border);
+  stroke-width: 1;
+}
 kbd {
   font: 10px var(--mono);
   color: var(--muted);

@@ -437,31 +437,31 @@
   background: color-mix(in srgb, var(--warning) 12%, var(--surface));
   color: var(--warning);
 }
-.affinity-tooltip {
+.affinity-panel {
   min-width: 220px;
   max-width: 360px;
 }
-.affinity-tooltip-title {
+.affinity-panel-title {
   margin: 0 0 6px;
   font-size: 12px;
   font-weight: 600;
 }
-.affinity-tooltip-rows {
+.affinity-panel-rows {
   display: grid;
   gap: 6px;
   margin: 0;
 }
-.affinity-tooltip-row {
+.affinity-panel-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
-.affinity-tooltip-row dt {
+.affinity-panel-row dt {
   color: var(--muted);
   font-size: 11px;
   overflow-wrap: anywhere;
 }
-.affinity-tooltip-row dd {
+.affinity-panel-row dd {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;

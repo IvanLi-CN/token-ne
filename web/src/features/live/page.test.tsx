@@ -777,7 +777,8 @@ describe("live page", () => {
     // the model list belongs on its main information line.
     const chips = await screen.findByRole("button", { name: "各模型的有效亲和目标" });
     expect(chips.querySelector(".upstream-chip-label")?.textContent).toBe("演示上游");
-    expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBe("atlas-1 · 演示上游");
+    expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBeNull();
+    expect(chips.querySelector(".affinity-chip .sr-only")?.textContent).toBe("atlas-1 · 演示上游");
     expect(screen.queryByText(/下游 Key demo-key-1/)).toBeNull();
     // 亲和 is a page, not a dialog: the panel lives on the addressable detail
     // page, so a refresh or a shared link restores the same view (REQ-LIVE-029).

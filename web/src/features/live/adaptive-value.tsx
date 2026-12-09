@@ -1,8 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Tooltip } from "../../components/tooltip";
 
 /**
  * Compact magnitude formatting shared by the live readouts. The full value is
- * always kept for `title`/tooltips, so a shortened display never loses data.
+ * always kept for the tooltip, so a shortened display never loses data.
  */
 const numberUnits = [
   { divisor: 1e12, suffix: "T" },
@@ -106,7 +107,8 @@ export function durationSpec(
 
 /**
  * Renders the value at the most precise form that fits its column, never going
- * below the preferred compact form. `title` carries the full precision.
+ * below the preferred compact form. The tooltip carries the full precision;
+ * callers that own the hover surface pass `tooltip={false}`.
  *
  * Width is measured with the canvas text API so no hidden DOM copies leak into
  * the accessibility tree or the rendered text.
@@ -116,11 +118,13 @@ export function AdaptiveValue({
   kind = "number",
   className,
   title,
+  tooltip = true,
 }: {
   value: number | null | undefined;
   kind?: "number" | "duration";
   className?: string;
   title?: string;
+  tooltip?: boolean;
 }) {
   const spec = useMemo(
     () => (kind === "duration" ? durationSpec(value) : numberSpec(value)),
@@ -171,13 +175,10 @@ export function AdaptiveValue({
       window.removeEventListener("resize", evaluate);
     };
   }, [spec]);
-  return (
-    <span
-      ref={rootRef}
-      className={`adaptive-value${className ? ` ${className}` : ""}`}
-      title={title ?? spec.full}
-    >
+  const text = (
+    <span ref={rootRef} className={`adaptive-value${className ? ` ${className}` : ""}`}>
       {spec.candidates[index] ?? spec.candidates[0]}
     </span>
   );
+  return tooltip ? <Tooltip content={title ?? spec.full}>{text}</Tooltip> : text;
 }

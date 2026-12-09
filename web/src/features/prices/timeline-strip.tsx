@@ -1,5 +1,6 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef } from "react";
 import { Money } from "../../components/price";
+import { Tooltip } from "../../components/tooltip";
 import { formatHour } from "../../lib/format";
 import {
   DAY,
@@ -257,7 +258,7 @@ export function TimelineStrip({
       <div
         className="pointer-events-none absolute top-0 bottom-0 z-20 w-px bg-[var(--error)]"
         style={{ left: `${pct(now)}%` }}
-        title="现在"
+        aria-hidden="true"
       />
       {visible.map(({ seg, index }) => {
         const blockStart = Math.max(ms(seg.valid_from) ?? windowStart, windowStart);
@@ -266,42 +267,46 @@ export function TimelineStrip({
         const width = Math.max(0.4, pct(blockEnd) - left);
         const current = isCurrentIndex(segments, index, now);
         return (
-          <button
-            type="button"
+          <Tooltip
             key={seg.uid}
-            className="absolute top-8 bottom-3 cursor-pointer overflow-hidden rounded-lg border-2 p-2 text-left shadow-sm"
-            style={{
-              left: `${left}%`,
-              width: `${width}%`,
-              borderColor: `var(--series-${(index % 5) + 1})`,
-              backgroundColor: `color-mix(in srgb, var(--series-${(index % 5) + 1}) 32%, var(--surface))`,
-              outline: selected === index ? "2px solid var(--accent)" : undefined,
-              outlineOffset: 1,
-            }}
-            onClick={(event) => {
-              if (suppressClick.current) {
-                event.preventDefault();
-                return;
-              }
-              onSelect(index);
-            }}
-            title={`自 ${formatHour(seg.valid_from)} 起${allowHistory || blockStart >= editableFrom ? "" : "（历史，只读）"}`}
+            content={`自 ${formatHour(seg.valid_from)} 起${allowHistory || blockStart >= editableFrom ? "" : "（历史，只读）"}`}
+            side="top"
           >
-            {width > 8 && (
-              <div className="flex items-center gap-1 text-[11px] font-medium">
-                <span>输入</span>
-                <Money value={seg.input_usd_per_mtok} label="输入价格" />
-              </div>
-            )}
-            {width > 12 && (
-              <div className="mt-1 text-[11px]">
-                输出 <Money value={seg.output_usd_per_mtok} label="输出价格" />
-              </div>
-            )}
-            {current && width > 8 && (
-              <div className="mt-1 text-[10px] text-[var(--accent)]">当前生效</div>
-            )}
-          </button>
+            <button
+              type="button"
+              className="absolute top-8 bottom-3 cursor-pointer overflow-hidden rounded-lg border-2 p-2 text-left shadow-sm"
+              style={{
+                left: `${left}%`,
+                width: `${width}%`,
+                borderColor: `var(--series-${(index % 5) + 1})`,
+                backgroundColor: `color-mix(in srgb, var(--series-${(index % 5) + 1}) 32%, var(--surface))`,
+                outline: selected === index ? "2px solid var(--accent)" : undefined,
+                outlineOffset: 1,
+              }}
+              onClick={(event) => {
+                if (suppressClick.current) {
+                  event.preventDefault();
+                  return;
+                }
+                onSelect(index);
+              }}
+            >
+              {width > 8 && (
+                <div className="flex items-center gap-1 text-[11px] font-medium">
+                  <span>输入</span>
+                  <Money value={seg.input_usd_per_mtok} label="输入价格" />
+                </div>
+              )}
+              {width > 12 && (
+                <div className="mt-1 text-[11px]">
+                  输出 <Money value={seg.output_usd_per_mtok} label="输出价格" />
+                </div>
+              )}
+              {current && width > 8 && (
+                <div className="mt-1 text-[10px] text-[var(--accent)]">当前生效</div>
+              )}
+            </button>
+          </Tooltip>
         );
       })}
       {[...visible]

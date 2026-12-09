@@ -1,4 +1,5 @@
 import { Server } from "lucide-react";
+import { Tooltip } from "../../components/tooltip";
 
 /**
  * Upstream presentation: the catalogue name is the readable label; the id
@@ -20,11 +21,10 @@ export function UpstreamLabel({
   className?: string;
 }) {
   const showsName = name != null && name !== "";
-  return (
-    <span className={showsName ? className : "live-mono"} title={showsName && id ? id : undefined}>
-      {upstreamLabel(id, name)}
-    </span>
+  const text = (
+    <span className={showsName ? className : "live-mono"}>{upstreamLabel(id, name)}</span>
   );
+  return showsName && id ? <Tooltip content={id}>{text}</Tooltip> : text;
 }
 
 /** Compact identity chip for a manually bound or exact-bound upstream. */
@@ -37,13 +37,15 @@ export function UpstreamChip({
   name?: string | null;
   label?: string;
 }) {
+  const content = name
+    ? `${label}：${name}（${id ?? "—"}）`
+    : `${label}：${upstreamLabel(id, name)}`;
   return (
-    <span
-      className="upstream-chip"
-      title={name ? `${label}：${name}（${id ?? "—"}）` : `${label}：${upstreamLabel(id, name)}`}
-    >
-      <Server size={12} aria-hidden="true" />
-      <span className="upstream-chip-label">{upstreamLabel(id, name)}</span>
-    </span>
+    <Tooltip content={content}>
+      <span className="upstream-chip">
+        <Server size={12} aria-hidden="true" />
+        <span className="upstream-chip-label">{upstreamLabel(id, name)}</span>
+      </span>
+    </Tooltip>
   );
 }

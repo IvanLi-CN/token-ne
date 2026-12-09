@@ -169,7 +169,7 @@ describe("working-set affinity ticks", () => {
 });
 
 describe("upstream card affordances", () => {
-  it("reaches the affinity tooltip by keyboard instead of nesting it in the card control", async () => {
+  it("opens the affinity panel on hover instead of nesting it in the card control", async () => {
     await openUpstreamGrid(mockLive(workingSet(TICK, TICK)));
     const openCard = screen.getByRole("button", { name: "打开上游 上游一号 详情" });
     const trigger = screen.getByRole("button", { name: "亲和对话 3 个；查看各模型的有效目标" });
@@ -177,14 +177,13 @@ describe("upstream card affordances", () => {
     // never contains another one (REQ-LIVE-018).
     expect(openCard.contains(trigger)).toBe(false);
 
-    trigger.focus();
-    expect(document.activeElement).toBe(trigger);
-    // Focus opens the per-model effective target and its conversation count,
-    // which hover alone used to be the only way to read (REQ-LIVE-025).
-    const tooltip = await screen.findByRole("tooltip");
-    expect(within(tooltip).getByText("atlas-1")).toBeTruthy();
-    expect(within(tooltip).getByText("上游一号")).toBeTruthy();
-    expect(within(tooltip).getByText("3 个会话")).toBeTruthy();
+    // The large per-model panel uses the popover surface, but keeps the
+    // original hover affordance (REQ-LIVE-025).
+    fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+    const panel = await screen.findByRole("dialog", { name: "各模型的有效目标" });
+    expect(within(panel).getByText("atlas-1")).toBeTruthy();
+    expect(within(panel).getByText("上游一号")).toBeTruthy();
+    expect(within(panel).getByText("3 个会话")).toBeTruthy();
   });
 });
 

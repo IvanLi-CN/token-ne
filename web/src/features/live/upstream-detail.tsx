@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Alert, Button, PageHeader, StatusBadge } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import { queryKeys } from "../../lib/query-client";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "../requests/api";
@@ -157,15 +158,17 @@ function ConversationCell({ row }: { row: UpstreamDetailConversation }) {
   // clip; the full value stays in `title` (SPEC.md:335).
   if (path) {
     return (
-      <Link className="live-mono block max-w-40 truncate" to={path} title={key ?? row.key}>
-        {key}
-      </Link>
+      <Tooltip content={key ?? row.key}>
+        <Link className="live-mono block max-w-40 truncate" to={path}>
+          {key}
+        </Link>
+      </Tooltip>
     );
   }
   return (
-    <span className="live-mono block max-w-40 truncate" title={key ?? row.key}>
-      {key ?? row.key}
-    </span>
+    <Tooltip content={key ?? row.key}>
+      <span className="live-mono block max-w-40 truncate">{key ?? row.key}</span>
+    </Tooltip>
   );
 }
 
@@ -179,12 +182,14 @@ function conversationColumns(
       header: "模型",
       cell: (row) => {
         // The list length varies per row; clamped to one line for the same
-        // fixed-row-height reason as the conversation cell, full list in `title`.
+        // fixed-row-height reason as the conversation cell, full list in the tooltip.
         const models = (row.models ?? []).join("、");
-        return (
-          <span className="live-mono break-all line-clamp-1" title={models || undefined}>
-            {models || "—"}
-          </span>
+        return models ? (
+          <Tooltip content={models}>
+            <span className="live-mono break-all line-clamp-1">{models}</span>
+          </Tooltip>
+        ) : (
+          <span className="live-mono break-all line-clamp-1">—</span>
         );
       },
     },
@@ -310,15 +315,15 @@ export default function UpstreamDetailPage() {
       <div className="live-page space-y-4">
         <nav className="live-view-tabs" aria-label="上游详情分区">
           {sections.map((entry) => (
-            <Link
-              key={entry.id}
-              to={`?section=${entry.id}`}
-              className="live-view-tab"
-              aria-current={section === entry.id ? "page" : undefined}
-              title={entry.summary}
-            >
-              {entry.label}
-            </Link>
+            <Tooltip key={entry.id} content={entry.summary} side="bottom">
+              <Link
+                to={`?section=${entry.id}`}
+                className="live-view-tab"
+                aria-current={section === entry.id ? "page" : undefined}
+              >
+                {entry.label}
+              </Link>
+            </Tooltip>
           ))}
         </nav>
         <p className="muted text-xs">

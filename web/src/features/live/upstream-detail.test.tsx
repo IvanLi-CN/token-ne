@@ -261,10 +261,10 @@ describe("upstream detail page", () => {
     expect(emphasis[1].className).not.toContain("font-medium");
     expect(emphasis[2].className).toContain("muted");
     // A virtualized row is one fixed line: the long key and the model list are
-    // clamped, and the full value stays in `title` (SPEC.md:335).
+    // clamped, and the full value stays in the tooltip (SPEC.md:335).
     const key = within(table).getByRole("link", { name: "demo-scene-cache-9" });
     expect(key.className).toContain("block max-w-40 truncate");
-    expect(key.getAttribute("title")).toBe("demo-scene-cache-9");
+    expect(key.getAttribute("title")).toBeNull();
     expect(cells[headers.indexOf("模型")].textContent?.trim()).toBe("atlas-1");
   });
 

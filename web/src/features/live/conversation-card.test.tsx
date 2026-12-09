@@ -8,7 +8,7 @@ import { ConversationCard } from "./panels-performance";
 
 /**
  * The card's main information line must carry the affinity chips only: the
- * downstream key and the model list are readable in the tooltip and the detail
+ * downstream key and the model list are readable in the popover and the detail
  * page, not on the card (REQ-LIVE-010).
  */
 
@@ -122,7 +122,7 @@ describe("ConversationCard affinity", () => {
     expect(visibleChipLabels(container)).toEqual(["上游一号", "上游二号"]);
   });
 
-  it("keeps the model name in the chip title and shows the switch sides", () => {
+  it("keeps the model name in the chip description and shows the switch sides", () => {
     const { container } = card([
       {
         model: "atlas-1",
@@ -141,7 +141,8 @@ describe("ConversationCard affinity", () => {
     ]);
     expect(visibleChipLabels(container)).toEqual(["上游一号", "上游二号"]);
     const chip = container.querySelector(".affinity-chip-switch");
-    expect(chip?.getAttribute("title")).toBe("atlas-1 · 上游一号 → 上游二号");
+    expect(chip?.getAttribute("title")).toBeNull();
+    expect(chip?.querySelector(".sr-only")?.textContent).toBe("atlas-1 · 上游一号 → 上游二号");
   });
 
   it("states the degraded cases instead of leaving the row empty", () => {

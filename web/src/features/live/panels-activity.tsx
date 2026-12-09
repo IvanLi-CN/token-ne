@@ -2,6 +2,7 @@ import { Activity } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import { Button } from "../../components/primitives";
 import { TimeSeriesChart } from "../../components/time-series-chart";
+import { Tooltip } from "../../components/tooltip";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { useLive, useLiveTopic } from "./context";
 import type { ActiveRecord, LiveTimeseriesPoint } from "./contract";
@@ -216,9 +217,9 @@ function Timeline({
         <div className="live-timeline-lanes">
           {[...lanes.entries()].map(([lane, rows]) => (
             <div key={lane} className="live-lane">
-              <span className="live-lane-label" title={lane}>
-                {lane}
-              </span>
+              <Tooltip content={lane}>
+                <span className="live-lane-label">{lane}</span>
+              </Tooltip>
               <div className="live-lane-track">
                 {rows.map((record) => {
                   const { left, width } = position(record);
@@ -226,14 +227,18 @@ function Timeline({
                     ? { label: "状态未知", className: "is-unknown" }
                     : (phaseMeta[record.phase ?? "requesting"] ?? { label: "未知", className: "" });
                   return (
-                    <span
+                    <Tooltip
                       key={record.request_id}
-                      className={`live-lane-bar ${meta.className}`}
-                      style={{ left: `${left}%`, width: `${width}%` }}
-                      title={`${record.request_id} · ${meta.label} · ${record.ttft_ms == null ? "TTFT 未知" : `TTFT ${displayMs(record.ttft_ms)}`}`}
+                      content={`${record.request_id} · ${meta.label} · ${record.ttft_ms == null ? "TTFT 未知" : `TTFT ${displayMs(record.ttft_ms)}`}`}
+                      delayDuration={0}
                     >
-                      {meta.label}
-                    </span>
+                      <span
+                        className={`live-lane-bar ${meta.className}`}
+                        style={{ left: `${left}%`, width: `${width}%` }}
+                      >
+                        {meta.label}
+                      </span>
+                    </Tooltip>
                   );
                 })}
               </div>
@@ -492,16 +497,16 @@ function HeatmapGrid({
                   if (!cell) return <td key={`${rowLabel(row)}-${columnLabel(column)}`} />;
                   const label = `${displayTime(new Date(cell.at).toISOString())} · ${formatHeatCell(cell.value, metric)}`;
                   return (
-                    <td
-                      key={cell.at}
-                      title={label}
-                      style={{
-                        backgroundColor: `color-mix(in srgb, var(--primary) ${Math.round(cellOpacity(cell.value, max) * 100)}%, transparent)`,
-                      }}
-                    >
-                      <span className="visually-hidden">{label}</span>
-                      <span aria-hidden="true">{cell.value === null ? "—" : ""}</span>
-                    </td>
+                    <Tooltip key={cell.at} content={label} delayDuration={0}>
+                      <td
+                        style={{
+                          backgroundColor: `color-mix(in srgb, var(--primary) ${Math.round(cellOpacity(cell.value, max) * 100)}%, transparent)`,
+                        }}
+                      >
+                        <span className="visually-hidden">{label}</span>
+                        <span aria-hidden="true">{cell.value === null ? "—" : ""}</span>
+                      </td>
+                    </Tooltip>
                   );
                 })}
               </tr>

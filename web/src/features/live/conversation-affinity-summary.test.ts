@@ -4,7 +4,7 @@ import {
   AFFINITY_UNASSIGNED,
   AFFINITY_UNKNOWN,
   affinityChips,
-  affinityTooltip,
+  affinityPanel,
 } from "./conversation-affinity-summary";
 
 function entry(overrides: Partial<ConversationAffinity>): ConversationAffinity {
@@ -33,7 +33,7 @@ describe("affinity chips", () => {
     expect(chips.map((chip) => chip.model)).toEqual(["atlas-1", "zyra-2"]);
     expect(chips.map((chip) => chip.label)).toEqual(["上游一号", "上游二号"]);
     for (const chip of chips) expect(chip.label).not.toContain(chip.model);
-    expect(chips[0].title).toContain("atlas-1");
+    expect(chips[0].description).toContain("atlas-1");
   });
 
   it("allows two models to share an upstream name", () => {
@@ -84,9 +84,9 @@ describe("affinity chips", () => {
   });
 });
 
-describe("affinity tooltip", () => {
+describe("affinity panel", () => {
   it("lists one plain row per model with the target and the pending switch", () => {
-    const tooltip = affinityTooltip([
+    const panel = affinityPanel([
       entry({
         model: "zyra-2",
         effective_upstream_name: null,
@@ -105,18 +105,18 @@ describe("affinity tooltip", () => {
         effective_upstream_name: null,
       }),
     ]);
-    expect(tooltip.rows.map((row) => row.model)).toEqual(["atlas-1", "zyra-2"]);
-    expect(tooltip.rows[0]).toMatchObject({ target: AFFINITY_UNASSIGNED, change: undefined });
-    expect(tooltip.rows[1]).toMatchObject({
+    expect(panel.rows.map((row) => row.model)).toEqual(["atlas-1", "zyra-2"]);
+    expect(panel.rows[0]).toMatchObject({ target: AFFINITY_UNASSIGNED, change: undefined });
+    expect(panel.rows[1]).toMatchObject({
       target: "不可用",
       unavailable: true,
       change: "不可用 → 上游二号",
     });
-    expect(tooltip.rows[1].tone).toBe("switch");
+    expect(panel.rows[1].tone).toBe("switch");
   });
 
   it("explains a missing snapshot instead of inventing rows", () => {
-    expect(affinityTooltip(null)).toEqual({ note: "亲和快照不可用", rows: [] });
-    expect(affinityTooltip([])).toEqual({ note: "该会话没有亲和信息", rows: [] });
+    expect(affinityPanel(null)).toEqual({ note: "亲和快照不可用", rows: [] });
+    expect(affinityPanel([])).toEqual({ note: "该会话没有亲和信息", rows: [] });
   });
 });

@@ -195,11 +195,13 @@ function RunTaskControl({
   }
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
-        <Button variant="secondary" ghost icon aria-label={`立即运行 ${label}`} title="立即运行">
-          <Play size={14} aria-hidden="true" />
-        </Button>
-      </Popover.Trigger>
+      <Tooltip content="立即运行" side="bottom">
+        <Popover.Trigger asChild>
+          <Button variant="secondary" ghost icon aria-label={`立即运行 ${label}`}>
+            <Play size={14} aria-hidden="true" />
+          </Button>
+        </Popover.Trigger>
+      </Tooltip>
       <Popover.Portal>
         <Popover.Content
           role="menu"
@@ -279,11 +281,13 @@ function RecalcRunControl({ onCreated }: { onCreated: () => void }) {
         if (!pending) setOpen(next);
       }}
     >
-      <Popover.Trigger asChild>
-        <Button variant="secondary" ghost icon aria-label="立即运行 费用重算" title="立即运行">
-          <Play size={14} aria-hidden="true" />
-        </Button>
-      </Popover.Trigger>
+      <Tooltip content="立即运行" side="bottom">
+        <Popover.Trigger asChild>
+          <Button variant="secondary" ghost icon aria-label="立即运行 费用重算">
+            <Play size={14} aria-hidden="true" />
+          </Button>
+        </Popover.Trigger>
+      </Tooltip>
       <Popover.Portal>
         <Popover.Content
           role="group"
@@ -404,18 +408,18 @@ function TaskList({
             className="min-w-0 flex-1 rounded-md px-2 py-1 text-left"
           >
             <span className="flex items-center gap-1.5">
-              <span
-                className="h-2 w-2 shrink-0 rounded-full"
-                role="img"
-                aria-label={enabled ? "已启用" : "已停用"}
-                title={enabled ? "已启用" : "已停用"}
-                style={{ background: enabled ? "var(--success)" : "var(--muted)" }}
-              />
+              <Tooltip content={enabled ? "已启用" : "已停用"} side="top">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  role="img"
+                  aria-label={enabled ? "已启用" : "已停用"}
+                  style={{ background: enabled ? "var(--success)" : "var(--muted)" }}
+                />
+              </Tooltip>
               <span className="truncate text-sm font-medium">{taskLabel(task)}</span>
             </span>
-            <span
-              className="muted mt-1 block truncate text-xs"
-              title={
+            <Tooltip
+              content={
                 systemTask
                   ? "由模型归属更正或价格时间轴变更触发"
                   : enabled
@@ -423,14 +427,16 @@ function TaskList({
                     : "已停用（无计划）"
               }
             >
-              {subjectName(task)} ·{" "}
-              {systemTask ? "按需触发" : cronLabel(task.cron_expression, zone)} ·{" "}
-              {systemTask
-                ? "由更正或改价触发"
-                : enabled
-                  ? nextRunLabel(task.next_run_at)
-                  : "已停用"}
-            </span>
+              <span className="muted mt-1 block truncate text-xs">
+                {subjectName(task)} ·{" "}
+                {systemTask ? "按需触发" : cronLabel(task.cron_expression, zone)} ·{" "}
+                {systemTask
+                  ? "由更正或改价触发"
+                  : enabled
+                    ? nextRunLabel(task.next_run_at)
+                    : "已停用"}
+              </span>
+            </Tooltip>
           </button>
           <div className="flex shrink-0 items-center gap-0.5">
             {!systemTask && (
