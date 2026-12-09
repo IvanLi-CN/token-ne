@@ -53,3 +53,4 @@
 |price-ledger-binding|active|已实现核心范围；服务端真实 PostgreSQL 全量测试通过，待 CI 与实机验证|`price-ledger-binding/SPEC.md`|-|共享价格台账、模型多对一绑定、按作用域价格源映射与模型编辑页内联新建|
 |price-snapshots|active|已实现；本地验证通过，视觉证据待补|`price-snapshots/SPEC.md`|-|固定远程源价格快照、最近 3 版保留、定时抓取、站内提醒与手动批准|
 |record-table-columns|active|已实现；本地检查通过，视觉证据已确认|`record-table-columns/SPEC.md`|-|记录表共享列注册表、浏览器侧列偏好、列表载荷补齐 token 维度与错误字段|
+|upstream-provider-presets|active|未开始；需求契约已落|`upstream-provider-presets/SPEC.md`|-|厂商预设目录、编辑器自动填充与替换、网关侧请求覆盖、端点路径、会话头派生与能力门禁|

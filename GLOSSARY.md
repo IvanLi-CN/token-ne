@@ -132,6 +132,42 @@ _Avoid_: API root with /v1, endpoint template
 上游期望的请求与响应线格式；未声明时沿用 **Downstream protocol** 与下游路径，`openai_chat_completions` 与 `openai_responses` 表示固定的 OpenAI 线格式。
 _Avoid_: Capability, format, adapter, API style
 
+**Upstream provider preset** (上游厂商预设):
+控制面维护的具名、可版本化的上游连接与兼容性模板；只在上游编辑器中应用，保存后上游持有具体字段，不保持对预设的实时引用。
+_Avoid_: Provider, channel, adapter
+
+**Preset catalog** (预设目录):
+控制面拥有的 **Upstream provider preset** 集合及其单调版本；是预设字段的权威来源，不是 Web 内置常量。
+_Avoid_: Provider list, static config
+
+**Preset application** (预设应用):
+把选中 **Upstream provider preset** 写入上游编辑器中空值（trim 后）或未编辑字段的动作；不覆盖用户已编辑字段，不写 API Key、名称和档位。
+_Avoid_: Sync, import
+
+**Edited state** (已编辑状态):
+每个预设字段在编辑器会话内的状态，表示用户对该字段发生过值变更或初始值非空；聚焦、失焦本身不设置，预设填充和地址替换会清除。
+_Avoid_: Touched, dirty flag
+
+**Base URL auto-fill** (地址自动填充):
+厂商切换时，在 **Upstream base URL** 为空（trim 后）或未编辑的情况下写入预设地址的行为；只在厂商切换时发生，不在输入过程中覆盖。
+_Avoid_: Default URL, overwrite
+
+**Base URL replace action** (地址替换动作):
+选中预设且当前 **Upstream base URL** 规范化后（trim、去掉末尾 `/` 与末尾完整 `/v1` 段）与预设不同时，由管理员显式用预设值替换并清除已编辑状态的动作。
+_Avoid_: Reset form, force apply
+
+**Compatibility override** (兼容覆盖):
+预设写入上游、由 core 在出站请求上执行的通用字段集合，包括端点路径、请求头、请求体默认值、重写操作和会话头；不是 per-provider 代码。
+_Avoid_: Transformer, middleware
+
+**Endpoint path override** (端点路径覆盖):
+按端点种类替换默认版本路径追加的预设字段；只改变路径，不改变 host、TLS、出站代理或 SSRF 校验。
+_Avoid_: Base URL rewrite, route
+
+**Session header** (会话头):
+由 core 从现有会话亲和键派生，或在亲和键缺失时生成请求级 UUID，并写入上游请求的 header；不要求下游客户端发送或改变行为。
+_Avoid_: Client session header, downstream header
+
 **Protocol conversion** (协议转换):
 在 **Downstream protocol** 与 **Upstream wire protocol** 之间转换请求、响应和流式事件的过程；下游看到的协议不变。
 _Avoid_: Translation, adaptation, bridging
