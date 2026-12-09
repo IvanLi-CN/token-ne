@@ -4,6 +4,10 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Keep headroom for the control plane's null-filled JSON encoding, which is
+/// larger than serde's skip-serializing representation.
+const TRACE_BUDGET: usize = 6144;
+
 /// One upstream attempt inside a request. Only the terminal attempt feeds
 /// accounting; every attempt is retained for routing observability.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -236,7 +240,7 @@ impl UsageEvent {
         let Some(route) = self.route_trace.as_mut() else {
             return;
         };
-        while trace_size(attempts, route) > 8192 {
+        while trace_size(attempts, route) > TRACE_BUDGET {
             route.truncated = true;
             if !route.excluded.is_empty() {
                 route.excluded.clear();
@@ -250,7 +254,7 @@ impl UsageEvent {
                 break;
             }
         }
-        if trace_size(attempts, route) > 8192 {
+        if trace_size(attempts, route) > TRACE_BUDGET {
             self.route_trace = None;
         }
     }
@@ -379,6 +383,15 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         upstream_duration_ms: f.attempt_duration.map(|d| d.as_millis() as u64),
         status_rewritten_from: f.status_rewritten_from,
     };
+    if let Some(route) = event.route_trace.as_mut() {
+        let requested = bounded(&route.requested_model, 256);
+        let resolved = bounded(&route.resolved_model, 256);
+        if requested != route.requested_model || resolved != route.resolved_model {
+            route.truncated = true;
+        }
+        route.requested_model = requested;
+        route.resolved_model = resolved;
+    }
     event.fit_trace();
     event
 }

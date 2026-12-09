@@ -623,3 +623,22 @@ fn assemble_omits_reasoning_effort_when_absent() {
     let event = assemble(&facts(), "instance");
     assert_eq!(event.reasoning_effort, None);
 }
+
+#[test]
+fn assemble_bounds_route_trace_models() {
+    let mut f = facts();
+    f.route_trace = Some(RouteSnapshot {
+        requested_model: "r".repeat(300),
+        resolved_model: "s".repeat(300),
+        resolution: None,
+        affinity: None,
+        candidates: Vec::new(),
+        excluded: Vec::new(),
+        truncated: false,
+    });
+    let event = assemble(&f, "instance");
+    let trace = event.route_trace.expect("route trace");
+    assert_eq!(trace.requested_model.chars().count(), 256);
+    assert_eq!(trace.resolved_model.chars().count(), 256);
+    assert!(trace.truncated);
+}

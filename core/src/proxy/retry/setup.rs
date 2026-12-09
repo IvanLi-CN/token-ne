@@ -183,7 +183,7 @@ fn build_route_trace(
         excluded,
         truncated,
     };
-    while serde_json::to_vec(&snapshot).is_ok_and(|raw| raw.len() > 8192) {
+    while serde_json::to_vec(&snapshot).is_ok_and(|raw| raw.len() > 6144) {
         snapshot.truncated = true;
         if !snapshot.excluded.is_empty() {
             snapshot.excluded.clear();
