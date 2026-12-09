@@ -617,6 +617,40 @@ func TestDataPlaneSettingsDefaultAndConfirmedUpdate(t *testing.T) {
 	}
 }
 
+func TestDataPlaneSettingsAffinityValidation(t *testing.T) {
+	h, repo, cfg, cookie := testAPI(t)
+	for _, tc := range []struct {
+		name string
+		body string
+		code int
+	}{
+		{"null", `{"stream_usage_injection":true,"affinity_last_resort_max_context_tokens":null}`, 422},
+		{"float", `{"stream_usage_injection":true,"affinity_last_resort_max_context_tokens":100000.5}`, 400},
+		{"low", `{"stream_usage_injection":true,"affinity_last_resort_max_context_tokens":9999}`, 422},
+		{"high", `{"stream_usage_injection":true,"affinity_standard_max_context_tokens":10000001}`, 422},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if w := request(h, cfg, cookie, "PUT", "/api/data-plane-settings", tc.body); w.Code != tc.code {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.code, w.Body.String())
+			}
+		})
+	}
+	body := `{"stream_usage_injection":true,"affinity_last_resort_max_context_tokens":120000,"affinity_standard_max_context_tokens":60000}`
+	if w := request(h, cfg, cookie, "PUT", "/api/data-plane-settings", body); w.Code != 200 {
+		t.Fatalf("valid affinity update: %d %s", w.Code, w.Body.String())
+	}
+	got := request(h, cfg, cookie, "GET", "/api/data-plane-settings", "").Body.String()
+	if !strings.Contains(got, `"affinity_last_resort_max_context_tokens":120000`) ||
+		!strings.Contains(got, `"affinity_standard_max_context_tokens":60000`) {
+		t.Fatalf("stored affinity not returned: %s", got)
+	}
+	last := repo.audits[len(repo.audits)-1]
+	if !strings.Contains(string(last.Payload), `"affinity_last_resort_max_context_tokens":120000`) ||
+		!strings.Contains(string(last.Payload), `"affinity_standard_max_context_tokens":60000`) {
+		t.Fatalf("affinity change not audited: %+v", last)
+	}
+}
+
 func TestModelMetadataOnlyLockDoesNotProvideBilling(t *testing.T) {
 	h, repo, cfg, cookie := testAPI(t)
 	repo.models["example"] = store.Model{

@@ -206,6 +206,8 @@ window.fetch = async (input, init) => {
         stream_usage_injection: true,
         default_request_compression_algorithm: "identity",
         default_request_compression_level: "balanced",
+        affinity_last_resort_max_context_tokens: 100_000,
+        affinity_standard_max_context_tokens: 50_000,
       });
     case "/api/settings/auth":
       return Response.json(authSettings);

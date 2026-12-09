@@ -106,6 +106,21 @@ impl LruCache {
         }
     }
 
+    /// Refresh the observed token count on an existing entry without replacing
+    /// the binding. Confirmed observations keep the same generation, which
+    /// `supersedes` intentionally ignores.
+    pub(super) fn observe_tokens(&mut self, key: &AffinityKey, generation: u64, tokens: u64) {
+        let Some(entry) = self.entries.get_mut(key) else {
+            return;
+        };
+        let Some(exact) = entry.resolution.exact.as_mut() else {
+            return;
+        };
+        if exact.generation == generation {
+            exact.last_input_tokens = Some(tokens);
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();

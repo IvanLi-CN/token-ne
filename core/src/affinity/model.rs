@@ -17,6 +17,9 @@ pub struct Binding {
     pub generation: u64,
     #[serde(default)]
     pub source: String,
+    /// Most recent complete-success prompt token count for this binding.
+    #[serde(default)]
+    pub last_input_tokens: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -65,6 +68,7 @@ pub enum Source {
     Exact,
     TemporaryFailover,
     FaultFailover,
+    TierPreference,
     Manual,
     Disabled,
 }
@@ -76,6 +80,7 @@ impl Source {
             Self::Exact => "exact",
             Self::TemporaryFailover => "temporary_failover",
             Self::FaultFailover => "fault_failover",
+            Self::TierPreference => "tier_preference",
             Self::Manual => "manual",
             Self::Disabled => "disabled",
         }

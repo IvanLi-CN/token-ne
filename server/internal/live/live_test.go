@@ -1415,6 +1415,14 @@ func TestAffinitySwitchDerivation(t *testing.T) {
 		{name: "temporary failover back on binding", source: new("temporary_failover"), actual: new(upA), binding: new(upA)},
 		{name: "temporary failover without affinity target", source: new("temporary_failover"), actual: new(upB), binding: nil},
 		{name: "temporary failover without actual upstream", source: new("temporary_failover"), actual: nil, binding: new(upA)},
+		// A tier preference is a detour only when it left its binding.
+		{name: "tier preference", source: new("tier_preference"), actual: new(upB), binding: new(upA),
+			wantReason: "tier_preference", wantFrom: new(upA), wantTo: new(upB)},
+		{name: "tier preference back on binding", source: new("tier_preference"), actual: new(upA), binding: new(upA)},
+		{name: "tier preference without affinity target", source: new("tier_preference"), actual: new(upB), binding: nil},
+		{name: "tier preference against a moved bucket", source: new("tier_preference"), actual: new(upB), binding: new(upA), bucket: new(upC),
+			wantReason: "tier_preference", wantFrom: new(upC), wantTo: new(upB)},
+		{name: "tier preference whose bucket names the target", source: new("tier_preference"), actual: new(upB), binding: nil, bucket: new(upB)},
 		// A fault failover's old binding is not captured yet, so the source alone
 		// states the deviation and only the new target renders.
 		{name: "fault failover", source: new("fault_failover"), actual: new(upB), binding: nil,

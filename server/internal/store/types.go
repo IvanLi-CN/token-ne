@@ -448,8 +448,9 @@ type Repository interface {
 	SetStreamUsageInjection(context.Context, bool, Audit) error
 	BusinessTimezone(context.Context) (string, bool, error)
 	SetBusinessTimezone(context.Context, string, Audit) error
-	SetDataPlaneSettings(context.Context, bool, *string, *string, Audit) error
+	SetDataPlaneSettings(context.Context, bool, *string, *string, *int64, *int64, Audit) error
 	RequestCompressionDefaults(context.Context) (RequestCompressionDefaults, error)
+	AffinityPreferences(context.Context) (AffinityPreferences, error)
 	SetRequestCompressionDefaults(context.Context, RequestCompressionDefaults, Audit) error
 	FeatureStates(context.Context) (map[string]FeatureState, error)
 	SetFeatureState(context.Context, string, json.RawMessage, int64, string, Audit) (FeatureState, error)

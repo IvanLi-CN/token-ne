@@ -929,7 +929,7 @@ server/
 | POST | `/api/cores/prune` | 清零证明满足时删除容器与状态目录；`force=true` 只删容器 |
 | GET | `/api/cores/spool` | 查看各实例 spool 摘要 |
 | GET | `/api/audit` | 审计查询 |
-| GET/PUT | `/api/data-plane-settings` | 读取/修改数据面开关（`stream_usage_injection`）与全局压缩默认值，写入 `system_state` 并入库审计 |
+| GET/PUT | `/api/data-plane-settings` | 读取/修改数据面开关（`stream_usage_injection`）、全局压缩默认值与亲和档位移交阈值（`affinity_last_resort_max_context_tokens` / `affinity_standard_max_context_tokens`），写入 `system_state` 并入库审计 |
 
 分页使用游标：`cursor` + `limit`，返回 `next_cursor`，避免深分页。目录、路由、策略、出站代理、代理订阅和价格使用独立 API，但目录项不会隐式成为可路由模型，价格报价不会直接覆盖当前价格。上游写入接受可选 `egress_proxy_id`；绑定禁用、缺失或 `degraded` 代理时允许保存但必须显示不可用，上游不进入候选。
 
