@@ -95,6 +95,12 @@ function nextLabel(code: string) {
   return match ? `切换到候选 #${match[1]}` : code;
 }
 
+function nextActionLabel(code: string) {
+  if (code === "same_candidate") return "同一候选";
+  const match = /^candidate_order=(\d+)$/.exec(code);
+  return match ? `候选 #${match[1]}` : code;
+}
+
 function scopeLabel(scope?: string | null) {
   if (scope === "upstream") return "上游作用域";
   if (scope === "global") return "全局";
@@ -502,9 +508,10 @@ function CompactRetry({ attempt, nextCode }: { attempt: AttemptFact; nextCode: s
   return (
     <details className="route-trace-compact-retry">
       <summary>
+        <span>尝试 #{attempt.attempt_index}</span>
         <span>重试原因：{labelOf(retryReasonLabels, retryReasonCode(attempt))}</span>
         <span>上游状态：{attempt.http_status ?? "未收到响应"}</span>
-        <span>下一步：{nextLabel(nextCode)}</span>
+        <span>下一步：{nextActionLabel(nextCode)}</span>
       </summary>
       <RetryFacts attempt={attempt} nextCode={nextCode} />
     </details>
