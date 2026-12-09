@@ -43,6 +43,8 @@ const defaults: DataPlaneSettings = {
   stream_usage_injection: true,
   default_request_compression_algorithm: "deflate",
   default_request_compression_level: "best",
+  affinity_last_resort_max_context_tokens: 100_000,
+  affinity_standard_max_context_tokens: 50_000,
 };
 
 function response(body: unknown, status = 200) {

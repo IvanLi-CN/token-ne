@@ -41,6 +41,7 @@ export const systemSections: readonly SystemSection[] = [
       { href: "/system/cores#core-deployments", label: "部署进度" },
       { href: "/system/cores#core-inventory", label: "核心实例与版本" },
       { href: "/system/cores#data-plane-settings", label: "数据面设置" },
+      { href: "/system/cores#affinity-preferences", label: "亲和偏好" },
     ],
   },
   {

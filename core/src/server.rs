@@ -796,12 +796,13 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
     }
     let affinity = affinity_resolution.map(|(resolution, key)| {
-        affinity::rank(
+        affinity::rank_with_preferences(
             &mut candidates,
             &resolution,
             &config.downstream_keys[auth.key_index].id,
             &key,
             &resolution_model,
+            config.affinity_preferences.as_ref(),
         )
     });
     if affinity.as_ref().is_some_and(|selection| selection.blocked) {

@@ -1,5 +1,5 @@
 use super::model::{Resolution, Selection, Source};
-use crate::config::UpstreamTier;
+use crate::config::{AffinityPreferences, UpstreamTier};
 use crate::proxy::routing::Candidate;
 use axum::http::HeaderMap;
 use serde_json::Value;
@@ -51,12 +51,20 @@ fn order(
     downstream_key_id: &str,
     prompt_cache_key: &str,
     resolved_model_id: &str,
+    promote_primary: bool,
 ) {
     candidates.sort_by(|a, b| {
+        let promote = if promote_primary {
+            let a_primary = a.upstream.tier() == UpstreamTier::Primary;
+            let b_primary = b.upstream.tier() == UpstreamTier::Primary;
+            b_primary.cmp(&a_primary)
+        } else {
+            std::cmp::Ordering::Equal
+        };
         let a_resort = a.upstream.tier() == UpstreamTier::LastResort;
         let b_resort = b.upstream.tier() == UpstreamTier::LastResort;
-        a_resort
-            .cmp(&b_resort)
+        promote
+            .then_with(|| a_resort.cmp(&b_resort))
             .then_with(|| {
                 recent_index(&resolution.recent_upstreams, a)
                     .cmp(&recent_index(&resolution.recent_upstreams, b))
@@ -86,6 +94,12 @@ fn has_higher_tier(candidates: &[Candidate<'_>]) -> bool {
         .any(|candidate| candidate.upstream.tier() != UpstreamTier::LastResort)
 }
 
+fn has_primary_tier(candidates: &[Candidate<'_>]) -> bool {
+    candidates
+        .iter()
+        .any(|candidate| candidate.upstream.tier() == UpstreamTier::Primary)
+}
+
 fn selection(
     resolution: &Resolution,
     source: Source,
@@ -104,11 +118,12 @@ fn selection(
     }
 }
 
-/// Exact bindings win, then a manual fallback. A last_resort exact binding is
-/// deferred while any primary/standard candidate exists; the deferral is
-/// reported as fault failover so a success can rebind through the existing
-/// observation path. Without a binding every candidate is ranked by tier, the
-/// conversation's recent successes and the contract hash.
+/// Exact bindings win, then a manual fallback. An automatic exact binding may
+/// hand over to a higher tier when its most recent observed context tokens are
+/// within the configured threshold: last_resort yields to primary/standard, and
+/// standard upgrades to primary. Missing observations and an absent preferences
+/// block keep the pre-preference behavior. Without a binding every candidate is
+/// ranked by tier, the conversation's recent successes and the contract hash.
 pub fn rank(
     candidates: &mut Vec<Candidate<'_>>,
     resolution: &Resolution,
@@ -116,27 +131,71 @@ pub fn rank(
     prompt_cache_key: &str,
     resolved_model_id: &str,
 ) -> Selection {
+    rank_with_preferences(
+        candidates,
+        resolution,
+        downstream_key_id,
+        prompt_cache_key,
+        resolved_model_id,
+        None,
+    )
+}
+
+pub fn rank_with_preferences(
+    candidates: &mut Vec<Candidate<'_>>,
+    resolution: &Resolution,
+    downstream_key_id: &str,
+    prompt_cache_key: &str,
+    resolved_model_id: &str,
+    preferences: Option<&AffinityPreferences>,
+) -> Selection {
     if let Some(binding) = &resolution.exact
         && let Some(index) = candidates
             .iter()
             .position(|candidate| candidate.upstream.id == binding.upstream_id)
     {
         let manual = binding.source == "manual_seed";
-        let last_resort = candidates[index].upstream.tier() == UpstreamTier::LastResort;
-        if !manual && last_resort && has_higher_tier(candidates) {
-            // A last-resort binding must not hold traffic while a primary or
-            // standard candidate is available. Keep the generation token so a
-            // complete success can replace the old binding.
+        let tier = candidates[index].upstream.tier();
+        // Missing observations keep the pre-preference behavior: last_resort
+        // always yields, standard never upgrades. An absent preferences block
+        // (an older snapshot) does the same.
+        let last_resort_handover = preferences.is_none_or(|preferences| {
+            binding
+                .last_input_tokens
+                .is_none_or(|tokens| tokens <= preferences.last_resort_max_context_tokens)
+        });
+        let standard_handover = preferences.is_some_and(|preferences| {
+            binding
+                .last_input_tokens
+                .is_some_and(|tokens| tokens <= preferences.standard_max_context_tokens)
+        });
+        let handover = if manual {
+            None
+        } else {
+            match tier {
+                UpstreamTier::LastResort if has_higher_tier(candidates) && last_resort_handover => {
+                    Some((Source::FaultFailover, false))
+                }
+                UpstreamTier::Standard if has_primary_tier(candidates) && standard_handover => {
+                    Some((Source::TierPreference, true))
+                }
+                _ => None,
+            }
+        };
+        if let Some((source, promote_primary)) = handover {
+            // Keep the generation token so a complete success can replace the
+            // old binding through the observation path.
             order(
                 candidates,
                 resolution,
                 downstream_key_id,
                 prompt_cache_key,
                 resolved_model_id,
+                promote_primary,
             );
             return selection(
                 resolution,
-                Source::FaultFailover,
+                source,
                 Some(binding.generation),
                 None,
                 false,
@@ -150,6 +209,7 @@ pub fn rank(
             downstream_key_id,
             prompt_cache_key,
             resolved_model_id,
+            false,
         );
         candidates.insert(0, candidate);
         return selection(
@@ -177,6 +237,7 @@ pub fn rank(
             downstream_key_id,
             prompt_cache_key,
             resolved_model_id,
+            false,
         );
         return selection(
             resolution,
@@ -211,6 +272,7 @@ pub fn rank(
                 downstream_key_id,
                 prompt_cache_key,
                 resolved_model_id,
+                false,
             );
             candidates.insert(0, candidate);
             return selection(
@@ -237,6 +299,7 @@ pub fn rank(
         downstream_key_id,
         prompt_cache_key,
         resolved_model_id,
+        false,
     );
     selection(resolution, Source::Fresh, None, None, false, false)
 }

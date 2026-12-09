@@ -114,6 +114,7 @@ impl AffinityRuntime {
                             {
                                 runtime.observe_rejected.fetch_add(1, Ordering::Relaxed);
                             }
+                            runtime.record_observed_tokens(&job.key, &response.exact);
                             let resolution = Resolution {
                                 epoch: response.epoch,
                                 fallback: response.fallback,
@@ -275,6 +276,21 @@ impl AffinityRuntime {
         }
     }
 
+    /// A confirmed observation keeps the binding generation but may carry a
+    /// newer context token count. `store`/`supersedes` ignore same-generation
+    /// snapshots, so refresh the field on the existing entry explicitly.
+    pub(super) fn record_observed_tokens(&self, key: &AffinityKey, exact: &Option<Binding>) {
+        let Some(binding) = exact else {
+            return;
+        };
+        let Some(tokens) = binding.last_input_tokens else {
+            return;
+        };
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.observe_tokens(key, binding.generation, tokens);
+        }
+    }
+
     pub(super) fn store_prewarm(
         &self,
         key: AffinityKey,
@@ -425,6 +441,7 @@ impl AffinityRuntime {
                             upstream_id: binding.upstream_id,
                             generation: binding.generation,
                             source: binding.source,
+                            last_input_tokens: binding.last_input_tokens,
                         }),
                         recent_upstreams: binding.recent_upstreams,
                     };
@@ -494,6 +511,7 @@ impl AffinityRuntime {
             "observed_generation": facts.affinity_generation,
             "affinity_source": facts.affinity_source.unwrap_or(Source::Fresh).as_str(),
             "complete_success": complete_success,
+            "input_tokens": facts.usage.and_then(|usage| usage.input),
         });
         let bytes = serde_json::to_vec(&body).map_or(0, |body| body.len());
         let queued = self.observe_bytes.fetch_add(bytes as u64, Ordering::AcqRel);

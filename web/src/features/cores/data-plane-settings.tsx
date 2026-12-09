@@ -11,6 +11,7 @@ import {
 } from "../../lib/compression";
 import { queryKeys } from "../../lib/query-client";
 import { coreError } from "./actions";
+import { AffinityPreferencesSection } from "./affinity-preferences";
 import { coresApi, coresPolling, type DataPlaneSettings } from "./api";
 
 const compressionAlgorithmChoices: Record<
@@ -38,11 +39,13 @@ const compressionLevelChoices: Record<
 // consequences (missing token and cost facts) are silent afterwards.
 export function DataPlaneSettingsCard() {
   const [confirming, setConfirming] = useState(false);
+  const [affinityPending, setAffinityPending] = useState(false);
   const [receipt, setReceipt] = useState("");
   // null 表示跟随已保存设置；有草稿时开关保存的仍是已保存的压缩默认值。
-  const [draft, setDraft] = useState<Omit<DataPlaneSettings, "stream_usage_injection"> | null>(
-    null,
-  );
+  const [draft, setDraft] = useState<Pick<
+    DataPlaneSettings,
+    "default_request_compression_algorithm" | "default_request_compression_level"
+  > | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const queryClient = useQueryClient();
   const settings = useQuery({
@@ -72,7 +75,7 @@ export function DataPlaneSettingsCard() {
       );
     },
   });
-  const busy = updateSwitch.isPending || updateDefaults.isPending;
+  const busy = updateSwitch.isPending || updateDefaults.isPending || affinityPending;
   const algorithm =
     draft?.default_request_compression_algorithm ?? saved?.default_request_compression_algorithm;
   const level =
@@ -221,6 +224,23 @@ export function DataPlaneSettingsCard() {
             </div>
           </>
         )}
+        <section
+          id="affinity-preferences"
+          className="anchor-card border-t border-[var(--border-quiet)] pt-4"
+          aria-label="亲和档位偏好"
+        >
+          {settings.isPending ? (
+            <Spinner label="正在加载亲和偏好" />
+          ) : settings.isError ? (
+            <p className="muted text-sm">亲和偏好加载失败</p>
+          ) : saved ? (
+            <AffinityPreferencesSection
+              saved={saved}
+              busy={busy}
+              onPendingChange={setAffinityPending}
+            />
+          ) : null}
+        </section>
         {(updateSwitch.isError || updateDefaults.isError) && (
           <p role="alert" className="field-error">
             {coreError(updateDefaults.error ?? updateSwitch.error ?? new Error("保存失败"))}

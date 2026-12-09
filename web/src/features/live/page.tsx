@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router";
 import { PageTitle } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import { LiveProvider } from "./context";
 import type { LiveTopicSpec } from "./contract";
 import { type ActivityMetric, type HeatmapMetric, HOUR } from "./derive";
@@ -239,19 +240,19 @@ function LiveBody({
     <div className="live-page">
       <div className="live-view-tabs" role="tablist" aria-label="实时视图">
         {liveViews.map((item) => (
-          <button
-            key={item.id}
-            id={`live-tab-${item.id}`}
-            type="button"
-            role="tab"
-            aria-selected={view === item.id}
-            aria-controls={`live-view-${item.id}`}
-            className="live-view-tab"
-            onClick={() => onView(item.id)}
-            title={item.summary}
-          >
-            {item.label}
-          </button>
+          <Tooltip key={item.id} content={item.summary} side="bottom">
+            <button
+              id={`live-tab-${item.id}`}
+              type="button"
+              role="tab"
+              aria-selected={view === item.id}
+              aria-controls={`live-view-${item.id}`}
+              className="live-view-tab"
+              onClick={() => onView(item.id)}
+            >
+              {item.label}
+            </button>
+          </Tooltip>
         ))}
       </div>
       <div

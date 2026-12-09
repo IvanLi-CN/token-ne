@@ -50,6 +50,7 @@ create table conversation_affinity_bindings (
   upstream_id uuid not null references upstreams(id) on delete restrict,
   source text not null check (source in ('automatic', 'manual_seed')),
   generation bigint not null default 1 check (generation > 0),
+  last_input_tokens bigint check (last_input_tokens is null or last_input_tokens >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   last_used_at timestamptz not null default now(),
@@ -105,13 +106,18 @@ create index conversation_affinity_observations_created
 ```json
 {
   "features": { "conversation_affinity": true },
-  "affinity_manual_epoch": 7
+  "affinity_manual_epoch": 7,
+  "affinity_preferences": {
+    "last_resort_max_context_tokens": 100000,
+    "standard_max_context_tokens": 50000
+  }
 }
 ```
 
 - `features.conversation_affinity`：功能注册默认启用；配置快照字段缺失按 `false`（旧 core 兼容）。只有 `/internal/v1/meta` 声明 `conversation_affinity` 的实例才允许为 `true`。
 - `affinity_manual_epoch`：可选非负整数，缺失按 `0`；人工绑定、清除 fallback 与完整 reset 必须推进它；自动绑定不得推进。
-- 两个字段都不改变 `config_schema_version`；旧核心忽略未知字段。
+- `affinity_preferences`：可选对象，两个字段均为 10000–10000000 的整数；缺失时核心保持功能引入前的行为（兜底总是让位、普通不升级）。只在 `features.conversation_affinity=true` 时携带。
+- 这些字段都不改变 `config_schema_version`；旧核心忽略未知字段。
 
 ## 3. 内部 API
 
@@ -144,6 +150,7 @@ create index conversation_affinity_observations_created
     "upstream_id": "uuid",
     "generation": 2,
     "source": "automatic|manual_seed",
+    "last_input_tokens": 12345,
     "last_used_at": "date-time"
   }
 }
@@ -166,8 +173,9 @@ create index conversation_affinity_observations_created
   "upstream_id": "uuid",
   "observed_epoch": 3,
   "observed_generation": 2,
-  "affinity_source": "fresh|exact|manual|fault_failover|temporary_failover",
-  "complete_success": true
+  "affinity_source": "fresh|exact|manual|fault_failover|temporary_failover|tier_preference",
+  "complete_success": true,
+  "input_tokens": 12345
 }
 ```
 
@@ -185,6 +193,7 @@ create index conversation_affinity_observations_created
     "upstream_id": "uuid",
     "generation": 2,
     "source": "automatic|manual_seed",
+    "last_input_tokens": 12345,
     "last_used_at": "date-time"
   }
 }
@@ -198,18 +207,21 @@ create index conversation_affinity_observations_created
 | `affinity_source == temporary_failover` | `applied=false, reason=temporary_failover` |
 | `observed_epoch != current_epoch` | `applied=false, reason=stale_epoch` |
 | 精确桶存在、`observed_generation == generation`、`affinity_source == fault_failover`、来源为 `automatic` | 替换 `upstream_id`，`generation += 1`；`applied=true, reason=replaced` |
+| 精确桶存在、`observed_generation == generation`、`affinity_source == tier_preference`、来源为 `automatic`、目标与当前精确桶不同 | 替换 `upstream_id`，`generation += 1`；`applied=true, reason=replaced` |
 | 精确桶存在、`observed_generation == generation`、`affinity_source == fault_failover`、来源为 `manual_seed` | `applied=false, reason=generation_conflict` |
+| 精确桶存在、`observed_generation == generation`、`affinity_source == tier_preference`、来源为 `manual_seed` | `applied=false, reason=generation_conflict` |
 | 精确桶存在、`observed_generation == null`、目标与当前精确桶相同 | 节流更新 `last_used_at`；`applied=true, reason=confirmed` |
 | 精确桶存在且 `observed_generation == generation` | 节流更新 `last_used_at`；`applied=true, reason=confirmed` |
 | 精确桶存在但 generation 不匹配 | `applied=false, reason=generation_conflict` |
 | 精确桶不存在且 `observed_generation != null` | `applied=false, reason=unknown_binding` |
+| 精确桶不存在且 `affinity_source == tier_preference` | `applied=false, reason=generation_conflict` |
 | 精确桶不存在、fallback 存在且 `upstream_id == fallback.upstream_id` | 插入 `source='manual_seed'`，generation `1`；`applied=true, reason=created` |
 | 精确桶不存在、fallback 存在但 `upstream_id != fallback.upstream_id` | `applied=false, reason=fallback_mismatch`，返回 fallback correction；不得用本次目标覆盖人工绑定 |
 | 精确桶不存在且 fallback 不存在 | 插入 `source='automatic'`，generation `1`；`applied=true, reason=created` |
 
 拒绝响应必须附带当前 `epoch`、`fallback` 与 `exact` 快照，供 core 覆盖缓存。`last_used_at` 仅在该值早于当前时间 1 小时时更新；节流不得跳过创建、确认或替换。
 
-observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一次处理结果，不重复推进 generation 或 `last_used_at`。精确桶来源为 `manual_seed` 时必须拒绝 `fault_failover` 替换（`reason=generation_conflict`），人工硬约束只允许人工改绑或 reset 解除。
+observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一次处理结果，不重复推进 generation 或 `last_used_at`。精确桶来源为 `manual_seed` 时必须拒绝 `fault_failover` 或 `tier_preference` 替换（`reason=generation_conflict`），人工硬约束只允许人工改绑或 reset 解除。
 
 ### 3.3 `GET /internal/v1/affinity/snapshot`
 
@@ -235,6 +247,7 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
           "upstream_id": "uuid",
           "source": "automatic|manual_seed",
           "generation": 2,
+          "last_input_tokens": 12345,
           "last_used_at": "date-time"
         }
       ]
@@ -285,6 +298,7 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
       "upstream_name": "string",
       "source": "automatic|manual_seed",
       "generation": 2,
+      "last_input_tokens": 12345,
       "created_at": "date-time",
       "updated_at": "date-time",
       "last_used_at": "date-time"
@@ -342,7 +356,7 @@ observe 必须按 `(instance_id, request_id)` 幂等：重复上报返回第一�
 ```sql
 alter table usage_events
   add column affinity_source text null
-    check (affinity_source in ('fresh','exact','manual','fault_failover','temporary_failover','disabled')),
+    check (affinity_source in ('fresh','exact','manual','fault_failover','temporary_failover','tier_preference','disabled')),
   add column affinity_epoch bigint null,
   add column affinity_generation bigint null,
   add column affinity_upstream_id uuid null,
@@ -354,7 +368,7 @@ create index usage_events_affinity_time
 
 索引不设 `where prompt_cache_key is not null`：§4.5 的查询用参数化等值过滤该列，而部分索引能否被规划器采用取决于它能否证明参数非空（generic plan 下可能证不出），因此这里选择一定能支撑该查询的全量索引，代价是也为 `prompt_cache_key` 为空的行维护条目。
 
-- 五个字段均可空；未启用、无亲和键或旧 core 事件保持 `null`。功能关闭优先记为 `disabled`；`disabled` 时 epoch/generation 也为空，`fresh` 时 generation 为空但 epoch 可携带观察令牌。`affinity_upstream_id` 是首次尝试的绑定目标（精确桶或 fallback），不是终态上游；fresh、fault_failover 与 disabled 时为空；fault_failover 的首次尝试不使用绑定目标。
+- 五个字段均可空；未启用、无亲和键或旧 core 事件保持 `null`。功能关闭优先记为 `disabled`；`disabled` 时 epoch/generation 也为空，`fresh` 时 generation 为空但 epoch 可携带观察令牌。`affinity_upstream_id` 是首次尝试的绑定目标（精确桶或 fallback），不是终态上游；fresh、fault_failover、tier_preference 与 disabled 时为空；故障接管与档位偏好切换的首次尝试不使用绑定目标。
 - `affinity_previous_upstream_id` 只在 `affinity_source=fault_failover` 时记录故障接管前的旧绑定目标（无论接管请求是否完成替换），其他来源为 `null`；它使 Live 能重建 `old → new`，不依赖已被覆盖的绑定行。该字段与 `affinity_upstream_id` 都不参与路由、计费或权限。
 - `affinity_previous_upstream_id` 由 **Core** 从本次请求解析到的绑定目标填入（resolve 响应、缓存或预热快照中的精确桶），即首次尝试前的绑定事实；故障接管时该目标已不在候选集合，因此不会作为本次尝试目标。持久化只由 usage 事件摄入；只读的在途活跃快照 MUST 携带 `affinity_source`、`affinity_upstream_id` 与 `affinity_previous_upstream_id`（无亲和时为 `null`），供切换态在终态前可见。
 - `usage-batch` schema 接受缺失、`null` 与合法枚举；其他值按单条事件拒绝并定位字段，但不因为字段缺失拒绝整条事件。

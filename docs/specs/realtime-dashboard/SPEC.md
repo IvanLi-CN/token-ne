@@ -22,7 +22,7 @@
 - `Live conversation`（实时会话）：共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体。
 - `Affinity summary`（亲和摘要）：**Live conversation** 每个模型的 **Effective affinity target**、绑定来源与 **Affinity switch** 瞬态；只来自 5 分钟工作集快照与当前绑定快照，不包含历史会话。
 - `Effective affinity target`（有效亲和目标）：该会话模型绑定优先的展示目标；精确桶优先，否则 fallback，否则“待分配”。它是展示与亲和统计口径，不是本次尝试的实际上游。
-- `Affinity switch`（亲和切换）：自动精确桶的目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover` 或 `fault_failover` 的瞬态；下一次终态尝试回到精确桶目标（故障接管则为新绑定目标）时结束。
+- `Affinity switch`（亲和切换）：自动精确桶的目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover`、`fault_failover` 或 `tier_preference` 的瞬态；下一次终态尝试回到精确桶目标（故障接管或档位偏好切换则为新绑定目标）时结束。
 - `Data freshness`（数据新鲜度）：事件发生到出现在 **Live view** 之间的时效；以最后事件时间、摄入延迟和连接状态表达。
 - `Live channel`（实时通道）：已认证的单一 SSE 连接，按 topic 下发 snapshot、replay 与 live 更新。
 - Interfaces: `GET /api/events`（SSE）、`GET /internal/v1/live`（core 活跃快照）、`usage_events.prompt_cache_key`、`/live` 前端路由、`/live/conversations/:downstreamKeyId/:encodedPromptCacheKey`、`/live/upstreams/:id`、`GET /api/affinity-bindings/{downstream_key_id}/{encodedPromptCacheKey}/requests`、`live.upstream-detail`（上游详情的对话/模型页与 3×4 批量指标）、`live.conversations` 与 `live.upstreams` 的亲和摘要字段、demo runtime 的 `/api/events` mock。
@@ -129,10 +129,10 @@
 
 ### REQ-LIVE-010
 
-- **Working set** MUST 以卡片展示：会话键、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 tooltip 与详情页可读。
-- 每个涉及模型 MUST 有一个亲和 chip；chip 可见文本 MUST 只显示该模型的 **Effective affinity target** 上游名（重复上游名 MUST 允许），**Affinity switch** 瞬态例外：切换中的 chip MUST 显示 `old → new`，`fault_failover` 显示 `绑定失效 → new`，MUST NOT 只显示新目标而隐去切换；chip MUST 按模型名升序排列，`title`/`aria-label` MUST 带模型名。状态优先级：亲和快照为 `null` 时显示“未知”；`affinity` 为空数组时显示“无亲和信息”；无精确桶且无 fallback 时显示“待分配”；`effective_upstream_name` 为 `null`、目标不可路由或已归档时显示“不可用”，MUST NOT 冒充普通上游名。
-- 会话卡片元数据区 MUST 支持指针悬浮与键盘聚焦显示 tooltip；tooltip MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 tooltip 内使用 chip；目标不可用 MUST 在 tooltip 说明“不可用”及实际去向（如有切换）。
-- **Affinity switch** MUST 只在自动精确桶的目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束，`fault_failover` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 保持最短 3 秒可见以避免闪烁；`fault_failover` MUST 使用“绑定失效 → new”的警示语义，MUST NOT 冒充正常切换；fallback 与 `manual_seed` 是硬约束，MUST NOT 显示切换。
+- **Working set** MUST 以卡片展示：会话键、请求数、成功/失败数、token 分项、费用、首末调用时间、最近活动迷你图与最近调用；MUST NOT 在主信息行展示下游 Key 与模型列表，下游 Key 与模型明细 MUST 在亲和 popover 与详情页可读。
+- 每个涉及模型 MUST 有一个亲和 chip；chip 可见文本 MUST 只显示该模型的 **Effective affinity target** 上游名（重复上游名 MUST 允许），**Affinity switch** 瞬态例外：切换中的 chip MUST 显示 `old → new`，`fault_failover` 显示 `绑定失效 → new`，MUST NOT 只显示新目标而隐去切换；chip MUST 按模型名升序排列，可访问描述（`sr-only` + `aria-describedby`）MUST 带模型名，chip MUST NOT 设置原生 `title`。状态优先级：亲和快照为 `null` 时显示“未知”；`affinity` 为空数组时显示“无亲和信息”；无精确桶且无 fallback 时显示“待分配”；`effective_upstream_name` 为 `null`、目标不可路由或已归档时显示“不可用”，MUST NOT 冒充普通上游名。
+- 会话卡片元数据区 MUST 支持指针悬浮、点击与键盘激活显示 popover；popover MUST 每模型一行，显示模型名、有效目标与 **Affinity switch**；切换 MUST 显示 `old → new`，MUST NOT 在 popover 内使用 chip；目标不可用 MUST 在 popover 说明“不可用”及实际去向（如有切换）。
+- **Affinity switch** MUST 只在自动精确桶的目标与最近一次实际尝试不一致且来源为 `temporary_failover`、`fault_failover` 或 `tier_preference` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标的终态尝试后结束，`tier_preference` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束，`fault_failover` MUST 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；前端 MAY 保持最短 3 秒可见以避免闪烁；`fault_failover` MUST 使用“绑定失效 → new”的警示语义，MUST NOT 冒充正常切换；`tier_preference` 使用普通 `old → new` 切换语义；fallback 与 `manual_seed` 是硬约束，MUST NOT 显示切换。
 - 整卡点击 MUST 打开会话详情页；卡片内“更多”按钮 MUST 保留为快捷操作入口，至少提供“亲和”和“复制会话键”；展开最近调用按钮 MUST 阻止卡片导航。`downstream_key_id` 或 `prompt_cache_key` 缺失的会话 MUST NOT 导航、MUST 禁用“亲和”入口，MUST NOT 生成 `/null` 链接。
 - 卡片 MUST 可展开/收起最近调用；MUST 支持按最近调用、费用、Token、创建时间排序；分页 MUST 为 20 条，加载更多上限 100；长列表 MUST 使用虚拟列表，MUST NOT 一次性挂载全部卡片。
 - 无会话时 MUST 说明原因；统计尚未就绪时 MUST 显示 pending，MUST NOT 显示空卡片或零值。
@@ -293,7 +293,7 @@
 - `live.conversations` MUST 携带每模型亲和摘要与 `prompt_cache_key`；`live.upstreams` MUST 携带亲和对话数、模型列表与每模型有效目标；前端 MUST NOT 为每张卡片单独请求亲和接口。只要会话有归一化 `prompt_cache_key` 与下游 Key，就必须提供详情链接。
 - 快照 MUST 由同一 hub tick 在全量工作集上计算一次，再做列表分页；上游计数 MUST NOT 依赖会话 topic 的 `limit` 或 `sort`；两个 topic MUST 发布同一 `captured_at`。时间戳不一致时前端 MUST 显示“未知”或对齐后再展示，MUST NOT 混用两次 tick 的数字。
 - 绑定变更 MUST 通过现有 observe/invalidate 路径推进快照；快照缺失或控制面不可用时 MUST 显示“未知”，MUST NOT 回退到历史绑定或伪造零值。
-- **Affinity switch** MUST 由最近一次终态或在途尝试的 `affinity_source`、`affinity_upstream_id`、`affinity_previous_upstream_id` 与该次尝试实际的 `upstream_id` 推导：`temporary_failover` 的 `from` 为 `affinity_upstream_id`、`to` 为实际上游；`fault_failover` 的 `from` 为 `affinity_previous_upstream_id`、`to` 为实际上游。旧目标 MUST 来自事件字段或短时切换状态，MUST NOT 依赖已被覆盖的绑定行。
+- **Affinity switch** MUST 由最近一次终态或在途尝试的 `affinity_source`、`affinity_upstream_id`、`affinity_previous_upstream_id` 与该次尝试实际的 `upstream_id` 推导：`temporary_failover` 的 `from` 为 `affinity_upstream_id`、`to` 为实际上游；`tier_preference` 的 `from` 为本次绑定目标（若仍可读）、`to` 为实际上游；`fault_failover` 的 `from` 为 `affinity_previous_upstream_id`、`to` 为实际上游。旧目标 MUST 来自事件字段或短时切换状态，MUST NOT 依赖已被覆盖的绑定行。
 - Inputs: 全量 5 分钟工作集聚合、`conversation_affinity_bindings`/`conversation_affinity_fallbacks` 当前快照、最近终态/在途尝试的 `affinity_source`、`affinity_upstream_id`、`affinity_previous_upstream_id` 与实际上游 `upstream_id`、SSE tick。
 - Outputs: 同一 tick 内一致的会话/上游亲和摘要。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -416,7 +416,7 @@
 
 ### VER-LIVE-010
 
-- Method: 构造多会话工作集，验证每模型 chip（含重复上游名、`待分配`、`title`/`aria-label` 带模型名）、tooltip、切换瞬态、整卡导航、更多菜单、展开最近调用、四种排序与加载更多至上限；构造超过 50 个会话检查虚拟列表。
+- Method: 构造多会话工作集，验证每模型 chip（含重复上游名、`待分配`、可访问描述带模型名、无原生 `title`）、popover、切换瞬态、整卡导航、更多菜单、展开最近调用、四种排序与加载更多至上限；构造超过 50 个会话检查虚拟列表。
 - covers: `REQ-LIVE-010`
 - Pass condition: chip 顺序与模型名一致、重复上游名可区分、`待分配` 有文字且可无障碍读取、切换只在自动 failover 出现、卡片可导航、排序正确、上限 100、离开窗口即移除、DOM 行数有界。
 

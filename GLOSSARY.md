@@ -252,8 +252,16 @@ _Avoid_: All-model sticky route, default route, group binding
 由 **Affinity key** 与解析后的系统模型组成的精确 **Sticky binding**；优先于 **Conversation fallback binding**。
 _Avoid_: Model route, capability, account-model binding
 
+**Observed context tokens** (已观测上下文 token):
+某个 **Affinity key** 与解析模型最近一次完整成功请求的 `usage.input` token 数，按模型分别保存；用于档位移交判定，不是本次请求的实时 token 数。
+_Avoid_: Context length, prompt size, estimated tokens
+
+**Tier handover threshold** (档位移交阈值):
+自动 **Conversation-model binding** 允许让位给更高 **Upstream tier** 的最大 **Observed context tokens**；兜底与普通各有一个独立阈值，分别控制 `last_resort → primary/standard` 与 `standard → primary`。
+_Avoid_: Context limit, tier limit, upgrade threshold
+
 **Last-resort binding** (兜底绑定):
-自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；只要还有主力/普通候选可用就被忽略，只有这些档位不可用时才用于选路。
+自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；否则用于选路。
 _Avoid_: Fallback binding, conversation fallback, manual fallback
 
 **Effective affinity target** (有效亲和目标):
@@ -261,7 +269,7 @@ _Avoid_: Fallback binding, conversation fallback, manual fallback
 _Avoid_: Current route, selected upstream, binding target
 
 **Affinity switch** (亲和切换):
-自动精确桶目标与最近一次实际尝试的上游不一致，且来源为 **Temporary binding failure** 或 **Fault failover** 的瞬态；`temporary_failover` 在下一次终态尝试回到精确桶目标时结束，若切换后的上游完整成功并按 **Failover rebinding** 改写绑定，则按新绑定解释；`fault_failover` 在绑定替换完成或下一次终态尝试回到新绑定目标时结束；fallback 与 **Manual seed** 不产生切换。
+自动精确桶目标与最近一次实际尝试的上游不一致，且来源为 **Temporary binding failure**、**Fault failover** 或 **Tier preference switch** 的瞬态；`temporary_failover` 在下一次终态尝试回到精确桶目标时结束，若切换后的上游完整成功并按 **Failover rebinding** 改写绑定，则按新绑定解释；`fault_failover` 在绑定替换完成或下一次终态尝试回到新绑定目标时结束；`tier_preference` 在绑定替换完成或下一次终态尝试回到新绑定目标时结束；fallback 与 **Manual seed** 不产生切换。
 _Avoid_: Failover, migration, rebind
 
 **Binding epoch** (绑定代际):
@@ -289,12 +297,16 @@ _Avoid_: History, sticky list, cache hint
 _Avoid_: Random assignment, fallback, first match
 
 **Fault failover** (故障接管):
-自动 **Conversation-model binding** 的目标已不在当前候选集合时，本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
+自动 **Conversation-model binding** 的目标不在当前候选集合，或目标为 `last_resort`、存在主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时（观测缺失时按旧行为），本次按 **Fresh assignment** 选路，并在完整成功后替换该精确桶的路由结果。
 _Avoid_: Retry, sticky escape
 
 **Temporary binding failure** (临时绑定失败):
 自动 **Conversation-model binding** 的目标仍在候选集合内，但本次请求失败并切换到其他候选；本次失败本身不立即改写绑定，若切换后的上游完整成功则按 **Failover rebinding** 改写。人工 fallback 或 **Manual seed** 的同类失败按硬约束返回失败，不切换其他候选。
 _Avoid_: Fault failover, rebind, sticky failure
+
+**Tier preference switch** (档位偏好切换):
+自动 **Conversation-model binding** 在 **Observed context tokens** 不超过 **Tier handover threshold** 时主动让位给更高 **Upstream tier** 的行为；`standard → primary` 使用 `tier_preference` 来源，成功后按自动绑定路径改写。
+_Avoid_: Tier upgrade, preference failover, manual promotion
 
 **Failover rebinding** (故障接管换绑):
 自动绑定目标失败并切换到其他上游后，该次请求完整成功时把精确绑定改写为成功上游的行为；人工绑定与 **Manual seed** 不参与。
@@ -309,7 +321,7 @@ _Avoid_: Sticky store, local database, cache of truth
 _Avoid_: Warm start, eager load, sync
 
 **Affinity source** (亲和来源):
-一次请求终态使用的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空（`null`），其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。它随用量事件持久化，用于解释请求为什么落到该上游。
+一次请求终态使用的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空（`null`），其余取值为 `fresh`、`exact`、`manual`、`fault_failover`、`temporary_failover` 或 `tier_preference`。它随用量事件持久化，用于解释请求为什么落到该上游。
 _Avoid_: Routing reason, sticky kind, cache status
 
 **Price ledger** (价格台账):

@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Alert, PageHeader, Spinner, StatusBadge } from "../../components/primitives";
+import { Tooltip } from "../../components/tooltip";
 import {
   ApiError,
   apiRequest,
@@ -22,7 +23,7 @@ import { ConversationAffinityBody } from "./conversation-affinity-parts";
 import {
   AFFINITY_NO_INFO,
   AFFINITY_UNASSIGNED,
-  affinityTooltip,
+  affinityPanel,
   ConversationAffinitySummary,
 } from "./conversation-affinity-summary";
 import { decodePromptCacheKeySegment } from "./detail-paths";
@@ -272,7 +273,7 @@ function EffectiveAffinity({
   loading: boolean;
 }) {
   if (live) {
-    const summary = affinityTooltip(live.affinity);
+    const summary = affinityPanel(live.affinity);
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -402,15 +403,15 @@ function ConversationDetail({
       />
       <nav className="live-view-tabs" aria-label="会话详情分区">
         {sections.map((entry) => (
-          <Link
-            key={entry.id}
-            to={`?section=${entry.id}`}
-            className="live-view-tab"
-            aria-current={section === entry.id ? "page" : undefined}
-            title={entry.summary}
-          >
-            {entry.label}
-          </Link>
+          <Tooltip key={entry.id} content={entry.summary} side="bottom">
+            <Link
+              to={`?section=${entry.id}`}
+              className="live-view-tab"
+              aria-current={section === entry.id ? "page" : undefined}
+            >
+              {entry.label}
+            </Link>
+          </Tooltip>
         ))}
       </nav>
       <WorkingSetSection conversation={live} conversations={conversations} capped={capped} />

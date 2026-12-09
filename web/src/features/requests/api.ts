@@ -51,6 +51,7 @@ export type RequestSummary = CompressionFacts & {
     | "manual"
     | "fault_failover"
     | "temporary_failover"
+    | "tier_preference"
     | "disabled"
     | null;
   affinity_epoch?: number | null;

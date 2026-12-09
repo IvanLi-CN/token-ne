@@ -78,7 +78,7 @@ Accept: text/event-stream
   "egress_mode": "direct|proxy|null",
   "egress_proxy_id": "uuid|null",
   "error_class": "string|null",
-  "affinity_source": "fresh|exact|manual|fault_failover|temporary_failover|disabled|null",
+  "affinity_source": "fresh|exact|manual|fault_failover|temporary_failover|tier_preference|disabled|null",
   "affinity_upstream_id": "uuid|null",
   "affinity_previous_upstream_id": "uuid|null"
 }
@@ -112,7 +112,7 @@ Accept: text/event-stream
         "from_upstream_name": "string|null",
         "to_upstream_id": "uuid",
         "to_upstream_name": "string|null",
-        "reason": "temporary_failover|fault_failover"
+        "reason": "temporary_failover|fault_failover|tier_preference"
       }
     }
   ],
@@ -139,7 +139,7 @@ Accept: text/event-stream
 
 `affinity[]` 每个涉及模型一项，按 `model` 升序；`source=fresh` 表示“待分配”，此时 `effective_upstream_id` 为 `null`；`source=manual_seed` 表示人工种子精确桶；`generation` 只在精确桶（`exact`/`manual_seed`）时存在，fallback/fresh 为 `null`。`effective_upstream_id` 是绑定优先的展示目标：精确桶 → fallback → `null`（待分配）；绑定目标不可路由时仍显示该目标，并另以 `switch` 或不可用标记说明本次实际去向，不得静默改写成 failover 目标。
 
-`switch` 只在自动精确桶目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时出现。`temporary_failover` 的 `from` 是本次绑定目标、`to` 是本次实际上游；`fault_failover` 的 `from` 取 `affinity_previous_upstream_id`，该列尚未捕获，因此当前为 `null`，前端按“绑定失效 → new”呈现。`temporary_failover` 在绑定不变的前提下由下一次回到精确桶目标的终态尝试结束；`fault_failover` 以 `affinity_previous_upstream_id` 作为 `from_upstream_id`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束。绑定行已被覆盖时不得反推旧目标。fallback 与 `manual_seed` 是硬约束，不产生 `switch`。
+`switch` 只在自动精确桶目标与最近一次实际尝试不一致且来源为 `temporary_failover`、`fault_failover` 或 `tier_preference` 时出现。`temporary_failover` 与 `tier_preference` 的 `from` 是本次绑定目标、`to` 是本次实际上游；`fault_failover` 的 `from` 取 `affinity_previous_upstream_id`，该列尚未捕获，因此当前为 `null`，前端按“绑定失效 → new”呈现。`temporary_failover` 在绑定不变的前提下由下一次回到精确桶目标的终态尝试结束；`tier_preference` 在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；`fault_failover` 以 `affinity_previous_upstream_id` 作为 `from_upstream_id`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束。绑定行已被覆盖时不得反推旧目标。fallback 与 `manual_seed` 是硬约束，不产生 `switch`。
 
 `RoutingDecision`：
 
@@ -155,7 +155,7 @@ Accept: text/event-stream
   "retry_reason": "string|null",
   "status_rewritten_from": null,
   "egress_mode": "direct|proxy|null",
-  "affinity_source": "fresh|exact|manual|fault_failover|temporary_failover|disabled|null",
+  "affinity_source": "fresh|exact|manual|fault_failover|temporary_failover|tier_preference|disabled|null",
   "affinity_epoch": "integer|null",
   "affinity_generation": "integer|null",
   "affinity_upstream_id": "uuid|null",

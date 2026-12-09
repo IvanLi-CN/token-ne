@@ -579,3 +579,38 @@ it("saves the request compression defaults with the current usage switch", async
   });
   expect(await screen.findByText(/已保存请求压缩默认值：zstd \+ best · 最优/)).toBeTruthy();
 });
+
+it("saves affinity tier handover thresholds", async () => {
+  let saved: Record<string, unknown> | undefined;
+  const baseSettings = {
+    stream_usage_injection: true,
+    default_request_compression_algorithm: "identity",
+    default_request_compression_level: "balanced",
+    affinity_last_resort_max_context_tokens: 100_000,
+    affinity_standard_max_context_tokens: 50_000,
+  };
+  mock((url, options) => {
+    if (url.pathname !== "/api/data-plane-settings") return undefined;
+    if (options.method === "PUT") {
+      saved = JSON.parse(String(options.body)) as Record<string, unknown>;
+      return json({ ...baseSettings, ...saved });
+    }
+    return json(baseSettings);
+  });
+  mount();
+  await screen.findByRole("heading", { name: "亲和档位偏好" });
+  fireEvent.change(screen.getByLabelText("兜底 → 普通/主力（k tokens）"), {
+    target: { value: "150" },
+  });
+  fireEvent.change(screen.getByLabelText("普通 → 主力（k tokens）"), {
+    target: { value: "75" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "保存亲和偏好" }));
+  await waitFor(() => expect(saved).toBeDefined());
+  expect(saved).toEqual({
+    stream_usage_injection: true,
+    affinity_last_resort_max_context_tokens: 150_000,
+    affinity_standard_max_context_tokens: 75_000,
+  });
+  expect(await screen.findByText("已保存亲和档位偏好")).toBeTruthy();
+});

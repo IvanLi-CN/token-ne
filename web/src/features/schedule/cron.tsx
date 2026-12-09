@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Tooltip } from "../../components/tooltip";
 import { useBusinessTimezone, zoneLabel, zoneOffsetLabel } from "../../lib/timezone";
 
 export const customCron = "custom";
@@ -60,20 +61,26 @@ export function ScheduleControl({
       <fieldset className="segmented-control range-control schedule-presets">
         <legend className="visually-hidden">执行频率预设</legend>
         {cronPresets.map((item) => (
-          <button
-            key={item.value}
-            type="button"
-            aria-label={item.label}
-            title={item.label}
-            aria-pressed={mode === item.value}
-            onClick={() => {
-              setMode(item.value);
-              onChange(item.cron);
-            }}
-            disabled={disabled}
-          >
-            {item.short}
-          </button>
+          <Tooltip key={item.value} content={item.label} side="top">
+            <button
+              type="button"
+              aria-label={item.label}
+              aria-pressed={mode === item.value}
+              // Keep the preset focusable while disabled so the console
+              // Tooltip can explain it; the click handler is a no-op then.
+              aria-disabled={disabled || undefined}
+              onClick={(event) => {
+                if (disabled) {
+                  event.preventDefault();
+                  return;
+                }
+                setMode(item.value);
+                onChange(item.cron);
+              }}
+            >
+              {item.short}
+            </button>
+          </Tooltip>
         ))}
         <button
           type="button"

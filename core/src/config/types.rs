@@ -29,6 +29,17 @@ pub struct Config {
     /// 手动修复产生的单调亲和纪元；手动操作后旧核缓存失效。
     #[serde(default)]
     pub affinity_manual_epoch: u64,
+    /// 自动档位移交阈值；缺失表示功能引入前的行为。
+    #[serde(default)]
+    pub affinity_preferences: Option<AffinityPreferences>,
+}
+
+/// Global automatic tier-handover thresholds. The block is an incremental
+/// optional snapshot field: absence preserves the pre-preference behavior.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AffinityPreferences {
+    pub last_resort_max_context_tokens: u64,
+    pub standard_max_context_tokens: u64,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Features {

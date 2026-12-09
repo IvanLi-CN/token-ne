@@ -68,6 +68,8 @@ export interface DemoState {
     stream_usage_injection: boolean;
     default_request_compression_algorithm: RequestCompressionAlgorithm;
     default_request_compression_level: RequestCompressionLevel;
+    affinity_last_resort_max_context_tokens: number;
+    affinity_standard_max_context_tokens: number;
   };
   models: Model[];
   upstreams: Upstream[];

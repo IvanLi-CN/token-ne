@@ -1,5 +1,5 @@
 pub use model::{AffinityKey, Binding, Resolution, Selection, Source};
-pub use rank::{key_from, rank};
+pub use rank::{key_from, rank, rank_with_preferences};
 pub use runtime::AffinityRuntime;
 
 use std::time::Duration;

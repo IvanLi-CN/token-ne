@@ -21,18 +21,21 @@
 - **Manual seed**（人工种子）：人工 fallback 存在期间由成功请求物化出的精确桶。
 - **Affinity rank**（亲和排序）：按 **Affinity key** 对候选集合算出的确定性全序。
 - **Fresh assignment**（新分配）：没有可用绑定时按 **Affinity rank** 得到的选路结果。
-- **Fault failover**（故障接管）：自动绑定目标已不在候选集合时的本次 fresh 选路与成功后的换绑。
+- **Observed context tokens**（已观测上下文 token）：某个 **Affinity key** 与解析模型最近一次完整成功请求的 `usage.input` token 数，按精确桶保存；用于档位移交判定，不是本次请求的实时 token 数。
+- **Tier handover threshold**（档位移交阈值）：自动精确桶允许让位给更高 **Upstream tier** 的最大 **Observed context tokens**；兜底与普通各有一个独立阈值。
+- **Tier preference switch**（档位偏好切换）：自动普通精确桶在 **Observed context tokens** 不超过普通阈值时主动让位给主力的行为；来源为 `tier_preference`。
+- **Fault failover**（故障接管）：自动绑定目标不在候选集合，或目标为 `last_resort`、存在主力/普通候选且 **Observed context tokens** 不超过兜底阈值时的本次 fresh 选路与成功后的换绑。
 - **Temporary binding failure**（临时绑定失败）：绑定目标仍在候选集合内但本次失败并切换候选；本次失败本身不改写绑定，切换后的上游完整成功时按 **Failover rebinding** 改写。
 - **Failover rebinding**（故障接管换绑）：自动绑定目标失败并切换后，切换后的上游完整成功时把精确绑定改写为成功上游的行为；人工 fallback 与 `manual_seed` 不参与。
 - **Recent upstream**（最近上游）：某个 **Affinity key** 与解析模型最近完整成功过的上游的有界列表（最多 4 个），用于失败切换时优先选择缓存可能命中的上游。
-- **Last-resort binding**（兜底绑定）：自动精确桶指向 `last_resort` 档位上游时的临时绑定；有主力/普通候选时让位，只有这些档位不可用时才用于选路。
+- **Last-resort binding**（兜底绑定）：自动精确桶指向 `last_resort` 档位上游时的临时绑定；有主力/普通候选且 **Observed context tokens** 不超过 **Tier handover threshold** 时让位，否则用于选路。
 - **In-place retry**（原地重试）：在切换到其他候选之前，对当前亲和目标再次发起同一请求的尝试；只用于文本端点与生图的未计费失败。
 - **Affinity cache**（亲和缓存）：**Core** 本地有界 LRU；不是权威源。
 - **Affinity prewarm**（亲和预热）：**Core** 启动后分页读取绑定快照填充缓存的过程。
-- **Affinity source**（亲和来源）：一次请求终态的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空，其余取值为 `fresh`、`exact`、`manual`、`fault_failover` 或 `temporary_failover`。
+- **Affinity source**（亲和来源）：一次请求终态的路由来源；仅 chat/responses 参与亲和，功能关闭且请求为 chat/responses 时为 `disabled`；不参与亲和的端点、功能开启但无亲和键或旧事件为空，其余取值为 `fresh`、`exact`、`manual`、`fault_failover`、`temporary_failover` 或 `tier_preference`。
 - **Effective affinity target**（有效亲和目标）：该会话模型绑定优先的展示目标；精确桶优先，否则 fallback，否则“待分配”。它是展示与亲和统计口径，不是本次尝试的实际上游；本次去向由 **Affinity source**、**Affinity switch** 与不可用标记表达。
-- **Affinity switch**（亲和切换）：自动精确桶目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover` 或 `fault_failover` 的瞬态；下一次终态尝试回到精确桶目标（故障接管则为新绑定目标）时结束；`temporary_failover` 在切换后的上游完整成功并按 **Failover rebinding** 改写绑定后，按新绑定目标解释。
-- Interfaces: `features.conversation_affinity` 与 `affinity_manual_epoch` 配置字段、`/internal/v1/meta` 的 `conversation_affinity` 能力、内部 resolve/observe/invalidate/snapshot 端点、`usage_events.affinity_*` 列、`/api/affinity-bindings` 管理接口与 `/requests` 子资源、Live 会话卡片/上游卡片亲和摘要、Live 会话详情页。
+- **Affinity switch**（亲和切换）：自动精确桶目标与最近一次实际尝试的上游不一致，且 **Affinity source** 为 `temporary_failover`、`fault_failover` 或 `tier_preference` 的瞬态；下一次终态尝试回到精确桶目标（故障接管或档位偏好切换则为新绑定目标）时结束；`temporary_failover` 在切换后的上游完整成功并按 **Failover rebinding** 改写绑定后，按新绑定目标解释。
+- Interfaces: `features.conversation_affinity`、`affinity_manual_epoch` 与 `affinity_preferences` 配置字段、`/internal/v1/meta` 的 `conversation_affinity` 能力、内部 resolve/observe/invalidate/snapshot 端点、`usage_events.affinity_*` 列、`/api/affinity-bindings` 管理接口与 `/requests` 子资源、Live 会话卡片/上游卡片亲和摘要、Live 会话详情页。
 
 ## Requirements
 
@@ -69,8 +72,10 @@
 - 已有精确桶且请求使用该桶完整成功时，控制面 MUST 更新 `last_used_at` 并把该上游移到 **Recent upstream** 最前；MUST NOT 改变目标或 generation。
 - 使用 fallback 的请求完整成功时，控制面 MUST 物化或确认对应精确桶，来源为 `manual_seed`，且 MUST 保留 fallback。
 - 请求使用 **Fresh assignment** 完整成功且不存在精确桶时：当前不存在 fallback MUST 创建 `automatic` 精确桶；存在 fallback 且本次目标等于 fallback 目标 MUST 创建 `manual_seed` 精确桶；存在 fallback 但本次目标不同 MUST NOT 创建或替换绑定，并返回 correction。
-- 请求使用 **Fault failover** 或 **Temporary binding failure** 完整成功且实际上游不同于精确桶时：只能替换已存在且 epoch/generation 匹配的 `automatic` 精确桶，推进 generation，并把成功上游放到 **Recent upstream** 最前；精确桶已被清理、reset 或改绑时 MUST 拒绝该观察（`unknown_binding`/`stale_epoch`），MUST NOT 重建；`manual_seed` 精确桶 MUST NOT 被该路径替换。
-- 自动精确桶指向 `last_resort` 档位上游且存在主力/普通候选时，**Core** MUST 忽略该绑定，先按兜底分组，再按 **Recent upstream** 与主力/普通档位重新选路；完整成功后按 **Failover rebinding** 替换。只有主力/普通都不可用时才使用 **Last-resort binding**。
+- 请求使用 **Fault failover**、**Temporary binding failure** 或 **Tier preference switch** 完整成功且实际上游不同于精确桶时：只能替换已存在且 epoch/generation 匹配的 `automatic` 精确桶，推进 generation，并把成功上游放到 **Recent upstream** 最前；精确桶已被清理、reset 或改绑时 MUST 拒绝该观察（`unknown_binding`/`stale_epoch`），MUST NOT 重建；`manual_seed` 精确桶 MUST NOT 被该路径替换。
+- 自动精确桶指向 `last_resort` 档位上游、存在主力/普通候选且该桶的 **Observed context tokens** 不超过兜底阈值时，**Core** MUST 忽略该绑定，先按兜底分组，再按 **Recent upstream** 与主力/普通档位重新选路；完整成功后按 **Failover rebinding** 替换。只有主力/普通都不可用或观测值超过阈值时才使用 **Last-resort binding**。
+- 自动精确桶指向 `standard` 档位上游、存在主力候选且该桶的 **Observed context tokens** 不超过普通阈值时，**Core** MUST 视为 **Tier preference switch**：优先尝试主力候选，旧普通绑定保留为第一顺位回退；完整成功后按自动绑定路径改写精确桶。超过阈值或观测缺失时 MUST 保持普通绑定。
+- 控制面 MUST 在精确桶上保存最近一次完整成功请求的 `usage.input` 作为 `last_input_tokens`；观察缺失时 MUST 保留旧值，MUST NOT 用 0 或估算值替代。旧绑定没有该值时 MUST 保持功能引入前的行为：兜底总是让位、普通不升级。
 - **Temporary binding failure** 本身、客户端取消、参数错误与上游 `4xx` MUST NOT 创建、替换或删除绑定；切换后的完整成功按上一条改写。
 - Inputs: 终态结果、请求使用的上游、观察令牌、亲和来源。
 - Outputs: 新建、确认、替换或被拒绝的精确桶。
@@ -92,22 +97,23 @@
 ### REQ-AFF-005 — 候选尝试顺序
 
 - 启用亲和且请求有亲和键时，**Core** MUST 先计算当前请求的合法候选集合（可路由档位上游、启用上游模型绑定、承接策略通过、出站代理可用）；绑定目标只有在该集合内才可用。
-- 存在可用精确桶（`automatic` 或 `manual_seed`）时，第一次尝试 MUST 使用精确桶目标；`automatic` 失败后 MUST 先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank**、上游 ID 排序其余候选并继续，跳过已尝试上游；`manual_seed` 精确桶失败 MUST 按 REQ-AFF-006 返回该次失败状态，不继续候选。
+- 存在可用精确桶（`automatic` 或 `manual_seed`）且未触发 **Fault failover** 或 **Tier preference switch** 时，第一次尝试 MUST 使用精确桶目标；`automatic` 失败后 MUST 先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank**、上游 ID 排序其余候选并继续，跳过已尝试上游；`manual_seed` 精确桶失败 MUST 按 REQ-AFF-006 返回该次失败状态，不继续候选。
 - 有自动精确桶时，401/403/1xx/3xx 失败 MUST 原地重试一次后切换；5xx/connect 失败 MUST 在预算最后一次之前保持原地重试；429 进入 **Rate-limit cooldown** 后 MUST 直接切换；压缩编码错误 MUST 直接切换。无绑定时每次尝试 MUST 换不同候选。文本端点总预算默认 3 次，存在兜底候选时 4 次；同一上游在一次请求中至多尝试一次（原地重试除外）。
-- 没有精确桶而 fallback 存在时 MUST 使用 fallback；fallback 的硬约束失败 MUST 按 REQ-AFF-004 直接返回 `503`，不进入剩余候选。自动精确桶存在但不可用或为 `last_resort` 且有主力/普通候选时 MUST 按 REQ-AFF-006 执行故障接管，MUST NOT 回退到 fallback。
+- 没有精确桶而 fallback 存在时 MUST 使用 fallback；fallback 的硬约束失败 MUST 按 REQ-AFF-004 直接返回 `503`，不进入剩余候选。自动精确桶存在但不可用，或为 `last_resort` 且有主力/普通候选并满足兜底阈值时 MUST 按 REQ-AFF-006 执行故障接管；为 `standard` 且有主力候选并满足普通阈值时 MUST 按 REQ-AFF-018 执行档位偏好切换；MUST NOT 回退到 fallback。
 - 没有可用绑定时 MUST 先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 排序候选并做 **Fresh assignment**；兜底候选只在没有未试主力/普通候选时进入。
 - **Affinity rank** MUST 是仅依赖亲和键、解析后系统模型与上游 ID 的确定性全序；MUST NOT 读取配置数组顺序、权重、随机数、时钟或实例身份。档位与 **Recent upstream** MUST 在 rank 之前应用；rank 本身不读取它们。哈希 MUST 使用 SHA-256，取前 16 字节作为排序键；相同排序键 MUST 按上游 ID 升序决胜。
 - 未启用亲和、请求缺少亲和键或功能关闭时，候选顺序 MUST 保持“档位、上游 ID、上游模型 ID 稳定升序”。`blocked` 与 `disabled` 档位 MUST NOT 产生候选。
 - Inputs: 候选集合、绑定、亲和键、解析后的系统模型。
-- Outputs: 确定的尝试序列与绑定优先的首次尝试。
+- Outputs: 确定的尝试序列与（绑定优先或档位移交后的）首次尝试。
 - covers: `../../prd.md#fr-31-会话亲和`
 
 ### REQ-AFF-006 — 故障接管与临时失败
 
-- 自动精确桶的目标不在当前候选集合，或目标为 `last_resort` 且存在主力/普通候选时，**Core** MUST 把本次视为 **Fault failover**：先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 选路；完整成功后 MUST 用观察令牌替换该精确桶目标并推进 generation；未完整成功时 MUST 保留原绑定。`manual_seed` 精确桶不进入故障接管，目标不可用时 MUST 按人工硬约束返回 `503`。
+- 自动精确桶的目标不在当前候选集合，或目标为 `last_resort`、存在主力/普通候选且 **Observed context tokens** 不超过兜底阈值时，**Core** MUST 把本次视为 **Fault failover**：先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 选路；完整成功后 MUST 用观察令牌替换该精确桶目标并推进 generation；未完整成功时 MUST 保留原绑定。`manual_seed` 精确桶不进入故障接管，目标不可用时 MUST 按人工硬约束返回 `503`。
+- 自动精确桶的目标为 `standard`、存在主力候选且 **Observed context tokens** 不超过普通阈值时，**Core** MUST 把本次视为 **Tier preference switch**：优先尝试主力候选，旧普通绑定保留为第一顺位回退；完整成功后 MUST 用观察令牌替换该精确桶目标并推进 generation；未完整成功时 MUST 保留原绑定。
 - 自动精确桶的目标仍在候选集合、但本次尝试失败并切换到其他候选时，**Core** MUST 把本次视为 **Temporary binding failure**：先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 尝试剩余候选；本次失败本身 MUST NOT 改写绑定，切换后的上游完整成功时 MUST 按 **Failover rebinding** 改写。
 - 人工 fallback 或 `manual_seed` 精确桶的目标仍在候选集合、但本次尝试失败时，**Core** MUST 返回该次失败状态，MUST NOT 尝试其他候选，MUST NOT 改写绑定。
-- 使用 fallback 或 `manual_seed` 精确桶的请求 MUST 标记 **Affinity source** 为 `manual`；自动精确桶标记 `exact`；fresh 标记 `fresh`；故障接管标记 `fault_failover`；临时失败切换标记 `temporary_failover`；功能关闭标记 `disabled`。
+- 使用 fallback 或 `manual_seed` 精确桶的请求 MUST 标记 **Affinity source** 为 `manual`；自动精确桶标记 `exact`；fresh 标记 `fresh`；故障接管标记 `fault_failover`；临时失败切换标记 `temporary_failover`；档位偏好切换标记 `tier_preference`；功能关闭标记 `disabled`。
 - 客户端取消 MUST 立即停止后续尝试并释放本次请求占用的资源；MUST NOT 改写绑定或记录迁移失败。
 - Inputs: 绑定目标资格、尝试结果、客户端状态。
 - Outputs: 故障接管、临时失败或绑定不变的终态。
@@ -116,7 +122,7 @@
 ### REQ-AFF-007 — Core 亲和缓存
 
 - **Core** MUST 在进程内维护有界 **Affinity cache**，默认最多 10,000 个会话-模型条目或 16 MiB（以先到者为准），使用 LRU 淘汰；MUST NOT 落盘、MUST NOT 进入配置快照、MUST NOT 写 spool。
-- 每个缓存条目 MUST 至少保存：**Binding epoch**、可选 fallback 目标与该模型的可选精确桶（目标、generation、来源）；同一会话的不同解析模型使用独立条目。
+- 每个缓存条目 MUST 至少保存：**Binding epoch**、可选 fallback 目标与该模型的可选精确桶（目标、generation、来源、`last_input_tokens`）；同一会话的不同解析模型使用独立条目。
 - 人工 fallback 与 `manual_seed` 精确桶 MUST 标记为 pinned，LRU MUST 先淘汰自动精确桶；pinned 项超过容量或字节预算时 MUST 计数并保留最近使用的项，其他项由下一次 resolve 回源。
 - 缓存命中时 MUST NOT 调用控制面；缓存缺失时 MUST 调用一次内部 resolve 并缓存结果。
 - 无绑定的负结果 MUST 缓存 60 秒；正向绑定 MUST 不设固定 TTL，只由 LRU、失效推送或配置 epoch 变化清除。
@@ -128,10 +134,10 @@
 
 ### REQ-AFF-008 — Resolve 与 Observe 协议
 
-- **Core** MUST 在缓存缺失时调用 `POST /internal/v1/affinity/resolve`，携带 `instance_id`、原始 `downstream_key_id`、原始 `prompt_cache_key`、`resolved_model_id` 与可选 `requested_model`；响应 MUST 返回当前 **Binding epoch**、可选 fallback、可选精确桶与各自的 generation。
+- **Core** MUST 在缓存缺失时调用 `POST /internal/v1/affinity/resolve`，携带 `instance_id`、原始 `downstream_key_id`、原始 `prompt_cache_key`、`resolved_model_id` 与可选 `requested_model`；响应 MUST 返回当前 **Binding epoch**、可选 fallback、可选精确桶与各自的 generation 及 `last_input_tokens`。
 - resolve MUST 受默认 500ms 超时与请求总 deadline 约束；超时或失败按 REQ-AFF-011 降级。
 - resolve MUST 是只读操作；MUST NOT 创建绑定、MUST NOT 推进 generation、MUST NOT 更新 `last_used_at`。
-- **Core** MUST 在完整终态成功后异步调用 `POST /internal/v1/affinity/observe`，携带请求身份、`upstream_id`、观察到的 epoch 与精确桶 generation、**Affinity source** 与是否完整成功。
+- **Core** MUST 在完整终态成功后异步调用 `POST /internal/v1/affinity/observe`，携带请求身份、`upstream_id`、观察到的 epoch 与精确桶 generation、**Affinity source**、是否完整成功与可选的 `input_tokens`（取本次完整成功请求的 `usage.input`）。
 - 控制面 MUST 用 `(epoch, generation)` 做 CAS：epoch 不匹配 MUST 拒绝写入并返回 `stale_epoch`；精确桶已存在时，generation 匹配或观察 generation 为 `null` 且目标相同 MUST 视为确认，仅当观察 generation 非空且不匹配时才允许 `fault_failover` 在匹配时替换，其余 MUST 拒绝；精确桶不存在而观察 generation 非空时 MUST 拒绝。
 - 控制面 MUST 在拒绝时返回当前绑定快照作为 correction；**Core** MUST 用它覆盖本地缓存项。
 - observe MUST 通过有界异步队列发送（默认 4,096 条或 4 MiB，以先到者为准），失败/溢出按 REQ-AFF-011 丢弃并计数；**Core** MUST NOT 在请求路径等待 observe 完成。
@@ -189,7 +195,7 @@
 
 - 系统 MUST 注册功能 `routing.conversation_affinity`，显示名“会话亲和”，默认启用；功能中心列出它，但 MUST NOT 在模块内新增第二个亲和开关。
 - **Core** MUST 在 `/internal/v1/meta` 的 `features` 中声明 `conversation_affinity`；控制面 MUST 只对声明该能力的实例下发 `features.conversation_affinity=true`。
-- 配置快照 MUST 新增可空布尔 `features.conversation_affinity`（缺失按 `false`）与非负整数 `affinity_manual_epoch`（缺失按 `0`）；两者 MUST NOT 改变 `config_schema_version`。
+- 配置快照 MUST 新增可空布尔 `features.conversation_affinity`（缺失按 `false`）、非负整数 `affinity_manual_epoch`（缺失按 `0`）与可选 `affinity_preferences` 对象（`last_resort_max_context_tokens` / `standard_max_context_tokens`）；这些字段 MUST NOT 改变 `config_schema_version`，旧 core 忽略并保持旧行为。
 - 功能关闭时，**Core** MUST 停止使用与更新缓存、停止预热与 observe，但 MUST 保留本地缓存内容；控制面 MUST 保留全部绑定、停止失效推送与保留清理，并拒绝人工写操作。
 - 功能关闭期间 chat/responses 请求 MUST 使用原有稳定候选顺序并记录 `affinity_source=disabled`；不参与亲和的 images/embeddings 请求保持 `null`。
 - 重新启用后 MUST 继续使用既有绑定；绑定数据 MUST NOT 因关闭而删除。
@@ -201,8 +207,8 @@
 ### REQ-AFF-014 — 用量观测
 
 - `usage_events` MUST 新增可空 `affinity_source`、可空整数 `affinity_epoch`、`affinity_generation`、可空 `affinity_upstream_id` 与可空 `affinity_previous_upstream_id`；缺失或未使用亲和时 MUST 为 `null`。
-- `affinity_source` 在功能关闭且请求为 chat/responses 时 MUST 为 `disabled`，该优先级高于“没有亲和键”；不参与亲和的端点、没有亲和键或旧核心未产生该字段时 MUST 为 `null`；其他情况 MUST 只取 `fresh`、`exact`、`manual`、`fault_failover`、`temporary_failover` 之一。
-- `affinity_upstream_id` MUST 表示首次尝试的绑定目标（精确桶或 fallback），MUST NOT 用终态上游替代；`fresh`、`fault_failover` 与 `disabled` 时 MUST 为空（故障接管首次尝试不使用绑定目标）。
+- `affinity_source` 在功能关闭且请求为 chat/responses 时 MUST 为 `disabled`，该优先级高于“没有亲和键”；不参与亲和的端点、没有亲和键或旧核心未产生该字段时 MUST 为 `null`；其他情况 MUST 只取 `fresh`、`exact`、`manual`、`fault_failover`、`temporary_failover` 或 `tier_preference` 之一。
+- `affinity_upstream_id` MUST 表示首次尝试的绑定目标（精确桶或 fallback），MUST NOT 用终态上游替代；`fresh`、`fault_failover`、`tier_preference` 与 `disabled` 时 MUST 为空（故障接管与档位偏好切换首次尝试不使用绑定目标）。
 - `affinity_previous_upstream_id` MUST 只在 `fault_failover` 时记录故障接管前的旧绑定目标（无论接管请求是否完成替换），其他来源 MUST 为空；Live 的切换展示 MUST 使用该字段或其等价的短时状态，MUST NOT 从已被覆盖的绑定行反推。
 - `disabled` 时 `affinity_epoch` 与 `affinity_generation` MUST 为空；`fresh` 时 `affinity_generation` MUST 为空，但 MAY 携带 `affinity_epoch` 作为观察令牌。
 - 控制面摄入 MUST 接受缺失字段，MUST NOT 因亲和字段拒绝整条事件；字段 MUST NOT 参与费用、权限或模型解析。
@@ -246,9 +252,9 @@
 ### REQ-AFF-017 — Live 亲和可见性
 
 - 每个 Live conversation 的每个涉及模型 MUST 暴露 **Effective affinity target**：精确桶优先，否则 fallback，否则“待分配”；目标 MUST 解析为当前上游显示名，归档或缺失上游 MUST 显示为不可用；快照不可用时 MUST 暴露为“未知”，MUST NOT 冒充“待分配”或 `0`。
-- 会话卡片 MUST 每个模型一个 chip；chip 可见文本 MUST 显示该模型的有效目标上游名；**Affinity switch** 瞬态例外，显示 `旧目标 → 新目标`（`fault_failover` 在旧目标可得时为 `旧绑定目标 → 新目标`，不可得时为 `绑定失效 → 新目标`），重复允许；顺序 MUST 按模型名升序；`title`/`aria-label` MUST 带模型名；无绑定显示“待分配”；会话有亲和键但没有任何模型亲和信息时 MUST 显示“无亲和信息”，MUST NOT 显示“待分配”（`affinity: null` 与 `[]` 必须区分）。
-- 元数据区悬浮/聚焦 MUST 显示 tooltip，每模型一行，包含模型、有效目标与 **Affinity switch**；tooltip MUST NOT 使用 chip。
-- **Affinity switch** MUST 只在自动精确桶目标与最近一次实际尝试不一致且来源为 `temporary_failover` 或 `fault_failover` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标或成功换绑后的终态尝试后结束；`fault_failover` MUST 在旧目标可得时用旧绑定目标作为 `from`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；旧目标不可得（`affinity_previous_upstream_id` 尚未捕获）时 MUST 使用“绑定失效 → new”警示；前端 MAY 最短展示 3 秒；fallback 与 `manual_seed` MUST NOT 显示切换。
+- 会话卡片 MUST 每个模型一个 chip；chip 可见文本 MUST 显示该模型的有效目标上游名；**Affinity switch** 瞬态例外，显示 `旧目标 → 新目标`（`fault_failover` 在旧目标可得时为 `旧绑定目标 → 新目标`，不可得时为 `绑定失效 → 新目标`），重复允许；顺序 MUST 按模型名升序；可访问描述（`sr-only` + `aria-describedby`）MUST 带模型名，chip MUST NOT 设置原生 `title`；无绑定显示“待分配”；会话有亲和键但没有任何模型亲和信息时 MUST 显示“无亲和信息”，MUST NOT 显示“待分配”（`affinity: null` 与 `[]` 必须区分）。
+- 元数据区指针悬浮、点击/键盘激活 MUST 显示 popover，每模型一行，包含模型、有效目标与 **Affinity switch**；popover MUST NOT 使用 chip。
+- **Affinity switch** MUST 只在自动精确桶目标与最近一次实际尝试不一致且来源为 `temporary_failover`、`fault_failover` 或 `tier_preference` 时显示；`temporary_failover` MUST 在下一次回到精确桶目标或成功换绑后的终态尝试后结束；`fault_failover` MUST 在旧目标可得时用旧绑定目标作为 `from`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；`tier_preference` MUST 使用当前绑定目标作为 `from`、本次实际上游作为 `to`，并在绑定替换完成或下一次回到新绑定目标的终态尝试后结束；旧目标不可得（`affinity_previous_upstream_id` 尚未捕获）时 MUST 使用“绑定失效 → new”警示；前端 MAY 最短展示 3 秒；fallback 与 `manual_seed` MUST NOT 显示切换。
 - `fault_failover` 的旧绑定目标 MUST 来自用量事件的前置上游字段或短时切换状态，MUST NOT 从已被覆盖的绑定行反推；该字段尚未落地时按上一条回退为“绑定失效”。
 - 上游卡片的亲和对话数 MUST 在 5 分钟工作集快照内按“至少一个模型的有效目标是该上游”的会话去重计数；同一会话 MAY 计入多个上游；fallback 算有效目标；无绑定不计；模型列表取去重集合。
 - 所有亲和摘要 MUST 来自同一 tick 的 5 分钟工作集快照；会话与上游两个 topic MUST 发布同一 `captured_at`；上游计数 MUST NOT 依赖会话列表的 `limit` 或 `sort`；MUST NOT 为每张卡片单独 resolve，MUST NOT 把工作集外的历史绑定带入计数。
@@ -256,6 +262,19 @@
 - 长列表 MUST 使用虚拟列表；MUST NOT 一次性挂载全部会话、模型或记录行。
 - Inputs: 5 分钟工作集、绑定快照、上游目录、最近终态/在途尝试。
 - Outputs: 每模型 chip、切换瞬态、上游亲和计数与可深链的会话详情。
+- covers: `../../prd.md#fr-31-会话亲和`
+
+### REQ-AFF-018 — 上下文长度档位移交
+
+- 系统 MUST 提供两个全局、独立的 **Tier handover threshold**：`last_resort_max_context_tokens` 与 `standard_max_context_tokens`，单位 tokens，范围 10000–10000000，默认 100000 与 50000。
+- 阈值 MUST 只作用于自动精确桶；`manual_seed`、fallback、`blocked`、`disabled`、**Fresh assignment** 与失败换绑 MUST NOT 受阈值影响。
+- 判定 MUST 使用当前精确桶的 **Observed context tokens**；边界为 `<=`；观测缺失时 MUST 按 REQ-AFF-003 的旧行为回退。
+- `last_resort` 在存在主力/普通候选且观测值不超过兜底阈值时 MUST 让位；`standard` 在存在主力候选且观测值不超过普通阈值时 MUST 升级；超过阈值时 MUST 保持原绑定。
+- **Tier preference switch** MUST 保留观察令牌；完整成功后 MUST 改写自动精确桶；未完整成功时 MUST 保留原绑定。
+- 阈值 MUST 通过增量可选快照字段 `affinity_preferences` 下发，不改变 `config_schema_version`；旧 core 忽略并保持旧行为。
+- 控制面 MUST 在数据面设置 API 暴露两个阈值，支持部分更新、范围校验与审计；旧绑定没有观测值时 MUST 保留旧行为。
+- Inputs: 精确桶、观测值、阈值、候选集合。
+- Outputs: 保持绑定或档位偏好切换。
 - covers: `../../prd.md#fr-31-会话亲和`
 
 ## Verification
@@ -340,7 +359,7 @@
 
 ### VER-AFF-014
 
-- Method: 用量 schema 与界面测试：六种来源、缺失字段、拒绝非法枚举、Live/详情展示与指标；构造 `fault_failover` 事件验证 `affinity_previous_upstream_id` 写入与展示。
+- Method: 用量 schema 与界面测试：七种来源、缺失字段、拒绝非法枚举、Live/详情展示与指标；构造 `fault_failover` 事件验证 `affinity_previous_upstream_id` 写入与展示。
 - covers: `REQ-AFF-014`
 - Pass condition: 字段可空且向后兼容；来源可解释；`fault_failover` 旧目标可观测且其他来源为空；无敏感数据。
 
@@ -358,17 +377,25 @@
 
 ### VER-AFF-017
 
-- Method: 构造多模型会话、重复上游、精确桶/fallback/待分配、归档上游、无 epoch 行会话、temporary/fault failover 与工作集外绑定；检查 chip、tooltip、切换态与上游计数。
+- Method: 构造多模型会话、重复上游、精确桶/fallback/待分配、归档上游、无 epoch 行会话、temporary/fault failover、tier preference 与工作集外绑定；检查 chip、popover、切换态与上游计数。
 - covers: `REQ-AFF-017`
-- Pass condition: chip 可见文本只含上游名（`Affinity switch` 例外：`旧目标 → 新目标`，旧目标不可得时为 `绑定失效 → 新目标`）且按模型名排序、tooltip 每模型一行、归档上游显示不可用、无 epoch 行显示待分配、快照不可用显示未知且 `affinity: []` 显示无亲和信息、切换只在自动 failover 出现、fallback/manual_seed 不切换、上游计数按 5 分钟快照去重且允许重叠、长列表虚拟化。
+- Pass condition: chip 可见文本只含上游名（`Affinity switch` 例外：`旧目标 → 新目标`，旧目标不可得时为 `绑定失效 → 新目标`）且按模型名排序、popover 每模型一行、归档上游显示不可用、无 epoch 行显示待分配、快照不可用显示未知且 `affinity: []` 显示无亲和信息、切换只在自动 failover 或 tier preference 出现、fallback/manual_seed 不切换、上游计数按 5 分钟快照去重且允许重叠、长列表虚拟化。
+
+### VER-AFF-018
+
+- Method: 单元与集成测试：阈值边界（等于允许、+1 保持）、缺失观测、手动绑定、blocked/disabled、兜底→普通/主力、普通→主力、设置 API 校验与快照下发。
+- covers: `REQ-AFF-018`
+- Pass condition: 等于阈值允许、超过保持；缺失回退旧行为；手动/禁入/关闭不受影响；设置与快照一致。
 
 ## Related ADRs
 
 - [ADR 0030](../../adr/0030-conversation-affinity-bindings.md)
+- [ADR 0046](../../adr/0046-context-length-affinity-tier-preference.md)
 
 ## Visual Evidence
 
-- None
+- ![亲和档位偏好设置](./assets/affinity-preferences.png)
+- ![上游档位弹层](./assets/upstream-tier-popover.png)
 
 ## References
 

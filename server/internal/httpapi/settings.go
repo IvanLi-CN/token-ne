@@ -278,7 +278,12 @@ func (a *API) dataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	writeDataPlaneSettings(w, enabled, compression)
+	affinity, e := a.repo.AffinityPreferences(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	writeDataPlaneSettings(w, enabled, compression, affinity)
 }
 
 func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
@@ -326,6 +331,34 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 			levelPatch = &value
 		}
 	}
+	// Affinity thresholds are optional too; nil keeps the stored value.
+	var affinityLastResort, affinityStandard *int64
+	for _, field := range []struct {
+		name   string
+		target **int64
+	}{
+		{"affinity_last_resort_max_context_tokens", &affinityLastResort},
+		{"affinity_standard_max_context_tokens", &affinityStandard},
+	} {
+		raw, ok := body[field.name]
+		if !ok {
+			continue
+		}
+		if string(raw) == "null" {
+			fail(w, r, 422, "validation_failed", "field cannot be null", detail(field.name, "cannot be null"))
+			return
+		}
+		var value int64
+		if e := json.Unmarshal(raw, &value); e != nil {
+			fail(w, r, 400, "malformed_request", "invalid field type", detail(field.name, "must be an integer"))
+			return
+		}
+		if !store.ValidAffinityContextTokens(value) {
+			fail(w, r, 422, "validation_failed", "invalid affinity threshold", detail(field.name, "must be between 10000 and 10000000 tokens"))
+			return
+		}
+		*field.target = &value
+	}
 	compression := store.DefaultRequestCompressionDefaults()
 	if algorithmPatch == nil || levelPatch == nil {
 		current, e := a.repo.RequestCompressionDefaults(r.Context())
@@ -341,6 +374,17 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 	if levelPatch != nil {
 		compression.Level = *levelPatch
 	}
+	affinity, e := a.repo.AffinityPreferences(r.Context())
+	if e != nil {
+		storageError(w, r, e, "")
+		return
+	}
+	if affinityLastResort != nil {
+		affinity.LastResortMaxContextTokens = *affinityLastResort
+	}
+	if affinityStandard != nil {
+		affinity.StandardMaxContextTokens = *affinityStandard
+	}
 	payload := map[string]any{"stream_usage_injection": enabled}
 	if algorithmPatch != nil {
 		payload["default_request_compression_algorithm"] = *algorithmPatch
@@ -348,10 +392,16 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 	if levelPatch != nil {
 		payload["default_request_compression_level"] = *levelPatch
 	}
+	if affinityLastResort != nil {
+		payload["affinity_last_resort_max_context_tokens"] = *affinityLastResort
+	}
+	if affinityStandard != nil {
+		payload["affinity_standard_max_context_tokens"] = *affinityStandard
+	}
 	encoded, _ := json.Marshal(payload)
 	audit := auditFor(r, "settings.data_plane.update", "settings", "data_plane")
 	audit.Payload = encoded
-	if e := a.repo.SetDataPlaneSettings(r.Context(), enabled, algorithmPatch, levelPatch, audit); e != nil {
+	if e := a.repo.SetDataPlaneSettings(r.Context(), enabled, algorithmPatch, levelPatch, affinityLastResort, affinityStandard, audit); e != nil {
 		var field *store.FieldError
 		if errors.As(e, &field) {
 			writeFieldFailure(w, r, e)
@@ -360,13 +410,15 @@ func (a *API) saveDataPlaneSettings(w http.ResponseWriter, r *http.Request) {
 		storageError(w, r, e, "")
 		return
 	}
-	writeDataPlaneSettings(w, enabled, compression)
+	writeDataPlaneSettings(w, enabled, compression, affinity)
 }
 
-func writeDataPlaneSettings(w http.ResponseWriter, enabled bool, compression store.RequestCompressionDefaults) {
+func writeDataPlaneSettings(w http.ResponseWriter, enabled bool, compression store.RequestCompressionDefaults, affinity store.AffinityPreferences) {
 	writeJSON(w, 200, map[string]any{
-		"stream_usage_injection":                enabled,
-		"default_request_compression_algorithm": compression.Algorithm,
-		"default_request_compression_level":     compression.Level,
+		"stream_usage_injection":                  enabled,
+		"default_request_compression_algorithm":   compression.Algorithm,
+		"default_request_compression_level":       compression.Level,
+		"affinity_last_resort_max_context_tokens": affinity.LastResortMaxContextTokens,
+		"affinity_standard_max_context_tokens":    affinity.StandardMaxContextTokens,
 	})
 }

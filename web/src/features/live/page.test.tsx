@@ -436,6 +436,23 @@ describe("live page", () => {
     expect(screen.getAllByText("实时").length).toBeGreaterThan(0);
   });
 
+  it("shows one delegated tooltip for heatmap cells without native titles", async () => {
+    const transport = mockTransport(basePayloads());
+    const { container } = renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "分析" }));
+    await screen.findByRole("heading", { name: "热图" });
+    const cell = container.querySelector<HTMLElement>(".heatmap-grid td[data-tip]");
+    expect(cell).not.toBeNull();
+    expect(container.querySelectorAll(".heatmap-grid td[title]").length).toBe(0);
+    if (!cell) throw new Error("heatmap cell is missing its tooltip label");
+
+    fireEvent.pointerOver(cell, { pointerType: "mouse" });
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip.textContent).toBe(cell.dataset.tip);
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+  });
+
   it("freezes the list on pause, counts new records and keeps them after resume", async () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport);
@@ -821,7 +838,8 @@ describe("live page", () => {
     // the model list belongs on its main information line.
     const chips = await screen.findByRole("button", { name: "各模型的有效亲和目标" });
     expect(chips.querySelector(".upstream-chip-label")?.textContent).toBe("演示上游");
-    expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBe("atlas-1 · 演示上游");
+    expect(chips.querySelector(".affinity-chip")?.getAttribute("title")).toBeNull();
+    expect(chips.querySelector(".affinity-chip .sr-only")?.textContent).toBe("atlas-1 · 演示上游");
     expect(screen.queryByText(/下游 Key demo-key-1/)).toBeNull();
     // 亲和 is a page, not a dialog: the panel lives on the addressable detail
     // page, so a refresh or a shared link restores the same view (REQ-LIVE-029).

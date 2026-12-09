@@ -937,6 +937,8 @@ export function buildFixtures(now: number, scene: SceneId, share: ShareState, pr
       stream_usage_injection: true,
       default_request_compression_algorithm: "identity",
       default_request_compression_level: "balanced",
+      affinity_last_resort_max_context_tokens: 100_000,
+      affinity_standard_max_context_tokens: 50_000,
     } satisfies DemoState["dataPlane"],
     ...ledgerFixtures,
     models,

@@ -12,6 +12,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Tooltip as ConsoleTooltip } from "./tooltip";
 
 /** Data hue is owned by the caller; the chart only renders it. */
 export type TrendSeries = {
@@ -322,7 +323,7 @@ function sparkPath(points: ReadonlyArray<{ value: number }>): string {
 
 /**
  * Mini trend used inside cards and panels: no axes, no grid, no fill. Bucket
- * values stay reachable through per-segment <title> tooltips.
+ * values stay reachable through the console tooltip on each segment.
  */
 export function StepTrend({
   points,
@@ -355,16 +356,13 @@ export function StepTrend({
         vectorEffect="non-scaling-stroke"
       />
       {points.map((point, index) => (
-        <rect
+        <ConsoleTooltip
           key={point.at}
-          x={index * step}
-          y={0}
-          width={step}
-          height={SPARK_HEIGHT}
-          fill="transparent"
+          content={`${labelFormatter(point.at)} · ${valueFormatter(point.value)}`}
+          delayDuration={0}
         >
-          <title>{`${labelFormatter(point.at)} · ${valueFormatter(point.value)}`}</title>
-        </rect>
+          <rect x={index * step} y={0} width={step} height={SPARK_HEIGHT} fill="transparent" />
+        </ConsoleTooltip>
       ))}
     </svg>
   );
