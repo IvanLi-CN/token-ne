@@ -127,6 +127,38 @@ impl<'a> Session<'a> {
         let probe = egress::binding(self.config, candidate.upstream);
         observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
         observation.facts.upstream_model = Some(mapped.to_owned());
+        if self.config.features.route_trace {
+            // A retry flag describes an attempt that was actually followed by
+            // another send. Marking it when the cursor merely plans a retry can
+            // leave the last attempt both retry=true and terminal=true when the
+            // deadline expires before the next send.
+            if let Some(last) = observation.facts.attempt_log.last_mut() {
+                last.retry = true;
+            }
+            observation
+                .facts
+                .attempt_log
+                .push(crate::proxy::usage::AttemptFact {
+                    attempt_index: observation.facts.attempts,
+                    upstream_id: candidate.upstream.id.clone(),
+                    upstream_model: mapped.to_owned(),
+                    egress_mode: if observation.facts.egress_proxy_id.is_some() {
+                        "proxy"
+                    } else {
+                        "direct"
+                    }
+                    .to_owned(),
+                    egress_proxy_id: observation.facts.egress_proxy_id.clone(),
+                    started_at: chrono::Utc::now().to_rfc3339(),
+                    ttfb_ms: None,
+                    duration_ms: None,
+                    http_status: None,
+                    error_class: None,
+                    error_code: None,
+                    retry: false,
+                    terminal: false,
+                });
+        }
         observation.facts.attempt_ttfb = None;
         observation.facts.attempt_duration = None;
         // 终态事实只描述产生它的那次尝试；重试前清空上一尝试的响应观测。
@@ -221,10 +253,27 @@ impl<'a> Session<'a> {
         {
             Ok(received) => {
                 observation.facts.attempt_ttfb = Some(attempt.started.elapsed());
+                if let Some(last) = observation.facts.attempt_log.last_mut() {
+                    last.http_status = Some(received.status.as_u16());
+                    last.ttfb_ms = observation.facts.attempt_ttfb.map(|d| d.as_millis() as u64);
+                }
                 let classification = super::classify_response(&received, &self.config.retry);
+                if let Some(failure) = &classification
+                    && let Some(last) = observation.facts.attempt_log.last_mut()
+                {
+                    last.error_class = Some(failure.class.as_str().to_owned());
+                    last.error_code = Some(failure.code.to_owned());
+                }
                 (Some(received), classification)
             }
-            Err(failure) => (None, Some(failure)),
+            Err(failure) => {
+                if let Some(last) = observation.facts.attempt_log.last_mut() {
+                    last.http_status = failure.upstream;
+                    last.error_class = Some(failure.class.as_str().to_owned());
+                    last.error_code = Some(failure.code.to_owned());
+                }
+                (None, Some(failure))
+            }
         }
     }
 }

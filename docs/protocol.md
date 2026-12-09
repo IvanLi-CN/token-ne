@@ -28,7 +28,7 @@
 核心还声明：
 
 - `features`：固定能力列表：`chat_completions`、`responses`、`embeddings`、`stream_usage_injection`、`status_rewrite`。
-  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；`http_compression`、生图 `images`、生图重试的 `image_attempt_budget` 与会话亲和 `conversation_affinity` 都是可选能力，未声明的旧核心继续以 identity + balanced 服务。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
+  第二期新增 `model_name_routing`、`upstream_model_policy`、`egress_proxy` 和 `protocol_conversion`；`http_compression`、生图 `images`、生图重试的 `image_attempt_budget`、会话亲和 `conversation_affinity` 与路由轨迹 `route_trace` 都是可选能力，未声明的旧核心继续以 identity + balanced 服务。未声明这些能力的核心不能接收依赖对应语义的配置。价格源、价格报价、价格修订和第三方代理凭据属于控制面。
   实时能力新增 `live_snapshot`；未声明的旧核心继续服务，但控制面不请求其活跃快照。
 - `build`：版本、commit、构建时间。
 - `config_schema_min` / `config_schema_max`：支持的配置 schema 范围。
@@ -110,7 +110,7 @@
   "protocol_version": 1,
   "config_schema_min": 2,
   "config_schema_max": 2,
-  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity"],
+  "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity", "route_trace"],
   "version": "0.2.0",
   "build": {
     "commit": "abc123",
@@ -270,6 +270,13 @@ Idempotency-Key: <batch_id>
 - `429` / `503`：背压或存储不可用，带 `Retry-After`；核心保留 spool 并重试。
 - `prompt_cache_key` 是可选元数据；核心在显式 `prompt_cache_key`/`sticky_key` 来源均无有效值时 MUST 回退请求头 `x-session-id`。核心与控制面 MUST 在 schema 校验前去除首尾空白、把空串归一化为 `null`、把超过 256 字符的值截断到 256 字符；该归一化值同时用于实时会话与亲和键。控制面 MUST NOT 仅因该字段拒绝整条事件，也 MUST NOT 让它参与费用或权限计算。
 
+#### 路由轨迹扩展
+
+- `events[]` MAY 增加 `attempts[]`（最多 10 条）与 `route_trace`（可空）。`attempts[]` 记录每次上游发送的 `attempt_index`、`upstream_id`、`upstream_model`、`egress_mode`、`egress_proxy_id`、`started_at`、`ttfb_ms`、`duration_ms`、`http_status`、`error_class`、`error_code`、`retry` 与 `terminal`；只有最后一条 `terminal=true`，且其上游/出口必须与终态事件一致。
+- `route_trace` 记录 `requested_model`、`resolved_model`、`resolution`、`affinity`、`candidates[]`（最多 8 条）、`excluded[]`（最多 8 条）与 `truncated`。`candidates[]` 与 `excluded[]` 中的 `upstream_model` 最多 128 字符，其余字符串最多 64 字符；请求/解析模型最多 256 字符。`route_trace` 与 `attempts` 合并序列化后不得超过 8 KiB，core 必须裁剪可选字段并置 `truncated=true`；不得因轨迹字段让终态记账事件失败。
+- `payload` MAY 增加顶层 `rejections[]`（最多 100 条），记录转发前拒绝的 `occurred_at`、`request_id`、`downstream_key_id`、`requested_model`、`endpoint`、`reason`、`detail`、`http_status`、`count` 与 `sampled`。拒绝事实不进入 `usage_events`，控制面按 `(core_instance, request_id, occurred_at, reason)` 幂等写入 `route_rejections`。
+- 未声明 `route_trace` 能力的旧 core 不发送上述字段；控制面必须接受并保持旧行为。
+
 ### `PUT /internal/v1/cores/{instance_id}/heartbeat`
 
 ```json
@@ -307,7 +314,7 @@ Idempotency-Key: <batch_id>
     },
     "draining": false,
     "started_at": "2026-11-21T09:00:00Z",
-    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "conversation_affinity"]
+    "features": ["chat_completions", "responses", "embeddings", "stream_usage_injection", "status_rewrite", "http_compression", "egress_proxy", "live_snapshot", "images", "conversation_affinity", "route_trace"]
   }
 }
 ```

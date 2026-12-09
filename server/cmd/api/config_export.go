@@ -67,7 +67,8 @@ func exportConfig(args []string) error {
 		BaseURL: "http://api:8080", PolicyPath: os.Getenv("STATUS_REWRITE_CONFIG"), StreamUsageInjection: &cfg.StreamUsageInjection,
 		ImageMaxRequestBodyBytes: cfg.ImageMaxRequestBodyBytes,
 		ImageFirstByteTimeoutMS:  cfg.ImageFirstByteTimeoutMS, ImageIdleTimeoutMS: cfg.ImageIdleTimeoutMS,
-		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes}
+		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes,
+		RejectionBudgetPerMinute: cfg.RejectionBudgetPerMinute, RejectionBurst: cfg.RejectionBurst}
 	snapshot, err := snapshots.Build(ctx, instance, true)
 	if err != nil {
 		return err

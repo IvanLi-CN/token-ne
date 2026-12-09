@@ -1,11 +1,13 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { Column } from "../../components/data-table";
 import { DataTable } from "../../components/data-table";
-import { Button, EmptyState, StatusBadge } from "../../components/primitives";
+import { Alert, Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { displayNumber, displayTime } from "../overview/usage";
+import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
 import { useLive, useLiveTopic } from "./context";
 import type { EgressProfileRuntime, RoutingDecision, RoutingLane } from "./contract";
 import {
@@ -149,27 +151,124 @@ export function ErrorsSection({
   );
 }
 
+export function RejectionsSection({
+  window,
+  enabled,
+}: {
+  window: "15m" | "1h" | "6h" | "24h";
+  enabled: boolean;
+}) {
+  const rejections = useQuery({
+    queryKey: ["route-rejections", window],
+    queryFn: ({ signal }) => routeTraceApi.rejections(window, signal),
+    refetchInterval: 15_000,
+    enabled,
+  });
+  const rows = rejections.data ?? [];
+  if (!enabled || (rejections.isError && routeTraceDisabled(rejections.error))) {
+    return (
+      <LiveSection
+        id="live-rejections"
+        title="转发前拒绝"
+        description="路由轨迹已关闭；已存事实保留，重新启用后恢复读取。"
+      >
+        <p className="muted">路由轨迹已关闭。</p>
+      </LiveSection>
+    );
+  }
+  return (
+    <LiveSection
+      id="live-rejections"
+      title="转发前拒绝"
+      description="在任何上游尝试之前被拒绝的请求；不进入用量、费用与请求 KPI。"
+    >
+      {rejections.isLoading ? (
+        <p className="muted">正在读取拒绝记录…</p>
+      ) : rejections.isError ? (
+        <Alert title="无法读取拒绝记录" tone="error">
+          <p>{routeTraceErrorMessage(rejections.error)}</p>
+        </Alert>
+      ) : rows.length === 0 ? (
+        <EmptyState title="没有转发前拒绝" compact>
+          <p>该窗口内没有在尝试前被拒绝的请求。</p>
+        </EmptyState>
+      ) : (
+        <div className="table-scroll">
+          <table className="data-table">
+            <caption className="visually-hidden">转发前拒绝记录，按时间倒序</caption>
+            <thead>
+              <tr>
+                <th scope="col">时间</th>
+                <th scope="col">请求</th>
+                <th scope="col">原因</th>
+                <th scope="col">状态</th>
+                <th scope="col">次数</th>
+                <th scope="col">端点</th>
+                <th scope="col">下游 Key</th>
+                <th scope="col">采样</th>
+                <th scope="col">实例</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td>{displayTime(row.occurred_at)}</td>
+                  <td>
+                    <code>{row.request_id}</code>
+                    {row.requested_model ? (
+                      <span className="muted text-xs"> · {row.requested_model}</span>
+                    ) : null}
+                  </td>
+                  <td>
+                    {row.reason}
+                    {row.detail ? <span className="muted text-xs"> · {row.detail}</span> : null}
+                  </td>
+                  <td>{row.http_status}</td>
+                  <td>{displayNumber(row.count)}</td>
+                  <td>{row.endpoint ?? "—"}</td>
+                  <td className="muted text-xs">{row.downstream_key_id?.slice(0, 8) ?? "—"}</td>
+                  <td>{row.sampled ? "是" : "否"}</td>
+                  <td className="muted text-xs">{row.core_instance}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </LiveSection>
+  );
+}
+
 const candidateTone = {
   available: "success",
   disabled: "neutral",
   proxy_unavailable: "warning",
+  protocol_demoted: "warning",
 } as const;
 const candidateLabel = {
   available: "可用",
   disabled: "禁用",
   proxy_unavailable: "代理不可用",
+  protocol_demoted: "协议降级",
 } as const;
 
 function CandidateList({ decision }: { decision: RoutingDecision }) {
+  if (decision.trace_source === "closed") return <span className="muted">已关闭</span>;
+  if (decision.trace_source === "missing") return <span className="muted">未记录</span>;
   if (!decision.candidates || decision.candidates.length === 0)
     return <span className="muted">—</span>;
   return (
     <span className="live-candidates">
-      {decision.candidates.map((candidate) => (
+      {decision.trace_source === "recomputed" ? (
+        <span className="badge badge-warning">重算</span>
+      ) : null}
+      {decision.candidates.map((candidate, index) => (
         <span key={`${candidate.upstream_id}-${candidate.attempt ?? 1}`} className="badge">
-          {candidate.selected ? "★ " : ""}
+          #{candidate.order ?? index + 1} {candidate.selected ? "★ " : ""}
           {upstreamLabel(candidate.upstream_id, candidate.upstream_name)} ·{" "}
           {candidateLabel[candidate.state]}
+          {candidate.tier ? ` · ${candidate.tier}` : ""}
+          {candidate.reason_code ? ` · ${candidate.reason_code}` : ""}
         </span>
       ))}
     </span>
@@ -272,7 +371,11 @@ export function RoutingSection({
     },
     { key: "candidates", header: "候选", cell: (row) => <CandidateList decision={row} /> },
     { key: "attempt", header: "尝试", cell: (row) => displayNumber(row.attempt) },
-    { key: "retry", header: "重试原因", cell: (row) => row.retry_reason ?? "—" },
+    {
+      key: "retry",
+      header: "重试原因",
+      cell: (row) => row.first_retry_error ?? row.retry_reason ?? "—",
+    },
     {
       key: "rewrite",
       header: "状态改写",
@@ -304,7 +407,7 @@ export function RoutingSection({
       <LiveSection
         id="live-routing"
         title="路由与尝试"
-        description="候选顺序沿用稳定升序；这里不包含账号池、权重或健康评分。"
+        description="有记录快照时使用决策时候选顺序；重算时按上游 ID 与上游模型 ID 稳定升序；这里不包含账号池、权重或健康评分。"
         controls={
           <div className="flex flex-wrap items-center gap-2">
             <fieldset className="segmented-control range-control">
@@ -350,6 +453,13 @@ export function RoutingSection({
   );
 }
 
+const traceSourceLabels: Record<string, string> = {
+  recorded: "记录",
+  recomputed: "重算",
+  missing: "未记录",
+  closed: "已关闭",
+};
+
 function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClose: () => void }) {
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
@@ -391,8 +501,16 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
               <dd>{displayNumber(decision.attempt)}</dd>
             </div>
             <div>
+              <dt>轨迹来源</dt>
+              <dd>
+                {decision.trace_source
+                  ? (traceSourceLabels[decision.trace_source] ?? decision.trace_source)
+                  : "—"}
+              </dd>
+            </div>
+            <div>
               <dt>重试原因</dt>
-              <dd>{decision.retry_reason ?? "—"}</dd>
+              <dd>{decision.first_retry_error ?? decision.retry_reason ?? "—"}</dd>
             </div>
             <div>
               <dt>状态码改写</dt>
@@ -430,7 +548,8 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
                       {candidateLabel[candidate.state]}
                     </StatusBadge>
                     {candidate.selected && <StatusBadge tone="success">已选中</StatusBadge>}
-                    <span className="muted text-xs">{candidate.reason ?? ""}</span>
+                    {candidate.reason_code ? <code>{candidate.reason_code}</code> : null}
+                    {candidate.reason ? <code>{candidate.reason}</code> : null}
                   </li>
                 ))}
               </ul>
