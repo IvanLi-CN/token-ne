@@ -285,7 +285,7 @@ const DEMO_COST_TOTAL: number = Number(
     .toFixed(6),
 );
 
-function demoAttempts(row: RequestSummary & Partial<RequestDetail>): AttemptFact[] {
+export function demoAttempts(row: RequestSummary & Partial<RequestDetail>): AttemptFact[] {
   const count = Math.max(1, row.attempt_count ?? 1);
   return Array.from({ length: count }, (_, index) => {
     const last = index === count - 1;

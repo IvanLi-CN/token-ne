@@ -1,0 +1,198 @@
+import type { AttemptFact } from "../../features/requests/api";
+import type { RouteRejection, RouteTraceRequest } from "../../features/route-trace/api";
+import { fixtureId, iso } from "./fixture-kit";
+import { type DemoRecord, demoLiveRecords } from "./live-records";
+import type { DemoState } from "./state-types";
+import { asNumber, json, type Route } from "./transport-http";
+import { demoAttempts } from "./usage";
+
+const windowMs: Record<string, number> = {
+  "15m": 15 * 60_000,
+  "1h": 60 * 60_000,
+  "6h": 6 * 60 * 60_000,
+  "24h": 24 * 60 * 60_000,
+};
+
+/**
+ * A retried request leaves its first upstream before reaching the terminal
+ * one. Keeping that first send on a different enabled upstream makes the
+ * upstream detail's "经过此上游" view distinct from "终态在此" instead of
+ * collapsing both counts to the same rows.
+ */
+function routeAttempts(state: DemoState, record: DemoRecord): AttemptFact[] {
+  const attempts = demoAttempts(record);
+  if (attempts.length < 2) return attempts;
+  const alternate = state.upstreams.find(
+    (upstream) => upstream.enabled && upstream.id !== record.upstream_id,
+  );
+  if (!alternate) return attempts;
+  return attempts.map((attempt, index) =>
+    index === attempts.length - 1
+      ? attempt
+      : {
+          ...attempt,
+          upstream_id: alternate.id,
+          upstream_name: alternate.name,
+          upstream_model: attempt.upstream_model ?? record.upstream_model ?? null,
+        },
+  );
+}
+
+function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): RouteTraceRequest {
+  const attempts = routeAttempts(state, record);
+  const selected = record.upstream_id;
+  const candidates = state.upstreams
+    .filter((upstream) => upstream.enabled)
+    .map((upstream) => ({
+      upstream_id: upstream.id,
+      upstream_model: record.upstream_model ?? record.resolved_model ?? upstream.name,
+      state: "available" as const,
+      selected: upstream.id === selected,
+      reason: null,
+    }));
+  const excluded = state.upstreams
+    .filter((upstream) => !upstream.enabled)
+    .map((upstream) => ({
+      upstream_id: upstream.id,
+      upstream_model: record.upstream_model ?? record.resolved_model ?? upstream.name,
+      reason: "upstream_disabled",
+    }));
+  const terminalUpstream = attempts.at(-1)?.upstream_id ?? selected;
+  const attemptsHere = focusUpstreamId
+    ? attempts.filter((attempt) => attempt.upstream_id === focusUpstreamId).length
+    : 0;
+  const relation = focusUpstreamId
+    ? terminalUpstream === focusUpstreamId
+      ? attempts[0]?.upstream_id === focusUpstreamId
+        ? "terminal"
+        : "failover_in"
+      : attemptsHere > 0
+        ? "failover_away"
+        : null
+    : null;
+  return {
+    request_id: record.request_id,
+    occurred_at: record.occurred_at,
+    requested_model: record.requested_model ?? null,
+    resolved_model: record.resolved_model ?? null,
+    outcome: record.outcome,
+    upstream_id: record.upstream_id ?? null,
+    upstream_name: record.upstream_name ?? null,
+    trace_source: "recorded",
+    attempts,
+    route_trace: {
+      requested_model: record.requested_model ?? "unknown",
+      resolved_model: record.resolved_model ?? "unknown",
+      candidates,
+      excluded,
+      truncated: false,
+    },
+    ...(focusUpstreamId
+      ? {
+          attempts_here: attemptsHere,
+          attempts_total: attempts.length,
+          relation,
+          terminal_upstream_id: terminalUpstream,
+        }
+      : {}),
+  };
+}
+
+function tracePage(state: DemoState, url: URL) {
+  const all = demoLiveRecords(state, Date.now(), 2_400, 0);
+  const downstream = url.searchParams.get("downstream_key_id");
+  const prompt = url.searchParams.get("prompt_cache_key");
+  const upstream = url.searchParams.get("upstream_id");
+  const scope = url.searchParams.get("scope") === "touched" ? "touched" : "terminal";
+  const limit = asNumber(url.searchParams.get("limit")) ?? 20;
+
+  if (upstream) {
+    const terminal = all.filter((record) => record.upstream_id === upstream);
+    const touched = all.filter((record) =>
+      routeAttempts(state, record).some((attempt) => attempt.upstream_id === upstream),
+    );
+    const matching = scope === "touched" ? touched : terminal;
+    return {
+      data: matching.slice(0, limit).map((record) => trace(state, record, upstream)),
+      counts: { terminal: terminal.length, touched: touched.length },
+    };
+  }
+
+  const matching = all.filter(
+    (record) =>
+      (!downstream || record.downstream_key_id === downstream) &&
+      (!prompt || record.prompt_cache_key === prompt),
+  );
+  return {
+    data: matching.slice(0, limit).map((record) => trace(state, record)),
+    counts: { terminal: matching.length, touched: matching.length },
+  };
+}
+
+function rejections(state: DemoState, window: string): RouteRejection[] {
+  const now = Date.now();
+  const core = state.cores.instances[0]?.id ?? "demo-core";
+  const rows: RouteRejection[] = [
+    {
+      id: fixtureId("route-rejection", 1),
+      occurred_at: iso(now - 2 * 60_000),
+      core_instance: core,
+      request_id: fixtureId("rejected-request", 1),
+      downstream_key_id: state.keys[0]?.id ?? null,
+      requested_model: state.models[0]?.model_id ?? "atlas-1",
+      endpoint: "/v1/chat/completions",
+      reason: "model_not_allowed",
+      detail: null,
+      http_status: 403,
+      count: 1,
+      sampled: false,
+    },
+    {
+      id: fixtureId("route-rejection", 2),
+      occurred_at: iso(now - 20 * 60_000),
+      core_instance: core,
+      request_id: fixtureId("rejected-request", 2),
+      downstream_key_id: state.keys[0]?.id ?? null,
+      requested_model: state.models[0]?.model_id ?? "atlas-1",
+      endpoint: "/v1/chat/completions",
+      reason: "payload_too_large",
+      detail: "request body exceeded 32 MiB",
+      http_status: 413,
+      count: 1,
+      sampled: false,
+    },
+    {
+      id: fixtureId("route-rejection", 3),
+      occurred_at: iso(now - 2 * 60 * 60_000),
+      core_instance: core,
+      request_id: fixtureId("rejected-request", 3),
+      downstream_key_id: state.keys[0]?.id ?? null,
+      requested_model: state.models[0]?.model_id ?? "atlas-1",
+      endpoint: "/v1/embeddings",
+      reason: "no_compatible_upstream",
+      detail: null,
+      http_status: 503,
+      count: 1,
+      sampled: false,
+    },
+  ];
+  const span = windowMs[window] ?? windowMs["15m"];
+  return rows.filter((row) => Date.parse(row.occurred_at) >= now - span);
+}
+
+export const routeTraceRoutes: Route[] = [
+  {
+    method: "GET",
+    pattern: /^\/route-traces$/,
+    handler: (state, call) => json(tracePage(state, call.url)),
+  },
+  {
+    method: "GET",
+    pattern: /^\/route-rejections$/,
+    handler: (state, call) => {
+      const window = call.url.searchParams.get("window") ?? "15m";
+      const limit = asNumber(call.url.searchParams.get("limit")) ?? 50;
+      return json({ data: rejections(state, window).slice(0, limit) });
+    },
+  },
+];
