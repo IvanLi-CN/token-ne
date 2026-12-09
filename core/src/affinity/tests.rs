@@ -3,6 +3,7 @@ use super::model::Fallback;
 use super::rank::rank_key;
 use super::{AffinityRuntime, Binding, Resolution, Source, key_from, rank, rank_with_preferences};
 use crate::config::{AffinityPreferences, AuthStyle, Upstream, UpstreamModel};
+use crate::proxy::commit::{ForwardingFacts, Outcome};
 use crate::proxy::routing::Candidate;
 use crate::telemetry::ControlPlane;
 use axum::http::HeaderMap;
@@ -1019,6 +1020,102 @@ fn rebind_preserves_candidate_faults() {
         runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a2"),
         "a superseding rebind must not erase the failed candidate's mark"
     );
+}
+
+#[test]
+fn complete_success_clears_candidate_fault() {
+    let runtime = runtime();
+    let key = cache_key("m");
+    runtime.store(
+        key.clone(),
+        automatic_binding("00000000-0000-0000-0000-0000000000a1", 10_000),
+        None,
+        0,
+    );
+    runtime.mark_fault(&key, "00000000-0000-0000-0000-0000000000a1");
+    assert!(runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a1"));
+    runtime.mark_fault_from_facts(&forwarding_facts());
+    assert!(
+        !runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a1"),
+        "a complete success must clear the candidate fault"
+    );
+}
+
+#[test]
+fn post_commit_failure_marks_candidate_fault() {
+    let runtime = runtime();
+    let key = cache_key("m");
+    runtime.store(
+        key.clone(),
+        automatic_binding("00000000-0000-0000-0000-0000000000a1", 10_000),
+        None,
+        0,
+    );
+    assert!(!runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a1"));
+    let mut facts = forwarding_facts();
+    facts.outcome = Outcome::UpstreamError;
+    facts.status = Some(200);
+    runtime.mark_fault_from_facts(&facts);
+    assert!(
+        runtime.faulted(&key, "00000000-0000-0000-0000-0000000000a1"),
+        "a post-commit failure must mark the candidate"
+    );
+}
+
+fn forwarding_facts() -> ForwardingFacts {
+    ForwardingFacts {
+        request_id: "req".into(),
+        downstream_key_id: "00000000-0000-0000-0000-000000000001".into(),
+        prompt_cache_key: Some("prompt".into()),
+        endpoint: "/v1/chat/completions".into(),
+        requested_model: "m".into(),
+        resolved_model: Some("m".into()),
+        upstream_id: Some("00000000-0000-0000-0000-0000000000a1".into()),
+        egress_proxy_id: None,
+        upstream_model: Some("m".into()),
+        stream: true,
+        attempts: 1,
+        attempt_log: Vec::new(),
+        route_trace: None,
+        status: Some(200),
+        status_rewritten_from: None,
+        rewritten_code: None,
+        reasoning_effort: None,
+        request_bytes: 0,
+        request_bytes_decoded: None,
+        request_bytes_upstream: None,
+        request_content_encoding_downstream: None,
+        request_content_encoding_upstream: None,
+        request_compression_algorithm: None,
+        request_compression_mode: None,
+        request_compression_level: None,
+        request_body_rewritten: None,
+        response_bytes: 0,
+        affinity_epoch: Some(1),
+        affinity_generation: Some(4),
+        affinity_source: Some(Source::Exact),
+        affinity_upstream_id: Some("00000000-0000-0000-0000-0000000000a1".into()),
+        response_bytes_upstream: None,
+        response_bytes_decoded: None,
+        response_content_encoding_upstream: None,
+        response_content_encoding_downstream: None,
+        response_compression_mode: None,
+        attempt_ttfb: None,
+        attempt_duration: None,
+        ttft: None,
+        duration: Duration::ZERO,
+        usage: None,
+        usage_expected: false,
+        stream_events_seen: false,
+        conversion: None,
+        outcome: Outcome::Success,
+        error_class: None,
+        error_code: None,
+        error_message: None,
+        upstream_error_code: None,
+        upstream_error_type: None,
+        upstream_error_message: None,
+    }
 }
 
 #[test]

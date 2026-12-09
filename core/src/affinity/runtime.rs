@@ -529,7 +529,7 @@ impl AffinityRuntime {
         let Some(resolved_model) = facts.resolved_model.clone() else {
             return;
         };
-        let Some(upstream_id) = facts.upstream_id.clone() else {
+        let Some(upstream_id) = facts.upstream_id.as_deref() else {
             return;
         };
         let Some(prompt_cache_key) = facts.prompt_cache_key.clone() else {
@@ -549,7 +549,7 @@ impl AffinityRuntime {
             "prompt_cache_key": prompt_cache_key.clone(),
             "resolved_model_id": resolved_model.clone(),
             "requested_model": facts.requested_model,
-            "upstream_id": upstream_id.clone(),
+            "upstream_id": upstream_id,
             "observed_epoch": facts.affinity_epoch.unwrap_or(0),
             "observed_generation": facts.affinity_generation,
             "affinity_source": facts.affinity_source.unwrap_or(Source::Fresh).as_str(),

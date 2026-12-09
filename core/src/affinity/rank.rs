@@ -55,9 +55,14 @@ fn order(
     promote_primary: bool,
     faulted: &dyn Fn(&str) -> bool,
 ) {
+    let faulted_ids: std::collections::HashSet<&str> = candidates
+        .iter()
+        .filter(|candidate| faulted(&candidate.upstream.id))
+        .map(|candidate| candidate.upstream.id.as_str())
+        .collect();
     candidates.sort_by(|a, b| {
-        let a_faulted = faulted(&a.upstream.id);
-        let b_faulted = faulted(&b.upstream.id);
+        let a_faulted = faulted_ids.contains(a.upstream.id.as_str());
+        let b_faulted = faulted_ids.contains(b.upstream.id.as_str());
         let promote = if promote_primary {
             let a_primary = a.upstream.tier() == UpstreamTier::Primary;
             let b_primary = b.upstream.tier() == UpstreamTier::Primary;

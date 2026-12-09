@@ -248,7 +248,7 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 
 - 上游模型绑定显式声明 `(upstream_id, upstream_model_id, model_id)`；`upstream_id` + `upstream_model_id` 与 `upstream_id` + `model_id` 各自唯一。
 - 模型候选 = 可路由档位上游（`primary`/`standard`/`last_resort`）+ 启用绑定；绑定出站代理时还要求出站代理的有效资格为启用（管理员启用、来源状态为 `active` 且运行态 `ready`，或 `swapping` 且路由指向已存在出站）。
-- 候选先按兜底/非兜底分组；`blocked` 与 `disabled` 不进入候选。非兜底组内先按该对话的 **Recent upstream**（最近完整成功的上游），再按主力/普通档位，再按 Affinity rank，最后按上游 ID 与上游模型 ID 稳定升序。兜底候选只在没有未试主力/普通候选时进入；兜底绑定在有未故障的主力/普通候选时让位。
+- 候选先按兜底/非兜底分组；`blocked` 与 `disabled` 不进入候选。非兜底组内先按该对话的 **Recent upstream**（最近完整成功的上游），再按主力/普通档位，再按 Affinity rank，最后按上游 ID 与上游模型 ID 稳定升序。兜底候选只在没有未故障的未试主力/普通候选时进入；兜底绑定在有未故障的主力/普通候选时让位。
 - 单个候选要停用时关闭其绑定，或把上游档位设为 `blocked`/`disabled`；`blocked` 保留目录同步，`disabled` 停止批量目录同步。
 - 有自动亲和绑定时，401/403/1xx/3xx 先原地重试一次再换渠道；5xx/connect 在预算最后一次之前保持原地重试；无亲和时每次换候选。文本端点默认 3 次尝试，存在兜底候选时 4 次；同一上游在一次请求中最多尝试一次（原地重试除外）。人工 fallback 与 `manual_seed` 仍是单次硬约束。
 - 模型存在但没有启用候选时返回 `503 no_upstream_available`，不从其他上游猜测；第二期候选还必须通过上游承接策略，策略拒绝不会绕过绑定；出站代理不可用时也不得回退直连。
@@ -690,8 +690,8 @@ token-ne 是一套自部署的 OpenAI 兼容网关与运营工作台，面向需
 - 亲和身份使用原始 `(downstream_key_id, prompt_cache_key)`；精确桶再附加解析后的系统模型 ID。`prompt_cache_key` 依次取请求体根 `prompt_cache_key`、根 `promptCacheKey`、`metadata.prompt_cache_key`、`metadata.promptCacheKey`、根 `sticky_key`、根 `stickyKey`、`metadata.sticky_key`、`metadata.stickyKey`、请求头 `x-sticky-key`、`sticky-key`、`x-prompt-cache-key`、`prompt-cache-key`、`x-openai-prompt-cache-key` 中第一个 trim 后非空的值；以上均缺失时回退请求头 `x-session-id`。不接通用 `session_id`。core 把最终归一化值写入 `usage_events.prompt_cache_key` 与实时会话键，该值同时用于亲和匹配和实时重算；控制面与 core 之间传原始值，不传哈希或派生标识。
 - 支持两级绑定：自动路由只写精确模型桶（首次完整成功）；会话级 fallback 只由人工绑定创建。精确桶优先于 fallback；人工 fallback 与 `manual_seed` 精确桶是硬约束：核心已缓存该绑定时，目标不可路由返回 `503`；目标可路由但本次尝试失败时返回该次失败状态，不切换其他候选、不写绑定。
 - 人工绑定原子写 fallback 并把所有现有精确桶改为同一目标，标记 `manual_seed`；fallback 存在期间只有使用 fallback，或 fresh 成功且目标等于 fallback 目标的请求才物化 `manual_seed`；不同目标不得写绑定。清除 fallback 保留精确桶并转为自动；完整 reset 删除 fallback 与所有精确桶。
-- 有可用绑定时先尝试绑定目标；自动精确桶失败后，401/403/1xx/3xx 原地重试一次再换渠道，5xx/connect 在预算最后一次之前保持原地重试；无绑定时每次换候选。文本端点默认 3 次，存在兜底候选时 4 次。自动绑定目标不在候选集合或为兜底档位时执行故障接管；目标仍在候选但本次失败并切换时，完整成功后按 **Failover rebinding** 改写绑定。候选上游在本次请求的尝试中发生上游故障（客户端错误 `400`/`404`/`409`/`422` 除外）后，core 在 30 秒窗口内把该候选排到其余候选之后，档位偏好不提升故障候选；故障的是自动绑定目标时按故障接管处理，不受档位移交阈值限制。窗口按亲和键隔离，完整成功或过期后恢复。兜底绑定在有未故障的主力/普通候选时让位。
-- 有亲和键但没有可用绑定时按兜底分组、**Recent upstream**、主力/普通档位、**Affinity rank** 做 fresh 分配；该排序跨 core、跨配置顺序稳定，只使用候选资格过滤后的上游，不引入权重或健康评分。控制面在精确绑定上保存最多 4 个 Recent upstream，resolve/observe 带回 core。未启用亲和或没有亲和键时保持档位与稳定上游顺序。
+- 有可用绑定时先尝试绑定目标；自动精确桶失败后，401/403/1xx/3xx 原地重试一次再换渠道，5xx/connect 在预算最后一次之前保持原地重试；无绑定时每次换候选。文本端点默认 3 次，存在兜底候选时 4 次。自动绑定目标不在候选集合或为兜底档位时执行故障接管；目标仍在候选但本次失败并切换时，完整成功后按 **Failover rebinding** 改写绑定。候选上游在本次请求的尝试中发生上游故障（客户端错误 `400`/`404`/`409`/`422` 除外）后，core 在 30 秒窗口内把该自动候选排到其余候选之后，档位偏好不提升故障候选；故障的是自动绑定目标时按故障接管处理，不受档位移交阈值限制。窗口按亲和键隔离，完整成功或过期后恢复。兜底绑定在有未故障的主力/普通候选时让位。人工 fallback 与 `manual_seed` 硬约束不受影响。
+- 有亲和键但没有可用绑定时按兜底分组、**Recent upstream**、主力/普通档位、**Affinity rank** 做 fresh 分配；除 core 本地、按亲和键隔离的 **Candidate fault** 排位外，该排序跨配置顺序稳定，只使用候选资格过滤后的上游，不引入权重或健康评分；故障标记不跨 core 共享。控制面在精确绑定上保存最多 4 个 Recent upstream，resolve/observe 带回 core。未启用亲和或没有亲和键时保持档位与稳定上游顺序。
 - core 使用内存 LRU 缓存绑定（默认 10,000 个会话-模型条目/16 MiB），miss 时调用内部 resolve；成功终态异步上报，控制面以 **Binding epoch** 与 **Binding generation** 做 CAS 写入；人工变更通过失效推送和 `affinity_manual_epoch` 配置传播。API 不可用时按 fresh 排序继续，不阻塞请求；resolve 失败且全局 `affinity_manual_epoch > 0` 时记录 `affinity_manual_unknown`。
 - core 启动后异步预热有界绑定快照（人工 fallback 优先，自动绑定按最近使用，最多 10,000 条/16 MiB/5 秒），只填充带精确桶的会话-模型条目，纯 fallback 会话保持惰性；不阻塞 readiness、不落盘。API 在启动时不可用则缓存为空，恢复后重试。
 - 功能开启时，自动精确桶 30 天未使用后清理；fallback 与 fallback 存在期间的 `manual_seed` 不自动清理，清除 fallback 后这些精确桶转为 `automatic` 并重新参与保留期；功能关闭时暂停清理。不把历史 `usage_events.prompt_cache_key` 回填为绑定。用量事件新增可空 `affinity_source`、`affinity_epoch`、`affinity_generation`、`affinity_upstream_id`；Live 会话详情仅在存在归一化 `prompt_cache_key` 与下游 Key 时提供单会话人工绑定/清除/reset，无 key 时不显示亲和入口。

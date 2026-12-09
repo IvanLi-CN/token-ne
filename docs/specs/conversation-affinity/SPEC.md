@@ -101,7 +101,7 @@
 - 存在可用精确桶（`automatic` 或 `manual_seed`）且未触发 **Fault failover** 或 **Tier preference switch** 时，第一次尝试 MUST 使用精确桶目标；`automatic` 失败后 MUST 先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank**、上游 ID 排序其余候选并继续，跳过已尝试上游；`manual_seed` 精确桶失败 MUST 按 REQ-AFF-006 返回该次失败状态，不继续候选。
 - 有自动精确桶时，401/403/1xx/3xx 失败 MUST 原地重试一次后切换；5xx/connect 失败 MUST 在预算最后一次之前保持原地重试；429 进入 **Rate-limit cooldown** 后 MUST 直接切换；压缩编码错误 MUST 直接切换。无绑定时每次尝试 MUST 换不同候选。文本端点总预算默认 3 次，存在兜底候选时 4 次；同一上游在一次请求中至多尝试一次（原地重试除外）。
 - 没有精确桶而 fallback 存在时 MUST 使用 fallback；fallback 的硬约束失败 MUST 按 REQ-AFF-004 直接返回 `503`，不进入剩余候选。自动精确桶存在但不可用，或为 `last_resort` 且有主力/普通候选并满足兜底阈值时 MUST 按 REQ-AFF-006 执行故障接管；为 `standard` 且有主力候选并满足普通阈值时 MUST 按 REQ-AFF-018 执行档位偏好切换；MUST NOT 回退到 fallback。
-- 没有可用绑定时 MUST 先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 排序候选并做 **Fresh assignment**；兜底候选只在没有未试主力/普通候选时进入。
+- 没有可用绑定时 MUST 先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 排序候选并做 **Fresh assignment**；兜底候选只在没有未故障的未试主力/普通候选时进入。
 - **Affinity rank** MUST 是仅依赖亲和键、解析后系统模型与上游 ID 的确定性全序；MUST NOT 读取配置数组顺序、权重、随机数、时钟或实例身份。档位与 **Recent upstream** MUST 在 rank 之前应用；rank 本身不读取它们。哈希 MUST 使用 SHA-256，取前 16 字节作为排序键；相同排序键 MUST 按上游 ID 升序决胜。
 - 未启用亲和、请求缺少亲和键或功能关闭时，候选顺序 MUST 保持“档位、上游 ID、上游模型 ID 稳定升序”。`blocked` 与 `disabled` 档位 MUST NOT 产生候选。
 - Inputs: 候选集合、绑定、亲和键、解析后的系统模型。
@@ -112,7 +112,7 @@
 
 - 自动精确桶的目标不在当前候选集合，或目标为 `last_resort`、存在未故障的主力/普通候选且 **Observed context tokens** 不超过兜底阈值时，**Core** MUST 把本次视为 **Fault failover**：先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 选路；完整成功后 MUST 用观察令牌替换该精确桶目标并推进 generation；未完整成功时 MUST 保留原绑定。`manual_seed` 精确桶不进入故障接管，目标不可用时 MUST 按人工硬约束返回 `503`。
 - 自动精确桶的目标为 `standard`、存在未故障的主力候选且 **Observed context tokens** 不超过普通阈值时，**Core** MUST 把本次视为 **Tier preference switch**：优先尝试主力候选，旧普通绑定保留为第一顺位回退；完整成功后 MUST 用观察令牌替换该精确桶目标并推进 generation；未完整成功时 MUST 保留原绑定。
-- 该亲和键的某个候选上游在本次请求的尝试中发生上游故障时，**Core** MUST 在 30 秒故障窗口内把该候选排到其余候选之后，且 **Tier preference switch** MUST NOT 提升故障候选；故障的是自动精确桶目标时 MUST 按 **Fault failover** 处理（忽略 **Tier handover threshold**）；该候选完整成功后 MUST 清除其故障窗口，窗口过期后 MUST 恢复正常档位偏好。故障窗口 MUST 按亲和键隔离、仅存在于 core 本地；MUST NOT 改变候选资格、重试预算、其他会话的选路或 `manual_seed` 的硬约束。客户端错误（`400`/`404`/`409`/`422`）MUST NOT 写入故障窗口。
+- 该亲和键的某个候选上游在本次请求的尝试中发生上游故障时，**Core** MUST 在 30 秒故障窗口内把该自动候选排到其余候选之后，且 **Tier preference switch** MUST NOT 提升故障候选；故障的是自动精确桶目标时 MUST 按 **Fault failover** 处理（忽略 **Tier handover threshold**）；该候选完整成功后 MUST 清除其故障窗口，窗口过期后 MUST 恢复正常档位偏好。故障窗口 MUST 按亲和键隔离、仅存在于 core 本地；MUST NOT 改变候选资格、重试预算、其他会话的选路或人工 fallback 与 `manual_seed` 的硬约束。客户端错误（`400`/`404`/`409`/`422`）MUST NOT 写入故障窗口。
 - 自动精确桶的目标仍在候选集合、但本次尝试失败并切换到其他候选时，**Core** MUST 把本次视为 **Temporary binding failure**：先把兜底候选放到最后，再按 **Recent upstream**、主力/普通档位、**Affinity rank** 尝试剩余候选；本次失败本身 MUST NOT 改写绑定，切换后的上游完整成功时 MUST 按 **Failover rebinding** 改写。
 - 人工 fallback 或 `manual_seed` 精确桶的目标仍在候选集合、但本次尝试失败时，**Core** MUST 返回该次失败状态，MUST NOT 尝试其他候选，MUST NOT 改写绑定。
 - 使用 fallback 或 `manual_seed` 精确桶的请求 MUST 标记 **Affinity source** 为 `manual`；自动精确桶标记 `exact`；fresh 标记 `fresh`；故障接管标记 `fault_failover`；临时失败切换标记 `temporary_failover`；档位偏好切换标记 `tier_preference`；功能关闭标记 `disabled`。

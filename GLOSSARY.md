@@ -261,7 +261,7 @@ _Avoid_: Context length, prompt size, estimated tokens
 _Avoid_: Context limit, tier limit, upgrade threshold
 
 **Last-resort binding** (兜底绑定):
-自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在未故障的主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；否则用于选路。
+自动精确绑定指向 **Upstream tier** 为 `last_resort` 的上游时的临时绑定；存在未故障的主力/普通候选且该绑定的 **Observed context tokens** 不超过 **Tier handover threshold** 时被忽略；观测缺失时按旧行为让位；目标处于 **Candidate fault** 窗口时按 **Fault failover** 处理；否则用于选路。
 _Avoid_: Fallback binding, conversation fallback, manual fallback
 
 **Effective affinity target** (有效亲和目标):

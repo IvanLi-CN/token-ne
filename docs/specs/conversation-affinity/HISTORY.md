@@ -9,7 +9,7 @@
 - 2026-12-06：深链与隐私协调：详情页与管理 API 直接使用 `(downstream_key_id, prompt_cache_key)` 寻址，不引入指纹、注册表或映射表；`usage_events.affinity_previous_upstream_id` 属契约变更：列、捕获与摄入校验尚未落地，因此 `fault_failover` 的 `from` 暂不可得。URL 携带原始 key 是接受的取舍，当前仅有文档级 `no-referrer` 缓解；响应头级策略与访问日志脱敏仍待服务端补齐（绑定审计已用散列目标，不记录原始 key）。
 - 2026-12-06：Live 亲和可见性落地：工作集快照每 tick 解析每模型有效目标与切换瞬态，会话卡片 chip/tooltip 与上游亲和计数读取同一快照；逐卡亲和请求移除。
 - 2026-12-07：会话详情深链落地：详情页与 scoped 记录直接按 `(downstream_key_id, prompt_cache_key)` 寻址，新增 `00046` 会话时窗索引与 `/requests` 子资源；上游详情由实时主题的 `live.upstream-detail` 批量提供指标。
-- 2026-12-09：候选故障覆盖档位偏好：候选上游失败后 core 本地按亲和键记录 30 秒 **Candidate fault**，窗口内该候选排到最后、档位偏好不提升故障候选；故障绑定触发故障接管。完整成功或过期后恢复。该标记不跨 core 共享，也不是上游健康评分；见 ADR 0048。
+- 2026-12-09：候选故障覆盖档位偏好：候选上游失败后 core 本地按亲和键记录 30 秒 **Candidate fault**，窗口内该候选排到最后、档位偏好不提升故障候选；故障的自动绑定触发故障接管。完整成功或过期后恢复。该标记不跨 core 共享，也不是上游健康评分；见 ADR 0048。
 - 主版本兼容：配置快照只新增可缺省字段，不改变 `config_schema_version`；旧 core 忽略新字段，新 core 在能力缺失时回退原有稳定候选顺序。
 - 数据兼容：新增四张亲和表（含 observe 幂等表）与 `usage_events` 可空亲和列；不迁移历史用量为绑定，不回填旧请求。
 - 发布兼容：控制面只对声明 `conversation_affinity` 的实例下发 `true`；滚动升级期间允许新旧核心混跑。
