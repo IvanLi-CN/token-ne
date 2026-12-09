@@ -689,13 +689,14 @@ function DetailBody({ row, rollup }: { row: RequestDetail; rollup: boolean }) {
           <p className="muted">路由轨迹已关闭；本请求只显示终态事实。</p>
           {failed ? <FailureChain row={row} /> : null}
         </section>
-      ) : row.attempts?.length ? (
+      ) : (row.attempts?.length ?? 0) > 0 || row.route_trace ? (
         <section className="request-detail-trace" aria-label="路由轨迹">
           <RouteTraceList
             traces={[traceFromDetail(row)]}
             compact
             terminalContent={failed ? <FailureChain row={row} /> : null}
           />
+          {failed && !row.attempts?.length ? <FailureChain row={row} /> : null}
         </section>
       ) : row.trace_source === "missing" ? (
         <section className="request-detail-trace" aria-label="路由轨迹">

@@ -88,6 +88,8 @@ func main() {
 		os.Exit(1)
 	}
 	defer repo.Close()
+	repo.UsageRetentionDays = cfg.UsageRetentionDays
+	repo.RouteRejectionRetentionDays = cfg.RouteRejectionRetentionDays
 	if err := repo.Bootstrap(startup, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		slog.Error("admin bootstrap failed")
 		os.Exit(1)
@@ -163,7 +165,8 @@ func main() {
 		BaseURL: controlURL, PolicyPath: policyPath, SpoolDir: spoolDir, StreamUsageInjection: &cfg.StreamUsageInjection,
 		ImageMaxRequestBodyBytes: cfg.ImageMaxRequestBodyBytes,
 		ImageFirstByteTimeoutMS:  cfg.ImageFirstByteTimeoutMS, ImageIdleTimeoutMS: cfg.ImageIdleTimeoutMS,
-		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes}
+		ImageNonstreamInspectBytes: cfg.ImageNonstreamInspectBytes, ImageSSEEventBytes: cfg.ImageSSEEventBytes,
+		RejectionBudgetPerMinute: cfg.RejectionBudgetPerMinute, RejectionBurst: cfg.RejectionBurst}
 	runtime := &cores.Runtime{DB: repo, Config: snapshots, Peer: peer, Docker: docker, Caddy: proxy, Metrics: registry,
 		Project: os.Getenv("COMPOSE_PROJECT_NAME"), Networks: splitNetworks(os.Getenv("CORE_NETWORKS")),
 		StateHostDir: os.Getenv("CORE_STATE_HOST_DIR"), CoreURL: controlURL, CoreImage: coreImage, Token: controlToken,

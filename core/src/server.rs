@@ -851,7 +851,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             &state,
             &auth,
             &parts,
-            &resolution.model.model_id,
+            body.model(),
             "model_not_allowed",
             StatusCode::FORBIDDEN,
         );
@@ -872,7 +872,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             &state,
             &auth,
             &parts,
-            &resolution.model.model_id,
+            body.model(),
             "no_compatible_upstream",
             StatusCode::SERVICE_UNAVAILABLE,
         );
@@ -902,13 +902,33 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             if let Some(target) = resolution.manual_target()
                 && state.core.ratelimit.cooling(target, &resolution_model)
             {
+                record_rejection(
+                    &state,
+                    &auth,
+                    &parts,
+                    body.model(),
+                    "rate_limited",
+                    StatusCode::TOO_MANY_REQUESTS,
+                );
                 return rate_limited(state.core.ratelimit.earliest_for_model(&resolution_model));
             }
             Some((resolution, key.to_owned()))
         }
         _ => None,
     };
+    // An empty pool keeps the existing local_error usage event, but still
+    // records a rejection fact so the refusal is visible beside the trace.
     let had_candidates = !candidates.is_empty();
+    if !had_candidates {
+        record_rejection(
+            &state,
+            &auth,
+            &parts,
+            body.model(),
+            "no_upstream_available",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+    }
     candidates.retain(|candidate| {
         !state
             .core
@@ -920,7 +940,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             &state,
             &auth,
             &parts,
-            &resolution_model,
+            body.model(),
             "rate_limited",
             StatusCode::TOO_MANY_REQUESTS,
         );
@@ -941,7 +961,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
             &state,
             &auth,
             &parts,
-            &resolution_model,
+            body.model(),
             "no_upstream_available",
             StatusCode::SERVICE_UNAVAILABLE,
         );
@@ -1066,12 +1086,16 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         .expect("auth middleware")
         .clone();
     let config = &auth.snapshot.config;
+    let (parts, body) = req.into_parts();
+    let reject = |model: &str, reason: &str, status: StatusCode| {
+        record_rejection(&state, &auth, &parts, model, reason, status);
+    };
     // 能力关闭时必须在读取/解析请求体前拒绝，也不能进入上游选择。
     if !config.features.images {
+        reject("", "feature_disabled", StatusCode::BAD_REQUEST);
         return feature_disabled("images.generate");
     }
-    let generations = req.uri().path() == "/v1/images/generations";
-    let (parts, body) = req.into_parts();
+    let generations = parts.uri.path() == "/v1/images/generations";
     let content_type = parts
         .headers
         .get(header::CONTENT_TYPE)
@@ -1086,6 +1110,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     let json = media.eq_ignore_ascii_case("application/json");
     let multipart = media.eq_ignore_ascii_case("multipart/form-data");
     if (generations && !json) || (!generations && !json && !multipart) {
+        reject("", "invalid_request", StatusCode::BAD_REQUEST);
         return api_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
     let deadline = auth.started + Duration::from_millis(config.limits.request_max_duration_ms);
@@ -1093,28 +1118,42 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     let raw = match tokio::time::timeout_at(deadline, read_raw(body, limit)).await {
         Ok(Ok(raw)) => raw,
         Ok(Err(BodyError::TooLarge)) => {
+            reject("", "payload_too_large", StatusCode::PAYLOAD_TOO_LARGE);
             return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
         }
-        Ok(Err(_)) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
-        Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable"),
+        Ok(Err(_)) => {
+            reject("", "invalid_request", StatusCode::BAD_REQUEST);
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
+        Err(_) => {
+            reject("", "request_timeout", StatusCode::SERVICE_UNAVAILABLE);
+            return api_error(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable");
+        }
     };
     let (bytes, encoding) = match decode_request_body(&raw, &parts.headers, limit) {
         Ok(value) => value,
         Err(BodyError::TooLarge) => {
+            reject("", "payload_too_large", StatusCode::PAYLOAD_TOO_LARGE);
             return api_error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
         }
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request"),
+        Err(_) => {
+            reject("", "invalid_request", StatusCode::BAD_REQUEST);
+            return api_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
     };
     let body = if multipart {
         let Ok(body) = MultipartBody::parse(&content_type, bytes) else {
+            reject("", "invalid_request", StatusCode::BAD_REQUEST);
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         };
         ProxyBody::multipart(body, raw, encoding)
     } else {
         let Ok(body) = RequestBody::parse(bytes) else {
+            reject("", "invalid_request", StatusCode::BAD_REQUEST);
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         };
         if !body.value.get("prompt").is_some_and(Value::is_string) {
+            reject(&body.model, "invalid_request", StatusCode::BAD_REQUEST);
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         }
         if !generations
@@ -1124,17 +1163,20 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
                 .and_then(Value::as_array)
                 .is_some_and(|images| !images.is_empty())
         {
+            reject(&body.model, "invalid_request", StatusCode::BAD_REQUEST);
             return api_error(StatusCode::BAD_REQUEST, "invalid_request");
         }
         ProxyBody::json(body, raw, encoding)
     };
     let Some(resolution) = routing::resolve(config, body.model()) else {
+        reject(body.model(), "model_not_found", StatusCode::NOT_FOUND);
         return model_not_found(&state, config);
     };
     if !routing::allowed(
         &config.downstream_keys[auth.key_index],
         &resolution.model.model_id,
     ) {
+        reject(body.model(), "model_not_allowed", StatusCode::FORBIDDEN);
         return api_error(StatusCode::FORBIDDEN, "model_not_allowed");
     }
     let endpoint = routing::Endpoint::of(parts.uri.path());
@@ -1148,9 +1190,23 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         && !routing::candidates(config, &resolution.model.model_id, resolution.upstream_id)
             .is_empty()
     {
+        reject(
+            body.model(),
+            "no_compatible_upstream",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_compatible_upstream");
     }
+    // An empty pool keeps the existing local_error usage event, but still
+    // records a rejection fact so the refusal is visible beside the trace.
     let had_candidates = !candidates.is_empty();
+    if !had_candidates {
+        reject(
+            body.model(),
+            "no_upstream_available",
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+    }
     candidates.retain(|candidate| {
         !state
             .core
@@ -1158,6 +1214,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
             .cooling(&candidate.upstream.id, &resolution.model.model_id)
     });
     if candidates.is_empty() && had_candidates {
+        reject(body.model(), "rate_limited", StatusCode::TOO_MANY_REQUESTS);
         return rate_limited(
             state
                 .core

@@ -18,6 +18,47 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 
+fn rejection_minute(occurred_at: &str) -> &str {
+    occurred_at.get(..16).unwrap_or(occurred_at)
+}
+
+fn same_rejection_bucket(
+    a: &crate::proxy::usage::Rejection,
+    b: &crate::proxy::usage::Rejection,
+) -> bool {
+    rejection_minute(&a.occurred_at) == rejection_minute(&b.occurred_at)
+        && a.downstream_key_id == b.downstream_key_id
+        && a.requested_model == b.requested_model
+        && a.reason == b.reason
+}
+
+/// Keeps the newest 100 facts. Once the per-minute budget is exhausted, a
+/// matching fact in the same minute becomes one sampled row with a count;
+/// the queue never grows just because the budget was exceeded.
+fn enqueue_rejection(
+    queue: &mut Vec<crate::proxy::usage::Rejection>,
+    mut rejection: crate::proxy::usage::Rejection,
+    over_budget: bool,
+) {
+    if over_budget
+        && let Some(existing) = queue
+            .iter_mut()
+            .find(|existing| same_rejection_bucket(existing, &rejection))
+    {
+        existing.count = existing.count.saturating_add(rejection.count.max(1));
+        existing.sampled = true;
+        return;
+    }
+    if queue.len() >= 100 {
+        return;
+    }
+    rejection.count = rejection.count.max(1);
+    if over_budget {
+        rejection.sampled = true;
+    }
+    queue.push(rejection);
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigSource {
@@ -154,20 +195,20 @@ impl CoreState {
             .as_ref()
             .map(|snapshot| snapshot.config.usage.rejection_burst.max(1))
             .unwrap_or(120);
-        if let Ok(mut bucket) = self.rejection_bucket.lock() {
-            let now = Instant::now();
-            let elapsed = now.duration_since(bucket.0).as_secs_f64();
-            bucket.1 = (bucket.1 + elapsed * budget as f64 / 60.0).min(burst as f64);
-            bucket.0 = now;
-            if bucket.1 < 1.0 {
-                return;
-            }
+        let Ok(mut bucket) = self.rejection_bucket.lock() else {
+            return;
+        };
+        let now = Instant::now();
+        let elapsed = now.duration_since(bucket.0).as_secs_f64();
+        bucket.1 = (bucket.1 + elapsed * budget as f64 / 60.0).min(burst as f64);
+        bucket.0 = now;
+        let over_budget = bucket.1 < 1.0;
+        if !over_budget {
             bucket.1 -= 1.0;
         }
-        if let Ok(mut queue) = self.rejections.lock()
-            && queue.len() < 100
-        {
-            queue.push(rejection);
+        drop(bucket);
+        if let Ok(mut queue) = self.rejections.lock() {
+            enqueue_rejection(&mut queue, rejection, over_budget);
         }
     }
     pub fn pending_rejections(&self) -> Vec<crate::proxy::usage::Rejection> {
@@ -383,6 +424,73 @@ impl CoreState {
 pub struct InflightGuard {
     state: Arc<CoreState>,
     key: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{enqueue_rejection, same_rejection_bucket};
+    use crate::proxy::usage::Rejection;
+
+    fn rejection(occurred_at: &str, reason: &str) -> Rejection {
+        Rejection {
+            occurred_at: occurred_at.into(),
+            request_id: "0193f0c2-7b1a-7c3e-9f00-000000000005".into(),
+            downstream_key_id: Some("0193f0c2-7b1a-7c3e-9f00-000000000001".into()),
+            requested_model: Some("gpt-5".into()),
+            endpoint: Some("/v1/chat/completions".into()),
+            reason: reason.into(),
+            detail: None,
+            http_status: 404,
+            count: 1,
+            sampled: false,
+        }
+    }
+
+    #[test]
+    fn over_budget_same_minute_aggregates_one_sampled_row() {
+        let mut queue = Vec::new();
+        enqueue_rejection(
+            &mut queue,
+            rejection("2026-12-09T12:00:01Z", "model_not_found"),
+            false,
+        );
+        enqueue_rejection(
+            &mut queue,
+            rejection("2026-12-09T12:00:42Z", "model_not_found"),
+            true,
+        );
+        enqueue_rejection(
+            &mut queue,
+            rejection("2026-12-09T12:00:59Z", "model_not_found"),
+            true,
+        );
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].count, 3);
+        assert!(queue[0].sampled);
+    }
+
+    #[test]
+    fn different_minute_or_reason_stays_separate() {
+        let mut queue = Vec::new();
+        enqueue_rejection(
+            &mut queue,
+            rejection("2026-12-09T12:00:01Z", "model_not_found"),
+            true,
+        );
+        enqueue_rejection(
+            &mut queue,
+            rejection("2026-12-09T12:01:01Z", "model_not_found"),
+            true,
+        );
+        enqueue_rejection(
+            &mut queue,
+            rejection("2026-12-09T12:01:02Z", "model_not_allowed"),
+            true,
+        );
+        assert_eq!(queue.len(), 3);
+        assert!(queue.iter().all(|row| row.sampled));
+        assert!(!same_rejection_bucket(&queue[0], &queue[1]));
+    }
 }
 impl Drop for InflightGuard {
     fn drop(&mut self) {

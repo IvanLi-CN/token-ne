@@ -75,7 +75,12 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
     state: "available" as const,
     selected: index === 0,
     reason: null,
-    reason_code: index === 0 ? "affinity_exact_binding" : "no_affinity_binding",
+    reason_code:
+      index === 0
+        ? record.prompt_cache_key
+          ? "affinity_exact_binding"
+          : "stable_order"
+        : "no_affinity_binding",
   }));
   const excluded = state.upstreams
     .filter((upstream) => !upstream.enabled && hasBinding(upstream))
@@ -85,18 +90,19 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
       reason: "upstream_disabled",
     }));
   const firstAttempt = attempts[0];
-  const affinity = firstAttempt
-    ? {
-        source: "exact",
-        epoch: 3,
-        generation: 7,
-        target_upstream_id: firstAttempt.upstream_id,
-        binding_source: "automatic",
-        recent_upstreams: [firstAttempt.upstream_id],
-        hard: false,
-        blocked: false,
-      }
-    : null;
+  const affinity =
+    firstAttempt && record.prompt_cache_key
+      ? {
+          source: "exact",
+          epoch: 3,
+          generation: 7,
+          target_upstream_id: firstAttempt.upstream_id,
+          binding_source: "automatic",
+          recent_upstreams: [firstAttempt.upstream_id],
+          hard: false,
+          blocked: false,
+        }
+      : null;
   const terminalUpstream = attempts.at(-1)?.upstream_id ?? record.upstream_id ?? "";
   const attemptsHere = focusUpstreamId
     ? attempts.filter((attempt) => attempt.upstream_id === focusUpstreamId).length
@@ -112,6 +118,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
     : null;
   return {
     request_id: record.request_id,
+    event_id: record.event_id,
     occurred_at: record.occurred_at,
     requested_model: record.requested_model ?? null,
     resolved_model: record.resolved_model ?? null,
@@ -124,6 +131,8 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
       requested_model: record.requested_model ?? "unknown",
       resolved_model: record.resolved_model ?? "unknown",
       resolution: {
+        requested_model: record.requested_model ?? "unknown",
+        resolved_model: record.resolved_model ?? "unknown",
         rule_id: "demo-rule",
         scope: "global" as const,
         position: 1,
@@ -186,7 +195,7 @@ function tracePage(state: DemoState, url: URL) {
   );
   return {
     data: matching.slice(0, limit).map((record) => trace(state, record)),
-    counts: { terminal: matching.length, touched: matching.length },
+    counts: { terminal: 0, touched: 0 },
   };
 }
 

@@ -19,7 +19,7 @@
 - Interface: usage event v1 增加可选 `attempts[]` 与 `route_trace`；core 在 `/meta` 的 `features` 中声明可选能力 `route_trace`，配置快照用 `features.route_trace` 布尔键标记启用。
 - Interface: 标准功能 `routing.route_trace`，显示名“路由轨迹”，默认启用；关闭时停止新事实写入并隐藏轨迹读面。
 - Interface: `GET /api/requests/{request_id}` 增加可空 `route_trace` 与 `attempts[]`。
-- Interface: `GET /api/requests?upstream=<id>&attempt_scope=terminal|any`；`any` 行带 `relation`、`attempts_here`、`attempts_total` 与终态上游。
+- Interface: `GET /api/route-traces?upstream=<id>&scope=terminal|touched`；`touched` 行带 `relation`、`attempts_here`、`attempts_total` 与终态上游。
 - Interface: `GET /api/route-rejections?window=...&reason=...&limit=...` 返回拒绝事实与聚合行。
 - Interface: `live.routing` 决策摘要增加 `first_retry_error`、`candidate_count` 与轨迹来源；`live.upstream-detail` 增加 `touched_requests` 计数。
 - Interface: 存储表 `request_routes`、`request_attempts`、`route_rejections`；默认保留期 30 天、30 天、7 天。
@@ -53,7 +53,7 @@
 
 - 终态用量记录 MUST 仍然是 Token、费用、请求数、成功/失败率、延迟分位与模型/上游用量聚合的唯一来源。
 - 尝试与轨迹事实 MUST NOT 计入请求数或用量，MUST NOT 携带 Token/费用字段，MUST NOT 被 KPI 聚合读取。
-- 终态尝试的上游、出口与状态 MUST 与终态用量记录逐字段一致；不一致 MUST 在摄入时拒绝或作为数据错误暴露，MUST NOT 静默修正。
+- 终态尝试的上游与出口 MUST 与终态用量记录逐字段一致；状态码改写仍由现有终态字段表达。不一致 MUST 在摄入时拒绝或作为数据错误暴露，MUST NOT 静默修正。
 - Inputs: 尝试事实、终态事件。
 - Outputs: 记账语义不变；尝试只在路由可观测面可见。
 - covers: `../../prd.md#fr-6-上游候选与路由`, `../../prd.md#fr-28-实时管理界面`
@@ -62,9 +62,9 @@
 
 - 系统 MUST 为任何上游尝试之前被拒绝的下游调用记录拒绝事实：未知或不可路由的模型（404）、下游 Key 模型白名单拒绝（403）、没有协议兼容上游（503）。
 - 拒绝事实 MUST 携带：时间、core 实例、request_id、已认证时的下游 Key、请求模型（最多 256 字符）、端点、reason、detail 与下游 HTTP 状态。
-- 拒绝 MUST NOT 创建终态用量记录、Token/费用事实或请求列表行，MUST NOT 影响请求、成功/失败与错误率 KPI。
-- reason 与 detail MUST 使用封闭词表；未知值 MUST NOT 落库。
-- 每个 core 实例 MUST 执行拒绝预算：默认每分钟 60 条、burst 120；超出后相同 `(minute, downstream_key, requested_model, reason)` MUST 聚合为一行并带 `count` 与 `sampled`。预算 MUST 可配置。
+- 拒绝 MUST NOT 创建终态用量记录、Token/费用事实或请求列表行，MUST NOT 影响请求、成功/失败与错误率 KPI。例外：空候选池沿用既有 `local_error` 终态记录，同时记录一条拒绝事实用于可见性；该拒绝事实不改变记账与 KPI。
+- reason MUST 使用封闭词表，未知 reason MUST NOT 落库；detail MAY 为 `null` 或最多 256 字符的短文本。
+- 每个 core 实例 MUST 执行拒绝预算：默认每分钟 60 条、burst 120；超出后相同 `(minute, downstream_key, requested_model, reason)` MUST 聚合为一行并带 `count` 与 `sampled`。预算 MUST 可配置，控制面环境变量为 `REJECTION_BUDGET_PER_MINUTE` 与 `REJECTION_BURST`。
 - Inputs: 转发前拒绝路径、请求元数据、拒绝预算。
 - Outputs: 有界的拒绝事实与聚合行。
 - covers: `../../prd.md#fr-6-上游候选与路由`, `../../prd.md#fr-28-实时管理界面`
@@ -118,7 +118,7 @@
 
 - `routing.route_trace` MUST 是代码注册的标准功能，显示名“路由轨迹”，默认启用，且不依赖其他功能。
 - 启用时，声明 `route_trace` 能力的 core MUST 上报尝试与轨迹事实；控制面 MUST 接受并暴露它们。
-- 关闭时，声明能力的 core MUST 停止写入新的尝试、轨迹与拒绝事实；控制面 MUST NOT 提供轨迹专用读面（上游 `attempt_scope=any`、拒绝区），并 MUST 在请求/会话/上游轨迹区显示稳定的“已关闭”说明。通用请求详情 MUST 保持可用，其轨迹字段 MUST 为空。
+- 关闭时，声明能力的 core MUST 停止写入新的尝试、轨迹与拒绝事实；控制面 MUST NOT 提供轨迹专用读面（会话轨迹、上游 `scope=touched`、拒绝区），并 MUST 在请求/会话/上游轨迹区显示稳定的“已关闭”说明。通用请求详情 MUST 保持可用，其轨迹字段 MUST 为空。
 - 关闭期间已存事实 MUST 保留，重新启用后 MUST 恢复可见；关闭 MUST NOT 删除历史。
 - 未声明 `route_trace` 能力的 core MUST 继续服务流量；控制面 MUST NOT 要求其事实，也 MUST NOT 向其发布该功能。
 - 功能控件 MUST NOT 改变导航、路由、设置卡片或控件本身的存在性，遵守功能开关契约。
@@ -129,7 +129,7 @@
 ### REQ-TRACE-010 — 存储、保留期与容量
 
 - 尝试、轨迹与拒绝事实 MUST 与终态用量记录分开存储；终态用量记录 MUST NOT 增加列表/KPI 查询必须读取的逐尝试大字段。
-- 默认保留期：轨迹与尝试 30 天，拒绝 7 天。保留期 MUST 可配置，并按有界批量清理；尝试/轨迹 MUST 随终态用量记录或同一时间窗删除，MUST NOT 留下孤儿行。
+- 默认保留期：轨迹与尝试 30 天，拒绝 7 天。保留期 MUST 可配置，控制面环境变量为 `USAGE_RETENTION_DAYS` 与 `ROUTE_REJECTION_RETENTION_DAYS`，并按有界批量清理；尝试/轨迹 MUST 随终态用量记录或同一时间窗删除，MUST NOT 留下孤儿行。
 - 摄入 MUST 批量且幂等：同一终态事件与尝试序号重复投递 MUST NOT 产生重复行。
 - 索引 MUST 支撑 `(upstream_id, request_occurred_at DESC)` 的上游记录口径与 `(terminal_event_id, attempt_index)` 的请求/会话读取；上游列表与计数 MUST NOT 依赖扫描 JSONB 文档。
 - 超过 50 万请求/天或新表超过 50 GB 时，部署 MUST 使用时间分区并 drop 旧分区，而不是逐行删除；低于该阈值 MAY 使用有界删除。

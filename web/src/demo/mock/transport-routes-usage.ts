@@ -1,4 +1,8 @@
-import type { ModelAttributionCorrection, RequestDetail } from "../../features/requests/api";
+import type {
+  ModelAttributionCorrection,
+  RequestDetail,
+  RequestSummary,
+} from "../../features/requests/api";
 import type { RecalcBatch } from "../../lib/api";
 import { fixtureId } from "./fixture-kit";
 import { demoLiveRecords } from "./live-records";
@@ -77,7 +81,9 @@ function liveRequestDetail(state: DemoState, id: string): RequestDetail | null {
   const index = Number(match[1]);
   if (!Number.isSafeInteger(index) || index < 1) return null;
   const record = demoLiveRecords(state, Date.now(), 1, index - 1)[0];
-  return record && record.request_id === id ? (record as unknown as RequestDetail) : null;
+  return record && record.request_id === id
+    ? requestDetail(record as RequestSummary & Partial<RequestDetail>)
+    : null;
 }
 
 function correctionSummary(batch: ModelAttributionCorrection) {

@@ -192,9 +192,9 @@ type RequestSummary struct {
 type RequestDetail struct {
 	RequestSummary
 	// Attempts is the ordered per-attempt routing facts; empty for old cores.
-	Attempts             []AttemptFact `json:"attempts,omitempty"`
-	RouteTrace           *RequestRoute `json:"route_trace,omitempty"`
-	TraceSource          string        `json:"trace_source,omitempty"`
+	Attempts             []AttemptFact `json:"attempts"`
+	RouteTrace           *RequestRoute `json:"route_trace"`
+	TraceSource          string        `json:"trace_source"`
 	ErrorMessage         *string       `json:"error_message"`
 	UpstreamErrorCode    *string       `json:"upstream_error_code"`
 	UpstreamErrorType    *string       `json:"upstream_error_type"`
@@ -651,6 +651,12 @@ where a.terminal_event_id=$1 order by a.attempt_index`, v.EventID)
  r.resolution,r.candidates,r.excluded,r.affinity,r.truncated
  from request_routes r join usage_events e on e.event_id=r.terminal_event_id
  where r.terminal_event_id=$1`, v.EventID).Scan(&route.RequestedModel, &route.ResolvedModel, &route.Resolution, &route.Candidates, &route.Excluded, &route.Affinity, &route.Truncated); err == nil {
+		if len(route.Candidates) == 0 || string(route.Candidates) == "null" {
+			route.Candidates = json.RawMessage("[]")
+		}
+		if len(route.Excluded) == 0 || string(route.Excluded) == "null" {
+			route.Excluded = json.RawMessage("[]")
+		}
 		v.RouteTrace = &route
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return v, err
@@ -699,7 +705,11 @@ func breakdownParts(base cost.Prices, rawTiers []byte, row RequestDetail) *CostP
 // facts the gateway never saw, so the gateway retention window must not
 // silently delete it.
 func (s *Store) PruneUsage(ctx context.Context, now time.Time, limit int) (int64, error) {
-	return s.prune(ctx, now.Add(-30*24*time.Hour), limit, `delete from usage_events where event_id in (
+	days := s.UsageRetentionDays
+	if days < 1 || days > 3650 {
+		days = 30
+	}
+	return s.prune(ctx, now.Add(-time.Duration(days)*24*time.Hour), limit, `delete from usage_events where event_id in (
 		select event_id from usage_events where occurred_at < $1 and source = 'gateway'
 		order by occurred_at,event_id limit $2 for update skip locked)`)
 }
@@ -709,10 +719,14 @@ func (s *Store) PruneAudit(ctx context.Context, now time.Time, limit int) (int64
  select id from audit_events where created_at < $1 order by created_at,id limit $2 for update skip locked)`)
 }
 
-// PruneRouteRejections keeps the seven-day rejection window. Rejection rows do
+// PruneRouteRejections keeps the configured rejection window. Rejection rows do
 // not cascade from usage_events, so they need their own bounded delete.
 func (s *Store) PruneRouteRejections(ctx context.Context, now time.Time, limit int) (int64, error) {
-	return s.prune(ctx, now.Add(-7*24*time.Hour), limit, `delete from route_rejections where id in (
+	days := s.RouteRejectionRetentionDays
+	if days < 1 || days > 3650 {
+		days = 7
+	}
+	return s.prune(ctx, now.Add(-time.Duration(days)*24*time.Hour), limit, `delete from route_rejections where id in (
  select id from route_rejections where occurred_at < $1 order by occurred_at,id limit $2 for update skip locked)`)
 }
 

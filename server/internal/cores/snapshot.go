@@ -35,8 +35,21 @@ type Snapshots struct {
 	ImageIdleTimeoutMS         int64
 	ImageNonstreamInspectBytes int64
 	ImageSSEEventBytes         int64
+	RejectionBudgetPerMinute   int
+	RejectionBurst             int
 	warnMu                     sync.Mutex
 	warnHash                   string
+}
+
+func (s *Snapshots) rejectionLimits() (int, int) {
+	budget, burst := s.RejectionBudgetPerMinute, s.RejectionBurst
+	if budget < 1 || budget > 600 {
+		budget = 60
+	}
+	if burst < 1 || burst > 1200 {
+		burst = 120
+	}
+	return budget, burst
 }
 
 func (s *Snapshots) spoolDir() string {

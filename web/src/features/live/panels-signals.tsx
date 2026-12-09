@@ -151,13 +151,31 @@ export function ErrorsSection({
   );
 }
 
-export function RejectionsSection({ window }: { window: "15m" | "1h" | "6h" | "24h" }) {
+export function RejectionsSection({
+  window,
+  enabled,
+}: {
+  window: "15m" | "1h" | "6h" | "24h";
+  enabled: boolean;
+}) {
   const rejections = useQuery({
     queryKey: ["route-rejections", window],
     queryFn: ({ signal }) => routeTraceApi.rejections(window, signal),
     refetchInterval: 15_000,
+    enabled,
   });
   const rows = rejections.data ?? [];
+  if (!enabled) {
+    return (
+      <LiveSection
+        id="live-rejections"
+        title="转发前拒绝"
+        description="路由轨迹已关闭；已存事实保留，重新启用后恢复读取。"
+      >
+        <p className="muted">路由轨迹已关闭。</p>
+      </LiveSection>
+    );
+  }
   return (
     <LiveSection
       id="live-rejections"
@@ -175,44 +193,47 @@ export function RejectionsSection({ window }: { window: "15m" | "1h" | "6h" | "2
           <p>该窗口内没有在尝试前被拒绝的请求。</p>
         </EmptyState>
       ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>请求</th>
-              <th>原因</th>
-              <th>状态</th>
-              <th>次数</th>
-              <th>端点</th>
-              <th>下游 Key</th>
-              <th>采样</th>
-              <th>实例</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <td>{displayTime(row.occurred_at)}</td>
-                <td>
-                  <code>{row.request_id}</code>
-                  {row.requested_model ? (
-                    <span className="muted text-xs"> · {row.requested_model}</span>
-                  ) : null}
-                </td>
-                <td>
-                  {row.reason}
-                  {row.detail ? <span className="muted text-xs"> · {row.detail}</span> : null}
-                </td>
-                <td>{row.http_status}</td>
-                <td>{displayNumber(row.count)}</td>
-                <td>{row.endpoint ?? "—"}</td>
-                <td className="muted text-xs">{row.downstream_key_id?.slice(0, 8) ?? "—"}</td>
-                <td>{row.sampled ? "是" : "否"}</td>
-                <td className="muted text-xs">{row.core_instance}</td>
+        <div className="table-scroll">
+          <table className="data-table">
+            <caption className="visually-hidden">转发前拒绝记录，按时间倒序</caption>
+            <thead>
+              <tr>
+                <th scope="col">时间</th>
+                <th scope="col">请求</th>
+                <th scope="col">原因</th>
+                <th scope="col">状态</th>
+                <th scope="col">次数</th>
+                <th scope="col">端点</th>
+                <th scope="col">下游 Key</th>
+                <th scope="col">采样</th>
+                <th scope="col">实例</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td>{displayTime(row.occurred_at)}</td>
+                  <td>
+                    <code>{row.request_id}</code>
+                    {row.requested_model ? (
+                      <span className="muted text-xs"> · {row.requested_model}</span>
+                    ) : null}
+                  </td>
+                  <td>
+                    {row.reason}
+                    {row.detail ? <span className="muted text-xs"> · {row.detail}</span> : null}
+                  </td>
+                  <td>{row.http_status}</td>
+                  <td>{displayNumber(row.count)}</td>
+                  <td>{row.endpoint ?? "—"}</td>
+                  <td className="muted text-xs">{row.downstream_key_id?.slice(0, 8) ?? "—"}</td>
+                  <td>{row.sampled ? "是" : "否"}</td>
+                  <td className="muted text-xs">{row.core_instance}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </LiveSection>
   );
@@ -238,6 +259,9 @@ function CandidateList({ decision }: { decision: RoutingDecision }) {
     return <span className="muted">—</span>;
   return (
     <span className="live-candidates">
+      {decision.trace_source === "recomputed" ? (
+        <span className="badge badge-warning">重算</span>
+      ) : null}
       {decision.candidates.map((candidate, index) => (
         <span key={`${candidate.upstream_id}-${candidate.attempt ?? 1}`} className="badge">
           #{candidate.order ?? index + 1} {candidate.selected ? "★ " : ""}

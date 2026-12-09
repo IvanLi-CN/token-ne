@@ -68,7 +68,7 @@ pub struct RouteSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub affinity: Option<serde_json::Value>,
     pub candidates: Vec<RouteCandidate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub excluded: Vec<RouteExcluded>,
     #[serde(default)]
     pub truncated: bool,

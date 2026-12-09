@@ -389,6 +389,9 @@ func (a usageAPI) request(w http.ResponseWriter, r *http.Request) {
 			out.TraceSource = "missing"
 		}
 	}
+	if out.Attempts == nil {
+		out.Attempts = []store.AttemptFact{}
+	}
 	usageJSON(w, r, out, nil)
 }
 

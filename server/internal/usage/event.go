@@ -349,6 +349,12 @@ func (r Rejection) validate(now time.Time) (string, string) {
 	if r.Reason == "" || len(r.Reason) > 128 || !utf8.ValidString(r.Reason) || strings.ContainsRune(r.Reason, 0) {
 		return "reason", "must be 1-128 characters"
 	}
+	switch r.Reason {
+	case "model_not_found", "model_not_allowed", "no_compatible_upstream", "no_upstream_available",
+		"rate_limited", "invalid_request", "payload_too_large", "request_timeout", "feature_disabled":
+	default:
+		return "reason", "must be a known rejection reason"
+	}
 	if r.RequestedModel != nil && (*r.RequestedModel == "" || len(*r.RequestedModel) > 256 || !utf8.ValidString(*r.RequestedModel) || strings.ContainsRune(*r.RequestedModel, 0)) {
 		return "requested_model", "must be 1-256 valid characters"
 	}
@@ -399,6 +405,9 @@ func (e Event) validate(instance string, now time.Time) (string, string) {
 		return field, reason
 	}
 	if field, reason := e.validateRoute(); field != "" {
+		return field, reason
+	}
+	if field, reason := e.validateTraceSize(); field != "" {
 		return field, reason
 	}
 	if field, reason := e.validateCounters(); field != "" {
@@ -717,6 +726,13 @@ func (e Event) validateAttempts() (string, string) {
 	if e.EgressMode != nil && last.EgressMode != nil && *e.EgressMode != *last.EgressMode {
 		return "egress_mode", "must match the terminal attempt"
 	}
+	if last.EgressMode != nil && *last.EgressMode == "proxy" {
+		if e.EgressProxyID == nil || last.EgressProxyID == nil || *e.EgressProxyID != *last.EgressProxyID {
+			return "egress_proxy_id", "must match the terminal attempt"
+		}
+	} else if e.EgressProxyID != nil || last.EgressProxyID != nil {
+		return "egress_proxy_id", "must be absent when the terminal attempt is direct"
+	}
 	return "", ""
 }
 
@@ -727,9 +743,18 @@ func (e Event) validateRoute() (string, string) {
 	if e.Route.RequestedModel == "" || e.Route.ResolvedModel == "" {
 		return "route", "must name both models"
 	}
+	if len(e.Route.RequestedModel) > 256 || len(e.Route.ResolvedModel) > 256 {
+		return "route", "model names must be at most 256 characters"
+	}
+	if len(e.Route.Candidates) > 8 || len(e.Route.Excluded) > 8 {
+		return "route", "candidates and excluded entries must each be at most 8"
+	}
 	for i, c := range e.Route.Candidates {
 		if !CanonicalUUID(c.UpstreamID, false) {
 			return fmt.Sprintf("route.candidates[%d].upstream_id", i), "must be a canonical UUID"
+		}
+		if len(c.UpstreamModel) > 128 {
+			return fmt.Sprintf("route.candidates[%d].upstream_model", i), "must be at most 128 characters"
 		}
 		if len(c.Tier) > 64 || len(c.ReasonCode) > 64 {
 			return fmt.Sprintf("route.candidates[%d]", i), "tier and reason_code must be at most 64 characters"
@@ -737,6 +762,38 @@ func (e Event) validateRoute() (string, string) {
 		if c.Order < 0 || c.Order > 8 {
 			return fmt.Sprintf("route.candidates[%d].order", i), "must be between 1 and 8"
 		}
+	}
+	for i, entry := range e.Route.Excluded {
+		if !CanonicalUUID(entry.UpstreamID, false) {
+			return fmt.Sprintf("route.excluded[%d].upstream_id", i), "must be a canonical UUID"
+		}
+		if len(entry.UpstreamModel) > 128 || len(entry.Reason) > 64 {
+			return fmt.Sprintf("route.excluded[%d]", i), "upstream_model and reason are too long"
+		}
+	}
+	raw, err := json.Marshal(e.Route)
+	if err != nil {
+		return "route", "must serialize"
+	}
+	if len(raw) > 8192 {
+		return "route", "must stay within 8192 bytes"
+	}
+	return "", ""
+}
+
+func (e Event) validateTraceSize() (string, string) {
+	if len(e.Attempts) == 0 && e.Route == nil {
+		return "", ""
+	}
+	raw, err := json.Marshal(struct {
+		Attempts []Attempt      `json:"attempts"`
+		Route    *RouteSnapshot `json:"route_trace"`
+	}{e.Attempts, e.Route})
+	if err != nil {
+		return "route_trace", "must serialize"
+	}
+	if len(raw) > 8192 {
+		return "route_trace", "attempts and route_trace must stay within 8192 bytes"
 	}
 	return "", ""
 }

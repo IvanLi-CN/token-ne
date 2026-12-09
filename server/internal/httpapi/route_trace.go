@@ -75,20 +75,23 @@ func (h routeTraceAPI) traces(w http.ResponseWriter, r *http.Request) {
 		DownstreamKeyID: downstream, PromptCacheKey: prompt,
 		UpstreamID: upstream, Scope: scope, Limit: limit,
 	}
-	if raw := q.Get("before"); raw != "" {
-		at, err := time.Parse(time.RFC3339, raw)
+	before, beforeID := q.Get("before"), q.Get("before_event_id")
+	if (before == "") != (beforeID == "") {
+		usageBadQuery(w, r, "before and before_event_id must be used together")
+		return
+	}
+	if before != "" {
+		at, err := time.Parse(time.RFC3339, before)
 		if err != nil {
 			usageBadQuery(w, r, "before must be RFC3339")
 			return
 		}
-		f.Before = &at
-		if id := q.Get("before_event_id"); id != "" {
-			if !usage.CanonicalUUID(id, false) {
-				usageBadQuery(w, r, "before_event_id must be a canonical UUID")
-				return
-			}
-			f.BeforeEventID = id
+		if !usage.CanonicalUUID(beforeID, false) {
+			usageBadQuery(w, r, "before_event_id must be a canonical UUID")
+			return
 		}
+		f.Before = &at
+		f.BeforeEventID = beforeID
 	}
 	rows, err := h.repo.RouteTraces(r.Context(), f)
 	if err != nil {

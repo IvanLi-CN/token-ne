@@ -137,6 +137,8 @@ export type RouteDecisionReason = {
 };
 
 export type RouteResolution = {
+  requested_model?: string | null;
+  resolved_model?: string | null;
   rule_id?: string | null;
   scope: "upstream" | "global" | "model_id";
   position?: number | null;
@@ -167,7 +169,7 @@ export type RouteSnapshot = {
   resolution?: RouteResolution | null;
   affinity?: RouteAffinity | null;
   candidates: RouteCandidate[];
-  excluded: RouteExcluded[];
+  excluded?: RouteExcluded[] | null;
   truncated?: boolean;
 };
 

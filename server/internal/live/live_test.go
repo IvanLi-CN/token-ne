@@ -781,6 +781,9 @@ func TestRoutingPayloadIncludesCandidatesAndLanes(t *testing.T) {
 	if out.Decisions[0].Candidates[1].State != "proxy_unavailable" || out.Decisions[0].Candidates[2].State != "disabled" {
 		t.Fatalf("candidate states = %+v", out.Decisions[0].Candidates)
 	}
+	if out.Decisions[1].FirstRetryError != nil {
+		t.Fatalf("recomputed first_retry_error must stay unknown: %+v", out.Decisions[1])
+	}
 	if len(out.Lanes) != 1 || out.Lanes[0].Decisions != 2 || out.Lanes[0].Successes != 1 || out.Lanes[0].Failures != 1 {
 		t.Fatalf("lanes = %+v", out.Lanes)
 	}

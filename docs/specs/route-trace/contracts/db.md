@@ -72,7 +72,7 @@ create table route_rejections (
 
 ## 保留期
 
-- `request_routes` 与 `request_attempts` 默认 30 天；`route_rejections` 默认 7 天；均可配置。
+- `request_routes` 与 `request_attempts` 默认 30 天；`route_rejections` 默认 7 天；控制面用 `USAGE_RETENTION_DAYS` / `ROUTE_REJECTION_RETENTION_DAYS` 配置。
 - 保留期任务按有界批量删除；尝试/轨迹随终态事件级联删除，不得留下孤儿行。
 - 关闭功能不删除已存事实；重新启用后继续可见。
 

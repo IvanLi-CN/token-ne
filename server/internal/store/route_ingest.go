@@ -50,11 +50,19 @@ func insertRouteRows(ctx context.Context, tx pgx.Tx, events []usage.AcceptedEven
 				return err
 			}
 		}
-		candidates, err := json.Marshal(event.Route.Candidates)
+		candidates := event.Route.Candidates
+		if candidates == nil {
+			candidates = []usage.RouteCandidate{}
+		}
+		candidateJSON, err := json.Marshal(candidates)
 		if err != nil {
 			return err
 		}
-		excluded, err := json.Marshal(event.Route.Excluded)
+		excluded := event.Route.Excluded
+		if excluded == nil {
+			excluded = []usage.RouteExcluded{}
+		}
+		excludedJSON, err := json.Marshal(excluded)
 		if err != nil {
 			return err
 		}
@@ -64,8 +72,8 @@ func insertRouteRows(ctx context.Context, tx pgx.Tx, events []usage.AcceptedEven
 			OccurredAt:      event.OccurredAt,
 			Resolution:      resolution,
 			Affinity:        event.Route.Affinity,
-			Candidates:      candidates,
-			Excluded:        excluded,
+			Candidates:      candidateJSON,
+			Excluded:        excludedJSON,
 			Truncated:       event.Route.Truncated,
 		})
 	}

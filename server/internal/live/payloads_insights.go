@@ -335,17 +335,16 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 			reason = e.ErrorClass
 		}
 		var firstRetry *string
-		if e.AttemptCount > 1 {
-			firstRetry = e.ErrorClass
-		}
-		var candidatesFor []RoutingCandidate
+		candidatesFor := []RoutingCandidate{}
 		traceSource := "missing"
 		if !routeTraceEnabled {
 			traceSource = "closed"
 			firstRetry = nil
 		} else if rec, ok := recorded[e.RequestID]; ok {
 			traceSource = "recorded"
-			reason = rec.FirstRetryError
+			if rec.FirstRetryError != nil {
+				reason = rec.FirstRetryError
+			}
 			firstRetry = rec.FirstRetryError
 			candidatesFor = make([]RoutingCandidate, 0, len(rec.Candidates))
 			for _, c := range rec.Candidates {

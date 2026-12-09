@@ -130,7 +130,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 }
 ```
 
-- 每个 batch 最多 100 条拒绝；超出按 `rejection_budget_per_minute` / `rejection_burst` 丢弃，`sampled=true` 时 `count` 可大于 1。
+- 每个 batch 最多 100 条拒绝；超出 `rejection_budget_per_minute` / `rejection_burst` 后，同一 `(minute, downstream_key, requested_model, reason)` 聚合为一行并置 `sampled=true`，`count` 累加；队列满时才丢弃。
 - `reason` 使用稳定词表：`model_not_found`、`model_not_allowed`、`no_upstream_available`、`no_compatible_upstream`、`invalid_request`、`payload_too_large`、`feature_disabled`、`request_timeout`、`rate_limited`；`detail` 只放安全短文本，最多 256 字符且不得含 NUL。
 - 控制面按 `(core_instance, request_id, occurred_at, reason)` 幂等；旧 core 不发送该数组，控制面不得伪造。
 - 拒绝事实不进入用量、费用、请求 KPI 或上游归属。
@@ -139,7 +139,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - 控制面功能 `routing.route_trace`：标准生命周期，显示名“路由轨迹”，默认 `true`，无依赖，无本地控件。
 - 关闭时，控制面向声明能力的 core 发布 `features.route_trace=false`；core 停止上报 `attempts`/`route_trace`/拒绝事实。控制面保留已存事实，重新启用后恢复可见。
 - 未声明 `route_trace` 的 core 继续服务；控制面不得要求其字段，也不得向其发布 `true`。
-- 配置快照的 `usage` 增加 `rejection_budget_per_minute`（默认 60，范围 1–600）与 `rejection_burst`（默认 120，范围 1–1200）；由 core 执行。
+- 配置快照的 `usage` 增加 `rejection_budget_per_minute`（默认 60，范围 1–600）与 `rejection_burst`（默认 120，范围 1–1200）；控制面用 `REJECTION_BUDGET_PER_MINUTE` / `REJECTION_BURST` 配置，由 core 执行。
 
 ## 实时载荷
 

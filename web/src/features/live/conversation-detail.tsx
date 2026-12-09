@@ -10,6 +10,7 @@ import {
   type ConversationAffinityKey,
   conversationAffinityApi,
 } from "../../lib/api";
+import { useFeature } from "../features/feature-switch";
 import { displayMoney, displayNumber, displayTime } from "../overview/usage";
 import { routeTraceApi, routeTraceErrorMessage } from "../route-trace/api";
 import { RouteTraceList } from "../route-trace/route-trace";
@@ -352,6 +353,7 @@ function EffectiveAffinity({
 
 function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAffinityKey }) {
   const navigate = useNavigate();
+  const routeTraceEnabled = useFeature("routing.route_trace")?.value !== false;
   const traces = useQuery({
     queryKey: [
       "route-traces",
@@ -369,7 +371,19 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
         signal,
       ),
     refetchInterval: 5_000,
+    enabled: routeTraceEnabled,
   });
+  if (!routeTraceEnabled) {
+    return (
+      <LiveSection
+        id="conversation-route"
+        title="路由轨迹"
+        description="路由轨迹已关闭；已存事实保留，重新启用后恢复读取。"
+      >
+        <p className="muted">路由轨迹已关闭。</p>
+      </LiveSection>
+    );
+  }
   return (
     <LiveSection
       id="conversation-route"

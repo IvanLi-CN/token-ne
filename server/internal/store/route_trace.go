@@ -40,6 +40,7 @@ type RouteTraceAttempt struct {
 // RouteTraceRequest groups the attempts of one terminal usage event.
 type RouteTraceRequest struct {
 	RequestID          string              `json:"request_id"`
+	EventID            string              `json:"event_id"`
 	OccurredAt         time.Time           `json:"occurred_at"`
 	RequestedModel     *string             `json:"requested_model"`
 	ResolvedModel      *string             `json:"resolved_model"`
@@ -204,7 +205,7 @@ with picked as (
   order by e.occurred_at desc,e.event_id desc
   limit $7
 )
-select p.request_id,p.occurred_at,
+select p.request_id,p.event_id,p.occurred_at,
   coalesce(p.requested_model,rt.resolution->>'requested_model'),
   coalesce(p.resolved_model,rt.resolution->>'resolved_model'),
   p.outcome,p.upstream_id,u.name,
@@ -225,13 +226,14 @@ order by p.occurred_at desc,p.event_id desc,a.attempt_index`, downstream, prompt
 	index := map[string]int{}
 	for rows.Next() {
 		var requestID string
+		var eventID string
 		var occurredAt time.Time
 		var requestedModel, resolvedModel, upstreamID, upstreamName *string
 		var outcome string
 		var candidates, excluded, resolution, affinity []byte
 		var truncated *bool
 		var a RouteTraceAttempt
-		if err := rows.Scan(&requestID, &occurredAt, &requestedModel, &resolvedModel, &outcome, &upstreamID, &upstreamName,
+		if err := rows.Scan(&requestID, &eventID, &occurredAt, &requestedModel, &resolvedModel, &outcome, &upstreamID, &upstreamName,
 			&candidates, &excluded, &resolution, &affinity, &truncated,
 			&a.AttemptIndex, &a.UpstreamID, &a.UpstreamName, &a.UpstreamModel, &a.EgressMode, &a.EgressProxyID,
 			&a.Status, &a.ErrorClass, &a.ErrorCode, &a.Retry, &a.Terminal, &a.TTFB, &a.Duration, &a.StartedAt); err != nil {
@@ -241,8 +243,8 @@ order by p.occurred_at desc,p.event_id desc,a.attempt_index`, downstream, prompt
 		if !ok {
 			var trace *RouteTraceSnapshot
 			if len(candidates) > 0 {
-				var candidateRows []RouteTraceCandidate
-				var excludedRows []RouteTraceExcluded
+				candidateRows := []RouteTraceCandidate{}
+				excludedRows := []RouteTraceExcluded{}
 				if err := json.Unmarshal(candidates, &candidateRows); err != nil {
 					return nil, err
 				}
@@ -267,7 +269,7 @@ order by p.occurred_at desc,p.event_id desc,a.attempt_index`, downstream, prompt
 				}
 			}
 			out = append(out, RouteTraceRequest{
-				RequestID: requestID, OccurredAt: occurredAt.UTC(), RequestedModel: requestedModel,
+				RequestID: requestID, EventID: eventID, OccurredAt: occurredAt.UTC(), RequestedModel: requestedModel,
 				ResolvedModel: resolvedModel, Outcome: outcome, UpstreamID: upstreamID,
 				UpstreamName: upstreamName, TraceSource: "recorded", Attempts: []RouteTraceAttempt{},
 				RouteTrace: trace,

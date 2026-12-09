@@ -318,7 +318,7 @@
 - 每个对话/模型 MUST 展示 TTFT、上游 TTFB 与总耗时的最近 5 分钟与今日平均值/P95；今日 MUST 按部署业务时区切分，属于独立历史聚合，MUST NOT 进入 5 分钟亲和快照。
 - 指标布局 MUST 主次分明：总耗时为主，TTFT 次之，上游 TTFB 为辅；MUST NOT 用同权重的大数字堆叠。
 - 记录区 MUST 提供该上游的 scoped 历史 + 实时尾部记录，时间倒序，首屏 50 条，游标加载更早；MUST 复用实时记录的列表行与详情抽屉。
-- 当 `routing.route_trace` 启用时，记录区的 scoped 历史 MUST 支持“终态在此 / 经过此上游”两个 URL 可寻址口径；经过口径按请求去重并带 `attempts_here`/`attempts_total`/`relation`；实时尾部 MUST 保持终态口径，并在“经过此上游”下明确标注“尾部仅终态”；对话/模型聚合仍只统计实际落到该上游的调用。契约见 [`../route-trace/SPEC.md`](../route-trace/SPEC.md)。
+- 当 `routing.route_trace` 启用时，上游详情 MUST 提供独立的“路由轨迹”区，支持“终态在此 / 经过此上游”两个 URL 可寻址口径；经过口径按请求去重并带 `attempts_here`/`attempts_total`/`relation`；记录区与实时尾部 MUST 保持终态口径；对话/模型聚合仍只统计实际落到该上游的调用。契约见 [`../route-trace/SPEC.md`](../route-trace/SPEC.md)。
 - 每个对话/模型的指标 MUST 经 `live.upstream-detail` 批量返回，MUST NOT 按行触发单独查询；该上游的记录查询 MUST 有 `(upstream_id, occurred_at DESC, event_id DESC)` 或等价索引支撑，MUST NOT 复用会话键索引作为替代。
 - Inputs: 5 分钟亲和快照、`live.upstream-detail` 批量指标、`usage_events` 聚合、上游记录查询、SSE 终态事件。
 - Outputs: 可深链的上游详情页与可对账的对话/模型/记录视图。

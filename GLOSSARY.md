@@ -699,7 +699,7 @@ _Avoid_: Final try, last attempt
 _Avoid_: Routing graph, decision tree, trace log
 
 **Rejected request** (拒绝请求):
-在任何 **Attempt** 之前被拒绝的下游调用；没有终态用量记录，不参与用量、费用与请求 KPI。
+在任何 **Attempt** 之前被拒绝的下游调用；通常没有终态用量记录，不参与用量、费用与请求 KPI。空候选池是例外：它保留既有 `local_error` 终态记录，同时产生一条拒绝事实用于可见性。
 _Avoid_: Failed request, blocked request
 
 **Touched upstream** (经过上游):

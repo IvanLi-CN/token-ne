@@ -73,17 +73,24 @@ const retryReasonLabels: Record<string, string> = {
   upstream_status_retryable: "上游状态可重试",
   transport_retryable: "传输错误可重试",
   retryable_failure: "可重试失败",
+  upstream_stream_error: "上游流错误",
+  upstream_soft_error: "上游成功响应缺少用量",
 };
 
 const errorClassLabels: Record<string, string> = {
   upstream_http_error: "上游 HTTP 错误",
   upstream_rate_limited: "上游限流",
   upstream_stream_error: "上游流错误",
+  upstream_soft_error: "上游成功响应缺少用量",
   connect_error: "连接失败",
   dns_error: "DNS 失败",
   tls_error: "TLS 失败",
   first_byte_timeout: "首字节超时",
   idle_timeout: "空闲超时",
+  local_validation_error: "本地校验失败",
+  client_disconnected: "下游断开",
+  aborted: "已中止",
+  unknown: "未知错误",
 };
 
 function labelOf(labels: Record<string, string>, value?: string | null) {
@@ -147,6 +154,7 @@ function egressText(mode: AttemptFact["egress_mode"]) {
 export function traceFromDetail(row: RequestDetail): RouteTraceRequest {
   return {
     request_id: row.request_id,
+    event_id: row.event_id,
     occurred_at: row.occurred_at,
     requested_model: row.requested_model,
     resolved_model: row.resolved_model,
@@ -184,6 +192,14 @@ function candidateOrder(trace: RouteTraceRequest, attempt: AttemptFact) {
 }
 
 function retryReasonCode(attempt: AttemptFact) {
+  if (
+    attempt.error_class &&
+    attempt.http_status != null &&
+    attempt.http_status >= 200 &&
+    attempt.http_status < 300
+  ) {
+    return attempt.error_class;
+  }
   if (attempt.http_status != null) return "upstream_status_retryable";
   if (attempt.error_class) return "transport_retryable";
   return "retryable_failure";
@@ -382,7 +398,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
           </span>
         );
       })}
-      {snapshot.excluded.map((excluded) => (
+      {(snapshot.excluded ?? []).map((excluded) => (
         <span
           key={`${excluded.upstream_id}-${excluded.reason}`}
           className="route-trace-candidate"
@@ -452,6 +468,9 @@ function TraceAttempts({
                 <div className="route-trace-attempt-meta muted text-xs">
                   <span>重试原因 {labelOf(retryReasonLabels, retryReasonCode(attempt))}</span>
                   <code>{retryReasonCode(attempt)}</code>
+                  {attempt.error_class ? (
+                    <span>错误 {labelOf(errorClassLabels, attempt.error_class)}</span>
+                  ) : null}
                   <span>下一步 {nextLabel(nextCode)}</span>
                 </div>
               ) : null}
@@ -542,7 +561,7 @@ function CompactCandidates({ trace }: { trace: RouteTraceRequest }) {
           <span>{labelOf(candidateReasonLabels, candidate.reason_code)}</span>
         </span>
       ))}
-      {snapshot.excluded.map((excluded) => (
+      {(snapshot.excluded ?? []).map((excluded) => (
         <span key={`${excluded.upstream_id}-${excluded.reason}`} title={excluded.reason}>
           <span title={excluded.upstream_id}>{upstreamLabel(trace, excluded.upstream_id)}</span>
           <span>{labelOf(excludedReasonLabels, excluded.reason)}</span>
@@ -589,7 +608,7 @@ export function RouteTraceList({
             title={
               trace.route_trace
                 ? `候选 ${trace.route_trace.candidates.length} · 排除 ${
-                    trace.route_trace.excluded
+                    (trace.route_trace.excluded ?? [])
                       .map((entry) => `${entry.upstream_model}:${entry.reason}`)
                       .join("、") || "0"
                   }`

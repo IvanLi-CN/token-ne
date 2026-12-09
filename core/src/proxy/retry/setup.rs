@@ -28,6 +28,17 @@ pub(super) struct Session<'a> {
     pub(super) cursor: AttemptCursor<'a>,
 }
 
+fn bounded(value: &str, max: usize) -> (String, bool) {
+    let mut out = String::new();
+    for c in value.chars() {
+        if out.len() + c.len_utf8() > max {
+            return (out, true);
+        }
+        out.push(c);
+    }
+    (out, false)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_route_trace(
     config: &Config,
@@ -68,9 +79,19 @@ fn build_route_trace(
         })
         .collect();
     let mut excluded = routing::exclusions(config, &model.model_id, scope, endpoint);
-    let truncated = candidates.len() > 8 || excluded.len() > 8;
+    let mut truncated = candidates.len() > 8 || excluded.len() > 8;
     candidates.truncate(8);
     excluded.truncate(8);
+    for candidate in &mut candidates {
+        let (value, clipped) = bounded(&candidate.upstream_model, 128);
+        candidate.upstream_model = value;
+        truncated |= clipped;
+    }
+    for entry in &mut excluded {
+        let (value, clipped) = bounded(&entry.upstream_model, 128);
+        entry.upstream_model = value;
+        truncated |= clipped;
+    }
     let selected_reason = affinity.map_or("stable_order", |selection| selection.reason_code);
     let first_tier = candidates
         .first()
@@ -121,6 +142,8 @@ fn build_route_trace(
         })
     });
     let mut resolution = serde_json::json!({
+        "requested_model": body.model(),
+        "resolved_model": model.model_id,
         "rule_id": rule.id,
         "scope": rule.scope,
         "position": rule.position,
@@ -130,6 +153,8 @@ fn build_route_trace(
         resolution["decision"] = decision;
     }
     let affinity = affinity.map(|selection| {
+        let clipped = selection.recent_upstreams.len() > 8;
+        truncated |= clipped;
         serde_json::json!({
             "source": selection.source.as_str(),
             "epoch": selection.epoch,
@@ -146,7 +171,7 @@ fn build_route_trace(
             "blocked": selection.blocked,
         })
     });
-    crate::proxy::usage::RouteSnapshot {
+    let mut snapshot = crate::proxy::usage::RouteSnapshot {
         requested_model: body.model().to_owned(),
         resolved_model: model.model_id.clone(),
         resolution: Some(resolution),
@@ -154,7 +179,18 @@ fn build_route_trace(
         candidates,
         excluded,
         truncated,
+    };
+    while serde_json::to_vec(&snapshot).is_ok_and(|raw| raw.len() > 6144) {
+        snapshot.truncated = true;
+        if !snapshot.excluded.is_empty() {
+            snapshot.excluded.clear();
+        } else if !snapshot.candidates.is_empty() {
+            snapshot.candidates.pop();
+        } else {
+            break;
+        }
     }
+    snapshot
 }
 
 impl<'a> Session<'a> {

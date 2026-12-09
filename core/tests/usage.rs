@@ -243,6 +243,7 @@ fn assemble_preserves_route_snapshot() {
     );
     let value = serde_json::to_value(&event).unwrap();
     assert!(value.get("route_trace").is_some());
+    assert_eq!(value["route_trace"]["excluded"], serde_json::json!([]));
 }
 
 #[test]

@@ -8,6 +8,7 @@ afterEach(cleanup);
 
 const trace: RouteTraceRequest = {
   request_id: "req-1",
+  event_id: "evt-1",
   occurred_at: "2026-12-09T10:00:00Z",
   requested_model: "atlas-1",
   resolved_model: "atlas-1",
@@ -128,6 +129,21 @@ describe("RouteTraceList", () => {
   it("shows the empty state instead of an empty list", () => {
     render(<RouteTraceList traces={[]} />);
     expect(screen.getByText("没有记录到路由轨迹。")).toBeTruthy();
+  });
+
+  it("renders a snapshot whose excluded list is null", () => {
+    render(
+      <RouteTraceList
+        traces={[
+          {
+            ...trace,
+            route_trace: trace.route_trace ? { ...trace.route_trace, excluded: null } : null,
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByText("没有记录到路由轨迹。")).toBeNull();
+    expect(screen.getAllByText(/主上游/).length).toBeGreaterThan(0);
   });
 
   it("shows the focus upstream relation", () => {

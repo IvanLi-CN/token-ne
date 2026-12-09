@@ -150,9 +150,13 @@ impl Observation {
     }
 
     pub fn attempt_finished(&mut self) {
-        self.facts.attempt_duration = self.attempt_started.map(|t| t.elapsed());
+        if self.facts.attempt_duration.is_none() {
+            self.facts.attempt_duration = self.attempt_started.map(|t| t.elapsed());
+        }
         if let Some(last) = self.facts.attempt_log.last_mut() {
-            last.duration_ms = self.facts.attempt_duration.map(|d| d.as_millis() as u64);
+            if last.duration_ms.is_none() {
+                last.duration_ms = self.facts.attempt_duration.map(|d| d.as_millis() as u64);
+            }
             if last.ttfb_ms.is_none() {
                 last.ttfb_ms = self.facts.attempt_ttfb.map(|d| d.as_millis() as u64);
             }
@@ -180,7 +184,7 @@ impl Observation {
             // must not replace its real error. An attempt with no error yet
             // (including a successful terminal response) still accepts the
             // terminal classification.
-            if last.duration_ms.is_none() || last.error_class.is_none() {
+            if last.error_class.is_none() {
                 last.error_class = self
                     .facts
                     .error_class

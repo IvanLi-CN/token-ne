@@ -3,6 +3,7 @@ import type { AttemptFact, RouteSnapshot } from "../requests/api";
 
 export type RouteTraceRequest = {
   request_id: string;
+  event_id: string;
   occurred_at: string;
   requested_model?: string | null;
   resolved_model?: string | null;

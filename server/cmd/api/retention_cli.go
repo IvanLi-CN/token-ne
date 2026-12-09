@@ -37,6 +37,8 @@ func retentionCommand(args []string) error {
 		return e
 	}
 	defer repo.Close()
+	repo.UsageRetentionDays = cfg.UsageRetentionDays
+	repo.RouteRejectionRetentionDays = cfg.RouteRejectionRetentionDays
 	now := time.Now().UTC()
 	var usage, audit, rejections int64
 	for range maxBatches {

@@ -5,6 +5,7 @@ import { type Column, DataTable } from "../../components/data-table";
 import { Alert, Button, PageHeader, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { queryKeys } from "../../lib/query-client";
+import { useFeature } from "../features/feature-switch";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "../requests/api";
 import { routeTraceApi, routeTraceErrorMessage } from "../route-trace/api";
@@ -278,12 +279,25 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
   const [searchParams] = useSearchParams();
   const scope = searchParams.get("scope") === "touched" ? "touched" : "terminal";
   const navigate = useNavigate();
+  const routeTraceEnabled = useFeature("routing.route_trace")?.value !== false;
   const traces = useQuery({
     queryKey: ["route-traces", "upstream", upstreamId, scope],
     queryFn: ({ signal }) =>
       routeTraceApi.tracesPage({ upstream_id: upstreamId, scope, limit: 20 }, signal),
     refetchInterval: 5_000,
+    enabled: routeTraceEnabled,
   });
+  if (!routeTraceEnabled) {
+    return (
+      <LiveSection
+        id="upstream-route"
+        title="路由轨迹"
+        description="路由轨迹已关闭；已存事实保留，重新启用后恢复读取。"
+      >
+        <p className="muted">路由轨迹已关闭。</p>
+      </LiveSection>
+    );
+  }
   return (
     <LiveSection
       id="upstream-route"

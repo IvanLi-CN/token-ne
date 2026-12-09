@@ -310,6 +310,7 @@ export function demoAttempts(row: RequestSummary & Partial<RequestDetail>): Atte
 
 export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
+  const hasAffinity = Boolean(row.prompt_cache_key);
   return {
     ...row,
     input_tokens: succeeded ? DEMO_TOKENS.input : null,
@@ -346,33 +347,36 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
       requested_model: row.requested_model ?? "unknown",
       resolved_model: row.resolved_model ?? "unknown",
       resolution: {
+        requested_model: row.requested_model ?? "unknown",
+        resolved_model: row.resolved_model ?? "unknown",
         rule_id: "demo-rule",
         scope: "global" as const,
         position: 1,
         match: "glob" as const,
         decision: {
-          code: row.upstream_id ? "affinity_exact_binding" : "stable_order",
+          code: hasAffinity ? "affinity_exact_binding" : "stable_order",
           selected_candidate_order: 1,
           selected_upstream_id: row.upstream_id ?? "",
           selected_upstream_model: row.upstream_model ?? "",
           tier: "primary",
-          binding_source: row.upstream_id ? "automatic" : null,
-          binding_generation: row.upstream_id ? 7 : null,
-          recent_success: Boolean(row.upstream_id),
+          binding_source: hasAffinity ? "automatic" : null,
+          binding_generation: hasAffinity ? 7 : null,
+          recent_success: hasAffinity,
         },
       },
-      affinity: row.upstream_id
-        ? {
-            source: "exact",
-            epoch: 3,
-            generation: 7,
-            target_upstream_id: row.upstream_id,
-            binding_source: "automatic",
-            recent_upstreams: [row.upstream_id],
-            hard: false,
-            blocked: false,
-          }
-        : null,
+      affinity:
+        hasAffinity && row.upstream_id
+          ? {
+              source: "exact",
+              epoch: 3,
+              generation: 7,
+              target_upstream_id: row.upstream_id,
+              binding_source: "automatic",
+              recent_upstreams: [row.upstream_id],
+              hard: false,
+              blocked: false,
+            }
+          : null,
       candidates: [
         {
           upstream_id: row.upstream_id ?? "",
@@ -382,7 +386,7 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
           state: "available",
           selected: true,
           reason: null,
-          reason_code: row.upstream_id ? "affinity_exact_binding" : "stable_order",
+          reason_code: hasAffinity ? "affinity_exact_binding" : "stable_order",
         },
       ],
       excluded: [

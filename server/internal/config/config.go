@@ -64,12 +64,16 @@ type Config struct {
 	StreamUsageInjection bool
 	// ImageGeneration seeds the images.generate feature when no stored value
 	// exists. Afterwards the feature center is the only authority.
-	ImageGeneration            bool
-	ImageMaxRequestBodyBytes   int64
-	ImageFirstByteTimeoutMS    int64
-	ImageIdleTimeoutMS         int64
-	ImageNonstreamInspectBytes int64
-	ImageSSEEventBytes         int64
+	ImageGeneration             bool
+	ImageMaxRequestBodyBytes    int64
+	ImageFirstByteTimeoutMS     int64
+	ImageIdleTimeoutMS          int64
+	ImageNonstreamInspectBytes  int64
+	ImageSSEEventBytes          int64
+	RejectionBudgetPerMinute    int
+	RejectionBurst              int
+	UsageRetentionDays          int
+	RouteRejectionRetentionDays int
 }
 
 func Load() (Config, error) {
@@ -92,6 +96,10 @@ func Load() (Config, error) {
 
 		XrayReconcileIntervalSeconds: int(xray.DefaultReconcileInterval / time.Second),
 		Timezone:                     "UTC",
+		RejectionBudgetPerMinute:     60,
+		RejectionBurst:               120,
+		UsageRetentionDays:           30,
+		RouteRejectionRetentionDays:  7,
 	}
 	var e error
 	c.MasterKey, e = base64.StdEncoding.DecodeString(os.Getenv("MASTER_KEY"))
@@ -104,6 +112,25 @@ func Load() (Config, error) {
 			return c, errors.New("TZ must be an IANA timezone region name")
 		}
 		c.Timezone, c.TimezoneSet = name, true
+	}
+	for _, item := range []struct {
+		name string
+		dst  *int
+		min  int
+		max  int
+	}{
+		{"REJECTION_BUDGET_PER_MINUTE", &c.RejectionBudgetPerMinute, 1, 600},
+		{"REJECTION_BURST", &c.RejectionBurst, 1, 1200},
+		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays, 1, 3650},
+		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays, 1, 3650},
+	} {
+		if value, ok := lookup(item.name); ok {
+			n, err := strconv.Atoi(value)
+			if err != nil || n < item.min || n > item.max {
+				return c, fmt.Errorf("%s must be an integer between %d and %d", item.name, item.min, item.max)
+			}
+			*item.dst = n
+		}
 	}
 	if s := os.Getenv("ALLOW_PRIVATE_UPSTREAMS"); s != "" {
 		c.AllowPrivateUpstreams, e = strconv.ParseBool(s)
@@ -242,9 +269,24 @@ func LoadForAuthCLI() (Config, error) {
 // required: break-glass recovery must work with a broken authentication
 // environment, and retention is a database-only operation.
 func LoadForAdminCLI() (Config, error) {
-	c := Config{DatabaseURL: os.Getenv("DATABASE_URL")}
+	c := Config{DatabaseURL: os.Getenv("DATABASE_URL"), UsageRetentionDays: 30, RouteRejectionRetentionDays: 7}
 	if strings.TrimSpace(c.DatabaseURL) == "" {
 		return c, errors.New("DATABASE_URL is required")
+	}
+	for _, item := range []struct {
+		name string
+		dst  *int
+	}{
+		{"USAGE_RETENTION_DAYS", &c.UsageRetentionDays},
+		{"ROUTE_REJECTION_RETENTION_DAYS", &c.RouteRejectionRetentionDays},
+	} {
+		if value, ok := lookup(item.name); ok {
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 1 || n > 3650 {
+				return c, fmt.Errorf("%s must be an integer between 1 and 3650", item.name)
+			}
+			*item.dst = n
+		}
 	}
 	return c, nil
 }
