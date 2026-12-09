@@ -68,6 +68,28 @@ describe("DataTable states", () => {
     expect(screen.getByRole("table").getAttribute("aria-rowcount")).toBe("1001");
   });
 
+  it("windows a page-flow table without an inner scroll container", () => {
+    const many = Array.from({ length: 1000 }, (_, index) => ({
+      id: `row-${index}`,
+      name: `Row ${index}`,
+    }));
+    render(
+      <DataTable
+        caption="长表"
+        columns={columns}
+        rows={many}
+        rowKey={(row) => row.id}
+        windowVirtualization={{ rowHeight: 52 }}
+        stableColumns
+      />,
+    );
+    expect(screen.getByText("Row 0")).toBeTruthy();
+    expect(screen.queryByText("Row 999")).toBeNull();
+    expect(screen.getByRole("table").getAttribute("aria-rowcount")).toBe("1001");
+    expect(document.querySelector(".table-virtual-scroll")).toBeNull();
+    expect(document.querySelector(".table-scroll-stable")).toBeTruthy();
+  });
+
   it("toggles selection from a row pointer gesture", () => {
     const onToggle = vi.fn();
     render(

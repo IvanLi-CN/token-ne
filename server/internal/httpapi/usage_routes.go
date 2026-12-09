@@ -14,6 +14,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/businesstime"
 	"github.com/IvanLi-CN/token-ne/server/internal/config"
+	"github.com/IvanLi-CN/token-ne/server/internal/features"
 	"github.com/IvanLi-CN/token-ne/server/internal/metrics"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 	"github.com/IvanLi-CN/token-ne/server/internal/usage"
@@ -32,10 +33,11 @@ type usageRepository interface {
 }
 
 type usageAPI struct {
-	repo    usageRepository
-	metrics *metrics.Registry
-	token   string
-	cfg     config.Config
+	repo           usageRepository
+	metrics        *metrics.Registry
+	token          string
+	cfg            config.Config
+	featureEnabled func(context.Context, string) (bool, error)
 }
 
 // registerUsage adds usage routes to a management mux.
@@ -44,7 +46,7 @@ func registerUsage(m *http.ServeMux, a *API, registry *metrics.Registry) {
 	if !ok {
 		return
 	}
-	u := usageAPI{repo, registry, a.cfg.CoreControlToken, a.cfg}
+	u := usageAPI{repo, registry, a.cfg.CoreControlToken, a.cfg, a.featureEnabled}
 	m.HandleFunc("POST /internal/v1/usage/batch", withUsageRequestID(u.ingest))
 	m.HandleFunc("GET /api/overview", withUsageRequestID(a.protect(u.overview)))
 	m.HandleFunc("GET /api/usage/timeseries", withUsageRequestID(a.protect(u.timeseries)))
@@ -53,6 +55,7 @@ func registerUsage(m *http.ServeMux, a *API, registry *metrics.Registry) {
 	m.HandleFunc("GET /api/requests", withUsageRequestID(a.protect(u.requests)))
 	m.HandleFunc("GET /api/requests/{request_id}", withUsageRequestID(a.protect(u.request)))
 	registerModelAttributionCorrections(m, a)
+	registerRouteTrace(m, a)
 }
 
 // NewUsageRouter adds usage endpoints to the complete control-plane router.
@@ -365,7 +368,31 @@ func (a usageAPI) request(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := a.repo.UsageRequest(r.Context(), id)
-	usageJSON(w, r, out, err)
+	if err != nil {
+		usageJSON(w, r, out, err)
+		return
+	}
+	if a.featureEnabled != nil {
+		enabled, featureErr := a.featureEnabled(r.Context(), features.RouteTrace)
+		if featureErr != nil {
+			storageError(w, r, featureErr, "")
+			return
+		}
+		switch {
+		case !enabled:
+			out.Attempts = nil
+			out.RouteTrace = nil
+			out.TraceSource = "closed"
+		case len(out.Attempts) > 0 || out.RouteTrace != nil:
+			out.TraceSource = "recorded"
+		default:
+			out.TraceSource = "missing"
+		}
+	}
+	if out.Attempts == nil {
+		out.Attempts = []store.AttemptFact{}
+	}
+	usageJSON(w, r, out, nil)
 }
 
 func usageJSON(w http.ResponseWriter, r *http.Request, data any, err error) {

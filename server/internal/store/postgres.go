@@ -27,7 +27,13 @@ type DB interface {
 	Ping(context.Context) error
 	Close()
 }
-type Store struct{ Pool DB }
+type Store struct {
+	Pool DB
+	// RetentionDays keep the route-trace facts bounded; zero falls back to the
+	// documented 30/7 day defaults.
+	UsageRetentionDays          int
+	RouteRejectionRetentionDays int
+}
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
 	cfg, e := pgxpool.ParseConfig(dsn)
@@ -41,7 +47,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	if e != nil {
 		return nil, e
 	}
-	s := &Store{p}
+	s := &Store{Pool: p}
 	if e = p.Ping(ctx); e != nil {
 		p.Close()
 		return nil, e

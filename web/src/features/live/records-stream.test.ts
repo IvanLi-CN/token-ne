@@ -5,6 +5,7 @@ import {
   emptyRecordFilters,
   freezeStream,
   mergeStreamRows,
+  recordReceivedAtIso,
   updateFrozenStream,
 } from "./records-stream";
 
@@ -40,7 +41,7 @@ function active(requestId: string, overrides: Partial<ActiveRecord> = {}): Activ
 }
 
 describe("mergeStreamRows", () => {
-  it("puts active rows first and deduplicates by request id with terminal priority", () => {
+  it("orders by received time and deduplicates by request id with terminal priority", () => {
     const merged = mergeStreamRows(
       [active("req-0"), active("req-1")],
       [terminal(0, "req-0"), terminal(2)],
@@ -65,6 +66,24 @@ describe("mergeStreamRows", () => {
       { terminalOnly: false },
     );
     expect(merged.rows.map((row) => row.identity)).toEqual(["req-0"]);
+  });
+
+  it("sorts by received time rather than completion time", () => {
+    const completedLate = {
+      ...terminal(0, "req-late"),
+      occurred_at: new Date(1_000_000).toISOString(),
+      duration_ms: 5_000,
+    };
+    const completedEarly = {
+      ...terminal(0, "req-early"),
+      occurred_at: new Date(999_000).toISOString(),
+      duration_ms: 1_000,
+    };
+    const merged = mergeStreamRows([], [completedLate, completedEarly], emptyRecordFilters, {
+      terminalOnly: false,
+    });
+    expect(merged.rows.map((row) => row.identity)).toEqual(["req-early", "req-late"]);
+    expect(recordReceivedAtIso(completedLate)).toBe(new Date(995_000).toISOString());
   });
 
   it("hides active rows for a terminal status filter and terminal-only mode", () => {

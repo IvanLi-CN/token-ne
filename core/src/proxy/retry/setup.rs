@@ -31,6 +31,174 @@ pub(super) struct Session<'a> {
     pub(super) cursor: AttemptCursor<'a>,
 }
 
+fn bounded(value: &str, max: usize) -> (String, bool) {
+    let mut out = String::new();
+    for c in value.chars() {
+        if out.len() + c.len_utf8() > max {
+            return (out, true);
+        }
+        out.push(c);
+    }
+    (out, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_route_trace(
+    config: &Config,
+    model: &Model,
+    candidates: &[routing::Candidate<'_>],
+    scope: Option<&str>,
+    path: &str,
+    body: &ProxyBody,
+    rule: routing::RuleMatch<'_>,
+    affinity: Option<&crate::affinity::Selection>,
+) -> crate::proxy::usage::RouteSnapshot {
+    let endpoint = routing::Endpoint::of(path);
+    let downstream_protocol = endpoint.protocol();
+    let mut candidates: Vec<_> = candidates
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let protocol_demoted = downstream_protocol.is_some_and(|downstream| {
+                candidate
+                    .upstream
+                    .wire_protocol
+                    .is_some_and(|protocol| protocol != downstream)
+            });
+            crate::proxy::usage::RouteCandidate {
+                upstream_id: candidate.upstream.id.clone(),
+                upstream_model: candidate.capability.upstream_model_id.clone(),
+                tier: candidate.upstream.tier().as_str().to_owned(),
+                order: (index + 1) as u32,
+                state: if protocol_demoted {
+                    "protocol_demoted".to_owned()
+                } else {
+                    "available".to_owned()
+                },
+                selected: index == 0,
+                reason: None,
+                reason_code: String::new(),
+            }
+        })
+        .collect();
+    let mut excluded = routing::exclusions(config, &model.model_id, scope, endpoint);
+    let (requested_model, requested_clipped) = bounded(body.model(), 256);
+    let (resolved_model, resolved_clipped) = bounded(&model.model_id, 256);
+    let mut truncated =
+        candidates.len() > 8 || excluded.len() > 8 || requested_clipped || resolved_clipped;
+    candidates.truncate(8);
+    excluded.truncate(8);
+    for candidate in &mut candidates {
+        let (value, clipped) = bounded(&candidate.upstream_model, 128);
+        candidate.upstream_model = value;
+        truncated |= clipped;
+    }
+    for entry in &mut excluded {
+        let (value, clipped) = bounded(&entry.upstream_model, 128);
+        entry.upstream_model = value;
+        truncated |= clipped;
+    }
+    let selected_reason = affinity.map_or("stable_order", |selection| selection.reason_code);
+    let first_tier = candidates
+        .first()
+        .map(|candidate| candidate.tier.clone())
+        .unwrap_or_default();
+    for (index, candidate) in candidates.iter_mut().enumerate() {
+        candidate.reason_code = if index == 0 {
+            selected_reason.to_owned()
+        } else if candidate.state == "protocol_demoted" {
+            "protocol_demoted".to_owned()
+        } else if let Some(selection) = affinity {
+            if candidate.tier == "last_resort" && first_tier != "last_resort" {
+                "last_resort_deferred".to_owned()
+            } else if selection.target_upstream_id.is_some()
+                && selection.target_upstream_id.as_deref() != Some(candidate.upstream_id.as_str())
+            {
+                "no_affinity_binding".to_owned()
+            } else if !selection
+                .recent_upstreams
+                .iter()
+                .any(|id| id == &candidate.upstream_id)
+            {
+                "not_recent_success".to_owned()
+            } else if candidate.tier != first_tier {
+                "lower_tier".to_owned()
+            } else {
+                "hash_order".to_owned()
+            }
+        } else {
+            "stable_order_later".to_owned()
+        };
+    }
+    let decision = candidates.first().map(|candidate| {
+        serde_json::json!({
+            "code": selected_reason,
+            "selected_candidate_order": candidate.order,
+            "selected_upstream_id": candidate.upstream_id.clone(),
+            "selected_upstream_model": candidate.upstream_model.clone(),
+            "tier": candidate.tier.clone(),
+            "binding_source": affinity.and_then(|selection| selection.binding_source.as_deref()),
+            "binding_generation": affinity.and_then(|selection| selection.exact_generation),
+            "recent_success": affinity.is_some_and(|selection| {
+                selection
+                    .recent_upstreams
+                    .iter()
+                    .any(|id| id == &candidate.upstream_id)
+            }),
+        })
+    });
+    let mut resolution = serde_json::json!({
+        "requested_model": requested_model.as_str(),
+        "resolved_model": resolved_model.as_str(),
+        "rule_id": rule.id,
+        "scope": rule.scope,
+        "position": rule.position,
+        "match": rule.match_type,
+    });
+    if let Some(decision) = decision {
+        resolution["decision"] = decision;
+    }
+    let affinity = affinity.map(|selection| {
+        let clipped = selection.recent_upstreams.len() > 8;
+        truncated |= clipped;
+        serde_json::json!({
+            "source": selection.source.as_str(),
+            "epoch": selection.epoch,
+            "generation": selection.exact_generation,
+            "target_upstream_id": selection.target_upstream_id.as_deref(),
+            "binding_source": selection.binding_source.as_deref(),
+            "recent_upstreams": selection
+                .recent_upstreams
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>(),
+            "hard": selection.hard,
+            "blocked": selection.blocked,
+        })
+    });
+    let mut snapshot = crate::proxy::usage::RouteSnapshot {
+        requested_model,
+        resolved_model,
+        resolution: Some(resolution),
+        affinity,
+        candidates,
+        excluded,
+        truncated,
+    };
+    while serde_json::to_vec(&snapshot).is_ok_and(|raw| raw.len() > 6144) {
+        snapshot.truncated = true;
+        if !snapshot.excluded.is_empty() {
+            snapshot.excluded.clear();
+        } else if !snapshot.candidates.is_empty() {
+            snapshot.candidates.pop();
+        } else {
+            break;
+        }
+    }
+    snapshot
+}
+
 impl<'a> Session<'a> {
     pub(super) fn setup(request: ForwardRequest<'a>) -> (Self, Observation) {
         let ForwardRequest {
@@ -42,6 +210,8 @@ impl<'a> Session<'a> {
             key_id,
             ratelimit,
             candidates,
+            scope,
+            rule,
             started,
             observer,
             prompt_cache_key,
@@ -69,6 +239,18 @@ impl<'a> Session<'a> {
         let affinity_target = affinity
             .as_ref()
             .and_then(|selection| selection.target_upstream_id.clone());
+        let route_trace = config.features.route_trace.then(|| {
+            build_route_trace(
+                config,
+                model,
+                &candidates,
+                scope,
+                path,
+                &body,
+                rule,
+                affinity.as_ref(),
+            )
+        });
         let observation = Observation {
             facts: ForwardingFacts {
                 request_id: request_id.to_owned(),
@@ -83,6 +265,8 @@ impl<'a> Session<'a> {
                 upstream_model: None,
                 stream: body.stream(),
                 attempts: 0,
+                attempt_log: Vec::new(),
+                route_trace,
                 status: None,
                 status_rewritten_from: None,
                 rewritten_code: None,

@@ -1,12 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Column, DataTable } from "../../components/data-table";
 import { Alert, Button, PageHeader, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { queryKeys } from "../../lib/query-client";
+import { useFeature } from "../features/feature-switch";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "../requests/api";
+import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
+import { RouteTraceList } from "../route-trace/route-trace";
 import { upstreamsApi } from "../upstreams/api";
 import { BackToUpstreams, upstreamWorkSetPath } from "./back-link";
 import { LiveProvider, useLiveTopic } from "./context";
@@ -26,16 +29,18 @@ import { ScopedRecords } from "./scoped-records";
 import { LiveSection, TopicGate } from "./ui";
 
 /** Visible sections; only the list ones take a `live.upstream-detail` cursor. */
-type UpstreamSection = UpstreamDetailSection | "records";
+type UpstreamSection = UpstreamDetailSection | "records" | "route";
 
 const sections: Array<{ id: UpstreamSection; label: string; summary: string }> = [
   { id: "conversations", label: "对话", summary: "工作集里以该上游为有效目标的会话" },
   { id: "models", label: "模型", summary: "这些会话涉及的模型" },
   { id: "records", label: "记录", summary: "该上游的作用域历史与实时尾部" },
+  { id: "route", label: "路由", summary: "终态在此或经过此上游的请求尝试链" },
 ];
 
 function sectionFromParam(value: string | null): UpstreamSection {
-  return value === "models" || value === "records" ? value : "conversations";
+  if (value === "models" || value === "records" || value === "route") return value;
+  return "conversations";
 }
 
 /** A list section is what the topic answers; `记录` has no list of its own. */
@@ -270,6 +275,68 @@ function rowsOf<Row>(pages: Array<CollectedPage<Row>>, rowKey: (row: Row) => str
  * `live.upstream-detail` snapshot with their own cursor and limit; 记录 reuses
  * the scoped record list with the upstream filter.
  */
+function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
+  const [searchParams] = useSearchParams();
+  const scope = searchParams.get("scope") === "touched" ? "touched" : "terminal";
+  const navigate = useNavigate();
+  const routeTraceEnabled = useFeature("routing.route_trace")?.value !== false;
+  const traces = useQuery({
+    queryKey: ["route-traces", "upstream", upstreamId, scope],
+    queryFn: ({ signal }) =>
+      routeTraceApi.tracesPage({ upstream_id: upstreamId, scope, limit: 20 }, signal),
+    refetchInterval: 5_000,
+    enabled: routeTraceEnabled,
+  });
+  if (!routeTraceEnabled || (traces.isError && routeTraceDisabled(traces.error))) {
+    return (
+      <LiveSection
+        id="upstream-route"
+        title="路由轨迹"
+        description="路由轨迹已关闭；已存事实保留，重新启用后恢复读取。"
+      >
+        <p className="muted">路由轨迹已关闭。</p>
+      </LiveSection>
+    );
+  }
+  return (
+    <LiveSection
+      id="upstream-route"
+      title="路由轨迹"
+      description="按请求去重；终态在此只统计最终落到该上游的请求，经过此上游包含任一尝试。"
+    >
+      <nav className="live-view-tabs route-scope-tabs" aria-label="上游轨迹口径">
+        <Link
+          to="?section=route&scope=terminal"
+          className="live-view-tab"
+          aria-current={scope === "terminal" ? "page" : undefined}
+        >
+          终态在此
+        </Link>
+        <Link
+          to="?section=route&scope=touched"
+          className="live-view-tab"
+          aria-current={scope === "touched" ? "page" : undefined}
+        >
+          经过此上游
+        </Link>
+      </nav>
+      {traces.isLoading ? (
+        <p className="muted">正在读取路由轨迹…</p>
+      ) : traces.isError ? (
+        <Alert title="无法读取路由轨迹" tone="error">
+          <p>{routeTraceErrorMessage(traces.error)}</p>
+        </Alert>
+      ) : (
+        <RouteTraceList
+          traces={traces.data?.data ?? []}
+          focusUpstreamId={upstreamId}
+          onOpenRequest={(id) => navigate(`/requests?request=${encodeURIComponent(id)}`)}
+        />
+      )}
+    </LiveSection>
+  );
+}
+
 export default function UpstreamDetailPage() {
   const params = useParams<{ upstream_id: string }>();
   const [searchParams] = useSearchParams();
@@ -330,7 +397,9 @@ export default function UpstreamDetailPage() {
           上游状态：{upstream.enabled ? "已启用" : "已停用"}
           {section === "records"
             ? " · 记录只统计实际落到该上游的调用"
-            : " · 对话与模型只覆盖最近 5 分钟工作集，指标只统计实际落到该上游的调用"}
+            : section === "route"
+              ? " · 轨迹按请求去重；经过口径包含未终态落到该上游的尝试"
+              : " · 对话与模型只覆盖最近 5 分钟工作集，指标只统计实际落到该上游的调用"}
         </p>
         <UpstreamDetailChannel
           key={`${upstreamId}|${listLimit}`}
@@ -340,7 +409,9 @@ export default function UpstreamDetailPage() {
           onLimit={setListLimit}
           recordsLimit={recordsLimit}
           onRecordsLimit={setRecordsLimit}
+          hidden={section === "route"}
         />
+        {section === "route" ? <UpstreamRouteSection upstreamId={upstreamId} /> : null}
       </div>
     </>
   );
@@ -359,6 +430,7 @@ function UpstreamDetailChannel({
   onLimit,
   recordsLimit,
   onRecordsLimit,
+  hidden,
 }: {
   upstreamId: string;
   section: UpstreamSection;
@@ -366,6 +438,7 @@ function UpstreamDetailChannel({
   onLimit: (next: 20 | 50 | 100) => void;
   recordsLimit: 20 | 50 | 100;
   onRecordsLimit: (next: 20 | 50 | 100) => void;
+  hidden?: boolean;
 }) {
   const [cursors, setCursors] = useState<Record<UpstreamDetailSection, string | null>>({
     conversations: null,
@@ -389,18 +462,20 @@ function UpstreamDetailChannel({
     },
   ];
   return (
-    <LiveProvider topics={topics}>
-      <UpstreamDetailSections
-        upstreamId={upstreamId}
-        section={section}
-        cursors={cursors}
-        listLimit={limit}
-        onListLimit={onLimit}
-        onLoadOlder={(target, next) => setCursors((current) => ({ ...current, [target]: next }))}
-        recordsLimit={recordsLimit}
-        onRecordsLimit={onRecordsLimit}
-      />
-    </LiveProvider>
+    <div hidden={hidden}>
+      <LiveProvider topics={topics}>
+        <UpstreamDetailSections
+          upstreamId={upstreamId}
+          section={section}
+          cursors={cursors}
+          listLimit={limit}
+          onListLimit={onLimit}
+          onLoadOlder={(target, next) => setCursors((current) => ({ ...current, [target]: next }))}
+          recordsLimit={recordsLimit}
+          onRecordsLimit={onRecordsLimit}
+        />
+      </LiveProvider>
+    </div>
   );
 }
 

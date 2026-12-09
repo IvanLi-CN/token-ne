@@ -90,6 +90,23 @@ describe("live stream engine", () => {
     engine.dispose();
   });
 
+  it("advances the render clock only on the aligned 500ms tick", () => {
+    const transport = driver();
+    let at = 1_000_000;
+    const engine = createLiveEngine({ topics: TOPICS, open: transport.open, now: () => at });
+    engine.start();
+    const started = engine.getState().now;
+    expect(started).toBe(at);
+
+    transport.latest().onFrame(frame("live.summary", summary(1), "live"));
+    expect(engine.getState().now).toBe(started);
+
+    at += 500;
+    vi.advanceTimersByTime(500);
+    expect(engine.getState().now).toBe(started + 500);
+    engine.dispose();
+  });
+
   it("backs off 2s to 30s and stops automatic reconnects after 10 minutes", () => {
     const transport = driver();
     const engine = createLiveEngine({ topics: TOPICS, open: transport.open });

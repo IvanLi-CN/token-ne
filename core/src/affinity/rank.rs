@@ -1,4 +1,4 @@
-use super::model::{Resolution, Selection, Source};
+use super::model::{Binding, Resolution, Selection, Source};
 use crate::config::{AffinityPreferences, UpstreamTier};
 use crate::proxy::routing::Candidate;
 use axum::http::HeaderMap;
@@ -106,6 +106,49 @@ fn has_primary_tier(candidates: &[Candidate<'_>], faulted: &dyn Fn(&str) -> bool
     })
 }
 
+fn fault_failover(
+    candidates: &mut Vec<Candidate<'_>>,
+    resolution: &Resolution,
+    binding: &Binding,
+    downstream_key_id: &str,
+    prompt_cache_key: &str,
+    resolved_model_id: &str,
+    faulted: &dyn Fn(&str) -> bool,
+) -> Selection {
+    order(
+        candidates,
+        resolution,
+        downstream_key_id,
+        prompt_cache_key,
+        resolved_model_id,
+        false,
+        faulted,
+    );
+    selection(
+        resolution,
+        Source::FaultFailover,
+        Some(binding.generation),
+        None,
+        false,
+        false,
+        Some(binding.source.clone()),
+        "affinity_fault_failover",
+    )
+}
+
+fn manual_binding(resolution: &Resolution, binding: &Binding) -> Selection {
+    selection(
+        resolution,
+        Source::Manual,
+        Some(binding.generation),
+        Some(binding.upstream_id.clone()),
+        true,
+        true,
+        Some(binding.source.clone()),
+        "affinity_blocked",
+    )
+}
+
 fn selection(
     resolution: &Resolution,
     source: Source,
@@ -113,12 +156,17 @@ fn selection(
     target_upstream_id: Option<String>,
     hard: bool,
     blocked: bool,
+    binding_source: Option<String>,
+    reason_code: &'static str,
 ) -> Selection {
     Selection {
         epoch: resolution.epoch,
         source,
+        reason_code,
         exact_generation,
         target_upstream_id,
+        binding_source,
+        recent_upstreams: resolution.recent_upstreams.clone(),
         hard,
         blocked,
     }
@@ -171,24 +219,17 @@ pub fn rank_with_preferences(
         // token so a complete success can replace the old binding.
         if !manual && binding_faulted {
             let candidate = candidates.remove(index);
-            order(
+            let selection = fault_failover(
                 candidates,
                 resolution,
+                binding,
                 downstream_key_id,
                 prompt_cache_key,
                 resolved_model_id,
-                false,
                 faulted,
             );
             candidates.push(candidate);
-            return selection(
-                resolution,
-                Source::FaultFailover,
-                Some(binding.generation),
-                None,
-                false,
-                false,
-            );
+            return selection;
         }
         let tier = candidates[index].upstream.tier();
         // Missing observations keep the pre-preference behavior: last_resort
@@ -240,6 +281,11 @@ pub fn rank_with_preferences(
                 None,
                 false,
                 false,
+                Some(binding.source.clone()),
+                match source {
+                    Source::TierPreference => "affinity_tier_preference",
+                    _ => "affinity_last_resort_deferred",
+                },
             );
         }
         let candidate = candidates.remove(index);
@@ -264,6 +310,12 @@ pub fn rank_with_preferences(
             Some(binding.upstream_id.clone()),
             manual,
             false,
+            Some(binding.source.clone()),
+            if manual {
+                "affinity_manual_binding"
+            } else {
+                "affinity_exact_binding"
+            },
         );
     }
     if let Some(binding) = &resolution.exact
@@ -272,35 +324,20 @@ pub fn rank_with_preferences(
         // The automatic exact target is not routable. This is fault failover,
         // not a fallback recovery: rank the remaining candidates fresh and
         // replace the exact bucket only after a complete success.
-        order(
+        return fault_failover(
             candidates,
             resolution,
+            binding,
             downstream_key_id,
             prompt_cache_key,
             resolved_model_id,
-            false,
             faulted,
-        );
-        return selection(
-            resolution,
-            Source::FaultFailover,
-            Some(binding.generation),
-            None,
-            false,
-            false,
         );
     }
     if let Some(binding) = &resolution.exact
         && binding.source == "manual_seed"
     {
-        return selection(
-            resolution,
-            Source::Manual,
-            Some(binding.generation),
-            Some(binding.upstream_id.clone()),
-            true,
-            true,
-        );
+        return manual_binding(resolution, binding);
     }
     if let Some(fallback) = &resolution.fallback {
         if let Some(index) = candidates
@@ -325,6 +362,8 @@ pub fn rank_with_preferences(
                 Some(fallback.upstream_id.clone()),
                 true,
                 false,
+                Some("fallback".to_owned()),
+                "affinity_manual_fallback",
             );
         }
         return selection(
@@ -334,6 +373,8 @@ pub fn rank_with_preferences(
             Some(fallback.upstream_id.clone()),
             true,
             true,
+            Some("fallback".to_owned()),
+            "affinity_blocked",
         );
     }
     order(
@@ -345,7 +386,32 @@ pub fn rank_with_preferences(
         false,
         faulted,
     );
-    selection(resolution, Source::Fresh, None, None, false, false)
+    let reason_code = if candidates.len() > 1
+        && candidates[0].upstream.tier() != UpstreamTier::LastResort
+        && candidates[1].upstream.tier() == UpstreamTier::LastResort
+    {
+        "affinity_last_resort_excluded"
+    } else if candidates
+        .first()
+        .is_some_and(|candidate| resolution.recent_upstreams.contains(&candidate.upstream.id))
+    {
+        "affinity_recent_success"
+    } else if candidates.len() > 1 && candidates[0].upstream.tier() != candidates[1].upstream.tier()
+    {
+        "affinity_tier"
+    } else {
+        "affinity_hash"
+    };
+    selection(
+        resolution,
+        Source::Fresh,
+        None,
+        None,
+        false,
+        false,
+        None,
+        reason_code,
+    )
 }
 
 /// Alias and header fallback order is fixed: explicit body fields win, then the

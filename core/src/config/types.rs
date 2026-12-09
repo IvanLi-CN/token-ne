@@ -68,6 +68,9 @@ pub struct Features {
     pub image_attempt_budget: bool,
     #[serde(default)]
     pub conversation_affinity: bool,
+    /// 路由轨迹能力开关；控制面只在核心声明且功能启用时发布 true。
+    #[serde(default)]
+    pub route_trace: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DownstreamKey {
@@ -133,6 +136,16 @@ pub enum UpstreamTier {
 }
 
 impl UpstreamTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Standard => "standard",
+            Self::LastResort => "last_resort",
+            Self::Blocked => "blocked",
+            Self::Disabled => "disabled",
+        }
+    }
+
     pub fn rank(self) -> u8 {
         match self {
             Self::Primary => 0,
@@ -418,7 +431,17 @@ pub struct Usage {
     pub token: String,
     pub batch_max_events: u64,
     pub queue_max_events: u64,
+    #[serde(default = "default_rejection_budget")]
+    pub rejection_budget_per_minute: u64,
+    #[serde(default = "default_rejection_burst")]
+    pub rejection_burst: u64,
     pub spool: Spool,
+}
+fn default_rejection_budget() -> u64 {
+    60
+}
+fn default_rejection_burst() -> u64 {
+    120
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Spool {

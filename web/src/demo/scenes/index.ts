@@ -323,6 +323,18 @@ const liveActive: PresetDefinition = {
   summary: "持续产生在途与终态事件，所有区域实时更新",
 };
 
+const liveFast: PresetDefinition = {
+  id: "fast",
+  label: "快速到达",
+  summary: "每秒一条在途请求、每 3 秒 2 条终态记录；验证插入阻尼与压入动效",
+};
+
+const liveSlow: PresetDefinition = {
+  id: "slow",
+  label: "慢速到达",
+  summary: "约每 8 秒一条新请求；验证单行插入与 500ms 计时节拍",
+};
+
 const liveEmpty: PresetDefinition = {
   id: "empty",
   label: "无请求",
@@ -367,6 +379,8 @@ const liveEgressDegraded: PresetDefinition = {
 
 export const livePresets: readonly PresetDefinition[] = [
   liveActive,
+  liveFast,
+  liveSlow,
   liveEmpty,
   liveStale,
   liveOffline,
