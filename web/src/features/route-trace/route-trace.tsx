@@ -103,10 +103,17 @@ function scopeLabel(scope?: string | null) {
 }
 
 function matchLabel(match?: string | null) {
-  if (match === "exact") return "精确";
-  if (match === "glob") return "Glob";
+  if (match === "exact") return "精确匹配";
+  if (match === "glob") return "模式匹配";
   if (match === "model_id") return "模型 ID";
   return "未记录";
+}
+
+function ruleScopeLabel(scope?: string | null) {
+  if (scope === "upstream") return "上游规则";
+  if (scope === "global") return "全局规则";
+  if (scope === "model_id") return "模型 ID 回退";
+  return "未记录规则";
 }
 
 function attemptTone(attempt: AttemptFact): "success" | "warning" | "error" | "neutral" {
@@ -256,17 +263,16 @@ function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
         <dd>
           <details className="route-trace-inline-details">
             <summary>
-              <span>{scopeLabel(resolution?.scope)}</span>
+              <span>{ruleScopeLabel(resolution?.scope)}</span>
               <span>{matchLabel(resolution?.match)}</span>
-              <span>第 {resolution?.position ?? "—"} 条</span>
             </summary>
             <div className="route-trace-detail-grid">
               <span>作用域：{scopeLabel(resolution?.scope)}</span>
               {resolution?.scope ? <code>{resolution.scope}</code> : null}
-              <span>顺序：{resolution?.position ?? "—"}</span>
+              <span>规则顺序：{resolution?.position ?? "—"}</span>
               <span>匹配：{matchLabel(resolution?.match)}</span>
               {resolution?.match ? <code>{resolution.match}</code> : null}
-              {resolution?.rule_id ? <span>规则：{resolution.rule_id}</span> : null}
+              {resolution?.rule_id ? <span>规则 ID：{resolution.rule_id}</span> : null}
             </div>
           </details>
         </dd>

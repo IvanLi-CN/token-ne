@@ -117,7 +117,7 @@ describe("RouteTraceList", () => {
     expect(screen.getByText("选择依据")).toBeTruthy();
     expect(screen.getAllByText("affinity_exact_binding").length).toBeGreaterThan(0);
     expect(screen.getByText("作用域：全局")).toBeTruthy();
-    expect(screen.getByText("匹配：Glob")).toBeTruthy();
+    expect(screen.getByText("匹配：模式匹配")).toBeTruthy();
     expect(screen.getByText("来源：精确绑定")).toBeTruthy();
     expect(screen.getByText("绑定方式：自动")).toBeTruthy();
     expect(screen.getByText("目标：主上游")).toBeTruthy();
