@@ -174,9 +174,12 @@ type RouteSnapshot struct {
 type RouteCandidate struct {
 	UpstreamID    string  `json:"upstream_id"`
 	UpstreamModel string  `json:"upstream_model"`
+	Tier          string  `json:"tier,omitempty"`
+	Order         int     `json:"order,omitempty"`
 	State         string  `json:"state"`
 	Selected      bool    `json:"selected"`
 	Reason        *string `json:"reason"`
+	ReasonCode    string  `json:"reason_code,omitempty"`
 }
 
 type RouteExcluded struct {
@@ -346,7 +349,13 @@ func (r Rejection) validate(now time.Time) (string, string) {
 	if r.Reason == "" || len(r.Reason) > 128 || !utf8.ValidString(r.Reason) || strings.ContainsRune(r.Reason, 0) {
 		return "reason", "must be 1-128 characters"
 	}
-	if r.Detail != nil && (len(*r.Detail) > 256 || !utf8.ValidString(*r.Detail)) {
+	if r.RequestedModel != nil && (*r.RequestedModel == "" || len(*r.RequestedModel) > 256 || !utf8.ValidString(*r.RequestedModel) || strings.ContainsRune(*r.RequestedModel, 0)) {
+		return "requested_model", "must be 1-256 valid characters"
+	}
+	if r.Endpoint != nil && (*r.Endpoint == "" || len(*r.Endpoint) > 256 || !utf8.ValidString(*r.Endpoint) || strings.ContainsRune(*r.Endpoint, 0)) {
+		return "endpoint", "must be 1-256 valid characters"
+	}
+	if r.Detail != nil && (len(*r.Detail) > 256 || !utf8.ValidString(*r.Detail) || strings.ContainsRune(*r.Detail, 0)) {
 		return "detail", "must be at most 256 valid characters"
 	}
 	if r.HTTPStatus < 100 || r.HTTPStatus > 599 {
@@ -721,6 +730,12 @@ func (e Event) validateRoute() (string, string) {
 	for i, c := range e.Route.Candidates {
 		if !CanonicalUUID(c.UpstreamID, false) {
 			return fmt.Sprintf("route.candidates[%d].upstream_id", i), "must be a canonical UUID"
+		}
+		if len(c.Tier) > 64 || len(c.ReasonCode) > 64 {
+			return fmt.Sprintf("route.candidates[%d]", i), "tier and reason_code must be at most 64 characters"
+		}
+		if c.Order < 0 || c.Order > 8 {
+			return fmt.Sprintf("route.candidates[%d].order", i), "must be between 1 and 8"
 		}
 	}
 	return "", ""

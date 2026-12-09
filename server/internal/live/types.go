@@ -40,6 +40,10 @@ type Peer interface {
 type Options struct {
 	Queries Queries
 	Peer    Peer
+	// RouteTraceEnabled reports whether recorded route facts may be read. It is
+	// evaluated per routing build so a feature change takes effect without a
+	// control-plane restart; a nil callback keeps the compiled default (enabled).
+	RouteTraceEnabled func(context.Context) (bool, error)
 	// Zone resolves the business timezone that cuts KPI days and day buckets.
 	// Nil or a nil location keeps UTC, the pre-setting behavior.
 	Zone func(context.Context) (name string, loc *time.Location, err error)
@@ -66,6 +70,9 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.Now == nil {
 		o.Now = func() time.Time { return time.Now().UTC() }
+	}
+	if o.RouteTraceEnabled == nil {
+		o.RouteTraceEnabled = func(context.Context) (bool, error) { return true, nil }
 	}
 	if o.Zone == nil {
 		o.Zone = func(context.Context) (string, *time.Location, error) { return "UTC", time.UTC, nil }

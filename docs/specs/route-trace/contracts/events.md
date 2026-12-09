@@ -101,8 +101,8 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - `resolution.scope`: `upstream` | `global` | `model_id`
 - `resolution.match`: `exact` | `glob` | `model_id`
 - `candidate.state`: `available` | `disabled` | `proxy_unavailable` | `protocol_demoted`
-- `resolution.decision.code`: `affinity_exact_binding` | `affinity_manual_binding` | `affinity_manual_fallback` | `affinity_fault_failover` | `affinity_last_resort_deferred` | `affinity_last_resort_excluded` | `affinity_recent_success` | `affinity_tier` | `affinity_hash` | `affinity_blocked` | `stable_order`
-- `candidate.reason_code`: 选中候选为 `resolution.decision.code`；其余候选为 `no_affinity_binding` | `not_recent_success` | `lower_tier` | `hash_order` | `last_resort_deferred` | `stable_order_later`
+- `resolution.decision.code`: `affinity_exact_binding` | `affinity_manual_binding` | `affinity_manual_fallback` | `affinity_fault_failover` | `affinity_last_resort_deferred` | `affinity_last_resort_excluded` | `affinity_tier_preference` | `affinity_recent_success` | `affinity_tier` | `affinity_hash` | `affinity_blocked` | `stable_order`
+- `candidate.reason_code`: 选中候选为 `resolution.decision.code`；其余候选为 `no_affinity_binding` | `not_recent_success` | `lower_tier` | `hash_order` | `last_resort_deferred` | `stable_order_later` | `protocol_demoted`
 - `excluded.reason`: `scope_excluded` | `policy_denied` | `binding_disabled` | `upstream_disabled` | `proxy_unavailable` | `protocol_mismatch`
 - `attempt.error_class`: 与现有 usage event 的 `error_class` 同一封闭词表（`connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`upstream_soft_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`）。
 - `affinity.source`: 与现有 `affinity_source` 同一词表；没有亲和键或功能关闭时为 `null`。
@@ -131,7 +131,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 ```
 
 - 每个 batch 最多 100 条拒绝；超出按 `rejection_budget_per_minute` / `rejection_burst` 丢弃，`sampled=true` 时 `count` 可大于 1。
-- `reason` 使用稳定词表（如 `model_not_found`、`model_not_allowed`、`no_upstream_available`、`no_compatible_upstream`、`invalid_request`、`payload_too_large`、`feature_disabled`）；`detail` 只放安全短文本。
+- `reason` 使用稳定词表：`model_not_found`、`model_not_allowed`、`no_upstream_available`、`no_compatible_upstream`、`invalid_request`、`payload_too_large`、`feature_disabled`、`request_timeout`、`rate_limited`；`detail` 只放安全短文本，最多 256 字符且不得含 NUL。
 - 控制面按 `(core_instance, request_id, occurred_at, reason)` 幂等；旧 core 不发送该数组，控制面不得伪造。
 - 拒绝事实不进入用量、费用、请求 KPI 或上游归属。
 

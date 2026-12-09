@@ -174,14 +174,22 @@ impl Observation {
             .map(|e| e.as_str().to_owned());
         self.live_update(move |record| record.error_class = error_class);
         if let Some(last) = self.facts.attempt_log.last_mut() {
-            last.error_class = self
-                .facts
-                .error_class
-                .as_ref()
-                .map(|e| e.as_str().to_owned());
-            last.error_code = self.facts.error_code.clone();
-            if last.http_status.is_none() {
-                last.http_status = self.facts.status;
+            // retry_schedule settles a failed attempt before the next send. A
+            // later terminal failure (for example the deadline expiring while
+            // waiting) describes the request, not that settled attempt, so it
+            // must not replace its real error. An attempt with no error yet
+            // (including a successful terminal response) still accepts the
+            // terminal classification.
+            if last.duration_ms.is_none() || last.error_class.is_none() {
+                last.error_class = self
+                    .facts
+                    .error_class
+                    .as_ref()
+                    .map(|e| e.as_str().to_owned());
+                last.error_code = self.facts.error_code.clone();
+                if last.http_status.is_none() {
+                    last.http_status = self.facts.status;
+                }
             }
         }
         self.facts.error_message = Some(

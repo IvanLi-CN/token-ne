@@ -183,6 +183,9 @@ export function RejectionsSection({ window }: { window: "15m" | "1h" | "6h" | "2
               <th>原因</th>
               <th>状态</th>
               <th>次数</th>
+              <th>端点</th>
+              <th>下游 Key</th>
+              <th>采样</th>
               <th>实例</th>
             </tr>
           </thead>
@@ -202,6 +205,9 @@ export function RejectionsSection({ window }: { window: "15m" | "1h" | "6h" | "2
                 </td>
                 <td>{row.http_status}</td>
                 <td>{displayNumber(row.count)}</td>
+                <td>{row.endpoint ?? "—"}</td>
+                <td className="muted text-xs">{row.downstream_key_id?.slice(0, 8) ?? "—"}</td>
+                <td>{row.sampled ? "是" : "否"}</td>
                 <td className="muted text-xs">{row.core_instance}</td>
               </tr>
             ))}
@@ -216,14 +222,18 @@ const candidateTone = {
   available: "success",
   disabled: "neutral",
   proxy_unavailable: "warning",
+  protocol_demoted: "warning",
 } as const;
 const candidateLabel = {
   available: "可用",
   disabled: "禁用",
   proxy_unavailable: "代理不可用",
+  protocol_demoted: "协议降级",
 } as const;
 
 function CandidateList({ decision }: { decision: RoutingDecision }) {
+  if (decision.trace_source === "closed") return <span className="muted">已关闭</span>;
+  if (decision.trace_source === "missing") return <span className="muted">未记录</span>;
   if (!decision.candidates || decision.candidates.length === 0)
     return <span className="muted">—</span>;
   return (
@@ -337,7 +347,11 @@ export function RoutingSection({
     },
     { key: "candidates", header: "候选", cell: (row) => <CandidateList decision={row} /> },
     { key: "attempt", header: "尝试", cell: (row) => displayNumber(row.attempt) },
-    { key: "retry", header: "重试原因", cell: (row) => row.retry_reason ?? "—" },
+    {
+      key: "retry",
+      header: "重试原因",
+      cell: (row) => row.first_retry_error ?? row.retry_reason ?? "—",
+    },
     {
       key: "rewrite",
       header: "状态改写",
@@ -472,7 +486,7 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
             </div>
             <div>
               <dt>重试原因</dt>
-              <dd>{decision.retry_reason ?? "—"}</dd>
+              <dd>{decision.first_retry_error ?? decision.retry_reason ?? "—"}</dd>
             </div>
             <div>
               <dt>状态码改写</dt>

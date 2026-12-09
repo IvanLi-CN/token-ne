@@ -66,7 +66,7 @@ create table route_rejections (
   - 唯一索引 `(terminal_event_id, attempt_index)`，服务请求/会话读取。
   - `(upstream_id, request_occurred_at DESC, terminal_event_id)`，服务“经过此上游”的列表与计数。
   - `occurred_at` BRIN，服务保留期扫描。
-- `request_routes`：主键 `terminal_event_id`；`occurred_at` BRIN。
+- `request_routes`：主键 `terminal_event_id`；`request_id` B-tree（服务实时路由按请求读取快照）；`occurred_at` BRIN。
 - `route_rejections`：`(occurred_at DESC)` 与 `(reason, occurred_at DESC)`。
 - 不为 `route_trace`/`candidates`/`excluded` 建 GIN；上游列表与计数不得扫描 JSONB。
 
@@ -79,5 +79,5 @@ create table route_rejections (
 ## 幂等与分区
 
 - 摄入按 `terminal_event_id`（轨迹）与 `(terminal_event_id, attempt_index)`（尝试）幂等；重复批次不产生重复行。
-- 超过 50 万请求/天或新表 50 GB 时，改为按月分区并 drop 旧分区；分区键为 `occurred_at`，主键/唯一键需包含分区键。
+- 当前迁移未分区。超过 50 万请求/天或新表 50 GB 时，才以独立迁移改为按月分区并 drop 旧分区；分区键为 `occurred_at`，主键/唯一键需包含分区键。
 - 低于阈值时允许有界删除；需要监控表/索引大小、死元组、autovacuum 延迟与 WAL 生成量。

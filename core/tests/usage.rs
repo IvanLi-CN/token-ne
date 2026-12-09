@@ -162,6 +162,30 @@ fn assemble_marks_only_the_last_attempt_terminal() {
 }
 
 #[test]
+fn assemble_clears_retry_on_the_terminal_attempt() {
+    let mut f = facts();
+    f.attempts = 1;
+    f.attempt_log = vec![AttemptFact {
+        attempt_index: 1,
+        upstream_id: "up-1".into(),
+        upstream_model: "m".into(),
+        egress_mode: "direct".into(),
+        egress_proxy_id: None,
+        started_at: "2026-01-01T00:00:00Z".into(),
+        ttfb_ms: None,
+        duration_ms: Some(20),
+        http_status: Some(503),
+        error_class: Some("upstream_http_error".into()),
+        error_code: Some("unavailable".into()),
+        retry: true,
+        terminal: false,
+    }];
+    let event = assemble(&f, "instance");
+    assert!(event.attempts[0].terminal);
+    assert!(!event.attempts[0].retry);
+}
+
+#[test]
 fn assemble_preserves_route_snapshot() {
     let mut f = facts();
     f.route_trace = Some(RouteSnapshot {

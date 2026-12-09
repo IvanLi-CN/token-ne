@@ -139,15 +139,21 @@ impl CoreState {
         self.spool.lock().map(|s| s.is_some()).unwrap_or(false)
     }
     pub fn record_rejection(&self, rejection: crate::proxy::usage::Rejection) {
-        let (budget, burst) = self
-            .snapshot()
-            .map(|snapshot| {
-                (
-                    snapshot.config.usage.rejection_budget_per_minute.max(1),
-                    snapshot.config.usage.rejection_burst.max(1),
-                )
-            })
-            .unwrap_or((60, 120));
+        let snapshot = self.snapshot();
+        if snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.config.features.route_trace)
+        {
+            return;
+        }
+        let budget = snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.config.usage.rejection_budget_per_minute.max(1))
+            .unwrap_or(60);
+        let burst = snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.config.usage.rejection_burst.max(1))
+            .unwrap_or(120);
         if let Ok(mut bucket) = self.rejection_bucket.lock() {
             let now = Instant::now();
             let elapsed = now.duration_since(bucket.0).as_secs_f64();

@@ -307,7 +307,8 @@ func TestDecodeAttemptsAndRouteTrace(t *testing.T) {
 			"requested_model": "m", "resolved_model": "m",
 			"candidates": []any{map[string]any{
 				"upstream_id":    "0193f0c2-7b1a-7c3e-9f00-000000000004",
-				"upstream_model": "m", "state": "available", "selected": true,
+				"upstream_model": "m", "tier": "primary", "order": 1,
+				"state": "available", "selected": true, "reason_code": "affinity_exact_binding",
 			}},
 			"excluded": []any{},
 		}
@@ -317,8 +318,13 @@ func TestDecodeAttemptsAndRouteTrace(t *testing.T) {
 		body, _ := json.Marshal(envelope)
 		return Decode(body, "0193f0c2-7b1a-7c3e-9f00-000000000006", "0193f0c2-7b1a-7c3e-9f00-000000000007", "", now)
 	}
-	if _, p := decode(nil); p != nil {
+	batch, p := decode(nil)
+	if p != nil {
 		t.Fatalf("valid attempts: %#v", p)
+	}
+	candidate := batch.Events[0].Route.Candidates[0]
+	if candidate.Tier != "primary" || candidate.Order != 1 || candidate.ReasonCode != "affinity_exact_binding" {
+		t.Fatalf("route candidate fields: %#v", candidate)
 	}
 	if _, p := decode(func(e map[string]any) {
 		e["attempts"].([]any)[0].(map[string]any)["terminal"] = false
@@ -358,5 +364,15 @@ func TestDecodeRejectionOnlyBatch(t *testing.T) {
 		payload["rejections"].([]any)[0].(map[string]any)["http_status"] = 99
 	}); p == nil || p.Path != "rejections[0].http_status" {
 		t.Fatalf("rejection status path: %#v", p)
+	}
+	if _, p := decode(func(payload map[string]any) {
+		payload["rejections"].([]any)[0].(map[string]any)["requested_model"] = "bad\x00model"
+	}); p == nil || p.Path != "rejections[0].requested_model" {
+		t.Fatalf("rejection NUL path: %#v", p)
+	}
+	if _, p := decode(func(payload map[string]any) {
+		payload["rejections"].([]any)[0].(map[string]any)["endpoint"] = strings.Repeat("x", 257)
+	}); p == nil || p.Path != "rejections[0].endpoint" {
+		t.Fatalf("rejection endpoint length path: %#v", p)
 	}
 }

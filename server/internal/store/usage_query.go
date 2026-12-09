@@ -194,6 +194,7 @@ type RequestDetail struct {
 	// Attempts is the ordered per-attempt routing facts; empty for old cores.
 	Attempts             []AttemptFact `json:"attempts,omitempty"`
 	RouteTrace           *RequestRoute `json:"route_trace,omitempty"`
+	TraceSource          string        `json:"trace_source,omitempty"`
 	ErrorMessage         *string       `json:"error_message"`
 	UpstreamErrorCode    *string       `json:"upstream_error_code"`
 	UpstreamErrorType    *string       `json:"upstream_error_type"`
@@ -266,6 +267,7 @@ type AttemptFact struct {
 type RequestRoute struct {
 	RequestedModel string          `json:"requested_model"`
 	ResolvedModel  string          `json:"resolved_model"`
+	Resolution     json.RawMessage `json:"resolution,omitempty"`
 	Candidates     json.RawMessage `json:"candidates"`
 	Excluded       json.RawMessage `json:"excluded"`
 	Affinity       json.RawMessage `json:"affinity"`
@@ -644,7 +646,11 @@ where a.terminal_event_id=$1 order by a.attempt_index`, v.EventID)
 		return v, err
 	}
 	var route RequestRoute
-	if err := s.Pool.QueryRow(ctx, `select resolution->>'requested_model',resolution->>'resolved_model',candidates,excluded,affinity,truncated from request_routes where terminal_event_id=$1`, v.EventID).Scan(&route.RequestedModel, &route.ResolvedModel, &route.Candidates, &route.Excluded, &route.Affinity, &route.Truncated); err == nil {
+	if err := s.Pool.QueryRow(ctx, `select coalesce(nullif(r.resolution->>'requested_model',''),e.requested_model,''),
+ coalesce(nullif(r.resolution->>'resolved_model',''),e.resolved_model,''),
+ r.resolution,r.candidates,r.excluded,r.affinity,r.truncated
+ from request_routes r join usage_events e on e.event_id=r.terminal_event_id
+ where r.terminal_event_id=$1`, v.EventID).Scan(&route.RequestedModel, &route.ResolvedModel, &route.Resolution, &route.Candidates, &route.Excluded, &route.Affinity, &route.Truncated); err == nil {
 		v.RouteTrace = &route
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return v, err
@@ -686,8 +692,9 @@ func breakdownParts(base cost.Prices, rawTiers []byte, row RequestDetail) *CostP
 	}
 }
 
-// PruneUsage and PruneAudit delete one bounded batch. Scheduling belongs to
-// callers; the API does not execute either hook on startup or in the background.
+// PruneUsage, PruneAudit and PruneRouteRejections delete one bounded batch.
+// Scheduling belongs to callers; the API does not execute these hooks on startup
+// or in the background.
 // Pruning only touches gateway rows: imported history is a permanent record of
 // facts the gateway never saw, so the gateway retention window must not
 // silently delete it.
@@ -700,6 +707,13 @@ func (s *Store) PruneUsage(ctx context.Context, now time.Time, limit int) (int64
 func (s *Store) PruneAudit(ctx context.Context, now time.Time, limit int) (int64, error) {
 	return s.prune(ctx, now.Add(-90*24*time.Hour), limit, `delete from audit_events where id in (
  select id from audit_events where created_at < $1 order by created_at,id limit $2 for update skip locked)`)
+}
+
+// PruneRouteRejections keeps the seven-day rejection window. Rejection rows do
+// not cascade from usage_events, so they need their own bounded delete.
+func (s *Store) PruneRouteRejections(ctx context.Context, now time.Time, limit int) (int64, error) {
+	return s.prune(ctx, now.Add(-7*24*time.Hour), limit, `delete from route_rejections where id in (
+ select id from route_rejections where occurred_at < $1 order by occurred_at,id limit $2 for update skip locked)`)
 }
 
 func (s *Store) prune(ctx context.Context, cutoff time.Time, limit int, sql string) (int64, error) {

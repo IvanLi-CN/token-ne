@@ -142,8 +142,17 @@ describe("RouteTraceList", () => {
     expect(screen.getAllByText("目标：主上游").length).toBeGreaterThan(0);
     expect(screen.getAllByText("绑定方式：自动").length).toBeGreaterThan(0);
     expect(screen.getByText("无亲和绑定")).toBeTruthy();
-    expect(screen.getByText("重试原因")).toBeTruthy();
+    expect(screen.getByText(/重试原因/)).toBeTruthy();
     expect(screen.getByText("upstream_status_retryable")).toBeTruthy();
-    expect(screen.getByText("切换到候选 #2")).toBeTruthy();
+    expect(screen.getByText(/切换到候选 #2/)).toBeTruthy();
+  });
+
+  it("keeps compact terminal content inside the terminal attempt", () => {
+    render(<RouteTraceList traces={[trace]} compact terminalContent={<p>失败链</p>} />);
+    const attempts = screen
+      .getAllByRole("listitem")
+      .filter((item) => item.classList.contains("route-trace-attempt"));
+    expect(within(attempts[0]).queryByText("失败链")).toBeNull();
+    expect(within(attempts[1]).getByText("失败链")).toBeTruthy();
   });
 });

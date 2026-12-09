@@ -41,6 +41,9 @@ function routeAttempts(state: DemoState, record: DemoRecord): AttemptFact[] {
 function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): RouteTraceRequest {
   const attempts = routeAttempts(state, record);
   const modelName = record.upstream_model ?? record.resolved_model ?? "unknown";
+  const bindingModel = record.resolved_model ?? record.requested_model ?? "";
+  const hasBinding = (upstream: DemoState["upstreams"][number]) =>
+    upstream.models.some((model) => model.model_id === bindingModel && model.enabled);
   const ordered = new Map<string, { upstreamId: string; upstreamModel: string; tier: string }>();
   for (const attempt of attempts) {
     const key = `${attempt.upstream_id}\u0000${attempt.upstream_model ?? ""}`;
@@ -54,7 +57,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
       });
     }
   }
-  for (const upstream of state.upstreams.filter((item) => item.enabled)) {
+  for (const upstream of state.upstreams.filter((item) => item.enabled && hasBinding(item))) {
     const key = `${upstream.id}\u0000${modelName}`;
     if (!ordered.has(key)) {
       ordered.set(key, {
@@ -75,7 +78,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
     reason_code: index === 0 ? "affinity_exact_binding" : "no_affinity_binding",
   }));
   const excluded = state.upstreams
-    .filter((upstream) => !upstream.enabled)
+    .filter((upstream) => !upstream.enabled && hasBinding(upstream))
     .map((upstream) => ({
       upstream_id: upstream.id,
       upstream_model: modelName,

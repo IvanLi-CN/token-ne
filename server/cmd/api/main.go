@@ -209,7 +209,24 @@ func main() {
 	}()
 	// The live hub owns all realtime state in memory: the core active snapshot,
 	// topic replay rings and SSE connections. Nothing is persisted here.
-	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer, Zone: func(ctx context.Context) (string, *time.Location, error) {
+	liveHub := live.NewHub(live.Options{Queries: repo, Peer: peer, RouteTraceEnabled: func(ctx context.Context) (bool, error) {
+		states, err := repo.FeatureStates(ctx)
+		if err != nil {
+			return false, err
+		}
+		definition, ok := features.Lookup(features.RouteTrace)
+		if !ok {
+			return false, nil
+		}
+		raw := states[features.RouteTrace].Value
+		if len(raw) == 0 {
+			raw, err = features.DefaultRaw(definition)
+			if err != nil {
+				return false, err
+			}
+		}
+		return features.DecodeBool(definition, raw)
+	}, Zone: func(ctx context.Context) (string, *time.Location, error) {
 		projection, err := businesstime.Resolve(ctx, repo, cfg.Timezone, cfg.TimezoneSet)
 		if err != nil {
 			return "", nil, err

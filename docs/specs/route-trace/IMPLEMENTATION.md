@@ -12,16 +12,16 @@
 
 - Requirement coverage: 已实现逐尝试事实（core 采集、事件摄入、`request_attempts`、请求详情 `attempts`）、决策快照（`route_trace`、`request_routes`、实时 routing 摘要）、请求/会话/上游轨迹读面与功能开关；以下为落点。
   - `REQ-TRACE-001`、`REQ-TRACE-002`、`REQ-TRACE-003`、`REQ-TRACE-004`：`core/src/proxy/{routing,retry,usage}.rs`、`core/src/server.rs`、`core/src/config`、`core/src/live.rs`；`resolution`（规则/作用域/position/match）、`affinity`（source/epoch/generation/target/binding_source/recent_upstreams/hard/blocked）与候选 `tier`/`order` 随快照记录，并在轨迹卡片展示实际排序依据（绑定目标、最近成功、档位、确定性哈希）；测试在 `core/tests/{routing,forwarding,usage}.rs`。
-  - `REQ-TRACE-005`、`REQ-TRACE-006`、`REQ-TRACE-008`、`REQ-TRACE-012`：`web/src/features/live/route-trace.tsx`、`web/src/features/requests/detail-drawer.tsx`、`web/src/features/live/{conversation-detail,upstream-detail,panels-signals}.tsx`、`web/src/demo/mock/live.ts`；测试计划在对应 `*.test.tsx` 与 `web/e2e/`。
+  - `REQ-TRACE-005`、`REQ-TRACE-006`、`REQ-TRACE-008`、`REQ-TRACE-012`：`web/src/features/route-trace/route-trace.tsx`、`web/src/features/requests/detail-drawer.tsx`、`web/src/features/live/{conversation-detail,upstream-detail,panels-signals}.tsx`、`web/src/demo/mock/transport-routes-route-trace.ts`；测试计划在对应 `*.test.tsx` 与 `web/e2e/`。
   - `REQ-TRACE-007`：`server/internal/store/{usage_query,live}.go`、`server/internal/live/{payloads_insights,payloads_upstream_detail,topics}.go`、`server/internal/httpapi/usage_routes.go`、`web/src/features/live/upstream-detail.tsx`。
   - `REQ-TRACE-009`：`server/internal/features/features.go`、`server/internal/cores/snapshot.go`、`web/src/features/features/*`、`web/src/pages/live/*`。
   - `REQ-TRACE-010`、`REQ-TRACE-011`：新增迁移（下一个可用编号）、`server/internal/store/usage_ingest.go`、`server/internal/retention`、`docs/protocol.md`、`docs/schemas/usage-batch.schema.json`、`docs/fixtures/usage-batch.v1.json`、`openapi.yaml`、`docs/api.md`。
-- Verification commands: `cd core && cargo test`；`cd server && go test ./... && go vet ./...`；`cd web && bun run typecheck && bun run lint && bun run test && bun run build`；`cd web && bun run test:e2e`；`bun --no-install /Users/ivan/.agents/skills/bin/spec_contract_check.ts --path docs/specs/route-trace/SPEC.md`。
+- Verification commands: `cd core && cargo test`；`cd server && go test ./... && go vet ./...`；`cd web && bun run typecheck && bun run lint && bun run test && bun run build`；`cd web && bun run test:e2e`；`bun --no-install <skills>/bin/spec_contract_check.ts --path docs/specs/route-trace/SPEC.md`。
 - Rollout facts: 推荐先部署迁移与 API，再部署声明 `route_trace` 能力的 core；旧 core 不发送新字段，控制面按空事实处理。功能默认启用，可在系统 → 功能关闭。
 
 ## Coverage / rollout summary
 
-- 全部 REQ 尚未实现；契约已固定线协议、API、存储与保留期边界。
+- 本主题的主链路 REQ 已实现；全量验证与真实 PostgreSQL 容量验证仍在 Remaining Gaps 中跟踪。
 - 终态记账不变；尝试、轨迹与拒绝事实只进入路由可观测面。
 
 ## Remaining Gaps

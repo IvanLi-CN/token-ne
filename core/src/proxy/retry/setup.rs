@@ -39,22 +39,35 @@ fn build_route_trace(
     rule: routing::RuleMatch<'_>,
     affinity: Option<&crate::affinity::Selection>,
 ) -> crate::proxy::usage::RouteSnapshot {
+    let endpoint = routing::Endpoint::of(path);
+    let downstream_protocol = endpoint.protocol();
     let mut candidates: Vec<_> = candidates
         .iter()
         .enumerate()
-        .map(|(index, candidate)| crate::proxy::usage::RouteCandidate {
-            upstream_id: candidate.upstream.id.clone(),
-            upstream_model: candidate.capability.upstream_model_id.clone(),
-            tier: candidate.upstream.tier().as_str().to_owned(),
-            order: (index + 1) as u32,
-            state: "available".to_owned(),
-            selected: index == 0,
-            reason: None,
-            reason_code: String::new(),
+        .map(|(index, candidate)| {
+            let protocol_demoted = downstream_protocol.is_some_and(|downstream| {
+                candidate
+                    .upstream
+                    .wire_protocol
+                    .is_some_and(|protocol| protocol != downstream)
+            });
+            crate::proxy::usage::RouteCandidate {
+                upstream_id: candidate.upstream.id.clone(),
+                upstream_model: candidate.capability.upstream_model_id.clone(),
+                tier: candidate.upstream.tier().as_str().to_owned(),
+                order: (index + 1) as u32,
+                state: if protocol_demoted {
+                    "protocol_demoted".to_owned()
+                } else {
+                    "available".to_owned()
+                },
+                selected: index == 0,
+                reason: None,
+                reason_code: String::new(),
+            }
         })
         .collect();
-    let mut excluded =
-        routing::exclusions(config, &model.model_id, scope, routing::Endpoint::of(path));
+    let mut excluded = routing::exclusions(config, &model.model_id, scope, endpoint);
     let truncated = candidates.len() > 8 || excluded.len() > 8;
     candidates.truncate(8);
     excluded.truncate(8);
@@ -66,6 +79,8 @@ fn build_route_trace(
     for (index, candidate) in candidates.iter_mut().enumerate() {
         candidate.reason_code = if index == 0 {
             selected_reason.to_owned()
+        } else if candidate.state == "protocol_demoted" {
+            "protocol_demoted".to_owned()
         } else if let Some(selection) = affinity {
             if candidate.tier == "last_resort" && first_tier != "last_resort" {
                 "last_resort_deferred".to_owned()

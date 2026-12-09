@@ -290,7 +290,7 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
       title="路由轨迹"
       description="按请求去重；终态在此只统计最终落到该上游的请求，经过此上游包含任一尝试。"
     >
-      <div className="live-view-tabs route-scope-tabs" role="tablist" aria-label="上游轨迹口径">
+      <nav className="live-view-tabs route-scope-tabs" aria-label="上游轨迹口径">
         <Link
           to="?section=route&scope=terminal"
           className="live-view-tab"
@@ -305,7 +305,7 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
         >
           经过此上游
         </Link>
-      </div>
+      </nav>
       {traces.isLoading ? (
         <p className="muted">正在读取路由轨迹…</p>
       ) : traces.isError ? (
@@ -387,19 +387,17 @@ export default function UpstreamDetailPage() {
               ? " · 轨迹按请求去重；经过口径包含未终态落到该上游的尝试"
               : " · 对话与模型只覆盖最近 5 分钟工作集，指标只统计实际落到该上游的调用"}
         </p>
-        {section === "route" ? (
-          <UpstreamRouteSection upstreamId={upstreamId} />
-        ) : (
-          <UpstreamDetailChannel
-            key={`${upstreamId}|${listLimit}`}
-            upstreamId={upstreamId}
-            section={section}
-            limit={listLimit}
-            onLimit={setListLimit}
-            recordsLimit={recordsLimit}
-            onRecordsLimit={setRecordsLimit}
-          />
-        )}
+        <UpstreamDetailChannel
+          key={`${upstreamId}|${listLimit}`}
+          upstreamId={upstreamId}
+          section={section}
+          limit={listLimit}
+          onLimit={setListLimit}
+          recordsLimit={recordsLimit}
+          onRecordsLimit={setRecordsLimit}
+          hidden={section === "route"}
+        />
+        {section === "route" ? <UpstreamRouteSection upstreamId={upstreamId} /> : null}
       </div>
     </>
   );
@@ -418,6 +416,7 @@ function UpstreamDetailChannel({
   onLimit,
   recordsLimit,
   onRecordsLimit,
+  hidden,
 }: {
   upstreamId: string;
   section: UpstreamSection;
@@ -425,6 +424,7 @@ function UpstreamDetailChannel({
   onLimit: (next: 20 | 50 | 100) => void;
   recordsLimit: 20 | 50 | 100;
   onRecordsLimit: (next: 20 | 50 | 100) => void;
+  hidden?: boolean;
 }) {
   const [cursors, setCursors] = useState<Record<UpstreamDetailSection, string | null>>({
     conversations: null,
@@ -448,18 +448,20 @@ function UpstreamDetailChannel({
     },
   ];
   return (
-    <LiveProvider topics={topics}>
-      <UpstreamDetailSections
-        upstreamId={upstreamId}
-        section={section}
-        cursors={cursors}
-        listLimit={limit}
-        onListLimit={onLimit}
-        onLoadOlder={(target, next) => setCursors((current) => ({ ...current, [target]: next }))}
-        recordsLimit={recordsLimit}
-        onRecordsLimit={onRecordsLimit}
-      />
-    </LiveProvider>
+    <div hidden={hidden}>
+      <LiveProvider topics={topics}>
+        <UpstreamDetailSections
+          upstreamId={upstreamId}
+          section={section}
+          cursors={cursors}
+          listLimit={limit}
+          onListLimit={onLimit}
+          onLoadOlder={(target, next) => setCursors((current) => ({ ...current, [target]: next }))}
+          recordsLimit={recordsLimit}
+          onRecordsLimit={onRecordsLimit}
+        />
+      </LiveProvider>
+    </div>
   );
 }
 

@@ -13,6 +13,7 @@ const decisionReasonLabels: Record<string, string> = {
   affinity_last_resort_excluded: "最后兜底被延后",
   affinity_recent_success: "最近成功优先",
   affinity_tier: "档位优先",
+  affinity_tier_preference: "档位偏好",
   affinity_hash: "会话哈希排序",
   affinity_blocked: "亲和目标阻断",
   stable_order: "稳定顺序",
@@ -26,6 +27,7 @@ const candidateReasonLabels: Record<string, string> = {
   hash_order: "哈希排序靠后",
   last_resort_deferred: "最后兜底延后",
   stable_order_later: "稳定顺序靠后",
+  protocol_demoted: "协议降级",
 };
 
 const affinitySourceLabels: Record<string, string> = {
@@ -89,16 +91,16 @@ function labelOf(labels: Record<string, string>, value?: string | null) {
   return labels[value] ?? value;
 }
 
-function nextLabel(code: string) {
-  if (code === "same_candidate") return "同一候选重试";
-  const match = /^candidate_order=(\d+)$/.exec(code);
-  return match ? `切换到候选 #${match[1]}` : code;
+function bindingSourceText(value?: string | null, hasDecision = false) {
+  if (!hasDecision) return "未记录";
+  return value ? labelOf(bindingSourceLabels, value) : "无绑定";
 }
 
-function nextActionLabel(code: string) {
-  if (code === "same_candidate") return "同一候选";
+function nextLabel(code: string) {
+  if (code === "same_candidate") return "同一候选重试";
+  if (code === "candidate_order=unknown") return "切换到其他候选";
   const match = /^candidate_order=(\d+)$/.exec(code);
-  return match ? `候选 #${match[1]}` : code;
+  return match ? `切换到候选 #${match[1]}` : code;
 }
 
 function scopeLabel(scope?: string | null) {
@@ -151,7 +153,8 @@ export function traceFromDetail(row: RequestDetail): RouteTraceRequest {
     outcome: row.outcome,
     upstream_id: row.upstream_id,
     upstream_name: row.upstream_name,
-    trace_source: "recorded",
+    trace_source:
+      row.trace_source ?? (row.attempts?.length || row.route_trace ? "recorded" : "missing"),
     attempts: row.attempts ?? [],
     route_trace: row.route_trace ?? null,
   };
@@ -186,17 +189,29 @@ function retryReasonCode(attempt: AttemptFact) {
   return "retryable_failure";
 }
 
-function RetryFacts({ attempt, nextCode }: { attempt: AttemptFact; nextCode: string }) {
+function RetryFacts({
+  attempt,
+  nextCode,
+  showReason = true,
+  showNext = true,
+}: {
+  attempt: AttemptFact;
+  nextCode: string;
+  showReason?: boolean;
+  showNext?: boolean;
+}) {
   const code = retryReasonCode(attempt);
   return (
     <dl className="route-trace-retry">
-      <div>
-        <dt>重试原因</dt>
-        <dd>
-          <span>{labelOf(retryReasonLabels, code)}</span>
-          <code>{code}</code>
-        </dd>
-      </div>
+      {showReason ? (
+        <div>
+          <dt>重试原因</dt>
+          <dd>
+            <span>{labelOf(retryReasonLabels, code)}</span>
+            <code>{code}</code>
+          </dd>
+        </div>
+      ) : null}
       <div>
         <dt>上游状态</dt>
         <dd>
@@ -216,12 +231,14 @@ function RetryFacts({ attempt, nextCode }: { attempt: AttemptFact; nextCode: str
           )}
         </dd>
       </div>
-      <div>
-        <dt>下一步</dt>
-        <dd>
-          <span>{nextLabel(nextCode)}</span>
-        </dd>
-      </div>
+      {showNext ? (
+        <div>
+          <dt>下一步</dt>
+          <dd>
+            <span>{nextLabel(nextCode)}</span>
+          </dd>
+        </div>
+      ) : null}
     </dl>
   );
 }
@@ -299,7 +316,9 @@ function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
               </summary>
               <div className="route-trace-detail-grid">
                 {affinity.source ? <code>source={affinity.source}</code> : null}
-                <span>绑定方式：{labelOf(bindingSourceLabels, affinity.binding_source)}</span>
+                <span>
+                  绑定方式：{bindingSourceText(affinity.binding_source, Boolean(decision))}
+                </span>
                 {affinity.binding_source ? <code>{affinity.binding_source}</code> : null}
                 {affinity.target_upstream_id ? <code>{affinity.target_upstream_id}</code> : null}
                 <span>代际：{affinity.generation ?? "—"}</span>
@@ -374,6 +393,11 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
           <span>{labelOf(excludedReasonLabels, excluded.reason)}</span>
         </span>
       ))}
+      {snapshot.truncated ? (
+        <span className="route-trace-candidate" data-excluded="true">
+          候选或排除项已截断
+        </span>
+      ) : null}
     </section>
   );
 }
@@ -424,10 +448,17 @@ function TraceAttempts({
                   </span>
                 </div>
               )}
+              {compact && attempt.retry && next ? (
+                <div className="route-trace-attempt-meta muted text-xs">
+                  <span>重试原因 {labelOf(retryReasonLabels, retryReasonCode(attempt))}</span>
+                  <code>{retryReasonCode(attempt)}</code>
+                  <span>下一步 {nextLabel(nextCode)}</span>
+                </div>
+              ) : null}
               {!compact && attempt.retry && next ? (
                 <RetryFacts attempt={attempt} nextCode={nextCode} />
               ) : null}
-              {!compact && attempt.terminal && terminalContent ? (
+              {attempt.terminal && terminalContent ? (
                 <div className="route-trace-terminal">{terminalContent}</div>
               ) : null}
             </div>
@@ -451,7 +482,7 @@ function CompactDecision({ trace }: { trace: RouteTraceRequest }) {
       </span>
       <span>
         绑定方式：
-        {decision ? labelOf(bindingSourceLabels, decision.binding_source) : "未记录"}
+        {bindingSourceText(decision?.binding_source, Boolean(decision))}
       </span>
     </span>
   );
@@ -486,34 +517,11 @@ function CompactDetails({ trace }: { trace: RouteTraceRequest }) {
           ) : null}
         </div>
         <CompactCandidates trace={trace} />
-        {trace.attempts.map((attempt, index) => {
-          const next = trace.attempts[index + 1];
-          if (!attempt.retry || !next) return null;
-          const nextCode =
-            next.upstream_id === attempt.upstream_id
-              ? "same_candidate"
-              : `candidate_order=${candidateOrder(trace, next) ?? "unknown"}`;
-          return <CompactRetry key={attempt.attempt_index} attempt={attempt} nextCode={nextCode} />;
-        })}
         <details className="route-trace-technical">
           <summary>技术详情</summary>
           <TraceDecision trace={trace} />
         </details>
       </div>
-    </details>
-  );
-}
-
-function CompactRetry({ attempt, nextCode }: { attempt: AttemptFact; nextCode: string }) {
-  return (
-    <details className="route-trace-compact-retry">
-      <summary>
-        <span>尝试 #{attempt.attempt_index}</span>
-        <span>重试原因：{labelOf(retryReasonLabels, retryReasonCode(attempt))}</span>
-        <span>上游状态：{attempt.http_status ?? "未收到响应"}</span>
-        <span>下一步：{nextActionLabel(nextCode)}</span>
-      </summary>
-      <RetryFacts attempt={attempt} nextCode={nextCode} />
     </details>
   );
 }
@@ -540,6 +548,7 @@ function CompactCandidates({ trace }: { trace: RouteTraceRequest }) {
           <span>{labelOf(excludedReasonLabels, excluded.reason)}</span>
         </span>
       ))}
+      {snapshot.truncated ? <span>已截断</span> : null}
     </p>
   );
 }
@@ -615,6 +624,9 @@ export function RouteTraceList({
               {trace.trace_source === "missing" ? (
                 <StatusBadge tone="neutral">未记录</StatusBadge>
               ) : null}
+              {trace.trace_source === "closed" ? (
+                <StatusBadge tone="neutral">已关闭</StatusBadge>
+              ) : null}
               {onOpenRequest ? (
                 <Button variant="secondary" onClick={() => onOpenRequest(trace.request_id)}>
                   查看请求
@@ -623,14 +635,7 @@ export function RouteTraceList({
             </header>
             {compact ? <CompactDetails trace={trace} /> : <TraceDecision trace={trace} />}
             {compact ? null : <TraceCandidates trace={trace} />}
-            <TraceAttempts
-              trace={trace}
-              compact={compact}
-              terminalContent={compact ? undefined : terminalContent}
-            />
-            {compact && terminalContent ? (
-              <div className="route-trace-terminal">{terminalContent}</div>
-            ) : null}
+            <TraceAttempts trace={trace} compact={compact} terminalContent={terminalContent} />
           </li>
         ))}
       </ol>

@@ -9,7 +9,7 @@ export type RouteTraceRequest = {
   outcome: string;
   upstream_id?: string | null;
   upstream_name?: string | null;
-  trace_source: "recorded" | "recomputed" | "missing";
+  trace_source: "recorded" | "recomputed" | "missing" | "closed";
   attempts: AttemptFact[];
   route_trace?: RouteSnapshot | null;
   attempts_here?: number;

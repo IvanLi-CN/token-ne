@@ -128,6 +128,13 @@ impl<'a> Session<'a> {
         observation.facts.egress_proxy_id = probe.map(|binding| binding.id.clone());
         observation.facts.upstream_model = Some(mapped.to_owned());
         if self.config.features.route_trace {
+            // A retry flag describes an attempt that was actually followed by
+            // another send. Marking it when the cursor merely plans a retry can
+            // leave the last attempt both retry=true and terminal=true when the
+            // deadline expires before the next send.
+            if let Some(last) = observation.facts.attempt_log.last_mut() {
+                last.retry = true;
+            }
             observation
                 .facts
                 .attempt_log

@@ -12,16 +12,24 @@
     "type": { "const": "usage_batch" },
     "payload": {
       "type": "object",
-      "required": ["batch_id", "core_instance_id", "events"],
+      "required": ["batch_id", "core_instance_id"],
+      "anyOf": [
+        { "required": ["events"], "properties": { "events": { "minItems": 1 } } },
+        { "required": ["rejections"], "properties": { "rejections": { "minItems": 1 } } }
+      ],
       "additionalProperties": true,
       "properties": {
         "batch_id": { "type": "string", "format": "uuid" },
         "core_instance_id": { "type": "string", "format": "uuid" },
         "events": {
           "type": "array",
-          "minItems": 1,
           "maxItems": 1000,
           "items": { "$ref": "#/$defs/event" }
+        },
+        "rejections": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/rejection" }
         }
       }
     }
@@ -40,6 +48,23 @@
     "nullableUuid": {
       "type": ["string", "null"],
       "format": "uuid"
+    },
+    "rejection": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["occurred_at", "request_id", "reason", "http_status"],
+      "properties": {
+        "occurred_at": { "type": "string", "format": "date-time" },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "downstream_key_id": { "$ref": "#/$defs/nullableUuid" },
+        "requested_model": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+        "endpoint": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "detail": { "type": ["string", "null"], "maxLength": 256 },
+        "http_status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "sampled": { "type": "boolean" }
+      }
     },
     "event": {
       "type": "object",

@@ -206,7 +206,10 @@ pub fn rank_with_preferences(
                 false,
                 false,
                 Some(binding.source.clone()),
-                "affinity_last_resort_deferred",
+                match source {
+                    Source::TierPreference => "affinity_tier_preference",
+                    _ => "affinity_last_resort_deferred",
+                },
             );
         }
         let candidate = candidates.remove(index);

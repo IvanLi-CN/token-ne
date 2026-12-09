@@ -283,25 +283,33 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	models := make([]string, 0, 8)
-	seen := map[string]bool{}
-	for _, e := range events {
-		if e.ResolvedModel != nil && !seen[*e.ResolvedModel] {
-			seen[*e.ResolvedModel] = true
-			models = append(models, *e.ResolvedModel)
+	routeTraceEnabled, err := h.opts.RouteTraceEnabled(ctx)
+	if err != nil {
+		return nil, err
+	}
+	recorded := map[string]store.RecordedRoute{}
+	candidates := map[string][]store.LiveCandidate{}
+	if routeTraceEnabled {
+		models := make([]string, 0, 8)
+		seen := map[string]bool{}
+		for _, e := range events {
+			if e.ResolvedModel != nil && !seen[*e.ResolvedModel] {
+				seen[*e.ResolvedModel] = true
+				models = append(models, *e.ResolvedModel)
+			}
 		}
-	}
-	requestIDs := make([]string, 0, len(events))
-	for _, e := range events {
-		requestIDs = append(requestIDs, e.RequestID)
-	}
-	recorded, err := h.q.RecordedRoutes(ctx, requestIDs)
-	if err != nil {
-		return nil, err
-	}
-	candidates, err := h.q.LiveRoutingCandidates(ctx, models)
-	if err != nil {
-		return nil, err
+		requestIDs := make([]string, 0, len(events))
+		for _, e := range events {
+			requestIDs = append(requestIDs, e.RequestID)
+		}
+		recorded, err = h.q.RecordedRoutes(ctx, requestIDs)
+		if err != nil {
+			return nil, err
+		}
+		candidates, err = h.q.LiveRoutingCandidates(ctx, models)
+		if err != nil {
+			return nil, err
+		}
 	}
 	upstreams, err := h.q.Upstreams(ctx)
 	if err != nil {
@@ -331,9 +339,13 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 			firstRetry = e.ErrorClass
 		}
 		var candidatesFor []RoutingCandidate
-		traceSource := "recomputed"
-		if rec, ok := recorded[e.RequestID]; ok {
+		traceSource := "missing"
+		if !routeTraceEnabled {
+			traceSource = "closed"
+			firstRetry = nil
+		} else if rec, ok := recorded[e.RequestID]; ok {
 			traceSource = "recorded"
+			reason = rec.FirstRetryError
 			firstRetry = rec.FirstRetryError
 			candidatesFor = make([]RoutingCandidate, 0, len(rec.Candidates))
 			for _, c := range rec.Candidates {
@@ -344,6 +356,7 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 				})
 			}
 		} else if e.ResolvedModel != nil {
+			traceSource = "recomputed"
 			for _, c := range candidates[*e.ResolvedModel] {
 				state, detail := routingCandidateState(c)
 				candidatesFor = append(candidatesFor, RoutingCandidate{

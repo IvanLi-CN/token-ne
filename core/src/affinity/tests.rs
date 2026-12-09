@@ -596,6 +596,7 @@ fn standard_binding_promotes_primary_within_threshold() {
         Some(&prefs),
     );
     assert_eq!(selection.source, Source::TierPreference);
+    assert_eq!(selection.reason_code, "affinity_tier_preference");
     assert_eq!(selection.target_upstream_id, None);
     assert_eq!(candidates[0].upstream.id, primary.id);
     assert_eq!(candidates[1].upstream.id, standard.id);

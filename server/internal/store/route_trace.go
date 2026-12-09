@@ -204,7 +204,10 @@ with picked as (
   order by e.occurred_at desc,e.event_id desc
   limit $7
 )
-select p.request_id,p.occurred_at,p.requested_model,p.resolved_model,p.outcome,p.upstream_id,u.name,
+select p.request_id,p.occurred_at,
+  coalesce(p.requested_model,rt.resolution->>'requested_model'),
+  coalesce(p.resolved_model,rt.resolution->>'resolved_model'),
+  p.outcome,p.upstream_id,u.name,
   rt.candidates,rt.excluded,rt.resolution,rt.affinity,rt.truncated,
   a.attempt_index,a.upstream_id,au.name,a.upstream_model,a.egress_mode,a.egress_proxy_id,a.status,
   a.error_class,a.error_code,a.retry,a.is_terminal,a.ttfb_ms,a.duration_ms,a.occurred_at

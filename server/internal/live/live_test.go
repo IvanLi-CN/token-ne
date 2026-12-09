@@ -820,6 +820,54 @@ func TestRoutingUsesRecordedSnapshot(t *testing.T) {
 	}
 }
 
+func TestRoutingFeatureClosedDoesNotReadRecordedFacts(t *testing.T) {
+	now := time.Now().UTC()
+	model := "gpt-5"
+	up := "0193f0c2-7b1a-7c3e-9f00-000000000011"
+	retry := "upstream_http_error"
+	f := &fakeQueries{
+		events: []store.LiveEvent{{RequestSummary: store.RequestSummary{RequestID: "req-c", OccurredAt: now, ResolvedModel: &model, UpstreamID: &up, AttemptCount: 2, Outcome: "upstream_error"}}},
+		recordedRoutes: map[string]store.RecordedRoute{"req-c": {
+			RequestID:       "req-c",
+			Candidates:      []store.RecordedCandidate{{UpstreamID: up, UpstreamModel: "up-a", State: "available", Selected: true}},
+			FirstRetryError: &retry,
+		}},
+	}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }, RouteTraceEnabled: func(context.Context) (bool, error) { return false, nil }})
+	payload, uerr := h.build(context.Background(), parseSpec("live.routing", json.RawMessage(`{"window":"1h","limit":100}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("routing unavailable: %+v", uerr)
+	}
+	var out RoutingPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Decisions) != 1 {
+		t.Fatalf("decisions = %+v", out.Decisions)
+	}
+	d := out.Decisions[0]
+	if d.TraceSource != "closed" || len(d.Candidates) != 0 || d.FirstRetryError != nil {
+		t.Fatalf("closed summary = %+v", d)
+	}
+}
+
+func TestRoutingMissingSnapshotWithoutResolvedModel(t *testing.T) {
+	now := time.Now().UTC()
+	f := &fakeQueries{events: []store.LiveEvent{{RequestSummary: store.RequestSummary{RequestID: "req-m", OccurredAt: now, Outcome: "local_error"}}}}
+	h := NewHub(Options{Queries: f, Now: func() time.Time { return now }})
+	payload, uerr := h.build(context.Background(), parseSpec("live.routing", json.RawMessage(`{"window":"1h","limit":100}`)), ActivePayload{})
+	if uerr != nil {
+		t.Fatalf("routing unavailable: %+v", uerr)
+	}
+	var out RoutingPayload
+	if err := json.Unmarshal(payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Decisions) != 1 || out.Decisions[0].TraceSource != "missing" || len(out.Decisions[0].Candidates) != 0 {
+		t.Fatalf("missing summary = %+v", out.Decisions)
+	}
+}
+
 func TestEgressProbeAndAffectedUpstreams(t *testing.T) {
 	now := time.Now().UTC()
 	profile := "0193f0c2-7b1a-7c3e-9f00-000000000021"

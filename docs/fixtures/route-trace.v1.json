@@ -17,6 +17,7 @@
         "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
         "endpoint": "/v1/chat/completions",
         "requested_model": "gpt-5",
+        "resolved_model": "gpt-5.1",
         "upstream_model": "gpt-5-2026-xx",
         "stream": true,
         "http_status": 200,
@@ -77,7 +78,7 @@
           }
         ],
         "route_trace": {
-          "requested_model": "gpt-5-codex",
+          "requested_model": "gpt-5",
           "resolved_model": "gpt-5.1",
           "resolution": {
             "scope": "global",

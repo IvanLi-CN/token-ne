@@ -230,7 +230,7 @@ export interface RoutingCandidate {
   upstream_model?: string | null;
   tier?: string;
   order?: number;
-  state: "available" | "disabled" | "proxy_unavailable";
+  state: "available" | "disabled" | "proxy_unavailable" | "protocol_demoted";
   selected?: boolean;
   attempt?: number;
   reason?: string | null;

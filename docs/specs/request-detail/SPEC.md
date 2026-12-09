@@ -64,6 +64,7 @@
 - 汇总桶请求 MUST 标注为“小时汇总桶”，展示 `request_count` 与聚合用量，并 MUST 对仅单请求有意义的字段显示 `—` 或隐藏。
 - 成功请求 MUST NOT 渲染失败链。
 - 当 `routing.route_trace` 启用且该请求有轨迹事实时，失败链 MUST 作为终态 **Attempt** 的展开内容；MUST NOT 与轨迹并列成第二个因果视图。轨迹契约见 [`../route-trace/SPEC.md`](../route-trace/SPEC.md)。
+- 当 `routing.route_trace` 关闭时，轨迹区 MUST 显示稳定的“已关闭”说明且轨迹字段为空；失败链 MUST 按无轨迹请求展示，MUST NOT 读取已存轨迹事实。
 
 ### REQ-RD-005
 

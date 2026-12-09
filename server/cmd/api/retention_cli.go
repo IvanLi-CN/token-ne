@@ -15,7 +15,7 @@ import (
 
 const retentionUsage = "usage: api retention prune [--batch N] [--max-batches N]"
 
-// retentionCommand runs bounded usage and audit pruning once. The API's built-in
+// retentionCommand runs bounded usage, audit and route-rejection pruning once. The API's built-in
 // retention.prune scheduled task owns the cadence; this command is the manual /
 // break-glass entry point and is never required for a default deployment.
 func retentionCommand(args []string) error {
@@ -38,7 +38,7 @@ func retentionCommand(args []string) error {
 	}
 	defer repo.Close()
 	now := time.Now().UTC()
-	var usage, audit int64
+	var usage, audit, rejections int64
 	for range maxBatches {
 		u, err := repo.PruneUsage(ctx, now, batch)
 		if err != nil {
@@ -48,13 +48,18 @@ func retentionCommand(args []string) error {
 		if err != nil {
 			return fmt.Errorf("prune audit: %w", err)
 		}
+		r, err := repo.PruneRouteRejections(ctx, now, batch)
+		if err != nil {
+			return fmt.Errorf("prune route rejections: %w", err)
+		}
 		usage += u
 		audit += a
-		if u == 0 && a == 0 {
+		rejections += r
+		if u == 0 && a == 0 && r == 0 {
 			break
 		}
 	}
-	fmt.Printf("usage_events pruned: %d\naudit_events pruned: %d\n", usage, audit)
+	fmt.Printf("usage_events pruned: %d\naudit_events pruned: %d\nroute_rejections pruned: %d\n", usage, audit, rejections)
 	return nil
 }
 

@@ -292,6 +292,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
             let mut attempts = f.attempt_log.clone();
             if let Some(last) = attempts.last_mut() {
                 last.terminal = true;
+                last.retry = false;
             }
             attempts
         },

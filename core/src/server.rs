@@ -999,12 +999,23 @@ fn record_rejection(
     reason: &str,
     status: StatusCode,
 ) {
+    let bounded = |value: &str, limit: usize| {
+        let mut out = String::new();
+        for c in value.chars().filter(|c| *c != '\0') {
+            if out.len() + c.len_utf8() > limit {
+                break;
+            }
+            out.push(c);
+        }
+        out
+    };
     let request_id = parts
         .headers
         .get("x-request-id")
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
+    let request_id = bounded(&request_id, 128);
     let request_id = if request_id.is_empty() {
         Uuid::now_v7().to_string()
     } else {
@@ -1016,12 +1027,14 @@ fn record_rejection(
         .downstream_keys
         .get(auth.key_index)
         .map(|key| key.id.clone());
+    let requested_model = bounded(model, 256);
+    let endpoint = bounded(parts.uri.path(), 256);
     state.core.record_rejection(crate::proxy::usage::Rejection {
         occurred_at: chrono::Utc::now().to_rfc3339(),
         request_id,
         downstream_key_id: key,
-        requested_model: (!model.is_empty()).then(|| model.to_owned()),
-        endpoint: Some(parts.uri.path().to_owned()),
+        requested_model: (!requested_model.is_empty()).then_some(requested_model),
+        endpoint: (!endpoint.is_empty()).then_some(endpoint),
         reason: reason.to_owned(),
         detail: None,
         http_status: status.as_u16(),

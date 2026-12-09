@@ -174,6 +174,7 @@ export type RouteSnapshot = {
 export type RequestDetail = RequestSummary & {
   attempts?: AttemptFact[];
   route_trace?: RouteSnapshot | null;
+  trace_source?: "recorded" | "recomputed" | "missing" | "closed";
   error_message?: string | null;
   upstream_error_code?: string | null;
   upstream_error_type?: string | null;
