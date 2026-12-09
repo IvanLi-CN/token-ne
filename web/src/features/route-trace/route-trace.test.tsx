@@ -23,6 +23,16 @@ const trace: RouteTraceRequest = {
       scope: "global",
       position: 3,
       match: "glob",
+      decision: {
+        code: "affinity_exact_binding",
+        selected_candidate_order: 1,
+        selected_upstream_id: "up-1",
+        selected_upstream_model: "atlas-1",
+        tier: "primary",
+        binding_source: "automatic",
+        binding_generation: 7,
+        recent_success: true,
+      },
     },
     affinity: {
       source: "exact",
@@ -42,6 +52,7 @@ const trace: RouteTraceRequest = {
         order: 1,
         state: "available",
         selected: true,
+        reason_code: "affinity_exact_binding",
       },
       {
         upstream_id: "up-2",
@@ -50,6 +61,7 @@ const trace: RouteTraceRequest = {
         order: 2,
         state: "available",
         selected: false,
+        reason_code: "no_affinity_binding",
       },
     ],
     excluded: [{ upstream_id: "up-3", upstream_model: "atlas-1", reason: "policy_denied" }],
@@ -93,19 +105,24 @@ describe("RouteTraceList", () => {
       .getAllByRole("listitem")
       .filter((item) => item.classList.contains("route-trace-attempt"));
     expect(attempts).toHaveLength(2);
-    expect(within(attempts[0]).getByText("429")).toBeTruthy();
+    expect(within(attempts[0]).getAllByText("429").length).toBeGreaterThan(0);
     expect(within(attempts[0]).getByText("重试")).toBeTruthy();
     expect(within(attempts[0]).queryByText("终态失败链")).toBeNull();
     expect(within(attempts[1]).getByText("200")).toBeTruthy();
     expect(within(attempts[1]).getByText("终态")).toBeTruthy();
     expect(within(attempts[1]).getByText("终态失败链")).toBeTruthy();
     expect(within(attempts[1]).getByText("候选 #2")).toBeTruthy();
-    expect(within(attempts[0]).getByText(/上游 429 · 切换到候选 #2/)).toBeTruthy();
-    expect(screen.getByText(/命中全局规则/)).toBeTruthy();
-    expect(screen.getByText(/自动精确绑定 → 主上游/)).toBeTruthy();
-    expect(screen.getByText(/自动精确绑定目标/)).toBeTruthy();
-    expect(screen.getByText(/排在候选 #1/)).toBeTruthy();
-    expect(screen.getByText(/策略拒绝/)).toBeTruthy();
+    expect(within(attempts[0]).getByText("upstream_status_retryable")).toBeTruthy();
+    expect(within(attempts[0]).getByText("candidate_order=2")).toBeTruthy();
+    expect(screen.getByText("reason_code")).toBeTruthy();
+    expect(screen.getAllByText("affinity_exact_binding").length).toBeGreaterThan(0);
+    expect(screen.getByText("scope=global")).toBeTruthy();
+    expect(screen.getByText("match=glob")).toBeTruthy();
+    expect(screen.getByText("source=exact")).toBeTruthy();
+    expect(screen.getByText("binding_source=automatic")).toBeTruthy();
+    expect(screen.getByText("target=up-1")).toBeTruthy();
+    expect(screen.getByText("generation=7")).toBeTruthy();
+    expect(screen.getByText("policy_denied")).toBeTruthy();
   });
 
   it("shows the empty state instead of an empty list", () => {
@@ -121,7 +138,12 @@ describe("RouteTraceList", () => {
 
   it("keeps a compact decision summary in the request drawer", () => {
     render(<RouteTraceList traces={[trace]} compact />);
-    expect(screen.getByText(/全局规则 · Glob/)).toBeTruthy();
-    expect(screen.getByText(/自动精确绑定 → 主上游/)).toBeTruthy();
+    expect(screen.getByText("reason_code=affinity_exact_binding")).toBeTruthy();
+    expect(screen.getAllByText("target=up-1").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("binding_source=automatic").length).toBeGreaterThan(0);
+    expect(screen.getByText("no_affinity_binding")).toBeTruthy();
+    expect(screen.getByText("retry_reason_code")).toBeTruthy();
+    expect(screen.getByText("upstream_status_retryable")).toBeTruthy();
+    expect(screen.getByText("candidate_order=2")).toBeTruthy();
   });
 });

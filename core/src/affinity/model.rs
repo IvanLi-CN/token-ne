@@ -94,6 +94,9 @@ impl Source {
 pub struct Selection {
     pub epoch: u64,
     pub source: Source,
+    /// Stable code for the first-candidate decision. Recorded verbatim in the
+    /// trace so the UI never has to reconstruct the reason in prose.
+    pub reason_code: &'static str,
     pub exact_generation: Option<u64>,
     pub target_upstream_id: Option<String>,
     /// The control-plane binding origin when the target came from an exact or

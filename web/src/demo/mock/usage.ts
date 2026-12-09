@@ -350,6 +350,16 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
         scope: "global" as const,
         position: 1,
         match: "glob" as const,
+        decision: {
+          code: row.upstream_id ? "affinity_exact_binding" : "stable_order",
+          selected_candidate_order: 1,
+          selected_upstream_id: row.upstream_id ?? "",
+          selected_upstream_model: row.upstream_model ?? "",
+          tier: "primary",
+          binding_source: row.upstream_id ? "automatic" : null,
+          binding_generation: row.upstream_id ? 7 : null,
+          recent_success: Boolean(row.upstream_id),
+        },
       },
       affinity: row.upstream_id
         ? {
@@ -372,6 +382,7 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
           state: "available",
           selected: true,
           reason: null,
+          reason_code: row.upstream_id ? "affinity_exact_binding" : "stable_order",
         },
       ],
       excluded: [

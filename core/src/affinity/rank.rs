@@ -108,10 +108,12 @@ fn selection(
     hard: bool,
     blocked: bool,
     binding_source: Option<String>,
+    reason_code: &'static str,
 ) -> Selection {
     Selection {
         epoch: resolution.epoch,
         source,
+        reason_code,
         exact_generation,
         target_upstream_id,
         binding_source,
@@ -204,6 +206,7 @@ pub fn rank_with_preferences(
                 false,
                 false,
                 Some(binding.source.clone()),
+                "affinity_last_resort_deferred",
             );
         }
         let candidate = candidates.remove(index);
@@ -228,6 +231,11 @@ pub fn rank_with_preferences(
             manual,
             false,
             Some(binding.source.clone()),
+            if manual {
+                "affinity_manual_binding"
+            } else {
+                "affinity_exact_binding"
+            },
         );
     }
     if let Some(binding) = &resolution.exact
@@ -252,6 +260,7 @@ pub fn rank_with_preferences(
             false,
             false,
             Some(binding.source.clone()),
+            "affinity_fault_failover",
         );
     }
     if let Some(binding) = &resolution.exact
@@ -265,6 +274,7 @@ pub fn rank_with_preferences(
             true,
             true,
             Some(binding.source.clone()),
+            "affinity_blocked",
         );
     }
     if let Some(fallback) = &resolution.fallback {
@@ -290,6 +300,7 @@ pub fn rank_with_preferences(
                 true,
                 false,
                 Some("fallback".to_owned()),
+                "affinity_manual_fallback",
             );
         }
         return selection(
@@ -300,6 +311,7 @@ pub fn rank_with_preferences(
             true,
             true,
             Some("fallback".to_owned()),
+            "affinity_blocked",
         );
     }
     order(
@@ -310,7 +322,32 @@ pub fn rank_with_preferences(
         resolved_model_id,
         false,
     );
-    selection(resolution, Source::Fresh, None, None, false, false, None)
+    let reason_code = if candidates.len() > 1
+        && candidates[0].upstream.tier() != UpstreamTier::LastResort
+        && candidates[1].upstream.tier() == UpstreamTier::LastResort
+    {
+        "affinity_last_resort_excluded"
+    } else if candidates
+        .first()
+        .is_some_and(|candidate| resolution.recent_upstreams.contains(&candidate.upstream.id))
+    {
+        "affinity_recent_success"
+    } else if candidates.len() > 1 && candidates[0].upstream.tier() != candidates[1].upstream.tier()
+    {
+        "affinity_tier"
+    } else {
+        "affinity_hash"
+    };
+    selection(
+        resolution,
+        Source::Fresh,
+        None,
+        None,
+        false,
+        false,
+        None,
+        reason_code,
+    )
 }
 
 /// Alias and header fallback order is fixed: explicit body fields win, then the

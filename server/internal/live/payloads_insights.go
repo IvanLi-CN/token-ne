@@ -256,6 +256,7 @@ type RoutingCandidate struct {
 	State         string  `json:"state"`
 	Selected      bool    `json:"selected"`
 	Reason        *string `json:"reason"`
+	ReasonCode    string  `json:"reason_code,omitempty"`
 }
 
 type RoutingLane struct {
@@ -339,7 +340,7 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 				candidatesFor = append(candidatesFor, RoutingCandidate{
 					UpstreamID: c.UpstreamID, UpstreamName: nameOf(&c.UpstreamID),
 					UpstreamModel: c.UpstreamModel, Tier: c.Tier, Order: c.Order, State: c.State,
-					Selected: c.Selected, Reason: c.Reason,
+					Selected: c.Selected, Reason: c.Reason, ReasonCode: c.ReasonCode,
 				})
 			}
 		} else if e.ResolvedModel != nil {

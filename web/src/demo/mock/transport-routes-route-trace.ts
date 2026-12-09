@@ -72,6 +72,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
     state: "available" as const,
     selected: index === 0,
     reason: null,
+    reason_code: index === 0 ? "affinity_exact_binding" : "no_affinity_binding",
   }));
   const excluded = state.upstreams
     .filter((upstream) => !upstream.enabled)
@@ -124,6 +125,18 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
         scope: "global" as const,
         position: 1,
         match: "glob" as const,
+        decision: {
+          code: affinity ? "affinity_exact_binding" : "stable_order",
+          selected_candidate_order: candidates[0]?.order ?? 1,
+          selected_upstream_id: candidates[0]?.upstream_id ?? "",
+          selected_upstream_model: candidates[0]?.upstream_model,
+          tier: candidates[0]?.tier,
+          binding_source: affinity?.binding_source ?? null,
+          binding_generation: affinity?.generation ?? null,
+          recent_success: affinity
+            ? affinity.recent_upstreams.includes(candidates[0]?.upstream_id ?? "")
+            : false,
+        },
       },
       affinity,
       candidates,

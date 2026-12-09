@@ -1,48 +1,8 @@
 import type { ReactNode } from "react";
 import { Button, StatusBadge } from "../../components/primitives";
 import { displayMs, displayTime } from "../overview/usage";
-import {
-  type AttemptFact,
-  outcomeLabel,
-  outcomeTone,
-  type RequestDetail,
-  type RouteAffinity,
-  type RouteResolution,
-} from "../requests/api";
+import { type AttemptFact, outcomeLabel, outcomeTone, type RequestDetail } from "../requests/api";
 import type { RouteTraceRequest } from "./api";
-
-const candidateStateLabels: Record<string, string> = {
-  available: "可用",
-  disabled: "禁用",
-  proxy_unavailable: "代理不可用",
-  protocol_demoted: "协议降级",
-};
-
-const excludedReasonLabels: Record<string, string> = {
-  scope_excluded: "作用域外",
-  binding_disabled: "绑定禁用",
-  policy_denied: "策略拒绝",
-  upstream_disabled: "上游禁用",
-  proxy_unavailable: "代理不可用",
-  protocol_mismatch: "协议不兼容",
-};
-
-const affinitySourceLabels: Record<string, string> = {
-  fresh: "新会话",
-  exact: "精确绑定",
-  manual: "手动绑定",
-  temporary_failover: "临时故障转移",
-  fault_failover: "故障转移",
-  disabled: "亲和关闭",
-};
-
-const tierLabels: Record<string, string> = {
-  primary: "主用",
-  standard: "标准",
-  last_resort: "最后兜底",
-  blocked: "阻断",
-  disabled: "禁用",
-};
 
 function attemptTone(attempt: AttemptFact): "success" | "warning" | "error" | "neutral" {
   if (attempt.terminal && !attempt.error_class) return "success";
@@ -102,131 +62,41 @@ function candidateOrder(trace: RouteTraceRequest, attempt: AttemptFact) {
   return order && order > 0 ? order : index + 1;
 }
 
-function resolutionText(resolution?: RouteResolution | null) {
-  if (!resolution) return "解析规则未记录";
-  if (resolution.scope === "model_id" || resolution.match === "model_id") {
-    return "未命中名称规则，按模型 ID 回退";
-  }
-  const scope = resolution.scope === "upstream" ? "上游作用域" : "全局";
-  const match = resolution.match === "exact" ? "精确" : "Glob";
-  return `命中${scope}规则 · position ${resolution.position ?? "—"} · ${match}`;
+function retryReasonCode(attempt: AttemptFact) {
+  if (attempt.http_status != null) return "upstream_status_retryable";
+  if (attempt.error_class) return "transport_retryable";
+  return "retryable_failure";
 }
 
-function affinityText(affinity: RouteAffinity | null | undefined, trace: RouteTraceRequest) {
-  if (!affinity) return "无亲和目标，按候选顺序";
-  const source = affinityLabel(affinity);
-  const target = affinity.target_upstream_id
-    ? upstreamLabel(trace, affinity.target_upstream_id)
-    : "无目标";
-  const parts = [`${source} → ${target}`];
-  if (affinity.epoch != null) parts.push(`epoch ${affinity.epoch}`);
-  if (affinity.generation != null) parts.push(`generation ${affinity.generation}`);
-  if (affinity.hard) parts.push("硬约束");
-  if (affinity.blocked) parts.push("目标不可用");
-  return parts.join(" · ");
-}
-
-function affinityLabel(affinity: RouteAffinity) {
-  if (affinity.source === "exact") {
-    if (affinity.binding_source === "manual_seed") return "手动精确绑定";
-    if (affinity.binding_source === "automatic") return "自动精确绑定";
-    return "精确绑定";
-  }
-  return affinitySourceLabels[affinity.source] ?? affinity.source;
-}
-
-function tierLabel(tier?: string | null) {
-  if (!tier) return null;
-  return tierLabels[tier] ?? tier;
-}
-
-function decisionReason(trace: RouteTraceRequest) {
-  const snapshot = trace.route_trace;
-  if (!snapshot) return "决策快照未记录，无法解释选择依据。";
-  const affinity = snapshot.affinity;
-  const candidates = snapshot.candidates;
-  if (candidates.length === 0) return "决策快照没有候选，无法解释选择依据。";
-  if (affinity?.blocked) {
-    return "亲和目标是硬约束但当前不可用，请求在尝试前被阻断。";
-  }
-  const targetIndex = affinity?.target_upstream_id
-    ? candidates.findIndex((candidate) => candidate.upstream_id === affinity.target_upstream_id)
-    : -1;
-  if (targetIndex >= 0 && affinity) {
-    const target = candidates[targetIndex];
-    const targetOrder = target.order && target.order > 0 ? target.order : targetIndex + 1;
-    const targetName = upstreamLabel(trace, target.upstream_id);
-    const generation =
-      affinity.generation != null ? `generation ${affinity.generation}` : "未记录 generation";
-    if (targetOrder > 1) {
-      return `${targetName} 是本请求的${affinityLabel(affinity)}目标，但记录顺序在候选 #${targetOrder}；候选 #1 是 ${upstreamLabel(trace, candidates[0].upstream_id)}。`;
-    }
-    const other = candidates.find(
-      (candidate, index) => index !== targetIndex && candidate.state === "available",
-    );
-    const comparison = other
-      ? `；${upstreamLabel(trace, other.upstream_id)} 可用但没有该绑定，排在其后`
-      : "";
-    return `${targetName} 是本请求此前已存在的${affinityLabel(affinity)}目标（${generation}），因此排在候选 #${targetOrder}${comparison}。`;
-  }
-  const first = candidates[0];
-  const second = candidates[1];
-  const firstName = upstreamLabel(trace, first.upstream_id);
-  if (!affinity) {
-    return `未记录亲和；候选按档位、上游 ID、上游模型稳定升序，${firstName} 排在 #1。`;
-  }
-  if (affinity.source === "fault_failover") {
-    return `原精确绑定目标不可用或被最后兜底延后；其余候选按最近成功、档位、会话级确定性哈希排序，${firstName} 排在 #1。`;
-  }
-  const recent = affinity.recent_upstreams ?? [];
-  const firstRecent = recent.includes(first.upstream_id);
-  const secondRecent = second ? recent.includes(second.upstream_id) : false;
-  if (firstRecent && second && !secondRecent) {
-    return `${firstName} 在最近成功列表中，${upstreamLabel(trace, second.upstream_id)} 不在，因此 ${firstName} 排在 #1。`;
-  }
-  if (firstRecent && secondRecent) {
-    return `两者都在最近成功列表中；按最近成功顺序、档位与会话级确定性哈希，${firstName} 排在 #1。`;
-  }
-  if (second && first.tier !== second.tier) {
-    const firstTier = tierLabel(first.tier) ?? "未记录档位";
-    const secondTier = tierLabel(second.tier) ?? "未记录档位";
-    return `两者都不在最近成功列表；${firstName} 的档位 ${firstTier} 先于 ${upstreamLabel(trace, second.upstream_id)} 的 ${secondTier}，因此 #1。`;
-  }
-  return `无绑定；候选按最近成功、档位、会话级确定性哈希、上游 ID 排序，${firstName} 排在 #1。`;
-}
-
-function compactDecision(trace: RouteTraceRequest) {
-  const snapshot = trace.route_trace;
-  if (!snapshot) return "决策快照未记录";
-  const resolution = snapshot.resolution;
-  const affinity = snapshot.affinity;
-  const rule = !resolution
-    ? "解析未记录"
-    : resolution.scope === "model_id"
-      ? "模型 ID 回退"
-      : `${resolution.scope === "upstream" ? "上游" : "全局"}规则 · ${
-          resolution.match === "exact" ? "精确" : "Glob"
-        }`;
-  const target = affinity
-    ? `${affinityLabel(affinity)}${
-        affinity.target_upstream_id ? ` → ${upstreamLabel(trace, affinity.target_upstream_id)}` : ""
-      }`
-    : "无亲和";
-  return `${rule} · ${target}`;
-}
-
-function retryText(trace: RouteTraceRequest, attempt: AttemptFact, next?: AttemptFact) {
-  if (!attempt.retry || !next) return null;
-  const cause =
-    attempt.http_status != null ? `上游 ${attempt.http_status}` : (attempt.error_class ?? "失败");
-  const nextOrder = candidateOrder(trace, next);
-  const move =
-    next.upstream_id === attempt.upstream_id
-      ? "同一候选重试"
-      : nextOrder
-        ? `切换到候选 #${nextOrder}`
-        : "切换到下一候选";
-  return `${cause} · ${move}`;
+function RetryFacts({ attempt, nextCode }: { attempt: AttemptFact; nextCode: string }) {
+  return (
+    <dl className="route-trace-retry">
+      <div>
+        <dt>retry_reason_code</dt>
+        <dd>
+          <code>{retryReasonCode(attempt)}</code>
+        </dd>
+      </div>
+      <div>
+        <dt>http_status</dt>
+        <dd>
+          <code>{attempt.http_status ?? "null"}</code>
+        </dd>
+      </div>
+      <div>
+        <dt>error_class</dt>
+        <dd>
+          <code>{attempt.error_class ?? "null"}</code>
+        </dd>
+      </div>
+      <div>
+        <dt>next</dt>
+        <dd>
+          <code>{nextCode}</code>
+        </dd>
+      </div>
+    </dl>
+  );
 }
 
 function upstreamRelation(trace: RouteTraceRequest, focusUpstreamId: string) {
@@ -241,25 +111,66 @@ function upstreamRelation(trace: RouteTraceRequest, focusUpstreamId: string) {
 function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
   const snapshot = trace.route_trace;
   if (!snapshot) {
-    return <p className="route-trace-missing">决策快照未记录，仅显示尝试结果。</p>;
+    return <p className="route-trace-missing">reason_code=missing · 仅显示尝试结果</p>;
   }
+  const resolution = snapshot.resolution;
+  const decision = resolution?.decision;
+  const affinity = snapshot.affinity;
+  const selected =
+    snapshot.candidates.find(
+      (candidate) => candidate.order === decision?.selected_candidate_order,
+    ) ?? snapshot.candidates[0];
   return (
-    <div className="route-trace-decision">
-      <div className="route-trace-decision-row">
-        <span className="route-trace-decision-label">解析</span>
-        <span>
-          {trace.requested_model ?? "—"} → {trace.resolved_model ?? "—"}
-        </span>
-        <span className="muted" title={snapshot.resolution?.rule_id ?? undefined}>
-          {resolutionText(snapshot.resolution)}
-        </span>
+    <dl className="route-trace-decision">
+      <div>
+        <dt>reason_code</dt>
+        <dd>
+          <code>{decision?.code ?? "missing"}</code>
+        </dd>
       </div>
-      <div className="route-trace-decision-row">
-        <span className="route-trace-decision-label">亲和</span>
-        <span>{affinityText(snapshot.affinity, trace)}</span>
+      <div>
+        <dt>selected_candidate</dt>
+        <dd>
+          <code>#{decision?.selected_candidate_order ?? selected?.order ?? "—"}</code>
+          <code>{decision?.selected_upstream_id ?? selected?.upstream_id ?? "—"}</code>
+          {selected ? (
+            <span className="muted">{upstreamLabel(trace, selected.upstream_id)}</span>
+          ) : null}
+        </dd>
       </div>
-      <p className="route-trace-decision-reason">{decisionReason(trace)}</p>
-    </div>
+      <div>
+        <dt>rule</dt>
+        <dd>
+          <code>scope={resolution?.scope ?? "null"}</code>
+          <code>position={resolution?.position ?? "null"}</code>
+          <code>match={resolution?.match ?? "null"}</code>
+          {resolution?.rule_id ? <code>rule_id={resolution.rule_id}</code> : null}
+        </dd>
+      </div>
+      <div>
+        <dt>affinity</dt>
+        <dd>
+          <code>source={affinity?.source ?? "null"}</code>
+          <code>binding_source={affinity?.binding_source ?? "null"}</code>
+          <code>target={affinity?.target_upstream_id ?? "null"}</code>
+          <code>generation={affinity?.generation ?? "null"}</code>
+          <code>hard={String(affinity?.hard ?? false)}</code>
+          <code>blocked={String(affinity?.blocked ?? false)}</code>
+        </dd>
+      </div>
+      <div>
+        <dt>recent_success</dt>
+        <dd>
+          <code>{decision ? String(decision.recent_success ?? false) : "missing"}</code>
+        </dd>
+      </div>
+      <div>
+        <dt>tier</dt>
+        <dd>
+          <code>{decision?.tier ?? selected?.tier ?? "null"}</code>
+        </dd>
+      </div>
+    </dl>
   );
 }
 
@@ -268,7 +179,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
   if (!snapshot) return null;
   return (
     <section className="route-trace-candidates" aria-label="候选顺序">
-      <span className="route-trace-decision-label">候选顺序</span>
+      <span className="route-trace-decision-label">candidates</span>
       {snapshot.candidates.map((candidate, index) => {
         const order = candidate.order && candidate.order > 0 ? candidate.order : index + 1;
         const isAffinityTarget = snapshot.affinity?.target_upstream_id === candidate.upstream_id;
@@ -282,18 +193,16 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
           >
             <b>#{order}</b> {upstreamLabel(trace, candidate.upstream_id)}
             {candidate.upstream_model ? <code>{candidate.upstream_model}</code> : null}
-            {candidate.tier ? <span className="muted"> · {tierLabel(candidate.tier)}</span> : null}
-            <span className="muted">
-              {" "}
-              · {candidateStateLabels[candidate.state] ?? candidate.state}
-            </span>
+            {candidate.tier ? <code>{candidate.tier}</code> : null}
+            <code>{candidate.state}</code>
+            {candidate.reason_code ? <code>{candidate.reason_code}</code> : null}
             {candidate.selected ? (
-              <span className="route-trace-candidate-note">初始选择</span>
+              <span className="route-trace-candidate-note">selected</span>
             ) : null}
             {isAffinityTarget && !candidate.selected ? (
-              <span className="route-trace-candidate-note">亲和目标</span>
+              <span className="route-trace-candidate-note">affinity_target</span>
             ) : null}
-            {isRecent ? <span className="route-trace-candidate-note">最近成功</span> : null}
+            {isRecent ? <span className="route-trace-candidate-note">recent_success</span> : null}
           </span>
         );
       })}
@@ -305,10 +214,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
           title={excluded.upstream_id}
         >
           {excluded.upstream_model}
-          <span className="muted">
-            {" "}
-            · 排除：{excludedReasonLabels[excluded.reason] ?? excluded.reason}
-          </span>
+          <code>{excluded.reason}</code>
         </span>
       ))}
     </section>
@@ -328,7 +234,12 @@ function TraceAttempts({
     <ol className="route-trace-attempts">
       {trace.attempts.map((attempt, index) => {
         const order = candidateOrder(trace, attempt);
-        const retry = retryText(trace, attempt, trace.attempts[index + 1]);
+        const next = trace.attempts[index + 1];
+        const nextCode = next
+          ? next.upstream_id === attempt.upstream_id
+            ? "same_candidate"
+            : `candidate_order=${candidateOrder(trace, next) ?? "unknown"}`
+          : "none";
         return (
           <li
             key={attempt.attempt_index}
@@ -356,7 +267,9 @@ function TraceAttempts({
                   </span>
                 </div>
               )}
-              {!compact && retry ? <p className="route-trace-retry">重试原因：{retry}</p> : null}
+              {!compact && attempt.retry && next ? (
+                <RetryFacts attempt={attempt} nextCode={nextCode} />
+              ) : null}
               {!compact && attempt.terminal && terminalContent ? (
                 <div className="route-trace-terminal">{terminalContent}</div>
               ) : null}
@@ -365,6 +278,63 @@ function TraceAttempts({
         );
       })}
     </ol>
+  );
+}
+
+function CompactDecision({ trace }: { trace: RouteTraceRequest }) {
+  const snapshot = trace.route_trace;
+  if (!snapshot) return <code>reason_code=missing</code>;
+  const decision = snapshot.resolution?.decision;
+  return (
+    <span className="route-trace-compact-decision">
+      <code>reason_code={decision?.code ?? "missing"}</code>{" "}
+      <code>target={decision?.selected_upstream_id ?? "—"}</code>{" "}
+      <code>binding_source={decision?.binding_source ?? "null"}</code>{" "}
+    </span>
+  );
+}
+
+function CompactDetails({ trace }: { trace: RouteTraceRequest }) {
+  return (
+    <details className="route-trace-compact-details">
+      <summary className="route-trace-compact-reason">
+        <CompactDecision trace={trace} />
+      </summary>
+      <TraceDecision trace={trace} />
+      <CompactCandidates trace={trace} />
+      {trace.attempts.map((attempt, index) => {
+        const next = trace.attempts[index + 1];
+        if (!attempt.retry || !next) return null;
+        const nextCode =
+          next.upstream_id === attempt.upstream_id
+            ? "same_candidate"
+            : `candidate_order=${candidateOrder(trace, next) ?? "unknown"}`;
+        return <RetryFacts key={attempt.attempt_index} attempt={attempt} nextCode={nextCode} />;
+      })}
+    </details>
+  );
+}
+
+function CompactCandidates({ trace }: { trace: RouteTraceRequest }) {
+  const snapshot = trace.route_trace;
+  if (!snapshot) return null;
+  return (
+    <p className="route-trace-compact-candidates">
+      <code>candidates</code>
+      {snapshot.candidates.map((candidate, index) => (
+        <span key={`${candidate.upstream_id}-${candidate.upstream_model}`}>
+          <code>#{candidate.order ?? index + 1}</code>
+          <span title={candidate.upstream_id}>{upstreamLabel(trace, candidate.upstream_id)}</span>
+          <code>{candidate.reason_code ?? "missing"}</code>
+        </span>
+      ))}
+      {snapshot.excluded.map((excluded) => (
+        <span key={`${excluded.upstream_id}-${excluded.reason}`}>
+          <span title={excluded.upstream_id}>{upstreamLabel(trace, excluded.upstream_id)}</span>
+          <code>{excluded.reason}</code>
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -413,6 +383,9 @@ export function RouteTraceList({
           >
             <header className="route-trace-request-head">
               <span className="muted text-xs">{displayTime(trace.occurred_at)}</span>
+              <code className="route-trace-request-id" title={trace.request_id}>
+                {trace.request_id.slice(-8)}
+              </code>
               <b>{trace.resolved_model ?? trace.requested_model ?? "未知模型"}</b>
               <StatusBadge tone={outcomeTone(trace.outcome)}>
                 {outcomeLabel(trace.outcome)}
@@ -442,11 +415,7 @@ export function RouteTraceList({
                 </Button>
               ) : null}
             </header>
-            {compact ? (
-              <p className="route-trace-compact-reason">{compactDecision(trace)}</p>
-            ) : (
-              <TraceDecision trace={trace} />
-            )}
+            {compact ? <CompactDetails trace={trace} /> : <TraceDecision trace={trace} />}
             {compact ? null : <TraceCandidates trace={trace} />}
             <TraceAttempts
               trace={trace}

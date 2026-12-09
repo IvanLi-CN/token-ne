@@ -710,6 +710,18 @@ _Avoid_: Attempted upstream, candidate upstream
 **Route trace** 字段的来源：记录值、按当前配置重算、或未记录；三者不得在展示上混淆。功能关闭时轨迹读面显示“已关闭”；这是功能状态，不是字段来源。
 _Avoid_: Data quality, confidence
 
+**Decision reason code** (决策理由代码):
+路由轨迹中记录首个候选选择依据的封闭代码（如 `affinity_exact_binding`）；必须与规则、亲和、最近成功与档位字段一起展示，不得用自然语言段落替代。
+_Avoid_: Explanation, rationale text
+
+**Candidate reason code** (候选理由代码):
+每个候选相对首个候选的结构化比较代码（如 `no_affinity_binding`、`lower_tier`）；用于说明为什么没有选择其他候选。
+_Avoid_: Alternative note, comparison prose
+
+**Retry reason code** (重试理由代码):
+由失败尝试的 `http_status`、`error_class` 与下一候选推导的封闭代码；必须与这些字段一起展示。
+_Avoid_: Retry explanation, retry narrative
+
 **Request log** (请求记录):
 按时间区间检索历史用量记录的控制面页面；每行是一条可打开的 **Request detail**，记录既包含网关事件，也包含 **Imported usage bucket**。
 _Avoid_: Usage list, request history page, request table

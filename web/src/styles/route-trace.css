@@ -49,6 +49,11 @@
   font-size: 0.95rem;
 }
 
+.route-trace-request-id {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
 .route-trace-decision {
   display: grid;
   gap: 6px;
@@ -57,11 +62,26 @@
   border-block: 1px solid var(--border-quiet);
 }
 
-.route-trace-decision-row {
+.route-trace-decision > div {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
+}
+
+.route-trace-decision dt {
+  min-width: 110px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  letter-spacing: 0.02em;
+}
+
+.route-trace-decision dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
 }
 
 .route-trace-decision-label {
@@ -70,7 +90,6 @@
   letter-spacing: 0.02em;
 }
 
-.route-trace-decision-reason,
 .route-trace-missing {
   margin: 0;
   color: var(--muted);
@@ -98,10 +117,29 @@
 }
 
 .route-trace-retry {
-  margin: 2px 0 0;
-  color: var(--warning);
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-quiet);
   font-size: 0.72rem;
   line-height: 1.4;
+}
+
+.route-trace-retry > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.route-trace-retry dt {
+  min-width: 110px;
+  color: var(--muted);
+}
+
+.route-trace-retry dd {
+  margin: 0;
 }
 
 .route-trace-compact-reason {
@@ -109,6 +147,37 @@
   color: var(--muted);
   font-size: 0.72rem;
   overflow-wrap: anywhere;
+}
+
+.route-trace-compact-decision code {
+  margin-right: 6px;
+}
+
+.route-trace-compact-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.route-trace-compact-details {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.route-trace-compact-details > summary {
+  cursor: pointer;
+  margin: 0;
+}
+
+.route-trace-compact-candidates span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
 }
 
 .route-trace-attempts {
@@ -126,6 +195,10 @@
 }
 
 .route-trace-candidate {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
   border: 1px solid var(--border-quiet);
   border-radius: 999px;
   padding: 2px 8px;

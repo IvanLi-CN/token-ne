@@ -73,6 +73,7 @@ type RouteTraceCandidate struct {
 	State         string  `json:"state"`
 	Selected      bool    `json:"selected"`
 	Reason        *string `json:"reason"`
+	ReasonCode    string  `json:"reason_code,omitempty"`
 }
 
 type RouteTraceExcluded struct {
@@ -113,6 +114,7 @@ type RecordedCandidate struct {
 	State         string  `json:"state"`
 	Selected      bool    `json:"selected"`
 	Reason        *string `json:"reason"`
+	ReasonCode    string  `json:"reason_code,omitempty"`
 }
 
 // RecordedRoutes reads decision snapshots for the live event batch. A missing

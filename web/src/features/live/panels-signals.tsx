@@ -234,6 +234,7 @@ function CandidateList({ decision }: { decision: RoutingDecision }) {
           {upstreamLabel(candidate.upstream_id, candidate.upstream_name)} ·{" "}
           {candidateLabel[candidate.state]}
           {candidate.tier ? ` · ${candidate.tier}` : ""}
+          {candidate.reason_code ? ` · ${candidate.reason_code}` : ""}
         </span>
       ))}
     </span>
@@ -509,7 +510,8 @@ function RoutingDrawer({ decision, onClose }: { decision: RoutingDecision; onClo
                       {candidateLabel[candidate.state]}
                     </StatusBadge>
                     {candidate.selected && <StatusBadge tone="success">已选中</StatusBadge>}
-                    <span className="muted text-xs">{candidate.reason ?? ""}</span>
+                    {candidate.reason_code ? <code>{candidate.reason_code}</code> : null}
+                    {candidate.reason ? <code>{candidate.reason}</code> : null}
                   </li>
                 ))}
               </ul>

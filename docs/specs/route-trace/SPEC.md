@@ -30,7 +30,8 @@
 
 ### REQ-TRACE-001 — 决策快照
 
-- 系统 MUST 为每个进入转发的网关请求记录一份决策时快照：请求模型、解析后模型、命中的规则（规则 ID、作用域、position、exact/glob）、亲和选择（source、epoch、generation、目标上游、绑定来源、最近成功上游、hard、blocked）、按尝试顺序排列的候选（上游 ID、上游模型、档位、顺序、状态）与被排除的绑定及原因。绑定来源与最近成功上游用于解释“为什么选这个上游而不是其他候选”；无亲和时按最近成功、档位、会话级确定性哈希与上游 ID 排序。
+- 系统 MUST 为每个进入转发的网关请求记录一份决策时快照：请求模型、解析后模型、命中的规则（规则 ID、作用域、position、exact/glob）、亲和选择（source、epoch、generation、目标上游、绑定来源、最近成功上游、hard、blocked）、首个候选的结构化选择依据（`code`、`selected_candidate_order`、`selected_upstream_id`、`tier`、`binding_source`、`binding_generation`、`recent_success`）、按顺序排列的候选（上游 ID、上游模型、档位、顺序、状态、`reason_code`）与被排除的绑定及原因。无亲和时按最近成功、档位、会话级确定性哈希与上游 ID 排序。
+- 决策依据 MUST 使用封闭代码与字段表达；MUST NOT 用自然语言段落替代。UI MUST 显示 `resolution.decision.code`、选中候选、规则、亲和字段、`recent_success`、档位，以及每个候选的 `reason_code`。
 - 快照 MUST 来自决策时的 core 配置与亲和状态，MUST NOT 由控制面按之后的配置重算。
 - 快照 MUST 有界：候选、排除项与最近成功上游各最多 8 条，字符串最多 64 个字符（上游模型最多 128），超出时截断并置 `truncated`。
 - 未命中任何规则时 MUST 记录 `model_id` 回落；没有亲和键或亲和关闭时 `affinity` MUST 为 `null`，MUST NOT 伪造 `fresh`。
@@ -71,10 +72,11 @@
 ### REQ-TRACE-005 — 请求详情轨迹
 
 - 功能启用且请求有记录事实时，共享的请求详情抽屉 MUST 为每个网关来源请求渲染路由轨迹，成功请求也必须渲染。
-- 轨迹 MUST 按因果顺序展示：解析（请求名 → 规则或模型 ID）、按顺序的候选及状态/原因、尝试序列及失败/重试决策、终态结果。
+- 轨迹 MUST 按因果顺序展示：解析（请求名 → 规则或模型 ID）、结构化决策依据、按顺序的候选及 `reason_code`、尝试序列及结构化重试字段、终态结果。
 - 失败尝试 MUST 展示上游状态/错误与网关分类；终态尝试 MUST 额外展示下游结果。现有失败链 MUST 折叠进终态尝试，MUST NOT 作为第二个并列的因果视图。
 - 轨迹 MUST 适配抽屉宽度使用纵向布局；在支持的抽屉宽度下 MUST NOT 需要横向滚动。
 - 每个字段或分组 MUST 标明来源：记录值、重算值或未记录；重算候选 MUST NOT 被呈现为决策时事实。
+- 决策依据 MUST 由 `resolution.decision` 与每个候选的 `reason_code` 组成；MUST NOT 用自然语言段落解释选择。重试依据 MUST 由 `http_status`、`error_class`、`retry` 与下一候选顺序组成；MAY 附带由这些字段推导的 `retry_reason_code`，MUST NOT 用自然语言段落代替。
 - 导入用量桶、旧 core 与没有事实的请求 MUST 显示“未记录”；MUST NOT 伪造尝试、候选或零值。
 - Inputs: 请求详情 API、功能状态。
 - Outputs: 可读、可访问、带文字/表格替代的轨迹。
@@ -187,7 +189,7 @@
 
 - Method: Web 组件测试与 Playwright 覆盖成功请求、失败请求、旧 core、导入历史、无事实请求；检查纵向布局、失败链折叠、来源标记与表格替代。
 - covers: `REQ-TRACE-005`
-- Pass condition: 成功/失败请求都有轨迹；失败链只出现在终态尝试内；旧/导入显示“未记录”；抽屉内无横向滚动；键盘可访问。
+- Pass condition: 成功/失败请求都有轨迹；决策依据以 `reason_code` 与结构化字段呈现且无自然语言理由段落；失败链只出现在终态尝试内；旧/导入显示“未记录”；抽屉内无横向滚动；键盘可访问。
 
 ### VER-TRACE-006
 

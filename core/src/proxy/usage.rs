@@ -46,6 +46,10 @@ pub struct RouteCandidate {
     pub selected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Structured reason for this candidate's position. The first candidate
+    /// carries the decision code; later candidates carry the comparison code.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason_code: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

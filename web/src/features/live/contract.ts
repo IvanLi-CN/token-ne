@@ -234,6 +234,7 @@ export interface RoutingCandidate {
   selected?: boolean;
   attempt?: number;
   reason?: string | null;
+  reason_code?: string;
 }
 
 export interface RoutingDecision {

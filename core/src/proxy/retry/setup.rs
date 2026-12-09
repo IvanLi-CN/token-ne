@@ -28,6 +28,120 @@ pub(super) struct Session<'a> {
     pub(super) cursor: AttemptCursor<'a>,
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_route_trace(
+    config: &Config,
+    model: &Model,
+    candidates: &[routing::Candidate<'_>],
+    scope: Option<&str>,
+    path: &str,
+    body: &ProxyBody,
+    rule: routing::RuleMatch<'_>,
+    affinity: Option<&crate::affinity::Selection>,
+) -> crate::proxy::usage::RouteSnapshot {
+    let mut candidates: Vec<_> = candidates
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| crate::proxy::usage::RouteCandidate {
+            upstream_id: candidate.upstream.id.clone(),
+            upstream_model: candidate.capability.upstream_model_id.clone(),
+            tier: candidate.upstream.tier().as_str().to_owned(),
+            order: (index + 1) as u32,
+            state: "available".to_owned(),
+            selected: index == 0,
+            reason: None,
+            reason_code: String::new(),
+        })
+        .collect();
+    let mut excluded =
+        routing::exclusions(config, &model.model_id, scope, routing::Endpoint::of(path));
+    let truncated = candidates.len() > 8 || excluded.len() > 8;
+    candidates.truncate(8);
+    excluded.truncate(8);
+    let selected_reason = affinity.map_or("stable_order", |selection| selection.reason_code);
+    let first_tier = candidates
+        .first()
+        .map(|candidate| candidate.tier.clone())
+        .unwrap_or_default();
+    for (index, candidate) in candidates.iter_mut().enumerate() {
+        candidate.reason_code = if index == 0 {
+            selected_reason.to_owned()
+        } else if let Some(selection) = affinity {
+            if candidate.tier == "last_resort" && first_tier != "last_resort" {
+                "last_resort_deferred".to_owned()
+            } else if selection.target_upstream_id.is_some()
+                && selection.target_upstream_id.as_deref() != Some(candidate.upstream_id.as_str())
+            {
+                "no_affinity_binding".to_owned()
+            } else if !selection
+                .recent_upstreams
+                .iter()
+                .any(|id| id == &candidate.upstream_id)
+            {
+                "not_recent_success".to_owned()
+            } else if candidate.tier != first_tier {
+                "lower_tier".to_owned()
+            } else {
+                "hash_order".to_owned()
+            }
+        } else {
+            "stable_order_later".to_owned()
+        };
+    }
+    let decision = candidates.first().map(|candidate| {
+        serde_json::json!({
+            "code": selected_reason,
+            "selected_candidate_order": candidate.order,
+            "selected_upstream_id": candidate.upstream_id.clone(),
+            "selected_upstream_model": candidate.upstream_model.clone(),
+            "tier": candidate.tier.clone(),
+            "binding_source": affinity.and_then(|selection| selection.binding_source.as_deref()),
+            "binding_generation": affinity.and_then(|selection| selection.exact_generation),
+            "recent_success": affinity.is_some_and(|selection| {
+                selection
+                    .recent_upstreams
+                    .iter()
+                    .any(|id| id == &candidate.upstream_id)
+            }),
+        })
+    });
+    let mut resolution = serde_json::json!({
+        "rule_id": rule.id,
+        "scope": rule.scope,
+        "position": rule.position,
+        "match": rule.match_type,
+    });
+    if let Some(decision) = decision {
+        resolution["decision"] = decision;
+    }
+    let affinity = affinity.map(|selection| {
+        serde_json::json!({
+            "source": selection.source.as_str(),
+            "epoch": selection.epoch,
+            "generation": selection.exact_generation,
+            "target_upstream_id": selection.target_upstream_id.as_deref(),
+            "binding_source": selection.binding_source.as_deref(),
+            "recent_upstreams": selection
+                .recent_upstreams
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>(),
+            "hard": selection.hard,
+            "blocked": selection.blocked,
+        })
+    });
+    crate::proxy::usage::RouteSnapshot {
+        requested_model: body.model().to_owned(),
+        resolved_model: model.model_id.clone(),
+        resolution: Some(resolution),
+        affinity,
+        candidates,
+        excluded,
+        truncated,
+    }
+}
+
 impl<'a> Session<'a> {
     pub(super) fn setup(request: ForwardRequest<'a>) -> (Self, Observation) {
         let ForwardRequest {
@@ -66,57 +180,17 @@ impl<'a> Session<'a> {
         let affinity_target = affinity
             .as_ref()
             .and_then(|selection| selection.target_upstream_id.clone());
-        let resolution_trace = serde_json::json!({
-            "rule_id": rule.id,
-            "scope": rule.scope,
-            "position": rule.position,
-            "match": rule.match_type,
-        });
-        let affinity_trace = affinity.as_ref().map(|selection| {
-            serde_json::json!({
-                "source": selection.source.as_str(),
-                "epoch": selection.epoch,
-                "generation": selection.exact_generation,
-                "target_upstream_id": selection.target_upstream_id.as_deref(),
-                "binding_source": selection.binding_source.as_deref(),
-                "recent_upstreams": selection
-                    .recent_upstreams
-                    .iter()
-                    .take(8)
-                    .cloned()
-                    .collect::<Vec<_>>(),
-                "hard": selection.hard,
-                "blocked": selection.blocked,
-            })
-        });
         let route_trace = config.features.route_trace.then(|| {
-            let mut candidates: Vec<_> = candidates
-                .iter()
-                .enumerate()
-                .map(|(index, candidate)| crate::proxy::usage::RouteCandidate {
-                    upstream_id: candidate.upstream.id.clone(),
-                    upstream_model: candidate.capability.upstream_model_id.clone(),
-                    tier: candidate.upstream.tier().as_str().to_owned(),
-                    order: (index + 1) as u32,
-                    state: "available".to_owned(),
-                    selected: index == 0,
-                    reason: None,
-                })
-                .collect();
-            let mut excluded =
-                routing::exclusions(config, &model.model_id, scope, routing::Endpoint::of(path));
-            let truncated = candidates.len() > 8 || excluded.len() > 8;
-            candidates.truncate(8);
-            excluded.truncate(8);
-            crate::proxy::usage::RouteSnapshot {
-                requested_model: body.model().to_owned(),
-                resolved_model: model.model_id.clone(),
-                resolution: Some(resolution_trace),
-                affinity: affinity_trace,
-                candidates,
-                excluded,
-                truncated,
-            }
+            build_route_trace(
+                config,
+                model,
+                &candidates,
+                scope,
+                path,
+                &body,
+                rule,
+                affinity.as_ref(),
+            )
         });
         let observation = Observation {
             facts: ForwardingFacts {

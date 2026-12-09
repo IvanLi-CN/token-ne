@@ -170,7 +170,17 @@ fn assemble_preserves_route_snapshot() {
         resolution: Some(serde_json::json!({
             "scope": "global",
             "position": 3,
-            "match": "glob"
+            "match": "glob",
+            "decision": {
+                "code": "affinity_exact_binding",
+                "selected_candidate_order": 1,
+                "selected_upstream_id": "up",
+                "selected_upstream_model": "m",
+                "tier": "primary",
+                "binding_source": "automatic",
+                "binding_generation": 7,
+                "recent_success": true
+            }
         })),
         affinity: Some(serde_json::json!({
             "source": "exact",
@@ -190,6 +200,7 @@ fn assemble_preserves_route_snapshot() {
             state: "available".into(),
             selected: true,
             reason: None,
+            reason_code: "affinity_exact_binding".into(),
         }],
         excluded: Vec::new(),
         truncated: false,
@@ -201,6 +212,11 @@ fn assemble_preserves_route_snapshot() {
     assert!(trace.affinity.is_some());
     assert!(trace.candidates[0].selected);
     assert_eq!(trace.candidates[0].order, 1);
+    assert_eq!(trace.candidates[0].reason_code, "affinity_exact_binding");
+    assert_eq!(
+        trace.resolution.as_ref().unwrap()["decision"]["code"],
+        "affinity_exact_binding"
+    );
     let value = serde_json::to_value(&event).unwrap();
     assert!(value.get("route_trace").is_some());
 }

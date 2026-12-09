@@ -422,6 +422,7 @@ async fn alias_requests_check_resolved_model_permissions_and_report_usage() {
         .unwrap()
         .push(capability);
     f["model_routes"] = json!([route("chat-fast", "exact", "gpt-4o-mini", 10, true)]);
+    f["features"]["route_trace"] = true.into();
     // Key 只允许目标全局 Model，不包含别名。
     f["downstream_keys"][0]["allowed_models"] = json!(["gpt-4o-mini"]);
     let state = state(&f);
@@ -463,6 +464,12 @@ async fn alias_requests_check_resolved_model_permissions_and_report_usage() {
         assert_eq!(event.upstream_model.as_deref(), Some("gpt-4o-mini-2026"));
         assert_eq!(event.upstream_id.as_deref(), Some(UPSTREAM));
         assert_eq!(event.outcome, "success");
+        let trace = event.route_trace.as_ref().expect("route trace");
+        assert_eq!(
+            trace.resolution.as_ref().unwrap()["decision"]["code"],
+            "stable_order"
+        );
+        assert_eq!(trace.candidates[0].reason_code, "stable_order");
         assert!(
             serde_json::to_string(event)
                 .unwrap()

@@ -122,6 +122,18 @@ export type RouteCandidate = {
   state: "available" | "disabled" | "proxy_unavailable" | "protocol_demoted" | string;
   selected: boolean;
   reason?: string | null;
+  reason_code?: string;
+};
+
+export type RouteDecisionReason = {
+  code: string;
+  selected_candidate_order: number;
+  selected_upstream_id: string;
+  selected_upstream_model?: string;
+  tier?: string;
+  binding_source?: string | null;
+  binding_generation?: number | null;
+  recent_success?: boolean;
 };
 
 export type RouteResolution = {
@@ -129,6 +141,7 @@ export type RouteResolution = {
   scope: "upstream" | "global" | "model_id";
   position?: number | null;
   match: "exact" | "glob" | "model_id";
+  decision?: RouteDecisionReason | null;
 };
 
 export type RouteAffinity = {

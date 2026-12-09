@@ -32,7 +32,17 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
       "rule_id": "0193f0c2-7b1a-7c3e-9f00-000000000010",
       "scope": "global",
       "position": 3,
-      "match": "glob"
+      "match": "glob",
+      "decision": {
+        "code": "affinity_exact_binding",
+        "selected_candidate_order": 1,
+        "selected_upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+        "selected_upstream_model": "gpt-5-2026-xx",
+        "tier": "primary",
+        "binding_source": "automatic",
+        "binding_generation": 7,
+        "recent_success": true
+      }
     },
     "affinity": {
       "source": "exact",
@@ -50,7 +60,18 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
         "upstream_model": "gpt-5-2026-xx",
         "tier": "primary",
         "order": 1,
-        "state": "available"
+        "state": "available",
+        "selected": true,
+        "reason_code": "affinity_exact_binding"
+      },
+      {
+        "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000005",
+        "upstream_model": "gpt-5-2026-xx",
+        "tier": "standard",
+        "order": 2,
+        "state": "available",
+        "selected": false,
+        "reason_code": "no_affinity_binding"
       }
     ],
     "excluded": [
@@ -70,7 +91,9 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - `http_status` 只在收到上游响应头时非空；传输失败为 `null`。
 - `retry=true` 表示这次尝试之后确实发起了下一次尝试；终态尝试必须为 `false`。
 - `terminal=true` 只允许出现在最后一次尝试，且其 `upstream_id`/`egress_mode`/`egress_proxy_id` 必须与终态事件一致。
-- `route_trace.candidates` 是实际尝试顺序；`excluded` 是被资格过滤掉、从未进入尝试顺序的绑定。两者各最多 8 条；字符串最多 64 字符，`upstream_model` 最多 128。
+- `route_trace.candidates` 是决策时候选顺序，不等同于尝试序列（尝试见 `attempts`）；`excluded` 是被资格过滤掉、从未进入尝试顺序的绑定。两者各最多 8 条；字符串最多 64 字符，`upstream_model` 最多 128。
+- `resolution.decision` 记录首个候选的结构化选择依据；`selected_candidate_order` 指向 `candidates.order`。控制面 MUST 以 `code`、选中候选、规则、亲和字段、`recent_success` 与档位展示依据，MUST NOT 用自然语言段落替代这些字段。
+- `candidates[].reason_code` 记录该候选相对首个候选的结构化比较代码；选中候选携带 `resolution.decision.code`，其余候选携带比较代码。
 - `route_trace` 与 `attempts` 合并序列化后最多 8 KiB；超出时截断并置 `truncated=true`，不得静默丢弃整个字段。
 
 ## 枚举
@@ -78,6 +101,8 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - `resolution.scope`: `upstream` | `global` | `model_id`
 - `resolution.match`: `exact` | `glob` | `model_id`
 - `candidate.state`: `available` | `disabled` | `proxy_unavailable` | `protocol_demoted`
+- `resolution.decision.code`: `affinity_exact_binding` | `affinity_manual_binding` | `affinity_manual_fallback` | `affinity_fault_failover` | `affinity_last_resort_deferred` | `affinity_last_resort_excluded` | `affinity_recent_success` | `affinity_tier` | `affinity_hash` | `affinity_blocked` | `stable_order`
+- `candidate.reason_code`: 选中候选为 `resolution.decision.code`；其余候选为 `no_affinity_binding` | `not_recent_success` | `lower_tier` | `hash_order` | `last_resort_deferred` | `stable_order_later`
 - `excluded.reason`: `scope_excluded` | `policy_denied` | `binding_disabled` | `upstream_disabled` | `proxy_unavailable` | `protocol_mismatch`
 - `attempt.error_class`: 与现有 usage event 的 `error_class` 同一封闭词表（`connect_error`、`dns_error`、`tls_error`、`first_byte_timeout`、`idle_timeout`、`upstream_http_error`、`upstream_stream_error`、`upstream_soft_error`、`local_validation_error`、`client_disconnected`、`aborted`、`unknown`）。
 - `affinity.source`: 与现有 `affinity_source` 同一词表；没有亲和键或功能关闭时为 `null`。
