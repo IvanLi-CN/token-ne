@@ -198,6 +198,9 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if e != nil {
 		return Snapshot{}, e
 	}
+	if e = s.compatibilitySection(ctx, tx, instance, &c); e != nil {
+		return Snapshot{}, e
+	}
 	proxyBound, e := s.egressSection(ctx, tx, instance, &c)
 	if e != nil {
 		return Snapshot{}, e
@@ -209,9 +212,6 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		return Snapshot{}, e
 	}
 	if e = s.protocolSection(ctx, tx, instance, &c); e != nil {
-		return Snapshot{}, e
-	}
-	if e = s.compatibilitySection(ctx, tx, instance, &c); e != nil {
 		return Snapshot{}, e
 	}
 	c.Models, c.Keys, c.Capabilities, e = filterConfig(c.Models, c.Keys, c.Capabilities)
@@ -263,7 +263,7 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if len(raw) > MaxSnapshot {
 		return Snapshot{}, fmt.Errorf("%w: snapshot exceeds 8 MiB", ErrInvalid)
 	}
-	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound, ImagesEnabled: imageActive, TierGated: tierGated}
+	result := Snapshot{Revision: c.Revision, Hash: Hash(raw), Body: raw, Schema: schema, ProxyBound: proxyBound, ImagesEnabled: imageActive, TierGated: tierGated, CompatibilityGated: c.compatibilityGated}
 	if override {
 		return result, nil
 	}

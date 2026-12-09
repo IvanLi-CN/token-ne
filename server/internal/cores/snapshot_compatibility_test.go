@@ -4,12 +4,28 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
+
+func TestAdmitDeniesWeightForCompatibilityGatedCore(t *testing.T) {
+	status := validStatus()
+	status.Features = append([]string{}, coreFeaturesOnly...)
+	now := time.Now()
+	instance := instanceRow{ID: status.Instance, Version: status.Version, ContainerID: ptr("container"),
+		State: "running", Weight: 100, Heartbeat: &now, Address: "core:8080"}
+	r := Runtime{Pool: &fakeDB{}, Peer: &fakePeer{status: status},
+		Config: fixedSnapshot{Snapshot{Revision: 1, Hash: status.Config.Hash, Schema: status.Config.Schema, CompatibilityGated: true}}}
+	pool, err := r.Admit(context.Background(), []instanceRow{instance})
+	if len(pool) != 0 || !errors.Is(err, ErrFeature) {
+		t.Fatalf("compatibility-gated core admitted: pool=%+v err=%v", pool, err)
+	}
+}
 
 func TestSnapshotFeaturesRequireCompatibilityCapabilities(t *testing.T) {
 	body := []byte(`{"config_schema_version":3,"features":{},"upstreams":[{"id":"u1","compatibility":{"request_headers":{"X-Title":"token-ne"}}}]}`)
@@ -61,7 +77,7 @@ func TestCompatibilitySectionFiltersByDeclaredFeature(t *testing.T) {
 	if err := s.compatibilitySection(context.Background(), &fakeTx{db: db}, "i", &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Upstreams) != 0 || string(body.Capabilities) != "[]" || len(body.ModelRoutes) != 0 || len(body.UpstreamPolicies) != 0 || body.Features[store.FeatureUpstreamRequestHeaders] {
+	if len(body.Upstreams) != 0 || string(body.Capabilities) != "[]" || len(body.ModelRoutes) != 0 || len(body.UpstreamPolicies) != 0 || body.Features[store.FeatureUpstreamRequestHeaders] || !body.compatibilityGated {
 		t.Fatalf("unsupported upstream survived: %+v", body)
 	}
 
@@ -73,7 +89,7 @@ func TestCompatibilitySectionFiltersByDeclaredFeature(t *testing.T) {
 	if err := s.compatibilitySection(context.Background(), &fakeTx{db: db}, "i", &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Upstreams) != 1 || len(body.ModelRoutes) != 1 || len(body.UpstreamPolicies) != 1 || !body.Features[store.FeatureUpstreamRequestHeaders] {
+	if len(body.Upstreams) != 1 || len(body.ModelRoutes) != 1 || len(body.UpstreamPolicies) != 1 || !body.Features[store.FeatureUpstreamRequestHeaders] || body.compatibilityGated {
 		t.Fatalf("declared upstream removed: %+v", body)
 	}
 }

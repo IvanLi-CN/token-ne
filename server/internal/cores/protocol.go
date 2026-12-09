@@ -492,6 +492,11 @@ type Snapshot struct {
 	// not keep a positive weight: a v2 reader would treat last_resort as an
 	// ordinary candidate and ignore blocked.
 	TierGated bool
+	// CompatibilityGated reports that at least one upstream was omitted because
+	// this core does not declare its compatibility capability. It must not keep a
+	// positive weight: its body would route fewer upstreams than the rest of the
+	// fleet while still reporting healthy.
+	CompatibilityGated bool
 }
 
 func (s Snapshot) Matches(status Status) bool {

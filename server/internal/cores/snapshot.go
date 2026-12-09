@@ -128,6 +128,10 @@ type configBody struct {
 	ModelRoutes             []routeRule      `json:"model_routes,omitempty"`
 	UpstreamPolicies        []upstreamPolicy `json:"upstream_policies,omitempty"`
 	EgressProxies           []egressProxy    `json:"egress_proxies,omitempty"`
+	// compatibilityGated records that this instance could not receive an
+	// upstream because it lacks a declared compatibility capability. The body
+	// omits that upstream, so admission must keep the instance out of the pool.
+	compatibilityGated bool
 }
 
 // egressProxy is the snapshot projection of one proxy profile: the internal

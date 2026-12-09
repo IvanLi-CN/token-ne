@@ -156,13 +156,13 @@
 - core MUST 在 `/internal/v1/meta` 声明以下 capability：`upstream_endpoint_paths`、`upstream_request_headers`、`upstream_body_defaults`、`upstream_rewrite_ops`、`upstream_session_header`。
 - 控制面 MUST 在发布上游配置前检查所有可能接收该上游流量的 core；任一 core 缺少所需 capability 时，保存 MUST 返回 `409 core_feature_unavailable`，并在详情中给出缺失能力。
 - 旧 core MUST 继续服务不含新字段的上游；新字段不得以“旧 core 静默忽略”的方式发布。
-- 编辑器在选中预设或编辑兼容覆盖时 MUST 提示缺失能力；已有上游不受目录新增 capability 影响，直到管理员保存新字段。
+- 编辑器在选中预设或编辑兼容覆盖时 MUST 展示预设所需 capability；缺失能力由保存时的 `409 core_feature_unavailable` 提示。已有上游不受目录新增 capability 影响，直到管理员保存新字段。
 - Inputs: 预设所需能力、core meta、上游写入；Outputs: 允许发布或 409。
 - Acceptance: 只运行旧 core 时保存带 `rewrite_ops` 的上游返回 409；升级 core 后保存成功。
 
 ### REQ-UPP-014 — 审计与可观测性
 
-- 上游创建/更新审计 MUST 记录 `provider_preset`、`provider_catalog_version` 和发生变化的 `compatibility` 键集合；MUST NOT 记录 header 值、body 默认值或重写操作的值。
+- 上游创建/更新审计 MUST 记录 `provider_preset`、存在 `provider_preset` 时的 `provider_catalog_version`，以及发生变化的 `compatibility` 键集合（存在性或值变化，仅记录键名）；MUST NOT 记录 header 值、body 默认值或重写操作的值。
 - 预设应用与替换动作 MUST 只在管理面发生；不得改变用量事件 schema、计费归属或请求详情字段。
 - core MUST 在请求日志中保留现有上游 ID 与请求 ID；不得把派生会话头原文写入日志。
 - Inputs: 审计事件、上游变更；Outputs: 可追溯的变更记录。

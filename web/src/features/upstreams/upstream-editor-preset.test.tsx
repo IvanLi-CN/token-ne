@@ -109,6 +109,6 @@ describe("locked upstream connection", () => {
       </QueryClientProvider>,
     );
     await screen.findByRole("heading", { name: "上游模型绑定" });
-    expect(screen.queryByText("高级：兼容覆盖（JSON）")).toBeNull();
+    expect(screen.queryByLabelText("兼容覆盖（JSON）")).toBeNull();
   });
 });

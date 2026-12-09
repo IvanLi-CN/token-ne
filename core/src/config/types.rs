@@ -306,12 +306,21 @@ pub struct RewriteOp {
 #[serde(deny_unknown_fields)]
 pub struct RewriteWhen {
     pub path: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present_bool")]
     pub exists: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_present_value")]
     pub equals: Option<Value>,
     #[serde(default, deserialize_with = "deserialize_present_value")]
     pub not_equals: Option<Value>,
+}
+
+/// A present JSON null is not the same as an absent `exists`; the control plane
+/// rejects it, so the core must not silently accept it either.
+fn deserialize_present_bool<'de, D>(deserializer: D) -> std::result::Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(bool::deserialize(deserializer)?))
 }
 
 /// Distinguish a missing field from a present JSON null: the control plane's

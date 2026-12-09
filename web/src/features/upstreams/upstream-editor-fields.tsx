@@ -68,7 +68,8 @@ export function UpstreamProviderSection({
   const catalogUnavailable = providers.isError;
   const unknown =
     providers.isSuccess && value !== "" && !presets.some((candidate) => candidate.id === value);
-  const retainedUnavailable = catalogUnavailable && value !== "";
+  const retainedUnavailable =
+    catalogUnavailable && value !== "" && !presets.some((candidate) => candidate.id === value);
   const summary = preset ? presetFieldSummary(preset) : [];
   return (
     <section className="grid gap-3" aria-label="厂商预设">

@@ -174,6 +174,52 @@ describe("upstream provider presets", () => {
     expect(screen.getByRole("button", { name: "替换为预设" })).toBeTruthy();
   });
 
+  it("keeps a saved preset visible when the catalog is unavailable", async () => {
+    let body: Record<string, unknown> | undefined;
+    const legacy = { ...upstream, provider_preset: "openrouter" };
+    const fetch = presetFetch();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstream-providers") {
+        return response({ error: { code: "storage_unavailable" } }, 500);
+      }
+      if (url === "/api/upstreams/upstream-1" && init.method === "PUT") {
+        body = JSON.parse(String(init.body));
+        return response(legacy);
+      }
+      return response({ data: url === "/api/models" ? [model] : [legacy] });
+    });
+    mountUpstreams("/upstreams/upstream-1/edit");
+    const trigger = await screen.findByRole("combobox", { name: "厂商预设" });
+    await waitFor(() => expect(trigger.textContent).toContain("目录不可用（openrouter）"));
+    expect(screen.getByText(/预设目录读取失败/)).toBeTruthy();
+    expect(screen.queryByText(/未知预设/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body?.provider_preset).toBe("openrouter");
+  });
+
+  it("round-trips a saved compatibility object through the editor", async () => {
+    let body: Record<string, unknown> | undefined;
+    const compatibility = { request_headers: { "X-Title": "token-ne" } };
+    const edited = { ...upstream, compatibility };
+    const fetch = presetFetch();
+    fetch.mockImplementation(async (url: string, init: RequestInit = {}) => {
+      if (url === "/api/upstream-providers") return response(providerCatalog);
+      if (url === "/api/upstreams/upstream-1" && init.method === "PUT") {
+        body = JSON.parse(String(init.body));
+        return response(edited);
+      }
+      return response({ data: url === "/api/models" ? [model] : [edited] });
+    });
+    mountUpstreams("/upstreams/upstream-1/edit");
+    await screen.findByRole("heading", { name: "编辑上游" });
+    const textarea = (await screen.findByLabelText("兼容覆盖（JSON）")) as HTMLTextAreaElement;
+    expect(JSON.parse(textarea.value)).toEqual(compatibility);
+    fireEvent.click(screen.getByRole("button", { name: "保存上游" }));
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body?.compatibility).toEqual(compatibility);
+  });
+
   it("protects a non-empty draft Base URL and treats whitespace as empty", async () => {
     mountUpstreams("/upstreams/new", {
       upstreamDraft: { name: "Draft", base_url: "https://draft.example/v1" },
@@ -189,6 +235,30 @@ describe("upstream provider presets", () => {
     expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
       "https://api.moonshot.cn",
     );
+  });
+
+  it("protects edited compatibility across preset switches", async () => {
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await chooseProvider("OpenRouter");
+    const custom = '{"request_headers":{"X-Custom":"kept"}}';
+    fireEvent.change(screen.getByLabelText("兼容覆盖（JSON）"), { target: { value: custom } });
+    await chooseProvider("DeepSeek");
+    expect((screen.getByLabelText("兼容覆盖（JSON）") as HTMLTextAreaElement).value).toBe(custom);
+    expect(screen.getByText(/已编辑字段不会被覆盖：兼容覆盖/)).toBeTruthy();
+  });
+
+  it("protects an edited wire protocol across preset switches", async () => {
+    mountUpstreams();
+    fireEvent.click(await screen.findByRole("button", { name: "创建上游" }));
+    await chooseProvider("通义千问");
+    fireEvent.click(screen.getByRole("combobox", { name: "上游线协议" }));
+    fireEvent.click(await screen.findByRole("option", { name: "OpenAI Responses" }));
+    await chooseProvider("DeepSeek");
+    expect(screen.getByRole("combobox", { name: "上游线协议" }).textContent).toContain(
+      "OpenAI Responses",
+    );
+    expect(screen.getByText(/已编辑字段不会被覆盖：线协议/)).toBeTruthy();
   });
 
   it("echoes an unknown saved preset and keeps it when saving unchanged", async () => {

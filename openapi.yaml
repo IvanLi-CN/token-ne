@@ -7490,7 +7490,10 @@ components:
           pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
           description: 选中的上游厂商预设 id；仅管理面元数据，core 忽略。预设保存为具体字段，不随目录更新回溯修改。
         compatibility:
-          $ref: "#/components/schemas/UpstreamCompatibility"
+          anyOf:
+            - $ref: "#/components/schemas/UpstreamCompatibility"
+            - type: "null"
+          description: 兼容覆盖；null 与省略都表示清空。
         capabilities_revision:
           type: integer
           minimum: 1
@@ -7606,7 +7609,10 @@ components:
           pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
           description: 选中的上游厂商预设 id；仅管理面元数据，core 忽略。预设保存为具体字段，不随目录更新回溯修改。
         compatibility:
-          $ref: "#/components/schemas/UpstreamCompatibility"
+          anyOf:
+            - $ref: "#/components/schemas/UpstreamCompatibility"
+            - type: "null"
+          description: 兼容覆盖；null 或省略表示清空。
         models:
           type: array
           items:

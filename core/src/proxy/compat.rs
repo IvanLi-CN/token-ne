@@ -72,11 +72,21 @@ pub(crate) enum CompatError {
 /// query or fragment. The host always comes from the validated base URL.
 pub(crate) fn valid_endpoint_path(path: &str) -> bool {
     !path.is_empty()
+        && path != "/v1/images/variations"
         && path.len() <= MAX_PATH_BYTES
         && path.starts_with('/')
         && !path.contains("://")
         && !path.contains(['?', '#'])
         && !path.contains("..")
+}
+
+/// Header values must be representable by `HeaderValue::from_str`: visible
+/// ASCII plus tab. Non-ASCII bytes would pass a control-character check but
+/// fail at request time.
+fn valid_header_value(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte == b'\t' || (0x20..=0x7e).contains(&byte))
 }
 
 /// JSON Pointer style path as accepted by the control plane: absolute, no
@@ -358,6 +368,14 @@ pub(crate) fn apply_rewrite_ops(value: &mut Value, ops: &[RewriteOp]) -> Result<
         if !op.to.is_empty() {
             check_target(&op.to)?;
         }
+        if op.op == "rename"
+            && op
+                .to
+                .strip_prefix(&op.from)
+                .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return Err(CompatError::Path);
+        }
         if let Some(when) = &op.when {
             check_target(&when.path)?;
         }
@@ -637,12 +655,10 @@ pub(crate) fn session_value(
     } else {
         base.to_owned()
     };
-    // A hostile client can put control characters in its affinity key. Never
-    // fail the request over a derived header: fall back to the safe UUID.
-    if value
-        .bytes()
-        .any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f)
-    {
+    // A hostile client can put control characters or non-ASCII bytes in its
+    // affinity key. Never fail the request over a derived header: fall back to
+    // the safe UUID.
+    if !valid_header_value(&value) {
         return Some(request_uuid.to_owned());
     }
     Some(value)
@@ -663,7 +679,15 @@ fn valid_rewrite_op(op: &RewriteOp) -> bool {
     match op.op.as_str() {
         "set" | "set_if_absent" => !op.path.is_empty() && op.value.is_some(),
         "delete" => !op.path.is_empty(),
-        "rename" | "copy" => !op.from.is_empty() && !op.to.is_empty(),
+        "rename" | "copy" => {
+            !op.from.is_empty()
+                && !op.to.is_empty()
+                && !(op.op == "rename"
+                    && op
+                        .to
+                        .strip_prefix(&op.from)
+                        .is_some_and(|rest| rest.starts_with('/')))
+        }
         _ => false,
     }
 }
@@ -684,11 +708,7 @@ pub(crate) fn validate_compatibility(compatibility: &Compatibility) -> Result<()
         if !is_http_token(name) || forbidden_header(name) {
             return Err(format!("request_headers.{name}"));
         }
-        if value.len() > MAX_HEADER_VALUE_BYTES
-            || value.chars().any(|c| {
-                c == '\r' || c == '\n' || c == '\u{7f}' || ((c as u32) < 0x20 && c != '\t')
-            })
-        {
+        if value.len() > MAX_HEADER_VALUE_BYTES || !valid_header_value(value) {
             return Err(format!("request_headers.{name}"));
         }
         total_header_bytes += name.len() + value.len();
@@ -916,6 +936,13 @@ mod tests {
             ..Default::default()
         }];
         assert_eq!(apply_rewrite_ops(&mut body, &ops), Err(CompatError::Path));
+        let ops = vec![RewriteOp {
+            op: "rename".into(),
+            from: "/a".into(),
+            to: "/a/b".into(),
+            ..Default::default()
+        }];
+        assert_eq!(apply_rewrite_ops(&mut body, &ops), Err(CompatError::Path));
     }
 
     #[test]
@@ -1126,10 +1153,19 @@ mod tests {
             session_value(&plain, Some("bad\r\nvalue"), "uuid-a", "key-1").unwrap(),
             "uuid-a"
         );
+        assert_eq!(
+            session_value(&plain, Some("会话"), "uuid-a", "key-1").unwrap(),
+            "uuid-a"
+        );
     }
 
     #[test]
     fn validation_rejects_invalid_paths_headers_and_conflicts() {
+        assert!(
+            serde_json::from_value::<RewriteWhen>(json!({"path": "/x", "exists": null})).is_err()
+        );
+        let missing: RewriteWhen = serde_json::from_value(json!({"path": "/x"})).unwrap();
+        assert_eq!(missing.exists, None);
         let cases = [
             Compatibility {
                 endpoint_paths: BTreeMap::from([("chat".into(), "/chat".into())]),
@@ -1157,6 +1193,13 @@ mod tests {
                 ..Default::default()
             },
             Compatibility {
+                endpoint_paths: BTreeMap::from([(
+                    "images_generations".into(),
+                    "/v1/images/variations".into(),
+                )]),
+                ..Default::default()
+            },
+            Compatibility {
                 request_headers: BTreeMap::from([("Bad Header".into(), "x".into())]),
                 ..Default::default()
             },
@@ -1166,6 +1209,10 @@ mod tests {
             },
             Compatibility {
                 request_headers: BTreeMap::from([("X-Title".into(), "a\r\nb".into())]),
+                ..Default::default()
+            },
+            Compatibility {
+                request_headers: BTreeMap::from([("X-Title".into(), "café".into())]),
                 ..Default::default()
             },
             Compatibility {
@@ -1185,6 +1232,15 @@ mod tests {
                     op: "move".into(),
                     path: "/x".into(),
                     value: Some(json!(1)),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            Compatibility {
+                rewrite_ops: vec![RewriteOp {
+                    op: "rename".into(),
+                    from: "/a".into(),
+                    to: "/a/b".into(),
                     ..Default::default()
                 }],
                 ..Default::default()

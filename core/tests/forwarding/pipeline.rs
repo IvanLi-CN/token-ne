@@ -188,30 +188,34 @@ async fn retries_503_then_forwards_unchanged_success_and_rewrites_request_once()
 #[tokio::test]
 async fn compatibility_applies_path_headers_and_a_stable_session_across_retries() {
     let attempts = Arc::new(AtomicUsize::new(0));
-    type Captured = (Option<String>, Option<String>, Option<String>);
+    type Captured = (Option<String>, Option<String>, Option<String>, Value);
     let seen: Arc<Mutex<Vec<Captured>>> = Arc::new(Mutex::new(Vec::new()));
     let counter = attempts.clone();
     let recorder = seen.clone();
     let target = upstream(Router::new().route(
         // The preset path, not the default `/v1/chat/completions`.
         "/chat/completions",
-        post(move |headers: HeaderMap| {
+        post(move |request: Request<Body>| {
             let attempt = counter.fetch_add(1, Ordering::SeqCst);
-            recorder.lock().unwrap().push((
-                headers
-                    .get("x-title")
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned),
-                headers
-                    .get("x-opencode-session")
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned),
-                headers
-                    .get("authorization")
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned),
-            ));
+            let headers = request.headers().clone();
             async move {
+                let bytes = to_bytes(request.into_body(), 1024).await.unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                recorder.lock().unwrap().push((
+                    headers
+                        .get("x-title")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                    headers
+                        .get("x-opencode-session")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                    headers
+                        .get("authorization")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned),
+                    body,
+                ));
                 if attempt == 0 {
                     (StatusCode::SERVICE_UNAVAILABLE, "try again").into_response()
                 } else {
@@ -230,6 +234,8 @@ async fn compatibility_applies_path_headers_and_a_stable_session_across_retries(
         for feature in [
             "upstream_endpoint_paths",
             "upstream_request_headers",
+            "upstream_body_defaults",
+            "upstream_rewrite_ops",
             "upstream_session_header",
         ] {
             config["features"][feature] = json!(true);
@@ -240,6 +246,8 @@ async fn compatibility_applies_path_headers_and_a_stable_session_across_retries(
             upstream["compatibility"] = json!({
                 "endpoint_paths": {"chat_completions": "/chat/completions"},
                 "request_headers": {"X-Title": "token-ne"},
+                "body_defaults": {"temperature": 0.2},
+                "rewrite_ops": [{"op": "set", "path": "/compat_marker", "value": "once"}],
                 "session_header": {
                     "name": "x-opencode-session",
                     "source": "affinity",
@@ -258,14 +266,20 @@ async fn compatibility_applies_path_headers_and_a_stable_session_across_retries(
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
-    for (title, session, auth) in seen.iter() {
+    for (title, session, auth, body) in seen.iter() {
         assert_eq!(title.as_deref(), Some("token-ne"));
         assert_eq!(auth.as_deref(), Some("Bearer sk-example"));
         let session = session.as_ref().expect("derived session header");
         assert_eq!(session.len(), 32);
         assert!(session.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(body["temperature"], 0.2);
+        assert_eq!(body["compat_marker"], "once");
     }
     assert_eq!(seen[0].1, seen[1].1, "retries reuse the same session value");
+    assert_eq!(seen[0].3["temperature"], 0.2);
+    assert_eq!(seen[1].3["temperature"], 0.2);
+    assert_eq!(seen[0].3["compat_marker"], "once");
+    assert_eq!(seen[1].3["compat_marker"], "once");
 }
 
 #[tokio::test]

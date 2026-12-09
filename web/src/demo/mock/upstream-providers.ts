@@ -92,7 +92,7 @@ export const demoProviderCatalog: ProviderPreset[] = [
       ],
     },
     required_capabilities: ["upstream_rewrite_ops", "protocol_conversion"],
-    docs_url: "https://help.aliyun.com/zh/model-studio",
+    docs_url: "https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope",
   },
   {
     id: "minimax",
@@ -129,7 +129,7 @@ export const demoProviderCatalog: ProviderPreset[] = [
       ],
     },
     required_capabilities: ["upstream_rewrite_ops", "protocol_conversion"],
-    docs_url: "https://console.groq.com/docs",
+    docs_url: "https://console.groq.com/docs/openai",
   },
   {
     id: "xai",

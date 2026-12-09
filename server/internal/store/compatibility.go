@@ -136,6 +136,87 @@ func DecodeCompatibility(raw json.RawMessage) (Compatibility, error) {
 
 var errTrailingCompatibility = &FieldError{Path: "compatibility", Reason: "must be one JSON object", Kind: ErrReference}
 
+var compatibilityRootKeys = map[string]bool{
+	"endpoint_paths": true, "request_headers": true, "body_defaults": true,
+	"rewrite_ops": true, "transform_options": true, "session_header": true,
+}
+
+var rewriteOpKeys = map[string]bool{
+	"op": true, "path": true, "from": true, "to": true, "value": true, "when": true,
+}
+
+var rewriteWhenKeys = map[string]bool{
+	"path": true, "exists": true, "equals": true, "not_equals": true,
+}
+
+var transformOptionKeys = map[string]bool{
+	"reasoning_effort_map": true, "max_tokens_field": true,
+	"response_format_downgrade": true, "tool_choice_auto": true,
+	"developer_to_system": true, "force_array_stop": true,
+	"merge_consecutive_tool_calls": true, "user_id_normalize": true,
+	"request_id_fallback": true,
+}
+
+var sessionHeaderKeys = map[string]bool{"name": true, "source": true, "hash": true}
+
+// validateCompatibilityKeys rejects keys that Go's case-insensitive decoder
+// would otherwise accept but the core's case-sensitive serde types reject.
+func validateCompatibilityKeys(raw json.RawMessage) *FieldError {
+	trimmed := trimCompat(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var root map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &root) != nil {
+		return nil
+	}
+	if e := exactCompatibilityKeys(root, "compatibility", compatibilityRootKeys); e != nil {
+		return e
+	}
+	if e := exactCompatibilityKeysForObject(root["transform_options"], "compatibility.transform_options", transformOptionKeys); e != nil {
+		return e
+	}
+	if e := exactCompatibilityKeysForObject(root["session_header"], "compatibility.session_header", sessionHeaderKeys); e != nil {
+		return e
+	}
+	if rawOps := root["rewrite_ops"]; len(rawOps) > 0 && !isNullJSON(rawOps) {
+		var operations []map[string]json.RawMessage
+		if json.Unmarshal(rawOps, &operations) != nil {
+			return nil
+		}
+		for index, operation := range operations {
+			path := "compatibility.rewrite_ops[" + itoa(index) + "]"
+			if e := exactCompatibilityKeys(operation, path, rewriteOpKeys); e != nil {
+				return e
+			}
+			if e := exactCompatibilityKeysForObject(operation["when"], path+".when", rewriteWhenKeys); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+func exactCompatibilityKeysForObject(raw json.RawMessage, path string, allowed map[string]bool) *FieldError {
+	if len(raw) == 0 || isNullJSON(raw) {
+		return nil
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return nil
+	}
+	return exactCompatibilityKeys(object, path, allowed)
+}
+
+func exactCompatibilityKeys(object map[string]json.RawMessage, path string, allowed map[string]bool) *FieldError {
+	for key := range object {
+		if !allowed[key] {
+			return &FieldError{Path: path + "." + key, Reason: "unknown field", Kind: ErrReference}
+		}
+	}
+	return nil
+}
+
 // ValidateCompatibility is the management-boundary check. The core repeats the
 // safety checks it needs at request time; this function is what keeps invalid
 // values out of the database and the snapshot.
@@ -146,6 +227,9 @@ func ValidateCompatibility(raw json.RawMessage) *FieldError {
 			return field
 		}
 		return &FieldError{Path: "compatibility", Reason: "must be a JSON object with known fields", Kind: ErrReference}
+	}
+	if e := validateCompatibilityKeys(raw); e != nil {
+		return e
 	}
 	if e := validateNonNullCompatibilityFields(raw); e != nil {
 		return e
@@ -169,7 +253,7 @@ func ValidateCompatibility(raw json.RawMessage) *FieldError {
 		if !headerNamePattern.MatchString(name) || forbiddenHeaders[lower] || strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "x-token-ne-") {
 			return &FieldError{Path: "compatibility.request_headers." + name, Reason: "header is not allowed", Kind: ErrReference}
 		}
-		if len(value) > 1024 || strings.ContainsAny(value, "\r\n") || strings.ContainsFunc(value, func(r rune) bool { return (r < 0x20 && r != '\t') || r == 0x7f }) {
+		if len(value) > 1024 || !validHeaderValue(value) {
 			return &FieldError{Path: "compatibility.request_headers." + name, Reason: "header value is invalid", Kind: ErrReference}
 		}
 		totalHeaderBytes += len(name) + len(value)
@@ -243,6 +327,11 @@ func validateNonNullCompatibilityFields(raw json.RawMessage) *FieldError {
 	var object map[string]json.RawMessage
 	if json.Unmarshal(trimmed, &object) != nil {
 		return nil
+	}
+	for _, field := range compatibilityKeyOrder {
+		if raw, present := object[field]; present && isNullJSON(raw) {
+			return &FieldError{Path: "compatibility." + field, Reason: "must not be null", Kind: ErrReference}
+		}
 	}
 	if e := validateNoNullMap(object["endpoint_paths"], "compatibility.endpoint_paths"); e != nil {
 		return e
@@ -329,6 +418,9 @@ func validateNoNullTransformOptions(raw json.RawMessage) *FieldError {
 			return &FieldError{Path: "compatibility.transform_options." + field, Reason: "must not be null", Kind: ErrReference}
 		}
 	}
+	if entry, present := options["reasoning_effort_map"]; present && isNullJSON(entry) {
+		return &FieldError{Path: "compatibility.transform_options.reasoning_effort_map", Reason: "must not be null", Kind: ErrReference}
+	}
 	return validateNoNullMap(options["reasoning_effort_map"], "compatibility.transform_options.reasoning_effort_map")
 }
 
@@ -356,10 +448,19 @@ func isNullJSON(raw json.RawMessage) bool {
 }
 
 func validEndpointPath(path string) bool {
-	if path == "" || len(path) > 256 || !strings.HasPrefix(path, "/") {
+	if path == "" || path == "/v1/images/variations" || len(path) > 256 || !strings.HasPrefix(path, "/") {
 		return false
 	}
 	return !strings.Contains(path, "://") && !strings.ContainsAny(path, "?#") && !strings.Contains(path, "..")
+}
+
+func validHeaderValue(value string) bool {
+	for i := range len(value) {
+		if value[i] != '\t' && (value[i] < 0x20 || value[i] > 0x7e) {
+			return false
+		}
+	}
+	return true
 }
 
 func validJSONPointer(path string) bool {
@@ -378,7 +479,7 @@ func validRewriteOp(op RewriteOp) bool {
 	case "delete":
 		return op.Path != ""
 	case "rename":
-		return op.From != "" && op.To != ""
+		return op.From != "" && op.To != "" && !strings.HasPrefix(op.To, op.From+"/")
 	case "copy":
 		return op.From != "" && op.To != ""
 	default:
@@ -442,26 +543,42 @@ func CompatibilityAudit(raw json.RawMessage) json.RawMessage {
 }
 
 // CompatibilityAuditChange records the resulting compatibility keys and the
-// keys that appeared or disappeared. Values are deliberately omitted.
+// keys whose presence or raw value changed. Values are deliberately omitted.
 func CompatibilityAuditChange(before, after json.RawMessage) json.RawMessage {
-	beforeKeys := compatibilityKeys(before)
 	afterKeys := compatibilityKeys(after)
-	beforeSet := make(map[string]bool, len(beforeKeys))
-	for _, key := range beforeKeys {
-		beforeSet[key] = true
-	}
-	afterSet := make(map[string]bool, len(afterKeys))
-	for _, key := range afterKeys {
-		afterSet[key] = true
-	}
+	beforeSections := compatibilitySections(before)
+	afterSections := compatibilitySections(after)
 	changed := []string{}
 	for _, key := range compatibilityKeyOrder {
-		if beforeSet[key] != afterSet[key] {
+		beforeRaw, beforePresent := beforeSections[key]
+		afterRaw, afterPresent := afterSections[key]
+		if beforePresent != afterPresent || !bytes.Equal(beforeRaw, afterRaw) {
 			changed = append(changed, key)
 		}
 	}
 	encoded, _ := json.Marshal(map[string]any{"keys": afterKeys, "changed": changed})
 	return encoded
+}
+
+// compatibilitySections returns the compact raw value of every non-empty
+// compatibility section. The audit compares these bytes so a value-only edit is
+// recorded without ever exposing the value itself.
+func compatibilitySections(raw json.RawMessage) map[string]json.RawMessage {
+	trimmed := trimCompat(raw)
+	if len(trimmed) == 0 {
+		return map[string]json.RawMessage{}
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &object) != nil {
+		return map[string]json.RawMessage{}
+	}
+	out := make(map[string]json.RawMessage, len(object))
+	for key, value := range object {
+		if !isNullJSON(value) && !bytes.Equal(bytes.TrimSpace(value), []byte("{}")) && !bytes.Equal(bytes.TrimSpace(value), []byte("[]")) {
+			out[key] = bytes.TrimSpace(value)
+		}
+	}
+	return out
 }
 
 var compatibilityKeyOrder = []string{

@@ -13,7 +13,9 @@ import (
 // receive an upstream carrying that field: it would ignore the override and
 // route with the wrong path, headers or body shape. Such upstreams are removed
 // with their relations, exactly like an unsupported egress binding, instead of
-// publishing a field the core would silently drop.
+// publishing a field the core would silently drop. The compatibilityGated flag
+// then keeps that instance out of the traffic pool so it cannot serve a subset
+// of the fleet while reporting healthy.
 func (s *Snapshots) compatibilitySection(ctx context.Context, tx pgx.Tx, instance string, c *configBody) error {
 	needed := map[string][]string{}
 	for _, u := range c.Upstreams {
@@ -42,6 +44,7 @@ func (s *Snapshots) compatibilitySection(ctx context.Context, tx pgx.Tx, instanc
 		}
 	}
 	if len(removed) > 0 {
+		c.compatibilityGated = true
 		c.Upstreams = c.filterBoundUpstreams(removed)
 		if c.Capabilities, err = dropUpstreamRelations(c.Capabilities, removed); err != nil {
 			return err

@@ -30,6 +30,14 @@ func TestValidateCompatibility(t *testing.T) {
 		{"origin header", `{"request_headers":{"Origin":"https://admin.example"}}`, "compatibility.request_headers.Origin"},
 		{"header newline", `{"request_headers":{"X-Title":"a\nb"}}`, "compatibility.request_headers.X-Title"},
 		{"header DEL", `{"request_headers":{"X-Title":"a\u007fb"}}`, "compatibility.request_headers.X-Title"},
+		{"header non-ascii", `{"request_headers":{"X-Title":"caf\u00e9"}}`, "compatibility.request_headers.X-Title"},
+		{"mis-cased root", `{"Request_Headers":{"X-Title":"token-ne"}}`, "compatibility.Request_Headers"},
+		{"mis-cased op", `{"rewrite_ops":[{"Op":"delete","path":"/x"}]}`, "compatibility.rewrite_ops[0].Op"},
+		{"mis-cased when", `{"rewrite_ops":[{"op":"delete","path":"/x","when":{"Path":"/y"}}]}`, "compatibility.rewrite_ops[0].when.Path"},
+		{"mis-cased transform", `{"transform_options":{"Response_Format_Downgrade":true}}`, "compatibility.transform_options.Response_Format_Downgrade"},
+		{"mis-cased session", `{"session_header":{"name":"x-s","source":"affinity","Hash":true}}`, "compatibility.session_header.Hash"},
+		{"retired image path", `{"endpoint_paths":{"images_generations":"/v1/images/variations"}}`, "compatibility.endpoint_paths.images_generations"},
+		{"rename into child", `{"rewrite_ops":[{"op":"rename","from":"/a","to":"/a/b"}]}`, "compatibility.rewrite_ops[0]"},
 		{"reserved body", `{"body_defaults":{"model":"x"}}`, "compatibility.body_defaults.model"},
 		{"reserved rewrite", `{"rewrite_ops":[{"op":"delete","path":"/messages"}]}`, "compatibility.rewrite_ops[0]"},
 		{"unknown op", `{"rewrite_ops":[{"op":"explode","path":"/x"}]}`, "compatibility.rewrite_ops[0]"},
@@ -38,8 +46,10 @@ func TestValidateCompatibility(t *testing.T) {
 		{"session hash missing", `{"session_header":{"name":"x-s","source":"affinity"}}`, "compatibility.session_header.hash"},
 		{"session hash null", `{"session_header":{"name":"x-s","source":"affinity","hash":null}}`, "compatibility.session_header.hash"},
 		{"null request header", `{"request_headers":{"X-Title":null}}`, "compatibility.request_headers.X-Title"},
+		{"null section", `{"endpoint_paths":null}`, "compatibility.endpoint_paths"},
 		{"null endpoint path", `{"endpoint_paths":{"chat_completions":null}}`, "compatibility.endpoint_paths.chat_completions"},
 		{"null transform bool", `{"transform_options":{"response_format_downgrade":null}}`, "compatibility.transform_options.response_format_downgrade"},
+		{"null reasoning map", `{"transform_options":{"reasoning_effort_map":null}}`, "compatibility.transform_options.reasoning_effort_map"},
 		{"null reasoning value", `{"transform_options":{"reasoning_effort_map":{"high":null}}}`, "compatibility.transform_options.reasoning_effort_map.high"},
 		{"null rewrite path", `{"rewrite_ops":[{"op":"delete","path":null}]}`, "compatibility.rewrite_ops[0].path"},
 	} {
@@ -93,6 +103,15 @@ func TestCompatibilityAuditChangeReportsRemovedKeys(t *testing.T) {
 	after := json.RawMessage(`{}`)
 	audit := string(CompatibilityAuditChange(before, after))
 	if !strings.Contains(audit, `"changed":["request_headers"]`) || strings.Contains(audit, "token-ne") {
+		t.Fatalf("audit change = %s", audit)
+	}
+}
+
+func TestCompatibilityAuditChangeReportsValueEdits(t *testing.T) {
+	before := json.RawMessage(`{"request_headers":{"X-Title":"token-ne"}}`)
+	after := json.RawMessage(`{"request_headers":{"X-Title":"other"}}`)
+	audit := string(CompatibilityAuditChange(before, after))
+	if !strings.Contains(audit, `"changed":["request_headers"]`) || strings.Contains(audit, "token-ne") || strings.Contains(audit, "other") {
 		t.Fatalf("audit change = %s", audit)
 	}
 }
