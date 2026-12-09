@@ -96,7 +96,7 @@
 - 上游详情的 scoped 历史 MUST 提供 URL 可寻址的口径切换：“终态在此”（默认）与“经过此上游”；实时尾部 MUST 保持终态口径，并在“经过此上游”下明确标注。
 - “终态在此” MUST 一行一个请求，只包含终态尝试命中该上游的请求。
 - “经过此上游” MUST 一行一个请求，包含至少一次尝试命中该上游的请求，并按请求去重；每行 MUST 携带 `attempts_here`、`attempts_total`、`relation`（`terminal` / `failover_away` / `failover_in`）与终态上游。
-- 功能启用时，表头 MUST 同时显示终态请求数与经过请求数；两者 MUST 是按请求去重的计数。
+- 轨迹区 MUST NOT 展示终态请求数与经过请求数的聚合计数；口径切换由标签表达。
 - 对话与模型聚合 MUST 保持“落地”口径，只统计终态命中该上游的调用；MAY 展示 touched 计数或 chip，但 MUST NOT 把只尝试过的调用计入 Token、费用或延迟聚合。
 - 记录行 MUST 复用共享的请求详情抽屉；打开转出请求时 MUST 展示完整尝试链与终态上游。
 - Inputs: 尝试事实、终态事件、上游 ID。
@@ -199,9 +199,9 @@
 
 ### VER-TRACE-007
 
-- Method: 上游详情 API/UI 测试构造终态命中、先失败后转出、先他处后转入三类请求；检查 URL 口径、去重、计数与聚合。
+- Method: 上游详情 API/UI 测试构造终态命中、先失败后转出、先他处后转入三类请求；检查 URL 口径、去重与聚合，并断言轨迹区不展示聚合计数。
 - covers: `REQ-TRACE-007`
-- Pass condition: 两个口径返回不同集合且可 URL 恢复；“经过”按请求去重；`relation`/`attempts_here`/`attempts_total` 正确；Token/费用/延迟聚合仍只含终态命中调用。
+- Pass condition: 两个口径返回不同集合且可 URL 恢复；“经过”按请求去重；`relation`/`attempts_here`/`attempts_total` 正确；轨迹区不展示聚合计数；Token/费用/延迟聚合仍只含终态命中调用。
 
 ### VER-TRACE-008
 

@@ -306,11 +306,6 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
           经过此上游
         </Link>
       </div>
-      {traces.data ? (
-        <p className="muted text-xs">
-          终态在此 {traces.data.counts.terminal} · 经过此上游 {traces.data.counts.touched}
-        </p>
-      ) : null}
       {traces.isLoading ? (
         <p className="muted">正在读取路由轨迹…</p>
       ) : traces.isError ? (
