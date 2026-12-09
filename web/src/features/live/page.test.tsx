@@ -456,6 +456,26 @@ describe("live page", () => {
     expect(screen.getByRole("button", { name: "查看实时记录 demo-event-3" })).toBeTruthy();
   });
 
+  it("shows in-flight rows by default and persists terminal-only in the URL", async () => {
+    const transport = mockTransport(basePayloads());
+    renderLivePage(transport);
+    await screen.findByText("1,840");
+    fireEvent.click(screen.getByRole("tab", { name: "记录" }));
+
+    expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "仅终态" }).getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "仅终态" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "仅终态" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      ),
+    );
+    expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
+  });
+
   it("resubscribes with record filters", async () => {
     const transport = mockTransport(basePayloads());
     renderLivePage(transport, undefined, { models: [{ model_id: "atlas-1" }] });

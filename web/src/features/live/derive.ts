@@ -12,6 +12,11 @@ export function pointValue(point: LiveTimeseriesPoint, metric: HeatmapMetric): n
   return point.cost_usd ?? null;
 }
 
+export interface TrendPoint {
+  at: number;
+  value: number;
+}
+
 /**
  * Buckets the 5-minute series into a fixed grid. Missing buckets read as zero
  * only when the topic returned at least one point: an empty topic is an empty
@@ -44,7 +49,7 @@ export function recordsTrend(
   metric: HeatmapMetric,
   now: number,
   minutes = 15,
-) {
+): TrendPoint[] {
   const stride = MINUTE;
   const start = Math.floor((now - minutes * stride) / stride) * stride;
   const buckets = new Map<number, number>();

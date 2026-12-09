@@ -4,6 +4,7 @@
 
 ## Lifecycle / Compatibility
 
+- 2026-12-09：实时记录从“只展示终态”扩展为“默认展示在途请求 + 最近 5 分钟终态记录”；新增 `terminal_only=1` 仅终态开关、在途行置顶与按 `request_id` 去重、在途抽屉、暂停冻结行集合但更新已有行；由 Web 组合 `live.active` 与 `live.records`，wire 契约不变。取舍见 [ADR 0046](../../adr/0046-live-records-merge-active-client-side.md)。
 - 2026-12-01：新增主题，`Lifecycle=active`。
 - 2026-12-08：终态 topic 合并窗口从 5s 收紧到 2s，实时概览的 KPI、记录与工作集可见延迟随之下降；在途 KPI 与实例在途计数纳入活跃快照溢出，未知记录不再计入实例在途。
 - 2026-12-06：亲和可见性扩展纳入本主题：5 分钟工作集亲和快照、每模型 chip、会话/上游详情页、URL 深链与长列表虚拟化；上游卡片点击从就地筛选记录改为进入详情页。

@@ -10,6 +10,13 @@ export interface ColumnPreference {
   hidden: string[];
 }
 
+export interface ColumnPreferenceControls {
+  preference: ColumnPreference;
+  toggle: (key: string, visible: boolean) => boolean;
+  reorder: (key: string, target: string) => void;
+  reset: () => void;
+}
+
 export const COLUMN_PREFERENCE_KEY = "token-ne.table-columns.v1";
 
 /** 移动列（即可隐藏、可排序的列），固定列不参与偏好。 */
@@ -120,7 +127,7 @@ export function visibleKeys(preference: ColumnPreference): string[] {
   return preference.order.filter((key) => !preference.hidden.includes(key));
 }
 
-export function useColumnPreference(table: RecordTableId) {
+export function useColumnPreference(table: RecordTableId): ColumnPreferenceControls {
   const [preference, setPreference] = useState<ColumnPreference>(() => readColumnPreference(table));
 
   const commit = useCallback(

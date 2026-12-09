@@ -108,6 +108,7 @@ export default function LivePage() {
     conversationSorts,
     "last_invocation",
   );
+  const terminalOnly = searchParams.get("terminal_only") === "1";
   // The records filter names stay the ones the topic contract already uses.
   const filters: RecordsFilterState = {
     model: searchParams.get("model") ?? "",
@@ -165,6 +166,8 @@ export default function LivePage() {
           onTimelineWindow={(next) => setParam("timeline_window", next, "15m")}
           recordsLimit={recordsLimit}
           onRecordsLimit={setRecordsLimit}
+          terminalOnly={terminalOnly}
+          onTerminalOnly={(next) => setParam("terminal_only", next ? "1" : "", "")}
           filters={filters}
           onFilters={(next) => updateParams({ ...next })}
           conversationSort={conversationSort}
@@ -194,6 +197,8 @@ function LiveBody({
   onTimelineWindow,
   recordsLimit,
   onRecordsLimit,
+  terminalOnly,
+  onTerminalOnly,
   filters,
   onFilters,
   conversationSort,
@@ -217,6 +222,8 @@ function LiveBody({
   onTimelineWindow: (next: TimelineWindow) => void;
   recordsLimit: 20 | 50 | 100;
   onRecordsLimit: (next: 20 | 50 | 100) => void;
+  terminalOnly: boolean;
+  onTerminalOnly: (next: boolean) => void;
   filters: RecordsFilterState;
   onFilters: (next: RecordsFilterState) => void;
   conversationSort: ConversationSort;
@@ -289,6 +296,8 @@ function LiveBody({
           <RecordsSection
             limit={recordsLimit}
             onLimit={onRecordsLimit}
+            terminalOnly={terminalOnly}
+            onTerminalOnly={onTerminalOnly}
             filters={filters}
             onFilters={onFilters}
           />

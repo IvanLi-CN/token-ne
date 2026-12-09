@@ -91,9 +91,9 @@ export function comparisonTone(
 }
 
 export const phaseMeta: Record<string, { label: string; className: string }> = {
-  queued: { label: "排队", className: "is-queued" },
-  requesting: { label: "发出", className: "is-requesting" },
-  responding: { label: "响应", className: "is-responding" },
+  queued: { label: "排队中", className: "is-queued" },
+  requesting: { label: "请求上游", className: "is-requesting" },
+  responding: { label: "响应中", className: "is-responding" },
 };
 
 export const outcomeLabels: Record<string, string> = {

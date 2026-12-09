@@ -51,6 +51,10 @@ Accept: text/event-stream
 - `live.upstream-detail`：`{captured_at, upstream_id, section, limit, next_cursor, has_more, truncated, working_set_truncated:bool, conversations?:[{key, downstream_key_id, prompt_cache_key, models:[string], requests, success_requests, failure_requests, total_tokens, cached_input_tokens, cost_usd, last_at}], models?:[{model, requests, total_tokens, cached_input_tokens, cost_usd, last_at}], metrics?:[{scope:"conversation"|"model", key, m5:{ttft_avg_ms, ttft_p95_ms, ttfb_avg_ms, ttfb_p95_ms, duration_avg_ms, duration_p95_ms}, today:{...}}]}`；`params` 为 `{upstream_id, section:"conversations"|"models", limit:20|50|100, cursor?}`。`truncated` 是本次指标因帧预算丢弃的行数，`working_set_truncated` 表示 5 分钟工作集本身被截断（成员与计数不完整），两者 MUST 区分；`scope:"model"` 时 `key` 为模型名，`scope:"conversation"` 时 `key` 为 `ck:<downstream_key_id>:<prompt_cache_key>`。对话与模型列表只取 5 分钟工作集亲和快照（决定列表成员），但其行内聚合 `requests`、`success_requests`、`failure_requests`、`total_tokens`、`cached_input_tokens`、`cost_usd` 与 `last_at` MUST 同样只统计 `usage_events.upstream_id = :upstream_id` 的调用，切换走的调用不计入；无实际调用的行显示 0 或 `null`。两者各自独立游标分页，`has_more` 与 `next_cursor` 对应所请求的 section；`metrics` 按该页行批量返回，超过单帧字节预算时从末尾丢弃并计入 `truncated`，MUST NOT 逐行查询。`metrics` 只统计 `usage_events.upstream_id = :upstream_id` 的调用，`today` 按业务时区切分。`conversations[]` 的 `downstream_key_id` 与 `prompt_cache_key` 供页面构造会话详情 URL；`key` 是展示用的复合键 `ck:<downstream_key_id>:<prompt_cache_key>`。记录区使用 `live.records` 的 `filters.upstream` 取实时尾部，历史分页使用 `GET /api/requests?upstream=...&cursor=...`。
 - `live.timeseries`：`{metric, points:[{bucket, requests, total_tokens, cost_usd, upload_bytes, download_bytes}]}`；`params` 为 `{metric:"requests|tokens|cost|network", interval:"5m|1h|1d", from, to}`。
 
+## 记录视图的组合
+
+`live.records` 的 wire 形状保持不变，只承载终态 `RequestSummary`。记录视图的「在途 + 终态」由 Web 组合两个 topic：`live.active` 的 `ActiveRecord` 作为在途行，`live.records` 的 `RequestSummary` 作为终态行；两者按 `request_id` 去重，终态优先。记录视图在 `terminal_only=1` 时只使用 `live.records`。服务端 MUST NOT 为记录视图新增合并 topic 或改变两个 topic 的载荷；`live.active` 的 250ms 刷新与 `live.records` 的 2s 刷新保持独立。
+
 ## 共享记录
 
 `ActiveRecord` 与 `GET /internal/v1/live` 的 `active[]` 完全一致：

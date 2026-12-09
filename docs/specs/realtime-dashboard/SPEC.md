@@ -12,8 +12,12 @@
 ## Terms and Interfaces
 
 - `Live view`（实时视图）：`/live` 页面，展示在途请求、近期完成事件与运行态；不承担历史区间分析。
-- `In-flight request`（在途请求）：已进入 **Core**、尚未到达终态的下游请求。
+- `In-flight request`（在途请求）：已进入 **Core**、尚未到达终态的下游请求；注册发生在认证与路由之后，本地拒绝不属于在途请求。
 - `Active snapshot`（活跃快照）：某个 **Core** 当前在途请求的有界只读列表；属于瞬时观测，不持久化。
+- `Live records`（实时记录）：`Live view` 的「记录」视图，默认展示在途请求与最近 5 分钟终态记录；与 `Request log` 共用列语义，但不做历史区间分析。
+- `Terminal record`（终态记录）：已落库的终态用量行；在 `Live records` 中作为非在途行出现，既可能是网关事件，也可能是导入用量桶。
+- `Terminal-only mode`（仅终态模式）：`Live records` 的视图开关，只显示终态记录并隐藏在途请求。
+- `Paused live records`（暂停实时记录）：`Live records` 的视图状态，冻结行集合但不冻结已有行的状态更新。
 - `Working set`（工作集）：在途请求与最近 5 分钟完成事件的集合。
 - `Live conversation`（实时会话）：共享同一 `(downstream_key_id, prompt_cache_key)` 的在途与近期请求聚合；不是持久化会话实体。
 - `Affinity summary`（亲和摘要）：**Live conversation** 每个模型的 **Effective affinity target**、绑定来源与 **Affinity switch** 瞬态；只来自 5 分钟工作集快照与当前绑定快照，不包含历史会话。
@@ -113,13 +117,13 @@
 
 ### REQ-LIVE-009
 
-- 实时记录 MUST 支持 20/50/100 条三档，默认 50；新记录 MUST 追加并显示新增计数，MUST 提供暂停/继续，暂停期间 MUST NOT 丢失计数。
-- 列表 MUST 支持模型、解析后模型、上游、状态、下游 Key、来源筛选；筛选变化 MUST 立即重新订阅或重新查询。
+- 实时记录的终态行 MUST 支持 20/50/100 条三档，默认 50；新的终态记录 MUST 追加并显示新增计数；在途行、`terminal_only` 与暂停语义由 REQ-LIVE-031 定义。
+- 列表 MUST 支持模型、解析后模型、上游、状态、下游 Key、来源筛选；筛选变化 MUST 立即重新订阅或重新查询；在途行的筛选由 REQ-LIVE-031 定义。
 - 模型、解析后模型、上游与下游 Key MUST 都是可搜索的下拉选择；触发器 MUST 只显示当前值与箭头，搜索框 MUST 位于下拉面板内而不是触发器本体；搜索 MUST 匹配上游名称或记录 ID、Key 名称或记录 ID 或 key 值（模型按模型 ID），并 MUST 提交所选记录的 ID 而不是输入文本。
-- 点击记录 MUST 打开详情抽屉，显示端点、请求/解析/上游模型、上游、尝试次数、TTFT、总耗时、上游 TTFB、token 维度、费用、结果分类、错误分类/码、状态码改写、字节数与出站方式。
+- 点击终态行 MUST 打开详情抽屉，显示端点、请求/解析/上游模型、上游、尝试次数、TTFT、总耗时、上游 TTFB、token 维度、费用、结果分类、错误分类/码、状态码改写、字节数与出站方式。
 - 详情 MUST NOT 显示请求/响应正文或请求头；MUST 提供跳转到“请求”页的入口。
-- 实时记录区 MUST 提供记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致，样式遵循 `../../../DESIGN.md` 的趋势图几何。
-- Inputs: 用量终态事件、请求明细接口、筛选条件。
+- 实时记录区 MUST 提供终态记录序列的请求量/Token/费用迷你趋势；图表口径 MUST 与活动图一致，样式遵循 `../../../DESIGN.md` 的趋势图几何。
+- Inputs: 用量终态事件、活跃快照、请求明细接口、筛选条件。
 - Outputs: 可暂停的实时列表与元数据详情。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
@@ -208,7 +212,7 @@
 ### REQ-LIVE-018
 
 - 所有交互 MUST 可键盘完成；焦点 MUST 可见；暂停、重连、排序、筛选与抽屉 MUST 有可读标签。
-- 连接状态与新增记录 MUST 通过 `aria-live` 播报；图表 MUST 有文字摘要或表格替代。
+- 连接状态与新增记录行 MUST 通过 `aria-live` 播报；阶段变化 MUST NOT 播报；图表 MUST 有文字摘要或表格替代。
 - `prefers-reduced-motion: reduce` MUST 停用非必要动画与自动滚动；MUST NOT 依赖 hover 表达状态。
 - 状态 MUST 同时使用文字或形状，MUST NOT 只用颜色。
 - Inputs: 键盘、读屏、减少动态效果偏好。
@@ -336,6 +340,22 @@
 - 行高变化 MUST 可测量或使用稳定估算；MUST NOT 因虚拟化截断 tooltip、展开行或详情入口。
 - Inputs: 列表数据、视口尺寸、实时插入。
 - Outputs: 有界 DOM 的长列表与稳定的滚动/焦点行为。
+- covers: `../../prd.md#fr-28-实时管理界面`
+
+### REQ-LIVE-031
+
+- 实时记录 MUST 在同一张表中展示**在途请求**与**终态记录**；在途行 MUST 固定置顶并按 `started_at` 倒序，终态行 MUST 按 `occurred_at` 倒序；在途行与终态行 MUST 按 `request_id` 去重，终态记录优先。
+- 在途请求 MUST 只来自通过认证与路由、进入转发的请求；401/429/404 等本地拒绝 MUST NOT 出现在实时记录，它们也不产生终态用量事件。
+- 「仅终态」开关 MUST 默认关闭并写入 `terminal_only=1` 查询参数；开启后 MUST 只显示终态行。概览的实时记录预览、会话详情与上游详情的 scoped 记录 MUST 保持只显示终态行。
+- 在途行 MUST 显示开始时间、阶段（`排队中|请求上游|响应中|状态未知`）、尝试次数、已知 TTFT、实时已耗时、`gateway` 来源与下游 Key 名称/ID；Token 与费用 MUST 显示 `—`；MUST NOT 显示请求或响应正文。
+- 筛选 MUST 同时作用于两组：模型、解析后模型、上游、下游 Key 与来源按在途行字段匹配；状态筛选 MUST 只匹配终态 `outcome`，设置后 MUST 强制仅终态并禁用开关，清空后恢复用户的「仅终态」选择。
+- 20/50/100 MUST 只限制终态行；在途组 MUST 最多显示 100 条最新记录，并显示在途总数（含 hub `overflow`）与未显示数；两组总计 MUST 有界，MUST 使用虚拟列表。终态记录超出上限时，在途行在 5s 宽限后按上限自然消失，MUST NOT 额外补取。
+- 暂停 MUST 冻结行集合但 MUST NOT 冻结已有行的状态更新：暂停后 MUST NOT 出现新行；已有在途行 MUST 继续更新阶段与已耗时，终态到达时 MUST 原地更新为终态行；消失且 5s 内无终态的行 MUST 显示“状态未知”并保留到恢复。暂停计数 MUST 按唯一 `request_id`（导入桶按 `event_id`）计 1，冻结行的状态更新 MUST NOT 计数。恢复后 MUST 回到实时合并列表。
+- 点击在途行 MUST 打开轻量在途抽屉，显示请求 ID、实例、下游 Key、模型、上游、阶段、开始/已耗时、TTFT、尝试次数、请求/响应字节、出站方式与错误分类；抽屉 MUST 随活跃快照更新；终态后 MUST 提供跳转到共享请求详情。抽屉 MUST NOT 显示正文或请求头。
+- `aria-live` 对新行 MUST 只播报数量，MUST NOT 播报阶段变化；连接状态仍按 REQ-LIVE-018 播报；迷你趋势 MUST 继续只统计终态记录。
+- 本需求 MUST NOT 新增服务端 topic、持久化字段或 wire 契约变更；Web MUST 组合 `live.active` 与 `live.records`。
+- Inputs: 活跃快照、用量终态事件、筛选条件、`terminal_only` 查询参数。
+- Outputs: 默认含在途行的实时记录列表、仅终态视图、在途抽屉与稳定的暂停语义。
 - covers: `../../prd.md#fr-28-实时管理界面`
 
 ## Verification
@@ -520,10 +540,17 @@
 - covers: `REQ-LIVE-030`
 - Pass condition: 所有超过 50 行的 Live 列表 DOM 行数有界、焦点不丢失、阅读位置不被实时插入拉回、tooltip 与展开行不被截断。
 
+### VER-LIVE-031
+
+- Method: 注入 `live.active` 与 `live.records` 帧，覆盖在途出现、阶段变化、终态替换、5s 未知宽限、筛选、仅终态、20/50/100 与在途 100 条上限、暂停冻结行集合但更新已有行、暂停计数去重、在途抽屉与终态跳转。
+- covers: `REQ-LIVE-031`
+- Pass condition: 默认列表含在途行且置顶；终态按 `request_id` 替换且不闪烁；状态筛选强制仅终态；上限与溢出计数正确；暂停不新增行但已有行继续更新；恢复后回到实时列表；无正文/请求头。
+
 ## Related ADRs
 
 - [ADR 0022](../../adr/0022-live-sse-with-core-active-snapshot.md)
 - [ADR 0023](../../adr/0023-live-conversation-metadata-only.md)
+- [ADR 0046](../../adr/0046-live-records-merge-active-client-side.md)
 
 ## Visual Evidence
 
@@ -533,6 +560,10 @@
 - ![记录区迷你趋势（深色，Token 指标）](./assets/chart-records-dark.png)
 - ![记录区迷你趋势（浅色，请求量指标）](./assets/chart-records-light.png)
 - ![实时记录筛选：上游与下游 Key 是可搜索下拉，选项单行显示名称与 key 值](./assets/live-filter-key-search.png)
+- ![实时记录：在途行置顶、阶段状态与仅终态开关（深色）](./assets/live-records-inflight-dark.png)
+- ![实时记录：同一视图的浅色主题](./assets/live-records-inflight-light.png)
+- ![实时记录：仅终态模式隐藏全部在途行（深色）](./assets/live-records-terminal-only-dark.png)
+- ![在途请求抽屉：阶段、已耗时与实时字段（深色）](./assets/live-records-inflight-drawer-dark.png)
 
 ## References
 
