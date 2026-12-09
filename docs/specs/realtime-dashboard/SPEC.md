@@ -550,7 +550,7 @@
 
 - [ADR 0022](../../adr/0022-live-sse-with-core-active-snapshot.md)
 - [ADR 0023](../../adr/0023-live-conversation-metadata-only.md)
-- [ADR 0046](../../adr/0046-live-records-merge-active-client-side.md)
+- [ADR 0047](../../adr/0047-live-records-merge-active-client-side.md)
 
 ## Visual Evidence
 
