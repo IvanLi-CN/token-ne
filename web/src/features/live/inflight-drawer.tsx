@@ -47,9 +47,13 @@ export function InflightRecordDrawer({
   const terminal =
     records.payload?.records.find((record) => record.request_id === requestId) ?? null;
   const current = activeRecord ?? fallback;
-  const known = activeRecord !== undefined;
-  const unknown = !terminal && !known && active.payload !== undefined;
-  const elapsed = activeElapsedMs(current, state.now);
+  const unknown =
+    !terminal && active.payload !== undefined && (!activeRecord || activeRecord.unknown === true);
+  const elapsed = terminal
+    ? (terminal.duration_ms ?? null)
+    : unknown
+      ? null
+      : activeElapsedMs(current, state.now);
   const phase = phaseMeta[current.phase ?? ""]?.label ?? "未知";
   const status = terminal ? (
     <StatusBadge tone={outcomeTone(terminal.outcome)}>
@@ -115,6 +119,8 @@ export function InflightRecordDrawer({
                   请求已结束，查看请求详情
                 </Button>
               </p>
+            ) : unknown ? (
+              <p className="muted">请求已从活跃快照中消失，尚未收到终态记录；状态未知。</p>
             ) : (
               <p className="muted">请求仍在进行中；结束后可查看完整请求详情。</p>
             )}

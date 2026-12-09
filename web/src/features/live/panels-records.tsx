@@ -491,10 +491,9 @@ export function RecordsSection({
   const state = useLive();
   const topic = useLiveTopic("live.records");
   const activeTopic = useLiveTopic("live.active");
-  const { cachedAt } = topic;
   const [draft, setDraft] = useState(filters);
   const [paused, setPaused] = useState(false);
-  const [frozen, setFrozen] = useState<FrozenStream | null>(null);
+  const frozenRef = useRef<FrozenStream | null>(null);
   const [selected, setSelected] = useState<StreamRow | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [trendMetric, setTrendMetric] = useState<TrendMetric>("requests");
@@ -555,6 +554,16 @@ export function RecordsSection({
     [activeTopic.payload?.records],
   );
   const overflow = activeTopic.payload?.overflow ?? 0;
+  const activeIds = useMemo(
+    () => new Set(activeRecords.map((record) => record.request_id)),
+    [activeRecords],
+  );
+  const allIdentities = useMemo(() => {
+    const identities = new Set<string>();
+    for (const record of activeRecords) identities.add(record.request_id);
+    for (const record of terminalRecords) identities.add(record.request_id || record.event_id);
+    return identities;
+  }, [activeRecords, terminalRecords]);
   const statusFiltered = filters.status !== "";
   const effectiveTerminalOnly = terminalOnly || statusFiltered;
   const merged = useMemo(
@@ -567,8 +576,15 @@ export function RecordsSection({
   );
   const streamRows = merged.rows;
   const pausedView = useMemo(
-    () => (paused && frozen ? updateFrozenStream(frozen, streamRows) : null),
-    [paused, frozen, streamRows],
+    () =>
+      paused && frozenRef.current
+        ? updateFrozenStream(frozenRef.current, streamRows, {
+            dropInflight: effectiveTerminalOnly,
+            liveActiveIds: activeIds,
+            allIdentities,
+          })
+        : null,
+    [paused, streamRows, effectiveTerminalOnly, activeIds, allIdentities],
   );
   const visible = pausedView ? pausedView.rows : streamRows;
   const newCount = pausedView?.newCount ?? 0;
@@ -586,18 +602,19 @@ export function RecordsSection({
     if (index > 0) host.scrollTop += index * RECORD_ROW_HEIGHT;
   }, [visible]);
   useEffect(() => {
-    const current = new Set(visible.map((row) => row.identity));
     if (knownIds.current === null) {
-      if (cachedAt !== null || activeTopic.cachedAt !== null) knownIds.current = current;
+      if (topic.payload !== undefined && activeTopic.payload !== undefined) {
+        knownIds.current = new Set(allIdentities);
+      }
       return;
     }
     let added = 0;
-    for (const identity of current) {
+    for (const identity of allIdentities) {
       if (!knownIds.current.has(identity)) added += 1;
     }
-    knownIds.current = current;
+    knownIds.current = new Set(allIdentities);
     if (added > 0 && !paused) setAnnouncement(`新增 ${added} 条实时请求`);
-  }, [visible, paused, cachedAt, activeTopic.cachedAt]);
+  }, [allIdentities, paused, topic.payload, activeTopic.payload]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -617,8 +634,26 @@ export function RecordsSection({
   };
 
   const columnPreference = useColumnPreference("live.records");
+  const restoreFocus = () => {
+    const target = trigger.current;
+    if (target?.isConnected) {
+      target.focus();
+      return;
+    }
+    scrollHostRef.current?.querySelector<HTMLElement>("section.table-scroll")?.focus();
+  };
   const openTerminal = (row: LiveRecord, element?: HTMLButtonElement | null) => {
-    if (element) trigger.current = element;
+    if (element) {
+      trigger.current = element;
+    } else {
+      const tableHost = scrollHostRef.current;
+      const terminalTrigger = tableHost
+        ? Array.from(tableHost.querySelectorAll<HTMLButtonElement>("button")).find(
+            (button) => button.getAttribute("aria-label") === `查看实时记录 ${row.event_id}`,
+          )
+        : undefined;
+      if (terminalTrigger) trigger.current = terminalTrigger;
+    }
     setSelected(terminalRow(row));
   };
   const openInflight = (row: ActiveRecord, element: HTMLButtonElement) => {
@@ -689,9 +724,9 @@ export function RecordsSection({
             onTogglePause={() => {
               if (paused) {
                 setPaused(false);
-                setFrozen(null);
+                frozenRef.current = null;
               } else {
-                setFrozen(freezeStream(streamRows));
+                frozenRef.current = freezeStream(streamRows);
                 setPaused(true);
               }
             }}
@@ -746,7 +781,7 @@ export function RecordsSection({
         <LiveRecordDrawer
           record={selected.record}
           onClose={() => setSelected(null)}
-          onRestoreFocus={() => trigger.current?.focus()}
+          onRestoreFocus={restoreFocus}
         />
       ) : selected?.kind === "inflight" ? (
         <InflightRecordDrawer
@@ -754,7 +789,7 @@ export function RecordsSection({
           fallback={selected.record}
           keyName={keyNames.get(selected.record.downstream_key_id ?? "")}
           onClose={() => setSelected(null)}
-          onRestoreFocus={() => trigger.current?.focus()}
+          onRestoreFocus={restoreFocus}
           onOpenTerminal={(record) => openTerminal(record)}
         />
       ) : null}

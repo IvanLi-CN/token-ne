@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../lib/query-client";
@@ -100,31 +101,38 @@ function mockTransport(records: LiveRecord[], active: ActiveRecord[] = []): Mock
   };
 }
 
-function renderRecords(
-  transport: MockTransport,
-  options?: { terminalOnly?: boolean; onTerminalOnly?: (next: boolean) => void },
-) {
-  setLiveTransport(transport.open);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => Response.json({ error: { code: "not_found" } }, { status: 404 })),
-  );
-  return render(
+interface RecordsRenderOptions {
+  terminalOnly?: boolean;
+  onTerminalOnly?: (next: boolean) => void;
+}
+
+function RecordsHarness({ options }: { options?: RecordsRenderOptions }) {
+  const [terminalOnly, setTerminalOnly] = useState(options?.terminalOnly ?? false);
+  return (
     <MemoryRouter>
       <QueryClientProvider client={createQueryClient()}>
         <LiveProvider topics={[{ name: "live.records" }, { name: "live.active" }]}>
           <RecordsSection
             limit={100}
             onLimit={() => {}}
-            terminalOnly={options?.terminalOnly ?? false}
-            onTerminalOnly={options?.onTerminalOnly ?? (() => {})}
+            terminalOnly={terminalOnly}
+            onTerminalOnly={options?.onTerminalOnly ?? setTerminalOnly}
             filters={emptyRecordFilters}
             onFilters={() => {}}
           />
         </LiveProvider>
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+}
+
+function renderRecords(transport: MockTransport, options?: RecordsRenderOptions) {
+  setLiveTransport(transport.open);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ error: { code: "not_found" } }, { status: 404 })),
+  );
+  return render(<RecordsHarness options={options} />);
 }
 
 describe("live records table virtualization", () => {
@@ -225,6 +233,114 @@ describe("in-flight rows", () => {
       screen.getByRole("button", { name: "仅终态" }).click();
     });
     expect(onTerminalOnly).toHaveBeenCalledWith(true);
+  });
+
+  it("renders only terminal rows when terminal-only is active", async () => {
+    const transport = mockTransport([record(0)], [activeRecord("demo-active-1")]);
+    renderRecords(transport, { terminalOnly: true });
+
+    expect(await screen.findByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
+    expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull();
+  });
+
+  it("removes frozen in-flight rows when terminal-only is enabled while paused", async () => {
+    const transport = mockTransport([record(0)], [activeRecord("demo-active-1")]);
+    renderRecords(transport);
+
+    await screen.findByLabelText("查看在途请求 demo-active-1");
+    act(() => screen.getByRole("button", { name: "暂停" }).click());
+    act(() => screen.getByRole("button", { name: "仅终态" }).click());
+
+    await waitFor(() => expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull());
+    expect(screen.getByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
+    expect(screen.queryByText("状态未知")).toBeNull();
+  });
+
+  it("shows hub unknown and terminal duration in the in-flight drawer", async () => {
+    const transport = mockTransport([], [activeRecord("demo-active-1")]);
+    renderRecords(transport);
+    const trigger = await screen.findByLabelText("查看在途请求 demo-active-1");
+    act(() => trigger.click());
+    const drawer = await screen.findByRole("dialog", { name: "在途请求" });
+    expect(within(drawer).getByText("请求上游")).toBeTruthy();
+
+    act(() => {
+      transport.push({
+        type: "live",
+        topic: "live.active",
+        cursor: "live.active:2",
+        payload: {
+          captured_at: new Date().toISOString(),
+          overflow: 0,
+          instances: [],
+          records: [activeRecord("demo-active-1", { unknown: true })],
+        },
+      });
+    });
+    expect(await within(drawer).findByText("状态未知")).toBeTruthy();
+    expect(
+      within(drawer).getByText("已耗时").closest(".request-detail-fact")?.textContent,
+    ).toContain("—");
+
+    act(() => {
+      transport.push({
+        type: "live",
+        topic: "live.records",
+        cursor: "live.records:2",
+        payload: {
+          records: [record(0, { request_id: "demo-active-1", event_id: "demo-event-active" })],
+        },
+      });
+    });
+    expect(
+      await within(drawer).findByRole("button", { name: "请求已结束，查看请求详情" }),
+    ).toBeTruthy();
+    expect(
+      within(drawer).getByText("已耗时").closest(".request-detail-fact")?.textContent,
+    ).toContain("1,200 ms");
+  });
+
+  it("does not announce rows that only reappear after terminal-only is turned off", async () => {
+    const transport = mockTransport([record(0)], [activeRecord("demo-active-1")]);
+    renderRecords(transport);
+
+    await screen.findByLabelText("查看在途请求 demo-active-1");
+    expect(screen.queryByText(/新增 \d+ 条实时请求/)).toBeNull();
+    act(() => screen.getByRole("button", { name: "仅终态" }).click());
+    await waitFor(() => expect(screen.queryByLabelText("查看在途请求 demo-active-1")).toBeNull());
+    act(() => screen.getByRole("button", { name: "仅终态" }).click());
+    expect(await screen.findByLabelText("查看在途请求 demo-active-1")).toBeTruthy();
+    expect(screen.queryByText(/新增 \d+ 条实时请求/)).toBeNull();
+  });
+
+  it("restores focus to the terminal row after the in-flight row is replaced", async () => {
+    const transport = mockTransport([], [activeRecord("demo-active-1")]);
+    renderRecords(transport);
+    const trigger = await screen.findByLabelText("查看在途请求 demo-active-1");
+    act(() => trigger.click());
+    const drawer = await screen.findByRole("dialog", { name: "在途请求" });
+
+    act(() => {
+      transport.push({
+        type: "live",
+        topic: "live.records",
+        cursor: "live.records:2",
+        payload: {
+          records: [record(0, { request_id: "demo-active-1", event_id: "demo-event-active" })],
+        },
+      });
+    });
+    const handoff = await within(drawer).findByRole("button", {
+      name: "请求已结束，查看请求详情",
+    });
+    act(() => handoff.click());
+    const terminalDrawer = await screen.findByRole("dialog", { name: "实时记录详情" });
+    act(() => within(terminalDrawer).getByRole("button", { name: /关闭/ }).click());
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "查看实时记录 demo-event-active",
+      ),
+    );
   });
 
   it("freezes the row set but keeps updating an existing active row", async () => {

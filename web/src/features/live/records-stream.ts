@@ -46,7 +46,7 @@ export interface MergeStreamOptions {
 export interface MergedStream {
   rows: StreamRow[];
   inflightShown: number;
-  /** Known active rows matching the filters, plus hub overflow. */
+  /** Active rows matching the filters (including unknown-grace rows), plus hub overflow. */
   inflightTotal: number;
   /** Rows hidden by the 100-row display cap, plus hub overflow. */
   inflightHidden: number;
@@ -126,11 +126,10 @@ export function mergeStreamRows(
         .filter((record) => !terminalIdentities.has(record.request_id));
   const shownActive = filteredActive.slice(0, activeLimit);
   const overflow = options.overflow ?? 0;
-  const knownActive = filteredActive.filter((record) => !record.unknown).length;
   return {
     rows: [...shownActive.map(activeRow), ...terminalRows.map(terminalRow)],
     inflightShown: shownActive.length,
-    inflightTotal: options.terminalOnly ? 0 : knownActive + overflow,
+    inflightTotal: options.terminalOnly ? 0 : filteredActive.length + overflow,
     inflightHidden: options.terminalOnly
       ? 0
       : Math.max(0, filteredActive.length - activeLimit) + overflow,
@@ -157,6 +156,15 @@ export interface PausedStream {
   newCount: number;
 }
 
+export interface FrozenUpdateOptions {
+  /** Hide frozen in-flight rows because the current view is terminal-only. */
+  dropInflight?: boolean;
+  /** Request ids present in the unfiltered live.active payload. */
+  liveActiveIds?: ReadonlySet<string>;
+  /** All request identities in the unfiltered active+terminal payloads. */
+  allIdentities?: Iterable<string>;
+}
+
 /**
  * Pause freezes the row set, not the row content: an existing in-flight row
  * keeps updating and becomes a terminal row in place when its record arrives.
@@ -167,6 +175,7 @@ export interface PausedStream {
 export function updateFrozenStream(
   frozen: FrozenStream,
   current: readonly StreamRow[],
+  options: FrozenUpdateOptions = {},
 ): PausedStream {
   const byIdentity = new Map<string, StreamRow>();
   for (const row of current) {
@@ -178,10 +187,16 @@ export function updateFrozenStream(
     if (!previous) continue;
     const next = byIdentity.get(previous.identity);
     if (next) {
-      rows.push({ ...next, key: previous.key });
+      const promoted = { ...next, key: previous.key };
+      rows.push(promoted);
+      // Persist the promoted row: a later tick may no longer carry the
+      // terminal record, and the frozen row must keep the terminal result.
+      frozen.rows.set(key, promoted);
       continue;
     }
     if (previous.kind === "inflight") {
+      if (options.dropInflight) continue;
+      if (options.liveActiveIds?.has(previous.identity)) continue;
       rows.push({
         ...previous,
         record: { ...previous.record, unknown: true },
@@ -191,8 +206,9 @@ export function updateFrozenStream(
     }
   }
   const newIdentities = new Set<string>();
-  for (const row of current) {
-    if (!frozen.identities.has(row.identity)) newIdentities.add(row.identity);
+  const identities = options.allIdentities ?? current.map((row) => row.identity);
+  for (const identity of identities) {
+    if (!frozen.identities.has(identity)) newIdentities.add(identity);
   }
   return { rows, newCount: newIdentities.size };
 }

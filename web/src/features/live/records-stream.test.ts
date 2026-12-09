@@ -93,6 +93,22 @@ describe("mergeStreamRows", () => {
     expect(merged.inflightShown).toBe(100);
     expect(merged.inflightTotal).toBe(107);
     expect(merged.inflightHidden).toBe(7);
+    expect(merged.rows).toHaveLength(100);
+    expect(merged.rows.map((row) => row.identity)).toEqual(
+      activeRows
+        .map((row) => row.request_id)
+        .sort((left, right) => left.localeCompare(right))
+        .slice(0, 100),
+    );
+  });
+
+  it("counts unknown-grace active rows in the shown total", () => {
+    const merged = mergeStreamRows([active("req-0", { unknown: true })], [], emptyRecordFilters, {
+      terminalOnly: false,
+    });
+    expect(merged.inflightShown).toBe(1);
+    expect(merged.inflightTotal).toBe(1);
+    expect(merged.inflightHidden).toBe(0);
   });
 });
 
@@ -133,6 +149,76 @@ describe("paused stream", () => {
     expect(paused.rows[0]?.kind).toBe("terminal");
     expect(paused.rows[0]?.key).toBe("inflight:req-0");
     expect(paused.newCount).toBe(0);
+  });
+
+  it("keeps the terminal promotion after the terminal record leaves the next snapshot", () => {
+    const first = mergeStreamRows([active("req-0")], [], emptyRecordFilters, {
+      terminalOnly: false,
+    });
+    const frozen = freezeStream(first.rows);
+    const terminalSnapshot = mergeStreamRows([], [terminal(0, "req-0")], emptyRecordFilters, {
+      terminalOnly: false,
+    });
+    const promoted = updateFrozenStream(frozen, terminalSnapshot.rows);
+    expect(promoted.rows[0]?.kind).toBe("terminal");
+
+    const empty = mergeStreamRows([], [], emptyRecordFilters, { terminalOnly: false });
+    const paused = updateFrozenStream(frozen, empty.rows);
+    expect(paused.rows).toHaveLength(1);
+    expect(paused.rows[0]?.kind).toBe("terminal");
+    expect(paused.rows[0]?.record).toMatchObject({ request_id: "req-0" });
+  });
+
+  it("hides filtered or terminal-only in-flight rows without marking them unknown", () => {
+    const first = mergeStreamRows([active("req-0")], [terminal(1)], emptyRecordFilters, {
+      terminalOnly: false,
+    });
+    const frozen = freezeStream(first.rows);
+    const filtered = mergeStreamRows(
+      [active("req-0")],
+      [terminal(1)],
+      { ...emptyRecordFilters, model: "model-b" },
+      { terminalOnly: false },
+    );
+    const hidden = updateFrozenStream(frozen, filtered.rows, {
+      liveActiveIds: new Set(["req-0"]),
+      allIdentities: new Set(["req-0", "req-1"]),
+    });
+    expect(hidden.rows.map((row) => row.identity)).toEqual(["req-1"]);
+
+    const terminalOnly = mergeStreamRows([], [terminal(1)], emptyRecordFilters, {
+      terminalOnly: true,
+    });
+    const dropped = updateFrozenStream(frozen, terminalOnly.rows, {
+      dropInflight: true,
+      liveActiveIds: new Set(["req-0"]),
+      allIdentities: new Set(["req-0", "req-1"]),
+    });
+    expect(dropped.rows.map((row) => row.identity)).toEqual(["req-1"]);
+    expect(dropped.rows.some((row) => row.kind === "inflight")).toBe(false);
+
+    const unfiltered = mergeStreamRows([active("req-0")], [terminal(1)], emptyRecordFilters, {
+      terminalOnly: false,
+    });
+    const restored = updateFrozenStream(frozen, unfiltered.rows, {
+      liveActiveIds: new Set(["req-0"]),
+      allIdentities: new Set(["req-0", "req-1"]),
+    });
+    expect(restored.rows.map((row) => row.identity)).toEqual(["req-0", "req-1"]);
+    expect(restored.rows[0]?.kind).toBe("inflight");
+  });
+
+  it("counts new rows from the unfiltered identities while paused", () => {
+    const first = mergeStreamRows([active("req-0")], [], emptyRecordFilters, {
+      terminalOnly: false,
+    });
+    const frozen = freezeStream(first.rows);
+    const paused = updateFrozenStream(frozen, [], {
+      dropInflight: true,
+      allIdentities: new Set(["req-0", "req-1"]),
+    });
+    expect(paused.rows).toHaveLength(0);
+    expect(paused.newCount).toBe(1);
   });
 });
 

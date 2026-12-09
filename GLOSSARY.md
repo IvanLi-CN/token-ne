@@ -687,7 +687,7 @@ _Avoid_: Finished row, completed event
 _Avoid_: Filter, log mode
 
 **Paused live records** (暂停实时记录):
-**Live records**的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行显示“状态未知”并保留到恢复。恢复后回到实时流。
+**Live records**的视图状态：行集合冻结，不出现新行；已有**In-flight request**仍更新阶段与耗时，终态后原地变成**Terminal record**；消失且无终态的行显示“状态未知”并保留到恢复；仅因视图筛选不可见的行不标记“状态未知”。恢复后回到实时流。
 _Avoid_: Frozen list, stopped stream
 
 **Cache hit rate** (缓存命中率):
