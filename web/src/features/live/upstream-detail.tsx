@@ -290,7 +290,7 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
       title="路由轨迹"
       description="按请求去重；终态在此只统计最终落到该上游的请求，经过此上游包含任一尝试。"
     >
-      <div className="live-view-tabs" role="tablist" aria-label="上游轨迹口径">
+      <div className="live-view-tabs route-scope-tabs" role="tablist" aria-label="上游轨迹口径">
         <Link
           to="?section=route&scope=terminal"
           className="live-view-tab"
