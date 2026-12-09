@@ -36,6 +36,9 @@ pub struct AttemptFact {
 pub struct RouteCandidate {
     pub upstream_id: String,
     pub upstream_model: String,
+    /// 1-based attempt order recorded at decision time.
+    #[serde(default)]
+    pub order: u32,
     pub state: String,
     pub selected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

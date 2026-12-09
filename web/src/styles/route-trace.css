@@ -6,16 +6,27 @@
   gap: 12px;
 }
 
-/* The trace section is a page-level surface; its cards split into two columns
-   only when the section itself is wide enough to keep the attempt rows legible. */
+/* The trace section is a page-level surface. On wide screens the cards flow as
+   a waterfall: each keeps its own height, so a short card never leaves a hole
+   in a row. Narrow screens keep the single-column list. */
 .route-trace-surface {
   container-type: inline-size;
 }
 
 @container (min-width: 1080px) {
   .route-trace-multi {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
+    display: block;
+    columns: 2;
+    column-gap: 12px;
+  }
+
+  .route-trace-multi > .route-trace-request {
+    break-inside: avoid;
+    margin-block-end: 12px;
+  }
+
+  .route-trace-multi > .route-trace-request:last-child {
+    margin-block-end: 0;
   }
 }
 
@@ -36,6 +47,68 @@
 
 .route-trace-request-head b {
   font-size: 0.95rem;
+}
+
+.route-trace-decision {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding-block: 8px;
+  border-block: 1px solid var(--border-quiet);
+}
+
+.route-trace-decision-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.route-trace-decision-label {
+  color: var(--muted);
+  font-size: 0.7rem;
+  letter-spacing: 0.02em;
+}
+
+.route-trace-decision-reason,
+.route-trace-missing {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.route-trace-missing {
+  margin-bottom: 10px;
+}
+
+.route-trace-candidate b {
+  font-variant-numeric: tabular-nums;
+}
+
+.route-trace-candidate-note {
+  color: var(--primary);
+  font-size: 0.68rem;
+}
+
+.route-trace-candidate-ref {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.route-trace-retry {
+  margin: 2px 0 0;
+  color: var(--warning);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.route-trace-compact-reason {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
 }
 
 .route-trace-attempts {

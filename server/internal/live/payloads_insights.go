@@ -251,6 +251,7 @@ type RoutingCandidate struct {
 	UpstreamID    string  `json:"upstream_id"`
 	UpstreamName  *string `json:"upstream_name"`
 	UpstreamModel string  `json:"upstream_model"`
+	Order         int     `json:"order,omitempty"`
 	State         string  `json:"state"`
 	Selected      bool    `json:"selected"`
 	Reason        *string `json:"reason"`
@@ -336,7 +337,7 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 			for _, c := range rec.Candidates {
 				candidatesFor = append(candidatesFor, RoutingCandidate{
 					UpstreamID: c.UpstreamID, UpstreamName: nameOf(&c.UpstreamID),
-					UpstreamModel: c.UpstreamModel, State: c.State,
+					UpstreamModel: c.UpstreamModel, Order: c.Order, State: c.State,
 					Selected: c.Selected, Reason: c.Reason,
 				})
 			}
@@ -345,7 +346,7 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 				state, detail := routingCandidateState(c)
 				candidatesFor = append(candidatesFor, RoutingCandidate{
 					UpstreamID: c.UpstreamID, UpstreamName: nameOf(&c.UpstreamID),
-					UpstreamModel: c.UpstreamModelID, State: state,
+					UpstreamModel: c.UpstreamModelID, Order: len(candidatesFor) + 1, State: state,
 					Selected: e.UpstreamID != nil && *e.UpstreamID == c.UpstreamID, Reason: detail,
 				})
 			}

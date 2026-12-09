@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import type { RouteTraceRequest } from "./api";
 import { RouteTraceList } from "./route-trace";
+
+afterEach(cleanup);
 
 const trace: RouteTraceRequest = {
   request_id: "req-1",
@@ -16,12 +18,34 @@ const trace: RouteTraceRequest = {
   route_trace: {
     requested_model: "atlas-1",
     resolved_model: "atlas-1",
+    resolution: {
+      rule_id: "rule-1",
+      scope: "global",
+      position: 3,
+      match: "glob",
+    },
+    affinity: {
+      source: "exact",
+      epoch: 4,
+      generation: 7,
+      target_upstream_id: "up-1",
+      hard: false,
+      blocked: false,
+    },
     candidates: [
       {
         upstream_id: "up-1",
         upstream_model: "atlas-1",
+        order: 1,
         state: "available",
         selected: true,
+      },
+      {
+        upstream_id: "up-2",
+        upstream_model: "atlas-1",
+        order: 2,
+        state: "available",
+        selected: false,
       },
     ],
     excluded: [{ upstream_id: "up-3", upstream_model: "atlas-1", reason: "policy_denied" }],
@@ -71,7 +95,12 @@ describe("RouteTraceList", () => {
     expect(within(attempts[1]).getByText("200")).toBeTruthy();
     expect(within(attempts[1]).getByText("终态")).toBeTruthy();
     expect(within(attempts[1]).getByText("终态失败链")).toBeTruthy();
-    expect(screen.getByText(/policy_denied/)).toBeTruthy();
+    expect(within(attempts[1]).getByText("候选 #2")).toBeTruthy();
+    expect(within(attempts[0]).getByText(/上游 429 · 切换到候选 #2/)).toBeTruthy();
+    expect(screen.getByText(/命中全局规则/)).toBeTruthy();
+    expect(screen.getByText(/精确绑定/)).toBeTruthy();
+    expect(screen.getByText(/亲和目标命中候选 #1/)).toBeTruthy();
+    expect(screen.getByText(/策略拒绝/)).toBeTruthy();
   });
 
   it("shows the empty state instead of an empty list", () => {
@@ -83,5 +112,11 @@ describe("RouteTraceList", () => {
     render(<RouteTraceList traces={[trace]} focusUpstreamId="up-1" />);
     expect(screen.getByText(/经过 1 次/)).toBeTruthy();
     expect(screen.getByText(/转出/)).toBeTruthy();
+  });
+
+  it("keeps a compact decision summary in the request drawer", () => {
+    render(<RouteTraceList traces={[trace]} compact />);
+    expect(screen.getByText(/全局规则 · Glob/)).toBeTruthy();
+    expect(screen.getByText(/精确绑定 → 主上游/)).toBeTruthy();
   });
 });

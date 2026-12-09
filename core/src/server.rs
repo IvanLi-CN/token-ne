@@ -982,6 +982,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         affinity_eligible,
         live,
         scope: resolution.upstream_id,
+        rule: resolution.rule,
         image: false,
     })
     .await
@@ -1185,6 +1186,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
         affinity_eligible: false,
         live,
         scope: resolution.upstream_id,
+        rule: resolution.rule,
         image: true,
     })
     .await

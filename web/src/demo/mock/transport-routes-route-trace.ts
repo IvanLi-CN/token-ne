@@ -40,24 +40,50 @@ function routeAttempts(state: DemoState, record: DemoRecord): AttemptFact[] {
 
 function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): RouteTraceRequest {
   const attempts = routeAttempts(state, record);
-  const selected = record.upstream_id;
-  const candidates = state.upstreams
-    .filter((upstream) => upstream.enabled)
-    .map((upstream) => ({
-      upstream_id: upstream.id,
-      upstream_model: record.upstream_model ?? record.resolved_model ?? upstream.name,
-      state: "available" as const,
-      selected: upstream.id === selected,
-      reason: null,
-    }));
+  const modelName = record.upstream_model ?? record.resolved_model ?? "unknown";
+  const ordered = new Map<string, { upstreamId: string; upstreamModel: string }>();
+  for (const attempt of attempts) {
+    const key = `${attempt.upstream_id}\u0000${attempt.upstream_model ?? ""}`;
+    if (!ordered.has(key)) {
+      ordered.set(key, {
+        upstreamId: attempt.upstream_id,
+        upstreamModel: attempt.upstream_model ?? modelName,
+      });
+    }
+  }
+  for (const upstream of state.upstreams.filter((item) => item.enabled)) {
+    const key = `${upstream.id}\u0000${modelName}`;
+    if (!ordered.has(key)) {
+      ordered.set(key, { upstreamId: upstream.id, upstreamModel: modelName });
+    }
+  }
+  const candidates = [...ordered.values()].map((candidate, index) => ({
+    upstream_id: candidate.upstreamId,
+    upstream_model: candidate.upstreamModel,
+    order: index + 1,
+    state: "available" as const,
+    selected: index === 0,
+    reason: null,
+  }));
   const excluded = state.upstreams
     .filter((upstream) => !upstream.enabled)
     .map((upstream) => ({
       upstream_id: upstream.id,
-      upstream_model: record.upstream_model ?? record.resolved_model ?? upstream.name,
+      upstream_model: modelName,
       reason: "upstream_disabled",
     }));
-  const terminalUpstream = attempts.at(-1)?.upstream_id ?? selected;
+  const firstAttempt = attempts[0];
+  const affinity = firstAttempt
+    ? {
+        source: "exact",
+        epoch: 3,
+        generation: 7,
+        target_upstream_id: firstAttempt.upstream_id,
+        hard: false,
+        blocked: false,
+      }
+    : null;
+  const terminalUpstream = attempts.at(-1)?.upstream_id ?? record.upstream_id ?? "";
   const attemptsHere = focusUpstreamId
     ? attempts.filter((attempt) => attempt.upstream_id === focusUpstreamId).length
     : 0;
@@ -83,6 +109,13 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
     route_trace: {
       requested_model: record.requested_model ?? "unknown",
       resolved_model: record.resolved_model ?? "unknown",
+      resolution: {
+        rule_id: "demo-rule",
+        scope: "global" as const,
+        position: 1,
+        match: "glob" as const,
+      },
+      affinity,
       candidates,
       excluded,
       truncated: false,
@@ -99,7 +132,9 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
 }
 
 function tracePage(state: DemoState, url: URL) {
-  const all = demoLiveRecords(state, Date.now(), 2_400, 0);
+  const all = demoLiveRecords(state, Date.now(), 2_400, 0).sort((left, right) =>
+    right.occurred_at.localeCompare(left.occurred_at),
+  );
   const downstream = url.searchParams.get("downstream_key_id");
   const prompt = url.searchParams.get("prompt_cache_key");
   const upstream = url.searchParams.get("upstream_id");

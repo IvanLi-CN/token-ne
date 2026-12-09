@@ -4,14 +4,14 @@
 
 ## Current Status
 
-- Implementation: 主链路已实现；逐尝试、决策快照（含排除原因与协议不匹配）、转发前拒绝采集与预算、请求/会话/上游轨迹与读面已落
+- Implementation: 主链路已实现；逐尝试、决策快照（含解析规则、亲和选择、候选顺序、排除原因与协议不匹配）、转发前拒绝采集与预算、请求/会话/上游轨迹与读面已落
 - Lifecycle: active
 - Catalog note: 逐尝试、决策快照与拒绝事实独立存储；终态记账不变；功能开关 `routing.route_trace` 默认启用
 
 ## Implementation Coverage
 
 - Requirement coverage: 已实现逐尝试事实（core 采集、事件摄入、`request_attempts`、请求详情 `attempts`）、决策快照（`route_trace`、`request_routes`、实时 routing 摘要）、请求/会话/上游轨迹读面与功能开关；以下为落点。
-  - `REQ-TRACE-001`、`REQ-TRACE-002`、`REQ-TRACE-003`、`REQ-TRACE-004`：`core/src/proxy/{routing,retry,usage}.rs`、`core/src/server.rs`、`core/src/config`、`core/src/live.rs`；测试计划在 `core/tests/{routing,forwarding,usage}.rs`。
+  - `REQ-TRACE-001`、`REQ-TRACE-002`、`REQ-TRACE-003`、`REQ-TRACE-004`：`core/src/proxy/{routing,retry,usage}.rs`、`core/src/server.rs`、`core/src/config`、`core/src/live.rs`；`resolution`（规则/作用域/position/match）、`affinity`（source/epoch/generation/target/hard/blocked）与候选 `order` 随快照记录并在轨迹卡片展示；测试在 `core/tests/{routing,forwarding,usage}.rs`。
   - `REQ-TRACE-005`、`REQ-TRACE-006`、`REQ-TRACE-008`、`REQ-TRACE-012`：`web/src/features/live/route-trace.tsx`、`web/src/features/requests/detail-drawer.tsx`、`web/src/features/live/{conversation-detail,upstream-detail,panels-signals}.tsx`、`web/src/demo/mock/live.ts`；测试计划在对应 `*.test.tsx` 与 `web/e2e/`。
   - `REQ-TRACE-007`：`server/internal/store/{usage_query,live}.go`、`server/internal/live/{payloads_insights,payloads_upstream_detail,topics}.go`、`server/internal/httpapi/usage_routes.go`、`web/src/features/live/upstream-detail.tsx`。
   - `REQ-TRACE-009`：`server/internal/features/features.go`、`server/internal/cores/snapshot.go`、`web/src/features/features/*`、`web/src/pages/live/*`。

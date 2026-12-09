@@ -117,9 +117,26 @@ export type AttemptFact = {
 export type RouteCandidate = {
   upstream_id: string;
   upstream_model: string;
+  order?: number;
   state: "available" | "disabled" | "proxy_unavailable" | "protocol_demoted" | string;
   selected: boolean;
   reason?: string | null;
+};
+
+export type RouteResolution = {
+  rule_id?: string | null;
+  scope: "upstream" | "global" | "model_id";
+  position?: number | null;
+  match: "exact" | "glob" | "model_id";
+};
+
+export type RouteAffinity = {
+  source: string;
+  epoch?: number | null;
+  generation?: number | null;
+  target_upstream_id?: string | null;
+  hard?: boolean;
+  blocked?: boolean;
 };
 
 export type RouteExcluded = {
@@ -131,8 +148,8 @@ export type RouteExcluded = {
 export type RouteSnapshot = {
   requested_model: string;
   resolved_model: string;
-  resolution?: unknown;
-  affinity?: unknown;
+  resolution?: RouteResolution | null;
+  affinity?: RouteAffinity | null;
   candidates: RouteCandidate[];
   excluded: RouteExcluded[];
   truncated?: boolean;

@@ -9,7 +9,7 @@ use super::{
     attempt::{self, Failure, PROTOCOL_ERROR, UpstreamResponse},
     body::ProxyBody,
     commit::{self, ForwardingObserver, Observation},
-    routing::Candidate,
+    routing::{Candidate, RuleMatch},
 };
 use crate::{
     compression::{decode_bytes, parse_content_encoding},
@@ -41,6 +41,8 @@ pub(crate) struct ForwardRequest<'a> {
     pub candidates: Vec<Candidate<'a>>,
     /// Upstream scope from name resolution; `None` means a global rule.
     pub scope: Option<&'a str>,
+    /// The name-resolution rule, recorded in the decision snapshot.
+    pub rule: RuleMatch<'a>,
     pub started: Instant,
     pub observer: Option<ForwardingObserver>,
     pub prompt_cache_key: Option<String>,

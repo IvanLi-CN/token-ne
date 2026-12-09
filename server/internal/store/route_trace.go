@@ -68,6 +68,7 @@ type RouteTraceSnapshot struct {
 type RouteTraceCandidate struct {
 	UpstreamID    string  `json:"upstream_id"`
 	UpstreamModel string  `json:"upstream_model"`
+	Order         int     `json:"order,omitempty"`
 	State         string  `json:"state"`
 	Selected      bool    `json:"selected"`
 	Reason        *string `json:"reason"`
@@ -106,6 +107,7 @@ type RecordedRoute struct {
 type RecordedCandidate struct {
 	UpstreamID    string  `json:"upstream_id"`
 	UpstreamModel string  `json:"upstream_model"`
+	Order         int     `json:"order,omitempty"`
 	State         string  `json:"state"`
 	Selected      bool    `json:"selected"`
 	Reason        *string `json:"reason"`

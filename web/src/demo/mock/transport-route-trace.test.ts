@@ -24,6 +24,12 @@ describe("demo route trace routes", () => {
     expect(conversation.data.length).toBeGreaterThan(0);
     expect(conversation.data[0].attempts.length).toBeGreaterThan(0);
     expect(conversation.data[0].trace_source).toBe("recorded");
+    expect(conversation.data[0].route_trace?.resolution?.scope).toBe("global");
+    expect(conversation.data[0].route_trace?.affinity?.target_upstream_id).toBe(
+      conversation.data[0].attempts[0].upstream_id,
+    );
+    expect(conversation.data[0].route_trace?.candidates[0].order).toBe(1);
+    expect(conversation.data[0].route_trace?.candidates[0].selected).toBe(true);
     expect(upstream.data.length).toBeGreaterThan(0);
     expect(upstream.counts.touched).toBeGreaterThanOrEqual(upstream.counts.terminal);
     expect(upstream.data[0].attempts_here).toBeGreaterThan(0);

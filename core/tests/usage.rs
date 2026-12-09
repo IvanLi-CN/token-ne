@@ -167,11 +167,23 @@ fn assemble_preserves_route_snapshot() {
     f.route_trace = Some(RouteSnapshot {
         requested_model: "requested".into(),
         resolved_model: "resolved".into(),
-        resolution: None,
-        affinity: None,
+        resolution: Some(serde_json::json!({
+            "scope": "global",
+            "position": 3,
+            "match": "glob"
+        })),
+        affinity: Some(serde_json::json!({
+            "source": "exact",
+            "epoch": 4,
+            "generation": 7,
+            "target_upstream_id": "up",
+            "hard": false,
+            "blocked": false
+        })),
         candidates: vec![RouteCandidate {
             upstream_id: "up".into(),
             upstream_model: "m".into(),
+            order: 1,
             state: "available".into(),
             selected: true,
             reason: None,
@@ -182,7 +194,10 @@ fn assemble_preserves_route_snapshot() {
     let event = assemble(&f, "instance");
     let trace = event.route_trace.as_ref().expect("route trace");
     assert_eq!(trace.resolved_model, "resolved");
+    assert!(trace.resolution.is_some());
+    assert!(trace.affinity.is_some());
     assert!(trace.candidates[0].selected);
+    assert_eq!(trace.candidates[0].order, 1);
     let value = serde_json::to_value(&event).unwrap();
     assert!(value.get("route_trace").is_some());
 }

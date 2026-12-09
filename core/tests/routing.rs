@@ -243,15 +243,17 @@ fn resolve_follows_scope_then_position_then_model_id() {
     let global = routing::resolve(&config, "gpt-5").unwrap();
     assert_eq!(global.model.model_id, "gpt-5");
     assert_eq!(global.upstream_id, None);
+    assert_eq!(global.rule.scope, "model_id");
+    assert_eq!(global.rule.position, None);
+    assert_eq!(global.rule.match_type, "model_id");
 
     // 更宽但更靠前的 Glob 先命中，后面的精确规则不再参与。
-    assert_eq!(
-        routing::resolve(&config, "chat-fast")
-            .unwrap()
-            .model
-            .model_id,
-        "gpt-5"
-    );
+    let chat = routing::resolve(&config, "chat-fast").unwrap();
+    assert_eq!(chat.model.model_id, "gpt-5");
+    assert_eq!(chat.rule.scope, "global");
+    assert_eq!(chat.rule.position, Some(10));
+    assert_eq!(chat.rule.match_type, "glob");
+    assert!(chat.rule.id.is_some());
     assert_eq!(
         routing::resolve(&config, "chat-4x").unwrap().model.model_id,
         "gpt-5"
@@ -275,6 +277,9 @@ fn resolve_follows_scope_then_position_then_model_id() {
     let scoped = routing::resolve(&config, "restricted").unwrap();
     assert_eq!(scoped.model.model_id, "gpt-4o-mini");
     assert_eq!(scoped.upstream_id, Some(UPSTREAM));
+    assert_eq!(scoped.rule.scope, "upstream");
+    assert_eq!(scoped.rule.position, Some(5));
+    assert_eq!(scoped.rule.match_type, "exact");
 }
 
 #[test]

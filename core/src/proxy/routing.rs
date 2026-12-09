@@ -16,11 +16,22 @@ pub fn effective_model_name<'a>(_model: &'a Model, capability: &'a UpstreamModel
     capability.upstream_model_id.as_str()
 }
 
-/// 名称路由结果：目标系统 Model 和命中的规则作用域。
+/// The rule that resolved the requested name. `scope` is `upstream`, `global`
+/// or `model_id`; `match_type` is `exact`, `glob` or `model_id`.
+#[derive(Clone, Copy)]
+pub struct RuleMatch<'a> {
+    pub id: Option<&'a str>,
+    pub scope: &'static str,
+    pub position: Option<u32>,
+    pub match_type: &'static str,
+}
+
+/// 名称路由结果：目标系统 Model、命中的规则与规则作用域。
 #[derive(Clone, Copy)]
 pub struct Resolution<'a> {
     pub model: &'a Model,
     pub upstream_id: Option<&'a str>,
+    pub rule: RuleMatch<'a>,
 }
 
 /// 解析顺序：全部启用规则排成一条确定的尝试序列 —— 上游作用域在前、全局作用域在后；
@@ -63,6 +74,19 @@ pub fn resolve<'a>(config: &'a Config, requested: &str) -> Option<Resolution<'a>
             return Some(Resolution {
                 model,
                 upstream_id: route.upstream_id.as_deref(),
+                rule: RuleMatch {
+                    id: Some(route.id.as_str()),
+                    scope: if route.upstream_id.is_some() {
+                        "upstream"
+                    } else {
+                        "global"
+                    },
+                    position: Some(route.position),
+                    match_type: match route.match_type {
+                        MatchType::Exact => "exact",
+                        MatchType::Glob => "glob",
+                    },
+                },
             });
         }
     }
@@ -70,6 +94,12 @@ pub fn resolve<'a>(config: &'a Config, requested: &str) -> Option<Resolution<'a>
     Some(Resolution {
         model,
         upstream_id: None,
+        rule: RuleMatch {
+            id: None,
+            scope: "model_id",
+            position: None,
+            match_type: "model_id",
+        },
     })
 }
 

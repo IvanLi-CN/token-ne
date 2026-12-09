@@ -40,6 +40,7 @@ impl<'a> Session<'a> {
             ratelimit,
             candidates,
             scope,
+            rule,
             started,
             observer,
             prompt_cache_key,
@@ -65,6 +66,22 @@ impl<'a> Session<'a> {
         let affinity_target = affinity
             .as_ref()
             .and_then(|selection| selection.target_upstream_id.clone());
+        let resolution_trace = serde_json::json!({
+            "rule_id": rule.id,
+            "scope": rule.scope,
+            "position": rule.position,
+            "match": rule.match_type,
+        });
+        let affinity_trace = affinity.as_ref().map(|selection| {
+            serde_json::json!({
+                "source": selection.source.as_str(),
+                "epoch": selection.epoch,
+                "generation": selection.exact_generation,
+                "target_upstream_id": selection.target_upstream_id.as_deref(),
+                "hard": selection.hard,
+                "blocked": selection.blocked,
+            })
+        });
         let route_trace = config.features.route_trace.then(|| {
             let mut candidates: Vec<_> = candidates
                 .iter()
@@ -72,6 +89,7 @@ impl<'a> Session<'a> {
                 .map(|(index, candidate)| crate::proxy::usage::RouteCandidate {
                     upstream_id: candidate.upstream.id.clone(),
                     upstream_model: candidate.capability.upstream_model_id.clone(),
+                    order: (index + 1) as u32,
                     state: "available".to_owned(),
                     selected: index == 0,
                     reason: None,
@@ -85,8 +103,8 @@ impl<'a> Session<'a> {
             crate::proxy::usage::RouteSnapshot {
                 requested_model: body.model().to_owned(),
                 resolved_model: model.model_id.clone(),
-                resolution: None,
-                affinity: None,
+                resolution: Some(resolution_trace),
+                affinity: affinity_trace,
                 candidates,
                 excluded,
                 truncated,

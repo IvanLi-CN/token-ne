@@ -345,10 +345,27 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
     route_trace: {
       requested_model: row.requested_model ?? "unknown",
       resolved_model: row.resolved_model ?? "unknown",
+      resolution: {
+        rule_id: "demo-rule",
+        scope: "global" as const,
+        position: 1,
+        match: "glob" as const,
+      },
+      affinity: row.upstream_id
+        ? {
+            source: "exact",
+            epoch: 3,
+            generation: 7,
+            target_upstream_id: row.upstream_id,
+            hard: false,
+            blocked: false,
+          }
+        : null,
       candidates: [
         {
           upstream_id: row.upstream_id ?? "",
           upstream_model: row.upstream_model ?? "",
+          order: 1,
           state: "available",
           selected: true,
           reason: null,
