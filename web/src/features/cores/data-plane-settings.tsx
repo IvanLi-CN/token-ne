@@ -222,17 +222,25 @@ export function DataPlaneSettingsCard() {
                 </p>
               </div>
             </div>
-            {saved && (
-              <div className="border-t border-[var(--border-quiet)] pt-4">
-                <AffinityPreferencesSection
-                  saved={saved}
-                  busy={busy}
-                  onPendingChange={setAffinityPending}
-                />
-              </div>
-            )}
           </>
         )}
+        <section
+          id="affinity-preferences"
+          className="anchor-card border-t border-[var(--border-quiet)] pt-4"
+          aria-label="亲和档位偏好"
+        >
+          {settings.isPending ? (
+            <Spinner label="正在加载亲和偏好" />
+          ) : settings.isError ? (
+            <p className="muted text-sm">亲和偏好加载失败</p>
+          ) : saved ? (
+            <AffinityPreferencesSection
+              saved={saved}
+              busy={busy}
+              onPendingChange={setAffinityPending}
+            />
+          ) : null}
+        </section>
         {(updateSwitch.isError || updateDefaults.isError) && (
           <p role="alert" className="field-error">
             {coreError(updateDefaults.error ?? updateSwitch.error ?? new Error("保存失败"))}

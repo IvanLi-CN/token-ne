@@ -355,4 +355,10 @@ func TestValidateSnapshotAffinityPreferences(t *testing.T) {
 			t.Fatalf("preferences %s: err=%v", tc.prefs, err)
 		}
 	}
+	missingFeature := []byte(`{"features":{},"affinity_preferences":{"last_resort_max_context_tokens":100000,"standard_max_context_tokens":50000},"models":[],"upstreams":[],"model_routes":[],"upstream_policies":[]}`)
+	err := ValidateSnapshot(missingFeature)
+	var rejection *SnapshotValidationError
+	if !errors.As(err, &rejection) || rejection.Details[0].Path != "affinity_preferences" {
+		t.Fatalf("missing feature: err=%v", err)
+	}
 }

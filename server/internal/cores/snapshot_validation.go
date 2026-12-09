@@ -168,6 +168,9 @@ func validateAffinityPreferences(envelope snapshotEnvelope) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
+	if enabled, ok := featureTrue(envelope.Features, FeatureConversationAffinity); !ok || !enabled {
+		return snapshotReject("affinity_preferences", "requires features."+FeatureConversationAffinity+"=true")
+	}
 	var prefs struct {
 		LastResortMaxContextTokens *int64 `json:"last_resort_max_context_tokens"`
 		StandardMaxContextTokens   *int64 `json:"standard_max_context_tokens"`

@@ -40,7 +40,7 @@ func TestUsageTierPreferenceIngestionIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, done := context.WithTimeout(context.Background(), 10*time.Second)
 		defer done()
-		_, _ = repo.Pool.Exec(cleanup, `delete from usage_events where core_instance=$1::uuid`, instance)
+		_, _ = repo.Pool.Exec(cleanup, `delete from usage_events where core_instance=$1`, instance)
 		_, _ = repo.Pool.Exec(cleanup, `delete from core_instances where id=$1`, instance)
 		_, _ = repo.Pool.Exec(cleanup, `delete from core_versions where id=$1`, versionID)
 	})

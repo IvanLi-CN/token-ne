@@ -46,7 +46,7 @@ export function AffinityPreferencesSection({
     lastResort !== saved.affinity_last_resort_max_context_tokens ||
     standard !== saved.affinity_standard_max_context_tokens;
   return (
-    <section id="affinity-preferences" aria-labelledby="affinity-preferences-title">
+    <div>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-2xl">
           <div className="flex flex-wrap items-center gap-2">
@@ -99,6 +99,6 @@ export function AffinityPreferencesSection({
       <p className="muted text-xs">
         观测缺失或旧绑定没有 token 记录时，保持功能引入前的行为：兜底仍让位、普通不升级。
       </p>
-    </section>
+    </div>
   );
 }

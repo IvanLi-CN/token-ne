@@ -174,6 +174,7 @@ function TierAction({ upstream, refresh }: { upstream: Upstream; refresh: () => 
           <Popover.Content
             align="end"
             sideOffset={6}
+            aria-label={`${upstream.name} 的档位`}
             className="z-50 w-80 rounded-md border border-[var(--border)] bg-[var(--surface-raised)] p-3 text-sm shadow-lg"
           >
             <p className="mb-2 font-medium">上游档位</p>
