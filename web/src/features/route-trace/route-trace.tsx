@@ -36,6 +36,14 @@ const affinitySourceLabels: Record<string, string> = {
   disabled: "亲和关闭",
 };
 
+const tierLabels: Record<string, string> = {
+  primary: "主用",
+  standard: "标准",
+  last_resort: "最后兜底",
+  blocked: "阻断",
+  disabled: "禁用",
+};
+
 function attemptTone(attempt: AttemptFact): "success" | "warning" | "error" | "neutral" {
   if (attempt.terminal && !attempt.error_class) return "success";
   if (attempt.error_class) return "error";
@@ -106,7 +114,7 @@ function resolutionText(resolution?: RouteResolution | null) {
 
 function affinityText(affinity: RouteAffinity | null | undefined, trace: RouteTraceRequest) {
   if (!affinity) return "无亲和目标，按候选顺序";
-  const source = affinitySourceLabels[affinity.source] ?? affinity.source;
+  const source = affinityLabel(affinity);
   const target = affinity.target_upstream_id
     ? upstreamLabel(trace, affinity.target_upstream_id)
     : "无目标";
@@ -118,24 +126,73 @@ function affinityText(affinity: RouteAffinity | null | undefined, trace: RouteTr
   return parts.join(" · ");
 }
 
+function affinityLabel(affinity: RouteAffinity) {
+  if (affinity.source === "exact") {
+    if (affinity.binding_source === "manual_seed") return "手动精确绑定";
+    if (affinity.binding_source === "automatic") return "自动精确绑定";
+    return "精确绑定";
+  }
+  return affinitySourceLabels[affinity.source] ?? affinity.source;
+}
+
+function tierLabel(tier?: string | null) {
+  if (!tier) return null;
+  return tierLabels[tier] ?? tier;
+}
+
 function decisionReason(trace: RouteTraceRequest) {
   const snapshot = trace.route_trace;
-  const affinity = snapshot?.affinity;
-  const candidates = snapshot?.candidates ?? [];
+  if (!snapshot) return "决策快照未记录，无法解释选择依据。";
+  const affinity = snapshot.affinity;
+  const candidates = snapshot.candidates;
+  if (candidates.length === 0) return "决策快照没有候选，无法解释选择依据。";
   if (affinity?.blocked) {
     return "亲和目标是硬约束但当前不可用，请求在尝试前被阻断。";
   }
-  if (affinity?.target_upstream_id) {
-    const index = candidates.findIndex(
-      (candidate) => candidate.upstream_id === affinity.target_upstream_id,
-    );
-    if (index === 0) return "亲和目标命中候选 #1，因此首个尝试选择它。";
-    if (index > 0) {
-      return `亲和目标位于候选 #${candidates[index].order ?? index + 1}，按记录顺序尝试。`;
+  const targetIndex = affinity?.target_upstream_id
+    ? candidates.findIndex((candidate) => candidate.upstream_id === affinity.target_upstream_id)
+    : -1;
+  if (targetIndex >= 0 && affinity) {
+    const target = candidates[targetIndex];
+    const targetOrder = target.order && target.order > 0 ? target.order : targetIndex + 1;
+    const targetName = upstreamLabel(trace, target.upstream_id);
+    const generation =
+      affinity.generation != null ? `generation ${affinity.generation}` : "未记录 generation";
+    if (targetOrder > 1) {
+      return `${targetName} 是本请求的${affinityLabel(affinity)}目标，但记录顺序在候选 #${targetOrder}；候选 #1 是 ${upstreamLabel(trace, candidates[0].upstream_id)}。`;
     }
-    return "亲和目标未进入候选列表；按记录候选顺序尝试。";
+    const other = candidates.find(
+      (candidate, index) => index !== targetIndex && candidate.state === "available",
+    );
+    const comparison = other
+      ? `；${upstreamLabel(trace, other.upstream_id)} 可用但没有该绑定，排在其后`
+      : "";
+    return `${targetName} 是本请求此前已存在的${affinityLabel(affinity)}目标（${generation}），因此排在候选 #${targetOrder}${comparison}。`;
   }
-  return "没有亲和目标，按候选顺序取首个可用候选；顺序为档位、上游 ID、上游模型稳定升序。";
+  const first = candidates[0];
+  const second = candidates[1];
+  const firstName = upstreamLabel(trace, first.upstream_id);
+  if (!affinity) {
+    return `未记录亲和；候选按档位、上游 ID、上游模型稳定升序，${firstName} 排在 #1。`;
+  }
+  if (affinity.source === "fault_failover") {
+    return `原精确绑定目标不可用或被最后兜底延后；其余候选按最近成功、档位、会话级确定性哈希排序，${firstName} 排在 #1。`;
+  }
+  const recent = affinity.recent_upstreams ?? [];
+  const firstRecent = recent.includes(first.upstream_id);
+  const secondRecent = second ? recent.includes(second.upstream_id) : false;
+  if (firstRecent && second && !secondRecent) {
+    return `${firstName} 在最近成功列表中，${upstreamLabel(trace, second.upstream_id)} 不在，因此 ${firstName} 排在 #1。`;
+  }
+  if (firstRecent && secondRecent) {
+    return `两者都在最近成功列表中；按最近成功顺序、档位与会话级确定性哈希，${firstName} 排在 #1。`;
+  }
+  if (second && first.tier !== second.tier) {
+    const firstTier = tierLabel(first.tier) ?? "未记录档位";
+    const secondTier = tierLabel(second.tier) ?? "未记录档位";
+    return `两者都不在最近成功列表；${firstName} 的档位 ${firstTier} 先于 ${upstreamLabel(trace, second.upstream_id)} 的 ${secondTier}，因此 #1。`;
+  }
+  return `无绑定；候选按最近成功、档位、会话级确定性哈希、上游 ID 排序，${firstName} 排在 #1。`;
 }
 
 function compactDecision(trace: RouteTraceRequest) {
@@ -151,7 +208,7 @@ function compactDecision(trace: RouteTraceRequest) {
           resolution.match === "exact" ? "精确" : "Glob"
         }`;
   const target = affinity
-    ? `${affinitySourceLabels[affinity.source] ?? affinity.source}${
+    ? `${affinityLabel(affinity)}${
         affinity.target_upstream_id ? ` → ${upstreamLabel(trace, affinity.target_upstream_id)}` : ""
       }`
     : "无亲和";
@@ -215,6 +272,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
       {snapshot.candidates.map((candidate, index) => {
         const order = candidate.order && candidate.order > 0 ? candidate.order : index + 1;
         const isAffinityTarget = snapshot.affinity?.target_upstream_id === candidate.upstream_id;
+        const isRecent = snapshot.affinity?.recent_upstreams?.includes(candidate.upstream_id);
         return (
           <span
             key={`${candidate.upstream_id}-${candidate.upstream_model}`}
@@ -224,6 +282,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
           >
             <b>#{order}</b> {upstreamLabel(trace, candidate.upstream_id)}
             {candidate.upstream_model ? <code>{candidate.upstream_model}</code> : null}
+            {candidate.tier ? <span className="muted"> · {tierLabel(candidate.tier)}</span> : null}
             <span className="muted">
               {" "}
               · {candidateStateLabels[candidate.state] ?? candidate.state}
@@ -234,6 +293,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
             {isAffinityTarget && !candidate.selected ? (
               <span className="route-trace-candidate-note">亲和目标</span>
             ) : null}
+            {isRecent ? <span className="route-trace-candidate-note">最近成功</span> : null}
           </span>
         );
       })}

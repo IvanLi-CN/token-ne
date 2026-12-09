@@ -357,6 +357,8 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
             epoch: 3,
             generation: 7,
             target_upstream_id: row.upstream_id,
+            binding_source: "automatic",
+            recent_upstreams: [row.upstream_id],
             hard: false,
             blocked: false,
           }
@@ -365,6 +367,7 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
         {
           upstream_id: row.upstream_id ?? "",
           upstream_model: row.upstream_model ?? "",
+          tier: "primary",
           order: 1,
           state: "available",
           selected: true,

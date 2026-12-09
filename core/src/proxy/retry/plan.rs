@@ -235,6 +235,8 @@ mod tests {
             source: if hard { Source::Manual } else { Source::Exact },
             exact_generation: Some(1),
             target_upstream_id: target.map(str::to_owned),
+            binding_source: Some("automatic".into()),
+            recent_upstreams: Vec::new(),
             hard,
             blocked: false,
         }

@@ -96,6 +96,12 @@ pub struct Selection {
     pub source: Source,
     pub exact_generation: Option<u64>,
     pub target_upstream_id: Option<String>,
+    /// The control-plane binding origin when the target came from an exact or
+    /// manual binding; `None` for a fresh conversation.
+    pub binding_source: Option<String>,
+    /// Bounded most-recently-successful upstreams used to rank candidates when
+    /// there is no hard target. Recorded so the trace can explain the order.
+    pub recent_upstreams: Vec<String>,
     /// A manual fallback or manual_seed binding must not fail over to another
     /// candidate; the request returns an upstream error instead.
     pub hard: bool,

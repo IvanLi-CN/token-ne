@@ -28,8 +28,13 @@ describe("demo route trace routes", () => {
     expect(conversation.data[0].route_trace?.affinity?.target_upstream_id).toBe(
       conversation.data[0].attempts[0].upstream_id,
     );
+    expect(conversation.data[0].route_trace?.affinity?.binding_source).toBe("automatic");
+    expect(conversation.data[0].route_trace?.affinity?.recent_upstreams).toContain(
+      conversation.data[0].attempts[0].upstream_id,
+    );
     expect(conversation.data[0].route_trace?.candidates[0].order).toBe(1);
     expect(conversation.data[0].route_trace?.candidates[0].selected).toBe(true);
+    expect(conversation.data[0].route_trace?.candidates[0].tier).toBeTruthy();
     expect(upstream.data.length).toBeGreaterThan(0);
     expect(upstream.counts.touched).toBeGreaterThanOrEqual(upstream.counts.terminal);
     expect(upstream.data[0].attempts_here).toBeGreaterThan(0);

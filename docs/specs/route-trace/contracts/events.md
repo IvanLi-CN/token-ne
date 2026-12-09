@@ -39,6 +39,8 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
       "epoch": 4,
       "generation": 7,
       "target_upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+      "binding_source": "automatic",
+      "recent_upstreams": ["0193f0c2-7b1a-7c3e-9f00-000000000004"],
       "hard": false,
       "blocked": false
     },
@@ -46,6 +48,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
       {
         "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
         "upstream_model": "gpt-5-2026-xx",
+        "tier": "primary",
         "order": 1,
         "state": "available"
       }

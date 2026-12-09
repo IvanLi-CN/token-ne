@@ -78,6 +78,13 @@ impl<'a> Session<'a> {
                 "epoch": selection.epoch,
                 "generation": selection.exact_generation,
                 "target_upstream_id": selection.target_upstream_id.as_deref(),
+                "binding_source": selection.binding_source.as_deref(),
+                "recent_upstreams": selection
+                    .recent_upstreams
+                    .iter()
+                    .take(8)
+                    .cloned()
+                    .collect::<Vec<_>>(),
                 "hard": selection.hard,
                 "blocked": selection.blocked,
             })
@@ -89,6 +96,7 @@ impl<'a> Session<'a> {
                 .map(|(index, candidate)| crate::proxy::usage::RouteCandidate {
                     upstream_id: candidate.upstream.id.clone(),
                     upstream_model: candidate.capability.upstream_model_id.clone(),
+                    tier: candidate.upstream.tier().as_str().to_owned(),
                     order: (index + 1) as u32,
                     state: "available".to_owned(),
                     selected: index == 0,

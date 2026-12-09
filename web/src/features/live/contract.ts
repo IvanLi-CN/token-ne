@@ -228,6 +228,7 @@ export interface RoutingCandidate {
   upstream_id: string;
   upstream_name?: string | null;
   upstream_model?: string | null;
+  tier?: string;
   order?: number;
   state: "available" | "disabled" | "proxy_unavailable";
   selected?: boolean;

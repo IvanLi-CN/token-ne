@@ -177,12 +177,15 @@ fn assemble_preserves_route_snapshot() {
             "epoch": 4,
             "generation": 7,
             "target_upstream_id": "up",
+            "binding_source": "automatic",
+            "recent_upstreams": ["up"],
             "hard": false,
             "blocked": false
         })),
         candidates: vec![RouteCandidate {
             upstream_id: "up".into(),
             upstream_model: "m".into(),
+            tier: "primary".into(),
             order: 1,
             state: "available".into(),
             selected: true,

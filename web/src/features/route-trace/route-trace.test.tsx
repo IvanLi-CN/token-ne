@@ -29,6 +29,8 @@ const trace: RouteTraceRequest = {
       epoch: 4,
       generation: 7,
       target_upstream_id: "up-1",
+      binding_source: "automatic",
+      recent_upstreams: ["up-1"],
       hard: false,
       blocked: false,
     },
@@ -36,6 +38,7 @@ const trace: RouteTraceRequest = {
       {
         upstream_id: "up-1",
         upstream_model: "atlas-1",
+        tier: "primary",
         order: 1,
         state: "available",
         selected: true,
@@ -43,6 +46,7 @@ const trace: RouteTraceRequest = {
       {
         upstream_id: "up-2",
         upstream_model: "atlas-1",
+        tier: "standard",
         order: 2,
         state: "available",
         selected: false,
@@ -98,8 +102,9 @@ describe("RouteTraceList", () => {
     expect(within(attempts[1]).getByText("候选 #2")).toBeTruthy();
     expect(within(attempts[0]).getByText(/上游 429 · 切换到候选 #2/)).toBeTruthy();
     expect(screen.getByText(/命中全局规则/)).toBeTruthy();
-    expect(screen.getByText(/精确绑定/)).toBeTruthy();
-    expect(screen.getByText(/亲和目标命中候选 #1/)).toBeTruthy();
+    expect(screen.getByText(/自动精确绑定 → 主上游/)).toBeTruthy();
+    expect(screen.getByText(/自动精确绑定目标/)).toBeTruthy();
+    expect(screen.getByText(/排在候选 #1/)).toBeTruthy();
     expect(screen.getByText(/策略拒绝/)).toBeTruthy();
   });
 
@@ -117,6 +122,6 @@ describe("RouteTraceList", () => {
   it("keeps a compact decision summary in the request drawer", () => {
     render(<RouteTraceList traces={[trace]} compact />);
     expect(screen.getByText(/全局规则 · Glob/)).toBeTruthy();
-    expect(screen.getByText(/精确绑定 → 主上游/)).toBeTruthy();
+    expect(screen.getByText(/自动精确绑定 → 主上游/)).toBeTruthy();
   });
 });

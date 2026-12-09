@@ -117,6 +117,7 @@ export type AttemptFact = {
 export type RouteCandidate = {
   upstream_id: string;
   upstream_model: string;
+  tier?: string;
   order?: number;
   state: "available" | "disabled" | "proxy_unavailable" | "protocol_demoted" | string;
   selected: boolean;
@@ -135,6 +136,8 @@ export type RouteAffinity = {
   epoch?: number | null;
   generation?: number | null;
   target_upstream_id?: string | null;
+  binding_source?: string | null;
+  recent_upstreams?: string[];
   hard?: boolean;
   blocked?: boolean;
 };

@@ -36,6 +36,9 @@ pub struct AttemptFact {
 pub struct RouteCandidate {
     pub upstream_id: String,
     pub upstream_model: String,
+    /// Upstream tier used by the affinity ranking (`primary`, `standard`, ...).
+    #[serde(default)]
+    pub tier: String,
     /// 1-based attempt order recorded at decision time.
     #[serde(default)]
     pub order: u32,

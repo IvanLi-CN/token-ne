@@ -41,25 +41,33 @@ function routeAttempts(state: DemoState, record: DemoRecord): AttemptFact[] {
 function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): RouteTraceRequest {
   const attempts = routeAttempts(state, record);
   const modelName = record.upstream_model ?? record.resolved_model ?? "unknown";
-  const ordered = new Map<string, { upstreamId: string; upstreamModel: string }>();
+  const ordered = new Map<string, { upstreamId: string; upstreamModel: string; tier: string }>();
   for (const attempt of attempts) {
     const key = `${attempt.upstream_id}\u0000${attempt.upstream_model ?? ""}`;
     if (!ordered.has(key)) {
       ordered.set(key, {
         upstreamId: attempt.upstream_id,
         upstreamModel: attempt.upstream_model ?? modelName,
+        tier:
+          state.upstreams.find((upstream) => upstream.id === attempt.upstream_id)?.tier ??
+          "standard",
       });
     }
   }
   for (const upstream of state.upstreams.filter((item) => item.enabled)) {
     const key = `${upstream.id}\u0000${modelName}`;
     if (!ordered.has(key)) {
-      ordered.set(key, { upstreamId: upstream.id, upstreamModel: modelName });
+      ordered.set(key, {
+        upstreamId: upstream.id,
+        upstreamModel: modelName,
+        tier: upstream.tier ?? "standard",
+      });
     }
   }
   const candidates = [...ordered.values()].map((candidate, index) => ({
     upstream_id: candidate.upstreamId,
     upstream_model: candidate.upstreamModel,
+    tier: candidate.tier,
     order: index + 1,
     state: "available" as const,
     selected: index === 0,
@@ -79,6 +87,8 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
         epoch: 3,
         generation: 7,
         target_upstream_id: firstAttempt.upstream_id,
+        binding_source: "automatic",
+        recent_upstreams: [firstAttempt.upstream_id],
         hard: false,
         blocked: false,
       }

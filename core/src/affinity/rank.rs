@@ -107,12 +107,15 @@ fn selection(
     target_upstream_id: Option<String>,
     hard: bool,
     blocked: bool,
+    binding_source: Option<String>,
 ) -> Selection {
     Selection {
         epoch: resolution.epoch,
         source,
         exact_generation,
         target_upstream_id,
+        binding_source,
+        recent_upstreams: resolution.recent_upstreams.clone(),
         hard,
         blocked,
     }
@@ -200,6 +203,7 @@ pub fn rank_with_preferences(
                 None,
                 false,
                 false,
+                Some(binding.source.clone()),
             );
         }
         let candidate = candidates.remove(index);
@@ -223,6 +227,7 @@ pub fn rank_with_preferences(
             Some(binding.upstream_id.clone()),
             manual,
             false,
+            Some(binding.source.clone()),
         );
     }
     if let Some(binding) = &resolution.exact
@@ -246,6 +251,7 @@ pub fn rank_with_preferences(
             None,
             false,
             false,
+            Some(binding.source.clone()),
         );
     }
     if let Some(binding) = &resolution.exact
@@ -258,6 +264,7 @@ pub fn rank_with_preferences(
             Some(binding.upstream_id.clone()),
             true,
             true,
+            Some(binding.source.clone()),
         );
     }
     if let Some(fallback) = &resolution.fallback {
@@ -282,6 +289,7 @@ pub fn rank_with_preferences(
                 Some(fallback.upstream_id.clone()),
                 true,
                 false,
+                Some("fallback".to_owned()),
             );
         }
         return selection(
@@ -291,6 +299,7 @@ pub fn rank_with_preferences(
             Some(fallback.upstream_id.clone()),
             true,
             true,
+            Some("fallback".to_owned()),
         );
     }
     order(
@@ -301,7 +310,7 @@ pub fn rank_with_preferences(
         resolved_model_id,
         false,
     );
-    selection(resolution, Source::Fresh, None, None, false, false)
+    selection(resolution, Source::Fresh, None, None, false, false, None)
 }
 
 /// Alias and header fallback order is fixed: explicit body fields win, then the

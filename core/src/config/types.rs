@@ -136,6 +136,16 @@ pub enum UpstreamTier {
 }
 
 impl UpstreamTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Standard => "standard",
+            Self::LastResort => "last_resort",
+            Self::Blocked => "blocked",
+            Self::Disabled => "disabled",
+        }
+    }
+
     pub fn rank(self) -> u8 {
         match self {
             Self::Primary => 0,

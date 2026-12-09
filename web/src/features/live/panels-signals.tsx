@@ -228,11 +228,12 @@ function CandidateList({ decision }: { decision: RoutingDecision }) {
     return <span className="muted">—</span>;
   return (
     <span className="live-candidates">
-      {decision.candidates.map((candidate) => (
+      {decision.candidates.map((candidate, index) => (
         <span key={`${candidate.upstream_id}-${candidate.attempt ?? 1}`} className="badge">
-          {candidate.selected ? "★ " : ""}
+          #{candidate.order ?? index + 1} {candidate.selected ? "★ " : ""}
           {upstreamLabel(candidate.upstream_id, candidate.upstream_name)} ·{" "}
           {candidateLabel[candidate.state]}
+          {candidate.tier ? ` · ${candidate.tier}` : ""}
         </span>
       ))}
     </span>
@@ -367,7 +368,7 @@ export function RoutingSection({
       <LiveSection
         id="live-routing"
         title="路由与尝试"
-        description="候选顺序沿用稳定升序；这里不包含账号池、权重或健康评分。"
+        description="有记录快照时使用决策时候选顺序；重算时按当前绑定优先与 Affinity rank；这里不包含账号池、权重或健康评分。"
         controls={
           <div className="flex flex-wrap items-center gap-2">
             <fieldset className="segmented-control range-control">

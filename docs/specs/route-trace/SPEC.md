@@ -30,9 +30,9 @@
 
 ### REQ-TRACE-001 — 决策快照
 
-- 系统 MUST 为每个进入转发的网关请求记录一份决策时快照：请求模型、解析后模型、命中的规则（规则 ID、作用域、position、exact/glob）、亲和选择（source、epoch、generation、目标上游、hard、blocked）、按尝试顺序排列的候选（上游 ID、上游模型、顺序、状态）与被排除的绑定及原因。
+- 系统 MUST 为每个进入转发的网关请求记录一份决策时快照：请求模型、解析后模型、命中的规则（规则 ID、作用域、position、exact/glob）、亲和选择（source、epoch、generation、目标上游、绑定来源、最近成功上游、hard、blocked）、按尝试顺序排列的候选（上游 ID、上游模型、档位、顺序、状态）与被排除的绑定及原因。绑定来源与最近成功上游用于解释“为什么选这个上游而不是其他候选”；无亲和时按最近成功、档位、会话级确定性哈希与上游 ID 排序。
 - 快照 MUST 来自决策时的 core 配置与亲和状态，MUST NOT 由控制面按之后的配置重算。
-- 快照 MUST 有界：候选与排除项各最多 8 条，字符串最多 64 个字符（上游模型最多 128），超出时截断并置 `truncated`。
+- 快照 MUST 有界：候选、排除项与最近成功上游各最多 8 条，字符串最多 64 个字符（上游模型最多 128），超出时截断并置 `truncated`。
 - 未命中任何规则时 MUST 记录 `model_id` 回落；没有亲和键或亲和关闭时 `affinity` MUST 为 `null`，MUST NOT 伪造 `fresh`。
 - Inputs: 请求模型、core 配置快照、名称路由结果、亲和选择、端点。
 - Outputs: 可按 request_id 读取的决策时快照。
