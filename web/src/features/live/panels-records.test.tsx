@@ -101,6 +101,42 @@ function mockTransport(records: LiveRecord[], active: ActiveRecord[] = []): Mock
   };
 }
 
+function splitTransport(records: LiveRecord[], active: ActiveRecord[]): MockTransport {
+  let current: LiveStreamOptions | null = null;
+  const open: OpenLiveStream = (options) => {
+    current = options;
+    queueMicrotask(() => {
+      options.onOpen?.();
+      options.onFrame({
+        type: "snapshot",
+        topic: "live.active",
+        cursor: "live.active:1",
+        payload: {
+          captured_at: new Date().toISOString(),
+          overflow: 0,
+          instances: [],
+          records: active,
+        },
+      });
+      setTimeout(() => {
+        options.onFrame({
+          type: "snapshot",
+          topic: "live.records",
+          cursor: "live.records:1",
+          payload: { records, next_cursor: null },
+        });
+      }, 50);
+    });
+    return { close() {} };
+  };
+  return {
+    open,
+    push(frame) {
+      current?.onFrame(frame);
+    },
+  };
+}
+
 interface RecordsRenderOptions {
   terminalOnly?: boolean;
   onTerminalOnly?: (next: boolean) => void;
@@ -148,6 +184,15 @@ describe("live records table virtualization", () => {
     const rows = within(table).getAllByRole("row");
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.length).toBeLessThan(100);
+  });
+
+  it("adopts the first merged snapshot only after both topics arrive", async () => {
+    const transport = splitTransport([record(0)], [activeRecord("demo-active-1")]);
+    renderRecords(transport);
+
+    const active = await screen.findByLabelText("查看在途请求 demo-active-1");
+    expect(active).toBeTruthy();
+    expect(screen.getByLabelText("查看实时记录 demo-event-0")).toBeTruthy();
   });
 
   it("opens the drawer from a row in the windowed table", async () => {

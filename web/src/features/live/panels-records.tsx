@@ -577,7 +577,10 @@ export function RecordsSection({
     [activeRecords, terminalRecords, filters, effectiveTerminalOnly, overflow],
   );
   const streamRows = merged.rows;
-  const bothLoading = topic.loading && activeTopic.loading;
+  // Wait for both topics before the first adoption: the records and active
+  // snapshots arrive as separate frames, and adopting the first one would
+  // release the other topic's initial rows through the insertion queue.
+  const topicsLoading = topic.loading || activeTopic.loading;
   const hasAnyPayload = topic.payload !== undefined || activeTopic.payload !== undefined;
   const resetKey = [
     effectiveTerminalOnly ? "terminal" : "all",
@@ -588,9 +591,12 @@ export function RecordsSection({
     filters.status,
     filters.downstream_key,
     filters.source,
+    // A reconnect snapshot adopts immediately. `attempts` only changes on a
+    // retry, so the initial open keeps the insertion damping for new rows.
+    state.attempts,
   ].join("|");
   const insertion = useRecordInsertion(streamRows, {
-    enabled: hasAnyPayload && !bothLoading,
+    enabled: !topicsLoading,
     paused,
     resetKey,
   });
@@ -805,7 +811,7 @@ export function RecordsSection({
             </p>
           )}
           <RecordsTable
-            bothLoading={bothLoading}
+            bothLoading={topicsLoading}
             hasAnyPayload={hasAnyPayload}
             recordsTopic={topic}
             activeTopic={activeTopic}

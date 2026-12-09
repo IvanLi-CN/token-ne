@@ -193,10 +193,11 @@ export function useRecordInsertion(
         timerRef.current = null;
         const plan = planInsertion(stateRef.current, rowsRef.current, Date.now());
         stateRef.current = plan.state;
-        if (plan.released) {
-          setReleaseVersion((value) => value + 1);
-          forceRender((value) => value + 1);
-        }
+        if (plan.released) setReleaseVersion((value) => value + 1);
+        // A stale-backlog flush rewrites the displayed set without a release;
+        // it still needs a render, otherwise the adopted rows stay invisible
+        // until some unrelated update.
+        if (plan.released || plan.flushed) forceRender((value) => value + 1);
         schedule();
       },
       Math.max(16, delay),

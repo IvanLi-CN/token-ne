@@ -72,6 +72,7 @@ function measureStableColumns(
     (Number.parseFloat(style.borderRightWidth) || 0) +
     COLUMN_WIDTH_BUFFER;
   const widths: Record<string, number> = {};
+  const floors = new Map<string, number>();
   const shrinking = new Set<string>();
   let changed = false;
   for (let index = 0; index < headerCells.length; index += 1) {
@@ -80,6 +81,7 @@ function measureStableColumns(
     const column = hasSelection ? columns[index - 1] : columns[index];
     if (column?.width) continue;
     const floor = Number.parseFloat(column?.minWidth ?? "") || 0;
+    floors.set(key, floor);
     let needed = cellContentWidth(headerCells[index], chrome);
     for (const row of dataRows) {
       const cell = row.querySelectorAll<HTMLTableCellElement>("td")[index];
@@ -106,13 +108,19 @@ function measureStableColumns(
   // container, and the sticky last column would then cover the column before
   // it. Shrink the whole set by that tiny overflow; a genuinely wider table
   // still overflows and scrolls.
-  const total = Object.values(widths).reduce((sum, width) => sum + width, 0);
+  // Fixed-width columns are skipped by the measurement above but still take
+  // space; include them in the overflow check.
+  const fixedTotal = columns.reduce(
+    (sum, column) => sum + (Number.parseFloat(column.width ?? "") || 0),
+    0,
+  );
+  const total = Object.values(widths).reduce((sum, width) => sum + width, 0) + fixedTotal;
   const host = table.closest<HTMLElement>(".table-scroll");
   const available = host?.clientWidth ?? 0;
   if (available > 0 && total > available && total - available <= 8) {
     const scale = available / total;
     for (const [key, width] of Object.entries(widths)) {
-      const scaled = Math.max(COLUMN_WIDTH_BUFFER, Math.floor(width * scale));
+      const scaled = Math.max(floors.get(key) ?? 0, COLUMN_WIDTH_BUFFER, Math.floor(width * scale));
       if (scaled !== width) {
         widths[key] = scaled;
         changed = true;
@@ -139,6 +147,7 @@ function useStableColumnWidths(
   rows: readonly unknown[],
   hasSelection: boolean,
   enabled: boolean,
+  rangeKey: string,
 ): StableColumnWidths {
   const [columnWidths, setColumnWidths] = useState<StableColumnWidths>({
     widths: {},
@@ -149,7 +158,7 @@ function useStableColumnWidths(
   const shrinkTimerRef = useRef<number | null>(null);
   const [measureVersion, setMeasureVersion] = useState(0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rows and measureVersion are re-measure triggers; the effect reads the rendered DOM.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rows, rangeKey and measureVersion are re-measure triggers; the effect reads the rendered DOM.
   useLayoutEffect(() => {
     if (!enabled) return;
     const table = tableRef.current;
@@ -174,7 +183,7 @@ function useStableColumnWidths(
       widthsRef.current = measurement.widths;
       setColumnWidths({ widths: measurement.widths, shrinking: measurement.shrinking });
     }
-  }, [columns, enabled, hasSelection, measureVersion, rows]);
+  }, [columns, enabled, hasSelection, measureVersion, rangeKey, rows]);
 
   useEffect(
     () => () => {
@@ -231,6 +240,11 @@ function TableSkeleton({
       </table>
     </section>
   );
+}
+
+function computeVirtualRangeKey(virtual: boolean, items: readonly { index: number }[]): string {
+  if (!virtual) return "";
+  return `${items[0]?.index ?? -1}:${items[items.length - 1]?.index ?? -1}`;
 }
 
 export interface TableSelection<T> {
@@ -405,13 +419,6 @@ export function DataTable<T>({
   const scrollRef = useRef<HTMLElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const suppressSelectClickRef = useRef(false);
-  const { widths: columnWidths, shrinking: shrinkingColumns } = useStableColumnWidths(
-    tableRef,
-    columns,
-    rows,
-    Boolean(selection),
-    stableColumns,
-  );
   const virtualizer = useVirtualizer({
     count: virtual ? rows.length : 0,
     getScrollElement: () => scrollRef.current,
@@ -422,6 +429,18 @@ export function DataTable<T>({
   });
   const rowHeight = virtualization?.rowHeight ?? 52;
   const virtualItems = virtual ? virtualizer.getVirtualItems() : [];
+  // Re-measure when the virtualizer's mounted range changes; otherwise a row
+  // scrolled into view can be wider than the columns measured for the previous
+  // window.
+  const virtualRangeKey = computeVirtualRangeKey(virtual, virtualItems);
+  const { widths: columnWidths, shrinking: shrinkingColumns } = useStableColumnWidths(
+    tableRef,
+    columns,
+    rows,
+    Boolean(selection),
+    stableColumns,
+    virtualRangeKey,
+  );
   const waitingForMeasure = virtual && virtualItems.length === 0;
   const firstVirtual = virtualItems[0];
   const lastVirtual = virtualItems[virtualItems.length - 1];
@@ -558,22 +577,25 @@ export function DataTable<T>({
                   <SelectAllCheckbox rows={rows} rowKey={rowKey} selection={selection} />
                 </th>
               )}
-              {columns.map((column) => (
-                <th
-                  key={column.key}
-                  scope="col"
-                  style={
-                    columnWidths[column.key]
-                      ? {
-                          width: `${columnWidths[column.key]}px`,
-                          transition: shrinkingColumns.has(column.key) ? undefined : "none",
-                        }
-                      : undefined
-                  }
-                >
-                  {column.header}
-                </th>
-              ))}
+              {columns.map((column) => {
+                const headerWidth = columnWidths[column.key];
+                return (
+                  <th
+                    key={column.key}
+                    scope="col"
+                    style={
+                      headerWidth || column.width
+                        ? {
+                            width: headerWidth ? `${headerWidth}px` : column.width,
+                            transition: shrinkingColumns.has(column.key) ? undefined : "none",
+                          }
+                        : undefined
+                    }
+                  >
+                    {column.header}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
