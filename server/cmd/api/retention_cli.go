@@ -26,7 +26,7 @@ func retentionCommand(args []string) error {
 	if e != nil {
 		return e
 	}
-	cfg, e := config.LoadForAdminCLI()
+	cfg, e := config.LoadForRetentionCLI()
 	if e != nil {
 		return e
 	}

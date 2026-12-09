@@ -217,10 +217,9 @@ impl CoreState {
             .map(|queue| queue.clone())
             .unwrap_or_default()
     }
-    pub fn acknowledge_rejections(&self, count: usize) {
+    pub fn acknowledge_rejections(&self, sent: &[crate::proxy::usage::Rejection]) {
         if let Ok(mut queue) = self.rejections.lock() {
-            let count = count.min(queue.len());
-            queue.drain(..count);
+            crate::usage_client::acknowledge_sent(&mut queue, sent);
         }
     }
     pub fn ready(&self) -> bool {

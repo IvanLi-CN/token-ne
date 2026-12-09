@@ -19,7 +19,7 @@
 - Interface: usage event v1 增加可选 `attempts[]` 与 `route_trace`；core 在 `/meta` 的 `features` 中声明可选能力 `route_trace`，配置快照用 `features.route_trace` 布尔键标记启用。
 - Interface: 标准功能 `routing.route_trace`，显示名“路由轨迹”，默认启用；关闭时停止新事实写入并隐藏轨迹读面。
 - Interface: `GET /api/requests/{request_id}` 增加可空 `route_trace` 与 `attempts[]`。
-- Interface: `GET /api/route-traces?upstream=<id>&scope=terminal|touched`；`touched` 行带 `relation`、`attempts_here`、`attempts_total` 与终态上游。
+- Interface: `GET /api/route-traces?upstream_id=<id>&scope=terminal|touched`；`touched` 行带 `relation`、`attempts_here`、`attempts_total` 与终态上游。
 - Interface: `GET /api/route-rejections?window=...&reason=...&limit=...` 返回拒绝事实与聚合行。
 - Interface: `live.routing` 决策摘要增加 `first_retry_error`、`candidate_count` 与轨迹来源；`live.upstream-detail` 增加 `touched_requests` 计数。
 - Interface: 存储表 `request_routes`、`request_attempts`、`route_rejections`；默认保留期 30 天、30 天、7 天。
@@ -33,7 +33,7 @@
 - 系统 MUST 为每个进入转发的网关请求记录一份决策时快照：请求模型、解析后模型、命中的规则（规则 ID、作用域、position、exact/glob）、亲和选择（source、epoch、generation、目标上游、绑定来源、最近成功上游、hard、blocked）、首个候选的结构化选择依据（`code`、`selected_candidate_order`、`selected_upstream_id`、`tier`、`binding_source`、`binding_generation`、`recent_success`）、按顺序排列的候选（上游 ID、上游模型、档位、顺序、状态、`reason_code`）与被排除的绑定及原因。无亲和时按最近成功、档位、会话级确定性哈希与上游 ID 排序。
 - 决策依据 MUST 使用封闭代码与字段表达；MUST NOT 用自然语言段落替代。UI MUST 显示 `resolution.decision.code`、选中候选、规则、亲和字段、`recent_success`、档位，以及每个候选的 `reason_code`。
 - 快照 MUST 来自决策时的 core 配置与亲和状态，MUST NOT 由控制面按之后的配置重算。
-- 快照 MUST 有界：候选、排除项与最近成功上游各最多 8 条，字符串最多 64 个字符（上游模型最多 128），超出时截断并置 `truncated`。
+- 快照 MUST 有界：候选、排除项与最近成功上游各最多 8 条，字符串最多 64 个字符（请求/解析模型最多 256，上游模型最多 128），超出时截断并置 `truncated`。
 - 未命中任何规则时 MUST 记录 `model_id` 回落；没有亲和键或亲和关闭时 `affinity` MUST 为 `null`，MUST NOT 伪造 `fresh`。
 - Inputs: 请求模型、core 配置快照、名称路由结果、亲和选择、端点。
 - Outputs: 可按 request_id 读取的决策时快照。
@@ -43,7 +43,7 @@
 
 - 系统 MUST 记录每个网关请求的每一次上游尝试，包括同一上游的重复尝试（生图重试）与收到响应前的失败尝试。
 - 每条尝试 MUST 携带：从 1 开始的尝试序号、上游 ID、上游模型、出口方式与代理 ID、开始时间、已知时的 TTFB 与耗时、已知时的上游 HTTP 状态、失败时的网关错误分类与错误码、之后是否重试、是否为终态尝试。
-- 尝试序列 MUST 连续无缺口；终态尝试的上游、出口与状态 MUST 与终态用量记录一致。
+- 尝试序列 MUST 连续无缺口；终态尝试的上游与出口 MUST 与终态用量记录一致，上游状态与改写后状态分别由尝试字段和既有终态字段表达。
 - 每个请求的尝试 MUST 限制在 1–10 次；未知的耗时与状态 MUST 为 `null`，MUST NOT 写 0。
 - Inputs: 候选循环、重试决策、终态事实。
 - Outputs: 与请求和终态事件关联的有序尝试事实。
@@ -77,7 +77,6 @@
 - 轨迹 MUST 适配抽屉宽度使用纵向布局；在支持的抽屉宽度下 MUST NOT 需要横向滚动。
 - 每个字段或分组 MUST 标明来源：记录值、重算值或未记录；重算候选 MUST NOT 被呈现为决策时事实。
 - 决策依据 MUST 由 `resolution.decision` 与每个候选的 `reason_code` 组成；MUST NOT 用自然语言段落解释选择。重试依据 MUST 由 `http_status`、`error_class`、`retry` 与下一候选顺序组成；MAY 附带由这些字段推导的 `retry_reason_code`，MUST NOT 用自然语言段落代替。
-- 导入用量桶、旧 core 与没有事实的请求 MUST 显示“未记录”；MUST NOT 伪造尝试、候选或零值。
 - Inputs: 请求详情 API、功能状态。
 - Outputs: 可读、可访问、带文字/表格替代的轨迹。
 - covers: `../../prd.md#fr-28-实时管理界面`
@@ -151,7 +150,7 @@
 ### REQ-TRACE-012 — 轨迹来源与可访问性
 
 - 每个轨迹字段或分组 MUST 暴露来源：`recorded`、`recomputed` 或 `missing`。UI MUST 以文字与图标区分，MUST NOT 只靠颜色。
-- 功能关闭时轨迹读面 MUST 显示“已关闭”；`closed` 是功能状态，不是第四种字段来源，MUST NOT 被计为 `recorded`/`recomputed`/`missing` 之一。
+- 功能关闭时轨迹读面 MUST 显示“已关闭”；`trace_source` MAY 取 `closed`，它是请求级功能状态，不参与字段级 `recorded`/`recomputed`/`missing` 三态。
 - 重算值 MAY 只出现在契约已允许的旧实时路由上下文；请求/会话/上游轨迹面 MUST 使用记录事实或显示未记录。
 - 轨迹 MUST 提供文字/表格替代与键盘访问；状态 MUST 由文字/图标表达，MUST NOT 只靠颜色。
 - 动效 MUST 只用于状态切换，并 MUST 遵守 `prefers-reduced-motion`。

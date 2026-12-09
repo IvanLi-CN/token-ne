@@ -715,11 +715,11 @@ _Avoid_: Data quality, confidence
 _Avoid_: Explanation, rationale text
 
 **Candidate reason code** (候选理由代码):
-每个候选相对首个候选的结构化比较代码（如 `no_affinity_binding`、`lower_tier`）；用于说明为什么没有选择其他候选。
+未被选中的候选相对首个候选的结构化比较代码（如 `no_affinity_binding`、`lower_tier`）；首个候选携带 **Decision reason code**。
 _Avoid_: Alternative note, comparison prose
 
 **Retry reason code** (重试理由代码):
-由失败尝试的 `http_status`、`error_class` 与下一候选推导的封闭代码；必须与这些字段一起展示。
+由失败尝试的 `http_status` 与 `error_class` 推导的封闭代码；必须与这些字段及下一候选顺序一起展示。
 _Avoid_: Retry explanation, retry narrative
 
 **Request log** (请求记录):

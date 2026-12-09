@@ -42,6 +42,26 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
   const attempts = routeAttempts(state, record);
   const modelName = record.upstream_model ?? record.resolved_model ?? "unknown";
   const bindingModel = record.resolved_model ?? record.requested_model ?? "";
+  const affinityTarget = record.affinity_upstream_id ?? null;
+  const affinitySource = affinityTarget ? (record.affinity_source ?? null) : null;
+  const decisionCode =
+    affinitySource === "exact"
+      ? "affinity_exact_binding"
+      : affinitySource === "manual"
+        ? "affinity_manual_binding"
+        : affinitySource === "fault_failover" || affinitySource === "temporary_failover"
+          ? "affinity_fault_failover"
+          : affinitySource === "tier_preference"
+            ? "affinity_tier_preference"
+            : "stable_order";
+  const bindingSource =
+    affinitySource === "exact"
+      ? "automatic"
+      : affinitySource === "manual"
+        ? "manual_seed"
+        : affinitySource === "fault_failover" || affinitySource === "temporary_failover"
+          ? "automatic"
+          : null;
   const hasBinding = (upstream: DemoState["upstreams"][number]) =>
     upstream.models.some((model) => model.model_id === bindingModel && model.enabled);
   const ordered = new Map<string, { upstreamId: string; upstreamModel: string; tier: string }>();
@@ -72,33 +92,36 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
     upstream_model: candidate.upstreamModel,
     tier: candidate.tier,
     order: index + 1,
-    state: "available" as const,
+    state: state.upstreams.find((upstream) => upstream.id === candidate.upstreamId)?.enabled
+      ? ("available" as const)
+      : ("disabled" as const),
     selected: index === 0,
     reason: null,
     reason_code:
-      index === 0
-        ? record.prompt_cache_key
-          ? "affinity_exact_binding"
-          : "stable_order"
-        : "no_affinity_binding",
+      index === 0 ? (affinitySource ? decisionCode : "stable_order") : "no_affinity_binding",
   }));
+  const candidateUpstreams = new Set(
+    [...ordered.values()].map((candidate) => candidate.upstreamId),
+  );
   const excluded = state.upstreams
-    .filter((upstream) => !upstream.enabled && hasBinding(upstream))
+    .filter(
+      (upstream) =>
+        !candidateUpstreams.has(upstream.id) && !upstream.enabled && hasBinding(upstream),
+    )
     .map((upstream) => ({
       upstream_id: upstream.id,
       upstream_model: modelName,
       reason: "upstream_disabled",
     }));
-  const firstAttempt = attempts[0];
   const affinity =
-    firstAttempt && record.prompt_cache_key
+    affinityTarget && affinitySource
       ? {
-          source: "exact",
-          epoch: 3,
-          generation: 7,
-          target_upstream_id: firstAttempt.upstream_id,
-          binding_source: "automatic",
-          recent_upstreams: [firstAttempt.upstream_id],
+          source: affinitySource,
+          epoch: record.affinity_epoch ?? null,
+          generation: record.affinity_generation ?? null,
+          target_upstream_id: affinityTarget,
+          binding_source: bindingSource,
+          recent_upstreams: [affinityTarget],
           hard: false,
           blocked: false,
         }
@@ -138,7 +161,7 @@ function trace(state: DemoState, record: DemoRecord, focusUpstreamId?: string): 
         position: 1,
         match: "glob" as const,
         decision: {
-          code: affinity ? "affinity_exact_binding" : "stable_order",
+          code: affinity ? decisionCode : "stable_order",
           selected_candidate_order: candidates[0]?.order ?? 1,
           selected_upstream_id: candidates[0]?.upstream_id ?? "",
           selected_upstream_model: candidates[0]?.upstream_model,

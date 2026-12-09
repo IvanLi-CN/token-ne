@@ -33,7 +33,9 @@ from jsonb_to_recordset($1::jsonb) as r (
  occurred_at timestamptz, request_id text, downstream_key_id uuid, requested_model text,
  endpoint text, reason text, detail text, http_status int, count int, sampled boolean
 )
-on conflict (core_instance, request_id, occurred_at, reason) do nothing`
+on conflict (core_instance, request_id, occurred_at, reason) do update
+set count = greatest(route_rejections.count, excluded.count),
+ sampled = route_rejections.sampled or excluded.sampled`
 
 // insertRejections writes pre-forward rejections beside, never inside, the
 // terminal usage rows of the same batch.

@@ -73,6 +73,22 @@ pub async fn run_supervisor(
     client.run(shutdown).await;
 }
 
+pub(crate) fn acknowledge_sent(queue: &mut Vec<Rejection>, sent: &[Rejection]) {
+    let mut matched = 0;
+    while matched < sent.len() {
+        let Some(current) = queue.first() else {
+            break;
+        };
+        if current != &sent[matched] {
+            // A row aggregated while the batch was in flight must stay queued
+            // so its increased count reaches the server (the insert upserts).
+            break;
+        }
+        queue.remove(0);
+        matched += 1;
+    }
+}
+
 pub struct UsageClient {
     client: reqwest::Client,
     url: String,
@@ -125,12 +141,20 @@ impl UsageClient {
         let rejections_sent = if rejections.is_empty() {
             false
         } else {
-            let accepted = self.post_rejections(&rejections).await?;
-            if accepted && let Ok(mut queue) = self.rejections.lock() {
-                let count = rejections.len().min(queue.len());
-                queue.drain(..count);
+            match self.post_rejections(&rejections).await {
+                Ok(accepted) => {
+                    if accepted && let Ok(mut queue) = self.rejections.lock() {
+                        acknowledge_sent(&mut queue, &rejections);
+                    }
+                    accepted
+                }
+                Err(error) => {
+                    // Rejection observability must never block terminal usage
+                    // delivery; the queue is retried on the next pass.
+                    tracing::warn!(%error, "rejection batch deferred");
+                    false
+                }
             }
-            accepted
         };
         let events = self.spool.pending(100)?;
         if events.is_empty() {
@@ -154,7 +178,12 @@ impl UsageClient {
     ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
         let seed = rejections
             .iter()
-            .map(|r| format!("{}:{}:{}", r.request_id, r.occurred_at, r.reason))
+            .map(|r| {
+                format!(
+                    "{}:{}:{}:{}:{}",
+                    r.request_id, r.occurred_at, r.reason, r.count, r.sampled
+                )
+            })
             .collect::<Vec<_>>()
             .join(",");
         let batch_id = Uuid::new_v5(&Uuid::NAMESPACE_OID, seed.as_bytes()).to_string();
@@ -177,7 +206,9 @@ impl UsageClient {
                 Ok(true)
             }
             422 => {
+                let detail = response.text().await.unwrap_or_default();
                 self.spool.record_send("rejected");
+                tracing::warn!(detail = %detail, "rejection batch rejected");
                 Ok(true)
             }
             _ => Ok(false),
@@ -278,8 +309,24 @@ fn endpoint_url(base: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{endpoint_url, rejected_event_index};
+    use super::{acknowledge_sent, endpoint_url, rejected_event_index};
+    use crate::proxy::usage::Rejection;
     use serde_json::json;
+
+    fn rejection(count: u32) -> Rejection {
+        Rejection {
+            occurred_at: "2026-12-09T12:00:00Z".into(),
+            request_id: "0193f0c2-7b1a-7c3e-9f00-000000000005".into(),
+            downstream_key_id: None,
+            requested_model: Some("gpt-5".into()),
+            endpoint: None,
+            reason: "model_not_found".into(),
+            detail: None,
+            http_status: 404,
+            count,
+            sampled: false,
+        }
+    }
 
     #[test]
     fn usage_endpoint_is_used_verbatim() {
@@ -299,6 +346,26 @@ mod tests {
     fn usage_rejection_reads_top_level_details() {
         let body = json!({"details":[{"path":"events[2].output_tokens"}]});
         assert_eq!(rejected_event_index(&body), Some(2));
+    }
+
+    #[test]
+    fn ack_keeps_a_row_aggregated_while_in_flight() {
+        let sent = vec![rejection(1), rejection(1)];
+        let mut queue = sent.clone();
+        queue[1].count = 3;
+        queue[1].sampled = true;
+        acknowledge_sent(&mut queue, &sent);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].count, 3);
+        assert!(queue[0].sampled);
+    }
+
+    #[test]
+    fn ack_removes_only_unchanged_rows() {
+        let sent = vec![rejection(1), rejection(1)];
+        let mut queue = sent.clone();
+        acknowledge_sent(&mut queue, &sent);
+        assert!(queue.is_empty());
     }
 
     #[test]

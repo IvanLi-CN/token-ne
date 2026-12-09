@@ -12,7 +12,7 @@ import {
 } from "../../lib/api";
 import { useFeature } from "../features/feature-switch";
 import { displayMoney, displayNumber, displayTime } from "../overview/usage";
-import { routeTraceApi, routeTraceErrorMessage } from "../route-trace/api";
+import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
 import { RouteTraceList } from "../route-trace/route-trace";
 import { BackToConversations } from "./back-link";
 import { LiveProvider, type LiveTopicView, useLiveTopic } from "./context";
@@ -373,7 +373,7 @@ function ConversationRouteSection({ affinityKey }: { affinityKey: ConversationAf
     refetchInterval: 5_000,
     enabled: routeTraceEnabled,
   });
-  if (!routeTraceEnabled) {
+  if (!routeTraceEnabled || (traces.isError && routeTraceDisabled(traces.error))) {
     return (
       <LiveSection
         id="conversation-route"

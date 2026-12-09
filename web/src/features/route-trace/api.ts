@@ -79,7 +79,11 @@ export const routeTraceApi = {
   },
 };
 
+export function routeTraceDisabled(error: unknown) {
+  return error instanceof ApiError && error.code === "feature_disabled";
+}
+
 export function routeTraceErrorMessage(error: unknown) {
-  if (error instanceof ApiError && error.code === "feature_disabled") return "路由轨迹已关闭。";
+  if (routeTraceDisabled(error)) return "路由轨迹已关闭。";
   return error instanceof Error ? error.message : "请求失败。";
 }

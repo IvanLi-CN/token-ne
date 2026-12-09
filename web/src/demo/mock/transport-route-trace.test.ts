@@ -28,7 +28,11 @@ describe("demo route trace routes", () => {
     expect(conversation.data[0].route_trace?.affinity?.target_upstream_id).toBe(
       conversation.data[0].attempts[0].upstream_id,
     );
-    expect(conversation.data[0].route_trace?.affinity?.binding_source).toBe("automatic");
+    const source = conversation.data[0].route_trace?.affinity?.source;
+    expect(source === "exact" || source === "manual").toBe(true);
+    expect(conversation.data[0].route_trace?.affinity?.binding_source).toBe(
+      source === "exact" ? "automatic" : "manual_seed",
+    );
     expect(conversation.data[0].route_trace?.affinity?.recent_upstreams).toContain(
       conversation.data[0].attempts[0].upstream_id,
     );

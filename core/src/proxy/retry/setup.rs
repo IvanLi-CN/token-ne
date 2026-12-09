@@ -79,7 +79,10 @@ fn build_route_trace(
         })
         .collect();
     let mut excluded = routing::exclusions(config, &model.model_id, scope, endpoint);
-    let mut truncated = candidates.len() > 8 || excluded.len() > 8;
+    let (requested_model, requested_clipped) = bounded(body.model(), 256);
+    let (resolved_model, resolved_clipped) = bounded(&model.model_id, 256);
+    let mut truncated =
+        candidates.len() > 8 || excluded.len() > 8 || requested_clipped || resolved_clipped;
     candidates.truncate(8);
     excluded.truncate(8);
     for candidate in &mut candidates {
@@ -142,8 +145,8 @@ fn build_route_trace(
         })
     });
     let mut resolution = serde_json::json!({
-        "requested_model": body.model(),
-        "resolved_model": model.model_id,
+        "requested_model": requested_model.as_str(),
+        "resolved_model": resolved_model.as_str(),
         "rule_id": rule.id,
         "scope": rule.scope,
         "position": rule.position,
@@ -172,15 +175,15 @@ fn build_route_trace(
         })
     });
     let mut snapshot = crate::proxy::usage::RouteSnapshot {
-        requested_model: body.model().to_owned(),
-        resolved_model: model.model_id.clone(),
+        requested_model,
+        resolved_model,
         resolution: Some(resolution),
         affinity,
         candidates,
         excluded,
         truncated,
     };
-    while serde_json::to_vec(&snapshot).is_ok_and(|raw| raw.len() > 6144) {
+    while serde_json::to_vec(&snapshot).is_ok_and(|raw| raw.len() > 8192) {
         snapshot.truncated = true;
         if !snapshot.excluded.is_empty() {
             snapshot.excluded.clear();

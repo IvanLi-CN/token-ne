@@ -298,11 +298,11 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 				models = append(models, *e.ResolvedModel)
 			}
 		}
-		requestIDs := make([]string, 0, len(events))
+		eventIDs := make([]string, 0, len(events))
 		for _, e := range events {
-			requestIDs = append(requestIDs, e.RequestID)
+			eventIDs = append(eventIDs, e.EventID)
 		}
-		recorded, err = h.q.RecordedRoutes(ctx, requestIDs)
+		recorded, err = h.q.RecordedRoutes(ctx, eventIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -340,7 +340,7 @@ func (h *Hub) buildRouting(ctx context.Context, p RoutingParams) (any, error) {
 		if !routeTraceEnabled {
 			traceSource = "closed"
 			firstRetry = nil
-		} else if rec, ok := recorded[e.RequestID]; ok {
+		} else if rec, ok := recorded[e.EventID]; ok {
 			traceSource = "recorded"
 			if rec.FirstRetryError != nil {
 				reason = rec.FirstRetryError

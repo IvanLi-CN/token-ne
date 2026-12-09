@@ -94,13 +94,13 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - `route_trace.candidates` 是决策时候选顺序，不等同于尝试序列（尝试见 `attempts`）；`excluded` 是被资格过滤掉、从未进入尝试顺序的绑定。两者各最多 8 条；字符串最多 64 字符，`upstream_model` 最多 128。
 - `resolution.decision` 记录首个候选的结构化选择依据；`selected_candidate_order` 指向 `candidates.order`。控制面 MUST 以 `code`、选中候选、规则、亲和字段、`recent_success` 与档位展示依据，MUST NOT 用自然语言段落替代这些字段。
 - `candidates[].reason_code` 记录该候选相对首个候选的结构化比较代码；选中候选携带 `resolution.decision.code`，其余候选携带比较代码。
-- `route_trace` 与 `attempts` 合并序列化后最多 8 KiB；超出时截断并置 `truncated=true`，不得静默丢弃整个字段。
+- `route_trace` 与 `attempts` 合并序列化后最多 8 KiB；core MUST 在发送前按合并体积裁剪 `candidates`、`excluded`、`resolution` 与 `affinity`，置 `truncated=true`；必要时 MAY 丢弃 `route_trace`，但 MUST NOT 因轨迹字段拒绝终态记账行。
 
 ## 枚举
 
 - `resolution.scope`: `upstream` | `global` | `model_id`
 - `resolution.match`: `exact` | `glob` | `model_id`
-- `candidate.state`: `available` | `disabled` | `proxy_unavailable` | `protocol_demoted`
+- `route_trace.candidate.state`: `available` | `protocol_demoted`；记录快照只包含进入候选池的绑定，禁用、代理不可用与策略拒绝的绑定在 `excluded.reason` 中表达。`live.routing` 的重算候选仍可使用 `disabled` 与 `proxy_unavailable`。
 - `resolution.decision.code`: `affinity_exact_binding` | `affinity_manual_binding` | `affinity_manual_fallback` | `affinity_fault_failover` | `affinity_last_resort_deferred` | `affinity_last_resort_excluded` | `affinity_tier_preference` | `affinity_recent_success` | `affinity_tier` | `affinity_hash` | `affinity_blocked` | `stable_order`
 - `candidate.reason_code`: 选中候选为 `resolution.decision.code`；其余候选为 `no_affinity_binding` | `not_recent_success` | `lower_tier` | `hash_order` | `last_resort_deferred` | `stable_order_later` | `protocol_demoted`
 - `excluded.reason`: `scope_excluded` | `policy_denied` | `binding_disabled` | `upstream_disabled` | `proxy_unavailable` | `protocol_mismatch`
@@ -108,6 +108,12 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - `affinity.source`: 与现有 `affinity_source` 同一词表；没有亲和键或功能关闭时为 `null`。
 
 ## 能力与功能
+
+- core `/meta` 的 `features` 数组增加 `route_trace`；配置快照用 `features.route_trace` 布尔键标记启用。
+- 控制面功能 `routing.route_trace`：标准生命周期，显示名“路由轨迹”，默认 `true`，无依赖，无本地控件。
+- 关闭时，控制面向声明能力的 core 发布 `features.route_trace=false`；core 停止上报 `attempts`/`route_trace`/拒绝事实。控制面保留已存事实，重新启用后恢复可见。
+- 未声明 `route_trace` 的 core 继续服务；控制面不得要求其字段，也不得向其发布 `true`。
+- 配置快照的 `usage` 增加 `rejection_budget_per_minute`（默认 60，范围 1–600）与 `rejection_burst`（默认 120，范围 1–1200）；控制面用 `REJECTION_BUDGET_PER_MINUTE` / `REJECTION_BURST` 配置，由 core 执行。
 
 ## 拒绝事实
 
@@ -134,12 +140,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 - `reason` 使用稳定词表：`model_not_found`、`model_not_allowed`、`no_upstream_available`、`no_compatible_upstream`、`invalid_request`、`payload_too_large`、`feature_disabled`、`request_timeout`、`rate_limited`；`detail` 只放安全短文本，最多 256 字符且不得含 NUL。
 - 控制面按 `(core_instance, request_id, occurred_at, reason)` 幂等；旧 core 不发送该数组，控制面不得伪造。
 - 拒绝事实不进入用量、费用、请求 KPI 或上游归属。
-
-- core `/meta` 的 `features` 数组增加 `route_trace`；配置快照用 `features.route_trace` 布尔键标记启用。
-- 控制面功能 `routing.route_trace`：标准生命周期，显示名“路由轨迹”，默认 `true`，无依赖，无本地控件。
-- 关闭时，控制面向声明能力的 core 发布 `features.route_trace=false`；core 停止上报 `attempts`/`route_trace`/拒绝事实。控制面保留已存事实，重新启用后恢复可见。
-- 未声明 `route_trace` 的 core 继续服务；控制面不得要求其字段，也不得向其发布 `true`。
-- 配置快照的 `usage` 增加 `rejection_budget_per_minute`（默认 60，范围 1–600）与 `rejection_burst`（默认 120，范围 1–1200）；控制面用 `REJECTION_BUDGET_PER_MINUTE` / `REJECTION_BURST` 配置，由 core 执行。
+- 例外：空候选池仍写入既有 `local_error` 终态用量行，同时写入一条拒绝事实；拒绝事实本身不进入用量、费用、请求 KPI 或上游归属。
 
 ## 实时载荷
 
@@ -153,7 +154,7 @@ usage event v1 增加两个可选字段。旧 core 不发送时，控制面按 `
 }
 ```
 
-- `trace_source`: `recorded` | `recomputed` | `missing` | `closed`；功能关闭时 MUST 为 `closed`，优先于其他值；功能启用时，`recorded` 表示有记录快照，`recomputed` 表示无快照且已重算（仅旧事件、旧 core），`missing` 表示无快照且未重算；`missing` 与 `closed` 都要求 `candidates` MUST 为空数组，分别显示“未记录”与“已关闭”，MUST NOT 伪造候选。
+- `trace_source`: `recorded` | `recomputed` | `missing` | `closed`；功能关闭时 MUST 为 `closed`，优先于其他值；功能启用时，`recorded` 表示有记录快照，`recomputed` 表示无快照且已重算（仅旧事件、旧 core），`missing` 表示无快照且未重算；`missing` 与 `closed` 都要求 `candidates` MUST 为空数组，分别显示“未记录”与“已关闭”，MUST NOT 伪造候选。`closed` 是请求级功能状态，不是字段级来源；字段级来源仍是 `recorded`/`recomputed`/`missing`。
 - `first_retry_error` 是第一次触发重试的失败分类；没有重试时为 `null`。它修复现有“成功重试时 `retry_reason` 为空”的行为。
 - 完整 `attempts`/`route_trace` 不在列表帧中返回，按 `request_id` 从请求详情读取。
 - `live.upstream-detail` 的对话/模型行增加可选 `touched_requests`：该行涉及、至少一次尝试命中该上游的请求数；现有 `requests` 仍是终态命中数。

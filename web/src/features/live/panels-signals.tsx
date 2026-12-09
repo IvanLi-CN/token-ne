@@ -7,7 +7,7 @@ import { DataTable } from "../../components/data-table";
 import { Alert, Button, EmptyState, StatusBadge } from "../../components/primitives";
 import { Tooltip } from "../../components/tooltip";
 import { displayNumber, displayTime } from "../overview/usage";
-import { routeTraceApi, routeTraceErrorMessage } from "../route-trace/api";
+import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
 import { useLive, useLiveTopic } from "./context";
 import type { EgressProfileRuntime, RoutingDecision, RoutingLane } from "./contract";
 import {
@@ -165,7 +165,7 @@ export function RejectionsSection({
     enabled,
   });
   const rows = rejections.data ?? [];
-  if (!enabled) {
+  if (!enabled || (rejections.isError && routeTraceDisabled(rejections.error))) {
     return (
       <LiveSection
         id="live-rejections"
@@ -407,7 +407,7 @@ export function RoutingSection({
       <LiveSection
         id="live-routing"
         title="路由与尝试"
-        description="有记录快照时使用决策时候选顺序；重算时按当前绑定优先与 Affinity rank；这里不包含账号池、权重或健康评分。"
+        description="有记录快照时使用决策时候选顺序；重算时按上游 ID 与上游模型 ID 稳定升序；这里不包含账号池、权重或健康评分。"
         controls={
           <div className="flex flex-wrap items-center gap-2">
             <fieldset className="segmented-control range-control">

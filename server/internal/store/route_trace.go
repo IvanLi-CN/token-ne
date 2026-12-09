@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // RouteTraceFilter selects recorded routing facts. A conversation filter uses
@@ -102,6 +104,7 @@ type RouteRejection struct {
 // RecordedRoute is the snapshot the live routing topic reuses when the usage
 // event has already been ingested with its decision facts.
 type RecordedRoute struct {
+	EventID         string
 	RequestID       string
 	Candidates      []RecordedCandidate
 	FirstRetryError *string
@@ -120,32 +123,43 @@ type RecordedCandidate struct {
 
 // RecordedRoutes reads decision snapshots for the live event batch. A missing
 // row is the honest "not recorded" state; callers fall back to recomputation.
-func (s *Store) RecordedRoutes(ctx context.Context, requestIDs []string) (map[string]RecordedRoute, error) {
+func (s *Store) RecordedRoutes(ctx context.Context, eventIDs []string) (map[string]RecordedRoute, error) {
 	out := map[string]RecordedRoute{}
-	if len(requestIDs) == 0 {
+	if len(eventIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.Pool.Query(ctx, `select r.request_id,r.candidates,
+	ids := make([]uuid.UUID, 0, len(eventIDs))
+	for _, id := range eventIDs {
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			continue
+		}
+		ids = append(ids, parsed)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `select r.terminal_event_id,r.request_id,r.candidates,
  (select a.error_class from request_attempts a
   where a.terminal_event_id=r.terminal_event_id and a.retry
   order by a.attempt_index limit 1)
- from request_routes r where r.request_id=any($1::text[])`, requestIDs)
+	from request_routes r where r.terminal_event_id=any($1::uuid[])`, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
+		var eventID, requestID string
 		var raw []byte
 		var retry *string
-		if err := rows.Scan(&id, &raw, &retry); err != nil {
+		if err := rows.Scan(&eventID, &requestID, &raw, &retry); err != nil {
 			return nil, err
 		}
 		var candidates []RecordedCandidate
 		if err := json.Unmarshal(raw, &candidates); err != nil {
 			return nil, err
 		}
-		out[id] = RecordedRoute{RequestID: id, Candidates: candidates, FirstRetryError: retry}
+		out[eventID] = RecordedRoute{EventID: eventID, RequestID: requestID, Candidates: candidates, FirstRetryError: retry}
 	}
 	return out, rows.Err()
 }
@@ -239,7 +253,7 @@ order by p.occurred_at desc,p.event_id desc,a.attempt_index`, downstream, prompt
 			&a.Status, &a.ErrorClass, &a.ErrorCode, &a.Retry, &a.Terminal, &a.TTFB, &a.Duration, &a.StartedAt); err != nil {
 			return nil, err
 		}
-		at, ok := index[requestID]
+		at, ok := index[eventID]
 		if !ok {
 			var trace *RouteTraceSnapshot
 			if len(candidates) > 0 {
@@ -275,7 +289,7 @@ order by p.occurred_at desc,p.event_id desc,a.attempt_index`, downstream, prompt
 				RouteTrace: trace,
 			})
 			at = len(out) - 1
-			index[requestID] = at
+			index[eventID] = at
 		}
 		a.StartedAt = a.StartedAt.UTC()
 		out[at].Attempts = append(out[at].Attempts, a)

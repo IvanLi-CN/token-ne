@@ -8,7 +8,7 @@ import { queryKeys } from "../../lib/query-client";
 import { useFeature } from "../features/feature-switch";
 import { displayMoney, displayMs, displayNumber, displayTime } from "../overview/usage";
 import { requestsApi } from "../requests/api";
-import { routeTraceApi, routeTraceErrorMessage } from "../route-trace/api";
+import { routeTraceApi, routeTraceDisabled, routeTraceErrorMessage } from "../route-trace/api";
 import { RouteTraceList } from "../route-trace/route-trace";
 import { upstreamsApi } from "../upstreams/api";
 import { BackToUpstreams, upstreamWorkSetPath } from "./back-link";
@@ -287,7 +287,7 @@ function UpstreamRouteSection({ upstreamId }: { upstreamId: string }) {
     refetchInterval: 5_000,
     enabled: routeTraceEnabled,
   });
-  if (!routeTraceEnabled) {
+  if (!routeTraceEnabled || (traces.isError && routeTraceDisabled(traces.error))) {
     return (
       <LiveSection
         id="upstream-route"

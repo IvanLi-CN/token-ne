@@ -104,3 +104,14 @@ func TestLoadForAdminCLIRequiresOnlyDatabaseURL(t *testing.T) {
 		t.Fatal("empty DATABASE_URL must fail")
 	}
 }
+
+func TestLoadForAdminCLIIgnoresRetentionEnv(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://token:token@127.0.0.1:5432/token_ne")
+	t.Setenv("USAGE_RETENTION_DAYS", "not-a-number")
+	if _, err := config.LoadForAdminCLI(); err != nil {
+		t.Fatalf("admin loader must ignore retention env: %v", err)
+	}
+	if _, err := config.LoadForRetentionCLI(); err == nil {
+		t.Fatal("retention loader must reject malformed retention env")
+	}
+}

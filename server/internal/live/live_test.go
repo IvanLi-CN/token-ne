@@ -795,8 +795,9 @@ func TestRoutingUsesRecordedSnapshot(t *testing.T) {
 	up := "0193f0c2-7b1a-7c3e-9f00-000000000011"
 	retry := "upstream_http_error"
 	f := &fakeQueries{
-		events: []store.LiveEvent{{RequestSummary: store.RequestSummary{RequestID: "req-r", OccurredAt: now, ResolvedModel: &model, UpstreamID: &up, AttemptCount: 2, Outcome: "upstream_error"}}},
-		recordedRoutes: map[string]store.RecordedRoute{"req-r": {
+		events: []store.LiveEvent{{RequestSummary: store.RequestSummary{EventID: "ev-r", RequestID: "req-r", OccurredAt: now, ResolvedModel: &model, UpstreamID: &up, AttemptCount: 2, Outcome: "upstream_error"}}},
+		recordedRoutes: map[string]store.RecordedRoute{"ev-r": {
+			EventID:         "ev-r",
 			RequestID:       "req-r",
 			Candidates:      []store.RecordedCandidate{{UpstreamID: up, UpstreamModel: "up-a", State: "available", Selected: true}},
 			FirstRetryError: &retry,
@@ -829,8 +830,9 @@ func TestRoutingFeatureClosedDoesNotReadRecordedFacts(t *testing.T) {
 	up := "0193f0c2-7b1a-7c3e-9f00-000000000011"
 	retry := "upstream_http_error"
 	f := &fakeQueries{
-		events: []store.LiveEvent{{RequestSummary: store.RequestSummary{RequestID: "req-c", OccurredAt: now, ResolvedModel: &model, UpstreamID: &up, AttemptCount: 2, Outcome: "upstream_error"}}},
-		recordedRoutes: map[string]store.RecordedRoute{"req-c": {
+		events: []store.LiveEvent{{RequestSummary: store.RequestSummary{EventID: "ev-c", RequestID: "req-c", OccurredAt: now, ResolvedModel: &model, UpstreamID: &up, AttemptCount: 2, Outcome: "upstream_error"}}},
+		recordedRoutes: map[string]store.RecordedRoute{"ev-c": {
+			EventID:         "ev-c",
 			RequestID:       "req-c",
 			Candidates:      []store.RecordedCandidate{{UpstreamID: up, UpstreamModel: "up-a", State: "available", Selected: true}},
 			FirstRetryError: &retry,

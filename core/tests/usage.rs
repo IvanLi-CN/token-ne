@@ -247,6 +247,64 @@ fn assemble_preserves_route_snapshot() {
 }
 
 #[test]
+fn assemble_fits_attempts_and_route_trace_in_one_budget() {
+    let mut f = facts();
+    f.attempts = 10;
+    f.attempt_log = (1..=10)
+        .map(|index| AttemptFact {
+            attempt_index: index,
+            upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+            upstream_model: "m".repeat(128),
+            egress_mode: "direct".into(),
+            egress_proxy_id: None,
+            started_at: "2026-01-01T00:00:00Z".into(),
+            ttfb_ms: Some(1),
+            duration_ms: Some(2),
+            http_status: Some(503),
+            error_class: Some("upstream_http_error".into()),
+            error_code: Some("e".repeat(128)),
+            retry: index < 10,
+            terminal: index == 10,
+        })
+        .collect();
+    f.route_trace = Some(RouteSnapshot {
+        requested_model: "r".repeat(256),
+        resolved_model: "r".repeat(256),
+        resolution: None,
+        affinity: None,
+        candidates: (1..=8)
+            .map(|index| RouteCandidate {
+                upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+                upstream_model: "m".repeat(128),
+                tier: "primary".into(),
+                order: index,
+                state: "available".into(),
+                selected: index == 1,
+                reason: None,
+                reason_code: "stable_order".into(),
+            })
+            .collect(),
+        excluded: (1..=8)
+            .map(|index| token_ne_core::proxy::usage::RouteExcluded {
+                upstream_id: format!("0193f0c2-7b1a-7c3e-9f00-{index:012}"),
+                upstream_model: "m".repeat(128),
+                reason: "upstream_disabled".into(),
+            })
+            .collect(),
+        truncated: false,
+    });
+    let event = assemble(&f, "instance");
+    let size = serde_json::to_vec(&serde_json::json!({
+        "attempts": event.attempts,
+        "route_trace": event.route_trace,
+    }))
+    .unwrap()
+    .len();
+    assert!(size <= 8192, "trace size was {size}");
+    assert!(event.route_trace.unwrap().truncated);
+}
+
+#[test]
 fn rejection_queue_is_bounded_and_acknowledged() {
     let state = CoreState::new(
         "0193f0c2-7b1a-7c3e-9f00-000000000002".into(),
@@ -267,7 +325,8 @@ fn rejection_queue_is_bounded_and_acknowledged() {
         });
     }
     assert_eq!(state.pending_rejections().len(), 100);
-    state.acknowledge_rejections(40);
+    let sent = state.pending_rejections();
+    state.acknowledge_rejections(&sent[..40]);
     assert_eq!(state.pending_rejections().len(), 60);
 }
 

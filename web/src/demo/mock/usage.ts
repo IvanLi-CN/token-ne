@@ -310,7 +310,27 @@ export function demoAttempts(row: RequestSummary & Partial<RequestDetail>): Atte
 
 export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
   const succeeded = row.outcome === "success";
-  const hasAffinity = Boolean(row.prompt_cache_key);
+  const affinityTarget = row.affinity_upstream_id ?? null;
+  const affinitySource = affinityTarget ? (row.affinity_source ?? null) : null;
+  const hasAffinity = affinitySource != null;
+  const decisionCode =
+    affinitySource === "exact"
+      ? "affinity_exact_binding"
+      : affinitySource === "manual"
+        ? "affinity_manual_binding"
+        : affinitySource === "fault_failover" || affinitySource === "temporary_failover"
+          ? "affinity_fault_failover"
+          : affinitySource === "tier_preference"
+            ? "affinity_tier_preference"
+            : "stable_order";
+  const bindingSource =
+    affinitySource === "exact"
+      ? "automatic"
+      : affinitySource === "manual"
+        ? "manual_seed"
+        : affinitySource === "fault_failover" || affinitySource === "temporary_failover"
+          ? "automatic"
+          : null;
   return {
     ...row,
     input_tokens: succeeded ? DEMO_TOKENS.input : null,
@@ -354,25 +374,25 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
         position: 1,
         match: "glob" as const,
         decision: {
-          code: hasAffinity ? "affinity_exact_binding" : "stable_order",
+          code: decisionCode,
           selected_candidate_order: 1,
           selected_upstream_id: row.upstream_id ?? "",
           selected_upstream_model: row.upstream_model ?? "",
           tier: "primary",
-          binding_source: hasAffinity ? "automatic" : null,
-          binding_generation: hasAffinity ? 7 : null,
+          binding_source: bindingSource,
+          binding_generation: hasAffinity ? (row.affinity_generation ?? null) : null,
           recent_success: hasAffinity,
         },
       },
       affinity:
-        hasAffinity && row.upstream_id
+        affinitySource && affinityTarget
           ? {
-              source: "exact",
-              epoch: 3,
-              generation: 7,
-              target_upstream_id: row.upstream_id,
-              binding_source: "automatic",
-              recent_upstreams: [row.upstream_id],
+              source: affinitySource,
+              epoch: row.affinity_epoch ?? null,
+              generation: row.affinity_generation ?? null,
+              target_upstream_id: affinityTarget,
+              binding_source: bindingSource,
+              recent_upstreams: [affinityTarget],
               hard: false,
               blocked: false,
             }
@@ -386,16 +406,10 @@ export function requestDetail(row: RequestSummary & Partial<RequestDetail>) {
           state: "available",
           selected: true,
           reason: null,
-          reason_code: hasAffinity ? "affinity_exact_binding" : "stable_order",
+          reason_code: hasAffinity ? decisionCode : "stable_order",
         },
       ],
-      excluded: [
-        {
-          upstream_id: "demo-scene-upstream-2",
-          upstream_model: row.upstream_model ?? "atlas-1",
-          reason: "policy_denied",
-        },
-      ],
+      excluded: [],
       truncated: false,
     },
     error_class: row.error_class ?? (succeeded ? null : "upstream_http_error"),

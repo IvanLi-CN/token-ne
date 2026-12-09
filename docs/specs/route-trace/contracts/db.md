@@ -52,12 +52,14 @@ create table route_rejections (
   detail text,
   http_status int not null,
   count int not null default 1,
-  sampled boolean not null default false
+  sampled boolean not null default false,
+  unique (core_instance, request_id, occurred_at, reason)
 );
 ```
 
 - `request_occurred_at` 是终态事件时间，反规范化到尝试行，供上游口径分页与计数。
 - `request_routes`/`request_attempts` 通过 `on delete cascade` 跟随 `usage_events` 的 30 天保留期；`route_rejections` 独立清理。
+- `route_rejections` 以 `(core_instance, request_id, occurred_at, reason)` 幂等；重复批次合并时 `count` 取较大值、`sampled` 取逻辑或，不得丢弃更大的聚合计数。
 - 迁移只增加表/列，不回填历史行；导入历史不产生尝试或轨迹行。
 
 ## 索引
@@ -66,8 +68,8 @@ create table route_rejections (
   - 唯一索引 `(terminal_event_id, attempt_index)`，服务请求/会话读取。
   - `(upstream_id, request_occurred_at DESC, terminal_event_id)`，服务“经过此上游”的列表与计数。
   - `occurred_at` BRIN，服务保留期扫描。
-- `request_routes`：主键 `terminal_event_id`；`request_id` B-tree（服务实时路由按请求读取快照）；`occurred_at` BRIN。
-- `route_rejections`：`(occurred_at DESC)` 与 `(reason, occurred_at DESC)`。
+- `request_routes`：主键 `terminal_event_id`；`request_id` B-tree（辅助诊断；实时路由按 `terminal_event_id` 读取快照）；`occurred_at` BRIN。
+- `route_rejections`：唯一键 `(core_instance, request_id, occurred_at, reason)` 保证幂等；另建 `(occurred_at DESC)` 与 `(reason, occurred_at DESC)`。
 - 不为 `route_trace`/`candidates`/`excluded` 建 GIN；上游列表与计数不得扫描 JSONB。
 
 ## 保留期

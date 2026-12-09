@@ -36,6 +36,7 @@ const affinitySourceLabels: Record<string, string> = {
   manual: "手动绑定",
   fault_failover: "故障转移",
   temporary_failover: "临时故障转移",
+  tier_preference: "档位偏好",
   disabled: "亲和关闭",
 };
 

@@ -30,7 +30,6 @@
 - 实时 routing 对无记录快照的事件仍重算候选；有记录快照时已使用记录候选。
 - web 全量单元套件存在与本次改动无关的 `general-settings` 超时，单独运行通过；`bun run test:e2e` 已通过。
 - 容量与分区阈值需要在真实 PostgreSQL 上验证。
-- `openapi.yaml` 与 `docs/protocol.md` 尚未同步本轮新增读面；发布前需补齐或明确由 `docs/api.md` 作为唯一契约。
 
 ## Related Changes
 

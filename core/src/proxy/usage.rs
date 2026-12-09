@@ -227,6 +227,41 @@ impl UsageEvent {
         self.response_bytes_downstream =
             self.response_bytes_downstream.or(Some(self.response_bytes));
     }
+
+    /// The server bounds attempts + route_trace together. Keep that budget in
+    /// the producer so a long attempt chain can never make the whole usage
+    /// batch fail validation.
+    fn fit_trace(&mut self) {
+        let attempts = &self.attempts;
+        let Some(route) = self.route_trace.as_mut() else {
+            return;
+        };
+        while trace_size(attempts, route) > 8192 {
+            route.truncated = true;
+            if !route.excluded.is_empty() {
+                route.excluded.clear();
+            } else if !route.candidates.is_empty() {
+                route.candidates.pop();
+            } else if route.resolution.is_some() {
+                route.resolution = None;
+            } else if route.affinity.is_some() {
+                route.affinity = None;
+            } else {
+                break;
+            }
+        }
+        if trace_size(attempts, route) > 8192 {
+            self.route_trace = None;
+        }
+    }
+}
+
+fn trace_size(attempts: &[AttemptFact], route: &RouteSnapshot) -> usize {
+    serde_json::to_vec(&serde_json::json!({
+        "attempts": attempts,
+        "route_trace": route,
+    }))
+    .map_or(usize::MAX, |raw| raw.len())
 }
 
 pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
@@ -246,7 +281,7 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
     // disabled in particular must survive because it wins over "no key".
     let affinity = f.attempts > 0;
     let affinity_source = f.affinity_source.map(|source| source.as_str().to_owned());
-    UsageEvent {
+    let mut event = UsageEvent {
         event_id: Uuid::now_v7().to_string(),
         request_id: f.request_id.clone(),
         occurred_at: Utc::now().to_rfc3339(),
@@ -290,6 +325,11 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         attempt_count: f.attempts,
         attempts: {
             let mut attempts = f.attempt_log.clone();
+            for attempt in &mut attempts {
+                attempt.upstream_model = bounded(&attempt.upstream_model, 128);
+                attempt.error_class = attempt.error_class.as_deref().map(|s| bounded(s, 64));
+                attempt.error_code = attempt.error_code.as_deref().map(|s| bounded(s, 64));
+            }
             if let Some(last) = attempts.last_mut() {
                 last.terminal = true;
                 last.retry = false;
@@ -338,7 +378,9 @@ pub fn assemble(f: &ForwardingFacts, instance: &str) -> UsageEvent {
         upstream_ttfb_ms: f.attempt_ttfb.map(|d| d.as_millis() as u64),
         upstream_duration_ms: f.attempt_duration.map(|d| d.as_millis() as u64),
         status_rewritten_from: f.status_rewritten_from,
-    }
+    };
+    event.fit_trace();
+    event
 }
 
 fn bounded(s: &str, max_chars: usize) -> String {

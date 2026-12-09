@@ -40,11 +40,20 @@
       "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
       "upstream_name": "atlas",
       "trace_source": "recorded",
-      "attempts": [],
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+          "egress_mode": "direct",
+          "started_at": "2026-12-08T11:59:58Z",
+          "retry": false,
+          "terminal": true
+        }
+      ],
       "route_trace": { "…": "同 usage event" },
       "relation": "terminal",
       "attempts_here": 1,
-      "attempts_total": 2,
+      "attempts_total": 1,
       "terminal_upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004"
     }
   ],

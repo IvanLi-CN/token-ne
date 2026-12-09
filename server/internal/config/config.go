@@ -264,15 +264,27 @@ func LoadForAuthCLI() (Config, error) {
 	return c, nil
 }
 
-// LoadForAdminCLI loads only the database URL for administrator lifecycle and
-// retention commands. Credentials, session secrets and OIDC settings are not
-// required: break-glass recovery must work with a broken authentication
-// environment, and retention is a database-only operation.
+// LoadForAdminCLI loads only the database URL for administrator lifecycle
+// commands. Credentials, session secrets and OIDC settings are not required:
+// break-glass recovery must work with a broken authentication environment.
 func LoadForAdminCLI() (Config, error) {
-	c := Config{DatabaseURL: os.Getenv("DATABASE_URL"), UsageRetentionDays: 30, RouteRejectionRetentionDays: 7}
+	c := Config{DatabaseURL: os.Getenv("DATABASE_URL")}
 	if strings.TrimSpace(c.DatabaseURL) == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
+	return c, nil
+}
+
+// LoadForRetentionCLI adds the retention windows to the database-only admin
+// loader. Retention is a database-only operation, but its configuration must
+// not make the administrator lifecycle commands fail on an unrelated typo.
+func LoadForRetentionCLI() (Config, error) {
+	c, err := LoadForAdminCLI()
+	if err != nil {
+		return c, err
+	}
+	c.UsageRetentionDays = 30
+	c.RouteRejectionRetentionDays = 7
 	for _, item := range []struct {
 		name string
 		dst  *int

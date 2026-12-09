@@ -690,6 +690,15 @@ func (e Event) validateAttempts() (string, string) {
 		if a.UpstreamID == nil || !CanonicalUUID(*a.UpstreamID, false) {
 			return path + ".upstream_id", "must be a canonical UUID"
 		}
+		if a.UpstreamModel != nil && utf8.RuneCountInString(*a.UpstreamModel) > 128 {
+			return path + ".upstream_model", "must be at most 128 characters"
+		}
+		if a.ErrorClass != nil && utf8.RuneCountInString(*a.ErrorClass) > 64 {
+			return path + ".error_class", "must be at most 64 characters"
+		}
+		if a.ErrorCode != nil && utf8.RuneCountInString(*a.ErrorCode) > 64 {
+			return path + ".error_code", "must be at most 64 characters"
+		}
 		if a.EgressMode == nil || (*a.EgressMode != "direct" && *a.EgressMode != "proxy") {
 			return path + ".egress_mode", "must be direct or proxy"
 		}
@@ -743,7 +752,7 @@ func (e Event) validateRoute() (string, string) {
 	if e.Route.RequestedModel == "" || e.Route.ResolvedModel == "" {
 		return "route", "must name both models"
 	}
-	if len(e.Route.RequestedModel) > 256 || len(e.Route.ResolvedModel) > 256 {
+	if utf8.RuneCountInString(e.Route.RequestedModel) > 256 || utf8.RuneCountInString(e.Route.ResolvedModel) > 256 {
 		return "route", "model names must be at most 256 characters"
 	}
 	if len(e.Route.Candidates) > 8 || len(e.Route.Excluded) > 8 {
@@ -753,10 +762,10 @@ func (e Event) validateRoute() (string, string) {
 		if !CanonicalUUID(c.UpstreamID, false) {
 			return fmt.Sprintf("route.candidates[%d].upstream_id", i), "must be a canonical UUID"
 		}
-		if len(c.UpstreamModel) > 128 {
+		if utf8.RuneCountInString(c.UpstreamModel) > 128 {
 			return fmt.Sprintf("route.candidates[%d].upstream_model", i), "must be at most 128 characters"
 		}
-		if len(c.Tier) > 64 || len(c.ReasonCode) > 64 {
+		if utf8.RuneCountInString(c.Tier) > 64 || utf8.RuneCountInString(c.ReasonCode) > 64 {
 			return fmt.Sprintf("route.candidates[%d]", i), "tier and reason_code must be at most 64 characters"
 		}
 		if c.Order < 0 || c.Order > 8 {
@@ -767,7 +776,7 @@ func (e Event) validateRoute() (string, string) {
 		if !CanonicalUUID(entry.UpstreamID, false) {
 			return fmt.Sprintf("route.excluded[%d].upstream_id", i), "must be a canonical UUID"
 		}
-		if len(entry.UpstreamModel) > 128 || len(entry.Reason) > 64 {
+		if utf8.RuneCountInString(entry.UpstreamModel) > 128 || utf8.RuneCountInString(entry.Reason) > 64 {
 			return fmt.Sprintf("route.excluded[%d]", i), "upstream_model and reason are too long"
 		}
 	}

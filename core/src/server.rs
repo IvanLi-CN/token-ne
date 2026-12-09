@@ -957,14 +957,16 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
         )
     });
     if affinity.as_ref().is_some_and(|selection| selection.blocked) {
-        record_rejection(
-            &state,
-            &auth,
-            &parts,
-            body.model(),
-            "no_upstream_available",
-            StatusCode::SERVICE_UNAVAILABLE,
-        );
+        if had_candidates {
+            record_rejection(
+                &state,
+                &auth,
+                &parts,
+                body.model(),
+                "no_upstream_available",
+                StatusCode::SERVICE_UNAVAILABLE,
+            );
+        }
         return api_error(StatusCode::SERVICE_UNAVAILABLE, "no_upstream_available");
     }
     // Registration happens once auth and routing have selected a key and model,
@@ -1092,7 +1094,7 @@ async fn image(State(state): State<ServerState>, req: Request) -> Response {
     };
     // 能力关闭时必须在读取/解析请求体前拒绝，也不能进入上游选择。
     if !config.features.images {
-        reject("", "feature_disabled", StatusCode::BAD_REQUEST);
+        reject("", "feature_disabled", StatusCode::FORBIDDEN);
         return feature_disabled("images.generate");
     }
     let generations = parts.uri.path() == "/v1/images/generations";
