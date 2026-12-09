@@ -110,6 +110,91 @@ func (a *API) getUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, view)
 }
+func normalizeProviderPreset(preset *string) *string {
+	if preset == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*preset)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+func (a *API) requireUpstreamCapabilities(w http.ResponseWriter, r *http.Request, u store.Upstream) bool {
+	for _, feature := range store.CompatibilityFeatures(u.Compatibility) {
+		if !a.requireCoreFeature(w, r, feature, "compatibility") {
+			return false
+		}
+	}
+	// A non-null wire protocol is only meaningful to a core that knows the
+	// converter. Reject the save while any serving core lacks the capability so a
+	// legacy core can never publish or serve the upstream with the wrong shape.
+	if u.WireProtocol != nil && !a.requireCoreFeature(w, r, store.FeatureProtocolConversion, "wire_protocol") {
+		return false
+	}
+	// A budget above 1 only means anything to a core that retries image endpoints
+	// on uncharged failures. Reject the write while any serving core lacks the
+	// capability so the administrator cannot believe retries are on while the
+	// fleet ignores the budget.
+	if u.ImageMaxAttempts > 1 && !a.requireCoreFeature(w, r, store.FeatureImageAttemptBudget, "image_max_attempts") {
+		return false
+	}
+	return true
+}
+
+func (a *API) validateUpstreamBaseURL(w http.ResponseWriter, r *http.Request, u *store.Upstream) bool {
+	u.BaseURL = normalizeUpstreamBaseURL(u.BaseURL)
+	if a.cfg.AllowPrivateUpstreams {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	err := validatePublicHost(ctx, u.BaseURL, net.DefaultResolver.LookupIPAddr)
+	cancel()
+	if err != nil {
+		fail(w, r, 422, "validation_failed", "invalid upstream address", detail("base_url", err.Error()))
+		return false
+	}
+	return true
+}
+
+func (a *API) requireKnownProviderPreset(w http.ResponseWriter, r *http.Request, u store.Upstream, old store.Upstream, create bool) bool {
+	if u.ProviderPreset == nil {
+		return true
+	}
+	_, known := upstreamproviders.Find(*u.ProviderPreset)
+	unchanged := !create && old.ProviderPreset != nil && *old.ProviderPreset == *u.ProviderPreset
+	if !known && !unchanged {
+		fail(w, r, 422, "validation_failed", "unknown upstream provider preset", detail("provider_preset", "must name a catalog preset"))
+		return false
+	}
+	return true
+}
+
+func (a *API) applyUpstreamAPIKey(w http.ResponseWriter, r *http.Request, apiKey *string, u *store.Upstream) bool {
+	if apiKey == nil || *apiKey == "" {
+		return true
+	}
+	if len(*apiKey) > 16384 || strings.ContainsFunc(*apiKey, unicode.IsControl) {
+		fail(w, r, 422, "validation_failed", "invalid API key", detail("api_key", "invalid length or control characters"))
+		return false
+	}
+	ciphertext, nonce, err := auth.Encrypt(a.cfg.MasterKey, *apiKey)
+	if err != nil {
+		fail(w, r, 500, "internal_error", "key encryption failed", nil)
+		return false
+	}
+	u.Ciphertext, u.Nonce, u.Hint = ciphertext, nonce, auth.Hint(*apiKey)
+	return true
+}
+
+func needsUpstreamPort(create bool, u store.Upstream, old store.Upstream) bool {
+	if create {
+		return u.EgressProxyID != nil
+	}
+	return u.EgressProxyID != nil && (old.EgressProxyID == nil || *old.EgressProxyID != *u.EgressProxyID)
+}
+
 func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	create := r.Method == "POST"
 	var body struct {
@@ -154,14 +239,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	u := body.Upstream
 	u.Tier, u.Enabled = store.NormalizeTier(u.Tier, u.Enabled)
 	u.Compatibility = store.NormalizeCompatibility(u.Compatibility)
-	if u.ProviderPreset != nil {
-		trimmed := strings.TrimSpace(*u.ProviderPreset)
-		if trimmed == "" {
-			u.ProviderPreset = nil
-		} else {
-			u.ProviderPreset = &trimmed
-		}
-	}
+	u.ProviderPreset = normalizeProviderPreset(u.ProviderPreset)
 	if create {
 		source, d := deriveUpstreamSource(r, body.Source)
 		if len(d) > 0 {
@@ -187,33 +265,11 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 422, "validation_failed", "invalid upstream", d)
 		return
 	}
-	for _, feature := range store.CompatibilityFeatures(u.Compatibility) {
-		if !a.requireCoreFeature(w, r, feature, "compatibility") {
-			return
-		}
-	}
-	// A non-null wire protocol is only meaningful to a core that knows the
-	// converter. Reject the save while any serving core lacks the capability so a
-	// legacy core can never publish or serve the upstream with the wrong shape.
-	if u.WireProtocol != nil && !a.requireCoreFeature(w, r, store.FeatureProtocolConversion, "wire_protocol") {
+	if !a.requireUpstreamCapabilities(w, r, u) {
 		return
 	}
-	// A budget above 1 only means anything to a core that retries image endpoints
-	// on uncharged failures. Reject the write while any serving core lacks the
-	// capability so the administrator cannot believe retries are on while the
-	// fleet ignores the budget.
-	if u.ImageMaxAttempts > 1 && !a.requireCoreFeature(w, r, store.FeatureImageAttemptBudget, "image_max_attempts") {
+	if !a.validateUpstreamBaseURL(w, r, &u) {
 		return
-	}
-	u.BaseURL = normalizeUpstreamBaseURL(u.BaseURL)
-	if !a.cfg.AllowPrivateUpstreams {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		err := validatePublicHost(ctx, u.BaseURL, net.DefaultResolver.LookupIPAddr)
-		cancel()
-		if err != nil {
-			fail(w, r, 422, "validation_failed", "invalid upstream address", detail("base_url", err.Error()))
-			return
-		}
 	}
 	var oldUpstream store.Upstream
 	if create {
@@ -235,26 +291,11 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		u.Hint = oldUpstream.Hint
 		u.Source = old.Source
 	}
-	if u.ProviderPreset != nil {
-		_, known := upstreamproviders.Find(*u.ProviderPreset)
-		unchanged := !create && oldUpstream.ProviderPreset != nil && *oldUpstream.ProviderPreset == *u.ProviderPreset
-		if !known && !unchanged {
-			fail(w, r, 422, "validation_failed", "unknown upstream provider preset", detail("provider_preset", "must name a catalog preset"))
-			return
-		}
+	if !a.requireKnownProviderPreset(w, r, u, oldUpstream, create) {
+		return
 	}
-	if body.APIKey != nil && *body.APIKey != "" {
-		if len(*body.APIKey) > 16384 || strings.ContainsFunc(*body.APIKey, unicode.IsControl) {
-			fail(w, r, 422, "validation_failed", "invalid API key", detail("api_key", "invalid length or control characters"))
-			return
-		}
-		var e error
-		u.Ciphertext, u.Nonce, e = auth.Encrypt(a.cfg.MasterKey, *body.APIKey)
-		if e != nil {
-			fail(w, r, 500, "internal_error", "key encryption failed", nil)
-			return
-		}
-		u.Hint = auth.Hint(*body.APIKey)
+	if !a.applyUpstreamAPIKey(w, r, body.APIKey, &u) {
+		return
 	}
 	u.Masked = auth.Mask(u.Hint)
 	u.LastFour = u.Hint
@@ -269,10 +310,7 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	auditUpstream.Compatibility = store.CompatibilityAudit(u.Compatibility)
 	audi.Payload, _ = json.Marshal(auditUpstream)
 	audi.Payload = mergeSystemAudit(r, audi.Payload)
-	needsPort := create && u.EgressProxyID != nil
-	if !create {
-		needsPort = u.EgressProxyID != nil && (oldUpstream.EgressProxyID == nil || *oldUpstream.EgressProxyID != *u.EgressProxyID)
-	}
+	needsPort := needsUpstreamPort(create, u, oldUpstream)
 	if !create {
 		saver, ok := a.repo.(upstreamRevisionRepository)
 		if !ok {

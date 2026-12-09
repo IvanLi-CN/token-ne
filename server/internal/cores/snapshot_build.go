@@ -34,6 +34,25 @@ func fillAffinitySnapshot(ctx context.Context, tx pgx.Tx, c *configBody) error {
 	return nil
 }
 
+type encryptedUpstream struct {
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	BaseURL       string          `json:"base_url"`
+	AuthStyle     string          `json:"auth_style"`
+	Enabled       bool            `json:"enabled"`
+	Tier          string          `json:"tier"`
+	Connect       int             `json:"connect_timeout_ms"`
+	FirstByte     int             `json:"first_byte_timeout_ms"`
+	Idle          int             `json:"idle_timeout_ms"`
+	Attempts      *int            `json:"image_max_attempts"`
+	Cipher        string          `json:"cipher"`
+	Nonce         string          `json:"nonce"`
+	Proxy         *string         `json:"egress_proxy_id"`
+	Algorithm     *string         `json:"request_compression_algorithm"`
+	Protocol      *string         `json:"wire_protocol"`
+	Compatibility json.RawMessage `json:"compatibility"`
+}
+
 // Build serializes publication against other builders. PostgreSQL stores the
 // revision and fingerprint, never the decrypted snapshot.
 func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (Snapshot, error) {
@@ -138,24 +157,8 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		c.Features[FeatureUpstreamModelPolicy] = true
 	}
 	// One database statement gives models, keys, upstreams and capabilities a single MVCC view.
-	var encrypted []struct {
-		ID            string          `json:"id"`
-		Name          string          `json:"name"`
-		BaseURL       string          `json:"base_url"`
-		AuthStyle     string          `json:"auth_style"`
-		Enabled       bool            `json:"enabled"`
-		Tier          string          `json:"tier"`
-		Connect       int             `json:"connect_timeout_ms"`
-		FirstByte     int             `json:"first_byte_timeout_ms"`
-		Idle          int             `json:"idle_timeout_ms"`
-		Attempts      *int            `json:"image_max_attempts"`
-		Cipher        string          `json:"cipher"`
-		Nonce         string          `json:"nonce"`
-		Proxy         *string         `json:"egress_proxy_id"`
-		Algorithm     *string         `json:"request_compression_algorithm"`
-		Protocol      *string         `json:"wire_protocol"`
-		Compatibility json.RawMessage `json:"compatibility"`
-	}
+	var encrypted []encryptedUpstream
+
 	var entries []byte
 	e = tx.QueryRow(ctx, `select
  (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'sha256',encode(key_sha256,'hex'),'enabled',enabled,'allowed_models',allowed_models,'max_inflight',max_inflight) order by id),'[]') from downstream_api_keys where archived_at is null),
@@ -190,41 +193,10 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 	if len(c.ModelRoutes) > 0 {
 		c.Features[FeatureModelNameRouting] = true
 	}
-	tierGated := false
-	for _, v := range encrypted {
-		ciphertext, decodeErr := base64.StdEncoding.DecodeString(v.Cipher)
-		if decodeErr != nil {
-			return Snapshot{}, errors.New("invalid encrypted upstream credential")
-		}
-		nonce, decodeErr := base64.StdEncoding.DecodeString(v.Nonce)
-		if decodeErr != nil {
-			return Snapshot{}, errors.New("invalid encrypted upstream nonce")
-		}
-		key, decryptErr := auth.Decrypt(s.Master, ciphertext, nonce)
-		e = decryptErr
-		if e != nil {
-			return Snapshot{}, errors.New("decrypt core upstream credential")
-		}
-		tier := v.Tier
-		if tier == "" {
-			if v.Enabled {
-				tier = store.TierStandard
-			} else {
-				tier = store.TierDisabled
-			}
-		}
-		var publishedTier *string
-		if schema >= 3 {
-			value := tier
-			publishedTier = &value
-		} else if tier != store.TierStandard && tier != store.TierDisabled {
-			tierGated = true
-		}
-		c.Upstreams = append(c.Upstreams, boundUpstream{
-			upstream:                    upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: store.TierRoutable(tier), Tier: publishedTier, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle, ImageMaxAttempts: v.Attempts, WireProtocol: v.Protocol, Compatibility: v.Compatibility},
-			EgressProxyID:               v.Proxy,
-			RequestCompressionAlgorithm: v.Algorithm,
-		})
+	var tierGated bool
+	c.Upstreams, tierGated, e = s.decryptUpstreams(encrypted, schema)
+	if e != nil {
+		return Snapshot{}, e
 	}
 	proxyBound, e := s.egressSection(ctx, tx, instance, &c)
 	if e != nil {
@@ -314,4 +286,47 @@ func (s *Snapshots) Build(ctx context.Context, instance string, override bool) (
 		return Snapshot{}, ErrUnknown
 	}
 	return result, tx.Commit(ctx)
+}
+
+// decryptUpstreams keeps the per-upstream decryption and tier projection out of
+// Build; the helper preserves the schema-one tier gate and the original error
+// messages so a bad credential still fails publication.
+func (s *Snapshots) decryptUpstreams(encrypted []encryptedUpstream, schema int) ([]boundUpstream, bool, error) {
+	upstreams := []boundUpstream{}
+	tierGated := false
+	for _, v := range encrypted {
+		ciphertext, e := base64.StdEncoding.DecodeString(v.Cipher)
+		if e != nil {
+			return nil, false, errors.New("invalid encrypted upstream credential")
+		}
+		nonce, e := base64.StdEncoding.DecodeString(v.Nonce)
+		if e != nil {
+			return nil, false, errors.New("invalid encrypted upstream nonce")
+		}
+		key, e := auth.Decrypt(s.Master, ciphertext, nonce)
+		if e != nil {
+			return nil, false, errors.New("decrypt core upstream credential")
+		}
+		tier := v.Tier
+		if tier == "" {
+			if v.Enabled {
+				tier = store.TierStandard
+			} else {
+				tier = store.TierDisabled
+			}
+		}
+		var publishedTier *string
+		if schema >= 3 {
+			value := tier
+			publishedTier = &value
+		} else if tier != store.TierStandard && tier != store.TierDisabled {
+			tierGated = true
+		}
+		upstreams = append(upstreams, boundUpstream{
+			upstream:                    upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: store.TierRoutable(tier), Tier: publishedTier, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle, ImageMaxAttempts: v.Attempts, WireProtocol: v.Protocol, Compatibility: v.Compatibility},
+			EgressProxyID:               v.Proxy,
+			RequestCompressionAlgorithm: v.Algorithm,
+		})
+	}
+	return upstreams, tierGated, nil
 }
