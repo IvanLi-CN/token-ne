@@ -113,15 +113,16 @@ describe("RouteTraceList", () => {
     expect(within(attempts[1]).getByText("终态失败链")).toBeTruthy();
     expect(within(attempts[1]).getByText("候选 #2")).toBeTruthy();
     expect(within(attempts[0]).getByText("upstream_status_retryable")).toBeTruthy();
-    expect(within(attempts[0]).getByText("candidate_order=2")).toBeTruthy();
-    expect(screen.getByText("reason_code")).toBeTruthy();
+    expect(within(attempts[0]).getByText("切换到候选 #2")).toBeTruthy();
+    expect(screen.getByText("选择依据")).toBeTruthy();
     expect(screen.getAllByText("affinity_exact_binding").length).toBeGreaterThan(0);
-    expect(screen.getByText("scope=global")).toBeTruthy();
-    expect(screen.getByText("match=glob")).toBeTruthy();
-    expect(screen.getByText("source=exact")).toBeTruthy();
-    expect(screen.getByText("binding_source=automatic")).toBeTruthy();
-    expect(screen.getByText("target=up-1")).toBeTruthy();
-    expect(screen.getByText("generation=7")).toBeTruthy();
+    expect(screen.getByText("作用域：全局")).toBeTruthy();
+    expect(screen.getByText("匹配：Glob")).toBeTruthy();
+    expect(screen.getByText("来源：精确绑定")).toBeTruthy();
+    expect(screen.getByText("绑定方式：自动")).toBeTruthy();
+    expect(screen.getByText("目标：主上游")).toBeTruthy();
+    expect(screen.getByText("代际：7")).toBeTruthy();
+    expect(screen.getByText("策略拒绝")).toBeTruthy();
     expect(screen.getByText("policy_denied")).toBeTruthy();
   });
 
@@ -138,12 +139,12 @@ describe("RouteTraceList", () => {
 
   it("keeps a compact decision summary in the request drawer", () => {
     render(<RouteTraceList traces={[trace]} compact />);
-    expect(screen.getByText("reason_code=affinity_exact_binding")).toBeTruthy();
-    expect(screen.getAllByText("target=up-1").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("binding_source=automatic").length).toBeGreaterThan(0);
-    expect(screen.getByText("no_affinity_binding")).toBeTruthy();
-    expect(screen.getByText("retry_reason_code")).toBeTruthy();
+    expect(screen.getByText("选择依据：精确绑定命中")).toBeTruthy();
+    expect(screen.getAllByText("目标：主上游").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("绑定方式：自动").length).toBeGreaterThan(0);
+    expect(screen.getByText("无亲和绑定")).toBeTruthy();
+    expect(screen.getByText("重试原因")).toBeTruthy();
     expect(screen.getByText("upstream_status_retryable")).toBeTruthy();
-    expect(screen.getByText("candidate_order=2")).toBeTruthy();
+    expect(screen.getByText("切换到候选 #2")).toBeTruthy();
   });
 });

@@ -4,6 +4,110 @@ import { displayMs, displayTime } from "../overview/usage";
 import { type AttemptFact, outcomeLabel, outcomeTone, type RequestDetail } from "../requests/api";
 import type { RouteTraceRequest } from "./api";
 
+const decisionReasonLabels: Record<string, string> = {
+  affinity_exact_binding: "精确绑定命中",
+  affinity_manual_binding: "手动绑定命中",
+  affinity_manual_fallback: "会话 fallback 命中",
+  affinity_fault_failover: "原绑定不可用，故障转移",
+  affinity_last_resort_deferred: "最后兜底延后",
+  affinity_last_resort_excluded: "最后兜底被延后",
+  affinity_recent_success: "最近成功优先",
+  affinity_tier: "档位优先",
+  affinity_hash: "会话哈希排序",
+  affinity_blocked: "亲和目标阻断",
+  stable_order: "稳定顺序",
+};
+
+const candidateReasonLabels: Record<string, string> = {
+  no_affinity_binding: "无亲和绑定",
+  not_recent_success: "非最近成功",
+  lower_tier: "档位较低",
+  hash_order: "哈希排序靠后",
+  last_resort_deferred: "最后兜底延后",
+  stable_order_later: "稳定顺序靠后",
+};
+
+const affinitySourceLabels: Record<string, string> = {
+  fresh: "新会话",
+  exact: "精确绑定",
+  manual: "手动绑定",
+  fault_failover: "故障转移",
+  temporary_failover: "临时故障转移",
+  disabled: "亲和关闭",
+};
+
+const bindingSourceLabels: Record<string, string> = {
+  automatic: "自动",
+  manual_seed: "手动指定",
+  fallback: "会话 fallback",
+};
+
+const candidateStateLabels: Record<string, string> = {
+  available: "可用",
+  disabled: "已禁用",
+  proxy_unavailable: "代理不可用",
+  protocol_demoted: "协议降级",
+};
+
+const excludedReasonLabels: Record<string, string> = {
+  scope_excluded: "作用域外",
+  binding_disabled: "绑定已禁用",
+  policy_denied: "策略拒绝",
+  upstream_disabled: "上游已禁用",
+  proxy_unavailable: "代理不可用",
+  protocol_mismatch: "协议不兼容",
+};
+
+const tierLabels: Record<string, string> = {
+  primary: "主用",
+  standard: "标准",
+  last_resort: "最后兜底",
+  blocked: "阻断",
+  disabled: "禁用",
+};
+
+const retryReasonLabels: Record<string, string> = {
+  upstream_status_retryable: "上游状态可重试",
+  transport_retryable: "传输错误可重试",
+  retryable_failure: "可重试失败",
+};
+
+const errorClassLabels: Record<string, string> = {
+  upstream_http_error: "上游 HTTP 错误",
+  upstream_rate_limited: "上游限流",
+  upstream_stream_error: "上游流错误",
+  connect_error: "连接失败",
+  dns_error: "DNS 失败",
+  tls_error: "TLS 失败",
+  first_byte_timeout: "首字节超时",
+  idle_timeout: "空闲超时",
+};
+
+function labelOf(labels: Record<string, string>, value?: string | null) {
+  if (!value) return "未记录";
+  return labels[value] ?? value;
+}
+
+function nextLabel(code: string) {
+  if (code === "same_candidate") return "同一候选重试";
+  const match = /^candidate_order=(\d+)$/.exec(code);
+  return match ? `切换到候选 #${match[1]}` : code;
+}
+
+function scopeLabel(scope?: string | null) {
+  if (scope === "upstream") return "上游作用域";
+  if (scope === "global") return "全局";
+  if (scope === "model_id") return "模型 ID 回退";
+  return "未记录";
+}
+
+function matchLabel(match?: string | null) {
+  if (match === "exact") return "精确";
+  if (match === "glob") return "Glob";
+  if (match === "model_id") return "模型 ID";
+  return "未记录";
+}
+
 function attemptTone(attempt: AttemptFact): "success" | "warning" | "error" | "neutral" {
   if (attempt.terminal && !attempt.error_class) return "success";
   if (attempt.error_class) return "error";
@@ -69,30 +173,39 @@ function retryReasonCode(attempt: AttemptFact) {
 }
 
 function RetryFacts({ attempt, nextCode }: { attempt: AttemptFact; nextCode: string }) {
+  const code = retryReasonCode(attempt);
   return (
     <dl className="route-trace-retry">
       <div>
-        <dt>retry_reason_code</dt>
+        <dt>重试原因</dt>
         <dd>
-          <code>{retryReasonCode(attempt)}</code>
+          <span>{labelOf(retryReasonLabels, code)}</span>
+          <code>{code}</code>
         </dd>
       </div>
       <div>
-        <dt>http_status</dt>
+        <dt>上游状态</dt>
         <dd>
-          <code>{attempt.http_status ?? "null"}</code>
+          <code>{attempt.http_status ?? "未收到响应"}</code>
         </dd>
       </div>
       <div>
-        <dt>error_class</dt>
+        <dt>错误分类</dt>
         <dd>
-          <code>{attempt.error_class ?? "null"}</code>
+          {attempt.error_class ? (
+            <>
+              <span>{labelOf(errorClassLabels, attempt.error_class)}</span>
+              <code>{attempt.error_class}</code>
+            </>
+          ) : (
+            <span>无</span>
+          )}
         </dd>
       </div>
       <div>
-        <dt>next</dt>
+        <dt>下一步</dt>
         <dd>
-          <code>{nextCode}</code>
+          <span>{nextLabel(nextCode)}</span>
         </dd>
       </div>
     </dl>
@@ -111,7 +224,7 @@ function upstreamRelation(trace: RouteTraceRequest, focusUpstreamId: string) {
 function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
   const snapshot = trace.route_trace;
   if (!snapshot) {
-    return <p className="route-trace-missing">reason_code=missing · 仅显示尝试结果</p>;
+    return <p className="route-trace-missing">决策依据未记录 · 仅显示尝试结果</p>;
   }
   const resolution = snapshot.resolution;
   const decision = resolution?.decision;
@@ -123,51 +236,67 @@ function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
   return (
     <dl className="route-trace-decision">
       <div>
-        <dt>reason_code</dt>
+        <dt>选择依据</dt>
         <dd>
-          <code>{decision?.code ?? "missing"}</code>
+          <span>{decision ? labelOf(decisionReasonLabels, decision.code) : "未记录"}</span>
+          {decision?.code ? <code>{decision.code}</code> : null}
         </dd>
       </div>
       <div>
-        <dt>selected_candidate</dt>
+        <dt>选中候选</dt>
         <dd>
-          <code>#{decision?.selected_candidate_order ?? selected?.order ?? "—"}</code>
+          <span>#{decision?.selected_candidate_order ?? selected?.order ?? "—"}</span>
+          {selected ? <span>{upstreamLabel(trace, selected.upstream_id)}</span> : null}
           <code>{decision?.selected_upstream_id ?? selected?.upstream_id ?? "—"}</code>
-          {selected ? (
-            <span className="muted">{upstreamLabel(trace, selected.upstream_id)}</span>
+        </dd>
+      </div>
+      <div>
+        <dt>解析规则</dt>
+        <dd>
+          <span>作用域：{scopeLabel(resolution?.scope)}</span>
+          {resolution?.scope ? <code>{resolution.scope}</code> : null}
+          <span>顺序：{resolution?.position ?? "—"}</span>
+          <span>匹配：{matchLabel(resolution?.match)}</span>
+          {resolution?.match ? <code>{resolution.match}</code> : null}
+          {resolution?.rule_id ? <span>规则：{resolution.rule_id}</span> : null}
+        </dd>
+      </div>
+      <div>
+        <dt>亲和</dt>
+        <dd>
+          <span>来源：{affinity ? labelOf(affinitySourceLabels, affinity.source) : "无亲和"}</span>
+          {affinity?.source ? <code>{affinity.source}</code> : null}
+          {affinity ? (
+            <>
+              <span>绑定方式：{labelOf(bindingSourceLabels, affinity.binding_source)}</span>
+              {affinity.binding_source ? <code>{affinity.binding_source}</code> : null}
+              <span>
+                目标：
+                {affinity.target_upstream_id
+                  ? upstreamLabel(trace, affinity.target_upstream_id)
+                  : "无"}
+              </span>
+              {affinity.target_upstream_id ? <code>{affinity.target_upstream_id}</code> : null}
+              <span>代际：{affinity.generation ?? "—"}</span>
+              <span>硬约束：{affinity.hard ? "是" : "否"}</span>
+              <span>目标阻断：{affinity.blocked ? "是" : "否"}</span>
+            </>
           ) : null}
         </dd>
       </div>
       <div>
-        <dt>rule</dt>
+        <dt>最近成功</dt>
         <dd>
-          <code>scope={resolution?.scope ?? "null"}</code>
-          <code>position={resolution?.position ?? "null"}</code>
-          <code>match={resolution?.match ?? "null"}</code>
-          {resolution?.rule_id ? <code>rule_id={resolution.rule_id}</code> : null}
+          <span>{decision ? (decision.recent_success ? "是" : "否") : "未记录"}</span>
         </dd>
       </div>
       <div>
-        <dt>affinity</dt>
+        <dt>档位</dt>
         <dd>
-          <code>source={affinity?.source ?? "null"}</code>
-          <code>binding_source={affinity?.binding_source ?? "null"}</code>
-          <code>target={affinity?.target_upstream_id ?? "null"}</code>
-          <code>generation={affinity?.generation ?? "null"}</code>
-          <code>hard={String(affinity?.hard ?? false)}</code>
-          <code>blocked={String(affinity?.blocked ?? false)}</code>
-        </dd>
-      </div>
-      <div>
-        <dt>recent_success</dt>
-        <dd>
-          <code>{decision ? String(decision.recent_success ?? false) : "missing"}</code>
-        </dd>
-      </div>
-      <div>
-        <dt>tier</dt>
-        <dd>
-          <code>{decision?.tier ?? selected?.tier ?? "null"}</code>
+          <span>{labelOf(tierLabels, decision?.tier ?? selected?.tier)}</span>
+          {decision?.tier || selected?.tier ? (
+            <code>{decision?.tier ?? selected?.tier}</code>
+          ) : null}
         </dd>
       </div>
     </dl>
@@ -179,7 +308,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
   if (!snapshot) return null;
   return (
     <section className="route-trace-candidates" aria-label="候选顺序">
-      <span className="route-trace-decision-label">candidates</span>
+      <span className="route-trace-decision-label">候选顺序</span>
       {snapshot.candidates.map((candidate, index) => {
         const order = candidate.order && candidate.order > 0 ? candidate.order : index + 1;
         const isAffinityTarget = snapshot.affinity?.target_upstream_id === candidate.upstream_id;
@@ -189,20 +318,23 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
             key={`${candidate.upstream_id}-${candidate.upstream_model}`}
             className="route-trace-candidate"
             data-selected={candidate.selected ? "true" : undefined}
-            title={candidate.upstream_id}
+            title={`${candidate.upstream_id} · ${candidate.state} · ${candidate.reason_code ?? ""}`}
           >
             <b>#{order}</b> {upstreamLabel(trace, candidate.upstream_id)}
             {candidate.upstream_model ? <code>{candidate.upstream_model}</code> : null}
-            {candidate.tier ? <code>{candidate.tier}</code> : null}
-            <code>{candidate.state}</code>
-            {candidate.reason_code ? <code>{candidate.reason_code}</code> : null}
-            {candidate.selected ? (
-              <span className="route-trace-candidate-note">selected</span>
+            {candidate.tier ? <span>{labelOf(tierLabels, candidate.tier)}</span> : null}
+            <span>{labelOf(candidateStateLabels, candidate.state)}</span>
+            {candidate.reason_code ? (
+              <>
+                <span>{labelOf(candidateReasonLabels, candidate.reason_code)}</span>
+                <code>{candidate.reason_code}</code>
+              </>
             ) : null}
+            {candidate.selected ? <span className="route-trace-candidate-note">已选中</span> : null}
             {isAffinityTarget && !candidate.selected ? (
-              <span className="route-trace-candidate-note">affinity_target</span>
+              <span className="route-trace-candidate-note">亲和目标</span>
             ) : null}
-            {isRecent ? <span className="route-trace-candidate-note">recent_success</span> : null}
+            {isRecent ? <span className="route-trace-candidate-note">最近成功</span> : null}
           </span>
         );
       })}
@@ -213,7 +345,8 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
           data-excluded="true"
           title={excluded.upstream_id}
         >
-          {excluded.upstream_model}
+          {upstreamLabel(trace, excluded.upstream_id)}
+          <span>{labelOf(excludedReasonLabels, excluded.reason)}</span>
           <code>{excluded.reason}</code>
         </span>
       ))}
@@ -283,13 +416,19 @@ function TraceAttempts({
 
 function CompactDecision({ trace }: { trace: RouteTraceRequest }) {
   const snapshot = trace.route_trace;
-  if (!snapshot) return <code>reason_code=missing</code>;
+  if (!snapshot) return <span>决策依据未记录</span>;
   const decision = snapshot.resolution?.decision;
   return (
     <span className="route-trace-compact-decision">
-      <code>reason_code={decision?.code ?? "missing"}</code>{" "}
-      <code>target={decision?.selected_upstream_id ?? "—"}</code>{" "}
-      <code>binding_source={decision?.binding_source ?? "null"}</code>{" "}
+      <span>选择依据：{decision ? labelOf(decisionReasonLabels, decision.code) : "未记录"}</span>
+      <span>
+        目标：
+        {decision?.selected_upstream_id ? upstreamLabel(trace, decision.selected_upstream_id) : "—"}
+      </span>
+      <span>
+        绑定方式：
+        {decision ? labelOf(bindingSourceLabels, decision.binding_source) : "未记录"}
+      </span>
     </span>
   );
 }
@@ -320,18 +459,21 @@ function CompactCandidates({ trace }: { trace: RouteTraceRequest }) {
   if (!snapshot) return null;
   return (
     <p className="route-trace-compact-candidates">
-      <code>candidates</code>
+      <span>候选</span>
       {snapshot.candidates.map((candidate, index) => (
-        <span key={`${candidate.upstream_id}-${candidate.upstream_model}`}>
-          <code>#{candidate.order ?? index + 1}</code>
+        <span
+          key={`${candidate.upstream_id}-${candidate.upstream_model}`}
+          title={candidate.reason_code}
+        >
+          <span>#{candidate.order ?? index + 1}</span>
           <span title={candidate.upstream_id}>{upstreamLabel(trace, candidate.upstream_id)}</span>
-          <code>{candidate.reason_code ?? "missing"}</code>
+          <span>{labelOf(candidateReasonLabels, candidate.reason_code)}</span>
         </span>
       ))}
       {snapshot.excluded.map((excluded) => (
-        <span key={`${excluded.upstream_id}-${excluded.reason}`}>
+        <span key={`${excluded.upstream_id}-${excluded.reason}`} title={excluded.reason}>
           <span title={excluded.upstream_id}>{upstreamLabel(trace, excluded.upstream_id)}</span>
-          <code>{excluded.reason}</code>
+          <span>{labelOf(excludedReasonLabels, excluded.reason)}</span>
         </span>
       ))}
     </p>
