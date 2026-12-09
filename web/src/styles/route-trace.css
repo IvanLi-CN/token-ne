@@ -84,6 +84,42 @@
   margin: 0;
 }
 
+.route-trace-inline-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.route-trace-inline-details > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.route-trace-inline-details > summary::before {
+  content: "▸";
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.route-trace-inline-details[open] > summary::before {
+  content: "▾";
+}
+
+.route-trace-inline-details[open] > summary {
+  margin-bottom: 4px;
+}
+
+.route-trace-detail-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
 .route-trace-decision-label {
   color: var(--muted);
   font-size: 0.7rem;

@@ -19,6 +19,7 @@ const decisionReasonLabels: Record<string, string> = {
 };
 
 const candidateReasonLabels: Record<string, string> = {
+  ...decisionReasonLabels,
   no_affinity_binding: "无亲和绑定",
   not_recent_success: "非最近成功",
   lower_tier: "档位较低",
@@ -253,35 +254,50 @@ function TraceDecision({ trace }: { trace: RouteTraceRequest }) {
       <div>
         <dt>解析规则</dt>
         <dd>
-          <span>作用域：{scopeLabel(resolution?.scope)}</span>
-          {resolution?.scope ? <code>{resolution.scope}</code> : null}
-          <span>顺序：{resolution?.position ?? "—"}</span>
-          <span>匹配：{matchLabel(resolution?.match)}</span>
-          {resolution?.match ? <code>{resolution.match}</code> : null}
-          {resolution?.rule_id ? <span>规则：{resolution.rule_id}</span> : null}
+          <details className="route-trace-inline-details">
+            <summary>
+              <span>{scopeLabel(resolution?.scope)}</span>
+              <span>{matchLabel(resolution?.match)}</span>
+              <span>第 {resolution?.position ?? "—"} 条</span>
+            </summary>
+            <div className="route-trace-detail-grid">
+              <span>作用域：{scopeLabel(resolution?.scope)}</span>
+              {resolution?.scope ? <code>{resolution.scope}</code> : null}
+              <span>顺序：{resolution?.position ?? "—"}</span>
+              <span>匹配：{matchLabel(resolution?.match)}</span>
+              {resolution?.match ? <code>{resolution.match}</code> : null}
+              {resolution?.rule_id ? <span>规则：{resolution.rule_id}</span> : null}
+            </div>
+          </details>
         </dd>
       </div>
       <div>
         <dt>亲和</dt>
         <dd>
-          <span>来源：{affinity ? labelOf(affinitySourceLabels, affinity.source) : "无亲和"}</span>
-          {affinity?.source ? <code>{affinity.source}</code> : null}
           {affinity ? (
-            <>
-              <span>绑定方式：{labelOf(bindingSourceLabels, affinity.binding_source)}</span>
-              {affinity.binding_source ? <code>{affinity.binding_source}</code> : null}
-              <span>
-                目标：
-                {affinity.target_upstream_id
-                  ? upstreamLabel(trace, affinity.target_upstream_id)
-                  : "无"}
-              </span>
-              {affinity.target_upstream_id ? <code>{affinity.target_upstream_id}</code> : null}
-              <span>代际：{affinity.generation ?? "—"}</span>
-              <span>硬约束：{affinity.hard ? "是" : "否"}</span>
-              <span>目标阻断：{affinity.blocked ? "是" : "否"}</span>
-            </>
-          ) : null}
+            <details className="route-trace-inline-details">
+              <summary>
+                <span>来源：{labelOf(affinitySourceLabels, affinity.source)}</span>
+                <span>
+                  目标：
+                  {affinity.target_upstream_id
+                    ? upstreamLabel(trace, affinity.target_upstream_id)
+                    : "无"}
+                </span>
+              </summary>
+              <div className="route-trace-detail-grid">
+                {affinity.source ? <code>source={affinity.source}</code> : null}
+                <span>绑定方式：{labelOf(bindingSourceLabels, affinity.binding_source)}</span>
+                {affinity.binding_source ? <code>{affinity.binding_source}</code> : null}
+                {affinity.target_upstream_id ? <code>{affinity.target_upstream_id}</code> : null}
+                <span>代际：{affinity.generation ?? "—"}</span>
+                <span>硬约束：{affinity.hard ? "是" : "否"}</span>
+                <span>目标阻断：{affinity.blocked ? "是" : "否"}</span>
+              </div>
+            </details>
+          ) : (
+            <span>无亲和</span>
+          )}
         </dd>
       </div>
       <div>
@@ -325,10 +341,7 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
             {candidate.tier ? <span>{labelOf(tierLabels, candidate.tier)}</span> : null}
             <span>{labelOf(candidateStateLabels, candidate.state)}</span>
             {candidate.reason_code ? (
-              <>
-                <span>{labelOf(candidateReasonLabels, candidate.reason_code)}</span>
-                <code>{candidate.reason_code}</code>
-              </>
+              <span>{labelOf(candidateReasonLabels, candidate.reason_code)}</span>
             ) : null}
             {candidate.selected ? <span className="route-trace-candidate-note">已选中</span> : null}
             {isAffinityTarget && !candidate.selected ? (
@@ -347,7 +360,6 @@ function TraceCandidates({ trace }: { trace: RouteTraceRequest }) {
         >
           {upstreamLabel(trace, excluded.upstream_id)}
           <span>{labelOf(excludedReasonLabels, excluded.reason)}</span>
-          <code>{excluded.reason}</code>
         </span>
       ))}
     </section>

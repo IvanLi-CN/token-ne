@@ -123,7 +123,6 @@ describe("RouteTraceList", () => {
     expect(screen.getByText("目标：主上游")).toBeTruthy();
     expect(screen.getByText("代际：7")).toBeTruthy();
     expect(screen.getByText("策略拒绝")).toBeTruthy();
-    expect(screen.getByText("policy_denied")).toBeTruthy();
   });
 
   it("shows the empty state instead of an empty list", () => {
