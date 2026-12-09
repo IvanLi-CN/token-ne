@@ -210,6 +210,7 @@ mod tests {
             egress_proxy_id: None,
             request_compression_algorithm: Default::default(),
             image_max_attempts: 1,
+            compatibility: None,
         }
     }
 

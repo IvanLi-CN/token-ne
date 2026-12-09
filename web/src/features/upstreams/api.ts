@@ -13,6 +13,69 @@ export interface UpstreamModelFetch {
 /** Default values a demo preset may seed into the create form. */
 export type WireProtocol = "openai_chat_completions" | "openai_responses";
 
+/** 上游兼容覆盖：由 core 在出站请求上执行的通用字段，不含 per-provider 代码。 */
+export interface UpstreamCompatibility {
+  /** 按端点种类替换默认的 `/v1/...` 追加路径。 */
+  endpoint_paths?: Record<string, string>;
+  request_headers?: Record<string, string>;
+  body_defaults?: Record<string, unknown>;
+  rewrite_ops?: UpstreamRewriteOp[];
+  transform_options?: UpstreamTransformOptions;
+  session_header?: UpstreamSessionHeader;
+}
+
+export interface UpstreamRewriteOp {
+  op: "set" | "set_if_absent" | "delete" | "rename" | "copy";
+  path?: string;
+  from?: string;
+  to?: string;
+  value?: unknown;
+  when?: UpstreamRewriteWhen;
+}
+
+export interface UpstreamRewriteWhen {
+  path: string;
+  exists?: boolean;
+  equals?: unknown;
+  not_equals?: unknown;
+}
+
+export interface UpstreamTransformOptions {
+  reasoning_effort_map?: Record<string, string>;
+  max_tokens_field?: string;
+  response_format_downgrade?: boolean;
+  tool_choice_auto?: boolean;
+  developer_to_system?: boolean;
+  force_array_stop?: boolean;
+  merge_consecutive_tool_calls?: boolean;
+  user_id_normalize?: boolean;
+  request_id_fallback?: boolean;
+}
+
+export interface UpstreamSessionHeader {
+  name: string;
+  source: "affinity" | "uuid";
+  hash: boolean;
+}
+
+/** 控制面预设目录的一项；只在上游编辑器里作为模板，保存后上游持有具体字段。 */
+export interface ProviderPreset {
+  id: string;
+  label: string;
+  base_url: string;
+  auth_style: "bearer" | "api_key";
+  wire_protocol?: WireProtocol | null;
+  compatibility?: UpstreamCompatibility | null;
+  docs_url?: string;
+  test_model?: string;
+  required_capabilities?: string[];
+}
+
+export interface ProviderCatalog {
+  version: number;
+  data: ProviderPreset[];
+}
+
 export type UpstreamTier = "primary" | "standard" | "last_resort" | "blocked" | "disabled";
 
 export interface UpstreamDraft {
@@ -52,6 +115,10 @@ export interface UpstreamInput {
   egress_proxy_id?: string | null;
   /** 请求压缩策略覆盖；null 表示继承全局默认。 */
   request_compression_algorithm?: RequestCompressionAlgorithm | null;
+  /** 保存时的预设模板 id；只是管理面元数据，core 忽略。 */
+  provider_preset?: string | null;
+  /** 兼容覆盖；null 或省略表示清空。 */
+  compatibility?: UpstreamCompatibility | null;
   models: Capability[];
   source?: UpstreamSource;
 }
@@ -89,6 +156,8 @@ export interface TestResult {
 }
 export const upstreamsApi = {
   list: (signal?: AbortSignal) => listData<Upstream>("/upstreams", signal),
+  providers: (signal?: AbortSignal) =>
+    apiRequest<ProviderCatalog>("/upstream-providers", { signal }),
   listArchived: (signal?: AbortSignal) =>
     listData<UpstreamTrash>("/upstreams?state=archived", signal),
   get: (id: string) => apiRequest<Upstream>(`/upstreams/${encodeURIComponent(id)}`),

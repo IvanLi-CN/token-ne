@@ -147,6 +147,7 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 			// override applies, so any emitted field requires the capability.
 			RequestCompressionAlgorithm json.RawMessage `json:"request_compression_algorithm"`
 			WireProtocol                json.RawMessage `json:"wire_protocol"`
+			Compatibility               json.RawMessage `json:"compatibility"`
 		} `json:"upstreams"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
@@ -169,6 +170,9 @@ func SnapshotFeatures(body []byte) ([]string, error) {
 		}
 		if nonNullJSON(u.WireProtocol) {
 			converted = true
+		}
+		if nonNullJSON(u.Compatibility) {
+			required = append(required, store.CompatibilityFeatures(u.Compatibility)...)
 		}
 	}
 	if bound {

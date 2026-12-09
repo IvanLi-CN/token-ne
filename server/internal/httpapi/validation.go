@@ -122,6 +122,9 @@ func ValidateUpstream(u store.Upstream, allowPrivate bool) []Detail {
 	if u.ImageMaxAttempts < 1 || u.ImageMaxAttempts > 10 {
 		return detail("image_max_attempts", "must be between 1 and 10")
 	}
+	if e := store.ValidateCompatibility(u.Compatibility); e != nil {
+		return detail(e.Path, e.Reason)
+	}
 	// null means inherit the global default; a present value must be a member of
 	// the closed contract vocabulary.
 	if u.RequestCompressionAlgorithm != nil && !store.ValidRequestCompressionAlgorithm(*u.RequestCompressionAlgorithm) {

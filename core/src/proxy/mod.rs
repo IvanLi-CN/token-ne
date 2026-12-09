@@ -1,6 +1,7 @@
 pub(crate) mod attempt;
 pub mod body;
 pub mod commit;
+pub(crate) mod compat;
 pub mod conversion;
 pub mod egress;
 pub(crate) mod retry;

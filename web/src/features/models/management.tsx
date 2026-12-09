@@ -36,17 +36,27 @@ export function Field({
   label,
   children,
   hint,
+  action,
 }: {
   label: string;
   children: ReactElement<{ id?: string; "aria-describedby"?: string }>;
   hint?: string;
+  /** 紧跟在控件旁的小动作，例如 Base URL 的“替换为预设”。 */
+  action?: ReactNode;
 }) {
   const id = useId();
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
       <div className="field-control">
-        {cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })}
+        {action ? (
+          <div className="flex items-center gap-3">
+            {cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })}
+            {action}
+          </div>
+        ) : (
+          cloneElement(children, { id, "aria-describedby": hint ? `${id}-hint` : undefined })
+        )}
       </div>
       {hint && (
         <small id={`${id}-hint`} className="muted">

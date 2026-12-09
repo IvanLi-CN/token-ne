@@ -16,7 +16,6 @@ import {
   type UpstreamInput,
   type UpstreamTier,
   upstreamsApi,
-  type WireProtocol,
 } from "./api";
 import {
   BindingEditor,
@@ -25,19 +24,23 @@ import {
   type ModelFetchState,
 } from "./binding-editor";
 import {
+  UpstreamCompatibilitySection,
   UpstreamCompressionSection,
   UpstreamConnectionSection,
   UpstreamEgressSection,
+  UpstreamProviderSection,
   UpstreamTimeoutsSection,
 } from "./upstream-editor-fields";
 import { useUpstreamModelFetch } from "./upstream-editor-model-fetch";
 import { UpstreamSaveNotices } from "./upstream-editor-notices";
+import { normalizeBaseUrl, useProviderPresetState } from "./upstream-editor-preset";
 import {
   buildUpstreamBody,
   createMissingSystemModels,
   fetchLatestCapabilities,
   incompleteRow,
   newSystemModels,
+  parseCompatibility,
   rowErrorsFrom,
 } from "./upstream-editor-save";
 
@@ -66,11 +69,27 @@ export function UpstreamEditor({
     queryKey: queryKeys.models,
     queryFn: ({ signal }) => modelsApi.list(signal),
   });
+  const providers = useQuery({
+    queryKey: queryKeys.upstreamProviders,
+    queryFn: ({ signal }) => upstreamsApi.providers(signal),
+  });
+  const {
+    providerPreset,
+    baseUrl,
+    authStyle,
+    wireProtocol,
+    compatibilityText,
+    replaceNote,
+    changeBaseUrl,
+    changeWireProtocol,
+    changeCompatibility,
+    selectPreset,
+    replaceWithPreset,
+    preservedFields,
+  } = useProviderPresetState({ upstream, draft });
   // 直连是默认值；选中出站代理后保存提交 egress_proxy_id。
   const [egressProxyId, setEgressProxyId] = useState(upstream?.egress_proxy_id ?? "");
-  const [wireProtocol, setWireProtocol] = useState<WireProtocol | "">(
-    upstream?.wire_protocol ?? "",
-  );
+  const [compatibilityError, setCompatibilityError] = useState<string>();
   const egressProxies = useQuery({
     queryKey: queryKeys.egressProxies,
     queryFn: ({ signal }) => egressApi.list(signal),
@@ -114,6 +133,19 @@ export function UpstreamEditor({
     upstream,
     initialFetch,
   );
+
+  const presets = providers.data?.data ?? [];
+  const selectedPreset = presets.find((preset) => preset.id === providerPreset);
+  const replaceBaseUrl =
+    selectedPreset &&
+    !lockConnection &&
+    normalizeBaseUrl(baseUrl) !== normalizeBaseUrl(selectedPreset.base_url)
+      ? () => {
+          replaceWithPreset(selectedPreset);
+          invalidateFetch();
+          setDirty(true);
+        }
+      : undefined;
   // Field errors the save returned, keyed by binding row index.
   const [rowErrors, setRowErrors] = useState<
     ReadonlyMap<number, { short: string; detail: string }>
@@ -158,6 +190,13 @@ export function UpstreamEditor({
     }
     const form = event.currentTarget;
     const data = new FormData(form);
+    const compatibility = parseCompatibility(compatibilityText);
+    if (compatibility.error !== undefined) {
+      setCompatibilityError(compatibility.error);
+      setError(undefined);
+      return;
+    }
+    setCompatibilityError(undefined);
     const body = buildUpstreamBody(data, {
       capabilities,
       wireProtocol,
@@ -165,6 +204,8 @@ export function UpstreamEditor({
       egressProxyId,
       compressionAlgorithm: requestCompression.algorithm,
       revision,
+      providerPreset,
+      compatibility: compatibility.value ?? null,
     });
     setPending(true);
     setError(undefined);
@@ -237,13 +278,31 @@ export function UpstreamEditor({
           className="flex flex-col gap-6"
         >
           <fieldset disabled={pending} className="flex flex-col gap-6">
+            <UpstreamProviderSection
+              providers={providers}
+              value={providerPreset}
+              onChange={(next) => {
+                selectPreset(next, presets);
+                invalidateFetch();
+                setCompatibilityError(undefined);
+                setDirty(true);
+              }}
+              disabled={lockConnection || pending}
+              preset={selectedPreset}
+              preservedFields={selectedPreset ? preservedFields(selectedPreset) : []}
+            />
             <UpstreamConnectionSection
               upstream={upstream}
               draft={draft}
               lockConnection={lockConnection}
+              baseUrl={baseUrl}
+              onBaseUrlChange={changeBaseUrl}
+              replaceBaseUrl={replaceBaseUrl}
+              replaceNote={replaceNote}
+              authStyle={authStyle}
               wireProtocol={wireProtocol}
               onWireProtocolChange={(next) => {
-                setWireProtocol(next);
+                changeWireProtocol(next);
                 setDirty(true);
               }}
               tier={tier}
@@ -270,6 +329,14 @@ export function UpstreamEditor({
               }}
               defaults={compressionDefaults}
               effective={effectiveCompression}
+            />
+            <UpstreamCompatibilitySection
+              value={compatibilityText}
+              onChange={(next) => {
+                changeCompatibility(next);
+                setCompatibilityError(undefined);
+              }}
+              error={compatibilityError}
             />
             {models.isPending ? (
               <Spinner label="正在加载模型选项" />

@@ -185,13 +185,13 @@ type compressionUpstreamRow struct {
 }
 
 func (r compressionUpstreamRow) Scan(dst ...any) error {
-	if len(dst) != 23 {
+	if len(dst) != 25 {
 		return errors.New("wrong scan destination count")
 	}
 	now := time.Now()
 	values := []any{
 		"0193f0c2-7b1a-7c3e-9f00-000000000010", "name", "api_key", "https://example.com", "bearer", "1234", true, "standard",
-		10000, 90000, 300000, 1, now, now, []byte{1}, []byte{2}, nil, r.algorithm, nil, `{"type":"manual"}`, nil, nil, nil,
+		10000, 90000, 300000, 1, now, now, []byte{1}, []byte{2}, nil, r.algorithm, nil, nil, nil, `{"type":"manual"}`, nil, nil, nil,
 	}
 	for i, v := range values {
 		if v == nil {

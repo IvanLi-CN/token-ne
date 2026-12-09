@@ -16,6 +16,7 @@ import (
 
 	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
+	"github.com/IvanLi-CN/token-ne/server/internal/upstreamproviders"
 	"github.com/google/uuid"
 )
 
@@ -152,6 +153,15 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	u := body.Upstream
 	u.Tier, u.Enabled = store.NormalizeTier(u.Tier, u.Enabled)
+	u.Compatibility = store.NormalizeCompatibility(u.Compatibility)
+	if u.ProviderPreset != nil {
+		trimmed := strings.TrimSpace(*u.ProviderPreset)
+		if trimmed == "" {
+			u.ProviderPreset = nil
+		} else {
+			u.ProviderPreset = &trimmed
+		}
+	}
 	if create {
 		source, d := deriveUpstreamSource(r, body.Source)
 		if len(d) > 0 {
@@ -176,6 +186,11 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	if d := ValidateUpstream(u, a.cfg.AllowPrivateUpstreams); len(d) > 0 {
 		fail(w, r, 422, "validation_failed", "invalid upstream", d)
 		return
+	}
+	for _, feature := range store.CompatibilityFeatures(u.Compatibility) {
+		if !a.requireCoreFeature(w, r, feature, "compatibility") {
+			return
+		}
 	}
 	// A non-null wire protocol is only meaningful to a core that knows the
 	// converter. Reject the save while any serving core lacks the capability so a
@@ -220,6 +235,14 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		u.Hint = oldUpstream.Hint
 		u.Source = old.Source
 	}
+	if u.ProviderPreset != nil {
+		_, known := upstreamproviders.Find(*u.ProviderPreset)
+		unchanged := !create && oldUpstream.ProviderPreset != nil && *oldUpstream.ProviderPreset == *u.ProviderPreset
+		if !known && !unchanged {
+			fail(w, r, 422, "validation_failed", "unknown upstream provider preset", detail("provider_preset", "must name a catalog preset"))
+			return
+		}
+	}
 	if body.APIKey != nil && *body.APIKey != "" {
 		if len(*body.APIKey) > 16384 || strings.ContainsFunc(*body.APIKey, unicode.IsControl) {
 			fail(w, r, 422, "validation_failed", "invalid API key", detail("api_key", "invalid length or control characters"))
@@ -242,7 +265,9 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 		status = 201
 	}
 	audi := auditFor(r, action, "upstream", u.ID)
-	audi.Payload, _ = json.Marshal(u)
+	auditUpstream := u
+	auditUpstream.Compatibility = store.CompatibilityAudit(u.Compatibility)
+	audi.Payload, _ = json.Marshal(auditUpstream)
 	audi.Payload = mergeSystemAudit(r, audi.Payload)
 	needsPort := create && u.EgressProxyID != nil
 	if !create {

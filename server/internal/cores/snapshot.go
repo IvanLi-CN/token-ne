@@ -182,6 +182,9 @@ type upstream struct {
 	// WireProtocol is omitted for nil so a deployment that never declares one
 	// keeps publishing the phase-one upstream shape byte for byte.
 	WireProtocol *string `json:"wire_protocol,omitempty"`
+	// Compatibility is omitted when the upstream has no overrides, keeping the
+	// phase-one body byte-compatible for deployments that never use presets.
+	Compatibility json.RawMessage `json:"compatibility,omitempty"`
 }
 
 // boundUpstream is one upstream row plus its egress binding before the

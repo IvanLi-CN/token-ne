@@ -11,7 +11,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const FEATURES: [&str; 14] = [
+pub const FEATURES: [&str; 19] = [
     "chat_completions",
     "responses",
     "embeddings",
@@ -26,6 +26,11 @@ pub const FEATURES: [&str; 14] = [
     "http_compression",
     "protocol_conversion",
     "image_attempt_budget",
+    "upstream_endpoint_paths",
+    "upstream_request_headers",
+    "upstream_body_defaults",
+    "upstream_rewrite_ops",
+    "upstream_session_header",
 ];
 pub fn meta() -> Value {
     json!({"protocol_version":1,"config_schema_min":2,"config_schema_max":2,"features":FEATURES,"version":crate::version::VERSION,"build":{"commit":option_env!("GIT_COMMIT").unwrap_or("unknown"),"built_at":option_env!("BUILD_TIMESTAMP").unwrap_or("unknown")}})

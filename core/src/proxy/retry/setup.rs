@@ -20,6 +20,12 @@ pub(super) struct Session<'a> {
     pub(super) config: &'a Config,
     pub(super) options: &'a ValidationOptions,
     pub(super) model: &'a Model,
+    /// Downstream key that owns this request; part of the derived session hash.
+    pub(super) key_id: &'a str,
+    /// Normalized conversation affinity key, or absent when the client sent none.
+    pub(super) affinity_key: Option<String>,
+    /// Request-level UUID reused by every attempt that needs a session value.
+    pub(super) request_uuid: String,
     pub(super) ratelimit: &'a crate::ratelimit::RateLimiter,
     pub(super) deadline: Instant,
     pub(super) endpoint: routing::Endpoint,
@@ -54,6 +60,10 @@ impl<'a> Session<'a> {
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default();
         let path = parts.uri.path();
+        // The affinity key and request UUID are request-level: every retry and
+        // every attempt against the same upstream derives the same value.
+        let affinity_key = body.affinity_key(&parts.headers);
+        let request_uuid = uuid::Uuid::now_v7().to_string();
         let affinity_source = affinity
             .as_ref()
             .map(|selection| selection.source)
@@ -141,6 +151,9 @@ impl<'a> Session<'a> {
             config,
             options,
             model,
+            key_id,
+            affinity_key,
+            request_uuid,
             ratelimit,
             deadline,
             endpoint,

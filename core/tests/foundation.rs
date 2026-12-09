@@ -94,6 +94,131 @@ fn image_attempt_budget_requires_the_declared_capability() {
     assert!(!parsed.features.image_attempt_budget);
 }
 #[test]
+fn compatibility_validation_requires_capabilities_and_valid_fields() {
+    // Every non-empty field needs its declared capability; the error points at
+    // the missing feature so the control plane can explain the 409.
+    for (field, value, feature) in [
+        (
+            "endpoint_paths",
+            json!({"chat_completions": "/chat/completions"}),
+            "upstream_endpoint_paths",
+        ),
+        (
+            "request_headers",
+            json!({"X-Title": "token-ne"}),
+            "upstream_request_headers",
+        ),
+        (
+            "body_defaults",
+            json!({"temperature": 0.2}),
+            "upstream_body_defaults",
+        ),
+        (
+            "rewrite_ops",
+            json!([{"op": "set", "path": "/thinking/type", "value": "enabled"}]),
+            "upstream_rewrite_ops",
+        ),
+        (
+            "transform_options",
+            json!({"request_id_fallback": true}),
+            "upstream_rewrite_ops",
+        ),
+        (
+            "session_header",
+            json!({"name": "x-opencode-session", "source": "affinity", "hash": true}),
+            "upstream_session_header",
+        ),
+    ] {
+        let mut f = fixture();
+        let mut compatibility = serde_json::Map::new();
+        compatibility.insert(field.to_owned(), value);
+        f["upstreams"][0]["compatibility"] = Value::Object(compatibility);
+        match parse(&f) {
+            Ok(_) => panic!("accepted {field} without {feature}"),
+            Err(error) => assert_eq!(error.0, format!("features.{feature}")),
+        }
+    }
+
+    // Invalid shapes are rejected even when the capability is declared.
+    let invalid = [
+        json!({"endpoint_paths": {"chat_completions": "/v1/../admin"}}),
+        json!({"endpoint_paths": {"unknown": "/x"}}),
+        json!({"request_headers": {"Authorization": "Bearer attacker"}}),
+        json!({"request_headers": {"Bad Header": "x"}}),
+        json!({"request_headers": {"X-Title": "a\r\nb"}}),
+        json!({"body_defaults": {"messages": []}}),
+        json!({"rewrite_ops": [{"op": "delete", "path": "/model"}]}),
+        json!({"rewrite_ops": [{"op": "explode", "path": "/x"}]}),
+        json!({"transform_options": {"max_tokens_field": "tokens"}}),
+        json!({"session_header": {"name": "authorization", "source": "affinity", "hash": false}}),
+        json!({"session_header": {"name": "x-session", "source": "bogus", "hash": false}}),
+        json!({"request_headers": {"x-session": "1"}, "session_header": {"name": "x-session", "source": "affinity", "hash": false}}),
+        json!({"unknown_field": true}),
+    ];
+    for compatibility in invalid {
+        let mut f = fixture();
+        for feature in [
+            "upstream_endpoint_paths",
+            "upstream_request_headers",
+            "upstream_body_defaults",
+            "upstream_rewrite_ops",
+            "upstream_session_header",
+        ] {
+            f["features"][feature] = json!(true);
+        }
+        f["upstreams"][0]["compatibility"] = compatibility;
+        assert!(
+            parse(&f).is_err(),
+            "accepted an invalid compatibility object"
+        );
+    }
+
+    // A complete object parses and keeps its concrete values.
+    let mut f = fixture();
+    for feature in [
+        "upstream_endpoint_paths",
+        "upstream_request_headers",
+        "upstream_body_defaults",
+        "upstream_rewrite_ops",
+        "upstream_session_header",
+    ] {
+        f["features"][feature] = json!(true);
+    }
+    f["upstreams"][0]["compatibility"] = json!({
+        "endpoint_paths": {"chat_completions": "/chat/completions"},
+        "request_headers": {"X-Title": "token-ne"},
+        "body_defaults": {"temperature": 0.2},
+        "rewrite_ops": [{"op": "set", "path": "/thinking/type", "value": "enabled"}],
+        "transform_options": {"request_id_fallback": true},
+        "session_header": {"name": "x-opencode-session", "source": "affinity", "hash": true}
+    });
+    let parsed = parse(&f).unwrap();
+    let compatibility = parsed.upstreams[0].compatibility.as_ref().unwrap();
+    assert_eq!(
+        compatibility.endpoint_paths["chat_completions"],
+        "/chat/completions"
+    );
+    assert_eq!(compatibility.request_headers["X-Title"], "token-ne");
+    assert_eq!(compatibility.body_defaults["temperature"], json!(0.2));
+    assert_eq!(compatibility.rewrite_ops[0].op, "set");
+    assert!(
+        compatibility
+            .transform_options
+            .as_ref()
+            .unwrap()
+            .request_id_fallback
+    );
+    assert_eq!(
+        compatibility.session_header.as_ref().unwrap().name,
+        "x-opencode-session"
+    );
+
+    // An upstream without compatibility keeps parsing (old snapshots).
+    let parsed = parse(&fixture()).unwrap();
+    assert!(parsed.upstreams[0].compatibility.is_none());
+}
+
+#[test]
 fn invalid_fixtures() {
     let cases = [
         ("/protocol_version", json!(2)),
@@ -189,6 +314,35 @@ fn invalid_fixtures() {
         assert!(parse(&f).is_err(), "duplicate {array}");
     }
 }
+
+#[test]
+fn compatibility_validation_keeps_the_old_shape() {
+    // The compatibility block is optional, so the unchanged fixture and every
+    // previously published snapshot still parse without the new capabilities.
+    let parsed = parse(&fixture()).unwrap();
+    assert!(parsed.upstreams.iter().all(|u| u.compatibility.is_none()));
+
+    // The control plane decodes null into a nil map, slice or pointer; the core
+    // accepts the same shapes so a published snapshot never fails here.
+    let mut f = fixture();
+    f["upstreams"][0]["compatibility"] = json!({
+        "endpoint_paths": null,
+        "request_headers": null,
+        "body_defaults": null,
+        "rewrite_ops": null,
+        "transform_options": null,
+        "session_header": null
+    });
+    let parsed = parse(&f).unwrap();
+    let compatibility = parsed.upstreams[0].compatibility.as_ref().unwrap();
+    assert!(compatibility.endpoint_paths.is_empty());
+    assert!(compatibility.request_headers.is_empty());
+    assert!(compatibility.body_defaults.is_empty());
+    assert!(compatibility.rewrite_ops.is_empty());
+    assert!(compatibility.transform_options.is_none());
+    assert!(compatibility.session_header.is_none());
+}
+
 #[test]
 fn key_auth_and_allowed_models() {
     let s = configured();
@@ -644,7 +798,7 @@ fn body_rewrite_and_header_safety() {
     ] {
         incoming.insert(n, v.parse().unwrap());
     }
-    let headers = upstream::request_headers(&incoming, &c.upstreams[0], "request").unwrap();
+    let headers = upstream::request_headers(&incoming, &c.upstreams[0], "request", None).unwrap();
     assert_eq!(headers["authorization"], "Bearer sk-example");
     assert!(!headers.contains_key("cookie"));
     assert!(!headers.contains_key("x-secret"));

@@ -21,7 +21,7 @@
 - **Edited state**（已编辑状态）：每个预设字段的 UI 会话内状态，表示用户对该字段发生过值变更；聚焦、失焦本身不设置；预设填充和“替换为预设”清除。_Avoid_: Touched, dirty flag。
 - **Base URL auto-fill**（地址自动填充）：厂商切换时，若 **Upstream base URL** 为空（trim 后）或未编辑，则写入预设 Base URL；只在厂商切换时发生，不在输入过程中发生。_Avoid_: Default URL, overwrite。
 - **Base URL replace action**（地址替换动作）：当选中预设且当前 Base URL 规范化后与预设不同，Base URL 字段旁显示的小型文本按钮；点击后用预设值替换并清除 Edited state。_Avoid_: Reset form, force apply。
-- **Compatibility override**（兼容覆盖）：预设写入上游并由 core 在出站请求上执行的一组通用字段，包括请求头、请求体默认值、重写操作、端点路径和会话头；不包含 per-provider 代码。_Avoid_: Transformer, middleware。
+- **Compatibility override**（兼容覆盖）：预设写入上游并由 core 在出站请求上执行的一组通用字段，包括请求头、请求体默认值、重写操作、变换选项、端点路径和会话头；不包含 per-provider 代码。_Avoid_: Transformer, middleware。
 - **Endpoint path override**（端点路径覆盖）：按端点种类（chat completions、responses、embeddings、images）替换默认 `/v1/...` 追加路径的预设字段。_Avoid_: Base URL rewrite, route。
 - **Session header**（会话头）：由 core 从现有会话亲和键派生并写入上游请求的 header；不要求下游客户端发送。_Avoid_: Client session header, downstream header。
 - Interfaces: 管理 API `GET /api/upstream-providers`、`POST/PUT /api/upstreams`；core 配置快照与 `/internal/v1/meta` capability；Web 上游编辑器；core 出站请求构造。
@@ -91,7 +91,7 @@
 
 ### REQ-UPP-007 — 持久化与管理 API
 
-- 上游实体 MUST 增加可空 `provider_preset`（字符串，稳定预设 id）与可选 `compatibility` 对象；`compatibility` 包含 `endpoint_paths`、`request_headers`、`body_defaults`、`rewrite_ops`、`session_header`。
+- 上游实体 MUST 增加可空 `provider_preset`（字符串，稳定预设 id）与可选 `compatibility` 对象；`compatibility` 包含 `endpoint_paths`、`request_headers`、`body_defaults`、`rewrite_ops`、`transform_options`、`session_header`。
 - `provider_preset` MUST 只是管理面元数据；core MUST 忽略它，路由、计费、目录同步和用量归因不得依赖预设 id。
 - `POST /api/upstreams` 与 `PUT /api/upstreams/{id}` MUST 接受上述字段并原子替换；省略 `compatibility` 表示清空该上游的兼容覆盖。
 - API MUST 校验：`provider_preset` 为 `null` 或合法 kebab-case；新建或改变关联时必须是目录中存在的 id；已有未知 id 在未改变时允许保留。
@@ -102,8 +102,8 @@
 
 ### REQ-UPP-008 — 请求头与请求体默认值覆盖
 
-- core MUST 在现有 header denylist 之后、认证头写入之前应用 `request_headers`；预设 header 可以覆盖下游同名非敏感 header，但 MUST NOT 覆盖认证头、`Host`、`Content-Length`、hop-by-hop 头或 token-ne 控制头。
-- 认证头 MUST 最后写入并始终获胜；`request_headers` 中出现 `Authorization`、`Cookie`、`x-api-key`、`api-key`、`x-goog-api-key` 时 API MUST 拒绝保存。
+- core MUST 在现有 header denylist 之后、认证头写入之前应用 `request_headers`；预设 header 可以覆盖下游同名非敏感 header，但 MUST NOT 覆盖认证头、`Host`、`Content-Length`、hop-by-hop 头、`Origin`、`Referer` 或 token-ne 控制头。
+- 认证头 MUST 最后写入并始终获胜；`request_headers` 中出现 `Authorization`、`Cookie`、`x-api-key`、`api-key`、`x-goog-api-key`、`Origin`、`Referer` 时 API MUST 拒绝保存。
 - core MUST 只对 JSON 请求体应用 `body_defaults`；默认值采用 set-if-absent 语义，不得覆盖下游已发送的同名字段。
 - `body_defaults` MUST NOT 设置保留路径：`model`、`messages`、`input`、`stream`、`prompt_cache_key`；API MUST 拒绝包含这些路径的预设。
 - `request_headers` 与 `body_defaults` MUST 有数量与字节上限；header 名与值 MUST 拒绝 CR/LF 和控制字符。
@@ -183,8 +183,8 @@
 | `groq` | Groq | `https://api.groq.com/openai` | `reasoning_format`、`reasoning_effort` | — | `wire_protocol=openai_chat_completions` |
 | `xai` | xAI | `https://api.x.ai` | — | — | — |
 | `fireworks` | Fireworks | `https://api.fireworks.ai/inference` | — | — | `wire_protocol=openai_chat_completions` |
-| `opencode_zen` | OpenCode Zen | `https://opencode.ai/inference` | — | — | 按量付费 |
-| `opencode_go` | OpenCode Go | `https://opencode.ai/inference/go/openai` | `session_header: x-opencode-session`（affinity，hash） | — | 下游零改动 |
+| `opencode-zen` | OpenCode Zen | `https://opencode.ai/inference` | — | — | 按量付费 |
+| `opencode-go` | OpenCode Go | `https://opencode.ai/inference/go/openai` | `session_header: x-opencode-session`（affinity，hash） | — | 下游零改动 |
 | `zhipu` | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `endpoint_paths.chat_completions=/chat/completions`；`thinking`、`reasoning_effort` | `tool_choice` → auto；`json_schema` → `json_object`；`user_id`/`request_id` 约束 | `wire_protocol=openai_chat_completions` |
 | `perplexity` | Perplexity | `https://api.perplexity.ai` | `endpoint_paths.chat_completions=/chat/completions` | — | `wire_protocol=openai_chat_completions` |
 
@@ -200,3 +200,10 @@
   7. 智谱与 Perplexity：请求路径不含错误的 `/v1` 段。
   8. 旧 core 缺少 `upstream_rewrite_ops`：保存带重写操作的上游返回 409；已有上游继续工作。
   9. 预设目录更新：已保存上游的具体字段不变，除非管理员重新应用或点击替换。
+
+### REQ-UPP-016 — 链接与来源隐私
+
+- `docs_url` 链接 MUST 使用 `target="_blank"`，且 `rel` MUST 同时包含 `nofollow` 与 `noreferrer`；点击后不得向厂商站点发送 `Referer` 或 `Origin`。
+- core MUST 在出站上游请求中移除下游传入的 `Origin` 与 `Referer`；上游不得通过这两个头获知管理面或下游客户端的来源。
+- Inputs: 预设文档链接、下游请求头；Outputs: 无来源头的导航与上游请求。
+- Acceptance: 文档链接的 `rel` 同时包含 `nofollow`、`noreferrer`；携带 `Origin`/`Referer` 的下游请求到达上游时这两个头不存在。
