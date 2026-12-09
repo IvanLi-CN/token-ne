@@ -167,6 +167,9 @@ func Catalog() []Preset {
 			b, _ := json.Marshal(presets[i].Compatibility)
 			presets[i].RequiredCapabilities = store.CompatibilityFeatures(b)
 		}
+		if presets[i].WireProtocol != nil {
+			presets[i].RequiredCapabilities = append(presets[i].RequiredCapabilities, store.FeatureProtocolConversion)
+		}
 	}
 	return presets
 }

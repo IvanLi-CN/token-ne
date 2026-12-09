@@ -40,6 +40,8 @@ function editable(upstream: Upstream): UpstreamUpdate {
     tier,
     egress_proxy_id: upstream.egress_proxy_id ?? null,
     request_compression_algorithm: upstream.request_compression_algorithm ?? null,
+    provider_preset: upstream.provider_preset ?? null,
+    compatibility: upstream.compatibility ?? null,
     models: upstream.models,
     capabilities_revision: upstream.capabilities_revision,
     // The update API requires the field on every PUT; 1 is the stored default.

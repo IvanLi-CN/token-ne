@@ -269,6 +269,64 @@ async fn compatibility_applies_path_headers_and_a_stable_session_across_retries(
 }
 
 #[tokio::test]
+async fn uuid_session_header_is_stable_across_retries() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let counter = attempts.clone();
+    let recorder = seen.clone();
+    let target = upstream(Router::new().route(
+        "/v1/chat/completions",
+        post(move |headers: HeaderMap| {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            recorder.lock().unwrap().push(
+                headers
+                    .get("x-session")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned),
+            );
+            async move {
+                if attempt == 0 {
+                    (StatusCode::SERVICE_UNAVAILABLE, "try again").into_response()
+                } else {
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        "{\"id\":\"raw\"}",
+                    )
+                        .into_response()
+                }
+            }
+        }),
+    ))
+    .await;
+    let state = configured_with(target, |config| {
+        config["features"]["upstream_session_header"] = json!(true);
+        for upstream in config["upstreams"].as_array_mut().unwrap() {
+            upstream["compatibility"] = json!({
+                "session_header": {
+                    "name": "x-session",
+                    "source": "uuid",
+                    "hash": false
+                }
+            });
+        }
+    });
+    let response = respond(
+        core_router(ServerState::new(state, "control".into())),
+        json!({"model":"gpt-5","stream":false}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    let first = seen[0].as_ref().expect("first session header");
+    let second = seen[1].as_ref().expect("second session header");
+    assert_eq!(first, second, "retries reuse the request UUID");
+    assert_eq!(first.len(), 36);
+    assert!(first.contains('-'));
+}
+
+#[tokio::test]
 async fn retries_corrupt_compressed_response_before_commit() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let counter = attempts.clone();

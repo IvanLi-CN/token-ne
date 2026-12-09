@@ -111,7 +111,7 @@ export function buildUpstreamBody(
     auth_style: data.get("auth_style") === "api_key" ? "api_key" : "bearer",
     wire_protocol: wireProtocol || null,
     provider_preset: providerPreset || null,
-    compatibility: compatibility ?? null,
+    ...(compatibility ? { compatibility } : {}),
     // `enabled` stays the management/catalog flag; blocked keeps syncing.
     enabled: tier !== "disabled",
     tier,

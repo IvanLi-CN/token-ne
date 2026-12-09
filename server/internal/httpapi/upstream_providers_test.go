@@ -80,8 +80,27 @@ func TestUpstreamProviderPresetRoundTrip(t *testing.T) {
 	}
 	// The audit records the compatibility keys, never the header values.
 	last := f.audits[len(f.audits)-1]
-	if strings.Contains(string(last.Payload), "token-ne") || !strings.Contains(string(last.Payload), "request_headers") {
+	if strings.Contains(string(last.Payload), "token-ne") || !strings.Contains(string(last.Payload), "request_headers") || !strings.Contains(string(last.Payload), `"provider_catalog_version":1`) {
 		t.Fatalf("audit payload leaked values or omitted keys: %s", last.Payload)
+	}
+}
+
+func TestUpstreamUnknownPresetUpdateRoundTrip(t *testing.T) {
+	h, f, cfg, cookie := testAPI(t)
+	id := "0193f0c2-7b1a-7c3e-9f00-0000000000aa"
+	legacy := "legacy-provider"
+	f.upstreams[id] = store.Upstream{
+		ID: id, Name: "legacy", BaseURL: "https://api.example.com", AuthStyle: "bearer",
+		Enabled: true, Tier: "standard", ProviderPreset: &legacy,
+	}
+	base := `{"name":"legacy"` + wireProtocolBase + `,"capabilities_revision":1,"image_max_attempts":1`
+	w := request(h, cfg, cookie, "PUT", "/api/upstreams/"+id, base+`,"provider_preset":"legacy-provider"}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"provider_preset":"legacy-provider"`) {
+		t.Fatalf("unchanged unknown preset: %d %s", w.Code, w.Body.String())
+	}
+	w = request(h, cfg, cookie, "PUT", "/api/upstreams/"+id, base+`,"provider_preset":"other-unknown"}`)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), `"path":"provider_preset"`) {
+		t.Fatalf("changed unknown preset: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -101,7 +120,7 @@ func TestUpstreamProviderPresetValidation(t *testing.T) {
 		{"reserved body default", `{"name":"reserved"` + wireProtocolBase + `,"compatibility":{"body_defaults":{"model":"x"}}}`, 422, "compatibility.body_defaults.model"},
 		{"forbidden header", `{"name":"auth"` + wireProtocolBase + `,"compatibility":{"request_headers":{"Authorization":"Bearer x"}}}`, 422, "compatibility.request_headers.Authorization"},
 		{"invalid path", `{"name":"path"` + wireProtocolBase + `,"compatibility":{"endpoint_paths":{"chat_completions":"https://evil.example"}}}`, 422, "compatibility.endpoint_paths.chat_completions"},
-		{"invalid session source", `{"name":"session"` + wireProtocolBase + `,"compatibility":{"session_header":{"name":"x-opencode-session","source":"client"}}}`, 422, "compatibility.session_header.source"},
+		{"invalid session source", `{"name":"session"` + wireProtocolBase + `,"compatibility":{"session_header":{"name":"x-opencode-session","source":"client","hash":true}}}`, 422, "compatibility.session_header.source"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := request(h, cfg, cookie, "POST", "/api/upstreams", tc.body)

@@ -1,6 +1,6 @@
 # Upstream provider presets are data, not per-provider code
 
-上游接入需要吸收各厂商的 Base URL、端点路径、认证、会话头和参数差异。参考项目里，sub2api 与 CLIProxyAPI 用平台 / Provider Group 配置，AxonHub 为每个厂商维护 outbound transformer。token-ne 决定把厂商预设放在控制面，作为带稳定 id 和版本的数据；上游编辑器用预设填充具体字段，保存后上游只持有具体值，`provider_preset` 只是可空元数据。core 只执行通用的兼容覆盖：端点路径、请求头、请求体默认值、声明式重写操作和会话头派生。
+上游接入需要吸收各厂商的 Base URL、端点路径、认证、会话头和参数差异。参考项目里，sub2api 与 CLIProxyAPI 用平台 / Provider Group 配置，AxonHub 为每个厂商维护 outbound transformer。token-ne 决定把厂商预设放在控制面，作为带稳定 id 和版本的数据；上游编辑器用预设填充具体字段，保存后上游只持有具体值，`provider_preset` 只是可空元数据。core 只执行通用的兼容覆盖：端点路径、请求头、请求体默认值、声明式重写操作、变换选项和会话头派生。
 
 约束：下游客户端只发标准 OpenAI 请求；不得要求客户端新增 header、UA、session ID 或参数。需要会话头的上游由 core 从现有亲和键派生，缺键时生成请求级 UUID。新的覆盖种类必须由 core capability 声明，控制面不得把旧 core 不支持的字段发布出去。
 

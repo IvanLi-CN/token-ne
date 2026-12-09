@@ -330,14 +330,16 @@ export function UpstreamEditor({
               defaults={compressionDefaults}
               effective={effectiveCompression}
             />
-            <UpstreamCompatibilitySection
-              value={compatibilityText}
-              onChange={(next) => {
-                changeCompatibility(next);
-                setCompatibilityError(undefined);
-              }}
-              error={compatibilityError}
-            />
+            {onSubmitOverride ? null : (
+              <UpstreamCompatibilitySection
+                value={compatibilityText}
+                onChange={(next) => {
+                  changeCompatibility(next);
+                  setCompatibilityError(undefined);
+                }}
+                error={compatibilityError}
+              />
+            )}
             {models.isPending ? (
               <Spinner label="正在加载模型选项" />
             ) : models.isError ? (

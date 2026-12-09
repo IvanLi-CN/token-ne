@@ -71,7 +71,7 @@
 - `body_defaults` 只对 JSON 请求体生效，采用 set-if-absent；`model`、`messages`、`input`、`stream`、`prompt_cache_key` 为保留字段，`rewrite_ops` 也不能修改它们。
 - `rewrite_ops` 支持 `set`、`set_if_absent`、`delete`、`rename`、`copy`，条件支持 `path`、`exists`、`equals`、`not_equals`；路径使用 JSON Pointer 风格。
 - `transform_options` 提供 `reasoning_effort_map`、`max_tokens_field`、`response_format_downgrade`、`tool_choice_auto`、`developer_to_system`、`force_array_stop`、`merge_consecutive_tool_calls`、`user_id_normalize` 与 `request_id_fallback`。
-- `session_header` 由 core 从现有会话亲和键派生；亲和键缺失时生成请求级 UUID。`hash=true` 时发送 `sha256("token-ne/opencode-session/v1" + downstream_key_id + affinity_key)` 的前 32 个十六进制字符。下游客户端不需要发送任何厂商专用 header。
+- `session_header` 由 core 从现有会话亲和键派生；亲和键缺失时生成请求级 UUID。`hash=true` 且存在亲和键时发送 `sha256("token-ne/opencode-session/v1" + downstream_key_id + affinity_key)` 的前 32 个十六进制字符；`source=uuid` 或亲和键缺失时发送请求级 UUID 原文。下游客户端不需要发送任何厂商专用 header。
 
 ## 协议转换
 

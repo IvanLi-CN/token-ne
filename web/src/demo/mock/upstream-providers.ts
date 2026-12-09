@@ -29,10 +29,35 @@ export const demoProviderCatalog: ProviderPreset[] = [
     auth_style: "bearer",
     compatibility: {
       rewrite_ops: [
-        { op: "set_if_absent", path: "/thinking/type", value: "disabled" },
-        { op: "delete", path: "/reasoning_effort" },
+        {
+          op: "set",
+          path: "/thinking/type",
+          value: "enabled",
+          when: { path: "/reasoning_effort", exists: true, not_equals: "none" },
+        },
+        {
+          op: "set",
+          path: "/thinking/type",
+          value: "disabled",
+          when: { path: "/reasoning_effort", equals: "none" },
+        },
+        {
+          op: "delete",
+          path: "/reasoning_effort",
+          when: { path: "/reasoning_effort", equals: "none" },
+        },
+        {
+          op: "set",
+          path: "/response_format/type",
+          value: "json_object",
+          when: { path: "/response_format/type", equals: "json_schema" },
+        },
+        {
+          op: "delete",
+          path: "/response_format/json_schema",
+          when: { path: "/response_format/type", equals: "json_object" },
+        },
       ],
-      transform_options: { response_format_downgrade: true },
     },
     required_capabilities: ["upstream_rewrite_ops"],
     docs_url: "https://api-docs.deepseek.com",
@@ -51,9 +76,22 @@ export const demoProviderCatalog: ProviderPreset[] = [
     auth_style: "bearer",
     wire_protocol: "openai_chat_completions",
     compatibility: {
-      body_defaults: { enable_thinking: false, thinking_budget: 0 },
+      rewrite_ops: [
+        {
+          op: "set",
+          path: "/enable_thinking",
+          value: true,
+          when: { path: "/reasoning_effort", exists: true, not_equals: "none" },
+        },
+        {
+          op: "set",
+          path: "/enable_thinking",
+          value: false,
+          when: { path: "/reasoning_effort", equals: "none" },
+        },
+      ],
     },
-    required_capabilities: ["upstream_body_defaults"],
+    required_capabilities: ["upstream_rewrite_ops", "protocol_conversion"],
     docs_url: "https://help.aliyun.com/zh/model-studio",
   },
   {
@@ -62,7 +100,14 @@ export const demoProviderCatalog: ProviderPreset[] = [
     base_url: "https://api.minimaxi.com",
     auth_style: "bearer",
     compatibility: {
-      rewrite_ops: [{ op: "set", path: "/response_format", value: "b64_json" }],
+      rewrite_ops: [
+        {
+          op: "set",
+          path: "/response_format",
+          value: "base64",
+          when: { path: "/response_format", equals: "b64_json" },
+        },
+      ],
     },
     required_capabilities: ["upstream_rewrite_ops"],
     docs_url: "https://platform.minimaxi.com/document",
@@ -74,9 +119,16 @@ export const demoProviderCatalog: ProviderPreset[] = [
     auth_style: "bearer",
     wire_protocol: "openai_chat_completions",
     compatibility: {
-      body_defaults: { reasoning_format: "hidden", reasoning_effort: "medium" },
+      rewrite_ops: [
+        {
+          op: "set_if_absent",
+          path: "/reasoning_format",
+          value: "parsed",
+          when: { path: "/reasoning_effort", exists: true },
+        },
+      ],
     },
-    required_capabilities: ["upstream_body_defaults"],
+    required_capabilities: ["upstream_rewrite_ops", "protocol_conversion"],
     docs_url: "https://console.groq.com/docs",
   },
   {
@@ -92,6 +144,7 @@ export const demoProviderCatalog: ProviderPreset[] = [
     base_url: "https://api.fireworks.ai/inference",
     auth_style: "bearer",
     wire_protocol: "openai_chat_completions",
+    required_capabilities: ["protocol_conversion"],
     docs_url: "https://docs.fireworks.ai",
   },
   {
@@ -120,22 +173,46 @@ export const demoProviderCatalog: ProviderPreset[] = [
     wire_protocol: "openai_chat_completions",
     compatibility: {
       endpoint_paths: { chat_completions: "/chat/completions" },
-      body_defaults: { thinking: { type: "disabled" } },
       rewrite_ops: [
-        { op: "set_if_absent", path: "/thinking/type", value: "disabled" },
-        { op: "delete", path: "/reasoning_effort" },
+        {
+          op: "set",
+          path: "/thinking/type",
+          value: "enabled",
+          when: { path: "/reasoning_effort", exists: true, not_equals: "none" },
+        },
+        {
+          op: "set",
+          path: "/thinking/type",
+          value: "disabled",
+          when: { path: "/reasoning_effort", equals: "none" },
+        },
+        {
+          op: "set",
+          path: "/tool_choice",
+          value: "auto",
+          when: { path: "/tool_choice", exists: true },
+        },
+        {
+          op: "set",
+          path: "/response_format/type",
+          value: "json_object",
+          when: { path: "/response_format/type", equals: "json_schema" },
+        },
+        {
+          op: "delete",
+          path: "/response_format/json_schema",
+          when: { path: "/response_format/type", equals: "json_object" },
+        },
       ],
       transform_options: {
-        tool_choice_auto: true,
-        response_format_downgrade: true,
         user_id_normalize: true,
         request_id_fallback: true,
       },
     },
     required_capabilities: [
       "upstream_endpoint_paths",
-      "upstream_body_defaults",
       "upstream_rewrite_ops",
+      "protocol_conversion",
     ],
     docs_url: "https://open.bigmodel.cn/dev/api",
   },
@@ -148,7 +225,7 @@ export const demoProviderCatalog: ProviderPreset[] = [
     compatibility: {
       endpoint_paths: { chat_completions: "/chat/completions" },
     },
-    required_capabilities: ["upstream_endpoint_paths"],
+    required_capabilities: ["upstream_endpoint_paths", "protocol_conversion"],
     docs_url: "https://docs.perplexity.ai",
   },
 ];

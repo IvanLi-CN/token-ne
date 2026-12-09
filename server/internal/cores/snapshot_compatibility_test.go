@@ -2,10 +2,12 @@ package cores
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/IvanLi-CN/token-ne/server/internal/auth"
 	"github.com/IvanLi-CN/token-ne/server/internal/store"
 )
 
@@ -24,7 +26,7 @@ func TestValidateCompatibilityRequiresFeature(t *testing.T) {
 	envelope := snapshotEnvelope{
 		Features: map[string]json.RawMessage{},
 		Upstreams: []map[string]json.RawMessage{{
-			"compatibility": json.RawMessage(`{"session_header":{"name":"x-opencode-session","source":"affinity"}}`),
+			"compatibility": json.RawMessage(`{"session_header":{"name":"x-opencode-session","source":"affinity","hash":true}}`),
 		}},
 	}
 	err := validateCompatibility(envelope)
@@ -40,10 +42,15 @@ func TestValidateCompatibilityRequiresFeature(t *testing.T) {
 func TestCompatibilitySectionFiltersByDeclaredFeature(t *testing.T) {
 	compat := json.RawMessage(`{"request_headers":{"X-Title":"token-ne"}}`)
 	newBody := func() configBody {
+		upstreamID := "u1"
 		return configBody{
 			Features:     map[string]bool{},
 			Upstreams:    []boundUpstream{{upstream: upstream{ID: "u1", Compatibility: compat}}},
 			Capabilities: json.RawMessage(`[{"upstream_id":"u1","upstream_model_id":"m","model_id":"m","enabled":true}]`),
+			ModelRoutes:  []routeRule{{ID: "r1", TargetModelID: "m", UpstreamID: &upstreamID}},
+			UpstreamPolicies: []upstreamPolicy{{
+				UpstreamID: "u1", DefaultAction: "allow",
+			}},
 		}
 	}
 	// A core without the capability must not receive the upstream or its
@@ -54,7 +61,7 @@ func TestCompatibilitySectionFiltersByDeclaredFeature(t *testing.T) {
 	if err := s.compatibilitySection(context.Background(), &fakeTx{db: db}, "i", &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Upstreams) != 0 || string(body.Capabilities) != "[]" || body.Features[store.FeatureUpstreamRequestHeaders] {
+	if len(body.Upstreams) != 0 || string(body.Capabilities) != "[]" || len(body.ModelRoutes) != 0 || len(body.UpstreamPolicies) != 0 || body.Features[store.FeatureUpstreamRequestHeaders] {
 		t.Fatalf("unsupported upstream survived: %+v", body)
 	}
 
@@ -66,7 +73,42 @@ func TestCompatibilitySectionFiltersByDeclaredFeature(t *testing.T) {
 	if err := s.compatibilitySection(context.Background(), &fakeTx{db: db}, "i", &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Upstreams) != 1 || !body.Features[store.FeatureUpstreamRequestHeaders] {
+	if len(body.Upstreams) != 1 || len(body.ModelRoutes) != 1 || len(body.UpstreamPolicies) != 1 || !body.Features[store.FeatureUpstreamRequestHeaders] {
 		t.Fatalf("declared upstream removed: %+v", body)
+	}
+}
+
+func TestDecryptUpstreamsOmitsEmptyCompatibility(t *testing.T) {
+	master := make([]byte, 32)
+	ciphertext, nonce, err := auth.Encrypt(master, "sk-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Snapshots{Master: master}
+	upstreams, _, err := s.decryptUpstreams([]encryptedUpstream{{
+		ID: "u1", Name: "u", BaseURL: "https://example.com", AuthStyle: "bearer", Enabled: true,
+		Cipher: base64.StdEncoding.EncodeToString(ciphertext), Nonce: base64.StdEncoding.EncodeToString(nonce),
+		Compatibility: json.RawMessage(`{}`),
+	}}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(upstreams) != 1 || len(upstreams[0].Compatibility) != 0 {
+		t.Fatalf("empty compatibility survived: %+v", upstreams)
+	}
+}
+
+func TestRenderSchemaOneStripsCompatibility(t *testing.T) {
+	body := configBody{
+		Features:     map[string]bool{store.FeatureUpstreamRequestHeaders: true},
+		Models:       json.RawMessage(`[]`),
+		Capabilities: json.RawMessage(`[]`),
+		Upstreams:    []boundUpstream{{upstream: upstream{ID: "u1", Compatibility: json.RawMessage(`{}`)}}},
+	}
+	if err := renderSchemaOne(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Upstreams[0].Compatibility) != 0 || body.Features[store.FeatureUpstreamRequestHeaders] {
+		t.Fatalf("schema-one body retained compatibility: %+v", body)
 	}
 }

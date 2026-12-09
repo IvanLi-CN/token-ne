@@ -4,7 +4,7 @@
 
 ## Related ADRs
 
-- [ADR 0046：上游厂商预设是控制面数据，不是 per-provider 代码](../../adr/0046-upstream-provider-presets-are-data.md)
+- [ADR 0048：上游厂商预设是控制面数据，不是 per-provider 代码](../../adr/0048-upstream-provider-presets-are-data.md)
 
 ## Context and Scope
 
@@ -18,7 +18,7 @@
 - **Upstream provider preset**（上游厂商预设）：控制面维护的一组具名、可版本化的上游连接与兼容性模板，包含 Base URL、认证、线协议、端点路径、请求头、请求体默认值、重写操作和会话头。预设只在上游编辑器中应用；保存后上游持有的是具体字段，不是对预设的实时引用。_Avoid_: Provider, channel, adapter。
 - **Preset catalog**（预设目录）：控制面拥有的预设集合及其单调版本；`GET /api/upstream-providers` 返回 `version` 与 `data`。_Avoid_: Provider list, static config。
 - **Preset application**（预设应用）：把选中预设写入上游编辑器中空值或未编辑字段的动作；不覆盖用户已编辑字段，不写 API Key、名称和档位。_Avoid_: Sync, import。
-- **Edited state**（已编辑状态）：每个预设字段的 UI 会话内状态，表示用户对该字段发生过值变更；聚焦、失焦本身不设置；预设填充和“替换为预设”清除。_Avoid_: Touched, dirty flag。
+- **Edited state**（已编辑状态）：每个编辑器预设字段（`base_url`、`auth_style`、`wire_protocol`、`compatibility`）的 UI 会话内状态；`compatibility` 作为一个 JSON 字段整体维护。表示用户对该字段发生过值变更；聚焦、失焦本身不设置；预设填充和“替换为预设”清除。_Avoid_: Touched, dirty flag。
 - **Base URL auto-fill**（地址自动填充）：厂商切换时，若 **Upstream base URL** 为空（trim 后）或未编辑，则写入预设 Base URL；只在厂商切换时发生，不在输入过程中发生。_Avoid_: Default URL, overwrite。
 - **Base URL replace action**（地址替换动作）：当选中预设且当前 Base URL 规范化后与预设不同，Base URL 字段旁显示的小型文本按钮；点击后用预设值替换并清除 Edited state。_Avoid_: Reset form, force apply。
 - **Compatibility override**（兼容覆盖）：预设写入上游并由 core 在出站请求上执行的一组通用字段，包括请求头、请求体默认值、重写操作、变换选项、端点路径和会话头；不包含 per-provider 代码。_Avoid_: Transformer, middleware。
@@ -32,8 +32,8 @@
 
 - 控制面 MUST 拥有唯一、版本化的 **Preset catalog**；目录是预设字段的权威来源，Web 不得内置第二份可编辑预设。
 - `GET /api/upstream-providers` MUST 返回 `version`（单调递增整数）与 `data`（预设数组）；任一预设新增、删除或字段变化 MUST 增加 `version`。
-- 每个预设 MUST 至少包含：稳定 `id`（kebab-case）、`label`、`base_url`、`auth_style`、可选 `wire_protocol`、可选 `endpoint_paths`、可选 `headers`、可选 `body_defaults`、可选 `rewrite_ops`、可选 `session_header`、可选 `docs_url`、可选 `test_model`、`required_capabilities`。`test_model` 只用于编辑器测试连接的默认模型，不参与路由。
-- 预设 MUST NOT 包含 API Key、Cookie、Authorization 或其他秘密值；`headers` 只允许非敏感、网关生成的值。
+- 每个预设 MUST 至少包含：稳定 `id`（kebab-case）、`label`、`base_url`、`auth_style`、可选 `wire_protocol`、可选 `compatibility`（`endpoint_paths`、`request_headers`、`body_defaults`、`rewrite_ops`、`transform_options`、`session_header`）、可选 `docs_url`、可选 `test_model`、可选 `required_capabilities`。`test_model` 只用于编辑器测试连接的默认模型，不参与路由。
+- 预设 MUST NOT 包含 API Key、Cookie、Authorization 或其他秘密值；`compatibility.request_headers` 只允许非敏感、网关生成的值。
 - 预设 `id` MUST 稳定；删除预设 MUST NOT 使已有上游失效，已有上游保留 `provider_preset` 与具体字段。
 - Inputs: 控制面预设表；Outputs: 带版本的目录响应。
 - Acceptance: 修改任一预设后 `version` 增加；Web 不重新构建即可看到新目录。
@@ -52,7 +52,7 @@
 
 ### REQ-UPP-003 — Edited state
 
-- 每个预设字段 MUST 独立维护 **Edited state**；只有用户发起的值变更（输入、粘贴、删除、清空）才把它置为真。
+- 每个编辑器预设字段（`base_url`、`auth_style`、`wire_protocol`、`compatibility`）MUST 独立维护 **Edited state**；`compatibility` 作为一个 JSON 字段整体维护。只有用户发起的值变更（输入、粘贴、删除、清空）才把它置为真。
 - 聚焦、失焦、Tab 切换 MUST NOT 改变 Edited state。
 - 预设自动填充和“替换为预设” MUST 把对应字段的 Edited state 置为假。
 - 编辑器打开时，非空初始值（已有上游保存值、草稿预填值）MUST 视为已编辑并受保护；空初始值 MUST 视为未编辑。
@@ -66,7 +66,7 @@
 - 若 Base URL 已编辑且非空，厂商切换 MUST 保留当前值。
 - 自动填充 MUST 只发生在厂商切换或显式替换动作；MUST NOT 在用户输入过程中实时覆盖。
 - 自动填充后 MUST 把 Base URL 的 Edited state 置为假，使下一次厂商切换可以再次覆盖。
-- 其他预设字段（`auth_style`、`wire_protocol`、`endpoint_paths`、`headers`、`body_defaults`、`rewrite_ops`、`session_header`）MUST 使用同一规则；`api_key`、名称、档位除外。
+- 其他编辑器预设字段（`auth_style`、`wire_protocol`、`compatibility`）MUST 使用同一规则；`compatibility` 整体视为一个字段；`api_key`、名称、档位除外。
 - Inputs: 厂商切换、当前 Base URL、Edited state、预设值；Outputs: 填充后的 Base URL 与状态。
 - Acceptance: 空字段切换厂商即填充；手动编辑后切换厂商保留；再次切换时若未编辑则覆盖。
 
@@ -84,7 +84,7 @@
 
 - 编辑已有上游时，保存的非空字段 MUST 视为已编辑并受保护；选择厂商 MUST NOT 覆盖它们。
 - 从 HUB Companion 或其他入口带入的非空草稿值 MUST 同样受保护；空草稿值按未编辑处理。
-- 显式覆盖已有 Base URL 的唯一 UI 路径 MUST 是清空字段后重新选择厂商，或点击“替换为预设”；其他预设字段通过清空后重新选择或显式重置动作覆盖。
+- 显式覆盖已有 Base URL 的唯一 UI 路径 MUST 是清空字段后重新选择厂商，或点击“替换为预设”；其他编辑器预设字段通过清空后重新选择或显式重置动作覆盖。
 - 已有上游保存的 `provider_preset` 已知时 MUST 回显对应预设；未知或 `null` 时 MUST 显示“自定义/未知预设”，保留全部具体字段，并允许在不改变 `provider_preset` 的情况下保存。
 - Inputs: 已有上游/草稿、预设目录；Outputs: 受保护的表单与正确的预设回显。
 - Acceptance: 打开已有上游选择新厂商，Base URL 不变且出现替换按钮；保存后 `provider_preset` 更新但地址保持原值，除非用户点击替换。
@@ -132,9 +132,9 @@
 
 ### REQ-UPP-011 — 会话头派生
 
-- 预设 MAY 声明 `session_header`：`name`、`source`（`affinity` 或 `uuid`）、`hash`（布尔）。
+- 预设 MAY 声明 `session_header`：`name`、`source`（`affinity` 或 `uuid`）、`hash`（布尔，必填）。缺失或显式 `null` MUST 返回 `422 validation_failed`。
 - `source=affinity` 时，core MUST 复用现有会话亲和键的归一化值（`prompt_cache_key`，最后回退 `x-session-id`）；键缺失时 MUST 回退到请求级 UUID。
-- `hash=true` 时，core MUST 计算 `sha256("token-ne/opencode-session/v1" + downstream_key_id + affinity_key)` 并取前 32 个十六进制字符；MUST NOT 把原始亲和键发送给上游。
+- `hash=true` 且存在亲和键时，core MUST 计算 `sha256("token-ne/opencode-session/v1" + downstream_key_id + affinity_key)` 并取前 32 个十六进制字符；MUST NOT 把原始亲和键发送给上游。`source=uuid` 或亲和键缺失时发送请求级 UUID 原文，不应用哈希。
 - `source=uuid` 或亲和键缺失时，core MUST 为本次下游请求生成一个 UUID，并在该请求的所有上游尝试中复用；不同请求之间不保证相同。
 - 会话头 MUST 在 `request_headers` 之后、认证头之前写入；`request_headers` 与 `session_header.name` 冲突时 API MUST 拒绝保存。
 - 下游客户端 MUST NOT 被要求发送任何 session header；token-ne 的既有 `x-session-id` 回退只作为可用的亲和来源，不是上游会话头的下游前提。
@@ -144,8 +144,8 @@
 ### REQ-UPP-012 — 校验与安全
 
 - 预设目录读取 MUST 使用管理员会话或现有管理权限；不得新增公开匿名端点。
-- `request_headers`、`body_defaults`、`rewrite_ops` 与 `endpoint_paths` MUST 在控制面保存时完整校验，错误 MUST 返回 `422 validation_failed` 并在 `details[].path` 指出字段。
-- header 名 MUST 符合 HTTP token 规则；值 MUST 拒绝 CR/LF；认证、Cookie、Host、Content-Length、hop-by-hop 与 token-ne 控制头 MUST 拒绝。
+- `request_headers`、`body_defaults`、`rewrite_ops`、`endpoint_paths` 与 `session_header` MUST 在控制面保存时完整校验，错误 MUST 返回 `422 validation_failed` 并在 `details[].path` 指出字段。非可空字段的显式 `null` MUST 被拒绝。
+- header 名 MUST 符合 HTTP token 规则；值 MUST 拒绝 CR/LF、DEL 与控制字符；认证、Cookie、Host、Content-Length、hop-by-hop、`Origin`、`Referer` 与 token-ne 控制头 MUST 拒绝。
 - `body_defaults` MUST 是 JSON object；`rewrite_ops` MUST 是数组且有数量上限；`endpoint_paths` MUST 只包含已知端点种类。
 - 预设与兼容覆盖 MUST NOT 包含 API Key、Cookie、Authorization 或其他秘密值；审计与日志 MUST NOT 记录 header 值或 body 默认值。
 - 路径覆盖与 Base URL 校验 MUST 保持现有 SSRF 约束：HTTPS、无 userinfo、非 loopback/link-local/私网/云元数据，除非显式开发开关。
@@ -162,11 +162,11 @@
 
 ### REQ-UPP-014 — 审计与可观测性
 
-- 上游创建/更新审计 MUST 记录 `provider_preset`、目录版本和发生变化的 `compatibility` 键集合；MUST NOT 记录 header 值、body 默认值或重写操作的值。
+- 上游创建/更新审计 MUST 记录 `provider_preset`、`provider_catalog_version` 和发生变化的 `compatibility` 键集合；MUST NOT 记录 header 值、body 默认值或重写操作的值。
 - 预设应用与替换动作 MUST 只在管理面发生；不得改变用量事件 schema、计费归属或请求详情字段。
 - core MUST 在请求日志中保留现有上游 ID 与请求 ID；不得把派生会话头原文写入日志。
 - Inputs: 审计事件、上游变更；Outputs: 可追溯的变更记录。
-- Acceptance: 审计详情能看到 `provider_preset=openrouter` 与 `compatibility` 变更键，但看不到 `X-Title` 值或 `thinking` 内容。
+- Acceptance: 审计详情能看到 `provider_preset=openrouter`、`provider_catalog_version=1` 与 `compatibility` 变更键，但看不到 `X-Title` 值或 `thinking` 内容。
 
 ### REQ-UPP-015 — 初始目录与验收
 
@@ -178,9 +178,9 @@
 | `openrouter` | OpenRouter | `https://openrouter.ai/api` | `X-Title: token-ne`；可选 `HTTP-Referer` | — | 归因头由网关注入 |
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | `thinking` 条件写入 | `json_schema` → `json_object`；`reasoning_effort` 按需删除 | — |
 | `kimi` | Kimi / Moonshot | `https://api.moonshot.cn` | — | — | — |
-| `qwen` | 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode` | `enable_thinking`、`thinking_budget` 条件写入 | — | `wire_protocol=openai_chat_completions` |
+| `qwen` | 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode` | `enable_thinking` 条件写入 | — | `wire_protocol=openai_chat_completions` |
 | `minimax` | MiniMax | `https://api.minimaxi.com` | — | 图像 `response_format` b64_json → base64 | 图像端点可选 |
-| `groq` | Groq | `https://api.groq.com/openai` | `reasoning_format`、`reasoning_effort` | — | `wire_protocol=openai_chat_completions` |
+| `groq` | Groq | `https://api.groq.com/openai` | `reasoning_format` 条件写入 | — | `wire_protocol=openai_chat_completions` |
 | `xai` | xAI | `https://api.x.ai` | — | — | — |
 | `fireworks` | Fireworks | `https://api.fireworks.ai/inference` | — | — | `wire_protocol=openai_chat_completions` |
 | `opencode-zen` | OpenCode Zen | `https://opencode.ai/inference` | — | — | 按量付费 |

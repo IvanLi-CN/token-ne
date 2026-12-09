@@ -81,4 +81,4 @@
 - [ADR 0037：请求详情保留上游结构化错误字段](./adr/0037-upstream-error-detail-persistence.md)
 - [ADR 0039：归档、回收站与不可变价格历史](./adr/0039-archive-recycle-bin-and-immutable-price-history.md)
 - [ADR 0042：生图端点在未计费失败上的重试](./adr/0042-image-endpoint-uncharged-failure-retry.md)
-- [ADR 0046：上游厂商预设是控制面数据，不是 per-provider 代码](./adr/0046-upstream-provider-presets-are-data.md)
+- [ADR 0048：上游厂商预设是控制面数据，不是 per-provider 代码](./adr/0048-upstream-provider-presets-are-data.md)

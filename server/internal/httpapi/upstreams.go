@@ -195,6 +195,21 @@ func needsUpstreamPort(create bool, u store.Upstream, old store.Upstream) bool {
 	return u.EgressProxyID != nil && (old.EgressProxyID == nil || *old.EgressProxyID != *u.EgressProxyID)
 }
 
+func upstreamAuditPayload(u store.Upstream) json.RawMessage {
+	payload, _ := json.Marshal(u)
+	if u.ProviderPreset == nil {
+		return payload
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(payload, &object) != nil {
+		return payload
+	}
+	version, _ := json.Marshal(upstreamproviders.CatalogVersion)
+	object["provider_catalog_version"] = version
+	encoded, _ := json.Marshal(object)
+	return encoded
+}
+
 func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	create := r.Method == "POST"
 	var body struct {
@@ -307,8 +322,8 @@ func (a *API) saveUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	audi := auditFor(r, action, "upstream", u.ID)
 	auditUpstream := u
-	auditUpstream.Compatibility = store.CompatibilityAudit(u.Compatibility)
-	audi.Payload, _ = json.Marshal(auditUpstream)
+	auditUpstream.Compatibility = store.CompatibilityAuditChange(oldUpstream.Compatibility, u.Compatibility)
+	audi.Payload = upstreamAuditPayload(auditUpstream)
 	audi.Payload = mergeSystemAudit(r, audi.Payload)
 	needsPort := needsUpstreamPort(create, u, oldUpstream)
 	if !create {

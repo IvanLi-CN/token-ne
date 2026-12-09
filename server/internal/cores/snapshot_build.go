@@ -323,7 +323,7 @@ func (s *Snapshots) decryptUpstreams(encrypted []encryptedUpstream, schema int) 
 			tierGated = true
 		}
 		upstreams = append(upstreams, boundUpstream{
-			upstream:                    upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: store.TierRoutable(tier), Tier: publishedTier, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle, ImageMaxAttempts: v.Attempts, WireProtocol: v.Protocol, Compatibility: v.Compatibility},
+			upstream:                    upstream{ID: v.ID, Name: v.Name, BaseURL: normalizeSnapshotUpstreamBaseURL(v.BaseURL), AuthStyle: v.AuthStyle, Key: key, Enabled: store.TierRoutable(tier), Tier: publishedTier, Connect: v.Connect, FirstByte: v.FirstByte, Idle: v.Idle, ImageMaxAttempts: v.Attempts, WireProtocol: v.Protocol, Compatibility: store.NormalizeCompatibility(v.Compatibility)},
 			EgressProxyID:               v.Proxy,
 			RequestCompressionAlgorithm: v.Algorithm,
 		})

@@ -7702,7 +7702,7 @@ components:
             request_id_fallback: { type: boolean }
         session_header:
           type: object
-          required: [name, source]
+          required: [name, source, hash]
           additionalProperties: false
           properties:
             name: { type: string }

@@ -509,38 +509,33 @@ fn merge_consecutive_tool_calls(value: &mut Value) {
     let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) else {
         return;
     };
-    let mut index = 1;
-    while index < messages.len() {
-        let merged = {
-            let (left, right) = messages.split_at_mut(index);
-            let previous = left.last_mut().and_then(Value::as_object_mut);
-            let current = right.first_mut().and_then(Value::as_object_mut);
-            match (previous, current) {
-                (Some(previous), Some(current))
-                    if assistant_tool_calls(previous)
-                        && assistant_tool_calls(current)
-                        && empty_content(current) =>
-                {
-                    let calls = current
-                        .get_mut("tool_calls")
-                        .and_then(Value::as_array_mut)
-                        .expect("assistant_tool_calls checked the array");
-                    previous
-                        .get_mut("tool_calls")
-                        .and_then(Value::as_array_mut)
-                        .expect("assistant_tool_calls checked the array")
-                        .append(calls);
-                    true
-                }
-                _ => false,
-            }
-        };
-        if merged {
-            messages.remove(index);
-        } else {
-            index += 1;
+    let mut retained = Vec::with_capacity(messages.len());
+    for mut message in std::mem::take(messages) {
+        let can_merge = retained
+            .last()
+            .and_then(Value::as_object)
+            .is_some_and(assistant_tool_calls)
+            && message
+                .as_object()
+                .is_some_and(|current| assistant_tool_calls(current) && empty_content(current));
+        if !can_merge {
+            retained.push(message);
+            continue;
         }
+        let calls = message
+            .as_object_mut()
+            .and_then(|current| current.get_mut("tool_calls"))
+            .and_then(Value::as_array_mut)
+            .expect("assistant_tool_calls checked the array");
+        retained
+            .last_mut()
+            .and_then(Value::as_object_mut)
+            .and_then(|previous| previous.get_mut("tool_calls"))
+            .and_then(Value::as_array_mut)
+            .expect("assistant_tool_calls checked the array")
+            .append(calls);
     }
+    *messages = retained;
 }
 
 fn normalize_user_id(value: &mut Value) {
@@ -690,9 +685,9 @@ pub(crate) fn validate_compatibility(compatibility: &Compatibility) -> Result<()
             return Err(format!("request_headers.{name}"));
         }
         if value.len() > MAX_HEADER_VALUE_BYTES
-            || value
-                .chars()
-                .any(|c| c == '\r' || c == '\n' || ((c as u32) < 0x20 && c != '\t'))
+            || value.chars().any(|c| {
+                c == '\r' || c == '\n' || c == '\u{7f}' || ((c as u32) < 0x20 && c != '\t')
+            })
         {
             return Err(format!("request_headers.{name}"));
         }
@@ -1207,6 +1202,10 @@ mod tests {
                     source: SessionHeaderSource::Affinity,
                     hash: false,
                 }),
+                ..Default::default()
+            },
+            Compatibility {
+                request_headers: BTreeMap::from([("X-Title".into(), "bad\u{7f}value".into())]),
                 ..Default::default()
             },
             Compatibility {

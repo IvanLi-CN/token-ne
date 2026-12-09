@@ -147,6 +147,9 @@ func ValidateCompatibility(raw json.RawMessage) *FieldError {
 		}
 		return &FieldError{Path: "compatibility", Reason: "must be a JSON object with known fields", Kind: ErrReference}
 	}
+	if e := validateNonNullCompatibilityFields(raw); e != nil {
+		return e
+	}
 	if len(c.EndpointPaths) > 0 {
 		for kind, path := range c.EndpointPaths {
 			if !endpointPathKinds[kind] {
@@ -166,7 +169,7 @@ func ValidateCompatibility(raw json.RawMessage) *FieldError {
 		if !headerNamePattern.MatchString(name) || forbiddenHeaders[lower] || strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "x-token-ne-") {
 			return &FieldError{Path: "compatibility.request_headers." + name, Reason: "header is not allowed", Kind: ErrReference}
 		}
-		if len(value) > 1024 || strings.ContainsAny(value, "\r\n") || strings.ContainsFunc(value, func(r rune) bool { return r < 0x20 && r != '\t' }) {
+		if len(value) > 1024 || strings.ContainsAny(value, "\r\n") || strings.ContainsFunc(value, func(r rune) bool { return (r < 0x20 && r != '\t') || r == 0x7f }) {
 			return &FieldError{Path: "compatibility.request_headers." + name, Reason: "header value is invalid", Kind: ErrReference}
 		}
 		totalHeaderBytes += len(name) + len(value)
@@ -226,6 +229,130 @@ func ValidateCompatibility(raw json.RawMessage) *FieldError {
 		}
 	}
 	return nil
+}
+
+// validateNonNullCompatibilityFields rejects explicit JSON nulls where the core
+// expects a non-null scalar or map value. Go's decoder silently turns null into
+// the zero value; the Rust snapshot type is stricter and would reject the whole
+// config if such a row were published.
+func validateNonNullCompatibilityFields(raw json.RawMessage) *FieldError {
+	trimmed := trimCompat(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &object) != nil {
+		return nil
+	}
+	if e := validateNoNullMap(object["endpoint_paths"], "compatibility.endpoint_paths"); e != nil {
+		return e
+	}
+	if e := validateNoNullMap(object["request_headers"], "compatibility.request_headers"); e != nil {
+		return e
+	}
+	if e := validateNoNullRewriteOps(object["rewrite_ops"]); e != nil {
+		return e
+	}
+	if e := validateNoNullTransformOptions(object["transform_options"]); e != nil {
+		return e
+	}
+	return validateSessionHeader(object["session_header"])
+}
+
+func validateNoNullMap(raw json.RawMessage, path string) *FieldError {
+	if len(raw) == 0 || isNullJSON(raw) {
+		return nil
+	}
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil
+	}
+	for name, entry := range entries {
+		if isNullJSON(entry) {
+			return &FieldError{Path: path + "." + name, Reason: "must not be null", Kind: ErrReference}
+		}
+	}
+	return nil
+}
+
+func validateNoNullRewriteOps(raw json.RawMessage) *FieldError {
+	if len(raw) == 0 || isNullJSON(raw) {
+		return nil
+	}
+	var operations []map[string]json.RawMessage
+	if json.Unmarshal(raw, &operations) != nil {
+		return nil
+	}
+	for index, operation := range operations {
+		path := "compatibility.rewrite_ops[" + itoa(index) + "]"
+		for _, field := range []string{"op", "path", "from", "to"} {
+			if entry, present := operation[field]; present && isNullJSON(entry) {
+				return &FieldError{Path: path + "." + field, Reason: "must not be null", Kind: ErrReference}
+			}
+		}
+		when, present := operation["when"]
+		if !present || isNullJSON(when) {
+			continue
+		}
+		var condition map[string]json.RawMessage
+		if json.Unmarshal(when, &condition) != nil {
+			continue
+		}
+		for _, field := range []string{"path", "exists"} {
+			if entry, present := condition[field]; present && isNullJSON(entry) {
+				return &FieldError{Path: path + ".when." + field, Reason: "must not be null", Kind: ErrReference}
+			}
+		}
+	}
+	return nil
+}
+
+func validateNoNullTransformOptions(raw json.RawMessage) *FieldError {
+	if len(raw) == 0 || isNullJSON(raw) {
+		return nil
+	}
+	var options map[string]json.RawMessage
+	if json.Unmarshal(raw, &options) != nil {
+		return nil
+	}
+	for _, field := range []string{
+		"max_tokens_field",
+		"response_format_downgrade",
+		"tool_choice_auto",
+		"developer_to_system",
+		"force_array_stop",
+		"merge_consecutive_tool_calls",
+		"user_id_normalize",
+		"request_id_fallback",
+	} {
+		if entry, present := options[field]; present && isNullJSON(entry) {
+			return &FieldError{Path: "compatibility.transform_options." + field, Reason: "must not be null", Kind: ErrReference}
+		}
+	}
+	return validateNoNullMap(options["reasoning_effort_map"], "compatibility.transform_options.reasoning_effort_map")
+}
+
+func validateSessionHeader(raw json.RawMessage) *FieldError {
+	if len(raw) == 0 || isNullJSON(raw) {
+		return nil
+	}
+	var header map[string]json.RawMessage
+	if json.Unmarshal(raw, &header) != nil {
+		return nil
+	}
+	for _, field := range []string{"name", "source", "hash"} {
+		if entry, present := header[field]; present && isNullJSON(entry) {
+			return &FieldError{Path: "compatibility.session_header." + field, Reason: "must not be null", Kind: ErrReference}
+		}
+	}
+	if _, present := header["hash"]; !present {
+		return &FieldError{Path: "compatibility.session_header.hash", Reason: "is required", Kind: ErrReference}
+	}
+	return nil
+}
+
+func isNullJSON(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
 func validEndpointPath(path string) bool {
@@ -310,11 +437,43 @@ func CompatibilityFeatures(raw json.RawMessage) []string {
 // CompatibilityAudit keeps the audit payload useful without persisting header
 // values, body defaults or rewrite values.
 func CompatibilityAudit(raw json.RawMessage) json.RawMessage {
+	encoded, _ := json.Marshal(map[string]any{"keys": compatibilityKeys(raw)})
+	return encoded
+}
+
+// CompatibilityAuditChange records the resulting compatibility keys and the
+// keys that appeared or disappeared. Values are deliberately omitted.
+func CompatibilityAuditChange(before, after json.RawMessage) json.RawMessage {
+	beforeKeys := compatibilityKeys(before)
+	afterKeys := compatibilityKeys(after)
+	beforeSet := make(map[string]bool, len(beforeKeys))
+	for _, key := range beforeKeys {
+		beforeSet[key] = true
+	}
+	afterSet := make(map[string]bool, len(afterKeys))
+	for _, key := range afterKeys {
+		afterSet[key] = true
+	}
+	changed := []string{}
+	for _, key := range compatibilityKeyOrder {
+		if beforeSet[key] != afterSet[key] {
+			changed = append(changed, key)
+		}
+	}
+	encoded, _ := json.Marshal(map[string]any{"keys": afterKeys, "changed": changed})
+	return encoded
+}
+
+var compatibilityKeyOrder = []string{
+	"endpoint_paths", "request_headers", "body_defaults", "rewrite_ops", "transform_options", "session_header",
+}
+
+func compatibilityKeys(raw json.RawMessage) []string {
 	c, err := DecodeCompatibility(raw)
 	if err != nil {
-		return json.RawMessage(`{"keys":[]}`)
+		return []string{}
 	}
-	keys := make([]string, 0, 6)
+	keys := make([]string, 0, len(compatibilityKeyOrder))
 	if len(c.EndpointPaths) > 0 {
 		keys = append(keys, "endpoint_paths")
 	}
@@ -333,6 +492,5 @@ func CompatibilityAudit(raw json.RawMessage) json.RawMessage {
 	if c.SessionHeader != nil {
 		keys = append(keys, "session_header")
 	}
-	encoded, _ := json.Marshal(map[string]any{"keys": keys})
-	return encoded
+	return keys
 }

@@ -145,7 +145,7 @@ _Avoid_: Provider list, static config
 _Avoid_: Sync, import
 
 **Edited state** (已编辑状态):
-每个预设字段在编辑器会话内的状态，表示用户对该字段发生过值变更或初始值非空；聚焦、失焦本身不设置，预设填充和地址替换会清除。
+每个编辑器预设字段在编辑器会话内的状态（`compatibility` 整体视为一个字段），表示用户对该字段发生过值变更或初始值非空；聚焦、失焦本身不设置，预设填充和地址替换会清除。
 _Avoid_: Touched, dirty flag
 
 **Base URL auto-fill** (地址自动填充):
@@ -157,7 +157,7 @@ _Avoid_: Default URL, overwrite
 _Avoid_: Reset form, force apply
 
 **Compatibility override** (兼容覆盖):
-预设写入上游、由 core 在出站请求上执行的通用字段集合，包括端点路径、请求头、请求体默认值、重写操作和会话头；不是 per-provider 代码。
+预设写入上游、由 core 在出站请求上执行的通用字段集合，包括端点路径、请求头、请求体默认值、重写操作、变换选项和会话头；不是 per-provider 代码。
 _Avoid_: Transformer, middleware
 
 **Endpoint path override** (端点路径覆盖):

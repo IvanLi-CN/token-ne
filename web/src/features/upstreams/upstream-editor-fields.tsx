@@ -65,8 +65,10 @@ export function UpstreamProviderSection({
 }) {
   const presets = providers.data?.data ?? [];
   // 目录还在加载时先不判定“未知”，避免已保存的已知预设短暂显示成未知。
+  const catalogUnavailable = providers.isError;
   const unknown =
-    !providers.isPending && value !== "" && !presets.some((candidate) => candidate.id === value);
+    providers.isSuccess && value !== "" && !presets.some((candidate) => candidate.id === value);
+  const retainedUnavailable = catalogUnavailable && value !== "";
   const summary = preset ? presetFieldSummary(preset) : [];
   return (
     <section className="grid gap-3" aria-label="厂商预设">
@@ -94,6 +96,7 @@ export function UpstreamProviderSection({
           options={[
             ...presets.map((candidate) => ({ value: candidate.id, label: candidate.label })),
             ...(unknown ? [{ value, label: `未知预设（${value}）` }] : []),
+            ...(retainedUnavailable ? [{ value, label: `目录不可用（${value}）` }] : []),
             { value: "", label: "自定义" },
           ]}
           onValueChange={onChange}
@@ -141,30 +144,32 @@ export function UpstreamCompatibilitySection({
   error?: string;
 }) {
   return (
-    <details className="rounded-xl border border-[var(--border)] px-4 py-3">
-      <summary className="cursor-pointer text-sm font-medium">高级：兼容覆盖（JSON）</summary>
-      <p className="muted mt-1 text-sm">
-        端点路径、请求头、请求体默认值、重写操作和会话头；留空表示不覆盖。预设会填入同一字段，已编辑的内容不会被覆盖。
-      </p>
-      <div className="mt-3">
-        <Field label="兼容覆盖（JSON）" hint="只接受 JSON 对象；保存前会先校验。">
-          <textarea
-            className="input min-h-40 rounded-xl font-mono text-xs"
-            name="compatibility"
-            rows={8}
-            value={value}
-            aria-invalid={Boolean(error)}
-            placeholder={'{"request_headers":{"X-Title":"token-ne"}}'}
-            onChange={(event) => onChange(event.target.value)}
-          />
-        </Field>
-        {error && (
-          <p role="alert" className="field-error mt-2">
-            {error}
-          </p>
-        )}
-      </div>
-    </details>
+    <>
+      <details className="rounded-xl border border-[var(--border)] px-4 py-3">
+        <summary className="cursor-pointer text-sm font-medium">高级：兼容覆盖（JSON）</summary>
+        <p className="muted mt-1 text-sm">
+          端点路径、请求头、请求体默认值、重写操作和会话头；留空表示不覆盖。预设会填入同一字段，已编辑的内容不会被覆盖。
+        </p>
+        <div className="mt-3">
+          <Field label="兼容覆盖（JSON）" hint="只接受 JSON 对象；保存前会先校验。">
+            <textarea
+              className="input min-h-40 rounded-xl font-mono text-xs"
+              name="compatibility"
+              rows={8}
+              value={value}
+              aria-invalid={Boolean(error)}
+              placeholder={'{"request_headers":{"X-Title":"token-ne"}}'}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          </Field>
+        </div>
+      </details>
+      {error && (
+        <p role="alert" className="field-error mt-2">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 

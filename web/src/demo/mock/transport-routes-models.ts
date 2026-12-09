@@ -24,7 +24,7 @@ export const modelRoutes: Route[] = [
   {
     method: "GET",
     pattern: /^\/upstream-providers$/,
-    handler: () => json({ version: 20261209, data: demoProviderCatalog }),
+    handler: () => json({ version: 1, data: demoProviderCatalog }),
   },
   {
     method: "GET",
