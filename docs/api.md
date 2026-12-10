@@ -95,8 +95,8 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 ## 上游模型目录与策略 API
 
 - `POST /api/upstreams/{upstream_id}/models/sync` 同步单个上游。`POST /api/upstreams/models/sync` 批量同步非 `disabled` 档位的上游，为每个上游返回 `started` 或 `skipped`；已有运行中同步的上游以 `skipped`、`reason=catalog_sync_running` 返回且不新建 run，个别上游忙碌不会让整批失败。各 run ID 可通过 `GET /api/upstreams/{upstream_id}/model-sync-runs/{run_id}` 查询。目录 GET 的 `latest_run` 是最近一次尝试，`data` 来自最近一次成功同步及其 stale 项。
-- `POST /api/upstreams/{upstream_id}/models/import` 必须带目录项和目标 `model_id`。`create_model` 要求目标 ID 尚不存在，`bind_existing` 要求目标 Model 已存在。导入返回 `model_id`、是否新建绑定和更新后的 `capabilities_revision`。
-- `UpstreamUpdateInput` 强制要求 `capabilities_revision`：缺失返回 `422`、过期返回 `409`，不存在一期兼容分支。全量替换保留留存绑定的目录绑定，客户端重取后显示差异供管理员合并。
+- `POST /api/upstreams/{upstream_id}/models/import` 必须带目录项和目标 `model_id`。`create_model` 要求目标 ID 尚不存在，`bind_existing` 要求目标 Model 已存在。导入返回 `model_id`、是否新建绑定和更新后的 `capabilities_revision`。若导入会新增一条与同上游既有绑定重复 `upstream_model_id` 的绑定，而仍有未声明 `upstream_multi_binding` 的服务中 core，返回 `409 core_feature_unavailable`。
+- `UpstreamUpdateInput` 强制要求 `capabilities_revision`：缺失返回 `422`、过期返回 `409`，不存在一期兼容分支。全量替换保留留存绑定的目录绑定，客户端重取后显示差异供管理员合并。`models` 出现重复 `upstream_model_id` 时，同样要求所有服务中 core 声明 `upstream_multi_binding`，否则返回 `409 core_feature_unavailable`。
 - `GET/PUT /api/upstreams/{upstream_id}/model-policy` 读取或原子替换 `default_action`、`allow_patterns` 和 `deny_patterns`。保存前校验 Glob、重复规则和影响范围。没有策略行的上游返回 `default_action=allow` 和两个空列表，不是 `404`；该响应同时作为编辑表单的初始值。
 - 目录的 `bound_model_ids` 列出所有关联的系统模型。同一目录项可关联多个系统模型；同一系统模型已绑定到不同目录项时返回 `409`。
 

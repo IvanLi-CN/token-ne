@@ -20,6 +20,9 @@ var (
 	ErrCatalogBindingConflict    = errors.New("catalog item or capability is bound to another model")
 	ErrTargetModelExists         = errors.New("target model already exists")
 	ErrUpstreamNameTaken         = errors.New("upstream name is already in use")
+	// ErrUpstreamMultiBindingUnavailable means the write would create a repeated
+	// upstream model while a serving core does not declare the capability.
+	ErrUpstreamMultiBindingUnavailable = errors.New("upstream multi-binding capability unavailable")
 )
 
 // Catalog sync states mirror the upstream_model_sync_runs check constraint.
@@ -98,10 +101,11 @@ type CatalogSnapshot struct {
 // optional: when supplied it must equal the upstream's current capabilities
 // revision, otherwise the import is rejected without changes.
 type CatalogImport struct {
-	UpstreamModelID  string
-	Mode             string
-	ModelID          string
-	ExpectedRevision *int64
+	UpstreamModelID             string
+	Mode                        string
+	ModelID                     string
+	ExpectedRevision            *int64
+	RejectRepeatedUpstreamModel bool
 }
 
 // CatalogImportResult reports whether a capability row was created and the
@@ -447,6 +451,21 @@ select exists(select 1 from upstream_model_catalog where upstream_id=$1 and upst
 	if !catalogExists {
 		return out, ErrNotFound
 	}
+	checkRepeated := func(finalName string) error {
+		if !in.RejectRepeatedUpstreamModel {
+			return nil
+		}
+		var duplicate bool
+		if e := tx.QueryRow(ctx, `
+select exists(select 1 from upstream_models where upstream_id=$1 and upstream_model_id=$2 and model_id<>$3 and archived_at is null)`,
+			upstreamID, finalName, in.ModelID).Scan(&duplicate); e != nil {
+			return normalize(e)
+		}
+		if duplicate {
+			return ErrUpstreamMultiBindingUnavailable
+		}
+		return nil
+	}
 
 	out.ModelID = in.ModelID
 	switch in.Mode {
@@ -457,6 +476,9 @@ select exists(select 1 from upstream_model_catalog where upstream_id=$1 and upst
 		}
 		if modelExists {
 			return out, ErrTargetModelExists
+		}
+		if e := checkRepeated(in.UpstreamModelID); e != nil {
+			return out, e
 		}
 		if _, err := createModelRow(ctx, tx, Model{ID: in.ModelID, Enabled: false, Kind: "chat"}, Billing{}, "manual", nil, false, nil, time.Now().UTC()); err != nil {
 			return out, err
@@ -499,6 +521,15 @@ select catalog_model_id,upstream_model_id,archived_at is not null from upstream_
 			// must not become live with the synthetic archived: prefix. Reviving
 			// it restores the catalog ID as the provider-facing name.
 			released := archived && strings.HasPrefix(capabilityName, "archived:")
+			if archived {
+				finalName := capabilityName
+				if released {
+					finalName = in.UpstreamModelID
+				}
+				if e := checkRepeated(finalName); e != nil {
+					return out, e
+				}
+			}
 			if _, e = tx.Exec(ctx, `
 update upstream_models
 set catalog_model_id=$3,
@@ -510,6 +541,9 @@ where upstream_id=$1 and model_id=$2`, upstreamID, in.ModelID, in.UpstreamModelI
 				return out, normalize(e)
 			}
 		case errors.Is(e, pgx.ErrNoRows):
+			if e := checkRepeated(in.UpstreamModelID); e != nil {
+				return out, e
+			}
 			if e = insertCatalogCapability(ctx, tx, upstreamID, in.ModelID, in.UpstreamModelID); e != nil {
 				return out, e
 			}
@@ -592,6 +626,9 @@ func (s *Store) saveUpstreamPhaseTwo(ctx context.Context, u Upstream, expected i
 		}
 		if current != expected {
 			return ErrCapabilitiesRevisionStale
+		}
+		if u.RejectRepeatedUpstreamModel && HasRepeatedUpstreamModel(models) {
+			return ErrUpstreamMultiBindingUnavailable
 		}
 		var nameTaken bool
 		if err := tx.QueryRow(ctx, "select exists(select 1 from upstreams where name=$2 and id<>$1)", u.ID, u.Name).Scan(&nameTaken); err != nil {

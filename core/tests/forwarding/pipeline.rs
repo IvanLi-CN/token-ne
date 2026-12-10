@@ -1772,6 +1772,100 @@ async fn all_cooling_candidates_return_429_with_retry_after() {
     assert_eq!(second_count.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn manual_affinity_reports_its_own_cooldown() {
+    let (first, first_count) =
+        retrying_target(vec![], None, r#"{"id":"ok"}"#, "application/json").await;
+    let (second, second_count) =
+        retrying_target(vec![], None, r#"{"id":"ok"}"#, "application/json").await;
+    let control = upstream(
+        Router::new()
+            .route(
+                "/internal/v1/affinity/resolve",
+                post(|| async {
+                    axum::Json(json!({
+                        "epoch": 1,
+                        "fallback": null,
+                        "exact": {
+                            "upstream_id": "0193f0c2-7b1a-7c3e-9f00-000000000004",
+                            "generation": 1,
+                            "source": "manual_seed",
+                            "last_input_tokens": 100_001
+                        },
+                        "recent_upstreams": []
+                    }))
+                }),
+            )
+            .route(
+                "/internal/v1/affinity/observe",
+                post(|| async {
+                    axum::Json(json!({
+                        "applied": false,
+                        "reason": "not_complete_success",
+                        "epoch": 1,
+                        "fallback": null,
+                        "exact": null,
+                        "recent_upstreams": []
+                    }))
+                }),
+            ),
+    )
+    .await;
+    let runtime = Arc::new(AffinityRuntime::new(
+        ControlPlane::new(&control, "token".into()).unwrap(),
+        INSTANCE.into(),
+    ));
+    runtime.start();
+    let state = configured_with(first.clone(), |config| {
+        config["upstreams"][0]["base_url"] = first.as_str().into();
+        config["upstreams"][1]["base_url"] = second.as_str().into();
+        config["upstreams"].as_array_mut().unwrap().truncate(2);
+        config["upstreams"][0]["tier"] = "primary".into();
+        config["upstreams"][1]["tier"] = "standard".into();
+        config["upstream_models"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(3);
+        config["config_schema_version"] = 3.into();
+        config["features"]["conversation_affinity"] = true.into();
+        config["affinity_preferences"] = json!({
+            "last_resort_max_context_tokens": 100_000,
+            "standard_max_context_tokens": 50_000
+        });
+    });
+    state.ratelimit.mark_429(
+        "0193f0c2-7b1a-7c3e-9f00-000000000004",
+        "gpt-5",
+        Some(std::time::Duration::from_secs(10)),
+    );
+    state.ratelimit.mark_429(
+        "0193f0c2-7b1a-7c3e-9f00-000000000005",
+        "gpt-5-2026-xx",
+        Some(std::time::Duration::from_secs(1)),
+    );
+    let router = core_router(ServerState::new(state, "control".into()).with_affinity(runtime));
+    let response = router
+        .oneshot(downstream(json!({
+            "model": "gpt-5",
+            "prompt_cache_key": "manual-cooling",
+            "messages": [{"role": "user", "content": "hi"}]
+        })))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry_after = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(
+        retry_after >= 5,
+        "manual target cooldown must win over a shorter sibling cooldown: {retry_after}"
+    );
+    assert_eq!(first_count.load(Ordering::SeqCst), 0);
+    assert_eq!(second_count.load(Ordering::SeqCst), 0);
+}
+
 async fn counted_target(
     name: &'static str,
     hits: Arc<Mutex<Vec<&'static str>>>,

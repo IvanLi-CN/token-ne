@@ -229,7 +229,7 @@ _Avoid_: 重试次数, max retries, retry count
 _Avoid_: Same-upstream retry, local retry, sticky retry
 
 **Rate-limit cooldown** (限流冷却):
-**Core** 收到上游 `429` 后按 `(upstream, model)` 记录的本地冷却窗口；窗口内该候选不参与选路，成功后清除。它只表达限流信号，不是通用健康熔断。
+**Core** 收到上游 `429` 后按 `(upstream, upstream model)` 记录的本地冷却窗口；窗口内该候选不参与选路，成功后清除。它只表达限流信号，不是通用健康熔断。
 _Avoid_: Circuit breaker, health score, ban
 
 **System model**:

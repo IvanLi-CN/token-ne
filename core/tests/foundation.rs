@@ -71,9 +71,7 @@ fn upstream_bindings_allow_repeated_upstream_models() {
         {"upstream_id": upstream_id, "model_id": "gpt-5", "upstream_model_id": "shared", "enabled": true},
         {"upstream_id": upstream_id, "model_id": "text-embedding-3-small", "upstream_model_id": "shared", "enabled": true}
     ]);
-    f["features"]["upstream_multi_binding"] = json!(true);
     let parsed = parse(&f).unwrap();
-    assert!(parsed.features.upstream_multi_binding);
     assert_eq!(parsed.upstream_models.len(), 2);
 }
 

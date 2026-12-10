@@ -51,18 +51,30 @@ type coreFeatureRepository interface {
 	ServingCoresDeclare(context.Context, string) (bool, error)
 }
 
+var errCoreFeatureRepository = errors.New("core feature repository unavailable")
+
+// coreFeatureAvailable reports whether the serving fleet declares feature. A
+// repository without the surface is a server capability gap, never an
+// admission.
+func (a *API) coreFeatureAvailable(ctx context.Context, feature string) (bool, error) {
+	repo, ok := a.repo.(coreFeatureRepository)
+	if !ok {
+		return false, errCoreFeatureRepository
+	}
+	return repo.ServingCoresDeclare(ctx, feature)
+}
+
 // requireCoreFeature writes the 409 the contract names and reports whether the
 // caller may continue. field is the request field whose value needs the
 // capability, so the details point at the value the administrator must change.
 // A repository without the surface is a server capability gap, never a silent
 // admission.
 func (a *API) requireCoreFeature(w http.ResponseWriter, r *http.Request, feature, field string) bool {
-	repo, ok := a.repo.(coreFeatureRepository)
-	if !ok {
+	declared, err := a.coreFeatureAvailable(r.Context(), feature)
+	if errors.Is(err, errCoreFeatureRepository) {
 		fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
 		return false
 	}
-	declared, err := repo.ServingCoresDeclare(r.Context(), feature)
 	if err != nil {
 		storageError(w, r, err, "")
 		return false
@@ -73,6 +85,13 @@ func (a *API) requireCoreFeature(w http.ResponseWriter, r *http.Request, feature
 		return false
 	}
 	return true
+}
+
+// failMultiBinding is the 409 for a write that would repeat an upstream model
+// while a serving core cannot consume it.
+func failMultiBinding(w http.ResponseWriter, r *http.Request, field string) {
+	fail(w, r, 409, "core_feature_unavailable", "a serving core does not support this feature",
+		detail(field, "every serving core must declare "+store.FeatureUpstreamMultiBinding))
 }
 
 // errUpstreamStorage marks a repository that cannot serve the management
@@ -331,37 +350,31 @@ func (a *API) importUpstreamModel(w http.ResponseWriter, r *http.Request) {
 	audit.Payload, _ = json.Marshal(map[string]string{
 		"upstream_id": r.PathValue("upstream_id"), "upstream_model_id": body.UpstreamModelID, "mode": body.Mode,
 	})
-	// Importing one catalog item for a second system model creates a repeated
-	// upstream model binding, which only a declaring core can consume.
-	upstream, e := a.repo.Upstream(r.Context(), r.PathValue("upstream_id"))
-	if e != nil {
+	// The store resolves the final provider-facing name and checks the live
+	// duplicate set under the upstream row lock. This read only decides whether
+	// that shape is allowed by the serving fleet.
+	rejectRepeated := false
+	if available, e := a.coreFeatureAvailable(r.Context(), store.FeatureUpstreamMultiBinding); errors.Is(e, errCoreFeatureRepository) {
+		fail(w, r, 500, "storage_unavailable", "storage operation unavailable", nil)
+		return
+	} else if e != nil {
 		storageError(w, r, e, "")
 		return
-	}
-	targetExists := false
-	repeated := false
-	for _, capability := range upstream.Models {
-		if capability.ModelID == body.ModelID {
-			targetExists = true
-		}
-		if capability.UpstreamModelID == body.UpstreamModelID && capability.ModelID != body.ModelID {
-			repeated = true
-		}
-	}
-	// An existing target either rebinds (the store reports the conflict) or is
-	// idempotent; only a new row can create the repeated upstream model.
-	if !targetExists && repeated {
-		if !a.requireCoreFeature(w, r, store.FeatureUpstreamMultiBinding, "upstream_model_id") {
-			return
-		}
+	} else {
+		rejectRepeated = !available
 	}
 	result, err := repo.ImportCatalogModel(r.Context(), r.PathValue("upstream_id"), store.CatalogImport{
-		UpstreamModelID:  body.UpstreamModelID,
-		Mode:             body.Mode,
-		ModelID:          body.ModelID,
-		ExpectedRevision: body.CapabilitiesRevision,
+		UpstreamModelID:             body.UpstreamModelID,
+		Mode:                        body.Mode,
+		ModelID:                     body.ModelID,
+		ExpectedRevision:            body.CapabilitiesRevision,
+		RejectRepeatedUpstreamModel: rejectRepeated,
 	}, audit)
 	if err != nil {
+		if errors.Is(err, store.ErrUpstreamMultiBindingUnavailable) {
+			failMultiBinding(w, r, "upstream_model_id")
+			return
+		}
 		catalogError(w, r, err)
 		return
 	}

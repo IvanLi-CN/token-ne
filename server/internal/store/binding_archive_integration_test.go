@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -451,10 +450,11 @@ select count(*) from upstream_models where upstream_id=$1 and model_id=$2 and ar
 		t.Fatalf("archived upstream catalog import = %v, want not found", err)
 	}
 }
-// TestCatalogImportRepairsReleasedBindingNameIntegration proves catalog revive
-// replaces a synthetic archived: name with the catalog ID and keeps a live
-// collision a 409 instead of leaving a bad provider-facing name.
-func TestCatalogImportRepairsReleasedBindingNameIntegration(t *testing.T) {
+
+// TestCatalogImportPreservesArchivedBindingNameIntegration proves catalog revive
+// keeps a preserved tombstone name and accepts a live name collision instead of
+// treating repeated upstream models as a uniqueness conflict.
+func TestCatalogImportPreservesArchivedBindingNameIntegration(t *testing.T) {
 	ctx, s := priceTestStore(t)
 	suffix := uuid.NewString()[:8]
 	upstreamID := addUpstream(t, ctx, s, "cat-released-up-"+suffix)
@@ -483,13 +483,13 @@ func TestCatalogImportRepairsReleasedBindingNameIntegration(t *testing.T) {
 	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelA, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
-	// B takes A's name while A is removed, so A's tombstone is released.
+	// B takes A's name while A is removed; the tombstone keeps its name.
 	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	name, _, archived, _, _, _ := bindingRow(t, ctx, s, upstreamID, modelA)
-	if archived == nil || !strings.HasPrefix(name, "archived:") {
-		t.Fatalf("tombstone was not released: %q archived=%v", name, archived)
+	if archived == nil || name != "a-name" {
+		t.Fatalf("tombstone name changed: %q archived=%v", name, archived)
 	}
 	revived, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: modelA,
@@ -501,29 +501,28 @@ func TestCatalogImportRepairsReleasedBindingNameIntegration(t *testing.T) {
 		t.Fatal("revive must not report a new capability")
 	}
 	name, enabled, archived, _, _, catalog := bindingRow(t, ctx, s, upstreamID, modelA)
-	if archived != nil || name != "item-a" || enabled || catalog == nil || *catalog != "item-a" {
+	if archived != nil || name != "a-name" || enabled || catalog == nil || *catalog != "item-a" {
 		t.Fatalf("revived binding = %q enabled=%v archived=%v catalog=%v", name, enabled, archived, catalog)
 	}
 
-	// Release A again, then let B hold the incoming catalog name. Reviving A
-	// must fail with the existing conflict behavior, not create a bad live name.
+	// Archive A again, then let B hold the incoming catalog name. Reviving A
+	// must accept the repeated name instead of reporting a uniqueness conflict.
 	if err := save([]Capability{{UpstreamModelID: "a-name", ModelID: modelB, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := save([]Capability{{UpstreamModelID: "item-a", ModelID: modelB, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA); archived == nil || !strings.HasPrefix(name, "archived:") {
-		t.Fatalf("tombstone was not released for the collision case: %q archived=%v", name, archived)
+	if name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA); archived == nil || name != "a-name" {
+		t.Fatalf("tombstone name changed for the collision case: %q archived=%v", name, archived)
 	}
 	if _, err := s.ImportCatalogModel(ctx, upstreamID, CatalogImport{
 		UpstreamModelID: "item-a", Mode: CatalogImportBindExisting, ModelID: modelA,
-	}, Audit{Actor: "tester", Action: "catalog.import", TargetID: &upstreamID, Payload: []byte(`{}`)}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("live name collision = %v, want ErrConflict", err)
+	}, Audit{Actor: "tester", Action: "catalog.import", TargetID: &upstreamID, Payload: []byte(`{}`)}); err != nil {
+		t.Fatalf("repeated live name = %v, want success", err)
 	}
 	name, _, archived, _, _, _ = bindingRow(t, ctx, s, upstreamID, modelA)
-	if archived == nil || !strings.HasPrefix(name, "archived:") {
-		t.Fatalf("failed revive changed the tombstone: %q archived=%v", name, archived)
+	if archived != nil || name != "a-name" {
+		t.Fatalf("revived binding changed its name: %q archived=%v", name, archived)
 	}
 }
-

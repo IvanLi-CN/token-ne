@@ -13,6 +13,19 @@ import (
 // the same model is re-added or the upstream is purged.
 const bindingRemovedReason = "removed from upstream editor"
 
+// HasRepeatedUpstreamModel reports whether one replace-set reuses an upstream
+// model ID. The caller decides whether the serving fleet supports that shape.
+func HasRepeatedUpstreamModel(models []Capability) bool {
+	seen := make(map[string]struct{}, len(models))
+	for _, c := range models {
+		if _, ok := seen[c.UpstreamModelID]; ok {
+			return true
+		}
+		seen[c.UpstreamModelID] = struct{}{}
+	}
+	return false
+}
+
 // upsertLiveBinding revives a tombstoned row or inserts a new one. The editor
 // identity is model_id, so a re-added model revives its old row even when the
 // upstream model name changed. A nil catalogModelID leaves the catalog link

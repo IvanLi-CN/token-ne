@@ -910,7 +910,7 @@ async fn inference(State(state): State<ServerState>, req: Request) -> Response {
                     "rate_limited",
                     StatusCode::TOO_MANY_REQUESTS,
                 );
-                return rate_limited(earliest_cooldown(&state, &candidates));
+                return rate_limited(state.core.ratelimit.earliest_for(target, upstream_model));
             }
             Some((resolution, key))
         }

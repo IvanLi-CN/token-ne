@@ -252,6 +252,15 @@ export function BindingEditor({
     onChange(value.filter((_, position) => position !== index));
   }
 
+  function focusBindingRow(index: number) {
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`binding-row-${index}`)
+        ?.querySelector<HTMLInputElement>("input")
+        ?.focus();
+    });
+  }
+
   /** Add every staged/manual ID once as a group with one system-model row. */
   function addUpstreamModels(rawNames: string[]) {
     const existing = new Set(value.map((row) => row.upstream_model_id));
@@ -269,7 +278,10 @@ export function BindingEditor({
         enabled: true,
       });
     }
-    if (additions.length > 0) onChange([...value, ...additions]);
+    if (additions.length > 0) {
+      onChange([...value, ...additions]);
+      focusBindingRow(value.length);
+    }
     setSelected([]);
     setDraft("");
   }
@@ -277,14 +289,16 @@ export function BindingEditor({
   /** Append one system-model row inside an existing upstream-model group. */
   function appendSystemModel(upstreamId: string) {
     const usedModels = new Set(value.map((row) => row.model_id));
-    onChange([
+    const next = [
       ...value,
       {
         upstream_model_id: upstreamId,
         model_id: usedModels.has(upstreamId) ? "" : upstreamId,
         enabled: true,
       },
-    ]);
+    ];
+    onChange(next);
+    focusBindingRow(next.length - 1);
   }
 
   function toggleSelected(name: string) {
@@ -421,13 +435,19 @@ export function BindingEditor({
           <ul aria-label="已绑定的上游模型" className="flex flex-col gap-3">
             {groups.map((group) => {
               const groupKey = group.upstreamModelID || `pending-${group.rows[0].index}`;
+              const addLabel = group.upstreamModelID
+                ? `添加系统模型到 ${group.upstreamModelID}`
+                : "添加系统模型";
               const upstreamMissing =
                 group.upstreamModelID !== "" &&
                 shown !== null &&
                 !shown.models.includes(group.upstreamModelID);
               return (
-                <li key={groupKey} className="binding-group" role="presentation">
-                  <ul className="binding-group-rows">
+                <li key={groupKey} className="binding-group">
+                  <ul
+                    className="binding-group-rows"
+                    aria-label={`上游模型 ${group.upstreamModelID || "未填"} 的绑定`}
+                  >
                     {group.rows.map(({ row, index }, position) => {
                       const isFirst = position === 0;
                       const reasons = problems(row, models);
@@ -503,12 +523,12 @@ export function BindingEditor({
                                 </Tooltip>
                               ))}
                             {isFirst && (
-                              <Tooltip content="添加系统模型">
+                              <Tooltip content={addLabel}>
                                 <Button
                                   variant="secondary"
                                   ghost
                                   className="binding-add-model"
-                                  aria-label="添加系统模型"
+                                  aria-label={addLabel}
                                   disabled={!group.upstreamModelID}
                                   onClick={() => appendSystemModel(group.upstreamModelID)}
                                 >

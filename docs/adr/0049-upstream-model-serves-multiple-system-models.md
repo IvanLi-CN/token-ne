@@ -15,6 +15,6 @@ Status: accepted
 - `upstream_models` 主键从 `(upstream_id, upstream_model_id)` 改为 `(upstream_id, model_id)`；`upstream_model_id` 只保留普通索引。
 - 目录项可以关联多条绑定，`bound_model_id` 变为 `bound_model_ids`；导入同一目录项到另一个系统模型是新增绑定，同一系统模型改绑到不同目录项仍冲突。
 - 上游编辑器的绑定列表按上游模型分组，组内每条系统模型绑定保留自己的选择器、启用开关和删除按钮；追加系统模型不新增上游模型分组。
-- 核心配置新增可选能力 `upstream_multi_binding`；快照中出现重复 `(upstream_id, upstream_model_id)` 时，只有声明该能力的核心可以接收。
+- 核心在 `/meta` 新增可选能力 `upstream_multi_binding`；快照中出现重复 `(upstream_id, upstream_model_id)` 时，只有声明该能力的核心可以接收。
 - 429 冷却按 `(upstream_id, upstream_model_id)` 记录，同一上游模型的多个系统模型共享冷却。
 - ADR 0017 的上游侧唯一性由本决定取代；系统模型侧唯一、绑定作为唯一命名转换、`priority`/`weight` 移除继续有效。

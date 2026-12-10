@@ -140,17 +140,17 @@ func RequireFeatures(got []string) error {
 // constrains the target core.
 func SnapshotFeatures(body []byte) ([]string, error) {
 	var probe struct {
-		Features                map[string]json.RawMessage `json:"features"`
-		ModelRoutes             []json.RawMessage          `json:"model_routes"`
-		UpstreamPolicies        []json.RawMessage          `json:"upstream_policies"`
-		EgressProxies           []json.RawMessage          `json:"egress_proxies"`
-		UpstreamEgress          json.RawMessage            `json:"upstream_egress"`
-		UpstreamModels          []struct {
+		Features         map[string]json.RawMessage `json:"features"`
+		ModelRoutes      []json.RawMessage          `json:"model_routes"`
+		UpstreamPolicies []json.RawMessage          `json:"upstream_policies"`
+		EgressProxies    []json.RawMessage          `json:"egress_proxies"`
+		UpstreamEgress   json.RawMessage            `json:"upstream_egress"`
+		UpstreamModels   []struct {
 			UpstreamID        string `json:"upstream_id"`
 			UpstreamModelID   string `json:"upstream_model_id"`
 			UpstreamModelName string `json:"upstream_model_name"`
 		} `json:"upstream_models"`
-		RequestCompressionLevel json.RawMessage            `json:"request_compression_level"`
+		RequestCompressionLevel json.RawMessage `json:"request_compression_level"`
 		Upstreams               []struct {
 			EgressProxyID json.RawMessage `json:"egress_proxy_id"`
 			// Compression fields are gated the same way: a core that ignores
