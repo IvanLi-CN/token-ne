@@ -197,10 +197,17 @@ func (f *fakeRepo) IngestUsage(ctx context.Context, b usage.Batch) (usage.Result
 func (f *fakeRepo) UsageOverview(context.Context, store.UsageRange) (store.UsageOverview, error) {
 	return f.overview, f.queryErr
 }
+func (f *fakeRepo) UsageOverviewRollup(context.Context, store.UsageRange) (store.UsageOverview, error) {
+	return f.overview, f.queryErr
+}
 func (f *fakeRepo) UsageTimeseries(context.Context, store.UsageRange, string) ([]store.UsagePoint, error) {
 	return append([]store.UsagePoint{}, f.points...), f.queryErr
 }
 func (f *fakeRepo) UsageBreakdown(_ context.Context, _ store.UsageRange, group string) ([]store.UsageGroup, error) {
+	f.breakdownGroup = group
+	return append([]store.UsageGroup{}, f.groups...), f.queryErr
+}
+func (f *fakeRepo) UsageBreakdownRollup(_ context.Context, _ store.UsageRange, group string) ([]store.UsageGroup, error) {
 	f.breakdownGroup = group
 	return append([]store.UsageGroup{}, f.groups...), f.queryErr
 }

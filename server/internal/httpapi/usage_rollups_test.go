@@ -35,4 +35,13 @@ func TestUsageRollupsEndpointReadsReasoningEffort(t *testing.T) {
 	if w.Code != 400 {
 		t.Fatalf("invalid group: %d %s", w.Code, w.Body.String())
 	}
+
+	w = request(h, cfg, cookie, "GET", "/api/overview?include_rollup=1", "")
+	if w.Code != 200 {
+		t.Fatalf("rollup overview: %d %s", w.Code, w.Body.String())
+	}
+	w = request(h, cfg, cookie, "GET", "/api/usage/breakdown?group_by=model&include_rollup=1", "")
+	if w.Code != 200 {
+		t.Fatalf("rollup breakdown: %d %s", w.Code, w.Body.String())
+	}
 }

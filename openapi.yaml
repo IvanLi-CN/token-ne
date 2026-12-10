@@ -4849,6 +4849,12 @@ paths:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
         - $ref: "#/components/parameters/Source"
+        - name: include_rollup
+          in: query
+          description: 为 true 时，保留期之前的网关小时从 usage_rollup_hourly 读取；导入历史仍读原始事件。延迟分位数在该模式下为空。
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: 总览
@@ -4910,7 +4916,7 @@ paths:
   /api/usage/breakdown:
     get:
       tags: [usage]
-      summary: 按模型、上游、Key 或来源分布
+      summary: 按模型、上游、Key、来源或思考等级分布
       operationId: getUsageBreakdown
       security:
         - cookieAuth: []
@@ -4923,7 +4929,13 @@ paths:
           required: true
           schema:
             type: string
-            enum: [model, upstream, downstream_key, source]
+            enum: [model, upstream, downstream_key, source, reasoning_effort]
+        - name: include_rollup
+          in: query
+          description: 为 true 时，保留期之前的网关小时从 usage_rollup_hourly 读取；导入历史仍读原始事件。
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: 分布

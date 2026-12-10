@@ -48,20 +48,20 @@ export default function StatsPage({ embedded = false }: { embedded?: boolean }) 
 
   const summary = useQuery({
     queryKey: queryKeys.stats({ ...filter, part: "summary" }),
-    queryFn: ({ signal }) => usageApi.overview(window, signal, source || null),
+    queryFn: ({ signal }) => usageApi.overview(window, signal, source || null, true),
     ...polling,
   });
   const totals = summary.isSuccess ? summary.data : undefined;
   const hasData = (totals?.requests ?? 0) > 0;
   const baseline = useQuery({
     queryKey: queryKeys.stats({ ...filter, part: "baseline" }),
-    queryFn: ({ signal }) => usageApi.overview(baselineWindow, signal, source || null),
+    queryFn: ({ signal }) => usageApi.overview(baselineWindow, signal, source || null, true),
     enabled: hasData,
     ...polling,
   });
   const models = useQuery({
     queryKey: queryKeys.stats({ ...filter, part: "model" }),
-    queryFn: ({ signal }) => usageApi.breakdown(window, "model", signal, source || null),
+    queryFn: ({ signal }) => usageApi.breakdown(window, "model", signal, source || null, true),
     enabled: hasData,
     ...polling,
   });

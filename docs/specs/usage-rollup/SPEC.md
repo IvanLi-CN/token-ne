@@ -44,7 +44,9 @@
 
 - `GET /api/usage/rollups` MUST 按 `group_by=model|upstream|downstream_key|reasoning_effort|source` 返回长期汇总，`limit` 为 1–100。
 - 读取面 MUST NOT 把导入行混入汇总；需要导入历史时继续使用现有 `usage_events` 查询。
-- 原始事件仍在保留窗口内时，现有端点 MAY 继续使用 `usage_events`；汇总读取面用于已清理区间。
+- `GET /api/overview` 与 `GET /api/usage/breakdown` MUST 支持 `include_rollup=true`：保留期之前的网关小时读汇总，近期网关事件与导入历史读原始表；同一事实 MUST NOT 同时从两处计数。
+- 汇总模式下的总览延迟分位数 MUST 为 `null`，MUST NOT 只用近期原始样本冒充全区间。
+- 统计页的区间摘要与模型排名 MUST 使用汇总模式；总览页趋势、P95 延迟与来源对比可继续使用原始事件。
 
 ## Verification
 

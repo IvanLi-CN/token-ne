@@ -215,8 +215,9 @@ Chat、Responses 和 Embeddings 只解释 `model`、`stream`、`stream_options`�
 
 - `/api/overview`、`/api/usage/timeseries` 和 `/api/usage/breakdown` 共用同一份列清单，都返回全部 token 维度：`input_tokens`、`text_input_tokens`、`cached_input_tokens`、`cache_write_tokens`、`audio_input_tokens`、`output_tokens`、`text_output_tokens`、`reasoning_tokens`、`audio_output_tokens`，以及 `requests` 与 `total_tokens`。缓存占比按成对口径计算：`cached_input_tokens_paired / input_tokens_paired`，分子与分母只覆盖两个计数同时已知的记录，任一侧未知的行不计入分子也不计入分母；`cached_input_tokens` 与 `input_tokens` 仍是各自全量的合计。
 - `cost_usd` 只累加成本已知的请求；成本覆盖率用 `cost_known_requests` 与 `cost_unknown_requests` 给出，二者之和为 `requests`。成功率同理：`success_requests` 与 `failure_requests` 覆盖全部请求，总览的 `success_rate` 由二者之比得出。
-- `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key` 和 `source`。`model` 按 `coalesce(resolved_model, requested_model)` 分组；`resolved_model` 为空的导入行回退请求名，不合并为单一 `unknown`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
+- `breakdown` 的 `group_by` 支持 `model`、`upstream`、`downstream_key`、`source` 和 `reasoning_effort`。`model` 按 `coalesce(resolved_model, requested_model)` 分组；`resolved_model` 为空的导入行回退请求名，不合并为单一 `unknown`。每组附带 `cost_per_million_tokens`：仅当成本已知、token 总数大于零且组内没有成本未知请求时给出，否则为 `null`。
 - `GET /api/usage/rollups` 读取长期小时汇总，`group_by` 支持 `model`、`upstream`、`downstream_key`、`reasoning_effort` 和 `source`，`limit` 为 1–100。汇总只含 `source='gateway'`，导入历史仍从 `usage_events` 查询；汇总不含逐请求延迟分位数。
+- `/api/overview` 与 `/api/usage/breakdown` 接受 `include_rollup=true`：保留期之前的网关小时从 `usage_rollup_hourly` 读取，导入历史仍读 `usage_events`，近期网关事件继续读原始行；该模式下总览延迟分位数为 `null`，避免只用近期样本冒充全区间。
 - 延迟字段分两个作用域：`duration_ms` 与 `ttft_ms` 从请求进入网关起算，`attempt_ttfb_ms` 与 `attempt_duration_ms` 从产生终态的那次上游尝试起算。`ttft_ms` 只在流式请求上存在。请求详情同时返回 `upstream_ttfb_ms` 与 `upstream_duration_ms` 兼容别名，数值与 `attempt_*` 相同。
 - `p50_ttft_ms`、`p95_ttft_ms` 只统计 `ttft_ms` 非空的事件（`ttft_samples`），其中包含已产生首增量但最终失败的流式请求；它不是全部请求的端到端分位数。
 - 总览的分位数可空：`p50_latency_ms`、`p95_latency_ms`、`p50_ttft_ms`、`p95_ttft_ms` 在没有对应样本时为 `null`，不补 `0`；`latency_samples` 与 `ttft_samples` 给出各自的样本数。`avg_ttft_ms` 与 `avg_attempts` 同样在无样本时为 `null`，实时页与总览共用这两个读数。
